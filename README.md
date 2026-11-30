@@ -115,6 +115,7 @@ This project is not affiliated with Anthropic, OpenAI, Google or any other model
 - **引导式创作角色卡**：一步步问你，最后写出一张完整的卡。
 
 Windows、Mac、安卓、iPhone 都能用，界面有简体中文和英文，数据全部存在你自己的设备上。
+qq群：1129571294 欢迎来玩~
 
 <p align="center"><b><a href="https://github.com/Shikasar7/CicaTavern/releases/latest">下载最新版</a></b> · <a href="https://cnb.cool/cicatavern/CicaTavern/-/releases">国内镜像</a> · <a href="docs/guide.md">使用说明</a> · <a href="docs/help/README.md">帮助</a> · <a href="CHANGELOG.md">更新记录</a></p>
 
