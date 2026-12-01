@@ -382,6 +382,23 @@ export const PLAN_NOVEL_RULES = `
 - 核心角色只列这张卡真正围着转的几个。书里其余的人物和地点不用都列进方案。
 - 故事开始的那个时间点之后才发生的事，不写进开场和世界观。`
 
+/** 穿书: several novels' 梗概 and 名录 among the references, while the guide talks it through (in place of the one-novel rules). */
+export const DISCUSS_CROSSBOOK_RULES = `
+
+资料里有几份「小说资料」：几部小说各自的梗概和名录，不是原文。这张卡是穿书卡，<user> 在这几本书的世界之间穿越：
+- 每本书的世界、人物、关系照它自己的资料来，记进草图时照它写（by 写 "user"），不另起炉灶，也不把几本书混成一个世界。
+- 第一轮先问清：从哪本书、哪个时间点开局（从那本书的主线里挑两三个时间点，每个附一句那时候的情形）；<user> 在书里是什么身份；怎么在几本书之间穿越。用户已经说了的不问，这几问代替上面「资料怎么用」那一问。
+- 人物、地点、势力的名字照各自的名录写，不改不译。名录里没有的不要说成书里有的；你补的新东西在草图里 by 写 "assistant"。
+- 梗概没写到的细节不要编成书里的事实：问用户，或者留到写卡时看它完整的条目。`
+
+/** The same, writing the plan. */
+export const PLAN_CROSSBOOK_RULES = `
+
+资料里有几份「小说资料」（几部小说的梗概和名录），这是一张在这几本书之间穿越的穿书卡：
+- 方案里凡是书里有的人物、地点、势力，名字和名录里的一字不差：写卡时靠名字找它在书里的完整条目。
+- 核心角色只列这张卡真正围着转的几个，可以来自不同的书。书里其余的人物和地点不用都列进方案，保存时会照每本书选的详细程度带上。
+- 开局那个时间点之后才发生的事，不写进开场；<user> 知道原著剧情的，写成 <user> 心里知道，不写成已经发生。`
+
 /** A card the player only learns from, while the guide talks it through. */
 export const DISCUSS_STRUCTURE_RULES = `
 

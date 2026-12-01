@@ -406,6 +406,20 @@ CicaTavern 会弹出的报错：原文（中文和英文界面各一行）、什
 - 原因：文件不是有效的 JSON，比如下载不完整、被改坏了，或者其实是别的格式。
 - 解决：重新下载预设文件再导入。
 
+## 导入酒馆助手脚本失败 {#err-import-global-script}
+
+- 原文：无法解析脚本 JSON
+- 原文：这不是酒馆助手导出的脚本文件。预设和角色卡里带的脚本，跟着预设、角色卡导入就行
+- 原文：最多 {0} 个全局脚本，先删掉几个用不着的
+- 原文：全局脚本加起来太大了，先删掉几个用不着的
+- 英文：Couldn't parse the script JSON
+- 英文：This isn't a script file exported from Tavern Helper. Scripts that come in a preset or a character card are imported with that preset or card.
+- 英文：At most {0} global scripts: delete a few you don't use first
+- 英文：The global scripts are too big all together: delete a few you don't use first
+- 出现在：设置 → 写作 → 酒馆助手脚本 → 「导入脚本文件…」
+- 原因：文件不是 JSON（下载不完整、被改坏了），或者不是酒馆助手导出的脚本文件，常见的是选成了预设或角色卡；或者全局脚本已经太多、太大（最多 40 个，加起来 800 万字）。
+- 解决：在酒馆助手的脚本库里对着那个脚本（或文件夹）点「导出」，导入导出的 .json。预设和角色卡里带的脚本不用单独导入，导入预设、角色卡时一起进来。太多、太大时，先删掉用不着的再导入。
+
 ## 导入剧情存档失败 {#err-import-story-archive}
 
 - 原文：存档里缺少最后一轮叙述
@@ -973,6 +987,17 @@ CicaTavern 会弹出的报错：原文（中文和英文界面各一行）、什
 - 原因：令牌要用「持久令牌」（pst- 开头），不是登录密码；令牌重新生成过之后旧的就失效；订阅过期（账户状态后面显示「（已过期）」）或 Anlas 不够时 NovelAI 不给画。
 - 解决：在 NovelAI 网页「设置 → Account → Get Persistent API Token」复制令牌，粘贴到「画图方式」里的 NovelAI。付费问题去 NovelAI 续订或买 Anlas。令牌和密钥一样，不要发到群里。
 
+## NovelAI 中转站不认 Key 或要求付费 {#err-novelai-relay}
+
+- 也叫：NAI 中转、第三方中转、中转站 Key、积分不够、402、401
+- 原文：中转站不认这个 Key：检查「配图与朗读 → 画图方式」里填的 Key 和接口地址。（{0}）
+- 原文：中转站要求付费：{0}
+- 英文：The relay doesn't accept this key: check the key and address under Pictures & voice → Image backend. ({0})
+- 英文：The relay asks for payment: {0}
+- 出现在：NovelAI 的「连到」选了「第三方中转」，画图或点「检查」时
+- 原因：括号里和冒号后面是中转站自己的原话。不认 Key：Key 填错、过期，或者 Key 不是这个地址的。要求付费：中转站的积分或额度不够，或者这张超出了它免费的范围（很多中转按 1MP、28 步、带不带参考图算）。
+- 解决：Key 的问题到中转站重新复制 Key，填进「中转站的 Key」再保存。付费问题照中转站说的办：充值，或者在「尺寸」里选「都在 1MP 以内」，关掉照人设图画。
+
 ## 配图与朗读的设置保存不了 {#err-media-settings}
 
 - 原文：{0}地址不对
@@ -983,6 +1008,8 @@ CicaTavern 会弹出的报错：原文（中文和英文界面各一行）、什
 - 原文：ComfyUI 的选项名不对：{0}
 - 原文：转写模型名不对（例如 whisper-1）
 - 原文：本地转写服务地址不对：要以 http:// 或 https:// 开头
+- 原文：尺寸要写成「宽x高」，比如 832x1216，每边 {0} 到 {1}：{2}
+- 原文：选了第三方中转，还没填中转站地址
 - 英文：{0} URL isn't valid
 - 英文：That model name isn't valid: {0}
 - 英文：That isn't a Gemini model name (for example {0})
@@ -991,9 +1018,11 @@ CicaTavern 会弹出的报错：原文（中文和英文界面各一行）、什
 - 英文：ComfyUI option name not valid: {0}
 - 英文：The transcription model name isn't valid (for example whisper-1)
 - 英文：The local transcription server's address isn't valid: it must start with http:// or https://
+- 英文：Write a size as width x height, such as 832x1216, each side {0} to {1}: {2}
+- 英文：Third-party relay chosen, but no relay address yet
 - 出现在：设置 → 配图与朗读、语音输入里保存，或者画图前选模型时
 - 原因：填的地址或名字格式不对：地址要以 http:// 或 https:// 开头、中间不能有空格；模型名只能有字母、数字和 . _ - : / @ + 这些符号，不能有空格和中文。「ComfyUI地址不对」「SD WebUI地址不对」「本地语音桥接地址不对」都是这一类。
-- 解决：照括号里的例子改。模型名最好从下拉提示里选，或者点「读取模型」「从接口获取」让它填。
+- 解决：照括号里的例子改。模型名最好从下拉提示里选，或者点「读取模型」「从接口获取」让它填。自定义尺寸写成 832x1216 这样，每边 256 到 4096。NovelAI 选了「第三方中转」就要填「中转站地址」，不用中转就把「连到」改回「NovelAI 官方」。
 
 ## 上传的图片太大 {#err-image-too-large}
 
@@ -1236,9 +1265,9 @@ CicaTavern 会弹出的报错：原文（中文和英文界面各一行）、什
 
 - 原文：复制失败，请长按文字选择
 - 英文：Couldn't copy. Long-press the text to select it
-- 出现在：聊天页消息下方点「复制」
-- 原因：浏览器不让这个页面写剪贴板（手机浏览器通过局域网打开电脑上的酒馆时偶尔会这样）。
-- 解决：长按消息文字手动选取复制；选取时名字、按钮和输入框不会被选进去。
+- 出现在：聊天页消息下方点「复制」，或「复制…」里的任何一项
+- 原因：浏览器不让这个页面写剪贴板（手机浏览器通过局域网打开电脑上的酒馆时偶尔会这样）。2.8.1 及以前，iPhone、iPad 上「复制…」的每一项都会这样，之后的版本已修好。
+- 解决：先更新到最新版；还不行就长按消息文字手动选取复制，选取时名字、按钮和输入框不会被选进去。
 
 ## 检查更新连不上 GitHub {#err-update-github}
 
@@ -1552,3 +1581,61 @@ CicaTavern 会弹出的报错：原文（中文和英文界面各一行）、什
 - 出现在：随身册的「队伍」里把负伤的同伴拖到出战位置，或点它的「出战」时
 - 原因：故事里写了它负伤（回复里的「负伤」入队标记），它就暂时只能待命，出战的位置留给没受伤的。
 - 解决：等故事里伤好（模型写「归队」），或者在随身册里点开它，点「已经好了」，它就能上场。改动照旧下一轮生效。
+
+## 从小说抽取时出错，自动接着读 {#err-book-novel-retry}
+
+- 原文：出错了：{0}。{1} 秒后自动接着读（第 {2} / {3} 次）。{4}
+- 英文：Something went wrong: {0}. Continuing on its own in {1} s (try {2} of {3}). {4}
+- 出现在：世界书 → 从小说抽取，读的过程中，进度那里
+- 原因：供应商限流、断线或暂时不可用。勾着「出错时自动接着读」时，等一会儿（15 秒起，越等越久）自己接着读，最多 8 次；被限流时这一轮同时读的段数自动减半，后面会写着。
+- 解决：一般不用管，等它接着读。一直读不成会停下，这时可以停下换一个模型，再点「接着抽」从停下的地方接着读；密钥错、请求被拒绝这类不会自动重试，先在供应商里改好。
+
+## 读小说的对话不能写 {#err-novel-read-only}
+
+- 原文：这是读小说的对话，不能在这里写；想接着这个故事玩，可以照这部小说做一张卡
+- 英文：This chat is for reading a novel and can't be written in. To play on in this story, make a card from the novel.
+- 出现在：在「读小说」导入的对话里，回到普通模式往输入框写了话发送时
+- 原因：这段对话是用来按章节读原文的，每一章是书里的文字，不是模型写的回复，不能接着往下写。
+- 解决：只读的话从「目录」选章节；想在这个故事里玩，用「创作角色卡 → 从小说开始」照这部小说做一张卡，再开新对话。
+
+## 整理章节出错 {#err-novel-vn-mark}
+
+- 原文：第 {0} 章出错了：{1}。一会儿自动再试。
+- 英文：Chapter {0} failed: {1}. Trying again shortly.
+- 原文：模型没有按格式回答
+- 英文：The model didn't answer in the right format
+- 原文：还没有能整理章节的模型：在「设置 → 模型」或「配图与朗读」的辅助模型里选一个供应商的模型
+- 英文：No model to prepare chapters with: pick a provider's model in Settings → Models, or as the helper model in Pictures & voice
+- 出现在：「读小说」整理章节时，视觉小说的「目录」里
+- 原因：整理章节要发给模型：供应商限流、断线、暂时不可用时会等一会儿自动再试（每章最多 3 次）；模型回的不是要的格式也会再问一次；都不成，这一章在目录里标「没整理成」。没设默认模型也没设辅助模型时整理不了。
+- 解决：在「目录」里点那一章的「再试」，或在「整理设置」里换一个模型再试。没整理成的章照样能读，只是说话人靠程序认。没有模型时，先在「设置 → 模型」里添加供应商、选默认模型。
+
+## 开局不能再改了 {#err-opening-fought}
+
+- 原文：已经打过仗了，开局不能再改
+- 英文：There has been a fight, so the start can't change any more.
+- 原文：打过仗了，开局不能再改。
+- 英文：There has been a fight, so the start can't change any more.
+- 原文：这段对话是导入的存档，带着自己的进度，开局不能再改
+- 英文：This chat is an imported save with its own progress, so its start can't change.
+- 出现在：游戏菜单 → 角色 → 开局，点「再掷一次」「重新读角色」「改回卡上的」或「按我的角色定」时
+- 原因：开局（强弱、属性、技能）只能在第一场战斗之前改。打过一场以后，战斗的结果是按当时的属性算的，再改开局就对不上了，所以这段对话里任何一个分支打过仗都不能再改。导入的剧情存档（或从中途分支出来的对话）带着自己的等级、物品、任务和队伍，换开局会把这些都覆盖掉，所以也不能改，这时游戏菜单里不显示开局的按钮。
+- 解决：想换开局，开一个新对话；把卡的「开局数值」设成「按我的角色定」，新对话开场时会自动定一次。
+
+## 没能按你的角色定开局 {#err-opening-read}
+
+- 原文：没能按你的角色定开局（{0}），先用卡上的。游戏菜单「角色」里可以再试
+- 英文：Couldn't set your start from your character ({0}), so the card's start is used. You can try again in Game menu → Character
+- 原文：按角色定开局要用供应商的模型：在顶栏选一个，或在「配图与朗读」里选一个辅助模型
+- 英文：Setting your start from your character needs a provider's model: pick one in the top bar, or pick a helper model under Pictures & voice.
+- 出现在：卡的「开局数值」是「按我的角色定」，开新对话之后
+- 原因：括号里是具体原因。常见的是没有可用的供应商模型（用的是订阅、又没选辅助模型）、供应商连不上，或者模型的回答不是要的格式（「辅助模型的回答读不出来，再试一次」）。
+- 解决：这时故事按卡上设的开局走，什么都没坏。修好模型以后，打开 游戏菜单 → 角色，在最下面的「开局」点「按我的角色定」再试一次；第一场战斗之前都能改。
+
+## 表情图太大 {#err-sticker-too-big}
+
+- 原文：表情图太大（最多 8MB）
+- 英文：The sticker picture is too big (up to 8 MB)
+- 出现在：表情包窗口里上传一张图时
+- 原因：一张表情包最多 8MB。
+- 解决：换一张小一点的图，或者先用看图软件缩小、转成 JPG 或 WebP 再传。PNG、JPG、WebP 上传时会自动缩到 512 以内；GIF 动图照原样存，所以大的动图要先压缩。

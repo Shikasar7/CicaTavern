@@ -112,3 +112,40 @@ export function replaceVariableMacros(text, state, { local = null, global = null
     return v === undefined || v === null ? '' : typeof v === 'object' ? JSON.stringify(withoutMarks(v)) : String(v)
   })
 }
+
+// ─── A chat view's states, each sent once ──────────────────────────────────
+// Every message of a chat view carries the variables as they stood there (server/chats.mjs chatView): a player's
+// message the same as the reply before it. A card that keeps a big state (a map, a cast: 200 KB a floor) made a
+// 60-round chat a 27 MB answer, half of it states sent twice. The page asks for them shared (header
+// `x-shared-states: 1`); an older page, not asking, gets them whole.
+
+export const SHARED_STATES_HEADER = 'x-shared-states'
+
+/** A chat view, or an answer with one under `chat`, with each message's state that is the one before's (the same object) left out. */
+export function shareStates(value) {
+  if (Array.isArray(value?.path)) return shareView(value)
+  if (Array.isArray(value?.chat?.path)) return { ...value, chat: shareView(value.chat) }
+  return value
+}
+
+function shareView(view) {
+  const path = view.path.map((node, i) => (i > 0 && node.state && typeof node.state === 'object' && node.state === view.path[i - 1].state ? { ...node, state: undefined, sameState: true } : node))
+  const latest = view.state && typeof view.state === 'object' ? view.path.findLastIndex(node => node.state === view.state) : -1
+  return latest < 0 ? { ...view, path } : { ...view, path, state: undefined, stateAt: latest }
+}
+
+/** What shareStates left out put back, in place: the same state object where the server had one. */
+export function unshareStates(value) {
+  const view = Array.isArray(value?.path) ? value : Array.isArray(value?.chat?.path) ? value.chat : null
+  if (!view) return value
+  view.path.forEach((node, i) => {
+    if (!node.sameState) return
+    node.state = i > 0 ? view.path[i - 1].state : {}
+    delete node.sameState
+  })
+  if (Number.isInteger(view.stateAt)) {
+    view.state = view.path[view.stateAt]?.state ?? {}
+    delete view.stateAt
+  }
+  return value
+}

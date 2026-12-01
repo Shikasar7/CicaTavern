@@ -22,10 +22,12 @@ import { buildTurnPrompt, chatTemplates, drawnEntries, everyTurnReminder, openin
 import { applyStateUpdates, applyWrites, displayText, keepReadOnly, stateWrites, withoutOpenEnd, writeLabels } from './state.mjs'
 import { choiceFights, cutAtGate, withoutGameMarks } from '../web/shared/game/marks.js'
 import { cgList, readCgs } from './card-cgs.mjs'
+import { sendableStickers } from './stickers.mjs'
 import { formsTold, growsOn, perkOf, perksOn } from '../web/shared/game/growth.js'
-import { applyOps, checkExperience, checkLine, checkPractice, cleanCheck, cleanOps, fieldedOf, formWrites, gateKinds, keptSheet, opWrites, pausesOn, rankNow, rollCheck, rulesOn, sheetOf, sheetOnPath } from '../web/shared/game/sheet.js'
+import { applyOps, checkExperience, checkLine, checkPractice, cleanCheck, cleanOps, fieldedOf, formWrites, gateKinds, keptSheet, opWrites, pausesOn, rankNow, rollCheck, rulesOn, sheetOf, sheetOnPath, startSheet } from '../web/shared/game/sheet.js'
+import { startPickSheet, rebased } from '../web/shared/game/start.js'
 import { cleanFight, encounterSetup, fightLine, fightResult } from '../web/shared/game/encounter.js'
-import { asksForFight, foesRequest, gamePrompt, mayAskForFight, parseFoes, parseSuggestion, parseThings, settledSheet, suggestRequest, thingsRequest } from './game.mjs'
+import { asksForFight, foesRequest, gamePrompt, mayAskForFight, startRequest, parseFoes, parseStart, parseSuggestion, parseThings, settledSheet, suggestRequest, thingsRequest } from './game.mjs'
 import { variablePaths } from '../web/shared/game/bindings.js'
 import { httpError, newId } from './store.mjs'
 import { deepConstantEntries, depthOf, dynamicEntries, initialState, inPrefix, isConstant, isInitvar, isPreprocessing, triggeredEntries } from './worldbook.mjs'
@@ -40,6 +42,7 @@ import { canonicalModel } from './models.mjs'
 import { completeWhole, goesRound, joinContinued, joinedStream } from './whole.mjs'
 import { directSummaryInstruction, extractSummary, keptArchive, looksLikeArchive, MIN_TURNS, recapBlock, recentExchanges, storyPath, storyTurns, summaryInstruction, turnsSinceCompaction, withoutHidden } from './recap.mjs'
 import { contextUsed, limitFromError, thresholdFor, toolNote, windowOf, withToolNote } from './context.mjs'
+import { promptParts } from './prompt-parts.mjs'
 
 /** An instruction asked inside the story with the player's 附加提示词 after it ({{user}} / {{char}} named). */
 const withNote = (text, note, names) => (note ? `${text}\n\n${replaceMacros(note, names)}` : text)
@@ -595,6 +598,9 @@ export function createEngine(store, isolation, ledger = null, { subscription = n
       wear: wearBlock(chat, path, card.media?.roster),
       reminder: [everyTurnReminder(chat.systemPrompt, books, { presetRules: hasPrefixRules(preset), mvu: usesMvu(card, books, preset), choices: asksChoices(chat), selfCheck: asksSelfCheck(chat), noNotes: asksNoNotes(preset, chat.systemPrompt), scripts, atDepth }), game?.reminder].filter(Boolean).join(''),
       marks,
+      // 群聊显示 (plans/27): the chat draws who says what as bubbles; the names are the cast's (not the player).
+      // 表情包 (server/stickers.mjs): the moods each one has a picture for, offered by name.
+      group: chat.group?.on ? { names: (card.media?.roster ?? []).filter(entry => entry && !entry.player).map(entry => String(entry.name ?? '').trim()), stickers: await sendableStickers(store.dirs, card) } : null,
       cgs: marks ? cgList(await readCgs(store.dirs, chat.cardId)) : [],
       game: game?.text,
       injected: { before: injections.before.map(item => ({ ...item, text: resolve(item.text) })), after: injections.after.map(item => ({ ...item, text: resolve(item.text) })) },
@@ -758,8 +764,11 @@ export function createEngine(store, isolation, ledger = null, { subscription = n
    * apiMessages, and with `newest` (this turn's message as written) its 聊天中 @深度 blocks put at their depth
    * (prompt.mjs placeDeep): { messages, newest } (that message as it goes now).
    */
-  /** @param steps - 'keep': what each reply did with tools stays beside it (stepsOf), for withSteps to write out. */
-  async function historyFor(chat, parent, { stripAll = false, newest = null, steps: how = 'text' } = {}) {
+  /**
+   * @param steps - 'keep': what each reply did with tools stays beside it (stepsOf), for withSteps to write out.
+   * @param lead - false: without the preset's messages ahead of the history (withLead), for 分项大小 to count apart.
+   */
+  async function historyFor(chat, parent, { stripAll = false, newest = null, steps: how = 'text', lead = true } = {}) {
     const [card, preset, globalScripts, regexSets] = await Promise.all([store.getCard(chat.cardId).catch(() => null), presetFor(store, chat.presetId), store.getRegex(), store.getRegexSets()])
     const scripts = scriptsOf(card, preset, globalScripts, regexSets, chat.regexChanges)
     const macros = text => replaceMacros(text, chat.names)
@@ -839,7 +848,7 @@ export function createEngine(store, isolation, ledger = null, { subscription = n
     // newest, two Claude relays (2026-10-29, three turns of 15k characters) bill exactly
     // what they do without it, so it stays: without it a depth window rewrites the history's cache every turn.
     if (Number.isFinite(settled) && settled >= 0) messages[settled].cache = true
-    const whole = withLead(chat, messages)
+    const whole = lead ? withLead(chat, messages) : messages
     return { messages: how === 'keep' ? whole : withSteps(whole), newest: newestText }
   }
 
@@ -2417,6 +2426,50 @@ export function createEngine(store, isolation, ledger = null, { subscription = n
     return found
   }
 
+  /**
+   * 按角色定开局 (plans/27): this chat's player as the opening keeps them (chat.nodes.root.game). `read` has the helper
+   * read who the player is, `roll` rolls the same reading again, `card` goes back to the card's own opening. Only until
+   * the first fight: the sheets of the turns since move with it, what was gained on the way kept (start.js rebased).
+   */
+  async function setStart(chatId, action) {
+    if (!['read', 'roll', 'card'].includes(action)) throw httpError(400, msg`不认识的开局操作`)
+    const chat = await store.getChat(chatId)
+    const book = await rulebooks?.read(chat.cardId).catch(() => null)
+    if (!rulesOn(book)) throw httpError(409, msg`这张卡没开游戏规则`)
+    const fought = now => Object.values(now.nodes).some(node => node.battle)
+    if (fought(chat)) throw httpError(409, msg`已经打过仗了，开局不能再改`)
+    const held = chat.nodes.root?.game?.startPick ?? null
+    // An imported save starts where it was (its level, things, party): a start for it would throw all of that away.
+    if (chat.nodes.root?.game && !held) throw httpError(409, msg`这段对话是导入的存档，带着自己的进度，开局不能再改`)
+    if (action === 'roll' && !held) throw httpError(409, msg`还没按角色定过开局`)
+    let pick = action === 'roll' ? held : null
+    if (action === 'read') {
+      const card = await store.getCard(chat.cardId)
+      const player = playerOf(card, (await chatPicks(store, chat, card)).persona, chat.names.user)
+      const answer = await sideCall(chat, null, startRequest(card, player, book), { missing: msg`按角色定开局要用供应商的模型：在顶栏选一个，或在「配图与朗读」里选一个辅助模型` })
+      pick = parseStart(answer.text, book.ranks)
+      if (!pick) throw httpError(502, msg`辅助模型的回答读不出来，再试一次`)
+    }
+    return store.withChat(chatId, async () => {
+      if (running.has(chatId)) throw httpError(409, msg`正在生成回复，等写完再改开局`)
+      const now = await store.getChat(chatId)
+      if (fought(now)) throw httpError(409, msg`已经打过仗了，开局不能再改`)
+      if (now.nodes.root?.game && !now.nodes.root.game.startPick) throw httpError(409, msg`这段对话是导入的存档，带着自己的进度，开局不能再改`)
+      const was = now.nodes.root.game ?? startSheet(book)
+      const tries = action === 'roll' ? (now.nodes.root.game?.startPick?.tries ?? 0) + 1 : 0
+      const next = action === 'card' ? null : startPickSheet(book, pick, { seed: now.id, tries })
+      const base = next ?? startSheet(book)
+      for (const node of Object.values(now.nodes)) if (node.id !== 'root' && node.game) node.game = rebased(node.game, was, base)
+      if (next) now.nodes.root.game = next
+      else delete now.nodes.root.game
+      // Turned back to the card's: the page does not read the player again when this chat is opened anew.
+      if (action === 'card') now.startBy = 'card'
+      else delete now.startBy
+      now.updatedAt = new Date().toISOString()
+      return store.saveChat(now)
+    })
+  }
+
   /** What things do, for a card's rule book: one small request for all of them. */
   async function sortThings(chatId, things, options = {}) {
     return parseThings(await askAboutRules(await store.getChat(chatId), thingsRequest(things, options)), things)
@@ -2429,6 +2482,23 @@ export function createEngine(store, isolation, ledger = null, { subscription = n
     // 类型克制: on a card with types, each foe is given one of them.
     const types = Object.keys((await rulebooks?.read(chat.cardId).catch(() => null))?.types ?? {})
     return parseFoes(await askAboutRules(chat, foesRequest(names, String(story).slice(-800), types)), names, types)
+  }
+
+  /**
+   * 查看提示词's 分项大小: what the next turn carries ahead of its own message, part by part (prompt-parts.mjs): the
+   * fixed prefix, the preset's messages before the history, and the history from the latest compaction as a
+   * provider's API gets it again (the subscription's session holds much the same), with the 屏蔽词 as sent.
+   */
+  async function promptBreakdown(chatId) {
+    const [chat, words] = await Promise.all([store.getChat(chatId), store.getBlockWords()])
+    const tip = [...activePath(chat)].reverse().find(node => node.role === 'assistant')
+    const messages = tip ? await apiMessages(chat, tip, { lead: false }) : []
+    const sent = text => blockSent(String(text ?? ''), words)
+    return promptParts({
+      system: sent(chat.systemPrompt),
+      lead: (chat.presetLead ?? []).map(message => sent(message.content)),
+      messages: messages.map(message => ({ role: message.role, content: typeof message.content === 'string' ? sent(message.content) : message.content })),
+    })
   }
 
   async function previewTurn(chatId, { parentId, input, marks = false }) {
@@ -2486,8 +2556,10 @@ export function createEngine(store, isolation, ledger = null, { subscription = n
     cardWithSchema,
     rewriteChoices,
     previewTurn,
+    promptBreakdown,
     sortThings,
     suggestRules,
+    setStart,
     describeFoes,
     blockImpact,
     editMessage,

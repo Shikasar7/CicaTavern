@@ -679,29 +679,67 @@ async function failIfBad(res) {
   throw error
 }
 
+// How long a stream that has said the answer is over may stay quiet before it is let go: what still comes after the
+// end (the usage, [DONE]) comes at once, and some relays keep the connection open, or send keep-alives, long after.
+export const END_GRACE_MS = 4000
+
+/**
+ * A stream's end, for sse(): `said()` once the protocol has said the answer is over; from then on, END_GRACE_MS without
+ * a word of data (a keep-alive is none) ends the reading, as if the connection had closed.
+ */
+function streamEnd(res, grace = END_GRACE_MS) {
+  let timer = null
+  let cut = false
+  const arm = () => {
+    clearTimeout(timer)
+    timer = setTimeout(() => {
+      cut = true
+      res.destroy()
+    }, grace)
+  }
+  return {
+    said: () => timer || arm(),
+    heard: () => timer && arm(),
+    stop: () => clearTimeout(timer),
+    get cut() {
+      return cut
+    },
+  }
+}
+
 /**
  * Server-sent events → { event, data } (data joined, not parsed). `onData`: called at each, but for a keep-alive
- * (a ping, a comment), which is no sign that the model writes.
+ * (a ping, a comment), which is no sign that the model writes. `end`: a streamEnd(res) the caller tells of the end.
  */
-async function* sse(res, onData) {
+async function* sse(res, onData, end = null) {
   res.setEncoding('utf8')
   let buffer = ''
-  for await (const chunk of res) {
-    buffer += chunk
-    let cut
-    while ((cut = buffer.search(/\r?\n\r?\n/)) >= 0) {
-      const block = buffer.slice(0, cut)
-      buffer = buffer.slice(cut).replace(/^\r?\n\r?\n/, '')
-      let event = ''
-      const data = []
-      for (const line of block.split(/\r?\n/)) {
-        if (line.startsWith('event:')) event = line.slice(6).trim()
-        else if (line.startsWith('data:')) data.push(line.slice(5).replace(/^ /, ''))
+  try {
+    for await (const chunk of res) {
+      buffer += chunk
+      let cut
+      while ((cut = buffer.search(/\r?\n\r?\n/)) >= 0) {
+        const block = buffer.slice(0, cut)
+        buffer = buffer.slice(cut).replace(/^\r?\n\r?\n/, '')
+        let event = ''
+        const data = []
+        for (const line of block.split(/\r?\n/)) {
+          if (line.startsWith('event:')) event = line.slice(6).trim()
+          else if (line.startsWith('data:')) data.push(line.slice(5).replace(/^ /, ''))
+        }
+        if (!data.length) continue
+        if (event !== 'ping') {
+          onData?.()
+          end?.heard()
+        }
+        yield { event, data: data.join('\n') }
       }
-      if (!data.length) continue
-      if (event !== 'ping') onData?.()
-      yield { event, data: data.join('\n') }
     }
+  } catch (error) {
+    // Let go after the end: the connection closed by this app is no failure.
+    if (!end?.cut) throw error
+  } finally {
+    end?.stop()
   }
 }
 
@@ -809,7 +847,8 @@ async function openaiCompletions(provider, request, res) {
     urlCitations(search, message?.annotations)
     return { text, usage: openaiUsage(json.usage), model: json.model ?? null, stopReason: json.choices?.[0]?.finish_reason ?? null, reasoned, reasoning, search: search.result(), ...ownCalls(request, calls, thoughtKey, reasoning) }
   }
-  for await (const { data } of sse(res, request.onData)) {
+  const end = streamEnd(res)
+  for await (const { data } of sse(res, request.onData, end)) {
     if (data === '[DONE]') {
       ended = true
       break
@@ -835,7 +874,10 @@ async function openaiCompletions(provider, request, res) {
       text += delta
       request.onDelta?.(delta)
     }
-    if (choice?.finish_reason) stopReason = choice.finish_reason
+    if (choice?.finish_reason) {
+      stopReason = choice.finish_reason
+      end.said()
+    }
     if (usage && request.enough?.()) {
       stopReason = ENOUGH
       break
@@ -899,8 +941,10 @@ async function geminiGenerate(provider, request, res) {
     if (usage?.thinking) reasoned = true
   }
   if (/event-stream/.test(res.headers['content-type'] ?? '')) {
-    for await (const { data } of sse(res, request.onData)) {
+    const end = streamEnd(res)
+    for await (const { data } of sse(res, request.onData, end)) {
       take(parseJson(data))
+      if (stopReason) end.said()
       if (usage && request.enough?.()) {
         stopReason = ENOUGH
         break
@@ -968,7 +1012,8 @@ async function openaiResponses(provider, request, res) {
     reasoned = (json.output ?? []).some(item => item.type === 'reasoning') || thoughtTokens(json.usage)
     return { text, usage: openaiUsage(json.usage), model: json.model ?? null, stopReason: json.status ?? null, reasoned, reasoning, search: search.result() }
   }
-  for await (const { data } of sse(res, request.onData)) {
+  const end = streamEnd(res)
+  for await (const { data } of sse(res, request.onData, end)) {
     const json = parseJson(data)
     if (!json) continue
     if (json.type === 'response.output_text.delta' && typeof json.delta === 'string') {
@@ -985,6 +1030,7 @@ async function openaiResponses(provider, request, res) {
       stopReason = json.response?.incomplete_details?.reason ?? json.response?.status ?? null
       if (thoughtTokens(json.response?.usage)) reasoned = true
       responsesSearch(search, json.response?.output)
+      end.said()
     } else if (json.type === 'response.failed' || json.type === 'error') {
       throw new Error(json.response?.error?.message ?? json.message ?? json.error?.message ?? msg`生成失败`)
     } else if (json.type === 'response.created') {
@@ -1064,10 +1110,14 @@ async function anthropicMessages(provider, request, res) {
     if (blocks[index]) change(blocks[index])
   }
   let ended = false
-  for await (const { data } of sse(res, request.onData)) {
+  const end = streamEnd(res)
+  for await (const { data } of sse(res, request.onData, end)) {
     const json = parseJson(data)
     if (!json) continue
-    if (json.type === 'message_stop') ended = true
+    if (json.type === 'message_stop') {
+      ended = true
+      end.said()
+    }
     if (json.type === 'content_block_start' && json.content_block) {
       blocks[json.index] = structuredClone(json.content_block)
       if (/tool_use$/.test(json.content_block.type ?? '')) inputs.set(json.index, '')
@@ -2044,6 +2094,9 @@ function rateLimited(name, text, full = text) {
 const OVERRIDE_FAILED = /param_override_invalid|operation \w+ failed: operation not supported/i
 
 const NO_CHANNEL = /无可用(?:的)?渠道|没有可用(?:的)?渠道|no (?:available|enabled|active) channels?\b|model_not_found/i
+
+/** A failure that waiting does not mend: a relay with no channel for the model answers 5xx, but stays so. */
+export const lastingError = error => NO_CHANNEL.test(`${error?.message ?? ''} ${error?.body ?? ''}`)
 
 /** Words for a Responses provider whose answer had nothing in it this API has, not even an end: a relay answering some other way. */
 export function unreadReply(provider, result) {

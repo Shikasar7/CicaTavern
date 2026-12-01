@@ -14,6 +14,7 @@
 import { normalizeScripts, withUniqueIds } from '../web/shared/regex.js'
 import { httpError, newId } from './store.mjs'
 import { replaceMacros } from './prompt.mjs'
+import { risuBlocks } from '../web/shared/risu.js'
 import { msg } from './i18n.mjs'
 import { hasBasicFormat } from './basic.mjs'
 
@@ -278,6 +279,16 @@ export function presetSummary(preset) {
   }
 }
 
+/**
+ * 选项的标签名或类名: up to 8 names as a tag or a class is written (letters, digits, CJK, _ - . :), from a list or a
+ * text with commas, spaces or 、 between them; <>, a leading . and quotes dropped.
+ */
+export function cleanChoiceNames(value) {
+  const parts = Array.isArray(value) ? value : String(value ?? '').split(/[\s,，、;；|]+/)
+  const names = parts.map(part => String(part ?? '').trim().replace(/^[<.\/'"]+|[>'"]+$/g, '')).filter(name => /^[A-Za-z_㐀-鿿][\w㐀-鿿.:-]{0,39}$/.test(name))
+  return [...new Set(names)].slice(0, 8)
+}
+
 export function presetDetail(preset) {
   const sections = sectionsOf(preset)
   const placements = placementsOf(preset)
@@ -293,6 +304,7 @@ export function presetDetail(preset) {
     params: preset.params ?? {},
     regexScriptList: withUniqueIds(normalizeScripts(preset.regexScripts)),
     quick: preset.quick ?? [],
+    choiceNames: cleanChoiceNames(preset.choiceNames),
     prompts: preset.prompts.map((p, i) => ({ ...p, section: sections[i], placement: placements[i] })),
   }
 }
@@ -355,6 +367,8 @@ export function editPreset(preset, patch) {
       if (item && typeof change.on === 'boolean') item.on = change.on
     }
   }
+  // 选项的标签名或类名: the preset's own way of writing choices, when the page does not know it (web/shared/basic.js).
+  if (patch.choiceNames !== undefined) preset.choiceNames = cleanChoiceNames(patch.choiceNames)
   // Entries pinned to the chat's quick-switch panel (what Tavern Helper floating menus are usually for).
   if (Array.isArray(patch.quick)) {
     const known = new Set(preset.prompts.filter(p => !p.marker).map(p => p.id))
@@ -380,7 +394,8 @@ export function expandMacros(text, ctx) {
     .replace(/<USER>/gi, () => ctx.names?.user ?? '')
     .replace(/<(?:BOT|CHAR)>/gi, () => ctx.names?.char ?? '')
   // {{trim}} removes the whitespace around it.
-  return expandFrom(source, 0, ctx, false).text.replace(/\s*\u0001\s*/g, '')
+  // RisuAI's {{#if}} and comparisons (web/shared/risu.js) on what the macros have filled in.
+  return risuBlocks(expandFrom(source, 0, ctx, false).text).replace(/\s*\u0001\s*/g, '')
 }
 
 /**

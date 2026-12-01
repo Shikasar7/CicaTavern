@@ -13,7 +13,8 @@ import { createLodash } from './sandbox-lodash.mjs'
 import { msg } from './i18n.mjs'
 
 // A schema script carries the whole of Zod and lodash bundled in: 650 KB for a big card's (武侠·江湖), run in 80 ms.
-const MAX_SOURCE = 2_000_000
+// Some are a card's whole program with its schema inside (魂穿古代当神豪: 3.1 MB, its page and its rules, 0.6 s).
+const MAX_SOURCE = 8_000_000
 const MAX_STATE = 2_000_000
 const MEMORY_LIMIT = 64 * 1024 * 1024
 // Slow on a phone without WebAssembly (iOS).
@@ -47,6 +48,10 @@ globalThis.z = (${createZ})()
 globalThis._ = (${createLodash})()
 globalThis.$ = fn => (typeof fn === 'function' ? fn() : undefined)
 globalThis.window = globalThis
+// A schema inside a card's whole program: what it does first on the page (listen for the page going, wait for MVU)
+// passes here, so it reaches its registerMvuSchema; what it does after that fails on its own, the schema kept.
+globalThis.addEventListener = globalThis.removeEventListener = () => {}
+globalThis.waitGlobalInitialized = async () => {}
 // The variables at the top the rules do not name go round them, as they are, when they are in keep (the chat already
 // had them, or its lorebooks start with them: one attached beside the card, a 金手指 of the player's): kept to the
 // rules they would be dropped each turn, or fail the whole check. Others the rules do not name (a name the model got

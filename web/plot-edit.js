@@ -675,7 +675,7 @@ export async function pickPlot({ api, el, guard, cardId, cardName, chat, setChat
     const starts = picked ? picked.scenes.filter(scene => !scene.side).map(scene => [scene.id, scene.title]) : []
     const chosen = suggested[picked?.id]?.at ?? picked?.start
     const start = el('select', {}, starts.map(([id, title]) => el('option', { value: id, text: picked.source === 'imported' && id !== picked.start && id !== suggested[picked.id]?.at ? t`第 ${starts.findIndex(([s]) => s === id) + 1} 幕` : title, selected: id === chosen })))
-    dialog.replaceChildren(
+    dialog.replaceChildren(...[
       el('h2', { text: t`给这段对话用剧本` }),
       plots.length
         ? el('div', { class: 'plot-choices' }, plots.map(plot => {
@@ -725,7 +725,7 @@ export async function pickPlot({ api, el, guard, cardId, cardName, chat, setChat
           dialog.close()
         }) }) : null,
       ].filter(Boolean)),
-    )
+    ].filter(Boolean))
   }
   draw()
   dialog.showModal()

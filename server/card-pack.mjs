@@ -5,6 +5,7 @@
 //   roster/<entry id>.png  人设图           sprites/<file>   立绘 and 表情
 //   scenes/<file>          场景图           cover.jpg        开场页的图
 //   cgs/<file>             卡的 CG (card-cgs.mjs), in their groups
+//   stickers/<file>        表情包 (stickers.mjs), each cast member's
 //   foes/<file>            the rule book's 敌人图   look/<file>      定制外观的图 (look-pictures.mjs)
 //   skills/<file>          the rule book's 技能图 (技能特写)
 // 游戏规则设置 (the rule book) is a part too: ticked, it is in the card file as always and in the manifest, so an
@@ -13,7 +14,7 @@
 // 画风, LoRA names and 朗读 voices go as settings. Music, chats, 抽图历史 and saves never go.
 // Nothing in a zip is trusted: file names are matched against the shapes the app writes itself, pictures are
 // checked by their first bytes and their size, and only what the manifest names is read.
-import { mkdir, readFile, stat, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import zlib from 'node:zlib'
 import { promisify } from 'node:util'
@@ -23,6 +24,8 @@ import { cleanScripts } from './regex.mjs'
 import { isRosterId } from './roster.mjs'
 import { MAX_SKILL_PICTURES } from '../web/shared/game/sheet.js'
 import { readCgs } from './card-cgs.mjs'
+import { readStickers } from './stickers.mjs'
+import { cleanPack } from '../web/shared/stickers.js'
 import { httpError, readJsonFile, writeJson } from './store.mjs'
 import { msg } from './i18n.mjs'
 import { crcOf, zipParts } from './update/zip.mjs'
@@ -35,7 +38,7 @@ export const PACK_MANIFEST = 'cicatavern-pack.json'
  * What can be ticked, in the order shown. 立绘和表情 belong to roster entries, so they take the roster along; 敌人图
  * and 技能图 belong to the rule book's foes and skills, so they take the rules.
  */
-export const PARTS = ['roster', 'sprites', 'scenes', 'cgs', 'cover', 'look', 'rules', 'foes', 'skills', 'regex', 'settings']
+export const PARTS = ['roster', 'sprites', 'scenes', 'cgs', 'stickers', 'cover', 'look', 'rules', 'foes', 'skills', 'regex', 'settings']
 export const MAX_PACK = 500 * 1024 * 1024
 const MAX_ENTRIES = 4000
 const MAX_MANIFEST = 8 * 1024 * 1024
@@ -45,6 +48,8 @@ const MAX_REF = 15 * 1024 * 1024
 const MAX_SCENES = 200
 const MAX_SETS = 20
 const FILE = /^[\w-]{1,64}\.(png|jpg|webp)$/
+const STICKER_FILE = /^[\w-]{1,64}\.(png|jpg|webp|gif)$/
+const MAX_STICKER = 8 * 1024 * 1024
 const ENTRY = /^[\w-]{1,40}$/
 const SETTINGS = ['style', 'styleNegative', 'promptRules', 'loras', 'voice', 'narratorVoice']
 const ENTRY_SETTINGS = ['lora', 'loraTrigger', 'loraStrength', 'voice']
@@ -58,7 +63,7 @@ const scriptsKey = scripts => JSON.stringify(cleanScripts(scripts).map(({ id: _i
 /** The parts asked for that exist as parts, sprites with their roster. */
 export function cleanParts(include) {
   const wanted = new Set((Array.isArray(include) ? include : []).filter(part => PARTS.includes(part)))
-  if (wanted.has('sprites')) wanted.add('roster')
+  if (wanted.has('sprites') || wanted.has('stickers')) wanted.add('roster')
   if (wanted.has('foes') || wanted.has('skills')) wanted.add('rules')
   return PARTS.filter(part => wanted.has(part))
 }
@@ -149,6 +154,21 @@ export function createCardPacks(store, { rulebooks, regex, look = null, cgs = nu
     }
     if (cgFiles.length) found.cgs = { count: cgFiles.length, files: cgFiles, groups }
 
+    // 表情包: the packs of the cast's members, with the pictures they have.
+    const stickerFiles = []
+    const packs = {}
+    for (const [entryId, pack] of Object.entries(await readStickers(store.dirs, cardId).catch(() => ({})))) {
+      if (!ids.has(entryId)) continue
+      const items = []
+      for (const item of pack.items) {
+        const file = item.file && STICKER_FILE.test(item.file) ? await picture(`stickers/${item.file}`, at(cardId, 'stickers', item.file)) : null
+        if (file) stickerFiles.push(file)
+        items.push(file ? item : { id: item.id, mood: item.mood })
+      }
+      packs[entryId] = { ...pack, items }
+    }
+    if (stickerFiles.length) found.stickers = { count: stickerFiles.length, files: stickerFiles, packs }
+
     const cover = card.coverArt ? await picture('cover.jpg', store.coverArtPath(cardId)) : null
     if (cover) found.cover = { count: 1, files: [cover] }
 
@@ -235,6 +255,7 @@ export function createCardPacks(store, { rulebooks, regex, look = null, cgs = nu
       ...(has('sprites') ? { sprites: found.sprites.sprites, expressions: found.sprites.expressions, ...(Object.keys(found.sprites.outfits).length ? { outfits: found.sprites.outfits } : {}) } : {}),
       ...(has('scenes') ? { scenes: found.scenes.scenes } : {}),
       ...(has('cgs') ? { cgs: found.cgs.groups } : {}),
+      ...(has('stickers') ? { stickers: found.stickers.packs } : {}),
       ...(has('cover') ? { cover: true } : {}),
       ...(has('look') ? { look: found.look.pictures } : {}),
       ...(has('rules') ? { rules: found.rules.rules } : {}),
@@ -307,7 +328,7 @@ export function createCardPacks(store, { rulebooks, regex, look = null, cgs = nu
   async function restore(cardId, pack) {
     const { manifest, file } = pack
     const parts = new Set(cleanParts(manifest.parts))
-    const arrived = { roster: 0, sprites: 0, scenes: 0, cgs: 0, cover: false, look: 0, rules: false, foes: 0, skills: 0, regexSets: 0, settings: false }
+    const arrived = { roster: 0, sprites: 0, scenes: 0, cgs: 0, stickers: 0, cover: false, look: 0, rules: false, foes: 0, skills: 0, regexSets: 0, settings: false }
     const image = async (name, max, kinds = ['png', 'jpg', 'webp']) => {
       const data = await file(name, max)
       return data && kinds.includes(imageKind(data)) ? data : null
@@ -410,6 +431,30 @@ export function createCardPacks(store, { rulebooks, regex, look = null, cgs = nu
         }
         arrived.cgs += (await cgs.bring(cardId, [{ name: clip(group?.name, 40), aliases: Array.isArray(group?.aliases) ? group.aliases : [], note: clip(group?.note, 80), motion: typeof group?.motion === 'string' ? group.motion : undefined, pictures }])).pictures
       }
+    }
+
+    // 表情包: a member's pack in the zip takes the place of the one they had, with the pictures that came.
+    if (parts.has('stickers')) {
+      const packs = await readStickers(store.dirs, cardId).catch(() => ({}))
+      for (const [entryId, value] of Object.entries(record(manifest.stickers))) {
+        if (!isRosterId(entryId) || !ids.has(entryId)) continue
+        const pack = cleanPack(value)
+        for (const item of pack.items) {
+          // Being drawn where it was exported is nothing here: no queue of this app's has it.
+          for (const key of ['state', 'error']) delete item[key]
+          const data = item.file ? await file(`stickers/${item.file}`, MAX_STICKER) : null
+          const kind = data ? imageKind(data) || (data.subarray(0, 4).toString('latin1') === 'GIF8' ? 'gif' : '') : ''
+          if (kind && item.file.endsWith(`.${kind}`)) {
+            await put('stickers', item.file, data)
+            arrived.stickers++
+          } else for (const key of ['file', 'source', 'backend', 'at']) delete item[key]
+        }
+        // The pictures of the pack it takes the place of, that the new one does not use, go with it.
+        const kept = new Set(pack.items.map(item => item.file).filter(Boolean))
+        for (const item of packs[entryId]?.items ?? []) if (STICKER_FILE.test(item.file ?? '') && !kept.has(item.file)) await rm(at(cardId, 'stickers', item.file), { force: true })
+        packs[entryId] = pack
+      }
+      await writeJson(at(cardId, 'stickers.json'), { packs })
     }
 
     if (parts.has('cover')) {

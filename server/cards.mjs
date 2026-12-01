@@ -6,6 +6,7 @@ import { inflateSync } from 'node:zlib'
 import { normalizeBook } from './worldbook.mjs'
 import { httpError, newId } from './store.mjs'
 import { normalizeScripts, withUniqueIds } from '../web/shared/regex.js'
+import { risuScripts } from '../web/shared/risu.js'
 import { DIRECT_CARD } from '../web/shared/basic.js'
 import { cleanPath, cleanStatusSpec, withoutLookRule } from '../web/shared/status.js'
 import { COVER_HIDE_SCRIPT, COVER_MARK, COVER_SCRIPT, cleanCover } from '../web/shared/cover.js'
@@ -13,6 +14,7 @@ import { msg } from './i18n.mjs'
 import { cleanPlots } from '../web/shared/plot.js'
 import { usesMvu } from './mvu.mjs'
 import { cleanHelperList, helperSummary } from './helper-scripts.mjs'
+import { runsOnPage } from '../web/shared/th-api.js'
 import { helperScriptsOf, schemaScript } from './schema.mjs'
 
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
@@ -269,7 +271,8 @@ export function normalizeCard(raw) {
     spec: str(raw.spec) || 'v1',
     book,
     // A look's pictures set for SillyTavern (forge/st-export.mjs withLookPictures) come off: here the look sets them itself.
-    regexScripts: withUniqueIds(normalizeScripts(extensions.regex_scripts)).filter(script => !covered || (script.id !== COVER_SCRIPT && script.id !== COVER_HIDE_SCRIPT)).map(script => (script.replaceString?.includes('.skinned{--pic-') ? { ...script, replaceString: withoutLookRule(script.replaceString) } : script)),
+    // A RisuAI card's regex after its SillyTavern ones (web/shared/risu.js).
+    regexScripts: withUniqueIds(normalizeScripts([...(Array.isArray(extensions.regex_scripts) ? extensions.regex_scripts : []), ...risuScripts(extensions.risuai?.customScripts, normalizeScripts(extensions.regex_scripts))])).filter(script => !covered || (script.id !== COVER_SCRIPT && script.id !== COVER_HIDE_SCRIPT)).map(script => (script.replaceString?.includes('.skinned{--pic-') ? { ...script, replaceString: withoutLookRule(script.replaceString) } : script)),
     // Character note inserted near the end of the context in SillyTavern; here: the tail of each turn.
     depthPrompt: str(extensions.depth_prompt?.prompt),
     // Tavern Helper scripts are not run; MVU behaviour is built in, and a schema among them is kept to (schema.mjs).
@@ -454,7 +457,7 @@ export function cardSummary(card) {
     regexScripts: Array.isArray(card.regexScripts) ? card.regexScripts.length : Number(card.regexScripts) || 0,
     helperScripts: card.helperScripts ?? 0,
     // Scripts the page runs while the card's chat is open, and 脚本按钮 above the input box (web/card-scripts.js).
-    pageScripts: Boolean(card.helperList?.some(item => item.on && (item.kind === 'custom' || (item.kind === 'hooks' && item.buttons?.length)))),
+    pageScripts: Boolean(card.helperList?.some(item => item.on && (runsOnPage(item) || (item.kind === 'hooks' && item.buttons?.length)))),
     hasSchema: Boolean(card.mvuSchema),
     // Replies end with an <UpdateVariable> block (the page offers 补写变量 when one does not).
     mvu: usesMvu(card, card.book ? [card.book] : []),
@@ -465,6 +468,8 @@ export function cardSummary(card) {
     favorite: card.favorite === true,
     // 衣柜 (wear.mjs): somebody in the cast has more than the usual outfit.
     wardrobe: Boolean(card.media?.roster?.some(entry => entry?.wardrobe?.length || entry?.wearPath)),
+    // 读小说 (novel-vn.mjs): a book's card, read in its own chat rather than played.
+    ...(card.novel ? { novel: true } : {}),
   }
 }
 

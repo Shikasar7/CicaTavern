@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import path from 'node:path'
-import { editPreset, expandMacros, exportPreset, importOwnPreset, isPresetJson, normalizePreset, placementsOf, presetDetail, renderPresetPrefix, renderPresetTail, renderPresetTailParts } from '../server/presets.mjs'
+import { cleanChoiceNames, editPreset, expandMacros, exportPreset, importOwnPreset, isPresetJson, normalizePreset, placementsOf, presetDetail, renderPresetPrefix, renderPresetTail, renderPresetTailParts } from '../server/presets.mjs'
 
 // The tests below look at 放进前缀 (the placement before imports defaulted to 同酒馆) unless they pick another.
 const inPrefix = (...args) => ({ ...normalizePreset(...args), postMode: 'prefix' })
@@ -308,4 +308,17 @@ test('同酒馆: the preset\'s 聊天中 @深度 entries deeper than 0 go to the
   const kept = renderPresetTailParts({ ...preset, postMode: 'turn' }, { card: CARD, persona: PERSONA, names: NAMES, input: '你好' })
   assert.deepEqual(kept.deep, [])
   assert.equal(kept.text, '深处的话。\n\n紧挨着的话。\n\n正文后写选项。')
+})
+
+test('选项的标签名或类名: kept on the preset as names, from a text or a list', () => {
+  assert.deepEqual(cleanChoiceNames('<抉择>、 .choice-item, next_step  next_step'), ['抉择', 'choice-item', 'next_step'])
+  assert.deepEqual(cleanChoiceNames(['ok', '<a b>', '1bad', 'x'.repeat(41)]), ['ok'])
+  assert.deepEqual(cleanChoiceNames(''), [])
+  const preset = normalizePreset({ prompts: [{ identifier: 'main', name: 'Main', content: 'x', role: 'system' }] }, '测试')
+  editPreset(preset, { choiceNames: '抉择 choice-item' })
+  assert.deepEqual(presetDetail(preset).choiceNames, ['抉择', 'choice-item'])
+  editPreset(preset, { name: '改名' })
+  assert.deepEqual(presetDetail(preset).choiceNames, ['抉择', 'choice-item'], 'other edits leave them')
+  editPreset(preset, { choiceNames: [] })
+  assert.deepEqual(presetDetail(preset).choiceNames, [])
 })

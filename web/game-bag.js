@@ -18,8 +18,9 @@ const asked = new Set()
  * @param deps - { el, api, toast, chat, tab (the page to open on), book, play (web/game-play.js), sound (web/game-sound.js), queue () → the turn's
  *   operations, addOp (op), fill (text), onBook (book), onMusic () (the tracks changed), onClose () }
  */
-export function openBag({ el, api, toast, chat, tab: firstTab = 'self', book: firstBook, play, sound, queue, addOp, fill, onBook, onMusic, onClose, faceFor = null, slab = null }) {
+export function openBag({ el, api, toast, chat: firstChat, tab: firstTab = 'self', book: firstBook, play, sound, queue, addOp, fill, onBook, onMusic, onClose, onChat = null, faceFor = null, slab = null }) {
   let book = firstBook
+  let chat = firstChat
   let tab = firstTab
   const body = el('div', { class: 'bag-body' })
   const tabs = el('div', { class: 'bag-tabs', role: 'tablist' })
@@ -70,6 +71,45 @@ export function openBag({ el, api, toast, chat, tab: firstTab = 'self', book: fi
     ]))] : []
   }
 
+  // 按角色定开局: a call to the helper on its way.
+  let reading = ''
+  async function setStart(action) {
+    reading = action
+    render()
+    try {
+      const view = await api(`/api/chats/${chat.id}/game/start`, { method: 'POST', body: { action } })
+      chat = onChat?.(view) ?? view
+      const held = sheet().startPick
+      toast(held ? t`开局：${play.START_TIERS()[held.tier]}` : t`开局改回卡上的了`)
+    } catch (error) {
+      toast(error.message)
+    } finally {
+      reading = ''
+      render()
+    }
+  }
+
+  /** 按角色定开局: how strong the player starts, and the way to have it read or rolled again while there has been no fight. */
+  function startRows(now) {
+    const held = now.startPick
+    const fought = Boolean(chat.fought) || Object.values(chat.path ?? []).some(node => node.battle)
+    if (fought && !held) return []
+    // An imported save carries its own progress: no start to change.
+    if (chat.path?.[0]?.game && !chat.path[0].game.startPick) return []
+    const button = (action, text, title) => el('button', { type: 'button', class: 'btn small', text: reading === action ? t`正在处理…` : text, title, disabled: Boolean(reading), onclick: () => setStart(action) })
+    const said = held ? [play.START_TIERS()[held.tier], held.rank].filter(Boolean).join(' · ') : ''
+    return [
+      el('h3', { text: t`开局` }),
+      held ? el('p', { class: 'bag-start' }, [el('b', { text: said }), held.reason ? el('span', { class: 'hint', text: t`：${held.reason}` }) : null]) : el('p', { class: 'hint', text: t`现在用的是卡上的开局。可以让辅助模型读你的角色设定，按你的强弱定等级、属性和技能。` }),
+      fought ? el('p', { class: 'hint', text: t`打过仗了，开局不能再改。` }) : el('div', { class: 'bag-actions bag-start-actions' }, held ? [
+        button('roll', t`再掷一次`, t`强弱和长短不变，重新掷属性点`),
+        button('read', t`重新读角色`, t`辅助模型再读一遍你的角色设定`),
+        button('card', t`改回卡上的`, t`用这张卡规则里设的开局`),
+      ] : [button('read', t`按我的角色定`, t`辅助模型读你的角色设定和这张卡，定强弱、属性长短和技能，数值由程序掷骰`)]),
+      !fought && chat.path.length > 1 ? el('p', { class: 'hint', text: t`故事已经开始了：改开局后，之后加的点、升的级和学会的技能都留着。` }) : null,
+    ]
+  }
+
   function selfPage() {
     const now = sheet()
     return [
@@ -98,7 +138,8 @@ export function openBag({ el, api, toast, chat, tab: firstTab = 'self', book: fi
       ...(grows() ? growth.practiceRows(now, book).map(item => el('p', { class: 'hint', text: t`${item.name}历练 ${item.held}/${item.needs}：检定成功会涨，攒满 +1` })) : []),
       grows() && book.growth?.power ? el('div', { class: 'bag-row' }, [el('span', { class: 'bag-name', text: t`战力` }), el('b', { text: String(raisesOn(book) ? raisedPower(now, book) : growth.powerOf(now, book)) })]) : null,
       now.skills.length ? el('h3', { text: said('skill', t`技能`) }) : null,
-      ...(now.skills.length && grows() ? growth.skillRows(el, now, book) : [now.skills.length ? el('p', { text: now.skills.join(t`、`) }) : null]),
+      ...(now.skills.length && grows() ? growth.skillRows(el, now, play.withOwn(book, now)) : [now.skills.length ? el('p', { text: now.skills.join(t`、`) }) : null]),
+      ...startRows(now),
       ...growth.perkSection({ el, who: now, book, seed: chat.id, word: said('perk', t`天赋`), act: take }),
       ...growth.formSection({ el, who: now, sheet: now, book, act, face: faceFor }),
       ...growth.gearSection({ el, who: now, sheet: now, book, act }),

@@ -378,6 +378,12 @@ li:hover .item-del, .item-del:focus-visible { opacity: 1; }
 .topbar #chat-thinking { flex-shrink: 0; max-width: 180px; }
 select.pill { appearance: none; padding-right: 28px; background-image: linear-gradient(45deg, transparent 50%, currentColor 50%), linear-gradient(135deg, currentColor 50%, transparent 50%); background-position: right 14px center, right 10px center; background-size: 4px 4px; background-repeat: no-repeat; }
 .pill.unset { border-style: dashed; }
+/* The top bar's pills put in order (app.js initPillOrder): right-click or a long press, then drag. */
+.topbar-pills > .pill { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+.topbar.pills-ordering, .topbar-pills.ordering { touch-action: none; }
+.topbar.pills-ordering .topbar-pills > .pill:not(.pill-order-done) { pointer-events: none; border-style: dashed; border-color: color-mix(in srgb, var(--accent) 70%, var(--line)); background-color: color-mix(in srgb, var(--accent) 10%, var(--surface)); color: var(--ink); }
+.topbar.pills-ordering .topbar-pills > .pill.dragging { border-style: solid; border-color: var(--accent); background: var(--accent-soft); color: var(--accent); box-shadow: var(--shadow-2); }
+.pill.pill-order-done { border-color: var(--accent); background: var(--accent); color: var(--accent-ink); }
 /* How full the chat's context is, inside the 压缩 pill (renderChat): tinted from the threshold on. */
 .ctx-use { font-variant-numeric: tabular-nums; opacity: .8; }
 .ctx-use::before { content: "·"; margin-right: 6px; }
@@ -456,6 +462,100 @@ select.pill { appearance: none; padding-right: 28px; background-image: linear-gr
 .msg.user { padding: 2px 0 2px 16px; border-left: 2px solid color-mix(in srgb, var(--accent) 55%, transparent); }
 .msg.user .msg-body { font: calc(15px * var(--story-scale))/calc(1.8 * var(--story-leading)) var(--ui); color: var(--ink); }
 .msg.user .msg-body p { margin: 0 0 .5em; }
+/* 群聊显示 (plans/27, web/group-chat.js): a line someone says as a bubble beside their face, what is told between the lines
+   staying the story's prose. The player's own messages are bubbles on the right. */
+.say { display: flex; align-items: flex-start; gap: 10px; margin: .35em 0 .7em; text-indent: 0; animation: rise .22s var(--ease); }
+.say.cont { margin-top: -.3em; }
+.say.cont .say-face { visibility: hidden; height: 0; }
+.say-face {
+  width: 36px; height: 36px; border-radius: 50%; flex: none; display: grid; place-items: center; margin-top: 2px;
+  font: 600 15px/1 var(--serif); color: #fff; background-color: hsl(var(--hue, 30) 42% 60%); background-repeat: no-repeat;
+  box-shadow: 0 0 0 1px var(--line-soft), 0 0 0 3px color-mix(in srgb, var(--accent) 14%, transparent);
+}
+.say-face.pic { background-color: var(--line); }
+.say-main { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; min-width: 0; max-width: min(80%, 34em); }
+.say-name { font: 600 12.5px/1.4 var(--serif); color: var(--muted); letter-spacing: .05em; }
+.say-name[data-face]::after { content: attr(data-face); margin-left: .6em; font-weight: 400; font-size: 11.5px; color: var(--faint); letter-spacing: 0; }
+.say-bubble {
+  padding: .32em .85em; border-radius: 4px 16px 16px 16px; background: var(--raised); border: 1px solid var(--line-soft);
+  box-shadow: var(--shadow-1); font-size: .95em; line-height: 1.75; overflow-wrap: anywhere;
+}
+.say.cont .say-bubble { border-radius: 16px; }
+/* 表情包 sent (web/group-chat.js stickerHtml): its picture on a white tile of its own, or its name in a dashed label. */
+.say[data-entry] > .say-face { cursor: pointer; }
+.say-sticker { display: grid; place-items: center; width: 116px; height: 116px; padding: 6px; border-radius: 14px; background: #fff; border: 1px solid var(--line-soft); box-shadow: var(--shadow-1); overflow: hidden; }
+.say-sticker img { max-width: 100%; max-height: 100%; object-fit: contain; }
+.say-sticker.missing { width: auto; height: auto; padding: .25em .8em; background: none; border: 1px dashed var(--line); box-shadow: none; color: var(--muted); font: 13px var(--ui); cursor: pointer; }
+.say-sticker.missing:hover { color: var(--accent); border-color: var(--accent); }
+.say-said { display: none; }
+.reading-bubbles .say-said { display: inline; }
+.reading-bubbles .say-sticker { display: none; }
+/* The 表情包 window (web/stickers.js). */
+.stickers-dialog { width: min(760px, 96vw); }
+.sticker-who { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0 12px; }
+.sticker-who-btn { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px 4px 4px; border: 1px solid var(--line); border-radius: 999px; background: none; color: var(--ink); font: 13px var(--ui); cursor: pointer; }
+.sticker-who-btn[aria-selected="true"] { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
+.sticker-who-btn small { color: var(--faint); }
+.sticker-who-face { width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; background: var(--line) center 12% / cover no-repeat; font-size: 11px; }
+.sticker-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 10px; margin: 8px 0 10px; }
+.sticker-cell { display: flex; flex-direction: column; gap: 4px; padding: 6px; border: 1px solid var(--line-soft); border-radius: 12px; background: var(--raised); }
+.sticker-cell.wanted { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft); }
+.sticker-cell-head { display: flex; align-items: center; gap: 4px; }
+.sticker-mood { flex: 1; min-width: 0; padding: 0; border: 0; background: none; color: var(--ink); font: 600 13px var(--ui); text-align: left; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sticker-x { width: 22px; height: 22px; border: 0; border-radius: 50%; background: none; color: var(--faint); cursor: pointer; }
+.sticker-x:hover { color: var(--warn); background: var(--accent-soft); }
+.sticker-pic { aspect-ratio: 1; display: grid; place-items: center; padding: 4px; border: 0; border-radius: 8px; background: #fff; cursor: pointer; overflow: hidden; }
+.sticker-pic img { max-width: 100%; max-height: 100%; object-fit: contain; }
+.sticker-empty { color: #8a857c; font-size: 12px; }
+.sticker-cell-tools { display: flex; gap: 4px; flex-wrap: wrap; }
+.sticker-add input { flex: 1; min-width: 0; }
+.sticker-pack.empty { padding: 18px 0; text-align: center; }
+/* 一键画 (plans/27 step 4): the pack's 画风 and words, the buttons that draw, and each slot's state. */
+.sticker-bar { flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: 6px; }
+.sticker-extra { flex: 1; min-width: 12em; }
+.sticker-lock { width: 22px; height: 22px; padding: 0; border: 0; border-radius: 50%; background: none; font-size: 11px; opacity: .45; cursor: pointer; }
+.sticker-lock.on, .sticker-lock:hover { opacity: 1; }
+.sticker-cell.busy .sticker-pic { background: repeating-linear-gradient(45deg, #fff 0 8px, #f3efe8 8px 16px); }
+.sticker-empty.failed { color: #b0442f; padding: 4px; text-align: center; overflow-wrap: anywhere; }
+.sticker-note { margin: 0; font-size: 11px; line-height: 1.4; color: var(--faint); }
+.sticker-busy { color: var(--accent); }
+/* 表情包 in the visual novel (web/vn.js showSticker): above the text box for a moment, then gone. */
+.vn-sticker {
+  position: absolute; z-index: 5; width: 108px; height: 108px; padding: 6px; display: grid; place-items: center; pointer-events: none;
+  border-radius: 16px; background: #fff; box-shadow: 0 6px 22px rgb(0 0 0 / .28); animation: vn-sticker-in .32s var(--ease) both;
+  transition: opacity .35s, transform .35s;
+}
+.vn-sticker img { max-width: 100%; max-height: 100%; object-fit: contain; }
+.vn-sticker.leaving { opacity: 0; transform: translateY(6px) scale(.96); }
+@keyframes vn-sticker-in { from { opacity: 0; transform: translateY(10px) scale(.8); } }
+@media (max-width: 560px) { .vn-sticker { width: 84px; height: 84px; } }
+/* A bubble's line keeps its quote marks for reading aloud and copying, out of sight; it reads in ink, not as a quote. */
+.say-bubble .qm { font-size: 0; }
+.say-bubble .q { color: inherit; }
+.say-bubble:empty::after { content: '…'; color: var(--faint); letter-spacing: .2em; }
+.say.open .say-bubble { border-style: dashed; }
+.say.me { flex-direction: row-reverse; }
+.say.me .say-main { align-items: flex-end; }
+.say.me .say-bubble, .msg.user.grouped .msg-body { background: color-mix(in srgb, var(--accent) 16%, var(--raised)); border: 1px solid color-mix(in srgb, var(--accent) 30%, var(--line-soft)); }
+.say.me .say-bubble { border-radius: 16px 4px 16px 16px; }
+.msg.user.grouped { padding: 0; border-left: 0; }
+.msg.user.grouped .msg-head { flex-direction: row-reverse; }
+.msg.user.grouped .msg-body { width: fit-content; max-width: min(80%, 34em); margin-left: auto; padding: .4em .9em; border-radius: 16px 4px 16px 16px; box-shadow: var(--shadow-1); }
+.msg.user.grouped .msg-body p:last-child { margin-bottom: 0; }
+/* A reply drawn as a group chat is everyone's: no card's face and name above it (app.js renderNode), nor the row when that was all. */
+.msg.grouped > .msg-head:empty { display: none; }
+/* 复制 and 导出文本 read each bubble as 名字：台词 (group-chat.js readingBubbles). */
+.reading-bubbles .say-name { display: none; }
+/* 复制, 导出文本 and 朗读 read the words, not the face's letter beside them (nor, read aloud, the name or a sticker's label). */
+.reading-bubbles .say-face, .reading-aloud .say-face, .reading-aloud .say-name, .reading-aloud .say-sticker, .reading-aloud .say-said { display: none; }
+@media (max-width: 560px) {
+  .say { gap: 8px; }
+  .say-face { width: 32px; height: 32px; font-size: 13px; }
+  .say-main, .msg.user.grouped .msg-body { max-width: 84%; }
+  .say-name[data-face]::after { content: none; }
+  .say-sticker:not(.missing) { width: 96px; height: 96px; }
+  .sticker-grid { grid-template-columns: repeat(3, 1fr); }
+}
 .card-frame { display: block; width: 100%; border: 0; margin: 6px 0; background: transparent; color-scheme: normal; }
 /* A frame not made yet (web/render.js frameSlot): its place, at the height it had. */
 .frame-slot { display: block; width: 100%; margin: 6px 0; }
@@ -2656,6 +2756,16 @@ select.pill { appearance: none; padding-right: 28px; background-image: linear-gr
 .battle-row:hover:not(:disabled) b { color: var(--gold); }
 .battle-row:disabled { opacity: .42; cursor: default; }
 .battle-cost { grid-column: 3; font-size: 13px; color: var(--gold); }
+/* 倍率: a button for each, under what the skill does. */
+.battle-row.levelled { cursor: default; }
+.battle-row.levelled .battle-detail { grid-column: 2 / -1; }
+.battle-levels { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
+.battle-level { min-width: 72px; display: flex; flex-direction: column; align-items: center; gap: 0; padding: 4px 10px; border: 1px solid rgb(var(--gold-c) / .4); background: rgb(var(--gold-c) / .06); color: rgb(var(--bone-c) / .8); font: 12px/1.35 var(--serif); cursor: pointer; transition: background .2s, border-color .2s; }
+.battle-level b { font-size: 15px; letter-spacing: 0; }
+.battle-level small { font-size: 11px; }
+.battle-level .battle-cost { font-size: 11px; }
+.battle-level:hover:not(:disabled) { border-color: var(--gold); background: rgb(var(--gold-c) / .16); }
+.battle-level:disabled { opacity: .42; cursor: default; }
 .battle-back { min-height: 40px; margin-top: 4px; width: 100%; border: 0; background: none; color: rgb(var(--bone-c) / .72); font: 14px var(--serif); letter-spacing: .2em; cursor: pointer; }
 .battle-back:hover { color: var(--gold); }
 .battle-hint { margin: 4px 0; text-align: center; font-size: 16px; letter-spacing: .14em; color: var(--gold); }
@@ -3140,6 +3250,20 @@ details.game-foe > .row.end { margin: 4px 0 8px; }
 .hint.rarity-rare { color: #4a86c8; }
 .hint.rarity-epic { color: #c08a2e; }
 .game-adds { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; }
+/* 自定义数值 (plans/26): a skill's own numbers, folded under its row. */
+.game-skill-box + .game-skill-box { margin-top: 2px; }
+.game-tune { margin: -4px 0 10px; padding: 0 0 6px 12px; border-left: 2px solid var(--line); font-size: 13px; }
+.game-tune > summary { cursor: pointer; color: var(--muted); padding: 4px 0; }
+.game-tune-fields { display: flex; flex-wrap: wrap; gap: 8px 14px; margin: 6px 0; }
+.game-tune-field { display: inline-flex; flex-direction: column; align-items: flex-start; gap: 2px; color: var(--muted); }
+.game-tune-number { width: 8em; }
+.game-tune-level .game-tune-field { flex-direction: row; align-items: center; gap: 6px; }
+.game-tune-level { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 4px 0; color: var(--muted); }
+.game-skill-guide { margin: 6px 0 10px; font-size: 13px; }
+.game-skill-guide > summary { cursor: pointer; color: var(--accent); }
+.game-skill-guide dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 12px; margin: 4px 0 8px; }
+.game-skill-guide dt { font-weight: 600; }
+.game-skill-guide dd { margin: 0; color: var(--muted); }
 .game-adds select { max-width: 9em; }
 .game-gift { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
 .game-gifts { gap: 6px 12px; }
@@ -3304,6 +3428,7 @@ html[data-ui-lang="en"] .roll-tier { font-size: 42px; }
 .memory-entry.editing { display: flex; flex-direction: column; gap: 6px; }
 .memory-entry.editing textarea { width: 100%; min-height: 5em; }
 #memory-book.busy { border-style: dashed; }
+#chat-group[aria-pressed="true"] { border-color: color-mix(in srgb, var(--accent) 55%, var(--line)); background: var(--accent-soft); color: var(--accent); }
 /* 隐藏这一轮: kept and shown, not sent. */
 .msg.hidden-round > :not(.msg-tools):not(.msg-fixes):not(.msg-head), .msg.hidden-round > .msg-head > :not(.hidden-tag) { opacity: .45; }
 .msg-head .hidden-tag { margin-left: 4px; }
@@ -3429,6 +3554,9 @@ html[data-ui-lang="en"] .roll-tier { font-size: 42px; }
 /* Script windows put away with something still on them: a chip each to bring them back (web/card-scripts.js drawChips). */
 .script-chips { position: fixed; right: 12px; bottom: var(--dock-bottom, 124px); z-index: 59; display: flex; flex-direction: column; align-items: flex-end; gap: 6px; max-width: min(260px, calc(100vw - 24px)); }
 .script-chips[hidden] { display: none; }
+.script-chips { touch-action: none; }
+.script-chips.moved { left: var(--chips-x); top: var(--chips-y); right: auto; bottom: auto; }
+.script-chips.dragging .script-chip { cursor: grabbing; box-shadow: 0 8px 22px rgba(0, 0, 0, .26); }
 /* The edges and corners a floating panel is resized by (web/resize-grips.js): thin along the edges, larger at the corners. */
 .rs-grip { position: absolute; z-index: 3; touch-action: none; }
 .rs-n, .rs-s { left: 14px; right: 14px; height: 6px; cursor: ns-resize; }
@@ -3629,6 +3757,13 @@ dl.usage dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; 
 .greeting-foot { display: flex; align-items: center; gap: 8px; margin-top: 6px; }
 .greeting-use { margin-left: auto; color: var(--accent); }
 @media (max-width: 560px) { .greeting-text { -webkit-line-clamp: 3; } }
+/* 上下文分项 in 查看提示词 (web/app.js showPromptParts): each part's size, a bar against the biggest. */
+.prompt-parts { display: grid; gap: 8px; margin-bottom: 8px; }
+.prompt-part-head { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 12px; font-size: 13px; }
+.prompt-part-name { overflow-wrap: anywhere; }
+.prompt-part-size { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.prompt-part-bar { height: 6px; border-radius: 3px; background: var(--line-soft); overflow: hidden; margin-top: 3px; }
+.prompt-part-bar > span { display: block; height: 100%; border-radius: 3px; background: var(--accent); }
 .prompt { background: var(--surface); border: 1px solid var(--line-soft); border-radius: 12px; padding: 12px; max-height: calc(32vh / var(--page-zoom)); overflow: auto; white-space: pre-wrap; font: 12px/1.6 var(--mono); }
 
 .toast {
@@ -3785,8 +3920,18 @@ dl.usage dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; 
 .preset-scripts { margin: 12px 28px 0; padding: 10px 14px; border: 1px solid var(--line-soft); border-radius: 10px; }
 .preset-scripts > summary { cursor: pointer; font-weight: 600; }
 .preset-scripts > .hint { margin: 8px 0; }
+.preset-scripts > .preset-choice-row { flex-wrap: nowrap; }
+.preset-choice-row input { flex: 1 1 auto; min-width: 0; }
+.preset-scripts > .preset-choice-offer { flex-wrap: wrap; align-items: center; margin-top: 8px; gap: 4px 6px; }
 .preset-scripts > .row { display: flex; flex-wrap: wrap; gap: 8px; }
 .pscript-list { list-style: none; padding: 0; margin: 10px 0 0; display: grid; gap: 10px; }
+/* 酒馆助手脚本 (web/global-scripts.js): the preset window's script rows, each with 删除 and its code to read. */
+.global-scripts .pscript-list { margin: 12px 0; }
+.global-scripts .gs-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.global-scripts .pscript .hint { margin: 4px 0 0; }
+.global-scripts .gs-code-box { margin-top: 4px; font-size: 13px; }
+.global-scripts .gs-code-box > summary { cursor: pointer; color: var(--muted); }
+.global-scripts .gs-code { max-height: 40vh; overflow: auto; margin: 6px 0 0; padding: 8px 10px; border: 1px solid var(--line-soft); border-radius: 8px; font-size: 12px; white-space: pre-wrap; word-break: break-all; }
 .dialog label.pscript-head { display: flex; flex-direction: row; align-items: center; gap: 8px; margin: 0; font-size: 13px; color: var(--ink); }
 .pscript-name { font-weight: 600; overflow-wrap: anywhere; }
 .pscript .hint { margin: 2px 0 0 0; overflow-wrap: anywhere; }
@@ -4482,6 +4627,31 @@ button.chip.on { background: var(--accent); border-color: var(--accent); color: 
 .gallery-sprite-tools { margin-left: auto; display: flex; gap: 6px; }
 .gallery-sprite > .gallery-grid { max-height: none; margin: 0; padding: 2px 10px 10px; grid-template-columns: repeat(auto-fill, minmax(112px, 1fr)); }
 .gallery-sprite .gallery-item img { object-fit: contain; }
+
+/* 设置 → 更多 → 使用空间 (web/storage.js) */
+.storage-body { max-height: min(64vh, 680px); overflow-y: auto; margin: 10px 0; display: flex; flex-direction: column; gap: 6px; padding: 2px; }
+.storage-body h3 { margin: 12px 0 2px; font-size: 0.95rem; }
+.storage-total { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; margin: 0; }
+.storage-total .muted { overflow-wrap: anywhere; }
+.storage-line { display: grid; grid-template-columns: minmax(0, 1fr) minmax(48px, 30%) 5.5em 3.6em; align-items: center; gap: 10px; min-height: 28px; }
+.storage-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.storage-size { text-align: right; font-variant-numeric: tabular-nums; }
+.storage-bar { height: 6px; border-radius: 3px; background: var(--line-soft); overflow: hidden; }
+.storage-bar > i { display: block; height: 100%; border-radius: inherit; background: var(--accent); }
+.storage-card { border: 1px solid var(--line-soft); border-radius: 10px; background: var(--raised); }
+.storage-card > summary { padding: 6px 12px; cursor: pointer; list-style: none; }
+.storage-card > summary::-webkit-details-marker { display: none; }
+.storage-card[open] > summary { border-bottom: 1px solid var(--line-soft); }
+.storage-card > summary .storage-name { font-weight: 600; }
+.storage-note { display: block; margin-top: -2px; }
+.storage-inner { padding: 4px 12px 10px; display: flex; flex-direction: column; gap: 8px; }
+.storage-group h4 { margin: 4px 0; font-size: 0.85rem; color: var(--muted); font-weight: 500; }
+.storage-chat + .storage-chat { border-top: 1px dashed var(--line-soft); padding-top: 4px; margin-top: 4px; }
+@media (max-width: 560px) {
+  .storage-line { grid-template-columns: minmax(0, 1fr) 5em 3.6em; }
+  .storage-line > .storage-bar { display: none; }
+  .storage-name { white-space: normal; }
+}
 #image-prompt { width: 100%; font: 13px/1.6 var(--mono); margin-bottom: 14px; resize: vertical; }
 #image-shots { display: grid; gap: 8px; margin-bottom: 14px; }
 #image-shots[hidden] { display: none; }
@@ -5002,6 +5172,21 @@ details.turn-table summary { font-size: 12px; color: var(--muted); cursor: point
 .forge-refbar .ce-refs { margin-bottom: 0; }
 .forge-refbar .ce-ref-text { margin: 6px 0 0; background: var(--surface); }
 .forge-attach-row { display: flex; align-items: center; gap: 10px; }
+/* 创作角色卡 start page: where a card can start from (web/forge.js sourceTile). */
+.forge-sources { display: flex; flex-direction: column; gap: 8px; }
+.forge-sources-head { display: flex; align-items: baseline; gap: 10px; margin: 4px 0 0; font-size: 13px; font-weight: 600; color: var(--muted); }
+.forge-sources-head .hint { font-weight: 400; }
+.forge-source-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 8px; }
+.forge-source { display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px; text-align: left; border: 1px solid var(--line); border-radius: 12px; background: var(--raised); color: inherit; font: inherit; cursor: pointer; transition: border-color .15s, background-color .15s, transform .15s; }
+.forge-source:hover { border-color: color-mix(in srgb, var(--accent) 55%, var(--line)); background: color-mix(in srgb, var(--accent) 6%, var(--raised)); }
+.forge-source:active { transform: translateY(1px); }
+.forge-source:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.forge-source-icon { flex: none; display: grid; place-items: center; width: 32px; height: 32px; border-radius: 9px; background: var(--accent-soft); color: var(--accent); }
+.forge-source-icon svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.forge-source-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.forge-source-text b { font-size: 14px; }
+.forge-source-text span { font-size: 12px; line-height: 1.45; color: var(--muted); }
+@media (prefers-reduced-motion: reduce) { .forge-source { transition: none; } }
 .forge-study-list { display: flex; flex-direction: column; gap: 4px; margin: 2px 0 6px; }
 .forge-study { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .forge-study .hint { flex: 1 1 14em; margin: 0; }
@@ -5022,6 +5207,19 @@ details.turn-table summary { font-size: 12px; color: var(--muted); cursor: point
 .dialog .forge-source-row label { display: flex; flex-direction: row; flex-wrap: wrap; align-items: center; gap: 8px 10px; margin: 0; font-size: 13.5px; color: var(--ink); }
 .dialog .forge-source-row select { flex: 1 1 14em; min-width: 0; font-size: 13px; padding: 5px 8px; }
 .forge-source-row .hint { margin: 6px 0 0; }
+/* 穿书: the books picked, each with its detail, and what they come to */
+.forge-cross-list { list-style: none; margin: 0 0 12px; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.forge-cross .forge-cross-list { margin: 8px 0; }
+.forge-cross-book { padding: 8px 12px; border: 1px solid var(--line-soft); border-radius: 10px; }
+.forge-cross-name { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 10px; font-size: 13.5px; }
+.forge-cross-name .btn { margin-left: auto; }
+.forge-cross-tiers { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 0; }
+.forge-book-tier:not(:first-child) { margin-top: 10px; }
+.forge-book-tier .hint { margin: 6px 0 0; }
+.forge-cross-book .hint { margin: 6px 0 0; }
+.forge-cross-totals { margin: 0 0 12px; padding: 8px 12px; border-radius: 10px; border: 1px dashed var(--line-soft); font-size: 13px; line-height: 1.7; }
+.forge-cross-totals p { margin: 0; }
+.forge-cross-warn { color: var(--warn); }
 .forge-actions .grow { flex: 1; }
 /* 对话修改 → 附文件 / 读对话 */
 .ce-refs { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; margin-bottom: 6px; }
@@ -5636,10 +5834,24 @@ details.turn-table summary { font-size: 12px; color: var(--muted); cursor: point
 /* In a row, not the column a dialog's label is. */
 .book-novel-limit, .dialog .book-novel-limit { display: flex; flex-direction: row; flex-wrap: wrap; align-items: center; gap: 6px; margin: 0 0 8px; font-size: 13px; color: var(--muted); }
 .dialog .book-novel-limit input { width: 5.5em; font-size: 13px; padding: 4px 8px; }
+.dialog .book-novel-limit input[type="checkbox"], .book-novel-limit input[type="checkbox"] { width: auto; padding: 0; margin: 0; flex: none; }
+/* The words after a box or a number stay beside it and wrap there, rather than dropping whole to a line of their own. */
+.book-novel-limit > span:last-child { flex: 1 1 14em; min-width: 0; }
 .book-novel-actions { align-items: center; gap: 8px; }
 .dialog .book-novel-limit select { font-size: 13px; padding: 4px 8px; max-width: 16em; }
 .dialog textarea.book-novel-digest { width: 100%; box-sizing: border-box; margin: 0 0 8px; font-size: 13px; line-height: 1.7; resize: vertical; }
 .book-novel-save { gap: 8px; margin-bottom: 10px; }
+.read-model { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin: 0 0 10px; }
+.read-model-head { font-size: 13.5px; font-weight: 600; }
+.read-model-quick { display: flex; flex-wrap: wrap; gap: 6px; }
+.read-model .read-model-quick .btn { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.read-model select { flex: 0 1 16em; min-width: 0; font-size: 13px; padding: 4px 6px; }
+.read-model > .hint { flex-basis: 100%; margin: 0; }
+.book-novel-tiers { margin: 2px 0 12px; }
+.book-novel-tiers > p { margin: 0 0 6px; }
+.book-novel-tiers .forge-cross-tiers { margin: 0 0 6px; }
+.book-novel-tiers .book-novel-actions { align-items: center; gap: 8px; margin: 0 0 6px; }
+.book-novel-short summary { cursor: pointer; font-size: 13px; }
 .dialog .book-novel-save input { flex: 1 1 200px; min-width: 0; font-size: 13.5px; padding: 6px 8px; }
 .book-novel-group { margin: 6px 0; border-top: 1px solid var(--line-soft); padding-top: 6px; }
 .book-novel-group > summary { cursor: pointer; font-weight: 600; }
@@ -7297,3 +7509,53 @@ label.cast-voice, .dialog label.cast-voice { display: grid; grid-template-column
 .vn-plot-end-tools .vn-btn.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
 @keyframes vn-plot-end { from { opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { .vn-plot-end { animation: none; } }
+
+/* 读小说 (web/novel-vn.js): the window a novel is imported from, and its 目录. */
+.novel-vn-dialog { width: min(640px, calc(calc(100vw / var(--page-zoom)) - 32px)); display: flex; flex-direction: column; }
+.novel-vn-dialog[open] { display: flex; }
+.novel-vn-dialog h2 { margin: 0 0 10px; }
+.novel-vn-body { display: flex; flex-direction: column; gap: 4px; min-height: 0; overflow-y: auto; font-size: 13.5px; line-height: 1.7; }
+.novel-vn-body > p { margin: 0 0 6px; }
+.dialog .novel-vn-row { flex-direction: row; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 0 8px; font-size: 13px; color: var(--muted); }
+.dialog .novel-vn-row > span:first-child { flex: none; min-width: 5em; }
+.dialog .novel-vn-row input[type="text"], .dialog .novel-vn-row select { flex: 1; min-width: 0; }
+.dialog .novel-vn-row input[type="number"] { width: 5.5em; flex: none; }
+.dialog .novel-vn-row.check > span { min-width: 0; flex: 1; }
+.novel-vn-peek { margin: 0 0 8px; padding: 8px 12px 8px 30px; border: 1px solid var(--line-soft); border-radius: 10px; font-size: 13px; }
+.novel-vn-peek li { display: flex; justify-content: space-between; gap: 12px; }
+.novel-vn-chapters { list-style: none; margin: 0 0 8px; padding: 0; max-height: calc(48 * var(--dvh) / var(--page-zoom)); overflow-y: auto; border: 1px solid var(--line-soft); border-radius: 10px; }
+.novel-vn-chapter { display: flex; align-items: center; gap: 8px; padding: 2px 8px 2px 2px; border-bottom: 1px solid var(--line-soft); font-size: 13px; }
+.novel-vn-chapter:last-child { border-bottom: 0; }
+.novel-vn-chapter .btn.small { flex: none; }
+/* 画图进度 (web/vn.js openProgress): what is drawn, waits, was drawn, failed. */
+.vn-progress-dialog { width: min(560px, calc(calc(100vw / var(--page-zoom)) - 32px)); }
+.vn-progress-dialog h2 { margin: 0 0 8px; }
+.vn-progress { display: flex; flex-direction: column; gap: 6px; max-height: calc(70 * var(--dvh) / var(--page-zoom)); overflow-y: auto; }
+.vn-progress h3 { margin: 6px 0 0; font-size: 13px; color: var(--muted); font-weight: 600; }
+.vn-progress-list { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line-soft); border-radius: 10px; }
+.vn-progress-row { display: flex; align-items: center; gap: 8px; min-height: 34px; padding: 4px 10px; border-bottom: 1px solid var(--line-soft); font-size: 13px; }
+.vn-progress-row:last-child { border-bottom: 0; }
+.vn-progress-row b { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+.vn-progress-row .hint { flex: none; max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vn-progress-row.busy { background: var(--accent-soft); }
+.vn-progress-row.bad b { color: var(--bad); }
+.vn-progress-row.ok b { color: var(--muted); }
+.vn-progress-kind { flex: none; padding: 1px 7px; border-radius: 999px; background: var(--raised); color: var(--muted); font-size: 11px; }
+.vn-progress-n { flex: none; min-width: 1.4em; color: var(--muted); font-variant-numeric: tabular-nums; text-align: right; }
+.novel-vn-chapter.current { background: var(--accent-soft); }
+.novel-vn-open { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 8px; padding: 6px 8px; border: 0; background: none; color: var(--ink); font: inherit; text-align: start; cursor: pointer; border-radius: 8px; }
+.novel-vn-open:hover { background: color-mix(in srgb, var(--ink) 6%, transparent); }
+.novel-vn-chapter:not(.read) .novel-vn-title { color: var(--muted); }
+.novel-vn-n { flex: none; min-width: 2.2em; color: var(--faint); font-variant-numeric: tabular-nums; }
+.novel-vn-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.novel-vn-state { flex: none; padding: 0 6px; border-radius: 6px; font-size: 12px; color: var(--muted); background: color-mix(in srgb, var(--ink) 6%, transparent); }
+.novel-vn-state.done { color: var(--accent); background: var(--accent-soft); }
+.novel-vn-state.failed { color: var(--danger, #b4483c); }
+.novel-vn-more { margin: 0 0 8px; }
+.novel-vn-more summary { cursor: pointer; margin-bottom: 8px; color: var(--muted); font-size: 13px; }
+.novel-vn-people ul { margin: 0; padding-left: 18px; font-size: 13px; }
+.novel-vn-people li b { margin-right: 8px; }
+.novel-vn-status { display: flex; align-items: center; gap: 8px; }
+@media (max-width: 780px), (max-width: 1024px) and (hover: none), (max-width: 1024px) and (any-pointer: coarse) {
+  .pane-actions .novel-vn-start { grid-column: span 2; padding-block: 8px; }
+}

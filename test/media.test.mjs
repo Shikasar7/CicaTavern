@@ -7,7 +7,7 @@ import path from 'node:path'
 import { baseName, normalizeCard, previousVersion } from '../server/cards.mjs'
 import { createChat } from '../server/chats.mjs'
 import { deflateRawSync } from 'node:zlib'
-import { checkWorkflow, cleanCardMedia, cleanMedia, cleanNaiToken, cleanNaiUrl, cleanPrompt, clipTypeOf, comfyFailure, comfyRefusal, createMedia, fillWorkflow, fitSize, imagePromptRequest, imageSize, lorasFor, modelFamily, pictureSize, simpleWorkflow, sizeNodes, unzipFirst, withLora, withNegative, withTrigger } from '../server/media.mjs'
+import { aspectRatio, checkWorkflow, cleanCardMedia, cleanImageSizes, cleanMedia, cleanNaiToken, cleanNaiUrl, cleanPrompt, clipTypeOf, comfyFailure, comfyRefusal, createMedia, fillWorkflow, fitSize, imagePromptRequest, imageSize, lorasFor, modelFamily, pictureSize, sceneryPromptRequest, simpleWorkflow, sizeNodes, unzipFirst, withLora, withNegative, withTrigger } from '../server/media.mjs'
 import { normalizeProvider } from '../server/providers.mjs'
 import { createStore } from '../server/store.mjs'
 
@@ -166,12 +166,30 @@ test('media helpers: settings validation, prompt request, prompt cleanup, workfl
   assert.equal(media.ttsUrl, 'http://127.0.0.1:8765')
   assert.equal(media.bogus, undefined)
   assert.equal(cleanMedia({ imageShape: 'big' }).imageShape, 'square')
+  // 尺寸: each 画图方式's usual, all within 1MP, or set per shape.
+  assert.equal(media.imageSizeMode, 'auto')
+  assert.equal(imageSize('openai', 'portrait', media), '1024x1536', 'auto: the usual')
+  assert.equal(imageSize('openai', 'portrait', { imageSizeMode: 'onemp' }), '832x1216', '1MP: a paid relay charges for more')
+  const custom = cleanMedia({ imageSizeMode: 'custom', imageSizes: { portrait: ' 768 × 1344 ', landscape: '1536*640', square: '' } })
+  assert.deepEqual(custom.imageSizes, { square: '1024x1024', portrait: '768x1344', landscape: '1536x640' }, 'written loosely, a blank one the usual')
+  assert.equal(imageSize('novelai', 'portrait', custom), '768x1344')
+  assert.equal(imageSize('comfy', 'landscape', { ...custom, imageSizeMode: 'auto' }), '1216x832', 'kept, but not used unless chosen')
+  assert.throws(() => cleanImageSizes({ portrait: '100x2000' }), /256 到 4096/)
+  assert.throws(() => cleanImageSizes({ portrait: 'tall' }), /宽x高/)
+  assert.equal(cleanMedia({ imageSizeMode: 'huge' }).imageSizeMode, 'auto')
+  assert.equal(aspectRatio({ imageShape: 'portrait' }), '2:3')
+  assert.equal(aspectRatio({ imageShape: 'landscape', imageSizeMode: 'custom', imageSizes: { landscape: '1920x1080' } }), '16:9', 'Gemini: the nearest ratio it takes')
   assert.throws(() => cleanMedia({ comfyUrl: 'not a url' }), /ComfyUI/)
 
   const request = imagePromptRequest({ card: { description: '短黑发', personality: '' }, names: { char: '林雪', user: '我' }, reply: '她敬了个礼。', input: '我看着她', state: { 场景: '客厅' }, style: '日系动画', promptStyle: 'tags' })
   assert.match(request.system, /comma-separated/)
   assert.match(request.messages[0].content, /<character name="林雪">[\s\S]*短黑发[\s\S]*<variables>[\s\S]*客厅[\s\S]*<art_style>日系动画[\s\S]*<latest_passage>\n她敬了个礼。[\s\S]*TASK: write an image-generation prompt/, 'the task comes last, after the story')
   assert.equal(request.maxTokens, 460)
+  // No thinking: a model that thinks first spends the short cap on it.
+  assert.deepEqual(request.reasoning, { thinking: 'off', effort: 'low' })
+  const scenery = sceneryPromptRequest({ place: '旧书店', promptStyle: 'tags' })
+  assert.deepEqual(scenery.reasoning, { thinking: 'off', effort: 'low' })
+  assert.match(scenery.messages[0].content, /no sunbeams/, 'a night laid over it does not show a sunny day through')
   assert.equal(cleanPrompt('Prompt: "a cat"'), 'a cat')
   assert.equal(cleanPrompt('<think>hmm</think>Here is the prompt:\n\na girl saluting\n\nThis captures the moment when…'), 'a girl saluting', 'thinking, preamble and commentary go')
   const rambling = cleanPrompt(`${'word '.repeat(60)}end. ${'more '.repeat(60)}`)
@@ -635,6 +653,11 @@ test('scenery (视觉小说 backgrounds): landscape, nobody in it, no reference 
   assert.equal(fake.seen.some(r => r.url === '/v1/images/edits'), false)
   const generated = fake.seen.findLast(r => r.url === '/v1/images/generations').json
   assert.equal(generated.size, '1536x1024')
+  // 都在 1MP 以内: the images API gets the smaller wide size (a relay that charges above 1MP).
+  await store.saveSettings({ media: cleanMedia({ imageSizeMode: 'onemp' }, (await store.getSettings()).media) })
+  await media.drawScenery({ cardId: card.id, place: '旧城茶馆二楼', lore: '临窗的雅座，挂着竹帘' })
+  assert.equal(fake.seen.findLast(r => r.url === '/v1/images/generations').json.size, '1216x832')
+  await store.saveSettings({ media: cleanMedia({ imageSizeMode: 'auto' }, (await store.getSettings()).media) })
   const asked = fake.seen.findLast(r => r.url === '/v1/chat/completions').json.messages.at(-1).content
   assert.match(asked, /<place name="旧城茶馆二楼">\n临窗的雅座/)
   assert.match(asked, /no people/i)
@@ -870,6 +893,7 @@ test('fitSize, withNegative and lorasFor', () => {
   assert.deepEqual(fitSize(efficient, 832, 1216)[1].inputs, { empty_latent_width: 832, empty_latent_height: 1216 })
   const placed = { 5: { class_type: 'EmptyLatentImage', inputs: { width: '{{width}}', height: '{{height}}' } } }
   assert.deepEqual(fitSize(placed, 832, 1216), placed, 'filled with the size as it is')
+  assert.deepEqual(fitSize(sd15, 768, 1344, true)[5].inputs, { width: 768, height: 1344, batch_size: 1 }, '自定义尺寸: drawn as set')
   assert.deepEqual(fitSize({ 2: { class_type: 'ImageScale', inputs: { width: 512, height: 512 } } }, 832, 1216)[2].inputs, { width: 512, height: 512 }, 'not a latent: left alone')
 
   const sampled = { 3: { class_type: 'KSampler', inputs: { negative: ['7', 0] } }, 7: { class_type: 'CLIPTextEncode', inputs: { text: 'lowres, ' } } }
@@ -1372,6 +1396,17 @@ test('NovelAI through another address: a relay that takes its own requests, with
   assert.ok(fake.seen.some(r => r.url === '/nairelay/ai/generate-image'), 'sent to the relay')
   await assert.rejects(media.naiCheck(''), /查不了订阅和额度/, 'no account to look up there: said so')
   await assert.rejects(media.naiCheck('', ''), /不认这个令牌/, 'the address in the box, not the saved one')
+  assert.equal(fake.seen.find(r => r.url === '/nairelay/ai/generate-image').json.parameters.width, 1024, 'square as usual')
+  // A key belongs to its address: the same one saved again keeps it, another drops it.
+  assert.equal((await media.setNaiUrl(`${fake.base}/nairelay`)).hasToken, true)
+  assert.deepEqual(await media.setNaiUrl(`${fake.base}/other`), { hasToken: false, tokenHint: '', url: `${fake.base}/other` })
+  await media.setNaiUrl(`${fake.base}/nairelay`)
+  await media.setNaiToken('relay-key-0123456789')
+  // 自定义尺寸: in NovelAI's steps of 64.
+  await store.saveSettings({ media: cleanMedia({ imageShape: 'portrait', imageSizeMode: 'custom', imageSizes: { portrait: '770x1350' } }, (await store.getSettings()).media) })
+  await media.generateImage(chat, 'root', '1girl')
+  const sized = fake.seen.filter(r => r.url === '/nairelay/ai/generate-image').at(-1).json.parameters
+  assert.deepEqual([sized.width, sized.height], [768, 1344])
   // The token cleared, the address stays; both cleared, nothing is left.
   assert.deepEqual(await media.setNaiToken(''), { hasToken: false, tokenHint: '', url: `${fake.base}/nairelay` })
   assert.deepEqual(await media.setNaiUrl(''), { hasToken: false, tokenHint: '', url: '' })

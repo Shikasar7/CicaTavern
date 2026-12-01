@@ -5,6 +5,8 @@
 // the book has on the things that entry is about, for that request only. Saving, the book's other entries go into
 // the card's own worldbook as they are, found by name: nothing writes several hundred entries over again.
 
+import { tierEntries } from './tiers.mjs'
+
 const keyOf = name => String(name ?? '').replace(/\s+/g, '').toLowerCase()
 const namesOf = entry => [entry.name, ...(entry.aliases ?? [])].map(keyOf).filter(Boolean)
 const weightOf = entry => Number(entry.parts) || 1
@@ -65,7 +67,7 @@ export function sourceBlock(source, targets) {
   const found = entriesFor(source, targets)
   if (!found.length) return ''
   const safe = text => String(text).replace(/<(\/?)(book|entry)\b/gi, '＜$1$2')
-  return `<book name="${String(source.name ?? '').replace(/["<>]/g, ' ')}">\n${found.map(entry => `<entry type="${entry.type}" name="${entry.name.replace(/["<>]/g, ' ')}">\n${safe(entry.content.slice(0, MAX_EACH))}\n</entry>`).join('\n')}\n</book>`
+  return `<book name="${String(source.name ?? '').replace(/["<>]/g, ' ')}">\n${found.map(entry => `<entry type="${entry.type}" name="${entry.name.replace(/["<>]/g, ' ')}"${entry.book ? ` book="${String(entry.book).replace(/["<>]/g, ' ')}"` : ''}>\n${safe(entry.content.slice(0, MAX_EACH))}\n</entry>`).join('\n')}\n</book>`
 }
 
 /** What a writer is told of <book>. */
@@ -81,12 +83,13 @@ export const BOOK_RULES = `
 const keysOf = entry => (keys => (keys.some(key => key.length >= 2) ? keys.filter(key => key.length >= 2) : keys))([...new Set([entry.name, ...(entry.aliases ?? [])].filter(Boolean))]).slice(0, 8)
 
 /**
- * The book's entries that go into the card as they are: every one the card has not written of itself (by an entry's
+ * The book's entries that go into the card (at the detail picked, source.tier): every one the card has not written of itself (by an entry's
  * name, whose it is, or what finds it). As entries of the card's kind, found by name, after the card's own.
  * @param written - the card's entries: [{ name, owner?, keywords?, order }]
  */
 export function carriedEntries(source, written) {
-  const entries = source?.entries ?? []
+  // 精简 / 标准: the entries that matter most, cut short (tierEntries); 详细 (and a source that says none): all, whole.
+  const entries = source?.tier && source.tier !== 'full' ? tierEntries(source.entries, source.tier) : source?.entries ?? []
   if (!entries.length) return []
   const taken = new Set(written.flatMap(entry => [entry.owner, entry.name, ...(entry.keywords ?? [])]).map(keyOf).filter(Boolean))
   const from = Math.max(0, ...written.map(entry => Number(entry.order) || 0)) + 10

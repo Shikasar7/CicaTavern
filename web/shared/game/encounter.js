@@ -1,9 +1,9 @@
 // 遭遇: a fight in the story. Where it comes from (the mark a reply stopped on) and what it comes to (the numbers the
 // turn after it settles). The page and the server both work these out from what was done: what the page reports is
 // played through again, so what the model is told is what the rules say happened.
-import { MAX_PARTY, alliesOf, attemptSetup, autoCommands, battleSetup, cleanOpening, fieldFoes, foesOf, levelBeside, playerOf, replay, rewardOf, shockOf, simulate, startBattle, step, tameTry } from './battle.js'
+import { MAX_LEVELS, MAX_PARTY, alliesOf, attemptSetup, autoCommands, battleSetup, cleanOpening, fieldFoes, foesOf, levelBeside, playerOf, replay, rewardOf, shockOf, simulate, startBattle, step, tameTry } from './battle.js'
 import { modifierOf } from './dice.js'
-import { MAX_BOX, alliesFor, bestiaryName, effectOf, fieldedOf, luresOf, playerGrowth, typesFor } from './sheet.js'
+import { MAX_BOX, alliesFor, bestiaryName, effectOf, fieldedOf, luresOf, playerGrowth, typesFor, withOwn } from './sheet.js'
 import { foesFollow, growsOn, wornWorth } from './growth.js'
 import { born, foeGrown, foeLevel, raisesOn } from './raise.js'
 import { gapBetween, standingAt, standingOf, strengthOf } from './rank.js'
@@ -55,7 +55,9 @@ function raised(foe, sheet, book, difficulty) {
 }
 
 /** The fight a reply stopped on, for the sheet as it stands. */
-export function encounterSetup(sheet, book, gate, chatId, nodeId) {
+export function encounterSetup(sheet, rulebook, gate, chatId, nodeId) {
+  // 按角色定开局: the skills this chat's opening gave fight as it said.
+  const book = withOwn(rulebook, sheet)
   const allies = alliesFor(sheet, book).slice(0, MAX_PARTY - 1)
   const difficulty = book.fightDifficulty ?? book.difficulty
   const faced = gate.foes.map(foe => facing(foe, sheet, book, difficulty))
@@ -67,7 +69,7 @@ export function encounterSetup(sheet, book, gate, chatId, nodeId) {
   // 收服: a roll on the player's 魅力, where there is room for one more.
   const room = (sheet.party ?? []).length < 8 || (raisesOn(book) && (sheet.box ?? []).length < MAX_BOX)
   const tame = book.tame && room ? { charm: modifierOf(sheet.attributes?.charm ?? 10), have: [...new Set([...(sheet.party ?? []), ...(sheet.box ?? [])].map(member => member.name).concat(Object.keys(book.companions ?? {})).flatMap(name => (raisesOn(book) ? [name, ...(book.forms?.[name] ?? []).map(form => form.name)] : [name])))], ...(raisesOn(book) ? { raise: true } : {}), ...(luresOf(sheet, book).length ? { lures: luresOf(sheet, book) } : {}) } : null
-  return { ...battleSetup(sheet, { foes, seed: `${chatId}:${nodeId}`, difficulty, effects: name => effectOf(book, name), kinds: book.skills, allies, ...(book.skillAdds ? { adds: book.skillAdds } : {}), ...playerGrowth(sheet, book), ...(types ? { types } : {}), ...(lead ? { lead } : {}), ...(tame ? { tame } : {}) }), ...(cleanOpening(gate.opening) ? { opening: cleanOpening(gate.opening) } : {}), ...(Object.keys(met).length ? { met } : {}) }
+  return { ...battleSetup(sheet, { foes, seed: `${chatId}:${nodeId}`, difficulty, effects: name => effectOf(book, name), kinds: book.skills, allies, ...(book.skillAdds ? { adds: book.skillAdds } : {}), ...(book.skillTune ? { tunes: book.skillTune } : {}), ...playerGrowth(sheet, book), ...(types ? { types } : {}), ...(lead ? { lead } : {}), ...(tame ? { tame } : {}) }), ...(cleanOpening(gate.opening) ? { opening: cleanOpening(gate.opening) } : {}), ...(Object.keys(met).length ? { met } : {}) }
 }
 
 /** Whether a fight is beyond the player: a foe in it stands well above them. Such a one can be left to the story even when the story forced it. */
@@ -111,7 +113,10 @@ export function worthOf(downed) {
 /** What the page reports of a fight, cleaned: { over, attempt, actions }, or null. */
 export function cleanFight(value) {
   if (!value || !ENDS.includes(value.over)) return null
-  const one = action => ({ ...(action?.who ? { who: String(action.who) } : {}), kind: String(action?.kind ?? ''), ...(action?.name ? { name: String(action.name) } : {}), ...(action?.target ? { target: String(action.target) } : {}) })
+  // A skill's 倍率 tier (0 the first) goes with it: replayed without it, every blow was the first tier's and the fight
+  // did not come out the way it was played.
+  const level = action => (Number.isInteger(action?.level) && action.level > 0 && action.level < MAX_LEVELS ? { level: action.level } : {})
+  const one = action => ({ ...(action?.who ? { who: String(action.who) } : {}), kind: String(action?.kind ?? ''), ...(action?.name ? { name: String(action.name) } : {}), ...(action?.target ? { target: String(action.target) } : {}), ...level(action) })
   // A party's round is a command for each of them.
   const actions = Array.isArray(value.actions) ? value.actions.slice(0, MAX_ACTIONS).map(action => (Array.isArray(action) ? action.slice(0, MAX_PARTY).map(one) : one(action))) : []
   const name = word => (typeof word === 'string' && word.trim() ? word.trim().slice(0, 40) : '')

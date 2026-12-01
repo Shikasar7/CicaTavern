@@ -42,6 +42,32 @@ test('the schema script is the enabled one that registers a schema', () => {
   assert.equal(schemaScript({ tavern_helper: { scripts: [other] } }), '')
 })
 
+// A card's whole program with its schema inside (魂穿古代当神豪): it listens for the page going and waits for MVU first,
+// imports the registrar from where it lives, and goes on to the page after registering (which fails here).
+const PROGRAM = `
+window.addEventListener('pagehide', () => {}, { once: true })
+const REGISTER = 'https://testingcf.jsdelivr.net/gh/StageDog/tavern_resource@a796a5d/dist/util/mvu_zod.js'
+async function start() {
+  if (typeof waitGlobalInitialized !== 'function' || typeof z !== 'object') throw new Error('not ready')
+  await waitGlobalInitialized('Mvu')
+  const provider = await import(REGISTER)
+  provider.registerMvuSchema(z.object({
+    钱: z.discriminatedUnion('kind', [z.object({ kind: z.literal('cash'), 文: z.number().prefault(0) }), z.object({ kind: z.literal('note') })]).prefault({ kind: 'cash' }),
+    坐标: z.tuple([z.number(), z.number()]).catch([0, 0]),
+  }))
+  parent.document.querySelector('#chat').append('界面')
+}
+start().catch(() => {})
+`
+
+test("a schema inside a card's whole program is read: what it does on the page before it registers passes", () => {
+  assert.equal(schemaScript({ tavern_helper: { scripts: [{ name: '运行与界面', content: PROGRAM, enabled: true }] } }), PROGRAM)
+  const { state, problem } = keepToSchema(PROGRAM, { 坐标: [1] })
+  assert.equal(problem, undefined)
+  assert.deepEqual(state, { 钱: { kind: 'cash', 文: 0 }, 坐标: [0, 0] })
+  assert.deepEqual(problems, [])
+})
+
 test('a card without a schema loads nothing and gets its state back as it was', () => {
   const state = { 生命: 999 }
   assert.deepEqual(keepToSchema('', state), { state })

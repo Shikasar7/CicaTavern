@@ -19,8 +19,17 @@ const str = value => (typeof value === 'string' ? value : '')
  */
 export function presetScriptsOf(json) {
   const listed = json?.format ? json?.preset?.helperScriptList : helperScriptsOf(json?.extensions)
+  return keptScripts(Array.isArray(listed) ? listed : [])
+}
+
+/**
+ * Tavern Helper scripts as kept here: { id, name, content, enabled, button, info, data }, the first MAX_SCRIPTS while
+ * they come to MAX_SCRIPTS_CHARS. Older Tavern Helper put a script's buttons beside it (`buttons`), newer in `button`.
+ */
+export function keptScripts(list) {
   let room = MAX_SCRIPTS_CHARS
-  return (Array.isArray(listed) ? listed : [])
+  const buttonsOf = list => (Array.isArray(list) ? list : []).filter(isRecord).slice(0, 20).map(b => ({ name: str(b.name).slice(0, 40), visible: b.visible !== false }))
+  return list
     .filter(script => isRecord(script) && typeof script.content === 'string')
     .slice(0, MAX_SCRIPTS)
     .filter(script => (room -= script.content.length) >= 0)
@@ -29,7 +38,9 @@ export function presetScriptsOf(json) {
       name: str(script.name).slice(0, 120),
       content: script.content,
       enabled: script.enabled !== false,
-      ...(isRecord(script.button) ? { button: { enabled: script.button.enabled !== false, buttons: (Array.isArray(script.button.buttons) ? script.button.buttons : []).filter(isRecord).slice(0, 20).map(b => ({ name: str(b.name).slice(0, 40), visible: b.visible !== false })) } } : {}),
+      ...(isRecord(script.button)
+        ? { button: { enabled: script.button.enabled !== false, buttons: buttonsOf(script.button.buttons) } }
+        : Array.isArray(script.buttons) ? { button: { enabled: true, buttons: buttonsOf(script.buttons) } } : {}),
       info: str(script.info).slice(0, 4000),
       // Its own variables (Tavern Helper's script variables): its settings, as its author shipped them.
       ...(isRecord(script.data) && JSON.stringify(script.data).length <= 200_000 ? { data: script.data } : {}),

@@ -23,9 +23,11 @@ import { applyScripts } from './regex-guard.mjs'
 import { usesMvu } from './mvu.mjs'
 import { EFFECT_WORDS, FACE_WORDS } from '../web/shared/stage.js'
 import { cgFormat } from '../web/shared/vn.js'
+import { risuBlocks } from '../web/shared/risu.js'
 
 export function replaceMacros(text, names) {
-  return String(text ?? '')
+  // RisuAI's {{#if}} and comparisons last, on what the other macros have filled in.
+  return risuBlocks(String(text ?? '')
     .replace(/\{\{\/\/[\s\S]*?\}\}/g, '')
     .replace(/\{\{char\}\}|<BOT>/gi, names.char)
     .replace(/\{\{user\}\}|<USER>/gi, names.user)
@@ -43,7 +45,7 @@ export function replaceMacros(text, names) {
       let total = 0
       for (let i = 0; i < dice; i++) total += 1 + Math.floor(Math.random() * faces)
       return String(total)
-    })
+    }))
 }
 
 const MAX_DICE = 1000
@@ -195,11 +197,12 @@ export function replyBlocks(entries, scripts) {
  * whose paragraphs open the every-turn section; without them the rules read as
  * they did before that preset existed. `style`: the chat's 文风 (its text).
  */
-export function buildSystemPrompt({ card, persona, style = '', settings, books, hasState, mvu = false, options = null, edits = null, render = text => text }) {
+export function buildSystemPrompt({ card, persona, style = '', settings, books, hasState, mvu = false, options = null, edits = null, render = text => text, fill = text => text }) {
   const names = { char: card.name, user: persona.name || '你' }
   const m = text => replaceMacros(text, names)
-  // The card's and the player's own text may hold templates (rendered once, see buildChatPrompt).
-  const f = text => m(render(text))
+  // The card's and the player's own text may hold templates (rendered once, see buildChatPrompt), then variable macros
+  // as the chat starts ({{getvar::…}}, so a RisuAI {{#if}} reading one is worked out).
+  const f = text => m(fill(render(text)))
   const constants = constantEntries(books)
     .map(entry => {
       const text = m(entryText(entry))
@@ -327,11 +330,11 @@ function asksForOutput(entry) {
  *   The prefix is frozen, so a template there that reads changing state keeps
  *   the value it had when the chat started.
  */
-export function buildChatPrompt({ card, persona, style = '', settings, books, hasState, preset = null, render = text => text }) {
+export function buildChatPrompt({ card, persona, style = '', settings, books, hasState, preset = null, render = text => text, fill = text => text }) {
   if (card.direct) return { systemPrompt: DIRECT_SYSTEM, presetVars: {} }
   // MVU rules may sit in the card, a book attached beside it or the preset: any of them means no <state> protocol too.
   const mvu = usesMvu(card, [card.book, ...(books ?? [])].filter(Boolean), preset)
-  if (!preset || preset.builtin) return { systemPrompt: buildSystemPrompt({ card, persona, style, settings, books, hasState, mvu, options: preset?.options ?? null, edits: preset?.edits ?? null, render }), presetVars: {} }
+  if (!preset || preset.builtin) return { systemPrompt: buildSystemPrompt({ card, persona, style, settings, books, hasState, mvu, options: preset?.options ?? null, edits: preset?.edits ?? null, render, fill }), presetVars: {} }
   const names = { char: card.name, user: persona.name || '你' }
   const m = text => replaceMacros(text, names)
   const world = after =>
@@ -383,6 +386,33 @@ export function dialogueFormat() {
   ].join('\n')
 }
 
+// 群聊显示 (plans/27): the names a group chat's marks are asked to use, at most this many.
+const GROUP_NAMES = 24
+
+/**
+ * 群聊显示 (plans/27, web/shared/group.js): the chat draws each line someone says as a bubble with their face, so every
+ * line is asked for on a line of its own with who says it, the visual novel's mark (dialogueFormat) the way the page
+ * reads it. In the turn's message, never in the prefix: switching it costs no cache. With the visual novel's format
+ * on as well, this one asks for its effects too, and is sent instead of it.
+ * @param names - the cast's names as the marks should write them (the roster's, not the player's).
+ * @param effects - also ask for 【效果|…】 (the visual novel's format is on).
+ * @param stickers - 表情包 (server/stickers.mjs sendableStickers): { 名字: [moods with a picture] }; none, no word of them.
+ */
+export function groupFormat({ names = [], effects = false, stickers = {} } = {}) {
+  const sendable = Object.entries(stickers ?? {}).filter(([, moods]) => moods?.length)
+  const faces = Object.values(FACE_WORDS).join('、')
+  const listed = names.filter(Boolean).slice(0, GROUP_NAMES)
+  return [
+    '<群聊格式>',
+    `本轮的对白按群聊排版写：叙述、动作和神态照常写成段落；人物说的每一句话单独起一行，开头标上说话人和表情，写成【名字|表情】「台词」，例如【名字|微笑】「……」。同一个人接着说的下一句也单独一行、照样标上。不要把台词夹在叙述的句子中间。表情从 ${faces} 中选一个。`,
+    listed.length ? `名字照这份名单写：${listed.join('、')}；名单外的人物用故事里的称呼。` : '',
+    effects ? `需要画面效果时，在那一句前面单独一行写【效果|震屏】，可选 ${Object.values(EFFECT_WORDS).map(words => words[0]).join('、')}；只在冲击、雷电、受惊、害怕这类时候用，不要每段都加。` : '',
+    sendable.length ? `人物想发表情包时，在台词后面单独一行写【表情包|名字|情绪】，情绪照抄下面这个人有的。表情包是点缀，情绪到了再发，一轮最多一两张，不是每个人都要发。能发的表情包：${sendable.map(([name, moods]) => `${name}：${moods.join('、')}`).join('；')}。` : '',
+    '其余格式要求不变。',
+    '</群聊格式>',
+  ].filter(Boolean).join('\n')
+}
+
 /**
  * The turn's word on 联网 (the provider searches when the model asks): search only for what the
  * story or the player needs from the real world, and keep the search out of the story.
@@ -406,6 +436,7 @@ export function webSearchNote() {
  * @param reminder - one line pointing at the prefix's every-turn rules.
  * @param marks - ask for the 视觉小说格式 (dialogueFormat): true; 'cg', only the card's CG (cgFormat).
  * @param cgs - with marks: the card's CG groups to offer (card-cgs.mjs cgList).
+ * @param group - 群聊显示: { names } for groupFormat, or null (off).
  * @param game - what the turn says of the 游戏规则 (game.mjs gamePrompt).
  */
 /** The opening as the first turn's message carries it. */
@@ -480,7 +511,7 @@ export function placeDeep(messages, deep) {
   return { messages: out, moved }
 }
 
-export function buildTurnPrompt({ names, opening, recap = '', entries = [], nearEntries = [], deep = [], memory = '', dynamic = [], characterNote = '', stateText, input, replyLength = 0, replyRange = '', replyTokens = 0, presetText = '', plot = '', guide = '', wear = '', reminder = '', marks = false, cgs = [], game = '', injected = { before: [], after: [] } }) {
+export function buildTurnPrompt({ names, opening, recap = '', entries = [], nearEntries = [], deep = [], memory = '', dynamic = [], characterNote = '', stateText, input, replyLength = 0, replyRange = '', replyTokens = 0, presetText = '', plot = '', guide = '', wear = '', reminder = '', marks = false, group = null, cgs = [], game = '', injected = { before: [], after: [] } }) {
   const parts = [...deepBlocks(deep)]
   const block = (tag, items) => {
     const body = items.filter(item => item.text).map(item => titled(item.title, item.text)).join('\n\n')
@@ -514,7 +545,8 @@ export function buildTurnPrompt({ names, opening, recap = '', entries = [], near
   if (guide) parts.push(guide)
   // 衣柜 (wear.mjs): who wears what, taken out of the older messages the same way.
   if (wear) parts.push(wear)
-  if (marks === true) parts.push(dialogueFormat())
+  if (group) parts.push(groupFormat({ names: group.names, stickers: group.stickers, effects: marks === true }))
+  else if (marks === true) parts.push(dialogueFormat())
   if (marks && cgs.length) parts.push(cgFormat(cgs))
   if (game) parts.push(game)
   if (reminder) parts.push(`<本轮提醒>${reminder}</本轮提醒>`)

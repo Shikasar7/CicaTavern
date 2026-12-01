@@ -4,6 +4,7 @@
 // into every turn, so toggling those takes effect on the next message.
 import { t } from '/i18n.js'
 import { BASIC_ID, VN_ID, builtinKey } from '/shared/basic.js'
+import { runsOnPage } from '/shared/th-api.js'
 import { basicField, fieldsOf, ownEntryName } from '/basic-options.js'
 
 // The built-in preset is '' in this list (the default setting); chats name it BASIC_ID. The visual novel
@@ -25,6 +26,24 @@ const SUBSCRIPTION_NOTE = t`只对自定义供应商生效，Claude 订阅下同
 const modeNote = mode => {
   const note = POST_MODE_NOTES[mode] ?? POST_MODE_NOTES.prefix
   return mode === 'latest' && document.documentElement.dataset.featureSubscription === 'true' ? `${note}${SUBSCRIPTION_NOTE}` : note
+}
+
+/** What one Tavern Helper script does here, in a line (a preset's, and the global ones: web/global-scripts.js). */
+export function scriptWhere(item) {
+  const parts = []
+  if (item.kind === 'hooks') parts.push(t`跟着变量更新，在服务器的沙盒里运行（手机上也一样）`)
+  else if (item.kind === 'custom' && item.remote) parts.push(t`从网址加载（${item.hosts.join(t`、`)}），打开「加载酒馆助手脚本库」后在页面上运行`)
+  else if (runsOnPage(item)) parts.push(item.kind === 'schema' ? t`变量规则，也是整套程序：打开对话时在页面上运行` : t`打开对话时在页面上运行`)
+  else if (item.kind === 'mvu') parts.push(t`MVU 框架，这个应用已内置，不用运行`)
+  else if (item.kind === 'upkeep') parts.push(t`管 SillyTavern 设置的小工具，这里用不上`)
+  else if (item.kind === 'updater') parts.push(t`检查作者更新的工具，这里不运行`)
+  else parts.push(t`变量规则，这里以角色卡的为准，不运行`)
+  if (item.buttons?.length) parts.push(t`按钮：${item.buttons.join(t`、`)}`)
+  if (item.uses?.includes('model')) parts.push(t`自己调用模型要你允许`)
+  if (item.stPage) parts.push(t`改 SillyTavern 自己页面（消息列表、菜单）的部分不起作用`)
+  if (item.stRequest) parts.push(t`改 SillyTavern 组装和发出请求的部分（当前预设的设置、工具调用、拦截请求）不起作用：这里的请求由程序在后台发。它因此每次都弹提示的话，可以关掉它，预设的提示词照常用`)
+  if (item.missing?.length) parts.push(t`这些函数这里没有：${item.missing.join(t`、`)}`)
+  return parts.join(t`；`)
 }
 
 const MARKER_LABEL = {
@@ -427,9 +446,10 @@ export function initPresets({ api, el, toast, guard, saveFile, getChat, isGenera
       modeButton('turn', t`每轮都留`),
     ])
 
-    main.replaceChildren(
+    main.replaceChildren(...[
       head,
       detail.helperScripts ? scriptsSection(detail) : null,
+      choiceSection(detail),
       el('div', { class: 'preset-tools' }, [
         search,
         el('button', { type: 'button', class: 'btn small', text: t`＋ 新增条目`, onclick: guard(addPrompt) }),
@@ -439,7 +459,7 @@ export function initPresets({ api, el, toast, guard, saveFile, getChat, isGenera
         el('p', { class: 'seg-note', text: POST_MODE_ADVICE }),
       ]),
       sortable(el('ul', { class: 'prompt-list', id: 'prompt-list' }, detail.prompts.map(promptRow)), '.prow[data-id]', keys => restructure({ order: keys })),
-    )
+    ].filter(Boolean))
     filterRows()
   }
 
@@ -447,26 +467,8 @@ export function initPresets({ api, el, toast, guard, saveFile, getChat, isGenera
   /** The meta line's word on the preset's scripts: how many run, or that they cannot until read in. */
   function helperMeta(detail) {
     if (!detail.helperSaved) return t`${detail.helperScripts} 个酒馆助手脚本还没有运行：导入时没有保存脚本内容，在下面「酒馆助手脚本」里读入一次`
-    const on = detail.helperList.filter(item => item.on && (item.kind === 'hooks' || item.kind === 'custom')).length
+    const on = detail.helperList.filter(item => item.on && (item.kind === 'hooks' || runsOnPage(item))).length
     return t`${detail.helperScripts} 个酒馆助手脚本，开着的 ${on} 个在用这个预设的对话里运行`
-  }
-
-  /** What one script does here, in a line. */
-  function scriptWhere(item) {
-    const parts = []
-    if (item.kind === 'hooks') parts.push(t`跟着变量更新，在服务器的沙盒里运行（手机上也一样）`)
-    else if (item.kind === 'custom' && item.remote) parts.push(t`从网址加载（${item.hosts.join(t`、`)}），打开「加载酒馆助手脚本库」后在页面上运行`)
-    else if (item.kind === 'custom') parts.push(t`打开对话时在页面上运行`)
-    else if (item.kind === 'mvu') parts.push(t`MVU 框架，这个应用已内置，不用运行`)
-    else if (item.kind === 'upkeep') parts.push(t`管 SillyTavern 设置的小工具，这里用不上`)
-    else if (item.kind === 'updater') parts.push(t`检查作者更新的工具，这里不运行`)
-    else parts.push(t`变量规则，这里以角色卡的为准，不运行`)
-    if (item.buttons?.length) parts.push(t`按钮：${item.buttons.join(t`、`)}`)
-    if (item.uses?.includes('model')) parts.push(t`自己调用模型要你允许`)
-    if (item.stPage) parts.push(t`改 SillyTavern 自己页面（消息列表、菜单）的部分不起作用`)
-    if (item.stRequest) parts.push(t`改 SillyTavern 组装和发出请求的部分（当前预设的设置、工具调用、拦截请求）不起作用：这里的请求由程序在后台发。它因此每次都弹提示的话，可以关掉它，预设的提示词照常用`)
-    if (item.missing?.length) parts.push(t`这些函数这里没有：${item.missing.join(t`、`)}`)
-    return parts.join(t`；`)
   }
 
   /** The preset's scripts, each with its switch; its permissions; reading them in from the file. */
@@ -488,7 +490,7 @@ export function initPresets({ api, el, toast, guard, saveFile, getChat, isGenera
       toast(t`已读入 ${state.detail.helperScripts} 个酒馆助手脚本`)
     }))
     const rows = detail.helperList.map((item, index) => {
-      const runs = item.kind === 'hooks' || item.kind === 'custom'
+      const runs = item.kind === 'hooks' || runsOnPage(item)
       const box = el('input', { type: 'checkbox', class: 'switch', checked: item.on, disabled: !detail.helperSaved || !runs, 'aria-label': item.name })
       box.addEventListener('change', guard(async () => {
         item.on = box.checked
@@ -511,6 +513,66 @@ export function initPresets({ api, el, toast, guard, saveFile, getChat, isGenera
         picker,
       ]),
       el('ul', { class: 'pscript-list' }, rows),
+    ])
+  }
+
+  // ─── 选项的写法 (web/shared/basic.js otherChoices) ───────────────────────
+  /**
+   * Tags the preset's entries name near words about choices (<抉择>, <next_step>…): what to offer as 选项的标签名.
+   * A tag the page reads as choices already, and HTML, are left out.
+   */
+  function choiceTagsIn(detail) {
+    const known = /^(?:choices|options|w2g|选项|user|char|bot|updatevariable|initvar|think\w*|thinking|content|maintext|main_text|正文|analysis|status\w*|time_box|self_check)$/i // i18n-ignore: tag names
+    const html = /^(?:a|b|i|u|p|s|br|hr|em|div|span|font|img|ul|ol|li|table|tr|td|th|h[1-6]|details|summary|style|script|code|pre|strong|small|center|button|input|label|section)$/i // i18n-ignore: tag names
+    const near = /选项|选择|选择肢|分支|行动|option|choice|branch/i // i18n-ignore: words a preset uses
+    // Named like choices (<opt_sel>, <opt_list>): first, and wherever they are; else only beside such words.
+    const named = /sel|opt|choice|choose|action|branch|menu|选|行动|分支|抉择/i // i18n-ignore: tag names
+    const found = new Map()
+    for (const prompt of detail.prompts) {
+      const text = String(prompt.content ?? '')
+      for (const match of text.matchAll(/<([A-Za-z_㐀-鿿][\w㐀-鿿.:-]{0,39})(?:\s[^<>]*)?>/g)) {
+        const name = match[1]
+        if (known.test(name) || html.test(name)) continue
+        const around = text.slice(Math.max(0, match.index - 40), match.index + match[0].length + 40)
+        const weight = named.test(name) ? 100 : near.test(around) ? 1 : 0
+        if (weight) found.set(name, (found.get(name) ?? 0) + weight)
+      }
+    }
+    return [...found.entries()].sort((a, b) => b[1] - a[1]).map(([name]) => name).slice(0, 6)
+  }
+
+  /** 选项的标签名或类名: the preset writes its choices its own way; these make them the buttons under the reply. */
+  function choiceSection(detail) {
+    const names = detail.choiceNames ?? []
+    const input = el('input', { type: 'text', value: names.join(t`、`), placeholder: t`比如 抉择、next_step、choice-item`, spellcheck: 'false', autocomplete: 'off', 'aria-label': t`选项的标签名或类名` })
+    const saveNames = guard(async () => {
+      await save({ choiceNames: input.value })
+      state.choicesOpen = true
+      renderMain()
+      toast(state.detail.choiceNames.length ? t`回复里的「${state.detail.choiceNames.join(t`、`)}」会当作选项按钮` : t`不再另外认选项的标签`)
+    })
+    input.addEventListener('keydown', event => {
+      if (event.key === 'Enter') {
+        event.preventDefault()
+        saveNames()
+      }
+    })
+    const offered = choiceTagsIn(detail).filter(name => !names.includes(name))
+    return el('details', { class: 'preset-scripts preset-choices', open: state.choicesOpen === true || names.length > 0, ontoggle: event => { state.choicesOpen = event.target.open } }, [
+      el('summary', { text: names.length ? t`选项的写法：${names.join(t`、`)}` : t`选项的写法` }),
+      el('p', { class: 'hint', text: t`页面认得 <choices>、<options>、<选项> 这类标签和「A. …」「请选择…：」这类写法，认出来的选项显示成回复下面的按钮。这个预设用自己的标签或样式写选项、显示不成按钮时，把它的标签名（<抉择> 就填 抉择）或者 HTML 的类名（class="choice-item" 就填 choice-item）填在这里，几个用顿号或空格隔开。标签里一行一个选项；类名是每个这样的元素一个选项。不用改预设本身。` }),
+      el('div', { class: 'row preset-choice-row' }, [
+        input,
+        el('button', { type: 'button', class: 'btn small primary', text: t`保存`, onclick: saveNames }),
+      ]),
+      offered.length ? el('div', { class: 'row preset-choice-offer' }, [
+        el('span', { class: 'hint', text: t`条目里提到的标签：` }),
+        ...offered.map(name => el('button', { type: 'button', class: 'btn small ghost', text: `<${name}>`, title: t`加进上面`, onclick: () => {
+          const now = input.value.split(/[\s,，、;；|]+/).filter(Boolean)
+          if (!now.includes(name)) input.value = [...now, name].join(t`、`)
+          input.focus()
+        } })),
+      ]) : null,
     ])
   }
 

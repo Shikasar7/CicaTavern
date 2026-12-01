@@ -400,3 +400,21 @@ test('every enabled page script goes to the page to start with the chat, a butto
   assert.equal((await get('/api/cards')).find(item => item.id === plain.id)?.pageScripts, false)
   assert.deepEqual(await get(`/api/cards/${plain.id}/script-buttons`), { page: [], server: [] })
 })
+
+test("a schema that is the card's whole program goes to the page too; a schema alone does not", async t => {
+  const { get, importCard } = await setup(t)
+  const REGISTER = "import { registerMvuSchema } from 'https://testingcf.jsdelivr.net/gh/StageDog/tavern_resource/dist/util/mvu_zod.js'"
+  // 魂穿古代当神豪's 运行与界面: its rules, its opening page, the chat's events, and a great deal more (a short one that
+  // names an address is a loader of what is kept there).
+  const PROGRAM = `${REGISTER}
+registerMvuSchema(z.object({}))
+eventOn(tavern_events.MESSAGE_RECEIVED, () => {})
+parent.document.querySelector('#chat .mes')?.append('开局')
+${'// 开局页、九栏、书案\n'.repeat(200)}`
+  const card = await importCard('整套程序', [script('运行与界面', PROGRAM)])
+  assert.equal((await get('/api/cards')).find(item => item.id === card.id)?.pageScripts, true)
+  assert.deepEqual((await get(`/api/cards/${card.id}/script-buttons`)).page.map(item => item.name), ['运行与界面'])
+  const rules = await importCard('只有变量规则', [script('Zod', `${REGISTER}
+$(() => registerMvuSchema(z.object({})))`)])
+  assert.equal((await get('/api/cards')).find(item => item.id === rules.id)?.pageScripts, false)
+})

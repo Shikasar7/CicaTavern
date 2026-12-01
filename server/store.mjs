@@ -264,7 +264,6 @@ export const DEFAULT_SETTINGS = Object.freeze({
   subscription: 'on', // 'off' hides the Claude subscription models (API providers only)
   proxy: null, // 'none' | 'system' | an http(s) URL; null = the edition's default (proxy.mjs)
   // Connections nobody configured (隐私与网络; the public builds ask once, privacyNotice = the notice's version seen):
-  webFonts: true, // the body font from Google Fonts
   cdnLibraries: true, // jQuery, Vue, Tailwind… from jsDelivr for cards built for Tavern Helper (web/compat.js)
   privacyNotice: 0,
   media: null, // pictures and voice (media.mjs cleanMedia); written through /api/media/settings only
@@ -272,6 +271,9 @@ export const DEFAULT_SETTINGS = Object.freeze({
   globalBookIds: [], // 全局世界书: imported books every chat uses, mounted or not (chats.mjs booksForCard); set through PUT /api/worldbooks/:id/global
   globalVars: {}, // app-wide variables: the template `global` scope (template.mjs), Tavern Helper's global variables
   quickReplies: null, // 快捷回复: { show, items: [{ id, label, text, fill }] } (cleanQuickReplies); null = never set up
+  // 读书用的模型: the provider model last picked for reading a novel (从小说抽取, 从小说开始, 读小说), the next book's
+  // own to begin with; '' = never picked (each falls back as it always did).
+  readModel: '',
 })
 
 /**
@@ -344,6 +346,9 @@ export function createStore(root = defaultDataRoot(), { subscription = true, lan
   const presetFile = id => path.join(dirs.presets, `${checkId(id)}.json`)
   // A preset's Tavern Helper scripts (server/preset-scripts.mjs), beside it rather than in it: the list reads every preset.
   const presetScriptsFile = id => path.join(root, 'preset-scripts', `${checkId(id)}.json`)
+  // The player's own Tavern Helper scripts (全局脚本), the same way: the list small, the text beside it.
+  const globalScriptsFile = path.join(root, 'global-scripts.json')
+  const globalScriptTextsFile = path.join(root, 'global-scripts-text.json')
   const locked = createLocks()
   // Told of each chat and card saved or deleted (http.mjs passes it on to the open pages: a phone's turn shows on the computer).
   const listeners = new Set()
@@ -432,9 +437,11 @@ export function createStore(root = defaultDataRoot(), { subscription = true, lan
         next.memory = cleanMemory(next.memory)
         next.toolPrompts = cleanToolPrompts(next.toolPrompts)
         next.quickReplies = cleanQuickReplies(next.quickReplies)
+        next.readModel = typeof next.readModel === 'string' && /^[^/\s]+\/\S/.test(next.readModel.trim()) ? next.readModel.trim().slice(0, 200) : ''
         if (!['auto', 'zh', 'en'].includes(next.uiLanguage)) next.uiLanguage = 'auto'
         next.showReasoning = next.showReasoning === true
-        next.webFonts = next.webFonts !== false
+        // 网络字体 is no more: the body font is on this device (web/fonts).
+        delete next.webFonts
         next.cdnLibraries = next.cdnLibraries !== false
         next.privacyNotice = Math.max(0, Math.floor(Number(next.privacyNotice) || 0))
         next.basic = cleanBasic(next.basic)
@@ -593,6 +600,36 @@ export function createStore(root = defaultDataRoot(), { subscription = true, lan
     /** When a preset's scripts file last changed ('' for none): what is read from it is kept until it does. */
     async presetScriptsSign(id) {
       const info = await stat(presetScriptsFile(id)).catch(() => null)
+      return info ? `${info.size}:${Math.round(info.mtimeMs)}` : ''
+    },
+    /**
+     * 全局脚本 (server/global-scripts.mjs): what each is and its switch, and what the player lets them do —
+     * { helperList, helperReadAt, scriptPermissions }. Small: every event reads it.
+     */
+    async getGlobalScripts() {
+      const kept = await readData(globalScriptsFile, null)
+      return {
+        helperList: Array.isArray(kept?.helperList) ? kept.helperList : [],
+        helperReadAt: typeof kept?.helperReadAt === 'string' ? kept.helperReadAt : '',
+        scriptPermissions: kept?.scriptPermissions && typeof kept.scriptPermissions === 'object' ? kept.scriptPermissions : {},
+      }
+    },
+    async saveGlobalScripts(meta) {
+      await writeJson(globalScriptsFile, meta)
+      return meta
+    },
+    /** Their text, as imported ([{ id, name, content, enabled, button, info, data }]), [] for none. */
+    async getGlobalScriptTexts() {
+      const kept = await readData(globalScriptTextsFile, null)
+      return Array.isArray(kept?.scripts) ? kept.scripts : []
+    },
+    async saveGlobalScriptTexts(scripts) {
+      if (scripts.length) await writeJson(globalScriptTextsFile, { scripts })
+      else await rm(globalScriptTextsFile, { force: true })
+    },
+    /** When their text last changed ('' for none): what is read of it is kept until it does. */
+    async globalScriptsSign() {
+      const info = await stat(globalScriptTextsFile).catch(() => null)
       return info ? `${info.size}:${Math.round(info.mtimeMs)}` : ''
     },
     /** Regex scripts for every chat (regex.mjs, which cleans them before they are saved). */

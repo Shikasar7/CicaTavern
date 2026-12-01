@@ -21,6 +21,8 @@ import { cgMotion, currentLook, headIn, heroNow, letters, lookFields, lookHints,
 import { VN_ID, isBuiltinPreset } from '/shared/basic.js'
 import { historyStrip, keptItems } from '/draw-choice.js'
 import { smaller } from '/look-pictures.js'
+import { castOf } from '/shared/group.js'
+import { moodIn } from '/shared/stickers.js'
 
 // How long 自动 lets a roll be seen before throwing the die.
 const GATE_WAIT = 1200
@@ -187,6 +189,9 @@ export function initVn(deps) {
   const title = el('div', { class: 'vn-title', hidden: true })
   // A new day: its title across the picture for a moment (第 3 天, the date, the place).
   const chapter = el('div', { class: 'vn-chapter', 'aria-hidden': 'true' })
+  // 读小说: a chapter's title across the picture until then (performance.now()); the place's title waits (drawScene).
+  const placeTitle = title
+  let chapterUntil = 0
   // 剧本: the ending reached, across the picture, with what may come after it.
   const plotEnd = el('div', { class: 'vn-plot-end', hidden: true, role: 'dialog', 'aria-label': t`结局` })
   const panel = el('div', { class: 'vn-panel', hidden: true })
@@ -279,7 +284,11 @@ export function initVn(deps) {
   // 游戏规则 on: the 游戏菜单, where the hand already is.
   const bagQuick = control(t`菜单`, t`游戏菜单（I）`, () => deps.openBag())
   bagQuick.classList.add('vn-bag')
-  quickBar.append(bagQuick, logControl, autoButton, skipControl, fastButton, saveControl, loadControl)
+  // 读小说: the book's chapters (web/novel-vn.js).
+  const contentsControl = control(t`目录`, t`这本小说的章节：选一章读，看整理到哪了（T）`, () => deps.openBook?.())
+  contentsControl.classList.add('vn-contents')
+  contentsControl.hidden = true
+  quickBar.append(contentsControl, bagQuick, logControl, autoButton, skipControl, fastButton, saveControl, loadControl)
   // Clicked, they let go of the keyboard: Space goes on reading, not pressing the same button again.
   quickBar.addEventListener('click', event => {
     if (event.detail) document.activeElement?.blur()
@@ -878,6 +887,8 @@ export function initVn(deps) {
    * narration). Switching rebuilds the chat's prefix (deps.usePreset). Resolves once answered.
    */
   function offerPreset(chat) {
+    // A book's chat sends nothing to a model: no preset to offer.
+    if (chat?.book) return Promise.resolve(false)
     if (!chat || chat.presetId === VN_ID || offered.has(chat.id) || recall(PRESET_OFFER_KEY, '') === 'never' || !deps.usePreset) return Promise.resolve(false)
     offered.add(chat.id)
     return new Promise(resolve => {
@@ -924,7 +935,7 @@ export function initVn(deps) {
   /** Going into the mode with a card whose rules are off: once per card, what they would add. With another window open, next time. */
   async function offerRules(chat) {
     const asked = recall(RULES_OFFER_KEY, {})
-    if (offeringRules || !chat || asked.never || asked[chat.cardId]) return
+    if (offeringRules || !chat || chat.book || asked.never || asked[chat.cardId]) return
     offeringRules = true
     const level = await deps.rulesLevel(chat.cardId)
     if (level !== 'off' || !isOn(chat.cardId) || getChat()?.id !== chat.id || document.querySelector('dialog[open]')) {
@@ -1012,8 +1023,10 @@ export function initVn(deps) {
   }
 
   // ─── The text and its steps ────────────────────────────────────────
-  /** The latest reply on the path (the greeting counts). */
-  const latestReply = chat => [...(chat?.path ?? [])].reverse().find(node => node.role === 'assistant') ?? null
+  /** The latest reply on the path (the greeting counts); in a book's chat, the chapter being read. */
+  const latestReply = chat => bookReply(chat) ?? [...(chat?.path ?? [])].reverse().find(node => node.role === 'assistant') ?? null
+  /** 读小说 (web/novel-vn.js): the chapter the book's chat is at, when it is on the path. */
+  const bookReply = chat => (chat?.book?.at ? chat.path.find(node => node.id === chat.book.at && node.role === 'assistant') ?? null : null)
 
   /**
    * Story lines become steps; a card's HTML between them is a step of its own;
@@ -1093,6 +1106,10 @@ export function initVn(deps) {
     const on = Boolean(chat) && isOn(chat.cardId)
     memoryControl.hidden = !deps.memoryOn()
     for (const b of [...bagControls, bagQuick]) b.hidden = !deps.rulesRunning()
+    // A book is read, not played: its chapters instead of the player's moves.
+    const reading = Boolean(chat?.book)
+    contentsControl.hidden = !reading
+    for (const b of [actControl, optionsButton]) b.hidden = reading
     rulesControl.classList.toggle('on', deps.rulesRunning())
     toggle?.setAttribute('aria-pressed', String(on))
     if (toggle) {
@@ -1137,6 +1154,8 @@ export function initVn(deps) {
     state.node = writing ? null : node
     // 剧本: a reply that went into another scene says so (web/plot.js keeps the progress on it).
     if (!writing && node) enteredScene(chat, node)
+    // 读小说: a chapter opened shows its title across the picture.
+    if (fresh && !writing && node && chat.book && node.chapter != null) openedChapter(chat, node)
     state.steps = steps
     state.trailing = trailing
     state.options = options
@@ -1309,6 +1328,44 @@ export function initVn(deps) {
     drawStage()
     // 【CG|组名】 on the line before: the card's CG, as the line arrives.
     if (fresh && step.effects?.cg && state.cardId) showCardCg(state.cardId, step.effects.cg)
+    // 【表情包|名字|情绪】 sent with this line: the sticker pops up above the text box for a moment.
+    if (fresh && step.effects?.sticker?.length && state.cardId) showSticker(state.cardId, step.effects.sticker).catch(() => {})
+  }
+
+  // ─── 表情包 (plans/27): a sticker sent pops up above the text box, then goes ─────────────
+  const STICKER_SHOWN_MS = 2600
+  const stickerPacks = new Map() // cardId → { at, packs }: asked again after a while (pictures drawn meanwhile)
+  let stickerPop = null
+  async function packsOf(cardId) {
+    const kept = stickerPacks.get(cardId)
+    if (kept && Date.now() - kept.at < 30000) return kept.packs
+    const packs = (await api(`/api/cards/${cardId}/stickers`).catch(() => null))?.packs ?? {}
+    stickerPacks.set(cardId, { at: Date.now(), packs })
+    return packs
+  }
+  async function showSticker(cardId, sent) {
+    const packs = await packsOf(cardId)
+    // The last one sent that has a picture (a sticker with none shows nothing here).
+    const found = [...sent].reverse().map(one => {
+      const who = castOf(one.name, state.names ?? [])
+      const item = who.id ? moodIn(packs[who.id]?.items ?? [], one.mood, { drawn: true }) : null
+      return item?.file ? { who, item } : null
+    }).find(Boolean)
+    if (!found || !state.on || state.cardId !== cardId) return
+    stickerPop?.remove()
+    const image = el('img', { src: `/api/stickers/${cardId}/${found.item.file}`, alt: t`${found.who.name}发了表情：${found.item.mood}` })
+    const pop = el('div', { class: 'vn-sticker', role: 'img', 'aria-label': image.alt }, [image])
+    // Just above the text box, at its left.
+    const frame = root.getBoundingClientRect()
+    const line = box.getBoundingClientRect()
+    pop.style.left = `${Math.max(8, line.left - frame.left + 12)}px`
+    pop.style.bottom = `${Math.max(8, frame.bottom - line.top + 10)}px`
+    root.append(pop)
+    stickerPop = pop
+    setTimeout(() => {
+      pop.classList.add('leaving')
+      setTimeout(() => pop.remove(), 400)
+    }, STICKER_SHOWN_MS)
   }
 
   function showStep(animate) {
@@ -1431,6 +1488,7 @@ export function initVn(deps) {
 
   /** The choices as a game's menu: number keys pick one, ✎ edits it first, 自己写 opens the input. */
   function showMenu() {
+    if (getChat()?.book) return void (state.phase === 'ended' && showBookEnd())
     const gate = deps.pendingGate()
     if (gate) return showGate(gate)
     const choices = currentChoices()
@@ -1624,8 +1682,57 @@ export function initVn(deps) {
     send(text)
   }
 
+  /** 读小说: a chapter's title across the picture as it opens, and the book's page told (its CG). */
+  function openedChapter(chat, node) {
+    const title = chat.path.find(item => item.id === node.parent)?.text ?? ''
+    if (title) {
+      // The place's own title keeps off the band while it shows (drawScene).
+      chapterUntil = performance.now() + 3600
+      placeTitle.classList.remove('show')
+      chapter.replaceChildren(el('b', { text: title }), el('span', { text: chat.title ?? '' }))
+      chapter.classList.remove('show')
+      void chapter.offsetWidth
+      chapter.classList.add('show')
+    }
+    deps.bookOpened?.(chat, node)
+  }
+
+  /** 读小说: a chapter read to its end: the next one, or the contents. */
+  function showBookEnd() {
+    state.phase = 'ended'
+    setSkipping(false)
+    drawFast()
+    const chat = getChat()
+    const next = deps.bookNext?.(chat, state.node) ?? null
+    const rows = []
+    if (next) {
+      const go = el('button', { type: 'button', class: 'vn-choice', style: '--i: 0' }, [el('span', { class: 'vn-choice-n', text: '›' }), el('span', { class: 'vn-choice-text', text: t`下一章：${next.title}` })])
+      go.addEventListener('click', event => {
+        event.stopPropagation()
+        // 自动's own turn to the next chapter is not taken as well.
+        clearTimeout(state.autoTimer)
+        hideMenu()
+        next.open()
+      })
+      rows.push(el('div', { class: 'vn-choice-row', style: '--i: 0' }, [go]))
+    }
+    const contents = el('button', { type: 'button', class: 'vn-menu-own', text: t`目录` })
+    contents.addEventListener('click', event => {
+      event.stopPropagation()
+      deps.openBook?.()
+    })
+    openMenu(next ? t`本章完` : t`全书完`, next ? t`接着读下一章，或者从目录里挑一章` : t`读到最后一章了，可以从目录里挑一章重读`, rows, contents)
+    // 目录 is on the card above and in the row of controls already.
+    endRow.replaceChildren(el('span', { class: 'vn-turn-hint', text: next ? t`本章完` : t`全书完` }))
+    endRow.hidden = false
+    // 自动 reads on into the next chapter.
+    clearTimeout(state.autoTimer)
+    if (next && state.auto) state.autoTimer = setTimeout(() => state.auto && state.phase === 'ended' && next.open(), 1500)
+  }
+
   /** After the last line: the menu, and under the line the turn's tools and a word that it is the player's move. */
   function showEnd() {
+    if (getChat()?.book) return showBookEnd()
     state.phase = 'ended'
     setSkipping(false)
     drawFast()
@@ -1735,6 +1842,8 @@ export function initVn(deps) {
   // ─── The composer, the card's frames, the status bar, the turn's pictures ──
   /** The input box at the foot; opening it brings the turn's choices back too. */
   function compose(open) {
+    // A book's chat is read, not written in.
+    if (open && getChat()?.book) open = false
     stage.classList.toggle('vn-compose', open)
     actControl.classList.toggle('on', open)
     // The choices above keep clear of it.
@@ -1854,7 +1963,8 @@ export function initVn(deps) {
   function drawStepPicture() {
     const chat = getChat()
     const step = state.steps[state.index]
-    const on = prefs.pictures && state.on && !state.streaming && !state.skipping && state.node && step?.type === 'line'
+    // 读小说: a chapter's CG shows at its moment whatever 配图在剧情里出现 says.
+    const on = (prefs.pictures || Boolean(chat?.book)) && state.on && !state.streaming && !state.skipping && state.node && step?.type === 'line'
     const images = on ? (chat?.path.find(node => node.id === state.node.id) ?? state.node)?.media?.images ?? [] : []
     const image = images.some(item => item.anchor) ? picturesOnLines(images, state.steps.map(item => (item.type === 'line' ? item.plain ?? '' : ''))).get(state.index) : null
     const src = image ? `/api/media/${chat.id}/${image.file}` : ''
@@ -2092,8 +2202,9 @@ export function initVn(deps) {
    * once its first lines are complete): the sign, the tint for the time of day, the weather.
    */
   function drawScene(chat, writing) {
-    // Where the line on screen happens (its reply's header lines), else where the newest reply says.
-    let where = state.stepWhere ?? latestPlace(chat.path)
+    // Where the line on screen happens (its reply's header lines), else where the newest reply says. A book's chapter
+    // (读小说) is where it says itself: one not tidied yet says nowhere, rather than the chapter read before.
+    let where = state.stepWhere ?? latestPlace(chat.book ? (state.node ? [state.node] : []) : chat.path)
     if (writing && !state.stepWhere) {
       // Complete lines only: a header still being written would name half a place.
       const live = placeIn(writing.slice(0, writing.lastIndexOf('\n') + 1), { keep: false })
@@ -2114,7 +2225,8 @@ export function initVn(deps) {
     }
     // A new place: its name fades in for a moment.
     if (where?.place && where.place !== state.place) {
-      if (state.place !== undefined && !turned) {
+      // Not across a chapter's title (读小说): the sign names the place meanwhile.
+      if (state.place !== undefined && !turned && performance.now() > chapterUntil) {
         title.textContent = where.place
         title.hidden = false
         title.classList.remove('show')
@@ -2211,14 +2323,18 @@ export function initVn(deps) {
   // `tried`: 立绘 drawn by themselves once this session; one that still gives no picture (no plain background to cut
   // out) is offered again (画立绘), not drawn again and again.
   // preparing: cards 做成视觉小说 / 一键备齐 is getting ready (nothing drawn by itself meanwhile, with the settings' 画图方式).
-  const art = { jobs: new Map(), queue: new Map(), failed: new Set(), tried: new Set(), error: null, preparing: new Set() }
+  const art = { jobs: new Map(), queue: new Map(), failed: new Set(), tried: new Set(), error: null, preparing: new Set(), done: new Map() }
+  // done: cardId → the latest pictures finished, newest first ({ label, key, ok, message, at, job }), for 画图进度.
+  const DONE_KEPT = 40
   // The same news in the library (场景 / 立绘): the window covers the chip under the time box.
   const libraryStatus = el('div', { class: 'vn-library-status', hidden: true, 'aria-live': 'polite' })
   let libraryClock = null
 
   /**
-   * Draws a scene or a 立绘. One runs per card; the rest wait their turn.
-   * @param job - { key, label, url, body, done(data) }.
+   * Draws a scene or a 立绘. One runs per card; the rest wait their turn, the one nearest the reading first (takeNext).
+   * @param job - { key, label, url, body, done(data), spot }: spot { chapter, frac } a picture a book's chapter needs
+   *   further on (读小说, drawn ahead); without one it is wanted now (on screen, or asked for) and goes first.
+   * @returns whether it was queued (false: already there).
    */
   function enqueue(cardId, job) {
     const running = art.jobs.get(cardId)
@@ -2228,13 +2344,57 @@ export function initVn(deps) {
     // and the one there goes another way (drawn by itself, as the settings say): the picked one takes its place.
     const same = other => JSON.stringify(other.body ?? {}) === JSON.stringify(job.body ?? {})
     const there = running?.key === job.key ? running : queue[waiting]
-    if (there && (!job.body?.backend || same(there))) return
+    if (there && (!job.body?.backend || same(there))) {
+      // Wanted now after all (on screen, asked for): it goes first.
+      if (!job.spot && there.spot) there.spot = null
+      return false
+    }
     if (art.error?.key === job.key) art.error = null
     if (waiting >= 0) queue.splice(waiting, 1)
     if (running?.key === job.key) running.controller.abort()
-    if (!art.jobs.has(cardId)) return runJob(cardId, job)
+    if (!art.jobs.has(cardId)) {
+      runJob(cardId, job)
+      return true
+    }
     art.queue.set(cardId, [...queue, job])
     drawChip()
+    return true
+  }
+
+  /** Where the book open is read: its chapter and how far into it (0–1); null when no book is read here. */
+  function readingSpot(cardId) {
+    if (!state.on || state.cardId !== cardId || state.node?.chapter == null || !state.steps.length) return null
+    return { chapter: state.node.chapter, frac: Math.max(0, state.index) / state.steps.length }
+  }
+
+  /**
+   * The waiting pictures in the order they will be drawn: those wanted now first, as asked; then a book's, from where
+   * it is read on (the rest of this chapter, then the next ones), those already read past last.
+   */
+  function ranked(cardId) {
+    const here = readingSpot(cardId)
+    const rank = job => {
+      if (!job.spot) return -1
+      if (!here) return job.spot.chapter + job.spot.frac
+      const ahead = job.spot.chapter - here.chapter
+      if (ahead === 0) return job.spot.frac >= here.frac - 0.05 ? job.spot.frac - here.frac : 5000 + job.spot.frac
+      return ahead > 0 ? ahead + job.spot.frac : 10000 - ahead + job.spot.frac
+    }
+    return (art.queue.get(cardId) ?? []).map((job, i) => ({ job, i, r: rank(job) })).sort((a, b) => a.r - b.r || a.i - b.i).map(item => item.job)
+  }
+
+  function takeNext(cardId) {
+    const queue = art.queue.get(cardId) ?? []
+    const next = ranked(cardId)[0]
+    if (!next) return null
+    queue.splice(queue.indexOf(next), 1)
+    return next
+  }
+
+  function noteDone(cardId, job, ok, message = '') {
+    const list = art.done.get(cardId) ?? []
+    list.unshift({ label: job.label, key: job.key, ok, message, at: Date.now(), job })
+    art.done.set(cardId, list.slice(0, DONE_KEPT))
   }
 
   async function runJob(cardId, job) {
@@ -2243,6 +2403,9 @@ export function initVn(deps) {
     drawChip()
     const tick = setInterval(drawChip, 1000)
     try {
+      // 读小说: a chapter's CG being drawn goes first; pictures are drawn one at a time.
+      while (getChat()?.book && deps.pictureWork?.(getChat().id)?.jobs.length && !controller.signal.aborted) await new Promise(resolve => setTimeout(resolve, 1500))
+      if (controller.signal.aborted) throw new Error(t`已取消`)
       const res = await fetch(job.url, {
         method: 'POST',
         headers: { 'content-type': 'application/json', 'x-agent-tavern': '1' },
@@ -2252,12 +2415,14 @@ export function initVn(deps) {
       const data = await res.json().catch(() => ({}))
       if (!res.ok) throw new Error(data.error || t`请求失败（${res.status}）`)
       job.done(data)
+      noteDone(cardId, job, true)
       if (data.note) toast(data.note, 6000)
     } catch (error) {
       // Failed or cancelled (取消): not drawn again by itself; 画一张, 画立绘, 重试 and the library still can.
       // Stopped by leaving the mode: as if never asked.
       if (!art.jobs.get(cardId)?.dropped) art.failed.add(job.key)
       if (!controller.signal.aborted) art.error = { cardId, key: job.key, label: job.label, message: error.message, job }
+      if (!art.jobs.get(cardId)?.dropped) noteDone(cardId, job, false, controller.signal.aborted ? t`取消了` : error.message)
     } finally {
       clearInterval(tick)
       art.jobs.delete(cardId)
@@ -2269,7 +2434,7 @@ export function initVn(deps) {
         drawStage()
       }
       if (library?.open) renderLibrary()
-      const next = (art.queue.get(cardId) ?? []).shift()
+      const next = takeNext(cardId)
       if (next) runJob(cardId, next)
       else drawChip()
     }
@@ -2284,6 +2449,7 @@ export function initVn(deps) {
     if (job) {
       parts.push(el('span', { text: t`正在画「${job.label}」· ${Math.round((Date.now() - job.started) / 1000)} 秒${waiting ? t`，还有 ${waiting} 张排着` : ''}` }))
       parts.push(control(t`取消`, '', () => job.controller.abort()))
+      parts.push(control(t`看进度`, t`画图进度：正在画的、排着的、画好的和没画成的`, () => openProgress(cardId)))
     }
     // The replies' own pictures (配图): their frames are in the story, out of sight here.
     const pictures = deps.pictureWork?.(getChat()?.id) ?? { jobs: [], failures: [] }
@@ -2341,7 +2507,7 @@ export function initVn(deps) {
     libraryStatus.dataset.shown = shown
     libraryClock = job ? el('span', { text: line }) : null
     const parts = []
-    if (job) parts.push(el('span', { class: 'vn-library-spin', 'aria-hidden': 'true' }), libraryClock, act(t`取消`, () => job.controller.abort()))
+    if (job) parts.push(el('span', { class: 'vn-library-spin', 'aria-hidden': 'true' }), libraryClock, act(t`取消`, () => job.controller.abort()), act(t`看进度`, () => openProgress(cardId)))
     if (failed) {
       parts.push(el('span', { class: 'bad', text: t`「${failed.label}」没画成：${failed.message}` }))
       parts.push(act(t`重试`, () => {
@@ -2506,9 +2672,10 @@ export function initVn(deps) {
     drawPlace(cardId, place)
   }
 
-  /** Draws a place's background (or a scene again: extra.sceneId). */
-  function drawPlace(cardId, place, extra = {}) {
-    enqueue(cardId, {
+  /** Draws a place's background (or a scene again: extra.sceneId). `spot`: a book's chapter needs it further on. */
+  function drawPlace(cardId, place, extra = {}, spot = null) {
+    return enqueue(cardId, {
+      spot,
       key: extra.sceneId ? `scene-again:${extra.sceneId}` : `scene:${place}`,
       label: place,
       url: `/api/cards/${cardId}/scenes/draw`,
@@ -2963,8 +3130,9 @@ export function initVn(deps) {
    * @param choice - { backend, model } for this one (做成视觉小说 picks it first), {} = as the settings say.
    * @param after - run once it is drawn (its 表情 wait for it: one drawn without it fails).
    */
-  function drawSprite(cardId, entry, choice = {}, after = null) {
-    enqueue(cardId, {
+  function drawSprite(cardId, entry, choice = {}, after = null, spot = null) {
+    return enqueue(cardId, {
+      spot,
       key: `sprite:${entry.id}`,
       label: t`${entry.name}的立绘`,
       url: `/api/cards/${cardId}/sprites/${entry.id}/draw`,
@@ -3091,6 +3259,155 @@ export function initVn(deps) {
     for (const item of creation) drawOption(cardId, item, choice)
     if (library?.open) renderLibrary()
     return total
+  }
+
+  // ─── 画图进度: what is drawn, waits, was drawn and failed, for a card ──────
+
+  // Kinds of picture by their key, for the list.
+  const KIND_WORDS = { scene: t`背景`, 'scene-again': t`背景`, turn: t`背景`, sprite: t`立绘`, face: t`表情`, outfit: t`衣服`, creation: t`建角页`, foe: t`敌人`, skill: t`技能图` }
+  const kindOf = key => KIND_WORDS[String(key).split(':')[0]] ?? ''
+  let progress = null
+
+  /** The list, live while it is open (a second at a time); a book's CG (deps.bookPictures) in it too. */
+  function openProgress(cardId = getChat()?.cardId) {
+    if (!cardId) return
+    if (progress?.box.open) return progress.render()
+    const box = el('dialog', { class: 'dialog vn-progress-dialog', 'aria-label': t`画图进度` })
+    const body = el('div', { class: 'vn-progress' })
+    let shown = ''
+    const tag = (text, chapter) => el('span', { class: 'vn-progress-kind', text: [text, chapter != null ? t`第 ${chapter + 1} 章` : ''].filter(Boolean).join(' · ') })
+    const row = (cls, children) => el('li', { class: `vn-progress-row ${cls}`.trim() }, children.filter(Boolean))
+    const section = (title, rows) => (rows.length ? [el('h3', { text: title }), el('ol', { class: 'vn-progress-list' }, rows)] : [])
+    const spin = () => el('span', { class: 'vn-library-spin', 'aria-hidden': 'true' })
+    function render() {
+      const job = art.jobs.get(cardId)
+      const waiting = ranked(cardId)
+      const done = art.done.get(cardId) ?? []
+      const book = deps.bookPictures?.(cardId) ?? []
+      const seconds = job ? Math.round((Date.now() - job.started) / 1000) : 0
+      // Built again only when something changed (the seconds are written in place), so the buttons stay clickable.
+      const now = JSON.stringify([job?.key, waiting.map(item => [item.key, item.spot?.chapter ?? null]), done.map(item => [item.key, item.ok, item.at]), book.map(item => [item.chapter, item.state, item.message ?? ''])])
+      const clock = body.querySelector('.vn-progress-clock')
+      if (now === shown) {
+        if (clock) clock.textContent = t`${seconds} 秒`
+        return
+      }
+      shown = now
+      const of = state => book.filter(item => item.state === state)
+      const failed = done.filter(item => !item.ok)
+      const drawn = done.filter(item => item.ok)
+      const waitingCount = waiting.length + of('waiting').length
+      const nothing = !job && !waiting.length && !done.length && !book.length
+      const drop = item => {
+        const queue = art.queue.get(cardId) ?? []
+        const at = queue.indexOf(item)
+        if (at >= 0) queue.splice(at, 1)
+        drawChip()
+        render()
+      }
+      const first = item => {
+        item.spot = null
+        const queue = art.queue.get(cardId) ?? []
+        queue.splice(queue.indexOf(item), 1)
+        queue.unshift(item)
+        render()
+      }
+      body.replaceChildren(...[
+        nothing ? el('p', { class: 'hint', text: t`现在没有在画的图。读小说时，目录里每一章的「画图」能提前画那一章要用的背景、立绘和 CG。` }) : null,
+        ...section(t`正在画`, [
+          job ? row('busy', [spin(), tag(kindOf(job.key), job.spot?.chapter), el('b', { text: job.label }), el('span', { class: 'hint vn-progress-clock', text: t`${seconds} 秒` }), act(t`取消`, () => job.controller.abort())]) : null,
+          ...of('drawing').map(item => row('busy', [spin(), tag('CG', item.chapter), el('b', { text: item.title }), item.cancel ? act(t`取消`, item.cancel) : null])),
+        ].filter(Boolean)),
+        ...section(t`排着（${waitingCount}）`, [
+          ...waiting.map((item, i) => row('', [
+            el('span', { class: 'vn-progress-n', text: String(i + 1) }),
+            tag(kindOf(item.key), item.spot?.chapter),
+            el('b', { text: item.label }),
+            i ? act(t`先画`, () => first(item), { title: t`排到最前面` }) : null,
+            act('×', () => drop(item), { title: t`不画这张`, 'aria-label': t`不画这张` }),
+          ])),
+          ...of('waiting').map(item => row('', [tag('CG', item.chapter), el('b', { text: item.title }), item.remove ? act('×', item.remove, { title: t`不画这张`, 'aria-label': t`不画这张` }) : null])),
+        ]),
+        ...section(t`没画成`, [
+          ...failed.map(item => row('bad', [
+            tag(kindOf(item.key), item.job?.spot?.chapter),
+            el('b', { text: item.label }),
+            el('span', { class: 'hint', text: item.message }),
+            act(t`重试`, () => {
+              art.failed.delete(item.key)
+              art.done.set(cardId, (art.done.get(cardId) ?? []).filter(other => other !== item))
+              enqueue(cardId, { ...item.job, spot: null })
+              render()
+            }),
+          ])),
+          ...of('failed').map(item => row('bad', [tag('CG', item.chapter), el('b', { text: item.title }), el('span', { class: 'hint', text: item.message ?? '' }), item.retry ? act(t`重试`, item.retry) : null])),
+        ]),
+        ...section(t`画好了`, [
+          ...of('done').map(item => row('ok', [tag('CG', item.chapter), el('b', { text: item.title })])),
+          ...drawn.map(item => row('ok', [tag(kindOf(item.key), item.job?.spot?.chapter), el('b', { text: item.label }), el('span', { class: 'hint', text: new Date(item.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) })])),
+        ]),
+        el('div', { class: 'row end' }, [
+          waiting.length ? act(t`排着的都不画了`, () => {
+            art.queue.set(cardId, [])
+            drawChip()
+            render()
+          }) : null,
+          el('span', { class: 'grow' }),
+          el('button', { type: 'button', class: 'btn primary', text: t`关闭`, onclick: () => box.close() }),
+        ].filter(Boolean)),
+      ].filter(Boolean))
+    }
+    const timer = setInterval(render, 1000)
+    box.addEventListener('close', () => {
+      clearInterval(timer)
+      box.remove()
+      progress = null
+    })
+    box.append(el('h2', { text: t`画图进度` }), body)
+    document.body.append(box)
+    progress = { box, render }
+    render()
+    box.showModal()
+  }
+
+  /**
+   * A book's chapter's pictures (读小说): a background for each of its places with none, a 立绘 for each speaker in the
+   * 角色名册 with looks and none. Queued in the order they come in the chapter; `urgent` (提前画, asked for) before the
+   * rest, else from where the book is read on.
+   * @param need - /api/novel-vn/:id/needs/:n: { chapter, lines, places: [{ place, n }], speakers: [{ name, n }] }.
+   * @param options - { scenes, sprites: which kinds (自动画 follows 场景 / 立绘's own setting), urgent, dry: count only,
+   *   from: the paragraph to start at }
+   * @returns the pictures ({ kind, label }) queued, or (dry) that would be.
+   */
+  async function chapterArt(cardId, need, { scenes: wantScenes = true, sprites: wantSprites = true, urgent = false, dry = false, from = 0 } = {}) {
+    if (!need?.marked) return []
+    const [sceneList, list] = await Promise.all([scenesOf(cardId), spritesOf(cardId)])
+    await loadRoster(cardId)
+    const roster = (state.roster.get(cardId) ?? []).filter(member => !member.player && member.looks)
+    const chat = getChat()
+    const names = speakerNames({ char: chat?.names?.char, user: chat?.names?.user, roster })
+    const spot = n => (urgent ? null : { chapter: need.chapter, frac: need.lines ? Math.min(1, n / need.lines) : 0 })
+    const out = []
+    // By where each first comes in the chapter.
+    const wanted = [
+      ...(wantScenes ? need.places.map(where => ({ kind: 'scene', n: where.n, place: where.place })) : []),
+      ...(wantSprites ? need.speakers.map(who => ({ kind: 'sprite', n: who.n, name: who.name })) : []),
+    ].filter(item => item.n >= from).sort((a, b) => a.n - b.n)
+    for (const item of wanted) {
+      if (item.kind === 'scene') {
+        if (matchScene(item.place, sceneList) || out.some(other => other.label === item.place)) continue
+        if (!urgent && art.failed.has(`scene:${item.place}`)) continue
+        if (dry || drawPlace(cardId, item.place, {}, spot(item.n))) out.push({ kind: 'scene', label: item.place })
+        continue
+      }
+      const entry = names.find(other => other.name === item.name || other.keys?.includes(item.name))
+      const member = entry && roster.find(other => other.id === entry.id)
+      if (!member || list[member.id] || out.some(other => other.id === member.id)) continue
+      if (!urgent && art.failed.has(`sprite:${member.id}`)) continue
+      if (dry || drawSprite(cardId, entry, {}, null, spot(item.n))) out.push({ kind: 'sprite', label: member.name, id: member.id })
+    }
+    if (!dry && out.length) drawChip()
+    return out
   }
 
     // A 建角页 option's picture: its side, small enough for many to sit in the page's own code.
@@ -4118,6 +4435,7 @@ export function initVn(deps) {
     else if (key === 'l' || key === 'L') (logBox.hidden ? openLog() : closeLog())
     else if (key === 'o' || key === 'O') (menu.hidden ? showMenu() : hideMenu())
     else if ((key === 'i' || key === 'I') && deps.rulesRunning()) deps.openBag()
+    else if ((key === 't' || key === 'T') && getChat()?.book) deps.openBook?.()
     else if (key === 'f' || key === 'F') toggleFullscreen()
   }, { capture: true })
 
@@ -4247,5 +4565,5 @@ export function initVn(deps) {
 
   // 创作角色卡's 备齐门面图: the same pictures 做成视觉小说 gets ready, without entering the mode.
   const prepareArt = (cardId, places = [], { faces = true, skipForms = false, map = null, creation = [] } = {}) => prepare(cardId, { places, faces, skipForms, map, creation })
-  return { cgsOf, cgSrc, render, streamed, isOn, turnFlags, marks, makeReady, prepareArt, picturesChanged, refreshEnd, compose: openCompose, drawFoe, drawSkill, pictureFor, loadPictures, fightFigures, castPicture, cgsChanged, wearChanged }
+  return { openArtProgress: openProgress, chapterArt, artAuto: () => ({ scenes: prefs.newScene === 'auto', sprites: prefs.newSprite === 'auto' }), enter: cardId => setOn(cardId, true), artIdle: cardId => !art.jobs.has(cardId) && !art.queue.get(cardId)?.length, cgsOf, cgSrc, render, streamed, isOn, turnFlags, marks, makeReady, prepareArt, picturesChanged, refreshEnd, compose: openCompose, drawFoe, drawSkill, pictureFor, loadPictures, fightFigures, castPicture, cgsChanged, wearChanged }
 }

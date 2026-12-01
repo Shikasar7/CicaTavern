@@ -85,6 +85,8 @@ export async function mendReference(blob) {
 }
 
 const SHAPES = [['square', t`方图`], ['portrait', t`竖图`], ['landscape', t`横图`]]
+const SIZE_MODES = [['auto', t`按画图方式（默认）`], ['onemp', t`都在 1MP 以内`], ['custom', t`自定义`]]
+const SIZE_PLACEHOLDER = { square: '1024x1024', portrait: '832x1216', landscape: '1216x832' }
 const IMAGE_BACKEND_TEXT = { openai: t`图片接口`, gemini: 'Gemini', comfy: 'ComfyUI', sdwebui: 'SD WebUI', novelai: 'NovelAI' }
 
 /** A 生图方案 in a few words: how it draws, with which provider and model. */
@@ -314,6 +316,8 @@ export function initMedia({ popMenu, api, el, toast, guard, getChat, getModels, 
     const box = article(node.id)
     // A line's emotion (from its 小白X voice tag) goes back after it as a voice tag for
     // speechChunks, just while the text is read off the page.
+    // 群聊显示: what is drawn beside a line (its face's letter, the name above it, a sticker's label) is not read.
+    box?.classList.add('reading-aloud')
     const marks = box ? [...box.querySelectorAll('.msg-body .story .q[data-emotion]')].map(q => {
       const mark = document.createTextNode(voiceTagFor(q))
       q.after(mark)
@@ -327,6 +331,7 @@ export function initMedia({ popMenu, api, el, toast, guard, getChat, getModels, 
       return stories.length ? stories.join('\n\n') : node.text ?? ''
     } finally {
       for (const mark of marks) mark.remove()
+      box?.classList.remove('reading-aloud')
     }
   }
 
@@ -1508,7 +1513,9 @@ export function initMedia({ popMenu, api, el, toast, guard, getChat, getModels, 
     if (player.line === span) return player.stop()
     const node = getChat()?.path.find(n => n.id === nodeId)
     const names = castNames()
-    const speaker = castVoiced() && node ? quoteSpeakers(shownText(node), names)(span.innerText) : null
+    // 群聊显示: a bubble says whose line it is.
+    const said = span.closest('.say[data-name]')?.dataset.name
+    const speaker = castVoiced() && node ? said ?? quoteSpeakers(shownText(node), names)(span.innerText) : null
     const voice = voiceOf(speaker, names)
     const gain = gainOf(speaker, names)
     const chunks = speechChunks(span.innerText + voiceTagFor(span), { narration: false, tags: true, tone: toneOf(speaker, names), max: chunkMaxFor(voice) })
@@ -1615,6 +1622,19 @@ export function initMedia({ popMenu, api, el, toast, guard, getChat, getModels, 
       modelPick.open()
     })
     const size = el('select', { name: 'imageShape' }, SHAPES.map(([value, text]) => option(value, text, media.imageShape)))
+    // 尺寸 (server/media.mjs imageSize): each 画图方式's usual, all within 1MP, or one per shape.
+    const sizeMode = el('select', { name: 'imageSizeMode' }, SIZE_MODES.map(([value, text]) => option(value, text, media.imageSizeMode ?? 'auto')))
+    const customSizes = el('div', {}, [
+      el('div', { class: 'grid' }, SHAPES.map(([shape, text]) =>
+        field(text, el('input', { name: `imageSize:${shape}`, value: media.imageSizes?.[shape] ?? '', placeholder: SIZE_PLACEHOLDER[shape], spellcheck: 'false', autocomplete: 'off' })),
+      )),
+      el('p', { class: 'hint', text: t`三种形状各填「宽x高」，每边 256 到 4096。图片接口有的模型只收自己那几种尺寸，不收时改画方图；Gemini 只收比例，取最接近的；NovelAI 取 64 的倍数，超过 1024×1024 像素要扣 Anlas；导入的 ComfyUI 工作流也改画这个尺寸。` }),
+    ])
+    const syncSizeMode = () => {
+      customSizes.hidden = sizeMode.value !== 'custom'
+    }
+    sizeMode.addEventListener('change', syncSizeMode)
+    syncSizeMode()
     const reference = el('input', { type: 'checkbox', name: 'imageReference', checked: media.imageReference })
     const editModel = el('input', { name: 'imageEditModel', value: media.imageEditModel, placeholder: t`同上（和生图模型一样）`, spellcheck: 'false' })
     const comfyUrl = el('input', { name: 'comfyUrl', value: media.comfyUrl, spellcheck: 'false' })
@@ -1813,9 +1833,16 @@ export function initMedia({ popMenu, api, el, toast, guard, getChat, getModels, 
       return text
     }
     // NovelAI's own address, or a relay's that takes NovelAI's own requests (server/media.mjs cleanNaiUrl).
-    const naiUrl = el('input', { name: 'naiUrl', type: 'url', autocomplete: 'off', spellcheck: 'false', value: novelai?.url ?? '', placeholder: t`留空用 NovelAI 官方` })
+    const naiUrl = el('input', { name: 'naiUrl', type: 'url', autocomplete: 'off', spellcheck: 'false', value: novelai?.url ?? '', placeholder: 'https://…' })
+    // 连到: NovelAI's own, or a 第三方中转 that takes NovelAI's own requests at its address. A key goes with its address:
+    // the server drops the saved one when the address changes (saved: where the saved key is for).
+    const naiWhere = el('select', { name: 'naiWhere', 'data-saved': novelai?.url ? 'relay' : 'official' }, [
+      option('official', t`NovelAI 官方`, novelai?.url ? 'relay' : 'official'),
+      option('relay', t`第三方中转（NovelAI 格式）`, novelai?.url ? 'relay' : 'official'),
+    ])
+    const naiRelay = () => naiWhere.value === 'relay'
     checkNai.onclick = guard(async () => {
-      const info = await api('/api/media/novelai/check', { method: 'POST', body: { token: naiToken.value.trim(), url: naiUrl.value.trim() } })
+      const info = await api('/api/media/novelai/check', { method: 'POST', body: { token: naiToken.value.trim(), url: naiRelay() ? naiUrl.value.trim() : '' } })
       toast(showAllowance(info), 8000)
     })
     // The V5 allowance changes by the hour: read it whenever this section is shown.
@@ -1830,17 +1857,36 @@ export function initMedia({ popMenu, api, el, toast, guard, getChat, getModels, 
     clearNai.onclick = guard(async () => {
       const { novelai: info } = await api('/api/media/settings', { method: 'PUT', body: { naiClearToken: true } })
       showNaiToken(info)
+      syncNaiWhere()
       toast(t`已删除 NovelAI 令牌`)
     })
     const naiModel = el('select', { name: 'naiModel' }, [
       ...NAI_MODELS.map(([value, text]) => option(value, text, media.naiModel)),
       NAI_MODELS.some(([value]) => value === media.naiModel) ? null : option(media.naiModel, media.naiModel, media.naiModel),
     ].filter(Boolean))
+    const naiUrlField = field(t`中转站地址`, naiUrl, t`中转站给的地址，下面填它给的 Key：Key 和提示词都会发到这里，只填信得过的。只支持照搬 NovelAI 官方接口的中转；按 OpenAI 图片接口提供的，画图用选「图片接口」。`)
+    const naiTokenLabel = el('span', {})
+    const naiTokenHelp = el('p', { class: 'hint', text: t`在 NovelAI 网页点左下角齿轮 →「Account」→「Get Persistent API Token」，复制后粘贴到这里再保存。「检查」只查订阅、V5 额度和 Anlas，不画图。` })
+    const naiFreeHint = el('p', { class: 'hint', text: t`尺寸和步数都在 Opus 的免费范围内（不超过 1024×1024 像素、23 步）：V4.5 不限量，V5 用上面那份额度，都不扣 Anlas。走「设置」里的代理。` })
+    const syncNaiWhere = () => {
+      const relay = naiRelay()
+      naiUrlField.hidden = !relay
+      naiTokenHelp.hidden = relay
+      naiFreeHint.hidden = relay
+      naiTokenLabel.textContent = relay ? t`中转站的 Key` : t`NovelAI 持久令牌`
+      // Switched from where the saved key is for: that key is not sent there, a new one is needed.
+      const kept = Boolean(naiTokenHint.dataset.has) && naiWhere.dataset.saved === naiWhere.value
+      naiToken.placeholder = kept ? t`留空不改` : relay ? t`中转站给的 Key` : 'pst-…'
+      naiTokenHint.hidden = !kept && naiWhere.dataset.saved !== naiWhere.value
+    }
+    naiWhere.addEventListener('change', syncNaiWhere)
+    syncNaiWhere()
     const naiBox = el('div', {}, [
       serviceLinks('novelai'),
-      field(t`接口地址（可选）`, naiUrl, t`留空就连 NovelAI 官方。用中转站时填它给的地址，下面的令牌一栏填中转站的 Key：Key 和提示词都会发到这个地址，只填信得过的。只支持照搬 NovelAI 官方接口的中转；按 OpenAI 图片接口提供的，用「OpenAI 兼容图片接口」。`),
-      el('label', {}, [t`NovelAI 持久令牌`, el('span', { class: 'select-with-action' }, [naiToken, checkNai, clearNai]), naiTokenHint]),
-      el('p', { class: 'hint', text: t`在 NovelAI 网页点左下角齿轮 →「Account」→「Get Persistent API Token」，复制后粘贴到这里再保存。「检查」只查订阅、V5 额度和 Anlas，不画图。` }),
+      field(t`连到`, naiWhere),
+      naiUrlField,
+      el('label', {}, [naiTokenLabel, el('span', { class: 'select-with-action' }, [naiToken, checkNai, clearNai]), naiTokenHint]),
+      naiTokenHelp,
       el('label', {}, [t`模型`, naiModel, naiAllowance]),
       field(t`V5 额度用完时`, el('select', { name: 'naiV5Empty' }, [
         option('v45', t`改用 V4.5 画（Opus 不扣 Anlas）`, media.naiV5Empty ?? 'v45'),
@@ -1856,7 +1902,7 @@ export function initMedia({ popMenu, api, el, toast, guard, getChat, getModels, 
       ]),
       field(t`质量词（加在每张提示词后面）`, el('input', { name: 'naiQuality', value: media.naiQuality, spellcheck: 'false' })),
       field(t`负面提示词`, el('textarea', { name: 'naiNegative', rows: 3, spellcheck: 'false', text: media.naiNegative })),
-      el('p', { class: 'hint', text: t`尺寸和步数都在 Opus 的免费范围内（不超过 1024×1024 像素、23 步）：V4.5 不限量，V5 用上面那份额度，都不扣 Anlas。走「设置」里的代理。` }),
+      naiFreeHint,
     ])
     // Gemini's own image models: a provider with Google's key, the first such one until another is picked.
     const googleProviders = imageProviders.filter(isGoogle)
@@ -1953,7 +1999,8 @@ export function initMedia({ popMenu, api, el, toast, guard, getChat, getModels, 
       if (backend.value === 'openai' && !provider.value) return t`没选供应商`
       if (backend.value === 'openai' && !model.value.trim()) return t`没填生图模型`
       if (backend.value === 'gemini' && !geminiProvider.value) return t`没选供应商`
-      if (backend.value === 'novelai' && !novelai?.hasToken && !naiToken.value.trim()) return t`没填令牌`
+      if (backend.value === 'novelai' && naiRelay() && !naiUrl.value.trim()) return t`没填中转站地址`
+      if (backend.value === 'novelai' && !(naiTokenHint.dataset.has && naiWhere.dataset.saved === naiWhere.value) && !naiToken.value.trim()) return naiRelay() ? t`没填中转站的 Key` : t`没填令牌`
       if (backend.value === 'comfy' && comfyMode.value === 'simple' && !comfyModel.value.trim()) return t`没选模型`
       if (backend.value === 'comfy' && comfyMode.value !== 'simple' && !workflowInfo.dataset.imported) return t`没导入工作流`
       const own = ownBackend(backend.value)
@@ -2049,11 +2096,11 @@ export function initMedia({ popMenu, api, el, toast, guard, getChat, getModels, 
     // At first from the card; after 我的画风 changed, from the form as it is now.
     const fillStylePick = (words = styleBox.value, negative = form.elements.styleNegative?.value ?? '') => {
       const now = pickNow(words, negative)
-      stylePick.replaceChildren(
+      stylePick.replaceChildren(...[
         option('', t`自己写`, now),
         el('optgroup', { label: t`内置画风` }, STYLE_PRESETS.map(preset => option(preset.id, STYLE_PRESET_NAMES[preset.id], now))),
         myStyles().length ? el('optgroup', { label: t`我的画风` }, myStyles().map(item => option(`my:${item.id}`, item.name, now))) : null,
-      )
+      ].filter(Boolean))
     }
     fillStylePick(card?.style ?? '', card?.styleNegative ?? '')
     const cardRules = rulesField('cardPromptRules', card?.promptRules ?? '', RULES_MAX.card, t`例如：她总戴着红色发带；故事在下雨的江南小镇，画面多用青灰色`)
@@ -2258,14 +2305,21 @@ export function initMedia({ popMenu, api, el, toast, guard, getChat, getModels, 
           if (imageNeed()) return t`还没设好，现在画不了图：点这里选画图方式，填好供应商或令牌`
           const ownModel = form.elements[`localModel:${backend.value}`]?.selectedOptions[0]?.text
           const modelText = { novelai: naiModel.selectedOptions[0]?.text.split(t`（`)[0], openai: model.value, gemini: geminiModel.value }[backend.value] ?? ownModel
-          return [IMAGE_BACKEND_TEXT[backend.value] ?? ownBackend(backend.value)?.name, modelText, SHAPES.find(([value]) => value === size.value)?.[1]].filter(Boolean).join(' · ')
+          const sizeText = sizeMode.value === 'auto' ? '' : sizeMode.selectedOptions[0]?.text
+          const method = backend.value === 'novelai' && naiRelay() ? t`NovelAI（第三方中转）` : (IMAGE_BACKEND_TEXT[backend.value] ?? ownBackend(backend.value)?.name)
+          return [method, modelText, SHAPES.find(([value]) => value === size.value)?.[1], sizeText].filter(Boolean).join(' · ')
         },
         status: () => {
           const need = imageNeed()
           return need ? ['need', need] : null
         },
         body: [
-          el('div', { class: 'grid' }, [field(t`画图用`, backend), field(t`画幅`, size, t`图片接口：1024×1024 / 1024×1536 / 1536×1024；Gemini：1:1 / 2:3 / 3:2；ComfyUI、SD WebUI 和 NovelAI：1024×1024 / 832×1216 / 1216×832`)]),
+          el('div', { class: 'grid' }, [
+            field(t`画图用`, backend),
+            field(t`画幅`, size, t`每轮配图画成的形状。立绘和人设图总是竖图，背景总是横图，头像是方图。`),
+            field(t`尺寸`, sizeMode, t`按画图方式：图片接口 1024×1024 / 1024×1536 / 1536×1024，Gemini 1:1 / 2:3 / 3:2，ComfyUI、SD WebUI 和 NovelAI 1024×1024 / 832×1216 / 1216×832。都在 1MP 以内：哪种方式都画后面这三种，按像素收费的中转更省。`),
+          ]),
+          customSizes,
           openaiBox,
           referenceRow,
           geminiBox,
@@ -3904,6 +3958,7 @@ export function initMedia({ popMenu, api, el, toast, guard, getChat, getModels, 
 
   function naiTokenText(hint, info) {
     hint.classList.toggle('warn', !info?.hasToken)
+    hint.dataset.has = info?.hasToken ? '1' : ''
     hint.textContent = info?.hasToken ? t`已保存（${info.tokenHint}）。只存在本机服务端，留空就不改。` : t`还没填令牌`
   }
 
@@ -3923,6 +3978,7 @@ export function initMedia({ popMenu, api, el, toast, guard, getChat, getModels, 
   const save = guard(async (form, hasCard) => {
     const value = name => form.elements[name]?.value ?? ''
     const checked = name => Boolean(form.elements[name]?.checked)
+    if (value('imageBackend') === 'novelai' && value('naiWhere') === 'relay' && !value('naiUrl').trim()) throw new Error(t`选了第三方中转，还没填中转站地址`)
     const before = state.settings?.ttsUrl
     const pastedKey = /#k=/.test(value('ttsUrl'))
     // A source set up or changed has other voices to pick from: show them.
@@ -3937,6 +3993,8 @@ export function initMedia({ popMenu, api, el, toast, guard, getChat, getModels, 
         imageProvider: value('imageProvider'),
         imageModel: value('imageModel'),
         imageShape: value('imageShape'),
+        imageSizeMode: value('imageSizeMode'),
+        imageSizes: Object.fromEntries(SHAPES.map(([shape]) => [shape, value(`imageSize:${shape}`)])),
         imageReference: checked('imageReference'),
         imageEditModel: value('imageEditModel'),
         comfyUrl: value('comfyUrl'),
@@ -3959,7 +4017,8 @@ export function initMedia({ popMenu, api, el, toast, guard, getChat, getModels, 
         naiV5Empty: value('naiV5Empty'),
         naiNegative: value('naiNegative'),
         naiToken: value('naiToken').trim(),
-        naiUrl: value('naiUrl').trim(),
+        // 第三方中转 with no address yet: the saved one (and its key) left as they are.
+        ...(value('naiWhere') !== 'relay' ? { naiUrl: '' } : value('naiUrl').trim() ? { naiUrl: value('naiUrl').trim() } : {}),
         ...(state.ownBackends.length ? { localModels: Object.fromEntries(state.ownBackends.filter(own => form.elements[`localModel:${own.id}`]).map(own => [own.id, value(`localModel:${own.id}`)])) } : {}),
         helperModel: value('helperModel'),
         promptStyle: value('promptStyle'),
@@ -3985,10 +4044,16 @@ export function initMedia({ popMenu, api, el, toast, guard, getChat, getModels, 
     const keyHint = form.querySelector('.tts-key-hint')
     if (keyHint) voiceKeyText(keyHint, voiceKey)
     if (form.elements.ttsUrl) form.elements.ttsUrl.value = media.ttsUrl
+    for (const [shape] of SHAPES) if (form.elements[`imageSize:${shape}`]) form.elements[`imageSize:${shape}`].value = media.imageSizes?.[shape] ?? ''
     if (form.elements.naiToken) form.elements.naiToken.value = ''
     if (novelai?.hasToken && form.elements.naiToken) form.elements.naiToken.placeholder = t`留空不改`
     const hint = form.querySelector('.nai-token-hint')
     if (hint) naiTokenText(hint, novelai)
+    // Where the saved key is for now: the NovelAI box shows it again (web: syncNaiWhere).
+    if (form.elements.naiWhere) {
+      form.elements.naiWhere.dataset.saved = novelai?.url ? 'relay' : 'official'
+      form.elements.naiWhere.dispatchEvent(new Event('change'))
+    }
     const cardId = formCardId()
     if (hasCard && cardId) {
       const saved = await api(`/api/cards/${cardId}/media`, {
@@ -4031,5 +4096,5 @@ export function initMedia({ popMenu, api, el, toast, guard, getChat, getModels, 
     if (player.audio) player.audio.volume = value
   }
 
-  return { voiceVolume, setVoiceVolume, settings: () => state.settings, pictureWork, drawMoment, redraw, editPrompt, keepCg, openLibrary, toolsFor: mediaTools, menuFor, hasWardrobe, openWear, gallery, placePictures, openSettings, viewPicture, setCard, afterTurn, flags, readBeat, fillQuick, stopReading: () => player.stop(), toggleReading: () => player.toggle() }
+  return { voiceVolume, setVoiceVolume, settings: () => state.settings, pictureWork, pictureFailure: nodeId => state.failures.get(nodeId)?.message ?? '', drawMoment, redraw, editPrompt, keepCg, openLibrary, toolsFor: mediaTools, menuFor, hasWardrobe, openWear, gallery, placePictures, openSettings, viewPicture, setCard, afterTurn, flags, readBeat, fillQuick, stopReading: () => player.stop(), toggleReading: () => player.toggle() }
 }

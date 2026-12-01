@@ -220,8 +220,15 @@ test('a kit carries the adds a model wrote, and the model is asked for every kin
   assert.deepEqual(kitBook(kit).skillAdds, { 寒霜剑气: [{ id: 'slow', size: 'medium' }], 霜落: [{ id: 'expose', size: 'large' }] })
   assert.equal(kitBook(cleanKit({ skills: [{ name: '强击', kind: 'strike' }] })).skillAdds, undefined)
   const ask = skillsAsk()
-  for (const kind of Object.keys(SKILLS)) assert.match(ask, new RegExp(`${kind}（[^undefined）]+）`), kind)
-  for (const id of SKILL_ADD_IDS) assert.match(ask, new RegExp(`${id}（[^）]+）`), id)
+  // Those only a card's author picks (plans/26) are not offered to a model.
+  for (const kind of Object.keys(SKILLS)) {
+    if (SKILLS[kind].hand) assert.doesNotMatch(ask, new RegExp(`${kind}（`), kind)
+    else assert.match(ask, new RegExp(`${kind}（[^undefined）]+）`), kind)
+  }
+  for (const id of SKILL_ADD_IDS) {
+    if (SKILL_ADDS[id].hand) assert.doesNotMatch(ask, new RegExp(`[、：]${id}（`), id)
+    else assert.match(ask, new RegExp(`${id}（[^）]+）`), id)
+  }
   assert.doesNotMatch(ask, /undefined/)
   const request = suggestRequest({ name: '测试', description: '一个世界' }, [])
   assert.match(JSON.stringify(request), /adds/)

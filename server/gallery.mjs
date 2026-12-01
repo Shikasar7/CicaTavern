@@ -13,7 +13,7 @@ const FILE = /^[\w-]{1,80}\.(png|jpg|jpeg|webp)$/
 // At most this many in one export, and this many bytes (the pictures are held in memory until the zip is fetched).
 const MAX_EXPORT = 2000
 const MAX_EXPORT_BYTES = 600 * 1024 * 1024
-const KINDS = ['reply', 'scene', 'sprite', 'cg']
+const KINDS = ['reply', 'scene', 'sprite', 'cg', 'foe']
 
 /** A name for a folder or a file in the zip: no path separators or characters Windows refuses. */
 const safeName = (text, fallback) => String(text ?? '').replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').replace(/\s+/g, ' ').trim().slice(0, 60) || fallback
@@ -22,8 +22,9 @@ const safeName = (text, fallback) => String(text ?? '').replace(/[\\/:*?"<>|\u00
  * @param scenes - createScenes(): a card's 背景 (list) and 立绘 (sprites).
  * @param media - createMedia(): a chat's pictures (readImage).
  * @param cgs - createCardCgs(): a card's own CG (card-cgs.mjs), in groups.
+ * @param rulebooks - createRulebooks() (game.mjs): the 敌人图鉴's pictures.
  */
-export function createGallery(store, { scenes, media, cgs = null }) {
+export function createGallery(store, { scenes, media, cgs = null, rulebooks = null }) {
   // chat file → { mtimeMs, size, chat: { id, cardId, title, updatedAt }, images: [{ file, prompt, at, backend }] }
   const chatCache = new Map()
 
@@ -66,7 +67,7 @@ export function createGallery(store, { scenes, media, cgs = null }) {
   }
 
   /**
-   * Every picture, newest first: { id, kind ('reply' 配图和 CG, 'scene' 背景, 'sprite' 立绘和表情, 'cg' 卡的 CG), cardId, cardName,
+   * Every picture, newest first: { id, kind ('reply' 配图和 CG, 'scene' 背景, 'sprite' 立绘和表情, 'cg' 卡的 CG, 'foe' 敌人图鉴的立绘), cardId, cardName,
    * chatId, chatTitle, name, src, prompt, at }; a 立绘 or expression also says whose (entryId) and which face
    * ('neutral' for the 立绘 itself), for the 立绘 list. `id` is what export takes.
    */
@@ -82,9 +83,12 @@ export function createGallery(store, { scenes, media, cgs = null }) {
     // A card's two lists read together, a few cards at a time: one after another, a few hundred cards took seconds.
     const read = []
     for (let i = 0; i < cards.length; i += 16) {
-      read.push(...(await Promise.all(cards.slice(i, i + 16).map(async card => [card, await scenes.list(card.id).catch(() => null), await scenes.sprites(card.id).catch(() => null), cgs ? await cgs.read(card.id).catch(() => []) : []]))))
+      read.push(...(await Promise.all(cards.slice(i, i + 16).map(async card => [card, await scenes.list(card.id).catch(() => null), await scenes.sprites(card.id).catch(() => null), cgs ? await cgs.read(card.id).catch(() => []) : [], rulebooks ? await rulebooks.foePictures(card.id).catch(() => []) : []]))))
     }
-    for (const [card, placeList, cast, groups] of read) {
+    for (const [card, placeList, cast, groups, foes] of read) {
+      for (const foe of foes) {
+        items.push({ id: `foe:${card.id}:${foe.file}`, kind: 'foe', cardId: card.id, cardName: card.name, chatId: '', chatTitle: '', name: foe.name, who: foe.name, src: `/api/foes/${card.id}/${foe.file}`, prompt: foe.looks, at: foe.at })
+      }
       for (const group of groups) {
         const pictures = Array.isArray(group?.pictures) ? group.pictures : []
         pictures.forEach((picture, i) => {
@@ -127,6 +131,7 @@ export function createGallery(store, { scenes, media, cgs = null }) {
       if (kind === 'reply') return await media.readImage(owner, file)
       if (kind === 'scene') return (await scenes.readPicture(owner, file))?.data ?? null
       if (kind === 'cg') return (await cgs?.readPicture(owner, file))?.data ?? null
+      if (kind === 'foe') return (await rulebooks?.readFoePicture(owner, file))?.data ?? null
       return (await scenes.readSprite(owner, file))?.data ?? null
     } catch {
       return null
@@ -142,7 +147,7 @@ export function createGallery(store, { scenes, media, cgs = null }) {
     if (!wanted.length) throw httpError(400, msg`没有选图`)
     if (wanted.length > MAX_EXPORT) throw httpError(400, msg`一次最多导出 ${MAX_EXPORT} 张`)
     const known = new Map((await list()).items.map(item => [item.id, item]))
-    const folders = { reply: msg`配图和CG`, scene: msg`背景`, sprite: msg`立绘`, cg: msg`卡的CG` }
+    const folders = { reply: msg`配图和CG`, scene: msg`背景`, sprite: msg`立绘`, cg: msg`卡的CG`, foe: msg`敌人图鉴` }
     const entries = []
     const used = new Set()
     let missing = 0
@@ -174,7 +179,7 @@ export function createGallery(store, { scenes, media, cgs = null }) {
 
   /**
    * 删除所选: each picture through the way it is deleted where it lives (a reply's picture with its old ones, a
-   * background, a 立绘 or one of its expressions, a CG). `forget(chatId, file)`: what else knew a reply's picture.
+   * background, a 立绘 or one of its expressions, a CG, a foe's picture). `forget(chatId, file)`: what else knew a reply's picture.
    * → { removed, missing }
    */
   async function remove(ids, { forget = async () => {} } = {}) {
@@ -198,6 +203,8 @@ export function createGallery(store, { scenes, media, cgs = null }) {
       try {
         if (item.kind === 'scene') await scenes.remove(item.cardId, item.sceneId)
         else if (item.kind === 'cg') await cgs.removePicture(item.cardId, item.groupId, file)
+        // The foe stays in the bestiary, its looks and moves with it: only the picture goes.
+        else if (item.kind === 'foe') await rulebooks.setFoePicture(item.cardId, item.name, null)
         else if (item.outfitId) await scenes.removeOutfit(item.cardId, item.entryId, item.outfitId)
         else if (item.face === 'neutral') await scenes.removeSprite(item.cardId, item.entryId)
         else await scenes.removeExpression(item.cardId, item.entryId, item.face)

@@ -30,7 +30,7 @@ import { cleanPlots } from '../../web/shared/plot.js'
 import { madeAt } from '../draw-history.mjs'
 import { helperSummary } from '../helper-scripts.mjs'
 import { cleanCardMedia, drawChoiceOf } from '../media.mjs'
-import { complete, isProviderRef, providerError, refLabel, resolveRef } from '../providers.mjs'
+import { complete, isProviderRef, lastingError, providerError, refLabel, resolveRef } from '../providers.mjs'
 import { completeWhole } from '../whole.mjs'
 import { estimateTokens, toolNote, withToolNote } from '../context.mjs'
 import { estimateCost } from '../models.mjs'
@@ -58,10 +58,11 @@ import { drawsOwnBar, startingState } from './check.mjs'
 import { createTrial, trialSessionId } from './trial.mjs'
 import { bookSource, createNovel, novelMaterial } from './novel.mjs'
 import { cutSource } from './source.mjs'
+import { TIERS, TIER_RULES, cleanTier, crossbookMaterial, loadBooks, mergedSource, needsShorter, readShorter, shorterRequest, sourceSummary, tierStats } from './crossbook.mjs'
 import { cleanScripts } from '../regex.mjs'
 import { VN_ID, editsKey, isBuiltinPreset } from '../../web/shared/basic.js'
 import { currentLanguage, msg } from '../i18n.mjs'
-import { chatReference, creditsOf, keptMaterial, novelReference, readMaterial, readReference, referenceView, studying, withMode, withReference } from './references.mjs'
+import { MAX_REFERENCES, TOTAL_REFERENCE_CHARS, chatReference, creditsOf, keptMaterial, novelReference, readMaterial, readReference, referenceView, studying, withMode, withReference } from './references.mjs'
 import { structureText } from './structure.mjs'
 
 const ID = /^[a-zA-Z0-9_-]{1,64}$/
@@ -81,7 +82,11 @@ const STEP_TRIES = 2
 const clip = (value, max) => (typeof value === 'string' ? value.trim().slice(0, max) : '')
 const sum = (list, key) => list.reduce((total, item) => total + (item[key] ?? 0), 0)
 /** A draft's picks about the card (a draft from before them: its card type, mapped). */
-const optionsOf = draft => cleanCardOptions(draft.options, draft.cardType)
+// 穿书: the books' names go along, for the guide's rules and the variable that says which book the player is in.
+const optionsOf = draft => {
+  const options = cleanCardOptions(draft.options, draft.cardType)
+  return draft.source?.from === 'crossbook' ? cleanCardOptions({ ...options, crossbook: draft.source.books.map(book => book.name) }) : options
+}
 /** What a save writes from a draft, to tell the page the draft changed after it (试玩体检 plays the saved card). */
 const savedStamp = draft => createHash('sha1').update(JSON.stringify([draft.plan, draft.card.entries, draft.card.greetings, draft.card.description, draft.card.creatorNotes, draft.card.avatar?.at ?? null])).digest('hex').slice(0, 16)
 // What of the saved card a save writes over from the draft (配图, worldbooks, group stay): changed here since the
@@ -140,7 +145,18 @@ export function createForge(store, { proxyNow = () => null, ledger = null, engin
   const sourceFile = id => fileOf(id).replace(/\.json$/, '.source.json')
   const loadSource = async id => JSON.parse(await readFile(sourceFile(id), 'utf8').catch(() => 'null'))
   // The book as the card takes it: as far as the draft says (draft.source.until, a stretch; none = all of it).
-  const sourceFor = async draft => (draft.source ? cutSource(await loadSource(draft.id), draft.source.until) : null)
+  // 穿书: the books as one for the writer, each with the detail the player picked for saving (draft.source.books).
+  const sourceFor = async draft => {
+    if (!draft.source) return null
+    const loaded = await loadSource(draft.id)
+    // 从小说开始: `tier`, how much of the book's entries go into the card when it is saved (精简 / 标准 / 详细).
+    if (draft.source.from !== 'crossbook') return loaded && { ...cutSource(loaded, draft.source.until), tier: cleanSourceTier(draft.source.tier) }
+    if (!loaded?.books) return null
+    const books = loaded.books.map((book, i) => ({ ...book, tier: cleanTier(draft.source.books[i]?.tier) }))
+    return { ...mergedSource({ books }), books }
+  }
+  // 从小说开始 keeps every entry whole (详细) till another detail is picked: so it always did.
+  const cleanSourceTier = tier => (TIERS.includes(tier) ? tier : 'full')
   // 抽图历史: a draft's avatars before the one it has, the pictures in <id>.history/,
   // the list newest first in draft.card.avatarHistory ({ file, at, backend, source, description }).
   const keptDir = id => fileOf(id).replace(/\.json$/, '.history')
@@ -456,7 +472,8 @@ export function createForge(store, { proxyNow = () => null, ledger = null, engin
           result = await completeWhole(used.provider, used.modelId, { ...request, ...room, signal: job.controller.signal, onDelta: delta => (job.partial += delta), onRestart: () => (job.partial = '') }, { proxy: proxyNow() }, { onMore: n => (job.more = n) })
         } catch (error) {
           if (job.controller.signal.aborted || error.status) throw error
-          throw httpError(502, providerError(used.provider, error))
+          // The provider's own status and words go along: 从小说抽取 waits out a busy one, not a wrong key.
+          throw Object.assign(httpError(502, providerError(used.provider, error)), { providerStatus: error.providerStatus ?? 0, lasting: lastingError(error) })
         }
         if (result.usage) Object.assign(size, { input: (result.usage.input ?? 0) + (result.usage.cacheRead ?? 0) + (result.usage.cacheWrite ?? 0) || size.input, output: result.usage.output ?? size.output, measured: true })
         unrecorded.push({ result, ref: used.ref })
@@ -583,6 +600,58 @@ export function createForge(store, { proxyNow = () => null, ledger = null, engin
     return [...(draft.credits ?? []), ...creditsOf(draft.references)].filter(item => !seen.has(item.title) && seen.add(item.title))
   }
   const creditsFor = draft => mergedCredits(draft)
+
+  /**
+   * 穿书: a draft from several books. Each book is a reference of its own (梗概 and 名录, as much as the room for
+   * references allows), the books whole beside the draft; the first round shortens the 梗概 that are longer than a
+   * detail holds (once, so that the detail can be changed later for nothing), then talks.
+   */
+  async function createCrossbook({ text, model, cardType, options, references, picks }) {
+    const books = await loadBooks(picks, { getBook: id => store.getBook(id), read: () => novel.readyNovel() })
+    let kept = keptMaterial(references)
+    // Each book is one of the references: said here, where the page that shows them is a step back.
+    if (kept.length + books.length > MAX_REFERENCES) throw httpError(400, msg`附的资料加上这几本书超过 ${MAX_REFERENCES} 份了：回到创作角色卡的开始页去掉 ${kept.length + books.length - MAX_REFERENCES} 份资料，或者少选一本书`)
+    const used = kept.reduce((total, item) => total + item.chars, 0)
+    const share = Math.min(30_000, Math.floor((TOTAL_REFERENCE_CHARS - used - 500) / books.length))
+    if (share < 4000) throw httpError(400, msg`附的资料太多了，放不下这几本书的梗概和名录：先去掉一些资料`)
+    for (const book of books) kept = withReference(kept, novelReference(book.name, crossbookMaterial(book, share)))
+    const names = books.map(book => `《${book.name}》`).join('')
+    const idea = clip(text, MAX_TEXT) || msg`我想做一张穿书卡，在${names}这几本书的世界之间穿越`
+    const now = new Date().toISOString()
+    const draft = { id: newId(), createdAt: now, updatedAt: now, stage: 'discuss', model: clip(model, 200), cardType: '', options: cleanCardOptions(options, cardType), greetingCount: 0, front: {}, rounds: [{ user: { text: idea, picks: [], at: now }, assistant: null }], brief: emptyBrief(), references: kept, plan: null, card: null, job: null, error: null }
+    draft.source = sourceSummary(books)
+    await save(draft)
+    // The shorter 梗概 a book was read with (从小说抽取's own) go along: not asked for again.
+    await writeFile(sourceFile(draft.id), JSON.stringify({ books: books.map(({ name, bookId, digest, digests, entries }) => ({ name, bookId, digest, ...(digests ? { digests } : {}), entries })) }), 'utf8')
+    await run(draft, 'discuss', async ctx => {
+      await shortenDigests(ctx, draft.id)
+      await discussWork(ctx, draft)
+    })
+    return view(draft)
+  }
+
+  /** 穿书: the 梗概 longer than a detail holds, written shorter for it. One that fails is cut down when saved instead. */
+  async function shortenDigests(ctx, id) {
+    const loaded = await loadSource(id)
+    if (!loaded?.books) return
+    // All at once: one after another, four books took minutes before the guide said a word.
+    const asks = loaded.books.flatMap(book => TIERS.filter(tier => needsShorter(book, tier)).map(tier => ({ book, tier })))
+    const written = await Promise.all(asks.map(async ({ book, tier }) => {
+      if (ctx.signal.aborted) return false
+      const max = TIER_RULES[tier].digest
+      const result = await ctx.call(shorterRequest(book, max)).catch(() => null)
+      const shorter = result ? readShorter(result.text, max) : ''
+      if (shorter.length < 200) return false
+      book.digests = { ...book.digests, [tier]: shorter }
+      return true
+    }))
+    if (!written.some(Boolean)) return
+    await writeFile(sourceFile(id), JSON.stringify(loaded), 'utf8')
+    await ctx.update(fresh => {
+      if (fresh.source?.from !== 'crossbook') return
+      fresh.source = { ...fresh.source, books: fresh.source.books.map((book, i) => (loaded.books[i] ? { ...book, tiers: tierStats(loaded.books[i]) } : book)) }
+    })
+  }
 
   async function discussWork(ctx, draft) {
     const persona = await store.getPersona()
@@ -1405,6 +1474,7 @@ export function createForge(store, { proxyNow = () => null, ledger = null, engin
      * @param references - what readReference gave the page before there was a draft.
      */
     async create({ text, model, cardType, options, references, source } = {}) {
+      if (Array.isArray(source?.crossbook)) return createCrossbook({ text, model, cardType, options, references, picks: source.crossbook })
       let kept = keptMaterial(references)
       // 从小说开始: the novel that was read ('novel'), or a worldbook kept here ({ bookId }), as what the card is made from.
       let book = null
@@ -1424,7 +1494,8 @@ export function createForge(store, { proxyNow = () => null, ledger = null, engin
       // `stretches`: the titles of the stretches read, when each entry's place in the book is known: the card can then
       // take the book only as far as one of them (`until`, set from the plan page).
       const placed = book?.stretches?.length && book.entries.some(entry => entry.first) ? { stretches: book.stretches.map(title => clip(title, 60)) } : {}
-      if (book) draft.source = { from: book.from, name: book.name, count: book.entries.length, ...(book.bookId ? { bookId: book.bookId } : {}), ...placed }
+      // `tiers`: what each detail (精简 / 标准 / 详细) puts into the card, for the plan and polish pages.
+      if (book) draft.source = { from: book.from, name: book.name, count: book.entries.length, ...(book.bookId ? { bookId: book.bookId } : {}), ...placed, tier: 'full', tiers: tierStats(book) }
       await save(draft)
       if (book) await writeFile(sourceFile(draft.id), JSON.stringify({ name: book.name, digest: book.digest, entries: book.entries }), 'utf8')
       await run(draft, 'discuss', ctx => discussWork(ctx, draft))
@@ -1433,6 +1504,14 @@ export function createForge(store, { proxyNow = () => null, ledger = null, engin
 
     /** The book a draft is made from, whole; null for a draft that has none. */
     source: id => loadSource(id),
+
+    /**
+     * 穿书, before there is a draft: what the books picked come to at each detail (sourceSummary, without the books).
+     * @param books - [{ bookId: id | 'novel', tier }]
+     */
+    async crossbookEstimate({ books } = {}) {
+      return sourceSummary(await loadBooks(books, { getBook: id => store.getBook(id), read: () => novel.readyNovel() }))
+    },
 
     /**
      * A file read before there is a draft to put it on: the page keeps it. `have`, how long the ones it keeps are.
@@ -1548,16 +1627,22 @@ export function createForge(store, { proxyNow = () => null, ledger = null, engin
     },
 
     /** The user's edits: the model to use, the sketch (values, locks, title), the stage to look at. */
-    async update(id, { model, brief, stage, tracking, userName, userGender, cardType, options, greetingCount, planPick, look, planList, front, sourceUntil } = {}) {
+    async update(id, { model, brief, stage, tracking, userName, userGender, cardType, options, greetingCount, planPick, look, planList, front, sourceUntil, sourceTier, crossbookTiers } = {}) {
       if (((tracking && typeof tracking === 'object') || typeof userName === 'string' || typeof userGender === 'string' || planPick !== undefined || look !== undefined || planList !== undefined || front !== undefined) && jobs.has(id)) throw httpError(409, msg`上一步还在进行，等它写完或先停下`)
       const draft = await mutate(id, draft => {
         const briefBefore = draft.brief
         if (typeof model === 'string') draft.model = clip(model, 200)
         // 书里的内容带到哪一段为止 (0 = all of it): what is written from now on and what is saved go by it.
+        // 穿书: each book's detail, by its place in the list; what is saved from now on goes by it.
+        if (crossbookTiers && typeof crossbookTiers === 'object' && draft.source?.from === 'crossbook') {
+          draft.source = { ...draft.source, books: draft.source.books.map((book, i) => (Object.hasOwn(crossbookTiers, String(i)) ? { ...book, tier: cleanTier(crossbookTiers[i]) } : book)) }
+        }
         if (sourceUntil !== undefined && draft.source?.stretches) {
           const until = Math.max(0, Math.min(draft.source.stretches.length, Math.round(Number(sourceUntil)) || 0))
           draft.source = { ...draft.source, until: until >= draft.source.stretches.length ? 0 : until }
         }
+        // 从小说开始: how much of the book's entries the card takes when saved.
+        if (sourceTier !== undefined && draft.source && draft.source.from !== 'crossbook') draft.source = { ...draft.source, tier: cleanSourceTier(sourceTier) }
         if (brief && typeof brief === 'object') draft.brief = editBrief(draft.brief, brief)
         // What kind of card, and how many openings: the next round and the next plan go by them.
         if (typeof cardType === 'string') draft.options = cleanCardOptions(null, cardType)
@@ -1644,6 +1729,11 @@ export function createForge(store, { proxyNow = () => null, ledger = null, engin
         const reachable = { discuss: true, plan: Boolean(draft.plan), look: Boolean(draft.plan), write: Boolean(draft.card), plot: Boolean(draft.card?.writtenAt), polish: Boolean(draft.card?.writtenAt) }
         if (STAGES.includes(stage) && reachable[stage]) draft.stage = stage
       })
+      // 从小说开始, taken only so far into the book: what each detail comes to is of that much of it.
+      if (sourceUntil !== undefined && draft.source?.tiers && draft.source.from !== 'crossbook') {
+        const book = await sourceFor(draft)
+        if (book) return view(await mutate(id, fresh => { fresh.source = { ...fresh.source, tiers: tierStats(book) } }))
+      }
       return view(draft)
     },
 

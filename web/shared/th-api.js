@@ -192,3 +192,10 @@ export function missingCalls(code, where) {
   const missing = MISSING[where] ?? []
   return calledFunctions(code).filter(name => missing.includes(name))
 }
+
+/**
+ * Whether the page runs a script, by what server/helper-scripts.mjs says of it: one of its own (kind 'custom'), and a
+ * schema that is the card's whole program too (it draws on the page and follows the chat's events, as 魂穿古代当神豪's
+ * does), its rules read on the server as well.
+ */
+export const runsOnPage = item => item?.kind === 'custom' || (item?.kind === 'schema' && !item.remote && Boolean(item.uses?.includes('page') && item.uses.includes('events')))

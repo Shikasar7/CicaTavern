@@ -1857,6 +1857,134 @@
           }
         }
       ]
+    },
+    {
+      "version": "2.9.0",
+      "date": "2026-12",
+      "items": [
+        {
+          "image": "2.9.0-novel.webp",
+          "zh": {
+            "title": "读小说：把一部小说读成视觉小说",
+            "text": "左栏「读小说」（或把 txt、md、epub 拖进窗口）导入一部小说，在视觉小说模式里一章一章地读，原文一个字不改。打开哪一章，模型才整理哪一章（顺手提前整理下一章）：标出每句对白是谁说的、什么表情，故事在哪里，新出场的人长什么样、什么声线，以及这一章最值得画的一幕。\n新人物自动进角色名册，说话时画立绘，到新地点画背景，每章一张 CG 读到那一句时显示。一章三千字大约三四千输入 token；也可以「不整理」，不花钱。读到哪里记着，下次接着读。"
+          },
+          "en": {
+            "title": "Read a novel: a novel as a visual novel",
+            "text": "Read a novel in the left panel (or drop a txt, md or epub on the window) imports a novel to read chapter by chapter in the visual novel, its words left exactly as written. A chapter is prepared only when you open it (and the next one ahead): a model marks who says each line and how they look, where the story is, what newcomers look and sound like, and the one moment worth a picture.\nNewcomers join the Character roster and get a sprite when they speak, new places get a background, and each chapter's CG shows at its line. A 3,000-character chapter is about 3,000 to 4,000 input tokens; or read it unprepared, for free. It remembers where you were."
+          }
+        },
+        {
+          "image": "2.9.0-novelart.webp",
+          "zh": {
+            "title": "读小说的画图进度和提前画",
+            "text": "画图时点顶部那行后面的「看进度」（或目录底下的「画图进度」），实时看正在画、排着、画好和没画成的背景、立绘和 CG：排着的能「先画」或不画，没画成的能重试。\n场景、立绘设成自动画时，这一章后面和下一章要用的提前在后台排上，从正在读的地方往后、越近越先画。目录里每章多了「画图」，把这一章的背景、立绘和 CG 先画好，读到时直接显示；目录最上面能换整理用的模型，出错时会自己接着读。"
+          },
+          "en": {
+            "title": "Drawing progress, and drawing ahead",
+            "text": "While pictures are drawn, Progress on the line at the top (or Drawing progress under the Contents) shows the backgrounds, sprites and CG being drawn, waiting, drawn and failed, as it happens: waiting ones can go first or be dropped, failed ones tried again.\nWith scenes and sprites set to draw by themselves, what the rest of this chapter and the next one need is queued ahead, nearest to where you are reading first. Draw by each chapter in the Contents draws that chapter's backgrounds, sprites and CG beforehand. The model it is prepared with can be changed at the top, and it picks up again by itself after an error."
+          }
+        },
+        {
+          "image": "2.9.0-group.webp",
+          "zh": {
+            "title": "群聊显示",
+            "text": "聊天页顶栏多了「群聊」（每段对话各自开关）：回复里每个人说的话画成带头像和名字的气泡，像社交软件的群聊，旁白照常，你的消息在右边。打开后每轮请模型把台词单独一行、标上说话人和表情；没标的按上下文猜。\n复制和导出文本时写成「名字：「台词」」，点气泡朗读用这个人的音色。只改显示，回复原文不变。"
+          },
+          "en": {
+            "title": "Group chat view",
+            "text": "Group chat in the chat's top bar (on or off for each chat) draws what each person says as a bubble with their face and name, as in a messaging app; narration stays as it is, and your messages are on the right. With it on, each turn asks the model for one line per row, marked with who says it and how; unmarked lines are guessed from the context.\nCopying and exporting write Name: \"line\"; tapping a bubble reads it in that person's voice. Only the view changes, not the reply."
+          }
+        },
+        {
+          "image": "2.9.0-stickers.webp",
+          "zh": {
+            "title": "表情包",
+            "text": "群聊显示里角色能发自己的表情包。角色卡「⋯ → 表情包…」（或点气泡上的头像）给名册里每个人建一套，15 种常用情绪，能改能加。\n图可以上传，也能照立绘一键画成 Q 版白底（选画风和生图方案，排队一张一张画，能停、能锁），或者用视觉小说的表情差分直接裁一套，不用生图。只有放了图的情绪会告诉模型；视觉小说里表情包在文本框上方弹出。导出角色卡时可以带上表情包。"
+          },
+          "en": {
+            "title": "Stickers",
+            "text": "In the group chat view, characters can send their own stickers. Stickers… in a card's ⋯ (or tap a face on a bubble) makes a set for anyone in the roster: 15 common moods, to rename and add to.\nUpload pictures, draw them all from the sprite in one go as chibi on white (pick a style and a drawing preset; queued one by one, can stop and lock), or Make a set from the expressions of the visual novel, no drawing. Only moods with a picture are told to the model; in the visual novel a sticker pops up above the text box. Card exports can carry them."
+          }
+        },
+        {
+          "image": "2.9.0-forge.webp",
+          "zh": {
+            "title": "穿书，从小说做卡能选带多少",
+            "text": "创作角色卡开始页的「附文件」「从小说开始」「用已有的世界书」「穿书」换成四个带图标和说明的按钮。\n穿书：选一到四本读过的小说，做一张能在这几本书的世界之间穿越的卡；每本书单独选带多少（精简、标准、详细），下面随时算出每轮带多少 token。做出来的卡有变量「当前世界」，每轮只带当前那本书的梗概。「从小说抽取」「从小说开始」也能选这三档。"
+          },
+          "en": {
+            "title": "Cross into books, and how much of a novel to bring",
+            "text": "Attach file, Start from a novel, Use a lorebook I have and Cross into books on the card creator's start page are now four buttons, each with a picture and a line on what it does.\nCross into books makes a card that travels between the worlds of one to four novels you have read; pick how much of each to bring (brief, standard, detailed) and see the tokens per turn as you go. The card keeps a Current world variable and brings only that book's summary each turn. Extracting from a novel and Start from a novel have the same three levels."
+          }
+        },
+        {
+          "image": "2.9.0-scripts.webp",
+          "zh": {
+            "title": "导入酒馆助手的全局脚本",
+            "text": "设置 → 写作 多了「酒馆助手脚本」：酒馆助手「脚本库」里的全局脚本（常说的“酒馆助手的插件”）导出成 .json 后在这里导入，一个脚本或一个文件夹都行。\n和酒馆助手一样导入后先关着，能先「查看代码」再勾上；开着的在所有对话里运行，先于预设和角色卡的脚本。自己发送、调用模型、联网各问一次，每个脚本各问各的，在它那一行点「权限…」改。"
+          },
+          "en": {
+            "title": "Global Tavern Helper scripts",
+            "text": "Tavern Helper scripts in Settings, Writing imports the global scripts of Tavern Helper's script library (what people call its plugins), exported as .json: one script or a whole folder.\nAs in Tavern Helper they come in switched off; look at the code first, then tick them. Those on run in every chat, before the preset's and the card's. Sending by itself, calling the model and going online are each asked once, for each script on its own: change them with Permissions… on its row."
+          }
+        },
+        {
+          "icon": "⚔️",
+          "zh": {
+            "title": "技能倍率和更多效果，按你的角色定开局",
+            "text": "游戏规则里每个技能多了「自定义数值」：威力、回复和护盾的量、回合数、消耗都能自己填，也能改成扣生命。可以加 2 到 4 档倍率，比如 ×1 / ×2 / ×3 各配一个消耗，战斗里变成一排按钮。新效果：格挡、虚化 / 闪避、反击、荆棘、力量、蓄力；新附加：打断、封印、多段、暴击、处决、先手。\n「开局」→「开局数值」选「按我的角色定」：每个新故事开场时辅助模型读你的角色设定，定强弱（普通人到传说五档）、长项和短板、开局等级和技能，点数由程序掷骰；第一场战斗前能「再掷一次」。"
+          },
+          "en": {
+            "title": "Skill multipliers, more effects, and starting from your character",
+            "text": "Each skill in the game rules has Custom numbers: power, healing, shields, turns and cost can be filled in, or paid in life. Add 2 to 4 multipliers, ×1 / ×2 / ×3 each with its own cost, and in a fight it becomes a row of buttons. New effects: block, phase / dodge, counter, thorns, strength, charge; new extras: interrupt, seal, multi-hit, critical, execute, first strike.\nStarting values set to From my character: as each new story starts, the helper model reads your character and decides how strong you are (from ordinary to legendary), strengths and weaknesses, starting level and skills; the points are rolled by the app, and can be rolled again before the first fight."
+          }
+        },
+        {
+          "image": "2.9.0-tools.webp",
+          "zh": {
+            "title": "使用空间，上下文分项",
+            "text": "设置 → 更多 → 使用空间：数据文件夹一共多大，每张卡、每段对话各占多少，大的在前。点开一张卡看背景、立绘、CG、敌人图鉴、配乐、存档各多大，能直接「打开」那段对话。\n「查看当前对话的提示词」最上面列出下一轮要带着的上下文由哪些部分组成：固定前缀、开场白、关键词世界书、动态条目、你的输入、AI 回复……每项写着约多少 token、占几成，和上一轮供应商实际算的放在一起。"
+          },
+          "en": {
+            "title": "Storage, and context by part",
+            "text": "Storage in Settings, More shows how big the data folder is and how much each card and chat takes, the biggest first. Open a card for its backgrounds, sprites, CG, bestiary, music and saves, and open any of its chats from there.\nView this chat's prompt now starts with what next turn's context is made of: the fixed prefix, the opening, keyword lorebook entries, dynamic entries, your input, the replies… each with its tokens and share, beside what the provider counted last turn."
+          }
+        },
+        {
+          "image": "2.9.0-more.webp",
+          "zh": {
+            "title": "还有这些",
+            "text": "顶栏按钮右键（手机上长按）后拖动排序；画图方式里多了「尺寸」，可以都在 1MP 以内或自己填；基础预设和视觉小说预设加了「防重复」（默认开），每轮换一种写法。RisuAI 的卡自带的正则导进来就能用，{{#if}} 这类条件会算；第三方预设用自己的标签写选项时，在预设窗口「选项的写法」里填上就行。\n图库里有敌人图鉴的立绘；脚本收起后的小按钮能拖开；变量多的长对话打开更快、更省内存；正文字体装在本机；没有线稿的立绘也能抠干净；夜里的背景不再像白天；NovelAI 能连第三方中转。"
+          },
+          "en": {
+            "title": "And also",
+            "text": "Right-click the top bar's buttons (long-press on a phone) to drag them into your order; the drawing method has a Size, all within 1MP or your own; the basic and visual novel presets have No repeats (on by default). RisuAI cards bring their own regex, and {{#if}} and the like are worked out; a preset that writes choices with its own tags is told so in How choices are written.\nFoe sprites are in the gallery; the folded script button can be dragged away; long chats with big variables open faster with less memory; the body font comes with the app; sprites without line art cut out cleanly; night backgrounds no longer look like day; NovelAI can go through a third-party relay."
+          }
+        },
+        {
+          "icon": "🔧",
+          "zh": {
+            "title": "修好的",
+            "text": "iPhone、iPad 上「复制…」全部失败；有的中转站发完不关连接，回复写完了却一直转圈，最后说「写到中途断开」；变量规则、开局问卷和界面写在一个脚本里的卡出不来开局界面。\n白丝袜、白衣服、白发伸到画面边上时被当成白底抠掉；开场白里给卡的程序做记号的 HTML 注释原样显示；读小说的导入窗口没有关闭按钮；几个窗口里冒出一个多余的「null」。"
+          },
+          "en": {
+            "title": "Fixed",
+            "text": "Copy… failed every time on iPhone and iPad; with relays that keep the connection open, a finished reply kept spinning and ended as cut off; cards whose variable rules, opening questions and screens are in one script showed no opening screen.\nWhite stockings, clothes and hair reaching the edge were cut out as background; HTML comments a card leaves for its own code showed in the opening; the novel import window had no close button; a stray \"null\" showed up in a few windows."
+          }
+        },
+        {
+          "recap": "2.8",
+          "image": "2.8.0-pics.webp",
+          "zh": {
+            "title": "2.8 加了什么",
+            "text": "配图一次画几张、各在画的那一句下面，配图在剧情里出现，画得好的存为 CG；衣柜和换衣服；灵兽养成和随身册，进化、收服道具和再战一次；这轮变量没更新上能一键修好；写到上限自动接着写，不出字时写明在等谁；文件工具（Beta）；剧本的推进速度和主动推进；回复下面的按钮重新整理。"
+          },
+          "en": {
+            "title": "What 2.8 added",
+            "text": "Several pictures at once, each under its own line, pictures in the visual novel's story, and the good ones kept as CG; wardrobes and changing clothes; raising companions with the companion book, evolving, taming items and one more try; a one-click fix when a turn's variables did not update; replies written on past the output limit, and what is being waited for when nothing comes; file tools (Beta); the script's pace and pushing it on; the buttons under a reply sorted out."
+          }
+        }
+      ]
     }
   ]
 }

@@ -10,6 +10,7 @@ import { createMedia } from '../server/media.mjs'
 import { createScenes } from '../server/scenes.mjs'
 import { createCardCgs } from '../server/card-cgs.mjs'
 import { createGallery } from '../server/gallery.mjs'
+import { createRulebooks } from '../server/game.mjs'
 import { createStore } from '../server/store.mjs'
 import zlib from 'node:zlib'
 import { listZip, zipEntries } from '../server/update/zip.mjs'
@@ -132,4 +133,36 @@ test('zipEntries: stored entries any zip tool reads, the CRC right without zlib.
   const entries = listZip(zip)
   assert.deepEqual(entries.map(entry => [entry.name, entry.method, entry.size]), [['图/一.png', 0, PNG.length], ['b.txt', 0, 5]])
   assert.equal(entries[1].crc, 0x3610a686, 'crc32("hello")')
+})
+
+test('图库: the 敌人图鉴\'s pictures are their own kind; exported in their folder; deleted, the foe stays in the bestiary', async t => {
+  const root = await mkdtemp(path.join(tmpdir(), 'tavern-gallery-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const store = createStore(root)
+  await store.init()
+  const card = normalizeCard({ name: '雁回关', description: '', first_mes: '你好' })
+  await store.saveCard(card)
+  const media = createMedia(store, {})
+  const scenes = createScenes(store, { media })
+  const rulebooks = createRulebooks(store)
+  const gallery = createGallery(store, { scenes, media, rulebooks })
+  await rulebooks.learnFoes(card.id, { 山匪: { looks: 'bandit, scar', moves: ['劈砍'] }, 野狼: { looks: 'grey wolf', moves: [] } })
+  await rulebooks.setFoePicture(card.id, '山匪', PNG)
+
+  const { items } = await gallery.list()
+  assert.deepEqual(items.map(item => [item.kind, item.name, item.prompt]), [['foe', '山匪', 'bandit, scar']])
+  const [foe] = items
+  assert.ok(foe.src.startsWith(`/api/foes/${card.id}/foe-`) && foe.src.endsWith(".png"), foe.src)
+  assert.ok(foe.at)
+  assert.ok((await gallery.read(foe.id)).equals(PNG))
+  const zip = await gallery.exportZip([foe.id])
+  const names = listZip(Buffer.concat(zip.parts)).map(entry => entry.name)
+  assert.ok(names[0].startsWith('雁回关/敌人图鉴/山匪'), names[0])
+
+  assert.deepEqual(await gallery.remove([foe.id]), { removed: 1, missing: 0 })
+  assert.deepEqual((await gallery.list()).items, [])
+  const book = await rulebooks.read(card.id)
+  assert.deepEqual(Object.keys(book.foes).sort(), ['山匪', '野狼'])
+  assert.equal(book.foes.山匪.file, undefined)
+  assert.deepEqual(book.foes.山匪.moves, ['劈砍'])
 })

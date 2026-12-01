@@ -16,8 +16,9 @@
 //
 // A preset's scripts (preset-scripts.mjs) run the same way in every chat that uses the preset: a sandbox of the
 // preset's own, which hears each event before the card's does (SillyTavern's order: global, preset, then the
-// card's scripts), with storage and permissions of its own. Each sandbox has an owner: { key, kind: 'card' or
-// 'preset', id, name, prefix (before its scripts' names in a chat's storage) }.
+// card's scripts), with storage and permissions of its own. So do the player's own scripts (全局脚本,
+// global-scripts.mjs), in every chat, before the preset's. Each sandbox has an owner: { key, kind: 'card', 'preset' or
+// 'global', id, name, prefix (before its scripts' names in a chat's storage) }.
 import { readFileSync } from 'node:fs'
 import { readFile, stat, writeFile } from 'node:fs/promises'
 import path from 'node:path'
@@ -28,11 +29,13 @@ import { createLodash } from './sandbox-lodash.mjs'
 import { helperScriptsOf } from './schema.mjs'
 import { helperSummary } from './helper-scripts.mjs'
 import { presetPermissions, scriptsAsSwitched } from './preset-scripts.mjs'
+import { globalPermissionOf } from './global-scripts.mjs'
+import { msg } from './i18n.mjs'
 import { rawOfPicture } from './cards.mjs'
 import { applyCommands, applyStateUpdates, readUpdates } from './state.mjs'
 import { bookByName, bookNames, chatBooks, thEntry, withChatChanges, writeChatBook } from './frames.mjs'
 import { injectPrompts, uninjectPrompts } from './injections.mjs'
-import { IFRAME_EVENTS, MVU_EVENTS, TAVERN_EVENTS, isHostEvent, olderLorebooks } from '../web/shared/th-api.js'
+import { IFRAME_EVENTS, MVU_EVENTS, TAVERN_EVENTS, isHostEvent, olderLorebooks, runsOnPage } from '../web/shared/th-api.js'
 
 export { MVU_EVENTS, TAVERN_EVENTS }
 
@@ -109,7 +112,7 @@ function buttonsFromScripts(scripts) {
     const info = kinds[i]
     if (!info?.on) return
     if (info.kind === 'hooks') value.server.push(...info.buttons.map(name => ({ script: info.name, name })))
-    else if (info.kind === 'custom' && typeof script.content === 'string' && script.content.length <= MAX_PAGE_SOURCE) {
+    else if (runsOnPage(info) && typeof script.content === 'string' && script.content.length <= MAX_PAGE_SOURCE) {
       // The names it listens for, as written in its code: a button hidden from the bar, an event a card's frame emits.
       const events = [...new Set([...script.content.matchAll(LISTENED)].map(match => match[2]).filter(name => !isHostEvent(name)))]
       // Its own variables as its author shipped them (getVariables({ type: 'script' }) starts from these).
@@ -832,7 +835,7 @@ function createCardScripts(store) {
   async function buttonsOf(card) {
     const none = { page: [], server: [] }
     if (!card || card.direct || !(card.helperScripts > 0)) return none
-    if (Array.isArray(card.helperList) && !card.helperList.some(item => item.on && (item.buttons?.length || item.kind === 'custom'))) return none
+    if (Array.isArray(card.helperList) && !card.helperList.some(item => item.on && (item.buttons?.length || runsOnPage(item)))) return none
     const info = card.hasAvatar ? await stat(store.avatarPath(card.id)).catch(() => null) : null
     // A card without a picture (imported from a JSON): as it was imported.
     if (!info) return (await readFile(fileOf(card.id), 'utf8').then(JSON.parse).catch(() => null))?.buttons ?? none
@@ -928,30 +931,34 @@ function createCardScripts(store) {
   async function hostLaterCall(box, script, op, data) {
     const active = box.active
     if (op !== 'generate') throw new Error(`不认识的操作 ${op}`)
-    if (!active) throw new Error('这时没有对话，调用不了模型')
+    if (!active) throw new Error(msg`这时没有对话，调用不了模型`)
     const { owner } = box
-    if (!(await mayCallModel(owner))) {
-      active.notes.push({ script: script.name, level: 'warning', text: owner.kind === 'preset'
-        ? `预设「${owner.name}」的脚本「${script.name}」想调用模型，没有被允许：在这个预设的「脚本权限」里可以允许`
-        : `「${script.name}」想调用模型，没有被允许：在「检查这张卡」里可以允许` })
-      throw new Error(owner.kind === 'preset' ? '这个预设的脚本没有被允许调用模型' : '这张卡的脚本没有被允许调用模型')
+    if (!(await mayCallModel(owner, script.name))) {
+      active.notes.push({ script: script.name, level: 'warning', text: owner.kind === 'global'
+        ? msg`全局脚本「${script.name}」想调用模型，没有被允许：在 设置 → 写作 → 酒馆助手脚本 里这个脚本的「权限」里可以允许`
+        : owner.kind === 'preset'
+        ? msg`预设「${owner.name}」的脚本「${script.name}」想调用模型，没有被允许：在这个预设的「脚本权限」里可以允许`
+        : msg`「${script.name}」想调用模型，没有被允许：在「检查这张卡」里可以允许` })
+      throw new Error(owner.kind === 'global' ? msg`全局脚本「${script.name}」没有被允许调用模型` : owner.kind === 'preset' ? msg`这个预设的脚本没有被允许调用模型` : msg`这张卡的脚本没有被允许调用模型`)
     }
-    if (!model) throw new Error('这里调用不了模型')
+    if (!model) throw new Error(msg`这里调用不了模型`)
     const now = Date.now()
     const times = (modelCalls.get(owner.key) ?? []).filter(at => now - at < 60_000)
-    if (times.length >= MODEL_PER_MINUTE || (active.modelCalls = (active.modelCalls ?? 0) + 1) > MODEL_PER_EVENT) throw new Error('调用模型太频繁')
+    if (times.length >= MODEL_PER_MINUTE || (active.modelCalls = (active.modelCalls ?? 0) + 1) > MODEL_PER_EVENT) throw new Error(msg`调用模型太频繁`)
     modelCalls.set(owner.key, [...times, now])
     return model(active.chat, { raw: data?.raw === true, config: data?.config ?? {} }, active.signal)
   }
 
-  /** What the player lets an owner's scripts call the model: a card's in 检查这张卡, a preset's in its 脚本权限. */
-  async function mayCallModel(owner) {
+  /** What the player lets an owner's scripts call the model: a card's in 检查这张卡, a preset's or the global ones' in their 脚本权限. */
+  async function mayCallModel(owner, name = '') {
+    // A global script by its own answer: one allowed does not make the others allowed.
+    if (owner.kind === 'global') return globalPermissionOf(await store.getGlobalScripts(), name).generate === 'allow'
     if (owner.kind === 'preset') return presetPermissions(await store.getPreset(owner.id).catch(() => null)).generate === 'allow'
     return (await permissions(owner.id)).model
   }
 
   /** A script's name in the error log: a preset's says whose it is. */
-  const logName = (owner, name) => (owner.kind === 'preset' ? `${name}（预设「${owner.name}」）` : name)
+  const logName = (owner, name) => (owner.kind === 'global' ? `${name}（全局脚本）` : owner.kind === 'preset' ? `${name}（预设「${owner.name}」）` : name)
 
   function open(owner, scripts, sign) {
     const runtime = sandboxEngine().newRuntime()
@@ -1087,11 +1094,52 @@ function createCardScripts(store) {
     return box
   }
 
-  /** The sandboxes an event of `chat` goes to, in order: its preset's, then its card's (`only`: one kind of them). */
+  // ─── The player's own scripts (全局脚本) ───
+  // What was read of their text: { sign, hooks, buttons } (read again when it or a switch changes).
+  let globalRead = null
+
+  /** The global scripts as the player switched them: { hooks, buttons }; null when none on is one `wanted` picks. */
+  async function globalScripts(wanted) {
+    const meta = await store.getGlobalScripts()
+    if (!meta.helperList.some(item => item.on && wanted(item))) return null
+    const sign = `${await store.globalScriptsSign()}|${meta.helperList.map(item => (item.on ? 1 : 0)).join('')}`
+    if (globalRead?.sign !== sign) {
+      const scripts = scriptsAsSwitched(meta, await store.getGlobalScriptTexts())
+      globalRead = { sign, hooks: hookScriptsFrom(scripts), buttons: buttonsFromScripts(scripts) }
+    }
+    return globalRead
+  }
+
+  /** Their sandbox, when some of them run here; null otherwise (nearly always). */
+  async function globalSandbox() {
+    const key = 'global'
+    const found = await globalScripts(item => item.kind === 'hooks')
+    if (!found?.hooks.length) {
+      close(key)
+      return null
+    }
+    const sign = found.hooks.map(s => `${s.name}:${s.content.length}:${hash(s.content)}`).join('|')
+    let box = sandboxes.get(key)
+    if (box && box.sign !== sign) {
+      close(key)
+      box = null
+    }
+    // Its storage under a prefix no card's or preset's script name makes (a card's are its names as they are: one
+    // named 「global/…」 reached the global scripts').
+    if (!box) box = open({ key, kind: 'global', id: key, name: '', prefix: `\u0000${key}/` }, found.hooks, sign)
+    keepWarm(key, box)
+    return box
+  }
+
+  /**
+   * The sandboxes an event of `chat` goes to, in order: the global scripts', its preset's, then its card's (`only`:
+   * one kind of them).
+   */
   async function boxesFor(card, chat, only = null) {
-    const preset = only === 'card' ? null : await presetSandbox(chat)
-    const own = only === 'preset' ? null : await sandboxOf(card)
-    return [preset, own].filter(Boolean)
+    const global = only && only !== 'global' ? null : await globalSandbox()
+    const preset = only && only !== 'preset' ? null : await presetSandbox(chat)
+    const own = only && only !== 'card' ? null : await sandboxOf(card)
+    return [global, preset, own].filter(Boolean)
   }
 
   /**
@@ -1239,8 +1287,20 @@ function createCardScripts(store) {
 
     /** A preset's scripts with buttons of their own, as buttonsOf has a card's (read again when its file or a switch changes). */
     async presetButtonsOf(presetId) {
-      const found = await presetScripts(presetId, item => item.kind === 'custom' || item.buttons?.length)
+      const found = await presetScripts(presetId, item => runsOnPage(item) || item.buttons?.length)
       return found?.buttons ?? { page: [], server: [] }
+    },
+
+    /** The global scripts with buttons of their own, or that run on the page, as presetButtonsOf has a preset's. */
+    async globalButtonsOf() {
+      const found = await globalScripts(item => runsOnPage(item) || item.buttons?.length)
+      return found?.buttons ?? { page: [], server: [] }
+    },
+
+    /** The global scripts changed: their sandbox closes, and their text is read again. */
+    forgetGlobal() {
+      close('global')
+      globalRead = null
     },
 
     /** A preset changed or gone: its sandbox closes, and what was read of it is read again. */
@@ -1364,7 +1424,7 @@ function createCardScripts(store) {
      * scripts listening, with the latest floor's variables. → { handled, state, notes }: `state` the latest floor's
      * after it (unchanged: null).
      * @param path - the chat's floors, the latest last.
-     * @param only - 'card' or 'preset': a button's press reaches only the scripts of the one it belongs to.
+     * @param only - 'card', 'preset' or 'global': a button's press reaches only the scripts of the one it belongs to.
      */
     async emit(card, chat, type, args, path, only = null) {
       const boxes = await boxesFor(card, chat, only)

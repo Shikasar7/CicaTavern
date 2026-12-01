@@ -128,6 +128,9 @@ export async function readCharx(zip, writeCardPng) {
   const others = assets.filter(asset => asset !== icon && !asset[CG_FIELD] && !['icon', 'user_icon', 'emotion', 'expression', 'background'].includes(asset.type))
   if (others.length) left.push(msg`别的图 ${others.length} 张`)
   if (zip.names.some(name => name.endsWith('.risum'))) left.push(msg`RisuAI 模块`)
+  // Its regex comes in with the card (web/shared/risu.js); its trigger scripts and Lua are not run.
+  const risu = (raw?.data ?? raw)?.extensions?.risuai
+  if ((Array.isArray(risu?.triggerscript) && risu.triggerscript.length) || (typeof risu?.lua === 'string' && risu.lua.trim())) left.push(msg`RisuAI 触发脚本`)
   return { card, faces, backgrounds, cgs, left, iconPath }
 }
 

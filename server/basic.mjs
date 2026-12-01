@@ -250,6 +250,13 @@ const KNOWLEDGE = {
   on: '信息隔离：每个角色只知道自己亲历、亲耳听到或能合理得知的事。玩家角色「{{user}}」没说出口的想法和打算、别处发生的事、只有旁白知道的信息，角色一概不知，只能凭言行去猜，而且可能猜错。要让角色知道一件事，先写出他得知的途径。',
 }
 
+// 防重复: models (DeepSeek's Flash above all) take up the last reply's shape again, its opening, its gestures, its
+// ending, and retell what was written. The kinds of repeat are named, never a phrase: one named turns up.
+const REPETITION = {
+  off: '',
+  on: '防重复：每轮换一种写法。开头不沿用前几轮的起笔方式（同样的句式，或同一种动作、环境、神态描写打头）；不复述前文写过的情节、对白和描写，从上一轮停下的那一刻接着往下写；同一个比喻、小动作、神态、口头禅和句式，近几轮用过的不再用，角色的反应随局面变化，不把前面的反应原样再演一遍；结尾也不套用上一轮的收法。',
+}
+
 // 题材尺度. 放开 frames the story as adult fiction and lets dark material be
 // written as the plot needs; the model's own limits still hold.
 const ADULT_FICTION = '这是面向成年玩家的虚构故事。'
@@ -322,6 +329,7 @@ function selfCheckRule(options) {
   const points = [
     options.impersonation !== 'off' && '有没有替「{{user}}」说话、做决定或写内心？',
     options.knowledge === 'on' && '角色有没有说出或用上他本不知道的事？',
+    options.repetition === 'on' && '开头、结尾、小动作和比喻有没有照搬前几轮？',
     '时间、地点、伤势、穿着、手里的东西和前文对不对得上？',
   ].filter(Boolean)
   return [
@@ -381,6 +389,7 @@ export function basicParts(options) {
     ['pace', options.pace, PACE[options.pace]],
     ['impersonation', options.impersonation, IMPERSONATION[options.impersonation]],
     ['knowledge', options.knowledge, KNOWLEDGE[options.knowledge]],
+    ['repetition', options.repetition, REPETITION[options.repetition]],
     ['themes', options.themes, THEMES[options.themes]],
     ['jailbreak', options.jailbreak, JAILBREAK[options.jailbreak]],
     // Said once is enough: 放开 already framed the story as adult fiction.

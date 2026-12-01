@@ -41,6 +41,36 @@ test('wide sleeves fill the lower edges: the background is still told from the t
   assert.equal(alphaAt(image, 0, 0), 0)
 })
 
+test('white stockings running off the bottom edge stay; the white between the legs goes', () => {
+  // A robe, below it two outlined legs to the bottom edge, each a white stocking shaded grey towards its
+  // sides and top (wider than an outline is looked for), the background showing between them.
+  const GREY = [205, 205, 210]
+  const legs = [22, 58]
+  const image = picture(80, 100, (x, y) => {
+    if (y < 15) return WHITE
+    if (y < 55) return Math.abs(x - 40) <= 30 ? ROBE : WHITE
+    const centre = legs.find(c => Math.abs(x - c) <= 14)
+    if (centre === undefined) return WHITE
+    if (Math.abs(x - centre) === 14) return ROBE
+    return Math.abs(x - centre) <= 3 && y >= 65 ? WHITE : GREY
+  })
+  const result = cutOut(image)
+  assert.equal(result.ok, true)
+  assert.equal(alphaAt(image, 2, 2), 0, 'the background')
+  assert.equal(alphaAt(image, 40, 90), 0, 'between the legs, ended by their outlines')
+  assert.equal(alphaAt(image, 22, 90), 255, 'the stocking, ended by its own shading')
+  assert.equal(alphaAt(image, 58, 99), 255)
+})
+
+test('background along the top cut off by a pale figure without an outline still goes', () => {
+  // A pale grey headdress column up to the top edge splits the white in two; the smaller part still goes.
+  const PALE = [200, 200, 205]
+  const image = picture(80, 80, (x, y) => (x >= 52 && x <= 60 && y < 40 ? PALE : y >= 40 && Math.abs(x - 50) <= 18 ? ROBE : WHITE))
+  assert.equal(cutOut(image).ok, true)
+  assert.equal(alphaAt(image, 70, 5), 0)
+  assert.equal(alphaAt(image, 56, 5), 255, 'the headdress')
+})
+
 test('letterbox bars go with the background; a scenic picture is left alone; a cut-out one is kept', () => {
   const barred = picture(60, 80, (x, y) => (y < 4 || y > 75 ? [0, 0, 0] : Math.abs(x - 30) < 10 && y > 20 ? ROBE : WHITE))
   assert.equal(cutOut(barred).ok, true)
@@ -157,4 +187,23 @@ test('black bands a picture was padded with: at both ends alike, not a dark corn
   assert.equal(blackBars(picture(20, 40, (_, y) => y < 2 || y >= 38)), null, 'too thin to be padding')
   assert.equal(blackBars(picture(20, 40, (x, y) => (y < 5 || y >= 35) && x > 0)), null, 'not from edge to edge')
   assert.equal(blackBars(picture(20, 40, () => true)), null, 'all of it dark')
+})
+
+test('a figure painted without line art: the white between bare legs goes; white stockings shaded grey stay', () => {
+  const SKIN = [238, 205, 186]
+  const GREY = [205, 205, 210]
+  const figure = leg => picture(80, 100, (x, y) => {
+    if (y < 15) return WHITE
+    if (y < 55) return Math.abs(x - 40) <= 30 ? ROBE : WHITE
+    const centre = [22, 58].find(c => Math.abs(x - c) <= 12)
+    return centre === undefined ? WHITE : leg(Math.abs(x - centre), y)
+  })
+  const bare = figure(() => SKIN)
+  assert.equal(cutOut(bare).ok, true)
+  assert.equal(alphaAt(bare, 40, 90), 0, 'between the bare legs: ended by skin, no line')
+  assert.equal(alphaAt(bare, 22, 95), 255, 'the leg')
+  const stockings = figure((off, y) => (off <= 6 && y >= 62 ? WHITE : GREY))
+  assert.equal(cutOut(stockings).ok, true)
+  assert.equal(alphaAt(stockings, 58, 95), 255, 'a stocking, ended by its own grey')
+  assert.equal(alphaAt(stockings, 22, 99), 255)
 })

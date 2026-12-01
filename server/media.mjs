@@ -57,6 +57,10 @@ export const DEFAULT_MEDIA = Object.freeze({
   imageProvider: '', // provider id whose base URL serves /images/generations
   imageModel: '',
   imageShape: 'square', // 'square' | 'portrait' | 'landscape'; pixel size per backend (imageSize)
+  // 尺寸: 'auto' each 画图方式's usual size (PIXELS), 'onemp' every one within about a megapixel (paid relays charge
+  // for more), 'custom' the sizes in imageSizes. Every picture of a shape is drawn at it: 立绘 portrait, 背景 landscape.
+  imageSizeMode: 'auto',
+  imageSizes: Object.freeze({ square: '1024x1024', portrait: '832x1216', landscape: '1216x832' }),
   imageReference: false, // send the card avatar through /images/edits
   imageEditModel: '', // model for /images/edits; empty = imageModel (some gateways split generate and edit models)
   promptStyle: 'natural', // 'natural' sentences or comma-separated 'tags' (SD-style workflows)
@@ -181,8 +185,6 @@ const PIXELS = {
   // All within Opus's free size (at most 1024×1024 pixels).
   novelai: { square: '1024x1024', portrait: '832x1216', landscape: '1216x832' },
 }
-// Gemini's image models take an aspect ratio, not a size.
-const ASPECT = { square: '1:1', portrait: '2:3', landscape: '3:2' }
 export const IMAGE_BACKENDS = ['openai', 'gemini', 'comfy', 'sdwebui', 'novelai']
 const MODEL_NAME = /^[\w.:/@+-]{1,120}$/
 export const NAI_MODELS = ['nai-diffusion-5-full', 'nai-diffusion-5-curated', 'nai-diffusion-4-5-full', 'nai-diffusion-4-5-curated']
@@ -236,9 +238,52 @@ export const imageFormat = model => {
 /** Whether an images API model can take a reference picture (/images/edits). */
 export const editsImages = model => !MOSS_IMAGE.test(String(model ?? ''))
 
-/** Pixel size for a backend and shape. */
-export function imageSize(backend, shape) {
-  return (PIXELS[backend] ?? PIXELS.openai)[SHAPES.includes(shape) ? shape : 'square']
+export const SIZE_MODES = ['auto', 'onemp', 'custom']
+// 自定义尺寸: each side in this range.
+export const SIDE_MIN = 256
+export const SIDE_MAX = 4096
+
+/**
+ * Pixel size for a backend and shape, as `media` says (imageSizeMode): the backend's usual one, about a megapixel,
+ * or the size set for that shape.
+ */
+export function imageSize(backend, shape, media = null) {
+  const at = SHAPES.includes(shape) ? shape : 'square'
+  const mode = media?.imageSizeMode
+  if (mode === 'custom' && SIZE.test(media.imageSizes?.[at] ?? '')) return media.imageSizes[at]
+  if (mode === 'onemp') return PIXELS.comfy[at]
+  return (PIXELS[backend] ?? PIXELS.openai)[at]
+}
+
+// Gemini's image models take an aspect ratio, not a size: these.
+const GEMINI_RATIOS = ['1:1', '2:3', '3:2', '3:4', '4:3', '4:5', '5:4', '9:16', '16:9', '21:9']
+
+/** Gemini's aspect ratio nearest the size `media` draws its shape at. */
+export function aspectRatio(media) {
+  const [width, height] = imageSize('openai', media?.imageShape, media).split('x').map(Number)
+  const off = ratio => {
+    const [w, h] = ratio.split(':').map(Number)
+    return Math.abs(Math.log(w / h) - Math.log(width / height))
+  }
+  return GEMINI_RATIOS.reduce((best, ratio) => (off(ratio) < off(best) ? ratio : best))
+}
+
+/** 自定义尺寸 as kept: 'WxH' for each shape, a side SIDE_MIN–SIDE_MAX ('×', '*' and spaces taken too); a blank one the usual. */
+export function cleanImageSizes(source, previous = DEFAULT_MEDIA.imageSizes) {
+  const out = { ...DEFAULT_MEDIA.imageSizes, ...previous }
+  for (const shape of SHAPES) {
+    if (typeof source?.[shape] !== 'string') continue
+    const text = source[shape].trim().toLowerCase().replace(/\s+/g, '').replace(/[×*]/g, 'x')
+    if (!text) {
+      out[shape] = DEFAULT_MEDIA.imageSizes[shape]
+      continue
+    }
+    const match = SIZE.exec(text)
+    const sides = match ? [Number(match[1]), Number(match[2])] : []
+    if (!match || sides.some(n => n < SIDE_MIN || n > SIDE_MAX)) throw httpError(400, msg`尺寸要写成「宽x高」，比如 832x1216，每边 ${SIDE_MIN} 到 ${SIDE_MAX}：${source[shape].slice(0, 20)}`)
+    out[shape] = `${sides[0]}x${sides[1]}`
+  }
+  return out
 }
 
 const shapeOfRatio = ratio => (ratio > 1.15 ? 'landscape' : ratio < 0.87 ? 'portrait' : 'square')
@@ -316,6 +361,9 @@ export function cleanMedia(input, previous = DEFAULT_MEDIA, defaults = DEFAULT_M
   delete value.imageSize
   if (SHAPES.includes(source.imageShape)) value.imageShape = source.imageShape
   else if (shapeOf(source.imageSize)) value.imageShape = shapeOf(source.imageSize)
+  if (SIZE_MODES.includes(source.imageSizeMode)) value.imageSizeMode = source.imageSizeMode
+  if (!SIZE_MODES.includes(value.imageSizeMode)) value.imageSizeMode = DEFAULT_MEDIA.imageSizeMode
+  if (source.imageSizes && typeof source.imageSizes === 'object' && !Array.isArray(source.imageSizes)) value.imageSizes = cleanImageSizes(source.imageSizes, value.imageSizes)
   if (source.promptStyle === 'natural' || source.promptStyle === 'tags') value.promptStyle = source.promptStyle
   if (Number.isInteger(Number(source.imageCount)) && source.imageCount >= 1 && source.imageCount <= IMAGE_COUNT_MAX) value.imageCount = Number(source.imageCount)
   if (PROMPT_DETAILS.includes(source.promptDetail)) value.promptDetail = source.promptDetail
@@ -539,6 +587,8 @@ const clip = (text, max) => {
 // The helper only describes one frame; a short cap keeps it fast and stops it
 // from drifting into continuing the story. 详细 gets room for its longer answer.
 export const PROMPT_MAX_TOKENS = 400
+// No thinking for it: a model that thinks first spent the short cap on that, and the prompt came back a few words.
+const NO_THINKING = { thinking: 'off', effort: 'low' }
 // A cast-format prompt has a line per person.
 const CAST_MAX_TOKENS = 700
 // 锚点: one more line after the prompt.
@@ -673,6 +723,7 @@ export function imagePromptRequest({ card, names, reply, input, state, style, pr
     system: `You write prompts for an image generator. You never write story text.\n${format}`,
     messages: [{ role: 'user', content }],
     maxTokens: promptMaxTokens(cast, detail, count),
+    reasoning: NO_THINKING,
   }
 }
 
@@ -736,7 +787,7 @@ export const SCENERY_NEGATIVE = 'people, person, 1girl, 1boy, character, crowd, 
 /**
  * The helper's request for a place's background: the place, what the card's
  * worldbook says about it, the card's setting and art style. Empty of people;
- * neutral daylight (the page lays the time of day and the weather over it).
+ * soft even light, no sunbeams or telling sky (the page lays the time of day and the weather over it).
  */
 /**
  * @param passage - 画这一轮的场景: the reply the background is for. The place is
@@ -760,7 +811,8 @@ export function sceneryPromptRequest({ place, lore = '', setting = '', style = '
     : [
         'TASK: write an image-generation prompt for a visual novel background of the place in <place>. Do not write story text, no Chinese.',
         'The place is empty: no people, no animals, no text or writing on signs.',
-        'A wide establishing shot at eye level in neutral daylight with no particular weather (time of day and weather are added separately).',
+        // The page lays a night or a dusk over it: sunbeams and a blue sky would show through as day.
+        'A wide establishing shot at eye level in soft, even, neutral light with no particular weather: no sunbeams, no sun or moon, no sky that tells the time (time of day and weather are added separately).',
         'Match the era and culture of <setting>.',
         format,
         'Reply with the prompt only.',
@@ -773,7 +825,7 @@ export function sceneryPromptRequest({ place, lore = '', setting = '', style = '
     style ? `<art_style>${style}</art_style>` : '',
     task,
   ].filter(Boolean).join('\n\n')
-  return { system: `You write prompts for an image generator. You never write story text.\n${format}`, messages: [{ role: 'user', content }], maxTokens: PROMPT_MAX_TOKENS + 40 }
+  return { system: `You write prompts for an image generator. You never write story text.\n${format}`, messages: [{ role: 'user', content }], maxTokens: PROMPT_MAX_TOKENS + 40, reasoning: NO_THINKING }
 }
 
 /**
@@ -800,7 +852,7 @@ export function skillPromptRequest({ name, note = '', who = '', setting = '', st
     style ? `<art_style>${style}</art_style>` : '',
     task,
   ].filter(Boolean).join('\n\n')
-  return { system: `You write prompts for an image generator. You never write story text.\n${format}`, messages: [{ role: 'user', content }], maxTokens: PROMPT_MAX_TOKENS + 40 }
+  return { system: `You write prompts for an image generator. You never write story text.\n${format}`, messages: [{ role: 'user', content }], maxTokens: PROMPT_MAX_TOKENS + 40, reasoning: NO_THINKING }
 }
 
 /** A passage scenery answer → { place, prompt }: the PLACE: line, then the prompt. */
@@ -1015,9 +1067,9 @@ export function sizeNodes(workflow) {
  * that shape is kept, one the other way round is turned, and between square and
  * not it takes that ratio at its own number of pixels (an SD 1.5 workflow stays
  * small), in steps of 64. Ones written as {{width}} / {{height}} are filled with
- * the size as it is (fillWorkflow).
+ * the size as it is (fillWorkflow). `exact`: every one drawn at `width`×`height` as it is (自定义尺寸).
  */
-export function fitSize(workflow, width, height) {
+export function fitSize(workflow, width, height, exact = false) {
   const ratio = width / height
   const shape = shapeOfRatio(ratio)
   const step = n => Math.max(64, Math.round(n / 64) * 64)
@@ -1031,7 +1083,10 @@ export function fitSize(workflow, width, height) {
     const [w, h] = pair
     const inputs = { ...node.inputs, [w]: numberAt(workflow, node.inputs[w]), [h]: numberAt(workflow, node.inputs[h]) }
     const own = shapeOfRatio(inputs[w] / inputs[h])
-    if (own !== shape && own !== 'square' && shape !== 'square') {
+    if (exact) {
+      inputs[w] = width
+      inputs[h] = height
+    } else if (own !== shape && own !== 'square' && shape !== 'square') {
       ;[inputs[w], inputs[h]] = [inputs[h], inputs[w]]
     } else if (own !== shape) {
       const pixels = inputs[w] * inputs[h]
@@ -1302,6 +1357,12 @@ const WHOLE_SCENE_NATURAL = `The whole figure in frame from head to feet or tail
 const SPRITE_NEGATIVE = `multiple views, text, scenery, ${OFF_PLAIN}, frame, border, nsfw`
 // A 立绘 ends at the thighs: shoes and socks in the outfit (and "standing" to a model reading sentences) draw the whole figure.
 const FOOTWEAR = /\b(boots?|shoes?|sneakers?|heels?|sandals?|loafers?|slippers?|socks?|footwear|barefoot)\b|靴|鞋|袜|赤脚|光脚/i
+// 表情包 (drawSticker): how much of the character a sticker shows, as tags and in words.
+const STICKER_FRAMES = {
+  half: { tags: 'upper body, big head, small body', words: 'half-body chibi drawn to the chest, big head and small body, big eyes' },
+  full: { tags: 'full body, chibi, two-head-tall', words: 'full-body chibi two heads tall, a lively exaggerated pose' },
+  head: { tags: 'portrait, face focus, big head', words: 'just a big head, the face filling the picture' },
+}
 export const spriteOutfit = outfit => String(outfit ?? '').split(/[,，、;；]/).map(part => part.trim()).filter(part => part && !FOOTWEAR.test(part)).join(', ')
 
 // ─── NovelAI ────────────────────────────────────────────────────────────
@@ -1777,7 +1838,7 @@ export function createMedia(store, { proxy = null, askInContext = null, novelai 
     const reference = media.imageReference && editsImages(media.imageEditModel || media.imageModel) ? (cast?.lead && (await refFor(cardId, cast.lead))) || ((await avatarFits(cardId, cast)) ? await avatarOf(cardId) : null) : null
     // OpenRouter draws through chat (Gemini and GPT image models answer with a picture).
     if (/openrouter\.ai/i.test(provider.baseURL)) return { buffer: await chatImage(provider, media, prompt, reference, signal), note: '' }
-    const wanted = imageSize('openai', media.imageShape)
+    const wanted = imageSize('openai', media.imageShape, media)
     const sizeKey = `${provider.id}|${media.imageModel}|${wanted}`
     const size = squareOnly.has(sizeKey) ? PIXELS.openai.square : wanted
     let note = ''
@@ -1898,7 +1959,7 @@ export function createMedia(store, { proxy = null, askInContext = null, novelai 
     let response
     try {
       response = await providerRequest(provider, '/chat/completions', {
-        body: { model: media.imageModel, messages: [{ role: 'user', content }], modalities: ['image', 'text'], image_config: { aspect_ratio: ASPECT[media.imageShape] ?? '1:1' } },
+        body: { model: media.imageModel, messages: [{ role: 'user', content }], modalities: ['image', 'text'], image_config: { aspect_ratio: aspectRatio(media) } },
         signal,
         proxy: proxyNow(),
       })
@@ -1948,7 +2009,7 @@ export function createMedia(store, { proxy = null, askInContext = null, novelai 
     let json
     try {
       try {
-        json = await ask({ imageConfig: { aspectRatio: ASPECT[media.imageShape] ?? '1:1' } })
+        json = await ask({ imageConfig: { aspectRatio: aspectRatio(media) } })
       } catch (error) {
         // An older model without aspect ratios: draw it square.
         if (error.providerStatus !== 400 || !/image_?config|aspect/i.test(error.message) || signal?.aborted) throw error
@@ -1979,7 +2040,7 @@ export function createMedia(store, { proxy = null, askInContext = null, novelai 
     // The trigger words first, the last LoRA's at the very front; the tags at the end, in order.
     for (const owner of loras) prompt = withTrigger(prompt, owner.loraTrigger)
     if (loras.length) prompt = `${prompt}, ${loras.map(owner => `<lora:${owner.lora.replace(/^.*[\\/]/, '').replace(/\.(safetensors|pt|ckpt)$/i, '')}:${owner.loraStrength}>`).join(', ')}`
-    const [width, height] = imageSize('sdwebui', media.imageShape).split('x').map(Number)
+    const [width, height] = imageSize('sdwebui', media.imageShape, media).split('x').map(Number)
     const body = {
       prompt,
       negative_prompt: [media.sdNegative, cardMedia.styleNegative, scenery ? SCENERY_NEGATIVE : ''].filter(Boolean).join(', '),
@@ -2043,9 +2104,10 @@ export function createMedia(store, { proxy = null, askInContext = null, novelai 
       withOwner = imported
       loras = []
     }
-    const [width, height] = imageSize('comfy', media.imageShape).split('x').map(Number)
+    const [width, height] = imageSize('comfy', media.imageShape, media).split('x').map(Number)
     const negatives = [media.comfyNegative, cardMedia.styleNegative, scenery ? SCENERY_NEGATIVE : '', negative].filter(Boolean).join(', ')
-    const workflow = withNegative(fitSize(withOwner, width, height), negatives)
+    // 自定义尺寸 is drawn as set, the workflow's own size given up; otherwise the workflow keeps its number of pixels.
+    const workflow = withNegative(fitSize(withOwner, width, height, media.imageSizeMode === 'custom'), negatives)
     prompt = styleFirst(prompt, cardMedia.style)
     for (const owner of loras) prompt = withTrigger(prompt, owner.loraTrigger)
     const base = media.comfyUrl
@@ -2227,15 +2289,20 @@ export function createMedia(store, { proxy = null, askInContext = null, novelai 
   /** Where NovelAI's requests go: another address (a relay that takes NovelAI's own requests), or '' for NovelAI's own. */
   async function setNaiUrl(value) {
     const saved = await naiSaved()
-    await writeNai({ ...saved, url: cleanNaiUrl(value) })
+    const url = cleanNaiUrl(value)
+    // A key belongs to the address it was given for: another address drops it (the save that changes it may bring the new one).
+    await writeNai({ token: url === saved.url ? saved.token : '', url })
     return naiStatus()
   }
 
   const naiProvider = (baseURL, token) => ({ name: 'NovelAI', baseURL, api: 'openai-completions', apiKey: token, headers: {} })
 
-  function naiError(error, model) {
+  /** A failed NovelAI request in words; `relay`: sent to another address (a 第三方中转), whose own answer is what counts. */
+  function naiError(error, model, relay = false) {
     const status = error?.providerStatus
     const text = String(error?.message ?? error).slice(0, 200)
+    if (relay && status === 401) return msg`中转站不认这个 Key：检查「配图与朗读 → 画图方式」里填的 Key 和接口地址。（${text}）`
+    if (relay && status === 402) return msg`中转站要求付费：${text}`
     if (status === 401) return msg`NovelAI 不认这个令牌：在 NovelAI 网页重新生成持久令牌，再到「配图与朗读」里粘贴。（${text}）`
     if (status === 402) return msg`NovelAI 要求付费：订阅没生效，或者这张超出了 Opus 的免费范围而 Anlas 不够。（${text}）`
     if (status === 429) return msg`NovelAI 一个账号同时只画一张，上一张还没画完，稍等再画。`
@@ -2262,7 +2329,7 @@ export function createMedia(store, { proxy = null, askInContext = null, novelai 
       // Another address: many relays draw but have no account to look up.
       const status = error?.providerStatus
       if (own && (status === 404 || status === 405 || status === 501)) throw httpError(502, msg`这个地址查不了订阅和额度（不少中转没有这个接口），画图不受影响：直接画一张试试。`)
-      throw httpError(502, naiError(error, ''))
+      throw httpError(502, naiError(error, '', Boolean(own)))
     }
   }
 
@@ -2290,7 +2357,8 @@ export function createMedia(store, { proxy = null, askInContext = null, novelai 
   async function naiImage(media, prompt, signal, cast = null, cardId = '') {
     const token = await naiToken()
     if (!token) throw httpError(400, msg`还没填 NovelAI 令牌：在「配图与朗读」里把画图用改成 NovelAI，粘贴持久令牌`)
-    const [width, height] = imageSize('novelai', media.imageShape).split('x').map(Number)
+    // NovelAI takes sides in steps of 64.
+    const [width, height] = imageSize('novelai', media.imageShape, media).split('x').map(n => Math.max(64, Math.round(Number(n) / 64) * 64))
     // The card's look first on every picture, weighted up ({{ }}) so a long scene doesn't drown it;
     // taken out of the prompt where it was written in, so it isn't there twice.
     const card = cardId ? await looksOf(cleanCardMedia((await store.getCard(cardId).catch(() => ({}))).media ?? {})) : DEFAULT_CARD_MEDIA
@@ -2340,7 +2408,7 @@ export function createMedia(store, { proxy = null, askInContext = null, novelai 
           await sleep(4000)
           continue
         }
-        throw httpError(502, error.providerStatus ? naiError(error, model) : msg`NovelAI：${String(error.message).slice(0, 200)}`)
+        throw httpError(502, error.providerStatus ? naiError(error, model, Boolean((await naiSaved()).url)) : msg`NovelAI：${String(error.message).slice(0, 200)}`)
       }
     }
   }
@@ -2783,6 +2851,39 @@ export function createMedia(store, { proxy = null, askInContext = null, novelai 
   }
 
   /**
+   * 表情包 (plans/27, server/stickers.mjs): one sticker of a cast member, drawn from their 立绘 (`base`) or 人设图 as
+   * the same character, chibi on plain white, square. `mood`: { mood, hint, tags } (web/shared/stickers.js MOODS, or
+   * a mood the player added: its name alone); `style`: 'half' | 'full' | 'head'; `extra`: the pack's own words.
+   * A ComfyUI install draws it with the 立绘's workflow (it takes the reference picture).
+   */
+  async function drawSticker(cardId, entryId, { mood, hint = '', tags = '' }, { style = 'half', extra = '' } = {}, base, signal, choice = {}) {
+    const { roster, style: cardStyle } = await looksOf(cleanCardMedia((await store.getCard(cardId)).media))
+    const entry = roster.find(item => item.id === entryId)
+    if (!entry) throw httpError(404, msg`名单里没有这个角色`)
+    const picture = base ?? (await rosterRef(cardId, entryId))
+    if (!picture) throw httpError(400, msg`先给${entry.name}画或上传立绘（或人设图），再画表情包`)
+    const media = await settingsFor(choice)
+    const frame = STICKER_FRAMES[style] ?? STICKER_FRAMES.half
+    const fresh = !(await drawsFromPicture(media))
+    const feeling = tags || mood
+    // In words for models that read sentences, the mood's Chinese too (a mood the player named has nothing else).
+    const said = [`the "${mood}" expression`, hint ? `(${hint})` : '', tags ? `: ${tags}` : ''].filter(Boolean).join(' ')
+    const scene = media.promptStyle === 'tags'
+      ? [cardStyle, `chibi, sticker, ${frame.tags}, solo, looking at viewer, simple background, white background, full color`].filter(Boolean).join(', ')
+      : [cardStyle, `A chat sticker of ${entry.name}, ${fresh ? '' : 'the same character as in the reference picture (same face, hair and outfit), '}${frame.words}, exaggerated and easy to read at a glance, clean lines, centered and filling a square frame, isolated on a flat pure white background, no border, no watermark, no text`].filter(Boolean).join(', ')
+    const lead = { ...entry, picture }
+    const action = media.promptStyle === 'tags'
+      ? [spriteOutfit(entry.outfit), feeling, extra].filter(Boolean).join(', ')
+      : [fresh ? spriteOutfit(entry.outfit) : '', `with ${said}`, extra].filter(Boolean).join(', ')
+    const cast = { scene, characters: [{ entry: lead, action, position: '' }], solo: lead, lead }
+    const negative = `${SPRITE_NEGATIVE}, realistic, photo`
+    const plain = { ...media, comfyPurpose: 'sprite', imageShape: 'square', imageReference: true, geminiReference: true, naiReference: true, naiNegative: [media.naiNegative, negative].filter(Boolean).join(', '), sdNegative: [media.sdNegative, negative].filter(Boolean).join(', ') }
+    const result = await render(plain, cardId, cast, cast, '', signal, { references: 'cast', negative })
+    const note = fresh ? msg`这种画图方式不能照着立绘画，表情包是按长相重新画的，可能不太像。` : ''
+    return { ...result, note: [result.note, note].filter(Boolean).join(' ') }
+  }
+
+  /**
    * Whether the 画图方式 set up can draw from a picture (a 表情 edited from the 立绘):
    * not SD WebUI, nor a ComfyUI workflow without a %reference% (the simple mode has none).
    */
@@ -3037,5 +3138,5 @@ export function createMedia(store, { proxy = null, askInContext = null, novelai 
     return listen.transcribe({ media, audio: readAudio(audio, type), names: Array.isArray(names) ? names : [] }, signal)
   }
 
-  return { drawOutfit, draftWardrobe, cardMediaOf: card => cleanCardMedia(card?.media), drawDecor, drawOptionPicture, drawFoe, drawSkill, defaults, settings, cleanSettings, ownBackends: ownBackendViews, naiStatus, setNaiToken, setNaiUrl, naiCheck, cardMediaView, saveCardMedia, inheritCardMedia, draftRoster, draftRosterFromChat, drawPortrait, drawCardArt, drawAvatar, drawScenery, drawBackdrop, drawSprite, drawExpression, drawsFromPicture, settingsFor, labelExpressions, readRosterRef, saveRosterRef, removeRosterRef, writeImagePrompt, generateImage, putImage, readImage, removeImage, removeChatMedia, copyChatMedia, loras, voices: voices.list, personaList: voices.personaList, ttsKeyStatus: voices.ttsKeyStatus, setTtsKey: voices.setTtsKey, voiceKeys: voices.keyStatus, setVoiceKey: voices.setKey, speak, previewVoice, accountVoices, transcribe, loadWorkflow, saveWorkflow, describeWorkflow, purposeWorkflows, comfyModels, tagWorkflow, useWorkflowTag, stampPresets, pruneWorkflows }
+  return { drawOutfit, draftWardrobe, cardMediaOf: card => cleanCardMedia(card?.media), drawDecor, drawOptionPicture, drawFoe, drawSkill, defaults, settings, cleanSettings, ownBackends: ownBackendViews, naiStatus, setNaiToken, setNaiUrl, naiCheck, cardMediaView, saveCardMedia, inheritCardMedia, draftRoster, draftRosterFromChat, drawPortrait, drawCardArt, drawAvatar, drawScenery, drawBackdrop, drawSprite, drawExpression, drawSticker, drawsFromPicture, settingsFor, labelExpressions, readRosterRef, saveRosterRef, removeRosterRef, writeImagePrompt, generateImage, putImage, readImage, removeImage, removeChatMedia, copyChatMedia, loras, voices: voices.list, personaList: voices.personaList, ttsKeyStatus: voices.ttsKeyStatus, setTtsKey: voices.setTtsKey, voiceKeys: voices.keyStatus, setVoiceKey: voices.setKey, speak, previewVoice, accountVoices, transcribe, loadWorkflow, saveWorkflow, describeWorkflow, purposeWorkflows, comfyModels, tagWorkflow, useWorkflowTag, stampPresets, pruneWorkflows }
 }

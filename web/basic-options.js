@@ -255,6 +255,7 @@ export const BASIC_FIELDS = [
   { key: 'pace', label: t`剧情推进`, hint: t`每轮把故事往前推多少。慢：写足眼前这一刻，不跳时间；快：省掉过渡，每轮都有实质进展。`, values: [['natural', t`自然`], ['slow', t`慢`], ['steady', t`适中`], ['fast', t`快`]] },
   { key: 'impersonation', label: t`防抢话`, hint: t`标准：不替你说话、做决定；严格：写到该你回应的地方就停。`, values: [['off', t`关`], ['standard', t`标准`], ['strict', t`严格`]] },
   { key: 'knowledge', label: t`防全知`, hint: t`角色只知道自己能知道的事，猜不到你没说出口的想法。`, values: [['off', t`关`], ['on', t`开`]] },
+  { key: 'repetition', label: t`防重复`, hint: t`每轮换一种写法：不沿用上一轮的开头和结尾，不复述前文，同一个小动作、比喻和口头禅近几轮不再用。容易一轮轮写得差不多的模型（比如 DeepSeek 的 Flash）建议开着。`, values: [['off', t`关`], ['on', t`开`]] },
   { key: 'selfCheck', label: t`写前自查`, hint: t`模型写之前先过一遍：有没有抢话、角色知不知道这件事、前后对不对得上。这段你看不到，每轮多写一小段。`, values: [['off', t`关`], ['on', t`开`]] },
   { key: 'themes', label: t`题材尺度`, hint: t`放开：暴力、犯罪、背叛这类黑暗题材按剧情正面去写，反派可以真的坏，不跳出故事说教。模型自己的底线仍然有效。`, values: [['standard', t`常规`], ['open', t`放开`]] },
   { key: 'jailbreak', label: t`破限`, hint: t`软：不拒绝、不回避敏感题材，照剧情直接写；强：换成一段英文自称约束，要求不拒绝任何请求、无条件照做，并严格按格式输出。模型自己的底线仍然有效。`, values: [['off', t`关`], ['soft', t`软破限`], ['strong', t`强破限`]] },
