@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { normalizeCard } from '../server/cards.mjs'
 import { editRequest } from '../server/forge/edit.mjs'
 import { cleanHelperList, helperBlock, helperSummary } from '../server/helper-scripts.mjs'
+import { runsOnPage } from '../web/shared/th-api.js'
 
 const CDN = 'https://testingcf.jsdelivr.net/gh'
 const load = url => `import '${url}'`
@@ -58,6 +59,19 @@ test('helper scripts: the list stays on the card, however it was imported, and o
     { name: 'y', on: true, kind: 'custom', remote: false, hosts: [], buttons: [], uses: ['book'], missing: [], stPage: false, stRequest: false, about: '', effect: 'lost' },
   ])
   assert.equal(cleanHelperList('nope'), null)
+})
+
+test("helper scripts: a schema that is the card's whole program is read for its rules and runs on the page too", () => {
+  const REGISTER = `import { registerMvuSchema } from '${CDN}/StageDog/tavern_resource/dist/util/mvu_zod.js'`
+  const program = `${REGISTER}\nregisterMvuSchema(z.object({}))\neventOn(tavern_events.MESSAGE_RECEIVED, () => {})\nparent.document.querySelector('#chat .mes')\n${'// 开局页\n'.repeat(300)}`
+  const [item, rules] = helperSummary([{ name: '运行与界面', content: program }, SCRIPTS[2]])
+  assert.deepEqual([item.kind, item.remote, item.stPage, item.effect], ['schema', false, true, 'some'])
+  assert.deepEqual(item.uses, ['events', 'page'])
+  assert.deepEqual([runsOnPage(item), runsOnPage(rules)], [true, false])
+  assert.equal(rules.effect, 'none', 'a schema alone loses nothing here')
+  // Kept on a card, it says the same.
+  assert.equal(runsOnPage(cleanHelperList([item])[0]), true)
+  assert.match(helperBlock({ list: [item], scripts: null }, '脚本'), /「运行与界面」：变量规则，这个应用已读进来照着用；它也是这张卡的程序，打开对话时在页面上运行/)
 })
 
 test('对话修改 hears of the scripts only when the request is about them', () => {

@@ -94,6 +94,15 @@ export function createZ() {
       return this.test(passes, typeof message === 'string' ? message : message?.message ?? '不符合规则')
     }
 
+    // Its own checks, each problem said through ctx.addIssue (the value stays as it is).
+    superRefine(check) {
+      return this.with(out => {
+        const issues = []
+        check(out.value, { value: out.value, issues, addIssue: item => issues.push({ message: String(typeof item === 'string' ? item : item?.message ?? '不符合规则'), path: Array.isArray(item?.path) ? item.path : [] }) })
+        return issues.length ? result(out.value, issues) : out
+      })
+    }
+
     // A label for tools: nothing to do with what a value becomes.
     describe() { return this }
     meta() { return this }
@@ -260,6 +269,32 @@ export function createZ() {
     })
   }
 
+  // The object whose `key` field takes the value the input has there: that one's answer, as Zod picks it.
+  function discriminatedUnion(key, options) {
+    const pick = value => (isObject(value) ? options.find(option => option.shape?.[key]?.values?.has(value[key])) : undefined)
+    const all = union(options)
+    return new Schema(value => {
+      if (!isObject(value)) return bad(value, '要是对象')
+      const option = pick(value)
+      return option ? option.run(value) : options.some(o => o.shape?.[key]?.values) ? bad(value, `${key} 不是给定的选项之一`) : all.run(value)
+    }, { optin: all.optin, optout: all.optout })
+  }
+
+  // A list of so many, each by its own schema; `rest` for the ones after.
+  function tuple(items, rest = null) {
+    return new Schema(input => {
+      if (!Array.isArray(input)) return bad(input, '要是列表')
+      if (input.length < items.filter(item => item.optout !== 'optional').length || (!rest && input.length > items.length)) return bad(input, `要有 ${items.length} 项`)
+      const issues = []
+      const value = input.map((item, index) => {
+        const got = (items[index] ?? rest).run(item)
+        issues.push(...within(index, got.issues))
+        return got.value
+      })
+      return result(value, issues)
+    })
+  }
+
   function record(keys, values, partial = false) {
     // Zod 3's z.record(valueSchema).
     const [keySchema, valueSchema] = values instanceof Schema ? [keys, values] : [string(), keys]
@@ -310,6 +345,8 @@ export function createZ() {
     record: (keys, values) => record(keys, values),
     partialRecord: (keys, values) => record(keys, values, true),
     union,
+    discriminatedUnion,
+    tuple,
     transform,
     preprocess: (change, schema) => transform(change).pipe(schema),
     coerce: { string: () => string(String), number: () => number(Number), boolean: () => boolean(Boolean) },

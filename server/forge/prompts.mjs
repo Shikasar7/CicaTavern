@@ -5,7 +5,8 @@
 // here in this app's own words.
 import { configureEntries } from './configure.mjs'
 import { httpError } from '../store.mjs'
-import { DISCUSS_NOVEL_RULES, DISCUSS_REFERENCE_RULES, DISCUSS_STRUCTURE_RULES, PLAN_NOVEL_RULES, PLAN_REFERENCE_RULES, PLAN_STRUCTURE_RULES, referenceBlock, referenceRules, userMessage } from './references.mjs'
+import { MAX_CROSSBOOKS, bookWorldLabel, bookWorldPath } from '../../web/shared/crossbook.js'
+import { DISCUSS_CROSSBOOK_RULES, DISCUSS_NOVEL_RULES, DISCUSS_REFERENCE_RULES, DISCUSS_STRUCTURE_RULES, PLAN_CROSSBOOK_RULES, PLAN_NOVEL_RULES, PLAN_REFERENCE_RULES, PLAN_STRUCTURE_RULES, referenceBlock, referenceRules, userMessage } from './references.mjs'
 import { defaultShow } from './status.mjs'
 import { BRICKS, EVENT_RATES, SHOWS, STATUS_THEMES, bookText, bookValue, cleanPalette, cleanPath, cleanScale, isMapPath, limitsOf, needsVariables } from '../../web/shared/status.js'
 import { cleanCreation, creationVariables } from './creation.mjs'
@@ -146,6 +147,10 @@ const PAGES_PLAN = '状态栏分页：每个变量多写一个 page 字段，页
 const COLORS_PLAN = '方案里多写一个 status_colors 字段：{"bg": "#背景色", "ink": "#文字色", "accent": "#强调色"}，配合这张卡的气氛，文字要看得清。'
 const LOOKS = [...STATUS_THEMES, 'auto']
 
+// 穿书: the player crosses between the worlds of several novels (server/forge/crossbook.mjs puts the books in).
+const crossbookTalk = names => `这是一张穿书卡：<user> 是外来者，能在 ${names.map(name => `《${name}》`).join('')} 这几本书的世界之间穿越。资料里每本书各有一份「小说资料」。先问清（用户已经说了的不问）：从哪本书、书里的哪个时间点开局；<user> 在每本书里是什么身份（魂穿书里的某个人，配角、反派或路人，还是本人穿进去）；怎么在几本书之间来回（系统任务、梦境、死后重来、某件信物……）以及能不能自己决定什么时候走；<user> 对原著剧情知道多少，改动剧情会怎样。几本书的人物各属于各自的书，不要混成一个世界。`
+const crossbookPlan = (names, path) => `这是一张穿书卡：<user> 能在 ${names.map(name => `《${name}》`).join('')} 这几本书的世界之间穿越。方案里：tracking.variables 里写一个变量记 <user> 现在在哪本书，path 写 ${path}，type 写 string，值只能是书名（${names.join('、')}），initial 写开局那本；世界观里写清穿越的规则（怎么穿、什么时候能穿、穿过去是什么身份、各本书的时间怎么走）；扮演准则写明：只按当前那本书的设定写，别的书的人和事只在 <user> 提起或穿越时出现；开场在开局那本书里。书里有的人物、地点、势力，名字和名录一字不差；核心角色从几本书里挑这张卡真正围着转的几个，书里其余的人和地方不用列进方案，保存时会从书里带上。`
+
 const WORLD_PLAN = '这张卡重世界观：地点、势力和规则写得具体，至少 3 个地点；配角各自属于某个地点或势力，给出能被遇到的理由；扮演准则里写明模型兼任叙述者，描写 <user> 所到之处和遇到的人，不替 <user> 行动。'
 const pick = (value, group) => (Object.hasOwn(CARD_CHOICES[group], value) ? value : '')
 
@@ -160,7 +165,9 @@ export function cleanCardOptions(raw, cardType = '') {
   // 裁判表 and 战斗与成长 are two ways of judging: the rules win (web/shared/status.js settlePicks has the page's way).
   const bricks = (Array.isArray(value.bricks) ? value.bricks : []).filter((b, i, all) => BRICKS.includes(b) && all.indexOf(b) === i && !(b === 'judge' && play.includes('battle')))
   const picked = pick(value.format, 'format')
-  const format = picked === 'text' && needsVariables(bricks) ? 'mvu-ui' : picked
+  // 穿书: the books' names (server/forge/crossbook.mjs). Which book the player is in is a variable, so it has some.
+  const crossbook = (Array.isArray(value.crossbook) ? value.crossbook : []).map(name => clip(name, 40)).filter(Boolean).slice(0, MAX_CROSSBOOKS)
+  const format = picked === 'text' && (needsVariables(bricks) || crossbook.length) ? 'mvu-ui' : picked
   const scale = cleanScale(value.scale)
   return {
     cast: pick(value.cast, 'cast'),
@@ -177,6 +184,7 @@ export function cleanCardOptions(raw, cardType = '') {
     ...(bricks.includes('judge') && ['on', 'off'].includes(value.judgeDice) ? { judgeDice: value.judgeDice } : {}),
     ...(bricks.includes('world') && Object.hasOwn(EVENT_RATES, value.worldRate ?? '') ? { worldRate: value.worldRate } : {}),
     ...(scale ? { scale } : {}),
+    ...(crossbook.length ? { crossbook } : {}),
     ...(format === 'mvu-ui' && value.statusPages === true ? { statusPages: true } : {}),
     // 剧本: written for the card once it is saved (http.mjs, plot-draft.mjs).
     ...(value.plot === true ? { plot: true } : {}),
@@ -202,6 +210,7 @@ export function optionLines(options, language = DEFAULT_LANGUAGE) {
     o.format && CARD_CHOICES.format[o.format].talk,
     ...(o.bricks ?? []).map(brick => BRICK_TALK[brick]),
     o.scale && SCALE_TALK[o.scale],
+    o.crossbook && crossbookTalk(o.crossbook),
   ].filter(Boolean)
   const plan = [
     o.cast ? CARD_CHOICES.cast[o.cast].plan : o.world ? '核心角色 1 到 2 个关键人物（同伴、引路人或对手）；配角 3 到 8 个。' : '',
@@ -215,6 +224,7 @@ export function optionLines(options, language = DEFAULT_LANGUAGE) {
     o.format && CARD_CHOICES.format[o.format].plan,
     ...brickPlanLines(o.bricks, { root: playerRoot(language), battle, dice: o.judgeDice }),
     o.scale && scalePlan(o.scale),
+    o.crossbook && crossbookPlan(o.crossbook, bookWorldPath(playerRoot(language), englishCard(language))),
     o.statusPages && PAGES_PLAN,
     o.statusTheme === 'auto' && COLORS_PLAN,
   ].filter(Boolean)
@@ -226,15 +236,38 @@ export function optionLines(options, language = DEFAULT_LANGUAGE) {
  * The plan as the picks have it, whatever the planner wrote: a plain-text card tracks
  * nothing; the status bar is styled (with the look picked) unless the format says plain MVU.
  */
-export function withCardOptions(plan, options) {
-  if (!plan) return plan
+export function withCardOptions(given, options) {
+  if (!given) return given
   const o = cleanCardOptions(options)
+  const plan = o.crossbook ? withBookWorld(given, o.crossbook, planLanguage(given)) : given
   const tracking = o.format === 'text' ? { ...plan.tracking, enabled: false } : plan.tracking
   // A card that fights has its rules even when the planner left them out: they have their defaults.
   const game = o.play.includes('battle') ? plan.game ?? cleanKit({}) : null
   const palette = o.statusTheme === 'auto' ? plan.status_colors ?? null : null
   const status = { ui: o.format !== 'mvu', theme: o.statusTheme || 'plain', ...(palette ? { palette } : {}), ...(o.statusPages ? { pages: true } : {}) }
   return withBricks({ ...editUserGender(plan, o.userGender), tracking, game, status }, o)
+}
+
+/** 穿书: the plan with the variable that says which book the player is in, its first value one of the books. */
+export function withBookWorld(plan, names, language = DEFAULT_LANGUAGE) {
+  const english = englishCard(language)
+  const path = bookWorldPath(playerRoot(language), english)
+  const variables = [...(plan.tracking?.variables ?? [])]
+  const at = variables.findIndex(variable => variable.path === path)
+  const before = at >= 0 ? variables[at] : null
+  const variable = {
+    ...(before ?? {}),
+    path,
+    label: bookWorldLabel(english),
+    type: 'string',
+    initial: names.includes(before?.initial) ? before.initial : names[0],
+    range: '',
+    check: english ? `set to the book {{user}} crosses into, one of: ${names.join(', ')}` : `{{user}} 穿到另一本书时改成那本书的书名，只能是这几个之一：${names.join('、')}`,
+    show: 'badge',
+  }
+  if (at >= 0) variables[at] = variable
+  else variables.unshift(variable)
+  return { ...plan, tracking: { ...plan.tracking, enabled: true, variables } }
 }
 
 /** The plan with the player's gender set ('' = not said: no field, as plans were before it). */
@@ -257,7 +290,7 @@ function withBricks(plan, o) {
   const picked = o.bricks ?? []
   const fields = { selfcheck: 'selfcheck', events: 'random_events', judge: 'judge', world: 'world_moves', schedule: 'schedule', relations: 'relations', routes: 'routes', creation: 'creation' }
   const stray = Object.entries(fields).filter(([brick, field]) => !picked.includes(brick) && plan[field])
-  if (!picked.length && !stray.length && !o.scale) return plan
+  if (!picked.length && !stray.length && !o.scale && !o.crossbook) return plan
   const next = { ...plan, ...(picked.length ? { bricks: picked } : {}), ...(o.scale ? { scale: o.scale } : {}) }
   if (!picked.length) delete next.bricks
   for (const [, field] of stray) delete next[field]
@@ -663,7 +696,7 @@ export function discussRequest(rounds, brief, languages, { userName = '', cardTy
     messages.push({ role: 'user', content })
     if (!last && round.assistant) messages.push({ role: 'assistant', content: round.assistant.raw })
   })
-  return { system: discussSystem(languages, settingsNameOf(userName), cleanCardOptions(options, cardType)) + referenceRules(references, DISCUSS_REFERENCE_RULES, DISCUSS_STRUCTURE_RULES, DISCUSS_NOVEL_RULES), messages, maxTokens: TALK_TOKENS, softCap: true }
+  return { system: discussSystem(languages, settingsNameOf(userName), cleanCardOptions(options, cardType)) + referenceRules(references, DISCUSS_REFERENCE_RULES, DISCUSS_STRUCTURE_RULES, cleanCardOptions(options, cardType).crossbook ? DISCUSS_CROSSBOOK_RULES : DISCUSS_NOVEL_RULES), messages, maxTokens: TALK_TOKENS, softCap: true }
 }
 
 const isQuestions = value => Array.isArray(value) && value.some(q => Array.isArray(q?.options))
@@ -790,7 +823,7 @@ export function planRequest(rounds, brief, { card = DEFAULT_LANGUAGE } = {}, { c
   // 出三版来挑: the outline picked is what this plan fills out.
   const chosen = outline ? `\n\n用户从三版提纲里挑中了这一版，照它写：卡名、核心角色的名字和开场照提纲定的来，提纲没写到的按它的走向补。\n<outline>\n${JSON.stringify({ name: outline.name, summary: outline.summary, differs: outline.differs, cast: outline.cast, openings: outline.openings })}\n</outline>` : ''
   const content = `<discussion>\n${transcript(rounds)}\n</discussion>\n\n<sketch>\n${JSON.stringify(brief)}\n</sketch>\n\n按上面的讨论和草图写出创作方案。${PLAN_ANGLES[angle] ?? ''}${chosen}${PLAN_FORMAT}`
-  return { system: planSystem(card, { options: picked, greetings: cleanGreetingCount(greetings) }) + referenceRules(references, PLAN_REFERENCE_RULES, PLAN_STRUCTURE_RULES, PLAN_NOVEL_RULES), messages: [userMessage(material, content)], maxTokens: planTokens(picked), softCap: true }
+  return { system: planSystem(card, { options: picked, greetings: cleanGreetingCount(greetings) }) + referenceRules(references, PLAN_REFERENCE_RULES, PLAN_STRUCTURE_RULES, picked.crossbook ? PLAN_CROSSBOOK_RULES : PLAN_NOVEL_RULES), messages: [userMessage(material, content)], maxTokens: planTokens(picked), softCap: true }
 }
 
 // ─── 出三版来挑 ───────────────────────────────────────────────────────────
@@ -827,7 +860,7 @@ ${plainWriting(card)}
 [{"angle": "close", "name": "卡名", "summary": "两三句", "differs": "一句话", "cast": ["名字：身份和性子"], "openings": ["开场的名字"]}]
 </outlines>`
   const content = `<discussion>\n${transcript(rounds)}\n</discussion>\n\n<sketch>\n${JSON.stringify(brief)}\n</sketch>\n\n按上面的讨论和草图写三版提纲。只输出 <outlines>，不写别的说明。`
-  return { system: system + referenceRules(references, PLAN_REFERENCE_RULES, PLAN_STRUCTURE_RULES, PLAN_NOVEL_RULES), messages: [userMessage(material, content)], maxTokens: TALK_TOKENS, softCap: true }
+  return { system: system + referenceRules(references, PLAN_REFERENCE_RULES, PLAN_STRUCTURE_RULES, cleanCardOptions(options, cardType).crossbook ? PLAN_CROSSBOOK_RULES : PLAN_NOVEL_RULES), messages: [userMessage(material, content)], maxTokens: TALK_TOKENS, softCap: true }
 }
 
 /** The outlines in an answer, one for an angle at most, in the angles' order. One that names no angle takes its place's. */
@@ -856,7 +889,7 @@ export function reviseRequest(rounds, plan, { text = '', notes = [] } = {}, { ca
     `用户对方案的意见：\n${asked.join('\n')}`,
     '按意见改方案：只改意见涉及的部分，其余保持原样。新补出来的设定同样写进 assumptions。输出完整的新方案。' + PLAN_FORMAT,
   ].join('\n\n')
-  return { system: planSystem(planLanguage(plan), { options: picked }) + referenceRules(references, PLAN_REFERENCE_RULES, PLAN_STRUCTURE_RULES, PLAN_NOVEL_RULES), messages: [userMessage(material, content)], maxTokens: planTokens(picked), softCap: true }
+  return { system: planSystem(planLanguage(plan), { options: picked }) + referenceRules(references, PLAN_REFERENCE_RULES, PLAN_STRUCTURE_RULES, picked.crossbook ? PLAN_CROSSBOOK_RULES : PLAN_NOVEL_RULES), messages: [userMessage(material, content)], maxTokens: planTokens(picked), softCap: true }
 }
 
 // ─── Reading a plan back ──────────────────────────────────────────────────

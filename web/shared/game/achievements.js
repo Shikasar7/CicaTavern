@@ -53,7 +53,8 @@ function countUp(path) {
   return {
     ...tally,
     quests: (sheet?.quests ?? []).filter(quest => quest.status === 'done').length,
-    level: sheet?.level ?? 1,
+    // A level the chat's opening gave (按角色定开局) was not climbed to: only those gone up since count.
+    level: (sheet?.level ?? 1) - ((path[0]?.game?.level ?? 1) - 1),
     places: visitedPlaces(path).places.length,
   }
 }

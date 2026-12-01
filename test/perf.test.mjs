@@ -12,6 +12,7 @@ import { activePath, chatView, childIndex, childrenOf, foldedTurns } from '../se
 import { createStore } from '../server/store.mjs'
 import { span, timed, trace, traced, traceReport } from '../server/perf.mjs'
 import { storyDay, timesIn } from '../web/shared/vn.js'
+import { SHARED_STATES_HEADER, shareStates, unshareStates } from '../web/shared/vars.js'
 import { createApp } from '../server/http.mjs'
 
 const web = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'web')
@@ -240,4 +241,43 @@ test('the recorder does nothing while off, and gathers an action\'s spans while 
   assert.equal(report.actions[0].label, '林青禾')
   perf.setOn(false)
   assert.equal(perfHeaders(), null)
+})
+
+// A card that keeps a big state on every floor (东晋风云录: 200 KB a floor, 27 MB to open 60 rounds): a player's message
+// has the state of the reply before it, sent once to a page that asks; an older page gets every state as before.
+test("a chat view's states each sent once to a page that asks, put back the same as sent whole", async t => {
+  const chat = longChat(12)
+  for (const node of Object.values(chat.nodes)) if (node.state) node.state = { ...node.state, 版图: '郡'.repeat(2000) }
+  chat.nodes.u3.templateWrites = [{ op: 'replace', path: 'n', value: 99 }]
+  const view = chatView(chat)
+  const whole = JSON.parse(JSON.stringify(view))
+  const shared = JSON.parse(JSON.stringify(shareStates(view)))
+  assert.ok(JSON.stringify(shared).length < JSON.stringify(whole).length)
+  assert.equal(shared.path.filter(node => node.sameState).length, 11, "every player's message but the one its turn wrote on")
+  assert.equal(shared.path.find(node => node.id === 'u3').state.n, 99)
+  assert.equal(shared.state, undefined)
+  assert.deepEqual(unshareStates(shared), whole)
+  assert.deepEqual(unshareStates(JSON.parse(JSON.stringify(shareStates({ image: 'x', chat: view })))), { image: 'x', chat: whole })
+  assert.deepEqual(unshareStates(whole), JSON.parse(JSON.stringify(view)), 'a whole view is left as it is')
+  assert.deepEqual(shareStates({ ok: true }), { ok: true })
+
+  const dataRoot = await mkdtemp(path.join(tmpdir(), 'tavern-shared-states-'))
+  t.after(() => rm(dataRoot, { recursive: true, force: true }))
+  const app = createApp({ dataRoot, proxy: 'off', edition: 'release' })
+  const server = await app.listen({ port: 0 })
+  t.after(() => {
+    app.network.stop()
+    server.closeAllConnections?.()
+    server.close()
+  })
+  const base = `http://127.0.0.1:${server.address().port}/api`
+  const headers = { 'content-type': 'application/json', 'x-agent-tavern': '1' }
+  const card = await (await fetch(`${base}/cards/import`, { method: 'POST', headers, body: JSON.stringify({ filename: 'a.json', data: Buffer.from(JSON.stringify({ spec: 'chara_card_v2', data: { name: '她', first_mes: '雨。' } })).toString('base64') }) })).json()
+  const made = await (await fetch(`${base}/chats`, { method: 'POST', headers, body: JSON.stringify({ cardId: card.id }) })).json()
+  await app.store.saveChat({ ...chat, id: made.id, cardId: card.id })
+  const plain = await (await fetch(`${base}/chats/${made.id}`)).json()
+  assert.ok(plain.path.every(node => node.state && !node.sameState), 'not asked: every state whole')
+  const asked = await (await fetch(`${base}/chats/${made.id}`, { headers: { [SHARED_STATES_HEADER]: '1' } })).json()
+  assert.ok(asked.path.some(node => node.sameState))
+  assert.deepEqual(unshareStates(asked), plain)
 })

@@ -5,7 +5,7 @@
 import { t } from '/i18n.js'
 import { shrink } from '/theme.js'
 
-const KIND_NAMES = () => ({ reply: t`配图和CG`, scene: t`背景`, sprite: t`立绘`, cg: t`卡的 CG` })
+const KIND_NAMES = () => ({ reply: t`配图和CG`, scene: t`背景`, sprite: t`立绘`, cg: t`卡的 CG`, foe: t`敌人图鉴` })
 // 立绘: each character's 立绘 first, then the expressions in this order.
 const FACES = ['neutral', 'smile', 'happy', 'shy', 'angry', 'sad', 'surprised', 'thinking']
 const FACE_NAMES = () => ({ neutral: t`立绘`, smile: t`微笑`, happy: t`开心`, shy: t`害羞`, angry: t`生气`, sad: t`难过`, surprised: t`惊讶`, thinking: t`思考` })
@@ -87,7 +87,7 @@ export async function openGallery({ api, el, toast, guard, download, viewPicture
     })
     if (!viewPicture) return box
     const zoom = el('button', { type: 'button', class: 'gallery-zoom', title: t`看大图`, 'aria-label': t`看「${text}」的大图`, html: ICON_ZOOM })
-    zoom.addEventListener('click', () => viewPicture(item.src, item.prompt || [item.cardName, item.name || item.chatTitle].filter(Boolean).join(' · '), label(item), { cutout: item.kind === 'sprite' }))
+    zoom.addEventListener('click', () => viewPicture(item.src, item.prompt || [item.cardName, item.name || item.chatTitle].filter(Boolean).join(' · '), label(item), { cutout: item.kind === 'sprite' || item.kind === 'foe' }))
     return el('div', { class: 'gallery-cell' }, [box, zoom])
   }
 
@@ -171,7 +171,7 @@ export async function openGallery({ api, el, toast, guard, download, viewPicture
     }
     grid.replaceChildren(...(list.length
       ? list.slice(0, shown).map(item => tile(item, list))
-      : [el('p', { class: 'muted gallery-empty', text: items.length ? t`没有符合的图` : t`还没有画过图。给回复配图、画 CG、画背景和立绘之后都会出现在这里。` })]))
+      : [el('p', { class: 'muted gallery-empty', text: items.length ? t`没有符合的图` : t`还没有画过图。给回复配图、画 CG、画背景和立绘、画敌人图鉴之后都会出现在这里。` })]))
     more.hidden = list.length <= shown
     drawCount(list)
   }
@@ -229,7 +229,7 @@ export async function openGallery({ api, el, toast, guard, download, viewPicture
     const chosenItems = items.filter(item => picked.has(item.id))
     const kinds = [...new Set(chosenItems.map(item => KIND_NAMES()[item.kind]))].join(t`、`)
     const base = chosenItems.some(item => item.kind === 'sprite' && item.face === 'neutral') ? t`删掉立绘本身后，表情还在，要的话一起选上。` : ''
-    if (!confirm(t`删除选中的 ${picked.size} 张图（${kinds}）？删了找不回来：对话里的配图、卡的背景、立绘和 CG 都会跟着没了。${base}`)) return
+    if (!confirm(t`删除选中的 ${picked.size} 张图（${kinds}）？删了找不回来：对话里的配图、卡的背景、立绘、CG 和敌人图鉴的立绘都会跟着没了（敌人本身还留在图鉴里）。${base}`)) return
     deleteButton.disabled = true
     try {
       const { removed, missing } = await api('/api/gallery/delete', { method: 'POST', body: { ids: [...picked] } })
@@ -271,8 +271,8 @@ export async function openGallery({ api, el, toast, guard, download, viewPicture
 
   dialog.replaceChildren(el('form', { method: 'dialog' }, [
     el('div', { class: 'library-head' }, pick
-      ? [el('h2', { text: t`选一张配图` }), el('p', { class: 'muted small', text: t`从画过、传过的图里选一张当这段的配图（每轮的配图、背景、立绘、卡的 CG），也可以上传本地图片。点一张选中，再点「用这张」。` })]
-      : [el('h2', { text: t`图库` }), el('p', { class: 'muted small', text: t`所有卡和对话里画过、传过的图：每轮的配图和 CG、背景、立绘和表情、卡的 CG。点图选中，选好后导出成一个压缩包（按卡和种类分好文件夹），或者删掉。` })]),
+      ? [el('h2', { text: t`选一张配图` }), el('p', { class: 'muted small', text: t`从画过、传过的图里选一张当这段的配图（每轮的配图、背景、立绘、卡的 CG、敌人图鉴的立绘），也可以上传本地图片。点一张选中，再点「用这张」。` })]
+      : [el('h2', { text: t`图库` }), el('p', { class: 'muted small', text: t`所有卡和对话里画过、传过的图：每轮的配图和 CG、背景、立绘和表情、卡的 CG、敌人图鉴的立绘。点图选中，选好后导出成一个压缩包（按卡和种类分好文件夹），或者删掉。` })]),
     el('div', { class: 'library-tools gallery-tools' }, [cardPick, query, el('div', { class: 'seg', role: 'group', 'aria-label': t`种类` }, kindButtons), el('span', { class: 'row gallery-fold' }, [openAll, closeAll])]),
     grid,
     spriteList,

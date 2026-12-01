@@ -13,6 +13,8 @@ import { isProviderRef, refLabel } from '../providers.mjs'
 import { httpError } from '../store.mjs'
 import { normalizeBook } from '../worldbook.mjs'
 import { looseJson, section } from './prompts.mjs'
+import { MAX_DIGEST, TIER_RULES, needsShorter, readShorter, shorterRequest, tierDigest, tierEntries, tierStats, trimTo } from './tiers.mjs'
+import { TIERS } from '../../web/shared/crossbook.js'
 
 export const NOVEL_ID = 'edit-novel'
 /** The most of a text that is read (about three million characters is a very long novel; some web serials run to ten). */
@@ -42,9 +44,9 @@ const MAX_NAME = 24
 // As many as a worldbook holds (server/worldbook.mjs).
 const MAX_ENTRIES = 2000
 export const NOVEL_TYPES = ['人物', '地点', '势力', '物品', '设定', '事件']
-// 梗概: the whole book in a few thousand characters, written from the entries (the text is not read again). It is what
-// 创作角色卡 reads of a novel in place of the entries, which are far too many to send with every request.
-export const MAX_DIGEST = 8000
+// 梗概 (MAX_DIGEST, kept in tiers.mjs): the whole book in a few thousand characters, written from the entries (the
+// text is not read again). It is what 创作角色卡 reads of a novel in place of the entries, far too many to send each time.
+export { MAX_DIGEST }
 const DIGEST_TOKENS = 8000
 const DIGEST_CHARS = 40_000
 // What 创作角色卡 reads of a novel: the 梗概 and the 名录 (every entry's name, the ones met most with a line each).
@@ -53,7 +55,7 @@ const DIGEST_MARK = '梗概'
 const TYPE_OF = { character: '人物', person: '人物', place: '地点', location: '地点', faction: '势力', organization: '势力', item: '物品', object: '物品', setting: '设定', rule: '设定', lore: '设定', event: '事件' }
 
 // A chapter's heading on a line of its own: 第十二章 …, 卷三, Chapter 4, 楔子.
-const HEADING = /^[ \t　]*(?:第[0-9零〇一二三四五六七八九十百千两]+[章回节卷集部篇幕话][^\n]{0,40}|卷[零〇一二三四五六七八九十百千两0-9]+[^\n]{0,40}|(?:chapter|part|book)\s+[0-9ivxlc]+[^\n]{0,60}|序章|序幕|楔子|引子|尾声|终章|后记|番外[^\n]{0,30})[ \t　]*$/gim
+export const HEADING = /^[ \t　]*(?:第[0-9零〇一二三四五六七八九十百千两]+[章回节卷集部篇幕话][^\n]{0,40}|卷[零〇一二三四五六七八九十百千两0-9]+[^\n]{0,40}|(?:chapter|part|book)\s+[0-9ivxlc]+[^\n]{0,60}|序章|序幕|楔子|引子|尾声|终章|后记|番外[^\n]{0,30})[ \t　]*$/gim
 
 const clip = (text, max) => String(text ?? '').replace(/\s+/g, ' ').trim().slice(0, max)
 
@@ -179,6 +181,67 @@ export function gather(notes, found, at = 0) {
   }
   return notes
 }
+
+/**
+ * Stretch `n` read again (重读这一段): what it gave before is taken out of `notes` (changed in place; a note with
+ * nothing else goes) and `found` gathered in its place, each part where it falls in the book. A note whose parts
+ * changed is to be put together again. A part kept from before `at` was noted (0) cannot be told apart and stays.
+ */
+export function rereadStretch(notes, n, found) {
+  for (let i = notes.length - 1; i >= 0; i--) {
+    const note = notes[i]
+    const at = note.at ?? note.parts.map(() => 0)
+    if (!at.includes(n)) continue
+    note.parts = note.parts.filter((_, k) => at[k] !== n)
+    note.at = at.filter(stretch => stretch !== n)
+    delete note.merged
+    if (!note.parts.length) notes.splice(i, 1)
+  }
+  gather(notes, found, n)
+  for (const note of notes) {
+    if (!note.at?.includes(n)) continue
+    delete note.merged
+    const order = note.parts.map((part, k) => [note.at[k], part]).sort((a, b) => a[0] - b[0])
+    note.parts = order.map(pair => pair[1])
+    note.at = order.map(pair => pair[0])
+  }
+  return notes
+}
+
+// 出错时自动接着读: a failure that waiting may mend (rate limits, a provider that is down a while, a connection that
+// broke) is waited out and the reading taken up again, a longer wait each time nothing was read in between. One that
+// waiting does not mend (a wrong key, a request the provider refuses, no model picked) stops it as before.
+export const AUTO_TRIES = 8
+let autoWaits = [15, 30, 60, 120, 300]
+/** For the tests: the seconds waited before each try (the last again after it). */
+export const setAutoWaits = waits => {
+  const before = autoWaits
+  autoWaits = waits
+  return before
+}
+const rateLimited = error => error.status === 429 || /\b429\b|rate.?limit|too many requests|concurren|限流|并发|频率/i.test(error.message)
+// A model call that failed comes as a 502 with what the provider answered beside it (forge run's ctx.call): that is
+// the status gone by. None at all is a connection that broke on the way.
+export function retryable(error) {
+  if (error.lasting) return false
+  const status = error.providerStatus || error.status || 0
+  return !status || [408, 425, 429].includes(status) || status >= 500 || rateLimited(error)
+}
+
+/** Waits `ms`, or less when stopped. */
+const pause = (ms, signal) => new Promise(resolve => {
+  if (signal.aborted) return resolve()
+  const done = () => {
+    clearTimeout(timer)
+    signal.removeEventListener('abort', done)
+    resolve()
+  }
+  const timer = setTimeout(done, ms)
+  signal.addEventListener('abort', done, { once: true })
+})
+
+/** How far a novel has come, for telling whether a try got anywhere: stretches read and kept, names put together. */
+const progressOf = session => session.done + Object.keys(session.ahead ?? {}).length + session.notes.filter(note => note.merged).length - (session.redo?.length ?? 0)
 
 /**
  * The notes that take a model to put together, in batches a request holds: [[{ name, parts }]]. One noted once needs
@@ -474,9 +537,19 @@ export function createNovel({ store, load, save, serial, run, jobs, cutNote, fil
         // 梗概: '' till it is asked for; `digestStale` when more was read since it was written.
         digest: session.digest ?? '',
         digestStale: Boolean(session.digest) && session.digestAt !== session.done,
+        // 存成世界书时带多少 (精简 / 标准 / 详细): what each comes to, and which entries each keeps.
+        tiers: entries.length ? tiersOf(session, entries) : null,
+        digests: session.digests ?? {},
         counts: Object.fromEntries(NOVEL_TYPES.map(type => [type, entries.filter(entry => entry.type === type).length])),
         model: session.model ?? '',
         parallel: parallelOf(session),
+        // 出错时自动接着读 (on unless turned off), and while it waits, what failed and when it tries again.
+        auto: session.auto !== false,
+        autoTries: AUTO_TRIES,
+        retry: job && session.retry ? session.retry : null,
+        // Stretches (1 on) to read again before going on; ones read again that the model still would not answer.
+        redo: session.redo ?? [],
+        redoMissed: session.redoMissed ?? [],
         estimate: { ready, model: ready ? (refLabel(ref, await store.getProviders()) ?? ref) : '', ...estimate, ...costOf(estimate) },
         rest: { ...rest, ...costOf(rest) },
         job: job ? { kind: job.kind, step: job.step, startedAt: job.startedAt } : null,
@@ -491,24 +564,108 @@ export function createNovel({ store, load, save, serial, run, jobs, cutNote, fil
    */
   async function work(ctx) {
     const text = await readText()
+    let width = parallelOf(await load(NOVEL_ID))
+    // Tries in a row that read nothing: waited out longer each time, and given up after AUTO_TRIES.
+    let tries = 0
+    for (;;) {
+      const before = progressOf(await load(NOVEL_ID))
+      try {
+        if (!(await pass(ctx, text, width))) return
+        break
+      } catch (error) {
+        const session = await load(NOVEL_ID)
+        tries = progressOf(session) > before ? 1 : tries + 1
+        if (ctx.signal.aborted || session.auto === false || !retryable(error) || tries > AUTO_TRIES) {
+          await ctx.update(draft => void delete draft.retry)
+          const given = tries > AUTO_TRIES ? msg`（自动重试了 ${AUTO_TRIES} 次都没成功）` : ''
+          // Several requests at once can be more than a provider lets through.
+          if (width > 1 && rateLimited(error)) throw httpError(error.status || 502, msg`${error.message}${given}（同时读的段多了，供应商可能限流：把「同时读」调小，再点「接着抽」）`)
+          throw given ? httpError(error.status || 502, `${error.message}${given}`) : error
+        }
+        // Limited: fewer at once for the rest of this run (the player's pick is left as it is).
+        const fewer = rateLimited(error) && width > 1
+        if (fewer) width = Math.max(1, Math.floor(width / 2))
+        const seconds = autoWaits[Math.min(tries, autoWaits.length) - 1]
+        ctx.step(`wait:${tries}:${AUTO_TRIES}`)
+        await ctx.update(draft => {
+          draft.retry = { message: error.message, until: Date.now() + seconds * 1000, tries, width: fewer ? width : 0 }
+        })
+        await pause(seconds * 1000, ctx.signal)
+        await ctx.update(draft => void delete draft.retry)
+        if (ctx.signal.aborted) return
+      }
+    }
+    await ctx.update(draft => {
+      delete draft.retry
+      draft.merged = true
+    })
+  }
+
+  /**
+   * One go at it: the stretches asked to be read again, the ones not read yet, then the putting together. True when
+   * all of it is done; false when it was stopped.
+   */
+  async function pass(ctx, text, width) {
     let session = await load(NOVEL_ID)
     const limit = Math.min(session.limit || session.stretches.length, session.stretches.length)
-    const width = parallelOf(session)
-    try {
-      await readStretches(ctx, text, session, limit, width)
-      session = await load(NOVEL_ID)
-      if (ctx.signal.aborted || session.done < limit) return
-      await mergeNotes(ctx, session, width)
-    } catch (error) {
-      // Several requests at once can be more than a provider lets through.
-      if (width > 1 && !ctx.signal.aborted && (error.status === 429 || /\b429\b|rate.?limit|too many requests|concurren|限流|并发|频率/i.test(error.message))) {
-        throw httpError(error.status || 502, msg`${error.message}（同时读的段多了，供应商可能限流：把「同时读」调小，再点「接着抽」）`)
-      }
-      throw error
+    if (session.redo?.length) await rereadStretches(ctx, text, session, width)
+    session = await load(NOVEL_ID)
+    if (ctx.signal.aborted) return false
+    await readStretches(ctx, text, session, limit, width)
+    session = await load(NOVEL_ID)
+    if (ctx.signal.aborted || session.done < limit) return false
+    await mergeNotes(ctx, session, width)
+    return !ctx.signal.aborted
+  }
+
+  /** A stretch's notes as the model gives them: a list, or null when it would not answer with one twice. */
+  async function extract(ctx, text, stretch, known) {
+    const request = extractRequest(text.slice(stretch.from, stretch.to), stretch.title, known)
+    let found = null
+    // An answer that is no list is asked for once more; a stretch that will not read is left out and named.
+    for (let attempt = 0; attempt < 2 && !found; attempt++) {
+      const result = await ctx.call(request)
+      found = readExtract(result.text)
+      if (!found && attempt === 1 && result.truncated) found = []
     }
-    if (ctx.signal.aborted) return
-    await ctx.update(draft => {
-      draft.merged = true
+    return found
+  }
+
+  // The names met most often first: with more of them than a request lists, those are the ones to keep to.
+  const knownOf = session => [...session.notes].sort((a, b) => b.parts.length - a.parts.length).map(note => note.name)
+
+  /**
+   * 重读这一段 / 重读跳过的: each stretch in `session.redo` read again, `width` at a time, and what it gave before
+   * swapped for what it gives now. One the model still will not answer keeps what it had (a skipped one stays skipped).
+   */
+  async function rereadStretches(ctx, text, session, width) {
+    const todo = [...session.redo]
+    let finished = 0
+    let reading = 0
+    const tell = () => ctx.step(`redo:${Math.min(finished + 1, todo.length)}:${todo.length}:${reading}`, { same: true })
+    ctx.step(`redo:1:${todo.length}:0`)
+    await pooled(todo, width, ctx.signal, async n => {
+      reading += 1
+      tell()
+      let found
+      try {
+        found = await extract(ctx, text, session.stretches[n - 1], knownOf(await load(NOVEL_ID)))
+      } finally {
+        reading -= 1
+      }
+      await ctx.update(draft => {
+        draft.redo = (draft.redo ?? []).filter(at => at !== n)
+        if (found) {
+          rereadStretch(draft.notes, n, found)
+          draft.failed = (draft.failed ?? []).filter(at => at !== n)
+          draft.redoMissed = (draft.redoMissed ?? []).filter(at => at !== n)
+        } else if (!(draft.failed ?? []).includes(n)) draft.redoMissed = [...new Set([...(draft.redoMissed ?? []), n])].sort((a, b) => a - b)
+        draft.merged = false
+        // The 梗概 was written before this stretch read as it does now.
+        if (draft.digest) draft.digestAt = null
+      })
+      finished += 1
+      tell()
     })
   }
 
@@ -542,17 +699,7 @@ export function createNovel({ store, load, save, serial, run, jobs, cutNote, fil
       tell()
     }
     const readStretch = async i => {
-      const stretch = session.stretches[i]
-      // The names met most often first: with more of them than a request lists, those are the ones to keep to.
-      const known = [...session.notes].sort((a, b) => b.parts.length - a.parts.length).map(note => note.name)
-      const request = extractRequest(text.slice(stretch.from, stretch.to), stretch.title, known)
-      let found = null
-      // An answer that is no list is asked for once more; a stretch that will not read is left out and named.
-      for (let attempt = 0; attempt < 2 && !found; attempt++) {
-        const result = await ctx.call(request)
-        found = readExtract(result.text)
-        if (!found && attempt === 1 && result.truncated) found = []
-      }
+      const found = await extract(ctx, text, session.stretches[i], knownOf(session))
       session = await ctx.update(draft => {
         draft.ahead = { ...draft.ahead, [i]: found }
         while (draft.done < limit && draft.done in draft.ahead) {
@@ -610,6 +757,48 @@ export function createNovel({ store, load, save, serial, run, jobs, cutNote, fil
     })
   }
 
+  /**
+   * The book at each detail: tierStats, with the names of the entries a detail keeps (none for 详细: all of them)
+   * and whether its 梗概 is still to be written shorter (`shorter`: false when it fits or was written).
+   */
+  function tiersOf(session, entries) {
+    const book = { name: session.name, digest: session.digest ?? '', digests: session.digests, entries }
+    const stats = tierStats(book)
+    return Object.fromEntries(TIERS.map(tier => [tier, {
+      ...stats[tier],
+      names: tier === 'full' ? null : tierEntries(entries, tier).map(entry => entry.name),
+      shorter: needsShorter(book, tier),
+      written: Boolean(session.digests?.[tier]),
+    }]))
+  }
+
+  /** The 梗概 written shorter for a detail (精简, 标准): one request, kept beside the whole one. */
+  async function shorterWork(ctx, tier) {
+    const session = await load(NOVEL_ID)
+    ctx.step('shorten:1:1')
+    const max = TIER_RULES[tier].digest
+    const result = await ctx.call(shorterRequest({ name: session.name, digest: session.digest }, max))
+    const shorter = readShorter(result.text, max)
+    if (!shorter) throw httpError(502, msg`模型没有写出梗概，再试一次或换个模型`)
+    await ctx.update(draft => {
+      draft.digests = { ...draft.digests, [tier]: shorter }
+    })
+  }
+
+  /**
+   * The 梗概 there is, written shorter for a detail (精简, 标准): what saving at that detail takes in place of cutting
+   * the whole one down. Sent only by this.
+   */
+  async function shortenDigest(tier) {
+    const session = await loadNovel()
+    if (!session) throw httpError(404, msg`还没有选小说`)
+    if (!['lean', 'standard'].includes(tier)) throw httpError(400, msg`没有这一档`)
+    if (!session.merged || !session.notes.length) throw httpError(409, msg`这部小说还没读完，读完再写梗概`)
+    if (!String(session.digest ?? '').trim()) throw httpError(409, msg`还没有梗概：先写梗概，再写短`)
+    await run(session, 'novel', ctx => shorterWork(ctx, tier))
+    return view(await loadNovel())
+  }
+
   /** The 梗概 of what was read, from its entries: one request. */
   async function digestWork(ctx) {
     const session = await load(NOVEL_ID)
@@ -620,6 +809,8 @@ export function createNovel({ store, load, save, serial, run, jobs, cutNote, fil
     await ctx.update(draft => {
       draft.digest = digest
       draft.digestAt = draft.done
+      // The shorter ones were of the one before.
+      delete draft.digests
     })
   }
 
@@ -650,7 +841,9 @@ export function createNovel({ store, load, save, serial, run, jobs, cutNote, fil
       const stretches = splitNovel(whole)
       if (stretches.length > MAX_STRETCHES) throw httpError(400, msg`这个文件切出来有 ${stretches.length} 段，最多读 ${MAX_STRETCHES} 段。先拆成几个文件，一个一个来`)
       const now = new Date().toISOString()
-      const session = { id: NOVEL_ID, kind: 'novel', name: clip(String(name ?? '').replace(/\.(txt|md|text)$/i, ''), 80) || msg`小说`, chars: whole.length, createdAt: now, updatedAt: now, model: '', job: null, error: null, stretches, limit: 0, done: 0, notes: [], failed: [], merged: false }
+      // The model last picked for reading (读书用的模型), not the default again for every book.
+      const { readModel } = await store.getSettings()
+      const session = { id: NOVEL_ID, kind: 'novel', name: clip(String(name ?? '').replace(/\.(txt|md|text)$/i, ''), 80) || msg`小说`, chars: whole.length, createdAt: now, updatedAt: now, model: isProviderRef(readModel) ? readModel : '', job: null, error: null, stretches, limit: 0, done: 0, notes: [], failed: [], merged: false }
       // The session first: saving it makes the folder the text goes in beside it.
       await serial(NOVEL_ID, () => save(session))
       await writeFile(textFile(), whole, 'utf8')
@@ -658,7 +851,9 @@ export function createNovel({ store, load, save, serial, run, jobs, cutNote, fil
     },
 
     /** How many stretches to read (0 = all of them), how many at once, and the model to read with. */
-    async novelUpdate({ limit, model, parallel, digest } = {}) {
+    async novelUpdate({ limit, model, parallel, digest, auto, shorten } = {}) {
+      // 写一版短的: the 梗概 written shorter for a detail (精简, 标准), one request.
+      if (shorten !== undefined) return shortenDigest(shorten)
       refuseWhileBusy()
       return serial(NOVEL_ID, async () => {
         const session = await loadNovel()
@@ -666,20 +861,37 @@ export function createNovel({ store, load, save, serial, run, jobs, cutNote, fil
         if (limit !== undefined) session.limit = Math.max(0, Math.min(session.stretches.length, Math.round(Number(limit)) || 0))
         if (typeof model === 'string') session.model = model.trim().slice(0, 200)
         if (parallel !== undefined) session.parallel = Math.max(1, Math.min(MAX_PARALLEL, Math.round(Number(parallel)) || PARALLEL))
+        if (typeof auto === 'boolean') session.auto = auto
         // The 梗概 as the player changed it: theirs from here on, for this much of the book.
         if (typeof digest === 'string') {
           session.digest = digest.trim().slice(0, MAX_DIGEST)
           session.digestAt = session.done
+          delete session.digests
         }
         await save(session)
         return view(session)
       })
     },
 
-    /** Read on from where it stopped: sent only by this. */
-    async novelRun() {
-      const session = await loadNovel()
+    /**
+     * Read on from where it stopped: sent only by this. `redo`: stretches (1 on, read already) to read again first,
+     * what they gave before swapped for what they give now (补读跳过的一段, or one read badly).
+     */
+    async novelRun({ redo } = {}) {
+      let session = await loadNovel()
       if (!session) throw httpError(404, msg`还没有选小说`)
+      if (Array.isArray(redo) && redo.length) {
+        refuseWhileBusy()
+        session = await serial(NOVEL_ID, async () => {
+          const fresh = await loadNovel()
+          const asked = redo.map(Number).filter(n => Number.isInteger(n) && n >= 1 && n <= fresh.done)
+          if (!asked.length) throw httpError(400, msg`只能重读已经读过的段：第 1 到 ${fresh.done} 段`)
+          fresh.redo = [...new Set([...(fresh.redo ?? []), ...asked])].sort((a, b) => a - b)
+          fresh.merged = false
+          await save(fresh)
+          return fresh
+        })
+      }
       await run(session, 'novel', work)
       return view(await loadNovel())
     },
@@ -701,15 +913,22 @@ export function createNovel({ store, load, save, serial, run, jobs, cutNote, fil
       return { stopped: Boolean(job) }
     },
 
-    /** The entries picked (by name; all of them when none are named) as a new worldbook. */
-    async novelSave({ name, picked, digest = true } = {}) {
+    /**
+     * The entries picked (by name; all of them when none are named) as a new worldbook. `tier`: 精简 and 标准 cut
+     * each entry and the 梗概 down to what that detail holds (the 梗概 written shorter for it, when there is one);
+     * which entries go is the picking's (the page picks a detail's own when it is chosen).
+     */
+    async novelSave({ name, picked, digest = true, tier = 'full' } = {}) {
       refuseWhileBusy()
       const session = await loadNovel()
       if (!session) throw httpError(404, msg`还没有选小说`)
       const wanted = Array.isArray(picked) ? new Set(picked.map(String)) : null
-      const entries = entriesOf(session.notes).filter(entry => !wanted || wanted.has(entry.name))
+      const detail = TIERS.includes(tier) ? tier : 'full'
+      const rule = TIER_RULES[detail]
+      const entries = entriesOf(session.notes).filter(entry => !wanted || wanted.has(entry.name)).map(entry => ({ ...entry, content: trimTo(entry.content, rule.each) }))
       if (!entries.length) throw httpError(400, msg`一条都没选`)
-      const book = novelBook(clip(name, 100) || session.name, entries, digest === false ? '' : session.digest)
+      const told = digest === false ? '' : tierDigest({ digest: session.digest, digests: session.digests }, detail)
+      const book = novelBook(clip(name, 100) || session.name, entries, told)
       await store.saveBook(book)
       return { id: book.id, name: book.name, entries: book.entries.length, off: entries.filter(entry => !findable(entry)).length }
     },

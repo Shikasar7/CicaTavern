@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { frameShim, libraryTags, replaceViewportHeight } from '../web/compat.js'
+import { allowLibraries, FRAME_STATE_CHARS, floorsWithState, frameShim, libraryTags, replaceViewportHeight } from '../web/compat.js'
 import { editPreset } from '../server/presets.mjs'
 
 test('frames load only the libraries their code uses', () => {
@@ -34,6 +34,26 @@ test("a script's own frame has jQuery and lodash, and the globals a bundled scri
   assert.match(libraryTags('<script>YAML.parse(t)</script>'), /yaml\/\+esm"; window\.YAML/)
 })
 
+test("a card's program that imports MVU's schema registrar gets one that does nothing here, the network library off too", async () => {
+  const A = 'https://testingcf.jsdelivr.net/gh/StageDog/tavern_resource@a796a5d/dist/util/mvu_zod.js'
+  const B = 'https://cdn.jsdelivr.net/gh/StageDog/tavern_resource@a796a5d/dist/util/mvu_zod.js'
+  const code = `<script type="module">const URLS = ['${A}', '${B}', '${A}']; for (const url of URLS) await import(url)</script>`
+  const map = /<script type="importmap">(.*?)<\/script>/.exec(libraryTags(code, true))
+  assert.ok(map, 'an import map')
+  assert.ok(libraryTags(code, true).startsWith(map[0]), 'before any module of the frame')
+  const { imports } = JSON.parse(map[1])
+  assert.deepEqual(Object.keys(imports), [A, B])
+  const registrar = await import(imports[A])
+  assert.equal(registrar.registerMvuSchema({}), undefined)
+  assert.equal(libraryTags('<script>1</script>', true).includes('importmap'), false)
+  allowLibraries(false)
+  try {
+    assert.equal(libraryTags(code, true), map[0])
+  } finally {
+    allowLibraries(true)
+  }
+})
+
 test('min-height in vh is pinned to the page viewport, other vh is left alone', () => {
   assert.equal(replaceViewportHeight('.a{min-height:100vh}'), '.a{min-height:var(--TH-viewport-height)}')
   assert.equal(replaceViewportHeight('<div style="min-height: 50vh">'), '<div style="min-height: calc(var(--TH-viewport-height) * 0.5)">')
@@ -50,4 +70,21 @@ test('presets keep a quick-switch list of real, non-marker entries', () => {
   const preset = { prompts: [{ id: 'a' }, { id: 'b' }, { id: 'chatHistory', marker: true }] }
   editPreset(preset, { quick: ['b', 'a', 'b', 'chatHistory', 'gone'] })
   assert.deepEqual(preset.quick, ['b', 'a'])
+})
+
+test('a frame gets the variables of its own and the latest floors always, of floors further back only while they fit', () => {
+  const big = n => ({ 版图: 'x'.repeat(200_000), n })
+  const path = Array.from({ length: 30 }, (_, i) => ({ id: `n${i}`, state: big(i) }))
+  const chat = { path }
+  const floors = Array.from({ length: 30 }, (_, i) => i)
+  const kept = floorsWithState(chat, floors, [0, 28, 29])
+  assert.ok(kept.has(0) && kept.has(28) && kept.has(29), 'the near floors, whatever their size')
+  assert.ok(kept.size < 6, `a few floors of a 200 KB state, not all thirty (${kept.size})`)
+  assert.ok(![...kept].some(i => i > 0 && i < 20), 'the newest first')
+  assert.ok(FRAME_STATE_CHARS >= 400_000)
+  // A small state: every floor, as before.
+  const small = { path: path.map((node, i) => ({ ...node, state: { n: i } })) }
+  assert.equal(floorsWithState(small, floors, [0, 28, 29]).size, 30)
+  // Only floors the frame gets: a near floor not among them is not added.
+  assert.deepEqual([...floorsWithState(small, [3, 4], [0, 4])].sort(), [3, 4])
 })

@@ -129,6 +129,8 @@ test('scenes: names compared without punctuation or width; containment needs hal
 
 test('time and weather from the time box; the newest reply that says where', () => {
   assert.deepEqual(['10月19日 周一 傍晚6:20', '18:20', '凌晨2点', '下午三点', '6:20 AM', '中午', ''].map(timeOfDay), ['dusk', 'dusk', 'night', 'day', 'dawn', 'day', null])
+  // A novel's words for the night (读小说 marks the time as the book says it).
+  assert.deepEqual(['雨夜', '当晚', '今晚', '晚间'].map(timeOfDay), ['night', 'night', 'night', 'night'])
   assert.deepEqual(['小雨', '雷阵雨', '大雪', '薄雾', '多云', '晴', ''].map(weatherOf), ['rain', 'storm', 'snow', 'fog', 'cloudy', 'clear', null])
   assert.deepEqual(placeOf(['傍晚', '书店']), { time: '傍晚', place: '书店', weather: '' })
   const path = [

@@ -19,8 +19,12 @@ function body(name) {
   return theme.slice(at, theme.indexOf('\n}\n', at))
 }
 
-test('the page loads a stylesheet from another site, whose rules it may not read', () => {
-  assert.match(read('index.html'), /<link rel="stylesheet" href="https:\/\//)
+// The body font came from Google Fonts, a stylesheet whose rules the page may not read; it is on this device now
+// (fonts/notoserifsc.css), but one put in by a browser extension is the same, so the guard below stays.
+test("the page's own stylesheets are this device's, the body font's too", () => {
+  const page = read('index.html')
+  assert.doesNotMatch(page, /<link rel="stylesheet" href="https?:\/\//)
+  assert.match(page, /<link rel="stylesheet" href="\/fonts\/notoserifsc\.css">/)
 })
 
 test('zooming the media queries reads each stylesheet through a guard', () => {

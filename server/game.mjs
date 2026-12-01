@@ -4,7 +4,7 @@
 // cache. Each turn's message stays in the history as sent, so the rules go only when the turns the
 // model will read no longer hold a copy, and the sheet only when it has changed.
 import { randomBytes } from 'node:crypto'
-import { copyFile, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { copyFile, mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { imageKind } from './appearance.mjs'
 import { replyMarks } from '../web/shared/game/marks.js'
@@ -14,6 +14,7 @@ import { natureOf, talentOf } from '../web/shared/game/raise.js'
 import { cleanFoeAdds } from '../web/shared/game/battle.js'
 import { BINDABLE, fitsField } from '../web/shared/game/bindings.js'
 import { randomFrom, seedOf } from '../web/shared/game/dice.js'
+import { TIER_TABLE, cleanPick } from '../web/shared/game/start.js'
 import { stateTime, storyDay } from '../web/shared/vn.js'
 import { httpError, readJsonFile, writeJson } from './store.mjs'
 import { msg } from './i18n.mjs'
@@ -360,6 +361,57 @@ ${story}`
   return { system: '你是跑团规则的配置员，只输出 JSON。', messages: [{ role: 'user', content }] }
 }
 
+/**
+ * 按角色定开局 (plans/27): the helper's question, how strong the player is at the start of a story with this card,
+ * from who they are. It says the 档, what stands out, a rank where the card has a ladder, and what they can do; the
+ * numbers are the rules' to roll (web/shared/game/start.js).
+ * @param player - { name, description }: the persona as the chat uses it (chats.mjs playerOf).
+ */
+export function startRequest(card, player, book) {
+  const entries = (card.book?.entries ?? []).filter(entry => entry.enabled !== false)
+  const lore = [...entries.filter(entry => RANK_LORE.test(entry.comment ?? entry.name ?? '')), ...entries.filter(entry => !RANK_LORE.test(entry.comment ?? entry.name ?? ''))].map(entry => entry.content).join('\n').slice(0, LORE_READ)
+  const story = [card.description, card.personality, card.scenario, card.firstMes, lore].filter(Boolean).join('\n\n').slice(0, CARD_READ)
+  const names = { ...Object.fromEntries(ATTRIBUTES.map(item => [item.id, item.name])), ...attributeNames(book) }
+  const tiers = Object.entries(TIER_TABLE).map(([tier, row]) => `${tier}（${TIER_ASKS[tier]}，最多 ${row.skills} 个技能）`).join('、')
+  const ladder = book.ranks.length ? `\nrank 是玩家开局所在的等级，从这个世界的等级里选：${book.ranks.join('、')}，可以带初期、中期、后期、圆满，比如「${book.ranks[Math.min(1, book.ranks.length - 1)]}中期」。按设定写，设定没说就按强度档估。` : ''
+  const known = book.start.skills.length ? `\n这张卡原本给的开局技能：${book.start.skills.map(name => (book.skills[name] ? `${name}（${book.skills[name]}）` : name)).join('、')}。和玩家设定合得上就留着（名字照抄），合不上就换成玩家自己的。` : ''
+  const content = `给这个故事的玩家角色定开局的强度。只输出一个 JSON 对象，不要别的文字：
+{"tier":"expert","reason":"一句话理由","strong":["mind"],"weak":["body"],${book.ranks.length ? '"rank":"等级",' : ''}"skills":[{"name":"技能名","kind":"strike"}]}
+tier 是玩家在这个世界里有多强，照玩家设定说，不要往高或往低凑；设定里没写本事的就是 common。从这些里选：${tiers}。
+strong 是 1 到 2 个最突出的属性，weak 是 0 到 2 个明显的短板，都从 ${ATTRIBUTES.map(item => `${item.id}（${names[item.id]}）`).join('、')} 里选。body 管力气、耐力、硬抗，grace 管身手、闪避、准头，mind 管学识、感知、意志、法术，charm 管说话、交涉、气场。${ladder}
+${skillsAsk()}这里技能的个数按强度档来，名字照玩家设定里会的本事起，没写本事就给一两个普通的。${known}
+reason 用一句话说为什么是这个强度，不超过 40 个字。
+
+玩家：${player.name || '你'}
+${player.description ? `玩家设定：\n${String(player.description).slice(0, CARD_READ)}` : '玩家没写自己的设定：按角色卡里对玩家（{{user}}、你）的描写来定，什么都没写就是 common。'}
+
+角色卡：
+${story}`
+  return { system: '你是跑团规则的配置员，只输出 JSON。', messages: [{ role: 'user', content }] }
+}
+
+// What each 档 means, as the helper is told.
+const TIER_ASKS = {
+  common: '普通人，没练过，打架靠运气',
+  skilled: '好手，练过或有一技之长，能打几个普通人',
+  expert: '高手，一方好手，能以一敌多',
+  peak: '顶尖，站在这个世界顶端的那一小撮',
+  legend: '传说，设定上近乎无敌',
+}
+
+/** The helper's answer about the player's opening: the pick as kept, null for one that cannot be read. */
+export function parseStart(text, ranks = []) {
+  const answer = String(text ?? '').replace(/<think(?:ing)?>[\s\S]*?<\/think(?:ing)?>/gi, '')
+  const start = answer.indexOf('{')
+  const end = answer.lastIndexOf('}')
+  if (start < 0 || end < start) return null
+  try {
+    return cleanPick(JSON.parse(answer.slice(start, end + 1)), ranks)
+  } catch {
+    return null
+  }
+}
+
 /** The helper's layout as rule book fields; null for an answer that cannot be read. A variable it made up goes. */
 export function parseSuggestion(text, paths) {
   const answer = String(text ?? '').replace(/<think(?:ing)?>[\s\S]*?<\/think(?:ing)?>/gi, '')
@@ -530,6 +582,21 @@ export function createRulebooks(store) {
     }
   }
 
+  /**
+   * 图库: the bestiary's pictures, { name, file, looks, at } (at: when the file was written). Read without the card:
+   * the gallery asks this of every card.
+   */
+  async function foePictures(cardId) {
+    const book = cleanRulebook(await readJsonFile(file(cardId), null))
+    const out = []
+    for (const [name, foe] of Object.entries(book.foes)) {
+      if (!FOE_PICTURE.test(foe.file ?? '')) continue
+      const info = await stat(path.join(foeDir(cardId), foe.file)).catch(() => null)
+      if (info) out.push({ name, file: foe.file, looks: String(foe.looks ?? ''), at: info.mtime.toISOString() })
+    }
+    return out
+  }
+
   const skillDir = cardId => path.join(store.dirs.cards, cardId, 'skills')
 
   /** 技能特写: a skill's picture, cut in full screen when it is used; `buffer` null takes it away. */
@@ -583,5 +650,5 @@ export function createRulebooks(store) {
     if (book && !await readJsonFile(file(cardId), null)) await writeJson(file(cardId), travelling(book))
   }
 
-  return { read, change, inherit, portable, arrive, learnFoes, setFoePicture, readFoePicture, setSkillPicture, readSkillPicture, removeFoe }
+  return { read, change, inherit, portable, arrive, learnFoes, setFoePicture, readFoePicture, foePictures, setSkillPicture, readSkillPicture, removeFoe }
 }

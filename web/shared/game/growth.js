@@ -699,12 +699,17 @@ export function gearSortAsk() {
   return `gear 能穿戴的装备（武器、防具、饰品、法宝、芯片）。是 gear 的再写 "slot"（weapon 武器、armour 防具、charm 饰品）、"rarity"（${RARITIES.join('、')}，看它听起来多珍贵，拿不准写 common）和 "effects"：1 到 2 条 {"id": "attack", "size": "small"}，id 从这些里选：${sized.map(id => `${id}（${EFFECT_ASKS[id]}）`).join('、')}；size 是 small、medium、large，各算 1、2、3 点，加起来不超过 ${RARITIES.map(rarity => `${rarity} ${GEAR_BUDGET[rarity]}`).join('、')} 点。`
 }
 
+/** The kinds of skill a model is offered: all but those only a card's author picks. */
+const MODEL_KINDS = () => Object.keys(SKILLS).filter(kind => !SKILLS[kind].hand)
+
 /** What a model that writes a card's skills is asked for: the kinds, and what a skill may do on top of its kind. */
 export function skillsAsk() {
-  const kinds = Object.keys(SKILLS).map(kind => `${kind}（${KIND_ASKS[kind]}）`).join('、')
-  const adds = Object.keys(SKILL_ADDS).map(id => `${id}（${ADD_ASKS[id]}）`).join('、')
-  const blows = Object.keys(SKILL_ADDS).filter(id => SKILL_ADDS[id].on === 'blow').join('、')
-  const cares = Object.keys(SKILLS).filter(kind => SKILLS[kind].heal || SKILLS[kind].ward).join('、')
+  // What only a card's author picks (plans/26) is not offered here.
+  const kinds = MODEL_KINDS().map(kind => `${kind}（${KIND_ASKS[kind]}）`).join('、')
+  const addIds = Object.keys(SKILL_ADDS).filter(id => !SKILL_ADDS[id].hand)
+  const adds = addIds.map(id => `${id}（${ADD_ASKS[id]}）`).join('、')
+  const blows = addIds.filter(id => SKILL_ADDS[id].on === 'blow').join('、')
+  const cares = MODEL_KINDS().filter(kind => SKILLS[kind].heal || SKILLS[kind].ward).join('、')
   return `skills 2 到 4 个，名字贴合题材，kind 从这些里选：${kinds}。技能可以再带 "adds"，让同一种的技能各不相同，比如 {"name": "寒霜剑气", "kind": "strike", "adds": [{"id": "slow", "size": "medium"}]}。adds 每个技能 0 到 ${MAX_ADDS} 条，id 从这些里选：${adds}；size 写 small、medium、large，各算 1、2、3 点（cleanse 固定 1 点），一个技能加起来不超过 ${ADD_BUDGET} 点。附加越多这一招本身越轻，所以不用每个都带：一半左右的技能带附加，其中可以有一个带两条的。按名字和设定来选，几个技能的附加不要都一样：用毒、流血、灼烧的写 poison，冰霜、缠绕、泥沼的写 slow，恐吓、压制、缴械的写 weaken，破甲、看穿弱点的写 expose，吸血、吞噬的写 leech，调息、借力回气的写 surge，以伤换伤、燃烧自己的再加一条 recoil。同一个名字的技能只写一次。${blows} 只能加在会打人的技能上；cleanse 只能加在 ${cares} 上；recoil 是代价，退回一半点数，不能单独写。`
 }
 
@@ -726,7 +731,7 @@ const EFFECT_ASKS = {
   cover: '同伴挨打时替他挡下',
   mend: '打完以后回复生命',
   gain: '得到的经验更多',
-  hone: `技能更强，"on" 可以写一个技能名或一种 kind（${Object.keys(SKILLS).join('、')}），不写就是所有技能`,
+  hone: `技能更强，"on" 可以写一个技能名或一种 kind（${Object.keys(SKILLS).filter(kind => !SKILLS[kind].hand).join('、')}），不写就是所有技能`,
 }
 
 /**

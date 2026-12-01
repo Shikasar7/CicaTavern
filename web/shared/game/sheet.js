@@ -3,7 +3,7 @@
 // one in `node.game`, as it keeps `state`, so branches, rollbacks and saves need nothing of their own.
 // Only the rules write it, and only when a reply is made; the model and a card's scripts cannot reach it.
 import { bagChanged, bagItems, cleanBindings, numberAt, numberWrite, partyRows, questsAt } from './bindings.js'
-import { DEFAULT_SKILLS, SKILLS, cleanAdds, cleanFoeAdds, skillKindOf } from './battle.js'
+import { DEFAULT_SKILLS, SKILLS, cleanAdds, cleanFoeAdds, cleanTune, skillKindOf } from './battle.js'
 import { ailsOn, chanceOf, clampDc, judge, modifierOf, rollD20, seedOf, worstAil } from './dice.js'
 import { GEAR_SLOTS, PLAYER_FORMS, PRACTICE_DC, cleanGear, gearOf, practiceNeeds } from './growth.js'
 import { SKIP_POINTS, bigsOwed, bonusOf, canTake, checkBonus, cleanGrowth, cleanPerks, fightBonus, grownMost, growsOn, perkFor, perkOf, perksOn, perksOwed, skillGrowth } from './growth.js'
@@ -184,6 +184,8 @@ export function cleanRulebook(value) {
     rankSpan: RANK_SPANS.includes(book.rankSpan) ? book.rankSpan : 'wide',
     // 理智: a story of horror counts it.
     sanity: book.sanity === true,
+    // 开局数值: 'persona' has a model read who the player is in each new chat (start.js); kept only when so.
+    ...(book.startBy === 'persona' ? { startBy: 'persona' } : {}),
     bindings: cleanBindings(book.bindings),
     items: cleanItems(book.items),
     skills: { ...taught, ...cleanSkills(book.skills) },
@@ -196,6 +198,8 @@ export function cleanRulebook(value) {
     ...(cleanGrowth(book.growth) ? { growth: cleanGrowth(book.growth) } : {}),
     // 技能的附加: kept only when a skill has some.
     ...(Object.keys(cleanSkillAdds(book.skillAdds, { skills: cleanSkills(book.skills), companions: book.companions })).length ? { skillAdds: cleanSkillAdds(book.skillAdds, { skills: cleanSkills(book.skills), companions: book.companions }) } : {}),
+    // 自定义数值: a skill's own numbers and 倍率, kept only when some skill has them (plans/26).
+    ...(Object.keys(cleanSkillTunes(book.skillTune, { skills: cleanSkills(book.skills), companions: book.companions })).length ? { skillTune: cleanSkillTunes(book.skillTune, { skills: cleanSkills(book.skills), companions: book.companions }) } : {}),
     // 成长节奏: kept only when it is not the usual one, so a book from before this is as it was.
     ...(PACES.includes(book.pace) && book.pace !== 'normal' ? { pace: book.pace } : {}),
     ...(cleanPerks(book.perks).length ? { perks: cleanPerks(book.perks) } : {}),
@@ -746,6 +750,17 @@ function cleanSkillAdds(value, book) {
   return out
 }
 
+/** A skill's own numbers as kept: { name: { power?, amount?, rounds?, count?, chance?, cost?, pay?, levels? } } (battle.js cleanTune). */
+function cleanSkillTunes(value, book) {
+  const out = {}
+  if (!isRecord(value)) return out
+  for (const [name, tune] of Object.entries(value).slice(0, MAX_THINGS)) {
+    const kept = cleanTune(tune, skillKindIn(book, name))
+    if (name.trim() && kept) out[name.trim().slice(0, 40)] = kept
+  }
+  return out
+}
+
 function cleanSkills(value) {
   const out = {}
   if (!isRecord(value)) return out
@@ -810,25 +825,43 @@ const strainOf = sheet => (sheet.sanity === undefined ? [] : STRAINS.filter(([sh
 /** The state of the mind in a word, for the model. */
 export const sanityWord = sheet => strainOf(sheet)[0]?.name ?? '清醒'
 
-/** The story's first sheet, from what the rule book says the player starts with. */
-export function startSheet(book) {
-  const { attributes, start, ranks, sanity } = cleanRulebook(book)
+/**
+ * The story's first sheet, from what the rule book says the player starts with.
+ * @param over - 按角色定开局 (start.js): { level, attributes, skills, own, opening } this chat's player starts with instead.
+ */
+export function startSheet(book, over = null) {
+  const { start, ranks, sanity } = cleanRulebook(book)
+  const attributes = over?.attributes ?? cleanRulebook(book).attributes
+  const level = over?.level ?? levelOfRank(ranks, start.rank)
   return {
     life: MAX_LIFE,
     maxLife: MAX_LIFE,
     energy: MAX_ENERGY,
     maxEnergy: MAX_ENERGY,
-    level: levelOfRank(ranks, start.rank),
+    level,
     experience: 0,
     points: 0,
     attributes,
     things: start.things,
-    skills: start.skills,
+    skills: over?.skills ?? start.skills,
     quests: [],
     conditions: [],
-    party: startParty(book, levelOfRank(ranks, start.rank)),
+    party: startParty(book, level),
     ...(sanity ? { sanity: startSanity(attributes), maxSanity: MAX_SANITY } : {}),
+    ...(over?.own ? { own: over.own } : {}),
+    ...(over?.startPick ? { startPick: over.startPick } : {}),
   }
+}
+
+/**
+ * The book as a chat's player plays it: the kinds and adds of the skills this chat's opening gave them (sheet.own, from
+ * 按角色定开局) beside the card's. A skill the card sets itself is as the card says.
+ */
+export function withOwn(book, sheet) {
+  const own = sheet?.own
+  if (!own || (!Object.keys(own.kinds ?? {}).length && !Object.keys(own.adds ?? {}).length)) return book
+  const adds = { ...(own.adds ?? {}), ...(book.skillAdds ?? {}) }
+  return { ...book, skills: { ...(own.kinds ?? {}), ...book.skills }, ...(Object.keys(adds).length ? { skillAdds: adds } : {}) }
 }
 
 /** Who is with the player from the start: as many as fight beside them, the rest standing by. */

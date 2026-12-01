@@ -7,7 +7,8 @@ import { t } from '/i18n.js'
 import { sameName } from '/shared/status.js'
 import { formIndex } from '/status.js'
 import { faceOf } from '/shared/stage.js'
-import { latestPlace, matchScene } from '/shared/vn.js'
+import { latestPlace, matchScene, speakerNames } from '/shared/vn.js'
+import { moodIn } from '/shared/stickers.js'
 import { moodPath } from '/shared/cover.js'
 import { getPath, unwrap } from '/shared/vars.js'
 
@@ -23,15 +24,17 @@ export function initCardArt({ api, onLoaded }) {
   const kept = new Map()
 
   async function load(cardId) {
-    const [media, drawn, places, look] = await Promise.all([
+    const [media, drawn, places, look, stickers] = await Promise.all([
       api(`/api/cards/${cardId}/media`).catch(() => null),
       api(`/api/cards/${cardId}/sprites`).catch(() => null),
       api(`/api/cards/${cardId}/scenes`).catch(() => null),
       api(`/api/cards/${cardId}/look-pictures`).catch(() => null),
+      // 表情包 (plans/27): an older server has none.
+      api(`/api/cards/${cardId}/stickers`).catch(() => null),
     ])
     // 定制外观的图: { '--pic-…': address }, what web/status.js wear() fills the look's variables with.
     const lookPictures = Object.fromEntries((look?.pictures ?? []).map(item => [item.token, item.url]))
-    return { roster: media?.roster ?? [], sprites: drawn?.sprites ?? {}, expressions: drawn?.expressions ?? {}, scenes: places?.scenes ?? [], lookPictures }
+    return { roster: media?.roster ?? [], sprites: drawn?.sprites ?? {}, expressions: drawn?.expressions ?? {}, scenes: places?.scenes ?? [], lookPictures, stickers: stickers?.packs ?? {} }
   }
 
   /**
@@ -192,5 +195,35 @@ export function initCardArt({ api, onLoaded }) {
     return data ? extras(card, data, chat, book).face : null
   }
 
-  return { barArt, coverArt, faces, forget }
+  /**
+   * 群聊显示 (plans/27): who the card's cast are (speakerNames of web/shared/vn.js) and each one's picture to take a face
+   * from ({ src, crop }: crop, a 立绘 or 人设图 the head is found in; else the card's picture, shown whole). Null while
+   * the card's pictures are being asked for.
+   */
+  function cast(card, chat) {
+    const data = card?.id ? of(card.id) : null
+    if (!data) return null
+    const names = speakerNames({ char: chat?.names?.char || card.name || '', user: chat?.names?.user ?? '', roster: data.roster })
+    const picture = (id, name) => {
+      const entry = id ? data.roster.find(one => one.id === id) : null
+      const file = entry ? data.sprites[entry.id]?.file : ''
+      if (file) return { src: `/api/sprites/${card.id}/${file}`, crop: true }
+      if (entry?.ref) return { src: `/api/cards/${card.id}/roster/${entry.id}/ref`, crop: true }
+      // The card's own character (a card of many often has them all in its picture: theirs alone).
+      const own = names.find(one => one.name === name)
+      return own?.char && card.hasAvatar ? { src: `/api/cards/${card.id}/avatar`, crop: false } : null
+    }
+    // 表情包: the picture of a mood a reply sent ({ src } or { mood } with none), by the pack's own moods and near words.
+    const sticker = (id, mood) => {
+      const items = data.stickers[id]?.items ?? []
+      const found = moodIn(items, mood)
+      return found?.file ? { src: `/api/stickers/${card.id}/${found.file}`, mood: found.mood } : { src: '', mood: found?.mood ?? mood }
+    }
+    // What the chat's messages are drawn from here: when it changes (a sticker put in), they are drawn again.
+    // The cast's names and faces too: a 立绘 drawn or a name changed shows in the bubbles already there.
+    const stamp = JSON.stringify([Object.entries(data.stickers).map(([id, pack]) => [id, pack.items.map(item => item.file ?? '')]), names.map(entry => [entry.id ?? '', entry.name, picture(entry.id, entry.name)?.src ?? ''])])
+    return { names, picture, sticker, stamp }
+  }
+
+  return { barArt, cast, coverArt, faces, forget }
 }

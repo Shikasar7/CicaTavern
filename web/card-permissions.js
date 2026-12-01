@@ -23,7 +23,10 @@ export function initCardPermissions({ el, permissions, onRelayChange }) {
     return select
   }
 
-  /** @param card - { id, name }, or a preset's { id: 'preset:<id>', name, preset: true }. */
+  /**
+   * @param card - { id, name }, a preset's { id: 'preset:<id>', name, preset: true }, or a global script's { id:
+   *   'global:<name>', name, preset: true, global: true } (a script's wording, as a preset's).
+   */
   function open(card) {
     dialog = dialog ?? (document.body.appendChild(el('dialog', { class: 'dialog card-permissions', 'aria-label': t`卡片界面权限` })))
     const render = () => {
@@ -47,8 +50,10 @@ export function initCardPermissions({ el, permissions, onRelayChange }) {
         : [el('p', { class: 'hint', text: t`还没有问过要连接哪个地址。` })]
       dialog.replaceChildren(
         el('form', { method: 'dialog', class: 'cp-form' }, [
-          el('h2', { text: card.preset ? t`预设「${card.name}」的脚本权限` : t`「${card.name}」的卡片界面权限` }),
-          el('p', { class: 'hint', text: card.preset
+          el('h2', { text: card.global ? t`全局脚本「${card.name}」的权限` : card.preset ? t`预设「${card.name}」的脚本权限` : t`「${card.name}」的卡片界面权限` }),
+          el('p', { class: 'hint', text: card.global
+            ? t`这个全局脚本第一次要做这些事时会问你一次，之后所有对话都照你的选择来，不再询问。每个全局脚本各问各的：允许了这个，别的全局脚本（包括以后导入的）还会再问；换成新版也重新问。角色卡和预设的权限管不到它，它的权限也管不到角色卡和预设。选「用到时再问」，下次用到时重新问。`
+            : card.preset
             ? t`这个预设带的酒馆助手脚本第一次要做这些事时会问你一次，之后用这个预设的对话都照你的选择来，不再询问；角色卡自己的权限管不到它，它的权限也管不到角色卡。选「用到时再问」，下次用到时重新问。`
             : t`卡片界面（回复里卡片自带的网页界面）第一次要做这些事时会问你一次，之后照你的选择来，不再询问。选「用到时再问」，下次用到时重新问。` }),
           row(t`自己发送输入框里的内容`, card.preset ? t`你没有点它、它自己发出去的时候；每发一次按一轮对话计费。在脚本的窗口里点它的按钮发送算你自己发的，不用问。` : t`你没有点它、它自己发出去的时候；每发一次按一轮对话计费。在卡片界面里点它的按钮发送算你自己发的，不用问。`, choice(kept.send, t`自己发送输入框里的内容`, pick('send'))),

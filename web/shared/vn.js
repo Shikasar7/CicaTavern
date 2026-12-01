@@ -533,10 +533,12 @@ const OPEN_MARK = /(?:\*\*)?【[^【】\n]{0,40}$|(?:\*\*)?【[^【】\n]{1,40}[
 
 const isCgKind = kind => CG_KINDS.includes(String(kind).trim().toLowerCase())
 const isWearKind = kind => /^(?:换装|换衣服|wear)$/i.test(String(kind).trim())
-const isEffectKind = kind => isWearKind(kind) || isCgKind(kind) || EFFECT_KINDS.includes(String(kind).trim().toLowerCase())
+// 【表情包|名字|情绪】 (plans/27): a sticker someone sends, drawn by the group chat (web/shared/group.js); out of the text elsewhere.
+export const isStickerKind = kind => /^(?:表情包|表情|sticker)$/i.test(String(kind).trim()) // i18n-ignore: the marks' own words
+const isEffectKind = kind => isWearKind(kind) || isCgKind(kind) || isStickerKind(kind) || EFFECT_KINDS.includes(String(kind).trim().toLowerCase())
 
 /** Two lots of effects as one (the later wins where both ask), or null when neither asks. */
-const joinEffects = (a, b) => (a || b ? { screen: b?.screen ?? a?.screen ?? null, actor: b?.actor ?? a?.actor ?? null, ...((b?.cg ?? a?.cg) ? { cg: b?.cg ?? a.cg } : {}), ...(a?.wear || b?.wear ? { wear: [...(a?.wear ?? []), ...(b?.wear ?? [])] } : {}) } : null)
+const joinEffects = (a, b) => (a || b ? { screen: b?.screen ?? a?.screen ?? null, actor: b?.actor ?? a?.actor ?? null, ...((b?.cg ?? a?.cg) ? { cg: b?.cg ?? a.cg } : {}), ...(a?.wear || b?.wear ? { wear: [...(a?.wear ?? []), ...(b?.wear ?? [])] } : {}), ...(a?.sticker || b?.sticker ? { sticker: [...(a?.sticker ?? []), ...(b?.sticker ?? [])] } : {}) } : null)
 
 // 【换装|名字|套名】, two parts and no more.
 const WEAR_PARTS = /^\s*([^|｜]{1,24}?)\s*[|｜]\s*([^|｜]{1,24}?)\s*$/
@@ -619,6 +621,14 @@ function takeEffects(text) {
   let effects = null
   const rest = text.replace(EFFECT_MARK, (mark, kind, words) => {
     if (!isEffectKind(kind)) return mark
+    // 【表情包|名字|情绪】, two parts: not shown in the text (the group chat draws it on a row of its own).
+    // (Counted as an effect, so that a row it was alone on goes too.)
+    if (isStickerKind(kind)) {
+      const parts = WEAR_PARTS.exec(words)
+      if (!parts) return mark
+      effects = joinEffects(effects, { sticker: [{ name: parts[1], mood: parts[2] }] })
+      return ''
+    }
     if (isWearKind(kind)) {
       const parts = WEAR_PARTS.exec(words)
       if (!parts) return mark
@@ -627,13 +637,13 @@ function takeEffects(text) {
     }
     // 【CG|组名】: the group's name as written (the page finds the group).
     if (isCgKind(kind)) {
-      effects = { screen: effects?.screen ?? null, actor: effects?.actor ?? null, cg: words.trim(), ...(effects?.wear ? { wear: effects.wear } : {}) }
+      effects = { screen: effects?.screen ?? null, actor: effects?.actor ?? null, cg: words.trim(), ...(effects?.wear ? { wear: effects.wear } : {}), ...(effects?.sticker ? { sticker: effects.sticker } : {}) }
       return ''
     }
     // 【效果|攻击力+5】 in a card's own text is not ours.
     const asked = markEffects(words.split(/[|｜,，、\s]+/))
     if (!asked) return mark
-    effects = { screen: asked.screen ?? effects?.screen ?? null, actor: asked.actor ?? effects?.actor ?? null, ...(effects?.cg ? { cg: effects.cg } : {}), ...(effects?.wear ? { wear: effects.wear } : {}) }
+    effects = { screen: asked.screen ?? effects?.screen ?? null, actor: asked.actor ?? effects?.actor ?? null, ...(effects?.cg ? { cg: effects.cg } : {}), ...(effects?.wear ? { wear: effects.wear } : {}), ...(effects?.sticker ? { sticker: effects.sticker } : {}) }
     return ''
   })
   return { text: rest, effects }
@@ -744,8 +754,14 @@ export function splitLines(text, { names = [], max = 90, partial = false } = {})
   let lone = null
   rows.forEach((row, i) => {
     const mark = takeMarks(row, { partial: partial && i === rows.length - 1 })
-    const effects = joinEffects(carried, mark.effects)
+    let effects = joinEffects(carried, mark.effects)
     if (!plainOf(mark.text).trim() || (mark.lone && OPENS_QUOTE.test(rows[i + 1] ?? ''))) {
+      // A sticker alone on its row was sent with the line before it (the visual novel shows it as that line arrives).
+      if (mark.effects?.sticker && marksOf.length) {
+        marksOf[marksOf.length - 1].effects = joinEffects(marksOf[marksOf.length - 1].effects, { sticker: mark.effects.sticker })
+        effects = joinEffects(carried, { ...mark.effects, sticker: undefined })
+        if (effects && !effects.sticker?.length) delete effects.sticker
+      }
       carried = effects
       if (plainOf(mark.text).trim()) lone = mark.lone
       return
@@ -1140,7 +1156,7 @@ const NUMERALS = { 零: 0, 一: 1, 二: 2, 两: 2, 三: 3, 四: 4, 五: 5, 六: 
 /** 'dawn' | 'day' | 'dusk' | 'night' from a time box's time, or null. Words first, then the clock. */
 export function timeOfDay(text) {
   const s = String(text ?? '')
-  if (/凌晨|深夜|半夜|午夜|子时|丑时|入夜|夜里|夜晚|晚上|夜/.test(s)) return 'night'
+  if (/凌晨|深夜|半夜|午夜|子时|丑时|入夜|夜里|夜晚|晚上|夜|[当今昨前]晚|晚间/.test(s)) return 'night'
   if (/傍晚|黄昏|日落|薄暮|夕阳|日暮/.test(s)) return 'dusk'
   if (/黎明|拂晓|破晓|清晨|天亮/.test(s)) return 'dawn'
   if (/早上|早晨|上午|中午|正午|午后|下午|白天|白日|晌午/.test(s)) return 'day'

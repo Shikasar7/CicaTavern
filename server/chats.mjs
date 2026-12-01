@@ -17,6 +17,7 @@ import { estimateTokens } from './context.mjs'
 import { BASIC_ID, VN_ID, asksChoices, basicPreset, vnPreset } from './basic.mjs'
 import { readSillyTavernChat } from './st-chat.mjs'
 import { markSpeakers } from '../web/shared/vn.js'
+import { hasVariableMacros, replaceVariableMacros } from '../web/shared/vars.js'
 import { gateOf, withoutGameMarks } from '../web/shared/game/marks.js'
 import { sheetOnPath } from '../web/shared/game/sheet.js'
 import { chatScriptList, regexChanges, regexTarget, thRegex, withRegexChanges } from '../web/shared/regex.js'
@@ -229,7 +230,7 @@ export async function rebuildPrompt(store, chat, presetId = chat.presetId ?? '')
   })
   let built
   try {
-    built = buildChatPrompt({ card, persona: playerOf(card, picks.persona, chat.names.user), style: picks.style.text, settings, books: fixedWorldBooks(books, scripts, chat.names), hasState, preset, render: prefix.render })
+    built = buildChatPrompt({ card, persona: playerOf(card, picks.persona, chat.names.user), style: picks.style.text, settings, books: fixedWorldBooks(books, scripts, chat.names), hasState, preset, render: prefix.render, fill: prefix.fill })
     built.systemPrompt = prefix.resolve(built.systemPrompt)
     built.presetLead = leadOf(built, prefix)
   } finally {
@@ -301,6 +302,9 @@ function prefixTemplates(ctx) {
   const errors = []
   return {
     render: text => (hasEjs(text) ? templateText(session, text, errors) : text),
+    // A built-in preset's card fields: {{getvar::…}} and the like as the chat starts (a preset's own prompts read
+    // theirs in presets.mjs expandMacros, where their {{setvar}} comes first).
+    fill: text => (hasVariableMacros(text) ? replaceVariableMacros(text, session.currentState(), session.currentVariables()) : text),
     resolve: text => session.resolveInjected(text),
     writes: () => session.writes(),
     errors,
@@ -408,7 +412,7 @@ async function startChat(store, cardId, makeRoot, { userName = '', initialize = 
   let built
   let globalWrites = root.global ?? []
   try {
-    built = buildChatPrompt({ card, persona: player, style: picks.style.text, settings, books: fixedWorldBooks(books, ctx.scripts, names), hasState: Object.keys(root.state).length > 0, preset, render: prefix.render })
+    built = buildChatPrompt({ card, persona: player, style: picks.style.text, settings, books: fixedWorldBooks(books, ctx.scripts, names), hasState: Object.keys(root.state).length > 0, preset, render: prefix.render, fill: prefix.fill })
     built.systemPrompt = prefix.resolve(built.systemPrompt)
     built.presetLead = leadOf(built, prefix)
     const writes = prefix.writes()
@@ -590,6 +594,16 @@ export async function importStory(store, cardId, archive) {
 const DEFAULT_USER = /^(user|you|你)$/i
 
 /**
+ * 读小说 (novel-vn.mjs): a chat a book is read in. Its opening is `opening`; the chapters come in as rounds later.
+ * `book` ({ cardId, at }) marks it: no turns are written in it, and the visual novel shows the chapter at `at`.
+ */
+export async function startBookChat(store, cardId, { title, opening, book }) {
+  const chat = await startChat(store, cardId, () => ({ text: opening, state: {}, title }), { userName: msg`读者` })
+  chat.book = { cardId: book.cardId }
+  return store.saveChat(chat)
+}
+
+/**
  * A new chat for `cardId` from a SillyTavern chat file (st-chat.mjs): every
  * turn on one path, a reply's swipes as its other versions, each reply's
  * variables as SillyTavern kept them (else replayed from its update blocks).
@@ -706,7 +720,8 @@ export function childIndex(chat) {
 /** The child a node continues into: its `sel`, else the newest. */
 function nextOf(index, node) {
   const kids = index.get(node.id) ?? []
-  return kids.find(kid => kid.id === node.sel) ?? kids.at(-1) ?? null
+  // A book's chapter put in ahead for its pictures (novel-vn.mjs placeAhead) is taken only when chosen (opened).
+  return kids.find(kid => kid.id === node.sel) ?? kids.filter(kid => !kid.ahead).at(-1) ?? null
 }
 
 /**
@@ -1013,6 +1028,8 @@ export function chatView(chat) {
       wear: node.wear ?? undefined,
       // Brought in from SillyTavern (importSillyTavern): no model of ours wrote it.
       imported: node.imported || undefined,
+      // 读小说: which of the book's chapters (0 on) this reply is.
+      chapter: node.chapter ?? undefined,
       rewroteChoices: node.rewroteChoices ?? undefined,
       // 隐藏这一轮: on the reply, and on the player's message of the same round.
       hidden: node.hidden || undefined,
@@ -1040,9 +1057,15 @@ export function chatView(chat) {
     // Its own 思考 for its replies ('off' or an effort), null following the provider and the settings.
     thinking: chat.thinking ?? null,
     webSearch: Boolean(chat.webSearch),
+    // 群聊显示 (plans/27): the lines someone says drawn as bubbles with their faces. Only how it shows; the text is the same.
+    group: Boolean(chat.group?.on),
     // 应用帮助 (直连对话): on unless turned off.
     appHelp: chat.appHelp !== false,
     presetId: chat.presetId ?? null,
+    // 按角色定开局 turned back to the card's own: not read again when the chat is opened anew.
+    ...(chat.startBy === 'card' ? { startBy: 'card' } : {}),
+    // A fight in any branch, not only the one shown: the start cannot change after it (engine.mjs setStart).
+    ...(Object.values(chat.nodes ?? {}).some(node => node?.battle) ? { fought: true } : {}),
     presetName: chat.presetName ?? null,
     // null: a chat from before 你的角色 and 文风 were lists, on their first item.
     personaId: chat.personaId ?? null,
@@ -1073,6 +1096,8 @@ export function chatView(chat) {
     guide: guideView(chat.guide, active, { held: Boolean(chat.plot?.copy && !chat.plot.paused) }),
     // 剧本: the chat's copy of the plot and where the story is on it (plot.mjs).
     plot: plotView(chat, active),
+    // 读小说 (novel-vn.mjs): the book read here, and the chapter (its reply's id) being read.
+    ...(chat.book ? { book: { cardId: chat.book.cardId, at: chat.book.at ?? null } } : {}),
   }
 }
 

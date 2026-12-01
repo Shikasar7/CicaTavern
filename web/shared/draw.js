@@ -52,7 +52,7 @@ export const GEMINI_IMAGE_MODELS = Object.freeze(['gemini-2.5-flash-image', 'gem
 // and the options, not a key. A plan drawing with an imported ComfyUI workflow names it by comfyWorkflowTag (the server
 // keeps each such workflow by it, media.mjs keepWorkflow), so switching plans switches the workflow too.
 export const IMAGE_PRESET_KEYS = Object.freeze([
-  'imageBackend', 'imageProvider', 'imageModel', 'imageEditModel', 'imageShape', 'imageReference', 'promptStyle', 'promptDetail',
+  'imageBackend', 'imageProvider', 'imageModel', 'imageEditModel', 'imageShape', 'imageSizeMode', 'imageSizes', 'imageReference', 'promptStyle', 'promptDetail',
   'comfyUrl', 'comfyMode', 'comfyTemplate', 'comfyModel', 'comfyClip', 'comfyClip2', 'comfyClipType', 'comfyVae', 'comfySteps', 'comfyCfg', 'comfyNegative', 'comfySampler', 'comfyScheduler',
   'comfyWorkflowTag',
   'geminiImageProvider', 'geminiImageModel', 'geminiReference',

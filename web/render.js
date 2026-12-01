@@ -4,6 +4,7 @@
 // opaque origin: it cannot read this page, its storage, or call the local API.
 import { applyScripts, PLACEMENT } from './shared/regex.js'
 import { replaceVariableMacros, UPDATE_BLOCK } from './shared/vars.js'
+import { risuBlocks } from './shared/risu.js'
 import { CHOICES_BLOCK, REASONING, SELF_CHECK_BLOCK, TIME_BOX_BLOCK } from './shared/basic.js'
 import { frameShim, libraryTags, replaceViewportHeight } from './compat.js'
 import { USES_INDEXED_DB } from './frame-idb.js'
@@ -127,7 +128,8 @@ export function displayOf(node, { scripts, names, depth, withStatus, variables =
   // The status bar always goes after the story: models often write the placeholder first,
   // or before their variable-update block.
   if (withStatus || PLACEHOLDER.test(text)) text = `${text.replace(/<StatusPlaceHolderImpl\s*\/>/gi, '').trimEnd()}\n\n<StatusPlaceHolderImpl/>`
-  const macros = text => nameMacros(replaceVariableMacros(text, node.state, variables), names)
+  // RisuAI's {{#if}} and comparisons (web/shared/risu.js) on what the variables have filled in.
+  const macros = text => risuBlocks(nameMacros(replaceVariableMacros(text, node.state, variables), names))
   if (scripts.length) {
     const placement = node.role === 'user' ? PLACEMENT.USER_INPUT : PLACEMENT.AI_OUTPUT
     text = applyScripts(text, scripts, { placement, target: 'display', depth, macros })

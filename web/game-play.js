@@ -75,6 +75,10 @@ export function fightSettled(chat, book, ops, op) {
 /** A word the card has its own name for (book.words), else the app's: the caller gives that, in the page's language. */
 export const cardWord = (book, key, fallback) => book?.words?.[key] || fallback
 export { MAX_FIELDED, fieldedOf, levelNeeds }
+export { withOwn } from '/shared/game/sheet.js'
+
+/** 按角色定开局's 强度档 in the page's words (start.js TIERS). */
+export const START_TIERS = () => ({ common: t`普通人`, skilled: t`好手`, expert: t`高手`, peak: t`顶尖`, legend: t`传说` })
 
 /** What holds the player back, as the 游戏菜单 shows it. */
 export const ailsOf = sheet => (sheet.conditions ?? []).map(item => ({

@@ -12,6 +12,9 @@
 // (SillyTavern's order), and stop when the chat moves to another preset or the preset switches them off. A preset's
 // script is the preset's own: its frame keeps its storage and asks what it may do under preset:<id>, not the card.
 // Both may have a button of the same name: each shows, and each press reaches only its own script.
+//
+// So do the player's own scripts (全局脚本, server/global-scripts.mjs), in every chat, before the preset's: their
+// frames keep their storage and ask what they may do as `global:<name>`, each on its own.
 // Loaded only for a card or preset that has such scripts: app.js imports this when one does.
 import { t } from '/i18n.js'
 import { htmlFrame } from '/render.js'
@@ -85,6 +88,7 @@ export function initCardScripts({ api, el, toast, getChat, frameContext, ownerCo
   const placeIfShown = () => {
     if (isDocked() || !chips.hidden) placeDock()
     if (isDocked()) placeSpot()
+    if (!chips.hidden) placeChips()
   }
   window.addEventListener('resize', placeIfShown)
 
@@ -217,6 +221,71 @@ export function initCardScripts({ api, el, toast, getChat, frameContext, ownerCo
   const fronts = new Map()
   let frontCount = 0
 
+  // The chips dragged to where they cover nothing (on a phone they sat over the 楼层 bar), kept on this device: a press
+  // that moves is a drag, not a press. Dragged back to the corner they follow the input box again.
+  const CHIPS_KEY = 'agentTavernScriptChips'
+  let chipSpot = (() => {
+    try {
+      const kept = JSON.parse(localStorage.getItem(CHIPS_KEY) || 'null')
+      return kept && Number.isFinite(kept.x) && Number.isFinite(kept.y) ? kept : null
+    } catch {
+      return null
+    }
+  })()
+  /** Where `chipSpot` puts the chips, inside the window; → the spot as it was put. */
+  function placeChips() {
+    chips.classList.toggle('moved', Boolean(chipSpot))
+    if (!chipSpot) return null
+    const x = Math.min(Math.max(4, chipSpot.x), Math.max(4, window.innerWidth - chips.offsetWidth - 4))
+    const y = Math.min(Math.max(4, chipSpot.y), Math.max(4, window.innerHeight - chips.offsetHeight - 4))
+    chips.style.setProperty('--chips-x', `${Math.round(x)}px`)
+    chips.style.setProperty('--chips-y', `${Math.round(y)}px`)
+    return { x, y }
+  }
+  let chipDragged = false
+  chips.addEventListener('pointerdown', event => {
+    if (event.button !== 0) return
+    const box = chips.getBoundingClientRect()
+    const from = { x: event.clientX, y: event.clientY }
+    let dragging = false
+    const move = moved => {
+      // A finger moves a little in a tap: more room before it is a drag than for a mouse.
+      if (!dragging && Math.hypot(moved.clientX - from.x, moved.clientY - from.y) < (event.pointerType === 'mouse' ? 6 : 12)) return
+      dragging = true
+      chips.classList.add('dragging')
+      chipSpot = { x: box.left + moved.clientX - from.x, y: box.top + moved.clientY - from.y }
+      chipSpot = placeChips()
+    }
+    const end = () => {
+      window.removeEventListener('pointermove', move)
+      window.removeEventListener('pointerup', end)
+      window.removeEventListener('pointercancel', end)
+      chips.classList.remove('dragging')
+      if (!dragging) return
+      // The press a drag ends with is not a press of the chip.
+      chipDragged = true
+      setTimeout(() => { chipDragged = false }, 0)
+      // Back near the corner it started from: it follows the input box again.
+      const home = window.innerHeight - (parseFloat(chips.style.getPropertyValue('--dock-bottom')) || 124)
+      if (chipSpot && window.innerWidth - (chipSpot.x + chips.offsetWidth) < 24 && Math.abs(chipSpot.y + chips.offsetHeight - home) < 32) {
+        chipSpot = null
+        placeChips()
+      }
+      try {
+        if (chipSpot) localStorage.setItem(CHIPS_KEY, JSON.stringify(chipSpot))
+        else localStorage.removeItem(CHIPS_KEY)
+      } catch {}
+    }
+    window.addEventListener('pointermove', move)
+    window.addEventListener('pointerup', end)
+    window.addEventListener('pointercancel', end)
+  })
+  chips.addEventListener('click', event => {
+    if (!chipDragged) return
+    event.preventDefault()
+    event.stopPropagation()
+  }, true)
+
   /** A chip for each script the player put away while it still has something on it; pressed, it comes back docked. */
   function drawChips() {
     const put = [...frames.values()].filter(entry => entry.visible && entry.dismissed && entry.frame.dataset.script !== showing)
@@ -224,7 +293,7 @@ export function initCardScripts({ api, el, toast, getChat, frameContext, ownerCo
       type: 'button',
       class: 'btn small script-chip',
       text: entry.label,
-      title: t`打开「${entry.label}」`,
+      title: t`打开「${entry.label}」；按住拖动可以换位置`,
       onclick: () => {
         setDismissed(entry, false)
         showFrame(entry, true)
@@ -232,7 +301,10 @@ export function initCardScripts({ api, el, toast, getChat, frameContext, ownerCo
     })))
     // Not over the window while it is open: they come back when it is put away.
     chips.hidden = !put.length || isOpen()
-    if (!chips.hidden) placeDock()
+    if (!chips.hidden) {
+      placeDock()
+      placeChips()
+    }
   }
   /** Shown as the big window, or docked (the small panel bottom right). */
   function open(docked) {
@@ -298,11 +370,12 @@ export function initCardScripts({ api, el, toast, getChat, frameContext, ownerCo
    * The bar for `chat` (null: none open). A chat of another card or preset, or a preset whose scripts changed, drops
    * the frames of the one before and starts its own.
    * @param which - { card: the card has scripts for the page, preset: { id, name, sign } when the chat's preset has
-   *   (sign changes with its scripts and switches), else null }
+   *   (sign changes with its scripts and switches), else null; global: { sign } when the global scripts have }
    */
   async function show(chat, which = {}) {
     const preset = chat && which.preset ? which.preset : null
-    const owners = chat ? JSON.stringify([chat.cardId, which.card === true, preset?.id ?? '', preset?.sign ?? '']) : ''
+    const global = chat && which.global ? which.global : null
+    const owners = chat ? JSON.stringify([chat.cardId, which.card === true, preset?.id ?? '', preset?.sign ?? '', global?.sign ?? '']) : ''
     const fresh = !chat || chat.id !== shown.chatId || owners !== shown.owners
     if (fresh) dropFrames()
     if (!chat) {
@@ -313,24 +386,27 @@ export function initCardScripts({ api, el, toast, getChat, frameContext, ownerCo
     if (owners !== shown.owners || !shown.list) {
       shown = { chatId: chat.id, owners, list: null, presets: null }
       const none = { page: [], server: [] }
-      const [own, presetList] = await Promise.all([
+      const [own, presetList, globalList] = await Promise.all([
         which.card ? api(`/api/cards/${chat.cardId}/script-buttons`).catch(() => null) : none,
         preset ? api(`/api/presets/${preset.id}/script-buttons`).catch(() => null) : none,
+        global ? api('/api/global-scripts/script-buttons').catch(() => null) : none,
       ])
       if (shown.owners !== owners) return
+      const fromGlobal = tagged(globalList, { owner: 'global', ownerKey: 'global', ownerName: '' })
       const fromPreset = tagged(presetList, { owner: 'preset', ownerKey: `preset:${preset?.id}`, ownerName: preset?.name ?? '' })
       const fromCard = tagged(own, { owner: 'card', ownerKey: chat.cardId, ownerName: '' })
-      shown.list = { page: [...fromPreset.page, ...fromCard.page], server: [...fromPreset.server, ...fromCard.server] }
+      const all = [fromGlobal, fromPreset, fromCard]
+      shown.list = { page: all.flatMap(list => list.page), server: all.flatMap(list => list.server) }
     }
     shown.chatId = chat.id
-    const titleOf = item => (item.owner === 'preset' ? t`预设「${item.ownerName}」的「${item.script}」脚本的按钮` : t`「${item.script}」脚本的按钮`)
+    const titleOf = item => (item.owner === 'global' ? t`全局脚本「${item.script}」的按钮` : item.owner === 'preset' ? t`预设「${item.ownerName}」的「${item.script}」脚本的按钮` : t`「${item.script}」脚本的按钮`)
     const buttons = [
       ...shown.list.server.map(item => ({ label: item.name, title: titleOf(item), owner: item.owner, press: () => serverEvent(item.name, [], item.owner) })),
       ...shown.list.page.flatMap(script => script.buttons.map(name => ({ label: name, title: titleOf({ ...script, script: script.name }), owner: script.owner, press: () => pressOnPage(script, name) }))),
     ]
     bar.replaceChildren(...buttons.map(item => el('button', {
       type: 'button',
-      class: `btn small script-btn${item.owner === 'preset' ? ' from-preset' : ''}`,
+      class: `btn small script-btn${item.owner === 'card' ? '' : ' from-preset'}`,
       text: item.label,
       title: item.title,
       onclick: () => Promise.resolve(item.press()).catch(error => toast(error.message, 6000)),
@@ -339,7 +415,7 @@ export function initCardScripts({ api, el, toast, getChat, frameContext, ownerCo
     if (fresh) startAll(chat.id)
   }
 
-  /** Every page script of the chat, started one after another once the chat is drawn: the preset's, then the card's. */
+  /** Every page script of the chat, started one after another once the chat is drawn: the global ones, the preset's, then the card's. */
   async function startAll(chatId) {
     const run = starting
     await new Promise(resolve => setTimeout(resolve, START_AFTER_MS))
@@ -366,7 +442,9 @@ export function initCardScripts({ api, el, toast, getChat, frameContext, ownerCo
     const chat = getChat()
     const context = chat ? frameContext(chat) : null
     if (!context) throw new Error(t`没有打开的对话`)
-    const own = script.owner === 'preset' ? { owner: script.ownerKey, ...ownerContext(script.ownerKey) } : {}
+    // A global script is its own owner (global:<name>): its storage and what it may do are its own, not all of theirs.
+    const ownerKey = script.owner === 'global' ? `global:${script.name}` : script.ownerKey
+    const own = script.owner === 'card' ? {} : { owner: ownerKey, ...ownerContext(ownerKey) }
     const presets = shown.presets && USES_PRESETS.test(script.content) ? { presets: shown.presets } : {}
     // Its own variables: what its author shipped (its data), as it last saved them here.
     const vars = { ...context.vars, script: storedScriptVariables(script.key, script.data) }
@@ -383,7 +461,7 @@ export function initCardScripts({ api, el, toast, getChat, frameContext, ownerCo
       }, { once: true })
     })
     body.append(frame)
-    const label = script.owner === 'preset' ? t`${script.name}（预设）` : script.name
+    const label = script.owner === 'global' ? t`${script.name}（全局）` : script.owner === 'preset' ? t`${script.name}（预设）` : script.name
     const entry = { frame, ready, visible: false, pressedAt: 0, madeAt: Date.now(), dismissed: away.has(script.key), label }
     frames.set(script.key, entry)
     return entry

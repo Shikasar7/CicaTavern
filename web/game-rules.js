@@ -1,16 +1,16 @@
 // 游戏规则 (角色卡菜单): how far this card's rules go. Each change is kept at once and counts from the card's next turn.
 import { t } from '/i18n.js'
 import { ATTRIBUTES, ATTRIBUTE_POINTS, AVERAGE, MAX_FIELDED, MIN_ATTRIBUTE, WORD_KEYS, effectOf, skillsNamed, startSheet } from '/shared/game/sheet.js'
-import { ADD_SIZES, FOE_ADD_IDS, FOE_ADD_ROOM, MAX_ADDS, SKILL_ADDS, SKILL_ADD_IDS, addFits, cleanFoeAdds, skillKindOf } from '/shared/game/battle.js'
+import { ADD_LASTING, ADD_RANGES, ADD_SIZES, EXECUTE_BELOW, FOE_ADD_IDS, FOE_ADD_ROOM, MAX_ADDS, MAX_ALL_ADDS, MAX_LEVELS, MAX_SET_COST, SKILLS, SKILL_ADDS, SKILL_ADD_IDS, TUNE_RANGES, addFits, cleanFoeAdds, levelsFit, skillKindOf, tuneDefaults, tuneFieldsOf } from '/shared/game/battle.js'
 import { RAISED_LEAST, RAISED_MOST, BIG_BUDGET, BOND_AT, BOND_POINTS_MOST, EFFECTS, EFFECT_IDS, LEVEL_POINTS_MOST, MAX_PERKS, PERK_BUDGET, PERK_EVERY_RANGE, PERK_SKILL_COST, RANK_POINTS_MOST, SHIFT_COST, SHIFT_UPKEEP, SIZES, bondPointsOf, cleanPerks, everyGives, levelPointsOf, perkEveryOf, rankRestores, slotByName } from '/shared/game/growth.js'
-import { ADD_NAMES, EFFECT_NAMES, FOE_ADD_NAMES, MAX_FORMS, PLAYER_FORMS, SIZE_WORDS, addsText, effectPickers, foeAddsLine, foeAddsText, formBudget, formName, gearPickers, gearText, perkShown, wordsOf } from '/game-growth.js'
-import { fitsField, guessBindings, variablePaths } from '/shared/game/bindings.js'
+import { ADD_NAMES, ADD_NOTES, EFFECT_NAMES, FOE_ADD_NAMES, KIND_NAMES, KIND_NOTES, MAX_FORMS, PLAYER_FORMS, SIZE_WORDS, addDetail, addsText, effectPickers, skillNumbers, strengthNote, foeAddsLine, foeAddsText, formBudget, formName, gearPickers, gearText, perkShown, wordsOf } from '/game-growth.js'
+import { fitsField, guessBindings, numberAt, variablePaths } from '/shared/game/bindings.js'
 
 const ATTRIBUTES_HINT = () => ({ body: t`力量、耐力、硬抗`, grace: t`敏捷、潜行、手上功夫`, mind: t`智力、感知、意志`, charm: t`说服、欺骗、威慑` })
 
 const BINDING_WORDS = (energy = '') => [['life', t`生命`], ['maxLife', t`生命上限`], ['energy', energy || t`气力`], ['maxEnergy', energy ? t`${energy}上限` : t`气力上限`], ['sanity', t`理智`], ['level', t`等级`], ['rank', t`等级（文字）`], ['money', t`金钱`], ['things', t`背包`], ['quests', t`任务`], ['party', t`队伍`]]
 
-const SKILL_KINDS = () => ({ strike: t`重击`, sweep: t`群攻`, flurry: t`连击`, poison: t`中毒`, stun: t`眩晕`, heal: t`治疗`, boost: t`增益`, finish: t`斩杀`, mend: t`群体治疗`, ward: t`护盾`, rally: t`鼓舞全队`, taunt: t`挑衅` })
+const SKILL_KINDS = KIND_NAMES
 // 叫法: what each word is, in the page's language, and what it is called unless the card says otherwise.
 const WORD_LABELS = () => ({ body: t`体魄`, grace: t`灵巧`, mind: t`心智`, charm: t`魅力`, life: t`生命`, minion: t`杂兵`, normal: t`普通`, elite: t`精英`, boss: t`首领`, skill: t`技能`, bag: t`背包`, experience: t`经验`, party: t`队伍`, perk: t`天赋`, weapon: t`武器`, armour: t`防具`, trinket: t`饰品`, common: t`普通（装备）`, fine: t`精良`, rare: t`稀有`, epic: t`传说`, form: t`形态`, evolve: t`进化（动词）` })
 
@@ -49,7 +49,7 @@ export async function openGameRules(card, deps) {
     // The last of these taken away leaves the answer without the field.
     for (const key of ['forms', 'perks', 'types', 'skillTypes', 'selfType', 'lead', 'tame', 'skillPictures']) if (!Object.hasOwn(kept, key)) delete book[key]
     // A field the answer left out is one that is no more: the last add of the last skill, taken off.
-    if (!Object.hasOwn(book, 'skillAdds')) book.skillAdds = undefined
+    for (const key of ['skillAdds', 'skillTune']) if (!Object.hasOwn(kept, key)) book[key] = undefined
     onChange?.()
     afterSave()
   }
@@ -99,7 +99,7 @@ export async function openGameRules(card, deps) {
     const effects = name => (name === t`回春丹` ? { type: 'heal', size: 'medium' } : name === t`雷符` ? { type: 'damage', size: 'medium' } : effectOf(book, name))
     const kinds = { [t`强击`]: 'strike', [t`横扫`]: 'sweep', [t`连击`]: 'flurry', ...book.skills }
     const skillPicture = name => (book.skillPictures?.[name] ? `/api/skills/${card.id}/${book.skillPictures[name]}` : '')
-    openBattle({ el, energyName: book.energyName, skillPicture, setup: battleSetup(kit, { foes: fieldFoes(TRIALS[Number(trial.value)][1]), seed: String(Date.now()), difficulty: book.fightDifficulty, effects, kinds, adds: book.skillAdds ?? {} }) })
+    openBattle({ el, energyName: book.energyName, skillPicture, setup: battleSetup(kit, { foes: fieldFoes(TRIALS[Number(trial.value)][1]), seed: String(Date.now()), difficulty: book.fightDifficulty, effects, kinds, adds: book.skillAdds ?? {}, tunes: book.skillTune ?? {} }) })
   }
   // 敌人图鉴: who has been met, and their pictures.
   const bestiary = el('div')
@@ -251,7 +251,7 @@ export async function openGameRules(card, deps) {
   }
   // What each skill does: guessed from its name until it is set.
   const skillKinds = el('div')
-  const showSkillKinds = () => skillKinds.replaceChildren(...book.start.skills.map(name => row(name, '', choice(t`${name}的效果`, book.skills[name] ?? skillKindOf(name), Object.entries(SKILL_KINDS()), kind => ({ skills: { ...book.skills, [name]: kind } })))))
+  const showSkillKinds = () => skillKinds.replaceChildren(...book.start.skills.map(name => row(name, KIND_NOTES()[book.skills[name] ?? skillKindOf(name)], choice(t`${name}的效果`, book.skills[name] ?? skillKindOf(name), Object.entries(SKILL_KINDS()), kind => ({ skills: { ...book.skills, [name]: kind } })))))
   function skillsInput() {
     const input = el('input', { type: 'text', value: book.start.skills.join(t`、`), 'aria-label': t`开局技能`, placeholder: t`强击、横扫` })
     input.addEventListener('change', () => save({ start: { ...book.start, skills: input.value.split(/[、，,\s]+/).filter(Boolean) } }).then(showSkillKinds, failed))
@@ -261,31 +261,132 @@ export async function openGameRules(card, deps) {
   // 技能的附加: what a skill does on top of its kind, for every skill the card names, the companions' too.
   const skillAdds = el('div')
   const kindIn = name => (book.skills[name] || Object.values(book.companions).map(companion => companion.skills[name]).find(Boolean) || skillKindOf(name))
+  /** A number to set, '' for what it is unless set (`shown`, in the placeholder). `percent`: kept as a share, shown as one in a hundred. */
+  const numberInput = (label, value, shown, range, put, { percent = false, whole = false } = {}) => {
+    const scale = percent ? 100 : 1
+    const input = el('input', { type: 'number', step: whole ? '1' : 'any', min: String(range[0] * scale), max: String(range[1] * scale), value: value === undefined ? '' : String(Math.round(value * scale * 1000) / 1000), placeholder: shown === undefined ? '' : String(Math.round(shown * scale * 100) / 100), 'aria-label': label, class: 'game-tune-number' })
+    input.addEventListener('change', () => put(input.value.trim() === '' ? undefined : Number(input.value) / scale))
+    return input
+  }
+  const AMOUNT_WORDS = () => ({ heal: t`回复（% 生命）`, mend: t`每人回复（% 生命）`, ward: t`护盾（% 生命）`, block: t`格挡（% 生命）`, thorns: t`反伤（% 普通一击）`, might: t`每次加伤（%）`, boost: t`加伤（%）`, rally: t`全队加伤（%）` })
+  const TUNE_WORDS = kind => ({ power: SKILLS[kind]?.counter ? t`还手威力（普通一击 = 1）` : t`威力（普通一击 = 1）`, amount: AMOUNT_WORDS()[kind] ?? t`数值`, rounds: t`持续回合`, count: t`次数`, chance: t`成功率（%）` })
+  // 自定义数值 of an add: what its value is in, in the page's words.
+  const ADD_VALUE_WORDS = () => ({ poison: t`每回合（% 普通一击）`, stun: t`打晕机会（%）`, weaken: t`减伤（%）`, expose: t`增伤（%）`, slow: t`每回合攒（%）`, leech: t`吸取（% 伤害）`, surge: t`回气（% 满值）`, recoil: t`反噬（% 生命）`, seal: t`封印回合`, multi: t`段数`, crit: t`暴击率（%）`, execute: t`处决机会（%）` })
+  const WHOLE_ADDS = new Set(['seal', 'multi'])
+  // 技能的附加 and 自定义数值: what a skill does on top of its kind, and its own numbers, for every skill the card names.
   function addsRow(name) {
     const kind = kindIn(name)
-    const held = (book.skillAdds?.[name] ?? []).slice(0, MAX_ADDS)
-    const put = (at, add) => {
-      const next = Array.from({ length: MAX_ADDS }, (_, i) => (i === at ? add : held[i])).filter(Boolean)
+    const held = (book.skillAdds?.[name] ?? []).slice(0, MAX_ALL_ADDS)
+    const tune = book.skillTune?.[name] ?? null
+    const skill = { name, kind, ...(held.length ? { adds: held } : {}), ...(tune ? { tune } : {}) }
+    const putAdds = next => {
       const { [name]: _was, ...rest } = book.skillAdds ?? {}
       save({ skillAdds: next.length ? { ...rest, [name]: next } : rest }).catch(failed)
     }
+    const put = (at, add) => putAdds(Array.from({ length: MAX_ALL_ADDS }, (_, i) => (i === at ? add : held[i])).filter(Boolean))
+    const putTune = change => {
+      const next = { ...(tune ?? {}), ...change }
+      for (const key of Object.keys(next)) if (next[key] === undefined) delete next[key]
+      const { [name]: _was, ...rest } = book.skillTune ?? {}
+      save({ skillTune: Object.keys(next).length ? { ...rest, [name]: next } : rest }).catch(failed)
+    }
+    // Of those of a size two at most; a third has to have its number set.
+    const sized = held.filter(add => add.value === undefined).length
     const picker = at => {
       const now = held[at]
-      const fits = SKILL_ADD_IDS.filter(id => addFits(kind, id) && (id === now?.id || !held.some(other => other.id === id)))
-      const what = el('select', { 'aria-label': t`${name}的附加效果 ${at + 1}` }, [['', t`无`], ...fits.map(id => [id, ADD_NAMES()[id]])].map(([key, text]) => el('option', { value: key, text, selected: key === (now?.id ?? '') })))
-      what.addEventListener('change', () => put(at, what.value ? { id: what.value, ...(SKILL_ADDS[what.value].sizes ? { size: now?.size ?? 'medium' } : {}) } : null))
-      if (!now?.size) return [what]
+      // A third has its number set, so only those with a size (打断、先手 have none to set).
+      const numbered = at >= MAX_ADDS || (sized >= MAX_ADDS && !now)
+      const fits = SKILL_ADD_IDS.filter(id => addFits(kind, id) && (id === now?.id || !held.some(other => other.id === id)) && (!numbered || SKILL_ADDS[id].sizes))
+      const what = el('select', { 'aria-label': t`${name}的附加效果 ${at + 1}`, title: now ? ADD_NOTES(book.energyName)[now.id] : '' }, [['', t`无`], ...fits.map(id => [id, ADD_NAMES()[id]])].map(([key, text]) => el('option', { value: key, text, title: key ? ADD_NOTES(book.energyName)[key] : '', selected: key === (now?.id ?? '') })))
+      what.addEventListener('change', () => put(at, what.value ? { id: what.value, ...(SKILL_ADDS[what.value].sizes ? { size: now?.size ?? 'medium' } : {}), ...(numbered ? { value: SKILL_ADDS[what.value].sizes?.[1] } : {}) } : null))
+      if (!now?.size || now.value !== undefined) return [what]
       const size = el('select', { 'aria-label': t`${name}的附加效果 ${at + 1} 的幅度` }, ADD_SIZES.map(key => el('option', { value: key, text: SIZE_WORDS()[key], selected: key === now.size })))
       size.addEventListener('change', () => put(at, { ...now, size: size.value }))
       return [what, size]
     }
-    return row(name, addsText(held, book.energyName) || t`${SKILL_KINDS()[kind]}，没有附加`, el('span', { class: 'game-adds' }, Array.from({ length: Math.min(MAX_ADDS, held.length + 1) }, (_, at) => picker(at)).flat()))
+    // 自定义数值: the skill's own numbers, its cost and what it is paid in, its 倍率, and the adds' numbers.
+    const defaults = tuneDefaults(kind)
+    const fields = tuneFieldsOf(kind).map(field => el('label', { class: 'game-tune-field' }, [
+      el('span', { text: TUNE_WORDS(kind)[field] }),
+      numberInput(t`${name}的${TUNE_WORDS(kind)[field]}`, tune?.[field], defaults[field], TUNE_RANGES[field], value => putTune({ [field]: value }), { percent: field === 'amount' || field === 'chance', whole: field === 'rounds' || field === 'count' }),
+    ]))
+    const energy = book.energyName || t`气力`
+    const payWord = tune?.pay === 'life' ? t`生命` : energy
+    const cost = el('label', { class: 'game-tune-field' }, [
+      el('span', { text: t`消耗（${payWord}）` }),
+      numberInput(t`${name}的消耗`, tune?.cost, undefined, [0, MAX_SET_COST], value => putTune({ cost: value }), { whole: true }),
+    ])
+    cost.querySelector('input').placeholder = t`满值的 ${Math.round(SKILLS[kind].cost * 100)}%`
+    const pay = el('label', { class: 'game-tune-field' }, [el('span', { text: t`用什么付` }), choice(t`${name}用什么付`, tune?.pay === 'life' ? 'life' : 'energy', [['energy', energy], ['life', t`生命（以血代蓝）`]], value => ({ skillTune: { ...(book.skillTune ?? {}), [name]: { ...(tune ?? {}), pay: value === 'life' ? 'life' : undefined } } }))])
+    const levels = tune?.levels ?? []
+    const putLevels = next => putTune({ levels: next.length ? next : undefined })
+    const levelRows = levelsFit(kind) ? [
+      el('p', { class: 'hint', text: t`倍率：战斗里这个技能会出现一排按钮，每档一个，按哪档就按那个倍率放（伤害、回复、护盾、格挡乘倍率，附加效果不变）。消耗空着就按第一档的消耗乘倍率。` }),
+      ...levels.map((level, at) => el('div', { class: 'game-tune-level' }, [
+        el('span', { text: t`第 ${at + 1} 档 ×` }),
+        numberInput(t`${name}第 ${at + 1} 档的倍率`, level.x, undefined, [0.1, 10], value => putLevels(levels.map((item, i) => (i === at ? { ...item, x: value ?? item.x } : item))), {}),
+        el('span', { text: t`消耗` }),
+        numberInput(t`${name}第 ${at + 1} 档的消耗`, level.cost, undefined, [0, MAX_SET_COST], value => putLevels(levels.map((item, i) => (i === at ? { x: item.x, ...(value === undefined ? {} : { cost: value }) } : item))), { whole: true }),
+        el('button', { type: 'button', class: 'btn small', text: t`删掉`, onclick: () => putLevels(levels.length > 2 ? levels.filter((_, i) => i !== at) : []) }),
+      ])),
+      levels.length < MAX_LEVELS ? el('button', { type: 'button', class: 'btn small', text: levels.length ? t`加一档` : t`加倍率按钮`, onclick: () => putLevels(levels.length ? [...levels, { x: levels[levels.length - 1].x + 1 }] : [{ x: 1 }, { x: 2 }]) }) : null,
+    ] : []
+    const addNumbers = held.filter(add => SKILL_ADDS[add.id].sizes).map(add => {
+      const at = held.indexOf(add)
+      const range = ADD_RANGES[add.id]
+      const whole = WHOLE_ADDS.has(add.id)
+      const shown = SKILL_ADDS[add.id].sizes[ADD_SIZES.indexOf(add.size)] ?? SKILL_ADDS[add.id].sizes[1]
+      // Clearing the number takes it back to its size, unless it is a third that has to have one.
+      const setValue = value => put(at, value === undefined && sized < MAX_ADDS ? { id: add.id, size: add.size ?? 'medium' } : { ...add, value: value ?? shown })
+      return el('div', { class: 'game-tune-level' }, [
+        el('span', { text: ADD_NAMES()[add.id] }),
+        el('label', { class: 'game-tune-field' }, [el('span', { text: ADD_VALUE_WORDS()[add.id] }), numberInput(t`${name}的${ADD_NAMES()[add.id]}数值`, add.value, shown, range, setValue, { percent: !whole, whole })]),
+        ADD_LASTING.has(add.id) && add.value !== undefined ? el('label', { class: 'game-tune-field' }, [el('span', { text: t`回合` }), numberInput(t`${name}的${ADD_NAMES()[add.id]}回合`, add.rounds, 3, TUNE_RANGES.rounds, value => put(at, { ...add, rounds: value }), { whole: true })]) : null,
+        add.id === 'execute' && add.value !== undefined ? el('label', { class: 'game-tune-field' }, [el('span', { text: t`生命低于（%）` }), numberInput(t`${name}的处决线`, add.below, EXECUTE_BELOW, [0.05, 0.9], value => put(at, { ...add, below: value }), { percent: true })]) : null,
+      ])
+    })
+    // Dearer than the player's 气力 at the start (their own skills; one paid in blood has no such bound): that 倍率, or
+    // the skill, cannot be used until the most grows.
+    // A card that keeps the most in a variable: what the open chat has there (the start's 30 says nothing of it); with no
+    // chat open, nothing to warn by.
+    const boundMost = book.bindings?.maxEnergy ? numberAt(state, book.bindings.maxEnergy) ?? 0 : null
+    const limitWord = boundMost !== null ? t`当前对话里的${energy}上限` : t`开局的${energy}上限`
+    const most = book.skills?.[name] && tune?.pay !== 'life' && tune && (tune.cost !== undefined || levels.length) ? boundMost ?? startSheet(book).maxEnergy : 0
+    // As the fight works it out (battle.js skillCost): a 倍率 without a cost costs the first one's so many times over.
+    const priceOf = level => level.cost ?? (levels[0]?.cost !== undefined ? Math.ceil(levels[0].cost * (level.x / (levels[0].x || 1)) - 1e-9) : Math.ceil((tune?.cost ?? most * SKILLS[kind].cost) * level.x - 1e-9))
+    const dear = most ? levels.map((level, at) => (priceOf(level) > most ? at + 1 : 0)).filter(Boolean) : []
+    const dearNote = dear.length
+      ? el('p', { class: 'hint warn', text: t`第 ${dear.join(t`、`)} 档的消耗超过${limitWord}（${most}）：${energy}上限升上去之前放不出来。` })
+      : most && !levels.length && tune.cost > most ? el('p', { class: 'hint warn', text: t`消耗超过${limitWord}（${most}）：${energy}上限升上去之前放不出来。` }) : null
+    const set = Boolean(tune) || held.some(add => add.value !== undefined)
+    const tuning = el('details', { class: 'game-tune', ...(set ? { open: true } : {}) }, [
+      el('summary', { text: set ? t`自定义数值（已改）` : t`自定义数值` }),
+      el('p', { class: 'hint', text: t`空着的按默认算（灰字）。自己填的数不受附加点数限制，也不会因为带附加而变轻；技能那一行会写出它比强击强多少。` }),
+      el('div', { class: 'game-tune-fields' }, [...fields, cost, pay]),
+      ...levelRows,
+      dearNote,
+      ...(addNumbers.length ? [el('p', { class: 'hint', text: t`附加效果的数值：填了就不再按小幅、中幅、大幅算，也不占点数。` }), ...addNumbers] : []),
+    ])
+    const said = [skillNumbers(skill), addsText(held, book.energyName), strengthNote(skill), tune?.levels ? t`倍率 ${tune.levels.map(level => `×${level.x}`).join(' / ')}` : ''].filter(Boolean).join(t`；`)
+    return el('div', { class: 'game-skill-box' }, [
+      row(name, t`${SKILL_KINDS()[kind]}：${said}`, el('span', { class: 'game-adds' }, Array.from({ length: Math.min(MAX_ALL_ADDS, held.length + 1) }, (_, at) => picker(at)).flat())),
+      tuning,
+    ])
   }
+  /** Every kind and every add, with what it does: to read before picking. */
+  const skillGuide = () => el('details', { class: 'game-skill-guide' }, [
+    el('summary', { text: t`所有效果说明` }),
+    el('h4', { class: 'gr-sub', text: t`技能种类` }),
+    el('dl', {}, Object.keys(SKILLS).flatMap(kind => [el('dt', { text: SKILL_KINDS()[kind] }), el('dd', { text: KIND_NOTES()[kind] })])),
+    el('h4', { class: 'gr-sub', text: t`附加效果` }),
+    el('dl', {}, SKILL_ADD_IDS.flatMap(id => [el('dt', { text: ADD_NAMES()[id] }), el('dd', { text: [ADD_NOTES(book.energyName)[id], SKILL_ADDS[id].sizes ? t`小幅 / 中幅 / 大幅：${SKILL_ADDS[id].sizes.map(size => addDetail({ id, value: size }, book.energyName)).join(' / ')}` : ''].filter(Boolean).join(t`。`) })])),
+  ])
   const showSkillAdds = () => {
-    const names = [...new Set([...book.start.skills, ...Object.values(book.companions).flatMap(companion => Object.keys(companion.skills)), ...Object.keys(book.skillAdds ?? {})])]
-    skillAdds.replaceChildren(...(names.length ? [el('p', { class: 'hint', text: t`附加效果：每个技能最多两条。附加越多，这一招本身越轻（每一点少半成）；小幅、中幅、大幅各算 1、2、3 点，最多 3 点，超出的会被削掉。「反噬」是代价，能退回一半点数。` }), ...names.map(addsRow)] : []))
+    const names = [...new Set([...book.start.skills, ...Object.values(book.companions).flatMap(companion => Object.keys(companion.skills)), ...Object.keys(book.skillAdds ?? {}), ...Object.keys(book.skillTune ?? {})])]
+    skillAdds.replaceChildren(...(names.length ? [el('p', { class: 'hint', text: t`附加效果：小幅、中幅、大幅的最多两条，各算 1、2、3 点，最多 3 点，超出的会被削掉；附加越多，这一招本身越轻（每一点少半成）。「反噬」是代价，能退回一半点数。在「自定义数值」里自己填了数的附加不占点数，可以再加第三条。` }), skillGuide(), ...names.map(addsRow)] : []))
   }
   afterSave = () => {
+    showSkillKinds()
     showSkillAdds()
     showSkillArt()
   }
@@ -335,7 +436,7 @@ export async function openGameRules(card, deps) {
       row(t`开局就在队里`, t`新故事一开始就同行。最多 ${MAX_FIELDED} 人上场，多的待命。`, startBox),
       row(t`别名`, t`故事里也这么叫他，用来认出是谁入队、立绘用哪张。`, keys),
       row(t`技能`, t`战斗里他能用的招，用逗号分开。空着就给强击。`, skills),
-      ...Object.keys(companion.skills).map(skill => row(skill, '', choice(t`${skill}的效果`, companion.skills[skill] || skillKindOf(skill), Object.entries(SKILL_KINDS()), kind => ({ companions: { ...book.companions, [name]: { ...companion, skills: { ...companion.skills, [skill]: kind } } } })))),
+      ...Object.keys(companion.skills).map(skill => row(skill, KIND_NOTES()[companion.skills[skill] || skillKindOf(skill)], choice(t`${skill}的效果`, companion.skills[skill] || skillKindOf(skill), Object.entries(SKILL_KINDS()), kind => ({ companions: { ...book.companions, [name]: { ...companion, skills: { ...companion.skills, [skill]: kind } } } })))),
       row(t`等级`, t`入队时的等级，空着就和你一样。比开局的等级每高一级，入队时带 2 点属性，在游戏菜单的「队伍」里加。`, level),
       el('p', { class: 'hint', text: t`属性：10 是常人，还可以分配 ${spareOf(companion.attributes)} 点。` }),
       ...ATTRIBUTES.map(stat),
@@ -825,6 +926,8 @@ export async function openGameRules(card, deps) {
       wordsBox,
     ] },
     { key: 'start', title: t`开局`, about: t`开局技能、属性，试打一场`, children: [
+      // 按角色定开局 (start.js): a model reads who the player is in each new story.
+      row(t`开局数值`, t`用卡上的：每个新故事都按下面设的开局。按我的角色定：每个新故事开场时，辅助模型读你的角色设定和这张卡，定强弱、属性长短和技能，具体数值由程序掷骰；下面设的技能和属性在模型读不出来时照用。`, choice(t`开局数值`, book.startBy ?? 'card', [['card', t`用卡上的`], ['persona', t`按我的角色定`]], startBy => ({ startBy }))),
       row(t`开局技能`, t`战斗里能用的技能，用逗号分开。效果先按名字猜，下面可以改。空着就给强击和横扫。`, skillsInput()),
       skillKinds,
       skillAdds,

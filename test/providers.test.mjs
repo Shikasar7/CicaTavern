@@ -10,7 +10,7 @@ import { activePath, chatView, createChat, restoreFolded, rollbackTo } from '../
 import { createEngine, turnMessages, withLead } from '../server/engine.mjs'
 import { testSubscription } from './support/subscription.mjs'
 import { editPreset, normalizePreset } from '../server/presets.mjs'
-import { chatReasoning, complete, draftProvider, exportProviders, googleRequest, importProviders, isGoogle, listRemoteModelDetails, listRemoteModels, normalizeProvider, providerChoices, providerError, publicProvider, reasoningFields, retryWait, thinkingOff } from '../server/providers.mjs'
+import { END_GRACE_MS, chatReasoning, complete, draftProvider, exportProviders, googleRequest, importProviders, isGoogle, listRemoteModelDetails, listRemoteModels, normalizeProvider, providerChoices, providerError, publicProvider, reasoningFields, retryWait, thinkingOff } from '../server/providers.mjs'
 import { createStore } from '../server/store.mjs'
 import { cleanScripts } from '../server/regex.mjs'
 
@@ -1778,4 +1778,65 @@ test('传输方式 不用流式: each protocol asks for the whole answer and rea
   assert.equal(asked.at(-1).accept, 'text/event-stream')
   await complete(make('google-generative'), 'm', { messages: [{ role: 'user', content: '你好' }] })
   assert.match(asked.at(-1).url, /:streamGenerateContent\?alt=sse$/)
+})
+
+test('a stream that has said it is over is let go after END_GRACE_MS, though its connection stays open', async t => {
+  // Each upstream sends a whole answer and its end, then keeps the connection open (a keep-alive every second for one).
+  const gemini = (res, d) => {
+    d({ candidates: [{ content: { role: 'model', parts: [{ text: '雨下得很大。' }] }, finishReason: 'STOP' }] })
+    // What comes after the end within the grace is still read.
+    setTimeout(() => d({ usageMetadata: { promptTokenCount: 10, candidatesTokenCount: 6, totalTokenCount: 16 } }), 1000)
+  }
+  const openai = (res, d) => {
+    d({ choices: [{ index: 0, delta: { content: '雨下得很大。' } }] })
+    d({ choices: [{ index: 0, delta: {}, finish_reason: 'stop' }] })
+    d({ choices: [], usage: { prompt_tokens: 10, completion_tokens: 6, total_tokens: 16 } })
+  }
+  const anthropic = (res, d) => {
+    d({ type: 'message_start', message: { id: 'm', model: 'm', usage: { input_tokens: 10, output_tokens: 1 } } }, 'message_start')
+    d({ type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } }, 'content_block_start')
+    d({ type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: '雨下得很大。' } }, 'content_block_delta')
+    d({ type: 'content_block_stop', index: 0 }, 'content_block_stop')
+    d({ type: 'message_delta', delta: { stop_reason: 'end_turn' }, usage: { output_tokens: 6 } }, 'message_delta')
+    d({ type: 'message_stop' }, 'message_stop')
+  }
+  const responses = (res, d) => {
+    d({ type: 'response.output_text.delta', delta: '雨下得很大。' })
+    d({ type: 'response.completed', response: { status: 'completed', model: 'm', usage: { input_tokens: 10, output_tokens: 6 } } })
+  }
+  const cases = [
+    { api: 'google-generative', path: '/v1beta', send: gemini, stop: 'STOP' },
+    { api: 'google-generative', path: '/v1beta', send: gemini, stop: 'STOP', pings: true },
+    { api: 'openai-completions', path: '/v1', send: openai, stop: 'stop' },
+    { api: 'anthropic-messages', path: '', send: anthropic, stop: 'end_turn' },
+    { api: 'openai-responses', path: '/v1', send: responses, stop: 'completed' },
+  ]
+  const timers = []
+  const server = createServer(async (req, res) => {
+    for await (const _ of req) { /* the request, not looked at */ }
+    const which = cases[Number(new URL(req.url, 'http://x').pathname.split('/')[1])]
+    res.writeHead(200, { 'content-type': 'text/event-stream' })
+    which.send(res, (piece, event) => res.write(`${event ? `event: ${event}\n` : ''}data: ${JSON.stringify(piece)}\n\n`))
+    if (which.pings) timers.push(setInterval(() => res.write(': keep-alive\n\n'), 1000))
+  })
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+  t.after(() => {
+    timers.forEach(clearInterval)
+    server.closeAllConnections()
+    server.close()
+  })
+  const base = `http://127.0.0.1:${server.address().port}`
+  const started = Date.now()
+  const results = await Promise.all(cases.map((c, i) => {
+    const provider = normalizeProvider({ name: `p${i}`, api: c.api, baseURL: `${base}/${i}${c.path}`, apiKey: 'k', models: ['m'], timeout: 60 })
+    return complete(provider, 'm', { system: '掌柜', messages: [{ role: 'user', content: '推门进去。' }] })
+  }))
+  const took = Date.now() - started
+  assert.ok(took >= END_GRACE_MS && took < END_GRACE_MS + 3000, `let go after the grace, not at the 60 s 超时 (${took} ms)`)
+  results.forEach((result, i) => {
+    assert.equal(result.text, '雨下得很大。', cases[i].api)
+    assert.equal(result.stopReason, cases[i].stop, cases[i].api)
+    assert.equal(result.truncated, false, `${cases[i].api}: a whole answer, not one cut off`)
+    assert.ok(result.usage, `${cases[i].api}: its tokens kept`)
+  })
 })

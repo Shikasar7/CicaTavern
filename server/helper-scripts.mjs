@@ -4,7 +4,7 @@
 // says what of each one does not work here (the Tavern Helper functions it calls that the stand-in lacks, SillyTavern's
 // own page), and 修改角色卡's talk can make up for one with the things it can write. A script loaded from an address is
 // never fetched here: its name, its address and what its author wrote about it are all there is to go on.
-import { missingCalls } from '../web/shared/th-api.js'
+import { missingCalls, runsOnPage } from '../web/shared/th-api.js'
 
 const MAX_LIST = 40
 const NAME_CHARS = 60
@@ -94,13 +94,15 @@ function describe(script) {
   const kind = kindOf(name, code, urls, remote, buttons)
   const on = script.enabled !== false
   const uses = remote ? [] : USES.filter(([, pattern]) => pattern.test(code)).map(([use]) => use)
-  const runs = kind === 'hooks' || (kind === 'custom' && !remote)
+  // A schema that is the card's whole program too also runs on the page, as any of the card's own.
+  const page = !remote && runsOnPage({ kind, remote, uses })
+  const runs = kind === 'hooks' || page
   const missing = runs ? missingCalls(code, kind === 'hooks' ? 'server' : 'page').slice(0, SHOWN_MISSING) : []
-  const stPage = kind === 'custom' && !remote && ST_PAGE.test(code)
+  const stPage = page && ST_PAGE.test(code)
   const stRequest = runs && ST_REQUEST.test(code)
   // A script that runs here loses what the stand-in lacks; one loaded from an address runs too (with the network
   // library switch on), but what it does cannot be told.
-  const effect = !on || ['mvu', 'schema', 'upkeep'].includes(kind) ? 'none'
+  const effect = !on || ['mvu', 'upkeep'].includes(kind) || (kind === 'schema' && !page) ? 'none'
     : runs ? (missing.length || stPage || stRequest ? 'some' : 'none')
     : 'some'
   return {
@@ -109,13 +111,13 @@ function describe(script) {
     kind,
     remote,
     hosts: [...new Set(urls.map(hostOf).filter(Boolean))].slice(0, 3),
-    buttons: kind === 'custom' || kind === 'hooks' ? buttons : [],
+    buttons: runs || kind === 'custom' ? buttons : [],
     uses,
     missing,
     stPage,
     stRequest,
     // The tools everyone knows come with a whole readme: what they are is said here already.
-    about: kind === 'custom' || kind === 'hooks' ? clip(String(script.info ?? '').replace(/[#*]/g, ' '), ABOUT_CHARS) : '',
+    about: runs || kind === 'custom' ? clip(String(script.info ?? '').replace(/[#*]/g, ' '), ABOUT_CHARS) : '',
     effect,
   }
 }
@@ -158,6 +160,7 @@ const KIND_WORDS = {
 
 function scriptLine(item) {
   const what = !item.on ? '作者关着，没在用'
+    : item.kind === 'schema' && runsOnPage(item) ? `${KIND_WORDS.schema}；它也是这张卡的程序，${KIND_WORDS.custom}${item.stPage ? '；改 SillyTavern 自己页面（消息列表、菜单）的部分不起作用' : ''}`
     : item.kind !== 'custom' && item.kind !== 'hooks' ? KIND_WORDS[item.kind]
     : item.kind === 'hooks' ? `${KIND_WORDS.hooks}${item.uses.includes('model') ? '（自己调用模型要玩家允许）' : ''}`
     : item.remote ? `从网址加载（${item.hosts.join('、')}），内容不在卡里；联网时在页面上运行`

@@ -7,6 +7,7 @@
 import { t } from '/i18n.js'
 import { EFFECTS, SHOWS, STATUS_THEMES, backdropLayers, cleanMap, cleanStatusSpec, colorContrast, lookTokensUsed, statusPages, triedExtreme, withTried } from '/shared/status.js'
 import { getPath, unwrap } from '/shared/vars.js'
+import { runsOnPage } from '/shared/th-api.js'
 import { laidOut, layoutTakes, statusBar } from '/status.js'
 import { coverPage } from '/cover.js'
 import { decorBlock, lookPictures } from '/look-pictures.js'
@@ -62,9 +63,12 @@ function helperWords(script) {
     const notes = [script.uses.includes('model') ? t`它会自己调用模型：要在下面允许才行。` : '', script.buttons.length ? t`它的按钮在输入框上方。` : '', lacking]
     return [HELPER_HOOKS, ...notes].filter(Boolean).join('')
   }
-  if (script.kind !== 'custom') return HELPER_KIND[script.kind]
+  // A schema that is the card's whole program too: its rules read in, and the rest of it run as any of the card's own.
+  const program = script.kind === 'schema' && runsOnPage(script)
+  if (script.kind !== 'custom' && !program) return HELPER_KIND[script.kind]
   if (script.remote) return t`从网址加载（${script.hosts.join(t`、`)}），内容不在卡里：打开对话时在页面上运行，要在「设置 → 更多 → 隐私与网络」里开着「加载酒馆助手脚本库」。看不出它具体做什么，用到的功能这里不一定都有。`
   return [
+    program ? HELPER_KIND.schema : '',
     HELPER_PAGE,
     script.buttons.length ? t`它的按钮在输入框上方。` : '',
     script.stPage ? t`它要改 SillyTavern 自己页面上的东西（消息列表、菜单），这部分不起作用。` : '',
@@ -443,12 +447,12 @@ export function tryoutBar(el, edit, { spec, state, key = '', onChange }) {
       keepScenes(key, [...scenes.filter(scene => scene.name !== called), { name: called, values: edit.tryout.values }])
       pick(called, edit.tryout.values)
     } })
-    box.replaceChildren(
+    box.replaceChildren(...[
       head,
       rows.length ? el('div', { class: 'cc-try-rows' }, rows) : el('p', { class: 'hint', text: t`这张状态栏没有能直接改的项（表格和数值表按初始值显示）。` }),
       el('p', { class: 'hint', text: t`只改这里的预览，不动卡和对话。表格和数值表按初始值显示。` }),
       key ? el('div', { class: 'cc-try-keep' }, [name, keep, scenes.length >= MAX_SCENES ? el('small', { class: 'hint', text: t`最多存 ${MAX_SCENES} 个，再存要先删一个。` }) : null]) : null,
-    )
+    ].filter(Boolean))
   }
   draw()
   return box

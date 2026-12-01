@@ -8,7 +8,7 @@
 // is applied again (the bar the preset window shows too); keyword entries and
 // templated ones are read every turn.
 import { t } from '/i18n.js'
-import { NOVEL_TYPES, novelDigest, novelFile, novelPick, novelTop } from '/novel-read.js'
+import { NOVEL_TYPES, novelDigest, novelFile, novelPick, novelTiers, novelTop, readModelContext, readModelPicker, rememberReadModel } from '/novel-read.js'
 
 // SillyTavern positions; 2–4 all go to the end of the context here (server/worldbook.mjs isLate).
 // 位置 (server/worldbook.mjs depthOf), by SillyTavern's numbers: a constant entry before or after the character data in
@@ -281,9 +281,13 @@ export function initBooks({ api, el, toast, guard, saveFile, getChat, getCards, 
     state.selected = null
     state.detail = null
     state.novel = await api('/api/novel').catch(() => null)
+    // The models it can be read with (换模型接着读), the 辅助模型, the default and the one picked last.
+    state.readPick = await readModelContext(api)
     state.novelPicked = null
     state.novelSeen = null
     state.novelName = undefined
+    // The ticks come back all on: the tier that picked them does too.
+    state.novelTier = 'full'
     renderNav()
     renderMain()
     dialog.querySelector('.preset-layout').classList.add('show-main')
@@ -314,6 +318,7 @@ export function initBooks({ api, el, toast, guard, saveFile, getChat, getCards, 
     state.novelPicked = null
     state.novelSeen = null
     state.novelName = undefined
+    state.novelTier = 'full'
     await novelCall('', { method: 'POST', body: await novelFile(file) })
   }
 
@@ -328,6 +333,10 @@ export function initBooks({ api, el, toast, guard, saveFile, getChat, getCards, 
       $('book-main').replaceChildren(head, el('div', { class: 'book-novel' }, [
         el('p', { text: t`把一部小说、一份很长的设定整本读完，抽成一本世界书：人物、地点、势力、物品、设定和发生过的大事，一样一条，对话里提到名字时才发给模型。` }),
         el('p', { class: 'hint', text: t`选一个文本文件（txt、md，UTF-8 和 GBK 都认，最多 1000 万字）。选了只是切好段、估出用量，点「开始抽取」才发送。Word 和 PDF 先另存成 txt。` }),
+        readModelPicker(el, state.readPick, state.readPick?.last, ref => {
+          rememberReadModel(api, state.readPick, ref)
+          renderMain()
+        }, { fallback: state.readPick?.main, note: t`读书的请求多，挑个便宜快的就行。选了文件后照它估用量，读的时候也能换。` }),
         novelPick(el, guard, pickNovel),
       ]))
       return
@@ -337,7 +346,13 @@ export function initBooks({ api, el, toast, guard, saveFile, getChat, getCards, 
     const top = novelTop(el, novel, {
       limit: n => novelCall('', { method: 'PUT', body: { limit: n } }),
       parallel: n => novelCall('', { method: 'PUT', body: { parallel: n } }),
+      model: ref => {
+        rememberReadModel(api, state.readPick, ref)
+        return novelCall('', { method: 'PUT', body: { model: ref } })
+      },
+      auto: on => novelCall('', { method: 'PUT', body: { auto: on } }),
       run: () => novelCall('/run', { method: 'POST' }),
+      redo: list => novelCall('/run', { method: 'POST', body: { redo: list } }),
       runAll: guard(async () => {
         await api('/api/novel', { method: 'PUT', body: { limit: 0 } })
         await novelCall('/run', { method: 'POST' })
@@ -349,7 +364,7 @@ export function initBooks({ api, el, toast, guard, saveFile, getChat, getCards, 
         pollNovel()
       }),
       drop: () => novelCall('', { method: 'DELETE' }),
-    })
+    }, { pick: state.readPick })
     // 梗概: written on asking, and then an entry of the book that is always there.
     const digest = novelDigest(el, novel, {
       write: () => novelCall('/digest', { method: 'POST' }),
@@ -364,10 +379,21 @@ export function initBooks({ api, el, toast, guard, saveFile, getChat, getCards, 
     for (const entry of novel.entries) if (!state.novelSeen?.has(entry.name)) state.novelPicked.add(entry.name)
     state.novelSeen = new Set(novel.entries.map(entry => entry.name))
     const picked = state.novelPicked
+    // 带多少: 详细 (all, whole) till another is picked; picking one picks its entries over again.
+    const tier = state.novelTier ?? 'full'
+    const tiers = novelTiers(el, novel, tier, {
+      tier: each => {
+        state.novelTier = each
+        const names = novel.tiers?.[each]?.names
+        state.novelPicked = new Set(names ?? novel.entries.map(entry => entry.name))
+        renderMain()
+      },
+      shorter: each => novelCall('', { method: 'PUT', body: { shorten: each } }),
+    })
     const name = el('input', { type: 'text', maxlength: 100, 'aria-label': t`世界书的名字`, placeholder: t`世界书的名字`, oninput: () => { state.novelName = name.value } })
     name.value = state.novelName ?? novel.name
     const save = el('button', { type: 'button', class: 'btn primary small', disabled: busy, text: t`把勾上的 ${[...picked].filter(item => state.novelSeen.has(item)).length} 条写成一本世界书`, onclick: guard(async () => {
-      const book = await api('/api/novel/save', { method: 'POST', body: { name: name.value, picked: [...picked] } })
+      const book = await api('/api/novel/save', { method: 'POST', body: { name: name.value, picked: [...picked], tier } })
       await refreshBooks()
       onChanged?.()
       toast(t`已写成世界书「${book.name}」${book.entries} 条。小说和笔记还留着，不用了点「不要了」。` + (book.off ? t`其中 ${book.off} 条的名字只有一个字，先关着：一个字的关键词到处都会触发。要用就给它加个长一点的关键词再打开。` : ''), book.off ? 10000 : undefined)
@@ -393,6 +419,7 @@ export function initBooks({ api, el, toast, guard, saveFile, getChat, getCards, 
       stage === 'ready'
         ? el('p', { class: 'hint', text: t`读完了。不要的条目去掉勾，写成世界书后每一条还能再改；它是一本单独的世界书，挂到卡上才生效。` })
         : el('p', { class: 'hint', text: t`还没读完，下面是到现在记下的。现在就写成世界书也可以，同名的几段笔记会原样接在一起。` }),
+      tiers,
       el('div', { class: 'row book-novel-save' }, [name, save]),
       ...groups,
     ])].filter(Boolean))
@@ -739,11 +766,11 @@ export function initBooks({ api, el, toast, guard, saveFile, getChat, getCards, 
       const now = e.depth != null ? AT_DEPTH : e.constant ? e.position : 'turn'
       // A keyword entry before or after the character data goes with the turn's message all the same.
       const known = choices.some(([value]) => value === now) || (!e.constant && e.position <= 1)
-      position.replaceChildren(
+      position.replaceChildren(...[
         ...choices.map(([value, text]) => el('option', { value: String(value), text, selected: value === now })),
         // Positions this app treats like one of the above keep their SillyTavern number until changed.
         known ? null : el('option', { value: String(e.position), text: t`保持原样（SillyTavern 位置 ${e.position}）`, selected: true }),
-      )
+      ].filter(Boolean))
     }
     fillPosition()
     const depth = el('input', { type: 'number', min: '0', max: '9999', step: '1', value: String(e.depth ?? 4), 'aria-label': t`深度`, title: DEPTH_TIP })

@@ -3,7 +3,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { choiceChecks, choiceFights, choiceKey, cutAtGate, gateOf, replyMarks, withoutGameMarks } from '../web/shared/game/marks.js'
-import { asideBlocks, optionWords, otherChoices, replyBlocks } from '../web/shared/basic.js'
+import { asideBlocks, choicesByName, optionWords, otherChoices, replyBlocks } from '../web/shared/basic.js'
 
 // A reply on a preset with blocks of its own (shortened).
 const THINKING = '<think_mist~>\n<self_check>\n2. 本轮小舟要动手，以【战斗|刺叶花妖:精英】收尾。没问题。\n</self_check>\n【部分一】\n*先把结果报了。*\n</think_mist~>'
@@ -107,4 +107,38 @@ test('a reply\'s blocks: tags of their own at the start of a line, outside the t
   assert.equal(optionWords('o(*￣▽￣*)o<font color="#1E90FF">先报一句</font>'), '先报一句')
   assert.equal(optionWords('你<font color="red">小心</font>脚下'), '你小心脚下', 'words before it are kept')
   assert.equal(optionWords('A. 推门'), '推门')
+})
+
+test('选项的标签名或类名: a preset\'s own tag or class reads as its choices, before the formats the page knows', () => {
+  const tagged = '他看着你。\n\n<抉择>\nA. 去酒馆\nB. **回家**\n</抉择>'
+  assert.deepEqual(otherChoices(tagged).choices, [], 'unknown to the page without the name')
+  assert.deepEqual(otherChoices(tagged, ['抉择']), { choices: ['去酒馆', '回家'], text: '他看着你。' })
+  // Inside the story wrapper, and one written to the end while it streams.
+  assert.deepEqual(otherChoices('<content>正文\n<next>\n- 走\n- 留\n</next></content>', ['next']).choices, ['走', '留'])
+  assert.deepEqual(otherChoices('正文\n<next>\n1. 走\n2. 留', ['next']).choices, ['走', '留'])
+  // The last block of that name; never one in the thinking.
+  assert.deepEqual(otherChoices('<think><抉择>A. 想想</抉择></think>正文', ['抉择']).choices, [])
+  assert.deepEqual(otherChoices('<抉择>旧的</抉择>\n正文\n<抉择>新的一\n新的二</抉择>', ['抉择']).choices, ['新的一', '新的二'])
+  // A class: each element of it one choice, taken out of what is shown.
+  const html = '故事。<div class="opts"><div class="choice-item big">① 去酒馆</div><div class=\'choice-item\'>② <b>回家</b></div></div>'
+  assert.deepEqual(otherChoices(html, ['choice-item']), { choices: ['去酒馆', '回家'], text: '故事。<div class="opts"></div>' })
+  assert.deepEqual(otherChoices(html, ['choice']).choices, [], 'a class is matched whole, not a part of another')
+  // A name the reply does not use: the usual formats still.
+  assert.deepEqual(otherChoices('<options>\nA. 甲\nB. 乙\n</options>', ['抉择']).choices, ['甲', '乙'])
+})
+
+test('选项的标签名或类名: not the tag in the code of a page a display regex drew; choicesByName finds only those', () => {
+  const drawn = '正文<div class="ui"><script>const m = raw.match(/<opt_sel>([\s\S]*?)<\/opt_sel>/i)\nconst lines = m[1].split("\n")</script></div>'
+  assert.deepEqual(otherChoices(drawn, ['opt_sel']).choices, [])
+  const raw = '正文\n<opt_sel>\n1. 推门进去\n2. 转身离开\n</opt_sel>'
+  assert.deepEqual(choicesByName(raw, ['opt_sel']), ['推门进去', '转身离开'])
+  assert.deepEqual(choicesByName('正文\nA. 甲\nB. 乙\nC. 丙', ['opt_sel']), [], 'not the usual formats')
+  assert.deepEqual(choicesByName(raw, []), [])
+})
+
+test('选项的类名: an element with others of its kind inside is one choice, whole', () => {
+  const html = '正文<div class="list"><div class="choice-item"><div class="num">A</div><div class="text">走左边</div></div><div class="choice-item"><div class="num">B</div><div class="text">走右边</div></div></div>'
+  const { choices, text } = otherChoices(html, ['choice-item'])
+  assert.deepEqual(choices, ['走左边', '走右边'])
+  assert.equal(text, '正文<div class="list"></div>')
 })

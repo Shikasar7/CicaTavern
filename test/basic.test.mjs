@@ -361,3 +361,12 @@ test('a block the thinking only names takes no story with it (「结尾 <choices
   assert.equal(read.slice(read.indexOf('</think_mist~>')), reply.slice(reply.indexOf('</think_mist~>')))
   assert.equal(quietMentions('没有思考，<b>照旧</b>'), '没有思考，<b>照旧</b>')
 })
+
+test('防重复: on by default, its rule in the every-turn rules and a point of the self check; off leaves both out', () => {
+  const on = cleanBasic({})
+  assert.equal(on.repetition, 'on')
+  assert.match(basicRules(on), /^防重复：每轮换一种写法/m)
+  assert.match(basicRules({ ...on, selfCheck: 'on' }), /开头、结尾、小动作和比喻有没有照搬前几轮/)
+  const off = cleanBasic({ repetition: 'off', selfCheck: 'on' })
+  assert.doesNotMatch(basicRules(off), /防重复|照搬前几轮/)
+})

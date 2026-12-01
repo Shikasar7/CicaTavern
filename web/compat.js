@@ -84,9 +84,23 @@ const REMOTE_PAGE = /\.load\(\s*["'`]https?:\/\/|fetch\(\s*["'`]https?:\/\/[^"'`
  * template takes them as globals without naming them the way the tests look for.
  */
 export function libraryTags(body, script = false) {
-  if (!librariesAllowed) return ''
+  const map = schemaRegistrarMap(body)
+  if (!librariesAllowed) return map
   const remote = REMOTE_PAGE.test(body)
-  return LIBRARIES.filter(lib => lib.test.test(body) || (remote && lib.always) || (script && lib.script)).flatMap(lib => lib.tags).join('')
+  return map + LIBRARIES.filter(lib => lib.test.test(body) || (remote && lib.always) || (script && lib.script)).flatMap(lib => lib.tags).join('')
+}
+
+// MVU's schema registrar (StageDog's mvu_zod.js), where a card's program imports it from: here the server keeps the
+// story's variables to the card's rules (server/schema.mjs), so on the page registering them does nothing.
+const MVU_ZOD = /https?:\/\/[^\s'"`()<>\\]+\/mvu_zod(?:\.min)?\.js\b/g
+const MVU_ZOD_HERE = `data:text/javascript,${encodeURIComponent('export const registerMvuSchema = () => {}; export default { registerMvuSchema }')}`
+
+/** An import map sending the addresses `body` imports mvu_zod.js from to the stand-in; '' when it has none. */
+function schemaRegistrarMap(body) {
+  const urls = [...new Set(String(body).match(MVU_ZOD) ?? [])]
+  if (!urls.length) return ''
+  const imports = Object.fromEntries(urls.map(url => [url, MVU_ZOD_HERE]))
+  return `<script type="importmap">${JSON.stringify({ imports }).replace(/</g, '\\u003c')}</script>`
 }
 
 /**
@@ -162,6 +176,33 @@ function saveFrameStorage(cardId, key, value) {
   if (value === null) delete own[key]
   else own[String(key)] = String(value)
   writeJson(STORAGE_KEY, { ...all, cards: { ...(all.cards ?? {}), [cardId]: own } })
+}
+
+// How much of its floors' variables a message frame gets (app.js frameContextFor). A card that keeps a big state (a map,
+// a cast, a world: 200 KB a floor) gave the latest frames twenty floors of it, 4 MB written into each frame and cloned
+// over again inside it, for floors no card reads the variables of. Past this a floor further back comes with its
+// message only (getChatMessages gives it empty `data`).
+export const FRAME_STATE_CHARS = 600_000
+const stateChars = new WeakMap()
+function stateSize(state) {
+  if (!state || typeof state !== 'object') return 0
+  let size = stateChars.get(state)
+  if (size === undefined) stateChars.set(state, (size = JSON.stringify(state).length))
+  return size
+}
+
+/** Which of `floors` (indexes into chat.path) carry their variables: `near` always (its own, the latest), the rest newest first while they fit. */
+export function floorsWithState(chat, floors, near) {
+  const out = new Set(near.filter(i => floors.includes(i)))
+  let used = 0
+  for (const i of out) used += stateSize(chat.path[i]?.state)
+  for (const i of [...floors].sort((a, b) => b - a)) {
+    if (out.has(i)) continue
+    used += stateSize(chat.path[i]?.state)
+    if (used > FRAME_STATE_CHARS) break
+    out.add(i)
+  }
+  return out
 }
 
 /**
@@ -319,6 +360,56 @@ function shimMain(ctx, makeFetch, olderLorebooks, indexedDb) {
     })
   // IndexedDB, which an opaque-origin frame is refused: one of its own, kept by the page (frame-idb.js).
   if (indexedDb) indexedDb({ call, frame: ctx.frame })
+  // navigator.locks, which an opaque-origin frame has but may not use ("Access to the Locks API is denied"): locks held
+  // within this frame, as a card's program takes one to keep two of its own steps apart (魂穿古代当神豪's 抽取绑定礼).
+  try {
+    const held = new Map() // name → { mode, count }
+    const waiting = []
+    const free = (name, mode) => {
+      const now = held.get(name)
+      return !now || (mode === 'shared' && now.mode === 'shared')
+    }
+    const pump = () => {
+      for (let i = 0; i < waiting.length; i++) {
+        if (!free(waiting[i].name, waiting[i].mode)) continue
+        waiting.splice(i--, 1)[0].start()
+      }
+    }
+    const request = (name, ...rest) => {
+      const callback = rest.pop()
+      const options = rest[0] || {}
+      const mode = options.mode === 'shared' ? 'shared' : 'exclusive'
+      return new Promise((resolve, reject) => {
+        if (typeof callback !== 'function') return reject(new TypeError('callback is not a function'))
+        if (options.signal?.aborted) return reject(options.signal.reason)
+        const start = () => {
+          const now = held.get(name)
+          held.set(name, { mode, count: (now?.count ?? 0) + 1 })
+          Promise.resolve()
+            .then(() => callback({ name, mode }))
+            .then(resolve, reject)
+            .finally(() => {
+              const left = held.get(name)
+              if (left && left.count > 1) left.count--
+              else held.delete(name)
+              pump()
+            })
+        }
+        if (free(name, mode) && !waiting.some(item => item.name === name)) return start()
+        // Held already: ifAvailable gets null at once, as the real one does.
+        if (options.ifAvailable) return Promise.resolve().then(() => callback(null)).then(resolve, reject)
+        waiting.push({ name, mode, start })
+        options.signal?.addEventListener('abort', () => {
+          const at = waiting.findIndex(item => item.start === start)
+          if (at < 0) return
+          waiting.splice(at, 1)
+          reject(options.signal.reason)
+        })
+      })
+    }
+    const query = async () => ({ held: [...held].map(([name, { mode }]) => ({ name, mode })), pending: waiting.map(({ name, mode }) => ({ name, mode })) })
+    Object.defineProperty(navigator, 'locks', { value: { request, query }, configurable: true })
+  } catch {}
   window.addEventListener('message', event => {
     if (event.source !== host) return
     const data = event.data
@@ -344,8 +435,14 @@ function shimMain(ctx, makeFetch, olderLorebooks, indexedDb) {
         // The floors near the end, merged over what this frame has (floors past the new end go).
         const byId = new Map((ctx.messages || []).filter(m => m.message_id <= ctx.lastId).map(m => [m.message_id, m]))
         for (const m of fresh.messages) {
-          byId.set(m.message_id, m)
-          messageVars.set(m.message_id, mvuShape(m.state))
+          // A floor sent without its variables (over the budget, app.js floorsWithState) keeps the ones it had here.
+          if ('state' in m) {
+            byId.set(m.message_id, m)
+            messageVars.put(m.message_id, m.state)
+          } else {
+            const before = byId.get(m.message_id)
+            byId.set(m.message_id, before && 'state' in before ? { ...m, state: before.state } : m)
+          }
         }
         ctx.messages = [...byId.values()].sort((a, b) => a.message_id - b.message_id)
         chat.length = 0
@@ -498,9 +595,36 @@ function shimMain(ctx, makeFetch, olderLorebooks, indexedDb) {
   // (`vars.stat_data.x` and `vars.x`) so MVU and plain cards both find it.
   const MVU_KEYS = ['stat_data', 'display_data', 'delta_data', 'initialized_lorebooks']
   const mvuShape = state => ({ ...clone(state || {}), stat_data: clone(state || {}), display_data: clone(state || {}), delta_data: {}, initialized_lorebooks: {} })
-  const messageVars = new Map((ctx.messages || []).map(m => [m.message_id, mvuShape(m.state)]))
-  messageVars.set(ctx.messageId, mvuShape(ctx.vars.message))
-  messageVars.set(ctx.lastId, mvuShape(ctx.vars.latest))
+  // Each floor's variables, put in MVU's shape when first read: a frame of a long chat gets several floors of what can be a
+  // big state, and cloning each three times as the frame opened was most of what opening it cost. `put` keeps a floor's
+  // state as it came, `set` a shape made already (a card's own write).
+  const messageVars = (() => {
+    const shaped = new Map()
+    const plain = new Map()
+    return {
+      has: id => shaped.has(id) || plain.has(id),
+      get: id => {
+        if (!shaped.has(id) && plain.has(id)) {
+          shaped.set(id, mvuShape(plain.get(id)))
+          plain.delete(id)
+        }
+        return shaped.get(id)
+      },
+      set: (id, value) => {
+        plain.delete(id)
+        shaped.set(id, value)
+      },
+      put: (id, state) => {
+        shaped.delete(id)
+        plain.set(id, state)
+      },
+      delete: id => Boolean(plain.delete(id) | shaped.delete(id)),
+      keys: () => [...new Set([...shaped.keys(), ...plain.keys()])],
+    }
+  })()
+  for (const m of ctx.messages || []) messageVars.put(m.message_id, m.state)
+  messageVars.put(ctx.messageId, ctx.vars.message)
+  messageVars.put(ctx.lastId, ctx.vars.latest)
   // Chat variables: the latest state (as MVU cards read it there too) under what the card saved for this chat.
   let chatExtras = clone(ctx.vars.chat || {})
   const chatShape = () => merge(mvuShape(ctx.vars.latest), chatExtras)
@@ -531,11 +655,15 @@ function shimMain(ctx, makeFetch, olderLorebooks, indexedDb) {
   const saveState = state => {
     pendingState = state
     clearTimeout(stateTimer)
-    stateTimer = setTimeout(() => {
-      const next = pendingState
-      pendingState = null
-      call('state', { state: next }).catch(error => console.warn('[酒馆] 变量没有保存：', error.message)) // i18n-ignore: for the card's scripts, inside its frame
-    }, 250)
+    stateTimer = setTimeout(flushState, 250)
+  }
+  /** The state still waiting to be saved, saved now. */
+  async function flushState() {
+    clearTimeout(stateTimer)
+    if (!pendingState) return
+    const next = pendingState
+    pendingState = null
+    await call('state', { state: next }).catch(error => console.warn('[酒馆] 变量没有保存：', error.message)) // i18n-ignore: for the card's scripts, inside its frame
   }
   const messageIdOf = id => {
     if (id === undefined || id === 'latest') return ctx.lastId
@@ -723,8 +851,12 @@ function shimMain(ctx, makeFetch, olderLorebooks, indexedDb) {
       throw error
     }
   }
-  // Rejects on a command this app does not run, so the card takes its own way round.
-  const triggerSlash = command => call('slash', { command: String(command ?? '') })
+  // Rejects on a command this app does not run, so the card takes its own way round. Variables written just before are
+  // saved first: a /trigger right after a card's write (its opening) sends the turn from them.
+  const triggerSlash = async command => {
+    await flushState()
+    return call('slash', { command: String(command ?? '') })
+  }
 
   // ── Writing messages ──
   // { message_id, message?, data?, swipe_id? }: an unplayed chat's opening switched to another of the
@@ -883,7 +1015,13 @@ function shimMain(ctx, makeFetch, olderLorebooks, indexedDb) {
     createChatMessages: async messages => {
       const list = (Array.isArray(messages) ? messages : []).filter(m => m && typeof m.message === 'string')
       if (!list.length) return
-      if (list.every(m => m.role === 'user')) return call('input', { text: list.map(m => m.message).join('\n\n') })
+      await flushState()
+      if (list.every(m => m.role === 'user')) {
+        const text = list.map(m => m.message).join('\n\n')
+        await call('input', { text })
+        waitForTurn(text)
+        return
+      }
       return call('createMessages', { messages: list.map(m => ({ role: m.role === 'user' ? 'user' : 'assistant', text: m.message })) })
     },
     // Only the last messages, folded away as 回滚 does (they can be brought back).
@@ -1040,6 +1178,52 @@ function shimMain(ctx, makeFetch, olderLorebooks, indexedDb) {
   // Floor ids as indexes, as SillyTavern's chat array has them (floors not handed to this frame stay empty).
   const chat = []
   for (const m of ctx.messages || []) chat[m.message_id] = { name: m.name, is_user: m.role === 'user', is_system: false, mes: m.message }
+
+  // The player's message a card added (createChatMessages): SillyTavern puts it at the end of the chat, a floor of its
+  // own with the latest floor's variables; here it waits in the input box until the card's /trigger sends it as the
+  // turn. Till the chat has it, this frame reads it as that floor: a card's opening checks its message is there, and
+  // has taken the variables, before it asks for the reply (魂穿古代当神豪). { id, text, before: the last floor without it }
+  let waiting = null
+  function waitForTurn(text) {
+    dropWaiting()
+    waiting = { id: ctx.lastId + 1, text, before: ctx.lastId }
+    showWaiting()
+  }
+  function showWaiting() {
+    const { id, text, before } = waiting
+    const name = ctx.names?.user ?? ''
+    // The floor before's variables as this frame has them, the card's own write a moment ago included.
+    const inherited = messageVars.get(before) ?? mvuShape(ctx.vars.latest)
+    ctx.messages = [...(ctx.messages || []).filter(m => m.message_id < id), { message_id: id, name, role: 'user', message: text, state: clone(inherited.stat_data ?? {}) }]
+    messageVars.set(id, clone(inherited))
+    chat[id] = { name, is_user: true, is_system: false, mes: text }
+    ctx.lastId = id
+  }
+  function dropWaiting() {
+    if (waiting && ctx.lastId === waiting.id) {
+      ctx.messages = (ctx.messages || []).filter(m => m.message_id !== waiting.id)
+      messageVars.delete(waiting.id)
+      chat.length = waiting.id
+      ctx.lastId = waiting.before
+    }
+    waiting = null
+  }
+  window.addEventListener('message', event => {
+    if (event.source !== host || !waiting) return
+    const data = event.data
+    // Another text in the input box (the player's own, or another card's): the message is no longer waiting there.
+    // Emptied, it was sent: the chat shows it as its own floor soon.
+    if (data && typeof data.agentTavernInput === 'string' && data.agentTavernInput && data.agentTavernInput !== waiting.text) dropWaiting()
+    if (data && data.agentTavernChat && typeof data.agentTavernChat === 'object') {
+      // Sent: the chat has its floor now. Not yet (another write to the latest floor): it is still the floor after.
+      if (ctx.lastId >= waiting.id) waiting = null
+      else {
+        waiting.before = ctx.lastId
+        waiting.id = ctx.lastId + 1
+        showWaiting()
+      }
+    }
+  })
   // Cards read `characters[characterId]`; characterId is this card's id here, not an index, so the card sits under both.
   const characters = [helper.getCharData()]
   if (ctx.cardId) characters[ctx.cardId] = characters[0]
@@ -1151,7 +1335,13 @@ function shimMain(ctx, makeFetch, olderLorebooks, indexedDb) {
       const message = document.createElement('div')
       message.className = 'mes last_mes'
       message.setAttribute('is_user', 'false')
-      message.setAttribute('mesid', String(ctx.lastId ?? 0))
+      // The latest floor that is not the player's: in SillyTavern their message has a .mes of its own below the reply, so a
+      // script that puts itself under the latest reply still finds it while the player's message waits for one.
+      const shownFloor = () => {
+        for (let id = ctx.lastId ?? 0; id > 0; id--) if ((ctx.messages || []).find(m => m.message_id === id)?.role !== 'user') return id
+        return 0
+      }
+      message.setAttribute('mesid', String(shownFloor()))
       stubText.className = 'mes_text'
       message.append(stubText)
       stub.append(message)
@@ -1161,7 +1351,7 @@ function shimMain(ctx, makeFetch, olderLorebooks, indexedDb) {
       document.addEventListener('readystatechange', place)
       // The chat moved on: the latest floor is another.
       window.addEventListener('message', event => {
-        if (event.source === host && event.data?.agentTavernChat) message.setAttribute('mesid', String(ctx.lastId ?? 0))
+        if (event.source === host && event.data?.agentTavernChat) message.setAttribute('mesid', String(shownFloor()))
       })
     }
     /** Something a script put in the stand-in chat (only the empty message there counts for nothing). */

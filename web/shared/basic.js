@@ -64,6 +64,7 @@ export const BASIC_OPTIONS = Object.freeze({
   pace: ['natural', 'slow', 'steady', 'fast'],
   impersonation: ['off', 'standard', 'strict'],
   knowledge: ['off', 'on'],
+  repetition: ['off', 'on'],
   selfCheck: ['off', 'on'],
   themes: ['standard', 'open'],
   jailbreak: ['off', 'soft', 'strong'],
@@ -79,6 +80,7 @@ export const BASIC_DEFAULTS = Object.freeze({
   pace: 'natural',
   impersonation: 'standard',
   knowledge: 'on',
+  repetition: 'on',
   selfCheck: 'off',
   themes: 'standard',
   jailbreak: 'off',
@@ -342,12 +344,74 @@ function blockItems(body) {
   return (marked.length ? marked : lines).map(line => tidy(line.replace(LETTER, ''))).filter(Boolean)
 }
 
+const escapeName = name => name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+
 /**
- * The reply's choices in another format, and its text without them.
+ * 选项的标签名或类名 a preset names (presets.mjs cleanChoiceNames): the last <name>…</name> in the reply, one choice to a
+ * line, or else the elements whose class has the name, one choice each. Wherever they are, outside the thinking: the
+ * player said these are the choices. → { items, cut: [start, end][] } or null.
+ */
+function namedChoices(source, names) {
+  // Not in the thinking, nor in the code or styles of a page a display regex drew (its script looks for the tag too).
+  const open = source.replace(REASONING, blankOut).replace(/<(script|style)\b[\s\S]*?(?:<\/\1\s*>|$)/gi, blankOut)
+  for (const name of names) {
+    const tag = escapeName(name)
+    const blocks = [...open.matchAll(new RegExp(`<${tag}(?:\\s[^<>]*)?>([\\s\\S]*?)(?:</${tag}\\s*>|$)`, 'gi'))]
+    const block = blocks.at(-1)
+    if (block) {
+      const items = source.slice(block.index, block.index + block[0].length).replace(/^<[^<>]*>/, '').replace(new RegExp(`</${tag}\\s*>$`, 'i'), '')
+        .split(/\n|<br\s*\/?>/i).map(line => tidy(optionWords(line).replace(BULLET, ''))).filter(item => HAS_WORD.test(item))
+      if (items.length) return { items, cut: [[block.index, block.index + block[0].length]] }
+    }
+  }
+  for (const name of names) {
+    // <div class="choice">…</div>: to the closing tag that matches it, others of its kind inside it counted
+    // (<div class="choice"><div class="num">A</div><div class="text">走左边</div></div> is one choice).
+    const opening = new RegExp(`<([A-Za-z][\\w-]*)\\b[^<>]*\\bclass\\s*=\\s*(["'])(?:[^"']*\\s)?${escapeName(name)}(?:\\s[^"']*)?\\2[^<>]*>`, 'gi')
+    const found = []
+    for (const match of open.matchAll(opening)) {
+      if (found.length && match.index < found.at(-1)[1]) continue // inside the one before
+      const end = elementEnd(open, match[1], match.index + match[0].length)
+      if (end < 0) break
+      found.push([match.index, end])
+    }
+    const items = found.map(([start, end]) => tidy(optionWords(source.slice(start, end).replace(/<[^<>]*>/g, ' ')).replace(BULLET, '').replace(/^[A-Ia-i1-9]\s+(?=\S)/, ''))).filter(item => HAS_WORD.test(item))
+    if (items.length && items.length === found.length) return { items, cut: found }
+  }
+  return null
+}
+
+/** Where the element of `tag` whose inside starts at `from` ends (past its closing tag), or -1 when it is not closed. */
+function elementEnd(text, tag, from) {
+  const tags = new RegExp(`<(/?)${escapeName(tag)}\\b[^<>]*>`, 'gi')
+  tags.lastIndex = from
+  let depth = 1
+  for (let match = tags.exec(text); match; match = tags.exec(text)) {
+    if (match[1]) depth--
+    else if (!/\/\s*>$/.test(match[0])) depth++
+    if (!depth) return match.index + match[0].length
+  }
+  return -1
+}
+
+/** Only the choices the preset's 选项的标签名或类名 find (namedChoices), at most MAX_CHOICES; [] when they find none. */
+export function choicesByName(text, names = []) {
+  return names.length ? (namedChoices(String(text ?? ''), names)?.items ?? []).slice(0, MAX) : []
+}
+
+/**
+ * The reply's choices in another format, and its text without them. `names`: the chat's preset's own 选项的标签名或类名,
+ * read before the rest.
  * @returns {{ choices: string[], text: string }} choices empty when there are none (text unchanged).
  */
-export function otherChoices(text) {
+export function otherChoices(text, names = []) {
   const source = String(text ?? '')
+  const named = names.length ? namedChoices(source, names) : null
+  if (named) {
+    let rest = source
+    for (const [start, end] of [...named.cut].reverse()) rest = rest.slice(0, start) + rest.slice(end)
+    return { choices: named.items.slice(0, MAX), text: rest.trimEnd() }
+  }
   const block = BLOCK.exec(source)
   if (block) {
     const items = blockItems(block[2])

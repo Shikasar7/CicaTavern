@@ -101,6 +101,8 @@ async function filled(root) {
   await put(root, 'worldbooks/bk1.json', { id: 'bk1', name: '雨夜设定', entries: [] })
   await put(root, 'presets/p1.json', { id: 'p1', name: '预设甲', importedAt: '2026-11-01T00:00:00.000Z' })
   await put(root, 'preset-scripts/p1.json', { scripts: [{ id: 's', name: '脚本' }] })
+  await put(root, 'global-scripts.json', { helperList: [{ name: '全局', on: true, kind: 'custom' }], helperReadAt: '', scriptPermissions: { generate: 'allow' } })
+  await put(root, 'global-scripts-text.json', { scripts: [{ id: 'g', name: '全局', content: 'toastr.info(1)' }] })
   await put(root, 'personas.json', { defaultId: 'me', items: [{ id: 'me', name: '阿青', description: '' }, { id: 'p2', name: '阿白', description: '' }], cards: { card1: 'p2' } })
   await put(root, 'regex.json', { scripts: [{ id: 'r1', scriptName: '去括号', findRegex: '/（.*?）/g', replaceString: '' }] })
   await put(root, 'providers.json', { providers: [
@@ -233,6 +235,9 @@ test('keys stay behind unless ticked on import too, and books brought keep the c
   assert.equal(chat.presetId, 'p1')
   assert.deepEqual(chat.bookIds, ['bk1'])
   assert.ok(await has(to.dataRoot, 'preset-scripts/p1.json'))
+  // The global scripts go with the presets' (what they may do too: the player's own).
+  assert.deepEqual((await read(to.dataRoot, 'global-scripts.json')).scriptPermissions, { generate: 'allow' })
+  assert.equal((await read(to.dataRoot, 'global-scripts-text.json')).scripts[0].content, 'toastr.info(1)')
   // No 抽图历史 ticked: the chat's old picture neither in its file nor its folder.
   assert.equal(chat.nodes.n1.media.images[0].history, undefined)
   assert.ok(!(await has(to.dataRoot, 'media/chat1/old.png')))

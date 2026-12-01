@@ -5,7 +5,9 @@
 import YAML from 'yaml'
 import { toBookEntry } from './configure.mjs'
 import { BOOK_RULES, carriedEntries, sourceBlock } from './source.mjs'
-import { DEFAULT_LANGUAGE, LONG_TOKENS, TALK_TOKENS, conditionValue, englishCard, eventConditions, looseJson, ownWords, plainWriting, planLanguage, playerRoot, section, stagesOf, typedValue } from './prompts.mjs'
+import { crossbookEntries, openingBook } from './crossbook.mjs'
+import { bookWorldPath } from '../../web/shared/crossbook.js'
+import { DEFAULT_LANGUAGE, LONG_TOKENS, TALK_TOKENS, conditionValue, englishCard, eventConditions, looseJson, ownWords, plainWriting, planLanguage, playerRoot, section, stagesOf, typedValue, withBookWorld } from './prompts.mjs'
 import { msg } from '../i18n.mjs'
 import { WRITE_REFERENCE_RULES, referenceBlock, userMessage, writingMaterial } from './references.mjs'
 import { creditText } from './structure.mjs'
@@ -924,11 +926,44 @@ const planRulebook = game => cleanRulebook({ level: 'full', ...kitBook(game), ..
  * @param options.credits - cards whose content this one uses, [{ title, author }]: the player answers for it, so the
  *   card is theirs alone, and its notes end by saying where it came from.
  */
-/** @param source - 从小说开始: the book the card is made from; its entries the card did not write go in as they are. */
-export function cardJson(plan, card, { author = '', credits = [], source = null } = {}) {
+/** 穿书: the variable that says which book the player is in, as the plan has it ({ path, initial }); null without one. */
+function bookWorldOf(plan, books) {
+  const path = bookWorldPath(playerRoot(planLanguage(plan)), englishCard(planLanguage(plan)))
+  const variable = plan.tracking?.enabled ? plan.tracking.variables.find(v => v.path === path) : null
+  if (!variable) return null
+  const names = books.map(book => book.name)
+  return { path, initial: names.includes(variable.initial) ? variable.initial : names[0] }
+}
+
+/**
+ * 穿书: each opening starts in the book it is set in. One the plan gave no world of its own, set in another book than
+ * the one the variable starts at (found by the names it uses: openingBook), gets that book as its own starting value;
+ * else the first turn would be told the other book's 梗概.
+ */
+export function withOpeningWorlds(plan, card, books) {
+  const world = bookWorldOf(plan, books)
+  if (!world) return plan
+  const greetings = card.greetings.map((written, i) => {
+    const greeting = plan.greetings?.[i] ?? {}
+    if (Object.hasOwn(greeting.state ?? {}, world.path)) return greeting
+    const found = openingBook(written?.text, books)
+    return found && found !== world.initial ? { ...greeting, state: { ...(greeting.state ?? {}), [world.path]: found } } : greeting
+  })
+  return { ...plan, greetings }
+}
+
+/**
+ * @param source - 从小说开始: the book the card is made from; its entries the card did not write go in as they are.
+ *   穿书: the books (`books`, each with its detail), put in by crossbookEntries.
+ */
+export function cardJson(given, card, { author = '', credits = [], source = null } = {}) {
+  // 穿书: the variable that says which book is there, starting at one of them, whatever the plan was edited to.
+  const plan = source?.books ? withBookWorld(given, source.books.map(book => book.name), planLanguage(given)) : given
   const made = [...card.entries].sort((a, b) => a.order - b.order).map((entry, i) => toBookEntry({ ...entry, content: wrapped(withListedEvents(entry, plan), plan) }, i))
-  const entries = [...made, ...carriedEntries(source, card.entries).map((entry, i) => toBookEntry(entry, made.length + i))]
-  const greetings = card.greetings.map((_, i) => greetingText(plan, card, i)).filter(Boolean)
+  const carried = source?.books ? crossbookEntries(source, card.entries, { world: bookWorldOf(plan, source.books), english: englishCard(planLanguage(plan)) }) : carriedEntries(source, card.entries)
+  const entries = [...made, ...carried.map((entry, i) => toBookEntry(entry, made.length + i))]
+  const opened = source?.books ? withOpeningWorlds(plan, card, source.books) : plan
+  const greetings = card.greetings.map((_, i) => greetingText(opened, card, i)).filter(Boolean)
   const words = stateWords(plan)
   const status = statusSpecOf(plan)
   // A name of the card's own for the player (创作角色卡 asked); none = the one in settings.
@@ -949,7 +984,7 @@ export function cardJson(plan, card, { author = '', credits = [], source = null 
     scenario: '',
     first_mes: form ?? greetings[0] ?? '',
     mes_example: '',
-    creator_notes: [credits.length ? card.creatorNotes.replace(words.creator, '').trim() : card.creatorNotes, userName && words.playerName(userName), usesEjs(plan, card) && words.ejsInfo, credits.length && creditText(credits, englishCard(planLanguage(plan)))].filter(Boolean).join('\n\n'),
+    creator_notes: [credits.length ? card.creatorNotes.replace(words.creator, '').trim() : card.creatorNotes, userName && words.playerName(userName), (usesEjs(plan, card) || carried.some(entry => /^@@if /m.test(entry.content))) && words.ejsInfo, credits.length && creditText(credits, englishCard(planLanguage(plan)))].filter(Boolean).join('\n\n'),
     system_prompt: '',
     post_history_instructions: '',
     alternate_greetings: form ? greetings : greetings.slice(1),

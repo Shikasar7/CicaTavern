@@ -90,6 +90,74 @@ test("a script's frame: its own variables as shipped, the chat's preset, SillyTa
   assert.deepEqual(posted.filter(m => m.op === 'preset').map(m => m.args.name), ['in_use'])
 })
 
+test("a card's opening in a script's frame: its variables saved first, its message the next floor until the turn is sent, locks", async () => {
+  // The page: answers every call at once, and says what it is told to (agentTavernInput, agentTavernChat).
+  const listeners = []
+  const posted = []
+  const host = {
+    postMessage(message) {
+      posted.push(message)
+      if (message.agentTavernCall) queueMicrotask(() => tell({ agentTavernReply: message.agentTavernCall, id: message.id, ok: true }))
+    },
+  }
+  const tell = data => listeners.forEach(fn => fn({ source: host, data }))
+  const context = frameWindow()
+  Object.assign(context, {
+    parent: host,
+    top: host,
+    addEventListener: (type, fn) => type === 'message' && listeners.push(fn),
+    // What an opaque-origin frame has: there, and refused.
+    navigator: { userAgent: 'node', locks: { request: () => Promise.reject(new Error('Access to the Locks API is denied in this context.')) } },
+  })
+  const start = { 开局: '未确认' }
+  const tag = frameShim({ names: { user: '你', char: 'x' }, frame: 'f1', scriptFrame: '运行与界面', vars: { latest: start }, viewport: { height: 800, width: 1200 }, events: {}, messages: [{ message_id: 0, name: 'x', role: 'assistant', message: '<!-- opening -->', state: start }], lastId: 0 })
+  vm.runInContext(tag.replace(/^<script>/, '').replace(/<\\?\/script>$/, ''), context, { timeout: 5000 })
+  const read = code => JSON.parse(vm.runInContext(`JSON.stringify(${code})`, context))
+
+  // As 魂穿古代当神豪 opens: the state on the opening's floor, then the player's message, which it reads back.
+  await vm.runInContext(`(async () => {
+    await updateVariablesWith(v => ({ ...v, stat_data: { 开局: '已确认' } }), { type: 'message', message_id: 0 })
+    await createChatMessages([{ role: 'user', message: '开局资料' }])
+  })()`, context)
+  assert.deepEqual(posted.filter(m => m.agentTavernCall).map(m => m.op), ['state', 'input'], 'the state saved before the message goes')
+  assert.deepEqual(JSON.parse(JSON.stringify(posted.find(m => m.op === 'input').args)), { text: '开局资料' })
+  assert.equal(read('getLastMessageId()'), 1)
+  assert.deepEqual(read('getChatMessages(1).map(m => [m.role, m.message])'), [['user', '开局资料']])
+  assert.equal(read("getVariables({ type: 'message', message_id: 1 }).stat_data.开局"), '已确认', 'the floor before\'s variables, its own write included')
+  assert.equal(read('SillyTavern.getContext().chat[1].is_user'), true)
+
+  // The latest floor written again before the turn: the message is still the floor after it.
+  tell({ agentTavernChat: { lastId: 0, messages: [{ message_id: 0, name: 'x', role: 'assistant', message: '<!-- opening -->', state: { 开局: '已确认' } }], latest: { 开局: '已确认' } } })
+  assert.equal(read('getLastMessageId()'), 1)
+  // Sent (the input box emptied): it stays till the chat has it as its own floor, then it is that floor.
+  tell({ agentTavernInput: '' })
+  assert.equal(read('getLastMessageId()'), 1)
+  tell({ agentTavernChat: { lastId: 1, messages: [{ message_id: 1, name: '你', role: 'user', message: '开局资料', state: { 开局: '已确认' } }], latest: { 开局: '已确认' } } })
+  assert.deepEqual(read('[getLastMessageId(), getChatMessages(1)[0].message]'), [1, '开局资料'])
+
+  // Another text in the input box: a message waiting there is no longer the next floor.
+  await vm.runInContext("createChatMessages([{ role: 'user', message: '第二句' }])", context)
+  assert.equal(read('getLastMessageId()'), 2)
+  tell({ agentTavernInput: '玩家自己改了' })
+  assert.equal(read('getLastMessageId()'), 1)
+
+  // navigator.locks, refused in such a frame, works within it.
+  const locks = await vm.runInContext(`(async () => {
+    let inner
+    const name = await navigator.locks.request('首幕', async lock => {
+      inner = await navigator.locks.request('首幕', { ifAvailable: true }, other => other)
+      return lock.name
+    })
+    const order = []
+    await Promise.all([
+      navigator.locks.request('队', async () => { await new Promise(r => setTimeout(r, 20)); order.push(1) }),
+      navigator.locks.request('队', async () => { order.push(2) }),
+    ])
+    return JSON.stringify({ name, inner, order, after: await navigator.locks.query() })
+  })()`, context)
+  assert.deepEqual(JSON.parse(locks), { name: '首幕', inner: null, order: [1, 2], after: { held: [], pending: [] } })
+})
+
 test('the server sandbox lacks just what th-api says it lacks', async t => {
   const model = createServer((req, res) => res.end('{}'))
   await new Promise(resolve => model.listen(0, '127.0.0.1', resolve))
@@ -161,4 +229,46 @@ test("a message's frame: SillyTavern's window is the page's, the frame grows wit
   Object.assign(context, { innerWidth: 360, innerHeight: 2000 })
   vm.runInContext(tag.replace(/^<script>/, '').replace(/<\\?\/script>$/, ''), context, { timeout: 5000 })
   assert.equal(vm.runInContext('JSON.stringify([parent.innerWidth, parent.innerHeight])', context), '[1200,800]')
+})
+
+test("a frame's floors: their variables read as before, a floor sent without them reads empty, a card's write stays", () => {
+  const tag = frameShim({ names: { user: '你', char: 'x' }, frame: 'f3', vars: { latest: { 好感: 5 }, message: { 好感: 5 } }, viewport: { height: 800, width: 1200 }, events: {}, messageId: 4, lastId: 4,
+    messages: [
+      { message_id: 1, name: 'x', role: 'assistant', message: '很早的一楼' },
+      { message_id: 2, name: 'x', role: 'assistant', message: '前一楼', state: { 好感: 3 } },
+      { message_id: 3, name: '你', role: 'user', message: '嗯', state: { 好感: 3 } },
+      { message_id: 4, name: 'x', role: 'assistant', message: '最新', state: { 好感: 5 } },
+    ] })
+  const context = frameWindow()
+  vm.runInContext(tag.replace(/^<script>/, '').replace(/<\\?\/script>$/, ''), context, { timeout: 5000 })
+  const read = code => JSON.parse(vm.runInContext(`JSON.stringify(${code})`, context))
+  assert.equal(read("getVariables({ type: 'message', message_id: 2 }).stat_data.好感"), 3)
+  assert.equal(read("getVariables({ type: 'message', message_id: 2 }).好感"), 3, 'both ways, as MVU and plain cards read it')
+  assert.equal(read("getVariables({ type: 'message', message_id: 'latest' }).stat_data.好感"), 5)
+  assert.deepEqual(read("getVariables({ type: 'message', message_id: 1 }).stat_data"), {})
+  assert.deepEqual(read("getChatMessages('1-4').map(m => [m.message_id, m.data.stat_data.好感 ?? null])"), [[1, null], [2, 3], [3, 3], [4, 5]])
+  vm.runInContext("insertOrAssignVariables({ 记号: '甲' }, { type: 'message', message_id: 2 })", context)
+  assert.equal(read("getVariables({ type: 'message', message_id: 2 }).记号"), '甲')
+  assert.equal(read("getVariables({ type: 'message', message_id: 2 }).好感"), 3)
+})
+
+test("a frame told of the chat again: a floor sent without its variables (over the budget) keeps the ones it had", () => {
+  const listeners = []
+  const host = { postMessage() {} }
+  const tell = data => listeners.forEach(fn => fn({ source: host, data }))
+  const context = frameWindow()
+  Object.assign(context, { parent: host, top: host, addEventListener: (type, fn) => type === 'message' && listeners.push(fn) })
+  const tag = frameShim({ names: { user: '你', char: 'x' }, frame: 'f9', scriptFrame: '面板', vars: { latest: { 好感: 5 } }, viewport: { height: 800, width: 1200 }, events: {}, messageId: 2, lastId: 2,
+    messages: [{ message_id: 2, name: 'x', role: 'assistant', message: '这一楼', state: { 好感: 5 } }] })
+  vm.runInContext(tag.replace(/^<script>/, '').replace(/<\\?\/script>$/, ''), context, { timeout: 5000 })
+  const read = code => JSON.parse(vm.runInContext(`JSON.stringify(${code})`, context))
+  assert.equal(read("getVariables({ type: 'message', message_id: 2 }).stat_data.好感"), 5)
+  // A turn on: floor 2 comes again among the last ones, without its variables; the new floors with theirs.
+  tell({ agentTavernChat: { lastId: 4, messages: [
+    { message_id: 2, name: 'x', role: 'assistant', message: '这一楼' },
+    { message_id: 3, name: '你', role: 'user', message: '嗯', state: { 好感: 6 } },
+    { message_id: 4, name: 'x', role: 'assistant', message: '最新', state: { 好感: 6 } },
+  ], latest: { 好感: 6 } } })
+  assert.equal(read("getVariables({ type: 'message', message_id: 2 }).stat_data.好感"), 5, 'its own variables, not emptied')
+  assert.equal(read("getVariables({ type: 'message', message_id: 4 }).stat_data.好感"), 6)
 })

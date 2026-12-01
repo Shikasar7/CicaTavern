@@ -17,7 +17,8 @@ import { EFFECTS, EVENT_RATES, VARIABLE_TEMPLATES, bookValue, cleanPath, cleanSt
 import { splitPath } from '/shared/vars.js'
 import { layoutTakes, statusBar } from '/status.js'
 import { REFERENCE_FILES, cutShort, cutShortNote, referenceBody, referenceChips } from '/talk.js'
-import { novelDigest, novelFile, novelPick, novelTop } from '/novel-read.js'
+import { TIER_HINTS, novelDigest, novelFile, novelPick, novelTop, readModelContext, readModelPicker, rememberReadModel, tierButtons } from '/novel-read.js'
+import { MAX_CROSSBOOKS, MOST_HITS, TYPICAL_HITS, crossbookTotals } from '/shared/crossbook.js'
 import { historyStrip } from '/draw-choice.js'
 
 // On a phone the keyboard's Enter key starts a new line (it has no Shift+Enter); the button sends.
@@ -207,6 +208,14 @@ export async function pngOf(url) {
   return canvas.toDataURL('image/png')
 }
 
+// The start page's sources (sourceTile): a clip, an open book, a stack of pages, two books with a way between them.
+const SOURCE_ICONS = {
+  file: '<svg viewBox="0 0 24 24"><path d="M15.5 6.5 8 14a2.1 2.1 0 0 0 3 3l7.8-7.8a4 4 0 0 0-5.7-5.7L5.4 11.2a6 6 0 0 0 8.5 8.5l6.6-6.6"/></svg>',
+  novel: '<svg viewBox="0 0 24 24"><path d="M3 5.5c2.7-1 5.7-.8 9 1v13c-3.3-1.8-6.3-2-9-1zM21 5.5c-2.7-1-5.7-.8-9 1v13c3.3-1.8 6.3-2 9-1z"/></svg>',
+  book: '<svg viewBox="0 0 24 24"><path d="M5 4.5h11a3 3 0 0 1 3 3v12H8a3 3 0 0 1-3-3zM5 16.5a3 3 0 0 1 3-3h11M9 8.5h6"/></svg>',
+  cross: '<svg viewBox="0 0 24 24"><path d="M3 6.5h6v12H3zM15 6.5h6v12h-6zM9.5 12.5h5M12.5 10l2.5 2.5-2.5 2.5"/></svg>',
+}
+
 /**
  * @param deps - { api, el, toast, guard, openProviders, onCardSaved, startChatWith, makeVisualNovel(cardId, places),
  *   pickDraw(options) (web/draw-choice.js: the 画图方式 and model for the avatar), openTrial(cardId, { changed }) (试玩体检) }
@@ -329,6 +338,14 @@ export function initForge({ api, el, toast, guard, saveDownload = null, exportPa
         view.file,
       ]),
     )
+  }
+
+  /** One of the places a card can start from, on the start page: its picture, its name and a line on what it does. */
+  function sourceTile(icon, name, about, onclick) {
+    return el('button', { type: 'button', class: 'forge-source', onclick }, [
+      el('span', { class: 'forge-source-icon', 'aria-hidden': 'true', html: SOURCE_ICONS[icon] }),
+      el('span', { class: 'forge-source-text' }, [el('b', { text: name }), el('span', { text: about })]),
+    ])
   }
 
   function attachButton() {
@@ -595,6 +612,8 @@ export function initForge({ api, el, toast, guard, saveDownload = null, exportPa
 
   const openNovel = guard(async () => {
     state.novel = await api('/api/novel')
+    // 用哪个模型读: the 辅助模型, the default and the one picked last, up front.
+    state.readPick = await readModelContext(api)
     state.novelOpen = true
     redrawHome()
     pollNovel()
@@ -615,6 +634,7 @@ export function initForge({ api, el, toast, guard, saveDownload = null, exportPa
     state.homeReading = ''
     state.novelOpen = false
     state.bookPick = null
+    state.cross = null
     clearTimeout(state.novelPoll)
     apply(draft)
   })
@@ -628,22 +648,34 @@ export function initForge({ api, el, toast, guard, saveDownload = null, exportPa
     const novel = state.novel?.novel
     const head = el('div', { class: 'forge-novel-head' }, [
       el('button', { type: 'button', class: 'btn ghost small', text: t`← 返回`, onclick: closeNovel }),
-      el('h3', { class: 'forge-hero', text: t`从小说开始` }),
+      // From 穿书: one more book for its list, not a card of its own.
+      el('h3', { class: 'forge-hero', text: state.cross ? t`读一本书，加进穿书` : t`从小说开始` }),
     ])
     if (!novel) {
       return el('div', { class: 'forge-home' }, [head, el('div', { class: 'book-novel' }, [
-        el('p', { text: t`把一部小说整本读完，照着它做一张卡。原文不会每轮都发给向导：先一段一段读，记下人物、地点、势力、物品、设定和发生过的大事，再写一份全书梗概，向导照着梗概和你聊。` }),
+        el('p', { text: state.cross
+          ? t`把一部小说整本读完，存成世界书，加进穿书的书单。先一段一段读，记下人物、地点、势力、物品、设定和发生过的大事，再写一份全书梗概：穿书卡每轮靠梗概知道这本书讲什么。`
+          : t`把一部小说整本读完，照着它做一张卡。原文不会每轮都发给向导：先一段一段读，记下人物、地点、势力、物品、设定和发生过的大事，再写一份全书梗概，向导照着梗概和你聊。` }),
         el('p', { class: 'hint', text: t`选一个文本文件（txt、md，UTF-8 和 GBK 都认，最多 1000 万字）。选了只是切好段、估出用量，点「开始抽取」才发送。Word 和 PDF 先另存成 txt。` }),
         el('p', { class: 'hint', text: t`小说的内容只用于自己玩。做出来的卡要公开发布，先确认原作允许。` }),
+        readModelPicker(el, state.readPick, state.readPick?.last, ref => {
+          rememberReadModel(api, state.readPick, ref)
+          redrawHome()
+        }, { fallback: state.readPick?.main, note: t`读书的请求多，挑个便宜快的就行；写卡用的模型在右上角，和这个分开。选了文件后照它估用量，读的时候也能换。` }),
         novelPick(el, guard, async file => novelCall('', { method: 'POST', body: await novelFile(file) })),
       ])])
     }
     const busy = Boolean(novel.job)
     const top = novelTop(el, novel, {
       limit: n => novelCall('', { method: 'PUT', body: { limit: n } }),
-      model: ref => novelCall('', { method: 'PUT', body: { model: ref } }),
+      model: ref => {
+        rememberReadModel(api, state.readPick, ref)
+        return novelCall('', { method: 'PUT', body: { model: ref } })
+      },
       parallel: n => novelCall('', { method: 'PUT', body: { parallel: n } }),
+      auto: on => novelCall('', { method: 'PUT', body: { auto: on } }),
       run: () => novelCall('/run', { method: 'POST' }),
+      redo: list => novelCall('/run', { method: 'POST', body: { redo: list } }),
       runAll: guard(async () => {
         await api('/api/novel', { method: 'PUT', body: { limit: 0 } })
         await novelCall('/run', { method: 'POST' })
@@ -653,7 +685,7 @@ export function initForge({ api, el, toast, guard, saveDownload = null, exportPa
         await novelCall('')
       }),
       drop: () => novelCall('', { method: 'DELETE' }),
-    }, { models: state.models.map(model => ({ id: model.id, label: `${model.group} · ${model.label}` })) })
+    }, { pick: state.readPick })
     const digest = novelDigest(el, novel, {
       write: () => novelCall('/digest', { method: 'POST' }),
       keep: value => novelCall('', { method: 'PUT', body: { digest: value } }),
@@ -666,7 +698,13 @@ export function initForge({ api, el, toast, guard, saveDownload = null, exportPa
       top,
       novel.stage === 'reading' && !busy ? el('p', { class: 'hint forge-novel-note', text: t`不想让后面的剧情进这张卡（比如故事只到某一章为止）：把上面的「只读前几段」填到那里，后面的内容向导就看不到。` }) : null,
       digest,
-      ready ? el('div', { class: 'book-novel' }, [
+      // 穿书: the book read is kept as a worldbook (the next one read would take its place) and joins the list.
+      ready && state.cross ? el('div', { class: 'book-novel' }, [
+        el('div', { class: 'forge-start' }, [
+          el('span', { class: 'hint', text: novel.digest ? t`存成一本世界书（记下的 ${novel.entries.length} 个条目和梗概），加进穿书的书单。` : t`还没有梗概：穿书卡每轮靠梗概知道这本书讲什么，建议先写梗概。` }),
+          el('button', { type: 'button', class: novel.digest ? 'btn primary' : 'btn', disabled: busy, text: t`存成世界书，加进穿书`, onclick: () => addReadNovel() }),
+        ]),
+      ]) : ready ? el('div', { class: 'book-novel' }, [
         idea,
         el('div', { class: 'forge-start' }, [
           el('span', { class: 'hint', text: novel.digest ? t`记下的 ${novel.entries.length} 个条目会跟着这张卡。右上角可以换写卡用的模型。` : t`还没有梗概：向导只看得到名字的清单，建议先写梗概。` }),
@@ -681,23 +719,196 @@ export function initForge({ api, el, toast, guard, saveDownload = null, exportPa
    * book has past that point is neither given to the writer nor put into the card. null for a card with no such book.
    */
   function sourceRow(draft) {
-    const stretches = draft.source?.stretches
-    if (!stretches?.length) return null
+    if (draft.source?.from === 'crossbook') return crossbookRow(draft)
+    if (!draft.source) return null
+    const stretches = draft.source.stretches
     const until = draft.source.until || 0
-    const pick = el('select', { 'aria-label': t`书里的内容带到哪一段为止`, disabled: Boolean(draft.job), onchange: guard(async () => apply(await api(`/api/forge/${draft.id}`, { method: 'PUT', body: { sourceUntil: Number(pick.value) } }))) }, [
+    const pick = stretches?.length ? el('select', { 'aria-label': t`书里的内容带到哪一段为止`, disabled: Boolean(draft.job), onchange: guard(async () => apply(await api(`/api/forge/${draft.id}`, { method: 'PUT', body: { sourceUntil: Number(pick.value) } }))) }, [
       el('option', { value: '0', text: t`全书（读过的 ${stretches.length} 段都带上）`, selected: !until }),
       ...stretches.slice(0, -1).map((title, i) => el('option', { value: String(i + 1), text: title ? t`到第 ${i + 1} 段为止：${title}` : t`到第 ${i + 1} 段为止`, selected: until === i + 1 })),
-    ])
+    ]) : null
     return el('div', { class: 'forge-source-row' }, [
-      el('label', {}, [el('b', { text: t`书里的内容带到哪一段为止` }), pick]),
-      el('p', { class: 'hint', text: until
+      pick ? el('label', {}, [el('b', { text: t`书里的内容带到哪一段为止` }), pick]) : null,
+      pick ? el('p', { class: 'hint', text: until
         ? t`这一段之后才出现的人物、地点和事件不进这张卡，写卡时也不给向导看；前后都出现的，只留到这一段为止记下的内容。`
-        : t`故事只演书的前一部分时，选到那一部分结束的地方：后面的剧情就不会进这张卡，模型也不会提前说出来。` }),
+        : t`故事只演书的前一部分时，选到那一部分结束的地方：后面的剧情就不会进这张卡，模型也不会提前说出来。` }) : null,
+      bookTierRow(draft),
+    ].filter(Boolean))
+  }
+
+  /**
+   * 从小说开始: how much of the book's entries go into the card when it is saved (精简 / 标准 / 详细), and what that
+   * comes to. The guide writes from all of them whatever this says.
+   */
+  function bookTierRow(draft) {
+    const tier = draft.source.tier || 'full'
+    const numbers = draft.source.tiers?.[tier]
+    const setTier = guard(async each => apply(await api(`/api/forge/${draft.id}`, { method: 'PUT', body: { sourceTier: each } })))
+    return el('div', { class: 'forge-book-tier' }, [
+      el('b', { text: t`书里的条目带多少进卡` }),
+      tierButtons(el, tier, setTier, { disabled: Boolean(draft.job), label: t`书里的条目带多少进卡`, titles: BOOK_TIER_HINTS }),
+      el('p', { class: 'hint', text: BOOK_TIER_HINTS[tier] }),
+      numbers ? el('p', { class: 'hint', text: t`这一档：带上 ${count(numbers.entries)} 条、${count(numbers.entryChars)} 字（约 ${count(numbers.entryTokens)} token），排在向导写的后面，提到名字时才发，和向导写的重名的不带。一轮大约 ${count(numbers.eachTokens * TYPICAL_HITS)} token，提到的名字多时最多约 ${count(numbers.eachTokens * MOST_HITS)} token。` }) : null,
+    ].filter(Boolean))
+  }
+  const BOOK_TIER_HINTS = {
+    lean: t`精简：只带主要人物和最要紧的势力、地点、设定，每条截到 200 字。`,
+    standard: t`标准：按出场多少带上一百多条，事件只留主线，每条截到 500 字。`,
+    full: t`详细：书里记下的条目全部原样带上。`,
+  }
+
+  // ─── 穿书 ─────────────────────────────────────────────────────────────
+  // A card from several novels, the player crossing between their worlds (server/forge/crossbook.mjs). Each book is
+  // a worldbook kept here (read by 从小说抽取, here or in 世界书); each goes into the card at a detail picked for it,
+  // and what that comes to is shown as the picks change. state.cross: { picks: [{ bookId, tier }], books (the
+  // worldbooks to pick from), summary (the server's numbers for the picks, in their order), adding }.
+  const count = n => Number(n ?? 0).toLocaleString()
+
+  const openCross = guard(async () => {
+    const books = await api('/api/worldbooks')
+    state.cross = { picks: [], books: books.filter(book => book.entries > 0), summary: null, adding: '' }
+    state.novelOpen = false
+    state.bookPick = null
+    redrawHome()
+  })
+
+  function closeCross() {
+    state.cross = null
+    redrawHome()
+  }
+
+  /** The numbers for the books picked, from the server (each book at every detail): asked again when the list changes. */
+  // Only the latest asking counts: two books added quickly, the answer for one must not land after the one for both.
+  let measuring = 0
+  const crossMeasure = async () => {
+    const cross = state.cross
+    if (!cross) return
+    const asked = ++measuring
+    const picks = cross.picks.map(pick => ({ ...pick }))
+    const summary = picks.length ? await api('/api/forge/crossbook', { method: 'POST', body: { books: picks } }) : null
+    if (asked !== measuring || state.cross !== cross) return
+    cross.summary = summary
+    redrawHome()
+  }
+
+  /** A book into the list; one the server cannot measure (gone, nothing usable in it) is taken out again. */
+  const crossAdd = guard(async bookId => {
+    const cross = state.cross
+    if (!bookId) return toast(t`先选一本`)
+    if (cross.picks.some(pick => pick.bookId === bookId)) return toast(t`这本已经在书单里了`)
+    if (cross.picks.length >= MAX_CROSSBOOKS) return toast(t`穿书最多选 ${MAX_CROSSBOOKS} 本`)
+    cross.picks.push({ bookId, tier: 'standard' })
+    cross.adding = ''
+    try {
+      await crossMeasure()
+    } catch (error) {
+      cross.picks = cross.picks.filter(pick => pick.bookId !== bookId)
+      redrawHome()
+      await crossMeasure().catch(() => {})
+      throw error
+    }
+  })
+
+  /** The novel just read, as a worldbook of its own (it would be gone when the next one is read), into the list. */
+  const addReadNovel = guard(async () => {
+    const saved = await api('/api/novel/save', { method: 'POST', body: {} })
+    // Its notes and 梗概 are in the worldbook now: the next 读一本新的 starts on a new book, not on this one again.
+    state.novel = await api('/api/novel', { method: 'DELETE' })
+    toast(t`已存成世界书「${saved.name}」`)
+    state.novelOpen = false
+    clearTimeout(state.novelPoll)
+    state.cross.books = (await api('/api/worldbooks')).filter(book => book.entries > 0)
+    crossAdd(saved.id)
+  })
+
+  /** The numbers under the list: what goes every turn, what a turn of chat comes to, what the card holds. */
+  function crossTotals(books, listTokens) {
+    const totals = crossbookTotals(books, listTokens)
+    return el('div', { class: 'forge-cross-totals' }, [
+      el('p', {}, [el('b', { text: t`每轮都带：` }), el('span', { text: t`约 ${count(totals.constantTokens)} token（书目，加上玩家当前所在那本书的梗概）` })]),
+      el('p', {}, [el('b', { text: t`一轮大约：` }), el('span', { text: t`约 ${count(totals.typicalTokens)} token；对话里提到的名字多时，最多约 ${count(totals.mostTokens)} token（不算预设、角色描述和聊天记录）` })]),
+      el('p', {}, [el('b', { text: t`卡里一共：` }), el('span', { text: t`书里的 ${count(totals.entries)} 个条目，${count(totals.entryChars)} 字（约 ${count(totals.entryTokens)} token）。按名字触发，平时不占上下文` })]),
+      totals.typicalTokens > 20_000 ? el('p', { class: 'forge-cross-warn', text: t`一轮带的偏多：上下文小的模型可能装不下。把条目长的那本调成「标准」或「精简」。` }) : null,
+      totals.cut ? el('p', { class: 'forge-cross-warn', text: t`几本书的条目加起来超过一张卡能装的，每本平均分，少带 ${count(totals.cut)} 条。想都带上，把条目多的那本调低一档。` }) : null,
+    ])
+  }
+
+  /** One book's row: its name, its detail, and what that detail comes to. */
+  function tierRow(book, tier, onTier, { disabled = false, onDrop = null } = {}) {
+    const numbers = book.tiers?.[tier]
+    return el('li', { class: 'forge-cross-book' }, [
+      el('div', { class: 'forge-cross-name' }, [
+        el('b', { text: t`《${book.name}》` }),
+        book.count ? el('span', { class: 'hint', text: t`记了 ${count(book.count)} 条` }) : null,
+        onDrop ? el('button', { type: 'button', class: 'btn ghost small', text: t`去掉`, disabled, onclick: onDrop }) : null,
+      ]),
+      tierButtons(el, tier, onTier, { disabled, label: t`《${book.name}》带多少` }),
+      numbers ? el('p', { class: 'hint', text: t`${TIER_HINTS[tier]}。梗概约 ${count(numbers.digestChars)} 字，带上 ${count(numbers.entries)} 条、${count(numbers.entryChars)} 字。` }) : null,
+    ])
+  }
+
+  function crossHome() {
+    const cross = state.cross
+    const head = el('div', { class: 'forge-novel-head' }, [
+      el('button', { type: 'button', class: 'btn ghost small', text: t`← 返回`, onclick: closeCross }),
+      el('h3', { class: 'forge-hero', text: t`穿书` }),
+    ])
+    const summary = cross.summary
+    const rows = cross.picks.map((pick, i) => {
+      const book = summary?.books[i] ?? { name: cross.books.find(item => item.id === pick.bookId)?.name ?? '…', count: 0 }
+      return tierRow(book, pick.tier, tier => {
+        pick.tier = tier
+        redrawHome()
+      }, { onDrop: () => {
+        cross.picks.splice(i, 1)
+        crossMeasure().catch(error => toast(error.message))
+      } })
+    })
+    const left = cross.books.filter(book => !cross.picks.some(pick => pick.bookId === book.id))
+    const choose = el('select', { 'aria-label': t`选一本世界书`, onchange: event => (cross.adding = event.target.value) }, [
+      el('option', { value: '', text: left.length ? t`选一本读过的小说（世界书）…` : cross.picks.length ? t`应用里没有别的世界书了` : t`还没有读过的小说：点右边「读一本新的」` }),
+      ...left.map(book => el('option', { value: book.id, text: t`${book.name}（${book.entries} 条）`, selected: cross.adding === book.id })),
+    ])
+    const idea = el('textarea', { class: 'forge-idea', rows: 2, placeholder: t`想怎么穿？比如：魂穿成第一本书里的炮灰配角，靠一枚玉佩在两本书之间来回。可以不写，向导会先问你`, oninput: () => (state.idea = idea.value) })
+    idea.value = state.idea
+    return el('div', { class: 'forge-home' }, [
+      head,
+      el('div', { class: 'book-novel' }, [
+        el('p', { text: t`选几本读过的小说，做一张穿书卡：你作为外来者穿进书里，可以在这几本书的世界之间来回。每本书单独选带多少内容，下面算好每轮大概占多少上下文。` }),
+        el('p', { class: 'hint', text: t`每本书都要先整本读过一遍（和「从小说开始」一样，一次读一本）。读过的存成了世界书，在下面直接选；新书点「读一本新的」。小说的内容只用于自己玩；做出来的卡要公开发布，先确认原作允许。` }),
+      ]),
+      rows.length ? el('ul', { class: 'forge-cross-list' }, rows) : null,
+      cross.picks.length >= MAX_CROSSBOOKS ? null : el('div', { class: 'forge-attach-row' }, [
+        choose,
+        el('button', { type: 'button', class: 'btn small', text: t`加进来`, onclick: () => crossAdd(cross.adding) }),
+        el('button', { type: 'button', class: 'btn ghost small', text: t`读一本新的`, title: t`选一个 txt，整本读完、写好梗概，再存成世界书加进来`, onclick: () => openNovel() }),
+      ]),
+      summary && cross.picks.length ? crossTotals(summary.books.map((book, i) => ({ ...book, tier: cross.picks[i]?.tier })), summary.listTokens) : null,
+      cross.picks.length ? el('div', { class: 'book-novel' }, [
+        idea,
+        el('div', { class: 'forge-start' }, [
+          el('span', { class: 'hint', text: cross.picks.length < 2 ? t`一本也能做，穿书一般选两本以上。开始后在方案页和打磨页还能改每本带多少。` : t`开始后在方案页和打磨页还能改每本带多少。右上角可以换写卡用的模型。` }),
+          el('button', { type: 'button', class: 'btn primary', text: t`开始聊`, onclick: () => startFrom({ crossbook: cross.picks }) }),
+        ]),
+      ]) : null,
+    ].filter(Boolean))
+  }
+
+  /** 穿书, on the plan and polish pages: each book's detail, for what is saved from now on. */
+  function crossbookRow(draft) {
+    const source = draft.source
+    const setTier = guard(async (i, tier) => apply(await api(`/api/forge/${draft.id}`, { method: 'PUT', body: { crossbookTiers: { [i]: tier } } })))
+    return el('div', { class: 'forge-source-row forge-cross' }, [
+      el('b', { text: t`穿书：每本书带多少` }),
+      el('ul', { class: 'forge-cross-list' }, source.books.map((book, i) => tierRow(book, book.tier, tier => setTier(i, tier), { disabled: Boolean(draft.job) }))),
+      crossTotals(source.books, source.listTokens),
+      el('p', { class: 'hint', text: t`保存时照这里写进卡：书目和玩家当前所在那本书的梗概每轮都带，换了书梗概跟着换；书里的条目排在向导写的后面，提到名字时才发给模型，和向导写的重名的不带。` }),
     ])
   }
 
   function homeView() {
     if (state.novelOpen) return novelHome()
+    if (state.cross) return crossHome()
     const pick = state.bookPick
     const bookRow = pick ? el('div', { class: 'forge-attach-row' }, pick.books.length ? [
       el('select', { 'aria-label': t`选一本世界书`, onchange: event => (pick.id = event.target.value) }, [
@@ -767,12 +978,16 @@ export function initForge({ api, el, toast, guard, saveDownload = null, exportPa
       study.length ? el('div', { class: 'forge-study-list' }, study) : null,
       // A card it only studies: what the model gets of it, not the card's text.
       reading ? el('div', { class: 'ce-ref-text' }, el('pre', { text: reading.structure && reading.mode !== 'content' && reading.brief ? reading.brief : reading.text })) : null,
-      el('div', { class: 'forge-attach-row' }, [attachButton(), el('span', { class: 'hint', text: t`手上有设定或小说大纲？附上它，向导会照着聊，写卡时也照着写。附别人的卡时默认只学结构，不读内容。` })]),
-      // A file is read to 60 000 characters; a whole novel, or a worldbook kept here, is begun from instead.
-      el('div', { class: 'forge-attach-row' }, [
-        el('button', { type: 'button', class: 'btn ghost small', text: t`从小说开始`, title: t`把一部小说整本读完（最多 1000 万字），照着它做一张卡`, onclick: () => openNovel() }),
-        el('button', { type: 'button', class: 'btn ghost small', text: t`用已有的世界书`, title: t`照应用里存着的一本世界书做卡：它的条目会跟着这张卡`, onclick: () => openBookPick() }),
-        el('span', { class: 'hint', text: t`整本小说别用「附文件」（一份只读前 6 万字）。` }),
+      // Where the card can start from besides an idea: a file (read to 60 000 characters), a whole novel, a worldbook
+      // kept here, several novels to cross between.
+      el('div', { class: 'forge-sources' }, [
+        el('p', { class: 'forge-sources-head' }, [el('span', { text: t`从资料开始` }), el('span', { class: 'hint', text: t`可选，也可以只写一句话` })]),
+        el('div', { class: 'forge-source-grid' }, [
+          sourceTile('file', t`附文件`, t`设定、大纲、别人的卡，向导照着聊、照着写（只读前 6 万字；别人的卡默认只学结构）`, () => view.file.click()),
+          sourceTile('novel', t`从小说开始`, t`整本小说读完再做卡，最多 1000 万字`, () => openNovel()),
+          sourceTile('book', t`用已有的世界书`, t`照应用里存着的一本世界书做卡，条目跟着这张卡`, () => openBookPick()),
+          sourceTile('cross', t`穿书`, t`选几本读过的小说，在它们的世界之间穿越`, () => openCross()),
+        ]),
       ]),
       bookRow,
       el('div', { class: 'forge-ideas-head' }, [
@@ -2251,7 +2466,7 @@ export function initForge({ api, el, toast, guard, saveDownload = null, exportPa
         el('header', {}, [el('h4', { text: t`世界书 · ${card.entries.length} 条` })]),
         el('p', { class: 'hint', text: t`按发给模型的顺序排列。点条目名展开；状态记录的几条由程序生成。` }),
         // 从小说开始: the book's own entries are not listed here; they go in when the card is saved.
-        draft.source ? el('p', { class: 'hint', text: t`这张卡照「${draft.source.name}」做。上面是向导写的；书里记下的 ${draft.source.count} 个条目，除了和上面重名的，保存时会原样写进这张卡的世界书，排在后面，对话里提到名字时才发给模型。保存后可以在「修改角色卡」里逐条改。` }) : null,
+        draft.source && draft.source.from !== 'crossbook' ? el('p', { class: 'hint', text: t`这张卡照「${draft.source.name}」做。上面是向导写的；书里记下的 ${draft.source.count} 个条目照下面选的那一档写进这张卡的世界书。保存后可以在「修改角色卡」里逐条改。` }) : null,
         draft.source ? el('p', { class: 'hint', text: t`名字只有一个字的条目会带上但先关着（一个字的关键词到处都会触发）。要用就在「修改角色卡」里给它加个长一点的关键词再打开。` }) : null,
         sourceRow(draft),
         ...byOrder.map(entry => entryBlock(entry, { busy, working: working(entry.name) })),

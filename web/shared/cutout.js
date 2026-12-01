@@ -1,7 +1,8 @@
 // 立绘 for the visual novel mode (web/vn.js): a character drawn on a plain
 // background, the background made see-through. The background is what the
 // edges mostly are; it is cleared from the edges inwards as far as it reaches,
-// so a white collar inside the outline stays. Pixel data as canvas gives it
+// so a white collar inside the outline stays, and a white stocking running off
+// the bottom edge stays too (edgeRegions). Pixel data as canvas gives it
 // ({ data: RGBA bytes, width, height }); shared with the tests.
 
 /** The largest difference in any channel between pixel `i` and a colour. */
@@ -11,6 +12,21 @@ const BAR_BLACK = 6
 const MIN_BAR = 3
 const GAP_TOLERANCE = 6
 const MIN_GAP = 24
+// A patch of the background's colour cut off from the main one is background when it ends at an outline:
+// a pixel this far from the background's colour within OUTLINE_REACH pixels on, for at least OUTLINED of its rim.
+// Real pictures (2026-11-30, BiRefNet's masks as the truth): background between legs and below arms 0.64–1.0,
+// white stockings and hair running off the frame 0.20–0.52.
+const OUTLINE = 90
+const OUTLINE_REACH = 8
+const OUTLINED = 0.6
+// A picture painted without line art (thick paint, 3D): bare legs end the white between them in skin, not a line. A
+// warm colour this far from the background's counts as an end too; a stocking's or white hair's own shading is grey.
+const SKIN_CONTRAST = 45
+const SKIN_WARMTH = 20
+// A patch along this share of as much of the top and upper sides as the main one has is background too
+// (between a headdress's horns, ended by its pale silver).
+const UPPER_SHARE = 0.1
+const STEPS = [[1, 0], [-1, 0], [0, 1], [0, -1]]
 
 const distance = (data, i, [r, g, b]) => Math.max(Math.abs(data[i] - r), Math.abs(data[i + 1] - g), Math.abs(data[i + 2] - b))
 
@@ -176,6 +192,86 @@ export function blackBars({ width, height, data }) {
   return alike(left, right, width) ? { top: 0, bottom: 0, left, right } : null
 }
 
+/**
+ * The background-coloured patches reaching the frame, each grown apart, and which of them are background.
+ * The one along the top and upper sides is (where edgeColour found the colour), and the bars. Another
+ * patch, cut off from it by the figure (between the legs, below an arm), is background when what
+ * stops it is the figure's outline: a dark line within a few pixels of where it ends. White clothing
+ * or hair running off the frame (stockings off the bottom edge) is the background's colour too, but
+ * it ends in its own shading, fading to grey with no line.
+ * @returns {{ order: Int32Array, from: number, to: number, clear: boolean, upper: number, hard: number, rim: number }[]}
+ */
+export function edgeRegions(data, width, height, cleared, bg, tolerance) {
+  const size = width * height
+  const upperRows = height * 0.55
+  const label = new Int32Array(size).fill(-1)
+  const order = new Int32Array(size)
+  let tail = 0
+  const regions = []
+  const passes = p => cleared[p] === 1 || distance(data, p * 4, bg) <= tolerance
+  const hardAt = (x, y) => x >= 0 && y >= 0 && x < width && y < height && distance(data, (y * width + x) * 4, bg) > OUTLINE
+  const skinAt = (x, y) => {
+    if (x < 0 || y < 0 || x >= width || y >= height) return false
+    const i = (y * width + x) * 4
+    // Red over green over blue: skin, not a pink pillow or a red ribbon.
+    return distance(data, i, bg) > SKIN_CONTRAST && data[i] - data[i + 2] > SKIN_WARMTH && data[i] >= data[i + 1] && data[i + 1] > data[i + 2] + 8
+  }
+  const grow = (seeds, bar) => {
+    const region = { order, from: tail, to: tail, clear: false, upper: 0, hard: 0, rim: 0, bar }
+    const id = regions.length
+    for (const p of seeds) {
+      if (label[p] !== -1 || !passes(p)) continue
+      label[p] = id
+      order[tail++] = p
+    }
+    if (tail === region.from) return
+    regions.push(region)
+    for (let head = region.from; head < tail; head++) {
+      const p = order[head]
+      const x = p % width
+      const y = (p - x) / width
+      if (y === 0 || ((x === 0 || x === width - 1) && y < upperRows)) region.upper++
+      for (const [dx, dy] of STEPS) {
+        const nx = x + dx
+        const ny = y + dy
+        if (nx < 0 || ny < 0 || nx >= width || ny >= height) continue
+        const q = ny * width + nx
+        if (label[q] !== -1) continue
+        if (passes(q)) {
+          label[q] = id
+          order[tail++] = q
+          continue
+        }
+        // Where the patch ends: an outline is dark within a few pixels on (past the blend into it).
+        region.rim++
+        for (let k = 0; k < OUTLINE_REACH; k++) {
+          if (!hardAt(nx + dx * k, ny + dy * k) && !skinAt(nx + dx * k, ny + dy * k)) continue
+          region.hard++
+          break
+        }
+      }
+    }
+    region.to = tail
+  }
+  const bars = []
+  for (let p = 0; p < size; p++) if (cleared[p] === 1) bars.push(p)
+  grow(bars, true)
+  for (let x = 0; x < width; x++) grow([x], false)
+  for (let y = 0; y < height; y++) {
+    grow([y * width], false)
+    grow([y * width + width - 1], false)
+  }
+  for (let x = 0; x < width; x++) grow([(height - 1) * width + x], false)
+  // The main one (the bars count, a white side column marked as one grows into it).
+  let main = null
+  for (const region of regions) if (!main || region.upper > main.upper) main = region
+  const upperLimit = Math.max(1, (main?.upper ?? 0) * UPPER_SHARE)
+  for (const region of regions) {
+    region.clear = region.bar || region === main || region.upper >= upperLimit || !region.rim || region.hard / region.rim >= OUTLINED
+  }
+  return regions
+}
+
 export function cutOut(image, { tolerance = 28, gaps = false } = {}) {
   const { data, width, height } = image
   const size = width * height
@@ -189,33 +285,9 @@ export function cutOut(image, { tolerance = 28, gaps = false } = {}) {
   // Not a plain background (a scene behind the character): nothing to clear.
   if (!edge || edge.share < 0.4) return { ok: false, box: { x: 0, y: 0, width, height }, removed: 0, why: 'busy' }
   const bg = edge.colour
-  const queue = new Int32Array(size)
-  let head = 0
-  let tail = 0
-  const seed = p => {
-    if (cleared[p] === 2 || distance(data, p * 4, bg) > tolerance) return
-    cleared[p] = 2
-    queue[tail++] = p
-  }
-  for (let p = 0; p < size; p++) if (cleared[p] === 1) {
-    cleared[p] = 2
-    queue[tail++] = p
-  }
-  for (let x = 0; x < width; x++) {
-    seed(x)
-    seed((height - 1) * width + x)
-  }
-  for (let y = 0; y < height; y++) {
-    seed(y * width)
-    seed(y * width + width - 1)
-  }
-  while (head < tail) {
-    const p = queue[head++]
-    const x = p % width
-    if (x > 0) seed(p - 1)
-    if (x < width - 1) seed(p + 1)
-    if (p >= width) seed(p - width)
-    if (p < size - width) seed(p + width)
+  for (const region of edgeRegions(data, width, height, cleared, bg, tolerance)) {
+    if (!region.clear) continue
+    for (let k = region.from; k < region.to; k++) cleared[region.order[k]] = 2
   }
   if (gaps) clearGaps(data, width, height, cleared, bg)
   let removed = 0

@@ -101,6 +101,17 @@ const SCHEMAS = {
     e: z.coerce.boolean().prefault(false),
     f: z.number().refine(v => v % 2 === 0, '要是偶数').catch(0),
   }),
+  // 魂穿古代当神豪's: assets by kind, fixed pairs, checks of its own.
+  'discriminated unions, tuples and own checks': z => {
+    const cash = z.object({ kind: z.literal('cash'), n: z.number().prefault(0) })
+    const note = z.object({ kind: z.literal('note'), text: z.string() })
+    return z.object({
+      u: z.discriminatedUnion('kind', [cash, note]).catch({ kind: 'cash', n: -1 }),
+      us: z.array(z.discriminatedUnion('kind', [cash, note])).catch([]),
+      t: z.tuple([z.string(), z.number()]).catch(['x', 0]),
+      r: z.number().superRefine((v, ctx) => { if (v > 10) ctx.addIssue({ code: 'custom', message: '太大' }) }).catch(0),
+    })
+  },
 }
 
 const STATES = [
@@ -117,6 +128,9 @@ const STATES = [
   { a: { b: 2, extra: 1 }, c: { d: 1, extra: 1 }, e: { f: 2, extra: 1 }, g: { h: 2, extra: 1 } }, { c: { d: 1 } },
   { e: { a: 2, x: 1 }, p: { a: 2, b: 'x' }, o: { a: 2, b: 'x' }, q: { a: 'bad' } },
   { a: 12, b: '   ', c: { x: { 数量: 0 }, y: { 数量: '2' } }, d: 'abc', e: 'yes', f: 3 }, { a: 'abcd', b: ' ok ', c: { x: {} }, d: 1, e: 0, f: 4 },
+  { u: { kind: 'cash' }, us: [{ kind: 'note', text: 'a' }, { kind: 'cash', n: 2 }], t: ['s', 1], r: 5 },
+  { u: { kind: 'note', text: 1 }, us: [{ kind: 'x' }], t: ['s'], r: 11 }, { u: { kind: 'x' }, us: 'x', t: ['s', 1, 2], r: '1' }, { u: 'cash', t: [1, 's'] },
+  { u: { kind: 'note', text: 't', extra: 1 }, us: [{ n: 1 }] },
   { c: { __proto__: null, toString: 1 } }, JSON.parse('{"__proto__": {"x": 1}, "a": "abc"}'), JSON.parse('{"c": {"__proto__": 1, "k": 1}}'),
 ]
 

@@ -8,7 +8,7 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { createApp } from '../server/http.mjs'
-import { bookSource, digestMaterial, digestRequest, extractRequest, gather, MAX_NOVEL, mergeBatches, mergeRequest, novelBook, novelEstimate, novelMaterial, readDigest, readExtract, readMerge, rosterText, splitNovel } from '../server/forge/novel.mjs'
+import { AUTO_TRIES, bookSource, digestMaterial, digestRequest, extractRequest, gather, MAX_NOVEL, mergeBatches, mergeRequest, novelBook, novelEstimate, novelMaterial, readDigest, readExtract, readMerge, rereadStretch, rosterText, setAutoWaits, splitNovel } from '../server/forge/novel.mjs'
 
 const chapter = (n, body = '她走进雨里，没有回头。\n') => `第${n}章 雨夜之${n}\n${body.repeat(380)}`
 const NOVEL = [1, 2, 3, 4, 5, 6].map(n => chapter(n)).join('\n')
@@ -94,6 +94,11 @@ async function tavern(t, answer) {
     const json = JSON.parse(Buffer.concat(chunks).toString('utf8'))
     seen.push(json)
     const text = await answer(json, seen.length)
+    // { status, message }: the provider failing.
+    if (text && typeof text === 'object') {
+      res.writeHead(text.status, { 'content-type': 'application/json' })
+      return res.end(JSON.stringify({ error: { message: text.message } }))
+    }
     res.writeHead(200, { 'content-type': 'application/json' })
     res.end(JSON.stringify({ choices: [{ message: { content: text }, finish_reason: 'stop' }], usage: { prompt_tokens: 100, completion_tokens: 40 } }))
   })
@@ -225,6 +230,82 @@ test('stretches are read several at once, their notes still gathered in the book
   assert.equal(read.entries[0].content, '合成的一条。')
 })
 
+test('a stretch read again: what it gave before goes, what it gives now goes in where it falls in the book', () => {
+  const notes = gather(gather(gather([], [{ type: '人物', name: '林小雨', aliases: [], content: '一' }], 1), [{ type: '人物', name: '林小雨', aliases: [], content: '二（读错了）' }, { type: '物品', name: '红伞', aliases: [], content: '读错的' }], 2), [{ type: '人物', name: '林小雨', aliases: [], content: '三' }], 3)
+  notes[0].merged = '合成过的'
+  rereadStretch(notes, 2, [{ type: '人物', name: '林小雨', aliases: [], content: '二' }, { type: '地点', name: '便利店', aliases: [], content: '街角' }])
+  assert.deepEqual(notes.map(note => [note.name, note.parts, note.at]), [['林小雨', ['一', '二', '三'], [1, 2, 3]], ['便利店', ['街角'], [2]]], 'the stretch\'s parts swapped in its place; a note of nothing else gone')
+  assert.equal(notes[0].merged, undefined, 'to be put together again')
+})
+
+test('出错时自动接着读: a busy provider is waited out and the reading goes on; a refused key stops it; with it off, the first failure does', async t => {
+  const before = setAutoWaits([0.01])
+  t.after(() => setAutoWaits(before))
+  let busy = 2
+  const { call, seen, settled } = await tavern(t, json => {
+    if (json.messages[0].content.includes('整理世界书条目')) return '[{"name": "便利店", "content": "合成的。"}]'
+    // The second stretch: the provider is busy twice before it answers.
+    if (/第3章/.test(json.messages.at(-1).content.split('<text')[1] ?? '') && busy-- > 0) return { status: 503, message: 'overloaded' }
+    return '[{"type": "地点", "name": "便利店", "content": "街角那家。"}]'
+  })
+  await call('/api/novel', { method: 'POST', body: { name: '雨宿.txt', text: NOVEL } })
+  const started = (await call('/api/novel', { method: 'PUT', body: { parallel: 1 } })).body.novel
+  assert.deepEqual([started.auto, started.autoTries], [true, AUTO_TRIES], 'on unless turned off')
+  await call('/api/novel/run', { method: 'POST' })
+  const read = await settled()
+  assert.deepEqual([read.done, read.failed, read.stage, read.error, read.retry], [3, [], 'ready', '', null])
+  assert.equal(seen.filter(json => !json.messages[0].content.includes('整理世界书条目')).length, 5, 'three stretches and the two busy answers')
+
+  // Turned off: the first failure stops it, as before.
+  await call('/api/novel', { method: 'POST', body: { name: '雨宿.txt', text: NOVEL } })
+  await call('/api/novel', { method: 'PUT', body: { parallel: 1, auto: false } })
+  busy = 1
+  await call('/api/novel/run', { method: 'POST' })
+  const off = await settled()
+  assert.deepEqual([off.auto, off.done, off.stage], [false, 1, 'reading'])
+  assert.match(off.error, /503/)
+})
+
+test('a wrong key is not waited for', async t => {
+  const before = setAutoWaits([0.01])
+  t.after(() => setAutoWaits(before))
+  const { call, seen, settled } = await tavern(t, () => ({ status: 401, message: 'invalid api key' }))
+  await call('/api/novel', { method: 'POST', body: { name: '雨宿.txt', text: NOVEL } })
+  await call('/api/novel/run', { method: 'POST' })
+  const read = await settled()
+  assert.equal(seen.length, 1)
+  assert.deepEqual([read.done, read.stage], [0, 'reading'])
+  assert.match(read.error, /401|API Key/)
+})
+
+test('重读: a skipped stretch, read again with another model, takes its place and the names are put together again', async t => {
+  const { call, seen, settled, app } = await tavern(t, (json, n) => {
+    if (json.messages[0].content.includes('整理世界书条目')) return '[{"name": "便利店", "content": "合成的。"}]'
+    if (n <= 2) return '我读不了。'
+    const at = Number(/第(\d)章/.exec(json.messages.at(-1).content.split('<text')[1] ?? '')?.[1] ?? 0)
+    return `[{"type": "地点", "name": "便利店", "content": "第${at}章的。"}]`
+  })
+  await call('/api/novel', { method: 'POST', body: { name: '雨宿.txt', text: NOVEL } })
+  await call('/api/novel', { method: 'PUT', body: { parallel: 1 } })
+  await call('/api/novel/run', { method: 'POST' })
+  const read = await settled()
+  assert.deepEqual([read.failed, read.entries[0].parts], [[1], 2])
+  assert.equal((await call('/api/novel/run', { method: 'POST', body: { redo: [9] } })).status, 400, 'only a stretch read already')
+
+  // Another model for it: the same provider under a second name.
+  const providers = await app.store.getProviders()
+  providers[0].models.push({ id: 'reader' })
+  await app.store.saveProviders(providers)
+  await call('/api/novel', { method: 'PUT', body: { model: `${providers[0].id}/reader` } })
+  const asked = seen.length
+  await call('/api/novel/run', { method: 'POST', body: { redo: [1] } })
+  const again = await settled()
+  assert.deepEqual([again.failed, again.redo, again.stage, again.error], [[], [], 'ready', ''])
+  assert.ok(seen.slice(asked).every(json => json.model === 'reader'), 'read on with the model picked since')
+  assert.equal(seen.length - asked, 2, 'the stretch and the name put together again')
+  assert.match(seen.at(-1).messages.at(-1).content, /【1】第1章的。\n【2】第3章的。\n【3】第5章的。/, 'in the book\'s order')
+})
+
 // ─── 从小说开始 (plans/18): the 梗概 and 名录 a card is made from ───────────────────────────────────
 
 const BOOK = [
@@ -312,7 +393,16 @@ test('从小说开始: the novel read gets its 梗概 on asking, and a card begu
   // A card from it: no words needed, the first turn is sent with the 梗概 and the 名录.
   const draft = (await call('/api/forge', { method: 'POST', body: { source: 'novel' } })).body
   // Where each entry was read is known, so the card can take the book as far as any of the stretches.
-  assert.deepEqual(draft.source, { from: 'novel', name: '雨宿', count: 2, stretches: ['第1章 雨夜之1 … 第2章 雨夜之2', '第3章 雨夜之3 … 第4章 雨夜之4', '第5章 雨夜之5 … 第6章 雨夜之6'] })
+  // 带多少进卡: all of it, whole (详细), till another detail is picked; what each comes to, for the page.
+  const { tiers, ...source } = draft.source
+  assert.deepEqual(source, { from: 'novel', name: '雨宿', count: 2, stretches: ['第1章 雨夜之1 … 第2章 雨夜之2', '第3章 雨夜之3 … 第4章 雨夜之4', '第5章 雨夜之5 … 第6章 雨夜之6'], tier: 'full' })
+  assert.deepEqual([tiers.full.entries, tiers.lean.entries], [2, 2])
+  assert.equal((await call(`/api/forge/${draft.id}`, { method: 'PUT', body: { sourceTier: 'lean' } })).body.source.tier, 'lean')
+  assert.equal((await call(`/api/forge/${draft.id}`, { method: 'PUT', body: { sourceTier: 'nope' } })).body.source.tier, 'full')
+  // Taken only so far into the book, each detail comes to that much of it.
+  const until = (await call(`/api/forge/${draft.id}`, { method: 'PUT', body: { sourceUntil: 1 } })).body.source
+  assert.deepEqual([until.until, until.tiers.full.entries], [1, 2])
+  assert.ok(until.tiers.full.entryChars < tiers.full.entryChars, '林小雨 as far as the first stretch')
   assert.equal((await call(`/api/forge/${draft.id}`, { method: 'PUT', body: { sourceUntil: 2 } })).body.source.until, 2)
   assert.equal((await call(`/api/forge/${draft.id}`, { method: 'PUT', body: { sourceUntil: 9 } })).body.source.until, 0, 'the last stretch or past it is all of the book')
   assert.equal(draft.rounds[0].user.text, '我想照《雨宿》做一张卡')
@@ -333,7 +423,7 @@ test('从小说开始: the novel read gets its 梗概 on asking, and a card begu
   const saved = (await call('/api/novel/save', { method: 'POST', body: { name: '雨宿的世界' } })).body
   assert.equal(saved.entries, 3)
   const again = (await call('/api/forge', { method: 'POST', body: { text: '同一个世界的新故事', source: { bookId: saved.id } } })).body
-  assert.deepEqual(again.source, { from: 'book', name: '雨宿的世界', count: 2, bookId: saved.id })
+  assert.deepEqual({ ...again.source, tiers: undefined }, { from: 'book', name: '雨宿的世界', count: 2, bookId: saved.id, tier: 'full', tiers: undefined })
   assert.equal(again.rounds[0].user.text, '同一个世界的新故事')
   await draftSettled(again.id)
   assert.match(JSON.stringify(seen.at(-1).messages), /这是小说《雨宿的世界》整理出来的资料[^#]*# 梗概\\n## 主线\\n改过的。/)

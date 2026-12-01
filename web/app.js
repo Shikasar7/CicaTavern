@@ -1,11 +1,12 @@
 // Agent Tavern web UI. Plain DOM, no build step.
 import { chatText, markdownHtml, pictureHtml, takePictures, blockShown, displayOf, fillFrameSlots, frameSlot, frameText, htmlFrame, listenForFrameHeights, perf, perfHeaders, perfReport, slotText, readableText, nameMacros, segments, streamingText, useBlockWords, usesStatusPlaceholder, withoutOwnStatus, useGameMarks } from '/render.js'
 import { choiceList, statusBar, timeBox } from '/status.js'
-import { BASIC_ID, DIRECT_CARD, VN_ID, builtinKey, builtinOptions, choiceLetter, choicesOf, isBuiltinPreset, otherChoices, quietMentions, timeBoxOf } from '/shared/basic.js'
+import { BASIC_ID, DIRECT_CARD, VN_ID, builtinKey, builtinOptions, choiceLetter, choicesByName, choicesOf, isBuiltinPreset, otherChoices, quietMentions, timeBoxOf } from '/shared/basic.js'
 import { autoStatusSpec, withNewcomers } from '/shared/status.js'
+import { SHARED_STATES_HEADER, unshareStates } from '/shared/vars.js'
 import { basicField, fieldsOf } from '/basic-options.js'
-import { allowLibraries, broadcastChat, broadcastChatVars, broadcastEvent, broadcastInput, cardAudio, broadcastRelay, broadcastState, installFrameBridge, storedFrameStorage, storedVariables } from '/compat.js'
-import { TAVERN_EVENTS } from '/shared/th-api.js'
+import { allowLibraries, broadcastChat, broadcastChatVars, broadcastEvent, broadcastInput, cardAudio, broadcastRelay, broadcastState, floorsWithState, installFrameBridge, storedFrameStorage, storedVariables } from '/compat.js'
+import { TAVERN_EVENTS, runsOnPage } from '/shared/th-api.js'
 import { renderUsage } from '/usage.js'
 import { initPresets } from '/presets.js'
 import { initProviders } from '/providers.js'
@@ -29,7 +30,9 @@ import { initCardPermissions } from '/card-permissions.js'
 import { cleanEntry, createFramePermissions, decideEntry, entryDecision } from '/shared/frame-permissions.js'
 import { currentLook, playCg } from '/game-look.js'
 import { initVn } from '/vn.js'
+import { initNovelVn } from '/novel-vn.js'
 import { initCardArt } from '/card-art.js'
+import { bubbleAt, bubbleHtml, bubblesIn, paintFaces, readingBubbles, withBubbles } from '/group-chat.js'
 import { coverPage } from '/cover.js'
 import { pickedOpening } from '/shared/cover.js'
 import { FIGHT_GROUP, FOLD_TAG, fightCgsFor, fightGroupKind, markSpeakers, matchScene } from '/shared/vn.js'
@@ -57,6 +60,7 @@ const ui = {
   chat: null,
   settings: null,
   globalRegex: [], // 正则 → 全局: run before every chat's preset and card scripts
+  globalScripts: null, // 酒馆助手脚本 → 全局脚本 (server/global-scripts.mjs): { helperList, helperReadAt, scriptPermissions }
   regexSets: [], // 正则集: run after the card's own scripts in the chats of the cards ticked for them
   blockWords: [], // 屏蔽词: taken out of what is sent and shown (web/shared/blockwords.js)
   persona: null, // the default persona (你的角色), for names before a chat is open
@@ -180,6 +184,147 @@ function initBar() {
   const row = document.querySelector('.topbar-pills')
   row.addEventListener('scroll', fadePills, { passive: true })
   addEventListener('resize', fadePills)
+  initPillOrder(row)
+}
+
+// ─── The top bar's pills in the player's order ───
+// Right-click the row (a long press on a phone) and the pills can be dragged; 完成, Esc or a click elsewhere keeps the
+// order (this device's). Alt + ← / → moves the pill in focus. Pills the page shows later take their place in it too.
+const PILL_ORDER_KEY = 'cicatavern.pillOrder'
+const LONG_PRESS = 500
+
+function initPillOrder(row) {
+  const defaults = [...row.children].map(pill => pill.id)
+  const pills = () => [...row.children].filter(pill => pill.id && pill.id !== 'pill-order-done')
+  const save = () => {
+    try {
+      localStorage.setItem(PILL_ORDER_KEY, JSON.stringify(pills().map(pill => pill.id)))
+    } catch {
+      // Not remembered: this visit only.
+    }
+  }
+  const arrange = ids => {
+    const rank = id => (ids.includes(id) ? ids.indexOf(id) : ids.length + defaults.indexOf(id))
+    for (const pill of pills().sort((a, b) => rank(a.id) - rank(b.id))) row.appendChild(pill)
+  }
+  try {
+    const saved = JSON.parse(localStorage.getItem(PILL_ORDER_KEY))
+    if (Array.isArray(saved)) arrange(saved.filter(id => typeof id === 'string'))
+  } catch {
+    // The order as the page has it.
+  }
+
+  let ordering = false
+  let dragged = null
+  let swallowClick = false
+  const done = el('button', { type: 'button', class: 'pill pill-order-done', id: 'pill-order-done', text: t`完成`, title: t`保存这个顺序` })
+  const shown = () => pills().filter(pill => !pill.hidden && pill.getClientRects().length)
+  const pillAt = x => shown().find(pill => {
+    const box = pill.getBoundingClientRect()
+    return x >= box.left && x <= box.right
+  })
+  const inRow = (x, y) => shown().some(pill => {
+    const box = pill.getBoundingClientRect()
+    return y >= box.top - 6 && y <= box.bottom + 6 && x >= box.left - 6 && x <= box.right + 6
+  })
+  const leave = () => {
+    if (!ordering) return
+    ordering = false
+    dragged?.classList.remove('dragging')
+    dragged = null
+    row.classList.remove('ordering')
+    document.querySelector('.topbar').classList.remove('pills-ordering')
+    done.remove()
+    save()
+  }
+  const enter = () => {
+    if (ordering) return
+    ordering = true
+    row.classList.add('ordering')
+    document.querySelector('.topbar').classList.add('pills-ordering')
+    // Beside the row, not in it: on a phone the row scrolls, and the end of it may be out of sight.
+    row.after(done)
+    toast(t`拖动按钮调整顺序，点「完成」保存；也可以选中一个按 Alt + ← / →`, 5000)
+  }
+  done.addEventListener('click', leave)
+
+  row.addEventListener('contextmenu', event => {
+    event.preventDefault()
+    if (!ordering) enter()
+  })
+  // A long press on a phone (iOS has no contextmenu for it), and the tap it ends in opens nothing.
+  let press = null
+  row.addEventListener('pointerdown', event => {
+    if (ordering || event.pointerType === 'mouse') return
+    const start = { x: event.clientX, y: event.clientY }
+    clearTimeout(press?.timer)
+    press = { start, timer: setTimeout(() => { swallowClick = true; enter() }, LONG_PRESS) }
+  })
+  const cancelPress = event => {
+    if (!press) return
+    if (event.type === 'pointermove' && Math.hypot(event.clientX - press.start.x, event.clientY - press.start.y) < 10) return
+    clearTimeout(press.timer)
+    press = null
+  }
+  for (const type of ['pointermove', 'pointerup', 'pointercancel']) row.addEventListener(type, cancelPress)
+  row.addEventListener('click', event => {
+    if (!swallowClick) return
+    swallowClick = false
+    event.preventDefault()
+    event.stopPropagation()
+  }, true)
+
+  // While ordering the pills take no pointer (CSS), so the press lands on the bar: it is found by where it is.
+  const bar = document.querySelector('.topbar')
+  bar.addEventListener('pointerdown', event => {
+    if (!ordering) return
+    if (event.target.closest('#pill-order-done')) return
+    const pill = inRow(event.clientX, event.clientY) ? pillAt(event.clientX) : null
+    if (!pill) return
+    event.preventDefault()
+    dragged = pill
+    pill.classList.add('dragging')
+    bar.setPointerCapture?.(event.pointerId)
+  })
+  bar.addEventListener('pointermove', event => {
+    if (!ordering || !dragged) return
+    // A phone's row scrolls: held near its edge, it scrolls on, so a pill out of sight can be reached.
+    const box = row.getBoundingClientRect()
+    if (row.scrollWidth > row.clientWidth) {
+      if (event.clientX < box.left + 32) row.scrollLeft -= 14
+      else if (event.clientX > box.right - 32) row.scrollLeft += 14
+    }
+    const over = pillAt(event.clientX)
+    if (!over || over === dragged) return
+    const place = over.getBoundingClientRect()
+    row.insertBefore(dragged, event.clientX < place.left + place.width / 2 ? over : over.nextSibling)
+  })
+  const drop = () => {
+    dragged?.classList.remove('dragging')
+    dragged = null
+  }
+  bar.addEventListener('pointerup', drop)
+  bar.addEventListener('pointercancel', drop)
+  // A press outside the row, or Esc, ends it; so does leaving the chat.
+  document.addEventListener('pointerdown', event => {
+    if (ordering && !inRow(event.clientX, event.clientY) && !event.target.closest?.('#pill-order-done')) leave()
+  }, true)
+  document.addEventListener('keydown', event => {
+    if (ordering && event.key === 'Escape') leave()
+  })
+  row.addEventListener('keydown', event => {
+    if (!event.altKey || (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight')) return
+    const pill = event.target.closest('.topbar-pills > [id]')
+    if (!pill || pill === done) return
+    event.preventDefault()
+    const list = shown()
+    const at = list.indexOf(pill)
+    const next = list[at + (event.key === 'ArrowLeft' ? -1 : 1)]
+    if (!next) return
+    row.insertBefore(pill, event.key === 'ArrowLeft' ? next : next.nextSibling)
+    pill.focus()
+    save()
+  })
 }
 
 /**
@@ -262,10 +407,11 @@ async function api(path, { method = 'GET', body } = {}) {
   const timing = perf.start('fetch')
   const res = await fetch(path, {
     method,
-    headers: { ...(method === 'GET' ? {} : { 'content-type': 'application/json', 'x-agent-tavern': '1' }), ...perfHeaders() },
+    // A chat view's states each once (web/shared/vars.js shareStates), put back here for everything that reads it.
+    headers: { ...(method === 'GET' ? {} : { 'content-type': 'application/json', 'x-agent-tavern': '1' }), [SHARED_STATES_HEADER]: '1', ...perfHeaders() },
     body: body === undefined ? undefined : JSON.stringify(body),
   })
-  const data = await res.json().catch(() => ({}))
+  const data = unshareStates(await res.json().catch(() => ({})))
   if (perf.on) {
     timing()
     const report = res.headers.get('x-perf-trace')
@@ -279,7 +425,7 @@ async function api(path, { method = 'GET', body } = {}) {
 async function stream(path, body, onEvent) {
   const res = await fetch(path, {
     method: 'POST',
-    headers: { 'content-type': 'application/json', 'x-agent-tavern': '1', ...perfHeaders() },
+    headers: { 'content-type': 'application/json', 'x-agent-tavern': '1', [SHARED_STATES_HEADER]: '1', ...perfHeaders() },
     body: JSON.stringify(body),
   })
   if (!res.ok || !res.body) {
@@ -297,7 +443,7 @@ async function stream(path, body, onEvent) {
       const frame = buffer.slice(0, cut)
       buffer = buffer.slice(cut + 2)
       const line = frame.split('\n').find(l => l.startsWith('data: '))
-      if (line) onEvent(JSON.parse(line.slice(6)))
+      if (line) onEvent(unshareStates(JSON.parse(line.slice(6))))
     }
   }
 }
@@ -415,6 +561,17 @@ const openErrorLog = guard(async () => {
     throw Object.assign(new Error(t`错误日志要重启后台服务后才能用：关掉所有窗口等一分钟，再从桌面图标打开。`), { status: 404 })
   })
   openDiagnostics({ api, el, toast, saveFile, getChat: () => ui.chat })
+})
+
+/** 设置 → 更多 → 使用空间 (web/storage.js, loaded when first opened): what each card and chat takes on disk. */
+const openStorage = guard(async () => {
+  const { openStorage: open } = await import('/storage.js').catch(() => {
+    throw Object.assign(new Error(t`使用空间要重启后台服务后才能用：关掉所有窗口等一分钟，再从桌面图标打开。`), { status: 404 })
+  })
+  await open({ api, el, guard, openChat: async (cardId, chatId) => {
+    if (ui.cardId !== cardId) await selectCard(cardId, { chatId })
+    if (ui.chat?.id !== chatId) await openChat(chatId)
+  } })
 })
 
 /** 设置 → 更多 → 性能记录 (web/perf-panel.js, loaded when first opened; the timing itself is render.js perf). */
@@ -620,6 +777,42 @@ function renderPlot() {
   else if (plotUi) plotUi.then(plot => plot.sync(null)).catch(() => {})
   else $('plot-bar').hidden = true
 }
+// 群聊显示 (plans/27): the pill turns it on and off for this chat (kept with it), on a card with a story to tell.
+function renderGroupPill() {
+  const chat = ui.chat
+  const pill = $('chat-group')
+  pill.hidden = !chat || chat.cardId === DIRECT_CARD
+  if (pill.hidden) return
+  pill.setAttribute('aria-pressed', String(Boolean(chat.group)))
+  pill.classList.toggle('unset', !chat.group)
+  pill.title = chat.group
+    ? t`群聊显示已打开：每个人说的话画成带头像的气泡，旁白照常。只改显示，不改提示词和回复原文。点一下关掉`
+    : t`群聊显示：每个人说的话画成带头像的气泡，旁白照常（像社交软件的群聊）。只改显示，不改提示词和回复原文`
+}
+// 表情包 (web/stickers.js, loaded when first opened): a cast member's stickers; the chat draws them again after a change.
+const openStickerPanel = guard(async (card, options = {}) => {
+  if (!card) return
+  const { openStickers } = await import('/stickers.js').catch(() => {
+    throw Object.assign(new Error(t`表情包要重启后台服务后才能用：关掉所有窗口等一分钟，再从桌面图标打开。`), { status: 404 })
+  })
+  // A pack drawn picture by picture: the chat drawn again once things settle, not once for each (every message is).
+  let redraw = 0
+  await openStickers({ api, el, toast, guard, pickDraw: drawChoice.pick, onChange: () => {
+    clearTimeout(redraw)
+    redraw = setTimeout(() => {
+      cardArt.forget()
+      renderChat()
+    }, 2500)
+  } }, card, options)
+})
+const toggleGroupChat = guard(async () => {
+  const chat = ui.chat
+  if (!chat || chat.cardId === DIRECT_CARD) return
+  const view = await api(`/api/chats/${chat.id}`, { method: 'PUT', body: { group: !chat.group } })
+  if (ui.chat?.id !== chat.id) return
+  ui.chat = { ...ui.chat, group: view.group }
+  renderChat()
+})
 const usePlot = guard(async () => {
   const chat = ui.chat
   if (!chat) return
@@ -720,6 +913,21 @@ const quickReply = guard(async item => {
   await send()
 })
 
+/** 设置 → 酒馆助手脚本: the global scripts (web/global-scripts.js, loaded when first opened). */
+const openGlobalScripts = guard(async () => {
+  const { openGlobalScripts: open } = await import('/global-scripts.js').catch(() => {
+    throw Object.assign(new Error(t`酒馆助手脚本要重启后台服务后才能用：关掉所有窗口等一分钟，再从桌面图标打开。`), { status: 404 })
+  })
+  await open({
+    api, el, toast, guard,
+    onChanged: view => {
+      globalScriptsChanged(view)
+      settingsMenu?.refresh()
+    },
+    openPermissions: name => cardPermissions.open({ id: `${GLOBAL_OWNER}:${name}`, name, preset: true, global: true }),
+  })
+})
+
 /** 设置 → 屏蔽词 (web/blockwords.js, loaded when first opened). */
 const openBlockWords = guard(async () => {
   const { openBlockWords: open } = await import('/blockwords.js').catch(() => {
@@ -787,7 +995,17 @@ function renderAnswer(text) {
 }
 
 /** A reply as it is being written. */
-const liveHtml = (chat, text) => (chat?.cardId === DIRECT_CARD ? renderAnswer(streamingText(text)) : renderStory(streamingText(text), { partial: true }))
+const liveHtml = (chat, text) => (chat?.cardId === DIRECT_CARD ? renderAnswer(streamingText(text)) : renderStory(streamingText(text), { partial: true, group: groupFor(chat) }))
+
+/**
+ * 群聊显示 (plans/27): where the chat has it on, who its card's cast are and their faces (card-art.js cast), for the lines
+ * they say to be drawn as bubbles; null where it is off, or while the card's pictures are asked for (the chat is drawn
+ * again once they are).
+ */
+function groupFor(chat) {
+  if (!chat?.group || chat.cardId === DIRECT_CARD) return null
+  return cardArt.cast(ui.cards.find(card => card.id === chat.cardId), chat)
+}
 
 function renderStory(text, options) {
   const timing = perf.start('markdown')
@@ -798,7 +1016,8 @@ function renderStory(text, options) {
   }
 }
 
-function storyHtml(text, { partial = false } = {}) {
+/** @param options.group - 群聊显示: groupFor(), the lines someone says drawn as bubbles. */
+function storyHtml(text, { partial = false, group = null } = {}) {
   const folds = []
   // A fold's place is held by a private-use character the text cannot bring in (it is taken out first).
   const fold = (label, body) => (body.trim() ? `\n\n\uE020${folds.push({ label, body: body.trim() }) - 1}\uE020\n\n` : '')
@@ -807,14 +1026,26 @@ function storyHtml(text, { partial = false } = {}) {
   // 卡的 CG (【CG|组名】): a row of its pictures where the line was, filled in once the page has the card's list
   // (showStoryCgs). Held the same way, as a paragraph of its own.
   const cgs = []
-  const marked = String(text ?? '').replace(/[\uE020\uE022\uE023]/g, '').replace(STORY_CG, (_, name) => `\n\n\uE023${cgs.push(name.trim()) - 1}\uE023\n\n`)
+  const marked = String(text ?? '').replace(/[\uE020\uE022\uE023\uE024]/g, '').replace(STORY_CG, (_, name) => `\n\n\uE023${cgs.push(name.trim()) - 1}\uE023\n\n`)
   // 视觉小说格式: 【名字|表情】 before a line shows as the name (drawn by CSS, so reading aloud skips it); 【效果|…】 goes.
-  const source = markSpeakers(takePictures(marked, (src, alt) => `\uE022${pictures.push([src, alt]) - 1}\uE022`), name => `${name}`, { partial })
+  let held = takePictures(marked, (src, alt) => `\uE022${pictures.push([src, alt]) - 1}\uE022`)
+  // 群聊显示: each line someone says taken out to a paragraph of its own, to be drawn as a bubble; the thinking folded first,
+  // so that what is quoted in it stays there.
+  let bubbles = null
+  if (group) {
+    held = held.replace(FOLD_BLOCK, (_, tag, body) => fold(t`思考过程`, body)).replace(FOLD_OPEN, (_, tag, body) => fold(t`思考中…`, body))
+    const split = withBubbles(held, group, { partial })
+    if (split) ({ text: held, bubbles } = split)
+  }
+  const source = markSpeakers(held, name => `${name}`, { partial })
     // A voice tag right after a line keeps its emotion for reading aloud (marked, then put on the line's span).
     .replace(QUOTE_VOICE, (_, quote, emotion) => (emotion.trim() ? `${quote}${emotion.trim()}` : quote))
     .replace(VOICE_TAG, '')
     .replace(/<\/?small>/gi, '')
     .replace(/<(script|style)\b[\s\S]*?<\/\1>/gi, '')
+    // An HTML comment is the card's own mark (an opening's <!-- dasheng-opening --> where its program draws): SillyTavern
+    // never shows one.
+    .replace(/<!--[\s\S]*?-->/g, '')
     .replace(FOLD_BLOCK, (_, tag, body) => fold(t`思考过程`, body))
     .replace(FOLD_OPEN, (_, tag, body) => fold(t`思考中…`, body))
   let html = ''
@@ -837,6 +1068,8 @@ function storyHtml(text, { partial = false } = {}) {
     .split(/\n{2,}/)
     .map(p => {
       const folded = folds[/^\uE020(\d+)\uE020$/.exec(p.trim())?.[1]]
+      const bubble = bubbleAt(p, bubbles)
+      if (bubble) p = bubble.rest
       if (folded) {
         const { label, body } = folded
         return `<details class="fold"><summary>${label}</summary><div>${escapeHtml(body).replace(/\n+/g, '<br>')}</div></details>`
@@ -857,6 +1090,7 @@ function storyHtml(text, { partial = false } = {}) {
       // Option buttons are blocks already: a line break next to one only adds an empty line.
       const isChoice = line => line.trimStart().startsWith('<button type="button" class="choice"')
       const body = lines.reduce((out, line, i) => (i === 0 ? line : out + (isChoice(lines[i - 1]) || isChoice(line) ? '' : '<br>') + line), '')
+      if (bubble) return bubbleHtml(bubble.beat, body, group, escapeHtml)
       return lines.length ? `<p>${body}</p>` : ''
     })
     .join('')
@@ -1164,16 +1398,16 @@ async function refreshChats() {
  * @param options.byHand - picked in the list: a card with no chat yet then asks whether to start one.
  * @param options.held - { chatId, title }: a chat whose opening held the page last time, not opened by itself (正则限时).
  */
-const selectCard = guard(async (id, { byHand = false, held = null } = {}) => {
+const selectCard = guard(async (id, { byHand = false, held = null, chatId = '' } = {}) => {
   const recorded = perf.begin('switch', ui.cards.find(card => card.id === id)?.name ?? id)
   try {
-    await showCard(id, byHand, held)
+    await showCard(id, byHand, held, chatId)
   } finally {
     recorded()
   }
 })
 
-async function showCard(id, byHand, held = null) {
+async function showCard(id, byHand, held = null, chatId = '') {
   ui.cardId = id
   mediaUi.setCard(id)
   // The chosen card shows in the list, even when it sits in a folded group or the archive.
@@ -1186,6 +1420,8 @@ async function showCard(id, byHand, held = null) {
   ui.cardDetails.set(id, card)
   showCardInfo(card)
   if (ui.chats[0] && ui.chats[0].id === held?.chatId) await recoverHeldChat(held.chatId, ui.chats[0].title ?? held.title, held.fresh)
+  // A chat asked for by name (使用空间 → 打开): that one, not the latest first and then it.
+  else if (chatId && ui.chats.some(chat => chat.id === chatId)) await openChat(chatId)
   else if (ui.chats[0]) await openChat(ui.chats[0].id)
   else setChat(null)
   closeDrawers()
@@ -1282,8 +1518,13 @@ function popMenu(anchor, entries, { sheet = false, tiles = [], title = '', left:
 function actionSheet(anchor, entries, { tiles = [], title = '' } = {}) {
   let chosen = null
   let closing = false
+  // `now`: an entry that must run inside the tap (copying: iOS lets a page write the clipboard only then), not after the sheet slides away.
   const pick = entry => {
-    chosen = entry
+    // At the tap (iOS lets the clipboard be written only then), where the clipboard API is there to write it. On a
+    // page reached over the network by http it is not: the copy goes through a text box, which the sheet still open
+    // (modal) would keep from being selected, so it waits for the sheet to close as before.
+    if (entry.now && window.isSecureContext && navigator.clipboard) runEntry(entry)
+    else chosen = entry
     close()
   }
   const sheet = el('dialog', { class: 'select-sheet action-sheet', 'aria-label': title || t`更多` }, [
@@ -1595,6 +1836,7 @@ function openCardMenu(card, anchor) {
     { label: t`配图设置`, hint: t`这张卡的画风、LoRA 和写提示词的额外要求`, onClick: () => mediaUi.openSettings('card-style', { card }) },
     { label: t`角色名册`, hint: t`这张卡每个角色的长相、衣着、人设图和 LoRA`, onClick: () => mediaUi.openSettings('roster', { card }) },
     { label: t`音色设置`, hint: t`这张卡的对白音色、旁白音色和每个角色的音色`, onClick: () => mediaUi.openSettings('card-voice', { card }) },
+    { label: t`表情包…`, hint: t`群聊显示里每个角色自己的表情包：每个情绪一张图`, onClick: () => openStickerPanel(card) },
     '-',
     { header: t`导出角色卡` },
     // The Android WebView ignores <a download>: the app saves it itself (saveDownload), in an app that can.
@@ -1719,6 +1961,11 @@ const importFiles = guard(async files => {
   const packages = files.filter(file => /\.tavernchat$/i.test(file.name))
   for (const file of files) {
     if (packages.includes(file)) continue
+    // A novel (读小说): its own window, to read it in the visual novel.
+    if (/\.(txt|md|epub)$/i.test(file.name)) {
+      await novelVnUi.openImport(file)
+      continue
+    }
     // A SillyTavern chat: under the selected card (opens it and says so itself).
     if (/\.jsonl$/i.test(file.name)) {
       await importSillyTavernFile(file)
@@ -1903,8 +2150,22 @@ const presetAnswers = new Map()
 function presetPageScripts(chat) {
   const detail = chat?.presetId ? ui.presetDetails.get(chat.presetId) : null
   const list = detail?.helperSaved && Array.isArray(detail.helperList) ? detail.helperList : []
-  if (!list.some(item => item.on && (item.kind === 'custom' || (item.kind === 'hooks' && item.buttons?.length)))) return null
+  if (!list.some(item => item.on && (runsOnPage(item) || (item.kind === 'hooks' && item.buttons?.length)))) return null
   return { id: chat.presetId, name: detail.name ?? '', sign: JSON.stringify([detail.helperReadAt ?? '', ...list.map(item => [item.name, item.on])]) }
+}
+
+/** The global scripts for the page: { sign } (changes with them and their switches), or null when none on runs there. */
+function globalPageScripts() {
+  const list = ui.globalScripts?.helperList ?? []
+  if (!list.some(item => item.on && (runsOnPage(item) || (item.kind === 'hooks' && item.buttons?.length)))) return null
+  return { sign: JSON.stringify([ui.globalScripts.helperReadAt ?? '', ...list.map(item => [item.name, item.on])]) }
+}
+
+/** The global scripts changed (酒馆助手脚本): the open chat starts them anew, and its scripts' events are asked again. */
+function globalScriptsChanged(view) {
+  ui.globalScripts = view
+  scriptEventLists.clear()
+  showScriptButtons(ui.chat)
 }
 
 async function showScriptButtons(chat) {
@@ -1912,7 +2173,8 @@ async function showScriptButtons(chat) {
   if (chat && ui.chat?.id !== chat.id) return
   const card = chat ? ui.cards.find(item => item.id === chat.cardId) : null
   const preset = presetPageScripts(chat)
-  if (!card?.pageScripts && !preset && !cardScriptsUi) return
+  const global = globalPageScripts()
+  if (!card?.pageScripts && !preset && !global && !cardScriptsUi) return
   if (!cardScriptsUi) {
     const module = await import('/card-scripts.js').catch(() => null)
     if (!module) return
@@ -1920,14 +2182,15 @@ async function showScriptButtons(chat) {
       api, el, toast,
       getChat: () => ui.chat,
       frameContext: open => frameContextNow(open, open.path.at(-1)),
-      // A preset's script keeps its storage and its addresses under the preset (preset:<id>), not the card.
+      // A preset's script keeps its storage and its addresses under the preset (preset:<id>), a global one under
+      // `global`, not the card.
       ownerContext: owner => ({ storage: storedFrameStorage(owner), relay: scriptPermissions.allowedOrigins(owner) }),
       serverEvent: (type, args, owner) => sendScriptEvent(type, args, { redraw: true, owner }),
       onPresetChanged: presetChangedByScript,
     })
   }
-  const open = ui.chat && (card?.pageScripts || preset) ? ui.chat : null
-  await cardScriptsUi.show(open, { card: Boolean(card?.pageScripts), preset })
+  const open = ui.chat && (card?.pageScripts || preset || global) ? ui.chat : null
+  await cardScriptsUi.show(open, { card: Boolean(card?.pageScripts), preset, global })
 }
 
 /** A script changed a preset (replacePreset and the rest): the chat follows, its prefix built again when it uses it. */
@@ -1965,6 +2228,8 @@ async function showChat(id) {
 
 const newChat = guard(async () => {
   const card = await api(`/api/cards/${ui.cardId}`)
+  // 读小说: a book is read in its own chat; 新对话 opens it where it was left (made again when it was deleted).
+  if (card.novel) return novelVnUi.resumeBook(card.id)
   const texts = card.greetingTexts.length ? card.greetingTexts : ['']
   // 剧本: the card's plots to start on, its default one picked; 自由发挥 is none.
   const plots = (card.plots ?? []).filter(plot => plot.scenes?.length)
@@ -2363,11 +2628,28 @@ function renderQueue() {
   row.replaceChildren(...queueChips())
   row.hidden = !row.childNodes.length
   refreshSlab()
+  readStart(ui.chat)
   $('open-bag').hidden = !rulesRunning()
   // Points to spend or a 天赋 to choose: the button says there is something waiting.
   const waiting = rulesRunning() && ui.chat ? rules.play.pendingOf(rules.play.sheetFor(ui.chat, rules.book, queueOf(ui.chat)), rules.book) : 0
   for (const button of [$('open-bag'), document.querySelector('.vn-bag')]) button?.classList.toggle('waiting', waiting > 0)
   $('open-bag').title = waiting > 0 ? t`有属性点或天赋可以选` : ''
+}
+
+// 按角色定开局: a new story with a card that has the player read for its opening asks the helper once, on its own.
+const startAsked = new Set()
+function readStart(chat) {
+  if (!chat || !rulesRunning() || rules.cardId !== chat.cardId || rules.book?.startBy !== 'persona') return
+  if (chat.path.length !== 1 || chat.path[0].game || chat.startBy === 'card' || startAsked.has(chat.id)) return
+  startAsked.add(chat.id)
+  toast(t`正在按你的角色定开局…`)
+  api(`/api/chats/${chat.id}/game/start`, { method: 'POST', body: { action: 'read' } })
+    .then(view => {
+      if (stillOpen(view.id)) setChat(view)
+      const held = view.path[0]?.game?.startPick
+      if (held) toast(t`开局：${rules.play.START_TIERS()[held.tier]}${held.reason ? t`，${held.reason}` : ''}。在游戏菜单「角色」里能再掷一次`, 6000)
+    })
+    .catch(error => toast(t`没能按你的角色定开局（${error.message}），先用卡上的。游戏菜单「角色」里可以再试`, 6000))
 }
 
 // 随身册 (养成): loaded with the first chat whose card raises its creatures.
@@ -2410,6 +2692,8 @@ const openBag = guard(async tab => {
     fill: text => { fillInput(text); vnUi.compose() },
     onBook: book => { rules.book = book },
     onClose: () => renderChat(),
+    // 按角色定开局: the chat as the server keeps it now.
+    onChat: view => { if (stillOpen(view.id)) setChat(view); return view },
     slab: () => slab,
   })
 })
@@ -2453,6 +2737,11 @@ async function loadRules(chat, force = false) {
 /** Under the latest reply: what it changed on the sheet. */
 function sheetChanges(chat, node) {
   if (!rules.play || !node.game) return null
+  // 按角色定开局: the opening changed nothing, it is where the story starts; it says how strong that is.
+  if (node.id === 'root') {
+    const held = node.game.startPick
+    return held ? rules.play.noteChips(el, [{ kind: 'level', icon: '⭐', text: t`开局：${[rules.play.START_TIERS()[held.tier], held.rank].filter(Boolean).join(' · ')}` }]) : null
+  }
   const before = replyBefore(chat, node)?.game
   const notes = [...rules.play.sheetNotes(before, node.game, rules.book, node.raw ?? node.text), ...rules.play.achievementNotes(chat.path, node.id)]
   // The reply that brought a level says what it came to, and where to go for what is left to choose.
@@ -2905,8 +3194,9 @@ function showLiveSteps(article, job) {
  * @param frameContext - what its frames may read (frameContextFor), or a function that gives it when a frame is made.
  * @param options.answer - a 直连对话 reply: Markdown, and HTML in it is text, not a frame to run.
  * @param options.lazy - its frames wait as slots until the message comes near the screen (render.js frameSlot).
+ * @param options.group - 群聊显示 (groupFor): the lines someone says drawn as bubbles.
  */
-function messageBody(text, frameContext = null, { answer = false, lazy = false } = {}) {
+function messageBody(text, frameContext = null, { answer = false, lazy = false, group = null } = {}) {
   const body = el('div', { class: 'msg-body' })
   const context = typeof frameContext === 'function' ? frameContext : () => frameContext
   if (answer && text) body.append(el('div', { class: 'story direct-text', html: renderAnswer(text) }))
@@ -2917,8 +3207,9 @@ function messageBody(text, frameContext = null, { answer = false, lazy = false }
       timing()
     }
     else if (part.kind === 'code') body.append(el('pre', { class: 'code' }, el('code', { text: part.body })))
-    else body.append(el('div', { class: 'story', html: renderStory(part.body.trim()) }))
+    else body.append(el('div', { class: 'story', html: renderStory(part.body.trim(), { group }) }))
   }
+  if (group) paintFaces(body)
   if (!body.childNodes.length) body.append(el('div', { class: 'story muted', text: t`（空）` }))
   if (!answer) showStoryCgs(body, ui.chat?.cardId).catch(() => {})
   return body
@@ -2937,8 +3228,11 @@ function drawChat() {
   const box = $('transcript')
   const chat = ui.chat
   renderQueue()
-  $('input').disabled = (!chat && !canDirect()) || ui.generating
-  $('send').disabled = (!chat && !canDirect()) || ui.generating
+  // A book's chat (读小说) is read, not written in: the box says so.
+  const bookChat = Boolean(chat?.book)
+  $('input').disabled = (!chat && !canDirect()) || ui.generating || bookChat
+  $('send').disabled = (!chat && !canDirect()) || ui.generating || bookChat
+  fitPlaceholder()
   $('stop').hidden = !ui.generating
   $('send').hidden = ui.generating
   $('edit-state').disabled = !chat || ui.generating
@@ -2953,6 +3247,7 @@ function drawChat() {
   renderDictateButton()
   renderGuide()
   renderPlot()
+  renderGroupPill()
   $('topbar-row').hidden = !chat
   const presetPill = $('chat-preset')
   presetPill.hidden = !chat
@@ -3062,7 +3357,19 @@ function drawingKey(chat, scripts) {
     // Not the card's pictures (card-art.js): only the latest reply's bar and the cover show them, both drawn afresh
     // anyway. With them here, a chat opened after a reload was drawn whole twice, the second time as they came in.
     document.documentElement.dataset.cardMotion ?? '',
+    // 群聊显示: on or off, and (on) whether the cast is known yet; until it is, replies show as they always did.
+    chat.group ? (groupFor(chat)?.stamp ?? 'waiting') : '',
   ])
+}
+
+// A message's variables as a short key (length and hash of their JSON), kept with the state object it came from: a view
+// of the chat is drawn several times, and identical states the server sends once (shared/vars.js shareStates) are worked out once.
+const stateKeys = new WeakMap()
+function stateKey(state) {
+  if (!state || typeof state !== 'object') return state ?? null
+  let key = stateKeys.get(state)
+  if (key === undefined) stateKeys.set(state, (key = textKey(JSON.stringify(state))))
+  return key
 }
 
 /** The articles for `chat.path`: kept ones where nothing they show changed, the rest drawn (renderNode). */
@@ -3089,7 +3396,9 @@ function drawMessages(chat, lastAssistant, blank) {
       const depth = chat.path.length - 1 - index
       const fresh = lastAt < 0 || index >= lastAt || node.id === 'pending-user'
       // Everything renderNode reads of this message and its place.
-      const sig = fresh ? '' : JSON.stringify([node, depth <= deepest ? depth : null, index > lastCompaction, chat.path[index - 1]?.recalled ?? null])
+      // Its variables by a key worked out once per state: written out whole in every message's signature, a card with a
+      // big state (200 KB a floor) had each redraw write megabytes, and opening a chat redraws it two or three times.
+      const sig = fresh ? '' : JSON.stringify([{ ...node, state: stateKey(node.state) }, depth <= deepest ? depth : null, index > lastCompaction, chat.path[index - 1]?.recalled ?? null])
       const old = kept.get(node.id)
       if (!fresh && old && old.sig === sig && !old.article.querySelector('iframe')) {
         reused++
@@ -3378,8 +3687,9 @@ function liveNodes(chat, { animate = false } = {}) {
     if (animate) echo.classList.add('enter')
     nodes.push(echo)
   }
-  const live = el('article', { class: `msg assistant streaming${animate ? ' enter' : ''}` }, [
-    el('div', { class: 'msg-head' }, [speakerFace(chat, 'assistant'), el('span', { class: 'name', text: chat.names.char }), el('span', { class: 'live-note', text: job.note }), el('span', { class: 'live-dots', 'aria-hidden': 'true' }, [el('i'), el('i'), el('i')]), el('span', { class: 'live-time', title: t`从发出到现在：出第一个字之前是等待，之后是在写`, text: waitText(job) })]),
+  const grouped = Boolean(groupFor(chat))
+  const live = el('article', { class: `msg assistant streaming${animate ? ' enter' : ''}${grouped ? ' grouped' : ''}` }, [
+    el('div', { class: 'msg-head' }, [grouped ? null : speakerFace(chat, 'assistant'), grouped ? null : el('span', { class: 'name', text: chat.names.char }), el('span', { class: 'live-note', text: job.note }), el('span', { class: 'live-dots', 'aria-hidden': 'true' }, [el('i'), el('i'), el('i')]), el('span', { class: 'live-time', title: t`从发出到现在：出第一个字之前是等待，之后是在写`, text: waitText(job) })]),
     // What the player's action came to stays in sight while the story is written on from it.
     job.outcome ? el('div', { class: `roll-record ${job.outcome.tier}`, text: job.outcome.text }) : null,
     job.reasoning ? reasoningFold(job.reasoning, { thinking: !job.text }) : null,
@@ -3416,6 +3726,11 @@ function noteChange(change) {
   // 直连对话's tools: something waits for a yes, or no longer does.
   if (change.kind === 'tools') {
     if (change.id === ui.chat?.id) toolsUi?.then(tools => tools.load()).catch(() => {})
+    return
+  }
+  // The global scripts switched, imported, taken out or allowed somewhere else: this page's frames and buttons follow.
+  if (change.kind === 'global-scripts') {
+    api('/api/global-scripts').then(globalScriptsChanged).catch(() => {})
     return
   }
   if (change.kind === 'card') changes.cards = true
@@ -3472,20 +3787,36 @@ function speakerFace(chat, role) {
 // ─── 复制: a message's text without the name and buttons ─────────────────
 // Selecting a long reply on a phone runs on past the transcript (the scroller jumps); this copies it whole, or a part.
 
-/** Copies through the clipboard API, or (a phone on the local network: not a secure page) the old way. */
+/**
+ * Copies through the clipboard API, or (a phone on the local network: not a secure page) the old way. Called in the tap
+ * itself: iOS and Safari refuse a write that comes later. `text` may be a promise (a reply's parts are read as promises):
+ * the write starts at once with the text to follow (a ClipboardItem of a promise, which they allow); where that is
+ * refused, the text is written once it is there (others allow a few seconds after the tap).
+ */
 async function copyText(text) {
   let copied = false
-  try {
-    await navigator.clipboard.writeText(text)
-    copied = true
-  } catch {
-    const area = document.body.appendChild(el('textarea', { readonly: true, style: 'position: fixed; top: 0; opacity: 0; pointer-events: none' }))
-    area.value = text
-    area.select()
+  if (typeof text !== 'string' && window.ClipboardItem && navigator.clipboard?.write) {
     try {
-      copied = document.execCommand('copy')
+      await navigator.clipboard.write([new ClipboardItem({ 'text/plain': Promise.resolve(text).then(value => new Blob([value], { type: 'text/plain' })) })])
+      copied = true
     } catch {}
-    area.remove()
+  }
+  if (!copied) {
+    const value = String(await text)
+    try {
+      await navigator.clipboard.writeText(value)
+      copied = true
+    } catch {
+      const area = document.body.appendChild(el('textarea', { readonly: true, style: 'position: fixed; top: 0; opacity: 0; pointer-events: none; font-size: 16px' }))
+      area.value = value
+      area.select()
+      // iOS selects nothing with select() alone.
+      area.setSelectionRange(0, value.length)
+      try {
+        copied = document.execCommand('copy')
+      } catch {}
+      area.remove()
+    }
   }
   toast(copied ? t`已复制` : t`复制失败，请长按文字选择`)
 }
@@ -3494,7 +3825,8 @@ async function copyText(text) {
 function shownText(element) {
   const pictures = [...element.querySelectorAll('.reply-images:not([hidden])')]
   for (const box of pictures) box.hidden = true
-  const text = element.innerText.trim()
+  // 群聊显示: a bubble read as 名字：台词.
+  const text = readingBubbles(element, () => element.innerText.trim())
   for (const box of pictures) box.hidden = false
   return text
 }
@@ -3533,7 +3865,7 @@ async function partsText(parts, kind) {
 /** 复制 under a message: the whole of the player's, the story of a reply (all of it where there is no story apart). The icon ticks. */
 async function copyMessage(button, node, choices) {
   const parts = messageParts(button.closest('.msg'), node, choices)
-  await copyText((await partsText(parts, node.role !== 'user' && parts.some(part => part.kind === 'story') ? 'story' : null)) || node.text)
+  await copyText(partsText(parts, node.role !== 'user' && parts.some(part => part.kind === 'story') ? 'story' : null).then(text => text || node.text))
   const icon = button.querySelector('.act-icon')
   if (!icon) return
   icon.innerHTML = ACTION_ICONS.done
@@ -3551,14 +3883,15 @@ async function copyMessage(button, node, choices) {
  */
 function copyMenu(anchor, article, node, choices) {
   const parts = messageParts(article, node, choices)
-  const copy = kind => async () => copyText((await partsText(parts, kind)) || node.text)
+  // `now`: in the tap, not after the phone's sheet has gone (copyText).
+  const copy = kind => () => copyText(partsText(parts, kind).then(text => text || node.text))
   const kinds = new Set(parts.map(part => part.kind))
-  const entries = [{ label: t`全部`, onClick: copy(null) }]
-  if (kinds.has('story') && kinds.size > 1) entries.push({ label: t`仅正文`, onClick: copy('story') })
-  if (kinds.has('status')) entries.push({ label: t`仅状态`, hint: t`时间地点、状态栏、角色卡画的面板和代码块`, onClick: copy('status') })
-  if (kinds.has('choices')) entries.push({ label: t`仅选项`, onClick: copy('choices') })
+  const entries = [{ label: t`全部`, now: true, onClick: copy(null) }]
+  if (kinds.has('story') && kinds.size > 1) entries.push({ label: t`仅正文`, now: true, onClick: copy('story') })
+  if (kinds.has('status')) entries.push({ label: t`仅状态`, hint: t`时间地点、状态栏、角色卡画的面板和代码块`, now: true, onClick: copy('status') })
+  if (kinds.has('choices')) entries.push({ label: t`仅选项`, now: true, onClick: copy('choices') })
   const input = $('input').value.trim()
-  if (input) entries.push('-', { label: t`输入框里的内容`, onClick: () => copyText(input) })
+  if (input) entries.push('-', { label: t`输入框里的内容`, now: true, onClick: () => copyText(input) })
   const note = kinds.has('status') ? [] : ['-', { header: t`没认出状态栏：写在正文里的状态分不出来，要的话复制「全部」` }]
   popMenu(anchor, [{ header: t`复制` }, ...entries, ...note], { sheet: true, left: true })
 }
@@ -3640,8 +3973,8 @@ function renderNode(chat, node, isLastAssistant, depth = 0) {
   const pending = node.id === 'pending-user'
   const whole = node.id !== 'root' && !pending && !node.compaction // a round's own message, not the opening or a compaction
   const own = whole && !node.auto
-  // With the player's message deleted there is nothing to write it from again.
-  const again = latest && node.id !== 'root' && chat.path.some(other => other.id === node.parent)
+  // With the player's message deleted there is nothing to write it from again. A book's chapters (读小说) are read, not written.
+  const again = latest && node.id !== 'root' && !chat.book && chat.path.some(other => other.id === node.parent)
   const at = chat.path.findIndex(n => n.id === node.id)
   const articleOf = event => event.currentTarget.closest('.msg')
   const article = () => document.querySelector(`#transcript .msg[data-id="${CSS.escape(node.id)}"]`)
@@ -3666,7 +3999,7 @@ function renderNode(chat, node, isLastAssistant, depth = 0) {
   else if (!isUser && node.truncated) say(t`⚠ 写到输出上限，被截断`, capTitle(node), { act: onward, warn: true })
   else if (!isUser && node.more) facts.push({ text: t`自动续写 ${node.more} 次`, detail: t`模型写到了单次输出的上限，程序从断开的地方自动接着写了 ${node.more} 次，拼成了这一条。常这样的话，在「模型供应商」这个供应商的「高级」里把「最大输出 token」填大，一次写完更省。不想自动接着写，在「设置 → 世界书与状态」里关。` })
   // A reply stopped at a roll has its update and choices still to come, in the turn that settles it.
-  const closed = latest && node.id !== 'root' && !node.compaction && !node.gate
+  const closed = latest && node.id !== 'root' && !node.compaction && !node.gate && !chat.book
   if (closed && missingUpdate(chat, node)) {
     const filling = ui.busy.get(chat.id)?.kind === 'fill'
     say(node.updateUnread ? t`⚠ 变量更新读不出来` : t`⚠ 这轮没写变量更新`, node.updateUnread ? t`这一轮模型写了变量更新块，但格式坏得一条也读不出来，状态没跟着剧情变。「补写变量」让模型重写这一块，正文不动。` : t`这张卡每轮结尾要写 <UpdateVariable> 变量更新块，这一轮模型没写，状态不会跟着剧情变。「补写变量」让模型只补这一块，正文不动。`, {
@@ -3797,10 +4130,16 @@ function renderNode(chat, node, isLastAssistant, depth = 0) {
         el('button', { type: 'button', class: 'btn small', text: node.compaction.editable ? t`查看 / 修改` : t`查看`, onclick: () => openRecap(node) }),
       ])
     : null
-  const drawn = el('article', { class: `msg ${isUser ? 'user' : 'assistant'}${isLastAssistant ? ' latest' : ''}${node.hidden ? ' hidden-round' : ''}`, 'data-id': node.id }, [
+  const group = groupFor(chat)
+  // 群聊显示: a reply with lines in it of which none could be told whose (no marks, no good guess) shows as a story.
+  if (!isUser && group && node.id !== 'root' && !node.auto && (shown.match(/[「“『]/g)?.length ?? 0) >= 2 && !bubblesIn(shown, group)) {
+    facts.push({ text: t`台词没画成气泡`, detail: t`这条回复没按群聊格式给台词标上说话人（【名字|表情】「台词」），也猜不出是谁说的，所以按普通正文显示。重新生成一般就好了。` })
+  }
+  const drawn = el('article', { class: `msg ${isUser ? 'user' : 'assistant'}${isLastAssistant ? ' latest' : ''}${node.hidden ? ' hidden-round' : ''}${group ? ' grouped' : ''}`, 'data-id': node.id }, [
     el('div', { class: 'msg-head' }, [
-      speakerFace(chat, node.role),
-      el('span', { class: 'name', text: name }),
+      // 群聊显示: a reply is everyone's, each line with its own face.
+      group && !isUser ? null : speakerFace(chat, node.role),
+      group && !isUser ? null : el('span', { class: 'name', text: name }),
       node.id === 'root' ? el('span', { text: imported ? t`剧情存档` : t`开场` }) : null,
       // Seen without hovering (the round's buttons show only then): this round is not sent.
       node.hidden && !isUser ? el('span', { class: 'chip hidden-tag', title: t`这一轮（你的输入和这条回复）不发给模型，只留在对话里`, text: t`已隐藏` }) : null,
@@ -3809,7 +4148,7 @@ function renderNode(chat, node, isLastAssistant, depth = 0) {
     !isUser && node.reasoning && ui.settings?.showReasoning ? reasoningFold(node.reasoning) : null,
     !isUser && node.steps?.length ? stepList(node.steps, { run: node.fileRun, undone: node.fileUndone }) : null,
     node.files ? el('div', { class: 'msg-files', text: t`附文件：${node.files.map(file => file.name).join(t`、`)}` }) : null,
-    node.auto ? null : withChoiceNotes(messageBody(shown, () => frameContextNow(chat, node), { answer: !isUser && chat.cardId === DIRECT_CARD, lazy: drawing.lazy && depth > EAGER_FRAMES }), choiceNoteOf(chat, { checks, fights })),
+    node.auto ? null : withChoiceNotes(messageBody(shown, () => frameContextNow(chat, node), { answer: !isUser && chat.cardId === DIRECT_CARD, lazy: drawing.lazy && depth > EAGER_FRAMES, group: isUser ? null : group }), choiceNoteOf(chat, { checks, fights })),
     node.check ? el('div', { class: `roll-record ${node.check.tier}`, text: rules.play?.rollLine(node.check) ?? node.text }) : null,
     node.battle ? el('div', { class: 'roll-record', text: rules.play?.battleLine(node.battle, rules.book) ?? node.text }) : null,
     isLastAssistant && !isUser ? sheetChanges(chat, node) : null,
@@ -3859,15 +4198,19 @@ function replyDisplay(chat, node, isLastAssistant, depth = 0) {
   let choices = !isUser && isLastAssistant ? choicesOf(raw) : []
   // A card's or preset's own options (🩶探索选项🩶：…, <w2g>, a 请选择… list) as the same buttons,
   // unless its display regex already drew them.
+  // The preset's own 选项的标签名或类名 (预设 → 选项的写法), read before the formats the page knows.
+  const choiceNames = (!isUser && isLastAssistant && ui.presetDetails.get(chat.presetId)?.choiceNames) || []
   if (!isUser && isLastAssistant && !choices.length) {
-    const other = otherChoices(shown)
+    const other = otherChoices(shown, choiceNames)
     if (other.choices.length) ({ choices, text: shown } = other)
+    // A display regex turned the named block into something else: its choices from the reply as written.
+    else choices = choicesByName(raw, choiceNames)
   }
   // A choice with a roll shows as its words; what it rolls is looked up by them.
   const play = isLastAssistant && !isUser ? rules.play : null
   if (play) choices = choices.map(text => play.parseChoice(text).text)
   // The choices a sent text is matched against: those shown, or those a preset's display regex drew in a page of its own.
-  const picks = play && !choices.length ? otherChoices(raw).choices.map(text => play.parseChoice(text).text) : choices
+  const picks = play && !choices.length ? otherChoices(raw, choiceNames).choices.map(text => play.parseChoice(text).text) : choices
   return { shown, raw, cardStatus, time: isUser ? null : timeBoxOf(raw), choices, picks, checks: play?.choiceChecks(raw) ?? null, fights: play?.choiceFights(raw) ?? null }
 }
 
@@ -4204,6 +4547,8 @@ function frameContextFor(chat, node) {
       floors.push(i)
     }
   }
+  // Their variables only within a budget: a big state on every floor was megabytes into each frame (compat.js).
+  const withState = floorsWithState(chat, floors, [0, index - 1, index, last - 1, last])
   const card = ui.cards.find(c => c.id === chat.cardId)
   const info = ui.frameInfo?.chatId === chat.id ? ui.frameInfo : null
   return {
@@ -4228,7 +4573,9 @@ function frameContextFor(chat, node) {
     messages: floors.sort((a, b) => a - b).map(i => {
       const n = chat.path[i]
       // A tag the thinking only names is no block for a page that looks for one in the raw message (quietMentions).
-      return { message_id: i, name: n.role === 'user' ? chat.names.user : chat.names.char, role: n.role, message: quietMentions(n.raw ?? n.text ?? ''), state: n.state ?? {} }
+      const out = { message_id: i, name: n.role === 'user' ? chat.names.user : chat.names.char, role: n.role, message: quietMentions(n.raw ?? n.text ?? '') }
+      if (withState.has(i)) out.state = n.state ?? {}
+      return out
     }),
     storage: storedFrameStorage(chat.cardId),
     // Direct API calls: this app's own address is never relayed; the addresses allowed for this card go through it at once.
@@ -4289,7 +4636,11 @@ function frameMaySend(context) {
   // The player's own command (typed in the input box, a 快捷回复 button): theirs to send.
   const clicked = context.clicked === true || context.player === true
   context.clicked = false
-  if (presetOwnerId(cardId)) {
+  if (isGlobalOwner(cardId)) {
+    if (!clicked && !permitted(cardId, 'send', t`全局脚本「${globalScriptOf(cardId)}」想自己把输入框里的内容发出去（你没有点它），每发一次按一轮对话计费。\n\n允许这个脚本这样做吗？`)) {
+      throw new Error(t`没有允许全局脚本自己发送`)
+    }
+  } else if (presetOwnerId(cardId)) {
     if (!clicked && !permitted(cardId, 'send', t`预设「${presetNameOf(cardId)}」的酒馆助手脚本想自己把输入框里的内容发出去（你没有点它），每发一次按一轮对话计费。\n\n允许这个预设的脚本这样做吗？`)) {
       throw new Error(t`没有允许这个预设的脚本自己发送`)
     }
@@ -4609,46 +4960,65 @@ const framePermissions = createFramePermissions(
   })(),
 )
 const PERMISSION_NOTE = t`\n\n不管允许还是不允许，之后都不再问；要改的话，在角色卡菜单的「卡片界面权限」里改。`
+const GLOBAL_PERMISSION_NOTE = t`\n\n不管允许还是不允许，这个脚本之后都不再问，所有对话都照这个来；别的全局脚本各问各的。要改的话，在 设置 → 写作 → 酒馆助手脚本 里这个脚本的「权限」里改。`
 const PRESET_PERMISSION_NOTE = t`\n\n不管允许还是不允许，之后都不再问，用这个预设的对话都照这个来；要改的话，在「预设」里这个预设的「脚本权限」里改。`
 const cardName = cardId => ui.cards.find(c => c.id === cardId)?.name ?? ''
 
 // A preset's scripts (web/card-scripts.js) ask as `preset:<id>`: their answers are kept with the preset on the server
 // (GET/PUT /api/presets/:id/script-permissions), so every chat that uses it, on this device or another, goes by them.
-// A card's answers do not cover its preset's scripts, nor the other way round.
+// A card's answers do not cover its preset's scripts, nor the other way round. The global scripts ask as `global`,
+// their answers kept with them (PUT /api/global-scripts/permissions).
+const GLOBAL_OWNER = 'global'
+// Each global script asks as itself (global:<name>): allowing one does not allow the others.
+const isGlobalOwner = owner => owner === GLOBAL_OWNER || String(owner ?? '').startsWith(`${GLOBAL_OWNER}:`)
+const globalScriptOf = owner => String(owner ?? '').slice(GLOBAL_OWNER.length + 1)
 const presetOwnerId = owner => /^preset:([\w-]+)$/.exec(String(owner ?? ''))?.[1] ?? null
 const presetAnswersOf = id => presetAnswers.get(id) ?? cleanEntry(ui.presetDetails.get(id)?.scriptPermissions)
 const presetNameOf = owner => ui.presetDetails.get(presetOwnerId(owner))?.name ?? ''
+/** Where an owner's answers are kept on the server, and what they are now; null for a card's (kept on this device). */
+function keptAnswers(owner) {
+  if (isGlobalOwner(owner)) {
+    const script = globalScriptOf(owner)
+    const keep = saved => {
+      const now = ui.globalScripts ?? { helperList: [] }
+      ui.globalScripts = { ...now, scriptPermissions: { byScript: { ...(now.scriptPermissions?.byScript ?? {}), [script]: saved } } }
+    }
+    return { url: '/api/global-scripts/permissions', entry: cleanEntry(ui.globalScripts?.scriptPermissions?.byScript?.[script]), keep, body: { script } }
+  }
+  const id = presetOwnerId(owner)
+  return id ? { url: `/api/presets/${id}/script-permissions`, entry: presetAnswersOf(id), keep: saved => presetAnswers.set(id, cleanEntry(saved)) } : null
+}
 const scriptPermissions = {
   decision(owner, kind, origin) {
-    const id = presetOwnerId(owner)
-    return id ? entryDecision(presetAnswersOf(id), kind, origin) : framePermissions.decision(owner, kind, origin)
+    const kept = keptAnswers(owner)
+    return kept ? entryDecision(kept.entry, kind, origin) : framePermissions.decision(owner, kind, origin)
   },
   decide(owner, kind, decision, origin) {
-    const id = presetOwnerId(owner)
-    if (!id) return framePermissions.decide(owner, kind, decision, origin)
-    presetAnswers.set(id, decideEntry(presetAnswersOf(id), kind, decision, origin))
-    api(`/api/presets/${id}/script-permissions`, { method: 'PUT', body: { kind, decision, origin } })
-      .then(saved => presetAnswers.set(id, cleanEntry(saved)))
+    const kept = keptAnswers(owner)
+    if (!kept) return framePermissions.decide(owner, kind, decision, origin)
+    kept.keep(decideEntry(kept.entry, kind, decision, origin))
+    api(kept.url, { method: 'PUT', body: { ...(kept.body ?? {}), kind, decision, origin } })
+      .then(saved => kept.keep(cleanEntry(saved)))
       .catch(error => toast(error.message, 6000))
   },
   allowedOrigins(owner, kind = 'relay') {
-    const id = presetOwnerId(owner)
-    if (!id) return framePermissions.allowedOrigins(owner, kind)
-    return Object.entries(presetAnswersOf(id)[kind] ?? {}).filter(([, decision]) => decision === 'allow').map(([origin]) => origin)
+    const kept = keptAnswers(owner)
+    if (!kept) return framePermissions.allowedOrigins(owner, kind)
+    return Object.entries(kept.entry[kind] ?? {}).filter(([, decision]) => decision === 'allow').map(([origin]) => origin)
   },
   of(owner) {
-    const id = presetOwnerId(owner)
-    if (!id) return framePermissions.of(owner)
-    const entry = presetAnswersOf(id)
+    const kept = keptAnswers(owner)
+    if (!kept) return framePermissions.of(owner)
+    const { entry } = kept
     return { send: entry.send, generate: entry.generate, relay: { ...entry.relay }, local: { ...entry.local } }
   },
 }
 
-/** The player's answer for this card (or preset): asked the first time, then kept (a no as well). */
+/** The player's answer for this card (or preset, or the global scripts): asked the first time, then kept (a no as well). */
 function permitted(cardId, kind, question, origin) {
   const decided = scriptPermissions.decision(cardId, kind, origin)
   if (decided) return decided === 'allow'
-  const yes = confirm(question + (presetOwnerId(cardId) ? PRESET_PERMISSION_NOTE : PERMISSION_NOTE))
+  const yes = confirm(question + (isGlobalOwner(cardId) ? GLOBAL_PERMISSION_NOTE : presetOwnerId(cardId) ? PRESET_PERMISSION_NOTE : PERMISSION_NOTE))
   scriptPermissions.decide(cardId, kind, yes ? 'allow' : 'deny', origin)
   return yes
 }
@@ -4688,7 +5058,7 @@ function relayTargetOf(url) {
   }
 }
 
-const relayRefusal = (target, owner) => new Error(presetOwnerId(owner) ? t`没有允许这个预设的脚本经 CicaTavern 连接 ${target.origin}` : t`没有允许这张卡经 CicaTavern 连接 ${target.origin}`)
+const relayRefusal = (target, owner) => new Error(isGlobalOwner(owner) ? t`没有允许全局脚本经 CicaTavern 连接 ${target.origin}` : presetOwnerId(owner) ? t`没有允许这个预设的脚本经 CicaTavern 连接 ${target.origin}` : t`没有允许这张卡经 CicaTavern 连接 ${target.origin}`)
 
 /**
  * Asks once per card and address whether the app may make a card frame's calls there, and keeps the answer; throws
@@ -4702,7 +5072,9 @@ function askRelay(cardId, target) {
   const local = LOCAL_HOST.test(target.hostname)
   const how = local ? t`会直接连过去，不走应用的网络代理；` : t`会走应用的网络代理；`
   const warning = local ? t`\n\n这是这台电脑或局域网里的地址：只有你知道那里是什么服务时才允许。` : ''
-  const question = presetOwnerId(cardId)
+  const question = isGlobalOwner(cardId)
+    ? t`全局脚本「${globalScriptOf(cardId)}」要连接 ${target.origin}，浏览器直接连没有连上（多半是对方不让网页直接调用，或者网页够不着这个地址）。\n\n改由 CicaTavern 替它连接吗？${how}脚本发出的内容（包括它自己的 API Key）会经过 CicaTavern 发到这个地址。${warning}`
+    : presetOwnerId(cardId)
     ? t`预设「${presetNameOf(cardId)}」的酒馆助手脚本要连接 ${target.origin}，浏览器直接连没有连上（多半是对方不让网页直接调用，或者网页够不着这个地址）。\n\n改由 CicaTavern 替它连接吗？${how}脚本发出的内容（包括它自己的 API Key）会经过 CicaTavern 发到这个地址。${warning}`
     : t`「${cardName(cardId)}」的卡片界面要连接 ${target.origin}，浏览器直接连没有连上（多半是对方不让网页直接调用，或者网页够不着这个地址）。\n\n改由 CicaTavern 替它连接吗？${how}卡片界面发出的内容（包括它自己的 API Key）会经过 CicaTavern 发到这个地址。${warning}`
   if (!permitted(cardId, 'relay', question, target.origin)) {
@@ -4724,7 +5096,11 @@ const relayLocalAllowed = (cardId, target) =>
 function askRelayLocal(cardId, target, unverified = false) {
   const name = cardName(cardId)
   const preset = presetNameOf(cardId)
-  const question = presetOwnerId(cardId)
+  const question = isGlobalOwner(cardId)
+    ? unverified
+      ? t`全局脚本「${globalScriptOf(cardId)}」要连接的 ${target.origin}，CicaTavern 查不到它实际指向哪里（网络代理或 TUN 模式接管了域名解析），它也可能是这台电脑或局域网里的服务。\n\n只有你信任这个脚本和这个地址时才允许：允许后，它能读到那里的回答。`
+      : t`全局脚本「${globalScriptOf(cardId)}」要连接的 ${target.origin} 是这台电脑或局域网里的地址。\n\n只有你知道那里是什么服务时才允许：允许后，它能读到那个服务的回答。`
+    : presetOwnerId(cardId)
     ? unverified
       ? t`预设「${preset}」的酒馆助手脚本要连接的 ${target.origin}，CicaTavern 查不到它实际指向哪里（网络代理或 TUN 模式接管了域名解析），它也可能是这台电脑或局域网里的服务。\n\n只有你信任这个预设和这个地址时才允许：允许后，它的脚本能读到那里的回答。`
       : t`预设「${preset}」的酒馆助手脚本要连接的 ${target.origin} 是这台电脑或局域网里的地址。\n\n只有你知道那里是什么服务时才允许：允许后，它的脚本能读到那个服务的回答。`
@@ -4800,8 +5176,8 @@ const frameHandlers = {
   // they listen for it. What they make of the latest floor's variables is saved, and the frames follow it.
   async scriptEvent({ type, args }, context = {}) {
     const chat = ui.chat
-    // From a frame of this chat's card, or of a script of its preset.
-    if (!chat || (context.card && context.card !== chat.cardId && context.card !== `preset:${chat.presetId}`)) return
+    // From a frame of this chat's card, or of a script of its preset or a global one.
+    if (!chat || (context.card && context.card !== chat.cardId && context.card !== `preset:${chat.presetId}` && !isGlobalOwner(context.card))) return
     // The scripts on the page that listen for it (the preset's and the card's), then those on the server.
     await cardScriptsUi?.deliver(type, args, context.frame)
     if (!(await ownScriptEvents(chat)).includes(type)) return
@@ -4945,7 +5321,9 @@ const frameHandlers = {
     while (frameGenerationTimes.length && Date.now() - frameGenerationTimes[0] > 60000) frameGenerationTimes.shift()
     if (frameGenerationTimes.length >= GENERATE_PER_MINUTE) throw new Error(t`调用太频繁`)
     const cardId = card ?? chat.cardId
-    if (presetOwnerId(cardId)) {
+    if (isGlobalOwner(cardId)) {
+      if (!permitted(cardId, 'generate', t`全局脚本「${globalScriptOf(cardId)}」想自己调用模型，每次都按一次对话计费。\n\n允许这个脚本这样做吗？（它在服务器上运行的部分也照这个来）`)) throw new Error(t`用户没有允许全局脚本调用模型`)
+    } else if (presetOwnerId(cardId)) {
       if (!permitted(cardId, 'generate', t`预设「${presetNameOf(cardId)}」的酒馆助手脚本想自己调用模型，每次都按一次对话计费。\n\n允许这个预设的脚本这样做吗？（预设里在服务器上运行的脚本也照这个来）`)) throw new Error(t`用户没有允许这个预设的脚本调用模型`)
     } else if (!permitted(cardId, 'generate', t`「${cardName(cardId)}」的卡片界面想自己调用模型（比如生成角色信息），每次都按一次对话计费。\n\n允许这张卡这样做吗？`)) throw new Error(t`用户没有允许这张卡调用模型`)
     frameGenerationTimes.push(Date.now())
@@ -5947,7 +6325,7 @@ async function exportParts(chat) {
         const reply = node.role !== 'user'
         const article = el('article', { class: 'msg' }, [
           reply && display.time ? timeBox(el, display.time) : null,
-          node.auto ? null : messageBody(display.shown, null, { lazy: true }),
+          node.auto ? null : messageBody(display.shown, null, { lazy: true, group: reply ? groupFor(chat) : null }),
           reply && !display.cardStatus ? statusFor(chat, node) : null,
         ])
         return { node, display, article }
@@ -6735,7 +7113,6 @@ const openSettings = guard(async () => {
   form.autoContinue.checked = ui.settings.autoContinue !== false
   form.statePresent.checked = ui.settings.statePresent !== false
   form.replyToTop.checked = ui.settings.replyToTop !== false
-  form.webFonts.checked = ui.settings.webFonts !== false
   form.cdnLibraries.checked = ui.settings.cdnLibraries !== false
   fillInterfaceLanguage(form)
   $('privacy-list').replaceChildren(connectionList(el, { updates: Boolean(ui.features?.updates) }))
@@ -7123,6 +7500,13 @@ function layOutSettings({ form, card, providers, presets }) {
       ].join(' · '),
     },
     {
+      id: 'helper-scripts', title: t`酒馆助手脚本`, look: 'shared', tag: t`所有对话`, action: () => openGlobalScripts(),
+      summary: () => {
+        const list = ui.globalScripts?.helperList ?? []
+        return list.length ? t`全局脚本 ${list.length} 个，开着 ${list.filter(item => item.on).length} 个` : t`导入酒馆助手导出的全局脚本，所有对话都运行`
+      },
+    },
+    {
       id: 'tool-prompts', title: t`内置功能的附加提示词`, look: 'shared', tag: t`所有对话`, action: () => openToolPrompts(),
       summary: () => {
         const names = { memory: t`压缩与记忆`, check: t`检查这张卡`, forge: t`创作向导`, helper: t`其他辅助` }
@@ -7228,11 +7612,15 @@ function layOutSettings({ form, card, providers, presets }) {
     },
     {
       id: 'privacy', title: t`隐私与网络`, look: 'shared', pane: settingsPages.privacy,
-      summary: () => t`不用配置也会连：${[form.webFonts.checked && t`网络字体`, form.cdnLibraries.checked && t`酒馆助手脚本库`].filter(Boolean).join(t`、`) || t`都关了`}`,
+      summary: () => t`不用配置也会连：${[form.cdnLibraries.checked && t`酒馆助手脚本库`].filter(Boolean).join(t`、`) || t`都关了`}`,
     },
     {
       id: 'backup', title: t`备份与换设备`, look: 'shared', action: () => openBackup(),
       summary: () => t`把角色卡、对话、配图和设置打包成一个文件，换设备时导入。可以只勾一部分`,
+    },
+    {
+      id: 'storage', title: t`使用空间`, look: 'shared', action: () => openStorage(),
+      summary: () => t`每张卡、每段对话各占多少地方，配图、立绘、存档分开算`,
     },
     {
       id: 'errors', title: t`错误日志`, look: 'shared', action: () => openErrorLog(),
@@ -7269,11 +7657,11 @@ function layOutSettings({ form, card, providers, presets }) {
     : el('p', { class: 'menu-who none', text: t`选一张角色卡后，可以给它指定你的角色和文风。` })
   const panels = [
     { id: 'model', title: t`模型`, icon: MENU_ICONS.model, rows: ['model', 'providers', 'compaction', 'memory'] },
-    { id: 'write', title: t`写作`, icon: MENU_ICONS.write, rows: ['persona', 'styles', 'style', 'presets', 'regex', 'blockwords', 'quick-replies', 'tool-prompts', cardPicksRow, 'picks'] },
+    { id: 'write', title: t`写作`, icon: MENU_ICONS.write, rows: ['persona', 'styles', 'style', 'presets', 'regex', 'helper-scripts', 'blockwords', 'quick-replies', 'tool-prompts', cardPicksRow, 'picks'] },
     { id: 'media', title: t`配图与朗读`, icon: MENU_ICONS.picture, rows: ['media-image', 'media-voice', 'dictation'] },
     { id: 'books', title: t`世界书与状态`, icon: MENU_ICONS.book, rows: ['scan', 'manage-books', cardRow, 'books'] },
     { id: 'link', title: t`连接`, icon: MENU_ICONS.link, rows: ['network', 'access'] },
-    { id: 'more', title: t`更多`, icon: MENU_ICONS.tools, rows: ['backup', 'reading', 'background', 'interface', 'update', 'privacy', 'errors', 'perf', 'shortcut', 'show-prompt', 'rebuild-prompt', 'stop-server'] },
+    { id: 'more', title: t`更多`, icon: MENU_ICONS.tools, rows: ['backup', 'storage', 'reading', 'background', 'interface', 'update', 'privacy', 'errors', 'perf', 'shortcut', 'show-prompt', 'rebuild-prompt', 'stop-server'] },
   ]
   settingsMenu.mount({
     panels,
@@ -7309,7 +7697,6 @@ const saveSettings = guard(async () => {
         memory: memorySettingsOf(form, num),
         replyLength: Math.max(0, num('replyLength')),
         listen: form.listen.value === 'lan' ? 'lan' : 'local',
-        webFonts: form.webFonts.checked,
         cdnLibraries: form.cdnLibraries.checked,
         uiLanguage: form.uiLanguage.value,
         ...(form.proxyMode.disabled ? {} : { proxy: form.proxyMode.value === 'manual' ? form.proxyUrl.value.trim() : form.proxyMode.value }),
@@ -7532,8 +7919,58 @@ const showPrompt = guard(async () => {
   $('prompt-system').textContent = data.systemPrompt
   $('prompt-chars').textContent = fmt(data.systemPrompt.length)
   $('prompt-turn').textContent = data.lastTurnPrompt || t`（还没有发送过）`
+  showPromptParts(data.parts)
   $('prompt-dialog').showModal()
 })
+
+// 上下文分项: the blocks of the players' messages by what they hold (prompt.mjs buildTurnPrompt); others by their tag.
+const PART_NAMES = {
+  system: () => t`固定前缀（角色卡、预设、常驻世界书）`,
+  lead: () => t`预设里排在聊天记录前面的消息`,
+  replies: () => t`AI 回复`,
+  other: () => t`消息里标签以外的文字`,
+}
+const BLOCK_NAMES = {
+  开场: () => t`开场白`,
+  前情提要: () => t`剧情存档和最近原文`,
+  世界书: () => t`关键词触发的世界书`,
+  '世界书·紧挨回复': () => t`紧挨回复的世界书`, // i18n-ignore (the tag as prompt.mjs NEAR_TAG writes it)
+  动态设定: () => t`动态条目`,
+  当前状态: () => t`状态快照`,
+  往事: () => t`长期记忆`,
+  角色备注: () => t`角色备注`,
+  玩家输入: () => t`你的输入`,
+  预设指令: () => t`预设里排在聊天记录后面的条目`,
+  本轮提醒: () => t`本轮提醒`,
+  卡脚本提示: () => t`卡脚本注入的提示`,
+}
+
+/** What the next turn carries, part by part (engine.promptBreakdown), biggest first, beside the last turn's real count. */
+function showPromptParts(info) {
+  const box = $('prompt-parts-box')
+  box.hidden = !info?.parts?.length
+  if (box.hidden) return
+  const most = Math.max(1, ...info.parts.map(part => part.tokens))
+  $('prompt-parts').replaceChildren(...info.parts.map(part => {
+    const name = part.tag ? (BLOCK_NAMES[part.tag] ? `${BLOCK_NAMES[part.tag]()} <${part.tag}>` : `<${part.tag}>`) : PART_NAMES[part.key]?.() ?? part.key
+    const times = part.key === 'system' ? '' : part.key === 'replies' ? t`${part.count} 条` : part.key === 'lead' ? t`${part.count} 条` : t`${part.count} 轮里有`
+    const share = Math.round((part.tokens / Math.max(1, info.tokens)) * 100)
+    return el('div', { class: 'prompt-part' }, [
+      el('div', { class: 'prompt-part-head' }, [
+        el('span', { class: 'prompt-part-name', text: name }),
+        el('span', { class: 'prompt-part-size', text: [t`约 ${tokensText(part.tokens)} token`, t`${fmt(part.chars)} 字`, times, `${share}%`].filter(Boolean).join(' · ') }),
+      ]),
+      el('div', { class: 'prompt-part-bar' }, [el('span', { style: `width:${Math.max(1, Math.round((part.tokens / most) * 100))}%` })]),
+    ])
+  }))
+  const last = [...(ui.chat?.path ?? [])].reverse().find(node => node.role === 'assistant' && node.usage)
+  const used = last ? contextUsed(last.usage) : 0
+  $('prompt-parts-note').textContent = [
+    t`下一轮发送时带着的（还没算它自己的新消息），按对话记录估算：约 ${tokensText(info.tokens)} token，${info.turns} 轮。`,
+    used ? t`上一轮供应商实际算的是 ${tokensText(used)} token。` : '',
+    t`token 按字数估算，和供应商的算法会有出入；大的那几项就是上下文花在哪里。`,
+  ].filter(Boolean).join('')
+}
 
 // ─── Presets ────────────────────────────────────────────────────────────
 // 这一张怎么画: the 画图方式 and model for one drawing (配图's 重画, 角色名册's 画一张,
@@ -7708,10 +8145,46 @@ const vnUi = initVn({
   memoryOn: () => Boolean(ui.settings?.memory?.enabled),
   openMemory: () => openMemory(),
   viewPicture: (src, caption, meta, options) => mediaUi.viewPicture(src, caption, meta, options),
+  // 读小说 (web/novel-vn.js): the book's 目录, the chapter after this one, a chapter just opened (its CG).
+  openBook: () => novelVnUi.openBook(),
+  bookNext: (chat, node) => novelVnUi.bookNext(chat, node),
+  bookOpened: (chat, node) => novelVnUi.bookOpened(chat, node),
+  // 画图进度: a book's CG with the backgrounds and 立绘.
+  bookPictures: cardId => novelVnUi.bookPictures(cardId),
 })
 vnHooks.picturesChanged = vnUi.picturesChanged
 vnHooks.cgsChanged = vnUi.cgsChanged
 vnHooks.wearChanged = vnUi.wearChanged
+
+// 读小说 (web/novel-vn.js, server/novel-vn.mjs): a novel imported as a card and a chat, read a chapter at a time in the visual novel.
+const novelVnUi = initNovelVn({
+  api, el, toast, guard,
+  getChat: () => ui.chat,
+  drawMoment: (node, moment, at) => mediaUi.drawMoment(node, moment, at),
+  artIdle: cardId => vnUi.artIdle(cardId),
+  // 提前画 / 自动画 ahead, and 画图进度 (web/vn.js): the backgrounds and 立绘 a chapter needs, queued nearest the reading first.
+  pictureWork: chatId => mediaUi.pictureWork(chatId),
+  pictureFailure: nodeId => mediaUi.pictureFailure(nodeId),
+  chapterArt: (cardId, need, options) => vnUi.chapterArt(cardId, need, options),
+  artAuto: () => vnUi.artAuto(),
+  openArtProgress: cardId => vnUi.openArtProgress(cardId),
+  // The book's chat in the visual novel: its card chosen, the chat open (read again when it is open already).
+  async showBook(cardId, chatId) {
+    if (ui.cardId !== cardId) {
+      await refreshCards()
+      await selectCard(cardId)
+    }
+    if (ui.chat?.id !== chatId) await openChat(chatId)
+    else setChat(await api(`/api/chats/${chatId}`))
+    if (!vnUi.isOn(cardId)) vnUi.enter(cardId)
+  },
+  // New people in the 角色名册: the visual novel's cast (names, 立绘) and the 配图 settings follow.
+  async castChanged(cardId) {
+    if (ui.cardId === cardId) await mediaUi.setCard(cardId)
+    const media = await api(`/api/cards/${cardId}/media`).catch(() => null)
+    if (media) document.dispatchEvent(new CustomEvent('cicatavern:card-media', { detail: { cardId, media } }))
+  },
+})
 
 /**
  * What the regex window shows besides the global scripts: the open chat's card
@@ -7829,6 +8302,8 @@ const presetsUi = initPresets({
     if (ui.chat?.presetId === id) loadPresetDetail(id).then(() => {
       renderQuickButton()
       showScriptButtons(ui.chat)
+      // Its 选项的标签名或类名: the latest reply's choice buttons follow (only that reply is drawn again).
+      renderChat()
     })
   },
   // 脚本权限 of a preset: what its scripts may do, as asked once per preset.
@@ -8382,7 +8857,7 @@ function bind() {
   // On a phone the full placeholder wraps under the one-line box: the short one there, as the width changes too.
   const narrow = matchMedia(zoomedQuery('(max-width: 560px), (orientation: landscape) and (max-height: 520px)'))
   const fullPlaceholder = $('input').placeholder
-  fitPlaceholder = () => { $('input').placeholder = canDirect() ? t`想问什么？` : narrow.matches ? t`写下行动、对白或想看的发展` : fullPlaceholder }
+  fitPlaceholder = () => { $('input').placeholder = ui.chat?.book ? t`这是读小说的对话，只能读；想接着玩，照这部小说做一张卡` : canDirect() ? t`想问什么？` : narrow.matches ? t`写下行动、对白或想看的发展` : fullPlaceholder }
   fitPlaceholder()
   narrow.addEventListener('change', fitPlaceholder)
   // Phones show a list dialog's list and its selected item one at a time (style.css .show-main).
@@ -8543,6 +9018,7 @@ function bind() {
   $('open-books').addEventListener('click', openBookManager)
   $('open-gallery').addEventListener('click', () => openGallery())
   $('forge-open').addEventListener('click', () => forgeUi.open())
+  $('novel-vn-open').addEventListener('click', () => novelVnUi.openImport())
   // A card being written when the page loaded (closed, reloaded, another device started it): its chip.
   forgeUi.watch()
   $('open-providers').addEventListener('click', () => providersUi.open())
@@ -8622,6 +9098,14 @@ function bind() {
   $('tools-open').addEventListener('click', openTools)
   $('guide-open').addEventListener('click', openGuide)
   $('chat-plot').addEventListener('click', usePlot)
+  $('chat-group').addEventListener('click', toggleGroupChat)
+  // 群聊显示: a face opens that one's 表情包; a sticker sent with no picture, at its mood.
+  $('transcript').addEventListener('click', event => {
+    const target = event.target.closest?.('.say-sticker.missing, .say .say-face')
+    const say = target?.closest('.say[data-entry]')
+    if (!target || !say?.dataset.entry || !ui.chat) return
+    openStickerPanel(ui.cards.find(card => card.id === ui.chat.cardId), { entryId: say.dataset.entry, mood: target.dataset.mood ?? '' })
+  })
   $('dictate').addEventListener('click', pressDictate)
   document.addEventListener('cicatavern:media-settings', renderDictateButton)
   $('quick-apply').addEventListener('click', applyQuick)
@@ -8684,6 +9168,7 @@ async function boot() {
   const regex = await api('/api/regex').catch(() => null)
   ui.globalRegex = regex?.scripts ?? []
   ui.regexSets = regex?.sets ?? []
+  ui.globalScripts = await api('/api/global-scripts').catch(() => null)
   await showBlockWords((await api('/api/blockwords').catch(() => null))?.words ?? [])
   // The style and the picture saved here win over the copy this browser drew at start.
   if (ui.settings) themeUi.apply()
@@ -8698,11 +9183,9 @@ async function boot() {
       autoCheck: update.autoCheck,
       async save(choice) {
         if (choice.autoCheck !== undefined) await api('/api/update/settings', { method: 'PUT', body: { autoCheck: choice.autoCheck } })
-        ui.settings = await api('/api/settings', { method: 'PUT', body: { webFonts: choice.webFonts, cdnLibraries: choice.cdnLibraries, privacyNotice: status.privacyNoticeVersion } })
+        ui.settings = await api('/api/settings', { method: 'PUT', body: { cdnLibraries: choice.cdnLibraries, privacyNotice: status.privacyNoticeVersion } })
       },
     })
-    // The web font, when wanted, comes with the page.
-    if (ui.settings.webFonts) return location.reload()
   }
   allowLibraries(ui.settings?.cdnLibraries !== false)
   if (ui.features.subscription) {

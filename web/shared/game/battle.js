@@ -94,7 +94,121 @@ export const SKILLS = {
   ward: { ward: 0.3, cost: 0.2, target: 'self' },
   rally: { cost: 0.25, target: 'party', status: 'rally' },
   taunt: { cost: 0.25, target: 'self', status: 'taunt' },
+  // 自由技能 (plans/26): kinds a card's author picks by hand (`hand`); a model that writes a card is not offered them.
+  // 格挡: a share of the most life taken off blows, until its holder next acts (or the round after this one is over).
+  block: { block: 0.45, cost: 0.2, target: 'self', friend: true, hand: true },
+  // 虚化: so many blows pass through them, for so many rounds; at less than a sure chance it is a 闪避.
+  phase: { count: 2, rounds: 2, chance: 1, cost: 0.4, target: 'self', friend: true, hand: true },
+  // 反击: for so many rounds, a foe that strikes them is struck back, a blow this many times a plain one.
+  counter: { counter: 1, rounds: 3, cost: 0.33, target: 'self', hand: true },
+  // 荆棘: for so many rounds, a foe that strikes them takes this share of a plain blow.
+  thorns: { thorns: 0.8, rounds: 3, cost: 0.25, target: 'self', hand: true },
+  // 力量: what they deal is this share more for the rest of the fight, each use on top of the last.
+  might: { might: 0.25, cost: 0.33, target: 'self', hand: true },
+  // 蓄力: this round spent making ready; the blow lands on their next action.
+  windup: { power: 3.6, cost: 0.33, target: 'one', windup: true, hand: true },
 }
+
+/**
+ * 自定义数值: what a card's author may set of a skill's own numbers, by the kind of skill. `power` how hard (a plain
+ * blow is 1; for 反击 the blow struck back), `amount` how much (a share of the most life healed, warded or 格挡; of a
+ * plain blow for 荆棘; of what is dealt for 力量, 蓄势 and 鼓舞), `rounds`, and for 虚化 `count` and `chance`.
+ * Whatever is set stands as it is: the budget that keeps a model's skills in bounds is not the author's.
+ */
+export const TUNE_RANGES = { power: [0, 20], amount: [0, 5], rounds: [1, 9], count: [1, 9], chance: [0.01, 1] }
+const WHOLE = new Set(['rounds', 'count'])
+// What a skill may be set to cost, in the card's own energy (or life), and its 倍率 at most.
+export const MAX_SET_COST = 9999
+export const MAX_LEVELS = 4
+const LEVEL_X = [0.1, 10]
+const AMOUNT_OF = ['heal', 'ward', 'block', 'thorns', 'might']
+// 蓄势 and 鼓舞 as numbers: what they add to what is dealt.
+const LIFTS = { boost: Math.round((BOOST - 1) * 100) / 100, rally: 0.2 }
+const ROUNDS_OF = new Set(['ward', 'boost', 'rally', 'taunt', 'phase', 'counter', 'thorns'])
+
+/** What of a skill's numbers can be set for a kind, in the order the page asks for them. */
+export function tuneFieldsOf(kind) {
+  const rule = SKILLS[kind]
+  if (!rule) return []
+  return [
+    rule.power || rule.counter ? 'power' : '',
+    AMOUNT_OF.some(key => rule[key]) || LIFTS[kind] ? 'amount' : '',
+    ROUNDS_OF.has(kind) ? 'rounds' : '',
+    kind === 'phase' ? 'count' : '',
+    kind === 'phase' ? 'chance' : '',
+  ].filter(Boolean)
+}
+
+/** Whether a skill of a kind can be used at more than one 倍率: one with a blow, a heal, a ward or a 格挡. */
+export const levelsFit = kind => Boolean(SKILLS[kind] && (SKILLS[kind].power || SKILLS[kind].heal || SKILLS[kind].ward || SKILLS[kind].block))
+
+/** What a skill of a kind does by default, in the fields an author may set: what the page shows before any is. */
+export function tuneDefaults(kind) {
+  const rule = SKILLS[kind]
+  if (!rule) return {}
+  const out = {}
+  for (const field of tuneFieldsOf(kind)) {
+    if (field === 'power') out.power = rule.power ?? rule.counter
+    else if (field === 'amount') out.amount = LIFTS[kind] ?? rule[AMOUNT_OF.find(key => rule[key])]
+    else if (field === 'rounds') out.rounds = rule.rounds ?? (kind === 'boost' || kind === 'rally' ? BOOST_ROUNDS : STATUS_ROUNDS)
+    else out[field] = rule[field]
+  }
+  return out
+}
+
+const numberIn = (value, [low, high], whole = false) => {
+  const number = Number(value)
+  if (value === null || value === '' || typeof value === 'boolean' || !Number.isFinite(number)) return undefined
+  const kept = Math.min(high, Math.max(low, number))
+  return whole ? Math.round(kept) : Math.round(kept * 1000) / 1000
+}
+
+/**
+ * A skill's own numbers as kept, or null for none: { power?, amount?, rounds?, count?, chance?, cost?, pay?, levels? }.
+ * `cost`: what it takes, in the card's energy (or life, with `pay: 'life'`), in place of a share of the most there is.
+ * `levels`: 倍率, two to four of { x, cost? }: what it does is so many times as much, at its own cost.
+ */
+export function cleanTune(value, kind) {
+  if (!value || typeof value !== 'object' || Array.isArray(value) || !SKILLS[kind]) return null
+  const out = {}
+  for (const field of tuneFieldsOf(kind)) {
+    const kept = numberIn(value[field], TUNE_RANGES[field], WHOLE.has(field))
+    if (kept !== undefined) out[field] = kept
+  }
+  const cost = numberIn(value.cost, [0, MAX_SET_COST], true)
+  if (cost !== undefined) out.cost = cost
+  if (value.pay === 'life') out.pay = 'life'
+  if (levelsFit(kind) && Array.isArray(value.levels)) {
+    const levels = value.levels.filter(level => level && typeof level === 'object').map(level => {
+      const x = numberIn(level.x, LEVEL_X)
+      const price = numberIn(level.cost, [0, MAX_SET_COST], true)
+      return x === undefined ? null : { x, ...(price === undefined ? {} : { cost: price }) }
+    }).filter(Boolean).slice(0, MAX_LEVELS)
+    if (levels.length >= 2) out.levels = levels
+  }
+  return Object.keys(out).length ? out : null
+}
+
+/** What a skill does with its own numbers in place of its kind's: the kind's rule itself, for one with none set. */
+export function ruleOf(skill) {
+  const rule = SKILLS[skill.kind]
+  const tune = skill.tune
+  if (!tune) return rule
+  const out = { ...rule }
+  if (tune.power !== undefined) out[rule.power ? 'power' : 'counter'] = tune.power
+  if (tune.amount !== undefined) {
+    const key = AMOUNT_OF.find(item => rule[item])
+    if (key) out[key] = tune.amount
+    else out.lift = tune.amount
+  }
+  for (const field of ['rounds', 'count', 'chance']) if (tune[field] !== undefined) out[field] = tune[field]
+  return out
+}
+
+/** 倍率: how many times as much a skill does at a level of its own (0, the first, for one with none). */
+export const levelX = (skill, level = 0) => skill.tune?.levels?.[level]?.x ?? 1
+// A skill whose author set how hard or how much: what its adds would take from it is not taken.
+const setByHand = skill => Boolean(skill.tune && (skill.tune.power !== undefined || skill.tune.amount !== undefined))
 
 /**
  * 附加: what a skill does on top of what its kind does, each in three sizes. `on`: what kind of skill can carry it
@@ -113,10 +227,32 @@ export const SKILL_ADDS = {
   surge: { sizes: [0.07, 0.12, 0.18], on: 'blow' },
   cleanse: { cost: 1, on: 'care' },
   recoil: { sizes: [0.03, 0.05, 0.08], on: 'any', minus: true },
+  // 自由技能 (plans/26), picked by hand: 打断 a foe's 蓄力; 封印 it for so many rounds (no 蓄力, its blows leave nothing);
+  // 多段 so many blows, each its share of the whole and a little more; 暴击 this much likelier; 处决 a chance to end a
+  // foe that is not a 首领, below a share of its life; 先手 first in the next round (a party's; alone one is first anyway).
+  interrupt: { cost: 1, on: 'blow', hand: true },
+  seal: { sizes: [1, 2, 3], on: 'blow', hand: true },
+  multi: { sizes: [2, 3, 4], on: 'blow', hand: true },
+  crit: { sizes: [0.25, 0.5, 1], on: 'blow', hand: true },
+  execute: { sizes: [0.2, 0.35, 0.5], on: 'blow', hand: true },
+  first: { cost: 1, on: 'any', hand: true },
 }
 export const SKILL_ADD_IDS = Object.keys(SKILL_ADDS)
+/** The most adds of the sizes a model writes; an author who sets their numbers may have one more. */
 export const MAX_ADDS = 2
+export const MAX_ALL_ADDS = 3
 export const ADD_BUDGET = 3
+/**
+ * 自定义数值 of an add: `value` in place of its size (a share, a chance, or for 封印 and 多段 a count), and `rounds` for
+ * those that last, `below` for 处决. An add with a value set is the author's: it is not counted against the budget.
+ */
+export const ADD_RANGES = { poison: [0, 5], stun: [0, 1], weaken: [0, 0.9], expose: [0, 3], slow: [0, 1], leech: [0, 2], surge: [0, 1], recoil: [0, 0.9], seal: [1, 9], multi: [2, 9], crit: [0, 1], execute: [0, 1] }
+export const ADD_LASTING = new Set(['poison', 'weaken', 'expose', 'slow'])
+const ADD_WHOLE = new Set(['seal', 'multi'])
+// 处决: below this share of its life, unless said.
+export const EXECUTE_BELOW = 0.25
+// 多段: each of the blows is its share of the whole, and this much more for each past the first.
+const MULTI_MORE = 0.1
 // What each point of adds takes from what the skill itself does (its blow, its heal, its ward).
 const ADD_WEIGHT = 0.05
 // How long what a skill leaves on someone lasts, in rounds.
@@ -131,10 +267,12 @@ const TAUNT_GUARD = 0.25
 // A 首领 is harder to stop: an add's chance to stun it is this much of what it is.
 const BOSS_STUN = 0.5
 
-const addSize = add => SKILL_ADDS[add.id].sizes?.[ADD_SIZES.indexOf(add.size)] ?? 0
+/** What an add comes to: the value its author set, else what its size is. */
+export const addSize = add => add.value ?? SKILL_ADDS[add.id].sizes?.[ADD_SIZES.indexOf(add.size)] ?? 0
 /** What is left of a skill's own doing for the adds it carries. */
 const addWeight = adds => 1 - ADD_WEIGHT * Math.max(0, addPoints(adds))
 const addCost = add => {
+  if (add.value !== undefined) return 0
   const rule = SKILL_ADDS[add.id]
   const own = rule.sizes ? ADD_SIZES.indexOf(add.size) + 1 : rule.cost
   return rule.minus ? -own / 2 : own
@@ -161,11 +299,18 @@ export function cleanAdds(value, kind) {
   const out = []
   for (const item of Array.isArray(value) ? value : []) {
     if (!item || typeof item !== 'object' || !addFits(kind, item.id) || out.some(other => other.id === item.id)) continue
-    out.push({ id: item.id, ...(SKILL_ADDS[item.id].sizes ? { size: ADD_SIZES.includes(item.size) ? item.size : 'medium' } : {}) })
-    if (out.length === MAX_ADDS) break
+    const rule = SKILL_ADDS[item.id]
+    // 自定义数值: what its author set, within what it can be.
+    const set = rule.sizes ? numberIn(item.value, ADD_RANGES[item.id], ADD_WHOLE.has(item.id)) : undefined
+    const rounds = set !== undefined && ADD_LASTING.has(item.id) ? numberIn(item.rounds, TUNE_RANGES.rounds, true) : undefined
+    const below = set !== undefined && item.id === 'execute' ? numberIn(item.below, [0.05, 0.9]) : undefined
+    // Of those of a size, two at most, as a model writes them.
+    if (set === undefined && out.filter(add => add.value === undefined).length === MAX_ADDS) continue
+    out.push({ id: item.id, ...(rule.sizes ? { size: ADD_SIZES.includes(item.size) ? item.size : 'medium' } : {}), ...(set === undefined ? {} : { value: set }), ...(rounds === undefined ? {} : { rounds }), ...(below === undefined ? {} : { below }) })
+    if (out.length === MAX_ALL_ADDS) break
   }
   while (out.length && addPoints(out) > ADD_BUDGET) {
-    const last = out.findLast(add => !SKILL_ADDS[add.id].minus)
+    const last = out.findLast(add => !SKILL_ADDS[add.id].minus && add.value === undefined)
     const at = ADD_SIZES.indexOf(last.size)
     if (at > 0) last.size = ADD_SIZES[at - 1]
     else out.splice(out.indexOf(last), 1)
@@ -270,10 +415,11 @@ export function fieldFoes(groups, { members = 1 } = {}) {
   return foes
 }
 
-const skillsFrom = (names, kinds, grown = {}, adds = {}, types = {}) => (names.length ? names : DEFAULT_SKILLS).map(name => {
+const skillsFrom = (names, kinds, grown = {}, adds = {}, types = {}, tunes = {}) => (names.length ? names : DEFAULT_SKILLS).map(name => {
   const kind = kinds[name] ?? skillKindOf(name)
   const own = adds[name] ? cleanAdds(adds[name], kind) : []
-  return { name, kind, ...(grown[name] ?? {}), ...(own.length ? { adds: own } : {}), ...(types[name] ? { type: types[name] } : {}) }
+  const tune = tunes[name] ? cleanTune(tunes[name], kind) : null
+  return { name, kind, ...(grown[name] ?? {}), ...(own.length ? { adds: own } : {}), ...(types[name] ? { type: types[name] } : {}), ...(tune ? { tune } : {}) }
 })
 
 /**
@@ -288,12 +434,13 @@ const skillsFrom = (names, kinds, grown = {}, adds = {}, types = {}) => (names.l
  * @param types - 类型克制, on a card that has it: { beats: { type: [those it beats] }, skills: { name: type }, player? (the player's own) }.
  * @param lead - 'command': the player leads from behind and does not fight, where someone stands with them.
  * @param tame - 收服, on a card that has it: { charm (the player's modifier) }.
+ * @param tunes - name → a skill's own numbers (cleanTune), for those the card's author has set.
  */
-export function battleSetup(sheet, { foes, seed, difficulty = 'normal', effects = () => null, kinds = {}, allies = [], bonus = null, grown = {}, grows = false, adds = {}, shift = null, types = null, lead = '', tame = null }) {
+export function battleSetup(sheet, { foes, seed, difficulty = 'normal', effects = () => null, kinds = {}, allies = [], bonus = null, grown = {}, grows = false, adds = {}, shift = null, types = null, lead = '', tame = null, tunes = {} }) {
   const strain = sheet.strain ?? []
   const typed = types?.skills ?? {}
   // 形态: what one of the party becomes if they take their next form in this fight ({ name, names, bonus?, grown? }).
-  const shiftOf = (to, known) => ({ name: String(to.name), ...(to.bonus ? { bonus: to.bonus } : {}), skills: skillsFrom(to.names ?? [], known, to.grown ?? {}, adds, typed), ...(to.type ? { type: String(to.type) } : {}), ...(to.drain ? { drain: true } : {}), ...(to.then ? { then: shiftOf(to.then, known) } : {}) })
+  const shiftOf = (to, known) => ({ name: String(to.name), ...(to.bonus ? { bonus: to.bonus } : {}), skills: skillsFrom(to.names ?? [], known, to.grown ?? {}, adds, typed, tunes), ...(to.type ? { type: String(to.type) } : {}), ...(to.drain ? { drain: true } : {}), ...(to.then ? { then: shiftOf(to.then, known) } : {}) })
   const of = id => modifierOf(sheet.attributes[id]) - marredBy([...(sheet.conditions ?? []), ...strain], id)
   const others = allies.slice(0, MAX_PARTY - 1).map(member => ({
     name: String(member.name),
@@ -303,7 +450,7 @@ export function battleSetup(sheet, { foes, seed, difficulty = 'normal', effects 
     energy: member.energy ?? member.maxEnergy,
     maxEnergy: member.maxEnergy,
     modifiers: { body: modifierOf(member.attributes?.body), grace: modifierOf(member.attributes?.grace), mind: modifierOf(member.attributes?.mind) },
-    skills: skillsFrom(member.skills ?? [], { ...kinds, ...(member.kinds ?? {}) }, member.grown ?? {}, adds, typed),
+    skills: skillsFrom(member.skills ?? [], { ...kinds, ...(member.kinds ?? {}) }, member.grown ?? {}, adds, typed, tunes),
     ...(types && member.type ? { type: String(member.type) } : {}),
     // 形态: what they go by in the form they are in; who they are stays their name.
     ...(member.shown ? { shown: String(member.shown) } : {}),
@@ -331,7 +478,7 @@ export function battleSetup(sheet, { foes, seed, difficulty = 'normal', effects 
       ails: (sheet.conditions ?? []).map(({ name, stat, size }) => ({ name, stat, size })),
       strain,
       ...(sheet.sanity === undefined ? {} : { counts: { sanity: true } }),
-      skills: skillsFrom(sheet.skills, kinds, grown, adds, typed),
+      skills: skillsFrom(sheet.skills, kinds, grown, adds, typed, tunes),
       ...(types?.player ? { type: String(types.player) } : {}),
       ...(bonus ? { bonus } : {}),
       ...(shift ? { shift: shiftOf(shift, kinds) } : {}),
@@ -495,7 +642,19 @@ function random(state) {
 }
 
 /** What a skill costs here, for whom uses it. */
-export const skillCost = (state, skill, unit = playerOf(state)) => Math.ceil(energyBefore(unit) * SKILLS[skill.kind].cost * (skill.cost ?? 1) - 1e-9)
+export function skillCost(state, skill, unit = playerOf(state), level = 0) {
+  // 自定义数值: what its author set it to cost, at this 倍率 or at all; a 倍率 with none costs so many times as much.
+  const set = skill.tune?.levels?.[level]?.cost ?? (skill.tune?.levels ? undefined : skill.tune?.cost)
+  if (set !== undefined) return Math.ceil(set * (skill.cost ?? 1) - 1e-9)
+  // A 倍率 left without a cost: the first one's, so many times as much (what the rules window says).
+  const first = skill.tune?.levels?.[0]?.cost
+  if (first !== undefined) return Math.ceil(first * (skill.cost ?? 1) * (levelX(skill, level) / levelX(skill, 0)) - 1e-9)
+  const base = skill.tune?.cost ?? energyBefore(unit) * SKILLS[skill.kind].cost
+  return Math.ceil(base * (skill.cost ?? 1) * levelX(skill, level) - 1e-9)
+}
+
+/** Whether one has what a skill costs at a level: its energy, or for one paid in blood more life than that. */
+export const canPay = (state, skill, unit, level = 0) => (skill.tune?.pay === 'life' ? unit.life > skillCost(state, skill, unit, level) : unit.energy >= skillCost(state, skill, unit, level))
 
 /** What taking their next 形态 for this fight costs one of the party. */
 export const shiftCost = unit => Math.ceil(energyBefore(unit) * SHIFT_COST)
@@ -515,6 +674,9 @@ export function refusal(state, action) {
   const foe = foeAt(state, action.target)
   // 指挥: one who leads from behind hands things out, heartens, waits or calls the retreat.
   if (actor.commander && !['item', 'cheer', 'guard', 'flee'].includes(action.kind)) return 'who'
+  // 蓄力: one who made ready can only let it go, and nobody else has anything to let go.
+  if (actor.windup && action.kind !== 'release') return 'windup'
+  if (action.kind === 'release') return actor.windup ? null : 'unknown'
   if (action.kind === 'cheer') return !actor.commander ? 'unknown' : fightersOf(state).some(unit => unit.id === action.target) ? null : 'target'
   if (action.kind === 'attack') return foe ? null : 'target'
   if (action.kind === 'guard') return null
@@ -526,7 +688,9 @@ export function refusal(state, action) {
   if (action.kind === 'skill') {
     const skill = skillsOf(state, actor).find(item => item.name === action.name)
     if (!skill) return 'unknown'
-    if (actor.energy < skillCost(state, skill, actor)) return 'energy'
+    const level = action.level ?? 0
+    if (!Number.isInteger(level) || level < 0 || (level > 0 && !skill.tune?.levels?.[level])) return 'level'
+    if (!canPay(state, skill, actor, level)) return skill.tune?.pay === 'life' ? 'life' : 'energy'
     const rule = SKILLS[skill.kind]
     if (rule.target === 'one') return foe ? null : 'target'
     if (forOne(rule) && action.target && !solo(state) && !partyMember(state, action.target)) return 'target'
@@ -544,7 +708,7 @@ export function refusal(state, action) {
 }
 
 /** Whether a skill is given to one of the party: a heal or a ward, not one for all of them. */
-const forOne = rule => Boolean(rule && (rule.heal || rule.ward) && rule.target !== 'party')
+const forOne = rule => Boolean(rule && (rule.heal || rule.ward || rule.friend) && rule.target !== 'party')
 
 /**
  * Why a round's commands cannot be given, or null: one each for those of the party who can still act, none for others,
@@ -588,12 +752,13 @@ export function needsFriend(state, action) {
 const byOf = (state, unit) => (solo(state) ? {} : { by: unit.id })
 
 function blow(state, unit, foe, power, events, stat = 'body') {
-  const crit = random(state) < CRIT_CHANCE + (unit.bonus?.crit ?? 0)
+  // 暴击 (an add): likelier, while the skill that carries it is being used.
+  const crit = random(state) < CRIT_CHANCE + (unit.bonus?.crit ?? 0) + (unit.critUp ?? 0)
   const swing = 0.9 + random(state) * 0.2
   const cornered = unit.bonus?.fury && unit.life < unit.maxLife * CORNERED ? 1 + unit.bonus.fury : 1
   // 类型克制: the skill's own type, or that of whoever strikes. No dice are rolled for it.
   const edge = edgeOf(state, unit.hitsAs ?? unit.type, foe.type)
-  const amount = Math.max(1, Math.round(BLOW * (1 + 0.1 * unit.modifiers[stat]) * (1 + (unit.bonus?.attack ?? 0)) * (unit.lift?.deal ?? 1) * cornered * (unit.boost > 0 ? unit.boostBy ?? BOOST : 1) * power * swing * (crit ? CRIT : 1) * (1 + (foe.open > 0 ? foe.openBy : 0)) * (unit.weak > 0 ? 1 - unit.weakBy : 1) * (edge ? EDGE[edge] : 1)))
+  const amount = Math.max(1, Math.round(BLOW * (1 + 0.1 * unit.modifiers[stat]) * (1 + (unit.bonus?.attack ?? 0)) * (unit.lift?.deal ?? 1) * cornered * (unit.boost > 0 ? unit.boostBy ?? BOOST : 1) * power * swing * (crit ? CRIT : 1) * (1 + (foe.open > 0 ? foe.openBy : 0)) * (unit.weak > 0 ? 1 - unit.weakBy : 1) * (edge ? EDGE[edge] : 1) * (unit.might ? 1 + unit.might : 1)))
   foe.life = Math.max(0, foe.life - amount)
   events.push({ type: 'hit', ...byOf(state, unit), target: foe.id, amount, crit, life: foe.life, ...(edge ? { edge } : {}) })
   if (crit) state.moments.push({ round: state.round, kind: 'crit', foe: foe.name, ...(unit.id === 'player' ? {} : { who: unit.name }) })
@@ -626,10 +791,15 @@ const giveBoost = (state, unit, events, from = unit) => {
 /** Who a heal, a draught or a blessing is for: the one named, if they stand with the party, or the one who gives it. */
 const friendOf = (state, unit, target) => partyMember(state, target) ?? unit
 
-function useSkill(state, unit, skill, target, events, friend) {
-  const rule = SKILLS[skill.kind]
-  unit.energy -= skillCost(state, skill, unit)
-  events.push({ type: 'skill', ...byOf(state, unit), name: skill.name, energy: unit.energy })
+function useSkill(state, unit, skill, target, events, friend, level = 0) {
+  const rule = ruleOf(skill)
+  const cost = skillCost(state, skill, unit, level)
+  // 以血代蓝: paid in life, never the last of it.
+  const blood = skill.tune?.pay === 'life'
+  if (blood) unit.life = Math.max(1, unit.life - cost)
+  else unit.energy -= cost
+  const x = levelX(skill, level)
+  events.push({ type: 'skill', ...byOf(state, unit), name: skill.name, energy: unit.energy, ...(blood ? { paid: cost, life: unit.life } : {}), ...(level ? { level, x } : {}) })
   // The player's are the fight's to tell; the others keep their own.
   if (unit.id === 'player') state.used[`skill:${skill.name}`] = (state.used[`skill:${skill.name}`] ?? 0) + 1
   else {
@@ -640,7 +810,8 @@ function useSkill(state, unit, skill, target, events, friend) {
   const adds = skill.adds ?? []
   const sized = id => { const add = adds.find(item => item.id === id); return add ? addSize(add) : 0 }
   const has = id => adds.some(item => item.id === id)
-  const grown = (skill.power ?? 1) * addWeight(adds)
+  // 倍率: so many times what it does; numbers its author set are not made lighter for its adds.
+  const grown = (skill.power ?? 1) * (setByHand(skill) ? 1 : addWeight(adds)) * x
   // 反噬: paid before anything comes of it, and never the last of one's life.
   if (has('recoil')) {
     const amount = Math.min(unit.life - 1, Math.max(1, Math.round(unit.maxLife * sized('recoil'))))
@@ -650,35 +821,94 @@ function useSkill(state, unit, skill, target, events, friend) {
     }
   }
   const whom = friend ?? unit
+  const by = solo(state) ? {} : { by: unit.id }
   if (rule.heal) for (const one of rule.target === 'party' ? alivePartyOf(state) : [whom]) giveLife(state, one, rule.heal * grown, events, unit)
   if (rule.ward) {
     whom.ward = Math.max(1, Math.round(lifeBefore(whom) * rule.ward * grown))
-    whom.wardFor = STATUS_ROUNDS
-    events.push({ type: 'status', ...(solo(state) ? {} : { by: unit.id }), target: whom.id, status: 'ward', amount: whom.ward })
+    whom.wardFor = rule.rounds ?? STATUS_ROUNDS
+    events.push({ type: 'status', ...by, target: whom.id, status: 'ward', amount: whom.ward })
+  }
+  // 格挡: more of it on what is left of the last, until its holder next acts.
+  if (rule.block) {
+    whom.block = (whom.block > 0 ? whom.block : 0) + Math.max(1, Math.round(lifeBefore(whom) * rule.block * grown))
+    whom.blockFor = 2
+    events.push({ type: 'status', ...by, target: whom.id, status: 'block', amount: whom.block })
+  }
+  if (rule.count) {
+    whom.phase = rule.count
+    whom.phaseFor = rule.rounds
+    whom.phaseChance = rule.chance
+    events.push({ type: 'status', ...by, target: whom.id, status: 'phase', amount: rule.count })
+  }
+  if (rule.counter) {
+    unit.counter = rule.rounds
+    unit.counterBy = rule.counter * (skill.power ?? 1)
+    events.push({ type: 'status', ...by, target: unit.id, status: 'counter' })
+  }
+  if (rule.thorns) {
+    unit.thorns = rule.rounds
+    unit.thornsBy = rule.thorns * (skill.power ?? 1)
+    events.push({ type: 'status', ...by, target: unit.id, status: 'thorns' })
+  }
+  if (rule.might) {
+    unit.might = Math.round(((unit.might ?? 0) + rule.might * (skill.power ?? 1)) * 1000) / 1000
+    events.push({ type: 'status', ...by, target: unit.id, status: 'might', amount: unit.might })
   }
   // 净化: the worst of what ails the player goes, when what was given reaches them.
   if (has('cleanse') && state.ails.length && (rule.target === 'party' || whom.id === 'player')) cure(state, events)
   // And what a foe's blows left on those it reaches.
   if (has('cleanse')) for (const one of rule.target === 'party' ? alivePartyOf(state) : [whom]) shake(one, events)
-  if (rule.status === 'boost') giveBoost(state, unit, events)
+  // 先手: first in the next round, where there is an order to be first in.
+  if (has('first') && !solo(state)) {
+    unit.quick = 2
+    events.push({ type: 'status', by: unit.id, target: unit.id, status: 'first' })
+  }
+  if (rule.status === 'boost') {
+    giveBoost(state, unit, events)
+    // 自定义数值: how much more, and for how long.
+    if (rule.lift !== undefined) unit.boostBy = 1 + rule.lift * (skill.power ?? 1)
+    if (rule.rounds) unit.boost = rule.rounds
+  }
   if (rule.status === 'rally') {
     for (const one of alivePartyOf(state)) {
       // One who has 蓄势 of their own keeps the more of the two.
-      if (!(one.boost > 0 && !one.boostBy)) one.boostBy = RALLY
-      one.boost = BOOST_ROUNDS
+      if (rule.lift !== undefined) {
+        const lift = 1 + rule.lift * (skill.power ?? 1)
+        if (!(one.boost > 0 && (one.boostBy ?? BOOST) > lift)) one.boostBy = lift
+      } else if (!(one.boost > 0 && !one.boostBy)) one.boostBy = RALLY
+      one.boost = rule.rounds ?? BOOST_ROUNDS
     }
-    events.push({ type: 'status', ...(solo(state) ? {} : { by: unit.id }), target: unit.id, status: 'rally' })
+    events.push({ type: 'status', ...by, target: unit.id, status: 'rally' })
   }
   if (rule.status === 'taunt') {
-    unit.taunt = STATUS_ROUNDS
-    events.push({ type: 'status', ...(solo(state) ? {} : { by: unit.id }), target: unit.id, status: 'taunt' })
+    unit.taunt = rule.rounds ?? STATUS_ROUNDS
+    events.push({ type: 'status', ...by, target: unit.id, status: 'taunt' })
   }
   if (!rule.power) return
+  // 蓄力: made ready now, let go on their next action.
+  if (rule.windup) {
+    unit.windup = { name: skill.name, skill, power: rule.power * grown, ...(target ? { target: target.id } : {}) }
+    events.push({ type: 'status', ...by, target: unit.id, status: 'windup' })
+    return
+  }
+  strikeWith(state, unit, skill, rule, rule.power * grown, target, events)
+}
+
+/** What a skill that strikes does with its blow (`power`, all that makes it more counted in), and what its adds leave. */
+function strikeWith(state, unit, skill, rule, power, target, events) {
+  const adds = skill.adds ?? []
+  const sized = id => { const add = adds.find(item => item.id === id); return add ? addSize(add) : 0 }
+  const has = id => adds.some(item => item.id === id)
+  const roundsOf = id => adds.find(item => item.id === id)?.rounds ?? STATUS_ROUNDS
+  // 多段: as many blows as it says, each its share of the whole and a little more.
+  const hits = has('multi') ? sized('multi') : rule.hits ?? 1
+  const each = has('multi') ? (power * (rule.hits ?? 1) * (1 + MULTI_MORE * (hits - 1))) / hits : power
+  if (has('crit')) unit.critUp = sized('crit')
   let dealt = 0
   for (const foe of rule.target === 'all' ? aliveFoes(state) : [target]) {
     const before = foe.life
     const finishing = rule.finish && foe.life < foe.maxLife * FINISH_AT ? rule.finish : 1
-    for (let i = 0; i < (rule.hits ?? 1) && foe.life > 0; i++) blow(state, unit, foe, rule.power * grown * finishing, events, 'mind')
+    for (let i = 0; i < hits && foe.life > 0; i++) blow(state, unit, foe, each * finishing, events, 'mind')
     dealt += before - foe.life
     if (foe.life > 0 && rule.status === 'poison') {
       foe.poison = POISON_ROUNDS
@@ -691,8 +921,24 @@ function useSkill(state, unit, skill, target, events, friend) {
       events.push({ type: 'status', target: foe.id, status: 'stun' })
     }
     if (foe.life === 0 || !adds.length) continue
+    // 处决: one not a 首领, brought low enough, may be ended there.
+    if (has('execute') && foe.tier !== 'boss' && foe.life < foe.maxLife * (adds.find(item => item.id === 'execute').below ?? EXECUTE_BELOW) && random(state) < sized('execute')) {
+      foe.life = 0
+      events.push({ type: 'execute', ...byOf(state, unit), target: foe.id })
+      events.push({ type: 'down', target: foe.id })
+      continue
+    }
+    if (has('interrupt') && foe.charging) {
+      foe.charging = false
+      events.push({ type: 'status', target: foe.id, status: 'interrupt' })
+    }
+    if (has('seal')) {
+      foe.seal = sized('seal')
+      foe.charging = false
+      events.push({ type: 'status', target: foe.id, status: 'seal' })
+    }
     if (has('poison')) {
-      foe.poison = POISON_ROUNDS
+      foe.poison = roundsOf('poison')
       foe.poisonBy = sized('poison')
       events.push({ type: 'status', target: foe.id, status: 'poison' })
     }
@@ -703,11 +949,12 @@ function useSkill(state, unit, skill, target, events, friend) {
     }
     for (const [id, held] of [['weaken', 'weak'], ['expose', 'open'], ['slow', 'slow']]) {
       if (!has(id)) continue
-      foe[held] = STATUS_ROUNDS
+      foe[held] = roundsOf(id)
       foe[`${held}By`] = sized(id)
       events.push({ type: 'status', target: foe.id, status: id })
     }
   }
+  if (unit.critUp) delete unit.critUp
   if (!dealt) return
   if (has('leech') && unit.life < unit.maxLife) {
     const amount = Math.min(unit.maxLife - unit.life, Math.max(1, Math.round(dealt * sized('leech'))))
@@ -783,7 +1030,8 @@ function foeActs(state, foe, events) {
   }
   const tier = TIERS[foe.tier]
   const charged = foe.charging
-  if (!charged && tier.charges && random(state) < CHARGE_CHANCE) {
+  // 封印: a sealed foe cannot make ready.
+  if (!charged && tier.charges && !(foe.seal > 0) && random(state) < CHARGE_CHANCE) {
     foe.charging = true
     events.push({ type: 'charge', by: foe.id })
     return
@@ -796,6 +1044,13 @@ function foeActs(state, foe, events) {
     events.push({ type: 'cover', by: shield.id, target: victim.id })
     victim = shield
   }
+  // 虚化: the blow passes through them, while they have passes left; at less than a sure chance it may not (闪避).
+  if (victim.phase > 0 && (victim.phaseChance >= 1 || random(state) < victim.phaseChance)) {
+    victim.phase -= 1
+    if (!victim.phase) victim.phaseFor = 0
+    events.push({ type: 'phased', by: foe.id, ...(solo(state) ? {} : { target: victim.id }), left: victim.phase, ...(victim.phaseChance < 1 ? { dodge: true } : {}), ...(charged ? { charged: true } : {}) })
+    return
+  }
   const crit = random(state) < CRIT_CHANCE
   const swing = 0.75 + random(state) * 0.5
   const rage = tier.rages && !charged && foe.life < foe.maxLife / 2 ? RAGE : 1
@@ -803,8 +1058,16 @@ function foeActs(state, foe, events) {
   // 类型克制: the foe's type against that of whom it strikes.
   const edge = edgeOf(state, foe.type, victim.type)
   let amount = Math.max(1, Math.round(lifeBefore(victim) * foe.damage * DIFFICULTY[state.difficulty] * armour * swing * rage * (charged ? 2 : 1) * (crit ? CRIT : 1) * (victim.guarding ? GUARD : 1) * (foe.weak > 0 ? 1 - foe.weakBy : 1) * (victim.open > 0 ? 1 + victim.openBy : 1) * (edge ? EDGE_TAKEN[edge] : 1)))
+  // 格挡: what is left of it comes off the blow before anything else.
+  const blocking = victim.block > 0
+  if (blocking) {
+    const held = Math.min(victim.block, amount)
+    victim.block -= held
+    amount -= held
+    events.push({ type: 'blocked', target: victim.id, amount: held, left: victim.block })
+  }
   // 护盾: what it can still take comes off the blow first.
-  if (victim.ward > 0) {
+  if (victim.ward > 0 && amount > 0) {
     const held = Math.min(victim.ward, amount)
     victim.ward -= held
     amount -= held
@@ -814,11 +1077,23 @@ function foeActs(state, foe, events) {
   const stands = victim.bonus?.stand && !victim.stood && amount >= victim.life
   if (stands) victim.stood = true
   victim.life = stands ? 1 : Math.max(0, victim.life - amount)
-  events.push({ type: 'struck', by: foe.id, ...(solo(state) ? {} : { target: victim.id }), amount, crit, charged, life: victim.life, ...(edge ? { edge } : {}) })
+  events.push({ type: 'struck', by: foe.id, ...(solo(state) ? {} : { target: victim.id }), amount, crit, charged, life: victim.life, ...(edge ? { edge } : {}), ...(blocking && !amount ? { blocked: true } : {}) })
   if (stands) events.push({ type: 'stand', target: victim.id })
   // 招式效果: what a blow that got through leaves on one still standing.
-  if (foe.adds && amount > 0) afflict(state, foe, victim, amount, events)
+  // 封印: what its blows would leave is held back.
+  if (foe.adds && amount > 0 && !(foe.seal > 0)) afflict(state, foe, victim, amount, events)
   if (charged) state.moments.push({ round: state.round, kind: 'charged', foe: foe.name })
+  // 荆棘 and 反击: what striking them costs the foe, while they stand.
+  if (victim.life > 0 && victim.thorns > 0 && foe.life > 0) {
+    const hurt = Math.max(1, Math.round(BLOW * victim.thornsBy))
+    foe.life = Math.max(0, foe.life - hurt)
+    events.push({ type: 'thorns', by: victim.id, target: foe.id, amount: hurt, life: foe.life })
+    if (foe.life === 0) events.push({ type: 'down', target: foe.id })
+  }
+  if (victim.life > 0 && victim.counter > 0 && foe.life > 0) {
+    events.push({ type: 'counter', by: victim.id, target: foe.id })
+    blow(state, victim, foe, victim.counterBy, events)
+  }
   if (victim.life === 0 && !solo(state)) {
     victim.fell = true
     events.push({ type: 'fallen', target: victim.id })
@@ -855,7 +1130,7 @@ function afflict(state, foe, victim, amount, events) {
 }
 
 function endRound(state, events) {
-  for (const foe of aliveFoes(state)) for (const held of ['weak', 'open', 'slow']) if (foe[held] > 0) foe[held] -= 1
+  for (const foe of aliveFoes(state)) for (const held of ['weak', 'open', 'slow', 'seal']) if (foe[held] > 0) foe[held] -= 1
   for (const foe of aliveFoes(state)) {
     if (foe.poison <= 0) continue
     foe.poison -= 1
@@ -882,6 +1157,10 @@ function endRound(state, events) {
     if (unit.boostBy && !unit.boost) delete unit.boostBy
     if (unit.taunt > 0) unit.taunt -= 1
     if (unit.wardFor > 0 && --unit.wardFor === 0) unit.ward = 0
+    // 自由技能: what one's own skills left on them wears off.
+    if (unit.blockFor > 0 && --unit.blockFor === 0) unit.block = 0
+    if (unit.phaseFor > 0 && --unit.phaseFor === 0) unit.phase = 0
+    for (const held of ['counter', 'thorns', 'quick']) if (unit[held] > 0) unit[held] -= 1
     // 回复: a little back each round, while there are foes left to need it against.
     if (unit.bonus?.regen && unit.life > 0 && unit.life < unit.maxLife && aliveFoes(state).length) giveLife(state, unit, unit.bonus.regen, events)
     // 能量耗尽: a form that feeds on energy takes its share, from the round after it was taken; with none to take it is lost.
@@ -922,6 +1201,11 @@ function rally(state, events) {
 /** One of the party does what they were told. A foe gone down by now is passed over for the next one standing. */
 function act(state, unit, command, events) {
   const kind = command.kind
+  // 格挡 holds until its holder acts again.
+  if (unit.blockFor === 1) {
+    unit.block = 0
+    unit.blockFor = 0
+  }
   let target = command.target ? unitOf(state, command.target) : null
   if (target?.side === 'foe' && target.life === 0) target = aliveFoes(state)[0] ?? null
   const friend = command.target ? partyMember(state, command.target) : null
@@ -961,12 +1245,22 @@ function act(state, unit, command, events) {
     // And a blow with it: one who changes does not stand idle for it.
     const prey = target?.side === 'foe' && target.life > 0 ? target : aliveFoes(state).length ? weakest(state) : null
     if (prey) blow(state, unit, prey, 1, events)
+  } else if (kind === 'release') {
+    // 蓄力: the blow made ready lands, on the one it was meant for or the next standing.
+    const { skill, power, target: meant } = unit.windup
+    delete unit.windup
+    const prey = foeAt(state, meant) ?? (aliveFoes(state).length ? weakest(state) : null)
+    if (!prey) return
+    events.push({ type: 'release', ...byOf(state, unit), name: skill.name })
+    if (skill.type) unit.hitsAs = skill.type
+    strikeWith(state, unit, skill, ruleOf(skill), power, prey, events)
+    delete unit.hitsAs
   } else if (kind === 'skill') {
     const skill = skillsOf(state, unit).find(item => item.name === command.name)
-    if (unit.energy < skillCost(state, skill, unit)) return events.push({ type: 'fizzle', by: unit.id, reason: 'energy' })
+    if (!canPay(state, skill, unit, command.level ?? 0)) return events.push({ type: 'fizzle', by: unit.id, reason: skill.tune?.pay === 'life' ? 'life' : 'energy' })
     // 类型克制: what it strikes as, while it is being used.
     if (skill.type) unit.hitsAs = skill.type
-    useSkill(state, unit, skill, target, events, friend)
+    useSkill(state, unit, skill, target, events, friend, command.level ?? 0)
     delete unit.hitsAs
   } else {
     const thing = state.things.find(item => item.name === command.name && item.count > 0)
@@ -987,7 +1281,7 @@ const FIRST = 100
 function turnOrder(state, commands) {
   const party = partyOf(state).filter(unit => unit.life > 0 && commands.has(unit.id))
   if (solo(state)) return [...party, ...aliveFoes(state)]
-  const all = [...party, ...aliveFoes(state)].map((unit, i) => ({ unit, i, speed: speedOf(unit) + random(state) * SPEED_SPREAD + (state.round === 1 && unit.bonus?.first ? FIRST : 0) }))
+  const all = [...party, ...aliveFoes(state)].map((unit, i) => ({ unit, i, speed: speedOf(unit) + random(state) * SPEED_SPREAD + (state.round === 1 && unit.bonus?.first ? FIRST : 0) + (unit.quick > 0 ? FIRST : 0) }))
   all.sort((a, b) => b.speed - a.speed || (a.unit.side === b.unit.side ? a.i - b.i : a.unit.side === 'player' ? -1 : 1))
   return all.map(entry => entry.unit)
 }
@@ -1037,10 +1331,14 @@ export function step(before, commands) {
       }
     }
     else if (unit.stun > 0) {
-      // 眩晕: whatever they were told, the action is lost.
+      // 眩晕: whatever they were told, the action is lost, and what they were making ready with it.
       unit.stun -= 1
       events.push({ type: 'stunned', by: unit.id, ...(unit.late ? { late: true } : {}) })
       delete unit.late
+      if (unit.windup) {
+        delete unit.windup
+        events.push({ type: 'unwound', by: unit.id })
+      }
     } else act(state, unit, told.get(unit.id), events)
   }
   if (!state.over && !lostAll(state)) endRound(state, events)
@@ -1086,7 +1384,10 @@ export function autoAction(state, who = 'player', left = null) {
     const plain = fightersOf(state).find(one => !(one.boost > 0))
     return plain ? { who, kind: 'cheer', target: plain.id } : { who, kind: 'guard' }
   }
-  const skills = skillsOf(state, unit).filter(skill => unit.energy >= skillCost(state, skill, unit))
+  // 蓄力: what was made ready is let go.
+  if (unit.windup) return { ...tag, kind: 'release' }
+  // One paid in blood only while there is plenty of life to pay it with.
+  const skills = skillsOf(state, unit).filter(skill => canPay(state, skill, unit) && (skill.tune?.pay !== 'life' || unit.life > unit.maxLife * 0.5))
   if (!solo(state)) {
     const mend = skills.find(skill => SKILLS[skill.kind].heal)
     const hurt = alivePartyOf(state).concat(partyOf(state).filter(item => item.life === 0)).sort((a, b) => a.life / a.maxLife - b.life / b.maxLife)[0]
@@ -1100,6 +1401,13 @@ export function autoAction(state, who = 'player', left = null) {
   // 护盾: before a blow that is coming, or when the next ones could end it and there is nothing to drink.
   const ward = skills.find(skill => SKILLS[skill.kind].ward)
   if (ward && !(unit.ward > 0) && big) return { ...tag, kind: 'skill', name: ward.name }
+  // 虚化 and 格挡 the same way; and a blow that can 打断 or 封印 one making ready goes to it.
+  // A 闪避 that may well fail is no better than a guard, which costs nothing.
+  const dodge = skills.find(skill => (SKILLS[skill.kind].count && ruleOf(skill).chance >= 0.75) || SKILLS[skill.kind].block)
+  // In a party the blow may well be for another: only one who draws them, or can least take one, makes ready for it.
+  if (dodge && !(unit.phase > 0) && !(unit.block > 0) && big && (solo(state) || unit.taunt > 0 || unit.life < unit.maxLife * 0.5)) return { ...tag, kind: 'skill', name: dodge.name }
+  const breaker = charging ? skills.find(skill => SKILLS[skill.kind].target === 'one' && skill.adds?.some(add => add.id === 'interrupt' || add.id === 'seal')) : null
+  if (breaker && big) return levelled(state, unit, { ...tag, kind: 'skill', name: breaker.name, target: charging.id }, breaker, charging)
   // 挑衅: alone it is a lighter guard that lasts; in a party it is for one who can take what another cannot.
   const taunt = skills.find(skill => SKILLS[skill.kind].status === 'taunt')
   if (taunt && !(unit.taunt > 0) && !solo(state) && (unit.life > unit.maxLife * 0.6 && alivePartyOf(state).some(other => other !== unit && other.life < other.maxLife * 0.5))) return { ...tag, kind: 'skill', name: taunt.name }
@@ -1109,25 +1417,83 @@ export function autoAction(state, who = 'player', left = null) {
   // 鼓舞: once, while there is a fight left to be had of it.
   const rally = alivePartyOf(state).length < 3 ? null : skills.find(skill => SKILLS[skill.kind].status === 'rally')
   if (rally && !alivePartyOf(state).some(other => other.boost > 0) && foes.reduce((sum, foe) => sum + foe.life, 0) > BLOW * 12) return { ...tag, kind: 'skill', name: rally.name }
+  // 力量 once, and 反击、荆棘 for one the blows come to (alone, or drawing them), for a fight long enough to be worth it.
+  const standing = foes.reduce((sum, foe) => sum + foe.life, 0)
+  const drawn = solo(state) || unit.taunt > 0
+  const lasting = standing > BLOW * 5 ? skills.find(skill => { const rule = SKILLS[skill.kind]; return (drawn && rule.counter && !(unit.counter > 0)) || (drawn && rule.thorns && !(unit.thorns > 0)) || (rule.might && !(unit.might > 0) && standing > BLOW * 10) }) : null
+  if (lasting) return { ...tag, kind: 'skill', name: lasting.name }
   const blows = skills.filter(skill => SKILLS[skill.kind].power)
   const sweep = foes.length > 1 ? blows.find(skill => skill.kind === 'sweep') : null
-  if (sweep) return { ...tag, kind: 'skill', name: sweep.name }
+  if (sweep) return levelled(state, unit, { ...tag, kind: 'skill', name: sweep.name }, sweep, weakest(state))
   const prey = weakest(state)
   const might = skill => {
-    const rule = SKILLS[skill.kind]
+    const rule = ruleOf(skill)
     const sized = id => { const add = skill.adds?.find(item => item.id === id); return add ? addSize(add) : 0 }
     const edge = edgeOf(state, skill.type ?? unit.type, prey.type)
-    const plain = rule.power * (rule.hits ?? 1) * (skill.power ?? 1) * addWeight(skill.adds) * (rule.finish && prey.life < prey.maxLife * FINISH_AT ? rule.finish : 1) * (edge ? EDGE[edge] : 1)
+    const multi = skill.adds?.find(item => item.id === 'multi')
+    const plain = rule.power * (rule.hits ?? 1) * (skill.power ?? 1) * (setByHand(skill) ? 1 : addWeight(skill.adds)) * (rule.finish && prey.life < prey.maxLife * FINISH_AT ? rule.finish : 1) * (edge ? EDGE[edge] : 1) * (multi ? 1 + MULTI_MORE * (addSize(multi) - 1) : 1) * (rule.windup ? 0.55 : 1)
     if (!skill.adds) return plain
     // What it would leave on a foe is worth something while the foe will be there to bear it, and does not bear it already.
     const lasting = prey.life > BLOW * rule.power * 1.5
     const fresh = [['poison', prey.poison > 0], ['weaken', prey.weak > 0], ['expose', prey.open > 0], ['slow', prey.slow > 0], ['stun', false]].reduce((sum, [id, held]) => sum + (lasting && !held && sized(id) ? addCost(skill.adds.find(item => item.id === id)) : 0), 0)
     const back = (unit.life < unit.maxLife * 0.7 && sized('leech') ? 0.2 : 0) + (sized('surge') ? 0.1 : 0)
-    return plain + 0.25 * fresh + back
+    const more = plain * (CRIT - 1) * Math.min(1, sized('crit')) + (prey.tier !== 'boss' ? 0.5 * sized('execute') : 0)
+    return plain + 0.25 * fresh + back + more
   }
   const hardest = blows.filter(skill => SKILLS[skill.kind].target === 'one').sort((a, b) => might(b) - might(a))[0]
-  if (hardest) return { ...tag, kind: 'skill', name: hardest.name, target: prey.id }
+  if (hardest) return levelled(state, unit, { ...tag, kind: 'skill', name: hardest.name, target: prey.id }, hardest, prey)
   return { ...tag, kind: 'attack', target: prey.id }
+}
+
+/**
+ * 倍率, for 自动: against a 精英 or a 首领 the most that can be paid for; else the least that brings the foe down, or
+ * the most there is if none does. A skill with no 倍率 is used as it is.
+ */
+function levelled(state, unit, action, skill, prey) {
+  const levels = skill.tune?.levels
+  if (!levels) return action
+  // One paid in blood: a 倍率 above the first only while what is left after it is still a good part of the life.
+  const spare = level => level === 0 || skill.tune?.pay !== 'life' || unit.life - skillCost(state, skill, unit, level) > unit.maxLife * 0.3
+  const can = levels.map((_, level) => level).filter(level => canPay(state, skill, unit, level) && spare(level))
+  if (!can.length) return action
+  const top = can[can.length - 1]
+  const big = prey && (prey.tier === 'elite' || prey.tier === 'boss')
+  const fells = prey && !big ? can.find(level => (skillPreview(state, skill, { who: unit.id, level, target: prey.id }).mean ?? 0) >= prey.life) : undefined
+  const level = big ? top : fells ?? top
+  return level ? { ...action, level } : action
+}
+
+/**
+ * What a skill would do now, for the page that offers it: what it costs and in what, and the size of its blow
+ * (each hit, without and with a 暴击, about the foe it would strike), or of what it heals, wards or 格挡s.
+ * → { cost, pay, x, hits?, low?, high?, crit?, mean?, all?, later?, heal?, ward?, block?, counter?, thorns?, might?, phase? }
+ */
+export function skillPreview(state, skill, { who = 'player', level = 0, target = null } = {}) {
+  const unit = unitOf(state, who) ?? playerOf(state)
+  const rule = ruleOf(skill)
+  const x = levelX(skill, level)
+  const adds = skill.adds ?? []
+  const grown = (skill.power ?? 1) * (setByHand(skill) ? 1 : addWeight(adds)) * x
+  const out = { cost: skillCost(state, skill, unit, level), pay: skill.tune?.pay === 'life' ? 'life' : 'energy', x }
+  if (rule.power && aliveFoes(state).length) {
+    const foe = foeAt(state, target) ?? weakest(state)
+    const multi = adds.find(item => item.id === 'multi')
+    const hits = multi ? addSize(multi) : rule.hits ?? 1
+    const each = multi ? (rule.power * grown * (rule.hits ?? 1) * (1 + MULTI_MORE * (hits - 1))) / hits : rule.power * grown
+    const cornered = unit.bonus?.fury && unit.life < unit.maxLife * CORNERED ? 1 + unit.bonus.fury : 1
+    const edge = edgeOf(state, skill.type ?? unit.type, foe.type)
+    const finishing = rule.finish && foe.life < foe.maxLife * FINISH_AT ? rule.finish : 1
+    const base = BLOW * (1 + 0.1 * unit.modifiers.mind) * (1 + (unit.bonus?.attack ?? 0)) * (unit.lift?.deal ?? 1) * cornered * (unit.boost > 0 ? unit.boostBy ?? BOOST : 1) * (unit.might ? 1 + unit.might : 1) * each * finishing * (1 + (foe.open > 0 ? foe.openBy : 0)) * (unit.weak > 0 ? 1 - unit.weakBy : 1) * (edge ? EDGE[edge] : 1)
+    Object.assign(out, { hits, low: Math.max(1, Math.round(base * 0.9)), high: Math.max(1, Math.round(base * 1.1)), crit: Math.max(1, Math.round(base * 1.1 * CRIT)), mean: Math.round(base * hits), ...(rule.target === 'all' ? { all: true } : {}), ...(rule.windup ? { later: true } : {}), ...(edge ? { edge } : {}) })
+  }
+  if (rule.heal) out.heal = Math.round(unit.maxLife * rule.heal * grown)
+  if (rule.ward) out.ward = Math.max(1, Math.round(lifeBefore(unit) * rule.ward * grown))
+  if (rule.block) out.block = Math.max(1, Math.round(lifeBefore(unit) * rule.block * grown))
+  if (rule.counter) out.counter = Math.round(BLOW * (1 + 0.1 * unit.modifiers.body) * rule.counter * (skill.power ?? 1))
+  if (rule.thorns) out.thorns = Math.max(1, Math.round(BLOW * rule.thorns * (skill.power ?? 1)))
+  if (rule.might) out.might = rule.might * (skill.power ?? 1)
+  if (rule.count) out.phase = { count: rule.count, rounds: rule.rounds, chance: rule.chance }
+  return out
 }
 
 /** What 自动 tells the whole party this round: one action each, not two reaching for the last draught. */

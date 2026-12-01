@@ -13,9 +13,9 @@
   <link rel="apple-touch-icon" href="/apple-touch-icon.png">
   <!-- With the cookie, so a phone that has logged in gets a start address that keeps it logged in. -->
   <link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials">
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Serif+SC:wght@400;600&display=swap">
+  <!-- The body font, from this device (fonts/notoserifsc.css): its common characters before the first layout. -->
+  <link rel="preload" href="/fonts/notoserifsc-1.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/fonts/notoserifsc.css">
   <link rel="stylesheet" href="/style.css">
   <link rel="stylesheet" href="/look.css">
   <!-- Old Android system WebViews (before Chrome 111) drop every declaration with color-mix(): a panel's background goes
@@ -156,11 +156,15 @@
         <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 3v10m0 0-4-4m4 4 4-4M4 16h12" /></svg>
         <span class="wide-label">导入角色卡、世界书或预设</span>
         <span class="short-label">导入</span>
-        <input type="file" id="import-input" accept=".png,.json,.zip,.charx,image/png,application/json,application/zip" multiple hidden>
+        <input type="file" id="import-input" accept=".png,.json,.zip,.charx,.txt,.md,.epub,image/png,application/json,application/zip,text/plain,application/epub+zip" multiple hidden>
       </label>
       <button class="import forge-open" id="forge-open" type="button" title="和创作向导聊一聊，把一个模糊的想法慢慢聊成一张完整的角色卡">
         <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 16c3.5-.6 6.3-2.4 8.4-5.4L16 5l-1-1-5.6 3.6C6.4 9.7 4.6 12.5 4 16Z" /><path d="M8.5 11.5 4 16" /></svg>
         <span>创作角色卡</span>
+      </button>
+      <button class="import novel-vn-start" id="novel-vn-open" type="button" title="导入一部小说（txt、md、epub），在视觉小说模式里一章一章地读：说话的人有立绘和配音，关键的一幕画成 CG">
+        <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 5.5C8.3 4.3 6 3.8 3.5 4v11c2.5-.2 4.8.3 6.5 1.5 1.7-1.2 4-1.7 6.5-1.5V4c-2.5-.2-4.8.3-6.5 1.5Z" /><path d="M10 5.5v11" /></svg>
+        <span>读小说</span>
       </button>
       </div>
       <div class="section-title row">
@@ -206,6 +210,7 @@
             <select class="pill model-select" id="chat-model" title="这个对话用的模型（缓存按模型区分，切换后下一轮会重新写入缓存）" hidden></select>
             <button class="pill" id="memory-book" title="长期记忆（Beta）：记忆簿" hidden>记忆<span class="ctx-use" id="memory-count" hidden></span></button>
             <button class="pill" id="chat-plot" title="剧本：让故事按写好的路线走" hidden>剧本</button>
+            <button class="pill" id="chat-group" title="群聊显示：每个人说的话画成带头像的气泡，旁白照常" aria-pressed="false" hidden>群聊</button>
             <select class="pill think-select" id="chat-thinking" title="这个对话的回复思考多少。默认跟随设置和供应商；选了别的只管这个对话，下一轮起生效" hidden></select>
             <button class="pill" id="compact-chat" title="把前面的剧情压缩成一份存档，之后在新的上下文里接着写" hidden>压缩<span class="wide-only">上下文</span><span class="ctx-use" id="context-meter" hidden></span></button>
           </div>
@@ -507,9 +512,8 @@
       </div>
       <div data-section="privacy">
         <div id="privacy-list" class="privacy-page"></div>
-        <label class="check-row"><input type="checkbox" name="webFonts"> 加载网络字体（Google Fonts）</label>
         <label class="check-row"><input type="checkbox" name="cdnLibraries"> 加载酒馆助手脚本库（jsDelivr 等）</label>
-        <p class="hint">自动检查更新的开关在「更新」里。字体的改动下次打开时生效。</p>
+        <p class="hint">自动检查更新的开关在「更新」里。</p>
       </div>
       <!-- The page's own language; app.js fills the choices and the name in the other language. -->
       <div data-section="reading">
@@ -746,6 +750,11 @@
   <dialog id="prompt-dialog" class="dialog wide">
     <form method="dialog">
       <h2>提示词</h2>
+      <section id="prompt-parts-box" hidden>
+        <h3>上下文分项</h3>
+        <p class="muted small" id="prompt-parts-note"></p>
+        <div class="prompt-parts" id="prompt-parts"></div>
+      </section>
       <h3>固定前缀（system prompt，<span id="prompt-chars"></span> 字）</h3>
       <pre class="prompt" id="prompt-system"></pre>
       <h3>最近一轮追加的消息</h3>

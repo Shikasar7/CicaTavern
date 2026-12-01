@@ -32,6 +32,8 @@ const JUNK = /\.tmp$|\.bak$|\.bak-|\.bad-\d+$|\.before-|\.importing-/
 // A path segment a zip may name: no separators, no `..`, nothing Windows refuses.
 const SEGMENT = /^(?!\.{1,2}$)[^\\/:*?"<>|\0-\x1f]{1,180}$/
 const KEY_FILES = ['voice-keys.json', 'tts-key.json', 'novelai.json']
+// 全局脚本 (store.getGlobalScripts): the list, then their text.
+const GLOBAL_SCRIPT_FILES = ['global-scripts.json', 'global-scripts-text.json']
 const LIST_FILES = { persona: 'personas.json', style: 'styles.json' }
 // A header value under one of these names carries a key: left out with the keys.
 const SECRET_NAME = /key|token|secret|pass|auth|cookie/i
@@ -158,6 +160,8 @@ export function createBackup(store, { version = '0.0.0', edition = '', platform 
       await add('presets', `presets/${name}`)
     }
     for (const rel of await walk(at('preset-scripts'))) if (rel.endsWith('.json')) await add('presets', `preset-scripts/${rel}`)
+    // 全局脚本 (global-scripts.mjs) go with the presets' scripts; what they may do goes too, as it is the player's.
+    for (const name of GLOBAL_SCRIPT_FILES) await rootFile('presets', name)
 
     for (const name of ['regex.json', 'regex-sets.json', 'personas.json', 'persona.json', 'styles.json', 'blockwords.json', 'prompt-library.json']) await rootFile('lists', name)
     for (const rel of await walk(at('prompt-library'))) await add('lists', `prompt-library/${rel}`)
@@ -380,7 +384,7 @@ export function createBackup(store, { version = '0.0.0', edition = '', platform 
         if (old.has(name)) return 'history'
         if (name.startsWith('data/chats/') || name.startsWith('data/media/') || name.startsWith('data/guides/')) return 'chats'
         if (name.startsWith('data/worldbooks/')) return 'books'
-        if (name.startsWith('data/presets/') || name.startsWith('data/preset-scripts/')) return 'presets'
+        if (name.startsWith('data/presets/') || name.startsWith('data/preset-scripts/') || GLOBAL_SCRIPT_FILES.some(file => name === `data/${file}`)) return 'presets'
         if (name.startsWith('data/prompt-library') || /^data\/(regex|regex-sets|personas|persona|styles|blockwords)\.json$/.test(name)) return 'lists'
         if (name.startsWith('data/ui/') || name === 'data/model-context.json') return 'settings'
         if (name === 'data/providers.json' || /^data\/comfy-workflow/.test(name)) return 'providers'
@@ -574,6 +578,24 @@ export function createBackup(store, { version = '0.0.0', edition = '', platform 
             fail('presets', id, error)
           }
           tick()
+        }
+        // The global scripts as one: kept unless replacing, or none here yet.
+        const globals = GLOBAL_SCRIPT_FILES.map(name => sorted.root.get(name))
+        if (globals[0]) {
+          try {
+            const here = await exists(at(GLOBAL_SCRIPT_FILES[0]))
+            if (here && !replace) count('kept', 'presets')
+            else {
+              const [meta, texts] = await Promise.all(globals.map(entry => (entry ? jsonOf(entry) : null)))
+              if (!isRecord(meta) || !Array.isArray(meta.helperList)) throw new Error('not the global scripts')
+              await writeJson(at(GLOBAL_SCRIPT_FILES[0]), meta)
+              await rm(at(GLOBAL_SCRIPT_FILES[1]), { force: true })
+              if (isRecord(texts)) await writeJson(at(GLOBAL_SCRIPT_FILES[1]), texts)
+              count(here ? 'replaced' : 'added', 'presets')
+            }
+          } catch (error) {
+            fail('presets', 'global-scripts', error)
+          }
         }
       }
 

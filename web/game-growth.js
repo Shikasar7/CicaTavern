@@ -8,6 +8,7 @@ import { MAX_FORMS, PLAYER_FORMS, SHIFT_COST, fightOnly, formAt, formBudget, for
 import { bondPointsOf, everyGives, levelPointsOf, rankRestores } from '/shared/game/growth.js'
 import { STEPS_PER_RANK, rankAt } from '/shared/game/rank.js'
 import { skillKindIn, ATTRIBUTES, startSheet } from '/shared/game/sheet.js'
+import { ADD_LASTING, EXECUTE_BELOW, SKILLS, SKILL_ADDS, addSize, ruleOf } from '/shared/game/battle.js'
 
 export { BIG_BUDGET, bigsOwed, bonusOf, growsOn, perkOf, perksOn, perksOwed, powerOf, practiceNeeds, stageOf, gearOf, EFFECT_IDS, GEAR_SLOTS, RARITIES, GEAR_BUDGET, formOf, formsOf, formReady, perkEveryOf }
 
@@ -61,8 +62,106 @@ export const SIZE_WORDS = () => ({ small: t`小幅`, medium: t`中幅`, large: t
 
 // 技能的附加 (shared/game/battle.js SKILL_ADDS): a name for the list, and what it does in a few words (`energy`: what the
 // card calls 气力).
-export const ADD_NAMES = () => ({ poison: t`持续伤害`, stun: t`眩晕`, weaken: t`削弱`, expose: t`破绽`, slow: t`迟缓`, leech: t`吸取`, surge: t`回气`, cleanse: t`净化`, recoil: t`反噬` })
-const ADD_WORDS = (energy = '') => ({ poison: t`3 回合持续掉血`, stun: t`可能打晕`, weaken: t`对方 3 回合打得更轻`, expose: t`对方 3 回合更怕打`, slow: t`对方动作变慢，会错过出手`, leech: t`伤害的一部分回复自己`, surge: t`命中后回一点${energy || t`气力`}`, cleanse: t`解除你的一个异常`, recoil: t`自己掉一点血` })
+export const ADD_NAMES = () => ({ poison: t`持续伤害`, stun: t`眩晕`, weaken: t`削弱`, expose: t`破绽`, slow: t`迟缓`, leech: t`吸取`, surge: t`回气`, cleanse: t`净化`, recoil: t`反噬`, interrupt: t`打断`, seal: t`封印`, multi: t`多段`, crit: t`暴击`, execute: t`处决`, first: t`先手` })
+const ADD_WORDS = (energy = '') => ({ poison: t`3 回合持续掉血`, stun: t`可能打晕`, weaken: t`对方 3 回合打得更轻`, expose: t`对方 3 回合更怕打`, slow: t`对方动作变慢，会错过出手`, leech: t`伤害的一部分回复自己`, surge: t`命中后回一点${energy || t`气力`}`, cleanse: t`解除你的一个异常`, recoil: t`自己掉一点血`, interrupt: t`打掉敌人正在蓄的力`, seal: t`封印对方几回合：不能蓄力，它的招式效果不起作用`, multi: t`分几段打，总伤害略高，每段可以单独暴击`, crit: t`更容易暴击`, execute: t`生命不多的非首领敌人可能被直接打倒`, first: t`下回合第一个出手（队伍战斗）` })
+/** What each add does, for the page that picks them (`energy`: the card's word for 气力). */
+export const ADD_NOTES = ADD_WORDS
+
+// 技能的种类 (shared/game/battle.js SKILLS): a name for a list, and what it does in a few words.
+export const KIND_NAMES = () => ({ strike: t`重击`, sweep: t`群攻`, flurry: t`连击`, poison: t`中毒`, stun: t`眩晕`, heal: t`治疗`, boost: t`增益`, finish: t`斩杀`, mend: t`群体治疗`, ward: t`护盾`, rally: t`鼓舞全队`, taunt: t`挑衅`, block: t`格挡`, phase: t`虚化 / 闪避`, counter: t`反击`, thorns: t`荆棘`, might: t`力量`, windup: t`蓄力` })
+export const KIND_NOTES = () => ({ strike: t`重击一个敌人`, sweep: t`打所有敌人`, flurry: t`连打两下`, poison: t`打一下，让敌人中毒`, stun: t`打一下，可能打晕`, heal: t`回复生命`, boost: t`提高攻击力，3 回合`, finish: t`打一下，对快倒下的敌人翻倍`, mend: t`全队回复生命`, ward: t`护盾，挡下一部分伤害，3 回合`, rally: t`全队攻击力提高，3 回合`, taunt: t`引敌人来打自己，自己少受伤，3 回合`, block: t`立刻挡下一部分伤害，只管到下次出手`, phase: t`接下来几次被打不掉血；成功率低于 100% 就是闪避`, counter: t`几回合内被打中就还手一击`, thorns: t`几回合内打你的敌人自己掉血`, might: t`这场战斗里伤害一直提高，可以叠加`, windup: t`这回合准备，下回合打出一记重击；被打晕就白蓄了` })
+
+const share = value => Math.round(value * 100)
+
+/** One add with its numbers: 3 回合持续掉血，每回合普通一击的 22%. `energy`: the card's word for 气力. */
+export function addDetail(add, energy = '') {
+  const value = addSize(add)
+  const rounds = ADD_LASTING.has(add.id) ? add.rounds ?? 3 : 0
+  const said = {
+    poison: () => t`${rounds} 回合持续掉血，每回合普通一击的 ${share(value)}%`,
+    stun: () => t`${share(value)}% 机会打晕（首领减半）`,
+    weaken: () => t`对方 ${rounds} 回合伤害 -${share(value)}%`,
+    expose: () => t`对方 ${rounds} 回合受到的伤害 +${share(value)}%`,
+    slow: () => t`对方 ${rounds} 回合变慢，每回合攒 ${share(value)}%，攒满错过一次出手`,
+    leech: () => t`伤害的 ${share(value)}% 回复自己`,
+    surge: () => t`命中后回 ${share(value)}% ${energy || t`气力`}`,
+    cleanse: () => t`解除一个异常`,
+    recoil: () => t`自己掉 ${share(value)}% 生命`,
+    interrupt: () => t`打断敌人的蓄力`,
+    seal: () => t`封印对方 ${value} 回合`,
+    multi: () => t`分 ${value} 段打`,
+    crit: () => (value >= 1 ? t`必定暴击` : t`暴击率 +${share(value)}%`),
+    execute: () => t`生命低于 ${share(add.below ?? EXECUTE_BELOW)}% 的非首领敌人，${share(value)}% 机会直接打倒`,
+    first: () => t`下回合第一个出手（队伍战斗）`,
+  }[add.id]
+  return said ? said() : ''
+}
+
+/** A skill's own numbers in words, for where it is set up: 威力 1.8 倍普通一击；3 回合. No fight is needed for it. */
+export function skillNumbers(skill) {
+  const rule = ruleOf(skill)
+  const out = []
+  const x = (value) => Math.round(value * 100) / 100
+  if (rule.power) out.push(rule.windup ? t`下回合打出 ${x(rule.power)} 倍普通一击` : rule.hits ? t`每下 ${x(rule.power)} 倍普通一击，${rule.hits} 下` : t`威力 ${x(rule.power)} 倍普通一击`)
+  if (rule.finish) out.push(t`对生命不到四成的敌人翻倍`)
+  if (rule.heal) out.push(t`回复 ${share(rule.heal)}% 生命`)
+  if (rule.ward) out.push(t`护盾 ${share(rule.ward)}% 生命，${rule.rounds ?? 3} 回合`)
+  if (rule.block) out.push(t`格挡 ${share(rule.block)}% 生命`)
+  if (rule.count) out.push(rule.chance >= 1 ? t`${rule.count} 次免伤，${rule.rounds} 回合内有效` : t`${rule.count} 次 ${share(rule.chance)}% 闪避，${rule.rounds} 回合内有效`)
+  if (rule.counter) out.push(t`${rule.rounds} 回合内被打中就还手，${x(rule.counter)} 倍普通一击`)
+  if (rule.thorns) out.push(t`${rule.rounds} 回合内打你的敌人掉普通一击的 ${share(rule.thorns)}%`)
+  if (rule.might) out.push(t`本场伤害 +${share(rule.might)}%，可叠加`)
+  if (rule.status === 'boost' || rule.status === 'rally') out.push(t`伤害 +${share(rule.lift ?? (rule.status === 'boost' ? 0.3 : 0.2))}%，${rule.rounds ?? 3} 回合`)
+  if (rule.status === 'taunt') out.push(t`${rule.rounds ?? 3} 回合`)
+  return out.join(t`；`)
+}
+
+/**
+ * What a skill does in the fight it is offered in, with the numbers it would come to now (battle.js skillPreview):
+ * 约 16–20，暴击 27；3 回合持续掉血…. `energy`: the card's word for 气力.
+ */
+export function skillLine(skill, preview, energy = '') {
+  const rule = ruleOf(skill)
+  const out = []
+  if (preview.low !== undefined) {
+    const range = preview.low === preview.high ? String(preview.low) : `${preview.low}–${preview.high}`
+    const hits = preview.hits > 1 ? t` ×${preview.hits} 段` : ''
+    const whom = preview.all ? t`每个敌人` : ''
+    out.push(preview.later ? t`下回合打出约 ${range}${hits}，暴击 ${preview.crit}` : t`${whom}约 ${range}${hits}，暴击 ${preview.crit}`)
+  }
+  if (rule.finish) out.push(t`对生命不到四成的敌人翻倍`)
+  if (rule.status === 'poison') out.push(t`中毒 3 回合`)
+  if (rule.status === 'stun') out.push(t`五成机会打晕`)
+  if (preview.heal !== undefined) out.push(rule.target === 'party' ? t`全队每人回复约 ${share(rule.heal * preview.x * (skill.power ?? 1))}% 生命` : t`回复 ${preview.heal} 点生命`)
+  if (preview.ward !== undefined) out.push(t`护盾 ${preview.ward}，${rule.rounds ?? 3} 回合`)
+  if (preview.block !== undefined) out.push(t`格挡 ${preview.block}，到下次出手前`)
+  if (preview.phase) out.push(preview.phase.chance >= 1 ? t`接下来 ${preview.phase.count} 次被打不掉血，${preview.phase.rounds} 回合` : t`接下来 ${preview.phase.count} 次被打有 ${share(preview.phase.chance)}% 机会闪开，${preview.phase.rounds} 回合`)
+  if (preview.counter !== undefined) out.push(t`${rule.rounds} 回合内被打中就还手，约 ${preview.counter}`)
+  if (preview.thorns !== undefined) out.push(t`${rule.rounds} 回合内打你的敌人掉 ${preview.thorns}`)
+  if (preview.might !== undefined) out.push(t`本场伤害 +${share(preview.might)}%，可叠加`)
+  if (rule.status === 'boost') out.push(t`伤害 +${share(rule.lift ?? 0.3)}%，${rule.rounds ?? 3} 回合`)
+  if (rule.status === 'rally') out.push(t`全队伤害 +${share(rule.lift ?? 0.2)}%，${rule.rounds ?? 3} 回合`)
+  if (rule.status === 'taunt') out.push(t`${rule.rounds ?? 3} 回合引敌人打自己，少受 25% 伤害`)
+  // 多段 is said in the blow's numbers already.
+  for (const add of skill.adds ?? []) if (!(add.id === 'multi' && preview.hits > 1)) out.push(addDetail(add, energy))
+  return out.filter(Boolean).join(t`；`)
+}
+
+/**
+ * How a skill stands to a plain 强击, for the one setting its numbers: 伤害约为强击的 1.4 倍. '' for one that does not
+ * strike. Its adds are counted in as the fight counts them.
+ */
+export function strengthNote(skill) {
+  const rule = ruleOf(skill)
+  if (!rule.power) return ''
+  const adds = skill.adds ?? []
+  const multi = adds.find(add => add.id === 'multi')
+  const points = adds.reduce((sum, add) => sum + (add.value !== undefined ? 0 : SKILL_ADDS[add.id].sizes ? (['small', 'medium', 'large'].indexOf(add.size) + 1) * (SKILL_ADDS[add.id].minus ? -0.5 : 1) : SKILL_ADDS[add.id].cost), 0)
+  const weight = skill.tune && (skill.tune.power !== undefined || skill.tune.amount !== undefined) ? 1 : 1 - 0.05 * Math.max(0, points)
+  const whole = rule.power * (rule.hits ?? 1) * weight * (multi ? 1 + 0.1 * (addSize(multi) - 1) : 1)
+  const ratio = Math.round((whole / SKILLS.strike.power) * 100) / 100
+  return rule.target === 'all' ? t`每个敌人的伤害约为强击的 ${ratio} 倍` : t`伤害约为强击的 ${ratio} 倍`
+}
 
 // 敌人的招式效果 (shared/game/battle.js FOE_ADDS): what a 精英 or a 首领 of a kind leaves on whom it strikes.
 export const FOE_ADD_NAMES = () => ({ poison: t`持续伤害`, weaken: t`削弱`, expose: t`破绽`, stun: t`眩晕`, leech: t`吸取` })
@@ -76,7 +175,7 @@ export const foeAddsText = adds => (adds ?? []).map(add => t`${FOE_ADD_WORDS()[a
  * What a skill does on top of its kind, in a line: 对方 3 回合更怕打（中幅）；自己掉一点血（小幅）. '' for one with nothing.
  * `energy`: the card's name for 气力 (book.energyName), for 回气.
  */
-export const addsText = (adds, energy = '') => (adds ?? []).map(add => (add.size ? t`${ADD_WORDS(energy)[add.id]}（${SIZE_WORDS()[add.size]}）` : ADD_WORDS(energy)[add.id])).join(t`；`)
+export const addsText = (adds, energy = '') => (adds ?? []).map(add => (add.value !== undefined ? addDetail(add, energy) : add.size ? t`${ADD_WORDS(energy)[add.id]}（${SIZE_WORDS()[add.size]}）` : ADD_WORDS(energy)[add.id])).join(t`；`)
 /** What each effect is called where a card's own 天赋 are edited. `words`: the card's names for life and energy. */
 export const EFFECT_NAMES = (words = {}) => ({
   attack: t`伤害`, guard: t`减伤`, life: words.life ? t`${words.life}上限` : t`生命上限`, energy: words.energy ? t`${words.energy}上限` : t`气力上限`, speed: t`出手顺序`, crit: t`暴击率`, check: t`属性检定`, flee: t`逃跑`,

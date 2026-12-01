@@ -21,7 +21,8 @@ import { injectPrompts, uninjectPrompts } from './injections.mjs'
 import { TAVERN_EVENTS } from '../web/shared/th-api.js'
 import { bookByName, bookNames, chatBooks, createChatBook, fieldChange, parseUpdates, setFrameVars, thEntry, withChatChanges, writeChatBook } from './frames.mjs'
 import { editPreset, exportPreset, importOwnPreset, normalizePreset, presetDetail, presetSummary } from './presets.mjs'
-import { applyThPreset, presetPermissions, presetScriptsOf, thPreset, withPresetScripts } from './preset-scripts.mjs'
+import { applyThPreset, presetPermissions, presetScriptsOf, scriptsAsSwitched, thPreset, withPresetScripts } from './preset-scripts.mjs'
+import { addScripts, globalPermissionOf, globalPermissions, globalView, listOf, scriptsOfFile } from './global-scripts.mjs'
 import { decideEntry } from '../web/shared/frame-permissions.js'
 import { VN_ID, basicDetail, editBuiltin, ownTexts } from './basic.mjs'
 import { DIRECT_CARD, builtinKey, editsKey } from '../web/shared/basic.js'
@@ -50,12 +51,15 @@ import { createSaves } from './saves.mjs'
 import { KEYED as VOICE_KEYED } from './voice/index.mjs'
 import { createPromptLibrary } from './prompts.mjs'
 import { createGallery } from './gallery.mjs'
+import { createStorage } from './storage.mjs'
+import { createStickers, decodeSticker } from './stickers.mjs'
 import { MAX_PACK, PACK_MANIFEST, createCardPacks } from './card-pack.mjs'
 import { backupName, createBackup } from './backup.mjs'
 import { charxFiles, createBundles, openZip, readCharx, surveyBundle, zipKind } from './card-bundle.mjs'
 import { createLookPictures, decodePicture } from './look-pictures.mjs'
 import { creationOf, withOptionPicture } from './forge/creation.mjs'
 import { createForge } from './forge/index.mjs'
+import { createNovelVn, isBookChat } from './novel-vn.mjs'
 import { createGuide } from './guide.mjs'
 import { createPlotDraft } from './plot-draft.mjs'
 import { createTools } from './tools/index.mjs'
@@ -70,7 +74,7 @@ import { changeWear, wearView } from './wear.mjs'
 import { WARDROBE_MAX } from './roster.mjs'
 import { forSillyTavern } from './forge/st-export.mjs'
 import { editCard, greetingList } from '../web/shared/card-edit.js'
-import { patchVars } from '../web/shared/vars.js'
+import { SHARED_STATES_HEADER, patchVars, shareStates } from '../web/shared/vars.js'
 import { normalizeScripts, withUniqueIds } from '../web/shared/regex.js'
 import { skillsNamed } from '../web/shared/game/sheet.js'
 import { chatPackage, importChatPackage, savePackagePicture } from './transfer.mjs'
@@ -109,6 +113,11 @@ const STATIC = {
   '/fonts/kuaile.woff2': ['fonts/kuaile.woff2', 'font/woff2'],
   '/fonts/nunito.woff2': ['fonts/nunito.woff2', 'font/woff2'],
   '/fonts/pinyon.woff2': ['fonts/pinyon.woff2', 'font/woff2'],
+  // The body font (思源宋体), on this device: fonts/notoserifsc.css says which file holds which characters.
+  '/fonts/notoserifsc.css': ['fonts/notoserifsc.css', 'text/css; charset=utf-8'],
+  '/fonts/notoserifsc-1.woff2': ['fonts/notoserifsc-1.woff2', 'font/woff2'],
+  '/fonts/notoserifsc-2.woff2': ['fonts/notoserifsc-2.woff2', 'font/woff2'],
+  '/fonts/notoserifsc-3.woff2': ['fonts/notoserifsc-3.woff2', 'font/woff2'],
   '/render.js': ['render.js', 'text/javascript; charset=utf-8'],
   '/compat.js': ['compat.js', 'text/javascript; charset=utf-8'],
   '/frame-idb.js': ['frame-idb.js', 'text/javascript; charset=utf-8'],
@@ -126,24 +135,32 @@ const STATIC = {
   '/status.js': ['status.js', 'text/javascript; charset=utf-8'],
   '/cover.js': ['cover.js', 'text/javascript; charset=utf-8'],
   '/card-art.js': ['card-art.js', 'text/javascript; charset=utf-8'],
+  '/group-chat.js': ['group-chat.js', 'text/javascript; charset=utf-8'],
+  '/stickers.js': ['stickers.js', 'text/javascript; charset=utf-8'],
   '/shared/cover.js': ['shared/cover.js', 'text/javascript; charset=utf-8'],
   '/basic-options.js': ['basic-options.js', 'text/javascript; charset=utf-8'],
   '/i18n.js': ['i18n.js', 'text/javascript; charset=utf-8'],
   '/i18n/en.js': ['i18n/en.js', 'text/javascript; charset=utf-8'],
   '/shared/i18n.js': ['shared/i18n.js', 'text/javascript; charset=utf-8'],
   '/shared/look.js': ['shared/look.js', 'text/javascript; charset=utf-8'],
+  '/shared/stickers.js': ['shared/stickers.js', 'text/javascript; charset=utf-8'],
+  '/shared/group.js': ['shared/group.js', 'text/javascript; charset=utf-8'],
   '/shared/speech.js': ['shared/speech.js', 'text/javascript; charset=utf-8'],
   '/shared/vars.js': ['shared/vars.js', 'text/javascript; charset=utf-8'],
   '/shared/regex.js': ['shared/regex.js', 'text/javascript; charset=utf-8'],
+  '/shared/risu.js': ['shared/risu.js', 'text/javascript; charset=utf-8'],
   '/shared/personas.js': ['shared/personas.js', 'text/javascript; charset=utf-8'],
   '/personas.js': ['personas.js', 'text/javascript; charset=utf-8'],
   '/shared/basic.js': ['shared/basic.js', 'text/javascript; charset=utf-8'],
   '/shared/status.js': ['shared/status.js', 'text/javascript; charset=utf-8'],
+  '/shared/crossbook.js': ['shared/crossbook.js', 'text/javascript; charset=utf-8'],
   '/shared/appearance.js': ['shared/appearance.js', 'text/javascript; charset=utf-8'],
   '/theme.js': ['theme.js', 'text/javascript; charset=utf-8'],
   '/regex.js': ['regex.js', 'text/javascript; charset=utf-8'],
   '/books.js': ['books.js', 'text/javascript; charset=utf-8'],
   '/novel-read.js': ['novel-read.js', 'text/javascript; charset=utf-8'],
+  '/novel-vn.js': ['novel-vn.js', 'text/javascript; charset=utf-8'],
+  '/shared/epub.js': ['shared/epub.js', 'text/javascript; charset=utf-8'],
   '/card-edit.js': ['card-edit.js', 'text/javascript; charset=utf-8'],
   '/card-check.js': ['card-check.js', 'text/javascript; charset=utf-8'],
   '/trial.js': ['trial.js', 'text/javascript; charset=utf-8'],
@@ -177,6 +194,7 @@ const STATIC = {
   '/shared/game/battle.js': ['shared/game/battle.js', 'text/javascript; charset=utf-8'],
   '/shared/game/encounter.js': ['shared/game/encounter.js', 'text/javascript; charset=utf-8'],
   '/shared/game/rank.js': ['shared/game/rank.js', 'text/javascript; charset=utf-8'],
+  '/shared/game/start.js': ['shared/game/start.js', 'text/javascript; charset=utf-8'],
   '/shared/game/achievements.js': ['shared/game/achievements.js', 'text/javascript; charset=utf-8'],
   '/shared/game/growth.js': ['shared/game/growth.js', 'text/javascript; charset=utf-8'],
   '/shared/game/raise.js': ['shared/game/raise.js', 'text/javascript; charset=utf-8'],
@@ -195,6 +213,7 @@ const STATIC = {
   '/perf-panel.js': ['perf-panel.js', 'text/javascript; charset=utf-8'],
   '/regex-vet.js': ['regex-vet.js', 'text/javascript; charset=utf-8'],
   '/blockwords.js': ['blockwords.js', 'text/javascript; charset=utf-8'],
+  '/global-scripts.js': ['global-scripts.js', 'text/javascript; charset=utf-8'],
   '/tool-prompts.js': ['tool-prompts.js', 'text/javascript; charset=utf-8'],
   '/quick-replies.js': ['quick-replies.js', 'text/javascript; charset=utf-8'],
   '/guide.js': ['guide.js', 'text/javascript; charset=utf-8'],
@@ -209,6 +228,7 @@ const STATIC = {
   '/sort-rows.js': ['sort-rows.js', 'text/javascript; charset=utf-8'],
   '/resize-grips.js': ['resize-grips.js', 'text/javascript; charset=utf-8'],
   '/gallery.js': ['gallery.js', 'text/javascript; charset=utf-8'],
+  '/storage.js': ['storage.js', 'text/javascript; charset=utf-8'],
   '/card-pack.js': ['card-pack.js', 'text/javascript; charset=utf-8'],
   '/backup.js': ['backup.js', 'text/javascript; charset=utf-8'],
   '/look-pictures.js': ['look-pictures.js', 'text/javascript; charset=utf-8'],
@@ -462,6 +482,8 @@ export function createApp({ dataRoot, proxy, onShutdown, idleExitMs = 0, edition
   const picks = createPickLists(store)
   const blockWords = createBlockWords(store)
   const scenes = createScenes(store, { media, history: drawHistory })
+  // 表情包 (plans/27): each cast member's stickers, kept with the card.
+  const stickers = createStickers(store, { media, scenes })
   const cardCgs = createCardCgs(store)
   // 定制外观的图 (look-pictures.mjs): drawn decorations and small copies of the card's own pictures a look names.
   const lookPictures = createLookPictures(store, { scenes, history: drawHistory })
@@ -474,7 +496,9 @@ export function createApp({ dataRoot, proxy, onShutdown, idleExitMs = 0, edition
   }
   const saves = createSaves(store)
   const prompts = createPromptLibrary(store)
-  const gallery = createGallery(store, { scenes, media, cgs: cardCgs })
+  const gallery = createGallery(store, { scenes, media, cgs: cardCgs, rulebooks })
+  // 使用空间 (设置 → 更多): what the data folder holds, by card and chat.
+  const storage = createStorage(store, { summarize: chatSummary })
   // 图库's last export, fetched once by the page (or the Android app into Downloads): one at a time, a few minutes.
   let galleryExport = null
   // 导出角色卡 → 带上图片和设置 (card-pack.mjs): the zip built for a card, kept to be fetched; and a zip sent to be
@@ -577,7 +601,9 @@ export function createApp({ dataRoot, proxy, onShutdown, idleExitMs = 0, edition
   const guide = createGuide(store, { engine })
   const plotDraft = createPlotDraft(store, { engine, forgeCard: id => forge.plotCard(id), forgeModel: id => forge.cardModel(id) })
   // Something a model is writing for the player: the server does not quit or restart under it.
-  const writing = () => engine.busy() || forge.busy() || guide.busy() || plotDraft.busy()
+  // 读小说 (novel-vn.mjs): a novel read a chapter at a time in the visual novel mode.
+  const novelVn = createNovelVn(store, { media, ledger, proxyNow: () => isolation.proxy })
+  const writing = () => engine.busy() || forge.busy() || guide.busy() || plotDraft.busy() || novelVn.busy()
   // 设置 → 更多 → 更新. A restart after an update starts the server the way this one was started.
   let listenArg
   const updater = createUpdater({
@@ -664,7 +690,7 @@ export function createApp({ dataRoot, proxy, onShutdown, idleExitMs = 0, edition
     return { books: bookNames(books, card, settings.globalBookIds ?? [], chat), vars: chat.frameVars ?? {}, globalVars: settings.globalVars ?? {}, persona: { description: playerOf(card, persona, chat.names.user).description ?? '' }, avatarKey: avatarKey(chat.cardId) }
   }
 
-  async function streamTurn(res, chatId, args) {
+  async function streamTurn(res, chatId, args, { shared = false } = {}) {
     res.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8', 'cache-control': 'no-store', 'x-accel-buffering': 'no' })
     const send = event => {
       // Other pages showing this chat say it is being written (and show the turn once it is saved).
@@ -682,7 +708,7 @@ export function createApp({ dataRoot, proxy, onShutdown, idleExitMs = 0, edition
       const viewing = span('chat.view')
       const view = chatView(chat)
       viewing({ messages: view.path.length })
-      send({ type: 'done', nodeId, chat: view, ...(cut ? { cut: { stopped: cut.stopped, message: said } } : {}), ...(trace() ? { perf: traceReport() } : {}) })
+      send({ type: 'done', nodeId, chat: shared ? shareStates(view) : view, ...(cut ? { cut: { stopped: cut.stopped, message: said } } : {}), ...(trace() ? { perf: traceReport() } : {}) })
       await noteTurn(what, chat, chat.nodes[nodeId]).catch(() => {})
       if (cut) return res.end()
       // 边玩边整理 (长期记忆), on its own once the turn is in: the pages hear when it starts and when it ends.
@@ -1087,6 +1113,19 @@ export function createApp({ dataRoot, proxy, onShutdown, idleExitMs = 0, edition
     ['DELETE', /^\/api\/cards\/([\w-]+)\/cgs\/([\w-]+)\/pictures\/([\w.-]+)$/, ([id, groupId, file]) => cardCgs.removePicture(id, groupId, file)],
     // 立绘 (scenes.mjs): one picture per cast member; drawing is a slow call below.
     ['GET', /^\/api\/cards\/([\w-]+)\/sprites$/, ([id]) => scenes.sprites(id)],
+    // 表情包 (plans/27, server/stickers.mjs): a pack per cast member, a picture per mood.
+    ['GET', /^\/api\/cards\/([\w-]+)\/stickers$/, ([id]) => stickers.view(id)],
+    ['POST', /^\/api\/cards\/([\w-]+)\/stickers\/([\w-]+)$/, ([id, entryId]) => stickers.create(id, entryId)],
+    ['PUT', /^\/api\/cards\/([\w-]+)\/stickers\/([\w-]+)$/, ([id, entryId], body) => stickers.update(id, entryId, body)],
+    ['DELETE', /^\/api\/cards\/([\w-]+)\/stickers\/([\w-]+)$/, ([id, entryId]) => stickers.remove(id, entryId)],
+    ['POST', /^\/api\/cards\/([\w-]+)\/stickers\/([\w-]+)\/items$/, ([id, entryId], body) => stickers.addItem(id, entryId, body?.mood)],
+    ['PUT', /^\/api\/cards\/([\w-]+)\/stickers\/([\w-]+)\/items\/([\w-]+)$/, ([id, entryId, itemId], body) => stickers.updateItem(id, entryId, itemId, body)],
+    ['DELETE', /^\/api\/cards\/([\w-]+)\/stickers\/([\w-]+)\/items\/([\w-]+)$/, ([id, entryId, itemId]) => stickers.removeItem(id, entryId, itemId)],
+    ['PUT', /^\/api\/cards\/([\w-]+)\/stickers\/([\w-]+)\/items\/([\w-]+)\/image$/, ([id, entryId, itemId], body) => stickers.setPicture(id, entryId, itemId, decodeSticker(body?.image), { source: ['sprite', 'drawn'].includes(body?.source) ? body.source : 'upload', backend: typeof body?.backend === 'string' ? body.backend.slice(0, 40) : '', small: Boolean(body?.small) })],
+    ['DELETE', /^\/api\/cards\/([\w-]+)\/stickers\/([\w-]+)\/items\/([\w-]+)\/image$/, ([id, entryId, itemId]) => stickers.clearPicture(id, entryId, itemId)],
+    // 一键画: { which: 'missing' | 'all' | [item ids], choice: { backend, model } }; queued, drawn one at a time in the background.
+    ['POST', /^\/api\/cards\/([\w-]+)\/stickers\/([\w-]+)\/draw$/, ([id, entryId], body) => stickers.draw(id, entryId, Array.isArray(body?.which) ? body.which.map(String) : body?.which === 'all' ? 'all' : 'missing', body?.choice ?? {})],
+    ['POST', /^\/api\/cards\/([\w-]+)\/stickers\/([\w-]+)\/stop$/, ([id, entryId]) => stickers.stop(id, entryId)],
     // { image }: an uploaded 立绘; { fromRef: true }: the 名册's 人设图 becomes the 立绘 (从人设图抠出).
     ['PUT', /^\/api\/cards\/([\w-]+)\/sprites\/([\w-]+)$/, async ([id, entryId], body) => (body?.fromRef
       ? scenes.setSprite(id, entryId, await media.readRosterRef(id, entryId), 'ref')
@@ -1150,6 +1189,8 @@ export function createApp({ dataRoot, proxy, onShutdown, idleExitMs = 0, edition
     ['PUT', /^\/api\/cards\/([\w-]+)\/game$/, ([id], body) => rulebooks.change(id, body)],
     // 辅助模型配置: a proposal the rule window shows; taking it is a PUT like any other.
     ['POST', /^\/api\/cards\/([\w-]+)\/game\/suggest$/, ([id], body) => engine.suggestRules(id, typeof body?.chatId === 'string' ? body.chatId : '')],
+    // 按角色定开局: a chat's player read from who they are, rolled again, or back to the card's own opening.
+    ['POST', /^\/api\/chats\/([\w-]+)\/game\/start$/, async ([id], body) => chatView(await engine.setStart(id, String(body?.action ?? '')))],
     // 敌人图鉴 (game.mjs): what the helper says of foes, and a picture of one by hand; drawing one is a slow call below.
     ['POST', /^\/api\/chats\/([\w-]+)\/game\/foes$/, async ([id], body) => {
       const names = (Array.isArray(body?.names) ? body.names : []).filter(name => typeof name === 'string' && name.trim()).map(name => name.trim().slice(0, 40)).slice(0, 8)
@@ -1426,6 +1467,8 @@ export function createApp({ dataRoot, proxy, onShutdown, idleExitMs = 0, edition
     ['GET', /^\/api\/forge$/, () => forge.list()],
     ['POST', /^\/api\/forge$/, (_, body) => forge.create(body ?? {})],
     ['POST', /^\/api\/forge\/ideas$/, (_, body) => forge.ideas(body ?? {})],
+    // 穿书: what the books picked come to at each detail, before there is a draft (forge/crossbook.mjs).
+    ['POST', /^\/api\/forge\/crossbook$/, (_, body) => forge.crossbookEstimate(body ?? {})],
     // Material for a card (forge/references.mjs): read for the page before there is a draft, or kept on the draft.
     ['POST', /^\/api\/forge\/references$/, (_, body) => forge.readReference(body ?? {})],
     ['POST', /^\/api\/forge\/([\w-]+)\/references$/, ([id], body) => forge.addReference(id, body ?? {})],
@@ -1638,6 +1681,7 @@ export function createApp({ dataRoot, proxy, onShutdown, idleExitMs = 0, edition
       return exportCard(card, card.hasAvatar ? await readFile(store.avatarPath(id)).catch(() => null) : null, card.coverArt ? await readFile(store.coverArtPath(id)).catch(() => null) : null)
     }],
     ['DELETE', /^\/api\/cards\/([\w-]+)$/, async ([id]) => {
+      novelVn.forget(id)
       await store.deleteCard(id)
       await forge.dropTalk('card', id)
       await forge.dropTalk('book', `card-${id}`)
@@ -1751,11 +1795,23 @@ export function createApp({ dataRoot, proxy, onShutdown, idleExitMs = 0, edition
     ['GET', /^\/api\/novel$/, () => forge.novelGet()],
     ['POST', /^\/api\/novel$/, (_, body) => forge.novelStart(body ?? {})],
     ['PUT', /^\/api\/novel$/, (_, body) => forge.novelUpdate(body ?? {})],
-    ['POST', /^\/api\/novel\/run$/, () => forge.novelRun()],
+    ['POST', /^\/api\/novel\/run$/, (_, body) => forge.novelRun(body ?? {})],
     ['POST', /^\/api\/novel\/digest$/, () => forge.novelDigest()],
     ['POST', /^\/api\/novel\/stop$/, () => forge.novelStop()],
     ['POST', /^\/api\/novel\/save$/, (_, body) => forge.novelSave(body ?? {})],
     ['DELETE', /^\/api\/novel$/, () => forge.novelDrop()],
+    // 读小说 (web/novel-vn.js): a novel as a card and a chat read in the visual novel mode, its chapters marked as they open.
+    ['POST', /^\/api\/novel-vn\/inspect$/, (_, body) => novelVn.inspect(body ?? {})],
+    ['POST', /^\/api\/novel-vn$/, (_, body) => novelVn.create(body ?? {})],
+    ['GET', /^\/api\/novel-vn\/([\w-]+)$/, ([id]) => novelVn.view(id)],
+    ['PUT', /^\/api\/novel-vn\/([\w-]+)$/, ([id], body) => novelVn.update(id, body ?? {})],
+    ['POST', /^\/api\/novel-vn\/([\w-]+)\/open$/, ([id], body) => novelVn.open(id, body?.chapter)],
+    ['POST', /^\/api\/novel-vn\/([\w-]+)\/mark$/, ([id], body) => novelVn.mark(id, body ?? {})],
+    ['POST', /^\/api\/novel-vn\/([\w-]+)\/stop$/, ([id]) => novelVn.stop(id)],
+    ['GET', /^\/api\/novel-vn\/([\w-]+)\/cg\/(\d+)$/, ([id, n]) => novelVn.cg(id, n)],
+    // 提前画 / 自动画: what a chapter needs drawn; a chapter put in the chat ahead (off its path) for its CG.
+    ['GET', /^\/api\/novel-vn\/([\w-]+)\/needs\/(\d+)$/, ([id, n]) => novelVn.needs(id, n)],
+    ['POST', /^\/api\/novel-vn\/([\w-]+)\/place$/, ([id], body) => novelVn.place(id, body?.chapter)],
     // 试玩体检 (web/trial.js): the card played for a few rounds in a chat nobody sees; sent only by /run.
     ['GET', /^\/api\/cards\/([\w-]+)\/trial$/, ([id]) => forge.trialGet(id)],
     ['PUT', /^\/api\/cards\/([\w-]+)\/trial$/, ([id], body) => forge.trialUpdate(id, body ?? {})],
@@ -2003,6 +2059,91 @@ export function createApp({ dataRoot, proxy, onShutdown, idleExitMs = 0, edition
     }],
     // 脚本按钮 of a preset's scripts (card-scripts.mjs presetButtonsOf): the page starts them beside the card's.
     ['GET', /^\/api\/presets\/([\w-]+)\/script-buttons$/, async ([id]) => engine.cardScripts.presetButtonsOf((await store.getPreset(id)).id)],
+
+    // ─── 全局脚本 (global-scripts.mjs): the player's own Tavern Helper scripts, in every chat ───
+    ['GET', /^\/api\/global-scripts$/, async () => globalView(await store.getGlobalScripts())],
+    // 导入: a Tavern Helper script file ({ filename, data }); each comes in switched off, one of the same name replaced.
+    // → { ...the library, added, replaced }
+    ['POST', /^\/api\/global-scripts$/, async (_, body) => {
+      const { buffer } = decodeUpload(body)
+      let json
+      try {
+        json = JSON.parse(buffer.toString('utf8').replace(/^﻿/, ''))
+      } catch {
+        throw httpError(400, msg`无法解析脚本 JSON`)
+      }
+      const incoming = scriptsOfFile(json)
+      if (!incoming.length) throw httpError(400, msg`这不是酒馆助手导出的脚本文件。预设和角色卡里带的脚本，跟着预设、角色卡导入就行`)
+      const meta = await store.getGlobalScripts()
+      let next
+      try {
+        next = addScripts(await store.getGlobalScriptTexts(), meta.helperList, incoming)
+      } catch (error) {
+        if (!error.limit) throw error
+        throw httpError(400, error.limit === 'count' ? msg`最多 ${error.max} 个全局脚本，先删掉几个用不着的` : msg`全局脚本加起来太大了，先删掉几个用不着的`)
+      }
+      await store.saveGlobalScriptTexts(next.scripts)
+      // A new version under an old name is asked again what it may do.
+      const fresh = new Set(incoming.map(script => script.name ?? ''))
+      const kept = Object.fromEntries(Object.entries(globalPermissions(meta)).filter(([name]) => !fresh.has(name)))
+      const saved = await store.saveGlobalScripts({ ...meta, helperList: next.list, helperReadAt: new Date().toISOString(), scriptPermissions: { byScript: kept } })
+      engine.cardScripts.forgetGlobal()
+      // The other pages (a phone, another tab) read them again: their frames and buttons follow.
+      tellPages({ kind: 'global-scripts' })
+      return { ...globalView(saved), added: next.added, replaced: next.replaced }
+    }],
+    // A switch ({ helpers: [{ index, on }] }) or one taken out ({ remove: index }).
+    ['PUT', /^\/api\/global-scripts$/, async (_, body) => {
+      const meta = await store.getGlobalScripts()
+      const list = meta.helperList.map(item => ({ ...item }))
+      // The page says whose row it was: a list changed elsewhere (another device) does not switch or delete another.
+      const same = (at, name) => typeof name !== 'string' || (list[at]?.name ?? '') === name
+      if (Number.isInteger(body?.remove)) {
+        const at = body.remove
+        if (!list[at] || !same(at, body.name)) throw httpError(409, msg`脚本列表在别处改过了，关掉窗口再打开`)
+        const scripts = await store.getGlobalScriptTexts()
+        const goneName = list[at].name ?? ''
+        scripts.splice(at, 1)
+        list.splice(at, 1)
+        await store.saveGlobalScriptTexts(scripts)
+        meta.helperReadAt = new Date().toISOString()
+        // What each is, read again from what is left (a list from before kept its own).
+        meta.helperList = listOf(scripts, list.map(item => item.on))
+        const { [goneName]: _gone, ...left } = globalPermissions(meta)
+        meta.scriptPermissions = { byScript: left }
+      } else {
+        const changes = Array.isArray(body?.helpers) ? body.helpers : []
+        if (changes.some(change => list[change?.index] && !same(change.index, change.name))) throw httpError(409, msg`脚本列表在别处改过了，关掉窗口再打开`)
+        for (const change of changes) if (list[change?.index]) list[change.index].on = change.on === true
+        meta.helperList = list
+      }
+      const saved = await store.saveGlobalScripts(meta)
+      engine.cardScripts.forgetGlobal()
+      // The other pages (a phone, another tab) read them again: their frames and buttons follow.
+      tellPages({ kind: 'global-scripts' })
+      return globalView(saved)
+    }],
+    // One script's text, to look at before it is switched on.
+    ['GET', /^\/api\/global-scripts\/(\d+)$/, async ([index], _, url) => {
+      const meta = await store.getGlobalScripts()
+      const script = scriptsAsSwitched(meta, await store.getGlobalScriptTexts())[Number(index)]
+      if (!script) throw httpError(404, msg`没有这个脚本`)
+      const named = url.searchParams.get('name')
+      if (named !== null && (script.name ?? '') !== named) throw httpError(409, msg`脚本列表在别处改过了，关掉窗口再打开`)
+      return { name: script.name, content: script.content, info: script.info ?? '' }
+    }],
+    // One script's answer ({ script, kind, decision, origin }): each global script is asked and allowed on its own.
+    ['PUT', /^\/api\/global-scripts\/permissions$/, async (_, body) => {
+      const meta = await store.getGlobalScripts()
+      const name = typeof body?.script === 'string' ? body.script : ''
+      if (!meta.helperList.some(item => (item.name ?? '') === name)) throw httpError(404, msg`没有这个脚本`)
+      const byScript = { ...globalPermissions(meta), [name]: decideEntry(globalPermissionOf(meta, name), String(body?.kind ?? ''), body?.decision ?? null, typeof body?.origin === 'string' ? body.origin : undefined) }
+      meta.scriptPermissions = { byScript }
+      await store.saveGlobalScripts(meta)
+      tellPages({ kind: 'global-scripts' })
+      return byScript[name]
+    }],
+    ['GET', /^\/api\/global-scripts\/script-buttons$/, async () => engine.cardScripts.globalButtonsOf()],
     // The built-in preset: its options live in the settings (PUT /api/settings { basic }).
     ['GET', /^\/api\/presets\/basic$/, async () => basicDetail(await store.getSettings())],
     ['GET', /^\/api\/presets\/vn$/, async () => basicDetail(await store.getSettings(), VN_ID)],
@@ -2062,6 +2203,8 @@ export function createApp({ dataRoot, proxy, onShutdown, idleExitMs = 0, edition
       if (body.webSearch !== undefined) chat.webSearch = Boolean(body.webSearch)
       // 应用帮助 (直连对话): the assistant answers about the app from its help docs and source (help.mjs).
       if (body.appHelp !== undefined) chat.appHelp = Boolean(body.appHelp)
+      // 群聊显示 (plans/27): how the chat shows its replies, kept with it.
+      if (body.group !== undefined) chat.group = body.group ? { on: true } : null
       // Its own 思考 for its replies (providers.mjs chatReasoning); empty follows the provider and the settings.
       if (body.thinking !== undefined) chat.thinking = CHAT_THINKING.includes(body.thinking) ? body.thinking : null
       return { ...chatView(await store.saveChat(chat)), running: engine.isRunning(id) }
@@ -2311,6 +2454,7 @@ export function createApp({ dataRoot, proxy, onShutdown, idleExitMs = 0, edition
     }],
     // 图库: every picture of every card and chat; an export of the ones picked, as a zip to fetch.
     ['GET', /^\/api\/gallery$/, () => gallery.list()],
+    ['GET', /^\/api\/storage$/, () => storage.usage()],
     // 图库 → 删除所选: each picture through the way it is deleted where it lives (a reply's picture with its old ones,
     // a background, a 立绘 or one of its expressions, a CG). → { removed, missing }
     ['POST', /^\/api\/gallery\/delete$/, (_, body) => gallery.remove(body?.ids, { forget: (chatId, file) => prompts.forgetPicture(chatId, file) })],
@@ -2367,8 +2511,8 @@ export function createApp({ dataRoot, proxy, onShutdown, idleExitMs = 0, edition
       const args = Array.isArray(body.args) ? body.args.slice(0, 20) : []
       if (JSON.stringify(args).length > 100_000) throw httpError(400, msg`事件带的数据太大`)
       const path = activePath(chat).filter(node => !node.deleted)
-      // A 脚本按钮's press: only the scripts of the card or the preset it belongs to.
-      const only = body.owner === 'card' || body.owner === 'preset' ? body.owner : null
+      // A 脚本按钮's press: only the scripts of the card, the preset or the global ones it belongs to.
+      const only = ['card', 'preset', 'global'].includes(body.owner) ? body.owner : null
       const result = await engine.cardScripts.emit(card, chat, type, args, path, only)
       if (!result.handled) return { handled: false }
       if (result.state) await putState(chat, result.state)
@@ -2420,8 +2564,13 @@ export function createApp({ dataRoot, proxy, onShutdown, idleExitMs = 0, edition
     ['GET', /^\/api\/chats\/([\w-]+)\/prompt$/, async ([id]) => {
       const [chat, words] = await Promise.all([store.getChat(id), store.getBlockWords()])
       const lastUser = [...activePath(chat)].reverse().find(n => n.role === 'user')
+      // 分项大小 (engine.promptBreakdown): left out when it cannot be worked out, the texts still shown.
+      const parts = await engine.promptBreakdown(id).catch(error => {
+        console.warn(`[CicaTavern] prompt breakdown: ${error.message}`)
+        return null
+      })
       // As the model gets them: with the 屏蔽词.
-      return { systemPrompt: blockSent(chat.systemPrompt, words), lastTurnPrompt: blockSent(lastUser?.prompt ?? '', words) }
+      return { systemPrompt: blockSent(chat.systemPrompt, words), lastTurnPrompt: blockSent(lastUser?.prompt ?? '', words), parts }
     }],
   ]
 
@@ -2524,12 +2673,10 @@ export function createApp({ dataRoot, proxy, onShutdown, idleExitMs = 0, edition
     if (req.method === 'GET' && STATIC[url.pathname]) {
       const [file, type] = STATIC[url.pathname]
       let body = await readFile(path.join(WEB_ROOT, file))
-      // 隐私与网络 → 网络字体 off, or not agreed to yet: the page asks nothing of Google Fonts.
-      if (file === 'index.html' && !(await allowed('webFonts'))) {
-        body = body.toString('utf8').split('\n').filter(line => !/fonts\.(googleapis|gstatic)\.com/.test(line)).join('\n')
-      }
       if (file === 'index.html') body = pageIn(body.toString('utf8'), currentLanguage())
-      res.writeHead(200, { 'content-type': type, 'cache-control': 'no-cache' })
+      // The fonts (several MB) kept a month: they do not change between versions, and the page asked for them anew on
+      // every open. The rest is asked again each time, so an update shows at once.
+      res.writeHead(200, { 'content-type': type, 'cache-control': type.startsWith('font/') ? 'max-age=2592000' : 'no-cache' })
       return res.end(body)
     }
     // The card as a SillyTavern PNG, in-app edits included (修改角色卡 → 导出 PNG).
@@ -2673,6 +2820,13 @@ export function createApp({ dataRoot, proxy, onShutdown, idleExitMs = 0, edition
       const found = await saves.readPicture(savePicture[1], savePicture[2])
       if (!found) return sendJson(res, 404, { error: msg`没有这张图` })
       // Each save's picture has a name of its own.
+      res.writeHead(200, { 'content-type': found.type, 'cache-control': 'max-age=31536000, immutable' })
+      return res.end(found.data)
+    }
+    const stickerPicture = /^\/api\/stickers\/([\w-]+)\/([\w.-]+)$/.exec(url.pathname)
+    if (req.method === 'GET' && stickerPicture) {
+      const found = await stickers.readPicture(stickerPicture[1], stickerPicture[2])
+      if (!found) return sendJson(res, 404, { error: msg`没有这张表情` })
       res.writeHead(200, { 'content-type': found.type, 'cache-control': 'max-age=31536000, immutable' })
       return res.end(found.data)
     }
@@ -3210,10 +3364,12 @@ export function createApp({ dataRoot, proxy, onShutdown, idleExitMs = 0, edition
     const turn = /^\/api\/chats\/([\w-]+)\/(turn|regenerate|continue)$/.exec(url.pathname)
     if (req.method === 'POST' && turn) {
       const body = await readBody(req)
+      // 读小说: a book's chat is read, not written in.
+      if (isBookChat(await store.getChat(turn[1]).catch(() => null))) return sendJson(res, 409, { error: msg`这是读小说的对话，不能在这里写；想接着这个故事玩，可以照这部小说做一张卡` })
       const args = turn[2] === 'turn'
         ? { parentId: String(body.parentId), input: body.input, marks: turnMarks(body.marks), game: body.game ?? null, files: body.files }
         : turn[2] === 'continue' ? { continueId: String(body.nodeId) } : { userNodeId: String(body.userNodeId) }
-      return streamTurn(res, turn[1], args)
+      return streamTurn(res, turn[1], args, { shared: req.headers[SHARED_STATES_HEADER] === '1' })
     }
 
     for (const [method, pattern, handler] of routes) {
@@ -3221,7 +3377,9 @@ export function createApp({ dataRoot, proxy, onShutdown, idleExitMs = 0, edition
       const match = pattern.exec(url.pathname)
       if (!match) continue
       const body = method === 'GET' ? {} : await readBody(req, UPLOADS.test(url.pathname) ? MAX_UPLOAD : MAX_BODY)
-      return sendJson(res, 200, await handler(match.slice(1), body, url))
+      const value = await handler(match.slice(1), body, url)
+      // A chat view's states each once, for a page that puts them back (web/shared/vars.js unshareStates).
+      return sendJson(res, 200, req.headers[SHARED_STATES_HEADER] === '1' ? shareStates(value) : value)
     }
     res.logFailures = false
     sendJson(res, 404, { error: msg`没有这个接口` })
