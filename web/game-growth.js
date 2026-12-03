@@ -3,7 +3,7 @@
 import { t } from '/i18n.js'
 import { worthChange } from '/game-raise.js'
 import { BIG_BUDGET, BOND_AT, EFFECT_IDS, GEAR_BUDGET, GEAR_SLOTS, LEVEL_GAINS, RARITIES, STAGE_USES, bigsOwed, bondOf, gearOf, nextBondAt } from '/shared/game/growth.js'
-import { MAX_STAGE, SIZES, SKIP_POINTS, EFFECTS, bonusOf, growsOn, nextStageAt, perkOf, perkOffer, perksOn, perksOwed, powerOf, practiceNeeds, stageOf } from '/shared/game/growth.js'
+import { MAX_STAGE, SIZES, SKIP_POINTS, EFFECTS, bonusOf, effectAmount, firstRoundsAt, formScale, standShareAt, growsOn, nextStageAt, perkOf, perkOffer, perksOn, perksOwed, powerOf, practiceNeeds, stageOf } from '/shared/game/growth.js'
 import { MAX_FORMS, PLAYER_FORMS, SHIFT_COST, fightOnly, formAt, formBudget, formForFight, formNeeds, formOf, formReady, formsOf, nextForm, perkEveryOf, rankGives } from '/shared/game/growth.js'
 import { bondPointsOf, everyGives, levelPointsOf, rankRestores } from '/shared/game/growth.js'
 import { STEPS_PER_RANK, rankAt } from '/shared/game/rank.js'
@@ -68,8 +68,8 @@ const ADD_WORDS = (energy = '') => ({ poison: t`3 回合持续掉血`, stun: t`�
 export const ADD_NOTES = ADD_WORDS
 
 // 技能的种类 (shared/game/battle.js SKILLS): a name for a list, and what it does in a few words.
-export const KIND_NAMES = () => ({ strike: t`重击`, sweep: t`群攻`, flurry: t`连击`, poison: t`中毒`, stun: t`眩晕`, heal: t`治疗`, boost: t`增益`, finish: t`斩杀`, mend: t`群体治疗`, ward: t`护盾`, rally: t`鼓舞全队`, taunt: t`挑衅`, block: t`格挡`, phase: t`虚化 / 闪避`, counter: t`反击`, thorns: t`荆棘`, might: t`力量`, windup: t`蓄力` })
-export const KIND_NOTES = () => ({ strike: t`重击一个敌人`, sweep: t`打所有敌人`, flurry: t`连打两下`, poison: t`打一下，让敌人中毒`, stun: t`打一下，可能打晕`, heal: t`回复生命`, boost: t`提高攻击力，3 回合`, finish: t`打一下，对快倒下的敌人翻倍`, mend: t`全队回复生命`, ward: t`护盾，挡下一部分伤害，3 回合`, rally: t`全队攻击力提高，3 回合`, taunt: t`引敌人来打自己，自己少受伤，3 回合`, block: t`立刻挡下一部分伤害，只管到下次出手`, phase: t`接下来几次被打不掉血；成功率低于 100% 就是闪避`, counter: t`几回合内被打中就还手一击`, thorns: t`几回合内打你的敌人自己掉血`, might: t`这场战斗里伤害一直提高，可以叠加`, windup: t`这回合准备，下回合打出一记重击；被打晕就白蓄了` })
+export const KIND_NAMES = () => ({ strike: t`重击`, sweep: t`群攻`, flurry: t`连击`, poison: t`中毒`, stun: t`眩晕`, heal: t`治疗`, boost: t`增益`, finish: t`斩杀`, mend: t`群体治疗`, ward: t`护盾`, rally: t`鼓舞全队`, taunt: t`挑衅`, block: t`格挡`, phase: t`虚化 / 闪避`, counter: t`反击`, thorns: t`荆棘`, might: t`力量`, windup: t`蓄力`, hold: t`擒技` })
+export const KIND_NOTES = () => ({ strike: t`重击一个敌人`, sweep: t`打所有敌人`, flurry: t`连打两下`, poison: t`打一下，让敌人中毒`, stun: t`打一下，可能打晕`, heal: t`回复生命`, boost: t`提高攻击力，3 回合`, finish: t`打一下，对快倒下的敌人翻倍`, mend: t`全队回复生命`, ward: t`护盾，挡下一部分伤害，3 回合`, rally: t`全队攻击力提高，3 回合`, taunt: t`引敌人来打自己，自己少受伤，3 回合`, block: t`立刻挡下一部分伤害，只管到下次出手`, phase: t`接下来几次被打不掉血；成功率低于 100% 就是闪避`, counter: t`几回合内被打中就还手一击`, thorns: t`几回合内打你的敌人自己掉血`, might: t`这场战斗里伤害一直提高，可以叠加`, windup: t`这回合准备，下回合打出一记重击；被打晕就白蓄了`, hold: t`擒住一个敌人进缠斗：三层 QTE 都成功就降服它` })
 
 const share = value => Math.round(value * 100)
 
@@ -142,6 +142,8 @@ export function skillLine(skill, preview, energy = '') {
   if (rule.status === 'boost') out.push(t`伤害 +${share(rule.lift ?? 0.3)}%，${rule.rounds ?? 3} 回合`)
   if (rule.status === 'rally') out.push(t`全队伤害 +${share(rule.lift ?? 0.2)}%，${rule.rounds ?? 3} 回合`)
   if (rule.status === 'taunt') out.push(t`${rule.rounds ?? 3} 回合引敌人打自己，少受 25% 伤害`)
+  // 擒技 (plans/29): how likely it is to land on the foe it would be used on.
+  if (preview.hold !== undefined) out.push(t`擒住一个敌人进缠斗，命中约 ${preview.hold}%；三层 QTE 都成功就降服它`)
   // 多段 is said in the blow's numbers already.
   for (const add of skill.adds ?? []) if (!(add.id === 'multi' && preview.hits > 1)) out.push(addDetail(add, energy))
   return out.filter(Boolean).join(t`；`)
@@ -179,15 +181,14 @@ export const addsText = (adds, energy = '') => (adds ?? []).map(add => (add.valu
 /** What each effect is called where a card's own 天赋 are edited. `words`: the card's names for life and energy. */
 export const EFFECT_NAMES = (words = {}) => ({
   attack: t`伤害`, guard: t`减伤`, life: words.life ? t`${words.life}上限` : t`生命上限`, energy: words.energy ? t`${words.energy}上限` : t`气力上限`, speed: t`出手顺序`, crit: t`暴击率`, check: t`属性检定`, flee: t`逃跑`,
-  first: t`先手`, stand: t`不屈`, fury: t`背水`, regen: t`每回合回复`, thrift: t`技能省力`, cover: t`替同伴挡下`, mend: t`战后回复`, gain: t`经验`, hone: t`技能威力`,
+  first: t`先手`, stand: t`不屈`, fury: t`背水`, regen: t`每回合回复`, thrift: t`技能省力`, cover: t`替同伴挡下`, mend: t`战后回复`, gain: t`经验`, hone: t`技能威力`, steady: t`定力`, evade: t`身法压制`,
 })
 
 const percent = share => Math.round(share * 100)
 
 /** One effect in the player's words: 伤害 +15%. `words`: the card's names for life, energy and the attributes. */
-export function effectText(effect, words = {}) {
-  const rule = EFFECTS[effect.id]
-  const amount = rule.sizes ? rule.sizes[SIZES.indexOf(effect.size)] : 0
+export function effectText(effect, words = {}, scale = 1) {
+  const amount = effectAmount(effect, scale)
   const life = words.life || t`生命`
   const energy = words.energy || t`气力`
   const more = effect.minus ? '−' : '+'
@@ -200,14 +201,16 @@ export function effectText(effect, words = {}) {
   if (effect.id === 'crit') return t`暴击率 ${more}${percent(amount)}%`
   if (effect.id === 'check') return t`${words[effect.on] || ATTRIBUTE_WORDS()[effect.on]}检定 ${more}${amount}`
   if (effect.id === 'flee') return t`逃跑 ${more}${amount}`
-  if (effect.id === 'first') return t`第一回合最先出手`
-  if (effect.id === 'stand') return t`每场第一次被打倒时，以 1 点${life}站住`
+  if (effect.id === 'first') return firstRoundsAt(scale) > 1 ? t`前 ${firstRoundsAt(scale)} 回合最先出手` : t`第一回合最先出手`
+  if (effect.id === 'stand') return standShareAt(scale) > 0 ? t`每场第一次被打倒时，留着 ${percent(standShareAt(scale))}% ${life}站住` : t`每场第一次被打倒时，以 1 点${life}站住`
   if (effect.id === 'fury') return t`${life}低于三成时伤害 ${more}${percent(amount)}%`
   if (effect.id === 'regen') return t`战斗中每回合回复 ${percent(amount)}% ${life}`
   if (effect.id === 'thrift') return t`技能消耗 ${less}${percent(amount)}%`
   if (effect.id === 'cover') return t`同伴挨打时有 ${percent(amount)}% 的机会替他挡下`
   if (effect.id === 'mend') return t`打赢后回复 ${percent(amount)}% ${life}`
   if (effect.id === 'gain') return t`经验 ${more}${percent(amount)}%`
+  if (effect.id === 'steady') return t`缠斗里的 QTE 难度 ${less}${percent(amount)}%`
+  if (effect.id === 'evade') return t`比自己低阶的敌人的攻击，有 ${percent(amount)}% 打不中`
   const on = effect.on ? KIND_WORDS()[effect.on] ? t`${KIND_WORDS()[effect.on]}类技能` : t`「${effect.on}」` : t`所有技能`
   return t`${on}威力 ${more}${percent(amount)}%`
 }
@@ -301,7 +304,7 @@ export const kindText = (book, name) => ({ strike: t`重击一个敌人`, sweep:
 /** A form in a few words: 炎角兽（成熟期）. */
 export const formName = form => (form ? (form.stage ? t`${form.name}（${form.stage}）` : form.name) : '')
 /** What a form gives, in a line: 伤害 +10%，会「超级火焰」. */
-export const formText = (form, book) => [...(form?.effects ?? []).map(effect => effectText(effect, wordsOf(book))), ...Object.keys(form?.skills ?? {}).map(name => t`会「${name}」`)].join(t`，`)
+export const formText = (form, book) => [...(form?.effects ?? []).map(effect => effectText(effect, wordsOf(book), formScale(form, book))),...Object.keys(form?.skills ?? {}).map(name => t`会「${name}」`)].join(t`，`)
 
 /**
  * 形态 of one of the party: the chain with where they are in it, what the next asks for, and the way to it when all

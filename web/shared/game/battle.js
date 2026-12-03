@@ -107,6 +107,8 @@ export const SKILLS = {
   might: { might: 0.25, cost: 0.33, target: 'self', hand: true },
   // 蓄力: this round spent making ready; the blow lands on their next action.
   windup: { power: 3.6, cost: 0.33, target: 'one', windup: true, hand: true },
+  // 擒技 (plans/29): drags the foe into a 缠斗, no blow of its own. Only the player's: one of the party who has it strikes plainly.
+  hold: { cost: 0.33, target: 'one', hold: true, hand: true },
 }
 
 /**
@@ -363,6 +365,268 @@ export function cleanFoeAdds(value, tier = 'boss') {
   return out
 }
 
+// ─── 擒技 and 缠斗 (plans/29) ───────────────────────────────────────────
+// A 擒技 does not strike: it drags whom it lands on into a 缠斗, three 层 deep at most. Each 层 is one QTE, played on
+// the screen (its outcome is the action that follows: { kind: 'qte', ok, perfect? }) or rolled by the fight's own
+// dice ({ kind: 'qte', auto: true }). Held by a foe: a QTE won is the way out, one lost a 层 deeper, and one lost at
+// the third is 沦陷, the fight lost and a 处境 left behind. Holding a foe: a QTE won takes it a 层 deeper, the third
+// won is 降服; one lost and it breaks free. A 缠斗 is the whole of the round it came in; its QTEs take no round.
+
+/**
+ * The kinds of 擒技: the QTE each comes with by default, the attribute that 处境 it leaves weighs on. What each is
+ * called, and what it leaves, the card says or holdWords does, with and without adult content.
+ */
+export const HOLD_KINDS = {
+  charm: { qte: 'heart', stat: 'mind' },
+  bind: { qte: 'struggle', stat: 'grace' },
+  pin: { qte: 'struggle', stat: 'body' },
+  drain: { qte: 'focus', stat: 'body' },
+  seal: { qte: 'points', stat: 'grace' },
+}
+export const HOLD_KIND_IDS = Object.keys(HOLD_KINDS)
+/** The QTEs: 挣脱 (press, again and again), 定神 (press as the ring closes), 破绽 (press the points in turn), 心魔 (choose the true one). */
+export const QTE_TYPES = ['struggle', 'focus', 'points', 'heart']
+// What helps with each: 体魄 to break free, 心智 to keep one's head, 灵巧 to find the points; 心魔 is 心智 and 魅力 together.
+const QTE_STATS = { struggle: ['body'], focus: ['mind'], points: ['grace'], heart: ['mind', 'charm'] }
+export const HOLD_DEPTH = 3
+// How many a foe of a tier may have.
+const HOLD_ROOM = { minion: 0, normal: 1, elite: 1, boss: 2 }
+const MAX_HOLD_WORD = 12
+const MAX_STAGE_WORDS = 80
+// The card's words for a 擒技, by kind: [adult, plain]. What it is, the 处境 a 沦陷 to it leaves, the 印记 it brands.
+const HOLD_WORDS = {
+  charm: { name: ['魅惑', '惑心'], after: ['媚毒', '心神不宁'], brand: ['媚印', '心魔印'] },
+  bind: { name: ['缠缚', '缠缚'], after: ['筋脉受缚', '筋脉受缚'], brand: ['缚印', '缚印'] },
+  pin: { name: ['压制', '压制'], after: ['伤筋动骨', '伤筋动骨'], brand: ['屈印', '败印'] },
+  drain: { name: ['采补', '吸功'], after: ['被采补', '内力亏空'], brand: ['炉印', '损印'] },
+  seal: { name: ['封穴', '封穴'], after: ['封穴', '封穴'], brand: ['锁印', '锁印'] },
+}
+/** What a kind of 擒技 is called, and what it leaves: { name, after, brand }. `plain`: with adult content off. */
+export const holdWords = (kind, plain = false) => Object.fromEntries(Object.entries(HOLD_WORDS[kind] ?? HOLD_WORDS.pin).map(([key, pair]) => [key, pair[plain ? 1 : 0]]))
+
+// Each 层 held by a foe: so much of the most energy drained, of the most life lost (never the last of it), and how
+// much less one deals (削弱, for the rest of the 缠斗 and a few rounds after). A 采补 takes what it drains for itself.
+const HOLD_LAYERS = [{ energy: 0.12, weak: 0.08 }, { energy: 0.08, life: 0.08, weak: 0.12 }, { life: 0.12, weak: 0.16 }]
+// Each 层 the player takes a foe deeper: a blow this many times a plain one, and it deals less.
+const HOLDING_LAYERS = [{ power: 0, weak: 0.1 }, { power: 0.8, weak: 0.15 }, { power: 1.2, weak: 0.2 }]
+// How likely a foe is to try its 擒技 instead of a blow, while it can; once tried, it rests so many rounds.
+const HOLD_TRY = { minion: 0, normal: 0.2, elite: 0.25, boss: 0.3 }
+const HOLD_REST = 2
+// How likely it is to land: so much, more for each 层 of a 处境 it left, and each 层 of the 印记 of its kind.
+const HOLD_HIT = 0.55
+const PLIGHT_HIT = 0.08
+const BRAND_HIT = 0.03
+const MOST_HIT = 0.9
+// The player's 擒技, by the foe's tier.
+const HOLDING_HIT = { minion: 0.85, normal: 0.7, elite: 0.5, boss: 0.35 }
+// A QTE's difficulty, 0 (none) to 1: so much to start, more each 层, for a foe above the player and for its tier,
+// less for the attribute that helps and for 定力 (a 天赋), more for a 处境 the same foe left.
+const QTE_BASE = 0.42
+const QTE_DEPTH = 0.08
+const QTE_GAP = 0.1
+const QTE_TIER = { minion: -0.1, normal: 0, elite: 0.06, boss: 0.12 }
+const QTE_STAT = 0.05
+const QTE_PLIGHT = 0.04
+// 破绽 found while breaking free: a blow back, and the foe left open.
+const BACK_OPEN = 0.15
+
+/**
+ * A foe's 擒技 as kept, or a player's: [{ name, kind, qte, stages?, after?, brand?, cg? }], as many as its tier has
+ * room for. `stages`: what each 层 looks like, for the screen and the story; `after`/`brand`: the 处境 and the 印记 it
+ * leaves (holdWords by default); `cg`: the CG groups' name, 缠斗·<cg>·一层 and so on (its name by default).
+ */
+export function cleanHolds(value, tier = 'boss') {
+  const room = HOLD_ROOM[tier] ?? 0
+  const out = []
+  const word = (text, most = MAX_HOLD_WORD) => (typeof text === 'string' ? text.trim().slice(0, most) : '')
+  for (const item of Array.isArray(value) ? value : []) {
+    if (out.length >= room) break
+    if (!item || typeof item !== 'object') continue
+    const kind = Object.hasOwn(HOLD_KINDS, item.kind) ? item.kind : 'pin'
+    const name = word(item.name) || holdWords(kind).name
+    if (out.some(other => other.name === name)) continue
+    const stages = Array.isArray(item.stages) ? item.stages.slice(0, HOLD_DEPTH).map(text => word(text, MAX_STAGE_WORDS)) : []
+    out.push({ name, kind, qte: QTE_TYPES.includes(item.qte) ? item.qte : HOLD_KINDS[kind].qte, ...(stages.some(Boolean) ? { stages } : {}), ...(word(item.after) ? { after: word(item.after) } : {}), ...(word(item.brand) ? { brand: word(item.brand) } : {}), ...(word(item.cg, 40) ? { cg: word(item.cg, 40) } : {}) })
+  }
+  return out
+}
+
+/** A player's skill made a 擒技 (its kind `hold`): { kind, qte, cg? }, its name and the rest are the skill's. */
+export function cleanSkillHold(value) {
+  const [hold] = cleanHolds([{ ...(value && typeof value === 'object' ? value : {}), name: '_' }], 'boss')
+  const { name, ...rest } = hold
+  return rest
+}
+
+const plightOf = (state, foe) => state.plight?.[foe.kindName ?? foe.name] ?? 0
+const brandOf = (state, kind) => state.brands?.[kind] ?? 0
+
+/** Whether a foe's 擒技 lands on the player now. */
+function holdLands(state, foe, hold, guarding) {
+  const player = playerOf(state)
+  const chance = Math.min(MOST_HIT, HOLD_HIT + PLIGHT_HIT * plightOf(state, foe) + BRAND_HIT * brandOf(state, hold.kind) - 0.03 * player.modifiers.grace - (guarding ? 0.25 : 0))
+  return random(state) < Math.max(0.1, chance)
+}
+
+/** What a 层 of a foe's 缠斗 does to the player as it comes on. */
+function holdLayer(state, events) {
+  const hold = state.hold
+  const foe = unitOf(state, hold.by)
+  const player = playerOf(state)
+  const layer = HOLD_LAYERS[hold.depth - 1]
+  const energy = Math.min(player.energy, Math.round(player.maxEnergy * (layer.energy ?? 0)))
+  const life = Math.min(player.life - 1, Math.round(lifeBefore(player) * (layer.life ?? 0)))
+  player.energy -= energy
+  if (life > 0) player.life -= life
+  player.weak = Math.max(player.weak ?? 0, STATUS_ROUNDS + 1)
+  player.weakBy = Math.max(player.weakBy ?? 0, layer.weak)
+  // 采补: what it drains is its own.
+  const back = hold.kind === 'drain' && foe.life < foe.maxLife ? Math.min(foe.maxLife - foe.life, Math.round(foe.maxLife * 0.05 * hold.depth)) : 0
+  foe.life += back
+  events.push({ type: 'hold', by: foe.id, name: hold.name, kind: hold.kind, depth: hold.depth, energy, life: Math.max(0, life), left: player.life, ...(back ? { drained: back } : {}) })
+}
+
+/** What a 层 the player takes a foe deeper does to it. */
+function holdingLayer(state, events) {
+  const hold = state.hold
+  const foe = unitOf(state, hold.to)
+  const player = playerOf(state)
+  const layer = HOLDING_LAYERS[hold.depth - 1]
+  foe.weak = Math.max(foe.weak ?? 0, STATUS_ROUNDS)
+  foe.weakBy = Math.max(foe.weakBy ?? 0, layer.weak)
+  events.push({ type: 'holding', target: foe.id, name: hold.name, kind: hold.kind, depth: hold.depth })
+  if (layer.power) blow(state, player, foe, layer.power, events)
+  if (holdGone(state)) return
+  // 采补 the other way: what is taken from it is the player's.
+  if (hold.kind === 'drain' && player.energy < player.maxEnergy) giveEnergy(state, player, 0.1, events)
+}
+
+/**
+ * A 缠斗 whose other side is down (毒发, 荆棘, the blow of a 层) is over: nobody holds, or is held by, one who has
+ * fallen, and a 采补 does not bring it back. → whether it ended.
+ */
+function holdGone(state) {
+  const hold = state.hold
+  if (!hold) return false
+  const foe = unitOf(state, hold.to === 'player' ? hold.by : hold.to)
+  if (foe.life > 0) return false
+  state.hold = null
+  state.holds[state.holds.length - 1].end = 'down'
+  return true
+}
+
+/** A foe tries its 擒技 on the player. → whether it did (the round is then over). */
+function foeHolds(state, foe, events) {
+  // A 首领 with two: either, by the dice (one alone rolls nothing more).
+  const hold = foe.holds.length > 1 ? foe.holds[Math.floor(random(state) * foe.holds.length)] : foe.holds[0]
+  // One round more than it rests: it is counted down at the end of the round it tried in.
+  foe.holdRest = HOLD_REST + 1
+  // 试招: the first goes on, so its QTE and CG are there to be seen.
+  const sure = foe.holdFirst === true
+  delete foe.holdFirst
+  if (!sure && !holdLands(state, foe, hold, playerOf(state).guarding)) {
+    events.push({ type: 'holdMiss', by: foe.id, name: hold.name })
+    return true
+  }
+  state.hold = { by: foe.id, to: 'player', name: hold.name, kind: hold.kind, qte: hold.qte, depth: 1 }
+  state.holds.push({ by: foe.name, from: foe.kindName ?? foe.name, to: '', name: hold.name, kind: hold.kind, depth: 1, end: '' })
+  holdLayer(state, events)
+  return true
+}
+
+/** How likely the player's 擒技 is to land on a foe: less on a stronger one, more on one stunned or open. */
+const holdingChance = (unit, foe) => Math.max(0.1, Math.min(MOST_HIT, (HOLDING_HIT[foe.tier] ?? 0.5) - 0.1 * (foe.gap ?? 0) + 0.03 * unit.modifiers.grace + (foe.stun > 0 || foe.open > 0 ? 0.15 : 0)))
+
+/** The player's 擒技 on a foe. */
+function playerHolds(state, unit, skill, foe, events) {
+  const hold = skill.hold ?? { kind: 'pin', qte: 'struggle' }
+  if (random(state) >= holdingChance(unit, foe)) {
+    events.push({ type: 'holdMiss', by: unit.id, target: foe.id, name: skill.name })
+    return
+  }
+  foe.charging = false
+  state.hold = { by: 'player', to: foe.id, name: skill.name, kind: hold.kind, qte: hold.qte, depth: 1 }
+  state.holds.push({ by: '', to: foe.name, name: skill.name, kind: hold.kind, depth: 1, end: '' })
+  holdingLayer(state, events)
+}
+
+/**
+ * The QTE a 缠斗 waits on, or null: { type, side ('held' by a foe, 'holding' one), name, kind, depth, foe (its name),
+ * level (0 to 1: how hard), chance (percent: what 自动 succeeds with), stat (the attributes that help) }.
+ */
+export function qteOf(state) {
+  const hold = state.hold
+  if (!hold) return null
+  const held = hold.to === 'player'
+  const foe = unitOf(state, held ? hold.by : hold.to)
+  const player = playerOf(state)
+  const stats = QTE_STATS[hold.qte] ?? QTE_STATS.struggle
+  const modifier = stats.reduce((sum, id) => sum + (player.modifiers[id] ?? 0), 0) / stats.length
+  const level = Math.min(0.95, Math.max(0.05, QTE_BASE + QTE_DEPTH * (hold.depth - 1) + QTE_GAP * (foe.gap ?? 0) + (QTE_TIER[foe.tier] ?? 0) - QTE_STAT * modifier - (player.bonus?.steady ?? 0) + (held ? QTE_PLIGHT * plightOf(state, foe) : 0)))
+  return { type: hold.qte, side: held ? 'held' : 'holding', name: hold.name, kind: hold.kind, depth: hold.depth, foe: foe.name, level: Math.round(level * 100) / 100, chance: Math.round((1 - level) * 100), stat: stats }
+}
+
+/** A QTE played: what comes of it. `yield`: the player gave in (only to a foe's hold), which the story hears of. */
+function resolveQte(state, action, events) {
+  const qte = qteOf(state)
+  const hold = state.hold
+  const log = state.holds[state.holds.length - 1]
+  const giving = action.give === true && qte.side === 'held'
+  const ok = !giving && (action.auto ? random(state) * 100 < qte.chance : action.ok === true)
+  // 完美: found a 破绽 in it (on the screen; for 自动, now and then).
+  const perfect = ok && (action.auto ? random(state) < 0.25 : action.perfect === true)
+  events.push({ type: 'qte', ok, depth: hold.depth, side: qte.side, ...(perfect ? { perfect } : {}), ...(giving ? { give: true } : {}), ...(action.auto ? { auto: true } : {}) })
+  if (giving) state.gave = (state.gave ?? 0) + 1
+  if (qte.side === 'held') {
+    const foe = unitOf(state, hold.by)
+    if (ok) {
+      state.hold = null
+      log.end = 'escape'
+      events.push({ type: 'free', by: foe.id, name: hold.name })
+      if (perfect) {
+        foe.open = STATUS_ROUNDS
+        foe.openBy = BACK_OPEN
+        events.push({ type: 'counter', by: 'player', target: foe.id })
+        blow(state, playerOf(state), foe, 1, events)
+      }
+      return
+    }
+    if (hold.depth >= HOLD_DEPTH) {
+      state.hold = null
+      log.end = 'fall'
+      state.fell = { by: foe.name, from: foe.kindName ?? foe.name, name: hold.name, kind: hold.kind }
+      state.over = 'lost'
+      state.moments.push({ round: state.round, kind: 'fall', foe: foe.name, name: hold.name })
+      events.push({ type: 'fall', by: foe.id, name: hold.name })
+      return
+    }
+    hold.depth += 1
+    log.depth = hold.depth
+    holdLayer(state, events)
+    return
+  }
+  const foe = unitOf(state, hold.to)
+  if (!ok) {
+    state.hold = null
+    log.end = 'broke'
+    events.push({ type: 'free', target: foe.id, name: hold.name })
+    return
+  }
+  if (hold.depth >= HOLD_DEPTH) {
+    state.hold = null
+    log.end = 'subdue'
+    foe.life = 0
+    foe.subdued = true
+    state.moments.push({ round: state.round, kind: 'subdue', foe: foe.name, name: hold.name })
+    events.push({ type: 'subdue', target: foe.id, name: hold.name })
+    events.push({ type: 'down', target: foe.id })
+    return
+  }
+  hold.depth += 1
+  log.depth = hold.depth
+  holdingLayer(state, events)
+}
+
 /** What one with no skills of their own fights with. */
 export const DEFAULT_SKILLS = ['强击', '横扫']
 // 临时进化: taking the next 形态 for one fight costs this share of the most energy, and comes with this share of life
@@ -406,7 +670,7 @@ export function fieldFoes(groups, { members = 1 } = {}) {
   const budget = BUDGET + BUDGET_PER_MEMBER * (Math.min(MAX_PARTY, Math.max(1, members)) - 1)
   const foes = []
   for (const group of groups) {
-    for (let i = 0; i < group.count && foes.length < MAX_FOES; i++) foes.push({ name: group.name, tier: group.tier, ...(group.gap ? { gap: group.gap } : {}), ...(group.rank ? { rank: group.rank } : {}), ...(group.up ? { up: group.up } : {}), ...(group.since ? { since: group.since } : {}), ...(group.adds?.length ? { adds: group.adds } : {}), ...(group.type ? { type: group.type } : {}), ...(group.kind ? { kind: group.kind } : {}) })
+    for (let i = 0; i < group.count && foes.length < MAX_FOES; i++) foes.push({ name: group.name, tier: group.tier, ...(group.gap ? { gap: group.gap } : {}), ...(group.rank ? { rank: group.rank } : {}), ...(group.up ? { up: group.up } : {}), ...(group.since ? { since: group.since } : {}), ...(group.adds?.length ? { adds: group.adds } : {}), ...(group.holds?.length ? { holds: group.holds } : {}), ...(group.from ? { from: group.from } : {}), ...(group.type ? { type: group.type } : {}), ...(group.kind ? { kind: group.kind } : {}) })
   }
   const points = () => foes.reduce((sum, foe) => sum + TIERS[foe.tier].points, 0)
   for (let at = foes.length - 1; at >= 0 && points() > budget; at--) {
@@ -415,11 +679,12 @@ export function fieldFoes(groups, { members = 1 } = {}) {
   return foes
 }
 
-const skillsFrom = (names, kinds, grown = {}, adds = {}, types = {}, tunes = {}) => (names.length ? names : DEFAULT_SKILLS).map(name => {
+const skillsFrom = (names, kinds, grown = {}, adds = {}, types = {}, tunes = {}, holds = {}) => (names.length ? names : DEFAULT_SKILLS).map(name => {
   const kind = kinds[name] ?? skillKindOf(name)
   const own = adds[name] ? cleanAdds(adds[name], kind) : []
   const tune = tunes[name] ? cleanTune(tunes[name], kind) : null
-  return { name, kind, ...(grown[name] ?? {}), ...(own.length ? { adds: own } : {}), ...(types[name] ? { type: types[name] } : {}), ...(tune ? { tune } : {}) }
+  // 擒技: what kind of one, and its QTE.
+  return { name, kind, ...(grown[name] ?? {}), ...(own.length ? { adds: own } : {}), ...(types[name] ? { type: types[name] } : {}), ...(tune ? { tune } : {}), ...(kind === 'hold' ? { hold: cleanSkillHold(holds[name]) } : {}) }
 })
 
 /**
@@ -435,12 +700,16 @@ const skillsFrom = (names, kinds, grown = {}, adds = {}, types = {}, tunes = {})
  * @param lead - 'command': the player leads from behind and does not fight, where someone stands with them.
  * @param tame - 收服, on a card that has it: { charm (the player's modifier) }.
  * @param tunes - name → a skill's own numbers (cleanTune), for those the card's author has set.
+ * @param holds - 擒技: name → what kind of one a skill of the kind `hold` is ({ kind, qte }).
+ * @param plight - 处境: the foe's name (its kind in the 敌人图鉴) → the 层 of what it left on the player; its 擒技 land more often.
+ * @param brands - 印记: a kind of 擒技 → its 层 on the player.
+ * @param plain - adult content is off: a 缠斗 is told without it.
  */
-export function battleSetup(sheet, { foes, seed, difficulty = 'normal', effects = () => null, kinds = {}, allies = [], bonus = null, grown = {}, grows = false, adds = {}, shift = null, types = null, lead = '', tame = null, tunes = {} }) {
+export function battleSetup(sheet, { foes, seed, difficulty = 'normal', effects = () => null, kinds = {}, allies = [], bonus = null, grown = {}, grows = false, adds = {}, shift = null, types = null, lead = '', tame = null, tunes = {}, holds = {}, plight = null, brands = null, plain = false }) {
   const strain = sheet.strain ?? []
   const typed = types?.skills ?? {}
   // 形态: what one of the party becomes if they take their next form in this fight ({ name, names, bonus?, grown? }).
-  const shiftOf = (to, known) => ({ name: String(to.name), ...(to.bonus ? { bonus: to.bonus } : {}), skills: skillsFrom(to.names ?? [], known, to.grown ?? {}, adds, typed, tunes), ...(to.type ? { type: String(to.type) } : {}), ...(to.drain ? { drain: true } : {}), ...(to.then ? { then: shiftOf(to.then, known) } : {}) })
+  const shiftOf = (to, known) => ({ name: String(to.name), ...(to.bonus ? { bonus: to.bonus } : {}), skills: skillsFrom(to.names ?? [], known, to.grown ?? {}, adds, typed, tunes, holds), ...(to.type ? { type: String(to.type) } : {}), ...(to.drain ? { drain: true } : {}), ...(to.then ? { then: shiftOf(to.then, known) } : {}) })
   const of = id => modifierOf(sheet.attributes[id]) - marredBy([...(sheet.conditions ?? []), ...strain], id)
   const others = allies.slice(0, MAX_PARTY - 1).map(member => ({
     name: String(member.name),
@@ -467,6 +736,7 @@ export function battleSetup(sheet, { foes, seed, difficulty = 'normal', effects 
     ...(types ? { types: types.beats ?? {} } : {}),
     ...(lead === 'command' && others.length ? { lead: 'command' } : {}),
     ...(tame ? { tame } : {}),
+    ...(plain ? { plain: true } : {}),
     player: {
       level: sheet.level ?? 1,
       life: sheet.life,
@@ -475,14 +745,18 @@ export function battleSetup(sheet, { foes, seed, difficulty = 'normal', effects 
       energy: sheet.bound?.includes('energy') ? sheet.energy : sheet.maxEnergy,
       maxEnergy: sheet.maxEnergy,
       modifiers: { body: of('body'), grace: of('grace'), mind: of('mind') },
+      // 心魔 is 心智 and 魅力 together: 魅力 is told only to a fight with a 擒技 in it.
+      ...(foes.some(foe => foe.holds?.length) || Object.values(kinds).includes('hold') ? { charm: of('charm') } : {}),
       ails: (sheet.conditions ?? []).map(({ name, stat, size }) => ({ name, stat, size })),
       strain,
       ...(sheet.sanity === undefined ? {} : { counts: { sanity: true } }),
-      skills: skillsFrom(sheet.skills, kinds, grown, adds, typed, tunes),
+      skills: skillsFrom(sheet.skills, kinds, grown, adds, typed, tunes, holds),
+      ...(plight && Object.keys(plight).length ? { plight } : {}),
+      ...(brands && Object.keys(brands).length ? { brands } : {}),
       ...(types?.player ? { type: String(types.player) } : {}),
       ...(bonus ? { bonus } : {}),
       ...(shift ? { shift: shiftOf(shift, kinds) } : {}),
-      things: sheet.things.map(thing => ({ name: thing.name, count: thing.count, effect: effects(thing.name) })).filter(thing => thing.effect && thing.effect.type !== 'none' && thing.effect.type !== 'calm' && thing.effect.type !== 'gear' && thing.effect.type !== 'tame'),
+      things: sheet.things.map(thing => ({ name: thing.name, count: thing.count, effect: effects(thing.name) })).filter(thing => thing.effect && thing.effect.type !== 'none' && thing.effect.type !== 'calm' && thing.effect.type !== 'gear' && thing.effect.type !== 'tame' && thing.effect.type !== 'teach'),
     },
     ...(others.length ? { allies: others } : {}),
   }
@@ -528,7 +802,10 @@ export function startBattle(setup) {
     const life = Math.round(tier.hits * BLOW * (many ? MANY_TOUGH : 1) * (TOUGHNESS[setup.difficulty] ?? 1) * gap.life * PARTY_LIFE[members] * (foe.up?.life ?? 1))
     // 招式效果: only what its tier has room for (a foe brought down a tier to fit the field loses what it had).
     const adds = foe.adds ? cleanFoeAdds(foe.adds, foe.tier) : []
-    return { id: `foe-${i}`, side: 'foe', name: foe.name, tier: foe.tier, gap: foe.gap ?? 0, life, maxLife: life, damage: (tier.damage / 100) * share * gap.damage * (foe.up?.damage ?? 1) * (adds.length ? 1 - FOE_ADD_WEIGHT * foeAddPoints(adds) : 1), pace: 1 + (PARTY_PACE[members] - 1) * (many ? 1 : LONE_PACE), tempo: 0, charging: false, poison: 0, stun: 0, ...(adds.length ? { adds } : {}), ...(foe.type ? { type: foe.type } : {}) }
+    // 擒技: only what its tier has room for, as with its adds.
+    const holds = foe.holds ? cleanHolds(foe.holds, foe.tier) : []
+    // 试招 (setup.practice): one with a 擒技 opens with it.
+    return { ...(holds.length ? { holds, holdRest: 0, ...(foe.from ? { kindName: foe.from } : {}), ...(setup.practice ? { holdFirst: true } : {}) } : {}), id: `foe-${i}`, side: 'foe', name: foe.name, tier: foe.tier, gap: foe.gap ?? 0, life, maxLife: life, damage: (tier.damage / 100) * share * gap.damage * (foe.up?.damage ?? 1) * (adds.length ? 1 - FOE_ADD_WEIGHT * foeAddPoints(adds) : 1), pace: 1 + (PARTY_PACE[members] - 1) * (many ? 1 : LONE_PACE), tempo: 0, charging: false, poison: 0, stun: 0, ...(adds.length ? { adds } : {}), ...(foe.type ? { type: foe.type } : {}) }
   })
   // 开局: what was won or lost before the first blow.
   const opening = cleanOpening(setup.opening)
@@ -547,11 +824,16 @@ export function startBattle(setup) {
     round: 1,
     rng: seedOf('battle', String(setup.seed)),
     difficulty: setup.difficulty,
-    units: [opened({ id: 'player', side: 'player', life: player.life, maxLife: player.maxLife, energy: player.energy, maxEnergy: player.maxEnergy, modifiers: player.modifiers, guarding: false, boost: 0, ...(setup.lead === 'command' && allies.length ? { commander: true } : {}), ...(player.type ? { type: player.type } : {}), ...(player.bonus ? { bonus: player.bonus } : {}), ...(player.shift ? { shift: player.shift } : {}) }), ...allies.map(opened), ...foes],
+    units: [opened({ id: 'player', side: 'player', life: player.life, maxLife: player.maxLife, energy: player.energy, maxEnergy: player.maxEnergy, modifiers: player.charm === undefined ? player.modifiers : { ...player.modifiers, charm: player.charm }, guarding: false, boost: 0, ...(setup.lead === 'command' && allies.length ? { commander: true } : {}), ...(player.type ? { type: player.type } : {}), ...(player.bonus ? { bonus: player.bonus } : {}), ...(player.shift ? { shift: player.shift } : {}) }), ...allies.map(opened), ...foes],
     ...(setup.types ? { types: setup.types } : {}),
     skills: player.skills,
     things: player.things.map(thing => ({ ...thing })),
     used: {},
+    // 缠斗: the one going on ({ by, to, name, kind, qte, depth }), and all of them so far, for the story.
+    hold: null,
+    holds: [],
+    ...(player.plight ? { plight: player.plight } : {}),
+    ...(player.brands ? { brands: player.brands } : {}),
     ails: player.ails ?? [],
     strain: player.strain ?? [],
     cured: [],
@@ -614,6 +896,8 @@ const copy = state => ({
   used: { ...state.used },
   cured: state.cured.slice(),
   moments: state.moments.slice(),
+  hold: state.hold ? { ...state.hold } : null,
+  holds: (state.holds ?? []).map(item => ({ ...item })),
 })
 
 export const playerOf = state => state.units[0]
@@ -668,6 +952,9 @@ const foeAt = (state, id) => { const unit = id ? unitOf(state, id) : null; retur
 export function refusal(state, action) {
   if (action.kind === 'rally') return (action.who ?? 'player') === 'player' && canRally(state) ? null : 'over'
   if (state.over) return 'over'
+  // 缠斗: nothing but its QTE, by the player, until it is over.
+  if (state.hold) return action.kind === 'qte' && (action.who ?? 'player') === 'player' ? null : 'hold'
+  if (action.kind === 'qte') return 'unknown'
   const actor = actorOf(state, action)
   if (!actor || actor.side !== 'player') return 'who'
   if (actor.life <= 0) return 'down'
@@ -718,6 +1005,7 @@ export function roundRefusal(state, commands) {
   const list = Array.isArray(commands) ? commands : [commands]
   if (list.length === 1 && list[0]?.kind === 'rally') return refusal(state, list[0])
   if (state.over) return 'over'
+  if (state.hold) return list.length === 1 ? refusal(state, list[0]) : 'hold'
   const want = alivePartyOf(state).map(unit => unit.id)
   const given = list.map(command => command?.who ?? 'player')
   if (given.length !== want.length || want.some(id => !given.includes(id))) return 'commands'
@@ -884,6 +1172,12 @@ function useSkill(state, unit, skill, target, events, friend, level = 0) {
     unit.taunt = rule.rounds ?? STATUS_ROUNDS
     events.push({ type: 'status', ...by, target: unit.id, status: 'taunt' })
   }
+  // 擒技: the player's drags the foe into a 缠斗; another of the party has no QTE to play, and strikes.
+  if (rule.hold) {
+    if (unit.id === 'player') playerHolds(state, unit, skill, target, events)
+    else blow(state, unit, target, 1, events)
+    return
+  }
   if (!rule.power) return
   // 蓄力: made ready now, let go on their next action.
   if (rule.windup) {
@@ -1030,6 +1324,12 @@ function foeActs(state, foe, events) {
   }
   const tier = TIERS[foe.tier]
   const charged = foe.charging
+  // 擒技: now and then in place of a blow, on the player alone (whom the screen plays QTEs for), while it is not
+  // making ready, not sealed, not resting from the last, and nobody is in a 缠斗 already.
+  if (foe.holds && !charged && !state.hold && !(foe.seal > 0) && !(foe.holdRest > 0) && !playerOf(state).commander && playerOf(state).life > 0 && (solo(state) || victimOf(state) === playerOf(state)) && (foe.holdFirst === true || random(state) < HOLD_TRY[foe.tier])) {
+    foeHolds(state, foe, events)
+    return
+  }
   // 封印: a sealed foe cannot make ready.
   if (!charged && tier.charges && !(foe.seal > 0) && random(state) < CHARGE_CHANCE) {
     foe.charging = true
@@ -1043,6 +1343,11 @@ function foeActs(state, foe, events) {
   if (shield) {
     events.push({ type: 'cover', by: shield.id, target: victim.id })
     victim = shield
+  }
+  // 身法压制: a foe of a lower rank misses them now and then (growth's evade), shown as a dodge.
+  if (victim.bonus?.evade && (foe.gap ?? 0) < 0 && random(state) < victim.bonus.evade) {
+    events.push({ type: 'phased', by: foe.id, ...(solo(state) ? {} : { target: victim.id }), left: victim.phase ?? 0, dodge: true, evade: true, ...(charged ? { charged: true } : {}) })
+    return
   }
   // 虚化: the blow passes through them, while they have passes left; at less than a sure chance it may not (闪避).
   if (victim.phase > 0 && (victim.phaseChance >= 1 || random(state) < victim.phaseChance)) {
@@ -1073,10 +1378,12 @@ function foeActs(state, foe, events) {
     amount -= held
     events.push({ type: 'warded', target: victim.id, amount: held, left: victim.ward })
   }
-  // 不屈: the first blow that would bring them down in a fight leaves them standing.
+  // 不屈: the first blow that would bring them down in a fight leaves them standing, on 1 point or, from a later form
+  // (a share for `stand`), on that much of their most life: never more than they had before the blow.
   const stands = victim.bonus?.stand && !victim.stood && amount >= victim.life
   if (stands) victim.stood = true
-  victim.life = stands ? 1 : Math.max(0, victim.life - amount)
+  const left = typeof victim.bonus?.stand === 'number' ? Math.max(1, Math.min(victim.life, Math.round((victim.maxLife ?? 1) * victim.bonus.stand))) : 1
+  victim.life = stands ? left : Math.max(0, victim.life - amount)
   events.push({ type: 'struck', by: foe.id, ...(solo(state) ? {} : { target: victim.id }), amount, crit, charged, life: victim.life, ...(edge ? { edge } : {}), ...(blocking && !amount ? { blocked: true } : {}) })
   if (stands) events.push({ type: 'stand', target: victim.id })
   // 招式效果: what a blow that got through leaves on one still standing.
@@ -1130,7 +1437,7 @@ function afflict(state, foe, victim, amount, events) {
 }
 
 function endRound(state, events) {
-  for (const foe of aliveFoes(state)) for (const held of ['weak', 'open', 'slow', 'seal']) if (foe[held] > 0) foe[held] -= 1
+  for (const foe of aliveFoes(state)) for (const held of ['weak', 'open', 'slow', 'seal', 'holdRest']) if (foe[held] > 0) foe[held] -= 1
   for (const foe of aliveFoes(state)) {
     if (foe.poison <= 0) continue
     foe.poison -= 1
@@ -1281,7 +1588,7 @@ const FIRST = 100
 function turnOrder(state, commands) {
   const party = partyOf(state).filter(unit => unit.life > 0 && commands.has(unit.id))
   if (solo(state)) return [...party, ...aliveFoes(state)]
-  const all = [...party, ...aliveFoes(state)].map((unit, i) => ({ unit, i, speed: speedOf(unit) + random(state) * SPEED_SPREAD + (state.round === 1 && unit.bonus?.first ? FIRST : 0) + (unit.quick > 0 ? FIRST : 0) }))
+  const all = [...party, ...aliveFoes(state)].map((unit, i) => ({ unit, i, speed: speedOf(unit) + random(state) * SPEED_SPREAD + (unit.bonus?.first && state.round <= (typeof unit.bonus.first === 'number' ? unit.bonus.first : 1) ? FIRST : 0) + (unit.quick > 0 ? FIRST : 0) }))
   all.sort((a, b) => b.speed - a.speed || (a.unit.side === b.unit.side ? a.i - b.i : a.unit.side === 'player' ? -1 : 1))
   return all.map(entry => entry.unit)
 }
@@ -1299,6 +1606,13 @@ export function step(before, commands) {
   const list = Array.isArray(commands) ? commands : [commands]
   const state = copy(before)
   const events = []
+  // 缠斗: a QTE played is no round; the round goes on (or the next is chosen) when the 缠斗 is over.
+  if (state.hold) {
+    if (!holdGone(state)) resolveQte(state, list[0], events)
+    if (!state.over && !aliveFoes(state).length) state.over = 'won'
+    if (state.over) events.push({ type: 'over', result: state.over })
+    return { state, events }
+  }
   const rallying = list.length === 1 && list[0].kind === 'rally'
   if (rallying) rally(state, events)
   // Getting up is the whole round: the foes do not get a blow in for it.
@@ -1313,7 +1627,8 @@ export function step(before, commands) {
     giveEnergy(state, unit, GUARD_ENERGY, events)
   }
   for (const unit of rallying ? [] : turnOrder(state, told)) {
-    if (state.over || lostAll(state)) break
+    // 缠斗: a 擒技 that landed is the rest of the round.
+    if (state.over || lostAll(state) || state.hold) break
     if (unit.life <= 0) continue
     if (!aliveFoes(state).length) break
     if (!solo(state)) events.push({ type: 'turn', who: unit.id })
@@ -1323,7 +1638,7 @@ export function step(before, commands) {
       // 迟缓: what it holds back adds up, round by round, until it is a whole action lost.
       if (unit.slow > 0) unit.lag = (unit.lag ?? 0) + unit.slowBy
       for (; unit.tempo >= 1 - 1e-9; unit.tempo -= 1) {
-        if (unit.life <= 0 || lostAll(state)) continue
+        if (unit.life <= 0 || lostAll(state) || state.hold) continue
         if (unit.lag >= 1 - 1e-9) {
           unit.lag -= 1
           events.push({ type: 'slowed', by: unit.id })
@@ -1342,6 +1657,8 @@ export function step(before, commands) {
     } else act(state, unit, told.get(unit.id), events)
   }
   if (!state.over && !lostAll(state)) endRound(state, events)
+  // 毒发 at the end of the round may take down the one in the 缠斗 just begun.
+  holdGone(state)
   if (!state.over && !aliveFoes(state).length) state.over = 'won'
   else if (!state.over && lostAll(state)) state.over = 'lost'
   else if (!state.over && state.round >= MAX_ROUNDS) state.over = 'lost'
@@ -1370,6 +1687,8 @@ const weakest = state => aliveFoes(state).reduce((least, foe) => (foe.life < lea
  * still to be had this round, when others of the party have reached for some already.
  */
 export function autoAction(state, who = 'player', left = null) {
+  // 缠斗: its QTE, on the dice.
+  if (state.hold) return { kind: 'qte', auto: true }
   const unit = unitOf(state, who)
   const tag = who === 'player' && solo(state) ? {} : { who }
   const foes = aliveFoes(state)
@@ -1493,12 +1812,14 @@ export function skillPreview(state, skill, { who = 'player', level = 0, target =
   if (rule.thorns) out.thorns = Math.max(1, Math.round(BLOW * rule.thorns * (skill.power ?? 1)))
   if (rule.might) out.might = rule.might * (skill.power ?? 1)
   if (rule.count) out.phase = { count: rule.count, rounds: rule.rounds, chance: rule.chance }
+  // 擒技: the chance it lands on the foe it is for.
+  if (rule.hold && aliveFoes(state).length) out.hold = Math.round(holdingChance(unit, foeAt(state, target) ?? weakest(state)) * 100)
   return out
 }
 
 /** What 自动 tells the whole party this round: one action each, not two reaching for the last draught. */
 export function autoCommands(state) {
-  if (solo(state)) return autoAction(state)
+  if (solo(state) || state.hold) return autoAction(state)
   const taken = {}
   return alivePartyOf(state).map(unit => {
     const action = autoAction(state, unit.id, taken)

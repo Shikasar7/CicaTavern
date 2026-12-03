@@ -19,6 +19,10 @@ test('a frame that loads its page from elsewhere gets what Tavern Helper always 
   assert.match(tags, /vue\.global/)
   assert.doesNotMatch(tags, /tailwind|fontawesome/, 'only those three')
   assert.match(libraryTags(`<script>fetch('https://cdn.jsdelivr.net/gh/a/b/ui.html').then(r => r.text())</script>`), /lodash/)
+  // The addresses in a list, fetched in turn (a status bar that tries two CDNs): its page uses $ too.
+  const listed = '<script type="module">const VERSION = \'v7.5.3\'; const URLS = [`https://gcore.jsdelivr.net/gh/a/b@${VERSION}/statusbar/index.html`]; for (const url of URLS) { const res = await fetch(url) }</script>'
+  for (const lib of [/jquery\.min\.js/, /lodash/, /vue\.global/]) assert.match(libraryTags(listed), lib)
+  assert.doesNotMatch(libraryTags('<script>fetch("/api/x").then(r => r.json())</script>'), /jquery/, 'fetching no page')
 })
 
 test("a script's own frame has jQuery and lodash, and the globals a bundled script takes: Vue, z, YAML", () => {

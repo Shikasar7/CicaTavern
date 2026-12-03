@@ -1,6 +1,13 @@
-// 游戏规则的声音, made here and now with Web Audio: no sound files in the app, nothing to license. Every recipe takes a
-// context and where to play, so the same code plays in the page and renders to a file for listening to it.
+// 游戏规则的声音. What happens in a fight is recorded sounds laid over each other (web/sounds/, CC0; the recipes are
+// web/shared/game/sfx.js); what is not recorded yet, and the weather, is made here and now with Web Audio. Every
+// recipe takes a context and where to play, so the same code plays in the page and renders to a file for listening.
 import { LAYERS, ambienceFor, cleanSound, layerLevel, nextTrack, tracksFor } from '/shared/game/sound.js'
+import { DUCKS, RECIPES, SYNTH_FALLBACK, cleanIndex, layersFor } from '/shared/game/sfx.js'
+
+const SOUNDS = '/sounds/'
+// How much of the effects goes through the room: a little, so blows have air around them but stay close.
+const ROOM = 0.14
+const ROOM_SECONDS = 1.3
 
 const KEY = 'cicatavern.sound'
 const FADE = 0.25
@@ -200,6 +207,70 @@ export const AMBIENCE = {
   },
 }
 
+/** A room's echo made from noise dying away, a little different in each ear: no file to load. */
+function roomOf(ctx, seconds = ROOM_SECONDS) {
+  const rate = ctx.sampleRate
+  const buffer = ctx.createBuffer(2, Math.ceil(rate * seconds), rate)
+  for (let channel = 0; channel < 2; channel++) {
+    const data = buffer.getChannelData(channel)
+    for (let i = 0; i < data.length; i++) data[i] = (Math.random() * 2 - 1) * (1 - i / data.length) ** 3.2
+  }
+  return buffer
+}
+
+/**
+ * The effects' way out: everything together through a compressor, so a pile of layers never clips, with some of it
+ * sent through the room. → the node recipes play into.
+ */
+export function effectsBus(ctx, out) {
+  const input = ctx.createGain()
+  const squeeze = ctx.createDynamicsCompressor()
+  squeeze.threshold.value = -16
+  squeeze.knee.value = 10
+  squeeze.ratio.value = 4
+  squeeze.attack.value = 0.003
+  squeeze.release.value = 0.18
+  const room = ctx.createConvolver()
+  room.buffer = roomOf(ctx)
+  const wet = ctx.createGain()
+  wet.gain.value = ROOM
+  input.connect(squeeze).connect(out)
+  input.connect(room).connect(wet).connect(squeeze)
+  return input
+}
+
+/**
+ * Play a recipe's layers (sfx.js layersFor) from the decoded files at `at`. Each layer: its file a little higher or
+ * lower, louder or softer, a little to one side.
+ */
+export function playLayers(ctx, out, at, layers, buffers) {
+  for (const layer of layers) {
+    const buffer = buffers.get(layer.file)
+    if (!buffer) continue
+    const source = ctx.createBufferSource()
+    const gain = ctx.createGain()
+    source.buffer = buffer
+    source.playbackRate.value = layer.rate
+    gain.gain.value = layer.gain
+    let node = source.connect(gain)
+    if (layer.pan && ctx.createStereoPanner) {
+      const pan = ctx.createStereoPanner()
+      pan.pan.value = layer.pan
+      node = node.connect(pan)
+    }
+    node.connect(out)
+    source.start(at + layer.at)
+  }
+}
+
+/** A file's sound, decoded: the callback form too, for older browsers whose decodeAudioData gives no promise. */
+function decode(ctx, data) {
+  return new Promise((resolve, reject) => {
+    const promise = ctx.decodeAudioData(data, resolve, reject)
+    promise?.then?.(resolve, reject)
+  })
+}
+
 function recall() {
   try {
     return cleanSound(JSON.parse(localStorage.getItem(KEY)))
@@ -231,6 +302,67 @@ export function createSound() {
   let playlist = []
   const audio = typeof Audio === 'undefined' ? null : new Audio()
   audio?.addEventListener('ended', () => advance())
+  // The recordings: which there are (index.json), and those decoded so far. Loaded once, when audio first opens up.
+  let recorded = {}
+  const buffers = new Map()
+  const lastPlayed = {}
+  let effectsIn = null
+  // Between the weather and the music and their way out: what a big moment pushes back for a while.
+  const ducks = {}
+
+  async function loadRecordings() {
+    try {
+      const res = await fetch(`${SOUNDS}index.json`)
+      if (!res.ok) return
+      const have = cleanIndex(await res.json())
+      const files = [...new Set(Object.values(have).flat())]
+      // A few at a time: the page goes on meanwhile, and what is not ready yet plays as it is made here.
+      for (let i = 0; i < files.length; i += 6) {
+        await Promise.all(files.slice(i, i + 6).map(async file => {
+          try {
+            const data = await (await fetch(SOUNDS + file)).arrayBuffer()
+            buffers.set(file, await decode(ctx, data))
+          } catch {
+            // One file that will not load or decode: that layer is left out.
+          }
+        }))
+      }
+      recorded = have
+      // The weather was already going, as it is made here: now as it was recorded.
+      if (loopsMade) setWeather(weather, true)
+    } catch {
+      // No recordings (an older package, offline): everything is made here.
+    }
+  }
+
+  // The weather playing now is the one made here (not yet the recordings).
+  let loopsMade = false
+  // A recorded loop with its ends laid over each other, once per file.
+  const loops = new Map()
+
+  /** A recorded weather loop going round, or null when there is none ready. → stop(). */
+  function recordedLoop(group) {
+    const files = ready()[group]
+    if (!files?.length) return null
+    const file = files[Math.floor(Math.random() * files.length)]
+    if (!loops.has(file)) loops.set(file, seamless(buffers.get(file), 1.2))
+    const source = ctx.createBufferSource()
+    const gain = ctx.createGain()
+    source.buffer = loops.get(file)
+    source.loop = true
+    // In from nothing, so a change of weather (or the recording taking over) is no jolt.
+    gain.gain.setValueAtTime(QUIET, ctx.currentTime)
+    gain.gain.exponentialRampToValueAtTime(0.9, ctx.currentTime + 1.5)
+    source.connect(gain).connect(layers.ambience)
+    source.start(ctx.currentTime, Math.random() * source.buffer.duration)
+    return () => {
+      gain.gain.setTargetAtTime(QUIET, ctx.currentTime, 0.4)
+      source.stop(ctx.currentTime + 2)
+    }
+  }
+
+  /** What of the recordings is ready to play: the files decoded, by group. */
+  const ready = () => Object.fromEntries(Object.entries(recorded).map(([group, files]) => [group, files.filter(file => buffers.has(file))]).filter(([, files]) => files.length))
 
   function start() {
     if (!ctx) {
@@ -240,14 +372,31 @@ export function createSound() {
       for (const layer of LAYERS) {
         layers[layer] = ctx.createGain()
         layers[layer].gain.value = layerLevel(prefs, layer, reading)
-        layers[layer].connect(ctx.destination)
+        if (layer === 'effects') layers[layer].connect(ctx.destination)
+        else {
+          ducks[layer] = ctx.createGain()
+          layers[layer].connect(ducks[layer]).connect(ctx.destination)
+        }
       }
+      effectsIn = effectsBus(ctx, layers.effects)
       if (audio) ctx.createMediaElementSource(audio).connect(layers.music)
       setWeather(weather)
       pickTrack()
+      loadRecordings()
     }
     if (ctx.state === 'suspended') ctx.resume()
     return true
+  }
+
+  /** A big moment: the weather and the music step back to `down` of themselves, and come back over `seconds`. */
+  function duck([down, seconds]) {
+    const now = ctx.currentTime
+    for (const gain of Object.values(ducks)) {
+      gain.gain.cancelScheduledValues(now)
+      gain.gain.setValueAtTime(gain.gain.value, now)
+      gain.gain.linearRampToValueAtTime(down, now + 0.04)
+      gain.gain.setTargetAtTime(1, now + 0.04 + seconds * 0.4, seconds * 0.3)
+    }
   }
 
   const unlock = () => {
@@ -263,27 +412,47 @@ export function createSound() {
 
   function play(name) {
     if (!layerLevel(prefs, 'effects') || !start()) return
-    EFFECTS[name]?.(ctx, layers.effects, ctx.currentTime + 0.01)
+    const at = ctx.currentTime + 0.01
+    const parts = RECIPES[name] ? layersFor(name, ready(), lastPlayed) : []
+    if (parts.length) playLayers(ctx, effectsIn, at, parts, buffers)
+    else EFFECTS[SYNTH_FALLBACK[name] ?? name]?.(ctx, effectsIn, at)
+    if (DUCKS[name]) duck(DUCKS[name])
   }
 
   function nextThunder() {
     const [least, most] = THUNDER_EVERY
     thunderTimer = setTimeout(() => {
-      if (ctx && layerLevel(prefs, 'ambience')) EFFECTS.thunder(ctx, layers.ambience, ctx.currentTime + 0.01)
+      if (ctx && layerLevel(prefs, 'ambience')) {
+        const claps = ready().thunder
+        if (claps?.length) {
+          const file = claps[Math.floor(Math.random() * claps.length)]
+          playLayers(ctx, layers.ambience, ctx.currentTime + 0.01, [{ file, at: 0, rate: 0.85 + Math.random() * 0.2, gain: 0.7 + Math.random() * 0.3, pan: Math.random() - 0.5 }], buffers)
+        } else EFFECTS.thunder(ctx, layers.ambience, ctx.currentTime + 0.01)
+      }
       nextThunder()
     }, (least + Math.random() * (most - least)) * 1000)
   }
 
-  function setWeather(next) {
-    const changed = next !== weather
+  /** @param again - start the weather over though it is the same (the recordings have come in). */
+  function setWeather(next, again = false) {
+    const changed = next !== weather || again
     weather = next
     if (!ctx || (!changed && stops.length)) return
     stops.forEach(stop => stop())
     stops = []
     clearTimeout(thunderTimer)
+    loopsMade = false
     for (const kind of ambienceFor(next)) {
-      if (kind === 'thunder') nextThunder()
-      else stops.push(AMBIENCE[kind](ctx, layers.ambience))
+      if (kind === 'thunder') {
+        nextThunder()
+        continue
+      }
+      const stop = recordedLoop(`amb-${kind}`)
+      if (stop) stops.push(stop)
+      else {
+        stops.push(AMBIENCE[kind](ctx, layers.ambience))
+        loopsMade = true
+      }
     }
   }
 
@@ -367,6 +536,6 @@ export function createSound() {
       staged = false
       pickTrack()
     },
-    state: () => ({ context: ctx?.state ?? 'none', weather, loops: stops.length, reading, levels: ctx ? Object.fromEntries(LAYERS.map(layer => [layer, layerLevel(prefs, layer, reading)])) : null, track: playing?.id ?? null, playlist: playlist.map(track => track.id), loop: Boolean(audio?.loop) }),
+    state: () => ({ context: ctx?.state ?? 'none', recorded: buffers.size, weather, weatherRecorded: Boolean(stops.length) && !loopsMade, loops: stops.length, reading, levels: ctx ? Object.fromEntries(LAYERS.map(layer => [layer, layerLevel(prefs, layer, reading)])) : null, track: playing?.id ?? null, playlist: playlist.map(track => track.id), loop: Boolean(audio?.loop) }),
   }
 }

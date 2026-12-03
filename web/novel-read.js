@@ -19,6 +19,21 @@ export const TIER_HINTS = {
 
 /** The three details as buttons, the one picked lit. */
 /** @param titles - what each says on hover (the details as 穿书 and 从小说抽取 take them, unless given) */
+// Why a stretch gave nothing (server/forge/novel.mjs whyNothing), and what to do: one sentence for each reason met.
+const WHY_WORDS = {
+  empty: n => t`第 ${n} 段模型什么也没回，多半是这几段的内容被供应商拦下了：换个模型再重读。`,
+  cut: n => t`第 ${n} 段的回答写到输出上限被截断了，一条完整的都没有：换个单次能写更多的模型，或者在「模型供应商」这个供应商的「高级」里把「思考」关掉，再重读。`,
+  format: n => t`第 ${n} 段模型回的不是条目列表：可以先换个模型再重读。`,
+}
+function whyWords(numbers, why = {}) {
+  const groups = new Map()
+  for (const n of numbers) {
+    const kind = WHY_WORDS[why[n]] ? why[n] : 'format'
+    groups.set(kind, [...(groups.get(kind) ?? []), n])
+  }
+  return [...groups].map(([kind, list]) => WHY_WORDS[kind](list.join(t`、`)))
+}
+
 export function tierButtons(el, tier, onTier, { disabled = false, label = '', titles = TIER_HINTS } = {}) {
   return el('div', { class: 'forge-cross-tiers', role: 'radiogroup', 'aria-label': label }, TIERS.map(each => el('button', {
     type: 'button',
@@ -190,15 +205,15 @@ export function novelTop(el, novel, on, { pick = null } = {}) {
       ])
     : null
   return el('div', { class: 'book-novel' }, [
-    el('p', {}, [el('b', { text: novel.name }), el('span', { class: 'hint', text: t` · ${count(novel.chars)} 字 · 切成 ${novel.stretches.length} 段` })]),
+    el('p', {}, [el('b', { text: novel.name }), el('span', { class: 'hint', text: t` · ${count(novel.chars)} 字 · 切成 ${novel.stretches.length} 段（不是一章一段：按章节拼成每段约 1.2 万字，几章一段，一段发一次请求）` })]),
     el('p', { class: 'hint', text: t`已经读了 ${novel.done} 段${found ? t`，记下：${found}` : ''}。` }),
     novel.failed.length
       ? el('div', { class: 'ce-outcome warn' }, [
-          el('span', { text: t`第 ${novel.failed.join(t`、`)} 段模型没有按格式回答，跳过了；里面的内容没有记下。` }),
+          el('span', { text: [t`第 ${novel.failed.join(t`、`)} 段跳过了，里面的内容没有记下。`, ...whyWords(novel.failed, novel.why)].join('') }),
           on.redo && !busy ? el('button', { type: 'button', class: 'btn small', disabled: !estimate.ready, text: t`重读跳过的 ${novel.failed.length} 段`, title: t`可以先换个模型再重读`, onclick: () => on.redo(novel.failed) }) : null,
         ].filter(Boolean))
       : null,
-    novel.redoMissed?.length ? el('p', { class: 'ce-outcome warn', text: t`重读第 ${novel.redoMissed.join(t`、`)} 段时模型还是没按格式回答，留着原来记下的。可以换个模型再试。` }) : null,
+    novel.redoMissed?.length ? el('p', { class: 'ce-outcome warn', text: [t`重读第 ${novel.redoMissed.join(t`、`)} 段还是没读成，留着原来记下的。`, ...whyWords(novel.redoMissed, novel.why)].join('') }) : null,
     stage === 'reading' && !busy ? el('label', { class: 'book-novel-limit' }, [el('span', { text: t`只读前` }), limit, el('span', { text: t`段（共 ${novel.stretches.length} 段；想先试试，填个小的数）` })]) : null,
     picker,
     width,

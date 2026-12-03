@@ -4,6 +4,7 @@
 // back is drawn. While a turn is to be sent from an earlier reply (从这里分支, 回到岔路口) the bar shows the story there.
 import { t } from '/i18n.js'
 import { applySet, exitLacks, MAX_PACE, progressOn, sceneOf, shown, strayOf, turnsOf } from '/shared/plot.js'
+import { askYes } from '/plot-map.js'
 
 const TIGHTNESS = () => [['loose', t`宽松`, t`这一幕只是个方向，玩家往别处走就跟着走`], ['steady', t`适中`, t`要点陆续出现，偏离时两三轮内带回来`], ['tight', t`严格`, t`要点必须出现，偏离时用剧情把场面带回来`]]
 const PACES = () => ({ '-3': [t`极慢`, t`只写眼前，玩家碰到要点才写`], '-2': [t`很慢`, t`几轮才演到一条要点`], '-1': [t`偏慢`, t`一轮最多演到一条要点`], 0: [t`适中`, t`照剧本写的来`], 1: [t`偏快`, t`每轮都有进展`], 2: [t`很快`, t`每轮至少演到一条要点`], 3: [t`极快`, t`略写过渡，一两轮演完一幕`] })
@@ -245,7 +246,7 @@ export function initPlot({ api, el, guard, toast, getChat, setChat, getFrom = ()
       el('span', { class: 'plot-stray-text', text: t`卡里的「${card.name}」改过了` }),
       el('span', { class: 'plot-stray-tools' }, [
         el('button', { type: 'button', class: 'btn small', text: t`换成新版`, title: t`这段对话改用卡里现在的剧本，进度照旧`, onclick: guard(async () => {
-          if (view.version > 1 && !confirm(t`这段对话里改过剧本，换成新版会盖掉这些改动。确定？`)) return
+          if (view.version > 1 && !(await askYes(el, t`这段对话里改过剧本，换成新版会盖掉这些改动。确定？`, { yes: t`换成新版` }))) return
           await act({ action: 'refresh' })
           toast(t`已换成新版`)
         }) }),
@@ -353,7 +354,7 @@ export function initPlot({ api, el, guard, toast, getChat, setChat, getFrom = ()
           toast(t`剧本条藏起来了：剧本照常生效，顶栏「剧本」打开路线图可以再显示`)
         } }),
         el('button', { type: 'button', class: 'btn small ghost danger plot-stop', text: t`停用剧本`, onclick: guard(async () => {
-          if (!confirm(t`停用「${view.copy.name}」？之后不再带剧本，已经演过的不受影响；想再用可以从对话菜单重新挂上。`)) return
+          if (!(await askYes(el, t`停用「${view.copy.name}」？之后不再带剧本，已经演过的不受影响；想再用可以从对话菜单重新挂上。`, { yes: t`停用` }))) return
           await act({ action: 'stop' })
           toast(t`已停用剧本`)
         }) }),

@@ -3,9 +3,9 @@
 // other Host so a DNS-rebinding page cannot drive the API. A phone must present
 // the access token. Mutating requests must carry X-Agent-Tavern (a custom
 // header forces a CORS preflight we never approve).
-import { createHmac, randomBytes } from 'node:crypto'
+import { createHash, createHmac, randomBytes } from 'node:crypto'
 import { createServer } from 'node:http'
-import { createWriteStream, existsSync } from 'node:fs'
+import { createReadStream, createWriteStream, existsSync } from 'node:fs'
 import { copyFile, mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { pipeline } from 'node:stream/promises'
 import { homedir } from 'node:os'
@@ -26,6 +26,8 @@ import { addScripts, globalPermissionOf, globalPermissions, globalView, listOf, 
 import { decideEntry } from '../web/shared/frame-permissions.js'
 import { VN_ID, basicDetail, editBuiltin, ownTexts } from './basic.mjs'
 import { DIRECT_CARD, builtinKey, editsKey } from '../web/shared/basic.js'
+import { assetIndexOf } from '../web/shared/frame-assets.js'
+import { librariesUsed } from '../web/shared/frame-libraries.js'
 import { appVersion, featuresOf } from './edition.mjs'
 import { createProxy, proxyOverride } from './proxy.mjs'
 import { createEngine } from './engine.mjs'
@@ -46,9 +48,11 @@ import { blockSent, createBlockWords } from './blockwords.mjs'
 import { promptRules } from '../web/shared/blockwords.js'
 import { createScenes } from './scenes.mjs'
 import { createCardCgs } from './card-cgs.mjs'
+import { createCardImages } from './card-images.mjs'
 import { createDrawHistory, dropImage, dropOldImage, madeAt, oldImageFiles, pickImage, redrawImage } from './draw-history.mjs'
 import { createSaves } from './saves.mjs'
 import { KEYED as VOICE_KEYED } from './voice/index.mjs'
+import { IMAGE_URL_PROVIDER } from '../web/shared/draw.js'
 import { createPromptLibrary } from './prompts.mjs'
 import { createGallery } from './gallery.mjs'
 import { createStorage } from './storage.mjs'
@@ -170,6 +174,9 @@ const STATIC = {
   '/draw-choice.js': ['draw-choice.js', 'text/javascript; charset=utf-8'],
   '/card-permissions.js': ['card-permissions.js', 'text/javascript; charset=utf-8'],
   '/shared/frame-permissions.js': ['shared/frame-permissions.js', 'text/javascript; charset=utf-8'],
+  '/shared/frame-assets.js': ['shared/frame-assets.js', 'text/javascript; charset=utf-8'],
+  '/shared/card-images.js': ['shared/card-images.js', 'text/javascript; charset=utf-8'],
+  '/shared/frame-libraries.js': ['shared/frame-libraries.js', 'text/javascript; charset=utf-8'],
   '/shared/draw.js': ['shared/draw.js', 'text/javascript; charset=utf-8'],
   '/vn.js': ['vn.js', 'text/javascript; charset=utf-8'],
   '/shared/vn.js': ['shared/vn.js', 'text/javascript; charset=utf-8'],
@@ -182,6 +189,8 @@ const STATIC = {
   '/shared/hud.js': ['shared/hud.js', 'text/javascript; charset=utf-8'],
   '/shared/game/dice.js': ['shared/game/dice.js', 'text/javascript; charset=utf-8'],
   '/shared/game/marks.js': ['shared/game/marks.js', 'text/javascript; charset=utf-8'],
+  '/shared/game/plight.js': ['shared/game/plight.js', 'text/javascript; charset=utf-8'],
+  '/shared/game/heroes.js': ['shared/game/heroes.js', 'text/javascript; charset=utf-8'],
   '/shared/game/sheet.js': ['shared/game/sheet.js', 'text/javascript; charset=utf-8'],
   '/shared/game/bindings.js': ['shared/game/bindings.js', 'text/javascript; charset=utf-8'],
   '/game-bag.js': ['game-bag.js', 'text/javascript; charset=utf-8'],
@@ -191,6 +200,7 @@ const STATIC = {
   '/look-ink.js': ['look-ink.js', 'text/javascript; charset=utf-8'],
   '/game-sound.js': ['game-sound.js', 'text/javascript; charset=utf-8'],
   '/shared/game/sound.js': ['shared/game/sound.js', 'text/javascript; charset=utf-8'],
+  '/shared/game/sfx.js': ['shared/game/sfx.js', 'text/javascript; charset=utf-8'],
   '/shared/game/battle.js': ['shared/game/battle.js', 'text/javascript; charset=utf-8'],
   '/shared/game/encounter.js': ['shared/game/encounter.js', 'text/javascript; charset=utf-8'],
   '/shared/game/rank.js': ['shared/game/rank.js', 'text/javascript; charset=utf-8'],
@@ -198,7 +208,10 @@ const STATIC = {
   '/shared/game/achievements.js': ['shared/game/achievements.js', 'text/javascript; charset=utf-8'],
   '/shared/game/growth.js': ['shared/game/growth.js', 'text/javascript; charset=utf-8'],
   '/shared/game/raise.js': ['shared/game/raise.js', 'text/javascript; charset=utf-8'],
+  '/shared/game/sheet-view.js': ['shared/game/sheet-view.js', 'text/javascript; charset=utf-8'],
   '/game-growth.js': ['game-growth.js', 'text/javascript; charset=utf-8'],
+  '/game-qte.js': ['game-qte.js', 'text/javascript; charset=utf-8'],
+  '/game-hold-rules.js': ['game-hold-rules.js', 'text/javascript; charset=utf-8'],
   '/game-raise.js': ['game-raise.js', 'text/javascript; charset=utf-8'],
   '/game-slab.js': ['game-slab.js', 'text/javascript; charset=utf-8'],
   '/game-rules.js': ['game-rules.js', 'text/javascript; charset=utf-8'],
@@ -206,6 +219,11 @@ const STATIC = {
   '/game-play.js': ['game-play.js', 'text/javascript; charset=utf-8'],
   '/vn-saves.js': ['vn-saves.js', 'text/javascript; charset=utf-8'],
   '/vn-hud.js': ['vn-hud.js', 'text/javascript; charset=utf-8'],
+  '/sprite-live.js': ['sprite-live.js', 'text/javascript; charset=utf-8'],
+  '/shared/sprite-live.js': ['shared/sprite-live.js', 'text/javascript; charset=utf-8'],
+  '/shared/live-make.js': ['shared/live-make.js', 'text/javascript; charset=utf-8'],
+  '/live-maker.js': ['live-maker.js', 'text/javascript; charset=utf-8'],
+  '/live-make-worker.js': ['live-make-worker.js', 'text/javascript; charset=utf-8'],
   '/shared/cutout.js': ['shared/cutout.js', 'text/javascript; charset=utf-8'],
   '/whatsnew.js': ['whatsnew.js', 'text/javascript; charset=utf-8'],
   '/shared/whatsnew.js': ['shared/whatsnew.js', 'text/javascript; charset=utf-8'],
@@ -214,6 +232,8 @@ const STATIC = {
   '/regex-vet.js': ['regex-vet.js', 'text/javascript; charset=utf-8'],
   '/blockwords.js': ['blockwords.js', 'text/javascript; charset=utf-8'],
   '/global-scripts.js': ['global-scripts.js', 'text/javascript; charset=utf-8'],
+  // SillyTavern's script.js as a card's script imports it from beside "SillyTavern's page": what such scripts read of it.
+  '/script.js': ['st-script.js', 'text/javascript; charset=utf-8'],
   '/tool-prompts.js': ['tool-prompts.js', 'text/javascript; charset=utf-8'],
   '/quick-replies.js': ['quick-replies.js', 'text/javascript; charset=utf-8'],
   '/guide.js': ['guide.js', 'text/javascript; charset=utf-8'],
@@ -242,7 +262,8 @@ const STATIC = {
   '/icon-512.png': ['icon-512.png', 'image/png'],
 }
 // Fetched by a phone without the access cookie (the icon is read before anyone logs in).
-const OPEN_FILES = new Set(['/icon.png', '/favicon.ico', '/apple-touch-icon.png', '/icon-192.png', '/icon-512.png', '/manifest.webmanifest'])
+// /script.js too: a card's frame (no cookie of its own) imports it, and it holds nothing of the player's.
+const OPEN_FILES = new Set(['/icon.png', '/favicon.ico', '/apple-touch-icon.png', '/icon-192.png', '/icon-512.png', '/manifest.webmanifest', '/script.js'])
 const MAX_BODY = 40 * 1024 * 1024
 // 导出文本 handed over for the Android app to fetch (POST /api/text-exports): token → { type, text, at }.
 const textExports = new Map()
@@ -250,8 +271,9 @@ const TEXT_EXPORT_KEPT_MS = 10 * 60 * 1000
 const TEXT_EXPORT_TYPES = new Set(['text/plain', 'text/markdown'])
 // A card, worldbook or preset file comes base64, a third bigger than itself. A big MVU card's picture is 36 MB (it
 // carries the card twice, as V2 "chara" and V3 "ccv3", as SillyTavern writes it): these take a file up to about 110 MB.
+// A card's CG comes the same way: a video CG (动态 CG) is up to 100 MB (card-cgs.mjs), about 134 MB as base64.
 const MAX_UPLOAD = 150 * 1024 * 1024
-const UPLOADS = /^\/api\/(?:cards\/(?:import|inspect)|worldbooks\/import|presets\/import|presets\/[\w-]+\/helper-scripts)$/
+const UPLOADS = /^\/api\/(?:cards\/(?:import|inspect)|worldbooks\/import|presets\/import|presets\/[\w-]+\/helper-scripts|cards\/[\w-]+\/cgs\/[\w-]+\/pictures)$/
 
 /** `<provider>/<model>` stays as it is; subscription aliases become catalog ids. */
 const modelRef = ref => (isProviderRef(ref) ? ref : canonicalModel(ref))
@@ -306,6 +328,39 @@ function requestUrl(req) {
   } catch {
     return null
   }
+}
+
+/**
+ * A file whose name is its own (cached for good), whole or the piece a Range asks for: a video (动态 CG) is played
+ * from pieces, and Safari will not play one without them.
+ */
+/**
+ * A file sent in the piece asked for (Range), or whole. `found`: { data, type } in memory, or { file, size, type } on
+ * disk, read only for the piece (a 100 MB video CG is asked for many times in small pieces: never read whole each time).
+ */
+function sendPiece(req, res, found) {
+  const headers = { 'content-type': found.type, 'accept-ranges': 'bytes', 'cache-control': 'max-age=31536000, immutable' }
+  const range = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range ?? '')
+  const size = found.data ? found.data.length : found.size
+  const send = (start, end) => {
+    if (found.data) return res.end(found.data.subarray(start, end + 1))
+    const stream = createReadStream(found.file, { start, end })
+    stream.on('error', () => res.destroy())
+    res.on('close', () => stream.destroy())
+    stream.pipe(res)
+  }
+  if (!range || (!range[1] && !range[2])) {
+    res.writeHead(200, { ...headers, 'content-length': size })
+    return size ? send(0, size - 1) : res.end()
+  }
+  const start = range[1] ? Number(range[1]) : Math.max(0, size - Number(range[2]))
+  const end = range[1] && range[2] ? Math.min(Number(range[2]), size - 1) : size - 1
+  if (start >= size || start > end) {
+    res.writeHead(416, { 'content-range': `bytes */${size}` })
+    return res.end()
+  }
+  res.writeHead(206, { ...headers, 'content-range': `bytes ${start}-${end}/${size}`, 'content-length': end - start + 1 })
+  return send(start, end)
 }
 
 function sendJson(res, status, value) {
@@ -485,6 +540,8 @@ export function createApp({ dataRoot, proxy, onShutdown, idleExitMs = 0, edition
   // 表情包 (plans/27): each cast member's stickers, kept with the card.
   const stickers = createStickers(store, { media, scenes })
   const cardCgs = createCardCgs(store)
+  // 界面图 (card-images.mjs): the card's own pictures by name, for its interface and the 游戏菜单's items.
+  const cardImages = createCardImages(store)
   // 定制外观的图 (look-pictures.mjs): drawn decorations and small copies of the card's own pictures a look names.
   const lookPictures = createLookPictures(store, { scenes, history: drawHistory })
   // Changes to one thing that must not cross (read, change, write): each waits for the one before it under its key.
@@ -503,7 +560,7 @@ export function createApp({ dataRoot, proxy, onShutdown, idleExitMs = 0, edition
   let galleryExport = null
   // 导出角色卡 → 带上图片和设置 (card-pack.mjs): the zip built for a card, kept to be fetched; and a zip sent to be
   // imported, kept until the import that names it (one of each at a time, let go of when too old).
-  const cardPacks = createCardPacks(store, { rulebooks, regex, look: lookPictures, cgs: cardCgs })
+  const cardPacks = createCardPacks(store, { rulebooks, regex, look: lookPictures, cgs: cardCgs, images: cardImages })
   let packExport = null
   let packUpload = null
   // 备份与换设备 (backup.mjs): the export ticked (fetched from GET /api/backup/exports/:token, written as it is sent),
@@ -619,14 +676,18 @@ export function createApp({ dataRoot, proxy, onShutdown, idleExitMs = 0, edition
 
   /** The media settings for the page: secrets only as "set, ends in …". */
   async function mediaSettingsView(settings) {
+    const novelai = await media.naiStatus()
     return {
-      media: settings,
+      // naiUrl: where NovelAI's requests go (novelai.json), for a 生图方案 to keep and to tell which one is in use.
+      media: { ...settings, naiUrl: novelai.url },
       workflow: media.describeWorkflow(await media.loadWorkflow()),
       workflows: await media.purposeWorkflows(),
-      novelai: await media.naiStatus(),
+      novelai,
       ownBackends: await media.ownBackends(),
       voiceKey: await media.ttsKeyStatus(),
       voiceKeys: await media.voiceKeys(),
+      // 手动填地址: whether the address written in has its key (image-keys.json), never the key.
+      imageKey: await media.imageKeyStatus(settings.imageUrl),
       // 一键备齐 leaves the 表情 out when they would be drawn anew rather than from the 立绘.
       drawsFromPicture: await media.drawsFromPicture(settings),
     }
@@ -683,11 +744,42 @@ export function createApp({ dataRoot, proxy, onShutdown, idleExitMs = 0, edition
   }
 
   /** Stream one generation as server-sent events. */
-  /** What a chat's card frames read (compat.js): its books' names, its variables, the persona, the avatar's key. */
+  /**
+   * What a chat's card frames read (compat.js): its books' names, its variables, the persona, the key its pictures
+   * open with (avatarKey) and which pictures the card has (CicaTavern.assetUrl, web/shared/frame-assets.js).
+   */
   async function frameInfoOf(chat) {
     const [card, settings] = await Promise.all([store.getCard(chat.cardId), store.getSettings()])
-    const [books, { persona }] = await Promise.all([booksForCard(store, card, settings), chatPicks(store, chat, card)])
-    return { books: bookNames(books, card, settings.globalBookIds ?? [], chat), vars: chat.frameVars ?? {}, globalVars: settings.globalVars ?? {}, persona: { description: playerOf(card, persona, chat.names.user).description ?? '' }, avatarKey: avatarKey(chat.cardId) }
+    const [books, { persona }, assets, ui] = await Promise.all([booksForCard(store, card, settings), chatPicks(store, chat, card), cardAssets(card), frameUiOf(card)])
+    // 卡片界面代码: which version (its address changes with it, so frames keep it cached) and the libraries it uses.
+    const frameUi = ui ? { v: ui.v, libs: ui.libs } : null
+    return { books: bookNames(books, card, settings.globalBookIds ?? [], chat), vars: chat.frameVars ?? {}, globalVars: settings.globalVars ?? {}, persona: { description: playerOf(card, persona, chat.names.user).description ?? '' }, avatarKey: avatarKey(chat.cardId), assets, frameUi }
+  }
+
+  /**
+   * 卡片界面代码: the entries of the card's own world books named @frame-ui (or @frame-ui…, joined in order), the code
+   * a frame whose HTML says @frame-ui loads once, by address (web/render.js), instead of each message carrying it.
+   * Kept closed in the book, so the model never reads it. → { code, v, libs }, or null when the card has none.
+   */
+  async function frameUiOf(card) {
+    const linked = await Promise.all((card.worldbookIds ?? []).map(id => store.getBook(id).catch(() => null)))
+    const parts = [card.book, ...linked].flatMap(book => book?.entries ?? [])
+      .filter(entry => /^@frame-ui\b/i.test(String(entry?.comment ?? '').trim()) && String(entry.content ?? '').trim())
+      .map(entry => String(entry.content))
+    if (!parts.length) return null
+    const code = parts.join('\n;\n')
+    return { code, v: createHash('sha256').update(code).digest('hex').slice(0, 16), libs: librariesUsed(code) }
+  }
+
+  /** A card's pictures by name for its frames; none when they cannot be read (a frame then finds none). */
+  async function cardAssets(card) {
+    const [drawn, places, cgs, images] = await Promise.all([
+      scenes.sprites(card.id).catch(() => ({})),
+      scenes.list(card.id).catch(() => ({})),
+      cardCgs.list(card.id).catch(() => ({})),
+      cardImages.list(card.id).catch(() => ({})),
+    ])
+    return assetIndexOf({ roster: card.media?.roster ?? [], sprites: drawn.sprites, expressions: drawn.expressions, outfits: drawn.outfits, scenes: places.scenes ?? [], groups: cgs.groups ?? [], images })
   }
 
   async function streamTurn(res, chatId, args, { shared = false } = {}) {
@@ -909,6 +1001,7 @@ export function createApp({ dataRoot, proxy, onShutdown, idleExitMs = 0, edition
       await media.inheritCardMedia(previous.id, card.id)
       await scenes.inherit(previous.id, card.id)
       await cardCgs.inherit(previous.id, card.id)
+      await cardImages.inherit(previous.id, card.id)
       await rulebooks.inherit(previous.id, card.id)
       await music.inherit(previous.id, card.id)
       await rulebooks.arrive(card.id, game)
@@ -1074,8 +1167,10 @@ export function createApp({ dataRoot, proxy, onShutdown, idleExitMs = 0, edition
     }],
     // The provider's own model list (GET /models): a connection check that calls no model.
     ['POST', /^\/api\/providers\/models$/, async (_, body) => {
-      const providers = await store.getProviders()
-      const draft = draftProvider(body, providers.find(p => p.id === body.id) ?? null)
+      // 配图's 手动填地址: the address and key in the form (or the ones saved), no provider.
+      const draft = body.id === IMAGE_URL_PROVIDER
+        ? await media.urlProvider({ imageUrl: typeof body.imageUrl === 'string' ? body.imageUrl : (await media.settings()).imageUrl }, typeof body.imageKey === 'string' ? body.imageKey.trim() : '')
+        : draftProvider(body, (await store.getProviders()).find(p => p.id === body.id) ?? null)
       let listed
       try {
         listed = await listRemoteModelDetails(draft, { proxy: isolation.proxy, signal: AbortSignal.timeout(20000) })
@@ -1084,7 +1179,7 @@ export function createApp({ dataRoot, proxy, onShutdown, idleExitMs = 0, edition
       }
       // What the list says of context windows (自动压缩), by this provider's model where it is saved already.
       const heard = Object.fromEntries(Object.entries(listed.contexts).map(([id, size]) => [body.id ? `${body.id}/${id}` : id, size]))
-      if (Object.keys(heard).length) await store.learnModelContext(heard).catch(() => {})
+      if (Object.keys(heard).length && body.id !== IMAGE_URL_PROVIDER) await store.learnModelContext(heard).catch(() => {})
       return { models: listed.models }
     }],
     ['GET', /^\/api\/settings$/, () => store.getSettings()],
@@ -1131,6 +1226,8 @@ export function createApp({ dataRoot, proxy, onShutdown, idleExitMs = 0, edition
       ? scenes.setSprite(id, entryId, await media.readRosterRef(id, entryId), 'ref')
       : scenes.setSprite(id, entryId, body?.image))],
     ['DELETE', /^\/api\/cards\/([\w-]+)\/sprites\/([\w-]+)$/, ([id, entryId]) => scenes.removeSprite(id, entryId)],
+    // 立绘微动 (plans/31): a 立绘's, 表情's or outfit's depth map, shut and half-shut eyes and mask; null clears one.
+    ['PUT', /^\/api\/cards\/([\w-]+)\/sprites\/([\w-]+)\/live$/, ([id, entryId], body) => scenes.setLive(id, entryId, { kind: body?.kind, key: String(body?.key ?? ''), file: body?.file, depth: body?.depth, blink: body?.blink, half: body?.half, mask: body?.mask })],
     // 表情差分: the 立绘 with another face, uploaded or (a slow call below) drawn.
     ['PUT', /^\/api\/cards\/([\w-]+)\/sprites\/([\w-]+)\/expressions\/(\w+)$/, ([id, entryId, expression], body) => scenes.setExpression(id, entryId, expression, body?.image)],
     ['PUT', /^\/api\/cards\/([\w-]+)\/sprites\/([\w-]+)\/outfits\/([\w-]+)$/, async ([id, entryId, outfitId], body) => scenes.setOutfit(id, entryId, outfitId, body?.image)],
@@ -1314,6 +1411,9 @@ export function createApp({ dataRoot, proxy, onShutdown, idleExitMs = 0, edition
         if (typeof body[`${id}Key`] === 'string' && body[`${id}Key`].trim()) await media.setVoiceKey(id, body[`${id}Key`])
         else if (body[`${id}ClearKey`] === true) await media.setVoiceKey(id, '')
       }
+      // 手动填地址: the key goes with the address saved now (image-keys.json).
+      if (typeof body.imageKey === 'string' && body.imageKey.trim()) await media.setImageKey(next.imageUrl, body.imageKey)
+      else if (body.imageClearKey === true && next.imageUrl) await media.setImageKey(next.imageUrl, '')
       // 生图方案: a plan saved now names the workflow imported now; one switched to brings its workflow back
       // (none kept under that tag, or a plan that draws otherwise: the imported one stays).
       if (Array.isArray(body.imagePresets)) next.imagePresets = media.stampPresets(next.imagePresets, previous)
@@ -1332,7 +1432,10 @@ export function createApp({ dataRoot, proxy, onShutdown, idleExitMs = 0, edition
     ['GET', /^\/api\/media\/loras$/, () => media.loras()],
     ['POST', /^\/api\/media\/comfy\/models$/, (_, body) => media.comfyModels(body?.url)],
     // 做成视觉小说: whether the 画图方式 picked can draw a 表情 from the 立绘.
-    ['POST', /^\/api\/media\/draws-from-picture$/, async (_, body) => ({ drawsFromPicture: await media.drawsFromPicture(await media.settingsFor(drawChoiceOf(body))) })],
+    ['POST', /^\/api\/media\/draws-from-picture$/, async (_, body) => {
+      const chosen = await media.settingsFor(drawChoiceOf(body))
+      return { drawsFromPicture: await media.drawsFromPicture(chosen), editsPicture: await media.editsPicture(chosen), backend: chosen.imageBackend }
+    }],
     ['GET', /^\/api\/cards\/([\w-]+)\/media$/, ([id]) => media.cardMediaView(id)],
     // What the player lets the card's scripts on the server do (检查这张卡): { model }.
     ['GET', /^\/api\/cards\/([\w-]+)\/script-permissions$/, async ([id]) => engine.cardScripts.permissions((await store.getCard(id)).id)],
@@ -1409,6 +1512,8 @@ export function createApp({ dataRoot, proxy, onShutdown, idleExitMs = 0, edition
       let prompt = ''
       if (typeof body?.gallery === 'string' && body.gallery) {
         const item = (await gallery.list()).items.find(entry => entry.id === body.gallery)
+        // A card's video CG (动态 CG) is in 图库 too, but a reply's picture is a picture.
+        if (item && /\.(mp4|webm)$/i.test(item.id)) throw httpError(400, msg`配图要是 PNG、JPG 或 WebP`)
         buffer = item ? await gallery.read(item.id) : null
         if (!buffer) throw httpError(404, msg`这张图已经不在了`)
         prompt = item.kind === 'reply' ? item.prompt : ''
@@ -1641,6 +1746,8 @@ export function createApp({ dataRoot, proxy, onShutdown, idleExitMs = 0, edition
       const cgs = []
       for (const group of await cardCgs.read(id)) {
         for (const picture of group.pictures ?? []) {
+          // A .charx holds pictures only: a video CG (动态 CG, up to 100 MB) is not read to be dropped.
+          if (/\.(mp4|webm)$/i.test(picture.file ?? '')) continue
           const data = (await cardCgs.readPicture(id, picture.file))?.data
           if (data) cgs.push({ group: group.name, data })
         }
@@ -2596,11 +2703,14 @@ export function createApp({ dataRoot, proxy, onShutdown, idleExitMs = 0, edition
     }
   }
 
-  // What a card frame reads its card's avatar with: its requests carry no cookie (an opaque origin).
-  // A key per card that opens that avatar and nothing else; the access token never goes into a frame.
+  // What a card frame reads its card's pictures with: its requests carry no cookie (an opaque origin).
+  // A key per card that opens that card's avatar, 立绘 and 表情, 场景, CG and 界面图 (CicaTavern.assetUrl, web/shared/frame-assets.js),
+  // and its 卡片界面代码 (frame-ui.js)
+  // and nothing else; the access token never goes into a frame.
   const frameSecret = randomBytes(16)
   const avatarKey = cardId => createHmac('sha256', frameSecret).update(String(cardId)).digest('hex').slice(0, 32)
-  const FRAME_AVATAR = /^\/api\/cards\/([\w-]+)\/avatar$/
+  const FRAME_PICTURES = [/^\/api\/cards\/([\w-]+)\/(?:avatar|frame-ui\.js)$/, /^\/api\/(?:sprites|scenes|cgs|images)\/([\w-]+)\/[\w.-]+$/]
+  const framePictureOf = pathname => FRAME_PICTURES.map(pattern => pattern.exec(pathname)?.[1]).find(Boolean) ?? null
 
   async function allow(req, res, url) {
     // Only LAN mode accepts this machine's other names; loopback needs no interface lookup.
@@ -2611,8 +2721,8 @@ export function createApp({ dataRoot, proxy, onShutdown, idleExitMs = 0, edition
     }
     if (!accessToken && (access.mode !== 'lan' || isLoopback(req.socket.remoteAddress))) return true
     if (req.method === 'GET' && OPEN_FILES.has(url.pathname)) return true
-    const avatarOf = req.method === 'GET' ? FRAME_AVATAR.exec(url.pathname)?.[1] : null
-    if (avatarOf && tokensEqual(url.searchParams.get('fk') ?? '', avatarKey(avatarOf))) return true
+    const pictureOf = req.method === 'GET' ? framePictureOf(url.pathname) : null
+    if (pictureOf && tokensEqual(url.searchParams.get('fk') ?? '', avatarKey(pictureOf))) return true
     const token = accessToken ?? (await store.ensureAccessToken())
     // Before the cookie is looked at: a link opened from another app (a QR scanner) brings the page without the
     // SameSite=Strict cookie, and the page's own request then carries it, so a signed-in phone gets here too.
@@ -2676,7 +2786,8 @@ export function createApp({ dataRoot, proxy, onShutdown, idleExitMs = 0, edition
       if (file === 'index.html') body = pageIn(body.toString('utf8'), currentLanguage())
       // The fonts (several MB) kept a month: they do not change between versions, and the page asked for them anew on
       // every open. The rest is asked again each time, so an update shows at once.
-      res.writeHead(200, { 'content-type': type, 'cache-control': type.startsWith('font/') ? 'max-age=2592000' : 'no-cache' })
+      // /script.js is a module a card's sandboxed frame (an opaque origin) imports: it may.
+      res.writeHead(200, { 'content-type': type, 'cache-control': type.startsWith('font/') ? 'max-age=2592000' : 'no-cache', ...(url.pathname === '/script.js' ? { 'access-control-allow-origin': '*' } : {}) })
       return res.end(body)
     }
     // The card as a SillyTavern PNG, in-app edits included (修改角色卡 → 导出 PNG).
@@ -2706,6 +2817,19 @@ export function createApp({ dataRoot, proxy, onShutdown, idleExitMs = 0, edition
         res.logFailures = false // a card without one: nothing failed
         return sendJson(res, 404, { error: msg`这张卡没有选开场页的图` })
       }
+    }
+    // 卡片界面代码 (frameUiOf), loaded by the card's frames: a script whose errors they may read (crossorigin).
+    const frameUi = /^\/api\/cards\/([\w-]+)\/frame-ui\.js$/.exec(url.pathname)
+    if (req.method === 'GET' && frameUi) {
+      const ui = await store.getCard(frameUi[1]).then(frameUiOf, () => null)
+      if (!ui) {
+        res.logFailures = false
+        return sendJson(res, 404, { error: msg`这张卡没有卡片界面代码` })
+      }
+      // Asked for by its version (frame-info's v): that address is always this code.
+      const cache = url.searchParams.get('v') === ui.v ? 'max-age=31536000, immutable' : 'no-cache'
+      res.writeHead(200, { 'content-type': 'text/javascript; charset=utf-8', 'cache-control': cache, 'access-control-allow-origin': '*' })
+      return res.end(ui.code)
     }
     const avatar = /^\/api\/cards\/([\w-]+)\/avatar$/.exec(url.pathname)
     if (req.method === 'GET' && avatar) {
@@ -2750,14 +2874,22 @@ export function createApp({ dataRoot, proxy, onShutdown, idleExitMs = 0, edition
     }
     const cgPicture = /^\/api\/cgs\/([\w-]+)\/([\w.-]+)$/.exec(url.pathname)
     if (req.method === 'GET' && cgPicture) {
-      const found = await cardCgs.readPicture(cgPicture[1], cgPicture[2])
+      const found = await cardCgs.pictureFile(cgPicture[1], cgPicture[2])
       if (!found) return sendJson(res, 404, { error: msg`没有这张 CG` })
-      res.writeHead(200, { 'content-type': found.type, 'cache-control': 'max-age=31536000, immutable' })
-      return res.end(found.data)
+      // 动态 CG: a video is asked for in pieces (Safari will have nothing else).
+      return sendPiece(req, res, found)
     }
     const lookPicture = /^\/api\/look\/([\w-]+)\/([\w.-]+)$/.exec(url.pathname)
     if (req.method === 'GET' && lookPicture) {
       const found = await lookPictures.readPicture(lookPicture[1], lookPicture[2])
+      res.writeHead(200, { 'content-type': found.type, 'cache-control': 'max-age=31536000, immutable' })
+      return res.end(found.data)
+    }
+    // 界面图: by its file's name, as the card's frames and the 游戏菜单 ask for it.
+    const cardImage = /^\/api\/images\/([\w-]+)\/([\w.-]+)$/.exec(url.pathname)
+    if (req.method === 'GET' && cardImage) {
+      const found = await cardImages.readPicture(cardImage[1], cardImage[2])
+      if (!found) return sendJson(res, 404, { error: msg`没有这张界面图` })
       res.writeHead(200, { 'content-type': found.type, 'cache-control': 'max-age=31536000, immutable' })
       return res.end(found.data)
     }
@@ -2799,6 +2931,20 @@ export function createApp({ dataRoot, proxy, onShutdown, idleExitMs = 0, edition
         res.writeHead(200, { 'content-type': themePicture[3] === 'webp' ? 'image/webp' : 'image/png', 'cache-control': 'max-age=86400' })
         return res.end(data)
       } catch {
+        return sendJson(res, 404, { error: msg`没有这个文件` })
+      }
+    }
+    // 游戏规则的音效 (web/game-sound.js): the recordings and their list, shipped in web/sounds/.
+    const soundFile = /^\/sounds\/([a-z0-9-]+\.(json|mp3|m4a|ogg))$/.exec(url.pathname)
+    if (req.method === 'GET' && soundFile) {
+      const type = { json: 'application/json; charset=utf-8', mp3: 'audio/mpeg', m4a: 'audio/mp4', ogg: 'audio/ogg' }[soundFile[2]]
+      try {
+        const data = await readFile(path.join(WEB_ROOT, 'sounds', soundFile[1]))
+        // The list may change with a version; a recording is kept a day.
+        res.writeHead(200, { 'content-type': type, 'cache-control': soundFile[2] === 'json' ? 'no-cache' : 'max-age=86400' })
+        return res.end(data)
+      } catch {
+        res.logFailures = false
         return sendJson(res, 404, { error: msg`没有这个文件` })
       }
     }
@@ -3165,6 +3311,12 @@ export function createApp({ dataRoot, proxy, onShutdown, idleExitMs = 0, edition
     if (req.method === 'POST' && outfitDraw) {
       const body = await readBody(req)
       return sendJson(res, 200, await scenes.drawOutfit(outfitDraw[1], outfitDraw[2], outfitDraw[3], cancelOnClose(), drawChoiceOf(body)))
+    }
+    // 立绘微动 (plans/33): a 立绘's head and shoulders with the eyes closed or half closed, for the page to paste back.
+    const eyesEdit = /^\/api\/cards\/([\w-]+)\/sprites\/([\w-]+)\/live\/eyes$/.exec(url.pathname)
+    if (req.method === 'POST' && eyesEdit) {
+      const body = await readBody(req)
+      return sendJson(res, 200, await media.editEyes(eyesEdit[1], eyesEdit[2], { state: String(body.state ?? ''), crop: body.crop }, cancelOnClose(), drawChoiceOf(body.choice ?? body)))
     }
     const expressionDraw = /^\/api\/cards\/([\w-]+)\/sprites\/([\w-]+)\/expressions\/(\w+)\/draw$/.exec(url.pathname)
     if (req.method === 'POST' && expressionDraw) {

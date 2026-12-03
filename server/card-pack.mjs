@@ -8,6 +8,7 @@
 //   stickers/<file>        表情包 (stickers.mjs), each cast member's
 //   foes/<file>            the rule book's 敌人图   look/<file>      定制外观的图 (look-pictures.mjs)
 //   skills/<file>          the rule book's 技能图 (技能特写)
+//   images/<file>          界面图 (card-images.mjs): the card's own pictures by name, for its interface
 // 游戏规则设置 (the rule book) is a part too: ticked, it is in the card file as always and in the manifest, so an
 // import over a card that has rules of its own takes the pack's; not ticked, the card file goes without it.
 // Which of these go is the player's pick (PARTS). 正则集 attached to the card go as sets and are attached again;
@@ -23,13 +24,16 @@ import { cleanCardMedia } from './media.mjs'
 import { cleanScripts } from './regex.mjs'
 import { isRosterId } from './roster.mjs'
 import { MAX_SKILL_PICTURES } from '../web/shared/game/sheet.js'
-import { readCgs } from './card-cgs.mjs'
+import { MAX_CG_VIDEO_BYTES, cgKind, readCgs } from './card-cgs.mjs'
 import { readStickers } from './stickers.mjs'
+import { readCardImages } from './card-images.mjs'
+import { IMAGE_FILE, MAX_IMAGE_BYTES, cleanImageIndex } from '../web/shared/card-images.js'
 import { cleanPack } from '../web/shared/stickers.js'
 import { httpError, readJsonFile, writeJson } from './store.mjs'
 import { msg } from './i18n.mjs'
 import { crcOf, zipParts } from './update/zip.mjs'
 import { EXPRESSIONS } from '../web/shared/stage.js'
+import { cleanLive } from '../web/shared/sprite-live.js'
 import { zipData, zipEntries } from '../web/shared/zip.js'
 
 export const PACK_FORMAT = 'cicatavern-card-pack'
@@ -38,7 +42,7 @@ export const PACK_MANIFEST = 'cicatavern-pack.json'
  * What can be ticked, in the order shown. 立绘和表情 belong to roster entries, so they take the roster along; 敌人图
  * and 技能图 belong to the rule book's foes and skills, so they take the rules.
  */
-export const PARTS = ['roster', 'sprites', 'scenes', 'cgs', 'stickers', 'cover', 'look', 'rules', 'foes', 'skills', 'regex', 'settings']
+export const PARTS = ['roster', 'sprites', 'scenes', 'cgs', 'stickers', 'cover', 'look', 'images', 'rules', 'foes', 'skills', 'regex', 'settings']
 export const MAX_PACK = 500 * 1024 * 1024
 const MAX_ENTRIES = 4000
 const MAX_MANIFEST = 8 * 1024 * 1024
@@ -48,6 +52,8 @@ const MAX_REF = 15 * 1024 * 1024
 const MAX_SCENES = 200
 const MAX_SETS = 20
 const FILE = /^[\w-]{1,64}\.(png|jpg|webp)$/
+// 动态 CG (plans/29): a CG group's short videos go in the pack beside its pictures.
+const CG_FILE = /^[\w-]{1,64}\.(png|jpg|webp|mp4|webm)$/
 const STICKER_FILE = /^[\w-]{1,64}\.(png|jpg|webp|gif)$/
 const MAX_STICKER = 8 * 1024 * 1024
 const ENTRY = /^[\w-]{1,40}$/
@@ -72,8 +78,9 @@ export function cleanParts(include) {
  * @param rulebooks - createRulebooks(): the bestiary's pictures.
  * @param regex - createRegex(): 正则集 made and attached.
  * @param look - createLookPictures(): the pictures a 定制外观 names.
+ * @param images - createCardImages(): the card's 界面图.
  */
-export function createCardPacks(store, { rulebooks, regex, look = null, cgs = null }) {
+export function createCardPacks(store, { rulebooks, regex, look = null, cgs = null, images = null }) {
   const cardDir = cardId => path.dirname(store.avatarPath(cardId))
   const at = (cardId, ...parts) => path.join(cardDir(cardId), ...parts)
 
@@ -101,20 +108,34 @@ export function createCardPacks(store, { rulebooks, regex, look = null, cgs = nu
     const expressions = {}
     const outfits = {}
     const spriteFiles = []
+    let spriteCount = 0
+    // A picture with the 立绘微动 extra pictures it has (plans/31), each a file beside it.
     const take = async value => {
       if (!FILE.test(value?.file ?? '')) return null
       const file = await picture(`sprites/${value.file}`, at(cardId, 'sprites', value.file))
-      if (file) spriteFiles.push(file)
-      return file ? value : null
+      if (!file) return null
+      spriteFiles.push(file)
+      spriteCount++
+      const { live: _live, ...rest } = value
+      const live = {}
+      for (const [kind, name] of Object.entries(cleanLive(value.live) ?? {})) {
+        const extra = await picture(`sprites/${name}`, at(cardId, 'sprites', name))
+        if (!extra) continue
+        spriteFiles.push(extra)
+        live[kind] = name
+      }
+      return Object.keys(live).length ? { ...rest, live } : rest
     }
     for (const [id, sprite] of Object.entries(record(kept?.sprites))) {
-      if (ids.has(id) && (await take(sprite))) sprites[id] = sprite
+      const taken = ids.has(id) ? await take(sprite) : null
+      if (taken) sprites[id] = taken
     }
     for (const [id, faces] of Object.entries(record(kept?.expressions))) {
       if (!ids.has(id)) continue
       const own = {}
       for (const [name, face] of Object.entries(record(faces))) {
-        if (EXPRESSIONS.includes(name) && name !== 'neutral' && (await take(face))) own[name] = face
+        const taken = EXPRESSIONS.includes(name) && name !== 'neutral' ? await take(face) : null
+        if (taken) own[name] = taken
       }
       if (Object.keys(own).length) expressions[id] = own
     }
@@ -122,12 +143,12 @@ export function createCardPacks(store, { rulebooks, regex, look = null, cgs = nu
     for (const entry of media.roster) {
       const own = {}
       for (const item of entry.wardrobe ?? []) {
-        const drawn = record(record(kept?.outfits)[entry.id])[item.id]
-        if (await take(drawn)) own[item.id] = drawn
+        const taken = await take(record(record(kept?.outfits)[entry.id])[item.id])
+        if (taken) own[item.id] = taken
       }
       if (Object.keys(own).length) outfits[entry.id] = own
     }
-    if (spriteFiles.length) found.sprites = { count: spriteFiles.length, files: spriteFiles, sprites, expressions, outfits }
+    if (spriteFiles.length) found.sprites = { count: spriteCount, files: spriteFiles, sprites, expressions, outfits }
 
     const listed = (await readJsonFile(at(cardId, 'scenes.json'), null))?.scenes
     const scenes = []
@@ -145,7 +166,7 @@ export function createCardPacks(store, { rulebooks, regex, look = null, cgs = nu
     for (const group of await readCgs(store.dirs, cardId)) {
       const pictures = []
       for (const item of Array.isArray(group?.pictures) ? group.pictures : []) {
-        const file = FILE.test(item?.file ?? '') ? await picture(`cgs/${item.file}`, at(cardId, 'cgs', item.file)) : null
+        const file = CG_FILE.test(item?.file ?? '') ? await picture(`cgs/${item.file}`, at(cardId, 'cgs', item.file)) : null
         if (!file) continue
         cgFiles.push(file)
         pictures.push(item.file)
@@ -181,6 +202,17 @@ export function createCardPacks(store, { rulebooks, regex, look = null, cgs = nu
       pictures[item.token] = item.item
     }
     if (lookFiles.length) found.look = { count: lookFiles.length, files: lookFiles, pictures }
+
+    // 界面图: { name: file } in the manifest, the files under images/.
+    const named = {}
+    const imageFiles = []
+    for (const [name, kept] of Object.entries(await readCardImages(store.dirs, cardId))) {
+      const file = await picture(`images/${kept}`, at(cardId, 'images', kept))
+      if (!file) continue
+      imageFiles.push(file)
+      named[name] = kept
+    }
+    if (imageFiles.length) found.images = { count: imageFiles.length, files: imageFiles, images: named }
 
     // The book as it travels (no pictures); null for a card that never had one.
     const rules = await rulebooks.portable(cardId).catch(() => null)
@@ -258,6 +290,7 @@ export function createCardPacks(store, { rulebooks, regex, look = null, cgs = nu
       ...(has('stickers') ? { stickers: found.stickers.packs } : {}),
       ...(has('cover') ? { cover: true } : {}),
       ...(has('look') ? { look: found.look.pictures } : {}),
+      ...(has('images') ? { images: found.images.images } : {}),
       ...(has('rules') ? { rules: found.rules.rules } : {}),
       ...(has('foes') ? { foes: found.foes.foes } : {}),
       ...(has('skills') ? { skills: found.skills.skills } : {}),
@@ -323,12 +356,12 @@ export function createCardPacks(store, { rulebooks, regex, look = null, cgs = nu
   /**
    * What a pack brought, put on a card just imported from its card file. What the card already has under the same
    * id or name (a version updated in place) gives way to the pack's; the rest of what it has stays.
-   * → what arrived: { roster, sprites, scenes, cover, look, rules, foes, skills, regexSets, settings }
+   * → what arrived: { roster, sprites, scenes, cover, look, images, rules, foes, skills, regexSets, settings }
    */
   async function restore(cardId, pack) {
     const { manifest, file } = pack
     const parts = new Set(cleanParts(manifest.parts))
-    const arrived = { roster: 0, sprites: 0, scenes: 0, cgs: 0, stickers: 0, cover: false, look: 0, rules: false, foes: 0, skills: 0, regexSets: 0, settings: false }
+    const arrived = { roster: 0, sprites: 0, scenes: 0, cgs: 0, stickers: 0, cover: false, look: 0, images: 0, rules: false, foes: 0, skills: 0, regexSets: 0, settings: false }
     const image = async (name, max, kinds = ['png', 'jpg', 'webp']) => {
       const data = await file(name, max)
       return data && kinds.includes(imageKind(data)) ? data : null
@@ -375,7 +408,15 @@ export function createCardPacks(store, { rulebooks, regex, look = null, cgs = nu
         if (!data) return null
         await put('sprites', value.file, data)
         arrived.sprites++
-        return { file: value.file, updatedAt: clip(value.updatedAt, 40), backend: clip(value.backend, 40), source: clip(value.source, 20), ...(value.looks ? { looks: clip(value.looks, 2000) } : {}), ...(value.outfit ? { outfit: clip(value.outfit, 2000) } : {}) }
+        // 立绘微动 (plans/31): the extra pictures that came, checked like the picture.
+        const live = {}
+        for (const [kind, name] of Object.entries(cleanLive(value.live) ?? {})) {
+          const extra = await image(`sprites/${name}`, MAX_PICTURE)
+          if (!extra) continue
+          await put('sprites', name, extra)
+          live[kind] = name
+        }
+        return { file: value.file, updatedAt: clip(value.updatedAt, 40), backend: clip(value.backend, 40), source: clip(value.source, 20), ...(value.looks ? { looks: clip(value.looks, 2000) } : {}), ...(value.outfit ? { outfit: clip(value.outfit, 2000) } : {}), ...(Object.keys(live).length ? { live } : {}) }
       }
       for (const [id, sprite] of Object.entries(record(manifest.sprites))) {
         if (!ids.has(id)) continue
@@ -426,8 +467,8 @@ export function createCardPacks(store, { rulebooks, regex, look = null, cgs = nu
       for (const group of manifest.cgs) {
         const pictures = []
         for (const file of Array.isArray(group?.pictures) ? group.pictures : []) {
-          const data = FILE.test(file ?? '') ? await image(`cgs/${file}`, MAX_PICTURE) : null
-          if (data) pictures.push(data)
+          const data = CG_FILE.test(file ?? '') ? await pack.file(`cgs/${file}`, /\.(mp4|webm)$/.test(file) ? MAX_CG_VIDEO_BYTES : MAX_PICTURE) : null
+          if (data && cgKind(data)) pictures.push(data)
         }
         arrived.cgs += (await cgs.bring(cardId, [{ name: clip(group?.name, 40), aliases: Array.isArray(group?.aliases) ? group.aliases : [], note: clip(group?.note, 80), motion: typeof group?.motion === 'string' ? group.motion : undefined, pictures }])).pictures
       }
@@ -476,6 +517,16 @@ export function createCardPacks(store, { rulebooks, regex, look = null, cgs = nu
         if (data) entries.push({ token, data, item })
       }
       arrived.look = await look.unpack(cardId, entries)
+    }
+
+    // 界面图: the pack's set takes the place of the one the card has (a newer version's own, or one inherited).
+    if (parts.has('images') && images && manifest.images && typeof manifest.images === 'object' && !Array.isArray(manifest.images)) {
+      const entries = []
+      // Read one at a time as each is written (images.replace), not all held at once.
+      for (const [name, picture] of Object.entries(cleanImageIndex(manifest.images))) {
+        if (IMAGE_FILE.test(picture)) entries.push({ name, read: () => image(`images/${picture}`, MAX_IMAGE_BYTES) })
+      }
+      arrived.images = await images.replace(cardId, entries)
     }
 
     if (parts.has('rules') && manifest.rules && typeof manifest.rules === 'object' && !Array.isArray(manifest.rules)) {

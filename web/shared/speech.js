@@ -7,6 +7,24 @@
 const QUOTE = /“[^”]*”|「[^」]*」|『[^』]*』|"[^"\n]*"/g
 const SENTENCE_END = /(?<=[。！？!?…~～♪])/
 const SPEAKABLE = /[\p{L}\p{N}]/u
+// A quote that names something rather than says it (「对不住」三个字, 写着「青川」, 所谓「江湖」的): short, nothing
+// in it but words, and inside a sentence: right after a word that is not one of saying, or followed by what tells
+// of words (几个字, 的, 和). It stays with the narration around it.
+const MENTION_MAX = 12
+const MENTION_INSIDE = /[\s　]*$/
+const SAYING = /(?:说|道|问|答|喊|嚷|吼|骂|笑|叹|应|念|唤|叫|嘟囔|嘀咕|低语|开口|吩咐|回|喝)$/
+const WORDS_ABOUT = /^[\s　]*(?:[一二两三四五六七八九十几数]+[个行]?[大小]?字|[一二两三四五六七八九十几数]+个|几个|这[几两三]?个?字|二字|一词|一句|的|之|等|和|与|、|这[个些]|那[个些]|两个|字样|几字)/
+const PUNCTUATED = /[。！？!?…~～，,、；;：:—.]/
+const WORD_BEFORE = /[A-Za-z0-9\u3400-\u9fff\uf900-\ufaff]$/
+const NAMING = /(?:名叫|叫做|唤作|称作|称为|名为|号称)$/
+
+function isMention(source, start, end) {
+  const said = source.slice(start + 1, end - 1)
+  if (!said.trim() || said.length > MENTION_MAX || PUNCTUATED.test(said)) return false
+  const before = source.slice(Math.max(0, start - 8), start).replace(MENTION_INSIDE, '')
+  if (WORD_BEFORE.test(before) && (NAMING.test(before) || !SAYING.test(before))) return true
+  return WORDS_ABOUT.test(source.slice(end, end + 8))
+}
 
 /** The sources set up to read now, by id (/api/media/voices): a bridge that does not answer is not one. */
 export const readyVoiceSources = sources => (sources ?? []).filter(source => source.configured && source.ok !== false).map(source => source.id)
@@ -90,6 +108,8 @@ export function speechChunks(text, { narration = true, max = 100, tags = false, 
   let last = 0
   for (const match of source.matchAll(QUOTE)) {
     if (match.index < last) continue
+    // Named, not said: read with the narration, by the narrator or not at all.
+    if (isMention(source, match.index, match.index + match[0].length)) continue
     if (match.index > last) runs.push({ kind: 'narration', text: source.slice(last, match.index) })
     last = match.index + match[0].length
     const voiceTag = VOICE_AFTER.exec(source.slice(last))

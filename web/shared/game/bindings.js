@@ -4,7 +4,12 @@
 import { getPath, isDescribed, unwrap } from '../vars.js'
 
 /** The fields a variable can stand for. */
-export const BINDABLE = ['life', 'maxLife', 'energy', 'maxEnergy', 'sanity', 'level', 'rank', 'money', 'things', 'quests', 'party']
+// `money2`: a second kind of money (红尘的银两 and 云阙的灵石), shown beside the first under the card's own name for it.
+// `plight` and `brands` (plans/29): the 处境 and 印记 a 缠斗 left, as { name: 层 }; `falls`: how often each 印记 was given in
+// to, { name: 次 }. The rules write them, the card may change them.
+// `heroes` and `hero` (群像, plans/30): the other heroes' rows of the card's variables ({ name: what the one played keeps
+// in theirs }), and the name of the one played. Only the rules move those.
+export const BINDABLE = ['life', 'maxLife', 'energy', 'maxEnergy', 'sanity', 'level', 'rank', 'money', 'money2', 'things', 'quests', 'party', 'plight', 'brands', 'falls', 'heroes', 'hero']
 
 const NAME_KEYS = ['name', '名称', '名字', '物品', '道具', 'title', '标题']
 const COUNT_KEYS = ['count', '数量', '个数', 'num']
@@ -195,6 +200,9 @@ export function variablePaths(state) {
 }
 
 const GUESSES = {
+  plight: /^(处境|plight)$/i,
+  brands: /^(印记|brands?)$/i,
+  falls: /^(沉沦|沉沦次数|falls?)$/i,
   maxLife: /^\$?(最大|max).*(生命|血量|气血|hp|体力|耐力)|(生命|血量|气血|体力|耐力)上限$/i,
   maxEnergy: /^\$?(最大|max).*(气力|内力|法力|灵力|精力|mp|真气)|(气力|内力|法力|灵力|精力|真气)上限$/i,
   life: /^(生命|生命值|血量|气血|hp|体力|耐力)$/i,
@@ -207,10 +215,10 @@ const GUESSES = {
   quests: /^(任务|主线|支线|目标)$/,
 }
 const PLAYER_ROOT = /^(主角|玩家|user|player|你)(\.|$)/i
-const LIST_ONES = new Set(['things', 'quests', 'party'])
+const LIST_ONES = new Set(['things', 'quests', 'party', 'plight', 'brands', 'falls', 'heroes'])
 
 /** Whether a variable of this kind can stand for a field. */
-export const fitsField = (field, kind) => (LIST_ONES.has(field) ? kind !== 'number' : kind === (field === 'rank' ? 'words' : 'number'))
+export const fitsField = (field, kind) => (LIST_ONES.has(field) ? kind !== 'number' : kind === (field === 'rank' || field === 'hero' ? 'words' : 'number'))
 
 /** Which variables look like which fields, by their names; the player's own first. */
 export function guessBindings(state) {
@@ -221,6 +229,9 @@ export function guessBindings(state) {
     const found = ranked.find(item => name.test(item.path.split('.').at(-1)) && fitsField(field, item.kind))
     if (found) out[field] = found.path
   }
+  // A second variable that reads as money is the second kind of it: the player's own, as with the first.
+  const second = out.money ? ranked.find(item => item.path !== out.money && GUESSES.money.test(item.path.split('.').at(-1)) && fitsField('money2', item.kind) && PLAYER_ROOT.test(item.path) === PLAYER_ROOT.test(out.money)) : null
+  if (second) out.money2 = second.path
   return out
 }
 

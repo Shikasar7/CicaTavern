@@ -131,6 +131,26 @@ test('the home-screen app: icons and manifest for anyone; its start address carr
   assert.equal(wrong.start_url, '/')
 })
 
+test("SillyTavern's script.js for a card's script: isGenerating, open without the key, to a frame of no origin", async t => {
+  const root = await mkdtemp(path.join(tmpdir(), 'tavern-presence-'))
+  const app = createApp({ dataRoot: root, proxy: 'off', edition: 'release', accessToken: 'k'.repeat(32) })
+  const server = await app.listen({ port: 0, listen: 'lan', host: '127.0.0.1' })
+  t.after(async () => {
+    app.network.stop()
+    server.closeAllConnections?.()
+    server.close()
+    await rm(root, { recursive: true, force: true })
+  })
+  const base = `http://127.0.0.1:${server.address().port}`
+  const res = await fetch(`${base}/script.js`, { headers: { origin: 'null' } })
+  assert.equal(res.status, 200)
+  assert.match(res.headers.get('content-type'), /text\/javascript/)
+  assert.equal(res.headers.get('access-control-allow-origin'), '*', 'a sandboxed frame may import it')
+  assert.match(await res.text(), /export function isGenerating\(/)
+  assert.equal((await fetch(`${base}/api/cards`)).status, 401, 'the rest still asks for the key')
+  assert.equal((await fetch(`${base}/global-scripts.js`)).headers.get('access-control-allow-origin'), null, 'only this file')
+})
+
 test('unlocking with the key takes a few bytes: a big body is refused, not held in memory', async t => {
   const root = await mkdtemp(path.join(tmpdir(), 'tavern-presence-'))
   const key = 'k'.repeat(32)

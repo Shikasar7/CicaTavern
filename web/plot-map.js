@@ -16,11 +16,49 @@ const svg = (tag, attrs = {}, children = []) => {
 }
 const ENDING_NAMES = () => ({ good: t`圆满结局`, normal: t`结局`, sad: t`遗憾结局`, hidden: t`隐藏结局` })
 const clipTitle = title => (title.length > 8 ? `${title.slice(0, 7)}…` : title)
+// About how wide a label is drawn (12px; a Chinese character is as wide as the font is tall, Latin about half that).
+const labelWidth = (text, size = 12) => [...text].reduce((sum, char) => sum + (char.charCodeAt(0) < 0x2000 ? size * 0.6 : size), 0)
 // More scenes on the main line than this: the chapters but the one now start folded.
 const FOLD_AT = 12
 // The chapters folded, by plot, while the page is open (the map is drawn anew at each change of the chat).
 const foldKept = new Map()
 const phone = matchMedia('(max-width: 560px)')
+
+/**
+ * A yes-or-no question in the page's own window (the browser's confirm says 「网址为 http://127.0.0.1 的网页显示」 on a
+ * phone, in the system's look). → true for `yes`; false for 取消, Esc or a tap beside it.
+ */
+export function askYes(el, question, { yes = t`确定`, no = t`取消` } = {}) {
+  return new Promise(resolve => {
+    const box = el('dialog', { class: 'dialog ask-yes' })
+    let done = false
+    const finish = value => {
+      if (done) return
+      done = true
+      if (box.open) box.close()
+      box.remove()
+      resolve(value)
+    }
+    box.addEventListener('cancel', event => {
+      event.preventDefault()
+      finish(false)
+    })
+    box.addEventListener('close', () => finish(false))
+    // The backdrop's clicks come to the dialog too: outside its box.
+    box.addEventListener('click', event => {
+      const r = box.getBoundingClientRect()
+      if (event.target === box && (event.clientX < r.left || event.clientX > r.right || event.clientY < r.top || event.clientY > r.bottom)) finish(false)
+    })
+    const ok = el('button', { type: 'button', class: 'btn small primary', text: yes, onclick: () => finish(true) })
+    box.append(
+      el('p', { class: 'ask-yes-text', text: question }),
+      el('div', { class: 'row end' }, [el('button', { type: 'button', class: 'btn small', text: no, onclick: () => finish(false) }), ok]),
+    )
+    document.body.append(box)
+    box.showModal()
+    ok.focus()
+  })
+}
 
 /**
  * The map of a chat's plot (chatView().plot) as an element.
@@ -46,7 +84,7 @@ export function plotMap(view, { el, guard, onJump, onSpoiler, path = null, onBra
         type: 'button', class: 'btn small', text: name, 'aria-pressed': String(id === spoiler),
         onclick: guard(async () => {
           if (id === spoiler) return
-          if ((spoiler === 'blind' || (spoiler === 'outline' && id === 'all')) && !confirm(t`切到「${name}」会看到还没走到的内容，确定吗？`)) return
+          if ((spoiler === 'blind' || (spoiler === 'outline' && id === 'all')) && !(await askYes(el, t`切到「${name}」会看到还没走到的内容，确定吗？`, { yes: t`切换` }))) return
           await onSpoiler(id)
         }),
       }))),
@@ -98,7 +136,20 @@ export function plotMap(view, { el, guard, onJump, onSpoiler, path = null, onBra
   }
 
   function pictureOf(plot, map) {
-    const picture = svg('svg', { class: 'pm-svg', viewBox: `0 0 ${map.width} ${map.height}`, width: map.width, height: map.height, role: 'img', 'aria-label': t`路线图` })
+    // As wide as the labels reach, not only the points: beside the line they went past the edge and were cut to a
+    // character (a blind map is one point wide).
+    const reach = [[0, map.width]]
+    for (const node of map.nodes) {
+      const label = nodeInfo(plot, node)
+      const text = sceneOf(plot, node.id)?.folded ? label.label : clipTitle(label.label)
+      const wide = labelWidth(text) + (node.id === progress.at ? 2 : 0)
+      reach.push(blind || node.main ? [node.x - 16, node.x + 14 + wide] : [node.x - wide / 2, node.x + wide / 2])
+    }
+    for (const label of map.labels ?? []) reach.push([label.x - labelWidth(t`支线 · ${label.text}`, 11) / 2, label.x + labelWidth(t`支线 · ${label.text}`, 11) / 2])
+    const left = Math.floor(Math.min(...reach.map(([from]) => from)) - 8)
+    const right = Math.ceil(Math.max(...reach.map(([, to]) => to)) + 8)
+    const wide = right - left
+    const picture = svg('svg', { class: 'pm-svg', viewBox: `${left} 0 ${wide} ${map.height}`, width: wide, height: map.height, role: 'img', 'aria-label': t`路线图` })
     const isWalked = nodeInfo(plot, {}).isWalked
     const seenFrom = id => progress.seen.includes(id) || sideSeen(id) || Boolean(sceneOf(plot, id)?.members?.some(member => progress.seen.includes(member)))
     // Lines first, under the scenes.
@@ -152,7 +203,7 @@ export function plotMap(view, { el, guard, onJump, onSpoiler, path = null, onBra
     // Opened at the scene now.
     requestAnimationFrame(() => {
       if (!current || !scroller) return
-      scroller.scrollLeft = Math.max(0, current.x - scroller.clientWidth / 2)
+      scroller.scrollLeft = Math.max(0, current.x - left - scroller.clientWidth / 2)
       scroller.scrollTop = Math.max(0, current.y - scroller.clientHeight / 2)
     })
     return scroller
@@ -205,13 +256,13 @@ export function plotMap(view, { el, guard, onJump, onSpoiler, path = null, onBra
         type: 'button', class: 'btn small', text: progress.sides?.[scene.side]?.at === id ? t`支线现在在这一段` : t`让支线走到这一段`, disabled: progress.sides?.[scene.side]?.at === id,
         onclick: guard(async () => {
           const name = (copy.sides ?? []).find(side => side.id === scene.side)?.name ?? ''
-          if (!confirm(t`下一轮支线「${name}」走到「${seen === 'none' ? t`？` : scene.title}」？主线不变。`)) return
+          if (!(await askYes(el, t`下一轮支线「${name}」走到「${seen === 'none' ? t`？` : scene.title}」？主线不变。`))) return
           await onJump(id)
         }),
       }) : el('button', {
         type: 'button', class: 'btn small', text: t`跳到这一幕`,
         onclick: guard(async () => {
-          if (!confirm(t`下一轮直接从「${seen === 'none' ? t`？` : scene.title}」开始？没演完的要点会跳过。`)) return
+          if (!(await askYes(el, t`下一轮直接从「${seen === 'none' ? t`？` : scene.title}」开始？没演完的要点会跳过。`, { yes: t`跳过去` }))) return
           await onJump(id)
         }),
       }),

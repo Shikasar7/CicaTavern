@@ -7,6 +7,18 @@
 const pl = (n, one, many) => `${n} ${Number(String(n).replace(/,/g, '')) === 1 ? one : many}`
 
 export default {
+  // 立绘微动 (scenes.mjs setLive)
+  "没有这种图": "no such picture",
+  "先要有这张立绘": "this sprite has to exist first",
+  "做微动的时候这张图换掉了，做好的没存：再做一次": "the picture was replaced while its live motion was being made, so nothing was saved: make it again",
+  // 立绘微动 made in the app (media.mjs editEyes)
+  "{0} 不能照着图改，换一个能改图的模型或画图方式": "{0} can't edit a picture; pick a model or drawing method that can",
+  "没有这种眼睛": "no such eye state",
+  "头像要是 PNG、JPG 或 WebP": "the head picture must be PNG, JPG or WebP",
+  "图片太大了（12 MB 以内）": "the picture is too large (12 MB at most)",
+  "这种画图方式不能照着图改，做不了眨眼；在「配图与朗读」里换一个能改图的（OpenAI 兼容、Gemini、带参考图的 ComfyUI 工作流）": "this drawing method can't edit a picture, so it can't make blinking; in Pictures & voice pick one that can (OpenAI-compatible, Gemini, a ComfyUI workflow with a reference picture)",
+  "{0} 返回的不是图片": "{0} didn't return a picture",
+  "改眼睛超过 {0} 秒没有回来": "the eye edit didn't come back within {0} seconds",
   // ─── http.mjs, forge/ ──────────────────────────────────────────────────
   // 备份与换设备 (backup.mjs)
   "导出备份": "Exporting a backup",
@@ -161,6 +173,11 @@ export default {
   "zip 目录损坏": "The zip's directory is corrupt",
   "zip 压缩方式 {0} 不认识": "Unknown zip compression method {0}",
   "NovelAI 令牌格式不对：在 NovelAI 网页「设置 → Account → Get Persistent API Token」复制（pst- 开头）": "The NovelAI token doesn't look right: copy it from \"Settings → Account → Get Persistent API Token\" on the NovelAI website (it starts with pst-)",
+  "生图接口地址要写成 http:// 或 https:// 开头的网址，写到 /v1 为止": "The image API address must start with http:// or https:// and go up to /v1",
+  "生图接口地址里不要带账号密码，密钥填在 API Key 里": "Leave the account and password out of the image API address; put the key in API Key",
+  "生图接口的 API Key 格式不对：只能是一串不带空格的字母、数字和符号": "The image API key doesn't look right: it should be one run of letters, digits and symbols without spaces",
+  "先填生图接口的地址，再填它的 API Key": "Enter the image API address first, then its API key",
+  "还没填生图接口的地址：在「配图与朗读」里填": "No image API address yet: enter one in Pictures & voice",
   "还没选写画面提示词的辅助模型：在「配图与朗读」里选一个供应商的模型": "No helper model picked for writing image prompts: pick a provider's model in \"Pictures & voice\"",
   "对话模型没有写出提示词，可以「重写」，或改用辅助模型": "The chat model didn't write a prompt. Try \"Rewrite\", or switch to the helper model",
   "这段剧情是 Claude 订阅写的，借不了它的上下文，这次用辅助模型写。": "This part of the story was written with the Claude subscription, so its context can't be borrowed; the helper model wrote the prompt this time.",
@@ -544,6 +561,9 @@ export default {
   "先在「模型」里填一个模型 ID（比如 {0}），用它检查连接": "Write a model ID under Models first ({0}, say): the connection is checked with it",
   "{0} 拒绝了请求：API Key 无效或没有权限。（{1}）": "{0} rejected the request: the API key is invalid or lacks permission. ({1})",
   "{0} 返回 404：检查 Base URL 和接口类型，或者模型 ID 是否写对。（{1}）": "{0} returned 404: check the Base URL and API type, and that the model ID is spelled correctly. ({1})",
+  "{0} 返回的是网页，不是接口的回答（{1}）：请求打到了它的网站上，没进 API。多半是 Base URL 末尾少了 /v1，OpenAI 兼容的地址一般写成 https://域名/v1；也可能填成了网站地址（有的中转站 API 是另一个域名），照它的文档核对。（{2}）": "{0} answered with a web page, not the API's reply ({1}): the request reached its web site, not the API. Most likely the Base URL is missing /v1 at the end: an OpenAI-compatible address is usually written https://domain/v1. Or it's the site's address (some relays have the API on another domain): check it against their docs. ({2})",
+  "{0} 返回的是网页，不是接口的回答（{1}）：请求打到了它的网站上，没进 API。多半是 Base URL 填成了网站地址（有的中转站 API 是另一个域名），或者接口类型选错了，照它的文档核对。（{2}）": "{0} answered with a web page, not the API's reply ({1}): the request reached its web site, not the API. Most likely the Base URL is the site's address (some relays have the API on another domain), or the API type is wrong: check it against their docs. ({2})",
+  "{0} 返回 405（这个地址不接受这种请求）：检查 Base URL 和接口类型。（{1}）": "{0} returned 405 (this address doesn't take this kind of request): check the Base URL and API type. ({1})",
   "{0} 这个 Key 今天的额度用完了（429），约 {1}后恢复。换一个 Key，或者给它开通付费。（{2}）": "{0}: this key's quota for today has run out (429); it comes back in about {1}. Use another key, or turn on billing for it. ({2})",
   "{0} 这个 Key 今天的额度用完了（429）。换一个 Key，或者给它开通付费。（{1}）": "{0}: this key's quota for today has run out (429). Use another key, or turn on billing for it. ({1})",
   "{0} 一分钟内用得太多，被限流了（429），约 {1}后可以再发。别连着重试；每轮发得太长（上下文很大）也容易撞上，可以先压缩上下文。（{2}）": "{0} is limiting requests: too much in one minute (429). You can send again in about {1}. Don't retry over and over; very long turns (a large context) hit this limit too, so compacting the context helps. ({2})",
@@ -1116,9 +1136,10 @@ export default {
   "RisuAI 模块": "a RisuAI module",
   "RisuAI 触发脚本": "RisuAI trigger scripts",
   "CG 组要有名字": "A CG group needs a name",
-  "CG 要是 PNG、JPG 或 WebP": "A CG must be a PNG, JPG or WebP",
   "直连对话没有角色卡，存不了 CG": "A direct chat has no card to keep a CG in",
   "CG 太大（最多 12MB）": "The CG is too large (12 MB at most)",
+  "CG 要是 PNG、JPG、WebP，或者 MP4、WebM 短视频": "A CG must be a PNG, JPG or WebP, or a short MP4 or WebM video",
+  "CG 视频太大（最多 100MB）": "The CG video is too big (100 MB at most)",
   "没有这组 CG": "No such CG group",
   "CG 组太多了（最多 {0} 组），先删掉一些": "Too many CG groups ({0} at most): delete some first",
   "已经有叫「{0}」的 CG 组了": "There's already a CG group called \"{0}\"",
@@ -1126,6 +1147,7 @@ export default {
   "这组 CG 里没有这张": "That picture isn't in this CG group",
   "这个压缩包要在导入窗口里选好再导入": "Pick what to import from this zip in its import window first",
   "没有这张 CG": "No such CG",
+  "这张卡没有卡片界面代码": "This card has no interface code (@frame-ui)",
   // 选图 (http.mjs image/put, media.mjs putImage) and 图库's 卡的 CG (gallery.mjs)
   "卡的CG": "Card CGs",
   "敌人图鉴": "Bestiary",
@@ -1138,6 +1160,7 @@ export default {
   "技能图要是 PNG、JPG 或 WebP": "The skill picture must be PNG, JPG or WebP",
   "技能图太大（最多 12MB）": "The skill picture is too large (12 MB at most)",
   "没有这张技能图": "No such skill picture",
+  "没有这张界面图": "No such UI image",
   "规则里没有这个技能": "The rules don't have this skill",
   "{0} · {1} 没有写出技能图的提示词": "{0} · {1} didn't write a prompt for the skill picture",
   "这里要用供应商的模型：在顶栏选一个，或在「配图与朗读」里选一个辅助模型": "This needs a provider's model: pick one in the top bar, or a helper model under Pictures & voice",
@@ -1255,6 +1278,7 @@ export default {
   "这里调用不了模型": "The model can't be called here",
   "调用模型太频繁": "Calling the model too often",
   "没有这一章": "There is no such chapter",
+  "现在不能切磋：要开着完整的游戏规则，对手要在敌人图鉴里": "No spar now: it needs the game rules at the full level, and the opponent in the bestiary",
 }
 
 // Whole messages from the modules bin/launch.mjs loads on its own (store.mjs,

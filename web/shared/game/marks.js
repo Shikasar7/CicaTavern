@@ -5,6 +5,7 @@
 //   【战斗|灰狼×2:杂兵|狼王:精英】   a fight: at the end of a reply (no way round it), or of an action choice (the player's to take)
 //   【战斗|魔修长老:精英:远强】       how strong a foe is, after its tier: a word beside the player, or a rank of the card's
 //   【战斗|狼王:精英|开局:先手、狼王血60】   what the way in gives or costs: 先手 破绽 强化 被偷袭, 敌血70 (all of them) or 名字血60 (one)
+//   【战斗|白缨:精英|切磋】          a 切磋 (点到为止 too): a bout between friends, nothing of it lasts (encounter.js fightResult)
 //   【获得|铜钥匙×1】 【失去|伞】     things
 //   【任务|新|标题|一句话】 【任务|完成|标题】 【任务|失败|标题】
 //   【受伤|轻】 【恢复|中】           life outside a fight (轻 中 重)
@@ -14,6 +15,8 @@
 //   【晋升|筑基】                    the player has risen to a rank of the card's
 //   【进化|火芽兽|炎角兽】 【进化|炎角兽】   one of the party (or the player) has come to a 形态 of the card's
 //   【理智|中】 【理智|回复|轻】       the mind shaken or calmed, on a card that counts it (轻 中 重)
+//   【印记|沉沦|媚印】 【印记|淡去|媚印】   a 印记 the player has (plans/29): given in to of their own will, or eased by the story
+//   【视角|切换|苏晚】 【视角|苏晚】     群像 (plans/30): the story turns to another of its heroes, whom the player plays from then on
 // A mark that makes no sense stays in the text as it was: it may be the card's own. Numbers are never
 // the model's: it writes sizes and names, and the rules work out the rest.
 import { clampDc } from './dice.js'
@@ -22,7 +25,7 @@ import { REASONING, SELF_CHECK_BLOCK, asideBlocks, optionWords, otherChoices, ou
 
 // Models do write them in the wrong brackets (<检定|灵巧|DC12>): the page would swallow that as a tag, and the story would
 // stop with nothing to do. The kind and the bar are what tell it from anything else.
-const MARK = /(?:\*\*)?[【<\[［〖〔]\s*(检定|战斗|获得|失去|任务|受伤|恢复|学会|异常|晋升|理智|同伴|进化)\s*[|｜]\s*([^【】<>\[\]［］〖〗〔〕\n]{0,80}?)\s*[】>\]］〗〕](?:\*\*)?/g
+const MARK = /(?:\*\*)?[【<\[［〖〔]\s*(检定|战斗|获得|失去|任务|受伤|恢复|学会|异常|晋升|理智|同伴|进化|印记|视角)\s*[|｜]\s*([^【】<>\[\]［］〖〗〔〕\n]{0,80}?)\s*[】>\]］〗〕](?:\*\*)?/g
 // Where a mark is not the story's: the model's thinking (by any of its names, <think_mist~> too: REASONING), the
 // update blocks, the action choices, 写前自查 and 裁判表's judgment (they name the mark they are about to write), and a
 // preset's own blocks that are not the story (asideBlocks).
@@ -38,11 +41,15 @@ const QUEST = { 新: 'new', 完成: 'done', 失败: 'failed' }
 const SIZE = { 轻: 'light', 中: 'medium', 重: 'heavy' }
 const TIERS = { 杂兵: 'minion', 普通: 'normal', 精英: 'elite', 首领: 'boss' }
 const PARTY = { 加入: 'join', 入队: 'join', 离开: 'leave', 离队: 'leave', 负伤: 'hurt', 归队: 'back' }
+const VIEW = /^(切换|切到|转到|换到)$/
 
 const DEFAULT_DC = 12
 const MAX_FOES = 4
 const MAX_COUNT = 99
 const OPENING = /(?:^|[|｜])\s*开局\s*[:：](.*)$/
+// 切磋: a field of its own, anywhere in the mark (after 开局 too).
+const SPAR = /^\s*(?:切磋|点到为止)\s*$/
+const isSpar = field => SPAR.test(field)
 const OPENING_WORDS = [
   [/被偷袭|被伏击|中伏|中埋伏|措手不及|被包围|受制/, 'caught'],
   [/先手|偷袭|突袭|伏击|先发制人|出其不意/, 'first'],
@@ -119,9 +126,11 @@ function readMark(kind, body) {
   if (kind === '战斗') {
     // 开局 is the last field, and has the same separators the foes do: it is read apart from them.
     const cut = OPENING.exec(body)
-    const foes = readFoes(cut ? body.slice(0, cut.index) : body)
+    const head = (cut ? body.slice(0, cut.index) : body).split(/[|｜]/)
+    const spar = head.some(isSpar) || Boolean(cut && cut[1].split(/[|｜]/).some(isSpar))
+    const foes = readFoes(head.filter(field => !isSpar(field)).join('|'))
     const opening = cut ? readOpening(cut[1], foes) : null
-    return foes.length ? { kind: 'battle', foes, ...(opening ? { opening } : {}) } : null
+    return foes.length ? { kind: 'battle', foes, ...(opening ? { opening } : {}), ...(spar ? { spar: true } : {}) } : null
   }
   if (kind === '获得' || kind === '失去') {
     const { name, count } = counted(fields[0])
@@ -140,9 +149,17 @@ function readMark(kind, body) {
     const size = fields.slice(1).find(field => SIZE[field])
     return fields[0] ? { kind: 'ail', name: clip(fields[0]), stat: fields.slice(1).find(field => field && field !== size) ?? '', size: SIZE[size] ?? 'light' } : null
   }
+  if (kind === '印记') return (fields[0] === '沉沦' || fields[0] === '淡去') && fields[1] ? { kind: 'brand', act: fields[0] === '沉沦' ? 'fall' : 'ease', name: clip(fields[1]) } : null
   if (kind === '同伴') return PARTY[fields[0]] && fields[1] ? { kind: 'party', act: PARTY[fields[0]], name: clip(fields[1]) } : null
+  if (kind === '视角') return VIEW.test(fields[0]) ? (fields[1] ? { kind: 'view', name: clip(fields[1]) } : null) : fields[0] ? { kind: 'view', name: clip(fields[0]) } : null
   return fields[0] ? { kind: 'learn', name: clip(fields[0]), ...(fields[1] ? { who: clip(fields[1]) } : {}) } : null
 }
+
+/** The mark of a 切磋 with one of the bestiary, as the server puts it on a reply that did not write it (engine.mjs). */
+export const sparMark = name => `【战斗|${name}:精英|切磋】`
+
+/** Whether a name can stand in a mark as it is: nothing in it that the mark reads as its own. */
+export const markableName = name => typeof name === 'string' && /^[^|｜:：【】<>[\]［］〖〗〔〕,，、\n]{1,40}$/.test(name)
 
 const blank = text => text.replace(/[^\n]/g, ' ')
 

@@ -197,7 +197,7 @@ export function normalizeProvider(input, previous = null, taken = new Set()) {
 // Image and video generators are listed beside chat models; they cannot narrate.
 const NOT_CHAT = /imagine|seedance|video|image|embedding|tts|whisper/i
 // Mainland services: route around the proxy.
-const DIRECT_HOSTS = /(^|\.)(volces\.com|stepfun\.com|deepseek\.com|moonshot\.cn|bigmodel\.cn|aliyuncs\.com|minimaxi\.com|baidubce\.com|mosi\.cn)$/i
+export const DIRECT_HOSTS = /(^|\.)(volces\.com|stepfun\.com|deepseek\.com|moonshot\.cn|bigmodel\.cn|aliyuncs\.com|minimaxi\.com|baidubce\.com|mosi\.cn)$/i
 
 function findProviderMap(node) {
   if (!node || typeof node !== 'object') return null
@@ -2093,6 +2093,8 @@ function rateLimited(name, text, full = text) {
 // Written for /chat/completions, it finds nothing to change in what the Responses API sends.
 const OVERRIDE_FAILED = /param_override_invalid|operation \w+ failed: operation not supported/i
 
+const WEB_PAGE = /^\s*(?:<!doctype html|<html)/i
+
 const NO_CHANNEL = /无可用(?:的)?渠道|没有可用(?:的)?渠道|no (?:available|enabled|active) channels?\b|model_not_found/i
 
 /** A failure that waiting does not mend: a relay with no channel for the model answers 5xx, but stays so. */
@@ -2112,7 +2114,18 @@ function plainError(provider, error, begun = false) {
   // Agent Platform's address names the project by its ID; a project's name (or someone else's project) is turned away.
   if (status === 403 && /Permission denied on resource project/i.test(text)) return msg`${name} 不认地址里的项目：Base URL 里要填 Google Cloud 项目 ID（控制台顶部项目选择器里的「ID」，不是项目名称），并且 API Key 属于这个项目。（${text.slice(0, 160)}）`
   if (status === 401 || status === 403) return msg`${name} 拒绝了请求：API Key 无效或没有权限。（${text.slice(0, 160)}）`
+  // A web page, not the API's answer: the request reached the relay's site (its nginx turns a POST away with 405).
+  const page = (status === 404 || status === 405) && WEB_PAGE.test(String(error?.body ?? ''))
+  if (page) {
+    const title = String(error.body).match(/<title[^>]*>([^<]*)<\/title>/i)?.[1]?.trim() || String(status)
+    // Anthropic's address gets its /v1 added; an OpenAI-compatible one is used as written.
+    const noVersion = /^openai-/.test(provider?.api ?? '') && !/\/v\d[\w.-]*$/i.test(String(provider?.baseURL ?? ''))
+    return noVersion
+      ? msg`${name} 返回的是网页，不是接口的回答（${status}）：请求打到了它的网站上，没进 API。多半是 Base URL 末尾少了 /v1，OpenAI 兼容的地址一般写成 https://域名/v1；也可能填成了网站地址（有的中转站 API 是另一个域名），照它的文档核对。（${title}）`
+      : msg`${name} 返回的是网页，不是接口的回答（${status}）：请求打到了它的网站上，没进 API。多半是 Base URL 填成了网站地址（有的中转站 API 是另一个域名），或者接口类型选错了，照它的文档核对。（${title}）`
+  }
   if (status === 404) return msg`${name} 返回 404：检查 Base URL 和接口类型，或者模型 ID 是否写对。（${text.slice(0, 160)}）`
+  if (status === 405) return msg`${name} 返回 405（这个地址不接受这种请求）：检查 Base URL 和接口类型。（${text.slice(0, 160)}）`
   // What kind of limit, and the wait, may be past the part of the answer the message keeps.
   if (status === 429) return rateLimited(name, text, `${text} ${error?.body ?? ''}`)
   // A relay (new-api and its like) with no channel for the model in the key's group answers 503 too: waiting does not help.

@@ -6,7 +6,7 @@ import path from 'node:path'
 
 // What a card's folder holds, by name: the rest of it is the card itself (card.json, the avatar, small lists).
 const CARD_PARTS = {
-  scenes: 'scenes', sprites: 'sprites', cgs: 'cgs', foes: 'foes', skills: 'skills', look: 'look',
+  scenes: 'scenes', sprites: 'sprites', cgs: 'cgs', foes: 'foes', skills: 'skills', look: 'look', images: 'images',
   music: 'music', saves: 'saves', history: 'history', novel: 'novel',
 }
 // What the data folder holds besides cards, chats and their pictures, by name; the rest is 'other'.

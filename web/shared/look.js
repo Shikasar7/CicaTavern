@@ -23,6 +23,9 @@ const HEAD_BY_SHAPE = 0.6
 
 const clamp = (value, low, high) => Math.min(high, Math.max(low, value))
 
+/** 缠斗的 QTE (plans/29), besides played as it comes: 'slow' gives more time, 'auto' rolls it on the fight's dice. */
+export const QTE_MODES = ['slow', 'auto']
+
 /** What was kept, made safe: a look it knows, a palette of that look, a strength in range (the default unless one was chosen). */
 export function cleanLook(saved) {
   const look = LOOKS.includes(saved?.look) ? saved.look : 'plain'
@@ -31,7 +34,7 @@ export function cleanLook(saved) {
   const chosen = Number.isFinite(saved?.strength) && (saved.chose === true || saved.strength !== OLD_STRENGTH)
   const strength = chosen ? clamp(Math.round(saved.strength), 0, 100) : STRENGTH
   // 技能特写: on unless turned off, and said only when it is.
-  return { look, palette, strength, ...(saved?.cutIns === false ? { cutIns: false } : {}), ...(saved?.speakers === true ? { speakers: true } : {}) }
+  return { look, palette, strength, ...(saved?.cutIns === false ? { cutIns: false } : {}), ...(saved?.speakers === true ? { speakers: true } : {}), ...(QTE_MODES.includes(saved?.qte) ? { qte: saved.qte } : {}) }
 }
 
 /** How much the wash covers for a strength in percent: squared, so the low half of the slider stays light and 100% is all of it. */

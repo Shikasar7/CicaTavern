@@ -348,6 +348,50 @@ export function cgMotion(motion, at, count) {
   return classes.join(' ')
 }
 
+const VIDEO_CG = /\.(mp4|webm)(?:[?#]|$)/i
+/** 动态 CG (plans/29): a CG file or address that is a short video (MP4, WebM) rather than a picture. */
+export const isVideoCg = name => VIDEO_CG.test(String(name ?? ''))
+
+/**
+ * A video CG as a thumbnail (图库, CG 回廊): its first frame, still, with a play mark; `hoverPlay` on the tile around
+ * it plays it muted while pointed at or focused. Only the first bit is fetched until then (preload metadata).
+ */
+export function videoThumb(src) {
+  const video = document.createElement('video')
+  Object.assign(video, { muted: true, loop: true, playsInline: true, preload: 'metadata' })
+  video.className = 'video-thumb'
+  // #t: the frame a little in, not a black first one.
+  video.src = `${src}#t=0.1`
+  video.setAttribute('aria-hidden', 'true')
+  const mark = document.createElement('span')
+  mark.className = 'video-mark'
+  mark.setAttribute('aria-hidden', 'true')
+  const box = document.createElement('span')
+  box.className = 'video-thumb-box'
+  box.append(video, mark)
+  return box
+}
+
+/** The thumbnail video in `tile` plays while the pointer is on it or it has focus, and rests at its first frame after. */
+export function hoverPlay(tile) {
+  const video = () => tile.querySelector('video')
+  const play = () => {
+    const v = video()
+    if (v && !quiet()) v.play?.()?.catch?.(() => {})
+  }
+  const rest = () => {
+    const v = video()
+    if (!v) return
+    v.pause?.()
+    v.currentTime = 0.1
+  }
+  tile.addEventListener('pointerenter', play)
+  tile.addEventListener('focus', play)
+  tile.addEventListener('pointerleave', rest)
+  tile.addEventListener('blur', rest)
+  return tile
+}
+
 /**
  * @param group - { name, motion?, urls: [address] }.
  * @param options.into - where the dialog goes (a dialog already open on the top layer: the fight's), else the body.
@@ -387,11 +431,28 @@ export function playCg(group, { into = document.body, auto = 0, start = 0 } = {}
     const close = button('✕', t`关掉（Esc）`, () => done())
     bar.append(count, ...(urls.length > 1 ? [prev, next] : []), close)
     dialog.append(frame, flash, bar)
+    // 动态 CG (plans/29): a short video loops without sound; where it cannot play, the group's next still, pushed in.
+    const still = from => urls.slice(from).concat(urls.slice(0, from)).find(url => !VIDEO_CG.test(url)) ?? ''
+    const moving = url => {
+      const video = document.createElement('video')
+      Object.assign(video, { src: url, autoplay: true, loop: true, muted: true, playsInline: true })
+      video.setAttribute('aria-label', group.name ?? '')
+      const back = () => {
+        const instead = picture.cloneNode()
+        instead.src = still(at)
+        instead.className = 'cg-moving cg-push-left'
+        if (instead.src && video.isConnected) video.replaceWith(instead)
+      }
+      video.addEventListener('error', back, { once: true })
+      if (typeof video.canPlayType === 'function' && !video.canPlayType(/\.webm/i.test(url) ? 'video/webm' : 'video/mp4')) queueMicrotask(back)
+      video.play?.()?.catch?.(() => {})
+      return video
+    }
     const show = () => {
       // A new element each time, so its motion starts over.
-      const fresh = picture.cloneNode()
-      fresh.src = urls[at]
-      fresh.className = cgMotion(group.motion, at, urls.length)
+      const fresh = VIDEO_CG.test(urls[at]) ? moving(urls[at]) : picture.cloneNode()
+      if (fresh.tagName === 'IMG') fresh.src = urls[at]
+      fresh.className = fresh.tagName === 'IMG' ? cgMotion(group.motion, at, urls.length) : ''
       frame.replaceChildren(fresh)
       flash.classList.remove('on')
       if (fresh.classList.contains('cg-climax')) {

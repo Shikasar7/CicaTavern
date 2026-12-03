@@ -51,8 +51,11 @@ export const GEMINI_IMAGE_MODELS = Object.freeze(['gemini-2.5-flash-image', 'gem
 // holds. The NovelAI token and the providers' keys stay where they are (one of each): a plan names a provider, a model
 // and the options, not a key. A plan drawing with an imported ComfyUI workflow names it by comfyWorkflowTag (the server
 // keeps each such workflow by it, media.mjs keepWorkflow), so switching plans switches the workflow too.
+// 配图 → 图片接口 → 供应商 「手动填地址和 Key」: the address in imageUrl instead of a saved provider (server/media.mjs urlProvider).
+export const IMAGE_URL_PROVIDER = '@url'
+
 export const IMAGE_PRESET_KEYS = Object.freeze([
-  'imageBackend', 'imageProvider', 'imageModel', 'imageEditModel', 'imageShape', 'imageSizeMode', 'imageSizes', 'imageReference', 'promptStyle', 'promptDetail',
+  'imageBackend', 'imageProvider', 'imageUrl', 'imageModel', 'imageEditModel', 'imageShape', 'imageSizeMode', 'imageSizes', 'imageReference', 'promptStyle', 'promptDetail',
   'comfyUrl', 'comfyMode', 'comfyTemplate', 'comfyModel', 'comfyClip', 'comfyClip2', 'comfyClipType', 'comfyVae', 'comfySteps', 'comfyCfg', 'comfyNegative', 'comfySampler', 'comfyScheduler',
   'comfyWorkflowTag',
   'geminiImageProvider', 'geminiImageModel', 'geminiReference',
@@ -68,14 +71,31 @@ export const drawsWithWorkflow = media => media.imageBackend === 'comfy' && medi
  * The image settings of `media` that a 生图方案 keeps. The workflow's tag only where the workflow draws: a plan for
  * NovelAI does not stop matching when another workflow is imported, nor take the workflow back when switched to.
  */
-export const imagePresetOf = media => Object.fromEntries(IMAGE_PRESET_KEYS.map(key => [key, key === 'comfyWorkflowTag' && !drawsWithWorkflow(media) ? '' : media[key]]))
+export function imagePresetOf(media) {
+  const settings = Object.fromEntries(IMAGE_PRESET_KEYS.map(key => [key, key === 'comfyWorkflowTag' && !drawsWithWorkflow(media) ? '' : media[key]]))
+  // A plan for NovelAI also names where it draws: NovelAI's own ('') or a relay's address (the key stays where it
+  // is, kept by address). media.naiUrl comes with the settings the page reads (/api/media/settings).
+  if (media.imageBackend === 'novelai' && typeof media.naiUrl === 'string') settings.naiUrl = media.naiUrl
+  return settings
+}
 
-/** The saved 生图方案 that the settings `media` draw with now, or null (changed since, or none saved). */
+/** What switching to `preset` sends to /api/media/settings: its settings, and which one it was. */
+export const imagePresetChange = preset => ({ ...preset.settings, imagePresetUsed: preset.id })
+
+/**
+ * The saved 生图方案 that the settings `media` draw with now, or null (changed since, or none saved). Of two that
+ * read the same, the one switched to last.
+ */
 export function currentImagePreset(media) {
   const same = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null)
   const now = imagePresetOf(media)
-  // localModels: only the keys a plan holds (an own backend added later is not a change).
-  return (media.imagePresets ?? []).find(preset => IMAGE_PRESET_KEYS.every(key => (key === 'localModels' ? Object.entries(preset.settings.localModels ?? {}).every(([id, model]) => now.localModels?.[id] === model) : same(preset.settings[key], now[key])))) ?? null
+  // localModels: only the keys a plan holds (an own backend added later is not a change). naiUrl: a plan that
+  // names none (saved before plans did, or not for NovelAI) fits any.
+  const fits = preset =>
+    IMAGE_PRESET_KEYS.every(key => (key === 'localModels' ? Object.entries(preset.settings.localModels ?? {}).every(([id, model]) => now.localModels?.[id] === model) : same(preset.settings[key], now[key]))) &&
+    (preset.settings.naiUrl === undefined || preset.settings.naiUrl === now.naiUrl)
+  const all = (media.imagePresets ?? []).filter(fits)
+  return all.find(preset => preset.id === media.imagePresetUsed) ?? all[0] ?? null
 }
 // A model that draws, by its name.
 export const IMAGE_MODEL = /image|imagine|dall|flux|sdxl|stable|seedream|gpt-image|kolors|wanx|cogview|midjourney|recraft|ideogram/i
@@ -94,6 +114,15 @@ const unique = list => [...new Set(list.filter(Boolean))]
  * backends as the server describes them (/api/media/settings ownBackends), which
  * come with their `name`, `hint` and model `labels`.
  */
+/** The host of an address, '' for none or one that is not an address. */
+export function hostOf(url) {
+  try {
+    return url ? new URL(url).hostname : ''
+  } catch {
+    return ''
+  }
+}
+
 export function drawChoices({ media = {}, providers = [], workflow = null, novelai = null, own = [] } = {}) {
   const find = id => (id ? providers.find(p => p.id === id && p.api !== 'anthropic-messages') : null) ?? null
   // A provider's models are { id, label? } (providers.mjs); ids are what a request names.
@@ -103,6 +132,10 @@ export function drawChoices({ media = {}, providers = [], workflow = null, novel
     const saved = media.imageBackend === id
     const method = (ready, need, extra) => ({ id, saved, ready, need: ready ? '' : need, provider: '', providerId: '', model: '', models: [], ...extra })
     if (id === 'openai') {
+      if (media.imageProvider === IMAGE_URL_PROVIDER) {
+        const host = hostOf(media.imageUrl)
+        return method(Boolean(host), 'provider', { provider: host, providerId: IMAGE_URL_PROVIDER, model: media.imageModel ?? '', models: unique([media.imageModel]) })
+      }
       const provider = find(media.imageProvider)
       const known = drawing(listed(provider)).length ? drawing(listed(provider)) : listed(provider)
       return method(Boolean(provider), 'provider', { provider: provider?.name ?? '', providerId: provider?.id ?? '', model: media.imageModel ?? '', models: unique([media.imageModel, ...known]) })

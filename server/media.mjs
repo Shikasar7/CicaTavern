@@ -20,7 +20,7 @@ import { createHash, randomInt } from 'node:crypto'
 import { copyFile, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { inflateRawSync } from 'node:zlib'
 import path from 'node:path'
-import { complete, fetchBytes, googleRequest, isProviderRef, postJson, providerError, providerRequest, refLabel, resolveRef, unreadReply, withCode } from './providers.mjs'
+import { DIRECT_HOSTS, complete, fetchBytes, googleRequest, isProviderRef, postJson, providerError, providerRequest, refLabel, resolveRef, unreadReply, withCode } from './providers.mjs'
 import { chatMaterial, cleanFrame, cleanLora, cleanRoster, cleanStrength, countTags, draftMaterial, flattenFrame, frameFormat, isFramePrompt, isRosterId, leadOf, naiCharacters, parseFrame, parseRosterChat, parseRosterDraft, parseWardrobeDraft, rosterBrief, rosterChatRequest, rosterDraftRequest, withSomeone, wardrobeDraftRequest } from './roster.mjs'
 import { httpError, newId } from './store.mjs'
 import { imageKind } from './appearance.mjs'
@@ -32,9 +32,10 @@ import { DEFAULT_LISTEN, cleanListen, createListen, readAudio } from './voice/li
 import { msg } from './i18n.mjs'
 import { HISTORY_DEFAULT, cleanKeep, madeAt } from './draw-history.mjs'
 import { EXPRESSION_LOOK, expressionRequest, parseExpressionLabels } from '../web/shared/stage.js'
-import { IMAGE_PRESET_KEYS, MAX_ANCHOR, drawsWithWorkflow, imagePresetOf } from '../web/shared/draw.js'
+import { IMAGE_PRESET_KEYS, IMAGE_URL_PROVIDER, MAX_ANCHOR, drawsWithWorkflow, imagePresetOf } from '../web/shared/draw.js'
 import { dress, keepClothes, pathToNode, takeClothes, wearOn } from './wear.mjs'
 import { DECOR_SLOTS } from '../web/shared/status.js'
+import { EYE_PROMPTS } from '../web/shared/live-make.js'
 
 // 画装饰图: what each slot asks for around the look's own words. The clear ones on plain white, which the page cuts away.
 const DECOR_FRAMES = {
@@ -54,7 +55,8 @@ export const DEFAULT_MEDIA = Object.freeze({
   helperModel: '', // provider ref that writes image prompts; empty = the chat's model when it is a provider
   promptSource: 'helper', // 'helper': a short standalone request; 'chat': asked at the end of the conversation (cache hits)
   imageBackend: 'openai', // 'openai' | 'gemini' | 'comfy' | 'sdwebui' | 'novelai'
-  imageProvider: '', // provider id whose base URL serves /images/generations
+  imageProvider: '', // provider id whose base URL serves /images/generations; IMAGE_URL_PROVIDER: imageUrl instead
+  imageUrl: '', // 手动填地址: an images API that is no provider (written to /v1); its key in image-keys.json, by address
   imageModel: '',
   imageShape: 'square', // 'square' | 'portrait' | 'landscape'; pixel size per backend (imageSize)
   // 尺寸: 'auto' each 画图方式's usual size (PIXELS), 'onemp' every one within about a megapixel (paid relays charge
@@ -126,6 +128,7 @@ export const DEFAULT_MEDIA = Object.freeze({
   picturePlace: 'inline', // 配图放在: under the sentence it pictures, or ('end') under the reply
   drawHistory: HISTORY_DEFAULT, // 抽图历史: old pictures each place keeps when drawn again (draw-history.mjs), 0 = none
   imagePresets: Object.freeze([]), // 生图方案: [{ id, name, settings }], how pictures are drawn saved under a name (IMAGE_PRESET_KEYS)
+  imagePresetUsed: '', // the plan last switched to: of two that read the same, it is the one 正在用 (currentImagePreset)
   // 我的画风: [{ id, name, style, negative }], 画师串 and the like kept once for every card (a card's 画风 picks one);
   // defaultStyle: the id of the one a card with no 画风 of its own is drawn with, '' = none.
   styleLibrary: Object.freeze([]),
@@ -312,6 +315,7 @@ export function cleanMedia(input, previous = DEFAULT_MEDIA, defaults = DEFAULT_M
   }
   text('helperModel')
   text('imageProvider', 40)
+  if (typeof source.imageUrl === 'string') value.imageUrl = cleanImageUrl(source.imageUrl)
   text('imageModel')
   text('imageEditModel')
   if (backends.includes(source.imageBackend)) value.imageBackend = source.imageBackend
@@ -415,6 +419,7 @@ export function cleanMedia(input, previous = DEFAULT_MEDIA, defaults = DEFAULT_M
     value.mossModel = source.mossModel
   }
   if (source.picturePlace === 'inline' || source.picturePlace === 'end') value.picturePlace = source.picturePlace
+  if (typeof source.imagePresetUsed === 'string') value.imagePresetUsed = /^[a-z0-9]{4,16}$/.test(source.imagePresetUsed) ? source.imagePresetUsed : ''
   value.drawHistory = cleanKeep(source.drawHistory, cleanKeep(value.drawHistory))
   text('defaultVoice', 250)
   if (Array.isArray(source.defaultVoiceAsked)) value.defaultVoiceAsked = [...new Set(source.defaultVoiceAsked.filter(id => typeof id === 'string').map(id => id.slice(0, 20)))].slice(0, 12)
@@ -447,6 +452,9 @@ function cleanImagePresets(list, defaults, backends) {
     try {
       const picked = Object.fromEntries(IMAGE_PRESET_KEYS.filter(key => preset.settings[key] !== undefined).map(key => [key, preset.settings[key]]))
       settings = imagePresetOf(cleanMedia(picked, defaults, defaults, { backends }))
+      // NovelAI's own or a relay (its address; the key stays in novelai.json, kept by address): a plan for NovelAI
+      // saved before it named one leaves the address as it is.
+      if (settings.imageBackend === 'novelai' && typeof preset.settings.naiUrl === 'string') settings.naiUrl = cleanNaiUrl(preset.settings.naiUrl)
     } catch {
       continue
     }
@@ -1487,6 +1495,27 @@ export function cleanNaiUrl(value) {
   return url
 }
 
+/** 手动填地址 (imageUrl): written to /v1, as a provider's Base URL; '' for none. One pasted with its path loses it. */
+export function cleanImageUrl(value) {
+  const url = String(value ?? '').replace(/\s+/g, '').replace(/\/+images\/(generations|edits)\/?$/i, '').replace(/\/+$/, '')
+  if (!url) return ''
+  let parsed
+  try {
+    parsed = new URL(url)
+  } catch {
+    parsed = null
+  }
+  if (!parsed || !/^https?:$/.test(parsed.protocol) || url.length > 300) throw httpError(400, msg`生图接口地址要写成 http:// 或 https:// 开头的网址，写到 /v1 为止`)
+  if (parsed.username || parsed.password) throw httpError(400, msg`生图接口地址里不要带账号密码，密钥填在 API Key 里`)
+  return url
+}
+
+export function cleanImageKey(value) {
+  const key = String(value ?? '').trim().replace(/^Bearer\s+/i, '')
+  if (!/^[!-~]{8,4000}$/.test(key)) throw httpError(400, msg`生图接口的 API Key 格式不对：只能是一串不带空格的字母、数字和符号`)
+  return key
+}
+
 export function cleanNaiToken(value) {
   const token = String(value ?? '').trim().replace(/^Bearer\s+/i, '')
   if (!/^[!-~]{16,1000}$/.test(token)) throw httpError(400, msg`NovelAI 令牌格式不对：在 NovelAI 网页「设置 → Account → Get Persistent API Token」复制（pst- 开头）`)
@@ -1532,7 +1561,9 @@ const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
  * @param history - createDrawHistory() (抽图历史): a reference picture drawn or
  *   uploaded again keeps the one before, and an avatar drawn is kept until taken.
  */
-export function createMedia(store, { proxy = null, askInContext = null, novelai = {}, voiceUrls = {}, features = null, ownBackends = [], history = null, comfyTimes = {} } = {}) {
+export function createMedia(store, { proxy = null, askInContext = null, novelai = {}, voiceUrls = {}, features = null, ownBackends = [], history = null, comfyTimes = {}, eyeTimes = {} } = {}) {
+  // 立绘微动's eye edits (plans/33): how long one may take before it is given up and tried once more.
+  const eyeWait = { edit: 3 * 60 * 1000, ...eyeTimes }
   // ComfyUI: how often a picture is looked for, how long it may run, and how long it may wait its turn behind others.
   const comfyWait = { poll: 1500, run: 10 * 60 * 1000, queue: 60 * 60 * 1000, ...comfyTimes }
   // ComfyUI address, LoRA and model → what the picture's note says when they are not of one family ('' when they are).
@@ -1829,8 +1860,7 @@ export function createMedia(store, { proxy = null, askInContext = null, novelai 
   }
 
   async function openaiImage(media, prompt, cardId, signal, cast = null) {
-    const providers = await store.getProviders()
-    const provider = providers.find(p => p.id === media.imageProvider)
+    const provider = media.imageProvider === IMAGE_URL_PROVIDER ? await urlProvider(media) : (await store.getProviders()).find(p => p.id === media.imageProvider)
     if (!provider) throw httpError(400, msg`还没选生图的供应商：在「配图与朗读」里选`)
     if (provider.api === 'anthropic-messages') throw httpError(400, msg`${provider.name} 是 Anthropic 接口，没有生图接口`)
     if (!media.imageModel) throw httpError(400, msg`还没填生图模型`)
@@ -1869,6 +1899,8 @@ export function createMedia(store, { proxy = null, askInContext = null, novelai 
     try {
       const editModel = media.imageEditModel || media.imageModel
       const editKey = `${provider.id}|${editModel}`
+      // An edit that is nothing without its picture (立绘微动's eyes): never drawn anew instead.
+      if (media.mustEdit && (!reference || cannotEdit.has(editKey))) throw httpError(400, msg`${editModel} 不能照着图改，换一个能改图的模型或画图方式`)
       if (reference && cannotEdit.has(editKey)) {
         response = await generate()
         note = [msg`${editModel} 用不了参考图，这张没带参考图。可以在「配图与朗读」里给参考图单独选一个能改图的模型。`, note].filter(Boolean).join(' ')
@@ -1881,10 +1913,12 @@ export function createMedia(store, { proxy = null, askInContext = null, novelai 
           // the reference instead of failing, and the next ones skip the edit. Not a moderation
           // refusal (the prompt is the trouble there), nor the network.
           if (signal?.aborted || !error.providerStatus || REFUSAL.test(error.message ?? '')) throw error
-          response = await generate()
           // Remembered only where the answer says there is no such route or model; a busy or rate-limited relay
           // (429, a 5xx of the moment), or a size it turned away, is tried with the reference again next time.
-          if ([404, 405, 501].includes(error.providerStatus) || NO_EDITS.test(error.message ?? '')) cannotEdit.add(editKey)
+          const noEdits = [404, 405, 501].includes(error.providerStatus) || NO_EDITS.test(error.message ?? '')
+          if (noEdits) cannotEdit.add(editKey)
+          if (media.mustEdit) throw noEdits ? httpError(400, msg`${editModel} 不能照着图改，换一个能改图的模型或画图方式`) : error
+          response = await generate()
           note = [msg`${editModel} 用不了参考图（${String(error.message).slice(0, 80)}），这张没带参考图。可以在「配图与朗读」里给参考图单独选一个能改图的模型（grok2api 的 Web 账号是 grok-imagine-image-edit）。`, note].filter(Boolean).join(' ')
         }
       } else {
@@ -2257,26 +2291,34 @@ export function createMedia(store, { proxy = null, askInContext = null, novelai 
   const naiFile = path.join(store.dirs.root, 'novelai.json')
 
   // With the token, the address it is for: '' for NovelAI's own (a relay's key and its address go together).
+  // keys: the keys of the other addresses used before ('' for NovelAI's own token), back when that address is
+  // again (a 生图方案 switched to, or the form).
   async function naiSaved() {
     try {
       const saved = JSON.parse(await readFile(naiFile, 'utf8'))
-      return { token: String(saved.token ?? ''), url: String(saved.url ?? '') }
+      const keys = saved.keys && typeof saved.keys === 'object' && !Array.isArray(saved.keys) ? Object.fromEntries(Object.entries(saved.keys).filter(([, key]) => typeof key === 'string' && key)) : {}
+      return { token: String(saved.token ?? ''), url: String(saved.url ?? ''), keys }
     } catch {
-      return { token: '', url: '' }
+      return { token: '', url: '', keys: {} }
     }
   }
   const naiToken = async () => (await naiSaved()).token
   const naiBase = async () => (await naiSaved()).url || naiImageUrl
 
-  async function writeNai({ token, url }) {
-    if (!token && !url) await rm(naiFile, { force: true })
-    else await writeFile(naiFile, JSON.stringify({ ...(token ? { token } : {}), ...(url ? { url } : {}) }), 'utf8')
+  async function writeNai({ token, url, keys = {} }) {
+    const kept = Object.entries(keys).filter(([at, key]) => key && at !== url).slice(-NAI_KEYS_MAX)
+    if (!token && !url && !kept.length) await rm(naiFile, { force: true })
+    else await writeFile(naiFile, JSON.stringify({ ...(token ? { token } : {}), ...(url ? { url } : {}), ...(kept.length ? { keys: Object.fromEntries(kept) } : {}) }), 'utf8')
   }
+
+  // Addresses whose keys are kept aside (NovelAI's own counts as one): the most recent this many.
+  const NAI_KEYS_MAX = 12
 
   /** What the page may know about the token, and the address it goes to ('' for NovelAI's own). */
   async function naiStatus() {
-    const { token, url } = await naiSaved()
-    return { hasToken: Boolean(token), tokenHint: token ? `…${token.slice(-4)}` : '', url }
+    const { token, url, keys } = await naiSaved()
+    // keyed: the other addresses with a key put aside ('' for NovelAI's own), which come back with it.
+    return { hasToken: Boolean(token), tokenHint: token ? `…${token.slice(-4)}` : '', url, keyed: Object.keys(keys) }
   }
 
   /** Save a pasted token; '' removes it. */
@@ -2290,9 +2332,55 @@ export function createMedia(store, { proxy = null, askInContext = null, novelai 
   async function setNaiUrl(value) {
     const saved = await naiSaved()
     const url = cleanNaiUrl(value)
-    // A key belongs to the address it was given for: another address drops it (the save that changes it may bring the new one).
-    await writeNai({ token: url === saved.url ? saved.token : '', url })
+    if (url === saved.url) return naiStatus()
+    // A key belongs to the address it was given for: another address puts it aside and takes back its own, if it had
+    // one (the save that changes it may bring a new one).
+    const keys = { ...saved.keys }
+    delete keys[saved.url]
+    if (saved.token) keys[saved.url] = saved.token
+    await writeNai({ token: keys[url] ?? '', url, keys })
     return naiStatus()
+  }
+
+  // 手动填地址 (imageUrl): each address's key, in its own file like the NovelAI token, so the page never carries it;
+  // kept by address, so a 生图方案 that names another address brings that one's key with it.
+  const imageKeyFile = path.join(store.dirs.root, 'image-keys.json')
+  const IMAGE_KEYS_MAX = 12
+
+  async function imageKeys() {
+    try {
+      const saved = JSON.parse(await readFile(imageKeyFile, 'utf8'))
+      return Object.fromEntries(Object.entries(saved?.keys ?? {}).filter(([url, key]) => url && typeof key === 'string' && key))
+    } catch {
+      return {}
+    }
+  }
+
+  /** What the page may know about the key for `url`: whether there is one, and its last four characters. */
+  async function imageKeyStatus(url) {
+    const key = url ? (await imageKeys())[url] : ''
+    return { hasKey: Boolean(key), keyHint: key ? `…${key.slice(-4)}` : '' }
+  }
+
+  /** Save a pasted key for `url`; '' removes it. */
+  async function setImageKey(url, value) {
+    if (!url) throw httpError(400, msg`先填生图接口的地址，再填它的 API Key`)
+    const keys = await imageKeys()
+    delete keys[url]
+    if (value !== '') keys[url] = cleanImageKey(value)
+    const kept = Object.entries(keys).slice(-IMAGE_KEYS_MAX)
+    if (kept.length) await writeFile(imageKeyFile, JSON.stringify({ keys: Object.fromEntries(kept) }), 'utf8')
+    else await rm(imageKeyFile, { force: true })
+    return imageKeyStatus(url)
+  }
+
+  /** The images API written in by hand, as a provider the requests take; `typedKey` is one not saved yet (获取). */
+  async function urlProvider(media, typedKey = '') {
+    const baseURL = cleanImageUrl(media?.imageUrl)
+    if (!baseURL) throw httpError(400, msg`还没填生图接口的地址：在「配图与朗读」里填`)
+    const host = new URL(baseURL).hostname
+    const apiKey = typedKey ? cleanImageKey(typedKey) : (await imageKeys())[baseURL] ?? ''
+    return { id: IMAGE_URL_PROVIDER, name: host, api: 'openai-completions', baseURL, apiKey, apiKeyEnv: '', proxy: DIRECT_HOSTS.test(host) ? 'direct' : 'global', headers: {}, models: [] }
   }
 
   const naiProvider = (baseURL, token) => ({ name: 'NovelAI', baseURL, api: 'openai-completions', apiKey: token, headers: {} })
@@ -2320,9 +2408,11 @@ export function createMedia(store, { proxy = null, askInContext = null, novelai 
    * in the box, not yet saved (undefined: the saved one).
    */
   async function naiCheck(typed, typedUrl) {
-    const token = typed ? cleanNaiToken(typed) : await naiToken()
+    const saved = await naiSaved()
+    const own = typeof typedUrl === 'string' ? cleanNaiUrl(typedUrl) : saved.url
+    // A key goes only to the address it was given for: another address in the form takes its own kept key, or none.
+    const token = typed ? cleanNaiToken(typed) : own === saved.url ? saved.token : saved.keys[own] ?? ''
     if (!token) throw httpError(400, msg`还没填 NovelAI 令牌`)
-    const own = typeof typedUrl === 'string' ? cleanNaiUrl(typedUrl) : (await naiSaved()).url
     try {
       return await naiSubscription(token, 20000, own || naiImageUrl)
     } catch (error) {
@@ -2339,9 +2429,9 @@ export function createMedia(store, { proxy = null, askInContext = null, novelai 
    * empty → V4.5 (free on Opus) unless the settings say to spend Anlas; low →
    * a note under the picture. When the lookup fails, draw as asked.
    */
-  async function v5Plan(media, model, token) {
+  async function v5Plan(media, model, token, base = null) {
     if (!isV5(model)) return { model, note: '' }
-    const account = await naiSubscription(token, 8000).catch(() => null)
+    const account = await naiSubscription(token, 8000, base).catch(() => null)
     const v5 = account?.v5
     if (!v5) return { model, note: '' }
     const next = v5.nextPercentMinutes ? msg`，${waitText(v5.nextPercentMinutes)}后回 1%` : ''
@@ -2355,7 +2445,10 @@ export function createMedia(store, { proxy = null, askInContext = null, novelai 
   }
 
   async function naiImage(media, prompt, signal, cast = null, cardId = '') {
-    const token = await naiToken()
+    // The token and the address it is for, read once: a 生图方案 switched meanwhile cannot pair one with the other.
+    const nai = await naiSaved()
+    const token = nai.token
+    const naiAt = nai.url || naiImageUrl
     if (!token) throw httpError(400, msg`还没填 NovelAI 令牌：在「配图与朗读」里把画图用改成 NovelAI，粘贴持久令牌`)
     // NovelAI takes sides in steps of 64.
     const [width, height] = imageSize('novelai', media.imageShape, media).split('x').map(n => Math.max(64, Math.round(Number(n) / 64) * 64))
@@ -2377,14 +2470,14 @@ export function createMedia(store, { proxy = null, askInContext = null, novelai 
     }
     const characters = cast ? naiCharacters(cast) : []
     const seed = randomInt(1, 2 ** 32 - 1)
-    const plan = await v5Plan(media, model, token)
+    const plan = await v5Plan(media, model, token, naiAt)
     model = plan.model
     let note = plan.note
     for (let attempt = 0; ; attempt++) {
       const body = naiRequest({ model, prompt: positive, negative, width, height, seed, characters, reference })
       const label = `NovelAI · ${model}${reference ? msg` · 人设图：${cast.lead.name}` : ''}`
       try {
-        const { buffer } = await providerRequest(naiProvider(await naiBase(), token), '/ai/generate-image', { body, signal, proxy: proxyNow() })
+        const { buffer } = await providerRequest(naiProvider(naiAt, token), '/ai/generate-image', { body, signal, proxy: proxyNow() })
         return { buffer: unzipFirst(buffer), label, note }
       } catch (error) {
         if (signal?.aborted || error.status) throw error
@@ -2408,7 +2501,7 @@ export function createMedia(store, { proxy = null, askInContext = null, novelai 
           await sleep(4000)
           continue
         }
-        throw httpError(502, error.providerStatus ? naiError(error, model, Boolean((await naiSaved()).url)) : msg`NovelAI：${String(error.message).slice(0, 200)}`)
+        throw httpError(502, error.providerStatus ? naiError(error, model, Boolean(nai.url)) : msg`NovelAI：${String(error.message).slice(0, 200)}`)
       }
     }
   }
@@ -2652,8 +2745,9 @@ export function createMedia(store, { proxy = null, askInContext = null, novelai 
    *   and SD WebUI take theirs in naiNegative and sdNegative).
    */
   async function render(media, cardId, frame, cast, text, signal, { scenery = false, references = 'all', negative = '' } = {}) {
-    // Backends without per-character prompts get the cast written out in one prompt.
-    const flat = cast ? flattenFrame(cast, media.promptStyle) : frame ? frame.scene : text
+    // Backends without per-character prompts get the cast written out in one prompt; an edit asked in words of its
+    // own (media.exactPrompt: 立绘微动's eyes) is sent as it is, the cast there only for its picture.
+    const flat = media.exactPrompt ? text : cast ? flattenFrame(cast, media.promptStyle) : frame ? frame.scene : text
     const own = ownBackends.find(item => item.id === media.imageBackend)
     if (own) {
       const pictures = scenery || references === 'none' ? [] : await castPictures(cardId, cast, { avatar: references === 'all' })
@@ -2891,6 +2985,64 @@ export function createMedia(store, { proxy = null, askInContext = null, novelai 
     if (media.imageBackend === 'sdwebui') return false
     if (media.imageBackend !== 'comfy') return true
     return Boolean(describeWorkflow(await drawingWorkflow({ ...media, comfyPurpose: 'sprite' }).catch(() => null))?.placeholders.includes('reference'))
+  }
+
+  /**
+   * Whether the 画图方式 can edit a picture closely enough for 立绘微动's eyes (plans/33): one that draws from a picture
+   * (drawsFromPicture) and keeps it, not NovelAI (its reference is a likeness, not the picture), nor an images API
+   * model with no edits.
+   */
+  async function editsPicture(media) {
+    if (media.imageBackend === 'novelai') return false
+    if (media.imageBackend === 'openai' && !editsImages(media.imageEditModel || media.imageModel)) return false
+    return drawsFromPicture(media)
+  }
+
+  /**
+   * 立绘微动 (plans/33): the eyes of a 立绘's head and shoulders (`crop`, a data URL the page cut and padded on white)
+   * closed or half closed, by the 画图方式 (or `choice`), the crop the picture to keep. Each try has eyeWait.edit;
+   * one that runs out or fails on the way (not a refusal, not a setting missing) is tried once more.
+   * → { image: data URL, backend, note }
+   */
+  async function editEyes(cardId, entryId, { state, crop }, signal, choice = {}) {
+    const prompt = EYE_PROMPTS[state]
+    if (!prompt) throw httpError(400, msg`没有这种眼睛`)
+    const { roster } = cleanCardMedia((await store.getCard(cardId)).media)
+    const entry = roster.find(item => item.id === entryId)
+    if (!entry) throw httpError(404, msg`名单里没有这个角色`)
+    const match = /^data:image\/(png|jpeg|webp);base64,([A-Za-z0-9+/=]+)$/.exec(String(crop ?? ''))
+    if (!match) throw httpError(400, msg`头像要是 PNG、JPG 或 WebP`)
+    const picture = Buffer.from(match[2], 'base64')
+    if (picture.length > 12 * 1024 * 1024) throw httpError(400, msg`图片太大了（12 MB 以内）`)
+    const media = await settingsFor(choice)
+    if (!(await editsPicture(media))) throw httpError(400, msg`这种画图方式不能照着图改，做不了眨眼；在「配图与朗读」里换一个能改图的（OpenAI 兼容、Gemini、带参考图的 ComfyUI 工作流）`)
+    const lead = { ...entry, looks: '', picture }
+    const cast = { scene: prompt, characters: [{ entry: lead, action: '', position: '' }], solo: lead, lead }
+    const plain = { ...media, exactPrompt: true, mustEdit: true, comfyPurpose: 'sprite', imageShape: 'square', imageReference: true, geminiReference: true, naiReference: true }
+    let lastError = null
+    for (let attempt = 0; attempt < 2; attempt++) {
+      if (signal?.aborted) throw new Error('aborted')
+      const timer = new AbortController()
+      const stop = () => timer.abort()
+      signal?.addEventListener('abort', stop, { once: true })
+      const clock = setTimeout(stop, eyeWait.edit)
+      try {
+        const { buffer, backend, note } = await render(plain, cardId, cast, cast, prompt, timer.signal, { references: 'cast' })
+        const kind = imageKind(buffer)
+        if (!['png', 'jpg', 'webp'].includes(kind)) throw httpError(502, msg`${backend} 返回的不是图片`)
+        return { image: `data:image/${kind === 'jpg' ? 'jpeg' : kind};base64,${buffer.toString('base64')}`, backend, ...(note ? { note } : {}), ...(attempt ? { tries: 2 } : {}) }
+      } catch (error) {
+        if (signal?.aborted) throw error
+        const timedOut = timer.signal.aborted
+        // A setting missing, a refusal, a picture it will not take: the same again would say the same.
+        if (!timedOut && error.status && error.status < 500) throw error
+        lastError = timedOut ? httpError(504, msg`改眼睛超过 ${Math.round(eyeWait.edit / 1000)} 秒没有回来`) : error
+      } finally {
+        clearTimeout(clock)
+        signal?.removeEventListener('abort', stop)
+      }
+    }
+    throw lastError
   }
 
   /**
@@ -3138,5 +3290,5 @@ export function createMedia(store, { proxy = null, askInContext = null, novelai 
     return listen.transcribe({ media, audio: readAudio(audio, type), names: Array.isArray(names) ? names : [] }, signal)
   }
 
-  return { drawOutfit, draftWardrobe, cardMediaOf: card => cleanCardMedia(card?.media), drawDecor, drawOptionPicture, drawFoe, drawSkill, defaults, settings, cleanSettings, ownBackends: ownBackendViews, naiStatus, setNaiToken, setNaiUrl, naiCheck, cardMediaView, saveCardMedia, inheritCardMedia, draftRoster, draftRosterFromChat, drawPortrait, drawCardArt, drawAvatar, drawScenery, drawBackdrop, drawSprite, drawExpression, drawSticker, drawsFromPicture, settingsFor, labelExpressions, readRosterRef, saveRosterRef, removeRosterRef, writeImagePrompt, generateImage, putImage, readImage, removeImage, removeChatMedia, copyChatMedia, loras, voices: voices.list, personaList: voices.personaList, ttsKeyStatus: voices.ttsKeyStatus, setTtsKey: voices.setTtsKey, voiceKeys: voices.keyStatus, setVoiceKey: voices.setKey, speak, previewVoice, accountVoices, transcribe, loadWorkflow, saveWorkflow, describeWorkflow, purposeWorkflows, comfyModels, tagWorkflow, useWorkflowTag, stampPresets, pruneWorkflows }
+  return { drawOutfit, draftWardrobe, cardMediaOf: card => cleanCardMedia(card?.media), drawDecor, drawOptionPicture, drawFoe, drawSkill, defaults, settings, cleanSettings, ownBackends: ownBackendViews, naiStatus, setNaiToken, setNaiUrl, naiCheck, imageKeyStatus, setImageKey, urlProvider, cardMediaView, saveCardMedia, inheritCardMedia, draftRoster, draftRosterFromChat, drawPortrait, drawCardArt, drawAvatar, drawScenery, drawBackdrop, drawSprite, drawExpression, drawSticker, drawsFromPicture, editsPicture, editEyes, settingsFor, labelExpressions, readRosterRef, saveRosterRef, removeRosterRef, writeImagePrompt, generateImage, putImage, readImage, removeImage, removeChatMedia, copyChatMedia, loras, voices: voices.list, personaList: voices.personaList, ttsKeyStatus: voices.ttsKeyStatus, setTtsKey: voices.setTtsKey, voiceKeys: voices.keyStatus, setVoiceKey: voices.setKey, speak, previewVoice, accountVoices, transcribe, loadWorkflow, saveWorkflow, describeWorkflow, purposeWorkflows, comfyModels, tagWorkflow, useWorkflowTag, stampPresets, pruneWorkflows }
 }

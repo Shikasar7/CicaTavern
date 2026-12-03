@@ -6,8 +6,9 @@ import { reachedWith } from '/shared/game/achievements.js'
 import { foeSheets } from '/shared/game/battle.js'
 import { changeWords, choiceChecks, choiceFights, choiceKey, cutAtGate, parseChoice, replyMarks, withoutGameMarks } from '/shared/game/marks.js'
 import { AID_BONUS, ATTRIBUTES, MAX_FIELDED, aidFor, applyOps, bestiaryName, chanceFor, checkExperience, checkLine, dcFor, effectOf, fieldedOf, foldOps, gateKinds, knowsOf, leftOut, levelNeeds, nothingToRestore, rankNow, rollCheck, sheetOf, sheetOnPath, startSheet, turnSheet, usableNow } from '/shared/game/sheet.js'
-import { beneath, beyond, chanceToWin, encounterSetup, foesLine, playedOut } from '/shared/game/encounter.js'
+import { beneath, beyond, chanceToWin, encounterSetup, foesLine, playedOut, sparDayOf, sparRefused } from '/shared/game/encounter.js'
 import { ailsOn, modifierOf, riskOf } from '/shared/game/dice.js'
+import { DOOM } from '/shared/game/plight.js'
 import { latestPlace, matchScene, normalizePlace, visitedPlaces } from '/shared/vn.js'
 import { turnBare, turnDie, turnPan } from '/game-dice.js'
 import { ailName, banner, countWord, currentLook, fitFigure, heroNow, letters } from '/game-look.js'
@@ -15,11 +16,15 @@ import { noteChips } from '/vn-hud.js'
 import { growthNotes, levelUpCard, pendingOf } from '/game-growth.js'
 import * as growth from '/game-growth.js'
 import { birthWords, raisesOn, worthChange } from '/game-raise.js'
+import { heroSheet, rosterOf, switchedTo } from '/shared/game/heroes.js'
 
 export { createSound } from '/game-sound.js'
 export { growth, levelUpCard, pendingOf }
 export { ACHIEVEMENTS, tallyOf, reachedBy } from '/shared/game/achievements.js'
-export { bestiaryName, noteChips, latestPlace, matchScene, normalizePlace, visitedPlaces, applyOps, beneath, beyond, playedOut, changeWords, checkExperience, choiceChecks, choiceFights, choiceKey, checkLine, chanceToWin, cutAtGate, effectOf, encounterSetup, foldOps, gateKinds, nothingToRestore, parseChoice, rankNow, rollCheck, turnSheet, usableNow, withoutGameMarks, knowsOf, leftOut }
+export { TEACH, teachGuess } from '/shared/game/sheet.js'
+export { frameSheet } from '/shared/game/sheet-view.js'
+export { heroSheet, rosterOf }
+export { bestiaryName, noteChips, latestPlace, matchScene, normalizePlace, visitedPlaces, applyOps, beneath, beyond, playedOut, changeWords, checkExperience, choiceChecks, choiceFights, choiceKey, checkLine, chanceToWin, cutAtGate, effectOf, encounterSetup, foldOps, gateKinds, nothingToRestore, parseChoice, rankNow, rollCheck, turnSheet, usableNow, withoutGameMarks, knowsOf, leftOut, sparDayOf, sparRefused }
 
 const TIER_WORDS = () => ({ crit: t`大成功`, success: t`成功`, close: t`险胜`, fail: t`失败` })
 const TIER_HINTS = () => ({ crit: t`超出预期`, success: '', close: t`差一点，做到了但有代价`, fail: t`没做到` })
@@ -87,13 +92,24 @@ export const ailsOf = sheet => (sheet.conditions ?? []).map(item => ({
   effect: `${attributeName(sheet, item.stat) ?? t`所有属性`} −${ailsOn([item], item.stat)[0].by}`,
   days: item.days,
   turns: item.turns,
+  // 处境 (plans/29): how deep, and whose.
+  ...(item.stacks ? { stacks: item.stacks } : {}),
+  ...(item.by ? { by: item.by } : {}),
 }))
+
+/** 印记 (plans/29), as the 游戏菜单 shows them: how deep and how often given in to, against what the bad end asks for. */
+export const brandsOf = sheet => (sheet.brands ?? []).map(item => ({ name: item.name, layers: item.layers, falls: item.falls, by: item.by ?? [], doom: item.doom === true, most: DOOM }))
+
+const LAYER_WORDS = () => ['', t`一层`, t`二层`, t`三层`]
 
 /** What low sanity does, as the 游戏菜单 shows it. */
 export const strainOf = sheet => (sheet.strain ?? []).map(item => t`${ailName(item.name)}：${attributeName(sheet, item.stat)} −${ailsOn([item], item.stat)[0].by}`)
 
 /** The same in a line, for the HUD. */
-export const ailLine = sheet => (sheet.conditions ?? []).map(item => ailName(item.name)).join(t`、`)
+export const ailLine = sheet => (sheet.conditions ?? []).map(item => (item.stacks ? t`${ailName(item.name)}（${LAYER_WORDS()[item.stacks]}）` : ailName(item.name))).join(t`、`)
+
+/** 印记 in a line, short enough for the HUD: 媚印 2/5层 沉沦1/3. */
+export const brandLine = sheet => (sheet.brands ?? []).filter(item => item.layers || item.falls).map(item => (item.doom ? t`${item.name} ${item.layers} 层（已入魔）` : t`${item.name} ${item.layers}/${DOOM.layers}层 沉沦${item.falls}/${DOOM.falls}`)).join(t`、`)
 
 const PARTY_LABELS = () => ({ join: name => t`${name}入队`, leave: name => t`${name}离队`, bench: name => t`${name}待命`, field: name => t`${name}出战`, up: name => t`${name}前移`, back: name => t`${name}归队`, store: name => t`${name}寄养`, fetch: name => t`接回${name}` })
 
@@ -110,6 +126,7 @@ export function opLabel(op) {
   if (op.op === 'party' && op.act === 'swap') return t`${op.label ?? op.name}和${op.other ?? op.with}换位`
   if (op.op === 'party') return PARTY_LABELS()[op.act]?.(op.name) ?? op.name
   if (op.op === 'mend') return t`解除 ${ailName(op.name)}`
+  if (op.op === 'hero') return t`切换到 ${op.name}`
   if (op.op === 'equip') return op.who ? t`${op.who}装上 ${op.name}` : t`装上 ${op.name}`
   if (op.op === 'unequip') return op.who ? t`${op.who}卸下${growth.SLOT_WORDS()[op.slot]}` : t`卸下${growth.SLOT_WORDS()[op.slot]}`
   if (op.op === 'form') return op.who ? t`${op.who}：${op.label ?? t`进化`}` : op.label ?? t`进化`
@@ -178,8 +195,12 @@ export function achievementNotes(path, nodeId) {
 export function sheetNotes(sheetBefore, after, book, replyText = '') {
   if (!after) return []
   const notes = []
-  // The first reply has only the rule book's opening sheet to go by.
-  const before = sheetBefore ?? startSheet(book)
+  // The first reply has only the rule book's opening sheet to go by. 群像: another of the heroes played now is told
+  // apart from what they had themselves, not from the one before (whose bag is not theirs).
+  const prior = sheetBefore ?? startSheet(book)
+  const switched = after.hero && prior.hero && after.hero !== prior.hero ? switchedTo(prior, book, after.hero) : null
+  if (after.hero && prior.hero && after.hero !== prior.hero) notes.push({ kind: 'level', icon: '👁', text: t`视角：${after.hero}` })
+  const before = switched ?? prior
   const bindings = book.bindings ?? {}
   // A field the card keeps itself says so through its own variable.
   const moved = (field, label) => {
@@ -219,7 +240,8 @@ export function sheetNotes(sheetBefore, after, book, replyText = '') {
   for (const [name, member] of now) {
     const old = was.get(name)
     if (!old) {
-      notes.push({ kind: 'gain', icon: '🤝', text: book.words?.party ? t`${name}加入了${book.words.party}` : t`${name}加入了队伍` })
+      if (member.hero) notes.push({ kind: 'gain', icon: '🤝', text: book.words?.party ? t`${name}汇合，加入了${book.words.party}` : t`${name}汇合，加入了队伍` })
+      else notes.push({ kind: 'gain', icon: '🤝', text: book.words?.party ? t`${name}加入了${book.words.party}` : t`${name}加入了队伍` })
       if (member.raised) notes.push({ kind: 'level', icon: '⭐', text: [`Lv.${member.level}`, birthWords(member)].filter(Boolean).join(' · ') })
       if (member.points) notes.push({ kind: 'level', icon: '⭐', text: t`${name}有 ${member.points} 点属性可以加` })
     } else {
@@ -339,8 +361,10 @@ const FIGHT_ENDS = () => ({ won: t`胜利`, lost: t`战败`, fled: t`逃脱` })
 
 /** A fight as the transcript shows it, life and experience in the card's words (`book`). */
 export function battleLine(battle, book = null) {
-  if (battle.over === 'story') return t`没有开打，交给了剧情：${battle.foes}`
+  if (battle.over === 'story') return battle.spar ? t`没有切磋下去：${battle.foes}` : t`没有开打，交给了剧情：${battle.foes}`
   const gained = battle.experience ? ` · ${cardWord(book, 'experience', t`经验`)} +${battle.experience}` : ''
+  // 切磋: nothing of it stays, so no life to show; another that day is worth no experience, and says so.
+  if (battle.spar) return t`切磋 · ${FIGHT_ENDS()[battle.over]} · ${battle.rounds} 回合${gained}${battle.spar === 'again' ? t` · 今天已经切磋过，不长经验` : ''}`
   return t`战斗 · ${FIGHT_ENDS()[battle.over]} · ${battle.rounds} 回合 · ${cardWord(book, 'life', t`生命`)} ${battle.life}/${battle.maxLife}${gained}`
 }
 

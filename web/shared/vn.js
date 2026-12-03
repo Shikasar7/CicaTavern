@@ -921,7 +921,8 @@ export const isCreationPage = part => part?.kind === 'html' && part.body.include
 // ─── 战斗立绘: the card's CG groups named 「战败·名字」 and 「胜利·名字」 (server/card-cgs.mjs) ──
 
 // The fight shows them itself (web/game-battle.js fightCg), so the model is never offered them.
-export const FIGHT_GROUP = /^\s*(战败|胜利)\s*[·・.:：\-]\s*/ // i18n-ignore: the card's own group names
+// 缠斗、沦陷、压制、降服 (plans/29) are the fight's too: the 缠斗 screen shows them (holdCgFor).
+export const FIGHT_GROUP = /^\s*(战败|胜利|缠斗|沦陷|压制|降服)\s*[·・.:：\-]\s*/ // i18n-ignore: the card's own group names
 /** A group's kind: 'down', 'up', or '' for an ordinary one. */
 export const fightGroupKind = group => ({ 战败: 'down', 胜利: 'up' })[FIGHT_GROUP.exec(group?.name ?? '')?.[1]] ?? '' // i18n-ignore: the card's own group names
 // One of a few of the same in a fight is 山贼甲, 维拉 2: the picture is the person's.
@@ -947,6 +948,39 @@ export function fightCgsFor(groups, { down = [], standing = [] } = {}) {
   return out
 }
 
+// ─── 缠斗的 CG (plans/29): 「缠斗·擒技名·一层」…「沦陷·擒技名」, 「压制·敌人名·一层」…「降服·敌人名」 ──
+const HOLD_LAYER = /\s*[·・.:：\-]\s*(?:第\s*)?([一二三123])\s*层?\s*$/ // i18n-ignore: the card's own group names
+const LAYER_DIGITS = { 一: 1, 二: 2, 三: 3, 1: 1, 2: 2, 3: 3 } // i18n-ignore: the card's own group names
+/** A group's name read as a 缠斗's: { kind (缠斗、沦陷、压制、降服), who (the 擒技 or the foe), layer (1–3, 0 for none) }, or null. */
+export function holdGroupOf(group) {
+  const kind = FIGHT_GROUP.exec(group?.name ?? '')?.[1]
+  if (!kind || kind === '战败' || kind === '胜利') return null // i18n-ignore: the card's own group names
+  const rest = group.name.replace(FIGHT_GROUP, '')
+  const layer = HOLD_LAYER.exec(rest)
+  return { kind, who: normalizePlace(layer ? rest.slice(0, layer.index) : rest), layer: layer ? LAYER_DIGITS[layer[1]] : 0, aliases: (group.aliases ?? []).map(normalizePlace) }
+}
+
+/**
+ * The pictures for a 缠斗 at a 层, or as it ends: [url…] of the group that fits, the first that does.
+ * Held by a foe: 「缠斗·<擒技 or its cg name>·N层」, else 「缠斗·<foe>·N层」; at the end 「沦陷·<擒技>」 or 「沦陷·<foe>」.
+ * Holding one: 「压制·<foe>·N层」; at the end 「降服·<foe>」. A group with no 层 in its name serves every 层, its
+ * Nth picture for the Nth (its last for those past it). → { group, pictures } or null.
+ * @param ask - { side ('held'|'holding'), names (the 擒技's cg name and name, then the foe's), depth, end ('fall'|'subdue'|'') }
+ */
+export function holdCgFor(groups, { side = 'held', names = [], depth = 1, end = '' } = {}) {
+  const list = (Array.isArray(groups) ? groups : []).filter(group => group.pictures?.length).map(group => ({ group, read: holdGroupOf(group) })).filter(item => item.read)
+  const kind = end === 'fall' ? '沦陷' : end === 'subdue' ? '降服' : side === 'held' ? '缠斗' : '压制' // i18n-ignore: the card's own group names
+  for (const name of names.map(normalizePlace).filter(Boolean)) {
+    const mine = list.filter(item => item.read.kind === kind && (item.read.who === name || item.read.aliases.includes(name)))
+    if (!mine.length) continue
+    const exact = end ? mine.find(item => !item.read.layer) ?? mine[0] : mine.find(item => item.read.layer === depth)
+    if (exact) return { group: exact.group, pictures: exact.read.layer || end ? exact.group.pictures : [exact.group.pictures[Math.min(depth, exact.group.pictures.length) - 1]] }
+    const whole = mine.find(item => !item.read.layer)
+    if (whole) return { group: whole.group, pictures: [whole.group.pictures[Math.min(depth, whole.group.pictures.length) - 1]] }
+  }
+  return null
+}
+
 // 卡的 CG offered to the model (server/prompt.mjs and the SillyTavern build): its words stay Chinese.
 const cgRule = cgs => [
   '这张卡带着几组 CG（全屏的剧情插图）。动笔前先对一下：这一轮会不会写到下面某一幕（人物、地点和事件对得上就算）？会的话，那一幕第一行的前面单独写一行【CG|组名】，组名照抄，画面会换成这组 CG。写到了就一定要标，不要漏；这一轮没写到就不加，前面回复里用过的组不再用。CG：', // i18n-ignore: words the model reads
@@ -961,9 +995,25 @@ export const cgFormat = cgs => ['<CG>', cgRule(cgs), '</CG>'].join('\n')
 
 // In the turn's message, at most this many groups are listed (the first ones, as the card orders them).
 export const LISTED_GROUPS = 80
-/** The lines the turn's message lists the groups with: 名字（说明）, those with pictures, not the fight's own. */
-export function cgList(groups) {
-  return (groups ?? []).filter(group => group.pictures?.length && !FIGHT_GROUP.test(group.name)).slice(0, LISTED_GROUPS).map(group => (group.note ? `${group.name}（${group.note}）` : group.name)) // i18n-ignore: words the model reads
+/**
+ * The lines the turn's message lists the groups with: 名字（说明）, those with pictures, not the fight's own.
+ * @param used - the groups the story has shown already (usedCgs): a moment is drawn once, so they are not offered
+ *   again. Matched as the page finds a group (by name or alias, punctuation and width aside).
+ */
+export function cgList(groups, used = []) {
+  const shown = new Set(used.map(normalizePlace).filter(Boolean))
+  const fresh = group => !shown.size || ![group.name, ...(Array.isArray(group.aliases) ? group.aliases : [])].some(name => shown.has(normalizePlace(name)))
+  return (groups ?? []).filter(group => group.pictures?.length && !FIGHT_GROUP.test(group.name) && fresh(group)).slice(0, LISTED_GROUPS).map(group => (group.note ? `${group.name}（${group.note}）` : group.name)) // i18n-ignore: words the model reads
+}
+
+// 【CG|组名】 as a reply marks it (the same words parseMarks reads).
+const CG_MARK = /【\s*(?:cg|插图|事件图)\s*[|｜]\s*([^【】\n]{1,40}?)\s*】/gi // i18n-ignore: the marks' own words
+
+/** The CG groups the replies have marked, in order, each once: what the story has shown already. */
+export function usedCgs(texts) {
+  const out = []
+  for (const text of texts ?? []) for (const match of String(text ?? '').matchAll(CG_MARK)) if (!out.includes(match[1].trim())) out.push(match[1].trim())
+  return out
 }
 
 // ─── Scenes ──────────────────────────────────────────────────────────────

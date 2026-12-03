@@ -17,12 +17,15 @@ import { initVnSaves } from '/vn-saves.js'
 import { initVnHud, noteChips } from '/vn-hud.js'
 import { changeNotes } from '/shared/hud.js'
 import { shrink, zoomedQuery } from '/theme.js'
-import { cgMotion, currentLook, headIn, heroNow, letters, lookFields, lookHints, lookNames, paletteNames, palettesOf, setHero, setLook, slideSlab } from '/game-look.js'
+import { cgMotion, currentLook, headIn, heroNow, hoverPlay, isVideoCg, letters, videoThumb, lookFields, lookHints, lookNames, paletteNames, palettesOf, setHero, setLook, slideSlab } from '/game-look.js'
 import { VN_ID, isBuiltinPreset } from '/shared/basic.js'
 import { historyStrip, keptItems } from '/draw-choice.js'
 import { smaller } from '/look-pictures.js'
 import { castOf } from '/shared/group.js'
 import { moodIn } from '/shared/stickers.js'
+import { liveOf, pictureMode } from '/shared/sprite-live.js'
+import { createSpriteLive } from '/sprite-live.js'
+import { initLiveMaker } from '/live-maker.js'
 
 // How long 自动 lets a roll be seen before throwing the die.
 const GATE_WAIT = 1200
@@ -81,6 +84,12 @@ const WHY_UNUSABLE = {
 }
 // A phone (or a phone on its side) has room for two.
 const NARROW = '(max-width: 560px), (orientation: landscape) and (max-height: 520px)'
+// 立绘大小: how tall the people stand, as a share of their usual height (prefs.spriteSize, this device's for every card).
+const SPRITE_SIZE = Object.freeze({ min: 0.5, max: 1.5, step: 0.05 })
+const spriteSizeOf = value => (Number.isFinite(Number(value)) && value !== null && value !== '' ? Math.min(SPRITE_SIZE.max, Math.max(SPRITE_SIZE.min, Math.round(Number(value) * 100) / 100)) : 1)
+// 立绘高低: how far above (+) or below (-) where they stand, as a share of their usual height (prefs.spriteY, the same way).
+const SPRITE_Y = Object.freeze({ min: -0.4, max: 0.4, step: 0.02 })
+const spriteYOf = value => (Number.isFinite(Number(value)) && value !== null && value !== '' ? Math.min(SPRITE_Y.max, Math.max(SPRITE_Y.min, Math.round(Number(value) * 100) / 100)) : 0)
 function recall(key, fallback) {
   try {
     return JSON.parse(localStorage.getItem(key)) ?? fallback
@@ -161,6 +170,8 @@ export function initVn(deps) {
   const prefs = { speed: 'normal', newScene: 'auto', newSprite: 'auto', ...recall(PREFS_KEY, {}) }
   const stageChoices = recall(STAGE_KEY, {})
   const stageOf = cardId => stageChoices[cardId] ?? {}
+  root.style.setProperty('--vn-sprite', String(spriteSizeOf(prefs.spriteSize)))
+  root.style.setProperty('--vn-sprite-y', String(spriteYOf(prefs.spriteY)))
   const state = {
     on: false, chatId: null, cardId: null, key: null, node: null, steps: [], trailing: [], options: [], available: 0,
     index: -1, seen: -1, phase: 'idle', streaming: false, pending: false, auto: false, follow: false,
@@ -256,6 +267,9 @@ export function initVn(deps) {
   // On a phone the menu is a sheet over a dimmed picture: a tap there closes it, and reaches nothing under it.
   const scrim = el('div', { class: 'vn-scrim', hidden: true })
   let popKind = null
+  // 立绘大小 while its slider is held: the menu waits to redraw until it is let go (a new slider under the finger loses the drag).
+  let sizing = null
+  let popStale = false
   const optionsButton = control(t`选项`, t`这一轮的行动选项（O）`, () => (menu.hidden ? showMenu() : hideMenu()))
   const fullButton = control(t`全屏`, t`全屏（F），Esc 退出`, () => toggleFullscreen())
   const cgControl = control('CG', t`CG 回廊：这条故事线上所有的配图（G）`, () => openGallery())
@@ -347,10 +361,15 @@ export function initVn(deps) {
     return shown.flatMap((actor, i) => {
       if (!places[i]) return []
       const { face, ratio } = places[i]
-      const height = actor.box.offsetHeight
+      // The picture as drawn: a narrow window holds a wide one to its max-width, and it shrinks to fit (object-fit:
+      // contain) standing at the box's foot, so its top is lower than the box's (立绘大小 and 高低 move the box itself).
+      const shown = actor.box.querySelector(':scope > .show') ?? actor.box.querySelector('img')
+      const [boxWidth, boxHeight] = [shown?.offsetWidth || actor.box.offsetHeight / ratio, actor.box.offsetHeight]
+      const height = Math.min(boxHeight, boxWidth * ratio)
       const width = height / ratio
-      const [x, y, half] = [moved + actor.box.offsetLeft + (face.x - 0.5) * width, root.offsetHeight - height + face.y * height, (face.side * height * FACE_SHOWN) / 2]
-      return [{ left: x - half, right: x + half, top: y - half, bottom: y + half + half * 0.2, picture: root.offsetHeight - height }]
+      const picture = actor.box.offsetTop + (boxHeight - height)
+      const [x, y, half] = [moved + actor.box.offsetLeft + (face.x - 0.5) * width, picture + face.y * height, (face.side * height * FACE_SHOWN) / 2]
+      return [{ left: x - half, right: x + half, top: y - half, bottom: y + half + half * 0.2, picture }]
     })
   }
 
@@ -425,6 +444,10 @@ export function initVn(deps) {
     actors.style.setProperty('--vn-small-at', `${faces.length ? Math.min(...faces.map(face => face.picture)) : 0}px`)
   }
 
+  // A big 立绘 reaches past the frame: a focus or a key never scrolls the frame after it (old WebViews have no overflow: clip).
+  root.addEventListener('scroll', () => {
+    if (root.scrollLeft || root.scrollTop) root.scrollTo(0, 0)
+  })
   const layout = new ResizeObserver(() => {
     placeLayers()
     fitChoices()
@@ -611,6 +634,7 @@ export function initVn(deps) {
   function closePop() {
     pop.hidden = true
     scrim.hidden = true
+    sizing?.()
     popKind = null
     for (const button of [readMore, imageMore, gameMenu, viewMenu, soundControl]) button.classList.remove('open')
   }
@@ -685,6 +709,7 @@ export function initVn(deps) {
     const choice = stageOf(cardId)
     const rows = [switchRow(t`显示立绘`, !choice.off, on => setStage({ off: !on }), t`关掉后只看背景和文字（这张卡记住）`)]
     if (choice.off) return rows
+    rows.push(spriteSizeRow(), spriteYRow())
     rows.push(switchRow(t`自动识别出场角色`, !choice.manual, on => setStage({ manual: !on }), t`谁说话谁上场；关掉后台上只有常驻角色`))
     // The player too: never on the stage by themselves, but there when chosen here (a cast that likes to see them), or
     // stepping on as they speak with 你说话时也上台.
@@ -710,9 +735,93 @@ export function initVn(deps) {
     return rows
   }
 
+  /** 立绘大小: a slider the stage follows as it moves; the menu fades while it is held, so the people behind it show. */
+  function spriteSizeRow() {
+    const empty = !actors.querySelector('.vn-actor.show')
+    return stageSlider({
+      name: t`立绘大小`,
+      hint: empty ? t`台上有人时拖动能直接看到效果；所有卡通用，这台设备记住` : t`拖动时台上的立绘跟着变；所有卡通用，这台设备记住`,
+      range: SPRITE_SIZE, base: 1, of: spriteSizeOf, key: 'spriteSize', property: '--vn-sprite',
+      text: percent => `${percent}%`,
+      undo: t`回到默认大小（100%）`,
+    })
+  }
+
+  /** 立绘高低: the same, up or down. */
+  function spriteYRow() {
+    return stageSlider({
+      name: t`立绘高低`,
+      hint: t`往右抬高，往左放低；所有卡通用，这台设备记住`,
+      range: SPRITE_Y, base: 0, of: spriteYOf, key: 'spriteY', property: '--vn-sprite-y',
+      text: percent => (percent > 0 ? `+${percent}%` : `${percent}%`),
+      undo: t`回到原来的高度`,
+    })
+  }
+
+  /** One of the 立绘 sliders: the stage follows as it moves, kept for every card on this device. */
+  function stageSlider({ name, hint, range, base, of, key, property, text, undo }) {
+    const percentOf = value => Math.round(of(value) * 100)
+    const now = percentOf(prefs[key])
+    const home = Math.round(base * 100)
+    const slider = el('input', { type: 'range', min: Math.round(range.min * 100), max: Math.round(range.max * 100), step: Math.round(range.step * 100), value: now, 'aria-label': name })
+    const shown = el('span', { class: 'vn-sound-level', text: text(now) })
+    // 还原 at the default only goes invisible: its column stays, so the slider never moves under the finger.
+    const reset = el('button', { type: 'button', class: `btn small ghost${now === home ? ' off' : ''}`, text: t`还原`, disabled: now === home, title: undo })
+    const set = (percent, keep) => {
+      const value = of(percent / 100)
+      prefs[key] = value
+      root.style.setProperty(property, String(value))
+      shown.textContent = text(percentOf(value))
+      reset.disabled = percentOf(value) === home
+      reset.classList.toggle('off', reset.disabled)
+      clearFaces()
+      if (keep) remember(PREFS_KEY, prefs)
+    }
+    // Held: the menu fades to this row and the stage follows at once (no easing on the fit). Letting go anywhere, or the
+    // window losing focus, ends it: the slider's own pointerup never comes if it was redrawn or the pointer left it.
+    const row = el('div', { class: 'vn-size-row' }, [el('span', { class: 'vn-sound-name' }, [name, el('small', { text: hint })]), slider, shown, reset])
+    const hold = () => {
+      if (sizing) return
+      const done = () => {
+        if (sizing !== done) return
+        sizing = null
+        for (const type of ['pointerup', 'pointercancel']) window.removeEventListener(type, done, true)
+        window.removeEventListener('blur', done)
+        pop.classList.remove('peek')
+        scrim.classList.remove('peek')
+        row.classList.remove('held')
+        root.classList.remove('vn-sizing')
+        if (popStale) {
+          popStale = false
+          renderPopOwn()
+        }
+      }
+      sizing = done
+      for (const type of ['pointerup', 'pointercancel']) window.addEventListener(type, done, true)
+      window.addEventListener('blur', done)
+      pop.classList.add('peek')
+      scrim.classList.add('peek')
+      row.classList.add('held')
+      root.classList.add('vn-sizing')
+    }
+    slider.addEventListener('input', () => set(Number(slider.value), false))
+    slider.addEventListener('change', () => set(Number(slider.value), true))
+    slider.addEventListener('pointerdown', hold)
+    reset.addEventListener('click', event => {
+      event.stopPropagation()
+      slider.value = home
+      set(home, true)
+    })
+    return row
+  }
+
   /** This mode's own switches at the top of the menu, as they are now. */
   function renderPopOwn() {
     if (popKind !== 'voice' && popKind !== 'image') return
+    if (sizing) {
+      popStale = true
+      return
+    }
     const switchRow = (text, on, onChange, hint) => {
       const input = el('input', { type: 'checkbox', class: 'switch', checked: Boolean(on) })
       input.addEventListener('change', () => onChange(input.checked))
@@ -781,13 +890,14 @@ export function initVn(deps) {
       context.drawImage(back, (width - back.width * scale) / 2, (height - back.height * scale) / 2, back.width * scale, back.height * scale)
     }
     for (const box of actors.querySelectorAll('.vn-actor.show')) {
-      const face = box.querySelector('img.show')
+      const shown = box.querySelector(':scope > .show')
+      const face = shown?.still ?? shown
       if (!face?.naturalHeight) continue
-      const h = height * 0.86
+      const h = height * 0.86 * spriteSizeOf(prefs.spriteSize)
       const w = face.naturalWidth * (h / face.naturalHeight)
       const x = (parseFloat(box.style.getPropertyValue('--x')) || 50) / 100 * width
       context.globalAlpha = box.classList.contains('idle') ? 0.75 : 1
-      context.drawImage(face, x - w / 2, height - h, w, h)
+      context.drawImage(face, x - w / 2, height - Math.min(h, height * 0.86) - height * 0.86 * spriteYOf(prefs.spriteY), w, h)
       context.globalAlpha = 1
     }
     return canvas.toDataURL('image/jpeg', 0.78)
@@ -2060,7 +2170,8 @@ export function initVn(deps) {
     setAuto(false)
     closePop()
     let at = start ?? Math.max(0, all.findLastIndex(cg => cg.nodeId === state.node?.id))
-    const picture = el('img', { alt: '' })
+    // 动态 CG: the card's video plays here muted and looping; the element swaps when stepping between a video and a picture.
+    let picture = el('img', { alt: '' })
     const count = el('span', { class: 'vn-cg-count' })
     const note = el('span', { class: 'vn-cg-note', hidden: true })
     /** What the buttons work on: the picture on screen, from the chat as it is now. */
@@ -2084,8 +2195,21 @@ export function initVn(deps) {
     })
     const show = () => {
       state.cgAt = at
-      if (picture.getAttribute('src') !== all[at].src) picture.src = all[at].src
-      picture.alt = all[at].prompt
+      const video = isVideoCg(all[at].file)
+      if (video !== (picture.tagName === 'VIDEO')) {
+        const fresh = video ? el('video', { muted: true, loop: true, autoplay: true, playsinline: true }) : el('img', { alt: '' })
+        picture.replaceWith(fresh)
+        picture = fresh
+      }
+      if (picture.getAttribute('src') !== all[at].src) {
+        picture.src = all[at].src
+        if (video) {
+          picture.muted = true
+          picture.play?.()?.catch?.(() => {})
+        }
+      }
+      if (video) picture.setAttribute('aria-label', all[at].prompt)
+      else picture.alt = all[at].prompt
       count.textContent = `${cgLabel(all[at])} · ${at + 1} / ${all.length}`
       const work = deps.pictureWork?.(getChat()?.id) ?? { jobs: [], failures: [] }
       const job = work.jobs.find(item => item.nodeId === all[at].nodeId)
@@ -2136,7 +2260,8 @@ export function initVn(deps) {
     setAuto(false)
     closePop()
     const grid = el('div', { class: 'vn-gallery-grid' }, all.map((cg, i) => {
-      const item = el('button', { type: 'button', class: `vn-gallery-item${cg.nodeId === state.node?.id ? ' here' : ''}`, title: cg.prompt }, [el('img', { src: cg.src, alt: '', loading: 'lazy' }), el('span', { text: cgLabel(cg) })])
+      const item = el('button', { type: 'button', class: `vn-gallery-item${cg.nodeId === state.node?.id ? ' here' : ''}`, title: cg.prompt }, [isVideoCg(cg.file) ? videoThumb(cg.src) : el('img', { src: cg.src, alt: '', loading: 'lazy' }), el('span', { text: cgLabel(cg) })])
+      if (isVideoCg(cg.file)) hoverPlay(item)
       item.addEventListener('click', event => {
         event.stopPropagation()
         openCg(i, true)
@@ -2164,7 +2289,8 @@ export function initVn(deps) {
   /** One CG saved under the chat's title and its turn. */
   function exportCg(cg) {
     const title = getChat()?.title ?? 'CG'
-    deps.download(cg.src, `${title} ${cgLabel(cg)} ${cg.file}`, cg.file.endsWith('.png') ? 'image/png' : cg.file.endsWith('.webp') ? 'image/webp' : 'image/jpeg')
+    const mime = { png: 'image/png', webp: 'image/webp', mp4: 'video/mp4', webm: 'video/webm' }[cg.file.split('.').pop()] ?? 'image/jpeg'
+    deps.download(cg.src, `${title} ${cgLabel(cg)} ${cg.file}`, mime)
   }
 
   /** CG 回廊's 全部导出: the story line's pictures as a zip, through 图库's export (server/gallery.mjs). */
@@ -2227,7 +2353,8 @@ export function initVn(deps) {
     if (where?.place && where.place !== state.place) {
       // Not across a chapter's title (读小说): the sign names the place meanwhile.
       if (state.place !== undefined && !turned && performance.now() > chapterUntil) {
-        title.textContent = where.place
+        // A way (上城区街道→下城区街巷→…) breaks after its arrows, each place kept whole where it fits.
+        title.replaceChildren(...where.place.split(/(?<=→)/).map(part => el('span', { text: part })))
         title.hidden = false
         title.classList.remove('show')
         void title.offsetWidth
@@ -2334,6 +2461,8 @@ export function initVn(deps) {
    * Draws a scene or a 立绘. One runs per card; the rest wait their turn, the one nearest the reading first (takeNext).
    * @param job - { key, label, url, body, done(data), spot }: spot { chapter, frac } a picture a book's chapter needs
    *   further on (读小说, drawn ahead); without one it is wanted now (on screen, or asked for) and goes first.
+   *   A job of several steps (立绘微动: read the picture, edit the eyes twice, paste, save) has run(signal, report) in
+   *   place of url and body: it does them, report(text) saying which step it is at, and resolves to what done takes.
    * @returns whether it was queued (false: already there).
    */
   function enqueue(cardId, job) {
@@ -2406,14 +2535,25 @@ export function initVn(deps) {
       // 读小说: a chapter's CG being drawn goes first; pictures are drawn one at a time.
       while (getChat()?.book && deps.pictureWork?.(getChat().id)?.jobs.length && !controller.signal.aborted) await new Promise(resolve => setTimeout(resolve, 1500))
       if (controller.signal.aborted) throw new Error(t`已取消`)
-      const res = await fetch(job.url, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json', 'x-agent-tavern': '1' },
-        body: JSON.stringify(job.body ?? {}),
-        signal: controller.signal,
-      })
-      const data = await res.json().catch(() => ({}))
-      if (!res.ok) throw new Error(data.error || t`请求失败（${res.status}）`)
+      let data
+      if (job.run) {
+        data = await job.run(controller.signal, text => {
+          const running = art.jobs.get(cardId)
+          if (running?.controller !== controller) return
+          running.step = String(text ?? '')
+          drawChip()
+          if (progress?.box.open) progress.render()
+        })
+      } else {
+        const res = await fetch(job.url, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', 'x-agent-tavern': '1' },
+          body: JSON.stringify(job.body ?? {}),
+          signal: controller.signal,
+        })
+        data = await res.json().catch(() => ({}))
+        if (!res.ok) throw new Error(data.error || t`请求失败（${res.status}）`)
+      }
       job.done(data)
       noteDone(cardId, job, true)
       if (data.note) toast(data.note, 6000)
@@ -2447,7 +2587,7 @@ export function initVn(deps) {
     const waiting = cardId ? (art.queue.get(cardId) ?? []).length : 0
     const parts = []
     if (job) {
-      parts.push(el('span', { text: t`正在画「${job.label}」· ${Math.round((Date.now() - job.started) / 1000)} 秒${waiting ? t`，还有 ${waiting} 张排着` : ''}` }))
+      parts.push(el('span', { text: t`正在画「${job.label}」· ${Math.round((Date.now() - job.started) / 1000)} 秒${waiting ? t`，还有 ${waiting} 张排着` : ''}` + (job.step ? ` · ${job.step}` : '') }))
       parts.push(control(t`取消`, '', () => job.controller.abort()))
       parts.push(control(t`看进度`, t`画图进度：正在画的、排着的、画好的和没画成的`, () => openProgress(cardId)))
     }
@@ -2498,8 +2638,8 @@ export function initVn(deps) {
     const job = cardId ? art.jobs.get(cardId) : null
     const waiting = cardId ? (art.queue.get(cardId) ?? []).length : 0
     const failed = art.error?.cardId === cardId ? art.error : null
-    const line = job ? t`正在画「${job.label}」· ${Math.round((Date.now() - job.started) / 1000)} 秒${waiting ? t`，还有 ${waiting} 张排着` : ''}` : ''
-    const shown = [job?.key, job?.started, waiting, failed?.key, failed?.message].join('|')
+    const line = job ? t`正在画「${job.label}」· ${Math.round((Date.now() - job.started) / 1000)} 秒${waiting ? t`，还有 ${waiting} 张排着` : ''}` + (job.step ? ` · ${job.step}` : '') : ''
+    const shown = [job?.key, job?.started, job?.step, waiting, failed?.key, failed?.message].join('|')
     if (shown === libraryStatus.dataset.shown) {
       if (libraryClock) libraryClock.textContent = line
       return
@@ -2586,11 +2726,22 @@ export function initVn(deps) {
     let at = 0
     let timer = null
     const pictures = group.pictures
-    const picture = el('img', { alt: group.name })
+    let picture = el('img', { alt: group.name })
     const flash = el('div', { class: 'cg-flash' })
     const count = el('span', { class: 'vn-cg-count' })
     const show = () => {
+      // 动态 CG (plans/29): a short video loops without sound, where it is one.
+      const video = /\.(mp4|webm)$/.test(pictures[at].file)
+      if (video !== (picture.tagName === 'VIDEO')) {
+        const fresh = video ? el('video', { muted: true, loop: true, autoplay: true, playsinline: true, 'aria-label': group.name }) : el('img', { alt: group.name })
+        picture.replaceWith(fresh)
+        picture = fresh
+      }
       picture.src = cgSrc(cardId, pictures[at])
+      if (video) {
+        picture.muted = true
+        picture.play?.()?.catch?.(() => {})
+      }
       // 假动态 (game-look.js cgMotion): started over for each picture.
       picture.className = ''
       flash.classList.remove('on')
@@ -2728,7 +2879,30 @@ export function initVn(deps) {
   // pictures: `${cardId}:${name}` → the picture last shown of them (and the player's), for 撞色's figure; hero: who it was.
   // pendingActor: the speaker's 演出效果 for the line just come ({ step, actor }), played by the drawing of the stage that
   // reaches that line (one drawn while pictures load may be overtaken by the next).
-  const cast = { lists: new Map(), faces: new Map(), outfits: new Map(), loading: new Map(), cuts: new Map(), why: new Map(), token: 0, missing: null, none: new Map(), pictures: new Map(), hero: null, pendingActor: null }
+  const cast = { lists: new Map(), faces: new Map(), outfits: new Map(), loading: new Map(), cuts: new Map(), frames: new Map(), lives: new Map(), why: new Map(), token: 0, missing: null, none: new Map(), pictures: new Map(), hero: null, pendingActor: null }
+
+  // 立绘微动 made here (plans/33): the 「微动」 button and its dialog (web/live-maker.js), its runs in the pictures' queue.
+  let liveMaker = null
+  function liveMade() {
+    if (!liveMaker) {
+      liveMaker = initLiveMaker({
+        api, el, toast, guard,
+        enqueue: (cardId, job) => enqueue(cardId, job),
+        jobOf: cardId => art.jobs.get(cardId) ?? null,
+        queued: (cardId, key) => (art.queue.get(cardId) ?? []).some(job => job.key === key),
+        pickDraw: deps.pickDraw,
+        cut: url => cutPicture(url),
+        frameOf: src => cast.frames.get(src),
+        sprites: cardId => ({ sprites: cast.lists.get(cardId) ?? {}, expressions: cast.faces.get(cardId) ?? {}, outfits: cast.outfits.get(cardId) ?? {} }),
+        saved: (cardId, view) => {
+          takeSprites(cardId, view)
+          if (library?.open) renderLibrary()
+          if (getChat()?.cardId === cardId && state.on) drawStage()
+        },
+      })
+    }
+    return liveMaker
+  }
 
   /** A sprites view from the server (GET, a drawing, an upload) becomes the lists. */
   function takeSprites(cardId, view) {
@@ -2793,7 +2967,11 @@ export function initVn(deps) {
         const out = Object.assign(document.createElement('canvas'), { width: w, height: h })
         out.getContext('2d').drawImage(canvas, x, y, w, h, 0, 0, w, h)
         const png = await new Promise(resolve => out.toBlob(resolve, 'image/png'))
-        return png ? URL.createObjectURL(png) : null
+        if (!png) return null
+        const src = URL.createObjectURL(png)
+        // How it was cut, so 立绘微动's extra pictures (made for the whole file) are cut the same way.
+        cast.frames.set(src, { width, height, x, y, w, h })
+        return src
       })().catch(error => {
         // A canvas that fails (a phone out of memory): not this time; the next look tries again.
         console.warn('cut-out failed', error)
@@ -2836,18 +3014,26 @@ export function initVn(deps) {
   /** Someone's picture with an expression: that 表情 when it has been drawn, else their 立绘. → object URL or null. */
   async function actorPicture(cardId, entry, expression) {
     await spritesOf(cardId)
+    const base = entry.id ? cast.lists.get(cardId)?.[entry.id] : null
     // In other clothes: that outfit's 立绘 when there is one (it has no faces of its own), else the usual one.
     const outfit = entry.id ? cast.outfits.get(cardId)?.[entry.id]?.[wornNow(cardId).get(entry.id)] : null
     if (outfit) {
       const src = await cutPicture(`/api/sprites/${cardId}/${outfit.file}`)
-      if (src) return src
+      if (src) return withLive(cardId, src, liveOf('outfit', outfit))
     }
     const face = expression !== 'neutral' && entry.id ? cast.faces.get(cardId)?.[entry.id]?.[expression] : null
     if (face) {
       const src = await cutPicture(`/api/sprites/${cardId}/${face.file}`)
-      if (src) return src
+      if (src) return withLive(cardId, src, liveOf('face', face, base))
     }
-    return (await spriteFor(cardId, entry))?.src ?? null
+    const found = await spriteFor(cardId, entry)
+    return found ? withLive(cardId, found.src, found.kind === 'sprite' ? liveOf('sprite', base) : null) : null
+  }
+
+  /** A stage picture with the addresses of its 立绘微动 extra pictures noted (cast.lives), for setPicture. */
+  function withLive(cardId, src, live) {
+    cast.lives.set(src, live ? Object.fromEntries(Object.entries(live).map(([kind, file]) => [kind, `/api/sprites/${cardId}/${file}`])) : null)
+    return src
   }
 
   /**
@@ -2862,8 +3048,19 @@ export function initVn(deps) {
     return !entry.player || Boolean(choice.player) || (choice.fixed ?? []).includes(name)
   }
 
-  // name → { box, src }: the ones standing there now.
+  // name → { box, src, tracks, since }: the ones standing there now; tracks and since keep their breath going
+  // through a change of picture (立绘微动).
   const onStage = new Map()
+  const breathing = createSpriteLive({
+    paused: () => !state.on || root.classList.contains('picturing'),
+    setting: () => prefs.live,
+    // Another way of showing them (switched off, the battery low, too slow): each fades into the new one.
+    changed: () => {
+      for (const actor of onStage.values()) actor.src = ''
+      if (state.on) drawStage()
+    },
+  })
+  new MutationObserver(() => breathing.wake()).observe(root, { attributes: true, attributeFilter: ['class'] })
 
   /**
    * The stage for the line on screen (web/shared/stage.js): who stands where,
@@ -2907,12 +3104,12 @@ export function initVn(deps) {
       if (members.some(member => member.name === name)) continue
       onStage.delete(name)
       actor.box.classList.remove('show')
-      setTimeout(() => actor.box.remove(), 360)
+      setTimeout(() => takeOff(actor.box), 360)
     }
     members.forEach((member, i) => {
       let actor = onStage.get(member.name)
       if (!actor) {
-        actor = { box: el('div', { class: 'vn-actor' }), src: '' }
+        actor = { box: el('div', { class: 'vn-actor' }), src: '', tracks: breathing.tracks(), since: performance.now() }
         onStage.set(member.name, actor)
         actors.append(actor.box)
         // Laid out once where it starts, so it fades and rises in.
@@ -3042,20 +3239,48 @@ export function initVn(deps) {
     face.style.backgroundPosition = `${crop.x}% ${crop.y}%`
   }
 
-  /** A new picture for someone on stage (another expression): the new one fades in over the old. */
+  /**
+   * A new picture for someone on stage (another expression): the new one fades in over the old. With 立绘微动 it is a
+   * live canvas when it has extra pictures (web/sprite-live.js), else an image breathing in CSS, in step with the
+   * person's breath so far, so a new face or outfit never jumps.
+   */
   function setPicture(actor, src) {
     actor.src = src
-    const image = el('img', { alt: '' })
-    image.onload = () => {
-      if (actor.src !== src) return image.remove()
-      for (const old of actor.box.querySelectorAll('img.show')) {
+    const urls = cast.lives.get(src) ?? null
+    const way = pictureMode(breathing.mode(), urls)
+    const show = node => {
+      if (actor.src !== src) return takeOff(node)
+      for (const old of actor.box.querySelectorAll(':scope > .show')) {
         old.classList.remove('show')
-        setTimeout(() => old.remove(), 320)
+        setTimeout(() => takeOff(old), 320)
       }
-      image.classList.add('show')
+      void node.offsetWidth
+      node.classList.add('show')
     }
-    actor.box.append(image)
-    image.src = src
+    const asImage = () => {
+      const image = el('img', { alt: '' })
+      if (way !== 'off') {
+        image.classList.add('breathing')
+        image.style.animationDelay = `${-Math.round(performance.now() - actor.since)}ms`
+      }
+      image.onload = () => show(image)
+      actor.box.append(image)
+      image.src = src
+    }
+    if (way !== 'gl') return asImage()
+    breathing.picture(src, urls, cast.frames.get(src), actor.tracks).then(canvas => {
+      // Ready after the person left the stage: not put in the gone box, its WebGL context given back at once.
+      if (!actor.box.isConnected) return canvas && takeOff(canvas)
+      if (!canvas) return asImage()
+      actor.box.append(canvas)
+      show(canvas)
+    })
+  }
+
+  /** A picture or a person leaving the stage: a live canvas gives its WebGL context back at once. */
+  function takeOff(node) {
+    for (const canvas of node.matches('canvas') ? [node] : node.querySelectorAll('canvas.vn-live')) breathing.release(canvas)
+    node.remove()
   }
 
   /** Once, as a line arrives: the picture shakes or flashes, the speaker hops or trembles. */
@@ -3089,7 +3314,7 @@ export function initVn(deps) {
     cast.token++
     for (const actor of onStage.values()) {
       actor.box.classList.remove('show')
-      setTimeout(() => actor.box.remove(), 360)
+      setTimeout(() => takeOff(actor.box), 360)
     }
     onStage.clear()
     if (forgetMissing && cast.missing) {
@@ -3264,7 +3489,7 @@ export function initVn(deps) {
   // ─── 画图进度: what is drawn, waits, was drawn and failed, for a card ──────
 
   // Kinds of picture by their key, for the list.
-  const KIND_WORDS = { scene: t`背景`, 'scene-again': t`背景`, turn: t`背景`, sprite: t`立绘`, face: t`表情`, outfit: t`衣服`, creation: t`建角页`, foe: t`敌人`, skill: t`技能图` }
+  const KIND_WORDS = { scene: t`背景`, 'scene-again': t`背景`, turn: t`背景`, sprite: t`立绘`, face: t`表情`, outfit: t`衣服`, creation: t`建角页`, foe: t`敌人`, skill: t`技能图`, live: t`微动` }
   const kindOf = key => KIND_WORDS[String(key).split(':')[0]] ?? ''
   let progress = null
 
@@ -3286,7 +3511,7 @@ export function initVn(deps) {
       const book = deps.bookPictures?.(cardId) ?? []
       const seconds = job ? Math.round((Date.now() - job.started) / 1000) : 0
       // Built again only when something changed (the seconds are written in place), so the buttons stay clickable.
-      const now = JSON.stringify([job?.key, waiting.map(item => [item.key, item.spot?.chapter ?? null]), done.map(item => [item.key, item.ok, item.at]), book.map(item => [item.chapter, item.state, item.message ?? ''])])
+      const now = JSON.stringify([job?.key, job?.step, waiting.map(item => [item.key, item.spot?.chapter ?? null]), done.map(item => [item.key, item.ok, item.at]), book.map(item => [item.chapter, item.state, item.message ?? ''])])
       const clock = body.querySelector('.vn-progress-clock')
       if (now === shown) {
         if (clock) clock.textContent = t`${seconds} 秒`
@@ -3315,7 +3540,7 @@ export function initVn(deps) {
       body.replaceChildren(...[
         nothing ? el('p', { class: 'hint', text: t`现在没有在画的图。读小说时，目录里每一章的「画图」能提前画那一章要用的背景、立绘和 CG。` }) : null,
         ...section(t`正在画`, [
-          job ? row('busy', [spin(), tag(kindOf(job.key), job.spot?.chapter), el('b', { text: job.label }), el('span', { class: 'hint vn-progress-clock', text: t`${seconds} 秒` }), act(t`取消`, () => job.controller.abort())]) : null,
+          job ? row('busy', [spin(), tag(kindOf(job.key), job.spot?.chapter), el('b', { text: job.label }), job.step ? el('span', { class: 'hint', text: job.step }) : null, el('span', { class: 'hint vn-progress-clock', text: t`${seconds} 秒` }), act(t`取消`, () => job.controller.abort())]) : null,
           ...of('drawing').map(item => row('busy', [spin(), tag('CG', item.chapter), el('b', { text: item.title }), item.cancel ? act(t`取消`, item.cancel) : null])),
         ].filter(Boolean)),
         ...section(t`排着（${waitingCount}）`, [
@@ -3721,15 +3946,27 @@ export function initVn(deps) {
 
   /** Picture files from the player, several at once. */
   const pickPictures = () => new Promise(resolve => {
-    const input = el('input', { type: 'file', multiple: true, accept: 'image/png,image/jpeg,image/webp' })
+    // 动态 CG (plans/29): short videos too, looped where the group is shown.
+    const input = el('input', { type: 'file', multiple: true, accept: 'image/png,image/jpeg,image/webp,video/mp4,video/webm' })
     input.addEventListener('change', () => resolve([...input.files]))
     input.click()
   })
 
+  /** A video as it is (no shrinking): a data URL. */
+  const asDataUrl = file => {
+    if (file.size > 100 * 1024 * 1024) return Promise.reject(new Error(t`视频太大（最多 100MB），先压一下再加`))
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader()
+      reader.onload = () => resolve(reader.result)
+      reader.onerror = () => reject(reader.error)
+      reader.readAsDataURL(file)
+    })
+  }
+
   /** Pictures added to a group one at a time, in the order picked (by file name). */
   async function addCgPictures(cardId, groupId, files) {
     const sorted = [...files].sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }))
-    for (const file of sorted) await cgCall(cardId, `/api/cards/${cardId}/cgs/${groupId}/pictures`, 'POST', { image: await shrink(file) })
+    for (const file of sorted) await cgCall(cardId, `/api/cards/${cardId}/cgs/${groupId}/pictures`, 'POST', { image: /^video\/(mp4|webm)$/.test(file.type) ? await asDataUrl(file) : await shrink(file) })
     toast(t`加了 ${sorted.length} 张`)
   }
 
@@ -3755,7 +3992,9 @@ export function initVn(deps) {
     ])
     const items = list.map(group => {
       const strip = el('div', { class: 'vn-cg-strip' }, group.pictures.map((picture, i) => el('div', { class: 'vn-cg-cell' }, [
-        zoomable(el('img', { src: cgSrc(cardId, picture), alt: '', loading: 'lazy' }), `${group.name} ${i + 1}`, false),
+        /\.(mp4|webm)$/.test(picture.file)
+          ? el('video', { class: 'vn-cg-video', src: cgSrc(cardId, picture), muted: true, loop: true, autoplay: true, playsinline: true, preload: 'metadata', title: t`${group.name} ${i + 1}（视频）` })
+          : zoomable(el('img', { src: cgSrc(cardId, picture), alt: '', loading: 'lazy' }), `${group.name} ${i + 1}`, false),
         act('×', async () => {
           if (confirm(t`从「${group.name}」里删掉第 ${i + 1} 张？`)) await cgCall(cardId, `/api/cards/${cardId}/cgs/${group.id}/pictures/${picture.file}`, 'DELETE')
         }, { title: t`删掉这张`, danger: true }),
@@ -3840,6 +4079,11 @@ export function initVn(deps) {
       toggleRow(t`演出效果`, t`闪电、巨响时画面闪白、震动，吓一跳时立绘跳一下，回忆的段落泛黄`, prefs.effects !== false, on => {
         prefs.effects = on
         remember(PREFS_KEY, prefs)
+      }),
+      toggleRow(t`立绘微动`, t`立绘轻轻呼吸；卡给立绘带了深度图、闭眼图时还会眨眼、发丝衣带轻摆、跟着鼠标或手机的倾斜有一点立体感。系统开了减弱动态效果时不动，电量低时只留呼吸`, prefs.live !== false, on => {
+        prefs.live = on
+        remember(PREFS_KEY, prefs)
+        breathing.recheck()
       }),
       toggleRow(t`用辅助模型判断表情`, t`每轮写完后，辅助模型逐句标一次表情，比看叙述准；每轮多一次小请求，发给主模型的内容不变`, Boolean(prefs.faceHelper), on => {
         prefs.faceHelper = on
@@ -3927,6 +4171,7 @@ export function initVn(deps) {
         member.ref && drawn && drawn.source !== 'ref' ? act(t`从人设图抠出`, () => fromRef(cardId, member), {
           title: t`把名册里的人设图去掉纯色背景，当${member.name}的立绘；现在这张留在「旧立绘」里，可以换回来`,
         }) : null,
+        drawn ? liveMade().button({ cardId, entryId: member.id, kind: 'sprite', key: '', name: entry.name }) : null,
         drawn ? act(t`删除`, async () => {
           if (!confirm(t`删除${member.name}的立绘？（人设图不受影响）`)) return
           takeSprites(cardId, await api(`/api/cards/${cardId}/sprites/${member.id}`, { method: 'DELETE' }))
@@ -3972,6 +4217,7 @@ export function initVn(deps) {
           takeSprites(cardId, await api(`/api/cards/${cardId}/sprites/${member.id}/expressions/${name}`, { method: 'PUT', body: { image: await asPng(file) } }))
           renderLibrary()
         }, { title: t`上传这个表情` }),
+        face ? liveMade().button({ cardId, entryId: member.id, kind: 'face', key: name, name: entry.name, label: FACE_LABEL[name] }, { small: true }) : null,
         face ? act('×', async () => {
           takeSprites(cardId, await api(`/api/cards/${cardId}/sprites/${member.id}/expressions/${name}`, { method: 'DELETE' }))
           renderLibrary()
@@ -4015,6 +4261,7 @@ export function initVn(deps) {
           takeSprites(cardId, await api(at(outfit), { method: 'PUT', body: { image: await asPng(file) } }))
           renderLibrary()
         }, { title: t`上传这一套的立绘` }),
+        has ? liveMade().button({ cardId, entryId: member.id, kind: 'outfit', key: outfit.id, name: entry.name, label: outfit.name }, { small: true }) : null,
         has ? act('×', async () => {
           takeSprites(cardId, await api(at(outfit), { method: 'DELETE' }))
           renderLibrary()
@@ -4513,11 +4760,15 @@ export function initVn(deps) {
   function marks(chat) {
     if (!chat) return false
     // Outside the visual novel the chat shows the card's CG under the line that marks them (app.js storyHtml):
-    // only those are asked for. The list is read the first time; the turn after that offers it.
+    // only those are asked for. Not read yet (a chat's first turn), asked for all the same: the server offers the
+    // card's groups itself, and a card without any is offered none.
     if (!isOn(chat.cardId)) {
       const known = shownCgs(chat.cardId)
-      if (known === null) cgsOf(chat.cardId)
-      return known?.some(group => !fightGroupKind(group)) ? 'cg' : false
+      if (known === null) {
+        cgsOf(chat.cardId)
+        return 'cg'
+      }
+      return known.some(group => !fightGroupKind(group)) ? 'cg' : false
     }
     const on = formatOn(chat)
     if (!on && shownCgs(chat.cardId)?.length) return 'cg'

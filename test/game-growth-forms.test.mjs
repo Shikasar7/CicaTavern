@@ -4,7 +4,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { autoAction, battleSetup, fieldFoes, playerOf, refusal, shiftCost, skillsOf, startBattle, step } from '../web/shared/game/battle.js'
 import { encounterSetup, fightResult } from '../web/shared/game/encounter.js'
-import { FORM_BUDGET, PLAYER_FORMS, bigsOwed, bonusOf, cleanForms, cleanGrowth, cleanPerks, fightOnly, formAt, formForFight, formNeeds, formOf, formReady, nextForm, formsAsk, formsTold, perkEveryOf, perksAsk, perksOwed, rankGives, stageOf, usualGrowth } from '../web/shared/game/growth.js'
+import { FORM_BUDGET, PLAYER_FORMS, bigsOwed, bonusOf, effectAmount, firstRoundsAt, fightBonus, formScale, formScaleAt, standShareAt, cleanForms, cleanGrowth, cleanPerks, fightOnly, formAt, formForFight, formNeeds, formOf, formReady, nextForm, formsAsk, formsTold, perkEveryOf, perksAsk, perksOwed, rankGives, stageOf, usualGrowth } from '../web/shared/game/growth.js'
 import { replyMarks } from '../web/shared/game/marks.js'
 import { DEFAULT_WORDS, alliesFor, applyOps, cleanKit, cleanOps, cleanRulebook, formWrites, grownSheet, joinedByTable, keptSheet, kitBook, levelNeeds, playerGrowth, settleReply, sheetOf } from '../web/shared/game/sheet.js'
 import { gamePrompt, suggestRequest } from '../server/game.mjs'
@@ -360,4 +360,37 @@ test('one of the bestiary who joins by a mark or the menu fights as they did; on
   const other = settleReply(sheetOf(plain, null, {}), replyMarks('【同伴|加入|野狼】'), { book: plain }).party.at(-1)
   assert.equal(other.skills.length, 1)
   assert.equal(other.tamed, undefined)
+})
+
+test('a later form counts for more (形态倍率): a last stage is more than the one before though both spent the same points', () => {
+  const effects = [{ id: 'guard', size: 'large' }, { id: 'life', size: 'large' }, { id: 'speed', size: 'medium' }]
+  const vine = [{ name: '幼苗' }, { name: '血棘', at: { level: 5 }, effects }, { name: '女王藤', at: { level: 9 }, effects }, { name: '魔棘', at: { level: 13 }, effects }, { name: '母树', at: { level: 17 }, effects }]
+  const rules = book({ forms: { 藤: vine } })
+  const at = name => bonusOf({ name: '藤', level: 1, form: name }, rules)
+  assert.equal(at('血棘').guard, 0.08, 'the second as it is written')
+  assert.equal(at('女王藤').guard, 0.096)
+  assert.equal(at('魔棘').guard, 0.112)
+  assert.equal(at('母树').guard, 0.136)
+  assert.equal(at('母树').speed, 3, 'points stay whole')
+  assert.ok(at('母树').life > at('魔棘').life)
+  assert.equal(formScale(rules.forms['藤'][4], rules), 1.7)
+  assert.equal(formScale(null, rules), 1)
+  // A stage named among the ranks counts as far as the rank stands, as its budget does.
+  assert.equal(formScaleAt(1, RANKS[2], RANKS), 1.2)
+  assert.equal(effectAmount({ id: 'guard', size: 'large' }, 1.7), 0.136)
+})
+
+test('a later form\'s 不屈 and 先手 go further: standing on a share of life, first for more rounds', () => {
+  assert.equal(standShareAt(1), 0)
+  assert.equal(standShareAt(1.7), 0.35)
+  assert.equal(firstRoundsAt(1), 1)
+  assert.equal(firstRoundsAt(1.4), 2)
+  assert.equal(firstRoundsAt(1.7), 3)
+  const tree = [{ name: '幼苗' }, { name: '二', at: { level: 5 }, effects: [{ id: 'stand' }] }, { name: '三', at: { level: 9 } }, { name: '四', at: { level: 13 } }, { name: '母树', at: { level: 17 }, effects: [{ id: 'stand' }, { id: 'first' }] }]
+  const rules = book({ forms: { 藤: tree } })
+  const early = fightBonus(bonusOf({ name: '藤', level: 1, form: '二' }, rules))
+  assert.equal(early.stand, true, 'the second form stands on 1 point as a 天赋 does')
+  const last = fightBonus(bonusOf({ name: '藤', level: 1, form: '母树' }, rules))
+  assert.equal(last.stand, 0.35)
+  assert.equal(last.first, 3)
 })

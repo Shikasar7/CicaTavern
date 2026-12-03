@@ -265,6 +265,19 @@ test('in a fight: 不屈 holds once, 回复 mends each round, 先手 goes first,
   assert.equal(playerOf(state).life, 1)
   for (let round = 0; round < 12 && !state.over; round++) ({ state, events } = step(state, { kind: 'guard' }))
   assert.equal(state.over, 'lost', 'only once')
+  // A later form's 不屈 (a share): it leaves that much of the most life instead, never more than there was before the blow.
+  const standing = life => {
+    let at = startBattle(fight({ bonus: { stand: 0.35 } }, [], boss))
+    playerOf(at).life = life
+    at.units.find(unit => unit.id === 'foe-0').damage = 50
+    let seen = []
+    for (let round = 0; round < 6 && !at.over && !seen.some(event => event.type === 'stand'); round++) ({ state: at, events: seen } = step(at, { kind: 'guard' }))
+    assert.ok(seen.some(event => event.type === 'stand'))
+    return at
+  }
+  state = standing(Math.round(playerOf(startBattle(fight({ bonus: { stand: 0.35 } }, [], boss))).maxLife * 0.8))
+  assert.equal(playerOf(state).life, Math.round(playerOf(state).maxLife * 0.35))
+  assert.equal(playerOf(standing(1)).life, 1, 'not raised by being struck down')
   // 回复: a share of the most life at the end of a round.
   const mended = step(startBattle(fight({ life: 50, bonus: { regen: 0.1 } }, [], [{ name: '桩', count: 1, tier: 'minion' }])), { kind: 'guard' })
   assert.ok(mended.events.some(event => event.type === 'heal' && event.amount === 10))
@@ -275,6 +288,32 @@ test('in a fight: 不屈 holds once, 回复 mends each round, 先手 goes first,
     assert.equal(order({ first: true }, seed)[0], 'player', seed)
     assert.equal(order(null, seed)[0], 'foe-0', seed)
   }
+  // A later form's 先手 (rounds): first for that many rounds, then as quick as they are.
+  const rounds = (bonus, seed) => {
+    let now = startBattle(fight({ ...slow, bonus }, [slow], boss, seed))
+    const firsts = []
+    for (let round = 0; round < 4 && !now.over; round++) {
+      const done = step(now, [{ who: 'player', kind: 'guard' }, { who: 'ally-0', kind: 'guard' }])
+      firsts.push(done.events.find(event => event.type === 'turn')?.who)
+      now = done.state
+    }
+    return firsts
+  }
+  for (const seed of ['a', 'b']) assert.deepEqual(rounds({ first: 3 }, seed).slice(0, 4), ['player', 'player', 'player', 'foe-0'], seed)
+  // 身法压制: blows from a foe of a lower rank miss at the chance, shown as a dodge; one level or above hits as ever.
+  const misses = (gap, evade) => {
+    let now = startBattle(fight({ life: 5000, maxLife: 5000, ...(evade ? { bonus: { evade } } : {}) }, [], fieldFoes([{ name: '狼', count: 1, tier: 'normal', ...(gap ? { gap } : {}) }], { members: 1 }).map(foe => ({ ...foe, count: 1 })), 'e'))
+    let dodged = 0
+    for (let round = 0; round < 30 && !now.over; round++) {
+      const done = step(now, { kind: 'guard' })
+      dodged += done.events.filter(event => event.type === 'phased' && event.evade).length
+      now = done.state
+    }
+    return dodged
+  }
+  assert.ok(misses(-1, 0.6) >= 10, 'a lower one misses often')
+  assert.equal(misses(0, 0.6), 0, 'one at their level does not')
+  assert.equal(misses(-1, 0), 0)
   // 护卫: with a certain cover, every blow meant for the other lands on the one who covers.
   let covered = startBattle(fight({}, [{ bonus: { cover: 1 } }], boss))
   let blows = []

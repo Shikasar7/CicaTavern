@@ -1,18 +1,20 @@
 // 游戏规则 (角色卡菜单): how far this card's rules go. Each change is kept at once and counts from the card's next turn.
 import { t } from '/i18n.js'
-import { ATTRIBUTES, ATTRIBUTE_POINTS, AVERAGE, MAX_FIELDED, MIN_ATTRIBUTE, WORD_KEYS, effectOf, skillsNamed, startSheet } from '/shared/game/sheet.js'
+import { ATTRIBUTES, ATTRIBUTE_POINTS, AVERAGE, MAX_FIELDED, MIN_ATTRIBUTE, TEACH, WORD_KEYS, effectOf, skillsNamed, startSheet, teachGuess } from '/shared/game/sheet.js'
 import { ADD_LASTING, ADD_RANGES, ADD_SIZES, EXECUTE_BELOW, FOE_ADD_IDS, FOE_ADD_ROOM, MAX_ADDS, MAX_ALL_ADDS, MAX_LEVELS, MAX_SET_COST, SKILLS, SKILL_ADDS, SKILL_ADD_IDS, TUNE_RANGES, addFits, cleanFoeAdds, levelsFit, skillKindOf, tuneDefaults, tuneFieldsOf } from '/shared/game/battle.js'
-import { RAISED_LEAST, RAISED_MOST, BIG_BUDGET, BOND_AT, BOND_POINTS_MOST, EFFECTS, EFFECT_IDS, LEVEL_POINTS_MOST, MAX_PERKS, PERK_BUDGET, PERK_EVERY_RANGE, PERK_SKILL_COST, RANK_POINTS_MOST, SHIFT_COST, SHIFT_UPKEEP, SIZES, bondPointsOf, cleanPerks, everyGives, levelPointsOf, perkEveryOf, rankRestores, slotByName } from '/shared/game/growth.js'
+import { RAISED_LEAST, RAISED_MOST, BIG_BUDGET, BOND_AT, BOND_POINTS_MOST, EFFECTS, EFFECT_IDS, LEVEL_POINTS_MOST, MAX_PERKS, PERK_BUDGET, PERK_EVERY_RANGE, PERK_SKILL_COST, RANK_POINTS_MOST, SHIFT_COST, SHIFT_UPKEEP, SIZES, bondPointsOf, formScaleAt, cleanPerks, everyGives, levelPointsOf, perkEveryOf, rankRestores, slotByName } from '/shared/game/growth.js'
 import { ADD_NAMES, ADD_NOTES, EFFECT_NAMES, FOE_ADD_NAMES, KIND_NAMES, KIND_NOTES, MAX_FORMS, PLAYER_FORMS, SIZE_WORDS, addDetail, addsText, effectPickers, skillNumbers, strengthNote, foeAddsLine, foeAddsText, formBudget, formName, gearPickers, gearText, perkShown, wordsOf } from '/game-growth.js'
 import { fitsField, guessBindings, numberAt, variablePaths } from '/shared/game/bindings.js'
+import { rebased } from '/shared/vars.js'
+import { holdsEditor, holdsText, skillHoldPicker } from '/game-hold-rules.js'
 
 const ATTRIBUTES_HINT = () => ({ body: t`力量、耐力、硬抗`, grace: t`敏捷、潜行、手上功夫`, mind: t`智力、感知、意志`, charm: t`说服、欺骗、威慑` })
 
-const BINDING_WORDS = (energy = '') => [['life', t`生命`], ['maxLife', t`生命上限`], ['energy', energy || t`气力`], ['maxEnergy', energy ? t`${energy}上限` : t`气力上限`], ['sanity', t`理智`], ['level', t`等级`], ['rank', t`等级（文字）`], ['money', t`金钱`], ['things', t`背包`], ['quests', t`任务`], ['party', t`队伍`]]
+const BINDING_WORDS = (energy = '', words = {}) => [['life', t`生命`], ['maxLife', t`生命上限`], ['energy', energy || t`气力`], ['maxEnergy', energy ? t`${energy}上限` : t`气力上限`], ['sanity', t`理智`], ['level', t`等级`], ['rank', t`等级（文字）`], ['money', words.money || t`金钱`], ['money2', words.money2 ? t`${words.money2}（第二种钱）` : t`第二种钱`], ['things', t`背包`], ['quests', t`任务`], ['party', t`队伍`], ['plight', t`处境（缠斗留下的）`], ['brands', t`印记`], ['falls', t`沉沦次数`], ['heroes', t`群像：其他主角`], ['hero', t`群像：当前主角`]]
 
 const SKILL_KINDS = KIND_NAMES
 // 叫法: what each word is, in the page's language, and what it is called unless the card says otherwise.
-const WORD_LABELS = () => ({ body: t`体魄`, grace: t`灵巧`, mind: t`心智`, charm: t`魅力`, life: t`生命`, minion: t`杂兵`, normal: t`普通`, elite: t`精英`, boss: t`首领`, skill: t`技能`, bag: t`背包`, experience: t`经验`, party: t`队伍`, perk: t`天赋`, weapon: t`武器`, armour: t`防具`, trinket: t`饰品`, common: t`普通（装备）`, fine: t`精良`, rare: t`稀有`, epic: t`传说`, form: t`形态`, evolve: t`进化（动词）` })
+const WORD_LABELS = () => ({ body: t`体魄`, grace: t`灵巧`, mind: t`心智`, charm: t`魅力`, life: t`生命`, minion: t`杂兵`, normal: t`普通`, elite: t`精英`, boss: t`首领`, skill: t`技能`, bag: t`背包`, experience: t`经验`, party: t`队伍`, perk: t`天赋`, weapon: t`武器`, armour: t`防具`, trinket: t`饰品`, common: t`普通（装备）`, fine: t`精良`, rare: t`稀有`, epic: t`传说`, form: t`形态`, evolve: t`进化（动词）`, money: t`金钱`, money2: t`第二种钱` })
 
 /**
  * 题材包: a template for a kind of story. What it calls energy and the rest (words), the skills it starts with, and
@@ -43,11 +45,21 @@ export async function openGameRules(card, deps) {
   // The card seems to bring a fight of its own.
   const ownFights = (details?.regexScriptList ?? []).some(script => /战斗|battle/i.test(`${script.scriptName} ${script.replaceString}`))
   const row = (title, hint, control) => el('div', { class: 'cp-row' }, [el('div', { class: 'cp-text' }, [el('span', { class: 'cp-title', text: title }), el('span', { class: 'hint', text: hint })]), control])
-  const save = async change => {
+  // One save after another, each change made again over what the saves before it kept: a change is made from the book
+  // as the window has it (words, attributes, a skill's kind…), and the next row changed before that comes back would
+  // otherwise send the settings without it (two names typed one after the other: the first was gone).
+  let saving = Promise.resolve()
+  const save = change => {
+    const base = Object.fromEntries(Object.keys(change).map(key => [key, structuredClone(book[key])]))
+    const run = saving.then(() => send(Object.fromEntries(Object.entries(change).map(([key, value]) => [key, rebased(base[key], value, book[key])]))))
+    saving = run.catch(() => {})
+    return run
+  }
+  const send = async change => {
     const kept = await api(`/api/cards/${card.id}/game`, { method: 'PUT', body: change })
     Object.assign(book, kept)
     // The last of these taken away leaves the answer without the field.
-    for (const key of ['forms', 'perks', 'types', 'skillTypes', 'selfType', 'lead', 'tame', 'skillPictures']) if (!Object.hasOwn(kept, key)) delete book[key]
+    for (const key of ['forms', 'perks', 'types', 'skillTypes', 'selfType', 'lead', 'tame', 'skillPictures', 'adult', 'skillHolds']) if (!Object.hasOwn(kept, key)) delete book[key]
     // A field the answer left out is one that is no more: the last add of the last skill, taken off.
     for (const key of ['skillAdds', 'skillTune']) if (!Object.hasOwn(kept, key)) book[key] = undefined
     onChange?.()
@@ -80,7 +92,7 @@ export async function openGameRules(card, deps) {
   // A card's own variables as the sheet's fields, chosen from those of the chat open now.
   const paths = variablePaths(state)
   const links = el('div')
-  const showLinks = () => links.replaceChildren(...BINDING_WORDS(book.energyName).map(([field, label]) => {
+  const showLinks = () => links.replaceChildren(...BINDING_WORDS(book.energyName, book.words).map(([field, label]) => {
     const fits = paths.filter(item => fitsField(field, item.kind)).map(item => item.path)
     const known = book.bindings[field]
     const list = known && !fits.includes(known) ? [known, ...fits] : fits
@@ -188,6 +200,8 @@ export async function openGameRules(card, deps) {
           foe.file ? el('button', { type: 'button', class: 'btn small', text: t`删除立绘`, 'aria-label': t`删除${name}的立绘`, onclick: () => setPicture(name, null) }) : null,
         ])),
         row(t`${name}的招式效果`, foeAddsText(held) || t`没有：当精英、首领出场时只是打得重`, el('span', { class: 'game-adds' }, Array.from({ length: Math.min(FOE_ADD_ROOM.boss.count, held.length + 1) }, (_, at) => addPicker(at)).flat())),
+        // 擒技 (plans/29): what it can drag the player into a 缠斗 with.
+        row(t`${name}的擒技`, holdsText(foe.holds, book.adult === false) || t`没有。擒技打中不扣血，把你拖进三层缠斗，每层一次 QTE；普通和精英用第一个，首领两个都用，杂兵不用。`, holdsEditor({ el, name, foe, plain: book.adult === false, put: holds => save({ foes: { ...book.foes, [name]: { ...foe, holds } } }).then(showBestiary, failed) })),
         ...(book.growth?.raise ? [
           row(t`${name}的阶位`, t`野外遇到时大概在哪一阶：故事没说强弱、直接入队的，照它算等级。`, rankPick(name, foe)),
           row(t`${name}的出没地`, t`图鉴按它分组，不填就按属性分。`, whereInput(name, foe)),
@@ -251,13 +265,54 @@ export async function openGameRules(card, deps) {
   }
   // What each skill does: guessed from its name until it is set.
   const skillKinds = el('div')
-  const showSkillKinds = () => skillKinds.replaceChildren(...book.start.skills.map(name => row(name, KIND_NOTES()[book.skills[name] ?? skillKindOf(name)], choice(t`${name}的效果`, book.skills[name] ?? skillKindOf(name), Object.entries(SKILL_KINDS()), kind => ({ skills: { ...book.skills, [name]: kind } })))))
+  const showSkillKinds = () => skillKinds.replaceChildren(...book.start.skills.map(name => {
+    const kind = book.skills[name] ?? skillKindOf(name)
+    const pick = choice(t`${name}的效果`, kind, Object.entries(SKILL_KINDS()), next => ({ skills: { ...book.skills, [name]: next } }))
+    // 擒技: which kind of one, and its QTE.
+    const holding = kind === 'hold' ? skillHoldPicker({ el, name, value: book.skillHolds?.[name], plain: book.adult === false, put: value => save({ skillHolds: { ...(book.skillHolds ?? {}), [name]: value } }).then(showSkillKinds, failed) }) : null
+    return row(name, KIND_NOTES()[kind], holding ? el('span', { class: 'game-adds' }, [pick, holding]) : pick)
+  }))
   function skillsInput() {
     const input = el('input', { type: 'text', value: book.start.skills.join(t`、`), 'aria-label': t`开局技能`, placeholder: t`强击、横扫` })
     input.addEventListener('change', () => save({ start: { ...book.start, skills: input.value.split(/[、，,\s]+/).filter(Boolean) } }).then(showSkillKinds, failed))
     return input
   }
   showSkillKinds()
+  // 秘籍: things that teach a skill when used, and go. The skill's kind is as its name says unless picked here.
+  const teachBox = el('div')
+  function showTeach() {
+    const names = Object.keys(book.items).filter(name => book.items[name].type === TEACH)
+    const putItems = items => save({ items }).then(showTeach, failed)
+    const putOne = (name, change) => putItems({ ...book.items, [name]: { ...book.items[name], ...change } })
+    const skillWord = book.words?.skill || t`技能`
+    const teachRow = name => {
+      const item = book.items[name]
+      const skill = el('input', { type: 'text', maxlength: 40, value: item.skill, 'aria-label': t`${name}教会的${skillWord}` })
+      skill.addEventListener('change', () => (skill.value.trim() ? putOne(name, { skill: skill.value.trim() }) : showTeach()))
+      const kind = el('select', { 'aria-label': t`${name}教会的${skillWord}的效果` }, [
+        el('option', { value: '', text: t`按名字猜：${SKILL_KINDS()[book.skills[item.skill] ?? skillKindOf(item.skill)]}`, selected: !item.kind }),
+        ...Object.entries(SKILL_KINDS()).map(([value, text]) => el('option', { value, text, selected: value === item.kind })),
+      ])
+      kind.addEventListener('change', () => putOne(name, { kind: kind.value || undefined }))
+      return row(name, t`用了就学会这门${skillWord}，${name}用掉；已经会了就用不了。`, el('span', { class: 'game-adds' }, [
+        skill, kind,
+        el('button', { type: 'button', class: 'btn small', text: t`删除`, 'aria-label': t`删除${name}`, onclick: () => putItems(Object.fromEntries(Object.entries(book.items).filter(([key]) => key !== name))) }),
+      ]))
+    }
+    const name = el('input', { type: 'text', maxlength: 40, placeholder: t`物品的名字，比如《踏雪步》残卷`, 'aria-label': t`新的秘籍` })
+    const add = () => {
+      const said = name.value.trim()
+      if (!said || book.items[said]?.type === TEACH) return
+      putItems({ ...book.items, [said]: { type: TEACH, skill: teachGuess(said) || said } })
+    }
+    name.addEventListener('keydown', event => {
+      if (event.key !== 'Enter') return
+      event.preventDefault()
+      add()
+    })
+    teachBox.replaceChildren(...names.map(teachRow), el('div', { class: 'bag-add' }, [name, el('button', { type: 'button', class: 'btn small', text: t`加一样`, onclick: add })]))
+  }
+  showTeach()
   // 技能的附加: what a skill does on top of its kind, for every skill the card names, the companions' too.
   const skillAdds = el('div')
   const kindIn = name => (book.skills[name] || Object.values(book.companions).map(companion => companion.skills[name]).find(Boolean) || skillKindOf(name))
@@ -600,6 +655,7 @@ export async function openGameRules(card, deps) {
         foes: { ...found.foes, ...book.foes },
         skills: { ...book.skills, ...found.skills },
         skillAdds: { ...(found.skillAdds ?? {}), ...(book.skillAdds ?? {}) },
+        skillHolds: { ...(found.skillHolds ?? {}), ...(book.skillHolds ?? {}) },
         items: { ...book.items, ...found.items },
         bindings: { ...book.bindings, ...found.bindings },
         companions: { ...(found.companions ?? {}), ...book.companions },
@@ -617,6 +673,7 @@ export async function openGameRules(card, deps) {
       [t`技能`, found.start.skills.map(name => (found.skillAdds?.[name] ? t`${name}（${addsText(found.skillAdds[name], found.energyName || book.energyName)}）` : name)).join(t`、`)],
       [t`开局物品`, found.start.things.map(thing => `${thing.count > 1 ? `${thing.name} ×${thing.count}` : thing.name}${found.items?.[thing.name]?.type === 'gear' ? t`（${gearText({ ...book, items: found.items }, thing.name)}）` : ''}`).join(t`、`)],
       [t`常见敌人`, Object.entries(found.foes).map(([name, foe]) => (foe.adds?.length ? t`${name}（${foeAddsLine(foe.adds)}）` : name)).join(t`、`)],
+      [t`擒技`, Object.entries(found.foes).filter(([, foe]) => foe.holds?.length).map(([name, foe]) => t`${name}：${holdsText(foe.holds, book.adult === false)}`).join(t`；`)],
       [t`同伴`, Object.keys(found.companions ?? {}).join(t`、`)],
       [t`等级阶梯`, (found.ranks ?? []).join(t`、`)],
       [found.words?.form || book.words?.form || t`形态`, Object.entries(found.forms ?? {}).map(([owner, chain]) => t`${ownerLabel(owner)}：${chain.map(form => (form.temp && !form.at ? t`${form.name}（战斗里临时）` : form.name)).join(' → ')}`).join(t`；`)],
@@ -625,7 +682,7 @@ export async function openGameRules(card, deps) {
       [t`类型克制`, Object.entries(found.types ?? {}).map(([type, beats]) => (beats.length ? t`${type}克${beats.join(t`、`)}` : type)).join(t`，`) + (found.selfType ? t`；你自己是${found.selfType}` : '')],
       [found.words?.perk || book.words?.perk || t`天赋`, (found.perks ?? []).map(perk => t`${perk.name}（${perkShown(book, { ...perk, own: true }).effects}）`).join(t`、`)],
       [t`理智`, found.sanity ? t`开` : ''],
-      [t`绑定变量`, Object.entries(found.bindings).map(([field, path]) => `${BINDING_WORDS(found.energyName || book.energyName).find(([key]) => key === field)[1]} → ${path}`).join(t`、`)],
+      [t`绑定变量`, Object.entries(found.bindings).map(([field, path]) => `${BINDING_WORDS(found.energyName || book.energyName, book.words).find(([key]) => key === field)[1]} → ${path}`).join(t`、`)],
     ].filter(([, text]) => text)
     proposal.replaceChildren(el('div', { class: 'game-proposal' }, [
       el('p', { class: 'hint' }, [el('b', { text: t`题材包` }), ' ', pick, ' ', themeId === found.theme ? t`辅助模型选的，可以换成别的。` : t`辅助模型选的是「${(THEMES()[found.theme] ?? THEMES().plain).label}」。`]),
@@ -791,7 +848,7 @@ export async function openGameRules(card, deps) {
     return el('div', { class: 'game-form' }, [
       stacked(row(at ? t`第 ${at + 1} 个` : t`最初的样子`, '', el('span', { class: 'game-adds' }, [name, stage, chain.length > 2 ? el('button', { type: 'button', class: 'btn small', text: t`删除`, 'aria-label': t`删除${whose}`, onclick: () => saveForms({ ...forms, [owner]: chain.filter((_, i) => i !== at) }) }) : null]))),
       at ? stacked(row(t`变成它的条件`, t`填了几样就都要满足，到了以后在游戏菜单里点。都不填就只能由剧情给。`, el('span', { class: 'game-adds' }, [level, item, owner === PLAYER_FORMS ? null : bond]))) : null,
-      stacked(row(t`加成`, t`处在这个形态时才有，最多 ${Math.max(formBudget(at), formBudget(book.ranks.indexOf(form.stage ?? "")))} 点。`, el('span', { class: 'game-adds' }, effectPickers({ el, name: whose, effects: form.effects, words: wordsOf(book), put: effects => put({ effects }) })))),
+      stacked(row(t`加成`, [t`处在这个形态时才有，最多 ${Math.max(formBudget(at), formBudget(book.ranks.indexOf(form.stage ?? "")))} 点。`, formScaleAt(at, form.stage, book.ranks) > 1 ? t`越往后的形态加成越多，这一个按 ${formScaleAt(at, form.stage, book.ranks)} 倍算。` : ''].join(''),el('span', { class: 'game-adds' }, effectPickers({ el, name: whose, effects: form.effects, words: wordsOf(book), put: effects => put({ effects }) })))),
       stacked(row(t`这个形态才会的技能`, '', el('div', { class: 'game-form-skills' }, [...skillRows, Object.keys(skills).length < 3 ? newSkill : null]))),
       book.growth?.raise && owner !== PLAYER_FORMS ? stacked(row(t`种族值`, t`这个形态天生的底子，10 是常人。不填就在前一个形态上加一些。`, speciesInputs(whose, form.attributes, attributes => put({ attributes })))) : null,
       at ? row(t`战斗里临时变`, t`勾上后，处在前一个形态的人可以在战斗里花 ${Math.round(SHIFT_COST * 100)}% ${energy}变成它，打完变回去。`, temp) : null,
@@ -925,12 +982,15 @@ export async function openGameRules(card, deps) {
       el('p', { class: 'hint', text: t`这张卡怎么叫这些东西，界面和发给模型的规则一起换。只换名字，数值和存档不变；空着就用默认的叫法。` }),
       wordsBox,
     ] },
-    { key: 'start', title: t`开局`, about: t`开局技能、属性，试打一场`, children: [
+    { key: 'start', title: t`开局`, about: t`开局技能、秘籍、属性，试打一场`, children: [
       // 按角色定开局 (start.js): a model reads who the player is in each new story.
       row(t`开局数值`, t`用卡上的：每个新故事都按下面设的开局。按我的角色定：每个新故事开场时，辅助模型读你的角色设定和这张卡，定强弱、属性长短和技能，具体数值由程序掷骰；下面设的技能和属性在模型读不出来时照用。`, choice(t`开局数值`, book.startBy ?? 'card', [['card', t`用卡上的`], ['persona', t`按我的角色定`]], startBy => ({ startBy }))),
       row(t`开局技能`, t`战斗里能用的技能，用逗号分开。效果先按名字猜，下面可以改。空着就给强击和横扫。`, skillsInput()),
       skillKinds,
       skillAdds,
+      el('h4', { class: 'gr-sub', text: t`秘籍` }),
+      el('p', { class: 'hint', text: t`用了就学会一门${book.words?.skill || t`技能`}的物品：秘籍、功法卷轴、技能书。在游戏菜单的物品页「使用」，下一轮生效，东西用掉。故事里得到同名的东西就按这里算；也可以在物品页把一样东西的效果改成「学会技能」。` }),
+      teachBox,
       el('h4', { class: 'gr-sub', text: t`开局属性` }),
       el('p', { class: 'hint' }, [t`10 是常人。只影响新故事，已经开始的故事保持原样。`, ' ', spare]),
       ...ATTRIBUTES.map(attribute),
@@ -949,6 +1009,7 @@ export async function openGameRules(card, deps) {
       row(t`谁上场`, t`亲自上场：你和同伴一起打。只指挥：你不动手也不挨打，给同伴鼓劲、递道具、喊撤退，同伴都倒下才算输；身边没有同伴时还是你自己打。适合驯兽师、召唤师、指挥官。`, choice(t`谁上场`, book.lead === 'command' ? 'command' : 'self', [['self', t`亲自上场`], ['command', t`只指挥`]], lead => ({ lead }))),
       row(t`收服`, t`打赢以后可以试着把一个打倒的敌人收为同伴，首领除外。成不成看你的${book.words?.charm || t`魅力`}；背包里有收服道具可以用上，没成还能再战一次。`, choice(t`收服`, book.tame ? 'on' : 'off', [['off', t`关`], ['on', t`开`]], value => ({ tame: value === 'on' }))),
       typesBox,
+      row(t`成人内容`, t`关掉后，缠斗换成不带情色的说法（压制、点穴、缴械），擒技、处境和印记换叫法，CG 只放普通的战败图。`, choice(t`成人内容`, book.adult === false ? 'off' : 'on', [['on', t`可以有`], ['off', t`不要`]], value => ({ adult: value !== 'off' }))),
     ] },
     { key: 'party', full: true, title: t`队伍名册`, about: t`一起打架的同伴`, children: [
       el('p', { class: 'hint', text: t`和你一起打架的人：各有各的属性和技能，在游戏菜单的「队伍」里安排谁上场。故事里写到有人入队时，名册里没有的人按常人加进来。` }),
@@ -957,7 +1018,7 @@ export async function openGameRules(card, deps) {
     { key: 'foes', title: t`敌人图鉴`, about: t`遇到过的敌人：立绘和招式效果`, children: [bestiary] },
     { key: 'cutin', title: t`技能特写`, about: t`给技能配图，战斗里放技能时全屏特写`, children: [skillArt] },
     { key: 'links', title: t`绑定变量`, about: t`把卡的变量当作生命、背包来用`, children: [
-      el('p', { class: 'hint', text: t`这张卡已有的变量可以当作生命、背包这些来用：故事里归卡管，用物品时由规则写回。` }),
+      el('p', { class: 'hint', text: t`这张卡已有的变量可以当作生命、背包这些来用：故事里归卡管，用物品时由规则写回。钱可以绑两种（比如银两和灵石），在游戏菜单里一起显示，叫法在「叫法」里改。` }),
       paths.length ? el('div', { class: 'row' }, [guess]) : el('p', { class: 'hint', text: t`打开这张卡的对话后才能选变量。` }),
       paths.length ? links : null,
     ] },

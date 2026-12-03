@@ -31,7 +31,7 @@ const SAFE_ID = /^[a-zA-Z0-9_-]{1,64}$/
 const JUNK = /\.tmp$|\.bak$|\.bak-|\.bad-\d+$|\.before-|\.importing-/
 // A path segment a zip may name: no separators, no `..`, nothing Windows refuses.
 const SEGMENT = /^(?!\.{1,2}$)[^\\/:*?"<>|\0-\x1f]{1,180}$/
-const KEY_FILES = ['voice-keys.json', 'tts-key.json', 'novelai.json']
+const KEY_FILES = ['voice-keys.json', 'tts-key.json', 'novelai.json', 'image-keys.json']
 // 全局脚本 (store.getGlobalScripts): the list, then their text.
 const GLOBAL_SCRIPT_FILES = ['global-scripts.json', 'global-scripts-text.json']
 const LIST_FILES = { persona: 'personas.json', style: 'styles.json' }

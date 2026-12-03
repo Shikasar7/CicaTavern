@@ -24,6 +24,26 @@ const PROTOTYPE_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
 export const writablePath = keys => keys.every(key => !PROTOTYPE_KEYS.has(key))
 
 /**
+ * What was made from `base` (a copy of it with some keys changed, added or taken away), made again from `latest`
+ * instead: what it changed is changed there, every other key is as `latest` has it, to any depth of plain objects.
+ * Two edits each made from the same settings both stay, whichever is saved first. Anything else (a list, a number)
+ * is the new one as made. A field that was not there (`base` undefined) was an empty one: two edits each adding to it
+ * both stay.
+ */
+export function rebased(base, built, latest) {
+  const plain = value => Boolean(value) && typeof value === 'object' && !Array.isArray(value)
+  if ((base === undefined || base === null) && plain(built)) base = {}
+  if (!plain(base) || !plain(built) || !plain(latest)) return built
+  const out = { ...latest }
+  for (const [key, value] of Object.entries(built)) {
+    if (PROTOTYPE_KEYS.has(key) || (Object.hasOwn(base, key) && JSON.stringify(base[key]) === JSON.stringify(value))) continue
+    out[key] = Object.hasOwn(base, key) && Object.hasOwn(latest, key) ? rebased(base[key], value, latest[key]) : value
+  }
+  for (const key of Object.keys(base)) if (!Object.hasOwn(built, key)) delete out[key]
+  return out
+}
+
+/**
  * A card UI's change to a variable bucket applied to what is saved now: the top-level keys in `set` take their
  * values, those in `unset` go, every other key stays as saved (a turn's template or another frame may have
  * written it since the UI opened). → a new object.

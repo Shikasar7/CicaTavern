@@ -5,7 +5,7 @@ import { BASIC_ID, DIRECT_CARD, VN_ID, builtinKey, builtinOptions, choiceLetter,
 import { autoStatusSpec, withNewcomers } from '/shared/status.js'
 import { SHARED_STATES_HEADER, unshareStates } from '/shared/vars.js'
 import { basicField, fieldsOf } from '/basic-options.js'
-import { allowLibraries, broadcastChat, broadcastChatVars, broadcastEvent, broadcastInput, cardAudio, broadcastRelay, broadcastState, floorsWithState, installFrameBridge, storedFrameStorage, storedVariables } from '/compat.js'
+import { allowLibraries, broadcastBusy, broadcastChat, broadcastChatVars, broadcastEvent, broadcastInput, cardAudio, broadcastRelay, broadcastSheet, broadcastState, floorsWithState, installFrameBridge, storedFrameStorage, storedVariables } from '/compat.js'
 import { TAVERN_EVENTS, runsOnPage } from '/shared/th-api.js'
 import { renderUsage } from '/usage.js'
 import { initPresets } from '/presets.js'
@@ -28,14 +28,15 @@ import { REFERENCE_FILES, referenceBody, referenceChips } from '/talk.js'
 import { initDrawChoice } from '/draw-choice.js'
 import { initCardPermissions } from '/card-permissions.js'
 import { cleanEntry, createFramePermissions, decideEntry, entryDecision } from '/shared/frame-permissions.js'
-import { currentLook, playCg } from '/game-look.js'
+import { currentLook, hoverPlay, isVideoCg, playCg, videoThumb } from '/game-look.js'
 import { initVn } from '/vn.js'
 import { initNovelVn } from '/novel-vn.js'
 import { initCardArt } from '/card-art.js'
 import { bubbleAt, bubbleHtml, bubblesIn, paintFaces, readingBubbles, withBubbles } from '/group-chat.js'
 import { coverPage } from '/cover.js'
 import { pickedOpening } from '/shared/cover.js'
-import { FIGHT_GROUP, FOLD_TAG, fightCgsFor, fightGroupKind, markSpeakers, matchScene } from '/shared/vn.js'
+import { itemPictureOf } from '/shared/card-images.js'
+import { FIGHT_GROUP, FOLD_TAG, fightCgsFor, fightGroupKind, holdCgFor, markSpeakers, matchScene } from '/shared/vn.js'
 import { PLACEMENT, chatScriptList, depthWindow, isRegexFile, scriptsInFile } from '/shared/regex.js'
 import { lang, locale, t, zh } from '/i18n.js'
 import { pickLanguage } from '/shared/i18n.js'
@@ -68,7 +69,19 @@ const ui = {
   styles: null,
   // Work in progress per chat: chatId → { kind: 'turn'|'compact'|'server', text, note, echo }.
   // A turn keeps streaming when you switch chats; switching back redraws it.
-  busy: new Map(),
+  // A change tells the card frames whether a reply is being written (busyChanged: Tavern Helper's isGenerating).
+  busy: new (class extends Map {
+    set(key, value) {
+      super.set(key, value)
+      busyChanged()
+      return this
+    }
+    delete(key) {
+      const had = super.delete(key)
+      busyChanged()
+      return had
+    }
+  })(),
   /** The open chat is busy (input, swipes and the like wait). Other chats are unaffected. */
   get generating() {
     return Boolean(this.chat && this.busy.has(this.chat.id))
@@ -216,6 +229,8 @@ function initPillOrder(row) {
 
   let ordering = false
   let dragged = null
+  // The pill held: where in it the finger took it (dx), the pointer holding it.
+  let grab = null
   let swallowClick = false
   const done = el('button', { type: 'button', class: 'pill pill-order-done', id: 'pill-order-done', text: t`完成`, title: t`保存这个顺序` })
   const shown = () => pills().filter(pill => !pill.hidden && pill.getClientRects().length)
@@ -227,38 +242,102 @@ function initPillOrder(row) {
     const box = pill.getBoundingClientRect()
     return y >= box.top - 6 && y <= box.bottom + 6 && x >= box.left - 6 && x <= box.right + 6
   })
+  // Where a pill sits, without the moves drawn over it (the held one's, the others' sliding): its layout box on screen.
+  const home = pill => pill.offsetParent.getBoundingClientRect().left + pill.offsetLeft - (row.scrollWidth > row.clientWidth ? row.scrollLeft : 0)
   const leave = () => {
     if (!ordering) return
+    drop()
     ordering = false
-    dragged?.classList.remove('dragging')
-    dragged = null
     row.classList.remove('ordering')
     document.querySelector('.topbar').classList.remove('pills-ordering')
     done.remove()
     save()
   }
-  const enter = () => {
+  const enter = ({ quiet = false } = {}) => {
     if (ordering) return
     ordering = true
     row.classList.add('ordering')
     document.querySelector('.topbar').classList.add('pills-ordering')
     // Beside the row, not in it: on a phone the row scrolls, and the end of it may be out of sight.
     row.after(done)
-    toast(t`拖动按钮调整顺序，点「完成」保存；也可以选中一个按 Alt + ← / →`, 5000)
+    told()
+    if (!quiet) toast(t`拖动按钮调整顺序，点「完成」保存；也可以选中一个按 Alt + ← / →`, 5000)
   }
   done.addEventListener('click', leave)
+
+  // ─── Dragging: the pill held goes with the finger; the others slide out of its way ───
+  const follow = x => {
+    dragged.style.transform = `translateX(${Math.round(x - grab.dx - home(dragged))}px)`
+  }
+  function take(pill, event) {
+    dragged = pill
+    grab = { dx: event.clientX - pill.getBoundingClientRect().left, pointerId: event.pointerId }
+    pill.classList.add('dragging')
+    try {
+      bar.setPointerCapture(event.pointerId)
+    } catch {
+      // A pointer already gone: the drag ends with the next up.
+    }
+    follow(event.clientX)
+  }
+  function moveTo(x) {
+    // A phone's row scrolls: held near its edge, it scrolls on, so a pill out of sight can be reached.
+    const box = row.getBoundingClientRect()
+    if (row.scrollWidth > row.clientWidth) {
+      if (x < box.left + 36) row.scrollLeft -= 10
+      else if (x > box.right - 36) row.scrollLeft += 10
+    }
+    const others = shown().filter(pill => pill !== dragged)
+    // Its middle against theirs, where they sit (not where they are sliding).
+    const middle = x - grab.dx + dragged.offsetWidth / 2
+    const before = others.find(pill => middle < home(pill) + pill.offsetWidth / 2) ?? null
+    const list = shown()
+    const next = list[list.indexOf(dragged) + 1] ?? null
+    if (before !== next) {
+      const from = new Map(others.map(pill => [pill, home(pill)]))
+      row.insertBefore(dragged, before ?? others.at(-1)?.nextSibling ?? null)
+      for (const pill of others) {
+        const by = from.get(pill) - home(pill)
+        if (by) pill.animate?.([{ transform: `translateX(${by}px)` }, { transform: 'none' }], { duration: 160, easing: 'ease-out' })
+      }
+    }
+    follow(x)
+  }
+  function drop() {
+    if (!dragged) return
+    const pill = dragged
+    const by = pill.style.transform
+    pill.style.transform = ''
+    pill.classList.remove('dragging')
+    if (by) pill.animate?.([{ transform: by }, { transform: 'none' }], { duration: 140, easing: 'ease-out' })
+    dragged = null
+    grab = null
+  }
 
   row.addEventListener('contextmenu', event => {
     event.preventDefault()
     if (!ordering) enter()
   })
-  // A long press on a phone (iOS has no contextmenu for it), and the tap it ends in opens nothing.
+  // A long press on a phone (iOS has no contextmenu for it): the pill under the finger is taken at once, and moved
+  // without lifting it; the tap it ends in opens nothing.
   let press = null
   row.addEventListener('pointerdown', event => {
     if (ordering || event.pointerType === 'mouse') return
     const start = { x: event.clientX, y: event.clientY }
+    const pill = event.target.closest?.('.topbar-pills > [id]')
     clearTimeout(press?.timer)
-    press = { start, timer: setTimeout(() => { swallowClick = true; enter() }, LONG_PRESS) }
+    press = {
+      start,
+      timer: setTimeout(() => {
+        press = null
+        swallowClick = true
+        enter({ quiet: true })
+        if (pill && pill !== done) {
+          take(pill, event)
+          navigator.vibrate?.(15)
+        }
+      }, LONG_PRESS),
+    }
   })
   const cancelPress = event => {
     if (!press) return
@@ -267,6 +346,10 @@ function initPillOrder(row) {
     press = null
   }
   for (const type of ['pointermove', 'pointerup', 'pointercancel']) row.addEventListener(type, cancelPress)
+  // While a pill is held the row does not scroll under the finger (it scrolls by itself near its edges).
+  row.addEventListener('touchmove', event => {
+    if (dragged && event.cancelable) event.preventDefault()
+  }, { passive: false })
   row.addEventListener('click', event => {
     if (!swallowClick) return
     swallowClick = false
@@ -277,38 +360,51 @@ function initPillOrder(row) {
   // While ordering the pills take no pointer (CSS), so the press lands on the bar: it is found by where it is.
   const bar = document.querySelector('.topbar')
   bar.addEventListener('pointerdown', event => {
-    if (!ordering) return
+    if (!ordering || dragged) return
     if (event.target.closest('#pill-order-done')) return
     const pill = inRow(event.clientX, event.clientY) ? pillAt(event.clientX) : null
     if (!pill) return
     event.preventDefault()
-    dragged = pill
-    pill.classList.add('dragging')
-    bar.setPointerCapture?.(event.pointerId)
+    take(pill, event)
   })
   bar.addEventListener('pointermove', event => {
-    if (!ordering || !dragged) return
-    // A phone's row scrolls: held near its edge, it scrolls on, so a pill out of sight can be reached.
-    const box = row.getBoundingClientRect()
-    if (row.scrollWidth > row.clientWidth) {
-      if (event.clientX < box.left + 32) row.scrollLeft -= 14
-      else if (event.clientX > box.right - 32) row.scrollLeft += 14
-    }
-    const over = pillAt(event.clientX)
-    if (!over || over === dragged) return
-    const place = over.getBoundingClientRect()
-    row.insertBefore(dragged, event.clientX < place.left + place.width / 2 ? over : over.nextSibling)
+    if (!ordering || !dragged || event.pointerId !== grab.pointerId) return
+    moveTo(event.clientX)
   })
-  const drop = () => {
-    dragged?.classList.remove('dragging')
-    dragged = null
+  const release = event => {
+    if (grab && event.pointerId !== grab.pointerId) return
+    drop()
   }
-  bar.addEventListener('pointerup', drop)
-  bar.addEventListener('pointercancel', drop)
+  bar.addEventListener('pointerup', release)
+  bar.addEventListener('pointercancel', release)
+  // The held pill's own pointer (a long press's) lands on it, not on the bar: let go there too.
+  row.addEventListener('pointerup', release)
+  row.addEventListener('pointercancel', release)
   // A press outside the row, or Esc, ends it; so does leaving the chat.
   document.addEventListener('pointerdown', event => {
-    if (ordering && !inRow(event.clientX, event.clientY) && !event.target.closest?.('#pill-order-done')) leave()
+    if (ordering && !dragged && !inRow(event.clientX, event.clientY) && !event.target.closest?.('#pill-order-done')) leave()
   }, true)
+
+  // Told once on each device that the row can be put in order: a while after the first chat with it is open.
+  const TOLD_KEY = 'cicatavern.pillOrderTold'
+  function told() {
+    try {
+      localStorage.setItem(TOLD_KEY, '1')
+    } catch {
+      // Told again next time.
+    }
+  }
+  setTimeout(function tell() {
+    try {
+      if (localStorage.getItem(TOLD_KEY)) return
+    } catch {
+      return
+    }
+    if (!shown().length) return void setTimeout(tell, 30_000)
+    told()
+    const how = matchMedia('(pointer: coarse)').matches ? t`长按` : t`右键`
+    toast(t`顶栏的这排按钮可以调顺序：${how}其中一个，拖到想要的位置。`, 9000, { action: { text: t`现在排`, run: () => enter() } })
+  }, 20_000)
   document.addEventListener('keydown', event => {
     if (ordering && event.key === 'Escape') leave()
   })
@@ -1114,9 +1210,12 @@ async function showStoryCgs(root, cardId) {
     if (!group) continue
     const urls = group.pictures.map(picture => vnUi.cgSrc(cardId, picture))
     row.replaceChildren(...urls.map((url, i) => {
-      const image = el('img', { src: url, alt: '', loading: 'lazy' })
-      image.addEventListener('load', () => image.parentElement?.classList.toggle('tall', image.naturalHeight > image.naturalWidth), { once: true })
-      return el('button', { type: 'button', title: t`${group.name}\uFF08\u70B9\u5F00\u5168\u5C4F\uFF09`, onclick: () => playCg({ name: group.name, motion: group.motion, urls }, { start: i }) }, [image, i === 0 ? el('b', { text: group.name }) : null])
+      // \u52A8\u6001 CG: a video shows its first frame and plays while pointed at; full screen it loops (playCg).
+      const video = isVideoCg(url)
+      const image = video ? videoThumb(url) : el('img', { src: url, alt: '', loading: 'lazy' })
+      if (!video) image.addEventListener('load', () => image.parentElement?.classList.toggle('tall', image.naturalHeight > image.naturalWidth), { once: true })
+      const button = el('button', { type: 'button', title: t`${group.name}\uFF08\u70B9\u5F00\u5168\u5C4F\uFF09`, onclick: () => playCg({ name: group.name, motion: group.motion, urls }, { start: i }) }, [image, i === 0 ? el('b', { text: group.name }) : null])
+      return video ? hoverPlay(button) : button
     }))
   }
 }
@@ -2634,6 +2733,44 @@ function renderQueue() {
   const waiting = rulesRunning() && ui.chat ? rules.play.pendingOf(rules.play.sheetFor(ui.chat, rules.book, queueOf(ui.chat)), rules.book) : 0
   for (const button of [$('open-bag'), document.querySelector('.vn-bag')]) button?.classList.toggle('waiting', waiting > 0)
   $('open-bag').title = waiting > 0 ? t`有属性点或天赋可以选` : ''
+  pushSheet()
+}
+
+// CicaTavern.sheet() in a card's frames (web/shared/game/sheet-view.js): the sheet as the 游戏菜单 shows it, worked out
+// once for each chat as the page holds it and each set of the turn's operations, however many frames ask.
+const frameSheets = new WeakMap()
+function frameSheetFor(chat) {
+  if (!chat || !rulesRunning() || rules.cardId !== chat.cardId || !rules.play.frameSheet) return null
+  const ops = queueOf(chat)
+  const key = JSON.stringify(ops)
+  const held = frameSheets.get(chat)
+  if (held && held.book === rules.book && held.key === key) return held.sheet
+  // 切磋: whether today's experience is still to be had, by the story's day as the server counts it.
+  const sheet = rules.play.frameSheet(rules.play.sheetFor(chat, rules.book, ops), rules.book, { day: rules.play.sparDayOf(chat.path) })
+  frameSheets.set(chat, { book: rules.book, key, sheet })
+  return sheet
+}
+// What the frames were last told, so a redraw that changed nothing on the sheet tells them nothing.
+let sheetTold = ''
+function pushSheet() {
+  const sheet = frameSheetFor(ui.chat)
+  const told = JSON.stringify([ui.chat?.id ?? '', sheet])
+  if (told === sheetTold) return
+  sheetTold = told
+  broadcastSheet(sheet)
+}
+
+/**
+ * The chat's variables changed outside a turn (a card's own page bought a sword: 银两 down, the sword in the 行囊; one of
+ * its scripts on the server): what the rules read from them shows it now, not at the next turn. The 游戏菜单 if it is
+ * open, the button's mark, the 随身册, the visual novel's HUD, and the frames' CicaTavern.sheet().
+ */
+let bagView = null
+function gameStateChanged() {
+  if (!ui.chat || !rulesRunning()) return
+  renderQueue()
+  vnUi.refreshEnd()
+  bagView?.refresh(ui.chat)
 }
 
 // 按角色定开局: a new story with a card that has the player read for its opening asks the helper once, on its own.
@@ -2682,16 +2819,20 @@ const openBag = guard(async tab => {
   const chat = ui.chat
   if (!rulesRunning() || !chat) return
   const { openBag: show } = await import('/game-bag.js')
-  show({
+  bagView = show({
     el, api, toast, chat, tab, book: rules.book, play: rules.play, sound: rules.sound,
     // 形态: the picture of a stage, where 角色名册 has someone of its name.
     faceFor: name => cardArt.faces(ui.cardDetails.get(chat.cardId), chat, rules.book)?.(name, [name])?.src ?? '',
+    itemPicture: itemShown(chat),
     onMusic: () => loadMusic(chat.cardId),
     queue: () => queueOf(chat),
     addOp: op => setQueue(chat, [...queueOf(chat), op]),
     fill: text => { fillInput(text); vnUi.compose() },
     onBook: book => { rules.book = book },
-    onClose: () => renderChat(),
+    onClose: () => {
+      bagView = null
+      renderChat()
+    },
     // 按角色定开局: the chat as the server keeps it now.
     onChat: view => { if (stillOpen(view.id)) setChat(view); return view },
     slab: () => slab,
@@ -2890,7 +3031,8 @@ const fightSpot = (gate, tip) => (gate.choice ? `${tip.id}:${gate.choice}` : tip
 const encounterOf = (chat, ops) => {
   const tip = chat.path.at(-1)
   const gate = pendingGate(chat)
-  return rules.play.encounterSetup(rules.play.sheetFor(chat, rules.book, ops), rules.book, gate, chat.id, fightSpot(gate, tip))
+  // 切磋: its experience goes by the story's day, as the server counts it.
+  return rules.play.encounterSetup(rules.play.sheetFor(chat, rules.book, ops), rules.book, gate, chat.id, fightSpot(gate, tip), { day: gate?.spar ? rules.play.sparDayOf(chat.path) : null })
 }
 
 // The last chance worked out: 200 fights is quick, but not for every redraw.
@@ -2999,6 +3141,9 @@ const skillShown = cardId => name => {
   return file ? `/api/skills/${cardId}/${file}` : ''
 }
 
+/** 界面图: the picture the card brings under an item's very name (frame-info's), '' for none. */
+const itemShown = chat => name => itemPictureOf(ui.frameInfo?.chatId === chat.id ? ui.frameInfo.assets?.images : null, chat.cardId, name)
+
 /** The picture of where the story is, for the fight to happen in front of. */
 async function sceneBehind(chat) {
   const where = rules.play.latestPlace(chat.path)
@@ -3018,25 +3163,20 @@ const settleFight = guard(async (chat, tip, gate, ops, fight) => {
   if (done) keepFight(fightSpot(gate, tip), null)
 })
 
-/** Into the fight the story stopped on, or back into one left on this device. */
-const startFight = guard(async () => {
-  const chat = ui.chat
-  const gate = pendingGate(chat)
-  if (gate?.kind !== 'battle' || ui.generating) return
-  const tip = chat.path.at(-1)
-  const spot = fightSpot(gate, tip)
-  const ops = queueToSend(chat, tip.id)
-  const { openBattle } = await import('/game-battle.js')
+/**
+ * What the fight screen shows of a chat's card, for any fight in it: the foes' and companions' pictures, the scene, the
+ * player's figure, the 技能特写, and the CG of its ends and 缠斗. `foes`: the names of those fought.
+ */
+async function fightScreen(chat, foes) {
   // Those of the cast among the foes: their pictures, before the fight shows them.
-  await Promise.all(gate.foes.map(foe => castFoe(chat, foe.name).then(src => { if (src) castFoesShown.set(`${chat.cardId}:${foe.name}`, src) })))
+  await Promise.all(foes.map(name => castFoe(chat, name).then(src => { if (src) castFoesShown.set(`${chat.cardId}:${name}`, src) })))
   // The companions' pictures, those who have not stood on the stage yet too: a figure each in the party band.
   const companions = rules.book.companions ?? {}
   // With the visual novel off, the cast read first, and the player's figure found as it would find it.
   const hero = await vnUi.fightFigures?.(chat) ?? ''
   await vnUi.loadPictures?.(Object.entries(companions).flatMap(([name, companion]) => [name, ...(companion?.keys ?? [])]))
   const cardFaces = cardArt.faces(ui.cardDetails.get(chat.cardId), chat, rules.book)
-  rules.sound?.setFighting(true)
-  fightOn = openBattle({
+  return {
     el,
     sound: rules.sound,
     foeShown: foeShown(chat.cardId),
@@ -3049,8 +3189,38 @@ const startFight = guard(async () => {
     faceFor: name => [name, ...(rules.book.companions?.[name]?.keys ?? [])].map(one => vnUi.pictureFor(one)).find(Boolean)
       ?? (rules.book.foes?.[name]?.file ? `/api/foes/${chat.cardId}/${rules.book.foes[name].file}` : cardFaces?.(name, [name])?.src ?? ''),
     skillPicture: skillShown(chat.cardId),
+    itemPicture: itemShown(chat),
     // 战斗立绘: the card's 「战败·名字」/「胜利·名字」 CG as the fight ends.
-    fightCg: async names => fightCgsFor(await vnUi.cgsOf(chat.cardId), names).map(group => ({ name: group.name.replace(FIGHT_GROUP, ''), motion: group.motion, urls: group.pictures.map(picture => vnUi.cgSrc(chat.cardId, picture)) })),
+    // 缠斗 (plans/29): a 沦陷 or 降服 has its own group, first; the rest as ever.
+    fightCg: async ask => {
+      const groups = await vnUi.cgsOf(chat.cardId)
+      const own = [ask.fell ? holdCgFor(groups, { names: ask.fell.names, end: 'fall' })?.group : null, ...(ask.subdued ?? []).map(name => holdCgFor(groups, { side: 'holding', names: [name], end: 'subdue' })?.group)].filter(Boolean)
+      return [...own, ...fightCgsFor(groups, ask).filter(group => !own.includes(group))].map(group => ({ name: group.name.replace(FIGHT_GROUP, ''), motion: group.motion, urls: group.pictures.map(picture => vnUi.cgSrc(chat.cardId, picture)) }))
+    },
+    // 缠斗的 CG at a 层: a video comes with a still of the group to fall back on.
+    holdCg: async ask => {
+      const found = holdCgFor(await vnUi.cgsOf(chat.cardId), ask)
+      if (!found) return null
+      const [first] = found.pictures
+      const still = found.group.pictures.find(picture => !/\.(mp4|webm)$/i.test(picture.file))
+      return { url: vnUi.cgSrc(chat.cardId, first), ...(still && still !== first ? { still: vnUi.cgSrc(chat.cardId, still) } : {}) }
+    },
+  }
+}
+
+/** Into the fight the story stopped on, or back into one left on this device. */
+const startFight = guard(async () => {
+  const chat = ui.chat
+  const gate = pendingGate(chat)
+  if (gate?.kind !== 'battle' || ui.generating) return
+  const tip = chat.path.at(-1)
+  const spot = fightSpot(gate, tip)
+  const ops = queueToSend(chat, tip.id)
+  const { openBattle } = await import('/game-battle.js')
+  const screen = await fightScreen(chat, gate.foes.map(foe => foe.name))
+  rules.sound?.setFighting(true)
+  fightOn = openBattle({
+    ...screen,
     setup: encounterOf(chat, ops),
     settled: op => rules.play.fightSettled(chat, rules.book, ops, op),
     forced: !canLeaveFight(chat, gate),
@@ -3067,6 +3237,29 @@ const startFight = guard(async () => {
   })
   refreshSlab()
 })
+
+/**
+ * 试招 (CicaTavern.spar with practice): a bout with one of the bestiary on the fight screen, as the sheet stands, that
+ * nothing comes of: nothing sent, nothing kept, no experience. One with a 擒技 opens with it (battle.js holdFirst), so
+ * its QTE and CG can be seen again whenever the player likes.
+ */
+async function practiceFight(chat, name, tier) {
+  const { openBattle } = await import('/game-battle.js')
+  const gate = { kind: 'battle', foes: [{ name, count: 1, tier }], spar: true }
+  const setup = { ...rules.play.encounterSetup(rules.play.sheetFor(chat, rules.book, queueOf(chat)), rules.book, gate, chat.id, `practice:${Date.now()}`), practice: true }
+  const screen = await fightScreen(chat, [name])
+  rules.sound?.setFighting(true)
+  fightOn = openBattle({
+    ...screen,
+    setup,
+    onEnd: () => {
+      fightOn = null
+      refreshSlab()
+      rules.sound?.setFighting(false)
+    },
+  })
+  refreshSlab()
+}
 
 /** Whether the fight the story is waiting at is one to settle without the screen: every foe far below the player. */
 const fightBeneath = chat => rules.play.beneath(encounterOf(chat, queueOf(chat)))
@@ -3086,7 +3279,8 @@ const quickFight = guard(async () => {
 })
 
 /** Whether the fight the story is waiting at can be left to the story: one taken from the choices, or one beyond the player. */
-const canLeaveFight = (chat, gate) => Boolean(gate?.choice) || (gate?.kind === 'battle' && rules.play.beyond(encounterOf(chat, queueOf(chat))))
+// A 切磋 can always be left: it is only a bout between friends.
+const canLeaveFight = (chat, gate) => Boolean(gate?.choice) || Boolean(gate?.spar) || (gate?.kind === 'battle' && rules.play.beyond(encounterOf(chat, queueOf(chat))))
 
 /** A fight taken from the choices can be left to the story; one the story forced cannot, unless there is no winning it. */
 const leaveFight = () => {
@@ -3119,9 +3313,9 @@ function gateCard(chat) {
     encounterPanel(chat),
     line,
     gate.choice ? el('button', { type: 'button', class: 'btn small', text: t`换个选择`, disabled: ui.generating, onclick: dropPickedFight }) : null,
-    canLeaveFight(chat, gate) ? el('button', { type: 'button', class: 'btn small', text: t`交给剧情`, title: gate.choice ? '' : t`对手比你强得多：不硬打，让故事自己写这一段怎么收场`, disabled: ui.generating, onclick: leaveFight }) : null,
+    canLeaveFight(chat, gate) ? el('button', { type: 'button', class: 'btn small', text: t`交给剧情`, title: gate.choice || gate.spar ? '' : t`对手比你强得多：不硬打，让故事自己写这一段怎么收场`, disabled: ui.generating, onclick: leaveFight }) : null,
     fightBeneath(chat) && !fightsKept()[fightSpot(gate, chat.path.at(-1))] ? el('button', { type: 'button', class: 'btn small', text: t`直接了结`, title: t`对手远弱于你：不进战斗画面，按自动战斗算出结果`, disabled: ui.generating, onclick: quickFight }) : null,
-    el('button', { type: 'button', class: 'btn primary small', text: fightsKept()[fightSpot(gate, chat.path.at(-1))] ? t`继续战斗` : t`开始战斗`, disabled: ui.generating, onclick: startFight }),
+    el('button', { type: 'button', class: 'btn primary small', text: fightsKept()[fightSpot(gate, chat.path.at(-1))] ? t`继续战斗` : gate.spar ? t`开始切磋` : t`开始战斗`, disabled: ui.generating, onclick: startFight }),
   ])
 }
 
@@ -3224,6 +3418,16 @@ function renderChat() {
   }
 }
 
+/** The card frames hear whether the open chat is writing a reply, when that changes (or another chat is open). */
+// var: asked before this line has run (a busy chat as the page starts) it is simply not told yet.
+var busyTold = ''
+function busyChanged() {
+  const now = `${ui.chat?.id ?? ''}:${ui.generating}`
+  if (now === busyTold) return
+  busyTold = now
+  broadcastBusy(ui.generating)
+}
+
 function drawChat() {
   const box = $('transcript')
   const chat = ui.chat
@@ -3235,6 +3439,7 @@ function drawChat() {
   fitPlaceholder()
   $('stop').hidden = !ui.generating
   $('send').hidden = ui.generating
+  busyChanged()
   $('edit-state').disabled = !chat || ui.generating
   const heading = $('chat-title')
   heading.textContent = chat ? chat.title : canDirect() ? t`直连对话` : ui.cardId ? t`点「新对话」开始` : t`选择一张角色卡开始`
@@ -4060,7 +4265,8 @@ function renderNode(chat, node, isLastAssistant, depth = 0) {
   const entries = {
     resend: isUser && !node.auto && !pending && { icon: 'resend', label: t`编辑重发`, sub: t`改了再发一次，作为这一轮的新版本`, busy: true, onClick: resendThis },
     edit: own && { icon: 'edit', label: t`修改`, sub: t`直接改原文，不重新生成`, busy: true, onClick: () => editThis(article()) },
-    copy: !pending && { icon: 'copy', label: t`复制`, onClick: () => { const button = article()?.querySelector('.act.copy'); if (button) copyMessage(button, node, choices) } },
+    // `now`: in the tap, as 复制…'s entries (iOS 26 refuses a clipboard write once the sheet has slid away).
+    copy: !pending && { icon: 'copy', label: t`复制`, now: true, onClick: () => { const button = article()?.querySelector('.act.copy'); if (button) copyMessage(button, node, choices) } },
     copyPart: !isUser && { icon: 'copy', label: t`复制…`, sub: t`全部，或只要正文、状态、选项`, onClick: () => { const box = article(); if (box) copyMenu(box.querySelector('.msg-more') ?? box, box, node, choices) } },
     onward: again && { icon: 'onward', label: t`继续生成`, sub: t`从停下的地方接着写，成为新的一版`, hint: t`从这条回复停下的地方接着写（写到上限被截断、你停止了、或中途断开时用）。写完是这条回复的新版本，原来那版在 ‹ › 里还能翻到`, busy: true, onClick: () => continueReply(node.id) },
     branch: !isUser && !isLastAssistant && !pending && { icon: 'branch', label: t`从这里分支`, sub: t`就在这段对话里另写一条线`, busy: true, onClick: branchHere },
@@ -4342,7 +4548,15 @@ const cardArt = initCardArt({
 const PICTURE_WINDOWS = /^(?:media|card-edit|forge|library|image|image-view|card-check)(?:-dialog)?$/
 document.addEventListener('close', event => {
   const id = event.target?.id ?? ''
-  if (!id || PICTURE_WINDOWS.test(id) || event.target.closest?.('#vn')) cardArt.forget()
+  const pictures = !id || PICTURE_WINDOWS.test(id) || event.target.closest?.('#vn')
+  if (pictures) cardArt.forget()
+  // And what the card's frames get (CicaTavern.assetUrl, its 卡片界面代码 in a world book): frames made from now on get the new ones.
+  const chatId = ui.frameInfo?.chatId
+  if (chatId && (pictures || id === 'book-dialog') && ui.frameInfo.avatarKey) {
+    api(`/api/chats/${chatId}/frame-info`).then(info => {
+      if (info && ui.frameInfo?.chatId === chatId) ui.frameInfo = { ...ui.frameInfo, assets: info.assets ?? null, frameUi: info.frameUi ?? null }
+    }).catch(() => {})
+  }
 }, true)
 
 // 卡片动效 turned on or off (主题): the bar and the cover on the page are drawn again, with or without what drifts.
@@ -4559,9 +4773,17 @@ function frameContextFor(chat, node) {
     chatId: chat.id,
     cardId: chat.cardId,
     names: chat.names,
+    // A reply being written for it now (Tavern Helper's isGenerating; later changes come by broadcastBusy).
+    generating: ui.busy.has(chat.id),
     // With the key that lets a frame (no cookie of its own) read the avatar on a phone too.
     card: { avatar: card?.hasAvatar ? `${location.origin}/api/cards/${chat.cardId}/avatar${info?.avatarKey ? `?fk=${info.avatarKey}` : ''}` : '' },
     persona: { description: info?.persona?.description ?? '' },
+    // The card's pictures by name and the key they open with (CicaTavern.assetUrl, web/shared/frame-assets.js).
+    assets: info?.assets ? { ...info.assets, key: info.avatarKey ?? '' } : null,
+    // 游戏规则: the player's sheet as the 游戏菜单 shows it, for the card's pages to show (CicaTavern.sheet()); null with the rules off.
+    sheet: frameSheetFor(chat),
+    // The card's 卡片界面代码 (@frame-ui), by address, for a frame whose HTML asks for it (render.js frameDocument).
+    frameUi: info?.frameUi ? { src: `${location.origin}/api/cards/${chat.cardId}/frame-ui.js?fk=${info.avatarKey ?? ''}&v=${info.frameUi.v}`, libs: info.frameUi.libs ?? [] } : null,
     books: info?.books ?? { own: '', mounted: [], global: [] },
     vars: {
       message: node.state ?? {},
@@ -5127,6 +5349,20 @@ function base64Of(bytes) {
   return btoa(text)
 }
 
+// 试招's tiers a card may ask for (CicaTavern.spar opts.tier); a 擒技 needs one above 杂兵.
+const SPAR_TIERS = ['normal', 'elite', 'boss']
+
+/** Why a card's page cannot have a 切磋 now, or '' when it can: its own card's chat, full rules, one of the bestiary, nothing under way. */
+function sparRefusal(chat, name, context) {
+  if (!chat) return t`没有打开的对话`
+  const why = rulesRunning() && rules.cardId === chat.cardId ? rules.play.sparRefused(rules.book, name, { ownCard: !context.card || context.card === chat.cardId, busy: ui.generating || Boolean(fightOn) }) : 'rules'
+  if (why === 'card') return t`只有这张卡自己的界面能发起切磋`
+  if (why === 'rules') return t`要开着完整的游戏规则才能切磋`
+  if (why === 'foe') return t`「${name}」不在敌人图鉴里`
+  if (why === 'busy') return fightOn ? t`正在战斗，打完再说` : t`正在生成，稍后再试`
+  return ''
+}
+
 /** The page's answers to what card frames ask for (web/compat.js installFrameBridge). */
 // A frame's change is saved to the chat it was drawn in; what comes back is shown only while that chat is still
 // the open one (the player may have opened another meanwhile, and the next message would go to the wrong chat).
@@ -5169,6 +5405,7 @@ async function sendScriptEvent(type, args = [], { redraw = false, owner = null }
   ui.chat = answer.chat
   renderSide()
   broadcastState(answer.chat.state ?? {})
+  gameStateChanged()
 }
 
 const frameHandlers = {
@@ -5206,6 +5443,42 @@ const frameHandlers = {
     slab?.open()
     return Boolean(slab)
   },
+  // 群像 (plans/30): CicaTavern.switchHero(name) from the card's own page: the switch goes with the next turn, as one made
+  // in the 游戏菜单, and the rules move the variables then. → whether it was taken.
+  switchHero({ name }, context = {}) {
+    const chat = ui.chat
+    if (!chat || !rulesRunning() || rules.cardId !== chat.cardId || (context.card && context.card !== chat.cardId)) return false
+    const said = String(name ?? '').trim()
+    const sheet = rules.play.sheetFor(chat, rules.book, queueOf(chat))
+    if (!sheet.hero || said === sheet.hero || !rules.play.rosterOf(sheet).includes(said)) return false
+    setQueue(chat, [...queueOf(chat), { op: 'hero', name: said }])
+    bagView?.refresh(chat)
+    return true
+  },
+  /**
+   * 切磋 (CicaTavern.spar): a bout with one of the bestiary, asked for by the card's page. → { ok, error? }
+   * The story's: a turn sent as if typed, the server asking the model for 【战斗|名字:精英|切磋】 and putting it on if
+   * the reply leaves it out, so the fight always opens. `practice` (试招): the fight screen at once, nothing sent or kept.
+   */
+  async spar(args, context = {}) {
+    const chat = ui.chat
+    const name = typeof args.name === 'string' ? args.name.trim() : ''
+    const refused = sparRefusal(chat, name, context)
+    if (refused) return { ok: false, error: refused }
+    if (args.practice === true) {
+      if (context.clicked !== true) return { ok: false, error: t`试招要在卡片界面里点一下才能开始` }
+      await practiceFight(chat, name, SPAR_TIERS.includes(args.tier) ? args.tier : 'elite')
+      return { ok: true }
+    }
+    if (pendingGate(chat)) return { ok: false, error: t`故事正停在一个检定或战斗上，先把它了结` }
+    frameMaySend(context)
+    const parentId = tipId()
+    const said = zh`（切磋）找${name}切磋一场，点到为止。`
+    const ops = queueToSend(chat, parentId)
+    if (ops.length) markQueueSent(chat)
+    const ok = await generate('turn', { parentId, input: said, marks: vnUi.marks(chat), game: { ops, spar: name } }, said, null)
+    return ok ? { ok: true } : { ok: false, error: t`没有发出去` }
+  },
   // Tavern Helper's audio calls from a frame: the page's player for card scripts.
   audio: args => cardAudio(args),
   // injectPrompts / uninjectPrompts in a frame: kept on the chat for its next turns (server/injections.mjs).
@@ -5225,6 +5498,7 @@ const frameHandlers = {
     ui.chat = view
     renderSide()
     broadcastState(view.state ?? state)
+    gameStateChanged()
   },
   // A frame sends the keys it changed (set / unset), saved over what is saved now: another frame's or a
   // template's keys stay. Without them (an older frame), the whole value as before.
@@ -7635,6 +7909,10 @@ function layOutSettings({ form, card, providers, presets }) {
       summary: () => t`在桌面放一个 CicaTavern 图标，指向这个文件夹里的 CicaTavern.exe`,
     },
     {
+      id: 'start-menu', title: t`开始菜单快捷方式`, look: 'shared', action: () => makeShortcut(true), hidden: () => !ui.launcher,
+      summary: () => t`放进 Windows 的开始菜单，在开始菜单里能看到，搜「CicaTavern」也能找到`,
+    },
+    {
       id: 'show-prompt', title: t`查看当前对话的提示词`, look: 'shared',
       action: () => (ui.chat ? showPrompt() : toast(t`先打开一个对话`)),
       summary: () => noChat() || t`固定前缀和最近一轮发出去的内容`,
@@ -7661,7 +7939,7 @@ function layOutSettings({ form, card, providers, presets }) {
     { id: 'media', title: t`配图与朗读`, icon: MENU_ICONS.picture, rows: ['media-image', 'media-voice', 'dictation'] },
     { id: 'books', title: t`世界书与状态`, icon: MENU_ICONS.book, rows: ['scan', 'manage-books', cardRow, 'books'] },
     { id: 'link', title: t`连接`, icon: MENU_ICONS.link, rows: ['network', 'access'] },
-    { id: 'more', title: t`更多`, icon: MENU_ICONS.tools, rows: ['backup', 'storage', 'reading', 'background', 'interface', 'update', 'privacy', 'errors', 'perf', 'shortcut', 'show-prompt', 'rebuild-prompt', 'stop-server'] },
+    { id: 'more', title: t`更多`, icon: MENU_ICONS.tools, rows: ['backup', 'storage', 'reading', 'background', 'interface', 'update', 'privacy', 'errors', 'perf', 'shortcut', 'start-menu', 'show-prompt', 'rebuild-prompt', 'stop-server'] },
   ]
   settingsMenu.mount({
     panels,
@@ -7895,8 +8173,8 @@ function holdPresence() {
 }
 
 // CicaTavern.exe makes the shortcut itself (IShellLink); the server only asks it to.
-const makeShortcut = guard(async () => {
-  const { file } = await api('/api/shortcut', { method: 'POST', body: {} })
+const makeShortcut = guard(async (startMenu = false) => {
+  const { file } = await api('/api/shortcut', { method: 'POST', body: { startMenu: startMenu === true } })
   toast(t`已创建：${file}`, 6000)
 })
 
@@ -8052,13 +8330,15 @@ const vnUi = initVn({
       level !== 'full' || bindings.energy ? null : { path: '$game.energy', label: rules.book.energyName || t`气力`, show: 'meter', min: 0, max: sheet.maxEnergy },
       level !== 'full' || bindings.level || bindings.rank ? null : { path: '$game.level', label: t`等级`, show: 'number' },
       { path: '$game.ailing', label: t`状态`, show: 'text', always: true },
+      // 印记 (plans/29): only once there is one.
+      sheet.brands?.length ? { path: '$game.branded', label: t`印记`, show: 'text', always: true } : null,
     ].filter(Boolean)
     return own.length ? { ...spec, fields: [...own, ...(spec?.fields ?? [])] } : spec
   },
   hudValues: (reply, next = null) => {
     if (!rulesRunning()) return reply.state ?? null
     const sheet = sheetShown(reply, next)
-    return { ...reply.state, $game: { ...sheet, ailing: rules.play.ailLine(sheet) } }
+    return { ...reply.state, $game: { ...sheet, ailing: rules.play.ailLine(sheet), branded: rules.play.brandLine(sheet) } }
   },
   changeWords: node => (rulesRunning() ? rules.play.changeWords(node.raw ?? node.text) : null),
   sheetNotes: (before, after) => (rules.play ? [...rules.play.sheetNotes(before?.game, after?.game, rules.book, after?.raw ?? after?.text), ...rules.play.achievementNotes(ui.chat?.path ?? [], after?.id)] : []),
@@ -8233,7 +8513,16 @@ const regexUi = initRegex({ api, el, toast, guard, saveFile, context: regexConte
 if (matchMedia('(hover: none) and (pointer: coarse)').matches) import('/select-sheet.js').then(m => m.installSelectSheet()).catch(() => {})
 const themeUi = initTheme({ api, el, toast, guard, getSettings: () => ui.settings, setSettings: settings => { ui.settings = settings }, onReading: () => fitInput(), openTalk: talkUi.open })
 const whatsNewUi = initWhatsNew({ el })
-const updateUi = initUpdate({ api, el, toast, guard, android, onChange: () => settingsMenu?.refresh(), isGenerating: () => ui.generating, openNotes: () => whatsNewUi.open() })
+// A newer version (or one downloaded, or an update that failed) lights the 设置 button too, not only its 更新 row.
+const markSettings = () => {
+  try {
+    $('open-settings')?.classList.toggle('has-news', updateUi.status()?.[0] === 'warn')
+  } catch {}
+}
+const updateUi = initUpdate({ api, el, toast, guard, android, onChange: () => {
+  settingsMenu?.refresh()
+  markSettings()
+}, isGenerating: () => ui.generating, openNotes: () => whatsNewUi.open() })
 
 const forgeUi = initForge({
   api,
