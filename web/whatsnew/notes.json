@@ -1985,6 +1985,68 @@
           }
         }
       ]
+    },
+    {
+      "version": "2.9.1",
+      "date": "2026-12",
+      "after": true,
+      "items": [
+        {
+          "image": "2.9.1-hold.webp",
+          "zh": {
+            "title": "擒技、缠斗和 QTE，处境和印记",
+            "text": "敌人图鉴的敌人可以带擒技（缠缚、压制、封穴等），你的技能也能选「擒技」。打中不扣血，把人拖进三层缠斗，每层一次 QTE：挣脱（连按）、定神（看准时机）、破绽（按顺序点）、心魔（二选一），手机点按、电脑用键盘。被缠住时成功就挣脱，三层都失败就沦陷、这一仗算输；擒住敌人时三层都成功就降服它。设置里的「缠斗 QTE」可以放慢或改成自动判定。\n沦陷留下可叠三层的处境（压对应属性，打赢那个敌人减一层）；输给带擒技的敌人叠一层不会消退的印记。游戏菜单「角色」页写着处境和印记的进度，都能绑定到卡的变量。规则窗口里有「成人内容」开关，关掉后缠斗换不带情色的说法。"
+          },
+          "en": {
+            "title": "Holds, grappling and QTEs; plights and brands",
+            "text": "Foes in the Bestiary can have Holds (Bind, Pin, Seal points and more), and a skill of yours can be one too. A hold that lands does no damage but drags into a three-layer grapple, one QTE a layer: Struggle (mash), Focus (timing), Openings (tap in order) or Inner demon (pick one of two), by tapping on a phone or with the keyboard. Held, win a QTE to break free; lose all three and the fight is lost. Holding a foe, win all three and it yields. Hold QTE in Settings can slow them down or let the dice decide.\nA lost grapple leaves a plight of up to three layers (it weighs on an attribute; beating that foe takes one off), and losing to a foe with a hold adds a layer to a brand that never wears off. The game menu's Character page shows both, and both can be linked to the card's variables. The rules window has an Adult content switch: off, grappling is told without the erotic words."
+          }
+        },
+        {
+          "image": "2.9.1-spar.webp",
+          "zh": {
+            "title": "切磋和试招",
+            "text": "战斗标记带上「切磋」或「点到为止」（【战斗|名字:精英|切磋】）就是点到为止的过招：擒技、缠斗和 QTE 照常，打完生命和气力回到切磋前，不留重伤、处境和印记，模型照友好的切磋来写。每个故事日第一场切磋有经验（赢了全给、输了一半），同一天再打不长经验。\n卡片界面能用 CicaTavern.spar(名字) 找人切磋：发一轮，模型没写标记时自动补上。加 { practice: true } 是试招：马上开打、对手一开场就用擒技，什么都不发、不保存，随时重看 QTE 和缠斗。"
+          },
+          "en": {
+            "title": "Sparring and practice bouts",
+            "text": "A battle mark that says spar (in Chinese, as the help shows) is a friendly bout: holds, grappling and QTEs work as ever, but afterwards life and energy are back where they were, with no injuries, plights or brands, and the model writes it as a friendly match. The first spar of each story day gives experience (all of it for a win, half for a loss); more that day give none.\nA card's page can call CicaTavern.spar(name) to ask someone for a spar: a turn is sent, and the mark is added if the model leaves it out. With { practice: true } it is a practice bout: the fight starts at once, the foe opens with its hold, and nothing is sent or kept, so the QTEs and grapples can be seen again any time."
+          }
+        },
+        {
+          "image": "2.9.1-heroes.webp",
+          "zh": {
+            "title": "群像：几位主角轮流扮演；秘籍和两种钱",
+            "text": "卡的规则书把「群像：其他主角」「群像：当前主角」绑到变量后，一段故事里可以有好几位主角，每人一份面板（等级、技能、天赋、装备、背包、状态各管各的，任务共用）。游戏菜单「角色」页最上面点「切换」换人，随下一轮生效；分头时各带各的同伴，汇合时这位主角带着自己的面板入队、一起打、一起长。没有这两个绑定的卡什么都不变。\n秘籍：背包里的物品效果多了「学会技能（秘籍）」，「使用」后下一轮学会这门技能、东西用掉。两种钱：钱可以绑两种（比如银两和灵石），「角色」页两样都显示，叫法在「叫法」里填。"
+          },
+          "en": {
+            "title": "Ensembles: protagonists in turn; manuals and a second currency",
+            "text": "With Ensemble: other protagonists and Ensemble: protagonist played linked to variables in a card's rules, one story can have several protagonists, each with a sheet of their own (level, skills, perks, gear, items and state each their own; quests shared). Switch at the top of the game menu's Character page changes who you play from the next turn; apart, each travels with their own companions, and met up, one joins the party with their own sheet, fighting and growing together. Cards without the two links are as they were.\nManuals: an item can now Teach a skill (manual); Use it and the skill is learned next turn, the item gone. Second currency: two kinds of money can be linked (silver and spirit stones, say), both shown on the Character page under the card's own Names."
+          }
+        },
+        {
+          "image": "2.9.1-live.webp",
+          "zh": {
+            "title": "立绘微动，立绘大小和高低",
+            "text": "视觉小说舞台上的立绘一直在轻轻呼吸。卡给立绘带了深度图、闭眼图时，还会几秒眨一次眼、长发衣带随风轻摆，跟着鼠标或手机倾斜有一点立体感。素材库「立绘」里每张立绘、表情、衣服下面多了「微动」，任何卡都能自己做：深度和摆动在这台设备上按轮廓算（几秒、不花钱），眨眼用能照着图改的画图方式改两次图、只贴回眼睛，也可以「不眨眼」。\n「配图 ▾」里「显示立绘」下面多了「立绘大小」（50% 到 150%）和「立绘高低」滑块，拖着就能看到台上的人跟着变；所有卡通用，每台设备分开记，「还原」回到默认。"
+          },
+          "en": {
+            "title": "Living sprites; sprite size and height",
+            "text": "Sprites on the visual novel's stage now breathe softly. When a card gives a sprite a depth map and closed eyes, it also blinks every few seconds, long hair and ribbons sway, and it follows the mouse or the phone's tilt with a little depth. Living under each sprite, expression and outfit in the Sprites page makes this for any card: depth and sway are worked out on this device from the outline (seconds, free), and blinking edits the picture twice with an image backend that can edit, pasting back only the eyes; or choose No blinking.\nUnder Show sprites in the Illustrate menu are two new sliders, Sprite size (50% to 150%) and Sprite height: drag and the people on stage follow. They hold for every card, on each device, and Reset puts them back."
+          }
+        },
+        {
+          "image": "2.9.1-more.webp",
+          "zh": {
+            "title": "还有这些",
+            "text": "战斗里标出类型克制：选目标时敌人头上标「克制 ×1.5」「抵抗 ×0.8」，技能列表里写克制谁；战斗音效和视觉小说的雨、风、雷换成真实录音。CG 里的短视频在图库、CG 回廊和对话里都能放，最大 100MB；卡的 CG 一幕只出一次。越往后的进化越强；卡的界面改了变量，游戏菜单马上跟着变。\n卡片界面能按名字拿卡自己的图（CicaTavern.assetUrl），卡包能带界面图，界面代码用 @frame-ui 只放一份，CicaTavern.sheet() 读角色表。配图的图片接口能「手动填地址和 Key」；「设置 → 更多」有开始菜单快捷方式，有新版本时「设置」按钮亮一个点。修好了小手机读不到状态栏、iOS 26 上复制失败、手机上剧本栏和路线图显示不全等问题。"
+          },
+          "en": {
+            "title": "And also",
+            "text": "Battles show type matchups: aiming marks each foe Strong ×1.5 or Resist ×0.8, and the skill list says whom each skill beats. Battle sounds and the visual novel's rain, wind and thunder are now real recordings. Short videos in a card's CG play in the Gallery, the CG gallery and the chat, up to 100 MB, and each CG moment comes up only once. Later evolutions are stronger, and a card's page changing variables updates the game menu at once.\nCard pages can get the card's own pictures by name (CicaTavern.assetUrl), card packs can carry interface pictures, the page code can live once in @frame-ui, and CicaTavern.sheet() reads the sheet. The image backend can Enter address and key; Settings, More has a Start menu shortcut, and Settings shows a dot when a new version is out. Fixed: phone apps in cards not reading the status block, Copy failing on iOS 26, the plot bar and route map cut off on phones, and more."
+          }
+        }
+      ]
     }
   ]
 }

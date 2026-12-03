@@ -340,7 +340,7 @@ test('NovelAI: token kept server-side, V4-style body, zip unpacked, errors expla
   assert.throws(() => cleanNaiToken('has space inside token'), /令牌格式/)
   assert.equal(cleanNaiToken(`Bearer ${NAI_TOKEN}`), NAI_TOKEN)
 
-  assert.deepEqual(await media.setNaiToken(NAI_TOKEN), { hasToken: true, tokenHint: '…abcd', url: '' })
+  assert.deepEqual(await media.setNaiToken(NAI_TOKEN), { hasToken: true, tokenHint: '…abcd', url: '', keyed: [] })
   assert.ok(!JSON.stringify(await store.getSettings()).includes(NAI_TOKEN), 'the token is not in settings.json')
   assert.deepEqual(await media.naiCheck(''), { tier: 'Opus', active: true, anlas: 10000, v5: null, renewsAt: '2026-10-21T20:06:55.000Z' })
 
@@ -396,7 +396,7 @@ test('NovelAI: token kept server-side, V4-style body, zip unpacked, errors expla
 
   await media.setNaiToken('pst-someone-elses-token-0000')
   await assert.rejects(media.generateImage(chat, 'root', 'x'), /不认这个令牌/)
-  assert.deepEqual(await media.setNaiToken(''), { hasToken: false, tokenHint: '', url: '' })
+  assert.deepEqual(await media.setNaiToken(''), { hasToken: false, tokenHint: '', url: '', keyed: [] })
 })
 
 test('cast: drafted from the card, cast-format prompt, per-character NovelAI prompts, the lead\'s reference on V4.5', async t => {
@@ -608,6 +608,16 @@ test('speech chunks: quoted speech vs narration, cleanup, ~100-character blocks'
     { kind: 'dialogue', text: '不。偏不。', speaker: '沈梨' },
     { kind: 'dialogue', text: '坐下。', speaker: '林雪' },
   ])
+  // A quote naming something, not saying it, is read with the narration (and not at all without a narrator).
+  for (const named of ['「对不住」三个工整的墨字在雨丝里格外分明。', '门上写着「青川」，她推门进去。', '所谓「江湖」的规矩，她早就听腻了。', '木牌上「客满」两个大字。', '她名叫「阿青」。']) {
+    assert.deepEqual(speechChunks(named), [{ kind: 'narration', text: named }], named)
+    assert.deepEqual(speechChunks(named, { narration: false }), [], named)
+  }
+  // Still said: after a word of saying, alone, with its own stop, or the speaker after it.
+  assert.deepEqual(speechChunks('她低声说「走吧」。'), [{ kind: 'narration', text: '她低声说' }, { kind: 'dialogue', text: '走吧' }])
+  assert.deepEqual(speechChunks('「走吧」他说。'), [{ kind: 'dialogue', text: '走吧' }, { kind: 'narration', text: '他说。' }])
+  assert.deepEqual(speechChunks('「好」', { narration: false }), [{ kind: 'dialogue', text: '好' }])
+  assert.deepEqual(speechChunks('「对不住。」她说。', { narration: false }), [{ kind: 'dialogue', text: '对不住。' }])
 })
 
 test('a cast member keeps the voice picked for them; none means the card\'s dialogue voice', async () => {
@@ -1389,18 +1399,19 @@ test('NovelAI through another address: a relay that takes its own requests, with
   assert.equal(cleanNaiUrl('https://image.novelai.net/'), '', 'the official one is no other address')
   assert.equal(cleanNaiUrl('https://relay.example.com/nai/ai/generate-image'), 'https://relay.example.com/nai', 'without the path the app adds')
   assert.throws(() => cleanNaiUrl('relay.example.com'), /https:\/\//)
-  assert.deepEqual(await media.setNaiUrl(`${fake.base}/nairelay/`), { hasToken: false, tokenHint: '', url: `${fake.base}/nairelay` })
-  assert.deepEqual(await media.setNaiToken('relay-key-0123456789'), { hasToken: true, tokenHint: '…6789', url: `${fake.base}/nairelay` })
+  assert.deepEqual(await media.setNaiUrl(`${fake.base}/nairelay/`), { hasToken: false, tokenHint: '', url: `${fake.base}/nairelay`, keyed: [] })
+  assert.deepEqual(await media.setNaiToken('relay-key-0123456789'), { hasToken: true, tokenHint: '…6789', url: `${fake.base}/nairelay`, keyed: [] })
   const image = await media.generateImage(chat, 'root', '1girl')
   assert.deepEqual(await media.readImage(chat.id, image.file), PNG)
   assert.ok(fake.seen.some(r => r.url === '/nairelay/ai/generate-image'), 'sent to the relay')
   await assert.rejects(media.naiCheck(''), /查不了订阅和额度/, 'no account to look up there: said so')
-  await assert.rejects(media.naiCheck('', ''), /不认这个令牌/, 'the address in the box, not the saved one')
+  await assert.rejects(media.naiCheck('', ''), /还没填 NovelAI 令牌/, 'the address in the box, not the saved one: the relay key is not sent to NovelAI')
+  await assert.rejects(media.naiCheck('pst-typed-official-0000', ''), /不认这个令牌/, 'a key typed in goes to the address in the box')
   assert.equal(fake.seen.find(r => r.url === '/nairelay/ai/generate-image').json.parameters.width, 1024, 'square as usual')
-  // A key belongs to its address: the same one saved again keeps it, another drops it.
+  // A key belongs to its address: the same one saved again keeps it, another puts it aside, and back there it is again.
   assert.equal((await media.setNaiUrl(`${fake.base}/nairelay`)).hasToken, true)
-  assert.deepEqual(await media.setNaiUrl(`${fake.base}/other`), { hasToken: false, tokenHint: '', url: `${fake.base}/other` })
-  await media.setNaiUrl(`${fake.base}/nairelay`)
+  assert.deepEqual(await media.setNaiUrl(`${fake.base}/other`), { hasToken: false, tokenHint: '', url: `${fake.base}/other`, keyed: [`${fake.base}/nairelay`] })
+  assert.equal((await media.setNaiUrl(`${fake.base}/nairelay`)).tokenHint, '…6789')
   await media.setNaiToken('relay-key-0123456789')
   // 自定义尺寸: in NovelAI's steps of 64.
   await store.saveSettings({ media: cleanMedia({ imageShape: 'portrait', imageSizeMode: 'custom', imageSizes: { portrait: '770x1350' } }, (await store.getSettings()).media) })
@@ -1408,6 +1419,6 @@ test('NovelAI through another address: a relay that takes its own requests, with
   const sized = fake.seen.filter(r => r.url === '/nairelay/ai/generate-image').at(-1).json.parameters
   assert.deepEqual([sized.width, sized.height], [768, 1344])
   // The token cleared, the address stays; both cleared, nothing is left.
-  assert.deepEqual(await media.setNaiToken(''), { hasToken: false, tokenHint: '', url: `${fake.base}/nairelay` })
-  assert.deepEqual(await media.setNaiUrl(''), { hasToken: false, tokenHint: '', url: '' })
+  assert.deepEqual(await media.setNaiToken(''), { hasToken: false, tokenHint: '', url: `${fake.base}/nairelay`, keyed: [] })
+  assert.deepEqual(await media.setNaiUrl(''), { hasToken: false, tokenHint: '', url: '', keyed: [] })
 })

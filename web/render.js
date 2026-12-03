@@ -370,6 +370,8 @@ const heights = new Map() // content → last measured height, so re-renders do 
 let frameCounter = 0
 // The tallest a card frame is made (a page that keeps growing, 100vh inside 100vh, stops here); taller content scrolls.
 const FRAME_MAX = 4000
+// A frame that loads the card's 卡片界面代码 says so in its HTML: @frame-ui (a comment, an attribute, a word in its script).
+const FRAME_UI_MARK = /@frame-ui\b/i
 
 function hash(text) {
   let h = 0
@@ -427,7 +429,12 @@ function frameDocument(body, id, context) {
   const css = getComputedStyle(document.documentElement)
   const color = css.getPropertyValue('--ink').trim() || '#222'
   // Tavern Helper's frame name: TH-message--<floor>--<n>.
-  const compat = context ? frameShim({ ...context, frame: id, frameName: `TH-message--${context.messageId}--${id.replace(/\D/g, '')}` }, { indexedDb: USES_INDEXED_DB.test(body) }) + libraryTags(body, Boolean(context.scriptFrame)) : ''
+  // 卡片界面代码 (@frame-ui in the card's world book): loaded by address into a message frame of that card whose HTML
+  // names it, after the libraries it uses and before the frame's own scripts. The browser keeps one copy for them all.
+  const ui = context?.frameUi && !context.scriptFrame && !context.owner && FRAME_UI_MARK.test(body) ? context.frameUi : null
+  if (context) context = { ...context, frameUi: ui ? { src: ui.src } : null }
+  const uiTag = ui ? `<script crossorigin="anonymous" src="${ui.src.replace(/"/g, '&quot;')}"><\/script>` : ''
+  const compat = context ? frameShim({ ...context, frame: id, frameName: `TH-message--${context.messageId}--${id.replace(/\D/g, '')}` }, { indexedDb: USES_INDEXED_DB.test(body) }) + libraryTags(body, Boolean(context.scriptFrame), ui?.libs ?? []) + uiTag : ''
   if (context) body = replaceViewportHeight(body)
   // Measure the content, not the document: the document is never shorter than the frame, so a
   // block that collapses (a folded thinking panel, a re-render at a cached height) left a gap.

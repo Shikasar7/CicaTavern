@@ -460,9 +460,12 @@ export function initHistory({ el, getChat, settleScroll }) {
 
   rail.addEventListener('pointerdown', event => {
     if (event.button !== 0) return
+    const onThumb = event.target === thumb
+    // A finger takes the rail by its thumb only: the rest of it lies over the messages' ⋯ and text at the edge, which a
+    // tap just after scrolling (the rail awake) meant (style.css lets such a touch through).
+    if (!onThumb && event.pointerType !== 'mouse') return
     event.preventDefault()
     measure()
-    const onThumb = event.target === thumb
     const thumbTop = thumb.getBoundingClientRect().top
     state.drag = {
       id: event.pointerId,
@@ -471,9 +474,10 @@ export function initHistory({ el, getChat, settleScroll }) {
       startY: event.clientY,
       grab: onThumb ? event.clientY - thumbTop : (thumb.offsetHeight / 2) * pageZoom(),
     }
-    rail.setPointerCapture(event.pointerId)
+    try {
+      rail.setPointerCapture(event.pointerId)
+    } catch {}
     rail.classList.add('dragging', 'awake')
-    if (!onThumb && event.pointerType !== 'mouse') scrub(event.clientY)
   })
 
   function scrub(y) {
@@ -503,7 +507,18 @@ export function initHistory({ el, getChat, settleScroll }) {
       const round = roundAtOffset(toPage(trackFraction(event.clientY)))
       if (round) jumpTo(round.n)
     }
-    if (event.pointerType !== 'mouse') hideBubble()
+    if (event.pointerType !== 'mouse') {
+      hideBubble()
+      // A tap on the thumb, not a drag: meant for what lies under it (a message's ⋯). The rail goes back to sleep and
+      // the tap goes there, in the tap itself (a menu that copies needs that on iOS).
+      if (!drag.moved && event.type === 'pointerup') {
+        clearTimeout(state.awakeTimer)
+        rail.classList.remove('awake')
+        const under = document.elementsFromPoint(event.clientX, event.clientY).find(node => !rail.contains(node))
+        under?.closest('button, a, [role="button"], summary, label, input, select, textarea')?.click()
+        return
+      }
+    }
     wake()
   }
   rail.addEventListener('pointerup', endDrag)

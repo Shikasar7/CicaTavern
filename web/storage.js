@@ -14,7 +14,7 @@ export function sizeText(bytes) {
 }
 
 const PART_NAMES = () => ({
-  scenes: t`背景`, sprites: t`立绘和表情`, cgs: t`卡的 CG`, foes: t`敌人图鉴`, skills: t`技能特写`, look: t`定制外观`,
+  scenes: t`背景`, sprites: t`立绘和表情`, cgs: t`卡的 CG`, foes: t`敌人图鉴`, skills: t`技能特写`, look: t`定制外观`, images: t`界面图`,
   music: t`配乐`, saves: t`存档`, history: t`抽图历史（重画前的旧图）`, novel: t`读小说`,
 })
 const OTHER_NAMES = () => ({

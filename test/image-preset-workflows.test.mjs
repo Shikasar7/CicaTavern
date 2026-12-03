@@ -6,7 +6,7 @@ import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { createApp } from '../server/http.mjs'
-import { currentImagePreset, imagePresetOf } from '../web/shared/draw.js'
+import { currentImagePreset, imagePresetChange, imagePresetOf } from '../web/shared/draw.js'
 
 const workflow = words => ({
   4: { class_type: 'CheckpointLoaderSimple', inputs: { ckpt_name: `${words}.safetensors` } },
@@ -103,4 +103,38 @@ test('plans saved before workflows were kept take the one imported, once', async
   assert.equal(media.imagePresets[0].settings.comfyWorkflowTag, media.comfyWorkflowTag)
   assert.equal(currentImagePreset(media)?.name, '旧方案')
   assert.equal(await kept(), 1)
+})
+
+test('a NovelAI plan keeps NovelAI itself or a relay,and each keeps its key; of two alike the one switched to is in use', async t => {
+  const { dataRoot, call } = await tavern(t)
+  const nai = { imageBackend: 'novelai', naiModel: 'nai-diffusion-4-5-full' }
+  // NovelAI's own with its token, saved as a plan.
+  let { media, novelai } = await call('/api/media/settings', { method: 'PUT', body: { ...nai, naiUrl: '', naiToken: 'pst-official-token-0001' } })
+  assert.equal(media.naiUrl, '', 'the settings say where NovelAI is reached')
+  ;({ media } = await call('/api/media/settings', { method: 'PUT', body: { imagePresets: [{ name: '官方', settings: imagePresetOf(media) }] } }))
+  assert.equal(media.imagePresets[0].settings.naiUrl, '')
+  // A relay with its own key, saved as another plan: the token of NovelAI's own is put aside, not lost.
+  ;({ media, novelai } = await call('/api/media/settings', { method: 'PUT', body: { naiUrl: 'https://relay.example.com/nai', naiToken: 'relay-key-0123456789' } }))
+  assert.deepEqual([novelai.url, novelai.tokenHint, novelai.keyed], ['https://relay.example.com/nai', '…6789', ['']])
+  ;({ media } = await call('/api/media/settings', { method: 'PUT', body: { imagePresets: [...media.imagePresets, { name: '公益站', settings: imagePresetOf(media) }] } }))
+  const [official, relay] = media.imagePresets
+  assert.equal(relay.settings.naiUrl, 'https://relay.example.com/nai')
+  assert.equal(currentImagePreset(media)?.name, '公益站')
+  // Switching plans switches where it draws and brings the key kept for there.
+  ;({ media, novelai } = await call('/api/media/settings', { method: 'PUT', body: imagePresetChange(official) }))
+  assert.deepEqual([novelai.url, novelai.tokenHint, novelai.keyed], ['', '…0001', ['https://relay.example.com/nai']])
+  assert.equal(currentImagePreset(media)?.name, '官方')
+  ;({ media, novelai } = await call('/api/media/settings', { method: 'PUT', body: imagePresetChange(relay) }))
+  assert.deepEqual([novelai.url, novelai.tokenHint], ['https://relay.example.com/nai', '…6789'])
+  assert.equal(currentImagePreset(media)?.name, '公益站')
+  const file = JSON.parse(await readFile(path.join(dataRoot, 'novelai.json'), 'utf8'))
+  assert.deepEqual(file, { token: 'relay-key-0123456789', url: 'https://relay.example.com/nai', keys: { '': 'pst-official-token-0001' } })
+  // Plans saved before they named where (no naiUrl) read the same: the one switched to is the one in use, not the first.
+  const old = media.imagePresets.map(p => ({ ...p, settings: { ...p.settings, naiUrl: undefined } }))
+  ;({ media } = await call('/api/media/settings', { method: 'PUT', body: { imagePresets: old } }))
+  assert.equal(media.imagePresets[1].settings.naiUrl, undefined)
+  assert.equal(currentImagePreset(media)?.name, '公益站')
+  ;({ media, novelai } = await call('/api/media/settings', { method: 'PUT', body: imagePresetChange(media.imagePresets[0]) }))
+  assert.equal(currentImagePreset(media)?.name, '官方')
+  assert.equal(novelai.url, 'https://relay.example.com/nai', 'a plan naming no address leaves it as it is')
 })

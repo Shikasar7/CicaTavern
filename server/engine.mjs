@@ -20,14 +20,15 @@ import { judgeRequest, readJudge } from './plot.mjs'
 import { chatMaterial } from './roster.mjs'
 import { buildTurnPrompt, chatTemplates, drawnEntries, everyTurnReminder, openingBlock, placeDeep, renderEntry, replaceMacros, takeDeep, templateText, webSearchNote } from './prompt.mjs'
 import { applyStateUpdates, applyWrites, displayText, keepReadOnly, stateWrites, withoutOpenEnd, writeLabels } from './state.mjs'
-import { choiceFights, cutAtGate, withoutGameMarks } from '../web/shared/game/marks.js'
-import { cgList, readCgs } from './card-cgs.mjs'
+import { choiceFights, cutAtGate, gateOf, sparMark, withoutGameMarks } from '../web/shared/game/marks.js'
+import { cgList, readCgs, usedCgs } from './card-cgs.mjs'
 import { sendableStickers } from './stickers.mjs'
 import { formsTold, growsOn, perkOf, perksOn } from '../web/shared/game/growth.js'
-import { applyOps, checkExperience, checkLine, checkPractice, cleanCheck, cleanOps, fieldedOf, formWrites, gateKinds, keptSheet, opWrites, pausesOn, rankNow, rollCheck, rulesOn, sheetOf, sheetOnPath, startSheet } from '../web/shared/game/sheet.js'
+import { applyOps, checkExperience, checkLine, checkPractice, cleanCheck, cleanOps, doomReached, fieldedOf, formWrites, gateKinds, keptSheet, marksWrites, opWrites, pausesOn, rankNow, rollCheck, rulesOn, sheetOf, sheetOnPath, startSheet } from '../web/shared/game/sheet.js'
 import { startPickSheet, rebased } from '../web/shared/game/start.js'
-import { cleanFight, encounterSetup, fightLine, fightResult } from '../web/shared/game/encounter.js'
-import { asksForFight, foesRequest, gamePrompt, mayAskForFight, startRequest, parseFoes, parseStart, parseSuggestion, parseThings, settledSheet, suggestRequest, thingsRequest } from './game.mjs'
+import { cleanFight, encounterSetup, fightLine, fightResult, sparDayOf, sparRefused } from '../web/shared/game/encounter.js'
+import { asksForFight, foesRequest, gamePrompt, heroMarkWrites, mayAskForFight, startRequest, parseFoes, parseStart, parseSuggestion, parseThings, settledSheet, suggestRequest, thingsRequest } from './game.mjs'
+import { heroesTold, withWrites } from '../web/shared/game/heroes.js'
 import { variablePaths } from '../web/shared/game/bindings.js'
 import { httpError, newId } from './store.mjs'
 import { deepConstantEntries, depthOf, dynamicEntries, initialState, inPrefix, isConstant, isInitvar, isPreprocessing, triggeredEntries } from './worldbook.mjs'
@@ -415,7 +416,9 @@ export function createEngine(store, isolation, ledger = null, { subscription = n
     // it when it is the first after it, or every turn since was hidden.
     const start = Math.max(0, path.findLastIndex(node => node.compaction))
     const opens = !withoutHidden(path.slice(start + 1)).some(node => node.role === 'user')
-    const game = rules ? gamePrompt(rules, withoutHidden(path.slice(start + 1))) : null
+    // 缠斗 (plans/29): the built-in preset set to 克制 tells them without adult content, as a card that says so does.
+    const restrained = rules && isBuiltinPreset(chat.presetId) && builtinOptions(settings, chat.presetId === VN_ID ? VN_ID : BASIC_ID).intimacy === 'restrained'
+    const game = rules ? gamePrompt(restrained ? { ...rules, plain: true } : rules, withoutHidden(path.slice(start + 1))) : null
     // Continuing from a compaction point opens a new session that has seen only
     // the frozen prefix: everything the history used to carry is sent again.
     const newSession = Boolean(path[start].compaction) && opens
@@ -601,7 +604,8 @@ export function createEngine(store, isolation, ledger = null, { subscription = n
       // 群聊显示 (plans/27): the chat draws who says what as bubbles; the names are the cast's (not the player).
       // 表情包 (server/stickers.mjs): the moods each one has a picture for, offered by name.
       group: chat.group?.on ? { names: (card.media?.roster ?? []).filter(entry => entry && !entry.player).map(entry => String(entry.name ?? '').trim()), stickers: await sendableStickers(store.dirs, card) } : null,
-      cgs: marks ? cgList(await readCgs(store.dirs, chat.cardId)) : [],
+      // A CG the story has shown on this branch is not offered again: each moment is drawn once.
+      cgs: marks ? cgList(await readCgs(store.dirs, chat.cardId), usedCgs(path.filter(node => node.role === 'assistant').map(node => node.raw ?? node.text))) : [],
       game: game?.text,
       injected: { before: injections.before.map(item => ({ ...item, text: resolve(item.text) })), after: injections.after.map(item => ({ ...item, text: resolve(item.text) })) },
     })
@@ -1118,7 +1122,7 @@ export function createEngine(store, isolation, ledger = null, { subscription = n
       // 游戏规则: the stops that end this turn's reply (looked at again as it is kept). Past one, the rest is not waited for.
       const ahead = target.api ? await rulebooks?.read(chat.cardId).catch(() => null) : null
       const turnOf = userNode ?? rules
-      const stopsAhead = rulesOn(ahead) && pausesOn(ahead, ownPreset(chat)) && !turnOf?.battle ? gateKinds(ahead).filter(kind => kind !== 'check' || !turnOf?.check) : []
+      const stopsAhead = rulesOn(ahead) && pausesOn(ahead, ownPreset(chat)) && !turnOf?.battle ? turnStops(ahead, turnOf) : []
       let lookedTo = 0
       let reached = null
       const enough = () => {
@@ -1156,7 +1160,7 @@ export function createEngine(store, isolation, ledger = null, { subscription = n
           // 游戏规则: a reply that has come to its mark stops there; what comes after it is not wanted.
           const stopsAtMark = async text => {
             const book = await rulebooks?.read(chat.cardId).catch(() => null)
-            return rulesOn(book) && pausesOn(book, ownPreset(chat)) && !userNode?.battle && Boolean(cutAtGate(text, gateKinds(book)).gate)
+            return rulesOn(book) && pausesOn(book, ownPreset(chat)) && !userNode?.battle && Boolean(cutAtGate(text, turnStops(book, { spar: (userNode ?? rules)?.spar })).gate)
           }
           // Files (tools/index.mjs), in a 直连对话 the player gave folders.
           toolset = chat.cardId === DIRECT_CARD && !continued ? await tools?.forTurn(chatId) ?? null : null
@@ -1452,6 +1456,8 @@ export function createEngine(store, isolation, ledger = null, { subscription = n
             ...(rules?.check ? { check: rules.check } : {}),
             ...(rules?.battle ? { battle: rules.battle } : {}),
             ...(rules?.auto ? { auto: true } : {}),
+            // 切磋 asked for from the card's page: its reply ends on the 切磋 (sparGated), regenerated too.
+            ...(rules?.spar ? { spar: rules.spar } : {}),
             ...(rules?.ops.length ? { gameOps: rules.ops } : {}),
             ...(rules?.writes.length ? { gameWrites: rules.writes } : {}),
             ...(prepared.plotSet ? { plotSet: prepared.plotSet } : {}),
@@ -1470,8 +1476,8 @@ export function createEngine(store, isolation, ledger = null, { subscription = n
         // 游戏规则: a reply stops at its mark, what was written past it goes. A turn that has rolled does not roll again.
         const book = await rulebooks?.read(fresh.cardId).catch(() => null)
         const ruled = rulesOn(book)
-        const stops = ruled && pausesOn(book, ownPreset(fresh)) && !userNode.battle ? gateKinds(book).filter(kind => kind !== 'check' || !userNode.check) : []
-        const { text: gated, gate } = cutAtGate(written, stops)
+        const stops = ruled && pausesOn(book, ownPreset(fresh)) && !userNode.battle ? turnStops(book, userNode) : []
+        const { text: gated, gate } = sparGated(cutAtGate(written, stops), userNode, stops)
         // 剧本: the 剧本进度 mark comes out of the reply as it is kept (so out of everything that reads it later), and the
         // progress it made goes on the reply, read against what the turn told the model.
         const { text: reply, mark: plotMark, raw: plotRaw } = takePlotMark(gated)
@@ -1508,10 +1514,16 @@ export function createEngine(store, isolation, ledger = null, { subscription = n
         let kept = await keptToSchema(fresh, ruleInput, turnCard, { before: parent.state })
         // 这轮变量没更新上: what of the reply's update did not take, as the rules first saw it.
         const varIssues = await varIssuesOf(fresh, turnCard, { before: replyFrom, text: reply, written: ruleInput, kept, scripted: Boolean(scripted), keepFrom: parent.state })
+        // 群像 (plans/30): a reply that turned to another of the heroes moves their variables, before the sheet reads them.
+        const heroed = ruled ? heroMarkWrites(book, pathTo(fresh, parent.id), userNode, replyText, kept.state) : []
+        if (heroed.length) {
+          replyWrites.push(...heroed)
+          kept = await keptToSchema(fresh, applyWrites(kept.state, heroed), turnCard, { before: parent.state })
+        }
         const sheet = ruled ? settledSheet(book, pathTo(fresh, parent.id), userNode, replyText, kept.state) : null
         // 形态 come to this turn (from the menu, or by the reply's own mark) are in the card's variables too, whether
-        // or not the reply remembered to put them there.
-        const formed = sheet ? formWrites(book, kept.state, sheetOf(book, sheetOnPath(pathTo(fresh, parent.id)), parent.state), sheet) : []
+        // or not the reply remembered to put them there; so are 处境 and 印记 the reply settled (worn off, a story's mark).
+        const formed = sheet ? [...formWrites(book, kept.state, sheetOf(book, sheetOnPath(pathTo(fresh, parent.id)), parent.state), sheet), ...marksWrites(book, kept.state, sheet)] : []
         if (formed.length) {
           replyWrites.push(...formed)
           kept = await keptToSchema(fresh, applyWrites(kept.state, formed), turnCard, { before: parent.state })
@@ -1549,7 +1561,7 @@ export function createEngine(store, isolation, ledger = null, { subscription = n
           ...(plotProgress ? { plot: plotProgress } : {}),
           // The 剧本进度 mark as the model wrote it (at most 200 characters), to look into; the page never gets it.
           ...(plotRaw ? { plotMark: plotRaw } : {}),
-          stateChanges: [...new Set([...writeLabels(turnWrites), ...updated.changes, ...writeLabels(evaluated?.writes.message), ...writeLabels(formed)])],
+          stateChanges: [...new Set([...writeLabels(turnWrites), ...updated.changes, ...writeLabels(evaluated?.writes.message), ...writeLabels(heroed), ...writeLabels(formed)])],
           ...(updated.unread ? { updateUnread: true } : {}),
           ...(kept.problem ? { schemaProblem: kept.problem } : {}),
           ...(varIssues.length ? { varIssues } : {}),
@@ -2280,6 +2292,9 @@ export function createEngine(store, isolation, ledger = null, { subscription = n
    */
   async function gameTurn(chat, parent, input, game) {
     const book = await rulebooks?.read(chat.cardId).catch(() => null)
+    // 切磋 asked for from the card's page (CicaTavern.spar): one of the bestiary, on a new turn, where fights are on.
+    const spar = typeof game?.spar === 'string' ? game.spar.trim() : ''
+    if (spar && (game?.settle === true || sparRefused(book, spar))) throw httpError(400, msg`现在不能切磋：要开着完整的游戏规则，对手要在敌人图鉴里`)
     if (!rulesOn(book)) return null
     const before = sheetOf(book, sheetOnPath(pathTo(chat, parent.id)), parent.state)
     const queued = applyOps(before, book, cleanOps(game?.ops))
@@ -2289,7 +2304,8 @@ export function createEngine(store, isolation, ledger = null, { subscription = n
     const chosen = settling && !parent.gate && fights ? choiceFights(parent.text).get(choice) ?? null : null
     const gate = parent.gate ?? chosen
     if (settling && !gate) throw httpError(400, msg`这条回复没有待掷的检定`)
-    const fight = settling && gate.kind === 'battle' ? settleFight(queued.sheet, book, chat, gate, chosen ? `${parent.id}:${choice}` : parent.id, game.battle) : null
+    // 切磋: its experience goes by the story's day, counted here.
+    const fight = settling && gate.kind === 'battle' ? settleFight(queued.sheet, book, chat, gate, chosen ? `${parent.id}:${choice}` : parent.id, game.battle, gate.spar ? sparDayOf(pathTo(chat, parent.id)) : null) : null
     const asked = fight ? null : settling ? gate : cleanCheck(game?.check)
     const check = asked ? rollCheck(queued.sheet, book, asked, chat.id, parent.id, settling ? '' : String(input ?? '').trim()) : null
     const earned = check ? checkExperience(book, check) : 0
@@ -2298,8 +2314,9 @@ export function createEngine(store, isolation, ledger = null, { subscription = n
     const settled = fight?.op ?? (earned || practice ? { op: 'grow', experience: earned, ...(practice ?? {}) } : null)
     const { sheet, ops, lines } = settled ? applyOps(queued.sheet, book, [settled]) : { ...queued, ops: [], lines: [] }
     const done = [...queued.ops, ...ops]
+    const writes = [...opWrites(book, parent.state, before, sheet, done), ...formWrites(book, parent.state, before, sheet)]
     const own = game?.own === true && !settling && !check
-    const wantsFight = fights && !settling && !check && asksForFight(input)
+    const wantsFight = fights && !settling && !check && !spar && asksForFight(input)
     return {
       sheet,
       rank: fights ? rankNow(sheet, book) : '',
@@ -2307,8 +2324,9 @@ export function createEngine(store, isolation, ledger = null, { subscription = n
       check,
       battle: fight?.battle ?? null,
       ops: done,
-      lines: [...queued.lines, ...lines],
-      writes: [...opWrites(book, parent.state, before, sheet, done), ...formWrites(book, parent.state, before, sheet)],
+      // A 坏结局 the reply before came to by the story is told now, as a fight's is in its own turn.
+      lines: [doomReached(book, pathTo(chat, parent.id)), ...queued.lines, ...lines].filter(Boolean),
+      writes,
       bound: Object.keys(book.bindings),
       auto: settling && !chosen,
       input: chosen ? null : fight ? fightLine(fight.battle) : settling ? checkLine(check) : null,
@@ -2318,7 +2336,8 @@ export function createEngine(store, isolation, ledger = null, { subscription = n
       // Those with a picture first: they are the ones the story should call by the bestiary's names.
       foes: Object.keys(book.foes).sort((a, b) => Boolean(book.foes[b].file) - Boolean(book.foes[a].file)),
       wantsFight,
-      mayFight: fights && own && !wantsFight && mayAskForFight(input),
+      mayFight: fights && own && !spar && !wantsFight && mayAskForFight(input),
+      spar,
       own,
       safe: game?.safe === true && !settling,
       spot: `${chat.id}:${parent.id}`,
@@ -2330,15 +2349,34 @@ export function createEngine(store, isolation, ledger = null, { subscription = n
       forms: formsTold(sheet, book),
       lead: book.lead === 'command' && fieldedOf(sheet).length > 0,
       tame: book.tame === true,
+      // 群像: who is played, and where the others are once this turn's switch is made.
+      heroes: heroesTold(sheet, book, withWrites(parent.state, writes)),
     }
   }
 
+  /** The stops a turn's reply can make (engine callers check the level and a fight first); a 切磋 asked for stops on its fight alone. */
+  function turnStops(book, turn) {
+    if (turn?.spar && gateKinds(book).includes('battle')) return ['battle']
+    return gateKinds(book).filter(kind => kind !== 'check' || !turn?.check)
+  }
+
+  /**
+   * 切磋 asked for (CicaTavern.spar): the fight its reply stops on is a 切磋 whatever the reply wrote, and is there even
+   * where the reply left it out, so it always opens.
+   */
+  function sparGated(cut, turn, stops) {
+    if (!turn?.spar || !stops.includes('battle')) return cut
+    if (cut.gate?.kind === 'battle') return { ...cut, gate: { ...cut.gate, spar: true } }
+    const mark = sparMark(turn.spar)
+    return { text: `${cut.text.trimEnd()}\n\n${mark}`, gate: gateOf(mark) }
+  }
+
   /** The fight a reply stopped on or offered (`spot` tells them apart), as the page reports it, played through again here. */
-  function settleFight(sheet, book, chat, gate, spot, report) {
+  function settleFight(sheet, book, chat, gate, spot, report, day = null) {
     const fight = cleanFight(report)
     if (!fight) throw httpError(400, msg`这场战斗的记录对不上，重打一次吧`)
     try {
-      return fightResult(encounterSetup(sheet, book, gate, chat.id, spot), fight)
+      return fightResult(encounterSetup(sheet, book, gate, chat.id, spot, { day }), fight)
     } catch {
       throw httpError(400, msg`这场战斗的记录对不上，重打一次吧`)
     }

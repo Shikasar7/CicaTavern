@@ -3,10 +3,13 @@
 // played through again, so what the model is told is what the rules say happened.
 import { MAX_LEVELS, MAX_PARTY, alliesOf, attemptSetup, autoCommands, battleSetup, cleanOpening, fieldFoes, foesOf, levelBeside, playerOf, replay, rewardOf, shockOf, simulate, startBattle, step, tameTry } from './battle.js'
 import { modifierOf } from './dice.js'
-import { MAX_BOX, alliesFor, bestiaryName, effectOf, fieldedOf, luresOf, playerGrowth, typesFor, withOwn } from './sheet.js'
+import { MAX_BOX, alliesFor, bestiaryName, effectOf, fieldedOf, gateKinds, luresOf, playerGrowth, rulesOn, typesFor, withOwn } from './sheet.js'
 import { foesFollow, growsOn, wornWorth } from './growth.js'
 import { born, foeGrown, foeLevel, raisesOn } from './raise.js'
 import { gapBetween, standingAt, standingOf, strengthOf } from './rank.js'
+import { brandsByKind, leftBy, plightByFoe } from './plight.js'
+import { stateTime, storyDay } from '../vn.js'
+import { markableName } from './marks.js'
 
 const EXPERIENCE = { minion: 10, normal: 20, elite: 50, boss: 150 }
 const CHANCE_RUNS = 200
@@ -27,7 +30,9 @@ function facing(group, sheet, book, difficulty) {
   const adds = kind?.adds
   // 类型克制: its type, on a card that has types.
   const type = book.types ? kind?.type : ''
-  const known = { ...group, ...(adds?.length ? { adds } : {}), ...(type ? { type } : {}) }
+  // 擒技: what the bestiary says it can hold the player with, and which of the bestiary it is (what 处境 it left are by that name).
+  const holds = kind?.holds
+  const known = { ...group, ...(adds?.length ? { adds } : {}), ...(type ? { type } : {}), ...(holds?.length ? { holds, from: bestiaryName(book.foes, group.name) } : {}) }
   const strength = strengthOf(group.power, sheet, book.ranks, book.rankSpan)
   // 养成: which of the bestiary it is, for one caught under a name of its own (裂地血狼A).
   if (raisesOn(book) && kind && bestiaryName(book.foes, group.name) !== group.name) known.kind = bestiaryName(book.foes, group.name)
@@ -54,8 +59,41 @@ function raised(foe, sheet, book, difficulty) {
   return { ...foe, level, ...(up ? { up } : {}) }
 }
 
-/** The fight a reply stopped on, for the sheet as it stands. */
-export function encounterSetup(sheet, rulebook, gate, chatId, nodeId) {
+/**
+ * 切磋: which day of the story a path of turns has reached (shared/vn.js storyDay), as the server counts it for a new
+ * day's rest (game.mjs settledSheet). The page's nodes have the reply as written in `raw`.
+ */
+export function sparDayOf(path) {
+  return storyDay(path.filter(node => node.role === 'assistant').map(node => ({ text: node.raw ?? node.text, time: stateTime(node.state) }))).day
+}
+
+/**
+ * 切磋: what a bout between friends is worth on the sheet as it stands. The first of a story day is worth experience,
+ * won or lost; the rest that day nothing. `day` unknown (null): nothing either, as there is no telling.
+ * → { day, first }
+ */
+export function sparOf(sheet, day) {
+  const known = Number.isInteger(day) && day > 0
+  return { day: known ? day : null, first: known && !(Number(sheet.sparDay) >= day) }
+}
+
+/**
+ * Why a 切磋 cannot be asked for now (CicaTavern.spar, the page and the server alike), or '' when it can: 'card' (not
+ * this chat's card's own page), 'rules' (the rules off, or short of fights), 'foe' (none of the bestiary, or a name
+ * that cannot stand in a mark), 'busy' (a reply being written, or a fight under way).
+ */
+export function sparRefused(book, name, { ownCard = true, busy = false } = {}) {
+  if (!ownCard) return 'card'
+  if (!rulesOn(book) || !gateKinds(book).includes('battle')) return 'rules'
+  if (!markableName(name) || !bestiaryName(book.foes, name)) return 'foe'
+  return busy ? 'busy' : ''
+}
+
+/**
+ * The fight a reply stopped on, for the sheet as it stands.
+ * @param day - the story's day where it stopped (sparDayOf), for a 切磋's experience; left out, a 切磋 is worth none.
+ */
+export function encounterSetup(sheet, rulebook, gate, chatId, nodeId, { day = null } = {}) {
   // 按角色定开局: the skills this chat's opening gave fight as it said.
   const book = withOwn(rulebook, sheet)
   const allies = alliesFor(sheet, book).slice(0, MAX_PARTY - 1)
@@ -67,9 +105,14 @@ export function encounterSetup(sheet, rulebook, gate, chatId, nodeId) {
   const foes = fieldFoes(faced.map(one => one.foe), { members: (lead ? 0 : 1) + allies.length }).map(foe => (raisesOn(book) ? raised(foe, sheet, book, difficulty) : foe))
   const types = typesFor(book, sheet)
   // 收服: a roll on the player's 魅力, where there is room for one more.
-  const room = (sheet.party ?? []).length < 8 || (raisesOn(book) && (sheet.box ?? []).length < MAX_BOX)
+  // 切磋: nobody is caught in a bout between friends.
+  const room = !gate.spar && ((sheet.party ?? []).length < 8 || (raisesOn(book) && (sheet.box ?? []).length < MAX_BOX))
   const tame = book.tame && room ? { charm: modifierOf(sheet.attributes?.charm ?? 10), have: [...new Set([...(sheet.party ?? []), ...(sheet.box ?? [])].map(member => member.name).concat(Object.keys(book.companions ?? {})).flatMap(name => (raisesOn(book) ? [name, ...(book.forms?.[name] ?? []).map(form => form.name)] : [name])))], ...(raisesOn(book) ? { raise: true } : {}), ...(luresOf(sheet, book).length ? { lures: luresOf(sheet, book) } : {}) } : null
-  return { ...battleSetup(sheet, { foes, seed: `${chatId}:${nodeId}`, difficulty, effects: name => effectOf(book, name), kinds: book.skills, allies, ...(book.skillAdds ? { adds: book.skillAdds } : {}), ...(book.skillTune ? { tunes: book.skillTune } : {}), ...playerGrowth(sheet, book), ...(types ? { types } : {}), ...(lead ? { lead } : {}), ...(tame ? { tame } : {}) }), ...(cleanOpening(gate.opening) ? { opening: cleanOpening(gate.opening) } : {}), ...(Object.keys(met).length ? { met } : {}) }
+  // 擒技 (plans/29): the player's own, what the foes' left on them, and whether it is told without adult content.
+  const plight = plightByFoe(sheet)
+  const brands = brandsByKind(sheet)
+  const holding = { ...(book.skillHolds ? { holds: book.skillHolds } : {}), ...(Object.keys(plight).length ? { plight } : {}), ...(Object.keys(brands).length ? { brands } : {}), ...(book.adult === false ? { plain: true } : {}) }
+  return { ...battleSetup(sheet, { foes, seed: `${chatId}:${nodeId}`, difficulty, effects: name => effectOf(book, name), kinds: book.skills, allies, ...holding, ...(book.skillAdds ? { adds: book.skillAdds } : {}), ...(book.skillTune ? { tunes: book.skillTune } : {}), ...playerGrowth(sheet, book), ...(types ? { types } : {}), ...(lead ? { lead } : {}), ...(tame ? { tame } : {}) }), ...(cleanOpening(gate.opening) ? { opening: cleanOpening(gate.opening) } : {}), ...(Object.keys(met).length ? { met } : {}), ...(gate.spar ? { spar: sparOf(sheet, day) } : {}) }
 }
 
 /** Whether a fight is beyond the player: a foe in it stands well above them. Such a one can be left to the story even when the story forced it. */
@@ -116,7 +159,9 @@ export function cleanFight(value) {
   // A skill's 倍率 tier (0 the first) goes with it: replayed without it, every blow was the first tier's and the fight
   // did not come out the way it was played.
   const level = action => (Number.isInteger(action?.level) && action.level > 0 && action.level < MAX_LEVELS ? { level: action.level } : {})
-  const one = action => ({ ...(action?.who ? { who: String(action.who) } : {}), kind: String(action?.kind ?? ''), ...(action?.name ? { name: String(action.name) } : {}), ...(action?.target ? { target: String(action.target) } : {}), ...level(action) })
+  // 缠斗: a QTE's outcome on the screen (ok, perfect), on the dice (auto), or given in to (give).
+  const qte = action => (action?.kind === 'qte' ? Object.fromEntries(['ok', 'perfect', 'auto', 'give'].filter(key => action[key] === true).map(key => [key, true])) : {})
+  const one = action => ({ ...(action?.who ? { who: String(action.who) } : {}), kind: String(action?.kind ?? ''), ...(action?.name ? { name: String(action.name) } : {}), ...(action?.target ? { target: String(action.target) } : {}), ...level(action), ...qte(action) })
   // A party's round is a command for each of them.
   const actions = Array.isArray(value.actions) ? value.actions.slice(0, MAX_ACTIONS).map(action => (Array.isArray(action) ? action.slice(0, MAX_PARTY).map(one) : one(action))) : []
   const name = word => (typeof word === 'string' && word.trim() ? word.trim().slice(0, 40) : '')
@@ -130,7 +175,7 @@ export function cleanFight(value) {
  */
 export function fightResult(setup, fight) {
   const foesAll = foesLine(setup.foes)
-  if (fight.over === 'story') return { battle: { over: 'story', foes: foesAll, ...(beyond(setup) ? { beyond: true } : {}) }, op: null }
+  if (fight.over === 'story') return { battle: { over: 'story', foes: foesAll, ...(beyond(setup) ? { beyond: true } : {}), ...(setup.spar ? { spar: sparWord(setup.spar) } : {}) }, op: null }
   const state = replay(attemptSetup(setup, fight.attempt), fight.actions)
   if (state.over !== fight.over) throw new Error('battle: the report does not match')
   const player = playerOf(state)
@@ -171,13 +216,78 @@ export function fightResult(setup, fight) {
     } else used[name] = count
   }
   for (const [name, count] of Object.entries(lost)) used[name] = (used[name] ?? 0) + count
+  const holding = holdsOutcome(setup, state, fight.over)
+  if (setup.spar) return sparResult(setup, fight, state, { foes: foesAll, downed, used, uses, skills, party, holding })
   return {
-    battle: { over: fight.over, foes: foesAll, downed: foesLine(downed), rounds: state.round, before: setup.player.life, life: player.life, maxLife: player.maxLife, used, skills, moments: state.moments.slice(0, 3), experience, ...(shifted.length ? { shifted } : {}), ...(tame ? { tame } : {}), ...(player.commander ? { commanded: true } : {}), ...(fight.over === 'won' ? { worth: worthOf(downed) } : {}), ...(state.cured.length ? { cured: state.cured.slice() } : {}), ...(state.rallied ? { rallied: true } : {}), ...(shock ? { shock } : {}), ...(party.length ? { party: party.map(({ uses: counted, ...member }) => member) } : {}) },
-    op: { op: 'battle', over: fight.over, life: player.life, energy: player.energy, used, experience, ...(tame?.ok ? { tamed: met?.kind && !(setup.tame.have ?? []).includes(met.kind) ? met.kind : tame.name } : {}), ...(caught ? { caught } : {}), ...(player.commander ? { commanded: true } : {}), ...(state.rallied ? { rallied: true } : {}), ...(state.cured.length ? { cured: state.cured } : {}), ...(shock ? { shock } : {}), ...(setup.grows && Object.keys(uses).length ? { uses } : {}), ...(setup.met ? { met: setup.met } : {}), ...(party.length ? { party: party.map(({ name, life, fell, uses: used }) => ({ name, life, ...(fell ? { fell } : {}), ...(used ? { uses: used } : {}) })) } : {}) },
+    battle: { over: fight.over, foes: foesAll, downed: foesLine(downed), rounds: state.round, before: setup.player.life, life: player.life, maxLife: player.maxLife, used, skills, moments: state.moments.slice(0, 3), experience, ...(shifted.length ? { shifted } : {}), ...(tame ? { tame } : {}), ...(player.commander ? { commanded: true } : {}), ...(fight.over === 'won' ? { worth: worthOf(downed) } : {}), ...(state.cured.length ? { cured: state.cured.slice() } : {}), ...(state.rallied ? { rallied: true } : {}), ...(shock ? { shock } : {}), ...(party.length ? { party: party.map(({ uses: counted, ...member }) => member) } : {}), ...holding.battle },
+    op: { op: 'battle', over: fight.over, life: player.life, energy: player.energy, used, experience, ...(tame?.ok ? { tamed: met?.kind && !(setup.tame.have ?? []).includes(met.kind) ? met.kind : tame.name } : {}), ...(caught ? { caught } : {}), ...(player.commander ? { commanded: true } : {}), ...(state.rallied ? { rallied: true } : {}), ...(state.cured.length ? { cured: state.cured } : {}), ...(shock ? { shock } : {}), ...(setup.grows && Object.keys(uses).length ? { uses } : {}), ...(setup.met ? { met: setup.met } : {}), ...(party.length ? { party: party.map(({ name, life, fell, uses: used }) => ({ name, life, ...(fell ? { fell } : {}), ...(used ? { uses: used } : {}) })) } : {}), ...holding.op },
   }
+}
+
+// 切磋: how its experience stands, for the story and the transcript. 'first': the day's first, worth experience;
+// 'again': another that day, worth none; 'plain': the day unknown (a build that does not say it), worth none.
+const sparWord = spar => (spar.first ? 'first' : spar.day ? 'again' : 'plain')
+
+/**
+ * 切磋 (plans/29-切磋): a bout between friends, stopped short. The 缠斗 and their QTE and CG were played as in any fight,
+ * but nothing of it stays: life and energy are as they were before it, no 处境, no 印记, no 沉沦, no 重伤, no 透支, no
+ * blow to the mind, nobody caught; what was used up is used up. The day's first is worth the foes' experience if won,
+ * half of it if not, to the party too; any other that day nothing.
+ */
+function sparResult(setup, fight, state, { foes, downed, used, uses, skills, party, holding }) {
+  const player = playerOf(state)
+  const worth = foesOf(state).reduce((sum, foe) => sum + Math.round(EXPERIENCE[foe.tier] * rewardOf(foe)), 0)
+  const experience = setup.spar.first ? (fight.over === 'won' ? worth : Math.floor(worth / 2)) : 0
+  // What the story hears of the 缠斗: how they went, not what they would have left.
+  const { brand, fell, ...told } = holding.battle
+  return {
+    battle: { over: fight.over, spar: sparWord(setup.spar), foes, downed: foesLine(downed), rounds: state.round, before: setup.player.life, life: player.life, maxLife: player.maxLife, used, skills, moments: state.moments.slice(0, 3), experience, ...(player.commander ? { commanded: true } : {}), ...(state.cured.length ? { cured: state.cured.slice() } : {}), ...(party.length ? { party: party.map(({ uses: counted, ...member }) => member) } : {}), ...told, ...(fell ? { fell: { by: fell.by, name: fell.name } } : {}) },
+    op: { op: 'battle', spar: true, over: fight.over, life: setup.player.life, energy: setup.player.energy, used, experience, ...(setup.spar.first ? { sparDay: setup.spar.day } : {}), ...(player.commander ? { commanded: true } : {}), ...(state.cured.length ? { cured: state.cured } : {}), ...(setup.grows && Object.keys(uses).length ? { uses } : {}), ...(setup.met ? { met: setup.met } : {}), ...(party.length ? { party: party.map(({ name, life, fell: down, uses: done }) => ({ name, life, ...(down ? { fell: down } : {}), ...(done ? { uses: done } : {}) })) } : {}) },
+  }
+}
+
+/**
+ * 缠斗 (plans/29): what the story hears of them, and what the sheet keeps. battle: { holds (each 缠斗: who, which
+ * 擒技, how deep, how it ended), fell?, gave?, plain? }. op: { fell? (the 处境 a 沦陷 leaves), brand? (the 印记 a fight
+ * lost to a foe with a 擒技 brands), gave? (times given in), eased? (foes beaten whose 处境 lighten) }.
+ */
+function holdsOutcome(setup, state, over) {
+  const holds = state.holds ?? []
+  const units = foesOf(state)
+  const holdOf = (from, name) => units.find(foe => (foe.kindName ?? foe.name) === from)?.holds?.find(hold => hold.name === name)
+  const battle = {}
+  const op = {}
+  // What the deepest 层 reached looks like, as the bestiary says: the story writes it so.
+  if (holds.length) battle.holds = holds.map(({ from, ...item }) => { const say = (item.to ? null : holdOf(from, item.name))?.stages?.[item.depth - 1]; return { ...item, ...(say ? { say } : {}) } })
+  if (state.gave) battle.gave = op.gave = state.gave
+  if (setup.plain && holds.length) battle.plain = true
+  if (state.fell) {
+    const hold = holdOf(state.fell.from, state.fell.name) ?? { kind: state.fell.kind }
+    const left = leftBy(hold, setup.plain)
+    battle.fell = { by: state.fell.by, name: state.fell.name, after: left.after }
+    op.fell = { by: state.fell.from, kind: state.fell.kind, name: left.after, stat: left.stat }
+  }
+  // 印记: a fight lost to one that can hold the player, by the one that did, or the first standing that could have.
+  if (over === 'lost') {
+    const by = state.fell ? units.find(foe => (foe.kindName ?? foe.name) === state.fell.from && foe.holds) : units.find(foe => foe.holds && foe.life > 0)
+    if (by) {
+      const hold = state.fell ? holdOf(state.fell.from, state.fell.name) ?? by.holds[0] : by.holds[0]
+      op.brand = { name: leftBy(hold, setup.plain).brand, kind: hold.kind, by: by.kindName ?? by.name }
+      battle.brand = op.brand.name
+    }
+  }
+  // 处境: beating the foe that left one takes a 层 off it.
+  if (over === 'won' && setup.player.plight) {
+    const eased = [...new Set(units.filter(foe => foe.life === 0 && setup.player.plight[foe.kindName ?? foe.name]).map(foe => foe.kindName ?? foe.name))]
+    if (eased.length) op.eased = eased
+  }
+  const subdued = units.filter(foe => foe.subdued).map(foe => foe.name)
+  if (subdued.length) battle.subdued = subdued
+  return { battle, op }
 }
 
 /** A fight in a line: what a settling turn says it was. */
 export function fightLine(battle) {
+  if (battle.spar) return battle.over === 'story' ? `不切磋了：${battle.foes}` : `切磋：${OVER_WORDS[battle.over]}，${battle.rounds} 回合`
   return battle.over === 'story' ? `不走战斗：${battle.foes}` : `战斗：${OVER_WORDS[battle.over]}，${battle.rounds} 回合`
 }

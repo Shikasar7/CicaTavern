@@ -4,32 +4,14 @@
 // Needs Chrome or Edge on this machine (CHROME_PATH says where, else the usual places); skipped where there is none.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { spawn } from 'node:child_process'
-import { existsSync } from 'node:fs'
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { readFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
-import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { browserPath, openPage } from './browser-page.mjs'
 
 const WEB = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'web')
 const TYPES = { '.js': 'text/javascript', '.css': 'text/css', '.html': 'text/html' }
-
-function browserPath() {
-  const env = process.env
-  const places = [
-    env.CHROME_PATH,
-    env.PROGRAMFILES && path.join(env.PROGRAMFILES, 'Google/Chrome/Application/chrome.exe'),
-    env['PROGRAMFILES(X86)'] && path.join(env['PROGRAMFILES(X86)'], 'Google/Chrome/Application/chrome.exe'),
-    env.LOCALAPPDATA && path.join(env.LOCALAPPDATA, 'Google/Chrome/Application/chrome.exe'),
-    env['PROGRAMFILES(X86)'] && path.join(env['PROGRAMFILES(X86)'], 'Microsoft/Edge/Application/msedge.exe'),
-    '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
-    '/usr/bin/google-chrome',
-    '/usr/bin/chromium',
-    '/usr/bin/chromium-browser',
-  ]
-  return places.find(place => place && existsSync(place)) ?? ''
-}
 
 // A bar with 小手机 on: three things on its face, three apps (two pages and a list).
 const SPEC = {
@@ -144,63 +126,6 @@ window.layouts = ({ spec, state, widths, skin }) => {
 }
 window.ready = true
 </script></body></html>`
-
-/** A page of the browser to ask things of: { evaluate(expression), close() }. */
-async function openPage(url) {
-  const profile = await mkdtemp(path.join(tmpdir(), 'skin-layout-'))
-  const child = spawn(browserPath(), ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run', '--no-default-browser-check', '--disable-gpu', '--mute-audio', '--window-size=1200,900', 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] })
-  const close = async () => {
-    child.kill()
-    await new Promise(resolve => (child.exitCode === null ? child.once('exit', resolve) : resolve()))
-    await rm(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }).catch(() => {})
-  }
-  try {
-    const endpoint = await new Promise((resolve, reject) => {
-      let text = ''
-      const timer = setTimeout(() => reject(new Error('the browser did not say where to reach it')), 30000)
-      child.stderr.on('data', chunk => {
-        text += chunk
-        const found = /DevTools listening on (ws:\/\/\S+)/.exec(text)
-        if (found) {
-          clearTimeout(timer)
-          resolve(found[1])
-        }
-      })
-      child.once('exit', () => reject(new Error('the browser closed before it could be reached')))
-    })
-    const socket = new WebSocket(endpoint)
-    await new Promise((resolve, reject) => {
-      socket.addEventListener('open', resolve, { once: true })
-      socket.addEventListener('error', () => reject(new Error('no connection to the browser')), { once: true })
-    })
-    let last = 0
-    const waiting = new Map()
-    socket.addEventListener('message', event => {
-      const message = JSON.parse(event.data)
-      const asked = waiting.get(message.id)
-      if (!asked) return
-      waiting.delete(message.id)
-      if (message.error) asked.reject(new Error(message.error.message))
-      else asked.resolve(message.result)
-    })
-    const send = (method, params = {}, sessionId) => new Promise((resolve, reject) => {
-      last += 1
-      waiting.set(last, { resolve, reject })
-      socket.send(JSON.stringify({ id: last, method, params, ...(sessionId ? { sessionId } : {}) }))
-    })
-    const { targetId } = await send('Target.createTarget', { url })
-    const { sessionId } = await send('Target.attachToTarget', { targetId, flatten: true })
-    const evaluate = async expression => {
-      const { result, exceptionDetails } = await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true }, sessionId)
-      if (exceptionDetails) throw new Error(exceptionDetails.exception?.description ?? exceptionDetails.text)
-      return result.value
-    }
-    return { evaluate, close: async () => { socket.close(); await close() } }
-  } catch (error) {
-    await close()
-    throw error
-  }
-}
 
 const lapped = (a, b) => Math.min(Math.min(a.right, b.right) - Math.max(a.left, b.left), Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top))
 

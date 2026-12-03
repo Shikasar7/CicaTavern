@@ -4,6 +4,7 @@
 // existed still serves the page.
 import { t } from '/i18n.js'
 import { shrink } from '/theme.js'
+import { hoverPlay, isVideoCg, videoThumb } from '/game-look.js'
 
 const KIND_NAMES = () => ({ reply: t`配图和CG`, scene: t`背景`, sprite: t`立绘`, cg: t`卡的 CG`, foe: t`敌人图鉴` })
 // 立绘: each character's 立绘 first, then the expressions in this order.
@@ -24,7 +25,9 @@ let dialog = null
  */
 export async function openGallery({ api, el, toast, guard, download, viewPicture = null }, { cardId = '', pick = false } = {}) {
   dialog = dialog ?? document.body.appendChild(el('dialog', { class: 'dialog wide gallery', 'aria-label': t`图库` }))
-  let { items } = await api('/api/gallery')
+  // 选图 takes a picture for a reply: the card's video CG (动态 CG) is not one, so it is not offered there.
+  const usable = list => (pick ? list.filter(item => !isVideoCg(item.src)) : list)
+  let items = usable((await api('/api/gallery')).items)
   const picked = new Set()
   const filter = { card: items.some(item => item.cardId === cardId) ? cardId : '', kind: '', query: '' }
   let shown = PAGE
@@ -66,11 +69,14 @@ export async function openGallery({ api, el, toast, guard, download, viewPicture
 
   /** One picture to pick: a click picks it or lets it go; its magnifier (top left) shows it full size. */
   function tile(item, list, text = label(item)) {
+    const video = isVideoCg(item.src)
     const box = el('button', { type: 'button', class: `gallery-item${picked.has(item.id) ? ' picked' : ''}`, title: [label(item), item.prompt].filter(Boolean).join('\n'), 'aria-pressed': String(picked.has(item.id)) }, [
-      el('img', { src: item.src, alt: '', loading: 'lazy', decoding: 'async' }),
+      // 动态 CG: its first frame, playing while pointed at.
+      video ? videoThumb(item.src) : el('img', { src: item.src, alt: '', loading: 'lazy', decoding: 'async' }),
       el('span', { class: 'gallery-check', 'aria-hidden': 'true' }),
       el('span', { class: 'gallery-label', text }),
     ])
+    if (video) hoverPlay(box)
     box.addEventListener('click', () => {
       // 选图: one at a time.
       if (pick) {
@@ -235,7 +241,7 @@ export async function openGallery({ api, el, toast, guard, download, viewPicture
       const { removed, missing } = await api('/api/gallery/delete', { method: 'POST', body: { ids: [...picked] } })
       toast(missing ? t`删了 ${removed} 张，${missing} 张已经不在了` : t`删了 ${removed} 张`, 5000)
       picked.clear()
-      ;({ items } = await api('/api/gallery'))
+      items = usable((await api('/api/gallery')).items)
       // The counts in the card list follow.
       for (const option of cardPick.options) {
         const many = option.value ? items.filter(item => item.cardId === option.value).length : items.length
@@ -284,6 +290,12 @@ export async function openGallery({ api, el, toast, guard, download, viewPicture
   const closed = new Promise(resolve => {
     dialog.onclose = () => {
       dialog.onclose = null
+      // Its video tiles (动态 CG) let go of their players: a phone allows only so many, and one hovered at Esc keeps playing.
+      for (const video of dialog.querySelectorAll('video')) {
+        video.pause()
+        video.removeAttribute('src')
+        video.load()
+      }
       resolve(chosen)
     }
   })

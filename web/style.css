@@ -355,6 +355,9 @@ li:hover .item-del, .item-del:focus-visible { opacity: 1; }
   transition: background .18s, color .18s;
 }
 .foot-btn:hover { background: var(--accent-soft); color: var(--ink); }
+/* 设置 when there is a newer version (web/app.js markSettings): a dot, the same as the 更新 row's 有新版本. */
+.foot-btn.has-news { color: var(--ink); position: relative; }
+.foot-btn.has-news::after { content: ""; position: absolute; top: 5px; right: calc(50% - 22px); width: 7px; height: 7px; border-radius: 50%; background: var(--warn); }
 .foot-btn.theme { flex: 0 0 auto; padding: 7px 10px; display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
 /* The dot is the colour style's accent, so the button reads as the one for the look. */
 .foot-btn.theme::before { content: ""; width: 9px; height: 9px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft); }
@@ -382,7 +385,8 @@ select.pill { appearance: none; padding-right: 28px; background-image: linear-gr
 .topbar-pills > .pill { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
 .topbar.pills-ordering, .topbar-pills.ordering { touch-action: none; }
 .topbar.pills-ordering .topbar-pills > .pill:not(.pill-order-done) { pointer-events: none; border-style: dashed; border-color: color-mix(in srgb, var(--accent) 70%, var(--line)); background-color: color-mix(in srgb, var(--accent) 10%, var(--surface)); color: var(--ink); }
-.topbar.pills-ordering .topbar-pills > .pill.dragging { border-style: solid; border-color: var(--accent); background: var(--accent-soft); color: var(--accent); box-shadow: var(--shadow-2); }
+.topbar.pills-ordering .topbar-pills > .pill.dragging { position: relative; z-index: 3; transition: none; border-style: solid; border-color: var(--accent); background: var(--accent-soft); color: var(--accent); box-shadow: var(--shadow-2); }
+.topbar.pills-ordering { cursor: grab; }
 .pill.pill-order-done { border-color: var(--accent); background: var(--accent); color: var(--accent-ink); }
 /* How full the chat's context is, inside the 压缩 pill (renderChat): tinted from the threshold on. */
 .ctx-use { font-variant-numeric: tabular-nums; opacity: .8; }
@@ -2752,6 +2756,7 @@ select.pill { appearance: none; padding-right: 28px; background-image: linear-gr
 .battle-list { max-height: 40vh; display: flex; flex-direction: column; overflow-y: auto; }
 .battle-row { flex: none; min-height: 50px; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: baseline; gap: 2px 14px; padding: 10px 4px; text-align: left; border: 0; border-bottom: 1px solid rgb(var(--gold-c) / .16); background: none; color: rgb(var(--bone-c) / .72); font: 14px/1.5 var(--serif); cursor: pointer; transition: color .2s, background .2s; }
 .battle-row b { font-size: 17px; font-weight: 500; letter-spacing: .08em; color: var(--bone); transition: color .2s; }
+.battle-icon { width: 30px; height: 30px; margin-right: 8px; object-fit: contain; vertical-align: middle; }
 .battle-row:hover:not(:disabled) { background: linear-gradient(90deg, rgb(var(--gold-c) / .12), transparent); }
 .battle-row:hover:not(:disabled) b { color: var(--gold); }
 .battle-row:disabled { opacity: .42; cursor: default; }
@@ -2803,6 +2808,33 @@ select.pill { appearance: none; padding-right: 28px; background-image: linear-gr
 .battle-float.hurt { color: #f2c9bd; }
 .battle-float.crit { color: var(--gold-hi); font-size: 42px; }
 .battle-float.heal { color: #b7e6cd; }
+/* 类型克制: over a foe, how what is about to strike it stands to its type; the same on a skill and on each 倍率, and over the
+   number a blow leaves. 克制 burns, 抵抗 is dim. Each look (look.css) draws them its own way. */
+.foe-edge { position: absolute; left: 50%; bottom: calc(100% + 8px); z-index: 2; padding: 1px 11px 2px 9px; border-radius: 999px; font-size: 13px; font-style: normal; font-weight: 600; line-height: 1.5; letter-spacing: .08em; white-space: nowrap; pointer-events: none; transform: translateX(-50%); animation: edge-in .34s var(--ease) both; }
+.foe-edge::before { margin-right: .4em; font-size: .72em; vertical-align: 1px; }
+.foe-edge.strong { background: linear-gradient(180deg, #ef7a5c, #c2432f); color: #fff8ee; box-shadow: 0 0 0 1px rgb(255 214 170 / .5), 0 4px 16px rgb(194 67 47 / .5); }
+.foe-edge.strong::before { content: "▲"; }
+.foe-edge.weak { background: rgb(var(--night-c) / .84); color: rgb(var(--bone-c) / .66); box-shadow: inset 0 0 0 1px rgb(var(--bone-c) / .26); }
+.foe-edge.weak::before { content: "▼"; }
+@keyframes edge-in { from { opacity: 0; transform: translate(-50%, 8px) scale(.8); } }
+.battle-edges { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 4px 6px; margin-top: 2px; }
+.battle-edge { display: inline-block; padding: 0 .55em; border-radius: 4px; font-size: 12px; font-style: normal; font-weight: 600; line-height: 1.6; letter-spacing: .04em; vertical-align: 2px; }
+.battle-edge.strong { background: linear-gradient(180deg, #ef7a5c, #c2432f); color: #fff8ee; }
+.battle-edge.weak { background: rgb(var(--bone-c) / .1); color: rgb(var(--bone-c) / .6); box-shadow: inset 0 0 0 1px rgb(var(--bone-c) / .2); }
+.battle-level { position: relative; }
+.battle-level.edge-strong { border-color: #d9654a; background: rgb(217 101 74 / .14); }
+.battle-level.edge-strong small:not(.battle-cost) { color: #f39a78; font-weight: 600; }
+.battle-level.edge-weak small:not(.battle-cost) { opacity: .62; }
+.battle-level-edge { position: absolute; top: -9px; right: -7px; padding: 0 5px; border-radius: 4px; font-size: 10px; font-style: normal; font-weight: 600; line-height: 1.5; letter-spacing: 0; white-space: nowrap; pointer-events: none; }
+.edge-strong > .battle-level-edge { background: #c2432f; color: #fff8ee; box-shadow: 0 2px 6px rgb(0 0 0 / .3); }
+.edge-weak > .battle-level-edge { background: rgb(var(--night-c) / .9); color: rgb(var(--bone-c) / .6); box-shadow: inset 0 0 0 1px rgb(var(--bone-c) / .25); }
+.battle-float:is(.edge-strong, .edge-weak) { text-align: center; }
+.battle-float:is(.edge-strong, .edge-weak) em { display: block; width: fit-content; margin: 0 auto 4px; padding: 0 9px; border-radius: 4px; font-size: 14px; font-style: normal; font-weight: 600; line-height: 1.6; letter-spacing: .12em; text-shadow: none; }
+.battle-float.edge-strong em { background: linear-gradient(180deg, #ef7a5c, #c2432f); color: #fff8ee; box-shadow: 0 3px 12px rgb(194 67 47 / .45); }
+.battle-float.edge-weak em { background: rgb(var(--night-c) / .84); color: rgb(var(--bone-c) / .7); }
+.battle-float.hurt.edge-strong { color: #ffb08a; font-size: 38px; }
+.battle-float.hurt.edge-weak { color: rgb(var(--bone-c) / .72); font-size: 24px; }
+@media (prefers-reduced-motion: reduce) { .foe-edge { animation: none; } }
 .struck { animation: battle-struck .28s var(--ease); }
 @keyframes battle-float { from { opacity: 0; transform: translate(-50%, 10px); } 18% { opacity: 1; } 60% { opacity: 1; } to { opacity: 0; transform: translate(-50%, -30px); } }
 @keyframes battle-flash { from { opacity: .4; } to { opacity: 0; } }
@@ -2922,6 +2954,9 @@ html[data-ui-lang="en"] .battle-end-card h2 { writing-mode: horizontal-tb; borde
 .bag-main { flex: 1; min-width: 10em; display: flex; flex-direction: column; gap: 4px; }
 .bag-main .hint { margin: 0; font-size: 12px; }
 .bag-name { font-size: 15px; letter-spacing: .05em; color: var(--ink); overflow-wrap: anywhere; }
+/* 界面图: the card's own picture of an item, beside its name. */
+.bag-titled { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.bag-icon { flex: none; width: 44px; height: 44px; object-fit: contain; border-radius: 6px; background: var(--line-soft); }
 .bag-bar { height: 3px; background: rgb(var(--bone-c) / .16); overflow: hidden; }
 .bag-bar i { display: block; height: 100%; background: var(--malachite); transition: width .3s var(--ease); }
 .bag-number { width: 5em; }
@@ -2938,6 +2973,12 @@ html[data-ui-lang="en"] .battle-end-card h2 { writing-mode: horizontal-tb; borde
 .bag-member-head .bag-actions { margin-left: auto; }
 .bag-member .hint { margin: 0; }
 .bag-member.hurt .bag-name { opacity: .6; }
+/* 群像 (plans/30): the story's heroes at the top of 角色, the one played marked. */
+.bag-heroes { display: grid; gap: 0; }
+.bag-hero { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; padding: 9px 2px; border-bottom: 1px solid var(--line-soft); }
+.bag-hero .hint { margin: 0; }
+.bag-hero .btn { margin-left: auto; }
+.bag-hero.on .bag-name { color: var(--accent); }
 /* 随身册 (game-slab.js): the seal at the edge, and the panel it opens. */
 .slab-seal { position: fixed; z-index: 70; width: 56px; height: 56px; padding: 0; border: 0; border-radius: 50%; background: var(--raised); box-shadow: var(--shadow-2), inset 0 0 0 1px var(--line); touch-action: none; cursor: grab; opacity: .82; transition: opacity .2s, transform .2s var(--ease); }
 .slab-seal:hover, .slab-seal:focus-visible, .slab-seal[aria-expanded="true"] { opacity: 1; transform: scale(1.05); }
@@ -4606,6 +4647,12 @@ button.chip.on { background: var(--accent); border-color: var(--accent); color: 
 .gallery-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(132px, 1fr)); gap: 8px; max-height: min(62vh, 640px); overflow-y: auto; padding: 2px; margin: 10px 0; }
 .gallery-item { position: relative; display: flex; flex-direction: column; padding: 0; border: 2px solid transparent; border-radius: 8px; background: var(--raised); cursor: pointer; overflow: hidden; text-align: left; color: inherit; }
 .gallery-item img { width: 100%; aspect-ratio: 1; object-fit: cover; display: block; background: var(--surface); }
+/* 动态 CG 的缩略图（web/game-look.js videoThumb）：图库和 CG 回廊里停在第一帧，指着时静音播放；右下角一个播放记号。 */
+.video-thumb-box { position: relative; display: block; }
+.video-thumb { width: 100%; height: 100%; object-fit: cover; display: block; background: var(--surface); }
+.gallery-item .video-thumb { aspect-ratio: 1; }
+.video-mark { position: absolute; right: 6px; bottom: 6px; width: 22px; height: 22px; border-radius: 999px; background: rgb(0 0 0 / .55); pointer-events: none; }
+.video-mark::after { content: ''; position: absolute; left: 8px; top: 6px; border-style: solid; border-width: 5px 0 5px 8px; border-color: transparent transparent transparent #fff; }
 .gallery-item.picked { border-color: var(--accent); }
 .gallery-check { position: absolute; top: 6px; right: 6px; width: 20px; height: 20px; border-radius: 50%; border: 2px solid #fff; background: rgb(0 0 0 / .35); box-shadow: 0 1px 3px rgb(0 0 0 / .4); }
 .gallery-item.picked .gallery-check { background: var(--accent); }
@@ -4662,7 +4709,8 @@ button.chip.on { background: var(--accent); border-color: var(--accent); color: 
 .image-shot .shot-line { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 13px; }
 .image-shot textarea { width: 100%; margin-top: 8px; font: 13px/1.6 var(--mono); resize: vertical; }
 .dialog.image-view { width: min(980px, calc(calc(100vw / var(--page-zoom)) - 32px)); }
-.image-view img { display: block; max-width: 100%; max-height: calc(72vh / var(--page-zoom)); margin: 0 auto 12px; border-radius: 12px; }
+.image-view img, .image-view video { display: block; max-width: 100%; max-height: calc(72vh / var(--page-zoom)); margin: 0 auto 12px; border-radius: 12px; }
+.image-view img[hidden], .image-view video[hidden] { display: none; }
 .image-view.cutout img { background: repeating-conic-gradient(var(--pane) 0 25%, var(--surface) 0 50%) 0 0 / 18px 18px; }
 .image-view-prompt { font: 12px/1.6 var(--mono); color: var(--muted); max-height: 7.5em; overflow-y: auto; margin: 0 0 12px; white-space: pre-wrap; }
 
@@ -5048,7 +5096,12 @@ details.turn-table summary { font-size: 12px; color: var(--muted); cursor: point
 @media (hover: none) {
   /* Touch: hidden until you scroll, then a thumb big enough to grab. */
   .rail { right: 0; width: 34px; opacity: 0; pointer-events: none; }
-  .rail.awake, .rail.dragging { opacity: 1; pointer-events: auto; }
+  .rail.awake, .rail.dragging { opacity: 1; }
+  /* Awake, only the thumb takes a finger (web/history.js): the rest of the rail lies over the messages' ⋯ at the edge,
+     and a tap there just after scrolling went to the rail. The thumb's reach is a little wider than it looks. */
+  .rail.awake .rail-thumb, .rail.dragging .rail-thumb { pointer-events: auto; }
+  .rail.dragging { pointer-events: auto; }
+  .rail-thumb::before { content: ""; position: absolute; inset: -10px -5px -10px -8px; }
   .rail-thumb { min-height: 44px; width: 8px; right: 5px; background: color-mix(in srgb, var(--accent) 34%, var(--raised)); border-color: transparent; box-shadow: var(--shadow-1); }
   .rail.dragging .rail-thumb { width: 10px; right: 4px; background: var(--accent); }
   .rail-track::before { right: 9px; }
@@ -6194,6 +6247,11 @@ details.turn-table summary { font-size: 12px; color: var(--muted); cursor: point
 .floor-state .hint { margin: -6px 0 12px; }
 .floor-state-view { margin-bottom: 12px; }
 .floor-state-raw { max-height: calc(60 * var(--dvh) / var(--page-zoom)); }
+/* A yes-or-no question in the page (web/plot-map.js askYes), in place of the browser's confirm. */
+.ask-yes { width: min(400px, calc(calc(100vw / var(--page-zoom)) - 40px)); padding: 20px 20px 16px; }
+.ask-yes-text { margin: 0 0 18px; font-size: 15px; line-height: 1.6; color: var(--ink); }
+.ask-yes .row { gap: 8px; }
+.ask-yes .btn.small { min-width: 72px; padding: 6px 14px; font-size: 13px; }
 .ask-replace { width: min(460px, calc(100vw - 32px)); }
 .ask-replace h2 { margin: 0 0 12px; font-size: 17px; }
 .ask-replace-choices { display: flex; flex-direction: column; gap: 8px; margin-bottom: 12px; }
@@ -6302,7 +6360,7 @@ details.turn-table summary { font-size: 12px; color: var(--muted); cursor: point
 }
 
 /* ─── 视觉小说模式 (web/vn.js): over the transcript, inside .reader ───── */
-.vn { position: absolute; inset: 0; z-index: 5; overflow: hidden; background: var(--bg); user-select: none; -webkit-user-select: none; }
+.vn { position: absolute; inset: 0; z-index: 5; overflow: hidden; overflow: clip; background: var(--bg); user-select: none; -webkit-user-select: none; }
 .vn-bg {
   position: absolute; inset: 0; background-color: var(--bg);
   background-image: var(--backdrop-image, none), radial-gradient(ellipse at 50% 28%, color-mix(in srgb, var(--accent) 22%, var(--bg)), var(--bg) 72%);
@@ -6342,11 +6400,14 @@ details.turn-table summary { font-size: 12px; color: var(--muted); cursor: point
 /* Its own layer: the speaker comes forward among the others, never over the text box. */
 .vn-actors { position: absolute; inset: 0; pointer-events: none; z-index: 0; isolation: isolate; transform-origin: 50% var(--vn-small-at, 0px); transform: translate(calc(min(var(--stage-x, 0%), var(--vn-room, 100vw)) + var(--vn-aside, 0px)), calc(var(--vn-up, 0px) * -1)) scale(var(--vn-small, 1)); transition: transform .5s var(--ease); }
 .vn-actor {
-  position: absolute; left: var(--x, 50%); bottom: 0; width: 0; height: min(88%, 980px);
+  /* 立绘大小 (--vn-sprite): smaller stands on the floor; bigger comes closer, the head where it was and the feet below the frame.
+     立绘高低 (--vn-sprite-y): then up or down by a share of the usual height. */
+  --vn-base: min(88%, 980px);
+  position: absolute; left: var(--x, 50%); bottom: calc(min(0px, calc(var(--vn-base) * (1 - var(--vn-sprite, 1)))) + var(--vn-base) * var(--vn-sprite-y, 0)); width: 0; height: calc(var(--vn-base) * var(--vn-sprite, 1));
   opacity: 0; transform: translateY(18px); transform-origin: bottom center; --dim: brightness(1) saturate(1);
   transition: left .45s var(--ease), opacity .3s var(--ease), transform .3s var(--ease);
 }
-.vn-actors[data-count="3"] .vn-actor { height: min(80%, 900px); }
+.vn-actors[data-count="3"] .vn-actor { --vn-base: min(80%, 900px); }
 /* 配图在剧情里出现: the line's picture, over the background; the people step aside while it shows. */
 .vn-step-picture { position: absolute; inset: 0; z-index: 0; overflow: hidden; pointer-events: none; }
 .vn-step-layer { position: absolute; inset: 0; opacity: 0; transition: opacity .6s var(--ease); background: #000; overflow: hidden; }
@@ -6361,12 +6422,20 @@ details.turn-table summary { font-size: 12px; color: var(--muted); cursor: point
 /* Dimmed through the pictures (the box itself has no size to filter). */
 .vn-actor.idle { --dim: brightness(.58) saturate(.85); }
 .vn-actors.narration .vn-actor { --dim: brightness(.9) saturate(1); }
-.vn-actor img {
-  position: absolute; bottom: 0; left: 0; height: 100%; width: auto; max-width: calc(64vw / var(--page-zoom)); transform: translateX(-50%);
+.vn-actor img, .vn-actor .vn-live {
+  position: absolute; bottom: 0; left: 0; height: 100%; width: auto; max-width: calc(64vw * var(--vn-sprite, 1) / var(--page-zoom)); transform: translateX(-50%);
   object-fit: contain; object-position: bottom; opacity: 0; transition: opacity .25s var(--ease), filter .3s var(--ease);
   filter: var(--dim) drop-shadow(2px 0 0 var(--vn-outline)) drop-shadow(-2px 0 0 var(--vn-outline)) drop-shadow(0 2px 0 var(--vn-outline)) drop-shadow(0 -2px 0 var(--vn-outline)) drop-shadow(0 10px 24px rgb(0 0 0 / .28));
 }
-.vn-actor img.show { opacity: 1; }
+.vn-actor img.show, .vn-actor .vn-live.show { opacity: 1; }
+/* 立绘微动 without the shader (web/sprite-live.js): the whole picture breathes from its feet, in a little out longer.
+   Each picture's delay continues the person's breath, so a new expression never jumps. transform, not scale (old WebViews). */
+.vn-actor img.breathing { transform-origin: 50% 100%; animation: vn-breathe 4.6s infinite; }
+@keyframes vn-breathe {
+  0%, 100% { transform: translateX(-50%); animation-timing-function: cubic-bezier(.45, 0, .55, 1); }
+  42% { transform: translateX(-50%) scale(1.0018, 1.0042); animation-timing-function: cubic-bezier(.4, 0, .6, 1); }
+}
+@media (prefers-reduced-motion: reduce) { .vn-actor img.breathing { animation: none; } }
 @media (prefers-reduced-motion: reduce) { .vn-actor, .vn-actor.show, .vn-actor.show.speaking { transform: none; } }
 /* 演出效果: the picture shakes or flashes white, the speaker hops or trembles (web/shared/stage.js effectsOf). */
 .vn.vn-shake :is(.vn-bg, .vn-actors) { animation: vn-shake .45s ease-out; }
@@ -6469,12 +6538,13 @@ details.turn-table summary { font-size: 12px; color: var(--muted); cursor: point
 .vn-cg-thumb span { position: absolute; right: 4px; bottom: 3px; padding: 0 6px; border-radius: 999px; background: rgb(0 0 0 / .55); color: #fff; font: 600 10px/1.6 var(--ui); }
 .vn-cg { position: absolute; inset: 0; z-index: 3; display: grid; place-items: center; background: rgb(0 0 0 / .82); cursor: zoom-out; }
 .vn-cg[hidden] { display: none; }
-.vn-cg img { max-width: 100%; max-height: 100%; object-fit: contain; }
+.vn-cg img, .vn-cg > video { max-width: 100%; max-height: 100%; object-fit: contain; }
 /* 卡的 CG 全屏放（web/game-look.js playCg）：普通对话里点开、战斗结束时的战败/胜利立绘。 */
 .cg-player { position: fixed; inset: 0; width: 100vw; height: 100vh; height: calc(var(--dvh, 1vh) * 100); max-width: none; max-height: none; margin: 0; padding: 0; border: 0; background: rgb(0 0 0 / .97); color: #fff; overflow: hidden; cursor: pointer; }
 .cg-player::backdrop { background: rgb(0 0 0 / .6); }
 .cg-frame { position: absolute; inset: 0; display: grid; place-items: center; overflow: hidden; }
-.cg-frame img { max-width: 100%; max-height: 100%; object-fit: contain; }
+.cg-frame img, .cg-frame video { max-width: 100%; max-height: 100%; object-fit: contain; }
+.vn-cg-cell .vn-cg-video { width: 100%; height: 100%; object-fit: cover; display: block; }
 .cg-bar { position: absolute; top: max(10px, env(safe-area-inset-top, 0px)); right: 12px; left: 12px; display: flex; justify-content: flex-end; align-items: center; gap: 6px; pointer-events: none; }
 .cg-bar > * { pointer-events: auto; }
 .cg-count { margin-right: auto; padding: 2px 10px; border-radius: 999px; background: rgb(0 0 0 / .5); font: 600 12px/1.8 var(--ui); }
@@ -6500,7 +6570,11 @@ details.turn-table summary { font-size: 12px; color: var(--muted); cursor: point
 .story-cg:empty { display: none; }
 .story-cg button { position: relative; flex: 0 0 auto; width: min(46%, 260px); aspect-ratio: 3 / 2; padding: 0; border: 1px solid var(--line, rgb(128 128 128 / .3)); border-radius: 8px; overflow: hidden; background: rgb(0 0 0 / .2); cursor: zoom-in; }
 .story-cg button.tall { aspect-ratio: 2 / 3; width: min(30%, 170px); }
+/* A group of one picture (most story CGs): the moment itself, as wide as the text. */
+.story-cg button:only-child { width: min(100%, 620px); }
+.story-cg button.tall:only-child { width: min(60%, 340px); }
 .story-cg img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.story-cg .video-thumb-box { position: absolute; inset: 0; }
 .story-cg b { position: absolute; left: 6px; bottom: 5px; padding: 0 7px; border-radius: 999px; background: rgb(0 0 0 / .6); color: #fff; font: 600 11px/1.7 var(--ui); }
 .vn-cg-tools { position: absolute; top: 12px; right: 12px; left: 12px; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; pointer-events: none; }
 .vn-cg-tools > * { pointer-events: auto; }
@@ -6528,13 +6602,17 @@ details.turn-table summary { font-size: 12px; color: var(--muted); cursor: point
 .vn-gallery-item { position: relative; aspect-ratio: 4 / 3; padding: 0; border: 1px solid var(--line-soft); border-radius: 10px; overflow: hidden; cursor: zoom-in; background: var(--bg); }
 .vn-cg .vn-gallery-item img { width: 100%; height: 100%; max-width: none; max-height: none; object-fit: cover; display: block; transition: transform .25s var(--ease); }
 .vn-gallery-item:hover img, .vn-gallery-item:focus-visible img { transform: scale(1.04); }
-.vn-gallery-item span { position: absolute; left: 6px; bottom: 6px; padding: 0 7px; border-radius: 999px; background: rgb(0 0 0 / .55); color: #fff; font: 600 11px/1.7 var(--ui); }
+.vn-gallery-item .video-thumb-box { position: absolute; inset: 0; }
+.vn-gallery-item > span:not(.video-thumb-box) { position: absolute; left: 6px; bottom: 6px; padding: 0 7px; border-radius: 999px; background: rgb(0 0 0 / .55); color: #fff; font: 600 11px/1.7 var(--ui); }
 .vn-gallery-item.here { outline: 2px solid var(--accent); outline-offset: -2px; }
 @media (prefers-reduced-motion: reduce) { .vn-gallery-item img { transition: none; } }
 .vn-title {
-  position: absolute; left: 50%; top: 26%; transform: translateX(-50%); padding: 6px 22px; pointer-events: none; white-space: nowrap;
+  position: absolute; left: 50%; top: 26%; transform: translateX(-50%); padding: 6px 22px; pointer-events: none;
   font: 600 26px/1.4 var(--serif); letter-spacing: .12em; color: var(--ink); text-shadow: 0 1px 12px var(--bg); opacity: 0;
+  /* A long name (a way: A→B→C) wraps inside the picture, between its places where it can, instead of running off it. */
+  box-sizing: border-box; width: max-content; max-width: calc(100% - 16px); text-align: center; text-wrap: balance; overflow-wrap: anywhere;
 }
+.vn-title > span { display: inline-block; max-width: 100%; }
 .vn-title.show { animation: vn-title 2.6s var(--ease); }
 @keyframes vn-title { 15%, 70% { opacity: 1; } to { opacity: 0; } }
 /* 换天: the day's title across the picture for a moment, a band fading out to both sides. */
@@ -6649,6 +6727,16 @@ details.turn-table summary { font-size: 12px; color: var(--muted); cursor: point
 .vn-pop .vn-sound-row input[type="range"] { width: 100%; min-width: 0; padding: 0; border: 0; background: none; accent-color: var(--accent); }
 .vn-sound-level { text-align: right; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .vn-sound .btn { align-self: flex-start; }
+/* 立绘大小: a name, the slider, how big, 还原; the menu fades while the slider is held (.peek), so the stage shows. */
+.vn-size-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(90px, 1.2fr) 3em auto; align-items: center; gap: 10px; font: 14px var(--ui); color: var(--ink); }
+.vn-pop .vn-size-row input[type="range"] { width: 100%; min-width: 0; padding: 0; border: 0; background: none; accent-color: var(--accent); }
+.vn-size-row .btn.off { visibility: hidden; }
+.vn-pop.peek { background: transparent; border-color: transparent; box-shadow: none; backdrop-filter: none; -webkit-backdrop-filter: none; }
+.vn-pop.peek * { visibility: hidden; }
+.vn-scrim.peek:not([hidden]) { background: none; }
+.vn.vn-sizing .vn-actors { transition: none; }
+.vn-pop.peek .vn-size-row.held, .vn-pop.peek .vn-size-row.held :not(.off) { visibility: visible; }
+.vn-pop.peek .vn-size-row.held { margin: -6px -8px; padding: 6px 8px; border-radius: 10px; background: color-mix(in srgb, var(--raised) 94%, transparent); box-shadow: var(--shadow-2, 0 4px 14px rgb(0 0 0 / .25)); }
 /* Their settings, just below the controls. */
 .vn-pop {
   position: absolute; z-index: 3; top: var(--vn-above, 52px); right: 12px; width: min(380px, calc(100% - 24px)); max-height: calc(100% - var(--vn-above, 52px) - 16px); overflow-y: auto;
@@ -6825,14 +6913,14 @@ label.cast-voice, .dialog label.cast-voice { display: grid; grid-template-column
   .vn-box { font-size: calc(16px * var(--story-scale)); line-height: calc(1.8 * var(--story-leading)); min-height: 112px; max-height: 42%; padding: 14px 16px 6px; }
   .vn.choosing .vn-box { max-height: min(30%, 200px); }
   .vn-actor, .vn-actors[data-count="3"] .vn-actor { height: 72%; }
-  .vn-actor img { max-width: calc(92vw / var(--page-zoom)); }
+  .vn-actor img, .vn-actor .vn-live { max-width: calc(92vw / var(--page-zoom)); }
   /* Two side by side: a little smaller, so they overlap less. */
   .vn-actors[data-count="2"] .vn-actor { height: 62%; }
   .vn-controls { top: 10px; left: 10px; right: 10px; max-width: none; gap: 5px; }
   .vn-btn { padding: 3px 9px; }
   /* With 菜单 there are seven: still one row. */
   .vn-quickbar .vn-bag, .vn-quickbar .vn-bag:not([hidden]) ~ .vn-btn { padding: 1px 3px; }
-  .vn-title { font-size: 21px; }
+  .vn-title { padding-inline: 12px; font-size: 21px; letter-spacing: .08em; }
   .vn-hud { min-width: 128px; padding: 5px 9px; font-size: 11px; }
   .vn-hud-bar { flex-basis: 52px; min-width: 40px; }
   .vn-note { font-size: 14px; padding: 5px 12px 5px 7px; gap: 7px; }
@@ -7159,9 +7247,18 @@ label.cast-voice, .dialog label.cast-voice { display: grid; grid-template-column
    and ending card between messages, the route map, the plots window. */
 .plot-bar { width: 100%; max-width: calc(var(--read) + 48px); margin: 0 auto; padding: 0 18px; animation: rise .25s var(--ease); }
 .plot-bar[hidden] { display: none; }
+/* The scene's card open (剧本设置 too): the bar scrolls in its own height, its line staying on top, and the transcript keeps
+   some room; it never grows over the top bar, which keeps its height (its second row on a phone went under the card). */
+.plot-bar { max-height: calc(var(--dvh) * 55 / var(--page-zoom)); overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+.plot-bar .plot-line { position: sticky; top: 0; z-index: 2; }
+.plot-bar .plot-line::after { content: ""; position: absolute; left: 0; right: 0; top: calc(100% + 1px); height: 8px; background: linear-gradient(var(--bg), transparent); pointer-events: none; }
+.stage > .topbar { flex-shrink: 0; }
 .plot-line {
   display: flex; align-items: center; gap: 8px; min-height: 34px; padding: 3px 4px 3px 10px; border: 1px solid var(--line);
-  border-radius: 10px; background: color-mix(in srgb, var(--lamp-soft) 60%, var(--surface)); font-size: 13px;
+  border-radius: 10px; font-size: 13px;
+  /* Opaque (it stays on top of the bar's scroll): the tint over the page's colour; an old WebView without color-mix, plain. */
+  background: var(--surface);
+  background: linear-gradient(color-mix(in srgb, var(--lamp-soft) 60%, var(--surface)), color-mix(in srgb, var(--lamp-soft) 60%, var(--surface))) var(--bg);
 }
 .plot-bar.resting .plot-line { background: var(--surface); border-style: dashed; }
 .plot-mark { flex: none; display: grid; place-items: center; color: var(--lamp); }
@@ -7365,6 +7462,17 @@ label.cast-voice, .dialog label.cast-voice { display: grid; grid-template-column
   .plot-line { flex-wrap: wrap; row-gap: 2px; }
   .plot-where { flex: 1 1 calc(100% - 120px); }
   .plot-actions { margin-left: auto; }
+  /* As wide as the input box under it; the scene's buttons two to a row, the same width, and the three edits evenly
+     under them (they wrapped ragged: three, then one alone or with the edits). */
+  .plot-bar { padding: 0; }
+  .plot-card { padding: 10px 12px 8px; }
+  .plot-what { margin-bottom: 8px; }
+  .plot-buttons { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; margin: 10px 0 0; }
+  .plot-buttons > .btn { min-width: 0; padding-inline: 6px; }
+  .plot-buttons > .btn:last-of-type:nth-of-type(odd) { grid-column: 1 / -1; }
+  .plot-edits { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 2px; margin: 0; }
+  .plot-edits > .btn { min-width: 0; padding-inline: 4px; }
+  .plot-settings { margin-top: 6px; }
 }
 .pm-node.ending.good { color: var(--ok); }
 .pm-node.ending.sad { color: var(--muted); }
@@ -7530,6 +7638,38 @@ label.cast-voice, .dialog label.cast-voice { display: grid; grid-template-column
 /* 画图进度 (web/vn.js openProgress): what is drawn, waits, was drawn, failed. */
 .vn-progress-dialog { width: min(560px, calc(calc(100vw / var(--page-zoom)) - 32px)); }
 .vn-progress-dialog h2 { margin: 0 0 8px; }
+/* 立绘微动 made in the app (web/live-maker.js): the 「微动」 button and its dialog. */
+.live-btn .live-dots { margin-left: 4px; font-size: 9px; letter-spacing: 1px; opacity: .75; }
+.live-maker { width: min(880px, calc(calc(100vw / var(--page-zoom)) - 32px)); }
+.live-maker h2 { margin: 0 0 10px; }
+.live-maker h3 { margin: 10px 0 6px; font-size: 13px; font-weight: 600; color: var(--muted); }
+.lm-body { display: grid; grid-template-columns: minmax(180px, 300px) minmax(0, 1fr); gap: 16px; align-items: start; }
+.lm-stage { height: min(460px, 60vh); display: flex; flex-direction: column; align-items: center; justify-content: flex-end; gap: 6px; border-radius: 10px; overflow: hidden; background: repeating-conic-gradient(var(--pane) 0 25%, var(--surface) 0 50%) 0 0 / 14px 14px; }
+.lm-stage canvas, .lm-stage img { display: block; max-width: 100%; max-height: 100%; min-height: 0; flex: 1 1 auto; object-fit: contain; }
+.lm-stage .hint { margin: 0 8px 8px; flex: none; }
+.lm-side { min-width: 0; }
+.lm-has { margin: 0 0 4px; }
+.lm-eyes { display: flex; gap: 6px; }
+.lm-eye-cell { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; align-items: center; gap: 2px; }
+.lm-eye { display: block; width: 100%; max-width: 160px; height: auto; aspect-ratio: 192 / 135; border-radius: 6px; background: #fff; border: 1px solid var(--line-soft); }
+.lm-eye.lm-none { background: repeating-linear-gradient(135deg, var(--pane) 0 6px, var(--surface) 6px 12px); }
+.lm-pick { display: flex; gap: 8px; align-items: flex-end; flex-wrap: wrap; }
+.lm-thumb-wrap { position: relative; overflow: hidden; border-radius: 8px; background: repeating-conic-gradient(var(--pane) 0 25%, var(--surface) 0 50%) 0 0 / 12px 12px; flex: none; }
+.lm-thumb { display: block; }
+.lm-frame { position: absolute; box-sizing: border-box; border: 2px solid var(--accent); border-radius: 4px; box-shadow: 0 0 0 999px rgb(0 0 0 / .38); cursor: move; touch-action: none; }
+.lm-grip { position: absolute; right: -2px; bottom: -2px; width: 16px; height: 16px; border-radius: 3px 0 3px 0; background: var(--accent); cursor: nwse-resize; }
+.lm-blink-row { display: flex; gap: 10px; align-items: center; margin: 2px 0 6px; }
+.lm-backend { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin: 6px 0 0; }
+.lm-cost { margin: 8px 0 0; }
+.lm-status { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; min-height: 1.6em; margin-top: 8px; }
+.lm-status .ok { color: var(--ok); }
+.lm-status .warn { color: var(--warn); }
+.lm-status .bad { color: var(--bad); }
+.lm-actions { margin-top: 14px; gap: 8px; flex-wrap: wrap; }
+@media (max-width: 640px) {
+  .lm-body { grid-template-columns: minmax(0, 1fr); }
+  .lm-stage { height: 46vh; }
+}
 .vn-progress { display: flex; flex-direction: column; gap: 6px; max-height: calc(70 * var(--dvh) / var(--page-zoom)); overflow-y: auto; }
 .vn-progress h3 { margin: 6px 0 0; font-size: 13px; color: var(--muted); font-weight: 600; }
 .vn-progress-list { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line-soft); border-radius: 10px; }
@@ -7559,3 +7699,87 @@ label.cast-voice, .dialog label.cast-voice { display: grid; grid-template-column
 @media (max-width: 780px), (max-width: 1024px) and (hover: none), (max-width: 1024px) and (any-pointer: coarse) {
   .pane-actions .novel-vn-start { grid-column: span 2; padding-block: 8px; }
 }
+
+
+/* ─── 缠斗的 QTE (plans/29, web/game-qte.js) ─────────────────────────────
+   Over the fight: the 层's CG fills the screen, the play in a panel at its foot. The looks (look.css) dress it. */
+.qte { position: absolute; inset: 0; z-index: 7; display: grid; grid-template-rows: minmax(0, 1fr) auto; opacity: 0; transition: opacity .25s ease; background: rgb(var(--deep-c, 13 19 32) / .82); }
+.qte.on { opacity: 1; }
+.qte-cg { position: absolute; inset: 0; overflow: hidden; display: grid; place-items: center; }
+.qte-cg .qte-picture { width: 100%; height: 100%; object-fit: cover; object-position: 50% 30%; }
+.qte-cg::after { content: ""; position: absolute; inset: 0; background: radial-gradient(120% 80% at 50% 30%, transparent 40%, rgb(0 0 0 / .55)), linear-gradient(transparent 45%, rgb(0 0 0 / .72)); pointer-events: none; }
+.qte.holding .qte-cg::after { background: radial-gradient(120% 80% at 50% 30%, transparent 45%, rgb(0 0 0 / .4)), linear-gradient(transparent 50%, rgb(0 0 0 / .65)); }
+.qte-placeholder { position: absolute; inset: 0; display: grid; place-items: center; align-content: center; gap: 10px; padding: 0 24px 34vh; text-align: center; color: var(--bone); background: repeating-linear-gradient(135deg, rgb(var(--gold-c) / .06) 0 14px, transparent 14px 28px), radial-gradient(70% 60% at 50% 35%, rgb(var(--gold-c) / .18), transparent); }
+.qte-placeholder b { font: 600 clamp(22px, 4.4vw, 40px)/1.2 var(--serif); letter-spacing: .12em; color: var(--gold-hi); }
+.qte-placeholder span { color: var(--bone-soft); font-size: 13px; }
+.qte-placeholder[data-depth="2"] { filter: saturate(1.3) hue-rotate(-12deg); }
+.qte-placeholder[data-depth="3"] { filter: saturate(1.7) hue-rotate(-24deg) brightness(.9); }
+.qte-panel { position: relative; grid-row: 2; z-index: 1; display: grid; gap: 8px; width: min(640px, calc(100% - 24px)); margin: 0 auto 18px; padding: 14px 18px 12px; border: 1px solid rgb(var(--gold-c) / .55); border-radius: 10px; background: linear-gradient(180deg, rgb(var(--deep-c, 13 19 32) / .78), rgb(var(--deep-c, 13 19 32) / .94)); box-shadow: 0 18px 40px -18px rgb(0 0 0 / .8), inset 0 1px 0 rgb(var(--gold-c) / .2); color: var(--bone); transform: translateY(14px); transition: transform .3s cubic-bezier(.2, .9, .3, 1.2); }
+.qte.on .qte-panel { transform: none; }
+.qte-head { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+.qte-name { font: 600 22px/1.2 var(--serif); color: var(--gold-hi); letter-spacing: .06em; }
+.qte-layer { padding: 1px 8px; border-radius: 99px; background: rgb(var(--gold-c) / .18); color: var(--gold-hi); font-size: 13px; }
+.qte-kind { color: var(--bone-soft); font-size: 13px; }
+.qte-odds { margin-left: auto; color: var(--bone-soft); font-size: 12px; font-variant-numeric: tabular-nums; }
+.qte-say { margin: 0; color: var(--bone); font-size: 14px; line-height: 1.6; }
+.qte-how { margin: 0; color: var(--bone-soft); font-size: 13px; }
+.qte-play { position: relative; min-height: 96px; display: grid; place-items: center; }
+.qte-timer { height: 4px; border-radius: 4px; background: rgb(var(--bone-c) / .14); overflow: hidden; }
+.qte-time { display: block; height: 100%; background: linear-gradient(90deg, var(--cinnabar, #d6574a), var(--gold-hi)); transform-origin: 0 50%; }
+.qte-line { min-height: 1.4em; margin: 0; text-align: center; font: 600 16px/1.4 var(--serif); color: var(--gold-hi); }
+.qte-foot { display: flex; align-items: center; gap: 8px; }
+.qte-pips { display: flex; gap: 5px; margin-right: auto; }
+.qte-pips i { width: 18px; height: 6px; border-radius: 3px; background: rgb(var(--bone-c) / .18); }
+.qte-pips i.past { background: var(--cinnabar, #d6574a); }
+.qte-pips i.now { background: var(--gold-hi); animation: qte-pulse 1s ease-in-out infinite; }
+.qte-give, .qte-auto { padding: 5px 12px; border: 1px solid rgb(var(--bone-c) / .3); border-radius: 6px; background: transparent; color: var(--bone-soft); font: inherit; font-size: 13px; cursor: pointer; }
+.qte-give { border-color: rgb(214 87 74 / .55); color: #f0a49a; }
+.qte-give:hover, .qte-auto:hover { background: rgb(var(--bone-c) / .1); color: var(--bone); }
+/* 挣脱 */
+.qte-meter { width: 100%; height: 18px; border-radius: 9px; background: rgb(var(--bone-c) / .12); overflow: hidden; box-shadow: inset 0 0 0 1px rgb(var(--gold-c) / .35); }
+.qte-fill { display: block; height: 100%; background: linear-gradient(90deg, var(--gold), var(--gold-hi)); transform: scaleX(0); transform-origin: 0 50%; }
+.qte-mash { margin-top: 10px; width: 132px; height: 52px; border: 0; border-radius: 26px; background: var(--gold-hi); color: var(--deep, #111); font: 700 20px/1 var(--serif); letter-spacing: .2em; cursor: pointer; touch-action: manipulation; box-shadow: 0 6px 0 rgb(0 0 0 / .35); }
+.qte-mash.pressed { animation: qte-press .12s ease-out; }
+.qte-struggle .qte-play { grid-template-rows: auto auto; }
+/* 定神 */
+.qte-target { position: relative; width: 96px; height: 96px; border: 0; border-radius: 50%; background: transparent; cursor: pointer; touch-action: manipulation; }
+.qte-core { position: absolute; left: 50%; top: 50%; width: 40px; height: 40px; border-radius: 50%; transform: translate(-50%, -50%); background: radial-gradient(circle, var(--gold-hi) 30%, rgb(var(--gold-c) / .2) 32%, transparent calc(32% + var(--band) * 60%)); box-shadow: 0 0 0 2px var(--gold-hi); }
+.qte-ring { position: absolute; left: 50%; top: 50%; width: 40px; height: 40px; border-radius: 50%; border: 3px solid var(--bone); transform: translate(-50%, -50%) scale(3); }
+.qte-ring.near { border-color: var(--gold-hi); box-shadow: 0 0 14px var(--gold-hi); }
+/* 破绽 */
+.qte-field { position: relative; width: 100%; height: 150px; border-radius: 8px; background: radial-gradient(60% 70% at 50% 50%, rgb(var(--gold-c) / .08), transparent); }
+.qte-point { position: absolute; width: 42px; height: 42px; margin: -21px 0 0 -21px; border: 2px solid var(--gold-hi); border-radius: 50%; background: rgb(var(--deep-c, 13 19 32) / .7); color: var(--gold-hi); font: 700 18px/1 var(--serif); cursor: pointer; touch-action: manipulation; animation: qte-point-in .3s calc(var(--i) * 60ms) both; }
+.qte-point.hit { background: var(--gold-hi); color: var(--deep, #111); transform: scale(.85); opacity: .5; }
+.qte-point.wrong { border-color: var(--cinnabar, #d6574a); background: var(--cinnabar, #d6574a); color: #fff; }
+/* 心魔 */
+.qte-choices { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; width: 100%; }
+.qte-choice { display: flex; align-items: center; gap: 10px; padding: 14px 12px; border: 1px solid rgb(var(--gold-c) / .45); border-radius: 8px; background: rgb(var(--bone-c) / .05); color: var(--bone); font: 15px/1.5 var(--serif); text-align: left; cursor: pointer; touch-action: manipulation; }
+.qte-choice:hover, .qte-choice.chosen { border-color: var(--gold-hi); background: rgb(var(--gold-c) / .16); }
+.qte-choice kbd { flex: none; display: grid; place-items: center; width: 22px; height: 22px; border-radius: 4px; background: rgb(var(--gold-c) / .25); color: var(--gold-hi); font: 600 12px/1 var(--ui, sans-serif); }
+/* The end of it */
+.qte.won .qte-panel { border-color: var(--gold-hi); box-shadow: 0 0 0 2px var(--gold-hi), 0 18px 40px -18px rgb(0 0 0 / .8); }
+.qte.lost .qte-panel { border-color: var(--cinnabar, #d6574a); animation: qte-shake .35s ease-out; }
+.qte.lost .qte-line { color: #f0a49a; }
+@keyframes qte-press { from { transform: scale(.9); } to { transform: none; } }
+@keyframes qte-pulse { 50% { opacity: .45; } }
+@keyframes qte-point-in { from { transform: scale(.2); opacity: 0; } }
+@keyframes qte-shake { 20% { translate: -8px 0; } 40% { translate: 7px 0; } 60% { translate: -5px 0; } 80% { translate: 3px 0; } }
+@media (max-width: 560px) {
+  .qte-panel { margin-bottom: 10px; padding: 12px 12px 10px; }
+  .qte-choices { grid-template-columns: 1fr; }
+  .qte-name { font-size: 19px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .qte, .qte-panel { transition: none; }
+  .qte-pips i.now, .qte-point, .qte.lost .qte-panel, .qte-mash.pressed { animation: none; }
+}
+/* 擒技 in the rules window */
+.game-holds { display: grid; gap: 10px; min-width: min(100%, 420px); }
+.game-hold { display: grid; gap: 6px; padding: 10px; border: 1px solid var(--line-soft); border-radius: 8px; }
+.game-hold-head, .game-hold-left { display: flex; flex-wrap: wrap; gap: 6px; }
+.game-hold input[type="text"] { min-width: 0; flex: 1 1 140px; }
+/* 印记 in the 游戏菜单 (plans/29): two short meters, how deep and how often given in to. */
+.bag-brand .bag-main { flex-basis: 100%; }
+.bag-brand-row { display: grid; grid-template-columns: 7.5em 1fr; align-items: center; gap: 8px; font-size: 12px; color: var(--muted); }
+.bag-brand .bag-bar i { background: var(--bad, #c0504a); }
+.bag-brand.doomed .bag-name { color: var(--bad, #c0504a); }

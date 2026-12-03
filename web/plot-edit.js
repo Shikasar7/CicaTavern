@@ -82,8 +82,13 @@ export async function openPlots({ api, el, guard, toast, cardId, cardName, onSav
   dialog.append(body)
   document.body.append(dialog)
   dialog.addEventListener('close', () => dialog.remove())
+  // The page's own yes-or-no window (web/plot-map.js, loaded when first asked, as the map is).
+  const ask = async (question, words) => (await import('/plot-map.js')).askYes(el, question, words)
+  // Esc with changes not saved: the window stays until the answer, then closes on yes.
   dialog.addEventListener('cancel', event => {
-    if (state.editing && state.dirty && !confirm(t`这个剧本改了还没保存，确定关掉？`)) event.preventDefault()
+    if (!state.editing || !state.dirty) return
+    event.preventDefault()
+    ask(t`这个剧本改了还没保存，确定关掉？`, { yes: t`关掉` }).then(yes => yes && dialog.close())
   })
 
   async function save(plots = state.plots, defaultPlot = state.defaultPlot) {
@@ -178,7 +183,7 @@ export async function openPlots({ api, el, guard, toast, cardId, cardName, onSav
           }) }),
           el('button', { type: 'button', class: 'btn small ghost', text: t`导出`, onclick: () => download(`${plot.name}.cicaplot.json`, { format: FILE_FORMAT, version: 1, plot }) }),
           el('button', { type: 'button', class: 'btn small ghost danger', text: t`删除`, onclick: guard(async () => {
-            if (!confirm(t`删除剧本「${plot.name}」？正在用它的对话有自己的一份，不受影响。`)) return
+            if (!(await ask(t`删除剧本「${plot.name}」？正在用它的对话有自己的一份，不受影响。`, { yes: t`删除` }))) return
             await save(state.plots.filter(item => item.id !== plot.id))
             drawList()
           }) }),
@@ -300,15 +305,15 @@ export async function openPlots({ api, el, guard, toast, cardId, cardName, onSav
           state.scene = side.start
           drawEditing()
         } }),
-        el('button', { type: 'button', class: 'btn small ghost danger', text: '×', title: t`删掉这条支线`, onclick: () => {
-          if (!confirm(t`删掉支线「${side.name}」和它的 ${own.length} 幕？`)) return
+        el('button', { type: 'button', class: 'btn small ghost danger', text: '×', title: t`删掉这条支线`, onclick: guard(async () => {
+          if (!(await ask(t`删掉支线「${side.name}」和它的 ${own.length} 幕？`, { yes: t`删掉` }))) return
           plot.sides = sides.filter(item => item !== side)
           plot.scenes = plot.scenes.filter(scene => scene.side !== side.id)
           for (const scene of plot.scenes) scene.exits = scene.exits.filter(exit => sceneOf(plot, exit.to))
           if (!sceneOf(plot, state.scene)) state.scene = plot.start
           touch()
           drawEditing()
-        } }),
+        }) }),
       ])
     })
     return el('details', { class: 'plot-sides-edit', open: sides.length > 0 }, [
@@ -435,15 +440,15 @@ export async function openPlots({ api, el, guard, toast, cardId, cardName, onSav
       } }),
       el('button', { type: 'button', class: 'btn small ghost', text: '↑', title: t`往前挪`, onclick: () => move(-1) }),
       el('button', { type: 'button', class: 'btn small ghost', text: '↓', title: t`往后挪`, onclick: () => move(1) }),
-      el('button', { type: 'button', class: 'btn small ghost danger', text: t`删除这一幕`, disabled: plot.scenes.length <= 1, onclick: () => {
-        if (!confirm(t`删除「${scene.title}」？通往它的出口也会去掉。`)) return
+      el('button', { type: 'button', class: 'btn small ghost danger', text: t`删除这一幕`, disabled: plot.scenes.length <= 1, onclick: guard(async () => {
+        if (!(await ask(t`删除「${scene.title}」？通往它的出口也会去掉。`, { yes: t`删除` }))) return
         plot.scenes = plot.scenes.filter(item => item !== scene)
         for (const item of plot.scenes) item.exits = item.exits.filter(exit => exit.to !== scene.id && exit.needs?.seen !== scene.id && exit.needs?.unseen !== scene.id)
         if (plot.start === scene.id) plot.start = plot.scenes[0].id
         state.scene = plot.start
         touch()
         drawEditing()
-      } }),
+      }) }),
     ])
     const lineOf = item => item?.side ?? ''
     const others = plot.scenes.filter(item => item !== scene && lineOf(item) === lineOf(scene)).map(item => [item.id, item.title])
@@ -581,10 +586,10 @@ export async function openPlots({ api, el, guard, toast, cardId, cardName, onSav
     const mapBox = el('div', { class: 'plot-preview', hidden: true })
     body.replaceChildren(
       el('div', { class: 'plot-dialog-head' }, [
-        chat ? null : el('button', { type: 'button', class: 'btn small ghost', text: t`← 全部剧本`, onclick: () => {
-          if (state.dirty && !confirm(t`这个剧本改了还没保存，确定返回？`)) return
+        chat ? null : el('button', { type: 'button', class: 'btn small ghost', text: t`← 全部剧本`, onclick: guard(async () => {
+          if (state.dirty && !(await ask(t`这个剧本改了还没保存，确定返回？`, { yes: t`返回` }))) return
           drawList()
-        } }),
+        }) }),
         el('h2', { text: chat ? t`这段对话的剧本：${plot.name || t`未命名剧本`}` : plot.name || t`未命名剧本` }),
         el('span', { class: 'grow' }),
         el('button', { type: 'button', class: 'btn small', text: t`问问向导改`, title: t`说一句想怎么改，向导列出改动，逐条勾选`, onclick: guard(async () => {
@@ -610,7 +615,7 @@ export async function openPlots({ api, el, guard, toast, cardId, cardName, onSav
           }, onSpoiler: () => {} }))
         }) }),
         chat ? el('button', { type: 'button', class: 'btn small ghost', text: t`存回卡里`, title: t`用这一份覆盖卡里的原稿`, onclick: guard(async () => {
-          if (!confirm(t`用这段对话里的「${plot.name}」覆盖卡里的原稿？别的对话不受影响。`)) return
+          if (!(await ask(t`用这段对话里的「${plot.name}」覆盖卡里的原稿？别的对话不受影响。`, { yes: t`覆盖` }))) return
           const cleaned = cleanPlot(plot)
           const known = state.plots.some(item => item.id === plot.id)
           await save(known ? state.plots.map(item => (item.id === plot.id ? { ...cleaned, source: item.source } : item)) : [...state.plots, { ...cleaned, source: 'own' }])

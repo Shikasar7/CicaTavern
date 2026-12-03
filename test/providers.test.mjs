@@ -1087,6 +1087,15 @@ test('provider errors, model listing, and no SDK continuation from an API reply'
   })
   // Never reached at all: can't connect.
   assert.match(providerError(provider, Object.assign(new Error('请求超时'), { code: 'ETIMEDOUT', reached: false })), /^连不上 Fake：检查 Base URL、网络和代理设置。（请求超时）/)
+  // A relay's web site (nginx) answering, not its API: the address, most often a Base URL without /v1.
+  const nginx = '<html>\r\n<head><title>405 Not Allowed</title></head>\r\n<body>\r\n<center><h1>405 Not Allowed</h1></center>\r\n<hr><center>nginx</center>\r\n</body>\r\n</html>\r\n'
+  const sitePage = Object.assign(new Error(`405 ${nginx}`), { providerStatus: 405, body: nginx })
+  assert.match(providerError({ ...provider, baseURL: 'https://relay.example' }, sitePage), /^Fake 返回的是网页，不是接口的回答（405）：.*少了 \/v1.*（405 Not Allowed）$/)
+  assert.match(providerError({ ...provider, baseURL: 'https://relay.example/v1' }, sitePage), /^Fake 返回的是网页.*填成了网站地址.*（405 Not Allowed）$/)
+  assert.doesNotMatch(providerError({ ...provider, api: 'anthropic-messages', baseURL: 'https://relay.example' }, sitePage), /\/v1/, 'Anthropic\'s /v1 is added on its own')
+  assert.match(providerError(provider, Object.assign(new Error('404 <!DOCTYPE html><html></html>'), { providerStatus: 404, body: '<!DOCTYPE html><html></html>' })), /返回的是网页.*（404）$/)
+  assert.match(providerError(provider, Object.assign(new Error('404 model not found'), { providerStatus: 404, body: '{"error":"model not found"}' })), /^Fake 返回 404：/, 'the API\'s own 404 as before')
+  assert.match(providerError(provider, Object.assign(new Error('405 Method Not Allowed'), { providerStatus: 405, body: '{"error":"Method Not Allowed"}' })), /^Fake 返回 405（这个地址不接受这种请求）/)
   const stopped = new AbortController()
   stopped.abort()
   await assert.rejects(listRemoteModels(provider, { signal: stopped.signal }), error => {

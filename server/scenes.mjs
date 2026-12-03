@@ -16,6 +16,7 @@ import { copyFile, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promi
 import path from 'node:path'
 import { normalizePlace, placeKeys } from '../web/shared/vn.js'
 import { EXPRESSIONS } from '../web/shared/stage.js'
+import { LIVE_KINDS, cleanLive, liveFiles } from '../web/shared/sprite-live.js'
 import { imageKind } from './appearance.mjs'
 import { booksForCard } from './chats.mjs'
 import { entryText } from './worldbook.mjs'
@@ -120,6 +121,8 @@ export function createScenes(store, { media, history = null }) {
 
   /** A picture taken down for a new one: kept in 抽图历史 with what it was drawn with, else deleted. */
   async function keepOld(cardId, slot, before, folder = dir(cardId)) {
+    // A 立绘's extra pictures were made for it: they go with it, never into 抽图历史.
+    for (const file of liveFiles(before)) await dropFile(cardId, file, folder)
     if (!before?.file || !FILE.test(before.file)) return
     if (!history) return dropFile(cardId, before.file, folder)
     await history.push(cardId, slot, { from: path.join(folder, before.file), at: before.updatedAt ?? before.at, backend: before.backend, source: before.source, prompt: before.prompt })
@@ -252,18 +255,24 @@ export function createScenes(store, { media, history = null }) {
     const card = await store.getCard(cardId)
     const ids = new Set((card.media?.roster ?? []).map(entry => entry.id))
     const picture = value => FILE.test(value?.file ?? '')
+    // 立绘微动's extra pictures (plans/31): only file names the app would write.
+    const kept = record => {
+      const { live: _live, ...rest } = record
+      const live = cleanLive(record.live)
+      return live ? { ...rest, live } : rest
+    }
     const value = await readJsonFile(spriteFile(cardId), null)
-    const sprites = Object.fromEntries(Object.entries(value?.sprites ?? {}).filter(([id, sprite]) => ids.has(id) && picture(sprite)))
+    const sprites = Object.fromEntries(Object.entries(value?.sprites ?? {}).filter(([id, sprite]) => ids.has(id) && picture(sprite)).map(([id, sprite]) => [id, kept(sprite)]))
     const expressions = {}
     for (const [id, faces] of Object.entries(value?.expressions ?? {})) {
       if (!ids.has(id) || !faces || typeof faces !== 'object') continue
-      const kept = Object.fromEntries(Object.entries(faces).filter(([name, face]) => EXPRESSIONS.includes(name) && name !== 'neutral' && picture(face)))
-      if (Object.keys(kept).length) expressions[id] = kept
+      const own = Object.fromEntries(Object.entries(faces).filter(([name, face]) => EXPRESSIONS.includes(name) && name !== 'neutral' && picture(face)).map(([name, face]) => [name, kept(face)]))
+      if (Object.keys(own).length) expressions[id] = own
     }
     // One per outfit of the 衣柜 (roster.mjs wardrobe), as long as it is in there.
     const outfits = {}
     for (const entry of card.media?.roster ?? []) {
-      const own = Object.fromEntries((entry.wardrobe ?? []).map(item => [item.id, value?.outfits?.[entry.id]?.[item.id]]).filter(([, drawn]) => picture(drawn)))
+      const own = Object.fromEntries((entry.wardrobe ?? []).map(item => [item.id, value?.outfits?.[entry.id]?.[item.id]]).filter(([, drawn]) => picture(drawn)).map(([id, drawn]) => [id, kept(drawn)]))
       if (Object.keys(own).length) outfits[entry.id] = own
     }
     return { sprites, expressions, outfits }
@@ -290,10 +299,47 @@ export function createScenes(store, { media, history = null }) {
       const had = (await readJsonFile(spriteFile(cardId), null))?.outfits ?? {}
       for (const [entryId, own] of Object.entries(had)) {
         for (const [outfitId, picture] of Object.entries(own ?? {})) {
-          if (!outfits[entryId]?.[outfitId] && FILE.test(picture?.file ?? '')) await dropFile(cardId, picture.file, spriteDir(cardId))
+          if (!outfits[entryId]?.[outfitId] && FILE.test(picture?.file ?? '')) await dropPicture(cardId, picture)
         }
       }
     })
+  }
+
+  /** A 立绘, 表情 or outfit taken away: its file and its 立绘微动 extra pictures. */
+  async function dropPicture(cardId, picture) {
+    for (const file of [picture?.file, ...liveFiles(picture)]) await dropFile(cardId, file, spriteDir(cardId))
+  }
+
+  /**
+   * 立绘微动 (plans/31): set or clear a picture's extra pictures. kind 'sprite' (the 立绘), 'face' (key: the
+   * expression) or 'outfit' (key: the outfit id); each of depth / blink / half / mask a data URL to set, null to clear,
+   * missing to keep. `file`, when given, is the picture they were made from: one replaced meanwhile (a new upload, the
+   * 人设图 taken) gets none of them (409). → the sprites view.
+   */
+  async function setLive(cardId, entryId, { kind = 'sprite', key = '', file, ...given } = {}) {
+    await memberOf(cardId, entryId)
+    if (kind === 'face') expressionName(key)
+    else if (kind === 'outfit') await outfitOf(cardId, entryId, key)
+    else if (kind !== 'sprite') throw httpError(400, msg`没有这种图`)
+    const buffers = {}
+    for (const part of LIVE_KINDS) if (given[part]) buffers[part] = decode(given[part])
+    await changeSprites(cardId, async all => {
+      const holder = kind === 'sprite' ? all.sprites : kind === 'face' ? all.expressions[entryId] : all.outfits[entryId]
+      const slot = kind === 'sprite' ? entryId : key
+      const picture = holder?.[slot]
+      if (!picture) throw httpError(404, msg`先要有这张立绘`)
+      if (typeof file === 'string' && file && picture.file !== file) throw httpError(409, msg`做微动的时候这张图换掉了，做好的没存：再做一次`)
+      const live = { ...cleanLive(picture.live) }
+      for (const part of LIVE_KINDS) {
+        if (given[part] === undefined) continue
+        if (live[part]) await dropFile(cardId, live[part], spriteDir(cardId))
+        delete live[part]
+        if (buffers[part]) live[part] = await writeImage(cardId, `lv-${part}`, buffers[part], spriteDir(cardId))
+      }
+      if (Object.keys(live).length) picture.live = live
+      else delete picture.live
+    })
+    return spriteView(cardId)
   }
 
   const spriteView = async cardId => ({ ...(await readSpriteFile(cardId)), drawing: drawing.get(cardId) ?? null })
@@ -335,7 +381,7 @@ export function createScenes(store, { media, history = null }) {
 
   async function removeSprite(cardId, entryId) {
     await changeSprites(cardId, async ({ sprites }) => {
-      await dropFile(cardId, sprites[entryId]?.file, spriteDir(cardId))
+      await dropPicture(cardId, sprites[entryId])
       delete sprites[entryId]
     })
     return spriteView(cardId)
@@ -377,7 +423,7 @@ export function createScenes(store, { media, history = null }) {
   async function removeExpression(cardId, entryId, expression) {
     expressionName(expression)
     await changeSprites(cardId, async ({ expressions }) => {
-      await dropFile(cardId, expressions[entryId]?.[expression]?.file, spriteDir(cardId))
+      await dropPicture(cardId, expressions[entryId]?.[expression])
       if (expressions[entryId]) delete expressions[entryId][expression]
       if (expressions[entryId] && !Object.keys(expressions[entryId]).length) delete expressions[entryId]
     })
@@ -421,7 +467,7 @@ export function createScenes(store, { media, history = null }) {
 
   async function removeOutfit(cardId, entryId, outfitId) {
     await changeSprites(cardId, async ({ outfits }) => {
-      await dropFile(cardId, outfits[entryId]?.[outfitId]?.file, spriteDir(cardId))
+      await dropPicture(cardId, outfits[entryId]?.[outfitId])
       if (outfits[entryId]) delete outfits[entryId][outfitId]
     })
     return spriteView(cardId)
@@ -489,7 +535,7 @@ export function createScenes(store, { media, history = null }) {
   return {
     list: view, draw, add, update, setImage, remove, readPicture, inherit,
     sprites: spriteView, drawSprite, setSprite, removeSprite, readSprite, drawExpression, setExpression, removeExpression,
-    drawOutfit, setOutfit, removeOutfit, dropGoneOutfits,
+    drawOutfit, setOutfit, removeOutfit, dropGoneOutfits, setLive,
     restore,
   }
 }

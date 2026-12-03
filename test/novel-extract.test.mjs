@@ -197,6 +197,7 @@ test('a stretch that will not read is asked for once more, then left out and nam
   const read = await settled()
   assert.deepEqual([read.done, read.failed, read.stage], [3, [1], 'ready'])
   assert.equal(seen.length, 5, 'the first stretch twice, the other two, and the place noted twice put together')
+  assert.deepEqual(read.why, { 1: 'format' }, 'an answer, not a list')
   assert.deepEqual(read.entries.map(entry => [entry.name, entry.parts]), [['便利店', 2]])
 })
 
@@ -476,4 +477,23 @@ test('what anyone may be called is no alias of one person; a name is never dropp
   ])
   assert.deepEqual(entriesOf(notes).map(entry => [entry.name, entry.aliases]), [['沈观', ['算盘先生', '沈先生']], ['老头', ['臭棋老头']]])
   assert.match(extractRequest('正文', '第一章').system, /谁都能叫的称呼不写/)
+})
+
+test('an answer cut off at the output limit, or with words around its list, keeps the entries that came whole', () => {
+  const cut = '{"entries": [{"type": "人物", "name": "林小雨", "content": "只在雨夜出现，说话轻。"}, {"type": "地点", "name": "便利店", "content": "街角那家，{招牌}缺了一个字。"}, {"type": "物品", "name": "伞", "content": "黑色长'
+  assert.deepEqual(readExtract(cut).map(item => item.name), ['林小雨', '便利店'])
+  assert.equal(readExtract(cut)[1].content, '街角那家，{招牌}缺了一个字。', 'braces inside a string are words')
+  const wrapped = '好的，以下是这一段的条目：\n{"type": "人物", "name": "沈观", "content": "看棋的人。"}\n还有：{"type": "设定", "name": "九品", "content": "棋力分九品。"}'
+  assert.deepEqual(readExtract(wrapped).map(item => item.name), ['沈观', '九品'])
+  assert.equal(readExtract('这一段没什么可记的。'), null)
+  assert.equal(readExtract(''), null)
+})
+
+test('a stretch the model answers nothing for is named as such: most likely blocked by the provider', async t => {
+  const { call, settled } = await tavern(t, (json, n) => (n <= 2 ? '' : '[{"type": "地点", "name": "便利店", "content": "街角那家。"}]'))
+  await call('/api/novel', { method: 'POST', body: { name: '雨宿.txt', text: NOVEL } })
+  await call('/api/novel', { method: 'PUT', body: { parallel: 1 } })
+  await call('/api/novel/run', { method: 'POST' })
+  const read = await settled()
+  assert.deepEqual([read.failed, read.why], [[1], { 1: 'empty' }])
 })

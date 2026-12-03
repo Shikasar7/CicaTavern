@@ -62,7 +62,7 @@ CicaTavern 会弹出的报错：原文（中文和英文界面各一行）、什
 - 原文：建不了快捷方式（IShellLink 不可用）。
 - 原文：快捷方式保存不了：{0}
 - 英文：Couldn't create the shortcut: {0}
-- 出现在：设置 → 更多 → 桌面快捷方式
+- 出现在：设置 → 更多 → 桌面快捷方式、开始菜单快捷方式
 - 原因：桌面文件夹找不到或没有写入权限（比如桌面被同步盘、公司策略接管），或者 Windows 的快捷方式组件不可用。
 - 解决：可以手动建：在程序文件夹里右键 CicaTavern.exe（Windows 11 先点「显示更多选项」）→「发送到」→「桌面快捷方式」。
 
@@ -88,6 +88,19 @@ CicaTavern 会弹出的报错：原文（中文和英文界面各一行）、什
 - 出现在：发出一轮对话、「从接口获取模型列表」时
 - 原因：请求的地址不存在。多半是 Base URL 少了或多了一段（比如 /v1），接口类型选错（Anthropic 接口和 OpenAI 兼容接口地址不一样），或者模型 ID 拼错、这个供应商没有这个模型。
 - 解决：照供应商文档核对 Base URL；从模板新建一个供应商最省事。模型 ID 用「从接口获取模型列表」列出来的，不要手打。
+
+## 供应商返回的是网页，或者 405 {#err-provider-web-page}
+
+- 也叫：405、405 Not Allowed、Method Not Allowed、nginx、返回 html、<html>、中转站返回网页、少了 /v1
+- 原文：{0} 返回的是网页，不是接口的回答（{1}）：请求打到了它的网站上，没进 API。多半是 Base URL 末尾少了 /v1，OpenAI 兼容的地址一般写成 https://域名/v1；也可能填成了网站地址（有的中转站 API 是另一个域名），照它的文档核对。（{2}）
+- 原文：{0} 返回的是网页，不是接口的回答（{1}）：请求打到了它的网站上，没进 API。多半是 Base URL 填成了网站地址（有的中转站 API 是另一个域名），或者接口类型选错了，照它的文档核对。（{2}）
+- 原文：{0} 返回 405（这个地址不接受这种请求）：检查 Base URL 和接口类型。（{1}）
+- 英文：{0} answered with a web page, not the API's reply ({1}): the request reached its web site, not the API. Most likely the Base URL is missing /v1 at the end: an OpenAI-compatible address is usually written https://domain/v1. Or it's the site's address (some relays have the API on another domain): check it against their docs. ({2})
+- 英文：{0} answered with a web page, not the API's reply ({1}): the request reached its web site, not the API. Most likely the Base URL is the site's address (some relays have the API on another domain), or the API type is wrong: check it against their docs. ({2})
+- 英文：{0} returned 405 (this address doesn't take this kind of request): check the Base URL and API type. ({1})
+- 出现在：发出一轮对话时
+- 原因：请求没进供应商的 API，打到了它的网站上：网站不接受这种请求，nginx 就回一个 405 的网页（偶尔是 404 的网页）。最常见的是「OpenAI 兼容」的 Base URL 末尾少了 /v1：酒馆在 Base URL 后面直接接 /chat/completions，不会自己补 /v1。也可能填的是中转站的网站地址，而它的 API 在另一个域名；或者接口类型选错了（比如这个站只转发 Chat Completions，选成了 Responses）。
+- 解决：照中转站文档核对 Base URL，OpenAI 兼容的一般写成 https://域名/v1，Anthropic 接口不用写 /v1。改好后点「从接口获取模型列表」检查；还不行就把接口类型改成「OpenAI 兼容（Chat Completions）」再试。
 
 ## 限流或额度用完了 {#err-provider-rate-limit}
 
@@ -970,6 +983,25 @@ CicaTavern 会弹出的报错：原文（中文和英文界面各一行）、什
 - 原因：WebUI 没开、地址不对，或者启动时没加 --api，酒馆调不了它。
 - 解决：在 WebUI 的启动参数里加上 --api 再启动（用整合包启动器的，在启动器的设置里打开 API），等网页能打开后，把地址（默认 http://127.0.0.1:7860 ）填到「画图方式」里。
 
+## 手动填的生图接口地址或 Key 不对 {#err-image-url}
+
+- 也叫：手动填地址、生图接口地址、生图 Key、接口地址不对
+- 原文：生图接口地址要写成 http:// 或 https:// 开头的网址，写到 /v1 为止
+- 原文：生图接口地址里不要带账号密码，密钥填在 API Key 里
+- 原文：生图接口的 API Key 格式不对：只能是一串不带空格的字母、数字和符号
+- 原文：先填生图接口的地址，再填它的 API Key
+- 原文：还没填生图接口的地址：在「配图与朗读」里填
+- 原文：选了手动填地址，还没填接口地址
+- 英文：The image API address must start with http:// or https:// and go up to /v1
+- 英文：Leave the account and password out of the image API address; put the key in API Key
+- 英文：The image API key doesn't look right: it should be one run of letters, digits and symbols without spaces
+- 英文：Enter the image API address first, then its API key
+- 英文：No image API address yet: enter one in Pictures & voice
+- 英文：You chose to enter the address by hand but have not entered it
+- 出现在：保存配图设置、点「获取」、画图时（画图方式选了 OpenAI 兼容图片接口，供应商选了「手动填地址和 Key」）
+- 原因：接口地址空着或不是网址，或者 Key 里带了空格、换行等。
+- 解决：接口地址照服务商文档写到 /v1 为止（比如 https://api.mosi.cn/v1）；Key 从服务商后台重新复制一遍，前后不要带空格。
+
 ## NovelAI 令牌不对或付费问题 {#err-novelai}
 
 - 也叫：NAI、Anlas、Opus、pst 令牌
@@ -1522,11 +1554,15 @@ CicaTavern 会弹出的报错：原文（中文和英文界面各一行）、什
 
 - 原文：CG 太大（最多 12MB）
 - 原文：CG 要是 PNG、JPG 或 WebP
+- 原文：CG 视频太大（最多 100MB）
+- 原文：视频太大（最多 100MB），先压一下再加
 - 英文：The CG is too large (12 MB at most)
 - 英文：A CG must be a PNG, JPG or WebP
-- 出现在：视觉小说 → 右上角 → CG 里「加图」时
-- 原因：一张 CG 最多 12MB，而且只认 PNG、JPG、WebP（GIF、BMP 这些不行）。
-- 解决：换一张，或者先用看图软件另存成 JPG 再加。导入压缩包时，太大或格式不对的 CG 会直接跳过。
+- 英文：The CG video is too big (100 MB at most)
+- 英文：The video is too big (100 MB at most): compress it first
+- 出现在：视觉小说 → 右上角 → CG 里「加图」或加视频时
+- 原因：一张 CG 最多 12MB，而且只认 PNG、JPG、WebP（GIF、BMP 这些不行）；CG 视频（MP4、WebM）最多 100MB。
+- 解决：换一张，或者先用看图软件另存成 JPG 再加；视频先用剪辑或压缩软件压小（降低分辨率或码率）再加。导入压缩包时，太大或格式不对的 CG 会直接跳过。
 
 ## 上传的角色卡压缩包过期了 {#err-card-pack-expired}
 
@@ -1639,3 +1675,39 @@ CicaTavern 会弹出的报错：原文（中文和英文界面各一行）、什
 - 出现在：表情包窗口里上传一张图时
 - 原因：一张表情包最多 8MB。
 - 解决：换一张小一点的图，或者先用看图软件缩小、转成 JPG 或 WebP 再传。PNG、JPG、WebP 上传时会自动缩到 512 以内；GIF 动图照原样存，所以大的动图要先压缩。
+
+## 现在不能切磋 {#err-spar-refused}
+
+- 原文：现在不能切磋：要开着完整的游戏规则，对手要在敌人图鉴里
+- 英文：No spar now: it needs the game rules at the full level, and the opponent in the bestiary
+- 出现在：卡片界面调用 `CicaTavern.spar()` 发起切磋时（界面拿到的 `error` 里）
+- 原因：游戏规则关着或者只开到「轻度」（切磋要「完整」才有战斗），或者对手的名字不在这张卡的敌人图鉴里（名字里也不能有 |、: 这类标记用的符号）。
+- 解决：在游戏规则里把程度开到完整；让卡调用时用敌人图鉴里的名字，名册里的人要切磋就在图鉴里放一个同名的。见[切磋和试招](features.md#game-spar)。
+
+## 不能照着图改，做不了眨眼 {#err-live-eyes-edit}
+
+- 原文：这种画图方式不能照着图改，做不了眨眼；在「配图与朗读」里换一个能改图的（OpenAI 兼容、Gemini、带参考图的 ComfyUI 工作流）
+- 英文：this drawing method can't edit a picture, so it can't make blinking; in Pictures & voice pick one that can (OpenAI-compatible, Gemini, a ComfyUI workflow with a reference picture)
+- 原文：{0} 不能照着图改，换一个能改图的模型或画图方式
+- 英文：{0} can't edit a picture; pick a model or drawing method that can
+- 出现在：立绘的「微动」小窗里「生成」「只重做眨眼」时（闭眼、半闭眼没做成，括号里写着这句）
+- 原因：眨眼要把立绘的头和肩照着原图只改眼睛。NovelAI、SD WebUI、没有参考图的 ComfyUI 工作流不能照着图改；OpenAI 兼容的接口里，有的模型只会生图、没有改图（比如 MOSS-Image，或 grok2api 只有 Web 账号时的生图模型）。
+- 解决：小窗里「换…」选一种能改图的：Gemini、本机 Codex、带改图模型的 OpenAI 兼容接口（grok2api 用 grok-imagine-image-edit），或工作流里有 {{reference}} 的 ComfyUI。不想要眨眼的话勾「不眨眼」，只做呼吸和轻摆。见[给立绘做微动](features.md#vn-live-make)。
+
+## 改眼睛超时 {#err-live-eyes-timeout}
+
+- 原文：改眼睛超过 {0} 秒没有回来
+- 英文：the eye edit didn't come back within {0} seconds
+- 原文：图片太大了（12 MB 以内）
+- 英文：the picture is too large (12 MB at most)
+- 出现在：立绘的「微动」小窗里，闭眼或半闭眼没做成时
+- 原因：每次改眼睛最多等 3 分钟，没回来会自动再试一次，两次都没回来就报这句。常见的是画图接口卡住（反代账号限流、排队）、Codex 额度用完。「图片太大」只在直接调接口、传了特别大的图时出现。
+- 解决：过一会儿在小窗里点「只重做眨眼」，或者「换…」用另一种画图方式。深度和摆动已经做好的话不用重做。见[给立绘做微动](features.md#vn-live-make)。
+
+## 做微动的时候立绘换掉了 {#err-live-picture-replaced}
+
+- 原文：做微动的时候这张图换掉了，做好的没存：再做一次
+- 英文：the picture was replaced while its live motion was being made, so nothing was saved: make it again
+- 出现在：立绘的「微动」小窗里「生成」「只重做眨眼」做完、保存时
+- 原因：微动是照着开始做时的那张立绘（或表情、衣服）做的。做的这一会儿，这张图被换成了别的（上传了新图、从人设图抠出），做好的深度、摆动和闭眼图对不上新图，所以没存，新图原来也没有微动。
+- 解决：在小窗里对新图再点一次「生成」。见[给立绘做微动](features.md#vn-live-make)。

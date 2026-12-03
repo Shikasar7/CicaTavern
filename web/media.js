@@ -6,7 +6,7 @@ import { hasMarks, speakerNames, splitLines } from '/shared/vn.js'
 import { ACTION_ICONS, comboBox, createMenu, MENU_ICONS, whoLine } from '/menu.js'
 import { locale, t, zh } from '/i18n.js'
 import { NAI_MODELS, historyStrip, keptItems } from '/draw-choice.js'
-import { GEMINI_IMAGE_MODELS, IMAGE_MODEL, STYLE_PRESETS, findAnchor, currentImagePreset, imagePresetOf, stylePresetOf } from '/shared/draw.js'
+import { GEMINI_IMAGE_MODELS, IMAGE_MODEL, IMAGE_URL_PROVIDER, STYLE_PRESETS, hostOf, findAnchor, currentImagePreset, imagePresetChange, imagePresetOf, stylePresetOf } from '/shared/draw.js'
 import { matchesTerms, searchBox, searchTerms } from '/books.js'
 import { blackBars } from '/shared/cutout.js'
 import { zoomedQuery } from '/theme.js'
@@ -92,10 +92,11 @@ const IMAGE_BACKEND_TEXT = { openai: t`图片接口`, gemini: 'Gemini', comfy: '
 /** A 生图方案 in a few words: how it draws, with which provider and model. */
 function presetLabel(settings, providers = [], own = []) {
   const providerName = id => providers.find(p => p.id === id)?.name ?? ''
+  const imageProviderName = settings => (settings.imageProvider === IMAGE_URL_PROVIDER ? hostOf(settings.imageUrl) : providerName(settings.imageProvider))
   const backend = settings.imageBackend
   const ownOne = own.find(o => o.id === backend)
   const model = {
-    openai: [providerName(settings.imageProvider), settings.imageModel],
+    openai: [imageProviderName(settings), settings.imageModel],
     gemini: [providerName(settings.geminiImageProvider), settings.geminiImageModel],
     novelai: [String(settings.naiModel ?? '').replace(/^nai-diffusion-(\d)-(\d)-/, 'V$1.$2 ').replace(/^nai-diffusion-(\d)-/, 'V$1 ')],
     comfy: [settings.comfyMode === 'simple' ? settings.comfyModel : t`导入的工作流`, settings.comfyUrl],
@@ -987,11 +988,33 @@ export function initMedia({ popMenu, api, el, toast, guard, getChat, getModels, 
     viewPicture(`/api/media/${chat.id}/${image.file}`, image.prompt, `${image.backend ?? ''} · ${new Date(image.at).toLocaleString()}`)
   }
 
-  /** @param options.cutout - a cut-out picture (立绘, 表情): shown on a checkerboard. */
+  /**
+   * @param src - a picture, or a card's video CG (动态 CG: .mp4, .webm), which plays here muted and looping, with its controls.
+   * @param options.cutout - a cut-out picture (立绘, 表情): shown on a checkerboard.
+   */
   function viewPicture(src, caption, meta, { cutout = false } = {}) {
     const dialog = $('image-view')
     dialog.classList.toggle('cutout', cutout)
-    dialog.querySelector('img').src = src
+    const picture = dialog.querySelector('img')
+    const isVideo = /\.(mp4|webm)(?:[?#]|$)/i.test(src)
+    let video = dialog.querySelector('video')
+    if (isVideo && !video) {
+      video = el('video', { muted: true, loop: true, playsinline: true, controls: true })
+      picture.after(video)
+      // Stopped and let go when the window closes, so it does not go on downloading or playing behind.
+      dialog.addEventListener('close', () => {
+        video.pause()
+        video.removeAttribute('src')
+        video.load()
+      })
+    }
+    picture.hidden = isVideo
+    if (video) video.hidden = !isVideo
+    if (isVideo) {
+      video.src = src
+      video.muted = true
+      video.play?.()?.catch?.(() => {})
+    } else picture.src = src
     dialog.querySelector('.image-view-prompt').textContent = caption
     dialog.querySelector('.image-view-meta').textContent = meta
     dialog.showModal()
@@ -1563,7 +1586,7 @@ export function initMedia({ popMenu, api, el, toast, guard, getChat, getModels, 
       settingsMenu.start(typeof section === 'string' ? section : null, panel)
       state.formCard = forCard
     }
-    const [{ media, workflow, workflows = {}, novelai, voiceKey, voiceKeys, ownBackends = [] }, providers, voiceInfo, loraInfo, browserVoices] = await Promise.all([
+    const [{ media, workflow, workflows = {}, novelai, voiceKey, voiceKeys, imageKey, ownBackends = [] }, providers, voiceInfo, loraInfo, browserVoices] = await Promise.all([
       api('/api/media/settings'),
       api('/api/providers'),
       api('/api/media/voices'),
@@ -1575,14 +1598,14 @@ export function initMedia({ popMenu, api, el, toast, guard, getChat, getModels, 
     state.voiceInfo = voiceInfo
     const cardId = formCardId()
     const card = cardId ? await api(`/api/cards/${cardId}/media`) : null
-    renderSettings({ media, workflow, workflows, novelai, voiceKey, voiceKeys, providers: providers.providers, voiceInfo, loraInfo, card, browserVoices })
+    renderSettings({ media, workflow, workflows, novelai, voiceKey, voiceKeys, imageKey, providers: providers.providers, voiceInfo, loraInfo, card, browserVoices })
     if (!$('media-dialog').open) $('media-dialog').showModal()
   })
 
   /** The card the settings window is about. */
   const formCardId = () => state.formCard?.id ?? state.cardId
 
-  function renderSettings({ media, workflow, workflows = {}, novelai, voiceKey, voiceKeys, providers, voiceInfo, loraInfo, card, browserVoices = [] }) {
+  function renderSettings({ media, workflow, workflows = {}, novelai, voiceKey, voiceKeys, imageKey = null, providers, voiceInfo, loraInfo, card, browserVoices = [] }) {
     const form = $('media-form')
     const option = (value, text, selected) => el('option', { value, text, selected: value === selected })
     const field = (label, control, hint) => el('label', {}, [label, control, hint ? el('span', { class: 'hint', text: hint }) : null])
@@ -1607,7 +1630,37 @@ export function initMedia({ popMenu, api, el, toast, guard, getChat, getModels, 
     // Pictures
     const backend = el('select', { name: 'imageBackend' }, [...imageBackends(), ...state.ownBackends.map(own => [own.id, own.name])].map(([value, text]) => option(value, text, media.imageBackend)))
     const imageProviders = providers.filter(p => p.api !== 'anthropic-messages')
-    const provider = el('select', { name: 'imageProvider' }, [option('', imageProviders.length ? t`选一个供应商` : t`先在「供应商」里添加`, media.imageProvider), ...imageProviders.filter(openaiStyle).map(p => option(p.id, p.name, media.imageProvider))])
+    const provider = el('select', { name: 'imageProvider' }, [
+      option('', t`选一个供应商`, media.imageProvider),
+      ...imageProviders.filter(openaiStyle).map(p => option(p.id, p.name, media.imageProvider)),
+      option(IMAGE_URL_PROVIDER, t`手动填地址和 Key`, media.imageProvider),
+    ])
+    // 手动填地址: an images API that is no provider; the key is kept on the server by address (image-keys.json).
+    const imageUrl = el('input', { name: 'imageUrl', value: media.imageUrl ?? '', placeholder: 'https://api.mosi.cn/v1', spellcheck: 'false', autocomplete: 'off' })
+    const imageKeyInput = el('input', { name: 'imageKey', type: 'password', autocomplete: 'off', spellcheck: 'false' })
+    const imageKeyHint = el('span', { class: 'hint' })
+    // The address saved and whether it has a key: updated by each save (save, below), so the hint follows.
+    let keyFor = { url: media.imageUrl ?? '', status: imageKey }
+    const showImageKey = () => {
+      const saved = keyFor.status?.hasKey && imageUrl.value.trim().replace(/\/+$/, '') === keyFor.url
+      imageKeyInput.placeholder = saved ? t`留空不改` : t`这个接口的 API Key`
+      imageKeyHint.textContent = saved ? t`已保存（${keyFor.status.keyHint}）。只存在本机服务端，留空就不改。` : t`保存设置时一起存下，只存在本机服务端。每个地址各记各的 Key。`
+    }
+    imageUrl.addEventListener('input', showImageKey)
+    imageUrl.addEventListener('agent-key-saved', event => {
+      keyFor = event.detail
+      showImageKey()
+    })
+    showImageKey()
+    const urlBox = el('div', { class: 'grid' }, [
+      field(t`接口地址`, imageUrl, t`写到 /v1 为止，请求发到 …/images/generations`),
+      el('label', {}, ['API Key', imageKeyInput, imageKeyHint]),
+    ])
+    const syncImageUrl = () => {
+      urlBox.hidden = provider.value !== IMAGE_URL_PROVIDER
+    }
+    provider.addEventListener('change', syncImageUrl)
+    syncImageUrl()
     let imageModels = []
     const listImageModels = input => comboBox(el, { input, options: () => imageModels, empty: t`点「获取」列出模型，也可以直接填写` })
     const model = el('input', { name: 'imageModel', value: media.imageModel, placeholder: t`例如 grok-imagine-image-2.0`, spellcheck: 'false' })
@@ -1615,7 +1668,9 @@ export function initMedia({ popMenu, api, el, toast, guard, getChat, getModels, 
     const fetchModels = el('button', { type: 'button', class: 'btn small', text: t`获取` })
     fetchModels.onclick = guard(async () => {
       if (!provider.value) throw new Error(t`先选供应商`)
-      const { models } = await api('/api/providers/models', { method: 'POST', body: { id: provider.value } })
+      const byUrl = provider.value === IMAGE_URL_PROVIDER
+      if (byUrl && !imageUrl.value.trim()) throw new Error(t`先填接口地址`)
+      const { models } = await api('/api/providers/models', { method: 'POST', body: byUrl ? { id: IMAGE_URL_PROVIDER, imageUrl: imageUrl.value, imageKey: imageKeyInput.value } : { id: provider.value } })
       const images = models.filter(id => IMAGE_MODEL.test(id))
       imageModels = images.length ? images : models
       toast(images.length ? t`找到 ${images.length} 个生图模型，在列表里选` : t`没认出生图模型，列出了全部 ${models.length} 个`)
@@ -1681,11 +1736,12 @@ export function initMedia({ popMenu, api, el, toast, guard, getChat, getModels, 
     const drawHistory = el('select', { name: 'drawHistory' }, [...new Set(['0', '1', '2', '3', '5', '8', '10', '20', keepNow])].sort((a, b) => a - b).map(n => option(n, n === '0' ? t`不留旧图` : t`留 ${n} 张旧图`, keepNow)))
 
     const openaiBox = el('div', {}, [
-      serviceLinks('openai', t`常用的图片接口，在「管理供应商」里添加后在这里选：`),
+      serviceLinks('openai', t`常用的图片接口，在「管理供应商」里添加后在这里选，或者选「手动填地址和 Key」：`),
       el('div', { class: 'grid' }, [
         field(t`供应商`, provider),
         el('label', {}, [t`生图模型`, el('span', { class: 'select-with-action' }, [modelPick.box, fetchModels])]),
       ]),
+      urlBox,
     ])
     // 简单模式 (server/media.mjs simpleWorkflow): no workflow to import, the model picked from what ComfyUI has.
     const comfyMode = el('select', { name: 'comfyMode' }, [
@@ -1833,14 +1889,24 @@ export function initMedia({ popMenu, api, el, toast, guard, getChat, getModels, 
       return text
     }
     // NovelAI's own address, or a relay's that takes NovelAI's own requests (server/media.mjs cleanNaiUrl).
-    const naiUrl = el('input', { name: 'naiUrl', type: 'url', autocomplete: 'off', spellcheck: 'false', value: novelai?.url ?? '', placeholder: 'https://…' })
+    const naiUrl = el('input', { name: 'naiUrl', type: 'url', autocomplete: 'off', spellcheck: 'false', value: novelai?.url ?? '', placeholder: 'https://…', 'data-saved': novelai?.url ?? '' })
     // 连到: NovelAI's own, or a 第三方中转 that takes NovelAI's own requests at its address. A key goes with its address:
-    // the server drops the saved one when the address changes (saved: where the saved key is for).
+    // the server puts the saved one aside when the address changes, and takes back the one kept for the new address
+    // (saved: where the saved key is for; novelai.keyed: the addresses with one put aside).
     const naiWhere = el('select', { name: 'naiWhere', 'data-saved': novelai?.url ? 'relay' : 'official' }, [
       option('official', t`NovelAI 官方`, novelai?.url ? 'relay' : 'official'),
       option('relay', t`第三方中转（NovelAI 格式）`, novelai?.url ? 'relay' : 'official'),
     ])
     const naiRelay = () => naiWhere.value === 'relay'
+    // A key saved for where the form now points: the one in use, or one put aside for that address.
+    // An address as the server keeps it (server/media.mjs cleanNaiUrl): '' for NovelAI's own.
+    const naiAddress = () => {
+      if (!naiRelay()) return ''
+      const url = naiUrl.value.trim().replace(/\/+(ai\/generate-image(-stream)?|user\/subscription)\/?$/i, '').replace(/\/+$/, '')
+      return /^https:\/\/image\.novelai\.net$/i.test(url) ? '' : url
+    }
+    const naiKeyKept = () =>
+      (Boolean(naiTokenHint.dataset.has) && naiAddress() === naiUrl.dataset.saved) || (novelai?.keyed ?? []).includes(naiAddress())
     checkNai.onclick = guard(async () => {
       const info = await api('/api/media/novelai/check', { method: 'POST', body: { token: naiToken.value.trim(), url: naiRelay() ? naiUrl.value.trim() : '' } })
       toast(showAllowance(info), 8000)
@@ -1874,12 +1940,14 @@ export function initMedia({ popMenu, api, el, toast, guard, getChat, getModels, 
       naiTokenHelp.hidden = relay
       naiFreeHint.hidden = relay
       naiTokenLabel.textContent = relay ? t`中转站的 Key` : t`NovelAI 持久令牌`
-      // Switched from where the saved key is for: that key is not sent there, a new one is needed.
-      const kept = Boolean(naiTokenHint.dataset.has) && naiWhere.dataset.saved === naiWhere.value
+      // Switched from where the saved key is for: that key is not sent there, a new one is needed (unless one was
+      // kept for there).
+      const kept = naiKeyKept()
       naiToken.placeholder = kept ? t`留空不改` : relay ? t`中转站给的 Key` : 'pst-…'
       naiTokenHint.hidden = !kept && naiWhere.dataset.saved !== naiWhere.value
     }
     naiWhere.addEventListener('change', syncNaiWhere)
+    naiUrl.addEventListener('input', syncNaiWhere)
     syncNaiWhere()
     const naiBox = el('div', {}, [
       serviceLinks('novelai'),
@@ -2000,7 +2068,7 @@ export function initMedia({ popMenu, api, el, toast, guard, getChat, getModels, 
       if (backend.value === 'openai' && !model.value.trim()) return t`没填生图模型`
       if (backend.value === 'gemini' && !geminiProvider.value) return t`没选供应商`
       if (backend.value === 'novelai' && naiRelay() && !naiUrl.value.trim()) return t`没填中转站地址`
-      if (backend.value === 'novelai' && !(naiTokenHint.dataset.has && naiWhere.dataset.saved === naiWhere.value) && !naiToken.value.trim()) return naiRelay() ? t`没填中转站的 Key` : t`没填令牌`
+      if (backend.value === 'novelai' && !naiKeyKept() && !naiToken.value.trim()) return naiRelay() ? t`没填中转站的 Key` : t`没填令牌`
       if (backend.value === 'comfy' && comfyMode.value === 'simple' && !comfyModel.value.trim()) return t`没选模型`
       if (backend.value === 'comfy' && comfyMode.value !== 'simple' && !workflowInfo.dataset.imported) return t`没导入工作流`
       const own = ownBackend(backend.value)
@@ -2159,7 +2227,7 @@ export function initMedia({ popMenu, api, el, toast, guard, getChat, getModels, 
     }
     const usePreset = guard(async preset => {
       if (settingsMenu.dirty && !confirm(t`有改动还没保存。换方案会丢掉这些改动，继续吗？`)) return
-      const view = await api('/api/media/settings', { method: 'PUT', body: preset.settings })
+      const view = await api('/api/media/settings', { method: 'PUT', body: imagePresetChange(preset) })
       state.settings = view.media
       announceSettings()
       toast(t`已换成「${preset.name}」`, 2000)
@@ -2215,7 +2283,7 @@ export function initMedia({ popMenu, api, el, toast, guard, getChat, getModels, 
             ]))
           : [el('p', { class: 'hint', text: t`还没有方案。在「画图方式」里设好一种（供应商、模型、画幅这些），回来点「把现在的设置存成方案」；设好另一种再存一个，以后一点就换过去，不用重新填。` })]),
         el('div', { class: 'row' }, [el('button', { type: 'button', class: 'btn small', text: t`把现在的设置存成方案`, onclick: saveCurrent })]),
-        el('p', { class: 'hint', text: t`方案记的是画图方式、供应商、模型、画幅和各家的选项；用导入的 ComfyUI 工作流画的方案连工作流一起记，换方案时工作流跟着换。NovelAI 的令牌和供应商的密钥只有一份，各方案共用。视觉小说里的「配图 ▾」也能换。` }),
+        el('p', { class: 'hint', text: t`方案记的是画图方式、供应商、模型、画幅和各家的选项；用导入的 ComfyUI 工作流画的方案连工作流一起记，换方案时工作流跟着换。NovelAI 的方案也记连官方还是哪个中转站，每个地址的令牌或 Key 各存一份，换方案时跟着换。供应商的密钥只有一份，各方案共用。视觉小说里的「配图 ▾」也能换。` }),
       )
     }
     renderPresets()
@@ -2632,7 +2700,7 @@ export function initMedia({ popMenu, api, el, toast, guard, getChat, getModels, 
       const presets = media.imagePresets ?? []
       const nowPreset = currentImagePreset(media)
       const plan = presets.length
-        ? el('select', { onchange: () => plan.value && saveMedia(presets.find(p => p.id === plan.value).settings, true) }, [
+        ? el('select', { onchange: () => plan.value && saveMedia(imagePresetChange(presets.find(p => p.id === plan.value)), true) }, [
             nowPreset ? null : option('', t`（现在的设置没存成方案）`, ''),
             ...presets.map(p => option(p.id, p.name, nowPreset?.id ?? '')),
           ].filter(Boolean))
@@ -3979,6 +4047,7 @@ export function initMedia({ popMenu, api, el, toast, guard, getChat, getModels, 
     const value = name => form.elements[name]?.value ?? ''
     const checked = name => Boolean(form.elements[name]?.checked)
     if (value('imageBackend') === 'novelai' && value('naiWhere') === 'relay' && !value('naiUrl').trim()) throw new Error(t`选了第三方中转，还没填中转站地址`)
+    if (value('imageBackend') === 'openai' && value('imageProvider') === IMAGE_URL_PROVIDER && !value('imageUrl').trim()) throw new Error(t`选了手动填地址，还没填接口地址`)
     const before = state.settings?.ttsUrl
     const pastedKey = /#k=/.test(value('ttsUrl'))
     // A source set up or changed has other voices to pick from: show them.
@@ -3986,11 +4055,13 @@ export function initMedia({ popMenu, api, el, toast, guard, getChat, getModels, 
     const voicesBefore = voiceSettings(state.settings)
     const defaultBefore = state.settings?.defaultVoice
     const { media: draftVoices, keys } = voiceDraft(form)
-    const { media, novelai, voiceKey, ownBackends } = await api('/api/media/settings', {
+    const { media, novelai, voiceKey, imageKey, ownBackends } = await api('/api/media/settings', {
       method: 'PUT',
       body: {
         imageBackend: value('imageBackend'),
         imageProvider: value('imageProvider'),
+        imageUrl: value('imageUrl'),
+        ...(value('imageProvider') === IMAGE_URL_PROVIDER && value('imageKey').trim() ? { imageKey: value('imageKey') } : {}),
         imageModel: value('imageModel'),
         imageShape: value('imageShape'),
         imageSizeMode: value('imageSizeMode'),
@@ -4046,12 +4117,16 @@ export function initMedia({ popMenu, api, el, toast, guard, getChat, getModels, 
     if (form.elements.ttsUrl) form.elements.ttsUrl.value = media.ttsUrl
     for (const [shape] of SHAPES) if (form.elements[`imageSize:${shape}`]) form.elements[`imageSize:${shape}`].value = media.imageSizes?.[shape] ?? ''
     if (form.elements.naiToken) form.elements.naiToken.value = ''
+    // A typed image key was saved for the address saved with it: never sent again with another address.
+    if (form.elements.imageKey) form.elements.imageKey.value = ''
+    form.elements.imageUrl?.dispatchEvent(new CustomEvent('agent-key-saved', { detail: { url: media.imageUrl ?? '', status: imageKey } }))
     if (novelai?.hasToken && form.elements.naiToken) form.elements.naiToken.placeholder = t`留空不改`
     const hint = form.querySelector('.nai-token-hint')
     if (hint) naiTokenText(hint, novelai)
     // Where the saved key is for now: the NovelAI box shows it again (web: syncNaiWhere).
     if (form.elements.naiWhere) {
       form.elements.naiWhere.dataset.saved = novelai?.url ? 'relay' : 'official'
+      if (form.elements.naiUrl) form.elements.naiUrl.dataset.saved = novelai?.url ?? ''
       form.elements.naiWhere.dispatchEvent(new Event('change'))
     }
     const cardId = formCardId()

@@ -484,6 +484,19 @@ export function initTheme({ api, el, toast, guard, getSettings, setSettings, onR
     ])
   }
 
+  /** 缠斗的 QTE (plans/29): played as it comes, with more time, or rolled for (for one who would rather not, or cannot). */
+  function qteRow() {
+    const pick = el('select', { 'aria-label': t`缠斗 QTE` }, [['', t`正常`], ['slow', t`放慢`], ['auto', t`自动判定`]].map(([value, text]) => el('option', { value, text, selected: (currentLook().qte ?? '') === value })))
+    pick.addEventListener('change', () => setLook({ qte: pick.value || undefined }))
+    return el('div', { class: 'theme-row top' }, [
+      el('span', { class: 'theme-label', text: t`缠斗 QTE` }),
+      el('div', { class: 'theme-reading' }, [
+        pick,
+        el('p', { class: 'hint', text: t`战斗里被擒技缠住（或擒住对方）时的限时操作。放慢：时间多一半，判定更宽。自动判定：不用操作，按成功率掷骰。只记在这台设备上。` }),
+      ]),
+    ])
+  }
+
   /** 说话人名字: in the 视觉小说格式 the model says who speaks each line. The visual novel shows it anyway; the plain chat only if asked. */
   function speakersRow() {
     const box = el('input', { type: 'checkbox', 'aria-label': t`说话人名字` })
@@ -858,6 +871,7 @@ export function initTheme({ api, el, toast, guard, getSettings, setSettings, onR
         el('select', { 'aria-label': t`视觉小说、战斗和掷骰的样子`, onchange: event => setLook({ look: event.target.value }) }, Object.entries(lookNames()).map(([look, name]) => el('option', { value: look, text: name, selected: look === currentLook().look }))),
       ]),
       cutInRow(),
+      qteRow(),
       el('div', { class: 'theme-row top' }, [
         el('span', { class: 'theme-label', text: t`背景图` }),
         el('div', { class: 'theme-backdrop' }, [

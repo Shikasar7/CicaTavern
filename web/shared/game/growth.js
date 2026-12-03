@@ -54,6 +54,10 @@ export const EFFECTS = {
   mend: { sizes: [0.1, 0.2, 0.3], most: 0.4, leans: 'charm' },
   gain: { sizes: [0.1, 0.2, 0.3], most: 0.5, leans: 'mind' },
   hone: { sizes: [0.1, 0.2, 0.3], most: 0.5, on: 'skill', leans: 'mind' },
+  // 定力 (plans/29): a 缠斗's QTEs are this much easier (of a difficulty from 0 to 1).
+  steady: { sizes: [0.05, 0.1, 0.15], most: 0.3, leans: 'mind' },
+  // 身法压制: a blow from a foe of a lower rank than theirs (gap below 0) misses them at this chance.
+  evade: { sizes: [0.15, 0.25, 0.4], most: 0.6, leans: 'grace' },
 }
 export const EFFECT_IDS = Object.keys(EFFECTS)
 /** What a 天赋 may come to, in points: small 1, medium 2, large 3; a drawback gives half of its own back. */
@@ -219,6 +223,33 @@ export const FORM_BUDGET = [2, 4, 6, 8]
 const MAX_FORM_SKILLS = 3
 export { SHIFT_COST, SHIFT_UPKEEP }
 export const formBudget = at => FORM_BUDGET[Math.max(0, Math.min(at, FORM_BUDGET.length - 1))]
+/**
+ * 形态倍率: what a form's effects come to, times its size, by how far it stands along its chain or in the card's ranks
+ * (the further of the two, as its budget is). The points stop growing at the fourth form and an effect at large, so
+ * without it a last stage (神话级) was no more than the one before.
+ */
+export const FORM_SCALE = [1, 1, 1.2, 1.4, 1.7, 2]
+export const formScaleAt = (at, stage, ranks) => FORM_SCALE[Math.max(0, Math.min(Math.max(at, Array.isArray(ranks) ? ranks.indexOf(stage ?? '') : -1), FORM_SCALE.length - 1))]
+/** 形态倍率 of a form of this card's (one of its chains, as the book has it), or 1 for none. */
+export function formScale(form, book) {
+  if (!form) return 1
+  const chain = Object.values(book?.forms ?? {}).find(list => Array.isArray(list) && list.includes(form)) ?? []
+  return formScaleAt(Math.max(0, chain.indexOf(form)), form.stage, book?.ranks)
+}
+/**
+ * What the two with no size come to in a later form, where 形态倍率 has nothing to multiply: 不屈 leaves this share
+ * of the most life instead of 1 point (第五个形态 35%), 先手 lasts this many rounds instead of the first (第五个 3).
+ */
+export const standShareAt = scale => Math.max(0, Math.round((scale - 1) * 50) / 100)
+export const firstRoundsAt = scale => 1 + Math.floor((scale - 1 + 1e-9) / 0.3)
+/** What an effect comes to, `scale` times its size: a share to a tenth of a percent, points whole. */
+export function effectAmount(effect, scale = 1) {
+  const rule = EFFECTS[effect.id]
+  if (!rule?.sizes) return 0
+  const base = rule.sizes[SIZES.indexOf(effect.size)] ?? 0
+  if (scale === 1) return base
+  return Number.isInteger(base) ? Math.round(base * scale) : Math.round(base * scale * 1000) / 1000
+}
 
 /**
  * A card's 形态 as kept: { owner: [{ name, stage?, effects, skills?: { name: kind or '' }, at?: { level?, item?, bond? }, temp?, drain? }] }.
@@ -489,7 +520,7 @@ export const stageOf = uses => 1 + MASTERY_USES.filter(need => (uses ?? 0) >= ne
 /** The uses the next stage takes, or null at the last. */
 export const nextStageAt = uses => MASTERY_USES.find(need => (uses ?? 0) < need) ?? null
 
-const emptyBonus = () => ({ attack: 0, guard: 0, life: 0, energy: 0, speed: 0, crit: 0, flee: 0, fury: 0, regen: 0, thrift: 0, cover: 0, mend: 0, gain: 0, first: false, stand: false, check: {}, hone: {} })
+const emptyBonus = () => ({ attack: 0, guard: 0, life: 0, energy: 0, speed: 0, crit: 0, flee: 0, fury: 0, regen: 0, thrift: 0, cover: 0, mend: 0, gain: 0, steady: 0, evade: 0, first: false, stand: false, firstRounds: 0, standShare: 0, check: {}, hone: {} })
 
 /**
  * All that one of the party has from growing, added up: { attack, guard, life, energy, speed, crit, flee, fury, regen,
@@ -503,13 +534,16 @@ export function bonusOf(who, book) {
   bonus.life += LIFE_PER_LEVEL * (level - 1)
   bonus.energy += Math.floor((level - 1) / LEVELS_PER_ENERGY)
   const add = (held, key, amount, most) => { held[key] = Math.max(-most, Math.min(most, (held[key] ?? 0) + amount)) }
-  const take = effect => {
+  const take = (effect, scale = 1) => {
     const rule = EFFECTS[effect.id]
     if (!rule.sizes) {
       bonus[effect.id] = true
+      // A later form's 不屈 and 先手 go further (形态倍率); the best of those had counts.
+      if (effect.id === 'stand') bonus.standShare = Math.max(bonus.standShare, standShareAt(scale))
+      if (effect.id === 'first' && firstRoundsAt(scale) > 1) bonus.firstRounds = Math.max(bonus.firstRounds, firstRoundsAt(scale))
       return
     }
-    const amount = rule.sizes[SIZES.indexOf(effect.size)] * (effect.minus ? -1 : 1)
+    const amount = effectAmount(effect, scale) * (effect.minus ? -1 : 1)
     if (effect.id === 'check') add(bonus.check, effect.on, amount, rule.most)
     else if (effect.id === 'hone') add(bonus.hone, effect.on ?? '', amount, rule.most)
     else add(bonus, effect.id, amount, rule.most)
@@ -519,8 +553,10 @@ export function bonusOf(who, book) {
   for (const name of Object.values(who.gear ?? {})) for (const effect of gearOf(book, name)?.effects ?? []) take(effect)
   // 羁绊: what fighting beside the player has come to, for a companion.
   for (const effect of bondEffects(who)) take(effect)
-  // 形态: what the form they are in gives; those before it gave theirs while they lasted.
-  for (const effect of formOf(who, book)?.effects ?? []) take(effect)
+  // 形态: what the form they are in gives, the further along the more (形态倍率); those before it gave theirs while they lasted.
+  const form = formOf(who, book)
+  const scale = form ? formScaleAt(formAt(who, book), form.stage, book?.ranks) : 1
+  for (const effect of form?.effects ?? []) take(effect, scale)
   // A level's own share of life is over and above what the rest may add up to.
   bonus.life = Math.max(-0.5, bonus.life)
   return bonus
@@ -538,11 +574,11 @@ const idle = bonus => !bonus || (Object.entries(bonus).every(([key, value]) => (
 export function fightBonus(bonus) {
   if (idle(bonus)) return null
   const out = {}
-  for (const key of ['attack', 'guard', 'speed', 'crit', 'flee', 'fury', 'regen', 'cover']) if (bonus[key]) out[key] = bonus[key]
+  for (const key of ['attack', 'guard', 'speed', 'crit', 'flee', 'fury', 'regen', 'cover', 'steady', 'evade']) if (bonus[key]) out[key] = bonus[key]
   if (bonus.life) out.tough = 1 + bonus.life
   if (bonus.energy) out.spare = bonus.energy
-  if (bonus.first) out.first = true
-  if (bonus.stand) out.stand = true
+  if (bonus.first) out.first = bonus.firstRounds > 1 ? bonus.firstRounds : true
+  if (bonus.stand) out.stand = bonus.standShare > 0 ? bonus.standShare : true
   return Object.keys(out).length ? out : null
 }
 
@@ -731,6 +767,8 @@ const EFFECT_ASKS = {
   cover: '同伴挨打时替他挡下',
   mend: '打完以后回复生命',
   gain: '得到的经验更多',
+  steady: '缠斗里的限时操作更容易（只在这个世界有擒技、缠斗时写）',
+  evade: '比自己低阶的敌人的攻击常常打不中',
   hone: `技能更强，"on" 可以写一个技能名或一种 kind（${Object.keys(SKILLS).filter(kind => !SKILLS[kind].hand).join('、')}），不写就是所有技能`,
 }
 

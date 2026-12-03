@@ -10,6 +10,9 @@
 
 import { IFRAME_EVENTS, MVU_EVENTS, TAVERN_EVENTS, olderLorebooks } from './shared/th-api.js'
 import { frameData, frameIdb } from './frame-idb.js'
+import { FACE_NAMES, frameAssets } from './shared/frame-assets.js'
+import { LIBRARY_TESTS } from './shared/frame-libraries.js'
+import { matchScene, normalizePlace, placeKeys } from './shared/vn.js'
 
 const STORAGE_KEY = 'agent-tavern:frame-storage'
 const VARS_KEY = 'agent-tavern:th-vars'
@@ -43,30 +46,26 @@ function zodNow(url) {
 }
 
 const LIBRARIES = [
-  { always: true, script: true, test: /\$\(|\$\.|jQuery/, tags: ['<script src="https://testingcf.jsdelivr.net/npm/jquery/dist/jquery.min.js"></script>'] },
+  { name: 'jquery', always: true, script: true, tags: ['<script src="https://testingcf.jsdelivr.net/npm/jquery/dist/jquery.min.js"></script>'] },
   {
-    test: /\.(draggable|sortable|resizable|droppable|selectable)\(/,
+    name: 'jquery-ui',
     tags: [
       '<script src="https://testingcf.jsdelivr.net/npm/jquery-ui/dist/jquery-ui.min.js"></script>',
       '<link rel="stylesheet" href="https://testingcf.jsdelivr.net/npm/jquery-ui/themes/base/theme.min.css">',
     ],
   },
-  { always: true, script: true, test: /\b_\.[a-zA-Z]+\(/, tags: ['<script src="https://testingcf.jsdelivr.net/npm/lodash/lodash.min.js"></script>'] },
-  // `Vue` alone too: a script bundled with Tavern Helper's template takes it as a global (`module.exports = Vue`).
-  { always: true, test: /\bVue\b/, tags: ['<script src="https://testingcf.jsdelivr.net/npm/vue/dist/vue.global.prod.min.js"></script>'] },
-  { test: /\bVueRouter\b/, tags: ['<script src="https://testingcf.jsdelivr.net/npm/vue-router/dist/vue-router.global.prod.min.js"></script>'] },
+  { name: 'lodash', always: true, script: true, tags: ['<script src="https://testingcf.jsdelivr.net/npm/lodash/lodash.min.js"></script>'] },
+  { name: 'vue', always: true, tags: ['<script src="https://testingcf.jsdelivr.net/npm/vue/dist/vue.global.prod.min.js"></script>'] },
+  { name: 'vue-router', tags: ['<script src="https://testingcf.jsdelivr.net/npm/vue-router/dist/vue-router.global.prod.min.js"></script>'] },
   // Zod as Tavern Helper's frames have it, the global `z`: the whole module (a bundled script reads `z.z.object`, a
   // hand-written one `z.object`). There it is there before any of the frame's scripts, and a page's plain script
   // makes its schemas as it loads, before any module has run: so loaded at once (ZOD_NOW), the module only where that failed.
-  { test: /\bz\.[a-zA-Z]+\(/, tags: [`<script>(${zodNow})(${JSON.stringify(ZOD)})</script>`, `<script type="module">import * as m from "${ZOD}"; window.z = window.z || m</script>`] },
+  { name: 'zod', tags: [`<script>(${zodNow})(${JSON.stringify(ZOD)})</script>`, `<script type="module">import * as m from "${ZOD}"; window.z = window.z || m</script>`] },
   // The yaml package's browser build is a module: the global `YAML` set the same way as `z`.
-  { test: /\bYAML\b/, tags: ['<script type="module">import * as m from "https://testingcf.jsdelivr.net/npm/yaml/+esm"; window.YAML = m.default ?? m</script>'] },
-  { test: /class=["'][^"']*\bfa[srbl]?\s+fa-|\bfa-solid\b|\bfa-regular\b/, tags: ['<link rel="stylesheet" href="https://testingcf.jsdelivr.net/npm/@fortawesome/fontawesome-free/css/all.min.css">'] },
-  {
-    test: /class=["'][^"']*\b(?:flex|grid|p[xy]?-\d|m[xy]?-\d|bg-[a-z]+-\d{2,3}|text-(?:xs|sm|lg|[2-9]?xl)|rounded(?:-[a-z]+)?|gap-\d|w-full|items-center)\b/,
-    tags: ['<script src="https://cdn.tailwindcss.com"></script>'],
-  },
-]
+  { name: 'yaml', tags: ['<script type="module">import * as m from "https://testingcf.jsdelivr.net/npm/yaml/+esm"; window.YAML = m.default ?? m</script>'] },
+  { name: 'fontawesome', tags: ['<link rel="stylesheet" href="https://testingcf.jsdelivr.net/npm/@fortawesome/fontawesome-free/css/all.min.css">'] },
+  { name: 'tailwind', tags: ['<script src="https://cdn.tailwindcss.com"></script>'] },
+].map(lib => ({ ...lib, test: LIBRARY_TESTS[lib.name] }))
 
 // 隐私与网络 → 酒馆助手脚本库 (and, in the public builds, not before the notice).
 let librariesAllowed = true
@@ -75,19 +74,24 @@ export function allowLibraries(on) {
 }
 export const librariesOn = () => librariesAllowed
 
-// A card's UI kept on GitHub or a CDN: $('body').load(url), or fetching a page.
+// A card's UI kept on GitHub or a CDN: $('body').load(url), or fetching a page. The address may sit apart from the
+// fetch (a status bar that keeps two CDNs' addresses in a list and fetches each in turn).
 const REMOTE_PAGE = /\.load\(\s*["'`]https?:\/\/|fetch\(\s*["'`]https?:\/\/[^"'`]+\.html?\b/
+const PAGE_ADDRESS = /["'`]https?:\/\/[^"'`\s]+\.html?(?:[?#][^"'`\s]*)?["'`]/
+const FETCHES = /\bfetch\s*\(/
+const pullsPage = body => REMOTE_PAGE.test(body) || (FETCHES.test(body) && PAGE_ADDRESS.test(body))
 
 /**
  * `<script>`/`<link>` tags for the libraries a frame body seems to use. A Tavern Helper script's own frame
  * (`script`, web/card-scripts.js) always has jQuery and lodash, as in Tavern Helper: a script bundled with its
- * template takes them as globals without naming them the way the tests look for.
+ * template takes them as globals without naming them the way the tests look for. `also`: names of more to load
+ * (shared/frame-libraries.js), those the card's 卡片界面代码 uses (render.js).
  */
-export function libraryTags(body, script = false) {
+export function libraryTags(body, script = false, also = []) {
   const map = schemaRegistrarMap(body)
   if (!librariesAllowed) return map
-  const remote = REMOTE_PAGE.test(body)
-  return map + LIBRARIES.filter(lib => lib.test.test(body) || (remote && lib.always) || (script && lib.script)).flatMap(lib => lib.tags).join('')
+  const remote = pullsPage(String(body))
+  return map + LIBRARIES.filter(lib => lib.test.test(body) || (remote && lib.always) || (script && lib.script) || also.includes(lib.name)).flatMap(lib => lib.tags).join('')
 }
 
 // MVU's schema registrar (StageDog's mvu_zod.js), where a card's program imports it from: here the server keeps the
@@ -214,8 +218,17 @@ export function frameShim(ctx, { indexedDb = false } = {}) {
   // `<` escaped so a `</script>` inside the story text cannot end the tag.
   const json = JSON.stringify({ ...ctx, events: { tavern: TAVERN_EVENTS, iframe: IFRAME_EVENTS, mvu: MVU_EVENTS } }).replace(/</g, '\\u003c')
   // IndexedDB's stand-in only for a page that may use it (frame-idb.js USES_INDEXED_DB): most never do.
-  return `<script>(${shimMain.toString()})(${json}, ${frameFetch.toString()}, ${olderLorebooks.toString()}, ${indexedDb ? frameIdb.toString() : 'null'})<\/script>`
+  return `<script>(${shimMain.toString()})(${json}, ${frameFetch.toString()}, ${olderLorebooks.toString()}, ${indexedDb ? frameIdb.toString() : 'null'}, ${FRAME_ASSETS_SOURCE})<\/script>`
 }
+
+// CicaTavern.assetUrl / assetIndex inside a frame (shared/frame-assets.js): finding a picture by name, with the place
+// matching the visual novel uses, all serialised with toString() so the frame needs nothing from the page.
+export const FRAME_ASSETS_SOURCE = `((index, where) => {
+${normalizePlace.toString()}
+const placeKeys = ${placeKeys.toString()}
+${matchScene.toString()}
+return (${frameAssets.toString()})(index, where, { normalize: normalizePlace, match: matchScene, faces: ${JSON.stringify(FACE_NAMES).replace(/</g, '\\u003c')} })
+})`
 
 /**
  * The frame's `fetch`. Straight out first, as in SillyTavern. A call the browser
@@ -337,7 +350,7 @@ export function frameFetch({ direct, post, call, fetches, frame, appOrigin, rela
 }
 
 /* Runs inside the frame. Self-contained: it is serialised with toString(). `makeFetch` is frameFetch. */
-function shimMain(ctx, makeFetch, olderLorebooks, indexedDb) {
+function shimMain(ctx, makeFetch, olderLorebooks, indexedDb, makeAssets) {
   const host = window.parent
   // A form submitted and not stopped by the card's own handler would load its action in the frame, the card's page gone
   // (as in SillyTavern no form ever leaves): the last to hear it, it stops it. One meant for a new window still opens.
@@ -348,6 +361,8 @@ function shimMain(ctx, makeFetch, olderLorebooks, indexedDb) {
     if (!event.defaultPrevented && target !== '_blank' && method !== 'dialog') event.preventDefault()
   })
   const post = (op, args) => host.postMessage({ agentTavernCall: ctx.frame, op, args }, '*')
+  // CicaTavern.onSheet: the card's code that hears each change of the player's sheet.
+  const sheetListeners = new Set()
   let seq = 0
   const pending = new Map()
   // What our input box holds, kept current by the host (see broadcastInput).
@@ -453,6 +468,17 @@ function shimMain(ctx, makeFetch, olderLorebooks, indexedDb) {
       messageVars.set(ctx.lastId, mvuShape(ctx.vars.latest))
       buckets.chat = chatShape()
       if (fresh.changed) eventEmit('mag_variable_update_ended', messageVars.get(ctx.lastId)).catch(() => {})
+    }
+    // The player's sheet changed (a turn, a thing used, the card's variables): CicaTavern.sheet() and those listening.
+    if (data && data.agentTavernSheet && typeof data.agentTavernSheet === 'object') {
+      ctx.sheet = data.agentTavernSheet.sheet || null
+      for (const listener of [...sheetListeners]) {
+        try {
+          listener(clone(ctx.sheet))
+        } catch (error) {
+          console.error(error)
+        }
+      }
     }
     // The chat's variables as saved now (another frame, or /setvar from STscript): this frame reads and writes over them.
     if (data && data.agentTavernChatVars && typeof data.agentTavernChatVars === 'object') {
@@ -1285,8 +1311,303 @@ function shimMain(ctx, makeFetch, olderLorebooks, indexedDb) {
     POPUP_TYPE,
     POPUP_RESULT,
     callGenericPopup,
+    // A card's page that changed SillyTavern.chat[i].mes in place, then saves the chat: the floors it changed.
+    saveChat: () => saveChatFrom(chat.map(m => (m ? m.mes : undefined))),
   }
   SillyTavern.getContext = () => SillyTavern
+  // SillyTavern's isGenerating as a card's script imports it from SillyTavern's page (`import { isGenerating } from
+  // './script.js'`, the app's /script.js): it runs in this frame and asks this, the page's word as it last came.
+  let writing = Boolean(ctx.generating)
+  window.addEventListener('message', event => {
+    if (event.source === host && event.data && typeof event.data.agentTavernBusy === 'boolean') writing = event.data.agentTavernBusy
+  })
+  try {
+    Object.defineProperty(window, '__agentTavernGenerating', { value: () => writing })
+  } catch {}
+  async function saveChatFrom(texts) {
+    const changed = []
+    for (const m of ctx.messages || []) {
+      const text = texts[m.message_id]
+      if (typeof text === 'string' && text !== m.message) changed.push({ message_id: m.message_id, message: text })
+    }
+    if (changed.length) await helper.setChatMessages(changed)
+  }
+
+  // ── A page a card's code makes of its own (an iframe given srcdoc: a phone's status page, a card under each floor).
+  // This frame is sandboxed with no origin of its own, so a page made in it gets another: it cannot reach back
+  // (frameElement null, parent's names refused) and this frame cannot reach in (contentWindow's names, contentDocument).
+  // In SillyTavern they are one origin. So each such page gets, ahead of its own code, what it reaches for:
+  // frameElement.__host as the card set it (its values; a copy of what its getters give, chat(); its other functions run
+  // here, by message), parent.SillyTavern with a copy of the chat (saveChat sends back what changed). What this frame
+  // calls on its window (frame.contentWindow.refresh()) goes to it by message with the chat as it is then; its
+  // contentDocument and ResizeObserver are stand-ins that follow the height it tells.
+  const NESTED_GETTERS = /^(?:chat|messages|(?:get|read)[A-Z_]\w*)$/
+  const nestedPages = new Map()
+  const nestedOf = new WeakMap()
+  let nestedCount = 0
+  const plainCopy = value => {
+    try {
+      return JSON.parse(JSON.stringify(value === undefined ? null : value))
+    } catch {
+      return null
+    }
+  }
+  /** What a page made here reads of its frame and of SillyTavern, as they are now. */
+  const nestedState = frame => {
+    const own = frame.__host && typeof frame.__host === 'object' ? frame.__host : null
+    const host = own ? { fields: {}, values: {}, calls: [] } : null
+    for (const [name, value] of Object.entries(own || {})) {
+      if (typeof value !== 'function') host.fields[name] = plainCopy(value)
+      else if (value.length === 0 && NESTED_GETTERS.test(name)) {
+        try {
+          host.values[name] = plainCopy(value())
+        } catch {
+          host.values[name] = null
+        }
+      } else host.calls.push(name)
+    }
+    return { host, chat: plainCopy(chat), names: { user: ctx.names.user, char: ctx.names.char } }
+  }
+  // Ahead of the page's own code, in it (serialised: it runs there, not here).
+  function nestedMain(id, first) {
+    const real = window.parent
+    let state = first
+    let seq = 0
+    const waiting = new Map()
+    const copy = value => {
+      try {
+        return JSON.parse(JSON.stringify(value === undefined ? null : value))
+      } catch {
+        return null
+      }
+    }
+    const send = message => real.postMessage({ agentTavernNested: id, ...message }, '*')
+    const call = (name, args) => new Promise(resolve => {
+      seq += 1
+      waiting.set(seq, resolve)
+      send({ op: 'call', name, args: copy(args), seq })
+    })
+    const host = {}
+    // The floors' text as the copy came: saveChat sends only what the page changed since, never an older text of a
+    // floor changed elsewhere in the meantime.
+    let came = []
+    const textsOf = chat => (chat || []).map(m => (m ? m.mes : null))
+    const apply = next => {
+      state = next
+      came = textsOf(state.chat)
+      if (!state.host) return
+      Object.assign(host, state.host.fields)
+      for (const name of Object.keys(state.host.values)) host[name] = () => state.host.values[name]
+      for (const name of state.host.calls) host[name] = (...args) => call(name, args)
+    }
+    apply(state)
+    // Always there: a card that sets frame.__host after srcdoc gets it once the page has asked (hello, below).
+    try {
+      Object.defineProperty(window, 'frameElement', { configurable: true, get: () => (state.host ? { __host: host } : null) })
+    } catch {}
+    const tavern = {
+      get chat() { return state.chat || [] },
+      get name1() { return state.names.user },
+      get name2() { return state.names.char },
+      saveChat: () => call('@saveChat', [textsOf(state.chat).map((text, i) => (text !== came[i] ? text : null))]),
+    }
+    tavern.getContext = () => tavern
+    window.SillyTavern = tavern
+    const page = new Proxy({}, {
+      get: (_, key) => {
+        if (key === 'SillyTavern') return tavern
+        if (key === 'postMessage') return (...args) => real.postMessage(...args)
+        try {
+          const value = real[key]
+          return typeof value === 'function' ? value.bind(real) : value
+        } catch {
+          return undefined
+        }
+      },
+    })
+    try {
+      window.parent = page
+    } catch {}
+    addEventListener('message', event => {
+      if (event.source !== real || !event.data) return
+      const data = event.data
+      if (data.agentTavernNestedReply === id && waiting.has(data.seq)) {
+        waiting.get(data.seq)(data.value)
+        waiting.delete(data.seq)
+      }
+      if (data.agentTavernNestedCall === id) {
+        if (data.state) apply(data.state)
+        const fn = data.name ? window[data.name] : null
+        if (typeof fn === 'function') {
+          try {
+            fn(...(data.args || []))
+          } catch (error) {
+            console.error(error)
+          }
+        }
+      }
+    })
+    // No host when the srcdoc was set (the card sets frame.__host after it): asked for as the page starts.
+    if (!state.host) send({ op: 'hello' })
+    let told = -1
+    const tell = () => {
+      const root = document.documentElement
+      const height = Math.ceil(Math.max(root ? root.scrollHeight : 0, document.body ? document.body.getBoundingClientRect().bottom : 0))
+      if (height !== told) send({ op: 'size', height, width: Math.ceil(root ? root.scrollWidth : 0) })
+      told = height
+    }
+    addEventListener('load', () => {
+      tell()
+      try {
+        new ResizeObserver(tell).observe(document.documentElement)
+      } catch {}
+    })
+  }
+  const nestedPrelude = (id, frame) => `<script>(${nestedMain.toString()})(${JSON.stringify(id)}, ${JSON.stringify(nestedState(frame)).replace(/</g, '\\u003c')})<\/script>`
+  /** The page's HTML with what it reaches for first: in its head (a script before the doctype would put it in quirks mode). */
+  const withPrelude = (html, prelude) => {
+    const text = String(html ?? '')
+    for (const tag of [/<head\b[^>]*>/i, /<html\b[^>]*>/i, /<!doctype[^>]*>/i]) {
+      const found = tag.exec(text)
+      if (found) return text.slice(0, found.index + found[0].length) + prelude + text.slice(found.index + found[0].length)
+    }
+    return prelude + text
+  }
+  const FrameProto = typeof HTMLIFrameElement === 'function' ? HTMLIFrameElement.prototype : null
+  const srcdocOf = FrameProto && Object.getOwnPropertyDescriptor(FrameProto, 'srcdoc')
+  const windowOf = FrameProto && Object.getOwnPropertyDescriptor(FrameProto, 'contentWindow')
+  const documentOf = FrameProto && Object.getOwnPropertyDescriptor(FrameProto, 'contentDocument')
+  if (srcdocOf && windowOf && documentOf) {
+    Object.defineProperty(FrameProto, 'srcdoc', {
+      configurable: true,
+      enumerable: true,
+      get() {
+        const page = nestedPages.get(nestedOf.get(this))
+        return page ? page.html : srcdocOf.get.call(this)
+      },
+      set(html) {
+        nestedCount += 1
+        const id = `n${nestedCount}`
+        const before = nestedPages.get(nestedOf.get(this))
+        // The page this one replaces, and pages whose frame is gone, are dropped (a status page rebuilt every turn).
+        nestedPages.delete(nestedOf.get(this))
+        for (const [old, page] of nestedPages) if (!page.frame.isConnected) nestedPages.delete(old)
+        nestedOf.set(this, id)
+        nestedPages.set(id, { frame: this, html: String(html ?? ''), height: before?.height ?? 0, width: before?.width ?? 0, watchers: new Set() })
+        srcdocOf.set.call(this, withPrelude(html, nestedPrelude(id, this)))
+      },
+    })
+    const setAttribute = Element.prototype.setAttribute
+    FrameProto.setAttribute = function (name, value) {
+      if (String(name).toLowerCase() === 'srcdoc') {
+        this.srcdoc = value
+        return
+      }
+      return setAttribute.call(this, name, value)
+    }
+    // Its window as this frame's code uses it: a name called is called there, with the chat as it is now.
+    Object.defineProperty(FrameProto, 'contentWindow', {
+      configurable: true,
+      enumerable: true,
+      get() {
+        const win = windowOf.get.call(this)
+        const id = nestedOf.get(this)
+        const page = id && nestedPages.get(id)
+        if (!win || !page) return win
+        // One for the page, so a card comparing event.source with it (MessageEvent's source, below) finds it.
+        if (page.proxy) return page.proxy
+        const frame = this
+        page.proxy = new Proxy({}, {
+          get: (_, key) => {
+            if (key === 'postMessage') return (...args) => win.postMessage(...args)
+            if (key === 'ResizeObserver') {
+              return class {
+                constructor(fn) {
+                  this.fn = fn
+                }
+                observe() {
+                  page.watchers.add(this.fn)
+                }
+                unobserve() {
+                  page.watchers.delete(this.fn)
+                }
+                disconnect() {
+                  page.watchers.delete(this.fn)
+                }
+              }
+            }
+            if (key === 'document') return frame.contentDocument
+            if (typeof key !== 'string' || key === 'then') return undefined
+            return (...args) => win.postMessage({ agentTavernNestedCall: id, name: key, args: plainCopy(args), state: nestedState(frame) }, '*')
+          },
+        })
+        return page.proxy
+      },
+    })
+    // A message from such a page names as its source the window this frame's code knows for it (the one above).
+    const sourceOf = typeof MessageEvent === 'function' ? Object.getOwnPropertyDescriptor(MessageEvent.prototype, 'source') : null
+    const realSource = event => (sourceOf && sourceOf.get ? sourceOf.get.call(event) : event.source)
+    if (sourceOf && sourceOf.get) {
+      Object.defineProperty(MessageEvent.prototype, 'source', {
+        configurable: true,
+        enumerable: true,
+        get() {
+          const source = sourceOf.get.call(this)
+          if (source) for (const page of nestedPages.values()) if (page.proxy && windowOf.get.call(page.frame) === source) return page.proxy
+          return source
+        },
+      })
+    }
+    // Its document, for what this frame measures of it: a body as tall as the page says it is.
+    Object.defineProperty(FrameProto, 'contentDocument', {
+      configurable: true,
+      enumerable: true,
+      get() {
+        const page = nestedPages.get(nestedOf.get(this))
+        if (!page) return documentOf.get.call(this)
+        // Before the page has told its size: the frame's own, so code sizing the frame on load does not shrink it to 0.
+        const frame = this
+        const tall = () => page.height || frame.clientHeight || 0
+        const wide = () => page.width || frame.clientWidth || 0
+        const box = () => ({ top: 0, left: 0, x: 0, y: 0, width: wide(), height: tall(), right: wide(), bottom: tall() })
+        const body = { getBoundingClientRect: box, get scrollHeight() { return tall() }, get offsetHeight() { return tall() }, get clientHeight() { return tall() } }
+        return { body, documentElement: body, readyState: 'complete', querySelector: () => null, querySelectorAll: () => [] }
+      },
+    })
+    window.addEventListener('message', async event => {
+      const data = event.data
+      const page = data && typeof data.agentTavernNested === 'string' ? nestedPages.get(data.agentTavernNested) : null
+      if (!page || realSource(event) !== windowOf.get.call(page.frame)) return
+      if (data.op === 'hello') {
+        realSource(event).postMessage({ agentTavernNestedCall: data.agentTavernNested, name: '', state: nestedState(page.frame) }, '*')
+        return
+      }
+      if (data.op === 'size') {
+        page.height = Number(data.height) || 0
+        page.width = Number(data.width) || 0
+        for (const fn of [...page.watchers]) {
+          try {
+            fn([])
+          } catch (error) {
+            console.error(error)
+          }
+        }
+        return
+      }
+      if (data.op !== 'call') return
+      let value = null
+      try {
+        if (data.name === '@saveChat') await saveChatFrom(Array.isArray(data.args?.[0]) ? data.args[0] : [])
+        else {
+          const fn = page.frame.__host && page.frame.__host[data.name]
+          if (typeof fn === 'function') value = plainCopy(await fn(...(Array.isArray(data.args) ? data.args : [])))
+        }
+      } catch (error) {
+        console.error(error)
+      }
+      realSource(event).postMessage({ agentTavernNestedReply: data.agentTavernNested, seq: data.seq, value }, '*')
+    })
+  }
   const TavernHelper = { ...helper, Mvu }
   // 提示词模板 (ST-Prompt-Template): the app runs the same templates (world book entries and presets before a
   // turn, a reply once written, what messages show), so a card looking for the plugin finds it. Code is rendered
@@ -1312,8 +1633,107 @@ function shimMain(ctx, makeFetch, olderLorebooks, indexedDb) {
   }
   // Which app this is, for cards that want to know; no Tavern Helper version is claimed (it would promise all of it).
   // `openSlab`: the card's own button for the 随身册 (养成) → whether it was opened; only right after a click in the frame.
-  const CicaTavern = { compat: { app: ctx.app || '', target: 'Tavern Helper 4.x, in part', functions: Object.keys(helper).sort() }, openSlab: () => call('openSlab', {}) }
+  // `assetUrl` / `assetIndex`: the card's 立绘, 表情, 场景, CG and 界面图 by name, as addresses this frame may load (shared/frame-assets.js).
+  const assets = makeAssets ? makeAssets(ctx.assets, { origin: ctx.appOrigin || '', cardId: ctx.cardId || '', key: (ctx.assets && ctx.assets.key) || '', avatar: (ctx.card && ctx.card.avatar) || '' }) : null
+  const CicaTavern = {
+    compat: { app: ctx.app || '', target: 'Tavern Helper 4.x, in part', functions: Object.keys(helper).sort() },
+    openSlab: () => call('openSlab', {}),
+    // 切磋 with one of the card's bestiary (encounter.js sparResult) → a promise of { ok, error? }, never a rejection.
+    // The story's by default: a turn sent as the player's, ending on the 切磋. `opts.practice`: 试招, the fight screen at
+    // once with nothing kept (a click in this frame first); `opts.tier`: 'normal' | 'elite' (the default) | 'boss'.
+    spar: (name, opts) => call('spar', { name: String(name ?? ''), practice: Boolean(opts && opts.practice === true), ...(opts && typeof opts.tier === 'string' ? { tier: opts.tier } : {}) })
+      .catch(error => ({ ok: false, error: String((error && error.message) || error) })),
+    assetUrl: ask => (assets ? assets.assetUrl(ask) : ''),
+    assetIndex: () => (assets ? assets.assetIndex() : { avatar: '', characters: [], scenes: [], cgs: [], images: [] }),
+    // Whether the app loads the card's 卡片界面代码 (@frame-ui) into this frame (render.js): a shell made for SillyTavern
+    // too, which there reads that entry itself, leaves it alone here.
+    frameUi: Boolean(ctx.frameUi),
+    // 游戏规则: the player's sheet as the 游戏菜单 shows it (level, rank, attributes, skills, gear, party, money; see
+    // web/shared/game/sheet-view.js), a copy each time, or null where the card's rules are off. Read only: the page
+    // changes things through the card's variables, which the rules read. `onSheet(fn)` hears each change; → a stop.
+    sheet: () => (ctx.sheet ? clone(ctx.sheet) : null),
+    onSheet: listener => {
+      if (typeof listener !== 'function') return () => {}
+      sheetListeners.add(listener)
+      return () => sheetListeners.delete(listener)
+    },
+    // 群像 (plans/30): play another of the story's heroes from the next turn on, as the 游戏菜单's 切换 does; the rules
+    // move the card's variables then (主角 and 群像.成员). → whether it was taken (a name that is none of them is not).
+    switchHero: name => call('switchHero', { name: String(name ?? '') }),
+  }
   Object.assign(window, helper, { TavernHelper, SillyTavern, Mvu, EjsTemplate, toastr, tavern_events, iframe_events, CicaTavern })
+
+  // ── SillyTavern's chat as a card reads it off the page: #chat, a .mes a floor (mesid, is_user, ch_name), its text in
+  // .mes_text. A phone or a status bar that finds the latest reply's status block there, not by getChatMessages, read
+  // nothing here. The floors this frame has (the latest CHAT_FLOORS, as SillyTavern keeps about that many on its page),
+  // their text as written, its tags elements a script can find; never shown, and nothing in it runs or loads.
+  const CHAT_FLOORS = 100
+  // In a script's window, fewer: what a script draws under each floor (a card a floor) is made for each, unseen.
+  const STUB_FLOORS = 30
+  const UNSAFE = 'script, iframe, frame, frameset, object, embed, link, meta, base, style, template, noscript'
+  const OWN = 'data-agent-tavern-own'
+  const floorsOnPage = (upTo = Infinity) => (ctx.messages || []).filter(m => m.message_id <= upTo).slice(-CHAT_FLOORS)
+  /** A floor's text as nodes of this document. */
+  const floorNodes = text => {
+    let body = null
+    try {
+      body = new DOMParser().parseFromString(`<body>${String(text ?? '')}`, 'text/html').body
+    } catch {
+      return [document.createTextNode(String(text ?? ''))]
+    }
+    for (const node of body.querySelectorAll(UNSAFE)) node.remove()
+    for (const node of body.querySelectorAll('*')) {
+      for (const { name, value } of [...node.attributes]) {
+        if (/^on/i.test(name) || /^(src|srcset|poster|background|data|formaction|action|xlink:href)$/i.test(name) || (/^href$/i.test(name) && /^\s*javascript:/i.test(value))) node.removeAttribute(name)
+      }
+    }
+    return [...body.childNodes].map(node => document.importNode(node, true))
+  }
+  /** One floor's .mes, as SillyTavern's (its .mes_text empty when `text` is false). */
+  const floorElement = (m, last, text = true) => {
+    const made = tag => {
+      const node = document.createElement(tag)
+      node.setAttribute(OWN, '')
+      return node
+    }
+    const mes = made('div')
+    mes.className = last ? 'mes last_mes' : 'mes'
+    mes.setAttribute('mesid', String(m.message_id))
+    mes.setAttribute('is_user', String(m.role === 'user'))
+    mes.setAttribute('is_system', 'false')
+    mes.setAttribute('ch_name', String(m.name ?? ''))
+    const block = made('div')
+    block.className = 'mes_block'
+    const name = made('div')
+    name.className = 'ch_name'
+    const nameText = made('span')
+    nameText.className = 'name_text'
+    nameText.textContent = String(m.name ?? '')
+    name.append(nameText)
+    const body = made('div')
+    body.className = 'mes_text'
+    if (text) body.append(...floorNodes(m.message))
+    block.append(name, body)
+    mes.append(block)
+    return mes
+  }
+  // What a message's frame finds asking "SillyTavern's page" (parent.document, parent.$) for the chat: one made when
+  // first asked, made again after the chat moved on. In a detached root, so '#chat' finds the chat itself.
+  let pageChat = null
+  const chatOnPage = () => {
+    if (pageChat) return pageChat
+    const root = document.createElement('div')
+    const list = document.createElement('div')
+    list.id = 'chat'
+    const floors = floorsOnPage()
+    list.append(...floors.map((m, i) => floorElement(m, i === floors.length - 1)))
+    root.append(list)
+    return (pageChat = root)
+  }
+  window.addEventListener('message', event => {
+    if (event.source === host && event.data?.agentTavernChat) pageChat = null
+  })
+  const ASKS_FOR_CHAT = /#chat(?![\w-])|\.(?:mes|mes_text|last_mes|mes_block|name_text|ch_name)(?![\w-])|\[mesid/
 
   // A card script with buttons of its own, in a frame of its own (web/card-scripts.js): a press is its button's event,
   // and the page shows the frame as a window while the script has something on it (what it puts on "the page").
@@ -1341,21 +1761,50 @@ function shimMain(ctx, makeFetch, olderLorebooks, indexedDb) {
         for (let id = ctx.lastId ?? 0; id > 0; id--) if ((ctx.messages || []).find(m => m.message_id === id)?.role !== 'user') return id
         return 0
       }
-      message.setAttribute('mesid', String(shownFloor()))
       stubText.className = 'mes_text'
+      for (const node of [stub, message, stubText]) node.setAttribute(OWN, '')
       message.append(stubText)
       stub.append(message)
+      // The floors up to it, hidden before it, and its own text hidden in its .mes_text (what the script puts there
+      // shows): a script reading the chat off the page reads them, as in SillyTavern.
+      const fillStub = () => {
+        const id = shownFloor()
+        message.setAttribute('mesid', String(id))
+        for (const node of [...stub.querySelectorAll(`:scope > [${OWN}]:not(.last_mes), :scope > .last_mes > .mes_text > [data-agent-tavern-text]`)]) node.remove()
+        const floors = floorsOnPage(id).slice(-STUB_FLOORS)
+        const own = floors.find(m => m.message_id === id)
+        message.setAttribute('is_user', String(own?.role === 'user'))
+        message.setAttribute('ch_name', String(own?.name ?? ''))
+        for (const m of floors) {
+          if (m.message_id === id) continue
+          const floor = floorElement(m, false)
+          floor.hidden = true
+          stub.insertBefore(floor, message)
+        }
+        const text = document.createElement('div')
+        text.setAttribute('data-agent-tavern-text', '')
+        text.hidden = true
+        text.append(...floorNodes(own?.message ?? ''))
+        stubText.prepend(text)
+      }
+      fillStub()
       // Before the script runs (a module runs once the page is read, after 'interactive').
       const place = () => { if (document.body && !stub.isConnected) document.body.prepend(stub) }
       place()
       document.addEventListener('readystatechange', place)
       // The chat moved on: the latest floor is another.
       window.addEventListener('message', event => {
-        if (event.source === host && event.data?.agentTavernChat) message.setAttribute('mesid', String(shownFloor()))
+        if (event.source === host && event.data?.agentTavernChat) fillStub()
       })
     }
     /** Something a script put in the stand-in chat (only the empty message there counts for nothing). */
-    const stubUsed = () => stub.querySelectorAll('*').length > 2 || Boolean(stub.textContent.trim())
+    const stubUsed = () => {
+      const ours = node => node.hasAttribute(OWN) || Boolean(node.closest('[data-agent-tavern-text]')) || Boolean(node.closest('[hidden][' + OWN + ']'))
+      if ([...stub.querySelectorAll('*')].some(node => !ours(node))) return true
+      const walk = document.createTreeWalker(stub, NodeFilter.SHOW_TEXT)
+      for (let node = walk.nextNode(); node; node = walk.nextNode()) if (node.textContent.trim() && !ours(node.parentElement)) return true
+      return false
+    }
     // By what is there, not by its size: the frame is not laid out while the page keeps it put away.
     const shown = () => {
       if (document.querySelector('dialog[open]')) return true
@@ -1433,6 +1882,8 @@ function shimMain(ctx, makeFetch, olderLorebooks, indexedDb) {
   // input box and send button; any other selector is this frame's own jQuery.
   const hostQuery = selector => {
     const found = typeof selector === 'string' ? hostElement(selector) : null
+    // The chat as SillyTavern's page has it: a script frame's own stand-in, or one for a message's frame.
+    if (!found && typeof selector === 'string' && ASKS_FOR_CHAT.test(selector) && typeof window.jQuery === 'function' && !document.getElementById('chat')) return window.jQuery(chatOnPage()).find(selector)
     if (!found) return typeof window.jQuery === 'function' ? window.jQuery(selector) : { length: 0, val: () => '', trigger() { return this }, prop: () => undefined, focus() { return this } }
     const wrapped = {
       length: 1,
@@ -1465,8 +1916,12 @@ function shimMain(ctx, makeFetch, olderLorebooks, indexedDb) {
   }
   const fakeDocument = new Proxy(document, {
     get(target, key) {
-      if (key === 'querySelector') return selector => hostElement(selector) ?? target.querySelector(selector)
-      if (key === 'getElementById') return id => hostElement(`#${id}`) ?? target.getElementById(id)
+      // The chat (#chat, .mes, .mes_text): this frame's own stand-in when it has one, else the one made for it.
+      const pageAsked = selector => typeof selector === 'string' && ASKS_FOR_CHAT.test(selector) && !target.getElementById('chat')
+      if (key === 'querySelector') return selector => hostElement(selector) ?? (pageAsked(selector) ? chatOnPage().querySelector(selector) : target.querySelector(selector))
+      if (key === 'querySelectorAll') return selector => (pageAsked(selector) ? chatOnPage().querySelectorAll(selector) : target.querySelectorAll(selector))
+      if (key === 'getElementsByClassName') return names => (pageAsked(String(names).trim().split(/\s+/).map(name => `.${name}`).join('')) ? chatOnPage().getElementsByClassName(names) : target.getElementsByClassName(names))
+      if (key === 'getElementById') return id => hostElement(`#${id}`) ?? (id === 'chat' && !target.getElementById('chat') ? chatOnPage().firstElementChild : target.getElementById(id))
       const value = Reflect.get(target, key)
       return typeof value === 'function' ? value.bind(target) : value
     },
@@ -1530,7 +1985,7 @@ function shimMain(ctx, makeFetch, olderLorebooks, indexedDb) {
  */
 export function installFrameBridge(handlers) {
   // What the frames may ask the page for, each answered with its result (handlers in web/app.js).
-  const ANSWERED = ['state', 'chatVars', 'mvuParse', 'editMessage', 'createMessages', 'deleteMessages', 'worldbook', 'generate', 'stopGenerate', 'ejs', 'fetch', 'fetchCancel', 'fetchAllow', 'inject', 'regex', 'audio', 'preset', 'openSlab']
+  const ANSWERED = ['state', 'chatVars', 'mvuParse', 'editMessage', 'createMessages', 'deleteMessages', 'worldbook', 'generate', 'stopGenerate', 'ejs', 'fetch', 'fetchCancel', 'fetchAllow', 'inject', 'regex', 'audio', 'preset', 'openSlab', 'spar', 'switchHero']
   window.addEventListener('message', async event => {
     const data = event.data
     const id = data?.agentTavernCall
@@ -1682,6 +2137,16 @@ export function cardAudio({ action, type, audio, list, settings } = {}) {
  */
 export function broadcastEvent(type, ...args) {
   for (const frame of loadedFrames()) frame.contentWindow?.postMessage({ agentTavernEvent: { type, args } }, '*')
+}
+
+/** Tell every card frame whether a reply is being written in the open chat (SillyTavern's isGenerating, /script.js). */
+export function broadcastBusy(on) {
+  for (const frame of loadedFrames()) frame.contentWindow?.postMessage({ agentTavernBusy: Boolean(on) }, '*')
+}
+
+/** Tell every card frame the player's sheet as it is now (CicaTavern.sheet(), web/shared/game/sheet-view.js); null with the rules off. */
+export function broadcastSheet(sheet) {
+  for (const frame of loadedFrames()) frame.contentWindow?.postMessage({ agentTavernSheet: { sheet: sheet ?? null } }, '*')
 }
 
 /** Tell every card frame the chat's state changed, so the latest floor's variables and MVU listeners follow. */

@@ -79,8 +79,8 @@ html[data-look="ink"] :is(.vn, .vn[data-time], .vn[data-weather]) .vn-bg { backg
 html[data-look="ink"] .vn[data-time] .vn-tint { background-color: transparent; }
 html[data-look="ink"][data-look-palette="qing"] :is(.vn, .vn[data-time], .vn[data-weather]) .vn-bg { filter: grayscale(.7) sepia(.1) contrast(1.22) brightness(1.2) saturate(1.5); }
 html[data-look="ink"][data-look-palette="qing"] :is(.vn, .vn[data-time]) .vn-tint { background: linear-gradient(175deg, #2f7fa6 6%, #3c9a8a 40%, #4a9a70 62%, #b98a4a 92%); mix-blend-mode: soft-light; -webkit-mask: var(--ink-wash, none) center / 100% 100% no-repeat; mask: var(--ink-wash, none) center / 100% 100% no-repeat; }
-html[data-look="ink"] .vn-actor img { filter: var(--dim) saturate(.62) sepia(.14) contrast(1.02); -webkit-mask: linear-gradient(0deg, transparent 20%, #000 31%); mask: linear-gradient(0deg, transparent 20%, #000 31%); }
-html[data-look="ink"][data-look-palette="qing"] .vn-actor img { filter: var(--dim) saturate(.85) contrast(1.02); }
+html[data-look="ink"] .vn-actor img, html[data-look="ink"] .vn-actor .vn-live { filter: var(--dim) saturate(.62) sepia(.14) contrast(1.02); -webkit-mask: linear-gradient(0deg, transparent 20%, #000 31%); mask: linear-gradient(0deg, transparent 20%, #000 31%); }
+html[data-look="ink"][data-look-palette="qing"] .vn-actor img, html[data-look="ink"][data-look-palette="qing"] .vn-actor .vn-live { filter: var(--dim) saturate(.85) contrast(1.02); }
 html[data-look="ink"] .vn-box { width: min(980px, calc(100% - 44px)); padding: 14px 24px 8px 86px; border: 0; border-radius: 0; background: linear-gradient(90deg, transparent, rgb(var(--deep-c) / .84) 7%, rgb(var(--deep-c) / .84) 93%, transparent); -webkit-mask: linear-gradient(transparent, #000 14px); mask: linear-gradient(transparent, #000 14px); box-shadow: none; backdrop-filter: none; -webkit-backdrop-filter: none; font-size: calc(20px * var(--story-scale)); line-height: 1.7; }
 html[data-look="ink"] .vn-name { position: absolute; left: 22px; top: 18px; margin: 0; padding: 8px 6px; border-radius: 0; background: var(--cinnabar); color: #f2e8d3; writing-mode: vertical-rl; font: 400 22px/1 var(--look-brush); letter-spacing: .12em; filter: url(#ink-rough-fine); }
 html[data-look="ink"] .vn-quickbar .vn-btn { font: 15px/1.7 var(--look-kai); }
@@ -260,7 +260,7 @@ html[data-look="ink"] .roll-sum { font-size: 19px; }
 html[data-look="ink"] .roll-hint { color: var(--bone-soft); }
 @media (max-width: 560px) {
   html[data-look="ink"] :is(.vn, .vn[data-time], .vn[data-weather]) .vn-bg { -webkit-mask-image: var(--ink-wash-tall, none); mask-image: var(--ink-wash-tall, none); }
-  html[data-look="ink"] .vn-actor img { -webkit-mask-image: linear-gradient(0deg, transparent 12%, #000 24%); mask-image: linear-gradient(0deg, transparent 12%, #000 24%); }
+  html[data-look="ink"] .vn-actor img, html[data-look="ink"] .vn-actor .vn-live { -webkit-mask-image: linear-gradient(0deg, transparent 12%, #000 24%); mask-image: linear-gradient(0deg, transparent 12%, #000 24%); }
   html[data-look="ink"] .vn-box { width: calc(100% - 20px); padding: 12px 10px 6px 50px; font-size: calc(18px * var(--story-scale)); }
   html[data-look="ink"] .vn-quickbar { gap: 0; margin-left: -40px; padding-right: 16px; flex-wrap: nowrap; }
   html[data-look="ink"] .vn-quickbar .vn-btn { padding: 1px 6px; font-size: 13px; }
@@ -644,7 +644,7 @@ html[data-look="bold"] .vn.choosing .vn-actors { --stage-x: 26%; animation: bold
 @keyframes bold-trail-back { from { filter: drop-shadow(46px 0 0 rgb(var(--look-hot-c) / .85)) drop-shadow(92px 0 0 rgb(var(--gold-c) / .6)); } }
 html[data-look="bold"] .vn.choosing .vn-bg { filter: none; }
 html[data-look="bold"] .vn:not(.has-picture) .look-wash { opacity: 1; }
-html[data-look="bold"] .vn-actor img { filter: var(--dim) drop-shadow(13px 9px 0 rgb(var(--deep-c) / .55)); }
+html[data-look="bold"] .vn-actor img, html[data-look="bold"] .vn-actor .vn-live { filter: var(--dim) drop-shadow(13px 9px 0 rgb(var(--deep-c) / .55)); }
 /* Everything framed the same way. */
 html[data-look="bold"] :is(.vn-box, .vn-hud, .vn-menu-list, .vn-pop, .game-bag, .vn-wait, .battle-self, .battle-panel.choose, .battle-panel.skill, .battle-panel.item, .battle-panel.target, .roll-calc, .battle-ledger), html[data-look="bold"] .stage.vn-on.vn-compose .composer { border: 3px solid var(--gold); border-radius: 0; background: var(--paper); color: var(--bone); box-shadow: var(--window); backdrop-filter: none; -webkit-backdrop-filter: none; }
 html[data-look="bold"] .vn-box { width: calc(100% - 68px); max-width: 1240px; max-height: none; min-height: 142px; overflow: visible; padding: 20px 26px 12px; font: 500 calc(21px * var(--story-scale))/1.6 var(--ui); animation: bold-enter-box .6s var(--out) both; }
@@ -1149,3 +1149,138 @@ html[data-look="console"] .look-cutin-flash { background: #fff; animation-timing
   .look-cutin :is(.look-cutin-frame, .look-cutin-art, .look-cutin-band, .look-cutin-text b, .look-cutin-seal) { animation: none; }
   .look-cutin-flash { display: none; }
 }
+
+
+/* ─── 缠斗的 QTE (plans/29) in each look ─── */
+/* 古风: rice paper and a bamboo slip, the layer stamped in cinnabar, the brush for the name. */
+html[data-look="ink"] .qte { background: rgb(235 226 205 / .7); }
+html[data-look="ink"] .qte-cg .qte-picture { filter: saturate(.75) sepia(.18) contrast(1.05); }
+html[data-look="ink"] .qte-cg::after { background: radial-gradient(110% 80% at 50% 32%, transparent 45%, rgb(235 226 205 / .5)), linear-gradient(transparent 50%, rgb(235 226 205 / .85)); }
+html[data-look="ink"] .qte-panel { border: 0; border-radius: 2px; background: var(--ink-page); color: var(--ink); box-shadow: 0 2px 0 rgb(40 30 10 / .15), 0 18px 30px -16px rgb(40 30 10 / .55), inset 0 0 0 1px rgb(90 84 74 / .3); }
+html[data-look="ink"] .qte-panel::before { content: ""; position: absolute; left: 0; right: 0; top: -7px; height: 7px; background: var(--bamboo); border-radius: 2px 2px 0 0; }
+html[data-look="ink"] .qte-name { font: 400 30px/1.1 var(--look-brush); color: var(--ink); }
+html[data-look="ink"] .qte-layer { border-radius: 2px; background: var(--cinnabar); color: #f2e8d3; font: 15px/1.3 var(--look-kai); transform: rotate(-3deg); }
+html[data-look="ink"] :is(.qte-say, .qte-how, .qte-kind, .qte-odds) { color: var(--bone-soft); font-family: var(--look-kai); }
+html[data-look="ink"] .qte-say { color: var(--bone); font-size: 15px; }
+html[data-look="ink"] .qte-line { color: var(--cinnabar); font: 400 22px/1.3 var(--look-brush); }
+html[data-look="ink"] .qte-time { background: linear-gradient(90deg, #1d1b19, #5a544a); }
+html[data-look="ink"] .qte-timer { background: rgb(90 84 74 / .18); height: 3px; }
+html[data-look="ink"] .qte-pips i { background: rgb(90 84 74 / .25); border-radius: 0; }
+html[data-look="ink"] .qte-pips i.past { background: var(--cinnabar); }
+html[data-look="ink"] .qte-pips i.now { background: #1d1b19; }
+html[data-look="ink"] .qte-meter { height: 14px; border-radius: 0; background: rgb(90 84 74 / .14); box-shadow: inset 0 0 0 1px rgb(90 84 74 / .4); }
+html[data-look="ink"] .qte-fill { background: linear-gradient(90deg, #1d1b19, #3b3630 80%, rgb(29 27 25 / .4)); }
+html[data-look="ink"] .qte-mash { border-radius: 50%; width: 76px; height: 76px; background: var(--cinnabar); color: #f2e8d3; font: 400 30px/1 var(--look-brush); letter-spacing: 0; box-shadow: 0 0 0 4px rgb(179 54 42 / .25); }
+html[data-look="ink"] .qte-core { box-shadow: 0 0 0 2px var(--cinnabar); background: radial-gradient(circle, var(--cinnabar) 30%, rgb(179 54 42 / .14) 32%, transparent calc(32% + var(--band) * 60%)); }
+html[data-look="ink"] .qte-ring { border: 2px solid #1d1b19; border-radius: 47% 53% 50% 50% / 52% 48% 52% 48%; }
+html[data-look="ink"] .qte-ring.near { border-color: var(--cinnabar); box-shadow: none; }
+html[data-look="ink"] .qte-point { border-color: #1d1b19; background: var(--paper-raised); color: #1d1b19; font: 400 20px/1 var(--look-brush); }
+html[data-look="ink"] .qte-point.hit { background: var(--cinnabar); color: #f2e8d3; border-color: var(--cinnabar); }
+html[data-look="ink"] .qte-choice { border: 0; border-left: 3px solid #1d1b19; border-radius: 0; background: rgb(255 250 240 / .55); color: var(--ink); font: 16px/1.6 var(--look-kai); }
+html[data-look="ink"] .qte-choice:hover, html[data-look="ink"] .qte-choice.chosen { border-left-color: var(--cinnabar); background: rgb(179 54 42 / .1); }
+html[data-look="ink"] .qte-choice kbd { border-radius: 2px; background: #1d1b19; color: #f2e8d3; }
+html[data-look="ink"] :is(.qte-give, .qte-auto) { border-color: rgb(90 84 74 / .4); color: var(--bone-soft); font-family: var(--look-kai); }
+html[data-look="ink"] .qte-give { color: var(--cinnabar); border-color: rgb(179 54 42 / .5); }
+html[data-look="ink"] .qte-placeholder { color: var(--ink); background: repeating-linear-gradient(180deg, transparent 0 34px, rgb(90 84 74 / .08) 34px 35px), radial-gradient(70% 60% at 50% 35%, rgb(179 54 42 / .1), transparent); }
+html[data-look="ink"] .qte-placeholder b { font: 400 44px/1.2 var(--look-brush); color: #1d1b19; letter-spacing: .08em; }
+html[data-look="ink"] .qte-placeholder span { color: var(--bone-soft); font-family: var(--look-kai); }
+html[data-look="ink"] .qte.won .qte-panel { box-shadow: 0 0 0 2px #1d1b19, 0 18px 30px -16px rgb(40 30 10 / .55); }
+html[data-look="ink"] .qte.lost .qte-panel { box-shadow: 0 0 0 2px var(--cinnabar), 0 18px 30px -16px rgb(40 30 10 / .55); }
+/* 怀旧游戏机: a window of the old machine, steps not slides. */
+html[data-look="console"] .qte-panel { border: 3px solid #fff; border-radius: 6px; background: linear-gradient(180deg, var(--win), var(--win-deep)); box-shadow: 0 0 0 3px #0d1547, 6px 6px 0 rgb(0 0 0 / .4); transition: none; transform: none; font-family: var(--look-pixel, monospace); }
+html[data-look="console"] :is(.qte-name, .qte-line, .qte-mash, .qte-point, .qte-placeholder b) { font-family: var(--look-pixel, monospace); letter-spacing: 0; }
+html[data-look="console"] .qte-layer { border-radius: 0; background: var(--hit); color: #0d1547; }
+html[data-look="console"] :is(.qte-meter, .qte-timer, .qte-pips i, .qte-choice, .qte-give, .qte-auto, .qte-mash) { border-radius: 0; }
+html[data-look="console"] .qte-fill { background: repeating-linear-gradient(90deg, var(--life) 0 10px, #0d1547 10px 12px); }
+html[data-look="console"] .qte-time { background: var(--hurt); }
+html[data-look="console"] .qte-mash { background: var(--hit); color: #0d1547; box-shadow: 4px 4px 0 #0d1547; }
+html[data-look="console"] .qte-choice { border: 2px solid #fff; background: var(--win-deep); }
+html[data-look="console"] .qte-choice:hover, html[data-look="console"] .qte-choice.chosen { background: var(--win); border-color: var(--hit); }
+html[data-look="console"] .qte-ring { border-radius: 0; border-color: #fff; }
+html[data-look="console"] .qte-core { border-radius: 0; }
+html[data-look="console"] .qte-point { border-radius: 0; background: var(--win-deep); }
+/* 撞色: slabs and a slant, the layer in a hot block. */
+html[data-look="bold"] .qte-panel { border: 0; border-radius: 0; background: #14090c; box-shadow: 8px 8px 0 var(--look-hot); transform: translateX(-30px) skewX(-4deg); }
+html[data-look="bold"] .qte.on .qte-panel { transform: skewX(-4deg); }
+html[data-look="bold"] .qte-panel > * { transform: skewX(4deg); }
+html[data-look="bold"] .qte-name { font: 400 30px/1 var(--look-display, var(--serif)); color: var(--gold); text-transform: uppercase; }
+html[data-look="bold"] .qte-layer { border-radius: 0; background: var(--look-hot); color: #fff3cf; font-weight: 700; }
+html[data-look="bold"] :is(.qte-meter, .qte-timer, .qte-pips i, .qte-choice, .qte-give, .qte-auto, .qte-mash) { border-radius: 0; }
+html[data-look="bold"] .qte-mash { background: var(--gold); box-shadow: 5px 5px 0 var(--look-hot); }
+html[data-look="bold"] .qte-choice { border: 2px solid var(--gold); background: transparent; }
+html[data-look="bold"] .qte-choice:hover, html[data-look="bold"] .qte-choice.chosen { background: var(--look-hot); border-color: var(--look-hot); }
+html[data-look="bold"] .qte-cg::after { background: linear-gradient(100deg, rgb(163 18 47 / .35), transparent 40%), linear-gradient(transparent 45%, rgb(20 9 12 / .85)); }
+
+/* ─── 类型克制 in each look: the mark over a foe, the one on a skill and its 倍率, and the word over a blow's number. ─── */
+/* 简约 on light paper: the dim one on paper, the hot number in the page's red. */
+html[data-look="plain"][data-look-tone="light"] .battle-float.hurt.edge-strong { color: #c2432f; }
+html[data-look="plain"][data-look-tone="light"] .battle-float.hurt.edge-weak { color: var(--bone-soft); }
+html[data-look="plain"][data-look-tone="light"] .battle-level.edge-strong small:not(.battle-cost) { color: #b0413a; }
+
+/* 古风: 克制 a red seal stamped on at a tilt, double-ruled; 抵抗 the same seal in faint ink. */
+html[data-look="ink"] .foe-edge { padding: 3px 8px 1px; border-radius: 2px; font: 400 18px/1.2 var(--look-brush); letter-spacing: .04em; animation: ink-seal .42s cubic-bezier(.3, 1.6, .5, 1) both; }
+html[data-look="ink"] .foe-edge::before { content: none; }
+html[data-look="ink"] .foe-edge.strong { background: var(--cinnabar); color: var(--paper); box-shadow: 0 0 0 2px var(--paper), 0 0 0 3.5px var(--cinnabar), 0 3px 10px rgb(90 30 20 / .3); transform: translateX(-50%) rotate(-5deg); }
+html[data-look="ink"] .foe-edge.weak { background: rgb(var(--night-c) / .88); color: var(--bone-soft); box-shadow: inset 0 0 0 1.5px var(--bone-faint); transform: translateX(-50%) rotate(3deg); }
+@keyframes ink-seal { from { opacity: 0; transform: translateX(-50%) rotate(-12deg) scale(1.9); } 60% { opacity: 1; } }
+html[data-look="ink"] .battle-edge { padding: 1px 5px 0; border-radius: 2px; font: 400 16px/1.25 var(--look-brush); letter-spacing: 0; vertical-align: 3px; }
+html[data-look="ink"] .battle-edge.strong { background: var(--cinnabar); color: var(--paper); box-shadow: 0 0 0 1.5px var(--paper), 0 0 0 2.5px var(--cinnabar); transform: rotate(-3deg); }
+html[data-look="ink"] .battle-edge.weak { background: none; color: var(--bone-soft); box-shadow: inset 0 0 0 1.5px var(--bone-faint); }
+html[data-look="ink"] .battle-level.edge-strong { border-color: var(--cinnabar); background: rgb(179 54 42 / .08); }
+html[data-look="ink"] .battle-level.edge-strong small:not(.battle-cost) { color: var(--cinnabar); }
+html[data-look="ink"] .battle-level-edge { border-radius: 2px; font: 400 13px/1.3 var(--look-brush); transform: rotate(-4deg); }
+html[data-look="ink"] .edge-strong > .battle-level-edge { background: var(--cinnabar); color: var(--paper); box-shadow: none; }
+html[data-look="ink"] .edge-weak > .battle-level-edge { background: var(--paper); color: var(--bone-soft); box-shadow: inset 0 0 0 1px var(--bone-faint); }
+html[data-look="ink"] .battle-float:is(.edge-strong, .edge-weak) em { padding: 2px 7px 0; border-radius: 2px; font: 400 24px/1.2 var(--look-brush); letter-spacing: 0; }
+html[data-look="ink"] .battle-float.edge-strong em { background: var(--cinnabar); color: var(--paper); box-shadow: 0 0 0 2px var(--paper), 0 0 0 3px var(--cinnabar); transform: rotate(-5deg); }
+html[data-look="ink"] .battle-float.edge-weak em { background: var(--paper); color: var(--bone-soft); box-shadow: inset 0 0 0 1.5px var(--bone-faint); }
+html[data-look="ink"] .battle-float.hurt.edge-strong { color: var(--cinnabar); font-size: 70px; }
+html[data-look="ink"] .battle-float.hurt.edge-weak { color: var(--bone-soft); font-size: 42px; }
+
+/* 怀旧游戏机: a little window of its own, framed white; 克制 in the yellow of a hit, its arrow blinking; 抵抗 greyed. */
+html[data-look="console"] .foe-edge { padding: 0 8px 0 6px; border: 3px solid #fff; border-radius: 5px; font: 700 13px/1.45 var(--ui); letter-spacing: 0; box-shadow: 0 0 0 2px var(--win-deep), 3px 4px 0 2px rgb(6 10 40 / .5); animation: console-edge .3s steps(3) both; }
+html[data-look="console"] .foe-edge.strong { background: var(--hit); color: var(--win-deep); }
+html[data-look="console"] .foe-edge.strong::before { content: "▶"; animation: console-blink .8s steps(1) infinite; }
+html[data-look="console"] .foe-edge.weak { border-color: var(--bone-faint); background: var(--win-deep); color: var(--bone-faint); }
+html[data-look="console"] .foe-edge.weak::before { content: "▷"; }
+@keyframes console-edge { 0% { transform: translateX(-50%) scale(.3); opacity: 0; } 66% { transform: translateX(-50%) scale(1.15); opacity: 1; } }
+@keyframes console-blink { 50% { opacity: 0; } }
+html[data-look="console"] .battle-edge { border-radius: 3px; font: 700 12px/1.5 var(--ui); letter-spacing: 0; }
+html[data-look="console"] .battle-edge.strong { background: var(--hit); color: var(--win-deep); }
+html[data-look="console"] .battle-edge.weak { background: var(--win-deep); color: var(--bone-faint); box-shadow: inset 0 0 0 2px var(--bone-faint); }
+html[data-look="console"] .battle-level.edge-strong { border-color: var(--hit); background: rgb(255 207 74 / .14); }
+html[data-look="console"] .battle-level.edge-strong small:not(.battle-cost) { color: var(--hit); }
+html[data-look="console"] .battle-level-edge { border: 2px solid #fff; border-radius: 3px; font: 700 10px/1.3 var(--ui); }
+html[data-look="console"] .edge-strong > .battle-level-edge { background: var(--hit); color: var(--win-deep); box-shadow: none; }
+html[data-look="console"] .edge-weak > .battle-level-edge { border-color: var(--bone-faint); background: var(--win-deep); color: var(--bone-faint); box-shadow: none; }
+html[data-look="console"] .battle-float:is(.edge-strong, .edge-weak) em { margin-bottom: 2px; padding: 0; background: none; box-shadow: none; font: 700 22px/1.2 var(--ui); letter-spacing: .04em; text-shadow: 2px 0 0 var(--win-deep), -2px 0 0 var(--win-deep), 0 2px 0 var(--win-deep), 0 -2px 0 var(--win-deep), 2px 2px 0 var(--win-deep), -2px -2px 0 var(--win-deep); }
+html[data-look="console"] .battle-float.edge-strong em { color: var(--hit); }
+html[data-look="console"] .battle-float.edge-weak em { color: var(--bone-faint); }
+html[data-look="console"] .battle-float.hurt.edge-strong { color: var(--hurt); font-size: 70px; }
+html[data-look="console"] .battle-float.hurt.edge-weak { color: var(--bone-soft); font-size: 44px; }
+
+/* 撞色: a slab leaning with the plate, a hard shadow in the hot colour; it slams in. 抵抗 is only an outline. */
+html[data-look="bold"] .battle-foe .foe-plate > .foe-edge { bottom: calc(100% + 14px); padding: 1px 14px; border-radius: 0; font: italic 900 19px/1.45 var(--ui); letter-spacing: 0; transform: translateX(-50%); animation: bold-edge .5s var(--out) both; }
+html[data-look="bold"] .foe-edge::before { content: none; }
+html[data-look="bold"] .foe-edge.strong { background: var(--gold); color: var(--paper); box-shadow: 6px 6px 0 var(--paper); }
+html[data-look="bold"] .foe-edge.weak { background: var(--paper); color: var(--bone-soft); box-shadow: inset 0 0 0 2px var(--bone-faint); font-size: 15px; }
+@keyframes bold-edge { from { opacity: 0; transform: translateX(-10%) scaleX(1.8); } 40% { opacity: 1; } }
+html[data-look="bold"] .battle-edge { border-radius: 0; font: italic 800 12px/1.6 var(--ui); letter-spacing: 0; transform: skewX(-12deg); }
+html[data-look="bold"] .battle-edge.strong { background: var(--gold); color: var(--paper); box-shadow: 3px 3px 0 var(--look-hot); font-weight: 900; }
+html[data-look="bold"] .battle-edge.weak { background: none; color: var(--bone-faint); box-shadow: inset 0 0 0 2px var(--bone-faint); }
+html[data-look="bold"] .battle-level.edge-strong { border-color: var(--gold); background: rgb(var(--gold-c) / .14); box-shadow: 4px 4px 0 var(--look-hot); }
+html[data-look="bold"] .battle-level.edge-strong small:not(.battle-cost) { color: var(--gold); }
+html[data-look="bold"] .battle-level-edge { top: -10px; border-radius: 0; font: italic 800 10px/1.5 var(--ui); transform: skewX(-12deg); }
+html[data-look="bold"] .edge-strong > .battle-level-edge { background: var(--look-hot); color: #fff; box-shadow: 2px 2px 0 var(--paper); }
+html[data-look="bold"] .edge-weak > .battle-level-edge { background: var(--paper); color: var(--bone-faint); box-shadow: inset 0 0 0 1.5px var(--bone-faint); }
+html[data-look="bold"] .battle-float.edge-strong em { background: var(--look-hot); color: #fff; box-shadow: 5px 5px 0 var(--paper); }
+html[data-look="bold"] .battle-float.edge-weak em { background: var(--bone-faint); color: var(--paper); }
+html[data-look="bold"] .battle-float.hurt.edge-strong { color: var(--gold); font-size: 118px; text-shadow: 6px 6px 0 var(--look-hot), 11px 11px 0 var(--paper); }
+html[data-look="bold"] .battle-float.hurt.edge-weak { color: var(--bone-soft); font-size: 64px; }
+@media (max-width: 560px) {
+  html[data-look="bold"] .battle-float.hurt.edge-strong { font-size: 84px; }
+  html[data-look="bold"] .battle-float.hurt.edge-weak { font-size: 46px; }
+  html[data-look="ink"] .battle-float.hurt.edge-strong { font-size: 54px; }
+  html[data-look="console"] .battle-float.hurt.edge-strong { font-size: 54px; }
+}
+@media (prefers-reduced-motion: reduce) { .foe-edge, .foe-edge::before { animation: none !important; } }

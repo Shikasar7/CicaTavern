@@ -141,7 +141,9 @@ export function extractRequest(text, title, known = []) {
 /** An answer as notes: [{ type, name, aliases, content }]; null when it is no list at all. */
 export function readExtract(text) {
   const raw = looseJson(section(text, 'json') || text)
-  const list = Array.isArray(raw) ? raw : Array.isArray(raw?.entries) ? raw.entries : null
+  const whole = Array.isArray(raw) ? raw : Array.isArray(raw?.entries) ? raw.entries : null
+  // An answer cut off at the output limit, or with something else around its list: the entries that came whole.
+  const list = whole ?? salvaged(text)
   if (!list) return null
   return list.flatMap(item => {
     if (!item || typeof item !== 'object') return []
@@ -154,6 +156,47 @@ export function readExtract(text) {
     return [{ type, name, aliases, content }]
   })
 }
+
+/**
+ * The entries an answer has whole, when it is no list as a whole: each {…} that closes and has a name and content
+ * (one that never closes, the list's own wrapper cut short, is looked into). Null when there is none.
+ */
+function salvaged(text) {
+  const s = String(text ?? '')
+  const out = []
+  for (let i = s.indexOf('{'); i >= 0; i = s.indexOf('{', i + 1)) {
+    let depth = 0
+    let quoted = false
+    let escaped = false
+    let end = -1
+    for (let j = i; j < s.length; j++) {
+      const c = s[j]
+      if (quoted) {
+        if (escaped) escaped = false
+        else if (c === '\\') escaped = true
+        else if (c === '"') quoted = false
+      } else if (c === '"') quoted = true
+      else if (c === '{') depth += 1
+      else if (c === '}' && --depth === 0) {
+        end = j
+        break
+      }
+    }
+    if (end < 0) continue
+    const item = looseJson(s.slice(i, end + 1))
+    if (item && typeof item === 'object' && !Array.isArray(item) && item.name && item.content) {
+      out.push(item)
+      i = end
+    }
+  }
+  return out.length ? out : null
+}
+
+/**
+ * Why a stretch's answer gave nothing: 'empty' (none at all: most often the provider let nothing through for this
+ * part), 'cut' (it ran into the output limit before any entry was whole), 'format' (an answer, not a list).
+ */
+const whyNothing = result => (!String(result?.text ?? '').trim() ? 'empty' : result?.truncated ? 'cut' : 'format')
 
 const keyOf = name => name.replace(/\s+/g, '').toLowerCase()
 
@@ -533,6 +576,8 @@ export function createNovel({ store, load, save, serial, run, jobs, cutNote, fil
         stage: session.done < limit ? 'reading' : session.merged ? 'ready' : 'merging',
         toMerge: mergeBatches(session.notes.filter(note => !note.merged), mergeSize(parallelOf(session))).length,
         failed: session.failed ?? [],
+        // Why each skipped one gave nothing (whyNothing), by its number.
+        why: Object.fromEntries(Object.entries(session.why ?? {}).filter(([n]) => (session.failed ?? []).includes(Number(n)) || (session.redoMissed ?? []).includes(Number(n)))),
         entries,
         // 梗概: '' till it is asked for; `digestStale` when more was read since it was written.
         digest: session.digest ?? '',
@@ -618,17 +663,21 @@ export function createNovel({ store, load, save, serial, run, jobs, cutNote, fil
     return !ctx.signal.aborted
   }
 
-  /** A stretch's notes as the model gives them: a list, or null when it would not answer with one twice. */
+  /**
+   * A stretch's notes as the model gives them: { found: a list, or null when it would not answer with one twice,
+   * why: whyNothing of the last answer then }.
+   */
   async function extract(ctx, text, stretch, known) {
     const request = extractRequest(text.slice(stretch.from, stretch.to), stretch.title, known)
     let found = null
+    let why = 'format'
     // An answer that is no list is asked for once more; a stretch that will not read is left out and named.
     for (let attempt = 0; attempt < 2 && !found; attempt++) {
       const result = await ctx.call(request)
       found = readExtract(result.text)
-      if (!found && attempt === 1 && result.truncated) found = []
+      if (!found) why = whyNothing(result)
     }
-    return found
+    return { found, why }
   }
 
   // The names met most often first: with more of them than a request lists, those are the ones to keep to.
@@ -648,8 +697,9 @@ export function createNovel({ store, load, save, serial, run, jobs, cutNote, fil
       reading += 1
       tell()
       let found
+      let why
       try {
-        found = await extract(ctx, text, session.stretches[n - 1], knownOf(await load(NOVEL_ID)))
+        ;({ found, why } = await extract(ctx, text, session.stretches[n - 1], knownOf(await load(NOVEL_ID))))
       } finally {
         reading -= 1
       }
@@ -659,7 +709,11 @@ export function createNovel({ store, load, save, serial, run, jobs, cutNote, fil
           rereadStretch(draft.notes, n, found)
           draft.failed = (draft.failed ?? []).filter(at => at !== n)
           draft.redoMissed = (draft.redoMissed ?? []).filter(at => at !== n)
-        } else if (!(draft.failed ?? []).includes(n)) draft.redoMissed = [...new Set([...(draft.redoMissed ?? []), n])].sort((a, b) => a - b)
+          if (draft.why) delete draft.why[n]
+        } else {
+          draft.why = { ...(draft.why ?? {}), [n]: why }
+          if (!(draft.failed ?? []).includes(n)) draft.redoMissed = [...new Set([...(draft.redoMissed ?? []), n])].sort((a, b) => a - b)
+        }
         draft.merged = false
         // The 梗概 was written before this stretch read as it does now.
         if (draft.digest) draft.digestAt = null
@@ -699,9 +753,10 @@ export function createNovel({ store, load, save, serial, run, jobs, cutNote, fil
       tell()
     }
     const readStretch = async i => {
-      const found = await extract(ctx, text, session.stretches[i], knownOf(session))
+      const { found, why } = await extract(ctx, text, session.stretches[i], knownOf(session))
       session = await ctx.update(draft => {
         draft.ahead = { ...draft.ahead, [i]: found }
+        if (!found) draft.why = { ...(draft.why ?? {}), [i + 1]: why }
         while (draft.done < limit && draft.done in draft.ahead) {
           const notes = draft.ahead[draft.done]
           delete draft.ahead[draft.done]

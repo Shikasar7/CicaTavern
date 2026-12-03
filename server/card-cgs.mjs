@@ -4,9 +4,9 @@
 // cards/<id>/cgs/<groupId>-<6 hex>.<ext>, never renamed (a new picture is a new file), so the page keeps them cached.
 // Filled by hand in the visual novel's library, from a picture pack (card-bundle.mjs) or a card pack (card-pack.mjs).
 import { randomBytes } from 'node:crypto'
-import { copyFile, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { copyFile, mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import path from 'node:path'
-import { cgList, LISTED_GROUPS, normalizePlace, placeKeys } from '../web/shared/vn.js'
+import { cgList, LISTED_GROUPS, normalizePlace, placeKeys, usedCgs } from '../web/shared/vn.js'
 import { imageKind } from './appearance.mjs'
 import { httpError, newId, readJsonFile, writeJson } from './store.mjs'
 import { msg } from './i18n.mjs'
@@ -15,10 +15,23 @@ export const MAX_GROUPS = 200
 export const MAX_GROUP_PICTURES = 24
 export const MAX_CG_BYTES = 12 * 1024 * 1024
 // The groups offered each turn (shared/vn.js: the SillyTavern build lists them the same way).
-export { cgList, LISTED_GROUPS }
-const FILE = /^[\w-]{1,64}\.(png|jpg|webp)$/
+export { cgList, LISTED_GROUPS, usedCgs }
+// 动态 CG (plans/29): a group may hold short videos too, looped where they are shown.
+export const MAX_CG_VIDEO_BYTES = 100 * 1024 * 1024
+export const VIDEO_KINDS = ['mp4', 'webm']
+const FILE = /^[\w-]{1,64}\.(png|jpg|webp|mp4|webm)$/
 const ID = /^[\w-]{1,40}$/
-const TYPES = { jpg: 'image/jpeg', png: 'image/png', webp: 'image/webp' }
+const TYPES = { jpg: 'image/jpeg', png: 'image/png', webp: 'image/webp', mp4: 'video/mp4', webm: 'video/webm' }
+const maxBytes = kind => (VIDEO_KINDS.includes(kind) ? MAX_CG_VIDEO_BYTES : MAX_CG_BYTES)
+
+/** A CG's type from its first bytes: a picture's (appearance.mjs), mp4 (an ftyp box) or webm (EBML); '' for none. */
+export function cgKind(buffer) {
+  const picture = imageKind(buffer)
+  if (picture) return picture
+  if (buffer.length > 12 && buffer.subarray(4, 8).toString('latin1') === 'ftyp') return 'mp4'
+  if (buffer.length > 4 && buffer[0] === 0x1a && buffer[1] === 0x45 && buffer[2] === 0xdf && buffer[3] === 0xa3) return 'webm'
+  return ''
+}
 // 假动态 (web/game-look.js cgMotion): how a group's pictures move while shown. '' is still; calm, a slow push and breathing;
 // climax, the same with a shake and a white flash on its last picture.
 export const MOTIONS = ['calm', 'climax']
@@ -74,9 +87,9 @@ export function createCardCgs(store) {
   }
 
   async function writeImage(cardId, groupId, buffer) {
-    const kind = imageKind(buffer)
-    if (!['png', 'jpg', 'webp'].includes(kind)) throw httpError(400, msg`CG 要是 PNG、JPG 或 WebP`)
-    if (buffer.length > MAX_CG_BYTES) throw httpError(400, msg`CG 太大（最多 12MB）`)
+    const kind = cgKind(buffer)
+    if (!kind) throw httpError(400, msg`CG 要是 PNG、JPG、WebP，或者 MP4、WebM 短视频`)
+    if (buffer.length > maxBytes(kind)) throw httpError(400, VIDEO_KINDS.includes(kind) ? msg`CG 视频太大（最多 100MB）` : msg`CG 太大（最多 12MB）`)
     const file = `${groupId}-${randomBytes(3).toString('hex')}.${kind}`
     await mkdir(dir(cardId), { recursive: true })
     await writeFile(path.join(dir(cardId), file), buffer)
@@ -141,8 +154,8 @@ export function createCardCgs(store) {
   /** 存为 CG: a picture of a chat into one of the card's groups (`groupId`), or into a new one ({ name, note }). */
   async function keep(cardId, buffer, { groupId = '', name = '', note = '' } = {}) {
     // Looked at first: a new group is not left empty by a picture that cannot go in.
-    if (!['png', 'jpg', 'webp'].includes(imageKind(buffer))) throw httpError(400, msg`CG 要是 PNG、JPG 或 WebP`)
-    if (buffer.length > MAX_CG_BYTES) throw httpError(400, msg`CG 太大（最多 12MB）`)
+    if (!cgKind(buffer)) throw httpError(400, msg`CG 要是 PNG、JPG、WebP，或者 MP4、WebM 短视频`)
+    if (buffer.length > maxBytes(cgKind(buffer))) throw httpError(400, msg`CG 太大（最多 12MB）`)
     const id = groupId || (await add(cardId, { name, note })).group.id
     return addPicture(cardId, id, buffer)
   }
@@ -190,7 +203,7 @@ export function createCardCgs(store) {
         const id = same?.id ?? newId()
         const pictures = []
         for (const buffer of (item.pictures ?? []).slice(0, MAX_GROUP_PICTURES)) {
-          if (!['png', 'jpg', 'webp'].includes(imageKind(buffer)) || buffer.length > MAX_CG_BYTES) continue
+          if (!cgKind(buffer) || buffer.length > maxBytes(cgKind(buffer))) continue
           pictures.push({ file: await writeImage(cardId, id, buffer), at: new Date().toISOString() })
         }
         if (!pictures.length) continue
@@ -215,6 +228,18 @@ export function createCardCgs(store) {
     }
   }
 
+  /** Where a picture or video is on disk, for sending it in pieces without reading it whole (http.mjs sendPiece). */
+  async function pictureFile(cardId, file) {
+    if (!ID.test(cardId) || !FILE.test(file)) return null
+    const at = path.join(dir(cardId), file)
+    try {
+      const info = await stat(at)
+      return info.isFile() ? { file: at, size: info.size, type: TYPES[file.split('.').pop()] } : null
+    } catch {
+      return null
+    }
+  }
+
   /** A newer version of a card takes the older one's CG (http.mjs, as scenes.inherit). */
   async function inherit(fromId, toId) {
     const groups = await readCgs(store.dirs, fromId)
@@ -228,12 +253,12 @@ export function createCardCgs(store) {
     await writeJson(listFile(toId), { groups })
   }
 
-  return { list: view, read, add, update, addPicture, keep, removePicture, remove, bring, readPicture, inherit, dir, FILE }
+  return { list: view, read, add, update, addPicture, keep, removePicture, remove, bring, readPicture, pictureFile, inherit, dir, FILE }
 }
 
 /** A picture from the page: a data URL. */
 function decode(image) {
-  const match = /^data:image\/(?:png|jpeg|webp);base64,([A-Za-z0-9+/=]+)$/.exec(String(image ?? ''))
-  if (!match) throw httpError(400, msg`CG 要是 PNG、JPG 或 WebP`)
+  const match = /^data:(?:image\/(?:png|jpeg|webp)|video\/(?:mp4|webm));base64,([A-Za-z0-9+/=]+)$/.exec(String(image ?? ''))
+  if (!match) throw httpError(400, msg`CG 要是 PNG、JPG、WebP，或者 MP4、WebM 短视频`)
   return Buffer.from(match[1], 'base64')
 }

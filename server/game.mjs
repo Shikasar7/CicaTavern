@@ -7,12 +7,14 @@ import { randomBytes } from 'node:crypto'
 import { copyFile, mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { imageKind } from './appearance.mjs'
-import { replyMarks } from '../web/shared/game/marks.js'
-import { AID_BONUS, ATTRIBUTES, ATTRIBUTE_POINTS, AVERAGE, DEFAULT_WORDS, EFFECTS, STRENGTHS, WORD_KEYS, applyOps, attributeNames, cleanKit, cleanRulebook, fieldedOf, joinedByTable, keptSheet, kitBook, rulesOn, sanityWord, settleReply, sheetOf, sheetOnPath, wordFor } from '../web/shared/game/sheet.js'
+import { replyMarks, sparMark } from '../web/shared/game/marks.js'
+import { AID_BONUS, ATTRIBUTES, ATTRIBUTE_POINTS, AVERAGE, DEFAULT_WORDS, EFFECTS, STRENGTHS, WORD_KEYS, applyOps, attributeNames, cleanKit, cleanRulebook, fieldedOf, joinedByTable, keptSheet, kitBook, rulesOn, sanityWord, settleReply, sheetOf, sheetOnPath, untouchedMarks, wordFor } from '../web/shared/game/sheet.js'
 import { cleanGear, foeAddsAsk, formsAsk, gearAsk, gearSortAsk, modulesAsk, perksAsk, skillsAsk } from '../web/shared/game/growth.js'
 import { natureOf, talentOf } from '../web/shared/game/raise.js'
-import { cleanFoeAdds } from '../web/shared/game/battle.js'
+import { cleanFoeAdds, holdWords } from '../web/shared/game/battle.js'
 import { BINDABLE, fitsField } from '../web/shared/game/bindings.js'
+import { holdsAsk } from '../web/shared/game/plight.js'
+import { heroesOn, swapWrites, switchedTo } from '../web/shared/game/heroes.js'
 import { randomFrom, seedOf } from '../web/shared/game/dice.js'
 import { TIER_TABLE, cleanPick } from '../web/shared/game/start.js'
 import { stateTime, storyDay } from '../web/shared/vn.js'
@@ -21,7 +23,8 @@ import { msg } from './i18n.mjs'
 
 const RULES_EVERY = 8
 // What the helper may bind when it sets a card up: whose the party's table is, is the author's to say (a table of people is easily taken for one).
-const SUGGESTED = BINDABLE.filter(field => field !== 'party')
+// 群像's two are the card's own layout, nothing to guess at.
+const SUGGESTED = BINDABLE.filter(field => !['party', 'heroes', 'hero'].includes(field))
 // Turns without a fight before the next set of choices must offer one, by the card's 战斗频率.
 const FIGHT_EVERY = { rare: 8, normal: 4, often: 2 }
 const FIGHT_REMINDER = {
@@ -103,7 +106,11 @@ const leadRule = words => `- ${LEAD_TOLD}：打起来是${wordFor({ words }, 'pa
 const TAME_TOLD = '打赢以后可以收服'
 const TAME_RULE = `- ${TAME_TOLD}：玩家在战斗结束时可以试着把打倒的敌人（首领除外）收为同伴，成不成由应用掷骰决定，<战斗结果> 会告诉你。收服成功的已经入队，不用再写 【同伴|加入】；你也不要自己写谁被收服了。`
 
-function rulesBlock(pausing, bound, fights, foes, ranks, sanity, party, words = {}, grows = false, forms = null, lead = false, tame = false) {
+// 群像 (plans/30): told to a story with more than one hero. The words are how a copy of the rules is known to have it.
+const HEROES_TOLD = '群像故事'
+const HEROES_RULE = `- 这是${HEROES_TOLD}：玩家轮流扮演几位主角，游戏状态里的「视角」写着现在扮的是谁，这些规则里的「玩家」就是这一位，数值和背包也是这一位的。不在一处的主角这一轮不出场，不要替他们行动。一条线告一段落、该换到另一位时，可以在正文最后写 【视角|切换|名号】，一般由玩家自己切换，切过以后 <本轮操作> 会告诉你。两位主角走到一处、决定同行时写 【同伴|加入|名号】，分开各走各的写 【同伴|离开|名号】。`
+
+function rulesBlock(pausing, bound, fights, foes, ranks, sanity, party, words = {}, grows = false, forms = null, lead = false, tame = false, heroes = false) {
   const grace = wordFor({ words }, 'grace')
   const mind = wordFor({ words }, 'mind')
   const stop = pausing
@@ -128,6 +135,7 @@ function rulesBlock(pausing, bound, fights, foes, ranks, sanity, party, words = 
     ...(forms ? [formsRule(forms, words)] : []),
     ...(fights && lead ? [leadRule(words)] : []),
     ...(fights && tame ? [TAME_RULE] : []),
+    ...(heroes ? [HEROES_RULE] : []),
     `- ${marksLine(bound, ranks, grace)}。这些标记玩家看不到。`,
     '- 收到 <本轮操作> 时，那些变化已经算过了，不用再写标记。',
     `- 收到 <检定结果>${fights ? ' 或 <战斗结果>' : ''} 时按它写，不要改写成败。失败也要让故事往前走：受伤、暴露、错过机会，不要写成什么都没发生。`,
@@ -150,7 +158,14 @@ function marksLine(bound, ranks, grace = wordFor({}, 'grace')) {
 /** What is holding the player back, for the model, in the card's words: 扭伤左脚（灵巧，还有 3 天）. */
 function ailsLine(sheet, words = {}) {
   const statName = id => (ATTRIBUTES.some(item => item.id === id) ? wordFor({ words }, id) : '所有行动')
-  return (sheet.conditions ?? []).map(item => `${item.name}（${statName(item.stat)}，还有 ${item.days} 天）`).join('、')
+  return (sheet.conditions ?? []).map(item => `${item.name}（${statName(item.stat)}，${item.stacks ? `第${item.stacks}层，` : ''}还有 ${item.days} 天）`).join('、')
+}
+
+/** 印记 (plans/29), for the model: how deep, and the marks that are its to write. */
+function brandsLine(sheet) {
+  const brands = (sheet.brands ?? []).filter(item => item.layers > 0)
+  if (!brands.length) return ''
+  return `印记：${brands.map(item => `${item.name} ${item.layers} 层`).join('、')}（不会自己消退。玩家自己主动迎合、求败，或者主动去找留下它的人时写 【印记|沉沦|名字】；剧情里真的净化掉一层时写 【印记|淡去|名字】；被动的不算）`
 }
 
 /** The party, for the model: who fights beside the player, and who is with them but not in it. */
@@ -166,17 +181,26 @@ function partyLine(sheet, words) {
   }), ...(box.length ? [`寄养着、不在身边的：${box.join('、')}`] : [])].join('、')
 }
 
-function sheetLine(sheet, rank, words = {}, perks = [], gear = [], forms = null) {
+/** 群像: who the player is now, and where the others are: 视角：玩家现在扮演林青；其他主角：苏晚（同行）、顾长安（不在一处：云渡集、云阙）. */
+function heroesLine(heroes) {
+  if (!heroes) return ''
+  const others = heroes.others.map(one => `${one.name}（${one.together ? '同行' : `不在一处${one.where.length ? `：${one.where.join('、')}` : ''}`}）`)
+  return `视角：玩家现在扮演${heroes.now}${others.length ? `；其他主角：${others.join('、')}` : ''}`
+}
+
+function sheetLine(sheet, rank, words = {}, perks = [], gear = [], forms = null, heroes = null) {
   const things = sheet.things.map(thing => (thing.count > 1 ? `${thing.name}×${thing.count}` : thing.name)).join('、')
   const party = partyLine(sheet, words)
   const quests = sheet.quests.filter(quest => quest.status === 'new').map(quest => quest.title).join('、')
   const ails = ailsLine(sheet, words)
   const parts = [
+    heroesLine(heroes),
     `${wordFor({ words }, 'life')} ${sheet.life}/${sheet.maxLife}（${LIFE_WORDS.find(([share]) => sheet.life >= sheet.maxLife * share)[1]}）`,
     sheet.sanity === undefined ? '' : `理智 ${sheet.sanity}/${sheet.maxSanity}（${sanityWord(sheet)}）`,
     rank ? `等级：${rank}` : '',
     ATTRIBUTES.map(item => `${wordFor({ words }, item.id)} ${sheet.attributes[item.id]}`).join('、'),
     ails ? `异常：${ails}` : '',
+    brandsLine(sheet),
     // 天赋 by name only: what they do is the rules' to count, the story's to show.
     perks.length ? `${wordFor({ words }, 'perk')}：${perks.join('、')}（已经练成的本事，叙述里可以体现）` : '',
     gear.length ? `装备着：${gear.join('、')}` : '',
@@ -217,7 +241,54 @@ function caughtWords({ rank, type, level, nature, talent }) {
   return `它是${rank ? `${rank}，` : ''}${type ? `${type}系，` : ''}${level} 级${own ? `，性格${own}` : ''}${talentOf(talent) ? `，资质${talentOf(talent).name}` : ''}${rank ? `；变量里记它的阶位和属性照这里写` : ''}。`
 }
 
+// 缠斗 (plans/29): how each one ended, in the story's words.
+const HOLD_ENDS = { escape: '玩家挣脱了', fall: '玩家沦陷了', subdue: '把对方降服了', broke: '对方挣脱了', down: '对方倒下了，缠斗就此结束', '': '' }
+const LAYERS = ['', '一', '二', '三']
+
+/** What the 缠斗 of a fight were, for the model to write from: each one, how deep, how it ended, and what it left. */
+function holdLines(battle) {
+  if (!battle.holds?.length) return []
+  const kind = item => holdWords(item.kind, battle.plain).name
+  return [
+    ...battle.holds.map(item => (item.to
+      ? `缠斗：玩家用「${item.name}」（${kind(item)}）制住了${item.to}，进到第${LAYERS[item.depth]}层，${HOLD_ENDS[item.end] || '还没分出结果'}。`
+      : `缠斗：${item.by}用「${item.name}」（${kind(item)}）缠住了玩家，进到第${LAYERS[item.depth]}层，${HOLD_ENDS[item.end] || '还没分出结果'}。${item.say ? `这一层的样子：${item.say.replace(/\{\{user\}\}/gi, '玩家')}` : ''}`)),
+    battle.gave ? `其中玩家有 ${battle.gave} 次自己放弃了挣扎，是主动迎合，写出来。` : '',
+    // 切磋: it stopped there, and left nothing.
+    battle.fell ? (battle.spar ? '玩家在第三层沦陷，这场切磋输了：写出这一幕，但切磋点到为止，事后不留处境、印记或伤势。' : `玩家在第三层沦陷，这一仗输了：写出沉沦的这一幕，之后玩家带着「${battle.fell.after}」（已经记进异常，不用再写标记）。`) : '',
+    battle.brand ? `这一败在玩家身上留下的「${battle.brand}」又深了一层（不会自己消退），后文可以让人看出来。` : '',
+    battle.subdued?.length ? `被玩家降服的：${battle.subdued.join('、')}。写出对方认输、被制住的样子；问话、收为同伴还是放走，看玩家接下来怎么选。` : '',
+    battle.plain ? '缠斗按不带情色的写法写：压制、点穴、缴械、受制于人，不写身体上的亲密。' : '',
+  ]
+}
+
+// 切磋 (encounter.js sparResult): how it ended, and what it was worth that day.
+const SPAR_ENDS = { won: '玩家赢了', lost: '玩家输了', fled: '玩家先收了手' }
+const SPAR_WORTH = {
+  first: '这是今天第一场切磋，玩家从中有所长进（经验已经算过）。',
+  again: '今天已经切磋过了，这一场不再长经验：可以让对手或旁人提一句今天就到这里。',
+  plain: '',
+}
+
+/** A 切磋 as the model is told it: a bout between friends that stopped short and left nothing behind. */
+function sparBlock(battle) {
+  if (battle.over === 'story') return `<战斗结果>\n玩家和${battle.foes}没有切磋下去，这一段由你按剧情写，气氛照旧友好。\n</战斗结果>`
+  const used = Object.entries(battle.used).map(([name, count]) => (count > 1 ? `${name} ×${count}` : name)).join('、')
+  const lines = [
+    `这是一场切磋，点到为止：${SPAR_ENDS[battle.over]}，${battle.rounds} 回合。对手：${battle.foes}。`,
+    battle.commanded ? '玩家在后面指挥，没有亲自动手。' : battle.skills.length ? `玩家用过 ${battle.skills.join('、')}。` : '',
+    used ? `用掉 ${used}。` : '',
+    battle.party?.length ? `一起上场的同伴：${battle.party.map(member => member.name).join('、')}。` : '',
+    ...holdLines(battle),
+    SPAR_WORTH[battle.spar] ?? '',
+    '切磋只是过招，收手时双方都没有真的受伤，也没有留下任何后果（伤势、处境、印记都没有），玩家的状态和切磋前一样。写收手的那一刻和之后的气氛：互相点评、看出对方的长短、交情更近一步。不要写战利品，不要写谁被俘、重伤或结下仇怨。',
+    '数值已结算，不要改写胜负。从收手这一刻接着写，不用逐回合复述。',
+  ]
+  return `<战斗结果>\n${lines.filter(Boolean).join('\n')}\n</战斗结果>`
+}
+
 function battleBlock(battle, words = {}) {
+  if (battle.spar) return sparBlock(battle)
   const life = wordFor({ words }, 'life')
   // One the player could not have won: how they come out of it is the story's, but not as the winner.
   if (battle.over === 'story' && battle.beyond) return `<战斗结果>\n玩家没有硬打（${battle.foes}）。对手比玩家强得多，硬打赢不了：这一段由你按剧情写，玩家是脱身了、被放过了、被擒了，还是付出了什么代价，你来决定，但不要写成玩家打赢了。\n</战斗结果>`
@@ -236,6 +307,7 @@ function battleBlock(battle, words = {}) {
     // What was cured in the fight is gone from the status line; said here too, or the story goes on limping.
     battle.cured?.length ? `战斗里玩家解除了：${battle.cured.join('、')}。它已经好了，后文不要再写玩家受它影响。` : '',
     battle.shock ? '这样的敌人超出了玩家的理解，理智已经扣过了，不用再写 【理智】。' : '',
+    ...holdLines(battle),
     battle.over === 'lost' ? '写战败的后果：受伤、被俘、被救、失去东西都可以，故事接着走，不算结束。' : battle.over === 'won' ? `${SPOILS[battle.worth] ?? SPOILS.small}${battle.worth && battle.worth !== 'small' ? SPOILS_KEPT : ''}` : '玩家脱身了，敌人还在：写这次交手让玩家知道了什么（对方的路数、弱点、来历），或者之后会有什么麻烦找上门。伤已经算过了，不要再给玩家加新的异常。',
     '数值已结算，不要再改这些数值，不要改写胜负。从战斗结束这一刻接着写，不用逐回合复述。',
   ]
@@ -261,9 +333,11 @@ function foeToBring(foes, turns, spot) {
 // The mark with what goes in it said, and an example: the format alone (敌人×数量:档位) was copied as it is.
 const FIGHT_MARK = '【战斗|对手的名字×人数:档位】（比如 【战斗|楚子苓:普通】、【战斗|灰狼×2:杂兵|狼王:精英】，写真实的名字，一个人不用写×1）'
 
-function turnAsks({ fights, fightRate, foes, wantsFight, mayFight, own, safe, battle, spot }, turns) {
+function turnAsks({ fights, fightRate, foes, wantsFight, mayFight, own, safe, battle, spot, spar }, turns) {
   const asks = []
-  if (wantsFight) asks.push(`玩家这一轮要动手：先写一两句开打的场面，再写 ${FIGHT_MARK} 结束回复，不要自己写打斗的过程和结果。`)
+  // 切磋 asked for from the card's page (CicaTavern.spar): the server puts the mark on if the reply leaves it out.
+  if (spar) asks.push(`玩家想找${spar}切磋一场，点到为止：先写一两句双方见礼、摆开架势的场面，再写 ${sparMark(spar)} 结束回复，标记后面什么都不写，不要自己写切磋的过程和结果。`)
+  else if (wantsFight) asks.push(`玩家这一轮要动手：先写一两句开打的场面，再写 ${FIGHT_MARK} 结束回复，不要自己写打斗的过程和结果。`)
   else if (mayFight) asks.push(`如果玩家这一轮是在对人动手：先写一两句开打的场面，再写 ${FIGHT_MARK} 结束回复，不要自己写打斗的过程和结果。不是的话这条作废，也不要为此安排敌人。`)
   else if (fights && !battle && turnsSinceFight(turns) >= FIGHT_EVERY[fightRate]) {
     const foe = foeToBring(foes, turns, spot)
@@ -285,15 +359,15 @@ function lookBack(bound, sheet) {
  * @param rules - { sheet, rank, ranks, pausing, fights, fightRate, foes, check, battle, lines, bound, wantsFight, mayFight, own, safe, spot } (engine.mjs gameTurn).
  * @param turns - the turns the model will read: from the latest compaction, hidden ones left out.
  */
-export function gamePrompt({ sheet, rank = '', ranks = [], pausing, fights = false, fightRate = 'normal', foes = [], check, battle = null, lines = [], bound = [], wantsFight = false, mayFight = false, own = false, safe = false, spot = '', companions = false, words = {}, perks = [], grows = false, gear = [], forms = null, lead = false, tame = false }, turns) {
+export function gamePrompt({ sheet, rank = '', ranks = [], pausing, fights = false, fightRate = 'normal', foes = [], check, battle = null, lines = [], bound = [], wantsFight = false, mayFight = false, own = false, safe = false, spot = '', companions = false, words = {}, perks = [], grows = false, gear = [], forms = null, lead = false, tame = false, plain = false, spar = '', heroes = null }, turns) {
   // A party is told of where there are fights for it: the card has companions, or someone has joined.
   const sent = turns.filter(node => node.role === 'user').map(node => node.prompt ?? '')
   // A copy from before fights were on, or before they could be on a choice, says nothing of them.
   const party = fights && (companions || (sheet.party?.length ?? 0) > 0)
-  const haveRules = sent.slice(-RULES_EVERY).some(prompt => prompt.includes(RULES_OPEN) && prompt.includes(OWN_ACTIONS) && (!fights || (prompt.includes(FIGHTS_TOLD) && prompt.includes(OPENING_TOLD))) && (!party || prompt.includes(PARTY_TOLD)) && (!forms || prompt.includes(FORMS_TOLD)) && (!(fights && lead) || prompt.includes(LEAD_TOLD)) && (!(fights && tame) || prompt.includes(TAME_TOLD)) && (!Object.keys(attributeNames({ words })).length || prompt.includes(attributesLine(words))))
-  const line = sheetLine(sheet, rank, words, perks, gear, forms)
+  const haveRules = sent.slice(-RULES_EVERY).some(prompt => prompt.includes(RULES_OPEN) && prompt.includes(OWN_ACTIONS) && (!fights || (prompt.includes(FIGHTS_TOLD) && prompt.includes(OPENING_TOLD))) && (!party || prompt.includes(PARTY_TOLD)) && (!forms || prompt.includes(FORMS_TOLD)) && (!(fights && lead) || prompt.includes(LEAD_TOLD)) && (!(fights && tame) || prompt.includes(TAME_TOLD)) && (!heroes || prompt.includes(HEROES_TOLD)) && (!Object.keys(attributeNames({ words })).length || prompt.includes(attributesLine(words))))
+  const line = sheetLine(sheet, rank, words, perks, gear, forms, heroes)
   const lastLine = sent.flatMap(prompt => prompt.match(SHEET_LINE) ?? []).at(-1)
-  const parts = [haveRules ? '' : rulesBlock(pausing, bound, fights, foes, ranks, sheet.sanity !== undefined, party, words, grows, forms, lead, tame), lastLine === line ? '' : line, lines.length ? `<本轮操作>${lines.join('；')}</本轮操作>` : '', check ? checkBlock(check) : '', battle ? battleBlock(forms?.story?.length ? { ...battle, story: forms.story } : battle, words) : '', turnAsks({ fights, fightRate, foes, wantsFight, mayFight, own, safe, battle, spot }, turns)]
+  const parts = [haveRules ? '' : rulesBlock(pausing, bound, fights, foes, ranks, sheet.sanity !== undefined, party, words, grows, forms, lead, tame, Boolean(heroes)), lastLine === line ? '' : line, lines.length ? `<本轮操作>${lines.join('；')}</本轮操作>` : '', check ? checkBlock(check) : '', battle ? battleBlock({ ...battle, ...(forms?.story?.length ? { story: forms.story } : {}), ...(plain && battle.holds ? { plain: true } : {}) }, words) : '', turnAsks({ fights, fightRate, foes, wantsFight, mayFight, own, safe, battle, spot, spar }, turns)]
   return {
     text: parts.filter(Boolean).join('\n\n'),
     reminder: !haveRules ? lookBack(bound, sheet) : `${pausing ? `行动结果不确定时写 【检定】 标记并结束回复；${fights ? '躲不掉的打斗写 【战斗】 标记并结束回复；' : ''}` : ''}行动选项里挑 1 到 2 个有风险的，行尾加 【检定|属性|DC数字】，成功的收获要比其余选项多；${fights ? FIGHT_REMINDER[fightRate] : ''}${bound.includes('things') ? '' : '得失写 【获得】【失去】，'}见之前的游戏规则。${lookBack(bound, sheet)}`,
@@ -312,10 +386,28 @@ export function settledSheet(book, path, userNode, replyText, state) {
   const newDay = storyDay([{ text: replyText, time: stateTime(state) }], before).day > before.day
   const fought = Boolean(userNode.battle) && userNode.battle.over !== 'story'
   const marks = replyMarks(replyText)
-  const settled = sheetOf(book, settleReply(sheet, marks, { bound: Object.keys(book.bindings), spent, newDay, fought, ranks: book.ranks, book, seed: userNode.id }), state)
+  // 处境 and 印记 the reply's own update left as the turn began are as the reply settled them (one worn off, a
+  // 【印记|沉沦】), not read back from the variable: engine.mjs writes them there (marksWrites).
+  const replied = settleReply(sheet, marks, { bound: Object.keys(book.bindings), spent, newDay, fought, ranks: book.ranks, book, seed: userNode.id })
+  // 群像: a reply that turned to another of the heroes (heroMarkWrites moved the variables) is weighed against how that
+  // one began the turn: the variables are theirs now.
+  const began = sheet.hero && replied.hero && replied.hero !== sheet.hero ? switchedTo(sheet, book, replied.hero) ?? sheet : sheet
+  const settled = sheetOf(book, replied, state, { keep: untouchedMarks(book, began, state) })
   // Whom the player or the story sent away this turn stays away, whatever the table came to say.
   const left = [...marks.filter(mark => mark.kind === 'party' && mark.act === 'leave'), ...(userNode.gameOps ?? []).filter(op => op.op === 'party' && op.act === 'leave')].map(one => one.name)
   return keptSheet(joinedByTable(settled, book, path.at(-1).state, state, left, userNode.id))
+}
+
+/**
+ * 群像: a reply that turned the story to another of the heroes (【视角|切换|名号】) has the card's variables moved with
+ * it, as a switch from the 游戏菜单 does before the reply: written over what the reply left, before the sheet is read.
+ * @param path - the story up to the reply before.
+ */
+export function heroMarkWrites(book, path, userNode, replyText, state) {
+  if (!heroesOn(book)) return []
+  const { sheet } = applyOps(sheetOf(book, sheetOnPath(path), path.at(-1).state), book, userNode.gameOps ?? [])
+  const settled = settleReply(sheet, replyMarks(replyText).filter(mark => mark.kind === 'view' || mark.kind === 'party'), { book })
+  return settled.hero && sheet.hero && settled.hero !== sheet.hero ? swapWrites(book, state, settled.hero) : []
 }
 
 /** Whether the player's own words start a fight. */
@@ -348,13 +440,13 @@ theme 从 ${THEMES.join('、')} 选最接近的一个（${THEME_WORDS}），不�
 words 是这个世界对这些东西的叫法，和默认一样就不写，每个最多 ${8} 个字：${WORD_KEYS.map(key => `${key}（默认${DEFAULT_WORDS[key]}）`).join('、')}。四个属性只改名字，意思不变：body 管力气、耐力、硬抗，grace 管速度、身手、潜行，mind 管智力、感知、意志，charm 管交涉、说服、羁绊。minion、normal、elite、boss 是四档敌人。比如怪兽养成的卡可以是 {"body":"力量","grace":"速度","mind":"智力","charm":"羁绊","life":"HP","skill":"必杀技","party":"伙伴","minion":"野生"}。
 attributes 是${ATTRIBUTES.map(item => `${item.id}（${item.name}）`).join('、')}，常人 ${AVERAGE}，比 ${AVERAGE} 多出来的加起来不超过 ${ATTRIBUTE_POINTS} 点，贴合玩家的身份。
 ${skillsAsk()}
-things 是开局带的 0 到 5 样东西，type 从 ${EFFECTS.join('、')} 选（tame 是收服道具，只在这个世界能收服敌人时写，size 是 large 的必定成功，开局不给），size 是 ${STRENGTHS.join('、')}。${gearAsk()}foes 写这个世界常见的 2 到 6 种敌人。${foeAddsAsk()}
+things 是开局带的 0 到 5 样东西，type 从 ${EFFECTS.join('、')} 选（tame 是收服道具，只在这个世界能收服敌人时写，size 是 large 的必定成功，开局不给），size 是 ${STRENGTHS.join('、')}。${gearAsk()}foes 写这个世界常见的 2 到 6 种敌人。${foeAddsAsk()}${holdsAsk()}
 companions 是会和玩家一起打架的固定同伴（宠物、伙伴怪兽也算），从卡里的主要角色选 0 到 3 个，属性同样按常人 ${AVERAGE}、多出来的不超过 ${ATTRIBUTE_POINTS} 点，按人设分（身手快的灵巧高，会治疗的带 heal 技能），技能 1 到 3 个；start 写开局是否已经同行。玩家独自行动的卡写 []。
 ranks 是这个世界明确的等级，从低到高，比如炼气、筑基、金丹，铜牌、银牌、金牌，或者成长期、成熟期、完全体，只写大的等级，不写初期中期后期；没有明确等级就写 []。rankSpan：差一级就打不过的写 wide（境界），差几级才打不过的写 narrow（段位、军衔）。
 ${perksAsk()}
 ${formsAsk()}
 ${modulesAsk()}
-bindings 把这张卡已有的变量对到规则字段，字段有 ${SUGGESTED.join('、')}（things 背包，quests 任务，rank 是写成文字的等级，其余是数字）。只对玩家自己的变量，没把握就不写。${variables ? `\n\n这张卡的变量：\n${variables}` : '这张卡没有变量，bindings 写 {}。'}
+bindings 把这张卡已有的变量对到规则字段，字段有 ${SUGGESTED.join('、')}（things 背包，quests 任务，rank 是写成文字的等级，money2 是第二种钱、比如修仙卡在银两之外的灵石，其余是数字）。只对玩家自己的变量，没把握就不写。${variables ? `\n\n这张卡的变量：\n${variables}` : '这张卡没有变量，bindings 写 {}。'}
 
 角色卡：
 ${story}`

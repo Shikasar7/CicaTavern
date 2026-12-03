@@ -1,0 +1,90 @@
+// 界面图 (plans/31): a card's pictures by name for its own interface (an item's icon in its 市集, a banner of its
+// 本命剑). cards/<id>/images.json is { images: { name: file } }; the pictures are cards/<id>/images/img-<12 hex>.<ext>,
+// never renamed (a new picture is a new file), so they are served cached for good like the skills' pictures.
+// They arrive with a card pack (card-pack.mjs, the whole set at once: a newer pack's set takes the place of the
+// older one), go with an export, go to a newer version of the card (http.mjs, as scenes.inherit), and reach the card's
+// frames by name (shared/frame-assets.js). Names and limits: shared/card-images.js.
+import { randomBytes } from 'node:crypto'
+import { copyFile, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises'
+import path from 'node:path'
+import { imageKind } from './appearance.mjs'
+import { readJsonFile, writeJson } from './store.mjs'
+import { IMAGE_FILE, MAX_CARD_IMAGES, MAX_IMAGE_BYTES, cleanImageIndex, cleanImageName } from '../web/shared/card-images.js'
+
+const TYPES = { jpg: 'image/jpeg', png: 'image/png', webp: 'image/webp' }
+
+/** images.json read as it is in the folder, without the card: { name: file }. */
+export async function readCardImages(dirs, cardId) {
+  const value = await readJsonFile(path.join(dirs.cards, cardId, 'images.json'), null).catch(() => null)
+  return cleanImageIndex(value?.images)
+}
+
+export function createCardImages(store) {
+  const listFile = cardId => path.join(store.dirs.cards, cardId, 'images.json')
+  const dir = cardId => path.join(store.dirs.cards, cardId, 'images')
+  const locks = new Map()
+  const alone = (cardId, fn) => {
+    const run = (locks.get(cardId) ?? Promise.resolve()).then(fn)
+    locks.set(cardId, run.catch(() => {}))
+    return run
+  }
+
+  /** { name: file } of a card's pictures. */
+  async function list(cardId) {
+    await store.getCard(cardId)
+    return readCardImages(store.dirs, cardId)
+  }
+
+  /**
+   * A whole set in place of the one the card has: [{ name, data }] → how many were kept. A picture that is no PNG,
+   * JPG or WebP, too big, or nameless is passed over; of two with one name, the first; past MAX_CARD_IMAGES, none.
+   * The older set's files go.
+   */
+  function replace(cardId, entries) {
+    return alone(cardId, async () => {
+      const images = {}
+      let count = 0
+      await mkdir(dir(cardId), { recursive: true })
+      for (const entry of Array.isArray(entries) ? entries : []) {
+        if (count >= MAX_CARD_IMAGES) break
+        const name = cleanImageName(entry?.name)
+        if (!name || Object.hasOwn(images, name)) continue
+        // { data } or { read }: a card pack's, read only now, one at a time.
+        const data = typeof entry?.read === 'function' ? await entry.read() : entry?.data
+        if (!Buffer.isBuffer(data) || data.length > MAX_IMAGE_BYTES) continue
+        const kind = imageKind(data)
+        if (!TYPES[kind]) continue
+        const file = `img-${randomBytes(6).toString('hex')}.${kind}`
+        await writeFile(path.join(dir(cardId), file), data)
+        images[name] = file
+        count++
+      }
+      await writeJson(listFile(cardId), { images })
+      // What the older set had, and anything else in the folder, is not kept.
+      const keep = new Set(Object.values(images))
+      for (const name of await readdir(dir(cardId)).catch(() => [])) if (!keep.has(name)) await rm(path.join(dir(cardId), name), { force: true })
+      return count
+    })
+  }
+
+  /** One picture's bytes and type, or null. */
+  async function readPicture(cardId, file) {
+    if (!IMAGE_FILE.test(file)) return null
+    try {
+      return { data: await readFile(path.join(dir(cardId), file)), type: TYPES[file.split('.').pop()] }
+    } catch {
+      return null
+    }
+  }
+
+  /** A newer version of a card takes the older one's pictures (until a pack of its own brings a set). */
+  async function inherit(fromId, toId) {
+    const images = await readCardImages(store.dirs, fromId)
+    if (!Object.keys(images).length) return
+    await mkdir(dir(toId), { recursive: true })
+    for (const file of Object.values(images)) await copyFile(path.join(dir(fromId), file), path.join(dir(toId), file)).catch(() => {})
+    await writeJson(listFile(toId), { images })
+  }
+
+  return { list, replace, readPicture, inherit, dir }
+}

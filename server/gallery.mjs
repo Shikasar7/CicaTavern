@@ -9,7 +9,8 @@ import { msg } from './i18n.mjs'
 import { crcOf, zipParts } from './update/zip.mjs'
 import { dropImage } from './draw-history.mjs'
 
-const FILE = /^[\w-]{1,80}\.(png|jpg|jpeg|webp)$/
+// The card's CG may be a short video (动态 CG, card-cgs.mjs): listed, exported and deleted like a picture.
+const FILE = /^[\w-]{1,80}\.(png|jpg|jpeg|webp|mp4|webm)$/
 // At most this many in one export, and this many bytes (the pictures are held in memory until the zip is fetched).
 const MAX_EXPORT = 2000
 const MAX_EXPORT_BYTES = 600 * 1024 * 1024

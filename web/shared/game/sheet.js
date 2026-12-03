@@ -3,7 +3,8 @@
 // one in `node.game`, as it keeps `state`, so branches, rollbacks and saves need nothing of their own.
 // Only the rules write it, and only when a reply is made; the model and a card's scripts cannot reach it.
 import { bagChanged, bagItems, cleanBindings, numberAt, numberWrite, partyRows, questsAt } from './bindings.js'
-import { DEFAULT_SKILLS, SKILLS, cleanAdds, cleanFoeAdds, cleanTune, skillKindOf } from './battle.js'
+import { DEFAULT_SKILLS, SKILLS, cleanAdds, cleanFoeAdds, cleanHolds, cleanSkillHold, cleanTune, skillKindOf } from './battle.js'
+import { branded, brandsRead, brandsView, fallsView, plightAdded, plightEased, plightRead, plightView } from './plight.js'
 import { ailsOn, chanceOf, clampDc, judge, modifierOf, rollD20, seedOf, worstAil } from './dice.js'
 import { GEAR_SLOTS, PLAYER_FORMS, PRACTICE_DC, cleanGear, gearOf, practiceNeeds } from './growth.js'
 import { SKIP_POINTS, bigsOwed, bonusOf, canTake, checkBonus, cleanGrowth, cleanPerks, fightBonus, grownMost, growsOn, perkFor, perkOf, perksOn, perksOwed, skillGrowth } from './growth.js'
@@ -12,6 +13,7 @@ import { RAISED_MOST, cleanForms, cleanSpecies, fightOnly, formAt, formForFight,
 import { bondOf, bondPointsOf, everyGives, levelPointsOf, perkEveryOf, rankRestores } from './growth.js'
 import { STEPS_PER_RANK, levelOfRank, rankAt, rankPower } from './rank.js'
 import { getPath, unwrap } from '../vars.js'
+import { FIGHT_FIELDS, MAX_HEROES, castIn, cleanHeroFields, heroBindings, heroMember, heroSheet, heroesOn, memberRecord, recordOf, rosterOf, selfRoot, storyKeys, swapWrites, switchedTo, withWrites } from './heroes.js'
 
 export const LEVELS = ['off', 'light', 'full']
 export const DIFFICULTIES = ['easy', 'normal', 'hard']
@@ -37,9 +39,10 @@ export const ATTRIBUTES = [
  * Only words: the numbers, the marks and what is kept do not change. The four attributes by their ids, then the rest.
  */
 // 装备: the three places a thing is worn (`trinket` is the slot the rules call charm: that word is an attribute's here) and the four rarities.
-export const WORD_KEYS = ['body', 'grace', 'mind', 'charm', 'life', 'minion', 'normal', 'elite', 'boss', 'skill', 'bag', 'experience', 'party', 'perk', 'weapon', 'armour', 'trinket', 'common', 'fine', 'rare', 'epic', 'form', 'evolve']
+// `money` and `money2`: the two kinds of money a card may keep in its variables (bindings), by its own names for them.
+export const WORD_KEYS = ['body', 'grace', 'mind', 'charm', 'life', 'minion', 'normal', 'elite', 'boss', 'skill', 'bag', 'experience', 'party', 'perk', 'weapon', 'armour', 'trinket', 'common', 'fine', 'rare', 'epic', 'form', 'evolve', 'money', 'money2']
 /** What the rules call them, for the model and where the card says nothing. */
-export const DEFAULT_WORDS = { body: '体魄', grace: '灵巧', mind: '心智', charm: '魅力', life: '生命', minion: '杂兵', normal: '普通', elite: '精英', boss: '首领', skill: '技能', bag: '背包', experience: '经验', party: '队伍', perk: '天赋', weapon: '武器', armour: '防具', trinket: '饰品', common: '普通', fine: '精良', rare: '稀有', epic: '传说', form: '形态', evolve: '进化' }
+export const DEFAULT_WORDS = { body: '体魄', grace: '灵巧', mind: '心智', charm: '魅力', life: '生命', minion: '杂兵', normal: '普通', elite: '精英', boss: '首领', skill: '技能', bag: '背包', experience: '经验', party: '队伍', perk: '天赋', weapon: '武器', armour: '防具', trinket: '饰品', common: '普通', fine: '精良', rare: '稀有', epic: '传说', form: '形态', evolve: '进化', money: '金钱', money2: '第二种钱' }
 const MAX_WORD = 8
 
 function cleanWords(value) {
@@ -117,6 +120,13 @@ export const STRENGTHS = ['small', 'medium', 'large']
 const HEAL = { small: 0.25, medium: 0.5, large: 1 }
 const ENERGY = { small: 0.33, medium: 0.66, large: 1 }
 const STRENGTHLESS = new Set(['cure', 'boost', 'none'])
+/**
+ * 秘籍: a thing that teaches a skill when used, and goes ({ type: 'teach', skill, kind? }). Not one of EFFECTS, which is
+ * what a model picks for a thing from its name: a manual says nothing of the skill it teaches, the card's author does.
+ */
+export const TEACH = 'teach'
+/** The skill a thing would teach by its name, for a field to start from: 《踏雪步》残卷 → 踏雪步. */
+export const teachGuess = name => String(name ?? '').replace(/[《》「」]/g, '').replace(/(秘籍|秘笈|残卷|残页|全本|上卷|下卷|卷轴|玉简)$/, '').trim().slice(0, 40)
 // What a name says a thing does, the first that fits: 炸药 and 毒药 are no medicine, 子弹 is no blow by itself, 魔力药水 gives back 魔力.
 const KEYWORDS = [
   [/子弹|弹匣|弹药|火药/, 'none'],
@@ -159,7 +169,7 @@ export function cleanRulebook(value) {
   const start = isRecord(book.start) ? book.start : {}
   // 形态 and the skills a 天赋 or a form teaches: a skill that comes with its kind is one the card knows from then on.
   const forms = cleanForms(book.forms, words(book.ranks, MAX_RANKS))
-  const taught = taughtSkills({ perks: cleanPerks(book.perks), forms })
+  const taught = { ...taughtByThings(cleanItems(book.items)), ...taughtSkills({ perks: cleanPerks(book.perks), forms }) }
   const attributes = {}
   for (const { id } of ATTRIBUTES) {
     const stored = Number(book.attributes?.[id])
@@ -200,6 +210,11 @@ export function cleanRulebook(value) {
     ...(Object.keys(cleanSkillAdds(book.skillAdds, { skills: cleanSkills(book.skills), companions: book.companions })).length ? { skillAdds: cleanSkillAdds(book.skillAdds, { skills: cleanSkills(book.skills), companions: book.companions }) } : {}),
     // 自定义数值: a skill's own numbers and 倍率, kept only when some skill has them (plans/26).
     ...(Object.keys(cleanSkillTunes(book.skillTune, { skills: cleanSkills(book.skills), companions: book.companions })).length ? { skillTune: cleanSkillTunes(book.skillTune, { skills: cleanSkills(book.skills), companions: book.companions }) } : {}),
+    // 擒技 (plans/29): what kind of one each of the skills of the kind `hold` is; and adult content said to be off.
+    ...(Object.keys(cleanSkillHolds(book.skillHolds, { ...taught, ...cleanSkills(book.skills) })).length ? { skillHolds: cleanSkillHolds(book.skillHolds, { ...taught, ...cleanSkills(book.skills) }) } : {}),
+    ...(book.adult === false ? { adult: false } : {}),
+    // 群像 (plans/30): the fields a row of the other heroes keeps that the one played has outside their subtree.
+    ...(Object.keys(cleanHeroFields(book.heroFields)).length ? { heroFields: cleanHeroFields(book.heroFields) } : {}),
     // 成长节奏: kept only when it is not the usual one, so a book from before this is as it was.
     ...(PACES.includes(book.pace) && book.pace !== 'normal' ? { pace: book.pace } : {}),
     ...(cleanPerks(book.perks).length ? { perks: cleanPerks(book.perks) } : {}),
@@ -244,7 +259,7 @@ export function cleanKit(raw) {
       // 装备: where it is worn, how rare, what it does.
       ...(cleanGear(thing, text(thing.name, 24)) ? { gear: cleanGear(thing, text(thing.name, 24)) } : {}),
     })),
-    foes: named(kit.foes, 8).map(foe => ({ name: text(foe.name, 24), looks: text(foe.looks, 300), moves: words(foe.moves, 4), ...(cleanFoeAdds(foe.adds).length ? { adds: cleanFoeAdds(foe.adds) } : {}), ...(typeName(foe.type) ? { type: typeName(foe.type) } : {}) })),
+    foes: named(kit.foes, 8).map(foe => ({ name: text(foe.name, 24), looks: text(foe.looks, 300), moves: words(foe.moves, 4), ...(cleanFoeAdds(foe.adds).length ? { adds: cleanFoeAdds(foe.adds) } : {}), ...(cleanHolds(foe.holds).length ? { holds: cleanHolds(foe.holds) } : {}), ...(typeName(foe.type) ? { type: typeName(foe.type) } : {}) })),
     // Who travels with the player: the card's own people, each with what they are good at.
     companions: named(kit.companions, 4).map(companion => ({
       name: text(companion.name, 24),
@@ -277,7 +292,8 @@ function kitSkill(skill) {
   const name = typeof skill.name === 'string' ? skill.name.trim().slice(0, 24) : ''
   const kind = Object.hasOwn(SKILLS, skill.kind) ? skill.kind : ''
   const adds = cleanAdds(skill.adds, kind || skillKindOf(name))
-  return { name, kind, ...(adds.length ? { adds } : {}), ...(typeName(skill.type) ? { type: typeName(skill.type) } : {}) }
+  // 擒技: what kind of one.
+  return { name, kind, ...(adds.length ? { adds } : {}), ...(typeName(skill.type) ? { type: typeName(skill.type) } : {}), ...(kind === 'hold' ? { hold: cleanSkillHold(skill.hold) } : {}) }
 }
 
 /** The adds of a kit's skills, the player's and the companions', by the skill's name: the first to have a name keeps it. */
@@ -295,7 +311,8 @@ export function kitBook(kit) {
     items: set(kit.things.filter(thing => thing.type), ({ type, size, gear }) => gear ?? { type, size }),
     skills: set(kit.skills.filter(skill => skill.kind), skill => skill.kind),
     ...(kitAdds(kit).length ? { skillAdds: Object.fromEntries(kitAdds(kit)) } : {}),
-    foes: set(kit.foes, ({ looks, moves, adds, type }) => ({ looks, moves, ...(adds?.length ? { adds } : {}), ...(type ? { type } : {}) })),
+    foes: set(kit.foes, ({ looks, moves, adds, holds, type }) => ({ looks, moves, ...(adds?.length ? { adds } : {}), ...(holds?.length ? { holds } : {}), ...(type ? { type } : {}) })),
+    ...(kit.skills.some(skill => skill.hold) ? { skillHolds: Object.fromEntries(kit.skills.filter(skill => skill.hold).map(skill => [skill.name, skill.hold])) } : {}),
     ...(kit.types ? { types: kit.types, skillTypes: Object.fromEntries([...kit.skills, ...(kit.companions ?? []).flatMap(companion => companion.skills)].filter(skill => skill.type).map(skill => [skill.name, skill.type])), ...(kit.selfType ? { selfType: kit.selfType } : {}) } : {}),
     ...(kit.lead ? { lead: kit.lead } : {}),
     ...(kit.tame ? { tame: true } : {}),
@@ -353,6 +370,8 @@ function cleanFoes(value) {
       moves: words(foe.moves, 4),
       ...(FOE_PICTURE.test(foe.file ?? '') ? { file: foe.file } : {}),
       ...(cleanFoeAdds(foe.adds).length ? { adds: cleanFoeAdds(foe.adds) } : {}),
+      // 擒技 (plans/29): two at most here; a fight keeps what the foe's tier has room for.
+      ...(cleanHolds(foe.holds).length ? { holds: cleanHolds(foe.holds) } : {}),
       ...(typeName(foe.type) ? { type: typeName(foe.type) } : {}),
       // 养成: the rank its kind stands at in the wild, and its 种族值.
       ...(typeof foe.rank === 'string' && foe.rank.trim() ? { rank: foe.rank.trim().slice(0, 12) } : {}),
@@ -552,6 +571,15 @@ export function partyChanged(sheet, book, act, name, more = {}) {
   const party = sheet.party ?? []
   const at = memberAt(party, book, name)
   const set = (index, change) => ({ ...sheet, party: party.map((member, i) => (i === index ? { ...member, ...change } : member)) })
+  // 群像 (plans/30): another of the heroes meets up with the one played, as they are, and goes their own way again.
+  // The one played is nobody to join.
+  if (sheet.hero) {
+    const said = String(name ?? '').trim()
+    if (act === 'join' && said === sheet.hero) return null
+    if (act === 'join' && Object.hasOwn(sheet.heroes ?? {}, said)) return heroJoined(sheet, said)
+    if (at >= 0 && party[at].hero && act === 'leave') return { ...sheet, party: party.filter((_, i) => i !== at), heroes: { ...(sheet.heroes ?? {}), [party[at].name]: memberRecord(party[at]) } }
+    if (at >= 0 && party[at].hero && act === 'store') return null
+  }
   if (act === 'join') {
     if (at >= 0 || !String(name ?? '').trim()) return null
     if (!raisesOn(book)) {
@@ -607,6 +635,26 @@ export function partyChanged(sheet, book, act, name, more = {}) {
   return null
 }
 
+/**
+ * 汇合: one of the heroes joins the party with their own sheet, and those who were with them join it too (what has no
+ * room stays theirs). → the sheet, or null with no room for them.
+ */
+function heroJoined(sheet, name) {
+  const party = sheet.party ?? []
+  if (party.length >= MAX_PARTY) return null
+  const { [name]: record, ...heroes } = sheet.heroes
+  const joined = [...party, { name, bench: fieldedOf(sheet).length >= MAX_FIELDED }]
+  const left = []
+  for (const one of record.party ?? []) {
+    if (joined.some(member => member.name === one.name)) continue
+    if (joined.length >= MAX_PARTY) left.push(one)
+    else joined.push({ ...one, bench: one.bench === true || fieldedOf({ party: joined }).length >= MAX_FIELDED })
+  }
+  joined[party.length] = { ...heroMember(record, name, left), bench: joined[party.length].bench }
+  const box = [...(sheet.box ?? []), ...(record.box ?? []).filter(one => !(sheet.box ?? []).some(member => member.name === one.name))].slice(0, MAX_BOX)
+  return { ...sheet, party: joined, heroes, ...(box.length ? { box } : {}) }
+}
+
 /** One of the party with the skills they fight with said: one with none has those everybody has. */
 const skilled = (who, own) => ((who.skills ?? []).length ? who : { ...who, skills: own ? DEFAULT_SKILLS : [COMPANION_SKILL] })
 
@@ -655,7 +703,8 @@ function shiftFor(who, book, kinds, own, to = formForFight(who, book)) {
 /** What stands with the player in a fight, in the shape battle.js takes. */
 export function alliesFor(sheet, book) {
   return fieldedOf(sheet).map(member => {
-    const kinds = companionKinds(book, member.name)
+    // 群像: one of the heroes fights with the kinds their own opening gave their skills, beside the card's.
+    const kinds = member.hero ? { ...(member.self?.own?.kinds ?? {}) } : companionKinds(book, member.name)
     // 类型克制: that of the form they have come to, their own (one tamed keeps what it was), or what the card says of them.
     const type = (formAt(member, book) > 0 ? formOf(member, book)?.type : undefined) ?? member.type ?? companionOf(book, member.name)?.type
     const lift = raisesOn(book) ? liftOf(member.level ?? 1, sheet.level ?? 1, bondOf(member)) : null
@@ -711,26 +760,27 @@ export function grownSheet(sheet, book, bound = sheet.bound ?? []) {
     return { ...plain, ...(sheet.party ? { party: sheet.party.map(back) } : {}) }
   }
   sheet = fitGear(sheet, book)
-  const one = (who, own) => {
-    let grown = { ...(own ? who : raisedFrom(who, book)), grew: baseOf(who) }
+  // `player`: the player, or one of the heroes in the party (群像): their 天赋 are theirs to choose, as the player's are.
+  const one = (who, own, player = own) => {
+    let grown = { ...(player ? who : raisedFrom(who, book)), grew: baseOf(who) }
     // 养成: what a level brings a creature it grows into by itself, as its kind does.
-    if (!own && grown.raised && raisesOn(book) && book.growth?.companions !== 'manual' && grown.points > 0) {
+    if (!player && grown.raised && raisesOn(book) && book.growth?.companions !== 'manual' && grown.points > 0) {
       const { attributes, left } = grownBy(grown.attributes, grown.points, book, grown.name, formAt(grown, book))
       grown = { ...grown, attributes, points: left }
     }
-    if (!own && book.growth?.companions !== 'manual') {
+    if (!player && book.growth?.companions !== 'manual') {
       for (let key = perkFor(grown, book); perksOwed(grown, book) > 0 && key; key = perkFor(grown, book)) grown = { ...grown, perks: [...(grown.perks ?? []), key] }
       // 大天赋: a companion who has crossed a rank has one too, chosen the same way.
       for (let key = perkFor(grown, book, true); bigsOwed(grown, book) > 0 && key; key = perkFor(grown, book, true)) grown = { ...grown, perks: [...(grown.perks ?? []), key] }
     }
     // What a 天赋 they have teaches, and the skills of the form they are in, are theirs.
     const taught = [...(perksOn(book) ? (grown.perks ?? []).map(key => perkOf(book, key)?.skill).filter(Boolean) : []), ...Object.keys(formOf(grown, book)?.skills ?? {})]
-    const missing = taught.filter((name, i) => !skilled(grown, own).skills.includes(name) && taught.indexOf(name) === i)
-    if (missing.length) grown = { ...grown, skills: [...skilled(grown, own).skills, ...missing] }
+    const missing = taught.filter((name, i) => !skilled(grown, player).skills.includes(name) && taught.indexOf(name) === i)
+    if (missing.length) grown = { ...grown, skills: [...skilled(grown, player).skills, ...missing] }
     return fitted(grown, grownMost(grown, book, grown.grew), own ? free : undefined)
   }
   const player = one(sheet, true)
-  return { ...player, ...(sheet.party ? { party: sheet.party.map(member => one(member, false)) } : {}) }
+  return { ...player, ...(sheet.party ? { party: sheet.party.map(member => one(member, false, member.hero === true)) } : {}) }
 }
 
 /** What kind a skill by a name is on this card: the player's, one of the companions', or what its name suggests. */
@@ -761,6 +811,13 @@ function cleanSkillTunes(value, book) {
   return out
 }
 
+/** 擒技: name → { kind, qte, … } for the skills of the kind `hold`; one not said is a 压制. */
+function cleanSkillHolds(value, skills) {
+  const out = {}
+  for (const [name, kind] of Object.entries(skills)) if (kind === 'hold') out[name] = cleanSkillHold(isRecord(value) ? value[name] : null)
+  return out
+}
+
 function cleanSkills(value) {
   const out = {}
   if (!isRecord(value)) return out
@@ -777,9 +834,21 @@ function cleanItems(value) {
       out[name.slice(0, 40)] = cleanGear(effect, name)
       continue
     }
+    if (isRecord(effect) && effect.type === TEACH) {
+      const skill = typeof effect.skill === 'string' ? effect.skill.trim().slice(0, 40) : ''
+      if (skill) out[name.slice(0, 40)] = { type: TEACH, skill, ...(SKILLS[effect.kind] ? { kind: effect.kind } : {}) }
+      continue
+    }
     if (!isRecord(effect) || !EFFECTS.includes(effect.type)) continue
     out[name.slice(0, 40)] = { type: effect.type, ...(STRENGTHLESS.has(effect.type) ? {} : { size: STRENGTHS.includes(effect.size) ? effect.size : 'medium' }) }
   }
+  return out
+}
+
+/** The skills this card's 秘籍 teach, with the kind of each that says one: { name: kind }. */
+function taughtByThings(items) {
+  const out = {}
+  for (const item of Object.values(items)) if (item.type === TEACH && item.kind) out[item.skill] = item.kind
   return out
 }
 
@@ -795,13 +864,15 @@ export function effectOf(book, name) {
 export const luresOf = (sheet, book) => (sheet.things ?? []).map(thing => ({ name: thing.name, count: thing.count, effect: effectOf(book, thing.name) })).filter(thing => thing.count > 0 && thing.effect?.type === 'tame').map(({ name, count, effect }) => ({ name, count, size: effect.size ?? 'medium' }))
 
 /** Whether a thing does anything outside a fight. */
-export const usableNow = effect => ['heal', 'energy', 'cure', 'calm'].includes(effect?.type)
+export const usableNow = effect => ['heal', 'energy', 'cure', 'calm', TEACH].includes(effect?.type)
 
 /** Whether using it now would be wasted: what it restores is full, or there is nothing to cure. */
 export function nothingToRestore(effect, sheet) {
   if (effect?.type === 'heal') return sheet.life >= sheet.maxLife
   if (effect?.type === 'cure') return !sheet.conditions?.length
   if (effect?.type === 'calm') return sheet.sanity === undefined || sheet.sanity >= sheet.maxSanity
+  // 秘籍: one who has the skill already learns nothing from it.
+  if (effect?.type === TEACH) return (sheet.skills ?? []).includes(effect.skill)
   return effect?.type === 'energy' && sheet.energy >= sheet.maxEnergy
 }
 
@@ -954,13 +1025,13 @@ export const knowsOf = (book, name) => Boolean(whoseRow(book, String(name ?? '')
  * no longer reads as it should leaves the last good value, and says so in `broken`.
  * → sheet + { bound, broken }, which `keptSheet` leaves out.
  */
-export function sheetOf(book, game, state) {
-  const sheet = { conditions: [], ...(game ?? startSheet(book)) }
+export function sheetOf(book, game, state, { keep = [] } = {}) {
+  const cast = castRead(game ?? startSheet(book), book, state)
+  const sheet = { conditions: [], ...cast }
   // A story from before there were parties starts with the one the card has now.
   if (!Array.isArray(sheet.party)) sheet.party = startParty(book, sheet.level ?? 1)
   sheet.party = tableParty(sheet.party, book, sheet.level ?? 1, state)
   const bindings = book.bindings ?? {}
-  const broken = []
   // Turned on in a story under way, it starts now; turned off, it is gone.
   if (book.sanity) {
     sheet.sanity = sheet.sanity ?? startSanity(cleanRulebook(book).attributes)
@@ -969,7 +1040,33 @@ export function sheetOf(book, game, state) {
     delete sheet.sanity
     delete sheet.maxSanity
   }
-  for (const field of ['life', 'maxLife', 'energy', 'maxEnergy', 'level', 'money', ...(book.sanity ? ['sanity'] : [])]) {
+  // `keep` is of the one played as `game` has them: one the variables switched to outside the rules reads them all.
+  const broken = boundRead(sheet, book, state, bindings, cast.hero === game?.hero ? keep : [])
+  // 群像: each of the other heroes, with what their own row of the card's variables says.
+  if (sheet.hero) {
+    const read = (name, record) => {
+      const own = { conditions: [], ...record }
+      boundRead(own, book, state, heroBindings(book, name))
+      return own
+    }
+    if (sheet.heroes) sheet.heroes = Object.fromEntries(Object.entries(sheet.heroes).map(([name, record]) => [name, read(name, record)]))
+    sheet.party = sheet.party.map(member => {
+      if (!member.hero) return member
+      const own = read(member.name, memberRecord(member))
+      return { ...member, ...Object.fromEntries(FIGHT_FIELDS.filter(key => Object.hasOwn(own, key)).map(key => [key, own[key]])), self: { ...member.self, ...Object.fromEntries(Object.entries(own).filter(([key]) => !FIGHT_FIELDS.includes(key) && key !== 'party')) } }
+    })
+  }
+  return grownSheet({ ...sheet, strain: strainOf(sheet), bound: Object.keys(bindings), broken, named: attributeNames(book) }, book)
+}
+
+/**
+ * What lives in the card's variables, read into a sheet (changed in place), at the paths `bindings` gives: the player's
+ * own, or one of the other heroes'. A variable that no longer reads as it should leaves the last good value. → the
+ * fields that did not read.
+ */
+function boundRead(sheet, book, state, bindings, keep = []) {
+  const broken = []
+  for (const field of ['life', 'maxLife', 'energy', 'maxEnergy', 'level', 'money', 'money2', ...(book.sanity ? ['sanity'] : [])]) {
     if (!bindings[field]) continue
     const value = numberAt(state, bindings[field])
     if (value === null) broken.push(field)
@@ -993,7 +1090,72 @@ export function sheetOf(book, game, state) {
     if (value === null) broken.push(field)
     else sheet[field] = value
   }
-  return grownSheet({ ...sheet, strain: strainOf(sheet), bound: Object.keys(bindings), broken, named: attributeNames(book) }, book)
+  // 处境 and 印记 (plans/29): a card's page may have changed them (a 解药 used there). `keep`: those the sheet has as
+  // they are, whatever the variable says (settledSheet: a reply wore them off, or its marks changed them).
+  for (const field of MARK_FIELDS) {
+    if (!bindings[field] || keep.includes(field)) continue
+    const value = unwrap(getPath(state ?? {}, bindings[field]))
+    if (value && typeof value === 'object') Object.assign(sheet, MARK_READS[field](sheet, value))
+  }
+  return broken
+}
+
+/**
+ * 群像 (plans/30): who the heroes are, by the card's variables. Who is played is who they say (one played elsewhere
+ * than the sheet has it was switched to outside the rules: the sheet follows, nothing is moved again); each of the
+ * others they name has a sheet, a new one the card's opening; one they no longer name is gone, unless in the party.
+ * Nobody played is a story of one, and the sheet is as it was.
+ */
+function castRead(sheet, book, state) {
+  if (!heroesOn(book)) return sheet
+  const { now, others } = castIn(book, state)
+  if (!now) return sheet
+  let out = sheet
+  if (!out.hero) out = { ...out, hero: now }
+  else if (out.hero !== now) {
+    const switched = switchedTo(out, book, now)
+    // One the sheet does not know: a new one played, the one played before one of the others now; or the same one renamed.
+    out = switched ?? (others?.includes(out.hero) ? { ...heroStart(book), ...Object.fromEntries(storyKeys(book).filter(key => Object.hasOwn(out, key)).map(key => [key, out[key]])), hero: now, heroes: { ...(out.heroes ?? {}), [out.hero]: recordOf(out, book) } } : { ...out, hero: now })
+  }
+  if (!others) return out
+  const travelling = new Set((out.party ?? []).filter(member => member.hero).map(member => member.name))
+  const heroes = {}
+  for (const name of others.slice(0, MAX_HEROES)) if (!travelling.has(name)) heroes[name] = out.heroes?.[name] ?? heroStart(book)
+  return { ...out, heroes }
+}
+
+/** One of the heroes as the card's opening has them: alone, and with nothing of the story's. */
+function heroStart(book) {
+  const { party: _party, quests: _quests, ...own } = startSheet(book)
+  return { ...own, party: [] }
+}
+
+// 处境 and 印记 as a card's variables keep them: how each is read over a sheet, and how it is written.
+const MARK_FIELDS = ['plight', 'brands', 'falls']
+const MARK_READS = {
+  plight: (sheet, value) => ({ conditions: plightRead(sheet.conditions, value) }),
+  brands: (sheet, value) => ({ brands: brandsRead(sheet.brands, value) }),
+  falls: (sheet, value) => ({ brands: brandsRead(sheet.brands, value, 'falls') }),
+}
+const MARK_VIEWS = { plight: plightView, brands: brandsView, falls: fallsView }
+
+/** Whether a card's variable says of a 处境 or 印记 field what the sheet has: reading it over the sheet changes nothing. */
+function markAgrees(book, sheet, state, field) {
+  const value = unwrap(getPath(state ?? {}, book.bindings?.[field] ?? ''))
+  if (!value || typeof value !== 'object') return true
+  return JSON.stringify(MARK_VIEWS[field]({ ...sheet, ...MARK_READS[field](sheet, value) })) === JSON.stringify(MARK_VIEWS[field](sheet))
+}
+
+/**
+ * The 处境 and 印记 fields bound to a card's variable that say what the turn began with (`sheet`, as the turn left it
+ * before its reply): the reply's own update did not touch them, so what the reply settles of them (one worn off, a
+ * 【印记|沉沦】) is to stand over the variable (settledSheet).
+ */
+export const untouchedMarks = (book, sheet, state) => MARK_FIELDS.filter(field => book.bindings?.[field] && markAgrees(book, sheet, state, field))
+
+/** What the card's variables are told of the 处境 and 印记 a reply settled, where they say otherwise. */
+export function marksWrites(book, state, sheet) {
+  return MARK_FIELDS.filter(field => book.bindings?.[field] && !markAgrees(book, sheet, state, field)).map(field => ({ op: 'replace', path: book.bindings[field], value: MARK_VIEWS[field](sheet) }))
 }
 
 /** A sheet as a reply keeps it: a rank in words is the card's, read again each time. */
@@ -1174,6 +1336,8 @@ export function cleanOps(value) {
     else if (op.op === 'point' && ATTRIBUTES.some(item => item.id === op.id)) out.push({ op: 'point', id: op.id, ...(typeof op.who === 'string' && op.who.trim() ? { who: op.who.trim().slice(0, 40) } : {}) })
     else if (op.op === 'party' && name && PARTY_ACTS.includes(op.act)) out.push({ op: 'party', act: op.act, name, ...(op.act === 'swap' && typeof op.with === 'string' ? { with: op.with.trim().slice(0, 40) } : {}) })
     else if (op.op === 'mend' && name) out.push({ op: 'mend', name })
+    // 群像: who is played from this turn on.
+    else if (op.op === 'hero' && name) out.push({ op: 'hero', name })
     else if (op.op === 'equip' && name) out.push({ op: 'equip', name, ...(typeof op.who === 'string' && op.who.trim() ? { who: op.who.trim().slice(0, 40) } : {}) })
     else if (op.op === 'unequip' && GEAR_SLOTS.includes(op.slot)) out.push({ op: 'unequip', slot: op.slot, ...(typeof op.who === 'string' && op.who.trim() ? { who: op.who.trim().slice(0, 40) } : {}) })
     else if (op.op === 'form') out.push({ op: 'form', ...(typeof op.who === 'string' && op.who.trim() ? { who: op.who.trim().slice(0, 40) } : {}) })
@@ -1276,8 +1440,30 @@ function tamed(sheet, book, name, caught = null) {
   return partyChanged(sheet, book, 'join', name, caught ? { caught } : {}) ?? sheet
 }
 
+/**
+ * 切磋 (encounter.js sparResult): what stays of a bout between friends. Life and energy as they were before it, the
+ * conditions as they were but what it cured, no 印记; what was used up is gone, what was practised counts, and the
+ * day's first is worth experience (`sparDay` remembers the day, so the next that day is not).
+ */
+function afterSpar(sheet, op, book) {
+  const things = Object.entries(op.used).reduce((left, [name, count]) => lose(left, { name, count }), sheet.things)
+  const grows = growsOn(book)
+  const earned = (who, experience) => (grows ? Math.round(experience * (1 + bonusOf(who, book).gain)) : experience)
+  const conditions = (sheet.conditions ?? []).filter(item => !op.cured?.includes(item.name))
+  const party = (sheet.party ?? []).map(member => {
+    const fought = op.party?.find(item => item.name === member.name)
+    if (!fought) return member
+    const worth = raisesOn(book) && member.raised ? op.experience * catchUp(member.level ?? 1, sheet.level ?? 1) : op.experience
+    return grow(practised(member, grows ? fought.uses : null), earned(member, fought.fell ? Math.floor(worth / 2) : Math.round(worth)), book)
+  })
+  const day = Number.isInteger(op.sparDay) && op.sparDay > 0 ? { sparDay: op.sparDay } : {}
+  const settled = practised({ ...sheet, things, conditions, ...day, ...(sheet.party ? { party } : {}), ...(grows && op.met ? { met: remembered(sheet.met, op.met) } : {}) }, grows ? op.uses : null)
+  return grow(settled, earned(sheet, op.experience), book)
+}
+
 /** A fight's outcome on the sheet: nothing changed until now, whatever it took. */
 function afterFight(sheet, op, book = {}) {
+  if (op.spar) return afterSpar(sheet, op, book)
   const things = Object.entries(op.used).reduce((left, [name, count]) => lose(left, { name, count }), sheet.things)
   // 成长: what was won is worth more to one who learns faster, and one who mends faster is the better for it at once.
   const grows = growsOn(book)
@@ -1288,7 +1474,9 @@ function afterFight(sheet, op, book = {}) {
   const life = beaten ? Math.max(1, Math.round(sheet.maxLife * AFTER_DEFEAT)) : op.commanded ? sheet.life : mended(sheet, op.life)
   const energy = sheet.bound?.includes('energy') ? op.energy : sheet.energy
   const left = (sheet.conditions ?? []).filter(item => !op.cured?.includes(item.name))
-  const conditions = [...(beaten ? [DEFEATED] : []), ...(op.rallied ? [RALLIED] : [])].reduce(ailed, left)
+  // 沦陷 (plans/29): a 处境 in place of 重伤; a foe beaten that had left one takes a 层 off it.
+  const fallen = op.fell ? plightAdded(left, op.fell, MAX_CONDITIONS) : plightEased(left, op.eased)
+  const conditions = [...(beaten && !op.fell ? [DEFEATED] : []), ...(op.rallied ? [RALLIED] : [])].reduce(ailed, fallen)
   const party = (sheet.party ?? []).map(member => {
     const fought = op.party?.find(item => item.name === member.name)
     // 养成: those who stood by learn from it too, and what it is worth to each goes by how far along they are.
@@ -1302,7 +1490,9 @@ function afterFight(sheet, op, book = {}) {
     const stepped = bond !== null && bondOf({ bond }) > bondOf(member) ? bondPointsOf(book) : 0
     return grow(practised({ ...member, life, ...(bond !== null ? { bond } : {}), ...(stepped ? { points: (member.points ?? 0) + stepped } : {}) }, grows ? fought.uses : null), earned(member, op.over === 'lost' ? 0 : fought.fell ? Math.floor(worth / 2) : Math.round(worth)), book)
   })
-  const settled = practised({ ...sheet, things, life, energy, conditions, ...(sheet.party ? { party } : {}), ...(grows && op.met ? { met: remembered(sheet.met, op.met) } : {}) }, grows ? op.uses : null)
+  // 印记: one more 层 for a fight lost to a foe that could hold the player; each fight given in to is one fall more.
+  const marked = op.brand ? branded(sheet.brands, { ...op.brand, layers: 1, falls: op.gave ? 1 : 0 }).brands : sheet.brands
+  const settled = practised({ ...sheet, things, life, energy, conditions, ...(marked?.length ? { brands: marked } : {}), ...(sheet.party ? { party } : {}), ...(grows && op.met ? { met: remembered(sheet.met, op.met) } : {}) }, grows ? op.uses : null)
   const after = op.tamed ? tamed(settled, book, op.tamed, op.caught) : settled
   return grow(op.shock && sheet.sanity !== undefined ? shaken(after, op.shock) : after, earned(sheet, op.experience), book)
 }
@@ -1344,7 +1534,7 @@ function formed(sheet, book, mark) {
 }
 
 /** How many of a thing are worn by the party, but for one of them. */
-const wornBy = (sheet, name, but) => [sheet, ...(sheet.party ?? [])].filter(one => one !== but).reduce((sum, one) => sum + Object.values(one.gear ?? {}).filter(worn => worn === name).length, 0)
+const wornBy = (sheet, name, but) => [sheet, ...(sheet.party ?? []).filter(one => !one.hero)].filter(one => one !== but).reduce((sum, one) => sum + Object.values(one.gear ?? {}).filter(worn => worn === name).length, 0)
 
 /** 装备 put on or taken off, by the player or one of the party. → { sheet, line } or null. */
 function geared(sheet, book, op) {
@@ -1358,8 +1548,9 @@ function geared(sheet, book, op) {
     delete gear[op.slot]
   } else {
     const item = gearOf(book, op.name)
-    // There has to be one to spare: what another of the party has on is theirs.
-    if (!item || gear[item.slot] === op.name || held(sheet, op.name) <= wornBy(sheet, op.name, who)) return null
+    // There has to be one to spare: what another of the party has on is theirs. One of the heroes (群像) wears from their own bag.
+    const spare = who.hero ? (who.self?.things ?? []).find(thing => thing.name === op.name)?.count ?? 0 : held(sheet, op.name) - wornBy(sheet, op.name, who)
+    if (!item || gear[item.slot] === op.name || spare <= 0) return null
     gear[item.slot] = op.name
   }
   const { gear: _was, ...bare } = who
@@ -1371,12 +1562,13 @@ function geared(sheet, book, op) {
 /** Gear nobody has any more comes off: a thing lost, given away, or no longer gear on this card. The player's first, then the others'. */
 function fitGear(sheet, book) {
   const left = new Map(sheet.things.map(thing => [thing.name, thing.count]))
-  const fit = who => {
+  // 群像: one of the heroes in the party wears what is in their own bag.
+  const fit = (who, bag = who.hero ? new Map((who.self?.things ?? []).map(thing => [thing.name, thing.count])) : left) => {
     if (!who.gear) return who
     const gear = {}
     for (const [slot, name] of Object.entries(who.gear)) {
-      if (gearOf(book, name)?.slot !== slot || !(left.get(name) > 0)) continue
-      left.set(name, left.get(name) - 1)
+      if (gearOf(book, name)?.slot !== slot || !(bag.get(name) > 0)) continue
+      bag.set(name, bag.get(name) - 1)
       gear[slot] = name
     }
     if (Object.keys(gear).length === Object.keys(who.gear).length) return who
@@ -1384,7 +1576,7 @@ function fitGear(sheet, book) {
     return Object.keys(gear).length ? { ...bare, gear } : bare
   }
   const player = fit(sheet)
-  const party = sheet.party?.map(fit)
+  const party = sheet.party?.map(member => fit(member))
   return player === sheet && (!party || party.every((member, i) => member === sheet.party[i])) ? sheet : { ...player, ...(party ? { party } : {}) }
 }
 
@@ -1392,7 +1584,7 @@ function fitGear(sheet, book) {
 function applyOp(sheet, book, op) {
   if (op.op === 'battle') {
     const after = afterFight(sheet, op, book)
-    return { sheet: after, line: grewLine(sheet, after, book) }
+    return { sheet: after, line: [grewLine(sheet, after, book), doomLine(sheet, after)].filter(Boolean).join('；') }
   }
   if (op.op === 'grow') {
     const grown = grow(sheet, growsOn(book) ? Math.round(op.experience * (1 + bonusOf(sheet, book).gain)) : op.experience, book)
@@ -1413,7 +1605,11 @@ function applyOp(sheet, book, op) {
     const after = partyChanged(sheet, book, op.act, op.name, op.with ? { with: op.with } : {})
     // Who comes and who goes, each said: told only that two changed places, a model takes them the other way round.
     if (after && op.act === 'swap') return { sheet: after, line: [op.name, op.with].map(name => swapWords(after, book, name)).join('，') }
-    return after ? { sheet: after, line: `${companionOf(book, op.name)?.name ?? op.name}${PARTY_WORDS[op.act]}` } : null
+    return after ? { sheet: after, line: heroPartyLine(sheet, after, op) ?? `${companionOf(book, op.name)?.name ?? op.name}${PARTY_WORDS[op.act]}` } : null
+  }
+  if (op.op === 'hero') {
+    const after = switchedTo(sheet, book, op.name)
+    return after ? { sheet: after, line: switchLine(sheet, after) } : null
   }
   if (op.op === 'point') {
     const item = ATTRIBUTES.find(attribute => attribute.id === op.id)
@@ -1425,6 +1621,11 @@ function applyOp(sheet, book, op) {
     const effect = effectOf(book, op.name)
     if (!held(sheet, op.name) || !usableNow(effect)) return null
     const after = { ...sheet, things: lose(sheet.things, { name: op.name, count: 1 }) }
+    if (effect.type === TEACH) {
+      if (nothingToRestore(effect, sheet)) return null
+      // One who had none of their own fought with the rules' two: those stay theirs beside the new one.
+      return { sheet: { ...after, skills: [...skilled(sheet, true).skills, effect.skill] }, line: `玩家研习了${op.name}，已扣除，学会了${wordFor(book, 'skill')}「${effect.skill}」` }
+    }
     if (effect.type === 'calm') {
       if (nothingToRestore(effect, sheet)) return null
       const sanity = Math.min(sheet.maxSanity, sheet.sanity + CALM[effect.size ?? 'medium'])
@@ -1449,6 +1650,40 @@ function applyOp(sheet, book, op) {
   if (op.op === 'sanity' && sheet.sanity === undefined) return null
   const most = { life: sheet.maxLife, energy: sheet.maxEnergy, sanity: sheet.maxSanity }[op.op]
   return { sheet: { ...sheet, [op.op]: clampTo(op.value, most) }, line: `${FIELD_WORDS[op.op]}改为 ${clampTo(op.value, most)}` }
+}
+
+/** 群像: what the model is told of a switch: whose story it writes from now on, and where the one before stays. */
+function switchLine(before, after) {
+  const stays = (after.party ?? []).some(member => member.hero && member.name === before.hero) ? `${before.hero}还在队伍里同行` : `${before.hero}留在原处，之后切回来接着写`
+  return `视角切换到了${after.hero}：从这一轮起写${after.hero}这条线，玩家扮演${after.hero}；${stays}`
+}
+
+/** 群像: what the model is told of one of the heroes meeting up with the one played, or going their own way. Null for anyone else. */
+function heroPartyLine(before, after, op) {
+  const was = (before.party ?? []).find(member => member.hero && member.name === op.name)
+  if (op.act === 'leave' && was) return `${op.name}离开了队伍，走自己那条线去了（之后玩家可以切过去扮演${op.name}）`
+  if (op.act === 'join' && Object.hasOwn(before.heroes ?? {}, op.name)) return `${op.name}和玩家汇合，加入了队伍（带着自己的等级、本事和行囊）`
+  return null
+}
+
+/**
+ * 坏结局 a reply came to by the story (a 【印记|沉沦】 written in it), for the model in the turn after, as a fight's is
+ * told in its own turn: '' for none. `path` ends with the reply; one a fight of its turn came to was told already.
+ */
+export function doomReached(book, path) {
+  const reply = path.at(-1)
+  if (reply?.role !== 'assistant' || !reply.game || path.at(-2)?.role !== 'user') return ''
+  const before = turnSheet(book, path.slice(0, -1))
+  const after = sheetOf(book, reply.game, reply.state)
+  // 群像: a reply that turned to another of the heroes is weighed against how that one began the turn.
+  const was = before.hero && after.hero && after.hero !== before.hero ? switchedTo(before, book, after.hero) ?? before : before
+  return doomLine(was, after)
+}
+
+/** 印记: one that has just come to its bad end, for the model (the card's story takes it from there). */
+function doomLine(before, after) {
+  const fresh = (after.brands ?? []).find(item => item.doom && !(before.brands ?? []).some(was => was.name === item.name && was.doom))
+  return fresh ? `玩家的「${fresh.name}」已经深到${fresh.layers}层，而且一再自甘沉沦：坏结局「${fresh.name}」的条件满足了，照卡里这条线的写法往坏结局走` : ''
 }
 
 /**
@@ -1549,6 +1784,30 @@ export function formWrites(book, state, before, after) {
  * model does to it this turn it ends up there; a bag in its own shape.
  */
 export function opWrites(book, state, before, after, ops) {
+  if (!heroesOn(book) || !before?.hero || !after?.hero) return ownWrites(book, state, before, after, ops)
+  // 群像 (plans/30): a switch moves the variables first; then what each of the heroes came to goes where theirs are
+  // after it, by the operations done while they were the one played (a bag kept by the story takes all of them).
+  const swap = after.hero === before.hero ? [] : swapWrites(book, state, after.hero)
+  const moved = swap.length ? withWrites(state, swap) : state
+  const sharedBag = storyKeys(book).includes('things')
+  const theirs = new Map()
+  let now = before.hero
+  for (const op of ops) {
+    if (op.op === 'hero') now = op.name
+    else for (const name of new Set([now, ...(sharedBag && ['use', 'gain', 'lose', 'battle'].includes(op.op) ? [after.hero] : [])])) theirs.set(name, [...(theirs.get(name) ?? []), op])
+  }
+  const writes = [...swap]
+  for (const name of new Set([...rosterOf(before), ...rosterOf(after)])) {
+    const was = heroSheet(before, book, name)
+    const is = heroSheet(after, book, name)
+    if (!was || !is) continue
+    writes.push(...ownWrites({ ...book, bindings: name === after.hero ? book.bindings : heroBindings(book, name) }, moved, was, is, theirs.get(name) ?? []))
+  }
+  return writes
+}
+
+/** opWrites for one: the player's, or one of the other heroes' at their own paths. */
+function ownWrites(book, state, before, after, ops) {
   const bindings = book.bindings ?? {}
   const writes = []
   // A fight settles them even where they end as they began (hurt, then healed back with a pill): the model's own
@@ -1573,6 +1832,10 @@ export function opWrites(book, state, before, after, ops) {
     }
     if (touched) writes.push({ op: 'replace', path: bindings.things, value: bag })
   }
+  // 处境 and 印记: written whole whenever they changed, so the card's status bar and pictures follow.
+  for (const [field, view] of [['plight', plightView], ['brands', brandsView], ['falls', fallsView]]) {
+    if (bindings[field] && JSON.stringify(view(before)) !== JSON.stringify(view(after))) writes.push({ op: 'replace', path: bindings[field], value: view(after) })
+  }
   return writes
 }
 
@@ -1584,6 +1847,8 @@ function promoted(sheet, power, book) {
 
 function applyMark(sheet, mark, ranks, book, seed = '') {
   if (mark.kind === 'party') return partyChanged(sheet, book, mark.act, mark.name, { seed }) ?? sheet
+  // 群像: the story turns to another of the heroes.
+  if (mark.kind === 'view') return switchedTo(sheet, book, mark.name) ?? sheet
   if (mark.kind === 'form') return formed(sheet, book, mark)
   if (mark.kind === 'learn' && mark.who) {
     const at = (sheet.party ?? []).findIndex(member => member.name === (companionOf(book, mark.who)?.name ?? mark.who))
@@ -1598,6 +1863,11 @@ function applyMark(sheet, mark, ranks, book, seed = '') {
   if (mark.kind === 'sanity') return mark.back ? { ...sheet, sanity: Math.min(sheet.maxSanity, sheet.sanity + SHOCKS[mark.size]) } : shaken(sheet, shock(sheet, mark.size))
   if (mark.kind === 'ail') return { ...sheet, conditions: ailed(sheet.conditions ?? [], { ...mark, stat: attributeOf(mark.stat, attributeNames(book)) ?? '' }) }
   if (mark.kind === 'mend') return { ...sheet, conditions: (sheet.conditions ?? []).filter(item => item.name !== mark.name) }
+  // 印记 (plans/29): only one the player has. 沉沦: they gave in of their own will; 淡去: the story took a 层 off.
+  if (mark.kind === 'brand') {
+    const had = (sheet.brands ?? []).find(item => item.name === mark.name)
+    return had ? { ...sheet, brands: branded(sheet.brands, { name: had.name, ...(mark.act === 'fall' ? { falls: 1 } : { layers: -1 }) }).brands } : sheet
+  }
   // Only a fight can bring the player down: the story leaves them standing.
   const amount = Math.round(sheet.maxLife * SIZES[mark.size])
   if (mark.kind === 'hurt') return { ...sheet, life: Math.max(1, sheet.life - amount) }
