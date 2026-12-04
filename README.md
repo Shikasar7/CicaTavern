@@ -85,9 +85,9 @@ Installing on Mac, Android and iPhone, and the full notes on updates, proxies, p
 
 ## Support the project
 
-Building CicaTavern has taken over 20 billion tokens so far, and since October it has shipped 50+ versions in about a month.
+Building CicaTavern has taken over 30 billion tokens so far, and since October it has shipped 50+ versions in about a month.
 
-<p align="center"><img src="docs/screenshots/support-usage.png" alt="Development usage: 26.1 billion tokens and 76,000 requests from October to November" width="720"></p>
+<p align="center"><img src="docs/screenshots/support-usage.png" alt="Development usage: 38.8 billion tokens and 120,000 requests from October to early December" width="720"></p>
 
 If you're having fun and would like to support the author, you can buy them a bubble tea. Thank you so much! With your support the updates will come even faster (ง •̀_•́)ง
 
@@ -186,9 +186,9 @@ Mac、安卓、iPhone 的安装，以及更新、代理、配图、朗读、隐�
 
 ## 赞赏
 
-本项目开发至今已花费 200 亿 + token，从 10 月开始几十天里更新了 50+ 个版本w
+本项目开发至今已花费 300 亿 + token，从 10 月开始几十天里更新了 50+ 个版本w
 
-<p align="center"><img src="docs/screenshots/support-usage.png" alt="开发用量统计：10 月到 11 月共 261 亿 token、7.6 万次请求" width="720"></p>
+<p align="center"><img src="docs/screenshots/support-usage.png" alt="开发用量统计：10 月到 12 月初共 388 亿 token、12 万次请求" width="720"></p>
 
 如果您玩得开心，也想支持一下作者的话，可以请作者喝杯奶茶回回血嘿嘿，万分感谢！有了您的支持，作者一定小皮鞭抽自己加速更新 (ง •̀_•́)ง
 
