@@ -336,5 +336,21 @@ export async function main(args) {
   }
 }
 
-// Run as the command (not imported): exit when done, whatever is left waiting (the MVU sandbox keeps a timer).
-if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) process.exit(await main(process.argv.slice(2)))
+/** Once all that `stream` was given has gone out (a write's callback comes after the writes before it). */
+const flushed = stream => new Promise(resolve => {
+  try {
+    stream.write('', () => resolve())
+  } catch {
+    resolve()
+  }
+})
+
+// Run as the command (not imported): exit when done, whatever is left waiting (the MVU sandbox keeps a timer), but
+// only after what was printed has gone out. To a pipe, macOS (and Linux) write stdout later: exiting at once cut a long
+// --json report short, or left nothing of it (the release check on a Mac). Never stuck waiting either: 10 s at most.
+if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
+  const code = await main(process.argv.slice(2))
+  process.exitCode = code
+  await Promise.race([Promise.all([flushed(process.stdout), flushed(process.stderr)]), new Promise(resolve => setTimeout(resolve, 10_000).unref())])
+  process.exit(code)
+}

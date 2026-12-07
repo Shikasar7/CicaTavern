@@ -1,5 +1,6 @@
 // A real browser for the tests that need one (a page drawn, a frame run): Chrome or Edge on this machine, driven over
 // its debugging socket. CHROME_PATH says where it is, else the usual places; a test skips itself where there is none.
+// In Chinese whatever the machine's language (GitHub's builders are English): the tests read the page's Chinese words.
 import { spawn } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { mkdtemp, rm } from 'node:fs/promises'
@@ -25,7 +26,7 @@ export function browserPath() {
 /** A page of the browser to ask things of: { evaluate(expression), close() }; `width`/`height`: the window (a phone's, say). */
 export async function openPage(url, { width = 1200, height = 900 } = {}) {
   const profile = await mkdtemp(path.join(tmpdir(), 'browser-page-'))
-  const child = spawn(browserPath(), ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run', '--no-default-browser-check', '--disable-gpu', '--mute-audio', `--window-size=${width},${height}`, 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] })
+  const child = spawn(browserPath(), ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run', '--no-default-browser-check', '--disable-gpu', '--mute-audio', '--lang=zh-CN', '--accept-lang=zh-CN', `--window-size=${width},${height}`, 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] })
   const close = async () => {
     child.kill()
     await new Promise(resolve => (child.exitCode === null ? child.once('exit', resolve) : resolve()))
@@ -71,6 +72,14 @@ export async function openPage(url, { width = 1200, height = 900 } = {}) {
       const { result, exceptionDetails } = await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true }, sessionId)
       if (exceptionDetails) throw new Error(exceptionDetails.exception?.description ?? exceptionDetails.text)
       return result.value
+    }
+    // The app's page: given once it has started (its buttons bound, app.js sets data-edition after that), not after a
+    // guess of how long that takes (GitHub's builders are slow). Other pages: once loaded.
+    for (const end = Date.now() + 60000; Date.now() < end; await new Promise(resolve => setTimeout(resolve, 100))) {
+      // Each ask bounded: one sent while the page is still being swapped in may never be answered.
+      const asked = evaluate("document.readyState === 'complete' && (!document.getElementById('workshop-open') || Boolean(document.documentElement.dataset.edition))").catch(() => false)
+      const ready = await Promise.race([asked, new Promise(resolve => setTimeout(() => resolve(false), 3000))])
+      if (ready) break
     }
     return { evaluate, close: async () => { socket.close(); await close() } }
   } catch (error) {

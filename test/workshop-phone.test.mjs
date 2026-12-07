@@ -70,7 +70,7 @@ async function world(t) {
 async function opened(t, root, size) {
   const page = await openPage(`${root}/?mute`, size)
   t.after(() => page.close())
-  const until = async (expression, ms = 15000) => {
+  const until = async (expression, ms = 45000) => { // GitHub's builders are slow
     const end = Date.now() + ms
     for (;;) {
       const value = await page.evaluate(expression).catch(() => null)
@@ -172,8 +172,10 @@ test('工坊 on a phone: three rows with icons, the kinds on a strip, the filter
 
 test('工坊 on a computer stays as it was: 发布 on the top, the words on the buttons, no strip, no floating button (in a browser)', { skip: !browserPath() && 'no Chrome or Edge here' }, async t => {
   const root = await world(t)
-  const { page } = await opened(t, root, { width: 1200, height: 900 })
+  const { page, until } = await opened(t, root, { width: 1200, height: 900 })
   const evaluate = page.evaluate
+  // Its first read done (a busy machine is still 刷新中… when the page opens).
+  await until("document.querySelector('.workshop-dialog .ws-refresh')?.textContent === '刷新'")
   assert.ok(await evaluate(shown('.workshop-dialog .ws-publish-open')))
   assert.equal(await evaluate(shown('.workshop-dialog .ws-fab')), false)
   assert.equal(await evaluate("document.querySelector('.workshop-dialog .ws-kind-strip')"), null)

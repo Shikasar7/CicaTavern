@@ -174,7 +174,7 @@ test('已安装 shows the way in, and a try-out as 本地 · 未审核 with what
   assert.equal((await upload(await modFile('茶馆。', { forVersion: '>=2.0.0' }), 'tea-house.cicamod')).status, 200)
   const page = await openPage(`${root}/?mute`)
   t.after(() => page.close())
-  const until = async (expression, ms = 15000) => {
+  const until = async (expression, ms = 45000) => { // GitHub's builders are slow
     const end = Date.now() + ms
     for (;;) {
       const value = await page.evaluate(expression).catch(() => null)

@@ -8,7 +8,7 @@ import { builtinModules } from 'node:module'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { createApp } from '../server/http.mjs'
 import { buildTool, FORBIDDEN, LICENSE_ID, templates } from '../scripts/creator-kit.mjs'
 import { schemas } from '../scripts/creator-kit-spec.mjs'
@@ -176,6 +176,44 @@ test('the kit\'s own templates: packed by the tool, they come into the app as th
   const json = JSON.parse(await readFile(path.join(dir, 'plugin.json'), 'utf8'))
   assert.ok(!JSON.stringify(json).includes('@file '), 'nothing left to put in')
   assert.equal(json.scripts[0].content.replace(/\r\n/g, '\n'), (await readFile(path.join(kit, 'plugin-panel', 'src', 'script.js'), 'utf8')).replace(/\r\n/g, '\n'))
+})
+
+test('a long --json report comes out whole through a pipe, even where stdout is written later (macOS); the code with it', async t => {
+  const { file, dir } = await tool(t)
+  // A regex set of a thousand broken rules: three findings each, some 750 KB of JSON.
+  const regex = path.join(dir, 'many-regex.json')
+  await writeFile(regex, json(Array.from({ length: 1000 }, (_, i) => ({ id: `r${i}`, scriptName: `坏的正则${i}`, findRegex: '/(a+)+[/g', replaceString: '', placement: [] }))))
+  // stdout and stderr written a moment later, as to a pipe on macOS: what Windows (whose pipes are written at once)
+  // would never show. Exiting right after printing loses all of it here.
+  const later = path.join(dir, 'write-later.mjs')
+  await writeFile(later, `for (const stream of [process.stdout, process.stderr]) {
+  const write = stream.write.bind(stream)
+  stream.write = (chunk, encoding, done) => {
+    if (typeof encoding === 'function') [encoding, done] = [undefined, encoding]
+    setTimeout(() => write(chunk, encoding, done), 5)
+    return true
+  }
+}
+`)
+  const runWith = (pre, args) => new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, [...pre, file, ...args], { stdio: ['ignore', 'pipe', 'pipe'] })
+    let out = ''
+    child.stdout.on('data', chunk => (out += chunk))
+    child.stderr.resume()
+    child.on('error', reject)
+    child.on('exit', code => resolve({ code, out }))
+  })
+  for (const pre of [[], ['--import', pathToFileURL(later).href]]) {
+    const done = await runWith(pre, ['check', regex, '--type', 'regex', '--json'])
+    assert.ok(done.out.length > 300_000, `${pre.length ? 'written later' : 'a pipe'}: ${done.out.length} characters`)
+    const said = JSON.parse(done.out)
+    assert.equal(said.findings.filter(found => found.code === 'regex-invalid').length, 1000)
+    assert.equal(done.code, 1, 'errors found: 1')
+  }
+  // The usage (no --json) too, and the code 0 with it.
+  const usage = await runWith(['--import', pathToFileURL(later).href], [])
+  assert.match(usage.out, /check <文件或文件夹>/)
+  assert.equal(usage.code, 0)
 })
 
 test('@file reads only inside the folder', async t => {

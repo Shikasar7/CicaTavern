@@ -41,7 +41,7 @@ test('a frame that rewrites itself with document.write stays; one that goes else
       document.body.append(frame)
     }
   })()`)
-  await new Promise(resolve => setTimeout(resolve, 2500))
+  await new Promise(resolve => setTimeout(resolve, 4500))
   const state = await page.evaluate(`Object.fromEntries(Object.entries(window.__frames).map(([name, one]) => [name, { away: 'away' in one.frame.dataset, same: one.frame.srcdoc === one.srcdoc }]))`)
   assert.equal(await page.evaluate('window.__rewritten'), 1, 'the rewritten page ran')
   assert.deepEqual(state.rewrite, { away: false, same: true }, 'rewritten in place: kept')

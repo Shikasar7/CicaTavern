@@ -76,7 +76,7 @@ test('the 3.0.0 screenshots: a card\'s 世界书 goes on it at install; 我的�
   const { root, call } = await world(t)
   const page = await openPage(`${root}/?mute`)
   t.after(() => page.close())
-  const until = async (expression, ms = 15000) => {
+  const until = async (expression, ms = 45000) => { // GitHub's builders are slow
     const end = Date.now() + ms
     for (;;) {
       const value = await page.evaluate(expression).catch(() => null)
