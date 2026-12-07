@@ -73,6 +73,12 @@ export async function openPage(url, { width = 1200, height = 900 } = {}) {
       if (exceptionDetails) throw new Error(exceptionDetails.exception?.description ?? exceptionDetails.text)
       return result.value
     }
+    // The app's page: given once it has started (its buttons bound, app.js sets data-edition after that), not after a
+    // guess of how long that takes (GitHub's builders are slow). Other pages: once loaded.
+    for (const end = Date.now() + 60000; Date.now() < end; await new Promise(resolve => setTimeout(resolve, 100))) {
+      const ready = await evaluate("document.readyState === 'complete' && (!document.getElementById('workshop-open') || Boolean(document.documentElement.dataset.edition))").catch(() => false)
+      if (ready) break
+    }
     return { evaluate, close: async () => { socket.close(); await close() } }
   } catch (error) {
     await close()

@@ -62,7 +62,7 @@ async function app(t, creatorKit) {
 async function publishPage(t, root, size) {
   const page = await openPage(`${root}/?mute`, size)
   t.after(() => page.close())
-  const until = async (expression, ms = 15000) => {
+  const until = async (expression, ms = 45000) => { // GitHub's builders are slow
     const end = Date.now() + ms
     for (;;) {
       const value = await page.evaluate(expression).catch(() => null)

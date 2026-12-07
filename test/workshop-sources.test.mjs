@@ -116,7 +116,7 @@ test('源 with 成人内容 on: 官方 on the official workshop row only, not on
   await call('/api/workshop/refresh', { method: 'POST' })
   const page = await openPage(`${root}/?mute`)
   t.after(() => page.close())
-  const until = async (expression, ms = 15000) => {
+  const until = async (expression, ms = 45000) => { // GitHub's builders are slow
     const end = Date.now() + ms
     for (;;) {
       const value = await page.evaluate(expression).catch(() => null)

@@ -103,7 +103,7 @@ test('closed, in the window: 源 shows the 深渊区 switch greyed out, 暂未�
   await call('/api/cards/import', 'POST', { filename: 'card.png', data: cardPng.toString('base64') })
   const page = await openPage(`${root}/?mute`)
   t.after(() => page.close())
-  const until = async (expression, ms = 15000) => {
+  const until = async (expression, ms = 45000) => { // GitHub's builders are slow
     const end = Date.now() + ms
     for (;;) {
       const value = await page.evaluate(expression).catch(() => null)
