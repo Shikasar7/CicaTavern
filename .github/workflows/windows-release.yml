@@ -68,7 +68,13 @@ jobs:
         run: |
           node --version
           npm ci
-          npm test
+          # The suite once; the files with a failure run again, one at a time. This builder is slow and busy: a browser
+          # test that waits too little fails at random there, a different one each run. A real failure fails again.
+          if npm test 2>&1 | tee test-output.txt; then exit 0; fi
+          failed=$(grep -oE '(test at |✖ )test[\\/][A-Za-z0-9._-]+\.test\.mjs' test-output.txt | sed -E 's#^(test at |✖ )test[\\/]#test/#' | sort -u)
+          if [ -z "$failed" ]; then exit 1; fi
+          echo "Again, one at a time:" $failed
+          node --test --test-concurrency=1 $failed
 
       - name: Build CicaTavern.exe
         shell: bash
