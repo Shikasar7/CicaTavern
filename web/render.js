@@ -861,8 +861,9 @@ export function htmlFrame(body, context = null) {
     return frame
   }
   // Each load of its own page says hello first (frameDocument); one that does not is a page it was sent on to: no longer
-  // told anything, and emptied (plans/19-工坊代码审查 第一节 8). Checked a moment after the load, as the hello may come
-  // just after it.
+  // told anything, and emptied (plans/19-工坊代码审查 第一节 8). Checked a while after the load, as the hello may come
+  // after it: on a slow machine a page that rewrote itself (document.write) says it well past 300 ms, and was emptied.
+  // A page sent elsewhere has no key meanwhile, so the bridge answers it nothing while it waits.
   frameLoads.set(frame, { loads: 0, hellos: 0 })
   frame.addEventListener('load', () => {
     const count = frameLoads.get(frame)
@@ -874,7 +875,7 @@ export function htmlFrame(body, context = null) {
       delete frame.dataset.loaded
       frameKeys.delete(frame)
       frame.srcdoc = '<!doctype html><meta http-equiv="Content-Security-Policy" content="default-src \'none\'">'
-    }, 300)
+    }, 2000)
   })
   return frame
 }
