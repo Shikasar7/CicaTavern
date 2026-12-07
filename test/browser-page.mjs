@@ -73,11 +73,12 @@ export async function openPage(url, { width = 1200, height = 900 } = {}) {
       if (exceptionDetails) throw new Error(exceptionDetails.exception?.description ?? exceptionDetails.text)
       return result.value
     }
-    // The app's page: given once it has started (its buttons bound, app.js sets data-edition after that), not after a
-    // guess of how long that takes (GitHub's builders are slow). Other pages: once loaded.
+    // Given once the page asked for is there, not the blank one it opens on (a slow machine is still on that); the app's
+    // page once it has started (its buttons bound: app.js sets data-edition after that), not after a guess of how long
+    // that takes (GitHub's builders are slow).
     for (const end = Date.now() + 60000; Date.now() < end; await new Promise(resolve => setTimeout(resolve, 100))) {
       // Each ask bounded: one sent while the page is still being swapped in may never be answered.
-      const asked = evaluate("document.readyState === 'complete' && (!document.getElementById('workshop-open') || Boolean(document.documentElement.dataset.edition))").catch(() => false)
+      const asked = evaluate(`(${url === 'about:blank'} || location.href !== 'about:blank') && document.readyState === 'complete' && (!document.getElementById('workshop-open') || Boolean(document.documentElement.dataset.edition))`).catch(() => false)
       const ready = await Promise.race([asked, new Promise(resolve => setTimeout(() => resolve(false), 3000))])
       if (ready) break
     }
