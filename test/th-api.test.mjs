@@ -27,7 +27,8 @@ function frameWindow() {
   }
   const box = {
     console: { log() {}, info() {}, warn() {}, error() {}, debug() {} },
-    setTimeout, clearTimeout, setInterval, clearInterval, queueMicrotask, Promise, URL, URLSearchParams, structuredClone, TextEncoder, TextDecoder,
+    // A script frame looks again at what it draws every second (compat.js): here that keeps no test running.
+    setTimeout, clearTimeout, setInterval: (fn, ms) => setInterval(fn, ms).unref(), clearInterval, queueMicrotask, Promise, URL, URLSearchParams, structuredClone, TextEncoder, TextDecoder,
     parent: anything(),
     document: anything(),
     addEventListener() {},

@@ -17,7 +17,7 @@
 
 - 也叫：酒馆、ST、SillyTavern、区别、能不能代替酒馆、为什么用这个
 
-CicaTavern 读的是 SillyTavern 的格式：角色卡、世界书、预设、正则、MVU 变量和卡片里的状态栏界面导进来就能用，SillyTavern 的对话记录也能导入（见 [导入 SillyTavern 的对话记录](features.md#chat-import-sillytavern)）。不同的地方：
+CicaTavern 读的是 SillyTavern 的格式：角色卡、世界书、预设、正则、MVU 变量和卡片里的状态栏界面导进来就能用，SillyTavern 的对话记录也能导入、导出（见 [导入 SillyTavern 的对话记录](features.md#chat-import-sillytavern)、[导出成 SillyTavern 对话记录](features.md#chat-export-sillytavern)）。不同的地方：
 
 - **按缓存设计提示词**：角色卡、预设、你的角色和文风在开局时写成一个固定前缀，之后每轮只往后追加，所以缓存命中高、长对话便宜、出字快。代价是改了这些设置，只对新对话生效，已有的对话要手动应用（见 [改了设置没生效](#faq-settings-not-applied)）。
 - **Agent 式**：生成在后台进行，切走也会写完；配图、压缩上下文、创作角色卡由模型分工完成。

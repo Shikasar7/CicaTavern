@@ -271,7 +271,7 @@ export function initLiveMaker(deps) {
   const results = new Map()
   let player = null
   const renderer = () => {
-    if (!player) player = createSpriteLive({ setting: () => true, paused: () => !open?.dialog.open })
+    if (!player) player = createSpriteLive({ setting: () => true, paused: () => !open?.dialog.open, parts: () => deps.parts?.() })
     return player
   }
   let open = null

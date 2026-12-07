@@ -216,7 +216,7 @@ async function app(t, answers, { settings = {}, mvu = false, more = {} } = {}) {
   const fake = await provider(t, answers)
   const mine = made(fake, 'openai-completions', more)
   await store.saveProviders([mine])
-  await store.saveSettings({ model: `${mine.id}/m1`, subscription: 'off', ...settings })
+  await store.saveSettings({ model: `${mine.id}/m1`, subscription: 'off', autoFillChoices: false, ...settings })
   const card = normalizeCard({ spec: 'chara_card_v2', data: { name: '小雨', first_mes: '雨下了一整夜。', ...(mvu ? { character_book: { entries: [{ keys: [], content: '金钱: 10', comment: '[initvar]', enabled: true, constant: true }, { keys: [], content: '每轮结尾写 <UpdateVariable>', comment: '[mvu_update]规则', enabled: true, constant: true }] } } : {}) } })
   await store.saveCard(card)
   const server = await createApp({ dataRoot, proxy: 'off', edition: 'release' })

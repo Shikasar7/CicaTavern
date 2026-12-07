@@ -134,13 +134,31 @@ test('through the app: the draw is new each turn, and a book the card makes reac
   }
   assert.ok(draws.size > 1 && !draws.has(undefined), `drawn: ${[...draws]}`)
 
-  assert.deepEqual(await call('PUT', `/api/chats/${started.id}/worldbook`, { action: 'create', name: '开局创建' }), { created: true })
-  assert.deepEqual(await call('PUT', `/api/chats/${started.id}/worldbook`, { action: 'create', name: '开局创建' }), { created: false })
+  // With the save's time: the page that wrote keeps its copy current and does not draw the chat again (its frame stays).
+  const made = await call('PUT', `/api/chats/${started.id}/worldbook`, { action: 'create', name: '开局创建' })
+  assert.equal(made.created, true)
+  assert.equal(made.updatedAt, (await store.getChat(started.id)).updatedAt)
+  assert.equal((await call('PUT', `/api/chats/${started.id}/worldbook`, { action: 'create', name: '开局创建' })).created, false)
   assert.deepEqual((await call('GET', `/api/chats/${started.id}/frame-info`)).books.chat, ['开局创建'])
   assert.deepEqual((await call('POST', `/api/chats/${started.id}/worldbook`, { name: '开局创建' })).entries, [])
   const written = await call('PUT', `/api/chats/${started.id}/worldbook`, { action: 'replace', name: '开局创建', entries: [{ name: '天定道侣', content: '青梅竹马的师姐', strategy: { type: 'constant' } }] })
   assert.equal(written.prefix, true)
+  assert.equal(written.updatedAt, (await store.getChat(started.id)).updatedAt)
   assert.match((await store.getChat(started.id)).systemPrompt, /青梅竹马的师姐/)
   assert.doesNotMatch((await store.getChat(other.id)).systemPrompt, /青梅竹马的师姐/, 'the card\'s other chats do not have it')
   assert.deepEqual((await call('GET', `/api/chats/${other.id}/frame-info`)).books.chat, [])
+
+  // A book of the library the chat does not use: read by name (Tavern Helper reads any imported book), never sent.
+  await store.saveBook(normalizeBook({ id: 'companion', name: '配套资料', entries: [{ id: 0, keys: [], content: '星图在钟楼', constant: true, enabled: true, comment: '星图' }] }))
+  assert.ok((await call('GET', `/api/chats/${started.id}/frame-info`)).books.library.includes('配套资料'))
+  assert.deepEqual((await call('POST', `/api/chats/${started.id}/worldbook`, { name: '配套资料' })).entries.map(e => e.content), ['星图在钟楼'])
+  assert.doesNotMatch(JSON.stringify((await call('POST', `/api/chats/${started.id}/preview`, { parentId: 'root', input: '走' })).prompt) + (await store.getChat(started.id)).systemPrompt, /星图在钟楼/)
+
+  // rebindChatWorldbook: a book the chat reads becomes its chat book, kept for the next frames; one it does not read, not.
+  const bound = await call('PUT', `/api/chats/${started.id}/worldbook`, { action: 'bind', name: '开局创建' })
+  assert.equal(bound.bound, '开局创建')
+  assert.equal(bound.updatedAt, (await store.getChat(started.id)).updatedAt)
+  assert.equal((await call('GET', `/api/chats/${started.id}/frame-info`)).books.bound, '开局创建')
+  const refused = await fetch(`${base}/api/chats/${started.id}/worldbook`, { method: 'PUT', headers, body: JSON.stringify({ action: 'bind', name: '配套资料' }) })
+  assert.equal(refused.status, 404)
 })

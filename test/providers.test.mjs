@@ -133,7 +133,10 @@ async function setup(t, api, baseSuffix = '/v1') {
   await store.saveCard(card)
   const provider = normalizeProvider({ name: 'Fake', api, baseURL: fake.baseURL + baseSuffix, apiKey: KEY, models: [{ id: 'm1' }] })
   await store.saveProviders([provider])
-  await store.saveSettings({ model: `${provider.id}/m1`, subscription: 'off' })
+  // The built-in preset at its shortest that still has its blocks, its narrator rules switched off: the windows and
+  // token counts below are sized to a system prompt under 1 500 characters (Anthropic's check for a dropped system
+  // prompt starts there), however the preset's own wording grows.
+  await store.saveSettings({ model: `${provider.id}/m1`, subscription: 'off', basic: { cliche: 'off', knowledge: 'off', repetition: 'off' }, basicEdits: { off: ['rules'] } })
   const sdkCalls = []
   const engine = createEngine(store, { proxy: null }, null, {
     subscription: testSubscription(store, root, args => {
@@ -1387,7 +1390,10 @@ test('Vertex AI: a service account JSON key or gcloud login file, traded for an 
   assert.equal(reply.text, '你好')
   assert.equal(seen.chat[0].url, '/v1/projects/demo-proj/locations/global/endpoints/openapi/chat/completions')
   assert.equal(seen.chat[0].body.model, 'google/gemini-4-argon')
-  await complete(provider, 'google/gemini-4-argon', { system: 's', messages: [{ role: 'user', content: '再来' }] })
+  const safety = seen.chat[0].body.extra_body?.google?.safety_settings ?? []
+  assert.ok(safety.length >= 5 && safety.every(s => s.threshold === 'OFF') && safety.some(s => s.category === 'HARM_CATEGORY_JAILBREAK'), 'its filters off through extra_body.google')
+  await complete({ ...provider, extraBody: { extra_body: { google: { thinking_config: { thinking_budget: 0 } } } } }, 'google/gemini-4-argon', { system: 's', messages: [{ role: 'user', content: '再来' }] })
+  assert.deepEqual(Object.keys(seen.chat.at(-1).body.extra_body.google).sort(), ['safety_settings', 'thinking_config'], 'beside the provider’s own')
   assert.equal(seen.tokens, 1, 'one token for both turns')
 
   // Gemini pictures and speech: Vertex's own generateContent, with the same token.
@@ -1511,7 +1517,9 @@ test('Vertex AI through its own API (Gemini native): google/ model IDs stripped,
   const call = seen.chat.at(-1)
   assert.deepEqual([call.url, call.key, call.bearer], [chatUrl, 'AQ.key', undefined])
   assert.deepEqual(call.body.tools, [{ google_search: {} }], 'Google Search grounding')
-  assert.ok(call.body.safetySettings.every(s => s.threshold === 'BLOCK_NONE'), 'filters at their loosest')
+  // Its filters off as SillyTavern turns them off, its jailbreak filter too (a preset's 破限 sets it off otherwise).
+  assert.ok(call.body.safetySettings.every(s => s.threshold === 'OFF'), 'filters off')
+  assert.ok(['HARM_CATEGORY_JAILBREAK', 'HARM_CATEGORY_SEXUALLY_EXPLICIT', 'HARM_CATEGORY_CIVIC_INTEGRITY'].every(c => call.body.safetySettings.some(s => s.category === c)), 'the jailbreak filter of Agent Platform among them')
   for (const id of ['gemini-x', 'publishers/google/models/gemini-x', 'models/gemini-x']) {
     await ask(byKey, id)
     assert.equal(seen.chat.at(-1).url, chatUrl, id)
@@ -1698,7 +1706,8 @@ test("Gemini's own API: system instruction, turns taking turns, thinking level a
     { role: 'user', parts: [{ text: '推门进去。\n\n（看看窗外）' }] },
   ], 'one side\'s turns in a row go as one')
   assert.deepEqual(call.body.generationConfig.thinkingConfig, { includeThoughts: true, thinkingLevel: 'low' })
-  assert.ok(call.body.safetySettings.length >= 4 && call.body.safetySettings.every(s => s.threshold === 'BLOCK_NONE'))
+  assert.ok(call.body.safetySettings.length >= 5 && call.body.safetySettings.every(s => s.threshold === 'OFF'), 'filters off')
+  assert.ok(!call.body.safetySettings.some(s => s.category === 'HARM_CATEGORY_JAILBREAK'), 'Gemini API has no jailbreak filter to name')
   assert.deepEqual(call.body.tools, [{ google_search: {} }])
   assert.equal(call.body.model, undefined)
   assert.equal(result.text, '雨下得很大。')

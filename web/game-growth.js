@@ -2,7 +2,7 @@
 // reply that show it. Loaded with game-play.js, for a chat whose card has rules.
 import { t } from '/i18n.js'
 import { worthChange } from '/game-raise.js'
-import { BIG_BUDGET, BOND_AT, EFFECT_IDS, GEAR_BUDGET, GEAR_SLOTS, LEVEL_GAINS, RARITIES, STAGE_USES, bigsOwed, bondOf, gearOf, nextBondAt } from '/shared/game/growth.js'
+import { BIG_BUDGET, BOND_AT, EFFECT_IDS, GEAR_BUDGET, GEAR_SLOTS, LEVEL_GAINS, RARITIES, STAGE_USES, WEAR_SLOTS, bigsOwed, bondOf, gearOf, nextBondAt, slotFits, wearMove } from '/shared/game/growth.js'
 import { MAX_STAGE, SIZES, SKIP_POINTS, EFFECTS, bonusOf, effectAmount, firstRoundsAt, formScale, standShareAt, growsOn, nextStageAt, perkOf, perkOffer, perksOn, perksOwed, powerOf, practiceNeeds, stageOf } from '/shared/game/growth.js'
 import { MAX_FORMS, PLAYER_FORMS, SHIFT_COST, fightOnly, formAt, formBudget, formForFight, formNeeds, formOf, formReady, formsOf, nextForm, perkEveryOf, rankGives } from '/shared/game/growth.js'
 import { bondPointsOf, everyGives, levelPointsOf, rankRestores } from '/shared/game/growth.js'
@@ -10,7 +10,7 @@ import { STEPS_PER_RANK, rankAt } from '/shared/game/rank.js'
 import { skillKindIn, ATTRIBUTES, startSheet } from '/shared/game/sheet.js'
 import { ADD_LASTING, EXECUTE_BELOW, SKILLS, SKILL_ADDS, addSize, ruleOf } from '/shared/game/battle.js'
 
-export { BIG_BUDGET, bigsOwed, bonusOf, growsOn, perkOf, perksOn, perksOwed, powerOf, practiceNeeds, stageOf, gearOf, EFFECT_IDS, GEAR_SLOTS, RARITIES, GEAR_BUDGET, formOf, formsOf, formReady, perkEveryOf }
+export { BIG_BUDGET, bigsOwed, bonusOf, growsOn, perkOf, perksOn, perksOwed, powerOf, practiceNeeds, stageOf, gearOf, EFFECT_IDS, GEAR_SLOTS, RARITIES, GEAR_BUDGET, formOf, formsOf, formReady, perkEveryOf, wearMove }
 
 /** An attribute as the card calls it. */
 export const attributeWord = (book, id) => book.words?.[id] || ATTRIBUTE_WORDS()[id] || id
@@ -359,6 +359,8 @@ export function formSection({ el, who, sheet, book, act, name = '', face = null 
 // 装备: where a thing is worn and how rare it is, in the page's words.
 // A card may call them its own way (book.words: 兵刃、法器、蓝装): `book` is whose words to use, none for the app's.
 export const SLOT_WORDS = (book = null) => ({ weapon: book?.words?.weapon || t`武器`, armour: book?.words?.armour || t`防具`, charm: book?.words?.trinket || t`饰品` })
+/** The places things are worn, in words: the kinds, and the second charm place. */
+export const PLACE_WORDS = (book = null) => ({ ...SLOT_WORDS(book), charm2: t`${SLOT_WORDS(book).charm}（二）` })
 export const RARITY_WORDS = (book = null) => ({ common: book?.words?.common || t`普通`, fine: book?.words?.fine || t`精良`, rare: book?.words?.rare || t`稀有`, epic: book?.words?.epic || t`传说` })
 
 /** What a piece of gear is, in a line: 武器 · 精良：伤害 +7%. '' for a thing that is not gear on this card. */
@@ -380,13 +382,16 @@ export function gearSection({ el, who, sheet, book, act, name = '' }) {
   const worn = thing => [sheet, ...(sheet.party ?? [])].filter(one => one !== who).reduce((sum, one) => sum + Object.values(one.gear ?? {}).filter(item => item === thing).length, 0)
   return [
     el('h3', { text: t`装备` }),
-    ...GEAR_SLOTS.map(slot => {
+    ...WEAR_SLOTS.map(slot => {
       const now = who.gear?.[slot] ?? ''
-      const fits = owned.filter(thing => gearOf(book, thing.name).slot === slot && (thing.name === now || thing.count > worn(thing.name)))
-      const select = el('select', { 'aria-label': name ? t`${name}的${SLOT_WORDS(book)[slot]}` : SLOT_WORDS(book)[slot] }, [['', t`空着`], ...fits.map(thing => [thing.name, thing.name])].map(([value, text]) => el('option', { value, text, selected: value === now })))
-      select.addEventListener('change', () => act(select.value ? { op: 'equip', name: select.value, ...tag } : { op: 'unequip', slot, ...tag }))
+      // What this one has on in their other places is not to be had here as well.
+      const onElsewhere = thing => Object.entries(who.gear ?? {}).filter(([at, item]) => at !== slot && item === thing).length
+      const fits = owned.filter(thing => slotFits(slot, gearOf(book, thing.name).slot) && (thing.name === now || thing.count > worn(thing.name) + onElsewhere(thing.name)))
+      const place = PLACE_WORDS(book)[slot]
+      const select = el('select', { 'aria-label': name ? t`${name}的${place}` : place }, [['', t`空着`], ...fits.map(thing => [thing.name, thing.name])].map(([value, text]) => el('option', { value, text, selected: value === now })))
+      select.addEventListener('change', () => act(select.value ? { op: 'equip', name: select.value, slot, ...tag } : { op: 'unequip', slot, ...tag }))
       return el('div', { class: 'bag-row growth-gear' }, [
-        el('span', { class: 'bag-name', text: SLOT_WORDS(book)[slot] }),
+        el('span', { class: 'bag-name', text: place }),
         select,
         now ? el('span', { class: `hint rarity-${gearOf(book, now)?.rarity ?? 'common'}`, text: gearText(book, now).split(t`：`).slice(1).join(t`：`) }) : null,
       ])
@@ -585,7 +590,7 @@ export function growthPage({ el, sheet, book, path, go }) {
  */
 export function gearPickers({ el, name, set, book, put }) {
   return [
-    pick(el, t`${name}装在哪`, set.slot, Object.entries(SLOT_WORDS(book)), slot => put({ slot })),
+    pick(el, t`${name}装在哪`, set.slot, GEAR_SLOTS.map(slot => [slot, SLOT_WORDS(book)[slot]]), slot => put({ slot })),
     pick(el, t`${name}的稀有度`, set.rarity, RARITIES.map(rarity => [rarity, t`${RARITY_WORDS(book)[rarity]}（${GEAR_BUDGET[rarity]} 点）`]), rarity => put({ rarity })),
     ...effectPickers({ el, name, effects: set.effects, words: wordsOf(book), put: effects => put({ effects }) }),
   ]

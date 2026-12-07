@@ -3561,6 +3561,8 @@ html[data-ui-lang="en"] .roll-tier { font-size: 42px; }
 /* Phones send with the button: Enter / Shift+Enter is a keyboard's hint. */
 @media (hover: none) and (pointer: coarse) { #composer-hint { display: none; } }
 .branch-note { font-size: 12px; color: var(--accent); animation: rise .25s var(--ease); }
+/* Which plugins wrote into the input box (第十四次复核 F3), with × to say the text is the player's own now. */
+.branch-note.draft-writers { color: var(--muted); }
 /* 脚本按钮 (web/card-scripts.js): a card script's own buttons above the input box, and the window its frame shows in. */
 .cc-permit { display: flex; align-items: center; gap: 8px; margin: 8px 0 4px; font-size: 13px; color: var(--ink); cursor: pointer; }
 .script-bar { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
@@ -3575,7 +3577,7 @@ html[data-ui-lang="en"] .roll-tier { font-size: 42px; }
 .script-window-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 8px; }
 .script-window-title { margin: 0; font: 600 15px/1.3 var(--serif); }
 .script-window-body { position: relative; height: min(78vh, 820px); }
-.script-window-body iframe.script-frame { position: absolute; inset: 0; width: 100%; height: 100% !important; border: 0; border-radius: 10px; background: var(--surface); visibility: hidden; }
+.script-window-body iframe.script-frame { position: absolute; inset: 0; width: 100%; height: 100% !important; margin: 0; border: 0; border-radius: 10px; background: var(--surface); visibility: hidden; }
 .script-window-body iframe.script-frame.shown { visibility: inherit; }
 .script-window-tools { display: flex; gap: 4px; }
 /* What a script shows by itself (no button pressed): a small panel bottom right, the story still usable behind it. */
@@ -3598,6 +3600,24 @@ html[data-ui-lang="en"] .roll-tier { font-size: 42px; }
 .script-chips { touch-action: none; }
 .script-chips.moved { left: var(--chips-x); top: var(--chips-y); right: auto; bottom: auto; }
 .script-chips.dragging .script-chip { cursor: grabbing; box-shadow: 0 8px 22px rgba(0, 0, 0, .26); }
+/* Full over the whole app (web/card-scripts.js): a script's layer over its whole window, as a galgame covers all of
+   SillyTavern's page. No head and no edges, see-through where the script draws nothing; clear of a phone's notch and
+   home bar. The bar at the top is the app's own way out. */
+.script-layer.full { z-index: 70; padding: 0; place-items: stretch; background: none; border: solid var(--bg); border-width: env(safe-area-inset-top, 0) env(safe-area-inset-right, 0) env(safe-area-inset-bottom, 0) env(safe-area-inset-left, 0); }
+.script-layer.full .script-window { display: flex; flex-direction: column; width: 100%; height: 100%; max-width: none; padding: 0; border-radius: 0; background: none; box-shadow: none; }
+.script-layer.full .script-window-head { display: none; }
+.script-layer.full .script-window-body { flex: 1; height: auto; min-height: 0; }
+.script-layer.full .script-window-body iframe.script-frame { border-radius: 0; background: transparent; }
+.script-full-bar { display: none; }
+/* 6px inside the layer, whose border already clears the notch (not the notch's height again). */
+.script-layer.full .script-full-bar { position: absolute; top: 6px; left: 50%; z-index: 2; display: flex; gap: 4px; padding: 3px; border-radius: 999px; transform: translateX(-50%); background: color-mix(in srgb, var(--raised) 75%, transparent); box-shadow: 0 2px 10px rgba(0, 0, 0, .22); animation: script-bar-quiet .4s ease 3s forwards; }
+.script-layer.full .script-full-bar:hover, .script-layer.full .script-full-bar:focus-within { animation: none; opacity: 1; }
+.script-full-bar .btn { padding: 2px 10px; font-size: 12px; }
+@keyframes script-bar-quiet { to { opacity: .3; } }
+/* A finger cannot hover to find it: fainter, never as faint. */
+@keyframes script-bar-quiet-touch { to { opacity: .55; } }
+@media (pointer: coarse) { .script-layer.full .script-full-bar { animation-name: script-bar-quiet-touch; } }
+.script-auto-full[hidden], .script-enlarge[hidden] { display: none; }
 /* The edges and corners a floating panel is resized by (web/resize-grips.js): thin along the edges, larger at the corners. */
 .rs-grip { position: absolute; z-index: 3; touch-action: none; }
 .rs-n, .rs-s { left: 14px; right: 14px; height: 6px; cursor: ns-resize; }
@@ -3975,6 +3995,23 @@ dl.usage dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; 
 .global-scripts .gs-code { max-height: 40vh; overflow: auto; margin: 6px 0 0; padding: 8px 10px; border: 1px solid var(--line-soft); border-radius: 8px; font-size: 12px; white-space: pre-wrap; word-break: break-all; }
 .dialog label.pscript-head { display: flex; flex-direction: row; align-items: center; gap: 8px; margin: 0; font-size: 13px; color: var(--ink); }
 .pscript-name { font-weight: 600; overflow-wrap: anywhere; }
+/* 插件 (web/plugins.js): the window's rows, the settings page, the panels in the right column. */
+.plugins-dialog { width: min(620px, 94vw); }
+.plugin-list { list-style: none; padding: 0; margin: 12px 0; display: grid; gap: 10px; }
+.plugin-list > li.plugin { border: 1px solid var(--line-soft); border-radius: 10px; padding: 10px 12px; }
+.plugin-list > li.plugin.on { border-color: var(--accent); }
+.plugin-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.plugin-head .pscript-head { margin-right: auto; }
+.plugin-about { margin: 6px 0 0; white-space: pre-wrap; }
+.plugin-uses { margin-top: 6px; font-size: 13px; }
+.plugin-uses ul { margin: 2px 0 0; padding-left: 20px; }
+.plugin-uses p { margin: 4px 0 0; }
+.plugin-tools { flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.plugin-page { width: min(720px, 94vw); }
+.plugin-page-body .card-frame, .plugin-panel-body .card-frame { width: 100%; border: 0; display: block; }
+.plugin-page-body { max-height: 70vh; overflow: auto; }
+.plugin-panel-body { max-height: 60vh; overflow: auto; }
+.plugin-panel .panel-head > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pscript .hint { margin: 2px 0 0 0; overflow-wrap: anywhere; }
 /* The built-in preset's options (basic-options.js), in the preset window and the quick switches. */
 .basic-options { padding: 10px 28px 4px; overflow-y: auto; }
@@ -6433,7 +6470,21 @@ details.turn-table summary { font-size: 12px; color: var(--muted); cursor: point
 .vn-actor img.breathing { transform-origin: 50% 100%; animation: vn-breathe 4.6s infinite; }
 @keyframes vn-breathe {
   0%, 100% { transform: translateX(-50%); animation-timing-function: cubic-bezier(.45, 0, .55, 1); }
-  42% { transform: translateX(-50%) scale(1.0018, 1.0042); animation-timing-function: cubic-bezier(.4, 0, .6, 1); }
+  42% { transform: translateX(-50%) scale(1.0024, 1.0058); animation-timing-function: cubic-bezier(.4, 0, .6, 1); }
+}
+/* 微动细节's 呼吸 (web/vn.js breathClass): the whole-picture breath lighter, deeper or none. */
+@media (prefers-reduced-motion: no-preference) {
+  .vn.vn-breath-soft .vn-actor img.breathing { animation-name: vn-breathe-soft; }
+  .vn.vn-breath-deep .vn-actor img.breathing { animation-name: vn-breathe-deep; }
+}
+.vn.vn-breath-off .vn-actor img.breathing { animation: none; }
+@keyframes vn-breathe-soft {
+  0%, 100% { transform: translateX(-50%); animation-timing-function: cubic-bezier(.45, 0, .55, 1); }
+  42% { transform: translateX(-50%) scale(1.0012, 1.0029); animation-timing-function: cubic-bezier(.4, 0, .6, 1); }
+}
+@keyframes vn-breathe-deep {
+  0%, 100% { transform: translateX(-50%); animation-timing-function: cubic-bezier(.45, 0, .55, 1); }
+  42% { transform: translateX(-50%) scale(1.0040, 1.0095); animation-timing-function: cubic-bezier(.4, 0, .6, 1); }
 }
 @media (prefers-reduced-motion: reduce) { .vn-actor img.breathing { animation: none; } }
 @media (prefers-reduced-motion: reduce) { .vn-actor, .vn-actor.show, .vn-actor.show.speaking { transform: none; } }
@@ -6536,7 +6587,9 @@ details.turn-table summary { font-size: 12px; color: var(--muted); cursor: point
 .vn-cg-thumb[hidden] { display: none; }
 .vn-cg-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .vn-cg-thumb span { position: absolute; right: 4px; bottom: 3px; padding: 0 6px; border-radius: 999px; background: rgb(0 0 0 / .55); color: #fff; font: 600 10px/1.6 var(--ui); }
-.vn-cg { position: absolute; inset: 0; z-index: 3; display: grid; place-items: center; background: rgb(0 0 0 / .82); cursor: zoom-out; }
+/* One cell exactly the stage's size: without it the row grows to fit the picture, so its 100% height means nothing and
+   a picture taller than the stage (a portrait CG) fills the width and loses its top and bottom. */
+.vn-cg { position: absolute; inset: 0; z-index: 3; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); place-items: center; background: rgb(0 0 0 / .82); cursor: zoom-out; }
 .vn-cg[hidden] { display: none; }
 .vn-cg img, .vn-cg > video { max-width: 100%; max-height: 100%; object-fit: contain; }
 /* 卡的 CG 全屏放（web/game-look.js playCg）：普通对话里点开、战斗结束时的战败/胜利立绘。 */
@@ -7113,6 +7166,16 @@ label.cast-voice, .dialog label.cast-voice { display: grid; grid-template-column
 /* 立绘 window: each one's expressions under it (表情差分). */
 /* Its switches as rows (a dialog's labels otherwise stack). */
 .dialog .vn-library-head label.vn-pop-switch { flex-direction: row; align-items: center; justify-content: space-between; margin: 0; color: var(--ink); font-size: 13px; }
+/* 微动细节 under the 立绘微动 switch: a row a motion (name and hint, switch, strength, its percent). */
+.dialog .vn-library-head details.vn-live-parts { margin: 0 0 4px; font-size: 13px; }
+.vn-live-parts summary { cursor: pointer; color: var(--muted); padding: 2px 0; }
+.vn-live-parts[open] summary { margin-bottom: 6px; }
+.vn-live-row { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(80px, 1fr) 3em; align-items: center; gap: 10px; padding: 4px 0 4px 12px; color: var(--ink); }
+.vn-live-row .vn-live-name small { display: block; color: var(--muted); font-size: 12px; }
+.vn-live-row input[type="range"] { width: 100%; min-width: 0; padding: 0; border: 0; background: none; accent-color: var(--accent); }
+.vn-live-level { text-align: right; font-variant-numeric: tabular-nums; color: var(--muted); }
+.vn-live-parts .row { padding: 6px 0 0 12px; }
+@media (max-width: 560px) { .vn-live-row { grid-template-columns: minmax(0, 1fr) auto; } .vn-live-row input[type="range"] { grid-column: 1; } }
 .vn-faces { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line-soft); }
 .vn-faces-head { justify-content: space-between; align-items: center; }
 .vn-face-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; }
@@ -7783,3 +7846,47 @@ label.cast-voice, .dialog label.cast-voice { display: grid; grid-template-column
 .bag-brand-row { display: grid; grid-template-columns: 7.5em 1fr; align-items: center; gap: 8px; font-size: 12px; color: var(--muted); }
 .bag-brand .bag-bar i { background: var(--bad, #c0504a); }
 .bag-brand.doomed .bag-name { color: var(--bad, #c0504a); }
+
+/* 我的配色 (plans/19 第八节 4.1). */
+.theme-palettes { display: flex; flex-direction: column; gap: 8px; flex: 1; min-width: 0; }
+.theme-palette-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.theme-palette-list li { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.theme-palette-list .theme-swatch { width: 44px; flex: none; }
+.theme-palette-pic { width: 44px; height: 28px; object-fit: cover; border-radius: 6px; flex: none; }
+.theme-palette-name { flex: 1; min-width: 6em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* 外观库 (plans/19 第八节 4.2). */
+.cc-skin-library { justify-content: flex-start; }
+.cc-look-library { max-width: 640px; }
+.cc-look-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.cc-look-list li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px; border: 1px solid var(--line-soft); border-radius: 10px; }
+.cc-look-list img, .cc-look-noimg { width: 96px; height: 54px; object-fit: cover; object-position: top; border-radius: 6px; flex: none; }
+.cc-look-noimg { display: grid; place-items: center; background: var(--raised); font-family: var(--serif); font-size: 22px; color: var(--muted); }
+.cc-look-name { flex: 1; min-width: 8em; display: flex; flex-direction: column; }
+
+/* 工坊的内容: a picture by its address, held until a click (app.js storyPicture). */
+.story-picture-gate { display: inline-flex; flex-wrap: wrap; gap: 6px; padding: 6px 8px; border: 1px dashed var(--line, #8886); border-radius: 8px; margin: 4px 0; }
+
+/* A page of this message runs with its scripts off for something from the workshop: why, and the way to trust it. */
+.regex-notice { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 6px 0 8px; padding: 8px 10px 8px 12px; border: 1px solid color-mix(in srgb, var(--accent) 30%, var(--line)); border-radius: 10px; background: color-mix(in srgb, var(--accent) 8%, var(--surface)); color: var(--ink); font-size: 13.5px; line-height: 1.5; }
+.regex-notice-icon { flex: none; display: inline-flex; width: 18px; height: 18px; color: var(--accent); }
+.regex-notice-icon svg { width: 100%; height: 100%; }
+.regex-notice-text { flex: 1 1 16em; min-width: 0; }
+.regex-notice-actions { display: inline-flex; flex-wrap: wrap; gap: 6px; margin-left: auto; }
+.regex-notice-actions .btn { white-space: nowrap; }
+/* The same ones hold a later message: the buttons are there; this one only says why. */
+.regex-notice.echo { padding: 5px 10px; background: transparent; border-style: dashed; color: var(--muted); font-size: 12.5px; }
+.regex-notice.echo .regex-notice-actions { display: none; }
+.regex-notice.echo .regex-notice-icon { width: 15px; height: 15px; }
+/* The message sent, waiting for the reply: a quiet line. */
+.regex-notice:not([data-keys]) { padding: 5px 10px; background: transparent; border-style: dashed; color: var(--muted); font-size: 12.5px; }
+
+/* 从工坊装的 in 正则、预设、插件: where it came from, one sentence, trust on the right. */
+.prompt-field.workshop-trust { flex-direction: row; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 9px 10px 9px 12px; border: 1px solid color-mix(in srgb, var(--accent) 28%, var(--line)); border-radius: 10px; background: color-mix(in srgb, var(--accent) 7%, var(--surface)); color: var(--ink); font-size: 13px; line-height: 1.5; }
+.workshop-trust-badge { flex: none; padding: 0 7px; border-radius: 999px; font-size: 11.5px; line-height: 1.7; color: var(--accent); background: var(--accent-soft); }
+.workshop-trust-text { flex: 1 1 18em; min-width: 0; }
+.workshop-trust-actions { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; }
+.workshop-trust-actions .btn { white-space: nowrap; }
+.workshop-trust-on { color: var(--ok); font-size: 12.5px; font-weight: 600; }
+.prompt-field.workshop-trust.trusted { background: var(--surface); border-color: var(--line-soft); }
+.prompt-field.workshop-trust.quiet { padding: 6px 10px; background: transparent; border-color: var(--line-soft); color: var(--muted); }

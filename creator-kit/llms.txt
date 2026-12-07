@@ -1,0 +1,71 @@
+# CicaTavern 创作者工具包
+
+> 为 CicaTavern 创意工坊做角色卡、带素材的卡、卡片界面、插件、mod、预设、正则集、世界书、文风、界面配色、状态栏外观和题材包：教程、收录规则、样板、检查和打包命令、格式说明、接口参考，和给编程助手的说明。编程助手先读 AGENTS.md（英文 AGENTS.en.md）。文档中文为主，CC BY 4.0；样板 MIT；检查和打包命令 AGPL-3.0。
+
+## 先读
+
+- [AGENTS.md](AGENTS.md): 给编程助手的第一页：先问作者的四件事、硬规矩、工作流、去哪找、不要做的事、格式速查
+- [AGENTS.en.md](AGENTS.en.md): AGENTS.md 的英文版（English version for coding agents）
+- [README.md](README.md): 给人看的入口：这是什么、从哪开始、教程目录
+- [RULES.md](RULES.md): 收录规则：分级和分区、18+ 投稿说明、图片、代码、来源和授权、审核会看什么
+
+## 教程
+
+- [tutorial/00-开始之前.md](tutorial/00-开始之前.md): 工坊收什么、要准备什么、做东西的流程
+- [tutorial/01-第一张角色卡.md](tutorial/01-第一张角色卡.md): 从样板改出一张卡、导入、检查、投稿入口
+- [tutorial/02-带素材的卡（文件包）.md](tutorial/02-带素材的卡（文件包）.md): 立绘、场景、CG、界面图跟着卡走；手做压缩包的清单格式
+- [tutorial/03-卡片界面和状态栏.md](tutorial/03-卡片界面和状态栏.md): 回复里的网页界面；@frame-ui 代码只放一份；CicaTavern.assetUrl 按名字取图
+- [tutorial/05-插件.md](tutorial/05-插件.md): 插件文件格式、脚本、按钮、面板和设置页、能做的事怎么认、本机试和投稿
+- [tutorial/10-投稿和更新.md](tutorial/10-投稿和更新.md): 在应用里发布的五步、审核、发新版本
+- [tutorial/11-让你的 agent 来做.md](tutorial/11-让你的%20agent%20来做.md): 把工具包交给编程助手；开场话；人要做的三件事
+
+## 样板
+
+- [templates/card-basic/README.md](templates/card-basic/README.md): 普通角色卡（card.json，SillyTavern V3）
+- [templates/card-frame-ui/README.md](templates/card-frame-ui/README.md): 带 @frame-ui 卡片界面和一张界面图的卡，界面代码用 @file 引 frame-ui.js，pack 打成 .cicapack
+- [templates/plugin-panel/README.md](templates/plugin-panel/README.md): 带右栏面板的插件，代码用 @file 引 src/，pack 打成一个 .json
+- [templates/mod-basic/README.md](templates/mod-basic/README.md): 给工坊里一张卡做的 mod（mod.json），pack 打成 .cicamod，在应用里「从文件装 mod…」试
+- [templates/preset/README.md](templates/preset/README.md): 预设（SillyTavern 格式）
+- [templates/regex/README.md](templates/regex/README.md): 正则集（SillyTavern 格式）
+- [templates/worldbook/README.md](templates/worldbook/README.md): 世界书（SillyTavern 格式）
+- [templates/style/README.md](templates/style/README.md): 文风
+- [templates/palette/README.md](templates/palette/README.md): 界面配色（cicatavern-palette）
+- [templates/look/README.md](templates/look/README.md): 状态栏外观（cicatavern-look）
+- [templates/genre/README.md](templates/genre/README.md): 题材包（cicatavern-genre）
+
+## 检查和打包
+
+- [tools/cica-workshop.mjs](tools/cica-workshop.mjs): 检查和打包命令（Node 18 以上，单文件）：new、check（--json 输出 code/level/where/message/fix）、pack、schema、version
+
+## 格式说明
+
+- [spec/README.md](spec/README.md): 每种作品一页的索引和共同的上限
+- [spec/checks.md](spec/checks.md): check 的结果代码表、级别、怎么改；--json 的格式和退出码
+- [spec/card.md](spec/card.md): 角色卡的字段
+- [spec/cicapack.md](spec/cicapack.md): 文件包（带素材的卡）的布局和清单
+- [spec/mod.md](spec/mod.md): mod.json 的字段
+- [spec/plugin.md](spec/plugin.md): 插件文件的字段和上限
+- [spec/json-packs.md](spec/json-packs.md): 预设、正则集、世界书、文风（spec/preset.md、regex.md、worldbook.md、style.md）
+- [spec/palette.md](spec/palette.md): 界面配色
+- [spec/look.md](spec/look.md): 状态栏外观
+- [spec/genre.md](spec/genre.md): 题材包
+- [spec/item.md](spec/item.md): 投稿时在应用里填的信息
+- spec/schema/*.schema.json: 每种作品的 JSON Schema（tools/cica-workshop.mjs schema <种类> 也能打印）
+
+## 接口
+
+- [api/cicatavern.md](api/cicatavern.md): CicaTavern 对象（卡片界面、卡脚本、插件里能用的）
+- [api/tavern-helper.md](api/tavern-helper.md): 酒馆助手兼容：哪些函数支持、要什么能力、事件名
+
+## 技能包
+
+- [skills/claude-code/cicatavern-workshop/SKILL.md](skills/claude-code/cicatavern-workshop/SKILL.md): Claude Code 技能（复制到 ~/.claude/skills/）
+- [skills/codex/AGENTS.snippet.md](skills/codex/AGENTS.snippet.md): 贴进项目 AGENTS.md 的一段话（Codex 等）
+
+## 应用的帮助资料
+
+- [docs/help/features.md](https://raw.githubusercontent.com/Shikasar7/CicaTavern/main/docs/help/features.md): CicaTavern 自带的帮助资料，每个功能一条，标题后有编号 {#…}。常用：#card-import、#card-edit、#card-check、#card-export-pack、#card-import-zip、#card-ui-frames、#card-ui-permissions、#card-ui-sheet、#card-helper-scripts、#card-script-buttons、#plugins、#plugins-make、#workshop-publish、#workshop-account、#workshop-adult
+
+## 授权
+
+- [LICENSE.md](LICENSE.md): 检查和打包命令 AGPL-3.0（用应用的代码打的），样板 MIT，文档 CC BY 4.0；做出来的作品归作者

@@ -7,7 +7,7 @@ import { applySet, exitLacks, MAX_PACE, progressOn, sceneOf, shown, strayOf, tur
 import { askYes } from '/plot-map.js'
 
 const TIGHTNESS = () => [['loose', t`宽松`, t`这一幕只是个方向，玩家往别处走就跟着走`], ['steady', t`适中`, t`要点陆续出现，偏离时两三轮内带回来`], ['tight', t`严格`, t`要点必须出现，偏离时用剧情把场面带回来`]]
-const PACES = () => ({ '-3': [t`极慢`, t`只写眼前，玩家碰到要点才写`], '-2': [t`很慢`, t`几轮才演到一条要点`], '-1': [t`偏慢`, t`一轮最多演到一条要点`], 0: [t`适中`, t`照剧本写的来`], 1: [t`偏快`, t`每轮都有进展`], 2: [t`很快`, t`每轮至少演到一条要点`], 3: [t`极快`, t`略写过渡，一两轮演完一幕`] })
+const PACES = () => ({ '-3': [t`极慢`, t`只写眼前，玩家碰到要点才写`], '-2': [t`很慢`, t`几轮才演到一条要点`], '-1': [t`偏慢`, t`一轮最多演到一条要点`], 0: [t`适中`, t`一轮最多演到两条要点`], 1: [t`偏快`, t`每轮都有进展`], 2: [t`很快`, t`每轮至少演到一条要点`], 3: [t`极快`, t`略写过渡，一两轮演完一幕`] })
 const SPOILERS = () => [['blind', t`只显示走过的`, t`只看走过的路`], ['outline', t`显示幕名`, t`没走过的幕只看标题`], ['all', t`全部显示`, t`什么都显示`]]
 const STEP = '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="m5 5 5 5-5 5M11 5l5 5-5 5" /></svg>'
 const ICON = '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 3.5h8.5l2 2v11H5z" /><path d="M8 8h5M8 11h5M8 14h3" /></svg>'

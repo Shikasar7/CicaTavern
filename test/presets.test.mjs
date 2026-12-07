@@ -75,8 +75,32 @@ test('用户 / AI 助手 entries before the history become the lead messages; af
   const tail = renderPresetTailParts(preset, { card: CARD, persona: PERSONA, names: NAMES, vars: prefix.vars, input: '你好' })
   const parts = { text: '正文后写选项。\n\n（短一点）', system: '正文后写选项。', user: '（短一点）' }
   // Its last entry is a 用户 one: nothing to send as the reply's start.
-  assert.deepEqual(tail, { ...parts, prefill: '', rest: parts, deep: [] })
+  assert.deepEqual(tail, { ...parts, prefill: '', rest: parts, deep: [], globals: {} })
   assert.equal(renderPresetTail(preset, { card: CARD, persona: PERSONA, names: NAMES, input: '你好' }), tail.text)
+})
+
+test('系统 entries and the card after the first 用户 / AI 助手 one stay where they sit, in a user message among the lead, as SillyTavern sends them', () => {
+  const preset = normalizePreset({
+    prompts: [
+      { identifier: 'main', role: 'system', content: '你是{{char}}的叙述者。' },
+      { identifier: 'hello', role: 'assistant', content: '我要信息！' },
+      { identifier: 'rules', role: 'user', content: '规则如下。' },
+      { identifier: 'ok', role: 'assistant', content: '收到。' },
+      { identifier: 'tone', role: 'system', content: '文风：白描。' },
+      { identifier: 'charDescription', marker: true },
+      { identifier: 'more', role: 'user', content: '以下为历史' },
+      { identifier: 'chatHistory', marker: true },
+    ],
+  })
+  const prefix = renderPresetPrefix(preset, { card: CARD, persona: PERSONA, names: NAMES })
+  // Only what comes before the first message of either side is the system prompt.
+  assert.equal(prefix.text, '你是小雨的叙述者。')
+  assert.deepEqual(prefix.lead, [
+    { role: 'assistant', content: '我要信息！' },
+    { role: 'user', content: '规则如下。' },
+    { role: 'assistant', content: '收到。' },
+    { role: 'user', content: '文风：白描。\n\n一个爱下雨天的姑娘。\n\n以下为历史' },
+  ])
 })
 
 test('static post-history prompts join the prefix; per-turn ones go to the turn', () => {
@@ -254,7 +278,9 @@ test('every real preset on this machine imports and renders', { skip: !existsSyn
     const preset = inPrefix(json, name)
     const prefix = renderPresetPrefix(preset, { card: CARD, persona: PERSONA, names: NAMES })
     const tail = renderPresetTail(preset, { card: CARD, persona: PERSONA, names: NAMES, vars: prefix.vars, input: '我推门进去' })
-    assert.ok(prefix.text.includes('一个爱下雨天的姑娘。') || !preset.prompts.some(p => p.id === 'charDescription' && p.enabled), name)
+    // In the system prompt, or after the preset's first 用户 / AI 助手 entry among the lead.
+    const sent = [prefix.text, ...prefix.lead.map(m => m.content)].join('\n\n')
+    assert.ok(sent.includes('一个爱下雨天的姑娘。') || !preset.prompts.some(p => p.id === 'charDescription' && p.enabled), name)
     assert.ok(tail.length < 1500, `${name}: per-turn block stays small (${tail.length})`)
   }
 })

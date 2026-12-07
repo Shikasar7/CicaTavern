@@ -39,7 +39,7 @@ const HELPER_EFFECT = { none: t`不受影响`, some: t`部分影响`, lost: t`�
 // A script that only follows the variables runs here, in a sandbox on the server (server/card-scripts.mjs).
 const HELPER_HOOKS = t`在这里运行：每轮变量更新前后照 MVU 的方式执行（在服务器的沙盒里，手机和视觉小说里也一样）。`
 // Any other runs on the page while the chat is open (web/card-scripts.js).
-const HELPER_PAGE = t`在这里运行：打开对话时在页面上启动，在它自己的隔离框架里；它自己画的界面显示在右下角的小窗。`
+const HELPER_PAGE = t`在这里运行：打开对话时在页面上启动，和这张卡的其他页面脚本在同一个隔离框架里；它画的界面显示在右下角的小窗，铺满窗口的界面会盖住整个应用。`
 const HELPER_KIND = {
   mvu: t`MVU 框架：变量更新和状态栏已经内置。`,
   schema: t`变量规则：已经读进来，每轮照规则检查变量。`,
@@ -1019,6 +1019,93 @@ export function skinPanel(el, edit, { api, cardId, url = `/api/cards/${cardId}/c
     ])
   }
 
+  // ─── 外观库 (plans/19 第八节 4.2): a card's saved look kept apart, and a kept one tried on this card as a draft ───
+  const library = Boolean(cardId) && url === `/api/cards/${cardId}/check/skin`
+  function libraryRow() {
+    if (!library) return null
+    const saved = Boolean(edit.spec.skin) && edit.spec.skin.css === kept
+    return el('div', { class: 'cc-actions cc-skin-library' }, [
+      el('button', {
+        type: 'button', class: 'btn ghost small', disabled: !saved, text: t`存进外观库`,
+        title: saved ? t`把这张卡保存的这套外观（连同画的装饰图）存一份，别的卡也能换上，也能发布到工坊` : t`先保存这张卡的外观，再存进外观库`,
+        onclick: async event => {
+          event.target.disabled = true
+          try {
+            const one = await api('/api/looks', { method: 'POST', body: { cardId } })
+            event.target.textContent = t`已存进外观库「${one.name}」`
+          } catch (error) {
+            event.target.disabled = false
+            failure.replaceChildren(el('div', { class: 'forge-error' }, [el('p', { text: error.message })]))
+          }
+        },
+      }),
+      el('button', { type: 'button', class: 'btn ghost small', disabled: asking(), text: t`外观库…`, title: t`看存下来的外观，挑一套换到这张卡上试试`, onclick: () => openLibrary() }),
+    ])
+  }
+
+  async function openLibrary() {
+    const box = el('dialog', { class: 'dialog cc-look-library' })
+    const close = () => box.close()
+    box.addEventListener('close', () => box.remove())
+    document.body.append(box)
+    const file = el('input', { type: 'file', accept: '.json,application/json', hidden: true })
+    const fill = async () => {
+      const list = await api('/api/looks').catch(() => [])
+      const say = text => box.querySelector('.cc-look-library-note')?.replaceChildren(text)
+      box.replaceChildren(
+        el('h2', { text: t`外观库` }),
+        el('p', { class: 'hint', text: t`存下来的状态栏外观。「换上」先放进下面的预览，满意了点「用这套外观」，再点「保存」才写进卡；卡自己的场景和立绘不跟着外观走，换到别的卡上时那些地方显示外观的后备样子。` }),
+        el('p', { class: 'hint cc-look-library-note' }),
+        list.length ? el('ul', { class: 'cc-look-list' }, list.map(one => el('li', {}, [
+          one.previews[0] ? el('img', { src: one.previews[0], alt: '' }) : el('span', { class: 'cc-look-noimg', text: one.name.slice(0, 1) }),
+          el('span', { class: 'cc-look-name' }, [el('strong', { text: one.name }), one.base ? el('small', { class: 'hint', text: t`叠在「${THEME_TEXT[one.base] ?? one.base}」上` }) : null]),
+          el('button', {
+            type: 'button', class: 'btn small primary', text: t`换上`, onclick: async () => {
+              try {
+                take(await api(`/api/looks/${encodeURIComponent(one.id)}/try`, { method: 'POST', body: { cardId } }))
+                look.pictures?.load?.().then(() => picturesChanged())
+                close()
+                look.draw()
+              } catch (error) {
+                say(error.message)
+              }
+            },
+          }),
+          el('button', {
+            type: 'button', class: 'btn small ghost', text: t`导出`, onclick: async () => {
+              const json = await api(`/api/looks/${encodeURIComponent(one.id)}/file`)
+              const link = el('a', { href: URL.createObjectURL(new Blob([JSON.stringify(json, null, 1)], { type: 'application/json' })), download: `${one.name}.look.json` })
+              link.click()
+              setTimeout(() => URL.revokeObjectURL(link.href), 5000)
+            },
+          }),
+          el('button', { type: 'button', class: 'btn small ghost', text: t`发布到工坊…`, onclick: () => { close(); dispatchEvent(new CustomEvent('cicatavern:publish', { detail: { type: 'look', localId: one.id } })) } }),
+          el('button', { type: 'button', class: 'btn small ghost danger', text: t`删除`, onclick: async () => { if (!confirm(t`从外观库删除「${one.name}」？已经换上它的卡不受影响。`)) return; await api(`/api/looks/${encodeURIComponent(one.id)}`, { method: 'DELETE' }); fill() } }),
+        ]))) : el('p', { class: 'hint', text: t`外观库还是空的。给一张卡做好定制外观、保存以后，点「存进外观库」。` }),
+        el('div', { class: 'row cc-actions' }, [
+          el('button', { type: 'button', class: 'btn small ghost', text: t`从文件读进来`, onclick: () => file.click() }),
+          el('button', { type: 'button', class: 'btn small ghost', text: t`从工坊找`, onclick: () => { close(); dispatchEvent(new CustomEvent('cicatavern:workshop', { detail: { type: 'look' } })) } }),
+          el('span', { class: 'grow' }),
+          el('button', { type: 'button', class: 'btn small', text: t`关闭`, onclick: close }),
+          file,
+        ]),
+      )
+    }
+    file.addEventListener('change', async () => {
+      const [picked] = file.files
+      file.value = ''
+      if (!picked) return
+      try {
+        await api('/api/looks/import', { method: 'POST', body: { json: JSON.parse(await picked.text()) } })
+      } catch (error) {
+        alert(error.message)
+      }
+      fill()
+    })
+    await fill()
+    box.showModal()
+  }
+
   /** The buttons, or what the model is doing. */
   function drawActions() {
     const { job, busy, estimate } = look.data
@@ -1030,7 +1117,7 @@ export function skinPanel(el, edit, { api, cardId, url = `/api/cards/${cardId}/c
       const words = job.chars ? t`模型正在写，已经写了 ${count(job.chars)} 字…` : t`模型正在设计，已经 ${Math.round((Date.now() - Date.parse(job.startedAt)) / 1000)} 秒。关掉窗口也会接着写。`
       return actions.replaceChildren(el('div', { class: 'cc-running' }, [el('div', { class: 'forge-working' }, [el('span', { class: 'dots' }), el('span', { text: words })]), el('button', { type: 'button', class: 'btn small', text: t`停下`, onclick: () => stop() })]))
     }
-    return actions.replaceChildren(el('div', { class: 'cc-actions' }, [
+    return actions.replaceChildren(libraryRow(), el('div', { class: 'cc-actions' }, [
       edit.spec.skin ? el('button', { type: 'button', class: 'btn ghost small', text: t`去掉定制外观`, title: edit.spec.skin.base ? t`状态栏回到「${THEME_TEXT[edit.spec.skin.base]}」原来的样子；这套外观不再用` : t`状态栏回到三个颜色的样子；这套外观不再用`, onclick: () => {
         // Over a theme, the theme stays as it was, in its own colors.
         if (edit.spec.skin.base) delete edit.spec.palette

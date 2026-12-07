@@ -2,12 +2,12 @@
 // (status bars, beautified update blocks) in sandboxed iframes. The frames get
 // `allow-scripts` but never `allow-same-origin`, so card code runs in an
 // opaque origin: it cannot read this page, its storage, or call the local API.
-import { applyScripts, PLACEMENT } from './shared/regex.js'
+import { applyScripts, HTML_LIKE, PLACEMENT } from './shared/regex.js'
 import { replaceVariableMacros, UPDATE_BLOCK } from './shared/vars.js'
 import { risuBlocks } from './shared/risu.js'
 import { CHOICES_BLOCK, REASONING, SELF_CHECK_BLOCK, TIME_BOX_BLOCK } from './shared/basic.js'
-import { frameShim, libraryTags, replaceViewportHeight } from './compat.js'
-import { USES_INDEXED_DB } from './frame-idb.js'
+import { frameKeys, frameShim, libraryTags, replaceViewportHeight } from './compat.js'
+import { mayUseIndexedDb } from './frame-idb.js'
 
 const PLACEHOLDER = /<StatusPlaceHolderImpl\s*\/>/i
 // Written here, not imported from shared/plot.js: this file loads with the page, and a new file is only served once the
@@ -31,8 +31,9 @@ const OPEN_HIDDEN = /<(state|update(?:variable)?|time_box|choices)>(?![\s\S]*<\/
 // Closed by as many backticks as it opened with, as Markdown does: a page in ```` may well hold a ``` of its own (a JS
 // string), which would otherwise cut it short.
 const FENCE = /(`{3,})([\w-]*)[^\n]*\n?([\s\S]*?)\1(?!`)/g
-// A chunk with any of these is shown in a frame of its own, styles kept (regex.js's trial shows it the same way).
-export const HTML_LIKE = /<(!doctype|html|head|body|style|script|div|table|section|details|svg|canvas|link|iframe|form|button)\b/i
+// A chunk with any of these is shown in a frame of its own, styles kept (regex.js's trial shows it the same way). The
+// list lives in shared/regex.js, where the workshop's scan reads it too.
+export { HTML_LIKE }
 
 export function nameMacros(text, names) {
   return String(text ?? '')
@@ -379,8 +380,14 @@ function hash(text) {
   return `${text.length}:${h}`
 }
 
-// A chunk that is a whole document: <html> first, after a doctype and comments only.
-const FULL_DOCUMENT = /^\s*(?:<!--[\s\S]*?-->\s*)*(?:<!doctype[^>]*>\s*)?(?:<!--[\s\S]*?-->\s*)*<html(?:\s[^>]*)?>/i
+// A chunk that is a whole document: <html> first, after a doctype and comments only. Whitespace as HTML counts it (space,
+// tab, line feed, form feed, carriage return): JS's \s also takes U+00A0, U+3000, U+2028…, which HTML reads as text.
+const HTML_SPACE = '[ \\t\\n\\f\\r]*'
+const FULL_DOCUMENT = new RegExp(`^${HTML_SPACE}(?:<!--[\\s\\S]*?-->${HTML_SPACE})*(?:<!doctype[^>]*>${HTML_SPACE})?(?:<!--[\\s\\S]*?-->${HTML_SPACE})*<html(?:[ \\t\\n\\f\\r][^>]*)?>`, 'i')
+// A doctype the browser reads as the document's first token: HTML whitespace before it only. Any other character first
+// (U+00A0, U+000B, U+3000, U+2028…) is text: the doctype is then ignored and what follows goes into the body, so the
+// policy is not kept ahead of it (plans/19-工坊代码审查 复核 第 7 条).
+const LEADING_DOCTYPE = new RegExp(`^${HTML_SPACE}<!doctype[^>]*>`, 'i')
 
 /**
  * The text of a frame's page, a line per block, for 复制 (app.js copyMenu): what is drawn and what is folded away
@@ -424,63 +431,497 @@ export function readableText(root) {
   return out.split('\n').map(line => line.replace(/\s+/g, ' ').trim()).filter(Boolean).join('\n')
 }
 
-/** `context`: what the Tavern Helper stand-in needs (see compat.js); without it the frame gets plain HTML. */
-function frameDocument(body, id, context) {
+// The hosts a frame loads the app's libraries from (compat.js LIBRARIES, ZOD): a card from the workshop reaches these,
+// this app and the hosts it declared, no others (framePolicy).
+const LIBRARY_ORIGINS = ['https://testingcf.jsdelivr.net', 'https://cdn.jsdelivr.net', 'https://cdn.tailwindcss.com']
+
+/**
+ * The Content-Security-Policy of a card's frame (plans/19 第八节 2), or null for none (a card imported by hand, a
+ * preset's or the player's own global scripts' frame: as before). A plugin's frame (`plugin`) is held as a card from
+ * the workshop is, to the hosts its plugin declared.
+ *   scriptsOff: the card's 脚本 is off. Its HTML shows as a page and none of its code runs; only this app's height
+ *               report runs, by `nonce`. Nothing goes online but pictures and styles.
+ *   hosts:      a card from the workshop: its code runs, and reaches this app, the libraries and the hosts the
+ *               workshop listed for it. What else it tries is blocked by the browser (and told: frameDocument).
+ */
+export function framePolicy(context, nonce, origin = location.origin) {
+  // A plugin's frame (plans/19 第八节 5) is held to the hosts it declared, as a card from the workshop is.
+  if (!context || (context.owner && !context.plugin)) return null
+  const hosts = (Array.isArray(context.hosts) ? context.hosts : []).filter(host => /^[a-z0-9.-]+$|^[[0-9a-f:]+]$/i.test(host)).flatMap(host => [`https://${host}`, `http://${host}`, `wss://${host}`])
+  if (context.scriptsOff) {
+    // Pictures, styles and fonts from anywhere for the player's own card; a card from the workshop (its hosts listed)
+    // only from those: an address the card's regex writes the reply into would carry it out (第二次复核 R4).
+    const web = Array.isArray(context.hosts) ? hosts.filter(host => !host.startsWith('wss:')).join(' ') : 'https:'
+    // Of this app's own addresses only the files a card's pages show (its sprites, scenes, CGs, pictures): the frame is the
+    // app's own origin now (htmlFrame), and a GET elsewhere here can fetch from the web or write (第五次复核 S2).
+    const files = ['sprites', 'scenes', 'cgs', 'images'].map(kind => `${origin}/api/${kind}/`).join(' ')
+    return `default-src 'none'; script-src 'none'; style-src 'unsafe-inline' ${web}; img-src ${files} data: blob: ${web}; font-src data: ${web}; media-src ${files} data: blob:; frame-src 'none'; connect-src 'none'; form-action 'none'`
+  }
+  if (!Array.isArray(context.hosts)) return null
+  const libs = LIBRARY_ORIGINS.join(' ')
+  const own = [origin, ...hosts].join(' ')
+  return [
+    "default-src 'none'",
+    `script-src 'unsafe-inline' 'unsafe-eval' data: blob: ${origin} ${libs}`,
+    `style-src 'unsafe-inline' ${origin} ${libs} https://fonts.googleapis.com`,
+    `font-src data: ${origin} ${libs} https://fonts.gstatic.com`,
+    `img-src data: blob: ${own}`,
+    `media-src data: blob: ${own}`,
+    `connect-src data: blob: ${own} ${libs}`,
+    "frame-src data: blob: about:",
+    'worker-src blob: data:',
+    // A form sent only to this app and the listed hosts (the stand-in keeps a form from taking the frame away anyway).
+    // The frame going to another address by itself (location, a link) is not a request this can hold: 第三次复核 N3,
+    // a known limit, so the page says 联网请求, not every way out.
+    `form-action ${own}`,
+  ].join('; ')
+}
+
+// ─── 脚本关的框架: the card's page as nodes, never as text read twice (第五次复核 S1) ──────────────
+// A page with its scripts off is parsed once, by the browser's parser in this page, cut down to the tags and attributes
+// below, and the nodes left are moved into a frame that holds nothing but its policy (htmlFrame, fillInert). Written
+// back as text and read again by the frame, markup can read one way the first time and another the second (a <style>
+// inside MathML), so it never is. A tag not on the lists goes and keeps its content (a form, MathML, a tag of the card's
+// own); frames, scripts, templates, meta, base and link (but a style sheet's address) go whole. A link only opens a
+// window of its own.
+const INERT_TAGS = new Set([
+  'div', 'span', 'p', 'br', 'hr', 'b', 'i', 'u', 's', 'em', 'strong', 'small', 'big', 'sub', 'sup', 'mark', 'del', 'ins',
+  'code', 'pre', 'kbd', 'samp', 'var', 'blockquote', 'q', 'cite', 'abbr', 'dfn', 'time', 'wbr', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6',
+  'ul', 'ol', 'li', 'dl', 'dt', 'dd', 'table', 'thead', 'tbody', 'tfoot', 'tr', 'td', 'th', 'caption', 'colgroup', 'col',
+  'details', 'summary', 'section', 'article', 'aside', 'header', 'footer', 'main', 'nav', 'figure', 'figcaption', 'address',
+  'center', 'font', 'ruby', 'rt', 'rp', 'style', 'img', 'picture', 'source', 'audio', 'video', 'track', 'a', 'label', 'input',
+  'button', 'progress', 'meter', 'fieldset', 'legend', 'output', 'bdi', 'bdo', 'data',
+  // What older status bars are written with (第六次复核 T4).
+  'strike', 'tt', 'nobr', 'acronym', 'marquee', 'dialog', 'select', 'option', 'optgroup', 'textarea',
+])
+// Not on the lists: its tag goes and what it holds stays, cleaned the same way (第六次复核 T4: a status bar in a tag of its
+// own lost all its words). These go whole: code, styles, what loads a page or a plugin, and what is not shown anyway.
+const INERT_DROP = new Set(['script', 'style', 'template', 'iframe', 'frame', 'frameset', 'object', 'embed', 'applet', 'param',
+  'noembed', 'noframes', 'title', 'meta', 'link', 'base', 'head'])
+// SVG drawing: shapes, text, gradients, filters; no foreignObject (it holds HTML again), no script.
+const INERT_SVG = new Set(['svg', 'g', 'path', 'rect', 'circle', 'ellipse', 'line', 'polyline', 'polygon', 'text', 'tspan', 'textpath',
+  'defs', 'lineargradient', 'radialgradient', 'stop', 'clippath', 'mask', 'pattern', 'symbol', 'use', 'title', 'desc', 'image',
+  'marker', 'filter', 'fegaussianblur', 'feoffset', 'feblend', 'fecolormatrix', 'fecomposite', 'feflood', 'femerge', 'femergenode',
+  'fedropshadow', 'feturbulence', 'fedisplacementmap', 'animate', 'animatetransform', 'animatemotion', 'mpath', 'set', 'style'])
+// Attributes kept on every tag (data-*, aria-* too); and the ones a tag needs for what it is.
+const INERT_ATTRIBUTES = new Set(['class', 'id', 'style', 'title', 'lang', 'dir', 'role', 'hidden', 'tabindex', 'width', 'height',
+  'align', 'valign', 'colspan', 'rowspan', 'span', 'color', 'size', 'face', 'open', 'start', 'reversed', 'datetime', 'cite', 'value',
+  'border', 'cellpadding', 'cellspacing', 'bgcolor', 'nowrap'])
+const INERT_FOR = {
+  // Its target and rel are set (cleanAttributes), never the page's.
+  a: ['href'],
+  img: ['src', 'srcset', 'sizes', 'alt', 'loading', 'decoding'],
+  source: ['src', 'srcset', 'sizes', 'media', 'type'],
+  audio: ['src', 'controls', 'loop', 'muted', 'preload'],
+  video: ['src', 'controls', 'loop', 'muted', 'preload', 'poster', 'playsinline'],
+  track: ['src', 'kind', 'srclang', 'label', 'default'],
+  input: ['type', 'checked', 'name', 'placeholder', 'min', 'max', 'step', 'readonly', 'disabled'],
+  label: ['for'],
+  button: ['type', 'disabled'],
+  progress: ['max'],
+  meter: ['min', 'max', 'low', 'high', 'optimum'],
+  output: ['for'],
+  marquee: ['behavior', 'direction', 'scrollamount', 'scrolldelay', 'loop'],
+  select: ['multiple', 'disabled'],
+  option: ['selected', 'disabled', 'label'],
+  optgroup: ['label', 'disabled'],
+  textarea: ['rows', 'cols', 'wrap', 'placeholder', 'readonly', 'disabled'],
+}
+// Inputs that only show something or hold a CSS state (a tab, a toggle): none that sends or picks a file.
+const INERT_INPUTS = new Set(['checkbox', 'radio', 'text', 'number', 'range', 'color', 'hidden', ''])
+
+const lower = node => String(node.localName ?? '').toLowerCase()
+
+// Whether an address is this app's own origin, as the browser reads it (127.1 is 127.0.0.1). Unreadable counts as ours.
+/**
+ * A link's address as the frame will follow it, or null when it may not stay: `#…` (a place in the page, followed from
+ * here: fillInert), or a web address written out in full (http:// or https://) to anywhere but this app. Read as the
+ * browser reads it in the frame (tabs and newlines dropped, against the page's address: `http:/api` is this app's
+ * /api there, 第七次复核 U1), and written back resolved, so what the frame follows is what was checked.
+ */
+export function linkAddress(value) {
+  const plain = String(value ?? '').replace(/[\t\n\r]/g, '').trim()
+  if (plain.startsWith('#')) return plain
+  if (!/^https?:\/\//i.test(plain)) return null
+  try {
+    const url = new URL(plain, typeof location.href === 'string' ? location.href : `${location.origin}/`)
+    return /^https?:$/.test(url.protocol) && url.origin !== location.origin && !loopback(url.hostname) ? url.href : null
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Whether a host (as URL gives it: IPv4 dotted, IPv6 in brackets and shortened) is this machine under another name:
+ * localhost and its subdomains, 127.x.x.x, 0.0.0.0, ::1, ::, and IPv4 written as IPv6 (第八次复核 V3).
+ */
+function loopback(hostname) {
+  const host = String(hostname).toLowerCase().replace(/\.$/, '')
+  return host === 'localhost' || host.endsWith('.localhost') || /^127\.\d+\.\d+\.\d+$/.test(host) || host === '0.0.0.0' ||
+    host === '[::1]' || host === '[::]' || /^\[::ffff:(7f[0-9a-f]{2}:[0-9a-f]{1,4}|0:0)\]$/.test(host)
+}
+
+/** What of `el` stays, in place: its attributes cut to the lists. */
+function cleanAttributes(el, svg) {
+  const tag = lower(el)
+  for (const { name, value } of [...el.attributes]) {
+    const key = name.toLowerCase()
+    let keep
+    if (key.startsWith('on')) keep = false
+    else if (svg) keep = !['href', 'xlink:href'].includes(key) || /^#|^data:image\//i.test(value.trim()) || tag === 'image'
+    else keep = INERT_ATTRIBUTES.has(key) || key.startsWith('data-') || key.startsWith('aria-') || (INERT_FOR[tag] ?? []).includes(key)
+    // An address only to the web or a picture in data (the policy says where it may go); never javascript: or the like.
+    if (keep && /^(href|src|xlink:href|poster)$/.test(key) && !/^(https?:|data:image\/|#|\/[^/])/i.test(value.trim())) keep = false
+    // A link: to the web or a place in the page only. One to this app's own address would be a GET from its own origin,
+    // and one that loads in the frame takes it to a page with no policy (第六次复核 T1, T3).
+    // This app's own, in any spelling, is the same request: the frame is this origin, so it would pass the server's check
+    // (S2). A link to it, or one not written out in full, goes.
+    if (keep && key === 'href' && !svg) {
+      const address = linkAddress(value)
+      if (address === null) keep = false
+      else if (address !== value) el.setAttribute(name, address)
+    }
+    if (!keep) el.removeAttribute(name)
+  }
+  if (tag === 'input' && !INERT_INPUTS.has(String(el.getAttribute('type') ?? '').toLowerCase())) el.setAttribute('type', 'text')
+  if (tag === 'button') el.setAttribute('type', 'button')
+  // Every link opens in a window of its own, never in the frame (第六次复核 T1; a link that stayed showed the other page in it: S5).
+  // A `#…` one too: it is followed from outside (fillInert), and this holds should that not run.
+  if (tag === 'a' && !svg) {
+    el.setAttribute('target', '_blank')
+    el.setAttribute('rel', 'noopener noreferrer')
+  }
+}
+
+/** `el` replaced by its children, one at a time (a hundred thousand of them as arguments overflow the stack: 第七次复核 U5). */
+function unwrap(el) {
+  const parent = el.parentNode
+  for (const node of [...el.childNodes]) parent.insertBefore(node, el)
+  el.remove()
+}
+
+/** `root`'s children cut to the lists, in place. A <noscript>'s content is what a page with no scripts shows: kept. */
+function cleanTree(root, svg = false) {
+  for (const child of [...root.childNodes]) {
+    if (child.nodeType === 3) continue
+    if (child.nodeType !== 1) {
+      child.remove()
+      continue
+    }
+    const tag = lower(child)
+    const inSvg = svg || tag === 'svg'
+    if (tag === 'noscript') {
+      cleanTree(child, svg)
+      unwrap(child)
+      continue
+    }
+    const allowed = child.namespaceURI === 'http://www.w3.org/2000/svg' ? inSvg && INERT_SVG.has(tag) : !svg && child.namespaceURI === 'http://www.w3.org/1999/xhtml' && INERT_TAGS.has(tag)
+    if (!allowed) {
+      // Gone whole, or its tag only: what it held is cleaned as it would be in its place, then put there (nodes, never text).
+      if (INERT_DROP.has(tag)) child.remove()
+      else {
+        cleanTree(child, svg)
+        unwrap(child)
+      }
+      continue
+    }
+    cleanAttributes(child, inSvg)
+    if (tag !== 'style') cleanTree(child, inSvg)
+  }
+}
+
+/** For the tests: `root`'s children cleaned in place as a page with its scripts off is (inertParts). */
+export const inertClean = root => cleanTree(root)
+
+/**
+ * The card's page with its scripts off → { head, body, html, bodyAttrs }: nodes (of a document parsed here) to move into
+ * the frame. A style sheet linked by address is made again as a new <link> with that address only (the frame's policy
+ * says whether it loads). Null with no parser.
+ */
+export function inertParts(source) {
+  if (typeof DOMParser === 'undefined') return null
+  const doc = new DOMParser().parseFromString(String(source ?? ''), 'text/html')
+  const sheets = [...doc.querySelectorAll('link')]
+    .filter(link => String(link.getAttribute('rel') ?? '').trim().toLowerCase() === 'stylesheet' && /^https?:\/\//i.test(String(link.getAttribute('href') ?? '').trim()))
+    .map(link => link.getAttribute('href').trim())
+  // The body by the element, never by a property a name could stand in for; a <frameset> page has none: nothing shown.
+  const body = doc.querySelector('body')
+  const head = doc.querySelector('head')
+  const styles = head ? [...head.querySelectorAll('style')] : []
+  if (body) cleanTree(body)
+  for (const style of styles) cleanAttributes(style, false)
+  const attrs = el => (el ? [...el.attributes].filter(({ name }) => INERT_ATTRIBUTES.has(name.toLowerCase()) && !name.toLowerCase().startsWith('on')).map(({ name, value }) => [name, value]) : [])
+  return { sheets, styles, body: body ? [...body.childNodes] : [], htmlAttrs: attrs(doc.documentElement), bodyAttrs: attrs(body) }
+}
+
+// A frame with its scripts off → the card's page it shows, kept to fill it again at each load (htmlFrame).
+const inertSources = new WeakMap()
+
+// A document's own URL and query, by its prototype (an element named URL in the page cannot stand in); plain where there
+// is no DOM (the tests).
+const docUrl = doc => (typeof Document === 'undefined' ? doc.URL : getter(Document.prototype, 'URL').call(doc))
+const docQuery = (doc, selector) => (typeof Document === 'undefined' ? doc.querySelector(selector) : Document.prototype.querySelector.call(doc, selector))
+const elQuery = (el, selector) => (typeof Element === 'undefined' ? el.querySelector(selector) : Element.prototype.querySelector.call(el, selector))
+
+/**
+ * Whether `doc` is the frame's own page: its srcdoc, with its policy. A page a link took it to (this app's own: same
+ * origin, no policy) is not, and is never filled (第六次复核 T1).
+ */
+export function ownInertPage(doc) {
+  try {
+    // A place in it (about:srcdoc#x, a link followed from here: fillInert) is the same page.
+    if (!doc || !/^about:srcdoc(#|$)/.test(docUrl(doc))) return false
+    const head = docQuery(doc, 'head')
+    return Boolean(head && elQuery(head, 'meta[http-equiv="Content-Security-Policy" i]'))
+  } catch {
+    return false
+  }
+}
+
+// Times in a row a frame with its scripts off was found on a page not its own and sent back (fillInert).
+const inertResets = new WeakMap()
+
+/**
+ * The frame with its scripts off, filled from here: its own page is only its policy; the card's nodes go in as nodes.
+ * True when it is its own page.
+ */
+function fillInert(frame) {
+  let doc
+  try {
+    doc = frame.contentDocument
+  } catch {
+    doc = null
+  }
+  if (!ownInertPage(doc)) {
+    // Gone elsewhere (another site's page reads as null): back to its own page. Not past a few times in a row, so a
+    // browser that names its srcdoc otherwise shows nothing rather than going round.
+    if (doc && docUrl(doc) === 'about:blank') return false
+    const times = (inertResets.get(frame) ?? 0) + 1
+    inertResets.set(frame, times)
+    if (times <= 3) frame.setAttribute('srcdoc', frame.getAttribute('srcdoc') ?? '')
+    return false
+  }
+  inertResets.delete(frame)
+  const body = docQuery(doc, 'body')
+  const head = docQuery(doc, 'head')
+  if (!body || !head || body.hasAttribute('data-filled')) return true
+  body.setAttribute('data-filled', '')
+  // What its policy stops is told as before (render.js onBlocked: the error log), heard from here.
+  doc.addEventListener('securitypolicyviolation', event => onBlocked?.({ card: frame.dataset.card, blocked: String(event.blockedURI || '').slice(0, 300), directive: event.effectiveDirective }))
+  const parts = inertParts(inertSources.get(frame) ?? '')
+  if (!parts) return true
+  for (const [name, value] of parts.htmlAttrs) doc.documentElement.setAttribute(name, value)
+  for (const [name, value] of parts.bodyAttrs) body.setAttribute(name, value)
+  for (const href of parts.sheets) head.append(Object.assign(doc.createElement('link'), { rel: 'stylesheet', href }))
+  for (const style of parts.styles) head.append(doc.importNode(style, true))
+  for (const node of parts.body) body.append(doc.importNode(node, true))
+  // A link to a place in the page: in a page made from srcdoc, `#x` is read against this app's address, so the frame would
+  // load this app's page (or, as its links open in a window of their own, a new one would). Followed from here instead
+  // (第七次复核 U4): the frame's own address gets the place (about:srcdoc#x: the same page, nothing loads, and :target
+  // tabs work, 第八次复核 V4), and this page scrolls to it.
+  const toPlace = event => {
+    const link = Element.prototype.closest.call(event.target?.nodeType === 1 ? event.target : event.target?.parentElement ?? body, 'a[href^="#"]')
+    if (!link) return
+    event.preventDefault()
+    const hash = link.getAttribute('href')
+    let id = ''
+    try {
+      id = decodeURIComponent(hash.slice(1))
+    } catch {
+      id = hash.slice(1)
+    }
+    try {
+      frame.contentWindow.location.hash = hash
+    } catch {}
+    const place = id ? doc.getElementById(id) ?? doc.getElementsByName(id)[0] : body
+    place?.scrollIntoView?.({ block: 'start' })
+  }
+  doc.addEventListener('click', toPlace, true)
+  doc.addEventListener('auxclick', toPlace, true)
+  return true
+}
+
+/**
+ * `context`: what the Tavern Helper stand-in needs (see compat.js); without it the frame gets plain HTML. `key`: the
+ * frame's own (htmlFrame), said in what its page posts, so the page can tell its frame's page from one it went on to.
+ */
+function frameDocument(body, id, context, key = '') {
+  const nonce = Math.random().toString(36).slice(2) + Date.now().toString(36)
+  const policy = framePolicy(context, nonce)
+  const scriptsOff = Boolean(policy && context.scriptsOff)
+  // Off: no stand-in, no libraries, none of the card's own code (the policy would stop them anyway), and no tag that
+  // sends the frame elsewhere by itself.
+  if (scriptsOff) {
+    context = null
+    // Nothing of the card's in the page itself: htmlFrame moves its nodes in once it has loaded (fillInert).
+    body = ''
+  }
   const css = getComputedStyle(document.documentElement)
   const color = css.getPropertyValue('--ink').trim() || '#222'
   // Tavern Helper's frame name: TH-message--<floor>--<n>.
   // 卡片界面代码 (@frame-ui in the card's world book): loaded by address into a message frame of that card whose HTML
   // names it, after the libraries it uses and before the frame's own scripts. The browser keeps one copy for them all.
   const ui = context?.frameUi && !context.scriptFrame && !context.owner && FRAME_UI_MARK.test(body) ? context.frameUi : null
-  if (context) context = { ...context, frameUi: ui ? { src: ui.src } : null }
+  // A card's scripts' window (web/card-scripts.js): their code, all of it, says which libraries and stand-ins it needs;
+  // it is in the page as data, not as itself.
+  const code = context?.scriptCode ?? body
+  if (context) context = { ...context, frameUi: ui ? { src: ui.src } : null, scriptCode: undefined }
   const uiTag = ui ? `<script crossorigin="anonymous" src="${ui.src.replace(/"/g, '&quot;')}"><\/script>` : ''
-  const compat = context ? frameShim({ ...context, frame: id, frameName: `TH-message--${context.messageId}--${id.replace(/\D/g, '')}` }, { indexedDb: USES_INDEXED_DB.test(body) }) + libraryTags(body, Boolean(context.scriptFrame), ui?.libs ?? []) + uiTag : ''
+  const compat = context ? frameShim({ ...context, frame: id, key, frameName: `TH-message--${context.messageId}--${id.replace(/\D/g, '')}` }, { indexedDb: mayUseIndexedDb(code) || ui?.idb === true }) + libraryTags(code, Boolean(context.scriptFrame), ui?.libs ?? []) + uiTag : ''
   if (context) body = replaceViewportHeight(body)
   // Measure the content, not the document: the document is never shorter than the frame, so a
   // block that collapses (a folded thinking panel, a re-render at a cached height) left a gap.
   // The frame says how tall it is; past FRAME_MAX (the most the page gives it) it scrolls inside itself
   // instead of cutting the rest off (a long reply wrapped whole by a card's display regex).
-  const report = `<script>(()=>{const b=document.body;const height=()=>{let h=b.scrollHeight;for(const el of b.children){const r=el.getBoundingClientRect();if(r.height||r.width)h=Math.max(h,r.bottom+scrollY+(parseFloat(getComputedStyle(el).marginBottom)||0))}return Math.ceil(h)};const post=()=>{const h=height();document.documentElement.style.overflowY=h>${FRAME_MAX}?'auto':'';parent.postMessage({agentTavernFrame:${JSON.stringify(id)},height:h},'*')};addEventListener('load',post);const ro=new ResizeObserver(post);ro.observe(b);for(const el of b.children)ro.observe(el);setTimeout(post,60);setTimeout(post,600);addEventListener('message',e=>{if(e.data&&e.data.agentTavernText===${JSON.stringify(id)})parent.postMessage({agentTavernFrame:${JSON.stringify(id)},text:(${readableText})(b)},'*')})})()<\/script>`
-  const head = `<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><base target="_blank"><style>html,body{margin:0;padding:0;background:transparent;color:${color};font:14px/1.6 system-ui,"Microsoft YaHei",sans-serif;overflow:hidden}</style>${compat}`
+  const report = scriptsOff ? '' : `<script${scriptsOff ? ` nonce="${nonce}"` : ''}>(()=>{const b=document.body;const height=()=>{let h=b.scrollHeight;for(const el of b.children){const r=el.getBoundingClientRect();if(r.height||r.width)h=Math.max(h,r.bottom+scrollY+(parseFloat(getComputedStyle(el).marginBottom)||0))}return Math.ceil(h)};const post=()=>{const h=height();document.documentElement.style.overflowY=h>${FRAME_MAX}?'auto':'';parent.postMessage({agentTavernFrame:${JSON.stringify(id)},agentTavernKey:${JSON.stringify(key)},height:h},'*')};addEventListener('load',post);const ro=new ResizeObserver(post);ro.observe(b);for(const el of b.children)ro.observe(el);setTimeout(post,60);setTimeout(post,600);addEventListener('message',e=>{if(e.data&&e.data.agentTavernText===${JSON.stringify(id)})parent.postMessage({agentTavernFrame:${JSON.stringify(id)},agentTavernKey:${JSON.stringify(key)},text:(${readableText})(b)},'*')})})()<\/script>`
+  // First in the head, so it holds before anything the card's HTML brings. What it blocks is told to the page (a card
+  // from the workshop reaching an address it did not declare: the error log says so).
+  // Scripts off, the frame is this app's origin: the browser is asked not to look up its links' hosts ahead either (第六次复核).
+  const guard = policy
+    ? `<meta http-equiv="Content-Security-Policy" content="${policy}">` + (scriptsOff ? '<meta http-equiv="x-dns-prefetch-control" content="off">' : `<script>document.addEventListener('securitypolicyviolation',e=>parent.postMessage({agentTavernFrame:${JSON.stringify(id)},agentTavernKey:${JSON.stringify(key)},blocked:String(e.blockedURI||'').slice(0,300),directive:e.effectiveDirective},'*'))</script>`)
+    : ''
+  // Hello, before anything of the card's: this page, with its key, at each load. A load the frame says nothing at is a
+  // page it was sent on to (htmlFrame). And goodbye as it goes (pagehide, before the next page is there): told nothing
+  // more until a page of its own says hello again. The parent is taken before the card's code runs, and the goodbye is
+  // heard first (capture).
+  // A page that writes itself anew (document.open/write/close: an ST card that fetches its page and writes it in, as old
+  // status bars do) is still its own page: the frame loads again with no new hello, so close says hello for it (and the
+  // goodbye, which open erased, is listened for again). A page it goes on to has none of this: still emptied.
+  const hello = scriptsOff ? '' : `<script${scriptsOff ? ` nonce="${nonce}"` : ''}>(()=>{const p=parent,d=document,c=d.close,say=m=>p.postMessage(Object.assign({agentTavernFrame:${JSON.stringify(id)},agentTavernKey:${JSON.stringify(key)}},m),'*'),bye=()=>say({bye:1});say({hello:1});addEventListener('pagehide',bye,true);d.close=function(){const r=c.apply(this,arguments);say({hello:1});addEventListener('pagehide',bye,true);return r}})()<\/script>`
+  const head = `${guard}${hello}<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><base target="_blank"><style>html,body{margin:0;padding:0;background:transparent;color:${color};font:14px/1.6 system-ui,"Microsoft YaHei",sans-serif;overflow:hidden}</style>${compat}`
   // A full document only when it opens with <html> (after a doctype or comments): one written inside a script's
   // string (a card's export that opens a window) is not where the stand-in goes.
   const opening = FULL_DOCUMENT.exec(body)
   if (!opening) return `<!doctype html><html><head>${head}</head><body>${body}${report}</body></html>`
-  // A full document: our head goes first so the stand-in exists before the card's own scripts,
-  // into its own <head> when that comes before any script or the body.
-  const start = opening[0].length
-  const rest = body.slice(start)
-  const ownHead = /^(?:\s|<!--[\s\S]*?-->)*<head[^>]*>/i.exec(rest)
-  const withHead = ownHead
-    ? body.slice(0, start) + ownHead[0] + head + rest.slice(ownHead[0].length)
-    : `${body.slice(0, start)}<head>${head}</head>${rest}`
-  return /<\/body>/i.test(withHead) ? withHead.replace(/<\/body>/i, `${report}</body>`) : `${withHead}${report}`
+  // A full document: our head goes before all of the card's markup, so the policy and the stand-in come before anything
+  // it brings, whatever its own tags say. Placing them by reading its tags (after its <html …>) let a tag the browser
+  // reads otherwise (`<html x=">">`, `<!-->`) put its scripts before the policy (plans/19-工坊代码审查 第一节 7). The
+  // browser makes the <html> and <head> ours start, and takes the card's <html>'s attributes onto it. Only a doctype at
+  // the very start stays first (the page's mode): the browser ends one at the first >, as this does.
+  const doctype = LEADING_DOCTYPE.exec(body)?.[0] ?? ''
+  const whole = `${doctype}${head}${body.slice(doctype.length)}`
+  return /<\/body>/i.test(whole) ? whole.replace(/<\/body>(?![\s\S]*<\/body>)/i, `${report}</body>`) : `${whole}${report}`
 }
 
 // The frames drawn, by id, for their height reports (a long chat's frames each report a few times as they load).
 const framesById = new Map()
 
 export function htmlFrame(body, context = null) {
+  // A frame nobody owns (no card, no owner: a message not in the chat yet, anything made without saying whose) runs with
+  // its scripts off and reaches no address (第十一次复核 Z1): what it could do would be nobody's, held to nothing.
+  if (!context || !(context.owner || context.cardId)) context = { ...(context ?? {}), scriptsOff: true, hosts: [] }
+  // A page regex from the workshop built or changed (not among the pages its reply shows without that regex: app.js
+  // trustedFrames) runs with its scripts off and reaches no address but its card's listed ones (the player's choice,
+  // 2026-12-05). However that regex put it together, nothing in it runs.
+  // Only a message's page is compared: a card's script frame, a preset's or a plugin's is not what regex shows (第四次复核 P3).
+  if (context?.trustedFrames !== undefined) {
+    const { trustedFrames, ...rest } = context
+    const message = !rest.scriptFrame && !rest.owner && !rest.plugin
+    context = !trustedFrames || !message || trustedFrames.has(body) ? rest : { ...rest, scriptsOff: true, hosts: Array.isArray(rest.hosts) ? rest.hosts : [] }
+  }
   const id = `f${++frameCounter}`
   const frame = document.createElement('iframe')
   if (framesById.size > 400) for (const [key, kept] of framesById) if (!kept.isConnected) framesById.delete(key)
   framesById.set(id, frame)
   frame.className = 'card-frame'
   frame.dataset.frame = id
-  frame.dataset.key = hash(body)
+  // Off or not is part of what the frame is: a later drawing with the same text but trusted makes a new frame (第五次复核).
+  const offNow = Boolean(context?.scriptsOff && framePolicy(context, 'x'))
+  frame.dataset.key = offNow ? `${hash(body)}:off` : hash(body)
   // Whose frame it is: the page keeps its localStorage under that card (compat.js storedFrameStorage), and asks
   // what it may do of that card; a preset's script is the preset's (`owner`, preset:<id>; web/card-scripts.js).
   if (context?.owner || context?.cardId) frame.dataset.card = context.owner || context.cardId
+  // Whose storage its localStorage is when that is not its owner key: a plugin's frames keep theirs under plugin:<id>,
+  // given from the plugin's record when the frame is made (web/plugins.js, card-scripts.js), never from a name.
+  if (frame.dataset.card && typeof context.storageOwner === 'string' && context.storageOwner) frame.dataset.storage = context.storageOwner
   // And whose floor: a card may change its own message or the latest (compat.js setMessage, app.js editMessage).
   if (context?.nodeId) frame.dataset.node = context.nodeId
   // allow-forms: a card's form (a code to type in, a search box) submits, and its own submit handler hears it; without it
   // the browser drops the submit unheard. Where a form would take the frame away, compat.js keeps it (shimMain).
-  frame.setAttribute('sandbox', 'allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox')
+  // Scripts off: no allow-scripts at all (第四次复核 P1, P2). The browser then runs nothing in it and none of its automatic
+  // features (a refresh, a prerender); it is read and measured from here instead (allow-same-origin: with no script in
+  // it, that lets this page in, not it out). Links open in a window of their own as before.
+  const off = Boolean(context?.scriptsOff && framePolicy(context, 'x'))
+  frame.setAttribute('sandbox', off ? 'allow-same-origin allow-popups allow-popups-to-escape-sandbox' : 'allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox')
   frame.setAttribute('referrerpolicy', 'no-referrer')
   frame.setAttribute('loading', 'lazy')
   frame.style.height = `${heights.get(frame.dataset.key) ?? 80}px`
-  frame.srcdoc = frameDocument(body, id, context)
+  // Its key: in its own page only, said in what that page posts (compat.js frameKeys). A page the frame is sent on to (a
+  // <meta refresh>, a link that loads in it) has the same window but not the key: the bridge does not answer it.
+  const key = randomKey()
+  frameKeys.set(frame, key)
+  // Scripts off: nothing in it listens, so it is told nothing and asks for nothing (compat.js frameListens).
+  if (off) frame.dataset.scriptsOff = ''
+  frame.srcdoc = frameDocument(body, id, context, key)
+  if (off) {
+    inertSources.set(frame, body)
+    frame.addEventListener('load', () => {
+      if (fillInert(frame)) measureInert(frame)
+    })
+    return frame
+  }
+  // Each load of its own page says hello first (frameDocument); one that does not is a page it was sent on to: no longer
+  // told anything, and emptied (plans/19-工坊代码审查 第一节 8). Checked a moment after the load, as the hello may come
+  // just after it.
+  frameLoads.set(frame, { loads: 0, hellos: 0 })
+  frame.addEventListener('load', () => {
+    const count = frameLoads.get(frame)
+    if (!count || 'away' in frame.dataset) return
+    count.loads++
+    setTimeout(() => {
+      if (count.loads <= count.hellos || 'away' in frame.dataset) return
+      frame.dataset.away = ''
+      delete frame.dataset.loaded
+      frameKeys.delete(frame)
+      frame.srcdoc = '<!doctype html><meta http-equiv="Content-Security-Policy" content="default-src \'none\'">'
+    }, 300)
+  })
   return frame
+}
+
+// Getters from the prototypes, as a page's own element named body or children cannot stand in for them (第五次复核 S4).
+const getter = (proto, name) => Object.getOwnPropertyDescriptor(proto, name)?.get
+const childrenOf = el => getter(Element.prototype, 'children')?.call(el) ?? []
+const boxOf = el => Element.prototype.getBoundingClientRect.call(el)
+const scrollHeightOf = el => getter(Element.prototype, 'scrollHeight')?.call(el) ?? 0
+
+/** A frame with its scripts off, measured from this page as its own report would (its scripts never run). */
+function measureInert(frame) {
+  let doc
+  try {
+    doc = frame.contentDocument
+  } catch {
+    return
+  }
+  const b = doc?.querySelector('body')
+  if (!b) return
+  const view = doc.defaultView
+  const post = () => {
+    try {
+      let h = scrollHeightOf(b)
+      for (const el of childrenOf(b)) {
+        const r = boxOf(el)
+        if (r.height || r.width) h = Math.max(h, r.bottom + (view?.scrollY ?? 0) + (parseFloat(view?.getComputedStyle(el).marginBottom) || 0))
+      }
+      h = Math.min(Math.max(Math.ceil(h), 20), FRAME_MAX)
+      doc.documentElement.style.overflowY = scrollHeightOf(b) > FRAME_MAX ? 'auto' : ''
+      frame.style.height = `${h}px`
+      heights.set(frame.dataset.key, h)
+    } catch {}
+  }
+  post()
+  const ro = new ResizeObserver(post)
+  ro.observe(b)
+  for (const el of childrenOf(b)) ro.observe(el)
+}
+
+// Loads and hellos per frame (htmlFrame).
+const frameLoads = new WeakMap()
+
+function randomKey() {
+  const bytes = new Uint8Array(16)
+  crypto.getRandomValues(bytes)
+  return Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('')
 }
 
 // A frame not near the screen yet: a box of its height, made a frame when it comes near (fillFrameSlots). A long chat
@@ -501,7 +942,14 @@ export function frameSlot(body, context = () => null) {
 export function fillFrameSlots(root) {
   for (const slot of root.querySelectorAll('.frame-slot')) {
     const part = slotParts.get(slot)
-    if (part) slot.replaceWith(htmlFrame(part.body, part.context()))
+    if (!part) continue
+    // One that cannot be made is left out, never the rest of the reply with it (第五次复核 S3).
+    try {
+      slot.replaceWith(htmlFrame(part.body, part.context()))
+    } catch (error) {
+      console.warn('[CicaTavern] a card frame left out:', error)
+      slot.remove()
+    }
   }
 }
 
@@ -517,8 +965,83 @@ const textAsked = new Map() // frame id → resolve, while 复制 waits for its 
  * A frame's text as it shows (its scripts may have drawn it from the variables), asked of the frame itself; read from
  * its HTML when it does not answer in time (not loaded yet: the frames load lazily).
  */
+// ─── 信任工坊的正则 (第五次复核 Q2, the player's choice 2026-12-05) ─────────────────────
+// A regex set or preset from the workshop the player trusts is drawn as one of their own: what it builds runs. Kept on
+// this device, for the file installed (its SHA-256, the server's installed.json): an update that brings another file is
+// asked about again. Keys: set:<id>, preset:<id>.
+const TRUST_KEY = 'agentTavernTrustedRegex'
+// What the server says trust goes by (/api/workshop/trust-marks, the reviewer's 第 4 条, 2026-12-06, and the reviews
+// after): `blocked`, file prints taken down as malicious (kept trust counts for nothing, whatever this device's
+// localStorage says); `unread`, from a source whose list is not read now; `adultOff`, from the 成人源 while 成人内容 is off
+// and `abyssOff`, from 深渊区 while it is not open (all held); `gone`, from a third-party source the player removed
+// (asked about first); `reviewed`, the official ones;
+// `broken`, the server's record of malicious files does not read (everything from the workshop held until it is rebuilt).
+// Not read yet, or not read at all: nothing is trusted (fails closed) and everything asks.
+let trustMarks = null
+const setOf = list => new Set(Array.isArray(list) ? list : [])
+export const regexTrust = {
+  /** The marks the server gave (null: not read, or could not be). */
+  setMarks(marks) {
+    trustMarks = marks && Array.isArray(marks.blocked) && Array.isArray(marks.reviewed)
+      ? { blocked: setOf(marks.blocked), reviewed: setOf(marks.reviewed), unread: setOf(marks.unread), adultOff: setOf(marks.adultOff), abyssOff: setOf(marks.abyssOff), gone: setOf(marks.gone), broken: marks.broken === true }
+      : null
+  },
+  marksKnown: () => trustMarks !== null,
+  /**
+   * Why a file is held now, or null when it is not: 'unknown' (the marks not read), 'broken', 'blocked', 'unread',
+   * 'adult', 'abyss'. 'gone' is not held: it is asked about.
+   */
+  why(print) {
+    if (!trustMarks) return 'unknown'
+    if (trustMarks.broken) return 'broken'
+    if (trustMarks.blocked.has(print)) return 'blocked'
+    if (trustMarks.unread.has(print)) return 'unread'
+    if (trustMarks.adultOff.has(print)) return 'adult'
+    if (trustMarks.abyssOff.has(print)) return 'abyss'
+    return null
+  },
+  /** Whether a file was taken down as malicious (or the marks are not known). */
+  blocked: print => !trustMarks || trustMarks.blocked.has(print),
+  /** Whether a file is held for now (why() says why). */
+  held(print) {
+    return this.why(print) !== null
+  },
+  /** Whether a file came from a third-party source the player removed: asked about before it is trusted. */
+  gone: print => Boolean(trustMarks && trustMarks.gone.has(print)),
+  /** Whether a file is an official one, reviewed (not when the marks are not known): anything else asks before trusting. */
+  reviewed: print => Boolean(trustMarks && !trustMarks.broken && typeof print === 'string' && trustMarks.reviewed.has(print)),
+  all() {
+    try {
+      const kept = JSON.parse(localStorage.getItem(TRUST_KEY) ?? '{}')
+      return kept && typeof kept === 'object' && !Array.isArray(kept) ? kept : {}
+    } catch {
+      return {}
+    }
+  },
+  trusted(key, print) {
+    return typeof print === 'string' && print !== '' && !this.held(print) && this.all()[key] === print
+  },
+  trust(key, print) {
+    if (typeof print === 'string' && print) localStorage.setItem(TRUST_KEY, JSON.stringify({ ...this.all(), [key]: print }))
+  },
+  revoke(key) {
+    const all = this.all()
+    delete all[key]
+    localStorage.setItem(TRUST_KEY, JSON.stringify(all))
+  },
+}
+
 export function frameText(frame, wait = 800) {
   const id = frame.dataset.frame
+  // Scripts off: nothing in it answers; it is read from here (htmlFrame lets this page in).
+  if ('scriptsOff' in frame.dataset) {
+    try {
+      const body = frame.contentDocument?.querySelector('body')
+      return Promise.resolve(body ? readableText(body) : '')
+    } catch {
+      return Promise.resolve('')
+    }
+  }
   return new Promise(resolve => {
     const timer = setTimeout(() => answer(readableText(new DOMParser().parseFromString(frame.srcdoc, 'text/html').body)), wait)
     const answer = text => {
@@ -532,15 +1055,33 @@ export function frameText(frame, wait = 800) {
 }
 
 /** Resize frames from their height reports (and hand over the text 复制 asked for); ignore messages that did not come from one of our frames. */
-export function listenForFrameHeights() {
+/** @param blocked - ({ card, blocked, directive }) when a frame's policy stopped something (framePolicy). */
+let onBlocked = null
+export function listenForFrameHeights(blocked = null) {
+  onBlocked = blocked
   window.addEventListener('message', event => {
     const id = event.data?.agentTavernFrame
     if (typeof id !== 'string') return
     const frame = framesById.get(id)
-    if (!frame?.isConnected || event.source !== frame.contentWindow) return
+    if (!frame?.isConnected || 'away' in frame.dataset || event.data.agentTavernKey !== frameKeys.get(frame)) return
+    // Going (its page said goodbye): nothing more is told it until a page of its own says hello again. Taken by the key
+    // alone: the browser gives a goodbye no source once the page that sent it is gone, and a goodbye only quiets.
+    if (event.data.bye) {
+      frame.dataset.leaving = ''
+      return
+    }
+    // The rest from the frame's own page: its window, and the key only that page was given.
+    if (event.source !== frame.contentWindow) return
+    if (event.data.hello) {
+      delete frame.dataset.leaving
+      const count = frameLoads.get(frame)
+      if (count) count.hellos++
+      return
+    }
     // Loaded: the frames told of changes (compat.js broadcast*) are the ones that can hear.
     frame.dataset.loaded = ''
     if (typeof event.data.text === 'string') return textAsked.get(id)?.(event.data.text)
+    if (typeof event.data.blocked === 'string') return onBlocked?.({ card: frame.dataset.card, blocked: event.data.blocked, directive: String(event.data.directive ?? '') })
     const height = Math.min(Math.max(Number(event.data.height) || 0, 20), FRAME_MAX)
     frame.style.height = `${height}px`
     heights.set(frame.dataset.key, height)

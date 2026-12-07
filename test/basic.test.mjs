@@ -8,7 +8,7 @@ import { BASIC_DEFAULTS, BASIC_OPTIONS, VN_DEFAULTS, VN_ID, choicesOf, cleanBasi
 import { autoStatusSpec, cleanStatusSpec, compactText, statusGroups } from '../web/shared/status.js'
 import { applyScripts, PLACEMENT } from '../web/shared/regex.js'
 import { streamingText, withoutOwnStatus } from '../web/render.js'
-import { asksNoNotes, basicDetail, basicPreset, basicRules, lengthRule, vnPreset } from '../server/basic.mjs'
+import { asksNoNotes, basicDetail, continueLead, basicPreset, basicRules, lengthRule, vnPreset } from '../server/basic.mjs'
 import { buildChatPrompt, buildTurnPrompt, everyTurnReminder } from '../server/prompt.mjs'
 import { hasPrefixRules } from '../server/presets.mjs'
 import { displayText } from '../server/state.mjs'
@@ -278,8 +278,10 @@ test('the visual novel preset: the built-in options and its own, saved apart, it
   assert.match(chat.systemPrompt, /<choices>/)
 })
 
-test('剧情推进: says nothing until it is set, and goes for both built-in presets', () => {
-  assert.doesNotMatch(basicRules(cleanBasic({})), /剧情推进/)
+test('剧情推进: 自然 follows the player and keeps the others moving; each pace goes for both built-in presets', () => {
+  const natural = basicRules(cleanBasic({}))
+  assert.match(natural, /^剧情推进随玩家：/m)
+  assert.match(natural, /不站在原地等「\{\{user\}\}」开口/)
   assert.match(basicRules(cleanBasic({ pace: 'fast' })), /剧情推进快/)
   assert.match(basicRules(cleanVn({ pace: 'slow' })), /剧情推进慢/)
   assert.equal(cleanBasic({ pace: 'warp' }).pace, 'natural')
@@ -297,6 +299,73 @@ test('文风: 无 says nothing; each of the others leads its paragraph and comes
   const diary = build({ style: 'diary' })
   assert.match(diary, /每轮回复都是小雨写下的一页日记/, 'macros expanded')
   assert.doesNotMatch(diary, /\{\{char\}\}/)
+})
+
+test('去人机感: on by default after the 文风, its speech and narration rules; a 文风 keeps its own comment and ending', () => {
+  assert.equal(BASIC_DEFAULTS.cliche, 'on')
+  const plain = basicRules(cleanBasic({}))
+  assert.match(plain, /^去人机感——台词：/m)
+  assert.match(plain, /\n叙述：直接写事情本身/)
+  assert.match(plain, /正文的最后一段停在「\{\{user\}\}」以外某个角色的动作或台词上[^\n]*格式块（变量更新、行动选项等）照写/)
+  assert.doesNotMatch(plain, /文风要的/)
+  assert.ok(basicRules(cleanBasic({ style: 'calm' })).indexOf('文风——淡然') < basicRules(cleanBasic({ style: 'calm' })).indexOf('去人机感'), 'after the 文风')
+  // The 文风 that ask for a comment of the narrator's keep it, and those with an ending of their own end their way.
+  const literary = basicRules(cleanBasic({ style: 'literary' }))
+  assert.match(literary, /文风要的那一句能被摘抄的感慨照写/)
+  assert.match(literary, /比喻照文风的要求/)
+  assert.doesNotMatch(literary, /比喻一段最多一个/)
+  for (const style of ['cinematic', 'webnovel', 'diary', 'realist', 'earthy', 'calm']) {
+    const rules = basicRules(cleanBasic({ style }))
+    assert.match(rules, /正文结尾照文风的收法；之后要写的格式块/, style)
+    assert.doesNotMatch(rules, /以外某个角色的动作或台词上/, style)
+  }
+  assert.match(basicRules(cleanVn({})), /^去人机感——/m, 'the visual novel preset has it too')
+  assert.doesNotMatch(basicRules(cleanBasic({ cliche: 'off' })), /去人机感|对举句/)
+})
+
+test('防抢话 says what counts and where to stop; the turn reminder opens with carrying on, and not for the player when it is asked', () => {
+  const standard = basicRules(cleanBasic({}))
+  assert.match(standard, /^防抢话：不替玩家角色「\{\{user\}\}」说话、做决定/m)
+  assert.match(standard, /也不用转述的说法替他答应或拒绝/)
+  assert.match(standard, /不抢话不等于大家停下来等他/)
+  assert.match(basicRules(cleanBasic({ impersonation: 'strict' })), /遇到第一处要他回应的地方就收笔/)
+  assert.equal(continueLead({ systemPrompt: '防抢话：不替玩家角色' }, '阿青'), '从上一轮停下的那一刻接着写；<玩家输入> 里「阿青」说的话照原话写进正文，此外不替「阿青」说话、做决定。角色有打算就自己说出来、做出来，最后一句不用一个等「阿青」来挑的二选一或反问收尾；中间照人设该问就问、该打趣就打趣。')
+  assert.equal(continueLead({ systemPrompt: '' }, '阿青'), '从上一轮停下的那一刻接着写；<玩家输入> 里「阿青」说的话照原话写进正文。角色有打算就自己说出来、做出来，最后一句不用一个等「阿青」来挑的二选一或反问收尾；中间照人设该问就问、该打趣就打趣。')
+  // The narrator rules: the player's own words as written, an intention is an attempt, characters have a will.
+  const prompt = build(null)
+  assert.match(prompt, /输入里「旅人」说出口的话（引号里的、冒号后面的）照原话写进正文/)
+  assert.match(prompt, /别只让一个人和「旅人」一问一答/)
+  assert.match(prompt, /写的只是打算（想、试着、准备）时/)
+  assert.doesNotMatch(prompt, /不要照抄原句/)
+  assert.match(prompt, /可以拒绝、讨价还价、只答应一半/)
+})
+
+test('characters say what they mean to do, not hand the player an either-or question to end on; asking in the story still goes', () => {
+  // Gemini ended most replies on 「是……还是……？」 or a 反问 left for the player, whatever the preset.
+  const rules = build(null)
+  assert.match(rules, /有了打算就直接说出来、做出来，不拿二选一的问题或一句反问把决定推回给「旅人」/)
+  assert.match(rules, /剧情里本来就该问的话（盘问来历、讨一个答复）照常问，问的时候带上自己的态度或接下来要做的事/)
+  assert.match(basicRules(cleanBasic({})), /这样的地方顺着剧情出现，不为了收尾专门让谁问他一句/)
+  // The narrator rules are shared: the visual novel preset has the same line.
+  const vn = buildChatPrompt({ card: CARD, persona: PERSONA, settings: { language: '简体中文' }, books: [], hasState: false, preset: vnPreset({}) }).systemPrompt
+  assert.match(vn, /不拿二选一的问题或一句反问把决定推回给「旅人」/)
+  // 结尾不抛选择题 (on by default) turned off: none of the three, the rest of the rules as they were.
+  assert.equal(cleanBasic({}).noQuiz, 'on')
+  const off = build({ noQuiz: 'off' })
+  assert.doesNotMatch(off, /二选一|为了收尾专门/)
+  assert.match(off, /但也不为刁难而刁难。要让屏幕前的玩家觉得好玩/)
+  assert.match(off, /不替他接；不抢话不等于大家停下来等他/)
+  assert.match(basicRules(cleanBasic({ impersonation: 'strict', noQuiz: 'off' })), /不替他接；不抢话不等于大家停下来等他：.*另外不写「\{\{user\}\}」的感受/)
+  assert.equal(continueLead({ systemPrompt: '防抢话：不替玩家角色' }, '阿青', cleanBasic({ noQuiz: 'off' })), '从上一轮停下的那一刻接着写；<玩家输入> 里「阿青」说的话照原话写进正文，此外不替「阿青」说话、做决定。')
+  assert.match(continueLead({ systemPrompt: '' }, '阿青', cleanVn({})), /最后一句不用一个等「阿青」来挑的二选一或反问收尾/)
+})
+
+test('视觉小说预设: who says each line, two sentences a paragraph, no monologues', () => {
+  const rules = basicRules(cleanVn({}))
+  assert.match(rules, /说话人的名字或一个动作写在同一段的台词前面，一段只放一个人的话/)
+  assert.match(rules, /段落短：一段最多两句/)
+  assert.match(rules, /不让一个人长篇独白/)
+  assert.match(rules, /不写人物心里的分析和领悟/)
 })
 
 test('文风: 白描 went, and whoever had it picked gets 淡然 in both built-in presets', () => {

@@ -1,0 +1,13 @@
+[
+  {
+    "id": "dialogue-bold",
+    "scriptName": "对白加粗",
+    "findRegex": "/「([^」]*)」/g",
+    "replaceString": "「<b>$1</b>」",
+    "placement": [
+      2
+    ],
+    "markdownOnly": true,
+    "disabled": false
+  }
+]

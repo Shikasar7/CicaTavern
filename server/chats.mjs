@@ -7,20 +7,20 @@ import { chatPlot, plotView } from './plot.mjs'
 import { cleanPlot, fitProgress, progressOn, sceneOf, SPOILERS, cleanPace, TIGHTNESS } from '../web/shared/plot.js'
 import { buildChatPrompt, chatTemplates, fixedWorldBooks, replaceMacros, templateText } from './prompt.mjs'
 import YAML from 'yaml'
-import { constantEntries, entryText, initialState, lateEntries } from './worldbook.mjs'
+import { constantEntries, entryText, initialState, isInitvar, lateEntries } from './worldbook.mjs'
 import { applyStateUpdates, applyWrites, displayText } from './state.mjs'
-import { hasEjs, renderTemplate } from './template.mjs'
+import { diffWrites, hasEjs, renderTemplate } from './template.mjs'
 import { httpError, newId } from './store.mjs'
 import { MIN_TURNS, RECENT_TURNS, STORY_FORMAT, storyPath, storyTurns, turnsSinceCompaction, withoutHidden } from './recap.mjs'
 import { msg } from './i18n.mjs'
 import { estimateTokens } from './context.mjs'
 import { BASIC_ID, VN_ID, asksChoices, basicPreset, vnPreset } from './basic.mjs'
-import { readSillyTavernChat } from './st-chat.mjs'
+import { readSillyTavernChat, writeSillyTavernChat } from './st-chat.mjs'
 import { markSpeakers } from '../web/shared/vn.js'
 import { hasVariableMacros, replaceVariableMacros } from '../web/shared/vars.js'
 import { gateOf, withoutGameMarks } from '../web/shared/game/marks.js'
 import { sheetOnPath } from '../web/shared/game/sheet.js'
-import { chatScriptList, regexChanges, regexTarget, thRegex, withRegexChanges } from '../web/shared/regex.js'
+import { chatScriptList, regexChanges, regexTarget, thRegex, withRegexChanges, writerOf } from '../web/shared/regex.js'
 import { applyScripts } from './regex-guard.mjs'
 import { cardPick, DEFAULT_ITEM, defaultOf, itemOf, pickFor } from '../web/shared/personas.js'
 import { chatBooks, withChatChanges } from './frames.mjs'
@@ -96,8 +96,84 @@ export function scriptsOf(card, preset, global = [], sets = [], changes = null) 
  * are saved, the chat's own changes over them (web/shared/regex.js), and text run through them. Loaded once, then plain
  * calls. `type`: 'global', 'preset' or 'character' (the card's own and its attached sets; a script's new ones go here).
  */
+/**
+ * A plugin wrote to this chat (专门复核 W1): `by` (plugin:<id>, shared/regex.js writerOf) kept on the message it wrote or
+ * changed (`nodeId`), or on the chat for its variables. The page holds what a plugin from the workshop wrote as untrusted
+ * until the player trusts it. Nothing for anyone else.
+ */
+export function notePluginWrite(chat, by, nodeId = null) {
+  // Several at once: a command from the input box carries everyone who wrote into it (第十三次复核 R2).
+  if (Array.isArray(by)) {
+    for (const one of by.slice(0, 10)) notePluginWrite(chat, one, nodeId)
+    return
+  }
+  const who = writerOf(by)
+  if (!who) return
+  if (nodeId) {
+    const node = chat.nodes?.[nodeId]
+    if (node) node.pluginEdits = [...new Set([...(node.pluginEdits ?? []), who])].slice(-10)
+  } else chat.pluginVars = [...new Set([...(chat.pluginVars ?? []), who])].slice(-20)
+}
+
+// The plugins from the workshop: Map(plugin id → the SHA-256 of its file), from the app (http.mjs). Empty until it says.
+let workshopPlugins = async () => new Map()
+/** The app tells which plugins came from the workshop (第九次复核 X3). */
+export function useWorkshopPlugins(provider) {
+  workshopPlugins = provider
+}
+/** Map(plugin id → its file's SHA-256) of the plugins from the workshop, now. */
+export const workshopPluginPrints = () => workshopPlugins().catch(() => new Map())
+
+/**
+ * `by` (plugin:<id>) when it names a plugin from the workshop, else null: only theirs are held (a plugin from a file is
+ * the player's, 第九次复核 X3). Its file's print is kept in the settings (`pluginWriters`), so what it wrote can still be
+ * trusted once it is uninstalled; `globals`: it wrote the app's global variables, which every chat may show (X2).
+ */
+export async function workshopWriter(store, by, { globals = false, prints = null } = {}) {
+  // A list: each of the workshop's kept, the rest left out (null when none is).
+  if (Array.isArray(by)) {
+    const out = []
+    for (const one of by.slice(0, 20)) {
+      const who = await workshopWriter(store, one, { globals, prints })
+      if (who && !out.includes(who)) out.push(who)
+    }
+    return out.length ? out : null
+  }
+  const who = writerOf(by)
+  if (!who) return null
+  const print = (prints ?? (await workshopPluginPrints())).get(who.slice('plugin:'.length))
+  if (!print) return null
+  let changed = false
+  const saved = await store.updateSettings(current => {
+    const was = current.pluginWriters?.[who]
+    if (was?.print === print && (!globals || was.globals)) return {}
+    changed = true
+    // The newest last: the store keeps the latest 200 when there are more (第十次复核 Y2).
+    const rest = { ...(current.pluginWriters ?? {}) }
+    delete rest[who]
+    return { pluginWriters: { ...rest, [who]: { print, globals: Boolean(was?.globals || globals) } } }
+  }).catch(() => null)
+  if (changed && saved) pluginWritersChanged(saved.pluginWriters ?? {})
+  return who
+}
+
+// The app hears when that record changes (http.mjs): every chat it sends after carries it, and open pages read it again
+// (第十次复核 Y1).
+let pluginWritersChanged = () => {}
+export function onPluginWriters(listener) {
+  pluginWritersChanged = listener
+}
+
+// What the workshop's regex does (a Set of shared/regex.js contentOf strings), from the app (http.mjs useWorkshopRegex):
+// its 正则集 and presets, and the copies marked as its. Empty until the app says.
+let workshopRegex = async () => null
+/** The app tells where the workshop's regex is (专门复核 W4). */
+export function useWorkshopRegex(provider) {
+  workshopRegex = provider
+}
+
 export async function chatRegexes(store, chat) {
-  const [card, preset, global, sets] = await Promise.all([store.getCard(chat.cardId).catch(() => null), presetFor(store, chat.presetId), store.getRegex(), store.getRegexSets()])
+  const [card, preset, global, sets, workshop] = await Promise.all([store.getCard(chat.cardId).catch(() => null), presetFor(store, chat.presetId), store.getRegex(), store.getRegexSets(), workshopRegex().catch(() => null)])
   const base = type => (type === 'global' ? global : type === 'preset' ? preset?.regexScripts ?? [] : chatScriptList({ card: Array.isArray(card?.regexScripts) ? card.regexScripts : [], cardId: card?.id ?? '', sets }))
   const typeOf = option => (['global', 'preset'].includes(option?.type) ? option.type : 'character')
   return {
@@ -106,11 +182,14 @@ export async function chatRegexes(store, chat) {
       const changes = type === 'character' ? chat.regexChanges : chat.regexChanges && { changed: chat.regexChanges.changed }
       return withRegexChanges(base(type), changes).map(thRegex)
     },
-    /** → whether the chat's changes are other than before. */
-    replace(list, option) {
+    /**
+     * → whether the chat's changes are other than before. `by`: a plugin's `plugin:<id>` when one asks (专门复核 W1).
+     * What the workshop's regex does is never taken in as the chat's own (W4).
+     */
+    replace(list, option, { by = null } = {}) {
       const before = JSON.stringify(chat.regexChanges ?? null)
       const type = typeOf(option)
-      const next = regexChanges(base(type), list, chat.regexChanges, { own: type === 'character' })
+      const next = regexChanges(base(type), list, chat.regexChanges, { own: type === 'character', by, workshop })
       if (next) chat.regexChanges = next
       else delete chat.regexChanges
       return JSON.stringify(chat.regexChanges ?? null) !== before
@@ -230,7 +309,9 @@ export async function rebuildPrompt(store, chat, presetId = chat.presetId ?? '')
   })
   let built
   try {
-    built = buildChatPrompt({ card, persona: playerOf(card, picks.persona, chat.names.user), style: picks.style.text, settings, books: fixedWorldBooks(books, scripts, chat.names), hasState, preset, render: prefix.render, fill: prefix.fill })
+    // The preset's {{getglobalvar}} reads the app's variables; what its {{setglobalvar}} writes is not kept on a rebuild, as
+    // its templates' writes are not.
+    built = buildChatPrompt({ card, persona: playerOf(card, picks.persona, chat.names.user), style: picks.style.text, settings, books: fixedWorldBooks(books, scripts, chat.names), hasState, preset, render: prefix.render, fill: prefix.fill, globals: structuredClone(settings.globalVars ?? {}) })
     built.systemPrompt = prefix.resolve(built.systemPrompt)
     built.presetLead = leadOf(built, prefix)
   } finally {
@@ -266,6 +347,28 @@ export async function createChat(store, cardId, greetingIndex = 0, { plotId = ''
 
 /** [InitVar]-style entries with their EJS run once, as ST-Prompt-Template renders @@initial_variables before reading it. */
 const initvarText = names => entry => renderTemplate(entry.content, { names }).text ?? entryText(entry)
+
+/**
+ * 中途挂上的世界书: the starting variables ([InitVar]) of each book the chat has none of yet (one mounted as a global
+ * book or beside the card after the chat began), as writes on `state` (state.mjs applyWrites), the book's own values
+ * at the top. A book some of whose variables the chat has is in it already (the story may have taken the rest away);
+ * the card's own book started the chat (an opening's <initvar> may have put others in its place).
+ */
+export function mountedInitWrites(books, state, names) {
+  const has = new Set(Object.keys(state ?? {}))
+  const writes = []
+  for (const book of books ?? []) {
+    if (String(book?.id ?? '').startsWith('card-') || !book.entries?.some(isInitvar)) continue
+    const initial = initialState([book], initvarText(names))
+    const keys = Object.keys(initial)
+    if (!keys.length || keys.some(key => has.has(key))) continue
+    for (const key of keys) {
+      writes.push({ op: 'replace', path: `/${key.replace(/~/g, '~0').replace(/\//g, '~1')}`, value: initial[key] })
+      has.add(key)
+    }
+  }
+  return writes
+}
 
 /**
  * An opening as a chat keeps it. Its templates run once with the opening's
@@ -304,7 +407,11 @@ function prefixTemplates(ctx) {
     render: text => (hasEjs(text) ? templateText(session, text, errors) : text),
     // A built-in preset's card fields: {{getvar::…}} and the like as the chat starts (a preset's own prompts read
     // theirs in presets.mjs expandMacros, where their {{setvar}} comes first).
-    fill: text => (hasVariableMacros(text) ? replaceVariableMacros(text, session.currentState(), session.currentVariables()) : text),
+    // Their {{setvar}} / {{setglobalvar}} and the like write in the same sandbox (kept as its templates' writes are).
+    fill: text => {
+      const written = session.variableMacros(text)
+      return hasVariableMacros(written) ? replaceVariableMacros(written, session.currentState(), session.currentVariables()) : written
+    },
     resolve: text => session.resolveInjected(text),
     writes: () => session.writes(),
     errors,
@@ -412,13 +519,15 @@ async function startChat(store, cardId, makeRoot, { userName = '', initialize = 
   let built
   let globalWrites = root.global ?? []
   try {
-    built = buildChatPrompt({ card, persona: player, style: picks.style.text, settings, books: fixedWorldBooks(books, ctx.scripts, names), hasState: Object.keys(root.state).length > 0, preset, render: prefix.render, fill: prefix.fill })
+    const presetGlobals = structuredClone(globalVars)
+    built = buildChatPrompt({ card, persona: player, style: picks.style.text, settings, books: fixedWorldBooks(books, ctx.scripts, names), hasState: Object.keys(root.state).length > 0, preset, render: prefix.render, fill: prefix.fill, globals: presetGlobals })
     built.systemPrompt = prefix.resolve(built.systemPrompt)
     built.presetLead = leadOf(built, prefix)
     const writes = prefix.writes()
     root.state = applyWrites(root.state, writes.message)
     frameVars = applyWrites(frameVars, writes.local)
-    globalWrites = [...globalWrites, ...writes.global]
+    // The preset's {{setglobalvar}} and the like as it was rendered, then its templates'.
+    globalWrites = [...globalWrites, ...diffWrites(globalVars, presetGlobals), ...writes.global]
     errors.push(...prefix.errors)
   } finally {
     prefix.dispose()
@@ -632,6 +741,9 @@ export async function importSillyTavern(store, cardId, { text, filename = '' } =
   const now = new Date().toISOString()
   const root = chat.nodes.root
   root.imported = 'sillytavern'
+  if (opening?.versions[opening.selected].at) root.createdAt = opening.versions[opening.selected].at
+  // The chat's own variables (SillyTavern's chat_metadata.variables): what the card's scripts and {{getvar}} read.
+  if (Object.keys(st.chatVars).length) chat.frameVars = { ...(chat.frameVars ?? {}), ...structuredClone(st.chatVars) }
   let parent = root
   let chars = root.text.length
   for (let i = 0; i < messages.length; i += 2) {
@@ -650,10 +762,46 @@ export async function importSillyTavern(store, cardId, { text, filename = '' } =
     })
     chars += chosen.text.length
     user.sel = chosen.id
+    // Hidden there (/hide): kept, not sent (hideRound).
+    if (messages[i].hidden && reply.hidden) chosen.hidden = true
     parent = chosen
   }
   chat.updatedAt = now
   return { chat: await store.saveChat(chat), turns: messages.length / 2, chars, pendingInput }
+}
+
+/**
+ * The chat on screen as a SillyTavern chat file (.jsonl, st-chat.mjs writeSillyTavernChat): the active path from the
+ * opening on, a reply's other versions as its swipes, each with its variables, a hidden round hidden there too.
+ * Deleted messages stay out; the other branches (a player's line edited and sent again) are not SillyTavern's.
+ * importSillyTavern reads it back as the same chat. `books`: the worldbooks the chat reads, for MVU (writeSillyTavernChat).
+ * @returns {{ text, filename }}
+ */
+export function exportSillyTavern(chat, { books = [] } = {}) {
+  const index = childIndex(chat)
+  const kept = node => !node.deleted
+  const messages = []
+  for (const node of activePath(chat, index).filter(kept)) {
+    if (node.role === 'user') {
+      messages.push({ role: 'user', selected: 0, versions: [{ text: node.text, state: null, at: node.createdAt }] })
+      continue
+    }
+    const siblings = node.parent ? (index.get(node.parent) ?? []).filter(kid => kid.role === 'assistant' && kept(kid)) : [node]
+    const versions = siblings.map(kid => ({ text: kid.text ?? '', state: kid.state ?? null, at: kid.createdAt, reasoning: kid.reasoning || '', model: kid.model || '' }))
+    // A hidden round: the reply and the player's line before it (as chatView shows them).
+    const hidden = Boolean(node.hidden) && messages.at(-1)?.role === 'user'
+    if (hidden) messages.at(-1).hidden = true
+    messages.push({ role: 'assistant', selected: Math.max(0, siblings.indexOf(node)), versions, ...(hidden ? { hidden: true } : {}) })
+  }
+  const text = writeSillyTavernChat({
+    userName: chat.names?.user || 'User',
+    characterName: chat.names?.char || 'Character',
+    createdAt: chat.createdAt,
+    chatVars: chat.frameVars ?? {},
+    books,
+    messages,
+  })
+  return { text, filename: `${String(chat.title || chat.names?.char || chat.id).replace(/(（导入）| \(imported\))$/, '').trim()}.jsonl` }
 }
 
 /**
@@ -1037,6 +1185,8 @@ export function chatView(chat) {
       files: node.files?.length ? node.files.map(({ name, kind, chars }) => ({ name, kind, chars })) : undefined,
       // 长期记忆: the 记忆簿 entries the turn brought back (on the player's message).
       recalled: node.recalledTitles?.length ? node.recalledTitles : undefined,
+      // The plugins that wrote or changed this message (plugin:<id>): its pages are theirs until trusted (专门复核 W1).
+      pluginEdits: node.pluginEdits?.length ? node.pluginEdits : undefined,
       createdAt: node.createdAt,
     }
   })
@@ -1085,6 +1235,8 @@ export function chatView(chat) {
     frameVars: chat.frameVars ?? {},
     // The chat's own changes to the regex it runs (a card's script, web/shared/regex.js): the page draws with them too.
     ...(chat.regexChanges ? { regexChanges: chat.regexChanges } : {}),
+    // The plugins that wrote this chat's variables (plugin:<id>): its cards' pages are theirs until trusted (专门复核 W1).
+    ...(chat.pluginVars?.length ? { pluginVars: chat.pluginVars } : {}),
     // Its preset asks each reply for <choices>: the latest reply can have them written again (重写选项).
     asksChoices: asksChoices(chat),
     systemPromptChars: chat.systemPrompt.length + leadChars(chat),

@@ -8,7 +8,9 @@
 //   【战斗|白缨:精英|切磋】          a 切磋 (点到为止 too): a bout between friends, nothing of it lasts (encounter.js fightResult)
 //   【获得|铜钥匙×1】 【失去|伞】     things
 //   【任务|新|标题|一句话】 【任务|完成|标题】 【任务|失败|标题】
-//   【受伤|轻】 【恢复|中】           life outside a fight (轻 中 重)
+//   【受伤|轻】 【恢复|中】           life outside a fight (轻 中 重; 满 for all of it back)
+//   【恢复|满|三尾狐】 【受伤|轻|全队】   one of the party's, or everyone's (全队), or the party's only (同伴)
+//   【恢复|中|三尾狐|气力】          their 气力 (魔力, 法力… by the world's word) rather than their life; 满 alone is both
 //   【学会|技能名】 【学会|技能名|同伴名】
 //   【同伴|加入|温小棠】 【同伴|离开|温小棠】 【同伴|负伤|楚怀瑾】 【同伴|归队|楚怀瑾】   who travels with the player
 //   【异常|扭伤左脚|灵巧|中】 【异常|解除|扭伤左脚】   what holds the player back, on one attribute or all of them (轻 中 重)
@@ -39,6 +41,15 @@ const BONUS = /\s*[+＋]\s*\d+$/
 const OPTION_LABEL = /^\s*(?:[-*•]\s*)?(?:[A-Ia-i1-9①-⑨][.、．:：)）]\s*|[1-9]\ufe0f?\u20e3\s*)/
 const QUEST = { 新: 'new', 完成: 'done', 失败: 'failed' }
 const SIZE = { 轻: 'light', 中: 'medium', 重: 'heavy' }
+// 【恢复|满】: all of it back (a doctor, a spring, a long rest). Of a wound it is a heavy one.
+const LIFE_SIZE = { ...SIZE, 满: 'full', 全满: 'full', 回满: 'full', 痊愈: 'full' }
+// 【恢复|满|全队】 is the player and the party, 【恢复|满|同伴】 the party only; the player by a word is the player.
+const EVERYONE = /^(?:全队|全员|全体|所有人|大家|众人|一行人|全部)$/
+const COMPANIONS = /^(?:同伴|同伴们|所有同伴|全部同伴|队伍|队友|队友们|伙伴|伙伴们|魔宠|魔宠们|宠物|宠物们)$/
+const PLAYER = /^(?:玩家|主角|自己|我|你)$/
+const lifeWho = who => (!who || PLAYER.test(who) ? '' : EVERYONE.test(who) ? 'all' : COMPANIONS.test(who) ? 'party' : clip(who))
+// 【恢复|中|名字|气力】: the 气力 (by whatever the world calls it) rather than life.
+const ENERGY = /^(?:气力|魔力|法力|灵力|内力|真气|精力|体力|能量|蓝|蓝量|mp|MP|SP|sp)$/
 const TIERS = { 杂兵: 'minion', 普通: 'normal', 精英: 'elite', 首领: 'boss' }
 const PARTY = { 加入: 'join', 入队: 'join', 离开: 'leave', 离队: 'leave', 负伤: 'hurt', 归队: 'back' }
 const VIEW = /^(切换|切到|转到|换到)$/
@@ -140,7 +151,15 @@ function readMark(kind, body) {
     const status = QUEST[fields[0]]
     return status && fields[1] ? { kind: 'quest', status, title: clip(fields[1]), note: (fields[2] ?? '').slice(0, 120) } : null
   }
-  if (kind === '受伤' || kind === '恢复') return { kind: kind === '受伤' ? 'hurt' : 'heal', size: SIZE[fields[0]] ?? 'light' }
+  if (kind === '受伤' || kind === '恢复') {
+    // Whom: one of the party by name, the party, or everyone; nobody named is the player. The size may come second.
+    // 气力 rather than life, wherever in the mark it is said.
+    const energy = fields.some(field => ENERGY.test(field))
+    const rest = fields.filter(field => !ENERGY.test(field))
+    const [size, who] = LIFE_SIZE[rest[0]] || !LIFE_SIZE[rest[1]] ? rest : [rest[1], rest[0]]
+    const whom = lifeWho(who)
+    return { kind: kind === '受伤' ? 'hurt' : 'heal', size: (kind === '受伤' && LIFE_SIZE[size] === 'full' ? 'heavy' : LIFE_SIZE[size]) ?? 'light', ...(whom ? { who: whom } : {}), ...(energy ? { what: 'energy' } : {}) }
+  }
   if (kind === '晋升') return fields[0] ? { kind: 'promote', name: clip(fields[0]) } : null
   if (kind === '进化') return fields[1] ? { kind: 'form', who: clip(fields[0]), name: clip(fields[1]) } : fields[0] ? { kind: 'form', name: clip(fields[0]) } : null
   if (kind === '理智') return { kind: 'sanity', back: fields.includes('回复'), size: SIZE[fields.find(field => SIZE[field])] ?? 'light' }

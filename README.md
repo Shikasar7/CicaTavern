@@ -83,11 +83,15 @@ Not sure what you want yet? The creator asks you round by round, settles a plan 
 
 Installing on Mac, Android and iPhone, and the full notes on updates, proxies, pictures, read-aloud, privacy and more, are in the **[user guide](docs/guide.en.md)**.
 
+## Making content / letting an AI make it
+
+To make character cards, card interfaces, plugins or mods for CicaTavern and submit them to the Workshop, see the **[Creator Kit](https://github.com/CicaTavern-Workshop/creator-kit)** ([mirror in mainland China](https://cnb.cool/cicatavern/workshop/creator-kit)): tutorials, templates and a check-and-pack command. If you use a coding agent such as Claude Code or Codex, hand it the kit; it reads [AGENTS.md](https://github.com/CicaTavern-Workshop/creator-kit/blob/main/AGENTS.en.md) first.
+
 ## Support the project
 
-Building CicaTavern has taken over 20 billion tokens so far, and since October it has shipped 50+ versions in about a month.
+Building CicaTavern has taken over 30 billion tokens so far, and since October it has shipped 50+ versions in about a month.
 
-<p align="center"><img src="docs/screenshots/support-usage.png" alt="Development usage: 26.1 billion tokens and 76,000 requests from October to November" width="720"></p>
+<p align="center"><img src="docs/screenshots/support-usage.png" alt="Development usage: 38.8 billion tokens and 120,000 requests from October to early December" width="720"></p>
 
 If you're having fun and would like to support the author, you can buy them a bubble tea. Thank you so much! With your support the updates will come even faster (ง •̀_•́)ง
 
@@ -184,11 +188,15 @@ SillyTavern 的角色卡、世界书、预设、正则、MVU 变量、卡里的�
 
 Mac、安卓、iPhone 的安装，以及更新、代理、配图、朗读、隐私等完整说明见 **[使用说明](docs/guide.md)**。
 
+## 做内容 / 交给 AI 做
+
+想给 CicaTavern 做角色卡、卡片界面、插件、mod，投到创意工坊：看 **[创作者工具包](https://github.com/CicaTavern-Workshop/creator-kit)**（[国内镜像](https://cnb.cool/cicatavern/workshop/creator-kit)）。里面有教程、样板和检查打包命令；用 Claude Code、Codex 这类编程助手的话，把工具包交给它，它会先读 [AGENTS.md](https://github.com/CicaTavern-Workshop/creator-kit/blob/main/AGENTS.md)。
+
 ## 赞赏
 
-本项目开发至今已花费 200 亿 + token，从 10 月开始几十天里更新了 50+ 个版本w
+本项目开发至今已花费 300 亿 + token，从 10 月开始几十天里更新了 50+ 个版本w
 
-<p align="center"><img src="docs/screenshots/support-usage.png" alt="开发用量统计：10 月到 11 月共 261 亿 token、7.6 万次请求" width="720"></p>
+<p align="center"><img src="docs/screenshots/support-usage.png" alt="开发用量统计：10 月到 12 月初共 388 亿 token、12 万次请求" width="720"></p>
 
 如果您玩得开心，也想支持一下作者的话，可以请作者喝杯奶茶回回血嘿嘿，万分感谢！有了您的支持，作者一定小皮鞭抽自己加速更新 (ง •̀_•́)ง
 

@@ -21,7 +21,8 @@ import zlib from 'node:zlib'
 import { promisify } from 'node:util'
 import { imageKind } from './appearance.mjs'
 import { cleanCardMedia } from './media.mjs'
-import { cleanScripts } from './regex.mjs'
+import { cleanScripts, marked } from './regex.mjs'
+import { withoutMarks } from '../web/shared/regex.js'
 import { isRosterId } from './roster.mjs'
 import { MAX_SKILL_PICTURES } from '../web/shared/game/sheet.js'
 import { MAX_CG_VIDEO_BYTES, cgKind, readCgs } from './card-cgs.mjs'
@@ -35,6 +36,7 @@ import { crcOf, zipParts } from './update/zip.mjs'
 import { EXPRESSIONS } from '../web/shared/stage.js'
 import { cleanLive } from '../web/shared/sprite-live.js'
 import { zipData, zipEntries } from '../web/shared/zip.js'
+import { isDiskFile, zipProblem, zipSource } from './workshop/zip-source.mjs'
 
 export const PACK_FORMAT = 'cicatavern-card-pack'
 export const PACK_MANIFEST = 'cicatavern-pack.json'
@@ -64,7 +66,8 @@ const clip = (value, max) => (typeof value === 'string' ? value.trim().slice(0, 
 const record = value => (value && typeof value === 'object' && !Array.isArray(value) ? value : {})
 const sizeOf = file => stat(file).then(info => (info.isFile() ? info.size : 0), () => 0)
 /** A set's scripts whatever their ids: two sets with the same scripts are the same set. */
-const scriptsKey = scripts => JSON.stringify(cleanScripts(scripts).map(({ id: _id, ...script }) => script))
+// What the scripts do, not where they came from: the same set from an earlier version of the card is attached, not doubled.
+const scriptsKey = scripts => JSON.stringify(withoutMarks(cleanScripts(scripts)).map(({ id: _id, ...script }) => script))
 
 /** The parts asked for that exist as parts, sprites with their roster. */
 export function cleanParts(include) {
@@ -241,7 +244,8 @@ export function createCardPacks(store, { rulebooks, regex, look = null, cgs = nu
     if (skillFiles.length) found.skills = { count: skillFiles.length, files: skillFiles, skills }
 
     const sets = (await store.getRegexSets()).filter(set => set.cardIds.includes(cardId))
-    if (sets.length) found.regex = { count: sets.length, files: [], sets: sets.map(set => ({ name: set.name, description: set.description, scripts: set.scripts })) }
+    // Never the workshop's mark (第七次复核 U6).
+    if (sets.length) found.regex = { count: sets.length, files: [], sets: sets.map(set => ({ name: set.name, description: set.description, scripts: withoutMarks(set.scripts) })) }
 
     const settings = Object.fromEntries(SETTINGS.map(key => [key, media[key]]))
     const said = Boolean(settings.style || settings.styleNegative || settings.promptRules || settings.loras.length || settings.voice || settings.narratorVoice)
@@ -317,23 +321,47 @@ export function createCardPacks(store, { rulebooks, regex, look = null, cgs = nu
   }
 
   /**
-   * A zip someone picked to import → { manifest, card: { filename, buffer }, file(name, max) → Buffer | null }.
-   * Throws when it is no pack of this app's.
+   * A zip someone picked to import, or a 文件包 the workshop downloaded (a DiskFile: read entry by entry from disk,
+   * never whole) → { manifest, card: { filename, buffer }, file(name, max) → Buffer | null, close() }. Throws when it
+   * is no pack of this app's. close() lets go of the file when done (nothing to do for bytes).
    */
-  async function read(buffer) {
+  async function read(input, { strict = false } = {}) {
+    if (isDiskFile(input)) {
+      let zip
+      try {
+        zip = await zipSource(input, { strict })
+      } catch (error) {
+        throw httpError(400, zipProblem(error, msg`这个 zip 读不出来`))
+      }
+      try {
+        return await readFrom(zip.entries, (entry, max) => zip.read(entry, max), () => zip.close())
+      } catch (error) {
+        await zip.close()
+        throw error
+      }
+    }
+    const buffer = input
     let entries
     try {
-      entries = zipEntries(buffer)
-    } catch {
-      throw httpError(400, msg`这个 zip 读不出来`)
+      // strict: a workshop 文件包 (its names must match its files.json; one this device cannot read is refused). The
+      // player's own zip (the 导入 box) is read with such names garbled (a phone's Node has no GBK decoder: a pack
+      // zipped on Chinese Windows, 用户 2026-12-07). Nothing it uses is lost so: every name a pack refers to is ASCII
+      // (FILE, IMAGE_FILE, roster ids…), the same in GBK and UTF-8; only files nothing refers to read garbled.
+      entries = zipEntries(buffer, { strict })
+    } catch (error) {
+      throw httpError(400, zipProblem(error, msg`这个 zip 读不出来`))
     }
+    return readFrom(entries, async (entry, max) => Buffer.from(await zipData(buffer, entry, bytes => inflateRaw(bytes, { maxOutputLength: max }))), async () => {})
+  }
+
+  async function readFrom(entries, readEntry, close) {
     if (entries.length > MAX_ENTRIES) throw httpError(400, msg`这个 zip 里的文件太多`)
     const byName = new Map(entries.map(entry => [entry.name, entry]))
     const file = async (name, max) => {
       const entry = byName.get(name)
       if (!entry || entry.encrypted || entry.size > max || entry.compressed > max) return null
       try {
-        const data = Buffer.from(await zipData(buffer, entry, bytes => inflateRaw(bytes, { maxOutputLength: max })))
+        const data = await readEntry(entry, max)
         return data.length <= max ? data : null
       } catch {
         return null
@@ -350,15 +378,17 @@ export function createCardPacks(store, { rulebooks, regex, look = null, cgs = nu
     const filename = manifest.card === 'card.json' ? 'card.json' : 'card.png'
     const card = await file(filename, MAX_CARD_FILE)
     if (!card) throw httpError(400, msg`这个 zip 里没有角色卡`)
-    return { manifest, card: { filename, buffer: card }, file }
+    return { manifest, card: { filename, buffer: card }, file, close }
   }
 
   /**
    * What a pack brought, put on a card just imported from its card file. What the card already has under the same
    * id or name (a version updated in place) gives way to the pack's; the rest of what it has stays.
    * → what arrived: { roster, sprites, scenes, cover, look, images, rules, foes, skills, regexSets, settings }
+   * @param workshopPrint - the SHA-256 of the workshop file it came in (a 文件包 installed from the workshop): its 正则集
+   *   are the workshop's, as the card's own regex is (第七次复核 U3, the player's choice). Empty: the player's own file.
    */
-  async function restore(cardId, pack) {
+  async function restore(cardId, pack, { workshopPrint = '' } = {}) {
     const { manifest, file } = pack
     const parts = new Set(cleanParts(manifest.parts))
     const arrived = { roster: 0, sprites: 0, scenes: 0, cgs: 0, stickers: 0, cover: false, look: 0, images: 0, rules: false, foes: 0, skills: 0, regexSets: 0, settings: false }
@@ -564,7 +594,8 @@ export function createCardPacks(store, { rulebooks, regex, look = null, cgs = nu
 
     if (parts.has('regex') && Array.isArray(manifest.regexSets)) {
       for (const packed of manifest.regexSets.slice(0, MAX_SETS)) {
-        const scripts = cleanScripts(packed?.scripts)
+        // What the file says about the workshop is dropped; the server marks (第七次复核 U2, U3).
+        const scripts = marked(cleanScripts(withoutMarks(Array.isArray(packed?.scripts) ? packed.scripts : [])), /^[0-9a-f]{64}$/.test(workshopPrint) ? workshopPrint : '')
         if (!scripts.length) continue
         // The same set already here (imported with another card of the same author) is attached, not doubled.
         const same = (await store.getRegexSets()).find(set => set.name === clip(packed.name, 200) && scriptsKey(set.scripts) === scriptsKey(scripts))

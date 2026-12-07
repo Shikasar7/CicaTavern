@@ -32,9 +32,12 @@ const JUNK = /\.tmp$|\.bak$|\.bak-|\.bad-\d+$|\.before-|\.importing-/
 // A path segment a zip may name: no separators, no `..`, nothing Windows refuses.
 const SEGMENT = /^(?!\.{1,2}$)[^\\/:*?"<>|\0-\x1f]{1,180}$/
 const KEY_FILES = ['voice-keys.json', 'tts-key.json', 'novelai.json', 'image-keys.json']
-// 全局脚本 (store.getGlobalScripts): the list, then their text.
-const GLOBAL_SCRIPT_FILES = ['global-scripts.json', 'global-scripts-text.json']
+// 全局脚本 (store.getGlobalScripts): the list, then their text, then the pages of the plugins among them (plugins.mjs).
+const GLOBAL_SCRIPT_FILES = ['global-scripts.json', 'global-scripts-text.json', 'plugin-pages.json']
 const LIST_FILES = { persona: 'personas.json', style: 'styles.json' }
+// A frame storage file (frame-storage.mjs fileName), a palette's background picture (palettes.mjs keepPicture).
+const FRAME_STORAGE_FILE = /^[0-9a-f]{40}\.json$/
+const PALETTE_PICTURE = /^palette-[a-z0-9]{6,20}\.(jpg|png|webp)$/
 // A header value under one of these names carries a key: left out with the keys.
 const SECRET_NAME = /key|token|secret|pass|auth|cookie/i
 
@@ -130,6 +133,9 @@ export function createBackup(store, { version = '0.0.0', edition = '', platform 
       }
     }
     for (const name of ['card-order.json', 'group-order.json', 'script-permissions.json']) await rootFile('cards', name)
+    // What the cards' and plugins' frames kept in their localStorage (frame-storage.mjs, a file an owner): in the browser
+    // till 3.0.0, which a backup never needed (the release check on 7dbcef5: restored elsewhere, it was gone).
+    for (const rel of await walk(at('frame-storage'))) if (FRAME_STORAGE_FILE.test(rel)) await add('cards', `frame-storage/${rel}`)
     // 创作中的卡 (drafts): with the cards; a draft's old avatars (<id>.history/) are 抽图历史.
     for (const rel of await walk(at('forge'))) await add(/\.history\//.test(rel) ? 'history' : 'cards', `forge/${rel}`)
 
@@ -165,10 +171,16 @@ export function createBackup(store, { version = '0.0.0', edition = '', platform 
 
     for (const name of ['regex.json', 'regex-sets.json', 'personas.json', 'persona.json', 'styles.json', 'blockwords.json', 'prompt-library.json']) await rootFile('lists', name)
     for (const rel of await walk(at('prompt-library'))) await add('lists', `prompt-library/${rel}`)
+    // 3.0.0's own lists: 外观库 (looks.mjs: the list and a folder a look) and 我的题材包 (genre-packs.mjs).
+    for (const name of ['looks.json', 'genre-packs.json']) await rootFile('lists', name)
+    for (const rel of await walk(at('looks'))) if (SAFE_ID.test(rel.split('/')[0]) && rel.includes('/')) await add('lists', `looks/${rel}`)
 
     const settings = await store.getSettings()
     if (settings.appearance?.backdrop && SEGMENT.test(settings.appearance.backdrop)) await rootFile('settings', `ui/${settings.appearance.backdrop}`)
     await rootFile('settings', 'model-context.json')
+    // 我的配色 (palettes.mjs): the list and its background pictures (ui/palette-*).
+    await rootFile('settings', 'palettes.json')
+    for (const rel of await walk(at('ui'))) if (PALETTE_PICTURE.test(rel)) await add('settings', `ui/${rel}`)
 
     const { archive, skipped } = exportProviders(await store.getProviders(), settings.model)
     for (const name of (await readdir(root).catch(() => [])).filter(name => /^comfy-workflow(-[\w-]+)?\.json$/.test(name)).sort()) await rootFile('providers', name)
@@ -307,7 +319,7 @@ export function createBackup(store, { version = '0.0.0', edition = '', platform 
     }
     if (manifest?.format !== BACKUP_FORMAT) throw Object.assign(new Error('not a backup'), { status: 400, code: 'NOT_BACKUP' })
     if (!(manifest.version <= VERSION)) throw Object.assign(new Error('newer backup'), { status: 400, code: 'NEWER' })
-    const out = { manifest, cards: new Map(), chats: new Map(), guides: new Map(), media: new Map(), forge: new Map(), books: new Map(), presets: new Map(), presetScripts: new Map(), library: [], ui: new Map(), root: new Map(), unknown: 0 }
+    const out = { manifest, cards: new Map(), chats: new Map(), guides: new Map(), media: new Map(), forge: new Map(), books: new Map(), presets: new Map(), presetScripts: new Map(), library: [], ui: new Map(), frameStorage: new Map(), looks: new Map(), root: new Map(), unknown: 0 }
     const push = (map, key, value) => map.set(key, [...(map.get(key) ?? []), value])
     for (const entry of zip.entries) {
       if (entry === manifestEntry) continue
@@ -332,7 +344,9 @@ export function createBackup(store, { version = '0.0.0', edition = '', platform 
       else if (top === 'presets' && rest.length === 1 && jsonId(rest[0])) out.presets.set(jsonId(rest[0]), entry)
       else if (top === 'preset-scripts' && rest.length === 1 && jsonId(rest[0])) out.presetScripts.set(jsonId(rest[0]), entry)
       else if (top === 'prompt-library' && rest.length === 1) out.library.push([entry, rest[0]])
-      else if (top === 'ui' && rest.length === 1 && /^backdrop-[\w.-]+$/.test(rest[0])) out.ui.set(rest[0], entry)
+      else if (top === 'ui' && rest.length === 1 && (/^backdrop-[\w.-]+$/.test(rest[0]) || PALETTE_PICTURE.test(rest[0]))) out.ui.set(rest[0], entry)
+      else if (top === 'frame-storage' && rest.length === 1 && FRAME_STORAGE_FILE.test(rest[0])) out.frameStorage.set(rest[0], entry)
+      else if (top === 'looks' && rest.length >= 2 && SAFE_ID.test(rest[0])) push(out.looks, rest[0], [entry, rest.slice(1).join('/')])
       else if (rest.length === 0) out.root.set(top, entry)
       else out.unknown++
     }
@@ -380,6 +394,9 @@ export function createBackup(store, { version = '0.0.0', edition = '', platform 
       const kindOf = entry => {
         const name = entry.name
         if (name.startsWith('data/cards/')) return /^data\/cards\/[^/]+\/history(\.json|\/)/.test(name) ? 'history' : 'cards'
+        if (name.startsWith('data/frame-storage/')) return 'cards'
+        if (name.startsWith('data/looks') || name === 'data/genre-packs.json') return 'lists'
+        if (name === 'data/palettes.json') return 'settings'
         if (name.startsWith('data/forge/')) return /\.history\//.test(name) ? 'history' : 'cards'
         if (old.has(name)) return 'history'
         if (name.startsWith('data/chats/') || name.startsWith('data/media/') || name.startsWith('data/guides/')) return 'chats'
@@ -536,6 +553,36 @@ export function createBackup(store, { version = '0.0.0', edition = '', platform 
         }
       }
       const jsonOf = entry => readJsonEntry(zip, entry)
+      /**
+       * A list kept as [{ id, … }] at the data folder's top (palettes.json, looks.json, genre-packs.json): the zip's merged
+       * in by id: one not here added, one here kept or (replacing) replaced; `take(item, here)` brings what goes with
+       * one taken (its pictures, its folder).
+       */
+      const mergeById = async (name, kind, take = async () => {}) => {
+        const entry = sorted.root.get(name)
+        if (!entry) return
+        try {
+          const incoming = await jsonOf(entry)
+          if (!Array.isArray(incoming)) throw new Error(`${name} is not a list`)
+          const local = await readJsonOr(at(name), [])
+          const list = Array.isArray(local) ? [...local] : []
+          for (const item of incoming) {
+            if (!isRecord(item) || typeof item.id !== 'string' || !SAFE_ID.test(item.id)) continue
+            const index = list.findIndex(one => one?.id === item.id)
+            if (index >= 0 && !replace) {
+              count('kept', kind)
+              continue
+            }
+            await take(item, index >= 0)
+            if (index >= 0) list[index] = item
+            else list.push(item)
+            count(index >= 0 ? 'replaced' : 'added', kind)
+          }
+          await writeJson(at(name), list)
+        } catch (error) {
+          fail(kind, name, error)
+        }
+      }
 
       // 世界书 and 预设 first: the cards and chats coming after point at them.
       if (take('books')) {
@@ -586,11 +633,13 @@ export function createBackup(store, { version = '0.0.0', edition = '', platform 
             const here = await exists(at(GLOBAL_SCRIPT_FILES[0]))
             if (here && !replace) count('kept', 'presets')
             else {
-              const [meta, texts] = await Promise.all(globals.map(entry => (entry ? jsonOf(entry) : null)))
+              const [meta, texts, pages] = await Promise.all(globals.map(entry => (entry ? jsonOf(entry) : null)))
               if (!isRecord(meta) || !Array.isArray(meta.helperList)) throw new Error('not the global scripts')
               await writeJson(at(GLOBAL_SCRIPT_FILES[0]), meta)
               await rm(at(GLOBAL_SCRIPT_FILES[1]), { force: true })
+              await rm(at(GLOBAL_SCRIPT_FILES[2]), { force: true })
               if (isRecord(texts)) await writeJson(at(GLOBAL_SCRIPT_FILES[1]), texts)
+              if (isRecord(pages)) await writeJson(at(GLOBAL_SCRIPT_FILES[2]), pages)
               count(here ? 'replaced' : 'added', 'presets')
             }
           } catch (error) {
@@ -602,7 +651,22 @@ export function createBackup(store, { version = '0.0.0', edition = '', platform 
       if (take('lists')) {
         progress.step = 'lists'
         await mergeLists(zip, sorted, replace, { count, fail, placeFile })
+        // 外观库: each look with its folder; 我的题材包.
+        await mergeById('looks.json', 'looks', async (look, here) => {
+          const files = sorted.looks.get(look.id) ?? []
+          if (files.length) await placeFolder(files, at('looks', look.id))
+          else if (here) await rm(at('looks', look.id), { recursive: true, force: true })
+        })
+        await mergeById('genre-packs.json', 'genrePacks')
         tick()
+      }
+      if (take('settings')) {
+        // 我的配色, and the background pictures the ones taken name (new names: none is ever written over).
+        await mergeById('palettes.json', 'palettes', async palette => {
+          const picture = typeof palette.backdrop === 'string' ? palette.backdrop : ''
+          const entry = PALETTE_PICTURE.test(picture) ? sorted.ui.get(picture) : null
+          if (entry && !(await exists(at('ui', picture)))) await placeFile(entry, at('ui', picture))
+        })
       }
 
       if (take('providers')) {
@@ -704,6 +768,22 @@ export function createBackup(store, { version = '0.0.0', edition = '', platform 
           tick()
         }
         await mergeOrders(zip, sorted, replace)
+        // What the frames kept, an owner a file: kept unless replacing (an owner's storage is one, as a card is).
+        for (const [name, entry] of sorted.frameStorage) {
+          try {
+            const kept = await jsonOf(entry)
+            if (!isRecord(kept) || typeof kept.owner !== 'string' || !isRecord(kept.data)) throw new Error('not a frame storage file')
+            const target = at('frame-storage', name)
+            const here = await exists(target)
+            if (here && !replace) count('kept', 'frameStorage')
+            else {
+              await placeFile(entry, target)
+              count(here ? 'replaced' : 'added', 'frameStorage')
+            }
+          } catch (error) {
+            fail('cards', `frame-storage/${name}`, error)
+          }
+        }
       }
 
       const cardIds = new Set([DIRECT_CARD, ...(await readdir(store.dirs.cards).catch(() => [])).filter(name => SAFE_ID.test(name))])

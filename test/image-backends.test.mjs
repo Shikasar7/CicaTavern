@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { normalizeCard } from '../server/cards.mjs'
 import { createChat } from '../server/chats.mjs'
-import { cleanMedia, createMedia, imageFormat } from '../server/media.mjs'
+import { cleanMedia, createMedia, imageFormat, moderationRefused } from '../server/media.mjs'
 import { googleBase, normalizeProvider } from '../server/providers.mjs'
 import { createStore } from '../server/store.mjs'
 import { geminiDefaultVoices, geminiSpeechText } from '../server/voice/gemini.mjs'
@@ -79,6 +79,7 @@ test('Gemini images: Google\'s own API with its key, the cast\'s reference pictu
   assert.deepEqual(Buffer.from(parts[1].inlineData.data, 'base64'), PNG)
   assert.match(parts.at(-1).text, /holding a teacup/)
   assert.equal(call.json.generationConfig.imageConfig.aspectRatio, '2:3')
+  assert.ok(call.json.safetySettings?.length >= 5 && call.json.safetySettings.every(s => s.threshold === 'OFF'), 'its filters off, as for chat')
 
   // Without references the prompt goes alone.
   await store.saveSettings({ media: cleanMedia({ geminiReference: false }, (await store.getSettings()).media) })
@@ -123,7 +124,11 @@ test('settings: the new backends and their fields are checked', () => {
   assert.throws(() => cleanMedia({ sdUrl: 'no url' }), /SD WebUI/)
   assert.throws(() => cleanMedia({ geminiTtsModel: 'bad model name!' }), /Gemini/)
   // gpt-image answers in base64 and refuses to be asked for it.
-  assert.deepEqual(imageFormat('gpt-image-1'), {})
+  assert.deepEqual(imageFormat('gpt-image-1'), { moderation: 'low' }, 'the looser check of OpenAI')
+  // A relay that does not know the field is asked again without it; the check's own refusal is not that.
+  assert.equal(moderationRefused({ providerStatus: 400, message: "Unknown parameter: 'moderation'." }), true)
+  assert.equal(moderationRefused({ providerStatus: 400, message: 'Your request was rejected by the safety system (moderation_blocked).' }), false)
+  assert.equal(moderationRefused({ providerStatus: 500, message: "Unknown parameter: 'moderation'." }), false)
   assert.deepEqual(imageFormat('grok-imagine-image-2.0'), { response_format: 'b64_json' })
 })
 

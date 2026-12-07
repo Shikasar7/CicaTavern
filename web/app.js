@@ -1,12 +1,14 @@
 // Agent Tavern web UI. Plain DOM, no build step.
-import { chatText, markdownHtml, pictureHtml, takePictures, blockShown, displayOf, fillFrameSlots, frameSlot, frameText, htmlFrame, listenForFrameHeights, perf, perfHeaders, perfReport, slotText, readableText, nameMacros, segments, streamingText, useBlockWords, usesStatusPlaceholder, withoutOwnStatus, useGameMarks } from '/render.js'
+import { chatText, markdownHtml, pictureHtml, regexTrust, takePictures, blockShown, displayOf, fillFrameSlots, frameSlot, frameText, htmlFrame, listenForFrameHeights, perf, perfHeaders, perfReport, slotText, readableText, nameMacros, segments, streamingText, useBlockWords, usesStatusPlaceholder, withoutOwnStatus, useGameMarks } from '/render.js'
 import { choiceList, statusBar, timeBox } from '/status.js'
 import { BASIC_ID, DIRECT_CARD, VN_ID, builtinKey, builtinOptions, choiceLetter, choicesByName, choicesOf, isBuiltinPreset, otherChoices, quietMentions, timeBoxOf } from '/shared/basic.js'
 import { autoStatusSpec, withNewcomers } from '/shared/status.js'
 import { SHARED_STATES_HEADER, unshareStates } from '/shared/vars.js'
+import { pluginRunnable } from '/shared/plugin-state.js'
 import { basicField, fieldsOf } from '/basic-options.js'
-import { allowLibraries, broadcastBusy, broadcastChat, broadcastChatVars, broadcastEvent, broadcastInput, cardAudio, broadcastRelay, broadcastSheet, broadcastState, floorsWithState, installFrameBridge, storedFrameStorage, storedVariables } from '/compat.js'
-import { TAVERN_EVENTS, runsOnPage } from '/shared/th-api.js'
+import { allowLibraries, broadcastBusy, broadcastChat, broadcastChatVars, broadcastEvent, broadcastInput, cardAudio, broadcastRelay, broadcastSheet, broadcastState, floorsWithState, forgetScriptVariables, frameListens, frameStorageRoom, installFrameBridge, moveOldFrameStorage, storedFrameStorage, storedVariables } from '/compat.js'
+import { forgetFrameData } from '/frame-idb.js'
+import { SLASH_NEEDS, TAVERN_EVENTS, frameNeed, runsOnPage } from '/shared/th-api.js'
 import { renderUsage } from '/usage.js'
 import { initPresets } from '/presets.js'
 import { initProviders } from '/providers.js'
@@ -15,12 +17,14 @@ import { initHistory } from '/history.js'
 import { ACTION_ICONS, createMenu, MENU_ICONS, whoLine } from '/menu.js'
 import { initForge } from '/forge.js'
 import { initUpdate } from '/update.js'
+import { initWorkshop } from '/workshop.js'
+import { initPublish } from '/workshop-publish.js'
 import { initWhatsNew } from '/whatsnew.js'
 import { connectionList, showPrivacyNotice } from '/privacy.js'
 import { currentReading, initTheme, pageZoom, zoomedQuery } from '/theme.js'
 import { createReveal } from '/stream-reveal.js'
 import { byGroup, findSettings, markPlace, markWords, markedParts, pageItems, snippetOf } from '/settings-search.js'
-import { initRegex } from '/regex.js'
+import { initRegex, rebuildTrustMarks, unreviewedTrustQuestion } from '/regex.js'
 import { countText, initBooks, matchesTerms, searchBox, searchTerms } from '/books.js'
 import { initCardEdit } from '/card-edit.js'
 import { initTalkDialog } from '/talk-dialog.js'
@@ -50,6 +54,10 @@ const EMPTY_WORDS = [EMPTY.querySelector('.empty-title').textContent, EMPTY.quer
 let subscriptionPage = null
 
 const ui = {
+  // 工坊: the cards installed from it, by card id → { id, status, revoked } (web/workshop.js onListed).
+  workshopCards: new Map(),
+  // 工坊: cards imported by hand that are, unchanged, a version it reviewed: card id → { id, name, version }.
+  workshopSame: new Map(),
   cards: [],
   directFiles: [], // 直连对话: what goes with the next message, as the server read it
   directReading: '', // which of them is open
@@ -513,7 +521,7 @@ async function api(path, { method = 'GET', body } = {}) {
     const report = res.headers.get('x-perf-trace')
     if (report) try { perf.server(path, JSON.parse(decodeURIComponent(report))) } catch {}
   }
-  if (!res.ok) throw Object.assign(new Error(data.error || t`请求失败（${res.status}）`), { status: res.status, contextFull: data.contextFull === true })
+  if (!res.ok) throw Object.assign(new Error(data.error || t`请求失败（${res.status}）`), { status: res.status, contextFull: data.contextFull === true, needsChoice: data.needsChoice === true, needsConfirm: data.needsConfirm === true, more: data.more ?? null, modsOnly: data.modsOnly === true, needsAdult: data.needsAdult === true, cancelled: data.cancelled === true })
   return data
 }
 
@@ -1004,6 +1012,8 @@ function renderQuickReplies() {
 const quickReply = guard(async item => {
   if (!ui.chat || ui.generating) return
   if (item.text.startsWith('/')) return runPlayerSlash(item.text)
+  // The whole box becomes the player's own 快捷回复: who wrote there before goes with what they wrote (第十四次复核 F4).
+  draftWriters.clear()
   if (item.fill) return setDraft(item.text)
   setDraft(item.text, false)
   await send()
@@ -1021,6 +1031,7 @@ const openGlobalScripts = guard(async () => {
       settingsMenu?.refresh()
     },
     openPermissions: name => cardPermissions.open({ id: `${GLOBAL_OWNER}:${name}`, name, preset: true, global: true }),
+    forgetData: forgetFrameData,
   })
 })
 
@@ -1043,6 +1054,320 @@ const openBlockWords = guard(async () => {
 })
 
 // ─── Rendering helpers ──────────────────────────────────────────────────
+// 工坊的内容 (plans/19-工坊代码审查 第二次复核 R3–R5, the player's choice 2026-12-05): a picture by its address in a story
+// can carry what was said out in its address (a regex that writes the reply into it). In a chat with something from the
+// workshop (its card, a regex set on its card, its preset), one from an address the card's listing does not name waits
+// for a click; a site the player said to always show is shown. The player's own cards and regex are as before.
+const PICTURE_SITES_KEY = 'agentTavernPictureSites'
+function pictureSites() {
+  try {
+    const list = JSON.parse(localStorage.getItem(PICTURE_SITES_KEY) ?? '[]')
+    return new Set(Array.isArray(list) ? list.filter(site => typeof site === 'string') : [])
+  } catch {
+    return new Set()
+  }
+}
+
+/**
+ * Whether a chat runs regex from the workshop (a 正则集 on its card, its preset's). What they build runs with its scripts
+ * off (replyDisplay, render.js htmlFrame); the card's own regex and the player's own are trusted.
+ */
+function workshopRegexIn(chat) {
+  return workshopSources(chat).length > 0
+}
+
+/**
+ * The regex from the workshop a chat runs that the player has not trusted (render.js regexTrust): its preset's, the
+ * 正则集 on its card, and scripts copied or moved out of one of those (each workshop file's copies one source, 第六次复核
+ * T2) → [{ key, kind: 'preset' | 'set' | 'copy', name, print }].
+ */
+function workshopSources(chat) {
+  if (!chat) return []
+  const out = []
+  const preset = ui.presetDetails?.get?.(chat.presetId)
+  if (preset?.workshop && !regexTrust.trusted(`preset:${preset.id}`, preset.workshopPrint)) out.push({ key: `preset:${preset.id}`, kind: 'preset', name: preset.name, print: preset.workshopPrint })
+  for (const set of ui.regexSets ?? []) {
+    if (!set.workshop || !Array.isArray(set.cardIds) || !set.cardIds.includes(chat.cardId)) continue
+    if (!regexTrust.trusted(`set:${set.id}`, set.workshopPrint)) out.push({ key: `set:${set.id}`, kind: 'set', name: set.name, print: set.workshopPrint })
+  }
+  const copies = new Map()
+  for (const script of scriptsFor(chat)) {
+    if (!script.workshopPrint || script.disabled || regexTrust.trusted(`copy:${script.workshopPrint}`, script.workshopPrint)) continue
+    copies.set(script.workshopPrint, [...(copies.get(script.workshopPrint) ?? []), script.scriptName || script.findRegex.slice(0, 24)])
+  }
+  for (const [print, names] of copies) out.push({ key: `copy:${print}`, kind: 'copy', name: names.length > 2 ? `${names.slice(0, 2).join(t`、`)}…` : names.join(t`、`), print })
+  // A plugin from the workshop that wrote into this chat (专门复核 W1, the player's choice): the regex it added or changed,
+  // the messages it wrote, and once it wrote the variables (the chat's or the global ones) every page of the chat's
+  // replies, until the player trusts it. A plugin the player put in from a file is theirs.
+  const writers = new Map()
+  const wrote = (by, what) => {
+    if (!by) return
+    const entry = writers.get(by) ?? { vars: false, nodes: new Set(), regex: false }
+    what(entry)
+    writers.set(by, entry)
+  }
+  for (const script of scriptsFor(chat)) if (!script.disabled) wrote(script.by, entry => (entry.regex = true))
+  for (const by of chat.pluginVars ?? []) wrote(by, entry => (entry.vars = true))
+  // The app's global variables, wherever it wrote them (on the server: 第九次复核 X2).
+  const kept = { ...(ui.pluginWriters ?? {}) }
+  for (const [by, one] of Object.entries(kept)) if (one?.globals) wrote(by, entry => (entry.vars = true))
+  for (const node of chat.path ?? []) for (const by of node.pluginEdits ?? []) wrote(by, entry => entry.nodes.add(node.id))
+  for (const [by, entry] of writers) {
+    const held = pluginHeld(chat, by)
+    if (held) out.push({ ...held, ...entry })
+  }
+  // The record could not be read again: anyone may have written, so every page is held till it is (第十一次复核 Z4).
+  if (ui.pluginWritersUnknown) out.push({ key: 'writers:unknown', kind: 'unknown', name: '', print: '', vars: true, nodes: new Set(), regex: false })
+  return out
+}
+
+/**
+ * A plugin that wrote into `chat` (by: plugin:<id>) as a source held (workshopSources), or null when it is not.
+ * Only what a plugin from the workshop wrote is held (第九次复核 X3): one from a file is the player's (the server marks
+ * nothing of its). One uninstalled since is known by the file the server kept for it, and can still be trusted; with none
+ * kept (written before it was kept, or dropped from a long record) what it wrote stays held, and can be trusted for this
+ * chat only (第十次复核 Y2).
+ */
+const UNKNOWN_WRITER = 'plugin:unknown'
+// A write of the global variables the server could not tell (server/http.mjs): one key for all chats, with a print per write.
+const UNKNOWN_GLOBALS = 'plugin:unknown-globals'
+function pluginHeld(chat, by) {
+  const plugin = pluginById(by.slice('plugin:'.length))
+  if (plugin && !plugin.workshopPrint) return null
+  // A write the server could not tell in a chat is that chat's alone: never the one kept for the global variables, which has
+  // a key and a print of its own (UNKNOWN_GLOBALS, 针对性复核 G1). Trusting one never lets the other through.
+  const print = plugin ? plugin.workshopPrint : by === UNKNOWN_WRITER ? null : ui.pluginWriters?.[by]?.print
+  const key = print ? by : `${by}@${chat.id}`
+  if (regexTrust.trusted(key, print || 'chat')) return null
+  // plugin:unknown: the server could not tell who wrote a message (第十三次复核 R5).
+  return { key, kind: 'plugin', name: plugin?.name ?? '', gone: !plugin, unknownWriter: by === UNKNOWN_WRITER || by === UNKNOWN_GLOBALS, print: print || 'chat', thisChat: !print }
+}
+// node id → the bodies of the pages its reply shows without regex from the workshop (replyDisplay).
+const trustedFrames = new Map()
+// Trusted or not from the regex manager or the preset window (regex.js workshopTrustRow): the chat drawn again.
+// The plugins window forgot which plugins wrote the global variables (第九次复核 X3).
+addEventListener('agentTavernPluginWriters', event => {
+  takeWriters(event.detail?.writers ?? {}, event.detail?.stamp)
+  if (ui.chat) renderChat()
+})
+
+/**
+ * The record of which workshop plugins wrote into chats, as an answer brought it with its stamp: kept only when not older
+ * than the one held (第十一次复核 Z4). → whether it was kept.
+ */
+function takeWriters(writers, stamp) {
+  if (!writers || typeof writers !== 'object') return false
+  if (typeof stamp === 'number' && stamp < (ui.pluginWritersStamp ?? 0)) return false
+  ui.pluginWriters = writers
+  if (typeof stamp === 'number') ui.pluginWritersStamp = stamp
+  ui.pluginWritersUnknown = false
+  return true
+}
+/**
+ * Whether anyone could have written what the record keeps: a plugin from the workshop that may change the story's values
+ * or messages is installed, or the record names someone already. With neither, a record that cannot be read again holds
+ * nothing back (the release check on 7dbcef5: a phone just woken, its network not back yet, had every page of every chat
+ * held and drawn again, though no plugin was ever installed).
+ */
+const writersPossible = () => Object.keys(ui.pluginWriters ?? {}).length > 0 || pluginsList().some(plugin => plugin.workshopPrint && (plugin.uses ?? []).some(need => ['vars', 'messages', 'book'].includes(need)))
+/** The record read again (it changed, or this page was away): when it cannot be read, every page is held till it is. */
+function reloadWriters() {
+  // Drawn again only when it changed: a redraw starts every frame of the chat over.
+  const before = `${JSON.stringify(ui.pluginWriters ?? {})}|${Boolean(ui.pluginWritersUnknown)}`
+  return api('/api/settings')
+    .then(saved => takeWriters(saved?.pluginWriters ?? {}, saved?.pluginWritersStamp))
+    .catch(() => {
+      // Nobody could have written: the record as it was, nothing held, nothing drawn again.
+      if (writersPossible()) ui.pluginWritersUnknown = true
+    })
+    .finally(() => {
+      if (ui.chat && `${JSON.stringify(ui.pluginWriters ?? {})}|${Boolean(ui.pluginWritersUnknown)}` !== before) renderChat()
+    })
+}
+addEventListener('agentTavernTrustChanged', () => {
+  if (ui.chat) renderChat()
+})
+
+/**
+ * The server's marks for trust (regexTrust.setMarks: files taken down as malicious, the official ones), read before the
+ * first chat is drawn and again when the workshop's list was read or this tab comes back: another device or a tab left
+ * open goes by a 下架 as soon as it reads them. Not read: nothing from the workshop is trusted. Drawn again when they
+ * changed.
+ */
+let trustMarksText = null
+async function loadTrustMarks() {
+  const marks = await api('/api/workshop/trust-marks').catch(() => null)
+  regexTrust.setMarks(marks)
+  const text = regexTrust.marksKnown() ? JSON.stringify(marks) : ''
+  const changed = text !== trustMarksText
+  trustMarksText = text
+  if (!changed) return
+  // The cards read again first: one the workshop holds now, or no longer (深渊区, 成人内容: workshopHeld), runs its
+  // scripts or not as it says. Then the chat drawn again (what each reply's pages may run is worked out there), then the
+  // visual novel's panel makes its frames again from it (vn.js).
+  if (ui.cards.some(card => card.workshop)) await refreshCards().catch(() => {})
+  if (ui.chat) renderChat()
+  dispatchEvent(new Event('agentTavernTrustMarksChanged'))
+}
+addEventListener('agentTavernWorkshopListed', () => loadTrustMarks())
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible') loadTrustMarks()
+})
+// node id → the sources (workshopSources) that changed a page of its reply, drawn with its scripts off for them.
+const frameBlame = new Map()
+// Chats where the player said 知道了 to a source's notice: `<chat id>|<source key>`, on this device.
+const NOTICE_SEEN_KEY = 'agentTavernRegexNoticeSeen'
+const noticeSeen = () => {
+  try {
+    const list = JSON.parse(localStorage.getItem(NOTICE_SEEN_KEY) ?? '[]')
+    return new Set(Array.isArray(list) ? list : [])
+  } catch {
+    return new Set()
+  }
+}
+
+/**
+ * A bar on each message a page of which runs with its scripts off for something from the workshop: which, and a button
+ * to trust it (第五次复核 Q2). It stays on that message (the player's ask, 2026-12-06: a new reply took it away from the
+ * opening that was still held); the buttons only on the latest message held by the same ones (settleNotices). Not again
+ * in this chat once the player has said 知道了.
+ */
+/**
+ * On the latest message of a chat whose card the workshop holds for now (the server's workshopHeld: from 深渊区 while it
+ * is not open, 18+ with 成人内容 off; the reviewer's 第 14 条 on 9473618): why its scripts do not run.
+ */
+function cardHeldNotice(chat, node) {
+  const card = ui.cards.find(one => one.id === chat.cardId)
+  if (!card?.workshopHeld || node.id !== chat.path.at(-1)?.id) return null
+  const text = card.workshopHeld === 'abyss' ? t`深渊区已关闭：这张卡来自深渊区，它的脚本先不运行。在工坊的「源」里开启深渊区后恢复。`
+    : card.workshopHeld === 'adult' ? t`成人内容已关闭：这张卡是成人内容，它的脚本先不运行。在工坊的设置里打开成人内容后恢复。`
+      : t`工坊的记录这次没读到，这张卡的脚本先不运行；刷新页面再试。`
+  return el('div', { class: 'regex-notice card-held-notice', role: 'note' }, [el('span', { class: 'regex-notice-icon', 'aria-hidden': 'true', html: NOTICE_ICON }), el('span', { class: 'regex-notice-text', text })])
+}
+
+function regexNotice(chat, node, { own = false } = {}) {
+  const seen = noticeSeen()
+  // On a player's message: only for a plugin that wrote that message itself (第十二次复核 AA7), not every page held for the
+  // chat's variables.
+  const sources = (frameBlame.get(node.id) ?? []).filter(source => !seen.has(`${chat.id}|${source.key}`) && (!own || source.nodes?.has(node.id)))
+  if (!sources.length) return null
+  const one = sources.length === 1 ? sources[0] : null
+  // Each as what it is (第十次复核 Y8): several may be regex and plugins together.
+  const named = source => source.kind === 'preset' ? t`预设「${source.name}」的正则`
+    : source.kind === 'copy' ? t`从工坊来的正则「${source.name}」`
+      : source.kind === 'unknown' ? t`没能读到的插件记录`
+        : source.kind === 'plugin' ? (source.unknownWriter ? t`认不出来的插件写的内容` : source.gone ? t`一个已卸载的插件写的内容` : t`插件「${source.name}」写的内容`)
+        : t`正则集「${source.name}」`
+  // On a player's message it says 消息, not 回复 (第十三次复核).
+  const text = own ? (!one ? t`这条消息里的界面用到了几样从工坊装的东西，脚本已关：${sources.map(named).join(t`、`)}`
+    : one.unknownWriter ? t`写这条消息的插件认不出来，界面的脚本已关。`
+      : one.gone ? t`这条消息里的界面可能用到了一个已卸载的插件写的内容（它是从工坊装的），脚本已关。`
+        : t`这条消息里的界面可能用到了插件「${one.name}」写的内容（它是从工坊装的），脚本已关。`)
+    : !one ? t`这条回复里的界面用到了几样从工坊装的东西，脚本已关：${sources.map(named).join(t`、`)}`
+    : one.kind === 'unknown' ? t`没能读到哪些插件写过内容，界面先关脚本，连上后会自动恢复。`
+    : one.kind === 'preset' ? t`这条回复里的界面被预设「${one.name}」里的正则改过，脚本已关。`
+      : one.kind === 'copy' ? t`这条回复里的界面被从工坊来的正则「${one.name}」改过，脚本已关。`
+        : one.kind === 'plugin' && one.unknownWriter ? t`这条回复里的界面可能用到了一个认不出来的插件写的内容，脚本已关。`
+        : one.kind === 'plugin' && one.gone ? t`这条回复里的界面可能用到了一个已卸载的插件写的内容（它是从工坊装的），脚本已关。`
+          : one.kind === 'plugin' ? t`这条回复里的界面可能用到了插件「${one.name}」写的内容（它是从工坊装的），脚本已关。`
+            : t`这条回复里的界面被正则集「${one.name}」改过，脚本已关。`
+  // A plugin gone with no file kept: trusted for this chat only (第十次复核 Y2).
+  const trustLabel = !one ? t`都信任` : one.kind === 'preset' ? t`信任这个预设的正则` : one.kind === 'copy' ? t`信任这些正则` : one.kind === 'plugin' && one.thisChat ? t`这个对话里的都信任` : one.kind === 'plugin' ? t`信任这个插件` : t`信任这个正则集`
+  // A file taken down as malicious, or from a source not read now (render.js regexTrust.held), has nothing to trust.
+  const trustable = sources.some(source => source.print && !regexTrust.held(source.print))
+  return el('div', { class: 'regex-notice', role: 'note', 'data-keys': sources.map(source => source.key).sort().join(' ') }, [
+    el('span', { class: 'regex-notice-icon', 'aria-hidden': 'true', html: NOTICE_ICON }),
+    // Held for a reason of the server's marks (render.js regexTrust.why): said, nothing to trust till it changes.
+    el('span', { class: 'regex-notice-text', text: `${text}${heldNote(sources)}` }),
+    el('span', { class: 'regex-notice-actions' }, [sources.some(source => source.print && regexTrust.why(source.print) === 'broken') ? el('button', { type: 'button', class: 'btn small', text: t`重新整理`, onclick: () => rebuildTrustMarks().catch(error => toast(error.message, 6000)) }) : null, !trustable ? null : el('button', {
+      type: 'button', class: 'btn small primary', text: trustLabel, title: one?.thisChat ? t`写这些内容的插件已经卸载，也没有留下它的文件：信任后，这个对话里它写的内容和你自己的一样，界面照常运行脚本。只对这个对话有效。` : one?.kind === 'plugin' ? t`信任后，这个插件写进对话的内容和你自己的一样，界面照常运行脚本。可以在 设置 → 更多 → 插件 里收回。它更新后会再问。` : t`信任后，它拼出或改过的界面照常运行脚本，和你自己导入的正则一样。可以在正则管理或预设里收回。它更新后会再问。`,
+      onclick: () => {
+        // As in 设置 and 已安装 (the reviewer's 第 1 条): what nobody reviewed is asked about first.
+        if (!askUnreviewed(sources)) return
+        for (const source of sources) regexTrust.trust(source.key, source.print)
+        renderChat()
+      },
+    }),
+    el('button', {
+      type: 'button', class: 'btn small ghost', text: t`知道了`, onclick: () => {
+        localStorage.setItem(NOTICE_SEEN_KEY, JSON.stringify([...noticeSeen(), ...sources.map(source => `${chat.id}|${source.key}`)].slice(-500)))
+        renderChat()
+      },
+    })]),
+  ])
+}
+/** What a notice adds when what it names is held for a reason of the server's marks (not a 下架: that one is plain). */
+function heldNote(sources) {
+  const reasons = new Set(sources.filter(source => source.print).map(source => regexTrust.why(source.print)))
+  if (reasons.has('broken')) return t`安全记录损坏，工坊装的正则集、预设和插件先不能信任。`
+  if (reasons.has('unread')) return t`它来自的源的清单没读到，先关着。`
+  if (reasons.has('adult')) return t`成人内容已关闭。`
+  if (reasons.has('abyss')) return t`深渊区已关闭。`
+  return ''
+}
+/**
+ * Before trusting sources from the chat (its notice, the input box's): those not from an official source (render.js
+ * regexTrust.reviewed: a third-party file, a copy out of one, a plugin gone) are asked about first, in the words 设置
+ * and 已安装 use (regex.js unreviewedTrustQuestion). → whether to go on.
+ */
+function askUnreviewed(sources) {
+  const asked = sources.filter(source => source.print && !regexTrust.held(source.print) && !regexTrust.reviewed(source.print))
+  if (!asked.length) return true
+  const nameOf = source => (source.kind === 'plugin' && (source.gone || source.unknownWriter) ? t`一个已卸载的插件` : source.name || t`它`)
+  if (asked.length === 1) return confirm(unreviewedTrustQuestion(nameOf(asked[0]), asked[0].kind === 'plugin', regexTrust.gone(asked[0].print)))
+  return confirm(t`${asked.map(source => t`「${nameOf(source)}」`).join(t`、`)}没有经过官方审核：没有人替你看过它们的代码。信任后，它们拼出或改过的界面会运行脚本，写进对话的内容和你自己的一样。确定都信任吗？`)
+}
+// A shield with its scripts off: the same one stroke as the app's other icons.
+const NOTICE_ICON = '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M10 2.8 4 5v4.6c0 3.7 2.6 6.4 6 7.6 3.4-1.2 6-3.9 6-7.6V5z"/><path d="m7.6 10.2 1.6 1.6 3.2-3.4"/></svg>'
+
+/**
+ * The notices of a chat drawn: where the same sources hold a later message too, an earlier bar keeps its words and loses
+ * its buttons (one place to trust; each held message still says why).
+ */
+function settleNotices(articles) {
+  const later = new Set()
+  for (const article of [...articles].reverse()) {
+    for (const bar of article.querySelectorAll?.('.regex-notice[data-keys]') ?? []) {
+      const keys = bar.dataset.keys.split(' ').filter(Boolean)
+      bar.classList.toggle('echo', keys.length > 0 && keys.every(key => later.has(key)))
+      for (const key of keys) later.add(key)
+    }
+  }
+}
+
+/** For the open chat: { hosts } when pictures by address wait for a click (the card's listed hosts load), else null. */
+function pictureGuard(chat = ui.chat) {
+  if (!chat) return null
+  const card = ui.cards.find(one => one.id === chat.cardId)
+  // Regex from the workshop the player trusts counts as their own here too.
+  if (!card?.workshop && !workshopRegexIn(chat)) return null
+  return { hosts: Array.isArray(card?.workshopHosts) ? card.workshopHosts : [] }
+}
+
+function storyPicture(src, alt) {
+  const guard = pictureGuard()
+  let host = ''
+  try {
+    host = new URL(src).hostname.toLowerCase()
+  } catch {}
+  if (!guard || (host && (guard.hosts.includes(host) || pictureSites().has(host)))) return pictureHtml(src, alt)
+  const show = escapeHtml(t`显示这张图（来自 ${host || '?'}）`)
+  const always = escapeHtml(t`总是显示这个网站的图`)
+  return `<span class="story-picture-gate" data-src="${escapeHtml(src)}" data-alt="${escapeHtml(alt)}" data-host="${escapeHtml(host)}"><button type="button" class="btn small ghost" data-picture="show">${show}</button><button type="button" class="btn small ghost" data-picture="always">${always}</button></span>`
+}
+
+// A held picture shown, or its site always shown from now on (every held picture of it on the page with it).
+document.addEventListener('click', event => {
+  const button = event.target.closest?.('.story-picture-gate [data-picture]')
+  if (!button) return
+  const gate = button.closest('.story-picture-gate')
+  const show = one => one.replaceWith(Object.assign(document.createElement('template'), { innerHTML: pictureHtml(one.dataset.src, one.dataset.alt) }).content)
+  if (button.dataset.picture === 'always' && gate.dataset.host) {
+    localStorage.setItem(PICTURE_SITES_KEY, JSON.stringify([...pictureSites(), gate.dataset.host].slice(-200)))
+    for (const one of document.querySelectorAll('.story-picture-gate')) if (one.dataset.host === gate.dataset.host) show(one)
+  } else show(gate)
+})
+
 const escapeHtml = text => text.replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch])
 
 /** Minimal story markdown: paragraphs, **bold**, *italic*, highlighted dialogue. */
@@ -1190,7 +1515,7 @@ function storyHtml(text, { partial = false, group = null } = {}) {
       return lines.length ? `<p>${body}</p>` : ''
     })
     .join('')
-    .replace(/\uE022(\d+)\uE022/g, (_, i) => (pictures[i] ? pictureHtml(...pictures[i]) : ''))
+    .replace(/\uE022(\d+)\uE022/g, (_, i) => (pictures[i] ? storyPicture(...pictures[i]) : ''))
     .replace(/(?:<p>)?\uE023(\d+)\uE023(?:<\/p>)?/g, (_, i) => (cgs[i] ? `<div class="story-cg" data-cg="${escapeHtml(cgs[i])}"></div>` : ''))
 }
 
@@ -1297,11 +1622,26 @@ function cardItem(card, section, nested = false) {
         el('span', { class: 'item-name', text: card.name }),
         card.pinned && !card.archived ? el('span', { class: 'card-mark pin', title: t`已置顶`, 'aria-label': t`已置顶`, html: PIN_ICON }) : null,
         card.favorite ? el('span', { class: 'card-mark star', title: t`已收藏`, 'aria-label': t`已收藏`, text: '★' }) : null,
+        workshopMark(card),
       ]),
       el('div', { class: 'item-sub', text: where + t`${card.greetings} 个开场 · ${card.bookEntries} 条内嵌世界书${card.worldbookIds.length ? t` · 挂载 ${card.worldbookIds.length} 本` : ''}` }),
     ]),
     el('button', { type: 'button', class: 'item-del item-edit item-more', title: t`置顶、收藏、修改、导出、分组、归档、删除`, 'aria-label': t`「${card.name}」：置顶、收藏、修改、导出、分组、归档、删除`, text: '⋯', onclick: event => { event.stopPropagation(); openCardMenu(card, event.currentTarget) } }),
   ])
+}
+
+/** 工坊: a dot on a card with a newer version there, a red one on a card taken down (red and ! when malicious). */
+function workshopMark(card) {
+  const from = ui.workshopCards.get(card.id)
+  const same = ui.workshopSame.get(card.id)
+  if (same) return el('span', { class: 'card-mark ws-same', title: t`和工坊里审核过的 ${same.version} 版相同`, 'aria-label': t`和工坊里审核过的 ${same.version} 版相同`, text: '✓' })
+  if (!from) return null
+  if (from.revoked) {
+    const said = from.revoked === 'malicious' ? t`已从工坊下架：恶意内容` : t`已从工坊下架`
+    return el('span', { class: `card-mark ws-mark bad${from.revoked === 'malicious' ? ' malicious' : ''}`, title: said, 'aria-label': said, text: from.revoked === 'malicious' ? '!' : '' })
+  }
+  if (from.status === 'update') return el('span', { class: 'card-mark ws-mark', title: t`工坊里有新版本`, 'aria-label': t`工坊里有新版本` })
+  return null
 }
 
 const PIN_ICON = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10.2 2.2 13.8 5.8 11.6 7.1 9.5 11.4 4.6 6.5 8.9 4.4Z" /><path d="M7 9 3 13" /></svg>'
@@ -1467,7 +1807,7 @@ function renderChats() {
         ]),
         document.documentElement.dataset.edition === 'android' && !android?.saveDownload
           ? null
-          : el('button', { class: 'item-del item-edit', title: t`导出这段对话：对话包，或文本、Markdown 文件`, text: '⇩', onclick: event => {
+          : el('button', { class: 'item-del item-edit', title: t`导出这段对话：对话包、SillyTavern 对话记录，或文本、Markdown 文件`, text: '⇩', onclick: event => {
               event.stopPropagation()
               chatExportMenu(event.currentTarget, chat)
             } }),
@@ -1484,8 +1824,34 @@ async function refreshCards() {
   const [cards, groups] = await Promise.all([api('/api/cards'), api('/api/cards/group-order').catch(() => ({ names: [] }))])
   ui.cards = cards
   ui.groupOrder = groups.names
+  resetWorkshopGrants(cards)
   if (ui.cardId && !ui.cards.some(c => c.id === ui.cardId)) ui.cardId = null
   renderCards()
+}
+
+// 工坊: a card's new version can do more than the one its answers were given to (plans/19 第八节 2.4). The server counts
+// it (grantsEpoch); this browser then forgets its 调用模型 and 联网 answers for the card, once, and asks again on use.
+const GRANTS_SEEN = 'cicatavern.workshop.grants'
+function resetWorkshopGrants(cards) {
+  let seen = {}
+  try {
+    seen = JSON.parse(localStorage.getItem(GRANTS_SEEN) || '{}') || {}
+  } catch {}
+  let changed = false
+  for (const card of cards) {
+    const epoch = Number(card.grantsEpoch) || 0
+    if (epoch <= (Number(seen[card.id]) || 0)) continue
+    framePermissions.decide(card.id, 'generate', null)
+    const kept = framePermissions.of(card.id)
+    for (const kind of ['relay', 'local']) for (const origin of Object.keys(kept[kind] ?? {})) framePermissions.decide(card.id, kind, null, origin)
+    seen[card.id] = epoch
+    changed = true
+  }
+  if (changed) {
+    try {
+      localStorage.setItem(GRANTS_SEEN, JSON.stringify(seen))
+    } catch {}
+  }
 }
 
 async function refreshChats() {
@@ -1667,6 +2033,23 @@ document.addEventListener('pointerdown', event => {
   if (openMenu && !openMenu.contains(event.target) && !menuAnchor?.contains(event.target)) closeMenu()
 }, true)
 addEventListener('resize', closeMenu)
+
+/** 脚本 on or off for a card (plans/19 第八节 2): its open chat is drawn again, its scripts started or stopped. */
+const switchScripts = guard(async (card, on) => {
+  const send = confirmed => api(`/api/cards/${card.id}/scripts`, { method: 'PUT', body: { on, confirm: confirmed } })
+  if (on && card.scriptsLock) {
+    if (!confirm(t`「${card.name}」被工坊标为恶意内容，所以应用关掉了它的脚本。
+
+只有你清楚它在做什么、确定要用时才打开。打开吗？`)) return
+    await send(true)
+  } else await send(false)
+  await refreshCards()
+  if (ui.chat?.cardId === card.id) {
+    await showChat(ui.chat.id)
+    showScriptButtons(ui.chat).catch(() => {})
+  }
+  toast(on ? t`「${card.name}」的脚本打开了` : t`「${card.name}」的脚本关掉了：消息里的网页界面只显示、不运行`)
+})
 
 const organizeCard = guard(async (card, change, done) => {
   await api(`/api/cards/${card.id}/organize`, { method: 'PUT', body: change })
@@ -1924,10 +2307,21 @@ function openCardMenu(card, anchor) {
     { label: card.favorite ? t`取消收藏` : t`收藏`, hint: card.favorite ? '' : t`卡片上显示星标；搜索框旁的 ☆ 可以只看收藏的卡`, onClick: () => organizeCard(card, { favorite: !card.favorite }) },
     '-',
     { label: t`修改角色卡`, hint: t`改名字、描述、开场白和世界书，也可以说说想怎么改，让向导来改`, onClick: () => cardEditUi.open(card.id) },
+    { label: t`发布到工坊…`, hint: t`把这张卡交给工坊审核，通过后别人就能在工坊里找到、安装`, onClick: () => publishUi.open({ type: 'card', localId: card.id, avatar: card.hasAvatar ? `/api/cards/${card.id}/avatar` : null }) },
+    ui.workshopCards.has(card.id) ? { label: t`在工坊里查看`, hint: t`这张卡在工坊里的介绍、版本和更新`, onClick: () => workshopUi.openItem(ui.workshopCards.get(card.id).id) } : null,
+    // 做成 mod (plans/19 第八节 3): what was changed here since the workshop installed it, published as a mod for it.
+    ui.workshopCards.has(card.id) ? { label: t`做成 mod…`, hint: t`把你在这张卡上做的改动（加的设定、改的文字、立绘……）做成 mod 发到工坊，别人装上原卡后可以加装`, onClick: () => publishUi.open({ type: 'mod', localId: card.id, avatar: card.hasAvatar ? `/api/cards/${card.id}/avatar` : null }) } : null,
+    !ui.workshopCards.has(card.id) && ui.workshopSame.has(card.id) ? { label: t`在工坊里查看`, hint: t`和工坊里审核过的「${ui.workshopSame.get(card.id).name}」${ui.workshopSame.get(card.id).version} 版相同`, onClick: () => workshopUi.openItem(ui.workshopSame.get(card.id).id) } : null,
     { label: t`检查这张卡`, hint: t`查写错和对不上的地方，也可以让模型提优化建议；看过改前改后再采用，采用后能撤销`, onClick: () => openCardCheck(card.id) },
     { label: t`试玩体检`, hint: t`让模型替你玩几回合，查变量和格式有没有写对，再读一遍挑抢话和出戏；点了才发送，发之前告诉你大概多少 token`, onClick: () => openTrial(card.id) },
     { label: t`做成视觉小说`, hint: t`开一个新对话进入视觉小说模式：选画图方式，再备齐角色名册、立绘和表情`, onClick: guard(() => makeVisualNovel(card.id)) },
     { label: t`卡片界面权限…`, hint: t`卡片界面自己发送、调用模型、经 CicaTavern 联网：问过一次之后照你的选择来，在这里改`, onClick: () => cardPermissions.open(card) },
+    // Held by the workshop (深渊区 not open, 成人内容 off): said, nothing to switch till it opens.
+    card.workshopHeld && !card.scriptsOff
+      ? { label: card.workshopHeld === 'abyss' ? t`脚本先关着：深渊区已关闭` : card.workshopHeld === 'adult' ? t`脚本先关着：成人内容已关闭` : t`脚本先关着：工坊的记录没读到`, hint: card.workshopHeld === 'abyss' ? t`这张卡来自深渊区。在工坊的「源」里开启深渊区后，脚本照常运行` : card.workshopHeld === 'adult' ? t`这张卡是成人内容。在工坊的设置里打开成人内容后，脚本照常运行` : t`刷新页面再试`, onClick: () => workshopUi.open() }
+      : card.scriptsOff
+      ? { label: t`打开脚本`, hint: card.scriptsLock ? t`这张卡被工坊标为恶意内容，脚本是应用关掉的` : t`卡里的酒馆助手脚本照常运行，消息里的网页界面照常能点`, onClick: () => switchScripts(card, true) }
+      : { label: t`关掉脚本`, hint: t`卡里的代码一概不运行：酒馆助手脚本停下，消息里的网页界面只显示、不能点。对话和设置都不变，随时能再打开`, onClick: () => switchScripts(card, false) },
     // Loaded when asked for: a page already open from before an update goes on working without this file.
     { label: t`游戏规则…`, hint: t`给这张卡加上由程序计算的检定和物品，模型只按结果写故事`, onClick: () => openCardRules(card) },
     '-',
@@ -2070,9 +2464,10 @@ const importFiles = guard(async files => {
       await importSillyTavernFile(file)
       continue
     }
-    // A card exported with its pictures and settings (导出角色卡 → 带上图片和设置), a CharX, or someone's 整合包
-    // (looked through first, then imported as ticked): sent as it is.
-    if (/\.(zip|charx)$/i.test(file.name)) {
+    // A card exported with its pictures and settings (导出角色卡 → 带上图片和设置), a 工坊 文件包 (.cicapack: the same zip
+    // with files.json beside, from the 创作者工具包's pack), a CharX, or someone's 整合包 (looked through first, then
+    // imported as ticked): sent as it is. A .cicapack comes in as a card of the player's own, as a .zip does.
+    if (/\.(zip|cicapack|charx)$/i.test(file.name)) {
       const pack = await cardPackModule()
       const card = await pack.importCardPack({ api }, file, previous => askReplace(previous, t`对话都保留，压缩包里带的图片和设置会盖到这张卡上。`, t`另存为一张新卡。`))
       if (card.skipped) continue
@@ -2180,6 +2575,8 @@ function askReplace(previous, updateNote, newNote) {
 function setChat(chat) {
   const switched = chat && chat.id !== ui.chat?.id
   ui.chat = chat
+  // The plugins from the workshop that wrote into chats (第九次复核 X2), as the chat was opened: kept over later views.
+  if (chat?.pluginWriters) takeWriters(chat.pluginWriters, chat.pluginWritersStamp)
   if (chat) {
     loadRules(chat)
     dropStaleQueue(chat)
@@ -2239,6 +2636,8 @@ function messageEvent(type, nodeId) {
 // 脚本按钮 (web/card-scripts.js): loaded the first time a card with such buttons is opened, so every other card (and a
 // server from before the file) goes without it.
 let cardScriptsUi = null
+// The phone's back key (android MainActivity.onBackPressed) asks this first: a script's big or full window takes it.
+window.agentTavernBack = () => Boolean(cardScriptsUi?.back())
 // What a preset's scripts may do (scriptPermissions below), by preset id, as last read or given here.
 const presetAnswers = new Map()
 
@@ -2257,17 +2656,77 @@ function presetPageScripts(chat) {
 function globalPageScripts() {
   const list = ui.globalScripts?.helperList ?? []
   if (!list.some(item => item.on && (runsOnPage(item) || (item.kind === 'hooks' && item.buttons?.length)))) return null
-  return { sign: JSON.stringify([ui.globalScripts.helperReadAt ?? '', ...list.map(item => [item.name, item.on])]) }
+  return { sign: JSON.stringify([ui.globalScripts.helperReadAt ?? '', ...list.map(item => [item.name, item.on]), ...pluginsList().map(plugin => [plugin.id, plugin.uses, plugin.hosts])]) }
 }
+
+/**
+ * Plugins uninstalled (here, in the workshop or on another device: the server remembers them): their scripts'
+ * variables in this browser go, under their id and under the name they had before, but a script of the player's that
+ * has such a name now keeps its own (the reviewer's L3 on e0a4c7f).
+ */
+function forgetGonePlugins(view) {
+  const gone = Array.isArray(view?.gonePlugins) ? view.gonePlugins : []
+  // Once for each in this browser, with the player's scripts under its name when it went kept (`keep`): one added
+  // since, under such a name, starts with nothing of the plugin's and keeps what it saves after (the reviewer's L3-a).
+  const done = new Set(JSON.parse(localStorage.getItem(GONE_FORGOTTEN) || '[]'))
+  const now = gone.filter(one => !done.has(String(one.id)))
+  if (!now.length) return
+  for (const one of now) forgetScriptVariables([`plugin/${one.id}/`, `global/${one.name}/`], (one.keep ?? []).map(name => `global/${name}`))
+  localStorage.setItem(GONE_FORGOTTEN, JSON.stringify([...done, ...now.map(one => String(one.id))].slice(-200)))
+}
+// Which uninstalled plugins this browser has forgotten the script variables of (forgetGonePlugins).
+const GONE_FORGOTTEN = 'agent-tavern:gone-plugins-forgotten'
 
 /** The global scripts changed (酒馆助手脚本): the open chat starts them anew, and its scripts' events are asked again. */
 function globalScriptsChanged(view) {
   ui.globalScripts = view
+  forgetGonePlugins(view)
+  // A plugin put in or taken out: the line above the input box names it as it is now (针对性复核 G3).
+  renderDraftWriters()
   scriptEventLists.clear()
   showScriptButtons(ui.chat)
+  showPluginPanels(ui.chat)
+}
+
+// 插件 (web/plugins.js): loaded when there is one, or when its window is first opened.
+let pluginsUi = null
+async function loadPlugins() {
+  if (pluginsUi) return pluginsUi
+  const module = await import('/plugins.js').catch(() => null)
+  if (!module) throw new Error(t`插件要重启后台服务后才能用：关掉所有窗口等一分钟，再从桌面图标打开。`)
+  pluginsUi = pluginsUi ?? module.initPlugins({
+    api, el, toast, guard,
+    getPlugins: pluginsList,
+    getChat: () => ui.chat,
+    // A frame of the plugin's own: the open chat as a script's frame sees it (or none open), its storage and addresses.
+    // `storageOwner`: plugin:<id>, from the plugin's record (plugins.js), never its name.
+    frameContext: (owner, storageOwner = owner) => ({ ...(ui.chat ? frameContextNow(ui.chat, ui.chat.path.at(-1)) : emptyFrameContext()), owner, storageOwner, storage: storedFrameStorage(storageOwner), storageRoom: frameStorageRoom(storageOwner), relay: scriptPermissions.allowedOrigins(owner) }),
+    onChanged: view => globalScriptsChanged(view),
+    openPermissions: plugin => cardPermissions.open({ id: `plugin:${plugin.id}`, name: plugin.name, preset: true, global: true, plugin: true }),
+    openWorkshop: () => workshopUi.open({ type: 'plugin' }),
+    publish: id => publishUi.open({ type: 'plugin', localId: id }),
+    saveFile: (name, text, message) => saveFile(name, text, message),
+    forgetData: forgetFrameData,
+  })
+  return pluginsUi
+}
+/** The right column's plugin panels for `chat` (none without one), once a plugin with a panel is on. */
+function showPluginPanels(chat) {
+  if (!pluginsUi && !pluginsList().some(plugin => pluginRunnable(plugin) && plugin.pages?.panel)) return
+  loadPlugins().then(plugins => plugins.refresh(chat)).catch(() => {})
+}
+/** What a plugin's frame has with no chat open: nothing of a story. */
+function emptyFrameContext() {
+  return {
+    app: ui.appVersion ?? '', messageId: 0, nodeId: '', lastId: 0, chatId: '', cardId: '', names: { user: '', char: '' }, generating: false,
+    card: { avatar: '' }, persona: { description: '' }, assets: null, sheet: null, frameUi: null, books: { own: '', mounted: [], global: [] },
+    vars: { message: {}, latest: {}, global: {}, chat: {} }, messages: [], storage: {}, scriptsOff: false, hosts: null,
+    appOrigin: location.origin, relay: [], openings: 0, input: $('input').value, viewport: { width: innerWidth, height: innerHeight },
+  }
 }
 
 async function showScriptButtons(chat) {
+  showPluginPanels(chat)
   if (chat?.presetId) await loadPresetDetail(chat.presetId)
   if (chat && ui.chat?.id !== chat.id) return
   const card = chat ? ui.cards.find(item => item.id === chat.cardId) : null
@@ -2283,13 +2742,15 @@ async function showScriptButtons(chat) {
       frameContext: open => frameContextNow(open, open.path.at(-1)),
       // A preset's script keeps its storage and its addresses under the preset (preset:<id>), a global one under
       // `global`, not the card.
-      ownerContext: owner => ({ storage: storedFrameStorage(owner), relay: scriptPermissions.allowedOrigins(owner) }),
+      // A plugin's script frame keeps its storage under plugin:<id> (`storageOwner`, from the plugin's record).
+      ownerContext: (owner, storageOwner = owner) => ({ storageOwner, storage: storedFrameStorage(storageOwner), storageRoom: frameStorageRoom(storageOwner), relay: scriptPermissions.allowedOrigins(owner) }),
       serverEvent: (type, args, owner) => sendScriptEvent(type, args, { redraw: true, owner }),
       onPresetChanged: presetChangedByScript,
+      pluginOf: id => pluginById(id),
     })
   }
   const open = ui.chat && (card?.pageScripts || preset || global) ? ui.chat : null
-  await cardScriptsUi.show(open, { card: Boolean(card?.pageScripts), preset, global })
+  await cardScriptsUi.show(open, { card: Boolean(card?.pageScripts), cardName: card?.name ?? '', preset, global })
 }
 
 /** A script changed a preset (replacePreset and the rest): the chat follows, its prefix built again when it uses it. */
@@ -2420,9 +2881,16 @@ const startChat = guard(async greetingIndex => {
 })
 
 /** Regex scripts: the global ones, the chat's preset's, its card's, then the 正则集 on its card (all cached), as the server applies them. */
-function scriptsFor(chat) {
+function scriptsFor(chat, { drop = null } = {}) {
   const card = ui.cardDetails.get(chat?.cardId)
-  const scripts = chatScriptList({ global: ui.globalRegex, preset: ui.presetDetails.get(chat?.presetId)?.regexScriptList ?? [], card: card?.regexScriptList ?? [], cardId: chat?.cardId, sets: ui.regexSets, changes: chat?.regexChanges ?? null })
+  // drop: the sources left out (workshopSources keys: preset:<id>, set:<id>), told apart by where they come from, never
+  // by a script's id (ids repeat: script-1, script-2… in every file that had none, 第四次复核 P5).
+  const preset = ui.presetDetails.get(chat?.presetId)
+  const sets = drop ? (ui.regexSets ?? []).filter(set => !drop.has(`set:${set.id}`)) : ui.regexSets
+  const listed = chatScriptList({ global: ui.globalRegex, preset: drop?.has(`preset:${preset?.id}`) ? [] : preset?.regexScriptList ?? [], card: card?.regexScriptList ?? [], cardId: chat?.cardId, sets, changes: chat?.regexChanges ?? null })
+  // Copies of the workshop's regex, wherever they were put: by the file they came from (copy:<print>, 第六次复核 T2). And
+  // what a plugin added or changed in this chat, by that plugin (plugin:<id>, 专门复核 W1).
+  const scripts = drop ? listed.filter(script => !(script.workshopPrint && drop.has(`copy:${script.workshopPrint}`)) && !(script.by && drop.has(script.by))) : listed
   // A card creator card's bar is drawn here from its layout; its SillyTavern copy stays out. One found never to finish
   // on a chat's text (正则限时 below) is left out of what this page draws.
   const shown = slowRegex.size ? scripts.filter(script => !slowRegex.has(script.findRegex)) : scripts
@@ -2601,22 +3069,19 @@ function previousState(chat, node) {
   return chat.path.slice(0, Math.max(0, index)).reverse().find(n => n.role === 'assistant')?.state ?? null
 }
 
-function fillInput(text) {
+function fillInput(text, by = []) {
   const input = $('input')
-  input.value = text
-  fitInput()
-  input.focus()
+  putDraft(text, { by })
   input.setSelectionRange(text.length, text.length)
 }
 
 /** 点选项: added to what the input box holds, on a line of its own, so several can go together; picked again, it comes out. */
-function pickChoice(text) {
+function pickChoice(text, node = null) {
   const input = $('input')
   const lines = input.value.split('\n')
   const at = lines.findIndex(line => line.trim() === text)
-  input.value = at >= 0 ? lines.filter((_, i) => i !== at).join('\n').trim() : input.value.trim() ? `${input.value.trimEnd()}\n${text}` : text
-  fitInput()
-  input.focus()
+  // A choice a plugin wrote is its, in the box too (第十二次复核 AA3).
+  putDraft(text, { by: choiceWriters(node), value: at >= 0 ? lines.filter((_, i) => i !== at).join('\n').trim() : input.value.trim() ? `${input.value.trimEnd()}\n${text}` : text })
   input.setSelectionRange(input.value.length, input.value.length)
   markPicked()
 }
@@ -3006,8 +3471,9 @@ const onlyChoices = (text, choices) => {
 let fightPicked = null
 
 /** The panel of a fight among the choices: nothing is sent until the player says so. */
-function pickFight(chat, text, fight) {
-  fightPicked = { chatId: chat.id, tip: chat.path.at(-1).id, gate: { ...fight, choice: text } }
+function pickFight(chat, text, fight, by = []) {
+  // Who wrote the choice goes with the turn the fight ends in (第十三次复核 R4).
+  fightPicked = { chatId: chat.id, tip: chat.path.at(-1).id, gate: { ...fight, choice: text, ...(by.length ? { by } : {}) } }
   renderChat()
 }
 
@@ -3159,7 +3625,7 @@ const settleFight = guard(async (chat, tip, gate, ops, fight) => {
   // One from the choices was the player's action: those are the turn's words.
   const words = gate.choice ? { input: gate.choice } : {}
   const game = { settle: true, ops, battle: fight, ...(gate.choice ? { choice: gate.choice } : {}) }
-  const done = await generate('turn', { parentId: tip.id, ...words, game, marks: vnUi.marks(chat) }, gate.choice ?? t`战斗结束`, rules.play.fightOutcome(fight.over))
+  const done = await generate('turn', { parentId: tip.id, ...words, game, marks: vnUi.marks(chat), ...(gate.choice && gate.by?.length ? { by: gate.by } : {}) }, gate.choice ?? t`战斗结束`, rules.play.fightOutcome(fight.over))
   if (done) keepFight(fightSpot(gate, tip), null)
 })
 
@@ -3319,9 +3785,8 @@ function gateCard(chat) {
   ])
 }
 
-function sendChoice(text) {
-  $('input').value = text
-  fitInput()
+function sendChoice(text, node = null) {
+  putDraft(text, { by: choiceWriters(node), focus: false })
   send()
 }
 
@@ -3397,7 +3862,12 @@ function messageBody(text, frameContext = null, { answer = false, lazy = false, 
   else for (const part of segments(text)) {
     if (part.kind === 'html') {
       const timing = perf.start(lazy ? 'slots' : 'frames')
-      body.append(lazy ? frameSlot(part.body, context) : htmlFrame(part.body, context()))
+      // A frame that cannot be made is left out, never the rest of the reply with it (第五次复核 S3).
+      try {
+        body.append(lazy ? frameSlot(part.body, context) : htmlFrame(part.body, context()))
+      } catch (error) {
+        console.warn('[CicaTavern] a card frame left out:', error)
+      }
       timing()
     }
     else if (part.kind === 'code') body.append(el('pre', { class: 'code' }, el('code', { text: part.body })))
@@ -3562,6 +4032,11 @@ function drawingKey(chat, scripts) {
     // Not the card's pictures (card-art.js): only the latest reply's bar and the cover show them, both drawn afresh
     // anyway. With them here, a chat opened after a reload was drawn whole twice, the second time as they came in.
     document.documentElement.dataset.cardMotion ?? '',
+    // What is trusted from the workshop, and the notices said 知道了 to: a held page and its bar follow them.
+    localStorage.getItem('agentTavernTrustedRegex') ?? '', localStorage.getItem(NOTICE_SEEN_KEY) ?? '',
+    // And the server's marks (loadTrustMarks): a 下架 read in a tab left open draws every message again, the ones whose
+    // frames are not made yet included (the reviewer's 第 1 条 on 5233e11).
+    trustMarksText,
     // 群聊显示: on or off, and (on) whether the cast is known yet; until it is, replies show as they always did.
     chat.group ? (groupFor(chat)?.stamp ?? 'waiting') : '',
   ])
@@ -3630,6 +4105,7 @@ function drawMessages(chat, lastAssistant, blank) {
     drawing.chats.set(chat.id, { key, messages })
     while (drawing.chats.size > KEPT_DRAWINGS) drawing.chats.delete(drawing.chats.keys().next().value)
     timing({ reused })
+    settleNotices(out)
     return out
   } finally {
     drawing.lazy = false
@@ -3823,6 +4299,7 @@ function tailText(job) {
   const model = job.by || ''
   const since = at => Math.max(0, Math.round((now - at) / 1000))
   if (job.phase === 'filling') return t`${model} 这轮没写变量更新，正在让它补写……（${since(job.phaseAt)} 秒）`
+  if (job.phase === 'choosing') return t`${model} 这轮没写行动选项，正在让它补写……（${since(job.phaseAt)} 秒）`
   if (job.phase === 'written') return now - job.phaseAt >= TAIL_AFTER_MS ? t`模型已经写完，应用正在保存和更新状态……` : ''
   if (job.phase === 'continuing' && !job.quiet) return t`写到了输出上限，正在接着写……`
   // A note of its own says what is going on (a retry, a lookup, a tool).
@@ -3888,7 +4365,8 @@ function liveNodes(chat, { animate = false } = {}) {
   if (!job || job.kind === 'compact' || job.kind === 'fill' || job.kind === 'fixVars' || job.kind === 'choices') return []
   const nodes = []
   if (job.echo) {
-    const echo = renderNode(chat, { id: 'pending-user', role: 'user', text: job.echo, siblingCount: 1 }, false)
+    // A plugin's message (第十次复核 Y3) is held while it is written too.
+    const echo = renderNode(chat, { id: 'pending-user', role: 'user', text: job.echo, siblingCount: 1, ...(job.by.length ? { pluginEdits: job.by } : {}) }, false)
     if (animate) echo.classList.add('enter')
     nodes.push(echo)
   }
@@ -3938,6 +4416,12 @@ function noteChange(change) {
     api('/api/global-scripts').then(globalScriptsChanged).catch(() => {})
     return
   }
+  // Which plugins from the workshop wrote into chats changed (here or on another device): read it again, and the open
+  // chat drawn with it (第十次复核 Y1).
+  if (change.kind === 'pluginWriters') {
+    reloadWriters()
+    return
+  }
   if (change.kind === 'card') changes.cards = true
   if (change.kind === 'chat' && (!change.cardId || change.cardId === ui.cardId)) changes.chats = true
   if (change.kind === 'chat' && change.id === ui.chat?.id) changes.chat = true
@@ -3947,6 +4431,8 @@ function noteChange(change) {
 
 /** Everything this page shows, read again: after a while away (the page hidden, the stream cut). */
 function noteAllChanged() {
+  // What changed meanwhile may be who wrote too (第十一次复核 Z4).
+  reloadWriters()
   noteChange({ kind: 'card' })
   if (ui.chat) noteChange({ kind: 'chat', id: ui.chat.id })
 }
@@ -3970,6 +4456,10 @@ async function applyChanges() {
     if (!open || !chat || ui.chat !== chat) return
     const view = await api(`/api/chats/${chat.id}`).catch(() => null)
     if (!view || ui.chat !== chat || ui.busy.has(chat.id)) return
+    // The record it brings counts even when the chat itself did not change (第十一次复核 Z4).
+    const writersBefore = JSON.stringify(ui.pluginWriters ?? {})
+    if (view.pluginWriters) takeWriters(view.pluginWriters, view.pluginWritersStamp)
+    if (JSON.stringify(ui.pluginWriters ?? {}) !== writersBefore) renderChat()
     if (view.updatedAt === chat.updatedAt && !view.running && Boolean(view.tidying) === Boolean(chat.tidying) && view.memoryError === chat.memoryError) return
     // Where the reader is stays put, unless the story went on (a new turn shows at the bottom).
     const back = rememberPlace()
@@ -4253,7 +4743,8 @@ function renderNode(chat, node, isLastAssistant, depth = 0) {
   // ── What can be done with it: the usual on a row of icons, the rest behind ⋯ (a phone's sheet has the usual as tiles).
   const editThis = box => openEditor(chat, node, box)
   const resendThis = guard(async () => {
-    $('input').value = node.text
+    // A message a plugin wrote goes back as its (第十二次复核 AA4).
+    putDraft(node.text, { by: floorWriters(node), focus: false })
     branchFrom(node.parent, t`编辑重发：将作为这一轮的新版本`)
     // 直连对话: the message's files come back with it, to send again or take off.
     if (node.files) {
@@ -4354,13 +4845,18 @@ function renderNode(chat, node, isLastAssistant, depth = 0) {
     !isUser && node.reasoning && ui.settings?.showReasoning ? reasoningFold(node.reasoning) : null,
     !isUser && node.steps?.length ? stepList(node.steps, { run: node.fileRun, undone: node.fileUndone }) : null,
     node.files ? el('div', { class: 'msg-files', text: t`附文件：${node.files.map(file => file.name).join(t`、`)}` }) : null,
+    !pending ? cardHeldNotice(chat, node) : null,
+    !isUser && !pending ? regexNotice(chat, node) : null,
+    isUser && !pending ? regexNotice(chat, node, { own: true }) : null,
+    // The message sent, while the reply is written: its pages wait with their scripts off (第十一次复核 Z1, Z5).
+    pending && segments(shown).some(part => part.kind === 'html') ? regexNotice(chat, node) ?? el('div', { class: 'regex-notice muted small', text: t`等回复写完，这条消息里的界面才会运行脚本。` }) : null,
     node.auto ? null : withChoiceNotes(messageBody(shown, () => frameContextNow(chat, node), { answer: !isUser && chat.cardId === DIRECT_CARD, lazy: drawing.lazy && depth > EAGER_FRAMES, group: isUser ? null : group }), choiceNoteOf(chat, { checks, fights })),
     node.check ? el('div', { class: `roll-record ${node.check.tier}`, text: rules.play?.rollLine(node.check) ?? node.text }) : null,
     node.battle ? el('div', { class: 'roll-record', text: rules.play?.battleLine(node.battle, rules.book) ?? node.text }) : null,
     isLastAssistant && !isUser ? sheetChanges(chat, node) : null,
     isUser ? null : mediaUi.gallery(chat, node),
     bar,
-    choices.length ? withRewrite(choiceList(el, choices, { onFill: pickChoice, onSend: sendChoice, disabled: ui.generating, noteOf: choiceNoteOf(chat, { checks, fights }) }), rewrite) : null,
+    choices.length ? withRewrite(choiceList(el, choices, { onFill: text => pickChoice(text, node), onSend: text => sendChoice(text, node), disabled: ui.generating, noteOf: choiceNoteOf(chat, { checks, fights }) }), rewrite) : null,
     isLastAssistant && !isUser && pendingGate(chat) ? gateCard(chat) : null,
     fixRows(fixes),
     pending ? null : messageBar(buildTools, drawing.lazy && depth > EAGER_FRAMES),
@@ -4398,6 +4894,38 @@ function replyDisplay(chat, node, isLastAssistant, depth = 0) {
   const variables = { local: chat.frameVars ?? {}, global: ui.frameInfo?.chatId === chat.id ? ui.frameInfo.globalVars ?? {} : {} }
   const regexTiming = perf.start('regex')
   let shown = renderedDisplay(chat, node, displayOf(node, { scripts, names: chat.names, depth, withStatus: isLastAssistant && cardStatus, variables }))
+  // Regex from the workshop (a 正则集 on the card, the chat's preset): the pages it built or changed run with their
+  // scripts off. The pages the same reply shows without it are the trusted ones; any other is its (render.js htmlFrame).
+  // Both passes drawn the same way (its templates too: 第四次复核 P4), the second without the workshop's regex.
+  const sources = workshopSources(chat)
+  // A plugin from the workshop that wrote this message, or the variables a page may show: every page of the message is
+  // held until it is trusted (专门复核 W1; which part came from it cannot be told apart).
+  const wholly = sources.filter(source => (source.kind === 'plugin' || source.kind === 'unknown') && (source.vars || source.nodes?.has(node.id)))
+  // The message a plugin is sending, not in the chat yet (第十次复核 Y3).
+  if (node.id === 'pending-user') for (const by of node.pluginEdits ?? []) {
+    const held = !wholly.some(source => source.key === by) && pluginHeld(chat, by)
+    if (held) wholly.push({ ...held, vars: false, nodes: new Set([node.id]), regex: false })
+  }
+  if (wholly.length) {
+    trustedFrames.set(node.id, new Set())
+    const pages = segments(shown).some(part => part.kind === 'html')
+    if (pages) frameBlame.set(node.id, wholly)
+    else frameBlame.delete(node.id)
+  } else if (sources.length) {
+    const pagesOf = text => new Set(segments(text).filter(part => part.kind === 'html').map(part => part.body))
+    const without = drop => pagesOf(renderedDisplay(chat, node, displayOf(node, { scripts: scriptsFor(chat, { drop: new Set(drop) }), names: chat.names, depth, withStatus: isLastAssistant && cardStatus, variables })))
+    const trusted = without(sources.map(source => source.key))
+    trustedFrames.set(node.id, trusted)
+    // Which of them changed a page: one whose leaving out alone takes a changed page away (all of them when none does
+    // alone: pieces of more than one).
+    const changed = [...pagesOf(shown)].filter(body => !trusted.has(body))
+    const blamed = !changed.length ? [] : sources.length === 1 ? sources : sources.filter(source => { const rest = without([source.key]); return changed.some(body => !rest.has(body)) })
+    if (changed.length) frameBlame.set(node.id, blamed.length ? blamed : sources)
+    else frameBlame.delete(node.id)
+  } else {
+    trustedFrames.delete(node.id)
+    frameBlame.delete(node.id)
+  }
   regexTiming()
   // The time box and choice buttons are shown too: the 屏蔽词 apply to them.
   const raw = blockShown(node.raw ?? node.text)
@@ -4743,7 +5271,11 @@ const FRAME_HISTORY_CHARS = 300_000
 /** frameContextFor as the chat is when a frame is made (a slot made into one later reads the chat as it is by then). */
 function frameContextNow(chat, node) {
   const now = ui.chat?.id === chat.id ? ui.chat : chat
-  return frameContextFor(now, now.path.find(item => item.id === node.id) ?? node)
+  const at = now.path.find(item => item.id === node.id)
+  // A message not in the chat yet (the one sent, while the reply is written): its pages wait with their scripts off and
+  // no address, until it is a floor of the chat (第十一次复核 Z1). They had no floor, so no trust check and no limits.
+  if (!at) return { scriptsOff: true, cardId: chat.cardId, hosts: [] }
+  return frameContextFor(now, at)
 }
 
 function frameContextFor(chat, node) {
@@ -4783,7 +5315,7 @@ function frameContextFor(chat, node) {
     // 游戏规则: the player's sheet as the 游戏菜单 shows it, for the card's pages to show (CicaTavern.sheet()); null with the rules off.
     sheet: frameSheetFor(chat),
     // The card's 卡片界面代码 (@frame-ui), by address, for a frame whose HTML asks for it (render.js frameDocument).
-    frameUi: info?.frameUi ? { src: `${location.origin}/api/cards/${chat.cardId}/frame-ui.js?fk=${info.avatarKey ?? ''}&v=${info.frameUi.v}`, libs: info.frameUi.libs ?? [] } : null,
+    frameUi: info?.frameUi ? { src: `${location.origin}/api/cards/${chat.cardId}/frame-ui.js?fk=${info.avatarKey ?? ''}&v=${info.frameUi.v}`, libs: info.frameUi.libs ?? [], idb: info.frameUi.idb === true } : null,
     books: info?.books ?? { own: '', mounted: [], global: [] },
     vars: {
       message: node.state ?? {},
@@ -4800,6 +5332,14 @@ function frameContextFor(chat, node) {
       return out
     }),
     storage: storedFrameStorage(chat.cardId),
+    storageRoom: frameStorageRoom(chat.cardId),
+    // 脚本 off: its HTML as a page, none of its code (render.js framePolicy). From the workshop: the hosts it may reach.
+    // Held by the workshop for now too (深渊区 not open, 成人内容 off: the server's workshopHeld).
+    scriptsOff: card?.scriptsOff === true || Boolean(card?.workshopHeld),
+    hosts: card?.workshopHosts ?? null,
+    // With regex from the workshop on: the pages this reply shows without it. Any other page of it was built or changed by
+    // that regex, and runs with its scripts off and no address (render.js htmlFrame; the player's choice, 2026-12-05).
+    trustedFrames: trustedFrames.get(node.id) ?? null,
     // Direct API calls: this app's own address is never relayed; the addresses allowed for this card go through it at once.
     appOrigin: location.origin,
     relay: framePermissions.allowedOrigins(chat.cardId),
@@ -4819,12 +5359,28 @@ async function loadFrameInfo(chatId) {
   return ui.frameInfo
 }
 
-function setDraft(text, focus = true) {
+function setDraft(text, focus = true, how = {}) {
+  putDraft(text, { ...how, focus })
+}
+
+/**
+ * Everything put in the input box goes through here (第十二次复核 AA1–AA6): a plugin's or a card's frame, a slash
+ * command (/setinput, a /send waiting for /trigger), a choice, 编辑重发, the player's own buttons.
+ * @param how.context - a frame or a script asking: a plugin's needs 改消息 or 自己发送, and a workshop plugin is kept as
+ *   a writer of what it put there.
+ * @param how.by - writers that come with the text (plugin:<id>): a choice from a floor a plugin wrote, a message it wrote.
+ * @param how.value - the whole box after (a choice added on a line of its own), when it is not just `text`.
+ */
+function putDraft(text, { context = null, by = [], value = null, focus = true } = {}) {
+  if (context) writersNeed(context, null, ['messages', 'send'])
   const input = $('input')
-  input.value = text
+  input.value = value ?? text
   fitInput()
-  broadcastInput(text)
+  broadcastInput(input.value)
   if (focus) input.focus()
+  // A new writer never clears an older one (AA2); each is kept once, however often it writes (R3).
+  if (String(text).trim()) for (const one of [...by, ...workshopWritersOf(context)]) draftWriters.add(one)
+  renderDraftWriters()
 }
 
 let lastFrameSend = 0
@@ -4840,12 +5396,92 @@ async function frameSend(context = {}) {
   if (!ui.chat || ui.generating) throw new Error(t`正在生成，稍后再试`)
   const draft = $('input').value.trim()
   if (draft.startsWith('/')) {
+    // A command in the box runs only when everyone who wrote into the box is trusted, and then as all of theirs too
+    // (第十三次复核 R1): never as the frame that sends it alone.
+    const writers = draftWritersNow()
+    const held = heldDraftWriters(writers)
+    if (held.length) {
+      sayDraftHeld(held)
+      throw new Error(t`输入框里的命令是插件放进来的，没有执行`)
+    }
     setDraft('', false)
-    await runFrameSlash(draft, context)
+    draftWriters.clear()
+    renderDraftWriters()
+    await runFrameSlash(draft, writers.length ? { ...context, writers } : context)
     return
   }
   frameMaySend(context)
-  await send()
+  // A plugin's: the player's message it sends is marked as its (第十次复核 Y3), as what it writes otherwise is.
+  nextSendBy = workshopWritersOf(context)
+  try {
+    await send()
+  } finally {
+    nextSendBy = null
+  }
+}
+// Who sends the next message when not the player (frameSend): read once, at the start of send.
+let nextSendBy = null
+// Who wrote into the input box (putDraft): plugin:<id> each once. Whole box (第十三次复核 R3, R6): one that wrote into it
+// at all, till a message goes from it, makes that message its, whatever the player did to the text since. Kept when the
+// box is emptied (an undo may bring it back: 第十二次复核 AA5); let go once a message is sent (AA6).
+const draftWriters = new Set()
+const draftWritersNow = () => [...draftWriters]
+/** Who a frame's write is, as sent to the server: the plugins from the workshop (one from a file is the player's). */
+const writersBody = context => {
+  const list = workshopWritersOf(context)
+  return list.length > 1 ? list : list[0]
+}
+/** A writer's name as the page shows it. */
+/** A writer as the page says it: 插件「名字」, or one uninstalled, or one the server could not tell (针对性复核 G3). */
+function writerName(by) {
+  if (by === UNKNOWN_WRITER || by === UNKNOWN_GLOBALS) return t`一个认不出来的插件`
+  const plugin = pluginById(by.slice('plugin:'.length))
+  return plugin ? t`插件「${plugin.name}」` : t`一个已卸载的插件`
+}
+/**
+ * Under the input box: which plugins wrote into it (第十四次复核 F3, F5), and × to say what is there now is the player's own
+ * (only the player's click lets them go: an undo can still bring their text back).
+ */
+function renderDraftWriters() {
+  const note = $('draft-writers')
+  if (!note) return
+  const list = draftWritersNow()
+  note.hidden = !list.length
+  if (!list.length) return note.replaceChildren()
+  note.replaceChildren(
+    el('span', { text: t`${list.map(writerName).join(t`、`)}往这里写过` }),
+    el('button', { type: 'button', text: '×', title: t`这是我自己写的：清掉这个记录。输入框里的命令照常执行，发出的消息不算插件的`, 'aria-label': t`清掉插件写过的记录`, onclick: () => {
+      draftWriters.clear()
+      renderDraftWriters()
+    } }),
+  )
+}
+/** A command in the box held back (F2, F3): said with whose, and a way to trust the one plugin when it is one. */
+function sayDraftHeld(held) {
+  const names = held.map(writerName).join(t`、`)
+  // Trust is offered for one installed plugin only: one gone or not told has nothing to trust (G3).
+  const one = held.length === 1 && ui.chat ? pluginHeld(ui.chat, held[0]) : null
+  const trustable = one && !one.unknownWriter && !one.gone && !regexTrust.held(one.print)
+  toast(trustable ? t`输入框里的命令是${names}放进来的，没有执行。是你自己写的话，点输入框上面那行的 ×；信得过它就信任它` : t`输入框里的命令是${names}放进来的，没有执行。是你自己写的话，点输入框上面那行的 ×`, 9000, trustable ? { action: { text: t`信任这个插件`, run: () => {
+    if (!askUnreviewed([one])) return
+    regexTrust.trust(one.key, one.print)
+    if (ui.chat) renderChat()
+  } } } : undefined)
+}
+/** The writers in the box the player has not trusted (pluginHeld): none of a command put there by one of them runs. */
+const heldDraftWriters = (writers = draftWritersNow()) => writers.filter(by => !ui.chat || pluginHeld(ui.chat, by))
+/** A frame's plugin when it is one from the workshop (one from a file is the player's), with what it carries. */
+function workshopWritersOf(context) {
+  return [].concat(pluginWriter(context) ?? []).filter(by => context?.writers?.includes(by) || pluginById(by.slice('plugin:'.length))?.workshopPrint)
+}
+/** The writers of a floor (the plugins from the workshop that wrote or changed it). */
+const floorWriters = node => (Array.isArray(node?.pluginEdits) ? node.pluginEdits.filter(by => /^plugin:/.test(by)) : [])
+/** A choice's writers: its floor's, or the latest reply's (where choices are shown) when it does not say. */
+function choiceWriters(node = null) {
+  if (node) return floorWriters(node)
+  const path = ui.chat?.path ?? []
+  for (let i = path.length - 1; i >= 0; i--) if (path[i].role === 'assistant') return floorWriters(path[i])
+  return []
 }
 
 /**
@@ -4858,7 +5494,12 @@ function frameMaySend(context) {
   // The player's own command (typed in the input box, a 快捷回复 button): theirs to send.
   const clicked = context.clicked === true || context.player === true
   context.clicked = false
-  if (isGlobalOwner(cardId)) {
+  writersNeed({ ...context, card: cardId }, 'send')
+  if (pluginOfOwner(cardId)) {
+    if (!clicked && !permitted(cardId, 'send', t`插件「${pluginOfOwner(cardId).name}」想自己把输入框里的内容发出去（你没有点它），每发一次按一轮对话计费。\n\n允许这个插件这样做吗？`)) {
+      throw new Error(t`没有允许这个插件自己发送`)
+    }
+  } else if (isGlobalOwner(cardId)) {
     if (!clicked && !permitted(cardId, 'send', t`全局脚本「${globalScriptOf(cardId)}」想自己把输入框里的内容发出去（你没有点它），每发一次按一轮对话计费。\n\n允许这个脚本这样做吗？`)) {
       throw new Error(t`没有允许全局脚本自己发送`)
     }
@@ -4871,6 +5512,9 @@ function frameMaySend(context) {
   }
   lastFrameSend = Date.now()
 }
+
+// What a slash command needs of a plugin's list (pluginNeeds) is SLASH_NEEDS (shared/th-api.js, which the workshop's
+// scan reads too); one that starts a turn asks in frameMaySend.
 
 // Commands a card's interface used that this app does not have: told once a page, noted in 错误日志 once.
 const slashSkipped = new Set()
@@ -4889,25 +5533,30 @@ async function runFrameSlash(command, context = {}) {
   let staged = null
   const chatVars = () => ({ ...(ui.chat?.frameVars ?? ui.frameInfo?.vars ?? {}) })
   const globals = async () => (ui.chat && ui.frameInfo?.chatId !== ui.chat.id ? await loadFrameInfo(ui.chat.id) : ui.frameInfo)?.globalVars ?? {}
+  // Each plugin that wrote the command into the input box is held to what it declared too (第十四次复核 F1).
+  const needs = need => writersNeed(context, need)
   const output = await runScript(command, {
     getVar: key => chatVars()[key],
-    setVar: (key, value) => frameHandlers.chatVars({ value: { ...chatVars(), [key]: value }, set: { [key]: value } }),
+    // Who wrote it goes with each write (第九次复核 X1): a plugin's frame's /setvar, /setglobalvar, /sendas are its.
+    setVar: (key, value) => needs('vars') ?? frameHandlers.chatVars({ value: { ...chatVars(), [key]: value }, set: { [key]: value } }, context),
     deleteVar: key => {
+      needs('vars')
       const value = chatVars()
       delete value[key]
-      return frameHandlers.chatVars({ value, unset: [key] })
+      return frameHandlers.chatVars({ value, unset: [key] }, context)
     },
     getGlobal: async key => (await globals())[key],
-    setGlobal: (key, value) => frameHandlers.globalVars(null, { set: { [key]: value } }),
-    deleteGlobal: key => frameHandlers.globalVars(null, { unset: [key] }),
+    setGlobal: (key, value) => needs('vars') ?? frameHandlers.globalVars(null, { set: { [key]: value } }, context),
+    deleteGlobal: key => needs('vars') ?? frameHandlers.globalVars(null, { unset: [key] }, context),
     macro: slashMacro,
     toast: text => toast(text),
     sleep: ms => new Promise(resolve => setTimeout(resolve, ms)),
     unknown: name => (context.player ? toast(t`没有 /${name} 这个命令，跳过了`, 5000) : skipSlash(name)),
     command: async (name, { named, text }) => {
+      needs(SLASH_NEEDS[name])
       switch (name) {
         case 'setinput':
-          setDraft(text)
+          putDraft(text, { context })
           return ''
         // A narrator's line (`/sys`) has no place of its own here: it goes as the player's message, as `/send` does
         // (a character-creation page's 「开局信息 | /trigger」 starts the story with it).
@@ -4917,7 +5566,8 @@ async function runFrameSlash(command, context = {}) {
           staged = text
           return ''
         case 'trigger':
-          if (staged !== null) setDraft(staged, false)
+          // Put in the box as the frame's (its abilities asked, its name kept), before /trigger may be refused (AA1).
+          if (staged !== null) putDraft(staged, { context, focus: false })
           staged = null
           await frameSend(context)
           return ''
@@ -4926,7 +5576,7 @@ async function runFrameSlash(command, context = {}) {
           if (text) toast(text, 6000)
           return ''
         case 'sendas':
-          await frameHandlers.createMessages({ messages: [{ role: 'assistant', text }] })
+          await frameHandlers.createMessages({ messages: [{ role: 'assistant', text }] }, context)
           return ''
         case 'regenerate': {
           if (!ui.chat || ui.generating) throw new Error(t`正在生成，稍后再试`)
@@ -5003,7 +5653,7 @@ async function runFrameSlash(command, context = {}) {
           return asText(await frameHandlers.generate({ id: `slash-${Date.now()}`, raw, config }, { frame: context.frame, window: null, card: context.card }))
         }
         case 'setentryfield':
-          await frameHandlers.worldbook({ action: 'field', name: String(named.file ?? ''), uid: Number(named.uid), field: String(named.field ?? 'content'), value: text })
+          await frameHandlers.worldbook({ action: 'field', name: String(named.file ?? ''), uid: Number(named.uid), field: String(named.field ?? 'content'), value: text }, context)
           return ''
         case 'getentryfield':
         case 'findentry': {
@@ -5037,8 +5687,8 @@ async function runFrameSlash(command, context = {}) {
       return undefined
     },
   })
-  // `/send` without `/trigger` adds a message in SillyTavern; here it waits in the input box.
-  if (staged !== null) setDraft(staged)
+  // `/send` without `/trigger` adds a message in SillyTavern; here it waits in the input box, as the frame's (AA1).
+  if (staged !== null) putDraft(staged, { context })
   return output
 }
 
@@ -5096,9 +5746,11 @@ const PLAYER_COMMANDS = new Set([
 const playerCommand = text => PLAYER_COMMANDS.has(/^\/([^\s|]+)/.exec(text)?.[1].toLowerCase() ?? '')
 
 /** A command of the player's own (the input box, a 快捷回复): never asked about, as a card's would be. */
-async function runPlayerSlash(text) {
+async function runPlayerSlash(text, writers = []) {
   if (!ui.chat) throw new Error(t`先打开一个对话`)
-  await runFrameSlash(text, { card: ui.chat.cardId, player: true })
+  // Commands plugins put in the input box: only when the player trusts all of them (send checks), and marked as all of
+  // theirs (第十三次复核 R2).
+  await runFrameSlash(text, { card: ui.chat.cardId, player: true, ...(writers.length ? { writers } : {}) })
 }
 
 /** `{{user}}`, `{{char}}`, `{{input}}`, `{{lastMessage}}`… in a card's script; undefined leaves one as written. */
@@ -5183,6 +5835,7 @@ const framePermissions = createFramePermissions(
 )
 const PERMISSION_NOTE = t`\n\n不管允许还是不允许，之后都不再问；要改的话，在角色卡菜单的「卡片界面权限」里改。`
 const GLOBAL_PERMISSION_NOTE = t`\n\n不管允许还是不允许，这个脚本之后都不再问，所有对话都照这个来；别的全局脚本各问各的。要改的话，在 设置 → 写作 → 酒馆助手脚本 里这个脚本的「权限」里改。`
+const PLUGIN_PERMISSION_NOTE = t`\n\n不管允许还是不允许，这个插件之后都不再问，所有对话都照这个来。要改的话，在 设置 → 更多 → 插件 里这个插件的「权限」里改。`
 const PRESET_PERMISSION_NOTE = t`\n\n不管允许还是不允许，之后都不再问，用这个预设的对话都照这个来；要改的话，在「预设」里这个预设的「脚本权限」里改。`
 const cardName = cardId => ui.cards.find(c => c.id === cardId)?.name ?? ''
 
@@ -5195,15 +5848,96 @@ const GLOBAL_OWNER = 'global'
 const isGlobalOwner = owner => owner === GLOBAL_OWNER || String(owner ?? '').startsWith(`${GLOBAL_OWNER}:`)
 const globalScriptOf = owner => String(owner ?? '').slice(GLOBAL_OWNER.length + 1)
 const presetOwnerId = owner => /^preset:([\w-]+)$/.exec(String(owner ?? ''))?.[1] ?? null
+// 插件 (plans/19 第八节 5; web/plugins.js): global scripts with pages of their own, whose frames ask, keep their answers
+// and their storage as the plugin (`plugin:<id>`, from its record: never its name, which a script of the player's could
+// have too: the reviewer's 6 on 51e5c05), and may do only what it declared (pluginGate).
+const PLUGIN_OWNER = /^plugin:(.+)$/
+const pluginsList = () => (Array.isArray(ui.globalScripts?.plugins) ? ui.globalScripts.plugins : [])
+const pluginById = id => pluginsList().find(plugin => plugin.id === id) ?? null
+/** Whose a frame storage owner key is, as the player knows it: a card's, a plugin's (plugin:<id>), a global script's, else the key. */
+const storageOwnerName = owner => cardName(owner) || pluginsList().find(plugin => `plugin:${plugin.id}` === owner)?.name || (isGlobalOwner(owner) && globalScriptOf(owner)) || owner
+const pluginOfOwner = owner => {
+  const id = PLUGIN_OWNER.exec(String(owner ?? ''))?.[1]
+  return id ? pluginById(id) : null
+}
+/** Who a frame's write is, for the server to keep (专门复核 W1): `plugin:<id>` for a plugin's frame, from its owner (never what it says). */
+const pluginWriter = context => {
+  const plugin = pluginOfOwner(context?.card)
+  // A command from the input box carries who wrote it there too (第十三次复核 R1, R2): one, or a list.
+  const all = [...new Set([plugin ? `plugin:${plugin.id}` : null, ...(context?.writers ?? [])].filter(Boolean))]
+  if (all.length > 1) return all
+  return all[0]
+}
+// What a plugin may do (server/workshop/scan.mjs ABILITIES), as a refusal names it.
+const PLUGIN_NEED_WORDS = () => ({
+  vars: t`改变量`, messages: t`改消息`, book: t`改设定和正则`, inject: t`给模型加指示`, audio: t`播放声音`, buttons: t`加按钮`,
+  send: t`自己发送`, model: t`调用模型`, net: t`联网`, panel: t`右栏面板`, settings: t`设置页`, card: t`卡自己的功能`,
+})
+// What each request of a frame needs of its plugin's list: frameNeed (shared/th-api.js, which the workshop's scan reads
+// too).
+// A plugin's refusals told in the error log once each (plugin and what it tried), so its author can be told.
+const pluginRefusalsSeen = new Set()
+/** Throws when `owner` is a plugin's frame and its plugin did not declare `need`. */
+function pluginNeeds(owner, need) {
+  const plugin = need ? pluginOfOwner(owner) : null
+  if (!plugin || plugin.uses?.includes(need)) return
+  const text = t`插件「${plugin.name}」没有声明「${PLUGIN_NEED_WORDS()[need] ?? need}」，没有执行`
+  const key = `${plugin.id}|${need}`
+  if (!pluginRefusalsSeen.has(key) && pluginRefusalsSeen.size < 200) {
+    pluginRefusalsSeen.add(key)
+    // Said once on the page too: some calls (an injection) do not wait for an answer, and the plugin says nothing.
+    toast(text, 6000)
+    fetch('/api/diagnostics/page', { method: 'POST', headers: { 'content-type': 'application/json', 'x-agent-tavern': '1' }, body: JSON.stringify({ kind: t`插件`, message: text }) }).catch(() => {})
+  }
+  throw new Error(text)
+}
+/**
+ * As pluginNeeds, for the frame asking and for every plugin that wrote the command it runs into the input box
+ * (context.writers, 第十四次复核 F1): a command put there by a trusted plugin still does only what that plugin declared.
+ * One that is gone has nothing declared any more.
+ */
+function writersNeed(context, need, either = null) {
+  const check = owner => (either ? pluginNeedsEither(owner, either) : pluginNeeds(owner, need))
+  check(context?.card)
+  for (const by of context?.writers ?? []) {
+    const plugin = pluginById(by.slice('plugin:'.length))
+    if (!plugin) throw new Error(t`往输入框里写这条命令的插件已经卸载，没有执行`)
+    check(`plugin:${plugin.id}`)
+  }
+}
+/** As pluginNeeds, for something either of two declared abilities allows (the input box: 改消息 or 自己发送). */
+function pluginNeedsEither(owner, needs) {
+  const plugin = pluginOfOwner(owner)
+  if (!plugin || needs.some(need => plugin.uses?.includes(need))) return
+  pluginNeeds(owner, needs[0])
+}
+/** compat.js installFrameBridge asks this before each request of a frame. */
+function pluginGate(op, args, context) {
+  if (String(op).startsWith('plugin') && !pluginOfOwner(context.card)) throw new Error(t`只有插件能用这个`)
+  // The input box takes either of two (第十一次复核 Z2); a script's own variables need nothing.
+  const need = frameNeed(op, args)
+  if (Array.isArray(need)) return pluginNeedsEither(context.card, need)
+  pluginNeeds(context.card, need)
+}
 const presetAnswersOf = id => presetAnswers.get(id) ?? cleanEntry(ui.presetDetails.get(id)?.scriptPermissions)
 const presetNameOf = owner => ui.presetDetails.get(presetOwnerId(owner))?.name ?? ''
 /** Where an owner's answers are kept on the server, and what they are now; null for a card's (kept on this device). */
 function keptAnswers(owner) {
+  // A plugin's, by its id (scriptPermissions.byPlugin).
+  const plugin = pluginOfOwner(owner)
+  if (plugin) {
+    const keep = saved => {
+      const now = ui.globalScripts ?? { helperList: [] }
+      ui.globalScripts = { ...now, scriptPermissions: { ...(now.scriptPermissions ?? {}), byPlugin: { ...(now.scriptPermissions?.byPlugin ?? {}), [plugin.id]: saved } } }
+    }
+    return { url: '/api/global-scripts/permissions', entry: cleanEntry(ui.globalScripts?.scriptPermissions?.byPlugin?.[plugin.id]), keep, body: { plugin: plugin.id } }
+  }
+  if (PLUGIN_OWNER.test(String(owner ?? ''))) return { url: null, entry: {}, keep: () => {}, gone: true }
   if (isGlobalOwner(owner)) {
     const script = globalScriptOf(owner)
     const keep = saved => {
       const now = ui.globalScripts ?? { helperList: [] }
-      ui.globalScripts = { ...now, scriptPermissions: { byScript: { ...(now.scriptPermissions?.byScript ?? {}), [script]: saved } } }
+      ui.globalScripts = { ...now, scriptPermissions: { ...(now.scriptPermissions ?? {}), byScript: { ...(now.scriptPermissions?.byScript ?? {}), [script]: saved } } }
     }
     return { url: '/api/global-scripts/permissions', entry: cleanEntry(ui.globalScripts?.scriptPermissions?.byScript?.[script]), keep, body: { script } }
   }
@@ -5218,6 +5952,8 @@ const scriptPermissions = {
   decide(owner, kind, decision, origin) {
     const kept = keptAnswers(owner)
     if (!kept) return framePermissions.decide(owner, kind, decision, origin)
+    // A plugin no longer here: nothing to keep.
+    if (kept.gone) return
     kept.keep(decideEntry(kept.entry, kind, decision, origin))
     api(kept.url, { method: 'PUT', body: { ...(kept.body ?? {}), kind, decision, origin } })
       .then(saved => kept.keep(cleanEntry(saved)))
@@ -5236,11 +5972,48 @@ const scriptPermissions = {
   },
 }
 
+/**
+ * A card from the workshop wants to change a preset (Tavern Helper's replacePreset and the like, 专门复核 W2, the player's
+ * choice): only the one this chat uses, and asked each time unless the player said 「这张卡以后都允许」 (kept on this
+ * device, changed in the card's 卡片界面权限). Throws when it may not.
+ */
+async function askPresetChange(card, name) {
+  const inUse = ui.presetDetails.get(ui.chat?.presetId)
+  if (name !== 'in_use' && name !== inUse?.name) throw new Error(t`从工坊装的卡只能改这个对话正在用的预设`)
+  const decided = scriptPermissions.decision(card.id, 'preset')
+  if (decided === 'allow') return
+  if (decided === 'deny') throw new Error(t`你没有允许「${card.name}」改预设`)
+  const answer = await new Promise(resolve => {
+    const box = el('dialog', { class: 'dialog ws-choice' })
+    const pick = value => () => {
+      resolve(value)
+      box.close()
+    }
+    box.append(
+      el('h2', { text: t`卡要改预设` }),
+      el('p', { text: t`「${card.name}」（从工坊装的）的脚本要改这个对话正在用的预设「${inUse?.name ?? ''}」。改动会存进预设，用这个预设的其他对话也会跟着变。` }),
+      el('div', { class: 'row ws-actions' }, [
+        el('button', { type: 'button', class: 'btn primary', text: t`这次允许`, onclick: pick('once') }),
+        el('button', { type: 'button', class: 'btn', text: t`这张卡以后都允许`, onclick: pick('always') }),
+        el('button', { type: 'button', class: 'btn ghost', text: t`不允许`, onclick: pick('no') }),
+      ]),
+    )
+    box.addEventListener('close', () => {
+      resolve('no')
+      box.remove()
+    })
+    document.body.append(box)
+    box.showModal()
+  })
+  if (answer === 'always') scriptPermissions.decide(card.id, 'preset', 'allow')
+  if (answer === 'no') throw new Error(t`你没有允许「${card.name}」改预设`)
+}
+
 /** The player's answer for this card (or preset, or the global scripts): asked the first time, then kept (a no as well). */
 function permitted(cardId, kind, question, origin) {
   const decided = scriptPermissions.decision(cardId, kind, origin)
   if (decided) return decided === 'allow'
-  const yes = confirm(question + (isGlobalOwner(cardId) ? GLOBAL_PERMISSION_NOTE : presetOwnerId(cardId) ? PRESET_PERMISSION_NOTE : PERMISSION_NOTE))
+  const yes = confirm(question + (pluginOfOwner(cardId) ? PLUGIN_PERMISSION_NOTE : isGlobalOwner(cardId) ? GLOBAL_PERMISSION_NOTE : presetOwnerId(cardId) ? PRESET_PERMISSION_NOTE : PERMISSION_NOTE))
   scriptPermissions.decide(cardId, kind, yes ? 'allow' : 'deny', origin)
   return yes
 }
@@ -5270,6 +6043,29 @@ function watchCallFrames() {
   }).observe(document.body, { childList: true, subtree: true })
 }
 // This computer or the local network by its name: warned of in the first question (the server checks every address).
+/**
+ * A card frame's policy stopped something (render.js framePolicy): a card from the workshop reaching an address it did not
+ * declare. Told in the error log once per card and address, so its author can be told.
+ */
+const blockedSeen = new Set()
+function frameBlocked({ card, blocked, directive }) {
+  let where = blocked
+  try {
+    where = new URL(blocked).origin
+  } catch {}
+  // The browser's block and the relay's refusal of the same call: one line.
+  const key = `${card}|${where}`
+  if (!card || blockedSeen.has(key) || blockedSeen.size > 200) return
+  blockedSeen.add(key)
+  fetch('/api/diagnostics/page', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-agent-tavern': '1' },
+    body: JSON.stringify(pluginOfOwner(card)
+      ? { kind: t`插件`, message: t`插件「${pluginOfOwner(card).name}」要连接 ${blocked || t`（没写地址）`}，它没有写这个地址，已经拦下（${directive}）` }
+      : { kind: t`卡片界面联网`, message: t`「${cardName(card)}」要连接 ${blocked || t`（没写地址）`}，这张卡在工坊里没有写这个地址，已经拦下（${directive}）` }),
+  }).catch(() => {})
+}
+
 const LOCAL_HOST = /^(localhost|127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|169\.254\.|\[?::1\]?$|\[?f[cd][0-9a-f]{2}:)/i
 
 function relayTargetOf(url) {
@@ -5280,7 +6076,7 @@ function relayTargetOf(url) {
   }
 }
 
-const relayRefusal = (target, owner) => new Error(isGlobalOwner(owner) ? t`没有允许全局脚本经 CicaTavern 连接 ${target.origin}` : presetOwnerId(owner) ? t`没有允许这个预设的脚本经 CicaTavern 连接 ${target.origin}` : t`没有允许这张卡经 CicaTavern 连接 ${target.origin}`)
+const relayRefusal = (target, owner) => new Error(pluginOfOwner(owner) ? t`没有允许插件「${pluginOfOwner(owner).name}」经 CicaTavern 连接 ${target.origin}` : isGlobalOwner(owner) ? t`没有允许全局脚本经 CicaTavern 连接 ${target.origin}` : presetOwnerId(owner) ? t`没有允许这个预设的脚本经 CicaTavern 连接 ${target.origin}` : t`没有允许这张卡经 CicaTavern 连接 ${target.origin}`)
 
 /**
  * Asks once per card and address whether the app may make a card frame's calls there, and keeps the answer; throws
@@ -5288,13 +6084,29 @@ const relayRefusal = (target, owner) => new Error(isGlobalOwner(owner) ? t`没�
  * address after address would keep the player answering).
  */
 function askRelay(cardId, target) {
+  // A card from the workshop goes only where the workshop listed for it, through the app as well (plans/19 第八节 2).
+  const plugin = pluginOfOwner(cardId)
+  if (plugin) {
+    pluginNeeds(cardId, 'net')
+    if (!plugin.hosts.includes(target.hostname.toLowerCase())) {
+      frameBlocked({ card: cardId, blocked: target.origin, directive: 'relay' })
+      throw new Error(t`插件「${plugin.name}」没有写要连接 ${target.origin}，没有连`)
+    }
+  }
+  const hosts = ui.cards.find(card => card.id === cardId)?.workshopHosts
+  if (Array.isArray(hosts) && !hosts.includes(target.hostname.toLowerCase())) {
+    frameBlocked({ card: cardId, blocked: target.origin, directive: 'relay' })
+    throw new Error(t`「${cardName(cardId)}」在工坊里没有写要连接 ${target.origin}，没有连`)
+  }
   const decided = scriptPermissions.decision(cardId, 'relay', target.origin)
   if (decided === 'allow') return
   if (decided === 'deny' || relayQuiet.has(cardId)) throw relayRefusal(target, cardId)
   const local = LOCAL_HOST.test(target.hostname)
   const how = local ? t`会直接连过去，不走应用的网络代理；` : t`会走应用的网络代理；`
   const warning = local ? t`\n\n这是这台电脑或局域网里的地址：只有你知道那里是什么服务时才允许。` : ''
-  const question = isGlobalOwner(cardId)
+  const question = plugin
+    ? t`插件「${plugin.name}」要连接 ${target.origin}，浏览器直接连没有连上（多半是对方不让网页直接调用，或者网页够不着这个地址）。\n\n改由 CicaTavern 替它连接吗？${how}插件发出的内容（包括它自己的 API Key）会经过 CicaTavern 发到这个地址。${warning}`
+    : isGlobalOwner(cardId)
     ? t`全局脚本「${globalScriptOf(cardId)}」要连接 ${target.origin}，浏览器直接连没有连上（多半是对方不让网页直接调用，或者网页够不着这个地址）。\n\n改由 CicaTavern 替它连接吗？${how}脚本发出的内容（包括它自己的 API Key）会经过 CicaTavern 发到这个地址。${warning}`
     : presetOwnerId(cardId)
     ? t`预设「${presetNameOf(cardId)}」的酒馆助手脚本要连接 ${target.origin}，浏览器直接连没有连上（多半是对方不让网页直接调用，或者网页够不着这个地址）。\n\n改由 CicaTavern 替它连接吗？${how}脚本发出的内容（包括它自己的 API Key）会经过 CicaTavern 发到这个地址。${warning}`
@@ -5318,7 +6130,12 @@ const relayLocalAllowed = (cardId, target) =>
 function askRelayLocal(cardId, target, unverified = false) {
   const name = cardName(cardId)
   const preset = presetNameOf(cardId)
-  const question = isGlobalOwner(cardId)
+  const plugin = pluginOfOwner(cardId)
+  const question = plugin
+    ? unverified
+      ? t`插件「${plugin.name}」要连接的 ${target.origin}，CicaTavern 查不到它实际指向哪里（网络代理或 TUN 模式接管了域名解析），它也可能是这台电脑或局域网里的服务。\n\n只有你信任这个插件和这个地址时才允许：允许后，它能读到那里的回答。`
+      : t`插件「${plugin.name}」要连接的 ${target.origin} 是这台电脑或局域网里的地址。\n\n只有你知道那里是什么服务时才允许：允许后，它能读到那个服务的回答。`
+    : isGlobalOwner(cardId)
     ? unverified
       ? t`全局脚本「${globalScriptOf(cardId)}」要连接的 ${target.origin}，CicaTavern 查不到它实际指向哪里（网络代理或 TUN 模式接管了域名解析），它也可能是这台电脑或局域网里的服务。\n\n只有你信任这个脚本和这个地址时才允许：允许后，它能读到那里的回答。`
       : t`全局脚本「${globalScriptOf(cardId)}」要连接的 ${target.origin} 是这台电脑或局域网里的地址。\n\n只有你知道那里是什么服务时才允许：允许后，它能读到那个服务的回答。`
@@ -5414,7 +6231,7 @@ const frameHandlers = {
   async scriptEvent({ type, args }, context = {}) {
     const chat = ui.chat
     // From a frame of this chat's card, or of a script of its preset or a global one.
-    if (!chat || (context.card && context.card !== chat.cardId && context.card !== `preset:${chat.presetId}` && !isGlobalOwner(context.card))) return
+    if (!chat || (context.card && context.card !== chat.cardId && context.card !== `preset:${chat.presetId}` && !isGlobalOwner(context.card) && !pluginOfOwner(context.card))) return
     // The scripts on the page that listen for it (the preset's and the card's), then those on the server.
     await cardScriptsUi?.deliver(type, args, context.frame)
     if (!(await ownScriptEvents(chat)).includes(type)) return
@@ -5425,13 +6242,17 @@ const frameHandlers = {
     if (!ui.chat) throw new Error(t`没有打开的对话`)
     if (ui.generating) throw new Error(t`正在生成，稍后再试`)
     if (!cardScriptsUi?.isScriptFrame(context.frame)) throw new Error(t`只有酒馆助手脚本能改预设，回复里的卡片界面不能`)
+    // A card from the workshop: only the chat's own preset, and the player is asked first (专门复核 W2).
+    const card = context.card === ui.chat.cardId ? ui.cards.find(one => one.id === ui.chat.cardId) : null
+    if (card?.workshop) await askPresetChange(card, name)
     return cardScriptsUi.changePreset({ name, preset })
   },
   // A frame's Tavern Helper regex functions (the chat's, changed for it only): a replacement draws the chat again.
-  async regex(args) {
+  async regex(args, context = {}) {
     if (!ui.chat) throw new Error(t`没有打开的对话`)
     const chatId = ui.chat.id
-    const answer = await api(`/api/chats/${chatId}/regexes`, { method: 'POST', body: args })
+    const { by: _said, ...asked } = args ?? {}
+    const answer = await api(`/api/chats/${chatId}/regexes`, { method: 'POST', body: { ...asked, by: writersBody(context) } })
     if (answer.chat && stillOpen(chatId)) setChat(answer.chat)
     return answer.value
   },
@@ -5488,12 +6309,15 @@ const frameHandlers = {
   },
   // A script frame of 脚本按钮 has something to show, or nothing more (web/card-scripts.js).
   scriptView: (view, context) => cardScriptsUi?.scriptView(view, context),
+  scriptKey: (key, context) => cardScriptsUi?.scriptKey(key, context),
+  scriptError: (error, context) => cardScriptsUi?.scriptError(error, context),
+  reloadScripts: context => cardScriptsUi?.reloadScripts(context),
   // The latest floor's variables (Mvu.replaceMvuData, replaceVariables on the message): saved as 编辑状态 saves
   // them, without drawing the chat again (the frame that wrote them would start over).
-  async state({ state }) {
+  async state({ state }, context = {}) {
     if (!ui.chat) throw new Error(t`没有打开的对话`)
     const chatId = ui.chat.id
-    const view = await api(`/api/chats/${chatId}/state`, { method: 'PUT', body: { state } })
+    const view = await api(`/api/chats/${chatId}/state`, { method: 'PUT', body: { state, by: writersBody(context) } })
     if (!stillOpen(chatId)) return
     ui.chat = view
     renderSide()
@@ -5502,10 +6326,10 @@ const frameHandlers = {
   },
   // A frame sends the keys it changed (set / unset), saved over what is saved now: another frame's or a
   // template's keys stay. Without them (an older frame), the whole value as before.
-  async chatVars({ value, set, unset }) {
+  async chatVars({ value, set, unset }, context = {}) {
     if (!ui.chat) throw new Error(t`没有打开的对话`)
     const chatId = ui.chat.id
-    const body = set || unset ? { set, unset } : { vars: value }
+    const body = { ...(set || unset ? { set, unset } : { vars: value }), by: writersBody(context) }
     const { vars, updatedAt } = await api(`/api/chats/${chatId}/frame-vars`, { method: 'PUT', body })
     if (stillOpen(chatId)) {
       ui.chat.frameVars = vars
@@ -5514,8 +6338,10 @@ const frameHandlers = {
     }
     if (ui.frameInfo?.chatId === chatId) ui.frameInfo.vars = vars
   },
-  async globalVars(value, patch = null) {
-    const saved = await api('/api/settings', { method: 'PUT', body: patch ? { globalVarsPatch: patch } : { globalVars: value } })
+  async globalVars(value, patch = null, context = {}) {
+    // A plugin's: every chat's cards may read them, so the server keeps that it wrote them (第九次复核 X2).
+    const saved = await api('/api/settings', { method: 'PUT', body: { ...(patch ? { globalVarsPatch: patch } : { globalVars: value }), by: writersBody(context) } })
+    if (saved?.pluginWriters) takeWriters(saved.pluginWriters, saved.pluginWritersStamp)
     if (ui.frameInfo) ui.frameInfo.globalVars = saved?.globalVars ?? value
   },
   mvuParse: ({ text, state }) => api('/api/mvu/parse', { method: 'POST', body: { text, state } }),
@@ -5535,7 +6361,7 @@ const frameHandlers = {
     if (messageId !== ui.chat.path.length - 1 && node.id !== context.node) throw new Error(t`只能改这个界面所在的楼层或最新一楼`)
     if (ui.generating) throw new Error(t`正在生成，稍后再试`)
     const chatId = ui.chat.id
-    const view = await api(`/api/chats/${chatId}/messages/${node.id}`, { method: 'PUT', body: { text: String(text ?? '') } })
+    const view = await api(`/api/chats/${chatId}/messages/${node.id}`, { method: 'PUT', body: { text: String(text ?? ''), by: writersBody(context) } })
     if (stillOpen(chatId)) {
       setChat(view)
       messageEvent(TAVERN_EVENTS.MESSAGE_EDITED, node.id)
@@ -5543,7 +6369,7 @@ const frameHandlers = {
   },
   // The character's messages are added to the end of the latest reply (a subscription session can only carry on
   // from replies it wrote); the player's go into the input box for the card's /trigger.
-  async createMessages({ messages }) {
+  async createMessages({ messages }, context = {}) {
     if (!ui.chat) throw new Error(t`没有打开的对话`)
     const list = Array.isArray(messages) ? messages : []
     const said = list.filter(m => m.role === 'user').map(m => String(m.text ?? '')).join('\n\n')
@@ -5554,14 +6380,14 @@ const frameHandlers = {
       if (ui.generating) throw new Error(t`正在生成，稍后再试`)
       // Drawn again in place: the frame that asked (usually in this very reply) keeps running.
       const chatId = ui.chat.id
-      const view = await api(`/api/chats/${chatId}/messages/${tip.id}`, { method: 'PUT', body: { text: `${(tip.raw ?? tip.text ?? '').trimEnd()}\n\n${told}` } })
+      const view = await api(`/api/chats/${chatId}/messages/${tip.id}`, { method: 'PUT', body: { text: `${(tip.raw ?? tip.text ?? '').trimEnd()}\n\n${told}`, by: writersBody(context) } })
       if (!stillOpen(chatId)) return
       ui.chat = view
       redrawMessage(tip.id)
       renderSide()
       if (vnUi.isOn(ui.chat.cardId)) vnUi.render(ui.chat)
     }
-    if (said) setDraft(said, false)
+    if (said) putDraft(said, { context, focus: false })
   },
   // Only the last floors, folded away as 回滚 does (「恢复」 brings them back).
   async deleteMessages({ ids }) {
@@ -5578,7 +6404,14 @@ const frameHandlers = {
   },
   async worldbook(args) {
     if (!ui.chat) throw new Error(t`没有打开的对话`)
-    const { entries, prefix, created } = await api(`/api/chats/${ui.chat.id}/worldbook`, { method: args.action === 'get' ? 'POST' : 'PUT', body: args })
+    const chatId = ui.chat.id
+    const { entries, prefix, created, updatedAt } = await api(`/api/chats/${chatId}/worldbook`, { method: args.action === 'get' ? 'POST' : 'PUT', body: args })
+    // Its own save, not a change from elsewhere (applyChanges): the chat is not drawn again, the frame that wrote stays.
+    if (updatedAt && stillOpen(chatId)) ui.chat.updatedAt = updatedAt
+    if (args.action === 'bind') {
+      if (ui.frameInfo?.chatId === ui.chat.id && ui.frameInfo.books) ui.frameInfo.books.bound = String(args.name ?? '')
+      return true
+    }
     if (args.action === 'create') {
       // Frames opened from now on know it by name too.
       if (created && ui.frameInfo?.chatId === ui.chat.id && ui.frameInfo.books) ui.frameInfo.books.chat = [...(ui.frameInfo.books.chat ?? []), args.name]
@@ -5595,7 +6428,10 @@ const frameHandlers = {
     while (frameGenerationTimes.length && Date.now() - frameGenerationTimes[0] > 60000) frameGenerationTimes.shift()
     if (frameGenerationTimes.length >= GENERATE_PER_MINUTE) throw new Error(t`调用太频繁`)
     const cardId = card ?? chat.cardId
-    if (isGlobalOwner(cardId)) {
+    pluginNeeds(cardId, 'model')
+    if (pluginOfOwner(cardId)) {
+      if (!permitted(cardId, 'generate', t`插件「${pluginOfOwner(cardId).name}」想自己调用模型，每次都按一次对话计费。\n\n允许这个插件这样做吗？（它在服务器上运行的部分也照这个来）`)) throw new Error(t`用户没有允许这个插件调用模型`)
+    } else if (isGlobalOwner(cardId)) {
       if (!permitted(cardId, 'generate', t`全局脚本「${globalScriptOf(cardId)}」想自己调用模型，每次都按一次对话计费。\n\n允许这个脚本这样做吗？（它在服务器上运行的部分也照这个来）`)) throw new Error(t`用户没有允许全局脚本调用模型`)
     } else if (presetOwnerId(cardId)) {
       if (!permitted(cardId, 'generate', t`预设「${presetNameOf(cardId)}」的酒馆助手脚本想自己调用模型，每次都按一次对话计费。\n\n允许这个预设的脚本这样做吗？（预设里在服务器上运行的脚本也照这个来）`)) throw new Error(t`用户没有允许这个预设的脚本调用模型`)
@@ -5673,6 +6509,14 @@ const frameHandlers = {
   fetchCancel({ id }) {
     frameFetches.get(id)?.abort()
   },
+  // 插件: to the plugin's other frames (its scripts, its panel, its settings page), not back to the one that posted.
+  pluginPost({ data }, { card, frame }) {
+    for (const other of document.querySelectorAll(`iframe[data-card="${CSS.escape(card)}"]`)) {
+      if (other.dataset.frame !== frame && frameListens(other)) other.contentWindow?.postMessage({ agentTavernPlugin: data ?? null }, '*')
+    }
+  },
+  pluginPanel: ({ action, text }, { card }) => pluginsUi?.panel(pluginOfOwner(card)?.id, action, text),
+  pluginSettings: (_, { card }) => pluginsUi?.openPage(pluginOfOwner(card)?.id),
   // A frame's call other than GET / HEAD that failed in the browser may have reached the API all the same (a page
   // is refused the answer after the API took the call), so it is not sent again: the player is asked as for any
   // other, and the card's next call goes through the app.
@@ -6538,6 +7382,7 @@ function chatExportMenu(anchor, chat) {
   popMenu(anchor, [
     { header: t`导出对话` },
     { label: t`对话包（.tavernchat）`, hint: t`打包整段对话（每一轮、每个分支和配图），在另一台设备上用「导入存档」导入`, onClick: () => downloadPackage(chat) },
+    { label: t`SillyTavern 对话记录（.jsonl）`, hint: t`屏幕上这一支对话，回复的其他版本和变量一起带上，在 SillyTavern 里用「管理聊天文件 → 导入聊天」导入就能接着玩`, onClick: () => exportSillyTavernChat(chat) },
     { label: t`文本（.txt）`, hint: t`屏幕上这一支对话，从开场到最新一条，每条写在说话人名字下面`, onClick: () => exportChatText(chat.id, 'txt') },
     { label: t`Markdown（.md）`, hint: t`同文本，带标题和分隔线，适合放进笔记软件`, onClick: () => exportChatText(chat.id, 'md') },
     '-',
@@ -6619,6 +7464,13 @@ async function exportParts(chat) {
   }
   return out
 }
+
+/** 导出 SillyTavern 对话记录: the branch on screen as SillyTavern's .jsonl (server/chats.mjs exportSillyTavern). */
+const exportSillyTavernChat = guard(async chat => {
+  const { text, filename } = await api(`/api/chats/${chat.id}/sillytavern`)
+  // octet-stream: Android's Downloads would put .txt after a text file's .jsonl.
+  await saveFile(filename, text, t`已导出「${fileName(filename)}」。在 SillyTavern 里打开同一张角色卡，用「管理聊天文件 → 导入聊天」选这个文件。`, 'application/octet-stream')
+})
 
 /** 导出文本: the branch on screen, from the opening to the latest reply, as a .txt or .md file. */
 const exportChatText = guard(async (chatId, format) => {
@@ -6798,7 +7650,7 @@ async function writeTurn(endpoint, body, echoUserText, outcome, { prefix = '', h
   const chatId = ui.chat.id
   const title = ui.chat.title
   const tipBefore = ui.chat.path.at(-1)?.id
-  const job = { kind: 'turn', text: prefix, note: '…', echo: echoUserText, outcome, hides, after, startedAt: Date.now() }
+  const job = { kind: 'turn', text: prefix, note: '…', echo: echoUserText, by: [].concat(body?.by ?? []), outcome, hides, after, startedAt: Date.now() }
   ui.readFrom = null
   follow.on = true
   ui.busy.set(chatId, job)
@@ -6938,6 +7790,12 @@ async function writeTurn(endpoint, body, echoUserText, outcome, { prefix = '', h
         job.note = t`这轮没写变量更新，正在补写……`
         const note = live()?.querySelector('.live-note')
         if (note) note.textContent = job.note
+      } else if (event.type === 'choosing') {
+        Object.assign(job, { phase: 'choosing', phaseAt: Date.now() })
+        showTail(live(), job)
+        job.note = t`这轮没写行动选项，正在补写……`
+        const note = live()?.querySelector('.live-note')
+        if (note) note.textContent = job.note
       } else if (event.type === 'compacted') {
         if (viewing()) toast(t`上下文到了阈值，已自动压缩：前 ${event.turns} 轮 → ${fmt(event.chars)} 字剧情存档，这一轮从存档接着写。`, 7000)
       } else if (event.type === 'compact_failed') {
@@ -7021,9 +7879,25 @@ async function writeTurn(endpoint, body, echoUserText, outcome, { prefix = '', h
 const CONTINUE_COMMAND = /^\/(?:continue|继续)$/i // i18n-ignore: a command
 
 const send = guard(async () => {
+  const by = [...new Set([nextSendBy, ...draftWritersNow()].flat().filter(Boolean))]
+  nextSendBy = null
   const input = $('input')
   const text = input.value.trim() || (canDirect() && ui.directFiles.length ? t`请看附上的文件。` : '')
   if (!text || ui.generating || (!ui.chat && !canDirect())) return
+  // A command a plugin the player has not trusted put in the box is not run; the box keeps it (第十三次复核 R1, R2).
+  if (ui.chat && (CONTINUE_COMMAND.test(text) || playerCommand(text)) && heldDraftWriters(by).length) {
+    sayDraftHeld(heldDraftWriters(by))
+    return
+  }
+  // A lone /continue a trusted plugin put there asks the model again: only as one that declared 自己发送 (针对性复核 G2).
+  if (ui.chat && CONTINUE_COMMAND.test(text) && by.length) writersNeed({ card: ui.chat.cardId, writers: by }, 'send')
+  // Sent: who wrote it goes with it, and the box starts over (AA6). Back in the box if it fails, still theirs.
+  draftWriters.clear()
+  renderDraftWriters()
+  const keepWriters = () => {
+    for (const one of by) draftWriters.add(one)
+    renderDraftWriters()
+  }
   if (ui.chat && CONTINUE_COMMAND.test(text)) {
     input.value = ''
     fitInput()
@@ -7033,12 +7907,13 @@ const send = guard(async () => {
     input.value = ''
     fitInput()
     try {
-      await runPlayerSlash(text)
+      await runPlayerSlash(text, by)
     } catch (error) {
       // Kept to fix and try again.
       if (!input.value.trim()) {
         input.value = text
         fitInput()
+        keepWriters()
       }
       throw error
     }
@@ -7061,7 +7936,7 @@ const send = guard(async () => {
   const chatId = ui.chat.id
   const said = choiceWords(text, parentId)
   const fight = fightOfChoice(said, parentId)
-  if (fight) return pickFight(ui.chat, said, fight)
+  if (fight) return pickFight(ui.chat, said, fight, by)
   fightPicked = null
   const check = choiceCheck(said, parentId)
   const ops = rulesRunning() ? queueToSend(ui.chat, parentId) : []
@@ -7074,12 +7949,13 @@ const send = guard(async () => {
   // None of the choices: the player's own action, for the model to weigh against what they have.
   const own = Boolean(rulesRunning()) && !check && !onlyChoices(said, listed?.picks)
   const game = check || ops.length || safe || own ? { game: { check, ops, safe, own } } : {}
-  const ok = await generate('turn', { parentId, input: said, marks: vnUi.marks(ui.chat), ...game, ...(files.length ? { files } : {}) }, said, roll ? rules.play.rollOutcome(roll, rules.book) : null, { after })
+  const ok = await generate('turn', { parentId, input: said, marks: vnUi.marks(ui.chat), ...game, ...(files.length ? { files } : {}), ...(by.length ? { by } : {}) }, said, roll ? rules.play.rollOutcome(roll, rules.book) : null, { after })
   if (ok && after) toast(t`原来那一版收在这条消息的 ‹ › 里，点一下就能切回`)
   // Keep the draft so nothing is lost, unless you have moved on to another chat or typed anew.
   if (!ok && ui.chat?.id === chatId && !input.value.trim()) {
     input.value = text
     fitInput()
+    keepWriters()
     if (branch && !ui.branchFrom && ui.chat.path.some(node => node.id === branch.parentId)) {
       ui.branchFrom = branch
       renderBranchNote()
@@ -7384,10 +8260,17 @@ const openSettings = guard(async () => {
   fillProxy(form, ui.settings.proxy, await api('/api/network').catch(() => null))
   form.showReasoning.checked = ui.settings.showReasoning === true
   form.autoFillUpdate.checked = ui.settings.autoFillUpdate !== false
+  form.autoFillChoices.checked = ui.settings.autoFillChoices !== false
   form.autoContinue.checked = ui.settings.autoContinue !== false
   form.statePresent.checked = ui.settings.statePresent !== false
   form.replyToTop.checked = ui.settings.replyToTop !== false
   form.cdnLibraries.checked = ui.settings.cdnLibraries !== false
+  // 工坊's own switches (kept with the workshop, server/workshop/): shown once its notice was agreed to.
+  ui.workshopSettings = await api('/api/workshop').catch(() => null)
+  $('workshop-settings-note').hidden = Boolean(ui.workshopSettings?.agreed)
+  form.workshopCheckAtStart.checked = ui.workshopSettings?.checkAtStart !== false
+  form.workshopShow15.checked = ui.workshopSettings?.show15 !== false
+  form.workshopReport.checked = ui.workshopSettings?.report !== false
   fillInterfaceLanguage(form)
   $('privacy-list').replaceChildren(connectionList(el, { updates: Boolean(ui.features?.updates) }))
   if (!ui.models.some(m => m.id === form.model.value)) form.model.value = ui.defaultModel ?? ui.models[0]?.id ?? ''
@@ -7886,7 +8769,24 @@ function layOutSettings({ form, card, providers, presets }) {
     },
     {
       id: 'privacy', title: t`隐私与网络`, look: 'shared', pane: settingsPages.privacy,
-      summary: () => t`不用配置也会连：${[form.cdnLibraries.checked && t`酒馆助手脚本库`].filter(Boolean).join(t`、`) || t`都关了`}`,
+      summary: () => t`不用配置也会连：${[form.cdnLibraries.checked && t`酒馆助手脚本库`, ui.workshopSettings?.agreed && form.workshopCheckAtStart.checked && t`工坊的下架检查`].filter(Boolean).join(t`、`) || t`都关了`}`,
+    },
+    // 创意工坊 (the player's choice, 2026-12-06): a group of its own, between 连接 and 更多.
+    {
+      id: 'workshop-open', title: t`打开创意工坊`, look: 'shared', action: () => { $('settings-dialog').close(); workshopUi.open() },
+      summary: () => t`浏览、安装、发布别人分享的角色卡、插件和内容包`,
+    },
+    {
+      id: 'workshop', title: t`工坊的开关`, look: 'shared', pane: settingsPages.workshop,
+      summary: () => [form.workshopShow15.checked ? t`显示 15+` : t`不显示 15+`, form.workshopReport.checked ? t`匿名报装的次数` : null, form.workshopCheckAtStart.checked ? t`启动时查下架` : null].filter(Boolean).join(t`、`),
+    },
+    {
+      // 插件 (web/plugins.js): what is installed, its switch, what it may do, its settings page.
+      id: 'plugins', title: t`插件`, look: 'shared', action: guard(async () => (await loadPlugins()).open()),
+      summary: () => {
+        const list = pluginsList()
+        return list.length ? t`装了 ${list.length} 个，开着 ${list.filter(plugin => plugin.on).length} 个` : t`别人写的小程序：在所有对话里运行，能加按钮、右栏面板和自己的设置页`
+      },
     },
     {
       id: 'backup', title: t`备份与换设备`, look: 'shared', action: () => openBackup(),
@@ -7939,7 +8839,8 @@ function layOutSettings({ form, card, providers, presets }) {
     { id: 'media', title: t`配图与朗读`, icon: MENU_ICONS.picture, rows: ['media-image', 'media-voice', 'dictation'] },
     { id: 'books', title: t`世界书与状态`, icon: MENU_ICONS.book, rows: ['scan', 'manage-books', cardRow, 'books'] },
     { id: 'link', title: t`连接`, icon: MENU_ICONS.link, rows: ['network', 'access'] },
-    { id: 'more', title: t`更多`, icon: MENU_ICONS.tools, rows: ['backup', 'storage', 'reading', 'background', 'interface', 'update', 'privacy', 'errors', 'perf', 'shortcut', 'start-menu', 'show-prompt', 'rebuild-prompt', 'stop-server'] },
+    { id: 'workshop', title: t`创意工坊`, icon: MENU_ICONS.workshop, rows: ['workshop-open', 'workshop'] },
+    { id: 'more', title: t`更多`, icon: MENU_ICONS.tools, rows: ['plugins', 'backup','storage', 'reading', 'background', 'interface', 'update', 'privacy', 'errors', 'perf', 'shortcut', 'start-menu', 'show-prompt', 'rebuild-prompt', 'stop-server'] },
   ]
   settingsMenu.mount({
     panels,
@@ -7968,6 +8869,7 @@ const saveSettings = guard(async () => {
         dynamicStrip: form.dynamicStrip.value,
         worldRecursion: form.worldRecursion.value,
         autoFillUpdate: form.autoFillUpdate.checked,
+        autoFillChoices: form.autoFillChoices.checked,
         autoContinue: form.autoContinue.checked,
         statePresent: form.statePresent.checked,
         replyToTop: form.replyToTop.checked,
@@ -7980,6 +8882,10 @@ const saveSettings = guard(async () => {
         ...(form.proxyMode.disabled ? {} : { proxy: form.proxyMode.value === 'manual' ? form.proxyUrl.value.trim() : form.proxyMode.value }),
       },
     }),
+    // 工坊's switches in 隐私与网络, kept with the workshop.
+    ui.workshopSettings?.agreed
+      ? api('/api/workshop/settings', { method: 'PUT', body: { checkAtStart: form.workshopCheckAtStart.checked, show15: form.workshopShow15.checked, report: form.workshopReport.checked } }).then(saved => { ui.workshopSettings = saved })
+      : null,
   ])
   fillProxy(form, ui.settings.proxy, await api('/api/network').catch(() => null))
   allowLibraries(ui.settings.cdnLibraries !== false)
@@ -8372,8 +9278,8 @@ const vnUi = initVn({
   queueChips: () => queueChips(),
   frameContext: frameContextFor,
   cardOf: id => ui.cards.find(card => card.id === id),
-  send: sendChoice,
-  fill: fillInput,
+  send: text => sendChoice(text),
+  fill: text => fillInput(text, choiceWriters()),
   pendingGate: () => {
     const gate = pendingGate()
     if (!gate) return null
@@ -8497,6 +9403,8 @@ async function regexContext() {
 function regexChanged({ global, sets, card, preset }) {
   if (global) ui.globalRegex = global
   if (sets) ui.regexSets = sets
+  // The script frames' copy of the chat's regex read again (专门复核 W4): a 正则集 attached or taken off.
+  cardScriptsUi?.refreshPresets?.().catch(() => {})
   for (const [details, saved] of [[ui.cardDetails, card], [ui.presetDetails, preset]]) {
     const detail = saved && details.get(saved.id)
     const fixed = detail?.builtin ? detail.regexScriptList.slice(0, detail.ownRegex ?? 0) : []
@@ -8511,7 +9419,11 @@ const regexUi = initRegex({ api, el, toast, guard, saveFile, context: regexConte
 // 手机上的下拉框 (web/select-sheet.js): on a touch screen a select opens a sheet in the page's look, not the system list.
 // Loaded apart, so a server from before the file only keeps the system's.
 if (matchMedia('(hover: none) and (pointer: coarse)').matches) import('/select-sheet.js').then(m => m.installSelectSheet()).catch(() => {})
-const themeUi = initTheme({ api, el, toast, guard, getSettings: () => ui.settings, setSettings: settings => { ui.settings = settings }, onReading: () => fitInput(), openTalk: talkUi.open })
+const themeUi = initTheme({ api, el, toast, guard, getSettings: () => ui.settings, setSettings: settings => { ui.settings = settings }, onReading: () => fitInput(), openTalk: talkUi.open,
+  // 我的配色 (plans/19 第八节 4.1): a file out, the workshop's 配色, publishing one.
+  saveFile: (name, text, message) => saveFile(name, text, message),
+  openWorkshop: type => workshopUi.open({ type }),
+  publish: (type, localId) => publishUi.open({ type, localId }) })
 const whatsNewUi = initWhatsNew({ el })
 // A newer version (or one downloaded, or an update that failed) lights the 设置 button too, not only its 更新 row.
 const markSettings = () => {
@@ -8523,6 +9435,73 @@ const updateUi = initUpdate({ api, el, toast, guard, android, onChange: () => {
   settingsMenu?.refresh()
   markSettings()
 }, isGenerating: () => ui.generating, openNotes: () => whatsNewUi.open() })
+
+// 工坊 (web/workshop.js): what it installed shows in the lists, and a window of that kind left open underneath reads again.
+// 发布到工坊 (web/workshop-publish.js): a card from its ⋯, a content pack from 工坊 → 我的发布.
+const publishUi = initPublish({ api, el, toast, guard, openAccount: () => workshopUi.open({ tab: 'mine' }), login: then => workshopUi.login(then), saveUrl: (path, name) => downloadPath(path, name, 'application/zip') })
+// 外观库 (web/card-check.js) asks for these by an event: it has neither window of its own.
+addEventListener('cicatavern:publish', event => publishUi.open({ type: event.detail.type, localId: event.detail.localId }))
+addEventListener('cicatavern:workshop', event => workshopUi.open({ type: event.detail.type }))
+const workshopDot = { follow: false, updates: false, creator: false }
+function showWorkshopDot() {
+  const on = workshopDot.follow || workshopDot.updates || workshopDot.creator
+  $('workshop-open').classList.toggle('has-dot', on)
+  $('workshop-open').title = on ? t`创意工坊：有新内容或可以更新的条目` : t`别人分享的角色卡、插件和内容包：浏览、安装、更新，也能发布自己的`
+}
+const workshopUi = initWorkshop({
+  api, el, toast, guard,
+  // The trust of what it installed (render.js regexTrust): taken back when one is named malicious.
+  trust: regexTrust,
+  // A dot on 创意工坊: 关注的作者有新作 (plans/19 十.1), or something installed from it has a newer version.
+  // Or (`creator`) a level or achievement of mine not yet seen in 我的发布 (plans/19 第十三节 5).
+  onDot: (on, kind = 'follow') => {
+    workshopDot[kind === 'creator' ? 'creator' : 'follow'] = on
+    showWorkshopDot()
+  },
+  saveFile: (name, text, message) => saveFile(name, text, message),
+  publish: publishUi,
+  // What the player could publish (工坊 → 发布): their cards and plugins, and their own content packs. What came from the
+  // workshop is not theirs to publish (a card installed from it, a plugin from it); workshop.js leaves those out too.
+  async localLists() {
+    const [presets, books, regexSets, styles] = await Promise.all([
+      api('/api/presets').catch(() => []),
+      api('/api/worldbooks').catch(() => []),
+      api('/api/regex').then(r => r.sets ?? []).catch(() => []),
+      api('/api/styles').then(r => r.items ?? []).catch(() => []),
+    ])
+    const fromWorkshop = new Set([...ui.workshopCards.keys(), ...ui.workshopSame.keys()])
+    return {
+      card: ui.cards.filter(card => card.id !== DIRECT_CARD && !fromWorkshop.has(card.id)).map(card => ({ id: card.id, name: card.name, picture: card.hasAvatar ? `/api/cards/${card.id}/avatar` : '' })),
+      plugin: pluginsList().filter(plugin => plugin.from !== 'workshop').map(plugin => ({ id: plugin.id, name: plugin.name })),
+      preset: presets.map(p => ({ id: p.id, name: p.name })),
+      worldbook: books.map(b => ({ id: b.id, name: b.name })),
+      regex: regexSets.map(s => ({ id: s.id, name: s.name })),
+      style: styles.filter(s => (s.text ?? '').trim()).map(s => ({ id: s.id, name: s.name || t`文风` })),
+    }
+  },
+  // Cards from the workshop: a mark in the list (a newer version, 下架) and 在工坊里查看 in their ⋯.
+  onListed(items, same) {
+    const before = JSON.stringify([...ui.workshopCards, ...ui.workshopSame])
+    ui.workshopCards = new Map(items.filter(item => item.type === 'card').map(item => [item.localId, { id: item.id, status: item.status, revoked: item.revoked?.reason ?? null }]))
+    ui.workshopSame = new Map(same.map(match => [match.cardId, match]))
+    workshopDot.updates = items.some(item => item.status === 'update' && !item.revoked)
+    showWorkshopDot()
+    if (JSON.stringify([...ui.workshopCards, ...ui.workshopSame]) !== before) renderCards()
+  },
+  async onInstalled(types) {
+    if (types.includes('card')) await refreshCards()
+    if (types.includes('worldbook')) ui.books = await api('/api/worldbooks').catch(() => ui.books)
+    if ($('preset-dialog').open && types.includes('preset')) presetsUi.open()
+    if ($('book-dialog').open && types.includes('worldbook')) openBookManager()
+    if ($('regex-dialog').open && types.includes('regex')) regexUi.open()
+    if ($('persona-dialog').open && types.includes('style')) openPersonas('style')
+    // A plugin switched or trusted in 已安装 (or installed): its scripts, buttons and panel follow, and its window if open.
+    if (types.includes('plugin')) {
+      await api('/api/global-scripts').then(globalScriptsChanged).catch(() => {})
+      if (document.querySelector('.plugins-dialog')?.open) await loadPlugins().then(plugins => plugins.open()).catch(() => {})
+    }
+  },
+})
 
 const forgeUi = initForge({
   api,
@@ -9198,18 +10177,42 @@ function bind() {
   showFavorites()
   $('card-list').before(el('div', { class: 'card-search-row' }, [cardSearch.box, favoritesButton]))
   initCardDrag($('card-list'))
-  listenForFrameHeights()
+  listenForFrameHeights(frameBlocked)
   watchCallFrames()
+  const storageFailedSeen = new Set()
   installFrameBridge({
     ...frameHandlers,
+    gate: pluginGate,
+    // A save of a card's or plugin's frames the server did not keep (compat.js saveFrameStorage: it stays for this visit):
+    // said once an owner, and noted in 错误日志. The frame is not told.
+    // `why`: 'retry' (not reached: tried again), 'refused' (past its limit by the server's count: its copy taken), 'lost'
+    // (refused as it was: dropped, its copy taken). Said once per owner and reason.
+    storageFailed: (card, why = 'retry') => {
+      if (storageFailedSeen.has(`${why}:${card}`)) return
+      storageFailedSeen.add(`${why}:${card}`)
+      const name = storageOwnerName(card)
+      const text = why === 'refused' ? t`「${name}」的界面这次存的内容超过了它的上限（另一个窗口或设备也在存），没有存上；界面里已换成应用里存的。`
+        : why === 'lost' ? t`「${name}」的界面这次存的内容应用没有收下，没有存上；界面里已换成应用里存的。`
+          : t`「${name}」的界面存的内容没能交给应用保存，正在重试；重试成功前关掉页面会丢。`
+      toast(text, 8000)
+      fetch('/api/diagnostics/page', { method: 'POST', headers: { 'content-type': 'application/json', 'x-agent-tavern': '1' }, body: JSON.stringify({ kind: t`卡的界面`, message: text }) }).catch(() => {})
+    },
+    // Its storage could not be read when its frame was made: the frame keeps nothing this time (the reviewer's 第 12 条).
+    storageUnavailable: card => {
+      if (storageFailedSeen.has(`read:${card}`)) return
+      storageFailedSeen.add(`read:${card}`)
+      const text = t`「${storageOwnerName(card)}」的界面存的内容这次没能读到，界面这次存不了东西；刷新页面再试。`
+      toast(text, 8000)
+      fetch('/api/diagnostics/page', { method: 'POST', headers: { 'content-type': 'application/json', 'x-agent-tavern': '1' }, body: JSON.stringify({ kind: t`卡的界面`, message: text }) }).catch(() => {})
+    },
     toast: (_level, text) => toast(text),
-    input: text => setDraft(text, false),
+    input: (text, context) => putDraft(text, { context, focus: false }),
     slash: runFrameSlash,
     send: frameSend,
-    opening: async (index, text) => {
+    opening: async (index, text, context = {}) => {
       if (!ui.chat || ui.generating) throw new Error(t`正在生成，稍后再试`)
       const chatId = ui.chat.id
-      const view = await api(`/api/chats/${chatId}/opening`, { method: 'POST', body: typeof text === 'string' ? { text } : { index } })
+      const view = await api(`/api/chats/${chatId}/opening`, { method: 'POST', body: typeof text === 'string' ? { text, by: writersBody(context) } : { index } })
       if (stillOpen(chatId)) setChat(view)
     },
     ids: () => ({ presetId: ui.chat?.presetId ?? null, cardId: ui.chat?.cardId ?? null }),
@@ -9236,7 +10239,7 @@ function bind() {
   $('transcript').addEventListener('click', event => {
     const choice = event.target.closest('.choice')
     if (!choice) return
-    setDraft(choice.dataset.choice)
+    putDraft(choice.dataset.choice, { by: choiceWriters(ui.chat?.path.find(node => node.id === choice.closest('.msg')?.dataset.id) ?? null) })
     toast(t`已填进输入框，可以改一改再发送`)
   })
   $('new-chat').addEventListener('click', newChat)
@@ -9307,6 +10310,9 @@ function bind() {
   $('open-books').addEventListener('click', openBookManager)
   $('open-gallery').addEventListener('click', () => openGallery())
   $('forge-open').addEventListener('click', () => forgeUi.open())
+  // 工坊 (web/workshop.js): the button under 创作角色卡, and 从工坊找 in the preset, worldbook, regex and style windows.
+  $('workshop-open').addEventListener('click', () => workshopUi.open())
+  for (const button of document.querySelectorAll('[data-workshop]')) button.addEventListener('click', () => workshopUi.open({ type: button.dataset.workshop === 'persona' ? 'style' : button.dataset.workshop }))
   $('novel-vn-open').addEventListener('click', () => novelVnUi.openImport())
   // A card being written when the page loaded (closed, reloaded, another device started it): its chip.
   forgeUi.watch()
@@ -9445,6 +10451,17 @@ async function boot() {
   if (standalone && location.hash.startsWith('#k=')) history.replaceState(null, '', location.pathname + location.search)
   bind()
   holdPresence()
+  // The frames' localStorage is kept on the server (compat.js): what this browser kept itself before goes there first,
+  // waited for before any chat (and so any frame) is drawn.
+  // What stayed behind is said once, not at every start (the reviewer's L5 on 153d2cf).
+  const frameStorageRead = moveOldFrameStorage().then(moved => {
+    if (!moved?.fresh) return
+    const text = moved.skipped
+      ? t`卡和插件界面以前存在浏览器里的内容，有 ${moved.left} 项没能挪到应用里（超过上限，或者名字太长），先留在这个浏览器里。`
+      : t`卡和插件界面以前存在浏览器里的内容，有 ${moved.left} 项因为超过它的上限没能挪到应用里，先留在这个浏览器里。`
+    toast(text, 10000)
+    fetch('/api/diagnostics/page', { method: 'POST', headers: { 'content-type': 'application/json', 'x-agent-tavern': '1' }, body: JSON.stringify({ kind: t`卡的界面`, message: text }) }).catch(() => {})
+  })
   const status = await api('/api/status').catch(() => null)
   if (status?.edition) document.documentElement.dataset.edition = status.edition
   // data-feature-lan="false" and the like hide what this edition cannot do (style.css).
@@ -9458,6 +10475,7 @@ async function boot() {
   ui.globalRegex = regex?.scripts ?? []
   ui.regexSets = regex?.sets ?? []
   ui.globalScripts = await api('/api/global-scripts').catch(() => null)
+  forgetGonePlugins(ui.globalScripts)
   await showBlockWords((await api('/api/blockwords').catch(() => null))?.words ?? [])
   // The style and the picture saved here win over the copy this browser drew at start.
   if (ui.settings) themeUi.apply()
@@ -9493,6 +10511,11 @@ async function boot() {
   loadModels()
   // The daily update check runs on the server; this only asks how it went.
   updateUi.boot()
+  // 工坊: a malicious 下架 of something installed from it is told once (only after its first page was agreed to).
+  workshopUi.checkAtStart()
+  // What trust goes by, before any chat is drawn (the reviewer's 第 4 条): a file taken down as malicious is trusted on no
+  // device from the start, without waiting for the check above (which may go online).
+  await Promise.all([loadTrustMarks(), frameStorageRead])
   ui.books = await api('/api/worldbooks').catch(() => [])
   const [chats] = await Promise.all([api('/api/chats').catch(() => []), refreshCards()])
   // Start where the story last went on (selectCard opens that card's latest chat); archived cards wait until

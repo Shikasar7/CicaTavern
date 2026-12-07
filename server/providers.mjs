@@ -1319,9 +1319,26 @@ const THOUGHTS_REFUSED = /summar|thinking_config|thinking_level|include_thoughts
 const NO_REASONING = new Set()
 const REASONING_REFUSED = /thinking|effort|reasoning|chat_template|output_config|extra inputs|unknown (field|param)|unrecognized|not (supported|permitted|allowed)|unsupported/i
 
-// Gemini's own API takes the safety thresholds its OpenAI-compatible address cannot: none of its filters held lower
-// than their loosest (its server-side check, PROHIBITED_CONTENT, still runs whatever these say).
-const GEMINI_SAFETY = ['HARM_CATEGORY_HARASSMENT', 'HARM_CATEGORY_HATE_SPEECH', 'HARM_CATEGORY_SEXUALLY_EXPLICIT', 'HARM_CATEGORY_DANGEROUS_CONTENT'].map(category => ({ category, threshold: 'BLOCK_NONE' }))
+// Gemini's own API takes the safety thresholds its OpenAI-compatible address cannot: every filter OFF, as SillyTavern
+// sends them (was BLOCK_NONE). Newer models default to off already; said anyway, not left to a default that may
+// change. Agent Platform has more of them (its jailbreak filter, the image ones), named off too. Its server-side
+// check, PROHIBITED_CONTENT, still runs whatever these say (2026-12-06: as loose as a request can make it).
+const offFilters = categories => Object.freeze(categories.map(category => Object.freeze({ category, threshold: 'OFF' })))
+const GEMINI_SAFETY = offFilters(['HARM_CATEGORY_HARASSMENT', 'HARM_CATEGORY_HATE_SPEECH', 'HARM_CATEGORY_SEXUALLY_EXPLICIT', 'HARM_CATEGORY_DANGEROUS_CONTENT', 'HARM_CATEGORY_CIVIC_INTEGRITY'])
+const AGENT_PLATFORM_SAFETY = Object.freeze([
+  ...GEMINI_SAFETY,
+  ...offFilters(['HARM_CATEGORY_IMAGE_HATE', 'HARM_CATEGORY_IMAGE_DANGEROUS_CONTENT', 'HARM_CATEGORY_IMAGE_HARASSMENT', 'HARM_CATEGORY_IMAGE_SEXUALLY_EXPLICIT', 'HARM_CATEGORY_JAILBREAK']),
+])
+// OpenRouter passes the same to Gemini models (`safety_settings`), as SillyTavern sends them there.
+const onOpenRouter = provider => {
+  try {
+    return /(^|\.)openrouter\.ai$/i.test(new URL(provider.baseURL).hostname)
+  } catch {
+    return false
+  }
+}
+/** The safety settings a generateContent request to `provider` sends (chat, and Gemini's own image models). */
+export const geminiSafety = provider => (isVertex(provider) ? AGENT_PLATFORM_SAFETY : GEMINI_SAFETY)
 // Gemini 2.x thinks to a token budget, where Gemini 3 takes a level.
 const GEMINI_BUDGETS = { low: 1024, medium: 8192, high: 24576, xhigh: 24576, max: 24576 }
 
@@ -1366,7 +1383,7 @@ function geminiBody(provider, modelId, { system, messages, maxTokens, effort, of
     ...(String(system ?? '').trim() ? { systemInstruction: { parts: [{ text: system }] } } : {}),
     contents,
     ...(Object.keys(generationConfig).length ? { generationConfig } : {}),
-    safetySettings: GEMINI_SAFETY,
+    safetySettings: geminiSafety(provider),
     ...(search === 'google' ? { tools: [{ google_search: {} }] } : {}),
     ...(provider.extraBody ?? {}),
   }
@@ -1486,7 +1503,11 @@ function requestBody(provider, modelId, { system, messages, maxTokens: cap, reas
     ...(stream ? { stream_options: { include_usage: true } } : {}),
     ...(maxTokens ? { max_tokens: maxTokens } : {}),
     ...common,
+    ...(onOpenRouter(provider) && /gemini/i.test(modelId) ? { safety_settings: GEMINI_SAFETY } : {}),
     ...(provider.extraBody ?? {}),
+    // Agent Platform's OpenAI-compatible address takes its safety settings in extra_body.google (beside what the
+    // provider's own 额外参数 put there, which win).
+    ...(isVertex(provider) ? { extra_body: { ...provider.extraBody?.extra_body, google: { safety_settings: AGENT_PLATFORM_SAFETY, ...provider.extraBody?.extra_body?.google } } } : {}),
   }
 }
 
@@ -2012,9 +2033,10 @@ async function vertexModels(provider, { proxy = null, signal } = {}) {
 /** A Vertex AI model as the provider's type writes it: google/<model> for the OpenAI-compatible address, bare for the native one. */
 const vertexId = (provider, id) => provider.api === 'google-generative' ? id : `google/${id}`
 
-// Agent Platform's Gemini models as its Model Garden listed them (2026-11), tried when only an API key is there to ask with.
+// Agent Platform's Gemini models as its Model Garden listed them (2026-11; the Gemini 4 family and Omni 1.2 2026-12,
+// the 2.x and older left out), tried when only an API key is there to ask with.
 const AGENT_PLATFORM_MODELS = [
-  'gemini-4-argon', 'gemini-3.8-flash', 'gemini-3.7-flash', 'gemini-3.6-flash', 'gemini-3.5-flash', 'gemini-3.5-flash-lite',
+  'gemini-4-argon', 'gemini-4-carbon', 'gemini-4-neon', 'gemini-4-hydrogen', 'gemini-omni-1.2-flash', 'gemini-3.8-flash', 'gemini-3.7-flash', 'gemini-3.6-flash', 'gemini-3.5-flash', 'gemini-3.5-flash-lite',
   'gemini-3.1-pro-preview', 'gemini-3.1-flash-lite', 'gemini-3-flash-preview', 'gemini-omni-1.1-flash-preview', 'gemini-nano-banana-2.1',
 ]
 

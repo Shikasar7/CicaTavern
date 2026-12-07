@@ -1,0 +1,268 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://cicatavern.com/creator-kit/schema/card.schema.json",
+  "title": "CicaTavern 角色卡",
+  "description": "角色卡",
+  "type": "object",
+  "properties": {
+    "spec": {
+      "description": "写 chara_card_v2",
+      "type": "string",
+      "const": "chara_card_v2"
+    },
+    "spec_version": {
+      "description": "写 2.0",
+      "type": "string"
+    },
+    "data": {
+      "description": "卡的内容",
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "角色名",
+          "type": "string"
+        },
+        "description": {
+          "description": "角色描述",
+          "type": "string"
+        },
+        "personality": {
+          "description": "性格",
+          "type": "string"
+        },
+        "scenario": {
+          "description": "场景",
+          "type": "string"
+        },
+        "first_mes": {
+          "description": "第一条开场白",
+          "type": "string"
+        },
+        "alternate_greetings": {
+          "description": "其他开场白，玩家开新对话时可以选",
+          "type": "array",
+          "items": {
+            "description": "开场白",
+            "type": "string"
+          }
+        },
+        "mes_example": {
+          "description": "对话示例",
+          "type": "string"
+        },
+        "system_prompt": {
+          "description": "系统提示（覆盖预设里的）",
+          "type": "string"
+        },
+        "post_history_instructions": {
+          "description": "历史后指令",
+          "type": "string"
+        },
+        "creator_notes": {
+          "description": "给玩家看的说明",
+          "type": "string"
+        },
+        "tags": {
+          "description": "标签",
+          "type": "array",
+          "items": {
+            "description": "标签",
+            "type": "string"
+          }
+        },
+        "creator": {
+          "description": "作者",
+          "type": "string"
+        },
+        "character_version": {
+          "description": "卡的版本",
+          "type": "string"
+        },
+        "character_book": {
+          "description": "卡里的世界书",
+          "type": "object",
+          "properties": {
+            "name": {
+              "description": "书名",
+              "type": "string"
+            },
+            "entries": {
+              "description": "条目",
+              "type": "array",
+              "items": {
+                "description": "一个条目（SillyTavern 的格式）",
+                "type": "object",
+                "properties": {
+                  "uid": {
+                    "description": "编号，同一本书里不重复",
+                    "type": "integer"
+                  },
+                  "key": {
+                    "description": "关键词：对话里出现任意一个就用上这条",
+                    "type": "array",
+                    "items": {
+                      "description": "关键词",
+                      "type": "string"
+                    }
+                  },
+                  "keysecondary": {
+                    "description": "次要关键词（和 selective 一起用）",
+                    "type": "array",
+                    "items": {
+                      "description": "关键词",
+                      "type": "string"
+                    }
+                  },
+                  "content": {
+                    "description": "条目的内容，用上时放进提示词",
+                    "type": "string"
+                  },
+                  "comment": {
+                    "description": "标题，只给人看",
+                    "type": "string"
+                  },
+                  "constant": {
+                    "description": "常驻：不看关键词，一直用上",
+                    "type": "boolean"
+                  },
+                  "disable": {
+                    "description": "先关着",
+                    "type": "boolean"
+                  },
+                  "order": {
+                    "description": "排在第几（小的在前）",
+                    "type": "integer"
+                  },
+                  "position": {
+                    "description": "放在提示词的哪里（SillyTavern 的位置编号）",
+                    "type": "integer"
+                  },
+                  "depth": {
+                    "description": "插入的深度（position 为 4 时）",
+                    "type": "integer"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "extensions": {
+          "description": "扩展数据",
+          "type": "object",
+          "properties": {
+            "regex_scripts": {
+              "description": "卡自带的正则",
+              "type": "array",
+              "items": {
+                "description": "一条正则（SillyTavern 的格式）",
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "description": "编号，同一个正则集里不重复",
+                    "type": "string"
+                  },
+                  "scriptName": {
+                    "description": "名字，显示在正则列表里",
+                    "type": "string"
+                  },
+                  "findRegex": {
+                    "description": "查找的表达式，写成 /表达式/标志；能编译才算数",
+                    "type": "string"
+                  },
+                  "replaceString": {
+                    "description": "换成什么；$1 是第一个括号里的内容",
+                    "type": "string"
+                  },
+                  "placement": {
+                    "description": "作用在哪里：1 玩家的消息，2 回复",
+                    "type": "array",
+                    "items": {
+                      "description": "位置",
+                      "type": "integer"
+                    }
+                  },
+                  "markdownOnly": {
+                    "description": "只改显示，不改发给模型的文字",
+                    "type": "boolean"
+                  },
+                  "promptOnly": {
+                    "description": "只改发给模型的文字，不改显示",
+                    "type": "boolean"
+                  },
+                  "disabled": {
+                    "description": "先关着",
+                    "type": "boolean"
+                  },
+                  "minDepth": {
+                    "description": "最浅作用到第几层（空：不限）",
+                    "type": "integer"
+                  },
+                  "maxDepth": {
+                    "description": "最深作用到第几层（空：不限）",
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "findRegex"
+                ]
+              }
+            },
+            "tavern_helper": {
+              "description": "酒馆助手脚本（scripts 列表；能调用的函数见 api/tavern-helper.md）",
+              "type": "object"
+            },
+            "cicatavern": {
+              "description": "CicaTavern 自己的设置",
+              "type": "object",
+              "properties": {
+                "status_bar": {
+                  "description": "状态栏：显示哪些变量、怎么显示（spec 里没展开，用应用里的状态栏编辑器做好再导出最稳）",
+                  "type": "object"
+                },
+                "cover": {
+                  "description": "开场页",
+                  "type": "object"
+                },
+                "user_name": {
+                  "description": "建议玩家用的名字",
+                  "type": "string",
+                  "maxLength": 24
+                },
+                "read_only": {
+                  "description": "只读的部分",
+                  "type": "array",
+                  "items": {
+                    "description": "部分",
+                    "type": "string"
+                  }
+                },
+                "plots": {
+                  "description": "剧本",
+                  "type": "array",
+                  "items": {
+                    "description": "一个剧本",
+                    "type": "object"
+                  }
+                },
+                "default_plot": {
+                  "description": "默认的剧本",
+                  "type": "string"
+                },
+                "game": {
+                  "description": "游戏规则（规则书）",
+                  "type": "object"
+                }
+              }
+            }
+          }
+        }
+      },
+      "required": [
+        "name"
+      ]
+    }
+  },
+  "required": [
+    "data"
+  ]
+}

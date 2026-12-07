@@ -1,0 +1,198 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://cicatavern.com/creator-kit/schema/palette.schema.json",
+  "title": "CicaTavern 界面配色",
+  "description": "palette.json",
+  "type": "object",
+  "properties": {
+    "format": {
+      "description": "写 cicatavern-palette",
+      "type": "string",
+      "const": "cicatavern-palette"
+    },
+    "version": {
+      "description": "格式版本，写 1",
+      "type": "integer",
+      "const": 1
+    },
+    "name": {
+      "description": "配色名",
+      "type": "string"
+    },
+    "light": {
+      "description": "浅色",
+      "type": "object",
+      "properties": {
+        "bg": {
+          "description": "颜色 bg，写成 #rrggbb",
+          "type": "string",
+          "pattern": "^#[0-9a-fA-F]{6}$"
+        },
+        "pane": {
+          "description": "颜色 pane，写成 #rrggbb",
+          "type": "string",
+          "pattern": "^#[0-9a-fA-F]{6}$"
+        },
+        "surface": {
+          "description": "颜色 surface，写成 #rrggbb",
+          "type": "string",
+          "pattern": "^#[0-9a-fA-F]{6}$"
+        },
+        "raised": {
+          "description": "颜色 raised，写成 #rrggbb",
+          "type": "string",
+          "pattern": "^#[0-9a-fA-F]{6}$"
+        },
+        "line": {
+          "description": "颜色 line，写成 #rrggbb",
+          "type": "string",
+          "pattern": "^#[0-9a-fA-F]{6}$"
+        },
+        "line-soft": {
+          "description": "颜色 line-soft，写成 #rrggbb",
+          "type": "string",
+          "pattern": "^#[0-9a-fA-F]{6}$"
+        },
+        "ink": {
+          "description": "颜色 ink，写成 #rrggbb",
+          "type": "string",
+          "pattern": "^#[0-9a-fA-F]{6}$"
+        },
+        "muted": {
+          "description": "颜色 muted，写成 #rrggbb",
+          "type": "string",
+          "pattern": "^#[0-9a-fA-F]{6}$"
+        },
+        "faint": {
+          "description": "颜色 faint，写成 #rrggbb",
+          "type": "string",
+          "pattern": "^#[0-9a-fA-F]{6}$"
+        },
+        "accent": {
+          "description": "颜色 accent，写成 #rrggbb",
+          "type": "string",
+          "pattern": "^#[0-9a-fA-F]{6}$"
+        },
+        "accent-ink": {
+          "description": "颜色 accent-ink，写成 #rrggbb",
+          "type": "string",
+          "pattern": "^#[0-9a-fA-F]{6}$"
+        },
+        "lamp": {
+          "description": "颜色 lamp，写成 #rrggbb",
+          "type": "string",
+          "pattern": "^#[0-9a-fA-F]{6}$"
+        }
+      },
+      "required": [
+        "bg",
+        "pane",
+        "surface",
+        "raised",
+        "line",
+        "line-soft",
+        "ink",
+        "muted",
+        "faint",
+        "accent",
+        "accent-ink",
+        "lamp"
+      ]
+    },
+    "dark": {
+      "description": "深色",
+      "type": "object",
+      "properties": {
+        "bg": {
+          "description": "颜色 bg，写成 #rrggbb",
+          "type": "string",
+          "pattern": "^#[0-9a-fA-F]{6}$"
+        },
+        "pane": {
+          "description": "颜色 pane，写成 #rrggbb",
+          "type": "string",
+          "pattern": "^#[0-9a-fA-F]{6}$"
+        },
+        "surface": {
+          "description": "颜色 surface，写成 #rrggbb",
+          "type": "string",
+          "pattern": "^#[0-9a-fA-F]{6}$"
+        },
+        "raised": {
+          "description": "颜色 raised，写成 #rrggbb",
+          "type": "string",
+          "pattern": "^#[0-9a-fA-F]{6}$"
+        },
+        "line": {
+          "description": "颜色 line，写成 #rrggbb",
+          "type": "string",
+          "pattern": "^#[0-9a-fA-F]{6}$"
+        },
+        "line-soft": {
+          "description": "颜色 line-soft，写成 #rrggbb",
+          "type": "string",
+          "pattern": "^#[0-9a-fA-F]{6}$"
+        },
+        "ink": {
+          "description": "颜色 ink，写成 #rrggbb",
+          "type": "string",
+          "pattern": "^#[0-9a-fA-F]{6}$"
+        },
+        "muted": {
+          "description": "颜色 muted，写成 #rrggbb",
+          "type": "string",
+          "pattern": "^#[0-9a-fA-F]{6}$"
+        },
+        "faint": {
+          "description": "颜色 faint，写成 #rrggbb",
+          "type": "string",
+          "pattern": "^#[0-9a-fA-F]{6}$"
+        },
+        "accent": {
+          "description": "颜色 accent，写成 #rrggbb",
+          "type": "string",
+          "pattern": "^#[0-9a-fA-F]{6}$"
+        },
+        "accent-ink": {
+          "description": "颜色 accent-ink，写成 #rrggbb",
+          "type": "string",
+          "pattern": "^#[0-9a-fA-F]{6}$"
+        },
+        "lamp": {
+          "description": "颜色 lamp，写成 #rrggbb",
+          "type": "string",
+          "pattern": "^#[0-9a-fA-F]{6}$"
+        }
+      },
+      "required": [
+        "bg",
+        "pane",
+        "surface",
+        "raised",
+        "line",
+        "line-soft",
+        "ink",
+        "muted",
+        "faint",
+        "accent",
+        "accent-ink",
+        "lamp"
+      ]
+    },
+    "backdrop": {
+      "description": "背景图，data URL（最大 12 MB）",
+      "type": "string",
+      "pattern": "^data:image/(png|jpeg|webp);base64,"
+    },
+    "backdropOpacity": {
+      "description": "背景图的不透明度，0 到 1",
+      "type": "number",
+      "maximum": 1,
+      "minimum": 0
+    }
+  },
+  "required": [
+    "light",
+    "dark"
+  ]
+}

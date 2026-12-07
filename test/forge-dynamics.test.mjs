@@ -218,7 +218,7 @@ async function playEventsOnce(t, { withoutList = false } = {}) {
   const base = `http://127.0.0.1:${server.address().port}`
   const send = (p, body, method = 'POST') => fetch(base + p, { method, headers: { 'content-type': 'application/json', 'x-agent-tavern': '1' }, body: body === undefined ? undefined : JSON.stringify(body) })
   const provider = await (await send('/api/providers', { name: '本机', api: 'openai-completions', baseURL: `http://127.0.0.1:${model.address().port}/v1`, apiKey: 'sk-test', models: ['writer'] })).json()
-  await send('/api/settings', { model: `${provider.id}/writer` }, 'PUT')
+  await send('/api/settings', { model: `${provider.id}/writer`, autoFillChoices: false }, 'PUT')
 
   const plan = normalizePlan(PLAN)
   const card = newCard(plan)

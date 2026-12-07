@@ -1,0 +1,480 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://cicatavern.com/creator-kit/schema/mod.schema.json",
+  "title": "CicaTavern mod",
+  "description": "mod.json",
+  "type": "object",
+  "properties": {
+    "format": {
+      "description": "写 cicatavern-mod",
+      "type": "string",
+      "const": "cicatavern-mod"
+    },
+    "version": {
+      "description": "格式版本，写 1",
+      "type": "integer",
+      "const": 1
+    },
+    "for": {
+      "description": "给哪张卡：工坊里的条目编号「作者短名.条目名」",
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]{1,31}\\.[a-z0-9-]{1,48}$"
+    },
+    "id": {
+      "description": "这个 mod 自己在工坊的编号「作者短名.条目名」（可选）：写了的话，「从文件装 mod」试装的和以后从工坊装的认作同一个，后装的替换前一个",
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]{1,31}\\.[a-z0-9-]{1,48}$"
+    },
+    "forVersion": {
+      "description": "适用原卡的哪些版本，比如 >=1.0.0（可选）：从文件试装时只提示、不拦；投稿时在应用里再填",
+      "type": "string"
+    },
+    "entries": {
+      "description": "世界书条目",
+      "type": "object",
+      "properties": {
+        "add": {
+          "description": "加的条目（SillyTavern 的格式）",
+          "type": "array",
+          "maxItems": 2000,
+          "items": {
+            "description": "一个条目（SillyTavern 的格式）",
+            "type": "object",
+            "properties": {
+              "uid": {
+                "description": "编号，同一本书里不重复",
+                "type": "integer"
+              },
+              "key": {
+                "description": "关键词：对话里出现任意一个就用上这条",
+                "type": "array",
+                "items": {
+                  "description": "关键词",
+                  "type": "string"
+                }
+              },
+              "keysecondary": {
+                "description": "次要关键词（和 selective 一起用）",
+                "type": "array",
+                "items": {
+                  "description": "关键词",
+                  "type": "string"
+                }
+              },
+              "content": {
+                "description": "条目的内容，用上时放进提示词",
+                "type": "string"
+              },
+              "comment": {
+                "description": "标题，只给人看",
+                "type": "string"
+              },
+              "constant": {
+                "description": "常驻：不看关键词，一直用上",
+                "type": "boolean"
+              },
+              "disable": {
+                "description": "先关着",
+                "type": "boolean"
+              },
+              "order": {
+                "description": "排在第几（小的在前）",
+                "type": "integer"
+              },
+              "position": {
+                "description": "放在提示词的哪里（SillyTavern 的位置编号）",
+                "type": "integer"
+              },
+              "depth": {
+                "description": "插入的深度（position 为 4 时）",
+                "type": "integer"
+              }
+            }
+          }
+        },
+        "replace": {
+          "description": "替换的条目",
+          "type": "array",
+          "maxItems": 2000,
+          "items": {
+            "description": "一条替换",
+            "type": "object",
+            "properties": {
+              "uid": {
+                "description": "原卡条目的 uid",
+                "type": "string"
+              },
+              "title": {
+                "description": "原卡条目的标题（对得上才换）",
+                "type": "string"
+              },
+              "entry": {
+                "description": "一个条目（SillyTavern 的格式）",
+                "type": "object",
+                "properties": {
+                  "uid": {
+                    "description": "编号，同一本书里不重复",
+                    "type": "integer"
+                  },
+                  "key": {
+                    "description": "关键词：对话里出现任意一个就用上这条",
+                    "type": "array",
+                    "items": {
+                      "description": "关键词",
+                      "type": "string"
+                    }
+                  },
+                  "keysecondary": {
+                    "description": "次要关键词（和 selective 一起用）",
+                    "type": "array",
+                    "items": {
+                      "description": "关键词",
+                      "type": "string"
+                    }
+                  },
+                  "content": {
+                    "description": "条目的内容，用上时放进提示词",
+                    "type": "string"
+                  },
+                  "comment": {
+                    "description": "标题，只给人看",
+                    "type": "string"
+                  },
+                  "constant": {
+                    "description": "常驻：不看关键词，一直用上",
+                    "type": "boolean"
+                  },
+                  "disable": {
+                    "description": "先关着",
+                    "type": "boolean"
+                  },
+                  "order": {
+                    "description": "排在第几（小的在前）",
+                    "type": "integer"
+                  },
+                  "position": {
+                    "description": "放在提示词的哪里（SillyTavern 的位置编号）",
+                    "type": "integer"
+                  },
+                  "depth": {
+                    "description": "插入的深度（position 为 4 时）",
+                    "type": "integer"
+                  }
+                }
+              }
+            },
+            "required": [
+              "uid",
+              "entry"
+            ]
+          }
+        },
+        "off": {
+          "description": "关掉的条目",
+          "type": "array",
+          "maxItems": 2000,
+          "items": {
+            "description": "一条",
+            "type": "object",
+            "properties": {
+              "uid": {
+                "description": "原卡条目的 uid",
+                "type": "string"
+              },
+              "title": {
+                "description": "原卡条目的标题",
+                "type": "string"
+              }
+            },
+            "required": [
+              "uid"
+            ]
+          }
+        }
+      }
+    },
+    "regex": {
+      "description": "正则",
+      "type": "object",
+      "properties": {
+        "add": {
+          "description": "加的正则",
+          "type": "array",
+          "maxItems": 200,
+          "items": {
+            "description": "一条正则（SillyTavern 的格式）",
+            "type": "object",
+            "properties": {
+              "id": {
+                "description": "编号，同一个正则集里不重复",
+                "type": "string"
+              },
+              "scriptName": {
+                "description": "名字，显示在正则列表里",
+                "type": "string"
+              },
+              "findRegex": {
+                "description": "查找的表达式，写成 /表达式/标志；能编译才算数",
+                "type": "string"
+              },
+              "replaceString": {
+                "description": "换成什么；$1 是第一个括号里的内容",
+                "type": "string"
+              },
+              "placement": {
+                "description": "作用在哪里：1 玩家的消息，2 回复",
+                "type": "array",
+                "items": {
+                  "description": "位置",
+                  "type": "integer"
+                }
+              },
+              "markdownOnly": {
+                "description": "只改显示，不改发给模型的文字",
+                "type": "boolean"
+              },
+              "promptOnly": {
+                "description": "只改发给模型的文字，不改显示",
+                "type": "boolean"
+              },
+              "disabled": {
+                "description": "先关着",
+                "type": "boolean"
+              },
+              "minDepth": {
+                "description": "最浅作用到第几层（空：不限）",
+                "type": "integer"
+              },
+              "maxDepth": {
+                "description": "最深作用到第几层（空：不限）",
+                "type": "integer"
+              }
+            },
+            "required": [
+              "findRegex"
+            ]
+          }
+        },
+        "off": {
+          "description": "关掉的正则：{ id } 或 { name }",
+          "type": "array",
+          "maxItems": 200,
+          "items": {
+            "description": "一条",
+            "type": "object",
+            "properties": {
+              "id": {
+                "description": "编号",
+                "type": "string"
+              },
+              "name": {
+                "description": "名字",
+                "type": "string"
+              }
+            }
+          }
+        }
+      }
+    },
+    "scripts": {
+      "description": "酒馆助手脚本",
+      "type": "object",
+      "properties": {
+        "add": {
+          "description": "加的脚本",
+          "type": "array",
+          "maxItems": 100,
+          "items": {
+            "description": "一段脚本",
+            "type": "object"
+          }
+        },
+        "off": {
+          "description": "关掉的脚本：{ id } 或 { name }",
+          "type": "array",
+          "maxItems": 100,
+          "items": {
+            "description": "一段",
+            "type": "object",
+            "properties": {
+              "id": {
+                "description": "编号",
+                "type": "string"
+              },
+              "name": {
+                "description": "名字",
+                "type": "string"
+              }
+            }
+          }
+        }
+      }
+    },
+    "openings": {
+      "description": "开场",
+      "type": "object",
+      "properties": {
+        "add": {
+          "description": "加的开场白",
+          "type": "array",
+          "maxItems": 50,
+          "items": {
+            "description": "开场白",
+            "type": "string"
+          }
+        }
+      }
+    },
+    "fields": {
+      "description": "改几段文字：description、personality、scenario、systemPrompt、postHistory、firstMes、depthPrompt，每段 { append } 或 { replace }",
+      "type": "object",
+      "properties": {
+        "description": {
+          "description": "description",
+          "type": "object",
+          "properties": {
+            "append": {
+              "description": "接在后面",
+              "type": "string",
+              "maxLength": 200000
+            },
+            "replace": {
+              "description": "整段换掉",
+              "type": "string",
+              "maxLength": 200000
+            }
+          }
+        },
+        "personality": {
+          "description": "personality",
+          "type": "object",
+          "properties": {
+            "append": {
+              "description": "接在后面",
+              "type": "string",
+              "maxLength": 200000
+            },
+            "replace": {
+              "description": "整段换掉",
+              "type": "string",
+              "maxLength": 200000
+            }
+          }
+        },
+        "scenario": {
+          "description": "scenario",
+          "type": "object",
+          "properties": {
+            "append": {
+              "description": "接在后面",
+              "type": "string",
+              "maxLength": 200000
+            },
+            "replace": {
+              "description": "整段换掉",
+              "type": "string",
+              "maxLength": 200000
+            }
+          }
+        },
+        "systemPrompt": {
+          "description": "systemPrompt",
+          "type": "object",
+          "properties": {
+            "append": {
+              "description": "接在后面",
+              "type": "string",
+              "maxLength": 200000
+            },
+            "replace": {
+              "description": "整段换掉",
+              "type": "string",
+              "maxLength": 200000
+            }
+          }
+        },
+        "postHistory": {
+          "description": "postHistory",
+          "type": "object",
+          "properties": {
+            "append": {
+              "description": "接在后面",
+              "type": "string",
+              "maxLength": 200000
+            },
+            "replace": {
+              "description": "整段换掉",
+              "type": "string",
+              "maxLength": 200000
+            }
+          }
+        },
+        "firstMes": {
+          "description": "firstMes",
+          "type": "object",
+          "properties": {
+            "append": {
+              "description": "接在后面",
+              "type": "string",
+              "maxLength": 200000
+            },
+            "replace": {
+              "description": "整段换掉",
+              "type": "string",
+              "maxLength": 200000
+            }
+          }
+        },
+        "depthPrompt": {
+          "description": "depthPrompt",
+          "type": "object",
+          "properties": {
+            "append": {
+              "description": "接在后面",
+              "type": "string",
+              "maxLength": 200000
+            },
+            "replace": {
+              "description": "整段换掉",
+              "type": "string",
+              "maxLength": 200000
+            }
+          }
+        }
+      }
+    },
+    "statusBar": {
+      "description": "换掉卡的状态栏（整个）",
+      "type": "object"
+    },
+    "pack": {
+      "description": "带的图和规则（文件包清单的格式）",
+      "type": "object",
+      "properties": {
+        "parts": {
+          "description": "带了哪些部分",
+          "type": "array",
+          "items": {
+            "description": "部分",
+            "type": "string",
+            "enum": [
+              "roster",
+              "sprites",
+              "scenes",
+              "cgs",
+              "stickers",
+              "rules",
+              "foes",
+              "skills"
+            ]
+          }
+        }
+      }
+    }
+  },
+  "required": [
+    "format",
+    "version",
+    "for"
+  ]
+}

@@ -4,7 +4,7 @@
 // reach the card's frames through CicaTavern.assetUrl / assetIndex (shared/frame-assets.js), and the 游戏菜单 shows
 // the one named exactly as a rule item. Shared by the server and the page: no \p{} (old Android WebViews).
 
-export const MAX_CARD_IMAGES = 100
+export const MAX_CARD_IMAGES = 300
 export const MAX_IMAGE_NAME = 40
 export const MAX_IMAGE_BYTES = 12 * 1024 * 1024
 /** A kept picture's file: as the server writes it (img-<hex>.<ext>), and as a pack's zip may name it. */

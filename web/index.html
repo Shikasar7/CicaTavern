@@ -18,6 +18,7 @@
   <link rel="stylesheet" href="/fonts/notoserifsc.css">
   <link rel="stylesheet" href="/style.css">
   <link rel="stylesheet" href="/look.css">
+  <link rel="stylesheet" href="/workshop.css">
   <!-- Old Android system WebViews (before Chrome 111) drop every declaration with color-mix(): a panel's background goes
        transparent (the 视觉小说 text box and choices, unreadable over the picture), a border vanishes. There the page
        takes its own copy of these two sheets with each mix replaced by the colour it is mostly made of. -->
@@ -151,12 +152,18 @@
           <svg viewBox="0 0 20 20" aria-hidden="true"><path d="m12 5-5 5 5 5" /></svg>
         </button>
       </header>
+      <!-- 创意工坊: on top, in the same style as the buttons under it (the player's ask, 2026-12-06), a dot after its name
+           when there is news, as after a card's name. -->
+      <button class="import workshop-open" id="workshop-open" type="button" title="别人分享的角色卡、插件和内容包：浏览、安装、更新，也能发布自己的">
+        <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3.5 8.5 10 4l6.5 4.5" /><path d="M5 8v7.5h10V8" /><path d="M8.5 15.5v-4h3v4" /></svg>
+        <span>创意工坊</span>
+      </button>
       <div class="pane-actions">
       <label class="import" title="SillyTavern 角色卡（PNG/JSON）、世界书或预设（JSON），也可以直接把文件拖进窗口">
         <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 3v10m0 0-4-4m4 4 4-4M4 16h12" /></svg>
         <span class="wide-label">导入角色卡、世界书或预设</span>
         <span class="short-label">导入</span>
-        <input type="file" id="import-input" accept=".png,.json,.zip,.charx,.txt,.md,.epub,image/png,application/json,application/zip,text/plain,application/epub+zip" multiple hidden>
+        <input type="file" id="import-input" accept=".png,.json,.zip,.cicapack,.charx,.txt,.md,.epub,image/png,application/json,application/zip,text/plain,application/epub+zip" multiple hidden>
       </label>
       <button class="import forge-open" id="forge-open" type="button" title="和创作向导聊一聊，把一个模糊的想法慢慢聊成一张完整的角色卡">
         <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 16c3.5-.6 6.3-2.4 8.4-5.4L16 5l-1-1-5.6 3.6C6.4 9.7 4.6 12.5 4 16Z" /><path d="M8.5 11.5 4 16" /></svg>
@@ -287,6 +294,7 @@
           <button type="button" class="player-btn" id="player-stop" title="停止" aria-label="停止">■</button>
         </div>
         <div class="branch-note" id="branch-note" hidden></div>
+        <div class="branch-note draft-writers" id="draft-writers" hidden></div>
         <div class="direct-tip" id="direct-tip" hidden>
           <span>目前还没有角色卡，建议导入或创建角色卡后进行游玩~</span>
           <span class="direct-tip-actions">
@@ -455,6 +463,8 @@
         <label class="check-row"><input type="checkbox" name="statePresent"> 变量很多时，只发在场角色的变量</label>
         <p class="hint">角色很多、每人一组变量的卡，重发完整状态时把这几轮没出场的角色那几组省掉，只列出名字；谁出场了，下一轮补发他那一组。状态不长的卡不受影响。</p>
         <label class="check-row"><input type="checkbox" name="autoFillUpdate"> 模型漏写变量更新时自动补写</label>
+        <label class="check-row"><input type="checkbox" name="autoFillChoices"> 模型漏写行动选项时自动补写</label>
+        <p class="hint">用基础预设或视觉小说预设、开着「行动选项」时，回复结尾没写选项就马上补一次：只写这四项，正文不动，用写这条回复的模型和同样的上下文（命中缓存）。模型漏一次，后面几轮常跟着都不写，补上就能接上。</p>
         <label class="check-row"><input type="checkbox" name="autoContinue"> 回复写到输出上限时自动接着写</label>
         <p class="hint">模型写到单次输出的上限，回复断在中间时，从断开的地方接着写进同一条回复，最多两次，写完再算变量。每次多发一次请求。用供应商的模型时才有。</p>
       </div>
@@ -512,8 +522,17 @@
       </div>
       <div data-section="privacy">
         <div id="privacy-list" class="privacy-page"></div>
-        <label class="check-row"><input type="checkbox" name="cdnLibraries"> 加载酒馆助手脚本库（jsDelivr 等）</label>
+        <label class="check-row"><input type="checkbox" name="cdnLibraries"> 加载酒馆助手脚本库</label>
         <p class="hint">自动检查更新的开关在「更新」里。</p>
+        <p class="hint">创意工坊的开关在 设置 → 创意工坊。</p>
+      </div>
+      <!-- 创意工坊's own switches (server/workshop/): kept with the workshop, saved with the rest. -->
+      <div data-section="workshop">
+        <p class="hint" id="workshop-settings-note" hidden>打开过创意工坊、同意它的说明以后，这些开关才会用到。</p>
+        <label class="check-row"><input type="checkbox" name="workshopShow15"> 显示 15+ 内容</label>
+        <label class="check-row"><input type="checkbox" name="workshopReport"> 装好一个条目后匿名报一次装的次数（只有条目编号）</label>
+        <label class="check-row"><input type="checkbox" name="workshopCheckAtStart"> 启动时检查装过的条目有没有被下架（一天最多一次）</label>
+        <p class="hint">下架检查只在从工坊装过东西之后才会做。关掉后打开工坊时照样会看到最新的下架消息。18+ 内容在工坊的「源」里打开。</p>
       </div>
       <!-- The page's own language; app.js fills the choices and the name in the other language. -->
       <div data-section="reading">
@@ -558,6 +577,7 @@
       <nav class="preset-nav">
         <div class="preset-nav-head">
           <h2>预设</h2>
+          <button type="button" class="btn small ghost" data-workshop="preset" title="到工坊里找别人分享的预设">从工坊找</button>
           <label class="btn small" title="导入 SillyTavern 的 Chat Completion 预设 JSON">导入
             <input type="file" id="preset-import" accept=".json,application/json" multiple hidden>
           </label>
@@ -582,6 +602,7 @@
           <span class="row-actions">
             <button type="button" class="btn small" id="book-new" title="新建一本空的世界书">新建</button>
             <button type="button" class="btn small" id="book-novel" title="把一部小说或一份很长的设定分段读完，抽成一本世界书">从小说抽取</button>
+            <button type="button" class="btn small ghost" data-workshop="worldbook" title="到工坊里找别人分享的世界书">从工坊找</button>
             <label class="btn small" title="导入 SillyTavern 的世界书 JSON">导入
               <input type="file" id="book-import" accept=".json,application/json" multiple hidden>
             </label>
@@ -606,6 +627,7 @@
           <h2>正则</h2>
           <span class="row-actions">
             <button type="button" class="btn small" id="regex-new" title="新建一个正则集：挂到哪些角色卡上，就只对那几张卡生效">新建</button>
+            <button type="button" class="btn small ghost" data-workshop="regex" title="到工坊里找别人分享的正则集">从工坊找</button>
             <label class="btn small" title="导入 SillyTavern 导出的正则（.json，或装着它们的 .zip 压缩包），放进选中的这一组（选中的不能改时放进全局）">导入
               <input type="file" id="regex-import" accept=".json,.zip,application/json,application/zip,application/x-zip-compressed" multiple hidden>
             </label>
@@ -631,6 +653,7 @@
           <span class="row-actions">
             <button type="button" class="btn small" id="persona-library" title="应用自带的长版文风，加入列表后可以自己改" hidden>内置文风</button>
             <button type="button" class="btn small" id="persona-new">新建</button>
+            <button type="button" class="btn small ghost" id="persona-workshop" data-workshop="persona" title="到工坊里找别人分享的文风" hidden>从工坊找</button>
             <label class="btn small" id="persona-import-label">导入
               <input type="file" id="persona-import" accept=".json,.txt,.md,application/json,text/plain,text/markdown" multiple hidden>
             </label>
@@ -680,6 +703,8 @@
     <form method="dialog" id="media-form"></form>
   </dialog>
 
+  <!-- 工坊 (workshop.js): filled in by script. -->
+  <dialog id="workshop-dialog" class="dialog forge-dialog workshop-dialog" aria-label="工坊"></dialog>
   <!-- 创作角色卡 (forge.js): filled in by script. -->
   <dialog id="forge-dialog" class="dialog forge-dialog" aria-label="创作角色卡"></dialog>
   <!-- 修改角色卡 (web/card-edit.js), from the card list's ⋯ -->

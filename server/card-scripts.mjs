@@ -21,21 +21,25 @@
 // 'global', id, name, prefix (before its scripts' names in a chat's storage) }.
 import { readFileSync } from 'node:fs'
 import { readFile, stat, writeFile } from 'node:fs/promises'
+import { writeJson } from './store.mjs'
 import path from 'node:path'
 import { shouldInterruptAfterDeadline } from 'quickjs-emscripten'
 import { sandboxEngine } from './template.mjs'
 import { createZ } from './schema-z.mjs'
 import { createLodash } from './sandbox-lodash.mjs'
+import { browserBasics } from './sandbox-web.mjs'
 import { helperScriptsOf } from './schema.mjs'
-import { helperSummary } from './helper-scripts.mjs'
+import { codeButtons, helperSummary } from './helper-scripts.mjs'
 import { presetPermissions, scriptsAsSwitched } from './preset-scripts.mjs'
-import { globalPermissionOf } from './global-scripts.mjs'
+import { globalPermissionOf, gonePluginsOf, pluginPermissionOf } from './global-scripts.mjs'
+import { pluginsOf } from './plugins.mjs'
 import { msg } from './i18n.mjs'
 import { rawOfPicture } from './cards.mjs'
 import { applyCommands, applyStateUpdates, readUpdates } from './state.mjs'
 import { bookByName, bookNames, chatBooks, thEntry, withChatChanges, writeChatBook } from './frames.mjs'
 import { injectPrompts, uninjectPrompts } from './injections.mjs'
-import { IFRAME_EVENTS, MVU_EVENTS, TAVERN_EVENTS, isHostEvent, olderLorebooks, runsOnPage } from '../web/shared/th-api.js'
+import { writerOf } from '../web/shared/regex.js'
+import { IFRAME_EVENTS, MVU_EVENTS, TAVERN_EVENTS, isHostEvent, olderLorebooks, runsOnPage, sandboxNeed } from '../web/shared/th-api.js'
 
 export { MVU_EVENTS, TAVERN_EVENTS }
 
@@ -75,6 +79,9 @@ function stateOf(data, before) {
 
 let report = () => {}
 
+// What a plugin may do (workshop/scan.mjs ABILITIES), as its refusals name it.
+const ABILITY_WORDS = () => ({ vars: msg`改变量`, book: msg`改设定和正则`, inject: msg`给模型加指示`, audio: msg`播放声音`, model: msg`调用模型` })
+
 /** `fn(script, message)` when a card's script cannot load or fails (the error log, server/http.mjs). */
 export function onCardScriptProblem(fn) {
   report = fn
@@ -93,7 +100,7 @@ function hookScriptsFrom(scripts) {
     .map((script, i) => ({ script, info: kinds[i] }))
     .filter(({ script, info }) => info?.kind === 'hooks' && info.on && typeof script.content === 'string')
     .filter(({ script }) => (room -= script.content.length) >= 0)
-    .map(({ script, info }) => ({ name: info.name || 'script', content: script.content }))
+    .map(({ script, info }) => ({ name: info.name || 'script', content: script.content, ...(script.plugin ? { plugin: String(script.plugin) } : {}) }))
 }
 
 /**
@@ -101,6 +108,11 @@ function hookScriptsFrom(scripts) {
  * events }], server: [{ script, name }] }. Every enabled script that does not run here goes to the page, which starts
  * them all when the chat opens, as SillyTavern does (web/card-scripts.js).
  */
+// A script listed (helperSummary, kept from when it was read in) that may give the bar something: one run on the page, one
+// with buttons, or one whose code puts buttons up (read from its code since 2026-12-06: a list kept from before has not
+// those names, but has the use).
+const mayHaveButtons = item => runsOnPage(item) || Boolean(item.buttons?.length) || Boolean(item.uses?.includes('buttons'))
+
 function buttonsFrom(extensions) {
   return buttonsFromScripts(helperScriptsOf(extensions))
 }
@@ -108,19 +120,47 @@ function buttonsFrom(extensions) {
 function buttonsFromScripts(scripts) {
   const kinds = helperSummary(scripts)
   const value = { page: [], server: [] }
+  // Two page scripts of one name: the second and on as 名字#2…, so each runs and keeps its own variables (the page keys
+  // them by owner and name). The first keeps its name, and what it saved.
+  const named = new Map()
+  const unique = name => {
+    const n = (named.get(name) ?? 0) + 1
+    named.set(name, n)
+    return n === 1 ? name : `${name}#${n}`
+  }
   scripts.forEach((script, i) => {
     const info = kinds[i]
     if (!info?.on) return
-    if (info.kind === 'hooks') value.server.push(...info.buttons.map(name => ({ script: info.name, name })))
+    // A plugin's say whose they are: the page shows them only when its plugin declared buttons, as with the page's below.
+    if (info.kind === 'hooks') value.server.push(...info.buttons.map(name => ({ script: info.name, name, ...(script.plugin ? { plugin: String(script.plugin) } : {}) })))
     else if (runsOnPage(info) && typeof script.content === 'string' && script.content.length <= MAX_PAGE_SOURCE) {
       // The names it listens for, as written in its code: a button hidden from the bar, an event a card's frame emits.
       const events = [...new Set([...script.content.matchAll(LISTENED)].map(match => match[2]).filter(name => !isHostEvent(name)))]
       // Its own variables as its author shipped them (getVariables({ type: 'script' }) starts from these).
       const data = isObject(script.data) && JSON.stringify(script.data).length <= MAX_SCRIPT_DATA ? script.data : {}
-      value.page.push({ name: info.name, content: script.content, remote: info.remote === true, buttons: info.buttons, events, data })
+      // Its id as Tavern Helper gave it (getScriptId() answers it; a script tags what it puts on the page with it).
+      const id = typeof script.id === 'string' ? script.id.slice(0, 80) : ''
+      // A plugin's (plugins.mjs) says so: the page holds it to what its plugin may do.
+      value.page.push({ name: unique(info.name), id, content: script.content, remote: info.remote === true, buttons: info.buttons, events, data, ...(script.plugin ? { plugin: String(script.plugin) } : {}) })
     }
   })
   return value
+}
+
+/**
+ * A JSON card imported before its scripts were kept (only the buttons it had then): its scripts as near as they can be
+ * made again, once. The page's and the server's scripts are kept whole, so the names their code writes come back whole;
+ * a name only in a script's settings was kept as it was shown then (cut at 30 characters, spaces squeezed), and stays so.
+ */
+function helpersOfOldList(saved) {
+  const shown = name => String(name ?? '').replace(/[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, '').replace(/\s+/g, ' ').trim().slice(0, 30)
+  const set = (content, names) => {
+    const written = codeButtons(content)
+    return { enabled: true, buttons: (names ?? []).filter(name => !written.some(full => shown(full) === name)).map(name => ({ name, visible: true })) }
+  }
+  const page = (saved.buttons?.page ?? []).map(entry => ({ type: 'script', enabled: true, name: entry.name, id: entry.name, content: String(entry.content ?? ''), data: entry.data ?? {}, button: set(entry.content, entry.buttons), ...(entry.plugin ? { plugin: entry.plugin } : {}) }))
+  const server = (saved.scripts ?? []).map(entry => ({ type: 'script', enabled: true, name: entry.name, id: entry.name, content: String(entry.content ?? ''), button: set(entry.content, (saved.buttons?.server ?? []).filter(one => one.script === entry.name).map(one => one.name)) }))
+  return [...server, ...page]
 }
 
 // ─── Inside the sandbox ─────────────────────────────────────────────────
@@ -146,8 +186,6 @@ function sandboxSide() {
     if (level === 'error') errors.push(text.slice(0, 300))
   }
   g.console = { log() {}, info() {}, debug() {}, trace() {}, group() {}, groupEnd() {}, groupCollapsed() {}, table() {}, warn: (...a) => say('warn', a), error: (...a) => say('error', a) }
-  g.structuredClone = value => clone(value)
-  g.queueMicrotask = fn => Promise.resolve().then(fn)
   g.window = g
   g.self = g
   g.parent = g
@@ -707,7 +745,8 @@ function sandboxSide() {
   g.__errors = () => JSON.stringify(errors.splice(0))
 }
 
-const PRELUDE = `globalThis.__olderLorebooks = (${olderLorebooks}); globalThis.__events = ${JSON.stringify({ tavern: TAVERN_EVENTS, iframe: IFRAME_EVENTS, mvu: MVU_EVENTS })}; globalThis._ = (${createLodash})(); globalThis.lodash = globalThis._; globalThis.z = (${createZ})(); (${sandboxSide})()`
+// Exported for the test that runs it (plugin-needs-scan): what each function asks of the server.
+export const PRELUDE = `;(${browserBasics})(); globalThis.__olderLorebooks = (${olderLorebooks}); globalThis.__events = ${JSON.stringify({ tavern: TAVERN_EVENTS, iframe: IFRAME_EVENTS, mvu: MVU_EVENTS })}; globalThis._ = (${createLodash})(); globalThis.lodash = globalThis._; globalThis.z = (${createZ})(); (${sandboxSide})()`
 
 // The page's slash command runner, as it is (it has no imports).
 const STSCRIPT = readFileSync(new URL('../web/stscript.js', import.meta.url), 'utf8')
@@ -801,6 +840,17 @@ function createCardScripts(store) {
 
   // ─── Which scripts a card has ───
   const fileOf = cardId => path.join(store.dirs.cards, cardId, 'hook-scripts.json')
+  // Each card's file read and written one change after another (an import, a migration, a picture read again), each write
+  // whole to a file of its own and renamed over (store.mjs writeJson): the reviewer's 第 7 条 on 838d06d.
+  const fileTurns = new Map()
+  const inFileTurn = (cardId, job) => {
+    const run = (fileTurns.get(cardId) ?? Promise.resolve()).catch(() => {}).then(job)
+    const settled = run.catch(() => {})
+    fileTurns.set(cardId, settled)
+    settled.then(() => fileTurns.get(cardId) === settled && fileTurns.delete(cardId))
+    return run
+  }
+  const readSaved = cardId => readFile(fileOf(cardId), 'utf8').then(JSON.parse).catch(() => null)
 
   /**
    * A card's scripts that run here, from its picture (kept beside the card until the picture changes), or as it was
@@ -813,19 +863,32 @@ function createCardScripts(store) {
     const picture = card.hasAvatar ? store.avatarPath(card.id) : null
     const info = picture ? await stat(picture).catch(() => null) : null
     const sign = info ? `${info.size}:${Math.round(info.mtimeMs)}` : ''
-    const saved = await readFile(fileOf(card.id), 'utf8').then(JSON.parse).catch(() => null)
-    if (saved && Array.isArray(saved.scripts) && (saved.sign === sign || (saved.imported && !sign))) return saved.scripts
-    if (!info) return saved?.scripts ?? []
-    const raw = rawOfPicture(await readFile(picture).catch(() => null))
-    const scripts = hookScriptsOf((raw?.data ?? raw)?.extensions)
-    // An imported card's own list stays when the picture set since carries no scripts at all.
-    const kept = !scripts.length && saved?.imported && !helperScriptsOf((raw?.data ?? raw)?.extensions).length ? saved.scripts : scripts
-    await writeFile(fileOf(card.id), JSON.stringify({ sign, scripts: kept, ...(kept === saved?.scripts ? { imported: true } : {}) })).catch(() => {})
-    return kept
+    return inFileTurn(card.id, async () => {
+      const saved = await readSaved(card.id)
+      if (saved && Array.isArray(saved.scripts) && (saved.sign === sign || (saved.imported && !sign))) return saved.scripts
+      if (!info) return saved?.scripts ?? []
+      const raw = rawOfPicture(await readFile(picture).catch(() => null))
+      const scripts = hookScriptsOf((raw?.data ?? raw)?.extensions)
+      // An imported card's own list stays when the picture set since carries no scripts at all.
+      const kept = !scripts.length && saved?.imported && !helperScriptsOf((raw?.data ?? raw)?.extensions).length ? saved.scripts : scripts
+      await writeJson(fileOf(card.id), { sign, scripts: kept, ...(kept === saved?.scripts ? { imported: true } : {}) }).catch(() => {})
+      return kept
+    })
   }
+
+  // A card held by the workshop for now (useHeld): none of its scripts run, no buttons.
+  let heldBy = async () => false
+  // Not known (the workshop's lists not read): held, as the page holds them (the reviewer's L6 on 153d2cf).
+  const isHeld = cardId => heldBy(cardId).then(Boolean, () => true)
 
   // 脚本按钮, by card: { sign, value } (read from the picture again when it changes).
   const buttonLists = new Map()
+  // Each card's scripts as kept, counted up by every import (remember): a list read before one is not kept after it
+  // (the reviewer's 第 10 条 on 1328aa4: read at the same time, the old buttons were kept once it had cleared them).
+  const generations = new Map()
+  const keepButtons = (cardId, generation, entry) => {
+    if ((generations.get(cardId) ?? 0) === generation) buttonLists.set(cardId, entry)
+  }
 
   /**
    * A card's scripts with buttons of their own (脚本按钮 above the input box, web/card-scripts.js), its picture read once
@@ -834,28 +897,50 @@ function createCardScripts(store) {
    */
   async function buttonsOf(card) {
     const none = { page: [], server: [] }
-    if (!card || card.direct || !(card.helperScripts > 0)) return none
-    if (Array.isArray(card.helperList) && !card.helperList.some(item => item.on && (item.buttons?.length || runsOnPage(item)))) return none
+    if (!card || card.direct || !(card.helperScripts > 0) || card.scriptsOff === true || (await isHeld(card.id))) return none
+    if (Array.isArray(card.helperList) && !card.helperList.some(item => item.on && mayHaveButtons(item))) return none
+    const generation = generations.get(card.id) ?? 0
     const info = card.hasAvatar ? await stat(store.avatarPath(card.id)).catch(() => null) : null
-    // A card without a picture (imported from a JSON): as it was imported.
-    if (!info) return (await readFile(fileOf(card.id), 'utf8').then(JSON.parse).catch(() => null))?.buttons ?? none
+    // A card without a picture (imported from a JSON): from its scripts as they were imported, read again each time, so
+    // a change in how buttons are read reaches it too (the reviewer's 第 6 条 on 5233e11: names kept whole).
+    if (!info) {
+      const kept = buttonLists.get(card.id)
+      if (kept?.sign === 'json') return kept.value
+      const helpers = await inFileTurn(card.id, async () => {
+        const saved = await readSaved(card.id)
+        if (!saved) return null
+        if (Array.isArray(saved.helpers)) return saved.helpers
+        const made = helpersOfOldList(saved)
+        await writeJson(fileOf(card.id), { ...saved, helpers: made }).catch(() => {})
+        return made
+      })
+      if (!helpers) return none
+      const value = buttonsFromScripts(helpers)
+      keepButtons(card.id, generation, { sign: 'json', value })
+      return value
+    }
     const sign = `${info.size}:${Math.round(info.mtimeMs)}`
     const kept = buttonLists.get(card.id)
     if (kept?.sign === sign) return kept.value
     const raw = rawOfPicture(await readFile(store.avatarPath(card.id)).catch(() => null))
     const value = buttonsFrom((raw?.data ?? raw)?.extensions)
-    buttonLists.set(card.id, { sign, value })
+    keepButtons(card.id, generation, { sign, value })
     return value
   }
 
-  /** A card just imported from `raw` (its SillyTavern JSON): its scripts kept now, a JSON card's included. */
+  /**
+   * A card just imported from `raw` (its SillyTavern JSON): its scripts kept now, a JSON card's included. `helpers`: its
+   * Tavern Helper scripts as they came, from which its buttons are read (buttonsOf).
+   */
   async function remember(cardId, raw) {
     const extensions = (raw?.data ?? raw)?.extensions
     const scripts = hookScriptsOf(extensions)
-    const buttons = buttonsFrom(extensions)
+    const helpers = helperScriptsOf(extensions)
+    const buttons = buttonsFromScripts(helpers)
     close(cardId)
+    generations.set(cardId, (generations.get(cardId) ?? 0) + 1)
     buttonLists.delete(cardId)
-    await writeFile(fileOf(cardId), JSON.stringify({ sign: '', ...(scripts.length || buttons.page.length || buttons.server.length ? { imported: true } : {}), scripts, buttons })).catch(() => {})
+    await inFileTurn(cardId, () => writeJson(fileOf(cardId), { sign: '', ...(scripts.length || buttons.page.length || buttons.server.length ? { imported: true } : {}), scripts, buttons, helpers }).catch(() => {}))
   }
 
   // ─── Sandboxes ───
@@ -887,9 +972,22 @@ function createCardScripts(store) {
     while (sandboxes.size > WARM_MAX) close(sandboxes.keys().next().value)
   }
 
+  // What each call a script makes here needs of a plugin's list (plugins.mjs) is sandboxNeed (shared/th-api.js, which
+  // the workshop's scan reads too): a plugin's script may do only what its plugin declared; what else it tries fails,
+  // and the error log says which plugin and what.
+  function mayDo(box, script, need) {
+    if (!script.allowed || script.allowed.has(need)) return
+    const text = msg`插件「${script.plugin}」没有声明「${ABILITY_WORDS()[need] ?? need}」，脚本「${script.name}」这样做被拦下了`
+    if (box.active) box.active.notes.push({ script: script.name, level: 'warning', text })
+    report(logName(box.owner, script.name), text)
+    throw new Error(text)
+  }
+
   /** What a script asks of the server while an event runs (`box.active`: the chat it is about). */
   function hostCall(box, script, op, data) {
     const active = box.active
+    const need = sandboxNeed(op, data)
+    if (need) mayDo(box, script, need)
     if (op === 'note') {
       if (active) active.notes.push({ script: script.name, level: String(data?.level ?? 'info'), text: String(data?.text ?? ''), ...(isObject(data?.audio) ? { audio: data.audio } : {}) })
       return null
@@ -899,7 +997,10 @@ function createCardScripts(store) {
       if (!active?.regexes) return op === 'regex.format' ? String(data?.text ?? '') : null
       if (op === 'regex.get') return active.regexes.get(data?.option)
       if (op === 'regex.format') return active.regexes.format(data?.text, data?.source, data?.destination, data?.depth)
-      active.regexes.replace(data?.list, data?.option)
+      // A plugin's replacement carries it (专门复核 W1): what it adds or changes is the workshop's until trusted.
+      const by = script.pluginId && active.prints?.has(script.pluginId) ? `plugin:${script.pluginId}` : null
+      if (by) active.writers?.add(by)
+      active.regexes.replace(data?.list, data?.option, { by })
       return null
     }
     if (op === 'inject' || op === 'uninject') {
@@ -932,8 +1033,10 @@ function createCardScripts(store) {
     const active = box.active
     if (op !== 'generate') throw new Error(`不认识的操作 ${op}`)
     if (!active) throw new Error(msg`这时没有对话，调用不了模型`)
+    mayDo(box, script, sandboxNeed(op, data))
     const { owner } = box
-    if (!(await mayCallModel(owner, script.name))) {
+    // A plugin's scripts are asked and allowed as the plugin, all together.
+    if (!(await mayCallModel(owner, script.name, script.pluginId))) {
       active.notes.push({ script: script.name, level: 'warning', text: owner.kind === 'global'
         ? msg`全局脚本「${script.name}」想调用模型，没有被允许：在 设置 → 写作 → 酒馆助手脚本 里这个脚本的「权限」里可以允许`
         : owner.kind === 'preset'
@@ -950,8 +1053,10 @@ function createCardScripts(store) {
   }
 
   /** What the player lets an owner's scripts call the model: a card's in 检查这张卡, a preset's or the global ones' in their 脚本权限. */
-  async function mayCallModel(owner, name = '') {
-    // A global script by its own answer: one allowed does not make the others allowed.
+  async function mayCallModel(owner, name = '', pluginId = null) {
+    // A plugin's scripts by the plugin's answer, kept by its id (the reviewer's 6 on 51e5c05: by its name, a script of
+    // that name shared it); a global script by its own: one allowed does not make the others allowed.
+    if (owner.kind === 'global' && pluginId) return pluginPermissionOf(await store.getGlobalScripts(), pluginId).generate === 'allow'
     if (owner.kind === 'global') return globalPermissionOf(await store.getGlobalScripts(), name).generate === 'allow'
     if (owner.kind === 'preset') return presetPermissions(await store.getPreset(owner.id).catch(() => null)).generate === 'allow'
     return (await permissions(owner.id)).model
@@ -969,7 +1074,8 @@ function createCardScripts(store) {
     const box = { owner, sign, runtime, scripts: [], timer: null, active: null, queue: Promise.resolve(), pending: new Set(), books: scripts.some(s => /Worldbook|Lorebook/.test(s.content)), regexes: scripts.some(s => /TavernRegex/.test(s.content)) }
     for (const source of scripts) {
       const vm = runtime.newContext()
-      const script = { name: source.name, vm, broken: false, listens: new Set() }
+      // A plugin's script: what its plugin may do (a Set), and the plugin's name; null for any other.
+      const script = { name: source.name, vm, broken: false, listens: new Set(), allowed: Array.isArray(source.allowed) ? new Set(source.allowed) : null, plugin: source.pluginName ?? null, pluginId: source.plugin ? String(source.plugin) : null }
       box.scripts.push(script)
       try {
         const fn = vm.newFunction('__host', (opHandle, dataHandle) => {
@@ -1035,6 +1141,12 @@ function createCardScripts(store) {
 
   /** The card's sandbox, opened when it has scripts that run here; null for a card without (nearly all). */
   async function sandboxOf(card) {
+    // 脚本 off (the card's ⋯, or a malicious 下架 from the workshop), or held by the workshop for now (from 深渊区 while it
+    // is not open, 18+ with 成人内容 off: useHeld): none of its scripts runs here.
+    if (card?.scriptsOff === true || (card && (await isHeld(card.id)))) {
+      close(card.id)
+      return null
+    }
     const scripts = await scriptsOf(card)
     if (!scripts.length) {
       close(card?.id)
@@ -1103,9 +1215,20 @@ function createCardScripts(store) {
     const meta = await store.getGlobalScripts()
     if (!meta.helperList.some(item => item.on && wanted(item))) return null
     const sign = `${await store.globalScriptsSign()}|${meta.helperList.map(item => (item.on ? 1 : 0)).join('')}`
-    if (globalRead?.sign !== sign) {
+    const plugins = pluginsOf(meta)
+    const pluginSign = JSON.stringify(plugins.map(plugin => [plugin.id, plugin.name, plugin.uses]))
+    if (globalRead?.sign !== `${sign}|${pluginSign}`) {
       const scripts = scriptsAsSwitched(meta, await store.getGlobalScriptTexts())
-      globalRead = { sign, hooks: hookScriptsFrom(scripts), buttons: buttonsFromScripts(scripts) }
+      const byId = new Map(plugins.map(plugin => [plugin.id, plugin]))
+      // A plugin's scripts carry what it may do (and a plugin since gone, nothing).
+      const ofPlugin = script => (script.plugin ? { allowed: byId.get(script.plugin)?.uses ?? [], pluginName: byId.get(script.plugin)?.name ?? script.plugin } : {})
+      const buttons = buttonsFromScripts(scripts)
+      // A plugin that did not declare buttons shows none.
+      buttons.server = buttons.server.filter(button => {
+        const script = scripts.find(one => one.name === button.script)
+        return !script?.plugin || byId.get(script.plugin)?.uses.includes('buttons')
+      })
+      globalRead = { sign: `${sign}|${pluginSign}`, hooks: hookScriptsFrom(scripts).map(hook => ({ ...hook, ...ofPlugin(hook) })), buttons }
     }
     return globalRead
   }
@@ -1118,7 +1241,7 @@ function createCardScripts(store) {
       close(key)
       return null
     }
-    const sign = found.hooks.map(s => `${s.name}:${s.content.length}:${hash(s.content)}`).join('|')
+    const sign = found.hooks.map(s => `${s.name}:${s.content.length}:${hash(s.content)}:${s.allowed ? s.allowed.join(',') : '*'}`).join('|')
     let box = sandboxes.get(key)
     if (box && box.sign !== sign) {
       close(key)
@@ -1191,11 +1314,38 @@ function createCardScripts(store) {
     const { card, chat } = ctx
     const settings = await store.getSettings()
     const books = box.books ? await bookBases(card, chat, settings) : null
-    const regexes = box.regexes ? await (await import('./chats.mjs')).chatRegexes(store, chat) : null
-    box.active = { card, chat, books, regexes, notes: ctx.notes ?? [], prefix: false, changed: false, signal: ctx.signal ?? new AbortController().signal }
+    const chats = await import('./chats.mjs')
+    const regexes = box.regexes ? await chats.chatRegexes(store, chat) : null
+    // The plugins from the workshop: only what they write is held (第九次复核 X3).
+    const prints = await chats.workshopPluginPrints()
+    const globalsBy = new Set()
+    // Every plugin from the workshop that wrote here, kept with its file (第十次复核 Y2): what it wrote stays held once
+    // it is uninstalled, and can still be trusted by that file.
+    const writers = new Set()
+    box.active = { card, chat, books, regexes, prints, writers, notes: ctx.notes ?? [], prefix: false, changed: false, signal: ctx.signal ?? new AbortController().signal }
     // A preset's scripts keep theirs apart from the card's of the same name.
     const storeKey = name => `${box.owner.prefix}${name}`
-    const storageOf = name => structuredClone(chat.scriptStorage?.[storeKey(name)] ?? { local: {}, vars: {} })
+    // A plugin's script keeps its under its plugin's id, never under its name alone: a script of the player's named so
+    // after the plugin is gone does not find it (the reviewer's 2 on the release-p0 merge). Its keys start with a NUL
+    // no script's name has (preset-scripts.mjs keptScripts), so no script of the player's (one named 「plugin/…」 say)
+    // meets them. What it kept under its name before is taken the first time it runs here, and moved.
+    const pluginSpace = `${box.owner.prefix}\u0000plugin/`
+    const keyOf = script => (script.pluginId ? `${pluginSpace}${script.pluginId}/${script.name}` : storeKey(script.name))
+    const storageOf = script => structuredClone(chat.scriptStorage?.[keyOf(script)] ?? (script.pluginId ? chat.scriptStorage?.[storeKey(script.name)] : undefined) ?? { local: {}, vars: {} })
+    // What plugins no longer here kept on this chat goes before any script reads (uninstalled: their storage with them),
+    // and what one uninstalled lately kept under its name before, unless a script of the player's has that name now.
+    if (box.owner.kind === 'global' && chat.scriptStorage && Object.keys(chat.scriptStorage).length) {
+      const meta = await store.getGlobalScripts()
+      const here = new Set(pluginsOf(meta).map(plugin => String(plugin.id)))
+      const gone = gonePluginsOf(meta)
+      const names = new Set(meta.helperList.map(item => item.name))
+      const kept = Object.fromEntries(Object.entries(chat.scriptStorage).filter(([key]) => {
+        if (key.startsWith(pluginSpace)) return here.has(key.slice(pluginSpace.length).split('/')[0])
+        const name = key.startsWith(box.owner.prefix) ? key.slice(box.owner.prefix.length) : ''
+        return !(gone.some(one => name.startsWith(`${one.name}/`)) && !names.has(name))
+      }))
+      if (Object.keys(kept).length !== Object.keys(chat.scriptStorage).length) chat.scriptStorage = kept
+    }
     let current = ctx.current
     let chatVars = structuredClone(chat.frameVars ?? {})
     let globalVars = structuredClone(settings.globalVars ?? {})
@@ -1207,7 +1357,7 @@ function createCardScripts(store) {
     try {
       for (const script of listening) {
         const { vm } = script
-        const payload = vm.newString(JSON.stringify({ type, args, currentAt: ctx.currentAt ?? null, current, messages, lastId, chatVars, globalVars, storage: storageOf(script.name), names, books: bookList, chatId: chat.id ?? '' }))
+        const payload = vm.newString(JSON.stringify({ type, args, currentAt: ctx.currentAt ?? null, current, messages, lastId, chatVars, globalVars, storage: storageOf(script), names, books: bookList, chatId: chat.id ?? '' }))
         vm.setProp(vm.global, '__payload', payload)
         payload.dispose()
         try {
@@ -1216,13 +1366,35 @@ function createCardScripts(store) {
           const done = await settleWaiting(vm, box.runtime, box, () => evalJson(vm, 'typeof __result === "string"'))
           if (!done) throw new Error('事件处理没有结束（在等联网或别的这里没有的东西）')
           const out = evalJson(vm, '__result')
-          args = out.args
-          current = out.current
-          chatVars = out.chatVars
-          globalVars = out.globalVars
-          if (JSON.stringify(out.storage) !== JSON.stringify(storageOf(script.name))) {
-            const next = { ...(chat.scriptStorage ?? {}), [storeKey(script.name)]: out.storage }
+          // A plugin that did not declare 改变量 changes none: what it changed is dropped, and the log says so.
+          const same = (a, b) => JSON.stringify(a) === JSON.stringify(b)
+          const varsHeld = script.allowed && !script.allowed.has('vars') && !(same(out.args, args) && same(out.current, current) && same(out.chatVars, chatVars) && same(out.globalVars, globalVars))
+          if (varsHeld) {
+            const text = msg`插件「${script.plugin}」没有声明「${ABILITY_WORDS().vars}」，脚本「${script.name}」改的变量没有保存`
+            box.active.notes.push({ script: script.name, level: 'warning', text })
+            report(logName(box.owner, script.name), text)
+          } else {
+            // A plugin that changed them: kept on the chat (专门复核 W1; its pages are held until the player trusts it).
+            const wrote = !(same(out.args, args) && same(out.current, current) && same(out.chatVars, chatVars) && same(out.globalVars, globalVars))
+            const by = script.pluginId && prints.has(script.pluginId) ? writerOf(`plugin:${script.pluginId}`) : null
+            if (wrote && by) {
+              chat.pluginVars = [...new Set([...(chat.pluginVars ?? []), by])].slice(-20)
+              writers.add(by)
+            }
+            // The app's global variables: every chat may show them, so it is kept app-wide, not on this chat (第九次复核 X2).
+            if (by && !same(out.globalVars, globalVars)) globalsBy.add(by)
+            args = out.args
+            current = out.current
+            chatVars = out.chatVars
+            globalVars = out.globalVars
+          }
+          if (JSON.stringify(out.storage) !== JSON.stringify(storageOf(script)) || (script.pluginId && chat.scriptStorage?.[storeKey(script.name)] !== undefined)) {
+            const next = { ...(chat.scriptStorage ?? {}), [keyOf(script)]: out.storage }
+            // A plugin's, under its name from before: moved, not kept twice.
+            if (script.pluginId) delete next[storeKey(script.name)]
             if (JSON.stringify(next).length <= STORAGE_MAX) chat.scriptStorage = next
+            // Not kept: said in 错误日志, not dropped without a word (the plugin guide's finding, 2026-12-06).
+            else report(logName(box.owner, script.name), msg`脚本存的东西超过这个对话的上限（${Math.round(STORAGE_MAX / 1000)} 千字），这次没存进去`)
           }
           if (out.errors.length) report(logName(box.owner, script.name), out.errors.join('；'))
         } catch (error) {
@@ -1236,6 +1408,7 @@ function createCardScripts(store) {
       box.active = null
       if (JSON.stringify(chatVars) !== before.chatVars && JSON.stringify(chatVars).length <= 200_000) chat.frameVars = chatVars
       if (JSON.stringify(globalVars) !== before.globalVars) await store.updateSettings(() => ({ globalVars })).catch(() => {})
+      for (const by of new Set([...writers, ...globalsBy])) await chats.workshopWriter(store, by, { globals: globalsBy.has(by), prints })
       if (active.prefix) ctx.onPrefix?.()
     }
     return { args, current }
@@ -1282,18 +1455,22 @@ function createCardScripts(store) {
     useModel(fn) {
       model = fn
     },
+    /** Whether a card's scripts are held by the workshop now: cardId → promise of a boolean (http.mjs). */
+    useHeld(fn) {
+      heldBy = fn
+    },
     close,
     closeAll: () => [...sandboxes.keys()].forEach(close),
 
     /** A preset's scripts with buttons of their own, as buttonsOf has a card's (read again when its file or a switch changes). */
     async presetButtonsOf(presetId) {
-      const found = await presetScripts(presetId, item => runsOnPage(item) || item.buttons?.length)
+      const found = await presetScripts(presetId, mayHaveButtons)
       return found?.buttons ?? { page: [], server: [] }
     },
 
     /** The global scripts with buttons of their own, or that run on the page, as presetButtonsOf has a preset's. */
     async globalButtonsOf() {
-      const found = await globalScripts(item => runsOnPage(item) || item.buttons?.length)
+      const found = await globalScripts(mayHaveButtons)
       return found?.buttons ?? { page: [], server: [] }
     },
 

@@ -1,0 +1,78 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://cicatavern.com/creator-kit/schema/preset.schema.json",
+  "title": "CicaTavern 预设",
+  "description": "preset.json（SillyTavern 格式）",
+  "type": "object",
+  "properties": {
+    "prompts": {
+      "description": "提示词",
+      "type": "array",
+      "items": {
+        "description": "一段提示词",
+        "type": "object",
+        "properties": {
+          "identifier": {
+            "description": "编号",
+            "type": "string"
+          },
+          "name": {
+            "description": "名字",
+            "type": "string"
+          },
+          "role": {
+            "description": "system、user 或 assistant",
+            "type": "string",
+            "enum": [
+              "system",
+              "user",
+              "assistant"
+            ]
+          },
+          "content": {
+            "description": "内容",
+            "type": "string"
+          }
+        },
+        "required": [
+          "identifier"
+        ]
+      }
+    },
+    "prompt_order": {
+      "description": "顺序和开关",
+      "type": "array",
+      "items": {
+        "description": "一组顺序",
+        "type": "object",
+        "properties": {
+          "character_id": {
+            "description": "100001 是 SillyTavern 通用的那组",
+            "type": "integer"
+          },
+          "order": {
+            "description": "顺序",
+            "type": "array",
+            "items": {
+              "description": "一项",
+              "type": "object",
+              "properties": {
+                "identifier": {
+                  "description": "编号",
+                  "type": "string"
+                },
+                "enabled": {
+                  "description": "开着",
+                  "type": "boolean"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "required": [
+    "prompts"
+  ]
+}

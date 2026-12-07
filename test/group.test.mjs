@@ -228,8 +228,9 @@ test('一键画: drawn one at a time from the 名册 picture, missing or all but
   await assert.rejects(stickers.draw(card.id, 'lx', 'missing'), /先给林雪画或上传立绘/)
   await mkdir(path.join(root, 'cards', card.id, 'roster'), { recursive: true })
   await writeFile(path.join(root, 'cards', card.id, 'roster', 'lx.png'), png)
+  // Up to 10 s: a slow CI runner (Windows, under load) took longer than 2 s to finish the queue.
   const settle = async () => {
-    for (let i = 0; i < 200; i++) {
+    for (let i = 0; i < 1000; i++) {
       const view = await stickers.view(card.id)
       if (!view.waiting) return view
       await new Promise(done => setTimeout(done, 10))

@@ -32,7 +32,7 @@ import { fileURLToPath } from 'node:url'
 import { appVersion } from '../edition.mjs'
 import { agentFor } from '../providers.mjs'
 import { compareVersions, FEED, LATEST_FILE, LATEST_KEY, latestFileUrl, MIRROR, mirrorLatestUrl, releaseInfo, REPO, SIGNATURE_FILE, trustedDownload, verifyLatest } from './release.mjs'
-import { canonical, checkRuntime, ensureFixed, fixedFor, inAppBundle, installBase, isInstall, otherInstalls, previousInstall, readJson, removeInstall, stageInstall, stageMacInstall, stateDir, writeJsonFile } from './install.mjs'
+import { canonical, checkRuntime, ensureFixed, fixedFor, fixedPath, inAppBundle, installBase, isInstall, isLink, otherInstalls, previousInstall, readJson, removeInstall, retargetShortcuts, stageInstall, stageMacInstall, stateDir, writeJsonFile } from './install.mjs'
 import { localize, msg } from '../i18n.mjs'
 
 const APP_ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..')
@@ -187,8 +187,29 @@ export function createUpdater({
   // stamps, or the Mac package with its runtime/node) keeps its state on disk; a
   // source checkout keeps it in memory rather than write into the tree.
   const persist = kind === 'apk' ? existsSync(path.join(root, 'stamp.txt')) : kind === 'mac' ? existsSync(path.join(root, 'runtime', 'node')) : kind === 'zip' && isInstall(root)
-  // The fixed CicaTavern folder beside the versions, a link to this one (install.mjs): made or moved here on start.
-  const fixedReady = persist && kind === 'zip' && platform === 'win32' ? ensureFixed(root, version).catch(() => null) : Promise.resolve(null)
+  // The fixed CicaTavern folder beside the versions, a link to this one (install.mjs): made or moved here on start,
+  // unless the player deleted it (fixedChoice).
+  const fixedReady = persist && kind === 'zip' && platform === 'win32' ? keepFixed().catch(() => null) : Promise.resolve(null)
+  // Whether the player took the fixed folder away, kept in the data folder (it outlasts the version folders): one we
+  // made and is gone now was deleted by them, and it is not made again, at start or at an update. A shortcut that went
+  // through it opens this folder again.
+  async function fixedChoice() {
+    const file = dataRoot ? path.join(dataRoot, 'fixed-folder.json') : null
+    return { file, note: file ? await readJson(file, {}) : {} }
+  }
+  async function keepFixed() {
+    const { file, note } = await fixedChoice()
+    if (note.declined) return ensureFixed(root, version, { make: false })
+    const link = fixedPath(root)
+    if (note.made && canonical(note.made) === canonical(link) && !isLink(link) && !existsSync(link)) {
+      if (file) await writeJsonFile(file, { ...note, declined: true }).catch(() => {})
+      await retargetShortcuts(link, root, { exe: path.join(root, 'CicaTavern.exe') }).catch(() => [])
+      return null
+    }
+    const made = await ensureFixed(root, version)
+    if (made && file && note.made !== made) await writeJsonFile(file, { ...note, made }).catch(() => {})
+    return made
+  }
   async function load() {
     if (saved) return saved
     saved = { autoCheck: true, checkedAt: 0, latest: null, error: null, skipped: null, staged: null, ...(persist ? await readJson(path.join(await stateFolder(), 'state.json'), {}) : {}) }
@@ -503,7 +524,7 @@ export function createUpdater({
     await rm(path.join(folder, 'result.json'), { force: true })
     job = { step: 'restarting', version: target.version, mode }
     try {
-      await spawnSwitch({ root, from, to: target, mode, relaunch: relaunch(), stateDir: folder, pid: process.pid })
+      await spawnSwitch({ root, from, to: target, mode, relaunch: relaunch(), stateDir: folder, pid: process.pid, noFixed: (await fixedChoice()).note.declined === true })
     } catch (error) {
       job = { step: 'error', error: msg`重启没能开始：${error.message}` }
       throw failure(500, job.error)
@@ -605,10 +626,12 @@ export function createUpdater({
 }
 
 /** Start bin/update-apply.mjs from this install, detached, so it outlives this server. */
-export function spawnApply({ root, from, to, mode, relaunch, stateDir: folder, pid }) {
+export function spawnApply({ root, from, to, mode, relaunch, stateDir: folder, pid, noFixed = false }) {
   const script = path.join(root, 'bin', 'update-apply.mjs')
   if (!existsSync(script)) return Promise.reject(new Error(msg`缺少 bin/update-apply.mjs`))
   const args = [script, '--from', from.path, '--to', to.path, '--version', to.version, '--from-version', from.version, '--mode', mode, '--pid', String(pid), '--state', folder]
+  // The player deleted the fixed folder: the switch makes none (bin/update-apply.mjs).
+  if (noFixed) args.push('--no-fixed')
   for (const [key, value] of Object.entries(relaunch)) {
     if (value !== undefined && value !== null && value !== '') args.push(`--relaunch-${key}`, String(value))
   }

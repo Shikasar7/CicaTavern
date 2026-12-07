@@ -14,7 +14,7 @@ import { isProviderRef, refLabel } from '../providers.mjs'
 import { helperScriptsOf } from '../schema.mjs'
 import { httpError, newId } from '../store.mjs'
 import { initialState } from '../worldbook.mjs'
-import { cleanPalette, cleanSkinCss, cleanStatusSpec } from '../../web/shared/status.js'
+import { cleanPalette, cleanSkin, cleanSkinCss, cleanStatusSpec } from '../../web/shared/status.js'
 import { getPath, splitPath } from '../../web/shared/vars.js'
 import { applyFinding, changedPieces, rebased, restorePieces, snapshot, staleChange, withEdits } from './check-apply.mjs'
 import { DEFAULT_FOCUS, checkRequest, cleanFocus, readCheck, restRequests, unreadable, vetSuggestions, withinPart } from './check-model.mjs'
@@ -375,6 +375,21 @@ export function createCheck({ store, load, save, serial, run, jobs, removeFile, 
       await run(session, 'check-skin', ctx => skinWork(ctx, cardId, asked))
       const fresh = await loadCheck(cardId)
       return skinView(fresh.card, fresh.session)
+    },
+
+    /**
+     * A look from 外观库 (looks.mjs) put in as the draft, as one a model wrote: the page draws, checks and wears it the
+     * same way, and it is in the card only once the bar is saved with it.
+     */
+    checkSkinPut(cardId, look) {
+      const skin = cleanSkin(look)
+      if (!skin) throw httpError(400, msg`这一套外观没有能用的样式`)
+      const palette = skin.base ? null : cleanPalette(look?.palette)
+      return change(cardId, (card, session) => {
+        session.skin = { ...skin, ...(palette ? { palette } : {}), at: new Date().toISOString(), model: msg`外观库` }
+        if (session.error?.kind === 'check-skin') session.error = null
+        return skinView(card, session)
+      })
     },
 
     /** The draft, not wanted: nothing of it is in the card. */

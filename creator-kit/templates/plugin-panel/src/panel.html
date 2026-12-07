@@ -1,0 +1,34 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  /* 应用不会把自己的配色传进来：背景和文字颜色自己写，深色主题下才看得清。 */
+  body { margin: 0; padding: 10px 12px; font: 13px/1.6 system-ui, sans-serif; color: #2b2b2b; background: #f6f5f1; }
+  .count { font-size: 28px; font-weight: 600; }
+  .hint { margin: 0; color: #777; }
+  button { margin-top: 6px; font: inherit; }
+</style>
+</head>
+<body>
+<p class="hint">这段对话已经聊了</p>
+<div><span id="count" class="count">0</span> 回合</div>
+<button id="reset" type="button">清零</button>
+<script>
+  const KEY = '回合计数'
+  const shown = document.getElementById('count')
+
+  // 打开时先读一次对话变量。
+  const saved = getVariables({ type: 'chat' })[KEY]
+  shown.textContent = String(Number(saved && saved.回合) || 0)
+
+  // 之后听脚本发来的新数字。
+  CicaTavern.plugin.onMessage(message => {
+    if (message && message.type === 'rounds') shown.textContent = String(message.value)
+  })
+
+  // 清零交给脚本去做，面板只负责显示。
+  document.getElementById('reset').onclick = () => CicaTavern.plugin.post({ type: 'reset' })
+</script>
+</body>
+</html>

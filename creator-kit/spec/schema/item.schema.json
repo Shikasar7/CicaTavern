@@ -1,0 +1,131 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://cicatavern.com/creator-kit/schema/item.schema.json",
+  "title": "CicaTavern 投稿时填的信息",
+  "description": "投稿信息",
+  "type": "object",
+  "properties": {
+    "slug": {
+      "description": "条目名：小写字母、数字和连字符；编号是「作者短名.条目名」，定了不改",
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]*$",
+      "maxLength": 48
+    },
+    "name": {
+      "description": "名字",
+      "type": "string",
+      "maxLength": 80
+    },
+    "summary": {
+      "description": "一句话简介",
+      "type": "string",
+      "maxLength": 200
+    },
+    "description": {
+      "description": "详细介绍",
+      "type": "string",
+      "maxLength": 2000
+    },
+    "version": {
+      "description": "版本号，写成 1.0.0；更新时要比上一版大",
+      "type": "string",
+      "pattern": "^\\d+\\.\\d+\\.\\d+"
+    },
+    "rating": {
+      "description": "分级",
+      "type": "string",
+      "enum": [
+        "all",
+        "15",
+        "18"
+      ]
+    },
+    "zone": {
+      "description": "分区：全年龄和 15+ 只能是 sfw；18+ 在 nsfw-all、nsfw-m、nsfw-f 里选一个。abyss（深渊区）暂未开放，选了会报 abyss-closed",
+      "type": "string",
+      "enum": [
+        "sfw",
+        "nsfw-all",
+        "nsfw-m",
+        "nsfw-f",
+        "abyss"
+      ]
+    },
+    "ratingWhy": {
+      "description": "分级理由",
+      "type": "array",
+      "maxItems": 6,
+      "items": {
+        "description": "理由",
+        "type": "string",
+        "maxLength": 20
+      }
+    },
+    "tags": {
+      "description": "标签",
+      "type": "array",
+      "maxItems": 8,
+      "items": {
+        "description": "标签",
+        "type": "string",
+        "maxLength": 20
+      }
+    },
+    "terms": {
+      "description": "许可",
+      "type": "object",
+      "properties": {
+        "repost": {
+          "description": "允许转载",
+          "type": "boolean"
+        },
+        "remix": {
+          "description": "允许改编（别人做 mod 要这一项）",
+          "type": "boolean"
+        },
+        "credit": {
+          "description": "转载、改编要署名",
+          "type": "boolean"
+        },
+        "source": {
+          "description": "来源：原创、同人（原作名）或获授权转载",
+          "type": "string",
+          "maxLength": 80
+        },
+        "basedOn": {
+          "description": "改编自哪个工坊条目",
+          "type": "string"
+        }
+      },
+      "required": [
+        "repost",
+        "remix",
+        "credit",
+        "source"
+      ]
+    },
+    "scriptsWhy": {
+      "description": "代码用到的能力各写一句为什么：send（自己发送）、model（调模型）、net（联网）",
+      "type": "object",
+      "additionalProperties": {
+        "description": "理由",
+        "type": "string",
+        "maxLength": 300
+      }
+    },
+    "changes": {
+      "description": "这次改了什么（更新时）",
+      "type": "string",
+      "maxLength": 600
+    }
+  },
+  "required": [
+    "slug",
+    "name",
+    "summary",
+    "version",
+    "rating",
+    "zone",
+    "terms"
+  ]
+}

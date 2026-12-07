@@ -1,0 +1,18 @@
+{
+  "format": "cicatavern-plugin",
+  "version": 1,
+  "name": "金币面板",
+  "description": "在右栏显示当前对话里的金币。",
+  "scripts": [
+    {
+      "name": "读金币",
+      "content": "CicaTavern.onSheet?.(sheet => CicaTavern.plugin.post?.({ gold: sheet?.money ?? 0 }))"
+    }
+  ],
+  "pages": {
+    "panel": {
+      "title": "金币",
+      "html": "<main><b id=\"gold\">0</b> 金币</main><script>CicaTavern.plugin.onMessage?.(data => { document.getElementById(\"gold\").textContent = data.gold })</script>"
+    }
+  }
+}

@@ -1,0 +1,95 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://cicatavern.com/creator-kit/schema/plugin.schema.json",
+  "title": "CicaTavern 插件",
+  "description": "plugin.json",
+  "type": "object",
+  "properties": {
+    "format": {
+      "description": "写 cicatavern-plugin",
+      "type": "string",
+      "const": "cicatavern-plugin"
+    },
+    "version": {
+      "description": "格式版本，写 1",
+      "type": "integer",
+      "const": 1
+    },
+    "name": {
+      "description": "插件名",
+      "type": "string",
+      "maxLength": 40
+    },
+    "about": {
+      "description": "一段说明",
+      "type": "string",
+      "maxLength": 1000
+    },
+    "scripts": {
+      "description": "脚本（酒馆助手脚本的格式：name、content）",
+      "type": "array",
+      "maxItems": 10,
+      "items": {
+        "description": "一段脚本",
+        "type": "object",
+        "properties": {
+          "name": {
+            "description": "名字",
+            "type": "string"
+          },
+          "content": {
+            "description": "代码",
+            "type": "string"
+          }
+        }
+      }
+    },
+    "pages": {
+      "description": "页面",
+      "type": "object",
+      "properties": {
+        "panel": {
+          "description": "右栏的面板",
+          "type": "object",
+          "properties": {
+            "title": {
+              "description": "标题",
+              "type": "string",
+              "maxLength": 30
+            },
+            "html": {
+              "description": "整页的 HTML（脚本写在里面）",
+              "type": "string",
+              "maxLength": 500000
+            }
+          },
+          "required": [
+            "html"
+          ]
+        },
+        "settings": {
+          "description": "设置页",
+          "type": "object",
+          "properties": {
+            "title": {
+              "description": "标题",
+              "type": "string",
+              "maxLength": 30
+            },
+            "html": {
+              "description": "整页的 HTML",
+              "type": "string",
+              "maxLength": 500000
+            }
+          },
+          "required": [
+            "html"
+          ]
+        }
+      }
+    }
+  },
+  "required": [
+    "format"
+  ]
+}

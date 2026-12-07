@@ -11,10 +11,11 @@
 // under the every-turn rules; only the paragraphs that change per turn
 // ({{lastUserMessage}}, dice, time) go into the turn's message. "turn" mode
 // sends all of them each turn, closest to SillyTavern but growing the history.
-import { normalizeScripts, withUniqueIds } from '../web/shared/regex.js'
+import { normalizeScripts, withoutMarks, withUniqueIds } from '../web/shared/regex.js'
 import { httpError, newId } from './store.mjs'
 import { replaceMacros } from './prompt.mjs'
 import { risuBlocks } from '../web/shared/risu.js'
+import { variableMacro } from '../web/shared/vars.js'
 import { msg } from './i18n.mjs'
 import { hasBasicFormat } from './basic.mjs'
 
@@ -37,7 +38,9 @@ export const PRESET_FORMAT = 'agent-tavern-preset'
  *   let them do is the player's, not the preset's: it stays here.
  */
 export function exportPreset(preset, scripts = []) {
-  const { scriptPermissions, ...kept } = preset
+  const { scriptPermissions, ...own } = preset
+  // Never the workshop's mark (第七次复核 U6): the server alone puts it on.
+  const kept = Array.isArray(own.regexScripts) ? { ...own, regexScripts: withoutMarks(own.regexScripts) } : own
   return { format: PRESET_FORMAT, version: 1, exportedAt: new Date().toISOString(), preset: scripts.length ? { ...kept, helperScriptList: scripts } : kept }
 }
 
@@ -75,7 +78,7 @@ export function importOwnPreset(json) {
       personality: str(formats.personality) || '{{personality}}',
       exampleChat: str(formats.exampleChat) || '[Example Chat]',
     },
-    regexScripts: withUniqueIds(normalizeScripts(preset.regexScripts)),
+    regexScripts: withUniqueIds(withoutMarks(normalizeScripts(preset.regexScripts))),
     helperScripts: Number.isInteger(preset.helperScripts) && preset.helperScripts > 0 ? preset.helperScripts : 0,
     params: { temperature: num(params.temperature), topP: num(params.topP), maxTokens: num(params.maxTokens), maxContext: num(params.maxContext) },
     postMode: POST_MODES.includes(preset.postMode) ? preset.postMode : 'prefix',
@@ -131,7 +134,7 @@ export function normalizePreset(json, fallbackName = '预设') {
       personality: str(json.personality_format) || '{{personality}}',
       exampleChat: str(json.new_example_chat_prompt) || '[Example Chat]',
     },
-    regexScripts: withUniqueIds(normalizeScripts(json.extensions?.regex_scripts)),
+    regexScripts: withUniqueIds(withoutMarks(normalizeScripts(json.extensions?.regex_scripts))),
     helperScripts: countHelperScripts(json.extensions?.tavern_helper),
     // Sampling knobs: only maxTokens is used, said to the model (engine softLength).
     params: { temperature: num(json.temperature), topP: num(json.top_p), maxTokens: num(json.openai_max_tokens), maxContext: num(json.openai_max_context) },
@@ -170,7 +173,8 @@ export function hasPrefixRules(preset) {
 }
 
 // Macros whose value differs from one turn to the next.
-const PER_TURN = /\{\{\s*(lastUserMessage|lastCharMessage|lastMessage|random|pick|roll|time|date|weekday|isotime|isodate|incvar|decvar|addvar|incglobalvar|decglobalvar|addglobalvar)\b/i
+// The app's variables count too: a card's script or another chat may change them between turns.
+const PER_TURN = /\{\{\s*(lastUserMessage|lastCharMessage|lastMessage|random|pick|roll|time|date|weekday|isotime|isodate|incvar|decvar|addvar|incglobalvar|decglobalvar|addglobalvar|getglobalvar|hasglobalvar|globalvarexists)\b/i
 
 export function isPerTurn(content) {
   return PER_TURN.test(content)
@@ -449,23 +453,18 @@ const pad2 = n => String(n).padStart(2, '0')
 function macroValue(body, ctx) {
   const [head, ...args] = body.split('::')
   const key = head.trim().toLowerCase()
-  const vars = ctx.vars
-  const globals = ctx.globals ?? vars
-  const name = (args[0] ?? '').trim()
   const now = new Date()
-  const bump = (scope, delta) => {
-    const next = (Number(scope[name]) || 0) + delta
-    scope[name] = String(next)
-    return String(next)
-  }
-  const add = scope => {
-    const current = scope[name] ?? ''
-    const value = args.slice(1).join('::')
-    const a = Number(current)
-    const b = Number(value)
-    scope[name] = current !== '' && value !== '' && Number.isFinite(a) && Number.isFinite(b) ? String(a + b) : current + value
-    return ''
-  }
+  // {{setvar}}, {{getvar}}, {{incglobalvar}}… (web/shared/vars.js): the preset's own variables, which every later turn
+  // starts from (chat.presetVars), and the app's (`globals`, settings.globalVars: what the caller saves of them).
+  const scopes = { local: ctx.vars, global: (ctx.globals ??= {}) }
+  const variable = variableMacro(key, args.join('::'), {
+    read: (scope, name) => scopes[scope][name],
+    write: (scope, name, value) => {
+      if (value === undefined) delete scopes[scope][name]
+      else scopes[scope][name] = value
+    },
+  })
+  if (variable !== undefined) return variable
   switch (key) {
     case 'char': return ctx.names.char
     case 'user': return ctx.names.user
@@ -473,16 +472,6 @@ function macroValue(body, ctx) {
     case 'trim': return '\u0001'
     case 'noop': return ''
     case 'original': return ctx.original ?? ''
-    case 'setvar': vars[name] = args.slice(1).join('::'); return ''
-    case 'getvar': return vars[name] ?? ''
-    case 'addvar': return add(vars)
-    case 'incvar': return bump(vars, 1)
-    case 'decvar': return bump(vars, -1)
-    case 'setglobalvar': globals[name] = args.slice(1).join('::'); return ''
-    case 'getglobalvar': return globals[name] ?? ''
-    case 'addglobalvar': return add(globals)
-    case 'incglobalvar': return bump(globals, 1)
-    case 'decglobalvar': return bump(globals, -1)
     case 'lastusermessage': return ctx.lastUser ?? ''
     case 'lastcharmessage': return ctx.lastChar ?? ''
     case 'lastmessage': return ctx.lastUser ?? ctx.lastChar ?? ''
@@ -534,16 +523,18 @@ function historyWrapper(preset, sections) {
  *   constant worldbook text already rendered.
  * @returns { text, rules, vars, lead }: `text` is the part before the chat history,
  *   `rules` the post-history prompts that read the same every turn (prefix
- *   mode), `vars` the macro variables every later turn starts from, `lead` the
- *   entries before the history marked 用户 or AI 助手, in order ([{ role, content }]):
+ *   mode), `vars` the macro variables every later turn starts from, `globals` the app's variables as its
+ *   {{setglobalvar}} and the like left them (the object given, changed in place), `lead` the
+ *   entries before the history marked 用户 or AI 助手, in order ([{ role, content }]), with the 系统 entries and
+ *   markers after the first of them in the user messages where they sit (one user message for a run of them):
  *   messages of their own ahead of the history, as SillyTavern sends them. They read
  *   the same every turn, so they stay in the cached prefix.
  */
-export function renderPresetPrefix(preset, { card, persona, names, worldBefore = '', worldAfter = '', render = text => text }) {
+export function renderPresetPrefix(preset, { card, persona, names, worldBefore = '', worldAfter = '', render = text => text, globals = {} }) {
   const sections = sectionsOf(preset)
   const unwrapped = historyWrapper(preset, sections)
   const vars = {}
-  const ctx = { names, vars, card, persona, render }
+  const ctx = { names, vars, globals, card, persona, render }
   // Templates first, then macros, as a worldbook entry renders (prompt.mjs renderEntry).
   const m = text => expandMacros(render(text), ctx).trim()
   const format = (template, value, macro) => {
@@ -561,6 +552,16 @@ export function renderPresetPrefix(preset, { card, persona, names, worldBefore =
   }
   const parts = []
   const lead = []
+  // As SillyTavern sends them: only the 系统 entries (and the card's markers) ahead of the first 用户 / AI 助手 one make
+  // the system prompt; those after it go where they sit, in a user message among the lead. Gathered into the system
+  // prompt, a jailbreak-style preset's story and rules read as the model's own instructions, and Gemini refused
+  // explicit turns far more often (2026-12-06, the same preset, card and input, sent alternately with SillyTavern in the same
+  // runs: 12/16 against its 2/16; now 3/18 against its 3/18).
+  const place = text => {
+    if (!lead.length) return parts.push(text)
+    if (lead.at(-1).role === 'user') lead.at(-1).content += `\n\n${text}`
+    else lead.push({ role: 'user', content: text })
+  }
   let placedWorld = false
   preset.prompts.forEach((p, i) => {
     if (!p.enabled) return
@@ -568,7 +569,7 @@ export function renderPresetPrefix(preset, { card, persona, names, worldBefore =
       if (p.id.startsWith('worldInfo')) placedWorld = true
       const render = markers[p.id]
       const text = render ? render() : ''
-      if (text) parts.push(text)
+      if (text) place(text)
       return
     }
     if (sections[i] !== 'pre') return
@@ -580,13 +581,14 @@ export function renderPresetPrefix(preset, { card, persona, names, worldBefore =
     }
     const text = m(content)
     if (!text) return
-    if (p.role === 'user' || p.role === 'assistant') lead.push({ role: p.role, content: text })
-    else parts.push(text)
+    if (p.role === 'assistant') lead.push({ role: 'assistant', content: text })
+    else if (p.role === 'user' && !lead.length) lead.push({ role: 'user', content: text })
+    else place(text)
   })
   // A preset without worldbook markers would otherwise drop the constant entries.
   if (!placedWorld && (worldBefore || worldAfter)) parts.push([worldBefore, worldAfter].filter(Boolean).join('\n\n'))
   const rules = renderPost(preset, ctx, 'prefix')
-  return { text: parts.join('\n\n'), rules, vars, lead }
+  return { text: parts.join('\n\n'), rules, vars, globals, lead }
 }
 
 /**
@@ -644,8 +646,10 @@ export function renderPresetTail(preset, options) {
  * Under 同酒馆 ('latest'), the 聊天中 @深度 entries deeper than 0 go where SillyTavern puts them, in the chat (`deep`,
  * [{ depth, text }]: engine.mjs placeDeep), not with the rest.
  */
-export function renderPresetTailParts(preset, { card, persona, names, vars = {}, input = '', lastChar = '', render = text => text }) {
-  const all = postItems(preset, { names, vars: { ...vars }, card, persona, lastUser: input, lastChar, render }, 'turn')
+export function renderPresetTailParts(preset, { card, persona, names, vars = {}, globals = {}, input = '', lastChar = '', render = text => text }) {
+  // The app's variables on a copy: `globals` in the answer is how this turn's macros left them, for the caller to save.
+  const changed = structuredClone(globals ?? {})
+  const all = postItems(preset, { names, vars: { ...vars }, globals: changed, card, persona, lastUser: input, lastChar, render }, 'turn')
   const deep = preset.postMode === 'latest' ? all.filter(item => item.depth >= 1) : []
   const items = all.filter(item => !deep.includes(item))
   const partsOf = list => ({ text: joinItems(list), system: joinItems(list.filter(item => item.role === 'system')), user: joinItems(list.filter(item => item.role !== 'system')) })
@@ -654,5 +658,5 @@ export function renderPresetTailParts(preset, { card, persona, names, vars = {},
   let cut = items.length
   while (cut > 0 && items[cut - 1].role === 'assistant') cut--
   const prefill = joinItems(items.slice(cut))
-  return { ...partsOf(items), prefill, rest: partsOf(items.slice(0, cut)), deep: deep.map(item => ({ depth: Math.min(9999, Math.trunc(item.depth)), text: item.text })) }
+  return { ...partsOf(items), prefill, rest: partsOf(items.slice(0, cut)), deep: deep.map(item => ({ depth: Math.min(9999, Math.trunc(item.depth)), text: item.text })), globals: changed }
 }

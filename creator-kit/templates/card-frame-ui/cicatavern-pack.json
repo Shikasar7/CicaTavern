@@ -1,0 +1,10 @@
+{
+  "format": "cicatavern-card-pack",
+  "version": 1,
+  "name": "雨巷茶馆",
+  "card": "card.json",
+  "parts": ["images"],
+  "images": {
+    "横幅": "banner.png"
+  }
+}

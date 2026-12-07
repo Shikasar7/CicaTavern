@@ -1,0 +1,97 @@
+<!-- 由 scripts/creator-kit.mjs build 按 CicaTavern 3.0.0 的代码生成（server/workshop/fields.mjs、checks.mjs），不要手改：改应用代码再生成。 -->
+
+# 角色卡（card）
+
+适用：CicaTavern 3.0.0 起。SillyTavern 的 chara_card_v2 格式，CicaTavern 自己的设置放在 data.extensions.cicatavern 里。下表是应用会读的字段；没列出的字段原样保留。
+
+- 文件：.png（卡的数据写在 PNG 里，最大 20 MB）或 card.json；带素材时打成 .cicapack（见 cicapack）
+- Schema：[schema/card.schema.json](schema/card.schema.json)（`node tools/cica-workshop.mjs schema card` 也能打印）
+- 检查：`node tools/cica-workshop.mjs check <文件或文件夹> --json`
+
+## 字段
+
+「必填」的缺了检查会报错；有上限的超了会被截掉或报错。没列出的字段原样保留、应用不读。
+
+| 字段 | 类型 | 必填 | 限制 | 说明 |
+| --- | --- | --- | --- | --- |
+| spec | string |  | 固定为 "chara_card_v2" | 写 chara_card_v2 |
+| spec_version | string |  |  | 写 2.0 |
+| data | object | 必填 |  | 卡的内容 |
+| data.name | string | 必填 |  | 角色名 |
+| data.description | string |  |  | 角色描述 |
+| data.personality | string |  |  | 性格 |
+| data.scenario | string |  |  | 场景 |
+| data.first_mes | string |  |  | 第一条开场白 |
+| data.alternate_greetings | array |  |  | 其他开场白，玩家开新对话时可以选 |
+| data.alternate_greetings[] | string |  |  | 开场白 |
+| data.mes_example | string |  |  | 对话示例 |
+| data.system_prompt | string |  |  | 系统提示（覆盖预设里的） |
+| data.post_history_instructions | string |  |  | 历史后指令 |
+| data.creator_notes | string |  |  | 给玩家看的说明 |
+| data.tags | array |  |  | 标签 |
+| data.tags[] | string |  |  | 标签 |
+| data.creator | string |  |  | 作者 |
+| data.character_version | string |  |  | 卡的版本 |
+| data.character_book | object |  |  | 卡里的世界书 |
+| data.character_book.name | string |  |  | 书名 |
+| data.character_book.entries | array |  |  | 条目 |
+| data.character_book.entries[] | object |  |  | 一个条目（SillyTavern 的格式） |
+| data.character_book.entries[].uid | integer |  |  | 编号，同一本书里不重复 |
+| data.character_book.entries[].key | array |  |  | 关键词：对话里出现任意一个就用上这条 |
+| data.character_book.entries[].key[] | string |  |  | 关键词 |
+| data.character_book.entries[].keysecondary | array |  |  | 次要关键词（和 selective 一起用） |
+| data.character_book.entries[].keysecondary[] | string |  |  | 关键词 |
+| data.character_book.entries[].content | string |  |  | 条目的内容，用上时放进提示词 |
+| data.character_book.entries[].comment | string |  |  | 标题，只给人看 |
+| data.character_book.entries[].constant | boolean |  |  | 常驻：不看关键词，一直用上 |
+| data.character_book.entries[].disable | boolean |  |  | 先关着 |
+| data.character_book.entries[].order | integer |  |  | 排在第几（小的在前） |
+| data.character_book.entries[].position | integer |  |  | 放在提示词的哪里（SillyTavern 的位置编号） |
+| data.character_book.entries[].depth | integer |  |  | 插入的深度（position 为 4 时） |
+| data.extensions | object |  |  | 扩展数据 |
+| data.extensions.regex_scripts | array |  |  | 卡自带的正则 |
+| data.extensions.regex_scripts[] | object |  |  | 一条正则（SillyTavern 的格式） |
+| data.extensions.regex_scripts[].id | string |  |  | 编号，同一个正则集里不重复 |
+| data.extensions.regex_scripts[].scriptName | string |  |  | 名字，显示在正则列表里 |
+| data.extensions.regex_scripts[].findRegex | string | 必填 |  | 查找的表达式，写成 /表达式/标志；能编译才算数 |
+| data.extensions.regex_scripts[].replaceString | string |  |  | 换成什么；$1 是第一个括号里的内容 |
+| data.extensions.regex_scripts[].placement | array |  |  | 作用在哪里：1 玩家的消息，2 回复 |
+| data.extensions.regex_scripts[].placement[] | integer |  |  | 位置 |
+| data.extensions.regex_scripts[].markdownOnly | boolean |  |  | 只改显示，不改发给模型的文字 |
+| data.extensions.regex_scripts[].promptOnly | boolean |  |  | 只改发给模型的文字，不改显示 |
+| data.extensions.regex_scripts[].disabled | boolean |  |  | 先关着 |
+| data.extensions.regex_scripts[].minDepth | integer |  |  | 最浅作用到第几层（空：不限） |
+| data.extensions.regex_scripts[].maxDepth | integer |  |  | 最深作用到第几层（空：不限） |
+| data.extensions.tavern_helper | object |  |  | 酒馆助手脚本（scripts 列表；能调用的函数见 api/tavern-helper.md） |
+| data.extensions.cicatavern | object |  |  | CicaTavern 自己的设置 |
+| data.extensions.cicatavern.status_bar | object |  |  | 状态栏：显示哪些变量、怎么显示（spec 里没展开，用应用里的状态栏编辑器做好再导出最稳） |
+| data.extensions.cicatavern.cover | object |  |  | 开场页 |
+| data.extensions.cicatavern.user_name | string |  | 最多 24 字 | 建议玩家用的名字 |
+| data.extensions.cicatavern.read_only | array |  |  | 只读的部分 |
+| data.extensions.cicatavern.read_only[] | string |  |  | 部分 |
+| data.extensions.cicatavern.plots | array |  |  | 剧本 |
+| data.extensions.cicatavern.plots[] | object |  |  | 一个剧本 |
+| data.extensions.cicatavern.default_plot | string |  |  | 默认的剧本 |
+| data.extensions.cicatavern.game | object |  |  | 游戏规则（规则书） |
+
+## 要注意
+
+- 卡片界面（回复里的网页界面）的代码放在世界书里标题以 @frame-ui 开头的条目里；能调用的函数见 api/cicatavern.md 和 api/tavern-helper.md。
+- 立绘、场景图、CG、表情包、规则书的图是文件包的一部分，不在卡里：见 cicapack。
+- 脚本不从网上加载代码；用到发消息、调模型、联网时，投稿时要写理由。
+
+## 检查会报的
+
+全部代码见 [checks.md](checks.md)。
+
+| 代码 | 级别 | 怎么改 |
+| --- | --- | --- |
+| `file-too-big` | error（投不了稿） | 减小文件：压缩图片、去掉用不到的素材；卡的文件包和 mod 的上限比单个文件大。 |
+| `card-unreadable` | error（投不了稿） | 角色卡要是带 chara 或 ccv3 数据的 PNG、角色卡 JSON，或者用 pack 打出来的 .cicapack。 |
+| `pack-manifest` | error（投不了稿） | 文件包里要有 cicatavern-pack.json，format 写 cicatavern-card-pack，card 写 card.json 或 card.png：pack 会补一个最小的。 |
+| `card-check-error` | error（投不了稿） | 照这一条的说明改卡；在 CicaTavern 里「检查这张卡」能看到同样的结果和修改建议。 |
+| `remote-code` | error（投不了稿） | 把代码全部写进文件里，不从网上加载脚本（<script src>、import()、fetch 来的代码都不行）。 |
+| `scripts-why-missing` | error（投不了稿） | 在投稿时的「脚本」一步，给发消息、调模型、联网各写一句为什么需要。 |
+| `scripts-present` | info（审核时人会看） | 审核时会读代码，和写的理由对照：只做写明的事。 |
+| `prompt-code` | info（审核时人会看） | 提示词里像脚本的文字可能让模型写出带脚本的界面：不需要就删掉。 |
+| `schema-skipped` | info（审核时人会看） | 要查卡里 MVU 变量规则，在工具旁边运行 npm i quickjs-emscripten 再查；不装的话导入 CicaTavern 后用「检查这张卡」。 |

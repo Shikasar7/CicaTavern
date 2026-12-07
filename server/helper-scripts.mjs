@@ -4,7 +4,7 @@
 // says what of each one does not work here (the Tavern Helper functions it calls that the stand-in lacks, SillyTavern's
 // own page), and 修改角色卡's talk can make up for one with the things it can write. A script loaded from an address is
 // never fetched here: its name, its address and what its author wrote about it are all there is to go on.
-import { missingCalls, runsOnPage } from '../web/shared/th-api.js'
+import { buttonName, missingCalls, runsOnPage } from '../web/shared/th-api.js'
 
 const MAX_LIST = 40
 const NAME_CHARS = 60
@@ -69,10 +69,148 @@ function kindOf(name, code, urls, remote, buttons) {
   return 'custom'
 }
 
-/** Its own buttons, in either shape cards keep them; the ones it hides are left out. */
+// A button's name as its script listens for it, kept as written (shared/th-api.js buttonName); the bar shows it cleaned
+// and cut short (buttonLabel).
+
+/**
+ * Its own buttons, in either shape cards keep them, then the ones its code puts up by names written out (codeButtons);
+ * the ones it hides are left out, each name once.
+ */
 function buttonsOf(script) {
   const list = Array.isArray(script.button?.buttons) ? script.button.buttons : Array.isArray(script.buttons) ? script.buttons : []
-  return list.filter(button => button?.visible !== false).map(button => clip(button?.name, 30)).filter(Boolean).slice(0, SHOWN_BUTTONS)
+  const set = list.filter(button => button?.visible !== false).map(button => buttonName(button?.name)).filter(Boolean)
+  return [...new Set([...set, ...codeButtons(script.content).map(name => buttonName(name)).filter(Boolean)])].slice(0, SHOWN_BUTTONS)
+}
+
+// ─── 脚本按钮 from the code (the player's ask, 2026-12-06) ─────────────────────
+// Many scripts in SillyTavern put their buttons up only from their code: replaceScriptButtons([{ name: '掷骰', visible:
+// true }]) or appendInexistentScriptButtons([...]), with or without the script's id first. Those calls do nothing here
+// (the page runs no button bar of a script's own), so the names are read from the code as written: a name in quotes,
+// whole. A name kept in a variable or put together while it runs is not read; one with visible: false is left out.
+// This runs on the server whenever a card, preset, script or plugin comes in, so it reads the text once, front to back
+// (the review of 2026-12-06: a script of nothing but unclosed calls once took minutes): the first MAX_SCAN characters,
+// at most MAX_CALLS calls, none inside another one, and nothing after a call that never closes.
+// Sticky: tried only where the walk below stands.
+const BUTTON_CALL = /(?:replaceScriptButtons|appendInexistentScriptButtons)\s*\(/y
+const OPEN = { '(': ')', '[': ']', '{': '}' }
+const MAX_SCAN = 400_000
+const MAX_CALLS = 50
+
+/** The string or comment starting at `i`: the index of its last character; -1 when it never ends; null when none starts there. */
+function quotedEnd(text, i) {
+  const c = text[i]
+  if (c === '"' || c === "'" || c === '`') {
+    for (i++; i < text.length && text[i] !== c; i++) if (text[i] === '\\') i++
+    return i < text.length ? i : -1
+  }
+  if (c === '/' && text[i + 1] === '/') {
+    const end = text.indexOf('\n', i)
+    return end < 0 ? text.length - 1 : end - 1
+  }
+  if (c === '/' && text[i + 1] === '*') {
+    const end = text.indexOf('*/', i + 2)
+    return end < 0 ? -1 : end + 1
+  }
+  return null
+}
+
+/**
+ * `text` at its own level, read once: `flat` is it with what is inside each bracket and each comment blanked out (its
+ * strings kept), `found` each bracket opening with `open` ({ at, close }). null when something never closes.
+ */
+function level(text, open) {
+  const found = []
+  const flat = []
+  const stack = []
+  let start = -1
+  for (let i = 0; i < text.length; i++) {
+    const end = quotedEnd(text, i)
+    if (end === -1) return null
+    if (end !== null) {
+      if (!stack.length) flat.push(text[i] === '/' ? ' '.repeat(end - i + 1) : text.slice(i, end + 1))
+      i = end
+      continue
+    }
+    const c = text[i]
+    if (OPEN[c]) {
+      if (!stack.length) start = i
+      stack.push(OPEN[c])
+    } else if (c === ')' || c === ']' || c === '}') {
+      if (stack.pop() !== c) return null
+      if (!stack.length) {
+        if (text[start] === open) found.push({ at: start, close: i })
+        flat.push(text[start] + ' '.repeat(i - start - 1) + c)
+      }
+    } else if (!stack.length) flat.push(c)
+  }
+  return stack.length ? null : { found, flat: flat.join('') }
+}
+
+/** The index of the bracket closing the one at `from`, past strings and comments; -1 when it never closes. */
+function closeOf(text, from) {
+  const stack = []
+  for (let i = from; i < text.length; i++) {
+    const end = quotedEnd(text, i)
+    if (end === -1) return -1
+    if (end !== null) {
+      i = end
+      continue
+    }
+    const c = text[i]
+    if (OPEN[c]) stack.push(OPEN[c])
+    else if (c === ')' || c === ']' || c === '}') {
+      if (stack.pop() !== c) return -1
+      if (!stack.length) return i
+    }
+  }
+  return -1
+}
+
+// A property's value as a whole string literal: 'x', "x", or `x` with nothing put in.
+const NAME_PROP = /(?:^|[\s,])['"]?name['"]?\s*:\s*(?:'((?:\\.|[^'\\\n])*)'|"((?:\\.|[^"\\\n])*)"|`((?:\\.|[^`\\$])*)`)\s*(?:,|$)/
+const HIDDEN_PROP = /(?:^|[\s,])['"]?visible['"]?\s*:\s*false\b/
+
+/** The button names a script's code puts up, written out in full (see above), in the order written. */
+export function codeButtons(code) {
+  const text = String(code ?? '').slice(0, MAX_SCAN)
+  if (!text.includes('ScriptButtons')) return []
+  const names = []
+  let calls = 0
+  // One walk over the code: strings and comments stepped over (a call in them puts up nothing), each call read where
+  // it is and the walk going on after it.
+  for (let i = 0; i < text.length && calls < MAX_CALLS; i++) {
+    const end = quotedEnd(text, i)
+    if (end === -1) break
+    if (end !== null) {
+      i = end
+      continue
+    }
+    if (text[i] !== 'r' && text[i] !== 'a') continue
+    BUTTON_CALL.lastIndex = i
+    const call = BUTTON_CALL.exec(text)
+    // A name of its own (TavernHelper.replaceScriptButtons too), not the end of a longer one.
+    if (!call || /[\w$]/.test(text[i - 1] ?? '')) continue
+    calls++
+    const open = i + call[0].length - 1
+    const close = closeOf(text, open)
+    // Never closed: nothing after it can be told apart from it.
+    if (close < 0) break
+    const args = text.slice(open + 1, close)
+    // The list is the call's own argument (after the script's id, when it gives one), not one kept in a variable.
+    for (const list of level(args, '[')?.found ?? []) {
+      const items = args.slice(list.at + 1, list.close)
+      for (const item of level(items, '{')?.found ?? []) {
+        // Only its own properties: a { visible: false } inside it belongs to something else.
+        const own = level(items.slice(item.at + 1, item.close), null)
+        if (!own || HIDDEN_PROP.test(own.flat)) continue
+        const named = NAME_PROP.exec(own.flat)
+        const name = named ? (named[1] ?? named[2] ?? named[3]).replace(/\\(.)/g, '$1').trim() : ''
+        if (name) names.push(name)
+      }
+    }
+    i = close
+  }
+  return [...new Set(names)]
 }
 
 /**
@@ -123,6 +261,9 @@ function describe(script) {
 }
 
 /** The scripts in a card's file (helperScriptsOf) → what each one is. */
+/** What a script is, as the app runs it (kindOf): 'hooks' runs on the server; the workshop's scan counts by it too. */
+export const scriptKind = (name, content) => describe({ name, content }).kind
+
 export function helperSummary(scripts) {
   return (scripts ?? []).slice(0, MAX_LIST).map(describe)
 }
@@ -137,7 +278,7 @@ export function cleanHelperList(list) {
     kind: item.kind,
     remote: item.remote === true,
     hosts: strings(item.hosts, 80).slice(0, 3),
-    buttons: strings(item.buttons, 30).slice(0, SHOWN_BUTTONS),
+    buttons: (Array.isArray(item.buttons) ? item.buttons : []).map(name => buttonName(name)).filter(Boolean).slice(0, SHOWN_BUTTONS),
     uses: strings(item.uses, 20).filter(use => USES.some(([known]) => known === use)),
     missing: strings(item.missing, 40).filter(name => /^[A-Za-z]+$/.test(name)).slice(0, SHOWN_MISSING),
     stPage: item.stPage === true,
@@ -155,7 +296,7 @@ const KIND_WORDS = {
   upkeep: '管 SillyTavern 设置的小工具，这里用不上',
   updater: '检查作者更新的工具，这里不会自动更新',
   hooks: '跟着变量更新执行的脚本，这个应用在服务器的沙盒里照样运行',
-  custom: '打开对话时在页面上运行，在它自己的隔离框架里',
+  custom: '打开对话时在页面上运行，和同一张卡（或同一个预设）的其他页面脚本在同一个隔离框架里',
 }
 
 function scriptLine(item) {

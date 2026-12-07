@@ -433,6 +433,14 @@ CicaTavern 会弹出的报错：原文（中文和英文界面各一行）、什
 - 原因：文件不是 JSON（下载不完整、被改坏了），或者不是酒馆助手导出的脚本文件，常见的是选成了预设或角色卡；或者全局脚本已经太多、太大（最多 40 个，加起来 800 万字）。
 - 解决：在酒馆助手的脚本库里对着那个脚本（或文件夹）点「导出」，导入导出的 .json。预设和角色卡里带的脚本不用单独导入，导入预设、角色卡时一起进来。太多、太大时，先删掉用不着的再导入。
 
+## 卡的脚本启动时出错 {#err-card-script-failed}
+
+- 原文：脚本「{0}」出错了：{1}
+- 英文：The script "{0}" failed: {1}
+- 出现在：打开对话后十秒内，卡、预设或全局的酒馆助手脚本在页面上启动时
+- 原因：这个脚本一启动就报错了，{1} 是它自己报的错。常见的是它要用的东西这里没有（SillyTavern 自己的页面、扩展、改预设的函数），或者从网上加载的部分没下载下来。同一张卡的其他脚本不受影响，照常运行；一个窗口只提示一次，之后的报错只记在浏览器的控制台里。
+- 解决：多数时候不影响玩，可以不管。想知道它在这里缺什么，打开「检查这张卡」，最上面的「酒馆助手脚本」逐个写着；从网上加载的脚本，确认「设置 → 更多 → 隐私与网络」里开着「加载酒馆助手脚本库」、网络能连上。不想要它时，可以在「检查这张卡」里看它是做什么的，再决定换一张卡或用「用对话重做」。
+
 ## 导入剧情存档失败 {#err-import-story-archive}
 
 - 原文：存档里缺少最后一轮叙述
@@ -708,7 +716,7 @@ CicaTavern 会弹出的报错：原文（中文和英文界面各一行）、什
 - 英文：The script already has {0} scenes
 - 英文：That reply isn't on this way of the story
 - 出现在：让向导写剧本、贴大纲拆幕、问问向导改、就这样走、回到岔路口时
-- 原因：模型的回答里没有能读的剧本（写到一半断了，或者没按格式写）；剧本已经到 60 幕的上限，不能再加；换路时选的那条回复已经不在当前这条路上（比如刚切换了版本）。
+- 原因：模型的回答里没有能读的剧本（写到一半断了，或者没按格式写）；剧本已经到 120 幕的上限，不能再加；换路时选的那条回复已经不在当前这条路上（比如刚切换了版本）。
 - 解决：点「再试一次」或换一个更强的辅助模型；删掉几幕再加；重新打开路线图再选一次。
 
 ## 剧情向导没有回答 {#err-story-guide}
@@ -755,7 +763,7 @@ CicaTavern 会弹出的报错：原文（中文和英文界面各一行）、什
 - 英文：{0}'s safety filter blocked this reply ({1}). Try again, rephrase the last input, or use another model.
 - 英文：{0} held the reply back as too close to existing copyrighted text ({1}). Try again, or put it another way.
 - 出现在：发出一轮对话时
-- 原因：模型回了空内容。括号里写着 PROHIBITED_CONTENT、SAFETY、content_filter 的，是供应商自己的内容审查拦下了，不是 CicaTavern 的问题，在 CicaTavern 里关不掉；RECITATION 是模型觉得和受版权保护的文字太像。
+- 原因：模型回了空内容。括号里写着 PROHIBITED_CONTENT、SAFETY、content_filter 的，是供应商自己的内容审查拦下了，不是 CicaTavern 的问题，在 CicaTavern 里关不掉；RECITATION 是模型觉得和受版权保护的文字太像。请求里能放宽的审核应用都已经开到最宽（Gemini 的各类安全过滤和 Agent Platform 的破限检测都是关的）；剩下的是供应商服务器那边的检查，比如 Gemini 的 PROHIBITED_CONTENT，谁都关不掉。
 - 解决：重试一次；不行就换个模型，或者回滚最近几轮、改掉可能触发审查的内容。Gemini 的 PROHIBITED_CONTENT 换密钥、换中转都一样。
 
 ## 助手查了很多次资料还没有回答 {#err-help-lookups}
@@ -896,6 +904,40 @@ CicaTavern 会弹出的报错：原文（中文和英文界面各一行）、什
 - 原因：卡的界面脚本请 CicaTavern 做了一件它不支持或不允许的事：用了这里没有的斜杠命令（这一步跳过，其余照常执行）、存的变量超过 20 万字、改世界书条目的某个字段、对话开始后还要换开场白，或者给了一个写错的网址。
 - 解决：这是卡的界面和 CicaTavern 的兼容问题，正文对话一般不受影响。开场白要在发出第一句之前换；其他的可以把报错发给卡作者或开发者。
 
+## 换不了头像 {#err-workshop-avatar}
+
+- 也叫：头像传不上、头像太大、头像格式不对
+- 原文：头像压缩后还是超过 200 KB，换一张简单点的图
+- 英文：The avatar is still over 200 KB after compressing; pick a simpler image.
+- 原文：头像超过 200 KB，换一张小一点的图
+- 英文：The avatar is over 200 KB; pick a smaller image
+- 原文：头像只能是 webp 或 png 图片
+- 英文：An avatar can only be a webp or png image
+- 原文：这张图读不了，换一张试试
+- 英文：This image can't be read; try another one.
+- 出现在：工坊 → 我的发布 → 点头像换图
+- 原因：应用会把选的图裁成 256×256 再压缩，细节特别多的图压完可能还超过 200 KB；选的文件不是图片，或者浏览器读不了它。一天最多换 3 次，超过时会提示操作太频繁。
+- 解决：换一张颜色和细节简单些的图，或者先用别的软件把图裁小；第二天再换。
+
+## 卡的界面存的东西没保存上 {#err-frame-storage-save}
+
+- 也叫：界面存档丢了、localStorage 没存上、卡的设置没记住
+- 原文：「{0}」的界面存的内容没能交给应用保存，正在重试；重试成功前关掉页面会丢。
+- 英文：What the pages of "{0}" saved has not reached the app yet; retrying. Closing the page before it gets through loses it.
+- 原文：「{0}」的界面存的内容这次没能读到，界面这次存不了东西；刷新页面再试。
+- 英文：What the pages of "{0}" saved could not be read this time, so they can't save anything now. Reload the page to try again.
+- 原文：卡和插件界面以前存在浏览器里的内容，有 {0} 项因为超过它的上限没能挪到应用里，先留在这个浏览器里。
+- 英文：{0} item(s) that card and plugin pages had saved in this browser were over their limit and could not be moved into the app; they stay in this browser for now.
+- 原文：卡和插件界面以前存在浏览器里的内容，有 {0} 项没能挪到应用里（超过上限，或者名字太长），先留在这个浏览器里。
+- 英文：{0} item(s) that card and plugin pages had saved in this browser could not be moved into the app (over the limit, or a name too long); they stay in this browser for now.
+- 原文：「{0}」的界面这次存的内容超过了它的上限（另一个窗口或设备也在存），没有存上；界面里已换成应用里存的。
+- 英文：What the pages of "{0}" just saved went over its limit (another window or device is saving too) and was not kept; the pages now show what the app has.
+- 原文：「{0}」的界面这次存的内容应用没有收下，没有存上；界面里已换成应用里存的。
+- 英文：The app did not accept what the pages of "{0}" just saved, so it was not kept; the pages now show what the app has.
+- 出现在：卡或插件的界面（状态栏、面板、开场页）存东西、打开时，或者更新后第一次打开应用时；每张卡每种情况提示一次，也记进「错误日志」；搬不过去的那条只在第一次提示
+- 原因：卡和插件界面存的东西（localStorage）放在应用的数据文件夹里。第一条：界面一存，页面先记下，再交给后台；后台没收到（后台服务停了、断开了），页面会一直重试。第二条：打开界面时没能从后台读到它存的东西，这次界面存不了。第三条：以前存在浏览器里的东西搬进应用时，有的超过了这张卡或插件约 50 万字的上限（或者名字太长），就先留在浏览器里没搬。第四条：另一个窗口或设备同时也在给这张卡存东西，合起来超过了上限。第五条：应用不收这次存的内容（比如一次存得太大）。后两种界面里会换成应用里存的那份，不会两边对不上。
+- 解决：第一、二条先确认应用还开着（关掉所有窗口再从桌面图标打开），然后刷新页面。第三条一般不用管：留下的那几项还在浏览器里，下次打开会再试；卡的界面清掉一些旧内容后就能搬过去。
+
 ## 视觉小说里不能存档 {#err-vn-save}
 
 - 原文：这里还不能存档：等这一轮写完再存
@@ -918,7 +960,7 @@ CicaTavern 会弹出的报错：原文（中文和英文界面各一行）、什
 - 原文：{0} 拒绝画这张：多半是提示词或参考图没过它的内容审核。改掉敏感的描述再画，或者在「配图与朗读」里关掉参考图试试。（{1}）
 - 英文：{0} refused to draw this one: the prompt or reference image most likely failed its content moderation. Remove anything sensitive and draw again, or try turning off the reference image in "Pictures & voice". ({1})
 - 出现在：配图、画头像、画人设图时
-- 原因：生图服务自己的内容审核拦下了提示词或参考图（角色头像）。
+- 原因：生图服务自己的内容审核拦下了提示词或参考图（角色头像）。gpt-image 已经用的是 OpenAI 最宽松的一档审核，Gemini 生图的安全过滤也是关的，再被拦就是服务那边关不掉的检查。
 - 解决：点「配图」后弹出的提示词确认框里，改掉敏感的描述再画；或者在 设置 → 配图与朗读 的「画图方式」里关掉参考图再画；也可以换一种画图方式。
 
 ## Gemini 画图或朗读返回 404 {#err-gemini-404}
@@ -1711,3 +1753,332 @@ CicaTavern 会弹出的报错：原文（中文和英文界面各一行）、什
 - 出现在：立绘的「微动」小窗里「生成」「只重做眨眼」做完、保存时
 - 原因：微动是照着开始做时的那张立绘（或表情、衣服）做的。做的这一会儿，这张图被换成了别的（上传了新图、从人设图抠出），做好的深度、摆动和闭眼图对不上新图，所以没存，新图原来也没有微动。
 - 解决：在小窗里对新图再点一次「生成」。见[给立绘做微动](features.md#vn-live-make)。
+
+## 工坊读不到或刷新不成功 {#err-workshop-unreachable}
+
+- 也叫：工坊打不开、工坊连不上、工坊空白
+- 原文：没读到工坊：{0}
+- 英文：Couldn't read the Workshop: {0}
+- 原文：这次刷新没成功，显示的是上次读到的：{0}
+- 英文：This refresh didn't work; showing what was read last time: {0}
+- 原文：连不上（{0}）
+- 英文：Couldn't connect ({0})
+- 原文：现在连不上工坊
+- 英文：Can't reach the Workshop right now
+- 原文：下载失败：{0}
+- 英文：Download failed: {0}
+- 出现在：打开工坊、点「刷新」、安装或更新时
+- 原因：GitHub 和国内镜像两处都没连上。冒号后面按地址写了各自的原因。
+- 解决：检查网络；连不上 GitHub 时一般国内镜像还能用，两处都不通的话在「设置 → 连接 → 网络代理」里设代理再点「刷新」。读到过一次之后，没网也能浏览上次的清单。见[工坊](features.md#workshop)。
+
+## 工坊的清单签名或指纹对不上 {#err-workshop-signature}
+
+- 也叫：清单被改过、签名错误、指纹不对、旧清单
+- 原文：签名对不上，可能被人改过，没有采用
+- 英文：The signature doesn't match; it may have been tampered with, so it wasn't used
+- 原文：清单正在更新，稍后再试
+- 英文：The listing is being updated; try again in a moment
+- 原文：指纹对不上，文件可能被人改过
+- 英文：The fingerprint doesn't match; the file may have been tampered with
+- 原文：这是一份旧清单（第 {0} 版，已经见过第 {1} 版），没有采用
+- 英文：This is an old list (number {0}; number {1} was seen already), so it wasn't used
+- 原文：这份清单要 {0} 以上的应用才能读，现在是 {1}，先更新应用
+- 英文：This list needs app version {0} or later; you have {1}. Update the app first
+- 出现在：刷新工坊、安装或更新时
+- 原因：工坊的清单带发布者的签名，每个文件带指纹（内容算出来的一串字符）。下载到的东西在路上被改过、网络缓存给了旧文件，或者镜像还没同步完，就对不上；比已经见过的更旧的清单也不用，免得下架的东西又出现。
+- 解决：过一会儿再点「刷新」；一直这样的话换网络或换代理。对不上的文件不会装进来，已装的不受影响。清单要新版应用时，先到「设置 → 更多 → 更新」更新。
+
+「清单正在更新，稍后再试」是官方的工坊正在发新清单：清单和它的签名分两次传上去，网络缓存也要几分钟才换，中间会有一小会儿对不上。这时照旧用上次读到的清单，等几分钟再点「刷新」就好。超过六分钟还对不上，才会说「签名对不上，可能被人改过」。
+
+## 装工坊的东西时空间不够 {#err-workshop-no-space}
+
+- 也叫：存储空间不足、空间不够、手机满了、下载不了大文件
+- 原文：存储空间不够：装「{0}」要大约 {1}，现在只剩 {2}。清出一些空间再试
+- 英文：Not enough storage: installing "{0}" needs about {1}, and only {2} is free. Free up some space and try again
+- 出现在：在工坊里安装或更新带素材的卡（文件包）或 mod 时
+- 原因：带素材的卡和 mod 可能很大（官方源的最大 500 MB），先下载到本机再解开，需要的空间大约是文件大小的两倍半；本机已经下载过的，大约一倍半。开始之前先看剩余空间，不够就不下载。
+- 解决：删掉用不到的东西（手机上可以清一下相册和其他应用的缓存），再点「安装」。下载中断会自动接着下，接不上就从头再下，没下完的部分不会留在本机。
+
+## 文件包里的文件名读不了 {#err-zip-name-encoding}
+
+- 也叫：文件名乱码、GBK、zip 读不出来
+- 原文：这个文件里的文件名不是 UTF-8 编码，这台设备读不了：请作者用 UTF-8 文件名重新打包
+- 英文：The file names inside aren't UTF-8, and this device can't read them: ask the author to pack it again with UTF-8 file names
+- 出现在：安卓上从工坊安装带素材的卡或 mod 时
+- 原因：包里的文件名是旧的中文 Windows 编码（GBK）。电脑版认得这种编码；部分安卓设备上的应用不认得。工坊的包要逐个文件核对名字，读错了就核对不了，所以不装。自己导入的卡 zip 和备份不受影响，照常能导入：包里卡用到的文件名都是英文字母和数字，在哪都读得对；中文名的只会是说明之类的附带文件，读成乱码也不影响导入。
+- 解决：在电脑上安装；或者请作者用 CicaTavern 导出（导出的文件名都是 UTF-8），或用会写 UTF-8 文件名的压缩工具重新打包。
+
+## 工坊的清单过期了 {#err-workshop-expired}
+
+- 原文：这份清单很久没更新了（{0} 已过期）。还能浏览和安装，但下架的消息可能不是最新的。
+- 英文：This list hasn't been updated for a long time (it expired on {0}). You can still browse and install, but takedown news may not be current.
+- 原文：清单已过期，下架的消息可能不是最新的。
+- 英文：The list has expired; takedown news may not be current.
+- 出现在：工坊顶上；「已安装」的条目下面
+- 原因：官方的清单至少每两周重新签发一次。拿到的清单超过有效期，可能是镜像没同步，也可能有人一直给你一份旧的。
+- 解决：照常能浏览和安装。点「刷新」再试；一直过期就换网络或代理。
+
+## 工坊条目需要的内容包找不到 {#err-workshop-missing-item}
+
+- 原文：需要的「{0}」在工坊里找不到了
+- 英文："{0}", which it needs, is no longer in the Workshop
+- 原文：内容包「{0}」{1}，工坊里找不到了
+- 英文：Content pack "{0}" {1}, no longer in the Workshop
+- 出现在：条目详情的「需要」里；安装按钮下面
+- 原因：这个条目要和某个内容包一起用，那个内容包已经从工坊下架或删掉了。
+- 解决：这个条目暂时装不了。已经装了的不受影响。
+
+## 工坊条目和已装的冲突 {#err-workshop-conflict}
+
+- 原文：和已装的「{0}」不能同时用。装上后两个都在，由你决定停用哪个；应用不会替你停用。
+- 英文：Can't be used together with "{0}", which you have. Both stay installed and you decide which to turn off; the app won't turn either off for you.
+- 出现在：安装前的预览页
+- 原因：作者写明这两个不能同时启用（比如都要接管状态栏）。
+- 解决：照常能装。装完在对应的窗口里把不想用的那个停用。
+
+## 从文件装 mod 装不上 {#err-workshop-mod-file}
+
+- 也叫：本地 mod 装不上、cicamod 装不了、试 mod 失败
+- 原文：这个 mod 是给「{0}」的：先从工坊装上这张卡
+- 英文：this mod is for "{0}": install that card from the Workshop first
+- 原文：读不出这个 mod：{0}
+- 英文：can't read this mod: {0}
+- 原文：这个 mod 会从网上加载代码运行，不能装
+- 英文：this mod loads code from the web to run, so it can't be installed
+- 原文：编号「{0}」已经被另一个装过的条目用了
+- 英文：the id "{0}" is already used by another installed item
+- 原文：编号「{0}」已经是给另一张卡的 mod 了：先卸载那个
+- 英文：the id "{0}" is already a mod for another card: uninstall that one first
+- 出现在：创意工坊 → 已安装 → 从文件装 mod…
+- 原因：mod 只能装到它写的那张卡上，而且这张卡要是从工坊装的；文件要是完整的 .cicamod（里面有 mod.json 和 files.json，指纹对得上）；从网上加载代码的不装；mod.json 里写的 id 已经被别的条目或别的卡的 mod 用了。
+- 解决：先从工坊装上那张卡再装；文件坏了就用创作者工具包的 pack 重新打包；id 冲突时改 mod.json 的 id，或者先卸载占着它的那个。见[从文件装 mod](features.md#workshop-mod-file)。
+
+## 工坊里带脚本的条目装不了 {#err-workshop-scripts}
+
+- 也叫：带脚本的卡装不了、脚本没审过、远程代码
+- 原文：这一版的脚本还没有人工读过，暂时不能安装
+- 英文：No one has read this version's scripts yet, so it can't be installed for now
+- 原文：这个条目会从网上加载代码运行，官方的工坊不收这种
+- 英文：This item loads code from the web to run; the official Workshop doesn't accept that
+- 原文：带脚本的内容包还不能从工坊安装
+- 英文：Content packs with scripts can't be installed from the Workshop yet
+- 原文：这个文件里有脚本，但清单里没写，没有安装
+- 英文：This file has scripts the list doesn't mention, so it wasn't installed
+- 出现在：工坊条目的详情、安装预览页，点「安装」时
+- 原因：官方的工坊只收脚本被人读过、不从网上加载代码运行的卡；带脚本的预设、正则集等内容包暂时都不收；世界书里的卡片界面代码（@frame-ui）也算脚本。只改文字样式的正则（加 div、span、表格、样式，不运行代码、不取网上的图片和样式）不算脚本，可以装；正则里一旦有脚本、onclick 这类事件、外部地址，或者把捕获的文字拼进标签和样式里，就算脚本。清单没写有脚本、文件里却有的，按不一致处理；文件读不出来的，也不装。
+- 解决：等作者发出审过的新版本。急着用的话，向作者要卡文件自己导入（自己导入的卡不受这些限制，也不会被拦地址）。见[工坊](features.md#workshop)。
+
+## 从工坊装的卡要连的地址被拦下 {#err-workshop-host-blocked}
+
+- 也叫：卡片界面连不上、联网被拦、状态栏加载不出图、工坊卡联网
+- 原文：「{0}」在工坊里没有写要连接 {1}，没有连
+- 英文："{0}" doesn't list {1} in the Workshop, so it wasn't connected
+- 原文：「{0}」要连接 {1}，这张卡在工坊里没有写这个地址，已经拦下（{2}）
+- 英文："{0}" tried to connect to {1}, which its Workshop listing doesn't name, so it was blocked ({2})
+- 出现在：用从工坊装的卡游玩时，卡片界面报错；「错误日志」里一条「卡片界面联网」
+- 原因：从工坊装的卡，代码的联网请求只能发到工坊里列出的地址（审核时从代码里读出来的），这是防止卡偷偷把对话发到别处。卡的新版本换了图床或接口、但清单没跟上时会这样。
+- 解决：告诉卡的作者是哪个地址被拦（错误日志里有），等新版本。卡的其他功能照常能用。
+
+## 新版本的脚本多了能力 {#err-workshop-more-abilities}
+
+- 原文：新版本的脚本多了能力
+- 英文：The new version's scripts can do more
+- 出现在：工坊「已安装」里点「更新」或「退回」时，弹出「新版本能做的事变多了」
+- 原因：新版本的代码比你装的那一版多了能做的事（比如开始调用模型、连新的地址），或者你装的那一版没有脚本、新版本带了（列表里写「带了脚本（现在的版本没有）」）。从第三方源装的卡，新带的脚本装上后是关着的，要自己打开。
+- 解决：看一下多了什么，同意就「同意，更新」（之前允许过的「调用模型」「联网」会改回用到时再问）；不同意点「留在现在的版本」。
+
+## 第三方登录的确认码不对 {#err-workshop-login-code}
+
+- 也叫：Discord 登录不上、GitHub 登录不上、确认码、登录码
+- 原文：确认码不对：照登录网页上显示的 6 位码再填一次
+- 英文：That code is wrong: type the 6 characters the sign-in page shows
+- 出现在：工坊登录框里用 Discord 或 GitHub 登录、填确认码时
+- 原因：确认码是登录网页上显示的 6 位字母和数字，填错 5 次这次登录就作废。注销后可以马上重新注册；之前的封禁和禁言会带回来。
+- 解决：照网页上显示的码再填（大小写都行）；作废了就重新点「用 Discord 登录」或「用 GitHub 登录」。如果你没在 CicaTavern 里点过登录，却有人让你打开登录链接、把网页上的码告诉他，那是想登录你的账号，别给。
+
+## 发布到工坊时被拦下 {#err-workshop-publish}
+
+- 也叫：发布不了、投稿失败、提交审核失败
+- 原文：「检查这张卡」还有 {0} 个错误，先修好再发布
+- 英文：Check this card still shows {0} errors. Fix them before publishing
+- 原文：有 {0} 个错误，修好才能发布
+- 英文：Fix {0} errors before publishing
+- 原文：名字不能空
+- 英文：Enter a name
+- 原文：带脚本的内容包暂时不能发布到工坊
+- 英文：Content packs with scripts can't be published to the Workshop yet
+- 原文：导出的文件已经过期，再导出一次
+- 英文：The exported file has expired. Export it again
+- 原文：外观文件不对：{0}
+- 英文：the look file is not right: {0}
+- 原文：配色文件不对：{0}
+- 英文：the palette file is not right: {0}
+- 原文：题材包格式不对，或没有可用的设置
+- 英文：the genre pack is malformed or has no usable settings
+- 原文：有一条正则太长
+- 英文：a regex is too long
+- 出现在：发布到工坊的「检查」「提交」两步
+- 原因：发布前程序会把卡检查一遍，有错误的卡不能发；名字、简介、分级、来源、许可这些是必填的；带脚本的内容包暂时不收。发布前也会按工坊审核的标准检查文件本身（外观、配色、题材包的格式，正则的写法等），有错误也不能发。「只导出文件」做好的文件 10 分钟内要存下来。
+- 解决：照提示在「检查这张卡」或「修改角色卡」里改好再发；带脚本的内容包先别发。文件本身的错误照提示在对应的设置页里改好（比如重新做一下配色、把太长的正则拆开）。导出的文件过期了就再导出一次。见[发布到工坊](features.md#workshop-publish)。
+
+## 连不上工坊后端或钥匙导入失败 {#err-workshop-account}
+
+- 也叫：工坊登录失败、收不到验证码、导入钥匙失败
+- 原文：连不上工坊后端：{0}
+- 英文：Couldn't connect to the Workshop server: {0}
+- 原文：口令不对，或者文件坏了
+- 英文：Wrong passphrase or damaged file
+- 出现在：工坊 → 我的发布 里登录、提交、导入钥匙时
+- 原因：登录和投稿要连工坊的后端（浏览和安装不用）；网络不通或后端在维护时会这样。导入钥匙要用导出时设的口令。
+- 解决：检查网络，国内连不上可以在「设置 → 连接 → 网络代理」里设代理再试；暂时连不上就用「只导出文件」。钥匙的口令忘了就打不开那个文件，只能在新设备登录后「换一把钥匙」。见[工坊账号和作者钥匙](features.md#workshop-account)。
+
+## 作者短名设不上 {#err-workshop-handle}
+
+- 也叫：短名格式不对、短名不能用、短名被占用、作者短名格式不正确或为保留名
+- 原文：作者短名里不能有「{0}」：只能用小写字母 a–z、数字和连字符（-），不能用中文、空格、下划线或点。
+- 英文：An author handle can't contain "{0}": use only lowercase letters a–z, digits and hyphens (-); no Chinese characters, spaces, underscores or dots.
+- 原文：作者短名不能以连字符（-）开头。
+- 英文：An author handle can't start with a hyphen (-).
+- 原文：作者短名不能用：要 2 到 32 个字符，只能用小写字母、数字和连字符（-），不能以连字符开头，也不能是 admin、official、cicatavern 这类保留名
+- 英文：That author handle can't be used: it needs 2 to 32 characters, only lowercase letters, digits and hyphens (-), not starting with a hyphen, and not a reserved name like admin, official or cicatavern
+- 原文：这个作者短名已经有人用了（或是注销过的账号用过的），换一个
+- 英文：That author handle is taken (or was used by a deleted account). Choose another
+- 出现在：工坊 → 我的发布 → 设定短名
+- 原因：作者短名会出现在每个条目的编号里（「短名.条目名」），所以只能用 2 到 32 个小写字母、数字和连字符，开头不能是连字符；admin、official、cicatavern、workshop 这类保留名不能用；别人用过的（包括注销了的账号）也不能再用。大写字母、前后的空格和开头的 @ 会自动去掉。
+- 解决：照提示改，比如把「知更鸟」写成拼音「zhigengniao」，把「my_name」写成「my-name」。短名设了不能改，想好再定。见[工坊账号和作者钥匙](features.md#workshop-account)。
+
+## 工坊的文件包装不上 {#err-workshop-cicapack}
+
+- 原文：文件包解开后太大
+- 英文：The asset pack is too large when unpacked
+- 原文：文件包里有清单没写的文件：{0}
+- 英文：The asset pack contains a file not listed in the manifest: {0}
+- 原文：文件包里的 {0} 对不上清单
+- 英文：{0} in the asset pack doesn't match the manifest
+- 出现在：从工坊安装带素材的卡时
+- 原因：文件包装之前会按它自带的文件清单逐个核对，多了、少了、改过的文件，或者解开后太大，都一律不装。
+- 解决：多半是下载出了错，点「刷新」后再装一次；一直不行就告诉作者。
+
+## 工坊里的 mod 装不上 {#err-workshop-mod}
+
+- 原文：「{0}」的许可不允许改编，别人不能给它做 mod
+- 英文：The license for “{0}” doesn't allow adaptations, so others can't make mods for it
+- 原文：「{0}」的作者不接受别人做的 mod
+- 英文：The author of “{0}” doesn't allow mods by others
+- 原文：这个 mod 适用「{0}」{1}，你装的是 {2}，先更新那张卡
+- 英文：This mod works with “{0}” {1}. You have {2}; update the card first
+- 原文：角色卡「{0}」{1}，工坊里找不到了
+- 英文：Character card “{0}” {1}, no longer in the Workshop
+- 出现在：工坊里 mod 的详情页、安装时
+- 原因：mod 只能装在它写明的那张卡、写明的那几个版本上。原卡的许可不允许改编、或者原卡作者声明了不接受别人做的 mod 时，别人做的 mod 装不了（原卡作者自己做的不受限）。原卡从工坊下架了，mod 也装不了。
+- 解决：版本不对的，先在「工坊 → 已安装」里把那张卡更新（或退回）到 mod 适用的版本；许可和作者不接受的，只能等原卡作者改主意。
+
+## 插件被拦下或装不上 {#err-plugin}
+
+- 原文：插件「{0}」没有声明「{1}」，没有执行
+- 英文：The plugin “{0}” didn't declare “{1}”, so this was not done
+- 原文：插件「{0}」没有写要连接 {1}，没有连
+- 英文：The plugin “{0}” didn't list {1}, so it was not connected
+- 原文：这不是 CicaTavern 的插件文件
+- 英文：This isn't a CicaTavern plugin file
+- 原文：这个插件被工坊标为恶意内容，已经关掉
+- 英文：This plugin was marked as malicious by the workshop and has been switched off
+- 原文：最多装 {0} 个插件，先卸载几个用不着的
+- 英文：At most {0} plugins. Uninstall some you don't use first
+- 出现在：插件运行时（页面下方的提示、错误日志）；设置 → 更多 → 插件 → 从文件安装
+- 原因：插件只能做它清单上写明的事、连写明的地址；它试着做别的，应用会拦下并提示。选的文件不是插件格式时装不上。被工坊标为恶意的插件会被关掉。自己导入的全局脚本要是和插件或插件里的脚本重名，会自动改个名字导入（名字后面加编号），并提示改成了什么。
+- 解决：被拦下的事插件本来就不该做，一般不用管；经常出现说明插件有问题，可以告诉作者或卸载。标为恶意的插件建议卸载。插件太多时先卸载几个。
+
+## 第三方源加不上或读不了 {#err-workshop-third-party}
+
+- 原文：连不上这个源（{0}）
+- 英文：Can't reach this source ({0})
+- 原文：钥匙指纹和链接里写的不一样（链接里是 {0}，源是 {1}），可能被人改过，没有添加
+- 英文：The key fingerprint differs from the link (link: {0}, source: {1}); it may have been tampered with. Not added
+- 原文：这个源的签名变了，可能被人改过。删掉它，确认来源可靠后再重新添加
+- 英文：This source's signature changed; it may have been tampered with. Remove it, and add it again only once you've confirmed the source
+- 出现在：工坊 → 源 → 添加第三方源，或刷新工坊时
+- 原因：连不上是地址不对或网络不通（要以 https:// 开头，走设置里的网络代理）。指纹不一样或签名变了，说明清单不是用你添加时那把钥匙签的：可能维护者换了钥匙，也可能有人冒充。
+- 解决：连不上就检查链接和代理；指纹或签名的问题向源的维护者确认，确实是他换了钥匙，就在「源」里删掉这个源、用他给的新链接重新添加。
+
+## 第三方源被官方标为恶意 {#err-workshop-bad-source}
+
+- 原文：官方把这个源标为恶意，不能从它安装或更新
+- 英文：The official takedown list marks this source as malicious: nothing can be installed or updated from it
+- 原文：这个源被官方标为恶意：{0}。不能再从它更新；卡的脚本和插件已关，要用得自己确认后再打开。
+- 英文：The official takedown list marks this source as malicious: {0}. Nothing more can be updated from it, and card scripts and plugins from it are off until you turn them on yourself.
+- 出现在：从这个源安装或更新时；工坊 → 已安装里从它装的条目下面
+- 原因：官方的下架表按钥匙指纹点名了这个第三方源，说明它发过有害的内容。
+- 解决：建议在「源」里删掉它。已经从它装的卡、世界书不会被删，卡的脚本和插件被关掉了；确实信得过某一张卡，可以在卡的「⋯」里确认后重新打开脚本。
+
+## 工坊的评论发不出去 {#err-workshop-comment}
+
+- 原文：评论里有不允许的词「{0}」，改一下再发
+- 英文：The comment contains a word that isn't allowed (“{0}”). Change it and try again
+- 原文：你被禁言到 {0}，之前不能发评论
+- 英文：You're muted until {0} and can't comment before then
+- 出现在：工坊里条目详情的评论区，发表、回复、编辑评论时
+- 原因：工坊后端有一张屏蔽词表，含这些词的评论不收；被管理员禁言的身份在期限内不能发评论（最长 7 天）。另外新身份前三天每天最多 5 条、同一个条目一分钟只能发一条，重复的、纯符号的也不收，这几种会提示「操作太频繁」或「疑似刷屏」。
+- 解决：改掉提示里的词再发；被禁言的等到期；觉得处理错了，在交流群里找作者。
+
+## 举报作品没交上去 {#err-workshop-report}
+
+- 原文：今天已经举报了 5 个作品，明天再来
+- 英文：You've reported 5 works today. Try again tomorrow.
+- 原文：先选一个举报原因
+- 英文：Pick a reason first
+- 出现在：工坊里作品页面的「举报」小窗，点「提交」时
+- 原因：每个工坊账号每天（按协调世界时，也就是北京时间早上 8 点换天）最多举报 5 个不同的作品；再报今天或以前报过的作品不算新的一次。举报原因是必选的。
+- 解决：先在小窗里选一个原因再提交；满 5 个就等第二天。同一个作品想补充说明，直接再报一次，会换成新写的说明。
+
+## 配色、外观或题材包读不进来 {#err-shared-styles}
+
+- 原文：题材包格式不对，或没有可用的设置。
+- 英文：The genre pack is malformed or has no usable settings.
+- 原文：配色的背景图太大（最多 12MB）
+- 英文：The palette's backdrop is too large (12 MB at most)
+- 原文：没能读到我的题材包，可以关掉这个窗口再打开。
+- 英文：Couldn't read your genre packs. Close this window and open it again.
+- 出现在：主题 → 我的配色、定制外观 → 外观库、游戏规则 → 题材包里「从文件读进来」，或从工坊安装这几种时
+- 原因：文件不是 CicaTavern 导出的配色、状态栏外观或题材包，或者里面没有能用的内容（配色要浅色深色各 12 个颜色，外观要有样式，题材包至少要有一样设置）；配色带的背景图超过 12 MB。读不到我的题材包，多半是刚更新完、后台还没准备好。
+- 解决：用对方从 CicaTavern 里「导出」的文件；背景图先缩小再存进配色；读不到题材包就关掉规则窗口再打开。
+
+## 装好了但没挂到卡上 {#err-workshop-attach}
+
+- 原文：已安装「{0}」，但没能挂到卡上。
+- 英文：Installed "{0}", but it couldn't be put on the cards.
+- 原文：装好了，但它要用的世界书或正则集没能挂到「{0}」上：在「已安装」里再挂。
+- 英文：Installed, but the world books or regex sets it uses couldn't be put on "{0}": put them on in Installed.
+- 出现在：从工坊安装世界书或正则集时，在预览页勾了「挂到哪些卡上」；安装角色卡时，它要用的世界书、正则集默认挂到这张卡上
+- 原因：东西已经装好了，只是挂到卡上这一步没成功，多半是装的同时卡被删了或改了，或者后台刚好忙。
+- 解决：点提示里的「挂到卡上…」再选一次；提示关掉了就到 工坊 → 已安装，在它那一行点「挂到卡上…」。见[工坊](features.md#workshop)。
+
+## 工坊来的正则不能信任 {#err-workshop-trust-blocked}
+
+- 原文：工坊把它标为恶意，不能信任：它拼出或改过的界面一直不运行脚本。
+- 英文：The workshop marked this as malicious, so it cannot be trusted: the pages it builds or changes never run scripts.
+- 原文：没能读到工坊的下架记录，暂时不能信任：它拼出或改过的界面先不运行脚本。
+- 英文：The workshop's takedown records could not be read, so this cannot be trusted for now: the pages it builds or changes don't run scripts.
+- 原文：安全记录损坏，工坊装的正则集、预设和插件先不能信任：它们拼出或改过的界面先不运行脚本。点「重新整理」按现在能查到的重建记录。
+- 英文：The safety record is damaged, so regex sets, presets and plugins from the workshop cannot be trusted for now: the pages they build or change don't run scripts. Click "Rebuild" to rebuild it from what can be checked now.
+- 原文：安全记录损坏，工坊装的正则集、预设和插件先不能信任。
+- 英文：The safety record is damaged, so regex sets, presets and plugins from the workshop cannot be trusted for now.
+- 原文：坏掉的记录没能另存一份（{0}），没有重新整理
+- 英文：The damaged record could not be saved aside ({0}), so it was not rebuilt.
+- 原文：恶意文件的记录现在读不了（{0}），稍后再试
+- 英文：The record of malicious files can't be read right now ({0}). Try again later.
+- 原文：没能重新整理，稍后再试
+- 英文：Couldn't rebuild it. Try again later.
+- 原文：成人内容已关闭：它来自成人源，拼出或改过的界面先不运行脚本。
+- 英文：Adult content is turned off: this came from the adult source, so the pages it builds or changes don't run scripts for now.
+- 原文：深渊区已关闭：它来自深渊区，拼出或改过的界面先不运行脚本。在「源」里开启深渊区后恢复。
+- 英文：The Abyss is turned off: this came from it, so the pages it builds or changes don't run scripts for now. They run again once you turn on the Abyss in Sources.
+- 原文：深渊区已关闭：这张卡来自深渊区，它的脚本先不运行。在工坊的「源」里开启深渊区后恢复。
+- 英文：The Abyss is turned off: this card comes from it, so its scripts don't run for now. They run again once you turn on the Abyss in the workshop's Sources.
+- 原文：成人内容已关闭：这张卡是成人内容，它的脚本先不运行。在工坊的设置里打开成人内容后恢复。
+- 英文：Adult content is turned off: this card is adult content, so its scripts don't run for now. They run again once you turn on adult content in the workshop's settings.
+- 原文：它来自的源的清单没读到，先关着：读到之前不能信任，它拼出或改过的界面先不运行脚本。
+- 英文：The list of the source it came from could not be read, so it stays held: it cannot be trusted until the list is read, and the pages it builds or changes don't run scripts.
+- 出现在：设置 → 写作 → 正则里正则集或副本的「工坊」小卡片、预设页、设置 → 更多 → 插件、工坊 → 已安装
+- 原因：第一条：这个正则集、预设或插件（或者复制出来的正则所来自的那个文件）被工坊当恶意内容下架了，或者来自被官方标为恶意的源；以前点过的信任在所有设备上都不再算数。第二条：应用一时没读到工坊的下架记录（多半是刚启动、后台还没准备好），为了安全先都按没信任处理。第三条：它来自的那个源的清单现在读不到也验不过（比如清了缓存又连不上，或者那个源已经移除），不知道它有没有被下架，先按没信任处理。
+- 解决：第一条不用处理，被标恶意的东西建议在 工坊 → 已安装 里删掉。「安全记录损坏」点提示里的「重新整理」（记录读得出来时不用整理，也整理不了；坏掉的那两份会先另存一份，另存不了就不整理；记录一时读不了（比如被杀毒软件占着）不算坏，稍后再试）；角色卡脚本和插件本身的开关不看这份记录，被标恶意的照样关着；「成人内容已关闭」到 工坊 的设置里打开成人内容，或者就让它关着；「深渊区已关闭」：深渊区暂未开放，开放以后在 工坊 →「源」里开启深渊区就恢复，装着的东西和存的数据都还在。第二、三条关掉窗口再打开，或者切到别的窗口再切回来，读到记录或清单后就恢复；第三条也可以在工坊里点「刷新」。见[工坊](features.md#workshop)。

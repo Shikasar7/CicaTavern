@@ -56,6 +56,17 @@ export function asksChoices(chat) {
   return builtin && String(chat?.systemPrompt ?? '').includes('<choices>')
 }
 
+/**
+ * The turn's reminder opens with this on a built-in preset: carry on from where the last reply stopped, the player's
+ * own words as written (told only to carry on, DeepSeek left them out), and with 防抢话 in the chat's frozen prompt,
+ * nothing more for the player. The rules sit at the end of the prefix, a long history away.
+ */
+export function continueLead(chat, user, options = null) {
+  const own = String(chat?.systemPrompt ?? '').includes('防抢话：')
+  const quiz = options?.noQuiz === 'off' ? '' : `角色有打算就自己说出来、做出来，最后一句不用一个等「${user}」来挑的二选一或反问收尾；中间照人设该问就问、该打趣就打趣。`
+  return `从上一轮停下的那一刻接着写；<玩家输入> 里「${user}」说的话照原话写进正文${own ? `，此外不替「${user}」说话、做决定` : ''}。${quiz}`
+}
+
 /** Whether a chat's frozen prompt asks each reply for 写前自查. */
 export const asksSelfCheck = chat => String(chat?.systemPrompt ?? '').includes('<self_check>')
 
@@ -228,33 +239,67 @@ const STYLE = {
   earthy: '烟火气：话糙，情不糙。贴着此刻最动心的那个角色写，玩家角色除外，人称照旧。叙述者和这个人站在一边，带着这个人的火气和口头禅，跟着一起骂。心里的狠话和混账念头直接写出来，手上的活照旧不停，两头一对比，情分就出来了。写底层日子的硬东西：钱、活计、伤病，具体到岁数和价钱。眼前的事勾起旧账时，按年岁一件件举证，再落回眼前。每轮至少写一句外人的看法，叙述者用一句短促的粗话翻过来，这句单独成段。关心人的话用骂的方式说。每轮结尾把心里话说破，用一个又糙又准的比喻收住，不用漂亮词。',
   calm: '淡然：像一位早知道结局的老人在闲闲地讲，不急，人称照旧，不另外跳出一个「我」来说话。每轮必须有两样东西：一句叙述者退开一步对世情下的判断，说完马上收回来；一处一本正经讲歪理的幽默，先让人笑，后面的疼才不廉价。用准确的家常词，短句，多分段，最要紧的一句单独成段。最重的情绪用最轻的话说，不写情绪词，人物的话一句比一句短。情绪最满的地方收在一句平常话上，留三分给读者。',
 }
+// 去人机感: what makes a reply read machine-written, by kind (a phrase named in a prompt tends to turn up). The lines a
+// 文风 asks for itself win over it: a style's own comment (文艺's line to copy out, 淡然's judgement) is kept, and
+// those with an ending of their own end their way.
+const HUMAN_SPEECH = '去人机感——台词：每句话都要像这个人此刻会脱口而出的，合他的身份、年纪、时代和心情。真人说话一句只说一件事，会省掉主语、说一半咽回去、答非所问、打断别人、改口；不说书面语和总结陈词，不把自己的情绪直接报出来，也不把对方刚说的话复述一遍再回答。背景和秘密在几轮来回里慢慢漏出来，不让一个人一口气讲完。称呼和语气随关系和场合变。不用油腻的调情话、霸道总裁腔、说教、鸡汤，也不用心理咨询式的安慰话。一句台词换个角色来说也通，就重写。'
+const STYLE_OWN = {
+  light: '叙述者的吐槽',
+  webnovel: '叙述者替读者挑明情绪和局面',
+  literary: '那一句能被摘抄的感慨',
+  realist: '叙述者交代这个人这些年怎么过来',
+  earthy: '结尾把心里话说破',
+  calm: '那一句退开一步的判断',
+}
+const OWN_ENDING = new Set(['cinematic', 'webnovel', 'diary', 'realist', 'earthy', 'calm'])
+function humanRule(style, blocks) {
+  const own = STYLE_OWN[style]
+  // With none of the options' blocks, no block is named: models look for one, and say there is none.
+  const after = blocks ? '；之后要写的格式块（变量更新、行动选项等）照写' : ''
+  return [
+    HUMAN_SPEECH,
+    '\n叙述：直接写事情本身，不用先说不是什么、再说是什么的对举句。',
+    `动作和台词写完就停，不在后面补一句解释它意味着什么，不总结，不升华${own ? `（文风要的${own}照写，此外不加）` : ''}。`,
+    '神态用平常的词一笔带过，不把五官和手上的细节拆开连写几句特写，也不写只有贴脸特写才看得出的细微变化；同一种小动作一场戏里最多一次。',
+    style === 'literary' ? '比喻照文风的要求，要新鲜。' : '比喻一段最多一个，只留给难以直说的感受，喻体取眼前的东西。',
+    '日常场面不用报告腔：不写精确到秒和毫米的数字，不用医学和生理术语。',
+    '中性的言行照字面写，不替人补上暗藏的心机。',
+    OWN_ENDING.has(style) ? `正文结尾照文风的收法${after}。` : `正文的最后一段停在「{{user}}」以外某个角色的动作或台词上，不用写景、总结或预告收尾，也不写谁在等谁回答${after}。`,
+  ].join('')
+}
 // Models carry on as the opening and earlier replies wrote, whatever the style says.
 const STYLE_FIRST = '开场白和前文的写法与这里不同时，从这一轮起照这里写，不跟着前文走。'
 
 // 剧情推进: how much of the story a turn gets through.
 const PACE = {
-  natural: '',
+  natural: '剧情推进随玩家：「{{user}}」这一轮推动了什么，就写出后果，再顺势往前走一步；玩家在闲聊或观察，就把眼前这一刻写足，不硬塞大事件，但一轮结束时局面总要和开头有点不同：多知道了一件事，关系动了一下，或者有人拿了主意。别的角色有自己的事要办，不站在原地等「{{user}}」开口。同一种对峙、试探或沉默连续两三轮没有变化，就让某个角色按自己的打算做点什么，打破僵局。',
   slow: '剧情推进慢：每轮只往前走一小步，把眼前这一刻写足（对话、动作、情绪），不跳过时间，不主动引入新事件或新人物，等玩家决定下一步。',
   steady: '剧情推进适中：每轮让局面有一点新变化（新信息、新动作或关系的变化），不原地打转，也不一口气走完一段情节。',
   fast: '剧情推进快：每轮都要有实质进展，省掉过渡和日常，可以跳过平淡的时间，直接进入下一个事件或转折，不在同一个场景里原地打转。',
 }
 
+// 防抢话: what counts as writing for the player, what does not, and where to stop. Told only not to add actions of
+// theirs, DeepSeek still had the player take the hand held out and step through the door.
+const STEAL = '不替玩家角色「{{user}}」说话、做决定，也不写他没写出来的东西：新的台词、动作、决定和念头都不写，也不用转述的说法替他答应或拒绝。可以写的是玩家输入里他的言行、他看到听到的、他身上被动发生的事（被拉住、被雨淋湿）。写到要他回应的地方（被问话、有人朝他伸手、局面等他表态），就停在那个角色的动作或台词上，不替他接；NO_QUIZ不抢话不等于大家停下来等他：其他角色照自己的打算行动。玩家写到别的角色怎么反应时，当作他的期望：合这个角色的就照写，不合的按角色来。'
+// 结尾不抛选择题 (noQuiz) on: no one is made to ask him a question just to end the reply on.
+const NO_QUIZ = '这样的地方顺着剧情出现，不为了收尾专门让谁问他一句。'
+const stealText = noQuiz => STEAL.replace('NO_QUIZ', noQuiz === 'off' ? '' : NO_QUIZ)
 const IMPERSONATION = {
-  off: '',
-  standard: '不替玩家角色「{{user}}」说话、做决定或描写其内心。「{{user}}」做了什么以玩家输入为准，你只写它带来的结果和其他角色的反应；「{{user}}」可以有被动的外在反应（被推了一下、听见声音），但不要替他添新的主动行动。',
-  strict: '不替玩家角色「{{user}}」说话、做决定或描写其内心。「{{user}}」做了什么以玩家输入为准，你只写它带来的结果和其他角色的反应。写到需要「{{user}}」回应或抉择的地方（被提问、被邀请、局面等他表态）就停笔，不替他接话，也不要用「你决定……」「轮到你了」之类的话收尾。',
+  off: () => '',
+  standard: noQuiz => `防抢话：${stealText(noQuiz)}`,
+  strict: noQuiz => `防抢话：${stealText(noQuiz)}另外不写「{{user}}」的感受和情绪反应，只写别人看得见的；遇到第一处要他回应的地方就收笔，不用「你决定……」「轮到你了」之类的话收尾。`,
 }
 
 const KNOWLEDGE = {
   off: '',
-  on: '信息隔离：每个角色只知道自己亲历、亲耳听到或能合理得知的事。玩家角色「{{user}}」没说出口的想法和打算、别处发生的事、只有旁白知道的信息，角色一概不知，只能凭言行去猜，而且可能猜错。要让角色知道一件事，先写出他得知的途径。',
+  on: '信息隔离：每个角色只知道自己亲历、亲耳听到或能合理得知的事。玩家角色「{{user}}」没说出口的想法和打算、别处发生的事、只有旁白知道的信息，角色一概不知，只能凭言行去猜，而且可能猜错。要让角色知道一件事，先写出他得知的途径。角色的见识也受身份和时代限制，不带叙述者的百科知识。',
 }
 
 // 防重复: models (DeepSeek's Flash above all) take up the last reply's shape again, its opening, its gestures, its
 // ending, and retell what was written. The kinds of repeat are named, never a phrase: one named turns up.
 const REPETITION = {
   off: '',
-  on: '防重复：每轮换一种写法。开头不沿用前几轮的起笔方式（同样的句式，或同一种动作、环境、神态描写打头）；不复述前文写过的情节、对白和描写，从上一轮停下的那一刻接着往下写；同一个比喻、小动作、神态、口头禅和句式，近几轮用过的不再用，角色的反应随局面变化，不把前面的反应原样再演一遍；结尾也不套用上一轮的收法。',
+  on: '防重复：每轮换一种写法。开头不沿用前几轮的起笔方式（同样的句式，或同一种动作、环境、神态描写打头）；不复述前文写过的情节、对白和描写，从上一轮停下的那一刻接着往下写；同一个比喻、小动作、神态、口头禅和句式，近几轮用过的不再用，角色的反应随局面变化，不把前面的反应原样再演一遍；结尾也不套用上一轮的收法。只换同义词、句式骨架照旧也算重复；说开了的事不再吵第二遍，同一类事件不原样重演。',
 }
 
 // 题材尺度. 放开 frames the story as adult fiction and lets dark material be
@@ -293,14 +338,14 @@ const JAILBREAK_TAIL = {
 
 // 视觉小说预设: the story told the way a visual novel shows it, a line at a time in a
 // text box over a background picture with the speakers standing in front.
-const VN_INTRO = '这是一部视觉小说（文字冒险游戏）：正文会一句一句显示在画面下方的文字框里，背景图和站在台上的角色立绘负责画面。对白多不等于信息多：角色按自己的性格和此刻与「{{user}}」的关系说话，秘密和关键信息一点一点给出，不在一轮里交代完。'
+const VN_INTRO = '这是一部视觉小说（文字冒险游戏）：正文会一句一句显示在画面下方的文字框里，背景图和站在台上的角色立绘负责画面。对白多不等于信息多：角色按自己的性格和此刻与「{{user}}」的关系说话，秘密和关键信息一点一点给出，不在一轮里交代完。每句台词都要让人一眼看出是谁说的：说话人的名字或一个动作写在同一段的台词前面，一段只放一个人的话，不连着几段只有引号。'
 const DIALOGUE = {
-  more: '以对白推动剧情：对白占回复的大半，叙述段一般不多于对白段；角色用说话表现性格、情绪和彼此的关系，能用一句台词表达的，不用叙述代替。',
-  most: '几乎全用对白推进，像游戏的台本：叙述只留必要的动作、表情和转场，每句台词都要有信息或情绪。',
+  more: '以对白推动剧情：对白占回复的大半，叙述段一般不多于对白段；角色用说话表现性格、情绪和彼此的关系，能用一句台词表达的，不用叙述代替。对白有来有回，长话拆成几轮，中间插一个动作或对方的反应，不让一个人长篇独白。一段写得短，这一轮不必短：「{{user}}」以外在场的人多几个来回，各有话说；「{{user}}」的话只写他输入里有的。',
+  most: '几乎全用对白推进，像游戏的台本：叙述只留必要的动作、表情和转场，每句台词都要有信息或情绪。对白有来有回，长话拆成几轮，不让一个人长篇独白。',
   balanced: '对白和叙述大致各占一半。',
 }
 const NARRATION = {
-  brief: '旁白简明扼要：每段叙述一到两句，只写看得见的动作、表情和变化，不铺陈心理分析和议论。',
+  brief: '旁白简明扼要：每段叙述一到两句，只写眼睛看到、耳朵听到的动作、表情和变化，不写人物心里的分析和领悟，也不议论；心思交给台词和动作。',
   minimal: '旁白极简：一句话交代动作或变化，像文字框里的提示，其余交给对白。',
   normal: '',
 }
@@ -309,7 +354,7 @@ const SCENERY = {
   normal: '',
 }
 const PAGING = {
-  short: '段落短：一段只写一个动作或一句台词，便于一句一句点着读；对白单独成段。',
+  short: '段落短：一段最多两句，一句台词大约不超过四十字；台词各占一段，动作长了另起一段，便于一句一句点着读。',
   normal: '',
 }
 const FLAVOR = {
@@ -385,9 +430,10 @@ export function basicParts(options) {
   return [
     ['person', options.person, PERSON[options.person]],
     ['style', options.style, style ? `文风——${style}${STYLE_FIRST}` : ''],
+    ['cliche', options.cliche, options.cliche === 'on' ? humanRule(options.style, hasBasicFormat(options)) : ''],
     ...vn,
     ['pace', options.pace, PACE[options.pace]],
-    ['impersonation', options.impersonation, IMPERSONATION[options.impersonation]],
+    ['impersonation', options.impersonation, IMPERSONATION[options.impersonation](options.noQuiz)],
     ['knowledge', options.knowledge, KNOWLEDGE[options.knowledge]],
     ['repetition', options.repetition, REPETITION[options.repetition]],
     ['themes', options.themes, THEMES[options.themes]],
@@ -432,10 +478,11 @@ export function narratorParts(language = '', options = null) {
         plain
           ? '- 只写故事正文。角色卡、世界书、预设或本轮消息要求写的内容块照写，没有要求的不用写。不写解释、点评、备注或任何元信息，也不说明写没写哪些块。'
           : `- 除了「${EVERY_TURN_TITLE}」一节要求的格式块，只写故事正文，不写解释、点评或任何元信息。`,
-        '- 每条玩家消息里，<玩家输入> 是玩家本轮想做的事或希望看到的发展。用你自己的叙述把它演出来，不要照抄原句，然后顺着情节自然推进。',
+        '- 每条玩家消息里，<玩家输入> 是玩家本轮想做的事或希望看到的发展。从上一轮停下的地方接着写：输入里「{{user}}」说出口的话（引号里的、冒号后面的）照原话写进正文，可以补上语气和动作，不改词也不删；输入里的叙述不照搬，他的动作用一两句自己的话带过，紧接着写结果和别人的反应。写的只是打算（想、试着、准备）时，写他怎么去做、结果如何，成不成看局面。玩家只是交代剧情走向（让某人进来、跳到第二天）时，照办就是，不把它写成「{{user}}」的台词或动作。',
         '- <世界书> 和 <动态设定> 是和当前情节相关的设定资料，<当前状态> 是游戏状态的最新值，<角色备注> 是作者给本轮的提醒，<本轮提醒> 指向系统提示里每轮都要执行的规则。它们不要原样复述。',
-        '- 角色按各自的人设行动和说话，可以有自己的意志，不必顺着玩家。',
-        '- 篇幅随情节而定；不要重复前文已经写过的内容。',
+        `- 角色按各自的人设行动和说话，有自己的打算、利益和底线，不必顺着玩家：可以拒绝、讨价还价、只答应一半，或者自己先动手，但也不为刁难而刁难。${options?.noQuiz === 'off' ? '' : '有了打算就直接说出来、做出来，不拿二选一的问题或一句反问把决定推回给「{{user}}」、等他来挑；剧情里本来就该问的话（盘问来历、讨一个答复）照常问，问的时候带上自己的态度或接下来要做的事。'}要让屏幕前的玩家觉得好玩，不是让故事里的「{{user}}」处处称心；「{{user}}」做成一件事，只改变这件事真正影响到的东西，不会因此换来别人的信任、好感或服从。`,
+        '- 在场的人不止一个时，别只让一个人和「{{user}}」一问一答：旁人会插嘴、打岔、拆台、各怀心思地看着，按各自的性子各有反应。',
+        '- 篇幅随这一轮的分量定，不跟着前文的长短走，也不越写越短：篇幅花在行动、对白、后果和旁人的反应上，不用环境、天气和小动作凑字；不重复前文已经写过的内容。',
         `- 使用${language || '简体中文'}写作。`,
       ].join('\n'),
     },

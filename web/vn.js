@@ -23,7 +23,7 @@ import { historyStrip, keptItems } from '/draw-choice.js'
 import { smaller } from '/look-pictures.js'
 import { castOf } from '/shared/group.js'
 import { moodIn } from '/shared/stickers.js'
-import { liveOf, pictureMode } from '/shared/sprite-live.js'
+import { LIVE_PARTS, cleanLiveParts, liveOf, liveStrengths, pictureMode } from '/shared/sprite-live.js'
 import { createSpriteLive } from '/sprite-live.js'
 import { initLiveMaker } from '/live-maker.js'
 
@@ -1970,10 +1970,30 @@ export function initVn(deps) {
 
   /** A card's HTML in its frame, loaded at once (a lazy frame over the transcript never starts loading). */
   function frameOf(body, chat) {
-    const frame = htmlFrame(body, state.node ? frameContext(chat, state.node) : null)
+    // A reply still being written has no floor yet: its page shows with its scripts off (the strictest policy, render.js
+    // framePolicy) until it is done and drawn again with its floor. Never a frame with no policy at all.
+    const frame = htmlFrame(body, (state.node && frameContext(chat, state.node)) || { scriptsOff: true, cardId: chat.cardId, hosts: Array.isArray(cardOf(chat.cardId)?.workshopHosts) ? cardOf(chat.cardId).workshopHosts : [] })
     frame.removeAttribute('loading')
+    panelBodies.set(frame, body)
     return frame
   }
+
+  // The pages in the panel, by frame: made again when what is trusted changes (the reviewer's 第 6 条 on 838d06d: a panel
+  // kept its frame, scripts on, after its 正则集 was taken back, until the next step).
+  const panelBodies = new WeakMap()
+  function remakePanelFrames() {
+    if (panel.hidden) return
+    const chat = getChat()
+    if (!chat) return
+    // What its reply's pages may run, worked out again first (app.js replyDisplay keeps it for frameContext).
+    if (state.node) display(chat, state.node, true)
+    for (const frame of panel.querySelectorAll('iframe')) {
+      const body = panelBodies.get(frame)
+      if (body !== undefined) frame.replaceWith(frameOf(body, chat))
+    }
+  }
+  addEventListener('agentTavernTrustChanged', remakePanelFrames)
+  addEventListener('agentTavernTrustMarksChanged', remakePanelFrames)
 
   function showPanel(content, kind = 'step') {
     panel.dataset.kind = kind
@@ -2883,6 +2903,8 @@ export function initVn(deps) {
 
   // 立绘微动 made here (plans/33): the 「微动」 button and its dialog (web/live-maker.js), its runs in the pictures' queue.
   let liveMaker = null
+  // 微动细节 opened: kept open when the library is drawn again.
+  let livePartsOpen = false
   function liveMade() {
     if (!liveMaker) {
       liveMaker = initLiveMaker({
@@ -2891,6 +2913,7 @@ export function initVn(deps) {
         jobOf: cardId => art.jobs.get(cardId) ?? null,
         queued: (cardId, key) => (art.queue.get(cardId) ?? []).some(job => job.key === key),
         pickDraw: deps.pickDraw,
+        parts: () => prefs.liveParts,
         cut: url => cutPicture(url),
         frameOf: src => cast.frames.get(src),
         sprites: cardId => ({ sprites: cast.lists.get(cardId) ?? {}, expressions: cast.faces.get(cardId) ?? {}, outfits: cast.outfits.get(cardId) ?? {} }),
@@ -3054,6 +3077,7 @@ export function initVn(deps) {
   const breathing = createSpriteLive({
     paused: () => !state.on || root.classList.contains('picturing'),
     setting: () => prefs.live,
+    parts: () => prefs.liveParts,
     // Another way of showing them (switched off, the battery low, too slow): each fades into the new one.
     changed: () => {
       for (const actor of onStage.values()) actor.src = ''
@@ -3061,6 +3085,72 @@ export function initVn(deps) {
     },
   })
   new MutationObserver(() => breathing.wake()).observe(root, { attributes: true, attributeFilter: ['class'] })
+  /** The whole-picture breath (CSS, pictures without extra pictures) as deep as the player set 呼吸, or none. */
+  function breathClass() {
+    const deep = liveStrengths(prefs.liveParts).breath
+    root.classList.toggle('vn-breath-off', deep === 0)
+    root.classList.toggle('vn-breath-soft', deep > 0 && deep < 0.75)
+    root.classList.toggle('vn-breath-deep', deep > 1.3)
+  }
+  breathClass()
+  /** One or more of the player's 立绘微动 parts changed: saved, and the stage shows it at once. */
+  function setLiveParts(change) {
+    prefs.liveParts = cleanLiveParts({ ...cleanLiveParts(prefs.liveParts), ...change })
+    remember(PREFS_KEY, prefs)
+    breathClass()
+    breathing.wake()
+  }
+
+  /**
+   * 微动细节, under the 立绘微动 switch: each motion on or off and how strong (10–200%), the head following the
+   * mouse and the blink on or off, and back to how it was made.
+   */
+  function livePartsRows() {
+    const parts = cleanLiveParts(prefs.liveParts)
+    // 看向鼠标 turns the head: nothing to do while 转头 is off.
+    const lookTick = el('input', { type: 'checkbox', class: 'switch', checked: parts.look, disabled: parts.off.includes('head'), 'aria-label': t`看向鼠标` })
+    const level = (key, label, hint) => {
+      const on = !parts.off.includes(key)
+      const tick = el('input', { type: 'checkbox', class: 'switch', checked: on, 'aria-label': label })
+      const slider = el('input', { type: 'range', min: 10, max: 200, step: 10, value: Math.round(parts[key] * 100), disabled: !on, 'aria-label': t`${label}强弱` })
+      const shown = el('span', { class: 'vn-live-level', text: `${slider.value}%` })
+      tick.addEventListener('change', () => {
+        slider.disabled = !tick.checked
+        if (key === 'head') lookTick.disabled = !tick.checked
+        const off = cleanLiveParts(prefs.liveParts).off.filter(item => item !== key)
+        setLiveParts({ off: tick.checked ? off : [...off, key] })
+      })
+      slider.addEventListener('input', () => {
+        shown.textContent = `${slider.value}%`
+        setLiveParts({ [key]: Number(slider.value) / 100 })
+      })
+      return el('div', { class: 'vn-live-row' }, [el('span', { class: 'vn-live-name' }, [label, el('small', { text: hint })]), tick, slider, shown])
+    }
+    const flag = (key, label, hint, given = null) => {
+      const tick = given ?? el('input', { type: 'checkbox', class: 'switch', checked: parts[key], 'aria-label': label })
+      tick.addEventListener('change', () => setLiveParts({ [key]: tick.checked }))
+      return el('div', { class: 'vn-live-row' }, [el('span', { class: 'vn-live-name' }, [label, el('small', { text: hint })]), tick])
+    }
+    const box = el('details', { class: 'vn-live-parts' }, [
+      el('summary', { text: t`微动细节：每一样单独开关、调强弱` }),
+      level('breath', t`呼吸`, t`胸口撑开、双肩起伏；没有附加图的立绘整张轻轻起伏也按这一项`),
+      level('head', t`转头`, t`自己隔一会儿换个方向看、歪一点头，长发跟着慢半拍`),
+      flag('look', t`看向鼠标`, t`电脑上鼠标在动时把头转过来看，停下几秒后又自己看；关掉就只自己看`, lookTick),
+      flag('blink', t`眨眼`, t`要有闭眼图（在「微动」里做）`),
+      level('sway', t`发丝衣带摆动`, t`遮罩标出的长发、衣带、袖子随风轻摆`),
+      level('depth', t`立体感`, t`跟着鼠标或手机的倾斜，近的部分多动一点`),
+      level('lean', t`重心晃动`, t`整个人极慢地左右晃一点`),
+      el('div', { class: 'row' }, [act(t`恢复默认`, () => {
+        setLiveParts({ ...LIVE_PARTS })
+        box.replaceWith(livePartsRows())
+      })]),
+    ])
+    box.open = livePartsOpen
+    box.addEventListener('toggle', () => {
+      livePartsOpen = box.open
+    })
+    return box
+  }
 
   /**
    * The stage for the line on screen (web/shared/stage.js): who stands where,
@@ -4085,6 +4175,7 @@ export function initVn(deps) {
         remember(PREFS_KEY, prefs)
         breathing.recheck()
       }),
+      livePartsRows(),
       toggleRow(t`用辅助模型判断表情`, t`每轮写完后，辅助模型逐句标一次表情，比看叙述准；每轮多一次小请求，发给主模型的内容不变`, Boolean(prefs.faceHelper), on => {
         prefs.faceHelper = on
         remember(PREFS_KEY, prefs)

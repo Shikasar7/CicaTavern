@@ -7,6 +7,8 @@ import { ADD_NAMES, ADD_NOTES, EFFECT_NAMES, FOE_ADD_NAMES, KIND_NAMES, KIND_NOT
 import { fitsField, guessBindings, numberAt, variablePaths } from '/shared/game/bindings.js'
 import { rebased } from '/shared/vars.js'
 import { holdsEditor, holdsText, skillHoldPicker } from '/game-hold-rules.js'
+import { currentLook, lookNames, setLook } from '/game-look.js'
+import { GENRE_ABOUT_MAX, GENRE_NAME_MAX } from '/shared/genre-packs.js'
 
 const ATTRIBUTES_HINT = () => ({ body: t`力量、耐力、硬抗`, grace: t`敏捷、潜行、手上功夫`, mind: t`智力、感知、意志`, charm: t`说服、欺骗、威慑` })
 
@@ -41,7 +43,18 @@ const THEMES = () => ({
 /** @param deps - { el, api, toast, chatId (an open chat with the card, or ''), state (its variables, or null), drawFoe (name, done), drawSkill (name, note, done), onChange (the rules changed), viewPicture (src, caption, meta, options: the image viewer) } */
 export async function openGameRules(card, deps) {
   const { el, api, toast, chatId, state, drawFoe, drawSkill, onChange, viewPicture } = deps
-  const [book, details] = await Promise.all([api(`/api/cards/${card.id}/game`), api(`/api/cards/${card.id}`).catch(() => null)])
+  const packPath = '/api/genre-packs'
+  const [book, details, packs] = await Promise.all([api(`/api/cards/${card.id}/game`), api(`/api/cards/${card.id}`).catch(() => null), api(packPath).catch(() => null)])
+  const builtInThemes = THEMES()
+  const ownThemes = new Map((packs ?? []).map(item => [`user:${item.id}`, item]))
+  const themeOf = id => {
+    const own = ownThemes.get(id)
+    return own ? { ...own.pack, label: own.name } : Object.hasOwn(builtInThemes, id) ? builtInThemes[id] : null
+  }
+  const themeOptions = id => [
+    ...Object.entries(builtInThemes).map(([key, theme]) => el('option', { value: key, text: theme.label, selected: key === id })),
+    ownThemes.size ? el('optgroup', { label: t`我的题材包` }, [...ownThemes].map(([key, item]) => el('option', { value: key, text: item.name, selected: key === id }))) : null,
+  ]
   // The card seems to bring a fight of its own.
   const ownFights = (details?.regexScriptList ?? []).some(script => /战斗|battle/i.test(`${script.scriptName} ${script.replaceString}`))
   const row = (title, hint, control) => el('div', { class: 'cp-row' }, [el('div', { class: 'cp-text' }, [el('span', { class: 'cp-title', text: title }), el('span', { class: 'hint', text: hint })]), control])
@@ -538,29 +551,57 @@ export async function openGameRules(card, deps) {
   }
   // 题材包: what one would set is shown first, each part to take or leave.
   const packBox = el('div')
+  const list = words => words.join(t`、`)
+  const namedWords = words => Object.entries(words ?? {}).filter(([key, word]) => word !== WORD_LABELS()[key]).map(([key, word]) => `${WORD_LABELS()[key]} → ${word}`)
+  const energyText = name => name ? t`气力 → ${name}` : t`气力用默认的`
+  const levelName = level => ({ off: t`关`, light: t`轻度`, full: t`完整` })[level]
+  const onOff = on => on ? t`开` : t`关`
+  const leadName = lead => lead === 'command' ? t`只指挥` : t`亲自上场`
+  const formNames = entries => entries.map(([owner, chain]) => t`${ownerLabel(owner)}：${chain.map(form => form.name).join(' → ')}`).join(t`；`)
+  const growthText = growth => list([
+    growth.level ? ({ off: t`关`, standard: t`标准`, rich: t`丰富` })[growth.level] : '',
+    growth.points === false ? t`升级不给属性点，只靠历练` : growth.levelPoints ? t`每升一级给 ${growth.levelPoints} 点属性` : '',
+    growth.power ? t`显示战力` : '', growth.raise ? t`养成` : '',
+    growth.slabName ? t`随身册：${growth.slabName}` : '', growth.companions ? t`手动选同伴的天赋` : '',
+    growth.perkEvery ? t`每 ${growth.perkEvery} 级` : '',
+    growth.everyPoints ? t`每隔几级再给 ${growth.everyPoints} 点属性` : '',
+    growth.everyRestore ? t`每隔几级回满生命和气力` : '',
+    growth.rankPoints ? t`突破时给 ${growth.rankPoints} 点属性` : '',
+    growth.rankSkills ? t`突破时技能各升一阶` : '', growth.rankBig === false ? t`突破时不选大天赋` : '',
+    growth.rankRestore === false ? t`突破时不回满生命和气力` : '',
+    growth.bondPoints ? t`同伴的羁绊每升一档给 ${growth.bondPoints} 点属性` : '',
+  ].filter(Boolean))
   const packParts = id => {
-    const theme = THEMES()[id]
-    const list = words => words.join(t`、`)
+    const theme = themeOf(id)
+    const own = ownThemes.has(id)
     const parts = []
-    const named = Object.entries(theme.words ?? {}).filter(([key, word]) => word !== WORD_LABELS()[key]).map(([key, word]) => `${WORD_LABELS()[key]} → ${word}`)
-    parts.push({ key: 'words', on: true, label: t`叫法`, text: list([theme.energyName ? t`气力 → ${theme.energyName}` : t`气力用默认的`, ...named]) + t`。这张卡现在的叫法会被换掉。`, change: () => ({ energyName: theme.energyName, words: theme.words ?? {} }) })
-    if (Object.keys(theme.skills).length) parts.push({ key: 'skills', on: true, label: t`开局技能`, text: list(Object.keys(theme.skills)) + t`。只影响新故事。`, change: () => ({ skills: { ...book.skills, ...theme.skills }, start: { ...book.start, skills: Object.keys(theme.skills) } }) })
-    if (theme.level && theme.level !== book.level) parts.push({ key: 'level', on: true, label: t`规则`, text: t`改成「轻度」：检定、背包、任务，没有战斗。`, change: () => ({ level: theme.level }) })
-    if (theme.sanity && !book.sanity) parts.push({ key: 'sanity', on: true, label: t`理智`, text: t`打开。`, change: () => ({ sanity: true }) })
+    if (own && theme.energyName !== undefined && !theme.words) {
+      parts.push({ on: true, label: t`气力的叫法`, text: energyText(theme.energyName), change: () => ({ energyName: theme.energyName }) })
+    } else if (theme.energyName !== undefined || theme.words) {
+      const names = [...(theme.energyName === undefined ? [] : [energyText(theme.energyName)]), ...namedWords(theme.words)]
+      parts.push({ on: true, label: t`叫法`, text: (list(names) || t`默认`) + t`。这张卡现在的叫法会被换掉。`, change: () => ({ ...(theme.energyName !== undefined ? { energyName: theme.energyName } : {}), ...(!own || theme.words ? { words: theme.words ?? {} } : {}) }) })
+    }
+    if (Object.keys(theme.skills ?? {}).length) parts.push({ on: true, label: t`开局技能`, text: list(Object.keys(theme.skills)) + t`。只影响新故事。`, change: () => ({ skills: { ...theme.skills, ...book.skills, ...theme.skills }, start: { ...book.start, skills: Object.keys(theme.skills) } }) })
+    if (theme.level && theme.level !== book.level) parts.push({ on: true, label: t`规则`, text: theme.level === 'light' ? t`改成「轻度」：检定、背包、任务，没有战斗。` : t`改成「${levelName(theme.level)}」。`, change: () => ({ level: theme.level }) })
+    if (typeof theme.sanity === 'boolean' && theme.sanity !== book.sanity) parts.push({ on: true, label: t`理智`, text: theme.sanity ? t`打开。` : t`关掉。`, change: () => ({ sanity: theme.sanity }) })
     // 玩法模块: a pack turns on what it has, and turns off only what the pack this card had before turned on. A table
     // of types or a chain of 形态 comes only where the card has none.
-    const was = THEMES()[book.theme] ?? {}
+    const was = themeOf(book.theme) ?? {}
     const addsTypes = theme.types && !Object.keys(book.types ?? {}).length
     const addsForms = Object.entries(theme.forms ?? {}).filter(([owner]) => !book.forms?.[owner])
-    const leads = theme.lead === 'command' ? book.lead !== 'command' : was.lead === 'command' && book.lead === 'command'
-    const tames = theme.tame ? !book.tame : was.tame === true && book.tame === true
+    const leads = theme.lead === 'command' ? book.lead !== 'command' : (theme.lead === 'self' || was.lead === 'command') && book.lead === 'command'
+    const tames = theme.tame ? !book.tame : (theme.tame === false || was.tame === true) && book.tame === true
     const modules = [
       leads ? (theme.lead === 'command' ? t`谁上场改成「只指挥」` : t`谁上场改回「亲自上场」`) : '',
       tames ? (theme.tame ? t`打开收服` : t`关掉收服`) : '',
       addsTypes ? t`加一组类型（${list(Object.keys(theme.types))}，可以再改）` : '',
-      addsForms.length ? t`给你自己加一串形态（${list(addsForms[0][1].map(form => form.name))}，战斗里临时变）` : '',
+      addsForms.length ? (own ? t`加上形态链（${formNames(addsForms)}）` : t`给你自己加一串形态（${list(addsForms[0][1].map(form => form.name))}，战斗里临时变）`) : '',
     ].filter(Boolean)
-    if (book.level === 'full' && modules.length) parts.push({ key: 'modules', on: true, label: t`玩法模块`, text: list(modules) + t`。`, change: () => ({ ...(leads ? { lead: theme.lead === 'command' ? 'command' : 'self' } : {}), ...(tames ? { tame: theme.tame === true } : {}), ...(addsTypes ? { types: theme.types } : {}), ...(addsForms.length ? { forms: { ...(book.forms ?? {}), ...Object.fromEntries(addsForms) } } : {}) }) })
+    if ((own || book.level === 'full') && modules.length) parts.push({ on: true, label: t`玩法模块`, text: list(modules) + t`。`, change: () => ({ ...(leads ? { lead: theme.lead === 'command' ? 'command' : 'self' } : {}), ...(tames ? { tame: theme.tame === true } : {}), ...(addsTypes ? { types: theme.types } : {}), ...(addsForms.length ? { forms: { ...(book.forms ?? {}), ...Object.fromEntries(addsForms) } } : {}) }) })
+    if (own && theme.growth?.level) {
+      parts.push({ on: true, label: t`成长侧重`, text: growthText(theme.growth), change: () => ({ growth: theme.growth }) })
+      return parts
+    }
     // 成长: how it leans. The level only ever goes up with a pack; of the rest a pack sets what it has, and takes back
     // only what the pack before it set.
     const levels = ['off', 'standard', 'rich']
@@ -576,34 +617,139 @@ export async function openGameRules(card, deps) {
     if (wants.power && !held.power) { lean.power = true; leans.push(t`显示战力`) } else if (had.power && !wants.power && held.power) { lean.power = false; leans.push(t`不再显示战力`) }
     if (wants.rankSkills && !held.rankSkills) { lean.rankSkills = true; leans.push(t`突破时技能各升一阶`) } else if (had.rankSkills && !wants.rankSkills && held.rankSkills) { lean.rankSkills = false; leans.push(t`突破时技能不再升阶`) }
     if (wants.bondPoints && !held.bondPoints) { lean.bondPoints = wants.bondPoints; leans.push(t`同伴的羁绊每升一档给 ${wants.bondPoints} 点属性`) } else if (had.bondPoints && !wants.bondPoints && held.bondPoints === had.bondPoints) { lean.bondPoints = 0; leans.push(t`羁绊升档不再给属性点`) }
+    if (own) {
+      const { points, power, rankSkills, bondPoints, ...more } = wants
+      if (Object.keys(more).length) { Object.assign(lean, more); leans.push(growthText(more)) }
+    }
     const said = leans.filter(Boolean)
-    if (book.level === 'full' && said.length && (level !== 'off')) parts.push({ key: 'growth', on: true, label: t`成长侧重`, text: list(said) + t`。`, change: () => ({ growth: { ...held, level, ...lean } }) })
+    if ((own || book.level === 'full') && said.length && (level !== 'off' || (own && theme.growth))) parts.push({ on: true, label: t`成长侧重`, text: list(said) + t`。`, change: () => ({ growth: { ...held, level: level === 'off' ? 'standard' : level, ...lean } }) })
     return parts
   }
+  const exportPack = async item => {
+    const file = await api(`${packPath}/${item.id}/file`)
+    const name = `${file.name.replace(/[\\/:*?"<>|]+/g, ' ').trim() || item.id}.json`
+    const text = JSON.stringify(file, null, 2)
+    if (deps.saveFile) return deps.saveFile(name, text)
+    const native = window.AgentTavernAndroid
+    const key = /(?:^|;\s*)cicatavern_bridge=(\w+)/.exec(document.cookie)?.[1]
+    if (native && key) {
+      toast(native.saveFile(key, name, text) ? t`已保存` : t`保存失败`)
+      return
+    }
+    const url = URL.createObjectURL(new Blob([text], { type: 'application/json' }))
+    const link = el('a', { href: url, download: name })
+    document.body.append(link)
+    link.click()
+    link.remove()
+    setTimeout(() => URL.revokeObjectURL(url), 30000)
+  }
   const showPack = id => {
-    const theme = THEMES()[id]
+    const theme = themeOf(id)
+    if (!theme) { packBox.replaceChildren(); return }
+    const own = ownThemes.get(id)
     const parts = packParts(id)
     const boxes = parts.map(part => el('input', { type: 'checkbox', checked: part.on, 'aria-label': part.label }))
     // The look is the app's, not the card's: left unticked.
     const look = theme.look ? el('input', { type: 'checkbox', 'aria-label': t`战斗外观` }) : null
-    const lookNames = { plain: t`简约`, ink: t`古风`, console: t`怀旧游戏机`, bold: t`撞色` }
     const take = async () => {
+      await saving
       const change = Object.assign({ theme: id }, ...parts.filter((_, i) => boxes[i].checked).map(part => part.change()))
-      if (look?.checked) (await import('/game-look.js')).setLook({ look: theme.look })
-      save(change).then(again).catch(failed)
+      await save(change)
+      if (look?.checked) setLook({ look: theme.look })
+      await again()
     }
     packBox.replaceChildren(el('div', { class: 'game-proposal game-pack' }, [
       el('p', { class: 'hint' }, [el('b', { text: t`「${theme.label}」题材包` }), ' ', t`会改下面这些，不想要的去掉勾。规则本身不变，套用以后每一样都还能在这个窗口里改。`]),
+      own?.about ? el('p', { class: 'hint', text: own.about }) : null,
       ...parts.map((part, i) => el('label', { class: 'hint game-pack-part' }, [boxes[i], el('span', {}, [el('b', { text: part.label }), ` ${part.text}`])])),
-      look ? el('label', { class: 'hint game-pack-part' }, [look, el('span', {}, [el('b', { text: t`战斗外观` }), ' ', t`换成「${lookNames[theme.look]}」。外观是整个应用的设置，所有卡一起换。`])]) : null,
+      look ? el('label', { class: 'hint game-pack-part' }, [look, el('span', {}, [el('b', { text: t`战斗外观` }), ' ', t`换成「${lookNames()[theme.look]}」。外观是整个应用的设置，所有卡一起换。`])]) : null,
       el('div', { class: 'row end' }, [
-        el('button', { type: 'button', class: 'btn small', text: t`算了`, onclick: () => { themeSelect.value = book.theme || 'plain'; packBox.replaceChildren() } }),
-        el('button', { type: 'button', class: 'btn small primary', text: t`套用`, onclick: take }),
+        own ? el('button', { type: 'button', class: 'btn small', text: t`导出`, onclick: () => exportPack(own).catch(failed) }) : null,
+        // 发布到工坊 (plans/19 第八节 4.3): the app opens its wizard (web/app.js listens).
+        own ? el('button', { type: 'button', class: 'btn small ghost', text: t`发布到工坊…`, onclick: () => dispatchEvent(new CustomEvent('cicatavern:publish', { detail: { type: 'genre', localId: own.id } })) }) : null,
+        own ? el('button', { type: 'button', class: 'btn small danger', text: t`删除`, onclick: () => {
+          if (!confirm(t`删除题材包「${own.name}」？已经套用的设置不会变。`)) return
+          api(`${packPath}/${own.id}`, { method: 'DELETE' }).then(() => { ownThemes.delete(id); refreshPacks() }, failed)
+        } }) : null,
+        own && id === book.theme ? null : el('button', { type: 'button', class: 'btn small', text: t`算了`, onclick: () => refreshPacks() }),
+        el('button', { type: 'button', class: 'btn small primary', text: t`套用`, onclick: () => take().catch(failed) }),
       ]),
     ]))
   }
-  const themeSelect = el('select', { 'aria-label': t`题材` }, Object.entries(THEMES()).map(([id, theme]) => el('option', { value: id, text: theme.label, selected: id === (book.theme || 'plain') })))
+  const themeSelect = el('select', { 'aria-label': t`题材` }, themeOptions(book.theme))
   themeSelect.addEventListener('change', () => showPack(themeSelect.value))
+  const refreshPacks = id => {
+    const selected = id ?? (themeOf(book.theme) ? book.theme : 'plain')
+    themeSelect.replaceChildren(...themeOptions(selected).filter(Boolean))
+    if (id || ownThemes.has(selected)) showPack(selected)
+    else packBox.replaceChildren()
+    const helperPick = proposal.querySelector('select')
+    if (helperPick) {
+      const previous = helperPick.value
+      helperPick.replaceChildren(...themeOptions(previous).filter(Boolean))
+      if (previous !== helperPick.value) helperPick.dispatchEvent(new Event('change'))
+    }
+  }
+  const keepPack = item => {
+    const id = `user:${item.id}`
+    ownThemes.set(id, item)
+    refreshPacks(id)
+  }
+  const makePack = async () => {
+    await saving
+    const skills = Object.fromEntries((book.start.skills.length ? book.start.skills : Object.keys(builtInThemes.plain.skills))
+      .map(skill => [skill, Object.hasOwn(book.skills, skill) ? book.skills[skill] : builtInThemes.plain.skills[skill] ?? skillKindOf(skill)]))
+    const look = currentLook().look
+    const growth = book.growth ?? { level: 'off' }
+    const parts = [
+      [t`气力的叫法`, energyText(book.energyName), { energyName: book.energyName }],
+      [t`叫法`, list(namedWords(book.words)) || t`默认`, { words: book.words }],
+      [t`开局技能`, list(Object.keys(skills)), { skills }],
+      [t`规则`, levelName(book.level), { level: book.level }],
+      [t`理智`, onOff(book.sanity), { sanity: book.sanity }],
+      [t`谁上场`, leadName(book.lead), { lead: book.lead ?? 'self' }],
+      [t`收服`, onOff(book.tame), { tame: book.tame === true }],
+      ...(book.types ? [[t`类型克制`, list(Object.keys(book.types)), { types: book.types }]] : []),
+      ...(book.forms ? [[t`形态链`, formNames(Object.entries(book.forms)), { forms: book.forms }]] : []),
+      [t`成长侧重`, growthText(growth), { growth }],
+      ...(look ? [[t`战斗外观`, lookNames()[look], { look }]] : []),
+    ]
+    const name = el('input', { type: 'text', required: true, maxlength: GENRE_NAME_MAX, value: card.name?.slice(0, GENRE_NAME_MAX) })
+    const about = el('textarea', { rows: 3, maxlength: GENRE_ABOUT_MAX, placeholder: t`这个题材怎么玩？` })
+    const boxes = parts.map(([label]) => el('input', { type: 'checkbox', checked: true, 'aria-label': label }))
+    const submit = el('button', { type: 'submit', class: 'btn small primary', text: t`保存` })
+    const update = () => { submit.disabled = !name.value.trim() || !boxes.some(box => box.checked) }
+    for (const control of [name, ...boxes]) control.addEventListener('input', update)
+    const savePack = async event => {
+      event.preventDefault()
+      if (submit.disabled) return
+      submit.disabled = true
+      const pack = Object.assign({}, ...parts.filter((_, at) => boxes[at].checked).map(part => part[2]))
+      try { keepPack(await api(packPath, { method: 'POST', body: { name: name.value, about: about.value, pack } })) } catch (error) { failed(error); update() }
+    }
+    packBox.replaceChildren(el('form', { class: 'game-proposal game-pack', onsubmit: savePack }, [
+      el('label', { class: 'game-word-row' }, [t`名字`, name]),
+      el('label', { class: 'game-word-row' }, [t`说明（可不填）`, about]),
+      ...parts.map(([label, summary], at) => el('label', { class: 'hint game-pack-part' }, [boxes[at], el('span', {}, [el('b', { text: label }), ` ${summary}`])])),
+      el('div', { class: 'row end' }, [el('button', { type: 'button', class: 'btn small', text: t`算了`, onclick: () => showPack(themeSelect.value) }), submit]),
+    ]))
+    update()
+    name.focus()
+  }
+  const importPack = () => {
+    const input = el('input', { type: 'file', accept: '.json,application/json' })
+    input.addEventListener('change', async () => {
+      const file = input.files[0]
+      if (!file) return
+      try {
+        const text = await file.text()
+        let json
+        try { json = JSON.parse(text.replace(/^\uFEFF/, '')) } catch { throw new Error(t`读不懂这个 JSON 文件。`) }
+        keepPack(await api(`${packPath}/import`, { method: 'POST', body: { json } }))
+      } catch (error) { failed(error) }
+    })
+    input.click()
+  }
   // The helper's proposal: shown, and kept only if taken.
   const proposal = el('div')
   /**
@@ -611,7 +757,7 @@ export async function openGameRules(card, deps) {
    * `sure`: names and how growth leans, filled in unless the player says no. `maybe`: 玩法模块 the pack has and the
    * helper did not give this card, which it may have left out on purpose: only if the player says yes.
    */
-  const packFill = (theme, found, growth) => {
+  const packFill = (theme, found, growth, own) => {
     const words = Object.fromEntries(Object.entries(theme.words ?? {}).filter(([key, word]) => !found.words?.[key] && !book.words?.[key] && word !== WORD_LABELS()[key]))
     const energy = !found.energyName && !book.energyName && theme.energyName ? theme.energyName : ''
     const wants = theme.growth ?? {}
@@ -624,36 +770,46 @@ export async function openGameRules(card, deps) {
     if (wants.power && !held.power) { lean.power = true; leans.push(t`显示战力`) }
     if (wants.rankSkills && !held.rankSkills) { lean.rankSkills = true; leans.push(t`突破时技能各升一阶`) }
     if (wants.bondPoints && !held.bondPoints) { lean.bondPoints = wants.bondPoints; leans.push(t`同伴的羁绊每升一档给 ${wants.bondPoints} 点属性`) }
-    const sure = [energy ? t`气力 → ${energy}` : '', ...Object.entries(words).map(([key, word]) => `${WORD_LABELS()[key]} → ${word}`), ...leans].filter(Boolean)
+    if (own) {
+      const { level, points, power, rankSkills, bondPoints, ...extra } = wants
+      const missing = Object.fromEntries(Object.entries(extra).filter(([key]) => held[key] === undefined))
+      Object.assign(lean, missing)
+      leans.push(growthText(missing))
+    }
+    const skills = own && !found.start?.skills?.length && !book.start.skills.length ? theme.skills : null
+    const sure = [energy ? t`气力 → ${energy}` : '', ...namedWords(words), ...(skills ? [t`开局技能：${list(Object.keys(skills))}`] : []), ...leans].filter(Boolean)
     const more = {}
     const maybe = []
     if (theme.lead === 'command' && found.lead !== 'command' && book.lead !== 'command') { more.lead = 'command'; maybe.push(t`谁上场改成「只指挥」`) }
     if (theme.tame === true && !found.tame && !book.tame) { more.tame = true; maybe.push(t`打开收服`) }
     if (theme.types && !found.types && !Object.keys(book.types ?? {}).length) { more.types = theme.types; maybe.push(t`加一组类型（${Object.keys(theme.types).join(t`、`)}，可以再改）`) }
     const forms = Object.entries(theme.forms ?? {}).filter(([owner]) => !found.forms?.[owner] && !book.forms?.[owner])
-    if (forms.length) { more.forms = { ...(book.forms ?? {}), ...(found.forms ?? {}), ...Object.fromEntries(forms) }; maybe.push(t`给你自己加一串形态（${forms[0][1].map(form => form.name).join(t`、`)}，战斗里临时变）`) }
-    if (theme.level && theme.level !== book.level) { more.level = theme.level; maybe.push(t`规则改成「轻度」，没有战斗`) }
-    return { words, energy, lean, sure, more, maybe }
+    if (forms.length) { more.forms = { ...(book.forms ?? {}), ...(found.forms ?? {}), ...Object.fromEntries(forms) }; maybe.push(own ? t`加上形态链（${formNames(forms)}）` : t`给你自己加一串形态（${forms[0][1].map(form => form.name).join(t`、`)}，战斗里临时变）`) }
+    if (theme.level && theme.level !== book.level) { more.level = theme.level; maybe.push(theme.level === 'light' ? t`规则改成「轻度」，没有战斗` : t`规则改成「${levelName(theme.level)}」`) }
+    if (own && theme.sanity && !found.sanity && !book.sanity) { more.sanity = true; maybe.push(t`打开理智`) }
+    return { words, energy, skills, lean, sure, more, maybe }
   }
   // `themeId`: the pack to fill in from, the helper's own pick until the player picks another.
   const showProposal = (found, themeId = found.theme) => {
-    const theme = THEMES()[themeId] ?? THEMES().plain
+    const theme = themeOf(themeId) ?? builtInThemes.plain
     // 天赋 the card has already stay; a card that had no growth set takes what the helper's layout comes with.
     const perks = [...(book.perks ?? []), ...(found.perks ?? []).filter(perk => !(book.perks ?? []).some(own => own.name === perk.name))].slice(0, MAX_PERKS)
     const growth = perks.length ? { ...book.growth, level: 'rich' } : book.growth ?? found.growth
-    const fill = packFill(theme, found, growth)
+    const fill = packFill(theme, found, growth, ownThemes.has(themeId))
     const fillBox = fill.sure.length ? el('input', { type: 'checkbox', checked: true, 'aria-label': t`题材包补上的` }) : null
     const moreBox = fill.maybe.length ? el('input', { type: 'checkbox', 'aria-label': t`题材包里还有的` }) : null
     const take = () => {
       const filled = fillBox?.checked
+      const skills = filled ? fill.skills : null
       save({
         ...found,
         theme: themeId,
         energyName: found.energyName || (filled ? fill.energy : '') || book.energyName,
-        growth: filled && growth ? { ...growth, ...fill.lean } : growth,
+        growth: filled && Object.keys(fill.lean).length ? { level: 'standard', ...growth, ...fill.lean } : growth,
         perks,
         foes: { ...found.foes, ...book.foes },
-        skills: { ...book.skills, ...found.skills },
+        skills: { ...skills, ...book.skills, ...found.skills },
+        ...(skills ? { start: { ...found.start, skills: Object.keys(skills) } } : {}),
         skillAdds: { ...(found.skillAdds ?? {}), ...(book.skillAdds ?? {}) },
         skillHolds: { ...(found.skillHolds ?? {}), ...(book.skillHolds ?? {}) },
         items: { ...book.items, ...found.items },
@@ -663,7 +819,7 @@ export async function openGameRules(card, deps) {
         ...(moreBox?.checked ? fill.more : {}),
       }).then(again).catch(failed)
     }
-    const pick = el('select', { 'aria-label': t`题材包` }, Object.entries(THEMES()).map(([id, one]) => el('option', { value: id, text: one.label, selected: id === themeId })))
+    const pick = el('select', { 'aria-label': t`题材包` }, themeOptions(themeId))
     pick.addEventListener('change', () => showProposal(found, pick.value))
     const attributes = ATTRIBUTES.map(item => `${item.name} ${found.attributes[item.id]}`).join(t`、`)
     const lines = [
@@ -685,7 +841,7 @@ export async function openGameRules(card, deps) {
       [t`绑定变量`, Object.entries(found.bindings).map(([field, path]) => `${BINDING_WORDS(found.energyName || book.energyName, book.words).find(([key]) => key === field)[1]} → ${path}`).join(t`、`)],
     ].filter(([, text]) => text)
     proposal.replaceChildren(el('div', { class: 'game-proposal' }, [
-      el('p', { class: 'hint' }, [el('b', { text: t`题材包` }), ' ', pick, ' ', themeId === found.theme ? t`辅助模型选的，可以换成别的。` : t`辅助模型选的是「${(THEMES()[found.theme] ?? THEMES().plain).label}」。`]),
+      el('p', { class: 'hint' }, [el('b', { text: t`题材包` }), ' ', pick, ' ', themeId === found.theme ? t`辅助模型选的，可以换成别的。` : t`辅助模型选的是「${(themeOf(found.theme) ?? builtInThemes.plain).label}」。`]),
       ...lines.map(([label, text]) => el('p', { class: 'hint' }, [el('b', { text: label }), ` ${text}`])),
       fillBox ? el('label', { class: 'hint game-pack-part' }, [fillBox, el('span', {}, [el('b', { text: t`题材包补上的` }), ' ', t`辅助模型没写、这张卡也没设的，用「${theme.label}」题材包的：${fill.sure.join(t`、`)}。`])]) : null,
       moreBox ? el('label', { class: 'hint game-pack-part' }, [moreBox, el('span', {}, [el('b', { text: t`题材包里还有的` }), ' ', t`辅助模型没给这张卡写这些，可能是这个世界没有。要的话勾上：${fill.maybe.join(t`、`)}。`])]) : null,
@@ -974,6 +1130,11 @@ export async function openGameRules(card, deps) {
     ] },
     { key: 'setup', title: t`快速配置`, about: t`题材包，或让辅助模型读卡来配`, children: [
       row(t`题材包`, t`按故事的种类套一组设置：叫法、开局技能、玩法模块、成长侧重和战斗外观。选了以后先列出它会改什么，你挑着套用。`, themeSelect),
+      packs ? el('div', { class: 'row' }, [
+        el('button', { type: 'button', class: 'btn small', text: t`把这张卡现在的设置存成题材包…`, onclick: () => makePack().catch(failed) }),
+        el('button', { type: 'button', class: 'btn small', text: t`从文件读进来…`, onclick: importPack }),
+        el('button', { type: 'button', class: 'btn small ghost', text: t`从工坊找`, onclick: () => dispatchEvent(new CustomEvent('cicatavern:workshop', { detail: { type: 'genre' } })) }),
+      ]) : el('p', { class: 'hint', text: t`没能读到我的题材包，可以关掉这个窗口再打开。` }),
       packBox,
       row(t`辅助模型配置`, t`让辅助模型读这张卡，选一个题材包，再按这张卡写出叫法、属性、技能、物品、常见敌人、同伴、等级阶梯、天赋、形态和变量绑定；它没写的由题材包补上。你看过再采用。`, askHelper),
       proposal,
@@ -1116,6 +1277,7 @@ export async function openGameRules(card, deps) {
   dialog.addEventListener('close', () => dialog.remove())
   document.body.append(dialog)
   dialog.showModal()
+  if (ownThemes.has(themeSelect.value)) showPack(themeSelect.value)
   showFights()
   // Opened again after a change to many settings at once: where it was.
   if (deps.scrollTop) main.scrollTop = deps.scrollTop

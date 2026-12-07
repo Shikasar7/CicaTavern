@@ -14,6 +14,15 @@ const PRIVATE = [
   /(^|\/)docs\/release-design\.md$/,
   /(^|\/)docs\/signpath-application\.md$/,
   /(^|\/)docs\/brand\/concepts(\/|$)/,
+  // 工坊审核和发布: the owner's own tool (plans/19 第十六节). The tool for making a source (workshop-source.mjs) is public.
+  /(^|\/)scripts\/workshop-review\.mjs$/,
+  /(^|\/)test\/workshop-review\.test\.mjs$/,
+  /(^|\/)test\/workshop-review-checks\.test\.mjs$/,
+  /(^|\/)test\/workshop-review-paths\.test\.mjs$/,
+  // Uploading the 成人源 (plans/19-成人源亚马逊设置): the owner's own too, with its SigV4 client.
+  /(^|\/)scripts\/workshop-adult-publish\.mjs$/,
+  /(^|\/)scripts\/aws-sigv4\.mjs$/,
+  /(^|\/)test\/workshop-adult-publish\.test\.mjs$/,
 ]
 
 /** cp() filter: false for a private path (absolute or relative, either slash). */

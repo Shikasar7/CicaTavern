@@ -52,7 +52,7 @@ async function app(t, { api = 'google-generative', answers, card = {}, timeout =
   await store.init()
   // Shorter than a player may set it, so saved as it is.
   await store.saveProviders([{ ...made, timeout }])
-  await store.saveSettings({ model: `${made.id}/m1`, subscription: 'off' })
+  await store.saveSettings({ model: `${made.id}/m1`, subscription: 'off', autoFillChoices: false })
   const saved = normalizeCard({ spec: 'chara_card_v2', data: { name: '小雨', first_mes: '你好', ...card } })
   await store.saveCard(saved)
   const running = await createApp({ dataRoot, proxy: 'off', edition: 'release' })

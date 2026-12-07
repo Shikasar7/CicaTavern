@@ -7,9 +7,9 @@ import { applyMark, applySet, cleanPace, strayOf, turnsOf, cleanPlot, cleanPlots
 const PLOT = cleanPlot({
   id: 'p1', name: '看海', summary: '从相识到看海的一个夏天',
   scenes: [
-    { id: 'a', title: '初遇', what: '你在旧邮局遇见林雪。她在整理信件。', points: [{ id: 'pa1', text: '林雪的名牌' }, { id: 'pa2', text: '那张旧车票' }], done: '两人说上话', exits: [{ to: 'b' }] },
+    { id: 'a', title: '初遇', what: '你在旧邮局遇见林雪。她在整理信件。', points: [{ id: 'pa1', text: '林雪的名牌' }, { id: 'pa2', text: '那张旧车票' }], done: '两人说上话', minTurns: 2, exits: [{ to: 'b' }] },
     { id: 'b', title: '雨夜', chapter: '第一章', what: '大雨把两人困在邮局。', points: ['停电'], minTurns: 1, exits: [{ to: 'sea', when: '玩家答应同行', hint: '跟她去看海' }, { to: 'stay', when: '玩家留下寄信' }, { to: 'secret', when: '找到地下室', needs: { seen: 'a', unseen: 'stay' } }] },
-    { id: 'sea', title: '看海', what: '两人坐上去海边的火车。', ending: { kind: 'good', text: '在海边把话说开' } },
+    { id: 'sea', title: '看海', what: '两人坐上去海边的火车。', minTurns: 2, ending: { kind: 'good', text: '在海边把话说开' } },
     { id: 'stay', title: '寄信', what: '你留下来把信寄出去。', ending: { kind: 'sad' } },
     { id: 'secret', title: '地下室', what: '邮局下面另有一层。', ending: { kind: 'hidden' } },
   ],
@@ -18,6 +18,7 @@ const PLOT = cleanPlot({
 test('a plot is kept to its shape: ids, limits, exits to scenes that are there, the start', () => {
   assert.equal(PLOT.start, 'a')
   assert.deepEqual(PLOT.scenes[1].points.map(point => point.text), ['停电'])
+  assert.equal(PLOT.scenes[3].minTurns, 3, 'a scene that says nothing is played three turns at least')
   assert.ok(PLOT.scenes[1].points[0].id)
   assert.equal(PLOT.scenes[2].exits.length, 0, 'an ending has no way on')
   const messy = cleanPlot({ scenes: [{ title: 'x'.repeat(99), points: Array(9).fill('点'), exits: [{ to: 'nowhere' }, ...Array(6).fill({ to: 'dup' })] }, { id: 'dup' }, { id: 'dup' }], start: 'gone', tightness: 'wild' })
@@ -182,10 +183,12 @@ test('推进速度: the turns a scene takes, what the turn tells the model, and 
   const at = turns => ({ ...start, turns })
   const usual = plotBlock(PACED, start)
   assert.equal(usual.text, plotBlock(PACED, start, { pace: 0 }).text)
-  assert.doesNotMatch(usual.text, /推进/)
+  assert.match(usual.text, /^推进适中：一轮最多演到两条要点/m)
+  assert.match(usual.text, /要点（一轮最多演到两条/)
+  assert.doesNotMatch(plotBlock(PACED, start, { push: { how: 'scene' } }).text, /推进适中/, 'pushed on: the scene is to be played out')
   assert.equal(usual.sent.pace, undefined)
-  const rules = [-3, -2, -1, 1, 2, 3].map(pace => plotBlock(PACED, start, { pace }).text.match(/^推进.*$/m)?.[0])
-  assert.equal(new Set(rules).size, 6, 'each its own words')
+  const rules = [-3, -2, -1, 0, 1, 2, 3].map(pace => plotBlock(PACED, start, { pace }).text.match(/^推进.*$/m)?.[0])
+  assert.equal(new Set(rules).size, 7, 'each its own words')
   const slow = plotBlock(PACED, start, { pace: -2 })
   assert.match(slow.text, /至少要演 8 轮才能结束/)
   assert.equal(slow.sent.pace, -2)

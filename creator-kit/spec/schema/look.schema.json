@@ -1,0 +1,56 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://cicatavern.com/creator-kit/schema/look.schema.json",
+  "title": "CicaTavern 状态栏外观",
+  "description": "look.json",
+  "type": "object",
+  "properties": {
+    "format": {
+      "description": "写 cicatavern-look",
+      "type": "string",
+      "const": "cicatavern-look"
+    },
+    "version": {
+      "description": "格式版本，写 1",
+      "type": "integer",
+      "const": 1
+    },
+    "name": {
+      "description": "外观名",
+      "type": "string"
+    },
+    "skin": {
+      "description": "样式",
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "样式名",
+          "type": "string"
+        },
+        "css": {
+          "description": "只写状态栏里的样式；装饰图用 var(--pic-…) 引用",
+          "type": "string"
+        }
+      },
+      "required": [
+        "css"
+      ]
+    },
+    "palette": {
+      "description": "状态栏的配色",
+      "type": "object"
+    },
+    "pictures": {
+      "description": "装饰图：名字写成 --pic-decor-…，值是 data URL（每张最大 2 MB）",
+      "type": "object",
+      "additionalProperties": {
+        "description": "data URL",
+        "type": "string",
+        "pattern": "^data:image/(png|jpeg|webp);base64,"
+      }
+    }
+  },
+  "required": [
+    "skin"
+  ]
+}

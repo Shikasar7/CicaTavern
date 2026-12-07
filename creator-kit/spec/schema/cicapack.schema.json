@@ -1,0 +1,81 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://cicatavern.com/creator-kit/schema/cicapack.schema.json",
+  "title": "CicaTavern 文件包（带素材的卡）",
+  "description": "cicatavern-pack.json",
+  "type": "object",
+  "properties": {
+    "format": {
+      "description": "写 cicatavern-card-pack",
+      "type": "string",
+      "const": "cicatavern-card-pack"
+    },
+    "version": {
+      "description": "格式版本，写 1",
+      "type": "integer",
+      "const": 1
+    },
+    "name": {
+      "description": "卡名",
+      "type": "string"
+    },
+    "card": {
+      "description": "卡的文件：card.png 或 card.json",
+      "type": "string",
+      "enum": [
+        "card.png",
+        "card.json"
+      ]
+    },
+    "parts": {
+      "description": "带了哪些部分",
+      "type": "array",
+      "items": {
+        "description": "部分",
+        "type": "string",
+        "enum": [
+          "roster",
+          "sprites",
+          "scenes",
+          "cgs",
+          "stickers",
+          "cover",
+          "look",
+          "images",
+          "rules",
+          "foes",
+          "skills",
+          "regex",
+          "settings"
+        ]
+      }
+    },
+    "sprites": {
+      "description": "立绘和表情（parts 里有 sprites 时）",
+      "type": "object"
+    },
+    "scenes": {
+      "description": "场景图（parts 里有 scenes 时）",
+      "type": "array",
+      "items": {
+        "description": "一张场景图",
+        "type": "object"
+      }
+    },
+    "cgs": {
+      "description": "CG 分组（parts 里有 cgs 时）",
+      "type": "array",
+      "items": {
+        "description": "一组 CG",
+        "type": "object"
+      }
+    },
+    "images": {
+      "description": "界面图：名字 → 文件名（parts 里有 images 时）；卡片界面用 CicaTavern.assetUrl({ image }) 取",
+      "type": "object"
+    }
+  },
+  "required": [
+    "format"
+  ]
+}

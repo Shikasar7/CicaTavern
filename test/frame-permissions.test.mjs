@@ -42,7 +42,7 @@ test('addresses: per card and origin; a changed answer asks about this computer 
   assert.equal(permissions.decision('c1', 'relay', 'https://evil.example'), 'deny')
   permissions.decide('c1', 'relay', 'deny', 'https://api.example.com')
   assert.equal(permissions.decision('c1', 'local', 'https://api.example.com'), undefined)
-  assert.deepEqual(permissions.of('c1'), { send: undefined, generate: undefined, relay: { 'https://api.example.com': 'deny', 'https://evil.example': 'deny' }, local: {} })
+  assert.deepEqual(permissions.of('c1'), { send: undefined, generate: undefined, preset: undefined, relay: { 'https://api.example.com': 'deny', 'https://evil.example': 'deny' }, local: {} })
 })
 
 test('what the old keys allowed is moved over once, and they are removed', () => {
@@ -69,5 +69,5 @@ test('storage that is missing, throws or holds junk: answers last for the page, 
   const junk = createFramePermissions(memoryStorage({ [PERMISSIONS_KEY]: '{"c1":{"send":"yes","relay":{"x":1}},"c2":5' }))
   assert.equal(junk.decision('c1', 'send'), undefined)
   const odd = createFramePermissions(memoryStorage({ [PERMISSIONS_KEY]: JSON.stringify({ c1: { send: 'yes', generate: 'deny', relay: { a: 1, b: 'allow' } }, c2: 5 }) }))
-  assert.deepEqual(odd.of('c1'), { send: undefined, generate: 'deny', relay: { b: 'allow' }, local: {} })
+  assert.deepEqual(odd.of('c1'), { send: undefined, generate: 'deny', preset: undefined, relay: { b: 'allow' }, local: {} })
 })

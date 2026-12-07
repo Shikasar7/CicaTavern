@@ -128,7 +128,7 @@ export function opLabel(op) {
   if (op.op === 'mend') return t`解除 ${ailName(op.name)}`
   if (op.op === 'hero') return t`切换到 ${op.name}`
   if (op.op === 'equip') return op.who ? t`${op.who}装上 ${op.name}` : t`装上 ${op.name}`
-  if (op.op === 'unequip') return op.who ? t`${op.who}卸下${growth.SLOT_WORDS()[op.slot]}` : t`卸下${growth.SLOT_WORDS()[op.slot]}`
+  if (op.op === 'unequip') return op.who ? t`${op.who}卸下${growth.PLACE_WORDS()[op.slot]}` : t`卸下${growth.PLACE_WORDS()[op.slot]}`
   if (op.op === 'form') return op.who ? t`${op.who}：${op.label ?? t`进化`}` : op.label ?? t`进化`
   if (op.op === 'perk') return op.skip ? t`不选，换成属性点` : op.who ? t`${op.who}：${op.label ?? op.key}` : op.label ?? op.key
   return op.status === 'new' ? t`新任务 ${op.name}` : op.status === 'done' ? t`完成 ${op.name}` : t`失败 ${op.name}`

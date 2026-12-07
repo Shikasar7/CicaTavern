@@ -5,7 +5,7 @@ import { readFile } from 'node:fs/promises'
 import { inflateSync } from 'node:zlib'
 import { normalizeBook } from './worldbook.mjs'
 import { httpError, newId } from './store.mjs'
-import { normalizeScripts, withUniqueIds } from '../web/shared/regex.js'
+import { normalizeScripts, withoutMarks, withUniqueIds } from '../web/shared/regex.js'
 import { risuScripts } from '../web/shared/risu.js'
 import { DIRECT_CARD } from '../web/shared/basic.js'
 import { cleanPath, cleanStatusSpec, withoutLookRule } from '../web/shared/status.js'
@@ -148,7 +148,9 @@ export function unwrapWorkspace(json) {
 // to move it to another device; import it like any card file.
 export const CARD_FORMAT = 'agent-tavern-card'
 
-export function exportCard(card, avatar = null, coverArt = null) {
+export function exportCard(raw, avatar = null, coverArt = null) {
+  // Never the workshop's mark (第七次复核 U6): read in again, it is dropped anyway.
+  const card = Array.isArray(raw?.regexScripts) ? { ...raw, regexScripts: withoutMarks(raw.regexScripts) } : raw
   return { format: CARD_FORMAT, version: 1, exportedAt: new Date().toISOString(), card, avatar: avatar ? avatar.toString('base64') : null, ...(coverArt ? { coverArt: coverArt.toString('base64') } : {}) }
 }
 
@@ -200,7 +202,8 @@ function ownCardFields(card) {
     creator: str(card.creator),
     tags: strings(card.tags).slice(0, 20),
     book,
-    regexScripts: withUniqueIds(normalizeScripts(card.regexScripts)),
+    // A file read in never says it came from the workshop (第七次复核 U2): only the server marks.
+    regexScripts: withUniqueIds(withoutMarks(normalizeScripts(card.regexScripts))),
     depthPrompt: str(card.depthPrompt),
     helperScripts: Number.isInteger(card.helperScripts) && card.helperScripts > 0 ? card.helperScripts : 0,
     helperList: cleanHelperList(card.helperList),
@@ -272,7 +275,7 @@ export function normalizeCard(raw) {
     book,
     // A look's pictures set for SillyTavern (forge/st-export.mjs withLookPictures) come off: here the look sets them itself.
     // A RisuAI card's regex after its SillyTavern ones (web/shared/risu.js).
-    regexScripts: withUniqueIds(normalizeScripts([...(Array.isArray(extensions.regex_scripts) ? extensions.regex_scripts : []), ...risuScripts(extensions.risuai?.customScripts, normalizeScripts(extensions.regex_scripts))])).filter(script => !covered || (script.id !== COVER_SCRIPT && script.id !== COVER_HIDE_SCRIPT)).map(script => (script.replaceString?.includes('.skinned{--pic-') ? { ...script, replaceString: withoutLookRule(script.replaceString) } : script)),
+    regexScripts: withUniqueIds(withoutMarks(normalizeScripts([...(Array.isArray(extensions.regex_scripts) ? extensions.regex_scripts : []), ...risuScripts(extensions.risuai?.customScripts, normalizeScripts(extensions.regex_scripts))]))).filter(script => !covered || (script.id !== COVER_SCRIPT && script.id !== COVER_HIDE_SCRIPT)).map(script => (script.replaceString?.includes('.skinned{--pic-') ? { ...script, replaceString: withoutLookRule(script.replaceString) } : script)),
     // Character note inserted near the end of the context in SillyTavern; here: the tail of each turn.
     depthPrompt: str(extensions.depth_prompt?.prompt),
     // Tavern Helper scripts are not run; MVU behaviour is built in, and a schema among them is kept to (schema.mjs).
@@ -391,7 +394,8 @@ export function sillyTavernCard(card, base = null) {
   const extensions = { ...plain(from.extensions) }
   if (Array.isArray(card.regexScripts)) {
     const before = Array.isArray(extensions.regex_scripts) ? extensions.regex_scripts : []
-    extensions.regex_scripts = card.regexScripts.map((script, i) => ({ ...plain(before.find(s => s?.id && String(s.id) === script.id) ?? before[i]), ...script }))
+    // Never the workshop's mark (第七次复核 U6).
+    extensions.regex_scripts = withoutMarks(card.regexScripts.map((script, i) => ({ ...plain(before.find(s => s?.id && String(s.id) === script.id) ?? before[i]), ...script })))
   }
   extensions.depth_prompt = { depth: 4, role: 'system', ...plain(extensions.depth_prompt), prompt: card.depthPrompt ?? '' }
   const own = { ...plain(extensions.cicatavern), ...(card.statusBar ? { status_bar: card.statusBar } : {}), ...(card.cover ? { cover: card.cover } : {}), ...(card.userName ? { user_name: card.userName } : {}), ...(card.readOnly?.length ? { read_only: card.readOnly } : {}), ...(card.game ? { game: card.game } : {}), ...(card.plots?.length ? { plots: card.plots.map(({ source: _source, ...plot }) => plot) } : {}), ...(card.plots?.length && card.defaultPlot ? { default_plot: card.defaultPlot } : {}) }
@@ -437,6 +441,13 @@ export function previousVersion(cards, card) {
   return cards.filter(other => other.id !== card.id && baseName(other.name) === base).sort((a, b) => b.importedAt.localeCompare(a.importedAt))[0] ?? null
 }
 
+/** The scripts switch a card keeps across a new version of itself (reimported in place, saved again from 创作角色卡). */
+export function keptScriptSwitch(old) {
+  const kept = {}
+  for (const key of ['scriptsOff', 'scriptsLock', 'workshopScripts', 'grantsEpoch']) if (old?.[key] !== undefined) kept[key] = old[key]
+  return kept
+}
+
 export function cardSummary(card) {
   return {
     id: card.id,
@@ -463,6 +474,12 @@ export function cardSummary(card) {
     mvu: usesMvu(card, card.book ? [card.book] : []),
     importedAt: card.importedAt,
     group: card.group ?? '',
+    // 脚本 (the card's ⋯, plans/19 第八节 2): off, why the app turned it off ('malicious'), the hosts its frames may
+    // reach when it came from the workshop (null: no limit), and when its asked-for answers were last reset.
+    scriptsOff: card.scriptsOff === true,
+    scriptsLock: card.scriptsLock ?? null,
+    workshopHosts: card.workshopScripts ? card.workshopScripts.hosts ?? [] : null,
+    grantsEpoch: Number(card.grantsEpoch) || 0,
     archived: card.archived === true,
     pinned: card.pinned === true,
     favorite: card.favorite === true,

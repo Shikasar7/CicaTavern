@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://cicatavern.com/creator-kit/schema/style.schema.json",
+  "title": "CicaTavern 文风",
+  "description": "style.json",
+  "type": "object",
+  "properties": {
+    "name": {
+      "description": "文风名",
+      "type": "string"
+    },
+    "content": {
+      "description": "写作要求的正文（也可以叫 text）",
+      "type": "string"
+    }
+  },
+  "required": [
+    "content"
+  ]
+}

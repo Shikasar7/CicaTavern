@@ -4,7 +4,7 @@
 import { getPath, unwrap } from './vars.js'
 
 export const MAX_PLOTS = 12
-export const MAX_SCENES = 60
+export const MAX_SCENES = 120
 export const MAX_EXITS = 4
 export const MAX_POINTS = 5
 /** 支线: small stories beside the main one, each with its own scene now (plans/22 十三·6). */
@@ -23,6 +23,9 @@ const PACES = Object.freeze({
   3: { times: 1 / 3, rule: '推进极快：过渡和枝节略写，可以跳过不要紧的时间；一两轮里把剩下的要点演完，这一幕马上收尾。', points: '要点（一轮可以全部演完）：' }, // i18n-ignore: the model reads it in Chinese
 })
 export const MAX_PACE = 3
+// 适中 (0): the plot's own turns, but no more than two points a turn (players found a scene over in two turns, 2026-12-06).
+// Not told when the player pushes on or a scene has run past its 最多几轮: those want the scene over.
+const STEADY = Object.freeze({ rule: '推进适中：一轮最多演到两条要点，不要一轮把这一幕演完；演到之后给玩家留些来回。', points: '要点（一轮最多演到两条，不必一轮写完）：' }) // i18n-ignore: the model reads it in Chinese
 /** A 推进速度 as kept: a whole number from −3 to 3, 0 for anything else. */
 export const cleanPace = value => (typeof value === 'number' && Number.isFinite(value) ? Math.min(MAX_PACE, Math.max(-MAX_PACE, Math.round(value))) : 0)
 export const ENDINGS = Object.freeze(['good', 'normal', 'sad', 'hidden'])
@@ -65,7 +68,7 @@ function cleanScene(raw, index, taken) {
   const ending = raw?.ending && typeof raw.ending === 'object'
     ? { kind: ENDINGS.includes(raw.ending.kind) ? raw.ending.kind : 'normal', text: str(raw.ending.text, LIMITS.ending) }
     : null
-  const minTurns = int(raw?.minTurns, 0, 50, 2)
+  const minTurns = int(raw?.minTurns, 0, 50, 3)
   const maxTurns = raw?.maxTurns == null || raw.maxTurns === '' ? null : int(raw.maxTurns, Math.max(1, minTurns), 99, null)
   return {
     id,
@@ -539,6 +542,7 @@ export function plotBlock(plot, progress, { tightness = plot.tightness, state = 
   // Past 最多几轮 the scene is brought to its end, whatever the pace.
   const late = Boolean(turns.max) && progress.turns >= turns.max
   const going = push || (late && pace < 0) ? 0 : pace
+  const told = PACES[going] ?? (going === 0 && !push && !late ? STEADY : null)
   const lines = ['这是这段故事要照着走的剧本，玩家看不到；只管这一轮，之前消息里的剧本都作废，以这里为准。'] // i18n-ignore: the model reads it in Chinese
   if (plot.summary) lines.push(`故事总览：${plot.summary}`) // i18n-ignore: the model reads it in Chinese
   const walked = progress.seen.map(id => sceneOf(plot, id)?.title).filter(Boolean)
@@ -548,7 +552,7 @@ export function plotBlock(plot, progress, { tightness = plot.tightness, state = 
   if (scene.what) lines.push(`要发生什么：${scene.what}`) // i18n-ignore: the model reads it in Chinese
   const ticked = new Set(progress.ticks)
   if (scene.points.length) {
-    lines.push(PACES[going]?.points ?? '要点（陆续让它们在故事里出现，不必一轮写完）：') // i18n-ignore: the model reads it in Chinese
+    lines.push(told?.points ?? '要点（陆续让它们在故事里出现，不必一轮写完）：') // i18n-ignore: the model reads it in Chinese
     scene.points.forEach((point, index) => lines.push(`${index + 1}. ${point.text}${ticked.has(point.id) ? '（已经演到）' : ''}`)) // i18n-ignore: the model reads it in Chinese
   }
   if (scene.done) lines.push(`演到什么算完：${scene.done}`) // i18n-ignore: the model reads it in Chinese
@@ -591,7 +595,7 @@ export function plotBlock(plot, progress, { tightness = plot.tightness, state = 
     })
   }
   lines.push('', RULES[tightness] ?? RULES.steady)
-  if (PACES[going]) lines.push(PACES[going].rule)
+  if (told) lines.push(told.rule)
   // The way on at a fork is still the player's.
   if (push) lines.push(pushLine(scene, push, ticked, exits.length))
   else if (late && !pull) {

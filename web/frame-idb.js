@@ -5,8 +5,8 @@
 // The page keeps every card's databases in the app's own IndexedDB (`frameData`), each card apart from the others, as
 // its frames' localStorage is (compat.js storedFrameStorage).
 
-/** Whether a frame's page may use IndexedDB: only those get the stand-in (it is long, and most cards never need it). */
-export const USES_INDEXED_DB = /indexeddb|IDBKeyRange|dexie|localforage|idb-keyval/i
+// Which frames get it: web/shared/frame-libraries.js mayUseIndexedDb.
+export { mayUseIndexedDb, USES_INDEXED_DB } from './shared/frame-libraries.js'
 
 /* Runs inside the frame. Self-contained: it is serialised with toString(). `call(op, args)` asks the page (compat.js). */
 export function frameIdb({ call, frame }) {
@@ -1162,6 +1162,22 @@ const inTurn = (key, job) => {
 // Each database's latest save (a frame that has it as it is need not load it again), and the frames that have it open.
 const revs = new Map()
 const readers = new Map()
+
+/**
+ * Everything an owner's frames kept here, gone (a global script or a plugin deleted: the reviewer's 6 on 51e5c05). Waits
+ * for that owner's saves under way first; its frames' later saves start afresh.
+ */
+export async function forgetFrameData(owner) {
+  owner = String(owner || '')
+  if (!owner || typeof indexedDB === 'undefined') return
+  await Promise.all([...turns.entries()].filter(([key]) => JSON.parse(key)[0] === owner).map(([, turn]) => turn))
+  const db = await openHome()
+  const tx = db.transaction(['dbs', 'rows'], 'readwrite')
+  tx.objectStore('dbs').delete(IDBKeyRange.bound([owner], [owner, []]))
+  tx.objectStore('rows').delete(IDBKeyRange.bound([owner], [owner, []]))
+  await finished(tx)
+  for (const key of [...revs.keys()]) if (JSON.parse(key)[0] === owner) revs.delete(key)
+}
 
 /**
  * A frame's request (compat.js installFrameBridge, op 'idb'). `owner` is the card the frame was made for, never one it

@@ -3,7 +3,7 @@
 // opened, so a server started before the file existed still serves the page.
 import { t } from '/i18n.js'
 
-const PART_TEXT = () => ({
+export const PART_TEXT = () => ({
   roster: [t`角色名册和人设图`, t`名册里的角色、长相和衣着的描述，和各自的人设图`],
   sprites: [t`立绘和表情`, t`每个角色的立绘和表情图。它们跟着名册里的角色走，所以名册会一起带上`],
   scenes: [t`场景图`, t`各个地点的场景图：视觉小说的背景、状态栏顶上和开场页用的`],

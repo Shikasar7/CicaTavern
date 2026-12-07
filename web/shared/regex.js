@@ -2,6 +2,10 @@
 // server (text sent to the model) and the web UI (text shown to the player).
 import { reasoningSpans } from './basic.js'
 
+// A chunk with any of these the page shows in a frame of its own, styles kept and its scripts run (web/render.js,
+// regex.js's trial). The workshop's scan (server/workshop/scan.mjs) counts the same text as code: one list for both.
+export const HTML_LIKE = /<(!doctype|html|head|body|style|script|div|table|section|details|svg|canvas|link|iframe|form|button)\b/i
+
 export const PLACEMENT = Object.freeze({ USER_INPUT: 1, AI_OUTPUT: 2, WORLD_INFO: 5 })
 
 /** The scripts run over worldbook text: as SillyTavern reads it there (a prompt, not the message), only 仅格式提示词 ones. */
@@ -27,6 +31,16 @@ export function withUniqueIds(scripts) {
   })
 }
 
+/**
+ * `scripts` without the workshop's mark: a file read in (a card, a preset, regex, a workshop item) says nothing about
+ * where it came from; a file written out carries none (第七次复核 U2: a file could claim a print the player trusts).
+ */
+export const withoutMarks = scripts => scripts.map(script => {
+  if (!script || typeof script !== 'object' || !('workshopPrint' in script)) return script
+  const { workshopPrint: _mark, ...rest } = script
+  return rest
+})
+
 /** Keep only the fields the engine reads; drop anything malformed. */
 export function normalizeScripts(list) {
   if (!Array.isArray(list)) return []
@@ -47,6 +61,11 @@ export function normalizeScripts(list) {
       maxDepth: Number.isFinite(s.maxDepth) ? s.maxDepth : null,
       // Not read here (it is for editing a message in SillyTavern), kept so an export gives it back.
       ...(typeof s.runOnEdit === 'boolean' ? { runOnEdit: s.runOnEdit } : {}),
+      // Copied or moved out of a 正则集, preset or card from the workshop: the SHA-256 of that file. What it builds runs with
+      // its scripts off until the player trusts it, as the original does (第六次复核 T2, the player's choice). Kept here so a
+      // card or preset saved and read again keeps it. Only the server marks: every file read in drops what it says
+      // (withoutMarks), and every file written out leaves it out (第七次复核 U2, U6).
+      ...(typeof s.workshopPrint === 'string' && /^[0-9a-f]{64}$/i.test(s.workshopPrint) ? { workshopPrint: s.workshopPrint.toLowerCase() } : {}),
     }))
 }
 
@@ -74,12 +93,42 @@ export function chatScriptList({ global = [], preset = [], card = [], cardId = '
 // never the card or the app's settings: the card's other chats and its export stay as they were, as with its books.
 // { changed: { [id]: fields }, added: [script] }; a script left out of a replacement list is turned off.
 
+/**
+ * A chat's changes as they may be: of each script changed only the fields a card's script can change (regexChanges'
+ * FIELDS: never the workshop's mark, never its id), the added ones without a mark. A 对话包 brings its chat's changes in
+ * through this too (第八次复核 V1). → null when nothing is left.
+ */
+export function cleanRegexChanges(changes) {
+  if (!changes || typeof changes !== 'object') return null
+  const changed = {}
+  for (const [id, fields] of Object.entries(changes.changed && typeof changes.changed === 'object' ? changes.changed : {})) {
+    if (!fields || typeof fields !== 'object') continue
+    const kept = Object.fromEntries(FIELDS.filter(key => Object.prototype.hasOwnProperty.call(fields, key)).map(key => [key, fields[key]]))
+    if (Object.keys(kept).length) changed[id] = writerOf(fields.by) ? { ...kept, by: fields.by } : kept
+  }
+  // Added by a card's script: it says nothing about the workshop either (第七次复核 U2). Who added it stays.
+  const added = (Array.isArray(changes.added) ? changes.added : []).flatMap(item => {
+    const [script] = withoutMarks(normalizeScripts([item]))
+    return script ? [writerOf(item?.by) ? { ...script, by: item.by } : script] : []
+  })
+  return Object.keys(changed).length || added.length ? { changed, added } : null
+}
+
+/**
+ * Who wrote a chat's change, when it was a plugin: `plugin:<its id>` (专门复核 W1: what a plugin from the workshop adds or
+ * rewrites is held as the workshop's regex is, until the player trusts that plugin). Null for anything else.
+ */
+export const writerOf = value => (typeof value === 'string' && /^plugin:[\w.-]{1,80}$/.test(value) ? value : null)
+
+// What a script does, for telling one apart from the workshop's (专门复核 W4).
+export const contentOf = script => `${script.findRegex}\u0000${script.replaceString}`
+
 /** `scripts` with a chat's changes: changed fields over each, the chat's own after them all. */
 export function withRegexChanges(scripts, changes) {
-  if (!changes || typeof changes !== 'object') return scripts
-  const changed = changes.changed && typeof changes.changed === 'object' ? changes.changed : {}
-  const own = scripts.map(script => (Object.prototype.hasOwnProperty.call(changed, script.id) ? { ...script, ...changed[script.id] } : script))
-  return [...own, ...normalizeScripts(Array.isArray(changes.added) ? changes.added : [])]
+  const clean = cleanRegexChanges(changes)
+  if (!clean) return scripts
+  const own = scripts.map(script => (Object.prototype.hasOwnProperty.call(clean.changed, script.id) ? { ...script, ...clean.changed[script.id] } : script))
+  return [...own, ...clean.added]
 }
 
 // Tavern Helper's sources, by SillyTavern's placement numbers.
@@ -132,26 +181,47 @@ const FIELDS = ['scriptName', 'findRegex', 'replaceString', 'trimStrings', 'plac
  * turned off; one new to `base` becomes the chat's own. The order is not kept.
  * @param options.own - `base` is the scope the chat's own scripts are listed in (the card's, 'character'): the list
  *   names all of them, so one of its own left out of it is gone. Another scope's replacement leaves them be.
+ * @param options.by - a plugin's `plugin:<id>` when one asks (专门复核 W1): what it adds or changes carries it. A mark
+ *   stays with what it marked: written back unchanged by anyone else (a list read before and replaced whole), it is
+ *   still that plugin's.
+ * @param options.workshop - what the workshop's regex does (contentOf): a script doing the same is never taken in as the
+ *   chat's own, so a list read while a workshop 正则集 was attached cannot make its regex the chat's (专门复核 W4).
  */
-export function regexChanges(base, list, previous = null, { own = false } = {}) {
+export function regexChanges(base, list, previous = null, { own = false, by = null, workshop = null } = {}) {
+  const writer = writerOf(by)
   const ids = new Set(base.map(script => script.id))
   const changed = Object.fromEntries(Object.entries(previous?.changed ?? {}).filter(([id]) => !ids.has(id)))
-  const added = own ? [] : (previous?.added ?? []).filter(script => !ids.has(script.id) && !(list ?? []).some(regex => String(regex?.id ?? '') === script.id))
+  const before = Array.isArray(previous?.added) ? previous.added : []
+  const added = own ? [] : before.filter(script => !ids.has(script.id) && !(list ?? []).some(regex => String(regex?.id ?? '') === script.id))
   const byId = new Map(base.map(script => [script.id, script]))
   const kept = new Set()
+  // The plugin a change was marked with before, kept when this one leaves a field it set as it set it.
+  const stillTheirs = (was, diff) => {
+    const prev = previous?.changed?.[was.id]
+    return writerOf(prev?.by) && FIELDS.some(key => key in prev && key in diff && JSON.stringify(prev[key]) === JSON.stringify(diff[key])) ? prev.by : null
+  }
   for (const regex of Array.isArray(list) ? list : []) {
     const was = byId.get(String(regex?.id ?? ''))
     const script = scriptFromTh(regex, was)
     if (!script) continue
     if (!was) {
-      added.push(script)
+      if (workshop?.has(contentOf(script))) continue
+      const theirs = writer ?? before.find(one => writerOf(one.by) && (one.id === script.id || contentOf(one) === contentOf(script)))?.by ?? null
+      added.push(theirs ? { ...script, by: theirs } : script)
       continue
     }
     kept.add(was.id)
     const diff = Object.fromEntries(FIELDS.filter(key => JSON.stringify(script[key]) !== JSON.stringify(was[key])).map(key => [key, script[key]]))
-    if (Object.keys(diff).length) changed[was.id] = diff
+    if (Object.keys(diff).length) {
+      const theirs = writer ?? stillTheirs(was, diff)
+      changed[was.id] = theirs ? { ...diff, by: theirs } : diff
+    }
   }
-  for (const script of base) if (!kept.has(script.id) && !script.disabled) changed[script.id] = { disabled: true }
+  for (const script of base) {
+    if (kept.has(script.id) || script.disabled) continue
+    const theirs = writer ?? stillTheirs(script, { disabled: true })
+    changed[script.id] = theirs ? { disabled: true, by: theirs } : { disabled: true }
+  }
   return Object.keys(changed).length || added.length ? { changed, added } : null
 }
 
@@ -317,10 +387,18 @@ export function applyScripts(text, scripts, { placement, target, depth, macros =
   return out
 }
 
+/**
+ * Every entry of a SillyTavern regex file, usable or not, unwrapped as scriptsInFile unwraps it: a list, a card or
+ * preset's regex_scripts (or extensions.regex_scripts), or one script. For checking each one (server/workshop/checks.mjs).
+ */
+export function listOfRegexFile(json) {
+  const list = Array.isArray(json) ? json : Array.isArray(json?.regex_scripts) ? json.regex_scripts : Array.isArray(json?.extensions?.regex_scripts) ? json.extensions.regex_scripts : [json]
+  return withoutMarks(list)
+}
+
 /** The scripts a SillyTavern file holds: one script, a list of them, or a card/preset's regex_scripts. */
 export function scriptsInFile(json) {
-  const list = Array.isArray(json) ? json : Array.isArray(json?.regex_scripts) ? json.regex_scripts : Array.isArray(json?.extensions?.regex_scripts) ? json.extensions.regex_scripts : [json]
-  return list.filter(s => s && typeof s === 'object' && typeof s.findRegex === 'string' && s.findRegex)
+  return listOfRegexFile(json).filter(s => s && typeof s === 'object' && typeof s.findRegex === 'string' && s.findRegex)
 }
 
 /** Whether a file is SillyTavern regex on its own (the importer sends it to 正则), not a card or a preset carrying some. */

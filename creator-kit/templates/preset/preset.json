@@ -1,0 +1,22 @@
+{
+  "prompts": [
+    {
+      "identifier": "main",
+      "name": "主提示",
+      "role": "system",
+      "content": "你是故事的叙述者。写得具体，少用形容词，不替玩家做决定。",
+      "system_prompt": true
+    }
+  ],
+  "prompt_order": [
+    {
+      "character_id": 100001,
+      "order": [
+        {
+          "identifier": "main",
+          "enabled": true
+        }
+      ]
+    }
+  ]
+}
