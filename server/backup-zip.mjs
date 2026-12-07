@@ -3,12 +3,14 @@
 // twice, once for its CRC), its header, its bytes; the central directory at the end. Zip64 where a size, an offset
 // or the count needs it, so other zip tools open it too. Read: the end, the central directory, then each entry from
 // the file on its own. Runs on the phone's Node 18 (no zlib.crc32 there: crcOf).
+import { createHash } from 'node:crypto'
 import { createReadStream, createWriteStream } from 'node:fs'
 import { open, readFile, stat } from 'node:fs/promises'
-import { Transform } from 'node:stream'
+import { Transform, Writable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import zlib from 'node:zlib'
 import { crcOf } from './update/zip.mjs'
+import { nameOf } from '../web/shared/zip.js'
 
 const LOCAL = 0x04034b50
 const CENTRAL = 0x02014b50
@@ -192,7 +194,7 @@ const broken = message => Object.assign(new Error(message), { status: 400, code:
  * most) → Buffer, copyTo(entry, dest file), close() }. Zip64 read where the file has it. Throws (status 400) on one it
  * cannot read.
  */
-export async function openZipFile(file, { maxDirectory = 256 * 1024 * 1024 } = {}) {
+export async function openZipFile(file, { maxDirectory = 256 * 1024 * 1024, strictNames = false } = {}) {
   const handle = await open(file, 'r')
   try {
     const { size } = await handle.stat()
@@ -233,7 +235,9 @@ export async function openZipFile(file, { maxDirectory = 256 * 1024 * 1024 } = {
       const extraLength = dir.readUInt16LE(at + 30)
       const commentLength = dir.readUInt16LE(at + 32)
       const entry = {
-        name: dir.toString(flags & 0x0800 ? 'utf8' : 'latin1', at + 46, at + 46 + nameLength).replace(/\\/g, '/'),
+        // Unflagged names as the page's reader takes them (web/shared/zip.js nameOf: UTF-8, else GBK): a 文件包 checked
+        // from disk and one checked in memory name their files alike.
+        name: nameOf(dir.subarray(at + 46, at + 46 + nameLength), Boolean(flags & 0x0800), strictNames).replace(/\\/g, '/'),
         method: dir.readUInt16LE(at + 10),
         encrypted: Boolean(flags & 1),
         crc: dir.readUInt32LE(at + 16) >>> 0,
@@ -294,29 +298,37 @@ export async function openZipFile(file, { maxDirectory = 256 * 1024 * 1024 } = {
         return data
       },
       /** An entry streamed into the file `dest`, checked on the way: a wrong size or CRC throws at the end. */
-      async copyTo(entry, dest) {
-        check(entry)
-        const start = await dataStart(entry)
-        const writable = createWriteStream(dest)
-        let crc = 0
-        let length = 0
-        const counter = new Transform({
-          transform(chunk, _, done) {
-            length += chunk.length
-            if (length > entry.size) return done(broken(`${entry.name}: larger than it says`))
-            crc = crcUpdate(crc, chunk)
-            done(null, chunk)
-          },
-        })
-        const source = entry.compressed
-          ? createReadStream(null, { fd: handle.fd, autoClose: false, start, end: start + entry.compressed - 1, highWaterMark: 1024 * 1024 })
-          : null
-        const steps = source ? [source, ...(entry.method === 8 ? [zlib.createInflateRaw()] : []), counter, writable] : null
-        if (steps) await pipeline(...steps)
-        else await new Promise((resolve, reject) => writable.on('error', reject).end(resolve))
-        if (length !== entry.size || (crc >>> 0) !== entry.crc) throw broken(`${entry.name}: checksum`)
+      copyTo: (entry, dest) => pump(entry, createWriteStream(dest)),
+      /** An entry's SHA-256 (hex), read as a stream, checked as copyTo checks: never whole in memory. */
+      async hash(entry) {
+        const digest = createHash('sha256')
+        await pump(entry, new Writable({ write(chunk, _, done) { digest.update(chunk); done() } }))
+        return digest.digest('hex')
       },
       close: () => handle.close(),
+    }
+
+    /** An entry's bytes through `writable`, inflated and counted on the way: a wrong size or CRC throws at the end. */
+    async function pump(entry, writable) {
+      check(entry)
+      const start = await dataStart(entry)
+      let crc = 0
+      let length = 0
+      const counter = new Transform({
+        transform(chunk, _, done) {
+          length += chunk.length
+          if (length > entry.size) return done(broken(`${entry.name}: larger than it says`))
+          crc = crcUpdate(crc, chunk)
+          done(null, chunk)
+        },
+      })
+      const source = entry.compressed
+        ? createReadStream(null, { fd: handle.fd, autoClose: false, start, end: start + entry.compressed - 1, highWaterMark: 1024 * 1024 })
+        : null
+      const steps = source ? [source, ...(entry.method === 8 ? [zlib.createInflateRaw()] : []), counter, writable] : null
+      if (steps) await pipeline(...steps)
+      else await new Promise((resolve, reject) => writable.on('error', reject).end(resolve))
+      if (length !== entry.size || (crc >>> 0) !== entry.crc) throw broken(`${entry.name}: checksum`)
     }
   } catch (error) {
     await handle.close().catch(() => {})

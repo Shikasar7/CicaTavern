@@ -175,7 +175,7 @@ export const MISSING = Object.freeze({
     createPersona createOrReplacePersona replacePersona updatePersonaWith deletePersona
     loadPreset createPreset createOrReplacePreset deletePreset renamePreset
     getTavernHelperVersion getFrontendVersion getTavernVersion updateTavernHelper updateFrontendVersion
-    rebindGlobalWorldbooks rebindCharWorldbooks rebindChatWorldbook getOrCreateChatWorldbook deleteWorldbook`),
+    rebindGlobalWorldbooks rebindCharWorldbooks getOrCreateChatWorldbook deleteWorldbook`),
   server: words(`
     getChatHistoryBrief getChatHistoryDetail createCharacter createOrReplaceCharacter replaceCharacter updateCharacterWith deleteCharacter retrieveDisplayedMessage
     isAdmin getExtensionType getExtensionInstallationInfo installExtension uninstallExtension reinstallExtension updateExtension
@@ -199,3 +199,55 @@ export function missingCalls(code, where) {
  * does), its rules read on the server as well.
  */
 export const runsOnPage = item => item?.kind === 'custom' || (item?.kind === 'schema' && !item.remote && Boolean(item.uses?.includes('page') && item.uses.includes('events')))
+
+// ── What a plugin must have declared (plans/19 第八节 5) for each request its code makes, in one place: the page's
+// frames (web/app.js pluginGate, runFrameSlash), the server's sandbox (server/card-scripts.mjs hostCall) and the
+// workshop's scan of what code can do (server/workshop/scan.mjs) all go by these, so what is checked when it runs is
+// what the scan finds (test/plugin-needs-scan.test.mjs runs every function and command and compares).
+
+// A frame's requests (compat.js call/post `op`); one not here needs nothing (its own storage, a toast, reading the
+// chat). 'card': the card's own functions (its 随身册, 切磋, 群像, changing the preset), never a plugin's.
+export const FRAME_OP_NEEDS = Object.freeze({
+  state: 'vars', chatVars: 'vars', editMessage: 'messages', createMessages: 'messages', deleteMessages: 'messages', opening: 'messages',
+  worldbook: 'book', regex: 'book', inject: 'inject', audio: 'audio', generate: 'model', fetch: 'net', fetchAllow: 'net', send: 'send',
+  pluginPanel: 'panel', pluginSettings: 'settings', preset: 'card', openSlab: 'card', spar: 'card', switchHero: 'card',
+})
+/** What a frame's request needs: an ability, a list any one of which will do, or null. */
+export function frameNeed(op, args) {
+  // The input box: what is in it goes out as the player's message (第十一次复核 Z2): 改消息 or 自己发送.
+  if (op === 'input') return ['messages', 'send']
+  // A script's own variables are its own; the chat's, the global and the rest are the story's.
+  if (op === 'vars') return args && args.type === 'script' ? null : 'vars'
+  return FRAME_OP_NEEDS[op] || null
+}
+
+// Slash commands (web/stscript.js): what each needs before it runs. Writing a variable (/setvar, /setglobalvar,
+// /addvar, /incvar, /flushvar…) needs 'vars', checked where it writes; reading a world book (/getentryfield, /findentry)
+// needs 'book' as a frame's reading one does; these three start a turn and are checked where
+// they send (app.js frameSend, frameMaySend); these four put text in the input box (app.js putDraft), as frameNeed's input.
+export const SLASH_NEEDS = Object.freeze({ sendas: 'messages', cut: 'messages', del: 'messages', hide: 'messages', unhide: 'messages', hideold: 'messages', gen: 'model', genraw: 'model', setentryfield: 'book', getentryfield: 'book', findentry: 'book' })
+export const SLASH_SENDS = Object.freeze(['trigger', 'regenerate', 'continue'])
+export const SLASH_INPUT = Object.freeze(['send', 'sys', 'narrator', 'setinput'])
+
+// The server sandbox's requests (card-scripts.mjs `host(op)`); a note that plays audio needs 'audio'.
+export const SANDBOX_NEEDS = Object.freeze({ 'regex.replace': 'book', 'book.replace': 'book', inject: 'inject', uninject: 'inject', generate: 'model' })
+export const sandboxNeed = (op, data) => (op === 'note' ? (data && data.audio && typeof data.audio === 'object' && !Array.isArray(data.audio) ? 'audio' : null) : SANDBOX_NEEDS[op] || null)
+
+// ── A script button's name (replaceScriptButtons, a script's settings) ──
+// Kept as written, for its press is the event its script listens for (getButtonEvent('…') is the name itself): two
+// spaces, a long name, a direction mark all stay. At most BUTTON_CHARS characters (a name past that is cut there); one
+// of spaces only is none. Shown cleaned and cut short (buttonLabel).
+export const BUTTON_CHARS = 40
+export function buttonName(name) {
+  const text = typeof name === 'string' ? name : name === null || name === undefined ? '' : String(name)
+  return text.trim() ? Array.from(text).slice(0, BUTTON_CHARS).join('') : ''
+}
+// Bidirectional control characters: a name shown must not turn the text around it.
+const BIDI = /[؜‎‏‪-‮⁦-⁩]/g
+/** A button's name as it is shown: direction marks out, runs of spaces as one, past `max` characters cut with an ellipsis. */
+export function buttonLabel(name, max = 30) {
+  const chars = Array.from(String(name === null || name === undefined ? '' : name).replace(BIDI, '').replace(/\s+/g, ' ').trim())
+  return chars.length > max ? chars.slice(0, max - 1).join('') + '…' : chars.join('')
+}
+/** Buttons' names as they are shown, each one whole up to 30 (never `list.map(buttonLabel)`: its index would be the length). */
+export const buttonLabels = list => (Array.isArray(list) ? list : []).map(name => buttonLabel(name))

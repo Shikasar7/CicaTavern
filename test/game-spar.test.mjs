@@ -266,7 +266,7 @@ async function tavern(t, replies) {
     }
   }
   const provider = (await call('/api/providers', { name: '本机', api: 'openai-completions', baseURL: `http://127.0.0.1:${model.address().port}/v1`, apiKey: 'x', models: ['writer'] })).body
-  await call('/api/settings', { model: `${provider.id}/writer` }, 'PUT')
+  await call('/api/settings', { model: `${provider.id}/writer`, autoFillChoices: false }, 'PUT')
   const file = Buffer.from(JSON.stringify({ spec: 'chara_card_v2', data: { name: '白缨', description: '镖局的女镖师', first_mes: '欢迎光临。' } })).toString('base64')
   const card = (await call('/api/cards/import', { filename: 'c.json', data: file })).body
   const chat = (await call('/api/chats', { cardId: card.id })).body

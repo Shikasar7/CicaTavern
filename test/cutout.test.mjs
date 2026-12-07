@@ -150,23 +150,28 @@ test('a whole figure, head to feet, keeps head to mid-thigh; one from the thighs
   assert.deepEqual(spriteFrame(half, kept.box), kept.box)
 })
 
-test('gaps: the background showing through a figure goes when asked, a highlight stays', () => {
-  // The robe again, with a window in it and a speck too small to be one.
+test("the background's own white closed in by the figure goes; a blouse in a white of its own stays unless gaps are asked", () => {
+  // The robe again, with a window in it of the background's white (an arm on the hip), a patch of a white
+  // a little off it (a blouse), and a speck too small to be either.
+  const BLOUSE = [247, 247, 249]
   const make = () => picture(60, 80, (x, y) => {
     const half = 8 + y / 4
     if (y < 15 || Math.abs(x - 30) > half) return WHITE
-    const window = y > 40 && y < 50 && Math.abs(x - 30) < 4
-    const speck = y === 62 && Math.abs(x - 30) < 2
-    return window || speck ? WHITE : ROBE
+    if (y > 25 && y < 35 && Math.abs(x - 30) < 5) return WHITE
+    if (y > 45 && y < 55 && Math.abs(x - 30) < 5) return BLOUSE
+    return y === 62 && Math.abs(x - 30) < 2 ? WHITE : ROBE
   })
   const plain = make()
   assert.equal(cutOut(plain).ok, true)
-  assert.equal(alphaAt(plain, 30, 45), 255, 'sprites keep it: a white blouse can be as flat')
+  assert.equal(alphaAt(plain, 30, 30), 0, 'the window: the same white as the background around')
+  assert.equal(alphaAt(plain, 30, 50), 255, 'the blouse')
+  assert.equal(alphaAt(plain, 30, 62), 255, 'too small to be a gap')
+  assert.equal(alphaAt(plain, 30, 70), 255)
   const asked = make()
   assert.equal(cutOut(asked, { gaps: true }).ok, true)
-  assert.equal(alphaAt(asked, 30, 45), 0)
-  assert.equal(alphaAt(asked, 30, 62), 255, 'too small to be a gap')
-  assert.equal(alphaAt(asked, 30, 30), 255)
+  assert.equal(alphaAt(asked, 30, 30), 0)
+  assert.equal(alphaAt(asked, 30, 50), 0, 'gaps: any flat white the fill could not reach')
+  assert.equal(alphaAt(asked, 30, 62), 255)
 })
 
 test('black bands a picture was padded with: at both ends alike, not a dark corner or a dark picture', () => {

@@ -20,7 +20,8 @@ const isObject = value => Boolean(value) && typeof value === 'object' && !Array.
 export function cleanEntry(entry) {
   if (!isObject(entry)) return {}
   const kept = {}
-  for (const kind of ['send', 'generate']) if (DECISIONS.has(entry[kind])) kept[kind] = entry[kind]
+  // preset: a card from the workshop changing the chat's preset (专门复核 W2): '' asks each time, allow is 「这张卡以后都允许」.
+  for (const kind of ['send', 'generate', 'preset']) if (DECISIONS.has(entry[kind])) kept[kind] = entry[kind]
   for (const kind of PER_ADDRESS) {
     if (!isObject(entry[kind])) continue
     const origins = Object.fromEntries(Object.entries(entry[kind]).filter(([origin, decision]) => origin.length <= 300 && DECISIONS.has(decision)).slice(0, 200))
@@ -57,7 +58,7 @@ export function decideEntry(entry, kind, decision, origin) {
       next.local = { ...next.local }
       delete next.local[origin]
     }
-  } else if (kind === 'send' || kind === 'generate') {
+  } else if (kind === 'send' || kind === 'generate' || kind === 'preset') {
     if (value) next[kind] = value
     else delete next[kind]
   }
@@ -159,7 +160,7 @@ export function createFramePermissions(storage) {
     /** Everything kept for a card, for the panel: { send, generate, relay, local }. */
     of(cardId) {
       const entry = load()[cardId] ?? {}
-      return { send: entry.send, generate: entry.generate, relay: { ...entry.relay }, local: { ...entry.local } }
+      return { send: entry.send, generate: entry.generate, preset: entry.preset, relay: { ...entry.relay }, local: { ...entry.local } }
     },
   }
 }

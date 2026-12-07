@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 import { execFileSync, spawn } from 'node:child_process'
 import { createHash, generateKeyPairSync } from 'node:crypto'
 import { copyFileSync, existsSync, linkSync, readdirSync, readFileSync, realpathSync, rmSync } from 'node:fs'
-import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { cp, mkdir, mkdtemp, readFile, rm, rmdir, symlink, writeFile } from 'node:fs/promises'
 import http from 'node:http'
 import net from 'node:net'
 import { tmpdir } from 'node:os'
@@ -537,6 +537,33 @@ test('the fixed CicaTavern folder: a link beside the versions that follows the o
   assert.equal(await ensureFixed(beside), null)
   assert.equal(await followFixed(beside, beside), null)
   assert.equal(readFileSync(path.join(taken, 'CicaTavern', 'mine.txt'), 'utf8'), 'keep')
+})
+
+test('the fixed folder the player deleted is not made again: not at start, not at a switch; one still there follows', async t => {
+  const base = await scratch(t)
+  const data = await scratch(t)
+  const v1 = await makeInstall(path.join(base, packageFolder('1.0.0')), '1.0.0')
+  const v2 = await makeInstall(path.join(base, packageFolder('1.1.0')), '1.1.0')
+  const fixed = path.join(base, 'CicaTavern')
+  const start = root => createUpdater({ features: featuresOf('release'), root, dataRoot: data, platform: 'win32' })
+
+  assert.equal((await start(v1).status()).fixed, fixed, 'made at the first start, and noted as made')
+  assert.equal(JSON.parse(readFileSync(path.join(data, 'fixed-folder.json'), 'utf8')).made, fixed)
+  await rmdir(fixed)
+  assert.equal((await start(v1).status()).fixed, null, 'deleted: not made again at the next start')
+  assert.equal(existsSync(fixed), false)
+  assert.equal(JSON.parse(readFileSync(path.join(data, 'fixed-folder.json'), 'utf8')).declined, true)
+  assert.equal((await start(v2).status()).fixed, null, 'nor by a newer version unpacked beside it')
+  assert.equal(existsSync(fixed), false)
+
+  // A switch (update-apply.mjs --no-fixed) makes none; one that is there still follows the version in use.
+  assert.equal(await followFixed(v1, v2, { make: false }), null)
+  assert.equal(existsSync(fixed), false)
+  assert.equal(await ensureFixed(v2, '1.1.0', { make: false }), null)
+  assert.equal(existsSync(fixed), false)
+  await symlink(v1, fixed, 'junction')
+  assert.equal(await followFixed(v1, v2, { make: false }), fixed)
+  assert.equal(realpathSync.native(fixed), v2)
 })
 
 test('清理旧版本: the older folders go, a newer one stays; after an update it runs by itself when asked, a while later, once', async t => {

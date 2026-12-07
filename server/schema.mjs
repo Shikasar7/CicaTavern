@@ -6,10 +6,12 @@
 // Most cards have none, and no sandbox opens for them. One with a schema runs it in a QuickJS sandbox of its own,
 // with no host objects, no network and no files, against the app's small Zod (schema-z.mjs); the sandbox goes
 // after IDLE_MS. A schema that cannot run, or a state it rejects, leaves the state as it was.
+import * as nodeModule from 'node:module'
 import { shouldInterruptAfterDeadline } from 'quickjs-emscripten'
 import { sandboxEngine } from './template.mjs'
 import { createZ } from './schema-z.mjs'
 import { createLodash } from './sandbox-lodash.mjs'
+import { browserBasics } from './sandbox-web.mjs'
 import { msg } from './i18n.mjs'
 
 // A schema script carries the whole of Zod and lodash bundled in: 650 KB for a big card's (武侠·江湖), run in 80 ms.
@@ -42,8 +44,10 @@ export function schemaScript(extensions) {
   return script && script.content.length <= MAX_SOURCE ? script.content : ''
 }
 
-// What the card's script finds as globals: the app's small Zod, and the lodash card scripts get (sandbox-lodash.mjs).
+// What the card's script finds as globals: what a browser has (sandbox-web.mjs: structuredClone, timers, Intl…), the
+// app's small Zod, and the lodash card scripts get (sandbox-lodash.mjs).
 const GLOBALS = String.raw`
+;(${browserBasics})()
 globalThis.z = (${createZ})()
 globalThis._ = (${createLodash})()
 globalThis.$ = fn => (typeof fn === 'function' ? fn() : undefined)
@@ -136,6 +140,25 @@ function run(vm, runtime, code, options) {
   return result.value
 }
 
+// Node's own way of taking a script's TypeScript types out (22.13 and later); absent elsewhere (an older Node on a
+// phone), where a schema written so fails as it would in SillyTavern. Says it is experimental, once: not here.
+const stripTypes = typeof nodeModule.stripTypeScriptTypes === 'function' ? nodeModule.stripTypeScriptTypes : null
+function withoutTypes(source) {
+  if (!stripTypes) return null
+  const warn = process.emitWarning
+  process.emitWarning = (warning, ...rest) => {
+    const type = typeof rest[0] === 'string' ? rest[0] : rest[0]?.type
+    if (type !== 'ExperimentalWarning') warn.call(process, warning, ...rest)
+  }
+  try {
+    return stripTypes(source)
+  } catch {
+    return null
+  } finally {
+    process.emitWarning = warn
+  }
+}
+
 function open(source) {
   if (warm?.source === source) return warm
   close()
@@ -148,7 +171,15 @@ function open(source) {
   warm = { source, runtime, vm, broken: false, timer: null }
   try {
     run(vm, runtime, GLOBALS).dispose()
-    run(vm, runtime, source, { file: 'card-schema.mjs', type: 'module' }).dispose()
+    try {
+      run(vm, runtime, source, { file: 'card-schema.mjs', type: 'module' }).dispose()
+    } catch (error) {
+      // A schema pasted as its TypeScript source (`(min: number, max: number) =>`, 沈念念 v1.0): the types taken out
+      // and read again. It failed reading, so none of it ran. Not in SillyTavern, where such a script fails as well.
+      const plain = withoutTypes(source)
+      if (!plain || plain === source) throw error
+      run(vm, runtime, plain, { file: 'card-schema.mjs', type: 'module' }).dispose()
+    }
     const registered = run(vm, runtime, 'typeof globalThis.__schema')
     const kind = vm.dump(registered)
     registered.dispose()

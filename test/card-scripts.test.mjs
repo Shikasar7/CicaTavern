@@ -83,7 +83,7 @@ async function setup(t) {
   const send = (p, body, method = 'POST') => fetch(base + p, { method, headers: { 'content-type': 'application/json', 'x-agent-tavern': '1' }, body: body === undefined ? undefined : JSON.stringify(body) })
   const get = async p => (await fetch(base + p)).json()
   const provider = await (await send('/api/providers', { name: '本机', api: 'openai-completions', baseURL: `http://127.0.0.1:${model.address().port}/v1`, apiKey: 'sk-test', models: ['writer'] })).json()
-  await send('/api/settings', { model: `${provider.id}/writer` }, 'PUT')
+  await send('/api/settings', { model: `${provider.id}/writer`, autoFillChoices: false }, 'PUT')
   const importCard = async (name, scripts) => (await send('/api/cards/import', { filename: 'c.json', data: Buffer.from(JSON.stringify(cardJson(name, scripts))).toString('base64') })).json()
   const turn = async chat => {
     const latest = await get(`/api/chats/${chat.id}`)
@@ -209,7 +209,7 @@ test("SillyTavern's events and injected prompts: a turn's start, an edit, and a 
   const send = (p, body, method = 'POST') => fetch(base + p, { method, headers: { 'content-type': 'application/json', 'x-agent-tavern': '1' }, body: body === undefined ? undefined : JSON.stringify(body) })
   const get = async p => (await fetch(base + p)).json()
   const provider = await (await send('/api/providers', { name: '本机', api: 'openai-completions', baseURL: `http://127.0.0.1:${model.address().port}/v1`, apiKey: 'sk-test', models: ['writer'] })).json()
-  await send('/api/settings', { model: `${provider.id}/writer` }, 'PUT')
+  await send('/api/settings', { model: `${provider.id}/writer`, autoFillChoices: false }, 'PUT')
   const EVENTS = `
 eventOn(tavern_events.MESSAGE_SENT, id => {
   if (id === 1) injectPrompts([{ id: '天气', position: 'in_chat', depth: 0, role: 'system', content: '这一轮一直在下雨。' }], { once: true })
@@ -395,10 +395,20 @@ test('every enabled page script goes to the page to start with the chat, a butto
   assert.equal(cards.find(item => item.id === card.id)?.pageScripts, true)
   const list = await get(`/api/cards/${card.id}/script-buttons`)
   assert.deepEqual(list.page.map(item => [item.name, item.remote, item.buttons.length]), [['悬浮面板', false, 0], ['远程', true, 0]])
+  // Each with its id as Tavern Helper gave it (getScriptId() answers it in the card's scripts' window).
+  assert.deepEqual(list.page.map(item => item.id), ['悬浮面板', '远程'])
   // A card with only server scripts and no buttons: nothing for the page.
   const plain = await importCard('只有规则', [script('规则', RULES)])
   assert.equal((await get('/api/cards')).find(item => item.id === plain.id)?.pageScripts, false)
   assert.deepEqual(await get(`/api/cards/${plain.id}/script-buttons`), { page: [], server: [] })
+})
+
+test('two page scripts of one name both run: the second and on are named 名字#2…, the first keeps its name and what it saved', async t => {
+  const { get, importCard } = await setup(t)
+  const PANEL = `$(() => { $('body').append('<div class="float">面板</div>') })`
+  const card = await importCard('同名脚本', [script('面板', PANEL), { ...script('面板', PANEL), id: 'another' }, script('面板', `${PANEL}//3`)])
+  const list = await get(`/api/cards/${card.id}/script-buttons`)
+  assert.deepEqual(list.page.map(item => [item.name, item.id]), [['面板', '面板'], ['面板#2', 'another'], ['面板#3', '面板']])
 })
 
 test("a schema that is the card's whole program goes to the page too; a schema alone does not", async t => {

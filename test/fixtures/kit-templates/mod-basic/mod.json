@@ -1,0 +1,23 @@
+{
+  "format": "cicatavern-mod",
+  "version": 1,
+  "id": "your-handle.tea-house",
+  "for": "your-handle.target-card",
+  "forVersion": ">=1.0.0",
+  "entries": {
+    "add": [
+      {
+        "keys": [
+          "茶馆"
+        ],
+        "content": "城南有一间茶馆，说书人每天下午开讲。",
+        "comment": "茶馆"
+      }
+    ]
+  },
+  "openings": {
+    "add": [
+      "雨停了，你走进城南的茶馆。"
+    ]
+  }
+}

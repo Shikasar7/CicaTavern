@@ -22,10 +22,10 @@ export function browserPath() {
   return places.find(place => place && existsSync(place)) ?? ''
 }
 
-/** A page of the browser to ask things of: { evaluate(expression), close() }. */
-export async function openPage(url) {
+/** A page of the browser to ask things of: { evaluate(expression), close() }; `width`/`height`: the window (a phone's, say). */
+export async function openPage(url, { width = 1200, height = 900 } = {}) {
   const profile = await mkdtemp(path.join(tmpdir(), 'browser-page-'))
-  const child = spawn(browserPath(), ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run', '--no-default-browser-check', '--disable-gpu', '--mute-audio', '--window-size=1200,900', 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] })
+  const child = spawn(browserPath(), ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run', '--no-default-browser-check', '--disable-gpu', '--mute-audio', `--window-size=${width},${height}`, 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] })
   const close = async () => {
     child.kill()
     await new Promise(resolve => (child.exitCode === null ? child.once('exit', resolve) : resolve()))

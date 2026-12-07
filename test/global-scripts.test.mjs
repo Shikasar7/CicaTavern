@@ -105,7 +105,7 @@ test('a Tavern Helper script file: one script, a folder, or one from before `but
 
 test('global scripts run in every chat once switched on, before the preset\'s and the card\'s, each with its own storage', async t => {
   const { send, get, upload, turn } = await setup(t)
-  assert.deepEqual(await get('/api/global-scripts'), { helperList: [], helperReadAt: '', scriptPermissions: {} })
+  assert.deepEqual(await get('/api/global-scripts'), { helperList: [], helperReadAt: '', scriptPermissions: {}, plugins: [], gonePlugins: [] })
   // Not a script file: refused, saying where such scripts go.
   assert.equal((await upload('/api/global-scripts', presetJson('预设', [script('x', '1')]))).status, 400)
 

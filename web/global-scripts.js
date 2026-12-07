@@ -22,9 +22,9 @@ const base64Of = file => new Promise((resolve, reject) => {
 
 /**
  * @param deps - { api, el, toast, guard, onChanged(view) after a change (the open chat starts them anew),
- *   openPermissions(name) (one global script's 权限) }
+ *   openPermissions(name) (one global script's 权限), forgetData(owner) (what its frames kept in this browser) }
  */
-export async function openGlobalScripts({ api, el, toast, guard, onChanged, openPermissions }) {
+export async function openGlobalScripts({ api, el, toast, guard, onChanged, openPermissions, forgetData = async () => {} }) {
   dialog = dialog ?? (document.body.appendChild(el('dialog', { class: 'dialog blockwords global-scripts', 'aria-label': t`酒馆助手脚本` })))
   let view = await api('/api/global-scripts')
   const list = el('ul', { class: 'pscript-list' })
@@ -41,11 +41,13 @@ export async function openGlobalScripts({ api, el, toast, guard, onChanged, open
     picker.value = ''
     let added = 0
     let replaced = 0
+    const renamed = []
     for (const file of files) {
       try {
         const answer = await api('/api/global-scripts', { method: 'POST', body: { filename: file.name, data: await base64Of(file) } })
         added += answer.added
         replaced += answer.replaced
+        renamed.push(...(Array.isArray(answer.renamed) ? answer.renamed : []))
         view = answer
       } catch (error) {
         toast(t`「${file.name}」没有导入：${error.message}`, 8000)
@@ -56,6 +58,8 @@ export async function openGlobalScripts({ api, el, toast, guard, onChanged, open
     toast(replaced
       ? t`导入了 ${added + replaced} 个脚本，其中 ${replaced} 个替换了同名的旧版；替换的和新加的都先关着，看过代码再勾上才运行`
       : t`导入了 ${added} 个脚本：和酒馆助手一样先关着，看过没问题再勾上`, 6000)
+    // One named as a plugin (or one of its scripts) is: put in under a name of its own.
+    if (renamed.length) toast(t`和插件重名，改了名字导入：${renamed.map(one => t`「${one.from}」→「${one.to}」`).join(t`；`)}`, 9000)
   }))
 
   /** One script's text, read when its row is opened. */
@@ -77,7 +81,9 @@ export async function openGlobalScripts({ api, el, toast, guard, onChanged, open
     list.replaceChildren(...(items.length ? items.map((item, index) => {
       const runs = item.kind === 'hooks' || runsOnPage(item)
       const name = item.name || t`（没有名字）`
-      const box = el('input', { type: 'checkbox', class: 'switch', checked: item.on, disabled: !runs, 'aria-label': name })
+      // A plugin's script (web/plugins.js) is switched, asked and taken out with its plugin, not here.
+      const ofPlugin = Boolean(item.plugin)
+      const box = el('input', { type: 'checkbox', class: 'switch', checked: item.on, disabled: !runs || ofPlugin, 'aria-label': name })
       // The row already shows it: the list is not drawn again (a code view open stays open).
       box.addEventListener('change', guard(async () => {
         view = await api('/api/global-scripts', { method: 'PUT', body: { helpers: [{ index, name: item.name ?? '', on: box.checked }] } })
@@ -88,15 +94,18 @@ export async function openGlobalScripts({ api, el, toast, guard, onChanged, open
         onclick: guard(async () => {
           if (!confirm(t`删除全局脚本「${name}」？`)) return
           changed(await api('/api/global-scripts', { method: 'PUT', body: { remove: index, name: item.name ?? '' } }))
+          // What its frames kept in this browser goes too (the server's copy went with it).
+          await forgetData(`global:${item.name ?? ''}`).catch(() => {})
         }),
       })
       return el('li', { class: 'pscript' }, [
         el('div', { class: 'gs-head' }, [
           el('label', { class: 'pscript-head' }, [box, el('span', { class: 'pscript-name', text: name })]),
           // What this one may do (自己发送、调用模型、联网): each script its own.
-          el('button', { type: 'button', class: 'btn small ghost', text: t`权限…`, title: t`这个脚本能不能自己发送、调用模型、经 CicaTavern 联网：第一次用到时问一次，在这里改`, onclick: () => openPermissions(item.name ?? '') }),
-          remove,
-        ]),
+          ofPlugin ? null : el('button', { type: 'button', class: 'btn small ghost', text: t`权限…`, title: t`这个脚本能不能自己发送、调用模型、经 CicaTavern 联网：第一次用到时问一次，在这里改`, onclick: () => openPermissions(item.name ?? '') }),
+          ofPlugin ? null : remove,
+        ].filter(Boolean)),
+        ofPlugin ? el('div', { class: 'hint', text: t`插件的脚本：在 设置 → 更多 → 插件 里开关、改权限和卸载` }) : null,
         el('div', { class: 'hint', text: scriptWhere(item) }),
         item.about ? el('div', { class: 'hint gs-about', text: t`作者说明：${item.about}` }) : null,
         codeView(index, item.name ?? ''),

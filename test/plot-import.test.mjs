@@ -101,9 +101,9 @@ test('a file is read by its name and what is in it; one that is none of these is
   assert.equal(fromTwee(''), null)
 })
 
-test('no more than the plot holds: 60 scenes, 4 ways on each', () => {
-  const many = Array.from({ length: 70 }, (_, i) => `:: p${i}\n${Array.from({ length: 6 }, (_, j) => `[[p${i * 6 + j + 1}]]`).join(' ')}`).join('\n')
+test('no more than the plot holds: 120 scenes, 4 ways on each', () => {
+  const many = Array.from({ length: 130 }, (_, i) => `:: p${i}\n${Array.from({ length: 6 }, (_, j) => `[[p${i * 6 + j + 1}]]`).join(' ')}`).join('\n')
   const plot = fromTwee(many)
-  assert.equal(plot.scenes.length, 60)
+  assert.equal(plot.scenes.length, 120)
   assert.ok(plot.scenes.every(scene => scene.exits.length <= 4))
 })

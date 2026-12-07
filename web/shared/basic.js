@@ -61,10 +61,12 @@ export const BASIC_ID = 'basic'
 export const BASIC_OPTIONS = Object.freeze({
   person: ['greeting', 'second', 'third', 'first'],
   style: ['natural', 'cinematic', 'delicate', 'light', 'classical', 'webnovel', 'literary', 'diary', 'realist', 'earthy', 'calm'],
+  cliche: ['off', 'on'],
   pace: ['natural', 'slow', 'steady', 'fast'],
   impersonation: ['off', 'standard', 'strict'],
   knowledge: ['off', 'on'],
   repetition: ['off', 'on'],
+  noQuiz: ['off', 'on'],
   selfCheck: ['off', 'on'],
   themes: ['standard', 'open'],
   jailbreak: ['off', 'soft', 'strong'],
@@ -77,10 +79,13 @@ export const BASIC_OPTIONS = Object.freeze({
 export const BASIC_DEFAULTS = Object.freeze({
   person: 'greeting',
   style: 'natural',
+  cliche: 'on',
   pace: 'natural',
   impersonation: 'standard',
   knowledge: 'on',
   repetition: 'on',
+  // 结尾不抛选择题: characters say what they mean to do, not end on an either-or question for the player to pick.
+  noQuiz: 'on',
   selfCheck: 'off',
   themes: 'standard',
   jailbreak: 'off',

@@ -297,9 +297,12 @@ public class MainActivity extends Activity {
     @Override
     @SuppressWarnings("deprecation")
     public void onBackPressed() {
+        // The app's own dialogs sit above all; then a card script's window over the app (web/app.js agentTavernBack),
+        // whose own menus close before it does.
         String script = "(() => {"
             + "const d = [...document.querySelectorAll('dialog[open]')].pop();"
             + "if (d) { d.close(); return 'closed' }"
+            + "if (typeof window.agentTavernBack === 'function' && window.agentTavernBack()) return 'closed';"
             + "if (document.querySelector('.stage.vn-full')) { document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); return 'closed' }"
             + "const app = document.querySelector('.app');"
             + "if (app && (app.classList.contains('show-left') || app.classList.contains('show-right'))) { app.classList.remove('show-left', 'show-right'); return 'closed' }"

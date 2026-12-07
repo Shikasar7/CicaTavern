@@ -8,12 +8,13 @@ import { t } from '/i18n.js'
 /** What CicaTavern connects to, for the notice and the settings page. */
 export function connectionList(el, { updates }) {
   return el('ul', { class: 'privacy-list' }, [
-    el('li', { text: t`你自己添加的模型供应商、画图和朗读服务：只在你配置之后才连，发过去的是对话内容和相关设置，只发送给你填的供应商。` }),
-    updates ? el('li', { text: t`检查更新：每天最多一次访问 GitHub（api.github.com）；GitHub 没有及时回应时也问国内镜像 cnb.cool（腾讯）。只发送版本号。` }) : null,
-    el('li', { text: t`酒馆助手脚本库：为酒馆助手做的角色卡界面（状态栏等）用到 jQuery、Vue、Tailwind 等时，从 jsDelivr 等公共 CDN 加载。关掉后这类界面可能显示不全。` }),
-    el('li', { text: t`角色卡和预设里的网页内容，可能从卡片作者写的网址加载图片或字体。` }),
-    el('li', { text: t`不收集使用数据，也不发给开发者。数据只存在你的设备上。` }),
-    el('li', { text: t`本应用无任何商业化推广。模型推荐使用各官方供应商渠道。` }),
+    el('li', { text: t`模型、画图和朗读：只连你自己添加的服务，内容只发给你填的那家。` }),
+    updates ? el('li', { text: t`检查更新：每天最多一次，问 GitHub 或国内镜像 cnb.cool，只发版本号。` }) : null,
+    el('li', { text: t`酒馆助手脚本库：有些卡片界面要从 jsDelivr 等公共 CDN 加载组件。` }),
+    el('li', { text: t`创意工坊：打开并同意后才连。登录、评论、投稿会连工坊的服务器。` }),
+    el('li', { text: t`卡片里的网页内容可能从作者写的网址加载图片或字体。` }),
+    el('li', { text: t`不收集使用数据，数据只存在你的设备上。` }),
+    el('li', { text: t`本应用无任何商业推广，模型推荐用各家官方渠道。` }),
   ])
 }
 
@@ -27,8 +28,8 @@ export function showPrivacyNotice({ el, features, settings, autoCheck, save }) {
       const input = el('input', { type: 'checkbox', checked })
       return { input, row: el('label', { class: 'check-row' }, [input, label]) }
     }
-    const updates = features.updates ? box(t`每天检查一次更新（GitHub，国内镜像 cnb.cool 备用）`, autoCheck !== false) : null
-    const libraries = box(t`加载酒馆助手脚本库（jsDelivr 等）`, settings.cdnLibraries !== false)
+    const updates = features.updates ? box(t`每天检查一次更新`, autoCheck !== false) : null
+    const libraries = box(t`加载酒馆助手脚本库`, settings.cdnLibraries !== false)
     const dialog = el('dialog', { class: 'dialog privacy-notice' })
     const ok = el('button', { type: 'button', class: 'btn primary', text: t`好的，开始用` })
     dialog.append(

@@ -41,6 +41,7 @@ const KIND_NAME = () => ({
   cards: t`角色卡`, drafts: t`创作中的卡`, chats: t`对话`, books: t`世界书`, presets: t`预设`, providers: t`供应商`, keys: t`密钥文件`,
   regex: t`正则`, regexSets: t`正则集`, personas: t`你的角色`, styles: t`文风`, blockwords: t`屏蔽词`, prompts: t`提示词库条目`,
   settings: t`项设置`, usage: t`条用量记录`, history: t`抽图历史`, lists: t`列表`,
+  frameStorage: t`份卡界面存档`, palettes: t`套配色`, looks: t`套状态栏外观`, genrePacks: t`个题材包`,
 })
 
 const KEY_WARNING = () => t`勾上后，备份里会有你的 API Key 和其他密钥：拿到这个文件的人能用你的额度。只在自己的设备之间用，导入后把文件删掉，不要发给别人。`

@@ -86,6 +86,19 @@ test('the rules name nothing of one kind of story', () => {
   assert.match(text, /例子只是格式/)
 })
 
+test('a party is told its life counts by the marks only; a copy of the rules from before that is told again', () => {
+  const party = rulesFor({ companions: true })
+  assert.match(party, /【恢复\|满\|全队】/)
+  assert.doesNotMatch(rulesFor(), /【恢复\|满\|全队】/, 'no party, no word of it')
+  assert.match(party, /【恢复\|中\|名字\|气力】/, 'their 气力 too')
+  const older = { role: 'user', prompt: party.replace(/- 同伴的生命.*\n/, '') }
+  assert.match(gamePrompt({ sheet: startSheet({}), pausing: true, fights: true, check: null, companions: true }, [older]).text, /【恢复\|满\|全队】/)
+  // A copy from before 气力 was told of (2.9.1 and before) is told again.
+  const before = { role: 'user', prompt: party.replace(/- 同伴的生命.*\n/, '- 同伴的生命只有标记才算数：完全治好写 【恢复|满|名字】，玩家和同伴都被治好写 【恢复|满|全队】。\n') }
+  assert.match(gamePrompt({ sheet: startSheet({}), pausing: true, fights: true, check: null, companions: true }, [before]).text, /【恢复\|中\|名字\|气力】/)
+  assert.doesNotMatch(gamePrompt({ sheet: startSheet({}), pausing: true, fights: true, check: null, companions: true }, [{ role: 'user', prompt: party }]).text, /<游戏规则>/, 'told already')
+})
+
 test('理智 is there only on a card that counts it', () => {
   const sheet = startSheet(horror)
   assert.equal(sheet.sanity, 80)

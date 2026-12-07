@@ -131,7 +131,7 @@ export function withChatChanges(books, chat) {
 export function bookNames(books, card, globalIds = [], chat = null) {
   const own = books.find(b => b.id === `card-${card.id}`)
   const named = ids => books.filter(b => ids.includes(b.id)).map(b => b.name)
-  return { own: own?.name ?? '', mounted: named(card.worldbookIds ?? []), global: named(globalIds), chat: chatBooks(chat).map(b => b.name) }
+  return { own: own?.name ?? '', mounted: named(card.worldbookIds ?? []), global: named(globalIds), chat: chatBooks(chat).map(b => b.name), bound: chat?.boundBook ?? '' }
 }
 
 /** The book a card means by `name` ('' = its own); its own, then mounted, then global. */

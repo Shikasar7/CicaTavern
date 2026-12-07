@@ -202,10 +202,13 @@ test("a page a card's script makes of its own reaches back as in SillyTavern: th
     }
     const ask = code => view.evaluate(`window.ask(${JSON.stringify(code)})`)
     // Loaded: the status page read the chat through frameElement.__host (its getter a copy, its other functions here).
+    // Waited for until all three are in: under a full test run the resize can come after the first height was measured
+    // (it failed once so, 2026-12-06), and the wait stopped at the height.
     let first = null
-    for (const till2 = Date.now() + 10000; Date.now() < till2; await wait(100)) {
+    for (const till2 = Date.now() + 20000; Date.now() < till2; await wait(100)) {
       first = await ask('JSON.stringify({ reported, resized, measured })')
-      if (first && JSON.parse(first).reported.length && JSON.parse(first).measured.some(h => h > 100)) break
+      const now = first ? JSON.parse(first) : null
+      if (now && now.reported.length && now.resized.at(-1) > 200 && now.measured.at(-1) >= 180) break
     }
     assert.ok(first, 'the frame answered')
     const loaded = JSON.parse(first)

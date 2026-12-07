@@ -91,8 +91,12 @@ export async function importChatPackage(store, { header, cardId = '' }) {
   const now = new Date().toISOString()
   const nodes = cleanTree(structuredClone(source.nodes), now)
   if (!nodes) throw httpError(400, msg`对话包里的对话树是坏的，导入不了`)
+  // Not the regex changes its card's script made in that chat: a package from someone else could rewrite the player's own
+  // regex or take a workshop copy's mark off that way, and nobody expects regex in a chat package (第八次复核 V1). The
+  // card's script makes them again as it runs here.
+  const { regexChanges: _dropped, ...rest } = structuredClone(source)
   const chat = {
-    ...structuredClone(source),
+    ...rest,
     nodes,
     id: newId(),
     cardId: card.id,

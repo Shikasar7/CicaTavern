@@ -175,6 +175,35 @@ test("a schema finds the lodash card scripts get (a transform's _.cloneDeep)", (
   assert.deepEqual(problems, [])
 })
 
+test("a schema finds the browser's structuredClone: a deep copy, its Dates, Maps, Sets and loops kept (魂穿古代当神豪)", () => {
+  const cloning = `${IMPORT}
+const clone = value => structuredClone(value);
+export const Schema = z.object({ 人物: z.record(z.string(), z.object({ 在场: z.boolean().prefault(false) })).prefault({}) }).transform(data => {
+  const copy = clone(data);
+  copy.人物.林婉清 = { ...copy.人物.林婉清, 在场: true };
+  const odd = { when: new Date(0), map: new Map([['a', [1]]]), set: new Set([2]) };
+  odd.self = odd;
+  const again = structuredClone(odd);
+  let fn = 'copied';
+  try { structuredClone({ f() {} }) } catch { fn = 'refused' }
+  return { ...copy, 原样: data.人物.林婉清.在场, 查: [again.when.getTime(), again.map.get('a')[0], again.set.has(2), again.self === again, again.map.get('a') !== odd.map.get('a'), fn].join() };
+});
+$(() => { registerMvuSchema(Schema); });`
+  assert.deepEqual(keepToSchema(cloning, { 人物: { 林婉清: {} } }).state, { 人物: { 林婉清: { 在场: true } }, 原样: false, 查: '0,1,true,true,true,refused' })
+  assert.deepEqual(problems, [])
+})
+
+test('a schema pasted as its TypeScript source runs with the types taken out (沈念念 v1.0)', () => {
+  const typed = `${IMPORT}
+const 数值 = (min: number, max: number, init: number) =>
+  z.coerce.number().transform(value => _.clamp(value, min, max)).prefault(init);
+interface Unused { a: string }
+export const Schema = z.object({ 好感: 数值(0, 100, 10) as any });
+$(() => { registerMvuSchema(Schema); });`
+  assert.deepEqual(keepToSchema(typed, { 好感: 250 }).state, { 好感: 100 })
+  assert.deepEqual(problems, [])
+})
+
 test('a schema that keeps throwing is left alone for the run; one that only rejects a state is not', () => {
   const throwing = `${IMPORT}\nexport const Schema = z.object({}).transform(() => { throw new Error('坏了') });\n$(() => { registerMvuSchema(Schema); });`
   for (let i = 0; i < 3; i++) assert.equal(keepToSchema(throwing, { a: i }).problem, '坏了')

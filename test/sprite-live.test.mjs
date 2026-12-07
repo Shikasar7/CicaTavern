@@ -8,7 +8,7 @@ import { mkdtemp, readdir, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import zlib from 'node:zlib'
-import { BLINK, BLINK_TOTAL, blinkClosure, blinkWeights, bodyRows, breathCurve, cleanLive, createTracks, eyeBand, liveFiles, liveMode, liveOf, nextBlink, nextBreath, pictureMode, sameShape, springTo } from '../web/shared/sprite-live.js'
+import { BLINK, BLINK_TOTAL, LIVE_PARTS, SHOULDER_LAG, blinkClosure, cleanLiveParts, liveStrengths, blinkWeights, bodyRows, breathCurve, cleanLive, createTracks, eyeBand, liveFiles, liveMode, liveOf, nextBlink, nextBreath, nextGlance, pictureMode, sameShape, springTo } from '../web/shared/sprite-live.js'
 import { PACK_MANIFEST } from '../server/card-pack.mjs'
 import { writeCardPng } from '../server/cards.mjs'
 import { createApp } from '../server/http.mjs'
@@ -150,6 +150,9 @@ test('a breath: zero at both ends, smooth, in shorter than out, each a little di
   }
   assert.ok(Math.abs(peak - 1) < 1e-3)
   assert.ok(at > 0.35 && at < 0.5, 'in over less than half the breath')
+  // A rest at the end, before the next one (inhale, exhale, pause).
+  for (let x = 0.87; x < 1; x += 0.01) assert.equal(breathCurve(x), 0)
+  assert.ok(breathCurve(0.8) > 0)
   for (let x = 0; x < 1; x += 0.002) assert.ok(Math.abs(breathCurve(x + 0.002) - breathCurve(x)) < 0.02, `no jump at ${x}`)
   const random = seeded(11)
   const breaths = Array.from({ length: 200 }, () => nextBreath(random))
@@ -174,6 +177,66 @@ test('a person\'s clocks run on without jumps, blink now and then, and lean slow
   // A minute: about a dozen blinks (a few double), never a stare and never a flutter.
   assert.ok(blinks >= 7 && blinks <= 20, `blinks ${blinks}`)
   assert.ok(maxLean <= 1 && maxLean > 0.5)
+})
+
+test('the player parts: each strength kept to 10–200%, turned off as 0 but remembered, bad values the defaults', () => {
+  assert.deepEqual(cleanLiveParts(null), { ...LIVE_PARTS, off: [] })
+  assert.deepEqual(cleanLiveParts('x'), { ...LIVE_PARTS, off: [] })
+  const parts = cleanLiveParts({ breath: 1.5, head: 9, sway: -1, depth: 'deep', lean: 0.333, look: false, blink: 'no', off: ['head', 'nose', 'lean'], extra: 1 })
+  assert.deepEqual(parts, { breath: 1.5, head: 2, sway: 0.1, depth: 1, lean: 0.33, look: false, blink: true, off: ['head', 'lean'] })
+  const strengths = liveStrengths(parts)
+  assert.deepEqual(strengths, { look: false, blink: true, breath: 1.5, head: 0, sway: 0.1, depth: 1, lean: 0 })
+  // Turned on again: the strength it had.
+  assert.equal(liveStrengths({ ...parts, off: [] }).head, 2)
+  // Nothing saved: everything as made.
+  assert.deepEqual(liveStrengths(undefined), { look: true, blink: true, breath: 1, head: 1, sway: 1, depth: 1, lean: 1 })
+})
+
+test('glances: the head turns now and then to somewhere new, gently, and is never quite still', () => {
+  const random = seeded(9)
+  const glances = Array.from({ length: 500 }, () => nextGlance(random))
+  assert.ok(glances.every(g => Math.abs(g.x) <= 1 && Math.abs(g.y) <= 0.7 && Math.abs(g.tilt) <= 1))
+  assert.ok(glances.every(g => g.hold >= 1800 && g.hold <= 9000 && g.move >= 380 && g.move <= 700))
+  const middle = glances.filter(g => Math.abs(g.x) < 0.6).length
+  assert.ok(middle > 350, `mostly near the middle (${middle})`)
+  const tracks = createTracks(seeded(4), 0)
+  let last = tracks.at(0).head
+  let moved = 0
+  let still = 0
+  for (let now = 16; now < 60000; now += 16) {
+    const { head } = tracks.at(now)
+    const step = Math.abs(head.x - last.x) + Math.abs(head.y - last.y) + Math.abs(head.tilt - last.tilt)
+    assert.ok(step < 0.12, `the head jumps at ${now} (${step})`)
+    if (step > 0.01) moved++
+    if (step === 0) still++
+    last = head
+  }
+  assert.ok(moved > 30, `turns now and then (${moved} frames turning)`)
+  assert.equal(still, 0, 'never quite still')
+})
+
+test('the shoulders rise a moment after the chest', () => {
+  const tracks = createTracks(seeded(2), 0)
+  let chestPeak = { at: 0, value: 0 }
+  let shoulderPeak = { at: 0, value: 0 }
+  // The first full breath after 6 s.
+  for (let now = 6000; now < 12000; now += 4) {
+    const state = tracks.at(now)
+    if (state.breath > chestPeak.value) chestPeak = { at: now, value: state.breath }
+    if (state.shoulders > shoulderPeak.value) shoulderPeak = { at: now, value: state.shoulders }
+  }
+  assert.ok(Math.abs(shoulderPeak.at - chestPeak.at - SHOULDER_LAG) <= 8, `${shoulderPeak.at - chestPeak.at} ms later`)
+})
+
+test('a spring with less damping swings past and comes back: hair after the head', () => {
+  let hair = { x: 0, y: 0, vx: 0, vy: 0 }
+  let most = 0
+  for (let i = 0; i < 240; i++) {
+    hair = springTo(hair, { x: 1, y: 0 }, 1 / 60, 2.8, 0.35)
+    most = Math.max(most, hair.x)
+  }
+  assert.ok(most > 1.1 && most < 1.6, `past by ${most - 1}`)
+  assert.ok(Math.abs(hair.x - 1) < 0.05, 'and settles')
 })
 
 test('the pointer spring eases to where it points and settles', () => {
@@ -215,8 +278,17 @@ test('bodyRows finds the head, the shoulders where it widens, a waist below, and
   assert.ok(Math.abs(rows.shoulder - 120 / height) < 0.02, `shoulder ${rows.shoulder * height}`)
   assert.ok(rows.waist > rows.shoulder + 0.1 && rows.waist < 0.75)
   assert.ok(Math.abs(rows.axis - 0.5) < 0.02)
+  // The head: its middle across, between the top and the shoulders down, reaching about half of that.
+  assert.ok(Math.abs(rows.headX - 0.5) < 0.02)
+  assert.ok(rows.headY > rows.top && rows.headY < rows.shoulder)
+  assert.ok(Math.abs(rows.headR - (rows.shoulder - rows.top) / 2) < 0.005)
+  // A head to the left of the body: its middle, not the body's.
+  const leaning = new Uint8Array(width * height)
+  const shape = figure(width, height)
+  for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) leaning[y * width + x] = y < 100 ? shape[y * width + Math.min(width - 1, x + 30)] : shape[y * width + x]
+  assert.ok(bodyRows(leaning, width, height).headX < 0.42)
   // Nothing there: a guess, never a throw.
-  assert.deepEqual(bodyRows(new Uint8Array(100), 10, 10), { top: 0, shoulder: 0.25, waist: 0.55, axis: 0.5 })
+  assert.deepEqual(bodyRows(new Uint8Array(100), 10, 10), { top: 0, shoulder: 0.25, waist: 0.55, axis: 0.5, headX: 0.5, headY: 0.12, headR: 0.1 })
   // A figure that never clearly widens: the shoulders still land somewhere sensible.
   const column = new Uint8Array(width * height)
   for (let y = 10; y < height; y++) for (let x = 100; x < 140; x++) column[y * width + x] = 255

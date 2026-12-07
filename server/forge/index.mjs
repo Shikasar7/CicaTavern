@@ -25,7 +25,7 @@ import { createHash, randomBytes } from 'node:crypto'
 import { mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import YAML from 'yaml'
-import { cardSummary, normalizeCard, pictureMark, rulebookOf, writeCardPng } from '../cards.mjs'
+import { cardSummary, keptScriptSwitch, normalizeCard, pictureMark, rulebookOf, writeCardPng } from '../cards.mjs'
 import { cleanPlots } from '../../web/shared/plot.js'
 import { madeAt } from '../draw-history.mjs'
 import { helperSummary } from '../helper-scripts.mjs'
@@ -1967,7 +1967,7 @@ export function createForge(store, { proxyNow = () => null, ledger = null, engin
       }
       // The plan's art style becomes the card's 画风 (配图), so its sprites and backgrounds agree; one set in 配图 stays.
       const style = draft.plan.avatar?.style ?? ''
-      if (old) Object.assign(card, { id: old.id, media: { ...old.media, style: old.media?.style || style, roster: cleanCardMedia({ roster: mergeRoster(old.media?.roster, draft.plan) }).roster }, worldbookIds: old.worldbookIds ?? [], importedAt: old.importedAt, group: old.group ?? '', archived: old.archived === true, plots: old.plots ?? [], defaultPlot: old.defaultPlot ?? '' })
+      if (old) Object.assign(card, { id: old.id, media: { ...old.media, style: old.media?.style || style, roster: cleanCardMedia({ roster: mergeRoster(old.media?.roster, draft.plan) }).roster }, worldbookIds: old.worldbookIds ?? [], importedAt: old.importedAt, group: old.group ?? '', archived: old.archived === true, plots: old.plots ?? [], defaultPlot: old.defaultPlot ?? '', ...keptScriptSwitch(old) })
       else card.media = cleanCardMedia({ style, roster: rosterOf(draft.plan) })
       // 剧本 written here go in with it, in place of the card's own of the same id; the card's others stay.
       if (draft.plots?.length) {

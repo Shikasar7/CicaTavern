@@ -1,0 +1,61 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://cicatavern.com/creator-kit/schema/regex.schema.json",
+  "title": "CicaTavern 正则集",
+  "description": "regex.json",
+  "type": "array",
+  "maxItems": 200,
+  "items": {
+    "description": "一条正则（SillyTavern 的格式）",
+    "type": "object",
+    "properties": {
+      "id": {
+        "description": "编号，同一个正则集里不重复",
+        "type": "string"
+      },
+      "scriptName": {
+        "description": "名字，显示在正则列表里",
+        "type": "string"
+      },
+      "findRegex": {
+        "description": "查找的表达式，写成 /表达式/标志；能编译才算数",
+        "type": "string"
+      },
+      "replaceString": {
+        "description": "换成什么；$1 是第一个括号里的内容",
+        "type": "string"
+      },
+      "placement": {
+        "description": "作用在哪里：1 玩家的消息，2 回复",
+        "type": "array",
+        "items": {
+          "description": "位置",
+          "type": "integer"
+        }
+      },
+      "markdownOnly": {
+        "description": "只改显示，不改发给模型的文字",
+        "type": "boolean"
+      },
+      "promptOnly": {
+        "description": "只改发给模型的文字，不改显示",
+        "type": "boolean"
+      },
+      "disabled": {
+        "description": "先关着",
+        "type": "boolean"
+      },
+      "minDepth": {
+        "description": "最浅作用到第几层（空：不限）",
+        "type": "integer"
+      },
+      "maxDepth": {
+        "description": "最深作用到第几层（空：不限）",
+        "type": "integer"
+      }
+    },
+    "required": [
+      "findRegex"
+    ]
+  }
+}

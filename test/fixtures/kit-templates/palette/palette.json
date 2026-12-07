@@ -1,0 +1,33 @@
+{
+  "format": "cicatavern-palette",
+  "version": 1,
+  "name": "旧书店",
+  "light": {
+    "bg": "#f6f1e7",
+    "pane": "#f6f1e7",
+    "surface": "#f6f1e7",
+    "raised": "#f6f1e7",
+    "line": "#8a8073",
+    "line-soft": "#b5ab9c",
+    "ink": "#2b2520",
+    "muted": "#5c544b",
+    "faint": "#6e665c",
+    "accent": "#8a3f1d",
+    "accent-ink": "#ffffff",
+    "lamp": "#8a3f1d"
+  },
+  "dark": {
+    "bg": "#1c1a17",
+    "pane": "#1c1a17",
+    "surface": "#1c1a17",
+    "raised": "#1c1a17",
+    "line": "#5c554b",
+    "line-soft": "#45403a",
+    "ink": "#ece4d6",
+    "muted": "#b8ad9c",
+    "faint": "#a39886",
+    "accent": "#d08a5a",
+    "accent-ink": "#1c1a17",
+    "lamp": "#d08a5a"
+  }
+}

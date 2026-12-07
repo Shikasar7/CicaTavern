@@ -8,7 +8,8 @@ import { randomBytes } from 'node:crypto'
 import { copyFile, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { imageKind } from './appearance.mjs'
-import { readJsonFile, writeJson } from './store.mjs'
+import { httpError, readJsonFile, writeJson } from './store.mjs'
+import { msg } from './i18n.mjs'
 import { IMAGE_FILE, MAX_CARD_IMAGES, MAX_IMAGE_BYTES, cleanImageIndex, cleanImageName } from '../web/shared/card-images.js'
 
 const TYPES = { jpg: 'image/jpeg', png: 'image/png', webp: 'image/webp' }
@@ -67,6 +68,48 @@ export function createCardImages(store) {
     })
   }
 
+  /**
+   * One picture put in under `name` (PUT /api/cards/:id/images): { name, image: data URL } → the index. A picture
+   * already of that name is replaced (its old file goes); a new name past MAX_CARD_IMAGES is refused.
+   */
+  function put(cardId, name, image) {
+    const clean = cleanImageName(name)
+    if (!clean) throw httpError(400, msg`界面图要有名字`)
+    const match = /^data:image\/(?:png|jpeg|webp);base64,([A-Za-z0-9+/=]+)$/.exec(String(image ?? ''))
+    const data = match ? Buffer.from(match[1], 'base64') : null
+    const kind = data ? imageKind(data) : ''
+    if (!TYPES[kind]) throw httpError(400, msg`界面图要是 PNG、JPG 或 WebP`)
+    if (data.length > MAX_IMAGE_BYTES) throw httpError(400, msg`图片太大了（12 MB 以内）`)
+    return alone(cardId, async () => {
+      await store.getCard(cardId)
+      const images = await readCardImages(store.dirs, cardId)
+      if (!Object.hasOwn(images, clean) && Object.keys(images).length >= MAX_CARD_IMAGES) throw httpError(400, msg`一张卡最多 ${MAX_CARD_IMAGES} 张界面图`)
+      await mkdir(dir(cardId), { recursive: true })
+      const file = `img-${randomBytes(6).toString('hex')}.${kind}`
+      await writeFile(path.join(dir(cardId), file), data)
+      const old = images[clean]
+      images[clean] = file
+      await writeJson(listFile(cardId), { images })
+      if (old) await rm(path.join(dir(cardId), old), { force: true })
+      return { images }
+    })
+  }
+
+  /** One picture taken away by name (DELETE /api/cards/:id/images/:name) → the index. */
+  function remove(cardId, name) {
+    const clean = cleanImageName(name)
+    return alone(cardId, async () => {
+      await store.getCard(cardId)
+      const images = await readCardImages(store.dirs, cardId)
+      const old = images[clean]
+      if (!old) throw httpError(404, msg`没有这张界面图`)
+      delete images[clean]
+      await writeJson(listFile(cardId), { images })
+      await rm(path.join(dir(cardId), old), { force: true })
+      return { images }
+    })
+  }
+
   /** One picture's bytes and type, or null. */
   async function readPicture(cardId, file) {
     if (!IMAGE_FILE.test(file)) return null
@@ -86,5 +129,5 @@ export function createCardImages(store) {
     await writeJson(listFile(toId), { images })
   }
 
-  return { list, replace, readPicture, inherit, dir }
+  return { list, replace, put, remove, readPicture, inherit, dir }
 }

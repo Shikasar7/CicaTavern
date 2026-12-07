@@ -1,0 +1,9 @@
+{
+  "format": "cicatavern-genre",
+  "version": 1,
+  "name": "修仙",
+  "about": "把规则书的叫法换成修仙的说法。",
+  "pack": {
+    "energyName": "灵力"
+  }
+}

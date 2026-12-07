@@ -6,7 +6,7 @@ import { bagChanged, bagItems, cleanBindings, numberAt, numberWrite, partyRows, 
 import { DEFAULT_SKILLS, SKILLS, cleanAdds, cleanFoeAdds, cleanHolds, cleanSkillHold, cleanTune, skillKindOf } from './battle.js'
 import { branded, brandsRead, brandsView, fallsView, plightAdded, plightEased, plightRead, plightView } from './plight.js'
 import { ailsOn, chanceOf, clampDc, judge, modifierOf, rollD20, seedOf, worstAil } from './dice.js'
-import { GEAR_SLOTS, PLAYER_FORMS, PRACTICE_DC, cleanGear, gearOf, practiceNeeds } from './growth.js'
+import { PLAYER_FORMS, PRACTICE_DC, WEAR_SLOTS, cleanGear, freeSlot, gearOf, practiceNeeds, slotFits } from './growth.js'
 import { SKIP_POINTS, bigsOwed, bonusOf, canTake, checkBonus, cleanGrowth, cleanPerks, fightBonus, grownMost, growsOn, perkFor, perkOf, perksOn, perksOwed, skillGrowth } from './growth.js'
 import { BENCH_SHARE, born, bornAttributes, catchUp, grownBy, liftOf, raisedNeeds, raisesOn, reshaped, wildLevel } from './raise.js'
 import { RAISED_MOST, cleanForms, cleanSpecies, fightOnly, formAt, formForFight, formOf, formReady, formsOf, nextStageAt, rankGives, skillsInForm, taughtSkills } from './growth.js'
@@ -150,7 +150,7 @@ const PACE_NEEDS = { fast: 0.6, normal: 1, slow: 1.5 }
 /** The experience a level takes to leave, at the pace the card keeps (`book`; the usual one without). */
 export const levelNeeds = (level, book) => Math.round((raisesOn(book) ? raisedNeeds(level) : level * 100) * (PACE_NEEDS[book?.pace] ?? 1))
 // What 【受伤】 and 【恢复】 are worth, of the most life there is.
-const SIZES = { light: 0.1, medium: 0.25, heavy: 0.5 }
+const SIZES = { light: 0.1, medium: 0.25, heavy: 0.5, full: 1 }
 
 const isRecord = value => Boolean(value) && typeof value === 'object' && !Array.isArray(value)
 const words = (value, max) => (Array.isArray(value) ? value.filter(word => typeof word === 'string' && word.trim()).map(word => word.trim().slice(0, 40)).slice(0, max) : [])
@@ -727,28 +727,41 @@ export function playerGrowth(sheet, book) {
 /** The most life and energy of one who has not grown, kept the first time growth is counted: what a card's own numbers were. */
 const baseOf = who => who.grew ?? { life: who.maxLife, energy: who.maxEnergy }
 
-/** One of the party with the most life and energy set to `most`: what was added is theirs at once, what is taken is only a ceiling. */
+/**
+ * One of the party with the most life and energy set to `most`: what was added is theirs at once, what is taken is only a ceiling.
+ * For each of life and energy, `how` says: true, as above; 'most', only the most (what is left is the card's, in its
+ * variable, and the most is never below it); false, neither (the card keeps the most as well).
+ */
 function fitted(who, most, { life = true, energy = true } = {}) {
   const out = { ...who }
-  if (life && most.life !== out.maxLife) {
+  if (life === 'most') out.maxLife = Math.max(most.life, out.life)
+  else if (life && most.life !== out.maxLife) {
     out.life = most.life > out.maxLife ? out.life + (most.life - out.maxLife) : Math.min(out.life, most.life)
     out.maxLife = most.life
   }
-  if (energy && most.energy !== out.maxEnergy) {
+  if (energy === 'most') out.maxEnergy = Math.max(most.energy, out.energy ?? 0)
+  else if (energy && most.energy !== out.maxEnergy) {
     out.energy = most.energy > out.maxEnergy ? (out.energy ?? out.maxEnergy) + (most.energy - out.maxEnergy) : Math.min(out.energy ?? most.energy, most.energy)
     out.maxEnergy = most.energy
   }
   return out
 }
 
+/** How fitted treats the player's life and energy on a card that keeps some of them itself: the most is the card's only where it keeps the most. */
+const fitsFor = bound => {
+  const how = (now, most) => (bound.includes(most) ? false : bound.includes(now) ? 'most' : true)
+  return { life: how('life', 'maxLife'), energy: how('energy', 'maxEnergy') }
+}
+
 /**
  * The sheet with what growth makes of it: the most life and energy of each of the party, from their level and 天赋,
  * and a 天赋 chosen for a companion who has one to choose (unless the card leaves that to the player). The same sheet
  * always comes to the same thing. A card that stopped counting growth gets its numbers back.
- * @param bound - the fields the card keeps itself: those are the card's to say.
+ * @param bound - the fields the card keeps itself: those are the card's to say. A card that keeps only how much life
+ *   or energy is left still has the most raised here (gear, levels, 天赋, 形态); one that keeps the most keeps it.
  */
 export function grownSheet(sheet, book, bound = sheet.bound ?? []) {
-  const free = { life: !bound.includes('life') && !bound.includes('maxLife'), energy: !bound.includes('energy') && !bound.includes('maxEnergy') }
+  const free = fitsFor(bound)
   if (!growsOn(book)) {
     if (!sheet.grew && !(sheet.party ?? []).some(member => member.grew)) return sheet
     const back = who => {
@@ -914,6 +927,7 @@ export function startSheet(book, over = null) {
     points: 0,
     attributes,
     things: start.things,
+    ...startGear(book, start.things),
     skills: over?.skills ?? start.skills,
     quests: [],
     conditions: [],
@@ -922,6 +936,45 @@ export function startSheet(book, over = null) {
     ...(over?.own ? { own: over.own } : {}),
     ...(over?.startPick ? { startPick: over.startPick } : {}),
   }
+}
+
+/** What the player starts wearing: each piece of gear they start with, where there is room for it. */
+function startGear(book, things) {
+  if (!growsOn(book)) return {}
+  const gear = {}
+  for (const thing of things) {
+    const item = gearOf(book, thing.name)
+    for (let n = 0; item && n < thing.count; n++) {
+      const slot = freeSlot(gear, item.slot)
+      if (slot) gear[slot] = thing.name
+    }
+  }
+  return Object.keys(gear).length ? { gear } : {}
+}
+
+/**
+ * Gear that came into the player's bag goes on where there is room for it: the 家传遗物 picked in the opening, a sword
+ * picked up. One the player took off stays off: only what there is more of than before goes on.
+ */
+export function wornOnArrival(before, after, book) {
+  if (!growsOn(book)) return after
+  const had = new Map(before.things.map(thing => [thing.name, thing.count]))
+  // What left the bag this turn comes off first, so what came in takes its place (a ring swapped for another).
+  const fitted = fitGear(after, book)
+  const gear = { ...(fitted.gear ?? {}) }
+  let changed = false
+  for (const thing of after.things) {
+    const item = gearOf(book, thing.name)
+    const came = thing.count - (had.get(thing.name) ?? 0)
+    for (let n = 0; item && n < came; n++) {
+      const slot = freeSlot(gear, item.slot)
+      const on = Object.values(gear).filter(name => name === thing.name).length
+      if (!slot || thing.count - wornBy(fitted, thing.name, fitted) - on <= 0) break
+      gear[slot] = thing.name
+      changed = true
+    }
+  }
+  return changed ? grownSheet({ ...fitted, gear }, book) : after
 }
 
 /**
@@ -1338,8 +1391,8 @@ export function cleanOps(value) {
     else if (op.op === 'mend' && name) out.push({ op: 'mend', name })
     // 群像: who is played from this turn on.
     else if (op.op === 'hero' && name) out.push({ op: 'hero', name })
-    else if (op.op === 'equip' && name) out.push({ op: 'equip', name, ...(typeof op.who === 'string' && op.who.trim() ? { who: op.who.trim().slice(0, 40) } : {}) })
-    else if (op.op === 'unequip' && GEAR_SLOTS.includes(op.slot)) out.push({ op: 'unequip', slot: op.slot, ...(typeof op.who === 'string' && op.who.trim() ? { who: op.who.trim().slice(0, 40) } : {}) })
+    else if (op.op === 'equip' && name) out.push({ op: 'equip', name, ...(WEAR_SLOTS.includes(op.slot) ? { slot: op.slot } : {}), ...(typeof op.who === 'string' && op.who.trim() ? { who: op.who.trim().slice(0, 40) } : {}) })
+    else if (op.op === 'unequip' && WEAR_SLOTS.includes(op.slot)) out.push({ op: 'unequip', slot: op.slot, ...(typeof op.who === 'string' && op.who.trim() ? { who: op.who.trim().slice(0, 40) } : {}) })
     else if (op.op === 'form') out.push({ op: 'form', ...(typeof op.who === 'string' && op.who.trim() ? { who: op.who.trim().slice(0, 40) } : {}) })
     else if (op.op === 'perk' && (op.skip === true || (typeof op.key === 'string' && op.key.trim()))) out.push({ op: 'perk', ...(op.skip === true ? { skip: true, ...(op.big === true ? { big: true } : {}) } : { key: op.key.trim().slice(0, 41) }), ...(typeof op.who === 'string' && op.who.trim() ? { who: op.who.trim().slice(0, 40) } : {}) })
   }
@@ -1548,10 +1601,14 @@ function geared(sheet, book, op) {
     delete gear[op.slot]
   } else {
     const item = gearOf(book, op.name)
+    if (!item) return null
     // There has to be one to spare: what another of the party has on is theirs. One of the heroes (群像) wears from their own bag.
     const spare = who.hero ? (who.self?.things ?? []).find(thing => thing.name === op.name)?.count ?? 0 : held(sheet, op.name) - wornBy(sheet, op.name, who)
-    if (!item || gear[item.slot] === op.name || spare <= 0) return null
-    gear[item.slot] = op.name
+    // Where: the place asked for; else the one for its kind, or the second charm place while the first has another on.
+    const slot = op.slot && slotFits(op.slot, item.slot) ? op.slot : gear[item.slot] && gear[item.slot] !== op.name ? freeSlot(gear, item.slot) ?? item.slot : item.slot
+    const elsewhere = Object.entries(gear).filter(([at, name]) => at !== slot && name === op.name).length
+    if (gear[slot] === op.name || spare - elsewhere <= 0) return null
+    gear[slot] = op.name
   }
   const { gear: _was, ...bare } = who
   const changed = Object.keys(gear).length ? { ...bare, gear } : bare
@@ -1567,7 +1624,7 @@ function fitGear(sheet, book) {
     if (!who.gear) return who
     const gear = {}
     for (const [slot, name] of Object.entries(who.gear)) {
-      if (gearOf(book, name)?.slot !== slot || !(bag.get(name) > 0)) continue
+      if (!slotFits(slot, gearOf(book, name)?.slot) || !(bag.get(name) > 0)) continue
       bag.set(name, bag.get(name) - 1)
       gear[slot] = name
     }
@@ -1704,8 +1761,8 @@ export function applyOps(sheet, book, ops) {
     if (op.op === 'use' || op.op === 'lose') done.spent.push(op.name)
     if (op.op === 'battle') for (const [name, count] of Object.entries(op.used)) done.spent.push(...Array(count).fill(name))
   }
-  // A level or a 天赋 gained just now is felt at once.
-  if (done.ops.length) done.sheet = grownSheet(done.sheet, book)
+  // A level or a 天赋 gained just now is felt at once; gear won just now goes on where there is room.
+  if (done.ops.length) done.sheet = wornOnArrival(sheet, grownSheet(done.sheet, book), book)
   return done
 }
 
@@ -1868,12 +1925,30 @@ function applyMark(sheet, mark, ranks, book, seed = '') {
     const had = (sheet.brands ?? []).find(item => item.name === mark.name)
     return had ? { ...sheet, brands: branded(sheet.brands, { name: had.name, ...(mark.act === 'fall' ? { falls: 1 } : { layers: -1 }) }).brands } : sheet
   }
-  // Only a fight can bring the player down: the story leaves them standing.
-  const amount = Math.round(sheet.maxLife * SIZES[mark.size])
-  if (mark.kind === 'hurt') return { ...sheet, life: Math.max(1, sheet.life - amount) }
-  if (mark.kind === 'heal') return { ...sheet, life: Math.min(sheet.maxLife, sheet.life + amount) }
+  if (mark.kind === 'hurt' || mark.kind === 'heal') return lifeMarked(sheet, mark, book)
   return sheet
 }
+
+/**
+ * 【受伤】 【恢复】: the player's life, or (`who`) one of the party's by name, the party's ('party'), or everyone's
+ * ('all'). `partyOnly`: the card keeps the player's life itself. A name that is none of them changes nothing.
+ */
+function lifeMarked(sheet, mark, book) {
+  const share = SIZES[mark.size] ?? SIZES.light
+  // Only a fight can bring anyone down: the story leaves them standing. 气力 may run out.
+  const changed = (value, most, floor) => (mark.kind === 'hurt' ? Math.max(floor, value - Math.round(most * share)) : Math.min(most, value + Math.round(most * share)))
+  const fields = markFields(mark)
+  const touched = (one, keep = []) => Object.fromEntries(fields.filter(field => !keep.includes(field) && Number.isFinite(one[field])).map(field => [field, field === 'life' ? changed(one.life, one.maxLife, 1) : changed(one.energy, one.maxEnergy ?? one.energy, 0)]))
+  const who = mark.who ?? ''
+  const own = companionOf(book, who)?.name
+  const theirs = member => who === 'all' || who === 'party' || [member.name, member.form].includes(who) || (own !== undefined && member.name === own)
+  const player = !mark.partyOnly && (!who || who === 'all' || who === sheet.hero)
+  const party = who && who !== sheet.hero && sheet.party?.some(theirs) ? sheet.party.map(member => (theirs(member) ? { ...member, ...touched(member) } : member)) : null
+  return { ...sheet, ...(player ? touched(sheet, mark.keep) : {}), ...(party ? { party } : {}) }
+}
+
+/** What a 【受伤】 or 【恢复】 changes: life, 气力 when it says so, and both when someone is made whole (满). */
+const markFields = mark => (mark.what === 'energy' ? ['energy'] : mark.kind === 'heal' && mark.size === 'full' ? ['life', 'energy'] : ['life'])
 
 // What a mark touches: a field the card keeps itself takes no marks, or the story would count it twice.
 const MARK_FIELD = { gain: 'things', lose: 'things', quest: 'quests', hurt: 'life', heal: 'life', sanity: 'sanity' }
@@ -1892,8 +1967,16 @@ const wornOff = (conditions, newDay) => (conditions ?? []).map(item => ({ ...ite
  */
 export function settleReply(sheet, marks, { bound = [], spent = [], newDay = false, fought = false, ranks = [], book = {}, seed = '' } = {}) {
   const left = [...spent]
-  const taken = marks.filter(mark => {
-    if (bound.includes(MARK_FIELD[mark.kind])) return false
+  // A card that keeps the player's life (or 气力) itself still has the party's counted here.
+  const taken = marks.map(mark => {
+    if (MARK_FIELD[mark.kind] !== 'life') return mark
+    const keep = markFields(mark).filter(field => bound.includes(field))
+    if (!keep.length) return mark
+    if (keep.length < markFields(mark).length) return { ...mark, keep }
+    return mark.who ? { ...mark, partyOnly: true } : { ...mark, dropped: true }
+  }).filter(mark => {
+    if (mark.dropped) return false
+    if (MARK_FIELD[mark.kind] !== 'life' && bound.includes(MARK_FIELD[mark.kind]) && !mark.partyOnly) return false
     if (fought && MARK_FIELD[mark.kind] === 'life') return false
     if (mark.kind === 'promote' && (bound.includes('level') || bound.includes('rank'))) return false
     if (mark.kind === 'sanity' && sheet.sanity === undefined) return false

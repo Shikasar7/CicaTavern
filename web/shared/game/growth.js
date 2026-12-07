@@ -217,7 +217,7 @@ export function taughtSkills(book) {
 export const PLAYER_FORMS = '@player'
 export const MAX_FORMS = 6
 // How many have a chain of 形态: the player, the companions, and a card's tameable creatures (one with a bestiary of NPC pets has dozens).
-export const MAX_FORM_OWNERS = 64
+export const MAX_FORM_OWNERS = 96
 /** The points a form's effects may come to, by how far along its chain it is. */
 export const FORM_BUDGET = [2, 4, 6, 8]
 const MAX_FORM_SKILLS = 3
@@ -353,6 +353,29 @@ export function skillsInForm(who, book, to) {
 
 // 装备: a thing worn in one of three slots, with effects from the same table as 天赋, as many points as it is rare.
 export const GEAR_SLOTS = ['weapon', 'armour', 'charm']
+// Where things are worn: a place for each kind, and a second for a charm (two rings at once).
+export const WEAR_SLOTS = ['weapon', 'armour', 'charm', 'charm2']
+/** Whether a thing of this kind (GEAR_SLOTS) can be worn in this place (WEAR_SLOTS). */
+export const slotFits = (slot, kind) => slot === kind || (slot === 'charm2' && kind === 'charm')
+/** The first place a thing of this kind can go that `gear` leaves empty, or null. */
+export const freeSlot = (gear, kind) => WEAR_SLOTS.find(slot => slotFits(slot, kind) && !gear?.[slot]) ?? null
+
+/**
+ * 道具页的「装备」按钮: what pressing it does for a piece of gear in the player's bag. One they have on comes off;
+ * else it goes on where there is room, or in place of what is in its place (`replaces`). `spare` is false when the
+ * others in the party have every one of it on. null for a thing that is not gear, or a card that does not count growth.
+ */
+export function wearMove(sheet, book, name) {
+  const item = growsOn(book) ? gearOf(book, name) : null
+  if (!item) return null
+  const gear = sheet.gear ?? {}
+  const on = WEAR_SLOTS.find(slot => gear[slot] === name)
+  if (on) return { op: 'unequip', slot: on }
+  const held = (sheet.things ?? []).find(thing => thing.name === name)?.count ?? 0
+  const others = (sheet.party ?? []).reduce((sum, one) => sum + Object.values(one.gear ?? {}).filter(worn => worn === name).length, 0)
+  const slot = freeSlot(gear, item.slot) ?? item.slot
+  return { op: 'equip', name, slot, spare: held - others > 0, ...(gear[slot] ? { replaces: gear[slot] } : {}) }
+}
 export const RARITIES = ['common', 'fine', 'rare', 'epic']
 export const GEAR_BUDGET = { common: 2, fine: 3, rare: 4, epic: 6 }
 // What a thing whose effects could not be read does, by where it is worn.

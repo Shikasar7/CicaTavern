@@ -82,11 +82,15 @@ Not sure what you want yet? The creator asks you round by round, settles a plan 
 
 Installing on Mac, Android and iPhone, and the full notes on updates, proxies, pictures, read-aloud, privacy and more, are in the **[user guide](docs/guide.en.md)**.
 
+## Making content / letting an AI make it
+
+To make character cards, card interfaces, plugins or mods for CicaTavern and submit them to the Workshop, see the **[Creator Kit](https://github.com/CicaTavern-Workshop/creator-kit)** ([mirror in mainland China](https://cnb.cool/cicatavern/workshop/creator-kit)): tutorials, templates and a check-and-pack command. If you use a coding agent such as Claude Code or Codex, hand it the kit; it reads [AGENTS.md](https://github.com/CicaTavern-Workshop/creator-kit/blob/main/AGENTS.en.md) first.
+
 ## Support the project
 
-Building CicaTavern has taken over 20 billion tokens so far, and since October it has shipped 50+ versions in about a month.
+Building CicaTavern has taken over 30 billion tokens so far, and since October it has shipped 50+ versions in about a month.
 
-<p align="center"><img src="docs/screenshots/support-usage.png" alt="Development usage: 26.1 billion tokens and 76,000 requests from October to November" width="720"></p>
+<p align="center"><img src="docs/screenshots/support-usage.png" alt="Development usage: 38.8 billion tokens and 120,000 requests from October to early December" width="720"></p>
 
 If you're having fun and would like to support the author, you can buy them a bubble tea. Thank you so much! With your support the updates will come even faster (ง •̀_•́)ง
 

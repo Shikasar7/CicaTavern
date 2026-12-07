@@ -92,3 +92,11 @@ test('a frame gets the variables of its own and the latest floors always, of flo
   // Only floors the frame gets: a near floor not among them is not added.
   assert.deepEqual([...floorsWithState(small, [3, 4], [0, 4])].sort(), [3, 4])
 })
+
+test("a script's own window has Vue and VueRouter even when it only imports its program from a CDN (性斗学园)", () => {
+  const tags = libraryTags(`import 'https://cdn.jsdelivr.net/gh/a/b@main/dist/x/index.js'`, true)
+  assert.match(tags, /vue\.global/)
+  assert.match(tags, /vue-router\.global/)
+  assert.ok(tags.indexOf('vue.global') < tags.indexOf('vue-router.global'))
+  assert.doesNotMatch(libraryTags('<script>1</script>'), /vue/, 'a message frame: only what it uses')
+})

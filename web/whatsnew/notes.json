@@ -2003,6 +2003,17 @@
           }
         },
         {
+          "image": "2.9.1-live.webp",
+          "zh": {
+            "title": "立绘微动（类似 Live2D），立绘大小和高低",
+            "text": "视觉小说舞台上的立绘像 Live2D 一样动起来，一直在轻轻呼吸。卡给立绘带了深度图、闭眼图时，还会几秒眨一次眼、长发衣带随风轻摆，跟着鼠标或手机倾斜有一点立体感。素材库「立绘」里每张立绘、表情、衣服下面多了「微动」，任何卡都能自己做：深度和摆动在这台设备上按轮廓算（几秒、不花钱），眨眼用能照着图改的画图方式改两次图、只贴回眼睛，也可以「不眨眼」。\n「配图 ▾」里「显示立绘」下面多了「立绘大小」（50% 到 150%）和「立绘高低」滑块，拖着就能看到台上的人跟着变；所有卡通用，每台设备分开记，「还原」回到默认。"
+          },
+          "en": {
+            "title": "Living sprites (Live2D-like); sprite size and height",
+            "text": "Sprites on the visual novel's stage now move in a Live2D-like way, breathing softly. When a card gives a sprite a depth map and closed eyes, it also blinks every few seconds, long hair and ribbons sway, and it follows the mouse or the phone's tilt with a little depth. Living under each sprite, expression and outfit in the Sprites page makes this for any card: depth and sway are worked out on this device from the outline (seconds, free), and blinking edits the picture twice with an image backend that can edit, pasting back only the eyes; or choose No blinking.\nUnder Show sprites in the Illustrate menu are two new sliders, Sprite size (50% to 150%) and Sprite height: drag and the people on stage follow. They hold for every card, on each device, and Reset puts them back."
+          }
+        },
+        {
           "image": "2.9.1-spar.webp",
           "zh": {
             "title": "切磋和试招",
@@ -2025,17 +2036,6 @@
           }
         },
         {
-          "image": "2.9.1-live.webp",
-          "zh": {
-            "title": "立绘微动，立绘大小和高低",
-            "text": "视觉小说舞台上的立绘一直在轻轻呼吸。卡给立绘带了深度图、闭眼图时，还会几秒眨一次眼、长发衣带随风轻摆，跟着鼠标或手机倾斜有一点立体感。素材库「立绘」里每张立绘、表情、衣服下面多了「微动」，任何卡都能自己做：深度和摆动在这台设备上按轮廓算（几秒、不花钱），眨眼用能照着图改的画图方式改两次图、只贴回眼睛，也可以「不眨眼」。\n「配图 ▾」里「显示立绘」下面多了「立绘大小」（50% 到 150%）和「立绘高低」滑块，拖着就能看到台上的人跟着变；所有卡通用，每台设备分开记，「还原」回到默认。"
-          },
-          "en": {
-            "title": "Living sprites; sprite size and height",
-            "text": "Sprites on the visual novel's stage now breathe softly. When a card gives a sprite a depth map and closed eyes, it also blinks every few seconds, long hair and ribbons sway, and it follows the mouse or the phone's tilt with a little depth. Living under each sprite, expression and outfit in the Sprites page makes this for any card: depth and sway are worked out on this device from the outline (seconds, free), and blinking edits the picture twice with an image backend that can edit, pasting back only the eyes; or choose No blinking.\nUnder Show sprites in the Illustrate menu are two new sliders, Sprite size (50% to 150%) and Sprite height: drag and the people on stage follow. They hold for every card, on each device, and Reset puts them back."
-          }
-        },
-        {
           "image": "2.9.1-more.webp",
           "zh": {
             "title": "还有这些",
@@ -2044,6 +2044,67 @@
           "en": {
             "title": "And also",
             "text": "Battles show type matchups: aiming marks each foe Strong ×1.5 or Resist ×0.8, and the skill list says whom each skill beats. Battle sounds and the visual novel's rain, wind and thunder are now real recordings. Short videos in a card's CG play in the Gallery, the CG gallery and the chat, up to 100 MB, and each CG moment comes up only once. Later evolutions are stronger, and a card's page changing variables updates the game menu at once.\nCard pages can get the card's own pictures by name (CicaTavern.assetUrl), card packs can carry interface pictures, the page code can live once in @frame-ui, and CicaTavern.sheet() reads the sheet. The image backend can Enter address and key; Settings, More has a Start menu shortcut, and Settings shows a dot when a new version is out. Fixed: phone apps in cards not reading the status block, Copy failing on iOS 26, the plot bar and route map cut off on phones, and more."
+          }
+        }
+      ]
+    },
+    {
+      "version": "3.0.0",
+      "date": "2026-12",
+      "items": [
+        {
+          "image": "3.0.0-workshop.webp",
+          "zh": {
+            "title": "创意工坊",
+            "text": "左栏最上面的「创意工坊」：在应用里找别人分享的角色卡、预设、文风、世界书、正则集、插件和 mod，一键安装，有新版本时更新、能退回上一版。浏览和安装不用登录，第一次打开先说明会连哪些地方，同意了才联网。\n所有东西在「浏览」一个列表里，上面按「种类」和「分区」筛选（点一下只看、再点不看），能搜名字、标签和作者，按最近更新、最新上架、最近回复、最受喜欢、装得最多排序；手机上筛选和排序从底部弹出。装之前先出一页预览，写清会新增或替换什么；世界书和正则集装时就选挂到哪些卡。卡的更新原地替换，对话、配图和音色设置都留着。18+ 的作品在单独的成人源，默认关，稍后开放。"
+          },
+          "en": {
+            "title": "Workshop",
+            "text": "Workshop, at the top of the left pane: find character cards, presets, styles, lorebooks, regex sets, plugins and mods others share, install them in one go, update them when a new version is out, or go back to the one before. Browsing and installing need no sign-in; the first time, it says which places it connects to and goes online only once you agree.\nEverything is in one Browse list, filtered by Kind and Section (tap once to show only, again to hide), searched by name, tag or author, and sorted by Recently updated, Newest, Latest reply, Most liked or Most installed; on a phone, filters and sorting open from the bottom. Before installing, a preview says what is added or replaced; lorebooks and regex sets pick the cards they go on as they install. A card updates in place, keeping its chats, pictures and voices. 18+ works live in a separate adult source, off by default, opening later."
+          }
+        },
+        {
+          "image": "3.0.0-publish.webp",
+          "zh": {
+            "title": "发布到工坊，评论和关注",
+            "text": "工坊上面的「发布」：选种类、选自己的东西，五步投稿：程序检查、说明脚本要做的事、填信息（分级和分区必选）、勾选声明、提交审核。用邮箱验证码、Discord 或 GitHub 登录，不设密码；每份投稿用只存在本机的作者钥匙签名，换设备时在「我的发布」里导出导入。发布页上的「开发教程」「让你的 agent 来做」通到创作者工具包：格式说明、教程、样板和检查命令，交给自己的 AI agent 也能做。\n条目下面能评论、回复、点「有用」，作者能置顶一条；能点喜欢、关注作者、看作者主页，觉得哪个作品有问题能举报。发布作品升创作者等级、拿成就和称号，能换头像。没登录时点这些会当场弹出登录，登好接着做完。"
+          },
+          "en": {
+            "title": "Publish to the Workshop; comments and follows",
+            "text": "Publish, at the top of the Workshop: pick a kind and one of your own things, then five steps: the program's check, what its scripts do, the details (rating and section are required), the declarations, and submitting for review. Sign in with an email code, Discord or GitHub, no password; each submission is signed with an author key kept only on this device, exported and imported in My submissions when you change devices. Tutorial and Let your agent do it, on the Publish page, lead to the creator kit: formats, tutorials, templates and a check command, enough for your own AI agent to make one.\nUnder each item you can comment, reply and mark comments useful, and its author can pin one; you can like items, follow authors and see their pages, and report an item you think is wrong. Publishing raises your creator level and earns achievements and titles, and you can set an avatar. Not signed in, these open sign-in on the spot and finish once you are in."
+          }
+        },
+        {
+          "image": "3.0.0-plugins.webp",
+          "zh": {
+            "title": "插件和 mod",
+            "text": "插件是不属于哪张卡、在所有对话里运行的小程序：能在输入框上方加按钮、在右栏放面板、在「设置 → 更多 → 插件」里放设置页。能做什么写在清单上，应用只让它做列出的事，读写文件、读 Key、改应用设置永远做不了；装上后先关着，「自己发送」「调用模型」「联网」第一次用到时再问。\nmod 是给工坊里某张卡做的扩展：加人物、事件、开场、立绘和 CG，替换或关掉原有设定，换状态栏。从工坊装的卡改好后，卡片「⋯」→「做成 mod…」就能发布，只发改动；装上叠在原卡上，在「已安装」里开关、排顺序，关掉就回到原样；做好的 mod 能「从文件装 mod…」先装上试。"
+          },
+          "en": {
+            "title": "Plugins and mods",
+            "text": "A plugin is a small program that belongs to no card and runs in every chat: it can add buttons above the input box, a panel in the right pane and a settings page in Settings, More, Plugins. What it may do is listed, and the app lets it do only that; reading or writing files, reading keys and changing the app's settings it can never do. It is off once installed, and the first time it sends by itself, calls the model or goes online, you are asked.\nA mod extends one of the Workshop's cards: new people, events, openings, sprites and CG, replacing or turning off parts of the card, or a new status bar. Change a card from the Workshop the way you want, then Make a mod… in its ⋯ menu publishes just the changes. Installed, it sits over the card; turn it on or off and reorder it in Installed, and off, the card is as it was; a mod you made installs from its file to try first."
+          }
+        },
+        {
+          "image": "3.0.0-refusals.webp",
+          "zh": {
+            "title": "同一套预设，不再比 SillyTavern 更容易被拒",
+            "text": "有玩家反映同一套预设和卡，在这里比在 SillyTavern 里更容易被拒绝或截断。查下来原因是：预设里排在「用户」「AI 助手」对话条目后面的系统条目（文风、禁用词、角色卡、世界观），以前都被收进了系统提示。现在和 SillyTavern 一样按原来的位置作为用户消息发，用 Gemini 实测成人向的一轮，和 SillyTavern 在同一轮里交替发：以前 16 次被拒 12 次（SillyTavern 2 次），现在 18 次被拒 3 次，和 SillyTavern 一样。之前开的对话在「设置 → 更多」里「重建当前对话的前缀」后生效。\n能在请求里放宽的审核也都开到最宽：Gemini（含生图）各类安全过滤设成 OFF，gpt-image 生图和改图用宽松审核。内置预设多了「去人机感」，角色不再每轮拿二选一的问题收尾，漏写行动选项时自动补上。"
+          },
+          "en": {
+            "title": "The same preset, no more refusals than in SillyTavern",
+            "text": "Players found that the same preset and card were refused or cut off here more often than in SillyTavern. The cause: a preset's system entries placed after its User and AI assistant entries (style, banned words, the card, the world) all went into the system prompt. Now, as in SillyTavern, they go where they sit, as a user message. With Gemini, sent alternately with SillyTavern in the same runs, an adult turn was refused 12 times in 16 before (SillyTavern: 2) and 3 in 18 now, the same as SillyTavern. For chats started before, use Rebuild this chat's prefix in Settings, More.\nEvery check a request can loosen is set loosest too: Gemini's safety filters (images included) are OFF, and gpt-image draws and edits with the lower moderation. The built-in presets gain Less machine-like, characters no longer end every turn on an either-or question, and choices the model leaves out are filled in."
+          }
+        },
+        {
+          "image": "3.0.0-live.webp",
+          "zh": {
+            "title": "立绘微动会转头，还有这些",
+            "text": "立绘微动照 Live2D 的做法会转头、抬头低头、歪头：鼠标在动时看向鼠标，停下后自己隔一会儿换个方向看；长发慢半拍跟过去，呼吸时双肩上提、看得出来了。素材库「立绘」→「立绘微动」→「微动细节」里，呼吸、转头、发丝衣带摆动、立体感、重心晃动各自开关、调强弱，「看向鼠标」「眨眼」能单独关。\n对话能导出成 SillyTavern 的对话记录（.jsonl），在 SillyTavern 里导入接着玩。两个饰品位，装备自动戴上；剧本推进慢一些，最多 120 幕；同一张卡的酒馆助手脚本共用一个窗口，铺满窗口的界面自动全屏。修好了竖图 CG 被裁、配图的辅助模型被悄悄换掉、世界书里的全局变量宏不生效等问题。"
+          },
+          "en": {
+            "title": "Living sprites turn their heads, and more",
+            "text": "Living sprites turn, nod and tilt their heads as Live2D does: while the mouse moves they look at it, and when it rests they look somewhere else now and then; long hair follows a beat later, and breathing now lifts the shoulders where you can see it. In the library's Sprites, Living sprites, the details turn breathing, head turns, hair and sashes swaying, depth and swaying weight on or off, stronger or weaker, and Look at the mouse and Blinking each turn off on their own.\nChats export as a SillyTavern chat (.jsonl) to go on in SillyTavern. Two accessory slots, with gear put on by itself; plots move a little slower and hold up to 120 acts; a card's Tavern Helper scripts share one window, and a page that covers the window goes full screen. Fixed: tall CG cut off, the image helper model swapped quietly, lorebook global-variable macros doing nothing, and more."
           }
         }
       ]

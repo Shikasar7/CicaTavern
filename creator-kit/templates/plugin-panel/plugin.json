@@ -1,0 +1,23 @@
+{
+  "format": "cicatavern-plugin",
+  "version": 1,
+  "name": "回合计数",
+  "about": "在右栏放一块面板，显示这段对话已经聊了几回合。每段对话各记各的，面板上可以清零。",
+  "scripts": [
+    {
+      "type": "script",
+      "id": "round-counter-main",
+      "name": "计数",
+      "enabled": true,
+      "content": "@file src/script.js",
+      "info": "每收到一条回复记一回合，存在对话变量「回合计数.回合」里。",
+      "data": {}
+    }
+  ],
+  "pages": {
+    "panel": {
+      "title": "回合计数",
+      "html": "@file src/panel.html"
+    }
+  }
+}

@@ -3,7 +3,7 @@
 import YAML from 'yaml'
 import { httpError, newId } from './store.mjs'
 import { decoratorsOf, hasEjs, hasTemplate, splitDecorators, stripTemplates } from './template.mjs'
-import { hasVariableMacros } from '../web/shared/vars.js'
+import { hasAnyVariableMacros } from '../web/shared/vars.js'
 import { msg } from './i18n.mjs'
 import { guardedTest } from './regex-guard.mjs'
 
@@ -275,13 +275,13 @@ export function templateInitialVariables(books, render = entryText) {
 }
 
 /**
- * An entry whose text depends on game state (EJS or variable macros) cannot
- * live in the frozen prefix; it is rendered with the current state every turn.
+ * An entry whose text depends on game state (EJS or variable macros, SillyTavern's {{getglobalvar}} and {{setvar}}
+ * among them) cannot live in the frozen prefix; it is rendered with the current state every turn.
  * So is one made constant by `@@activate` and one rendered before matching
  * (`preprocessed`): decorator features stay out of the prefix.
  */
 export function isDynamic(entry) {
-  return Boolean(entry.preprocessed) || hasTemplate(entry.content) || hasVariableMacros(entry.content) || decoratorsOf(entry.content).has('@@activate')
+  return Boolean(entry.preprocessed) || hasTemplate(entry.content) || hasAnyVariableMacros(entry.content) || decoratorsOf(entry.content).has('@@activate')
 }
 
 /**

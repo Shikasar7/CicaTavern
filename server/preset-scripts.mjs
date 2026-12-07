@@ -35,7 +35,8 @@ export function keptScripts(list) {
     .filter(script => (room -= script.content.length) >= 0)
     .map(script => ({
       id: str(script.id).slice(0, 80),
-      name: str(script.name).slice(0, 120),
+      // No control characters: a name never reaches the keys kept apart for plugins' (card-scripts.mjs: \u0000plugin/).
+      name: str(script.name).replace(/[\u0000-\u001f\u007f]/g, '').slice(0, 120),
       content: script.content,
       enabled: script.enabled !== false,
       ...(isRecord(script.button)

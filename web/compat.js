@@ -55,8 +55,10 @@ const LIBRARIES = [
     ],
   },
   { name: 'lodash', always: true, script: true, tags: ['<script src="https://testingcf.jsdelivr.net/npm/lodash/lodash.min.js"></script>'] },
-  { name: 'vue', always: true, tags: ['<script src="https://testingcf.jsdelivr.net/npm/vue/dist/vue.global.prod.min.js"></script>'] },
-  { name: 'vue-router', tags: ['<script src="https://testingcf.jsdelivr.net/npm/vue-router/dist/vue-router.global.prod.min.js"></script>'] },
+  // Tavern Helper's script windows always have Vue and VueRouter (its third_party_script.html): a script that only
+  // imports its program from a CDN (`import 'https://…/index.js'`, 性斗学园) takes them as globals without naming them.
+  { name: 'vue', always: true, script: true, tags: ['<script src="https://testingcf.jsdelivr.net/npm/vue/dist/vue.global.prod.min.js"></script>'] },
+  { name: 'vue-router', script: true, tags: ['<script src="https://testingcf.jsdelivr.net/npm/vue-router/dist/vue-router.global.prod.min.js"></script>'] },
   // Zod as Tavern Helper's frames have it, the global `z`: the whole module (a bundled script reads `z.z.object`, a
   // hand-written one `z.object`). There it is there before any of the frame's scripts, and a page's plain script
   // makes its schemas as it loads, before any module has run: so loaded at once (ZOD_NOW), the module only where that failed.
@@ -131,12 +133,15 @@ function readJson(key) {
   }
 }
 
-function writeJson(key, value) {
+/** → whether it was kept (over MAX_STORED, or the browser's quota, or private mode: not; frames keep it in memory). */
+function writeJson(key, value, max = MAX_STORED) {
   try {
     const text = JSON.stringify(value)
-    if (text.length <= MAX_STORED) localStorage.setItem(key, text)
+    if (text.length > max) return false
+    localStorage.setItem(key, text)
+    return true
   } catch {
-    // Quota or private mode: frames keep working from memory.
+    return false
   }
 }
 
@@ -155,6 +160,28 @@ export function storedScriptVariables(key, seed = {}) {
   return kept && typeof kept === 'object' ? kept : seed && typeof seed === 'object' ? seed : {}
 }
 
+/** A script's variables kept under `from` moved to `to` (a plugin's, from its name to its id), unless `to` has some. */
+export function moveScriptVariables(from, to) {
+  const all = readJson(VARS_KEY)
+  if (!all.script || all.script[from] === undefined) return
+  if (all.script[to] === undefined) all.script[to] = all.script[from]
+  delete all.script[from]
+  writeJson(VARS_KEY, all)
+}
+
+/**
+ * Scripts' variables gone: every key starting with one of `prefixes` (a plugin uninstalled: its scripts', both ways),
+ * but those in `keep` (a script of the player's with such a name now).
+ */
+export function forgetScriptVariables(prefixes, keep = []) {
+  const all = readJson(VARS_KEY)
+  const kept = new Set(keep)
+  const gone = Object.keys(all.script ?? {}).filter(key => !kept.has(key) && prefixes.some(prefix => key.startsWith(prefix)))
+  if (!gone.length) return
+  for (const key of gone) delete all.script[key]
+  writeJson(VARS_KEY, all)
+}
+
 function saveVariables(type, ids, value) {
   const all = readJson(VARS_KEY)
   if (type === 'global') all.global = value
@@ -165,21 +192,292 @@ function saveVariables(type, ids, value) {
   writeJson(VARS_KEY, all)
 }
 
-/**
- * A card's frames' localStorage as kept in this browser: each card its own ({ cards: { [cardId]: { key: value } } }),
- * so one card cannot read what another saved (an API key, say). The map all cards once shared goes to none of them.
- */
-export function storedFrameStorage(cardId) {
-  const own = readJson(STORAGE_KEY).cards?.[cardId]
-  return own && typeof own === 'object' ? own : {}
+// ─── What cards' and plugins' frames keep in their localStorage ───
+// Kept on the server, one file per owner (server/frame-storage.mjs; the reviewer's 第 5 条 on 1328aa4, the design
+// session's choice 2026-12-06): in the browser's own localStorage all of them shared its quota, and one filling it was
+// seen by every other frame. The page reads an owner's map when a frame of it is made (the reviewer's 第 4、5 条 on
+// 9473618: not all of them at the start, and not once for good: another tab, or a phone on the LAN, may have saved since);
+// a save is judged against its owner's own limit there and then, changes the page's copy at once, goes to the other tabs
+// of this browser, and on to the server behind it, tried again until it is kept. Nothing one owner keeps or does is told
+// to another. Keys are any string: kept in Maps (__proto__ too, the reviewer's 第 11 条).
+
+// What one card's or plugin's frames may keep, all its frames together (as server/frame-storage.mjs FRAME_OWNER_CHARS).
+export const FRAME_OWNER_CHARS = 500_000
+// A copy read this long ago is read again for the next frame made (another device may have saved since).
+const FRAME_STORAGE_FRESH_MS = 10_000
+// owner → { data: Map, at }: the page's copies.
+const frameStore = new Map()
+const storageChars = map => JSON.stringify(Object.fromEntries(map)).length
+const plainOf = map => Object.fromEntries(map)
+const mapOf = value => new Map(value && typeof value === 'object' && !Array.isArray(value) ? Object.entries(value).filter(([, one]) => typeof one === 'string') : [])
+// What the page does when the server did not keep a save, or an owner's map could not be read (handlers in app.js:
+// storageFailed, storageUnavailable; the frame is not told what the server said).
+let frameSaveFailed = () => {}
+let frameStorageUnavailable = () => {}
+// Whose storage a frame's is: what it was made with (render.js htmlFrame: a plugin's frame keeps its under plugin:<id>,
+// the app's code saying so from the plugin's record), else its owner key. Never worked out from a name (the reviewer's M-a
+// on b730d1a: a player's own script and a plugin of the same name shared one).
+const storageOf = frame => frame?.dataset?.storage || frame?.dataset?.card || ''
+// The other tabs of this browser: told each change, so their copies are not left behind.
+const storageTabs = typeof BroadcastChannel === 'function' ? new BroadcastChannel('agent-tavern-frame-storage') : null
+// (Node's keeps a test running until closed; browsers have no unref.)
+storageTabs?.unref?.()
+storageTabs?.addEventListener('message', event => {
+  const { owner, key, value, data } = event.data ?? {}
+  const kept = frameStore.get(owner)
+  if (!kept) return
+  // Another tab's: taken, with this tab's own saves not yet sent put back on top (the reviewer's L2 on 153d2cf), for one
+  // key as for the whole map (the reviewer's 4 on the release-p0 merge). No value (null, undefined) takes it out.
+  if (data && typeof data === 'object') kept.data = withPending(owner, mapOf(data))
+  else if (typeof key === 'string') {
+    if (value === null || value === undefined) kept.data.delete(key)
+    else kept.data.set(key, String(value))
+    kept.data = withPending(owner, kept.data)
+  }
+  kept.at = Date.now()
+})
+
+// An owner's map from the server, there and then (a frame is made synchronously, and its scripts read their storage as
+// they start). → a Map, or null when it could not be read.
+function readOwnerNow(owner) {
+  try {
+    const request = new XMLHttpRequest()
+    request.open('GET', `/api/frame-storage/owner?owner=${encodeURIComponent(owner)}`, false)
+    request.send()
+    if (request.status !== 200) return null
+    return mapOf(JSON.parse(request.responseText).data)
+  } catch {
+    return null
+  }
 }
 
-function saveFrameStorage(cardId, key, value) {
-  const all = readJson(STORAGE_KEY)
-  const own = { ...storedFrameStorage(cardId) }
-  if (value === null) delete own[key]
-  else own[String(key)] = String(value)
-  writeJson(STORAGE_KEY, { ...all, cards: { ...(all.cards ?? {}), [cardId]: own } })
+// After a read that failed, none is tried again for this long: each frame made would wait on it again, and a phone on
+// the LAN with the app gone froze for each (the reviewer's L3 on 153d2cf).
+const READ_RETRY_MS = 30_000
+const readFailedAt = new Map()
+
+/** An owner's copy, read again when old (and nothing of its own is still on its way); null when it cannot be read. */
+function ownerCopy(owner) {
+  if (!owner) return null
+  const kept = frameStore.get(owner)
+  if (kept && (Date.now() - kept.at < FRAME_STORAGE_FRESH_MS || pending(owner).size)) return kept
+  if (Date.now() - (readFailedAt.get(owner) ?? -Infinity) < READ_RETRY_MS) return kept ?? null
+  const data = readOwnerNow(owner)
+  if (!data) {
+    readFailedAt.set(owner, Date.now())
+    if (kept) return kept
+    frameStorageUnavailable(owner)
+    // Not read is not full (the release check on 7dbcef5: every setItem threw, a card script saving as it started
+    // stopped; 2.9.1 never threw): a copy of its own in the page, empty till read, what is saved meanwhile kept in it and
+    // sent behind by key (the server keeps its other keys, and says no only past the real limit: takeServers then). Read
+    // again at the next frame once the retry wait is over (at 0: old at once).
+    const provisional = { data: new Map(), at: 0 }
+    frameStore.set(owner, provisional)
+    return provisional
+  }
+  readFailedAt.delete(owner)
+  const fresh = { data, at: Date.now() }
+  frameStore.set(owner, fresh)
+  return fresh
+}
+
+/** A card's or plugin's frames' localStorage, for a frame made now: its own only ({ key: value }). */
+export function storedFrameStorage(cardId) {
+  const own = ownerCopy(cardId)
+  return own ? plainOf(own.data) : {}
+}
+
+/** How many more characters a card's or plugin's frames may keep: what is left of its own FRAME_OWNER_CHARS. */
+export function frameStorageRoom(cardId) {
+  const own = cardId ? frameStore.get(cardId) ?? ownerCopy(cardId) : null
+  return own ? Math.max(0, FRAME_OWNER_CHARS - storageChars(own.data)) : 0
+}
+
+/** A call to the server's frame storage → its answer; not answered: an error, with the status when there was one. */
+async function storageCall(pathname, body) {
+  const text = body === undefined ? undefined : JSON.stringify(body)
+  // A save sent with keepalive reaches the server even if the page is closed right after; the browser takes only 64 KiB
+  // of keepalive bodies in flight in all (bytes, not characters: the reviewer's 第 1 条 on 9473618), and refuses a fetch
+  // past it. So keepalive only while the ones in flight with this one stay under 60 KiB; any other goes as a plain one.
+  const bytes = text === undefined ? 0 : new TextEncoder().encode(text).length
+  const keep = text !== undefined && keptAliveBytes + bytes <= KEEPALIVE_BYTES
+  if (keep) keptAliveBytes += bytes
+  try {
+    const res = await fetch(pathname, { method: text === undefined ? 'GET' : 'POST', headers: { 'content-type': 'application/json', 'x-agent-tavern': '1' }, body: text, keepalive: keep })
+    if (!res.ok) throw Object.assign(new Error(`HTTP ${res.status}`), { status: res.status })
+    return await res.json()
+  } finally {
+    if (keep) keptAliveBytes -= bytes
+  }
+}
+const KEEPALIVE_BYTES = 60 * 1024
+let keptAliveBytes = 0
+
+// What the page said about the storage moved over from the browser, so a start that finds the same says nothing again.
+const MOVE_TOLD_KEY = 'agent-tavern:frame-storage-told'
+
+/**
+ * At the start: what this browser kept itself before (localStorage, until 8c254e9) goes to the server, owner by owner,
+ * and out of the browser once there. Keys an owner had no room for, and owners the server does not take (a name too
+ * long), stay where they were (the reviewer's L5 on 153d2cf). → { left: keys that stayed, skipped: owners not taken,
+ * fresh: whether the page has not said so before }, or null when the server could not be reached (tried next start).
+ */
+export async function moveOldFrameStorage() {
+  const before = readJson(STORAGE_KEY).cards
+  if (!before || typeof before !== 'object' || !Object.keys(before).length) return { left: 0, skipped: 0, fresh: false }
+  try {
+    const { taken, left } = await storageCall('/api/frame-storage/take-over', { owners: before })
+    const stays = left && typeof left === 'object' ? { ...left } : {}
+    const moved = new Set(Array.isArray(taken) ? taken : [])
+    let skipped = 0
+    for (const owner of Object.keys(before)) {
+      if (moved.has(owner) || owner in stays) continue
+      stays[owner] = before[owner]
+      skipped++
+    }
+    if (Object.keys(stays).length) writeJson(STORAGE_KEY, { cards: stays }, Infinity)
+    else localStorage.removeItem(STORAGE_KEY)
+    const count = Object.values(stays).reduce((sum, one) => sum + Object.keys(one ?? {}).length, 0)
+    const said = JSON.stringify([count, skipped])
+    let fresh = false
+    try {
+      fresh = Boolean(count || skipped) && localStorage.getItem(MOVE_TOLD_KEY) !== said
+      if (fresh) localStorage.setItem(MOVE_TOLD_KEY, said)
+    } catch {}
+    return { left: count, skipped, fresh }
+  } catch {
+    return null
+  }
+}
+
+// Saves on their way to the server, by owner: key → its last value (null: taken out). One call at a time per owner; what
+// is saved again meanwhile replaces what waited (the reviewer's M2 on 153d2cf: an autosave every second, the server gone,
+// grew past what a request may carry and never went).
+const unsent = new Map()
+const inFlight = new Map()
+const sending = new Set()
+const later = ms => new Promise(resolve => setTimeout(resolve, ms))
+/** An owner's saves not yet kept by the server: those sent and not answered, under those still waiting. */
+const pending = owner => new Map([...(inFlight.get(owner) ?? []), ...(unsent.get(owner) ?? [])])
+/** `map` with the owner's saves not yet kept put on top. */
+function withPending(owner, map) {
+  for (const [key, value] of pending(owner)) value === null ? map.delete(key) : map.set(key, value)
+  return map
+}
+// The server's map taken as the page's copy (it said no, or a save could not be kept): this page's saves not yet kept put
+// back on top, the other tabs told, and the owner's frames given it.
+function takeServers(owner, data) {
+  const map = withPending(owner, mapOf(data))
+  frameStore.set(owner, { data: map, at: Date.now() })
+  storageTabs?.postMessage({ owner, data: plainOf(map) })
+  const room = Math.max(0, FRAME_OWNER_CHARS - storageChars(map))
+  if (typeof document?.querySelectorAll !== 'function') return
+  for (const frame of document.querySelectorAll('iframe[data-frame]')) {
+    if (!frame.dataset.card || storageOf(frame) !== owner || !frameListens(frame)) continue
+    frame.contentWindow?.postMessage({ agentTavernStorageReset: { data: plainOf(map), room } }, '*')
+  }
+}
+/** The server's own map for an owner, then taken (takeServers); not read, the page's copy stays. */
+async function resync(owner) {
+  try {
+    takeServers(owner, (await storageCall(`/api/frame-storage/owner?owner=${encodeURIComponent(owner)}`)).data)
+  } catch {
+    // Read when a frame of it is made next.
+    const kept = frameStore.get(owner)
+    if (kept) kept.at = 0
+  }
+}
+async function sendChanges(owner) {
+  sending.add(owner)
+  let failures = 0
+  try {
+    while (unsent.get(owner)?.size) {
+      const batch = unsent.get(owner)
+      unsent.delete(owner)
+      inFlight.set(owner, batch)
+      let answer
+      try {
+        answer = await storageCall('/api/frame-storage/change', { owner, changes: [...batch].map(([key, value]) => ({ key, value })) })
+      } catch (error) {
+        inFlight.delete(owner)
+        // No answer, or the server's own trouble (5xx): tried again a little later each time, what was saved since on top.
+        if (!error.status || error.status >= 500) {
+          unsent.set(owner, new Map([...batch, ...(unsent.get(owner) ?? [])]))
+          frameSaveFailed(owner, 'retry')
+          await later(Math.min(30_000, 500 * 2 ** failures++))
+          continue
+        }
+        // Refused as it is (4xx): it would be refused again. Dropped, the server's copy taken, and said.
+        await resync(owner)
+        frameSaveFailed(owner, 'lost')
+        continue
+      }
+      inFlight.delete(owner)
+      failures = 0
+      if (answer?.gone) {
+        unsent.delete(owner)
+        frameStore.delete(owner)
+        break
+      }
+      // Said no to (past the limit by the server's count: another tab or device saved meanwhile): its map taken.
+      if (answer?.refused) {
+        try {
+          takeServers(owner, answer.data)
+        } catch (error) {
+          console.error(error)
+        }
+        frameSaveFailed(owner, 'refused')
+      }
+    }
+  } finally {
+    sending.delete(owner)
+  }
+}
+
+/**
+ * A frame's save (a value, or null to take it out) → { room, refused? }. Past its owner's own FRAME_OWNER_CHARS (its
+ * frames went over it together): `refused`, nothing kept, which tells the frame only about itself. Kept: in the page's
+ * copy now, in the other tabs', on the server behind it (not waited for). `room`: its own left.
+ */
+export function saveFrameStorage(cardId, key, given) {
+  // No value (null, undefined) takes the key out, here, in the other tabs and on the server alike (the reviewer's 5 on
+  // the release-p0 merge): never the text "undefined" in one place and nothing in another.
+  const value = given === null || given === undefined ? null : String(given)
+  const own = cardId ? frameStore.get(cardId) ?? ownerCopy(cardId) : null
+  if (!own) return { room: 0, refused: true }
+  const k = String(key)
+  const next = new Map(own.data)
+  if (value === null) next.delete(k)
+  else next.set(k, value)
+  if (storageChars(next) > FRAME_OWNER_CHARS) return { room: frameStorageRoom(cardId), refused: true }
+  own.data = next
+  storageTabs?.postMessage({ owner: cardId, key: k, value })
+  const waiting = unsent.get(cardId) ?? new Map()
+  waiting.delete(k)
+  waiting.set(k, value)
+  unsent.set(cardId, waiting)
+  if (!sending.has(cardId)) sendChanges(cardId)
+  return { room: FRAME_OWNER_CHARS - storageChars(next) }
+}
+
+/**
+ * The bridge's answer to a frame's save (installFrameBridge, op 'storage') → { answer }: what the frame is told (its
+ * own room, `refused` when not kept). A frame that is nobody's keeps nothing.
+ */
+export function storageAnswer(cardId, key, value) {
+  if (!cardId) return { answer: { room: 0, refused: true } }
+  const saved = saveFrameStorage(cardId, String(key), value === null || value === undefined ? null : String(value))
+  return { answer: saved.refused ? { room: saved.room, refused: true } : { room: saved.room } }
+}
+
+/** Whether every save made so far has reached the server (tests). */
+export const frameStorageSettled = async () => {
+  while (sending.size || unsent.size) await later(5)
+}
+/** The page's copies forgotten (tests: as a page opened again). */
+export const forgetFrameStorage = () => {
+  frameStore.clear()
+  readFailedAt.clear()
 }
 
 // How much of its floors' variables a message frame gets (app.js frameContextFor). A card that keeps a big state (a map,
@@ -218,7 +516,9 @@ export function frameShim(ctx, { indexedDb = false } = {}) {
   // `<` escaped so a `</script>` inside the story text cannot end the tag.
   const json = JSON.stringify({ ...ctx, events: { tavern: TAVERN_EVENTS, iframe: IFRAME_EVENTS, mvu: MVU_EVENTS } }).replace(/</g, '\\u003c')
   // IndexedDB's stand-in only for a page that may use it (frame-idb.js USES_INDEXED_DB): most never do.
-  return `<script>(${shimMain.toString()})(${json}, ${frameFetch.toString()}, ${olderLorebooks.toString()}, ${indexedDb ? frameIdb.toString() : 'null'}, ${FRAME_ASSETS_SOURCE})<\/script>`
+  // Read with JSON.parse, not as an object literal: a key named __proto__ (a card may store one) would set the prototype
+  // there and be lost (the reviewer's L1 on 153d2cf).
+  return `<script>(${shimMain.toString()})(JSON.parse(${JSON.stringify(json)}), ${frameFetch.toString()}, ${olderLorebooks.toString()}, ${indexedDb ? frameIdb.toString() : 'null'}, ${FRAME_ASSETS_SOURCE})<\/script>`
 }
 
 // CicaTavern.assetUrl / assetIndex inside a frame (shared/frame-assets.js): finding a picture by name, with the place
@@ -360,9 +660,248 @@ function shimMain(ctx, makeFetch, olderLorebooks, indexedDb, makeAssets) {
     const method = String(event.submitter?.getAttribute?.('formmethod') || form?.getAttribute?.('method') || '').toLowerCase()
     if (!event.defaultPrevented && target !== '_blank' && method !== 'dialog') event.preventDefault()
   })
-  const post = (op, args) => host.postMessage({ agentTavernCall: ctx.frame, op, args }, '*')
+  // Every request carries the frame's key (render.js htmlFrame): a page the frame was sent on to does not have it.
+  const post = (op, args) => host.postMessage({ agentTavernCall: ctx.frame, agentTavernKey: ctx.key, op, args }, '*')
+  // ── A card's (or a preset's) scripts' window (web/card-scripts.js): each script a module of its own, in one page, as
+  // they share SillyTavern's page there. `ctx.scripts`: [{ key, id, name }] in order; their code is in the page as data
+  // (#agent-tavern-scripts), each loaded from an address of its own. Which script calls what is each script's own (its
+  // id, its variables, its buttons) is told, in this order: by the script's own copy of the function, which its code is
+  // given by name (`pinned`, ownOf below); by the nearest address in the call's stack (a program loaded from the web,
+  // which has no copies); by the listener being run (`running`); else the last one told. The stack alone does not do:
+  // WebKit drops a function from it when the call is the last thing it does (`() => getScriptId()`). ──
+  const scriptList = Array.isArray(ctx.scripts) ? ctx.scripts : []
+  // [address, script]: the script's own address, and those it loads its program from (a script that is only
+  // `import 'https://…/index.js'` runs none of its own code: the stack names that address, and the files beside it).
+  const scriptAddresses = []
+  let lastCaller = scriptList[0] || null
+  let callerWarned = false
+  let pinned = null
+  let running = null
+  /** The script that called, as far as it can be told (see above); null when nothing tells. */
+  const identify = () => {
+    if (scriptList.length <= 1) return scriptList[0] || null
+    if (pinned) return (lastCaller = pinned)
+    // Deep enough to reach the script through a library's own calls (V8 keeps ten by default).
+    const limit = Error.stackTraceLimit
+    let stack = ''
+    try {
+      if (typeof limit === 'number') Error.stackTraceLimit = 60
+      stack = String(new Error().stack || '')
+    } catch {}
+    if (typeof limit === 'number') Error.stackTraceLimit = limit
+    let found = null
+    let at = Infinity
+    let size = 0
+    for (const [address, script] of scriptAddresses) {
+      const i = stack.indexOf(address)
+      // The nearest; of two at one place (a folder and a file in it), the longer.
+      if (i < 0 || i > at || (i === at && address.length <= size)) continue
+      at = i
+      size = address.length
+      found = script
+    }
+    if (found) lastCaller = found
+    return found || running
+  }
+  /** The script that called, for one of its own; the last one told when the stack does not say (a function passed on bound). */
+  const callerScript = () => {
+    const found = identify()
+    if (found || scriptList.length <= 1) return found
+    if (!callerWarned) {
+      callerWarned = true
+      console.warn(`[酒馆] 认不出是哪个脚本在调用，按「${lastCaller && lastCaller.name}」算`) // i18n-ignore: for the card's scripts, inside its frame
+    }
+    return lastCaller
+  }
+  /** One of this window's scripts by its id (or key, or name), as a script names another: getVariables({ type: 'script', script_id }). */
+  const scriptNamed = id => scriptList.find(script => script.id === id || script.key === id || script.name === id) || null
+  /** Which script an error came from, by the address in its stack or file. */
+  const scriptOf = text => {
+    for (const [address, script] of scriptAddresses) if (String(text || '').includes(address)) return script
+    return null
+  }
+  /**
+   * The addresses each script's code names to load a program from (.js, .mjs), and their folders (a bundle's other
+   * files): each for the one script that names it, none for an address or a folder two of them name.
+   */
+  const webAddresses = codes => {
+    const named = codes.map(code => {
+      const urls = new Set()
+      for (const text of String(code).match(/https?:\/\/[^\s'"`<>()\\]+/g) || []) {
+        if (!/\.m?js(?:$|[?#])/.test(text)) continue
+        try {
+          const url = new URL(text)
+          urls.add(url.href)
+          // Its folder, when it is deeper than a host's top folders (not all of a CDN's /npm/).
+          const folder = url.pathname.slice(0, url.pathname.lastIndexOf('/') + 1)
+          if (folder.split('/').filter(Boolean).length >= 2) urls.add(url.origin + folder)
+        } catch {}
+      }
+      return urls
+    })
+    const users = new Map()
+    for (const urls of named) for (const url of urls) users.set(url, (users.get(url) || 0) + 1)
+    return named.map(urls => [...urls].filter(url => users.get(url) === 1))
+  }
+  // What is each script's own, by name, and where each takes its option ({ type: 'script' } is then that script's, also
+  // when it is used after a wait: updateVariablesWith with a function that waits).
+  const OWN_CALLS = ['getScriptId', 'getScriptName', 'getIframeName', 'getVariables', 'replaceVariables', 'updateVariablesWith', 'insertOrAssignVariables', 'insertVariables', 'deleteVariable', 'eventOn', 'eventMakeLast', 'eventMakeFirst', 'eventOnce', 'eventOnButton', 'eventClearEvent', 'eventClearAll', 'errorCatched']
+  const OPTION_AT = { getVariables: 0, replaceVariables: 1, updateVariablesWith: 1, insertOrAssignVariables: 1, insertVariables: 1, deleteVariable: 1 }
+  /** A script's own copies of those functions: each call of one is that script's. */
+  const ownOf = script => {
+    const own = {}
+    for (const name of OWN_CALLS) {
+      const fn = window[name]
+      if (typeof fn !== 'function') continue
+      const at = OPTION_AT[name]
+      // A function of the variables is the script's by its option, wherever that is used from (what the function it is
+      // given calls of another script's is still that other's); the rest by `pinned`, while they run.
+      own[name] = at !== undefined
+        ? function (...args) {
+            const option = args[at]
+            if (option && typeof option === 'object' && option.type === 'script' && (option.script_id === undefined || option.script_id === null || option.script_id === '')) args[at] = { ...option, script_id: script.key }
+            return fn.apply(this, args)
+          }
+        : function (...args) {
+            const before = pinned
+            pinned = script
+            try {
+              return fn.apply(this, args)
+            } finally {
+              pinned = before
+            }
+          }
+    }
+    return own
+  }
+  /** The names of OWN_CALLS a script's code can be given: not one it declares or imports itself (declared twice, it would not load). */
+  const OWN_DECLARED = new RegExp('\\b(?:const|let|var|class|function\\*?|import|as)\\s+(NAMES)\\b|[{,\\[]\\s*(NAMES)(?=\\s*[},=\\]])|:\\s*(NAMES)(?=\\s*[},=])'.replace(/NAMES/g, OWN_CALLS.join('|')), 'g')
+  const ownNames = code => {
+    const taken = new Set()
+    for (const found of String(code).matchAll(OWN_DECLARED)) taken.add(found[1] || found[2] || found[3])
+    return OWN_CALLS.filter(name => !taken.has(name))
+  }
+  if (scriptList.length) {
+    let ran = false
+    // Asked for by the line put before a script's code (below): its copies; and, before anything it loads runs, that it
+    // is the one starting (what a program from the web calls with no telling is then its own).
+    // (Asking for them is also the sign that the script's own code has begun: one that fails after that is not loaded again.)
+    const begun = new Set()
+    Object.defineProperty(window, '__agentTavernOwn', {
+      value: i => {
+        begun.add(scriptList[i])
+        return ownOf(scriptList[i])
+      },
+    })
+    Object.defineProperty(window, '__agentTavernEnter', { value: i => void (lastCaller = scriptList[i] || lastCaller) })
+    // A script that did not load with that line before it (a name declared in a way ownNames does not see, or the line's
+    // own address not loading here) is loaded again as it is, once, if its own code has not begun.
+    const plain = new Map()
+    const loadPlain = script => {
+      const again = script && !begun.has(script) ? plain.get(script) : null
+      if (!again) return false
+      plain.delete(script)
+      again()
+      return true
+    }
+    Object.defineProperty(window, '__agentTavernPlain', { value: i => void loadPlain(scriptList[i]) })
+    // The code in the page, named for the stack: where no address of its own can be made here, or one made does not load
+    // (an old WebView that loads no module from blob: in a frame like this one; the release check on 7dbcef5 found the
+    // script then never ran, nothing said).
+    const inline = (text, i, write) => {
+      const name = `agent-tavern-script-${i}.js`
+      scriptAddresses.push([name, scriptList[i]])
+      const source = `${text}\n//# sourceURL=${name}`
+      if (write) return document.write(`<script type="module">${source.replace(/<\/script/gi, '<\\/script')}<\/script>`)
+      const tag = document.createElement('script')
+      tag.type = 'module'
+      tag.textContent = source
+      document.head.append(tag)
+    }
+    // A script whose address did not load (nor anything it imports): in the page instead, once. Its code never ran (a
+    // module that fails to load runs none of it), so it runs once in all.
+    const inPage = new Map()
+    Object.defineProperty(window, '__agentTavernFailed', {
+      value: i => {
+        const again = inPage.get(scriptList[i])
+        if (!again) return
+        inPage.delete(scriptList[i])
+        again()
+      },
+    })
+    // Called from the page right after the scripts' code (render.js puts it there): each written in as a module of its
+    // own while the page is read, so they run as module scripts in a page do, in order, before DOMContentLoaded.
+    Object.defineProperty(window, '__agentTavernRunScripts', {
+      value: () => {
+        if (ran) return
+        ran = true
+        const data = document.getElementById('agent-tavern-scripts')
+        let codes = []
+        try {
+          codes = JSON.parse(data ? data.textContent : '[]')
+        } catch {}
+        if (data) data.remove()
+        if (scriptList.length > 1) webAddresses(scriptList.map((_, i) => codes[i] ?? '')).forEach((urls, i) => urls.forEach(url => scriptAddresses.push([url, scriptList[i]])))
+        const blobOf = code => {
+          try {
+            return URL.createObjectURL(new Blob([code], { type: 'text/javascript' }))
+          } catch {
+            return ''
+          }
+        }
+        scriptList.forEach((script, i) => {
+          const own = String(codes[i] ?? '')
+          let code = own
+          if (scriptList.length > 1) {
+            // On its first line, so that its lines keep their numbers.
+            const names = ownNames(own)
+            const enter = blobOf(`__agentTavernEnter(${i})`)
+            // `let`: a script may put its own function in place of one of these names.
+            const copies = names.length ? `let { ${names.join(', ')} } = __agentTavernOwn(${i});` : `__agentTavernOwn(${i});`
+            code = `${enter ? `import "${enter}";` : ''}${copies}${own}`
+            // In the page (below), the one starting told by a line of its own: an import from blob: would not load there.
+            inPage.set(script, () => inline(`__agentTavernEnter(${i});${copies}${own}`, i))
+            plain.set(script, () => {
+              const address = blobOf(own)
+              if (!address) return inline(own, i)
+              scriptAddresses.push([address, script])
+              const tag = document.createElement('script')
+              tag.type = 'module'
+              tag.src = address
+              tag.onerror = () => inline(own, i)
+              document.head.append(tag)
+            })
+          } else inPage.set(script, () => inline(own, i))
+          const address = blobOf(code)
+          if (address) {
+            scriptAddresses.push([address, script])
+            document.write(`<script type="module" src="${address}" onerror="__agentTavernFailed(${i})"><\/script>`)
+          } else {
+            // No addresses of its own here: the code in the page.
+            inPage.delete(script)
+            inline(scriptList.length > 1 ? code.replace(/^import "[^"]*";/, '') : code, i, true)
+          }
+        })
+      },
+    })
+    // A script's error, named: the page says so once for one that fails as it starts.
+    const failed = (text, message) => {
+      const script = scriptOf(text)
+      if (script) post('scriptError', { script: script.name, message: String(message || '').slice(0, 300) })
+    }
+    window.addEventListener('error', event => {
+      const where = `${event.filename || ''}\n${(event.error && event.error.stack) || ''}`
+      // Not read as a program (the line put before it, most likely): loaded again as it is. One that has begun and
+      // then fails this way (JSON.parse of something broken) has simply failed.
+      if (event.error instanceof SyntaxError && loadPlain(scriptOf(where))) return
+      failed(where, event.message)
+    })
+    window.addEventListener('unhandledrejection', event => failed((event.reason && event.reason.stack) || '', (event.reason && event.reason.message) || event.reason))
+  }
   // CicaTavern.onSheet: the card's code that hears each change of the player's sheet.
   const sheetListeners = new Set()
+  // CicaTavern.plugin.onMessage: a plugin's code that hears what another of its frames posted (plans/19 第八节 5).
+  const pluginListeners = new Set()
   let seq = 0
   const pending = new Map()
   // What our input box holds, kept current by the host (see broadcastInput).
@@ -371,7 +910,7 @@ function shimMain(ctx, makeFetch, olderLorebooks, indexedDb, makeAssets) {
     new Promise((resolve, reject) => {
       const id = ++seq
       pending.set(id, { resolve, reject })
-      host.postMessage({ agentTavernCall: ctx.frame, id, op, args }, '*')
+      host.postMessage({ agentTavernCall: ctx.frame, agentTavernKey: ctx.key, id, op, args }, '*')
     })
   // IndexedDB, which an opaque-origin frame is refused: one of its own, kept by the page (frame-idb.js).
   if (indexedDb) indexedDb({ call, frame: ctx.frame })
@@ -480,14 +1019,38 @@ function shimMain(ctx, makeFetch, olderLorebooks, indexedDb, makeAssets) {
         }
       }
     }
+    // Another frame of the same plugin posted something (CicaTavern.plugin.post): to this frame's listeners.
+    if (data && Object.prototype.hasOwnProperty.call(data, 'agentTavernPlugin')) {
+      for (const listener of [...pluginListeners]) {
+        try {
+          listener(clone(data.agentTavernPlugin))
+        } catch (error) {
+          console.error(error)
+        }
+      }
+    }
     // The chat's variables as saved now (another frame, or /setvar from STscript): this frame reads and writes over them.
     if (data && data.agentTavernChatVars && typeof data.agentTavernChatVars === 'object') {
       chatExtras = clone(data.agentTavernChatVars.vars || {})
       buckets.chat = chatShape()
     }
-    // One of SillyTavern's events, as the page tells every frame (broadcastEvent): to this frame's listeners.
+    // One of SillyTavern's events, as the page tells every frame (broadcastEvent), or a card's own event another frame
+    // emitted (web/card-scripts.js deliver): to this frame's listeners, and no further (it has been everywhere it goes).
     if (data && data.agentTavernEvent && typeof data.agentTavernEvent.type === 'string') {
-      eventEmit(data.agentTavernEvent.type, ...(Array.isArray(data.agentTavernEvent.args) ? data.agentTavernEvent.args : [])).catch(error => console.error(error))
+      emitHere(data.agentTavernEvent.type, Array.isArray(data.agentTavernEvent.args) ? data.agentTavernEvent.args : []).catch(error => console.error(error))
+    }
+    // Another frame of this card wrote its storage: this one's reads it, and its listeners hear it, as in one browser tab.
+    if (data && data.agentTavernStorage && typeof data.agentTavernStorage.key === 'string' && ownStorage) {
+      const { key, value } = data.agentTavernStorage
+      const oldValue = ownStorage.getItem(key)
+      ownStorage.receive(key, typeof value === 'string' ? value : null)
+      try {
+        window.dispatchEvent(new StorageEvent('storage', { key, oldValue, newValue: typeof value === 'string' ? value : null }))
+      } catch {}
+    }
+    // An event a card's page dispatched on "SillyTavern's window" (parent.dispatchEvent, fakeParent below): here too.
+    if (data && data.agentTavernParentEvent && typeof data.agentTavernParentEvent.type === 'string') {
+      window.dispatchEvent(new CustomEvent(data.agentTavernParentEvent.type, { detail: data.agentTavernParentEvent.detail ?? null }))
     }
     // A model call this frame asked for (generate): the text so far, then the end.
     if (data && data.agentTavernStream && data.agentTavernStream.frame === ctx.frame) {
@@ -523,35 +1086,109 @@ function shimMain(ctx, makeFetch, olderLorebooks, indexedDb, makeAssets) {
   }
 
   // ── Storage: opaque-origin frames throw on localStorage / cookies ──
+  let ownStorage = null
+  // localStorage is kept by the page and the server, each card's or plugin's in a space of its own (compat.js
+  // FRAME_OWNER_CHARS), no limit they share. `room`: what it may still keep, told when the frame is made and again by the page after every save of
+  // any of its frames, less what this frame sent that the page has not answered yet (the reviewer's 第 7 条 on 5233e11). A
+  // save past it throws there and then, as a full browser storage does; one the page refused after all (another of its
+  // frames got there first) is taken back here.
   function makeStorage(seed, persist) {
     const data = new Map(Object.entries(seed || {}))
-    const save = (key, value) => persist && post('storage', { key, value })
-    return {
+    let told = persist && typeof ctx.storageRoom === 'number' ? ctx.storageRoom : Infinity
+    // Saves sent, not answered yet: id → how much more each keeps.
+    const onTheWay = new Map()
+    let sent = 0
+    const room = () => {
+      let more = 0
+      for (const one of onTheWay.values()) more += one
+      return told - more
+    }
+    if (persist) {
+      window.addEventListener('message', event => {
+        if (event.source !== host || !event.data) return
+        if (typeof event.data.agentTavernStorageRoom === 'number') told = event.data.agentTavernStorageRoom
+        // The server said no to a save the page let through (another tab or device had saved): what it keeps, here too.
+        const reset = event.data.agentTavernStorageReset
+        if (reset && typeof reset === 'object' && reset.data && typeof reset.data === 'object') {
+          data.clear()
+          for (const [key, value] of Object.entries(reset.data)) if (typeof value === 'string') data.set(key, value)
+          onTheWay.clear()
+          if (typeof reset.room === 'number') told = reset.room
+        }
+      })
+    }
+    const cost = (key, value) => JSON.stringify(key).length + JSON.stringify(value).length + 2
+    const save = (key, value, before, more) => {
+      if (!persist) return
+      const id = ++sent
+      onTheWay.set(id, more)
+      call('storage', { key, value }).then(answer => {
+        onTheWay.delete(id)
+        if (!answer || typeof answer !== 'object') return
+        if (typeof answer.room === 'number') told = answer.room
+        if (!answer.refused) return
+        // Refused: back to what was there, if nothing changed it since.
+        if (value === null ? !data.has(key) : data.get(key) === value) {
+          if (before === null) data.delete(key)
+          else data.set(key, before)
+        }
+        console.error(`[酒馆] localStorage「${key.slice(0, 60)}」没有存进去：存储空间满了`) // i18n-ignore: for the card's scripts, inside its frame
+      }, () => onTheWay.delete(id))
+    }
+    const full = () => {
+      try {
+        return new DOMException('存储已满：每张卡或每个插件最多存约 50 万字，这次没存进去', 'QuotaExceededError') // i18n-ignore: for the card's scripts, inside its frame
+      } catch {
+        return Object.assign(new Error('QuotaExceededError'), { name: 'QuotaExceededError' })
+      }
+    }
+    const storage = {
       get length() {
         return data.size
       },
       key: index => [...data.keys()][index] ?? null,
       getItem: key => (data.has(String(key)) ? data.get(String(key)) : null),
       setItem: (key, value) => {
-        data.set(String(key), String(value))
-        save(String(key), String(value))
+        const k = String(key)
+        const v = String(value)
+        const before = data.has(k) ? data.get(k) : null
+        const more = cost(k, v) - (before === null ? 0 : cost(k, before))
+        if (more > room()) throw full()
+        data.set(k, v)
+        save(k, v, before, more)
       },
       removeItem: key => {
-        data.delete(String(key))
-        save(String(key), null)
+        const k = String(key)
+        if (!data.has(k)) return
+        const before = data.get(k)
+        data.delete(k)
+        save(k, null, before, -cost(k, before))
       },
       clear: () => {
-        for (const key of data.keys()) save(key, null)
-        data.clear()
+        for (const [key, value] of [...data]) {
+          data.delete(key)
+          save(key, null, value, -cost(key, value))
+        }
       },
     }
+    // Another frame of the card wrote this (in SillyTavern they share one storage): taken, not sent back. Not one of its
+    // keys (a card lists them with Object.keys).
+    Object.defineProperty(storage, 'receive', {
+      value: (key, value) => {
+        if (value === null) data.delete(String(key))
+        else data.set(String(key), String(value))
+      },
+    })
+    return storage
   }
   for (const [name, seed, persist] of [['localStorage', ctx.storage, true], ['sessionStorage', {}, false]]) {
     try {
       void window[name].length
     } catch {
       try {
-        Object.defineProperty(window, name, { value: makeStorage(seed, persist), configurable: true })
+        const made = makeStorage(seed, persist)
+        if (persist) ownStorage = made
+        Object.defineProperty(window, name, { value: made, configurable: true })
       } catch {}
     }
   }
@@ -663,6 +1300,15 @@ function shimMain(ctx, makeFetch, olderLorebooks, indexedDb, makeAssets) {
     script: clone(ctx.vars.script || {}),
     extension: {},
   }
+  // A scripts' window: each script's own, by its key (`ctx.vars.scripts`).
+  const scriptVars = new Map(scriptList.map(script => [script.key, clone((ctx.vars.scripts || {})[script.key] || {})]))
+  /** Whose variables `type: 'script'` means: the one it names (script_id), else the one calling. */
+  const scriptFor = option => {
+    const named = option && option.script_id !== undefined && option.script_id !== null && option.script_id !== ''
+    const script = named ? scriptNamed(String(option.script_id)) : callerScript()
+    if (!script) throw new Error(named ? `这个窗口里没有脚本「${option.script_id}」` : '认不出是哪个脚本') // i18n-ignore: for the card's scripts, inside its frame
+    return script
+  }
   /**
    * The story state a message-variable write means: MVU's `stat_data` when the card
    * changed it, else the plain keys it changed (a card that keeps its variables at
@@ -704,6 +1350,7 @@ function shimMain(ctx, makeFetch, olderLorebooks, indexedDb, makeAssets) {
       if (!messageVars.has(id)) messageVars.set(id, {})
       return messageVars.get(id)
     }
+    if (type === 'script' && scriptList.length) return scriptVars.get(scriptFor(option).key)
     return buckets[type] ?? (buckets[type] = {})
   }
   // The top-level keys a write changed: the app saves only those over what is saved now, so keys a turn's
@@ -724,6 +1371,13 @@ function shimMain(ctx, makeFetch, olderLorebooks, indexedDb, makeAssets) {
       const state = stateOf(before, value)
       if (state && id === ctx.lastId) saveState(state)
       else if (state) console.warn(`[酒馆] 只有最新一楼的变量会保存，第 ${id} 楼的改动只在这个界面里有效`) // i18n-ignore: for the card's scripts, inside its frame
+      return
+    }
+    if (type === 'script' && scriptList.length) {
+      const script = scriptFor(option)
+      scriptVars.set(script.key, value)
+      // Kept in this browser under that script (the page checks it is one of this window's).
+      post('vars', { type, value, script: script.key })
       return
     }
     const before = buckets[type]
@@ -820,13 +1474,29 @@ function shimMain(ctx, makeFetch, olderLorebooks, indexedDb, makeAssets) {
 
   // ── Events: a local bus, so scripts that listen and emit among themselves work ──
   const listeners = new Map()
+  // In a window of several scripts: which script put each listener there (its button's press reaches only its own, and
+  // eventClearAll clears only its own, as each has a window of its own in Tavern Helper).
+  const listenerOwner = new WeakMap()
+  const several = scriptList.length > 1
   const on = (type, fn, first = false) => {
     const list = listeners.get(type) || []
     if (!list.includes(fn)) first ? list.unshift(fn) : list.push(fn)
     listeners.set(type, list)
+    // Whose it is, when the stack says: one of no telling is no script's own (every press of that name reaches it).
+    if (several && typeof fn === 'function') {
+      const owner = identify()
+      if (owner) listenerOwner.set(fn, owner.key)
+      else listenerOwner.delete(fn)
+    }
     return { stop: () => removeListener(type, fn) }
   }
   const removeListener = (type, fn) => listeners.set(type, (listeners.get(type) || []).filter(f => f !== fn))
+  /** The caller's own listeners (all of them in a window of one script; those of no telling for a caller of no telling). */
+  const mine = () => {
+    if (!several) return () => true
+    const key = identify()?.key
+    return fn => listenerOwner.get(fn) === key
+  }
   const eventOnce = (type, fn) => {
     const once = (...data) => {
       removeListener(type, once)
@@ -834,8 +1504,26 @@ function shimMain(ctx, makeFetch, olderLorebooks, indexedDb, makeAssets) {
     }
     return on(type, once)
   }
+  /** To this window's listeners only; `only`, a script's key: to that script's (its button pressed). */
+  const emitHere = async (type, data = [], only = null) => {
+    for (const fn of [...(listeners.get(type) || [])]) {
+      if (only && several && listenerOwner.has(fn) && listenerOwner.get(fn) !== only) continue
+      // While it runs (till its first wait), what it calls with no other telling is its script's.
+      // (A listener of no telling run for a script's button: that script's.)
+      const before = running
+      const owner = listenerOwner.get(fn) || only
+      running = several && owner ? scriptList.find(script => script.key === owner) || null : null
+      let result
+      try {
+        result = fn(...data)
+      } finally {
+        running = before
+      }
+      await result
+    }
+  }
   const eventEmit = async (type, ...data) => {
-    for (const fn of [...(listeners.get(type) || [])]) await fn(...data)
+    await emitHere(type, data)
     // An event of the card's own (a status bar's 重随 button) reaches the card's scripts on the server too, as in
     // SillyTavern it reaches its script frames; the page sends on only the names they listen for.
     if (typeof type === 'string' && type && !KNOWN_EVENTS.has(type)) {
@@ -858,23 +1546,26 @@ function shimMain(ctx, makeFetch, olderLorebooks, indexedDb, makeAssets) {
   // ── Toasts, errors, slash commands ──
   const toast = level => (message, title) => post('toast', { level, text: String(message ?? ''), title: title ? String(title) : '' })
   const toastr = { success: toast('success'), info: toast('info'), warning: toast('warning'), error: toast('error'), clear() {}, remove() {}, options: {} }
-  const report = error => {
+  const report = (error, script = null) => {
     console.error(error)
-    toastr.error(String((error && error.message) || error))
+    toastr.error(String((error && error.message) || error), several && script ? script.name : '')
   }
-  // As Tavern Helper: show the error, then throw it on to the caller.
-  const errorCatched = fn => (...args) => {
-    try {
-      const result = fn(...args)
-      return result && typeof result.catch === 'function'
-        ? result.catch(error => {
-            report(error)
-            throw error
-          })
-        : result
-    } catch (error) {
-      report(error)
-      throw error
+  // As Tavern Helper: show the error (named for the script that wrapped it, in a window of several), then throw it on.
+  const errorCatched = fn => {
+    const script = several ? callerScript() : null
+    return (...args) => {
+      try {
+        const result = fn(...args)
+        return result && typeof result.catch === 'function'
+          ? result.catch(error => {
+              report(error, script)
+              throw error
+            })
+          : result
+      } catch (error) {
+        report(error, script)
+        throw error
+      }
     }
   }
   // Rejects on a command this app does not run, so the card takes its own way round. Variables written just before are
@@ -898,14 +1589,19 @@ function shimMain(ctx, makeFetch, olderLorebooks, indexedDb, makeAssets) {
       // The opening of a chat nobody has played yet: it becomes the opening, its variables from its update blocks
       // (a card's start page that has the model write the opening and sets it as floor 0).
       if (id === 0 && ctx.lastId === 0) return call('opening', { text: item.message })
+      // A floor's text written back as it was read (getChatMessages, change its data, setChatMessages): nothing to
+      // change, so no floor it may not change (诡秘之主 does so with floor 0 at its first turn).
+      if (item.message === (ctx.messages || []).find(m => m.message_id === id)?.message) return
       if (id !== ctx.messageId && id !== ctx.lastId) throw new Error('只能改这个界面所在的楼层或最新一楼') // i18n-ignore: for the card's scripts, inside its frame
       await call('editMessage', { messageId: id, text: item.message })
     }
   }
 
   // ── Worldbooks ──
-  const books = { own: '', mounted: [], global: [], chat: [], ...(ctx.books || {}) }
-  const bookNames = () => [...new Set([books.own, ...books.mounted, ...books.global, ...books.chat].filter(Boolean))]
+  const books = { own: '', mounted: [], global: [], chat: [], bound: '', library: [], ...(ctx.books || {}) }
+  // The ones this chat uses first, then the rest of the library (Tavern Helper's getWorldbookNames: every imported book).
+  const bookNames = () => [...new Set([books.own, ...books.mounted, ...books.global, ...books.chat, ...books.library].filter(Boolean))]
+  const usedBookNames = () => [...new Set([books.own, ...books.mounted, ...books.global, ...books.chat].filter(Boolean))]
   const getWorldbook = async name => call('worldbook', { action: 'get', name: String(name ?? '') })
   const replaceWorldbook = async (name, entries) => call('worldbook', { action: 'replace', name: String(name ?? ''), entries: clone(entries || []) })
   // A new book is this chat's (server/frames.mjs createChatBook). false: the chat has one of that name, as Tavern Helper answers.
@@ -995,9 +1691,16 @@ function shimMain(ctx, makeFetch, olderLorebooks, indexedDb, makeAssets) {
     getLastMessageId: () => ctx.lastId,
     getCurrentMessageId: () => ctx.messageId,
     getMessageId: name => Number(/--(\d+)--/.exec(String(name))?.[1] ?? ctx.messageId),
-    getIframeName: () => ctx.frameName,
-    getScriptId: () => '',
-    getScriptName: () => '',
+    // A script's own in a scripts' window (web/card-scripts.js): as Tavern Helper names a script's frame, its id, its name.
+    getIframeName: () => {
+      const script = callerScript()
+      return script ? `TH-script--${script.name}--${script.id || script.key}` : ctx.frameName
+    },
+    getScriptId: () => {
+      const script = callerScript()
+      return script ? script.id || script.key : ''
+    },
+    getScriptName: () => callerScript()?.name ?? '',
     getScriptInfo: () => '',
     replaceScriptInfo: () => {},
     getScriptButtons: () => [],
@@ -1010,7 +1713,8 @@ function shimMain(ctx, makeFetch, olderLorebooks, indexedDb, makeAssets) {
     triggerSlash,
     // 小白X (LittleWhiteBox) names the same bridge STscript() in its message frames.
     STscript: triggerSlash,
-    reloadIframe: () => location.reload(),
+    // A scripts' window is made again by the page (with the chat as it is now, not as it was), all its scripts with it.
+    reloadIframe: () => (scriptList.length ? post('reload', {}) : location.reload()),
     eventOn: (type, fn) => on(type, fn),
     eventMakeLast: (type, fn) => on(type, fn),
     eventMakeFirst: (type, fn) => on(type, fn, true),
@@ -1019,9 +1723,16 @@ function shimMain(ctx, makeFetch, olderLorebooks, indexedDb, makeAssets) {
     eventEmit,
     eventEmitAndWait: (type, ...data) => void eventEmit(type, ...data),
     eventRemoveListener: removeListener,
-    eventClearEvent: type => listeners.delete(type),
+    // The caller's own (in a window of several scripts the others' stay, as each has a window of its own in Tavern Helper).
+    eventClearEvent: type => {
+      const own = mine()
+      listeners.set(type, (listeners.get(type) || []).filter(fn => !own(fn)))
+    },
     eventClearListener: fn => listeners.forEach((list, type) => listeners.set(type, list.filter(f => f !== fn))),
-    eventClearAll: () => listeners.clear(),
+    eventClearAll: () => {
+      const own = mine()
+      listeners.forEach((list, type) => listeners.set(type, list.filter(fn => !own(fn))))
+    },
     initializeGlobal: (name, value) => {
       globals[name] = value
       window[name] = value
@@ -1114,7 +1825,8 @@ function shimMain(ctx, makeFetch, olderLorebooks, indexedDb, makeAssets) {
     getWorldbookNames: () => bookNames(),
     getGlobalWorldbookNames: () => [...books.global],
     getCharWorldbookNames: () => ({ primary: books.own || null, additional: [...books.mounted] }),
-    getChatWorldbookName: () => null,
+    // The book a card bound to this chat (rebindChatWorldbook), one this chat already reads.
+    getChatWorldbookName: () => books.bound || null,
     getWorldbook,
     replaceWorldbook: async (name, entries) => void (await replaceWorldbook(name, entries)),
     updateWorldbookWith,
@@ -1125,7 +1837,14 @@ function shimMain(ctx, makeFetch, olderLorebooks, indexedDb, makeAssets) {
     deleteWorldbook: unsupported('deleteWorldbook'),
     rebindGlobalWorldbooks: unsupported('rebindGlobalWorldbooks'),
     rebindCharWorldbooks: unsupported('rebindCharWorldbooks'),
-    rebindChatWorldbook: unsupported('rebindChatWorldbook'),
+    // Here so a card that checks it is there starts (道渊工坊 checks for it before it opens); it does not change the books.
+    setCurrentCharLorebooks: unsupported('setCurrentCharLorebooks'),
+    rebindChatWorldbook: async (_chat, name) => {
+      const wanted = String(name ?? '').trim()
+      if (!usedBookNames().includes(wanted)) throw new Error(`这个对话没有用名为「${wanted}」的世界书，绑不上：先在世界书里把它挂到这张卡上`) // i18n-ignore: for the card's scripts, inside its frame
+      await call('worldbook', { action: 'bind', name: wanted })
+      books.bound = wanted
+    },
     getOrCreateChatWorldbook: unsupported('getOrCreateChatWorldbook'),
     // The older lorebook names for the same books (web/shared/th-api.js).
     ...olderLorebooks({
@@ -1147,7 +1866,8 @@ function shimMain(ctx, makeFetch, olderLorebooks, indexedDb, makeAssets) {
     getCurrentCharacterId: () => ctx.cardId,
     getCharAvatarPath: () => ctx.card?.avatar || '',
     getCharacter: async () => ({ name: ctx.names.char, avatar: ctx.card?.avatar || '' }),
-    getCharData: () => ({ name: ctx.names.char, avatar: ctx.card?.avatar || '', data: { name: ctx.names.char } }),
+    // With the card's extensions for a script window whose code reads them (card-scripts.js cardData).
+    getCharData: () => ({ name: ctx.names.char, avatar: ctx.card?.avatar || '', data: { ...(ctx.cardData || {}), name: ctx.names.char } }),
     getPersonaNames: () => [ctx.names.user],
     getPersonaIds: () => ['user'],
     getCurrentPersonaName: () => ctx.names.user,
@@ -1294,6 +2014,20 @@ function shimMain(ctx, makeFetch, olderLorebooks, indexedDb, makeAssets) {
     dialog.showModal()
     field?.focus()
   })
+  // SillyTavern's extension prompts (getContext().setExtensionPrompt), as tools written for its page set them: kept on
+  // this chat as Tavern Helper's injected prompts are (injectPrompts); position -1 (NONE) is read for keywords only.
+  const extensionPrompts = {}
+  const setExtensionPrompt = (key, value, position = 0, depth = 4, scan = false, role = 0) => {
+    const id = String(key)
+    const content = String(value ?? '')
+    if (!content) {
+      delete extensionPrompts[id]
+      helper.uninjectPrompts([id])
+      return
+    }
+    extensionPrompts[id] = { value: content, position, depth, scan, role }
+    helper.injectPrompts([{ id, content, position: position === -1 ? 'none' : 'in_chat', depth: Number(depth) || 0, role: ['system', 'user', 'assistant'][role] || 'system', should_scan: Boolean(scan) }])
+  }
   const SillyTavern = {
     name1: ctx.names.user,
     name2: ctx.names.char,
@@ -1304,13 +2038,26 @@ function shimMain(ctx, makeFetch, olderLorebooks, indexedDb, makeAssets) {
     chatMetadata: {},
     getCurrentChatId: () => ctx.chatId,
     substituteParams: substitudeMacros,
-    eventSource: { on: helper.eventOn, once: eventOnce, emit: eventEmit, removeListener },
+    eventSource: { on: helper.eventOn, once: eventOnce, emit: eventEmit, removeListener, makeFirst: helper.eventOn, makeLast: helper.eventOn },
     eventTypes: tavern_events,
+    // SillyTavern's own name for it (getContext().event_types), which cards built against SillyTavern's code read.
+    event_types: tavern_events,
     uuidv4: helper.builtin.uuidv4,
     // SillyTavern's own popup, drawn in this frame (a sandboxed frame may not use the browser's confirm and prompt).
     POPUP_TYPE,
     POPUP_RESULT,
     callGenericPopup,
+    // What tools written for SillyTavern's page check on getContext() before they start (SillyTavern's st-context.js):
+    // here they do nothing, so the card's own play goes on (道渊工坊 opens; installing its mods needs SillyTavern).
+    getOneCharacter: async () => {},
+    getRequestHeaders: () => ({ 'Content-Type': 'application/json' }),
+    selectCharacterById: async () => {},
+    reloadCurrentChat: async () => {},
+    saveSettingsDebounced: () => {},
+    extensionPrompts,
+    setExtensionPrompt,
+    SlashCommandParser: { commands: {}, addCommandObject(command) { if (command && command.name) this.commands[command.name] = command } },
+    SlashCommand: { fromProps: props => ({ ...props }) },
     // A card's page that changed SillyTavern.chat[i].mes in place, then saves the chat: the floors it changed.
     saveChat: () => saveChatFrom(chat.map(m => (m ? m.mes : undefined))),
   }
@@ -1369,7 +2116,7 @@ function shimMain(ctx, makeFetch, olderLorebooks, indexedDb, makeAssets) {
     return { host, chat: plainCopy(chat), names: { user: ctx.names.user, char: ctx.names.char } }
   }
   // Ahead of the page's own code, in it (serialised: it runs there, not here).
-  function nestedMain(id, first) {
+  function nestedMain(id, first, idb) {
     const real = window.parent
     let state = first
     let seq = 0
@@ -1382,6 +2129,30 @@ function shimMain(ctx, makeFetch, olderLorebooks, indexedDb, makeAssets) {
       }
     }
     const send = message => real.postMessage({ agentTavernNested: id, ...message }, '*')
+    // IndexedDB, refused here as in the frame around it: the same stand-in (frame-idb.js), kept by the page through that frame.
+    if (idb) {
+      const asked = new Map()
+      let asks = 0
+      addEventListener('message', event => {
+        const data = event.data
+        if (event.source !== real || !data || data.agentTavernNestedIdb !== id || !asked.has(data.seq)) return
+        const job = asked.get(data.seq)
+        asked.delete(data.seq)
+        if (data.ok) job.resolve(data.value)
+        else job.reject(new Error(data.error || 'IndexedDB'))
+      })
+      try {
+        idb({
+          frame: id,
+          call: (op, args) =>
+            new Promise((resolve, reject) => {
+              asks += 1
+              asked.set(asks, { resolve, reject })
+              send({ op: 'idb', seq: asks, name: op, args })
+            }),
+        })
+      } catch {}
+    }
     const call = (name, args) => new Promise(resolve => {
       seq += 1
       waiting.set(seq, resolve)
@@ -1463,7 +2234,7 @@ function shimMain(ctx, makeFetch, olderLorebooks, indexedDb, makeAssets) {
       } catch {}
     })
   }
-  const nestedPrelude = (id, frame) => `<script>(${nestedMain.toString()})(${JSON.stringify(id)}, ${JSON.stringify(nestedState(frame)).replace(/</g, '\\u003c')})<\/script>`
+  const nestedPrelude = (id, frame) => `<script>(${nestedMain.toString()})(${JSON.stringify(id)}, ${JSON.stringify(nestedState(frame)).replace(/</g, '\\u003c')}, ${indexedDb ? indexedDb.toString() : 'null'})<\/script>`
   /** The page's HTML with what it reaches for first: in its head (a script before the doctype would put it in quirks mode). */
   const withPrelude = (html, prelude) => {
     const text = String(html ?? '')
@@ -1594,6 +2365,15 @@ function shimMain(ctx, makeFetch, olderLorebooks, indexedDb, makeAssets) {
         }
         return
       }
+      if (data.op === 'idb') {
+        const answer = message => realSource(event).postMessage({ agentTavernNestedIdb: data.agentTavernNested, seq: data.seq, ...message }, '*')
+        if (!indexedDb) return answer({ ok: false, error: 'IndexedDB' })
+        call(String(data.name ?? ''), data.args).then(
+          value => answer({ ok: true, value }),
+          error => answer({ ok: false, error: String(error?.message ?? error) }),
+        )
+        return
+      }
       if (data.op !== 'call') return
       let value = null
       try {
@@ -1635,6 +2415,24 @@ function shimMain(ctx, makeFetch, olderLorebooks, indexedDb, makeAssets) {
   // `openSlab`: the card's own button for the 随身册 (养成) → whether it was opened; only right after a click in the frame.
   // `assetUrl` / `assetIndex`: the card's 立绘, 表情, 场景, CG and 界面图 by name, as addresses this frame may load (shared/frame-assets.js).
   const assets = makeAssets ? makeAssets(ctx.assets, { origin: ctx.appOrigin || '', cardId: ctx.cardId || '', key: (ctx.assets && ctx.assets.key) || '', avatar: (ctx.card && ctx.card.avatar) || '' }) : null
+  // The CicaTavern object, one line a member: what the 创作者工具包 publishes as api/cicatavern.md (scripts/creator-kit-spec.mjs
+  // reads the @api lines; test/workshop-kit-spec.test.mjs keeps them and the object below one). Each line:
+  //   @api <name> | <signature> | <who may call it: 卡 (a card's frames), 插件 (a plugin's), 都可以> | <what it does>
+  // @api compat | CicaTavern.compat → { app, target, functions } | 都可以 | 这是哪个应用；target 写明只兼容酒馆助手 4.x 的一部分；functions 是这里有的酒馆助手函数名
+  // @api openSlab | CicaTavern.openSlab() → Promise<boolean> | 卡 | 打开卡的随身册（养成）；只在玩家刚在这个框架里点过之后有效，返回打开了没有
+  // @api spar | CicaTavern.spar(name, { practice?, tier? }) → Promise<{ ok, error? }> | 卡 | 和卡的敌人图鉴里叫 name 的那个切磋；practice 为 true 是试招（不记结果，要先在框架里点一下）；tier 是 'normal'、'elite'（默认）或 'boss'；不会抛错
+  // @api assetUrl | CicaTavern.assetUrl(ask) → string | 卡 | 卡自己的一张图的地址，没有就是空字符串。ask 是 { sprite, expression?, outfit? }、{ scene }、{ cg, index? }、{ image }、{ avatar: true } 之一；只给一个字符串时先找人物的立绘、再找场景
+  // @api assetIndex | CicaTavern.assetIndex() → { avatar, characters, scenes, cgs, images } | 卡 | 卡的全部图，按人物、场景、CG、界面图列出地址，给人物志、地图、CG 画廊用
+  // @api frameUi | CicaTavern.frameUi → boolean | 卡 | 应用有没有把卡片界面代码（标题为 @frame-ui 的世界书条目）放进这个框架；为 true 时卡自己不用再读那个条目
+  // @api sheet | CicaTavern.sheet() → object 或 null | 卡 | 玩家的角色表（等级、属性、技能、装备、队伍、钱），和游戏菜单里看到的一样，每次给一份拷贝；卡没开游戏规则时是 null。只读：要改就改卡的变量
+  // @api onSheet | CicaTavern.onSheet(fn) → stop() | 卡 | 角色表每次变了就调用 fn；返回的函数用来停止
+  // @api switchHero | CicaTavern.switchHero(name) → Promise<boolean> | 卡 | 群像卡：从下一轮起扮演另一位主角，和游戏菜单里的「切换」一样；name 不是主角之一就不换
+  // @api plugin.post | CicaTavern.plugin.post(data) → Promise | 插件 | 发给同一个插件的其他框架（脚本、面板、设置页），它们用 plugin.onMessage 收到
+  // @api plugin.onMessage | CicaTavern.plugin.onMessage(fn) → stop() | 插件 | 收同一个插件其他框架发来的消息；返回的函数用来停止
+  // @api panel.open | CicaTavern.panel.open() → Promise | 插件 | 打开插件在右栏的面板（要声明 panel）
+  // @api panel.close | CicaTavern.panel.close() → Promise | 插件 | 关上插件的面板（要声明 panel）
+  // @api panel.setTitle | CicaTavern.panel.setTitle(text) → Promise | 插件 | 改面板的标题，最多 30 个字（要声明 panel）
+  // @api settingsPage.open | CicaTavern.settingsPage.open() → Promise | 插件 | 打开插件在 设置 → 更多 → 插件 里的设置页（要声明 settings）
   const CicaTavern = {
     compat: { app: ctx.app || '', target: 'Tavern Helper 4.x, in part', functions: Object.keys(helper).sort() },
     openSlab: () => call('openSlab', {}),
@@ -1644,7 +2442,7 @@ function shimMain(ctx, makeFetch, olderLorebooks, indexedDb, makeAssets) {
     spar: (name, opts) => call('spar', { name: String(name ?? ''), practice: Boolean(opts && opts.practice === true), ...(opts && typeof opts.tier === 'string' ? { tier: opts.tier } : {}) })
       .catch(error => ({ ok: false, error: String((error && error.message) || error) })),
     assetUrl: ask => (assets ? assets.assetUrl(ask) : ''),
-    assetIndex: () => (assets ? assets.assetIndex() : { avatar: '', characters: [], scenes: [], cgs: [], images: [] }),
+    assetIndex: () => (assets ? assets.assetIndex() : { avatar: '', characters: [], scenes: [], cgs: [], images: [], foes: [], skills: [] }),
     // Whether the app loads the card's 卡片界面代码 (@frame-ui) into this frame (render.js): a shell made for SillyTavern
     // too, which there reads that entry itself, leaves it alone here.
     frameUi: Boolean(ctx.frameUi),
@@ -1660,6 +2458,26 @@ function shimMain(ctx, makeFetch, olderLorebooks, indexedDb, makeAssets) {
     // 群像 (plans/30): play another of the story's heroes from the next turn on, as the 游戏菜单's 切换 does; the rules
     // move the card's variables then (主角 and 群像.成员). → whether it was taken (a name that is none of them is not).
     switchHero: name => call('switchHero', { name: String(name ?? '') }),
+    // 插件 (plans/19 第八节 5), for a plugin's frames (its scripts, its panel, its settings page); elsewhere they fail.
+    // `plugin.post(data)` reaches the plugin's other frames, which hear it with `plugin.onMessage(fn)` (→ a stop).
+    // `panel.open()` / `panel.close()` / `panel.setTitle(text)`: its panel in the right column (declared: panel).
+    // `settingsPage.open()`: its page in 设置 → 更多 → 插件 (declared: settings).
+    plugin: {
+      post: data => call('pluginPost', { data: clone(data === undefined ? null : data) }),
+      onMessage: listener => {
+        if (typeof listener !== 'function') return () => {}
+        pluginListeners.add(listener)
+        return () => pluginListeners.delete(listener)
+      },
+    },
+    panel: {
+      open: () => call('pluginPanel', { action: 'open' }),
+      close: () => call('pluginPanel', { action: 'close' }),
+      setTitle: text => call('pluginPanel', { action: 'title', text: String(text ?? '').slice(0, 30) }),
+    },
+    settingsPage: {
+      open: () => call('pluginSettings', {}),
+    },
   }
   Object.assign(window, helper, { TavernHelper, SillyTavern, Mvu, EjsTemplate, toastr, tavern_events, iframe_events, CicaTavern })
 
@@ -1738,8 +2556,14 @@ function shimMain(ctx, makeFetch, olderLorebooks, indexedDb, makeAssets) {
   // A card script with buttons of its own, in a frame of its own (web/card-scripts.js): a press is its button's event,
   // and the page shows the frame as a window while the script has something on it (what it puts on "the page").
   if (ctx.scriptFrame) {
+    // What is drawn when a button is pressed, kept to tell the page when more is drawn after it (set below, `check`).
+    let pressed = () => {}
     window.addEventListener('message', event => {
-      if (event.source === host && event.data && typeof event.data.agentTavernButton === 'string') eventEmit(event.data.agentTavernButton, ...(Array.isArray(event.data.args) ? event.data.args : [])).catch(error => console.error(error))
+      // A press of a script's button: to that script's listeners (a button of the same name of another is its own), and no
+      // further: in Tavern Helper its event is that script's alone (getButtonEvent is the script's id and the name).
+      if (event.source !== host || !event.data || typeof event.data.agentTavernButton !== 'string') return
+      pressed()
+      emitHere(event.data.agentTavernButton, Array.isArray(event.data.args) ? event.data.args : [], typeof event.data.script === 'string' ? event.data.script : null).catch(error => console.error(error))
     })
     // SillyTavern's chat as a script looks for it (#chat, its .mes, the latest one's .mes_text), for one that puts itself
     // under the latest reply (a status bar's 内嵌模式): one empty message, the latest floor's, in this frame, so that
@@ -1805,42 +2629,258 @@ function shimMain(ctx, makeFetch, olderLorebooks, indexedDb, makeAssets) {
       for (let node = walk.nextNode(); node; node = walk.nextNode()) if (node.textContent.trim() && !ours(node.parentElement)) return true
       return false
     }
-    // By what is there, not by its size: the frame is not laid out while the page keeps it put away.
-    const shown = () => {
-      if (document.querySelector('dialog[open]')) return true
-      // What it put on the page: in the body, or beside it (a floating button added to <html> itself).
-      const placed = [...(document.body?.children ?? []), ...[...document.documentElement.children].filter(item => item !== document.head && item !== document.body)]
-      for (const item of placed) {
-        if (item === stub) {
-          if (stubUsed()) return true
-          continue
+    // What the script draws, looked for as drawn (the frame keeps its size and layout while the page keeps it put away):
+    // `visible`, something there at all; `full`, something that covers the whole window and takes the clicks, as a
+    // galgame overlay or a modal popup covers all of SillyTavern's page. The page shows the window full over the app
+    // then (web/card-scripts.js), and small again when that is gone.
+    const SKIPPED = /^(SCRIPT|STYLE|LINK|TEMPLATE|META|NOSCRIPT|HEAD)$/
+    const MEDIA = /^(IMG|CANVAS|VIDEO|SVG|IFRAME|INPUT|BUTTON|TEXTAREA|SELECT|PROGRESS|METER|OBJECT|EMBED|PICTURE)$/i
+    // The shadow roots the script makes, open or closed: what is in them is drawn too, and what changes in them is heard
+    // (an observer of the document hears nothing inside one).
+    const roots = new WeakMap()
+    const watchOpts = { subtree: true, childList: true, attributes: true, attributeFilter: ['open', 'style', 'class', 'hidden'] }
+    const watchRoot = root => {
+      new MutationObserver(later).observe(root, watchOpts)
+      for (const type of ['transitionend', 'animationend']) root.addEventListener(type, later, true)
+    }
+    try {
+      const attach = Element.prototype.attachShadow
+      Element.prototype.attachShadow = function (...args) {
+        const root = attach.apply(this, args)
+        roots.set(this, root)
+        watchRoot(root)
+        return root
+      }
+    } catch {}
+    const rootOf = item => item.shadowRoot || roots.get(item) || null
+    const placed = () => [...(document.body?.children ?? []), ...[...document.documentElement.children].filter(item => item !== document.head && item !== document.body)]
+      .filter(item => item !== stub && !SKIPPED.test(item.tagName))
+    const drawn = item => (item.checkVisibility ? item.checkVisibility({ opacityProperty: true, visibilityProperty: true }) : item.getClientRects().length > 0)
+    const children = item => [...item.children, ...(rootOf(item)?.children ?? [])]
+    /** A box of `item` or under it that shows something: text, a picture, a control, a background. */
+    function drawsSomething(item, budget) {
+      const stack = [item]
+      while (stack.length && budget.n-- > 0) {
+        const node = stack.pop()
+        if (SKIPPED.test(node.tagName) || !drawn(node)) continue
+        const box = node.getBoundingClientRect()
+        if (box.width > 0 && box.height > 0) {
+          if (MEDIA.test(node.tagName)) return true
+          if ([...node.childNodes].some(child => child.nodeType === 3 && child.data.trim())) return true
+          const style = getComputedStyle(node)
+          if (style.backgroundImage !== 'none' || !/^(transparent|rgba\([^)]*,\s*0\))$/.test(style.backgroundColor)) return true
+          if (parseFloat(style.borderTopWidth) > 0 && style.borderTopStyle !== 'none') return true
         }
-        if (/^(SCRIPT|STYLE|LINK|TEMPLATE|DIALOG)$/.test(item.tagName) || item.hidden) continue
-        const style = getComputedStyle(item)
-        if (style.display === 'none' || style.visibility === 'hidden') continue
-        // A shadow root's content counts (a status bar that keeps its look apart in one).
-        if (item.childElementCount || item.shadowRoot?.childElementCount || item.textContent.trim() || /^(IMG|CANVAS|VIDEO|SVG|IFRAME)$/i.test(item.tagName)) return true
+        stack.push(...children(node))
       }
       return false
     }
-    let seen = null
-    const check = () => {
-      const visible = shown()
-      if (visible !== seen) post('scriptView', { visible })
-      seen = visible
+    const shown = () => {
+      if (stub && stubUsed()) return true
+      const budget = { n: 3000 }
+      return placed().some(item => drawsSomething(item, budget))
     }
-    // Not requestAnimationFrame: a frame put away is not drawn, and would never call it back.
+    const isModal = item => {
+      try {
+        return item.matches(':modal')
+      } catch {
+        return false
+      }
+    }
+    /**
+     * Whether `item` covers the window edge to edge (its scroll bars aside): all but 8px or 2% of its width and of its
+     * height. Not a panel that leaves a margin around itself (a phone 7px inside a small window is a panel in it, not a
+     * layer over the page; taken for one, the window went full and came back as soon as it was measured there).
+     */
+    const covers = item => {
+      const box = item.getBoundingClientRect()
+      const width = document.documentElement.clientWidth || innerWidth
+      const height = document.documentElement.clientHeight || innerHeight
+      const w = Math.min(box.right, width) - Math.max(box.left, 0)
+      const h = Math.min(box.bottom, height) - Math.max(box.top, 0)
+      return w >= width - Math.max(8, width * 0.02) && h >= height - Math.max(8, height * 0.02)
+    }
+    // A layer laid over the page that the player can click (pointer-events: none is a frame for floating things that
+    // lets the page under it be used, as SillyTavern's page stays usable under a galgame's host until it opens).
+    const takesClicks = item => getComputedStyle(item).pointerEvents !== 'none'
+    const layer = item => {
+      const style = getComputedStyle(item)
+      return (style.position === 'fixed' || style.position === 'absolute') && style.pointerEvents !== 'none'
+    }
+    // Layers that covered the small window but not the big one (a fixed size): not taken for a full one again.
+    const misfits = new WeakSet()
+    /** The layer that covers the window, the nearest the top of the page first; null when none does. */
+    function coverOf() {
+      const queue = placed().map(item => [item, 0])
+      for (let n = 0; queue.length && n < 800; n++) {
+        const [item, depth] = queue.shift()
+        if (SKIPPED.test(item.tagName) || !drawn(item)) continue
+        if (isModal(item) || (!misfits.has(item) && layer(item) && covers(item))) return item
+        if (depth < 6) queue.push(...children(item).map(child => [child, depth + 1]))
+      }
+      return null
+    }
+    // Full for one layer stays full while that layer is there, takes clicks and still covers the window (one made a
+    // floating ball, or slid off the page, is over nothing any more); it is taken only when seen twice a moment apart,
+    // and let go only when gone a moment (a scene that swaps its layer, a layer that sizes itself after the window).
+    // How the page shows this window now ('full', 'big', 'docked', 'away'), and since when full: a layer the window
+    // went full for is measured in it, and one of a fixed size that only covered the small window goes back (a misfit,
+    // not taken again); `fitted`, it has covered the full window.
+    let mode = 'away'
+    let fullSince = 0
+    let fitted = false
+    let fullFor = null
+    let maybe = null
+    let lost = 0
+    const settle = ms => setTimeout(() => check(), ms)
+    function fullNow() {
+      if (fullFor) {
+        const there = fullFor.isConnected && drawn(fullFor)
+        if (there && isModal(fullFor)) {
+          lost = 0
+          return true
+        }
+        if (there && takesClicks(fullFor)) {
+          if (covers(fullFor)) {
+            if (mode === 'full') fitted = true
+            lost = 0
+            return true
+          }
+          if (mode === 'full' && !fitted) {
+            // The window has just gone full for it: measured once it has its size.
+            if (Date.now() - fullSince < 350) {
+              settle(120)
+              return true
+            }
+            misfits.add(fullFor)
+            fullFor = null
+            lost = 0
+          }
+        }
+      }
+      if (fullFor) {
+        if (!lost) lost = Date.now()
+        if (Date.now() - lost < 250) {
+          settle(260)
+          return true
+        }
+        fullFor = null
+        lost = 0
+      }
+      const found = coverOf()
+      if (!found) {
+        maybe = null
+        return false
+      }
+      if (!maybe || maybe.item !== found) {
+        maybe = { item: found, at: Date.now() }
+        settle(130)
+        return false
+      }
+      if (Date.now() - maybe.at < 100) {
+        settle(130)
+        return false
+      }
+      fullFor = found
+      fitted = mode === 'full'
+      maybe = null
+      return true
+    }
+    // A button's press in a window of several scripts: the page keeps the window as it is (what is on it may be another
+    // script's, a floating ball), and is told again when more is drawn after the press, to show it big.
+    let press = null
+    let told = null
+    const check = (idle = false) => {
+      const full = fullNow()
+      const visible = full || shown()
+      let grew = false
+      if (press && Date.now() - press.at > 5000) press = null
+      if (press && visible && drawnCount() > press.count) {
+        grew = true
+        press = null
+      }
+      const now = `${visible}/${full}`
+      if (now !== told || grew) post('scriptView', { visible, full })
+      // Changes that keep coming (an animation by styles) with nothing new to tell are looked at less and less often.
+      // Not the look taken every second with nothing changed: the next change after it is looked at at once.
+      if (!idle) {
+        gap = now !== told || grew || maybe || lost || press ? 30 : Math.min(gap * 2, 240)
+        checkedAt = Date.now()
+      }
+      told = now
+    }
+    // Not requestAnimationFrame: a frame put away is not drawn, and would never call it back. A change after a quiet
+    // while is looked at at once.
     let queued = false
-    const later = () => {
+    let gap = 30
+    let checkedAt = 0
+    let changed = false
+    function later(event) {
+      // Called for a change (by an observer, an event), or with nothing for the look taken every second.
+      if (event !== undefined) changed = true
       if (queued) return
       queued = true
+      if (Date.now() - checkedAt > 500) gap = 30
       setTimeout(() => {
         queued = false
-        check()
-      }, 30)
+        const idle = !changed
+        changed = false
+        check(idle)
+      }, gap)
     }
-    new MutationObserver(later).observe(document.documentElement, { subtree: true, childList: true, attributes: true, attributeFilter: ['open', 'style', 'class', 'hidden'] })
+    new MutationObserver(later).observe(document.documentElement, watchOpts)
+    for (const type of ['transitionend', 'animationend']) document.addEventListener(type, later, true)
     window.addEventListener('load', later)
+    window.addEventListener('resize', later)
+    // What none of these hear: a style sheet changed, a picture that loaded. Every third time only while the window is
+    // put away with nothing on it.
+    let ticks = 0
+    setInterval(() => {
+      if (mode === 'away' && told === 'false/false' && ++ticks % 3) return
+      later()
+    }, 1000)
+    // Shown full, or the full window resized (a phone turned): the layer is measured in it again (fullNow).
+    const measureAgain = () => {
+      fitted = false
+      fullSince = Date.now()
+      settle(380)
+    }
+    window.addEventListener('resize', () => mode === 'full' && measureAgain())
+    // Escape is the script's first (a galgame closes its menu, then itself): the page shrinks the window only when the
+    // script did nothing with it, seen by the key's default prevented or what is drawn changing soon after.
+    function drawnCount() {
+      let n = 0
+      const stack = placed()
+      for (let seen = 0; stack.length && seen < 4000; seen++) {
+        const node = stack.pop()
+        if (SKIPPED.test(node.tagName) || !drawn(node)) continue
+        n++
+        stack.push(...children(node))
+      }
+      return n
+    }
+    pressed = () => {
+      if (several) press = { at: Date.now(), count: drawnCount() }
+    }
+    let keyTimer = 0
+    window.addEventListener('keydown', event => {
+      if (event.key !== 'Escape') return
+      const before = `${drawnCount()}/${Boolean(fullFor)}`
+      clearTimeout(keyTimer)
+      keyTimer = setTimeout(() => post('scriptKey', { key: 'Escape', handled: event.defaultPrevented || `${drawnCount()}/${Boolean(fullFor)}` !== before }), 200)
+    }, true)
+    window.addEventListener('message', event => {
+      if (event.source !== host || !event.data) return
+      if (typeof event.data.agentTavernMode === 'string') {
+        mode = event.data.agentTavernMode
+        if (mode === 'full') measureAgain()
+      }
+      // The page's own Escape (its key, Android's back): to what has the focus here, as the player's own would go.
+      if (event.data.agentTavernKey === 'Escape') {
+        const target = document.activeElement && document.activeElement !== document.body ? document.activeElement : document.body || document.documentElement
+        target.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true, cancelable: true, composed: true }))
+      }
+    })
   }
   // Tavern Helper's avatar classes.
   if (ctx.card?.avatar) {
@@ -1930,6 +2970,21 @@ function shimMain(ctx, makeFetch, olderLorebooks, indexedDb, makeAssets) {
     get(target, key) {
       if (key === 'document') return fakeDocument
       if (key === 'postMessage') return (...args) => host.postMessage(...args)
+      // An event dispatched on "SillyTavern's window" (an opening page telling the card's galgame to open): heard here, and
+      // by the card's scripts' windows, which share that window in SillyTavern (web/card-scripts.js passes it on).
+      if (key === 'dispatchEvent') {
+        return event => {
+          const result = target.dispatchEvent(event)
+          if (event && event.isTrusted === false && typeof event.type === 'string') {
+            let detail = null
+            try {
+              detail = JSON.parse(JSON.stringify(event.detail ?? null))
+            } catch {}
+            post('parentEvent', { type: event.type, detail })
+          }
+          return result
+        }
+      }
       if (key === 'parent' || key === 'window' || key === 'self') return fakeParent
       if (key === '$' || key === 'jQuery') return hostQuery
       // A message's frame grows with what is in it: SillyTavern's window is the page's. A script's frame is a window of
@@ -1942,7 +2997,7 @@ function shimMain(ctx, makeFetch, olderLorebooks, indexedDb, makeAssets) {
     // What a card keeps on "SillyTavern's window" (`parent.__its_slot__ = …`, read back as the sign it mounted) is
     // kept on this frame's window, where it reads it from; only the names above stay ours.
     set: (target, key, value) => {
-      if (!['document', 'postMessage', 'parent', 'window', 'self', '$', 'jQuery', 'innerHeight', 'innerWidth'].includes(key)) Reflect.set(target, key, value)
+      if (!['document', 'postMessage', 'dispatchEvent', 'parent', 'window', 'self', '$', 'jQuery', 'innerHeight', 'innerWidth'].includes(key)) Reflect.set(target, key, value)
       return true
     },
   })
@@ -1984,15 +3039,26 @@ function shimMain(ctx, makeFetch, olderLorebooks, indexedDb, makeAssets) {
  * is { frame, window, card, clicked }: who asked, and whether right after a click in it.
  */
 export function installFrameBridge(handlers) {
+  // A save the server did not keep (tried again: it stays in the page's copy meanwhile), and an owner's storage that could
+  // not be read (its frames keep nothing this time): the page says so (handlers.storageFailed, storageUnavailable).
+  frameSaveFailed = (owner, why) => handlers.storageFailed?.(owner, why)
+  frameStorageUnavailable = owner => handlers.storageUnavailable?.(owner)
   // What the frames may ask the page for, each answered with its result (handlers in web/app.js).
-  const ANSWERED = ['state', 'chatVars', 'mvuParse', 'editMessage', 'createMessages', 'deleteMessages', 'worldbook', 'generate', 'stopGenerate', 'ejs', 'fetch', 'fetchCancel', 'fetchAllow', 'inject', 'regex', 'audio', 'preset', 'openSlab', 'spar', 'switchHero']
+  const ANSWERED = ['state', 'chatVars', 'mvuParse', 'editMessage', 'createMessages', 'deleteMessages', 'worldbook', 'generate', 'stopGenerate', 'ejs', 'fetch', 'fetchCancel', 'fetchAllow', 'inject', 'regex', 'audio', 'preset', 'openSlab', 'spar', 'switchHero', 'pluginPost', 'pluginPanel', 'pluginSettings']
   window.addEventListener('message', async event => {
     const data = event.data
     const id = data?.agentTavernCall
-    if (typeof id !== 'string') return
+    if (typeof id !== 'string') {
+      passOnToScripts(event)
+      return
+    }
     const frame = document.querySelector(`iframe[data-frame="${CSS.escape(id)}"]`)
-    if (!frame || event.source !== frame.contentWindow) return
-    const reply = (ok, value) => data.id && event.source.postMessage({ agentTavernReply: id, id: data.id, ok, value: ok ? value : undefined, error: ok ? undefined : String(value) }, '*')
+    // Ours only while it shows the page it was made with: the key that page was given, and not a frame with its scripts
+    // off (it has no stand-in and asks for nothing) or one that went elsewhere (render.js htmlFrame).
+    // And only a frame that is someone's (a card's, a script's or plugin's owner): one that is nobody's is never answered
+    // (第十一次复核 Z1; render.js htmlFrame makes none with its scripts on).
+    if (!frame || event.source !== frame.contentWindow || !frameListens(frame) || !frame.dataset.card || typeof data.agentTavernKey !== 'string' || data.agentTavernKey !== frameKeys.get(frame)) return
+    const reply =(ok, value) => data.id && event.source.postMessage({ agentTavernReply: id, id: data.id, ok, value: ok ? value : undefined, error: ok ? undefined : String(value) }, '*')
     const args = data.args ?? {}
     // Who asks: the frame's id and window, the card it was made for (render.js htmlFrame), never one it names
     // itself, and whether the player just clicked in it: the click's activation reaches this page and the frame
@@ -2001,38 +3067,64 @@ export function installFrameBridge(handlers) {
     const clicked = navigator.userActivation?.isActive === true && document.activeElement === frame
     const context = { frame: id, window: event.source, card: frame.dataset.card || null, node: frame.dataset.node || null, clicked }
     try {
+      // A plugin's frame may do only what its plugin declared (app.js pluginGate): what else it asks fails here.
+      handlers.gate?.(data.op, args, context)
       if (data.op === 'toast') handlers.toast(args.level, [args.title, args.text].filter(Boolean).join('：')) // i18n-ignore: a card script's own toast
       else if (data.op === 'input') {
-        handlers.input(String(args.text ?? ''))
+        handlers.input(String(args.text ?? ''), context)
         reply(true)
       } else if (data.op === 'send') {
         await handlers.send(context)
         reply(true)
       } else if (data.op === 'slash') reply(true, await handlers.slash(String(args.command ?? ''), context))
-      else if (data.op === 'opening') reply(true, await handlers.opening(Number(args.index), typeof args.text === 'string' ? args.text : undefined))
+      else if (data.op === 'opening') reply(true, await handlers.opening(Number(args.index), typeof args.text === 'string' ? args.text : undefined, context))
       else if (data.op === 'scriptEvent') await handlers.scriptEvent({ type: String(args.type ?? ''), args: Array.isArray(args.args) ? args.args : [] }, context)
-      else if (data.op === 'scriptView') handlers.scriptView?.({ visible: args.visible === true }, context)
+      else if (data.op === 'scriptView') handlers.scriptView?.({ visible: args.visible === true, full: args.full === true }, context)
+      else if (data.op === 'scriptKey') handlers.scriptKey?.({ key: String(args.key ?? ''), handled: args.handled === true }, context)
+      else if (data.op === 'scriptError') handlers.scriptError?.({ script: String(args.script ?? ''), message: String(args.message ?? '') }, context)
+      else if (data.op === 'reload') handlers.reloadScripts?.(context)
+      else if (data.op === 'parentEvent') {
+        // To the scripts' windows of the same owner (a card's pages and that card's scripts share "SillyTavern's window";
+        // a global script's or a preset's window is another owner's, which a card does not reach), and never under the
+        // name of one of the browser's own events (message, error, storage, a key).
+        const type = String(args.type ?? '')
+        if (type && frame.dataset.card && !isBrowserEvent(type)) passOn(frame, { agentTavernParentEvent: { type, detail: args.detail ?? null } }, frame.dataset.card)
+      }
       else if (data.op === 'audio' && !data.id) handlers.audio?.(args)
       else if (ANSWERED.includes(data.op)) reply(true, await handlers[data.op](args, context))
       else if (data.op === 'idb') {
         // Kept under the card the frame was made for, as its localStorage is; a save goes on to its other frames.
         const tell = (other, message) => {
           const target = document.querySelector(`iframe[data-frame="${CSS.escape(other)}"]`)
-          if (!target?.isConnected || target.dataset.card !== frame.dataset.card) return false
+          if (!frameListens(target) || !target.dataset.card || storageOf(target) !== storageOf(frame)) return false
           target.contentWindow?.postMessage({ agentTavernIdb: message }, '*')
           return true
         }
-        reply(true, await frameData(frame.dataset.card || '', id, args, tell))
+        // Under whose storage it is, as its localStorage (a plugin's apart from a global script of its name).
+        reply(true, await frameData(frame.dataset.card ? storageOf(frame) : '', id, args, tell))
       } else if (data.op === 'storage') {
-        // Kept under the card the frame was made for (render.js htmlFrame), never one it names itself.
-        if (frame.dataset.card) saveFrameStorage(frame.dataset.card, args.key, args.value)
+        // Kept under the card the frame was made for (render.js htmlFrame), never one it names itself; a frame that is
+        // nobody's keeps nothing. Answered with its own room left (and `refused` when its frames together went past it);
+        // its own other frames are told the room too, no other owner's frame anything.
+        const card = frame.dataset.card
+        // Whose storage it is (a plugin's under plugin:<id>, apart from a global script of its name).
+        const owner = card ? storageOf(frame) : card
+        const saved = storageAnswer(owner, args.key, args.value)
+        reply(true, saved.answer)
+        if (!card) return
+        for (const other of document.querySelectorAll('iframe[data-frame]')) {
+          if (other === frame || !other.dataset.card || storageOf(other) !== owner || !frameListens(other)) continue
+          other.contentWindow?.postMessage({ agentTavernStorageRoom: saved.answer.room }, '*')
+          // They read it now, as they would share one storage in SillyTavern (not a save the server refused).
+          if (!saved.answer.refused) other.contentWindow?.postMessage({ agentTavernStorage: { key: String(args.key), value: args.value === null ? null : String(args.value) } }, '*')
+        }
       } else if (data.op === 'vars') {
         const value = args.value && typeof args.value === 'object' ? args.value : {}
         // Global variables are the app's (templates share them), saved as the keys the frame changed;
         // preset and character ones stay in this browser.
-        if (args.type === 'global') await handlers.globalVars(value, args.set || args.unset ? { set: args.set, unset: args.unset } : null)
-        // A script's own variables are kept under the script its frame was made for, never one it names itself.
-        else saveVariables(args.type, { ...handlers.ids(), script: frame.dataset.script || '' }, value)
+        if (args.type === 'global') await handlers.globalVars(value, args.set || args.unset ? { set: args.set, unset: args.unset } : null, context)
+        // A script's own variables are kept under a script its frame was made for, never another.
+        else saveVariables(args.type, { ...handlers.ids(), script: scriptsOfFrame(frame).includes(args.script) ? args.script : '' }, value)
       }
     } catch (error) {
       reply(false, error?.message ?? error)
@@ -2040,9 +3132,63 @@ export function installFrameBridge(handlers) {
   })
 }
 
+/**
+ * A message a card's page posts to "SillyTavern's window" (parent.postMessage, fakeParent in shimMain) for the card's
+ * scripts: in SillyTavern its message frames and its Tavern Helper scripts share that window, and a script listens there
+ * (an opening page that tells the card's galgame overlay to open). Here each script has a frame of its own: a message
+ * that is none of the app's own, from a card frame, goes on to the scripts' frames, not back to the one that sent it.
+ * A plugin's frame's messages go on too (第九次复核 X6, noted): a card's script that writes what such a message says writes
+ * it as the card, not as the plugin. Whether that can be used depends on the card's own script.
+ */
+function passOnToScripts(event) {
+  const data = event.data
+  if (data == null || (typeof data !== 'object' && typeof data !== 'string')) return
+  if (typeof data === 'object' && Object.keys(data).some(key => key.startsWith('agentTavern'))) return
+  let from = null
+  for (const frame of document.querySelectorAll('iframe.card-frame')) if (frame.contentWindow === event.source) from = frame
+  if (from && frameListens(from)) passOn(from, data)
+}
+
+/** `message` to the scripts' windows (web/card-scripts.js), not back to the frame `from` that sent it; `owner`: to that owner's only. */
+function passOn(from, message, owner = null) {
+  for (const frame of document.querySelectorAll('iframe.card-frame[data-script]')) {
+    if (frame === from || (owner !== null && frame.dataset.card !== owner) || !frameListens(frame)) continue
+    try {
+      frame.contentWindow?.postMessage(message, '*')
+    } catch {}
+  }
+}
+
+// The browser's own events a script's listener reads more from than a passed-on event has (a message's data, a key's
+// key), or that the stand-in itself acts on: not passed on under these names. A card's own names (close, change,
+// toggle) are its own.
+const BROWSER_EVENTS = /^(message|messageerror|error|unhandledrejection|rejectionhandled|storage|load|unload|beforeunload|pagehide|pageshow|domcontentloaded|readystatechange|visibilitychange|resize|hashchange|popstate|online|offline|focus|blur|keydown|keyup|keypress)$/
+const isBrowserEvent = type => BROWSER_EVENTS.test(String(type).toLowerCase())
+
+/** The keys of the scripts a scripts' window was made for (web/card-scripts.js), whose variables it may save. */
+function scriptsOfFrame(frame) {
+  try {
+    const keys = JSON.parse(frame.dataset.scripts || '[]')
+    return Array.isArray(keys) ? keys.filter(key => typeof key === 'string') : []
+  } catch {
+    return []
+  }
+}
+
 // The frames that have loaded (render.js marks them at their first height report): one still loading reads all
 // this from what it was made with, and a long chat's hundreds of frames each told at every keystroke slowed typing.
-const loadedFrames = () => document.querySelectorAll('iframe.card-frame[data-loaded]')
+// Never one with its scripts off (nothing in it listens: what it is told would only reach a page it was sent on to) or one
+// that went elsewhere.
+const loadedFrames = () => document.querySelectorAll('iframe.card-frame[data-loaded]:not([data-scripts-off]):not([data-away]):not([data-leaving])')
+
+/**
+ * Each frame's key (render.js htmlFrame puts it in the frame's own page): a request without it is not the frame's page,
+ * even from the frame's window (a page it navigated to).
+ */
+export const frameKeys = new WeakMap()
+
+/** Whether a frame may be told things and asked by: connected, its scripts on, still showing the page it was made with. */
+export const frameListens = frame => Boolean(frame?.isConnected) && !('scriptsOff' in frame.dataset) && !('away' in frame.dataset) && !('leaving' in frame.dataset)
 
 // ─── Card scripts' audio (Tavern Helper's playAudio and the rest) ──────────
 // Two channels, background music and ambient sound, each a playlist and settings, played on this page. Scripts in

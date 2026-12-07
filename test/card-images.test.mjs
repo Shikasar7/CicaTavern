@@ -44,7 +44,7 @@ test('a picture\'s name is cleaned and the index kept to its limits', () => {
   assert.deepEqual(index, { '本命剑·凡铁': 'img-aaaaaa.webp', 回春丹: 'img-cccccc.jpg' })
   assert.deepEqual(cleanImageIndex(['img-aaaaaa.png']), {})
   assert.deepEqual(cleanImageIndex(null), {})
-  const many = Object.fromEntries(Array.from({ length: 130 }, (_, i) => [`物品${i}`, `img-${String(i).padStart(6, '0')}.png`]))
+  const many = Object.fromEntries(Array.from({ length: MAX_CARD_IMAGES + 30 }, (_, i) => [`物品${i}`, `img-${String(i).padStart(6, '0')}.png`]))
   assert.equal(Object.keys(cleanImageIndex(many)).length, MAX_CARD_IMAGES)
   assert.deepEqual(imageList({ ' 回春丹': 'img-cccccc.jpg', '坏': 'x' }), [{ name: '回春丹', file: 'img-cccccc.jpg' }])
 })
@@ -67,6 +67,7 @@ const at = file => `http://192.168.1.5:8791/api/images/card1/${file}?fk=${'f'.re
 const INDEX = assetIndexOf({
   scenes: [{ id: 's1', name: '回春丹', aliases: [], file: 's1-eeeeee.webp' }],
   images: { '本命剑·凡铁': 'img-aaaaaa.webp', 回春丹: 'img-cccccc.jpg', '坏/名': '../x.png' },
+  game: { foes: { 炎狐: { file: 'foe-111111.webp' }, 无图: { type: '猛兽' } }, skillPictures: { 火球术: 'skill-222222.png', 空: '' } },
 })
 
 function checkFrame({ assetUrl, assetIndex }) {
@@ -76,6 +77,15 @@ function checkFrame({ assetUrl, assetIndex }) {
   assert.equal(assetUrl({ image: '' }), '')
   assert.equal(assetUrl('回春丹'), 'http://192.168.1.5:8791/api/scenes/card1/s1-eeeeee.webp?fk=' + 'f'.repeat(32), 'a bare name is still a character or a scene')
   assert.deepEqual(assetIndex().images, [{ name: '本命剑·凡铁', url: at('img-aaaaaa.webp') }, { name: '回春丹', url: at('img-cccccc.jpg') }])
+  // 游戏规则's pictures by name: a foe's (魔宠 and 形态 too) and a skill's.
+  const keyed = `?fk=${'f'.repeat(32)}`
+  assert.equal(assetUrl({ foe: '炎狐' }), `http://192.168.1.5:8791/api/foes/card1/foe-111111.webp${keyed}`)
+  assert.equal(assetUrl({ foe: '无图' }), '', 'a foe with no picture')
+  assert.equal(assetUrl({ foe: '火球术' }), '', 'a skill is not a foe')
+  assert.equal(assetUrl({ skill: ' 火球术 ' }), `http://192.168.1.5:8791/api/skills/card1/skill-222222.png${keyed}`)
+  assert.equal(assetUrl({ skill: '空' }), '')
+  assert.deepEqual(assetIndex().foes, [{ name: '炎狐', url: `http://192.168.1.5:8791/api/foes/card1/foe-111111.webp${keyed}` }])
+  assert.deepEqual(assetIndex().skills, [{ name: '火球术', url: `http://192.168.1.5:8791/api/skills/card1/skill-222222.png${keyed}` }])
 }
 
 test('CicaTavern.assetIndex lists the card\'s 界面图 and assetUrl({ image }) finds one by name, in the frame\'s copy too', () => {
@@ -85,8 +95,10 @@ test('CicaTavern.assetIndex lists the card\'s 界面图 and assetUrl({ image }) 
   const make = new Function(`return ${FRAME_ASSETS_SOURCE}`)()
   checkFrame(make(INDEX, WHERE))
   // An index from before 界面图: none, and nothing breaks.
-  const { images: _none, ...older } = INDEX
+  const { images: _none, foes: _noFoes, skills: _noSkills, ...older } = INDEX
   assert.deepEqual(make(older, WHERE).assetIndex().images, [])
+  assert.deepEqual(make(older, WHERE).assetIndex().foes, [])
+  assert.equal(make(older, WHERE).assetUrl({ foe: '炎狐' }), '')
   assert.equal(make(older, WHERE).assetUrl({ image: '回春丹' }), '')
   assert.equal(make(null, WHERE).assetUrl({ image: '回春丹' }), '')
 })
@@ -204,4 +216,32 @@ test('a card frame opens its own card\'s 界面图 with its key, without a cooki
   assert.equal(own.assetIndex().images[0].url, url)
   assert.equal((await fetch(url.replace(/\?fk=.*/, ''))).status, 401, 'no key, no cookie')
   assert.equal((await fetch(url.replace(/fk=\w+/, `fk=${otherInfo.avatarKey}`))).status, 401, 'another card\'s key')
+})
+
+test('one 界面图 at a time: put in by name, replaced under the same name, taken away, kept to the limit', async t => {
+  const { call, download, importPack } = await setup(t)
+  const card = await importPack({ '回春丹': 'image-1.png' }, { 'images/image-1.png': PNG })
+  const dataUrl = data => `data:image/png;base64,${data.toString('base64')}`
+  let res = await call(`/api/cards/${card.id}/images`, { method: 'PUT', body: { name: ' 本命剑·凡铁 ', image: `data:image/jpeg;base64,${JPEG.toString('base64')}` } })
+  assert.equal(res.status, 200, JSON.stringify(res.body))
+  assert.deepEqual(Object.keys(res.body.images), ['回春丹', '本命剑·凡铁'])
+  const first = res.body.images['本命剑·凡铁']
+  assert.match(first, /^img-[0-9a-f]{12}\.jpg$/)
+  // Replaced: a new file, the old one gone.
+  res = await call(`/api/cards/${card.id}/images`, { method: 'PUT', body: { name: '本命剑·凡铁', image: dataUrl(PNG) } })
+  const second = res.body.images['本命剑·凡铁']
+  assert.notEqual(second, first)
+  assert.equal((await call(`/api/images/${card.id}/${first}`)).status, 404, 'the replaced file is gone')
+  assert.deepEqual((await call(`/api/cards/${card.id}/images`)).body.images, res.body.images)
+  assert.deepEqual((await imagesOf(call, card.id)).map(item => item.name), ['回春丹', '本命剑·凡铁'])
+  assert.equal((await download(`/api/images/${card.id}/${second}`)).length, PNG.length)
+  // Refused: no name, not a picture.
+  assert.equal((await call(`/api/cards/${card.id}/images`, { method: 'PUT', body: { name: '/:*', image: dataUrl(PNG) } })).status, 400)
+  assert.equal((await call(`/api/cards/${card.id}/images`, { method: 'PUT', body: { name: '动图', image: `data:image/png;base64,${GIF.toString('base64')}` } })).status, 400)
+  // Taken away by name.
+  res = await call(`/api/cards/${card.id}/images/${encodeURIComponent('回春丹')}`, { method: 'DELETE' })
+  assert.equal(res.status, 200)
+  assert.deepEqual(Object.keys(res.body.images), ['本命剑·凡铁'])
+  assert.equal((await call(`/api/cards/${card.id}/images/${encodeURIComponent('回春丹')}`, { method: 'DELETE' })).status, 404)
+  assert.equal((await call('/api/cards/nope/images', { method: 'PUT', body: { name: 'a', image: dataUrl(PNG) } })).status, 404)
 })

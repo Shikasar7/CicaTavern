@@ -16,6 +16,7 @@ export const MENU_ICONS = {
   write: '<svg viewBox="0 0 20 20"><path d="M4 16h3.2l8.4-8.4a1.9 1.9 0 0 0-2.7-2.7L4.5 13.3z"/><path d="m11.8 6 2.7 2.7"/></svg>',
   book: '<svg viewBox="0 0 20 20"><path d="M10 5.6C8.6 4.5 6.6 4 4 4v11c2.6 0 4.6.5 6 1.6 1.4-1.1 3.4-1.6 6-1.6V4c-2.6 0-4.6.5-6 1.6z"/><path d="M10 5.6v11"/></svg>',
   link: '<svg viewBox="0 0 20 20"><circle cx="10" cy="10" r="6.5"/><path d="M3.5 10h13M10 3.5c1.8 1.8 2.7 4 2.7 6.5s-.9 4.7-2.7 6.5c-1.8-1.8-2.7-4-2.7-6.5s.9-4.7 2.7-6.5"/></svg>',
+  workshop: '<svg viewBox="0 0 20 20"><path d="M3.5 8.5 10 4l6.5 4.5"/><path d="M5 8v7.5h10V8"/><path d="M8.5 15.5v-4h3v4"/></svg>',
   tools: '<svg viewBox="0 0 20 20"><path d="M4 6h7M15 6h1M4 14h1M9 14h7"/><circle cx="13" cy="6" r="2"/><circle cx="7" cy="14" r="2"/></svg>',
 }
 // What can be done with a message (app.js renderNode) and with a picture under it (media.js), in the same stroke.

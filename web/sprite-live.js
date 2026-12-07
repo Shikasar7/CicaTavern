@@ -1,8 +1,9 @@
-// 立绘微动 (plans/31): a 立绘 on the stage drawn by a small WebGL 1 shader that breathes, blinks, sways what its mask
+// 立绘微动 (plans/31): a 立绘 on the stage drawn by a small WebGL 1 shader that breathes, blinks, turns its head (toward
+// the mouse while it moves, else glancing about; the hair following), sways what its mask
 // marks and shifts by depth after the pointer or the phone's tilt. One canvas a picture, standing in for its <img>;
 // one animation loop for all of them, running only while one can be seen. Pictures without extra pictures, or a
 // device that cannot (or should not), breathe as a whole in CSS instead (.vn-actor img.breathing); see liveMode.
-import { blinkWeights, bodyRows, createTracks, eyeBand, liveMode, sameShape, springTo } from '/shared/sprite-live.js'
+import { blinkWeights, bodyRows, createTracks, eyeBand, liveMode, liveStrengths, sameShape, springTo } from '/shared/sprite-live.js'
 
 const VERTEX = `
 attribute vec2 a_pos;
@@ -26,7 +27,13 @@ uniform sampler2D u_mask;
 uniform sampler2D u_blink;
 uniform sampler2D u_half;
 uniform float u_breath;
+uniform float u_shoulders;
+uniform vec3 u_head;
+uniform vec4 u_hair;
+uniform vec3 u_headAt;
+uniform float u_headRef;
 uniform float u_lean;
+uniform float u_sway;
 uniform float u_time;
 uniform float u_shut;
 uniform float u_halfW;
@@ -51,20 +58,45 @@ float eyeArea(vec4 band, vec2 src) {
 
 void main() {
   vec2 uv = v_uv;
-  float top = u_body.x;
   float shoulder = u_body.y;
   float waist = u_body.z;
   float axis = u_body.w;
   vec4 m = texture2D(u_mask, uv);
   float d = texture2D(u_depth, uv).r;
+  float layer = d - u_depthRef;
   vec2 o = vec2(0.0);
 
-  // Breath: still below the waist, rising to whole at the shoulders; the head rides on them. The chest widens a hair.
+  // Breath: still below the waist, rising to whole at the shoulders; the head rides on them (or what the mask's
+  // green marks). The shoulders rise, their outer ends a little more, as the collarbones lift, a moment after the
+  // chest fills, wider across the torso but not out at the arms, and its near part (the depth) swells from its middle.
   float wb = 1.0 - smoothstep(shoulder, waist, uv.y);
   wb = mix(wb, m.g, u_useG);
-  float chest = smoothstep(top + (shoulder - top) * 0.5, shoulder, uv.y) * (1.0 - smoothstep(shoulder, waist, uv.y));
-  o.y -= u_breath * 0.0030 * wb;
-  o.x += u_breath * 0.010 * chest * (uv.x - axis) * u_aspect;
+  float span = max(waist - shoulder, 0.05);
+  float chestY = shoulder + span * 0.3;
+  float ribs = smoothstep(shoulder - span * 0.35, chestY, uv.y) * (1.0 - smoothstep(chestY, waist, uv.y));
+  ribs *= mix(1.0, m.g, u_useG);
+  float side = (uv.x - axis) * u_aspect;
+  float reach = span * 0.9;
+  float outer = smoothstep(reach * 0.25, reach * 0.8, abs(side)) * smoothstep(shoulder - span * 0.5, shoulder, uv.y) * wb;
+  o.y -= u_shoulders * (0.0065 * wb + 0.0030 * outer);
+  o.x += u_breath * 0.050 * ribs * side * exp(-(side * side) / (reach * reach));
+  float near = clamp((d - u_depthRef) * 2.0 + 0.5, 0.0, 1.0);
+  o.y += u_breath * 0.040 * ribs * near * (uv.y - chestY);
+
+  // The head, as Live2D's angles X, Y and Z: it turns toward where it looks, the near (the face) more than the hair
+  // behind, looks up or down, and tilts about the neck; the shoulders stay. Hair hanging from it follows a moment
+  // later and swings a little past, the tips later than the roots (u_hair: two springs after the head).
+  vec2 hp = vec2((uv.x - u_headAt.x) * u_aspect, uv.y - u_headAt.y);
+  float hr = u_headAt.z;
+  float wh = (1.0 - smoothstep(hr * 1.15, hr * 2.0, length(hp))) * (1.0 - smoothstep(shoulder - span * 0.25, shoulder + span * 0.05, uv.y));
+  // Near and far against the head's own depth (its face is nearer than its hair, though a head is shallower than a body).
+  float face = clamp((d - u_headRef) * 4.0 + 0.5, 0.0, 1.5);
+  o.x += wh * u_head.x * (0.0045 + 0.0085 * face);
+  o.y += wh * u_head.y * (0.0025 + 0.0050 * face);
+  o += wh * (u_head.z * 0.035) * vec2(-(uv.y - shoulder), hp.x);
+  float hang = m.r * (1.0 - wh) * exp(-(hp.x * hp.x) / (4.0 * hr * hr));
+  vec2 hair = mix(u_hair.xy, u_hair.zw, smoothstep(shoulder - span * 0.3, waist, uv.y));
+  o.x += hang * (hair.x * 0.0045 + hair.y * 0.0035);
 
   // The slow lean: nothing at the feet, the most at the head, bending rather than tipping.
   o.x += u_lean * 0.0026 * pow(1.0 - uv.y, 1.6);
@@ -72,11 +104,10 @@ void main() {
   // Sway: what the mask marks, a wave running down it (the tips later and further), two rates so it never ticks.
   float gust = 0.78 + 0.22 * sin(u_time * 0.41);
   float wave = sin(u_time * 1.35 - uv.y * 5.5) + 0.35 * sin(u_time * 2.9 - uv.y * 9.0 + 1.7);
-  o.x += m.r * 0.0048 * gust * wave;
-  o.y += m.r * 0.0010 * gust * cos(u_time * 1.1 - uv.y * 4.0);
+  o.x += m.r * 0.0048 * u_sway * gust * wave;
+  o.y += m.r * 0.0010 * u_sway * gust * cos(u_time * 1.1 - uv.y * 4.0);
 
   // Parallax: everything a little, the near more and the far less (white is near).
-  float layer = d - u_depthRef;
   o -= u_ptr * vec2(0.0030 + 0.0090 * layer, 0.0018 + 0.0050 * layer);
 
   vec2 src = uv - vec2(o.x / u_aspect, o.y);
@@ -105,8 +136,9 @@ const MAP_SIDE = 640
  * @param opts.paused - () => true while the stage cannot be seen (the mode off, a picture over it)
  * @param opts.setting - () => the player's 立绘微动 switch (default on)
  * @param opts.changed - called when the mode changes (the stage draws its pictures again: canvases ↔ images)
+ * @param opts.parts - () => the player's parts of it (cleanLiveParts: each motion's strength, on or off), read each frame
  */
-export function createSpriteLive({ paused = () => false, setting = () => true, changed = () => {} } = {}) {
+export function createSpriteLive({ paused = () => false, setting = () => true, changed = () => {}, parts = () => null } = {}) {
   const items = new Set()
   const prepared = new Map()
   const env = { webgl: canMakeGl(), lost: 0, slow: false, saveData: Boolean(navigator.connection?.saveData), battery: null, memory: navigator.deviceMemory }
@@ -117,6 +149,11 @@ export function createSpriteLive({ paused = () => false, setting = () => true, c
   let last = 0
   let pointer = { x: 0, y: 0, vx: 0, vy: 0 }
   const target = { x: 0, y: 0 }
+  // The player's strengths of each motion (liveStrengths), read again every frame so a slider shows at once.
+  let strength = liveStrengths(parts())
+  // Where the mouse last was and when (page pixels, ms): the people on the stage look at it while it moves, then
+  // go back to glancing about. Never on a touch screen (a finger is not somewhere to look).
+  const look = { x: 0, y: 0, at: 0 }
   const timing = { sum: 0, n: 0, over: 0 }
 
   function mode() {
@@ -152,10 +189,14 @@ export function createSpriteLive({ paused = () => false, setting = () => true, c
       if (event.pointerType !== 'mouse') return
       target.x = Math.max(-1, Math.min(1, event.clientX / innerWidth * 2 - 1))
       target.y = Math.max(-1, Math.min(1, event.clientY / innerHeight * 2 - 1))
+      look.x = event.clientX
+      look.y = event.clientY
+      look.at = performance.now()
     }, { passive: true })
     document.documentElement.addEventListener('pointerleave', () => {
       target.x = 0
       target.y = 0
+      look.at = 0
     })
     // Tilt from where the phone was held, the rest point following slowly: it answers moving, not holding at an angle.
     const onTilt = event => {
@@ -224,7 +265,10 @@ export function createSpriteLive({ paused = () => false, setting = () => true, c
       const band = blink ? eyeBand(drawn(image, sw * 2, sh * 2), drawn(blink, sw * 2, sh * 2), sw * 2, sh * 2, body.top) : null
       // Closed eyes the stage cannot find: never drawn, their canvases given back now (not when collected).
       if (!band) free(blink, half)
-      return { image, width, height, depth, mask, blink: band ? blink : null, half: band ? half : null, band, body, depthRef: depth ? meanDepth(depth, pixels, sw, sh) : 0.5, useG: mask ? hasGreen(mask) : 0 }
+      // The head turns about its middle: between the eyes when they were found, else the middle of its rows.
+      const head = { x: band ? (band.x0 + band.x1) / 2 : body.headX, y: body.headY, r: body.headR }
+      head.depth = depth ? meanDepth(depth, pixels, sw, sh, head) : 0.5
+      return { image, width, height, depth, mask, blink: band ? blink : null, half: band ? half : null, band, body, head, depthRef: depth ? meanDepth(depth, pixels, sw, sh) : 0.5, useG: mask ? hasGreen(mask) : 0 }
     })().catch(error => {
       console.warn('live sprite failed', error)
       return null
@@ -328,9 +372,17 @@ export function createSpriteLive({ paused = () => false, setting = () => true, c
     gl.uniform4f(u('u_band'), first.x0, first.y0, first.x1, first.y1)
     gl.uniform4f(u('u_band2'), second.x0, second.y0, second.x1, second.y1)
     gl.uniform4f(u('u_body'), layers.body.top, layers.body.shoulder, layers.body.waist, layers.body.axis)
+    gl.uniform3f(u('u_headAt'), layers.head.x, layers.head.y, layers.head.r)
+    gl.uniform1f(u('u_headRef'), layers.head.depth)
+    const still = () => ({ x: 0, y: 0, vx: 0, vy: 0 })
     return {
       canvas, gl, layers, tracks: tracks ?? createTracks(), visible: true, sized: false,
-      uniforms: { breath: u('u_breath'), lean: u('u_lean'), time: u('u_time'), shut: u('u_shut'), half: u('u_halfW'), ptr: u('u_ptr') },
+      // The head's springs: where it turns (x, y), its tilt (x), and the hair after it near the head and at the tips.
+      head: still(), tilt: still(), near: still(), far: still(), last: 0, rect: null, rectAt: 0,
+      uniforms: {
+        breath: u('u_breath'), shoulders: u('u_shoulders'), lean: u('u_lean'), time: u('u_time'), shut: u('u_shut'), half: u('u_halfW'), ptr: u('u_ptr'),
+        head: u('u_head'), hair: u('u_hair'), sway: u('u_sway'),
+      },
     }
   }
 
@@ -352,16 +404,46 @@ export function createSpriteLive({ paused = () => false, setting = () => true, c
     const { gl, uniforms } = item
     if (!item.sized) size(item)
     const state = item.tracks.at(now)
-    gl.uniform1f(uniforms.breath, state.breath)
-    gl.uniform1f(uniforms.lean, state.lean)
+    const dt = item.last ? (now - item.last) / 1000 : 0
+    item.last = now
+    steer(item, state, now, dt)
+    gl.uniform1f(uniforms.breath, state.breath * strength.breath)
+    gl.uniform1f(uniforms.shoulders, state.shoulders * strength.breath)
+    gl.uniform1f(uniforms.sway, strength.sway)
+    gl.uniform3f(uniforms.head, item.head.x, item.head.y, item.tilt.x)
+    gl.uniform4f(uniforms.hair, item.near.x, item.near.y, item.far.x, item.far.y)
+    gl.uniform1f(uniforms.lean, state.lean * strength.lean)
     gl.uniform1f(uniforms.time, state.time)
-    const eyes = blinkWeights(state.blink, Boolean(item.layers.half))
+    const eyes = blinkWeights(strength.blink ? state.blink : 0, Boolean(item.layers.half))
     gl.uniform1f(uniforms.shut, eyes.shut)
     gl.uniform1f(uniforms.half, eyes.half)
-    gl.uniform2f(uniforms.ptr, pointer.x, pointer.y)
+    gl.uniform2f(uniforms.ptr, pointer.x * strength.depth, pointer.y * strength.depth)
     gl.clearColor(0, 0, 0, 0)
     gl.clear(gl.COLOR_BUFFER_BIT)
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)
+  }
+
+  /**
+   * Where the head goes: toward the mouse while it moves (fading back over a few seconds after it stops), else
+   * where the person glances (the tracks); eased by a spring, and the hair after it by two that swing a little past.
+   */
+  function steer(item, state, now, dt) {
+    if (!item.rect || now - item.rectAt > 500) {
+      item.rect = item.canvas.getBoundingClientRect()
+      item.rectAt = now
+    }
+    const since = now - look.at
+    const attention = strength.look && fine && look.at && item.rect.width ? 1 - Math.min(1, Math.max(0, (since - 2500) / 2500)) : 0
+    const clamp = value => Math.max(-1, Math.min(1, value))
+    const lookX = attention ? clamp((look.x - (item.rect.left + item.rect.width * item.layers.head.x)) / (innerWidth * 0.3)) : 0
+    const lookY = attention ? clamp((look.y - (item.rect.top + item.rect.height * item.layers.head.y)) / (innerHeight * 0.45)) : 0
+    const w = attention * 0.85
+    const k = strength.head
+    const aim = { x: (state.head.x * 0.6 * (1 - w) + lookX * w) * k, y: (state.head.y * 0.5 * (1 - w) + lookY * 0.7 * w) * k }
+    item.head = springTo(item.head, aim, dt, 4.5)
+    item.tilt = springTo(item.tilt, { x: state.head.tilt * 0.6 * k + aim.x * 0.2, y: 0 }, dt, 4)
+    item.near = springTo(item.near, { x: item.head.x, y: item.tilt.x }, dt, 4.5, 0.45)
+    item.far = springTo(item.far, { x: item.head.x, y: item.tilt.x }, dt, 2.8, 0.35)
   }
 
   // ─── The loop ────────────────────────────────────────────────────
@@ -386,6 +468,7 @@ export function createSpriteLive({ paused = () => false, setting = () => true, c
     if (last) measure(now - last, interval)
     last = now
     pointer = springTo(pointer, target, dt)
+    strength = liveStrengths(parts())
     for (const item of items) {
       if (!item.canvas.isConnected) {
         release(item.canvas)
@@ -468,13 +551,17 @@ function free(...canvases) {
   }
 }
 
-/** The depth the body sits at (its mean where the figure is): what does not move when the view shifts. */
-function meanDepth(depth, pixels, width, height) {
+/**
+ * The depth the body sits at (its mean where the figure is): what does not move when the view shifts. With `within`
+ * ({ x, y, r } of the picture, r of its height): the mean inside that circle only (the head's own).
+ */
+function meanDepth(depth, pixels, width, height, within = null) {
   const values = drawn(depth, width, height)
   let sum = 0
   let n = 0
   for (let i = 0; i < width * height; i++) {
     if (pixels[i * 4 + 3] < 128) continue
+    if (within && Math.hypot((i % width) / height - within.x * width / height, Math.floor(i / width) / height - within.y) > within.r) continue
     sum += values[i * 4]
     n++
   }

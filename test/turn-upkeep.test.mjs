@@ -43,15 +43,21 @@ test('the turn\'s reminder names those blocks, and the update block after the ch
 const UPDATE = '<UpdateVariable>\n<JSONPatch>[{"op":"replace","path":"/体力","value":180}]</JSONPatch>\n</UpdateVariable>'
 const SCHEMA = "import { registerMvuSchema } from 'https://testingcf.jsdelivr.net/gh/StageDog/tavern_resource/dist/util/mvu_zod.js';\nexport const Schema = z.object({ 体力: z.coerce.number().transform(v => _.clamp(v, 0, 100)).prefault(50) });\n$(() => { registerMvuSchema(Schema); });"
 
-/** A provider that leaves the block out of the story; `fills` says what it answers when asked for it. */
-async function provider(t, { story = '她点点头。', fills = true } = {}) {
+const CHOICES = '<choices>\nA. 跟上去\nB. 叫住她\nC. 留在原地\nD. 回头看一眼\n</choices>'
+
+/**
+ * A provider that leaves the block out of the story; `fills` says what it answers when asked for it, `chooses` what it
+ * answers when asked for the choices (补写选项).
+ */
+async function provider(t, { story = '她点点头。', fills = true, chooses = CHOICES } = {}) {
   const asked = []
   const server = createServer(async (req, res) => {
     let body = ''
     for await (const chunk of req) body += chunk
     asked.push(body)
     const filling = /漏写/.test(body)
-    const text = filling ? (fills ? `好的。\n${UPDATE}` : '我不写。') : story
+    const choosing = !filling && /暂停扮演/.test(body)
+    const text = filling ? (fills ? `好的。\n${UPDATE}` : '我不写。') : choosing ? chooses : story
     res.writeHead(200, { 'content-type': 'text/event-stream' })
     res.write(`data: ${JSON.stringify({ model: 'm1', choices: [{ delta: { content: text }, finish_reason: 'stop' }] })}\n\n`)
     res.end('data: [DONE]\n\n')
@@ -72,7 +78,8 @@ async function app(t, fake, { settings = {}, helper = null, rules = null, initva
   await store.init()
   const made = normalizeProvider({ name: 'Fake', api: 'openai-completions', baseURL: fake.baseURL, apiKey: 'sk-test-1234567890abcd', models: [{ id: 'm1' }] })
   await store.saveProviders([made])
-  await store.saveSettings({ model: `${made.id}/m1`, subscription: 'off', ...settings })
+  // 自动补写选项 off unless a test turns it on: these replies leave the choices out, and the requests are counted.
+  await store.saveSettings({ model: `${made.id}/m1`, subscription: 'off', autoFillChoices: false, ...settings })
   const card = normalizeCard({
     spec: 'chara_card_v2',
     data: {
@@ -199,4 +206,40 @@ test('a state the schema rejects is marked on the reply until it is put right', 
   assert.match(still.path.at(-1).schemaProblem, /背包\.药水/)
   const fixed = await putState({ 体力: 80, 背包: { 药水: { 数量: 1 } } })
   assert.equal(fixed.path.at(-1).schemaProblem, undefined)
+})
+
+// 自动补写选项: a built-in preset's reply that ends without its choices gets them before the turn is done.
+const written = `她点点头。\n${UPDATE}`
+test('自动补写选项: a reply without its choices gets them, the story left as it is', async t => {
+  const fake = await provider(t, { story: written })
+  const { turn } = await app(t, fake, { settings: { autoFillChoices: true } })
+  const events = await turn()
+  assert.ok(events.some(e => e.type === 'choosing'))
+  assert.equal(events.some(e => e.type === 'filling'), false, 'the update block was there')
+  assert.equal(fake.asked.length, 2, 'the turn and the choices')
+  const tip = tipOf(events)
+  assert.equal(tip.text, '她点点头。', 'the story as it was')
+  assert.equal(tip.raw, `${written}
+
+${CHOICES}`, 'the choices after the update block')
+  assert.equal(tip.state.体力, 180, 'the variables as the reply set them')
+  assert.equal(tip.rewroteChoices.auto, true)
+})
+
+test('自动补写选项: off, or a reply that has them, asks nothing more; one that fails leaves the reply as it came', async t => {
+  const off = await provider(t, { story: written })
+  const events = await (await app(t, off, { settings: { autoFillChoices: false } })).turn()
+  assert.equal(events.some(e => e.type === 'choosing'), false)
+  assert.equal(off.asked.length, 1)
+
+  const has = await provider(t, { story: `她点点头。\n${CHOICES}\n${UPDATE}` })
+  await (await app(t, has, { settings: { autoFillChoices: true } })).turn()
+  assert.equal(has.asked.length, 1)
+
+  const refuses = await provider(t, { story: written, chooses: '我不写。' })
+  const failed = await (await app(t, refuses, { settings: { autoFillChoices: true } })).turn()
+  assert.ok(failed.some(e => e.type === 'choosing'))
+  const tip = tipOf(failed)
+  assert.equal(tip.raw, written)
+  assert.equal(tip.rewroteChoices, undefined)
 })

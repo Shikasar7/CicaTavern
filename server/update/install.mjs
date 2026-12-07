@@ -253,7 +253,7 @@ function olderThan(a, b) {
   return false
 }
 
-function isLink(file) {
+export function isLink(file) {
   try {
     return lstatSync(file).isSymbolicLink()
   } catch {
@@ -304,7 +304,7 @@ export async function pointFixed(target, link = fixedPath(target)) {
  * so one the user renamed (CicaTavern itself, say) gets nothing beside it.
  * → the link when it points here, else null.
  */
-export async function ensureFixed(root, version = installVersion(root)) {
+export async function ensureFixed(root, version = installVersion(root), { make = true } = {}) {
   root = canonical(root)
   if (!PACKAGE_NAME.test(path.basename(root))) return null
   const link = fixedPath(root)
@@ -313,6 +313,8 @@ export async function ensureFixed(root, version = installVersion(root)) {
   const stale = !now || !isInstall(now) || canonical(supersededBy(now)?.path ?? '') === root || olderThan(installVersion(now), version)
   if (now && !stale) return null
   if (!now && existsSync(link)) return null
+  // `make` false (the player deleted it): one that is there still follows, none is made.
+  if (!make && !isLink(link)) return null
   return pointFixed(root, link)
 }
 
@@ -328,10 +330,10 @@ export function fixedFor(dir) {
  * (made when missing beside a package folder), and one beside `from` that
  * pointed at it follows too. → the one beside `to` when it points there, else null.
  */
-export async function followFixed(from, to) {
+export async function followFixed(from, to, { make = true } = {}) {
   const beside = fixedPath(to)
   if (fixedPath(from) !== beside && canonical(fixedTarget(fixedPath(from)) ?? '') === canonical(from)) await pointFixed(to, fixedPath(from))
-  if (isLink(beside) || (!existsSync(beside) && PACKAGE_NAME.test(path.basename(canonical(to))))) await pointFixed(to, beside)
+  if (isLink(beside) || (make && !existsSync(beside) && PACKAGE_NAME.test(path.basename(canonical(to))))) await pointFixed(to, beside)
   return fixedFor(to)
 }
 

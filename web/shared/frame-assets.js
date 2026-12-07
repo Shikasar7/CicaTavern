@@ -11,12 +11,13 @@ const splitAliases = value => (Array.isArray(value) ? value : String(value ?? ''
 /**
  * What a chat's frames get of its card's pictures, small: { characters: [{ id, name, aliases, player?, sprite?,
  * expressions?: { smile: file }, outfits?: [{ id, name, file }] }], scenes: [{ id, name, aliases, file, at }],
- * cgs: [{ id, name, aliases, note?, pictures: [file] }], images: [{ name, file }] }. Only what has a picture (a
- * character is listed without one).
+ * cgs: [{ id, name, aliases, note?, pictures: [file] }], images: [{ name, file }], foes: [{ name, file }],
+ * skills: [{ name, file }] }. Only what has a picture (a character is listed without one).
  * @param parts - the card's 名册 (media.roster), its sprites.json as read (scenes.sprites), its scenes and CG groups,
- *   and its 界面图 ({ name: file }, server/card-images.mjs).
+ *   its 界面图 ({ name: file }, server/card-images.mjs), and its 游戏规则 as read (the pictures of its foes, 魔宠 and
+ *   形态 among them, and of its skills).
  */
-export function assetIndexOf({ roster = [], sprites = {}, expressions = {}, outfits = {}, scenes = [], groups = [], images = {} } = {}) {
+export function assetIndexOf({ roster = [], sprites = {}, expressions = {}, outfits = {}, scenes = [], groups = [], images = {}, game = null } = {}) {
   const characters = roster.filter(entry => entry?.id && entry.name).map(entry => {
     const out = { id: entry.id, name: entry.name, aliases: splitAliases(entry.aliases) }
     if (entry.player) out.player = true
@@ -35,6 +36,8 @@ export function assetIndexOf({ roster = [], sprites = {}, expressions = {}, outf
       pictures: group.pictures.map(picture => picture.file).filter(Boolean),
     })),
     images: imageList(images),
+    foes: Object.entries(game?.foes ?? {}).filter(([, foe]) => foe?.file).map(([name, foe]) => ({ name, file: foe.file })),
+    skills: Object.entries(game?.skillPictures ?? {}).filter(([, file]) => typeof file === 'string' && file).map(([name, file]) => ({ name, file })),
   }
 }
 
@@ -57,7 +60,10 @@ export function frameAssets(index, where, helpers) {
   const characters = Array.isArray(data.characters) ? data.characters : []
   const scenes = Array.isArray(data.scenes) ? data.scenes : []
   const cgs = Array.isArray(data.cgs) ? data.cgs : []
-  const images = Array.isArray(data.images) ? data.images.filter(item => item && typeof item.name === 'string' && item.file) : []
+  const pictures = list => (Array.isArray(list) ? list.filter(item => item && typeof item.name === 'string' && item.file) : [])
+  const images = pictures(data.images)
+  const foes = pictures(data.foes)
+  const skills = pictures(data.skills)
   const { normalize, match, faces } = helpers
   const url = (kind, file) => (file && where.cardId ? `${where.origin}/api/${kind}/${encodeURIComponent(where.cardId)}/${encodeURIComponent(file)}${where.key ? `?fk=${where.key}` : ''}` : '')
   const keysOf = item => [item.id, item.name, ...(item.aliases || [])].map(normalize).filter(Boolean)
@@ -87,8 +93,9 @@ export function frameAssets(index, where, helpers) {
   /**
    * One picture's address, '' when the card has none for it. One of: { sprite: a 名册 name, alias or id, expression?,
    * outfit? }, { scene: a place (matched as the visual novel matches places) }, { cg: a group's name, index? (from 0) },
-   * { image: a 界面图's name, exactly (spaces at the ends aside) }, { avatar: true }. A string is taken as a name: a
-   * character's 立绘, else a scene.
+   * { image: a 界面图's name, exactly (spaces at the ends aside) }, { foe: a foe's, 魔宠's or 形态's name in the
+   * 游戏规则 (its 图鉴 picture) }, { skill: a skill's name (its 技能特写) }, { avatar: true }. A string is taken as a
+   * name: a character's 立绘, else a scene.
    */
   function assetUrl(ask) {
     const q = typeof ask === 'string' ? { name: ask } : ask && typeof ask === 'object' ? ask : {}
@@ -110,6 +117,11 @@ export function frameAssets(index, where, helpers) {
       const want = String(q.image).trim()
       const found = want ? images.find(item => item.name === want) : null
       return found ? url('images', found.file) : ''
+    }
+    if (q.foe != null || q.skill != null) {
+      const want = String(q.foe ?? q.skill).trim()
+      const found = want ? (q.foe != null ? foes : skills).find(item => item.name === want) : null
+      return found ? url(q.foe != null ? 'foes' : 'skills', found.file) : ''
     }
     if (q.name != null) {
       const who = character(q.name)
@@ -135,6 +147,8 @@ export function frameAssets(index, where, helpers) {
       scenes: scenes.map(scene => ({ id: scene.id, name: scene.name, aliases: [...(scene.aliases || [])], url: url('scenes', scene.file) })),
       cgs: cgs.map(group => ({ id: group.id, name: group.name, aliases: [...(group.aliases || [])], note: group.note || '', pictures: group.pictures.map(file => url('cgs', file)) })),
       images: images.map(item => ({ name: item.name, url: url('images', item.file) })),
+      foes: foes.map(item => ({ name: item.name, url: url('foes', item.file) })),
+      skills: skills.map(item => ({ name: item.name, url: url('skills', item.file) })),
     }
   }
   return { assetUrl, assetIndex }

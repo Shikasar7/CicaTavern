@@ -11,7 +11,102 @@
 import { t } from '/i18n.js'
 import { VN_ID } from '/shared/basic.js'
 import { applyScripts, effectFlags, effectOf, isRegexFile, PLACEMENT, regexFromString, scriptsInFile, stScripts } from '/shared/regex.js'
-import { HTML_LIKE } from '/render.js'
+import { HTML_LIKE, regexTrust } from '/render.js'
+
+/**
+ * 从工坊装的正则集、预设或插件: whether what it builds runs its scripts (render.js regexTrust; 第五次复核 Q2). Trusted
+ * for the file installed: an update that brings another asks again. `changed` after the player turns it either way.
+ * Drawn as a small card (the player's ask, 2026-12-06): where it came from, one sentence, the button on the right.
+ * `scripts`: a 正则集's own; none of them writing a page (a code block or a page's tags), it mostly styles text. It is
+ * still offered for trust, as any other: the chat holds a page any workshop 正则集 changed (app.js replyDisplay, page by
+ * page), and one that only colours a word changes a card's page where that word is in it (the reviewer's 2, 3.0.0
+ * screenshots: 已安装 said 「不用信任」 while the chat held the page). What is said here is what the chat does.
+ * `unreviewed` (nobody reviewed it: from a third-party source or a file) asks before trusting it, `name` in the question,
+ * wherever the card is: 工坊 → 已安装 and the settings alike (the player's ask, 2026-12-06; the review the same day).
+ * `ask` replaces the question (tests). No, nothing changes.
+ */
+export function workshopTrustRow(el, key, print, changed = () => dispatchEvent(new Event('agentTavernTrustChanged')), { copies = 0, plugin = false, scripts = null, unreviewed = false, name = '', ask = null } = {}) {
+  // Asked whenever the file is not an official one the server knows (render.js regexTrust.reviewed): a third-party file,
+  // the regex copied out of one, or any while the server's marks are not read (the reviewer's 第 1、2 条, 2026-12-06).
+  // From a third-party source the player removed: asked in words that say so (第 4 条 on 838d06d).
+  ask = ask ?? (unreviewed || !regexTrust.reviewed(print) ? () => confirm(unreviewedTrustQuestion(name || (copies ? t`这些正则` : t`它`), plugin, regexTrust.gone(print))) : null)
+  const row = el('div', { class: 'prompt-field wide workshop-trust' })
+  const kind = plugin ? 'plugin' : copies ? 'copy' : key.startsWith('preset:') ? 'preset' : 'set'
+  const stylesOnly = Array.isArray(scripts) && scripts.length > 0 && !scripts.some(script => PAGE_WRITING.test(String(script?.replaceString ?? '')))
+  const draw = () => {
+    const trusted = regexTrust.trusted(key, print)
+    // Taken down as malicious, from a source not read now, or the server's marks not read: nothing to trust, whatever was kept.
+    const barred = regexTrust.held(print)
+    const turn = () => {
+      if (trusted) regexTrust.revoke(key)
+      else if (ask && !ask()) return
+      else regexTrust.trust(key, print)
+      draw()
+      changed()
+    }
+    // A plugin from the workshop: what it writes into a chat (regex, messages, variables) is held until trusted (专门复核 W1).
+    // `copies`: scripts here from one workshop file: copied or moved out of a 正则集, preset or card from the workshop, or
+    // brought by a card's 文件包 (第六次复核 T2, 第七次复核 U3).
+    const text = kind === 'plugin'
+      ? trusted ? t`你已信任这个插件：它写进对话的内容和你自己的一样。` : t`它写进对话的正则、消息和变量拼出的界面先不运行脚本。信任后和你自己的一样，更新后会再问。`
+      : kind === 'copy'
+        ? trusted ? t`这里有 ${copies} 条从工坊来的正则（复制、移过来的，或随工坊的卡带来的），你已信任：它们拼出或改过的界面照常运行脚本。` : t`这里有 ${copies} 条从工坊来的正则（复制、移过来的，或随工坊的卡带来的）：它们拼出或改过的界面不运行脚本，也不会自动连清单以外的地址。信任后和你自己导入的一样。`
+        : stylesOnly && !trusted ? t`它主要改文字的样式，不拼界面；但改到卡的界面里时，那个界面先不运行脚本。信任后和你自己导入的一样，更新后会再问。`
+          : trusted ? t`你已信任：它拼出或改过的界面照常运行脚本。` : t`它拼出或改过的界面先不运行脚本，也不会自动连清单以外的地址。信任后和你自己导入的一样，更新后会再问。`
+    const label = kind === 'plugin' ? t`信任这个插件` : kind === 'copy' ? t`信任这些正则` : kind === 'preset' ? t`信任这个预设的正则` : t`信任这个正则集`
+    if (barred) {
+      row.classList.toggle('trusted', false)
+      row.classList.toggle('quiet', false)
+      row.replaceChildren(...[
+        el('span', { class: 'workshop-trust-badge', text: t`工坊` }),
+        el('span', { class: 'workshop-trust-text', text: heldText(regexTrust.why(print)) }),
+        // The record of malicious files does not read: the player has it made again (rebuildTrustMarks).
+        regexTrust.why(print) === 'broken' ? el('span', { class: 'workshop-trust-actions' }, [el('button', { type: 'button', class: 'btn small', text: t`重新整理`, onclick: () => rebuildTrustMarks().then(draw, error => alert(error.message)) })]) : null,
+      ].filter(Boolean))
+      return
+    }
+    row.classList.toggle('trusted', trusted)
+    row.classList.toggle('quiet', false)
+    row.replaceChildren(...[
+      el('span', { class: 'workshop-trust-badge', text: t`工坊` }),
+      el('span', { class: 'workshop-trust-text', text }),
+      el('span', { class: 'workshop-trust-actions' }, trusted
+        ? [el('span', { class: 'workshop-trust-on', text: t`已信任` }), el('button', { type: 'button', class: 'btn small ghost', text: t`收回`, title: t`收回信任：它拼出或改过的界面又不运行脚本`, onclick: turn })]
+        : [el('button', { type: 'button', class: 'btn small primary', text: label, onclick: turn })]),
+    ].filter(Boolean))
+  }
+  draw()
+  return row
+}
+/** Why a file from the workshop is held now (render.js regexTrust.why), in a line. */
+export function heldText(why) {
+  if (why === 'unknown') return t`没能读到工坊的下架记录，暂时不能信任：它拼出或改过的界面先不运行脚本。`
+  if (why === 'broken') return t`安全记录损坏，工坊装的正则集、预设和插件先不能信任：它们拼出或改过的界面先不运行脚本。点「重新整理」按现在能查到的重建记录。`
+  if (why === 'blocked') return t`工坊把它标为恶意，不能信任：它拼出或改过的界面一直不运行脚本。`
+  if (why === 'adult') return t`成人内容已关闭：它来自成人源，拼出或改过的界面先不运行脚本。`
+  if (why === 'abyss') return t`深渊区已关闭：它来自深渊区，拼出或改过的界面先不运行脚本。在「源」里开启深渊区后恢复。`
+  return t`它来自的源的清单没读到，先关着：读到之前不能信任，它拼出或改过的界面先不运行脚本。`
+}
+
+/** 重新整理: the server's record of malicious files made again, and the page reads the marks again. */
+export async function rebuildTrustMarks() {
+  const res = await fetch('/api/workshop/trust-marks/rebuild', { method: 'POST', headers: { 'x-agent-tavern': '1' } })
+  // The record reads again already (another tab rebuilt it): the server says so, and it is not made again.
+  if (!res.ok) throw new Error((await res.json().catch(() => null))?.error || t`没能重新整理，稍后再试`)
+  regexTrust.setMarks(await res.json())
+  dispatchEvent(new Event('agentTavernWorkshopListed'))
+}
+
+/** The question before trusting what nobody reviewed (`gone`: from a third-party source the player removed). */
+export const unreviewedTrustQuestion = (name, plugin, gone = false) => gone
+  ? t`这个源已删除，信任前请确认：「${name}」没有经过官方审核，也查不到它后来有没有被下架。信任后，它拼出或改过的界面会运行脚本，写进对话的内容和你自己的一样。确定信任吗？`
+  : (plugin
+  ? t`「${name}」没有经过官方审核：没有人替你看过它的代码。信任后，它写进对话的内容和你自己的一样。确定信任吗？`
+  : t`「${name}」没有经过官方审核：没有人替你看过它的代码。信任后，它拼出或改过的界面会运行脚本。确定信任吗？`)
+
+// What writes a page (render.js segments: a code block, or a whole page's tags) rather than styling text.
+const PAGE_WRITING = /```|<(!doctype|html|head|body|script|iframe|canvas|form|link)\b/i
+
 import { matchesTerms, searchTerms } from '/books.js'
 
 const EFFECT_LABEL = { both: t`显示和发送都改`, display: t`只改显示`, prompt: t`只改发给模型的` }
@@ -420,6 +515,7 @@ export function initRegex({ api, el, toast, guard, saveFile, context, getCards, 
     $('regex-main').replaceChildren(...[
       el('div', { id: 'regex-headwrap' }, [headParts(place)]),
       place.kind === 'set' ? el('div', { class: 'book-panels' }, [settingsPanel(place.set), cardsPanel(place.set)]) : null,
+      ...copiedRows(place),
       el('div', { class: 'preset-tools' }, [
         place.scripts.length ? search : el('span', { class: 'regex-tools-gap' }),
         place.scripts.length ? el('button', { type: 'button', class: `btn small${state.picking ? ' primary' : ''}`, text: state.picking ? t`完成` : t`多选`, title: t`勾选几条，一起启用、停用、复制、移动、导出或删除`, onclick: togglePicking }) : null,
@@ -515,6 +611,13 @@ export function initRegex({ api, el, toast, guard, saveFile, context, getCards, 
 
   const field = (text, control, extra = '') => el('label', { class: `prompt-field${extra ? ` ${extra}` : ''}` }, [el('span', { text }), control])
 
+  /** For the scripts here copied out of the workshop's regex: trust or take it back, one row per file they came from. */
+  function copiedRows(place) {
+    const counts = new Map()
+    for (const script of place.scripts) if (script.workshopPrint) counts.set(script.workshopPrint, (counts.get(script.workshopPrint) ?? 0) + 1)
+    return [...counts].map(([print, copies]) => workshopTrustRow(el, `copy:${print}`, print, undefined, { copies }))
+  }
+
   function settingsPanel(set) {
     const name = el('input', { value: set.name, maxlength: '80', 'aria-label': t`名称` })
     name.addEventListener('change', guard(async () => {
@@ -533,6 +636,7 @@ export function initRegex({ api, el, toast, guard, saveFile, context, getCards, 
     return panel('settings', [el('span', { text: t`正则集的设置` }), el('span', { class: 'book-panel-sub', text: set.description?.trim() ? t`有备注` : '' })], [
       field(t`名称`, name),
       field(t`备注`, note, 'wide'),
+      set.workshop ? workshopTrustRow(el, `set:${set.id}`, set.workshopPrint, undefined, { scripts: set.scripts, unreviewed: set.workshopUnreviewed === true, name: set.name }) : null,
     ])
   }
 

@@ -1,0 +1,24 @@
+# CicaTavern
+
+> 用自己的模型 API 游玩 SillyTavern 角色卡的应用（Windows、Mac、安卓、手机浏览器）。AGPL-3.0。编程助手先读 AGENTS.md：给 CicaTavern 做内容去创作者工具包，改应用代码看 CONTRIBUTING.md。
+
+## 先读
+
+- [README.md](README.md): 这是什么、功能、快速开始（中文，英文折叠在里面；单独的英文版 README.en.md）
+- [AGENTS.md](AGENTS.md): 给编程助手：做内容和改代码分别去哪
+- [CONTRIBUTING.md](CONTRIBUTING.md): 提交代码前要知道的（许可证和额外授权）
+
+## 使用说明
+
+- [docs/guide.md](docs/guide.md): 使用说明：安装、更新、代理、配图、朗读、隐私等（英文 docs/guide.en.md）
+- [docs/help/overview.md](docs/help/overview.md): 帮助资料概览：平台、最新版本、下载、数据在哪
+- [docs/help/features.md](docs/help/features.md): 每个功能一节，标题后有编号 {#…}
+- [docs/help/errors.md](docs/help/errors.md): 用户能看到的报错：原文、原因、怎么解决
+- [docs/help/faq.md](docs/help/faq.md): 常见问题
+- [docs/help/versions.md](docs/help/versions.md): 每个版本改了什么
+
+## 给 CicaTavern 做内容
+
+- [创作者工具包](https://github.com/CicaTavern-Workshop/creator-kit): 教程、样板、格式说明、接口参考、检查和打包命令（国内镜像 https://cnb.cool/cicatavern/workshop/creator-kit）
+- [工具包的 AGENTS.md](https://github.com/CicaTavern-Workshop/creator-kit/blob/main/AGENTS.md): 编程助手做内容时的第一页
+- [工具包的 llms.txt](https://github.com/CicaTavern-Workshop/creator-kit/blob/main/llms.txt): 工具包全部文档的索引

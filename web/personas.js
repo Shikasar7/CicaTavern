@@ -85,6 +85,7 @@ export function initPersonas({ api, el, toast, guard, saveFile, getChat, getCard
     state.library = false
     await load(of)
     $('persona-library').hidden = of !== 'style'
+    $('persona-workshop').hidden = of !== 'style'
     const wanted = selectId ?? chatUses()?.id ?? list().defaultId
     state.selected = list().items.some(item => item.id === wanted) ? wanted : list().defaultId
     $('persona-title').textContent = kind().title

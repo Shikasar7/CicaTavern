@@ -317,6 +317,15 @@ export function openBag({ el, api, toast, chat: firstChat, tab: firstTab = 'self
     return el('span', { class: 'bag-effect bag-gear' }, growth.gearPickers({ el, name: thing.name, set, book, put }))
   }
 
+  /** 装备 / 卸下 the player's own, from the bag: as the 「角色」 page would, without going there. */
+  function wearButton(thing) {
+    const move = growth.wearMove(sheet(), book, thing.name)
+    if (!move) return null
+    if (move.op === 'unequip') return el('button', { type: 'button', class: 'btn small', text: t`卸下`, title: t`从${growth.PLACE_WORDS(book)[move.slot]}卸下来`, onclick: () => act({ op: 'unequip', slot: move.slot }) })
+    const title = !move.spare ? t`都在同伴身上，先在「队伍」页卸下来` : move.replaces ? t`换下「${move.replaces}」` : t`装到${growth.PLACE_WORDS(book)[move.slot]}`
+    return el('button', { type: 'button', class: 'btn small primary', text: t`装备`, disabled: !move.spare, title, onclick: () => act({ op: 'equip', name: thing.name, slot: move.slot }) })
+  }
+
   function thingRow(thing) {
     const effect = play.effectOf(book, thing.name)
     const usable = play.usableNow(effect)
@@ -332,9 +341,10 @@ export function openBag({ el, api, toast, chat: firstChat, tab: firstTab = 'self
         effect?.type === 'tame' ? el('span', { class: 'hint', text: t`打赢以后收服时用，成不成都会用掉` }) : null,
         effect?.type === play.TEACH ? el('span', { class: 'hint', text: t`用了就学会${said('skill', t`技能`)}「${effect.skill}」，${thing.name}用掉` }) : null,
         effect?.type === 'gear' ? gearPicker(thing) : null,
-        effect?.type === 'gear' ? el('span', { class: 'hint', text: grows() ? t`${growth.gearText(book, thing.name)}。在「角色」或「队伍」页装上。` : t`${growth.gearText(book, thing.name)}。这张卡的「成长」关着，装备不起作用。` }) : null,
+        effect?.type === 'gear' ? el('span', { class: 'hint', text: grows() ? t`${growth.gearText(book, thing.name)}。给同伴装上在「队伍」页。` : t`${growth.gearText(book, thing.name)}。这张卡的「成长」关着，装备不起作用。` }) : null,
       ]),
       el('div', { class: 'bag-actions' }, [
+        wearButton(thing),
         usable ? el('button', { type: 'button', class: 'btn small primary', text: t`使用`, disabled: full, title: full ? (effect.type === 'cure' ? t`现在没有要解除的状态` : effect.type === play.TEACH ? t`已经会「${effect.skill}」了` : t`已经是满的，用了也是浪费`) : '', onclick: () => act({ op: 'use', name: thing.name }) }) : null,
         el('button', { type: 'button', class: 'btn small', text: t`写进行动`, title: t`把它填进输入框，让故事里用上`, onclick: () => { dialog.close(); fill(t`使用${thing.name}`) } }),
         el('button', { type: 'button', class: 'btn small', text: '−', title: t`从背包里减一个`, 'aria-label': t`减少${thing.name}`, onclick: () => act({ op: 'lose', name: thing.name, count: 1 }) }),

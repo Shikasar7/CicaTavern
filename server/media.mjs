@@ -20,7 +20,7 @@ import { createHash, randomInt } from 'node:crypto'
 import { copyFile, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { inflateRawSync } from 'node:zlib'
 import path from 'node:path'
-import { DIRECT_HOSTS, complete, fetchBytes, googleRequest, isProviderRef, postJson, providerError, providerRequest, refLabel, resolveRef, unreadReply, withCode } from './providers.mjs'
+import { DIRECT_HOSTS, complete, fetchBytes, geminiSafety, googleRequest, isProviderRef, postJson, providerError, providerRequest, refLabel, resolveRef, unreadReply, withCode } from './providers.mjs'
 import { chatMaterial, cleanFrame, cleanLora, cleanRoster, cleanStrength, countTags, draftMaterial, flattenFrame, frameFormat, isFramePrompt, isRosterId, leadOf, naiCharacters, parseFrame, parseRosterChat, parseRosterDraft, parseWardrobeDraft, rosterBrief, rosterChatRequest, rosterDraftRequest, withSomeone, wardrobeDraftRequest } from './roster.mjs'
 import { httpError, newId } from './store.mjs'
 import { imageKind } from './appearance.mjs'
@@ -228,15 +228,22 @@ const MOSS_IMAGE = /^moss-image/i
 
 /**
  * The images API's answer format: gpt-image models always answer in base64 and
- * refuse to be asked; MOSS-Image answers only with a link (b64_json is refused)
+ * refuse to be asked, and take OpenAI's looser check (moderation: low, "less
+ * restrictive filtering"; a relay that refuses the field is asked without it,
+ * moderationRefused); MOSS-Image answers only with a link (b64_json is refused)
  * and puts a visible watermark on unless told not to.
  */
 export const imageFormat = model => {
   const name = String(model ?? '')
-  if (/^(openai\/)?(gpt-image|chatgpt-image)/i.test(name)) return {}
+  if (/^(openai\/)?(gpt-image|chatgpt-image)/i.test(name)) return { moderation: 'low' }
   if (MOSS_IMAGE.test(name)) return { response_format: 'url', output_watermark: { enabled: false } }
   return { response_format: 'b64_json' }
 }
+
+// A relay that does not know gpt-image's `moderation` field and says so; not a refusal by the check itself, which
+// names moderation too ("moderation_blocked").
+const MODERATION_FIELD = /(unknown|unrecognized|unsupported|unexpected|invalid|extra|not (supported|allowed|permitted)).{0,60}\bmoderation\b|\bmoderation\b.{0,60}(unknown|unrecognized|unsupported|unexpected|not (supported|allowed|permitted))/i
+export const moderationRefused = error => [400, 422].includes(error?.providerStatus) && MODERATION_FIELD.test(error?.message ?? '')
 
 /** Whether an images API model can take a reference picture (/images/edits). */
 export const editsImages = model => !MOSS_IMAGE.test(String(model ?? ''))
@@ -1876,15 +1883,17 @@ export function createMedia(store, { proxy = null, askInContext = null, novelai 
     // answers 400 or 422. Drawn square then (and from then on, for that model), not refused.
     const generate = async () => {
       try {
-        return await providerRequest(provider, '/images/generations', {
-          body: { model: media.imageModel, prompt, n: 1, size, ...imageFormat(media.imageModel) },
-          signal,
-          proxy: proxyNow(),
-        })
+        return await lessModeration(provider, media.imageModel, () =>
+          providerRequest(provider, '/images/generations', {
+            body: { model: media.imageModel, prompt, n: 1, size, ...formatFor(provider, media.imageModel) },
+            signal,
+            proxy: proxyNow(),
+          }),
+        )
       } catch (error) {
         if (size === PIXELS.openai.square || signal?.aborted || ![400, 422].includes(error.providerStatus) || REFUSAL.test(error.message ?? '')) throw error
         const square = await providerRequest(provider, '/images/generations', {
-          body: { model: media.imageModel, prompt, n: 1, size: PIXELS.openai.square, ...imageFormat(media.imageModel) },
+          body: { model: media.imageModel, prompt, n: 1, size: PIXELS.openai.square, ...formatFor(provider, media.imageModel) },
           signal,
           proxy: proxyNow(),
         }).catch(() => {
@@ -1956,6 +1965,23 @@ export function createMedia(store, { proxy = null, askInContext = null, novelai 
   // Images API models found this run to take no reference picture (provider|model), or only a square (provider|model|size).
   const cannotEdit = new Set()
   const squareOnly = new Set()
+  // …or to refuse gpt-image's `moderation` field (a relay that does not pass it on): asked without it from then on.
+  const noModeration = new Set()
+  const formatFor = (provider, model) => {
+    const { moderation, ...rest } = imageFormat(model)
+    return moderation && !noModeration.has(`${provider.id}|${model}`) ? { ...rest, moderation } : rest
+  }
+  /** `ask()` again without the moderation field when the answer was that the field is unknown. */
+  const lessModeration = async (provider, model, ask) => {
+    try {
+      return await ask()
+    } catch (error) {
+      const key = `${provider.id}|${model}`
+      if (!imageFormat(model).moderation || noModeration.has(key) || !moderationRefused(error)) throw error
+      noModeration.add(key)
+      return ask()
+    }
+  }
 
   /**
    * /images/edits with the avatar as reference. JSON with a data URL first
@@ -1965,16 +1991,18 @@ export function createMedia(store, { proxy = null, askInContext = null, novelai 
   async function editWithReference(provider, { model, prompt, size, reference }, signal) {
     const dataUrl = `data:${reference[0] === 0xff ? 'image/jpeg' : 'image/png'};base64,${reference.toString('base64')}`
     try {
-      return await providerRequest(provider, '/images/edits', {
-        body: { model, prompt, n: 1, size, ...imageFormat(model), image: { url: dataUrl } },
-        signal,
-        proxy: proxyNow(),
-      })
+      return await lessModeration(provider, model, () =>
+        providerRequest(provider, '/images/edits', {
+          body: { model, prompt, n: 1, size, ...formatFor(provider, model), image: { url: dataUrl } },
+          signal,
+          proxy: proxyNow(),
+        }),
+      )
     } catch (error) {
       const wantsForm = error.providerStatus === 415 || /multipart|form-data|image.+file|must be a file/i.test(error.message)
       if (!wantsForm || signal?.aborted) throw error
       return providerRequest(provider, '/images/edits', {
-        body: multipart({ model, prompt, n: '1', size, ...imageFormat(model), image: { buffer: reference, filename: 'reference.png', type: 'image/png' } }),
+        body: multipart({ model, prompt, n: '1', size, ...formatFor(provider, model), image: { buffer: reference, filename: 'reference.png', type: 'image/png' } }),
         signal,
         proxy: proxyNow(),
       })
@@ -2036,7 +2064,7 @@ export function createMedia(store, { proxy = null, askInContext = null, novelai 
     }
     parts.push({ text: prompt })
     const ask = config => googleRequest(provider, `/models/${model}:generateContent`, {
-      body: { contents: [{ role: 'user', parts }], generationConfig: { responseModalities: ['TEXT', 'IMAGE'], ...config } },
+      body: { contents: [{ role: 'user', parts }], generationConfig: { responseModalities: ['TEXT', 'IMAGE'], ...config }, safetySettings: geminiSafety(provider) },
       signal,
       proxy: proxyNow(),
     })

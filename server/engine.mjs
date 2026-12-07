@@ -5,10 +5,10 @@
 // Other model references go to an optional backend passed in as `subscription`
 // (this machine's own install: server/subscription/); without one they are refused.
 import { readFile } from 'node:fs/promises'
-import { activePath, booksForCard, chatPicks, childrenOf, compactBlock, editMessage as editChatMessage, forgetDeleted, pathTo, playerOf, presetFor, scriptsOf, selectNode } from './chats.mjs'
+import { activePath, booksForCard, chatPicks, childrenOf, compactBlock, editMessage as editChatMessage, forgetDeleted, mountedInitWrites, pathTo, playerOf, presetFor, scriptsOf, selectNode } from './chats.mjs'
 import { hasPrefixRules, renderPresetTailParts } from './presets.mjs'
-import { asksChoices, asksNoNotes, asksSelfCheck, choicesInstruction, choicesRequest, extractChoices, lengthRule, replyScripts, withChoices } from './basic.mjs'
-import { DIRECT_CARD, VN_ID, BASIC_ID, FOLD_TAG, builtinOptions, choicesOf, isBuiltinPreset } from '../web/shared/basic.js'
+import { asksChoices, asksNoNotes, asksSelfCheck, choicesInstruction, continueLead, choicesRequest, extractChoices, lengthRule, replyScripts, withChoices } from './basic.mjs'
+import { DIRECT_CARD, VN_ID, BASIC_ID, FOLD_TAG, builtinOptions, choicesOf, isBuiltinPreset, otherChoices } from '../web/shared/basic.js'
 import { cleanReferences, referenceBlock } from './forge/references.mjs'
 import { appHelp, helpSystem, lookupLabel, lookupLine, lookupMark, lookupOf, MAX_LOOKUPS, retrieve, runLookup } from './help.mjs'
 import { ASK_TOKENS, callGate, callId, callKey, callMarks, keptStep, MAX_STEPS, nativeCall, nativeResult, resultBlock, SAME_CALL, toolCall, withSteps } from './tools/calls.mjs'
@@ -34,8 +34,8 @@ import { httpError, newId } from './store.mjs'
 import { deepConstantEntries, depthOf, dynamicEntries, initialState, inPrefix, isConstant, isInitvar, isPreprocessing, triggeredEntries } from './worldbook.mjs'
 import { depthWindow, PLACEMENT } from '../web/shared/regex.js'
 import { applyScripts } from './regex-guard.mjs'
-import { replaceVariableMacros } from '../web/shared/vars.js'
-import { decoratorsOf, hasEjs, hasTemplate, stripTemplates, templateSession } from './template.mjs'
+import { hasWriteMacros, replaceVariableMacros } from '../web/shared/vars.js'
+import { decoratorsOf, diffWrites, hasEjs, hasTemplate, stripTemplates } from './template.mjs'
 import { accumulatedDynamic, compactThreshold, dynamicMemory, planDynamic, stripDynamicText } from './dynamic.mjs'
 import { backNote, castNames, leftNote, presentState, returnedState } from './present.mjs'
 import { chatReasoning, complete, CONTEXT_FULL, isProviderRef, nativeTools, providerError, refLabel, resolveRef, streams, unreadReply, webSearchKind } from './providers.mjs'
@@ -423,6 +423,10 @@ export function createEngine(store, isolation, ledger = null, { subscription = n
     // the frozen prefix: everything the history used to carry is sent again.
     const newSession = Boolean(path[start].compaction) && opens
     if (newSession) forceFull = true
+    // A book mounted since the chat began starts its variables here (its [InitVar]), kept with the turn as the card's
+    // scripts' are, so the reply's update block finds them; the model is shown the variables again this turn.
+    const mounted = mountedInitWrites(books, applyWrites(parent.state ?? {}, startWrites), names)
+    if (mounted.length) startWrites = [...startWrites, ...mounted]
     // What the rules settle this turn is already so: the card's own lists show it. So is what the card's scripts set as it began.
     const state = applyWrites(parent.state ?? {}, [...startWrites, ...(rules?.writes ?? [])])
     const templateErrors = []
@@ -485,7 +489,7 @@ export function createEngine(store, isolation, ledger = null, { subscription = n
     const refreshState =
       !cardShowsState &&
       Object.keys(state).length > 0 &&
-      (userTurns === 0 || newSession || chat.stateDirty || (settings.stateRefreshEvery > 0 && userTurns % settings.stateRefreshEvery === 0))
+      (userTurns === 0 || newSession || chat.stateDirty || mounted.length > 0 || (settings.stateRefreshEvery > 0 && userTurns % settings.stateRefreshEvery === 0))
     // Prompt-side regex (e.g. hiding the status-bar placeholder or MVU blocks from the model).
     const opening = opens && !newSession ? applyScripts(path[0].text, scripts, { placement: PLACEMENT.AI_OUTPUT, target: 'prompt', depth: 0, macros }) : ''
     const promptInput = applyScripts(said, scripts, { placement: PLACEMENT.USER_INPUT, target: 'prompt', depth: 0, macros })
@@ -500,14 +504,19 @@ export function createEngine(store, isolation, ledger = null, { subscription = n
     // A keyword entry whose template (an @@if) printed nothing was not sent, so it is not recorded either.
     const sent = hits.map(hit => ({ ref: hit.ref, entry: hit.entry, item: render(hit.entry) })).filter(hit => hit.item.text)
     const deepConstant = atDepth ? deepConstantEntries(turnBooks).map(entry => ({ entry, item: render(entry) })).filter(hit => hit.item.text) : []
-    const note = card.depthPrompt && hasEjs(card.depthPrompt) ? templateText(session(), card.depthPrompt, templateErrors, msg`角色备注`) : card.depthPrompt
+    const templated = card.depthPrompt && hasEjs(card.depthPrompt) ? templateText(session(), card.depthPrompt, templateErrors, msg`角色备注`) : card.depthPrompt
+    const note = templated && hasWriteMacros(templated) ? session().variableMacros(templated) : templated
     const characterNote = note
       ? replaceMacros(replaceVariableMacros(note, templates.session ? templates.session.currentState() : state, templates.session ? templates.session.currentVariables() : { local: chat.frameVars ?? {}, global: settings.globalVars ?? {} }), names).trim()
       : ''
     const presetRender = text => (hasEjs(text) ? templateText(session(), text, templateErrors, msg`预设提示词`) : text)
+    // The preset's {{getglobalvar}} reads the app's variables as the turn's templates have left them; what its
+    // {{setglobalvar}} and the like write is saved with the turn (globalWrites).
+    const globalsBefore = templates.session ? templates.session.currentVariables().global : settings.globalVars ?? {}
     const presetParts = preset
-      ? renderPresetTailParts(preset, { card, persona: playerOf(card, persona, names.user), names, vars: chat.presetVars, input: promptInput, lastChar: seen.at(-1).display ?? seen.at(-1).text, render: presetRender })
+      ? renderPresetTailParts(preset, { card, persona: playerOf(card, persona, names.user), names, vars: chat.presetVars, globals: globalsBefore, input: promptInput, lastChar: seen.at(-1).display ?? seen.at(-1).text, render: presetRender })
       : { text: '', system: '', user: '' }
+    const presetGlobalWrites = presetParts.globals ? diffWrites(globalsBefore, presetParts.globals) : []
     // 预填 (the AI 助手 entries at the end, see renderPresetTailParts): sent as the reply's start where the model takes it
     // (turn time, prefillMessages), so the turn's message goes without them.
     const prefill = presetParts.prefill?.trim() ? presetParts.prefill : ''
@@ -599,7 +608,7 @@ export function createEngine(store, isolation, ledger = null, { subscription = n
       plot: plotText,
       guide: playing ? '' : guideBlock(chat.guide?.active, path),
       wear: wearBlock(chat, path, card.media?.roster),
-      reminder: [everyTurnReminder(chat.systemPrompt, books, { presetRules: hasPrefixRules(preset), mvu: usesMvu(card, books, preset), choices: asksChoices(chat), selfCheck: asksSelfCheck(chat), noNotes: asksNoNotes(preset, chat.systemPrompt), scripts, atDepth }), game?.reminder].filter(Boolean).join(''),
+      reminder: [preset?.builtin ? continueLead(chat, names.user, preset.options) : '', everyTurnReminder(chat.systemPrompt, books, { presetRules: hasPrefixRules(preset), mvu: usesMvu(card, books, preset), choices: asksChoices(chat), selfCheck: asksSelfCheck(chat), noNotes: asksNoNotes(preset, chat.systemPrompt), scripts, atDepth }), game?.reminder].filter(Boolean).join(''),
       marks,
       // 群聊显示 (plans/27): the chat draws who says what as bubbles; the names are the cast's (not the player).
       // 表情包 (server/stickers.mjs): the moods each one has a picture for, offered by name.
@@ -637,7 +646,7 @@ export function createEngine(store, isolation, ledger = null, { subscription = n
       // changes at the turn's start go first.
       templateWrites: [...startWrites, ...writes.message],
       localWrites: writes.local,
-      globalWrites: writes.global,
+      globalWrites: [...writes.global, ...presetGlobalWrites],
       // A new session holds no earlier <动态设定>, so the pile-up count restarts here.
       dynamicState: newSession ? { ...plan.state, compacted: true } : plan.state,
       shouldCompact: !forceFull && Boolean(renderedDynamic) && accumulatedDynamic(seen) >= compactThreshold(seen, settings.dynamicStrip),
@@ -801,7 +810,12 @@ export function createEngine(store, isolation, ledger = null, { subscription = n
         if (!chat.webSearch && prompt.endsWith(SEARCH_NOTE())) prompt = prompt.slice(0, -SEARCH_NOTE().length)
         // Its 聊天中 @深度 blocks went where they were for that turn only: this turn's own go in at their depth.
         prompt = takeDeep(prompt).text
-        return { role: 'user', content: index < stripBefore ? stripDynamicText(prompt) : prompt }
+        const content = index < stripBefore ? stripDynamicText(prompt) : prompt
+        // A player's line with nothing in it (an imported chat's empty one between a hidden round and the reply after
+        // it, a SillyTavern message that was a picture only): a stand-in, as for an empty reply below. Anthropic's and
+        // Gemini's own APIs refuse an empty message, and leaving it out would put two replies together and move the
+        // depth and cache marks, which count these messages one for one with the turns (the release check on 3e21182).
+        return { role: 'user', content: content.trim() ? content : '……' }
       }
       const reply = applyScripts(node.text, replyScripts(scripts, chat, node), { placement: PLACEMENT.AI_OUTPUT, target: 'prompt', depth: turns.length - index, macros })
       // 直连对话: what it did with tools before this reply goes ahead of it (at the end, so nothing here counts them).
@@ -980,7 +994,7 @@ export function createEngine(store, isolation, ledger = null, { subscription = n
    *   went, marked (api.truncated 'stopped' or 'broken'), and the result's `cut` says why. Without it such a turn fails whole.
    */
   /** @param files - 直连对话: what came with the message, as read for the page (forge/references.mjs). */
-  async function runTurn(chatId, { parentId, input, userNodeId, continueId = null, marks = false, game = null, files: attached = [] }, emit, { keepCut = false } = {}) {
+  async function runTurn(chatId, { parentId, input, userNodeId, continueId = null, marks = false, game = null, files: attached = [], by = null }, emit, { keepCut = false } = {}) {
     if (running.has(chatId)) throw httpError(409, msg`这个对话正在生成`)
     const abortController = new AbortController()
     running.set(chatId, abortController)
@@ -1462,6 +1476,8 @@ export function createEngine(store, isolation, ledger = null, { subscription = n
             ...(rules?.writes.length ? { gameWrites: rules.writes } : {}),
             ...(prepared.plotSet ? { plotSet: prepared.plotSet } : {}),
             ...(prepared.plotSent ? { plotSent: prepared.plotSent } : {}),
+            // Sent by a plugin from the workshop (/send, /trigger): what it put in is held as its (第十次复核 Y3).
+            ...([by].flat().filter(Boolean).length ? { pluginEdits: [...new Set([by].flat().filter(Boolean))].slice(0, 11) } : {}),
             sel: null,
             createdAt: now,
           }
@@ -1992,7 +2008,7 @@ export function createEngine(store, isolation, ledger = null, { subscription = n
       if (messages.at(-1)?.role === 'user') messages.at(-1).content += `\n\n${input || '继续。'}`
       else messages.push({ role: 'user', content: input || '继续。' })
       if (messages[0]?.role === 'assistant') messages.shift()
-      request = { system: chat.systemPrompt, messages, maxTokens }
+      request = { system: chat.systemPrompt, messages: withLead(chat, messages), maxTokens }
     }
     const started = Date.now()
     const result = await generateApi(target, request, signal, onText)
@@ -2074,6 +2090,16 @@ export function createEngine(store, isolation, ledger = null, { subscription = n
     return asksUpdate(chat, await store.getSettings())
   }
 
+  /**
+   * Whether the latest reply of a chat whose built-in preset asks for <choices> ended without them, as the page's
+   * 补写选项 tells it: none of its own and none in a card's own format (🩶探索选项🩶…), not stopped at a roll, not
+   * compacted. Once one reply goes without, models leave them out of the turns after it too.
+   */
+  function missesChoices(chat, node) {
+    if (!node || node.role !== 'assistant' || node.gate || node.compaction || node.id !== activePath(chat).at(-1)?.id || !asksChoices(chat)) return false
+    return !choicesOf(node.text).length && !otherChoices(String(node.display ?? node.text ?? '')).choices.length
+  }
+
   /** Whether the card's replies end in a variable update block. */
   async function asksUpdate(chat, settings) {
     const [card, preset] = await Promise.all([store.getCard(chat.cardId), presetFor(store, chat.presetId)])
@@ -2152,7 +2178,9 @@ export function createEngine(store, isolation, ledger = null, { subscription = n
         const ref = [settings.media?.helperModel, settings.model].find(r => isProviderRef(r))
         if (!ref) throw httpError(400, fixing ? msg`修好变量要用供应商的模型（这条回复不是供应商模型写的，借不了它的上下文）：在顶栏选一个供应商的模型，或在「配图与朗读」里选一个辅助模型` : msg`补写变量要用供应商的模型（这条回复不是供应商模型写的，借不了它的上下文）：在顶栏选一个供应商的模型，或在「配图与朗读」里选一个辅助模型`)
         const target = await targetFor(ref, settings)
-        const session = templateSession({ state: before, names: chat.names, books, messages: activePath(chat).filter(item => !item.deleted).map(item => ({ role: item.role, text: item.text ?? '' })) })
+        // The rules as the turn read them: with the chat's and the app's variables (a rule naming {{getglobalvar::难度}}).
+        // What their macros would write is not kept: this only reads them.
+        const session = await nodeTemplates(chat, node.id, before)
         let request
         try {
           const asked = { books, render: entry => renderEntry(entry, { state: before, names: chat.names, session }).text, state: before, reply: node.display ?? node.text, maxTokens: FILL_MAX_TOKENS }
@@ -2238,7 +2266,7 @@ export function createEngine(store, isolation, ledger = null, { subscription = n
    * (basic.mjs keepsChoices): the newest reply was never in a cached prefix, so nothing else changes.
    * @returns the chat.
    */
-  async function rewriteChoices(chatId, nodeId) {
+  async function rewriteChoices(chatId, nodeId, { auto = false } = {}) {
     if (running.has(chatId)) throw httpError(409, msg`正在生成，先停止`)
     const abortController = new AbortController()
     running.set(chatId, abortController)
@@ -2271,7 +2299,7 @@ export function createEngine(store, isolation, ledger = null, { subscription = n
         fresh.choicesKept ??= fresh.nodes[nodeId].createdAt
         const edit = editChatMessage(fresh, nodeId, withChoices(fresh.nodes[nodeId].text, block))
         if (edit.unchanged) return fresh
-        edit.node.rewroteChoices = { at: new Date().toISOString(), model: answer.model ?? null }
+        edit.node.rewroteChoices = { at: new Date().toISOString(), model: answer.model ?? null, ...(auto ? { auto: true } : {}) }
         if (subscription) await subscription.editTranscripts({ chat: fresh, node: edit.node, edit, path: activePath(fresh) })
         return store.saveChat(fresh)
       })
@@ -2593,6 +2621,7 @@ export function createEngine(store, isolation, ledger = null, { subscription = n
     cardScripts,
     cardWithSchema,
     rewriteChoices,
+    missesChoices,
     previewTurn,
     promptBreakdown,
     sortThings,

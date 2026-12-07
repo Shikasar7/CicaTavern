@@ -127,6 +127,29 @@ test('life the card keeps itself is the card\'s to say, and what growth would ha
   assert.ok(Math.abs(playerGrowth(sheet, bound).bonus.tough - 1.2) < 1e-9)
 })
 
+test('a card that keeps only how much life and energy is left still has the most raised by gear and levels', () => {
+  const ring = { type: 'gear', slot: 'charm', rarity: 'rare', effects: [{ id: 'energy', size: 'medium' }, { id: 'life', size: 'small' }] }
+  const rules = cleanRulebook({ ...RICH, energyName: '魔力', items: { 契约戒: ring }, bindings: { life: '主角.生命', energy: '主角.魔力', things: '主角.背包' } })
+  const state = { 主角: { 生命: 80, 魔力: 25, 背包: { 契约戒: { 数量: 1 } } } }
+  const plain = sheetOf(rules, null, state)
+  assert.equal(plain.maxEnergy, 30)
+  const { sheet: worn } = applyOps(plain, rules, [{ op: 'equip', name: '契约戒' }])
+  assert.equal(worn.maxEnergy, 36, 'the ring\'s +6 is in the most')
+  assert.ok(worn.maxLife > 100)
+  assert.equal(worn.energy, 25, 'how much is left is the card\'s')
+  assert.equal(worn.life, 80)
+  const read = sheetOf(rules, keptSheet(at(worn, 5)), state)
+  assert.equal(read.maxEnergy, 38, 'and a level\'s as well')
+  assert.equal(read.energy, 25)
+  assert.equal(sheetOf(rules, keptSheet(read), { 主角: { ...state.主角, 魔力: 50 } }).maxEnergy, 50, 'never below what the card says is left')
+  // In a fight a skill costs a share of the energy before growth, as on a card that keeps nothing.
+  assert.equal(playerGrowth(read, rules).bonus.spare, 8)
+  // Off again, the most comes down; what is left stays the card's.
+  const off = sheetOf(cleanRulebook({ ...rules, items: {} }), keptSheet(read), state)
+  assert.equal(off.maxEnergy, 32)
+  assert.equal(off.energy, 25)
+})
+
 test('天赋: one every three levels, three to choose from that stay the same, taken or passed over', () => {
   const sheet = sheetOf(RICH, null, {})
   assert.equal(perksOwed(sheet, RICH), 0)

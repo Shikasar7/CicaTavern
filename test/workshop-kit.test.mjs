@@ -1,0 +1,190 @@
+// 创作者工具包的检查和打包命令 (plans/35 第二节, 第四节第二期): scripts/creator-kit.mjs build makes one file of the
+// command and the app's checks. It carries no store, no author key, no backend; it imports nothing but Node's own
+// modules; it says of the same files what the app and the review say; its templates pass; what it packs, the app reads.
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { spawn } from 'node:child_process'
+import { builtinModules } from 'node:module'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { createApp } from '../server/http.mjs'
+import { buildTool, FORBIDDEN, LICENSE_ID, templates } from '../scripts/creator-kit.mjs'
+import { schemas } from '../scripts/creator-kit-spec.mjs'
+import { CHECK_CODES, checkItemFile } from '../server/workshop/checks.mjs'
+import { cardFileOfPack, checkCicapack } from '../server/workshop/publish.mjs'
+import { readModFile } from '../server/workshop/mods.mjs'
+import { SAMPLES, cardPng, json } from './fixtures/workshop-samples.mjs'
+
+const PACKAGE = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'))
+let built = null
+
+/** The tool, built once into a folder of its own (not the kit's). */
+async function tool(t) {
+  if (!built) {
+    const dir = await mkdtemp(path.join(tmpdir(), 'tavern-kit-'))
+    built = { dir, ...(await buildTool({ out: path.join(dir, 'tools', 'cica-workshop.mjs') })) }
+  }
+  return built
+}
+
+test.after(() => built && rm(built.dir, { recursive: true, force: true, maxRetries: 5 }))
+
+function run(file, args) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, [file, ...args], { stdio: ['ignore', 'pipe', 'pipe'] })
+    let out = ''
+    let err = ''
+    child.stdout.on('data', chunk => (out += chunk))
+    child.stderr.on('data', chunk => (err += chunk))
+    child.on('error', reject)
+    child.on('exit', code => resolve({ code, out, err }))
+  })
+}
+
+const report = async (file, args) => {
+  const done = await run(file, [...args, '--json'])
+  return { code: done.code, ...JSON.parse(done.out) }
+}
+
+test('the bundle: no store, author key, backend or language files; only Node\'s own modules; one file that says its version', async t => {
+  const { file, inputs } = await tool(t)
+  assert.deepEqual(inputs.filter(name => FORBIDDEN.some(re => re.test(name))), [])
+  for (const needed of ['server/workshop/checks.mjs', 'server/forge/check.mjs', 'scripts/creator-kit-shims/store.mjs']) assert.ok(inputs.includes(needed), needed)
+  const text = await readFile(file, 'utf8')
+  // Not the 投稿 either (publish.mjs is in for its pack readers; its publisher, signing and sending stay out).
+  for (const word of ['createAuthorKey', 'createBackend', 'createStore', 'api.cicatavern.com', 'createPublisher', 'registerKey', 'author.sign']) assert.ok(!text.includes(word), word)
+  const imported = [...text.matchAll(/(?:^|\n)\s*import\s[^'"]*?from\s*["']([^"']+)["']/g), ...text.matchAll(/\bimport\(\s*["']([^"']+)["']\s*\)/g)].map(match => match[1])
+  assert.deepEqual(imported.filter(name => !name.startsWith('node:') && !builtinModules.includes(name)), [], 'Node\'s own modules only')
+  // The app's license: said at its top, its text beside it.
+  assert.match(text, /^#!\/usr\/bin\/env node\r?\n\/\/ SPDX-License-Identifier: AGPL-3\.0-only\r?\n/)
+  assert.equal(LICENSE_ID, PACKAGE.license)
+  assert.match(await readFile(path.join(path.dirname(file), 'LICENSE'), 'utf8'), /GNU AFFERO GENERAL PUBLIC LICENSE/)
+  const version = await run(file, ['version'])
+  assert.equal(version.code, 0)
+  assert.match(version.out, new RegExp(`CicaTavern ${PACKAGE.version.replace(/\./g, '\\.')}`))
+  // The schemas it carries are the spec's (scripts/creator-kit-spec.mjs).
+  const schema = await run(file, ['schema', 'plugin'])
+  assert.deepEqual(JSON.parse(schema.out), schemas().plugin)
+  assert.equal((await run(file, ['schema', 'nothing'])).code, 2)
+})
+
+test('the same files, the same findings: the tool and the shared checks (the app and the review use them too)', async t => {
+  const { file, dir } = await tool(t)
+  const at = path.join(dir, 'samples')
+  await mkdir(at, { recursive: true })
+  let i = 0
+  for (const sample of [...SAMPLES.good, ...SAMPLES.bad]) {
+    const where = path.join(at, `${i++}-${sample.name}`)
+    await writeFile(where, sample.data)
+    const said = await report(file, ['check', where, '--type', sample.type])
+    const expected = (await checkItemFile({ type: sample.type, name: sample.name, data: sample.data })).findings
+    const mine = said.findings.filter(found => !['schema-skipped', 'kit-outdated'].includes(found.code))
+    assert.deepEqual(mine.map(found => [found.code, found.level, found.message]), expected.map(found => [found.code, found.level, found.message]), `${sample.code ?? sample.type}`)
+    assert.equal(said.code, expected.some(found => found.level === 'error') ? 1 : 0, 'exit 1 on an error')
+    for (const found of said.findings) assert.ok(CHECK_CODES[found.code], `${found.code} is in the code table`)
+  }
+})
+
+test('every template: new, then check, no error; the kind found by itself', async t => {
+  const { file, dir } = await tool(t)
+  const { templates: all } = await templates()
+  assert.ok(Object.keys(all).length >= 10)
+  for (const name of Object.keys(all)) {
+    const to = path.join(dir, 'new', name)
+    const made = await run(file, ['new', name, to])
+    assert.equal(made.code, 0, made.err)
+    const said = await report(file, ['check', to])
+    assert.equal(said.errors, 0, `${name}: ${JSON.stringify(said.findings)}`)
+    assert.ok(said.type, name)
+  }
+  assert.equal((await run(file, ['new', 'card-basic', path.join(dir, 'new', 'card-basic')])).code, 2, 'not over a folder with files')
+})
+
+test('pack: a card folder with a picture → a 文件包 the app reads; a mod folder → a mod; files.json worked out, not written by hand', async t => {
+  const { file, dir } = await tool(t)
+  const card = path.join(dir, 'pack', 'tea-house')
+  await mkdir(path.join(card, 'images'), { recursive: true })
+  await writeFile(path.join(card, 'card.png'), cardPng('茶馆说书人'))
+  await writeFile(path.join(card, 'images', 'sign.png'), cardPng('招牌'))
+  await writeFile(path.join(card, 'files.json'), '{"by hand": true}')
+  await writeFile(path.join(card, '.DS_Store'), 'litter')
+  const packed = await report(file, ['pack', card])
+  assert.equal(packed.code, 0, JSON.stringify(packed.findings))
+  assert.equal(path.basename(packed.out), 'tea-house.cicapack')
+  const bytes = await readFile(packed.out)
+  await checkCicapack(bytes)
+  assert.equal(cardFileOfPack(bytes).name, 'card.png')
+  assert.ok(packed.notes.some(note => note.includes('cicatavern-pack.json')), 'says it wrote the smallest manifest')
+
+  const mod = path.join(dir, 'pack', 'more-tea')
+  await mkdir(mod, { recursive: true })
+  await writeFile(path.join(mod, 'mod.json'), json({ format: 'cicatavern-mod', version: 1, for: 'someone.tea-house', entries: { add: [{ keys: ['茶'], content: '茶是新的。', comment: '茶' }] } }))
+  const modPacked = await report(file, ['pack', mod, '--out', path.join(dir, 'pack', 'x.cicamod')])
+  assert.equal(modPacked.code, 0, JSON.stringify(modPacked.findings))
+  assert.equal((await readModFile(await readFile(path.join(dir, 'pack', 'x.cicamod')))).mod.for, 'someone.tea-house')
+})
+
+test('what the tool does not know: a newer format says to update the tool; an unknown file says to give --type; usage', async t => {
+  const { file, dir } = await tool(t)
+  const newer = path.join(dir, 'newer.json')
+  await writeFile(newer, json({ format: 'cicatavern-plugin', version: 2, name: '新的', scripts: [{ name: 'x', content: '1' }] }))
+  assert.ok((await report(file, ['check', newer])).findings.some(found => found.code === 'kit-outdated'))
+  const odd = path.join(dir, 'odd.json')
+  await writeFile(odd, json({ what: 'nothing' }))
+  const said = await report(file, ['check', odd])
+  assert.equal(said.findings[0].code, 'type-unknown')
+  assert.equal(said.code, 1)
+  const usage = await run(file, [])
+  assert.match(usage.out, /check <文件或文件夹>/)
+})
+
+test('the kit\'s own templates: packed by the tool, they come into the app as their tutorials say (@file put in, sources left out)', async t => {
+  const { file, dir } = await tool(t)
+  const kit = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'creator-kit', 'templates')
+  const dataRoot = await mkdtemp(path.join(tmpdir(), 'tavern-kit-app-'))
+  const app = createApp({ dataRoot, proxy: 'off', edition: 'release' })
+  const listening = await app.listen({ port: 0 })
+  t.after(async () => {
+    app.network.stop()
+    listening.closeAllConnections?.()
+    listening.close()
+    await rm(dataRoot, { recursive: true, force: true, maxRetries: 5 })
+  })
+  const root = `http://127.0.0.1:${listening.address().port}`
+  const call = async (pathname, body) => (await fetch(`${root}${pathname}`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-agent-tavern': '1' }, body: JSON.stringify(body) })).json()
+
+  // The card with its interface: a 文件包 the card picker takes, its @frame-ui entry the file's code.
+  const packed = await report(file, ['pack', path.join(kit, 'card-frame-ui'), '--out', path.join(dir, 'frame.cicapack')])
+  assert.equal(packed.code, 0, JSON.stringify(packed.findings))
+  assert.ok(packed.notes.some(note => note.includes('frame-ui.js')))
+  const bytes = await readFile(path.join(dir, 'frame.cicapack'))
+  const names = (await import('../web/shared/zip.js')).zipEntries(bytes).map(entry => entry.name)
+  assert.ok(!names.includes('README.md') && !names.includes('frame-ui.js'), 'sources and notes left out')
+  const sent = await (await fetch(`${root}/api/card-packs`, { method: 'POST', headers: { 'content-type': 'application/zip', 'x-agent-tavern': '1' }, body: bytes })).json()
+  const card = await call('/api/cards/import', { pack: sent.pack })
+  const kept = JSON.parse(await readFile(path.join(dataRoot, 'cards', card.id, 'card.json'), 'utf8'))
+  const entry = kept.book.entries.find(one => /^@frame-ui/.test(one.comment))
+  assert.equal(entry.content.replace(/\r\n/g, '\n'), (await readFile(path.join(kit, 'card-frame-ui', 'frame-ui.js'), 'utf8')).replace(/\r\n/g, '\n'))
+
+  // The plugin: one JSON with its script and page put in, installed from a file.
+  const plugin = await report(file, ['pack', path.join(kit, 'plugin-panel'), '--out', path.join(dir, 'plugin.json')])
+  assert.equal(plugin.code, 0, JSON.stringify(plugin.findings))
+  const saved = await call('/api/plugins/import', { filename: 'plugin.json', data: (await readFile(path.join(dir, 'plugin.json'))).toString('base64') })
+  assert.equal(saved.name, '回合计数')
+  const json = JSON.parse(await readFile(path.join(dir, 'plugin.json'), 'utf8'))
+  assert.ok(!JSON.stringify(json).includes('@file '), 'nothing left to put in')
+  assert.equal(json.scripts[0].content.replace(/\r\n/g, '\n'), (await readFile(path.join(kit, 'plugin-panel', 'src', 'script.js'), 'utf8')).replace(/\r\n/g, '\n'))
+})
+
+test('@file reads only inside the folder', async t => {
+  const { file, dir } = await tool(t)
+  const at = path.join(dir, 'escape')
+  await mkdir(at, { recursive: true })
+  await writeFile(path.join(at, 'plugin.json'), json({ format: 'cicatavern-plugin', version: 1, name: '越界', scripts: [{ name: 'x', content: '@file ../secret.txt' }] }))
+  await writeFile(path.join(dir, 'secret.txt'), 'nope')
+  const done = await run(file, ['pack', at, '--json'])
+  assert.equal(done.code, 2)
+  assert.match(JSON.parse(done.out).error, /只能读文件夹里的文件/)
+})

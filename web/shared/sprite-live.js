@@ -45,6 +45,35 @@ export function sameShape(w, h, width, height) {
 }
 
 /**
+ * The parts of 立绘微动 a player can turn up, down or off: how strong each motion is (1 as made, 0.1–2) and whether
+ * it is on (`off` lists those turned off, their strength kept for turning them on again); `look` (the head follows
+ * the mouse) and `blink` only on or off.
+ */
+export const LIVE_PARTS = { breath: 1, head: 1, sway: 1, depth: 1, lean: 1, look: true, blink: true, off: [] }
+export const LIVE_LEVELS = ['breath', 'head', 'sway', 'depth', 'lean']
+
+/** A player's saved parts, cleaned: unknown keys dropped, strengths kept to 0.1–2, bad values the defaults. */
+export function cleanLiveParts(value) {
+  const given = value && typeof value === 'object' ? value : {}
+  const out = { ...LIVE_PARTS, off: [] }
+  for (const key of LIVE_LEVELS) {
+    const level = Number(given[key])
+    if (Number.isFinite(level)) out[key] = Math.round(Math.min(2, Math.max(0.1, level)) * 100) / 100
+  }
+  for (const key of ['look', 'blink']) if (typeof given[key] === 'boolean') out[key] = given[key]
+  if (Array.isArray(given.off)) out.off = LIVE_LEVELS.filter(key => given.off.includes(key))
+  return out
+}
+
+/** What the stage uses: each strength, 0 when turned off; look and blink as they are. */
+export function liveStrengths(value) {
+  const parts = cleanLiveParts(value)
+  const out = { look: parts.look, blink: parts.blink }
+  for (const key of LIVE_LEVELS) out[key] = parts.off.includes(key) ? 0 : parts[key]
+  return out
+}
+
+/**
  * How 立绘 move here: 'gl' (the shader, for pictures with extra pictures), 'css' (the whole picture breathes), 'off'.
  * @param env - { setting: the player's switch (default on), reduced: prefers-reduced-motion, webgl: a context could
  *   be made, saveData, battery: { level 0–1, charging } or null, memory: navigator.deviceMemory (GB) or undefined,
@@ -71,7 +100,8 @@ export function pictureMode(mode, live) {
  * shut, half shut again (a little longer: eyes open slower than they close), open; each change a short fade. ms.
  * Without a half-shut picture the half steps show the open eyes, so it is open → shut → open.
  */
-export const BLINK = { half: 60, shut: 80, again: 80, fade: 12 }
+// Lids close fast and open about twice as slowly (Trutoiu et al., "Modeling and Animating Eye Blinks", 2011).
+export const BLINK = { half: 55, shut: 75, again: 110, fade: 12 }
 export const BLINK_TOTAL = BLINK.half + BLINK.shut + BLINK.again + BLINK.fade
 /** Between two blinks of a double one. */
 export const DOUBLE_GAP = 140
@@ -117,25 +147,77 @@ export function nextBreath(random = Math.random) {
   return { length: Math.round(4000 + random() * 1500), depth: 0.85 + random() * 0.25 }
 }
 
-/** The breath `x` (0–1) through it: in over the first 42%, out over the rest; 0 at both ends, smooth there. */
+/**
+ * The breath `x` (0–1) through it: in over the first 38%, out until 86%, then a rest before the next one, as a breath
+ * at rest has (inhale, exhale, pause); 0 at both ends, smooth there.
+ */
 export function breathCurve(x) {
   if (!(x > 0) || x >= 1) return 0
-  const IN = 0.42
-  return x < IN ? 0.5 - 0.5 * Math.cos(Math.PI * x / IN) : 0.5 + 0.5 * Math.cos(Math.PI * (x - IN) / (1 - IN))
+  const IN = 0.38
+  const OUT = 0.86
+  if (x >= OUT) return 0
+  return x < IN ? 0.5 - 0.5 * Math.cos(Math.PI * x / IN) : 0.5 + 0.5 * Math.cos(Math.PI * (x - IN) / (OUT - IN))
+}
+
+/** The shoulders follow the chest this much later, ms: the ribs lift first. */
+export const SHOULDER_LAG = 220
+
+/**
+ * Where the head turns next while nobody draws its look, as a person standing glances about: { x, y, tilt } each
+ * -1–1 (mostly near the middle), held `hold` ms after a turn of `move` ms.
+ */
+export function nextGlance(random = Math.random) {
+  const clamp = (value, limit) => Math.max(-limit, Math.min(limit, value))
+  return {
+    x: clamp(0.45 * gauss(random), 1),
+    y: clamp(0.3 * gauss(random), 0.7),
+    tilt: clamp(0.5 * gauss(random), 1),
+    hold: Math.round(Math.min(9000, Math.max(1800, 3800 * Math.exp(0.45 * gauss(random))))),
+    move: Math.round(380 + random() * 320),
+  }
+}
+
+/** 0 → 1, flat at both ends (a turn that starts and stops gently). */
+function ease(t) {
+  const x = Math.min(1, Math.max(0, t))
+  return x * x * x * (x * (x * 6 - 15) + 10)
 }
 
 /**
  * The clocks of one person on stage. Their pictures share it, so another expression or outfit fading in keeps the
- * breath and the sway where they were. at(now ms) → { breath 0–~1.1, blink 0–1, lean -1–1, time s }.
+ * breath and the sway where they were. at(now ms) → { breath 0–~1.1, shoulders (the breath a moment later), head
+ * { x, y, tilt } each about -1–1 (where it glances), blink 0–1, lean -1–1, time s }.
  */
 export function createTracks(random = Math.random, start = 0) {
   let breath = { from: start - random() * 4000, ...nextBreath(random) }
+  let before = { from: breath.from - 4500, length: 4500, depth: 1 }
   let blink = { at: start + 1200 + random() * 3500, second: false }
+  let lastBlink = -Infinity
+  let glance = { from: start, prev: { x: 0, y: 0, tilt: 0 }, ...nextGlance(random) }
   const phase = random() * Math.PI * 2
   const phase2 = random() * Math.PI * 2
+  const phase3 = random() * Math.PI * 2
+  const breathAt = t => {
+    const one = t >= breath.from ? breath : before
+    return breathCurve((t - one.from) / one.length) * one.depth
+  }
   return {
     at(now) {
-      while (now >= breath.from + breath.length) breath = { from: breath.from + breath.length, ...nextBreath(random) }
+      while (now >= breath.from + breath.length) {
+        before = breath
+        breath = { from: breath.from + breath.length, ...nextBreath(random) }
+      }
+      while (now >= glance.from + glance.hold) {
+        const prev = { x: glance.x, y: glance.y, tilt: glance.tilt }
+        glance = { from: glance.from + glance.hold, prev, ...nextGlance(random) }
+        // A bigger turn of the head often comes with a blink (blinks go with shifts of gaze), if none was just now
+        // and the next is not about to come anyway; only for a turn happening now, not one caught up on.
+        const far = Math.abs(glance.x - prev.x) + Math.abs(glance.y - prev.y) > 0.45
+        if (far && now - glance.from < 100 && now < blink.at && blink.at - glance.from > 600 && glance.from - lastBlink > 1500 && random() < 0.6) {
+          blink = { at: glance.from + 40, second: false }
+        }
+      }
+      if (now >= blink.at) lastBlink = blink.at
       let closure = 0
       if (now >= blink.at) {
         const into = now - blink.at
@@ -147,8 +229,14 @@ export function createTracks(random = Math.random, start = 0) {
         }
       }
       const t = now / 1000
+      const turned = ease((now - glance.from) / glance.move)
+      const toward = key => glance.prev[key] + (glance[key] - glance.prev[key]) * turned
+      // Never quite still between glances: a slow drift of a few hundredths.
+      const drift = (rate, shift) => 0.06 * Math.sin(t * 2 * Math.PI * rate + shift)
       return {
-        breath: breathCurve((now - breath.from) / breath.length) * breath.depth,
+        breath: breathAt(now),
+        shoulders: breathAt(now - SHOULDER_LAG),
+        head: { x: toward('x') + drift(0.13, phase3), y: toward('y') + drift(0.09, phase), tilt: toward('tilt') + drift(0.07, phase2) },
         blink: closure,
         lean: 0.7 * Math.sin(t * 2 * Math.PI / 9.2 + phase) + 0.3 * Math.sin(t * 2 * Math.PI / 5.3 + phase2),
         time: t,
@@ -159,12 +247,13 @@ export function createTracks(random = Math.random, start = 0) {
 
 /**
  * A damped spring toward `target` (the pointer, the phone's tilt), so the picture eases after it instead of
- * jumping: { x, y, vx, vy } moved `dt` seconds, critically damped.
+ * jumping: { x, y, vx, vy } moved `dt` seconds; damping 1 is critically damped, less swings past and back (hair
+ * following the head).
  */
-export function springTo(state, target, dt, stiffness = 7) {
+export function springTo(state, target, dt, stiffness = 7, damping = 1) {
   const step = Math.min(0.05, Math.max(0, dt))
   const k = stiffness * stiffness
-  const c = 2 * stiffness
+  const c = 2 * damping * stiffness
   const ax = k * (target.x - state.x) - c * state.vx
   const ay = k * (target.y - state.y) - c * state.vy
   const vx = state.vx + ax * step
@@ -176,7 +265,9 @@ export function springTo(state, target, dt, stiffness = 7) {
 
 /**
  * Where the body breathes, from a cut-out's alpha: the figure's top, its shoulders (the first row after the head
- * clearly wider than the head) and its waist, each a fraction of the height, and the body's middle across.
+ * clearly wider than the head) and its waist, each a fraction of the height, and the body's middle across; and the
+ * head the stage turns: its middle across (headX, of the width), its middle down (headY) and how far it reaches
+ * (headR), of the height. The stage moves the head's middle across to the eyes when it finds them.
  * @param alpha - one byte a pixel (Uint8Array, width × height)
  */
 export function bodyRows(alpha, width, height) {
@@ -195,7 +286,7 @@ export function bodyRows(alpha, width, height) {
     sumN += n
   }
   let top = counts.findIndex(n => n > 0)
-  if (top < 0) return { top: 0, shoulder: 0.25, waist: 0.55, axis: 0.5 }
+  if (top < 0) return { top: 0, shoulder: 0.25, waist: 0.55, axis: 0.5, headX: 0.5, headY: 0.12, headR: 0.1 }
   let bottom = height - 1
   while (bottom > top && !counts[bottom]) bottom--
   const tall = bottom - top + 1
@@ -212,7 +303,24 @@ export function bodyRows(alpha, width, height) {
   const at = y => y / height
   const shoulderAt = Math.min(top + tall * 0.34, Math.max(top + tall * 0.1, shoulder < 0 ? top + tall * 0.22 : shoulder))
   const waistAt = Math.min(top + tall * 0.66, shoulderAt + (shoulderAt - top) * 1.25 + tall * 0.06)
-  return { top: at(top), shoulder: at(shoulderAt), waist: at(waistAt), axis: sumN ? sumX / sumN / width : 0.5 }
+  // The head's middle across: where its rows (as for its width) have their pixels, on average.
+  let headSum = 0
+  let headN = 0
+  for (let y = top + Math.round(tall * 0.03); y < top + Math.round(tall * 0.09); y++) {
+    for (let x = 0; x < width; x++) {
+      if (alpha[y * width + x] > 128) {
+        headSum += x
+        headN++
+      }
+    }
+  }
+  const axis = sumN ? sumX / sumN / width : 0.5
+  return {
+    top: at(top), shoulder: at(shoulderAt), waist: at(waistAt), axis,
+    headX: headN ? headSum / headN / width : axis,
+    headY: at(top + (shoulderAt - top) * 0.42),
+    headR: at((shoulderAt - top) * 0.5),
+  }
 }
 
 /**

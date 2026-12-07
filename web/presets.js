@@ -4,7 +4,8 @@
 // into every turn, so toggling those takes effect on the next message.
 import { t } from '/i18n.js'
 import { BASIC_ID, VN_ID, builtinKey } from '/shared/basic.js'
-import { runsOnPage } from '/shared/th-api.js'
+import { buttonLabels, runsOnPage } from '/shared/th-api.js'
+import { workshopTrustRow } from '/regex.js'
 import { basicField, fieldsOf, ownEntryName } from '/basic-options.js'
 
 // The built-in preset is '' in this list (the default setting); chats name it BASIC_ID. The visual novel
@@ -38,7 +39,7 @@ export function scriptWhere(item) {
   else if (item.kind === 'upkeep') parts.push(t`管 SillyTavern 设置的小工具，这里用不上`)
   else if (item.kind === 'updater') parts.push(t`检查作者更新的工具，这里不运行`)
   else parts.push(t`变量规则，这里以角色卡的为准，不运行`)
-  if (item.buttons?.length) parts.push(t`按钮：${item.buttons.join(t`、`)}`)
+  if (item.buttons?.length) parts.push(t`按钮：${buttonLabels(item.buttons).join(t`、`)}`)
   if (item.uses?.includes('model')) parts.push(t`自己调用模型要你允许`)
   if (item.stPage) parts.push(t`改 SillyTavern 自己页面（消息列表、菜单）的部分不起作用`)
   if (item.stRequest) parts.push(t`改 SillyTavern 组装和发出请求的部分（当前预设的设置、工具调用、拦截请求）不起作用：这里的请求由程序在后台发。它因此每次都弹提示的话，可以关掉它，预设的提示词照常用`)
@@ -204,6 +205,8 @@ export function initPresets({ api, el, toast, guard, saveFile, getChat, isGenera
         el('h3', { class: 'preset-title', text: detail.name }),
         el('div', { class: 'preset-meta', text: meta.join(t`。`) + t`。` }),
         actions,
+        // From the workshop: whether what its regex builds runs (第五次复核 Q2).
+        detail.workshop && detail.regexScripts ? workshopTrustRow(el, `preset:${detail.id}`, detail.workshopPrint, undefined, { unreviewed: detail.workshopUnreviewed === true, name: detail.name }) : null,
       ]),
       applyBar,
     ]

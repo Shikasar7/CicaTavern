@@ -174,8 +174,49 @@ test('the sheet follows the marks, and never changes the one it was given', () =
   assert.equal(settleReply(start, replyMarks('【受伤|重】【受伤|重】【受伤|重】')).life, 1, 'only a fight brings the player down')
   assert.equal(settleReply(start, replyMarks('【恢复|重】')).life, 100)
   assert.equal(settleReply({ ...start, life: 40 }, replyMarks('【恢复|轻】')).life, 50)
+  assert.equal(settleReply({ ...start, life: 10 }, replyMarks('【恢复|满】')).life, 100, '满 is all of it')
   assert.equal(sheetOnPath([{ game: start }, {}, {}]), start, 'a reply without one: the story carries on from the last')
+})
+
+test('【受伤】 and 【恢复】 may name one of the party, the party, or everyone', () => {
+  assert.deepEqual(replyMarks('【恢复|满|三尾惑音狐】【受伤|中|全队】【恢复|同伴|重】【受伤|满|玩家】'), [
+    { kind: 'heal', size: 'full', who: '三尾惑音狐' },
+    { kind: 'hurt', size: 'medium', who: 'all' },
+    { kind: 'heal', size: 'heavy', who: 'party' },
+    { kind: 'hurt', size: 'heavy' },
+  ])
+  const pet = (name, life, extra = {}) => ({ name, life, maxLife: 120, energy: 10, maxEnergy: 10, skills: [], ...extra })
+  const start = { ...startSheet({}), life: 40, party: [pet('三尾惑音狐', 30, { form: '三尾惑音狐' }), pet('狂暴大地熊', 60), pet('瘴棘暴兽', 90)] }
+  const lives = sheet => [sheet.life, ...sheet.party.map(member => member.life)]
+  assert.deepEqual(lives(settleReply(start, replyMarks('【恢复|满|全队】'))), [100, 120, 120, 120], 'the doctor saw to everyone')
+  assert.deepEqual(lives(settleReply(start, replyMarks('【恢复|满|同伴】'))), [40, 120, 120, 120], 'the party only')
+  assert.deepEqual(lives(settleReply(start, replyMarks('【恢复|重|狂暴大地熊】'))), [40, 30, 120, 90], 'one of them')
+  assert.deepEqual(lives(settleReply(start, replyMarks('【受伤|重|瘴棘暴兽】【受伤|重|瘴棘暴兽】【受伤|重|瘴棘暴兽】'))), [40, 30, 60, 1], 'the story leaves them standing')
+  assert.deepEqual(lives(settleReply(start, replyMarks('【恢复|满|路过的猫】'))), [40, 30, 60, 90], 'one who is not with them: nothing')
+  assert.deepEqual(lives(settleReply(start, replyMarks('【恢复|满|全队】'), { bound: ['life'] })), [40, 120, 120, 120], 'a card that keeps the player\'s life: the party\'s still counts')
+  assert.deepEqual(lives(settleReply(start, replyMarks('【恢复|满】'), { bound: ['life'] })), [40, 30, 60, 90])
+  assert.deepEqual(lives(settleReply(start, replyMarks('【恢复|满|全队】'), { fought: true })), [40, 30, 60, 90], 'a fight just settled them')
   assert.equal(sheetOnPath([{}, {}]), null)
+})
+
+test('【恢复】 brings back a companion\'s 气力 by whatever the world calls it, and 满 brings back both', () => {
+  assert.deepEqual(replyMarks('【恢复|中|三尾惑音狐|魔力】【恢复|气力|重|全队】【受伤|轻|同伴|法力】'), [
+    { kind: 'heal', size: 'medium', who: '三尾惑音狐', what: 'energy' },
+    { kind: 'heal', size: 'heavy', who: 'all', what: 'energy' },
+    { kind: 'hurt', size: 'light', who: 'party', what: 'energy' },
+  ])
+  const pet = (name, life, energy) => ({ name, life, maxLife: 120, energy, maxEnergy: 20, skills: [] })
+  const start = { ...startSheet({}), life: 40, energy: 2, party: [pet('三尾惑音狐', 30, 0), pet('狂暴大地熊', 60, 4)] }
+  const both = sheet => [[sheet.life, sheet.energy], ...sheet.party.map(member => [member.life, member.energy])]
+  assert.deepEqual(both(settleReply(start, replyMarks('【恢复|中|三尾惑音狐|魔力】'))), [[40, 2], [30, 5], [60, 4]], '魔力 only, and only hers')
+  assert.deepEqual(both(settleReply(start, replyMarks('【恢复|满|三尾惑音狐】'))), [[40, 2], [120, 20], [60, 4]], 'made whole: life and 魔力')
+  assert.deepEqual(both(settleReply(start, replyMarks('【恢复|重|狂暴大地熊】'))), [[40, 2], [30, 0], [120, 4]], 'not whole: life only, as before')
+  assert.deepEqual(both(settleReply(start, replyMarks('【受伤|满|同伴|魔力】'))), [[40, 2], [30, 0], [60, 0]], 'drained, never below none')
+  // A card that keeps the player's life and 魔力 itself: the party's still count, the player's are the card's.
+  const kept = settleReply(start, replyMarks('【恢复|满|全队】【恢复|重|魔力】'), { bound: ['life', 'energy'] })
+  assert.deepEqual(both(kept), [[40, 2], [120, 20], [120, 20]])
+  // One that keeps only the life: 满 still brings back the player's 魔力.
+  assert.deepEqual(both(settleReply(start, replyMarks('【恢复|满】'), { bound: ['life'] }))[0], [40, start.maxEnergy])
 })
 
 const FAIL = Symbol.for('fail').description
@@ -213,7 +254,7 @@ async function tavern(t, replies) {
     }
   }
   const provider = (await call('/api/providers', { name: '本机', api: 'openai-completions', baseURL: `http://127.0.0.1:${model.address().port}/v1`, apiKey: 'x', models: ['writer'] })).body
-  await call('/api/settings', { model: `${provider.id}/writer` }, 'PUT')
+  await call('/api/settings', { model: `${provider.id}/writer`, autoFillChoices: false }, 'PUT')
   const file = Buffer.from(JSON.stringify({ spec: 'chara_card_v2', data: { name: '林青禾', description: '茶馆掌柜', first_mes: '欢迎光临。' } })).toString('base64')
   const card = (await call('/api/cards/import', { filename: 'c.json', data: file })).body
   const newChat = async () => (await call('/api/chats', { cardId: card.id })).body

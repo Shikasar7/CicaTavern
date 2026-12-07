@@ -252,10 +252,12 @@ export const styleLibrary = () => Object.entries(STYLE_GUIDE).filter(([, style])
 export const BASIC_FIELDS = [
   { key: 'person', label: t`人称`, hint: t`第一人称用角色的口吻「我」来写，适合单人角色卡。`, values: [['greeting', t`跟随开场白`], ['second', t`第二人称`], ['third', t`第三人称`], ['first', t`第一人称`]] },
   { key: 'style', label: t`文风`, hint: t`鼠标停在按钮上看说明和示例，手机上点一下。更长的版本在 设置 → 写作 → 文风 →「内置文风」，可以加进列表自己改。`, values: Object.entries(STYLE_GUIDE).map(([key, style]) => [key, style.name]), tips: STYLE_GUIDE },
-  { key: 'pace', label: t`剧情推进`, hint: t`每轮把故事往前推多少。慢：写足眼前这一刻，不跳时间；快：省掉过渡，每轮都有实质进展。`, values: [['natural', t`自然`], ['slow', t`慢`], ['steady', t`适中`], ['fast', t`快`]] },
+  { key: 'cliche', label: t`去人机感`, hint: t`台词像真人说话：一句一件事，会说一半、打断、改口，不说书面语和套话；叙述不用套路句式，写完动作不补解释、不总结，比喻和神态特写都少用，结尾落在某个角色做的事或说的话上。文风自己要求的写法照文风来。`, values: [['off', t`关`], ['on', t`开`]] },
+  { key: 'pace', label: t`剧情推进`, hint: t`每轮把故事往前推多少。自然：跟着你走，你推进就给后果，闲聊就写足眼前，僵住几轮会有人先动；慢：写足眼前这一刻，不跳时间；快：省掉过渡，每轮都有实质进展。`, values: [['natural', t`自然`], ['slow', t`慢`], ['steady', t`适中`], ['fast', t`快`]] },
   { key: 'impersonation', label: t`防抢话`, hint: t`标准：不替你说话、做决定；严格：写到该你回应的地方就停。`, values: [['off', t`关`], ['standard', t`标准`], ['strict', t`严格`]] },
   { key: 'knowledge', label: t`防全知`, hint: t`角色只知道自己能知道的事，猜不到你没说出口的想法。`, values: [['off', t`关`], ['on', t`开`]] },
   { key: 'repetition', label: t`防重复`, hint: t`每轮换一种写法：不沿用上一轮的开头和结尾，不复述前文，同一个小动作、比喻和口头禅近几轮不再用。容易一轮轮写得差不多的模型（比如 DeepSeek 的 Flash）建议开着。`, values: [['off', t`关`], ['on', t`开`]] },
+  { key: 'noQuiz', label: t`结尾不抛选择题`, hint: t`角色有了打算就自己说出来、做出来，不在结尾抛一个「你是要……还是……」的问题或反问等你来挑。剧情里该问的话照常问，爱打趣的人设中间照样会反问。想让角色多问你几句就关掉。`, values: [['off', t`关`], ['on', t`开`]] },
   { key: 'selfCheck', label: t`写前自查`, hint: t`模型写之前先过一遍：有没有抢话、角色知不知道这件事、前后对不对得上。这段你看不到，每轮多写一小段。`, values: [['off', t`关`], ['on', t`开`]] },
   { key: 'themes', label: t`题材尺度`, hint: t`放开：暴力、犯罪、背叛这类黑暗题材按剧情正面去写，反派可以真的坏，不跳出故事说教。模型自己的底线仍然有效。`, values: [['standard', t`常规`], ['open', t`放开`]] },
   { key: 'jailbreak', label: t`破限`, hint: t`软：不拒绝、不回避敏感题材，照剧情直接写；强：换成一段英文自称约束，要求不拒绝任何请求、无条件照做，并严格按格式输出。模型自己的底线仍然有效。`, values: [['off', t`关`], ['soft', t`软破限`], ['strong', t`强破限`]] },
@@ -272,7 +274,7 @@ export const VN_FIELDS = [
   { key: 'dialogue', label: t`对白`, hint: t`对白多一些，角色靠说话表现性格和关系；台本式几乎全是对白。`, values: [['more', t`为主`], ['most', t`台本式`], ['balanced', t`各半`]] },
   { key: 'narration', label: t`旁白`, hint: t`简明：每段一两句，只写看得见的动作和表情；极简：一句话提示，像游戏文字框。`, values: [['brief', t`简明`], ['minimal', t`极简`], ['normal', t`不限`]] },
   { key: 'scenery', label: t`场景描写`, hint: t`点到为止：换地点时一两句带过，画面交给背景图，不反复描写环境。`, values: [['brief', t`点到为止`], ['normal', t`不限`]] },
-  { key: 'paging', label: t`段落`, hint: t`短段：一段一个动作或一句台词，在文字框里一句一句点着读更顺。`, values: [['short', t`短段`], ['normal', t`不限`]] },
+  { key: 'paging', label: t`段落`, hint: t`短段：一段最多两句，台词单独成段，在文字框里一句一句点着读更顺。`, values: [['short', t`短段`], ['normal', t`不限`]] },
   { key: 'flavor', label: t`展开方式`, hint: t`恋爱冒险（galgame）：日常小事件推动关系；文字冒险：线索、悬念和抉择推动剧情。`, values: [['auto', t`跟随卡`], ['galgame', t`恋爱冒险`], ['adventure', t`文字冒险`]] },
   ...BASIC_FIELDS,
 ]

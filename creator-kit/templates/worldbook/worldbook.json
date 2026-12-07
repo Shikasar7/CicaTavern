@@ -1,0 +1,14 @@
+{
+  "name": "北境设定集",
+  "entries": {
+    "0": {
+      "uid": 0,
+      "key": [
+        "北境"
+      ],
+      "content": "北境常年下雪，城墙是黑石砌的。",
+      "comment": "北境",
+      "constant": false
+    }
+  }
+}

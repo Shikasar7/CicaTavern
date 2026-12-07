@@ -1,0 +1,74 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://cicatavern.com/creator-kit/schema/worldbook.schema.json",
+  "title": "CicaTavern 世界书",
+  "description": "worldbook.json",
+  "type": "object",
+  "properties": {
+    "name": {
+      "description": "书名",
+      "type": "string"
+    },
+    "entries": {
+      "description": "条目：编号 → 条目",
+      "type": "object",
+      "additionalProperties": {
+        "description": "一个条目（SillyTavern 的格式）",
+        "type": "object",
+        "properties": {
+          "uid": {
+            "description": "编号，同一本书里不重复",
+            "type": "integer"
+          },
+          "key": {
+            "description": "关键词：对话里出现任意一个就用上这条",
+            "type": "array",
+            "items": {
+              "description": "关键词",
+              "type": "string"
+            }
+          },
+          "keysecondary": {
+            "description": "次要关键词（和 selective 一起用）",
+            "type": "array",
+            "items": {
+              "description": "关键词",
+              "type": "string"
+            }
+          },
+          "content": {
+            "description": "条目的内容，用上时放进提示词",
+            "type": "string"
+          },
+          "comment": {
+            "description": "标题，只给人看",
+            "type": "string"
+          },
+          "constant": {
+            "description": "常驻：不看关键词，一直用上",
+            "type": "boolean"
+          },
+          "disable": {
+            "description": "先关着",
+            "type": "boolean"
+          },
+          "order": {
+            "description": "排在第几（小的在前）",
+            "type": "integer"
+          },
+          "position": {
+            "description": "放在提示词的哪里（SillyTavern 的位置编号）",
+            "type": "integer"
+          },
+          "depth": {
+            "description": "插入的深度（position 为 4 时）",
+            "type": "integer"
+          }
+        }
+      }
+    }
+  },
+  "required": [
+    "entries"
+  ]
+}

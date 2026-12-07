@@ -2,8 +2,8 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { beyond, encounterSetup, fightResult, playedOut } from '../web/shared/game/encounter.js'
-import { BOND_AT, EFFECTS, GEAR_BUDGET, bondOf, bonusOf, cleanGear, cleanGrowth, gearAsk, gearOf, gearSortAsk, nextBondAt, practiceNeeds, slotByName } from '../web/shared/game/growth.js'
-import { applyOps, checkPractice, cleanKit, cleanOps, cleanRulebook, keptSheet, kitBook, settleReply, sheetOf } from '../web/shared/game/sheet.js'
+import { BOND_AT, EFFECTS, GEAR_BUDGET, bondOf, bonusOf, cleanGear, cleanGrowth, gearAsk, gearOf, gearSortAsk, nextBondAt, practiceNeeds, slotByName, wearMove } from '../web/shared/game/growth.js'
+import { applyOps, checkPractice, cleanKit, cleanOps, cleanRulebook, keptSheet, kitBook, settleReply, sheetOf, startSheet, wornOnArrival } from '../web/shared/game/sheet.js'
 import { replyMarks } from '../web/shared/game/marks.js'
 import { gamePrompt, parseThings, thingsRequest } from '../server/game.mjs'
 
@@ -94,8 +94,14 @@ test('装备 as a card keeps it: a slot, a rarity, effects within what it is rar
   assert.deepEqual(cleanOps([{ op: 'equip', name: '青锋剑' }, { op: 'equip', name: '铁甲', who: '阿青' }, { op: 'unequip', slot: 'weapon' }, { op: 'unequip', slot: 'hat' }, { op: 'equip' }]), [{ op: 'equip', name: '青锋剑' }, { op: 'equip', name: '铁甲', who: '阿青' }, { op: 'unequip', slot: 'weapon' }])
 })
 
+// A story whose player has taken everything off.
+const unworn = book => {
+  const { gear: _worn, ...bare } = startSheet(book)
+  return sheetOf(book, bare, {})
+}
+
 test('装备 put on and taken off: what it does is theirs while it is on', () => {
-  const sheet = sheetOf(GEARED, null, {})
+  const sheet = unworn(GEARED)
   const worn = applyOps(sheet, GEARED, [{ op: 'equip', name: '青锋剑' }, { op: 'equip', name: '铁甲', who: '阿青' }, { op: 'equip', name: '护身符' }, { op: 'equip', name: '护身符', who: '阿青' }])
   assert.equal(worn.ops.length, 4)
   assert.deepEqual(worn.sheet.gear, { weapon: '青锋剑', charm: '护身符' })
@@ -127,6 +133,50 @@ test('装备 put on and taken off: what it does is theirs while it is on', () =>
   const quiet = cleanRulebook({ ...GEARED, growth: undefined })
   assert.equal(applyOps(sheetOf(quiet, null, {}), quiet, [{ op: 'equip', name: '青锋剑' }]).ops.length, 0)
   assert.equal(bonusOf({ gear: { weapon: '青锋剑' } }, quiet).attack, 0)
+})
+
+test('装备: what the player starts with is on from the start, a second charm has a place of its own', () => {
+  const sheet = sheetOf(GEARED, null, {})
+  assert.deepEqual(sheet.gear, { weapon: '青锋剑', armour: '铁甲', charm: '护身符', charm2: '护身符' }, 'two of a charm: one in each place')
+  assert.equal(sheet.maxLife, 110, 'what it does is there at once')
+  assert.equal(sheetOf(cleanRulebook({ ...GEARED, growth: undefined }), null, {}).gear, undefined, 'with growth off nothing is worn')
+  // A second charm goes in the second place by itself while the first has another on; or where it is asked to go.
+  const charms = cleanRulebook({ ...GEARED, start: { things: [{ name: '护身符', count: 1 }, { name: '玉佩', count: 1 }] }, items: { ...GEARED.items, 玉佩: { type: 'gear', slot: 'charm', rarity: 'fine', effects: [{ id: 'energy', size: 'medium' }] } } })
+  const bare = unworn(charms)
+  const two = applyOps(bare, charms, [{ op: 'equip', name: '护身符' }, { op: 'equip', name: '玉佩' }])
+  assert.deepEqual(two.sheet.gear, { charm: '护身符', charm2: '玉佩' })
+  assert.deepEqual(applyOps(bare, charms, [{ op: 'equip', name: '玉佩', slot: 'charm2' }]).sheet.gear, { charm2: '玉佩' })
+  // Only one 玉佩: it cannot be in both places, and a sword has no place among the charms.
+  assert.equal(applyOps(two.sheet, charms, [{ op: 'equip', name: '玉佩', slot: 'charm' }]).ops.length, 0)
+  assert.deepEqual(applyOps(two.sheet, charms, [{ op: 'unequip', slot: 'charm2' }]).sheet.gear, { charm: '护身符' })
+  assert.deepEqual(cleanOps([{ op: 'equip', name: '玉佩', slot: 'charm2' }, { op: 'unequip', slot: 'charm2' }]), [{ op: 'equip', name: '玉佩', slot: 'charm2' }, { op: 'unequip', slot: 'charm2' }])
+  // Lost, it comes off from the second place as from the first.
+  assert.deepEqual(applyOps(two.sheet, charms, [{ op: 'lose', name: '玉佩', count: 1 }]).sheet.gear, { charm: '护身符' })
+})
+
+test('装备 that comes into the bag goes on where there is room, and one taken off stays off', () => {
+  const sheet = unworn(GEARED)
+  // Won (or picked in the opening): on at once, where its place is empty.
+  const found = applyOps(sheet, GEARED, [{ op: 'gain', name: '青锋剑', count: 1 }]).sheet
+  assert.deepEqual(found.gear, { weapon: '青锋剑' })
+  // A place that has something on keeps it.
+  const kept = wornOnArrival(found, { ...found, things: [...found.things, { name: '玄铁剑', count: 1 }] }, cleanRulebook({ ...GEARED, items: { ...GEARED.items, 玄铁剑: { type: 'gear', slot: 'weapon', rarity: 'common' } } }))
+  assert.deepEqual(kept.gear, { weapon: '青锋剑' })
+  // Taken off, it stays off while nothing new comes.
+  const off = applyOps(found, GEARED, [{ op: 'unequip', slot: 'weapon' }]).sheet
+  assert.equal(off.gear?.weapon, undefined)
+  assert.equal(applyOps(off, GEARED, [{ op: 'gain', name: '回春丹', count: 1 }]).sheet.gear?.weapon, undefined)
+  // 家传遗物 picked in the opening: the card's variables have the bag; the one given up comes off, the one picked goes on.
+  const bound = cleanRulebook({ ...GEARED, bindings: { things: '主角.背包' }, start: { things: [{ name: '护身符', count: 1 }] } })
+  const before = sheetOf(bound, null, { 主角: { 背包: { 护身符: { 数量: 1 } } } })
+  assert.deepEqual(before.gear, { charm: '护身符' })
+  const after = sheetOf(bound, keptSheet(before), { 主角: { 背包: { 青锋剑: { 数量: 1 } } } })
+  assert.deepEqual(wornOnArrival(before, after, bound).gear, { weapon: '青锋剑' })
+  assert.equal(wornOnArrival(before, after, cleanRulebook({ ...bound, growth: undefined })), after, 'with growth off nothing is put on')
+  // One charm swapped for two others in the same turn: the one that left comes off first, the new two take both places.
+  const rings = cleanRulebook({ ...bound, items: { ...GEARED.items, 玉佩: { type: 'gear', slot: 'charm', rarity: 'fine' }, 铜哨: { type: 'gear', slot: 'charm', rarity: 'common' } } })
+  const swapped = sheetOf(rings, keptSheet(before), { 主角: { 背包: { 玉佩: { 数量: 1 }, 铜哨: { 数量: 1 } } } })
+  assert.deepEqual(wornOnArrival(before, swapped, rings).gear, { charm: '玉佩', charm2: '铜哨' })
 })
 
 test('the model is told what is worn, a kit carries gear, and a helper may sort a thing as gear', () => {
@@ -204,4 +254,27 @@ test('a fight beyond the player can be left to the story, and the story is told 
   const told = battle => gamePrompt({ sheet, pausing: true, fights: true, battle }, []).text
   assert.match(told(left.battle), /硬打赢不了.*不要写成玩家打赢了/)
   assert.doesNotMatch(told({ over: 'story', foes: '妖王' }), /硬打赢不了/)
+})
+
+test('道具页的装备按钮: on where there is room, else in place of what is there; off when it is on', () => {
+  const sheet = unworn(GEARED)
+  assert.deepEqual(wearMove(sheet, GEARED, '青锋剑'), { op: 'equip', name: '青锋剑', slot: 'weapon', spare: true })
+  assert.equal(wearMove(sheet, GEARED, '回春丹'), null, 'not gear')
+  const worn = applyOps(sheet, GEARED, [{ op: 'equip', name: '青锋剑' }, { op: 'equip', name: '护身符' }]).sheet
+  assert.deepEqual(wearMove(worn, GEARED, '青锋剑'), { op: 'unequip', slot: 'weapon' })
+  assert.deepEqual(wearMove(worn, GEARED, '护身符'), { op: 'unequip', slot: 'charm' })
+  // Two charm places: a second charm goes in the second; both full, it takes the first one's place.
+  const ring = { ...GEARED, items: { ...GEARED.items, 玉佩: { type: 'gear', slot: 'charm', rarity: 'common', effects: [{ id: 'life', size: 'small' }] } } }
+  const more = { ...worn, things: [...worn.things, { name: '玉佩', count: 1 }] }
+  assert.deepEqual(wearMove(more, ring, '玉佩'), { op: 'equip', name: '玉佩', slot: 'charm2', spare: true })
+  const full = applyOps(more, ring, [{ op: 'equip', name: '玉佩', slot: 'charm2' }]).sheet
+  const sword = { ...full, gear: { ...full.gear }, things: [...full.things, { name: '铁剑', count: 1 }] }
+  const blades = { ...ring, items: { ...ring.items, 铁剑: { type: 'gear', slot: 'weapon', rarity: 'common', effects: [{ id: 'attack', size: 'small' }] } } }
+  const swap = wearMove(sword, blades, '铁剑')
+  assert.deepEqual(swap, { op: 'equip', name: '铁剑', slot: 'weapon', spare: true, replaces: '青锋剑' })
+  assert.equal(applyOps(sword, blades, [{ op: 'equip', name: swap.name, slot: swap.slot }]).sheet.gear.weapon, '铁剑')
+  // The one armour is on 阿青: nothing to spare for the player.
+  const given = applyOps(sheet, GEARED, [{ op: 'equip', name: '铁甲', who: '阿青' }]).sheet
+  assert.equal(wearMove(given, GEARED, '铁甲').spare, false)
+  assert.equal(wearMove(sheet, { ...GEARED, growth: 'off' }, '青锋剑'), null, 'a card that does not count growth')
 })

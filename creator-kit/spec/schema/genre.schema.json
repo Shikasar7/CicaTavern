@@ -1,0 +1,85 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://cicatavern.com/creator-kit/schema/genre.schema.json",
+  "title": "CicaTavern 题材包",
+  "description": "genre.json",
+  "type": "object",
+  "properties": {
+    "format": {
+      "description": "写 cicatavern-genre",
+      "type": "string",
+      "const": "cicatavern-genre"
+    },
+    "version": {
+      "description": "格式版本，写 1",
+      "type": "integer",
+      "const": 1
+    },
+    "name": {
+      "description": "题材包的名字",
+      "type": "string",
+      "maxLength": 80
+    },
+    "about": {
+      "description": "说明",
+      "type": "string",
+      "maxLength": 600
+    },
+    "pack": {
+      "description": "改哪些设置（至少一个有效的）",
+      "type": "object",
+      "properties": {
+        "energyName": {
+          "description": "「内力」改叫什么",
+          "type": "string"
+        },
+        "words": {
+          "description": "其他叫法：原来的说法 → 新的说法",
+          "type": "object"
+        },
+        "skills": {
+          "description": "开局的技能：技能名 → 种类",
+          "type": "object"
+        },
+        "types": {
+          "description": "属性克制",
+          "type": "object"
+        },
+        "forms": {
+          "description": "形态",
+          "type": "object"
+        },
+        "growth": {
+          "description": "养成",
+          "type": "object"
+        },
+        "look": {
+          "description": "外观风格",
+          "type": "string"
+        },
+        "lead": {
+          "description": "谁带队：self 或 command",
+          "type": "string",
+          "enum": [
+            "self",
+            "command"
+          ]
+        },
+        "tame": {
+          "description": "能不能收服",
+          "type": "boolean"
+        },
+        "level": {
+          "description": "规则的完整程度",
+          "type": "string"
+        }
+      }
+    }
+  },
+  "required": [
+    "format",
+    "version",
+    "name",
+    "pack"
+  ]
+}

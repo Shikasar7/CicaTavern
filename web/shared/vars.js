@@ -101,7 +101,8 @@ export function formatValue(value, indent = '') {
     .join('\n')
 }
 
-const VAR_MACRO = /\{\{\s*(get|format)_(message|chat|global)_variable::([^}]*?)\s*\}\}|\{\{\s*getvar::([^}]*?)\s*\}\}/gi
+// Group 4 SillyTavern's own {{getvar::…}} (the chat's variables), group 5 its {{getglobalvar::…}} (the app's).
+const VAR_MACRO = /\{\{\s*(get|format)_(message|chat|global)_variable::([^}]*?)\s*\}\}|\{\{\s*getvar::([^}]*?)\s*\}\}|\{\{\s*getglobalvar::([^}]*?)\s*\}\}/gi
 
 export function hasVariableMacros(text) {
   VAR_MACRO.lastIndex = 0
@@ -123,14 +124,163 @@ export function withoutMarks(value) {
  */
 export function replaceVariableMacros(text, state, { local = null, global = null } = {}) {
   const vars = variablesOf(state)
-  return String(text ?? '').replace(VAR_MACRO, (_, kind, scope, path, getvarPath) => {
+  return String(text ?? '').replace(VAR_MACRO, (_, kind, scope, path, getvarPath, globalName) => {
+    // {{getglobalvar}} reads the app's variables only, as in SillyTavern.
+    if (globalName !== undefined) return macroText(global ? getPath(global, globalName) : undefined)
     const where = getvarPath !== undefined || scope?.toLowerCase() === 'chat' ? local : scope?.toLowerCase() === 'global' ? global : null
     const own = where ? getPath(where, path ?? getvarPath) : undefined
     const value = own !== undefined ? own : getPath(vars, path ?? getvarPath)
     if (kind?.toLowerCase() === 'format') return formatValue(withoutMarks(value))
-    const v = unwrap(value)
-    return v === undefined || v === null ? '' : typeof v === 'object' ? JSON.stringify(withoutMarks(v)) : String(v)
+    return macroText(value)
   })
+}
+
+/** A variable as a macro writes it: nothing for none, a structure as JSON. */
+function macroText(value) {
+  const v = unwrap(value)
+  return v === undefined || v === null ? '' : typeof v === 'object' ? JSON.stringify(withoutMarks(v)) : String(v)
+}
+
+// ─── SillyTavern's variable macros that write ─────────────────────────────
+// {{setvar}}, {{addvar}}, {{incvar}}, {{decvar}}, {{hasvar}} / {{varexists}}, {{deletevar}} / {{flushvar}}, and the same
+// with `global` for the app's variables, as SillyTavern's macros/definitions/variable-macros.js has them: the chat's
+// variables (`local`) and the app's (`global`), written as a worldbook entry or a prompt renders.
+
+const WRITE_MACRO = /\{\{\s*(?:set|add|inc|dec|has|delete|flush)(?:global)?var::|\{\{\s*(?:var|globalvar)exists::/i
+const MACRO_BODY = /^\s*([A-Za-z]+)::([\s\S]*)$/
+// The braces spelled so: this file goes into the status bar a card takes to SillyTavern, where two of them in a row
+// would be read as a macro (server/forge/status-frame.mjs).
+const OPEN = '{'.repeat(2)
+const CLOSE = '}'.repeat(2)
+
+/** Whether a text holds a SillyTavern variable macro that writes or asks ({{setvar::…}}, {{incglobalvar::…}}…). */
+export function hasWriteMacros(text) {
+  return WRITE_MACRO.test(String(text ?? ''))
+}
+
+/** Whether a text depends on variables: a read ({{getvar}}, {{getglobalvar}}, the Tavern Helper forms) or a write. */
+export function hasAnyVariableMacros(text) {
+  return hasVariableMacros(text) || hasWriteMacros(text)
+}
+
+const numeric = value => typeof value === 'number' || (typeof value === 'string' && value.trim() !== '' && !Number.isNaN(Number(value)))
+
+/**
+ * SillyTavern's variable macros in a text that writes variables, the innermost first (so `{{setvar::a::{{getvar::b}}}}`
+ * sets what b holds), each run once, in the order they are written: a {{getvar}} after a {{setvar}} reads what it set,
+ * one before it what was there. A text that writes none is left as it is (replaceVariableMacros reads it).
+ * @param vars - { read(scope, name), write(scope, name, value) }: scope 'local' (the chat's) or 'global' (the app's);
+ *   a value of undefined deletes the variable.
+ */
+export function writeVariableMacros(text, vars) {
+  const source = String(text ?? '')
+  return hasWriteMacros(source) ? expandVariables(source, vars) : source
+}
+
+/** Left to right; a macro's arguments are expanded before it runs. Any other macro is left as written, its insides expanded. */
+function expandVariables(text, vars) {
+  let out = ''
+  let at = 0
+  while (at < text.length) {
+    const open = text.indexOf(OPEN, at)
+    if (open < 0) return out + text.slice(at)
+    out += text.slice(at, open)
+    let depth = 0
+    let close = -1
+    for (let i = open; i < text.length - 1; i++) {
+      const pair = text.slice(i, i + 2)
+      if (pair !== OPEN && pair !== CLOSE) continue
+      depth += pair === OPEN ? 1 : -1
+      i++
+      if (depth === 0) {
+        close = i + 1
+        break
+      }
+    }
+    // Unclosed: the rest stays as written.
+    if (close < 0) return out + text.slice(open)
+    const body = expandVariables(text.slice(open + 2, close - 2), vars)
+    const parts = MACRO_BODY.exec(body)
+    const result = parts ? variableMacro(parts[1], parts[2], vars) : undefined
+    out += result !== undefined ? result : `${OPEN}${body}${CLOSE}`
+    at = close
+  }
+  return out
+}
+
+/**
+ * One SillyTavern variable macro, by name ('setvar', 'incglobalvar'…) and what follows its `::`: its output, or
+ * undefined when the name is not one of them.
+ */
+export function variableMacro(name, rest, vars) {
+  const kind = String(name ?? '').toLowerCase()
+  if (!/^(?:(?:set|add|inc|dec|get|has|delete|flush)(?:global)?var|(?:var|globalvar)exists)$/.test(kind)) return undefined
+  return runMacro(kind, String(rest ?? ''), vars)
+}
+
+function runMacro(kind, rest, vars) {
+  const scope = kind.includes('global') ? 'global' : 'local'
+  const at = rest.indexOf('::')
+  const name = (at < 0 ? rest : rest.slice(0, at)).trim()
+  const value = at < 0 ? '' : rest.slice(at + 2)
+  if (!name) return ''
+  const op = kind.replace('global', '')
+  if (op === 'getvar') return macroText(vars.read(scope, name))
+  if (op === 'hasvar' || op === 'varexists') return vars.read(scope, name) === undefined ? 'false' : 'true'
+  if (op === 'setvar') {
+    vars.write(scope, name, value)
+    return ''
+  }
+  if (op === 'deletevar' || op === 'flushvar') {
+    vars.write(scope, name, undefined)
+    return ''
+  }
+  // addvar, incvar, decvar: a list gets the value pushed, numbers add up, anything else is joined on.
+  const amount = op === 'incvar' ? 1 : op === 'decvar' ? -1 : value
+  const current = vars.read(scope, name)
+  let next
+  if (Array.isArray(current)) next = [...current, amount]
+  else if (typeof current === 'string' && current.trim().startsWith('[')) {
+    try {
+      const list = JSON.parse(current)
+      next = Array.isArray(list) ? JSON.stringify([...list, amount]) : undefined
+    } catch {
+      next = undefined
+    }
+  }
+  if (next === undefined) {
+    const base = current === undefined || current === null || current === '' ? 0 : current
+    next = numeric(base) && numeric(amount) ? Number(base) + Number(amount) : `${current ?? ''}${amount}`
+  }
+  vars.write(scope, name, next)
+  return op === 'addvar' ? '' : macroText(next)
+}
+
+/**
+ * writeVariableMacros on plain objects ({ local, global }), changed in place. As replaceVariableMacros reads them, a
+ * name the chat's variables do not have is looked up in the chat state (`{{getvar::stat_data.好感}}`).
+ */
+export function objectVariables(stores, state = null) {
+  return {
+    read: (scope, name) => {
+      let value = getPath(stores[scope] ?? {}, name)
+      if (value === undefined && scope === 'local' && state) value = getPath(variablesOf(state), name)
+      return value === undefined ? undefined : unwrap(value)
+    },
+    write: (scope, name, value) => {
+      const keys = splitPath(name)
+      if (!keys.length || !writablePath(keys)) return
+      if (!stores[scope]) stores[scope] = {}
+      let cursor = stores[scope]
+      for (const key of keys.slice(0, -1)) {
+        if (cursor[key] === null || typeof cursor[key] !== 'object') cursor[key] = {}
+        cursor = cursor[key]
+      }
+      const last = keys[keys.length - 1]
+      if (value === undefined) delete cursor[last]
+      else cursor[last] = value
+    },
+  }
 }
 
 // ─── A chat view's states, each sent once ──────────────────────────────────

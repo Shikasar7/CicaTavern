@@ -17,7 +17,7 @@ import { constantEntries, deepConstantEntries, entryText, entryTitle, inPrefix, 
 import { renderTemplate, stripTemplates, templateSession } from './template.mjs'
 import { renderPresetPrefix } from './presets.mjs'
 import { basicRules, narratorText } from './basic.mjs'
-import { hasVariableMacros, replaceVariableMacros } from '../web/shared/vars.js'
+import { hasVariableMacros, objectVariables, replaceVariableMacros, writeVariableMacros } from '../web/shared/vars.js'
 import { PLACEMENT, worldScripts } from '../web/shared/regex.js'
 import { applyScripts } from './regex-guard.mjs'
 import { usesMvu } from './mvu.mjs'
@@ -64,7 +64,10 @@ export function renderEntry(entry, { state, names, session = null, world = '', s
   const uid = Number(entry.uid)
   const data = { world_info: { comment: entry.comment, uid: Number.isFinite(uid) ? uid : entry.uid, world } }
   const rendered = entry.preprocessed ? { text: entry.content, error: null } : session ? session.render(entry.content, data) : renderTemplate(entry.content, { state, names })
-  const text = rendered.text ?? entryText(entry)
+  // SillyTavern's variable macros that write ({{setvar}}, {{incglobalvar}}…) run in the turn's sandbox, so what they
+  // write is kept with the turn as a template's writes are; without one they only fill the text in.
+  const raw = rendered.text ?? entryText(entry)
+  const text = session?.variableMacros ? session.variableMacros(raw) : writeVariableMacros(raw, objectVariables({ local: {}, global: {} }, state))
   // Variable macros read the state and the chat's and app's variables as the turn's templates have left them.
   const used = session && hasVariableMacros(text)
   const vars = used ? session.currentState() : state
@@ -329,8 +332,10 @@ function asksForOutput(entry) {
  *   preset's prompts, rendered once with the chat's opening state (chats.mjs).
  *   The prefix is frozen, so a template there that reads changing state keeps
  *   the value it had when the chat started.
+ * @param globals - the app's variables, for the preset's {{getglobalvar}} and the like; changed in place by its
+ *   {{setglobalvar}} and the like (the caller saves what it keeps).
  */
-export function buildChatPrompt({ card, persona, style = '', settings, books, hasState, preset = null, render = text => text, fill = text => text }) {
+export function buildChatPrompt({ card, persona, style = '', settings, books, hasState, preset = null, render = text => text, fill = text => text, globals = {} }) {
   if (card.direct) return { systemPrompt: DIRECT_SYSTEM, presetVars: {} }
   // MVU rules may sit in the card, a book attached beside it or the preset: any of them means no <state> protocol too.
   const mvu = usesMvu(card, [card.book, ...(books ?? [])].filter(Boolean), preset)
@@ -343,7 +348,7 @@ export function buildChatPrompt({ card, persona, style = '', settings, books, ha
       .map(entry => m(entryText(entry)))
       .filter(Boolean)
       .join('\n\n')
-  const prefix = renderPresetPrefix(preset, { card, persona, names, worldBefore: world(false), worldAfter: world(true), render })
+  const prefix = renderPresetPrefix(preset, { card, persona, names, worldBefore: world(false), worldAfter: world(true), render, globals })
   const notes = [
     '## 本应用的消息格式',
     `玩家扮演「${names.user}」。每条玩家消息由标签块组成：`,

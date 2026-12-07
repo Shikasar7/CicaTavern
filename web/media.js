@@ -1717,10 +1717,14 @@ export function initMedia({ popMenu, api, el, toast, guard, getChat, getModels, 
       toast(t`工作流已导入`)
     })
     const helperChoices = getModels().filter(m => m.id.includes('/'))
+    // A picked model since gone from its provider's list (the list fetched again, the model taken out) stays picked,
+    // said so: shown as 跟随对话的模型, the next 保存 would have quietly put the chat's model in its place.
+    const helperGone = Boolean(media.helperModel) && !helperChoices.some(m => m.id === media.helperModel)
     const helper = el('select', { name: 'helperModel' }, [
       option('', t`跟随对话的模型（要是供应商的模型）`, media.helperModel),
       ...helperChoices.map(m => option(m.id, `${m.group} · ${m.label}`, media.helperModel)),
-    ])
+      helperGone ? option(media.helperModel, t`${media.helperModel}（已不在模型列表里）`, media.helperModel) : null,
+    ].filter(Boolean))
     const promptSource = el('select', { name: 'promptSource' }, [
       option('helper', t`辅助模型单独写（快、便宜）`, media.promptSource),
       option('chat', t`接着对话写（同一个模型，命中缓存，更贴合剧情）`, media.promptSource),

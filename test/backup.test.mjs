@@ -317,3 +317,36 @@ test('zip64 throughout reads back, here and in its sizes', async t => {
   assert.equal((await readFile(path.join(dir, 'e.txt'))).length, 0)
   await opened.close()
 })
+
+test('3.0.0\'s own data goes and comes back: the frames\' saves, 我的配色 with its picture, 外观库 with its folders, 我的题材包 (the release check on 7dbcef5)', async t => {
+  const frameFile = 'a'.repeat(40) + '.json'
+  const from = await start(t, async root => {
+    await put(root, 'frame-storage/' + frameFile, { owner: 'card1', data: { save: '第三关' } })
+    await put(root, 'palettes.json', [{ id: 'pal1', name: '旧书店', light: {}, dark: {}, backdrop: 'palette-abc123.png', backdropOpacity: 0.5, createdAt: '2026-12-01T00:00:00.000Z' }])
+    await mkdir(path.join(root, 'ui'), { recursive: true })
+    await writeFile(path.join(root, 'ui', 'palette-abc123.png'), Buffer.from('png'))
+    await put(root, 'looks.json', [{ id: 'look1', name: '借书卡', skin: { css: '' }, decor: {}, previews: [], createdAt: '2026-12-01T00:00:00.000Z' }])
+    await mkdir(path.join(root, 'looks', 'look1'), { recursive: true })
+    await writeFile(path.join(root, 'looks', 'look1', 'decor-corner.png'), Buffer.from('decor'))
+    await put(root, 'genre-packs.json', [{ id: 'gp1', name: '修仙', pack: { energyName: '灵力' } }])
+  })
+  // A device of its own palettes and looks: the zip's are added beside them, by id.
+  const to = await start(t, async root => {
+    await put(root, 'palettes.json', [{ id: 'mine', name: '我的', light: {}, dark: {}, backdrop: '', createdAt: '2026-12-02T00:00:00.000Z' }])
+  })
+  const zip = await from.exported(['cards', 'lists', 'settings'])
+  const { report } = await to.imported(zip, ['cards', 'lists', 'settings'])
+  assert.deepEqual(report.failed, [])
+  const root = to.dataRoot
+  assert.deepEqual((await read(root, 'frame-storage/' + frameFile)).data, { save: '第三关' })
+  assert.deepEqual((await read(root, 'palettes.json')).map(one => one.id).sort(), ['mine', 'pal1'])
+  assert.ok(await has(root, 'ui/palette-abc123.png'))
+  assert.deepEqual((await read(root, 'looks.json')).map(one => one.id), ['look1'])
+  assert.ok(await has(root, 'looks/look1/decor-corner.png'))
+  assert.deepEqual((await read(root, 'genre-packs.json')).map(one => one.name), ['修仙'])
+  assert.deepEqual([report.added.frameStorage, report.added.palettes, report.added.looks, report.added.genrePacks], [1, 1, 1, 1])
+  // Again, keeping what is here: nothing doubled.
+  const again = (await to.imported(zip, ['cards', 'lists', 'settings'])).report
+  assert.deepEqual([again.kept.frameStorage, again.kept.palettes, again.kept.looks, again.kept.genrePacks], [1, 1, 1, 1])
+  assert.equal((await read(root, 'palettes.json')).length, 2)
+})

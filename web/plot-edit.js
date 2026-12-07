@@ -432,7 +432,7 @@ export async function openPlots({ api, el, guard, toast, cardId, cardName, onSav
     const outlineTools = el('div', { class: 'plot-outline-tools' }, [
       el('button', { type: 'button', class: 'btn small', text: t`加一幕`, disabled: plot.scenes.length >= MAX_SCENES, onclick: () => {
         const id = newPlotId('s', new Set(plot.scenes.map(item => item.id)))
-        plot.scenes.splice(plot.scenes.indexOf(scene) + 1, 0, { id, title: t`第 ${plot.scenes.length + 1} 幕`, chapter: scene.chapter, what: '', points: [], done: '', style: '', minTurns: 2, maxTurns: null, exits: [], ending: null, ...(scene.side ? { side: scene.side } : {}) })
+        plot.scenes.splice(plot.scenes.indexOf(scene) + 1, 0, { id, title: t`第 ${plot.scenes.length + 1} 幕`, chapter: scene.chapter, what: '', points: [], done: '', style: '', minTurns: 3, maxTurns: null, exits: [], ending: null, ...(scene.side ? { side: scene.side } : {}) })
         if (!scene.ending && scene.exits.length < MAX_EXITS && !scene.exits.length) scene.exits.push({ to: id, when: '', hint: '' })
         state.scene = id
         touch()

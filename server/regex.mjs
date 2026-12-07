@@ -7,14 +7,14 @@
 // Scripts that change what is sent change the history the model reads again,
 // so the next turn writes the cache once more; display-only ones never do.
 import { randomUUID } from 'node:crypto'
-import { chatScriptList, normalizeScripts, setsOfCard } from '../web/shared/regex.js'
+import { chatScriptList, normalizeScripts, setsOfCard, withoutMarks } from '../web/shared/regex.js'
 import { editsKey, isBuiltinPreset } from '../web/shared/basic.js'
 import { httpError, newId } from './store.mjs'
 import { msg } from './i18n.mjs'
 
 const MAX_SCRIPTS = 200
-// A beautifier's replacement is a whole page of HTML and CSS: a card's status bar can be a built app of 700 000 characters.
-const MAX_TEXT = 2_000_000
+// A beautifier's replacement is a whole page of HTML and CSS: a card's status bar can be a built app of 700 000 characters, one with its pictures inside a few million.
+export const MAX_TEXT = 6_000_000
 const MAX_SETS = 200
 const NAME_MAX = 80
 const NOTE_MAX = 4000
@@ -59,7 +59,39 @@ function freshIds(scripts, taken = [], fresh = false) {
   })
 }
 
-export function createRegex(store) {
+/**
+ * `scripts` each marked as from the workshop file `print`, over any mark they had: what a place from the workshop holds is
+ * that file's, whatever its scripts say (第七次复核 U2). Without a print (a place of the player's own) unchanged: a copy of
+ * a copy keeps the mark the server gave it.
+ */
+export function marked(scripts, print) {
+  return print ? scripts.map(script => ({ ...script, workshopPrint: print })) : scripts
+}
+
+/**
+ * `next` (a place's scripts as the page sends them) with the workshop marks the same scripts had in `old`: the page
+ * saving a list again never drops one (第六次复核 T2). A mark goes only with its script.
+ */
+function keepMarks(old, next) {
+  const marks = new Map((Array.isArray(old) ? old : []).filter(script => script.workshopPrint).map(script => [script.id, script.workshopPrint]))
+  return marks.size ? next.map(script => (script.workshopPrint || !marks.has(script.id) ? script : { ...script, workshopPrint: marks.get(script.id) })) : next
+}
+
+/**
+ * @param workshopPrints - async () → { regex: Map(set id → file SHA-256), preset: Map(preset id → …), card: Map(card id →
+ *   …) }: what the workshop put in (workshop.localIds). Scripts copied or moved out of those carry the mark (第六次复核 T2;
+ *   a card's own, 第七次复核 U3, the player's choice).
+ */
+export function createRegex(store, { workshopPrints = async () => ({}), beforeDelete = async () => {} } = {}) {
+  /** The SHA-256 of the workshop file a place came from (a 正则集, preset or card the workshop put in), or ''. */
+  async function printOfPlace(key) {
+    const ids = await workshopPrints().catch(() => ({}))
+    if (key.startsWith('set-')) return ids.regex?.get(key.slice(4)) ?? ''
+    if (key.startsWith('preset-')) return ids.preset?.get(key.slice(7)) ?? ''
+    if (key.startsWith('card-')) return ids.card?.get(key.slice(5)) ?? ''
+    return ''
+  }
+
   /** `change` (set → set) over one set as saved; 404 when it is gone. */
   async function saveSet(id, change) {
     let saved = null
@@ -86,12 +118,15 @@ export function createRegex(store) {
    * preset-<id> → { key, scripts, save(scripts) → the scripts saved }.
    */
   async function placeOf(key) {
-    if (key === 'global') return { key, scripts: await store.getRegex(), save: scripts => store.saveRegex(cleanScripts(scripts)) }
+    if (key === 'global') {
+      const current = await store.getRegex()
+      return { key, scripts: current, save: scripts => store.saveRegex(keepMarks(current, cleanScripts(scripts))) }
+    }
     if (key.startsWith('set-')) {
       const id = key.slice(4)
       const set = (await store.getRegexSets()).find(s => s.id === id)
       if (!set) throw httpError(404, msg`正则集不存在`)
-      return { key, scripts: set.scripts, save: async scripts => (await saveSet(id, s => ({ ...s, scripts: cleanScripts(scripts) }))).scripts }
+      return { key, scripts: set.scripts, save: async scripts => (await saveSet(id, s => ({ ...s, scripts: keepMarks(s.scripts, cleanScripts(scripts)) }))).scripts }
     }
     if (key.startsWith('card-')) {
       const card = await store.getCard(key.slice(5))
@@ -99,7 +134,7 @@ export function createRegex(store) {
         key,
         scripts: Array.isArray(card.regexScripts) ? card.regexScripts : [],
         async save(scripts) {
-          card.regexScripts = cleanScripts(scripts)
+          card.regexScripts = keepMarks(card.regexScripts, cleanScripts(scripts))
           await store.saveCard(card)
           return card.regexScripts
         },
@@ -113,7 +148,7 @@ export function createRegex(store) {
           key,
           scripts: (await store.getSettings())[field].regexScripts,
           async save(scripts) {
-            const saved = await store.updateSettings(current => ({ [field]: { ...current[field], regexScripts: cleanScripts(scripts) } }))
+            const saved = await store.updateSettings(current => ({ [field]: { ...current[field], regexScripts: keepMarks(current[field]?.regexScripts, cleanScripts(scripts)) } }))
             return saved[field].regexScripts
           },
         }
@@ -123,7 +158,7 @@ export function createRegex(store) {
         key,
         scripts: preset.regexScripts ?? [],
         async save(scripts) {
-          preset.regexScripts = cleanScripts(scripts)
+          preset.regexScripts = keepMarks(preset.regexScripts, cleanScripts(scripts))
           await store.savePreset(preset)
           return preset.regexScripts
         },
@@ -138,14 +173,15 @@ export function createRegex(store) {
       return { scripts, sets }
     },
     async save(scripts) {
-      return { scripts: await store.saveRegex(cleanScripts(scripts)) }
+      return { scripts: await store.saveRegex(keepMarks(await store.getRegex(), cleanScripts(scripts))) }
     },
     /**
      * Scripts from SillyTavern files go after the ones already in `to` (global unless said: set-<id>,
      * card-<id> or preset-<id>), or into a new set named `name` (`to` = 'new'); an id already taken gets a new one.
      */
     async importScripts(scripts, to = 'global', name = '') {
-      const incoming = cleanScripts(scripts)
+      // From a file: nothing in it says where it came from (第七次复核 U2).
+      const incoming = cleanScripts(withoutMarks(Array.isArray(scripts) ? scripts : []))
       if (!incoming.length) throw httpError(400, msg`文件里没有可用的正则（要有「查找」的表达式）`)
       if (to === 'new') {
         const set = await addSet({ name: name || msg`导入的正则`, scripts: incoming })
@@ -174,7 +210,7 @@ export function createRegex(store) {
         ...set,
         ...(body.name !== undefined ? { name: setName(body.name) } : {}),
         ...(body.description !== undefined ? { description: note(body.description) } : {}),
-        ...(body.scripts !== undefined ? { scripts: cleanScripts(body.scripts) } : {}),
+        ...(body.scripts !== undefined ? { scripts: keepMarks(set.scripts, cleanScripts(body.scripts)) } : {}),
       }))
     },
     /** The cards that use a set, ticked at once: `ids` is all of them (cards that exist). → the set and the cards that changed. */
@@ -188,14 +224,19 @@ export function createRegex(store) {
       })
       return { set, changed }
     },
-    /** A copy to change apart from the original, its scripts with ids of their own; no card uses it yet. */
+    /**
+     * A copy to change apart from the original, its scripts with ids of their own; no card uses it yet. A copy of one
+     * from the workshop is still the workshop's: its scripts carry the mark (第六次复核 T2).
+     */
     async copySet(id) {
       const set = (await store.getRegexSets()).find(s => s.id === id)
       if (!set) throw httpError(404, msg`正则集不存在`)
-      return addSet({ name: msg`${set.name}（副本）`, description: set.description, scripts: freshIds(set.scripts, [], true) })
+      return addSet({ name: msg`${set.name}（副本）`, description: set.description, scripts: marked(freshIds(set.scripts, [], true), await printOfPlace(`set-${id}`)) })
     },
     /** → the cards it was attached to, which let go of it with it. */
     async deleteSet(id) {
+      // What the workshop's regex does is noted first: a set of its deleted still counts (第九次复核 X8).
+      await beforeDelete()
       let gone = null
       await store.updateRegexSets(sets => {
         gone = sets.find(s => s.id === id)
@@ -225,7 +266,8 @@ export function createRegex(store) {
     async transfer({ from, to, ids, move = false, name = '' }) {
       const source = await placeOf(String(from ?? ''))
       const wanted = new Set(Array.isArray(ids) ? ids.map(String) : [])
-      const picked = source.scripts.filter(s => wanted.has(s.id))
+      // Out of a 正则集 or preset from the workshop: still the workshop's wherever it goes (第六次复核 T2).
+      const picked = marked(source.scripts.filter(s => wanted.has(s.id)), await printOfPlace(source.key))
       if (!picked.length) throw httpError(400, msg`没选正则`)
       const key = String(to ?? '')
       if (key === source.key) throw httpError(400, msg`已经在这一组里了`)

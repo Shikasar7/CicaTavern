@@ -292,7 +292,7 @@ export async function shrink(file) {
  * @param onReading - after the story's font or size changed (the input box fits its text again).
  * @param openTalk - talk-dialog.js: 对话修改 on the look.
  */
-export function initTheme({ api, el, toast, guard, getSettings, setSettings, onReading, openTalk }) {
+export function initTheme({ api, el, toast, guard, getSettings, setSettings, onReading, openTalk, saveFile = () => {}, openWorkshop = null, publish = null }) {
   const button = document.getElementById('toggle-theme')
   const look = () => cleanAppearance(getSettings()?.appearance)
   let dialog = null
@@ -782,6 +782,67 @@ export function initTheme({ api, el, toast, guard, getSettings, setSettings, onR
     renderButton()
   }
 
+  // ─── 我的配色 (plans/19 第八节 4.1) ──────────────────────────────────────
+  /** Saved palettes: worn with a click, read from and written to a file, and the workshop's. Filled once read. */
+  function myPalettes() {
+    const box = el('div', { class: 'theme-palettes' }, [el('p', { class: 'hint', text: t`正在读…` })])
+    const file = el('input', { type: 'file', accept: '.json,application/json', hidden: true })
+    file.addEventListener('change', guard(async () => {
+      const [picked] = file.files
+      file.value = ''
+      if (!picked) return
+      let json
+      try {
+        json = JSON.parse(await picked.text())
+      } catch {
+        return toast(t`这个文件读不懂`)
+      }
+      const saved = await api('/api/palettes/import', { method: 'POST', body: { json } })
+      toast(t`读进来了「${saved.name}」`)
+      render()
+    }))
+    const swatchOf = one => el('span', { class: 'theme-swatch' }, [one.light, one.dark].map(p => el('span', { style: `background:${p.bg}` }, [el('i', { style: `background:${p.accent}` })])))
+    const wear = (one, colorsOnly) => guard(async () => {
+      const saved = await api(`/api/palettes/${encodeURIComponent(one.id)}/use`, { method: 'POST', body: { colorsOnly } })
+      setSettings(saved)
+      applyAppearance(saved.appearance)
+      renderButton()
+      render()
+      toast(t`换上了「${one.name}」`)
+    })
+    const fill = list => {
+      box.replaceChildren(
+        list.length ? el('ul', { class: 'theme-palette-list' }, list.map(one => el('li', {}, [
+          swatchOf(one),
+          one.backdrop ? el('img', { class: 'theme-palette-pic', src: `/api/palettes/pictures/${one.backdrop}`, alt: '' }) : null,
+          el('span', { class: 'theme-palette-name', text: one.name }),
+          el('button', { type: 'button', class: 'btn small', text: t`用上`, onclick: wear(one, false) }),
+          one.backdrop ? el('button', { type: 'button', class: 'btn small ghost', text: t`只用颜色`, onclick: wear(one, true) }) : null,
+          el('button', { type: 'button', class: 'btn small ghost', text: t`导出`, onclick: guard(async () => saveFile(`${one.name}.palette.json`, JSON.stringify(await api(`/api/palettes/${encodeURIComponent(one.id)}/file`), null, 1), t`已导出「${one.name}」`)) }),
+          publish ? el('button', { type: 'button', class: 'btn small ghost', text: t`发布到工坊…`, onclick: () => publish('palette', one.id) }) : null,
+          el('button', { type: 'button', class: 'btn small ghost danger', text: t`删除`, onclick: guard(async () => { if (!confirm(t`删除配色「${one.name}」？正在用的颜色不变。`)) return; await api(`/api/palettes/${encodeURIComponent(one.id)}`, { method: 'DELETE' }); render() }) }),
+        ]))) : el('p', { class: 'hint', text: t`把现在的颜色（和背景图）存成一套，以后一点就换回来；也能存成文件给别人，或者从工坊找别人配的。` }),
+        el('div', { class: 'row' }, [
+          el('button', {
+            type: 'button', class: 'btn small', text: t`把现在的存成一套`, onclick: guard(async () => {
+              const name = prompt(t`给这套配色起个名字：`, '')
+              if (name === null) return
+              const withBackdrop = Boolean(look().backdrop) && confirm(t`背景图也一起存进去吗？\n\n确定：一起存\n取消：只存颜色`)
+              await api('/api/palettes', { method: 'POST', body: { name, light: readPalette('light'), dark: readPalette('dark'), withBackdrop } })
+              toast(t`存好了`)
+              render()
+            }),
+          }),
+          el('button', { type: 'button', class: 'btn small ghost', text: t`从文件读进来`, onclick: () => file.click() }),
+          openWorkshop ? el('button', { type: 'button', class: 'btn small ghost', text: t`从工坊找`, onclick: () => { dialog.parentElement.close(); openWorkshop('palette') } }) : null,
+          file,
+        ]),
+      )
+    }
+    api('/api/palettes').then(fill, () => fill([]))
+    return box
+  }
+
   function render() {
     const current = look()
     const mode = currentMode()
@@ -858,6 +919,7 @@ export function initTheme({ api, el, toast, guard, getSettings, setSettings, onR
       el('h2', { text: t`主题` }),
       el('div', { class: 'theme-row' }, [el('span', { class: 'theme-label', text: t`明暗` }), seg]),
       el('div', { class: 'theme-row top' }, [el('span', { class: 'theme-label', text: t`配色` }), el('div', { class: 'theme-colors' }, [styles, colorTools, tuning && current.custom ? tuner(current) : null])]),
+      el('div', { class: 'theme-row top' }, [el('span', { class: 'theme-label', text: t`我的配色` }), myPalettes()]),
       fontRow(currentReading()),
       sizeRow(currentReading()),
       leadingRow(currentReading()),

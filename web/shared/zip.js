@@ -9,24 +9,31 @@ const LOCAL = 0x04034b50
 
 const viewOf = bytes => new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
 
-/** A name as stored: UTF-8 when flagged, else UTF-8 if it reads as such, else GBK (zips made on Chinese Windows). */
-function nameOf(bytes, utf8) {
+/**
+ * A name as stored: UTF-8 when flagged, else UTF-8 if it reads as such, else GBK (zips made on Chinese Windows).
+ * Where there is no GBK decoder (a Node without full ICU, the phone's) such a name is read as UTF-8 anyway, garbled
+ * (a card zip, a backup: the files are found by what they are, not by those names); `strict` (a workshop 文件包, whose
+ * every name must match its files.json) throws { code: 'ZIP_NAME_ENCODING' } instead, so it is refused in words.
+ */
+export function nameOf(bytes, utf8, strict = false) {
   if (!utf8) {
     try {
       return new TextDecoder('utf-8', { fatal: true }).decode(bytes)
     } catch {
+      let gbk = null
       try {
-        return new TextDecoder('gbk').decode(bytes)
+        gbk = new TextDecoder('gbk')
       } catch {
-        // No GBK here: read it as UTF-8 anyway.
+        if (strict) throw Object.assign(new Error('zip file name not UTF-8 and no GBK decoder here'), { code: 'ZIP_NAME_ENCODING' })
       }
+      if (gbk) return gbk.decode(bytes)
     }
   }
   return new TextDecoder().decode(bytes)
 }
 
 /** A zip's files (folders left out): { name, method, encrypted, compressed, size, offset }. Throws when it cannot be read. */
-export function zipEntries(bytes) {
+export function zipEntries(bytes, { strict = false } = {}) {
   const view = viewOf(bytes)
   let end = -1
   for (let i = bytes.length - 22; i >= Math.max(0, bytes.length - 22 - 0xffff); i--) {
@@ -45,7 +52,7 @@ export function zipEntries(bytes) {
     const nameLength = view.getUint16(at + 28, true)
     const extraLength = view.getUint16(at + 30, true)
     const commentLength = view.getUint16(at + 32, true)
-    const name = nameOf(bytes.subarray(at + 46, at + 46 + nameLength), flags & 0x0800).replace(/\\/g, '/')
+    const name = nameOf(bytes.subarray(at + 46, at + 46 + nameLength), flags & 0x0800, strict).replace(/\\/g, '/')
     if (!name.endsWith('/')) {
       entries.push({
         name,

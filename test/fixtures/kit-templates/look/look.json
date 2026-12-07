@@ -1,0 +1,9 @@
+{
+  "format": "cicatavern-look",
+  "version": 1,
+  "name": "借书卡",
+  "skin": {
+    "name": "借书卡",
+    "css": ".status-bar { border: 2px dashed #8a6d3b; border-radius: 6px; }\n.status-title::before { content: \"№ \"; }"
+  }
+}

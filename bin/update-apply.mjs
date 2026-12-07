@@ -162,7 +162,8 @@ async function olderInstalls(start) {
 async function commit() {
   // The fixed CicaTavern folder beside the versions follows (install.mjs), and the shortcuts go through it from now
   // on, so the next switch has none to change.
-  const fixed = await followFixed(from, to).catch(error => {
+  // Not made again where the player deleted it (--no-fixed, server/update/index.mjs keepFixed).
+  const fixed = await followFixed(from, to, { make: !args.includes('--no-fixed') }).catch(error => {
     log(`fixed folder: ${error.message}`)
     return null
   })

@@ -244,6 +244,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
   stateRefreshEvery: 5,
   statePresent: true, // 只发在场角色的变量: a long state goes without the groups of characters not around (present.mjs)
   autoFillUpdate: true, // 自动补写变量: a reply without a readable update block gets one right after the turn
+  autoFillChoices: true, // 自动补写选项: a built-in preset's reply without its <choices> gets them right after the turn
   autoContinue: true, // 自动续写: a reply cut at the output limit is written on from there, into the same reply
   replyToTop: true, // a reply written to its end is shown from its first line (not in the visual novel mode)
   dynamicStrip: 'rare', // when piled-up <动态设定> copies are stripped: 'often' | 'rare' | 'off' (dynamic.mjs)
@@ -270,6 +271,12 @@ export const DEFAULT_SETTINGS = Object.freeze({
   appearance: null, // colour style and background picture (web/shared/appearance.js); the picture itself through /api/appearance/backdrop only
   globalBookIds: [], // 全局世界书: imported books every chat uses, mounted or not (chats.mjs booksForCard); set through PUT /api/worldbooks/:id/global
   globalVars: {}, // app-wide variables: the template `global` scope (template.mjs), Tavern Helper's global variables
+  // Plugins from the workshop that wrote into chats: { 'plugin:<id>': { print (its file's SHA-256), globals (wrote the global
+  // variables) } } (chats.mjs workshopWriter, 第九次复核 X2, X3): the page holds what they wrote until it trusts that file.
+  pluginWriters: {},
+  // What the workshop's regex ever did here (SHA-256 of shared/regex.js contentOf), its sets deleted since too: a script's
+  // replacement of a chat's regex never takes it in as the chat's own (http.mjs useWorkshopRegex, 第九次复核 X8).
+  workshopRegexSeen: [],
   quickReplies: null, // 快捷回复: { show, items: [{ id, label, text, fill }] } (cleanQuickReplies); null = never set up
   // 读书用的模型: the provider model last picked for reading a novel (从小说抽取, 从小说开始, 读小说), the next book's
   // own to begin with; '' = never picked (each falls back as it always did).
@@ -303,6 +310,7 @@ const cleanIds = ids => [...new Set((Array.isArray(ids) ? ids : []).filter(id =>
 
 /** Variables as settings keep them: a plain object. */
 const cleanVars = value => (value !== null && typeof value === 'object' && !Array.isArray(value) ? value : {})
+const cleanPluginWriters = value => Object.fromEntries(Object.entries(cleanVars(value)).filter(([key, one]) => /^plugin:[\w.-]{1,80}$/.test(key) && /^[0-9a-f]{64}$/.test(String(one?.print ?? ''))).slice(-200).map(([key, one]) => [key, { print: one.print, globals: one.globals === true }]))
 // The app-wide variables, as JSON, at most: card scripts and templates write them, settings.json is read on most
 // requests, and they go into every template's sandbox (26 MB of them once broke every other card's templates).
 const GLOBAL_VARS_MAX = 1_000_000
@@ -408,7 +416,7 @@ export function createStore(root = defaultDataRoot(), { subscription = true, lan
 
     async getSettings() {
       const saved = { ...DEFAULT_SETTINGS, ...(await readData(path.join(root, 'settings.json'), {})) }
-      return lockSettings({ ...saved, basic: cleanBasic(saved.basic), vn: cleanVn(saved.vn), basicEdits: cleanBuiltinEdits(saved.basicEdits), vnEdits: cleanBuiltinEdits(saved.vnEdits), appearance: cleanAppearance(saved.appearance), globalBookIds: cleanIds(saved.globalBookIds), globalVars: cleanVars(saved.globalVars), compaction: cleanCompaction(saved.compaction), memory: cleanMemory(saved.memory), toolPrompts: cleanToolPrompts(saved.toolPrompts), quickReplies: cleanQuickReplies(saved.quickReplies) })
+      return lockSettings({ ...saved, basic: cleanBasic(saved.basic), vn: cleanVn(saved.vn), basicEdits: cleanBuiltinEdits(saved.basicEdits), vnEdits: cleanBuiltinEdits(saved.vnEdits), appearance: cleanAppearance(saved.appearance), globalBookIds: cleanIds(saved.globalBookIds), globalVars: cleanVars(saved.globalVars), pluginWriters: cleanPluginWriters(saved.pluginWriters), workshopRegexSeen: (Array.isArray(saved.workshopRegexSeen) ? saved.workshopRegexSeen : []).filter(one => /^[0-9a-f]{64}$/.test(String(one))).slice(-2000), compaction: cleanCompaction(saved.compaction), memory: cleanMemory(saved.memory), toolPrompts: cleanToolPrompts(saved.toolPrompts), quickReplies: cleanQuickReplies(saved.quickReplies) })
     },
     /** Settings worked out from the saved ones and saved, with no other save in between (template global writes). */
     updateSettings(change, options) {
@@ -430,6 +438,7 @@ export function createStore(root = defaultDataRoot(), { subscription = true, lan
         if (!['often', 'rare', 'off'].includes(next.dynamicStrip)) next.dynamicStrip = 'rare'
         if (!['off', 'keyword', 'all'].includes(next.worldRecursion)) next.worldRecursion = 'off'
         next.autoFillUpdate = next.autoFillUpdate !== false
+        next.autoFillChoices = next.autoFillChoices !== false
         next.autoContinue = next.autoContinue !== false
         next.statePresent = next.statePresent !== false
         next.replyToTop = next.replyToTop !== false
@@ -612,6 +621,10 @@ export function createStore(root = defaultDataRoot(), { subscription = true, lan
         helperList: Array.isArray(kept?.helperList) ? kept.helperList : [],
         helperReadAt: typeof kept?.helperReadAt === 'string' ? kept.helperReadAt : '',
         scriptPermissions: kept?.scriptPermissions && typeof kept.scriptPermissions === 'object' ? kept.scriptPermissions : {},
+        // 插件 (server/plugins.mjs): which of them are a plugin's, and what each plugin may do.
+        plugins: Array.isArray(kept?.plugins) ? kept.plugins : [],
+        // Plugins uninstalled lately (global-scripts.mjs gonePluginsOf): what they kept under their name goes.
+        gonePlugins: Array.isArray(kept?.gonePlugins) ? kept.gonePlugins : [],
       }
     },
     async saveGlobalScripts(meta) {
@@ -753,8 +766,9 @@ export function createStore(root = defaultDataRoot(), { subscription = true, lan
       if (!chat) throw httpError(404, '对话不存在')
       return chat
     },
-    async saveChat(chat) {
-      chat.updatedAt = new Date().toISOString()
+    /** `keepTime`: a change no one made to the story (housekeeping): the chat keeps its place in the lists. */
+    async saveChat(chat, { keepTime = false } = {}) {
+      if (!keepTime || !chat.updatedAt) chat.updatedAt = new Date().toISOString()
       const timing = span('chat.write')
       await writeJson(chatFile(chat.id), chat)
       timing()

@@ -12,6 +12,8 @@
 // demand, while matching titles (patterns, as ST-Prompt-Template matches them)
 // stays in the sandbox under the time limit.
 import { getQuickJS, shouldInterruptAfterDeadline } from 'quickjs-emscripten'
+import { browserBasics } from './sandbox-web.mjs'
+import { hasWriteMacros, writeVariableMacros } from '../web/shared/vars.js'
 
 const TIME_LIMIT_MS = 200
 const MEMORY_LIMIT = 32 * 1024 * 1024
@@ -869,6 +871,16 @@ export function templateSession(options = {}) {
       if (!hasEjs(source)) return { text: String(text ?? ''), error: null }
       return open().run(source, data)
     },
+    /**
+     * SillyTavern's variable macros in `text` ({{setvar}}, {{incglobalvar}}…, and the reads beside them), run against
+     * this session's chat-wide and app-wide variables: what they write is the session's (writes()), as a template's is,
+     * and the templates after them read it. A text without such a macro comes back as it is.
+     */
+    variableMacros(text) {
+      if (!hasWriteMacros(text)) return String(text ?? '')
+      const box = open()
+      return writeVariableMacros(text, { read: (scope, name) => box.readVar(scope, name), write: (scope, name, value) => box.writeVar(scope, name, value) })
+    },
     /** A message's text changed after it was rendered (the turn's input). */
     setMessage(index, text) {
       if (!messages[index]) return
@@ -965,6 +977,7 @@ function openSandbox(options) {
     initial: plainObject(initial),
   }
   const setup = [
+    `;(${browserBasics})();`,
     `globalThis.__in = ${JSON.stringify(stores)};`,
     `globalThis.__books = ${JSON.stringify(shelf)};`,
     `globalThis.__msgCount = ${messages.length}; globalThis.__msgRoles = ${JSON.stringify(messages.map(m => (m.role === 'user' ? 'u' : 'a')).join(''))};`,
@@ -1005,6 +1018,18 @@ function openSandbox(options) {
     outlet(text) {
       const result = broken ? null : run(`__outlet(${JSON.stringify(text)}, ${OUTLET_ROUNDS})`)
       return result && !result.error ? result.text : text.replace(/\{\{outletPromptsInjected:(.+?)\}\}/g, '')
+    },
+    /** A chat-wide ('local') or app-wide ('global') variable; a chat-wide name it does not have is read from the chat state. */
+    readVar(scope, name) {
+      if (broken) return undefined
+      const read = where => evaluate(`JSON.stringify({ v: getvar(${JSON.stringify(name)}, { scope: ${JSON.stringify(where)} }) })`)?.v
+      const value = read(scope)
+      return value === undefined && scope === 'local' ? read('message') : value
+    },
+    /** Set (or with undefined, delete) a chat-wide or app-wide variable, as a template's setvar does. */
+    writeVar(scope, name, value) {
+      if (broken) return
+      run(`setvar(${JSON.stringify(name)}, ${value === undefined ? 'undefined' : JSON.stringify(value)}, { scope: ${JSON.stringify(scope)} })`)
     },
     stores() {
       const value = broken ? null : evaluate('JSON.stringify(__scopes)')
