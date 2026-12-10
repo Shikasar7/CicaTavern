@@ -19,6 +19,11 @@ const PRIVATE = [
   /(^|\/)test\/workshop-review\.test\.mjs$/,
   /(^|\/)test\/workshop-review-checks\.test\.mjs$/,
   /(^|\/)test\/workshop-review-paths\.test\.mjs$/,
+  /(^|\/)test\/workshop-review-files\.test\.mjs$/,
+  // Its page (workshop-review-ui) and the push of the 官方源 to GitHub and the 国内镜像.
+  /(^|\/)scripts\/workshop-review-ui\.(mjs|html)$/,
+  /(^|\/)scripts\/workshop-official-push\.mjs$/,
+  /(^|\/)test\/workshop-review-ui\.test\.mjs$/,
   // Uploading the 成人源 (plans/19-成人源亚马逊设置): the owner's own too, with its SigV4 client.
   /(^|\/)scripts\/workshop-adult-publish\.mjs$/,
   /(^|\/)scripts\/aws-sigv4\.mjs$/,

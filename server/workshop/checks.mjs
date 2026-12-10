@@ -22,6 +22,7 @@ import { cleanLookFile } from '../looks.mjs'
 import { importOwnPreset, normalizePreset } from '../presets.mjs'
 import { normalizeBook } from '../worldbook.mjs'
 import { msg } from '../i18n.mjs'
+import { unpackedFileRefs, unpackedFileWords } from '../file-refs.mjs'
 import { cleanGenrePack } from '../../web/shared/genre-packs.js'
 import { paletteIssues } from '../../web/shared/appearance.js'
 import { listOfRegexFile, regexFromString, scriptsInFile } from '../../web/shared/regex.js'
@@ -37,6 +38,7 @@ import { modAsCard, readModFile } from './mods.mjs'
  * table; a code once published keeps its meaning (a new meaning gets a new code).
  */
 export const CHECK_CODES = Object.freeze({
+  'file-ref-unpacked': { level: 'error', fix: '用创作者工具包打包：node tools/cica-workshop.mjs pack <文件夹>，它会把每个 @file 换成那个文件的内容；投打包出来的文件。' },
   'abyss-closed': { level: 'error', fix: '深渊区暂未开放：18+ 的作品在 NSFW 全性向、NSFW 男性向、NSFW 女性向三个分区里选一个。' },
   'type-unknown': { level: 'error', fix: '种类只能是 card、mod、plugin、palette、look、genre、preset、regex、worldbook、style 之一。' },
   'file-too-big': { level: 'error', fix: '减小文件：压缩图片、去掉用不到的素材；卡的文件包和 mod 的上限比单个文件大。' },
@@ -143,6 +145,8 @@ export async function checkItemFile({ type, name = '', data, item = null, max = 
     } catch (error) {
       add(bytes.length > max ? 'file-too-big' : 'card-unreadable', msg`卡读不出来：${error.message}`, name)
     }
+    const cardRefs = out.raw ? unpackedFileRefs(out.raw) : []
+    if (cardRefs.length) add('file-ref-unpacked', unpackedFileWords(cardRefs, '.cicapack'), name)
     if (out.card) {
       out.promptCode = scanPromptCode('card', out.raw)
       for (const error of checkCard(out.card, { helpers: null }).filter(found => found.level === 'error')) add('card-check-error', msg`检查这张卡：${error.title}`, error.id ?? '', error.why ?? '')
@@ -174,6 +178,8 @@ export async function checkItemFile({ type, name = '', data, item = null, max = 
     } catch (error) {
       add('plugin-unreadable', msg`插件读不出来：${error.message}`, name)
     }
+    const pluginRefs = out.plugin ? unpackedFileRefs(out.plugin) : []
+    if (pluginRefs.length) add('file-ref-unpacked', unpackedFileWords(pluginRefs, '.json'), name)
     if (out.plugin) {
       out.scripts = scanPlugin(out.plugin)
       codeChecks(out.scripts, name)
@@ -192,6 +198,8 @@ export async function checkItemFile({ type, name = '', data, item = null, max = 
       if (type !== 'style') add('json-unreadable', msg`内容包不是 JSON`, name)
     }
     const json = out.json
+    const jsonRefs = json === null ? [] : unpackedFileRefs(json)
+    if (jsonRefs.length) add('file-ref-unpacked', unpackedFileWords(jsonRefs, '.json'), name)
     if (json !== null && ['preset', 'regex', 'worldbook', 'style'].includes(type) && runsCode(scriptSigns(type, json))) add('pack-runs-code', msg`带脚本的内容包暂时不能发布到工坊`, name)
     out.promptCode = json === null ? null : scanPromptCode(type, json)
     const urls = urlsIn(JSON.stringify(json ?? ''))

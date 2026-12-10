@@ -23,7 +23,6 @@ test('a frame that rewrites itself with document.write stays; one that goes else
   const root = `http://127.0.0.1:${listening.address().port}`
   const page = await openPage(`${root}/?mute`)
   t.after(() => page.close())
-  await new Promise(resolve => setTimeout(resolve, 2000))
   // The app's own render.js (its message listener is the page's): three frames side by side.
   const pages = {
     rewrite: `<div>旧的</div><script>addEventListener('load',()=>setTimeout(()=>{document.open();document.write('<!doctype html><body><p>新的</p><script>parent.postMessage({rewritten:1},"*")<\\/script></body>');document.close()},50))</script>`,
@@ -41,7 +40,10 @@ test('a frame that rewrites itself with document.write stays; one that goes else
       document.body.append(frame)
     }
   })()`)
-  await new Promise(resolve => setTimeout(resolve, 4500))
+  // Waited for: the rewritten page ran, the other two were emptied (2 s after their load, render.js). Then a while
+  // longer, past the rewritten one's own 2 s after its load, to show it stays.
+  await page.until("window.__rewritten && ['away', 'refresh'].every(name => 'away' in window.__frames[name].frame.dataset)")
+  await new Promise(resolve => setTimeout(resolve, 2500))
   const state = await page.evaluate(`Object.fromEntries(Object.entries(window.__frames).map(([name, one]) => [name, { away: 'away' in one.frame.dataset, same: one.frame.srcdoc === one.srcdoc }]))`)
   assert.equal(await page.evaluate('window.__rewritten'), 1, 'the rewritten page ran')
   assert.deepEqual(state.rewrite, { away: false, same: true }, 'rewritten in place: kept')

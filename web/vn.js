@@ -9,8 +9,9 @@
 import { t } from '/i18n.js'
 import { htmlFrame, segments, streamingText } from '/render.js'
 import { timeBox } from '/status.js'
-import { advanceDay, fightGroupKind, isCreationPage, latestPlace, matchScene, normalizePlace, opensNextDay, placeIn, sameLine, speakerNames, splitLines, stateTime, storyDay, timeOfDay, timesIn, weatherOf, wornOn } from '/shared/vn.js'
+import { advanceDay, fightGroupKind, isCreationPage, latestPlace, matchScene, normalizePlace, opensNextDay, placeIn, sameLine, sceneTime, speakerNames, splitLines, stateTime, storyDay, timeOfDay, timesIn, weatherOf, wornOn } from '/shared/vn.js'
 import { cutOut, spriteFrame } from '/shared/cutout.js'
+import { baseStyle, groupByStyle, hasStyles, inStyle, styleFor, styleName, stylesOf, stylesOn, styledGroups } from '/shared/art-styles.js'
 import { picturesOnLines } from '/shared/draw.js'
 import { EXPRESSIONS, PACK_PICTURE, heroOf, lineEffects, packFaces, stageAt } from '/shared/stage.js'
 import { initVnSaves } from '/vn-saves.js'
@@ -21,6 +22,7 @@ import { cgMotion, currentLook, headIn, heroNow, hoverPlay, isVideoCg, letters, 
 import { VN_ID, isBuiltinPreset } from '/shared/basic.js'
 import { historyStrip, keptItems } from '/draw-choice.js'
 import { smaller } from '/look-pictures.js'
+import { zoomView } from '/zoom-view.js'
 import { castOf } from '/shared/group.js'
 import { moodIn } from '/shared/stickers.js'
 import { LIVE_PARTS, cleanLiveParts, liveOf, liveStrengths, pictureMode } from '/shared/sprite-live.js'
@@ -65,7 +67,19 @@ const SPEEDS = { slow: 25, normal: 45, fast: 90, instant: 0 }
 const SPEED_LABEL = { slow: t`慢`, normal: t`中`, fast: t`快`, instant: t`瞬间` }
 // A place with no background, a speaker with no 立绘: draw one at once, offer to, or leave it.
 const NEW_ART = { auto: t`自动画`, ask: t`先问`, off: t`不画` }
+// 背景画成: the shape a new background is drawn in. 跟着屏幕: upright on a screen taller than wide (a phone held
+// upright, where a wide picture shows only its middle), wide otherwise. Kept on this device.
+const SCENE_SHAPES = { auto: t`跟着屏幕`, landscape: t`横版`, portrait: t`竖版` }
 const LOG_REPLIES = 20
+/** When the story offers a CG group to the model (its 出现条件 and 关键词, the card's own; shared/vn.js cgList), in words; '' for always. */
+function cgWhenText(group) {
+  const parts = (group.when?.vars ?? []).map(cond => `${cond.path} ${cond.op} ${cond.value}`)
+  if (group.when?.plot) parts.push(t`在某个剧本里`)
+  if (group.when?.seen) parts.push(t`剧本走过某一幕之后`)
+  if (group.when?.unseen) parts.push(t`剧本走到某一幕之前`)
+  if (group.keys?.length) parts.push(t`提到 ${group.keys.join(t`、`)} 时`)
+  return parts.length ? t`只在这时给模型：${parts.join(t`；`)}` : ''
+}
 // 回看: how much of an action its round's name in the list shows, where a round counts as being read, how far ahead the rest are drawn.
 const LOG_ACTION = 16
 const LOG_TOP = 24
@@ -167,7 +181,9 @@ export function initVn(deps) {
   const stage = document.querySelector('.stage')
   const root = $('vn')
   const toggle = $('vn-toggle')
-  const prefs = { speed: 'normal', newScene: 'auto', newSprite: 'auto', ...recall(PREFS_KEY, {}) }
+  const prefs = { speed: 'normal', newScene: 'auto', newSprite: 'auto', sceneShape: 'auto', ...recall(PREFS_KEY, {}) }
+  /** The shape the next background is drawn in (SCENE_SHAPES). */
+  const sceneShape = () => (prefs.sceneShape === 'portrait' || prefs.sceneShape === 'landscape' ? prefs.sceneShape : window.innerHeight > window.innerWidth ? 'portrait' : 'landscape')
   const stageChoices = recall(STAGE_KEY, {})
   const stageOf = cardId => stageChoices[cardId] ?? {}
   root.style.setProperty('--vn-sprite', String(spriteSizeOf(prefs.spriteSize)))
@@ -606,10 +622,14 @@ export function initVn(deps) {
     // 技能特写: a skill with its own picture cuts to it in a fight.
     const cutIns = el('input', { type: 'checkbox', checked: now.cutIns !== false, 'aria-label': t`技能特写` })
     cutIns.addEventListener('change', () => setLook({ cutIns: cutIns.checked }))
+    // 立绘白边: 简约's alone (怀旧游戏机 always has it, the other two never).
+    const outline = el('input', { type: 'checkbox', checked: now.outline === true, 'aria-label': t`立绘白边` })
+    outline.addEventListener('change', () => setLook({ outline: outline.checked }))
     return [
       cards,
       palettes.length ? el('div', { class: 'vn-pop-row' }, [el('span', { text: t`配色` }), el('div', { class: 'seg' }, palettes)]) : null,
       now.look === 'bold' ? row(t`场景滤镜`, el('span', { class: 'vn-look-strength' }, [strength, shown])) : null,
+      now.look === 'plain' ? row(t`立绘白边`, outline) : null,
       row(t`技能特写`, cutIns),
     ]
   }
@@ -2161,12 +2181,14 @@ export function initVn(deps) {
         const group = matchScene(name, groups)
         if (!group || marked.has(group.id)) continue
         marked.add(group.id)
-        for (const picture of group.pictures) out.push({ src: cgSrc(chat.cardId, picture), file: picture.file, nodeId: node.id, turn, prompt: group.name, card: chat.cardId })
+        // 卡的画风 (plans/37): the group in each of the card's styles, each picture saying which.
+        const artSet = cast.art.get(chat.cardId)
+        for (const { picture, style } of groupByStyle(group, artSet)) out.push({ src: cgSrc(chat.cardId, picture), file: picture.file, nodeId: node.id, turn, prompt: group.name, card: chat.cardId, ...(hasStyles(artSet) ? { style: styleName(artSet, style) } : {}) })
       }
     }
     return out
   }
-  const cgLabel = cg => [cg.turn ? t`第 ${cg.turn} 轮` : t`开场`, cg.card ? cg.prompt : ''].filter(Boolean).join(' · ')
+  const cgLabel = cg => [cg.turn ? t`第 ${cg.turn} 轮` : t`开场`, cg.card ? cg.prompt : '', cg.style ?? ''].filter(Boolean).join(' · ')
 
   /** 画 CG: the reply on screen, up to the line being read. */
   function drawMoment() {
@@ -2178,6 +2200,32 @@ export function initVn(deps) {
     if (!moment.trim()) return toast(t`这一轮没有能读的正文`)
     if (!deps.drawMoment(node, moment, lines.at(-1).plain)) toast(t`这一轮的图还在画`)
   }
+
+  /**
+   * The picture's frame in openCg and showCardCg (web/zoom-view.js): two fingers or the wheel make it bigger, a finger or
+   * the mouse drags it about once it is, a swipe at its whole size turns to the next, a double tap goes in and out; with
+   * its 铺满 / 看全貌 button. → { frame, button, view }
+   */
+  function cgZoom(options) {
+    const frame = el('div', { class: 'vn-cg-frame' })
+    const button = control(t`铺满`, t`铺满屏幕 / 看全貌（双击画面也行；双指或滚轮缩放，放大后拖动看别处；键盘 + − 0）`, () => view.toggle())
+    button.classList.add('vn-cg-fit')
+    const view = zoomView(frame, {
+      ...options,
+      onChange: ({ zoomed, covers }) => {
+        button.textContent = zoomed ? t`看全貌` : covers ? t`铺满` : t`放大`
+        button.setAttribute('aria-pressed', String(zoomed))
+      },
+    })
+    state.cgZoom?.destroy()
+    state.cgZoom = view
+    return { frame, button, view }
+  }
+  /** ‹ › at the sides, big enough for a thumb, apart from 关闭. */
+  const cgSides = (on, step) => (on ? [
+    Object.assign(control('‹', t`上一张（←，或在画面上往右滑）`, () => step(-1)), { className: 'vn-btn vn-cg-side prev' }),
+    Object.assign(control('›', t`下一张（→，或在画面上往左滑）`, () => step(1)), { className: 'vn-btn vn-cg-side next' }),
+  ] : [])
 
   /**
    * One picture full size, ‹ › through all of them (←/→), with 重画 and 改提示词. Without `start`,
@@ -2218,9 +2266,9 @@ export function initVn(deps) {
       const video = isVideoCg(all[at].file)
       if (video !== (picture.tagName === 'VIDEO')) {
         const fresh = video ? el('video', { muted: true, loop: true, autoplay: true, playsinline: true }) : el('img', { alt: '' })
-        picture.replaceWith(fresh)
         picture = fresh
       }
+      zoom.view.show(picture)
       if (picture.getAttribute('src') !== all[at].src) {
         picture.src = all[at].src
         if (video) {
@@ -2254,19 +2302,28 @@ export function initVn(deps) {
       at = (at + by + all.length) % all.length
       show()
     }
-    cgView.replaceChildren(picture, el('div', { class: 'vn-cg-tools' }, [
+    // A tap shows or hides the buttons (the whole picture, nothing over it); a click beside the picture closes it, with
+    // a mouse only: a finger that misses a button never closes what it is looking at.
+    const zoom = cgZoom({
+      onTap: ({ onPicture, mouse }) => (mouse && !onPicture ? leaveCg() : cgView.classList.toggle('bare')),
+      onStep: by => step(by),
+      canStep: () => all.length > 1,
+    })
+    cgView.replaceChildren(zoom.frame, ...cgSides(all.length > 1, step), el('div', { class: 'vn-cg-tools vn-cg-top' }, [
       count,
-      ...(all.length > 1 ? [control('‹', t`上一张（←）`, () => step(-1)), control('›', t`下一张（→）`, () => step(1))] : []),
+      zoom.button,
       // Opened from the gallery, 关闭 is the way back to it.
+      Object.assign(control(fromGallery ? t`‹ 回廊` : t`✕ 关闭`, fromGallery ? t`回到 CG 回廊（Esc）` : t`关闭（Esc）`, () => leaveCg()), { className: 'vn-btn vn-cg-close' }),
+    ]), el('div', { class: 'vn-cg-tools vn-cg-bottom' }, [
       fromGallery ? null : control(t`回廊`, t`这条故事线上所有的 CG（G）`, () => openGallery(state.cgAt)),
       redraw,
       edit,
       keep,
       control(t`导出`, t`把这张存下来`, () => exportCg(all[at])),
-      control(t`关闭`, t`Esc`, () => leaveCg()),
       note,
     ].filter(Boolean)))
     Object.assign(cgView.dataset, { mode: 'one', back: fromGallery ? '1' : '' })
+    cgView.classList.remove('bare')
     state.cgStep = step
     show()
     cgView.hidden = false
@@ -2299,6 +2356,9 @@ export function initVn(deps) {
       all.length ? grid : el('p', { class: 'vn-waiting', text: t`这条故事线上还没有配图。右上角「配图」开着时，新回复会自动配图。` }),
     ]))
     Object.assign(cgView.dataset, { mode: 'gallery', back: '' })
+    cgView.classList.remove('bare')
+    state.cgZoom?.destroy()
+    state.cgZoom = null
     state.cgStep = null
     state.cgAt = null
     state.cgRefresh = null
@@ -2323,6 +2383,9 @@ export function initVn(deps) {
   function closeCg() {
     cgView.hidden = true
     cgView.replaceChildren()
+    cgView.classList.remove('bare')
+    state.cgZoom?.destroy()
+    state.cgZoom = null
     state.cgStep = null
     state.cgAt = null
     state.cgRefresh = null
@@ -2336,11 +2399,10 @@ export function initVn(deps) {
     event.stopPropagation()
     openCg()
   })
+  // A picture's own taps are its frame's (cgZoom): a click here is beside the 回廊 window, which closes it.
   cgView.addEventListener('click', event => {
     event.stopPropagation()
-    // The card's CG: a click is the next picture.
-    if (state.cgNext && (event.target === cgView || event.target.tagName === 'IMG')) return state.cgNext()
-    if (event.target === cgView || event.target.tagName === 'IMG') leaveCg()
+    if (event.target === cgView && cgView.dataset.mode === 'gallery') leaveCg()
   })
 
   /**
@@ -2576,6 +2638,7 @@ export function initVn(deps) {
       }
       job.done(data)
       noteDone(cardId, job, true)
+      justDrawn.add(job.key)
       if (data.note) toast(data.note, 6000)
     } catch (error) {
       // Failed or cancelled (取消): not drawn again by itself; 画一张, 画立绘, 重试 and the library still can.
@@ -2714,7 +2777,10 @@ export function initVn(deps) {
     if (cardCgs.lists.has(cardId)) return Promise.resolve(cardCgs.lists.get(cardId))
     if (!cardCgs.loading.has(cardId)) {
       cardCgs.loading.set(cardId, api(`/api/cards/${cardId}/cgs`)
-        .then(view => view.groups)
+        .then(view => {
+          cast.art.set(cardId, view.artStyles ?? null)
+          return view.groups
+        })
         .catch(() => [])
         .then(list => {
           cardCgs.lists.set(cardId, list)
@@ -2732,14 +2798,16 @@ export function initVn(deps) {
   function wearChanged(chatId) {
     if (state.on && getChat()?.id === chatId) drawStage()
   }
-  function cgsChanged(cardId, groups) {
+  function cgsChanged(cardId, groups, artStyles) {
     cardCgs.lists.set(cardId, groups)
+    // With its styles, as cgsOf takes them: the list is not asked for again.
+    cast.art.set(cardId, artStyles ?? null)
     if (library?.open) renderLibrary()
   }
 
   /** A reply's 【CG|组名】 reached: its group full screen (a name the card has no group for: nothing). */
   async function showCardCg(cardId, name) {
-    const group = matchScene(name, (await cgsOf(cardId)).filter(item => item.pictures?.length))
+    const group = matchScene(name, (await cgsShown(cardId)).filter(item => item.pictures?.length))
     if (!group || !state.on || state.cardId !== cardId) return
     clearTimeout(state.autoTimer)
     closePop()
@@ -2753,10 +2821,9 @@ export function initVn(deps) {
       // 动态 CG (plans/29): a short video loops without sound, where it is one.
       const video = /\.(mp4|webm)$/.test(pictures[at].file)
       if (video !== (picture.tagName === 'VIDEO')) {
-        const fresh = video ? el('video', { muted: true, loop: true, autoplay: true, playsinline: true, 'aria-label': group.name }) : el('img', { alt: group.name })
-        picture.replaceWith(fresh)
-        picture = fresh
+        picture = video ? el('video', { muted: true, loop: true, autoplay: true, playsinline: true, 'aria-label': group.name }) : el('img', { alt: group.name })
       }
+      zoom.view.show(picture)
       picture.src = cgSrc(cardId, pictures[at])
       if (video) {
         picture.muted = true
@@ -2784,12 +2851,20 @@ export function initVn(deps) {
         show()
       } else done()
     }
-    cgView.replaceChildren(picture, flash, el('div', { class: 'vn-cg-tools' }, [
+    // A tap is the next picture, as it always was; a pinch, a drag or a double tap only looks closer.
+    const zoom = cgZoom({
+      onTap: () => state.cgNext?.(),
+      onStep: by => state.cgStep?.(by),
+      canStep: by => by > 0 || at > 0,
+    })
+    cgView.replaceChildren(zoom.frame, flash, ...cgSides(pictures.length > 1, by => state.cgStep(by)), el('div', { class: 'vn-cg-tools vn-cg-top' }, [
       count,
-      ...(pictures.length > 1 ? [control('‹', t`上一张（←）`, () => state.cgStep(-1)), control('›', t`下一张（→）`, () => state.cgStep(1))] : []),
-      control(t`继续`, t`点画面、Enter 或空格：下一张，最后一张之后回到故事`, () => next()),
+      zoom.button,
+    ]), el('div', { class: 'vn-cg-tools vn-cg-bottom' }, [
+      control(t`继续 ›`, t`点画面、Enter 或空格：下一张，最后一张之后回到故事`, () => next()),
     ]))
     Object.assign(cgView.dataset, { mode: 'event', back: '' })
+    cgView.classList.remove('bare')
     state.cgStep = by => {
       if (at + by >= pictures.length) return done()
       at = Math.max(0, at + by)
@@ -2821,10 +2896,10 @@ export function initVn(deps) {
     // A place with nothing to tell it by (???, ……) is none: no scene could ever match it, so each picture drawn
     // for it would start another.
     const place = normalizePlace(where?.place) ? where.place : ''
-    let scene = place ? matchScene(place, list) : null
+    let scene = place ? matchScene(place, list, sceneTime(where)) : null
     const pin = pins()[chat.id]
     if (pin && pin.place === place) scene = list.find(item => item.id === pin.sceneId) ?? scene
-    scenes.current = { cardId: chat.cardId, place, scene }
+    scenes.current = { cardId: chat.cardId, place, scene, when: sceneTime(where) }
     setBackground(chat.cardId, scene)
     if (!scene && place && !writing && prefs.newScene === 'auto') autoDraw(chat.cardId, place)
     drawChip()
@@ -2850,7 +2925,7 @@ export function initVn(deps) {
       key: extra.sceneId ? `scene-again:${extra.sceneId}` : `scene:${place}`,
       label: place,
       url: `/api/cards/${cardId}/scenes/draw`,
-      body: { place, ...extra },
+      body: { place, shape: sceneShape(), ...extra },
       done: data => scenes.lists.set(cardId, data.scenes),
     })
   }
@@ -2885,7 +2960,7 @@ export function initVn(deps) {
       key: `turn:${chat.id}:${node.id}`,
       label: place || t`这一轮的场景`,
       url: `/api/cards/${cardId}/scenes/draw`,
-      body: { passage, place },
+      body: { passage, place, shape: sceneShape() },
       done: data => {
         scenes.lists.set(cardId, data.scenes)
         remember(PINS_KEY, { ...pins(), [chat.id]: { place, sceneId: data.scene.id } })
@@ -2899,7 +2974,7 @@ export function initVn(deps) {
   // pictures: `${cardId}:${name}` → the picture last shown of them (and the player's), for 撞色's figure; hero: who it was.
   // pendingActor: the speaker's 演出效果 for the line just come ({ step, actor }), played by the drawing of the stage that
   // reaches that line (one drawn while pictures load may be overtaken by the next).
-  const cast = { lists: new Map(), faces: new Map(), outfits: new Map(), loading: new Map(), cuts: new Map(), frames: new Map(), lives: new Map(), why: new Map(), token: 0, missing: null, none: new Map(), pictures: new Map(), hero: null, pendingActor: null }
+  const cast = { lists: new Map(), faces: new Map(), outfits: new Map(), art: new Map(), styleSeen: new Map(), loading: new Map(), cuts: new Map(), frames: new Map(), lives: new Map(), why: new Map(), token: 0, missing: null, none: new Map(), pictures: new Map(), hero: null, pendingActor: null }
 
   // 立绘微动 made here (plans/33): the 「微动」 button and its dialog (web/live-maker.js), its runs in the pictures' queue.
   let liveMaker = null
@@ -2929,6 +3004,8 @@ export function initVn(deps) {
 
   /** A sprites view from the server (GET, a drawing, an upload) becomes the lists. */
   function takeSprites(cardId, view) {
+    // 卡的画风 (plans/37): the card's styles come with its sprites and its CG.
+    if (view) cast.art.set(cardId, view.artStyles ?? null)
     cast.lists.set(cardId, view?.sprites ?? {})
     cast.faces.set(cardId, view?.expressions ?? {})
     cast.outfits.set(cardId, view?.outfits ?? {})
@@ -2950,10 +3027,53 @@ export function initVn(deps) {
 
   const memberOf = (cardId, entry) => (entry?.id ? (state.roster.get(cardId) ?? []).find(member => member.id === entry.id) ?? null : null)
 
+  // ─── 卡的画风 (plans/37, shared/art-styles.js): which of the card's styles shows ─────────
+  /**
+   * The styles shown at the line on screen ({ base, people }), from the open chat's path as wornNow reads it; null
+   * for a card with one style (or none).
+   */
+  function stylesNow(cardId) {
+    const artSet = cast.art.get(cardId)
+    if (!hasStyles(artSet)) return null
+    const chat = getChat()
+    const path = chat?.cardId === cardId ? chat.path : []
+    const at = state.on ? path.findIndex(node => node.id === state.node?.id) : -1
+    const here = at < 0 ? path : path.slice(0, at + 1)
+    return stylesOn(here, artSet, { read: at < 0 || state.index >= Math.min(state.changeAt, state.steps.length - 1) })
+  }
+  /** The style someone shows in now ('' for a card without styles). */
+  const styleNow = (cardId, entryId) => {
+    const shown = stylesNow(cardId)
+    return shown ? styleFor(shown, entryId) : ''
+  }
+  /** Pictures kept by name (the fight's party, the hero) are of the styles they were taken in: forgotten when those change. */
+  function freshStyles(cardId) {
+    const shown = JSON.stringify(stylesNow(cardId))
+    const before = cast.styleSeen.get(cardId)
+    cast.styleSeen.set(cardId, shown)
+    // The first look, or no change: what is kept is of these styles.
+    if (before === undefined || before === shown) return
+    for (const key of [...cast.pictures.keys()]) if (key.startsWith(`${cardId}:`)) cast.pictures.delete(key)
+  }
+  /** The card's CG groups as the open chat shows them now (styledGroups: each group's pictures of the whole card's style). */
+  async function cgsShown(cardId) {
+    const list = await cgsOf(cardId)
+    const shown = stylesNow(cardId)
+    return shown ? styledGroups(list, shown.base) : list
+  }
+  /** 换画风 in this chat (art-style.js): whoever stands there may look different. */
+  function artStyleChanged(chatId) {
+    const chat = getChat()
+    if (chat?.id !== chatId) return
+    freshStyles(chat.cardId)
+    if (state.on) drawStage()
+    if (library?.open) renderLibrary()
+  }
+
   /** Pictures that may stand for someone, best first: their 立绘, their reference picture, the card's picture (its own character). */
-  function spriteSources(cardId, entry, list) {
+  function spriteSources(cardId, entry, list, style = '') {
     const out = []
-    const drawn = entry.id ? list[entry.id] : null
+    const drawn = entry.id ? inStyle(list[entry.id], style) : null
     if (drawn) out.push({ url: `/api/sprites/${cardId}/${drawn.file}`, kind: 'sprite' })
     if (memberOf(cardId, entry)?.ref) out.push({ url: `/api/cards/${cardId}/roster/${entry.id}/ref`, kind: 'ref' })
     if (entry.char && cardOf(cardId)?.hasAvatar) out.push({ url: `/api/cards/${cardId}/avatar`, kind: 'avatar' })
@@ -3013,9 +3133,9 @@ export function initVn(deps) {
   }
 
   /** The 立绘 that would show for someone: { src, kind } or null. */
-  async function spriteFor(cardId, entry) {
+  async function spriteFor(cardId, entry, style = styleNow(cardId, entry?.id)) {
     const list = await spritesOf(cardId)
-    for (const source of spriteSources(cardId, entry, list)) {
+    for (const source of spriteSources(cardId, entry, list, style)) {
       const src = await cutPicture(source.url)
       if (src) return { src, kind: source.kind }
     }
@@ -3037,19 +3157,21 @@ export function initVn(deps) {
   /** Someone's picture with an expression: that 表情 when it has been drawn, else their 立绘. → object URL or null. */
   async function actorPicture(cardId, entry, expression) {
     await spritesOf(cardId)
-    const base = entry.id ? cast.lists.get(cardId)?.[entry.id] : null
+    // 卡的画风: each picture in the style this one shows in, where it has one.
+    const style = styleNow(cardId, entry.id)
+    const base = entry.id ? inStyle(cast.lists.get(cardId)?.[entry.id], style) : null
     // In other clothes: that outfit's 立绘 when there is one (it has no faces of its own), else the usual one.
-    const outfit = entry.id ? cast.outfits.get(cardId)?.[entry.id]?.[wornNow(cardId).get(entry.id)] : null
+    const outfit = entry.id ? inStyle(cast.outfits.get(cardId)?.[entry.id]?.[wornNow(cardId).get(entry.id)], style) : null
     if (outfit) {
       const src = await cutPicture(`/api/sprites/${cardId}/${outfit.file}`)
       if (src) return withLive(cardId, src, liveOf('outfit', outfit))
     }
-    const face = expression !== 'neutral' && entry.id ? cast.faces.get(cardId)?.[entry.id]?.[expression] : null
+    const face = expression !== 'neutral' && entry.id ? inStyle(cast.faces.get(cardId)?.[entry.id]?.[expression], style) : null
     if (face) {
       const src = await cutPicture(`/api/sprites/${cardId}/${face.file}`)
       if (src) return withLive(cardId, src, liveOf('face', face, base))
     }
-    const found = await spriteFor(cardId, entry)
+    const found = await spriteFor(cardId, entry, style)
     return found ? withLive(cardId, found.src, found.kind === 'sprite' ? liveOf('sprite', base) : null) : null
   }
 
@@ -3282,6 +3404,7 @@ export function initVn(deps) {
   async function loadPictures(names) {
     const cardId = state.cardId
     if (!cardId) return
+    freshStyles(cardId)
     await Promise.all([...new Set(names)].map(async name => {
       const entry = (state.names ?? []).find(item => item.name === name || (item.keys ?? []).includes(name))
       if (!entry || entry.player || cast.pictures.get(`${cardId}:${entry.name}`)) return
@@ -3300,6 +3423,7 @@ export function initVn(deps) {
     const names = speakerNames({ char: chat.names?.char, user: chat.names?.user, roster: state.roster.get(chat.cardId) ?? [] })
     const entry = names.find(item => item.name === name || (item.keys ?? []).includes(name))
     if (!entry || entry.player) return ''
+    freshStyles(chat.cardId)
     const key = `${chat.cardId}:${entry.name}`
     if (!cast.pictures.get(key)) {
       const src = await actorPicture(chat.cardId, entry, 'neutral').catch(() => null)
@@ -3509,15 +3633,16 @@ export function initVn(deps) {
    *   map (a scene called 地图, under the status bar's 地图), creation: [{ label, option, prompt }] the 建角页's pictures,
    *   skipForms: leave the 形态 in the cast undrawn }
    */
-  async function prepareSteps(cardId, { places = [], faces: wanted = true, skipForms = false, map = null, creation = [] }) {
+  async function prepareSteps(cardId, { people = true, places = [], faces: wanted = true, skipForms = false, map = null, creation = [] }) {
     const picked = deps.pickDraw
-      ? await deps.pickDraw({ title: t`用什么画立绘、表情和场景`, action: t`下一步`, batch: true, note: t`还没配置画图接口的话，点左下角「设置画图方式…」。` })
+      ? await deps.pickDraw({ title: people ? t`用什么画立绘、表情和场景` : t`用什么画场景`, action: t`下一步`, batch: true, note: t`还没配置画图接口的话，点左下角「设置画图方式…」。` })
       : { body: {}, label: '' }
     if (!picked) return 0
     const choice = picked.body ?? {}
     await loadRoster(cardId, true)
-    let roster = (state.roster.get(cardId) ?? []).filter(member => !member.player && member.looks)
-    if (!roster.length) {
+    // 一键画地点: nobody drawn (and no 名册 drafted).
+    let roster = people ? (state.roster.get(cardId) ?? []).filter(member => !member.player && member.looks) : []
+    if (people && !roster.length) {
       if (!confirm(t`这张卡的角色名册里还没有写了长相的角色。让辅助模型读卡，列出角色和长相，存进角色名册（之后可以在「配图 → 角色名册」里改）？`)) return 0
       toast(t`辅助模型正在读卡列角色名册…`, 60000)
       const { roster: drafted } = await api(`/api/cards/${cardId}/roster/draft`, { method: 'POST', body: {} })
@@ -3544,7 +3669,12 @@ export function initVn(deps) {
     // `faces: false` (创作角色卡's 备齐门面图, with 表情 not ticked): the 立绘 only.
     const withFaces = wanted && fromPicture
     const faceCount = withFaces ? roster.reduce((n, member) => n + missingFaces(member).length, 0) : 0
-    const backgrounds = [...new Set(places.map(place => String(place ?? '').trim()).filter(Boolean))].filter(place => !matchScene(place, sceneList))
+    // A place is its name, or { name, aliases } (一键画地点: renamed, the name it was listed under kept with it).
+    const backgrounds = [...new Map(places.map(place => (typeof place === 'string' ? { name: place, aliases: [] } : { name: place?.name, aliases: place?.aliases ?? [] }))
+      .map(place => ({ ...place, name: String(place.name ?? '').trim() }))
+      .filter(place => place.name)
+      .map(place => [normalizePlace(place.name), place])).values()]
+      .filter(place => ![place.name, ...place.aliases].some(name => matchScene(name, sceneList)))
     // 建角页的图 already on the form are not drawn again.
     const had = creation.length ? (await api(`/api/cards/${cardId}/creation/pictures`).catch(() => null))?.pictures ?? {} : {}
     creation = creation.filter(item => !had[item.label]?.includes(item.option))
@@ -3553,14 +3683,15 @@ export function initVn(deps) {
     const missingOutfits = member => (withFaces ? (member.wardrobe ?? []).filter(outfit => outfit.tags && !cast.outfits.get(cardId)?.[member.id]?.[outfit.id]) : [])
     const outfitCount = roster.reduce((n, member) => n + missingOutfits(member).length, 0)
     const total = sprites.length + faceCount + outfitCount + backgrounds.length + (mapWanted ? 1 : 0) + creation.length
-    const noFaces = fromPicture || !wanted ? '' : t`选的画图方式不能照着立绘改表情（重画出来会像另一个人），表情先不画：可以换成能参考图片的画图方式，或者导入表情包。`
+    const noFaces = fromPicture || !wanted || !roster.length ? '' : t`选的画图方式不能照着立绘改表情（重画出来会像另一个人），表情先不画：可以换成能参考图片的画图方式，或者导入表情包。`
     if (!total) {
-      toast(noFaces || t`立绘、表情和场景都已经齐了`, noFaces ? 8000 : undefined)
+      toast(noFaces || (people ? t`立绘、表情和场景都已经齐了` : t`选的地点都已经有背景了`), noFaces ? 8000 : undefined)
       return 0
     }
     const counts = [sprites.length ? t`${sprites.length} 张立绘` : '', faceCount ? t`${faceCount} 个表情` : '', outfitCount ? t`${outfitCount} 套衣服` : '', backgrounds.length ? t`${backgrounds.length} 张场景` : '', mapWanted ? t`1 张地图` : '', creation.length ? t`${creation.length} 张建角页的图` : ''].filter(Boolean).join(t`、`)
     const how = picked.label ? t`用「${picked.label}」` : t`用设置里的画图方式`
-    if (!confirm([t`${how}画 ${counts}：先画立绘，某个人的立绘画好了才画他的表情和别的衣服；一张一张来，进度显示在「立绘」窗口顶部，可以随时取消。用付费接口时每张都会计费。开始？`, noFaces].filter(Boolean).join('\n\n'))) return 0
+    const plan = people ? t`${how}画 ${counts}：先画立绘，某个人的立绘画好了才画他的表情和别的衣服；一张一张来，进度显示在「立绘」窗口顶部，可以随时取消。用付费接口时每张都会计费。开始？` : t`${how}画 ${counts}：一张一张来，进度显示在窗口顶部，可以随时取消。用付费接口时每张都会计费。开始？`
+    if (!confirm([plan, noFaces].filter(Boolean).join('\n\n'))) return 0
     const queueFaces = member => {
       if (withFaces) for (const name of missingFaces(member)) drawFace(cardId, entryOf(member), name, choice)
       for (const outfit of missingOutfits(member)) drawOutfit(cardId, entryOf(member), outfit, choice)
@@ -3569,11 +3700,125 @@ export function initVn(deps) {
       if (list[member.id]) queueFaces(member)
       else drawSprite(cardId, entryOf(member), choice, () => queueFaces(member))
     }
-    for (const place of backgrounds) drawPlace(cardId, place, choice)
+    for (const place of backgrounds) drawPlace(cardId, place.name, place.aliases.length ? { ...choice, aliases: place.aliases } : choice)
     if (mapWanted) drawPlace(cardId, t`地图`, { ...choice, prompt: map.prompt })
     for (const item of creation) drawOption(cardId, item, choice)
     if (library?.open) renderLibrary()
     return total
+  }
+
+  // ─── 一键画人物 / 一键画地点 / 一键备齐 ─────────────────────────────────
+  const placeHere = cardId => (scenes.current?.cardId === cardId && scenes.current.place ? scenes.current.place : '')
+  /** 一键画人物: the 名册's people, their 表情 and 衣柜 (no backgrounds). */
+  const preparePeople = cardId => prepare(cardId, { places: [] })
+  /** 一键画地点: the places picked from the list, a background each. */
+  async function preparePlaces(cardId) {
+    const places = await pickPlaces(cardId, { title: t`一键画地点`, people: false })
+    return places?.length ? prepare(cardId, { people: false, places }) : 0
+  }
+  /** 一键备齐: both, the places picked first (none is fine: people only). */
+  async function prepareAll(cardId) {
+    const places = await pickPlaces(cardId, { title: t`一键备齐：先选要画的地点`, people: true })
+    return places ? prepare(cardId, { places }) : 0
+  }
+
+  const SOURCE_WORDS = { here: t`现在在这`, book: t`世界书`, card: t`卡`, chat: t`对话`, mine: t`自己加的` }
+  /**
+   * The places of the card's story to give a background each (POST /scenes/draft: the worldbook's <place> entries,
+   * then the helper's from the card, its lore and this chat; the ones with a picture left out), ticked and renamed
+   * here. Where the story is now comes first, ticked. → the places picked ({ name, aliases: [the name it was listed
+   * under, when renamed] }), or null when closed.
+   * @param people - 一键备齐: none picked goes on (people only).
+   */
+  function pickPlaces(cardId, { title, people = false }) {
+    return new Promise(resolve => {
+      const box = el('dialog', { class: 'dialog vn-place-pick', 'aria-label': title })
+      const list = el('div', { class: 'vn-place-list' }, [el('p', { class: 'hint' }, [el('span', { class: 'vn-library-spin', 'aria-hidden': 'true' }), ' ', t`辅助模型正在读卡、世界书和最近的对话，列出地点…`])])
+      const note = el('p', { class: 'hint small' })
+      const go = el('button', { type: 'button', class: 'btn primary' })
+      const rows = []
+      let answered = false
+      let listing = true
+      const finish = value => {
+        if (answered) return
+        answered = true
+        resolve(value)
+        box.close()
+      }
+      // Each one ticked: its name as typed, and the one it was listed under when renamed.
+      const picked = () => [...new Map(rows.filter(row => row.tick.checked).map(row => ({ name: row.name.value.trim(), listed: row.listed })).filter(place => place.name)
+        .map(place => [normalizePlace(place.name), { name: place.name, aliases: place.listed && normalizePlace(place.listed) !== normalizePlace(place.name) ? [place.listed] : [] }])).values()]
+      const sync = () => {
+        const n = picked().length
+        go.textContent = people ? (n ? t`下一步（${n} 个地点）` : t`下一步（只画人物）`) : t`画选中的 ${n} 张`
+        go.disabled = !people && !n
+      }
+      const addRow = ({ name, note: words = '', source }, ticked = false) => {
+        const tick = el('input', { type: 'checkbox', checked: ticked, 'aria-label': t`画「${name}」` })
+        const input = el('input', { type: 'text', class: 'vn-place-name', value: name, maxlength: '40', 'aria-label': t`地点名` })
+        tick.addEventListener('change', sync)
+        input.addEventListener('input', sync)
+        rows.push({ tick, name: input, listed: source === 'mine' ? '' : name })
+        list.append(el('label', { class: 'vn-place-row' }, [tick, el('span', { class: 'vn-place-main' }, [input, words ? el('small', { class: 'muted', text: words }) : null]), el('span', { class: 'vn-progress-kind', text: SOURCE_WORDS[source] ?? '' })]))
+        sync()
+      }
+      const adding = el('input', { type: 'text', maxlength: '40', placeholder: t`再加一个地点，比如「后山竹林」`, 'aria-label': t`再加一个地点` })
+      const add = () => {
+        const name = adding.value.trim()
+        if (!name) return
+        // Under 「正在读卡」 while the list is still to come.
+        if (!rows.length && !listing) list.replaceChildren()
+        addRow({ name, source: 'mine' }, true)
+        adding.value = ''
+      }
+      adding.addEventListener('keydown', event => {
+        if (event.key !== 'Enter') return
+        event.preventDefault()
+        add()
+      })
+      const all = on => () => {
+        for (const row of rows) row.tick.checked = on
+        sync()
+      }
+      go.addEventListener('click', () => finish(picked()))
+      box.addEventListener('close', () => {
+        box.remove()
+        finish(null)
+      })
+      box.append(
+        el('h2', { text: title }),
+        el('p', { class: 'hint', text: people ? t`勾上要画背景的地点（可以改名字）；一个都不勾就只画人物。下一步选画图方式、报数量，确认了才画。` : t`勾上要画背景的地点（可以改名字）。下一步选画图方式、报数量，确认了才画；已经有背景的地点不列出。` }),
+        el('div', { class: 'row vn-place-tools' }, [act(t`全选`, all(true)), act(t`全不选`, all(false))]),
+        list,
+        note,
+        el('div', { class: 'row vn-place-add' }, [adding, act(t`添加`, add)]),
+        el('div', { class: 'row end' }, [el('button', { type: 'button', class: 'btn ghost', text: t`取消`, onclick: () => finish(null) }), go]),
+      )
+      document.body.append(box)
+      sync()
+      box.showModal()
+      const here = placeHere(cardId)
+      api(`/api/cards/${cardId}/scenes/draft`, { method: 'POST', body: { chatId: getChat()?.cardId === cardId ? getChat().id : '' } })
+        .catch(error => ({ places: [], had: 0, error: error.message }))
+        .then(view => {
+          if (answered) return
+          listing = false
+          // Added by hand while the list was being made: they stay, last, and are not listed a second time.
+          const mine = [...list.querySelectorAll('.vn-place-row')]
+          const typed = new Set(rows.map(row => normalizePlace(row.name.value)))
+          list.replaceChildren()
+          const pictured = here ? matchScene(here, (scenes.lists.get(cardId) ?? []).filter(scene => scene.file)) : null
+          const offered = view.places.filter(item => normalizePlace(item.name) !== normalizePlace(here) && !typed.has(normalizePlace(item.name)))
+          if (here && !pictured && !typed.has(normalizePlace(here))) addRow({ name: here, source: 'here' }, true)
+          for (const item of offered) addRow(item)
+          list.append(...mine)
+          if (!rows.length) list.append(el('p', { class: 'hint', text: t`没有列出要画的地点：可以在下面自己加。` }))
+          note.replaceChildren(...[
+            view.had ? el('span', { text: t`已经有背景的 ${view.had} 个地点没列出。` }) : null,
+            view.error ? el('span', { class: 'bad', text: t`辅助模型没列成（${view.error}），下面只有世界书里写好的和自己加的。` }) : null,
+          ].filter(Boolean))
+        })
+    })
   }
 
   // ─── 画图进度: what is drawn, waits, was drawn and failed, for a card ──────
@@ -3777,8 +4022,8 @@ export function initVn(deps) {
   }
 
   /** 到了新地点 / 没有立绘的角色说话时: 自动画, 先问, 不画. */
-  function artMode(key, label, after = renderLibrary) {
-    const seg = el('div', { class: 'seg' }, Object.entries(NEW_ART).map(([value, text]) => {
+  function artMode(key, label, after = renderLibrary, choices = NEW_ART) {
+    const seg = el('div', { class: 'seg' }, Object.entries(choices).map(([value, text]) => {
       const b = el('button', { type: 'button', 'aria-pressed': String(prefs[key] === value), text })
       b.addEventListener('click', () => {
         prefs[key] = value
@@ -3791,10 +4036,13 @@ export function initVn(deps) {
     return el('div', { class: 'row vn-library-mode' }, [el('span', { class: 'muted small', text: label }), seg])
   }
 
+  // Each drawing of the library numbered: one overtaken while it read what it shows is dropped (the newer one wins).
+  let libraryRenders = 0
   async function renderLibrary() {
     const chat = getChat()
     const cardId = chat?.cardId
     if (!library || !cardId) return
+    const ticket = ++libraryRenders
     const tabs = el('div', { class: 'seg vn-library-tabs' }, [['scenes', t`场景`], ['sprites', t`立绘`], ['cgs', 'CG']].map(([value, text]) => {
       const b = el('button', { type: 'button', 'aria-pressed': String(libraryTab === value), text })
       b.addEventListener('click', () => {
@@ -3806,14 +4054,61 @@ export function initVn(deps) {
     // 抽图历史 (server/draw-history.mjs): each place's old pictures, under it (a server without them: none).
     const kept = (await api(`/api/cards/${cardId}/history`).catch(() => null))?.slots ?? {}
     const body = libraryTab === 'sprites' ? await spriteTab(chat, cardId, kept) : libraryTab === 'cgs' ? await cgTab(chat, cardId) : await sceneTab(chat, cardId, kept)
-    if (!library) return
+    if (!library || ticket !== libraryRenders) return
     drawLibraryStatus()
+    // Drawn again in place (a picture finished, a button pressed): the list stays where it was scrolled to.
+    const view = `${cardId}:${libraryTab}`
+    const scrolled = library.dataset.view === view ? scrollOf(library) : null
     library.replaceChildren(
       el('form', { method: 'dialog', class: 'dialog-x' }, [el('button', { class: 'btn small', text: t`关闭` })]),
       el('div', { class: 'vn-library-top' }, [el('h2', { text: libraryTab === 'sprites' ? t`立绘` : libraryTab === 'cgs' ? t`卡的 CG` : t`场景` }), tabs]),
       libraryStatus,
       ...body,
     )
+    library.dataset.view = view
+    if (scrolled) scrollBack(library, scrolled)
+    flashDrawn(library)
+  }
+
+  // ─── The library drawn again: where it was scrolled to, and the picture just finished ──────
+  // Each thing a picture is drawn for carries the keys of the jobs that draw it (data-art, one per line).
+  const artKeys = (...keys) => keys.filter(Boolean).join('\n')
+  const keysOf = node => String(node.dataset.art ?? '').split('\n')
+  /** Where the library and its lists are scrolled to: each list by the first thing in sight (its offset from the top). */
+  function scrollOf(box) {
+    const lists = [...box.querySelectorAll('.vn-library-grid')].map(list => {
+      const top = list.getBoundingClientRect().top
+      const first = [...list.querySelectorAll(':scope > [data-art]')].find(node => node.getBoundingClientRect().bottom > top + 1)
+      return { top: list.scrollTop, anchor: first ? keysOf(first)[0] : '', offset: first ? first.getBoundingClientRect().top - top : 0 }
+    })
+    return { top: box.scrollTop, lists }
+  }
+  function scrollBack(box, kept) {
+    const lists = [...box.querySelectorAll('.vn-library-grid')]
+    lists.forEach((list, i) => {
+      const was = kept.lists[i]
+      if (!was) return
+      const anchor = was.anchor && [...list.querySelectorAll(':scope > [data-art]')].find(node => keysOf(node)[0] === was.anchor)
+      list.scrollTop = anchor ? list.scrollTop + anchor.getBoundingClientRect().top - list.getBoundingClientRect().top - was.offset : was.top
+    })
+    box.scrollTop = kept.top
+  }
+  // Jobs finished since the library was last drawn: what they drew lights up once it is drawn again.
+  const justDrawn = new Set()
+  function flashDrawn(box) {
+    if (!justDrawn.size) return
+    for (const node of box.querySelectorAll('[data-art]')) {
+      if (!keysOf(node).some(key => justDrawn.has(key))) continue
+      node.classList.remove('vn-just-drawn')
+      node.classList.add('vn-just-drawn')
+      const off = event => {
+        if (event.target !== node) return
+        node.classList.remove('vn-just-drawn')
+        node.removeEventListener('animationend', off)
+      }
+      node.addEventListener('animationend', off)
+    }
+    justDrawn.clear()
   }
 
   /** A place's old pictures: one taken back takes its place (`taken` gets the server's view), × deletes one. */
@@ -3955,7 +4250,7 @@ export function initVn(deps) {
     ]) : null
     const place = scenes.current?.cardId === cardId ? scenes.current.place : ''
     const shown = scenes.current?.cardId === cardId ? scenes.current.scene : null
-    const matched = place ? matchScene(place, list) : null
+    const matched = place ? matchScene(place, list, scenes.current.when) : null
     const head = el('div', { class: 'vn-library-head' }, [
       el('p', {
         text: place
@@ -3963,6 +4258,7 @@ export function initVn(deps) {
           : t`回复里还没出现地点（时间框、回复开头写日期时间和地点的一行、或者变量里的「当前地点」都算）。`,
       }),
       el('div', { class: 'row' }, [
+        act(t`一键画地点`, () => preparePlaces(cardId), { title: t`辅助模型从卡、世界书和最近的对话列出地点，勾选后给每个画一张背景` }),
         act(t`画这一轮的场景`, () => drawTurn(cardId), { title: t`辅助模型读最新一轮回复，画出当时的地点（不带人物），作为这个对话这里的背景` }),
         place && !matched ? act(t`给这里画一张`, () => drawPlace(cardId, place)) : null,
         place && matched && matched.name !== place ? act(t`这不是这里，另画一张`, () => drawPlace(cardId, place)) : null,
@@ -3976,12 +4272,13 @@ export function initVn(deps) {
         list.length ? pickButton(pick, t`勾选几个场景，一起重画或删除`) : null,
       ]),
       artMode('newScene', t`到了新地点：`),
+      artMode('sceneShape', t`背景画成：`, renderLibrary, SCENE_SHAPES),
     ])
     const grid = el('div', { class: `vn-library-grid${ticking ? ' picking' : ''}` }, list.length ? list.map(scene => {
       const image = scene.file ? el('img', { src: `/api/scenes/${cardId}/${scene.file}`, alt: '', loading: 'lazy' }) : null
       // 多选: a click anywhere on it ticks it; its own buttons wait until 完成.
       if (ticking) {
-        return ticking.tick(el('figure', { class: `vn-library-item${scene === shown ? ' current' : ''}` }, [
+        return ticking.tick(el('figure', { class: `vn-library-item${scene === shown ? ' current' : ''}`, 'data-art': artKeys(`scene:${scene.id}`) }, [
           image ?? el('div', { class: 'vn-library-empty', text: t`没有图` }),
           el('figcaption', {}, [el('b', { text: scene.name }), scene.aliases.length ? el('span', { class: 'muted small', text: scene.aliases.join(t`、`) }) : null]),
         ]), scene.id, scene.name)
@@ -4012,7 +4309,7 @@ export function initVn(deps) {
           if (confirm(t`删除场景「${scene.name}」？`)) await sceneCall(cardId, `/api/cards/${cardId}/scenes/${scene.id}`, 'DELETE')
         }, { danger: true }),
       ]
-      return el('figure', { class: `vn-library-item${scene === shown ? ' current' : ''}` }, [
+      return el('figure', { class: `vn-library-item${scene === shown ? ' current' : ''}`, 'data-art': artKeys(`scene:${scene.id}`, `scene:${scene.name}`, `scene-again:${scene.id}`) }, [
         thumb,
         el('figcaption', {}, [el('b', { text: scene.name }), scene.aliases.length ? el('span', { class: 'muted small', text: scene.aliases.join(t`、`) }) : null]),
         el('div', { class: 'row' }, tools),
@@ -4030,6 +4327,7 @@ export function initVn(deps) {
   async function cgCall(cardId, url, method, body) {
     const view = await api(url, { method, body })
     cardCgs.lists.set(cardId, view.groups)
+    if (view.groups) cast.art.set(cardId, view.artStyles ?? null)
     renderLibrary()
     return view
   }
@@ -4054,9 +4352,9 @@ export function initVn(deps) {
   }
 
   /** Pictures added to a group one at a time, in the order picked (by file name). */
-  async function addCgPictures(cardId, groupId, files) {
+  async function addCgPictures(cardId, groupId, files, style = '') {
     const sorted = [...files].sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }))
-    for (const file of sorted) await cgCall(cardId, `/api/cards/${cardId}/cgs/${groupId}/pictures`, 'POST', { image: /^video\/(mp4|webm)$/.test(file.type) ? await asDataUrl(file) : await shrink(file) })
+    for (const file of sorted) await cgCall(cardId, `/api/cards/${cardId}/cgs/${groupId}/pictures`, 'POST', { image: /^video\/(mp4|webm)$/.test(file.type) ? await asDataUrl(file) : await shrink(file), ...(style ? { style } : {}) })
     toast(t`加了 ${sorted.length} 张`)
   }
 
@@ -4080,15 +4378,34 @@ export function initVn(deps) {
         }),
       ]),
     ])
+    // 卡的画风 (plans/37): a card with a few lists each group's pictures by style; one a style has none of shows the default's.
+    const artSet = cast.art.get(cardId)
+    const styled = hasStyles(artSet)
+    const stripOf = (group, pictures) => el('div', { class: 'vn-cg-strip' }, pictures.map((picture, i) => el('div', { class: 'vn-cg-cell' }, [
+      /\.(mp4|webm)$/.test(picture.file)
+        ? el('video', { class: 'vn-cg-video', src: cgSrc(cardId, picture), muted: true, loop: true, autoplay: true, playsinline: true, preload: 'metadata', title: t`${group.name} ${i + 1}（视频）` })
+        : zoomable(el('img', { src: cgSrc(cardId, picture), alt: '', loading: 'lazy' }), `${group.name} ${i + 1}`, false),
+      act('×', async () => {
+        if (confirm(t`从「${group.name}」里删掉第 ${i + 1} 张？`)) await cgCall(cardId, `/api/cards/${cardId}/cgs/${group.id}/pictures/${picture.file}`, 'DELETE')
+      }, { title: t`删掉这张`, danger: true }),
+    ])))
+    const styleRows = group => (artSet?.styles ?? []).slice(1).map(style => {
+      const pictures = group.styles?.[style.id] ?? []
+      return el('div', { class: 'vn-cg-style' }, [
+        el('div', { class: 'row vn-cg-style-head' }, [
+          el('span', { class: 'vn-style-tag', text: style.name }),
+          el('span', { class: 'muted small', text: pictures.length ? t`${pictures.length} 张` : t`没有，这种画风下放${baseName}的` }),
+          act(t`加图`, async () => {
+            const files = await pickPictures()
+            if (files.length) await addCgPictures(cardId, group.id, files, style.id)
+          }, { title: t`加到「${style.name}」这一组`, disabled: !group.pictures.length }),
+        ]),
+        pictures.length ? stripOf(group, pictures) : null,
+      ])
+    })
+    const baseName = styled ? styleName(artSet, baseStyle(artSet)) : ''
     const items = list.map(group => {
-      const strip = el('div', { class: 'vn-cg-strip' }, group.pictures.map((picture, i) => el('div', { class: 'vn-cg-cell' }, [
-        /\.(mp4|webm)$/.test(picture.file)
-          ? el('video', { class: 'vn-cg-video', src: cgSrc(cardId, picture), muted: true, loop: true, autoplay: true, playsinline: true, preload: 'metadata', title: t`${group.name} ${i + 1}（视频）` })
-          : zoomable(el('img', { src: cgSrc(cardId, picture), alt: '', loading: 'lazy' }), `${group.name} ${i + 1}`, false),
-        act('×', async () => {
-          if (confirm(t`从「${group.name}」里删掉第 ${i + 1} 张？`)) await cgCall(cardId, `/api/cards/${cardId}/cgs/${group.id}/pictures/${picture.file}`, 'DELETE')
-        }, { title: t`删掉这张`, danger: true }),
-      ])))
+      const strip = stripOf(group, group.pictures)
       const tools = [
         act(t`加图`, async () => {
           const files = await pickPictures()
@@ -4125,8 +4442,11 @@ export function initVn(deps) {
           el('b', { text: group.name }),
           el('span', { class: 'muted small', text: [t`${group.pictures.length} 张`, group.note, group.aliases?.length ? t`也叫 ${group.aliases.join(t`、`)}` : ''].filter(Boolean).join(' · ') }),
         ]),
+        ...(cgWhenText(group) ? [el('p', { class: 'muted small vn-cg-when', text: cgWhenText(group) })] : []),
+        styled ? el('span', { class: 'vn-style-tag', text: t`${baseName}（默认）` }) : null,
         group.pictures.length ? strip : el('p', { class: 'muted small', text: t`还没有图` }),
         el('div', { class: 'row' }, tools),
+        ...(styled ? styleRows(group) : []),
       ])
     })
     return [head, items.length ? el('div', { class: 'vn-cg-groups' }, items) : el('p', { class: 'muted small', text: t`这张卡还没有 CG。` })]
@@ -4149,7 +4469,9 @@ export function initVn(deps) {
         ? t`表情：按模型在每句对白前标的【名字|表情】换；没标的按引号前后的叙述换（笑了笑→微笑、红了脸→害羞……），认不出就保持上一个。下面每个人可以画一套表情，在立绘上只改脸。`
         : t`表情：每句按引号前后的叙述换（笑了笑→微笑、红了脸→害羞、皱眉→生气……），认不出就保持上一个。下面每个人可以画一套表情，在立绘上只改脸。` }),
       artMode('newSprite', t`没有立绘的角色说话时：`),
-      el('div', { class: 'row' }, [act(t`一键备齐`, () => prepare(cardId, { places: scenes.current?.cardId === cardId && scenes.current.place ? [scenes.current.place] : [] }), { title: t`名单里还没有立绘的人画立绘，再给每个人画齐表情和衣柜里的衣服；现在的地点没有背景的话也画一张` }),
+      el('div', { class: 'row' }, [
+        act(t`一键画人物`, () => preparePeople(cardId), { title: t`名单里还没有立绘的人画立绘，再给每个人画齐表情和衣柜里的衣服` }),
+        act(t`一键备齐`, () => prepareAll(cardId), { title: t`人物和地点都画：先列出地点让你勾选，再画人物的立绘、表情、衣服和勾上的地点的背景` }),
         roster.some(member => !member.player) ? pickButton(pick, t`勾选几个人，一起重画或删除立绘`) : null,
       ]),
       // Speakers are told apart by the 名册's names and aliases: one the story calls otherwise has no 立绘.
@@ -4194,15 +4516,30 @@ export function initVn(deps) {
     const names = speakerNames({ char: chat.names?.char, user: chat.names?.user, roster })
     const entryOf = member => names.find(item => item.id === member.id) ?? { name: member.name, id: member.id, keys: [] }
     const picked = ids => members.filter(member => ids.includes(member.id))
+    // 卡的画风 (plans/37): of a card with a few, each one shows (and uploads go to) the style they are shown in at the
+    // newest message; the switch under them gives them one of their own there.
+    const artSet = cast.art.get(cardId)
+    const styled = hasStyles(artSet)
+    const shown = styled ? stylesOn(chat.path ?? [], artSet) : null
+    const baseName = styled ? styleName(artSet, baseStyle(artSet)) : ''
+    // The style someone's pictures are put in and taken from here: '' the card's own.
+    const slotOf = id => {
+      const style = styled ? styleFor(shown, id) : ''
+      return style && style !== baseStyle(artSet) ? style : ''
+    }
+    const spriteIn = id => (slotOf(id) ? stylesOf(list[id])[slotOf(id)] : list[id]) ?? null
+    const styleQuery = slot => (slot ? `?style=${encodeURIComponent(slot)}` : '')
     const ticking = pick.on ? picker(pick, members.map(member => member.id), n => t`已选 ${n} 个`, [
       {
         label: t`重画`,
-        title: t`按名册里现在的长相把选中的人的立绘都画一遍（还没有的就画一张），旧立绘留在每人下面；没写长相的跳过`,
-        can: id => Boolean(members.find(member => member.id === id)?.looks),
+        title: [t`按名册里现在的长相把选中的人的立绘都画一遍（还没有的就画一张），旧立绘留在每人下面；没写长相的跳过`, styled ? t`正显示别的画风的也跳过：应用只画默认画风（${baseName}）` : ''].filter(Boolean).join(t`；`),
+        // In another of the card's styles nobody is drawn here, as under each one: the picture redrawn would be one not on show.
+        can: id => Boolean(members.find(member => member.id === id)?.looks) && !slotOf(id),
         run: ids => {
           for (const member of picked(ids)) drawSprite(cardId, entryOf(member))
-          const skipped = pick.ids.size - ids.length
-          toast(skipped ? t`${ids.length} 张排上了，一张一张画；${skipped} 个没写长相，跳过了` : t`${ids.length} 张排上了，一张一张画`, skipped ? 6000 : undefined)
+          const other = [...pick.ids].filter(slotOf).length
+          const skipped = pick.ids.size - ids.length - other
+          toast([skipped ? t`${ids.length} 张排上了，一张一张画；${skipped} 个没写长相，跳过了` : t`${ids.length} 张排上了，一张一张画`, other ? t`${other} 个正显示别的画风，跳过了` : ''].filter(Boolean).join(t`；`), skipped || other ? 6000 : undefined)
           endPick(pick)
           renderLibrary()
         },
@@ -4211,11 +4548,17 @@ export function initVn(deps) {
         label: t`删除`,
         danger: true,
         title: t`删除选中的人画的或上传的立绘；人设图和表情不受影响`,
-        can: id => Boolean(list[id]),
+        can: id => Boolean(spriteIn(id)),
         run: async ids => {
-          if (!confirm(t`删除选中的 ${ids.length} 张立绘？（人设图不受影响）`)) return
+          // Each in the style on show, as 删除 under each one: another style's goes alone, the card's own takes its other styles along.
+          const asked = [
+            t`删除选中的 ${ids.length} 张立绘？（人设图不受影响）`,
+            ids.some(slotOf) ? t`正显示别的画风的，只删那种画风的这张，${baseName}的留着。` : '',
+            styled && ids.some(id => !slotOf(id) && Object.keys(stylesOf(list[id])).length) ? t`正显示${baseName}的，别的画风的这张也一起删。` : '',
+          ].filter(Boolean).join('\n\n')
+          if (!confirm(asked)) return
           try {
-            for (const member of picked(ids)) takeSprites(cardId, await api(`/api/cards/${cardId}/sprites/${member.id}`, { method: 'DELETE' }))
+            for (const member of picked(ids)) takeSprites(cardId, await api(`/api/cards/${cardId}/sprites/${member.id}${styleQuery(slotOf(member.id))}`, { method: 'DELETE' }))
           } finally {
             endPick(pick)
             cast.none.clear()
@@ -4226,16 +4569,33 @@ export function initVn(deps) {
         },
       },
     ]) : null
+    const setStyle = guard(async (member, style) => {
+      await api(`/api/chats/${chat.id}/art-style`, { method: 'PUT', body: { people: { [member.id]: style === shown.base ? '' : style } } })
+      await deps.onArtStyle?.(chat.id)
+    })
+    const styleSwitch = member => {
+      const now = styleFor(shown, member.id)
+      return el('div', { class: 'vn-style-switch', role: 'group', 'aria-label': t`${member.name}的画风` }, [
+        el('span', { class: 'muted small', text: t`画风` }),
+        ...artSet.styles.map(style => el('button', { type: 'button', class: 'vn-style-option', 'aria-pressed': String(style.id === now), title: style.note || '', onclick: () => style.id !== now && setStyle(member, style.id) }, [style.name])),
+        el('span', { class: 'muted small', text: shown.people[member.id] ? t`单独换的` : t`跟着整张卡` }),
+      ])
+    }
     const grid = el('div', { class: `vn-library-grid sprites${ticking ? ' picking' : ''}` }, members.map(member => {
       const entry = entryOf(member)
       const thumb = el('div', { class: 'vn-library-sprite' }, [el('span', { class: 'muted small', text: '…' })])
       const kindLabel = el('span', { class: 'muted small' })
-      const drawn = list[member.id]
-      const drawnLabel = { upload: t`上传的立绘`, ref: t`从人设图抠出的立绘` }[drawn?.source] ?? t`画的立绘`
+      const style = styled ? styleFor(shown, member.id) : ''
+      const slot = slotOf(member.id)
+      const own = list[member.id]
+      const drawn = spriteIn(member.id)
+      const drawnLabel = slot ? t`${styleName(artSet, slot)}的立绘` : { upload: t`上传的立绘`, ref: t`从人设图抠出的立绘` }[drawn?.source] ?? t`画的立绘`
       // A 立绘 there that cannot be cut out says why (the picture shown is then the 人设图, or none).
       const troubleLine = el('span', { class: 'muted small', hidden: true })
-      spriteFor(cardId, entry).then(found => {
-        kindLabel.textContent = found ? { sprite: drawnLabel, ref: t`人设图抠出`, avatar: t`头像抠出` }[found.kind] : ''
+      // Known at once for a 立绘 there (corrected below if it cannot be cut out): not blank while its picture loads.
+      if (drawn) kindLabel.textContent = drawnLabel
+      spriteFor(cardId, entry, style).then(found => {
+        kindLabel.textContent = found ? slot && !drawn && found.kind === 'sprite' ? t`没有${styleName(artSet, slot)}的，用${baseName}的` : { sprite: drawnLabel, ref: t`人设图抠出`, avatar: t`头像抠出` }[found.kind] : ''
         // In 多选 a click ticks it instead of opening it.
         const img = found ? el('img', { src: found.src, alt: '' }) : null
         thumb.replaceChildren(img ? ticking ? img : zoomable(img, t`${entry.name} · ${kindLabel.textContent}`) : el('span', { class: 'muted small', text: t`没有能用的图` }))
@@ -4247,35 +4607,40 @@ export function initVn(deps) {
       const changed = drawn?.source === 'drawn' && typeof drawn.looks === 'string' && (drawn.looks !== (member.looks ?? '') || drawn.outfit !== (member.outfit ?? ''))
       const caption = el('figcaption', {}, [el('b', { text: member.player ? t`${entry.name}（玩家）` : entry.name }), kindLabel, troubleLine, changed ? el('span', { class: 'muted small', text: t`名册里的长相改过了，重画会按现在的画` }) : null])
       // 多选: a click anywhere on it ticks it; its own buttons and 表情 wait until 完成.
-      if (ticking) return ticking.tick(el('figure', { class: 'vn-library-item' }, [thumb, caption]), member.id, entry.name)
+      if (ticking) return ticking.tick(el('figure', { class: 'vn-library-item', 'data-art': artKeys(`sprite:${member.id}`) }, [thumb, caption]), member.id, entry.name)
       const busy = art.jobs.get(cardId)?.key === `sprite:${member.id}`
+      // In another of the card's styles: uploaded or taken away, never drawn here (drawing is the card's own style).
+      const others = styled && !slot ? Object.keys(stylesOf(own)).length : 0
       const tools = [
-        act(drawn ? t`重画` : t`画立绘`, () => drawSprite(cardId, entry), { disabled: !member.looks || busy, title: member.looks ? '' : t`先在「配图与朗读 → 角色名册」里写长相` }),
+        slot ? null : act(drawn ? t`重画` : t`画立绘`, () => drawSprite(cardId, entry), { disabled: !member.looks || busy, title: member.looks ? '' : t`先在「配图与朗读 → 角色名册」里写长相` }),
         act(t`上传`, async () => {
           const file = await pickPicture()
           if (!file) return
-          takeSprites(cardId, await api(`/api/cards/${cardId}/sprites/${member.id}`, { method: 'PUT', body: { image: await asPng(file) } }))
+          takeSprites(cardId, await api(`/api/cards/${cardId}/sprites/${member.id}`, { method: 'PUT', body: { image: await asPng(file), ...(slot ? { style: slot } : {}) } }))
           cast.none.clear()
           renderLibrary()
-        }),
+        }, { disabled: Boolean(slot && !own), title: slot ? own ? t`上传${styleName(artSet, slot)}的立绘` : t`先要有${baseName}的立绘` : '' }),
         // 从人设图抠出: the 人设图 in place of a 立绘 drawn or uploaded (without one, it is already what shows).
-        member.ref && drawn && drawn.source !== 'ref' ? act(t`从人设图抠出`, () => fromRef(cardId, member), {
+        !slot && member.ref && drawn && drawn.source !== 'ref' ? act(t`从人设图抠出`, () => fromRef(cardId, member), {
           title: t`把名册里的人设图去掉纯色背景，当${member.name}的立绘；现在这张留在「旧立绘」里，可以换回来`,
         }) : null,
-        drawn ? liveMade().button({ cardId, entryId: member.id, kind: 'sprite', key: '', name: entry.name }) : null,
+        !slot && drawn ? liveMade().button({ cardId, entryId: member.id, kind: 'sprite', key: '', name: entry.name }) : null,
         drawn ? act(t`删除`, async () => {
-          if (!confirm(t`删除${member.name}的立绘？（人设图不受影响）`)) return
-          takeSprites(cardId, await api(`/api/cards/${cardId}/sprites/${member.id}`, { method: 'DELETE' }))
+          const asked = slot ? t`删除${member.name}${styleName(artSet, slot)}的立绘？（${baseName}的留着）` : others ? t`删除${member.name}的立绘？别的画风的这张也一起删。（人设图不受影响）` : t`删除${member.name}的立绘？（人设图不受影响）`
+          if (!confirm(asked)) return
+          takeSprites(cardId, await api(`/api/cards/${cardId}/sprites/${member.id}${styleQuery(slot)}`, { method: 'DELETE' }))
           renderLibrary()
         }, { danger: true }) : null,
       ]
-      return el('figure', { class: 'vn-library-item' }, [
+      return el('figure', { class: 'vn-library-item', 'data-art': artKeys(`sprite:${member.id}`, `live:${member.id}:sprite:-`) }, [
         thumb,
         caption,
+        styled ? styleSwitch(member) : null,
         el('div', { class: 'row' }, tools),
-        oldRow(cardId, keptItems(cardId, kept[`sprite:${member.id}`]), t`旧立绘`, view => spriteTaken(cardId, view)),
-        member.player ? null : pack?.cardId === cardId && pack.memberId === member.id ? packView(cardId, entry, member) : faceRow(cardId, entry, member, Boolean(drawn || member.ref), kept),
-        member.wardrobe?.length ? outfitRow(cardId, entry, member, Boolean(drawn || member.ref || member.looks), kept) : null,
+        slot ? null : oldRow(cardId, keptItems(cardId, kept[`sprite:${member.id}`]), t`旧立绘`, view => spriteTaken(cardId, view)),
+        // The player too (名册's 主角): their faces show when they stand on the stage (常驻角色, 你说话时也上台).
+        pack?.cardId === cardId && pack.memberId === member.id ? packView(cardId, entry, member) : faceRow(cardId, entry, member, Boolean(drawn || member.ref), kept, slot),
+        member.wardrobe?.length ? outfitRow(cardId, entry, member, Boolean(drawn || member.ref || member.looks), kept, slot) : null,
       ])
     }))
     return [head, ticking?.bar(), grid].filter(Boolean)
@@ -4291,36 +4656,47 @@ export function initVn(deps) {
     renderLibrary()
   })
 
+  /**
+   * × on a 表情 or outfit: deleted at once, as ever, but asked first where the card's own picture takes the same one in
+   * its other styles along (卡的画风). → whether to go on.
+   */
+  const mayDrop = (cardId, picture, slot, who, what) => slot || !hasStyles(cast.art.get(cardId)) || !Object.keys(stylesOf(picture)).length || confirm(t`删除${who}的「${what}」？别的画风的这张也一起删。`)
+
   /** Someone's expressions: each drawn from their 立绘 (or uploaded), and 画一套 for the ones missing. */
-  function faceRow(cardId, entry, member, canDraw, kept = {}) {
-    const faces = cast.faces.get(cardId)?.[member.id] ?? {}
+  function faceRow(cardId, entry, member, canDraw, kept = {}, slot = '') {
+    // 卡的画风: in another of the card's styles, that style's faces (uploaded, not drawn); one it has not shows the card's own.
+    const all = cast.faces.get(cardId)?.[member.id] ?? {}
+    const faces = slot ? Object.fromEntries(Object.entries(all).map(([name, face]) => [name, stylesOf(face)[slot]]).filter(([, face]) => face)) : all
+    const stylePart = slot ? `?style=${encodeURIComponent(slot)}` : ''
     const names = EXPRESSIONS.filter(name => name !== 'neutral')
     const queued = name => art.jobs.get(cardId)?.key === `face:${member.id}:${name}` || (art.queue.get(cardId) ?? []).some(job => job.key === `face:${member.id}:${name}`)
     const cells = names.map(name => {
       const face = faces[name]
       const picture = el('div', { class: 'vn-face-pic' }, [el('span', { class: 'muted small', text: queued(name) ? '…' : '—' })])
-      if (face) cutPicture(`/api/sprites/${cardId}/${face.file}`).then(src => src && picture.replaceChildren(zoomable(el('img', { src, alt: '' }), t`${entry.name} · ${FACE_LABEL[name]}`)))
+      const showing = face ?? (slot ? all[name] : null)
+      if (showing) cutPicture(`/api/sprites/${cardId}/${showing.file}`).then(src => src && picture.replaceChildren(zoomable(el('img', { src, alt: '' }), t`${entry.name} · ${FACE_LABEL[name]}`)))
       const tools = el('div', { class: 'vn-face-tools' }, [
-        act(face ? t`重画` : t`画`, () => drawFace(cardId, entry, name), { disabled: !canDraw || queued(name), title: canDraw ? '' : t`先画或上传立绘（或在名单里放人设图）` }),
+        slot ? null : act(face ? t`重画` : t`画`, () => drawFace(cardId, entry, name), { disabled: !canDraw || queued(name), title: canDraw ? '' : t`先画或上传立绘（或在名单里放人设图）` }),
         act(t`传`, async () => {
           const file = await pickPicture()
           if (!file) return
-          takeSprites(cardId, await api(`/api/cards/${cardId}/sprites/${member.id}/expressions/${name}`, { method: 'PUT', body: { image: await asPng(file) } }))
+          takeSprites(cardId, await api(`/api/cards/${cardId}/sprites/${member.id}/expressions/${name}`, { method: 'PUT', body: { image: await asPng(file), ...(slot ? { style: slot } : {}) } }))
           renderLibrary()
-        }, { title: t`上传这个表情` }),
-        face ? liveMade().button({ cardId, entryId: member.id, kind: 'face', key: name, name: entry.name, label: FACE_LABEL[name] }, { small: true }) : null,
+        }, { title: t`上传这个表情`, disabled: Boolean(slot && !all[name]) }),
+        face && !slot ? liveMade().button({ cardId, entryId: member.id, kind: 'face', key: name, name: entry.name, label: FACE_LABEL[name] }, { small: true }) : null,
         face ? act('×', async () => {
-          takeSprites(cardId, await api(`/api/cards/${cardId}/sprites/${member.id}/expressions/${name}`, { method: 'DELETE' }))
+          if (!mayDrop(cardId, face, slot, entry.name, FACE_LABEL[name])) return
+          takeSprites(cardId, await api(`/api/cards/${cardId}/sprites/${member.id}/expressions/${name}${stylePart}`, { method: 'DELETE' }))
           renderLibrary()
         }, { title: t`删除这个表情`, danger: true }) : null,
       ])
-      return el('div', { class: 'vn-face' }, [picture, el('span', { class: 'small', text: FACE_LABEL[name] }), tools])
+      return el('div', { class: 'vn-face', 'data-art': artKeys(`face:${member.id}:${name}`, `live:${member.id}:face:${name}`) }, [picture, el('span', { class: 'small', text: FACE_LABEL[name] }), tools])
     })
     const missing = names.filter(name => !faces[name] && !queued(name))
     return el('div', { class: 'vn-faces' }, [
       el('div', { class: 'row vn-faces-head' }, [
         el('span', { class: 'muted small', text: t`表情 ${names.length - names.filter(name => !faces[name]).length}/${names.length}` }),
-        el('span', { class: 'row' }, [
+        slot ? null : el('span', { class: 'row' }, [
           act(t`导入表情包`, () => importPack(cardId, entry, member), { title: t`SillyTavern 的表情包：一个 zip，或者一组按情绪命名的图片（joy.png、anger.png……）` }),
           act(t`画一套表情`, () => {
             for (const name of missing) drawFace(cardId, entry, name)
@@ -4335,35 +4711,39 @@ export function initVn(deps) {
   }
 
   /** Someone's other clothes (衣柜): a 立绘 of each, drawn from the usual one or uploaded. */
-  function outfitRow(cardId, entry, member, canDraw, kept = {}) {
-    const drawn = cast.outfits.get(cardId)?.[member.id] ?? {}
+  function outfitRow(cardId, entry, member, canDraw, kept = {}, slot = '') {
+    // 卡的画风: in another of the card's styles, that style's outfits (uploaded, not drawn); one it has not shows the card's own.
+    const all = cast.outfits.get(cardId)?.[member.id] ?? {}
+    const drawn = slot ? Object.fromEntries(Object.entries(all).map(([id, picture]) => [id, stylesOf(picture)[slot]]).filter(([, picture]) => picture)) : all
     const queued = id => art.jobs.get(cardId)?.key === `outfit:${member.id}:${id}` || (art.queue.get(cardId) ?? []).some(job => job.key === `outfit:${member.id}:${id}`)
     const at = outfit => `/api/cards/${cardId}/sprites/${member.id}/outfits/${outfit.id}`
     const cells = member.wardrobe.map(outfit => {
       const has = drawn[outfit.id]
       const picture = el('div', { class: 'vn-face-pic' }, [el('span', { class: 'muted small', text: queued(outfit.id) ? '…' : '—' })])
-      if (has) cutPicture(`/api/sprites/${cardId}/${has.file}`).then(src => src && picture.replaceChildren(zoomable(el('img', { src, alt: '' }), t`${entry.name} · ${outfit.name}`)))
+      const showing = has ?? (slot ? all[outfit.id] : null)
+      if (showing) cutPicture(`/api/sprites/${cardId}/${showing.file}`).then(src => src && picture.replaceChildren(zoomable(el('img', { src, alt: '' }), t`${entry.name} · ${outfit.name}`)))
       const ready = canDraw && Boolean(outfit.tags)
-      return el('div', { class: 'vn-face' }, [picture, el('span', { class: 'small', text: outfit.name }), el('div', { class: 'vn-face-tools' }, [
-        act(has ? t`重画` : t`画`, () => drawOutfit(cardId, entry, outfit), { disabled: !ready || queued(outfit.id), title: !outfit.tags ? t`先在「角色名册」的衣柜里写上这套的英文 tag` : canDraw ? t`在平时的立绘上只换衣服` : t`先画或上传立绘（或在名单里放人设图）` }),
+      return el('div', { class: 'vn-face', 'data-art': artKeys(`outfit:${member.id}:${outfit.id}`, `live:${member.id}:outfit:${outfit.id}`) }, [picture, el('span', { class: 'small', text: outfit.name }), el('div', { class: 'vn-face-tools' }, [
+        slot ? null : act(has ? t`重画` : t`画`, () => drawOutfit(cardId, entry, outfit), { disabled: !ready || queued(outfit.id), title: !outfit.tags ? t`先在「角色名册」的衣柜里写上这套的英文 tag` : canDraw ? t`在平时的立绘上只换衣服` : t`先画或上传立绘（或在名单里放人设图）` }),
         act(t`传`, async () => {
           const file = await pickPicture()
           if (!file) return
-          takeSprites(cardId, await api(at(outfit), { method: 'PUT', body: { image: await asPng(file) } }))
+          takeSprites(cardId, await api(at(outfit), { method: 'PUT', body: { image: await asPng(file), ...(slot ? { style: slot } : {}) } }))
           renderLibrary()
-        }, { title: t`上传这一套的立绘` }),
-        has ? liveMade().button({ cardId, entryId: member.id, kind: 'outfit', key: outfit.id, name: entry.name, label: outfit.name }, { small: true }) : null,
+        }, { title: t`上传这一套的立绘`, disabled: Boolean(slot && !all[outfit.id]) }),
+        has && !slot ? liveMade().button({ cardId, entryId: member.id, kind: 'outfit', key: outfit.id, name: entry.name, label: outfit.name }, { small: true }) : null,
         has ? act('×', async () => {
-          takeSprites(cardId, await api(at(outfit), { method: 'DELETE' }))
+          if (!mayDrop(cardId, has, slot, entry.name, outfit.name)) return
+          takeSprites(cardId, await api(`${at(outfit)}${slot ? `?style=${encodeURIComponent(slot)}` : ''}`, { method: 'DELETE' }))
           renderLibrary()
         }, { title: t`删除这一套的立绘`, danger: true }) : null,
       ])])
     })
-    const missing = member.wardrobe.filter(outfit => outfit.tags && !drawn[outfit.id] && !queued(outfit.id))
+    const missing = slot ? [] : member.wardrobe.filter(outfit => outfit.tags && !drawn[outfit.id] && !queued(outfit.id))
     return el('div', { class: 'vn-faces' }, [
       el('div', { class: 'row vn-faces-head' }, [
         el('span', { class: 'muted small', text: t`衣柜 ${member.wardrobe.filter(outfit => drawn[outfit.id]).length}/${member.wardrobe.length}` }),
-        act(t`画齐衣柜`, () => {
+        slot ? null : act(t`画齐衣柜`, () => {
           for (const outfit of missing) drawOutfit(cardId, entry, outfit)
           renderLibrary()
         }, { disabled: !canDraw || !missing.length, title: t`在平时的立绘上只换衣服，缺的 ${missing.length} 套一套一套画` }),
@@ -4743,6 +5123,12 @@ export function initVn(deps) {
         event.preventDefault()
         state.cgNext()
       } else if (key === 'g' || key === 'G') openGallery(state.cgAt)
+      else if (state.cgZoom && (key === '+' || key === '=' || key === '-' || key === '_' || key === '0')) {
+        // + − bigger and smaller, 0 whole again.
+        event.preventDefault()
+        if (key === '0') state.cgZoom.fit()
+        else state.cgZoom.zoomBy(key === '+' || key === '=' ? 1.25 : 0.8)
+      }
       return
     }
     if (key === 'g' || key === 'G') return openGallery()
@@ -4907,5 +5293,5 @@ export function initVn(deps) {
 
   // 创作角色卡's 备齐门面图: the same pictures 做成视觉小说 gets ready, without entering the mode.
   const prepareArt = (cardId, places = [], { faces = true, skipForms = false, map = null, creation = [] } = {}) => prepare(cardId, { places, faces, skipForms, map, creation })
-  return { openArtProgress: openProgress, chapterArt, artAuto: () => ({ scenes: prefs.newScene === 'auto', sprites: prefs.newSprite === 'auto' }), enter: cardId => setOn(cardId, true), artIdle: cardId => !art.jobs.has(cardId) && !art.queue.get(cardId)?.length, cgsOf, cgSrc, render, streamed, isOn, turnFlags, marks, makeReady, prepareArt, picturesChanged, refreshEnd, compose: openCompose, drawFoe, drawSkill, pictureFor, loadPictures, fightFigures, castPicture, cgsChanged, wearChanged }
+  return { openArtProgress: openProgress, chapterArt, artAuto: () => ({ scenes: prefs.newScene === 'auto', sprites: prefs.newSprite === 'auto' }), enter: cardId => setOn(cardId, true), artIdle: cardId => !art.jobs.has(cardId) && !art.queue.get(cardId)?.length, cgsOf, cgsShown, artStyleChanged, cgSrc, render, streamed, isOn, turnFlags, marks, makeReady, prepareArt, picturesChanged, refreshEnd, compose: openCompose, drawFoe, drawSkill, pictureFor, loadPictures, fightFigures, castPicture, cgsChanged, wearChanged }
 }

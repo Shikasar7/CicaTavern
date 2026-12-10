@@ -621,7 +621,7 @@ test('清理旧版本 is off by default and never runs after a rollback or a fai
 
 // ─── The updater through the app ────────────────────────────────────────
 
-test('update: checks once a day by itself, downloads, verifies, unpacks beside; the data folder is untouched', async t => {
+test('update: checks by itself every 6 hours at most, downloads, verifies, unpacks beside; the data folder is untouched', async t => {
   const zip = await packageZip(t, '1.1.0')
   const github = await fakeGitHub(t, { version: '1.1.0', zip })
   let clock = Date.parse('2026-10-20T08:00:00Z')
@@ -640,10 +640,13 @@ test('update: checks once a day by itself, downloads, verifies, unpacks beside; 
   assert.equal(status.latest.assets.zip.sha256, sha256(zip))
   assert.match(status.latest.notes, /一项改进/)
   await call('/api/update?auto=1')
-  assert.equal(github.hits.latest, 1, 'not again the same day')
-  clock += 25 * 60 * 60 * 1000
+  assert.equal(github.hits.latest, 1, 'not again at once')
+  clock += 5 * 60 * 60 * 1000
   await call('/api/update?auto=1')
-  assert.equal(github.hits.latest, 2, 'again the next day')
+  assert.equal(github.hits.latest, 1, 'not again within 6 hours')
+  clock += 2 * 60 * 60 * 1000
+  await call('/api/update?auto=1')
+  assert.equal(github.hits.latest, 2, 'again after 6 hours')
   await call('/api/update/settings', { method: 'PUT', body: { autoCheck: false } })
   clock += 25 * 60 * 60 * 1000
   status = (await call('/api/update?auto=1')).body

@@ -121,6 +121,11 @@ export const MAX_PACK_FILE = 100 * 1024 * 1024
  * downloadTo, zip-source.mjs).
  */
 export const OFFICIAL_MAX_PACK_FILE = 500 * 1024 * 1024
+/**
+ * What the official workshop's backend takes online, for a 文件包 or mod (用户 2026-12-08: 在线上传也提到 500 MB): as much
+ * as the official sources carry, the same as 只导出文件. A third party's limit (MAX_PACK_FILE) is apart from it.
+ */
+export const UPLOAD_MAX_PACK_FILE = OFFICIAL_MAX_PACK_FILE
 export const MAX_SHARD = 4 * 1024 * 1024
 export const MAX_HEADER = 512 * 1024
 export const MAX_PICTURE = 2 * 1024 * 1024

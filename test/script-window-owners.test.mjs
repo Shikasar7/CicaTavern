@@ -85,10 +85,10 @@ async function withPage(query, run) {
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
   const view = await openPage(`http://127.0.0.1:${server.address().port}/test.html${query}`)
   try {
-    for (const till = Date.now() + 30000; !(await view.evaluate('window.ready === true').catch(() => false)); await new Promise(r => setTimeout(r, 50))) assert.ok(Date.now() < till, 'the page did not load')
+    await view.until('window.ready === true', 30000)
     await run(code => view.evaluate(`(async () => {
       const wait = ms => new Promise(r => setTimeout(r, ms))
-      const until = async test => { for (let i = 0; i < 100 && !test(); i++) await wait(50); return test() }
+      const until = async test => { for (let i = 0; i < 300 && !test(); i++) await wait(50); return test() }
       const layer = document.querySelector('.script-layer')
       const mode = () => (!layer.classList.contains('open') ? 'away' : layer.classList.contains('full') ? 'full' : layer.classList.contains('docked') ? 'docked' : 'big')
       const button = (label, n = 0) => [...document.querySelectorAll('.script-bar .script-btn')].filter(b => b.textContent === label)[n]
@@ -195,7 +195,7 @@ test('a window put away before the card\'s scripts shared one stays put away (dr
       const chips = [...document.querySelectorAll('.script-chips:not([hidden]) .script-chip')].map(b => b.textContent)
       // Brought back: the record it was kept under goes.
       document.querySelector('.script-chips .script-chip').click()
-      await wait(300)
+      await until(() => JSON.parse(localStorage.getItem('agentTavernScriptsAway') || '[]').length === 0)
       return { chips, shown: document.querySelector('.script-window-title').textContent, away: JSON.parse(localStorage.getItem('agentTavernScriptsAway') || '[]') }
     `)
     assert.deepEqual(result.chips, ['「青」的脚本'])

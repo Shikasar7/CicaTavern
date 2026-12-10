@@ -28,9 +28,10 @@ const PAGE = '<div class="pa">页</div><script>fetch("/ran")</script>'
 // 静默 declares nothing: its /send is put together from a name as it runs, so the scan does not see it (AA1).
 // It reads nothing (reading the chat would declare 改消息), so it tries in every chat; refused, it puts nothing anywhere.
 const QUIET = plugin('someone.quiet', '静默', `(async () => { await new Promise(r => setTimeout(r, 1500)); const name = [...'dnes'].reverse().join(''); await triggerSlash('/' + name + ' ' + ${JSON.stringify(PAGE)}) })()`)
-// 写手 may change messages; 追加 (trusted by the player) adds after what is in the box (AA2).
+// 写手 may change messages; 追加 (trusted by the player) adds after what is in the box once 写手's page is there (waiting
+// up to a minute, as long as the test waits) (AA2).
 const WRITER = plugin('someone.writer', '写手', when('DO_TWO', `getChatMessages(0); await triggerSlash('/setinput ' + ${JSON.stringify(PAGE)})`))
-const APPEND = plugin('someone.append', '追加', when('DO_TWO', "getChatMessages(0); await new Promise(r => setTimeout(r, 2500)); await triggerSlash('/setinput {{input}} 然后停下。')"))
+const APPEND = plugin('someone.append', '追加', when('DO_TWO', "getChatMessages(0); for (let i = 0; i < 240 && !String(await triggerSlash('/pass {{input}}')).includes('class=\\\"pa\\\"'); i++) await new Promise(r => setTimeout(r, 250)); await triggerSlash('/setinput {{input}} 然后停下。')"))
 
 test('第十二次复核 AA1, AA2: what plugins put in the input box asks their abilities and stays each one\'s (in a browser)', { skip: !browserPath() && 'no Chrome or Edge here' }, async t => {
   const files = buildSource({ items: [QUIET, WRITER, APPEND], privateKeyPem: KEYS.privateKeyPem, serial: 1 })
@@ -77,37 +78,51 @@ test('第十二次复核 AA1, AA2: what plugins put in the input box asks their 
     await call(`/api/chats/${chat.id}`, { method: 'PUT', body: { title: `${name}对话` } })
     return chat.id
   }
-  const quietChat = await chatOf('静默卡', 'DO_QUIET')
+  // 静默卡's chat made last: the app opens the latest chat at its start, and there nothing may write the box (in 两个卡's,
+  // 写手 and 追加 would, before the test had begun and over what it does after).
   const twoChat = await chatOf('两个卡', 'DO_TWO')
+  const quietChat = await chatOf('静默卡', 'DO_QUIET')
 
   const page = await openPage(`${root}/?mute`)
   t.after(() => page.close())
-  await sleep(5000)
+  // Every wait is for what it waits on, never a set time (the release CI's busy machines failed this test).
+  const until = (expression, ms = 60000) => page.until(expression, ms)
+  // The chat the app opens at its start, open before anything is clicked (else it may open after, over the one asked for).
+  await until("document.getElementById('chat-title')?.textContent.includes('静默卡对话')")
   // 追加 is trusted by the player; 写手 is not.
   const append = plugins.find(one => one.name === '追加')
-  await page.evaluate(`localStorage.setItem('agentTavernTrustedRegex', JSON.stringify({ 'plugin:${append.id}': ${JSON.stringify(append.workshopPrint)} })); document.querySelectorAll('dialog[open]').forEach(d => d.close())`)
+  await page.evaluate(`localStorage.setItem('agentTavernTrustedRegex', JSON.stringify({ 'plugin:${append.id}': ${JSON.stringify(append.workshopPrint)} }))`)
+  // The card, then its chat, each clicked once it is listed; open once the chat's title says so.
+  const li = text => `[...document.querySelectorAll('li')].find(li => li.textContent.includes(${JSON.stringify(text)}))`
   const open = async name => {
-    await page.evaluate(`(async () => { const pick = text => { const li = [...document.querySelectorAll('li')].find(li => li.textContent.includes(text)); if (li) li.click(); return Boolean(li) }; pick(${JSON.stringify(name.replace('对话', ''))}); await new Promise(r => setTimeout(r, 1500)); return pick(${JSON.stringify(name)}) })()`)
+    await page.clickWhen(li(name.replace('对话', '')), 60000)
+    await page.clickWhen(li(name), 60000)
+    await until(`document.getElementById('chat-title')?.textContent.includes(${JSON.stringify(name)})`)
   }
   const box = () => page.evaluate("document.getElementById('input').value")
 
-  // AA1: a plugin that declared neither 改消息 nor 自己发送 puts nothing in the box with /send.
-  await page.evaluate("document.getElementById('input').value = ''")
+  // AA1: a plugin that declared neither 改消息 nor 自己发送 puts nothing in the box with /send. The box is looked at once 静默
+  // has tried and been refused (the page's first refusal, which the error log keeps: no other chat was open yet), not
+  // emptied first (what it might have put there before the test looked would go with it).
   await open('静默卡对话')
-  await sleep(4000)
+  for (const end = Date.now() + 60000; !(await app.diagnostics.list()).some(one => /插件「静默」没有声明/.test(one.message)); await sleep(200)) {
+    if (Date.now() > end) throw new Error(`timed out: 静默's refusal (the box: ${JSON.stringify(await box())})`)
+  }
   assert.equal((await box()).trim(), '', 'the box stays empty')
 
   // AA2: 写手 puts its page in the box, then 追加 (trusted) adds a line after it: what is sent is still 写手's too.
   await page.evaluate("document.getElementById('input').value = ''")
   await open('两个卡对话')
-  await sleep(6500)
-  const now = await box()
+  const now = await page.once("/class=\"pa\"/.test(document.getElementById('input').value) && /然后停下。/.test(document.getElementById('input').value)", "document.getElementById('input').value", 60000).catch(async error => {
+    throw new Error(`${error.message}\nthe box: ${JSON.stringify(await box())}`)
+  })
   assert.match(now, /class="pa"/, '写手 put its page there')
   assert.match(now, /然后停下。/, '追加 added after it')
-  await page.evaluate("document.getElementById('input').form.querySelector('button[type=submit]').click()")
-  await sleep(3000)
-  const chat = await call(`/api/chats/${twoChat}`)
-  const sent = chat.path.filter(node => node.role === 'user').at(-1)
+  await page.clickWhen("document.getElementById('input').form.querySelector('button[type=submit]')")
+  let sent = null
+  for (const end = Date.now() + 60000; !sent && Date.now() < end; await sleep(200)) {
+    sent = (await call(`/api/chats/${twoChat}`)).path.filter(node => node.role === 'user').at(-1) ?? null
+  }
   assert.ok(sent, 'sent')
   assert.ok(sent.pluginEdits?.includes(`plugin:${idOf('写手')}`), `marked as 写手's: ${JSON.stringify(sent.pluginEdits)}`)
   void quietChat

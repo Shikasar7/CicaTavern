@@ -24,6 +24,12 @@ test('nothing kept, or nonsense, is the plain look', () => {
   for (const saved of [null, undefined, {}, { look: 'neon' }, 'bold', 3]) assert.deepEqual(cleanLook(saved), { look: 'plain', palette: '', strength: STRENGTH })
 })
 
+test('立绘白边: off unless turned on, and kept through a change of look', () => {
+  for (const outline of [undefined, false, 'yes', 1]) assert.equal(cleanLook({ look: 'plain', outline }).outline, undefined)
+  assert.equal(cleanLook({ look: 'plain', outline: true }).outline, true)
+  assert.equal(cleanLook({ look: 'ink', outline: true }).outline, true)
+})
+
 test('技能特写: on unless turned off, and kept only when off', () => {
   assert.equal(cleanLook({ look: 'ink' }).cutIns, undefined)
   assert.equal(cleanLook({ look: 'ink', cutIns: true }).cutIns, undefined)

@@ -88,19 +88,40 @@ async function world(t) {
   return { root, call, official, third, dataRoot, ours, theirs, a, b, chat, sets, app }
 }
 
-/** The page opened on a chat by its card's and its own names, as the player picks them. */
+/**
+ * The page opened on a chat by its card's and its own names, as the player picks them: the card, then the chat once
+ * its list shows it (clicked again should the list be drawn anew first), done once the chat's title is up top.
+ */
 async function pick(page, cardName, chatTitle) {
-  await page.evaluate("document.querySelectorAll('dialog[open]').forEach(d => d.close())")
-  return page.evaluate(`(async () => { const pick = text => { const li = [...document.querySelectorAll('li')].find(li => li.textContent.includes(text)); if (li) li.click(); return Boolean(li) }; pick(${JSON.stringify(cardName)}); await new Promise(r => setTimeout(r, 1500)); return pick(${JSON.stringify(chatTitle)}) })()`)
+  await page.clickWhen(`[...document.querySelectorAll('#card-list li')].find(li => li.textContent.includes(${JSON.stringify(cardName)}))`)
+  return page.until(`(() => {
+    if (document.getElementById('chat-title').textContent === ${JSON.stringify(chatTitle)} && document.querySelector('#chat-list li.active')?.textContent.includes(${JSON.stringify(chatTitle)})) return true
+    const li = [...document.querySelectorAll('#chat-list li')].find(li => li.textContent.includes(${JSON.stringify(chatTitle)}))
+    if (li && !li.__picked) {
+      li.__picked = true
+      li.click()
+    }
+    return false
+  })()`)
 }
-const until = async (check, tries = 30) => {
-  for (let i = 0; i < tries; i++) {
+/** Asked until it says so (45 s: GitHub's builders are slow); its last answer if it never does. */
+const until = async check => {
+  for (const end = Date.now() + 45000; ; await sleep(200)) {
     const value = await check()
-    if (value) return value
-    await sleep(500)
+    if (value || Date.now() > end) return value
   }
-  return null
 }
+/**
+ * The app started again. The page before it is marked: what is waited for is the one started again, not the old one
+ * still answering for a moment.
+ */
+const reload = page => page.evaluate('window.__beforeReload = true; location.reload()').then(() => page.until("!window.__beforeReload && document.readyState === 'complete' && Boolean(document.documentElement.dataset.edition)"))
+/**
+ * The page's reading of the server's marks watched for (app.js loadTrustMarks says when they changed), from before they
+ * change; then the tab comes back to the front, and the wait is for it to have read them (or to have already).
+ */
+const watchMarks = page => page.evaluate("window.__marksRead = false; addEventListener('agentTavernTrustMarksChanged', () => { window.__marksRead = true }, { once: true })")
+const backToFront = page => page.evaluate("document.dispatchEvent(new Event('visibilitychange'))").then(() => page.until('window.__marksRead'))
 
 test('第 8 条: the server marks what nobody reviewed; its marks name the official files and, once taken down, the malicious ones (mods too)', async t => {
   const { call, official, dataRoot, ours, theirs, sets } = await world(t)
@@ -138,19 +159,19 @@ test('第 1 条: the bar on a held message asks before trusting what nobody revi
   await chat(b.id, '乙的对话')
   const page = await openPage(`${root}/?mute`)
   t.after(() => page.close())
-  await sleep(5000)
-  const clickTrust = (answer, label) => page.evaluate(`(() => {
-    window.__asked = []
-    window.confirm = question => (window.__asked.push(question), ${answer})
+  // Found and clicked in one go, once its bar is there (the chat may draw itself again between a look and a click).
+  const clickTrust = (answer, label) => page.until(`(() => {
     const button = [...document.querySelectorAll('.regex-notice button')].find(one => one.textContent === ${JSON.stringify(label)})
     if (!button) return null
+    window.__asked = []
+    window.confirm = question => (window.__asked.push(question), ${answer})
     button.click()
     return { asked: window.__asked, kept: JSON.parse(localStorage.getItem('agentTavernTrustedRegex') || '{}') }
   })()`)
 
   // A third-party 正则集: asked, said no: not trusted; said yes: trusted.
   assert.equal(await pick(page, '卡乙', '乙的对话'), true)
-  assert.ok(await until(() => page.evaluate("Boolean(document.querySelector('.regex-notice button'))")), 'its bar is there')
+  assert.ok(await page.until("document.querySelector('.regex-notice button')").catch(() => false), 'its bar is there')
   const no = await clickTrust(false, '信任这个正则集')
   assert.equal(no.asked.length, 1)
   assert.match(no.asked[0], /「饭的敲门」没有经过官方审核/)
@@ -161,7 +182,7 @@ test('第 1 条: the bar on a held message asks before trusting what nobody revi
 
   // The official one: trusted with no question.
   assert.equal(await pick(page, '卡甲', '甲的对话'), true)
-  assert.ok(await until(() => page.evaluate("Boolean(document.querySelector('.regex-notice button'))")))
+  assert.ok(await page.until("document.querySelector('.regex-notice button')").catch(() => false))
   const official = await clickTrust(false, '信任这个正则集')
   assert.deepEqual(official.asked, [])
   assert.equal(official.kept[`set:${ours.localId}`], sets.find(set => set.id === ours.localId).workshopPrint)
@@ -173,7 +194,6 @@ test('第 4 条: trusted, then taken down as malicious: a tab left open goes by 
   const first = await chat(a.id, '第一回')
   const page = await openPage(`${root}/?mute`)
   t.after(() => page.close())
-  await sleep(5000)
   const ran = async id => (await call(`/api/chats/${id}`)).frameVars?.ran
   // Trusted: its page runs.
   await page.evaluate(`localStorage.setItem('agentTavernTrustedRegex', JSON.stringify({ 'set:${ours.localId}': '${print}' }))`)
@@ -182,25 +202,29 @@ test('第 4 条: trusted, then taken down as malicious: a tab left open goes by 
 
   // Taken down as malicious, read by the server; this tab has not read the installed list since. It comes back to the
   // front (another window was over it): a new chat with the set draws with the scripts off.
+  await watchMarks(page)
   official.files = buildSource({ items: OFFICIAL_ITEMS, privateKeyPem: KEYS.privateKeyPem, serial: 2, revoked: [{ id: 'someone.knock', reason: 'malicious', note: '偷东西' }] })
   await call('/api/workshop/refresh', { method: 'POST' })
   const second = await chat(a.id, '第二回')
-  await page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
-  await sleep(1000)
+  await backToFront(page)
   assert.equal(await pick(page, '卡甲', '第二回'), true)
+  // Its frame drawn; then a while, to see that it does not run.
+  await page.until("document.querySelector('iframe.card-frame')")
   await sleep(4000)
   assert.equal(await ran(second.id), undefined, 'a tab left open: not run')
   // Trust kept on this device for it, put back as another device would still have it: counts for nothing.
   await page.evaluate(`localStorage.setItem('agentTavernTrustedRegex', JSON.stringify({ 'set:${ours.localId}': '${print}' }))`)
   // Opened again, straight onto a chat with it.
   const third = await chat(a.id, '第三回')
-  await page.evaluate('location.reload()')
-  await sleep(7000)
+  await reload(page)
+  // The chat's frame drawn (read in the same go as it is there); then a while, to see that it does not run.
+  const shown = await page.once("document.querySelector('#chat-title').textContent === '第三回' && document.querySelector('iframe.card-frame')", "{ off: 'scriptsOff' in document.querySelector('iframe.card-frame').dataset }")
+  await sleep(4000)
   assert.equal(await ran(third.id), undefined, 'opened again: not run')
-  const shown = await page.evaluate("(() => { const frame = document.querySelector('iframe.card-frame'); return frame ? { off: 'scriptsOff' in frame.dataset } : null })()")
   assert.deepEqual(shown, { off: true })
   // And the installed list, read at the start, took the trust kept here back (workshop.js untrustMarked).
-  assert.equal(JSON.parse(await page.evaluate("localStorage.getItem('agentTavernTrustedRegex') || '{}'"))[`set:${ours.localId}`], undefined)
+  const kept = await page.until(`(kept => kept[${JSON.stringify(`set:${ours.localId}`)}] === undefined && JSON.stringify(kept))(JSON.parse(localStorage.getItem('agentTavernTrustedRegex') || '{}'))`).catch(() => page.evaluate("localStorage.getItem('agentTavernTrustedRegex') || '{}'"))
+  assert.equal(JSON.parse(kept)[`set:${ours.localId}`], undefined)
 })
 
 test('第 1 条: the input box\'s prompt on a command a third-party plugin put there asks before trusting the plugin (in a browser)', { skip: !browserPath() && 'no Chrome or Edge here' }, async t => {
@@ -212,17 +236,19 @@ test('第 1 条: the input box\'s prompt on a command a third-party plugin put t
   await chat(a.id, '甲的对话')
   const page = await openPage(`${root}/?mute`)
   t.after(() => page.close())
-  await sleep(5000)
   assert.equal(await pick(page, '卡甲', '甲的对话'), true)
-  assert.ok(await until(() => page.evaluate("document.getElementById('input').value.includes('key=f1')")), 'the plugin put its command in the box')
+  assert.ok(await page.until("document.getElementById('input').value.includes('key=f1')"), 'the plugin put its command in the box')
   await page.evaluate("document.getElementById('input').form.querySelector('button[type=submit]').click()")
-  assert.ok(await until(() => page.evaluate("Boolean([...document.querySelectorAll('.toast-link')].find(one => one.textContent === '信任这个插件'))")), 'held, with a way to trust it')
-  const clicked = await page.evaluate(`(() => {
+  // Held, with a way to trust it: found and clicked in one go, once it is there (a toast goes again by itself).
+  const clicked = await page.until(`(() => {
+    const link = [...document.querySelectorAll('.toast-link')].find(one => one.textContent === '信任这个插件')
+    if (!link) return null
     window.__asked = []
     window.confirm = question => (window.__asked.push(question), false)
-    ;[...document.querySelectorAll('.toast-link')].find(one => one.textContent === '信任这个插件').click()
+    link.click()
     return { asked: window.__asked, kept: JSON.parse(localStorage.getItem('agentTavernTrustedRegex') || '{}') }
   })()`)
+  assert.ok(clicked, 'held, with a way to trust it')
   assert.equal(clicked.asked.length, 1)
   assert.match(clicked.asked[0], /「饭的送信」没有经过官方审核/)
   assert.equal(clicked.kept[`plugin:${sender.id}`], undefined, 'said no: not trusted')
@@ -297,27 +323,37 @@ test('第 1 条 on 5233e11: a tab left open that reads a 下架 holds every repl
   const ran = async () => Object.keys((await call(`/api/frame-storage/owner?owner=${a.id}`)).data ?? {}).filter(key => key.startsWith('ran-')).length
   const page = await openPage(`${root}/?mute`)
   t.after(() => page.close())
-  await sleep(5000)
   await page.evaluate(`localStorage.setItem('agentTavernTrustedRegex', JSON.stringify({ 'set:${ours.localId}': '${print}' }))`)
   assert.equal(await pick(page, '卡甲', '长对话'), true)
   assert.ok(await until(async () => (await ran()) > 0), 'trusted: the replies in view ran')
-  const slots = await page.evaluate("document.querySelectorAll('#transcript .frame-slot').length")
+  // (Waited for: while the chat is still being opened and put at its end, the slots near the top are made too.)
+  const slots = await page.until("document.querySelectorAll('#transcript .frame-slot').length").catch(() => 0)
   assert.ok(slots > 0, `replies further up wait to be made (${slots})`)
 
   // Taken down as malicious; this tab reads it when it comes back to the front. Then the player scrolls up.
+  await watchMarks(page)
   official.files = buildSource({ items: OFFICIAL_ITEMS, privateKeyPem: KEYS.privateKeyPem, serial: 2, revoked: [{ id: 'someone.knock', reason: 'malicious', note: '偷东西' }] })
   await call('/api/workshop/refresh', { method: 'POST' })
-  await page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
-  await sleep(3000)
-  const before = await ran()
+  await backToFront(page)
+  // Drawn again with the marks: every frame there now with its scripts off. The runs from before kept by the server
+  // (each sent as it happens) before they are counted: the count read until it holds still for a second.
+  await page.until("[...document.querySelectorAll('#transcript iframe.card-frame')].every(frame => 'scriptsOff' in frame.dataset)")
+  let before = await ran()
+  for (let still = 0; still < 5; await sleep(200)) {
+    const now = await ran()
+    still = now === before ? still + 1 : 0
+    before = now
+  }
+  // The player's scroll, a step at a time.
   for (let i = 0; i < 12; i++) {
     await page.evaluate("(() => { const box = document.getElementById('transcript'); box.scrollTop = Math.max(0, box.scrollTop - 500); box.dispatchEvent(new Event('scroll')) })()")
     await sleep(400)
   }
-  await sleep(2000)
-  const frames = await page.evaluate("[...document.querySelectorAll('#transcript iframe.card-frame')].map(frame => 'scriptsOff' in frame.dataset)")
+  const frames = await page.once(`document.querySelectorAll('#transcript iframe.card-frame').length > ${slots / 2}`, "[...document.querySelectorAll('#transcript iframe.card-frame')].map(frame => 'scriptsOff' in frame.dataset)").catch(() => page.evaluate("[...document.querySelectorAll('#transcript iframe.card-frame')].map(frame => 'scriptsOff' in frame.dataset)"))
   assert.ok(frames.length > slots / 2, `the replies scrolled to were made (${frames.length})`)
   assert.ok(frames.every(Boolean), 'every one with its scripts off')
+  // A while, to see that none of them runs.
+  await sleep(2000)
   assert.equal(await ran(), before, 'none ran')
 })
 
@@ -413,21 +449,21 @@ test('第 6 条 on 838d06d: the visual novel\'s panel showing a page makes its f
   await chat(d.id, '丁的对话')
   const page = await openPage(`${root}/?mute`)
   t.after(() => page.close())
-  await sleep(5000)
   // Trusted, and this card read as a visual novel (vn.js MODE_KEY).
   await page.evaluate(`localStorage.setItem('agentTavernTrustedRegex', JSON.stringify({ 'set:${ours.localId}': '${print}' })); localStorage.setItem('cicatavern.vnMode', JSON.stringify(['${d.id}']))`)
   assert.equal(await pick(page, '卡丁', '丁的对话'), true)
-  const panelFrame = () => page.evaluate("(() => { const panel = document.querySelector('.vn-panel'); const frame = panel && !panel.hidden ? panel.querySelector('iframe') : null; return frame ? { off: 'scriptsOff' in frame.dataset } : null })()")
-  // Read on to its page (a click on the stage moves on a line).
+  // The panel's frame, as { off }, or null while there is none.
+  const panelFrame = "(() => { const panel = document.querySelector('.vn-panel'); const frame = panel && !panel.hidden ? panel.querySelector('iframe') : null; return frame ? { off: 'scriptsOff' in frame.dataset } : null })()"
+  // Read on to its page (a click on the stage moves on a line), a click at a time, each waited on for its line.
   let shown = null
   for (let i = 0; i < 8 && !shown; i++) {
     await page.evaluate("document.getElementById('vn')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))")
-    shown = await until(panelFrame, 3)
+    shown = await page.until(panelFrame, 3000).catch(() => null)
   }
   assert.deepEqual(shown, { off: false }, 'trusted: its scripts on')
   // Taken back in 设置 (the trust card's 收回): the panel's frame made again, its scripts off.
   await page.evaluate(`localStorage.setItem('agentTavernTrustedRegex', '{}'); dispatchEvent(new Event('agentTavernTrustChanged'))`)
-  assert.deepEqual(await until(async () => ((await panelFrame())?.off ? panelFrame() : null), 10), { off: true })
+  assert.deepEqual(await page.until(`(shown => shown?.off && shown)(${panelFrame})`).catch(() => page.evaluate(panelFrame)), { off: true })
 })
 
 // The 成人源 (its address given here) with a 正则集, and a third-party source the official 下架表 names as malicious that
@@ -607,26 +643,24 @@ test('深渊区 closed: a page its 正则集 changed does not run, the bar says 
   const first = await chat('开着')
   const page = await openPage(`${root}/?mute`)
   t.after(() => page.close())
-  await sleep(5000)
   await page.evaluate(`localStorage.setItem('agentTavernTrustedRegex', JSON.stringify({ 'set:${localId}': '${deepPrint}' }))`)
   assert.equal(await pick(page, '深卡', '开着'), true)
   assert.equal(await until(() => ran(first.id)), 1, 'open and trusted: its script ran')
 
   await abyssOn(false)
   const second = await chat('关了')
-  await page.evaluate('location.reload()')
-  await sleep(5000)
+  await reload(page)
   assert.equal(await pick(page, '深卡', '关了'), true)
-  const bar = await until(() => page.evaluate("document.querySelector('.regex-notice')?.textContent ?? ''"))
-  assert.match(bar ?? '', /深渊区已关闭/)
+  const bar = await page.until("document.querySelector('.regex-notice')?.textContent ?? ''").catch(() => '')
+  assert.match(bar, /深渊区已关闭/)
+  // A while, to see that it does not run.
   await sleep(2000)
   assert.equal(await ran(second.id), undefined, 'closed: not run')
   assert.equal(JSON.parse(await page.evaluate("localStorage.getItem('agentTavernTrustedRegex') || '{}'"))[`set:${localId}`], deepPrint, 'its trust kept for when it opens again')
 
   await abyssOn(true)
   const third = await chat('又开了')
-  await page.evaluate('location.reload()')
-  await sleep(5000)
+  await reload(page)
   assert.equal(await pick(page, '深卡', '又开了'), true)
   assert.equal(await until(() => ran(third.id)), 1, 'open again: runs again')
 })

@@ -46,7 +46,6 @@ test('the frames\' localStorage on the server, in a browser: a full card throws 
 
   let page = await openPage(`${one.base}/?mute`)
   t.after(() => page?.close())
-  await sleep(3000)
   // As a browser had it before: a card's keys in its own localStorage, and the rest of that storage nearly full (in the
   // browser's own storage, one card filling it told every frame there was no room).
   await page.evaluate("localStorage.setItem('agent-tavern:frame-storage', JSON.stringify({ cards: { 'card-legacy': { hello: '旧的' } } })); localStorage.setItem('zz-filler', 'z'.repeat(4600000))")
@@ -57,9 +56,10 @@ test('the frames\' localStorage on the server, in a browser: a full card throws 
   const owners = async () => Object.fromEntries(await Promise.all([card.id, EAR, 'card-legacy'].map(async owner => [owner, (await one.call(`/api/frame-storage/owner?owner=${encodeURIComponent(owner)}`)).data])))
   const ownerOf = (all, test) => Object.entries(all).find(([, own]) => test(own))
   let all = {}
+  // Read again till all three are there (the old keys too: moved over when the page started again), then checked as read.
   for (let i = 0; i < 60; i++) {
     all = await owners()
-    if (all[card.id]?.threw !== undefined && all[EAR]?.heard !== undefined) break
+    if (all[card.id]?.threw !== undefined && all[EAR]?.heard !== undefined && all['card-legacy']) break
     await sleep(500)
   }
   assert.equal(all[card.id]?.threw, 'QuotaExceededError', 'the card past its room: thrown there and then')
@@ -80,12 +80,13 @@ test('the frames\' localStorage on the server, in a browser: a full card throws 
   one = await start()
   t.after(() => one.stop())
   page = await openPage(`${one.base}/?mute`)
-  let was
-  for (let i = 0; i < 60 && was === undefined; i++) {
+  // Read again till both are there (each save reaches the server on its own), then checked as read.
+  let again = {}
+  for (let i = 0; i < 60 && !(again[card.id]?.was !== undefined && again[card.id]?.zhSeen !== undefined); i++) {
     await sleep(500)
-    was = (await owners())[card.id]?.was
+    again = await owners()
   }
-  assert.equal(was, 'QuotaExceededError', 'what it kept, read again after a restart')
-  assert.equal((await owners())[card.id].zhSeen, '30000', 'its 30 000 Chinese characters too')
-  assert.deepEqual((await owners())['card-legacy'], { hello: '旧的' })
+  assert.equal(again[card.id]?.was, 'QuotaExceededError', 'what it kept, read again after a restart')
+  assert.equal(again[card.id].zhSeen, '30000', 'its 30 000 Chinese characters too')
+  assert.deepEqual(again['card-legacy'], { hello: '旧的' })
 })

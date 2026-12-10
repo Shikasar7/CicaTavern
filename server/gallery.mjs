@@ -8,6 +8,8 @@ import { httpError } from './store.mjs'
 import { msg } from './i18n.mjs'
 import { crcOf, zipParts } from './update/zip.mjs'
 import { dropImage } from './draw-history.mjs'
+import { readArtStyles } from './art-styles.mjs'
+import { baseStyle, hasStyles, stylesOf, styleName } from '../web/shared/art-styles.js'
 
 // The card's CG may be a short video (动态 CG, card-cgs.mjs): listed, exported and deleted like a picture.
 const FILE = /^[\w-]{1,80}\.(png|jpg|jpeg|webp|mp4|webm)$/
@@ -84,18 +86,29 @@ export function createGallery(store, { scenes, media, cgs = null, rulebooks = nu
     // A card's two lists read together, a few cards at a time: one after another, a few hundred cards took seconds.
     const read = []
     for (let i = 0; i < cards.length; i += 16) {
-      read.push(...(await Promise.all(cards.slice(i, i + 16).map(async card => [card, await scenes.list(card.id).catch(() => null), await scenes.sprites(card.id).catch(() => null), cgs ? await cgs.read(card.id).catch(() => []) : [], rulebooks ? await rulebooks.foePictures(card.id).catch(() => []) : []]))))
+      read.push(...(await Promise.all(cards.slice(i, i + 16).map(async card => [card, await scenes.list(card.id).catch(() => null), await scenes.sprites(card.id).catch(() => null), cgs ? await cgs.read(card.id).catch(() => []) : [], rulebooks ? await rulebooks.foePictures(card.id).catch(() => []) : [], await readArtStyles(store.dirs, card.id).catch(() => null)]))))
     }
-    for (const [card, placeList, cast, groups, foes] of read) {
+    for (const [card, placeList, cast, groups, foes, art] of read) {
+      // 卡的画风 (plans/37): of a card with a few, each 立绘 and CG says which style it is in (`style`, `styleName`),
+      // those in another style listed beside the card's own (`hasStyles` on that one: deleted, it takes them with it).
+      const styled = hasStyles(art)
+      const styleOf = id => (styled ? { style: id, styleName: styleName(art, id) } : {})
+      const own = styleOf(baseStyle(art))
+      const sprite = (item, picture) => {
+        items.push({ ...item, id: `sprite:${card.id}:${picture.file}`, src: `/api/sprites/${card.id}/${picture.file}`, prompt: String(picture.prompt ?? ''), at: String(picture.updatedAt ?? ''), ...own, ...(styled && Object.keys(stylesOf(picture)).length ? { hasStyles: true } : {}) })
+        if (styled) for (const [id, other] of Object.entries(stylesOf(picture))) items.push({ ...item, id: `sprite:${card.id}:${other.file}`, src: `/api/sprites/${card.id}/${other.file}`, prompt: '', at: String(other.updatedAt ?? picture.updatedAt ?? ''), ...styleOf(id) })
+      }
       for (const foe of foes) {
         items.push({ id: `foe:${card.id}:${foe.file}`, kind: 'foe', cardId: card.id, cardName: card.name, chatId: '', chatTitle: '', name: foe.name, who: foe.name, src: `/api/foes/${card.id}/${foe.file}`, prompt: foe.looks, at: foe.at })
       }
       for (const group of groups) {
-        const pictures = Array.isArray(group?.pictures) ? group.pictures : []
-        pictures.forEach((picture, i) => {
-          if (!FILE.test(picture?.file ?? '')) return
-          items.push({ id: `cg:${card.id}:${picture.file}`, kind: 'cg', cardId: card.id, groupId: String(group.id ?? ''), cardName: card.name, chatId: '', chatTitle: '', name: pictures.length > 1 ? `${group.name} ${i + 1}` : String(group.name ?? ''), group: String(group.name ?? ''), src: `/api/cgs/${card.id}/${picture.file}`, prompt: String(group.note ?? ''), at: String(picture.at ?? group.at ?? '') })
-        })
+        const sets = [[baseStyle(art), Array.isArray(group?.pictures) ? group.pictures : []], ...(styled ? Object.entries(group?.styles ?? {}).filter(([id, list]) => id !== baseStyle(art) && Array.isArray(list)) : [])]
+        for (const [style, pictures] of sets) {
+          pictures.forEach((picture, i) => {
+            if (!FILE.test(picture?.file ?? '')) return
+            items.push({ id: `cg:${card.id}:${picture.file}`, kind: 'cg', cardId: card.id, groupId: String(group.id ?? ''), cardName: card.name, chatId: '', chatTitle: '', name: pictures.length > 1 ? `${group.name} ${i + 1}` : String(group.name ?? ''), group: String(group.name ?? ''), src: `/api/cgs/${card.id}/${picture.file}`, prompt: String(group.note ?? ''), at: String(picture.at ?? group.at ?? ''), ...styleOf(style) })
+          })
+        }
       }
       for (const scene of placeList?.scenes ?? []) {
         if (!FILE.test(scene?.file ?? '')) continue
@@ -103,20 +116,20 @@ export function createGallery(store, { scenes, media, cgs = null, rulebooks = nu
       }
       if (!cast) continue
       const names = new Map((card.media?.roster ?? []).map(entry => [entry.id, entry.name]))
-      for (const [entryId, sprite] of Object.entries(cast.sprites ?? {})) {
-        items.push({ id: `sprite:${card.id}:${sprite.file}`, kind: 'sprite', cardId: card.id, cardName: card.name, chatId: '', chatTitle: '', name: names.get(entryId) ?? '', entryId, who: names.get(entryId) ?? '', face: 'neutral', src: `/api/sprites/${card.id}/${sprite.file}`, prompt: String(sprite.prompt ?? ''), at: String(sprite.updatedAt ?? '') })
+      for (const [entryId, picture] of Object.entries(cast.sprites ?? {})) {
+        sprite({ kind: 'sprite', cardId: card.id, cardName: card.name, chatId: '', chatTitle: '', name: names.get(entryId) ?? '', entryId, who: names.get(entryId) ?? '', face: 'neutral' }, picture)
       }
       // 衣柜's: one per outfit.
       for (const [entryId, own] of Object.entries(cast.outfits ?? {})) {
         const wardrobe = card.media?.roster?.find(entry => entry.id === entryId)?.wardrobe ?? []
         for (const [outfitId, picture] of Object.entries(own)) {
           const outfit = wardrobe.find(one => one.id === outfitId)?.name ?? ''
-          items.push({ id: `sprite:${card.id}:${picture.file}`, kind: 'sprite', cardId: card.id, cardName: card.name, chatId: '', chatTitle: '', name: `${names.get(entryId) ?? ''}·${outfit}`, entryId, who: names.get(entryId) ?? '', face: `outfit:${outfitId}`, outfitId, outfit, src: `/api/sprites/${card.id}/${picture.file}`, prompt: String(picture.prompt ?? ''), at: String(picture.updatedAt ?? '') })
+          sprite({ kind: 'sprite', cardId: card.id, cardName: card.name, chatId: '', chatTitle: '', name: `${names.get(entryId) ?? ''}·${outfit}`, entryId, who: names.get(entryId) ?? '', face: `outfit:${outfitId}`, outfitId, outfit }, picture)
         }
       }
       for (const [entryId, faces] of Object.entries(cast.expressions ?? {})) {
         for (const [face, picture] of Object.entries(faces)) {
-          items.push({ id: `sprite:${card.id}:${picture.file}`, kind: 'sprite', cardId: card.id, cardName: card.name, chatId: '', chatTitle: '', name: `${names.get(entryId) ?? ''}·${face}`, entryId, who: names.get(entryId) ?? '', face, src: `/api/sprites/${card.id}/${picture.file}`, prompt: String(picture.prompt ?? ''), at: String(picture.updatedAt ?? '') })
+          sprite({ kind: 'sprite', cardId: card.id, cardName: card.name, chatId: '', chatTitle: '', name: `${names.get(entryId) ?? ''}·${face}`, entryId, who: names.get(entryId) ?? '', face }, picture)
         }
       }
     }
@@ -206,9 +219,10 @@ export function createGallery(store, { scenes, media, cgs = null, rulebooks = nu
         else if (item.kind === 'cg') await cgs.removePicture(item.cardId, item.groupId, file)
         // The foe stays in the bestiary, its looks and moves with it: only the picture goes.
         else if (item.kind === 'foe') await rulebooks.setFoePicture(item.cardId, item.name, null)
-        else if (item.outfitId) await scenes.removeOutfit(item.cardId, item.entryId, item.outfitId)
-        else if (item.face === 'neutral') await scenes.removeSprite(item.cardId, item.entryId)
-        else await scenes.removeExpression(item.cardId, item.entryId, item.face)
+        // One in another of the card's styles: just that one (the card's own takes its other styles with it).
+        else if (item.outfitId) await scenes.removeOutfit(item.cardId, item.entryId, item.outfitId, item.style ?? '')
+        else if (item.face === 'neutral') await scenes.removeSprite(item.cardId, item.entryId, item.style ?? '')
+        else await scenes.removeExpression(item.cardId, item.entryId, item.face, item.style ?? '')
         removed++
       } catch {
         missing++

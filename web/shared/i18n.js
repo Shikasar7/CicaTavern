@@ -2,9 +2,17 @@
 // Chinese is the source: text is written in Chinese behind a tag (t`…` on the
 // page, msg`…` on the server) and English is looked up by that text, each ${…}
 // part as {0}, {1}… An entry is a string, or a function of the parts (plurals).
-// Text with no entry stays Chinese.
+// Text with no entry stays Chinese. 繁體中文 (zh-Hant, as written in Taiwan) is
+// looked up the same way in web/i18n/zh-hant.js and server/i18n/zh-hant.mjs,
+// which scripts/i18n-zh-hant.mjs makes from the code.
 
-export const LANGUAGES = ['zh', 'en']
+export const LANGUAGES = ['zh', 'en', 'zh-Hant']
+
+/** The <html lang> of a language: the Traditional one gets Traditional fonts. */
+export const htmlLang = lang => (lang === 'en' ? 'en' : lang === 'zh-Hant' ? 'zh-TW' : 'zh-CN')
+
+/** Whether a browser language tag is Chinese in Traditional characters: zh-Hant, zh-TW, zh-HK, zh-MO (not zh-Hans-…). */
+export const traditionalTag = tag => /^zh\b/i.test(tag) && !/-hans\b/i.test(tag) && /-(hant|tw|hk|mo)\b/i.test(tag)
 
 /** The lookup key of a tagged template: its text with each ${…} as {0}, {1}… */
 export const keyOf = strings => strings.reduce((key, part, i) => key + (i ? `{${i - 1}}` : '') + part, '')
@@ -36,16 +44,19 @@ export function createTag(dict) {
 }
 
 /**
- * The language to show for a setting ('zh', 'en', anything else = follow the
- * browser) and the browser's preferred languages, best first: whichever of
- * Chinese and English comes first; a list with neither is English, no list Chinese.
+ * The language to show for a setting ('zh', 'en', 'zh-Hant', anything else =
+ * follow the browser) and the browser's preferred languages, best first:
+ * whichever of Chinese and English comes first, Chinese in Traditional
+ * characters for zh-TW, zh-HK, zh-MO and zh-Hant; a list with neither is
+ * English, no list Chinese.
  */
 export function pickLanguage(setting, preferred = []) {
   if (LANGUAGES.includes(setting)) return setting
   const tags = preferred.map(tag => String(tag).trim().toLowerCase()).filter(tag => tag && tag !== '*')
   if (!tags.length) return 'zh'
   const first = tags.find(tag => /^(zh|en)\b/.test(tag))
-  return first?.startsWith('zh') ? 'zh' : 'en'
+  if (!first?.startsWith('zh')) return 'en'
+  return traditionalTag(first) ? 'zh-Hant' : 'zh'
 }
 
 /** An Accept-Language header as a list, best first. */
@@ -112,11 +123,11 @@ export function translateHtml(html, dict, lang) {
   if (dict) {
     for (const piece of htmlTexts(html)) {
       if (!hasCjk(piece.text) || !Object.hasOwn(dict, piece.text)) continue
-      const english = fill(dict[piece.text], [])
-      out += html.slice(last, piece.start) + (piece.kind === 'attr' ? escapeAttr(english) : escapeText(english))
+      const shown = fill(dict[piece.text], [])
+      out += html.slice(last, piece.start) + (piece.kind === 'attr' ? escapeAttr(shown) : escapeText(shown))
       last = piece.end
     }
   }
   out += html.slice(last)
-  return out.replace(/<html\b[^>]*>/i, `<html lang="${lang === 'en' ? 'en' : 'zh-CN'}" data-ui-lang="${lang}">`)
+  return out.replace(/<html\b[^>]*>/i, `<html lang="${htmlLang(lang)}" data-ui-lang="${lang}">`)
 }

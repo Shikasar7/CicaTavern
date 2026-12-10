@@ -34,7 +34,9 @@ import { canonical, checkRuntime, ensureFixed, fixedFor, fixedPath, installBase,
 import { localize, msg } from '../i18n.mjs'
 
 const APP_ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..')
-const DAY_MS = 24 * 60 * 60 * 1000
+// The check by itself: every 6 hours at most (a day was too long: many leave the app open for days, and a release
+// went unseen till the next one). GitHub lets an address ask 60 times an hour.
+const CHECK_EVERY_MS = 6 * 60 * 60 * 1000
 const CHECK_TIMEOUT_MS = 20_000
 const IDLE_TIMEOUT_MS = 60_000
 // How long GitHub has to answer the check before the mirror is asked as well.
@@ -348,18 +350,18 @@ export function createUpdater({
     return releaseInfo(json, { repo, feed, mirror, source: 'mirror' })
   }
 
-  /** Ask GitHub now (force), or when the daily check is due. */
+  /** Ask GitHub now (force), or when the check by itself is due (CHECK_EVERY_MS since the last). */
   async function checkNow({ force = false } = {}) {
     if (!kind) return status()
     const state = await load()
-    const due = state.autoCheck !== false && now() - (state.checkedAt || 0) >= DAY_MS
+    const due = state.autoCheck !== false && now() - (state.checkedAt || 0) >= CHECK_EVERY_MS
     if (!force && !due) return status()
     checking ??= (async () => {
       try {
         const latest = await fetchLatest()
         await save({ latest, checkedAt: now(), error: null })
       } catch (error) {
-        // A failed daily check also waits a day; 检查更新 says why.
+        // A failed check by itself also waits its turn; 检查更新 says why.
         await save({ checkedAt: now(), error: localize(error.message) })
         if (force) throw error
       } finally {
@@ -367,7 +369,7 @@ export function createUpdater({
       }
     })()
     await checking
-    // 检查更新 that joined the daily check already running still says it failed, not that this is the latest.
+    // 检查更新 that joined the check already running still says it failed, not that this is the latest.
     if (force) {
       const saved = await load()
       if (saved.error) throw failure(502, saved.error)

@@ -503,15 +503,13 @@ test("the reviewer's M-a on b730d1a and 6 on 51e5c05: a plugin's frames and a pl
   assert.deepEqual(its, { secret: 'plugin', who: 'plugin', 'plugin-saw': 'plugin' }, 'the plugin\'s own')
   assert.deepEqual(mine, { who: 'script', 'script-saw': 'null' }, 'the script\'s own: nothing of the plugin\'s')
   // Their frames are each its own owner; their databases are kept apart, under the same keys.
-  let seen = null
-  for (let i = 0; i < 40 && !(seen?.plugin?.length && seen?.script?.length); i++) {
-    await new Promise(resolve => setTimeout(resolve, 250))
-    seen = await page.evaluate(`(async () => {
-      const idb = await import('/frame-idb.js')
-      const names = async owner => (await idb.frameData(owner, 'test', { op: 'list' })).map(db => db.name).sort()
-      return { owners: [...new Set([...document.querySelectorAll('iframe[data-card]')].map(f => f.dataset.card))].sort(), plugin: await names(${JSON.stringify(`plugin:${plugin.id}`)}), script: await names('global:计分板') }
-    })()`)
-  }
+  // Read again till both databases are there, the frames' owners in the same go.
+  const seen = await page.until(`(async () => {
+    const idb = await import('/frame-idb.js')
+    const names = async owner => (await idb.frameData(owner, 'test', { op: 'list' })).map(db => db.name).sort()
+    const seen = { owners: [...new Set([...document.querySelectorAll('iframe[data-card]')].map(f => f.dataset.card))].sort(), plugin: await names(${JSON.stringify(`plugin:${plugin.id}`)}), script: await names('global:计分板') }
+    return seen.plugin.length && seen.script.length ? seen : null
+  })()`)
   assert.deepEqual(seen.plugin, ['notes-plugin'])
   assert.deepEqual(seen.script, ['notes-script'])
   assert.ok(seen.owners.includes(`plugin:${plugin.id}`) && seen.owners.includes('global:计分板'), JSON.stringify(seen.owners))
@@ -593,13 +591,8 @@ test("the reviewer's low on b030a1e: a plugin's permission prompt names the plug
   await call(`/api/plugins/${plugin.id}`, { on: true }, 'PUT')
   const page = await openPage(`${base}/?mute`)
   t.after(() => page.close())
-  // What it asks, answered no (put back each time: the page may not be the one it was at first).
-  const ask = "(() => { if (!window.__asked) { window.__asked = []; window.confirm = question => (window.__asked.push(String(question)), false) } return window.__asked })()"
-  let asked = []
-  for (let i = 0; i < 60 && !asked?.length; i++) {
-    asked = await page.evaluate(ask)
-    await new Promise(resolve => setTimeout(resolve, 200))
-  }
+  // What it asks, answered no (put back each time: the page may not be the one it was at first), once it has asked.
+  const asked = await page.until("(() => { if (!window.__asked) { window.__asked = []; window.confirm = question => (window.__asked.push(String(question)), false) } return window.__asked.length ? window.__asked : null })()")
   assert.equal(asked.length >= 1, true, 'asked')
   assert.match(asked[0], /插件「天气预报」想自己调用模型/)
   assert.ok(!asked[0].includes(plugin.id), 'not its id')

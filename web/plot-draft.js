@@ -152,7 +152,7 @@ export async function openPlotDraft({ api, el, guard, toast, problemText = item 
         el('p', { class: 'muted small', text: t`写一句想法，向导读这张卡和它的世界书，先出大纲（幕和岔路），满意了再写完整。` }),
         area(state.idea, v => { state.idea = v }, { rows: 3, max: 1000, placeholder: t`一个从相识到看海的夏天，三个结局` }),
         el('div', { class: 'plot-draft-size' }, [
-          field(t`大概几幕`, select([4, 6, 8, 10, 12, 16, 20].map(n => [n, String(n)]), state.scenes, v => { state.scenes = Number(v) })),
+          field(t`大概几幕`, select([4, 6, 8, 10, 12, 16, 20, 30, 40].map(n => [n, String(n)]), state.scenes, v => { state.scenes = Number(v) })),
           field(t`几个结局`, select([1, 2, 3, 4].map(n => [n, String(n)]), state.endings, v => { state.endings = Number(v) })),
           field(t`岔路`, select([['few', t`少`], ['some', t`适中`], ['many', t`多`]], state.forks, v => { state.forks = v })),
           field(t`支线`, select([0, 1, 2, 3].map(n => [n, n ? t`${n} 条` : t`不要`]), state.sides, v => { state.sides = Number(v) })),
@@ -210,7 +210,9 @@ export async function openPlotDraft({ api, el, guard, toast, problemText = item 
             if (!state.more.trim()) return toast(t`先写点什么`)
             const more = state.more
             state.more = ''
-            await ask('outline', { ...settings(), plot: result, text: more, scenes: result.scenes.filter(scene => !scene.side).length, endings: result.scenes.filter(scene => scene.ending && !scene.side).length })
+            // The count picked above, not the outline's own: a model that wrote fewer acts than asked gets the count again,
+            // and 再改改 is not held to what it wrote.
+            await ask('outline', { ...settings(), plot: result, text: more })
           }) }),
           el('button', { type: 'button', class: 'btn small primary', text: t`写完整`, onclick: guard(() => ask('full', { plot: result })) }),
         ]),

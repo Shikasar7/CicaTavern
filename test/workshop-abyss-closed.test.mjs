@@ -103,37 +103,22 @@ test('closed, in the window: 源 shows the 深渊区 switch greyed out, 暂未�
   await call('/api/cards/import', 'POST', { filename: 'card.png', data: cardPng.toString('base64') })
   const page = await openPage(`${root}/?mute`)
   t.after(() => page.close())
-  const until = async (expression, ms = 45000) => { // GitHub's builders are slow
-    const end = Date.now() + ms
-    for (;;) {
-      const value = await page.evaluate(expression).catch(() => null)
-      if (value) return value
-      if (Date.now() > end) throw new Error(`timed out: ${expression}`)
-      await new Promise(resolve => setTimeout(resolve, 150))
-    }
-  }
-  await new Promise(resolve => setTimeout(resolve, 2000))
-  await page.evaluate("document.querySelectorAll('dialog[open]').forEach(d => d.close()); document.getElementById('workshop-open').click()")
-  await until("document.querySelector('.workshop-dialog .ws-sources-open, .workshop-dialog [data-open=sources]') || [...document.querySelectorAll('.workshop-dialog button')].find(b => b.textContent.trim() === '源')")
-  await page.evaluate("([...document.querySelectorAll('.workshop-dialog button')].find(b => b.textContent.trim() === '源')).click()")
-  await until("document.querySelector('.workshop-dialog .ws-abyss input')")
-  const abyss = await page.evaluate("(() => { const box = document.querySelector('.workshop-dialog .ws-abyss input'); return { disabled: box.disabled, checked: box.checked, text: box.closest('label').textContent } })()")
+  // Each step waits for what it needs and clicks in the same go as it finds (it failed now and then on a busy machine,
+  // after set waits of 2 s and 0.4 s).
+  const { until, click, clickWhen, once } = page
+  await click('#workshop-open')
+  await clickWhen("[...document.querySelectorAll('.workshop-dialog[open] button')].find(b => b.textContent.trim() === '源')")
+  const abyss = await once("document.querySelector('.workshop-dialog[open] .ws-abyss input')", "(box => ({ disabled: box.disabled, checked: box.checked, text: box.closest('label').textContent }))(document.querySelector('.workshop-dialog[open] .ws-abyss input'))")
   assert.deepEqual([abyss.disabled, abyss.checked], [true, false], 'shown, not tickable, not ticked though it was on before')
   assert.match(abyss.text, /暂未开放/)
 
   // 发布 a card: on 填信息 with 18+ picked, 深渊区 is there and cannot be chosen.
-  await page.evaluate("document.querySelector('.workshop-dialog .ws-publish-open').click()")
-  await until("document.querySelector('.workshop-dialog .ws-pick .btn')")
-  await page.evaluate("document.querySelector('.workshop-dialog .ws-pick .btn').click()")
-  await until("document.querySelector('.ws-publish .ws-actions .btn.primary')")
-  for (let i = 0; i < 3 && !(await page.evaluate("Boolean(document.querySelector('.ws-publish input[name=rating]'))")); i++) {
-    await page.evaluate("document.querySelector('.ws-publish .ws-actions .btn.primary').click()")
-    await new Promise(resolve => setTimeout(resolve, 400))
-  }
-  await until("document.querySelector('.ws-publish input[name=rating][value=\"18\"]')")
-  await page.evaluate("document.querySelector('.ws-publish input[name=rating][value=\"18\"]').click()")
-  await until("document.querySelector('.ws-publish input[name=zone][value=abyss]')")
-  const zone = await page.evaluate("(() => { const box = document.querySelector('.ws-publish input[name=zone][value=abyss]'); return { disabled: box.disabled, text: box.closest('label').textContent, others: [...document.querySelectorAll('.ws-publish input[name=zone]:not([disabled])')].map(one => one.value) } })()")
+  await click('.workshop-dialog[open] .ws-publish-open')
+  await click('.workshop-dialog[open] .ws-pick .btn')
+  // 检查, then 下一步 to 填信息: clicked until its 分级 is there (a click may land while the step draws itself).
+  await until("document.querySelector('.ws-publish input[name=rating]') || ((b => b && !b.disabled && (b.click(), false))(document.querySelector('.ws-publish .ws-actions .btn.primary')))")
+  await click('.ws-publish input[name=rating][value="18"]')
+  const zone = await once("document.querySelector('.ws-publish input[name=zone][value=abyss]')", "(box => ({ disabled: box.disabled, text: box.closest('label').textContent, others: [...document.querySelectorAll('.ws-publish input[name=zone]:not([disabled])')].map(one => one.value) }))(document.querySelector('.ws-publish input[name=zone][value=abyss]'))")
   assert.equal(zone.disabled, true)
   assert.match(zone.text, /深渊区（暂未开放）/)
   assert.deepEqual(zone.others, ['nsfw-all', 'nsfw-m', 'nsfw-f'])

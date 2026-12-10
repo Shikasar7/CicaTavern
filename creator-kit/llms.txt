@@ -1,6 +1,6 @@
 # CicaTavern 创作者工具包
 
-> 为 CicaTavern 创意工坊做角色卡、带素材的卡、卡片界面、插件、mod、预设、正则集、世界书、文风、界面配色、状态栏外观和题材包：教程、收录规则、样板、检查和打包命令、格式说明、接口参考，和给编程助手的说明。编程助手先读 AGENTS.md（英文 AGENTS.en.md）。文档中文为主，CC BY 4.0；样板 MIT；检查和打包命令 AGPL-3.0。
+> 为 CicaTavern 创意工坊做角色卡、带素材的卡、卡片界面、游戏规则、插件、mod、预设、正则集、世界书、文风、界面配色、状态栏外观和题材包：教程、收录规则、样板、检查和打包命令、格式说明、接口参考，和给编程助手的说明。编程助手先读 AGENTS.md（英文 AGENTS.en.md）。文档中文为主，CC BY 4.0；样板 MIT；检查和打包命令 AGPL-3.0。
 
 ## 先读
 
@@ -15,13 +15,19 @@
 - [tutorial/01-第一张角色卡.md](tutorial/01-第一张角色卡.md): 从样板改出一张卡、导入、检查、投稿入口
 - [tutorial/02-带素材的卡（文件包）.md](tutorial/02-带素材的卡（文件包）.md): 立绘、场景、CG、界面图跟着卡走；手做压缩包的清单格式
 - [tutorial/03-卡片界面和状态栏.md](tutorial/03-卡片界面和状态栏.md): 回复里的网页界面；@frame-ui 代码只放一份；CicaTavern.assetUrl 按名字取图
-- [tutorial/05-插件.md](tutorial/05-插件.md): 插件文件格式、脚本、按钮、面板和设置页、能做的事怎么认、本机试和投稿
-- [tutorial/10-投稿和更新.md](tutorial/10-投稿和更新.md): 在应用里发布的五步、审核、发新版本
+- [tutorial/04-游戏规则.md](tutorial/04-游戏规则.md): 规则写在 data.extensions.cicatavern.game：档位、属性、叫法、开局技能和物品、技能种类、物品用处、敌人图鉴；敌人图走文件包；重新导入会沿用应用里的旧规则
+- [tutorial/05-插件.md](tutorial/05-插件.md): 插件文件格式、脚本、三个小窗的时机、按钮、给模型加指示、调用模型、面板和设置页（颜色、做不到的事）、能做的事怎么认、本机试和投稿
+- [tutorial/06-给工坊里的卡做 mod.md](tutorial/06-给工坊里的卡做%20mod.md): mod.json 的 for/id/forVersion、加替换关掉条目、从文件装 mod 只能装到从工坊装过的卡上、原卡要允许改编和接受 mod、手写的 .cicamod 还不能直接投稿
+- [tutorial/07-预设、正则集、世界书、文风.md](tutorial/07-预设、正则集、世界书、文风.md): 四种 JSON 的写法、导入到哪里试（正则要先建正则集再导入才能投稿）、不能带脚本
+- [tutorial/08-界面配色和状态栏外观.md](tutorial/08-界面配色和状态栏外观.md): 配色 12 色和对比度、状态栏外观的类名和会被去掉的样式、装饰图；从各自窗口发布
+- [tutorial/09-题材包.md](tutorial/09-题材包.md): genre.json 的 pack 字段（叫法、开局技能、档位、外观、谁上场、收服、类型克制）、从卡存成题材包、从规则窗口读进来和发布
+- [tutorial/10-投稿和更新.md](tutorial/10-投稿和更新.md): 在应用里发布的五步、审核；改和撤回：发新版本（从发布选择页、版本号变大、重新审核、已通过等发布、玩家自己点更新）、撤回（作者钥匙签名、下次更新清单生效、装过的照常能用）、申诉、换设备（先导出导入钥匙；不导入就发布会换下旧钥匙）
 - [tutorial/11-让你的 agent 来做.md](tutorial/11-让你的%20agent%20来做.md): 把工具包交给编程助手；开场话；人要做的三件事
 
 ## 样板
 
 - [templates/card-basic/README.md](templates/card-basic/README.md): 普通角色卡（card.json，SillyTavern V3）
+- [templates/card-game-rules/README.md](templates/card-game-rules/README.md): 带游戏规则的卡（card.json 里的 extensions.cicatavern.game）
 - [templates/card-frame-ui/README.md](templates/card-frame-ui/README.md): 带 @frame-ui 卡片界面和一张界面图的卡，界面代码用 @file 引 frame-ui.js，pack 打成 .cicapack
 - [templates/plugin-panel/README.md](templates/plugin-panel/README.md): 带右栏面板的插件，代码用 @file 引 src/，pack 打成一个 .json
 - [templates/mod-basic/README.md](templates/mod-basic/README.md): 给工坊里一张卡做的 mod（mod.json），pack 打成 .cicamod，在应用里「从文件装 mod…」试
@@ -36,6 +42,10 @@
 ## 检查和打包
 
 - [tools/cica-workshop.mjs](tools/cica-workshop.mjs): 检查和打包命令（Node 18 以上，单文件）：new、check（--json 输出 code/level/where/message/fix）、pack、schema、version
+
+## 打码
+
+- [mosaic/mosaic.html](mosaic/mosaic.html): 给 18+ 的图打码的网页（双击在浏览器里打开，不联网）：拖框、逐张看、导出原格式原尺寸，码是不透明的方块，合收录规则。不做自动识别，agent 不要替作者判断图，请作者自己框、自己看
 
 ## 格式说明
 
@@ -64,8 +74,8 @@
 
 ## 应用的帮助资料
 
-- [docs/help/features.md](https://raw.githubusercontent.com/Shikasar7/CicaTavern/main/docs/help/features.md): CicaTavern 自带的帮助资料，每个功能一条，标题后有编号 {#…}。常用：#card-import、#card-edit、#card-check、#card-export-pack、#card-import-zip、#card-ui-frames、#card-ui-permissions、#card-ui-sheet、#card-helper-scripts、#card-script-buttons、#plugins、#plugins-make、#workshop-publish、#workshop-account、#workshop-adult
+- [docs/help/features.md](https://raw.githubusercontent.com/Shikasar7/CicaTavern/main/docs/help/features.md): CicaTavern 自带的帮助资料，每个功能一条，标题后有编号 {#…}。常用：#card-import、#card-edit、#card-check、#card-export-pack、#card-import-zip、#card-ui-frames、#card-ui-permissions、#card-ui-sheet、#card-helper-scripts、#card-script-buttons、#plugins、#plugins-make、#workshop-publish、#workshop-update-withdraw、#workshop-account、#workshop-adult、#game-rules、#game-skill-adds、#game-packs、#workshop-mods、#workshop-make-mod、#workshop-mod-file、#preset-import、#regex-import-export、#book-import、#writing-style-import-export、#theme-my-palettes、#status-bar-skin、#status-bar-look-library
 
 ## 授权
 
-- [LICENSE.md](LICENSE.md): 检查和打包命令 AGPL-3.0（用应用的代码打的），样板 MIT，文档 CC BY 4.0；做出来的作品归作者
+- [LICENSE.md](LICENSE.md): 检查和打包命令 AGPL-3.0（用应用的代码打的），样板和打码页 MIT，文档 CC BY 4.0；做出来的作品归作者

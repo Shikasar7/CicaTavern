@@ -305,7 +305,11 @@
         </div>
         <div class="ce-refs" id="direct-files" hidden></div>
         <div class="ce-ref-text" id="direct-file-text" hidden></div>
-        <div class="qr-bar" id="qr-bar" role="toolbar" aria-label="快捷回复" hidden></div>
+        <div class="quick-area" id="quick-area" hidden>
+          <div class="quick-area-body" id="quick-area-body"><div class="quick-area-inner" id="quick-area-inner">
+            <div class="qr-bar" id="qr-bar" role="toolbar" aria-label="快捷回复" hidden></div>
+          </div></div>
+        </div>
         <div class="plot-bar" id="plot-bar" role="region" aria-label="剧本" hidden></div>
         <div class="guide-bar" id="guide-bar" role="region" aria-label="剧情向导的引导" hidden></div>
         <div class="composer-box">
@@ -909,7 +913,7 @@
   </dialog>
 
   <div class="toast" id="toast" role="status" popover="manual" hidden></div>
-  <!-- The English words first (web/i18n.js reads them as it loads), then the page. A page that cannot start (an old
+  <!-- The English or 繁體中文 words first (web/i18n.js reads them as it loads), then the page. A page that cannot start (an old
        system WebView that cannot read the scripts) says so, with the browser's version, instead of not answering. -->
   <script type="module">
     const failed = error => {
@@ -920,10 +924,13 @@
       document.body.append(box)
     }
     const said = document.documentElement.dataset.uiLang
-    // As web/i18n.js decides it: the server says which; else the browser's first Chinese or English.
+    // As web/i18n.js decides it: the server says which; else the browser's first Chinese or English
+    // (Traditional for zh-Hant, zh-TW, zh-HK, zh-MO).
     const first = (navigator.languages || [navigator.language]).map(tag => String(tag).toLowerCase()).find(tag => /^(zh|en)\b/.test(tag))
-    const english = said === 'en' || (said !== 'zh' && Boolean(first) && !first.startsWith('zh'))
-    ;(english ? import('/i18n/en.js').then(m => { window.cicatavernWords = m.default }) : Promise.resolve())
+    const traditional = tag => !/-hans\b/.test(tag) && /-(hant|tw|hk|mo)\b/.test(tag)
+    const lang = ['zh', 'en', 'zh-Hant'].includes(said) ? said : !first ? 'zh' : !first.startsWith('zh') ? 'en' : traditional(first) ? 'zh-Hant' : 'zh'
+    const words = lang === 'en' ? '/i18n/en.js' : lang === 'zh-Hant' ? '/i18n/zh-hant.js' : ''
+    ;(words ? import(words).then(m => { window.cicatavernWords = m.default }) : Promise.resolve())
       .then(() => import('/app.js'))
       .catch(failed)
   </script>

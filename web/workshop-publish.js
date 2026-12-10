@@ -10,6 +10,7 @@ import { t } from '/i18n.js'
 import { PART_TEXT, sizeText } from '/card-pack.js'
 import { captureLookPair } from '/look-capture.js'
 import { ZONE_NAMES } from '/workshop.js'
+import { cropImage, drawCrop } from '/crop.js'
 
 const TYPE_NAMES = () => ({ card: t`角色卡`, preset: t`预设`, style: t`文风`, worldbook: t`世界书`, regex: t`正则集`, mod: t`mod`, palette: t`界面配色`, look: t`状态栏外观`, genre: t`题材包`, plugin: t`插件` })
 // The parts of a card a mod may bring (server/workshop/mods.mjs MOD_PARTS).
@@ -35,20 +36,33 @@ const changeText = change => ({
 const ASKED = () => ({ send: t`自己替你发送消息`, model: t`自己调用模型（每次都计费）`, net: t`连接网络` })
 const ADULT_PLEDGE = '2026-12-7'
 
-/** A picture made small for the grid: 480×360, cropped to fill, as webp (png where the browser makes no webp). */
-async function thumbOf(src) {
+/**
+ * A picture made small for the grid: 480×360, as webp (png where the browser makes no webp). `rect`: the part the
+ * player framed (crop.js); none: cropped to fill from the middle, as it always was.
+ */
+async function thumbOf(src, rect = null) {
   const image = new Image()
   image.src = src
   await image.decode()
-  const canvas = document.createElement('canvas')
-  canvas.width = 480
-  canvas.height = 360
-  const scale = Math.max(480 / image.naturalWidth, 360 / image.naturalHeight)
-  const w = image.naturalWidth * scale
-  const h = image.naturalHeight * scale
-  canvas.getContext('2d').drawImage(image, (480 - w) / 2, (360 - h) / 2, w, h)
+  const canvas = rect ? await drawCrop(image, rect, 480, 360) : document.createElement('canvas')
+  if (!rect) {
+    canvas.width = 480
+    canvas.height = 360
+    const scale = Math.max(480 / image.naturalWidth, 360 / image.naturalHeight)
+    const w = image.naturalWidth * scale
+    const h = image.naturalHeight * scale
+    canvas.getContext('2d').drawImage(image, (480 - w) / 2, (360 - h) / 2, w, h)
+  }
   const webp = canvas.toDataURL('image/webp', 0.86)
   return webp.startsWith('data:image/webp') ? webp : canvas.toDataURL('image/png')
+}
+
+/** The framed part of a picture at its own size, in its own format (PNG, JPG or WebP; quality 0.92). */
+async function croppedFile(file, rect) {
+  const canvas = await drawCrop(URL.createObjectURL(file), rect, rect.w, rect.h)
+  const type = ['image/png', 'image/jpeg', 'image/webp'].includes(file.type) ? file.type : 'image/png'
+  const blob = await new Promise(resolve => canvas.toBlob(resolve, type, 0.92))
+  return blob ?? file
 }
 
 const fileAsDataUrl = file => new Promise((resolve, reject) => {
@@ -72,10 +86,13 @@ export function initPublish({ api, el, toast, guard, openAccount, saveUrl, login
     dialog = null
   }
 
+  const RATINGS_SHOWN = ['all', '15', '18']
   async function open({ type, localId, avatar = null }) {
     close()
     dialog = el('dialog', { class: 'dialog forge-dialog workshop-dialog ws-publish' })
-    dialog.addEventListener('close', () => dialog?.remove())
+    // Its own window only: closed and another opened at once (接上 opens the page again), the close comes after.
+    const box = dialog
+    box.addEventListener('close', () => box.remove())
     document.body.append(dialog)
     dialog.showModal()
     dialog.append(el('p', { class: 'ws-empty', text: t`正在检查…` }))
@@ -99,8 +116,9 @@ export function initPublish({ api, el, toast, guard, openAccount, saveUrl, login
         summary: before.summary ?? '',
         description: before.description ?? '',
         version: prep.nextVersion,
-        rating: '',
-        zone: '',
+        // A new version: the last one's 分级 and 分区 picked, to change (深渊区 only while it is open).
+        rating: RATINGS_SHOWN.includes(before.rating) ? before.rating : '',
+        zone: before.zone && (before.zone !== 'abyss' || prep.abyssOpen) ? before.zone : '',
         ratingWhy: before.ratingWhy ?? [],
         tags: before.tags ?? [],
         language: before.language ?? 'zh',
@@ -121,7 +139,15 @@ export function initPublish({ api, el, toast, guard, openAccount, saveUrl, login
       contact: '',
       handle: prep.handle,
     }
-    if (avatar) state.thumb = await thumbOf(avatar).catch(() => null)
+    // A new version starts with the last one's thumbnail and previews (沿用上一版: kept here, or a source's cached ones),
+    // to change or take away; a first one (a card) with its picture.
+    const last = prep.lastPictures
+    if (last?.thumb || last?.previews?.length) {
+      state.thumb = last.thumb ?? null
+      state.previews = [...(last.previews ?? [])]
+      state.last = { thumb: state.thumb, previews: [...state.previews] }
+    }
+    if (!state.thumb && avatar) state.thumb = await thumbOf(avatar).catch(() => null)
     // Not logged in: the login over this window; once in, the step is drawn again as logged in (用户 2026-12-06).
     const signIn = () => login(async () => {
       const fresh = await api('/api/workshop/publish/prepare', { method: 'POST', body: { type, localId } })
@@ -130,6 +156,58 @@ export function initPublish({ api, el, toast, guard, openAccount, saveUrl, login
       go(state.step)
     })
     const signInOr = () => (prep.loggedIn ? (close(), openAccount()) : signIn())
+    // 接上 (the user, 2026-12-10): published from here before under an item since gone (deleted, imported again), this
+    // one takes its record over; the page opens again as that work's next version (its form, its pictures, version +1).
+    const relinkTo = guard(async (target, move = false) => {
+      await api('/api/workshop/publish/relink', { method: 'POST', body: { type, localId, itemId: target.itemId, move } })
+      toast(t`接上了：这次是「${target.itemId}」的新版本`)
+      await open({ type, localId, avatar })
+    })
+    /** At the top of the first step: published records this may be the next version of (orphans: their item is gone). */
+    function relinkBlock() {
+      const asked = prep.before || state.notRelink ? [] : prep.relink ?? []
+      if (!asked.length) return null
+      const yes = one => el('button', { type: 'button', class: 'btn primary ws-relink-yes', text: t`是，接着发新版本`, onclick: () => relinkTo(one) })
+      const no = el('button', { type: 'button', class: 'btn ghost ws-relink-no', text: t`不是，当新作品`, onclick: () => { state.notRelink = true; go(state.step) } })
+      const question = one => t`这是不是已发布的「${one.name}」（${one.itemId} ${one.version}）的新版本？`
+      return el('section', { class: 'ws-block ws-relink', role: 'group', 'aria-label': t`接上以前的发布` }, [
+        ...(asked.length === 1
+          ? [el('p', { class: 'ws-relink-q', text: question(asked[0]) })]
+          : asked.map(one => el('div', { class: 'ws-relink-one' }, [el('p', { class: 'ws-relink-q', text: question(one) }), yes(one)]))),
+        el('p', { class: 'hint', text: t`发布它的那一份已经不在这台设备上了（删掉了，或者重新导入过）。接上以后照上一版填好表单，版本号接着往上加，条目名不变。` }),
+        el('div', { class: 'row ws-relink-actions' }, [asked.length === 1 ? yes(asked[0]) : null, no]),
+      ])
+    }
+    /** The 条目名 typed: one another record here has (the same type): 接上 when its item is gone, else whose it is. */
+    const slugRecord = slug => {
+      const want = String(slug ?? '').trim().toLowerCase()
+      if (prep.before || !want) return null
+      return (prep.others ?? []).find(one => {
+        const [handle, ...rest] = one.itemId.split('.')
+        return rest.join('.') === want && (!state.handle || handle === state.handle)
+      }) ?? null
+    }
+    function slugNote(box) {
+      const one = slugRecord(state.info.slug)
+      if (!one) return box.replaceChildren()
+      const owner = one.owner || one.name
+      box.replaceChildren(one.orphan
+        ? el('div', { class: 'ws-note warn ws-slug-taken' }, [
+          el('p', { text: t`这个编号是已发布的「${one.name}」（${one.itemId} ${one.version}）的，发布它的那一份已经不在这台设备上了。这是它的新版本吗？` }),
+          el('button', { type: 'button', class: 'btn small primary ws-relink-yes', text: t`是，接着发新版本`, onclick: () => relinkTo(one) }),
+        ])
+        : el('div', { class: 'ws-note warn ws-slug-taken' }, [
+          el('p', { text: type === 'card' || type === 'mod' ? t`这个编号已经是「${owner}」的，换个名字，或者把发布记录挪到这张` : t`这个编号已经是「${owner}」的，换个名字，或者把发布记录挪到这个` }),
+          el('button', {
+            type: 'button', class: 'btn small ws-relink-move', text: type === 'card' || type === 'mod' ? t`把发布记录挪到这张` : t`把发布记录挪到这个`,
+            onclick: () => {
+              const ask = type === 'card' || type === 'mod' ? t`把「${one.itemId}」的发布记录从「${owner}」挪到这张？以后「${owner}」再发布，就是一个新作品了。` : t`把「${one.itemId}」的发布记录从「${owner}」挪到这个？以后「${owner}」再发布，就是一个新作品了。`
+              if (!confirm(ask)) return
+              relinkTo(one, true)
+            },
+          }),
+        ]))
+    }
     const steps = [type === 'mod' ? modStep : checkStep, scriptsStep, infoStep, pledgeStep, sendStep].filter(step => step !== scriptsStep || prep.scripts)
 
     const head = () => el('header', { class: 'ws-head' }, [
@@ -149,6 +227,7 @@ export function initPublish({ api, el, toast, guard, openAccount, saveUrl, login
     // ── 检查 ──
     function checkStep() {
       return [
+        relinkBlock(),
         el('h2', { text: t`检查` }),
         prep.errors.length
           ? el('div', { class: 'ws-block' }, [el('h3', { class: 'bad', text: t`有 ${prep.errors.length} 个错误，修好才能发布` }), el('ul', { class: 'ws-blocks' }, prep.errors.map(item => el('li', { text: item.why ? t`${item.title}：${item.why}` : item.title })))])
@@ -158,7 +237,7 @@ export function initPublish({ api, el, toast, guard, openAccount, saveUrl, login
           el('h3', { text: t`作者` }),
           prep.loggedIn
             ? el('p', { text: prep.handle ? t`以「${prep.handle}」的身份发布。条目编号会是「${prep.handle}.条目名」，定了不改。` : t`还没有设作者短名：先到「我的发布」里设好。` })
-            : el('p', { text: t`还没有登录。可以先登录再发布，也可以只导出文件、交给作者。` }),
+            : el('p', { text: t`还没有登录。可以先登录再发布，也可以只导出文件、交给站长。` }),
           prep.loggedIn && prep.handle ? null : el('button', { type: 'button', class: 'btn small', text: prep.loggedIn ? t`去设作者短名` : t`去登录`, onclick: signInOr }),
         ]),
         prep.before ? el('p', { class: 'muted small', text: t`这张以前发布过（${prep.before.itemId} ${prep.before.version}），这次是新版本。` }) : null,
@@ -172,7 +251,7 @@ export function initPublish({ api, el, toast, guard, openAccount, saveUrl, login
         el('h3', { text: t`作者` }),
         prep.loggedIn
           ? el('p', { text: prep.handle ? t`以「${prep.handle}」的身份发布。条目编号会是「${prep.handle}.条目名」，定了不改。` : t`还没有设作者短名：先到「我的发布」里设好。` })
-          : el('p', { text: t`还没有登录。可以先登录再发布，也可以只导出文件、交给作者。` }),
+          : el('p', { text: t`还没有登录。可以先登录再发布，也可以只导出文件、交给站长。` }),
         prep.loggedIn && prep.handle ? null : el('button', { type: 'button', class: 'btn small', text: prep.loggedIn ? t`去设作者短名` : t`去登录`, onclick: signInOr }),
       ])
     }
@@ -181,6 +260,7 @@ export function initPublish({ api, el, toast, guard, openAccount, saveUrl, login
       const changes = prep.mod.changes
       const kept = () => changes.filter(change => !state.leave.includes(change.key)).length + state.parts.length
       return [
+        relinkBlock(),
         el('h2', { text: t`做成 mod` }),
         el('p', { class: 'muted', text: t`mod 是给某张卡做的扩展。程序拿你现在的卡和从工坊装的那一版比，找出下面这些改动；不想放进 mod 的取消勾选。发出去的只有这些改动，不会把整张卡带出去。` }),
         el('div', { class: 'ws-block ws-form' }, [
@@ -199,7 +279,7 @@ export function initPublish({ api, el, toast, guard, openAccount, saveUrl, login
         ]),
         parts.parts?.length ? el('div', { class: 'ws-block ws-form' }, [
           el('h3', { text: t`带上图片和规则（可以不带）` }),
-          el('p', { class: 'hint', text: t`勾了的会整类带上；和原卡同名的，玩家那里以 mod 的为准。mod 文件最大 100 MB。` }),
+          el('p', { class: 'hint', text: t`勾了的会整类带上；和原卡同名的，玩家那里以 mod 的为准。mod 文件最大 500 MB。` }),
           ...parts.parts.map(part => el('label', { class: 'check-row' }, [
             el('input', { type: 'checkbox', checked: state.parts.includes(part.key), onchange: event => { state.parts = event.target.checked ? [...state.parts, part.key] : state.parts.filter(key => key !== part.key) } }),
             t`${PART_TEXT()[part.key]?.[0] ?? part.key}（${part.count}，${sizeText(part.bytes)}）`,
@@ -258,11 +338,20 @@ export function initPublish({ api, el, toast, guard, openAccount, saveUrl, login
         radio(`terms-${key}`, 'yes', t`可以`, info.terms[key] === true, () => { info.terms[key] = true }),
         radio(`terms-${key}`, 'no', t`不可以`, info.terms[key] === false, () => { info.terms[key] = false }),
       ])
+      const slugBox = el('div', { class: 'ws-slug-box', 'aria-live': 'polite' })
+      const slugInput = text('slug', { placeholder: 'yanhuiguan', disabled: Boolean(prep.before), maxlength: 48 })
+      slugInput.addEventListener('input', () => slugNote(slugBox))
+      slugNote(slugBox)
       const thumbBox = el('div', { class: 'ws-thumb small' }, state.thumb ? [el('img', { src: state.thumb, alt: '' })] : [])
+      // 沿用上一版: said while the picture is still the last version's.
+      const reused = () => el('span', { class: 'ws-reused muted small', text: t`沿用上一版` })
+      const thumbReused = Boolean(state.last?.thumb) && state.thumb === state.last.thumb
+      const previewsReused = Boolean(state.last?.previews.length) && state.previews.length === state.last.previews.length && state.previews.every((src, i) => src === state.last.previews[i])
       return [
         el('h2', { text: t`填信息` }),
         el('div', { class: 'ws-block ws-form' }, [
-          field(t`条目名`, text('slug', { placeholder: 'yanhuiguan', disabled: Boolean(prep.before), maxlength: 48 }), prep.before ? t`发布过的不能改` : t`小写字母、数字和连字符；编号会是「${state.handle || t`作者短名`}.条目名」，定了不改`),
+          field(t`条目名`, slugInput, prep.before ? t`发布过的不能改` : t`小写字母、数字和连字符；编号会是「${state.handle || t`作者短名`}.条目名」，定了不改`),
+          slugBox,
           field(t`名字`, text('name', { maxlength: 80 })),
           field(t`一句话简介`, text('summary', { maxlength: 200 })),
           field(t`详细介绍`, description),
@@ -301,22 +390,38 @@ export function initPublish({ api, el, toast, guard, openAccount, saveUrl, login
             el('label', { class: 'btn small' }, [t`换缩略图`, el('input', {
               type: 'file', accept: 'image/png,image/jpeg,image/webp', hidden: true, onchange: guard(async event => {
                 const file = event.target.files[0]
+                event.target.value = ''
                 if (!file) return
-                state.thumb = await thumbOf(URL.createObjectURL(file))
-                thumbBox.replaceChildren(el('img', { src: state.thumb, alt: '' }))
+                // The player places the 4:3 frame (it starts where the automatic crop is; left there, the same picture).
+                const src = URL.createObjectURL(file)
+                const chosen = await cropImage(src, { aspect: 4 / 3, title: t`裁切缩略图（4:3）` })
+                if (!chosen) return
+                state.thumb = await thumbOf(src, chosen.moved ? chosen : null)
+                go(state.step)
               }),
             })]),
+            thumbReused ? reused() : null,
+            // A new version of one with a thumbnail: changed only. Sent without one, the review keeps the last one's
+            // (the 投稿单 cannot say 「none」), so taking it away here would say what does not happen.
+            state.thumb && !state.last?.thumb ? el('button', { type: 'button', class: 'btn small ghost ws-thumb-drop', text: t`去掉缩略图`, onclick: () => { state.thumb = null; go(state.step) } }) : null,
             el('label', { class: 'btn small ghost' }, [t`加预览图（${state.previews.length}/6）`, el('input', {
               type: 'file', accept: 'image/png,image/jpeg,image/webp', multiple: true, hidden: true, onchange: guard(async event => {
-                for (const file of [...event.target.files].slice(0, 6 - state.previews.length)) {
-                  if (file.size > 2 * 1024 * 1024) toast(t`「${file.name}」超过 2 MB，没有加`)
-                  else state.previews.push(await fileAsDataUrl(file))
+                const files = [...event.target.files].slice(0, 6 - state.previews.length)
+                event.target.value = ''
+                for (const [i, file] of files.entries()) {
+                  // Any shape, or the picture as it is (the frame starts on the whole picture: left there, the file as it came).
+                  const chosen = await cropImage(file, { whole: true, start: 'whole', title: files.length > 1 ? t`裁切预览图（${i + 1}/${files.length}）` : t`裁切预览图` })
+                  if (!chosen) continue
+                  const made = chosen.whole || !chosen.moved ? file : await croppedFile(file, chosen)
+                  if (made.size > 2 * 1024 * 1024) toast(t`「${file.name}」超过 2 MB，没有加`)
+                  else state.previews.push(await fileAsDataUrl(made))
                 }
                 go(state.step)
               }),
             })]),
           ]),
           pictureHint,
+          state.last?.thumb ? el('p', { class: 'hint ws-thumb-kept', text: t`线上会一直有缩略图：要换就选新的` }) : null,
           // 状态栏外观: the program draws the look on a sample bar, a phone's width and a computer's (plans/19 第八节 4.2).
           type === 'look' ? el('button', {
             type: 'button', class: 'btn small', text: t`让程序截两张（手机宽、电脑宽）`, title: t`用一组示例数值把这套外观画在状态栏上截下来，每套外观的预览都这样画，看到的就是装上的样子`,
@@ -332,11 +437,17 @@ export function initPublish({ api, el, toast, guard, openAccount, saveUrl, login
               }
             }),
           }) : null,
-          state.previews.length ? el('div', { class: 'ws-previews' }, state.previews.map(src => el('img', { src, alt: '' }))) : null,
+          state.previews.length ? el('div', { class: 'ws-previews ws-previews-edit' }, state.previews.map((src, i) => el('span', { class: 'ws-preview-one' }, [
+            el('img', { src, alt: '' }),
+            el('button', { type: 'button', class: 'ws-preview-drop', title: t`去掉这张`, 'aria-label': t`去掉这张`, text: '×', onclick: () => { state.previews.splice(i, 1); go(state.step) } }),
+          ]))) : null,
+          previewsReused ? el('p', { class: 'hint ws-previews-reused', text: t`预览图沿用上一版` }) : null,
+          // All of the last version's taken away: the review keeps those (none sent says nothing).
+          state.last?.previews.length && !state.previews.length ? el('p', { class: 'hint ws-previews-kept', text: t`一张都不留的话，线上会继续用上一版的预览图；要换就放新的` }) : null,
         ]),
         type === 'card' && parts.parts?.length ? el('div', { class: 'ws-block ws-form' }, [
           el('h3', { text: t`带上素材（可以不带）` }),
-          el('p', { class: 'hint', text: t`勾了就打成「文件包」，玩家装上时一起装好；不勾就只发卡本身（PNG）。文件包最大 100 MB。` }),
+          el('p', { class: 'hint', text: t`勾了就打成「文件包」，玩家装上时一起装好；不勾就只发卡本身（PNG）。文件包最大 500 MB。` }),
           ...parts.parts.map(part => el('label', { class: 'check-row' }, [
             el('input', { type: 'checkbox', checked: state.parts.includes(part.key), onchange: event => { state.parts = event.target.checked ? [...state.parts, part.key] : state.parts.filter(key => key !== part.key) } }),
             t`${PART_TEXT()[part.key]?.[0] ?? part.key}（${part.count}，${sizeText(part.bytes)}）`,
@@ -346,6 +457,11 @@ export function initPublish({ api, el, toast, guard, openAccount, saveUrl, login
           ok: () => {
             const missing = !info.name.trim() ? t`名字` : !info.summary.trim() ? t`一句话简介` : !/^[a-z0-9][a-z0-9-]{0,47}$/.test(info.slug) ? t`条目名` : !info.rating ? t`分级` : !info.zone ? t`分区` : !info.terms.source?.trim() ? t`来源` : ['repost', 'remix', 'credit'].some(key => typeof info.terms[key] !== 'boolean') ? t`许可` : null
             if (missing) toast(t`还没填好：${missing}`)
+            // An id published from here as something else: 接上 it or take another (the server refuses it too).
+            else if (slugRecord(info.slug)) {
+              toast(t`这个条目名已经发布过：接上它，或者换一个`)
+              return false
+            }
             return !missing
           },
         }),
@@ -380,22 +496,60 @@ export function initPublish({ api, el, toast, guard, openAccount, saveUrl, login
       const where = state.info.rating === '18' ? t`成人源` : t`普通源`
       const contact = el('input', { type: 'text', placeholder: t`QQ、邮箱或 Discord（可以不填）`, value: state.contact, maxlength: 300, oninput: event => { state.contact = event.target.value } })
       const result = el('div')
-      const submit = el('button', {
-        type: 'button', class: 'btn primary', text: t`提交审核`, disabled: !(prep.loggedIn && prep.handle), onclick: guard(async event => {
-          event.target.disabled = true
-          event.target.textContent = t`正在上传…`
-          try {
-            const done = await api('/api/workshop/publish/submit', { method: 'POST', body: request() })
-            result.replaceChildren(el('p', { class: 'ws-note', text: t`已经交上去了：${done.item.id} ${done.item.version}，在「我的发布」里看审核结果。一般几天内。` }))
-            event.target.textContent = t`已提交`
-          } catch (error) {
-            event.target.disabled = false
-            event.target.textContent = t`提交审核`
-            result.replaceChildren(el('p', { class: 'ws-note bad', text: t`没交上去：${error.message}。可以过一会儿再试，或者「只导出文件」交给作者。` }))
-          }
+      const handle = el('input', { type: 'text', placeholder: t`作者短名`, value: state.handle || '', maxlength: 32 })
+      const exportButton = el('button', {
+        type: 'button', class: 'btn ws-export-file', text: t`导出投稿文件`, onclick: guard(async () => {
+          const made = await api('/api/workshop/publish/export', { method: 'POST', body: { ...request(), handle: state.handle || handle.value.trim().toLowerCase() } })
+          saveUrl(made.path, made.name)
+          toast(t`已导出「${made.name}」（${sizeText(made.size)}）`)
         }),
       })
-      const handle = el('input', { type: 'text', placeholder: t`作者短名`, value: state.handle || '', maxlength: 32 })
+      // `replaceKey`: the player chose to give the account this device's new key (asked below, once).
+      const send = async (button, replaceKey = false) => {
+        button.disabled = true
+        button.textContent = t`正在上传…`
+        // While it goes: what the server is doing (a big 文件包 is checked for a minute or more once all of it is there).
+        let going = true
+        const watch = setInterval(() => {
+          api('/api/workshop/publish/stage').then(now => {
+            if (going) button.textContent = now?.stage === 'checking' ? t`服务器正在核对文件…` : t`正在上传…`
+          }).catch(() => {})
+        }, 1000)
+        try {
+          const done = await api('/api/workshop/publish/submit', { method: 'POST', body: { ...request(), ...(replaceKey ? { replaceKey: true } : {}) } }).finally(() => { going = false; clearInterval(watch) })
+          result.replaceChildren(el('p', { class: 'ws-note', text: t`已经交上去了：${done.item.id} ${done.item.version}，在「我的发布」里看审核结果。一般几天内。` }))
+          button.textContent = t`已提交`
+        } catch (error) {
+          button.disabled = false
+          button.textContent = t`提交审核`
+          // The account has a key and this device has another (or none): import the one in use, or take this one.
+          if (error.needsConfirm && error.more?.replaceKey) {
+            result.replaceChildren(el('div', { class: 'ws-note warn ws-key-choice', role: 'alert' }, [
+              el('p', { text: error.message }),
+              el('div', { class: 'row ws-actions' }, [
+                el('button', { type: 'button', class: 'btn primary', text: t`先去导入`, onclick: () => { close(); openAccount() } }),
+                el('button', { type: 'button', class: 'btn', text: t`换成新钥匙并提交`, onclick: guard(() => send(button, true)) }),
+              ]),
+            ]))
+            return
+          }
+          // Too big for the server (413), or the day's 投稿 used up (429: the words say until when): trying again now
+          // does not help; the file goes to the site owner instead, one click away. Only what may pass later (the
+          // network, the server's own trouble) says to try again.
+          if (error.status === 413 || error.status === 429) {
+            result.replaceChildren(el('div', { class: 'ws-note bad ws-too-big', role: 'alert' }, [
+              el('p', { text: t`没交上去：${error.message}` }),
+              el('button', { type: 'button', class: 'btn small', text: t`去导出投稿文件`, onclick: () => { exportButton.scrollIntoView({ block: 'center' }); exportButton.focus() } }),
+            ]))
+            return
+          }
+          const later = !error.status || error.status >= 500
+          result.replaceChildren(el('p', { class: 'ws-note bad', text: later ? t`没交上去：${error.message}。可以过一会儿再试，或者「只导出文件」交给站长。` : t`没交上去：${error.message}` }))
+        }
+      }
+      const submit = el('button', {
+        type: 'button', class: 'btn primary', text: t`提交审核`, disabled: !(prep.loggedIn && prep.handle), onclick: guard(event => send(event.currentTarget)),
+      })
       return [
         el('h2', { text: t`提交` }),
         el('div', { class: 'ws-block' }, [
@@ -412,13 +566,7 @@ export function initPublish({ api, el, toast, guard, openAccount, saveUrl, login
           el('h3', { text: t`只导出文件` }),
           el('p', { class: 'hint', text: t`连不上工坊，或者还不想登录：存成一个文件，发到交流群或投稿邮箱。文件里有你的作者钥匙签的名，以后用同一把钥匙才能更新它。` }),
           prep.loggedIn && prep.handle ? null : el('label', { class: 'ws-field' }, [el('span', { text: t`作者短名（以后注册时用同一个）` }), handle]),
-          el('button', {
-            type: 'button', class: 'btn', text: t`导出投稿文件`, onclick: guard(async () => {
-              const made = await api('/api/workshop/publish/export', { method: 'POST', body: { ...request(), handle: state.handle || handle.value.trim().toLowerCase() } })
-              saveUrl(made.path, made.name)
-              toast(t`已导出「${made.name}」（${sizeText(made.size)}）`)
-            }),
-          }),
+          exportButton,
         ]),
         el('div', { class: 'row ws-actions' }, [el('button', { type: 'button', class: 'btn ghost', text: t`上一步`, onclick: () => go(state.step - 1) })]),
       ]

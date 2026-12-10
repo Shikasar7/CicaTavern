@@ -24,19 +24,14 @@ test('开始之前 in short lines; the workshop\'s first page without the instal
   const root = `http://127.0.0.1:${listening.address().port}`
   const page = await openPage(`${root}/?mute`)
   t.after(() => page.close())
-  const until = async (expression, ms = 45000) => { // GitHub's builders are slow
-    const end = Date.now() + ms
-    for (;;) {
-      const value = await page.evaluate(expression).catch(() => null)
-      if (value) return value
-      if (Date.now() > end) throw new Error(`timed out: ${expression}`)
-      await new Promise(resolve => setTimeout(resolve, 200))
-    }
-  }
+  // Each step waits for what it needs; what is read, read in the same go as the wait (never a set time).
+  const { until, click, clickWhen, once } = page
 
   // 开始之前.
-  await until("document.querySelector('dialog.privacy-notice[open]')")
-  const notice = await page.evaluate("({ lines: [...document.querySelectorAll('dialog.privacy-notice .privacy-list li')].map(li => li.textContent), boxes: [...document.querySelectorAll('dialog.privacy-notice label.check-row')].map(l => l.textContent.trim()) })")
+  const notice = await once(
+    "document.querySelector('dialog.privacy-notice[open]')",
+    "{ lines: [...document.querySelectorAll('dialog.privacy-notice .privacy-list li')].map(li => li.textContent), boxes: [...document.querySelectorAll('dialog.privacy-notice label.check-row')].map(l => l.textContent.trim()), hint: [...document.querySelectorAll('dialog.privacy-notice .hint')].some(p => p.textContent === '以后在 设置 → 更多 →「隐私与网络」里随时能改。') }",
+  )
   assert.deepEqual(notice.lines, [
     '模型、画图和朗读：只连你自己添加的服务，内容只发给你填的那家。',
     '检查更新：每天最多一次，问 GitHub 或国内镜像 cnb.cool，只发版本号。',
@@ -47,17 +42,19 @@ test('开始之前 in short lines; the workshop\'s first page without the instal
     '本应用无任何商业推广，模型推荐用各家官方渠道。',
   ])
   assert.deepEqual(notice.boxes, ['每天检查一次更新', '加载酒馆助手脚本库'])
-  assert.ok(await page.evaluate("[...document.querySelectorAll('dialog.privacy-notice .hint')].some(p => p.textContent === '以后在 设置 → 更多 →「隐私与网络」里随时能改。')"))
-  await page.evaluate("[...document.querySelectorAll('dialog.privacy-notice button')].find(b => b.textContent === '好的，开始用').click()")
+  assert.ok(notice.hint)
+  await clickWhen("[...document.querySelectorAll('dialog.privacy-notice button')].find(b => b.textContent === '好的，开始用')")
   await until("!document.querySelector('dialog.privacy-notice')")
 
   // The workshop's first page: one switch (15+), its words; agreeing does not turn the install count off.
-  await page.evaluate("document.getElementById('workshop-open').click()")
-  await until("document.querySelector('.workshop-dialog .ws-intro')")
-  const intro = await page.evaluate("({ toggles: [...document.querySelectorAll('.workshop-dialog .ws-intro-settings .ws-toggle')].map(l => l.textContent), net: [...document.querySelectorAll('.workshop-dialog .ws-intro-point')].find(li => li.textContent.startsWith('会连哪里')).querySelector('p').textContent })")
+  await click('#workshop-open')
+  const intro = await once(
+    "document.querySelector('.workshop-dialog .ws-intro') && [...document.querySelectorAll('.workshop-dialog .ws-intro-point')].some(li => li.textContent.startsWith('会连哪里'))",
+    "{ toggles: [...document.querySelectorAll('.workshop-dialog .ws-intro-settings .ws-toggle')].map(l => l.textContent), net: [...document.querySelectorAll('.workshop-dialog .ws-intro-point')].find(li => li.textContent.startsWith('会连哪里')).querySelector('p').textContent }",
+  )
   assert.deepEqual(intro.toggles, ['显示 15+ 内容有部分轻微暴力、恐怖等描写，但不露骨。'])
   assert.equal(intro.net, '同意之后才联网，走你设好的网络代理。浏览和安装不用登录；装好作品后会匿名记一次安装次数。')
-  await page.evaluate("[...document.querySelectorAll('.workshop-dialog .ws-intro-actions button')].find(b => b.textContent === '同意，打开工坊').click()")
+  await clickWhen("[...document.querySelectorAll('.workshop-dialog .ws-intro-actions button')].find(b => b.textContent === '同意，打开工坊')")
   const status = await until(`fetch('/api/workshop', { headers: { 'x-agent-tavern': '1' } }).then(r => r.json()).then(s => s.agreed ? s : null)`)
   assert.equal(status.report, true, 'the install count stays on')
 })

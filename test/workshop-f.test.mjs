@@ -62,25 +62,30 @@ test('第十四次复核 F1, F3: a trusted plugin\'s command in the box does onl
   assert.ok(sender.uses.includes('send'))
   const page = await openPage(`${root}/?mute`)
   t.after(() => page.close())
-  await sleep(5000)
-  await page.evaluate(`localStorage.setItem('agentTavernTrustedRegex', JSON.stringify({ 'plugin:${sender.id}': ${JSON.stringify(sender.workshopPrint)} })); document.querySelectorAll('dialog[open]').forEach(d => d.close())`)
-  await page.evaluate(`(async () => { const pick = text => { const li = [...document.querySelectorAll('li')].find(li => li.textContent.includes(text)); if (li) li.click(); return Boolean(li) }; pick('卡五'); await new Promise(r => setTimeout(r, 1500)); return pick('卡五对话') })()`)
-  const box = () => page.evaluate("document.getElementById('input').value")
-  for (let i = 0; i < 24 && !(await box()).includes('key=f1'); i++) await sleep(500)
-  assert.match(await box(), /\/setvar key=f1/)
-  const note = () => page.evaluate("(() => { const n = document.getElementById('draft-writers'); return n && !n.hidden ? n.textContent : '' })()")
-  const send =() => page.evaluate("document.getElementById('input').form.querySelector('button[type=submit]').click()")
+  // Each step waits for what it needs, never a set time (busy machines are slow to start the page and its plugin).
+  // The chat (the only one) is open before anything is clicked: the app opens it at its start.
+  await page.until("document.getElementById('chat-title')?.textContent.includes('卡五对话')")
+  await page.evaluate(`localStorage.setItem('agentTavernTrustedRegex', JSON.stringify({ 'plugin:${sender.id}': ${JSON.stringify(sender.workshopPrint)} }))`)
+  const li = text => `[...document.querySelectorAll('li')].find(li => li.textContent.includes(${JSON.stringify(text)}))`
+  await page.clickWhen(li('卡五'))
+  await page.clickWhen(li('卡五对话'))
+  assert.match(await page.once("document.getElementById('input').value.includes('key=f1')", "document.getElementById('input').value"), /\/setvar key=f1/)
+  const note = "(() => { const n = document.getElementById('draft-writers'); return n && !n.hidden ? n.textContent : '' })()"
+  // The toast emptied first, so what this send brings is told from an earlier one.
+  const send = () => page.clickWhen("(document.getElementById('toast').textContent = '', document.getElementById('input').form.querySelector('button[type=submit]'))")
   await send()
-  await sleep(1500)
+  // Refused (said at once), and back in the box with its writer.
+  const held = await page.once("/插件「送信」没有声明/.test(document.getElementById('toast').textContent) && document.getElementById('input').value.includes('key=f1')", `{ box: document.getElementById('input').value, note: ${note} }`)
   assert.equal((await call(`/api/chats/${chat.id}`)).frameVars?.f1, undefined, 'F1: trusted, it still may not change variables')
-  assert.match(await box(), /\/setvar key=f1/, 'the box keeps it')
-  assert.match(await note(), /送信/, 'F3: the line under the box names the plugin')
+  assert.match(held.box, /\/setvar key=f1/, 'the box keeps it')
+  assert.match(held.note, /送信/, 'F3: the line under the box names the plugin')
   // The player says it is theirs: × lets the writers go, and the command runs as the player's.
-  await page.evaluate("document.querySelector('#draft-writers button').click()")
-  assert.equal(await note(), '', 'the line goes')
+  await page.click('#draft-writers button')
+  assert.equal(await page.evaluate(note), '', 'the line goes')
   await send()
-  await sleep(1500)
-  assert.equal((await call(`/api/chats/${chat.id}`)).frameVars?.f1, '送信放的', 'the player\'s own now: it runs')
+  let vars = {}
+  for (const end = Date.now() + 45000; vars.f1 === undefined && Date.now() < end; await sleep(200)) vars = (await call(`/api/chats/${chat.id}`)).frameVars ?? {}
+  assert.equal(vars.f1, '送信放的', 'the player\'s own now: it runs')
 })
 
 test('第十四次复核 F6: the variable, settings and message writes keep a writer they cannot tell as plugin:unknown', async t => {

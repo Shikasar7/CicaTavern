@@ -7,7 +7,7 @@ import path from 'node:path'
 import { baseName, normalizeCard, previousVersion } from '../server/cards.mjs'
 import { createChat } from '../server/chats.mjs'
 import { deflateRawSync } from 'node:zlib'
-import { aspectRatio, checkWorkflow, cleanCardMedia, cleanImageSizes, cleanMedia, cleanNaiToken, cleanNaiUrl, cleanPrompt, clipTypeOf, comfyFailure, comfyRefusal, createMedia, fillWorkflow, fitSize, imagePromptRequest, imageSize, lorasFor, modelFamily, pictureSize, sceneryPromptRequest, simpleWorkflow, sizeNodes, unzipFirst, withLora, withNegative, withTrigger } from '../server/media.mjs'
+import { aspectRatio, checkWorkflow, cleanCardMedia, cleanImageSizes, cleanMedia, cleanNaiToken, cleanNaiUrl, cleanPrompt, clipTypeOf, comfyFailure, comfyRefusal, createMedia, fillWorkflow, fitSize, imagePromptRequest, imageSize, lorasFor, modelFamily, pictureSize, sceneryPromptRequest, sceneryStyle, simpleWorkflow, sizeNodes, unzipFirst, withLora, withNegative, withTrigger } from '../server/media.mjs'
 import { normalizeProvider } from '../server/providers.mjs'
 import { createStore } from '../server/store.mjs'
 
@@ -698,6 +698,39 @@ test('scenery (视觉小说 backgrounds): landscape, nobody in it, no reference 
   // The helper's tags start with scenery, no humans; the card's style goes first.
   const tagged = await media.drawScenery({ cardId: card.id, place: '码头' })
   assert.match(tagged.prompt, /^watercolor, scenery, no humans, /)
+})
+
+test('scenery: no person from the 画风 or the card\'s picture, drawn upright when asked', async t => {
+  const { fake, store, card, media } = await setup(t)
+  // A 画风 copied from a 立绘's prompt asks for a person: those tags stay out of a background, the rest stays.
+  assert.equal(sceneryStyle('masterpiece, 1girl, solo, (upper body:1.2), watercolor, looking at viewer'), 'masterpiece, watercolor')
+  assert.equal(sceneryStyle('soft watercolor painting'), 'soft watercolor painting')
+  assert.equal(sceneryStyle(''), '')
+  await store.saveSettings({ media: cleanMedia({ imageBackend: 'comfy', promptStyle: 'tags' }, (await store.getSettings()).media) })
+  // A workflow built around a reference picture (an identity or edit model): the 立绘 gets the card's picture,
+  // a background a white one, so the character is not put into the place; and nothing said about it.
+  await media.saveWorkflow({
+    5: { class_type: 'EmptyLatentImage', inputs: { width: '{{width}}', height: '{{height}}' } },
+    6: { class_type: 'CLIPTextEncode', inputs: { text: '{{prompt}}' } },
+    7: { class_type: 'CLIPTextEncode', inputs: { text: '{{negative}}' } },
+    10: { class_type: 'LoadImage', inputs: { image: '{{reference}}' } },
+  })
+  const own = await store.getCard(card.id)
+  own.media = cleanCardMedia({ style: '1girl, solo, cowboy shot, watercolor' })
+  await store.saveCard(own)
+  const uploads = () => fake.seen.filter(r => r.url === '/upload/image')
+  const before = uploads().length
+  const drawn = await media.drawScenery({ cardId: card.id, place: '码头', prompt: 'scenery, no humans, a pier at dusk' })
+  const sent = fake.workflowSent()
+  assert.equal(sent[6].inputs.text, 'watercolor, scenery, no humans, a pier at dusk', 'no 1girl, solo or cowboy shot from the 画风')
+  assert.match(sent[7].inputs.text, /people/)
+  assert.equal(uploads().length, before + 1)
+  assert.equal(uploads().at(-1).form.includes(PNG.toString('latin1')), false, 'not the card\'s picture')
+  assert.doesNotMatch(drawn.note, /人物|白图/)
+  // Landscape unless asked; upright when the page asks (背景画成竖版).
+  assert.ok(sent[5].inputs.width > sent[5].inputs.height)
+  await media.drawScenery({ cardId: card.id, place: '码头', prompt: 'scenery, no humans, a pier at dusk', shape: 'portrait' })
+  assert.ok(fake.workflowSent()[5].inputs.width < fake.workflowSent()[5].inputs.height)
 })
 
 test('reference pictures: someone other than the card\'s character is never drawn from its avatar', async t => {

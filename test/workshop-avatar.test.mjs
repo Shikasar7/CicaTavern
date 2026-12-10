@@ -129,20 +129,17 @@ test('头像 in the window: an item\'s author line and its comments show it from
   const { root, backend } = await world(t, { stored: new Map([[mine, PNG]]), avatarOf: handle => (handle === 'me' ? mine : missing) })
   const page = await openPage(`${root}/?mute`)
   t.after(() => page.close())
-  const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
-  await sleep(3000)
-  await page.evaluate("document.querySelectorAll('dialog[open]').forEach(d => d.close()); document.getElementById('workshop-open').click()")
-  await sleep(2500)
-  await page.evaluate("document.querySelector('.workshop-dialog .ws-tile').click()")
-  let seen = null
-  for (let i = 0; i < 30 && !seen?.comment; i++) {
-    await sleep(400)
-    seen = await page.evaluate(`(() => {
-      const line = document.querySelector('.workshop-dialog .ws-author-line .ws-avatar')
-      const comment = document.querySelector('.workshop-dialog .ws-comment-head .ws-avatar')
-      return { line: line?.querySelector('img')?.getAttribute('src') ?? null, comment: comment ? { img: Boolean(comment.querySelector('img')), text: comment.textContent } : null }
-    })()`)
-  }
+  // Each step waits for what it needs, never a set time (it failed now and then on a busy machine: the tile not drawn
+  // yet when clicked, the comment's picture read before it had failed to load).
+  await page.click('#workshop-open')
+  await page.click('.workshop-dialog[open] .ws-tile')
+  const seen = await page.once(
+    "document.querySelector('.workshop-dialog[open] .ws-author-line .ws-avatar img') && document.querySelector('.workshop-dialog[open] .ws-comment-head .ws-avatar:not(:has(img))')",
+    "{ line: document.querySelector('.workshop-dialog[open] .ws-author-line .ws-avatar img').getAttribute('src'), comment: (c => ({ img: Boolean(c.querySelector('img')), text: c.textContent }))(document.querySelector('.workshop-dialog[open] .ws-comment-head .ws-avatar')) }",
+  ).catch(async error => {
+    throw new Error(`${error.message}
+${await page.evaluate("document.querySelector('.workshop-dialog')?.innerText.slice(0, 600)")}`)
+  })
   assert.equal(seen.line, `/api/workshop/avatar/${mine}`, 'the author line: from this app')
   assert.deepEqual(seen.comment, { img: false, text: '路' }, 'the one that does not load: the first letter')
   // Nothing the page loaded came from the backend's address.

@@ -1,0 +1,775 @@
+<!doctype html>
+<!--
+  CicaTavern 创作者工具包 · 图片打码（mosaic.html）
+  双击打开就能用：不用安装，不联网，图片不离开这台电脑。
+  SPDX-License-Identifier: MIT（和工具包的样板一样，见 ../LICENSE.md）
+-->
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- Nothing here reaches the network: no address but the page's own images (blob:, data:) can be loaded. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src blob: data:; connect-src 'none'; form-action 'none'">
+<title>图片打码 · CicaTavern 创作者工具包</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: #f4f3f0; --panel: #ffffff; --line: #d9d6cf; --text: #24221e; --muted: #6d695f;
+    --accent: #b4452f; --accent-text: #ffffff; --box: #e0412a; --cover: #2f7de1; --ok: #2f8a4e; --stage: #e6e3dc;
+    font: 14px/1.55 system-ui, -apple-system, "Segoe UI", "Microsoft YaHei", "PingFang SC", sans-serif;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #1b1a18; --panel: #242320; --line: #3a3833; --text: #ebe8e1; --muted: #a29d92; --accent: #e0674c; --stage: #141311; --ok: #5bbf7c; }
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); }
+  body { display: grid; grid-template-rows: auto auto 1fr; height: 100vh; }
+  header { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 14px; border-bottom: 1px solid var(--line); background: var(--panel); }
+  header h1 { font-size: 16px; margin: 0 12px 0 0; font-weight: 600; }
+  header .grow { flex: 1; }
+  button, .file-button { font: inherit; color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 5px 11px; cursor: pointer; white-space: nowrap; }
+  button:hover:not(:disabled), .file-button:hover { border-color: var(--muted); }
+  button:disabled { opacity: .45; cursor: default; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
+  button.on { outline: 2px solid var(--accent); outline-offset: -2px; }
+  button:focus-visible, .file-button:focus-within { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .file-button input { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+  .notes { padding: 8px 14px; border-bottom: 1px solid var(--line); color: var(--muted); font-size: 13px; display: grid; gap: 2px; }
+  .notes strong { color: var(--text); font-weight: 600; }
+  .work { display: grid; grid-template-columns: 250px 1fr; min-height: 0; }
+  aside { border-right: 1px solid var(--line); background: var(--panel); display: flex; flex-direction: column; min-height: 0; }
+  aside .count { padding: 8px 12px; color: var(--muted); font-size: 12px; border-bottom: 1px solid var(--line); }
+  aside ol { list-style: none; margin: 0; padding: 6px; overflow: auto; flex: 1; }
+  aside li { display: grid; grid-template-columns: 1fr auto; gap: 2px 8px; padding: 6px 8px; border-radius: 6px; cursor: pointer; }
+  aside li:hover { background: color-mix(in srgb, var(--line) 45%, transparent); }
+  aside li.current { background: color-mix(in srgb, var(--accent) 16%, transparent); }
+  aside li .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  aside li .boxes { color: var(--muted); font-size: 12px; text-align: right; }
+  aside li .state { grid-column: 1 / -1; font-size: 12px; color: var(--muted); }
+  aside li .state.done { color: var(--ok); }
+  main { display: grid; grid-template-rows: auto 1fr auto; min-width: 0; min-height: 0; }
+  .bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 12px; border-bottom: 1px solid var(--line); }
+  .bar .title { font-weight: 600; margin-right: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 40ch; }
+  .stage { position: relative; min-height: 0; background: var(--stage); display: grid; place-items: center; overflow: hidden; }
+  .stage canvas { display: block; touch-action: none; cursor: crosshair; }
+  .drop { position: absolute; inset: 18px; border: 2px dashed var(--line); border-radius: 12px; display: grid; place-content: center; text-align: center; gap: 10px; color: var(--muted); padding: 20px; }
+  .drop strong { color: var(--text); font-size: 17px; font-weight: 600; }
+  .dragging .drop, .dragging .stage { border-color: var(--accent); }
+  .help { padding: 7px 12px; border-top: 1px solid var(--line); color: var(--muted); font-size: 12.5px; }
+  kbd { font: 12px ui-monospace, Consolas, monospace; border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 4px; padding: 0 4px; background: var(--panel); color: var(--text); }
+  .status { font-size: 13px; color: var(--muted); min-height: 1.5em; }
+  .status.bad { color: var(--accent); }
+  [hidden] { display: none !important; }
+  @media (max-width: 760px) { .work { grid-template-columns: 1fr; grid-template-rows: 150px 1fr; } aside { border-right: 0; border-bottom: 1px solid var(--line); } }
+</style>
+</head>
+<body>
+<header>
+  <h1 data-t="图片打码">图片打码</h1>
+  <label class="file-button"><span data-t="添加图片">添加图片</span><input id="pick" type="file" multiple accept="image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp"></label>
+  <label class="file-button"><span data-t="读入框（JSON）">读入框（JSON）</span><input id="pick-json" type="file" accept="application/json,.json"></label>
+  <button id="save-json" type="button" data-t="保存框（JSON）">保存框（JSON）</button>
+  <span class="grow"></span>
+  <span id="status" class="status" role="status" aria-live="polite"></span>
+  <button id="export-folder" type="button" class="primary" data-t="导出到文件夹">导出到文件夹</button>
+  <button id="export-zip" type="button" data-t="下载 zip">下载 zip</button>
+  <button id="lang" type="button" lang="en">English</button>
+</header>
+<div class="notes">
+  <div><strong data-t="怎么盖：">怎么盖：</strong><span data-t="每个框四边各外扩 8%，对齐到整张图的方块网格，用不透明的方块盖住；块的边长是图片长边的 1/80（至少 8 像素），颜色取原来那一块的平均色。虚线是实际会盖住的范围。">每个框四边各外扩 8%，对齐到整张图的方块网格，用不透明的方块盖住；块的边长是图片长边的 1/80（至少 8 像素），颜色取原来那一块的平均色。虚线是实际会盖住的范围。</span></div>
+  <div><strong data-t="不做自动识别：">不做自动识别：</strong><span data-t="自动识别对动漫图会漏，要逐张看、自己框。">自动识别对动漫图会漏，要逐张看、自己框。</span></div>
+  <div><strong data-t="导出：">导出：</strong><span data-t="原格式、原尺寸。画了框的图经过重新编码，会去掉 EXIF 等元数据（拍摄信息、生成参数之类），JPG 和 WebP 按质量 92 重新压缩；没画框的图原样导出。全部在这台电脑上做，不联网、不上传。">原格式、原尺寸。画了框的图经过重新编码，会去掉 EXIF 等元数据（拍摄信息、生成参数之类），JPG 和 WebP 按质量 92 重新压缩；没画框的图原样导出。全部在这台电脑上做，不联网、不上传。</span></div>
+</div>
+<div class="work">
+  <aside>
+    <div class="count" id="count"></div>
+    <ol id="list"></ol>
+  </aside>
+  <main>
+    <div class="bar">
+      <span class="title" id="title"></span>
+      <button id="prev" type="button" title="←" data-t="上一张">上一张</button>
+      <button id="next" type="button" title="→" data-t="下一张">下一张</button>
+      <button id="preview" type="button" title="P" data-t="看打码效果">看打码效果</button>
+      <button id="remove-box" type="button" title="Delete" data-t="删掉选中的框">删掉选中的框</button>
+      <button id="done" type="button" class="primary" title="Enter" data-t="这张看过了，下一张">这张看过了，下一张</button>
+    </div>
+    <div class="stage" id="stage">
+      <canvas id="canvas" hidden aria-label="图片和框"></canvas>
+      <div class="drop" id="drop">
+        <strong data-t="把图片拖到这里">把图片拖到这里</strong>
+        <span data-t="或者点上面的「添加图片」。支持 PNG、JPG、WebP，可以一次加很多张。">或者点上面的「添加图片」。支持 PNG、JPG、WebP，可以一次加很多张。</span>
+      </div>
+    </div>
+    <div class="help" id="help"></div>
+  </main>
+</div>
+<script>
+'use strict'
+;(() => {
+  // ---- The rule (the same numbers as the kit's review tool): a box widened by PAD on each side, covered by opaque
+  // blocks on a grid over the whole image, each block the average colour of what it covers.
+  const PAD = 0.08
+  /** Rounding as Python's round does it (a half to the even number): 1000 px → 12.5 → 12. */
+  const roundHalfEven = value => {
+    const floor = Math.floor(value)
+    const rest = value - floor
+    if (rest > 0.5) return floor + 1
+    if (rest < 0.5) return floor
+    return floor % 2 === 0 ? floor : floor + 1
+  }
+  /** The side of a block: 1/80 of the long side, at least 8 px. */
+  const blockOf = (width, height) => Math.max(8, roundHalfEven(Math.max(width, height) / 80))
+  /** A box widened by 8% on each side, inside the image: [x1, y1, x2, y2), whole pixels. */
+  const padded = (box, width, height) => {
+    const px = box.w * PAD
+    const py = box.h * PAD
+    return [
+      Math.max(0, Math.trunc(box.x - px)),
+      Math.max(0, Math.trunc(box.y - py)),
+      Math.min(width, Math.trunc(box.x + box.w + px + 0.5)),
+      Math.min(height, Math.trunc(box.y + box.h + py + 0.5)),
+    ]
+  }
+  /** What a box covers once on the grid: from the block its widened corner is in to the block its far edge is in. */
+  const covered = (box, width, height) => {
+    const size = blockOf(width, height)
+    const [x1, y1, x2, y2] = padded(box, width, height)
+    if (x2 <= x1 || y2 <= y1) return null
+    const gx = Math.floor(x1 / size) * size
+    const gy = Math.floor(y1 / size) * size
+    return { x: gx, y: gy, x2: Math.min(width, gx + Math.ceil((x2 - gx) / size) * size), y2: Math.min(height, gy + Math.ceil((y2 - gy) / size) * size), size }
+  }
+  /**
+   * The blocks put in `data` (RGBA, width × height), box after box. Each block is one colour, fully opaque: its
+   * pixels' average weighted by how opaque each is (a cut-out's transparent edge does not darken it). A block with
+   * nothing in it at all (every pixel fully transparent) stays as it is: there is nothing there to hide.
+   */
+  function mosaic(data, width, height, boxes) {
+    const size = blockOf(width, height)
+    for (const box of boxes) {
+      const area = covered(box, width, height)
+      if (!area) continue
+      for (let y = area.y; y < area.y2; y += size) {
+        for (let x = area.x; x < area.x2; x += size) {
+          const xe = Math.min(x + size, width)
+          const ye = Math.min(y + size, height)
+          let r = 0
+          let g = 0
+          let b = 0
+          let a = 0
+          for (let yy = y; yy < ye; yy++) {
+            for (let xx = x; xx < xe; xx++) {
+              const i = (yy * width + xx) * 4
+              const alpha = data[i + 3]
+              r += data[i] * alpha
+              g += data[i + 1] * alpha
+              b += data[i + 2] * alpha
+              a += alpha
+            }
+          }
+          if (!a) continue
+          const R = Math.floor(r / a)
+          const G = Math.floor(g / a)
+          const B = Math.floor(b / a)
+          for (let yy = y; yy < ye; yy++) {
+            for (let xx = x; xx < xe; xx++) {
+              const i = (yy * width + xx) * 4
+              data[i] = R
+              data[i + 1] = G
+              data[i + 2] = B
+              data[i + 3] = 255
+            }
+          }
+        }
+      }
+    }
+    return data
+  }
+
+  // ---- Words: Chinese as written, English when switched.
+  const EN = {
+    '图片打码': 'Mosaic images',
+    '添加图片': 'Add images',
+    '读入框（JSON）': 'Open boxes (JSON)',
+    '保存框（JSON）': 'Save boxes (JSON)',
+    '导出到文件夹': 'Export to a folder',
+    '下载 zip': 'Download zip',
+    '怎么盖：': 'How it covers: ',
+    '每个框四边各外扩 8%，对齐到整张图的方块网格，用不透明的方块盖住；块的边长是图片长边的 1/80（至少 8 像素），颜色取原来那一块的平均色。虚线是实际会盖住的范围。': 'each box is widened by 8% on every side, aligned to a grid of blocks over the whole image and covered with opaque blocks. A block is 1/80 of the image\'s long side (at least 8 px), coloured with the average of what it covers. The dashed line is what will actually be covered.',
+    '不做自动识别：': 'No automatic detection: ',
+    '自动识别对动漫图会漏，要逐张看、自己框。': 'detectors miss things in anime art. Look at every image and draw the boxes yourself.',
+    '导出：': 'Export: ',
+    '原格式、原尺寸。画了框的图经过重新编码，会去掉 EXIF 等元数据（拍摄信息、生成参数之类），JPG 和 WebP 按质量 92 重新压缩；没画框的图原样导出。全部在这台电脑上做，不联网、不上传。': 'same format, same size. Images with boxes are encoded again, which drops EXIF and other metadata (camera details, generation settings and the like); JPG and WebP are compressed again at quality 92. Images without boxes are exported as they are. Everything happens on this computer: nothing is uploaded, nothing goes online.',
+    '上一张': 'Previous',
+    '下一张': 'Next',
+    '看打码效果': 'Preview mosaic',
+    '删掉选中的框': 'Delete selected box',
+    '这张看过了，下一张': 'Checked, next image',
+    '把图片拖到这里': 'Drop images here',
+    '或者点上面的「添加图片」。支持 PNG、JPG、WebP，可以一次加很多张。': 'or use "Add images" above. PNG, JPG and WebP; as many as you like at once.',
+    '在空白处拖动画新框；点框选中，拖动挪位置，拖右下角改大小；{Delete} 删掉选中的框。{P} 切换打码预览，{←}{→} 换图，{Enter} 记为看过并到下一张。': 'Drag on an empty spot to draw a box; click a box to select it, drag to move it, drag its bottom-right corner to resize; {Delete} removes the selected box. {P} toggles the preview, {←}{→} change image, {Enter} marks the image checked and goes to the next.',
+    '{0} 张图，{1} 张看过': '{0} images, {1} checked',
+    '{0} 个框': '{0} boxes',
+    '看过了': 'checked',
+    '还没看': 'not checked yet',
+    '没有图片可以导出': 'No images to export',
+    '还有 {0} 张没标「看过了」。仍要导出吗？': '{0} images are not marked checked yet. Export anyway?',
+    '正在打码：{0} / {1}': 'Covering: {0} / {1}',
+    '写进了「{0}」文件夹里的「{1}」：{2} 张': 'Written to "{1}" inside "{0}": {2} images',
+    '已打码': 'mosaicked',
+    '打好了 {0} 张，zip 开始下载': '{0} images done; the zip is downloading',
+    '这个浏览器不能存 {0}，这几张改存成 PNG：{1}': 'This browser cannot write {0}; saved as PNG instead: {1}',
+    '读不了这张图：{0}': 'Cannot read this image: {0}',
+    '这不是打码框的 JSON': 'This is not a boxes JSON',
+    '读入了 {0} 张图的框': 'Boxes read for {0} images',
+    '另有 {0} 张还没加进来，加进来时自动套上': '{0} more not added yet: their boxes apply when they are',
+    '框存好了': 'Boxes saved',
+    '写不进那个文件夹：{0}': 'Could not write to that folder: {0}',
+    '图片和框': 'Image and boxes',
+  }
+  let english = false
+  try {
+    english = localStorage.getItem('cicatavern-mosaic-lang') === 'en'
+  } catch {}
+  const t = (text, ...args) => (english ? EN[text] ?? text : text).replace(/\{(\d)\}/g, (_, i) => String(args[i]))
+  // English counts one thing in the singular.
+  const ONE = { '{0} 个框': '1 box', '{0} 张图，{1} 张看过': '1 image, {1} checked' }
+  const count = (text, n, ...rest) => (english && n === 1 ? ONE[text].replace('{1}', String(rest[0])) : t(text, n, ...rest))
+
+  // ---- State.
+  /** @type {{ name: string, type: string, file: Blob, bitmap: ImageBitmap, width: number, height: number, boxes: {x:number,y:number,w:number,h:number}[], reviewed: boolean }[]} */
+  const images = []
+  /** Boxes read from a JSON for images not added yet, by name. */
+  const waiting = new Map()
+  let index = -1
+  let selected = -1
+  let preview = false
+  let previewCache = null
+  let drag = null
+  let view = { scale: 1, dpr: 1 }
+
+  const $ = id => document.getElementById(id)
+  const canvas = $('canvas')
+  const ctx = canvas.getContext('2d')
+  const current = () => images[index] ?? null
+  const say = (text, bad = false) => {
+    $('status').textContent = text
+    $('status').classList.toggle('bad', bad)
+  }
+
+  const TYPES = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp' }
+  const typeOf = file => {
+    if (TYPES[String(file.type).split('/')[1]]) return TYPES[String(file.type).split('/')[1]]
+    const ext = /\.([a-z0-9]+)$/i.exec(file.name)?.[1]?.toLowerCase()
+    return TYPES[ext] ?? ''
+  }
+  const uniqueName = name => {
+    if (!images.some(one => one.name === name)) return name
+    const dot = name.lastIndexOf('.')
+    const [stem, ext] = dot > 0 ? [name.slice(0, dot), name.slice(dot)] : [name, '']
+    for (let n = 2; ; n++) if (!images.some(one => one.name === `${stem} (${n})${ext}`)) return `${stem} (${n})${ext}`
+  }
+  /** A box as stored: whole pixels, inside the image, at least 1 px. */
+  const cleanBox = (box, width, height) => {
+    const x = Math.max(0, Math.min(width - 1, Math.round(Number(box.x) || 0)))
+    const y = Math.max(0, Math.min(height - 1, Math.round(Number(box.y) || 0)))
+    return { x, y, w: Math.max(1, Math.min(width - x, Math.round(Number(box.w) || 0))), h: Math.max(1, Math.min(height - y, Math.round(Number(box.h) || 0))) }
+  }
+
+  /** Images added (Files or Blobs with a name): read here, never sent anywhere. */
+  async function addFiles(files) {
+    let added = 0
+    for (const file of files) {
+      const type = typeOf(file)
+      if (!type) continue
+      let bitmap
+      try {
+        // The colours as stored (no profile conversion), so what is outside the boxes comes out as it went in.
+        bitmap = await createImageBitmap(file, { colorSpaceConversion: 'none', premultiplyAlpha: 'none' })
+      } catch {
+        say(t('读不了这张图：{0}', file.name), true)
+        continue
+      }
+      const name = uniqueName(file.name || `image-${images.length + 1}.png`)
+      const one = { name, type, file, bitmap, width: bitmap.width, height: bitmap.height, boxes: [], reviewed: false }
+      const kept = waiting.get(file.name)
+      if (kept) {
+        one.boxes = kept.boxes.map(box => cleanBox(box, one.width, one.height))
+        one.reviewed = kept.reviewed
+        waiting.delete(file.name)
+      }
+      images.push(one)
+      added++
+    }
+    if (added && index < 0) index = 0
+    selected = -1
+    render()
+    return added
+  }
+
+  // ---- Drawing.
+  function fit() {
+    const one = current()
+    if (!one) return
+    const stage = $('stage').getBoundingClientRect()
+    const scale = Math.min((stage.width - 24) / one.width, (stage.height - 24) / one.height, 2)
+    const dpr = window.devicePixelRatio || 1
+    view = { scale: Math.max(scale, 0.02), dpr }
+    canvas.style.width = `${Math.round(one.width * view.scale)}px`
+    canvas.style.height = `${Math.round(one.height * view.scale)}px`
+    canvas.width = Math.round(one.width * view.scale * dpr)
+    canvas.height = Math.round(one.height * view.scale * dpr)
+  }
+
+  /** The image with its blocks, as it will be exported (for the preview and the export). */
+  function covers(one) {
+    const work = document.createElement('canvas')
+    work.width = one.width
+    work.height = one.height
+    const c = work.getContext('2d', { willReadFrequently: true })
+    c.drawImage(one.bitmap, 0, 0)
+    if (one.boxes.length) {
+      const pixels = c.getImageData(0, 0, one.width, one.height)
+      mosaic(pixels.data, one.width, one.height, one.boxes)
+      c.putImageData(pixels, 0, 0)
+    }
+    return work
+  }
+
+  function draw() {
+    const one = current()
+    if (!one) return
+    const k = view.scale * view.dpr
+    ctx.setTransform(1, 0, 0, 1, 0, 0)
+    ctx.clearRect(0, 0, canvas.width, canvas.height)
+    ctx.imageSmoothingEnabled = true
+    if (preview) {
+      const key = JSON.stringify(one.boxes)
+      if (!previewCache || previewCache.one !== one || previewCache.key !== key) previewCache = { one, key, canvas: covers(one) }
+      ctx.imageSmoothingEnabled = false
+      ctx.drawImage(previewCache.canvas, 0, 0, canvas.width, canvas.height)
+      return
+    }
+    ctx.drawImage(one.bitmap, 0, 0, canvas.width, canvas.height)
+    one.boxes.forEach((box, i) => {
+      const area = covered(box, one.width, one.height)
+      if (area) {
+        ctx.setLineDash([6 * view.dpr, 4 * view.dpr])
+        ctx.lineWidth = 1.5 * view.dpr
+        ctx.strokeStyle = getComputedStyle(document.documentElement).getPropertyValue('--cover').trim() || '#2f7de1'
+        ctx.strokeRect(area.x * k, area.y * k, (area.x2 - area.x) * k, (area.y2 - area.y) * k)
+      }
+      ctx.setLineDash([])
+      ctx.lineWidth = (i === selected ? 3 : 2) * view.dpr
+      ctx.strokeStyle = i === selected ? '#ffd34d' : '#e0412a'
+      ctx.strokeRect(box.x * k, box.y * k, box.w * k, box.h * k)
+      if (i === selected) {
+        const s = 10 * view.dpr
+        ctx.fillStyle = '#ffd34d'
+        ctx.fillRect((box.x + box.w) * k - s / 2, (box.y + box.h) * k - s / 2, s, s)
+      }
+    })
+  }
+
+  function render() {
+    const one = current()
+    $('drop').hidden = Boolean(one)
+    canvas.hidden = !one
+    const reviewed = images.filter(image => image.reviewed).length
+    $('count').textContent = images.length ? count('{0} 张图，{1} 张看过', images.length, reviewed) : ''
+    const list = $('list')
+    list.replaceChildren(...images.map((image, i) => {
+      const li = document.createElement('li')
+      li.className = i === index ? 'current' : ''
+      li.title = image.name
+      const name = document.createElement('span')
+      name.className = 'name'
+      name.textContent = image.name
+      const boxes = document.createElement('span')
+      boxes.className = 'boxes'
+      boxes.textContent = count('{0} 个框', image.boxes.length)
+      const state = document.createElement('span')
+      state.className = `state${image.reviewed ? ' done' : ''}`
+      state.textContent = image.reviewed ? `✓ ${t('看过了')}` : t('还没看')
+      li.append(name, boxes, state)
+      li.onclick = () => go(i)
+      return li
+    }))
+    list.children[index]?.scrollIntoView({ block: 'nearest' })
+    $('title').textContent = one ? `${one.name} · ${one.width}×${one.height}` : ''
+    for (const id of ['prev', 'next', 'preview', 'done']) $(id).disabled = !one
+    $('remove-box').disabled = !one || selected < 0
+    $('save-json').disabled = !images.length && !waiting.size
+    $('export-folder').disabled = $('export-zip').disabled = !images.length
+    $('export-folder').hidden = typeof window.showDirectoryPicker !== 'function'
+    $('preview').classList.toggle('on', preview)
+    $('preview').setAttribute('aria-pressed', String(preview))
+    canvas.setAttribute('aria-label', t('图片和框'))
+    if (one) {
+      fit()
+      draw()
+    }
+  }
+
+  function words() {
+    document.documentElement.lang = english ? 'en' : 'zh-CN'
+    document.title = english ? 'Mosaic images · CicaTavern Creator Kit' : '图片打码 · CicaTavern 创作者工具包'
+    for (const node of document.querySelectorAll('[data-t]')) node.textContent = t(node.dataset.t)
+    $('lang').textContent = english ? '中文' : 'English'
+    $('lang').lang = english ? 'zh-CN' : 'en'
+    const help = t('在空白处拖动画新框；点框选中，拖动挪位置，拖右下角改大小；{Delete} 删掉选中的框。{P} 切换打码预览，{←}{→} 换图，{Enter} 记为看过并到下一张。')
+    $('help').replaceChildren(...help.split(/(\{[^}]+\})/).filter(Boolean).map(part => {
+      if (!/^\{.+\}$/.test(part)) return document.createTextNode(part)
+      const key = document.createElement('kbd')
+      key.textContent = part.slice(1, -1)
+      return key
+    }))
+    render()
+  }
+
+  // ---- Moving about.
+  function go(i) {
+    if (!images.length) return
+    index = (i + images.length) % images.length
+    selected = -1
+    render()
+  }
+  function markDone() {
+    const one = current()
+    if (!one) return
+    one.reviewed = true
+    const next = images.findIndex((image, i) => i > index && !image.reviewed)
+    if (next >= 0) go(next)
+    else if (index < images.length - 1) go(index + 1)
+    else render()
+  }
+  function removeSelected() {
+    const one = current()
+    if (!one || selected < 0) return
+    one.boxes.splice(selected, 1)
+    selected = -1
+    render()
+  }
+
+  // ---- Boxes by hand: drag on an empty spot to draw, on a box to move it, on its bottom-right corner to resize.
+  const toImage = event => {
+    const rect = canvas.getBoundingClientRect()
+    return { x: (event.clientX - rect.left) / view.scale, y: (event.clientY - rect.top) / view.scale }
+  }
+  canvas.addEventListener('pointerdown', event => {
+    const one = current()
+    if (!one || preview || event.button !== 0) return
+    event.preventDefault()
+    const at = toImage(event)
+    const grip = 9 / view.scale
+    const box = one.boxes[selected]
+    if (box && Math.abs(at.x - (box.x + box.w)) <= grip && Math.abs(at.y - (box.y + box.h)) <= grip) {
+      drag = { kind: 'size', from: at, start: { ...box } }
+      return
+    }
+    for (let i = one.boxes.length - 1; i >= 0; i--) {
+      const b = one.boxes[i]
+      if (at.x >= b.x && at.x <= b.x + b.w && at.y >= b.y && at.y <= b.y + b.h) {
+        selected = i
+        drag = { kind: 'move', from: at, start: { ...b } }
+        render()
+        return
+      }
+    }
+    one.boxes.push({ x: at.x, y: at.y, w: 0, h: 0 })
+    selected = one.boxes.length - 1
+    drag = { kind: 'new', from: at }
+    render()
+  })
+  window.addEventListener('pointermove', event => {
+    const one = current()
+    if (!drag || !one) return
+    const at = toImage(event)
+    const box = one.boxes[selected]
+    if (!box) return
+    const W = one.width
+    const H = one.height
+    if (drag.kind === 'new') {
+      const x = Math.max(0, Math.min(at.x, drag.from.x))
+      const y = Math.max(0, Math.min(at.y, drag.from.y))
+      Object.assign(box, { x, y, w: Math.min(W, Math.max(at.x, drag.from.x)) - x, h: Math.min(H, Math.max(at.y, drag.from.y)) - y })
+    } else if (drag.kind === 'move') {
+      box.x = Math.max(0, Math.min(W - box.w, drag.start.x + at.x - drag.from.x))
+      box.y = Math.max(0, Math.min(H - box.h, drag.start.y + at.y - drag.from.y))
+    } else {
+      box.w = Math.max(4, Math.min(W - box.x, drag.start.w + at.x - drag.from.x))
+      box.h = Math.max(4, Math.min(H - box.y, drag.start.h + at.y - drag.from.y))
+    }
+    draw()
+  })
+  window.addEventListener('pointerup', () => {
+    const one = current()
+    if (!drag || !one) return
+    const box = one.boxes[selected]
+    if (box) {
+      // A click, not a drag: no box made.
+      if (drag.kind === 'new' && (box.w < 4 || box.h < 4)) {
+        one.boxes.splice(selected, 1)
+        selected = -1
+      } else one.boxes[selected] = cleanBox(box, one.width, one.height)
+    }
+    drag = null
+    render()
+  })
+
+  window.addEventListener('keydown', event => {
+    if (event.target instanceof HTMLInputElement || event.ctrlKey || event.metaKey || event.altKey) return
+    if (event.key === 'ArrowLeft') go(index - 1)
+    else if (event.key === 'ArrowRight') go(index + 1)
+    else if (event.key === 'Enter') markDone()
+    else if (event.key === 'p' || event.key === 'P') togglePreview()
+    else if (event.key === 'Delete' || event.key === 'Backspace') removeSelected()
+    else if (event.key === 'Escape') {
+      selected = -1
+      render()
+    } else return
+    event.preventDefault()
+  })
+  function togglePreview() {
+    if (!current()) return
+    preview = !preview
+    selected = -1
+    render()
+  }
+
+  // ---- The boxes as a JSON: kept for later, read back to go on (the kit's review tool reads and writes the same).
+  function boxesJson() {
+    const out = { format: 'cicatavern-mosaic-boxes', version: 1, images: {} }
+    for (const [name, kept] of waiting) out.images[name] = kept
+    for (const one of images) out.images[one.name] = { width: one.width, height: one.height, boxes: one.boxes.map(({ x, y, w, h }) => ({ x, y, w, h })), reviewed: one.reviewed }
+    return JSON.stringify(out, null, 1)
+  }
+  function readBoxesJson(text) {
+    let data
+    try {
+      data = JSON.parse(text)
+    } catch {
+      data = null
+    }
+    if (!data || typeof data.images !== 'object' || Array.isArray(data.images)) throw new Error(t('这不是打码框的 JSON'))
+    let matched = 0
+    let later = 0
+    for (const [name, kept] of Object.entries(data.images)) {
+      if (!kept || !Array.isArray(kept.boxes)) continue
+      const entry = { width: kept.width, height: kept.height, boxes: kept.boxes.filter(box => box && typeof box === 'object').slice(0, 500).map(({ x, y, w, h }) => ({ x, y, w, h })), reviewed: Boolean(kept.reviewed) }
+      const one = images.find(image => image.name === name)
+      if (one) {
+        one.boxes = entry.boxes.map(box => cleanBox(box, one.width, one.height))
+        one.reviewed = entry.reviewed
+        matched++
+      } else {
+        waiting.set(name, entry)
+        later++
+      }
+    }
+    selected = -1
+    render()
+    return { matched, later }
+  }
+  const download = (blob, name) => {
+    const link = document.createElement('a')
+    link.href = URL.createObjectURL(blob)
+    link.download = name
+    document.body.append(link)
+    link.click()
+    link.remove()
+    setTimeout(() => URL.revokeObjectURL(link.href), 60_000)
+  }
+
+  // ---- Export.
+  const EXT = { 'image/png': '.png', 'image/jpeg': '.jpg', 'image/webp': '.webp' }
+  /** One image as it goes out: as it came if it has no boxes; else covered and encoded in its own format. */
+  async function exported(one) {
+    if (!one.boxes.length) return { name: one.name, blob: one.file, changed: false }
+    const work = covers(one)
+    const blob = await new Promise(resolve => work.toBlob(resolve, one.type, 0.92))
+    if (blob && blob.type === one.type) return { name: one.name, blob, changed: true }
+    // This browser cannot write that format (Safari and WebP): PNG, named so.
+    const png = await new Promise(resolve => work.toBlob(resolve, 'image/png'))
+    return { name: one.name.replace(/\.[^.]+$/, '') + EXT['image/png'], blob: png, changed: true, asPng: true }
+  }
+  async function exportedAll() {
+    const out = []
+    for (let i = 0; i < images.length; i++) {
+      say(t('正在打码：{0} / {1}', i + 1, images.length))
+      out.push(await exported(images[i]))
+    }
+    const png = out.filter(one => one.asPng)
+    if (png.length) say(t('这个浏览器不能存 {0}，这几张改存成 PNG：{1}', 'WebP', png.map(one => one.name).join('、')), true)
+    return out
+  }
+  const askFirst = () => {
+    if (!images.length) {
+      say(t('没有图片可以导出'), true)
+      return false
+    }
+    const left = images.filter(one => !one.reviewed).length
+    return !left || window.confirm(t('还有 {0} 张没标「看过了」。仍要导出吗？', left))
+  }
+  async function exportFolder() {
+    if (!askFirst()) return
+    let folder
+    try {
+      folder = await window.showDirectoryPicker({ mode: 'readwrite', id: 'cicatavern-mosaic' })
+    } catch (error) {
+      if (error?.name !== 'AbortError') say(t('写不进那个文件夹：{0}', error?.message ?? error), true)
+      return
+    }
+    try {
+      // Into a folder of their own, never over the originals.
+      const into = await folder.getDirectoryHandle(t('已打码'), { create: true })
+      const files = await exportedAll()
+      for (const one of files) {
+        const handle = await into.getFileHandle(one.name, { create: true })
+        const writable = await handle.createWritable()
+        await writable.write(one.blob)
+        await writable.close()
+      }
+      if (!files.some(one => one.asPng)) say(t('写进了「{0}」文件夹里的「{1}」：{2} 张', folder.name, t('已打码'), files.length))
+    } catch (error) {
+      say(t('写不进那个文件夹：{0}', error?.message ?? error), true)
+    }
+  }
+  async function zipBlob() {
+    const files = await exportedAll()
+    return zip(await Promise.all(files.map(async one => ({ name: one.name, data: new Uint8Array(await one.blob.arrayBuffer()) }))))
+  }
+  async function exportZip() {
+    if (!askFirst()) return
+    const blob = await zipBlob()
+    download(blob, english ? 'mosaicked.zip' : '已打码.zip')
+    if (!$('status').classList.contains('bad')) say(t('打好了 {0} 张，zip 开始下载', images.length))
+  }
+
+  // ---- A zip of stored files (no compression: the images are compressed already), names in UTF-8.
+  const CRC = (() => {
+    const table = new Uint32Array(256)
+    for (let n = 0; n < 256; n++) {
+      let c = n
+      for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1
+      table[n] = c >>> 0
+    }
+    return table
+  })()
+  const crc32 = bytes => {
+    let c = 0xffffffff
+    for (let i = 0; i < bytes.length; i++) c = CRC[(c ^ bytes[i]) & 0xff] ^ (c >>> 8)
+    return (c ^ 0xffffffff) >>> 0
+  }
+  function zip(files) {
+    const parts = []
+    const central = []
+    let offset = 0
+    const now = new Date()
+    const time = (now.getHours() << 11) | (now.getMinutes() << 5) | (now.getSeconds() >> 1)
+    const date = ((now.getFullYear() - 1980) << 9) | ((now.getMonth() + 1) << 5) | now.getDate()
+    for (const file of files) {
+      const name = new TextEncoder().encode(file.name)
+      const crc = crc32(file.data)
+      const local = new DataView(new ArrayBuffer(30))
+      local.setUint32(0, 0x04034b50, true)
+      local.setUint16(4, 20, true)
+      local.setUint16(6, 0x0800, true)
+      local.setUint16(8, 0, true)
+      local.setUint16(10, time, true)
+      local.setUint16(12, date, true)
+      local.setUint32(14, crc, true)
+      local.setUint32(18, file.data.length, true)
+      local.setUint32(22, file.data.length, true)
+      local.setUint16(26, name.length, true)
+      local.setUint16(28, 0, true)
+      parts.push(new Uint8Array(local.buffer), name, file.data)
+      const entry = new DataView(new ArrayBuffer(46))
+      entry.setUint32(0, 0x02014b50, true)
+      entry.setUint16(4, 20, true)
+      entry.setUint16(6, 20, true)
+      entry.setUint16(8, 0x0800, true)
+      entry.setUint16(10, 0, true)
+      entry.setUint16(12, time, true)
+      entry.setUint16(14, date, true)
+      entry.setUint32(16, crc, true)
+      entry.setUint32(20, file.data.length, true)
+      entry.setUint32(24, file.data.length, true)
+      entry.setUint16(28, name.length, true)
+      entry.setUint32(42, offset, true)
+      central.push(new Uint8Array(entry.buffer), name)
+      offset += 30 + name.length + file.data.length
+    }
+    const size = central.reduce((sum, part) => sum + part.length, 0)
+    const end = new DataView(new ArrayBuffer(22))
+    end.setUint32(0, 0x06054b50, true)
+    end.setUint16(8, files.length, true)
+    end.setUint16(10, files.length, true)
+    end.setUint32(12, size, true)
+    end.setUint32(16, offset, true)
+    return new Blob([...parts, ...central, new Uint8Array(end.buffer)], { type: 'application/zip' })
+  }
+
+  // ---- Wiring.
+  $('pick').addEventListener('change', async event => {
+    await addFiles([...event.target.files])
+    event.target.value = ''
+  })
+  async function readJsonFile(file) {
+    try {
+      const { matched, later } = readBoxesJson(await file.text())
+      say(`${t('读入了 {0} 张图的框', matched)}${later ? `${english ? '; ' : '；'}${t('另有 {0} 张还没加进来，加进来时自动套上', later)}` : ''}`)
+    } catch (error) {
+      say(error.message, true)
+    }
+  }
+  $('pick-json').addEventListener('change', async event => {
+    const file = event.target.files[0]
+    event.target.value = ''
+    if (file) await readJsonFile(file)
+  })
+  $('save-json').onclick = () => {
+    download(new Blob([boxesJson()], { type: 'application/json' }), 'mosaic-boxes.json')
+    say(t('框存好了'))
+  }
+  $('export-folder').onclick = exportFolder
+  $('export-zip').onclick = exportZip
+  $('prev').onclick = () => go(index - 1)
+  $('next').onclick = () => go(index + 1)
+  $('preview').onclick = togglePreview
+  $('remove-box').onclick = removeSelected
+  $('done').onclick = markDone
+  $('lang').onclick = () => {
+    english = !english
+    try {
+      localStorage.setItem('cicatavern-mosaic-lang', english ? 'en' : 'zh')
+    } catch {}
+    words()
+  }
+  for (const type of ['dragenter', 'dragover']) {
+    document.addEventListener(type, event => {
+      event.preventDefault()
+      document.body.classList.add('dragging')
+    })
+  }
+  document.addEventListener('dragleave', event => {
+    if (!event.relatedTarget) document.body.classList.remove('dragging')
+  })
+  document.addEventListener('drop', async event => {
+    event.preventDefault()
+    document.body.classList.remove('dragging')
+    const files = [...(event.dataTransfer?.files ?? [])]
+    const json = files.find(file => /\.json$/i.test(file.name))
+    await addFiles(files.filter(file => file !== json))
+    if (json) await readJsonFile(json)
+  })
+  window.addEventListener('resize', () => render())
+
+  // For tests and for scripting the page from the browser's console.
+  window.mosaicTool = Object.freeze({ addFiles, boxesJson, readBoxesJson, zipBlob, blockOf, padded, covered, mosaic, images, go, markDone, get index() { return index } })
+  words()
+})()
+</script>
+</body>
+</html>

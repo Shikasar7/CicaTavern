@@ -915,6 +915,14 @@ CicaTavern 会弹出的报错：原文（中文和英文界面各一行）、什
 - 英文：An avatar can only be a webp or png image
 - 原文：这张图读不了，换一张试试
 - 英文：This image can't be read; try another one.
+- 原文：头像不能是动图：换一张静态的 PNG 或 WebP
+- 英文：An avatar can't be animated. Use a still PNG or WebP
+- 原文：头像不能超过 512×512：缩小一点再换
+- 英文：An avatar can be at most 512×512. Make it smaller and try again
+- 原文：头像要用 PNG 或 WebP
+- 英文：An avatar must be PNG or WebP
+- 原文：这张头像被管理员撤下了：换一张
+- 英文：A moderator removed this avatar. Choose another one
 - 出现在：工坊 → 我的发布 → 点头像换图
 - 原因：应用会把选的图裁成 256×256 再压缩，细节特别多的图压完可能还超过 200 KB；选的文件不是图片，或者浏览器读不了它。一天最多换 3 次，超过时会提示操作太频繁。
 - 解决：换一张颜色和细节简单些的图，或者先用别的软件把图裁小；第二天再换。
@@ -1498,12 +1506,14 @@ CicaTavern 会弹出的报错：原文（中文和英文界面各一行）、什
 - 原文：语音输入要重启后台服务后才能用：关掉所有窗口等一分钟，再从桌面图标打开。
 - 原文：性能记录要重启后台服务后才能用：关掉所有窗口等一分钟，再从桌面图标打开。
 - 原文：要重启后台服务后才能用：关掉所有窗口等一分钟，再从桌面图标打开。
+- 原文：隐藏楼层窗口要重启后台服务后才能用：关掉所有窗口等一分钟，再从桌面图标打开。现在可以先在输入框里打 /hideold 10。
 - 英文：The error log works once the background server restarts: close every window, wait a minute, then open it from the desktop icon.
 - 英文：Blocked words work once the background server restarts: close every window, wait a minute, then open it from the desktop icon.
 - 英文：Personas and styles work after the background service restarts: close every window, wait a minute, then open it from the desktop icon again.
 - 英文：Voice input works once the background server restarts: close every window, wait a minute, then open it from the desktop icon.
 - 英文：The performance log needs the background service restarted: close all windows, wait a minute, then open the app from its desktop icon again.
 - 英文：This works once the background server restarts: close every window, wait a minute, then open it from the desktop icon.
+- 英文：The Hide messages window needs the background service restarted: close every window, wait a minute, then open it from the desktop icon. For now you can type /hideold 10 in the input box.
 - 出现在：手动更新之后打开新功能时
 - 原因：页面已经是新版本，后台还在跑旧版本的服务。
 - 解决：关掉所有 CicaTavern 窗口（包括手机上打开的），等一分钟让服务退出，再从桌面图标打开；或者在 设置 → 更多 →「退出应用并停止后台服务」后重新打开。
@@ -1613,6 +1623,82 @@ CicaTavern 会弹出的报错：原文（中文和英文界面各一行）、什
 - 出现在：「导入角色卡」选了一个 zip，在「更新这张卡还是另存」的询问上停了很久才点
 - 原因：上传的压缩包只在后台留十分钟，或者中间又导入了另一个压缩包。
 - 解决：重新点「导入角色卡」选一次这个 zip。
+
+## 多端同步连不上另一台 {#err-sync-unreachable}
+
+- 原文：连不上这个地址：看看地址对不对、那边是不是开着「让别的设备连过来同步」
+- 英文：Can't reach this address: check it, and that “Let other devices connect to sync” is on over there
+- 原文：连不上「{0}」：两台要在同一个局域网，而且那边开着 CicaTavern
+- 英文：Can't reach “{0}”: both must be on the same local network, with CicaTavern open over there
+- 原文：地址不对，要写成 192.168.1.20:8797 这样
+- 英文：The address is wrong: write it like 192.168.1.20:8797
+- 出现在：设置 → 更多 → 多端同步：配对、立即同步时
+- 原因：两台不在同一个 WiFi（或路由器开了「AP 隔离」「访客网络」，设备之间互相看不到），那边没开 CicaTavern 或没打开「让别的设备连过来同步」，电脑的防火墙挡住了，或者地址填错了。
+- 解决：
+
+1. 两台连同一个 WiFi，那台电脑开着 CicaTavern，「让别的设备连过来同步」是打开的。
+2. Windows 防火墙：第一次打开时弹出的提示要选「专用网络」允许；点错了的话到「Windows 安全中心 → 防火墙和网络保护 → 允许应用通过防火墙」里给 CicaTavern（node.exe）勾上专用网络。Mac 在「系统设置 → 网络 → 防火墙」里允许。
+3. 「在局域网里找」找不到时，把那台电脑同步页上写的地址照抄进来，形如 192.168.1.20:8797。
+
+## 配对码不对 {#err-sync-pair-code}
+
+- 原文：没配对上：配对码不对，或者中途断了。为了安全，这个配对码已经作废，在那边重新点「添加设备」，用新的配对码
+- 英文：Not paired: the pairing code is wrong, or the connection dropped halfway. To be safe this code no longer works: press “Add a device” there again and use the new code
+- 原文：这个配对码已经作废了：在那边重新点「添加设备」，用新的配对码
+- 英文：This pairing code no longer works: press “Add a device” there again and use the new code
+- 原文：那边没有在等配对：先在那边点「添加设备」拿到配对码
+- 英文：The other device isn't waiting to pair: press “Add a device” there to get a pairing code
+- 出现在：多端同步 → 添加设备 → 配对
+- 原因：配对码输错了、超过 5 分钟过期了，或者配到一半断了网；也可能那边还没点「添加设备」。一个配对码只能用一次：输错一次就作废，这样同一个 WiFi 里的别人没法一个个试。
+- 解决：在要连的那台上重新点「添加设备…」拿一个新的配对码，5 分钟内输入。
+
+## 同步端口被占用 {#err-sync-port-busy}
+
+- 原文：同步端口都被占用了
+- 英文：All the sync ports are in use
+- 出现在：打开「让别的设备连过来同步」时
+- 原因：同步用应用端口加 7 起的十个端口（发布版从 8797 起），都被别的程序占着。
+- 解决：关掉占用这些端口的程序（常见的是另开的一份 CicaTavern），再打开开关。
+
+## 有几项没同步成功 {#err-sync-item-failed}
+
+- 原文：这边的文件现在读不出来，这次没有同步它
+- 英文：Its file can't be read here right now; it was left out of this sync
+- 原文：那边的文件现在读不出来，这次没有同步它
+- 英文：Its file can't be read on the other device right now; it was left out of this sync
+- 原文：连接断了，下次接着传
+- 英文：The connection dropped; it goes on next time
+- 原文：文件传过来和原来的不一样，下次重新传
+- 英文：The file arrived different from the original; it is sent again next time
+- 原文：这台设备的存储空间不够
+- 英文：This device is out of storage space
+- 原文：那台设备的存储空间不够
+- 英文：The other device is out of storage space
+- 原文：有两个文件的名字只差大小写，这台设备放不下两个
+- 英文：Two of its files have names that differ only in upper and lower case; this device can't hold both
+- 原文：那台设备不同步这一项
+- 英文：The other device doesn't sync this item
+- 出现在：多端同步 → 设备那一块的「上次有几项没同步成功」，或者点「立即同步」后的提示
+- 原因：读不出来：这个文件坏了（多半是存档时断电），或者正被别的程序占着（杀毒软件、看图软件）。没同步成功的这几项不会被当成删除，下次再试。
+- 解决：断线和传错的不用管，下次自动接着传。空间不够就清出一些空间。读不出来的，关掉占用它的程序再点「立即同步」；如果是对话、卡，或者卡的存档、剧情向导的聊天坏了，重新打开一次应用、点开那张卡或那段对话，应用会把坏文件挪到一边（文件名后面带 .bad-），下次同步就从另一台拿回好的那份。名字只差大小写的（手机上能放两个，Windows 和 Mac 不能），改掉其中一个的名字。「那台设备不同步这一项」是那台上勾了「只同步选中的卡」，没选这张。
+
+## 多端同步用不了 {#err-sync-trouble}
+
+- 原文：多端同步现在用不了：同步自己的文件夹（数据目录里的 sync）读写不了（{0}）。看看磁盘是不是满了，或者那个文件夹能不能写
+- 英文：Device sync can't be used right now: its own folder (sync in the data folder) can't be read or written ({0}). Check whether the disk is full, or whether that folder can be written
+- 原文：多端同步用不了：{0}
+- 英文：Device sync can't be used: {0}
+- 出现在：设置 → 更多 → 多端同步的最上面；错误日志
+- 原因：磁盘满了，数据目录里的 sync 文件夹没有写入权限，或者正被别的程序占着。应用其他功能不受影响。
+- 解决：清出空间或改好权限，重新打开「多端同步」，这行字就没了。
+
+## 另存一份失败 {#err-sync-copy-failed}
+
+- 原文：另存失败
+- 英文：Couldn't save the copy
+- 出现在：多端同步 → 待你决定 → 另存一份
+- 原因：另存的那一刻这台设备上正好又改了这一项，或者正在生成回复。
+- 解决：等回复写完，点「立即同步」后再选一次。
 
 ## 选的文件不是备份包 {#err-backup-not-backup}
 
@@ -1732,9 +1818,23 @@ CicaTavern 会弹出的报错：原文（中文和英文界面各一行）、什
 - 英文：this drawing method can't edit a picture, so it can't make blinking; in Pictures & voice pick one that can (OpenAI-compatible, Gemini, a ComfyUI workflow with a reference picture)
 - 原文：{0} 不能照着图改，换一个能改图的模型或画图方式
 - 英文：{0} can't edit a picture; pick a model or drawing method that can
-- 出现在：立绘的「微动」小窗里「生成」「只重做眨眼」时（闭眼、半闭眼没做成，括号里写着这句）
+- 原文：现在的画图方式（{0}）不能照着图改眼睛，所以「生成」只做呼吸、轻摆和立体感。要眨眼，二选一：
+- 英文：The current drawing method ({0}) can't edit the eyes of a picture, so 'Make' does only breathing, sway and depth. For blinking, either:
+- 出现在：立绘的「微动」小窗里「生成」「只重做眨眼」时（闭眼、半闭眼没做成，括号里写着这句）；选着「做眨眼」、画图方式又改不了图时，小窗的眨眼那栏下面
 - 原因：眨眼要把立绘的头和肩照着原图只改眼睛。NovelAI、SD WebUI、没有参考图的 ComfyUI 工作流不能照着图改；OpenAI 兼容的接口里，有的模型只会生图、没有改图（比如 MOSS-Image，或 grok2api 只有 Web 账号时的生图模型）。
-- 解决：小窗里「换…」选一种能改图的：Gemini、本机 Codex、带改图模型的 OpenAI 兼容接口（grok2api 用 grok-imagine-image-edit），或工作流里有 {{reference}} 的 ComfyUI。不想要眨眼的话勾「不眨眼」，只做呼吸和轻摆。见[给立绘做微动](features.md#vn-live-make)。
+- 解决：小窗里「换一种画图方式…」（或「换…」）选一种能改图的：Gemini、本机 Codex、带改图模型的 OpenAI 兼容接口（grok2api 用 grok-imagine-image-edit），或工作流里有 {{reference}} 的 ComfyUI；只这一次用，不改设置。也可以在别的软件里把立绘改成闭眼、半闭眼，点眼睛那排的「上传」，见[自己上传闭眼图](features.md#vn-live-eyes-upload)。不想要眨眼的话选「不眨眼」，只做呼吸和轻摆。见[给立绘做微动](features.md#vn-live-make)。
+
+## 上传的闭眼图没用上 {#err-live-eyes-upload}
+
+- 原文：这张图和立绘的长宽比例不一样：要上传同一张立绘、只改了眼睛的图
+- 英文：This picture's proportions differ from the sprite's: upload the same sprite with only the eyes changed
+- 原文：没用上这张图：{0}。要同一张立绘，只有眼睛不一样；眼睛不在框里的话先挪一下框
+- 英文：Couldn't use this picture: {0}. It must be the same sprite with only the eyes different; if the eyes aren't in the box, move the box first
+- 原文：还在读图，等一下再传
+- 英文：Still reading the picture; upload in a moment
+- 出现在：立绘的「微动」小窗里，点「半闭」「闭上」下面的「上传」传了图以后
+- 原因：上传的图要是同一张立绘、只有眼睛不一样，应用只从里面取两只眼睛贴回去。长宽比例不同（裁过、换了构图）直接不收；比例对但找不到两只变了的眼睛、或者变的地方太大（像重画了一张），括号里写具体原因。「还在读图」是小窗刚打开、立绘还没读完就点了上传。
+- 解决：用原立绘去改，只动眼睛，别裁别缩放构图；先看「头和肩」的框有没有框住眼睛，不对就拖过去再传。见[自己上传闭眼图](features.md#vn-live-eyes-upload)。
 
 ## 改眼睛超时 {#err-live-eyes-timeout}
 
@@ -1896,6 +1996,29 @@ CicaTavern 会弹出的报错：原文（中文和英文界面各一行）、什
 - 原因：确认码是登录网页上显示的 6 位字母和数字，填错 5 次这次登录就作废。注销后可以马上重新注册；之前的封禁和禁言会带回来。
 - 解决：照网页上显示的码再填（大小写都行）；作废了就重新点「用 Discord 登录」或「用 GitHub 登录」。如果你没在 CicaTavern 里点过登录，却有人让你打开登录链接、把网页上的码告诉他，那是想登录你的账号，别给。
 
+## 邮箱验证码登录不上 {#err-workshop-login-email}
+
+- 也叫：验证码不对、验证码过期、收不到验证码、临时邮箱、工坊登录不上
+- 原文：验证码不对：照最新那封邮件里的 6 位数字再填一次
+- 英文：Wrong code. Enter the 6 digits from the latest e-mail again
+- 原文：验证码过期了：重新发一封，用新的验证码
+- 英文：The code has expired. Send a new e-mail and use the new code
+- 原文：这次登录等得太久失效了：重新登录一次
+- 英文：This sign-in waited too long and expired. Sign in again
+- 原文：不能用临时邮箱登录：换一个常用的邮箱
+- 英文：Disposable e-mail addresses can't sign in. Use an address you keep
+- 原文：邮箱写得不对：检查一下再发
+- 英文：That e-mail address doesn't look right. Check it and send again
+- 原文：验证码邮件暂时发不出去：过一会儿再试，或者用 GitHub、Discord 登录
+- 英文：The code e-mail can't be sent right now. Try again later, or sign in with GitHub or Discord
+- 原文：工坊的登录已经失效：在「我的发布」里重新登录
+- 英文：Your Workshop sign-in has expired. Sign in again under My submissions
+- 原文：这个 GitHub 或 Discord 账号已经连着另一个工坊账号：用那个账号登录，或者换一个第三方账号
+- 英文：This GitHub or Discord account is already linked to another Workshop account. Sign in with that one, or use another third-party account
+- 出现在：工坊的登录框里填邮箱、填验证码时；登录过期以后做要登录的事时
+- 原因：验证码是邮件里的 6 位数字，只有最新那封里的有效，过一会儿就过期；一次性的临时邮箱不能注册；发信服务偶尔会暂时发不出去。登录太久不用会失效。一个 GitHub 或 Discord 账号只能连一个工坊账号。
+- 解决：照最新那封邮件里的数字填；过期了就重新发一封。换一个常用邮箱，或者改用 GitHub、Discord 登录。登录失效了就在「我的发布」里重新登录。见[工坊账号和作者钥匙](features.md#workshop-account)。
+
 ## 发布到工坊时被拦下 {#err-workshop-publish}
 
 - 也叫：发布不了、投稿失败、提交审核失败
@@ -1921,16 +2044,91 @@ CicaTavern 会弹出的报错：原文（中文和英文界面各一行）、什
 - 原因：发布前程序会把卡检查一遍，有错误的卡不能发；名字、简介、分级、来源、许可这些是必填的；带脚本的内容包暂时不收。发布前也会按工坊审核的标准检查文件本身（外观、配色、题材包的格式，正则的写法等），有错误也不能发。「只导出文件」做好的文件 10 分钟内要存下来。
 - 解决：照提示在「检查这张卡」或「修改角色卡」里改好再发；带脚本的内容包先别发。文件本身的错误照提示在对应的设置页里改好（比如重新做一下配色、把太长的正则拆开）。导出的文件过期了就再导出一次。见[发布到工坊](features.md#workshop-publish)。
 
+## 发新版本或撤回时被拦下 {#err-workshop-update}
+
+- 也叫：版本号不对、发不了新版本、撤回不了、钥匙换下了、作者钥匙不对、换设备发布、换成新钥匙
+- 原文：版本号要比上次发布的 {0} 大
+- 英文：The version must be higher than the last published version, {0}
+- 原文：这个已经以「{0}」发布过，新版本要用同一个条目编号
+- 英文：This was already published as "{0}". Use the same item ID for the new version
+- 原文：这会给账号换上这台设备的新钥匙，其他设备上的那把就不能再发布和撤回了。建议先在旧设备导出、到这里导入。
+- 英文：This gives your account this device's new key, and the key on your other devices can no longer publish or withdraw. Exporting the key on your old device and importing it here is recommended.
+- 原文：这台设备还没有作者钥匙，撤回要用它签名：到「我的发布 → 作者钥匙」导入你在别的设备用的那把
+- 英文：This device has no author key yet, and withdrawing must be signed with it. Import the key you use on your other device under My submissions → Author key
+- 原文：这台设备的作者钥匙已经被换下了（在别的设备上换过钥匙，或在那边用新钥匙发布过）：到「我的发布 → 作者钥匙」导入现在在用的那把，或者「换一把钥匙」
+- 英文：This device's author key has been replaced (the key was changed on another device, or a new key published from there). Import the key in use under My submissions → Author key, or choose "Replace key"
+- 原文：工坊账号还没有登记作者钥匙：先发布一次作品（会登记这台设备的钥匙），或者到「我的发布 → 作者钥匙」导入
+- 英文：Your Workshop account has no author key yet. Publish something once (this device's key is registered then), or import one under My submissions → Author key
+- 原文：这把作者钥匙登记在别的工坊账号上：导入的是别的账号的钥匙，或者换了账号登录。用这个账号自己的钥匙，或者「换一把钥匙」
+- 英文：This author key belongs to another Workshop account: it was imported from another account, or you signed in with a different one. Use this account's own key, or choose "Replace key"
+- 原文：这台设备的作者钥匙读不了：重新导入，或者「换一把钥匙」
+- 英文：This device's author key can't be read. Import it again, or choose "Replace key"
+- 原文：这份投稿已经审核过了，「撤回投稿」撤不了：已上架的用「从工坊撤回」
+- 英文：This submission has already been reviewed, so "Withdraw submission" can't take it back. For a listed one, use "Withdraw from Workshop"
+- 原文：这个作品已经有一份投稿在等审核：等它审完，或者先「撤回投稿」再交新的
+- 英文：This item already has a submission waiting for review. Wait for it, or withdraw that submission before sending a new one
+- 原文：这份投稿已经申诉过了，每份只能申诉一次
+- 英文：This submission has been appealed already; each can be appealed once
+- 原文：这份投稿现在不能申诉（状态变了）：刷新「我的发布」看看
+- 英文：This submission can't be appealed now (its status changed). Refresh My submissions
+- 原文：找不到这份投稿：刷新「我的发布」再试
+- 英文：This submission can't be found. Refresh My submissions and try again
+- 原文：上传的文件过期了：再提交一次
+- 英文：The uploaded files expired. Submit again
+- 原文：正在上传的文件太多了：等一会儿再提交
+- 英文：Too many uploads are in progress. Wait a moment and submit again
+- 原文：等审核的投稿太多了：过几天再交，或者先「只导出文件」
+- 英文：Too many submissions are waiting for review. Send it in a few days, or use "Export file only" for now
+- 原文：文件超过 100 MB，交不上去：用「只导出文件」做成投稿文件交给站长
+- 英文：The file is over 100 MB and can't be sent. Use "Export file only" and give the submission file to the site owner
+- 原文：文件超过 500 MB，官方工坊收不了：把图片、音乐压小一点再发
+- 英文：The file is over 500 MB, more than the official Workshop takes. Make the pictures and music smaller and submit again
+- 原文：文件超过 {0} MB，官方工坊收不了：把图片、音乐压小一点再发
+- 英文：The file is over {0} MB, more than the official Workshop takes. Make the pictures and music smaller and submit again
+- 出现在：创意工坊 → 我的发布 里提交审核、发布新版本、撤回投稿、从工坊撤回、申诉时
+- 原因：新版本要沿用上次的条目编号，版本号要比上次大。撤回和投稿都要用作者钥匙签名，工坊认的是账号现在登记的那一把：这台设备没有钥匙就撤不了；账号已经有钥匙、这台设备却没有（换了设备没导入）时，提交前会先问要不要换成这台设备的新钥匙；在别的设备上换过钥匙或用新钥匙发布过，这台设备上的旧钥匙就不能再用。「撤回投稿」只对还在等审核的有用；一个作品同时只能有一份投稿在等审核；每份投稿只能申诉一次。
+- 解决：版本号改大，比如 1.0.0 改成 1.0.1；条目名照上次的填。钥匙的问题：在现在用着钥匙的那台设备上「导出钥匙」，到这台设备「导入钥匙」；旧设备已经用不上了，就「换一把钥匙」（或者提交时选「换成新钥匙并提交」），其他设备上的那把从此作废。已经审核过的投稿用「从工坊撤回」。上传过期或等审核的太多，过一阵再交，或者「只导出文件」。文件包和 mod 最大 500 MB（在线提交和「只导出文件」一样），超过了就把图片、音乐压小一点；还在用旧后端时，超过 100 MB 的照提示「只导出文件」。见[改作品和撤回](features.md#workshop-update-withdraw)。
+
 ## 连不上工坊后端或钥匙导入失败 {#err-workshop-account}
 
-- 也叫：工坊登录失败、收不到验证码、导入钥匙失败
+- 也叫：工坊登录失败、收不到验证码、导入钥匙失败、账号被封禁、不能点喜欢、操作太频繁
 - 原文：连不上工坊后端：{0}
 - 英文：Couldn't connect to the Workshop server: {0}
 - 原文：口令不对，或者文件坏了
 - 英文：Wrong passphrase or damaged file
+- 原文：这个工坊账号被封禁了，不能用这项功能
+- 英文：This Workshop account is banned and can't use this
+- 原文：这个工坊账号被禁止投稿
+- 英文：This Workshop account may not submit
+- 原文：这个工坊账号不能再点喜欢
+- 英文：This Workshop account can no longer like items
+- 原文：不能关注自己
+- 英文：You can't follow yourself
+- 原文：操作太频繁了：等一会儿再试
+- 英文：Too many requests. Wait a moment and try again
 - 出现在：工坊 → 我的发布 里登录、提交、导入钥匙时
-- 原因：登录和投稿要连工坊的后端（浏览和安装不用）；网络不通或后端在维护时会这样。导入钥匙要用导出时设的口令。
+- 原因：登录和投稿要连工坊的后端（浏览和安装不用）；网络不通或后端在维护时会这样。导入钥匙要用导出时设的口令。违反规矩被封禁的账号不能再用对应的功能；短时间里点得太多，工坊会让你先等一会儿；不能关注自己。
 - 解决：检查网络，国内连不上可以在「设置 → 连接 → 网络代理」里设代理再试；暂时连不上就用「只导出文件」。钥匙的口令忘了就打不开那个文件，只能在新设备登录后「换一把钥匙」。见[工坊账号和作者钥匙](features.md#workshop-account)。
+
+## 今天投稿份数用完了 {#err-workshop-daily-limit}
+
+- 也叫：投稿被挡、投不上去、一天能投几个、操作太频繁、第 6 个投不了
+- 原文：每个账号每天最多投 {0} 份：{1} 小时后可以再投，或者先「只导出文件」交给站长
+- 英文：Each account can submit at most {0} a day. You can submit again in {1} hours, or use "Export file only" and send the file to the site owner
+- 原文：每个账号每天最多投 {0} 份：{1} 分钟后可以再投，或者先「只导出文件」交给站长
+- 英文：Each account can submit at most {0} a day. You can submit again in {1} minutes, or use "Export file only" and send the file to the site owner
+- 出现在：工坊 → 发布作品 → 提交审核
+- 原因：每个工坊账号每天最多在线投 5 份，注册当天 2 份，按北京时间早上 8 点（UTC 零点）重新计数。
+- 解决：等提示里的时间过了再投；急的话点提示下面的「去导出投稿文件」，用「只导出文件」做成投稿文件交给站长。
+
+## 发布新版本时找不到原来的作品 {#err-workshop-work-missing}
+
+- 也叫：发布新版本没反应、修改投稿、换设备后发新版本、卡删了还想更新
+- 原文：这台设备上找不到原来的作品：到发布作品里选它重新发布
+- 英文：The original work isn't on this device. Pick it in Publish to publish it again
+- 出现在：工坊 → 我的发布 → 投过的作品 → 发布新版本 / 修改 / 修改后重投
+- 原因：这些按钮要从这台设备上当初发布的那个作品出发，这里找不到它了。作品删掉了、或者是在别的设备上发布的，一般会直接给「选一个接着发…」，挑一个接上就行，不会出这句。
+- 解决：在「我的发布 → 选择要发布的…」里选这个作品（换了设备的，先把作品导进来），条目名填得和上次一样，版本号比线上的大。
 
 ## 作者短名设不上 {#err-workshop-handle}
 
@@ -1943,6 +2141,8 @@ CicaTavern 会弹出的报错：原文（中文和英文界面各一行）、什
 - 英文：That author handle can't be used: it needs 2 to 32 characters, only lowercase letters, digits and hyphens (-), not starting with a hyphen, and not a reserved name like admin, official or cicatavern
 - 原文：这个作者短名已经有人用了（或是注销过的账号用过的），换一个
 - 英文：That author handle is taken (or was used by a deleted account). Choose another
+- 原文：作者短名设了就不能再改
+- 英文：An author handle can't be changed once set
 - 出现在：工坊 → 我的发布 → 设定短名
 - 原因：作者短名会出现在每个条目的编号里（「短名.条目名」），所以只能用 2 到 32 个小写字母、数字和连字符，开头不能是连字符；admin、official、cicatavern、workshop 这类保留名不能用；别人用过的（包括注销了的账号）也不能再用。大写字母、前后的空格和开头的 @ 会自动去掉。
 - 解决：照提示改，比如把「知更鸟」写成拼音「zhigengniao」，把「my_name」写成「my-name」。短名设了不能改，想好再定。见[工坊账号和作者钥匙](features.md#workshop-account)。
@@ -1989,6 +2189,15 @@ CicaTavern 会弹出的报错：原文（中文和英文界面各一行）、什
 - 原因：插件只能做它清单上写明的事、连写明的地址；它试着做别的，应用会拦下并提示。选的文件不是插件格式时装不上。被工坊标为恶意的插件会被关掉。自己导入的全局脚本要是和插件或插件里的脚本重名，会自动改个名字导入（名字后面加编号），并提示改成了什么。
 - 解决：被拦下的事插件本来就不该做，一般不用管；经常出现说明插件有问题，可以告诉作者或卸载。标为恶意的插件建议卸载。插件太多时先卸载几个。
 
+## 作品还没打包（@file） {#err-file-ref-unpacked}
+
+- 也叫：@file、没打包、导入插件失败、脚本是一行字、创作者工具包打包
+- 原文：里面还有没展开的「@file {0}」：先用创作者工具包打包（node tools/cica-workshop.mjs pack <文件夹>），再导入打包出来的 {1}
+- 英文：It still has an unexpanded "@file {0}". Pack it with the creator kit first (node tools/cica-workshop.mjs pack <folder>), then import the {1} it makes
+- 出现在：导入插件、导入角色卡或文件包、从文件装 mod、发布到工坊时
+- 原因：用创作者工具包做作品时，脚本和页面可以先写在单独的文件里，用「@file 路径」指过去；要用创作者工具包打包以后，这些地方才会换成文件的内容。直接拿没打包的文件来导入，脚本就只是「@file …」这一行字，所以应用不收。
+- 解决：在作品文件夹外面运行提示里的打包命令，导入（或发布）打包出来的那个文件：插件是 .json，角色卡是 .cicapack，mod 是 .cicamod。
+
 ## 第三方源加不上或读不了 {#err-workshop-third-party}
 
 - 原文：连不上这个源（{0}）
@@ -2017,6 +2226,18 @@ CicaTavern 会弹出的报错：原文（中文和英文界面各一行）、什
 - 英文：The comment contains a word that isn't allowed (“{0}”). Change it and try again
 - 原文：你被禁言到 {0}，之前不能发评论
 - 英文：You're muted until {0} and can't comment before then
+- 原文：同样的评论 24 小时内已经发过了
+- 英文：You posted the same comment in the last 24 hours
+- 原文：这条评论像是刷屏，没发出去：改一下内容再发
+- 英文：This comment looks like spam and wasn't posted. Change it and post again
+- 原文：这条评论已经删掉了或不能回复
+- 英文：That comment was deleted or can't be replied to
+- 原文：只能删自己的评论
+- 英文：You can only delete your own comments
+- 原文：只能改自己的评论
+- 英文：You can only edit your own comments
+- 原文：不能给自己的评论点「有用」
+- 英文：You can't mark your own comment as helpful
 - 出现在：工坊里条目详情的评论区，发表、回复、编辑评论时
 - 原因：工坊后端有一张屏蔽词表，含这些词的评论不收；被管理员禁言的身份在期限内不能发评论（最长 7 天）。另外新身份前三天每天最多 5 条、同一个条目一分钟只能发一条，重复的、纯符号的也不收，这几种会提示「操作太频繁」或「疑似刷屏」。
 - 解决：改掉提示里的词再发；被禁言的等到期；觉得处理错了，在交流群里找作者。
@@ -2027,6 +2248,12 @@ CicaTavern 会弹出的报错：原文（中文和英文界面各一行）、什
 - 英文：You've reported 5 works today. Try again tomorrow.
 - 原文：先选一个举报原因
 - 英文：Pick a reason first
+- 原文：不能举报自己的作品
+- 英文：You can't report your own item
+- 原文：不能举报自己的头像
+- 英文：You can't report your own avatar
+- 原文：先起个昵称再举报：在「我的发布」里填昵称
+- 英文：Choose a nickname before reporting: fill it in under My submissions
 - 出现在：工坊里作品页面的「举报」小窗，点「提交」时
 - 原因：每个工坊账号每天（按协调世界时，也就是北京时间早上 8 点换天）最多举报 5 个不同的作品；再报今天或以前报过的作品不算新的一次。举报原因是必选的。
 - 解决：先在小窗里选一个原因再提交；满 5 个就等第二天。同一个作品想补充说明，直接再报一次，会换成新写的说明。

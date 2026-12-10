@@ -12,6 +12,7 @@ import { AID_BONUS, ATTRIBUTES, ATTRIBUTE_POINTS, AVERAGE, DEFAULT_WORDS, EFFECT
 import { cleanGear, foeAddsAsk, formsAsk, gearAsk, gearSortAsk, modulesAsk, perksAsk, skillsAsk } from '../web/shared/game/growth.js'
 import { natureOf, talentOf } from '../web/shared/game/raise.js'
 import { cleanFoeAdds, holdWords } from '../web/shared/game/battle.js'
+import { INSIGHT_NEEDS } from '../web/shared/game/guard.js'
 import { BINDABLE, fitsField } from '../web/shared/game/bindings.js'
 import { holdsAsk } from '../web/shared/game/plight.js'
 import { heroesOn, swapWrites, switchedTo } from '../web/shared/game/heroes.js'
@@ -172,6 +173,13 @@ function brandsLine(sheet) {
   return `印记：${brands.map(item => `${item.name} ${item.layers} 层`).join('、')}（不会自己消退。玩家自己主动迎合、求败，或者主动去找留下它的人时写 【印记|沉沦|名字】；剧情里真的净化掉一层时写 【印记|淡去|名字】；被动的不算）`
 }
 
+/** 领悟 (plans/38), for the model: how far each 擒技 is learned, and the mark that is its to write. */
+function insightLine(sheet) {
+  const insight = Object.entries(sheet.insight ?? {}).filter(([, points]) => points > 0)
+  if (!insight.length) return ''
+  return `领悟：${insight.map(([name, points]) => (points >= INSIGHT_NEEDS ? `${name}（已学会以彼之道）` : `${name} ${points}/${INSIGHT_NEEDS}`)).join('、')}（剧情里有人把擒技教给玩家、玩家看了对方的秘籍时写 【领悟|擒技名|点数】，点数 1–10）`
+}
+
 /** The party, for the model: who fights beside the player, and who is with them but not in it. */
 function partyLine(sheet, words) {
   const fielded = fieldedOf(sheet)
@@ -205,6 +213,7 @@ function sheetLine(sheet, rank, words = {}, perks = [], gear = [], forms = null,
     ATTRIBUTES.map(item => `${wordFor({ words }, item.id)} ${sheet.attributes[item.id]}`).join('、'),
     ails ? `异常：${ails}` : '',
     brandsLine(sheet),
+    insightLine(sheet),
     // 天赋 by name only: what they do is the rules' to count, the story's to show.
     perks.length ? `${wordFor({ words }, 'perk')}：${perks.join('、')}（已经练成的本事，叙述里可以体现）` : '',
     gear.length ? `装备着：${gear.join('、')}` : '',
@@ -246,15 +255,32 @@ function caughtWords({ rank, type, level, nature, talent }) {
 }
 
 // 缠斗 (plans/29): how each one ended, in the story's words.
-const HOLD_ENDS = { escape: '玩家挣脱了', fall: '玩家沦陷了', subdue: '把对方降服了', broke: '对方挣脱了', down: '对方倒下了，缠斗就此结束', '': '' }
+const HOLD_ENDS = { escape: '玩家挣脱了', fall: '玩家沦陷了', subdue: '把对方降服了', broke: '对方挣脱了', down: '对方倒下了，缠斗就此结束', out: '玩家倒下了，对方松了手', rescued: '同伴打破了对方的护体，把玩家救了出来', '': '' }
 const LAYERS = ['', '一', '二', '三']
+// 护体与压制 (plans/38): a 起手 that came to nothing, how a 压制 ended, and what a 降服 by each 压制技 comes to.
+const STOPPED = { broken: '护体被打破、踉跄了一下', stun: '被打晕', interrupt: '被打断', sealed: '被封了穴' }
+const PIN_ENDS = { subdue: '把对方降服了', free: '对方回过气来挣开了', heavy: '对方血还多，降服不成，玩家改成一记重击把它打开', broke: '没压住，对方挣开了', down: '对方倒下了', '': '还没分出结果' }
+const PIN_SUBDUED = {
+  weaken: '卸了力、认输，可以问话套情报',
+  disarm: '兵器被缴、认输',
+  bind: '被缚住，可以押走交给官府或宗门',
+  sealMoves: '穴道被封、武功被废',
+  drain: '被吸走了一部分修为（玩家有所进益）',
+  turn: '倒戈，临走反手打了它的同伴一下，站到了玩家这边',
+  counter: '兵器被震断',
+  mirror: '被玩家以彼之道反制住',
+}
 
 /** What the 缠斗 of a fight were, for the model to write from: each one, how deep, how it ended, and what it left. */
 function holdLines(battle) {
-  if (!battle.holds?.length) return []
+  if (!battle.holds?.length && !battle.pinned?.length) return []
   const kind = item => holdWords(item.kind, battle.plain).name
   return [
-    ...battle.holds.map(item => (item.to
+    ...(battle.holds ?? []).map(item => (item.end === 'stopped'
+      ? `${item.by}起手要出「${item.name}」，${STOPPED[item.why] ?? '被打断'}，没出成。`
+      : item.pin
+      ? `压制：${item.to}护体被破，玩家用压制技「${item.name}」压住它${item.depth ? `，压到第${LAYERS[item.depth]}层` : ''}，${PIN_ENDS[item.end] ?? PIN_ENDS['']}。`
+      : item.to
       ? `缠斗：玩家用「${item.name}」（${kind(item)}）制住了${item.to}，进到第${LAYERS[item.depth]}层，${HOLD_ENDS[item.end] || '还没分出结果'}。`
       : `缠斗：${item.by}用「${item.name}」（${kind(item)}）缠住了玩家，进到第${LAYERS[item.depth]}层，${HOLD_ENDS[item.end] || '还没分出结果'}。${item.say ? `这一层的样子：${item.say.replace(/\{\{user\}\}/gi, '玩家')}` : ''}`)),
     battle.gave ? `其中玩家有 ${battle.gave} 次自己放弃了挣扎，是主动迎合，写出来。` : '',
@@ -262,6 +288,8 @@ function holdLines(battle) {
     battle.fell ? (battle.spar ? '玩家在第三层沦陷，这场切磋输了：写出这一幕，但切磋点到为止，事后不留处境、印记或伤势。' : `玩家在第三层沦陷，这一仗输了：写出沉沦的这一幕，之后玩家带着「${battle.fell.after}」（已经记进异常，不用再写标记）。`) : '',
     battle.brand ? `这一败在玩家身上留下的「${battle.brand}」又深了一层（不会自己消退），后文可以让人看出来。` : '',
     battle.subdued?.length ? `被玩家降服的：${battle.subdued.join('、')}。写出对方认输、被制住的样子；问话、收为同伴还是放走，看玩家接下来怎么选。` : '',
+    ...(battle.pinned ?? []).map(item => `${item.foe}被「${item.name}」降服：${PIN_SUBDUED[item.effect] ?? '认输'}${item.mirror ? `（用的是从「${item.mirror}」悟来的以彼之道）` : ''}。`),
+    battle.insight ? `玩家在这一仗里对${Object.keys(battle.insight).map(name => `「${name}」`).join('、')}有所领悟（进度已经记下，不用写标记）。` : '',
     battle.plain ? '缠斗按不带情色的写法写：压制、点穴、缴械、受制于人，不写身体上的亲密。' : '',
   ]
 }

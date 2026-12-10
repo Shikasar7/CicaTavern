@@ -1,4 +1,4 @@
-<!-- 由 scripts/creator-kit.mjs build 按 CicaTavern 3.0.0 的代码生成（server/workshop/fields.mjs），不要手改：改应用代码再生成。 -->
+<!-- 由 scripts/creator-kit.mjs build 按 CicaTavern 3.1.0 的代码生成（server/workshop/fields.mjs），不要手改：改应用代码再生成。 -->
 
 # 格式说明
 
@@ -7,7 +7,7 @@
 | 种类 | 页面 | 文件 |
 | --- | --- | --- |
 | 角色卡 | [card.md](card.md) | .png（卡的数据写在 PNG 里，最大 20 MB）或 card.json；带素材时打成 .cicapack（见 cicapack） |
-| 文件包（带素材的卡） | [cicapack.md](cicapack.md) | .cicapack：一个 zip。投到工坊的服务器最大 100 MB，官方源最大 500 MB；最多 4000 个文件，单张图最大 12 MB |
+| 文件包（带素材的卡） | [cicapack.md](cicapack.md) | .cicapack：一个 zip。投到官方工坊最大 500 MB（在线提交和「只导出文件」一样），第三方源最大 100 MB；最多 4000 个文件，单张图最大 12 MB |
 | mod | [mod.md](mod.md) | .cicamod：一个 zip，里面有 mod.json、files.json，带图时按文件包的布局放图 |
 | 插件 | [plugin.md](plugin.md) | plugin.json（最大 20 MB） |
 | 界面配色 | [palette.md](palette.md) | palette.json |
@@ -19,6 +19,6 @@
 | 文风 | [style.md](style.md) | style.json（或一段纯文字的 .txt） |
 | 投稿时填的信息 | [item.md](item.md) | 在 CicaTavern 的「发布」里填，不在作品文件里 |
 
-共同的上限：单个文件 20 MB；文件包和 mod 投到工坊的服务器 100 MB（官方源 500 MB）；缩略图和预览图每张 2 MB、最多 6 张。
+共同的上限：单个文件 20 MB；文件包和 mod 投到官方工坊 500 MB（在线提交和「只导出文件」一样；第三方源 100 MB）；缩略图和预览图每张 2 MB、最多 6 张。
 
 检查代码：[checks.md](checks.md)。预设、正则集、世界书、文风这四种也合在 [json-packs.md](json-packs.md) 里列出。

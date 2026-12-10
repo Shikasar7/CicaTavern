@@ -468,6 +468,49 @@
               "skills"
             ]
           }
+        },
+        "styleVar": {
+          "description": "选画风的变量路径，比如「设定.画风」：值写画风的 id 或名字，变了就整张卡换过去（应用按变量取图，不进提示词）",
+          "type": "string",
+          "maxLength": 120
+        },
+        "styles": {
+          "description": "卡有哪几种画风（带了 sprites、cgs 或 images 时一起带上）；第一种是默认画风，它的图就是原来的位置（写在 file、pictures，别再写进 styles），其余画风的图挂在每张图的 styles 里",
+          "type": "array",
+          "maxItems": 8,
+          "items": {
+            "description": "一种画风",
+            "type": "object",
+            "properties": {
+              "id": {
+                "description": "画风的 id：小写字母或数字开头，字母、数字、_、-，最多 24 个",
+                "type": "string",
+                "pattern": "^[a-z0-9][\\w-]{0,23}$"
+              },
+              "name": {
+                "description": "给玩家看的名字（换画风、立绘页的开关上显示）",
+                "type": "string",
+                "maxLength": 24
+              },
+              "note": {
+                "description": "一句说明",
+                "type": "string",
+                "maxLength": 80
+              },
+              "samples": {
+                "description": "例图：界面图（images）的名字，换画风时和 CicaTavern.assetIndex().styles 里给出地址",
+                "type": "array",
+                "maxItems": 6,
+                "items": {
+                  "description": "界面图名",
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "id"
+            ]
+          }
         }
       }
     }

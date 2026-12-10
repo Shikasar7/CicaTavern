@@ -19,6 +19,12 @@ import { msg } from '../i18n.mjs'
 export const BACKEND = Object.freeze(['https://api.cicatavern.com/v1'])
 export const CHUNK = 4 * 1024 * 1024
 const TIMEOUT_MS = 30_000
+/**
+ * How long the backend may take to put a finished upload together and check it (POST …/done: read back, SHA-256, R2):
+ * 30 s, and 30 s more for each 100 MB, 10 minutes at most (the first 480 MiB on the live backend, 2026-12-08: 86 s, where
+ * the 30 s every call waits cut it off). Nothing comes back meanwhile, so the connection waits this long too.
+ */
+export const doneTimeout = size => Math.min(10 * 60_000, 30_000 + Math.ceil(Math.max(0, size) / (100 * 1024 * 1024)) * 30_000)
 const LOOPBACK = new Set(['127.0.0.1', 'localhost', '[::1]'])
 
 /** An address the app may use: https, or http on this machine (tests, a local backend). */
@@ -31,31 +37,128 @@ export function usableBackend(url) {
   }
 }
 
-/** A backend answer that is not 2xx: its code (API.md), its words, the status. */
-function backendError(status, body) {
+/**
+ * What the backend says (its own Chinese, never English) in the app's words, saying what to do next: by its exact
+ * message, since one code stands for several refusals (`key`: no key, not the current one; `code`: the e-mail code and
+ * the third-party login's; `handle`, `nameless`…). Only what a player can meet in the app; the owner's and the
+ * moderators' own refusals stay as the backend says them. A function: the words are in the language asked now.
+ */
+const backendWords = () => {
+  const retired = msg`这台设备的作者钥匙已经被换下了（在别的设备上换过钥匙，或在那边用新钥匙发布过）：到「我的发布 → 作者钥匙」导入现在在用的那把，或者「换一把钥匙」`
+  const signedIn = msg`工坊的登录已经失效：在「我的发布」里重新登录`
+  const handleRule = msg`作者短名不能用：要 2 到 32 个字符，只能用小写字母、数字和连字符（-），不能以连字符开头，也不能是 admin、official、cicatavern 这类保留名`
+  const oauth = msg`第三方登录没完成：回到工坊重新点 GitHub 或 Discord 登录`
+  const provider = msg`这个登录方式暂时用不了：先用邮箱验证码登录`
+  const appeal = msg`这份投稿现在不能申诉（状态变了）：刷新「我的发布」看看`
+  return {
+    // 作者钥匙.
+    '请使用当前作者钥匙': retired,
+    '不能重新启用已换下的钥匙': retired,
+    'Ed25519 签名验证失败': retired,
+    '没有在用的作者钥匙': msg`工坊账号还没有登记作者钥匙：先发布一次作品（会登记这台设备的钥匙），或者到「我的发布 → 作者钥匙」导入`,
+    '这把钥匙已经登记': msg`这把作者钥匙登记在别的工坊账号上：导入的是别的账号的钥匙，或者换了账号登录。用这个账号自己的钥匙，或者「换一把钥匙」`,
+    '作者公钥必须为 Ed25519 SPKI DER': msg`这台设备的作者钥匙读不了：重新导入，或者「换一把钥匙」`,
+    // 登录.
+    '验证码错误': msg`验证码不对：照最新那封邮件里的 6 位数字再填一次`,
+    '验证码已失效': msg`验证码过期了：重新发一封，用新的验证码`,
+    '登录请求已失效': msg`这次登录等得太久失效了：重新登录一次`,
+    '确认码不对': msg`确认码不对：照登录网页上显示的 6 位码再填一次`,
+    '请使用非一次性邮箱': msg`不能用临时邮箱登录：换一个常用的邮箱`,
+    '邮箱格式不正确': msg`邮箱写得不对：检查一下再发`,
+    '验证码暂时无法发送': msg`验证码邮件暂时发不出去：过一会儿再试，或者用 GitHub、Discord 登录`,
+    '第三方登录未完成，请重新发起': oauth,
+    '第三方登录回调无效': oauth,
+    '不支持该登录平台': provider,
+    '该登录平台尚未配置': provider,
+    '这个第三方账号已绑定其他身份': msg`这个 GitHub 或 Discord 账号已经连着另一个工坊账号：用那个账号登录，或者换一个第三方账号`,
+    '请用发起绑定的设备完成操作': msg`要在开始绑定的那台设备上完成绑定`,
+    '登录凭据无效': signedIn,
+    '请先登录': signedIn,
+    // 账号和作者短名.
+    '请先设置作者短名': msg`先在「我的发布」里设定作者短名，再发布或撤回`,
+    '作者短名格式不正确或为保留名': handleRule,
+    '作者短名无效': handleRule,
+    '作者短名已被占用': msg`这个作者短名已经有人用了（或是注销过的账号用过的），换一个`,
+    '作者短名已经设置，不能再改': msg`作者短名设了就不能再改`,
+    '登录方式有变动，请重试注销': msg`登录方式刚有变动：再点一次「注销账号」`,
+    '该身份已被封禁': msg`这个工坊账号被封禁了，不能用这项功能`,
+    '该身份不可投稿': msg`这个工坊账号被禁止投稿`,
+    '该身份不可使用喜欢功能': msg`这个工坊账号不能再点喜欢`,
+    // 投稿、撤回、申诉.
+    '只能撤回待审核的投稿': msg`这份投稿已经审核过了，「撤回投稿」撤不了：已上架的用「从工坊撤回」`,
+    '该条目已有待审核投稿': msg`这个作品已经有一份投稿在等审核：等它审完，或者先「撤回投稿」再交新的`,
+    '待审核队列已满，请稍后再试': msg`等审核的投稿太多了：过几天再交，或者先「只导出文件」`,
+    '条目编号必须使用自己的作者短名前缀': msg`条目编号要以你的作者短名开头（短名.条目名）`,
+    // A backend before 500 MB was opened says this of a 文件包 over 100 MB: 只导出文件 takes it.
+    '文件超过 100 MB': msg`文件超过 100 MB，交不上去：用「只导出文件」做成投稿文件交给站长`,
+    '文件超过 500 MB': msg`文件超过 500 MB，官方工坊收不了：把图片、音乐压小一点再发`,
+    '最多同时进行 10 个未完成上传': msg`正在上传的文件太多了：等一会儿再提交`,
+    '上传文件已失效': msg`上传的文件过期了：再提交一次`,
+    '上传正在校验': msg`服务器还在核对文件：过一会儿再提交一次`,
+    '找不到该投稿': msg`找不到这份投稿：刷新「我的发布」再试`,
+    '这个对象已申诉': msg`这份投稿已经申诉过了，每份只能申诉一次`,
+    '找不到可申诉的记录': appeal,
+    '申诉对象状态已改变': appeal,
+    // 评论、举报、关注、头像.
+    '先起个昵称再评论': msg`先起个昵称再评论：在「我的发布」里填昵称，或者发评论时按提示起一个`,
+    '先起个昵称再举报': msg`先起个昵称再举报：在「我的发布」里填昵称`,
+    '24 小时内已发过相同的评论': msg`同样的评论 24 小时内已经发过了`,
+    '评论内容疑似刷屏': msg`这条评论像是刷屏，没发出去：改一下内容再发`,
+    '只能回复同一条目下未删除的一级评论': msg`这条评论已经删掉了或不能回复`,
+    '只能删除自己的评论': msg`只能删自己的评论`,
+    '只能编辑自己的评论': msg`只能改自己的评论`,
+    '不能给自己的评论点有用': msg`不能给自己的评论点「有用」`,
+    '不能举报自己的条目': msg`不能举报自己的作品`,
+    '不能举报自己的头像': msg`不能举报自己的头像`,
+    '不能关注自己': msg`不能关注自己`,
+    '头像不能是动图': msg`头像不能是动图：换一张静态的 PNG 或 WebP`,
+    '头像不能超过 512×512': msg`头像不能超过 512×512：缩小一点再换`,
+    '头像必须是 PNG 或 WebP': msg`头像要用 PNG 或 WebP`,
+    '这张头像已被管理员撤下，请换一张': msg`这张头像被管理员撤下了：换一张`,
+    '只能选择已解锁的称号': msg`这个称号还没解锁`,
+    '请先绑定 Discord 账号': msg`先在「我的发布」里绑定 Discord 账号`,
+    'Discord 同步尚未开放': msg`Discord 身份组同步还没开放`,
+    '成人源未开放': msg`成人源还没开放`,
+    '深渊区暂未开放': msg`深渊区暂未开放`,
+    '操作太频繁，请稍后再试': msg`操作太频繁了：等一会儿再试`,
+  }
+}
+
+/**
+ * A day's 投稿 used up (POST /submissions: 5 a UTC day, 2 on an account's first): how many, how long until more go
+ * (retryAfter, seconds), and that 只导出文件 still goes. The backend says `daily-limit` from 2026-12-08; before, the
+ * same as any other limit (`rate`, 操作太频繁).
+ */
+function dailyLimitWords(body) {
+  const limit = Number(body?.limit) > 0 ? Number(body.limit) : 5
+  const seconds = Math.max(1, Number(body?.retryAfter) || 0)
+  return seconds < 3600
+    ? msg`每个账号每天最多投 ${limit} 份：${Math.ceil(seconds / 60)} 分钟后可以再投，或者先「只导出文件」交给站长`
+    : msg`每个账号每天最多投 ${limit} 份：${Math.ceil(seconds / 3600)} 小时后可以再投，或者先「只导出文件」交给站长`
+}
+
+/** A backend answer that is not 2xx: its code (API.md), its words (the app's own where it has them), the status. */
+function backendError(status, body, { method, route } = {}) {
   const code = typeof body?.error === 'string' ? body.error : `http-${status}`
-  let words = typeof body?.message === 'string' && body.message ? body.message : msg`工坊后端回复 ${status}`
+  const said = typeof body?.message === 'string' && body.message ? body.message : ''
+  let words = (said && backendWords()[said]) || said || msg`工坊后端回复 ${status}`
   // The words of a refused comment say which (屏蔽词), and until when a mute lasts.
   if (code === 'blocked' && typeof body?.word === 'string') words = msg`评论里有不允许的词「${body.word.slice(0, 40)}」，改一下再发`
   if (code === 'muted' && typeof body?.until === 'string') words = msg`你被禁言到 ${new Date(body.until).toLocaleString()}，之前不能发评论`
-  // Discord / GitHub 登录的确认码 (第三方登录要在应用里填网页上的码), and the 7 days after an account was deleted.
-  if (code === 'code') words = msg`确认码不对：照登录网页上显示的 6 位码再填一次`
-  // 作者短名: the rule in full (the backend says only that it is wrong), and taken is taken.
-  if (code === 'handle') words = msg`作者短名不能用：要 2 到 32 个字符，只能用小写字母、数字和连字符（-），不能以连字符开头，也不能是 admin、official、cicatavern 这类保留名`
-  // No nickname and no handle (the page asks for a nickname first; this is the backend saying the same).
-  if (code === 'nameless') words = msg`先起个昵称再评论：在「我的发布」里填昵称，或者发评论时按提示起一个`
-  if (code === 'handle-taken') words = msg`这个作者短名已经有人用了（或是注销过的账号用过的），换一个`
+  // 昵称 once in 30 days, and the 7 days after an account was deleted: how long to wait.
+  if (code === 'name-cooldown') words = msg`昵称 30 天只能改一次：${Math.max(1, Math.ceil((Number(body?.retryAfter) || 0) / 86400))} 天后可以再改`
   if (code === 'cooldown') words = msg`这个账号刚注销，${Math.max(1, Math.ceil((Number(body?.retryAfter) || 0) / 86400))} 天后才能重新注册`
+  if (code === 'daily-limit' || (code === 'rate' && method === 'POST' && route === '/submissions')) words = dailyLimitWords(body)
   return Object.assign(httpError(status >= 500 ? 502 : status, words), { code, retryAfter: body?.retryAfter, backend: true })
 }
 
 // The backend's connections are kept open between calls (agents.mjs): one handshake for a page's several calls.
-function send(url, { method, headers, body, proxy }, retried = false) {
+function send(url, { method, headers, body, proxy, timeout = TIMEOUT_MS }, retried = false) {
   return new Promise((resolve, reject) => {
     const target = new URL(url)
     const lib = target.protocol === 'https:' ? https : http
     let answered = false
-    const req = lib.request(target, { method, headers, agent: keptAgent(target, proxy, 'backend'), timeout: TIMEOUT_MS }, res => {
+    const req = lib.request(target, { method, headers, agent: keptAgent(target, proxy, 'backend'), timeout }, res => {
       answered = true
       const chunks = []
       res.on('data', chunk => chunks.push(chunk))
@@ -65,7 +168,7 @@ function send(url, { method, headers, body, proxy }, retried = false) {
     req.on('timeout', () => req.destroy(new Error(msg`网络超时`)))
     req.on('error', error => {
       // A kept connection the server had just closed: once more on a new one (never a POST: it might have gone through).
-      if (!answered && !retried && staleReuse(req, error, method)) resolve(send(url, { method, headers, body, proxy }, true))
+      if (!answered && !retried && staleReuse(req, error, method)) resolve(send(url, { method, headers, body, proxy, timeout }, true))
       else reject(error)
     })
     if (body) req.write(body)
@@ -78,7 +181,10 @@ function send(url, { method, headers, body, proxy }, retried = false) {
  *   asks it, so all of them (logging in, its polling, comments, likes, 投稿, uploads, counts) go to the same place.
  * @param version - the app's, said in the User-Agent (the backend lists devices by it).
  */
-export function createBackend({ root, addresses = () => BACKEND, proxy = () => null, version = '0.0.0', platform = process.platform }) {
+export function createBackend({ root, addresses = () => BACKEND, proxy = () => null, version = '0.0.0', platform = process.platform, timing = {} }) {
+  // How long a finished upload's check may take (doneTimeout), and the pause before asking again (tests make them short).
+  const waitDone = timing.done ?? doneTimeout
+  const pause = timing.pause ?? 3000
   const sessionFile = path.join(root, 'workshop', 'session.json')
   let last = null // the address that answered last
   const userAgent = `CicaTavern/${version} (${platform})`
@@ -88,7 +194,7 @@ export function createBackend({ root, addresses = () => BACKEND, proxy = () => n
 
   /** One call, each address in turn from the last good one; a network failure moves on, an answer does not. */
   // `binary`: the answer's bytes and type (an avatar), not JSON.
-  async function call(method, route, { body, raw = null, auth = true, type = 'application/json', binary = false } = {}) {
+  async function call(method, route, { body, raw = null, auth = true, type = 'application/json', binary = false, timeout = TIMEOUT_MS } = {}) {
     const list = (await addresses()).filter(usableBackend)
     if (!list.length) throw httpError(503, msg`工坊后端还没有开放`)
     const order = last && list.includes(last) ? [last, ...list.filter(url => url !== last)] : list
@@ -104,7 +210,7 @@ export function createBackend({ root, addresses = () => BACKEND, proxy = () => n
     for (const base of order) {
       let res
       try {
-        res = await send(`${base.replace(/\/+$/, '')}${route}`, { method, headers, body: payload, proxy: proxy() })
+        res = await send(`${base.replace(/\/+$/, '')}${route}`, { method, headers, body: payload, proxy: proxy(), timeout })
       } catch (error) {
         failures.push(`${new URL(base).host}：${String(error?.code ?? error?.message ?? error).slice(0, 80)}`)
         continue
@@ -118,7 +224,7 @@ export function createBackend({ root, addresses = () => BACKEND, proxy = () => n
         json = null
       }
       if (res.status === 401 && bearer) await rm(sessionFile, { force: true }).catch(() => {})
-      if (res.status < 200 || res.status >= 300) throw backendError(res.status, json)
+      if (res.status < 200 || res.status >= 300) throw backendError(res.status, json, { method, route })
       if (json === null) throw httpError(502, msg`工坊后端的回复读不懂`)
       return json
     }
@@ -196,16 +302,33 @@ export function createBackend({ root, addresses = () => BACKEND, proxy = () => n
       return { ok: true }
     },
     registerKey: publicKey => call('POST', '/keys', { body: { publicKey } }),
-    /** A file to the backend in 4 MB pieces → its upload id once it is whole and its hash holds. */
-    async upload(name, bytes, sha256) {
+    /**
+     * A file to the backend in 4 MB pieces → its upload id once it is whole and its hash holds. `onStage('checking')`:
+     * the pieces are all there and the backend is putting them together (a big 文件包 takes it a minute or more).
+     * That wait is the file's own (doneTimeout); a connection lost or timed out meanwhile is no failure: …/done is asked
+     * again, which answers at once when it is done and 409 while it still checks; asked so until the time is up.
+     */
+    async upload(name, bytes, sha256, { onStage = () => {} } = {}) {
       const started = await call('POST', '/uploads', { body: { name, size: bytes.length, sha256 } })
       const size = started.chunkSize || CHUNK
       for (let n = 0; n * size < bytes.length || (n === 0 && bytes.length === 0); n++) {
         await call('PUT', `/uploads/${encodeURIComponent(started.upload)}/${n}`, { raw: bytes.subarray(n * size, (n + 1) * size) })
         if (!bytes.length) break
       }
-      const done = await call('POST', `/uploads/${encodeURIComponent(started.upload)}/done`)
-      return done.upload ?? started.upload
+      onStage('checking')
+      const route = `/uploads/${encodeURIComponent(started.upload)}/done`
+      const until = Date.now() + waitDone(bytes.length)
+      for (;;) {
+        try {
+          const done = await call('POST', route, { timeout: Math.max(1000, until - Date.now()) })
+          return done.upload ?? started.upload
+        } catch (error) {
+          // Still checking (another ask of ours is), or the connection gone: wait and ask again. Anything else is said.
+          const again = (error.status === 409 && error.code === 'upload-state') || error.code === 'network'
+          if (!again || Date.now() + pause >= until) throw error
+          await new Promise(resolve => setTimeout(resolve, pause))
+        }
+      }
     },
     submit: (form, signature, uploads, contact) => call('POST', '/submissions', { body: { form, signature, uploads, ...(contact ? { contact } : {}) } }),
     submissions: () => call('GET', '/submissions'),

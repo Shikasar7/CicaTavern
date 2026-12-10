@@ -9,6 +9,7 @@ import { basicField, fieldsOf } from '/basic-options.js'
 import { allowLibraries, broadcastBusy, broadcastChat, broadcastChatVars, broadcastEvent, broadcastInput, cardAudio, broadcastRelay, broadcastSheet, broadcastState, floorsWithState, forgetScriptVariables, frameListens, frameStorageRoom, installFrameBridge, moveOldFrameStorage, storedFrameStorage, storedVariables } from '/compat.js'
 import { forgetFrameData } from '/frame-idb.js'
 import { SLASH_NEEDS, TAVERN_EVENTS, frameNeed, runsOnPage } from '/shared/th-api.js'
+import { floorsIn, floorsOf, hiddenRuns, roundsOf } from '/shared/hide-floors.js'
 import { renderUsage } from '/usage.js'
 import { initPresets } from '/presets.js'
 import { initProviders } from '/providers.js'
@@ -41,6 +42,7 @@ import { coverPage } from '/cover.js'
 import { pickedOpening } from '/shared/cover.js'
 import { itemPictureOf } from '/shared/card-images.js'
 import { FIGHT_GROUP, FOLD_TAG, fightCgsFor, fightGroupKind, holdCgFor, markSpeakers, matchScene } from '/shared/vn.js'
+import { stylesOn } from '/shared/art-styles.js'
 import { PLACEMENT, chatScriptList, depthWindow, isRegexFile, scriptsInFile } from '/shared/regex.js'
 import { lang, locale, t, zh } from '/i18n.js'
 import { pickLanguage } from '/shared/i18n.js'
@@ -722,6 +724,44 @@ const backupModule = () => import('/backup.js').catch(() => {
 /** 设置 → 更多 → 备份与换设备 (web/backup.js). An old phone app that cannot save a file can still import. */
 const openBackup = guard(async () => (await backupModule()).openBackup({ api, el, toast, guard, download: downloadPath, canSave: document.documentElement.dataset.edition !== 'android' || Boolean(android?.saveDownload) }))
 
+const syncModule = () => import('/sync.js').catch(() => {
+  throw Object.assign(new Error(t`多端同步要重启后台服务后才能用：关掉所有窗口等一分钟，再从桌面图标打开。`), { status: 404 })
+})
+/** 设置 → 更多 → 多端同步 (web/sync.js, server/sync/). */
+const openSync = guard(async () => (await syncModule()).openSync({ api, el, toast, guard, cards: async () => ui.cards?.length ? ui.cards : api('/api/cards') }))
+// 多端同步's count of what waits for a decision here (the row's summary, a toast when it grows).
+let syncWaiting = 0
+function noteSync(event) {
+  window.dispatchEvent(new CustomEvent('cicatavern-sync', { detail: event }))
+  // Settings from another device: the colours and the background picture show at once, and this page's next save of a
+  // setting starts from them.
+  if (event.what === 'settings') api('/api/settings').then(settings => {
+    ui.settings = settings
+    themeUi.apply()
+    settingsMenu?.refresh()
+    renderQuickReplies()
+  }).catch(() => {})
+  if (typeof event.pending !== 'number') return
+  const grew = event.pending > syncWaiting
+  syncWaiting = event.pending
+  const open = document.querySelector('dialog.sync')?.open
+  if (grew && !open) toast(t`多端同步：有 ${event.pending} 处两边不一样，等你决定`, 8000, { action: { text: t`去处理`, run: () => openSync() } })
+}
+/** A chat about to open: what the other devices have newer of it first (at most 1.5 s; nothing when none is paired). */
+function syncBeforeOpen(chatId) {
+  if (!syncPaired) return Promise.resolve()
+  return api('/api/sync/chat-opened', { method: 'POST', body: { chatId } }).catch(() => {})
+}
+let syncPaired = false
+api('/api/sync').then(view => {
+  syncPaired = view.peers.some(peer => peer.serves && peer.auto)
+  syncWaiting = view.pending
+  // What waited from before this page opened: said once, after the page's own first hints.
+  if (view.pending) setTimeout(() => {
+    if (!document.querySelector('dialog.sync')?.open) toast(t`多端同步：有 ${syncWaiting} 处两边不一样，等你决定`, 8000, { action: { text: t`去处理`, run: () => openSync() } })
+  }, 6000)
+}, () => {})
+
 /** 导出 → .charx: the card with its picture, its own character's 立绘 and expressions, scenes and CG (server/card-bundle.mjs charxFiles). */
 const exportCardCharx = guard(async card => {
   const made = await api(`/api/cards/${card.id}/charx`, { method: 'POST' })
@@ -1009,8 +1049,63 @@ function renderQuickReplies() {
   for (const button of bar.querySelectorAll('.qr-btn:not(.qr-edit-open)')) button.disabled = ui.generating
 }
 
+/**
+ * The buttons over the input box (快捷回复 and the card's or plugins' script buttons) fold away together behind one small
+ * handle at their right end (the player's ask, 2026-12-08). Folded or not is kept on this device; open by default. The
+ * chat read to its bottom stays at its bottom while they fold or open.
+ */
+const QUICK_FOLD_KEY = 'agentTavernQuickFolded'
+const quickArea = (() => {
+  const area = $('quick-area')
+  const inner = $('quick-area-inner')
+  let folded = false
+  try { folded = localStorage.getItem(QUICK_FOLD_KEY) === '1' } catch {}
+  const count = el('span', { class: 'quick-area-count' })
+  const toggle = el('button', { type: 'button', class: 'quick-area-toggle', 'aria-controls': 'quick-area-body' }, [
+    count,
+    el('span', { class: 'quick-area-chevron', 'aria-hidden': 'true', html: '<svg viewBox="0 0 20 20"><path d="M6 12l4-4 4 4" /></svg>' }),
+  ])
+  area.append(toggle)
+  const buttons = () => [...inner.querySelectorAll('.qr-bar:not([hidden]) button, .script-bar:not([hidden]) button')].filter(button => !button.classList.contains('qr-edit-open'))
+  function draw() {
+    const shown = [...inner.children].some(bar => !bar.hidden)
+    area.hidden = !shown
+    area.classList.toggle('folded', folded)
+    const label = folded ? t`展开快捷按钮` : t`收起快捷按钮`
+    toggle.setAttribute('aria-expanded', folded ? 'false' : 'true')
+    toggle.setAttribute('aria-label', label)
+    toggle.title = label
+    count.textContent = folded ? t`快捷按钮 · ${buttons().length}` : ''
+    $('quick-area-body').inert = folded
+  }
+  toggle.addEventListener('click', () => {
+    const box = $('transcript')
+    const stay = atBottom(box)
+    folded = !folded
+    try { localStorage.setItem(QUICK_FOLD_KEY, folded ? '1' : '0') } catch {}
+    draw()
+    // While the area changes height, the list above shrinks or grows: kept at its bottom when it was there.
+    if (!stay) return
+    const until = performance.now() + 400
+    const hold = () => {
+      box.scrollTop = box.scrollHeight
+      if (performance.now() < until) requestAnimationFrame(hold)
+    }
+    hold()
+  })
+  // The bars are filled by whoever has buttons for them (renderQuickReplies, card-scripts.js): followed as they change.
+  new MutationObserver(draw).observe(inner, { subtree: true, childList: true, attributes: true, attributeFilter: ['hidden'] })
+  draw()
+  return { draw }
+})()
+
+// 快捷回复 that ask with /input how many floors to keep and pass it to /hideold (「隐藏旧楼层」 as the defaults had it
+// before, kept in a player's settings, or one of their own): the 隐藏楼层 window instead, on the number used last.
+const ASKS_HIDEOLD = /^\/input\b[^|]*\|\s*\/hideold\s+\{\{pipe\}\}\s*$/i
+
 const quickReply = guard(async item => {
   if (!ui.chat || ui.generating) return
+  if (ASKS_HIDEOLD.test(item.text.trim())) return openHideFloors()
   if (item.text.startsWith('/')) return runPlayerSlash(item.text)
   // The whole box becomes the player's own 快捷回复: who wrote there before goes with what they wrote (第十四次复核 F4).
   draftWriters.clear()
@@ -1529,7 +1624,7 @@ const STORY_CG = /\u3010\s*(?:CG|cg|\u63D2\u56FE|\u4E8B\u4EF6\u56FE)\s*[|\uFF5C]
 async function showStoryCgs(root, cardId) {
   const rows = [...root.querySelectorAll('.story-cg[data-cg]:empty')]
   if (!rows.length || !cardId) return
-  const groups = (await vnUi.cgsOf(cardId)).filter(group => group.pictures?.length && !fightGroupKind(group))
+  const groups = (await vnUi.cgsShown(cardId)).filter(group => group.pictures?.length && !fightGroupKind(group))
   for (const row of rows) {
     const group = matchScene(row.dataset.cg, groups)
     if (!group) continue
@@ -2772,6 +2867,7 @@ const openChat = guard(async id => {
 })
 
 async function showChat(id) {
+  await syncBeforeOpen(id)
   // With what its frames read: a long chat's file read once for both.
   ui.frameInfo = { chatId: id }
   const { frameInfo, ...view } = await api(`/api/chats/${id}?frameInfo=1`)
@@ -3615,7 +3711,7 @@ async function sceneBehind(chat) {
   const where = rules.play.latestPlace(chat.path)
   if (!where) return ''
   const view = await api(`/api/cards/${chat.cardId}/scenes`).catch(() => null)
-  const scene = rules.play.matchScene(where.place, view?.scenes ?? [])
+  const scene = rules.play.matchScene(where.place, view?.scenes ?? [], rules.play.sceneTime(where))
   return scene?.file ? `/api/scenes/${chat.cardId}/${scene.file}` : ''
 }
 
@@ -3659,13 +3755,14 @@ async function fightScreen(chat, foes) {
     // 战斗立绘: the card's 「战败·名字」/「胜利·名字」 CG as the fight ends.
     // 缠斗 (plans/29): a 沦陷 or 降服 has its own group, first; the rest as ever.
     fightCg: async ask => {
-      const groups = await vnUi.cgsOf(chat.cardId)
+      // 卡的画风 (plans/37): each group's pictures in the style the chat shows now.
+      const groups = await vnUi.cgsShown(chat.cardId)
       const own = [ask.fell ? holdCgFor(groups, { names: ask.fell.names, end: 'fall' })?.group : null, ...(ask.subdued ?? []).map(name => holdCgFor(groups, { side: 'holding', names: [name], end: 'subdue' })?.group)].filter(Boolean)
       return [...own, ...fightCgsFor(groups, ask).filter(group => !own.includes(group))].map(group => ({ name: group.name.replace(FIGHT_GROUP, ''), motion: group.motion, urls: group.pictures.map(picture => vnUi.cgSrc(chat.cardId, picture)) }))
     },
     // 缠斗的 CG at a 层: a video comes with a still of the group to fall back on.
     holdCg: async ask => {
-      const found = holdCgFor(await vnUi.cgsOf(chat.cardId), ask)
+      const found = holdCgFor(await vnUi.cgsShown(chat.cardId), ask)
       if (!found) return null
       const [first] = found.pictures
       const still = found.group.pictures.find(picture => !/\.(mp4|webm)$/i.test(picture.file))
@@ -4101,6 +4198,7 @@ function drawMessages(chat, lastAssistant, blank) {
       }
       out.splice(0, out.length, ...marked)
     }
+    foldHidden(chat, out, lastAt)
     drawing.chats.delete(chat.id)
     drawing.chats.set(chat.id, { key, messages })
     while (drawing.chats.size > KEPT_DRAWINGS) drawing.chats.delete(drawing.chats.keys().next().value)
@@ -4110,6 +4208,71 @@ function drawMessages(chat, lastAssistant, blank) {
   } finally {
     drawing.lazy = false
   }
+}
+
+// 隐藏楼层: hidden rounds side by side (two or more) shown as one bar, opened to read them (this page, till it closes).
+// var: a chat drawn before this line has run (as the page starts) finds it all the same.
+var openFolds = new Set() // `${chat id}:${the run's first message id}`
+
+/**
+ * Runs of hidden rounds in `out` (the transcript's messages, drawMessages) folded behind a bar each: 「已隐藏 #a–#b ·
+ * N 轮」, 展开 / 收起, 取消隐藏. The latest round is never folded away (its own notes say it is hidden). The messages stay
+ * in the page, out of sight (`fold-away`, `data-fold` the run's first id: web/history.js measures them at their bar).
+ */
+function foldHidden(chat, out, lastAt) {
+  const byId = new Map()
+  for (const item of out) {
+    if (!item.dataset?.id) continue
+    byId.set(item.dataset.id, item)
+    if (item.classList.contains('fold-away') || item.dataset.fold) {
+      item.classList.remove('fold-away')
+      delete item.dataset.fold
+    }
+  }
+  const end = lastAt < 0 ? chat.path.length : chat.path[lastAt - 1]?.role === 'user' ? lastAt - 1 : lastAt
+  for (const run of hiddenRuns(chat.path.slice(0, end))) {
+    const first = byId.get(run.ids[0])
+    if (!first) continue
+    const key = `${chat.id}:${run.ids[0]}`
+    const opened = openFolds.has(key)
+    for (const id of run.ids) {
+      const article = byId.get(id)
+      if (!article) continue
+      article.classList.toggle('fold-away', !opened)
+      article.dataset.fold = run.ids[0]
+    }
+    const back = roundsOf(chat.path, floorsIn([run.from, run.to]), false).replies
+    const toggle = () => {
+      if (opened) openFolds.delete(key)
+      else openFolds.add(key)
+      const place = rememberPlace()
+      renderChat()
+      place()
+    }
+    out.splice(out.indexOf(first), 0, el('div', { class: `hidden-fold${opened ? ' open' : ''}`, 'data-fold': run.ids[0] }, [
+      el('span', { class: 'act-icon', html: ACTION_ICONS.hide }),
+      el('span', { class: 'hidden-fold-text', title: t`这些回合留在对话里，但不再发给模型`, text: t`已隐藏 #${run.from}–#${run.to} · ${run.rounds} 轮，不发给模型` }),
+      el('button', { type: 'button', class: 'btn small ghost', 'aria-expanded': String(opened), text: opened ? t`收起` : t`展开`, onclick: toggle }),
+      back.length ? el('button', { type: 'button', class: 'btn small ghost', text: t`取消隐藏`, title: t`这 ${back.length} 轮重新发给模型`, ...busyOff(), onclick: () => unhideRun(chat.id, back) }) : null,
+    ]))
+  }
+}
+
+const unhideRun = guard(async (chatId, nodeIds) => {
+  if (ui.generating) throw new Error(t`正在生成，稍后再试`)
+  const back = rememberPlace()
+  const view = await api(`/api/chats/${chatId}/hide`, { method: 'POST', body: { nodeIds, hidden: false } })
+  if (!stillOpen(chatId)) return
+  setChat(view)
+  back()
+  toast(t`取消隐藏了 ${nodeIds.length} 轮`)
+})
+
+/** Opens the fold a message is behind (web/history.js, jumping to a round in it). */
+function unfold(article) {
+  if (!ui.chat || !article?.dataset.fold) return
+  openFolds.add(`${ui.chat.id}:${article.dataset.fold}`)
+  renderChat()
 }
 
 /**
@@ -4731,6 +4894,8 @@ function renderNode(chat, node, isLastAssistant, depth = 0) {
   else if (latest && chat.memoryError) say(t`⚠ 整理记忆没成功`, chat.memoryError, { warn: true, act: { label: t`查看`, onClick: () => openMemory() } })
   // 隐藏这一轮: replies after the last compaction (the model reads the ones before only as its archive).
   const hideable = !isUser && whole && at > chat.path.findLastIndex(n => n.compaction)
+  // The round's first floor: the player's line, or the reply when it has none before it.
+  const roundStart = !isUser && chat.path[at - 1]?.role === 'user' ? at - 1 : at
   if (!isUser && node.hidden) {
     say(t`已隐藏：不发给模型`, t`这一轮（你的输入和这条回复）不发给模型，只留在对话里`, {
       icon: 'hide',
@@ -4773,6 +4938,14 @@ function renderNode(chat, node, isLastAssistant, depth = 0) {
       busy: true,
       onClick: () => hideRound(node.id, !node.hidden),
     },
+    // 隐藏楼层 on everything before this round (its player's line and reply stay): the window, to see it first.
+    hideBefore: !pending && roundStart >= 2 && {
+      icon: 'hide',
+      label: t`隐藏这之前的…`,
+      sub: t`开场白之后到这一轮之前，都不再发给模型`,
+      busy: true,
+      onClick: () => openHideFloors({ mode: 'keep', keep: chat.path.length - roundStart }),
+    },
     export: latest && (node.id !== 'root' || node.compaction) && { icon: 'save', label: t`导出存档`, sub: t`存成文件，以后或换新版卡接着写`, hint: t`把剧情存档、最近几轮原文和变量存成文件，可以在新对话或新版本的角色卡里接着写`, busy: true, onClick: () => exportStory(node) },
     remove: own && { icon: 'remove', label: t`删除这一条`, sub: t`模型之后不再看到它，变量不回退`, danger: true, busy: true, onClick: () => deleteMessage(node.id) },
   }
@@ -4782,6 +4955,8 @@ function renderNode(chat, node, isLastAssistant, depth = 0) {
     const touch = FINGER.matches
     const pictures = isUser || pending ? [] : mediaUi.menuFor(node)
     const { draw, library, pick, wear, read } = Object.fromEntries(pictures.map(entry => [entry.id, entry]))
+    // 换画风 (plans/37): a card with a few styles (frame-info says which), from the newest message on.
+    const artStyle = latest && !isUser && !pending && hasArtStyles(chat) && { icon: 'picture', label: t`换画风…`, sub: t`整张卡或某个人用哪种画风，从这里起生效`, onClick: () => openArtStyleOf(chat) }
     const factLines = touch && facts.length ? [{ icon: 'facts', label: t`这一轮的情况`, sub: facts.map(fact => fact.text).join(t`、`), onClick: () => popMenu(button, facts.flatMap(fact => [{ header: fact.text }, ...String(fact.detail ?? '').split('\n').filter(Boolean).map(line => ({ line }))]), { sheet: true }) }] : []
     const tiles = (isUser ? [entries.resend, entries.copy, entries.edit] : latest ? [entries.edit, entries.copyPart, draw, entries.onward] : [entries.copy, entries.edit, draw, read]).filter(Boolean).map(entry => ({ ...entry, sub: '' }))
     const shownAs = touch ? tiles.map(tile => tile.icon + tile.label) : []
@@ -4789,8 +4964,8 @@ function renderNode(chat, node, isLastAssistant, depth = 0) {
     const list = groups(
       [!isUser && left(entries.copyPart) && entries.copyPart, isUser && entries.edit && left(entries.edit) && entries.edit],
       // Beside 配图 its arrow has them, but not for a finger.
-      touch ? [{ header: t`画面` }, left(library) && library, left(pick) && pick, latest && wear] : [],
-      [{ header: t`故事` }, left(entries.onward) && entries.onward, touch && left(entries.branch) && entries.branch, entries.fork, entries.back, entries.checkVars, entries.floor, entries.hide, entries.export, ...factLines],
+      touch ? [{ header: t`画面` }, left(library) && library, left(pick) && pick, latest && wear, artStyle] : [artStyle],
+      [{ header: t`故事` }, left(entries.onward) && entries.onward, touch && left(entries.branch) && entries.branch, entries.fork, entries.back, entries.checkVars, entries.floor, entries.hide, entries.hideBefore, entries.export, ...factLines],
     )
     popMenu(button, entries.remove ? [...list, ...(list.length ? ['-'] : []), entries.remove] : list, { sheet: true, tiles, left: !isUser || !touch })
   }
@@ -5311,7 +5486,8 @@ function frameContextFor(chat, node) {
     card: { avatar: card?.hasAvatar ? `${location.origin}/api/cards/${chat.cardId}/avatar${info?.avatarKey ? `?fk=${info.avatarKey}` : ''}` : '' },
     persona: { description: info?.persona?.description ?? '' },
     // The card's pictures by name and the key they open with (CicaTavern.assetUrl, web/shared/frame-assets.js).
-    assets: info?.assets ? { ...info.assets, key: info.avatarKey ?? '' } : null,
+    // 卡的画风 (plans/37): the styles shown at this message (shared/art-styles.js stylesOn), for the frame to pick its pictures.
+    assets: info?.assets ? { ...info.assets, key: info.avatarKey ?? '', ...(info.assets.artStyles ? { shown: stylesOn(chat.path.slice(0, index + 1), info.assets.artStyles) } : {}) } : null,
     // 游戏规则: the player's sheet as the 游戏菜单 shows it, for the card's pages to show (CicaTavern.sheet()); null with the rules off.
     sheet: frameSheetFor(chat),
     // The card's 卡片界面代码 (@frame-ui), by address, for a frame whose HTML asks for it (render.js frameDocument).
@@ -5329,6 +5505,8 @@ function frameContextFor(chat, node) {
       // A tag the thinking only names is no block for a page that looks for one in the raw message (quietMentions).
       const out = { message_id: i, name: n.role === 'user' ? chat.names.user : chat.names.char, role: n.role, message: quietMentions(n.raw ?? n.text ?? '') }
       if (withState.has(i)) out.state = n.state ?? {}
+      // 隐藏楼层: SillyTavern's is_hidden / is_system for a script that leaves hidden floors out.
+      if (n.hidden) out.hidden = true
       return out
     }),
     storage: storedFrameStorage(chat.cardId),
@@ -5351,6 +5529,23 @@ function frameContextFor(chat, node) {
 }
 
 /** The books a chat's card frames see by name, the app's global variables and the player's description. */
+/** 卡的画风 (plans/37): the open chat's card has more than one (its frame-info lists them). */
+const hasArtStyles = chat => (ui.frameInfo?.chatId === chat?.id ? ui.frameInfo.assets?.artStyles?.styles?.length ?? 0 : 0) > 1
+
+/** 换画风… (web/art-style.js), loaded when first opened. */
+const openArtStyleOf = guard(async chat => {
+  const { openArtStyle } = await import('/art-style.js')
+  await openArtStyle({ api, el, toast, guard, images: ui.frameInfo?.chatId === chat.id ? ui.frameInfo.assets?.images ?? [] : [], saved: artStyleSaved }, chat)
+})
+
+/** A chat's styles changed (换画风…, the library's 画风 switch): its path again, then whatever shows pictures. */
+async function artStyleSaved(chatId) {
+  const view = await api(`/api/chats/${chatId}`)
+  if (ui.chat?.id !== chatId) return
+  ui.chat.path = view.path
+  vnUi.artStyleChanged(chatId)
+}
+
 async function loadFrameInfo(chatId) {
   // Asked once per chat, even when it fails: frames then see no book names.
   ui.frameInfo = { chatId }
@@ -5667,8 +5862,18 @@ async function runFrameSlash(command, context = {}) {
         case 'popup':
           await slashDialog({ text, buttons: [t`好`] })
           return ''
+        // The player's own (a 快捷回复, the input box): opens on what they answered last time to the same question, says
+        // the latest floor (a command about floors needs it), and a number moves with − + and the arrow keys.
         case 'input': {
-          const answer = await slashDialog({ text, input: String(named.default ?? ''), buttons: [t`取消`, t`确定`] })
+          const asked = String(named.default ?? '')
+          const prior = context.player ? inputAnswers.get(text) : undefined
+          const start = prior ?? asked
+          const answer = await slashDialog({
+            text, input: start, buttons: [t`取消`, t`确定`],
+            number: /^\d+$/.test(start.trim()),
+            note: context.player && ui.chat ? [t`最新一层是 #${ui.chat.path.length - 1}`, prior !== undefined && prior !== asked ? t`已填上次的回答` : ''].filter(Boolean).join(t` · `) : '',
+          })
+          if (answer?.button === 1 && context.player) keepInputAnswer(text, answer.input)
           return answer?.button === 1 ? answer.input : ''
         }
         case 'buttons': {
@@ -5692,15 +5897,6 @@ async function runFrameSlash(command, context = {}) {
   return output
 }
 
-/** `3`, `2-4`, `1 3 5`: floor numbers, at most a thousand. */
-function floorsOf(text) {
-  const ids = []
-  for (const [, from, to] of String(text).matchAll(/(\d+)(?:\s*-\s*(\d+))?/g)) {
-    for (let id = Number(from); id <= Math.min(Number(to ?? from), Number(from) + 1000); id++) ids.push(id)
-  }
-  return ids
-}
-
 /**
  * /hide, /unhide: the rounds those floors are in, as 隐藏这一轮 does (a player's message goes with its reply), in one
  * request. Rounds before the last compaction are left as they are (the model reads the archive for them), and counted.
@@ -5708,26 +5904,41 @@ function floorsOf(text) {
 async function hideFloors(ids, hidden) {
   const chat = ui.chat
   if (!chat || ui.generating) throw new Error(t`正在生成，稍后再试`)
-  const compactedAt = chat.path.findLastIndex(node => node.compaction)
-  const replies = new Set()
-  let skipped = 0
-  for (const id of ids) {
-    const node = chat.path[id]
-    const at = node?.role === 'user' ? id + 1 : id
-    const reply = chat.path[at]
-    if (reply?.role !== 'assistant' || reply.id === 'root' || reply.compaction || Boolean(reply.hidden) === hidden) continue
-    if (at < compactedAt) {
-      skipped += 1
-      continue
-    }
-    replies.add(reply.id)
-  }
-  if (replies.size) {
-    const view = await api(`/api/chats/${chat.id}/hide`, { method: 'POST', body: { nodeIds: [...replies], hidden } })
+  const { replies, skipped } = roundsOf(chat.path, ids, hidden)
+  if (replies.length) {
+    const view = await api(`/api/chats/${chat.id}/hide`, { method: 'POST', body: { nodeIds: replies, hidden } })
     if (stillOpen(chat.id)) setChat(view)
   }
-  return { changed: replies.size, skipped }
+  return { changed: replies.length, skipped }
 }
+
+/**
+ * 隐藏楼层 (web/hide-floors.js, loaded when first opened): 只留最近 N 层, a span, or all back, for the open chat.
+ * `options`: what it opens on ({ mode, keep, span }), else this chat's last 只留最近, else the last anywhere.
+ */
+const openHideFloors = guard(async (options = {}) => {
+  const chat = ui.chat
+  if (!chat) throw new Error(t`先打开一个对话`)
+  if (ui.generating) throw new Error(t`正在生成，稍后再试`)
+  const { openHideFloors: open } = await import('/hide-floors.js').catch(() => {
+    throw Object.assign(new Error(t`隐藏楼层窗口要重启后台服务后才能用：关掉所有窗口等一分钟，再从桌面图标打开。现在可以先在输入框里打 /hideold 10。`), { status: 404 })
+  })
+  open({
+    el, chat, lastKeep: ui.settings?.hideKeep ?? null, ...options,
+    apply: async ({ nodeIds, hidden, keep }) => {
+      if (ui.generating) throw new Error(t`正在生成，稍后再试`)
+      const back = rememberPlace()
+      const view = await api(`/api/chats/${chat.id}/hide`, { method: 'POST', body: { nodeIds, hidden, ...(keep === undefined ? {} : { keep }) } })
+      if (keep !== undefined && ui.settings) ui.settings.hideKeep = keep
+      if (stillOpen(chat.id)) {
+        setChat(view)
+        back()
+      }
+    },
+    done: text => toast(text, 5000),
+    failed: error => toast(error.message, 6000),
+  })
+})
 
 /** What /hide and /unhide did, said to the player who typed them. */
 function hiddenNote({ changed, skipped }, hidden) {
@@ -5748,6 +5959,8 @@ const playerCommand = text => PLAYER_COMMANDS.has(/^\/([^\s|]+)/.exec(text)?.[1]
 /** A command of the player's own (the input box, a 快捷回复): never asked about, as a card's would be. */
 async function runPlayerSlash(text, writers = []) {
   if (!ui.chat) throw new Error(t`先打开一个对话`)
+  // `/hideold` with no number: the 隐藏楼层 window, on the number used last.
+  if (/^\/hideold\s*$/i.test(text.trim())) return openHideFloors()
   // Commands plugins put in the input box: only when the player trusts all of them (send checks), and marked as all of
   // theirs (第十三次复核 R2).
   await runFrameSlash(text, { card: ui.chat.cardId, player: true, ...(writers.length ? { writers } : {}) })
@@ -5790,12 +6003,66 @@ function skipSlash(name) {
 }
 
 /** /popup, /input, /buttons: a small dialog; resolves to { button, input } (the button's index), or null when closed. */
-function slashDialog({ text, input = null, buttons }) {
+// /input's answers to the player's own questions, by the question: the next time opens on them (this device, the last 50).
+const INPUT_ANSWERS_KEY = 'cicatavern.inputAnswers'
+const inputAnswers = new Map((() => {
+  try {
+    const kept = JSON.parse(localStorage.getItem(INPUT_ANSWERS_KEY))
+    return Array.isArray(kept) ? kept.filter(pair => Array.isArray(pair) && pair.every(part => typeof part === 'string')) : []
+  } catch {
+    return []
+  }
+})())
+
+function keepInputAnswer(question, answer) {
+  inputAnswers.delete(question)
+  inputAnswers.set(question, String(answer).slice(0, 2000))
+  try {
+    localStorage.setItem(INPUT_ANSWERS_KEY, JSON.stringify([...inputAnswers].slice(-50)))
+  } catch {
+    // Private mode: for this page only.
+  }
+}
+
+/**
+ * A question of a script's (/popup, /input, /buttons): `buttons` in a row, the last the one Enter presses in the
+ * field. `number`: the field holds a whole number, moved with − +, ↑ ↓ (Shift: ten) and the wheel. `note`: a line
+ * under the field.
+ */
+function slashDialog({ text, input = null, buttons, number = false, note = '' }) {
   return new Promise(resolve => {
-    const field = input === null ? null : el('input', { type: 'text', value: input })
+    const field = input === null ? null : el('input', { type: 'text', value: input, ...(number ? { inputmode: 'numeric', class: 'hf-number' } : {}) })
+    const step = by => {
+      field.value = String(Math.max(0, (Number.parseInt(field.value, 10) || 0) + by))
+      field.focus()
+    }
+    field?.addEventListener('keydown', event => {
+      if (event.key === 'Enter' && !event.isComposing) {
+        event.preventDefault()
+        finish({ button: buttons.length - 1, input: field.value })
+      } else if (number && (event.key === 'ArrowUp' || event.key === 'ArrowDown')) {
+        event.preventDefault()
+        step((event.key === 'ArrowUp' ? 1 : -1) * (event.shiftKey ? 10 : 1))
+      }
+    })
+    if (number) {
+      field.addEventListener('wheel', event => {
+        if (document.activeElement !== field) return
+        event.preventDefault()
+        step(event.deltaY < 0 ? 1 : -1)
+      }, { passive: false })
+    }
+    const fieldRow = !field ? null : number
+      ? el('div', { class: 'hf-stepper slash-dialog-stepper' }, [
+          el('button', { type: 'button', class: 'btn hf-step', text: '−', 'aria-label': t`减一`, onclick: () => step(-1) }),
+          field,
+          el('button', { type: 'button', class: 'btn hf-step', text: '+', 'aria-label': t`加一`, onclick: () => step(1) }),
+        ])
+      : field
     const dialog = el('dialog', { class: 'dialog slash-dialog' }, [
       el('p', { text }),
-      field,
+      fieldRow,
+      note ? el('p', { class: 'slash-dialog-note', text: note }) : null,
       el('div', { class: 'row slash-dialog-actions' }, buttons.map((label, index) => el('button', {
         type: 'button',
         class: index === buttons.length - 1 ? 'btn primary' : 'btn',
@@ -5816,6 +6083,7 @@ function slashDialog({ text, input = null, buttons }) {
     document.body.append(dialog)
     dialog.showModal()
     field?.focus()
+    field?.select()
   })
 }
 
@@ -6303,9 +6571,14 @@ const frameHandlers = {
   // Tavern Helper's audio calls from a frame: the page's player for card scripts.
   audio: args => cardAudio(args),
   // injectPrompts / uninjectPrompts in a frame: kept on the chat for its next turns (server/injections.mjs).
-  async inject({ prompts, once, uninject }) {
+  // Each kept with whose it is, from the frame's owner (never what its script says): a plugin turned off or uninstalled
+  // takes its own out of every chat (server/injections.mjs dropInjections).
+  async inject({ prompts, once, uninject }, context = {}) {
     if (!ui.chat) throw new Error(t`没有打开的对话`)
-    await api(`/api/chats/${ui.chat.id}/injections`, { method: 'POST', body: Array.isArray(uninject) ? { uninject } : { prompts, once: once === true } })
+    const owner = String(context?.card ?? '')
+    const card = owner || context?.cardId || ui.chat.cardId
+    const from = /^(plugin|preset|global):/.test(owner) ? owner : card ? `card:${card}` : null
+    await api(`/api/chats/${ui.chat.id}/injections`, { method: 'POST', body: Array.isArray(uninject) ? { uninject } : { prompts, once: once === true, ...(from ? { from } : {}) } })
   },
   // A script frame of 脚本按钮 has something to show, or nothing more (web/card-scripts.js).
   scriptView: (view, context) => cardScriptsUi?.scriptView(view, context),
@@ -8789,6 +9062,10 @@ function layOutSettings({ form, card, providers, presets }) {
       },
     },
     {
+      id: 'sync', title: t`多端同步`, look: 'shared', action: () => openSync(),
+      summary: () => (syncWaiting ? t`有 ${syncWaiting} 处两边不一样，等你决定` : t`同一个局域网里的电脑、Mac、手机自动保持一致，可以勾选同步什么`),
+    },
+    {
       id: 'backup', title: t`备份与换设备`, look: 'shared', action: () => openBackup(),
       summary: () => t`把角色卡、对话、配图和设置打包成一个文件，换设备时导入。可以只勾一部分`,
     },
@@ -8840,7 +9117,7 @@ function layOutSettings({ form, card, providers, presets }) {
     { id: 'books', title: t`世界书与状态`, icon: MENU_ICONS.book, rows: ['scan', 'manage-books', cardRow, 'books'] },
     { id: 'link', title: t`连接`, icon: MENU_ICONS.link, rows: ['network', 'access'] },
     { id: 'workshop', title: t`创意工坊`, icon: MENU_ICONS.workshop, rows: ['workshop-open', 'workshop'] },
-    { id: 'more', title: t`更多`, icon: MENU_ICONS.tools, rows: ['plugins', 'backup','storage', 'reading', 'background', 'interface', 'update', 'privacy', 'errors', 'perf', 'shortcut', 'start-menu', 'show-prompt', 'rebuild-prompt', 'stop-server'] },
+    { id: 'more', title: t`更多`, icon: MENU_ICONS.tools, rows: ['plugins', 'sync', 'backup', 'storage', 'reading', 'background', 'interface', 'update', 'privacy', 'errors', 'perf', 'shortcut', 'start-menu', 'show-prompt', 'rebuild-prompt', 'stop-server'] },
   ]
   settingsMenu.mount({
     panels,
@@ -8920,10 +9197,11 @@ const saveSettings = guard(async () => {
 /**
  * The persona's name and the writing language default to Chinese words, which
  * are for the model. On an English page such a field shows empty with the
- * English as its hint; saving it empty keeps the default.
+ * English as its hint; saving it empty keeps the default. A Chinese page
+ * (繁體中文 too) shows the words themselves.
  */
 function showDefaultAsHint(input, value, shown) {
-  if (lang === 'zh') return
+  if (lang !== 'en') return
   input.placeholder = shown
   if (input.value === value) input.value = ''
 }
@@ -8933,10 +9211,11 @@ function showDefaultAsHint(input, value, shown) {
 const OTHER_LANGUAGE_NAME = lang === 'en' ? zh`界面语言` : 'Interface language'
 
 function fillInterfaceLanguage(form) {
-  const system = pickLanguage('', navigator.languages ?? []) === 'en' ? 'English' : t`简体中文`
+  const system = { en: 'English', 'zh-Hant': zh`繁體中文` }[pickLanguage('', navigator.languages ?? [])] ?? t`简体中文`
   form.uiLanguage.replaceChildren(
     el('option', { value: 'auto', text: t`跟随系统（${system}）` }),
     el('option', { value: 'zh', lang: 'zh-CN', text: zh`简体中文` }),
+    el('option', { value: 'zh-Hant', lang: 'zh-TW', text: zh`繁體中文` }),
     el('option', { value: 'en', lang: 'en', text: 'English' }),
   )
   form.uiLanguage.value = ui.settings.uiLanguage ?? 'auto'
@@ -9069,6 +9348,10 @@ function holdPresence() {
       }
     })()
     if (change?.type === 'changed') noteChange(change)
+    if (change?.type === 'sync') {
+      if (change.what === 'paired') syncPaired = true
+      noteSync(change)
+    }
   }
   // Back after the stream was cut (the server restarted, the phone slept): what changed meanwhile was not heard.
   let opened = false
@@ -9195,10 +9478,10 @@ const mediaUi = initMedia({
     vnHooks.wearChanged?.(chatId)
   }),
   // 存为 CG: the visual novel's list of the card's CG follows.
-  onCgs: (cardId, groups) => vnHooks.cgsChanged?.(cardId, groups),
+  onCgs: (cardId, groups, artStyles) => vnHooks.cgsChanged?.(cardId, groups, artStyles),
 })
 
-const historyUi = initHistory({ el, getChat: () => ui.chat, settleScroll })
+const historyUi = initHistory({ el, getChat: () => ui.chat, settleScroll, unfold })
 const vnUi = initVn({
   api, el, toast, guard, renderStory, perf,
   openGuide: () => openGuide(),
@@ -9326,6 +9609,8 @@ const vnUi = initVn({
   keepCg: (chat, node, image) => mediaUi.keepCg(chat, node, image),
   hasWardrobe: () => mediaUi.hasWardrobe(),
   openWear: () => mediaUi.openWear(),
+  // 卡的画风: the library's 画风 switch kept a choice in the chat.
+  onArtStyle: chatId => artStyleSaved(chatId),
   editPicturePrompt: (node, image, chatId) => mediaUi.editPrompt(chatId, node, image),
   setScreenFull: on => android?.setFullscreen?.(on),
   memoryOn: () => Boolean(ui.settings?.memory?.enabled),
@@ -9434,7 +9719,10 @@ const markSettings = () => {
 const updateUi = initUpdate({ api, el, toast, guard, android, onChange: () => {
   settingsMenu?.refresh()
   markSettings()
-}, isGenerating: () => ui.generating, openNotes: () => whatsNewUi.open() })
+}, isGenerating: () => ui.generating, openNotes: () => whatsNewUi.open(), openPage: guard(async () => {
+  await openSettings()
+  settingsMenu.show('update')
+}) })
 
 // 工坊 (web/workshop.js): what it installed shows in the lists, and a window of that kind left open underneath reads again.
 // 发布到工坊 (web/workshop-publish.js): a card from its ⋯, a content pack from 工坊 → 我的发布.
@@ -9442,20 +9730,31 @@ const publishUi = initPublish({ api, el, toast, guard, openAccount: () => worksh
 // 外观库 (web/card-check.js) asks for these by an event: it has neither window of its own.
 addEventListener('cicatavern:publish', event => publishUi.open({ type: event.detail.type, localId: event.detail.localId }))
 addEventListener('cicatavern:workshop', event => workshopUi.open({ type: event.detail.type }))
-const workshopDot = { follow: false, updates: false, creator: false }
+// How many of each there are (workshop.js setDot): the same numbers as on the window's own tabs and 小喇叭.
+const workshopDot = { updates: 0, follow: 0, notices: 0, creator: 0 }
 function showWorkshopDot() {
-  const on = workshopDot.follow || workshopDot.updates || workshopDot.creator
-  $('workshop-open').classList.toggle('has-dot', on)
-  $('workshop-open').title = on ? t`创意工坊：有新内容或可以更新的条目` : t`别人分享的角色卡、插件和内容包：浏览、安装、更新，也能发布自己的`
+  // The button's title says why its dot is on (and its name, for the ear).
+  const why = [
+    workshopDot.updates ? t`${workshopDot.updates} 个有更新` : '',
+    workshopDot.follow ? t`关注的作者有新作` : '',
+    workshopDot.notices ? t`有未读通知` : '',
+    workshopDot.creator ? t`有新的等级或成就` : '',
+  ].filter(Boolean)
+  const button = $('workshop-open')
+  button.classList.toggle('has-dot', why.length > 0)
+  button.title = why.length ? t`工坊：${why.join(t`、`)}` : t`别人分享的角色卡、插件和内容包：浏览、安装、更新，也能发布自己的`
+  if (why.length) button.setAttribute('aria-label', t`创意工坊：${why.join(t`、`)}`)
+  else button.removeAttribute('aria-label')
 }
 const workshopUi = initWorkshop({
   api, el, toast, guard,
   // The trust of what it installed (render.js regexTrust): taken back when one is named malicious.
   trust: regexTrust,
-  // A dot on 创意工坊: 关注的作者有新作 (plans/19 十.1), or something installed from it has a newer version.
-  // Or (`creator`) a level or achievement of mine not yet seen in 我的发布 (plans/19 第十三节 5).
-  onDot: (on, kind = 'follow') => {
-    workshopDot[kind === 'creator' ? 'creator' : 'follow'] = on
+  // A dot on 创意工坊, by what lights it: 'updates' (something installed has a newer version), 'follow' (关注的作者有新作,
+  // plans/19 十.1), 'creator' (a level or achievement of mine not yet seen, plans/19 第十三节 5), 'notices' (unread, as
+  // last read with the window open: nothing asked to know it otherwise).
+  onDot: (count, kind) => {
+    workshopDot[kind] = count
     showWorkshopDot()
   },
   saveFile: (name, text, message) => saveFile(name, text, message),
@@ -9484,8 +9783,6 @@ const workshopUi = initWorkshop({
     const before = JSON.stringify([...ui.workshopCards, ...ui.workshopSame])
     ui.workshopCards = new Map(items.filter(item => item.type === 'card').map(item => [item.localId, { id: item.id, status: item.status, revoked: item.revoked?.reason ?? null }]))
     ui.workshopSame = new Map(same.map(match => [match.cardId, match]))
-    workshopDot.updates = items.some(item => item.status === 'update' && !item.revoked)
-    showWorkshopDot()
     if (JSON.stringify([...ui.workshopCards, ...ui.workshopSame]) !== before) renderCards()
   },
   async onInstalled(types) {
@@ -10311,7 +10608,7 @@ function bind() {
   $('open-gallery').addEventListener('click', () => openGallery())
   $('forge-open').addEventListener('click', () => forgeUi.open())
   // 工坊 (web/workshop.js): the button under 创作角色卡, and 从工坊找 in the preset, worldbook, regex and style windows.
-  $('workshop-open').addEventListener('click', () => workshopUi.open())
+  $('workshop-open').addEventListener('click', () => workshopUi.openLit())
   for (const button of document.querySelectorAll('[data-workshop]')) button.addEventListener('click', () => workshopUi.open({ type: button.dataset.workshop === 'persona' ? 'style' : button.dataset.workshop }))
   $('novel-vn-open').addEventListener('click', () => novelVnUi.openImport())
   // A card being written when the page loaded (closed, reloaded, another device started it): its chip.

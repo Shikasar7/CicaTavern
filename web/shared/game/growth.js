@@ -483,11 +483,20 @@ export function bigsOwed(who, book) {
   return Math.max(0, (who.bigs ?? 0) - (who.perks ?? []).filter(key => isBig(book, key)).length - (who.bigSkips ?? 0))
 }
 
-/** What one may take now: not had already, and what it asks for is had. `big`: of the 大天赋, or of the rest. */
-const open = (who, book, big = false) => perkPool(book).filter(perk => Boolean(perk.big) === big && !(who.perks ?? []).includes(perk.key) && (!perk.needs || (who.perks ?? []).includes(perk.needs)))
+/**
+ * A 天赋 that does nothing but help with 检定 (and teaches no skill): only the player rolls those, so on one of the
+ * party it would do nothing (用户反馈 2026-12-09：同伴、魔宠抽到加检定的天赋，等于白拿).
+ */
+export const checksOnly = perk => !perk.skill && (perk.effects ?? []).length > 0 && perk.effects.every(effect => effect.id === 'check')
 
-/** Whether one may take this 天赋 now. */
-export const canTake = (who, book, key) => (isBig(book, key) ? bigsOwed(who, book) > 0 && open(who, book, true).some(perk => perk.key === key) : perksOwed(who, book) > 0 && open(who, book).some(perk => perk.key === key))
+/**
+ * What one may take now: not had already, and what it asks for is had. `big`: of the 大天赋, or of the rest.
+ * `rolls`: whether they are the player, who rolls the 检定; one of the party is not offered a 天赋 that only helps with those.
+ */
+const open = (who, book, big = false, rolls = true) => perkPool(book).filter(perk => Boolean(perk.big) === big && !(who.perks ?? []).includes(perk.key) && (!perk.needs || (who.perks ?? []).includes(perk.needs)) && (rolls || !checksOnly(perk)))
+
+/** Whether one may take this 天赋 now. `rolls`: as for `open`, false for one of the party. */
+export const canTake = (who, book, key, { rolls = true } = {}) => (isBig(book, key) ? bigsOwed(who, book) > 0 && open(who, book, true, rolls).some(perk => perk.key === key) : perksOwed(who, book) > 0 && open(who, book, false, rolls).some(perk => perk.key === key))
 
 const shuffled = (list, random) => {
   const out = list.slice()
@@ -502,12 +511,12 @@ const shuffled = (list, random) => {
  * The three put before one who has a 天赋 to choose: the same three however often the story is gone back over.
  * The card's own come first, with one of every card's among them where there is room, so a build is never only the card's.
  */
-export function perkOffer(who, book, seed, big = false) {
+export function perkOffer(who, book, seed, big = false, { rolls = true } = {}) {
   if (!(big ? bigsOwed(who, book) : perksOwed(who, book))) return []
   // Each kind is drawn by how many of its own kind were chosen: taking a 大天赋 does not shuffle the other three.
   const chosen = (who.perks ?? []).filter(key => isBig(book, key) === big).length + ((big ? who.bigSkips : who.perkSkips) ?? 0)
   const random = randomFrom(seedOf(big ? 'big' : 'perk', String(seed), String(who.name ?? ''), String(chosen)))
-  const all = open(who, book, big)
+  const all = open(who, book, big, rolls)
   const own = shuffled(all.filter(perk => perk.own), random)
   const plain = shuffled(all.filter(perk => !perk.own), random)
   const fromCard = own.slice(0, plain.length ? 2 : 3)
@@ -525,9 +534,9 @@ function leaning(perk) {
   return Object.entries(tally).sort((a, b) => b[1] - a[1])[0]?.[0] ?? 'body'
 }
 
-/** The 天赋 chosen for one who does not choose: what suits what they are best at, the card's own before the rest. */
+/** The 天赋 chosen for one of the party who does not choose: what suits what they are best at, the card's own before the rest. */
 export function perkFor(who, book, big = false) {
-  const all = open(who, book, big)
+  const all = open(who, book, big, false)
   if (!all.length) return null
   const best = ATTRIBUTE_IDS.slice().sort((a, b) => (who.attributes?.[b] ?? 10) - (who.attributes?.[a] ?? 10))
   for (const attribute of best) {

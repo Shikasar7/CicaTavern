@@ -12,7 +12,7 @@ import { IFRAME_EVENTS, MVU_EVENTS, TAVERN_EVENTS, olderLorebooks } from './shar
 import { frameData, frameIdb } from './frame-idb.js'
 import { FACE_NAMES, frameAssets } from './shared/frame-assets.js'
 import { LIBRARY_TESTS } from './shared/frame-libraries.js'
-import { matchScene, normalizePlace, placeKeys } from './shared/vn.js'
+import { matchScene, normalizePlace, partOfDay, placeKeys, timedPlace } from './shared/vn.js'
 
 const STORAGE_KEY = 'agent-tavern:frame-storage'
 const VARS_KEY = 'agent-tavern:th-vars'
@@ -526,6 +526,8 @@ export function frameShim(ctx, { indexedDb = false } = {}) {
 export const FRAME_ASSETS_SOURCE = `((index, where) => {
 ${normalizePlace.toString()}
 const placeKeys = ${placeKeys.toString()}
+${partOfDay.toString()}
+${timedPlace.toString()}
 ${matchScene.toString()}
 return (${frameAssets.toString()})(index, where, { normalize: normalizePlace, match: matchScene, faces: ${JSON.stringify(FACE_NAMES).replace(/</g, '\\u003c')} })
 })`
@@ -1000,7 +1002,7 @@ function shimMain(ctx, makeFetch, olderLorebooks, indexedDb, makeAssets) {
         }
         ctx.messages = [...byId.values()].sort((a, b) => a.message_id - b.message_id)
         chat.length = 0
-        for (const m of ctx.messages) chat[m.message_id] = { name: m.name, is_user: m.role === 'user', is_system: false, mes: m.message }
+        for (const m of ctx.messages) chat[m.message_id] = { name: m.name, is_user: m.role === 'user', is_system: Boolean(m.hidden), mes: m.message }
       }
       ctx.vars.latest = fresh.latest && typeof fresh.latest === 'object' ? fresh.latest : {}
       if (ctx.messageId === ctx.lastId) ctx.vars.message = ctx.vars.latest
@@ -1424,7 +1426,7 @@ function shimMain(ctx, makeFetch, olderLorebooks, indexedDb, makeAssets) {
     message_id: m.message_id,
     name: m.name,
     role: m.role,
-    is_hidden: false,
+    is_hidden: Boolean(m.hidden),
     message: m.message,
     data: clone(messageVars.get(m.message_id) || mvuShape(m.state)),
     extra: {},
@@ -1923,7 +1925,7 @@ function shimMain(ctx, makeFetch, olderLorebooks, indexedDb, makeAssets) {
   }
   // Floor ids as indexes, as SillyTavern's chat array has them (floors not handed to this frame stay empty).
   const chat = []
-  for (const m of ctx.messages || []) chat[m.message_id] = { name: m.name, is_user: m.role === 'user', is_system: false, mes: m.message }
+  for (const m of ctx.messages || []) chat[m.message_id] = { name: m.name, is_user: m.role === 'user', is_system: Boolean(m.hidden), mes: m.message }
 
   // The player's message a card added (createChatMessages): SillyTavern puts it at the end of the chat, a floor of its
   // own with the latest floor's variables; here it waits in the input box until the card's /trigger sends it as the
@@ -2414,15 +2416,15 @@ function shimMain(ctx, makeFetch, olderLorebooks, indexedDb, makeAssets) {
   // Which app this is, for cards that want to know; no Tavern Helper version is claimed (it would promise all of it).
   // `openSlab`: the card's own button for the 随身册 (养成) → whether it was opened; only right after a click in the frame.
   // `assetUrl` / `assetIndex`: the card's 立绘, 表情, 场景, CG and 界面图 by name, as addresses this frame may load (shared/frame-assets.js).
-  const assets = makeAssets ? makeAssets(ctx.assets, { origin: ctx.appOrigin || '', cardId: ctx.cardId || '', key: (ctx.assets && ctx.assets.key) || '', avatar: (ctx.card && ctx.card.avatar) || '' }) : null
+  const assets = makeAssets ? makeAssets(ctx.assets, { origin: ctx.appOrigin || '', cardId: ctx.cardId || '', key: (ctx.assets && ctx.assets.key) || '', avatar: (ctx.card && ctx.card.avatar) || '', style: (ctx.assets && ctx.assets.shown) || null }) : null
   // The CicaTavern object, one line a member: what the 创作者工具包 publishes as api/cicatavern.md (scripts/creator-kit-spec.mjs
   // reads the @api lines; test/workshop-kit-spec.test.mjs keeps them and the object below one). Each line:
   //   @api <name> | <signature> | <who may call it: 卡 (a card's frames), 插件 (a plugin's), 都可以> | <what it does>
   // @api compat | CicaTavern.compat → { app, target, functions } | 都可以 | 这是哪个应用；target 写明只兼容酒馆助手 4.x 的一部分；functions 是这里有的酒馆助手函数名
   // @api openSlab | CicaTavern.openSlab() → Promise<boolean> | 卡 | 打开卡的随身册（养成）；只在玩家刚在这个框架里点过之后有效，返回打开了没有
   // @api spar | CicaTavern.spar(name, { practice?, tier? }) → Promise<{ ok, error? }> | 卡 | 和卡的敌人图鉴里叫 name 的那个切磋；practice 为 true 是试招（不记结果，要先在框架里点一下）；tier 是 'normal'、'elite'（默认）或 'boss'；不会抛错
-  // @api assetUrl | CicaTavern.assetUrl(ask) → string | 卡 | 卡自己的一张图的地址，没有就是空字符串。ask 是 { sprite, expression?, outfit? }、{ scene }、{ cg, index? }、{ image }、{ avatar: true } 之一；只给一个字符串时先找人物的立绘、再找场景
-  // @api assetIndex | CicaTavern.assetIndex() → { avatar, characters, scenes, cgs, images } | 卡 | 卡的全部图，按人物、场景、CG、界面图列出地址，给人物志、地图、CG 画廊用
+  // @api assetUrl | CicaTavern.assetUrl(ask) → string | 卡 | 卡自己的一张图的地址，没有就是空字符串。ask 是 { sprite, expression?, outfit? }、{ scene }、{ cg, index? }、{ image }、{ avatar: true } 之一；只给一个字符串时先找人物的立绘、再找场景。卡有几种画风时，立绘和 CG 按这一条消息上的画风给（这种画风没有的退回默认那张）
+  // @api assetIndex | CicaTavern.assetIndex() → { avatar, characters, scenes, cgs, images, style, styles } | 卡 | 卡的全部图，按人物、场景、CG、界面图列出地址，给人物志、地图、CG 画廊用；卡有几种画风时 style 是这一条消息上整体用的画风 id，styles 是卡的画风（id、name、note、samples 例图地址），立绘和 CG 都按这条消息上的画风给
   // @api frameUi | CicaTavern.frameUi → boolean | 卡 | 应用有没有把卡片界面代码（标题为 @frame-ui 的世界书条目）放进这个框架；为 true 时卡自己不用再读那个条目
   // @api sheet | CicaTavern.sheet() → object 或 null | 卡 | 玩家的角色表（等级、属性、技能、装备、队伍、钱），和游戏菜单里看到的一样，每次给一份拷贝；卡没开游戏规则时是 null。只读：要改就改卡的变量
   // @api onSheet | CicaTavern.onSheet(fn) → stop() | 卡 | 角色表每次变了就调用 fn；返回的函数用来停止

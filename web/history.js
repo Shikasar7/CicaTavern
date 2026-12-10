@@ -14,7 +14,7 @@ const RECENT = 10 // rounds spread out at a time
 const LEAD = 0.5 // of them above the top of the view, the rest below
 const REFLOW_MS = 400
 
-export function initHistory({ el, getChat, settleScroll }) {
+export function initHistory({ el, getChat, settleScroll, unfold = () => {} }) {
   const box = $('transcript')
   const rail = $('rail')
   const track = rail.querySelector('.rail-track')
@@ -125,8 +125,12 @@ export function initHistory({ el, getChat, settleScroll }) {
   const roundAt = n => state.rounds.find(r => r.n === n)
 
   // ─── Geometry ─────────────────────────────────────────────────────
+  // A round folded away with others hidden (app.js foldHidden) is where its bar is.
+  const topOf = article => (article.classList.contains('fold-away') ? box.querySelector(`.hidden-fold[data-fold="${CSS.escape(article.dataset.fold ?? '')}"]`)?.offsetTop ?? article.offsetTop : article.offsetTop)
+  const hiddenRound = round => round.nodes.some(article => article.classList.contains('hidden-round'))
+
   function measure() {
-    for (const round of state.rounds) round.top = round.nodes[0].offsetTop
+    for (const round of state.rounds) round.top = topOf(round.nodes[0])
     state.height = box.scrollHeight
     state.stops = scale()
   }
@@ -241,11 +245,12 @@ export function initHistory({ el, getChat, settleScroll }) {
     rail.parentElement.classList.toggle('railed', !rail.hidden)
     if (rail.hidden) return
     // Kept while the rounds are the same, so a tick glides when the rail unfolds.
-    const key = state.rounds.map(round => round.n).join()
+    // A hidden round's tick greyed (隐藏楼层).
+    const key = state.rounds.map(round => `${round.n}${hiddenRound(round) ? 'h' : ''}`).join()
     if (ticks.dataset.key !== key) {
       ticks.dataset.key = key
       const decade = state.rounds.length > 24
-      ticks.replaceChildren(...state.rounds.map(round => el('i', { class: `tick${decade && round.n % 10 === 0 ? ' decade' : ''}`, 'data-n': round.n })))
+      ticks.replaceChildren(...state.rounds.map(round => el('i', { class: `tick${decade && round.n % 10 === 0 ? ' decade' : ''}${hiddenRound(round) ? ' hidden-tick' : ''}`, 'data-n': round.n })))
     }
     settleWindow()
     placeTicks()
@@ -361,6 +366,8 @@ export function initHistory({ el, getChat, settleScroll }) {
   function jumpTo(n, { terms = [] } = {}) {
     const round = roundAt(n)
     if (!round) return
+    // Behind the bar of hidden rounds: opened first.
+    if (round.nodes[0].classList.contains('fold-away')) unfold(round.nodes[0])
     measure()
     const target = Math.max(0, round.top - 12)
     const far = Math.abs(target - box.scrollTop) > box.clientHeight * LONG_JUMP

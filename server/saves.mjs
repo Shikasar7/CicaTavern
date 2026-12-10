@@ -13,7 +13,7 @@ import { httpError, readJsonFile, writeJson } from './store.mjs'
 import { msg } from './i18n.mjs'
 
 export const SAVE_SLOTS = 18
-const AUTO_KEEP = 10
+export const AUTO_KEEP = 10
 const MAX_PICTURE = 2 * 1024 * 1024
 const PICTURE = /^[\w-]{1,64}\.(jpg|png|webp)$/
 const TYPES = { jpg: 'image/jpeg', png: 'image/png', webp: 'image/webp' }

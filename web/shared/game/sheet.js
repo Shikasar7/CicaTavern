@@ -3,12 +3,13 @@
 // one in `node.game`, as it keeps `state`, so branches, rollbacks and saves need nothing of their own.
 // Only the rules write it, and only when a reply is made; the model and a card's scripts cannot reach it.
 import { bagChanged, bagItems, cleanBindings, numberAt, numberWrite, partyRows, questsAt } from './bindings.js'
-import { DEFAULT_SKILLS, SKILLS, cleanAdds, cleanFoeAdds, cleanHolds, cleanSkillHold, cleanTune, skillKindOf } from './battle.js'
+import { DEFAULT_SKILLS, HOLD_KINDS, HOLD_KIND_IDS, QTE_TYPES, SKILLS, cleanAdds, cleanFoeAdds, cleanHolds, cleanSkillHold, cleanTune, skillKindOf } from './battle.js'
+import { INSIGHT_NEEDS, MAX_PINNED, MIRROR, PLAIN_PIN, cleanGuard, cleanGuardTable, cleanInsight, cleanPin, cleanSkillAs, insightAdded, mirrorName } from './guard.js'
 import { branded, brandsRead, brandsView, fallsView, plightAdded, plightEased, plightRead, plightView } from './plight.js'
 import { ailsOn, chanceOf, clampDc, judge, modifierOf, rollD20, seedOf, worstAil } from './dice.js'
 import { PLAYER_FORMS, PRACTICE_DC, WEAR_SLOTS, cleanGear, freeSlot, gearOf, practiceNeeds, slotFits } from './growth.js'
 import { SKIP_POINTS, bigsOwed, bonusOf, canTake, checkBonus, cleanGrowth, cleanPerks, fightBonus, grownMost, growsOn, perkFor, perkOf, perksOn, perksOwed, skillGrowth } from './growth.js'
-import { BENCH_SHARE, born, bornAttributes, catchUp, grownBy, liftOf, raisedNeeds, raisesOn, reshaped, wildLevel } from './raise.js'
+import { BENCH_SHARE, betterTalent, born, bornAttributes, catchUp, grownBy, leastTalent, liftOf, nextTalent, raisedNeeds, raisesOn, rankOf, reshaped, talentOf, talentRaised, wildLevel } from './raise.js'
 import { RAISED_MOST, cleanForms, cleanSpecies, fightOnly, formAt, formForFight, formOf, formReady, formsOf, nextStageAt, rankGives, skillsInForm, taughtSkills } from './growth.js'
 import { bondOf, bondPointsOf, everyGives, levelPointsOf, perkEveryOf, rankRestores } from './growth.js'
 import { STEPS_PER_RANK, levelOfRank, rankAt, rankPower } from './rank.js'
@@ -125,6 +126,11 @@ const STRENGTHLESS = new Set(['cure', 'boost', 'none'])
  * what a model picks for a thing from its name: a manual says nothing of the skill it teaches, the card's author does.
  */
 export const TEACH = 'teach'
+/**
+ * 资质道具 (养成): a thing that brings one of the party's 资质 up a step when used on it, and goes ({ type: 'talent' }).
+ * Like a 秘籍 it is the card's author or the player who says so, never a guess from a name: it is meant to be rare.
+ */
+export const TALENT = 'talent'
 /** The skill a thing would teach by its name, for a field to start from: 《踏雪步》残卷 → 踏雪步. */
 export const teachGuess = name => String(name ?? '').replace(/[《》「」]/g, '').replace(/(秘籍|秘笈|残卷|残页|全本|上卷|下卷|卷轴|玉简)$/, '').trim().slice(0, 40)
 // What a name says a thing does, the first that fits: 炸药 and 毒药 are no medicine, 子弹 is no blow by itself, 魔力药水 gives back 魔力.
@@ -198,7 +204,8 @@ export function cleanRulebook(value) {
     ...(book.startBy === 'persona' ? { startBy: 'persona' } : {}),
     bindings: cleanBindings(book.bindings),
     items: cleanItems(book.items),
-    skills: { ...taught, ...cleanSkills(book.skills) },
+    // 压制技 (plans/38) are skills of the kind `hold`.
+    skills: { ...taught, ...cleanSkills(book.skills), ...Object.fromEntries(Object.keys(cleanPins(book.pins)).map(name => [name, 'hold'])) },
     foes: cleanFoes(book.foes),
     // 技能特写: a skill's own picture, cut in full screen when it is used. Kept only when some skill has one.
     ...(Object.keys(cleanSkillPictures(book.skillPictures)).length ? { skillPictures: cleanSkillPictures(book.skillPictures) } : {}),
@@ -213,6 +220,12 @@ export function cleanRulebook(value) {
     // 擒技 (plans/29): what kind of one each of the skills of the kind `hold` is; and adult content said to be off.
     ...(Object.keys(cleanSkillHolds(book.skillHolds, { ...taught, ...cleanSkills(book.skills) })).length ? { skillHolds: cleanSkillHolds(book.skillHolds, { ...taught, ...cleanSkills(book.skills) }) } : {}),
     ...(book.adult === false ? { adult: false } : {}),
+    // 护体、劲路、压制技 (plans/38): said on or off (else on where the card has 擒技 or 护体), the card's own 护体, what
+    // its skills strike as, and its 压制技. Each kept only when there is something.
+    ...(typeof book.guard === 'boolean' ? { guard: book.guard } : {}),
+    ...(Object.keys(cleanGuardTable(book.guards)).length ? { guards: cleanGuardTable(book.guards) } : {}),
+    ...(Object.keys(cleanSkillAs(book.skillAs)).length ? { skillAs: cleanSkillAs(book.skillAs) } : {}),
+    ...(Object.keys(cleanPins(book.pins)).length ? { pins: cleanPins(book.pins) } : {}),
     // 群像 (plans/30): the fields a row of the other heroes keeps that the one played has outside their subtree.
     ...(Object.keys(cleanHeroFields(book.heroFields)).length ? { heroFields: cleanHeroFields(book.heroFields) } : {}),
     // 成长节奏: kept only when it is not the usual one, so a book from before this is as it was.
@@ -372,6 +385,8 @@ function cleanFoes(value) {
       ...(cleanFoeAdds(foe.adds).length ? { adds: cleanFoeAdds(foe.adds) } : {}),
       // 擒技 (plans/29): two at most here; a fight keeps what the foe's tier has room for.
       ...(cleanHolds(foe.holds).length ? { holds: cleanHolds(foe.holds) } : {}),
+      // 护体 (plans/38): its kind (two 层 for a 首领), or none at all.
+      ...(cleanGuard(foe.guard) !== null ? { guard: cleanGuard(foe.guard) } : {}),
       ...(typeName(foe.type) ? { type: typeName(foe.type) } : {}),
       // 养成: the rank its kind stands at in the wild, and its 种族值.
       ...(typeof foe.rank === 'string' && foe.rank.trim() ? { rank: foe.rank.trim().slice(0, 12) } : {}),
@@ -498,7 +513,9 @@ export function memberOf(book, name, level = 1, caught = null) {
 function raisedMember(book, name, level, caught = null, at = 0) {
   const own = Boolean(book.companions?.[name])
   const foe = book.foes?.[name] ?? {}
-  const birth = own ? { talent: PARTNER_TALENT } : { nature: caught?.nature, talent: caught?.talent, ...(caught?.nature ? {} : born(name, level)) }
+  const rolled = own ? { talent: PARTNER_TALENT } : { nature: caught?.nature, talent: caught?.talent, ...(caught?.nature ? {} : born(name, level)) }
+  // 保底: one of a high rank is no plain one.
+  const birth = { ...rolled, talent: betterTalent(rolled.talent, leastTalent(book, rankOf(book, name, at))) }
   const joins = Math.max(1, caught?.level ?? level)
   const first = bornAttributes(book, name, at, birth)
   const grown = own && book.growth?.companions === 'manual' ? { attributes: first, left: joiningPoints(book, joins, first, RAISED_MOST) } : grownBy(first, joiningPoints(book, joins, first, RAISED_MOST), book, name, at)
@@ -686,7 +703,9 @@ function inForm(who, book, to, own) {
   // 养成: what it is made of is the new form's, and it comes to it whole.
   const chain = formsOf(who, book)
   const shape = !own && raisesOn(book) && who.raised ? { attributes: reshaped(who.attributes, book, who.name, Math.max(0, chain.indexOf(formOf(who, book))), chain.indexOf(to)), life: who.maxLife, energy: who.maxEnergy } : {}
-  return { ...rest, ...shape, ...(to === first ? {} : { form: to.name }), skills }
+  const come = { ...rest, ...shape, ...(to === first ? {} : { form: to.name }), skills }
+  // 保底: one brought up to a high rank is no less than one caught at it.
+  return shape.attributes ? talentRaised(come, leastTalent(book, rankOf(book, who.name, chain.indexOf(to))), book, chain.indexOf(to)) : come
 }
 
 /** 临时进化: what one of the party becomes if they take their next form in a fight (battle.js battleSetup), or null. */
@@ -824,6 +843,66 @@ function cleanSkillTunes(value, book) {
   return out
 }
 
+/** 压制技 (plans/38) as kept: { name: { kind, qte, effect, cg?, plain? } }. 以彼之道 is learned, not written. */
+function cleanPins(value) {
+  const out = {}
+  if (!isRecord(value)) return out
+  for (const [name, pin] of Object.entries(value).slice(0, 20)) {
+    const id = name.trim().slice(0, 40)
+    if (!id || id === MIRROR) continue
+    const kept = cleanPin(pin, { kinds: HOLD_KIND_IDS, qtes: QTE_TYPES })
+    out[id] = { ...kept, qte: kept.qte ?? HOLD_KINDS[kept.kind].qte }
+  }
+  return out
+}
+
+/**
+ * Whether a fight of this card has 护体、破防 and 压制 (plans/38): said so, or not said and the card writes 护体 or 压制技
+ * (`pins`) of its own. A card from before them, with 擒技 (and `skillHolds`) only, fights as it always did: with the
+ * 护体 every tier is given and no 劲路 on its skills, its bosses could hardly be beaten (the player's choice, 2026-12-10).
+ */
+export function guardOn(book) {
+  if (typeof book?.guard === 'boolean') return book.guard
+  return Boolean(Object.keys(book?.pins ?? {}).length || Object.keys(book?.guards ?? {}).length || Object.values(book?.foes ?? {}).some(foe => Array.isArray(foe.guard)))
+}
+
+/** A 擒技 of the bestiary by its name, or null. */
+export function holdNamed(book, name) {
+  for (const foe of Object.values(book?.foes ?? {})) {
+    const hold = foe.holds?.find(item => item.name === name)
+    if (hold) return hold
+  }
+  return null
+}
+
+/**
+ * The 压制技 the player knows (plans/38): their skills of the kind `hold`, as the card says each is, and 以彼之道 for each
+ * 擒技 they have come to know (领悟). One who knows none has the plain 擒拿手.
+ */
+export function pinsOf(sheet, book) {
+  const kinds = book?.skills ?? {}
+  const own = (sheet?.skills ?? []).filter(name => kinds[name] === 'hold').map(name => {
+    const written = book.pins?.[name] ?? book.skillHolds?.[name]
+    const pin = cleanPin(written, { kinds: HOLD_KIND_IDS, qtes: QTE_TYPES })
+    return { name, ...pin, qte: pin.qte ?? HOLD_KINDS[pin.kind].qte }
+  })
+  const mirrors = Object.entries(cleanInsight(sheet?.insight)).filter(([, points]) => points >= INSIGHT_NEEDS).map(([hold]) => {
+    const from = holdNamed(book, hold)
+    const kind = from?.kind ?? 'pin'
+    return { name: mirrorName(hold), kind, qte: from?.qte ?? HOLD_KINDS[kind].qte, effect: 'mirror', mirror: hold, ...(from?.cg ? { cg: from.cg } : {}) }
+  })
+  const all = [...own, ...mirrors]
+  return all.length ? all : [{ name: PLAIN_PIN, kind: 'pin', qte: 'struggle', effect: 'weaken' }]
+}
+
+/** The two 压制技 the player carries into a fight: those they chose, then the first they know. */
+export function pinnedOf(sheet, book) {
+  const known = pinsOf(sheet, book)
+  const chosen = (sheet?.pinned ?? []).map(name => known.find(pin => pin.name === name)).filter(Boolean)
+  for (const pin of known) if (chosen.length < MAX_PINNED && !chosen.includes(pin)) chosen.push(pin)
+  return chosen.slice(0, MAX_PINNED)
+}
+
 /** 擒技: name → { kind, qte, … } for the skills of the kind `hold`; one not said is a 压制. */
 function cleanSkillHolds(value, skills) {
   const out = {}
@@ -852,6 +931,10 @@ function cleanItems(value) {
       if (skill) out[name.slice(0, 40)] = { type: TEACH, skill, ...(SKILLS[effect.kind] ? { kind: effect.kind } : {}) }
       continue
     }
+    if (isRecord(effect) && effect.type === TALENT) {
+      out[name.slice(0, 40)] = { type: TALENT }
+      continue
+    }
     if (!isRecord(effect) || !EFFECTS.includes(effect.type)) continue
     out[name.slice(0, 40)] = { type: effect.type, ...(STRENGTHLESS.has(effect.type) ? {} : { size: STRENGTHS.includes(effect.size) ? effect.size : 'medium' }) }
   }
@@ -875,6 +958,23 @@ export function effectOf(book, name) {
 
 /** 收服道具 the player has: { name, count, size }. */
 export const luresOf = (sheet, book) => (sheet.things ?? []).map(thing => ({ name: thing.name, count: thing.count, effect: effectOf(book, thing.name) })).filter(thing => thing.count > 0 && thing.effect?.type === 'tame').map(({ name, count, effect }) => ({ name, count, size: effect.size ?? 'medium' }))
+
+/** 资质道具 the player has: { name, count }. */
+export const refinersOf = (sheet, book) => (raisesOn(book) ? (sheet.things ?? []).filter(thing => thing.count > 0 && effectOf(book, thing.name)?.type === TALENT).map(({ name, count }) => ({ name, count })) : [])
+/** Those a 资质道具 would do something for, boarded out or not. */
+export const refinable = (sheet, book) => (raisesOn(book) ? [...(sheet.party ?? []), ...(sheet.box ?? [])].filter(member => nextTalent(member.talent)) : [])
+
+/** 资质道具 used on one of them. → { sheet, line } or null. */
+function refined(sheet, book, op) {
+  const who = refinable(sheet, book).find(member => member.name === op.who)
+  if (!who || !held(sheet, op.name)) return null
+  const now = talentRaised(who, nextTalent(who.talent), book, formAt(who, book))
+  const put = list => list.map(member => (member === who ? now : member))
+  return {
+    sheet: { ...sheet, things: lose(sheet.things, { name: op.name, count: 1 }), ...(sheet.party ? { party: put(sheet.party) } : {}), ...(sheet.box ? { box: put(sheet.box) } : {}) },
+    line: `玩家给${op.who}用了${op.name}，已扣除，${op.who}的资质从${talentOf(who.talent).name}提升到${talentOf(now.talent).name}`,
+  }
+}
 
 /** Whether a thing does anything outside a fight. */
 export const usableNow = effect => ['heal', 'energy', 'cure', 'calm', TEACH].includes(effect?.type)
@@ -1382,13 +1482,15 @@ export function cleanOps(value) {
   for (const op of foldOps(value.filter(isRecord)).slice(0, MAX_OPS)) {
     const name = typeof op.name === 'string' ? op.name.trim().slice(0, 40) : ''
     const count = Number.isInteger(op.count) && op.count > 0 ? op.count : 1
-    if (op.op === 'use' && name) out.push({ op: 'use', name })
+    if (op.op === 'use' && name) out.push({ op: 'use', name, ...(typeof op.who === 'string' && op.who.trim() ? { who: op.who.trim().slice(0, 40) } : {}) })
     else if ((op.op === 'gain' || op.op === 'lose') && name) out.push({ op: op.op, name, count })
     else if (SET_OPS.includes(op.op) && Number.isFinite(Number(op.value))) out.push({ op: op.op, value: Math.round(Number(op.value)) })
     else if (op.op === 'quest' && name && ['new', 'done', 'failed'].includes(op.status)) out.push({ op: 'quest', name, status: op.status })
     else if (op.op === 'point' && ATTRIBUTES.some(item => item.id === op.id)) out.push({ op: 'point', id: op.id, ...(typeof op.who === 'string' && op.who.trim() ? { who: op.who.trim().slice(0, 40) } : {}) })
     else if (op.op === 'party' && name && PARTY_ACTS.includes(op.act)) out.push({ op: 'party', act: op.act, name, ...(op.act === 'swap' && typeof op.with === 'string' ? { with: op.with.trim().slice(0, 40) } : {}) })
     else if (op.op === 'mend' && name) out.push({ op: 'mend', name })
+    // 压制技 carried (plans/38): two at most.
+    else if (op.op === 'pins' && Array.isArray(op.names)) out.push({ op: 'pins', names: op.names.filter(item => typeof item === 'string' && item.trim()).map(item => item.trim().slice(0, 40)).slice(0, MAX_PINNED) })
     // 群像: who is played from this turn on.
     else if (op.op === 'hero' && name) out.push({ op: 'hero', name })
     else if (op.op === 'equip' && name) out.push({ op: 'equip', name, ...(WEAR_SLOTS.includes(op.slot) ? { slot: op.slot } : {}), ...(typeof op.who === 'string' && op.who.trim() ? { who: op.who.trim().slice(0, 40) } : {}) })
@@ -1545,7 +1647,9 @@ function afterFight(sheet, op, book = {}) {
   })
   // 印记: one more 层 for a fight lost to a foe that could hold the player; each fight given in to is one fall more.
   const marked = op.brand ? branded(sheet.brands, { ...op.brand, layers: 1, falls: op.gave ? 1 : 0 }).brands : sheet.brands
-  const settled = practised({ ...sheet, things, life, energy, conditions, ...(marked?.length ? { brands: marked } : {}), ...(sheet.party ? { party } : {}), ...(grows && op.met ? { met: remembered(sheet.met, op.met) } : {}) }, grows ? op.uses : null)
+  // 领悟 (plans/38): what breaking free of a 擒技, and 降服 one who has it, taught.
+  const insight = op.insight ? insightAdded(sheet.insight, op.insight).insight : null
+  const settled = practised({ ...sheet, things, life, energy, conditions, ...(marked?.length ? { brands: marked } : {}), ...(insight ? { insight } : {}), ...(sheet.party ? { party } : {}), ...(grows && op.met ? { met: remembered(sheet.met, op.met) } : {}) }, grows ? op.uses : null)
   const after = op.tamed ? tamed(settled, book, op.tamed, op.caught) : settled
   return grow(op.shock && sheet.sanity !== undefined ? shaken(after, op.shock) : after, earned(sheet, op.experience), book)
 }
@@ -1554,7 +1658,7 @@ function afterFight(sheet, op, book = {}) {
 function perkTaken(sheet, book, op) {
   const at = op.who ? (sheet.party ?? []).findIndex(member => member.name === op.who) : -1
   const who = op.who ? sheet.party?.[at] : sheet
-  if (!who || (op.skip ? !(op.big ? bigsOwed(who, book) : perksOwed(who, book)) : !canTake(who, book, op.key))) return null
+  if (!who || (op.skip ? !(op.big ? bigsOwed(who, book) : perksOwed(who, book)) : !canTake(who, book, op.key, { rolls: !op.who }))) return null
   const skipped = op.big ? { bigSkips: (who.bigSkips ?? 0) + 1 } : { perkSkips: (who.perkSkips ?? 0) + 1 }
   const changed = op.skip ? { ...who, ...skipped, points: (who.points ?? 0) + SKIP_POINTS } : { ...who, perks: [...(who.perks ?? []), op.key] }
   const after = op.who ? { ...sheet, party: sheet.party.map((member, i) => (i === at ? changed : member)) } : changed
@@ -1641,7 +1745,7 @@ function fitGear(sheet, book) {
 function applyOp(sheet, book, op) {
   if (op.op === 'battle') {
     const after = afterFight(sheet, op, book)
-    return { sheet: after, line: [grewLine(sheet, after, book), doomLine(sheet, after)].filter(Boolean).join('；') }
+    return { sheet: after, line: [grewLine(sheet, after, book), doomLine(sheet, after), insightLine(sheet, after)].filter(Boolean).join('；') }
   }
   if (op.op === 'grow') {
     const grown = grow(sheet, growsOn(book) ? Math.round(op.experience * (1 + bonusOf(sheet, book).gain)) : op.experience, book)
@@ -1676,6 +1780,7 @@ function applyOp(sheet, book, op) {
   if (op.op === 'equip' || op.op === 'unequip') return geared(sheet, book, op)
   if (op.op === 'use') {
     const effect = effectOf(book, op.name)
+    if (effect?.type === TALENT) return refined(sheet, book, op)
     if (!held(sheet, op.name) || !usableNow(effect)) return null
     const after = { ...sheet, things: lose(sheet.things, { name: op.name, count: 1 }) }
     if (effect.type === TEACH) {
@@ -1703,6 +1808,7 @@ function applyOp(sheet, book, op) {
   if (op.op === 'gain') return { sheet: { ...sheet, things: gain(sheet.things, op) }, line: `背包里多了${op.name}×${op.count}` }
   if (op.op === 'lose') return held(sheet, op.name) ? { sheet: { ...sheet, things: lose(sheet.things, op) }, line: `背包里少了${op.name}×${Math.min(op.count, held(sheet, op.name))}` } : null
   if (op.op === 'quest') return { sheet: { ...sheet, quests: quest(sheet.quests, { status: op.status, title: op.name, note: '' }) }, line: `任务「${op.name}」：${{ new: '进行中', done: '已完成', failed: '已失败' }[op.status]}` }
+  if (op.op === 'pins') return { sheet: { ...sheet, pinned: op.names }, line: op.names.length ? `玩家把压制技换成了${op.names.map(item => `「${item}」`).join('、')}` : '' }
   if (op.op === 'mend') return sheet.conditions?.some(item => item.name === op.name) ? { sheet: { ...sheet, conditions: sheet.conditions.filter(item => item.name !== op.name) }, line: `${op.name}好了` } : null
   if (op.op === 'sanity' && sheet.sanity === undefined) return null
   const most = { life: sheet.maxLife, energy: sheet.maxEnergy, sanity: sheet.maxSanity }[op.op]
@@ -1738,6 +1844,12 @@ export function doomReached(book, path) {
 }
 
 /** 印记: one that has just come to its bad end, for the model (the card's story takes it from there). */
+/** 领悟 (plans/38): how far each 擒技 came, and one come to be known now, for the model. */
+function insightLine(before, after) {
+  const now = after.insight ?? {}
+  return Object.entries(now).filter(([name, points]) => points !== (before.insight?.[name] ?? 0)).map(([name, points]) => (points >= INSIGHT_NEEDS && (before.insight?.[name] ?? 0) < INSIGHT_NEEDS ? `玩家悟透了「${name}」，学会了以彼之道：之后能用这一招反制别人` : `玩家对「${name}」的领悟 ${points}/${INSIGHT_NEEDS}`)).join('；')
+}
+
 function doomLine(before, after) {
   const fresh = (after.brands ?? []).find(item => item.doom && !(before.brands ?? []).some(was => was.name === item.name && was.doom))
   return fresh ? `玩家的「${fresh.name}」已经深到${fresh.layers}层，而且一再自甘沉沦：坏结局「${fresh.name}」的条件满足了，照卡里这条线的写法往坏结局走` : ''
@@ -1926,6 +2038,9 @@ function applyMark(sheet, mark, ranks, book, seed = '') {
     return had ? { ...sheet, brands: branded(sheet.brands, { name: had.name, ...(mark.act === 'fall' ? { falls: 1 } : { layers: -1 }) }).brands } : sheet
   }
   if (mark.kind === 'hurt' || mark.kind === 'heal') return lifeMarked(sheet, mark, book)
+  // 领悟 (plans/38): the story taught the player a 擒技 (someone showed it, a 秘籍 read), so many points of it. Of one the
+  // bestiary has, in a card with 护体; any other is the card's own words.
+  if (mark.kind === 'insight') return !guardOn(book) || !holdNamed(book, mark.name) ? sheet : { ...sheet, insight: insightAdded(sheet.insight, { [mark.name]: mark.points }).insight }
   return sheet
 }
 

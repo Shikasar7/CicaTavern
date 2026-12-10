@@ -113,11 +113,8 @@ test('the reviewer\'s 1 on the release-p0 merge: in the chat of a card held by t
   const VARS = 'agent-tavern:th-vars'
   await page.evaluate(`localStorage.setItem(${JSON.stringify(VARS)}, JSON.stringify({ script: { '报时/s': { other: 1 }, 'global/报时/s': { n: 1 } } })); setTimeout(() => location.reload(), 0); true`)
   const newKey = `plugin/${plugin.id}/报时/s`
-  let scripts = {}
-  for (let i = 0; i < 60 && !scripts[newKey]; i++) {
-    await new Promise(resolve => setTimeout(resolve, 500))
-    scripts = await page.evaluate(`JSON.parse(localStorage.getItem(${JSON.stringify(VARS)}) || '{}').script || {}`).catch(() => ({}))
-  }
+  // Read again (through the reload) till the plugin's window has moved them, then checked as read.
+  const scripts = await page.until(`(scripts => scripts[${JSON.stringify(newKey)}] ? scripts : null)(JSON.parse(localStorage.getItem(${JSON.stringify(VARS)}) || '{}').script || {})`)
   assert.deepEqual(scripts[newKey], { n: 1 })
   assert.equal(scripts['global/报时/s'], undefined, 'moved')
   const left = await page.evaluate(`import('/compat.js').then(m => { m.forgetScriptVariables(${JSON.stringify([`plugin/${plugin.id}/`, 'global/报时/'])}); return JSON.parse(localStorage.getItem(${JSON.stringify(VARS)})).script })`)

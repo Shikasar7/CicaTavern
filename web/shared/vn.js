@@ -5,6 +5,7 @@
 import { FOLD_TAG, timeBoxOf } from './basic.js'
 import { CG_KINDS, EFFECT_KINDS, faceOf, markEffects } from './stage.js'
 import { getPath } from './vars.js'
+import { OPS, varHolds } from './plot.js'
 
 // Reasoning in its own tag (<thinking>, <思考>…): FOLD_TAG is defined in basic.js and offered here as before.
 export { FOLD_TAG }
@@ -993,17 +994,79 @@ const cgRule = cgs => [
  */
 export const cgFormat = cgs => ['<CG>', cgRule(cgs), '</CG>'].join('\n')
 
-// In the turn's message, at most this many groups are listed (the first ones, as the card orders them).
+// In the turn's message, at most this many groups are listed (those whose words came up first, then the card's order).
 export const LISTED_GROUPS = 80
+
+// 出现条件 (a group's `when`, the card's to set): listed only while it holds. The words of a plot exit's needs
+// (shared/plot.js): the story's variables, and scenes of the chat's plot walked or not; `plot`, the plot it is (by id:
+// a card's plots may give their scenes the same ids).
+export const MAX_CG_VARS = 4
+// 关键词 (a group's `keys`): listed only the turns one of them comes up in the last replies or the player's words.
+export const MAX_CG_KEYS = 12
+const CG_KEY_LENGTH = 20
+const CG_SCENE = /^[\w-]{1,40}$/
+const cgText = (value, max) => (typeof value === 'string' ? value.replace(/\s+/g, ' ').trim().slice(0, max) : '')
+
+/** A group's 出现条件 as kept: { vars?, plot?, seen?, unseen? }, or null when it asks nothing. */
+export function cleanCgWhen(raw) {
+  if (!raw || typeof raw !== 'object') return null
+  const when = {}
+  const vars = (Array.isArray(raw.vars) ? raw.vars : []).map(cond => {
+    const path = cgText(cond?.path, 80).replace(/^\$\{?|\}$/g, '')
+    if (!path || !OPS.includes(cond?.op)) return null
+    const value = typeof cond.value === 'number' && Number.isFinite(cond.value) ? cond.value : cgText(String(cond.value ?? ''), 40)
+    return { path, op: cond.op, value }
+  }).filter(Boolean).slice(0, MAX_CG_VARS)
+  if (vars.length) when.vars = vars
+  for (const key of ['plot', 'seen', 'unseen']) if (typeof raw[key] === 'string' && CG_SCENE.test(raw[key])) when[key] = raw[key]
+  return Object.keys(when).length ? when : null
+}
+
+/** A group's 关键词 as kept: words, no repeats, at most MAX_CG_KEYS. */
+export function cleanCgKeys(raw) {
+  const out = []
+  for (const value of Array.isArray(raw) ? raw : []) {
+    const word = cgText(value, CG_KEY_LENGTH)
+    if (word && !out.some(have => have.toLowerCase() === word.toLowerCase()) && out.length < MAX_CG_KEYS) out.push(word)
+  }
+  return out
+}
+
+/**
+ * Whether a group's 出现条件 holds: its variables in `state`, its plot the chat's (`plot`, its id), its scenes among
+ * `walked` (the chat's plot, seen and where it is now). With no plot, no scene was walked: `seen` never holds, `unseen`
+ * always does.
+ */
+export function cgWhenHolds(when, { state = null, plot = '', walked = null } = {}) {
+  if (!when) return true
+  if (when.plot && when.plot !== plot) return false
+  const been = walked instanceof Set ? walked : new Set(walked ?? [])
+  if (when.seen && !been.has(when.seen)) return false
+  if (when.unseen && been.has(when.unseen)) return false
+  return (when.vars ?? []).every(cond => varHolds(cond, state))
+}
+
+/** Whether one of a group's 关键词 is in `text` (case aside, as a 世界书 keyword is found). */
+export const cgKeyHit = (keys, text) => {
+  const hay = String(text ?? '').toLowerCase()
+  return Boolean(hay) && (keys ?? []).some(key => hay.includes(String(key).toLowerCase()))
+}
+
 /**
  * The lines the turn's message lists the groups with: 名字（说明）, those with pictures, not the fight's own.
  * @param used - the groups the story has shown already (usedCgs): a moment is drawn once, so they are not offered
  *   again. Matched as the page finds a group (by name or alias, punctuation and width aside).
+ * @param at - where the story is: { state, plot, walked, text }. A group with a `when` is listed only while it holds; one
+ *   with `keys`, only when one of them is in `text` (the last replies and the player's words), and before the rest.
+ *   A group with neither is listed as it always was.
  */
-export function cgList(groups, used = []) {
+export function cgList(groups, used = [], at = {}) {
   const shown = new Set(used.map(normalizePlace).filter(Boolean))
   const fresh = group => !shown.size || ![group.name, ...(Array.isArray(group.aliases) ? group.aliases : [])].some(name => shown.has(normalizePlace(name)))
-  return (groups ?? []).filter(group => group.pictures?.length && !FIGHT_GROUP.test(group.name) && fresh(group)).slice(0, LISTED_GROUPS).map(group => (group.note ? `${group.name}（${group.note}）` : group.name)) // i18n-ignore: words the model reads
+  const open = (groups ?? []).filter(group => group.pictures?.length && !FIGHT_GROUP.test(group.name) && fresh(group) && cgWhenHolds(group.when, at))
+  const hit = open.filter(group => group.keys?.length && cgKeyHit(group.keys, at.text))
+  const plain = open.filter(group => !group.keys?.length)
+  return [...hit, ...plain].slice(0, LISTED_GROUPS).map(group => (group.note ? `${group.name}（${group.note}）` : group.name)) // i18n-ignore: words the model reads
 }
 
 // 【CG|组名】 as a reply marks it (the same words parseMarks reads).
@@ -1028,34 +1091,68 @@ export function normalizePlace(text) {
 
 export const placeKeys = scene => [scene?.name, ...(Array.isArray(scene?.aliases) ? scene.aliases : [])].map(normalizePlace).filter(Boolean)
 
+/** 'dawn' | 'day' | 'dusk' | 'night' for a word that says only that (夜, 昼, 时段's 晨 午 暮), or null. */
+export function partOfDay(word) {
+  if (/^(?:夜|夜晚|夜间|夜里|深夜|晚|晚上|night)$/.test(word)) return 'night'
+  if (/^(?:昼|白昼|白天|日间|午|上午|中午|正午|午后|下午|day)$/.test(word)) return 'day'
+  if (/^(?:晨|清晨|早晨|早上|黎明|拂晓|dawn|morning)$/.test(word)) return 'dawn'
+  if (/^(?:暮|黄昏|傍晚|日暮|dusk|evening)$/.test(word)) return 'dusk'
+  return null
+}
+
+/** A compared name without the time of day it ends in: 画舫夜 → { base: 画舫, part: 'night' }; at least two characters stay. */
+export function timedPlace(key) {
+  for (let at = Math.max(2, key.length - 7); at < key.length; at++) {
+    const part = partOfDay(key.slice(at))
+    if (part) return { base: key.slice(0, at), part }
+  }
+  return { base: key, part: null }
+}
+
 /**
  * The scene a place belongs to: the same name or alias; else one containing
  * the other, the shorter at least two characters and half the longer
  * (茶馆二楼 ↔ 旧城茶馆二楼, but not 茶馆 ↔ 旧城茶馆二楼, nor 城东… ↔ 城西…).
- * The longest key wins, then the scene changed last.
+ * A scene named for a time of day (画舫·夜) is its place's picture then: compared without that word too.
+ * The closest in length wins (云渡集 is 云渡集·昼, not 云渡集拍卖场), then the longest, the part named last
+ * (烟雨城·醉红楼 is 醉红楼), the one for the time of day, the scene changed last.
+ * @param when - the time of day there (sceneTime), or null: by day. A time the place's own name ends in goes first.
+ * Serialised into card frames with what it calls (compat.js FRAME_ASSETS_SOURCE).
  */
-export function matchScene(place, scenes) {
+export function matchScene(place, scenes, when = null) {
   const want = normalizePlace(place)
   if (!want || !Array.isArray(scenes)) return null
+  const changed = scene => String(scene.updatedAt ?? scene.at ?? '')
   // Several the same (a place given to a scene by「用在这里」): the one changed last.
-  const exact = scenes.filter(scene => placeKeys(scene).includes(want)).sort((a, b) => String(b.updatedAt ?? b.at ?? '').localeCompare(String(a.updatedAt ?? a.at ?? '')))[0]
+  const exact = scenes.filter(scene => placeKeys(scene).includes(want)).sort((a, b) => changed(b).localeCompare(changed(a)))[0]
   if (exact) return exact
+  const here = timedPlace(want)
+  // With no picture for that very time: one for any time, then the nearest (dusk is nearer night).
+  const nearest = { dawn: ['day', 'dusk', 'night'], day: ['dawn', 'dusk', 'night'], dusk: ['night', 'day', 'dawn'], night: ['dusk', 'dawn', 'day'] }
+  const time = here.part ?? when ?? 'day'
+  const times = [time, null, ...nearest[time]]
+  // [how close, the key's length, where in the place it is named], or null when they do not match.
+  const fit = (key, name) => {
+    const [short, long] = key.length <= name.length ? [key, name] : [name, key]
+    if (short.length < 2 || !long.includes(short) || short.length * 2 < long.length) return null
+    return [short.length / long.length, key.length, Math.max(0, name.lastIndexOf(key))]
+  }
+  const compare = (a, b) => {
+    const i = a.findIndex((value, at) => value !== b[at])
+    return i < 0 ? 0 : a[i] > b[i] ? 1 : -1
+  }
   let best = null
-  let bestKey = 0
-  let bestAt = ''
   for (const scene of scenes) {
     for (const key of placeKeys(scene)) {
-      const [short, long] = key.length <= want.length ? [key, want] : [want, key]
-      if (short.length < 2 || !long.includes(short) || short.length * 2 < long.length) continue
-      const at = String(scene.updatedAt ?? scene.at ?? '')
-      if (key.length > bestKey || (key.length === bestKey && at > bestAt)) {
-        best = scene
-        bestKey = key.length
-        bestAt = at
+      const { base, part } = timedPlace(key)
+      for (const found of [fit(key, want), fit(base, here.base)]) {
+        if (!found) continue
+        const rank = [...found, -times.indexOf(part), changed(scene)]
+        if (!best || compare(rank, best.rank) > 0) best = { scene, rank }
       }
     }
   }
-  return best
+  return best?.scene ?? null
 }
 
 /** A time box's parts → its time, place and weather (the weather may be missing). */
@@ -1121,6 +1218,7 @@ const STATE_KEYS = {
   place: /^(?:当前)?(?:地点|位置|所在地|所在位置|场景|地址|location|place)$/i,
   time: /^(?:当前)?(?:时间|时刻)$/i,
   weather: /^(?:当前)?(?:天气|weather)$/i,
+  hours: /^(?:当前)?时段$/,
 }
 
 /** A string under a key like 当前地点 or 位置 in a chat's variables (系统.当前地点), nearest the top first. */
@@ -1162,11 +1260,17 @@ const PLACES_READ = new Map()
 /** Where a reply on a path has the story: its own text first (time box, header line), then the variables it left (系统.当前地点). */
 function replyPlace(node, rawOf, stateOf) {
   const where = placeIn(rawOf(node))
-  if (where?.place) return where
   const state = stateOf(node)
-  const place = state && typeof state === 'object' ? stateValue(state, 'place') : ''
-  return place ? { time: stateValue(state, 'time'), place, weather: stateValue(state, 'weather') } : null
+  const kept = key => (state && typeof state === 'object' ? stateValue(state, key) : '')
+  const place = where?.place ? '' : kept('place')
+  const found = where?.place ? where : place ? { time: kept('time'), place, weather: kept('weather') } : null
+  // 时段 (晨 午 暮 夜) when the time does not say the hour: which of a place's pictures to show (sceneTime).
+  const hours = found && !timeOfDay(found.time) ? kept('hours') : ''
+  return hours ? { ...found, hours } : found
 }
+
+/** The time of day a place's picture is for (matchScene): its time's, else the variables' 时段; null when neither says. */
+export const sceneTime = where => timeOfDay(where?.time) ?? timeOfDay(where?.hours) ?? partOfDay(where?.hours ?? '')
 
 /** The newest reply on a chat path that says where the story is: { nodeId, time, place, weather } or null. */
 export function latestPlace(path, { rawOf = node => node.raw ?? node.text, stateOf = node => node.state } = {}) {

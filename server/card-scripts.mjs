@@ -386,9 +386,9 @@ function sandboxSide() {
   g.registerVariableSchema = () => {}
 
   // ── The chat: the latest floors, read only; the one being written is the last ──
-  const stMessage = m => ({ name: m.name, is_user: m.role === 'user', is_system: false, mes: m.message, swipe_id: 0, swipes: [m.message], extra: {}, variables: [m.message_id === lastId ? current : m.data || {}] })
+  const stMessage = m => ({ name: m.name, is_user: m.role === 'user', is_system: Boolean(m.hidden), mes: m.message, swipe_id: 0, swipes: [m.message], extra: {}, variables: [m.message_id === lastId ? current : m.data || {}] })
   const chatMessage = m => ({
-    message_id: m.message_id, name: m.name, role: m.role, is_hidden: false, message: m.message,
+    message_id: m.message_id, name: m.name, role: m.role, is_hidden: Boolean(m.hidden), message: m.message,
     data: m.message_id === lastId ? current : clone(m.data || {}), extra: {},
     swipe_id: 0, swipes: [m.message], swipes_data: [m.message_id === lastId ? current : clone(m.data || {})], swipes_info: [{}],
   })
@@ -1005,7 +1005,9 @@ function createCardScripts(store) {
     }
     if (op === 'inject' || op === 'uninject') {
       if (!active) return null
-      if (op === 'inject') injectPrompts(active.chat, data?.prompts, { once: data?.once === true })
+      // Whose: the plugin a script came with, else the sandbox's owner (card, preset, global).
+      const from = script.pluginId ? `plugin:${script.pluginId}` : `${box.owner.kind}:${box.owner.id}`
+      if (op === 'inject') injectPrompts(active.chat, data?.prompts, { once: data?.once === true, from })
       else uninjectPrompts(active.chat, data?.ids)
       return null
     }
@@ -1292,6 +1294,8 @@ function createCardScripts(store) {
       name: node.role === 'user' ? names.user : names.char,
       message: i === nodes.length - 1 && text !== undefined ? text : String(node.display ?? node.text ?? ''),
       data: offset + i >= path.length - FLOORS_WITH_DATA ? mvuData(node.state ?? {}) : {},
+      // 隐藏这一轮 / 隐藏楼层: on the reply, and the player's line before it goes with it.
+      ...((node.role === 'user' ? path[offset + i + 1]?.hidden : node.hidden) ? { hidden: true } : {}),
     }))
   }
 

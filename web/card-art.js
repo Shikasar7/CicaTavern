@@ -7,7 +7,7 @@ import { t } from '/i18n.js'
 import { sameName } from '/shared/status.js'
 import { formIndex } from '/status.js'
 import { faceOf } from '/shared/stage.js'
-import { latestPlace, matchScene, speakerNames } from '/shared/vn.js'
+import { latestPlace, matchScene, sceneTime, speakerNames } from '/shared/vn.js'
 import { moodIn } from '/shared/stickers.js'
 import { moodPath } from '/shared/cover.js'
 import { getPath, unwrap } from '/shared/vars.js'
@@ -88,7 +88,7 @@ export function initCardArt({ api, onLoaded }) {
     if (!chat?.path) return null
     const index = node ? chat.path.findIndex(one => one.id === node.id) : chat.path.length - 1
     const where = latestPlace(chat.path.slice(0, index + 1))
-    const scene = where ? matchScene(where.place, data.scenes) : null
+    const scene = where ? matchScene(where.place, data.scenes, sceneTime(where)) : null
     return scene?.file ? { src: `/api/scenes/${card.id}/${scene.file}`, place: where.place } : null
   }
 

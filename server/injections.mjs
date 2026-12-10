@@ -7,13 +7,19 @@
 const MAX_PROMPTS = 50
 const MAX_CHARS = 60_000
 const ROLES = new Set(['system', 'assistant', 'user'])
+// Whose an injection is (`from`): `plugin:<id>`, `card:<id>`, `preset:<id>` or `global:<name>`, as the page or the
+// server's sandbox names the frame or script that made it (never what the script says). A plugin turned off,
+// uninstalled, held or locked takes its own out of every chat (dropInjections; the release check on 2026-12-08: they
+// stayed and went on into every turn).
+const SOURCE = /^(plugin|card|preset|global):[^\s]{1,120}$/
 
 const isObject = value => value !== null && typeof value === 'object' && !Array.isArray(value)
 
 /** One prompt as a script wrote it, checked; null for one without an id. A `filter` function cannot be kept: the prompt counts as on. */
-function cleanPrompt(prompt, once) {
+function cleanPrompt(prompt, once, from) {
   if (!isObject(prompt) || prompt.id === undefined || prompt.id === null) return null
   return {
+    ...(typeof from === 'string' && SOURCE.test(from) ? { from } : {}),
     id: String(prompt.id).slice(0, 120),
     position: prompt.position === 'none' ? 'none' : 'in_chat',
     depth: Math.max(0, Math.min(1000, Math.round(Number(prompt.depth) || 0))),
@@ -28,8 +34,8 @@ function cleanPrompt(prompt, once) {
  * `prompts` injected into `chat` (replacing those of the same id). → whether the chat changed: a script that injects
  * the same prompts again each time its chat opens changes nothing.
  */
-export function injectPrompts(chat, prompts, { once = false } = {}) {
-  const added = (Array.isArray(prompts) ? prompts : [prompts]).map(prompt => cleanPrompt(prompt, once)).filter(Boolean)
+export function injectPrompts(chat, prompts, { once = false, from = null } = {}) {
+  const added = (Array.isArray(prompts) ? prompts : [prompts]).map(prompt => cleanPrompt(prompt, once, from)).filter(Boolean)
   if (!added.length) return false
   const ids = new Set(added.map(prompt => prompt.id))
   const next = [...(chat.scriptInjections ?? []).filter(prompt => !ids.has(prompt.id)), ...added].slice(-MAX_PROMPTS)
@@ -67,6 +73,16 @@ export function turnInjections(chat) {
     after: sent.filter(prompt => prompt.depth === 0).map(item),
     scan: list.filter(prompt => prompt.scan).map(prompt => prompt.content).join('\n'),
   }
+}
+
+/** What `from` injected taken out of `chat` (a plugin off or gone). → whether any was there. */
+export function dropInjections(chat, from) {
+  const before = chat.scriptInjections ?? []
+  const kept = before.filter(prompt => prompt.from !== from)
+  if (kept.length === before.length) return false
+  if (kept.length) chat.scriptInjections = kept
+  else delete chat.scriptInjections
+  return true
 }
 
 /** After a turn: its `once` injections go. → whether any went. */

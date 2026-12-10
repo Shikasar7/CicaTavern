@@ -13,6 +13,7 @@ register(`data:text/javascript,${encodeURIComponent(`
     if (context.parentURL === ${JSON.stringify(community.href)} && specifier === '/i18n.js') {
       return { shortCircuit: true, url: 'data:text/javascript,export const locale = "en-US"; export const t = (parts, ...values) => parts.reduce((all, part, i) => all + part + (i < values.length ? values[i] : ""), "")' }
     }
+    if (specifier === '/workshop-badges.js') return { shortCircuit: true, url: 'data:text/javascript,export const initBadges = () => ({}); export const isBadge = () => true' }
     return next(specifier, context)
   }
 `)}`)

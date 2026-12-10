@@ -71,27 +71,42 @@ window.tell = message => document.getElementById('f').contentWindow.postMessage(
 addEventListener('message', e => { if (e.data && e.data.frameReady) window.ready = true })
 ${END}</body></html>`
 
+/**
+ * The waits on a page of pageOf, each till what it waits on holds (`holds`: a function's source, run in the page), then
+ * what was read with it; if it never does, read once more, for the assertion to show.
+ * - `log(holds)`: the frame's window.log.
+ * - `calls(holds)`: what the frame asked of the app.
+ */
+const waitsOf = view => ({
+  log: (holds, ms = 20000) => view.until(`window.ask('JSON.stringify(window.log)').then(text => { const log = JSON.parse(text ?? 'null'); return log && (${holds})(log) ? text : null })`, ms)
+    .catch(() => view.evaluate(`window.ask('JSON.stringify(window.log)')`)).then(text => JSON.parse(text ?? 'null')),
+  calls: (holds, ms = 20000) => view.until(`(${holds})(window.calls) && JSON.stringify(window.calls)`, ms)
+    .catch(() => view.evaluate('JSON.stringify(window.calls)')).then(text => JSON.parse(text)),
+})
+
 test("a card's scripts in one window: shared globals and events, each its own id, variables and buttons, one failing alone (drawn in a browser)", { skip: browserPath() ? false : 'no Chrome or Edge on this machine', timeout: 120000 }, async () => {
   const server = createServer((request, response) => response.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end(pageOf(frameOf(SCRIPTS, MAP))))
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
   const view = await openPage(`http://127.0.0.1:${server.address().port}/`)
   const wait = ms => new Promise(resolve => setTimeout(resolve, ms))
   try {
-    for (const till = Date.now() + 30000; !(await view.evaluate('window.ready === true').catch(() => false)); await wait(50)) assert.ok(Date.now() < till, 'the page did not load')
+    await view.until('window.ready === true', 30000)
     const ask = async code => JSON.parse((await view.evaluate(`window.ask(${JSON.stringify(`JSON.stringify(${code})`)})`)) ?? 'null')
     const tell = message => view.evaluate(`window.tell(${JSON.stringify(message)})`)
     const calls = async () => JSON.parse(await view.evaluate('JSON.stringify(window.calls)'))
     const log = () => ask('window.log')
-    // E runs while D still waits on its own: a script's await holds back no other.
-    await wait(800)
-    const early = await log()
+    const until = waitsOf(view)
+    // E runs while D still waits on its own (1.5 s): a script's await holds back no other. Read as soon as E is in.
+    const early = await until.log("log => log.includes('E-map:42')")
     assert.ok(early.includes('E-map:42'), `the next script ran, and the import map reached its module: ${early}`)
     assert.ok(!early.includes('D-done'))
-    await wait(1200)
-    const started = await log()
-    for (const line of ['A-top:id-a', 'B-top:id-b', 'A-timer:id-a', 'B-vars:{"b":0}/{"a":1}', 'B-global:A', 'D-done', 'F-own:my own/id-f', 'G-again:id-g/0', 'B-last:id-b', 'H-start:id-h']) assert.ok(started.includes(line), `${line} in ${started}`)
+    // Each in once D is done (its 1.5 s: past where 辛 failed, 100 ms after it began, and would have been loaded again).
+    const LINES = ['A-top:id-a', 'B-top:id-b', 'A-timer:id-a', 'B-vars:{"b":0}/{"a":1}', 'B-global:A', 'D-done', 'F-own:my own/id-f', 'G-again:id-g/0', 'B-last:id-b', 'H-start:id-h']
+    const started = await until.log(`log => ${JSON.stringify(LINES)}.every(line => log.includes(line))`)
+    for (const line of LINES) assert.ok(started.includes(line), `${line} in ${started}`)
     assert.equal(started.filter(line => line.startsWith('H-start')).length, 1, 'a script that fails after it began is not loaded again')
-    let made = await calls()
+    // B's variables saved after its own wait of 200 ms: waited for.
+    let made = await until.calls("calls => calls.some(call => call.op === 'vars' && call.args.script === 'c/乙' && call.args.value.late === 1)")
     assert.ok(made.some(call => call.op === 'vars' && call.args.script === 'c/甲' && call.args.value.a === 1), 'A saved its variables as its own')
     assert.ok(made.some(call => call.op === 'vars' && call.args.script === 'c/乙' && call.args.value.late === 1 && call.args.value.b === 0), 'B saved its own after a wait, though others ran meanwhile')
     assert.ok(made.some(call => call.op === 'scriptError' && call.args.script === '丙' && /丙坏了/.test(call.args.message)), 'the one that failed is named')
@@ -99,19 +114,20 @@ test("a card's scripts in one window: shared globals and events, each its own id
     assert.equal(typeof (await ask('bound()')), 'string', 'a bound function goes by the last script told, and does not throw')
     // An event one emits reaches the other here, and the page once (for other windows and the server).
     await ask('emitA()')
-    await wait(200)
-    const pinged = await log()
+    const pinged = await until.log("log => log.includes('A-ping:id-a') && log.includes('B-ping:id-b')")
     assert.ok(pinged.includes('A-ping:id-a') && pinged.includes('B-ping:id-b'), `${pinged}`)
-    made = await calls()
+    made = await until.calls("calls => calls.some(call => call.op === 'scriptEvent' && call.args.type === 'ping')")
     assert.equal(made.filter(call => call.op === 'scriptEvent' && call.args.type === 'ping').length, 1)
     // A button of the same name of each: a press of B's reaches B only, and goes no further.
     await tell({ agentTavernButton: '同名', args: [], script: 'c/乙' })
-    await wait(200)
-    const pressed = await log()
+    const pressed = await until.log("log => log.includes('B-button')")
     assert.ok(pressed.includes('B-button') && !pressed.includes('A-button'), `${pressed}`)
     // The page's event (another window's, delivered): heard, not passed back.
     const before = (await calls()).filter(call => call.op === 'scriptEvent').length
+    const pings = (await log()).filter(line => /-ping:/.test(line)).length
     await tell({ agentTavernEvent: { type: 'ping', args: [] } })
+    // Heard; then a while for what would be sent back to come.
+    await until.log(`log => log.filter(line => /-ping:/.test(line)).length > ${pings}`)
     await wait(200)
     assert.equal((await calls()).filter(call => call.op === 'scriptEvent').length, before, 'not sent back to the page')
     // A clears all its listeners: B's stay.
@@ -119,13 +135,13 @@ test("a card's scripts in one window: shared globals and events, each its own id
     const cleared = (await log()).length
     await tell({ agentTavernEvent: { type: 'ping', args: [] } })
     await tell({ agentTavernEvent: { type: 'stay', args: [] } })
-    await wait(200)
-    const after = (await log()).slice(cleared)
+    // Told in order: once stay is heard, ping has been too.
+    const after = (await until.log(`log => log.slice(${cleared}).includes('B-stay')`)).slice(cleared)
     assert.deepEqual(after.sort(), ['B-ping:id-b', 'B-stay'].sort(), `${after}`)
     // Another frame of the card wrote its storage; an event on "SillyTavern's window" from a message frame.
     await tell({ agentTavernStorage: { key: 'k2', value: 'v2' } })
     await tell({ agentTavernParentEvent: { type: 'kaguya:gal-open', detail: { x: 1 } } })
-    await wait(200)
+    await until.log(`log => log.includes('storage:k2=v2') && log.includes('open:{"x":1}')`)
     assert.equal(await ask('localStorage.getItem("k2")'), 'v2')
     assert.equal(await ask('localStorage.getItem("k")'), 'v', 'what it was made with stays')
     assert.equal(await ask('Object.keys(localStorage).includes("receive")'), false)
@@ -134,8 +150,7 @@ test("a card's scripts in one window: shared globals and events, each its own id
     // What a script dispatches on "SillyTavern's window" goes to the page, for the other windows; a reload is asked of it.
     await ask('fireA()')
     await ask('reloadA()')
-    await wait(200)
-    made = await calls()
+    made = await until.calls("calls => calls.some(call => call.op === 'parentEvent' && call.args.type === 'hello') && calls.some(call => call.op === 'reload')")
     assert.ok(made.some(call => call.op === 'parentEvent' && call.args.type === 'hello' && call.args.detail === 2))
     assert.ok(made.some(call => call.op === 'reload'))
   } finally {
@@ -176,21 +191,21 @@ test("scripts that load their programs from the web are each told by where it ca
     { key: 'c/丙', id: 'id-c', name: '丙', code: `import "${origin}/mods/two/index.js"` },
   ]))
   const view = await openPage(`${origin}/`)
-  const wait = ms => new Promise(resolve => setTimeout(resolve, ms))
   try {
-    for (const till = Date.now() + 30000; !(await view.evaluate('window.ready === true').catch(() => false)); await wait(50)) assert.ok(Date.now() < till, 'the page did not load')
+    await view.until('window.ready === true', 30000)
     const ask = async code => JSON.parse((await view.evaluate(`window.ask(${JSON.stringify(`JSON.stringify(${code})`)})`)) ?? 'null')
     const tell = message => view.evaluate(`window.tell(${JSON.stringify(message)})`)
-    await wait(1000)
-    const started = await ask('window.log')
-    for (const line of ['A:id-a', 'one:id-b', 'two:id-c', 'one-part:乙']) assert.ok(started.includes(line), `${line} in ${started}`)
-    const saved = JSON.parse(await view.evaluate('JSON.stringify(window.calls)')).filter(call => call.op === 'vars').map(call => [call.args.script, call.args.value.from])
+    const until = waitsOf(view)
+    const LINES = ['A:id-a', 'one:id-b', 'two:id-c', 'one-part:乙']
+    const started = await until.log(`log => ${JSON.stringify(LINES)}.every(line => log.includes(line))`)
+    for (const line of LINES) assert.ok(started.includes(line), `${line} in ${started}`)
+    const saved = (await until.calls("calls => calls.filter(call => call.op === 'vars').length >= 2")).filter(call => call.op === 'vars').map(call => [call.args.script, call.args.value.from])
     assert.deepEqual(saved, [['c/乙', 'one'], ['c/丙', 'two']], 'each saved its variables as its own')
     // A listener put there with no script in the call's stack (here: by the test itself) is no script's own.
     await ask(`void eventOnButton('开', () => log.push('nobody-button'))`)
     await tell({ agentTavernButton: '开', args: [], script: 'c/丙' })
-    await wait(300)
-    const pressed = (await ask('window.log')).filter(line => /button/.test(line))
+    // Its listeners all called in the one press: once these two are in, any other would be too.
+    const pressed = (await until.log("log => log.includes('two-button:id-c') && log.includes('nobody-button')")).filter(line => /button/.test(line))
     assert.deepEqual(pressed.sort(), ['nobody-button', 'two-button:id-c'], "丙's press reaches 丙's listener and the one of no telling, not 乙's")
   } finally {
     await view.close()

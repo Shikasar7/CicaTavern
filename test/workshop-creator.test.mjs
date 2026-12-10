@@ -27,8 +27,10 @@ register(`data:text/javascript,${encodeURIComponent(`
     if (context.parentURL === ${JSON.stringify(workshop.href)} || context.parentURL === ${JSON.stringify(community.href)}) {
       if (specifier === '/i18n.js') return { shortCircuit: true, url: ${JSON.stringify(I18N)} }
       if (specifier === '/workshop-community.js') return { shortCircuit: true, url: ${JSON.stringify(community.href)} }
+      if (specifier === '/workshop-badges.js') return { shortCircuit: true, url: 'data:text/javascript,export const initBadges = () => ({}); export const isBadge = code => !String(code).startsWith(%22level:%22); export const badgeWords = (code, one) => ({ name: one?.name, about: one?.about })' }
       if (specifier === '/shared/basic.js') return { shortCircuit: true, url: ${JSON.stringify(new URL('../web/shared/basic.js', import.meta.url).href)} }
       if (specifier === '/shared/plugin-state.js') return { shortCircuit: true, url: ${JSON.stringify(new URL('../web/shared/plugin-state.js', import.meta.url).href)} }
+      if (specifier === '/shared/whatsnew.js') return { shortCircuit: true, url: ${JSON.stringify(new URL('../web/shared/whatsnew.js', import.meta.url).href)} }
     }
     return next(specifier, context)
   }
@@ -47,7 +49,11 @@ test('排序: each of the five orders by what it says; 最近回复 only with it
     item('d', { updatedAt: '2026-12-04T00:00:00Z', createdAt: '2026-09-01T00:00:00Z' }),
   ]
   const ids = (sort, times) => sortWorkshopItems(list(), sort, times).map(one => one.id)
-  assert.deepEqual(ids('updated'), ['d', 'a', 'c', 'b'])
+  // 最近更新: the later of updatedAt and createdAt (b's createdAt is after its updatedAt: as new as that).
+  assert.deepEqual(ids('updated'), ['d', 'a', 'b', 'c'])
+  // A source that stamps every item with the same updatedAt (when its listing was signed): the newest up comes first.
+  const signed = '2026-12-08T04:52:38.859Z'
+  assert.deepEqual(sortWorkshopItems([item('x', { updatedAt: signed, createdAt: '2026-12-01T00:00:00Z' }), item('y', { updatedAt: signed, createdAt: '2026-12-09T00:00:00Z' })], 'updated').map(one => one.id), ['y', 'x'])
   assert.deepEqual(ids('created'), ['b', 'c', 'a', 'd'])
   assert.deepEqual(ids('installs'), ['b', 'a', 'c', 'd'], 'none counted: after, by the date')
   assert.deepEqual(ids('likes'), ['c', 'a', 'b', 'd'])

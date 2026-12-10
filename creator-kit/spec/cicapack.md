@@ -1,10 +1,10 @@
-<!-- 由 scripts/creator-kit.mjs build 按 CicaTavern 3.0.0 的代码生成（server/workshop/fields.mjs、checks.mjs），不要手改：改应用代码再生成。 -->
+<!-- 由 scripts/creator-kit.mjs build 按 CicaTavern 3.1.0 的代码生成（server/workshop/fields.mjs、checks.mjs），不要手改：改应用代码再生成。 -->
 
 # 文件包（带素材的卡）（cicapack）
 
 适用：CicaTavern 3.0.0 起。zip 里有：card.png 或 card.json（卡本身）、cicatavern-pack.json（清单：带了哪些部分）、files.json（每个文件的大小和 SHA-256），以及各部分的图（roster/、sprites/、scenes/、cgs/、stickers/、foes/、skills/、look/、images/）。files.json 由 pack 命令计算，不要手写。
 
-- 文件：.cicapack：一个 zip。投到工坊的服务器最大 100 MB，官方源最大 500 MB；最多 4000 个文件，单张图最大 12 MB
+- 文件：.cicapack：一个 zip。投到官方工坊最大 500 MB（在线提交和「只导出文件」一样），第三方源最大 100 MB；最多 4000 个文件，单张图最大 12 MB
 - Schema：[schema/cicapack.schema.json](schema/cicapack.schema.json)（`node tools/cica-workshop.mjs schema cicapack` 也能打印）
 - 检查：`node tools/cica-workshop.mjs check <文件或文件夹> --json`
 
@@ -20,17 +20,38 @@
 | card | string |  | 之一：card.png、card.json | 卡的文件：card.png 或 card.json |
 | parts | array |  |  | 带了哪些部分 |
 | parts[] | string |  | 之一：roster、sprites、scenes、cgs、stickers、cover、look、images、rules、foes、skills、regex、settings | 部分 |
-| sprites | object |  |  | 立绘和表情（parts 里有 sprites 时） |
+| sprites | object |  |  | 立绘和表情（parts 里有 sprites 时）；每张图的记录可以有 styles：{ 画风id: { file, live? } }，是同一张图的别的画风 |
 | scenes | array |  |  | 场景图（parts 里有 scenes 时） |
 | scenes[] | object |  |  | 一张场景图 |
-| cgs | array |  |  | CG 分组（parts 里有 cgs 时） |
+| cgs | array |  |  | CG 分组（parts 里有 cgs 时）；一组可以有 styles：{ 画风id: [文件名…] }，是这组的别的画风 |
 | cgs[] | object |  |  | 一组 CG |
+| cgs[].when | object |  |  | 出现条件（3.1.0 起）：满足时才把这组列给模型。写法同剧本出口的 needs |
+| cgs[].when.vars | array |  |  | 变量条件，全部满足才算（最多 4 条） |
+| cgs[].when.vars[] | object |  |  | 一条变量条件 |
+| cgs[].when.vars[].path | string |  |  | 变量路径，如 主角.出身 |
+| cgs[].when.vars[].op | string |  | 之一：>=、>、<=、<、=、!= | 比较 |
+| cgs[].when.vars[].value | string |  |  | 比较的值（数字或文字） |
+| cgs[].when.plot | string |  |  | 这个剧本（剧本的 id）正在跑时才列；seen、unseen 说的是这个剧本里的幕 |
+| cgs[].when.seen | string |  |  | 剧本里走过这一幕（幕的 id）之后才列 |
+| cgs[].when.unseen | string |  |  | 剧本走到这一幕（幕的 id）之前才列 |
+| cgs[].keys | array |  |  | 关键词（3.1.0 起，最多 12 个）：最近两轮或玩家这一轮的话里提到其中一个才列，并排在前面 |
+| cgs[].keys[] | string |  |  | 一个词，最多 20 字 |
 | images | object |  |  | 界面图：名字 → 文件名（parts 里有 images 时）；卡片界面用 CicaTavern.assetUrl({ image }) 取 |
+| styleVar | string |  | 最多 120 字 | 选画风的变量路径，比如「设定.画风」：值写画风的 id 或名字，变了就整张卡换过去（应用按变量取图，不进提示词） |
+| styles | array |  | 最多 8 项 | 卡有哪几种画风（带了 sprites、cgs 或 images 时一起带上）；第一种是默认画风，它的图就是原来的位置（写在 file、pictures，别再写进 styles），其余画风的图挂在每张图的 styles 里 |
+| styles[] | object |  |  | 一种画风 |
+| styles[].id | string | 必填 | 格式 `^[a-z0-9][\w-]{0,23}$` | 画风的 id：小写字母或数字开头，字母、数字、_、-，最多 24 个 |
+| styles[].name | string |  | 最多 24 字 | 给玩家看的名字（换画风、立绘页的开关上显示） |
+| styles[].note | string |  | 最多 80 字 | 一句说明 |
+| styles[].samples | array |  | 最多 6 项 | 例图：界面图（images）的名字，换画风时和 CicaTavern.assetIndex().styles 里给出地址 |
+| styles[].samples[] | string |  |  | 界面图名 |
 
 ## 要注意
 
 - 最方便的做法：在 CicaTavern 里把卡做好，用「导出角色卡 → 带上图片和设置」导出，再照这个清单改。
 - files.json 列出包里每个文件；多一个、少一个或者指纹对不上，都装不上。
+- 几种画风（plans/37）：sprites.<人物id> 写 { file, styles: { aurora: { file } } }，outfits、expressions 里的每张图也一样；cgs 里一组写 { name, pictures: [...], styles: { aurora: [...] } }。某种画风没有的图，玩家看到的是默认画风那张。立绘页每人一个画风开关，聊天页 ⋯ 里有「换画风…」。
+- 只带别的画风的图（画风包）：立绘记录不写 file、只写 styles，CG 组不写 pictures、只写 styles，就只给卡里已有的那张图、那组 CG 补上这种画风；卡里没有的跳过。原卡没声明过 styles 的，应用在前面补一种「原来的画风」（id 是 default），就是卡原来的图；想自己给它起名，就把它写在 styles 的第一个，比如 [{ id: "ink", name: "水墨" }, { id: "aurora", name: "极光" }]。以后原卡更新时声明了自己的画风，就换成原卡写的。
 
 ## 检查会报的
 
@@ -45,3 +66,4 @@
 | `remote-code` | error（投不了稿） | 把代码全部写进文件里，不从网上加载脚本（<script src>、import()、fetch 来的代码都不行）。 |
 | `scripts-present` | info（审核时人会看） | 审核时会读代码，和写的理由对照：只做写明的事。 |
 | `kit-outdated` | warn（多半有问题） | 这个检查工具比文件的格式旧：下载最新的创作者工具包再查。 |
+| `file-ref-unpacked` | error（投不了稿） | 用创作者工具包打包：node tools/cica-workshop.mjs pack <文件夹>，它会把每个 @file 换成那个文件的内容；投打包出来的文件。 |

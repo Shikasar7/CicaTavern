@@ -17,8 +17,7 @@ import { mkdir, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import path from 'node:path'
 import { httpError } from './store.mjs'
-import { currentLanguage } from './i18n.mjs'
-import { createTag } from '../web/shared/i18n.js'
+import { ownMsg } from './i18n.mjs'
 
 // English for this file's messages (界面语言), kept with them. scripts/i18n-check.mjs reads it between the markers.
 // i18n-dictionary-start
@@ -46,8 +45,7 @@ const ENGLISH = {
   'Codex CLI 说明 ↗': 'Codex CLI docs ↗',
 }
 // i18n-dictionary-end
-const tags = { zh: createTag(null), en: createTag(ENGLISH) }
-const msg = (strings, ...args) => tags[currentLanguage()](strings, ...args)
+const msg = ownMsg(ENGLISH)
 
 export const CODEX_ID = 'codex'
 const TIMEOUT = 10 * 60 * 1000

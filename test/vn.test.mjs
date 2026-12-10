@@ -2,7 +2,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import * as vnDays from '../web/shared/vn.js'
-import { carryTags, guessSpeaker, headerPlace, latestPlace, matchScene, normalizePlace, placeIn, placeOf, pronounNear, speakerNames, splitLines, timeOfDay, weatherOf, withoutFolds } from '../web/shared/vn.js'
+import { carryTags, guessSpeaker, headerPlace, latestPlace, matchScene, normalizePlace, placeIn, placeOf, pronounNear, sceneTime, speakerNames, splitLines, timeOfDay, weatherOf, withoutFolds } from '../web/shared/vn.js'
 
 const names = speakerNames({ char: '林青禾', user: '沈梨', roster: [{ name: '周管事', aliases: '老周，管事' }] })
 const beats = (text, opts = {}) => splitLines(text, { names, ...opts }).map(b => [b.kind, b.plain, b.speaker])
@@ -125,6 +125,36 @@ test('scenes: names compared without punctuation or width; containment needs hal
   // A place given to another scene (用在这里) goes to the one changed last.
   const both = [{ id: 'old', name: '码头', aliases: [], updatedAt: '2026-10-01' }, { id: 'new', name: '渡口', aliases: ['码头'], updatedAt: '2026-10-02' }]
   assert.equal(matchScene('码头', both)?.id, 'new')
+})
+
+test('scenes: a place shows its own picture for the time of day, not a part of it that has its name in an alias', () => {
+  const at = '2026-12-09'
+  const scenes = [
+    ['九霄峰·夜'], ['九霄峰·昼'], ['云渡集·夜'], ['云渡集·昼'], ['戒律堂', '九霄峰·戒律堂'], ['拍卖场', '拍卖会', '云渡集拍卖场'], ['灵犀坊', '云渡集·灵犀坊'],
+    ['画舫·夜'], ['画舫·昼'], ['烟雨城·夜'], ['烟雨城·昼'], ['醉红楼·夜'], ['醉红楼·昼'], ['天剑山庄', '剑庐'], ['天剑山庄竹林', '后山竹林'],
+  ].map(([name, ...aliases]) => ({ id: name, name, aliases, updatedAt: at }))
+  const shown = (place, when) => matchScene(place, scenes, when)?.id
+  assert.equal(shown('云渡集', 'day'), '云渡集·昼')
+  assert.equal(shown('九霄峰', 'night'), '九霄峰·夜')
+  assert.deepEqual(['dawn', 'day', 'dusk', 'night'].map(when => shown('画舫', when)), ['画舫·昼', '画舫·昼', '画舫·夜', '画舫·夜'])
+  assert.equal(shown('画舫'), '画舫·昼', 'by day when nothing says')
+  // The parts still show their own, and a name said in full is taken at its word.
+  assert.equal(shown('云渡集·拍卖场', 'day'), '拍卖场')
+  assert.equal(shown('九霄峰·戒律堂前', 'day'), '戒律堂')
+  assert.equal(shown('画舫·夜', 'day'), '画舫·夜')
+  assert.equal(shown('画舫·黄昏', 'day'), '画舫·夜', 'its own word before the clock')
+  // Somewhere in a place with pictures by day and by night: as in one with a single picture.
+  assert.equal(shown('云渡集·客栈', 'night'), '云渡集·夜')
+  assert.equal(shown('烟雨城·醉红楼', 'night'), '醉红楼·夜', 'the part named last')
+  assert.equal(shown('天剑山庄', 'night'), '天剑山庄')
+  // One given to the place (用在这里) stays, whatever the time.
+  assert.equal(matchScene('画舫', [...scenes, { id: 'own', name: '小船', aliases: ['画舫'], updatedAt: at }], 'night')?.id, 'own')
+  // The time: the reply's, else the variables' 时段.
+  const reply = (raw, 世界) => sceneTime(latestPlace([{ id: 'r', role: 'assistant', raw, state: { 世界 } }]))
+  assert.equal(reply('', { 日期: '三月上旬', 时段: '午', 当前地点: '画舫' }), 'day')
+  assert.equal(reply('', { 日期: '三月上旬', 时段: '暮', 当前地点: '画舫' }), 'dusk')
+  assert.equal(reply('时间：21:40｜地点：画舫', { 时段: '午' }), 'night')
+  assert.equal(reply('', { 当前地点: '画舫' }), null)
 })
 
 test('time and weather from the time box; the newest reply that says where', () => {

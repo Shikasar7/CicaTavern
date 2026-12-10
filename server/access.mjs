@@ -4,7 +4,7 @@
 // client must present the access token, in the cookie set by the login page.
 import { createHash, timingSafeEqual } from 'node:crypto'
 import { hostname, networkInterfaces } from 'node:os'
-import { currentLanguage, msg } from './i18n.mjs'
+import { msg, pageLang } from './i18n.mjs'
 
 export function isLoopback(address) {
   const ip = String(address ?? '').replace(/^::ffff:/, '')
@@ -119,7 +119,7 @@ export function signedIn(header, token) {
 export function loginPage(appName = 'CicaTavern') {
   const token = msg`口令`
   return `<!doctype html>
-<html lang="${currentLanguage() === 'en' ? 'en' : 'zh-CN'}">
+<html lang="${pageLang()}">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">

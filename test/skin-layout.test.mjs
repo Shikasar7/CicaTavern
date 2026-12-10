@@ -142,13 +142,7 @@ test('a look cannot move the bar\'s blocks, the phone or its parts (drawn in a b
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
   const page = await openPage(`http://127.0.0.1:${server.address().port}/layout.html`)
   try {
-    // Asked again till the page is there: while it is still loading, what is asked of the blank one before it is lost.
-    const till = Date.now() + 30000
-    for (;;) {
-      if (await page.evaluate('window.ready === true').catch(() => false)) break
-      assert.ok(Date.now() < till, 'the page did not load')
-      await new Promise(resolve => setTimeout(resolve, 50))
-    }
+    await page.until('window.ready === true', 30000)
     const ask = looks => page.evaluate(`window.run(${JSON.stringify({ spec: SPEC, state: STATE, looks, palettes: PALETTES, widths: [340, 720] })})`)
     const held = await ask(Object.fromEntries(Object.entries(MOVES).map(([name, css]) => [name, `${DRESS}\n${css}`])))
     assert.equal(held.length, Object.keys(MOVES).length * 4)

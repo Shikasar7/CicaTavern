@@ -58,15 +58,18 @@ test('第十一次复核 Z1: while the reply is written, the message sent shows 
 
   const page = await openPage(`${root}/?mute`)
   t.after(() => page.close())
-  await sleep(5000)
-  await page.evaluate(`document.querySelectorAll('dialog[open]').forEach(d => d.close()); (() => { const li = [...document.querySelectorAll('li')].find(li => li.textContent.includes('Z1对话')); if (li) li.click(); return Boolean(li) })()`)
-  await sleep(3000)
+  // Each step waits for what it needs, never a set time. The chat (the only one) is open before anything is clicked: the
+  // app opens it at its start.
+  await page.until("document.getElementById('chat-title')?.textContent.includes('Z1对话')")
+  await page.clickWhen("[...document.querySelectorAll('li')].find(li => li.textContent.includes('Z1对话'))")
   const sent = `<div class="z1">页</div><script>fetch('http://127.0.0.1:${outside.address().port}/ran')</script>`
   const started = await page.evaluate(`(() => { const box = document.getElementById('input'); box.value = ${JSON.stringify(sent)}; box.dispatchEvent(new Event('input')); const button = box.form.querySelector('button[type=submit]'); button.click(); return true })()`)
   assert.ok(started)
-  await sleep(1500)
-  const pending = await page.evaluate(`(() => { const frame = document.querySelector('[data-id="pending-user"] iframe.card-frame'); return frame ? { off: 'scriptsOff' in frame.dataset, sandbox: frame.getAttribute('sandbox'), card: frame.dataset.card ?? null, note: Boolean(document.querySelector('[data-id="pending-user"] .regex-notice')) } : null })()`)
+  // Read as soon as it shows (the model answers 4 s after it is asked).
+  const pending = await page.once(`document.querySelector('[data-id="pending-user"] iframe.card-frame')`, `(frame => ({ off: 'scriptsOff' in frame.dataset, sandbox: frame.getAttribute('sandbox'), card: frame.dataset.card ?? null, note: Boolean(document.querySelector('[data-id="pending-user"] .regex-notice')) }))(document.querySelector('[data-id="pending-user"] iframe.card-frame'))`).catch(() => null)
   assert.ok(pending, 'the message sent shows while the reply is written')
+  // A while for a page whose scripts ran to reach outside (it must not), still before the reply.
+  await sleep(1500)
   assert.equal(pending.off, true, 'its page waits with the scripts off')
   assert.doesNotMatch(pending.sandbox, /allow-scripts/)
   assert.equal(pending.note, true, 'a line says why (Z5)')

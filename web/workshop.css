@@ -84,6 +84,12 @@
 .workshop-dialog .ws-blocks { margin: 4px 0 0; padding-left: 18px; color: var(--bad); font-size: 13px; }
 .workshop-dialog .ws-previews { display: flex; gap: 8px; overflow-x: auto; margin-bottom: 12px; }
 .workshop-dialog .ws-previews img { height: 180px; border-radius: 10px; }
+/* 发布: each preview can be taken away; 沿用上一版 beside what is still the last version's. */
+.workshop-dialog .ws-preview-one { position: relative; flex: none; }
+.workshop-dialog .ws-previews-edit img { height: 120px; display: block; }
+.workshop-dialog .ws-preview-drop { position: absolute; top: 4px; right: 4px; width: 24px; height: 24px; border: 0; border-radius: 50%; background: color-mix(in srgb, var(--surface) 85%, transparent); color: var(--text); font-size: 15px; line-height: 1; cursor: pointer; }
+.workshop-dialog .ws-preview-drop:hover { color: var(--bad); }
+.workshop-dialog .ws-reused { align-self: center; color: var(--muted); font-size: 12.5px; }
 .workshop-dialog .ws-block { margin: 0 0 14px; padding: 12px 14px; border: 1px solid var(--line-soft); border-radius: 12px; background: var(--raised); }
 .workshop-dialog .ws-block h3 { margin: 0 0 8px; font-size: 14px; }
 .workshop-dialog .ws-block ul { margin: 0; padding-left: 18px; font-size: 13.5px; line-height: 1.7; }
@@ -282,6 +288,9 @@
 .workshop-dialog .ws-like .ws-icon { width: 16px; height: 16px; }
 .workshop-dialog .ws-like.on { color: var(--bad); border-color: color-mix(in srgb, var(--bad) 40%, var(--line)); }
 .workshop-dialog .ws-like.on .ws-icon svg { fill: currentColor; }
+.workshop-dialog .ws-like-wrap { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.workshop-dialog .ws-like-note { color: var(--faint); font-size: 12px; animation: ws-fade-in .2s ease-out; }
+@keyframes ws-fade-in { from { opacity: 0; } }
 .workshop-dialog .ws-facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 0; margin: 0; font-size: 13.5px; }
 .workshop-dialog .ws-facts dt, .workshop-dialog .ws-facts dd { margin: 0; padding: 7px 0; border-top: 1px solid var(--line-soft); line-height: 1.55; }
 .workshop-dialog .ws-facts dt { padding-right: 20px; color: var(--muted); }
@@ -346,6 +355,52 @@
 .workshop-dialog .ws-notices li:first-child { border-top: 0; padding-top: 0; }
 .workshop-dialog .ws-notices li.read { color: var(--muted); }
 .workshop-dialog .ws-notice-day { flex: none; color: var(--faint); font-variant-numeric: tabular-nums; }
+
+/* 通知: the toolbar's 小喇叭 (the user, 2026-12-08). Its count a small red dot; opened, a panel under it (a phone's: from
+   the bottom, below). Unread ones bold with a dot; one about a 投稿 a link to its row. */
+.workshop-dialog .ws-notices-open { position: relative; }
+.workshop-dialog .ws-bell-count { top: -5px; right: -7px; }
+/* What is new, where it is dealt with: a red number on 已安装, 关注, 我的发布 and the 小喇叭 (workshop.js drawDots), and a red
+   dot down to the row or card itself (.ws-here). */
+.workshop-dialog .ws-count-dot { position: absolute; top: -3px; right: -3px; display: grid; place-items: center; min-width: 17px; height: 17px; padding: 0 4px; border-radius: 999px; background: var(--bad); color: #fff; font-size: 11px; font-weight: 700; line-height: 1; box-shadow: 0 0 0 2px var(--surface); }
+.workshop-dialog .ws-count-dot[hidden] { display: none; }
+.workshop-dialog .ws-tabs button { position: relative; }
+.workshop-dialog .ws-here { flex: none; display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--bad); }
+.workshop-dialog .ws-inst-filter .ws-here { margin-inline-end: 6px; vertical-align: 1px; }
+.workshop-dialog .ws-chip.ws-new { color: #fff; background: var(--bad); }
+.workshop-dialog .ws-notices-pop { position: absolute; z-index: 30; width: min(360px, calc(100% - 16px)); max-height: 60vh; overflow-y: auto; padding: 12px 14px; border: 1px solid var(--line); border-radius: 14px; background: var(--raised); box-shadow: 0 12px 32px rgb(0 0 0 / .18); }
+.workshop-dialog .ws-notices-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+.workshop-dialog .ws-notices-head h3 { margin: 0; font-size: 15px; }
+.workshop-dialog .ws-notices-pop .ws-notices li { align-items: baseline; gap: 8px; }
+.workshop-dialog .ws-notice-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: transparent; transform: translateY(-1px); }
+.workshop-dialog .ws-notices li.unread .ws-notice-dot { background: var(--bad); }
+.workshop-dialog .ws-notices li.unread .ws-notice-text { font-weight: 600; color: var(--ink); }
+.workshop-dialog .ws-notice-link { cursor: pointer; border-radius: 8px; }
+.workshop-dialog .ws-notice-name { font-weight: 650; color: var(--ink); }
+.workshop-dialog .ws-notice-main { flex: 1; min-width: 0; }
+/* Three lines of a notice (a return reason may be 2000 characters): the whole where it leads, or 展开全文. */
+.workshop-dialog .ws-notice-text { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; overflow-wrap: anywhere; }
+.workshop-dialog .ws-notices li.open .ws-notice-text { display: block; }
+.workshop-dialog .ws-notice-more { display: block; margin-top: 2px; }
+.workshop-dialog .ws-notice-go { flex: none; color: var(--faint); font-size: 17px; line-height: 1; }
+.workshop-dialog .ws-notice-link:hover .ws-notice-go, .workshop-dialog .ws-notice-link:focus-visible .ws-notice-go { color: var(--accent); }
+.workshop-dialog .ws-notices-pop:focus { outline: none; }
+.workshop-dialog .ws-notices-backdrop { display: none; }
+.workshop-dialog .ws-notice-link:hover .ws-notice-text, .workshop-dialog .ws-notice-link:focus-visible .ws-notice-text { color: var(--accent); text-decoration: underline; }
+
+/* 投过的作品: the summary in 我的发布 (counts, what wants me) and its page (kinds, states, search, pages). */
+.workshop-dialog .ws-subs-counts { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 4px; margin: -2px 0 10px; font-size: 13.5px; }
+.workshop-dialog .ws-subs-count { padding: 2px 4px; border: 0; background: none; color: var(--accent); font: inherit; cursor: pointer; border-radius: 6px; }
+.workshop-dialog .ws-subs-count:hover { text-decoration: underline; }
+.workshop-dialog .ws-subs-todo { margin: 0 0 6px; }
+.workshop-dialog .ws-subs-filters { display: flex; flex-direction: column; gap: 8px; margin-bottom: 14px; }
+.workshop-dialog .ws-subs-search { max-width: 320px; }
+.workshop-dialog .ws-pager { display: flex; align-items: center; justify-content: center; gap: 12px; margin: 14px 0 4px; font-size: 13.5px; color: var(--muted); }
+.workshop-dialog .ws-pager:empty { display: none; }
+.workshop-dialog .ws-flash { animation: ws-flash 2.4s ease-out; }
+.workshop-dialog .ws-comment.ws-flash { border-radius: 10px; }
+@keyframes ws-flash { 0%, 30% { box-shadow: 0 0 0 2px var(--accent); background: var(--accent-soft); } 100% { box-shadow: 0 0 0 0 transparent; } }
+@media (prefers-reduced-motion: reduce) { .workshop-dialog .ws-flash { animation: none; box-shadow: 0 0 0 2px var(--accent); } }
 
 /* 浏览: the source's notices and polls stay small above the list. */
 .workshop-dialog .ws-poll { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding: 10px 14px; }
@@ -429,6 +484,19 @@
 .ws-cardpick input { flex: none; margin: 0; }
 .ws-cardpick span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dialog.ws-attach .ws-actions { gap: 8px; }
+/* 接上以前的发布: the question at the top of 发布's first step, the note under 条目名, and 选一个接着发… */
+.workshop-dialog .ws-relink { border-color: color-mix(in srgb, var(--accent) 45%, var(--line-soft)); background: var(--accent-soft); }
+.workshop-dialog .ws-relink-q { margin: 0 0 6px; font-weight: 600; }
+.workshop-dialog .ws-relink .hint { margin: 0 0 10px; }
+.workshop-dialog .ws-relink-one { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; margin-bottom: 8px; }
+.workshop-dialog .ws-relink-one .ws-relink-q { flex: 1 1 220px; margin: 0; }
+.workshop-dialog .ws-relink-actions { flex-wrap: wrap; gap: 8px; }
+.workshop-dialog .ws-slug-box:empty { display: none; }
+.workshop-dialog .ws-slug-taken { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin: 2px 0 10px; }
+.workshop-dialog .ws-slug-taken p { flex: 1 1 220px; margin: 0; }
+.dialog.ws-relink-dialog .ws-relink-list { display: grid; gap: 6px; max-height: min(50vh, 420px); margin: 12px 0 0; padding: 0; overflow-y: auto; list-style: none; }
+.dialog.ws-relink-dialog .ws-pick { display: flex; align-items: center; gap: 12px; padding: 8px 10px; border: 1px solid var(--line-soft); border-radius: 12px; background: var(--surface); }
+.dialog.ws-relink-dialog .ws-mini-body { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .workshop-dialog .ws-attach-pick .hint { margin: 0 0 8px; }
 
 @media (max-width: 780px) {
@@ -447,9 +515,68 @@
 .workshop-dialog .ws-author-name h2 { margin: 0; }
 .workshop-dialog .ws-achievement-list { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 4px; }
 .workshop-dialog .ws-achievement { line-height: 1.6; }
+.workshop-dialog .ws-achievement.level { padding: 4px 8px; }
+.workshop-dialog .ws-achievement-open { display: grid; grid-template-columns: 40px minmax(0, 1fr); grid-gap: 10px; align-items: center; width: 100%; padding: 4px 8px 4px 4px; border: 0; border-radius: 10px; background: none; color: inherit; font: inherit; text-align: start; cursor: pointer; }
+.workshop-dialog .ws-achievement-open:hover { background: color-mix(in srgb, var(--ink) 5%, transparent); }
+.workshop-dialog .ws-achievement-words { display: block; min-width: 0; line-height: 1.45; }
+.workshop-dialog .ws-achievement-words strong, .workshop-dialog .ws-achievement-words .muted { display: block; }
+.workshop-dialog .ws-all-achievements { margin-top: 8px; }
+.workshop-dialog .ws-all-achievements > summary { padding: 4px 0; color: var(--muted); cursor: pointer; }
+/* 成就徽章 (workshop-badges.js). Grids with a fixed number of columns, so six stay on one row at any width (grid-gap, sizes
+   by the column: old WebViews have neither gap in a flex row nor aspect-ratio). */
+.ws-medal { display: block; width: 100%; line-height: 0; }
+.ws-medal svg { display: block; width: 100%; height: auto; }
+.ws-medal.small { width: 40px; flex: none; }
+.ws-medal.tiny { width: 24px; flex: none; align-self: flex-start; }
+.ws-medal.locked { filter: grayscale(1); opacity: .5; }
+.ws-medals { display: grid; grid-template-columns: repeat(6, minmax(0, 64px)); grid-gap: 8px; margin: 12px 0 4px; padding: 0; list-style: none; }
+.ws-medal-button { display: block; width: 100%; padding: 0; border: 0; border-radius: 50%; background: none; cursor: pointer; transition: transform .15s; }
+.ws-medal-button:hover { transform: translateY(-2px); }
+.workshop-dialog .ws-medals-head { display: flex; align-items: center; justify-content: space-between; margin-top: 10px; }
+.dialog.ws-medal-card { width: min(320px, calc(100vw - 32px)); text-align: center; }
+.dialog.ws-medal-card > .ws-medal { width: 112px; margin: 4px auto 8px; }
+.dialog.ws-medal-card h2 { margin: 0 0 4px; }
+.dialog.ws-medal-card p { margin: 4px 0; }
+.dialog.ws-medal-card .ws-actions { justify-content: center; }
+.dialog.ws-medal-edit { width: min(560px, calc(100vw - 24px)); }
+.dialog.ws-medal-edit h3 { margin: 14px 0 6px; font-size: 14px; }
+.ws-medal-places { display: grid; grid-template-columns: repeat(6, minmax(0, 68px)); grid-gap: 8px; justify-content: center; margin: 12px 0 8px; padding: 0; list-style: none; }
+.ws-medal-place { display: block; width: 100%; padding: 2px; border: 0; border-radius: 50%; background: none; cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none; }
+.ws-medal-place[aria-pressed="true"] { box-shadow: 0 0 0 2px var(--accent); }
+.ws-medal-place.dragging { cursor: grabbing; opacity: .7; }
+/* As tall as it is wide, by its padding. */
+.ws-medal-empty { position: relative; height: 0; padding-bottom: calc(100% - 4px); border: 2px dashed var(--line); border-radius: 50%; }
+.ws-medal-empty::after { content: "+"; position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); color: var(--faint); font-size: 20px; line-height: 1; }
+.ws-medal-tools { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; min-height: 40px; }
+.ws-medal-tools > * { margin: 2px 4px; }
+.ws-medal-pool { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); grid-gap: 8px; margin: 0; padding: 0; list-style: none; }
+.ws-medal-pick, .ws-medal-locked { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: flex-start; box-sizing: border-box; width: 100%; height: 100%; padding: 8px 4px; border: 1px solid transparent; border-radius: 12px; background: none; color: var(--ink); font: inherit; text-align: center; }
+.ws-medal-pick { cursor: pointer; }
+.ws-medal-pick:hover { background: color-mix(in srgb, var(--ink) 5%, transparent); }
+.ws-medal-pick[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-soft); }
+.ws-medal-pool .ws-medal { width: 56px; margin: 0 auto 4px; }
+.ws-medal-pool strong, .ws-medal-pool .muted { display: block; line-height: 1.4; }
+.ws-medal-pool strong { font-size: 13.5px; }
+.ws-medal-pool .muted { font-size: 12px; }
+.ws-medal-locked strong { color: var(--muted); }
+.ws-medal-number { position: absolute; top: 4px; right: 4px; width: 20px; height: 20px; border-radius: 50%; background: var(--accent); color: var(--accent-ink); font-size: 12px; font-weight: 700; line-height: 20px; text-align: center; }
+.ws-sr { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+.workshop-dialog .ws-achievements { margin-bottom: 12px; }
+.dialog.ws-medal-edit > h2:focus { outline: none; }
+/* 保存 in sight however long the list under the places is (its shadow covers the window's own padding under it). */
+.dialog.ws-medal-edit .ws-medal-actions { position: sticky; bottom: 0; z-index: 1; flex-wrap: wrap; margin-top: 8px; padding: 10px 0; background: var(--raised); box-shadow: 0 24px 0 var(--raised); }
+.dialog.ws-medal-edit .ws-medal-actions > * { margin-left: 8px; }
+.dialog.ws-medal-edit .ws-medal-usual { margin-left: 0; margin-right: auto; }
+@media (max-width: 600px) {
+  .ws-medals { grid-template-columns: repeat(6, minmax(0, 1fr)); grid-gap: 6px; max-width: 420px; }
+  .ws-medal-places { grid-template-columns: repeat(6, minmax(0, 1fr)); grid-gap: 5px; }
+  .ws-medal-pool { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .dialog.ws-medal-edit .ws-medal-actions .btn, .ws-medal-tools .btn { min-height: 44px; }
+}
+@media (prefers-reduced-motion: reduce) { .ws-medal-button:hover { transform: none; } }
 .workshop-dialog .ws-creator-level { margin: 4px 0 2px; }
 .workshop-dialog .ws-creator .ws-form-row { display: flex; flex-direction: row; align-items: center; justify-content: flex-start; gap: 8px; margin: 8px 0; }
-.workshop-dialog .ws-unlock { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 6px 0; padding: 8px 12px; border-radius: 10px; border: 1px solid color-mix(in srgb, var(--accent) 35%, transparent); background: color-mix(in srgb, var(--accent) 8%, transparent); }
+.workshop-dialog .ws-unlock { display: flex; align-items: center; gap: 10px; margin: 6px 0; padding: 8px 12px; border-radius: 10px; border: 1px solid color-mix(in srgb, var(--accent) 35%, transparent); background: color-mix(in srgb, var(--accent) 8%, transparent); }
 .workshop-dialog .ws-discord { margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--line); }
 .workshop-dialog .ws-comments-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .workshop-dialog .ws-comments-head h3 { margin: 0; }
@@ -528,6 +655,24 @@
     align-items: center; gap: 8px 2px; padding: max(6px, env(safe-area-inset-top)) 8px 10px 16px;
   }
   .workshop-dialog:not(.ws-browsing) .ws-head { grid-template-areas: "title sources refresh close" "tabs tabs tabs tabs"; }
+  /* Logged in: the 小喇叭 between 刷新 and 关闭. */
+  .workshop-dialog.ws-bell-on .ws-head { grid-template-columns: minmax(0, 1fr) repeat(4, 44px); grid-template-areas: "title sources refresh notices close" "tabs tabs tabs tabs tabs" "search search search search filter" "bar bar bar bar bar"; }
+  .workshop-dialog.ws-bell-on:not(.ws-browsing) .ws-head { grid-template-areas: "title sources refresh notices close" "tabs tabs tabs tabs tabs"; }
+  .workshop-dialog .ws-notices-open { grid-area: notices; }
+  .workshop-dialog .ws-count-dot, .workshop-dialog .ws-bell-count { top: 4px; right: 4px; }
+  .workshop-dialog .ws-tabs .ws-count-dot { top: 2px; right: 2px; min-width: 16px; height: 16px; font-size: 10.5px; box-shadow: none; }
+  /* 通知 from the bottom on a phone, over a shade that closes it. */
+  .workshop-dialog .ws-notices-backdrop { display: block; position: fixed; inset: 0; z-index: 29; background: rgb(0 0 0 / .45); animation: ws-shade-in .18s ease-out; }
+  @keyframes ws-shade-in { from { opacity: 0; } }
+  .workshop-dialog .ws-notices-pop { position: fixed; top: auto !important; right: 0 !important; bottom: 0; left: 0; width: auto; max-height: 70vh; padding: 16px 16px max(16px, env(safe-area-inset-bottom)); border-radius: 18px 18px 0 0; border-bottom: 0; }
+  .workshop-dialog .ws-notices-pop .ws-notices li { padding: 10px 0; font-size: 14.5px; }
+  /* 投过的作品's page: the kinds on a strip that scrolls sideways, the states wrapping, buttons big enough. */
+  .workshop-dialog .ws-subs-kinds { flex-wrap: nowrap; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; margin: 0 -16px; padding: 0 16px; }
+  .workshop-dialog .ws-subs-kinds::-webkit-scrollbar { display: none; }
+  .workshop-dialog .ws-subs-kinds .ws-choice { flex: none; }
+  .workshop-dialog .ws-subs-filters .ws-choice { min-height: 38px; padding: 0 12px; }
+  .workshop-dialog .ws-subs-search { max-width: none; height: 44px; }
+  .workshop-dialog .ws-pager .btn { min-height: 44px; padding: 0 16px; }
   .workshop-dialog:not(.ws-browsing) .ws-head .ws-search, .workshop-dialog:not(.ws-browsing) .ws-filter-toggle,
   .workshop-dialog:not(.ws-browsing) .ws-browsebar { display: none; }
   .workshop-dialog .ws-title { grid-area: title; min-width: 0; font-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -616,4 +761,73 @@
   .workshop-dialog .ws-author > .ws-actions { margin-top: 14px; }
   .workshop-dialog .ws-author > .ws-actions .btn { flex: 1; min-height: 44px; }
   .workshop-dialog .ws-author > .ws-section { margin-top: 24px; }
+}
+
+/* ─── 已安装 (the player's ask, 2026-12-08): rows folded to one line by default, a strip of filters on top ─────────── */
+.workshop-dialog .ws-inst-filterbar { display: flex; align-items: center; gap: 8px; }
+.workshop-dialog .ws-inst-filters { display: flex; flex-wrap: wrap; gap: 6px; flex: 1 1 auto; min-width: 0; }
+.workshop-dialog .ws-inst-filter { flex: none; height: 30px; padding: 0 12px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface); color: var(--muted); font: 13px var(--ui); white-space: nowrap; cursor: pointer; transition: border-color .15s, color .15s, background .15s; }
+.workshop-dialog .ws-inst-filter:hover { color: var(--ink); }
+.workshop-dialog .ws-inst-filter.accent { color: var(--accent); }
+.workshop-dialog .ws-inst-filter[aria-pressed="true"] { border-color: color-mix(in srgb, var(--accent) 60%, var(--line)); color: var(--accent); background: var(--accent-soft); font-weight: 600; }
+.workshop-dialog .ws-update-all { flex: none; }
+.workshop-dialog .ws-inst-fresh { align-self: flex-start; width: fit-content; margin: 4px 0 8px; padding: 2px 10px; border-radius: 999px; color: var(--ok); background: color-mix(in srgb, var(--ok) 12%, transparent); font-size: 12.5px; animation: ws-fade-in .2s ease-out; }
+
+/* A row: [picture][name, chips, one line][switch][chevron]; what it holds opens under it, the whole width. */
+.workshop-dialog .ws-inst.ws-fold { display: flex; flex-direction: column; flex-wrap: nowrap; align-items: stretch; gap: 0; padding: 0; }
+.workshop-dialog .ws-fold-head { display: grid; grid-template-columns: 40px minmax(0, 1fr) auto auto; align-items: center; gap: 10px; padding: 10px 12px; cursor: pointer; }
+.workshop-dialog .ws-fold-head.no-thumb { grid-template-columns: minmax(0, 1fr) auto auto; }
+.workshop-dialog .ws-fold-head .ws-thumb.small { width: 40px; border-radius: 8px; }
+.workshop-dialog .ws-fold-head .ws-thumb.small .ws-thumb-letter { font-size: 17px; }
+.workshop-dialog .ws-fold-toggle { display: flex; flex-direction: column; gap: 2px; min-width: 0; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.workshop-dialog .ws-fold-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
+.workshop-dialog .ws-fold-line { min-width: 0; max-height: 1.5em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; line-height: 1.5; transition: max-height .22s ease-out, opacity .22s ease-out; }
+/* Open, the body says it all (the meta and the full notes): the head's line goes, eased. */
+.workshop-dialog .ws-fold.open .ws-fold-line { max-height: 0; opacity: 0; }
+.workshop-dialog .ws-fold-line.muted { color: var(--muted); }
+.workshop-dialog .ws-fold-line.accent { color: var(--accent); font-weight: 600; }
+.workshop-dialog .ws-fold-line.warn { color: var(--warn); }
+.workshop-dialog .ws-fold-line.bad { color: var(--bad); }
+.workshop-dialog .ws-fold-head .ws-inst-switch { display: inline-flex; flex-direction: row; align-items: center; gap: 6px; margin: 0; padding: 0; }
+.workshop-dialog .ws-fold-head .switch { margin: 0; }
+.workshop-dialog .ws-fold-chevron { display: grid; place-items: center; width: 24px; height: 24px; color: var(--muted); }
+.workshop-dialog .ws-fold-chevron svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; transition: transform .22s ease-out; }
+.workshop-dialog .ws-fold.open .ws-fold-chevron svg { transform: rotate(180deg); }
+.workshop-dialog .ws-fold-body { display: grid; grid-template-rows: 0fr; opacity: 0; transition: grid-template-rows .22s ease-out, opacity .22s ease-out; }
+.workshop-dialog .ws-fold.open .ws-fold-body { grid-template-rows: 1fr; opacity: 1; }
+.workshop-dialog .ws-fold-inner { min-height: 0; overflow: hidden; display: flex; flex-direction: column; gap: 4px; padding: 0 12px; visibility: hidden; transition: visibility 0s .22s; }
+.workshop-dialog .ws-fold.open .ws-fold-inner { visibility: visible; transition: none; }
+.workshop-dialog .ws-fold-inner > :last-child { margin-bottom: 12px; }
+.workshop-dialog .ws-fold .ws-inst-actions { max-width: none; width: auto; justify-content: flex-start; gap: 6px 8px; margin-top: 6px; }
+.workshop-dialog .ws-fold .workshop-trust { margin-top: 6px; }
+.workshop-dialog .ws-fold.ws-mod.off .ws-fold-toggle { opacity: .6; }
+.workshop-dialog .ws-mod-li { list-style: none; }
+.workshop-dialog .ws-chip.ws-just { animation: ws-fade-in .3s ease-out; }
+
+/* What the newer version changed: its own block, the versions in the accent. */
+.workshop-dialog .ws-changes { margin-top: 4px; padding: 8px 10px; border-radius: 8px; background: var(--accent-soft); }
+.workshop-dialog .ws-changes-head { display: flex; align-items: baseline; gap: 8px; font-size: 12.5px; color: var(--muted); }
+.workshop-dialog .ws-version-arrow { color: var(--accent); font-size: 13.5px; }
+.workshop-dialog .ws-changes p { margin: 4px 0 0; font-size: 13px; line-height: 1.6; white-space: pre-line; overflow-wrap: anywhere; }
+.workshop-dialog .ws-changes p.muted { color: var(--muted); }
+
+/* 全部更新's sheet: each line goes to its row. */
+.ws-updated-sheet h3 { margin: 14px 0 6px; font-size: 13.5px; color: var(--muted); }
+.ws-updated-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.ws-updated-row { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; width: 100%; padding: 8px 10px; border: 1px solid var(--line-soft); border-radius: 8px; background: var(--surface); color: var(--ink); font: 14px var(--ui); text-align: left; cursor: pointer; }
+.ws-updated-row:hover { border-color: var(--accent); }
+.ws-updated-row span { flex: none; font-size: 12.5px; }
+.ws-updated-row.ok span { color: var(--accent); }
+.ws-updated-row.warn span { color: var(--warn); }
+.ws-updated-row.bad span { color: var(--bad); }
+
+@media (max-width: 600px) {
+  .workshop-dialog .ws-inst-filterbar { flex-wrap: wrap; }
+  .workshop-dialog .ws-inst-filters { flex-wrap: nowrap; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; margin: 0 -12px; padding: 0 12px; }
+  .workshop-dialog .ws-inst-filters::-webkit-scrollbar { display: none; }
+  .workshop-dialog .ws-inst-filter { height: 34px; padding: 0 14px; font-size: 13.5px; }
+  .workshop-dialog .ws-update-all { margin-left: auto; }
+  .workshop-dialog .ws-fold-head { gap: 10px; padding: 10px; }
+  .workshop-dialog .ws-fold-inner { padding: 0 10px; }
+  .workshop-dialog .ws-fold .ws-inst-actions .btn { min-height: 34px; }
 }

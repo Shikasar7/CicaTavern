@@ -227,7 +227,7 @@ export function microphoneTake({ onTick = () => {}, onLimit = () => {} } = {}) {
  */
 export function browserTake({ language = '', onText = () => {}, finished }) {
   const recognition = new Recognition()
-  recognition.lang = BROWSER_LANG[language] ?? (locale === 'en-US' ? 'en-US' : 'zh-CN')
+  recognition.lang = BROWSER_LANG[language] ?? locale
   recognition.continuous = true
   recognition.interimResults = true
   let heard = ''

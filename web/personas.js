@@ -196,7 +196,7 @@ export function initPersonas({ api, el, toast, guard, saveFile, getChat, getCard
     const input = (key, attrs) => {
       const node = el(key === 'description' || key === 'text' ? 'textarea' : 'input', attrs)
       // The default name 你 shows as the field's hint on an English page; left empty, it stays 你.
-      node.value = key === 'name' && state.kind === 'persona' && lang !== 'zh' && item.name === zh`你` ? '' : item[key]
+      node.value = key === 'name' && state.kind === 'persona' && lang === 'en' && item.name === zh`你` ? '' : item[key]
       node.addEventListener('change', guard(save))
       inputs[key] = node
       return node

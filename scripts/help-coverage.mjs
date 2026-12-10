@@ -10,6 +10,7 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { runAsCommand } from './run-as-command.mjs'
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..')
 const HELP = path.join(ROOT, 'docs', 'help')
@@ -187,7 +188,7 @@ export async function check({ write = false } = {}) {
   return { problems, warnings, sections: all.length }
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (runAsCommand(import.meta.url)) {
   const { problems, warnings, sections } = await check({ write: process.argv.includes('--write-list') })
   for (const w of warnings) console.log(`提醒：${w}`)
   for (const p of problems) console.log(p)

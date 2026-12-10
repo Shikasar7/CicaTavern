@@ -102,10 +102,22 @@ const plotJson = plot => JSON.stringify({
 const ENDING_WORDS = { good: '圆满', normal: '普通', sad: '遗憾', hidden: '隐藏（要满足条件才走得到）' }
 const FORK_WORDS = { few: '岔路少：一两处真正改变走向的岔路', some: '岔路适中：两三处', many: '岔路多：大部分章节都有要玩家选的地方' }
 
+// The most acts 让向导写 asks for (a plot holds 120: web/shared/plot.js MAX_SCENES; past 40 one answer cannot hold them).
+export const MAX_DRAFT_SCENES = 40
+/**
+ * How long an outline or a whole plot may be: by the acts asked for (or the plot's, written in full), so 20 or 40 acts
+ * are not cut off at the end, as 6000 tokens cut a 20-act outline to about a dozen. A model that cannot write that
+ * much says so, and providers.mjs asks again with what it can.
+ */
+function draftRoom(kind, input) {
+  const acts = Math.max(input?.scenes ?? 8, (input?.plot?.scenes ?? []).length)
+  return kind === 'outline' ? Math.min(16000, Math.max(6000, 1000 + acts * 350)) : Math.min(32000, Math.max(16000, acts * 800))
+}
+
 /** What the player set for a plot written from an idea (创作角色卡's 剧本 step, 让向导写一份), one line each. */
 export function plotAsks(input) {
   return [
-    `大约 ${input.scenes} 幕（不算支线）`,
+    `大约 ${input.scenes} 幕（不算支线），不要明显少于这个数`,
     `${input.endings} 个结局${input.endingKinds?.length ? `，类型要有：${input.endingKinds.map(kind => ENDING_WORDS[kind]).join('、')}` : ''}`,
     FORK_WORDS[input.forks] ?? '',
     input.sides ? `${input.sides} 条支线：和主线并行的小故事，每条两到四幕、有自己的结局，从主线上合适的一幕开` : '不要支线',
@@ -169,7 +181,7 @@ export function draftRequest(kind, input, { material = '', story = '', locked = 
   return {
     system: draftSystem(),
     messages: [{ role: 'user', content: parts.join('\n\n') }],
-    maxTokens: kind === 'where' || kind === 'field' ? 1500 : kind === 'detour' ? 3000 : kind === 'outline' ? 6000 : 16000,
+    maxTokens: kind === 'where' || kind === 'field' ? 1500 : kind === 'detour' ? 3000 : draftRoom(kind, input),
   }
 }
 
@@ -240,7 +252,7 @@ export function cleanDraftInput(kind, body = {}) {
     ...(kind === 'whole' && body.auto === true ? { auto: true } : {}),
     // 帮我写: which box of which scene.
     ...(kind === 'field' ? { scene: String(body.scene), field: body.field } : {}),
-    scenes: int(body.scenes, 2, 20, 8),
+    scenes: int(body.scenes, 2, MAX_DRAFT_SCENES, 8),
     endings: int(body.endings, 1, 4, 3),
     tightness: ['loose', 'steady', 'tight'].includes(body.tightness) ? body.tightness : '',
     // The finer settings of a plot written from an idea.

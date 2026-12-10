@@ -22,6 +22,6 @@ node tools/cica-workshop.mjs check templates/mod-basic --json
 
 先从工坊装上 `for` 写的那张卡，再到 CicaTavern 的「创意工坊 → 已安装 → 从文件装 mod…」选 `.cicamod`。装上的标「本地 · 未审核」，在那张卡下面能开关、卸载；改了再装一次就替换。要 CicaTavern 3.0.0 起。
 
-做 mod 要原卡的许可允许改编，且原作者没有关掉「接受 mod」；投稿时在应用里选这张卡的「做成 mod…」，或者把这个文件交给站长。
+做 mod 要原卡的许可允许改编，且原作者没有关掉「接受 mod」。投稿在应用里那张卡的「做成 mod…」里做，它只认你在卡上直接做的改动：手写的 `.cicamod` 现在只能用来本机试，投稿前要把同样的改动在应用里做到卡上（见 [教程 06](../../tutorial/06-给工坊里的卡做%20mod.md)）。
 
 授权：MIT（见 [../LICENSE](../LICENSE)）。照它做出来的作品归你自己。

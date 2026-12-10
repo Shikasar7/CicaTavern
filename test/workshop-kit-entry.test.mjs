@@ -62,55 +62,49 @@ async function app(t, creatorKit) {
 async function publishPage(t, root, size) {
   const page = await openPage(`${root}/?mute`, size)
   t.after(() => page.close())
-  const until = async (expression, ms = 45000) => { // GitHub's builders are slow
-    const end = Date.now() + ms
-    for (;;) {
-      const value = await page.evaluate(expression).catch(() => null)
-      if (value) return value
-      if (Date.now() > end) throw new Error(`timed out: ${expression}`)
-      await new Promise(resolve => setTimeout(resolve, 150))
-    }
-  }
-  await new Promise(resolve => setTimeout(resolve, 2000))
-  await page.evaluate("document.querySelectorAll('dialog[open]').forEach(d => d.close()); document.getElementById('workshop-open').click()")
-  await until("document.querySelector('.workshop-dialog .ws-tabs [data-tab=mine]')")
-  return { page, until }
+  // Every wait for what it waits on, never a set time (the release check's full runs failed this test now and then).
+  await page.click('#workshop-open')
+  // page.once with the window as `d`: read in the same go as the condition it is read on (drawn again in between, it
+  // is empty for a moment; seen: the link gone just after the wait for it had passed).
+  const inWindow = expression => `(d => d && (${expression}))(document.querySelector('.workshop-dialog'))`
+  const once = (condition, read) => page.once(inWindow(condition), inWindow(read))
+  return { page, until: page.until, click: page.click, once }
 }
 
 test('no place for the kit: the 发布 page and 我的发布 show no way to it (in a browser)', { skip: !browserPath() && 'no Chrome or Edge here' }, async t => {
   const { root, call } = await app(t, { github: '', mirror: '' })
   assert.equal((await (await call('/api/workshop')).json()).creatorKit, null)
-  const { page, until } = await publishPage(t, root, { width: 1200, height: 900 })
-  await page.evaluate("document.querySelector('.workshop-dialog .ws-tabs [data-tab=mine]').click()")
-  await until("document.querySelector('.workshop-dialog .ws-publish-cta')")
-  assert.equal(await page.evaluate("document.querySelector('.workshop-dialog .ws-kit-link')"), null)
-  await page.evaluate("document.querySelector('.workshop-dialog .ws-publish-cta .btn').click()")
-  await until("document.querySelector('.workshop-dialog .ws-publish-pick')")
-  assert.equal(await page.evaluate("document.querySelector('.workshop-dialog .ws-kit')"), null)
+  const { click, once } = await publishPage(t, root, { width: 1200, height: 900 })
+  await click('.workshop-dialog .ws-tabs [data-tab=mine]')
+  assert.equal(await once("d.querySelector('.ws-publish-cta')", "Boolean(d.querySelector('.ws-kit-link'))"), false)
+  await click('.workshop-dialog .ws-publish-cta .btn')
+  assert.equal(await once("d.querySelector('.ws-publish-pick')", "Boolean(d.querySelector('.ws-kit'))"), false)
 })
 
 test('the kit has a place: 开发教程 and 让你的 agent 来做 on top of the 发布 page, the mirror in small type, a link in 我的发布; on a phone too (in a browser)', { skip: !browserPath() && 'no Chrome or Edge here' }, async t => {
   // The address built in (format.mjs CREATOR_KIT): what a release shows.
   const { root } = await app(t)
   for (const size of [{ width: 1200, height: 900 }, { width: 390, height: 844 }]) {
-    const { page, until } = await publishPage(t, root, size)
-    await page.evaluate("document.querySelector('.workshop-dialog .ws-tabs [data-tab=mine]').click()")
-    await until("document.querySelector('.workshop-dialog .ws-kit-link a')")
-    assert.equal(await page.evaluate("document.querySelector('.workshop-dialog .ws-kit-link a').href"), 'https://github.com/CicaTavern-Workshop/creator-kit')
-    await page.evaluate("document.querySelector('.workshop-dialog .ws-publish-cta .btn').click()")
-    await until("document.querySelector('.workshop-dialog .ws-publish-pick .ws-kit')")
+    const { click, once } = await publishPage(t, root, size)
+    await click('.workshop-dialog .ws-tabs [data-tab=mine]')
+    assert.equal(await once("d.querySelector('.ws-kit-link a')", "d.querySelector('.ws-kit-link a').href"), 'https://github.com/CicaTavern-Workshop/creator-kit')
+    await click('.workshop-dialog .ws-publish-cta .btn')
+    const shown = await once(
+      "d.querySelector('.ws-publish-pick .ws-kit') && d.querySelector('.ws-page-title')",
+      "{ first: d.querySelector('.ws-page-title').nextElementSibling?.classList.contains('ws-kit'), buttons: [...d.querySelectorAll('.ws-kit-actions a')].map(a => [a.textContent, a.href, a.target, a.rel]), mirror: [...d.querySelectorAll('.ws-kit-mirror a')].map(a => a.href) }",
+    )
     // The block comes first on the page, under its title.
-    assert.equal(await page.evaluate("document.querySelector('.workshop-dialog .ws-page-title').nextElementSibling.classList.contains('ws-kit')"), true)
-    const buttons = await page.evaluate("[...document.querySelectorAll('.workshop-dialog .ws-kit-actions a')].map(a => [a.textContent, a.href, a.target, a.rel])")
+    assert.equal(shown.first, true)
+    const buttons = shown.buttons
     assert.deepEqual(buttons.map(b => b[0]), ['开发教程', '让你的 agent 来做'])
     assert.equal(buttons[0][1], 'https://github.com/CicaTavern-Workshop/creator-kit')
     assert.match(decodeURI(buttons[1][1]), /^https:\/\/github\.com\/CicaTavern-Workshop\/creator-kit\/blob\/main\/tutorial\/11-让你的 agent 来做\.md$/)
     assert.ok(buttons.every(b => b[2] === '_blank' && /noopener/.test(b[3])))
-    const mirror = await page.evaluate("[...document.querySelectorAll('.workshop-dialog .ws-kit-mirror a')].map(a => a.href)")
+    const mirror = shown.mirror
     assert.equal(mirror.length, 2)
     assert.ok(mirror.every(href => href.startsWith('https://cnb.cool/cicatavern/workshop/creator-kit')))
     // Both buttons on the screen, side by side on a phone, nothing wider than the window.
-    const box = await page.evaluate("(() => { const r = [...document.querySelectorAll('.workshop-dialog .ws-kit-actions a')].map(a => a.getBoundingClientRect()); return { top: r.map(x => Math.round(x.top)), right: Math.max(...r.map(x => x.right)), width: innerWidth } })()")
+    const box = await once("d.querySelectorAll('.ws-kit-actions a').length === 2", "(() => { const r = [...d.querySelectorAll('.ws-kit-actions a')].map(a => a.getBoundingClientRect()); return { top: r.map(x => Math.round(x.top)), right: Math.max(...r.map(x => x.right)), width: innerWidth } })()")
     assert.ok(box.right <= box.width, JSON.stringify(box))
     if (size.width < 600) assert.equal(box.top[0], box.top[1], 'side by side on a phone')
 

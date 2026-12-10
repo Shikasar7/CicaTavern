@@ -368,6 +368,37 @@ function mergeInvisible(parts) {
 
 // ─── Sandboxed frames ───────────────────────────────────────────────────
 const heights = new Map() // content → last measured height, so re-renders do not jump
+
+// The page's text colour (--ink) in a frame: given as the frame is made (its own <style data-at-ink>), and given again
+// when the theme or a palette changes it (light ↔ dark, a custom palette), so a frame's text, which follows it, stays
+// readable without the frame being made anew. A frame with scripts runs a listener for it (frameDocument's hello);
+// one with them off is this page's origin and is changed from here.
+const inkRule = color => `html,body{color:${color}}`
+let inkGiven = ''
+let inkCheck = 0
+function retellInk() {
+  inkCheck = 0
+  const color = getComputedStyle(document.documentElement).getPropertyValue('--ink').trim() || '#222'
+  if (color === inkGiven) return
+  inkGiven = color
+  for (const frame of document.querySelectorAll('iframe.card-frame')) {
+    if (frame.dataset.scriptsOff === undefined) {
+      frame.contentWindow?.postMessage({ agentTavernInk: color }, '*')
+      continue
+    }
+    try {
+      const tag = frame.contentDocument?.querySelector('style[data-at-ink]')
+      if (tag) tag.textContent = inkRule(color)
+    } catch { /* not there yet */ }
+  }
+}
+if (typeof document !== 'undefined' && typeof MutationObserver !== 'undefined') {
+  const later = () => { if (!inkCheck) inkCheck = requestAnimationFrame(retellInk) }
+  new MutationObserver(later).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme', 'data-look-tone', 'class', 'style'] })
+  // Palettes are <style>s of the page's own (theme.js styleTag).
+  if (document.head) new MutationObserver(later).observe(document.head, { childList: true, subtree: true, characterData: true })
+  matchMedia?.('(prefers-color-scheme: dark)').addEventListener?.('change', later)
+}
 let frameCounter = 0
 // The tallest a card frame is made (a page that keeps growing, 100vh inside 100vh, stops here); taller content scrolls.
 const FRAME_MAX = 4000
@@ -787,8 +818,8 @@ function frameDocument(body, id, context, key = '') {
   // A page that writes itself anew (document.open/write/close: an ST card that fetches its page and writes it in, as old
   // status bars do) is still its own page: the frame loads again with no new hello, so close says hello for it (and the
   // goodbye, which open erased, is listened for again). A page it goes on to has none of this: still emptied.
-  const hello = scriptsOff ? '' : `<script${scriptsOff ? ` nonce="${nonce}"` : ''}>(()=>{const p=parent,d=document,c=d.close,say=m=>p.postMessage(Object.assign({agentTavernFrame:${JSON.stringify(id)},agentTavernKey:${JSON.stringify(key)}},m),'*'),bye=()=>say({bye:1});say({hello:1});addEventListener('pagehide',bye,true);d.close=function(){const r=c.apply(this,arguments);say({hello:1});addEventListener('pagehide',bye,true);return r}})()<\/script>`
-  const head = `${guard}${hello}<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><base target="_blank"><style>html,body{margin:0;padding:0;background:transparent;color:${color};font:14px/1.6 system-ui,"Microsoft YaHei",sans-serif;overflow:hidden}</style>${compat}`
+  const hello = scriptsOff ? '' : `<script${scriptsOff ? ` nonce="${nonce}"` : ''}>(()=>{const p=parent,d=document,c=d.close,say=m=>p.postMessage(Object.assign({agentTavernFrame:${JSON.stringify(id)},agentTavernKey:${JSON.stringify(key)}},m),'*'),bye=()=>say({bye:1});say({hello:1});addEventListener('pagehide',bye,true);d.close=function(){const r=c.apply(this,arguments);say({hello:1});addEventListener('pagehide',bye,true);return r};addEventListener('message',e=>{const k=e.source===p&&e.data&&e.data.agentTavernInk;if(typeof k==='string'&&/^[#\\w(),.%\\s/-]{1,80}$/.test(k)){const s=d.querySelector('style[data-at-ink]');if(s)s.textContent='html,body{color:'+k+'}'}})})()<\/script>`
+  const head = `${guard}${hello}<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><base target="_blank"><style>html,body{margin:0;padding:0;background:transparent;font:14px/1.6 system-ui,"Microsoft YaHei",sans-serif;overflow:hidden}</style><style data-at-ink>${inkRule(color)}</style>${compat}`
   // A full document only when it opens with <html> (after a doctype or comments): one written inside a script's
   // string (a card's export that opens a window) is not where the stand-in goes.
   const opening = FULL_DOCUMENT.exec(body)

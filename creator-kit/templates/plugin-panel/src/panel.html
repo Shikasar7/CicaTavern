@@ -3,11 +3,17 @@
 <head>
 <meta charset="utf-8">
 <style>
-  /* 应用不会把自己的配色传进来：背景和文字颜色自己写，深色主题下才看得清。 */
-  body { margin: 0; padding: 10px 12px; font: 13px/1.6 system-ui, sans-serif; color: #2b2b2b; background: #f6f5f1; }
+  /* 小窗的背景是透明的，文字是应用当前主题的正文颜色：不写背景和文字颜色，深色、浅色主题下都看得清。
+     其他颜色从文字颜色混出来。 */
+  :root {
+    --muted: color-mix(in srgb, currentColor 60%, transparent);
+    --line: color-mix(in srgb, currentColor 18%, transparent);
+    --soft: color-mix(in srgb, currentColor 7%, transparent);
+  }
+  body { margin: 0; padding: 8px 10px; font: 13px/1.6 system-ui, sans-serif; }
   .count { font-size: 28px; font-weight: 600; }
-  .hint { margin: 0; color: #777; }
-  button { margin-top: 6px; font: inherit; }
+  .hint { margin: 0; color: var(--muted); }
+  button { margin-top: 6px; font: inherit; color: inherit; background: var(--soft); border: 1px solid var(--line); border-radius: 6px; padding: 2px 10px; cursor: pointer; }
 </style>
 </head>
 <body>

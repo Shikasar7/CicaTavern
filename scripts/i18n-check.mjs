@@ -3,6 +3,9 @@
 // i18n-ignore), every one of those and every Chinese text in index.html has an
 // entry in web/i18n/en.js, and every server message behind msg`…` has one in
 // server/i18n/en.mjs. Entries must be English, fill the same {n}, and still be used.
+// 繁體中文 the same way: web/i18n/zh-hant.js and server/i18n/zh-hant.mjs (made by
+// scripts/i18n-zh-hant.mjs) have every text, each with the same {n}, and nothing
+// left over; a Chinese word the stylesheet shows has a :lang(zh-TW) rule.
 //
 //   node scripts/i18n-check.mjs          list the problems
 //   node scripts/i18n-check.mjs --keys   also print missing keys as JSON
@@ -10,6 +13,7 @@ import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { hasCjk, htmlTexts, keyOf } from '../web/shared/i18n.js'
+import { runAsCommand } from './run-as-command.mjs'
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..')
 
@@ -238,13 +242,11 @@ export async function checkTree(root = ROOT) {
     }
   }
   // Words the stylesheet shows (content: "…"): a Chinese one needs a :lang(en) rule for the same selector.
-  const css = readFileSync(path.join(root, 'web', 'style.css'), 'utf8')
-  const rules = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map(m => ({ selector: m[1].replace(/\/\*[\s\S]*?\*\//g, '').trim(), body: m[2], at: m.index }))
-  const selectors = new Set(rules.map(rule => rule.selector))
-  for (const rule of rules) {
-    const shown = /content:\s*"([^"]*)"/.exec(rule.body)?.[1]
-    if (!shown || !hasCjk(shown) || selectors.has(`:lang(en) ${rule.selector}`)) continue
-    problems.push({ file: 'web/style.css', line: css.slice(0, rule.at).split('\n').length, text: shown, problem: 'Chinese in a CSS content with no :lang(en) rule for it' })
+  const { rules: cssRules, words: cssShown } = cssWords(root)
+  const selectors = new Set(cssRules.map(rule => rule.selector))
+  for (const { selector, shown, line } of cssShown) {
+    if (selectors.has(`:lang(en) ${selector}`)) continue
+    problems.push({ file: 'web/style.css', line, text: shown, problem: 'Chinese in a CSS content with no :lang(en) rule for it' })
   }
   for (const file of serverScripts(root)) {
     const src = readFileSync(file, 'utf8')
@@ -291,13 +293,94 @@ export async function checkTree(root = ROOT) {
       seen.add(key)
     }
   }
+  problems.push(...(await hantProblems(root)))
   return { problems, missingWeb, missingServer }
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+/**
+ * The Chinese words the stylesheet shows (content: "…"), outside the rules for one
+ * language (:lang(en) …, :lang(zh-TW) …); rules is every rule, for finding those.
+ */
+export function cssWords(root = ROOT) {
+  const css = readFileSync(path.join(root, 'web', 'style.css'), 'utf8')
+  const rules = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map(m => ({
+    selector: m[1].replace(/\/\*[\s\S]*?\*\//g, '').trim(),
+    shown: /content:\s*"([^"]*)"/.exec(m[2])?.[1] ?? null,
+    line: css.slice(0, m.index + m[0].length - m[0].trimStart().length).split('\n').length,
+  }))
+  const words = rules.filter(rule => rule.shown && hasCjk(rule.shown) && !rule.selector.startsWith(':lang('))
+  return { rules, words }
+}
+
+// The subscription's files (this machine's own install): the 繁體中文 tables are public, so its text stays Simplified.
+const privateFile = (root, file) => path.relative(root, file).split(path.sep).includes('subscription')
+
+const partsOf = text => new Set([...text.matchAll(/\{(\d+)\}/g)].map(m => Number(m[1]))).size
+
+/**
+ * The texts 繁體中文 needs, each with how many parts it fills: web (t`…` in web/*.js,
+ * the shown texts of index.html, the stylesheet's Chinese words), server (msg`…`,
+ * also in a file with its own English table, which looks 繁體中文 up in the shared
+ * one: ownMsg in server/i18n.mjs) and whole (the server's whole messages, the same
+ * ones English has). scripts/i18n-zh-hant.mjs makes the tables from these.
+ */
+export async function hantTexts(root = ROOT) {
+  const web = new Map()
+  const server = new Map()
+  for (const file of webScripts(root)) {
+    if (privateFile(root, file)) continue
+    for (const lit of chineseLiterals(readFileSync(file, 'utf8'))) if (lit.state === 'tagged') web.set(lit.key, lit.args)
+  }
+  for (const piece of htmlTexts(readFileSync(path.join(root, 'web', 'index.html'), 'utf8'))) if (hasCjk(piece.text)) web.set(piece.text, 0)
+  for (const { shown } of cssWords(root).words) web.set(shown, 0)
+  for (const file of serverScripts(root)) {
+    if (privateFile(root, file)) continue
+    for (const lit of chineseLiterals(readFileSync(file, 'utf8'), { tags: ['msg'] })) if (lit.state === 'tagged') server.set(lit.key, lit.args)
+  }
+  const { whole: english = {} } = await import(pathToFileURL(path.join(root, 'server', 'i18n', 'en.mjs')).href)
+  const whole = new Map(Object.keys(english).map(key => [key, partsOf(key)]))
+  return { web, server, whole }
+}
+
+const HANT_FILES = { web: 'web/i18n/zh-hant.js', server: 'server/i18n/zh-hant.mjs' }
+
+/** What is wrong with the 繁體中文 tables: a text without an entry, an entry no longer used, one with other {n}. */
+export async function hantProblems(root = ROOT) {
+  const problems = []
+  const load = async file => (existsSync(path.join(root, file)) ? import(pathToFileURL(path.join(root, file)).href) : null)
+  const webTable = await load(HANT_FILES.web)
+  const serverTable = await load(HANT_FILES.server)
+  if (!webTable || !serverTable) return [{ file: !webTable ? HANT_FILES.web : HANT_FILES.server, line: 0, text: '', problem: 'missing: run node scripts/i18n-zh-hant.mjs' }]
+  const used = await hantTexts(root)
+  const tables = [
+    [used.web, webTable.default, HANT_FILES.web],
+    [used.server, serverTable.default, HANT_FILES.server],
+    [used.whole, serverTable.whole ?? {}, `${HANT_FILES.server} (whole)`],
+  ]
+  const rerun = '(node scripts/i18n-zh-hant.mjs)'
+  for (const [texts, table, name] of tables) {
+    for (const key of texts.keys()) if (!Object.hasOwn(table, key)) problems.push({ file: name, line: 0, text: key, problem: `no 繁體中文 ${rerun}` })
+    for (const [key, value] of Object.entries(table)) {
+      if (!texts.has(key)) problems.push({ file: name, line: 0, text: key, problem: `繁體中文 entry no longer used ${rerun}` })
+      else if (typeof value !== 'string') problems.push({ file: name, line: 0, text: key, problem: '繁體中文 entry is not text' })
+      else if ([...value.matchAll(/\{\d+\}/g)].map(m => m[0]).sort().join() !== [...key.matchAll(/\{\d+\}/g)].map(m => m[0]).sort().join()) problems.push({ file: name, line: 0, text: key, problem: '繁體中文 entry fills other {n} than the text' })
+    }
+  }
+  // The stylesheet's words: one that reads differently in 繁體中文 needs a :lang(zh-TW) rule saying so.
+  const { rules, words } = cssWords(root)
+  for (const { selector, shown, line } of words) {
+    const hant = webTable.default[shown]
+    if (typeof hant !== 'string' || hant === shown) continue
+    if (rules.some(rule => rule.selector === `:lang(zh-TW) ${selector}` && rule.shown === hant)) continue
+    problems.push({ file: 'web/style.css', line, text: shown, problem: `no :lang(zh-TW) ${selector} { content: "${hant}" } for 繁體中文` })
+  }
+  return problems
+}
+
+if (runAsCommand(import.meta.url)) {
   const { problems, missingWeb, missingServer } = await checkTree()
   for (const p of problems) console.log(`${p.file}:${p.line}  ${p.problem}\n    ${p.text.replace(/\n/g, '\\n').slice(0, 160)}`)
   if (process.argv.includes('--keys')) console.log(JSON.stringify({ web: missingWeb, server: missingServer }, null, 1))
-  console.log(problems.length ? `${problems.length} problem(s)` : 'English complete')
+  console.log(problems.length ? `${problems.length} problem(s)` : 'English and 繁體中文 complete')
   process.exitCode = problems.length ? 1 : 0
 }

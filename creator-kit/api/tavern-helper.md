@@ -1,4 +1,4 @@
-<!-- 由 scripts/creator-kit.mjs build 按 CicaTavern 3.0.0 的代码生成（web/shared/th-api.js），不要手改：改应用代码再生成。 -->
+<!-- 由 scripts/creator-kit.mjs build 按 CicaTavern 3.1.0 的代码生成（web/shared/th-api.js），不要手改：改应用代码再生成。 -->
 
 # 酒馆助手兼容（Tavern Helper 4.x）
 

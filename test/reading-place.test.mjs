@@ -24,7 +24,8 @@ test('every way out of a picture goes through leaveCg, so one opened from the ga
   const vn = read('vn.js')
   // The card's CG (a reply's 【CG|组名】) goes back to the story the same way.
   assert.match(vn, /const leaveCg = \(\) => \(cgView\.dataset\.back \? openGallery\(state\.cgAt\) : state\.cgDone \? state\.cgDone\(\) : closeCg\(\)\)/)
-  assert.match(vn, /tagName === 'IMG'\) leaveCg\(\)/)
+  // A mouse's click beside the picture (a finger's tap only hides the buttons: test/cg-zoom.test.mjs), Esc, 关闭 / ‹ 回廊.
+  assert.match(vn, /onTap: \(\{ onPicture, mouse \}\) => \(mouse && !onPicture \? leaveCg\(\)/)
   assert.match(vn, /if \(!cgView\.hidden\) return leaveCg\(\)/)
-  assert.match(vn, /control\(t`关闭`, t`Esc`, \(\) => leaveCg\(\)\)/)
+  assert.match(vn, /control\(fromGallery \? t`‹ 回廊` : t`✕ 关闭`, .*\(\) => leaveCg\(\)\)/)
 })

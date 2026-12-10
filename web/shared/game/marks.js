@@ -19,6 +19,7 @@
 //   【理智|中】 【理智|回复|轻】       the mind shaken or calmed, on a card that counts it (轻 中 重)
 //   【印记|沉沦|媚印】 【印记|淡去|媚印】   a 印记 the player has (plans/29): given in to of their own will, or eased by the story
 //   【视角|切换|苏晚】 【视角|苏晚】     群像 (plans/30): the story turns to another of its heroes, whom the player plays from then on
+//   【领悟|鬼影缠丝|3】              领悟 (plans/38): the story taught the player so many points of a 擒技 (1–10). Without a number it is the card's own words (【领悟|落英剑法|第三式】), left as they are
 // A mark that makes no sense stays in the text as it was: it may be the card's own. Numbers are never
 // the model's: it writes sizes and names, and the rules work out the rest.
 import { clampDc } from './dice.js'
@@ -27,7 +28,7 @@ import { REASONING, SELF_CHECK_BLOCK, asideBlocks, optionWords, otherChoices, ou
 
 // Models do write them in the wrong brackets (<检定|灵巧|DC12>): the page would swallow that as a tag, and the story would
 // stop with nothing to do. The kind and the bar are what tell it from anything else.
-const MARK = /(?:\*\*)?[【<\[［〖〔]\s*(检定|战斗|获得|失去|任务|受伤|恢复|学会|异常|晋升|理智|同伴|进化|印记|视角)\s*[|｜]\s*([^【】<>\[\]［］〖〗〔〕\n]{0,80}?)\s*[】>\]］〗〕](?:\*\*)?/g
+const MARK = /(?:\*\*)?[【<\[［〖〔]\s*(检定|战斗|获得|失去|任务|受伤|恢复|学会|异常|晋升|理智|同伴|进化|印记|视角|领悟)\s*[|｜]\s*([^【】<>\[\]［］〖〗〔〕\n]{0,80}?)\s*[】>\]］〗〕](?:\*\*)?/g
 // Where a mark is not the story's: the model's thinking (by any of its names, <think_mist~> too: REASONING), the
 // update blocks, the action choices, 写前自查 and 裁判表's judgment (they name the mark they are about to write), and a
 // preset's own blocks that are not the story (asideBlocks).
@@ -167,6 +168,10 @@ function readMark(kind, body) {
     if (fields[0] === '解除') return fields[1] ? { kind: 'mend', name: clip(fields[1]) } : null
     const size = fields.slice(1).find(field => SIZE[field])
     return fields[0] ? { kind: 'ail', name: clip(fields[0]), stat: fields.slice(1).find(field => field && field !== size) ?? '', size: SIZE[size] ?? 'light' } : null
+  }
+  if (kind === '领悟') {
+    const points = /^[+＋]?\s*(\d{1,3})\s*点?$/.exec(fields[1] ?? '')?.[1]
+    return fields[0] && points ? { kind: 'insight', name: clip(fields[0]).slice(0, 12), points: Math.min(10, Math.max(1, Number(points))) } : null
   }
   if (kind === '印记') return (fields[0] === '沉沦' || fields[0] === '淡去') && fields[1] ? { kind: 'brand', act: fields[0] === '沉沦' ? 'fall' : 'ease', name: clip(fields[1]) } : null
   if (kind === '同伴') return PARTY[fields[0]] && fields[1] ? { kind: 'party', act: PARTY[fields[0]], name: clip(fields[1]) } : null

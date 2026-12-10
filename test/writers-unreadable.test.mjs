@@ -34,21 +34,22 @@ test('no plugin installed: the record unreadable when the page comes back holds 
 
   const page = await openPage(`${root}/?mute`)
   t.after(() => page.close())
-  await sleep(4000)
-  await page.evaluate(`document.querySelectorAll('dialog[open]').forEach(d => d.close()); [...document.querySelectorAll('li')].find(li => li.textContent.includes('写入者对话'))?.click()`)
-  await sleep(2500)
-  const frames = () => page.evaluate(`[...document.querySelectorAll('#transcript iframe.card-frame')].map(frame => ({ off: 'scriptsOff' in frame.dataset }))`)
-  const before = await frames()
+  // The chat opened, and read once its page has loaded (it said its height) or is drawn with its scripts off.
+  await page.clickWhen(`[...document.querySelectorAll('li')].find(li => li.textContent.includes('写入者对话'))`)
+  const FRAMES = `[...document.querySelectorAll('#transcript iframe.card-frame')].map(frame => ({ off: 'scriptsOff' in frame.dataset }))`
+  const before = await page.once("document.querySelector('#transcript iframe.card-frame[data-loaded], #transcript iframe.card-frame[data-scripts-off]')", FRAMES)
   assert.ok(before.length >= 1 && before.every(one => !one.off), JSON.stringify(before))
 
   // The settings cannot be read (the network not back), and the page comes back to the front.
   await page.evaluate(`(() => {
     const real = window.fetch
-    window.fetch = (url, ...rest) => String(url).includes('/api/settings') ? Promise.reject(new TypeError('Failed to fetch')) : real(url, ...rest)
+    window.fetch = (url, ...rest) => String(url).includes('/api/settings') ? (window.__settingsAsked = true, Promise.reject(new TypeError('Failed to fetch'))) : real(url, ...rest)
     document.dispatchEvent(new Event('visibilitychange'))
   })()`)
+  // Once the page has asked (and failed), a while for it to draw anything again; then nothing held.
+  await page.until('window.__settingsAsked')
   await sleep(2000)
-  const after = await frames()
+  const after = await page.evaluate(FRAMES)
   assert.ok(after.length >= 1 && after.every(one => !one.off), `pages held though nobody could have written: ${JSON.stringify(after)}`)
   assert.equal(await page.evaluate(`document.body.textContent.includes('没能读到哪些插件写过内容')`), false)
 })

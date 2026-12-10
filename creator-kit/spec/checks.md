@@ -1,4 +1,4 @@
-<!-- 由 scripts/creator-kit.mjs build 按 CicaTavern 3.0.0 的代码生成（server/workshop/checks.mjs CHECK_CODES），不要手改：改应用代码再生成。 -->
+<!-- 由 scripts/creator-kit.mjs build 按 CicaTavern 3.1.0 的代码生成（server/workshop/checks.mjs CHECK_CODES），不要手改：改应用代码再生成。 -->
 
 # 检查代码
 
@@ -14,6 +14,7 @@
 
 | 代码 | 级别 | 怎么改 |
 | --- | --- | --- |
+| `file-ref-unpacked` | error（投不了稿） | 用创作者工具包打包：node tools/cica-workshop.mjs pack <文件夹>，它会把每个 @file 换成那个文件的内容；投打包出来的文件。 |
 | `abyss-closed` | error（投不了稿） | 深渊区暂未开放：18+ 的作品在 NSFW 全性向、NSFW 男性向、NSFW 女性向三个分区里选一个。 |
 | `type-unknown` | error（投不了稿） | 种类只能是 card、mod、plugin、palette、look、genre、preset、regex、worldbook、style 之一。 |
 | `file-too-big` | error（投不了稿） | 减小文件：压缩图片、去掉用不到的素材；卡的文件包和 mod 的上限比单个文件大。 |

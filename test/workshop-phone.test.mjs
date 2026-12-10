@@ -70,19 +70,10 @@ async function world(t) {
 async function opened(t, root, size) {
   const page = await openPage(`${root}/?mute`, size)
   t.after(() => page.close())
-  const until = async (expression, ms = 45000) => { // GitHub's builders are slow
-    const end = Date.now() + ms
-    for (;;) {
-      const value = await page.evaluate(expression).catch(() => null)
-      if (value) return value
-      if (Date.now() > end) throw new Error(`timed out: ${expression}`)
-      await new Promise(resolve => setTimeout(resolve, 200))
-    }
-  }
-  await new Promise(resolve => setTimeout(resolve, 2500))
-  await page.evaluate("document.querySelectorAll('dialog[open]').forEach(d => d.close()); document.getElementById('workshop-open').click()")
-  await until("document.querySelectorAll('.workshop-dialog .ws-tile').length >= 3")
-  return { page, until }
+  // Each step waits for what it needs, never a set time (GitHub's builders are slow).
+  await page.click('#workshop-open')
+  await page.until("document.querySelectorAll('.workshop-dialog .ws-tile').length >= 3")
+  return { page, until: page.until }
 }
 
 const shown = selector => `(() => { const n = document.querySelector(${JSON.stringify(selector)}); return Boolean(n) && getComputedStyle(n).display !== 'none' && n.getBoundingClientRect().width > 0 })()`
@@ -112,10 +103,9 @@ test('工坊 on a phone: three rows with icons, the kinds on a strip, the filter
   assert.deepEqual(await evaluate("[...document.querySelectorAll('.workshop-dialog *')].filter(n => n.offsetParent && n.getBoundingClientRect().right > innerWidth + 1 && !n.closest('.ws-kind-strip')).map(n => n.className)"), [])
 
   // 筛选和排序: from the bottom; the sorts, then 更多 as rows; two filters on, then closed with 看 N 个结果.
-  await evaluate("document.querySelector('.workshop-dialog .ws-filter-toggle').click()")
-  await until("document.querySelector('dialog.ws-sheet[open]')")
-  await new Promise(resolve => setTimeout(resolve, 600)) // its slide up settled
-  const sheet = await evaluate("(() => { const d = document.querySelector('dialog.ws-sheet'); const r = d.getBoundingClientRect(); return { bottom: Math.round(r.bottom), screen: innerHeight, height: r.height, sorts: [...d.querySelectorAll('.ws-sheet-chips')][0].querySelectorAll('button').length, groups: [...d.querySelectorAll('h3')].map(h => h.textContent) } })()")
+  await page.click('.workshop-dialog .ws-filter-toggle')
+  // Read once open and its slide up settled (no animation running in it).
+  const sheet = await page.once("(d => Boolean(d) && d.getAnimations({ subtree: true }).every(a => a.playState !== 'running'))(document.querySelector('dialog.ws-sheet[open]'))", "(() => { const d = document.querySelector('dialog.ws-sheet'); const r = d.getBoundingClientRect(); return { bottom: Math.round(r.bottom), screen: innerHeight, height: r.height, sorts: [...d.querySelectorAll('.ws-sheet-chips')][0].querySelectorAll('button').length, groups: [...d.querySelectorAll('h3')].map(h => h.textContent) } })()")
   assert.equal(sheet.bottom, sheet.screen, 'at the bottom')
   assert.ok(sheet.height <= sheet.screen * 0.85 + 1, `at most 85% high: ${sheet.height} of ${sheet.screen}`)
   assert.ok(sheet.sorts >= 4)
@@ -124,24 +114,24 @@ test('工坊 on a phone: three rows with icons, the kinds on a strip, the filter
   await evaluate("[...document.querySelectorAll('dialog.ws-sheet .ws-toggle')].find(r => r.textContent.includes('只看已审核')).querySelector('input').click()")
   assert.equal(await evaluate("[...document.querySelectorAll('dialog.ws-sheet .ws-sheet-row')].find(r => r.textContent.startsWith('分级')).querySelector('.ws-sheet-value').textContent"), '15+')
   assert.equal(await evaluate("document.querySelector('dialog.ws-sheet .ws-sheet-done').textContent"), '看 1 个结果')
-  await evaluate("document.querySelector('dialog.ws-sheet .ws-sheet-done').click()")
+  await page.click('dialog.ws-sheet .ws-sheet-done')
   await until("!document.querySelector('dialog.ws-sheet')")
   assert.equal(await evaluate("document.querySelector('.workshop-dialog .ws-filter-count').textContent"), '2')
   assert.deepEqual(await evaluate("[...document.querySelectorAll('.workshop-dialog .ws-active-chip')].map(b => b.getAttribute('aria-label'))"), ['去掉「15+」', '去掉「只看已审核」'])
   assert.equal(await evaluate("document.querySelectorAll('.workshop-dialog .ws-tile').length"), 1)
-  await evaluate("document.querySelector('.workshop-dialog .ws-active-chip').click()")
+  await page.click('.workshop-dialog .ws-active-chip')
   await until("document.querySelectorAll('.workshop-dialog .ws-tile').length === 3")
   assert.equal(await evaluate("document.querySelector('.workshop-dialog .ws-filter-count').textContent"), '1')
 
   // Filtered to nothing: said so, and 清除筛选 brings everything back.
-  await evaluate("document.querySelector('.workshop-dialog .ws-kind-strip [data-ws-choice=\"kinds:plugin\"]').click()")
+  await page.click('.workshop-dialog .ws-kind-strip [data-ws-choice="kinds:plugin"]')
   await until("document.querySelector('.workshop-dialog .ws-empty-state h3')?.textContent === '没有符合筛选的作品'")
-  await evaluate("[...document.querySelectorAll('.workshop-dialog .ws-empty-state button')].find(b => b.textContent === '清除筛选').click()")
+  await page.clickWhen("[...document.querySelectorAll('.workshop-dialog .ws-empty-state button')].find(b => b.textContent === '清除筛选')")
   await until("document.querySelectorAll('.workshop-dialog .ws-tile').length === 3")
   assert.equal(await evaluate("document.querySelector('.workshop-dialog .ws-filter-count').hidden"), true)
 
   // 已安装: no 发布 there, no search row; its empty page has a way back to 浏览.
-  await evaluate("document.querySelector('.workshop-dialog .ws-tabs [data-tab=installed]').click()")
+  await page.click('.workshop-dialog .ws-tabs [data-tab=installed]')
   await until("document.querySelector('.workshop-dialog .ws-empty-state h3')?.textContent === '还没有装过东西'")
   assert.equal(await evaluate(shown('.workshop-dialog .ws-fab')), false)
   assert.equal(await evaluate(shown('.workshop-dialog .ws-head .ws-search')), false)
@@ -149,23 +139,21 @@ test('工坊 on a phone: three rows with icons, the kinds on a strip, the filter
 
   // 我的: who I am, the date kept whole, 主页 and 换头像 side by side the same width; the level's bar; no floating 发布
   // (the page has its own 发布作品 block).
-  await evaluate("document.querySelector('.workshop-dialog .ws-tabs [data-tab=mine]').click()")
-  await until("document.querySelector('.workshop-dialog .ws-profile-pair')")
-  const pair = await evaluate("[...document.querySelectorAll('.workshop-dialog .ws-profile-pair button')].map(b => [b.textContent, Math.round(b.getBoundingClientRect().width)])")
+  await page.click('.workshop-dialog .ws-tabs [data-tab=mine]')
+  const pair = await page.once("document.querySelector('.workshop-dialog .ws-profile-pair')", "[...document.querySelectorAll('.workshop-dialog .ws-profile-pair button')].map(b => [b.textContent, Math.round(b.getBoundingClientRect().width)])")
   assert.deepEqual(pair.map(([text]) => text), ['我的作者主页', '换头像'])
   assert.equal(pair[0][1], pair[1][1])
   assert.equal(await evaluate(shown('.workshop-dialog .ws-profile-home')), false)
   assert.deepEqual(await evaluate("[...document.querySelectorAll('.workshop-dialog .ws-profile .ws-who-line > span')].map(s => [s.textContent, getComputedStyle(s).whiteSpace])"), [['@me', 'nowrap'], ['2026-12-05 加入', 'nowrap']])
-  await until("document.querySelector('.workshop-dialog .ws-level-bar')")
-  assert.equal(await evaluate("document.querySelector('.workshop-dialog .ws-level-bar > span').style.width"), '50%')
+  assert.equal(await page.once("document.querySelector('.workshop-dialog .ws-level-bar')", "document.querySelector('.workshop-dialog .ws-level-bar > span').style.width"), '50%')
   assert.equal(await evaluate(shown('.workshop-dialog .ws-fab')), false)
   // Back on 浏览, scrolled to the end: the floating 发布 clears the last row's badges.
-  await evaluate("document.querySelector('.workshop-dialog .ws-tabs [data-tab=browse]').click()")
+  await page.click('.workshop-dialog .ws-tabs [data-tab=browse]')
   await until("document.querySelector('.workshop-dialog .ws-kind-strip') && document.querySelectorAll('.workshop-dialog .ws-tile').length === 3")
   assert.ok(await evaluate(shown('.workshop-dialog .ws-fab')))
   await evaluate("document.querySelector('.workshop-dialog .ws-body').scrollTo(0, 1e6)")
-  await new Promise(resolve => setTimeout(resolve, 300))
-  const clear = await evaluate("(() => { const fab = document.querySelector('.workshop-dialog .ws-fab').getBoundingClientRect(); const badges = [...document.querySelectorAll('.workshop-dialog .ws-tile .ws-badges')].map(b => b.getBoundingClientRect()); return { fabTop: fab.top, lowest: Math.max(...badges.map(b => b.bottom)), covered: badges.filter(b => b.bottom > fab.top && b.right > fab.left).length } })()")
+  // Read once scrolled to the end.
+  const clear = await page.once("(b => b.scrollTop + b.clientHeight >= b.scrollHeight - 1)(document.querySelector('.workshop-dialog .ws-body'))", "(() => { const fab = document.querySelector('.workshop-dialog .ws-fab').getBoundingClientRect(); const badges = [...document.querySelectorAll('.workshop-dialog .ws-tile .ws-badges')].map(b => b.getBoundingClientRect()); return { fabTop: fab.top, lowest: Math.max(...badges.map(b => b.bottom)), covered: badges.filter(b => b.bottom > fab.top && b.right > fab.left).length } })()")
   assert.equal(clear.covered, 0, `the button covers no badge: ${JSON.stringify(clear)}`)
   assert.ok(clear.lowest <= clear.fabTop, `the last row ends above the button: ${JSON.stringify(clear)}`)
 })

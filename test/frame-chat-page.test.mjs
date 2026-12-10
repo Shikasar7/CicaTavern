@@ -94,6 +94,10 @@ const PAGES = {
 }
 // The chat moved on: a reply with the status changed.
 const MOVED = { lastId: 4, latest: {}, messages: [...MESSAGES, { message_id: 3, name: '你', role: 'user', message: '再走' }, { message_id: 4, name: '青', role: 'assistant', message: '<StatusBlock>体力: 60</StatusBlock>' }] }
+// The frame asked `code` again till `holds` (a function's source, run in the page on the answer) is true, then that
+// answer (a busy machine is slow to pass messages along); if it never is, the last answer, for the assertion to show.
+const askUntil = (view, code, holds, ms = 10000) => view.until(`window.ask(${JSON.stringify(code)}).then(value => (${holds})(value) ? JSON.stringify({ value }) : null)`, ms)
+  .then(text => JSON.parse(text).value, () => view.evaluate(`window.ask(${JSON.stringify(code)})`))
 
 test("a card reading the chat off SillyTavern's page finds each floor's text, its status block too (drawn in a browser)", { skip: browserPath() ? false : 'no Chrome or Edge on this machine', timeout: 120000 }, async () => {
   const server = createServer((request, response) => {
@@ -103,19 +107,13 @@ test("a card reading the chat off SillyTavern's page finds each floor's text, it
   })
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
   const base = `http://127.0.0.1:${server.address().port}`
-  const ready = async view => {
-    const till = Date.now() + 30000
-    for (;;) {
-      if (await view.evaluate('window.ready === true').catch(() => false)) return
-      assert.ok(Date.now() < till, 'the page did not load')
-      await new Promise(resolve => setTimeout(resolve, 50))
-    }
-  }
+  const ready = view => view.until('window.ready === true', 30000)
   const message = await openPage(`${base}/message.html`)
   try {
     await ready(message)
     // A message's frame: "SillyTavern's page" (parent.document) has the chat, this frame's page does not show it.
     const read = await message.evaluate(`(async () => {
+      // A while for anything in the text that could run (a picture's onerror) to have run.
       await new Promise(resolve => setTimeout(resolve, 200))
       const chat = parent.document.getElementById('chat')
       const floors = [...parent.document.querySelectorAll('#chat .mes')]
@@ -153,6 +151,7 @@ test("a card reading the chat off SillyTavern's page finds each floor's text, it
     // A script's frame: its stand-in chat (where a status bar puts itself) has the floors up to the latest reply, hidden,
     // and the window stays put away till the script puts something there.
     const read = await script.evaluate(`(async () => {
+      // A while for the window to have been shown, if it were to be.
       await new Promise(resolve => setTimeout(resolve, 200))
       const floors = [...document.querySelectorAll('#chat .mes')]
       const before = { views: [...views], status: document.querySelector('#chat .last_mes .mes_text statusblock')?.textContent ?? null, text: document.querySelector('#chat .last_mes .mes_text').textContent, floors: floors.map(mes => [mes.getAttribute('mesid'), mes.hidden]), seen: document.querySelector('#chat').innerText.trim() }
@@ -186,30 +185,13 @@ test("a page a card's script makes of its own reaches back as in SillyTavern: th
   })
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
   const view = await openPage(`http://127.0.0.1:${server.address().port}/pages.html`)
-  const wait = ms => new Promise(resolve => setTimeout(resolve, ms))
-  // Asked again till it holds (a busy machine is slow to pass messages along), then the last answer.
-  const until = async (read, holds) => {
-    let value
-    for (const till = Date.now() + 10000; Date.now() < till; await wait(100)) if (holds((value = await read()))) break
-    return value
-  }
   try {
-    const till = Date.now() + 30000
-    for (;;) {
-      if (await view.evaluate('window.ready === true').catch(() => false)) break
-      assert.ok(Date.now() < till, 'the page did not load')
-      await wait(50)
-    }
+    await view.until('window.ready === true', 30000)
     const ask = code => view.evaluate(`window.ask(${JSON.stringify(code)})`)
     // Loaded: the status page read the chat through frameElement.__host (its getter a copy, its other functions here).
     // Waited for until all three are in: under a full test run the resize can come after the first height was measured
     // (it failed once so, 2026-12-06), and the wait stopped at the height.
-    let first = null
-    for (const till2 = Date.now() + 20000; Date.now() < till2; await wait(100)) {
-      first = await ask('JSON.stringify({ reported, resized, measured })')
-      const now = first ? JSON.parse(first) : null
-      if (now && now.reported.length && now.resized.at(-1) > 200 && now.measured.at(-1) >= 180) break
-    }
+    const first = await askUntil(view, 'JSON.stringify({ reported, resized, measured })', 'text => { const now = text ? JSON.parse(text) : null; return Boolean(now && now.reported.length && now.resized.at(-1) > 200 && now.measured.at(-1) >= 180) }', 20000)
     assert.ok(first, 'the frame answered')
     const loaded = JSON.parse(first)
     assert.deepEqual(loaded.reported, ['体力: 72@2'])
@@ -217,15 +199,15 @@ test("a page a card's script makes of its own reaches back as in SillyTavern: th
     assert.ok(loaded.measured.at(-1) >= 180, "its height, measured here through contentDocument and its window's ResizeObserver")
     // The card's page changes floor 2 in SillyTavern.chat and saves the chat: the floor is written.
     await ask('frames2.card.contentWindow.edit(), 1')
-    const calls = await until(() => view.evaluate('JSON.stringify(window.calls)'), text => /体力: 80/.test(text))
+    const calls = await view.until('/体力: 80/.test(JSON.stringify(window.calls)) && JSON.stringify(window.calls)', 10000).catch(() => view.evaluate('JSON.stringify(window.calls)'))
     assert.ok(JSON.parse(calls).some(call => call.op === 'editMessage' && call.args.messageId === 2 && /体力: 80/.test(call.args.text)), calls)
     // The chat moved on; this frame refreshes the page, which reads the new chat.
     await view.evaluate(`document.getElementById('f').contentWindow.postMessage({ agentTavernChat: ${JSON.stringify(MOVED)} }, '*')`)
-    const moved = await until(() => ask('frames2.status.contentWindow.refresh(), JSON.stringify(reported)'), text => (text || '').includes('60@4'))
+    const moved = await askUntil(view, 'frames2.status.contentWindow.refresh(), JSON.stringify(reported)', "text => (text || '').includes('60@4')")
     assert.equal(JSON.parse(moved).at(-1), '体力: 60@4')
     // A floor set from here reaches it with the call.
     await ask('frames2.status.__host.floor = 2, frames2.status.contentWindow.refresh(), 1')
-    assert.equal(JSON.parse(await until(() => ask('JSON.stringify(reported)'), text => JSON.parse(text || '[]').at(-1) === '体力: 72@2')).at(-1), '体力: 72@2')
+    assert.equal(JSON.parse(await askUntil(view, 'JSON.stringify(reported)', "text => JSON.parse(text || '[]').at(-1) === '体力: 72@2'")).at(-1), '体力: 72@2')
     assert.equal(await ask('typeof frames2.status.srcdoc === "string" && !frames2.status.srcdoc.includes("agentTavernNested")'), true, 'its srcdoc reads back as it was set')
   } finally {
     await view.close()
@@ -245,15 +227,9 @@ test("a card's script that imports SillyTavern's script.js for isGenerating hear
   })
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
   const view = await openPage(`http://127.0.0.1:${server.address().port}/busy.html`)
-  const wait = ms => new Promise(resolve => setTimeout(resolve, ms))
   try {
-    for (const till = Date.now() + 30000; !(await view.evaluate('window.ready === true').catch(() => false)); await wait(50)) assert.ok(Date.now() < till, 'the page did not load')
-    const ask = code => view.evaluate(`window.ask(${JSON.stringify(code)})`)
-    const until = async (code, want) => {
-      let value
-      for (const till = Date.now() + 10000; Date.now() < till; await wait(100)) if ((value = await ask(code)) === want) break
-      return value
-    }
+    await view.until('window.ready === true', 30000)
+    const until = (code, want) => askUntil(view, code, `value => value === ${JSON.stringify(want)}`)
     assert.equal(await until('typeof window.isGen === "function" ? isGen() : String(window.isGen)', false), false, 'imported, and nothing is being written')
     await view.evaluate(`document.getElementById('f').contentWindow.postMessage({ agentTavernBusy: true }, '*')`)
     assert.equal(await until('isGen()', true), true, 'the page says a reply is being written')

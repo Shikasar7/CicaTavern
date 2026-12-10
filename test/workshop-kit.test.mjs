@@ -5,7 +5,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { builtinModules } from 'node:module'
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -43,9 +43,18 @@ function run(file, args) {
   })
 }
 
+/** What a run printed as JSON; one that printed none says how it ended (its code and what it wrote to stderr). */
+function parsed(done, what = '') {
+  try {
+    return JSON.parse(done.out)
+  } catch {
+    throw new Error(`${what}the tool printed no JSON (exit code ${done.code}, ${done.out.length} characters out): ${done.err.slice(0, 2000) || 'nothing on stderr'}`)
+  }
+}
+
 const report = async (file, args) => {
   const done = await run(file, [...args, '--json'])
-  return { code: done.code, ...JSON.parse(done.out) }
+  return { code: done.code, ...parsed(done) }
 }
 
 test('the bundle: no store, author key, backend or language files; only Node\'s own modules; one file that says its version', async t => {
@@ -66,7 +75,7 @@ test('the bundle: no store, author key, backend or language files; only Node\'s 
   assert.match(version.out, new RegExp(`CicaTavern ${PACKAGE.version.replace(/\./g, '\\.')}`))
   // The schemas it carries are the spec's (scripts/creator-kit-spec.mjs).
   const schema = await run(file, ['schema', 'plugin'])
-  assert.deepEqual(JSON.parse(schema.out), schemas().plugin)
+  assert.deepEqual(parsed(schema), schemas().plugin)
   assert.equal((await run(file, ['schema', 'nothing'])).code, 2)
 })
 
@@ -198,22 +207,37 @@ test('a long --json report comes out whole through a pipe, even where stdout is 
   const runWith = (pre, args) => new Promise((resolve, reject) => {
     const child = spawn(process.execPath, [...pre, file, ...args], { stdio: ['ignore', 'pipe', 'pipe'] })
     let out = ''
+    let err = ''
     child.stdout.on('data', chunk => (out += chunk))
-    child.stderr.resume()
+    child.stderr.on('data', chunk => (err += chunk))
     child.on('error', reject)
-    child.on('exit', code => resolve({ code, out }))
+    child.on('exit', code => resolve({ code, out, err }))
   })
   for (const pre of [[], ['--import', pathToFileURL(later).href]]) {
     const done = await runWith(pre, ['check', regex, '--type', 'regex', '--json'])
-    assert.ok(done.out.length > 300_000, `${pre.length ? 'written later' : 'a pipe'}: ${done.out.length} characters`)
-    const said = JSON.parse(done.out)
+    const how = pre.length ? 'written later: ' : 'a pipe: '
+    const said = parsed(done, how)
+    assert.ok(done.out.length > 300_000, `${how}${done.out.length} characters`)
     assert.equal(said.findings.filter(found => found.code === 'regex-invalid').length, 1000)
     assert.equal(done.code, 1, 'errors found: 1')
   }
   // The usage (no --json) too, and the code 0 with it.
   const usage = await runWith(['--import', pathToFileURL(later).href], [])
-  assert.match(usage.out, /check <文件或文件夹>/)
+  assert.match(usage.out, /check <文件或文件夹>/, `the usage (exit code ${usage.code}): ${usage.err.slice(0, 2000)}`)
   assert.equal(usage.code, 0)
+})
+
+test('run through a linked folder (macOS\'s /tmp and /var are links to /private/…): the tool still runs and says what it says', async t => {
+  const { file, dir } = await tool(t)
+  // A junction on Windows (no rights needed), a symbolic link elsewhere: the path typed is not the file's real one.
+  const linked = path.join(dir, 'linked-tools')
+  await symlink(path.dirname(file), linked, 'junction')
+  const through = path.join(linked, path.basename(file))
+  const version = await run(through, ['version', '--json'])
+  assert.equal(parsed(version, 'through a link: ').version, PACKAGE.version)
+  assert.equal(version.code, 0)
+  const usage = await run(through, [])
+  assert.match(usage.out, /check <文件或文件夹>/, `the usage through a link (exit code ${usage.code}): ${usage.err.slice(0, 2000)}`)
 })
 
 test('@file reads only inside the folder', async t => {
@@ -223,6 +247,6 @@ test('@file reads only inside the folder', async t => {
   await writeFile(path.join(at, 'plugin.json'), json({ format: 'cicatavern-plugin', version: 1, name: '越界', scripts: [{ name: 'x', content: '@file ../secret.txt' }] }))
   await writeFile(path.join(dir, 'secret.txt'), 'nope')
   const done = await run(file, ['pack', at, '--json'])
+  assert.match(parsed(done).error, /只能读文件夹里的文件/)
   assert.equal(done.code, 2)
-  assert.match(JSON.parse(done.out).error, /只能读文件夹里的文件/)
 })

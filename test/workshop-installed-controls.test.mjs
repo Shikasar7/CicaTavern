@@ -21,6 +21,7 @@ register(`data:text/javascript,${encodeURIComponent(`
       if (specifier === '/i18n.js') return { shortCircuit: true, url: ${JSON.stringify(T)} }
       if (specifier === '/books.js') return { shortCircuit: true, url: 'data:text/javascript,export const matchesTerms = () => true; export const searchTerms = () => []' }
       if (specifier === '/workshop-community.js') return { shortCircuit: true, url: 'data:text/javascript,export const initCommunity = () => {}; export const avatarEl = () => null; export const authorName = (n, h) => n || h; export const when = x => x' }
+      if (specifier === '/workshop-badges.js') return { shortCircuit: true, url: 'data:text/javascript,export const initBadges = () => ({}); export const isBadge = code => !String(code).startsWith(%22level:%22); export const badgeWords = (code, one) => ({ name: one?.name, about: one?.about })' }
       return { shortCircuit: true, url: new URL(specifier.slice(1), web).href }
     }
     return next(specifier, context)

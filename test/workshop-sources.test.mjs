@@ -116,21 +116,13 @@ test('源 with 成人内容 on: 官方 on the official workshop row only, not on
   await call('/api/workshop/refresh', { method: 'POST' })
   const page = await openPage(`${root}/?mute`)
   t.after(() => page.close())
-  const until = async (expression, ms = 45000) => { // GitHub's builders are slow
-    const end = Date.now() + ms
-    for (;;) {
-      const value = await page.evaluate(expression).catch(() => null)
-      if (value) return value
-      if (Date.now() > end) throw new Error(`timed out: ${expression}`)
-      await new Promise(resolve => setTimeout(resolve, 200))
-    }
-  }
-  await new Promise(resolve => setTimeout(resolve, 2500))
-  await page.evaluate("document.querySelectorAll('dialog[open]').forEach(d => d.close()); document.getElementById('workshop-open').click()")
-  await until("document.querySelector('.workshop-dialog .ws-sources-open')")
-  await page.evaluate("document.querySelector('.workshop-dialog .ws-sources-open').click()")
-  await until("[...document.querySelectorAll('.workshop-dialog .ws-sources .ws-tile-name strong')].some(s => s.textContent === '成人源')")
-  const rows = await page.evaluate("[...document.querySelectorAll('.workshop-dialog .ws-sources .ws-tile-name')].map(row => [row.querySelector('strong').textContent, [...row.querySelectorAll('.ws-badge')].map(b => b.textContent)])")
+  // Each step waits for what it needs, never a set time; the rows read in the same go as the wait for them.
+  await page.click('#workshop-open')
+  await page.click('.workshop-dialog .ws-sources-open')
+  const rows = await page.once(
+    "[...document.querySelectorAll('.workshop-dialog .ws-sources .ws-tile-name strong')].some(s => s.textContent === '成人源')",
+    "[...document.querySelectorAll('.workshop-dialog .ws-sources .ws-tile-name')].map(row => [row.querySelector('strong').textContent, [...row.querySelectorAll('.ws-badge')].map(b => b.textContent)])",
+  )
   assert.deepEqual(rows.find(([name]) => name === '官方工坊'), ['官方工坊', ['官方']])
   assert.deepEqual(rows.find(([name]) => name === '成人源'), ['成人源', []])
 })
@@ -149,14 +141,16 @@ test('计数: an install from the official source is counted, anonymously, unles
   const catalog = await refresh()
   assert.deepEqual(catalog.items[0].counts, { installs: 41, likes: 7 })
   await call('/api/workshop/items/someone.yanhuiguan/install', { method: 'POST', body: {} })
-  await new Promise(resolve => setTimeout(resolve, 100))
+  // The count is sent after the install answers: waited for, never a set time.
+  for (const end = Date.now() + 45000; !backend.hits.some(hit => hit.path === '/v1/installs') && Date.now() < end;) await new Promise(resolve => setTimeout(resolve, 50))
   const sent = backend.hits.filter(hit => hit.path === '/v1/installs')
   assert.deepEqual(sent.map(hit => hit.body), [{ items: ['someone.yanhuiguan'] }])
 
   await call('/api/workshop/installed/someone.yanhuiguan', { method: 'DELETE', body: {} })
   await call('/api/workshop/settings', { method: 'PUT', body: { report: false } })
   await call('/api/workshop/items/someone.yanhuiguan/install', { method: 'POST', body: {} })
-  await new Promise(resolve => setTimeout(resolve, 100))
+  // A moment for a count that should not come (the one above came well within it).
+  await new Promise(resolve => setTimeout(resolve, 500))
   assert.equal(backend.hits.filter(hit => hit.path === '/v1/installs').length, 1, 'turned off: no count sent')
 })
 
@@ -435,39 +429,36 @@ test('深渊区 in the window: the 分区 row, an author\'s page saying 「深�
   await call('/api/workshop/settings', { method: 'PUT', body: { blur18: false } })
   const page = await openPage(`${root}/?mute`)
   t.after(() => page.close())
-  const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
-  const until = async (check, tries = 30) => {
-    for (let i = 0; i < tries; i++) {
-      const value = await page.evaluate(check)
-      if (value) return value
-      await sleep(400)
-    }
-    return null
-  }
+  // Each step waits for what it needs, never a set time; what the list shows read in the same go as the wait for it.
   const openWorkshop = async () => {
-    await sleep(4000)
-    await page.evaluate("document.querySelectorAll('dialog[open]').forEach(d => d.close()); document.getElementById('workshop-open').click()")
-    return until("document.querySelectorAll('.workshop-dialog .ws-tile').length > 1")
+    await page.click('#workshop-open')
+    return page.once(
+      "document.querySelectorAll('.workshop-dialog .ws-tile').length > 1",
+      `{
+        zones: [...document.querySelectorAll('.workshop-dialog [data-ws-choice^="zones:"]')].map(button => button.dataset.wsChoice),
+        names: [...document.querySelectorAll('.workshop-dialog .ws-tile .ws-tile-name strong')].map(node => node.textContent),
+        thumbs: Object.fromEntries([...document.querySelectorAll('.workshop-dialog .ws-tile')].map(tile => [tile.querySelector('.ws-tile-name strong')?.textContent, tile.querySelector('.ws-thumb').classList.contains('blur')])),
+      }`,
+    )
   }
-  const zones = () => page.evaluate("[...document.querySelectorAll('.workshop-dialog [data-ws-choice^=\"zones:\"]')].map(button => button.dataset.wsChoice)")
-  const names = () => page.evaluate("[...document.querySelectorAll('.workshop-dialog .ws-tile .ws-tile-name strong')].map(node => node.textContent)")
-  assert.ok(await openWorkshop())
-  assert.deepEqual(await zones(), ['zones:', 'zones:sfw', 'zones:nsfw-all', 'zones:nsfw-m', 'zones:nsfw-f'], '成人内容 on, 深渊区 not: the three NSFW ones only')
-  assert.deepEqual((await names()).sort(), ['另一夜', '夜宴', '雁回关'].sort(), '深渊区 not in the list, not even as a stub')
+  const closed = await openWorkshop()
+  assert.deepEqual(closed.zones, ['zones:', 'zones:sfw', 'zones:nsfw-all', 'zones:nsfw-m', 'zones:nsfw-f'], '成人内容 on, 深渊区 not: the three NSFW ones only')
+  assert.deepEqual(closed.names.sort(), ['另一夜', '夜宴', '雁回关'].sort(), '深渊区 not in the list, not even as a stub')
   // The author's page: their 深渊区 item said to be there, nothing of it.
-  await page.evaluate("[...document.querySelectorAll('.workshop-dialog .ws-tile')].find(tile => tile.textContent.includes('另一夜')).click()")
-  await until("Boolean(document.querySelector('.workshop-dialog button.btn-link[title=\"作者主页\"]'))")
-  await page.evaluate("document.querySelector('.workshop-dialog button.btn-link[title=\"作者主页\"]').click()")
-  const author = await until("(() => { const box = document.querySelector('.workshop-dialog .ws-author'); return box && box.querySelectorAll('.ws-tile').length ? box.textContent : '' })()")
+  await page.clickWhen("[...document.querySelectorAll('.workshop-dialog .ws-tile')].find(tile => tile.textContent.includes('另一夜'))")
+  await page.click('.workshop-dialog button.btn-link[title="作者主页"]')
+  const author = await page.until("(() => { const box = document.querySelector('.workshop-dialog .ws-author'); return box && box.querySelectorAll('.ws-tile').length ? box.textContent : '' })()")
   assert.match(author, /深渊区条目（未开启）/)
   assert.doesNotMatch(author, /深处/)
 
-  // Open (its own confirmation, through the server here), and the window opened again.
+  // Open (its own confirmation, through the server here), and the window opened again in the app started again (the
+  // page before the reload marked, so the wait is for the new one, not the old one still answering).
   await call('/api/workshop/settings', { method: 'PUT', body: { abyss: true, abyssConfirmed: true } })
-  await page.evaluate('location.reload()')
-  assert.ok(await openWorkshop())
-  assert.deepEqual(await zones(), ['zones:', 'zones:sfw', 'zones:nsfw-all', 'zones:nsfw-m', 'zones:nsfw-f', 'zones:abyss'])
-  const thumbs = await page.evaluate("Object.fromEntries([...document.querySelectorAll('.workshop-dialog .ws-tile')].map(tile => [tile.querySelector('.ws-tile-name strong')?.textContent, tile.querySelector('.ws-thumb').classList.contains('blur')]))")
+  await page.evaluate('window.__beforeReload = true; location.reload()')
+  await page.until("!window.__beforeReload && document.readyState === 'complete' && Boolean(document.documentElement.dataset.edition)")
+  const open = await openWorkshop()
+  assert.deepEqual(open.zones, ['zones:', 'zones:sfw', 'zones:nsfw-all', 'zones:nsfw-m', 'zones:nsfw-f', 'zones:abyss'])
+  const thumbs = open.thumbs
   assert.equal(thumbs['深处'], true, '深渊区: blurred though 打码 is off')
   assert.equal(thumbs['夜宴'], false, 'an NSFW one follows the switch')
 })
@@ -576,22 +567,22 @@ test('深渊区 closed: its card\'s page does not run and the chat says 「深�
   const { call, root, cardId } = await deepCardWorld(t)
   const chat = async () => (await call('/api/chats', { method: 'POST', body: { cardId, greetingIndex: 0 } })).body
   const ran = async id => (await call(`/api/chats/${id}`)).body.frameVars?.ran
-  const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
-  const until = async (check, tries = 30) => {
-    for (let i = 0; i < tries; i++) {
+  // The server's side asked until it says so (45 s: GitHub's builders are slow); its last answer if it never does.
+  const until = async check => {
+    for (const end = Date.now() + 45000; ; await new Promise(resolve => setTimeout(resolve, 200))) {
       const value = await check()
-      if (value) return value
-      await sleep(400)
+      if (value || Date.now() > end) return value
     }
-    return null
   }
   await call('/api/workshop/settings', { method: 'PUT', body: { abyss: false } })
   const closed = await chat()
   const page = await openPage(`${root}/?mute`)
   t.after(() => page.close())
-  const notice = await until(() => page.evaluate("document.querySelector('.card-held-notice')?.textContent ?? ''"))
+  const notice = await page.until("document.querySelector('.card-held-notice')?.textContent ?? ''")
   assert.match(notice ?? '', /深渊区已关闭/)
-  await sleep(2000)
+  // Its frame drawn, with its scripts off; then a while, to see that it does not run meanwhile.
+  assert.equal(await page.once("document.querySelector('iframe.card-frame')", "Boolean(document.querySelector('iframe.card-frame[data-scripts-off]'))"), true)
+  await new Promise(resolve => setTimeout(resolve, 2000))
   assert.equal(await ran(closed.id), undefined, 'closed: not run')
   assert.equal(await page.evaluate("Boolean(document.querySelector('iframe.card-frame[data-scripts-off]'))"), true)
 
@@ -599,6 +590,7 @@ test('深渊区 closed: its card\'s page does not run and the chat says 「深�
   const open = await chat()
   await page.evaluate('location.reload()')
   assert.equal(await until(() => ran(open.id)), 1, 'open: runs')
+  // (It ran: the page now is the one started again.)
   assert.equal(await page.evaluate("Boolean(document.querySelector('.card-held-notice'))"), false)
 })
 

@@ -299,7 +299,7 @@ export function exportProviders(providers, defaultModel) {
   }
 }
 
-const originOf = url => {
+export const originOf = url => {
   try {
     return new URL(String(url ?? '').trim()).origin
   } catch {

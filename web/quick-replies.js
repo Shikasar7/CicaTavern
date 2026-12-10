@@ -11,7 +11,7 @@ const ICON_CLOSE = '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="m5 5 10
 /** What a player who never set any up starts from: hiding old floors after a summary written by hand. */
 export const DEFAULT_QUICK_REPLIES = () => [
   { label: t`写总结`, fill: true, text: t`（暂停角色扮演，这一条不要续写剧情。）请按时间顺序总结到目前为止的剧情：发生了哪些事，人物的关系和状态有什么变化，还有哪些没解决的线索。只写总结，五百字以内。` },
-  { label: t`隐藏旧楼层`, fill: false, text: t`/input default=10 只留最近几层不隐藏？（开场白不算，更早的都不再发给模型） | /hideold {{pipe}}` },
+  { label: t`隐藏旧楼层`, fill: false, text: '/hideold' },
   { label: t`全部取消隐藏`, fill: false, text: '/unhide 0-{{lastMessageId}}' },
 ]
 
@@ -77,6 +77,7 @@ export async function openQuickReplies({ api, el, toast, guard, onSaved }) {
       el('ul', { class: 'qr-help-list' }, [
         ['/hide 1-20', t`隐藏第 1 到 20 层`],
         ['/unhide 1-20', t`取消隐藏`],
+        ['/hideold', t`打开「隐藏楼层」：只留最近几层、隐藏一段或全部取消，默认用上次的层数`],
         ['/hideold 10', t`只留最近 10 层，更早的都隐藏`],
         ['/unhide 0-{{lastMessageId}}', t`全部取消隐藏（{{lastMessageId}} 是最新一层的编号）`],
         [t`/send 文字 | /trigger`, t`把文字当你的发言发出去`],

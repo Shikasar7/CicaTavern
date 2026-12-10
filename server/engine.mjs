@@ -69,6 +69,8 @@ const NEAR_LORE = /\n*<世界书·紧挨回复>\n[\s\S]*?\n<\/世界书·紧挨�
 // Output tokens a story turn may ask for at most (presets often say 65535): enough for any
 // reply with its thinking and status blocks, and within what current Claude models accept.
 const MAX_REPLY_TOKENS = 32000
+// 卡的 CG 关键词 (shared/vn.js cgList) are looked for in this many last messages (two rounds) and the player's words.
+const CG_KEY_DEPTH = 4
 
 /** What to tell the player when the model's content check kept the reply back, or null when it was not that. */
 function filteredReply(name, reason) {
@@ -308,6 +310,13 @@ export function createEngine(store, isolation, ledger = null, { subscription = n
   cardScripts.useModel((chat, request, signal) => generateFor(chat, { ...request, borrow: false }, signal))
   // Cards whose schema was looked for in their picture again this run (cardWithSchema).
   const schemaReread = new Set()
+
+  /** The scenes of a chat's plot walked on this branch (where it is now too, and its side lines'); [] with no plot. */
+  function plotWalked(chat, path) {
+    if (!chat.plot?.copy) return []
+    const progress = progressOn(chat.plot.copy, path, chat.plot.start)
+    return [...progress.seen, progress.at, ...Object.values(progress.sides ?? {}).flatMap(line => [line.at, ...(line.seen ?? [])])].filter(Boolean)
+  }
 
   function scanWindow(path, depth, input) {
     const recent = path.slice(-Math.max(1, depth)).map(node => (node.role === 'user' ? node.text : node.display ?? node.text))
@@ -613,8 +622,10 @@ export function createEngine(store, isolation, ledger = null, { subscription = n
       // 群聊显示 (plans/27): the chat draws who says what as bubbles; the names are the cast's (not the player).
       // 表情包 (server/stickers.mjs): the moods each one has a picture for, offered by name.
       group: chat.group?.on ? { names: (card.media?.roster ?? []).filter(entry => entry && !entry.player).map(entry => String(entry.name ?? '').trim()), stickers: await sendableStickers(store.dirs, card) } : null,
-      // A CG the story has shown on this branch is not offered again: each moment is drawn once.
-      cgs: marks ? cgList(await readCgs(store.dirs, chat.cardId), usedCgs(path.filter(node => node.role === 'assistant').map(node => node.raw ?? node.text))) : [],
+      // A CG the story has shown on this branch is not offered again: each moment is drawn once. One with a 出现条件 or
+      // 关键词 (shared/vn.js cgList) only while the story is there: the variables now, the plot's scenes walked (paused or
+      // ended, it was walked all the same), the last two rounds and the player's words.
+      cgs: marks ? cgList(await readCgs(store.dirs, chat.cardId), usedCgs(path.filter(node => node.role === 'assistant').map(node => node.raw ?? node.text)), { state, plot: chat.plot?.copy?.id ?? '', walked: plotWalked(chat, seen), text: scanWindow(withoutHidden(story), CG_KEY_DEPTH, said) }) : [],
       game: game?.text,
       injected: { before: injections.before.map(item => ({ ...item, text: resolve(item.text) })), after: injections.after.map(item => ({ ...item, text: resolve(item.text) })) },
     })

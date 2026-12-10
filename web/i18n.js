@@ -1,17 +1,18 @@
 // The page's interface language (设置 → 界面语言). The server picks it when it
 // sends index.html (already translated) and says which on <html data-ui-lang>;
 // the scripts write their text in Chinese behind t`…`, looked up in
-// web/i18n/en.js for English. Switching languages reloads the page.
-import { createTag, joined, pickLanguage } from '/shared/i18n.js'
+// web/i18n/en.js for English and web/i18n/zh-hant.js for 繁體中文. Switching
+// languages reloads the page.
+import { createTag, joined, LANGUAGES, pickLanguage } from '/shared/i18n.js'
 
 const said = document.documentElement.dataset.uiLang
-export const lang = said === 'en' || said === 'zh' ? said : pickLanguage('', navigator.languages ?? [navigator.language])
+export const lang = LANGUAGES.includes(said) ? said : pickLanguage('', navigator.languages ?? [navigator.language])
 /** For toLocaleString and the like. */
-export const locale = lang === 'en' ? 'en-US' : 'zh-CN'
+export const locale = lang === 'en' ? 'en-US' : lang === 'zh-Hant' ? 'zh-TW' : 'zh-CN'
 
 // Loaded by index.html before app.js: no top-level await here, which an old Android WebView (before Chrome 89)
 // cannot parse, and then not one script of the page runs.
-const dict = lang === 'en' ? globalThis.cicatavernWords ?? null : null
+const dict = lang === 'zh' ? null : globalThis.cicatavernWords ?? null
 
 /** The text in the interface language: t`删除「${name}」？`, or t(text) for text from a table. */
 export const t = createTag(dict)

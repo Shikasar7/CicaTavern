@@ -648,7 +648,7 @@ export function initMedia({ popMenu, api, el, toast, guard, getChat, getModels, 
             }
             const view = await api(`/api/chats/${chat.id}/nodes/${node.id}/image/cg`, { method: 'POST', body: { file: image.file, ...(pick.value ? { groupId: pick.value } : { name: name.value, note: note.value }) } })
             shut()
-            onCgs(chat.cardId, view.groups)
+            onCgs(chat.cardId, view.groups, view.artStyles)
             toast(t`已存进 CG「${view.group.name}」，视觉小说的素材库里能改`)
           }) }),
         ]),

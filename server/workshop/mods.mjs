@@ -9,7 +9,7 @@
 //   openings  开场           { add: [text] }
 //   fields    几段文字        { description | personality | scenario | systemPrompt | postHistory | depthPrompt | firstMes: { append | replace } }
 //   statusBar 状态栏         the card creator's layout, the whole of it
-//   pack      图片和规则      a card pack's manifest, of the parts MOD_PARTS
+//   pack      图片和规则      a card pack's manifest, of the parts MOD_PARTS (with `styles`: a 画风包, plans/37)
 //
 // The card a mod is on is always the card as the workshop installed it, with every mod that is on put over it in
 // order (index.mjs stack): its text from the file installed, its pictures from a copy kept of them before the first
@@ -22,6 +22,7 @@ import { zipEntries } from '../../web/shared/zip.js'
 import { isDiskFile, zipSource } from './zip-source.mjs'
 import { httpError, readJsonFile, writeJson } from '../store.mjs'
 import { msg } from '../i18n.mjs'
+import { unpackedFileRefs, unpackedFileWords } from '../file-refs.mjs'
 import { ITEM_ID } from './format.mjs'
 import { checkCicapack } from './publish.mjs'
 
@@ -33,9 +34,10 @@ export const MOD_PARTS = Object.freeze(['roster', 'sprites', 'scenes', 'cgs', 's
 // Where each part lives in a card's folder (cards/<id>/), so the layers know what to keep a copy of.
 const PART_PATHS = {
   roster: ['roster'],
-  sprites: ['sprites', 'sprites.json'],
+  // 卡的画风 (plans/37): a 画风包 mod brings its styles with its 立绘 or CG.
+  sprites: ['sprites', 'sprites.json', 'art-styles.json'],
   scenes: ['scenes', 'scenes.json'],
-  cgs: ['cgs', 'cgs.json'],
+  cgs: ['cgs', 'cgs.json', 'art-styles.json'],
   stickers: ['stickers', 'stickers.json'],
   rules: ['game.json', 'foes', 'skills'],
   foes: ['game.json', 'foes'],
@@ -172,6 +174,9 @@ export async function readModFile(input, { max } = {}) {
     } catch {
       json = null
     }
+    // Zipped by hand from the kit's folder, never packed: what it adds is still "@file …" (file-refs.mjs).
+    const refs = unpackedFileRefs(json)
+    if (refs.length) throw new Error(unpackedFileWords(refs, '.cicamod'))
     return { mod: cleanMod(json), file, close: () => zip.close() }
   } catch (error) {
     await zip.close()

@@ -3,10 +3,11 @@
 // played through again, so what the model is told is what the rules say happened.
 import { MAX_LEVELS, MAX_PARTY, alliesOf, attemptSetup, autoCommands, battleSetup, cleanOpening, fieldFoes, foesOf, levelBeside, playerOf, replay, rewardOf, shockOf, simulate, startBattle, step, tameTry } from './battle.js'
 import { modifierOf } from './dice.js'
-import { MAX_BOX, alliesFor, bestiaryName, effectOf, fieldedOf, gateKinds, luresOf, playerGrowth, rulesOn, typesFor, withOwn } from './sheet.js'
+import { MAX_BOX, alliesFor, bestiaryName, effectOf, fieldedOf, gateKinds, guardOn, luresOf, pinnedOf, playerGrowth, rulesOn, typesFor, withOwn } from './sheet.js'
+import { INSIGHT } from './guard.js'
 import { foesFollow, growsOn, wornWorth } from './growth.js'
-import { born, foeGrown, foeLevel, raisesOn } from './raise.js'
-import { gapBetween, standingAt, standingOf, strengthOf } from './rank.js'
+import { betterTalent, born, foeGrown, foeLevel, leastTalent, raisesOn, rankOf } from './raise.js'
+import { gapBetween, rankPower, standingAt, standingOf, strengthOf } from './rank.js'
 import { brandsByKind, leftBy, plightByFoe } from './plight.js'
 import { stateTime, storyDay } from '../vn.js'
 import { markableName } from './marks.js'
@@ -32,7 +33,9 @@ function facing(group, sheet, book, difficulty) {
   const type = book.types ? kind?.type : ''
   // 擒技: what the bestiary says it can hold the player with, and which of the bestiary it is (what 处境 it left are by that name).
   const holds = kind?.holds
-  const known = { ...group, ...(adds?.length ? { adds } : {}), ...(type ? { type } : {}), ...(holds?.length ? { holds, from: bestiaryName(book.foes, group.name) } : {}) }
+  // 护体 (plans/38): what the bestiary says it has, or none; not said, its tier's own.
+  const guard = kind?.guard
+  const known = { ...group, ...(adds?.length ? { adds } : {}), ...(type ? { type } : {}), ...(holds?.length ? { holds, from: bestiaryName(book.foes, group.name) } : {}), ...(guard !== undefined ? { guard } : {}) }
   const strength = strengthOf(group.power, sheet, book.ranks, book.rankSpan)
   // 养成: which of the bestiary it is, for one caught under a name of its own (裂地血狼A).
   if (raisesOn(book) && kind && bestiaryName(book.foes, group.name) !== group.name) known.kind = bestiaryName(book.foes, group.name)
@@ -50,7 +53,9 @@ function facing(group, sheet, book, difficulty) {
 }
 
 /** 养成: a foe has a level of its own, and with it what a level is worth to one who is raised. */
-function raised(foe, sheet, book, difficulty) {
+function raised(one, sheet, book, difficulty) {
+  // 保底: the least 资质 it is caught with, by the rank the story gave it or its kind's, whichever is the better.
+  const foe = { ...one, least: betterTalent(leastTalent(book, rankOf(book, one.kind ?? one.name)), leastTalent(book, one.rank ? rankPower(book.ranks ?? [], one.rank) : null)) }
   const level = foeLevel(book, foe)
   // One the story gave a word for follows the player's growing as ever; it only has a level to be caught at.
   if (level === null) return { ...foe, level: levelBeside(foe, sheet.level ?? 1) }
@@ -112,6 +117,8 @@ export function encounterSetup(sheet, rulebook, gate, chatId, nodeId, { day = nu
   const plight = plightByFoe(sheet)
   const brands = brandsByKind(sheet)
   const holding = { ...(book.skillHolds ? { holds: book.skillHolds } : {}), ...(Object.keys(plight).length ? { plight } : {}), ...(Object.keys(brands).length ? { brands } : {}), ...(book.adult === false ? { plain: true } : {}) }
+  // 护体、劲路、压制技 (plans/38), on a card that has them.
+  if (guardOn(book)) holding.guard = { ...(book.guards ? { table: book.guards } : {}), as: book.skillAs ?? {}, pins: pinnedOf(sheet, book) }
   return { ...battleSetup(sheet, { foes, seed: `${chatId}:${nodeId}`, difficulty, effects: name => effectOf(book, name), kinds: book.skills, allies, ...holding, ...(book.skillAdds ? { adds: book.skillAdds } : {}), ...(book.skillTune ? { tunes: book.skillTune } : {}), ...playerGrowth(sheet, book), ...(types ? { types } : {}), ...(lead ? { lead } : {}), ...(tame ? { tame } : {}) }), ...(cleanOpening(gate.opening) ? { opening: cleanOpening(gate.opening) } : {}), ...(Object.keys(met).length ? { met } : {}), ...(gate.spar ? { spar: sparOf(sheet, day) } : {}) }
 }
 
@@ -202,7 +209,8 @@ export function fightResult(setup, fight) {
   const tame = tried ? { name: wanted.name, ok: tried.ok, roll: tried.roll, total: tried.total, dc: tried.dc, ...(lure ? { lure } : {}) } : null
   // 养成: what was caught, as it stood: its level, and what it was born with.
   const met = tame?.ok && setup.tame.raise ? setup.foes[foesOf(state).indexOf(wanted)] : null
-  const caught = met ? { level: met.level ?? setup.player.level, ...born(setup.seed, wanted.name) } : null
+  const birth = met ? born(setup.seed, wanted.name) : null
+  const caught = met ? { level: met.level ?? setup.player.level, ...birth, talent: betterTalent(birth.talent, met.least) } : null
   // Told to the story too: a rank it does not hear of it makes up.
   if (caught) Object.assign(tame, caught, met.rank ? { rank: met.rank } : {}, met.type ? { type: met.type } : {})
   const used = {}
@@ -239,7 +247,8 @@ function sparResult(setup, fight, state, { foes, downed, used, uses, skills, par
   const worth = foesOf(state).reduce((sum, foe) => sum + Math.round(EXPERIENCE[foe.tier] * rewardOf(foe)), 0)
   const experience = setup.spar.first ? (fight.over === 'won' ? worth : Math.floor(worth / 2)) : 0
   // What the story hears of the 缠斗: how they went, not what they would have left.
-  const { brand, fell, ...told } = holding.battle
+  // 领悟 too stays out of it: a bout between friends teaches nothing that lasts.
+  const { brand, fell, insight, ...told } = holding.battle
   return {
     battle: { over: fight.over, spar: sparWord(setup.spar), foes, downed: foesLine(downed), rounds: state.round, before: setup.player.life, life: player.life, maxLife: player.maxLife, used, skills, moments: state.moments.slice(0, 3), experience, ...(player.commander ? { commanded: true } : {}), ...(state.cured.length ? { cured: state.cured.slice() } : {}), ...(party.length ? { party: party.map(({ uses: counted, ...member }) => member) } : {}), ...told, ...(fell ? { fell: { by: fell.by, name: fell.name } } : {}) },
     op: { op: 'battle', spar: true, over: fight.over, life: setup.player.life, energy: setup.player.energy, used, experience, ...(setup.spar.first ? { sparDay: setup.spar.day } : {}), ...(player.commander ? { commanded: true } : {}), ...(state.cured.length ? { cured: state.cured } : {}), ...(setup.grows && Object.keys(uses).length ? { uses } : {}), ...(setup.met ? { met: setup.met } : {}), ...(party.length ? { party: party.map(({ name, life, fell: down, uses: done }) => ({ name, life, ...(down ? { fell: down } : {}), ...(done ? { uses: done } : {}) })) } : {}) },
@@ -283,7 +292,30 @@ function holdsOutcome(setup, state, over) {
   }
   const subdued = units.filter(foe => foe.subdued).map(foe => foe.name)
   if (subdued.length) battle.subdued = subdued
+  // 压制技 (plans/38): what each 降服 came to, for the story.
+  const pinnedBy = units.filter(foe => foe.subduedBy).map(foe => ({ foe: foe.name, ...foe.subduedBy }))
+  if (pinnedBy.length) battle.pinned = pinnedBy
+  const gained = insightGained(setup, state, holdOf)
+  if (Object.keys(gained).length) battle.insight = op.insight = gained
   return { battle, op }
+}
+
+/**
+ * 领悟 (plans/38): what a fight taught of the foes' 擒技. Breaking free of one is worth a point, a 完美 three; 降服 one
+ * who has some, four of each. Each time a little more for one quick to learn (悟性). One the card keeps for the story
+ * (`learn: 'story'`) is learned only from its 【领悟】 marks. Only in a fight with 护体.
+ */
+function insightGained(setup, state, holdOf) {
+  if (!setup.guard) return {}
+  const quick = Math.max(0, setup.player.modifiers?.mind ?? 0)
+  const out = {}
+  const add = (hold, points) => {
+    if (!hold || hold.learn === 'story') return
+    out[hold.name] = (out[hold.name] ?? 0) + points + quick
+  }
+  for (const item of state.holds ?? []) if (!item.to && item.end === 'escape') add(holdOf(item.from, item.name), item.perfect ? INSIGHT.perfect : INSIGHT.escape)
+  for (const foe of foesOf(state)) if (foe.subdued) for (const hold of foe.holds ?? []) add(hold, INSIGHT.subdue)
+  return out
 }
 
 /** A fight in a line: what a settling turn says it was. */

@@ -1,4 +1,4 @@
-<!-- 由 scripts/creator-kit.mjs build 按 CicaTavern 3.0.0 的代码生成（server/workshop/fields.mjs、checks.mjs），不要手改：改应用代码再生成。 -->
+<!-- 由 scripts/creator-kit.mjs build 按 CicaTavern 3.1.0 的代码生成（server/workshop/fields.mjs、checks.mjs），不要手改：改应用代码再生成。 -->
 
 # mod（mod）
 
@@ -109,6 +109,14 @@
 | pack | object |  |  | 带的图和规则（文件包清单的格式） |
 | pack.parts | array |  |  | 带了哪些部分 |
 | pack.parts[] | string |  | 之一：roster、sprites、scenes、cgs、stickers、rules、foes、skills | 部分 |
+| pack.styleVar | string |  | 最多 120 字 | 选画风的变量路径，比如「设定.画风」：值写画风的 id 或名字，变了就整张卡换过去（应用按变量取图，不进提示词） |
+| pack.styles | array |  | 最多 8 项 | 卡有哪几种画风（带了 sprites、cgs 或 images 时一起带上）；第一种是默认画风，它的图就是原来的位置（写在 file、pictures，别再写进 styles），其余画风的图挂在每张图的 styles 里 |
+| pack.styles[] | object |  |  | 一种画风 |
+| pack.styles[].id | string | 必填 | 格式 `^[a-z0-9][\w-]{0,23}$` | 画风的 id：小写字母或数字开头，字母、数字、_、-，最多 24 个 |
+| pack.styles[].name | string |  | 最多 24 字 | 给玩家看的名字（换画风、立绘页的开关上显示） |
+| pack.styles[].note | string |  | 最多 80 字 | 一句说明 |
+| pack.styles[].samples | array |  | 最多 6 项 | 例图：界面图（images）的名字，换画风时和 CicaTavern.assetIndex().styles 里给出地址 |
+| pack.styles[].samples[] | string |  |  | 界面图名 |
 
 ## 要注意
 
@@ -117,6 +125,7 @@
 - 在本机试：pack 打成 .cicamod，在 CicaTavern 的「创意工坊 → 已安装 → 从文件装 mod…」装到它写的那张卡上；装上的标「本地 · 未审核」，再装一次就替换。
 - 只能试装到**从工坊装过的**那张卡上（手动导入、和工坊审核版一模一样的卡也算）；作者自己导入、和审核版不一样的卡装不了（在本机改过的工坊卡可以，装的时候会先问要不要覆盖改动）。没有那张卡时，先请作者从工坊装上原卡。
 - agent 自己试不了的时候（没有工坊源、没有那张卡），只跑 check 和 pack，把 .cicamod 交给作者去试。
+- 画风包 mod：pack 的 parts 写 sprites 或 cgs，styles 声明这种画风，图只写在 styles 里（见 cicapack 的说明）。原卡已经有几种画风的，只声明新加的那种就行；原卡没声明过的，应用把卡原来的图列成第一种「原来的画风」，也可以自己在 styles 的第一个写上它的 id 和名字；关掉 mod 时这种画风和它的图一起拿掉。
 
 ## 检查会报的
 

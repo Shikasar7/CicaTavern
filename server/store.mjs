@@ -152,10 +152,24 @@ export async function readJsonFile(file, fallback) {
 // Writes to one file, one after another: two at once would race each other's rename.
 const writing = new Map() // file → its latest write
 
-/** `value` as JSON into `file` through a temp file and a rename, so a write cut off never leaves half a file. */
-export function writeJson(file, value) {
+/** `work` with no other write to `file` meanwhile (writeJson's included: `work` itself must not call it for that file). */
+export function lockFile(file, work) {
+  const run = (writing.get(file) ?? Promise.resolve()).catch(() => {}).then(work)
+  writing.set(file, run)
+  run.finally(() => {
+    if (writing.get(file) === run) writing.delete(file)
+  }).catch(() => {})
+  return run
+}
+
+/**
+ * `value` as JSON into `file` through a temp file and a rename, so a write cut off never leaves half a file.
+ * `still`: asked last, with everything ready and no other write to the file under way; false leaves the file as it
+ * is (多端同步: the player saved it since). → whether it was written.
+ */
+export function writeJson(file, value, { still = null } = {}) {
   const text = JSON.stringify(value, null, 1)
-  const write = (writing.get(file) ?? Promise.resolve()).catch(() => {}).then(async () => {
+  return lockFile(file, async () => {
     await mkdir(path.dirname(file), { recursive: true })
     // A name of its own: two writes in one millisecond once shared one and mixed their bytes.
     const tmp = `${file}.${process.pid}.${randomBytes(6).toString('hex')}.tmp`
@@ -169,23 +183,24 @@ export function writeJson(file, value) {
       } finally {
         await handle.close()
       }
+      if (still && !(await still())) {
+        await rm(tmp, { force: true })
+        return false
+      }
       await renameOver(tmp, file)
+      return true
     } catch (error) {
       await rm(tmp, { force: true }).catch(() => {})
       throw error
     }
   })
-  writing.set(file, write)
-  write.finally(() => {
-    if (writing.get(file) === write) writing.delete(file)
-  }).catch(() => {})
-  return write
 }
 
 // Windows refuses a rename onto a file someone is reading (EPERM, EACCES, EBUSY): tried again for a moment.
 const RENAME_REFUSED = new Set(['EPERM', 'EACCES', 'EBUSY'])
 
-async function renameOver(from, to) {
+/** rename, tried again a few times when Windows refuses it for a moment (a file just closed, a scanner looking). */
+export async function renameOver(from, to) {
   for (let attempt = 1; ; attempt++) {
     try {
       return await rename(from, to)
@@ -238,7 +253,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
   thinking: 'off',
   showReasoning: false, // 显示思考过程: the model's own thinking, when its API gives it, shown folded above each reply
   language: '简体中文', // the language the model writes the story in
-  uiLanguage: 'auto', // the page's own language (界面语言): 'zh' | 'en' | 'auto' = the browser's (server/i18n.mjs)
+  uiLanguage: 'auto', // the page's own language (界面语言): 'zh' | 'en' | 'zh-Hant' | 'auto' = the browser's (server/i18n.mjs)
   scanDepth: 4,
   reinjectAfter: 6,
   stateRefreshEvery: 5,
@@ -281,6 +296,8 @@ export const DEFAULT_SETTINGS = Object.freeze({
   // 读书用的模型: the provider model last picked for reading a novel (从小说抽取, 从小说开始, 读小说), the next book's
   // own to begin with; '' = never picked (each falls back as it always did).
   readModel: '',
+  // 隐藏楼层: the 只留最近 N 层 last used in any chat (web/shared/hide-floors.js); a new chat's panel opens on it. null, never.
+  hideKeep: null,
 })
 
 /**
@@ -390,6 +407,11 @@ export function createStore(root = defaultDataRoot(), { subscription = true, lan
     }
   }
   const readInList = file => readListed(file, damaged)
+  /** The settings a saved file means, cleaned as every read cleans them. */
+  const settingsFrom = file => {
+    const saved = { ...DEFAULT_SETTINGS, ...file }
+    return lockSettings({ ...saved, basic: cleanBasic(saved.basic), vn: cleanVn(saved.vn), basicEdits: cleanBuiltinEdits(saved.basicEdits), vnEdits: cleanBuiltinEdits(saved.vnEdits), appearance: cleanAppearance(saved.appearance), globalBookIds: cleanIds(saved.globalBookIds), globalVars: cleanVars(saved.globalVars), pluginWriters: cleanPluginWriters(saved.pluginWriters), workshopRegexSeen: (Array.isArray(saved.workshopRegexSeen) ? saved.workshopRegexSeen : []).filter(one => /^[0-9a-f]{64}$/.test(String(one))).slice(-2000), compaction: cleanCompaction(saved.compaction), memory: cleanMemory(saved.memory), toolPrompts: cleanToolPrompts(saved.toolPrompts), quickReplies: cleanQuickReplies(saved.quickReplies) })
+  }
 
   return {
     dirs,
@@ -397,6 +419,10 @@ export function createStore(root = defaultDataRoot(), { subscription = true, lan
     onChange(listener) {
       listeners.add(listener)
       return () => listeners.delete(listener)
+    },
+    /** Tell the listeners of a change made beside the store (多端同步 writes a card's or chat's files itself). */
+    notify(change) {
+      changed(change)
     },
     /**
      * Call `listener({ file, mended: true } | { file, movedTo, message })` for each data file found damaged (paths
@@ -415,9 +441,10 @@ export function createStore(root = defaultDataRoot(), { subscription = true, lan
     },
 
     async getSettings() {
-      const saved = { ...DEFAULT_SETTINGS, ...(await readData(path.join(root, 'settings.json'), {})) }
-      return lockSettings({ ...saved, basic: cleanBasic(saved.basic), vn: cleanVn(saved.vn), basicEdits: cleanBuiltinEdits(saved.basicEdits), vnEdits: cleanBuiltinEdits(saved.vnEdits), appearance: cleanAppearance(saved.appearance), globalBookIds: cleanIds(saved.globalBookIds), globalVars: cleanVars(saved.globalVars), pluginWriters: cleanPluginWriters(saved.pluginWriters), workshopRegexSeen: (Array.isArray(saved.workshopRegexSeen) ? saved.workshopRegexSeen : []).filter(one => /^[0-9a-f]{64}$/.test(String(one))).slice(-2000), compaction: cleanCompaction(saved.compaction), memory: cleanMemory(saved.memory), toolPrompts: cleanToolPrompts(saved.toolPrompts), quickReplies: cleanQuickReplies(saved.quickReplies) })
+      return settingsFrom(await readData(path.join(root, 'settings.json'), {}))
     },
+    /** The settings a saved file means (`{}`: what a new device has; 多端同步 compares against it the first time). */
+    settingsFrom,
     /** Settings worked out from the saved ones and saved, with no other save in between (template global writes). */
     updateSettings(change, options) {
       return locked('settings', async () => this.saveSettings(await change(await this.getSettings()), options))
@@ -446,8 +473,10 @@ export function createStore(root = defaultDataRoot(), { subscription = true, lan
         next.memory = cleanMemory(next.memory)
         next.toolPrompts = cleanToolPrompts(next.toolPrompts)
         next.quickReplies = cleanQuickReplies(next.quickReplies)
+        // As web/shared/hide-floors.js cleanHideKeep (not imported: this file stays light for bin/launch.mjs).
+        next.hideKeep = Number.isInteger(next.hideKeep) && next.hideKeep >= 0 && next.hideKeep <= 100000 ? next.hideKeep : null
         next.readModel = typeof next.readModel === 'string' && /^[^/\s]+\/\S/.test(next.readModel.trim()) ? next.readModel.trim().slice(0, 200) : ''
-        if (!['auto', 'zh', 'en'].includes(next.uiLanguage)) next.uiLanguage = 'auto'
+        if (!['auto', 'zh', 'en', 'zh-Hant'].includes(next.uiLanguage)) next.uiLanguage = 'auto'
         next.showReasoning = next.showReasoning === true
         // 网络字体 is no more: the body font is on this device (web/fonts).
         delete next.webFonts
@@ -561,7 +590,8 @@ export function createStore(root = defaultDataRoot(), { subscription = true, lan
       return path.join(dirs.cards, checkId(id), 'cover.jpg')
     },
     async deleteCard(id) {
-      await rm(path.join(dirs.cards, checkId(id)), { recursive: true, force: true })
+      // Not while the card is being written (多端同步): it would come back without its pictures.
+      await lockFile(cardFile(id), () => rm(path.join(dirs.cards, checkId(id)), { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }))
       changed({ kind: 'card', id, deleted: true })
     },
 
@@ -578,7 +608,7 @@ export function createStore(root = defaultDataRoot(), { subscription = true, lan
       return book
     },
     async deleteBook(id) {
-      await rm(bookFile(id), { force: true })
+      await lockFile(bookFile(id), () => rm(bookFile(id), { force: true }))
     },
 
     async listPresets() {
@@ -594,7 +624,7 @@ export function createStore(root = defaultDataRoot(), { subscription = true, lan
       return preset
     },
     async deletePreset(id) {
-      await rm(presetFile(id), { force: true })
+      await lockFile(presetFile(id), () => rm(presetFile(id), { force: true }))
       await rm(presetScriptsFile(id), { force: true })
     },
     /** A preset's Tavern Helper scripts as imported ([{ id, name, content, enabled, button, info }]), [] for none. */

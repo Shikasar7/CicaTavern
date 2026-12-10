@@ -25,11 +25,11 @@ async function withPage(path, run) {
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
   const view = await openPage(`http://127.0.0.1:${server.address().port}${path}`)
   try {
-    for (const till = Date.now() + 30000; !(await view.evaluate('window.ready === true').catch(() => false)); await new Promise(r => setTimeout(r, 50))) assert.ok(Date.now() < till, 'the page did not load')
-    // Code run in the page, with `wait(ms)` and `until(() => cond)` (polls up to 5 s); returns what the code returns.
+    await view.until('window.ready === true', 30000)
+    // Code run in the page, with `wait(ms)` and `until(() => cond)` (polls up to 15 s); returns what the code returns.
     const inPage = code => view.evaluate(`(async () => {
       const wait = ms => new Promise(r => setTimeout(r, ms))
-      const until = async test => { for (let i = 0; i < 100 && !test(); i++) await wait(50); return test() }
+      const until = async test => { for (let i = 0; i < 300 && !test(); i++) await wait(50); return test() }
       const last = () => views.at(-1) ?? '--'
       ${code}
     })()`)

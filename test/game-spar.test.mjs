@@ -221,7 +221,8 @@ test('试招: the foe opens with its 擒技, and nothing comes of it: no experie
       state = step(state, actions.at(-1)).state
     }
     assert.ok(state.hold, `seed ${i}: held at once`)
-    assert.equal(state.round <= 2, true)
+    // 起手 (plans/38): the 擒技 is shown in the first round and comes in the second.
+    assert.equal(state.round <= 3, true)
     const { op } = fightResult(seeded, { over: 'lost', attempt: 0, actions: [...actions, ...FELL] })
     assert.equal(op.experience, 0)
     assert.equal(op.sparDay, undefined)

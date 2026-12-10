@@ -5,7 +5,7 @@
 // needs. Runs on old WebViews too.
 import { RAISED_LEAST, RAISED_MOST, bonusOf, growsOn, powerOf } from './growth.js'
 import { modifierOf, randomFrom, seedOf } from './dice.js'
-import { rankPower } from './rank.js'
+import { STEPS_PER_RANK, rankPower } from './rank.js'
 
 /** Whether a card raises its creatures. */
 export const raisesOn = book => growsOn(book) && book?.growth?.raise === true
@@ -75,6 +75,22 @@ export const TALENTS = [
   { id: 'peerless', name: '绝世', odds: 3, points: 9 },
 ]
 export const talentOf = id => TALENTS.find(talent => talent.id === id) ?? null
+const talentAt = id => TALENTS.findIndex(talent => talent.id === id)
+/** The 资质 one step over another, or null for the best there is and for one who has none. */
+export const nextTalent = id => (talentAt(id) < 0 ? null : TALENTS[talentAt(id) + 1]?.id ?? null)
+
+// 保底: the least 资质 of what stands high in the card's ranks, by how far up its ladder: of five ranks the third is 良好
+// at least, the fourth 优秀, the top 卓越. On a short ladder no more steps than there are ranks below.
+const FLOORS = [[1, 3], [0.75, 2], [0.5, 1]]
+/** The least 资质 at a rank (`power`, as rank.js counts; null for one of no rank). */
+export function leastTalent(book, power) {
+  const top = (book?.ranks?.length ?? 0) - 1
+  if (power === null || top < 1) return TALENTS[0].id
+  const at = Math.min(top, Math.floor(power / STEPS_PER_RANK))
+  return TALENTS[Math.min(at, FLOORS.find(([share]) => at / top >= share)?.[1] ?? 0)].id
+}
+/** The better of two 资质. */
+export const betterTalent = (a, b) => (talentAt(b) > talentAt(a) ? b : a)
 
 /** What one is born with, the same for the same seed: { nature, talent }. */
 export function born(...seed) {
@@ -97,6 +113,22 @@ export function bornAttributes(book, name, at = 0, { nature, talent } = {}) {
   const order = IDS.slice().sort((a, b) => base[b] - base[a])
   for (let i = 0; i < (talentOf(talent)?.points ?? 0); i++) out[order[i % 3]] += 1
   return Object.fromEntries(IDS.map(id => [id, within(out[id])]))
+}
+
+/**
+ * One whose 资质 has come up to `talent`: what it is worth over the one before goes where a birth would have put it, or
+ * to the next that has room. The same one back where it is no better, or where it has none.
+ */
+export function talentRaised(who, talent, book, at = 0) {
+  if (talentAt(who.talent) < 0 || talentAt(talent) <= talentAt(who.talent)) return who
+  const base = speciesOf(book, who.name, at)
+  const order = IDS.slice().sort((a, b) => base[b] - base[a])
+  const attributes = { ...who.attributes }
+  for (let i = talentOf(who.talent).points; i < talentOf(talent).points; i++) {
+    const id = [order[i % 3], ...order].find(one => attributes[one] < RAISED_MOST)
+    if (id) attributes[id] += 1
+  }
+  return { ...who, talent, attributes }
 }
 
 /** What coming from one form to another does to the attributes: the difference between the two, what was grown kept. */

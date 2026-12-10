@@ -21,6 +21,7 @@ import { copyFile, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promi
 import { inflateRawSync } from 'node:zlib'
 import path from 'node:path'
 import { DIRECT_HOSTS, complete, fetchBytes, geminiSafety, googleRequest, isProviderRef, postJson, providerError, providerRequest, refLabel, resolveRef, unreadReply, withCode } from './providers.mjs'
+import { placeDraftRequest, parsePlaceDraft, placesInBooks } from './places.mjs'
 import { chatMaterial, cleanFrame, cleanLora, cleanRoster, cleanStrength, countTags, draftMaterial, flattenFrame, frameFormat, isFramePrompt, isRosterId, leadOf, naiCharacters, parseFrame, parseRosterChat, parseRosterDraft, parseWardrobeDraft, rosterBrief, rosterChatRequest, rosterDraftRequest, withSomeone, wardrobeDraftRequest } from './roster.mjs'
 import { httpError, newId } from './store.mjs'
 import { imageKind } from './appearance.mjs'
@@ -798,6 +799,19 @@ export function withStyle(prompt, style, promptStyle) {
 // ─── Scenery (视觉小说模式 backgrounds, server/scenes.mjs) ────────────────
 
 export const SCENERY_NEGATIVE = 'people, person, 1girl, 1boy, character, crowd, text, watermark'
+
+// Tags in a 画风 that ask for a person (who, how many, how framed): a background leaves them out, else the
+// picture gets someone in it (a 画风 copied from a 立绘's prompt often starts with 1girl, solo).
+const PERSON_TAG = /^(?:\d+\+?\s*(?:girls?|boys?|others?|people)|solo(?:\s+focus)?|multiple\s+(?:girls|boys|others)|girls?|boys?|wom[ae]n|m[ae]n|female|male|person|people|character|couple|portrait|upper\s+body|lower\s+body|cowboy\s+shot|full\s+body|close-?up|looking\s+at\s+viewer|facing\s+viewer|pov)$/i
+
+/** A 画风 for a background: its tags without the ones that ask for a person (sentences kept as they are). */
+export function sceneryStyle(style) {
+  const text = String(style ?? '').trim()
+  // (upper body:1.2), [solo], {1girl}: the tag itself, without brackets or weight.
+  const bare = tag => tag.replace(/[()[\]{}]/g, '').replace(/:\s*[\d.]+$/, '').trim()
+  if (!text || !text.includes(',')) return PERSON_TAG.test(bare(text)) ? '' : text
+  return text.split(/\s*,\s*/).filter(tag => tag && !PERSON_TAG.test(bare(tag))).join(', ')
+}
 
 /**
  * The helper's request for a place's background: the place, what the card's
@@ -2098,7 +2112,7 @@ export function createMedia(store, { proxy = null, askInContext = null, novelai 
   async function sdwebuiImage(media, prompt, cardId, signal, cast = null, { scenery = false } = {}) {
     const cardMedia = cardId ? await looksOf(cleanCardMedia((await store.getCard(cardId)).media)) : DEFAULT_CARD_MEDIA
     const loras = lorasFor(cardMedia, cast, { scenery })
-    prompt = styleFirst(prompt, cardMedia.style)
+    prompt = styleFirst(prompt, scenery ? sceneryStyle(cardMedia.style) : cardMedia.style)
     // The trigger words first, the last LoRA's at the very front; the tags at the end, in order.
     for (const owner of loras) prompt = withTrigger(prompt, owner.loraTrigger)
     if (loras.length) prompt = `${prompt}, ${loras.map(owner => `<lora:${owner.lora.replace(/^.*[\\/]/, '').replace(/\.(safetensors|pt|ckpt)$/i, '')}:${owner.loraStrength}>`).join(', ')}`
@@ -2170,7 +2184,7 @@ export function createMedia(store, { proxy = null, askInContext = null, novelai 
     const negatives = [media.comfyNegative, cardMedia.styleNegative, scenery ? SCENERY_NEGATIVE : '', negative].filter(Boolean).join(', ')
     // 自定义尺寸 is drawn as set, the workflow's own size given up; otherwise the workflow keeps its number of pixels.
     const workflow = withNegative(fitSize(withOwner, width, height, media.imageSizeMode === 'custom'), negatives)
-    prompt = styleFirst(prompt, cardMedia.style)
+    prompt = styleFirst(prompt, scenery ? sceneryStyle(cardMedia.style) : cardMedia.style)
     for (const owner of loras) prompt = withTrigger(prompt, owner.loraTrigger)
     const base = media.comfyUrl
     for (const owner of loras) {
@@ -2180,12 +2194,13 @@ export function createMedia(store, { proxy = null, askInContext = null, novelai 
     let reference = ''
     const needsReference = JSON.stringify(workflow).includes('{{reference}}')
     if (needsReference) {
-      const own = cardId && references !== 'none'
+      // A background copies nobody: given the card's picture, the workflow would put its character in the place.
+      const own = cardId && references !== 'none' && !scenery
       let picture = own ? (cast?.lead && (await refFor(cardId, cast.lead))) || (await avatarOf(cardId)) : null
       if (own && !picture) throw httpError(400, msg`工作流要参考图（{{reference}}），这张卡没有头像`)
       if (!picture) {
         picture = BLANK_REFERENCE
-        notes.push(msg`这个 ComfyUI 工作流要参考图；这张不照着谁画，给它的是一张白图。`)
+        if (!scenery) notes.push(msg`这个 ComfyUI 工作流要参考图；这张不照着谁画，给它的是一张白图。`)
       }
       // Named by the picture: two draws at once never swap each other's reference.
       const name = `tavern-${cardId || 'blank'}-${createHash('sha256').update(picture).digest('hex').slice(0, 16)}.png`
@@ -2702,6 +2717,30 @@ export function createMedia(store, { proxy = null, askInContext = null, novelai 
     return { ...parseRosterChat(result.text, list, chat.user), model: `${provider.name} · ${modelId}` }
   }
 
+  /**
+   * 一键画地点: the places of a card's story, not saved. The worldbooks' <place name="…"> entries as written, then the
+   * helper's list from the card, its lore and the chat's recent turns (`chat`: { path } or null). A helper that fails
+   * leaves the worldbook's (`error` says why); with none of those either, the failure is thrown.
+   * → { places: [{ name, note, source }], error, model } (pictured places are left out by the caller)
+   */
+  async function draftPlaces(cardId, chat = null, signal) {
+    const media = await settings()
+    const card = await store.getCard(cardId)
+    const books = (await Promise.all((card.worldbookIds ?? []).map(id => store.getBook(id).catch(() => null)))).filter(Boolean)
+    const fromBooks = placesInBooks([card.book, ...books].filter(Boolean))
+    const turns = chat?.path ? chatMaterial(chat.path, { turns: 20, budget: 16000 }) : ''
+    const { provider, modelId } = await helperTarget({ model: '' }, media)
+    try {
+      const result = await complete(provider, modelId, withToolNote({ ...placeDraftRequest(draftMaterial(card, books, 24000), turns, fromBooks.map(item => item.name)), signal }, await helperNote()), { proxy: proxyNow() })
+      const drafted = parsePlaceDraft(result.text)
+      if (!drafted.length && !fromBooks.length) throw httpError(502, msg`${provider.name} · ${modelId} 没有列出地点${result.stopReason ? msg`（${result.stopReason}）` : ''}，可以再试一次，或者手动添加`)
+      return { places: [...fromBooks, ...drafted], error: '', model: `${provider.name} · ${modelId}` }
+    } catch (error) {
+      if (!fromBooks.length) throw error.status ? error : httpError(502, providerError(provider, error))
+      return { places: fromBooks, error: error.status ? error.message : providerError(provider, error), model: `${provider.name} · ${modelId}` }
+    }
+  }
+
   /** The settings with the 画图方式 and model picked for one picture, if any (withDrawChoice). */
   /** A card's picture settings as drawn: its own 画风, else the 默认画风 of 我的画风 when one is set. */
   async function looksOf(cardMedia) {
@@ -2784,9 +2823,7 @@ export function createMedia(store, { proxy = null, askInContext = null, novelai 
     }
     if (media.imageBackend === 'comfy') {
       const { buffer, note } = await comfyImage(media, flat, cardId, signal, cast, { scenery, negative, references })
-      // A workflow built around a reference picture puts the card's picture into the background too.
-      const referenced = scenery && cardId && references !== 'none' && describeWorkflow(await drawingWorkflow(media).catch(() => null))?.placeholders.includes('reference')
-      return { buffer, note: [note, referenced ? msg`这个 ComfyUI 工作流要参考图，背景里可能会出现人物` : ''].filter(Boolean).join(' '), backend: 'ComfyUI' }
+      return { buffer, note, backend: 'ComfyUI' }
     }
     if (media.imageBackend === 'novelai') {
       const { buffer, label, note } = await naiAlone(() => {
@@ -3170,10 +3207,12 @@ export function createMedia(store, { proxy = null, askInContext = null, novelai 
    * reference pictures, no LoRA. Without a helper, a plain prompt for sentence
    * style; tag style needs one. → { buffer, prompt, backend, note }
    */
-  async function drawScenery({ cardId, place, lore = '', prompt = '', passage = '', choice = {} }, signal) {
+  async function drawScenery({ cardId, place, lore = '', prompt = '', passage = '', choice = {}, shape = 'landscape' }, signal) {
     const media = await settingsFor(choice)
     const card = await store.getCard(cardId)
-    const cardMedia = await looksOf(cleanCardMedia(card.media))
+    const looks = await looksOf(cleanCardMedia(card.media))
+    // The 画风 without the tags that ask for a person (1girl, solo, upper body…): they put someone in the place.
+    const cardMedia = { ...looks, style: sceneryStyle(looks.style) }
     let text = String(prompt ?? '').trim()
     let named = ''
     if (!text) {
@@ -3204,7 +3243,7 @@ export function createMedia(store, { proxy = null, askInContext = null, novelai 
       }
       text = withStyle(ensureScenery(text, media.promptStyle), cardMedia.style, media.promptStyle)
     }
-    const plain = { ...media, comfyPurpose: 'scene', imageShape: 'landscape', imageReference: false, naiReference: false, naiNegative: [media.naiNegative, SCENERY_NEGATIVE].filter(Boolean).join(', ') }
+    const plain = { ...media, comfyPurpose: 'scene', imageShape: shape === 'portrait' ? 'portrait' : 'landscape', imageReference: false, naiReference: false, geminiReference: false, naiNegative: [media.naiNegative, SCENERY_NEGATIVE].filter(Boolean).join(', ') }
     const { buffer, note, backend } = await render(plain, cardId, null, null, text, signal, { scenery: true })
     return { buffer, prompt: text, backend, note, place: named }
   }
@@ -3318,5 +3357,5 @@ export function createMedia(store, { proxy = null, askInContext = null, novelai 
     return listen.transcribe({ media, audio: readAudio(audio, type), names: Array.isArray(names) ? names : [] }, signal)
   }
 
-  return { drawOutfit, draftWardrobe, cardMediaOf: card => cleanCardMedia(card?.media), drawDecor, drawOptionPicture, drawFoe, drawSkill, defaults, settings, cleanSettings, ownBackends: ownBackendViews, naiStatus, setNaiToken, setNaiUrl, naiCheck, imageKeyStatus, setImageKey, urlProvider, cardMediaView, saveCardMedia, inheritCardMedia, draftRoster, draftRosterFromChat, drawPortrait, drawCardArt, drawAvatar, drawScenery, drawBackdrop, drawSprite, drawExpression, drawSticker, drawsFromPicture, editsPicture, editEyes, settingsFor, labelExpressions, readRosterRef, saveRosterRef, removeRosterRef, writeImagePrompt, generateImage, putImage, readImage, removeImage, removeChatMedia, copyChatMedia, loras, voices: voices.list, personaList: voices.personaList, ttsKeyStatus: voices.ttsKeyStatus, setTtsKey: voices.setTtsKey, voiceKeys: voices.keyStatus, setVoiceKey: voices.setKey, speak, previewVoice, accountVoices, transcribe, loadWorkflow, saveWorkflow, describeWorkflow, purposeWorkflows, comfyModels, tagWorkflow, useWorkflowTag, stampPresets, pruneWorkflows }
+  return { drawOutfit, draftWardrobe, cardMediaOf: card => cleanCardMedia(card?.media), drawDecor, drawOptionPicture, drawFoe, drawSkill, defaults, settings, cleanSettings, ownBackends: ownBackendViews, naiStatus, setNaiToken, setNaiUrl, naiCheck, imageKeyStatus, setImageKey, urlProvider, cardMediaView, saveCardMedia, inheritCardMedia, draftRoster, draftRosterFromChat, draftPlaces, drawPortrait, drawCardArt, drawAvatar, drawScenery, drawBackdrop, drawSprite, drawExpression, drawSticker, drawsFromPicture, editsPicture, editEyes, settingsFor, labelExpressions, readRosterRef, saveRosterRef, removeRosterRef, writeImagePrompt, generateImage, putImage, readImage, removeImage, removeChatMedia, copyChatMedia, loras, voices: voices.list, personaList: voices.personaList, ttsKeyStatus: voices.ttsKeyStatus, setTtsKey: voices.setTtsKey, voiceKeys: voices.keyStatus, setVoiceKey: voices.setKey, speak, previewVoice, accountVoices, transcribe, loadWorkflow, saveWorkflow, describeWorkflow, purposeWorkflows, comfyModels, tagWorkflow, useWorkflowTag, stampPresets, pruneWorkflows }
 }

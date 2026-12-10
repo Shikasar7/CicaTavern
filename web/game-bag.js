@@ -2,13 +2,15 @@
 // changes the story at once. What is done goes into the turn's operations, shown by the input box, and is settled
 // with the next turn (app.js), so a rollback or a branch takes it back like everything else.
 import { t } from '/i18n.js'
-import { raisedPower, raisesOn, showEvolved, shownName } from '/game-raise.js'
+import { raisedPower, raisesOn, refinedWords, showEvolved, shownName, talentWord } from '/game-raise.js'
+import { guardOn, pinnedOf, pinsOf } from '/shared/game/sheet.js'
+import { INSIGHT_NEEDS, MAX_PINNED, cleanInsight, pinShown } from '/shared/game/guard.js'
 
 const TABS = () => [['self', t`角色`], ['party', t`队伍`], ['growth', t`成长`], ['bag', t`背包`], ['quests', t`任务`], ['map', t`地图`], ['deeds', t`成就`], ['sound', t`声音`]]
 const LAYER_WORDS = () => [['effects', t`音效`], ['ambience', t`环境音`], ['music', t`音乐`]]
 const MODE_WORDS = () => [['all', t`列表循环`], ['shuffle', t`随机播放`], ['one', t`单曲循环`]]
 const MAX_TRACK = 28 * 1024 * 1024
-const EFFECT_WORDS = (energy = '') => ({ heal: t`回血`, energy: energy ? t`回${energy}` : t`回气力`, calm: t`回复理智`, damage: t`攻击`, cure: t`解除异常`, boost: t`增益`, tame: t`收服道具`, gear: t`装备`, teach: t`学会技能（秘籍）`, none: t`只有剧情用途` })
+const EFFECT_WORDS = (energy = '') => ({ heal: t`回血`, energy: energy ? t`回${energy}` : t`回气力`, calm: t`回复理智`, damage: t`攻击`, cure: t`解除异常`, boost: t`增益`, tame: t`收服道具`, gear: t`装备`, teach: t`学会技能（秘籍）`, talent: t`提升资质`, none: t`只有剧情用途` })
 const SIZE_WORDS = () => ({ small: t`小`, medium: t`中等`, large: t`大` })
 const LURE_WORDS = () => ({ small: '+3', medium: '+6', large: t`必定成功` })
 // Things the helper has been asked about on this page: once each.
@@ -85,6 +87,38 @@ export function openBag({ el, api, toast, chat: firstChat, tab: firstTab = 'self
         el('span', { class: 'hint', text: item.doom ? t`坏结局的条件已经满足了。` : t`不会随时间消退。输给${item.by.join(t`、`) || t`带擒技的敌人`}会加深；自己放弃挣扎、主动迎合算沉沦。两样都满了就走向坏结局。` }),
       ]),
     ]))]
+  }
+
+  /**
+   * 压制技 (plans/38): the two carried into a fight, picked from those known; and how far each 擒技 is learned (领悟),
+   * at ten it is the player's to turn back (以彼之道). A change goes with the next turn, like everything here.
+   */
+  function pinRows(now) {
+    if (!guardOn(book)) return []
+    const known = pinsOf(now, book)
+    const carried = pinnedOf(now, book).map(pin => pin.name)
+    const plain = book.adult === false
+    const EFFECTS = { weaken: t`卸力：它的攻击变弱`, disarm: t`缴械：不能蓄力、没有招式效果`, bind: t`缠缚：隔回合才能动，三层动不了`, sealMoves: t`封穴：封它的擒技、蓄力、招式效果，打完才解`, drain: t`采补：每回合回你的${book.energyName || t`气力`}`, turn: t`倒戈：它可能打到自己人`, counter: t`剑架：它打你时被反震`, mirror: t`以彼之道：用学来的擒技反制` }
+    const toggle = name => {
+      const next = carried.includes(name) ? carried.filter(item => item !== name) : [...carried, name].slice(-MAX_PINNED)
+      act({ op: 'pins', names: next })
+    }
+    const insight = Object.entries(cleanInsight(now.insight))
+    const meter = (value, most) => el('span', { class: 'bag-bar' }, el('i', { style: `width: ${Math.min(100, Math.round((value / most) * 100))}%` }))
+    return [
+      el('h3', { text: t`压制技（带 ${MAX_PINNED} 个进战斗）` }),
+      el('p', { class: 'hint', text: t`敌人护体被打破时，从带着的两个里选一个压制它。` }),
+      ...known.map(pin => el('div', { class: `bag-thing bag-pin${carried.includes(pin.name) ? ' on' : ''}` }, [
+        el('div', { class: 'bag-main' }, [el('span', { class: 'bag-name', text: pinShown(pin, plain) }), el('span', { class: 'hint', text: EFFECTS[pin.effect] ?? '' })]),
+        known.length > MAX_PINNED ? el('div', { class: 'bag-actions' }, [el('button', { type: 'button', class: `btn small${carried.includes(pin.name) ? '' : ' primary'}`, text: carried.includes(pin.name) ? t`卸下` : t`带上`, 'aria-pressed': String(carried.includes(pin.name)), onclick: () => toggle(pin.name) })]) : el('span', { class: 'hint', text: t`带着` }),
+      ])),
+      ...(insight.length ? [el('h3', { text: t`领悟` }), ...insight.map(([name, points]) => el('div', { class: 'bag-thing bag-insight' }, [
+        el('div', { class: 'bag-main' }, [
+          el('span', { class: 'bag-name', text: points >= INSIGHT_NEEDS ? t`${name} · 已学会以彼之道` : name }),
+          el('span', { class: 'bag-brand-row' }, [el('span', { text: `${points}/${INSIGHT_NEEDS}` }), meter(points, INSIGHT_NEEDS)]),
+        ]),
+      ]))] : []),
+    ]
   }
 
   // 按角色定开局: a call to the helper on its way.
@@ -171,6 +205,7 @@ export function openBag({ el, api, toast, chat: firstChat, tab: firstTab = 'self
       brokenNote('rank'),
       ...ailRows(),
       ...brandRows(),
+      ...pinRows(now),
       el('h3', { text: now.points ? t`属性（还有 ${now.points} 点可加）` : t`属性` }),
       el('div', { class: 'bag-stats' }, play.attributesOf(now).map(item => el('div', { class: 'bag-stat' }, [
         el('span', { text: item.name }),
@@ -287,8 +322,8 @@ export function openBag({ el, api, toast, chat: firstChat, tab: firstTab = 'self
   function effectPicker(thing) {
     const set = book.items[thing.name] ?? null
     const guessed = play.effectOf(book, thing.name)
-    const { tame, ...plain } = EFFECT_WORDS(book.energyName)
-    const words = book.tame || set?.type === 'tame' ? { ...plain, tame } : plain
+    const { tame, talent, ...plain } = EFFECT_WORDS(book.energyName)
+    const words = { ...plain, ...(book.tame || set?.type === 'tame' ? { tame } : {}), ...(raisesOn(book) || set?.type === play.TALENT ? { talent } : {}) }
     const kind = el('select', { 'aria-label': t`${thing.name}的效果` }, [
       el('option', { value: '', text: guessed && !set ? t`按名字猜：${words[guessed.type]}` : t`未设定效果`, selected: !set }),
       ...Object.entries(words).map(([value, text]) => el('option', { value, text, selected: value === set?.type })),
@@ -326,6 +361,23 @@ export function openBag({ el, api, toast, chat: firstChat, tab: firstTab = 'self
     return el('button', { type: 'button', class: 'btn small primary', text: t`装备`, disabled: !move.spare, title, onclick: () => act({ op: 'equip', name: thing.name, slot: move.slot }) })
   }
 
+  // Who was picked last for each 资质道具: the page is drawn anew after a use, and the next is most likely for the same one.
+  const refining = new Map()
+  /** 资质道具: who it is used on, of those it would do something for, and the button that does. */
+  function refineActions(thing) {
+    const who = play.refinable(sheet(), book)
+    const pick = el('select', { 'aria-label': t`${thing.name}给谁用`, disabled: !who.length }, who.length ? who.map(member => el('option', { value: member.name, text: t`${shownName(member, book)}（${talentWord(member.talent)}）`, selected: member.name === refining.get(thing.name) })) : [el('option', { value: '', text: t`没有能提升的` })])
+    pick.addEventListener('change', () => refining.set(thing.name, pick.value))
+    const use = () => {
+      const was = who.find(member => member.name === pick.value)
+      if (!was) return
+      act({ op: 'use', name: thing.name, who: was.name, label: shownName(was, book) })
+      const now = [...(sheet().party ?? []), ...(sheet().box ?? [])].find(member => member.name === was.name)
+      if (now && now.talent !== was.talent) toast(refinedWords(was, now, book))
+    }
+    return [pick, el('button', { type: 'button', class: 'btn small primary', text: t`使用`, disabled: !who.length, onclick: use })]
+  }
+
   function thingRow(thing) {
     const effect = play.effectOf(book, thing.name)
     const usable = play.usableNow(effect)
@@ -340,11 +392,13 @@ export function openBag({ el, api, toast, chat: firstChat, tab: firstTab = 'self
         effectPicker(thing),
         effect?.type === 'tame' ? el('span', { class: 'hint', text: t`打赢以后收服时用，成不成都会用掉` }) : null,
         effect?.type === play.TEACH ? el('span', { class: 'hint', text: t`用了就学会${said('skill', t`技能`)}「${effect.skill}」，${thing.name}用掉` }) : null,
+        effect?.type === play.TALENT ? el('span', { class: 'hint', text: raisesOn(book) ? t`给一只同伴用，资质提升一档，最高绝世，${thing.name}用掉` : t`这张卡的「养成」关着，用不了` }) : null,
         effect?.type === 'gear' ? gearPicker(thing) : null,
         effect?.type === 'gear' ? el('span', { class: 'hint', text: grows() ? t`${growth.gearText(book, thing.name)}。给同伴装上在「队伍」页。` : t`${growth.gearText(book, thing.name)}。这张卡的「成长」关着，装备不起作用。` }) : null,
       ]),
       el('div', { class: 'bag-actions' }, [
         wearButton(thing),
+        ...(effect?.type === play.TALENT && raisesOn(book) ? refineActions(thing) : []),
         usable ? el('button', { type: 'button', class: 'btn small primary', text: t`使用`, disabled: full, title: full ? (effect.type === 'cure' ? t`现在没有要解除的状态` : effect.type === play.TEACH ? t`已经会「${effect.skill}」了` : t`已经是满的，用了也是浪费`) : '', onclick: () => act({ op: 'use', name: thing.name }) }) : null,
         el('button', { type: 'button', class: 'btn small', text: t`写进行动`, title: t`把它填进输入框，让故事里用上`, onclick: () => { dialog.close(); fill(t`使用${thing.name}`) } }),
         el('button', { type: 'button', class: 'btn small', text: '−', title: t`从背包里减一个`, 'aria-label': t`减少${thing.name}`, onclick: () => act({ op: 'lose', name: thing.name, count: 1 }) }),

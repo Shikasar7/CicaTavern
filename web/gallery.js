@@ -65,7 +65,8 @@ export async function openGallery({ api, el, toast, guard, download, viewPicture
       && (!words || [item.prompt, item.chatTitle, item.name, item.cardName].some(text => String(text ?? '').toLowerCase().includes(words))))
   }
 
-  const label = item => [KIND_NAMES()[item.kind], item.name || item.chatTitle, item.at ? new Date(item.at).toLocaleDateString() : ''].filter(Boolean).join(' · ')
+  // 卡的画风 (plans/37): a picture of a card with a few styles says which it is in.
+  const label = item => [KIND_NAMES()[item.kind], item.name || item.chatTitle, item.styleName ?? '', item.at ? new Date(item.at).toLocaleDateString() : ''].filter(Boolean).join(' · ')
 
   /** One picture to pick: a click picks it or lets it go; its magnifier (top left) shows it full size. */
   function tile(item, list, text = label(item)) {
@@ -74,6 +75,7 @@ export async function openGallery({ api, el, toast, guard, download, viewPicture
       // 动态 CG: its first frame, playing while pointed at.
       video ? videoThumb(item.src) : el('img', { src: item.src, alt: '', loading: 'lazy', decoding: 'async' }),
       el('span', { class: 'gallery-check', 'aria-hidden': 'true' }),
+      item.styleName ? el('span', { class: 'vn-style-tag gallery-style', text: item.styleName }) : null,
       el('span', { class: 'gallery-label', text }),
     ])
     if (video) hoverPlay(box)
@@ -235,7 +237,9 @@ export async function openGallery({ api, el, toast, guard, download, viewPicture
     const chosenItems = items.filter(item => picked.has(item.id))
     const kinds = [...new Set(chosenItems.map(item => KIND_NAMES()[item.kind]))].join(t`、`)
     const base = chosenItems.some(item => item.kind === 'sprite' && item.face === 'neutral') ? t`删掉立绘本身后，表情还在，要的话一起选上。` : ''
-    if (!confirm(t`删除选中的 ${picked.size} 张图（${kinds}）？删了找不回来：对话里的配图、卡的背景、立绘、CG 和敌人图鉴的立绘都会跟着没了（敌人本身还留在图鉴里）。${base}`)) return
+    // 卡的画风 (plans/37): the card's own picture deleted takes the same one in the other styles along, picked or not.
+    const styles = chosenItems.some(item => item.hasStyles) ? t`默认画风的立绘、表情和衣服，别的画风的这张也一起删。` : ''
+    if (!confirm(t`删除选中的 ${picked.size} 张图（${kinds}）？删了找不回来：对话里的配图、卡的背景、立绘、CG 和敌人图鉴的立绘都会跟着没了（敌人本身还留在图鉴里）。${base + styles}`)) return
     deleteButton.disabled = true
     try {
       const { removed, missing } = await api('/api/gallery/delete', { method: 'POST', body: { ids: [...picked] } })

@@ -100,7 +100,7 @@ test('a .cicamod from a file goes on its workshop card as 本地 · 未审核; a
   await call('/api/workshop/mods/local.tea-house', { method: 'POST', body: { enabled: true } })
   assert.ok((await cardText(card.localId)).book.entries.some(entry => entry.content === '第二版的茶馆。'))
 
-  // Never counted, never an update; removed like any mod.
+  // Never counted, never an update; removed like any mod. (A moment for a count sent behind the answer to arrive: none may.)
   await new Promise(resolve => setTimeout(resolve, 200))
   assert.equal(asked.filter(line => line.includes('/v1/installs')).length, countedBefore)
   assert.equal((await call('/api/workshop/installed')).body.items.find(one => one.id === 'local.tea-house').newer, null)
@@ -174,22 +174,12 @@ test('已安装 shows the way in, and a try-out as 本地 · 未审核 with what
   assert.equal((await upload(await modFile('茶馆。', { forVersion: '>=2.0.0' }), 'tea-house.cicamod')).status, 200)
   const page = await openPage(`${root}/?mute`)
   t.after(() => page.close())
-  const until = async (expression, ms = 45000) => { // GitHub's builders are slow
-    const end = Date.now() + ms
-    for (;;) {
-      const value = await page.evaluate(expression).catch(() => null)
-      if (value) return value
-      if (Date.now() > end) throw new Error(`timed out: ${expression}`)
-      await new Promise(resolve => setTimeout(resolve, 150))
-    }
-  }
-  await new Promise(resolve => setTimeout(resolve, 2000))
-  await page.evaluate("document.querySelectorAll('dialog[open]').forEach(d => d.close()); document.getElementById('workshop-open').click()")
-  await until("document.querySelector('.workshop-dialog .ws-tabs [data-tab=installed]')")
-  await page.evaluate("document.querySelector('.workshop-dialog .ws-tabs [data-tab=installed]').click()")
-  await until("document.querySelector('.workshop-dialog .ws-mod')")
-  assert.equal(await page.evaluate("document.querySelector('.workshop-dialog .ws-mod-file button').textContent"), '从文件装 mod…')
-  const row = await page.evaluate("(() => { const mod = document.querySelector('.workshop-dialog .ws-mod'); return { text: mod.textContent, buttons: [...mod.querySelectorAll('button')].map(b => b.textContent) } })()")
+  // Each step waits for what it needs and clicks in the same go as it finds, never after a set time (GitHub's builders
+  // are slow); what is read, read in the same go as it is there.
+  await page.click('#workshop-open')
+  await page.click('.workshop-dialog .ws-tabs [data-tab=installed]')
+  const { file, ...row } = await page.once("document.querySelector('.workshop-dialog .ws-mod') && document.querySelector('.workshop-dialog .ws-mod-file button')", "(mod => ({ file: document.querySelector('.workshop-dialog .ws-mod-file button').textContent, text: mod.textContent, buttons: [...mod.querySelectorAll('button')].map(b => b.textContent) }))(document.querySelector('.workshop-dialog .ws-mod'))")
+  assert.equal(file, '从文件装 mod…')
   assert.match(row.text, /本地 · 未审核/)
   assert.match(row.text, /这个 mod 写的是给 >=2\.0\.0 版本的，你装的是 1\.0\.0/)
   assert.match(row.text, /从本机文件装的，没有经过审核/)

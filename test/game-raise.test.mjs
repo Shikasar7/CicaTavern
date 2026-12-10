@@ -110,7 +110,8 @@ test('one caught in a fight comes at the level it was met at, as it was born', (
 
 test('evolving changes what it is made of for good, keeps what was grown and learnt, and makes it whole', () => {
   const rules = book()
-  const snake = { ...partyChanged(at(rules), rules, 'join', '巨蟒', { caught: { level: 13, nature: 'body-charm', talent: 'plain' } }).party.at(-1), life: 12 }
+  // Of a 资质 the next rank asks for already (保底: game-raise-talent.test.mjs), so only the form changes it.
+  const snake = { ...partyChanged(at(rules), rules, 'join', '巨蟒', { caught: { level: 13, nature: 'body-charm', talent: 'fine' } }).party.at(-1), life: 12 }
   const sheet = grownSheet({ ...at(rules), party: [snake] }, rules)
   const { sheet: after } = applyOps(sheet, rules, cleanOps([{ op: 'form', who: '巨蟒' }]))
   const [was, now] = [sheet.party[0], after.party[0]]

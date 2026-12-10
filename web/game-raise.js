@@ -35,7 +35,7 @@ const faceOf = (face, member, book) => name => face?.(name) || face?.(member.nam
 export const badges = (el, member, book) => [
   stageOfMember(member, book) ? el('b', { class: `raise-stage s${Math.min(4, stageStep(member, book))}`, text: stageOfMember(member, book) }) : null,
   (formAt(member, book) > 0 ? formOf(member, book)?.type : null) ?? member.type ?? book.companions?.[member.name]?.type ? el('i', { class: 'raise-type', text: (formAt(member, book) > 0 ? formOf(member, book)?.type : null) ?? member.type ?? book.companions?.[member.name]?.type }) : null,
-  member.talent ? el('i', { class: `raise-talent q${talentStep(member.talent)}`, title: t`资质：天生比同类多出的属性`, text: t`资质 ${talentWord(member.talent)}` }) : null,
+  member.talent ? el('i', { class: `raise-talent q${talentStep(member.talent)}`, title: t`资质：比同类多出的属性`, text: t`资质 ${talentWord(member.talent)}` }) : null,
   member.nature ? el('i', { class: 'raise-nature', title: natureText(member.nature, book), text: t`${natureWord(member.nature)}的性格` }) : null,
 ]
 
@@ -100,6 +100,9 @@ export function showEvolved(el, { before, after, book, face, word, sound = null 
   sound?.play?.('heal')
   return dialog
 }
+
+/** What a 资质道具 made of one, in a line: 裂地血狼的资质：良好 → 优秀（战力 312 → 330）. */
+export const refinedWords = (was, now, book) => t`${shownName(now, book)}的资质：${talentWord(was.talent)} → ${talentWord(now.talent)}` + worthChange(was, now, book)
 
 /** What a reply made of one of the party, in a note's words: ⭐ 升到 7 级（战力 312 → 380）. */
 export function worthChange(was, now, book) {

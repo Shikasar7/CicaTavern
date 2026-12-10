@@ -1,90 +1,131 @@
-<p align="center"><img src="docs/brand/banner.jpg" alt="CicaTavern" width="720"></p>
+<p align="center"><a href="https://cicatavern.com/en/"><img src="docs/screenshots/hero-en.webp" alt="CicaTavern: an agent-style tavern for AI roleplay. Play your stories like a visual novel or an RPG. Free and open source"></a></p>
 
 <p align="center"><a href="README.md">简体中文</a> | English</p>
 
 # CicaTavern
 
-**An agent-style player for SillyTavern character cards.** Import the character cards, world books and presets you already use, and play them with **your own model API** (DeepSeek, OpenRouter, Anthropic, OpenAI, Gemini, a local Ollama and more).
+**An agent-style tavern for AI roleplay. Play your stories like a visual novel or an RPG. Free and open source.**
 
-- **High cache hit rates**: long stories stay cheap, and replies start fast.
-- **Long-term memory**: what was compacted away comes back when the story brings it up.
-- **SillyTavern-compatible**: cards, world books, presets, regex, MVU variables and status bars work as imported.
-- **Pictures and read-aloud**: illustrate a scene with one click; dialogue and narration each get their own voice.
-- **Visual novel and game rules**: the story becomes a game screen, with dice checks and turn-based fights.
-- **A guided card creator**: it asks you step by step and writes a complete card at the end.
+It works with the SillyTavern character cards, world books and presets you already use and with **your own model API**, on Windows, Mac, Android and iPhone. Everything stays on your own devices.
 
-Runs on Windows, Mac, Android and iPhone, in English or Simplified Chinese, and everything stays on your own device.
+**Website: <https://cicatavern.com/en/>**
 
-<p align="center"><b><a href="https://github.com/Shikasar7/CicaTavern/releases/latest">Download</a></b> · <a href="docs/guide.en.md">User guide</a> · <a href="docs/help/README.md">Help (Chinese)</a> · <a href="CHANGELOG.md">Changelog (Chinese)</a></p>
+<p align="center"><b><a href="https://cicatavern.com/en/">Website</a></b> · <b><a href="https://github.com/Shikasar7/CicaTavern/releases/latest">Download</a></b> · <a href="docs/guide.en.md">User guide</a> · <a href="docs/help/README.md">Help (Chinese)</a> · <a href="CHANGELOG.md">Changelog (Chinese)</a></p>
 
-<p align="center"><img src="docs/screenshots/chat.jpg" alt="The chat screen: story text, clickable action choices, a generated illustration, and on the right the state variables and this turn's cache hit" width="880"></p>
+| | |
+| --- | --- |
+| 💰 **Long chats stay cheap** | A fixed prefix that each turn only adds to: over nine tenths of it comes from the cache |
+| 🎭 **Three ways to play** | Text, visual novel or turn-based fights, switched at any time |
+| 🧩 **SillyTavern-compatible** | Cards, world books, presets, regex, MVU, status bars and Tavern Helper scripts work as imported |
+| 🏮 **Workshop** | Find cards, presets and plugins inside the app, and publish your own |
+| 🔄 **Device sync** | A few turns at the desk, the rest on your phone, all inside your own network |
+| 🖌️ **Pictures and voices** | Draw sprites, expressions, scenes and CGs in the app; dialogue and narration each get a voice |
 
-## Features
+<p align="center"><sub>The screenshots are the real app, shown in Chinese; it also comes in English. The cards in them are the author's own and are not bundled.</sub></p>
 
-### High cache hit rates
+## What it does
 
-<p align="center"><img src="docs/screenshots/cache.png" alt="The prefix stays fixed and each turn only appends, so long chats hit the cache every turn; rebuilding the prompt each turn, as is common, breaks the cache" width="880"></p>
+### One story, three ways to play
 
-The card, world books and preset sit in a fixed prefix and each turn only appends, so a long chat hits the cache for over 90% of every turn.
+Read it like a novel. Switch to a visual novel, where the speaker steps forward and you click on line by line. When it comes to blows, fight it turn by turn. It is the same chat throughout.
 
-### Long-term memory (Beta)
+<p align="center"><img src="docs/screenshots/play-watch.webp" alt="Visual novel mode: three characters on stage, the one speaking in the middle" width="880"></p>
 
-<p align="center"><img src="web/whatsnew/2.3.0-memory.webp" alt="Long-term memory: mentioning the pier recalls the promise made in rounds 5–6; the memory book keeps people, events and promises as separate entries" width="880"></p>
+<table>
+<tr>
+<td width="50%"><img src="docs/screenshots/play-read.webp" alt="Text mode: a rainy night in a music house, with the card's own status bar under the story"></td>
+<td width="50%"><img src="docs/screenshots/play-fight.webp" alt="A three-on-three turn-based fight in the bold look"></td>
+</tr>
+</table>
 
-People, promises and foreshadowing from older parts of the story go into a memory book and come back when the story mentions them, without breaking the cache or needing any extra API.
+### The longer you play, the more you save
 
-### SillyTavern-compatible
+The card, its world book and the preset sit in a fixed prefix, and each turn only appends to it, so long chats hit the cache for over nine tenths of every turn. That is cheaper, and replies start sooner.
 
-<p align="center"><img src="web/whatsnew/2.6.1-statusart.webp" alt="Pictures on the status bar: small portraits before names, a book of places drawn as a map, a type-matchup wheel and a companion's form chain" width="720"></p>
+<p align="center"><img src="docs/screenshots/cache.png" alt="The prefix stays fixed and each turn only appends, so long chats hit the cache every turn; rebuilding the prompt each turn breaks it" width="880"></p>
 
-SillyTavern cards, world books, presets, regex, MVU variables, the status bars inside cards and Tavern Helper scripts all work, and SillyTavern chats import directly.
+**Long-term memory (Beta)**: older story that was compacted away is noted down as people, events and promises, and comes back when the story touches it.
 
-### Visual novel mode
+### Rules that suit the story
 
-<p align="center"><img src="docs/screenshots/vn.jpg" alt="Visual novel mode: a teahouse in the rain as the background, the speaking character's sprite in front, a text box showing one line at a time" width="880"></p>
-<p align="center"><img src="docs/screenshots/vn-sprites.jpg" alt="When someone else speaks, their sprite steps in: the steward with his ledger, and the name plate in his colour" width="49%"> <img src="docs/screenshots/vn-choices.jpg" alt="At the end of a reply the choices open in the middle of the picture; 1–4 picks one, ✎ edits it first" width="49%"></p>
+Game rules are switched on per card and are off by default. Pick a genre pack, and the names of stats, skills and gear change with the way it plays: martial arts, cultivation, western fantasy, modern, sci-fi, cosmic horror, monster raising, online game, mecha, apocalypse, everyday life, or one of your own. **The program decides what succeeds; the model only tells it well.**
 
-One switch turns the story into a game screen: scene backgrounds, the speaker's sprite, one line at a time, and the choices in the middle of the picture.
+<p align="center"><img src="docs/screenshots/genres.webp" alt="One set of rules, four kinds of story: martial arts, monster raising, sci-fi and cosmic horror" width="880"></p>
 
-### Game rules mode (in development)
+<table>
+<tr>
+<td width="50%"><img src="docs/screenshots/dice.webp" alt="A d20 rolling, its result added to a stat and set against the difficulty"><br><b>Roll for it</b>: a d20 decides.</td>
+<td width="50%"><img src="docs/screenshots/play-qte.webp" alt="A quick-time moment in a fight, in the ink-painting look"><br><b>Break the hold</b>: act in time to get free, or break a guard and pin the foe.</td>
+</tr>
+</table>
 
-<p align="center"><img src="docs/screenshots/rules-themes.jpg" alt="One story in five looks: choices, dice, a fight, a skill and victory, in Simple dark, Simple light, Classical, Retro console and Color block" width="880"></p>
-<p align="center"><img src="docs/screenshots/rules-dice.jpg" alt="A dice check: the twenty-sided die shows 17, plus 1 makes 18 against 12, a success" width="49%"> <img src="docs/screenshots/rules-battle.jpg" alt="The fight screen: two wolves and a bandit chief on a mountain road, with health, energy and the attack, skill, item, guard and flee actions below" width="49%"></p>
+<p align="center"><img src="docs/screenshots/companions.webp" alt="The beast book on a phone: the team of three, and one beast with its stats, skills and forms" width="440"><br><b>Raise companions</b>: tame them, team them up, level and evolve them.</p>
 
-Dice checks, turn-based fights, levels and growth: the program decides what happens and the model writes it. On per card, off by default.
+### Drawn, and alive
 
-### Pictures, voices and characters that keep their look
+Illustrate a scene with one click. Draw sprites, expressions, outfits, scenes and CGs in the app with any OpenAI-compatible service, Gemini, NovelAI, ComfyUI or SD WebUI. Sprites breathe, blink and follow your cursor, and a card can carry several art styles for the player to choose from.
 
-Illustrate a scene with one click through an OpenAI-compatible API, Gemini, NovelAI, ComfyUI or SD WebUI. Read-aloud uses cloud voices, the browser's voices or a local model, and you can speak your messages too. Each character's face, outfit and voice are kept, so they stay the same person in every picture.
+<p align="center"><img src="docs/screenshots/art-styles.webp" alt="One face in two art styles: ink and wash on the left, dramatic light on the right" width="880"></p>
 
-### Guided card creator
+Read-aloud works with cloud voices, the browser's own or a local model. Voice input works too.
 
-<p align="center"><img src="docs/screenshots/forge-talk.png" alt="The card creator: every option comes with a sample line, the writing style is picked from short samples, and the sketch on the right updates with each choice" width="880"></p>
-<p align="center"><img src="docs/screenshots/forge-polish.jpg" alt="Polish and portrait: the portrait, greetings and every world book entry can be edited, and the saved card can be exported as a PNG" width="880"></p>
+### More to play
 
-Not sure what you want yet? The creator asks you round by round, settles a plan with you, then writes the world book, greetings and status bar. The exported PNG works in SillyTavern too.
+- **Plots**: write an outline or have the guide write it; a map shows the act you are in and the branches you missed.
+- **Novels**: import a book and play it chapter by chapter as a visual novel, drawn as you read.
+- **Group chats**: several characters at one table, stickers included.
+- **Looks**: a dozen status bar themes; fights and dice in an ink-painting, retro console or bold look.
+- **Guided card creator**: not sure what you want? It asks, round by round, then writes the world book, greetings and status bar. The exported PNG works in SillyTavern too.
+
+<p align="center"><img src="docs/screenshots/forge-talk.png" alt="The card creator: every option comes with a sample line, and the sketch on the right updates with each choice" width="880"></p>
+
+### Workshop
+
+Cards, presets, styles, world books, regex sets, plugins and mods, installed in one go inside the app, updated when there is a new version and rolled back when you change your mind. No account is needed to browse or install. Publish your own there and earn creator levels and badges.
+
+<p align="center"><img src="docs/screenshots/workshop.webp" alt="Browsing the Workshop (the authors and numbers are made up for the demo)" width="880"></p>
 
 ### On your computer and your phone
 
-<img src="docs/screenshots/phone.jpg" alt="The chat screen on a phone" width="260" align="right">
+<img src="docs/screenshots/phones.webp" alt="Text mode and the visual novel on a phone" width="380" align="right">
 
-- With the computer on, open the passcode link in your phone's browser and play.
-- Or install the Android app, or the iPhone and iPad [beta](https://testflight.apple.com/join/wsT7kT4b), and play without the computer.
-- The interface is laid out for phone screens.
+- **Device sync**: pair computers, Macs and Android phones on one local network once, and cards, chats and settings stay the same on all of them. What changed on both sides asks you, and can be undone. It is encrypted and passes through no server.
+- **On the phone alone**: install the Android app, or the iPhone and iPad [beta](https://testflight.apple.com/join/wsT7kT4b).
+- **The phone as a screen**: with the computer on, scan a code and play in the phone's browser.
+- The interface is laid out for phone screens, in English, Simplified and Traditional Chinese.
 
 <br clear="right">
 
-## Getting started (Windows)
+## Getting started
 
-1. Download the zip, unzip it anywhere and double-click **CicaTavern.exe**. If Windows says "Windows protected your PC" the first time, click **More info → Run anyway**.
-2. At the bottom of the model picker in the top bar, choose 管理模型供应商… (Manage providers) → 添加 (Add) → 从模板开始 (Start from a template), pick a provider and paste your API key.
-3. Top left, 导入角色卡、世界书或预设 (Import card, world book or preset): choose a SillyTavern card, then 新对话 (New chat).
+| Platform | Download | Install |
+| --- | --- | --- |
+| **Windows** 10, 11 | [`win-x64.zip`](https://github.com/Shikasar7/CicaTavern/releases/latest) | Unzip anywhere, open **CicaTavern.exe** |
+| **Android** (arm64) | [`android-arm64.apk`](https://github.com/Shikasar7/CicaTavern/releases/latest) | Install it |
+| **Mac** (beta) | [`mac-arm64.dmg` / `mac-x64.dmg`](https://github.com/Shikasar7/CicaTavern/releases/latest) | Drag it into Applications |
+| **iPhone, iPad** (beta) | [TestFlight](https://testflight.apple.com/join/wsT7kT4b) | iOS 16 or later |
 
-Installing on Mac, Android and iPhone, and the full notes on updates, proxies, pictures, read-aloud, privacy and more, are in the **[user guide](docs/guide.en.md)**.
+1. At the bottom of the model picker in the top bar, open the provider manager, add one from a template and paste your API key.
+2. Top left, import a SillyTavern card, or open the Workshop and install one.
+3. Start a new chat.
+
+If Windows says "Windows protected your PC" the first time, click **More info → Run anyway**. Updates, proxies, pictures, read-aloud, privacy and more are in the **[user guide](docs/guide.en.md)**.
+
+### What it connects to
+
+| | |
+| --- | --- |
+| **Models** | DeepSeek, OpenRouter, Anthropic, OpenAI, Gemini, Vertex AI, a local Ollama, and anything OpenAI- or Anthropic-compatible |
+| **Pictures** | OpenAI-compatible services, Gemini, NovelAI, ComfyUI, SD WebUI |
+| **Voices** | Cloud voices, the browser's own, local speech models |
 
 ## Making content / letting an AI make it
 
 To make character cards, card interfaces, plugins or mods for CicaTavern and submit them to the Workshop, see the **[Creator Kit](https://github.com/CicaTavern-Workshop/creator-kit)** ([mirror in mainland China](https://cnb.cool/cicatavern/workshop/creator-kit)): tutorials, templates and a check-and-pack command. If you use a coding agent such as Claude Code or Codex, hand it the kit; it reads [AGENTS.md](https://github.com/CicaTavern-Workshop/creator-kit/blob/main/AGENTS.en.md) first.
+
+## Privacy
+
+You can play without an account. Your chats never pass through a server of ours: cards, chats and keys stay on your devices, and go only to the model, picture and voice services you set up. Only signing in, commenting and publishing in the Workshop use the Workshop's server.
 
 ## Support the project
 

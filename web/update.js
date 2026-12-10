@@ -11,7 +11,6 @@ import { compareVersions } from '/shared/whatsnew.js'
 
 const MB = 1024 * 1024
 const mb = bytes => `${(bytes / MB).toFixed(bytes >= 10 * MB ? 0 : 1)} MB`
-const SEEN_KEY = 'cicatavern.update.seen'
 const sourceName = from => (from === 'mirror' ? t`国内镜像` : 'GitHub')
 const RESULT_KEY = 'cicatavern.update.result'
 
@@ -84,8 +83,12 @@ function notesView(el, markdown) {
  * @param isGenerating - true while the open chat is writing.
  */
 /** @param android - the phone app's bridge with this launch's key (web/app.js), or null. */
-export function initUpdate({ api, el, toast, guard, android = null, onChange = () => {}, isGenerating = () => false, openNotes = null }) {
+/** @param openPage - opens 设置 → 更多 → 更新 (the new version's notice has a button to it). */
+export function initUpdate({ api, el, toast, guard, android = null, onChange = () => {}, isGenerating = () => false, openNotes = null, openPage = null }) {
   let info = null
+  // The newer version told in this page: told again at each start of the app until it is installed or skipped (a toast
+  // once ever was missed by many, under another one or with nobody looking), and once more if a newer one comes.
+  let told = null
   let installs = null
   let poll = null
   let checking = false
@@ -143,11 +146,33 @@ export function initUpdate({ api, el, toast, guard, android = null, onChange = (
       toast(result.ok ? `${result.mode === 'rollback' ? t`已回到` : t`已更新到`} ${result.to}` : t`更新没成功：${result.error}`, 8000)
       return
     }
-    const latest = info.latest
-    if (info.newer && latest.version !== info.skipped && recall(SEEN_KEY) !== latest.version) {
-      remember(SEEN_KEY, latest.version)
-      toast(t`有新版本 ${latest.version}：设置 → 更多 → 更新`, 8000)
+    tellNewer()
+    // The app left open for days still hears of a new version: the server checks again when its turn has come (every 6
+    // hours at most), asked every hour and when the window comes back into view.
+    let asked = Date.now()
+    const askAgain = async () => {
+      if (Date.now() - asked < 55 * 60 * 1000 || ['downloading', 'verifying', 'unpacking'].includes(info?.job?.step)) return
+      asked = Date.now()
+      try {
+        set(await api('/api/update?auto=1'))
+        tellNewer()
+      } catch {
+        // Offline for now: the next hour asks again.
+      }
     }
+    setInterval(askAgain, 60 * 60 * 1000)
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') askAgain()
+    })
+  }
+
+  /** A newer version not skipped: said with a way to it, once in this page for that version. */
+  function tellNewer() {
+    const latest = info?.latest
+    if (!info?.enabled || !info.newer || !latest || latest.version === info.skipped || told === latest.version) return
+    told = latest.version
+    if (openPage) toast(t`有新版本 ${latest.version}`, 30000, { action: { text: t`去更新`, run: openPage } })
+    else toast(t`有新版本 ${latest.version}：设置 → 更多 → 更新`, 30000)
   }
 
   const act = (path, options = {}) => guard(async () => set(await api(path, { method: 'POST', body: {}, ...options })))

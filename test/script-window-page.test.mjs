@@ -84,10 +84,10 @@ test("a script's layer over its whole window: full over the app, shrunk by the p
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
   const view = await openPage(`http://127.0.0.1:${server.address().port}/test.html`)
   try {
-    for (const till = Date.now() + 30000; !(await view.evaluate('window.ready === true').catch(() => false)); await new Promise(r => setTimeout(r, 50))) assert.ok(Date.now() < till, 'the page did not load')
+    await view.until('window.ready === true', 30000)
     const inPage = code => view.evaluate(`(async () => {
       const wait = ms => new Promise(r => setTimeout(r, ms))
-      const until = async test => { for (let i = 0; i < 100 && !test(); i++) await wait(50); return test() }
+      const until = async test => { for (let i = 0; i < 300 && !test(); i++) await wait(50); return test() }
       const layer = document.querySelector('.script-layer')
       const mode = () => (!layer.classList.contains('open') ? 'away' : layer.classList.contains('full') ? 'full' : layer.classList.contains('docked') ? 'docked' : 'big')
       const frame = () => document.querySelector('iframe.script-frame')
@@ -134,7 +134,9 @@ test("a script's layer over its whole window: full over the app, shrunk by the p
       button('自动全屏：开').click()
       tell('close')
       await until(() => mode() === 'away')
+      // Shown once the script has heard it (a busy machine is slow); then a while, to see it does not go full.
       tell('open')
+      await until(() => mode() !== 'away')
       await wait(1200)
       out.noAuto = mode()
       out.offSwitch = Boolean(button('自动全屏：关'))
@@ -145,7 +147,7 @@ test("a script's layer over its whole window: full over the app, shrunk by the p
       tell('open')
       await until(() => mode() === 'full')
       button('收起').click()
-      await wait(300)
+      await until(() => mode() === 'away' && document.querySelector('.script-chips:not([hidden]) .script-chip'))
       out.putAway = [mode(), document.querySelectorAll('.script-chips:not([hidden]) .script-chip').length]
       tell('close')
       await wait(600)

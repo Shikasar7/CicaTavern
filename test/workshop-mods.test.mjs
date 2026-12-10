@@ -241,6 +241,29 @@ test('a mod\'s pictures go on over the card\'s own and come off again; the cast 
   assert.equal(asked.status, 409, 'the cast was changed since the mods put theirs in')
 })
 
+test('a 画风包 mod (plans/37): its styles and pictures in another style go on with it and come off with it', async t => {
+  const pack = {
+    parts: ['cgs'],
+    styleVar: '设定.画风',
+    styles: [{ id: 'c4', name: '水墨丹青' }, { id: 'aurora', name: '极光旧梦' }],
+    cgs: [{ name: '雨夜', pictures: ['rain.png'], styles: { aurora: ['rain-aurora.png'] } }],
+  }
+  const served = await host(t, source([CARD(), await MOD('fan.aurora', { pack }, {}, { 'cgs/rain.png': PNG, 'cgs/rain-aurora.png': PNG })]))
+  const { call, dataRoot } = await tavern(t, served.base)
+  const cardId = (await call('/api/workshop/items/fan.aurora/install', { method: 'POST', body: {} })).body.installed.find(one => one.type === 'card').localId
+  const folder = path.join(dataRoot, 'cards', cardId)
+  const art = JSON.parse(await readFile(path.join(folder, 'art-styles.json'), 'utf8'))
+  assert.deepEqual(art.styles.map(style => style.id), ['c4', 'aurora'])
+  const { groups } = (await call(`/api/cards/${cardId}/cgs`)).body
+  assert.equal(groups[0].styles.aurora.length, 1)
+
+  await call('/api/workshop/mods/fan.aurora', { method: 'POST', body: { enabled: false } })
+  assert.equal(await stat(path.join(folder, 'art-styles.json')).catch(() => null), null, 'the styles came off with the mod')
+  assert.deepEqual((await call(`/api/cards/${cardId}/cgs`)).body.groups, [])
+  await call('/api/workshop/mods/fan.aurora', { method: 'POST', body: { enabled: true } })
+  assert.ok(await stat(path.join(folder, 'art-styles.json')))
+})
+
 test('a mod with code: an official one must have been read; what it can do joins the card\'s, and more in an update is asked about', async t => {
   const script = { name: '传闻', content: "eventOn(tavern_events.MESSAGE_RECEIVED, async () => { await generate({ user_input: '写一段传闻' }) })" }
   const unread = await MOD('fan.more', { scripts: { add: [script] } })

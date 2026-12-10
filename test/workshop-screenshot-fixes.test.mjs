@@ -76,38 +76,30 @@ test('the 3.0.0 screenshots: a card\'s 世界书 goes on it at install; 我的�
   const { root, call } = await world(t)
   const page = await openPage(`${root}/?mute`)
   t.after(() => page.close())
-  const until = async (expression, ms = 45000) => { // GitHub's builders are slow
-    const end = Date.now() + ms
-    for (;;) {
-      const value = await page.evaluate(expression).catch(() => null)
-      if (value) return value
-      if (Date.now() > end) throw new Error(`timed out: ${expression}`)
-      await new Promise(resolve => setTimeout(resolve, 200))
-    }
-  }
-  await new Promise(resolve => setTimeout(resolve, 2500))
-  await page.evaluate("document.querySelectorAll('dialog[open]').forEach(d => d.close()); document.getElementById('workshop-open').click()")
-  await until("[...document.querySelectorAll('.workshop-dialog .ws-tile')].some(tile => tile.textContent.includes('雁回关'))")
+  // Each step waits for what it needs and clicks in the same go as it finds, never after a set time (GitHub's builders
+  // are slow).
+  const { until, click, clickWhen, once } = page
+  const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
+  await click('#workshop-open')
 
   // 3: the preview says the 世界书 goes on the card, ticked; installed, it is on it.
-  await page.evaluate("[...document.querySelectorAll('.workshop-dialog .ws-tile')].find(tile => tile.textContent.includes('雁回关')).click()")
-  await until("[...document.querySelectorAll('.workshop-dialog button')].some(b => b.textContent === '安装…')")
-  await page.evaluate("[...document.querySelectorAll('.workshop-dialog button')].find(b => b.textContent === '安装…').click()")
-  const preview = await until("document.querySelector('.workshop-dialog .ws-preview')?.textContent")
+  await clickWhen("[...document.querySelectorAll('.workshop-dialog .ws-tile')].find(tile => tile.textContent.includes('雁回关'))")
+  await clickWhen("[...document.querySelectorAll('.workshop-dialog button')].find(b => b.textContent === '安装…')")
+  const box = "document.querySelector('.workshop-dialog [data-attach=\"worldbook|me.north\"]')"
+  const { preview, ticked } = await once(`document.querySelector('.workshop-dialog .ws-preview')?.textContent && ${box}`, `{ preview: document.querySelector('.workshop-dialog .ws-preview').textContent, ticked: ${box}.checked }`)
   assert.match(preview, /世界书列表里加一本「北境设定集」，会挂到「雁回关」上/)
   assert.match(preview, /世界书「北境设定集」会挂到「雁回关」上/)
-  assert.equal(await page.evaluate("document.querySelector('.workshop-dialog [data-attach=\"worldbook|me.north\"]').checked"), true, 'ticked, and can be unticked')
+  assert.equal(ticked, true, 'ticked, and can be unticked')
   // The reviewer's 3-b on e1f3ca7: unticked, both lines say it is put on no card; ticked again, on the card.
-  const box = "document.querySelector('.workshop-dialog [data-attach=\"worldbook|me.north\"]')"
   await page.evaluate(`${box}.click()`)
   const off = await page.evaluate("document.querySelector('.workshop-dialog .ws-preview').textContent")
   assert.match(off, /世界书列表里加一本「北境设定集」，不挂到任何卡上/)
   assert.match(off, /世界书「北境设定集」不挂到「雁回关」上/)
   await page.evaluate(`${box}.click()`)
   assert.match(await page.evaluate("document.querySelector('.workshop-dialog .ws-preview').textContent"), /世界书列表里加一本「北境设定集」，会挂到「雁回关」上/)
-  await page.evaluate("[...document.querySelectorAll('.workshop-dialog .ws-preview button')].find(b => b.textContent === '安装').click()")
+  await clickWhen("[...document.querySelectorAll('.workshop-dialog .ws-preview button')].find(b => b.textContent === '安装')")
   const installed = await (async () => {
-    for (let i = 0; i < 75; i++) {
+    for (const end = Date.now() + 45000; Date.now() < end;) {
       const { body } = await call('/api/workshop/installed')
       const card = body?.items?.find(item => item.id === 'me.yanhuiguan')
       const book = body?.items?.find(item => item.id === 'me.north')
@@ -115,23 +107,23 @@ test('the 3.0.0 screenshots: a card\'s 世界书 goes on it at install; 我的�
         const cards = (await call('/api/cards')).body
         if (cards.find(one => one.id === card.localId)?.worldbookIds?.includes(book.localId)) return { card, book }
       }
-      await new Promise(resolve => setTimeout(resolve, 200))
+      await sleep(200)
     }
     return null
   })()
   assert.ok(installed, '北境设定集 is on 雁回关')
 
   // 4: the publish page (from 已安装) lights no tab; back, 已安装 is lit again.
-  await page.evaluate("[...document.querySelectorAll('.workshop-dialog .ws-tabs [role=tab]')].find(b => b.textContent === '已安装').click()")
+  const tab = name => `[...document.querySelectorAll('.workshop-dialog .ws-tabs [role=tab]')].find(b => b.textContent === '${name}')`
+  await clickWhen(tab('已安装'))
   await until("document.querySelector('.workshop-dialog .ws-tabs .active')?.textContent === '已安装'")
-  await page.evaluate("document.querySelector('.workshop-dialog .ws-publish-open').click()")
-  await until("document.querySelector('.workshop-dialog .ws-publish-pick')")
-  assert.equal(await page.evaluate("document.querySelectorAll('.workshop-dialog .ws-tabs .active, .workshop-dialog .ws-tabs [aria-selected=\"true\"]').length"), 0, 'no tab lit on the publish page')
-  await page.evaluate("document.querySelector('.workshop-dialog .ws-back').click()")
+  await click('.workshop-dialog .ws-publish-open')
+  assert.equal(await once("document.querySelector('.workshop-dialog .ws-publish-pick')", "document.querySelectorAll('.workshop-dialog .ws-tabs .active, .workshop-dialog .ws-tabs [aria-selected=\"true\"]').length"), 0, 'no tab lit on the publish page')
+  await click('.workshop-dialog .ws-back')
   await until("document.querySelector('.workshop-dialog .ws-tabs .active')?.textContent === '已安装'")
 
   // 1: 我的发布's 自我介绍, from the author page when /me does not give it.
-  await page.evaluate("[...document.querySelectorAll('.workshop-dialog .ws-tabs [role=tab]')].find(b => b.textContent === '我的发布').click()")
+  await clickWhen(tab('我的发布'))
   assert.equal(await until("document.querySelector('.workshop-dialog .ws-profile textarea')?.value"), '写边关的故事。')
 
   // 2: 城门高亮 (styles only) changes the card's page, so the chat holds that page until it is trusted; 已安装 says the
@@ -143,15 +135,20 @@ test('the 3.0.0 screenshots: a card\'s 世界书 goes on it at install; 我的�
     assert.equal((await call(`/api/regex/sets/${set.localId}/cards`, { method: 'PUT', body: { ids: [installed.card.localId] } })).status, 200)
   }
   await call('/api/chats', { method: 'POST', body: { cardId: installed.card.localId } })
-  await page.evaluate('location.reload()')
-  await new Promise(resolve => setTimeout(resolve, 2500))
+  // Reloaded, and asked until the new page has started (the old one marked; each ask bounded: one sent while the page is
+  // swapped may never be answered).
+  await page.evaluate('window.beforeReload = true; location.reload()')
+  for (const end = Date.now() + 60000; ; await sleep(100)) {
+    const asked = page.evaluate("!window.beforeReload && document.readyState === 'complete' && Boolean(document.documentElement.dataset.edition)").catch(() => false)
+    if (await Promise.race([asked, sleep(3000).then(() => false)])) break
+    if (Date.now() > end) throw new Error('timed out: the page reloaded')
+  }
   // The opening's one page (a held frame's content is put in after it loads, so it is found by where it is).
   const held = await until("(() => { const frame = document.querySelector('#transcript iframe[data-frame]'); return frame ? ('scriptsOff' in frame.dataset ? 'off' : 'on') : '' })()")
   assert.equal(held, 'off', 'the chat holds the page 城门高亮 changed')
   assert.match(await until("[...document.querySelectorAll('#transcript *')].map(n => n.textContent).find(text => /信任这个正则集/.test(text) && /城门高亮/.test(text)) || ''"), /城门高亮/)
-  await page.evaluate("document.querySelectorAll('dialog[open]').forEach(d => d.close()); document.getElementById('workshop-open').click()")
-  await until("document.querySelector('.workshop-dialog .ws-tabs')")
-  await page.evaluate("[...document.querySelectorAll('.workshop-dialog .ws-tabs [role=tab]')].find(b => b.textContent === '已安装').click()")
+  await click('#workshop-open')
+  await clickWhen(tab('已安装'))
   const rows = await until(`(() => {
     const rows = [...document.querySelectorAll('.workshop-dialog .workshop-trust')]
     if (rows.length < 2) return null

@@ -6,12 +6,14 @@
 import { randomBytes } from 'node:crypto'
 import { copyFile, mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import path from 'node:path'
-import { cgList, LISTED_GROUPS, normalizePlace, placeKeys, usedCgs } from '../web/shared/vn.js'
+import { cgList, cleanCgKeys, cleanCgWhen, LISTED_GROUPS, normalizePlace, placeKeys, usedCgs } from '../web/shared/vn.js'
 import { imageKind } from './appearance.mjs'
+import { STYLE_ID, baseStyle } from '../web/shared/art-styles.js'
+import { readArtStyles } from './art-styles.mjs'
 import { httpError, newId, readJsonFile, writeJson } from './store.mjs'
 import { msg } from './i18n.mjs'
 
-export const MAX_GROUPS = 200
+export const MAX_GROUPS = 400
 export const MAX_GROUP_PICTURES = 24
 export const MAX_CG_BYTES = 12 * 1024 * 1024
 // The groups offered each turn (shared/vn.js: the SillyTavern build lists them the same way).
@@ -59,6 +61,27 @@ function cleanNames(name, aliases) {
 const groupKeys = placeKeys
 
 
+/**
+ * 卡的画风 (plans/37): a group's pictures in the card's other styles, { style id: [{ file, at }] }, as kept: ids of the
+ * shape, files of the shape, at most MAX_GROUP_PICTURES each, none left empty.
+ */
+export function groupStyles(group) {
+  const out = {}
+  const given = group?.styles && typeof group.styles === 'object' && !Array.isArray(group.styles) ? group.styles : {}
+  for (const [id, list] of Object.entries(given)) {
+    if (!STYLE_ID.test(id) || !Array.isArray(list)) continue
+    const pictures = list.filter(picture => FILE.test(picture?.file ?? '')).slice(0, MAX_GROUP_PICTURES)
+    if (pictures.length) out[id] = pictures
+  }
+  return out
+}
+/** Every file of a group, its other styles' too. */
+export const groupFiles = group => [...(group?.pictures ?? []), ...Object.values(groupStyles(group)).flat()].map(picture => picture?.file).filter(Boolean)
+const withStyles = (group, styles) => {
+  const { styles: _styles, ...rest } = group
+  return Object.keys(styles).length ? { ...rest, styles } : rest
+}
+
 /** cgs.json read as it is in the folder, without the card. */
 export async function readCgs(dirs, cardId) {
   const value = await readJsonFile(path.join(dirs.cards, cardId, 'cgs.json'), null).catch(() => null)
@@ -99,7 +122,18 @@ export function createCardCgs(store) {
     if (file && FILE.test(file)) await rm(path.join(dir(cardId), file), { force: true })
   }
 
-  const view = async cardId => ({ groups: await read(cardId) })
+  // With the card's styles (plans/37): the library lists a group's pictures by style when it has more than one.
+  const view = async cardId => {
+    const art = await readArtStyles(store.dirs, cardId)
+    return { groups: await read(cardId), ...(art.styles.length ? { artStyles: art } : {}) }
+  }
+  /** The style a picture goes in: '' for the card's own, else one of the card's other styles (400 for one it has not). */
+  async function styleSlot(cardId, style) {
+    if (!style) return ''
+    const art = await readArtStyles(store.dirs, cardId)
+    if (!art.styles.some(item => item.id === style)) throw httpError(400, msg`这张卡没有这种画风`)
+    return style === baseStyle(art) ? '' : style
+  }
   const found = (groups, groupId) => {
     const group = groups.find(item => item.id === groupId)
     if (!group) throw httpError(404, msg`没有这组 CG`)
@@ -119,18 +153,23 @@ export function createCardCgs(store) {
   }
 
   /** Its name, aliases, note, and the order of its pictures (`files`: the same files, reordered). */
-  function update(cardId, groupId, { name, aliases, note, files, motion } = {}) {
+  function update(cardId, groupId, { name, aliases, note, files, motion, style = '' } = {}) {
     return change(cardId, async groups => {
       const before = found(groups, groupId)
       const names = cleanNames(name ?? before.name, aliases ?? before.aliases)
       if (taken(groups, names, groupId)) throw httpError(400, msg`已经有叫「${names.name}」的 CG 组了`)
-      let pictures = before.pictures
-      if (Array.isArray(files)) {
-        const byFile = new Map(before.pictures.map(picture => [picture.file, picture]))
+      // `files` reorders the card's own pictures, or with `style` those of that style.
+      const slot = typeof style === 'string' && STYLE_ID.test(style) ? await styleSlot(cardId, style) : ''
+      const styles = groupStyles(before)
+      const reorder = list => {
+        if (!Array.isArray(files)) return list
+        const byFile = new Map(list.map(picture => [picture.file, picture]))
         const ordered = files.map(file => byFile.get(file)).filter(Boolean)
-        if (ordered.length === before.pictures.length && new Set(files).size === files.length) pictures = ordered
+        return ordered.length === list.length && new Set(files).size === files.length ? ordered : list
       }
-      const group = { ...before, ...names, note: note === undefined ? before.note : clip(note, 80), pictures }
+      const pictures = slot ? before.pictures : reorder(before.pictures)
+      if (slot && styles[slot]) styles[slot] = reorder(styles[slot])
+      const group = withStyles({ ...before, ...names, note: note === undefined ? before.note : clip(note, 80), pictures }, styles)
       if (motion !== undefined) {
         if (cleanMotion(motion)) group.motion = cleanMotion(motion)
         else delete group.motion
@@ -139,14 +178,18 @@ export function createCardCgs(store) {
     }).then(async group => ({ group, ...(await view(cardId)) }))
   }
 
-  /** One more picture at the end of a group (a data URL from the page, or its bytes). */
-  function addPicture(cardId, groupId, image) {
+  /** One more picture at the end of a group (a data URL from the page, or its bytes); with `style`, of that style's. */
+  async function addPicture(cardId, groupId, image, style = '') {
     const buffer = Buffer.isBuffer(image) ? image : decode(image)
+    const slot = await styleSlot(cardId, style)
     return change(cardId, async groups => {
       const before = found(groups, groupId)
-      if (before.pictures.length >= MAX_GROUP_PICTURES) throw httpError(400, msg`一组 CG 最多 ${MAX_GROUP_PICTURES} 张`)
+      const styles = groupStyles(before)
+      const list = slot ? styles[slot] ?? [] : before.pictures
+      if (list.length >= MAX_GROUP_PICTURES) throw httpError(400, msg`一组 CG 最多 ${MAX_GROUP_PICTURES} 张`)
       const file = await writeImage(cardId, groupId, buffer)
-      const group = { ...before, pictures: [...before.pictures, { file, at: new Date().toISOString() }] }
+      const added = [...list, { file, at: new Date().toISOString() }]
+      const group = slot ? withStyles(before, { ...styles, [slot]: added }) : { ...before, pictures: added }
       return { groups: groups.map(item => (item.id === groupId ? group : item)), result: group }
     }).then(async group => ({ group, ...(await view(cardId)) }))
   }
@@ -160,12 +203,14 @@ export function createCardCgs(store) {
     return addPicture(cardId, id, buffer)
   }
 
+  /** A picture taken out of its group, whichever of the card's styles it is in. */
   function removePicture(cardId, groupId, file) {
     return change(cardId, async groups => {
       const before = found(groups, groupId)
-      if (!before.pictures.some(picture => picture.file === file)) throw httpError(404, msg`这组 CG 里没有这张`)
+      if (!groupFiles(before).includes(file)) throw httpError(404, msg`这组 CG 里没有这张`)
       await dropFile(cardId, file)
-      const group = { ...before, pictures: before.pictures.filter(picture => picture.file !== file) }
+      const styles = Object.fromEntries(Object.entries(groupStyles(before)).map(([id, list]) => [id, list.filter(picture => picture.file !== file)]).filter(([, list]) => list.length))
+      const group = withStyles({ ...before, pictures: before.pictures.filter(picture => picture.file !== file) }, styles)
       return { groups: groups.map(item => (item.id === groupId ? group : item)), result: group }
     }).then(async group => ({ group, ...(await view(cardId)) }))
   }
@@ -173,16 +218,18 @@ export function createCardCgs(store) {
   function remove(cardId, groupId) {
     return change(cardId, async groups => {
       const before = groups.find(item => item.id === groupId)
-      for (const picture of before?.pictures ?? []) await dropFile(cardId, picture.file)
+      for (const file of groupFiles(before)) await dropFile(cardId, file)
       return { groups: groups.filter(item => item.id !== groupId), result: null }
     }).then(() => view(cardId))
   }
 
   /**
-   * Groups brought in whole (a picture pack, a card pack): [{ name, aliases?, note?, motion?, pictures: Buffer[] }]. One of a
-   * name the card already has takes its place (its pictures replaced); pictures that are no PNG, JPG or WebP, or are
-   * too big, are left out, and a group left with none is not added. → how many groups and pictures came in, and
-   * the names of groups left out for the most.
+   * Groups brought in whole (a picture pack, a card pack): [{ name, aliases?, note?, motion?, when?, keys?, pictures: Buffer[], styles?:
+   * { style id: Buffer[] } }]. One of a name the card already has takes its place (its pictures replaced); pictures that
+   * are no PNG, JPG or WebP, or are too big, are left out, and a group left with none is not added. 卡的画风 (plans/37):
+   * one with pictures only in other styles (a 画风包 mod) adds those styles to the group of its name the card has, its
+   * own pictures and the rest of its styles kept (none of that name: left out). → how many groups and pictures came
+   * in, and the names of groups left out for the most.
    */
   function bring(cardId, incoming) {
     return change(cardId, async groups => {
@@ -201,18 +248,45 @@ export function createCardCgs(store) {
           continue
         }
         const id = same?.id ?? newId()
-        const pictures = []
-        for (const buffer of (item.pictures ?? []).slice(0, MAX_GROUP_PICTURES)) {
-          if (!cgKind(buffer) || buffer.length > maxBytes(cgKind(buffer))) continue
-          pictures.push({ file: await writeImage(cardId, id, buffer), at: new Date().toISOString() })
+        const written = async buffers => {
+          const out = []
+          for (const buffer of (Array.isArray(buffers) ? buffers : []).slice(0, MAX_GROUP_PICTURES)) {
+            if (!Buffer.isBuffer(buffer) || !cgKind(buffer) || buffer.length > maxBytes(cgKind(buffer))) continue
+            out.push({ file: await writeImage(cardId, id, buffer), at: new Date().toISOString() })
+          }
+          return out
         }
-        if (!pictures.length) continue
-        for (const picture of same?.pictures ?? []) await dropFile(cardId, picture.file)
+        const pictures = await written(item.pictures)
+        const styles = {}
+        for (const [style, buffers] of Object.entries(item.styles && typeof item.styles === 'object' ? item.styles : {})) {
+          if (!STYLE_ID.test(style)) continue
+          const own = await written(buffers)
+          if (own.length) styles[style] = own
+        }
+        const count = pictures.length + Object.values(styles).flat().length
+        if (!pictures.length) {
+          // Only other styles: put on the group the card has, else nothing (its pictures would be none of its own).
+          if (!same || !Object.keys(styles).length) {
+            for (const picture of Object.values(styles).flat()) await dropFile(cardId, picture.file)
+            continue
+          }
+          const kept = groupStyles(same)
+          for (const style of Object.keys(styles)) for (const picture of kept[style] ?? []) await dropFile(cardId, picture.file)
+          const group = withStyles(same, { ...kept, ...styles })
+          list = list.map(old => (old.id === id ? group : old))
+          result.groups++
+          result.pictures += count
+          continue
+        }
+        for (const file of groupFiles(same)) await dropFile(cardId, file)
         const motion = cleanMotion(item.motion) || (item.motion === undefined ? same?.motion ?? '' : '')
-        const group = { id, ...names, note: clip(item.note, 80) || same?.note || '', ...(motion ? { motion } : {}), pictures, at: same?.at ?? new Date().toISOString() }
+        // 出现条件 and 关键词 (shared/vn.js cgList): a card pack brings them, as they are now; a picture pack has none, and leaves the group's.
+        const when = item.when === undefined ? same?.when ?? null : cleanCgWhen(item.when)
+        const keys = item.keys === undefined ? same?.keys ?? [] : cleanCgKeys(item.keys)
+        const group = withStyles({ id, ...names, note: clip(item.note, 80) || same?.note || '', ...(motion ? { motion } : {}), ...(when ? { when } : {}), ...(keys.length ? { keys } : {}), pictures, at: same?.at ?? new Date().toISOString() }, styles)
         list = same ? list.map(old => (old.id === id ? group : old)) : [...list, group]
         result.groups++
-        result.pictures += pictures.length
+        result.pictures += count
       }
       return { groups: list, result }
     })
@@ -246,8 +320,8 @@ export function createCardCgs(store) {
     if (!groups.length) return
     await mkdir(dir(toId), { recursive: true })
     for (const group of groups) {
-      for (const picture of group.pictures ?? []) {
-        if (FILE.test(picture.file)) await copyFile(path.join(dir(fromId), picture.file), path.join(dir(toId), picture.file)).catch(() => {})
+      for (const file of groupFiles(group)) {
+        if (FILE.test(file)) await copyFile(path.join(dir(fromId), file), path.join(dir(toId), file)).catch(() => {})
       }
     }
     await writeJson(listFile(toId), { groups })

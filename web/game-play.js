@@ -9,7 +9,7 @@ import { AID_BONUS, ATTRIBUTES, MAX_FIELDED, aidFor, applyOps, bestiaryName, cha
 import { beneath, beyond, chanceToWin, encounterSetup, foesLine, playedOut, sparDayOf, sparRefused } from '/shared/game/encounter.js'
 import { ailsOn, modifierOf, riskOf } from '/shared/game/dice.js'
 import { DOOM } from '/shared/game/plight.js'
-import { latestPlace, matchScene, normalizePlace, visitedPlaces } from '/shared/vn.js'
+import { latestPlace, matchScene, normalizePlace, sceneTime, visitedPlaces } from '/shared/vn.js'
 import { turnBare, turnDie, turnPan } from '/game-dice.js'
 import { ailName, banner, countWord, currentLook, fitFigure, heroNow, letters } from '/game-look.js'
 import { noteChips } from '/vn-hud.js'
@@ -21,10 +21,10 @@ import { heroSheet, rosterOf, switchedTo } from '/shared/game/heroes.js'
 export { createSound } from '/game-sound.js'
 export { growth, levelUpCard, pendingOf }
 export { ACHIEVEMENTS, tallyOf, reachedBy } from '/shared/game/achievements.js'
-export { TEACH, teachGuess } from '/shared/game/sheet.js'
+export { TALENT, TEACH, refinable, refinersOf, teachGuess } from '/shared/game/sheet.js'
 export { frameSheet } from '/shared/game/sheet-view.js'
 export { heroSheet, rosterOf }
-export { bestiaryName, noteChips, latestPlace, matchScene, normalizePlace, visitedPlaces, applyOps, beneath, beyond, playedOut, changeWords, checkExperience, choiceChecks, choiceFights, choiceKey, checkLine, chanceToWin, cutAtGate, effectOf, encounterSetup, foldOps, gateKinds, nothingToRestore, parseChoice, rankNow, rollCheck, turnSheet, usableNow, withoutGameMarks, knowsOf, leftOut, sparDayOf, sparRefused }
+export { bestiaryName, noteChips, latestPlace, matchScene, normalizePlace, sceneTime, visitedPlaces, applyOps, beneath, beyond, playedOut, changeWords, checkExperience, choiceChecks, choiceFights, choiceKey, checkLine, chanceToWin, cutAtGate, effectOf, encounterSetup, foldOps, gateKinds, nothingToRestore, parseChoice, rankNow, rollCheck, turnSheet, usableNow, withoutGameMarks, knowsOf, leftOut, sparDayOf, sparRefused }
 
 const TIER_WORDS = () => ({ crit: t`大成功`, success: t`成功`, close: t`险胜`, fail: t`失败` })
 const TIER_HINTS = () => ({ crit: t`超出预期`, success: '', close: t`差一点，做到了但有代价`, fail: t`没做到` })
@@ -115,6 +115,8 @@ const PARTY_LABELS = () => ({ join: name => t`${name}入队`, leave: name => t`$
 
 /** A turn's operation as its tag by the input box. */
 export function opLabel(op) {
+  // 资质道具: used on one of the party.
+  if (op.op === 'use' && op.who) return t`给${op.label ?? op.who}用 ${op.name}`
   if (op.op === 'use') return t`使用 ${op.name}`
   if (op.op === 'gain') return t`添加 ${op.name}`
   if (op.op === 'lose') return t`减少 ${op.name}`
@@ -127,6 +129,8 @@ export function opLabel(op) {
   if (op.op === 'party') return PARTY_LABELS()[op.act]?.(op.name) ?? op.name
   if (op.op === 'mend') return t`解除 ${ailName(op.name)}`
   if (op.op === 'hero') return t`切换到 ${op.name}`
+  // 压制技 (plans/38): the two carried into the next fight.
+  if (op.op === 'pins') return t`压制技：${op.names.join(t`、`)}`
   if (op.op === 'equip') return op.who ? t`${op.who}装上 ${op.name}` : t`装上 ${op.name}`
   if (op.op === 'unequip') return op.who ? t`${op.who}卸下${growth.PLACE_WORDS()[op.slot]}` : t`卸下${growth.PLACE_WORDS()[op.slot]}`
   if (op.op === 'form') return op.who ? t`${op.who}：${op.label ?? t`进化`}` : op.label ?? t`进化`

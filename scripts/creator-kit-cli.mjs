@@ -16,7 +16,6 @@ import { createHash } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises'
 import path from 'node:path'
-import { pathToFileURL } from 'node:url'
 import { APP_VERSION, KIT_FORMAT, SCHEMAS, TEMPLATES } from 'kit:embedded'
 import { CHECK_CODES, checkItemFile } from '../server/workshop/checks.mjs'
 import { FILES_LIST } from '../server/workshop/publish.mjs'
@@ -26,6 +25,7 @@ import { PRESET_FORMAT } from '../server/presets.mjs'
 import { crcOf, zipParts } from '../server/update/zip.mjs'
 import { initTemplates } from '../server/template.mjs'
 import { TYPES } from '../server/workshop/format.mjs'
+import { runAsCommand } from './run-as-command.mjs'
 
 const TYPE_NAMES = { card: '角色卡', mod: 'mod', plugin: '插件', palette: '界面配色', look: '状态栏外观', genre: '题材包', preset: '预设', regex: '正则集', worldbook: '世界书', style: '文风' }
 const LEVEL_NAMES = { error: '错误', warn: '注意', info: '提示' }
@@ -348,7 +348,7 @@ const flushed = stream => new Promise(resolve => {
 // Run as the command (not imported): exit when done, whatever is left waiting (the MVU sandbox keeps a timer), but
 // only after what was printed has gone out. To a pipe, macOS (and Linux) write stdout later: exiting at once cut a long
 // --json report short, or left nothing of it (the release check on a Mac). Never stuck waiting either: 10 s at most.
-if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
+if (runAsCommand(import.meta.url)) {
   const code = await main(process.argv.slice(2))
   process.exitCode = code
   await Promise.race([Promise.all([flushed(process.stdout), flushed(process.stderr)]), new Promise(resolve => setTimeout(resolve, 10_000).unref())])

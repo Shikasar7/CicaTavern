@@ -2,6 +2,7 @@
 // moderators, polls from the source's notices, and 把这次错误发给作者. Everything goes through the app's server to the
 // workshop backend (server/workshop/backend.mjs); reading needs no login, writing does.
 import { locale, t } from '/i18n.js'
+import { initBadges, isBadge } from '/workshop-badges.js'
 
 const MAX_COMMENT = 1000
 const FOLLOWS_KEY = 'cicatavern.workshop.follows'
@@ -108,7 +109,8 @@ export const RULES = () => [
 /**
  * @param requireLogin - (action) → the action now when logged in, else the login over the page and then it (workshop.js).
  */
-export function initCommunity({ api, el, toast, guard, go, render, tile, requireLogin = async action => action(), emptyState = ({ title, text }) => el('p', { class: 'ws-empty', text: [title, text].filter(Boolean).join(' ') }) }) {
+export function initCommunity({ api, el, toast, guard, go, render, tile, requireLogin = async action => action(), emptyState = ({ title, text }) => el('p', { class: 'ws-empty', text: [title, text].filter(Boolean).join(' ') }), onFollowSeen = () => {}, onComments = () => {}, editBadges = () => {} }) {
+  const medals = initBadges({ el, toast, guard })
   let account = null
   // Authors' profiles, read once (forget clears them).
   const profiles = new Map()
@@ -123,6 +125,7 @@ export function initCommunity({ api, el, toast, guard, go, render, tile, require
     account = null
   }
   const forgetProfiles = handle => {
+    if (!handle) newsShown.clear()
     if (handle) profiles.delete(handle)
     else profiles.clear()
   }
@@ -279,7 +282,7 @@ export function initCommunity({ api, el, toast, guard, go, render, tile, require
             onclick: act(() => api(`/api/workshop/comments/${encodeURIComponent(comment.id)}/hide`, { method: 'POST', body: { hidden: comment.state !== 'hidden' } })),
           }) : null,
         ].filter(Boolean)
-        return el('li', { class: `ws-comment${comment.pinned ? ' pinned' : ''}` }, [
+        return el('li', { class: `ws-comment${comment.pinned ? ' pinned' : ''}`, 'data-comment': comment.id }, [
           el('div', { class: 'ws-comment-head' }, [
             avatarEl(el, comment.author ? { avatar: comment.author.avatar, name, handle: comment.author.handle } : null, { size: 'small', letter: comment.author ? null : '?' }),
             comment.author ? el('button', { type: 'button', class: 'btn-link', text: name, onclick: () => go({ kind: 'author', handle: comment.author.handle }) }) : el('span', { class: 'muted', text: name }),
@@ -310,7 +313,7 @@ export function initCommunity({ api, el, toast, guard, go, render, tile, require
         data.comments.length ? el('ul', { class: 'ws-comment-list' }, data.comments.map(comment => one(comment, true))) : el('p', { class: 'muted small', text: t`还没有评论。` }),
       )
     }
-    draw()
+    draw().finally(() => onComments(item.id))
     return box
   }
 
@@ -343,7 +346,7 @@ export function initCommunity({ api, el, toast, guard, go, render, tile, require
       // Each fact kept whole: a narrow phone breaks between them, never inside the date.
       el('p', { class: 'muted small ws-who-line' }, [`@${handle}`, author?.since ? t`${author.since.slice(0, 10)} 加入` : null, author ? t`${author.followers ?? 0} 人关注` : null].filter(Boolean).map(text => el('span', { text }))),
       author?.about ? el('p', { class: 'ws-text', text: author.about }) : null,
-      author?.achievements?.length ? achievementsList(author.achievements, items) : null,
+      author?.achievements?.length ? achievementsBlock(author, items, who.identity?.handle === handle) : null,
       // 头像 shows in all-ages places too: one that should not be there can be reported (three people: reset, and the admins look).
       author?.avatar && who.identity?.handle !== handle ? el('div', { class: 'row' }, [el('button', {
         type: 'button', class: 'btn small ghost', text: t`举报头像`, onclick: guard(async () => {
@@ -371,21 +374,17 @@ export function initCommunity({ api, el, toast, guard, go, render, tile, require
   }
 
   /**
-   * An author's achievements, with dates; an item named in one opens it only when this app lists it now (one of the
-   * 成人源 or 深渊区 is never named there: the backend says 「一个条目」).
+   * An author's badges (up to six, as they chose them) and under them 全部成就, folded; an item named in one opens it only
+   * when this app lists it now. On one's own page, 编辑展示 (not with a backend that does not keep them yet).
    */
-  function achievementsList(achievements, items) {
+  function achievementsBlock(author, items, own) {
     const shown = new Map(items.filter(item => !item.sealed).map(item => [item.id, item]))
+    const places = { itemOf: one => achievementItem(one, shown), openItem: id => go({ kind: 'detail', id }) }
+    const count = author.achievements.filter(one => isBadge(one.code)).length
     return el('div', { class: 'ws-achievements' }, [
-      el('h3', { class: 'ws-section', text: t`成就（${achievements.length}）` }),
-      el('ul', { class: 'ws-achievement-list' }, achievements.map(one => {
-        const item = achievementItem(one, shown)
-        return el('li', { class: 'ws-achievement' }, [
-          el('strong', { text: one.name }),
-          item ? el('span', { class: 'muted small' }, [' · ', item.id ? el('button', { type: 'button', class: 'btn-link', text: item.text, onclick: () => go({ kind: 'detail', id: item.id }) }) : item.text]) : null,
-          one.at ? el('span', { class: 'muted small', text: ` · ${String(one.at).slice(0, 10)}` }) : null,
-        ])
-      })),
+      medals.shelf(author, places),
+      own && Array.isArray(author.badges) && count ? el('button', { type: 'button', class: 'btn small ghost ws-medal-editor', text: t`编辑展示…`, onclick: guard(editBadges) }) : null,
+      el('details', { class: 'ws-all-achievements' }, [el('summary', { text: t`全部成就（${author.achievements.length}）` }), medals.list(author.achievements, places)]),
     ])
   }
 
@@ -403,13 +402,19 @@ export function initCommunity({ api, el, toast, guard, go, render, tile, require
     return box
   }
 
+  // New when this window first showed them in 关注: marked as new until the window is opened again, however often the page
+  // is drawn (read again behind, another tab and back).
+  const newsShown = new Set()
   /** New items and updates of the authors I follow since I last looked: what the workshop button's dot counts. */
   function followNews(items, handles = readJson(FOLLOWS_KEY, []), seen = Number(localStorage.getItem(SEEN_KEY)) || 0) {
     // A 深渊区 one while it is not open (a stub): listed, never counted as news (there is nothing of it to see).
     return items.filter(item => !item.sealed && handles.includes(item.author.handle) && Date.parse(item.updatedAt ?? '') > seen)
   }
 
-  /** 关注: the items of the authors I follow, newest first; looking at it clears the dot. */
+  /**
+   * 关注: the items of the authors I follow, newest first; looking at it clears the dot (`seen()`), once they are drawn:
+   * not while the list is still read, nor logged out (nothing is shown then).
+   */
   async function followingView(items) {
     const who = await me()
     if (!who.loggedIn) return emptyState({
@@ -418,11 +423,21 @@ export function initCommunity({ api, el, toast, guard, go, render, tile, require
     })
     // Drawn at once from the list kept here (an Android phone's report, 2026-12-07); the backend's read behind it and the
     // page drawn again only if it changed. What is new is counted from when I looked last, before this look.
-    const seen = Number(localStorage.getItem(SEEN_KEY)) || 0
-    localStorage.setItem(SEEN_KEY, String(Date.now()))
     const kept = readJson(FOLLOWS_KEY, null)
     const box = el('div', { class: 'ws-following' })
-    const draw = handles => box.replaceChildren(handles ? followingList(items, handles, seen) : el('p', { class: 'ws-loading', role: 'status', text: t`正在读取…` }))
+    const draw = handles => {
+      if (!handles) return box.replaceChildren(el('p', { class: 'ws-loading', role: 'status', text: t`正在读取…` }))
+      const news = followNews(items, handles)
+      for (const item of news) newsShown.add(item.id)
+      box.replaceChildren(followingList(items, handles))
+      // On the page (not a drawing that another took the place of): seen, up to the newest shown, as one dated ahead of
+      // this device's clock would otherwise be new for ever.
+      requestAnimationFrame(() => {
+        if (!box.isConnected) return
+        localStorage.setItem(SEEN_KEY, String(Math.max(Date.now(), ...news.map(item => Date.parse(item.updatedAt)))))
+        onFollowSeen()
+      })
+    }
     draw(kept)
     follows({ fresh: true }).then(handles => {
       if (JSON.stringify(handles) !== JSON.stringify(kept)) draw(handles)
@@ -430,15 +445,22 @@ export function initCommunity({ api, el, toast, guard, go, render, tile, require
     return box
   }
 
-  function followingList(items, handles, seen) {
-    const news = new Set(followNews(items, handles, seen).map(item => item.id))
+  function followingList(items, handles) {
+    const news = new Set(items.filter(item => newsShown.has(item.id) && handles.includes(item.author.handle)).map(item => item.id))
     const list = items.filter(item => handles.includes(item.author.handle)).sort((a, b) => String(b.updatedAt ?? '').localeCompare(String(a.updatedAt ?? '')))
     if (!handles.length) return emptyState({ icon: 'user', title: t`还没有关注任何作者`, text: t`在作品页点作者的名字，到作者主页点「关注」。他们有新作品或更新时会列在这里。` })
     return el('div', { class: 'ws-list' }, [
       el('p', { class: 'muted small', text: t`关注了 ${handles.length} 位作者：` }),
       el('div', { class: 'ws-follow-row' }, handles.map(handle => el('button', { type: 'button', class: 'ws-follow-chip', title: t`作者主页`, onclick: () => go({ kind: 'author', handle }) }, [authorAvatar(handle, '', 'small'), `@${handle}`]))),
       news.size ? el('p', { class: 'ws-note', text: t`上次看过之后有 ${news.size} 个新作品或更新。` }) : null,
-      list.length ? el('div', { class: 'ws-grid' }, list.map(tile)) : emptyState({ icon: 'box', title: t`关注的作者还没有作品`, text: t`他们有新作品或更新时会列在这里。` }),
+      list.length ? el('div', { class: 'ws-grid' }, list.map(item => {
+        const node = tile(item)
+        if (news.has(item.id)) {
+          node.classList.add('ws-tile-new')
+          node.querySelector('.ws-tile-name')?.append(el('span', { class: 'ws-chip ws-new', text: t`新` }))
+        }
+        return node
+      })) : emptyState({ icon: 'box', title: t`关注的作者还没有作品`, text: t`他们有新作品或更新时会列在这里。` }),
     ])
   }
 

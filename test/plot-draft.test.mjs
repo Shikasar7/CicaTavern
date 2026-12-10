@@ -60,7 +60,7 @@ test('a detour scene: its own fields only, joined back where it may be', () => {
 test('what the guide is asked, for each kind; scenes played are named as fixed', () => {
   const plot = cleanPlot({ scenes: [{ id: 's1', title: '初遇', exits: [{ to: 's2' }] }, { id: 's2', title: '结局', ending: {} }] })
   const outline = draftRequest('outline', { text: '一个夏天', scenes: 8, endings: 3 }, { material: '<description>邮局</description>' })
-  assert.match(outline.messages[0].content, /邮局[\s\S]*一个夏天[\s\S]*大约 8 幕（不算支线）\n- 3 个结局[\s\S]*不要支线/)
+  assert.match(outline.messages[0].content, /邮局[\s\S]*一个夏天[\s\S]*大约 8 幕（不算支线），不要明显少于这个数\n- 3 个结局[\s\S]*不要支线/)
   // The finer settings, one line each; the opening the plot goes on from.
   const fine = draftRequest('whole', { text: '', scenes: 10, endings: 3, endingKinds: ['good', 'hidden'], forks: 'many', sides: 2, chapters: 3, tightness: 'tight', tone: '慢热', avoid: '死亡', opening: '雨下了一整夜。' }).messages[0].content
   assert.match(fine, /类型要有：圆满、隐藏[\s\S]*岔路多[\s\S]*2 条支线[\s\S]*分 3 章[\s\S]*松紧：紧[\s\S]*基调和写法：慢热[\s\S]*不要写：死亡[\s\S]*<开场>\n雨下了一整夜。/)
@@ -78,7 +78,7 @@ test('what the page asks is checked: the kind, the length, a plot where one is n
   assert.throws(() => cleanDraftInput('full', {}), { status: 400 })
   assert.throws(() => cleanDraftInput('split', { text: ' ' }), { status: 400 })
   assert.throws(() => cleanDraftInput('outline', { text: 'x'.repeat(9000) }), { status: 400 })
-  assert.deepEqual(cleanDraftInput('outline', { scenes: 99, endings: 0, tightness: 'odd' }), { text: '', plot: null, scenes: 20, endings: 1, tightness: '', sides: 0, forks: '', endingKinds: [], chapters: 0, tone: '', avoid: '', opening: '' })
+  assert.deepEqual(cleanDraftInput('outline', { scenes: 99, endings: 0, tightness: 'odd' }), { text: '', plot: null, scenes: 40, endings: 1, tightness: '', sides: 0, forks: '', endingKinds: [], chapters: 0, tone: '', avoid: '', opening: '' })
 })
 
 async function setup(t, answer) {
@@ -194,4 +194,15 @@ test('a chat’s draft: the story’s last turns for 就这样走, the scenes pl
   const edit = await until(key)
   assert.deepEqual(edit.result.locked, ['a'])
   assert.match(asked[1].request.messages[0].content, /不能改也不能删：「初遇」（a）/)
+})
+
+test('让向导写: up to 40 acts, with room to write them (6000 tokens cut a 20-act outline to about a dozen)', () => {
+  assert.equal(cleanDraftInput('outline', { scenes: 40 }).scenes, 40)
+  assert.equal(draftRequest('outline', { text: '', scenes: 8, endings: 3 }).maxTokens, 6000, 'a short outline as before')
+  assert.ok(draftRequest('outline', { text: '', scenes: 20, endings: 3 }).maxTokens >= 8000)
+  assert.equal(draftRequest('outline', { text: '', scenes: 40, endings: 3 }).maxTokens, 15000)
+  assert.equal(draftRequest('whole', { text: '', scenes: 10, endings: 3 }).maxTokens, 16000, 'a short whole plot as before')
+  assert.equal(draftRequest('whole', { text: '', scenes: 40, endings: 3 }).maxTokens, 32000)
+  const plot = cleanPlot({ name: 'p', scenes: Array.from({ length: 30 }, (_, i) => ({ id: `s${i}`, title: `第${i}幕` })) })
+  assert.equal(draftRequest('full', { plot, scenes: 8, endings: 3 }).maxTokens, 24000, 'written in full: by the outline\'s acts')
 })

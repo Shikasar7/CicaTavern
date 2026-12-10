@@ -7,6 +7,9 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 
+// 更新了什么 (web/whatsnew.js) seen, in the app's own page only (a sandboxed frame may not touch storage).
+const SEEN = `try { if (window === window.top && !localStorage.getItem('cicatavern.seenVersion')) localStorage.setItem('cicatavern.seenVersion', JSON.stringify('999.0.0')) } catch {}`
+
 export function browserPath() {
   const env = process.env
   const places = [
@@ -23,15 +26,34 @@ export function browserPath() {
   return places.find(place => place && existsSync(place)) ?? ''
 }
 
-/** A page of the browser to ask things of: { evaluate(expression), close() }; `width`/`height`: the window (a phone's, say). */
-export async function openPage(url, { width = 1200, height = 900 } = {}) {
+/**
+ * A page of the browser to ask things of: { evaluate(expression), until, clickWhen, click, once, screenshot, media, cdp, close(), requests };
+ * `width`/`height`: the window (a phone's, say). `network`: every request the page makes, from its first, kept in
+ * `requests` ({ url, type }). `whatsNew`: let the app show this version's 更新了什么 at start; off, it counts as seen
+ * before the page's first script runs (shown a moment after the start, it covered what a test opened and took its
+ * clicks: the release check's full runs failed now and then).
+ *
+ * The waits, each for what it waits on and never for a set time (GitHub's builders are slow, and a window may draw
+ * itself again at any moment):
+ * - `until(expression, ms)`: its value once truthy; thrown after `ms` (45 s).
+ * - `clickWhen(expression)`: the element the expression finds, clicked in the same go as it is found (between a look
+ *   and a click the window may draw itself anew, and the click go to an element no longer there).
+ * - `click(selector)`: clickWhen(document.querySelector(selector)).
+ * - `once(condition, read)`: `read` (an expression, its value as JSON) in the same go as `condition` holds (drawn again
+ *   in between, what was waited for is empty for a moment).
+ */
+export async function openPage(url, { width = 1200, height = 900, network = false, whatsNew = false } = {}) {
   const profile = await mkdtemp(path.join(tmpdir(), 'browser-page-'))
   const child = spawn(browserPath(), ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run', '--no-default-browser-check', '--disable-gpu', '--mute-audio', '--lang=zh-CN', '--accept-lang=zh-CN', `--window-size=${width},${height}`, 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] })
-  const close = async () => {
+  // Once only: a page closed by its test and again by t.after waited for an exit that had come already (killed, the
+  // child's exitCode stays null: signalCode says it), so the test hung until its timeout.
+  let closing = null
+  const close = () => (closing ??= (async () => {
+    const gone = new Promise(resolve => (child.exitCode !== null || child.signalCode !== null ? resolve() : child.once('exit', resolve)))
     child.kill()
-    await new Promise(resolve => (child.exitCode === null ? child.once('exit', resolve) : resolve()))
+    await gone
     await rm(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }).catch(() => {})
-  }
+  })())
   try {
     const endpoint = await new Promise((resolve, reject) => {
       let text = ''
@@ -53,8 +75,10 @@ export async function openPage(url, { width = 1200, height = 900 } = {}) {
     })
     let last = 0
     const waiting = new Map()
+    const requests = []
     socket.addEventListener('message', event => {
       const message = JSON.parse(event.data)
+      if (message.method === 'Network.requestWillBeSent') requests.push({ url: message.params.request.url, type: message.params.type })
       const asked = waiting.get(message.id)
       if (!asked) return
       waiting.delete(message.id)
@@ -66,8 +90,15 @@ export async function openPage(url, { width = 1200, height = 900 } = {}) {
       waiting.set(last, { resolve, reject })
       socket.send(JSON.stringify({ id: last, method, params, ...(sessionId ? { sessionId } : {}) }))
     })
-    const { targetId } = await send('Target.createTarget', { url })
+    // The page opens blank and goes to `url` once all is set: its requests listened to, 更新了什么 seen.
+    const { targetId } = await send('Target.createTarget', { url: 'about:blank' })
     const { sessionId } = await send('Target.attachToTarget', { targetId, flatten: true })
+    if (network) await send('Network.enable', {}, sessionId)
+    await send('Page.enable', {}, sessionId)
+    if (!whatsNew) {
+      await send('Page.addScriptToEvaluateOnNewDocument', { source: SEEN }, sessionId)
+    }
+    if (url !== 'about:blank') await send('Page.navigate', { url }, sessionId)
     const evaluate = async expression => {
       const { result, exceptionDetails } = await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true }, sessionId)
       if (exceptionDetails) throw new Error(exceptionDetails.exception?.description ?? exceptionDetails.text)
@@ -82,7 +113,27 @@ export async function openPage(url, { width = 1200, height = 900 } = {}) {
       const ready = await Promise.race([asked, new Promise(resolve => setTimeout(() => resolve(false), 3000))])
       if (ready) break
     }
-    return { evaluate, close: async () => { socket.close(); await close() } }
+    const until = async (expression, ms = 45000) => {
+      const end = Date.now() + ms
+      for (;;) {
+        const value = await evaluate(expression).catch(() => null)
+        if (value) return value
+        if (Date.now() > end) throw new Error(`timed out: ${expression}`)
+        await new Promise(resolve => setTimeout(resolve, 100))
+      }
+    }
+    const clickWhen = (found, ms) => until(`(() => { const one = ${found}; if (one) one.click(); return Boolean(one) })()`, ms)
+    const click = (selector, ms) => clickWhen(`document.querySelector(${JSON.stringify(selector)})`, ms)
+    const once = (condition, read, ms) => until(`(() => { if (!(${condition})) return null; return JSON.stringify({ value: ${read} }) })()`, ms).then(text => JSON.parse(text).value)
+    // What the page looks like now, as PNG bytes (a test saves it where SCREENSHOTS says, to be looked at).
+    const screenshot = async () => Buffer.from((await send('Page.captureScreenshot', { format: 'png' }, sessionId)).data, 'base64')
+    // The media features the page sees, e.g. [{ name: 'prefers-reduced-motion', value: 'reduce' }] ([] for the machine's).
+    const media = features => send('Emulation.setEmulatedMedia', { features }, sessionId)
+    // The page at exactly this size: a window cannot be made narrower than about 500, so a phone's width needs this.
+    const resize = (w, h) => send('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: 1, mobile: false }, sessionId)
+    // The DevTools protocol itself, for what the helpers above do not do (fingers on a touch screen: Input.dispatchTouchEvent).
+    const cdp = (method, params = {}) => send(method, params, sessionId)
+    return { evaluate, until, clickWhen, click, once, screenshot, media, resize, cdp, requests, close: async () => { socket.close(); await close() } }
   } catch (error) {
     await close()
     throw error

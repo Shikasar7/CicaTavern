@@ -2108,6 +2108,78 @@
           }
         }
       ]
+    },
+    {
+      "version": "3.1.0",
+      "date": "2026-12",
+      "items": [
+        {
+          "image": "3.1.0-sync.webp",
+          "zh": {
+            "title": "多端同步",
+            "text": "「设置 → 更多 → 多端同步」：同一个局域网里的电脑、Mac 和安卓手机，输一次 6 位配对码，以后角色卡、对话、世界书、预设和设置自动保持一致。在电脑上写了几轮，拿起手机接着玩。\n同步什么自己勾，手机空间小可以只带正在玩的几张卡。两边都改过的会停下来问你：更新替换、合并，还是另存一份；被替换和删掉的都留着，能撤销、能找回。只在局域网里直接传，内容加密，不经过任何服务器。"
+          },
+          "en": {
+            "title": "Sync between your devices",
+            "text": "Settings, More, Device sync: computers, Macs and Android phones on one local network pair once with a 6-digit code, and from then on keep the same cards, chats, lorebooks, presets and settings. Write a few turns on the computer, pick up the phone and go on.\nYou tick what syncs; a phone short of space can take only the cards you are playing. What changed on both sides stops to ask: replace, merge, or keep a copy. What was replaced or deleted is kept, to undo or bring back. It goes straight from device to device, encrypted, through no server."
+          }
+        },
+        {
+          "image": "3.1.0-guard.webp",
+          "zh": {
+            "title": "护体、破防和压制",
+            "text": "擒技玩法多了一层：敌人有护体，首领有两层；技能分劲路，「克」它的打护体翻倍，「被克」的减半。护体打空就破防，敌人踉跄，这时用压制技压住它：双方照常出手，压得越深它越易伤，压到第三层还能降服。\n敌人放擒技前会先亮一回合起手，打破护体就能打断；被缠住时同伴能来解围；挣脱多了，还能学会对方那一招。卡里写了护体或压制技的自动打开；别的卡在「游戏规则 → 玩法模块」里开，只有擒技的旧卡照以前的打法。"
+          },
+          "en": {
+            "title": "Guards, breaks and pins",
+            "text": "Grapple fights go a layer deeper: foes have a guard, bosses two; skills have a force, and one that cracks a guard wears it twice as fast, one it resists half. Emptied, the guard breaks and the foe staggers: pin it then. Both sides still act, the deeper the pin the more it takes, and at the third layer it can be made to yield.\nA foe shows a grapple a round before it comes, and breaking its guard stops it; held, your companions can come to the rescue; break free often enough and you learn the move. It is on for cards that write guards or pins; for others turn it on in Game rules, Play modules. Older cards with grapples only fight as before."
+          }
+        },
+        {
+          "image": "3.1.0-styles.webp",
+          "zh": {
+            "title": "卡的画风，自己选",
+            "text": "一张卡可以带几种画风的图：同一个人的立绘、表情、衣服和 CG，每种画风各一张。最新一条回复的「⋯ → 换画风…」里选整张卡用哪种，也能给某个人单独换；只改显示，不影响剧情。作者还能做「画风包」mod，给装好的卡补一种画风。\n卡的 CG 也能按剧情出现：作者给每组写上条件和关键词，到了那一段才拿出来，CG 多的大卡不再乱放图。"
+          },
+          "en": {
+            "title": "Pick a card's art style",
+            "text": "A card can carry pictures in several art styles: the same person's sprites, expressions, outfits and CGs, one of each per style. In the newest reply's ⋯ menu, Change art style picks one for the whole card, or for one person; only what is shown changes, never the story. Authors can also make a style pack as a mod, adding a style to a card already installed.\nA card's CGs can follow the story too: the author gives each set conditions and keywords, and it comes up only there, so big cards no longer show the wrong picture."
+          }
+        },
+        {
+          "image": "3.1.0-draw.webp",
+          "zh": {
+            "title": "画图更顺手",
+            "text": "视觉小说素材库里，「一键画人物」和「一键画地点」分开了：地点先列出来让你勾选、改名字，确认了才画。给自己（主角）也能画表情。背景不再画进人物，还能画成竖版；画完一张，列表停在原处。\n全屏看 CG 能双指或滚轮缩放、拖动、左右滑动翻页，点到画面也不会误关。"
+          },
+          "en": {
+            "title": "Drawing, made easier",
+            "text": "In the visual novel's library, drawing the people and drawing the places are now two buttons: the places are listed first for you to tick and rename, and nothing is drawn until you confirm. You can draw expressions for yourself too. Backgrounds no longer come with people in them and can be portrait, and the list stays where it was after each picture.\nFull-screen CGs zoom with two fingers or the wheel, drag, and swipe to the next; a tap on the picture no longer closes it."
+          }
+        },
+        {
+          "image": "3.1.0-workshop.webp",
+          "zh": {
+            "title": "工坊：徽章、通知和红点",
+            "text": "12 个成就都有了自己的徽章，挑最多 6 枚放在作者主页上，顺序自己排。顶上的「通知」里，点一下直接到那条评论、那份投稿。\n红点现在看得出是哪里的：已安装、关注、通知、我的发布各有各的数字，看完一个消一个；不想更新的作品可以「忽略这一版」。投稿也省事了：发新版本不用从头填，图片能自己裁，文件包最大 500 MB。"
+          },
+          "en": {
+            "title": "Workshop: badges, notifications and dots",
+            "text": "Each of the 12 achievements has a badge of its own: pick up to 6 for your author page, in your own order. Notifications, at the top, take you straight to that comment or submission.\nYou can now tell where a dot comes from: Installed, Following, Notifications and My submissions each have their number, and go as you look at them; an update you do not want can be ignored. Publishing takes less too: a new version starts from the last one's details, pictures can be cropped, and packs may be up to 500 MB."
+          }
+        },
+        {
+          "image": "3.1.0-more.webp",
+          "zh": {
+            "title": "繁體中文，还有这些",
+            "text": "界面多了「繁體中文」，按台湾的用字和说法，在「设置 → 更多 → 界面语言」里选。\n隐藏楼层有了自己的窗口：记得上次留几层，拖一拖就能改范围。收起的脚本小窗贴到屏幕边上，不再挡正文；输入框上方的按钮也能收起。让向导写剧本最多 40 幕；有新版本时会提醒到你更新为止。"
+          },
+          "en": {
+            "title": "Traditional Chinese, and more",
+            "text": "The interface now comes in Traditional Chinese as written in Taiwan: Settings, More, Interface language.\nHide messages has a window of its own: it remembers how many you kept last time, and you drag to change the range. Script windows you put away tuck into the edge of the screen instead of covering the story, and the buttons above the input box fold away. The guide can write plots of up to 40 acts, and a new version is pointed out until you update."
+          }
+        }
+      ]
     }
   ]
 }

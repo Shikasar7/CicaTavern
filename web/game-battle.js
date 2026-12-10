@@ -7,9 +7,10 @@ import { fightResult } from '/shared/game/encounter.js'
 import { KIND_NOTES, foeAddsLine, skillLine } from '/game-growth.js'
 import { showRoll } from '/game-play.js'
 import { caughtPanel } from '/game-raise.js'
-import { ruleOf, EDGE, LURES, aliveFoes, alivePartyOf, attemptSetup, autoCommands, canPay, canRally, edgeOf, foesOf, needsFriend, needsTarget, partyOf, playerOf, qteOf, refusal, replay as replayFight, roundRefusal, shiftCost, skillPreview, skillsOf, startBattle, step, tameTry } from '/shared/game/battle.js'
+import { ruleOf, EDGE, LURES, aliveFoes, alivePartyOf, attemptSetup, autoCommands, canPay, canRally, edgeOf, foesOf, needsFriend, needsTarget, partyOf, pinnable, playerOf, qteOf, refusal, replay as replayFight, roundRefusal, shiftCost, skillPreview, skillsOf, startBattle, step, tameTry } from '/shared/game/battle.js'
+import { GUARDS, forceEdge, pinShown } from '/shared/game/guard.js'
 import { playQte } from '/game-qte.js'
-import { cutOut, spriteFrame } from '/shared/cutout.js'
+import { cutOut } from '/shared/cutout.js'
 
 const SPEED_KEY = 'cicatavern.battleSpeed'
 const EVENT_MS = 480
@@ -28,6 +29,12 @@ const remembered = () => {
 const STAGE_WORDS = () => ['', '', t`二阶`, t`三阶`, t`四阶`, t`五阶`]
 // What a skill leaves on someone, on their tag and in the line that says so.
 const FOE_TAGS = () => ({ weak: t`削弱`, open: t`破绽`, slow: t`迟缓`, seal: t`封印` })
+// 护体 (plans/38): each of the four by its colour; a card's own kind is plain.
+const GUARD_CLASS = { 罡气: 'gang', 真气: 'zhen', 灵光: 'ling', 心防: 'xin' }
+const guardClass = type => `guard-${GUARD_CLASS[type] ?? 'other'}`
+const VULNERABLE_WORDS = ['', '+20%', '+40%', '+70%']
+const FORCE_WORDS = () => ({ crack: t`克`, blunt: t`被克`, true: t`真劲` })
+const STOP_WORDS = () => ({ broken: t`护体被打破`, stun: t`被打晕`, interrupt: t`被打断`, sealed: t`被封了穴` })
 const STATUS_LINES = () => ({ weaken: name => t`${name}被削弱了`, expose: name => t`${name}露出了破绽`, slow: name => t`${name}的动作慢了下来`, interrupt: name => t`${name}的蓄力被打断了`, seal: name => t`${name}被封印了` })
 // What one's own skill left on them (自由技能, plans/26): `whose` is '' for the player.
 const SELF_LINES = () => ({
@@ -43,6 +50,9 @@ const SELF_LINES = () => ({
 const STATUS_LOOKS = { weaken: 'stun', expose: 'stun', slow: 'stun', interrupt: 'stun', seal: 'stun', ward: 'boost', rally: 'boost', taunt: 'boost', block: 'boost', phase: 'boost', counter: 'boost', thorns: 'boost', might: 'boost', windup: 'boost', first: 'boost' }
 const THING_WORDS = (energy = '') => ({ heal: t`回复生命`, energy: energy ? t`回复${energy}` : t`回复气力`, damage: t`打一个敌人`, cure: t`解除异常`, boost: t`提高攻击力，3 回合` })
 // What the card calls a boss, when it has its own word for one.
+// 压制技 (plans/38): what each does, in a few words under its button.
+const PIN_EFFECT_WORDS = () => ({ weaken: t`卸力`, disarm: t`缴械`, bind: t`缠缚`, sealMoves: t`封穴`, drain: t`采补`, turn: t`倒戈`, counter: t`剑架`, mirror: t`以彼之道` })
+const PIN_LAYERS = () => ['', t`一层`, t`二层`, t`三层`]
 const REFUSALS = (words = {}) => ({ boss: words.boss ? t`${words.boss}面前跑不掉` : t`首领面前跑不掉` })
 // The mark on a foe's plate for the two that are more than one of many.
 const RANKS = (words = {}) => ({ elite: words.elite || t`精英`, boss: words.boss || t`首领` })
@@ -86,7 +96,8 @@ export function cutPicture(url) {
       const result = cutOut(image, { gaps: true })
       if (!result.ok) return null
       context.putImageData(image, 0, 0)
-      const { x, y, width, height } = spriteFrame(image, result.box)
+      // The whole figure: no spriteFrame here, which keeps a whole 立绘 of the visual novel from the thighs up.
+      const { x, y, width, height } = result.box
       const out = Object.assign(document.createElement('canvas'), { width, height })
       out.getContext('2d').drawImage(canvas, x, y, width, height, 0, 0, width, height)
       const png = await new Promise(resolve => out.toBlob(resolve, 'image/png'))
@@ -148,7 +159,9 @@ export function openBattle({ el, settled = null, setup, resume = null, onProgres
   const party = partyOf(state).length > 1
   let queue = []
   /** Whose command is being chosen. */
-  const acting = () => (party ? alivePartyOf(state)[queue.length] ?? playerOf(state) : playerOf(state))
+  // 解围 (plans/38): in a round of a 缠斗 the player is held, and only the others are told what to do.
+  const commanded = () => alivePartyOf(state).filter(unit => !(state.hold?.wait === 'round' && unit.id === 'player'))
+  const acting = () => (party ? commanded()[queue.length] ?? playerOf(state) : playerOf(state))
   // The player's figure is whoever the story shows on the player's side: when that is a companion fighting beside them,
   // the player has no picture of their own here, so their row and banner are not that companion's face twice over.
   const companionFaces = new Set(partyOf(state).filter(unit => unit.id !== 'player').map(unit => faceFor(unit.name)).filter(Boolean))
@@ -221,7 +234,7 @@ export function openBattle({ el, settled = null, setup, resume = null, onProgres
       play(autoCommands(state))
     }
     // Turned off while a 缠斗 waits for 自动 to play its QTE: the QTE is the player's now.
-    else if (!on && !busy && !state.over && state.hold) runHold()
+    else if (!on && !busy && !state.over && qteOf(state)) runHold()
   }
 
   function drawFoes() {
@@ -241,6 +254,8 @@ export function openBattle({ el, settled = null, setup, resume = null, onProgres
           setup.foes[i]?.level ? el('i', { class: 'foe-type foe-level', text: `Lv.${setup.foes[i].level}` }) : null,
         ]),
         el('span', { class: 'battle-bar foe' }, [el('i', { class: 'lag' }), el('i')]),
+        // 护体 (plans/38): its bar under the life, coloured by its kind; a 回气 bar while it is held.
+        foe.layers?.length ? el('span', { class: `foe-guard ${guardClass(foe.layers[0].type)}` }, [el('b', { class: 'foe-guard-word' }), el('span', { class: 'battle-bar guard' }, el('i'))]) : null,
         el('span', { class: 'foe-tag' }),
       ]),
     ])))
@@ -324,10 +339,38 @@ export function openBattle({ el, settled = null, setup, resume = null, onProgres
     for (const bar of node.querySelectorAll('.battle-bar i')) bar.style.width = `${(life / foe.maxLife) * 100}%`
     node.classList.toggle('down', life <= 0)
     node.disabled = life <= 0
-    const tags = [foe.charging ? t`⚠ 正在蓄力` : '', foe.stun > 0 ? (foe.late ? t`措手不及` : t`眩晕`) : '', foe.poison > 0 ? t`中毒` : '', ...Object.entries(FOE_TAGS()).map(([held, word]) => (foe[held] > 0 ? word : ''))].filter(Boolean)
+    drawGuard(foe)
+    const pin = state.pin?.to === foe.id && state.pin.depth ? state.pin : null
+    const tags = [foe.tell ? t`⚠ 起手：${foe.tell.name}` : '', foe.charging ? t`⚠ 正在蓄力` : '', foe.reel > 0 && !pin ? t`踉跄` : '', pin ? t`压制·${PIN_LAYERS()[pin.depth]} 易伤${VULNERABLE_WORDS[pin.depth]}` : '', foe.sealedMoves ? t`封穴` : '', foe.stun > 0 ? (foe.late ? t`措手不及` : t`眩晕`) : '', foe.poison > 0 ? t`中毒` : '', ...Object.entries(FOE_TAGS()).map(([held, word]) => (foe[held] > 0 ? word : ''))].filter(Boolean)
     // With nothing on it, what its blows leave behind (招式效果), so the player knows before it lands.
     node.querySelector('.foe-tag').textContent = life > 0 ? tags.join(' ') || foeAddsLine(foe.adds) : t`倒下`
-    node.classList.toggle('charging', foe.charging && life > 0)
+    node.classList.toggle('charging', (foe.charging || Boolean(foe.tell)) && life > 0)
+  }
+
+  /**
+   * 护体 (plans/38): the 层 in front, how much is left, and which; broken, 破防; held, the 回气 rising toward its
+   * end. `left`: what an event says is left, while a blow is being shown.
+   */
+  function drawGuard(foe, left = null) {
+    const box = foeNode(foe.id)?.querySelector('.foe-guard')
+    if (!box) return
+    const pin = state.pin?.to === foe.id && state.pin.depth ? state.pin : null
+    const front = foe.layers.find(layer => layer.left > 0)
+    const broken = foe.layers.find(layer => layer.down > 0)
+    const layer = pin ? foe.layers[state.pin.layer] : front ?? broken ?? foe.layers[0]
+    box.className = `foe-guard ${guardClass(layer.type)}${pin ? ' gauge' : !front ? ' broken' : ''}`
+    box.hidden = foe.life <= 0
+    const share = pin ? pin.gauge : (left ?? (front ? front.left : 0)) / layer.max
+    box.querySelector('i').style.width = `${Math.max(0, Math.min(1, share)) * 100}%`
+    const outer = foe.layers.length > 1 ? (layer === foe.layers[0] ? t`外层` : t`内层`) : ''
+    box.querySelector('.foe-guard-word').textContent = pin ? t`回气 ${Math.round(pin.gauge * 100)}%` : front || left ? `${outer}${layer.type}` : t`破防`
+    box.title = pin ? t`回气满了就挣开压制；打它能把回气压下去` : t`${layer.type}：${guardHint(layer.type)}`
+  }
+
+  /** What cracks a 护体 and what it turns, in words. */
+  const guardHint = type => {
+    const rule = setup.guard?.table?.[type] ?? GUARDS[type]
+    return rule ? t`怕${rule.weak.join(t`、`) || t`无`}，挡${rule.strong.join(t`、`) || t`无`}` : ''
   }
 
   /** One of the party in the status window: who, how much life, how much energy. A button, for when a heal is being given. */
@@ -498,7 +541,8 @@ export function openBattle({ el, settled = null, setup, resume = null, onProgres
       return panel.replaceChildren(el('p', { class: 'battle-hint', text: t`选一个目标` }), backButton())
     }
     if (mode === 'friend') return panel.replaceChildren(el('p', { class: 'battle-hint', text: t`给谁用：点队伍里的人` }), backButton())
-    if (state.hold && !state.over) return panel.replaceChildren(el('p', { class: 'battle-hint', text: state.hold.to === 'player' ? t`被缠住了：挣脱它` : t`擒住了：别让她挣开` }))
+    if (state.hold && state.hold.wait !== 'round' && !state.over) return panel.replaceChildren(el('p', { class: 'battle-hint', text: state.hold.to === 'player' ? t`被缠住了：挣脱它` : t`擒住了：别让她挣开` }))
+    if (!state.hold && state.pin?.check && !state.over) return panel.replaceChildren(el('p', { class: 'battle-hint', text: t`压制中：别让它回过气来` }))
     if (mode === 'skill') return panel.replaceChildren(listOf(skillsOf(state, acting()).map(skillRow), t`还没有技能`), backButton())
     if (mode === 'item') return panel.replaceChildren(listOf(state.things.filter(thing => left(thing) > 0).map(thingRow), t`没有能用的东西`), backButton())
     const who = acting()
@@ -512,7 +556,11 @@ export function openBattle({ el, settled = null, setup, resume = null, onProgres
       actionButton(t`观望`, () => choose({ kind: 'guard' }), '3'),
       actionButton(t`撤退`, () => choose({ kind: 'flee' }), '4', fleeReason),
     ]) : el('div', { class: 'battle-actions' }, [
-      actionButton(t`攻击`, () => choose({ kind: 'attack' }), '1'),
+      actionButton(t`攻击`, () => choose({ kind: 'attack' }), '1', null, attackNote(who)),
+      // 解围 (plans/38): one beside the player strikes the one holding them.
+      state.hold?.wait === 'round' ? actionButton(t`解围`, () => take({ who: who.id, kind: 'rescue', target: state.hold.by }), '7', null, t`下一层 QTE 难度 −0.1`) : null,
+      // 降服: at the third 层 of a 压制.
+      who.id === 'player' && state.pin?.depth === 3 && !state.pin.check ? actionButton(t`降服`, () => take({ ...(party ? { who: 'player' } : {}), kind: 'subdue', target: state.pin.to }), '8', null, subdueNote()) : null,
       actionButton(words.skill || t`技能`, () => show('skill'), '2'),
       actionButton(t`道具`, () => show('item'), '3'),
       actionButton(t`防御`, () => choose({ kind: 'guard' }), '4'),
@@ -527,8 +575,51 @@ export function openBattle({ el, settled = null, setup, resume = null, onProgres
     ]) : null
     // 眩晕: whatever is chosen, this one's action is lost this round.
     const dazed = who.stun > 0 && !busy && !state.over ? el('p', { class: 'battle-hint dazed', text: who.late ? (who.id === 'player' ? t`你被打了个措手不及，这一回合出不了手` : t`${who.name}被打了个措手不及，这一回合出不了手`) : who.id === 'player' ? t`你被打晕了，这一回合出不了手` : t`${who.name}被打晕了，这一回合出不了手` }) : null
-    panel.replaceChildren(...[head, dazed, actions].filter(Boolean))
+    panel.replaceChildren(...[head, dazed, heldNote(), pinRow(), actions].filter(Boolean))
     slideSlab(el, actions, '.battle-action')
+  }
+
+  /** 解围 (plans/38): the player is held, and those beside them act this round. */
+  const heldNote = () => (state.hold?.wait === 'round' && !busy && !state.over ? el('p', { class: 'battle-hint dazed', text: t`你被「${state.hold.name}」缠着（第 ${state.hold.depth} 层）：同伴可以「解围」，这一回合过后再挣脱` }) : null)
+
+  /** The 劲路 of the plain attack against the foe it would most likely strike, under the button. */
+  function attackNote(who) {
+    if (!state.guard || who.commander) return ''
+    const force = who.attackAs ?? '外劲' // i18n-ignore: the rules' own word, looked up in the table
+    const word = who.attackAs ?? t`外劲`
+    const foe = aliveFoes(state).find(one => one.id === state.pin?.to) ?? aliveFoes(state).find(one => one.layers?.some(layer => layer.left > 0))
+    const type = foe ? (state.pin?.to === foe.id ? foe.layers[state.pin.layer]?.type : foe.layers?.find(layer => layer.left > 0)?.type) : ''
+    const edge = type ? forceEdge(state.guard.table, force, type) : ''
+    return edge && edge !== 'true' ? `${word}·${FORCE_WORDS()[edge]}` : word
+  }
+
+  /** 降服: whether it would give in now, or take a heavy blow. */
+  function subdueNote() {
+    const foe = state.units.find(unit => unit.id === state.pin.to)
+    const line = foe.tier === 'boss' ? 0.3 : 0.5
+    return foe.life <= foe.maxLife * line ? t`它撑不住了` : t`血还多：只能重击一下`
+  }
+
+  /**
+   * 压制 (plans/38): a foe's 护体 broken, the two 压制技 the player carries, each laid on at once (no round taken), its
+   * QTE straight after. Shown to whoever is choosing: it is the player's, between commands.
+   */
+  function pinRow() {
+    if (busy || state.over || mode !== 'choose') return null
+    const open = pinnable(state)
+    if (!open.length) return null
+    const foe = open[0]
+    return el('div', { class: 'battle-pins' }, [
+      el('b', { class: 'battle-pins-word', text: t`${foe.name}破防了：压制它` }),
+      ...state.pins.map(pin => el('button', { type: 'button', class: 'battle-pin', title: t`不占回合，接着是 QTE`, onclick: () => layPin(pin.name, foe.id) }, [el('b', { text: pinShown(pin, setup.plain) }), el('small', { text: PIN_EFFECT_WORDS()[pin.effect] ?? '' })])),
+    ])
+  }
+
+  /** A 压制技 laid on: an action of its own, between the round's commands. */
+  function layPin(name, target) {
+    if (busy || state.over) return
+    sound?.play('tap')
+    play({ kind: 'pin', name, target })
   }
 
   /** How many of a thing are left to be reached for this round: some of the party may have been told to use it already. */
@@ -558,12 +649,14 @@ export function openBattle({ el, settled = null, setup, resume = null, onProgres
     const lacking = level => (canPay(state, skill, who, level) ? null : t`${payWord}不够`)
     // 类型克制: the numbers are for a foe it beats, when there is one, and say so.
     const type = skill.type ?? who.type ?? ''
-    const target = aliveFoes(state).find(foe => edgeOf(state, type, foe.type) === 'strong')?.id ?? null
+    // 劲路 (plans/38): against the foe held, else the first whose 护体 stands.
+    const guardTarget = state.guard ? (aliveFoes(state).find(foe => foe.id === state.pin?.to) ?? aliveFoes(state).find(foe => foe.layers?.some(layer => layer.left > 0)))?.id ?? null : null
+    const target = aliveFoes(state).find(foe => edgeOf(state, type, foe.type) === 'strong')?.id ?? guardTarget
     const preview = skillPreview(state, skill, { who: who.id, target })
-    const detail = [skill.type ? t`${skill.type}系` : '', skillLine(skill, preview, energyName) || KIND_NOTES()[skill.kind]].filter(Boolean).join(t`；`)
+    const detail = [skill.type ? t`${skill.type}系` : '', preview.as ?? '', skillLine(skill, preview, energyName) || KIND_NOTES()[skill.kind]].filter(Boolean).join(t`；`)
     const name = el('b', { text: skill.stage > 1 ? `${skill.name}·${STAGE_WORDS()[skill.stage]}` : skill.name })
     // Its own line under the rest, across the whole row.
-    const found = preview.low !== undefined ? edgeMarks(type) : []
+    const found = [...(preview.low !== undefined ? edgeMarks(type) : []), ...(preview.force ? [el('i', { class: `battle-force ${preview.force}`, text: FORCE_WORDS()[preview.force] })] : [])]
     const marks = found.length ? el('span', { class: 'battle-edges' }, found) : null
     const levels = skill.tune?.levels
     if (!levels) {
@@ -666,6 +759,8 @@ export function openBattle({ el, settled = null, setup, resume = null, onProgres
   }
 
   const crit = event => (event.crit ? t`暴击！` : '')
+  /** A 压制技 by its name on the screen: with adult content off, its plain words. */
+  const pinWord = name => pinShown(state.pins?.find(pin => pin.name === name) ?? { name }, setup.plain)
 
   /** @param cut - the skill was just shown in a 技能特写: its name needs no writing out over the fight again. */
   function playEvent(event, cut = false) {
@@ -677,13 +772,59 @@ export function openBattle({ el, settled = null, setup, resume = null, onProgres
     if (event.type === 'hit') {
       const foe = state.units.find(unit => unit.id === event.target)
       drawFoe(foe, event.life)
+      if (event.guardLeft !== undefined) drawGuard(foe, event.guardLeft)
       effect(BLOWS[blowing] ?? 'slash', faceOf(event.target), { crit: event.crit })
       shake(foeNode(event.target))
       float(foeNode(event.target), String(event.amount), event.crit ? 'crit' : 'hurt', event.edge)
       sound?.play(event.crit ? 'crit' : 'hit')
       if (event.crit) replay(flash, 'on')
-      say(t`${crit(event)}${foe.name}受到 ${event.amount} 点伤害`)
-    } else if (event.type === 'struck') {
+      // 护体 (plans/38): what it took, and how the 劲路 stood to it.
+      const force = event.force ? t`（${FORCE_WORDS()[event.force]}）` : ''
+      say(event.guard ? t`${crit(event)}${foe.name}受到 ${event.amount} 点伤害，护体 −${event.guard}${force}` : event.pinned ? t`${crit(event)}${foe.name}被压着打，受到 ${event.amount} 点伤害${force}` : event.reel ? t`${crit(event)}趁${foe.name}踉跄，${event.amount} 点伤害` : t`${crit(event)}${foe.name}受到 ${event.amount} 点伤害`)
+    } else if (event.type === 'guardBreak') {
+      const foe = unitOf(event.target)
+      replay(dialog, 'quake')
+      replay(flash, 'on')
+      effect('stun', faceOf(event.target))
+      float(foeNode(event.target), t`破防！`, 'crit')
+      sound?.play('crit')
+      say(t`${foe.name}的${event.guard}被打破了，踉跄了一下`)
+    } else if (event.type === 'guardBack') say(t`${nameOf(event.target)}的${event.guard}重新凝起来了`)
+    else if (event.type === 'shatter') say(t`你挣脱的那一下震散了${nameOf(event.target)} ${event.amount} 点护体`)
+    else if (event.type === 'tell') {
+      effect('stun', faceOf(event.by))
+      sound?.play('charge')
+      say(t`${nameOf(event.by)}${event.line || t`摆出了架势`}——「${event.name}」！`)
+    } else if (event.type === 'tellStopped') say(t`${nameOf(event.by)}的「${event.name}」${STOP_WORDS()[event.why] ?? t`被打断`}，没出成`)
+    else if (event.type === 'reeling') say(t`${nameOf(event.by)}踉跄着，出不了手`)
+    else if (event.type === 'bound') say(t`${nameOf(event.by)}被缠缚着，动弹不得`)
+    else if (event.type === 'grips') say(t`${nameOf(event.by)}死死缠着你`)
+    else if (event.type === 'turned') {
+      drawFoe(unitOf(event.target), event.life)
+      shake(foeNode(event.target))
+      float(foeNode(event.target), String(event.amount), 'hurt')
+      say(t`${nameOf(event.by)}失了心神，打到了${nameOf(event.target)}身上，${event.amount} 点伤害`)
+    } else if (event.type === 'pinTry') say(t`你用「${pinWord(event.name)}」去压${nameOf(event.target)}`)
+    else if (event.type === 'pinned') {
+      effect('stun', faceOf(event.target))
+      sound?.play('holding')
+      drawFoe(unitOf(event.target))
+      say(event.depth === 1 ? t`你用「${pinWord(event.name)}」压住了${nameOf(event.target)}` : t`压制加深到第 ${event.depth} 层`)
+    } else if (event.type === 'pinFail') {
+      sound?.play('free')
+      say(t`${nameOf(event.target)}挣开了，没压住`)
+    } else if (event.type === 'pinStrain') say(t`${nameOf(event.target)}在挣扎，回气涨到 ${Math.round(event.gauge * 100)}%`)
+    else if (event.type === 'pinFree') {
+      if (event.why === 'heavy') return false
+      sound?.play('free')
+      say(t`${nameOf(event.target)}回过气来，挣开了压制`)
+    } else if (event.type === 'subdueFail') say(t`${nameOf(event.target)}血还多，降服不成——你改成一记重击`)
+    else if (event.type === 'rescue') say(t`${nameOf(event.by)}来解围，打向${nameOf(event.target)}`)
+    else if (event.type === 'rescued') {
+      sound?.play('free')
+      say(t`${nameOf(event.by)}护体被破，松开了你`)
+    } else if (event.type === 'holdForm') say(event.crit ? t`${nameOf(event.by)}贴得更紧了：下一击必定暴击` : event.attack ? t`${nameOf(event.by)}出手更狠了` : t`${nameOf(event.by)}的护体重新凝聚`)
+    else if (event.type === 'struck') {
       const struck = rowOf(event.target ?? 'player')
       if (party) drawMember(unitOf(event.target), { life: event.life })
       else drawLife(event.life)
@@ -693,7 +834,7 @@ export function openBattle({ el, settled = null, setup, resume = null, onProgres
       if (event.amount) float(struck, String(event.amount), event.crit ? 'crit' : 'hurt', event.edge, true)
       sound?.play(!event.amount ? 'block' : event.crit || event.charged ? 'hurtCrit' : 'hurt')
       if (event.charged) replay(dialog, 'quake')
-      const move = moveOf(event.by)
+      const move = event.move ?? moveOf(event.by)
       const whom = party && event.target !== 'player' ? nameOf(event.target) : ''
       // A shield that took the whole blow: nothing got through.
       if (!event.amount && event.blocked) say(whom ? t`${nameOf(event.by)}的攻击被${whom}的格挡全挡下了` : t`${nameOf(event.by)}的攻击被格挡全挡下了`)
@@ -995,7 +1136,7 @@ export function openBattle({ el, settled = null, setup, resume = null, onProgres
     queue = [...queue, action]
     pending = null
     mode = 'choose'
-    if (queue.length < alivePartyOf(state).length) return drawPanel()
+    if (queue.length < commanded().length) return drawPanel()
     const round = queue
     queue = []
     play(round)
@@ -1065,7 +1206,7 @@ export function openBattle({ el, settled = null, setup, resume = null, onProgres
     drawAll()
     if (state.over) return showEnd()
     // 缠斗: its QTE, unless 自动 plays it on the dice.
-    if (state.hold && !auto) return runHold()
+    if (qteOf(state) && !auto) return runHold()
     if (auto) setTimeout(() => auto && !busy && !state.over && play(autoCommands(state)), still ? 0 : AUTO_MS / speed)
   }
 
@@ -1077,14 +1218,15 @@ export function openBattle({ el, settled = null, setup, resume = null, onProgres
     if (!qte || qteOn) return
     busy = true
     drawPanel()
-    const hold = state.hold
+    // 压制 (plans/38): its QTE is played as the player's own 擒技's were.
+    const hold = state.hold && state.hold.wait !== 'round' ? state.hold : state.pin
     const held = qte.side === 'held'
     const foe = unitOf(held ? hold.by : hold.to)
     const own = held ? foe.holds?.find(item => item.name === hold.name) : null
     const names = held ? [own?.cg, hold.name, foe.name].filter(Boolean) : [foe.name]
     // Without adult content the 缠斗's own pictures are not shown.
     const picture = setup.plain || !holdCg ? null : await Promise.resolve(holdCg({ side: qte.side, names, depth: qte.depth })).catch(() => null)
-    qteOn = playQte(qte, {
+    qteOn = playQte(qte.pin ? { ...qte, name: pinWord(qte.name) } : qte, {
       el,
       into: dialog,
       mode: currentLook().qte ?? '',
@@ -1303,7 +1445,7 @@ export function openBattle({ el, settled = null, setup, resume = null, onProgres
       if (qteOn.key(event) || key === ' ' || key === 'Enter' || key === 'F5') event.preventDefault()
       return
     }
-    const pressed = /^[1-5]$/.test(key) || key === 'Escape' || key === 'Enter' || key === ' ' || key === 'ArrowLeft' || key === 'ArrowRight'
+    const pressed = /^[1-8]$/.test(key) || key === 'Escape' || key === 'Enter' || key === ' ' || key === 'ArrowLeft' || key === 'ArrowRight'
     event.stopImmediatePropagation()
     if (pressed || key === 'F5' || key === 'F9' || (key.toLowerCase() === 'k' && (event.ctrlKey || event.metaKey))) event.preventDefault()
     if (!endBox.hidden) {
@@ -1326,7 +1468,8 @@ export function openBattle({ el, settled = null, setup, resume = null, onProgres
       if (key === 'Enter' || key === ' ') take({ ...pending, target: foes[aimed % foes.length].id })
       return
     }
-    if (mode === 'choose' && /^[1-6]$/.test(key)) panel.querySelectorAll('.battle-action')[Number(key) - 1]?.click()
+    // By the number on the button: 解围 and 降服 come and go among them.
+    if (mode === 'choose' && /^[1-8]$/.test(key)) [...panel.querySelectorAll('.battle-action')].find(button => button.querySelector('.battle-key')?.textContent === key)?.click()
   }
 
   /** What the player goes in with: how far above them this foe is, what holds them back. */
@@ -1368,7 +1511,8 @@ export function openBattle({ el, settled = null, setup, resume = null, onProgres
     drawPanel()
     if (!actions.length) line.textContent = openingWords()
     if (state.over) showEnd()
-    else if (state.hold) runHold()
+    // A 缠斗's QTE, or a 压制's (plans/38), the page was left on.
+    else if (qteOf(state)) runHold()
     else if (auto) play(autoCommands(state))
   })
   return { close, showPictures }

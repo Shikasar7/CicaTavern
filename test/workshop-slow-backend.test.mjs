@@ -73,55 +73,67 @@ test('我的 and 关注 come at once with a slow backend; each part says 正在�
 
   const page = await openPage(`${root}/?mute`)
   t.after(() => page.close())
-  const until = async (expression, ms = 45000) => { // GitHub's builders are slow
-    const end = Date.now() + ms
-    for (;;) {
-      const value = await page.evaluate(expression).catch(() => null)
-      if (value) return value
-      if (Date.now() > end) throw new Error(`timed out: ${expression}`)
-      await new Promise(resolve => setTimeout(resolve, 150))
-    }
-  }
-  await new Promise(resolve => setTimeout(resolve, 2500))
-  // 关注 kept on this device from before: one author.
-  await page.evaluate("localStorage.setItem('cicatavern.workshop.follows', JSON.stringify(['someone']))")
-  await page.evaluate("document.querySelectorAll('dialog[open]').forEach(d => d.close()); document.getElementById('workshop-open').click()")
+  // Every wait for what it waits on, never a set time (the release check's full runs failed this test now and then).
+  const { until } = page
+  // 关注 kept on this device from before (one author); then the app started again with it. The page before the reload
+  // is marked, so the wait is for the new one to have started, not the old one still answering.
+  await page.evaluate("window.__beforeReload = true; localStorage.setItem('cicatavern.workshop.follows', JSON.stringify(['someone'])); location.reload()")
+  await until("!window.__beforeReload && document.readyState === 'complete' && Boolean(document.documentElement.dataset.edition)")
+  // Opened on 浏览 (the 设置 row's way): the button's dot for the followed author's new items would lead to 关注 (2026-12-08).
+  await page.evaluate("dispatchEvent(new CustomEvent('cicatavern:workshop', { detail: {} }))")
   await until("document.querySelectorAll('.workshop-dialog .ws-tile').length === 2")
-  const tab = key => page.evaluate(`document.querySelector('.workshop-dialog .ws-tabs [data-tab=${key}]').click()`)
+  // A tab clicked in the same go as it is found (the window may draw itself again between a look and a click).
+  const tab = key => page.click(`.workshop-dialog .ws-tabs [data-tab=${key}]`)
+  // page.once with the window as `d`: read in the same go as the condition it is read on (drawn again in between, it
+  // is empty for a moment; seen: the 发布作品 block missing just after the wait for it had passed).
+  const inWindow = expression => `(d => d && (${expression}))(document.querySelector('.workshop-dialog'))`
+  const once = (condition, read) => page.once(inWindow(condition), inWindow(read))
 
-  // 我的 while the backend holds: who I am, 发布作品, the key, and 正在读取… in the three places that wait.
+  // 我的 while the backend holds: who I am, 发布作品, the key, and 正在读取… in the two places that wait (通知 are the
+  // toolbar's 小喇叭 since 2026-12-08: asked when the window opens, counted on it once they come).
   await tab('mine')
   // (Waited for as a whole: under load the window may be drawn again once, behind, while the sources are read.)
-  await until("document.querySelector('.workshop-dialog .ws-profile') && document.querySelectorAll('.workshop-dialog .ws-loading').length === 3 && document.querySelectorAll('.workshop-dialog .ws-pending h3').length === 2")
-  assert.equal(await page.evaluate("document.querySelector('.workshop-dialog .ws-profile-name').textContent"), '雨夜写卡人')
-  assert.ok(await page.evaluate("Boolean(document.querySelector('.workshop-dialog .ws-publish-cta'))"))
-  assert.deepEqual(await page.evaluate("[...document.querySelectorAll('.workshop-dialog .ws-pending h3')].map(h => h.textContent)"), ['等级与成就', '通知'])
-  assert.ok(await page.evaluate("document.querySelector('.workshop-dialog .ws-submissions .ws-loading') !== null"))
-  // All three asked at once, not one after another.
+  const waiting = await once(
+    "d.querySelector('.ws-profile') && d.querySelectorAll('.ws-loading').length === 2 && d.querySelectorAll('.ws-pending h3').length === 1",
+    "{ name: d.querySelector('.ws-profile-name')?.textContent, publish: Boolean(d.querySelector('.ws-publish-cta')), pending: [...d.querySelectorAll('.ws-pending h3')].map(h => h.textContent), submissions: Boolean(d.querySelector('.ws-submissions .ws-loading')) }",
+  )
+  assert.equal(waiting.name, '雨夜写卡人')
+  assert.ok(waiting.publish)
+  assert.deepEqual(waiting.pending, ['等级与成就'])
+  assert.ok(waiting.submissions)
+  // All three asked at once, not one after another: each reaches the backend while the others are still held (one
+  // asked only after another came back would never come; a request on its way is waited for).
+  for (const end = Date.now() + 30000; !['/v1/me/creator', '/v1/submissions', '/v1/notices'].every(part => asked.includes(part)) && Date.now() < end;) await new Promise(resolve => setTimeout(resolve, 100))
   for (const part of ['/v1/me/creator', '/v1/submissions', '/v1/notices']) assert.ok(asked.includes(part), `${part} asked while the others wait`)
 
   // Let go: each part in its place, no 正在读取… left.
   release()
-  await until("document.querySelector('.workshop-dialog .ws-creator') && !document.querySelector('.workshop-dialog .ws-loading')")
-  assert.match(await page.evaluate("document.querySelector('.workshop-dialog .ws-creator').textContent"), /小有名气/)
-  assert.match(await page.evaluate("document.querySelector('.workshop-dialog .ws-submissions').textContent"), /北境设定集.*已上架/)
-  assert.match(await page.evaluate("document.querySelector('.workshop-dialog .ws-notices').textContent"), /审核通过了/)
+  const filled = await once(
+    "d.querySelector('.ws-creator') && d.querySelector('.ws-submissions') && !d.querySelector('.ws-loading') && !d.querySelector('.ws-bell-count').hidden",
+    "{ creator: d.querySelector('.ws-creator').textContent, submissions: d.querySelector('.ws-submissions').textContent, notices: d.querySelector('.ws-bell-count').textContent }",
+  )
+  assert.match(filled.creator, /小有名气/)
+  assert.match(filled.submissions, /北境设定集.*已上架/)
+  assert.equal(filled.notices, '1', 'the unread one counted on the 小喇叭')
 
   // Held again: back to 我的, the level is there at once (kept for the window) while the rest waits.
   held = new Promise(resolve => { release = resolve })
   await tab('browse')
   await until("document.querySelectorAll('.workshop-dialog .ws-tile').length === 2")
   await tab('mine')
-  await until("document.querySelector('.workshop-dialog .ws-profile')")
-  assert.ok(await page.evaluate("Boolean(document.querySelector('.workshop-dialog .ws-creator'))"), 'the level kept from before, at once')
-  assert.equal(await page.evaluate("document.querySelectorAll('.workshop-dialog .ws-loading').length"), 2, '投稿 and 通知 wait; the level does not')
+  const again = await once(
+    "d.querySelector('.ws-profile') && d.querySelectorAll('.ws-loading').length === 1",
+    "{ creator: Boolean(d.querySelector('.ws-creator')), loading: d.querySelectorAll('.ws-loading').length }",
+  )
+  assert.ok(again.creator, 'the level kept from before, at once')
+  assert.equal(again.loading, 1, '投稿 waits; the level does not')
   release()
 
   // 关注 while the backend holds: the author kept here at once; the backend's list, when it comes, drawn again.
   held = new Promise(resolve => { release = resolve })
   await tab('following')
-  await until("document.querySelectorAll('.workshop-dialog .ws-follow-chip').length === 1")
-  assert.match(await page.evaluate("document.querySelector('.workshop-dialog .ws-follow-chip').textContent"), /@someone$/)
+  const kept = await once("d.querySelectorAll('.ws-follow-chip').length === 1", "d.querySelector('.ws-follow-chip').textContent")
+  assert.match(kept, /@someone$/)
   release()
   await until("document.querySelectorAll('.workshop-dialog .ws-follow-chip').length === 2")
 })

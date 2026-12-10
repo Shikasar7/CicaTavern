@@ -86,9 +86,15 @@ export function barButtons(list, pluginOf) {
   ]
 }
 
+/** How long the chips stay out when the player puts a window away, before they go in behind their tab. */
+const CHIPS_PEEK_MS = 1600
+
 export function initCardScripts({ api, el, toast, getChat, frameContext, ownerContext, serverEvent, onPresetChanged, pluginOf = () => null }) {
   const bar = el('div', { class: 'script-bar', role: 'toolbar', 'aria-label': t`卡的脚本按钮`, hidden: true })
-  document.querySelector('#composer .composer-box')?.before(bar)
+  // With the quick replies over the input box: they fold away together (app.js quick area).
+  const home = document.querySelector('#quick-area-inner')
+  if (home) home.append(bar)
+  else document.querySelector('#composer .composer-box')?.before(bar)
   const title = el('h2', { class: 'script-window-title' })
   const body = el('div', { class: 'script-window-body' })
   // 放大 a docked window; 全屏 one whose script has a layer over the whole window (a galgame the player shrank).
@@ -110,22 +116,29 @@ export function initCardScripts({ api, el, toast, getChat, frameContext, ownerCo
     el('div', { class: 'script-window-tools' }, [
       autoSwitch,
       enlarge,
-      el('button', { type: 'button', class: 'btn small ghost', text: t`收起`, title: t`收起窗口，脚本还在运行；右下角留一个小按钮，点它或脚本的按钮都会再打开`, onclick: () => close() }),
+      el('button', { type: 'button', class: 'btn small ghost', text: t`收起`, title: t`收起窗口，脚本还在运行；屏幕边上留一个小标签，从那里或按脚本的按钮都会再打开`, onclick: () => close() }),
     ]),
   ])
   const panel = el('div', { class: 'script-window', role: 'dialog', 'aria-modal': 'true' }, [head, body])
   // Full over the app, the window has no head: this bar is the app's own way out, which no script can cover or take away.
   const fullBar = el('div', { class: 'script-full-bar', role: 'toolbar', 'aria-label': t`脚本全屏` }, [
     el('button', { type: 'button', class: 'btn small', text: t`缩小`, title: t`缩回右下角的小窗，脚本的界面还在`, onclick: () => shrink() }),
-    el('button', { type: 'button', class: 'btn small', text: t`收起`, title: t`收起窗口，脚本还在运行；右下角留一个小按钮`, onclick: () => close() }),
+    el('button', { type: 'button', class: 'btn small', text: t`收起`, title: t`收起窗口，脚本还在运行；屏幕边上留一个小标签`, onclick: () => close() }),
   ])
   const windowBox = el('div', { class: 'script-layer', 'aria-hidden': 'true' }, [panel, fullBar])
   // Not the click a drag of the docked panel ends with (it lands on the layer).
   let dragEnded = false
   windowBox.addEventListener('click', event => event.target === windowBox && !dragEnded && close())
-  // Where a window put away with something still on it comes back: a small chip for each, where the docked panel
-  // sits. A status bar has no button of its own to bring it back.
-  const chips = el('div', { class: 'script-chips', role: 'toolbar', 'aria-label': t`收起的脚本窗口`, hidden: true })
+  // Where a window put away with something still on it comes back: a small chip for each. A status bar has no button of
+  // its own to bring it back. The chips lie behind a slim tab at the edge of the screen (the player's ask, 2026-12-10:
+  // their names covered the story on a phone): pressed, they slide out; a press elsewhere puts them back.
+  const chipList = el('div', { class: 'script-chips-list', id: 'script-chips-list' })
+  const chipCount = el('span', { class: 'script-chips-count' })
+  const chipTab = el('button', { type: 'button', class: 'script-chips-tab', 'aria-controls': 'script-chips-list', onclick: () => setChipsOut(!chipsOut) }, [
+    el('span', { class: 'script-chips-chevron', 'aria-hidden': 'true', html: '<svg viewBox="0 0 20 20"><path d="M12 6l-4 4 4 4" /></svg>' }),
+    chipCount,
+  ])
+  const chips = el('div', { class: 'script-chips', role: 'toolbar', 'aria-label': t`收起的脚本窗口`, hidden: true }, [chipTab, chipList])
   document.body.append(windowBox, chips)
   const isOpen = () => windowBox.classList.contains('open')
   const isDocked = () => windowBox.classList.contains('docked')
@@ -306,26 +319,53 @@ export function initCardScripts({ api, el, toast, getChat, frameContext, ownerCo
   const fronts = new Map()
   let frontCount = 0
 
-  // The chips dragged to where they cover nothing (on a phone they sat over the 楼层 bar), kept on this device: a press
-  // that moves is a drag, not a press. Dragged back to the corner they follow the input box again.
+  let chipsOut = false
+  let peekTimer = 0
+  function setChipsOut(out) {
+    clearTimeout(peekTimer)
+    chipsOut = out
+    chips.classList.toggle('out', out)
+    chipList.inert = !out
+    const names = [...chipList.children].map(chip => chip.textContent).join(' / ')
+    const label = out ? t`收回屏幕边上` : t`收起的脚本窗口：${names}`
+    chipTab.setAttribute('aria-expanded', String(out))
+    chipTab.setAttribute('aria-label', label)
+    chipTab.title = out ? label : t`${label}；点一下展开，按住拖动可以换位置`
+  }
+  // A press elsewhere on the page; one in a frame (the story's) only takes the focus from the page.
+  document.addEventListener('pointerdown', event => chipsOut && !chips.contains(event.target) && setChipsOut(false), true)
+  window.addEventListener('blur', () => chipsOut && setChipsOut(false))
+  chips.addEventListener('pointerenter', () => clearTimeout(peekTimer))
+  chips.addEventListener('keydown', event => {
+    if (event.key !== 'Escape' || !chipsOut) return
+    event.stopPropagation()
+    setChipsOut(false)
+    chipTab.focus()
+  })
+
+  // The tab dragged along the edge, or to the other one, to where it covers nothing (on a phone it sat over the 楼层
+  // bar), kept on this device: a press that moves is a drag, not a press. Dragged back to where it started it follows
+  // the input box again. Kept as { side, y }; before the tab it was the chips' own { x, y }.
   const CHIPS_KEY = 'agentTavernScriptChips'
   let chipSpot = (() => {
     try {
       const kept = JSON.parse(localStorage.getItem(CHIPS_KEY) || 'null')
-      return kept && Number.isFinite(kept.x) && Number.isFinite(kept.y) ? kept : null
+      if (!kept || !Number.isFinite(kept.y)) return null
+      if (kept.side === 'left' || kept.side === 'right') return { side: kept.side, y: kept.y }
+      return Number.isFinite(kept.x) ? { side: kept.x + 60 < window.innerWidth / 2 ? 'left' : 'right', y: kept.y } : null
     } catch {
       return null
     }
   })()
-  /** Where `chipSpot` puts the chips, inside the window; → the spot as it was put. */
+  /** Where `chipSpot` puts the tab, inside the window, the chips opening toward its middle; → the spot as it was put. */
   function placeChips() {
     chips.classList.toggle('moved', Boolean(chipSpot))
+    chips.classList.toggle('left', chipSpot?.side === 'left')
+    const y = chipSpot ? Math.round(Math.min(Math.max(4, chipSpot.y), Math.max(4, window.innerHeight - chips.offsetHeight - 4))) : 0
+    chips.classList.toggle('down', Boolean(chipSpot) && y < window.innerHeight / 2)
     if (!chipSpot) return null
-    const x = Math.min(Math.max(4, chipSpot.x), Math.max(4, window.innerWidth - chips.offsetWidth - 4))
-    const y = Math.min(Math.max(4, chipSpot.y), Math.max(4, window.innerHeight - chips.offsetHeight - 4))
-    chips.style.setProperty('--chips-x', `${Math.round(x)}px`)
-    chips.style.setProperty('--chips-y', `${Math.round(y)}px`)
-    return { x, y }
+    chips.style.setProperty('--chips-y', `${y}px`)
+    return { side: chipSpot.side, y }
   }
   let chipDragged = false
   chips.addEventListener('pointerdown', event => {
@@ -334,25 +374,28 @@ export function initCardScripts({ api, el, toast, getChat, frameContext, ownerCo
     const from = { x: event.clientX, y: event.clientY }
     let dragging = false
     const move = moved => {
+      if (moved.pointerId !== event.pointerId) return
       // A finger moves a little in a tap: more room before it is a drag than for a mouse.
       if (!dragging && Math.hypot(moved.clientX - from.x, moved.clientY - from.y) < (event.pointerType === 'mouse' ? 6 : 12)) return
+      if (!dragging) setChipsOut(false)
       dragging = true
       chips.classList.add('dragging')
-      chipSpot = { x: box.left + moved.clientX - from.x, y: box.top + moved.clientY - from.y }
+      chipSpot = { side: moved.clientX < window.innerWidth / 2 ? 'left' : 'right', y: box.top + moved.clientY - from.y }
       chipSpot = placeChips()
     }
-    const end = () => {
+    const end = ended => {
+      if (ended.pointerId !== event.pointerId) return
       window.removeEventListener('pointermove', move)
       window.removeEventListener('pointerup', end)
       window.removeEventListener('pointercancel', end)
       chips.classList.remove('dragging')
       if (!dragging) return
-      // The press a drag ends with is not a press of the chip.
+      // The press a drag ends with is not a press of the tab or a chip.
       chipDragged = true
       setTimeout(() => { chipDragged = false }, 0)
-      // Back near the corner it started from: it follows the input box again.
+      // Back near where it started from: it follows the input box again.
       const home = window.innerHeight - (parseFloat(chips.style.getPropertyValue('--dock-bottom')) || 124)
-      if (chipSpot && window.innerWidth - (chipSpot.x + chips.offsetWidth) < 24 && Math.abs(chipSpot.y + chips.offsetHeight - home) < 32) {
+      if (chipSpot?.side === 'right' && Math.abs(chipSpot.y + chips.offsetHeight - home) < 32) {
         chipSpot = null
         placeChips()
       }
@@ -374,11 +417,11 @@ export function initCardScripts({ api, el, toast, getChat, frameContext, ownerCo
   /** A chip for each script the player put away while it still has something on it; pressed, it comes back docked. */
   function drawChips() {
     const put = [...frames.values()].filter(entry => entry.visible && entry.dismissed && entry.frame.dataset.script !== showing)
-    chips.replaceChildren(...put.map(entry => el('button', {
+    chipList.replaceChildren(...put.map(entry => el('button', {
       type: 'button',
       class: 'btn small script-chip',
       text: entry.label,
-      title: t`打开「${entry.label}」；按住拖动可以换位置`,
+      title: t`打开「${entry.label}」`,
       onclick: () => {
         setDismissed(entry, false)
         entry.declined = false
@@ -387,6 +430,8 @@ export function initCardScripts({ api, el, toast, getChat, frameContext, ownerCo
     })))
     // Not over the window while it is open: they come back when it is put away.
     chips.hidden = !put.length || isOpen()
+    chipCount.textContent = put.length > 1 ? String(put.length) : ''
+    setChipsOut(chipsOut && !chips.hidden)
     if (!chips.hidden) {
       placeDock()
       placeChips()
@@ -477,6 +522,10 @@ export function initCardScripts({ api, el, toast, getChat, frameContext, ownerCo
     const entry = showing ? frames.get(showing) : null
     if (entry) setDismissed(entry, true)
     putAway()
+    // Out for a moment, then in behind the tab: seen where it went.
+    if (!entry || chips.hidden) return
+    setChipsOut(true)
+    peekTimer = setTimeout(() => setChipsOut(false), CHIPS_PEEK_MS)
   }
   /** Full no more by the player's word: docked, and not full again by itself while that same layer stays. */
   function shrink() {

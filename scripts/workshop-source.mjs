@@ -19,7 +19,6 @@ import { createPublicKey } from 'node:crypto'
 import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
 import path from 'node:path'
-import { pathToFileURL } from 'node:url'
 import { parseCardFile } from '../server/cards.mjs'
 import { estimateTokens } from '../server/context.mjs'
 import { cleanPluginFile, scanPlugin } from '../server/plugins.mjs'
@@ -28,6 +27,7 @@ import { cardFileOfPack, packCodeRaw } from '../server/workshop/publish.mjs'
 import { modAsCard, modOfZip, modSummary } from '../server/workshop/mods.mjs'
 import { authorSigned, defaultZone, FORMAT, FORMAT_VERSION, isOfficial, keyPrint, maxFileOf, newKeyPair, scriptSigns, sha256, signHeader, VALID_DAYS, zoneMatchesRating } from '../server/workshop/format.mjs'
 import { msg } from '../server/i18n.mjs'
+import { runAsCommand } from './run-as-command.mjs'
 
 const SHARD_SIZE = 400
 
@@ -180,7 +180,9 @@ export function buildSource({ items, revoked = [], privateKeyPem, serial = 1, id
       tags: [],
       language: 'zh',
       createdAt: now.toISOString(),
-      updatedAt: now.toISOString(),
+      // When this version was passed (decide writes it), not when the listing was signed: signed again, every item had
+      // the same time and 最近更新 sorted nothing (the 5th listing, 2026-12-08). An items.json from before: its createdAt.
+      updatedAt: meta.updatedAt ?? meta.createdAt ?? now.toISOString(),
       serial: 1,
       ...rest,
       type,
@@ -328,7 +330,7 @@ async function main(args) {
   console.log('用法：keys <folder> | build <input> <output> --key <private.pem> [--serial N]')
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
+if (runAsCommand(import.meta.url)) {
   main(process.argv.slice(2)).catch(error => {
     console.error(error.message)
     process.exitCode = 1

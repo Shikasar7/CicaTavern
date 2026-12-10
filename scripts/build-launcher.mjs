@@ -12,7 +12,8 @@ import { existsSync } from 'node:fs'
 import { copyFile, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
-import { fileURLToPath, pathToFileURL } from 'node:url'
+import { fileURLToPath } from 'node:url'
+import { runAsCommand } from './run-as-command.mjs'
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 
@@ -63,7 +64,7 @@ export async function buildLauncher(root = ROOT, outFile = path.join(root, 'Cica
   }
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
+if (runAsCommand(import.meta.url)) {
   const args = process.argv.slice(2)
   const index = args.indexOf('--out')
   const out = await buildLauncher(ROOT, index >= 0 ? path.resolve(args[index + 1]) : undefined)

@@ -19,7 +19,7 @@
 
 - **不从网上加载代码。** 卡和插件里的脚本全部写进文件。`<script src="https://...">`、`import('https://...')`、把网上取来的文字当代码运行，官方工坊都不收。jQuery、lodash、Vue 这类常见库除外（按库名认）。
 - **不涉及真人。** 不用真人照片，不写真实存在的人。涉及真人的色情内容一律不收。
-- **18+ 的图**：不收无码内容。卡和文件包里的图，露出性器官的地方要用不透明的码盖住（半透明、细线不算）。**缩略图和预览图不能有裸露，18+ 也一样。** 角色外观不能像未成年人。
+- **18+ 的图**：不收无码内容。卡和文件包里的图，露出性器官的地方要用不透明的码盖住（半透明、细线不算）。打码用工具包里的 `mosaic/mosaic.html`（双击在浏览器里打开，不联网）。你没法替作者判断图里有什么：请作者用这个页面自己框、自己逐张看过再导出，不要自己去认图、替作者决定哪里该打码。**缩略图和预览图不能有裸露，18+ 也一样。** 角色外观不能像未成年人。
 - **只用存在的接口。** CicaTavern 对象见 [api/cicatavern.md](api/cicatavern.md)，酒馆助手的函数见 [api/tavern-helper.md](api/tavern-helper.md)（标着「不支持」的不要用），用法见 [tutorial/03](tutorial/03-卡片界面和状态栏.md)、[tutorial/05](tutorial/05-插件.md)；没写到的不要编。不确定就问作者，或者写成「没有这个接口时不报错」。
 - **会发消息、调用模型、联网的**，在交给作者时写清为什么需要，投稿时作者要逐项填理由。
 - **不超过上限**：每种作品的字段和上限见 [spec/](spec/README.md)（`node tools/cica-workshop.mjs schema <种类>` 打印 JSON Schema），另见 [RULES.md](RULES.md)。
@@ -35,7 +35,7 @@
 3. **检查**：`node tools/cica-workshop.mjs check <文件夹或文件> --json`。每条结果是 `{ code, level, where, message, fix }`：有 `error` 就照 `fix` 改，再查，直到没有 `error`；`warn` 多半有问题，看一下；`info` 是审核时人会看的地方，交给作者时转告。代码表见 [spec/checks.md](spec/checks.md)。和应用投稿前、工坊审核用的是同一份检查代码。装了 `quickjs-emscripten`（在工具旁边 `npm i quickjs-emscripten`）还会查卡里 MVU 变量规则。
 4. **打包**：`node tools/cica-workshop.mjs pack <文件夹>`：卡打成 `.cicapack`，mod 打成 `.cicamod`，插件等单文件作品打成一个 `.json`。`@file` 放进去，`files.json` 自动算，打完会再查一遍。
 5. **在应用里试**：check 没有 error 以后，导入 CicaTavern 看效果和报错。
-   - **mod** 只能试装到**从工坊装过的**那张卡上（「创意工坊 → 已安装 → 从文件装 mod…」）；作者自己导入的卡装不了。没有那张卡时，请作者先从工坊装上原卡再试。你自己试不了（没有工坊源、没有那张卡）就只跑 check 和 pack，把 `.cicamod` 交给作者去试。
+   - **mod** 只能试装到**从工坊装过的**那张卡上（「创意工坊 → 已安装 → 从文件装 mod…」）；作者自己导入的卡装不了。没有那张卡时，请作者先从工坊装上原卡再试。你自己试不了（没有工坊源、没有那张卡）就只跑 check 和 pack，把 `.cicamod` 交给作者去试。手写的 `.cicamod` 现在还不能直接投稿：应用只从「做成 mod…」投 mod，那是作者在应用里对卡做的改动，交给作者时要说清（见教程 06）。
    - 自己能跑 CicaTavern 的：导入，开一段对话看效果，再打开「检查这张卡」（卡的「⋯」里）看有没有「会出错」。
    - 跑不了的：把文件交给作者，请作者导入，把提示条和「设置 → 更多 → 错误日志」里的报错原样发回来，你再改。
    - 插件：装上后「设置 → 更多 → 插件」里列着应用读出来的「能做的事」。告诉作者你预期是哪几项，请他对一对；多出来的说明代码里用了你没想到的函数。
@@ -48,16 +48,17 @@
 | 角色卡 | `templates/card-basic` | [spec/card.md](spec/card.md) | [01](tutorial/01-第一张角色卡.md) | `#card-import`、`#card-edit`、`#card-check` |
 | 带素材的卡 | `templates/card-frame-ui`（带一张界面图） | [spec/cicapack.md](spec/cicapack.md) | [02](tutorial/02-带素材的卡（文件包）.md) | `#card-export-pack`、`#card-import-zip` |
 | 卡片界面 | `templates/card-frame-ui` | [api/cicatavern.md](api/cicatavern.md) | [03](tutorial/03-卡片界面和状态栏.md) | `#card-ui-frames`、`#card-ui-permissions`、`#card-ui-sheet` |
+| 游戏规则 | `templates/card-game-rules` | [spec/card.md](spec/card.md)（`data.extensions.cicatavern.game`） | [04](tutorial/04-游戏规则.md) | `#game-rules`、`#game-skill-adds`、`#game-skill-free` |
 | 插件 | `templates/plugin-panel` | [spec/plugin.md](spec/plugin.md) | [05](tutorial/05-插件.md) | `#plugins`、`#plugins-make`、`#card-script-buttons` |
-| mod | `templates/mod-basic` | [spec/mod.md](spec/mod.md) | | `#workshop-make-mod`、`#workshop-mod-file` |
-| 预设 | `templates/preset` | [spec/preset.md](spec/preset.md) | | `#preset-import` |
-| 正则集 | `templates/regex` | [spec/regex.md](spec/regex.md) | | `#regex-import-export` |
-| 世界书 | `templates/worldbook` | [spec/worldbook.md](spec/worldbook.md) | | `#book-import` |
-| 文风 | `templates/style` | [spec/style.md](spec/style.md) | | `#writing-style` |
-| 界面配色 | `templates/palette` | [spec/palette.md](spec/palette.md) | | `#theme-my-palettes` |
-| 状态栏外观 | `templates/look` | [spec/look.md](spec/look.md) | | `#status-bar-look-library` |
-| 题材包 | `templates/genre` | [spec/genre.md](spec/genre.md) | | `#game-packs` |
-| 投稿 | | [spec/item.md](spec/item.md)（投稿时填的信息） | [10](tutorial/10-投稿和更新.md) | `#workshop-publish`、`#workshop-adult` |
+| mod | `templates/mod-basic` | [spec/mod.md](spec/mod.md) | [06](tutorial/06-给工坊里的卡做%20mod.md) | `#workshop-make-mod`、`#workshop-mod-file` |
+| 预设 | `templates/preset` | [spec/preset.md](spec/preset.md) | [07](tutorial/07-预设、正则集、世界书、文风.md) | `#preset-import` |
+| 正则集 | `templates/regex` | [spec/regex.md](spec/regex.md) | [07](tutorial/07-预设、正则集、世界书、文风.md) | `#regex-import-export` |
+| 世界书 | `templates/worldbook` | [spec/worldbook.md](spec/worldbook.md) | [07](tutorial/07-预设、正则集、世界书、文风.md) | `#book-import` |
+| 文风 | `templates/style` | [spec/style.md](spec/style.md) | [07](tutorial/07-预设、正则集、世界书、文风.md) | `#writing-style` |
+| 界面配色 | `templates/palette` | [spec/palette.md](spec/palette.md) | [08](tutorial/08-界面配色和状态栏外观.md) | `#theme-my-palettes` |
+| 状态栏外观 | `templates/look` | [spec/look.md](spec/look.md) | [08](tutorial/08-界面配色和状态栏外观.md) | `#status-bar-look-library` |
+| 题材包 | `templates/genre` | [spec/genre.md](spec/genre.md) | [09](tutorial/09-题材包.md) | `#game-packs` |
+| 投稿 | | [spec/item.md](spec/item.md)（投稿时填的信息） | [10](tutorial/10-投稿和更新.md)（也讲发新版本、撤回、申诉、换设备） | `#workshop-publish`、`#workshop-update-withdraw`、`#workshop-account`、`#workshop-adult` |
 
 接口：[api/cicatavern.md](api/cicatavern.md)（CicaTavern 对象）、[api/tavern-helper.md](api/tavern-helper.md)（酒馆助手的函数，页面和服务器两边各支持哪些，要什么能力）。检查代码：[spec/checks.md](spec/checks.md)。
 
@@ -77,6 +78,8 @@
 
 **角色卡（JSON）**：SillyTavern 的 V2/V3 格式，`data.name` 必填。世界书在 `data.character_book.entries`，正则在 `data.extensions.regex_scripts`。导入时卡里已有同名的卡会问「更新还是另存」。
 
+**游戏规则**：在 `data.extensions.cicatavern.game`。`level` 是 `off` / `light` / `full`；`words` 改叫法；`start.skills`、`start.things` 是开局技能和物品；`skills` 给技能定种类（`strike`、`sweep`、`heal`……），`items` 给物品定用处，`foes` 是敌人图鉴。写法见 [tutorial/04](tutorial/04-游戏规则.md)。**卡已经在应用里时，重新导入（更新或另存）都沿用应用里的旧规则**：试新规则要先删掉旧卡再导入。敌人的图放 `foes/`，在 `cicatavern-pack.json` 里写 `"parts": ["foes"]` 和 `"foes": { "敌人名": "文件名" }`。
+
 **卡片界面代码（`@frame-ui`）**：
 
 - 写进卡自己的世界书里一个标题（`comment`）叫 `@frame-ui` 的条目，条目 `enabled: false`（模型就读不到）。太长可以拆成几条，标题都以 `@frame-ui` 开头，按顺序接起来。
@@ -93,13 +96,18 @@
 - `{ "format": "cicatavern-plugin", "version": 1, "name", "about", "scripts": [...], "pages": { "panel": { "title", "html" }, "settings": { "title", "html" } } }`。脚本和页面至少要有一样。
 - 每段脚本：`{ "type": "script", "id", "name", "enabled": true, "content": "代码", "info", "button": { "enabled": true, "buttons": [{ "name": "按钮名", "visible": true }] }, "data": {} }`。按钮写在 `button.buttons` 里，代码用 `eventOn(getButtonEvent('按钮名'), fn)` 听。
 - 上限：名字 40 字，`about` 1000 字，最多 10 段脚本，每个页面 50 万字，页面标题 30 字。
-- **能力不用写**：应用读代码认出它用了哪些函数（改变量、改消息、联网……）。只能用原名直接调用，拼出来的函数名认不出，运行时会被拦。联网只能连代码里写出完整地址的主机。
+- **能力不用写**：应用读代码认出它用了哪些函数（改变量、改消息、联网……）。只能用原名直接调用，拼出来的函数名认不出，运行时会被拦。联网只能连代码里写出完整地址的主机。**照字面找，注释和字符串也算**：注释里写 `fetch(` 会多列「连接网络」，自己的函数叫 `generate` 会多列「调用模型」。
 - 插件的脚本、面板、设置页之间传消息：`CicaTavern.plugin.post(数据)`、`CicaTavern.plugin.onMessage(fn)`。面板：`CicaTavern.panel.open()` / `close()` / `setTitle(文字)`。
 - 插件自己的数（卡里没有的）：`getVariables({ type: 'chat' })`、`insertOrAssignVariables({ 键: 值 }, { type: 'chat' })`，每段对话各存各的。
 - **卡的数值**（状态栏上显示的那些，比如金币、好感度；MVU 卡的 `stat_data`）见下面「故事的数值」。**往对话变量里写同名的键不会改到它们，会被丢掉。**
-- 面板在切换对话、插件更新时会重建，打开时读一次就好。脚本和面板里都能直接用 `eventOn`、`Mvu`。设置页不依赖对话，里面不要读卡的数值。
+- 脚本在打开对话约 0.8 秒后才起来，每次切换对话都重建：**起来时就当作对话刚打开**，不要等 `CHAT_CHANGED`。面板在切换对话、插件更新时会重建，打开时自己读一次。设置页不依赖对话，里面没有对话变量，也不要读卡的数值。脚本和面板里都能直接用 `eventOn`、`Mvu`。
+- 按钮只有脚本收得到（面板要靠脚本 `plugin.post` 转告）；**按钮在运行时改不了**，名字一开始就写进 `button.buttons`。
 - `eventOn`、`CicaTavern.plugin.*` 不算能做的事；只读变量也会列成「读写这段故事的状态数值」。
-- `insertOrAssignVariables` 是深层合并：只改你给的键，别的留着。
+- `insertOrAssignVariables` 是深层合并：只改你给的键，别的留着。`getVariables({ type: 'chat' })` 读出来也带着卡的数值：插件的东西放在自己起名的一个键下面。不要写 `type: 'global'`（会让所有对话的卡界面先关掉脚本）。
+- `localStorage`：插件的所有小窗共用一份，不分对话，重启还在，卸载时删掉，最多 50 万字。存设置用它，每段对话的东西存对话变量。
+- **给模型加指示**：`injectPrompts([{ id, position: 'in_chat', depth: 0, role: 'system', content }], { once: true })`。注入的话放进这一轮玩家的消息里（包在 `<卡脚本提示>` 里），存在这段对话里。`once` 只跟下一个新的一轮。关掉或卸载插件时会清掉它的注入；仍然建议用 `once`，要每轮都带的就在每轮写完（`GENERATION_ENDED`）再注入一次；正在写回复时注入的 `once` 会随这一轮一起删掉，先存着等写完再注入。
+- **调模型**：`generate` / `generateRaw` 只返回文字，不写进对话。要开着对话、没在写回复，同一时间一个，每分钟最多 10 次；第一次会问玩家同不同意。失败会抛错，要 `try/catch`，不要自动重试。
+- 页面里 `alert` / `confirm` 不弹（`confirm` 返回 `false`），不能下载文件，`navigator.clipboard` 不能用；复制用 `textarea.select()` + `document.execCommand('copy')`。
 
 **故事的数值**（卡片界面、卡脚本、插件都一样）：
 
@@ -116,5 +124,6 @@
 - 变了就知道：`eventOn(Mvu.events.VARIABLE_UPDATE_ENDED, fn)`。回复写完、玩家在「状态」里改、切换回复、卡或插件自己改，都会触发。不用定时去读。
 - 卡用什么名字存，问作者，或者让作者打开右栏「状态」看一眼。不同的卡叫法不同（金币、银两、灵石……），插件可以在设置页里让玩家填名字。
 - 其他事件：`tavern_events.MESSAGE_RECEIVED`（收到回复）、`MESSAGE_SENT`、`MESSAGE_EDITED`、`MESSAGE_SWIPED`、`MESSAGE_DELETED`、`CHAT_CHANGED`、`GENERATION_STARTED`、`GENERATION_ENDED`。
-- 页面的背景色和文字颜色要自己写，应用不会把配色传进去。
+- 小窗的背景是透明的，文字是应用当前主题的正文颜色（玩家换主题时跟着变）。插件面板照这个来，其他颜色用 `color-mix(in srgb, currentColor …%, transparent)` 混出来；要用自己的配色，就背景和文字颜色一起写。不要靠 `prefers-color-scheme` 判断深浅（它跟系统，不跟应用）。
+- 面板按 240 px 宽排版。小窗跟内容一样高，外面的面板框才滚，所以 `position: sticky` 没用：长列表放进自己按 px 定高的滚动区（配上滚动条颜色），主按钮放在列表上面或紧跟着它。
 - 装上后先关着，作者在「设置 → 更多 → 插件」里看过它能做什么，自己打开。

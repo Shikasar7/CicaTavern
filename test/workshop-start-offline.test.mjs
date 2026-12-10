@@ -41,11 +41,12 @@ test('启动时检查下架 off, nothing installed: opening the app reaches no s
   await app.store.saveSettings({ privacyNotice: 1 })
   const page = await openPage(`http://127.0.0.1:${listening.address().port}/?mute`)
   t.after(() => page.close())
+  // The app started (openPage waits for that); a while longer, to see that nothing is reached meanwhile either.
   await new Promise(resolve => setTimeout(resolve, 5000))
   assert.deepEqual(reached, [], 'the start connected to nothing')
 
-  // The window opened: now the source is read (and the backend asked).
-  await page.evaluate("document.querySelectorAll('dialog[open]').forEach(d => d.close()); document.getElementById('workshop-open').click()")
-  await new Promise(resolve => setTimeout(resolve, 3000))
+  // The window opened: now the source is read (and the backend asked). Waited for, never a set time.
+  await page.click('#workshop-open')
+  for (const end = Date.now() + 45000; !reached.some(url => url.startsWith('/source/')) && Date.now() < end;) await new Promise(resolve => setTimeout(resolve, 100))
   assert.ok(reached.some(url => url.startsWith('/source/')), `the window reads the source: ${reached.join(' ')}`)
 })

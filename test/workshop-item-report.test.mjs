@@ -119,43 +119,31 @@ test('条目举报 in the page: 举报 on an item\'s page, one reason required, 
   const { root, backend } = await world(t)
   const page = await openPage(`${root}/?mute`)
   t.after(() => page.close())
-  const until = async (expression, ms = 45000) => { // GitHub's builders are slow
-    const end = Date.now() + ms
-    for (;;) {
-      const value = await page.evaluate(expression).catch(() => null)
-      if (value) return value
-      if (Date.now() > end) throw new Error(`timed out: ${expression}`)
-      await new Promise(resolve => setTimeout(resolve, 200))
-    }
-  }
-  await new Promise(resolve => setTimeout(resolve, 2500))
-  await page.evaluate("document.querySelectorAll('dialog[open]').forEach(d => d.close()); document.getElementById('workshop-open').click()")
-  await until("[...document.querySelectorAll('.workshop-dialog .ws-tile')].some(tile => tile.textContent.includes('雁回关'))")
-  await page.evaluate("[...document.querySelectorAll('.workshop-dialog .ws-tile')].find(tile => tile.textContent.includes('雁回关')).click()")
-  await until("document.querySelector('.workshop-dialog .ws-report-item')")
-  await page.evaluate("document.querySelector('.workshop-dialog .ws-report-item').click()")
-  await until("document.querySelector('dialog.ws-report[open]')")
-  const reasons = await page.evaluate("[...document.querySelectorAll('dialog.ws-report [role=radiogroup] label')].map(label => [label.querySelector('input').value, label.textContent])")
-  assert.deepEqual(reasons, [['repost', '搬运或侵权'], ['rating', '分级不对'], ['explicit', '无码或露骨的图片'], ['real-person', '涉及真人'], ['script', '恶意脚本'], ['other', '其他']])
-  assert.equal(await page.evaluate("document.querySelector('dialog.ws-report textarea').maxLength"), 500)
-  assert.match(await page.evaluate("document.querySelector('dialog.ws-report h2').textContent"), /举报「雁回关」/)
+  // Each step waits for what it needs and clicks in the same go as it finds, never after a set time (GitHub's builders
+  // are slow).
+  const { until, click, clickWhen, once } = page
+  await click('#workshop-open')
+  await clickWhen("[...document.querySelectorAll('.workshop-dialog .ws-tile')].find(tile => tile.textContent.includes('雁回关'))")
+  await click('.workshop-dialog .ws-report-item')
+  const report = await once("document.querySelector('dialog.ws-report[open]')", "{ reasons: [...document.querySelectorAll('dialog.ws-report [role=radiogroup] label')].map(label => [label.querySelector('input').value, label.textContent]), maxLength: document.querySelector('dialog.ws-report textarea').maxLength, title: document.querySelector('dialog.ws-report h2').textContent }")
+  assert.deepEqual(report.reasons, [['repost', '搬运或侵权'], ['rating', '分级不对'], ['explicit', '无码或露骨的图片'], ['real-person', '涉及真人'], ['script', '恶意脚本'], ['other', '其他']])
+  assert.equal(report.maxLength, 500)
+  assert.match(report.title, /举报「雁回关」/)
   // 提交 with no reason: nothing sent, the dialog stays, the page says to pick one.
-  const send = "[...document.querySelectorAll('dialog.ws-report button')].find(b => b.textContent === '提交').click()"
-  await page.evaluate(send)
+  const send = "[...document.querySelectorAll('dialog.ws-report button')].find(b => b.textContent === '提交')"
+  await clickWhen(send)
   await until("document.getElementById('toast')?.textContent.includes('先选一个举报原因')")
   assert.equal(reportsSent(backend).length, 0)
   assert.ok(await page.evaluate("Boolean(document.querySelector('dialog.ws-report[open]'))"))
   await page.evaluate("document.querySelector('dialog.ws-report input[value=explicit]').click(); document.querySelector('dialog.ws-report textarea').value = '第二张预览图没打码'")
-  await page.evaluate(send)
+  await clickWhen(send)
   await until("document.getElementById('toast')?.textContent.includes('收到了，我们会尽快看')")
   assert.deepEqual(reportsSent(backend).map(hit => [hit.path, hit.body]), [['/v1/items/someone.yanhuiguan/report', { reason: 'explicit', note: '第二张预览图没打码' }]])
   await until("!document.querySelector('dialog.ws-report')") // closed and gone (its close event removes it)
   // A third-party item's page has no 举报.
-  await page.evaluate("document.querySelector('.workshop-dialog .ws-back')?.click()")
-  await until("[...document.querySelectorAll('.workshop-dialog .ws-tile')].some(tile => tile.textContent.includes('机关城'))")
-  await page.evaluate("[...document.querySelectorAll('.workshop-dialog .ws-tile')].find(tile => tile.textContent.includes('机关城')).click()")
-  await until("document.querySelector('.workshop-dialog .ws-hero-title')?.textContent === '机关城'")
-  assert.equal(await page.evaluate("document.querySelector('.workshop-dialog .ws-report-item')"), null)
+  await click('.workshop-dialog .ws-back')
+  await clickWhen("[...document.querySelectorAll('.workshop-dialog .ws-tile')].find(tile => tile.textContent.includes('机关城'))")
+  assert.equal(await once("document.querySelector('.workshop-dialog .ws-hero-title')?.textContent === '机关城'", "Boolean(document.querySelector('.workshop-dialog .ws-report-item'))"), false)
 })
 
 test('发布 in the page: the pictures\' rule under the pictures follows the rating; the 18+ 投稿说明 has the new lines (in a browser)', { skip: !browserPath() && 'no Chrome or Edge here' }, async t => {
@@ -164,20 +152,12 @@ test('发布 in the page: the pictures\' rule under the pictures follows the rat
   assert.ok(card?.id, JSON.stringify(card))
   const page = await openPage(`${root}/?mute`)
   t.after(() => page.close())
-  const until = async (expression, ms = 45000) => { // GitHub's builders are slow
-    const end = Date.now() + ms
-    for (;;) {
-      const value = await page.evaluate(expression).catch(() => null)
-      if (value) return value
-      if (Date.now() > end) throw new Error(`timed out: ${expression}`)
-      await new Promise(resolve => setTimeout(resolve, 200))
-    }
-  }
-  await new Promise(resolve => setTimeout(resolve, 2500))
-  await page.evaluate(`document.querySelectorAll('dialog[open]').forEach(d => d.close()); dispatchEvent(new CustomEvent('cicatavern:publish', { detail: { type: 'card', localId: ${JSON.stringify(card.id)} } }))`)
-  const next = "[...document.querySelectorAll('.ws-publish .ws-actions button')].find(b => b.textContent === '下一步').click()"
-  await until("[...document.querySelectorAll('.ws-publish .ws-actions button')].some(b => b.textContent === '下一步')")
-  await page.evaluate(next)
+  // Each step waits for what it needs and clicks in the same go as it finds, never after a set time (GitHub's builders
+  // are slow).
+  const { until, clickWhen, once } = page
+  await page.evaluate(`dispatchEvent(new CustomEvent('cicatavern:publish', { detail: { type: 'card', localId: ${JSON.stringify(card.id)} } }))`)
+  const next = "[...document.querySelectorAll('.ws-publish .ws-actions button')].find(b => b.textContent === '下一步')"
+  await clickWhen(next)
   await until("document.querySelector('.ws-publish input[name=rating]')")
   const hint = "[...document.querySelectorAll('.ws-publish .ws-form .hint')].map(p => p.textContent).find(text => text.startsWith('缩略图和预览图'))"
   assert.equal(await page.evaluate(hint), '缩略图和预览图按全年龄的标准：15+ 的作品也一样。', 'no rating yet: as it was')
@@ -199,9 +179,8 @@ test('发布 in the page: the pictures\' rule under the pictures follows the rat
     document.querySelector('.ws-publish input[name=zone]').click()
     for (const key of ['repost', 'remix', 'credit']) document.querySelector('.ws-publish input[name=terms-' + key + '][value=yes]').click()
   })()`)
-  await page.evaluate(next)
-  await until("[...document.querySelectorAll('.ws-publish h3')].some(h => h.textContent === '成人投稿说明（逐条勾选）')")
-  const lines = await page.evaluate("[...[...document.querySelectorAll('.ws-publish .ws-block')].find(block => block.querySelector('h3')?.textContent === '成人投稿说明（逐条勾选）').querySelectorAll('label.check-row')].map(label => label.textContent)")
+  await clickWhen(next)
+  const lines = await once("[...document.querySelectorAll('.ws-publish h3')].some(h => h.textContent === '成人投稿说明（逐条勾选）')", "[...[...document.querySelectorAll('.ws-publish .ws-block')].find(block => block.querySelector('h3')?.textContent === '成人投稿说明（逐条勾选）').querySelectorAll('label.check-row')].map(label => label.textContent)")
   for (const line of ['禁止上传无码内容，以及任何涉及真人的色情内容。', '缩略图和预览图不能有裸露（18+ 作品也一样）。', '卡和文件包里的图露出性器官的地方必须已经打码，用不透明的码盖住，不能是半透明或细线。', '作品里的角色都是成年人，外观也是成年人；不含真实存在的人。']) assert.ok(lines.includes(line), `${line} in ${JSON.stringify(lines)}`)
   assert.ok(!lines.some(line => line.startsWith('封面图、预览图和卡里的图')), 'the old line is gone')
 })

@@ -273,3 +273,20 @@ test("a frame told of the chat again: a floor sent without its variables (over t
   assert.equal(read("getVariables({ type: 'message', message_id: 2 }).stat_data.好感"), 5, 'its own variables, not emptied')
   assert.equal(read("getVariables({ type: 'message', message_id: 4 }).stat_data.好感"), 6)
 })
+
+test('隐藏楼层: a hidden floor is is_hidden to getChatMessages and is_system in SillyTavern\'s chat, as there', () => {
+  const host = { postMessage() {} }
+  const context = frameWindow()
+  Object.assign(context, { parent: host, top: host, addEventListener() {} })
+  const messages = [
+    { message_id: 0, name: 'x', role: 'assistant', message: '开场' },
+    { message_id: 1, name: '你', role: 'user', message: '藏起来的话', hidden: true },
+    { message_id: 2, name: 'x', role: 'assistant', message: '藏起来的回复', hidden: true },
+    { message_id: 3, name: '你', role: 'user', message: '留着的话' },
+  ]
+  const tag = frameShim({ names: { user: '你', char: 'x' }, frame: 'f1', vars: { latest: {} }, viewport: { height: 800, width: 1200 }, events: {}, messages, lastId: 3 })
+  vm.runInContext(tag.replace(/^<script>/, '').replace(/<\\?\/script>$/, ''), context, { timeout: 5000 })
+  const read = code => JSON.parse(vm.runInContext(`JSON.stringify(${code})`, context))
+  assert.deepEqual(read("getChatMessages('0-3').map(m => m.is_hidden)"), [false, true, true, false])
+  assert.deepEqual(read('SillyTavern.getContext().chat.map(m => m.is_system)'), [false, true, true, false])
+})

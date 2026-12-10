@@ -14,7 +14,8 @@ import { PALETTE_FORMAT, PALETTE_PICTURE_MAX } from '../palettes.mjs'
 import { MOD_FIELDS, MOD_FORMAT, MOD_LIMITS, MOD_PARTS } from './mods.mjs'
 import { FILES_LIST, ITEM_LIMITS, MAX_PREVIEWS } from './publish.mjs'
 import { PACK_FORMAT, PACK_MANIFEST, PARTS } from '../card-pack.mjs'
-import { MAX_FILE, MAX_PACK_FILE, MAX_PICTURE, OFFICIAL_MAX_PACK_FILE, RATINGS, TYPES, ZONES } from './format.mjs'
+import { MAX_STYLES, MAX_STYLE_SAMPLES, STYLE_ID, STYLE_NAME_MAX, STYLE_NOTE_MAX, STYLE_VAR_MAX } from '../../web/shared/art-styles.js'
+import { MAX_FILE, MAX_PACK_FILE, MAX_PICTURE, OFFICIAL_MAX_PACK_FILE, RATINGS, TYPES, UPLOAD_MAX_PACK_FILE, ZONES } from './format.mjs'
 
 const MB = 1024 * 1024
 const str = (about, more = {}) => ({ type: 'string', about, ...more })
@@ -24,6 +25,17 @@ const obj = (about, props, more = {}) => ({ type: 'object', about, props, ...mor
 const list = (about, items, more = {}) => ({ type: 'array', about, items, ...more })
 const need = field => ({ ...field, required: true })
 const DATA_URL = '^data:image/(png|jpeg|webp);base64,'
+// 卡的画风 (plans/37): the styles a pack (or a 画风包 mod) declares, and what picks one.
+const artStyle = obj('一种画风', {
+  id: need(str('画风的 id：小写字母或数字开头，字母、数字、_、-，最多 24 个', { pattern: STYLE_ID.source })),
+  name: str('给玩家看的名字（换画风、立绘页的开关上显示）', { max: STYLE_NAME_MAX }),
+  note: str('一句说明', { max: STYLE_NOTE_MAX }),
+  samples: list('例图：界面图（images）的名字，换画风时和 CicaTavern.assetIndex().styles 里给出地址', str('界面图名'), { max: MAX_STYLE_SAMPLES }),
+})
+const styleFields = {
+  styleVar: str('选画风的变量路径，比如「设定.画风」：值写画风的 id 或名字，变了就整张卡换过去（应用按变量取图，不进提示词）', { max: STYLE_VAR_MAX }),
+  styles: list('卡有哪几种画风（带了 sprites、cgs 或 images 时一起带上）；第一种是默认画风，它的图就是原来的位置（写在 file、pictures，别再写进 styles），其余画风的图挂在每张图的 styles 里', artStyle, { max: MAX_STYLES }),
+}
 const ITEM_ID = '^[a-z0-9][a-z0-9-]{1,31}\\.[a-z0-9-]{1,48}$'
 
 // The oldest CicaTavern each kind works with in the workshop (what a spec page says it is for; the kit's tool and pages
@@ -35,6 +47,7 @@ export const LIMITS = Object.freeze({
   file: MAX_FILE,
   pack: MAX_PACK_FILE,
   officialPack: OFFICIAL_MAX_PACK_FILE,
+  uploadPack: UPLOAD_MAX_PACK_FILE,
   picture: MAX_PICTURE,
   previews: MAX_PREVIEWS,
   packFiles: 4000,
@@ -116,7 +129,7 @@ export const FIELDS = Object.freeze({
   cicapack: {
     title: '文件包（带素材的卡）',
     since: WORKSHOP_SINCE,
-    file: `.cicapack：一个 zip。投到工坊的服务器最大 ${MAX_PACK_FILE / MB} MB，官方源最大 ${OFFICIAL_MAX_PACK_FILE / MB} MB；最多 ${LIMITS.packFiles} 个文件，单张图最大 ${LIMITS.packPicture / MB} MB`,
+    file: `.cicapack：一个 zip。投到官方工坊最大 ${UPLOAD_MAX_PACK_FILE / MB} MB（在线提交和「只导出文件」一样），第三方源最大 ${MAX_PACK_FILE / MB} MB；最多 ${LIMITS.packFiles} 个文件，单张图最大 ${LIMITS.packPicture / MB} MB`,
     about: `zip 里有：card.png 或 card.json（卡本身）、${PACK_MANIFEST}（清单：带了哪些部分）、${FILES_LIST}（每个文件的大小和 SHA-256），以及各部分的图（roster/、sprites/、scenes/、cgs/、stickers/、foes/、skills/、look/、images/）。${FILES_LIST} 由 pack 命令计算，不要手写。`,
     root: obj(PACK_MANIFEST, {
       format: need(str(`写 ${PACK_FORMAT}`, { const: PACK_FORMAT })),
@@ -124,14 +137,29 @@ export const FIELDS = Object.freeze({
       name: str('卡名'),
       card: str('卡的文件：card.png 或 card.json', { enum: ['card.png', 'card.json'] }),
       parts: list('带了哪些部分', str('部分', { enum: [...PARTS] })),
-      sprites: obj('立绘和表情（parts 里有 sprites 时）', {}),
+      sprites: obj('立绘和表情（parts 里有 sprites 时）；每张图的记录可以有 styles：{ 画风id: { file, live? } }，是同一张图的别的画风', {}),
       scenes: list('场景图（parts 里有 scenes 时）', obj('一张场景图', {})),
-      cgs: list('CG 分组（parts 里有 cgs 时）', obj('一组 CG', {})),
+      cgs: list('CG 分组（parts 里有 cgs 时）；一组可以有 styles：{ 画风id: [文件名…] }，是这组的别的画风', obj('一组 CG', {
+        when: obj('出现条件（3.1.0 起）：满足时才把这组列给模型。写法同剧本出口的 needs', {
+          vars: list('变量条件，全部满足才算（最多 4 条）', obj('一条变量条件', {
+            path: str('变量路径，如 主角.出身'),
+            op: str('比较', { enum: ['>=', '>', '<=', '<', '=', '!='] }),
+            value: str('比较的值（数字或文字）'),
+          })),
+          plot: str('这个剧本（剧本的 id）正在跑时才列；seen、unseen 说的是这个剧本里的幕'),
+          seen: str('剧本里走过这一幕（幕的 id）之后才列'),
+          unseen: str('剧本走到这一幕（幕的 id）之前才列'),
+        }),
+        keys: list('关键词（3.1.0 起，最多 12 个）：最近两轮或玩家这一轮的话里提到其中一个才列，并排在前面', str('一个词，最多 20 字')),
+      })),
       images: obj('界面图：名字 → 文件名（parts 里有 images 时）；卡片界面用 CicaTavern.assetUrl({ image }) 取', {}),
+      ...styleFields,
     }),
     notes: [
       '最方便的做法：在 CicaTavern 里把卡做好，用「导出角色卡 → 带上图片和设置」导出，再照这个清单改。',
       'files.json 列出包里每个文件；多一个、少一个或者指纹对不上，都装不上。',
+      '几种画风（plans/37）：sprites.<人物id> 写 { file, styles: { aurora: { file } } }，outfits、expressions 里的每张图也一样；cgs 里一组写 { name, pictures: [...], styles: { aurora: [...] } }。某种画风没有的图，玩家看到的是默认画风那张。立绘页每人一个画风开关，聊天页 ⋯ 里有「换画风…」。',
+      '只带别的画风的图（画风包）：立绘记录不写 file、只写 styles，CG 组不写 pictures、只写 styles，就只给卡里已有的那张图、那组 CG 补上这种画风；卡里没有的跳过。原卡没声明过 styles 的，应用在前面补一种「原来的画风」（id 是 default），就是卡原来的图；想自己给它起名，就把它写在 styles 的第一个，比如 [{ id: "ink", name: "水墨" }, { id: "aurora", name: "极光" }]。以后原卡更新时声明了自己的画风，就换成原卡写的。',
     ],
   },
   mod: {
@@ -155,11 +183,12 @@ export const FIELDS = Object.freeze({
       openings: obj('开场', { add: list('加的开场白', str('开场白'), { max: MOD_LIMITS.openings }) }),
       fields: obj(`改几段文字：${Object.keys(MOD_FIELDS).join('、')}，每段 { append } 或 { replace }`, Object.fromEntries(Object.keys(MOD_FIELDS).map(name => [name, obj(name, { append: str('接在后面', { max: MOD_LIMITS.field }), replace: str('整段换掉', { max: MOD_LIMITS.field }) })]))),
       statusBar: obj('换掉卡的状态栏（整个）', {}),
-      pack: obj('带的图和规则（文件包清单的格式）', { parts: list('带了哪些部分', str('部分', { enum: [...MOD_PARTS] })) }),
+      pack: obj('带的图和规则（文件包清单的格式）', { parts: list('带了哪些部分', str('部分', { enum: [...MOD_PARTS] })), ...styleFields }),
     }),
     notes: ['要替换、关掉的条目按 uid 找，标题也写上：对不上的会跳过，不会猜。', '做 mod 要原卡的许可允许改编，且原作者没有关掉「接受 mod」。', '在本机试：pack 打成 .cicamod，在 CicaTavern 的「创意工坊 → 已安装 → 从文件装 mod…」装到它写的那张卡上；装上的标「本地 · 未审核」，再装一次就替换。',
       '只能试装到**从工坊装过的**那张卡上（手动导入、和工坊审核版一模一样的卡也算）；作者自己导入、和审核版不一样的卡装不了（在本机改过的工坊卡可以，装的时候会先问要不要覆盖改动）。没有那张卡时，先请作者从工坊装上原卡。',
-      'agent 自己试不了的时候（没有工坊源、没有那张卡），只跑 check 和 pack，把 .cicamod 交给作者去试。'],
+      'agent 自己试不了的时候（没有工坊源、没有那张卡），只跑 check 和 pack，把 .cicamod 交给作者去试。',
+      '画风包 mod：pack 的 parts 写 sprites 或 cgs，styles 声明这种画风，图只写在 styles 里（见 cicapack 的说明）。原卡已经有几种画风的，只声明新加的那种就行；原卡没声明过的，应用把卡原来的图列成第一种「原来的画风」，也可以自己在 styles 的第一个写上它的 id 和名字；关掉 mod 时这种画风和它的图一起拿掉。'],
   },
   plugin: {
     title: '插件',

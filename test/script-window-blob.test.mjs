@@ -33,11 +33,9 @@ test('a script whose blob: address does not load runs from the page instead, onc
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
   const view = await openPage(`http://127.0.0.1:${server.address().port}/`)
   try {
-    let logs = {}
-    for (const till = Date.now() + 20000; !(logs.one && logs.two); await new Promise(resolve => setTimeout(resolve, 100))) {
-      assert.ok(Date.now() < till, `the frames did not report: ${JSON.stringify(logs)}`)
-      logs = JSON.parse((await view.evaluate('JSON.stringify(window.logs)').catch(() => null)) ?? '{}')
-    }
+    const logs = await view.once('window.logs && window.logs.one && window.logs.two', 'window.logs', 20000).catch(async error => {
+      throw new Error(`the frames did not report: ${await view.evaluate('JSON.stringify(window.logs)').catch(() => null)} (${error.message})`)
+    })
     // The window of one script: it ran, once.
     assert.deepEqual(logs.one, ['solo:id-solo'])
     // The window of two: each ran once, as itself, its timer too.

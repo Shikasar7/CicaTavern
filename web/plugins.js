@@ -124,7 +124,11 @@ export function initPlugins({ api, el, toast, guard, getPlugins, getChat, frameC
     if (!dialog.open) dialog.showModal()
   }
 
-  /** One plugin's row: its switch, badges, what it may do, its buttons. */
+  // The rows fold to their head (switch, name, badges) by default (the player's ask, 2026-12-08: long descriptions folded,
+  // only the name shown); which are open is kept while the page is open, not saved.
+  const openRows = new Set()
+
+  /** One plugin's row: its switch, name and badges on its head; what it says, may do and its buttons folded under it. */
   function row(plugin) {
     const uses = PLUGIN_USES()
     const box = el('input', { type: 'checkbox', class: 'switch', checked: pluginRunnable(plugin), 'aria-label': plugin.name })
@@ -146,11 +150,24 @@ export function initPlugins({ api, el, toast, guard, getPlugins, getChat, frameC
       el('span', { class: 'chip quiet', text: plugin.from === 'workshop' ? t`来自工坊` : t`来自文件` }),
     ].filter(Boolean)
     const may = (plugin.uses ?? []).filter(code => code !== 'remote')
-    return el('li', { class: `plugin${pluginRunnable(plugin) ? ' on' : ''}` }, [
-      el('div', { class: 'plugin-head' }, [
-        el('label', { class: 'pscript-head' }, [box, el('span', { class: 'pscript-name', text: plugin.name })]),
-        ...badges,
-      ]),
+    const open = openRows.has(plugin.id)
+    const bodyId = `plugin-fold-${plugin.id}`
+    const toggle = el('button', { type: 'button', class: 'plugin-fold-toggle', 'aria-expanded': open ? 'true' : 'false', 'aria-controls': bodyId }, [el('span', { class: 'pscript-name', text: plugin.name }), ...badges])
+    const item = el('li', { class: `plugin plugin-fold${pluginRunnable(plugin) ? ' on' : ''}${open ? ' open' : ''}` })
+    const flip = () => {
+      const now = !item.classList.contains('open')
+      item.classList.toggle('open', now)
+      toggle.setAttribute('aria-expanded', now ? 'true' : 'false')
+      fold.inert = !now
+      if (now) openRows.add(plugin.id)
+      else openRows.delete(plugin.id)
+    }
+    // Its switch does only its own thing; anywhere else on the head opens or folds it.
+    const head = el('div', { class: 'plugin-head', onclick: event => { if (!event.target.closest?.('.switch')) flip() } }, [
+      box, toggle,
+      el('span', { class: 'plugin-fold-chevron', 'aria-hidden': 'true', html: '<svg viewBox="0 0 20 20"><path d="m6 8 4 4 4-4"/></svg>' }),
+    ])
+    const fold = el('div', { class: 'plugin-fold-body', id: bodyId }, [el('div', { class: 'plugin-fold-inner' }, [
       plugin.about ? el('p', { class: 'hint plugin-about', text: plugin.about }) : null,
       // From the workshop: what it writes into a chat is held until trusted, for this file (专门复核 W1).
       plugin.workshopPrint ? workshopTrustRow(el, `plugin:${plugin.id}`, plugin.workshopPrint, undefined, { plugin: true, unreviewed: plugin.unreviewed === true, name: plugin.name }) : null,
@@ -184,7 +201,10 @@ export function initPlugins({ api, el, toast, guard, getPlugins, getChat, frameC
           toast(t`已卸载「${plugin.name}」`)
         }) }),
       ].filter(Boolean)),
-    ].filter(Boolean))
+    ].filter(Boolean))])
+    fold.inert = !open
+    item.append(head, fold)
+    return item
   }
 
   async function renderList() {

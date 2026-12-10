@@ -1174,6 +1174,8 @@ export function chatView(chat) {
       media: node.media?.images?.length ? node.media : undefined,
       // 换衣服: the player's own change here (wear.mjs), for the 立绘 on the stage.
       wear: node.wear ?? undefined,
+      // 换画风 (plans/37): the player's own choice of the card's styles here ('*' the whole card, an entry id one person).
+      artStyle: node.artStyle ?? undefined,
       // Brought in from SillyTavern (importSillyTavern): no model of ours wrote it.
       imported: node.imported || undefined,
       // 读小说: which of the book's chapters (0 on) this reply is.
@@ -1217,6 +1219,8 @@ export function chatView(chat) {
     // A fight in any branch, not only the one shown: the start cannot change after it (engine.mjs setStart).
     ...(Object.values(chat.nodes ?? {}).some(node => node?.battle) ? { fought: true } : {}),
     presetName: chat.presetName ?? null,
+    // 隐藏楼层: the 只留最近 N 层 last used here (the panel opens on it); null, never.
+    hideKeep: chat.hideKeep ?? null,
     // null: a chat from before 你的角色 and 文风 were lists, on their first item.
     personaId: chat.personaId ?? null,
     styleId: chat.styleId ?? null,

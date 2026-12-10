@@ -1,0 +1,442 @@
+// 多端同步 (plans/36): a document as parts, and two versions of it merged part by part against the version both had
+// at the last sync (the base, kept as hashes only). Pure functions; the rest of server/sync/ reads and writes files.
+//
+// A part is a leaf of the document: a top-level field, an element of a top-level array (by its id, or by its content
+// when it has none), a member of a list of strings, and, where the kind says so, one level deeper (a chat's nodes, a
+// card's own world book and its entries). Each container has a marker part saying what it is and the order of what it
+// holds: markers never conflict, the order is the primary side's with what only the other side has after it.
+// A file of the item (a picture, a script) is a part too: its key ['f:<rel>'], its value the file's hash.
+import { createHash } from 'node:crypto'
+
+const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value)
+
+/** JSON with every object's keys sorted: the same value gives the same text on every device. */
+export function canonical(value) {
+  if (Array.isArray(value)) return `[${value.map(item => canonical(item === undefined ? null : item)).join(',')}]`
+  if (isRecord(value)) return `{${Object.keys(value).sort().filter(key => value[key] !== undefined).map(key => `${JSON.stringify(key)}:${canonical(value[key])}`).join(',')}}`
+  return JSON.stringify(value ?? null)
+}
+
+export const sha = text => createHash('sha256').update(text).digest('hex')
+/** A part's hash: 64 bits are plenty to tell versions of one part apart. */
+export const partHash = value => sha(canonical(value)).slice(0, 16)
+
+// What each kind expands below the top level, and what its parts leave out of their hashes.
+//   deep: paths (dot-joined field names) expanded like the top level.
+//   skip: top-level fields that are not parts (they follow the primary side).
+//   strip(path, value): the value a part is compared by.
+//   settle: { field: (mine, theirs) → value }: a top-level field both changed that nobody is asked about.
+const both = (a, b) => [a, b].filter(value => value !== undefined && value !== null)
+// What the workshop holds a card to (workshop/local.mjs cardScripts): where the two differ, the tighter. Asked about, or
+// taken from the newer side, a card marked malicious on one device could come out of a merge with its scripts on.
+const CARD_LIMITS = {
+  scriptsOff: (a, b) => a === true || b === true,
+  scriptsLock: (a, b) => both(a, b)[0] ?? null,
+  grantsEpoch: (a, b) => Math.max(Number(a) || 0, Number(b) || 0),
+  workshopScripts(a, b) {
+    const [one, two] = both(a, b)
+    if (!two) return one ?? null
+    return { ...one, uses: [...new Set([...(one.uses ?? []), ...(two.uses ?? [])])], hosts: (one.hosts ?? []).filter(host => (two.hosts ?? []).includes(host)) }
+  },
+}
+/** Who of the workshop's plugins wrote into chats, known on either side: one forgotten would no longer be held. */
+export function joinWriters(a, b) {
+  const out = { ...(isRecord(a) ? a : {}) }
+  for (const [key, one] of Object.entries(isRecord(b) ? b : {})) out[key] = out[key] ? { ...out[key], globals: out[key].globals === true || one?.globals === true } : one
+  return out
+}
+const KINDS = {
+  chat: {
+    deep: ['nodes'],
+    skip: ['updatedAt'],
+    // Which child a node shows is the reader's place, not the story: it follows the primary side (rebuild below).
+    strip: (path, value) => (path.length === 2 && path[0] === 'k:nodes' && isRecord(value) ? { ...value, sel: undefined } : value),
+  },
+  card: { deep: ['book', 'book.entries'], skip: [], settle: CARD_LIMITS },
+  settings: { deep: [], skip: [], settle: { pluginWriters: joinWriters } },
+}
+const kindOf = kind => KINDS[kind] ?? { deep: [], skip: [] }
+
+const ID_KEYS = ['id', 'uid', 'identifier']
+/** The field that names an array's elements, when every element is an object with a distinct one. */
+function idKeyOf(array) {
+  if (!array.every(isRecord)) return null
+  for (const key of ID_KEYS) {
+    const ids = array.map(item => item[key])
+    if (ids.every(id => typeof id === 'string' || typeof id === 'number') && new Set(ids.map(String)).size === ids.length) return key
+  }
+  // Elements without ids go by their content, when no two are the same.
+  return new Set(array.map(item => partHash(item))).size === array.length ? '' : null
+}
+const elementId = (item, key) => (key ? String(item[key]) : `@${partHash(item)}`)
+
+/**
+ * The parts of `doc`: Map(partKey → value). partKey is the JSON of the path's segments: 'k:<field>', 'e:<id>' (an array
+ * element), 's:<text>' (a member of a list of strings), '#' (the marker of the container the path names), 'f:<rel>'.
+ */
+export function partsOf(doc, kind, files = {}) {
+  const spec = kindOf(kind)
+  const out = new Map()
+  const deep = new Set(spec.deep)
+  const walk = (value, path, names, top) => {
+    if (Array.isArray(value)) {
+      // A list of strings is a set only when no string repeats (the greetings of a card may, and keep their order).
+      if (value.every(item => typeof item === 'string') && new Set(value).size === value.length) {
+        out.set(JSON.stringify([...path, '#']), { t: 's', order: [...value] })
+        for (const item of value) out.set(JSON.stringify([...path, `s:${item}`]), item)
+        return
+      }
+      const key = idKeyOf(value)
+      if (key === null) return out.set(JSON.stringify(path), value)
+      const ids = value.map(item => elementId(item, key))
+      out.set(JSON.stringify([...path, '#']), { t: 'a', order: ids })
+      value.forEach((item, i) => out.set(JSON.stringify([...path, `e:${ids[i]}`]), item))
+      return
+    }
+    if (isRecord(value)) {
+      out.set(JSON.stringify([...path, '#']), { t: 'o', order: Object.keys(value) })
+      for (const [name, item] of Object.entries(value)) {
+        if (top && spec.skip.includes(name)) continue
+        const at = [...names, name].join('.')
+        const segment = [...path, `k:${name}`]
+        if (top && (Array.isArray(item) || deep.has(at))) walk(item, segment, [...names, name], false)
+        else if (deep.has(at)) walk(item, segment, [...names, name], false)
+        else out.set(JSON.stringify(segment), item)
+      }
+      return
+    }
+    out.set(JSON.stringify(path), value)
+  }
+  if (doc !== null && doc !== undefined) walk(doc, [], [], true)
+  for (const [rel, info] of Object.entries(files)) out.set(JSON.stringify([`f:${rel}`]), typeof info === 'string' ? info : info.hash)
+  return out
+}
+
+const isMarker = key => key.endsWith('"#"]')
+const isFileKey = key => key.startsWith('["f:')
+
+/** The hashes of a document's parts (what the base keeps): { partKey: hash }. */
+export function partHashes(parts, kind) {
+  const spec = kindOf(kind)
+  const out = {}
+  for (const [key, value] of parts) {
+    if (isMarker(key)) continue
+    out[key] = isFileKey(key) ? String(value) : partHash(spec.strip ? spec.strip(JSON.parse(key), value) : value)
+  }
+  return out
+}
+
+/**
+ * Three-way merge of parts. `base` is { partKey: hash } (or null: the two never synced this item). A part one side
+ * changed and the other did not takes the change; a part both changed alike is that; both changed differently is a
+ * conflict, decided by `picks[partKey]` ('mine' | 'theirs') or, when not picked, by `primary`. Two new elements that
+ * only share a number (both devices gave their new world book entry the next one) are both kept, the second renumbered.
+ * → { parts: Map, conflicts: [partKey], changed: { mine: n, theirs: n } }
+ */
+export function mergeParts({ base, mine, theirs, kind, primary = 'mine', picks = {} }) {
+  const spec = kindOf(kind)
+  const hashOf = (key, value) => (value === undefined ? undefined : isFileKey(key) ? String(value) : partHash(spec.strip ? spec.strip(JSON.parse(key), value) : value))
+  const keys = []
+  const seen = new Set()
+  for (const key of [...(primary === 'mine' ? mine : theirs).keys(), ...(primary === 'mine' ? theirs : mine).keys()]) {
+    if (!seen.has(key)) {
+      seen.add(key)
+      keys.push(key)
+    }
+  }
+  if (base) for (const key of Object.keys(base)) if (!seen.has(key)) keys.push(key)
+  const parts = new Map()
+  const conflicts = []
+  const renumber = []
+  const changed = { mine: 0, theirs: 0 }
+  for (const key of keys) {
+    if (isMarker(key)) continue
+    const m = hashOf(key, mine.get(key))
+    const t = hashOf(key, theirs.get(key))
+    const b = base ? base[key] : undefined
+    let take
+    if (m === t) take = 'mine'
+    else if (!base) take = m === undefined ? 'theirs' : t === undefined ? 'mine' : null
+    else if (m === b) take = 'theirs'
+    else if (t === b) take = 'mine'
+    else take = null
+    const settle = take === null && spec.settle?.[topField(key)]
+    if (settle) {
+      parts.set(key, settle(mine.get(key), theirs.get(key)))
+      continue
+    }
+    if (take === null && base && b === undefined && m !== undefined && t !== undefined && numberedElement(key, mine.get(key))) {
+      parts.set(key, (primary === 'mine' ? mine : theirs).get(key))
+      renumber.push([key, (primary === 'mine' ? theirs : mine).get(key)])
+      continue
+    }
+    if (take === null) {
+      conflicts.push(key)
+      take = picks[key] === 'mine' || picks[key] === 'theirs' ? picks[key] : primary
+    } else if (m !== t) changed[take]++
+    const value = (take === 'mine' ? mine : theirs).get(key)
+    if (value !== undefined) parts.set(key, value)
+  }
+  // The markers: the type from whichever side has the container, the order the primary side's then the other's.
+  const first = primary === 'mine' ? mine : theirs
+  const second = primary === 'mine' ? theirs : mine
+  const gone = []
+  for (const key of new Set([...first.keys(), ...second.keys()])) {
+    if (!isMarker(key) || gone.some(inside => key.startsWith(inside))) continue
+    const a = first.get(key)
+    const b = second.get(key)
+    // One side no longer has the container (a card's book taken out), and nothing in it was changed on the other.
+    if (!a !== !b && base) {
+      const inside = key.slice(0, -4)
+      const under = one => !isMarker(one) && one.startsWith(inside)
+      if (inside !== '[' && ![...parts.keys()].some(under) && Object.keys(base).some(under)) {
+        gone.push(inside)
+        continue
+      }
+    }
+    const order = [...(a?.order ?? [])]
+    const listed = new Set(order)
+    for (const id of b?.order ?? []) if (!listed.has(id)) order.push(id)
+    // An empty list does not say what it holds: the type is the other side's then.
+    const typed = [a, b].find(one => one?.order.length) ?? a ?? b
+    parts.set(key, { t: typed.t, order })
+  }
+  for (const [key, value] of renumber) {
+    const path = JSON.parse(key)
+    const inside = path.slice(0, -1)
+    const siblings = [...parts].filter(([one]) => {
+      const at = JSON.parse(one)
+      return at.length === path.length && at.at(-1).startsWith('e:') && inside.every((segment, i) => at[i] === segment)
+    })
+    const field = ID_KEYS.find(name => String(value[name]) === path.at(-1).slice(2))
+    const content = one => partHash({ ...one, [field]: undefined })
+    // There already: this merge was written here before and did not reach the other device.
+    if (siblings.some(([, one]) => content(one) === content(value))) continue
+    const next = Math.max(...siblings.map(([, one]) => Number(one?.[field]) || 0)) + 1
+    parts.set(JSON.stringify([...inside, `e:${next}`]), { ...value, [field]: typeof value[field] === 'number' ? next : String(next) })
+    parts.get(JSON.stringify([...inside, '#']))?.order.push(String(next))
+  }
+  return { parts, conflicts, changed }
+}
+
+/** The top-level field a part is the whole of, or ''. */
+const topField = key => {
+  const path = JSON.parse(key)
+  return path.length === 1 && path[0].startsWith('k:') ? path[0].slice(2) : ''
+}
+/** An element known by a number, which another device gives to its own new one just as well. */
+const numberedElement = (key, value) => {
+  const last = JSON.parse(key).at(-1)
+  return /^e:\d+$/.test(last) && isRecord(value) && ID_KEYS.some(name => String(value[name]) === last.slice(2))
+}
+
+/** The document the parts make (files apart: { doc, files: { rel: hash } }). */
+export function rebuild(parts) {
+  const files = {}
+  // A tree of containers: { t, order, items: Map(segment → node | value) }.
+  const root = { t: 'o', order: [], items: new Map(), leaf: undefined }
+  const containerAt = segments => {
+    let node = root
+    for (const segment of segments) {
+      if (!node.items.has(segment) || !node.items.get(segment)?.container) node.items.set(segment, { container: true, t: 'o', order: [], items: new Map() })
+      node = node.items.get(segment)
+    }
+    return node
+  }
+  const entries = [...parts.entries()].sort((a, b) => JSON.parse(a[0]).length - JSON.parse(b[0]).length)
+  for (const [key, value] of entries) {
+    const path = JSON.parse(key)
+    if (path.length === 1 && path[0].startsWith('f:')) {
+      files[path[0].slice(2)] = value
+      continue
+    }
+    if (path.at(-1) === '#') {
+      const node = path.length === 1 ? root : containerAt(path.slice(0, -1))
+      node.t = value.t
+      node.order = value.order
+      continue
+    }
+    if (path.length === 0) return { doc: value, files }
+    const parent = path.length === 1 ? root : containerAt(path.slice(0, -1))
+    if (!parent.items.get(path.at(-1))?.container) parent.items.set(path.at(-1), { value })
+  }
+  const build = node => {
+    const valueOf = item => (item.container ? build(item) : item.value)
+    if (node.t === 's' || node.t === 'a') {
+      // By the segment each is kept under: a merged list may hold elements of either type.
+      const segments = new Set()
+      for (const id of node.order) for (const segment of [`e:${id}`, `s:${id}`]) if (node.items.has(segment)) segments.add(segment)
+      for (const segment of node.items.keys()) segments.add(segment)
+      return [...segments].map(segment => valueOf(node.items.get(segment)))
+    }
+    const out = {}
+    const names = [...node.order.filter(name => node.items.has(`k:${name}`))]
+    for (const segment of node.items.keys()) if (!names.includes(segment.slice(2))) names.push(segment.slice(2))
+    for (const name of names) out[name] = valueOf(node.items.get(`k:${name}`))
+    return out
+  }
+  return { doc: root.items.size || root.order.length || parts.has('["#"]') ? build(root) : null, files }
+}
+
+/**
+ * A card's 存档 (saves.mjs) from both sides as one: every save either side made; one deleted or replaced on one side
+ * (`base`: { id: hash } at the last sync) goes unless the other changed it; a slot both saved into keeps the newer, and
+ * of the automatic ones the newest `autos` stay. `offset`: the other device's clock minus this one's.
+ */
+export function mergeSaves({ base = {}, mine, theirs, offset = 0, autos = 10 }) {
+  const time = save => (Date.parse(save.savedAt) || 0) - (theirs.includes(save) ? offset : 0)
+  const other = list => new Map(list.map(save => [save.id, save]))
+  const [m, t] = [other(mine), other(theirs)]
+  const all = []
+  for (const save of mine) {
+    const there = t.get(save.id)
+    if (there) all.push(partHash(save) === base[save.id] ? there : save)
+    else if (base[save.id] !== partHash(save)) all.push(save)
+  }
+  for (const save of theirs) if (!m.has(save.id) && base[save.id] !== partHash(save)) all.push(save)
+  const newest = [...all].sort((a, b) => time(b) - time(a))
+  const taken = new Map()
+  const kept = new Set(newest.filter(save => {
+    const n = (taken.get(save.slot) ?? 0) + 1
+    taken.set(save.slot, n)
+    return n <= (save.slot === 'auto' ? autos : 1)
+  }))
+  return all.filter(save => kept.has(save))
+}
+
+/**
+ * The parts both sides changed differently, for the page to show side by side: [{ key, label, mine, theirs }] (the
+ * values as text, a missing one as null). `labelOf(path)` names a path.
+ */
+export function conflictDetail({ base, mine, theirs, kind }) {
+  const { conflicts } = mergeParts({ base, mine, theirs, kind })
+  const text = value => (value === undefined ? null : typeof value === 'string' ? value : JSON.stringify(value, null, 1))
+  return conflicts.map(key => ({ key, path: JSON.parse(key), mine: text(mine.get(key)), theirs: text(theirs.get(key)) }))
+}
+
+// What the player puts on a message beside its text: one side's pictures and the other's 画风 are both wanted.
+const BESIDE = new Set(['media', 'artStyle', 'wear'])
+/** Two values of a field beside the text: records by key, lists of pictures by file; `a`'s where nothing can be joined. */
+function join(a, b) {
+  if (isRecord(a) && isRecord(b)) return Object.fromEntries([...new Set([...Object.keys(a), ...Object.keys(b)])].map(key => [key, a[key] === undefined ? b[key] : b[key] === undefined ? a[key] : join(a[key], b[key])]))
+  if (Array.isArray(a) && Array.isArray(b) && [...a, ...b].every(one => isRecord(one) && typeof one.file === 'string')) {
+    const out = a.map(one => {
+      const same = b.find(other => other.file === one.file)
+      return same?.history || one.history ? { ...one, history: joinOld(one.history, same?.history) } : one
+    })
+    out.push(...b.filter(one => !a.some(other => other.file === one.file)))
+    // Drawn again on one side: the old picture is among the new one's old ones, not beside it.
+    return out.filter(one => !out.some(other => other !== one && other.history?.some(old => old.file === one.file)))
+  }
+  return a
+}
+const joinOld = (a = [], b = []) => [...a, ...b.filter(one => !a.some(other => other.file === one.file))]
+/** One message changed on both sides, its text the same: `kept` with what only `other` has. Deleted only when both say so. */
+function joinNode(kept, other) {
+  const out = { ...kept }
+  for (const [key, value] of Object.entries(other)) {
+    if (key === 'deleted' || key === 'sel') continue
+    // Which of the workshop's plugins wrote here: either side's (the page holds what they wrote until it is trusted).
+    if (key === 'pluginEdits' && Array.isArray(value) && Array.isArray(out[key])) {
+      out[key] = [...new Set([...out[key], ...value])]
+      continue
+    }
+    if (out[key] === undefined || out[key] === null) out[key] = value
+    else if (BESIDE.has(key)) out[key] = join(out[key], value)
+  }
+  if (out.deleted && !other.deleted) delete out.deleted
+  return out
+}
+
+/**
+ * Two versions of a chat as one (合并): every node either side has, the primary side's reading place. A node whose text
+ * both changed stays as the primary side has it and the other side's version becomes its sibling (another version of
+ * that reply); one both changed beside its text (a picture here, the 画风 there) is joined; a node one side deleted and
+ * the other changed is kept. The sibling's id is made from what it is, so a merge done again (the other device was
+ * busy, the connection dropped) adds nothing.
+ * → { doc, files, forked: n (siblings made), branches: bool (both sides went on) }
+ */
+export function mergeChat({ base, mine, theirs, primary }) {
+  const m = partsOf(mine.doc, 'chat', mine.files)
+  const t = partsOf(theirs.doc, 'chat', theirs.files)
+  const { parts, conflicts } = mergeParts({ base, mine: m, theirs: t, kind: 'chat', primary })
+  const [first, second] = primary === 'mine' ? [m, t] : [t, m]
+  const joined = []
+  let forked = 0
+  for (const key of conflicts) {
+    const path = JSON.parse(key)
+    if (path.length !== 2 || path[0] !== 'k:nodes') continue
+    const kept = first.get(key)
+    const other = second.get(key)
+    // Deleted on one side, changed on the other: the changed one stays.
+    if (kept === undefined && other !== undefined) {
+      parts.set(key, other)
+      continue
+    }
+    if (kept === undefined || other === undefined) continue
+    if (kept.role === other.role && kept.parent === other.parent && (kept.text ?? '') === (other.text ?? '')) {
+      parts.set(key, joinNode(kept, other))
+      joined.push(path[1].slice(2))
+      continue
+    }
+    if (path[1] === 'k:root' || !['user', 'assistant'].includes(other.role)) continue
+    const id = sha(`${path[1]}|${partHash({ ...other, sel: undefined })}`).slice(0, 16)
+    if (first.has(JSON.stringify(['k:nodes', `k:${id}`])) || second.has(JSON.stringify(['k:nodes', `k:${id}`]))) continue
+    parts.set(JSON.stringify(['k:nodes', `k:${id}`]), { ...other, id, sel: null })
+    const marker = parts.get('["k:nodes","#"]')
+    if (marker) marker.order.push(id)
+    forked++
+  }
+  const { doc, files } = rebuild(parts)
+  if (!doc) return { doc, files, forked, branches: false }
+  // A node whose parent one side deleted: the parent comes back from whichever side has it.
+  const nodes = doc.nodes ?? {}
+  // A picture one side deleted does not come back on a joined message without its file.
+  for (const id of joined) {
+    const images = nodes[id]?.media?.images
+    if (!Array.isArray(images)) continue
+    const lost = image => {
+      const rel = `media/${doc.id}/${image?.file}`
+      return files[rel] === undefined && (mine.files?.[rel] !== undefined || theirs.files?.[rel] !== undefined)
+    }
+    if (images.some(lost)) nodes[id] = { ...nodes[id], media: { ...nodes[id].media, images: images.filter(image => !lost(image)) } }
+  }
+  const from = id => first.get(JSON.stringify(['k:nodes', `k:${id}`])) ?? second.get(JSON.stringify(['k:nodes', `k:${id}`]))
+  for (let again = true; again;) {
+    again = false
+    for (const node of Object.values(nodes)) {
+      if (node.parent && !nodes[node.parent] && from(node.parent)) {
+        nodes[node.parent] = structuredClone(from(node.parent))
+        again = true
+      }
+    }
+  }
+  // Every picture the messages show (and keep as old ones) has its file, from whichever side has it: drawn again on one
+  // side while the other changed the text, the old picture is an old one there and in use here.
+  for (const node of Object.values(nodes)) {
+    for (const image of (node?.media?.images ?? []).flatMap(one => [one, ...(one?.history ?? [])])) {
+      const rel = `media/${doc.id}/${image?.file}`
+      const hash = (primary === 'mine' ? mine : theirs).files?.[rel] ?? mine.files?.[rel] ?? theirs.files?.[rel]
+      if (files[rel] === undefined && hash !== undefined) files[rel] = hash
+    }
+  }
+  // Where each node stands: the primary side's choice when that child is here, else the other side's, else none.
+  const selOf = (version, id) => version.doc?.nodes?.[id]?.sel
+  const [p, s] = primary === 'mine' ? [mine, theirs] : [theirs, mine]
+  for (const [id, node] of Object.entries(nodes)) {
+    const pick = [selOf(p, id), selOf(s, id)].find(child => child && nodes[child])
+    node.sel = pick ?? null
+  }
+  for (const key of ['updatedAt']) {
+    const a = p.doc?.[key]
+    const b = s.doc?.[key]
+    if (a || b) doc[key] = String(a ?? '') > String(b ?? '') ? a : b
+  }
+  // Both went on: a node with children from both sides that neither had at the base.
+  const baseNodes = new Set(Object.keys(base ?? {}).filter(key => key.startsWith('["k:nodes","k:')).map(key => JSON.parse(key)[1].slice(2)))
+  const newOn = version => new Set(Object.keys(version.doc?.nodes ?? {}).filter(id => !baseNodes.has(id)))
+  const a = newOn(mine)
+  const b = newOn(theirs)
+  const branches = [...a].some(id => !b.has(id)) && [...b].some(id => !a.has(id))
+  return { doc, files, forked, branches }
+}

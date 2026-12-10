@@ -7,7 +7,7 @@
 - 脚本听 `tavern_events.MESSAGE_RECEIVED`，把数字存进对话变量（`insertOrAssignVariables(…, { type: 'chat' })`）；
 - 面板打开时读一次变量，之后用 `CicaTavern.plugin.onMessage` 听脚本发来的新数字；
 - 面板上的按钮用 `CicaTavern.plugin.post` 告诉脚本清零；
-- 面板自己写背景色和文字颜色。
+- 面板不写背景和文字颜色（跟着应用的主题），边框和次要文字的颜色从文字颜色混出来。
 
 应用读代码认出它能做的事：「读写这段故事的状态数值」「在右栏放一块面板」。不联网、不发消息、不调模型，投稿时不用写理由。
 

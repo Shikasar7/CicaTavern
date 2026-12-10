@@ -12,10 +12,11 @@
 import path from 'node:path'
 import { readFile, rm } from 'node:fs/promises'
 import { keptScripts } from './preset-scripts.mjs'
-import { listOf, withGonePlugin, withPluginAnswers } from './global-scripts.mjs'
+import { globalPermissions, listOf, pluginPermissions, withGonePlugin, withPluginAnswers } from './global-scripts.mjs'
 import { ABILITIES, scanPieces } from './workshop/scan.mjs'
 import { contentPrint } from './workshop/format.mjs'
 import { msg } from './i18n.mjs'
+import { unpackedFileRefs, unpackedFileWords } from './file-refs.mjs'
 import { httpError, newId, writeJson } from './store.mjs'
 
 export const PLUGIN_FORMAT = 'cicatavern-plugin'
@@ -94,6 +95,17 @@ function cleanRecord(record) {
 }
 
 const HELD = ['adult', 'abyss']
+
+/** `incoming` in the places of what `local` has apart from what stays here (`stays`), which keeps its place in the list. */
+export function weave(local, stays, incoming) {
+  const rest = [...incoming]
+  const out = []
+  for (const one of local) {
+    if (stays(one)) out.push(one)
+    else if (rest.length) out.push(rest.shift())
+  }
+  return [...out, ...rest]
+}
 
 /** The plugins kept in the global scripts' list (store.getGlobalScripts), cleaned. */
 export const pluginsOf = meta => (Array.isArray(meta?.plugins) ? meta.plugins.map(cleanRecord).filter(Boolean) : [])
@@ -234,6 +246,9 @@ export function createPlugins(store, { onChanged = () => {} } = {}) {
           throw httpError(400, msg`读不懂这个 JSON 文件。`)
         }
       }
+      // Made with the creator kit and never packed (随手记 1.0.0, 2026-12-08): its scripts are "@file …" words.
+      const refs = unpackedFileRefs(json)
+      if (refs.length) throw httpError(400, unpackedFileWords(refs, '.json'))
       const plugin = cleanPluginFile(json)
       if (!plugin) throw httpError(400, msg`这不是 CicaTavern 的插件文件`)
       const listed = await this.list()
@@ -339,6 +354,60 @@ export function createPlugins(store, { onChanged = () => {} } = {}) {
         scripts: scripts.map(({ plugin: _id, ...script }) => ({ ...script, name: String(script.name).slice(plugin.name.length + 1), enabled: true })),
         pages: Object.fromEntries(Object.entries(plugin.pages).map(([which, page]) => [which, { title: page.title, html: html[which] ?? '' }])),
       }
+    },
+    /**
+     * 多端同步 (server/sync/): the player's own global scripts and the plugins from files, as one document: { scripts:
+     * [{ …, on }], plugins: [{ …record, html }], answers: { byScript, byPlugin } }. A plugin from the workshop (`owned`
+     * or marked so) is left out: it is installed on each device, where the player switches it on and a 下架 reaches it.
+     */
+    async portable(owned = {}) {
+      await queue
+      const meta = await store.getGlobalScripts()
+      const texts = await store.getGlobalScriptTexts()
+      // Read here, not as readPages does: pages that cannot be read are not a plugin without pages.
+      const pages = await readFile(pagesFile, 'utf8').then(JSON.parse, error => {
+        if (error.code === 'ENOENT') return {}
+        throw error
+      })
+      const plugins = pluginsOf(meta).filter(plugin => plugin.from !== 'workshop' && !owned.plugin?.has(plugin.id))
+      const ids = new Set(plugins.map(plugin => plugin.id))
+      const named = new Set()
+      const scripts = []
+      texts.forEach((script, i) => {
+        if (script.plugin && !ids.has(script.plugin)) return
+        if (!script.plugin) named.add(script.name ?? '')
+        scripts.push({ ...script, on: meta.helperList[i]?.on === true })
+      })
+      return {
+        scripts,
+        plugins: plugins.map(plugin => ({ ...plugin, html: pages[plugin.id] ?? {} })),
+        answers: {
+          byScript: Object.fromEntries(Object.entries(globalPermissions(meta)).filter(([name]) => named.has(name))),
+          byPlugin: Object.fromEntries(Object.entries(pluginPermissions(meta)).filter(([id]) => ids.has(id))),
+        },
+      }
+    },
+    /** A `portable` document from another device put in place of this one's; the workshop's plugins here stay as they are, where they stood. */
+    takePortable(doc, owned = {}) {
+      return change(state => {
+        const stays = id => Boolean(id) && (owned.plugin?.has(id) || state.plugins.some(one => one.id === id && one.from === 'workshop'))
+        const incoming = (Array.isArray(doc?.plugins) ? doc.plugins : []).filter(one => isRecord(one) && !stays(one.id))
+        const records = incoming.map(one => cleanRecord({ ...one, from: 'file' })).filter(Boolean)
+        const ids = new Set(records.map(one => one.id))
+        const scripts = (Array.isArray(doc?.scripts) ? doc.scripts : []).filter(one => isRecord(one) && (!one.plugin || ids.has(one.plugin)))
+        const next = weave(state.scripts.map((script, i) => ({ ...script, on: state.on[i] })), script => stays(script.plugin), scripts)
+        state.scripts = next.map(({ on: _on, ...script }) => script)
+        state.on = next.map(script => script.on === true)
+        state.plugins = weave(state.plugins, plugin => stays(plugin.id), records)
+        const html = Object.fromEntries(incoming.filter(one => ids.has(one.id) && isRecord(one.html) && Object.keys(one.html).length).map(one => [one.id, one.html]))
+        state.pages = { ...Object.fromEntries(Object.entries(state.pages).filter(([id]) => stays(id))), ...html }
+        const answers = isRecord(doc?.answers) ? doc.answers : {}
+        state.meta.scriptPermissions = {
+          ...(state.meta.scriptPermissions ?? {}),
+          byScript: isRecord(answers.byScript) ? answers.byScript : {},
+          byPlugin: { ...(isRecord(answers.byPlugin) ? Object.fromEntries(Object.entries(answers.byPlugin).filter(([id]) => ids.has(id))) : {}), ...Object.fromEntries(Object.entries(pluginPermissions(state.meta)).filter(([id]) => stays(id))) },
+        }
+      })
     },
     /** Its fingerprint as kept (the workshop's 本地改过): its scripts' code and its pages. */
     async print(id) {

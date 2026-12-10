@@ -350,6 +350,8 @@ export function initLiveMaker(deps) {
     const pickBox = el('div', { class: 'lm-pick' })
     const boxHint = el('p', { class: 'hint small' })
     const backendLine = el('p', { class: 'lm-backend small' })
+    // 做眨眼 with a 画图方式 that cannot edit a picture: why there will be no blinking, and the two ways to have it.
+    const editNote = el('div', { class: 'lm-edit-note small', role: 'note', hidden: true })
     const costLine = el('p', { class: 'lm-cost hint small' })
     const statusLine = el('div', { class: 'lm-status small', 'aria-live': 'polite' })
     // 眨眼 or not: blinking costs two edits of the picture; without it the 立绘 still breathes, sways and has depth.
@@ -377,6 +379,7 @@ export function initLiveMaker(deps) {
             ? el('p', { class: 'hint small', text: t`表情和立绘是同一个姿势，深度和摆动借立绘的；表情自己的眨眼下一版再做（笑眯眼、哭的眼睛不一样）。` })
             : el('div', { class: 'lm-eyes-wrap' }, [
               el('div', { class: 'lm-blink-row' }, [el('span', { class: 'small', text: t`眨眼` }), blinkSeg]),
+              editNote,
               el('h3', { text: t`眼睛：睁开 · 半闭 · 闭上` }),
               eyesRow,
               blinkPart,
@@ -432,9 +435,12 @@ export function initLiveMaker(deps) {
       const live = record.live ?? {}
       // Round the eyes: the head sits 40% down the box (headBox), the eyes about there.
       const region = box && sprite ? { x: box.x + box.side * 0.22, y: box.y + box.side * 0.4 - box.side * 0.56 * 135 / 192 / 2, w: box.side * 0.56, h: box.side * 0.56 * 135 / 192 } : null
-      const cell = async (file, label) => {
+      const cell = async (file, label, state = '') => {
         const canvas = el('canvas', { class: 'lm-eye', width: 192, height: 135 })
-        const figure = el('div', { class: 'lm-eye-cell' }, [canvas, el('span', { class: 'small', text: label })])
+        // 半闭 and 闭上 can come from the player too: the same 立绘 with only the eyes changed (drawn elsewhere).
+        const upload = state ? el('button', { type: 'button', class: 'btn small ghost lm-eye-up', text: file ? t`换一张` : t`上传`, title: state === 'half' ? t`上传这张立绘半闭眼的样子：同一张图，只有眼睛不一样` : t`上传这张立绘闭上眼的样子：同一张图，只有眼睛不一样` }) : null
+        upload?.addEventListener('click', guard(() => uploadEyes(state)))
+        const figure = el('div', { class: 'lm-eye-cell' }, [canvas, el('span', { class: 'small', text: label }), upload ?? ''])
         if (!file || !region) {
           canvas.classList.add('lm-none')
           return figure
@@ -455,7 +461,43 @@ export function initLiveMaker(deps) {
         }
         return figure
       }
-      eyesRow.replaceChildren(...(await Promise.all([cell(record.file, t`睁开`), cell(live.half, live.half ? t`半闭` : t`半闭（没有）`), cell(live.blink, live.blink ? t`闭上` : t`闭上（没有）`)])))
+      eyesRow.replaceChildren(...(await Promise.all([cell(record.file, t`睁开`), cell(live.half, live.half ? t`半闭` : t`半闭（没有）`, 'half'), cell(live.blink, live.blink ? t`闭上` : t`闭上（没有）`, 'closed')])))
+    }
+
+    /**
+     * 半闭 or 闭上 from the player's own picture: the same 立绘 with the eyes changed (drawn in another app, or by a
+     * 画图方式 elsewhere). Only the eyes are taken from it, as from an edit: the head box cut from both, the two eyes
+     * found where they differ and pasted onto the 立绘; a picture of another size or pose is turned down with why.
+     */
+    async function uploadEyes(state) {
+      if (!sprite || !box) throw new Error(t`还在读图，等一下再传`)
+      const file = await new Promise(resolve => {
+        const input = el('input', { type: 'file', accept: 'image/png,image/jpeg,image/webp' })
+        input.addEventListener('change', () => resolve(input.files[0] ?? null))
+        input.click()
+      })
+      if (!file) return
+      const record = recordOf(deps.sprites(target.cardId) ?? {}, target)
+      if (!record) throw new Error(t`这张图不在了`)
+      const picture = await decode(file)
+      const size = sizeOf(picture)
+      if (Math.abs(size.width / size.height - sprite.width / sprite.height) > 0.02) {
+        picture.close?.()
+        throw new Error(t`这张图和立绘的长宽比例不一样：要上传同一张立绘、只改了眼睛的图`)
+      }
+      const whole = pixelsOf(picture, sprite.width, sprite.height)
+      picture.close?.()
+      // As the 立绘 was read: its plain background cut away (one already cut out stays as it is).
+      cutOut(whole)
+      const { image: edited } = await compute('crop', { rgba: whole.data, width: sprite.width, height: sprite.height, box, side: HEAD_SIDE })
+      const result = await compute('eyes', { rgba: sprite.rgba, width: sprite.width, height: sprite.height, box, edited, ew: HEAD_SIDE, eh: HEAD_SIDE })
+      if (!result.ok) throw new Error(t`没用上这张图：${WHY_TEXT[result.why] ?? result.why}。要同一张立绘，只有眼睛不一样；眼睛不在框里的话先挪一下框`)
+      const part = state === 'half' ? 'half' : 'blink'
+      const view = await api(`/api/cards/${target.cardId}/sprites/${target.entryId}/live`, { method: 'PUT', body: { kind: target.kind, key: target.key, file: record.file, [part]: frameToData(result.image, sprite.width, sprite.height) } })
+      deps.saved(target.cardId, view)
+      shownLive = ''
+      toast(state === 'half' ? t`半闭眼用上了` : t`闭眼用上了`)
+      refresh()
     }
 
     // ─── The head box: drawn over a small copy of the picture, dragged and resized ─────
@@ -514,24 +556,26 @@ export function initLiveMaker(deps) {
     const boxNote = found => (found.head?.sure === false ? t`没认出脸，框是按身形估的：看一下眼睛在不在框里，不在就拖过去。` : t`按脸找的；眼睛要在框的中上部，不对就拖动。`)
 
     // ─── How the eyes are edited, and what it costs ────────────────
+    const pickEditor = guard(async () => {
+      const picked = await deps.pickDraw({ title: t`用什么改眼睛`, action: t`用这个`, note: t`要能照着图改的：OpenAI 兼容（含 Grok）、Gemini、工作流里有参考图的 ComfyUI、本机 Codex。` })
+      if (!picked) return
+      choice = picked.body ?? {}
+      choiceLabel = picked.label ?? ''
+      await readBackend()
+    })
+
     async function readBackend() {
       try {
         edits = await api('/api/media/draws-from-picture', { method: 'POST', body: choice })
       } catch {
         edits = { editsPicture: false, backend: '' }
       }
-      const name = choiceLabel || BACKEND_NAMES[edits.backend] || edits.backend || t`（没有设置）`
+      const name = choiceLabel || [BACKEND_NAMES[edits.backend] || edits.backend || t`（没有设置）`, edits.model].filter(Boolean).join(' · ')
       backendLine.replaceChildren(
         el('span', { text: choiceLabel ? t`改眼睛用：${name}（只这一次）` : t`改眼睛用：${name}（设置里的生图方案）` }),
         deps.pickDraw ? (() => {
           const b = el('button', { type: 'button', class: 'btn small ghost', text: t`换…` })
-          b.addEventListener('click', guard(async () => {
-            const picked = await deps.pickDraw({ title: t`用什么改眼睛`, action: t`用这个`, note: t`要能照着图改的：OpenAI 兼容（含 Grok）、Gemini、工作流里有参考图的 ComfyUI、本机 Codex。` })
-            if (!picked) return
-            choice = picked.body ?? {}
-            choiceLabel = picked.label ?? ''
-            await readBackend()
-          }))
+          b.addEventListener('click', pickEditor)
           return b
         })() : '',
       )
@@ -543,7 +587,7 @@ export function initLiveMaker(deps) {
       const outlineNote = t`深度和摆动在这台设备上按轮廓算，几秒，不花钱。`
       if (isFace) return outlineNote
       if (still.checked || !eyes) return has(target).blink && still.checked ? t`不眨眼：${outlineNote}现在的闭眼图会删掉。` : t`不眨眼：${outlineNote}`
-      if (!edits?.editsPicture) return t`现在的画图方式不能照着图改，这次不做眨眼，只做呼吸、轻摆和立体感。${outlineNote}`
+      if (!edits?.editsPicture) return t`这次只做呼吸、轻摆和立体感（眨眼见上面）。${outlineNote}`
       const name = choiceLabel || BACKEND_NAMES[edits.backend] || edits.backend
       return t`眨眼要用 ${name} 改 2 次图（闭眼、半闭眼各一次），每次最多 3 分钟，没回来重试一次。${outlineNote}`
     }
@@ -631,9 +675,11 @@ export function initLiveMaker(deps) {
         [false, t`做眨眼`, canEdit ? t`用画图方式把头和肩改 2 次（闭眼、半闭眼）` : t`现在的画图方式不能照着图改`],
         [true, t`不眨眼`, t`只做呼吸、轻摆和立体感，不改图、不花钱；眼睛被面具、面纱、刘海挡着的人也选这个`],
       ]
-      const off = still.checked || (edits && !canEdit)
+      // 做眨眼 stays pressable with a 画图方式 that cannot edit (a phone shows no tooltip; a greyed button looked broken):
+      // pressed, it says why and offers the other 画图方式 and the upload.
+      const off = still.checked
       blinkSeg.replaceChildren(...options.map(([value, text, title]) => {
-        const b = el('button', { type: 'button', text, title, 'aria-pressed': String(off === value), disabled: !value && edits && !canEdit })
+        const b = el('button', { type: 'button', text, title, 'aria-pressed': String(off === value) })
         b.addEventListener('click', () => {
           still.checked = value
           writeStill(value)
@@ -644,6 +690,24 @@ export function initLiveMaker(deps) {
       }))
       // Not blinking: what only blinking needs is out of the way.
       blinkPart.hidden = off
+      const cannot = !off && edits && !canEdit
+      editNote.hidden = !cannot
+      if (cannot) {
+        // An images API is named with its model: the same API may edit with another one.
+        const name = choiceLabel || [BACKEND_NAMES[edits.backend] || edits.backend || t`（没有设置）`, edits.model].filter(Boolean).join(' · ')
+        editNote.replaceChildren(
+          el('p', { text: t`现在的画图方式（${name}）不能照着图改眼睛，所以「生成」只做呼吸、轻摆和立体感。要眨眼，二选一：` }),
+          el('ul', {}, [
+            el('li', { text: t`换一种能照着图改的画图方式（OpenAI 兼容含 Grok、Gemini、工作流里有参考图的 ComfyUI、本机 Codex），只这次用，不改设置；` }),
+            el('li', { text: t`或者自己上传：在别的软件里把这张立绘改成半闭眼、闭眼，点下面「半闭」「闭上」的「上传」。` }),
+          ]),
+          deps.pickDraw ? (() => {
+            const b = el('button', { type: 'button', class: 'btn small primary', text: t`换一种画图方式…` })
+            b.addEventListener('click', pickEditor)
+            return b
+          })() : '',
+        )
+      }
     }
     drawBlinkSeg()
 

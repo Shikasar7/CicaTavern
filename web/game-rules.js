@@ -1,12 +1,13 @@
 // 游戏规则 (角色卡菜单): how far this card's rules go. Each change is kept at once and counts from the card's next turn.
 import { t } from '/i18n.js'
-import { ATTRIBUTES, ATTRIBUTE_POINTS, AVERAGE, MAX_FIELDED, MIN_ATTRIBUTE, TEACH, WORD_KEYS, effectOf, skillsNamed, startSheet, teachGuess } from '/shared/game/sheet.js'
+import { ATTRIBUTES, ATTRIBUTE_POINTS, AVERAGE, MAX_FIELDED, MIN_ATTRIBUTE, TALENT, TEACH, WORD_KEYS, effectOf, skillsNamed, startSheet, teachGuess } from '/shared/game/sheet.js'
 import { ADD_LASTING, ADD_RANGES, ADD_SIZES, EXECUTE_BELOW, FOE_ADD_IDS, FOE_ADD_ROOM, MAX_ADDS, MAX_ALL_ADDS, MAX_LEVELS, MAX_SET_COST, SKILLS, SKILL_ADDS, SKILL_ADD_IDS, TUNE_RANGES, addFits, cleanFoeAdds, levelsFit, skillKindOf, tuneDefaults, tuneFieldsOf } from '/shared/game/battle.js'
 import { RAISED_LEAST, RAISED_MOST, BIG_BUDGET, BOND_AT, BOND_POINTS_MOST, EFFECTS, EFFECT_IDS, LEVEL_POINTS_MOST, MAX_PERKS, PERK_BUDGET, PERK_EVERY_RANGE, PERK_SKILL_COST, RANK_POINTS_MOST, SHIFT_COST, SHIFT_UPKEEP, SIZES, bondPointsOf, formScaleAt, cleanPerks, everyGives, levelPointsOf, perkEveryOf, rankRestores, slotByName } from '/shared/game/growth.js'
 import { ADD_NAMES, ADD_NOTES, EFFECT_NAMES, FOE_ADD_NAMES, KIND_NAMES, KIND_NOTES, MAX_FORMS, PLAYER_FORMS, SIZE_WORDS, addDetail, addsText, effectPickers, skillNumbers, strengthNote, foeAddsLine, foeAddsText, formBudget, formName, gearPickers, gearText, perkShown, wordsOf } from '/game-growth.js'
 import { fitsField, guessBindings, numberAt, variablePaths } from '/shared/game/bindings.js'
 import { rebased } from '/shared/vars.js'
-import { holdsEditor, holdsText, skillHoldPicker } from '/game-hold-rules.js'
+import { forcePicker, guardEditor, guardText, holdsEditor, holdsText, pinEffectPicker, skillHoldPicker } from '/game-hold-rules.js'
+import { guardOn, pinnedOf } from '/shared/game/sheet.js'
 import { currentLook, lookNames, setLook } from '/game-look.js'
 import { GENRE_ABOUT_MAX, GENRE_NAME_MAX } from '/shared/genre-packs.js'
 
@@ -72,7 +73,7 @@ export async function openGameRules(card, deps) {
     const kept = await api(`/api/cards/${card.id}/game`, { method: 'PUT', body: change })
     Object.assign(book, kept)
     // The last of these taken away leaves the answer without the field.
-    for (const key of ['forms', 'perks', 'types', 'skillTypes', 'selfType', 'lead', 'tame', 'skillPictures', 'adult', 'skillHolds']) if (!Object.hasOwn(kept, key)) delete book[key]
+    for (const key of ['forms', 'perks', 'types', 'skillTypes', 'selfType', 'lead', 'tame', 'skillPictures', 'adult', 'skillHolds', 'guard', 'guards', 'skillAs', 'pins']) if (!Object.hasOwn(kept, key)) delete book[key]
     // A field the answer left out is one that is no more: the last add of the last skill, taken off.
     for (const key of ['skillAdds', 'skillTune']) if (!Object.hasOwn(kept, key)) book[key] = undefined
     onChange?.()
@@ -115,6 +116,11 @@ export async function openGameRules(card, deps) {
   const guess = el('button', { type: 'button', class: 'btn small', text: t`按名字自动匹配`, onclick: () => save({ bindings: { ...guessBindings(state), ...book.bindings } }).then(showLinks, failed) })
   // A fight to try the rules on: with this card's attributes, a kit of its own, and nothing kept.
   const TRIALS = [[t`一只普通敌人`, [{ name: t`山贼`, count: 1, tier: 'normal' }]], [t`两只杂兵和一只精英`, [{ name: t`灰狼`, count: 2, tier: 'minion' }, { name: t`狼王`, count: 1, tier: 'elite' }]], [t`首领`, [{ name: t`山贼头目`, count: 1, tier: 'boss' }]], [t`四只普通敌人`, [{ name: t`山贼`, count: 4, tier: 'normal' }]], [t`远强于你的敌人`, [{ name: t`魔修长老`, count: 1, tier: 'elite', gap: 3 }]]]
+  // 护体破防与压制 (plans/38): the bestiary's foes with 擒技 or 护体, alone, as a 首领, and with one beside the player.
+  const ally = { name: Object.keys(book.companions ?? {})[0] || t`同伴`, level: 1, attributes: { body: 12, grace: 12, mind: 10, charm: 10 }, life: 100, maxLife: 100, energy: 30, maxEnergy: 30, skills: [t`强击`] }
+  const holders = guardOn(book) ? Object.entries(book.foes).filter(([, foe]) => foe.holds?.length || Array.isArray(foe.guard)).slice(0, 4) : []
+  const foeOf = (name, foe, tier) => ({ name, count: 1, tier, ...(foe.holds ? { holds: foe.holds, from: name } : {}), ...(foe.guard !== undefined ? { guard: foe.guard } : {}) })
+  TRIALS.push(...holders.flatMap(([name, foe]) => [[t`${name}（精英）`, [foeOf(name, foe, 'elite')]], [t`${name}（首领）`, [foeOf(name, foe, 'boss')]], [t`${name}（精英，带一个同伴）`, [foeOf(name, foe, 'elite')], [ally]]]))
   const trial = el('select', { 'aria-label': t`试打一场` }, TRIALS.map(([label], i) => el('option', { value: i, text: label })))
   const tryFight = async () => {
     const { battleSetup, fieldFoes } = await import('/shared/game/battle.js')
@@ -124,7 +130,9 @@ export async function openGameRules(card, deps) {
     const effects = name => (name === t`回春丹` ? { type: 'heal', size: 'medium' } : name === t`雷符` ? { type: 'damage', size: 'medium' } : effectOf(book, name))
     const kinds = { [t`强击`]: 'strike', [t`横扫`]: 'sweep', [t`连击`]: 'flurry', ...book.skills }
     const skillPicture = name => (book.skillPictures?.[name] ? `/api/skills/${card.id}/${book.skillPictures[name]}` : '')
-    openBattle({ el, energyName: book.energyName, skillPicture, setup: battleSetup(kit, { foes: fieldFoes(TRIALS[Number(trial.value)][1]), seed: String(Date.now()), difficulty: book.fightDifficulty, effects, kinds, adds: book.skillAdds ?? {}, tunes: book.skillTune ?? {} }) })
+    const [, foes, allies = []] = TRIALS[Number(trial.value)]
+    const guard = guardOn(book) ? { ...(book.guards ? { table: book.guards } : {}), as: book.skillAs ?? {}, pins: pinnedOf(kit, book) } : null
+    openBattle({ el, energyName: book.energyName, skillPicture, setup: battleSetup(kit, { foes: fieldFoes(foes, { members: 1 + allies.length }), seed: String(Date.now()), difficulty: book.fightDifficulty, effects, kinds, adds: book.skillAdds ?? {}, tunes: book.skillTune ?? {}, allies, plain: book.adult === false, ...(book.skillHolds ? { holds: book.skillHolds } : {}), ...(guard ? { guard } : {}) }) })
   }
   // 敌人图鉴: who has been met, and their pictures.
   const bestiary = el('div')
@@ -214,7 +222,9 @@ export async function openGameRules(card, deps) {
         ])),
         row(t`${name}的招式效果`, foeAddsText(held) || t`没有：当精英、首领出场时只是打得重`, el('span', { class: 'game-adds' }, Array.from({ length: Math.min(FOE_ADD_ROOM.boss.count, held.length + 1) }, (_, at) => addPicker(at)).flat())),
         // 擒技 (plans/29): what it can drag the player into a 缠斗 with.
-        row(t`${name}的擒技`, holdsText(foe.holds, book.adult === false) || t`没有。擒技打中不扣血，把你拖进三层缠斗，每层一次 QTE；普通和精英用第一个，首领两个都用，杂兵不用。`, holdsEditor({ el, name, foe, plain: book.adult === false, put: holds => save({ foes: { ...book.foes, [name]: { ...foe, holds } } }).then(showBestiary, failed) })),
+        row(t`${name}的擒技`, holdsText(foe.holds, book.adult === false) || t`没有。擒技打中不扣血，把你拖进三层缠斗，每层一次 QTE；普通和精英用第一个，首领两个都用，杂兵不用。`, holdsEditor({ el, name, foe, plain: book.adult === false, guarded: guardOn(book), put: holds => save({ foes: { ...book.foes, [name]: { ...foe, holds } } }).then(showBestiary, failed) })),
+        // 护体 (plans/38): what stands in front of its life, in a fight with 护体.
+        guardOn(book) ? row(t`${name}的护体`, guardText(foe.guard) || t`按档位给：普通、精英一层，首领两层，喽啰没有。打空了就破防，可以压制。`, guardEditor({ el, name, guard: foe.guard, table: book.guards ?? {}, put: guard => save({ foes: { ...book.foes, [name]: { ...foe, guard: guard ?? undefined } } }).then(showBestiary, failed) })) : null,
         ...(book.growth?.raise ? [
           row(t`${name}的阶位`, t`野外遇到时大概在哪一阶：故事没说强弱、直接入队的，照它算等级。`, rankPick(name, foe)),
           row(t`${name}的出没地`, t`图鉴按它分组，不填就按属性分。`, whereInput(name, foe)),
@@ -282,8 +292,13 @@ export async function openGameRules(card, deps) {
     const kind = book.skills[name] ?? skillKindOf(name)
     const pick = choice(t`${name}的效果`, kind, Object.entries(SKILL_KINDS()), next => ({ skills: { ...book.skills, [name]: next } }))
     // 擒技: which kind of one, and its QTE.
-    const holding = kind === 'hold' ? skillHoldPicker({ el, name, value: book.skillHolds?.[name], plain: book.adult === false, put: value => save({ skillHolds: { ...(book.skillHolds ?? {}), [name]: value } }).then(showSkillKinds, failed) }) : null
-    return row(name, KIND_NOTES()[kind], holding ? el('span', { class: 'game-adds' }, [pick, holding]) : pick)
+    const holding = kind === 'hold' ? skillHoldPicker({ el, name, value: book.skillHolds?.[name], plain: book.adult === false, put: value => save({ skillHolds: { ...(book.skillHolds ?? {}), [name]: value }, ...(book.pins?.[name] ? { pins: { ...book.pins, [name]: { ...book.pins[name], ...value } } } : {}) }).then(showSkillKinds, failed) }) : null
+    // 劲路 and 压制技 (plans/38), in a fight with 护体: what a blow strikes a 护体 as; what a 压制技 does held.
+    const guarded = guardOn(book)
+    const force = guarded && SKILLS[kind]?.power ? forcePicker({ el, name, value: book.skillAs?.[name], put: value => save({ skillAs: { ...(book.skillAs ?? {}), [name]: value || undefined } }).then(showSkillKinds, failed) }) : null
+    const effect = guarded && kind === 'hold' ? pinEffectPicker({ el, name, value: book.pins?.[name]?.effect, kind: book.pins?.[name]?.kind ?? book.skillHolds?.[name]?.kind, put: value => save({ pins: { ...(book.pins ?? {}), [name]: { ...(book.skillHolds?.[name] ?? {}), ...(book.pins?.[name] ?? {}), effect: value } } }).then(showSkillKinds, failed) }) : null
+    const controls = [pick, holding, effect, force].filter(Boolean)
+    return row(name, KIND_NOTES()[kind], controls.length > 1 ? el('span', { class: 'game-adds' }, controls) : pick)
   }))
   function skillsInput() {
     const input = el('input', { type: 'text', value: book.start.skills.join(t`、`), 'aria-label': t`开局技能`, placeholder: t`强击、横扫` })
@@ -326,6 +341,26 @@ export async function openGameRules(card, deps) {
     teachBox.replaceChildren(...names.map(teachRow), el('div', { class: 'bag-add' }, [name, el('button', { type: 'button', class: 'btn small', text: t`加一样`, onclick: add })]))
   }
   showTeach()
+  // 资质道具: things that bring one creature's 资质 up a step when used on it, and go.
+  const refineBox = el('div')
+  function showRefine() {
+    const putItems = items => save({ items }).then(showRefine, failed)
+    const name = el('input', { type: 'text', maxlength: 40, placeholder: t`物品的名字，比如洗髓灵果`, 'aria-label': t`新的资质道具` })
+    const add = () => {
+      const said = name.value.trim()
+      if (said && book.items[said]?.type !== TALENT) putItems({ ...book.items, [said]: { type: TALENT } })
+    }
+    name.addEventListener('keydown', event => {
+      if (event.key !== 'Enter') return
+      event.preventDefault()
+      add()
+    })
+    refineBox.replaceChildren(
+      ...Object.keys(book.items).filter(key => book.items[key].type === TALENT).map(key => row(key, t`给一只同伴用，资质提升一档，最高绝世，${key}用掉。`, el('button', { type: 'button', class: 'btn small', text: t`删除`, 'aria-label': t`删除${key}`, onclick: () => putItems(Object.fromEntries(Object.entries(book.items).filter(([one]) => one !== key))) }))),
+      el('div', { class: 'bag-add' }, [name, el('button', { type: 'button', class: 'btn small', text: t`加一样`, onclick: add })]),
+    )
+  }
+  showRefine()
   // 技能的附加: what a skill does on top of its kind, for every skill the card names, the companions' too.
   const skillAdds = el('div')
   const kindIn = name => (book.skills[name] || Object.values(book.companions).map(companion => companion.skills[name]).find(Boolean) || skillKindOf(name))
@@ -1068,6 +1103,8 @@ export async function openGameRules(card, deps) {
     growthLevel !== 'off' ? row(t`战力`, t`在游戏菜单的角色页显示一个战力数字：把属性和成长折成一个数，常人 1 级是 100。只是参考。`, choice(t`战力`, book.growth?.power ? 'on' : 'off', [['off', t`不显示`], ['on', t`显示`]], value => ({ growth: { ...book.growth, power: value === 'on' } }))) : null,
     growthLevel !== 'off' ? row(t`养成`, t`把同伴当成一只只各自养大的来算，适合收服、御兽、养宠物的卡。开：每种有自己的种族值，收服的带着遇到时的等级、性格和资质；各自得经验、各自升级，属性照它擅长的长；进化时种族值跟着变，学过的招不会忘；比你高几级、低几级，打起来都算数；队伍满了可以寄养；升级要的经验也少一些。正在玩的对话下一轮按新的补上。`, choice(t`养成`, book.growth?.raise ? 'on' : 'off', [['off', t`关`], ['on', t`开`]], value => ({ growth: { ...book.growth, raise: value === 'on' } }))) : null,
     growthLevel !== 'off' && book.growth?.raise ? row(t`随身册的名字`, t`管出战、寄养、图鉴的那个小面板在这张卡里叫什么。`, slabNameInput()) : null,
+    growthLevel !== 'off' && book.growth?.raise ? el('p', { class: 'hint', text: t`资质道具：在随身册里那一只的详情页或游戏菜单的物品页用，资质提升一档。故事里得到同名的东西就按这里算，所以世界书里要写明它多稀有、从哪里来。阶位高的资质另有保底：阶梯过半的至少良好，四分之三以上至少优秀，最高一阶至少卓越。` }) : null,
+    growthLevel !== 'off' && book.growth?.raise ? refineBox : null,
     growthLevel === 'rich' ? row(t`同伴的${book.words?.perk || t`天赋`}`, t`自动：到了级数由程序按同伴擅长的属性选。手动：在游戏菜单的「队伍」里你来选。`, choice(t`同伴的天赋`, book.growth?.companions === 'manual' ? 'manual' : 'auto', [['auto', t`自动`], ['manual', t`手动`]], value => ({ growth: { ...book.growth, ...(value === 'manual' ? { companions: 'manual' } : { companions: undefined }) } }))) : null,
     ...(growthLevel !== 'off' ? milesRows() : []),
     growthLevel === 'rich' ? el('p', { class: 'hint', text: t`这张卡自己的${book.words?.perk || t`天赋`}：选的时候优先出现，另外还有通用的 24 个。可以让「辅助模型配置」按这张卡的世界观来写。` }) : null,
@@ -1170,6 +1207,8 @@ export async function openGameRules(card, deps) {
       row(t`谁上场`, t`亲自上场：你和同伴一起打。只指挥：你不动手也不挨打，给同伴鼓劲、递道具、喊撤退，同伴都倒下才算输；身边没有同伴时还是你自己打。适合驯兽师、召唤师、指挥官。`, choice(t`谁上场`, book.lead === 'command' ? 'command' : 'self', [['self', t`亲自上场`], ['command', t`只指挥`]], lead => ({ lead }))),
       row(t`收服`, t`打赢以后可以试着把一个打倒的敌人收为同伴，首领除外。成不成看你的${book.words?.charm || t`魅力`}；背包里有收服道具可以用上，没成还能再战一次。`, choice(t`收服`, book.tame ? 'on' : 'off', [['off', t`关`], ['on', t`开`]], value => ({ tame: value === 'on' }))),
       typesBox,
+      // 护体破防与压制 (plans/38).
+      row(t`护体破防与压制`, t`敌人有护体，打空了破防、可以用压制技压制；技能分劲路（克 / 被克）；擒技先起手一回合；群战里队友能解围；挣脱攒领悟。不选就是卡里写了护体或压制技时自动开；只有擒技的卡照以前的打法。`, choice(t`护体破防与压制`, typeof book.guard === 'boolean' ? (book.guard ? 'on' : 'off') : 'auto', [['auto', guardOn({ ...book, guard: undefined }) ? t`自动（现在开着）` : t`自动（现在关着）`], ['on', t`开`], ['off', t`关`]], value => ({ guard: value === 'auto' ? null : value === 'on' }))),
       row(t`成人内容`, t`关掉后，缠斗换成不带情色的说法（压制、点穴、缴械），擒技、处境和印记换叫法，CG 只放普通的战败图。`, choice(t`成人内容`, book.adult === false ? 'off' : 'on', [['on', t`可以有`], ['off', t`不要`]], value => ({ adult: value !== 'off' }))),
     ] },
     { key: 'party', full: true, title: t`队伍名册`, about: t`一起打架的同伴`, children: [

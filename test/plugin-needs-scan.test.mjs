@@ -370,9 +370,9 @@ test("the reviewer's 第 10 条 on 1328aa4: buttons read while the card is impor
 test("the reviewer's 第 2 条 on 9473618: a long run of spaces after the button or the box is read at once", () => {
   for (const head of ["$('#send_but')", "document.getElementById('send_textarea')", "$('#send_textarea')", "document.getElementById('send_but')"]) {
     const code = `${head}${' '.repeat(1_000_000)}x`
-    const started = performance.now()
     assert.deepEqual(found(code), [])
-    assert.ok(performance.now() - started < 100, `${head}: ${Math.round(performance.now() - started)} ms`)
+    const [ok, said] = readAtOnce(code)
+    assert.ok(ok, `${head}: ${said}`)
   }
   // Spaces anywhere in the steps still read.
   assert.deepEqual(found("$('#send_but') . first ( ) . click ( )"), ['send'])
@@ -383,10 +383,8 @@ test("the reviewer's M1 on 153d2cf: a long run of spaces inside get(, [ or eq( i
   for (const head of ["$('#send_textarea').get(", "$('#send_but')[", "$('#send_but').eq(", "document.getElementById('send_but').get(", "$('#send_but')?.["]) {
     for (const tail of ['', ')', '0', 'x']) {
       const code = `${head}${' '.repeat(1_000_000)}${tail}`
-      const started = performance.now()
-      found(code)
-      const took = performance.now() - started
-      assert.ok(took < 100, `${head}…${tail}: ${Math.round(took)} ms`)
+      const [ok, said] = readAtOnce(code)
+      assert.ok(ok, `${head}…${tail}: ${said}`)
     }
   }
   assert.deepEqual(found("$('#send_textarea').get( ).value = '出发'"), ['messages'])
@@ -405,6 +403,25 @@ function fastest(code) {
   return best
 }
 
+/**
+ * Whether the scan read `code` in one pass: within 100 ms, or, on a machine busy with other tests (the release check's
+ * full runs missed 100 ms now and then), within twenty times what the same scan takes at that moment on plain text of
+ * the same length. Reading a long run again and again, what these tests guard against, takes thousands of times as
+ * long as a plain read, not twenty. → [ok, what to say].
+ */
+function readAtOnce(code) {
+  const took = fastest(code)
+  if (took < 100) return [true, `${Math.round(took)} ms`]
+  let plain = Infinity
+  const text = 'x '.repeat(Math.ceil(code.length / 2))
+  for (let run = 0; run < 3; run++) {
+    const started = performance.now()
+    found(text)
+    plain = Math.min(plain, performance.now() - started)
+  }
+  return [took < plain * 20, `${Math.round(took)} ms, plain text of that length ${Math.round(plain)} ms`]
+}
+
 test("the reviewer's M-b on b730d1a: a long quoted string repeating the box's or the button's selector is read at once", () => {
   for (const id of ['send_textarea', 'send_but']) {
     for (const quote of ["'", '"', '`']) {
@@ -413,8 +430,8 @@ test("the reviewer's M-b on b730d1a: a long quoted string repeating the box's or
       // Two strings of half each, about 1 MB together.
       const half = body.slice(0, Math.floor(body.length / 2))
       for (const code of [`$(${quote}${body}`, `$(${quote}${body}${quote}`, `$(${quote}${body}${quote}).css('x', 1)`, `${quote}${half}${quote}${quote}${half}${quote}`]) {
-        const took = fastest(code)
-        assert.ok(took < 100, `${id} ${quote} (${code.length} chars, ends ${JSON.stringify(code.slice(-12))}): ${Math.round(took)} ms`)
+        const [ok, said] = readAtOnce(code)
+        assert.ok(ok, `${id} ${quote} (${code.length} chars, ends ${JSON.stringify(code.slice(-12))}): ${said}`)
       }
     }
   }
@@ -427,8 +444,8 @@ test("the reviewer's M-b on b730d1a: a long quoted string repeating the box's or
   assert.deepEqual(found("'#send_but' + x; foo().click()"), [])
   // A line of escaped quotes (each one read on to the line's end before) is read at once too.
   for (const code of [`triggerSlash('${"\\'".repeat(300_000)}`, `const a = "${'\\"'.repeat(300_000)}`, `x = \`${'\\`'.repeat(300_000)}`]) {
-    const took = fastest(code)
-    assert.ok(took < 100, `${code.slice(0, 16)}…: ${Math.round(took)} ms`)
+    const [ok, said] = readAtOnce(code)
+    assert.ok(ok, `${code.slice(0, 16)}…: ${said}`)
   }
 })
 

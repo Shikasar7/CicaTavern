@@ -10,6 +10,8 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { acceptedLanguages, createTag, hasCjk, htmlTexts, keyOf, pickLanguage, translateHtml } from '../web/shared/i18n.js'
 import webEnglish from '../web/i18n/en.js'
+import webHant from '../web/i18n/zh-hant.js'
+import { staleHant } from '../scripts/i18n-zh-hant.mjs'
 import { chineseLiterals, checkTree, scanJs, serverScripts, webScripts } from '../scripts/i18n-check.mjs'
 import { localize, msg, withLanguage } from '../server/i18n.mjs'
 import { createApp } from '../server/http.mjs'
@@ -65,12 +67,15 @@ test('the scan skips comments and regexes, and flags Chinese that is not behind 
   assert.deepEqual(found, [['已保存', 'tagged'], ['给模型的', 'kept'], ['漏掉的', 'bare'], ['留着的', 'kept']])
 })
 
-test('the language follows the setting, else the browser: Chinese or English, whichever it prefers first', () => {
+test('the language follows the setting, else the browser: Chinese or English, whichever it prefers first, Chinese in Traditional characters for Taiwan, Hong Kong and Macau', () => {
   assert.equal(pickLanguage('en', ['zh-CN']), 'en')
   assert.equal(pickLanguage('zh', ['en-US']), 'zh')
   assert.equal(pickLanguage('auto', ['zh-CN', 'zh']), 'zh')
   assert.equal(pickLanguage('auto', ['zh-Hans-CN', 'ja', 'en-US']), 'zh')
-  assert.equal(pickLanguage('auto', ['zh-TW']), 'zh')
+  assert.equal(pickLanguage('zh-Hant', ['zh-CN']), 'zh-Hant')
+  for (const tag of ['zh-TW', 'zh-HK', 'zh-MO', 'zh-Hant', 'zh-Hant-CN', 'zh-hant-tw']) assert.equal(pickLanguage('auto', [tag, 'en']), 'zh-Hant', tag)
+  assert.equal(pickLanguage('auto', ['zh-Hans-TW']), 'zh', 'written Simplified wins over the place')
+  assert.equal(pickLanguage('auto', ['ja', 'en-US', 'zh-TW']), 'en')
   assert.equal(pickLanguage('auto', ['en-US', 'en']), 'en')
   assert.equal(pickLanguage('auto', ['ja']), 'en', 'not Chinese: English')
   assert.equal(pickLanguage('auto', ['ja', 'zh-CN', 'en']), 'zh', 'Chinese ranked above English')
@@ -88,6 +93,16 @@ test('index.html in English: every shown text translated, <html lang> set', () =
   assert.deepEqual(htmlTexts(english).filter(piece => hasCjk(piece.text)).map(piece => piece.text), [])
   assert.match(translateHtml(html, null, 'zh'), /<html lang="zh-CN" data-ui-lang="zh">/)
   assert.equal(translateHtml(html, null, 'zh').replace(/<html[^>]*>/, ''), html.replace(/<html[^>]*>/, ''), 'Chinese is the page as written')
+  const hant = translateHtml(html, webHant, 'zh-Hant')
+  assert.match(hant, /<html lang="zh-TW" data-ui-lang="zh-Hant">/)
+  assert.match(hant, /匯入角色卡、世界書或預設/)
+  assert.doesNotMatch(htmlTexts(hant).map(piece => piece.text).join('\n'), /导入角色卡/)
+})
+
+test('繁體中文 is what scripts/i18n-zh-hant.mjs makes from the code now, and every fix in scripts/zh-hant-fixes.json is still needed', async () => {
+  const { stale, unused } = await staleHant(root)
+  assert.deepEqual(stale, [], 'run node scripts/i18n-zh-hant.mjs')
+  assert.deepEqual(unused.texts, [])
 })
 
 test('server messages: msg`…` in the request\'s language; whole messages from the launcher\'s modules matched on the way out', () => {
@@ -99,6 +114,10 @@ test('server messages: msg`…` in the request\'s language; whole messages from 
   assert.equal(withLanguage('en', () => localize('新版本的 node.exe 不完整')), "The new version's node.exe is incomplete", 'the most specific pattern wins')
   assert.equal(withLanguage('en', () => localize('upstream said no')), 'upstream said no')
   assert.equal(withLanguage('zh', () => localize('角色卡不存在')), '角色卡不存在')
+  assert.equal(withLanguage('zh-Hant', () => msg`供应商「${name}」还没有填 API Key`), '供應商「Fake」還沒有填 API Key')
+  assert.equal(withLanguage('zh-Hant', () => localize('角色卡不存在')), '角色卡不存在')
+  assert.equal(withLanguage('zh-Hant', () => localize('更新包损坏：a/b.txt 校验不对')), '更新包損壞：a/b.txt 校驗不對')
+  assert.equal(withLanguage('zh-Hant', () => localize('upstream said no')), 'upstream said no')
 })
 
 test('the tags are not shadowed: where t or msg is imported, nothing else takes the name', () => {
@@ -147,11 +166,14 @@ test('the page and its errors come in the language the setting or the browser pi
   assert.match(english.text, /<html lang="en" data-ui-lang="en">/)
   assert.match(english.text, /Import a card, lorebook or preset/)
   assert.match((await call('/', { language: 'zh-CN,zh;q=0.9' })).text, /<html lang="zh-CN" data-ui-lang="zh">[\s\S]*导入角色卡、世界书或预设/)
+  assert.match((await call('/', { language: 'zh-TW,zh;q=0.9,en;q=0.8' })).text, /<html lang="zh-TW" data-ui-lang="zh-Hant">[\s\S]*匯入角色卡、世界書或預設/)
+  assert.match((await call('/i18n/zh-hant.js')).text, /"导入": "匯入"/)
 
   const missing = await call('/api/cards/abcdef123456', { language: 'en' })
   assert.equal(missing.status, 404)
   assert.equal(JSON.parse(missing.text).error, 'Character card not found')
   assert.equal(JSON.parse((await call('/api/cards/abcdef123456', { language: 'zh-CN' })).text).error, '角色卡不存在')
+  assert.equal(JSON.parse((await call('/api/cards/abcdef123456', { language: 'zh-HK' })).text).error, '角色卡不存在')
   const bad = await call('/api/chats/import', { method: 'POST', body: { cardId: 'abcdef123456', archive: { format: 'nope' } }, language: 'en' })
   assert.equal(JSON.parse(bad.text).error, "This isn't a CicaTavern story archive")
 })
@@ -164,6 +186,9 @@ test('a saved 界面语言 wins over the browser, and 写作语言 is untouched'
   assert.equal(settings.language, '简体中文', 'the story is still written in Chinese')
   await call('/api/settings', { method: 'PUT', body: { uiLanguage: 'zh' } })
   assert.match((await call('/', { language: 'en-US' })).text, /<html lang="zh-CN"/)
+  await call('/api/settings', { method: 'PUT', body: { uiLanguage: 'zh-Hant' } })
+  assert.equal(JSON.parse((await call('/api/settings')).text).uiLanguage, 'zh-Hant')
+  assert.match((await call('/', { language: 'en-US' })).text, /<html lang="zh-TW" data-ui-lang="zh-Hant">/)
   await call('/api/settings', { method: 'PUT', body: { uiLanguage: 'klingon' } })
   assert.equal(JSON.parse((await call('/api/settings')).text).uiLanguage, 'auto', 'anything else is 跟随系统')
 })

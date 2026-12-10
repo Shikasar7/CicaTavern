@@ -372,5 +372,6 @@ test('不屈 from a later form leaves them standing, never on more life than the
 test('自动 turned off while a 缠斗 waits for it: the QTE is the player\'s', () => {
   const source = readFileSync(new URL('../web/game-battle.js', import.meta.url), 'utf8')
   const setAuto = source.slice(source.indexOf('function setAuto('), source.indexOf('function drawFoes('))
-  assert.match(setAuto, /!on && !busy && !state\.over && state\.hold\) runHold\(\)/)
+  // A 压制's QTE too (plans/38): whatever QTE waits is the player's.
+  assert.match(setAuto, /!on && !busy && !state\.over && qteOf\(state\)\) runHold\(\)/)
 })

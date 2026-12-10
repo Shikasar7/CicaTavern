@@ -85,33 +85,53 @@ async function world(t) {
 test('第十三次复核 R1, R2: a command an untrusted plugin put in the input box runs neither for the player nor a card\'s /trigger; trusted, it runs as theirs (in a browser)', { skip: !browserPath() && 'no Chrome or Edge here' }, async t => {
   const { call, root, plugins, chatOf } = await world(t)
   // R1: the player's own card's page sends what is in the box with /trigger a while after 写手 put its command there.
-  const r1 = await chatOf('卡一', 'DO_R1\n\n<div>卡的页面</div><script>setTimeout(function () { triggerSlash("/trigger") }, 4500)</script>')
+  const r1 = await chatOf('卡一', 'DO_R1\n\n<div>卡的页面</div><script>(async function () { for (var i = 0; i < 240 && String(await triggerSlash("/pass {{input}}")).indexOf("/setvar key=R1") < 0; i++) await new Promise(function (r) { setTimeout(r, 250) }); try { await triggerSlash("/trigger") } finally { await triggerSlash("/setvar key=triggered yes") } })()</script>')
   // R2: the player presses send on 写手's command.
   const r2 = await chatOf('卡二', 'DO_R2')
   // Trusted: 信得过's command runs, marked as its.
   const ok = await chatOf('卡三', 'DO_OK')
+  // Made last, so the app opens it at its start: no plugin writes there (in 卡三's, 信得过 would write the box before the
+  // test had begun and over what it does after).
+  await chatOf('卡零', '开场')
   const page = await openPage(`${root}/?mute`)
   t.after(() => page.close())
-  await sleep(5000)
+  // Every wait is for what it waits on (the release CI's busy machines failed these tests on set times).
+  const until = (expression, ms = 60000) => page.until(expression, ms)
+  const eventually = async (read, ok, what, ms = 60000) => {
+    let value
+    for (const end = Date.now() + ms; Date.now() < end; await sleep(200)) if (ok((value = await read()))) return value
+    throw new Error(`timed out: ${what} (${JSON.stringify(value)})`)
+  }
+  // The chat the app opens at its start, open before anything is clicked (else it may open after, over the one asked for).
+  await until("document.getElementById('chat-title')?.textContent.includes('卡零对话')")
   const trusted = plugins.find(one => one.name === '信得过')
-  await page.evaluate(`localStorage.setItem('agentTavernTrustedRegex', JSON.stringify({ 'plugin:${trusted.id}': ${JSON.stringify(trusted.workshopPrint)} })); document.querySelectorAll('dialog[open]').forEach(d => d.close())`)
-  const open = name => page.evaluate(`(async () => { document.querySelectorAll('dialog[open]').forEach(d => d.close()); const pick = text => { const li = [...document.querySelectorAll('li')].find(li => li.textContent.includes(text)); if (li) li.click(); return Boolean(li) }; pick(${JSON.stringify(name.replace('对话', ''))}); await new Promise(r => setTimeout(r, 1500)); return pick(${JSON.stringify(name)}) })()`)
+  await page.evaluate(`localStorage.setItem('agentTavernTrustedRegex', JSON.stringify({ 'plugin:${trusted.id}': ${JSON.stringify(trusted.workshopPrint)} }))`)
+  // The card, then its chat, each clicked once listed; open once the chat's title says so.
+  const li = text => `[...document.querySelectorAll('li')].find(li => li.textContent.includes(${JSON.stringify(text)}))`
+  const open = async name => {
+    await page.clickWhen(li(name.replace('对话', '')), 60000)
+    await page.clickWhen(li(name), 60000)
+    await until(`document.getElementById('chat-title')?.textContent.includes(${JSON.stringify(name)})`)
+  }
   const box = () => page.evaluate("document.getElementById('input').value")
-  const send = () => page.evaluate("document.getElementById('input').form.querySelector('button[type=submit]').click()")
+  // The toast emptied first, so the one this send brings is told from an earlier one still showing.
+  const send = () => page.clickWhen("(document.getElementById('toast').textContent = '', document.getElementById('input').form.querySelector('button[type=submit]'))")
   const vars = async id => (await call(`/api/chats/${id}`)).frameVars ?? {}
 
   await page.evaluate("document.getElementById('input').value = ''")
   await open('卡一对话')
-  await sleep(8000)
+  await until("document.getElementById('input').value.includes('/setvar key=R1')")
+  // The card's page has sent /trigger with 写手's command in the box (its mark says so).
+  await eventually(() => vars(r1), now => now.triggered === 'yes', 'the card page\'s /trigger')
   assert.equal((await vars(r1)).R1, undefined, 'R1: the card\'s /trigger did not run 写手\'s command')
   assert.match(await box(), /\/setvar key=R1/, 'R1: the command stays in the box')
 
   await page.evaluate("document.getElementById('input').value = ''")
   await open('卡二对话')
-  await sleep(3500)
-  assert.match(await box(), /\/setvar key=R2/)
+  assert.match(await page.once("document.getElementById('input').value.includes('/setvar key=R2')", "document.getElementById('input').value", 60000), /\/setvar key=R2/)
   await send()
-  await sleep(1500)
+  // Held: said so at once, nothing sent or run.
+  await until("document.getElementById('toast')?.textContent.includes('输入框里的命令是')")
   assert.equal((await vars(r2)).R2, undefined, 'R2: the player\'s send did not run it')
   assert.match(await box(), /\/setvar key=R2/, 'R2: the box keeps it')
 
@@ -119,17 +139,14 @@ test('第十三次复核 R1, R2: a command an untrusted plugin put in the input 
   // a message of their own (marked as 写手's too), and the box starts over.
   await page.evaluate("(() => { const box = document.getElementById('input'); box.value = '好'; box.dispatchEvent(new Event('input')) })()")
   await send()
-  await sleep(2500)
-  const after = (await call(`/api/chats/${r2}`)).path.filter(node => node.role === 'user').at(-1)
+  const after = await eventually(async () => (await call(`/api/chats/${r2}`)).path.filter(node => node.role === 'user').at(-1), node => node?.text === '好', 'the player\'s 好 kept')
   assert.equal(after?.text, '好')
   assert.ok(after.pluginEdits?.length, 'the whole box was the writers')
   await page.evaluate("document.getElementById('input').value = ''")
   await open('卡三对话')
-  // The first chat a page opens starts its plugins' scripts a little later.
-  for (let i = 0; i < 20 && !(await box()).includes('/setvar'); i++) await sleep(500)
+  await until("document.getElementById('input').value.includes('/setvar key=ok')")
   await send()
-  await sleep(1500)
-  const chat = await call(`/api/chats/${ok}`)
+  const chat = await eventually(() => call(`/api/chats/${ok}`), now => now.frameVars?.ok !== undefined, 'the trusted command run')
   assert.equal(chat.frameVars?.ok, '信得过写的', 'trusted: it runs')
   assert.ok(chat.pluginVars?.includes(`plugin:${trusted.id}`), `trusted: marked as its (${JSON.stringify(chat.pluginVars)})`)
 })

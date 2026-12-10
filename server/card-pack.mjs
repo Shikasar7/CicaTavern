@@ -9,12 +9,16 @@
 //   foes/<file>            the rule book's 敌人图   look/<file>      定制外观的图 (look-pictures.mjs)
 //   skills/<file>          the rule book's 技能图 (技能特写)
 //   images/<file>          界面图 (card-images.mjs): the card's own pictures by name, for its interface
+// 卡的画风 (plans/37): with 立绘, CG or 界面图 go the card's styles (`styles`, `styleVar`); a 立绘's, 表情's or outfit's
+// record has the same picture in another style under `styles: { id: { file, live? } }`, a CG group `styles: { id: [files] }`.
+// A record with no file of its own (a 画风包 mod) only adds its styles to the picture the card has.
 // 游戏规则设置 (the rule book) is a part too: ticked, it is in the card file as always and in the manifest, so an
 // import over a card that has rules of its own takes the pack's; not ticked, the card file goes without it.
 // Which of these go is the player's pick (PARTS). 正则集 attached to the card go as sets and are attached again;
 // 画风, LoRA names and 朗读 voices go as settings. Music, chats, 抽图历史 and saves never go.
 // Nothing in a zip is trusted: file names are matched against the shapes the app writes itself, pictures are
 // checked by their first bytes and their size, and only what the manifest names is read.
+import { randomBytes } from 'node:crypto'
 import { mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import zlib from 'node:zlib'
@@ -25,7 +29,9 @@ import { cleanScripts, marked } from './regex.mjs'
 import { withoutMarks } from '../web/shared/regex.js'
 import { isRosterId } from './roster.mjs'
 import { MAX_SKILL_PICTURES } from '../web/shared/game/sheet.js'
-import { MAX_CG_VIDEO_BYTES, cgKind, readCgs } from './card-cgs.mjs'
+import { MAX_CG_VIDEO_BYTES, cgKind, groupStyles, readCgs } from './card-cgs.mjs'
+import { STYLE_ID, stylesOf } from '../web/shared/art-styles.js'
+import { keptArtStyles, pictureFiles, spriteFiles as filesInUse } from './art-styles.mjs'
 import { readStickers } from './stickers.mjs'
 import { readCardImages } from './card-images.mjs'
 import { IMAGE_FILE, MAX_IMAGE_BYTES, cleanImageIndex } from '../web/shared/card-images.js'
@@ -65,6 +71,22 @@ const inflateRaw = promisify(zlib.inflateRaw)
 const clip = (value, max) => (typeof value === 'string' ? value.trim().slice(0, max) : '')
 const record = value => (value && typeof value === 'object' && !Array.isArray(value) ? value : {})
 const sizeOf = file => stat(file).then(info => (info.isFile() ? info.size : 0), () => 0)
+/**
+ * 卡的画风: the styles a pack has pictures of beside the card's own (under a record's or group's `styles`): never the
+ * card's own style. One that only names the record's own picture again is the card's own, said twice.
+ */
+function stylesBeside(manifest, parts) {
+  const out = new Set()
+  const faces = [manifest.expressions, manifest.outfits].flatMap(all => Object.values(record(all)).flatMap(own => Object.values(record(own))))
+  for (const picture of parts.has('sprites') ? [...Object.values(record(manifest.sprites)), ...faces] : []) {
+    for (const [id, styled] of Object.entries(stylesOf(picture))) if (styled.file !== picture.file) out.add(id)
+  }
+  for (const group of parts.has('cgs') && Array.isArray(manifest.cgs) ? manifest.cgs : []) {
+    for (const [id, list] of Object.entries(record(group?.styles))) if (Array.isArray(list) && list.length && JSON.stringify(list) !== JSON.stringify(group.pictures)) out.add(id)
+  }
+  return out
+}
+
 /** A set's scripts whatever their ids: two sets with the same scripts are the same set. */
 // What the scripts do, not where they came from: the same set from an earlier version of the card is attached, not doubled.
 const scriptsKey = scripts => JSON.stringify(withoutMarks(cleanScripts(scripts)).map(({ id: _id, ...script }) => script))
@@ -83,7 +105,7 @@ export function cleanParts(include) {
  * @param look - createLookPictures(): the pictures a 定制外观 names.
  * @param images - createCardImages(): the card's 界面图.
  */
-export function createCardPacks(store, { rulebooks, regex, look = null, cgs = null, images = null }) {
+export function createCardPacks(store, { rulebooks, regex, look = null, cgs = null, images = null, artStyles = null }) {
   const cardDir = cardId => path.dirname(store.avatarPath(cardId))
   const at = (cardId, ...parts) => path.join(cardDir(cardId), ...parts)
 
@@ -112,14 +134,15 @@ export function createCardPacks(store, { rulebooks, regex, look = null, cgs = nu
     const outfits = {}
     const spriteFiles = []
     let spriteCount = 0
-    // A picture with the 立绘微动 extra pictures it has (plans/31), each a file beside it.
-    const take = async value => {
+    // A picture with the 立绘微动 extra pictures it has (plans/31), each a file beside it, and the same picture in the
+    // card's other styles (plans/37).
+    const takeOne = async value => {
       if (!FILE.test(value?.file ?? '')) return null
       const file = await picture(`sprites/${value.file}`, at(cardId, 'sprites', value.file))
       if (!file) return null
       spriteFiles.push(file)
       spriteCount++
-      const { live: _live, ...rest } = value
+      const { live: _live, styles: _styles, ...rest } = value
       const live = {}
       for (const [kind, name] of Object.entries(cleanLive(value.live) ?? {})) {
         const extra = await picture(`sprites/${name}`, at(cardId, 'sprites', name))
@@ -128,6 +151,16 @@ export function createCardPacks(store, { rulebooks, regex, look = null, cgs = nu
         live[kind] = name
       }
       return Object.keys(live).length ? { ...rest, live } : rest
+    }
+    const take = async value => {
+      const own = await takeOne(value)
+      if (!own) return null
+      const styles = {}
+      for (const [id, styled] of Object.entries(stylesOf(value))) {
+        const taken = await takeOne(styled)
+        if (taken) styles[id] = taken
+      }
+      return Object.keys(styles).length ? { ...own, styles } : own
     }
     for (const [id, sprite] of Object.entries(record(kept?.sprites))) {
       const taken = ids.has(id) ? await take(sprite) : null
@@ -167,14 +200,24 @@ export function createCardPacks(store, { rulebooks, regex, look = null, cgs = nu
     const groups = []
     const cgFiles = []
     for (const group of await readCgs(store.dirs, cardId)) {
-      const pictures = []
-      for (const item of Array.isArray(group?.pictures) ? group.pictures : []) {
-        const file = CG_FILE.test(item?.file ?? '') ? await picture(`cgs/${item.file}`, at(cardId, 'cgs', item.file)) : null
-        if (!file) continue
-        cgFiles.push(file)
-        pictures.push(item.file)
+      const filesOf = async list => {
+        const out = []
+        for (const item of Array.isArray(list) ? list : []) {
+          const file = CG_FILE.test(item?.file ?? '') ? await picture(`cgs/${item.file}`, at(cardId, 'cgs', item.file)) : null
+          if (!file) continue
+          cgFiles.push(file)
+          out.push(item.file)
+        }
+        return out
       }
-      if (pictures.length) groups.push({ name: group.name, aliases: group.aliases ?? [], note: group.note ?? '', ...(group.motion ? { motion: group.motion } : {}), pictures })
+      const pictures = await filesOf(group?.pictures)
+      // 卡的画风 (plans/37): the group in the card's other styles.
+      const styles = {}
+      for (const [id, list] of Object.entries(groupStyles(group))) {
+        const files = await filesOf(list)
+        if (files.length) styles[id] = files
+      }
+      if (pictures.length) groups.push({ name: group.name, aliases: group.aliases ?? [], note: group.note ?? '', ...(group.motion ? { motion: group.motion } : {}), ...(group.when ? { when: group.when } : {}), ...(group.keys?.length ? { keys: group.keys } : {}), pictures, ...(Object.keys(styles).length ? { styles } : {}) })
     }
     if (cgFiles.length) found.cgs = { count: cgFiles.length, files: cgFiles, groups }
 
@@ -252,7 +295,9 @@ export function createCardPacks(store, { rulebooks, regex, look = null, cgs = nu
     const cast = media.roster.filter(entry => entry.lora || entry.voice).length
     if (said || cast) found.settings = { count: (said ? 1 : 0) + cast, files: [], settings }
 
-    return { card, found }
+    // 卡的画风: the card's styles go with its pictures (never a part of their own to tick).
+    const art = await keptArtStyles(store.dirs, cardId)
+    return { card, found, art }
   }
 
   /** What 导出 can offer for this card: [{ key, count, bytes }] in PARTS' order, and the most a pack may weigh. */
@@ -271,7 +316,7 @@ export function createCardPacks(store, { rulebooks, regex, look = null, cgs = nu
    * → { parts, size (the zip, pieces to write one after another), included: the parts that went }
    */
   async function build(cardId, include, cardFileOf) {
-    const { card, found } = await collect(cardId)
+    const { card, found, art } = await collect(cardId)
     const picked = cleanParts(include).filter(key => found[key])
     const has = key => picked.includes(key)
     const cardFile = await cardFileOf(has('rules'))
@@ -300,6 +345,7 @@ export function createCardPacks(store, { rulebooks, regex, look = null, cgs = nu
       ...(has('skills') ? { skills: found.skills.skills } : {}),
       ...(has('regex') ? { regexSets: found.regex.sets } : {}),
       ...(has('settings') ? { settings: found.settings.settings } : {}),
+      ...((has('sprites') || has('cgs') || has('images')) && art.styles.length ? { styleVar: art.var, styles: art.styles } : {}),
     }
     const when = new Date()
     const entries = [
@@ -391,7 +437,7 @@ export function createCardPacks(store, { rulebooks, regex, look = null, cgs = nu
   async function restore(cardId, pack, { workshopPrint = '' } = {}) {
     const { manifest, file } = pack
     const parts = new Set(cleanParts(manifest.parts))
-    const arrived = { roster: 0, sprites: 0, scenes: 0, cgs: 0, stickers: 0, cover: false, look: 0, images: 0, rules: false, foes: 0, skills: 0, regexSets: 0, settings: false }
+    const arrived = { roster: 0, sprites: 0, scenes: 0, cgs: 0, stickers: 0, cover: false, look: 0, images: 0, rules: false, foes: 0, skills: 0, regexSets: 0, settings: false, styles: 0 }
     const image = async (name, max, kinds = ['png', 'jpg', 'webp']) => {
       const data = await file(name, max)
       return data && kinds.includes(imageKind(data)) ? data : null
@@ -432,25 +478,53 @@ export function createCardPacks(store, { rulebooks, regex, look = null, cgs = nu
       const sprites = { ...record(kept.sprites) }
       const expressions = { ...record(kept.expressions) }
       const outfits = { ...record(kept.outfits) }
-      const take = async value => {
+      // How many records show each file (by its name in small letters: Windows and Mac tell no others apart). A pack
+      // names its files as it likes: one of a name another record shows (a 画风包 with the card's own file names) is
+      // saved under a new one, never over that record's picture.
+      const uses = new Map()
+      const hold = (names, by) => names.forEach(name => uses.set(name.toLowerCase(), (uses.get(name.toLowerCase()) ?? 0) + by))
+      hold(filesInUse({ sprites, expressions, outfits }), 1)
+      const save = async (name, data) => {
+        const free = uses.get(name.toLowerCase()) > 0 ? name.replace(/^(.{1,50}).*(\.\w+)$/, (_, stem, ext) => `${stem}-${randomBytes(4).toString('hex')}${ext}`) : name
+        await put('sprites', free, data)
+        hold([free], 1)
+        return free
+      }
+      // `old`: the files of what it takes the place of, let go of first (a picture that comes again keeps its name).
+      const takeOne = async (value, old) => {
         if (!FILE.test(value?.file ?? '')) return null
         const data = await image(`sprites/${value.file}`, MAX_PICTURE)
         if (!data) return null
-        await put('sprites', value.file, data)
+        hold(old, -1)
+        const saved = await save(value.file, data)
         arrived.sprites++
         // 立绘微动 (plans/31): the extra pictures that came, checked like the picture.
         const live = {}
         for (const [kind, name] of Object.entries(cleanLive(value.live) ?? {})) {
           const extra = await image(`sprites/${name}`, MAX_PICTURE)
           if (!extra) continue
-          await put('sprites', name, extra)
-          live[kind] = name
+          live[kind] = await save(name, extra)
         }
-        return { file: value.file, updatedAt: clip(value.updatedAt, 40), backend: clip(value.backend, 40), source: clip(value.source, 20), ...(value.looks ? { looks: clip(value.looks, 2000) } : {}), ...(value.outfit ? { outfit: clip(value.outfit, 2000) } : {}), ...(Object.keys(live).length ? { live } : {}) }
+        return { file: saved, updatedAt: clip(value.updatedAt, 40), backend: clip(value.backend, 40), source: clip(value.source, 20), ...(value.looks ? { looks: clip(value.looks, 2000) } : {}), ...(value.outfit ? { outfit: clip(value.outfit, 2000) } : {}), ...(Object.keys(live).length ? { live } : {}) }
+      }
+      // 卡的画风 (plans/37): the picture with its other styles; one with no file of its own (a 画风包 mod) puts its
+      // styles on the picture the card has (`before`), else nothing.
+      const take = async (value, before) => {
+        const own = await takeOne(value, pictureFiles(before))
+        if (!own && !before?.file) return null
+        const styles = {}
+        for (const [id, styled] of Object.entries(record(value?.styles))) {
+          if (!STYLE_ID.test(id)) continue
+          const saved = await takeOne(styled, own ? [] : pictureFiles(stylesOf(before)[id]))
+          if (saved) styles[id] = saved
+        }
+        if (own) return Object.keys(styles).length ? { ...own, styles } : own
+        if (!Object.keys(styles).length) return null
+        return { ...before, styles: { ...stylesOf(before), ...styles } }
       }
       for (const [id, sprite] of Object.entries(record(manifest.sprites))) {
         if (!ids.has(id)) continue
-        const saved = await take(sprite)
+        const saved = await take(sprite, sprites[id])
         if (saved) sprites[id] = saved
       }
       for (const [id, faces] of Object.entries(record(manifest.expressions))) {
@@ -458,7 +532,7 @@ export function createCardPacks(store, { rulebooks, regex, look = null, cgs = nu
         const own = { ...record(expressions[id]) }
         for (const [name, face] of Object.entries(record(faces))) {
           if (!EXPRESSIONS.includes(name) || name === 'neutral') continue
-          const saved = await take(face)
+          const saved = await take(face, own[name])
           if (saved) own[name] = saved
         }
         if (Object.keys(own).length) expressions[id] = own
@@ -466,7 +540,7 @@ export function createCardPacks(store, { rulebooks, regex, look = null, cgs = nu
       for (const entry of cleanCardMedia(card.media).roster) {
         const own = { ...record(outfits[entry.id]) }
         for (const item of entry.wardrobe ?? []) {
-          const saved = await take(record(record(manifest.outfits)[entry.id])[item.id])
+          const saved = await take(record(record(manifest.outfits)[entry.id])[item.id], own[item.id])
           if (saved) own[item.id] = saved
         }
         if (Object.keys(own).length) outfits[entry.id] = own
@@ -495,13 +569,26 @@ export function createCardPacks(store, { rulebooks, regex, look = null, cgs = nu
     // 卡的 CG: a group of a name the card has takes its place (card-cgs.mjs bring), one group at a time.
     if (parts.has('cgs') && cgs && Array.isArray(manifest.cgs)) {
       for (const group of manifest.cgs) {
-        const pictures = []
-        for (const file of Array.isArray(group?.pictures) ? group.pictures : []) {
-          const data = CG_FILE.test(file ?? '') ? await pack.file(`cgs/${file}`, /\.(mp4|webm)$/.test(file) ? MAX_CG_VIDEO_BYTES : MAX_PICTURE) : null
-          if (data && cgKind(data)) pictures.push(data)
+        const read = async list => {
+          const out = []
+          for (const file of Array.isArray(list) ? list : []) {
+            const data = CG_FILE.test(file ?? '') ? await pack.file(`cgs/${file}`, /\.(mp4|webm)$/.test(file) ? MAX_CG_VIDEO_BYTES : MAX_PICTURE) : null
+            if (data && cgKind(data)) out.push(data)
+          }
+          return out
         }
-        arrived.cgs += (await cgs.bring(cardId, [{ name: clip(group?.name, 40), aliases: Array.isArray(group?.aliases) ? group.aliases : [], note: clip(group?.note, 80), motion: typeof group?.motion === 'string' ? group.motion : undefined, pictures }])).pictures
+        const pictures = await read(group?.pictures)
+        // 卡的画风: the group in other styles (with no pictures of its own: added to the group the card has).
+        const styles = {}
+        for (const [id, list] of Object.entries(record(group?.styles))) if (STYLE_ID.test(id)) styles[id] = await read(list)
+        arrived.cgs += (await cgs.bring(cardId, [{ name: clip(group?.name, 40), aliases: Array.isArray(group?.aliases) ? group.aliases : [], note: clip(group?.note, 80), motion: typeof group?.motion === 'string' ? group.motion : undefined, when: group?.when ?? null, keys: Array.isArray(group?.keys) ? group.keys : [], pictures, styles }])).pictures
       }
+    }
+
+    // 卡的画风 (plans/37): the pack's styles put into the card's (the same id replaced, new ones last), with the pictures;
+    // `beside` tells a 画风包's style from the card's own.
+    if (artStyles && (parts.has('sprites') || parts.has('cgs') || parts.has('images')) && (Array.isArray(manifest.styles) || typeof manifest.styleVar === 'string')) {
+      arrived.styles = (await artStyles.merge(cardId, { var: typeof manifest.styleVar === 'string' ? manifest.styleVar : '', styles: Array.isArray(manifest.styles) ? manifest.styles : [] }, stylesBeside(manifest, parts))).styles.length
     }
 
     // 表情包: a member's pack in the zip takes the place of the one they had, with the pictures that came.

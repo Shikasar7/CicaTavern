@@ -3,11 +3,11 @@
 // back one at a time. The panel is not modal: the story can be read beside it. On a phone it comes up from the bottom.
 import { lang, t, zh } from '/i18n.js'
 import { pageZoom } from '/theme.js'
-import { MAX_BOX, MAX_FIELDED, dexKnown, dexOf, fieldedOf, levelNeeds } from '/shared/game/sheet.js'
+import { MAX_BOX, MAX_FIELDED, dexKnown, dexOf, fieldedOf, levelNeeds, refinersOf } from '/shared/game/sheet.js'
 import { bondOf, formAt, formNeeds, formOf, formReady, formsOf, nextForm } from '/shared/game/growth.js'
-import { badges, raisedPower, raisesOn, showEvolved, shownName, stageOfMember, statBars, talentWord } from '/game-raise.js'
+import { badges, raisedPower, raisesOn, refinedWords, showEvolved, shownName, stageOfMember, statBars, talentWord } from '/game-raise.js'
 import * as growth from '/game-growth.js'
-import { TALENTS, liftLevels, rankOf } from '/shared/game/raise.js'
+import { TALENTS, liftLevels, nextTalent, rankOf } from '/shared/game/raise.js'
 
 const SPOT_KEY = 'cicatavern.slabSpot'
 const MAX_PARTY = 8
@@ -200,11 +200,12 @@ export function createSlab(deps) {
     if (ops.length >= MAX_QUEUE) return toast(t`这一轮的改动太多了，先发出去再改`)
     const tried = play.applyOps(play.sheetFor(chat, book, ops), book, [op])
     if (tried.dropped.length) return toast(t`现在做不了`)
-    const was = op.op === 'form' ? find(op.who) : null
+    const was = op.op === 'form' || op.op === 'use' ? find(op.who) : null
     deps.addOp(op)
     draw()
     const now = was ? find(op.who) : null
     if (now && now.form !== was.form) showEvolved(el, { before: was, after: now, book, face: c().face, word: said('evolve', t`进化`), sound: deps.sound() })
+    else if (now && now.talent !== was.talent) toast(refinedWords(was, now, book))
   }
   const all = (sheet = c().sheet) => [...(sheet.party ?? []), ...(sheet.box ?? [])]
   const find = name => all().find(member => member.name === name) ?? null
@@ -531,6 +532,8 @@ export function createSlab(deps) {
         apart > heeded ? el('p', { class: 'hint', text: t`比你高 ${apart} 级，现在只肯出 ${heeded} 级的力：羁绊每升一档多听一级，你升级也行。` }) : apart <= -2 ? el('p', { class: 'hint', text: t`比你低 ${-apart} 级：打起来吃亏，不过得到的经验更多。` }) : null,
         el('h3', {}, [t`能力`, member.points ? el('small', { text: t`还有 ${member.points} 点可加` }) : null]),
         statBars(el, member, book, { add: id => act({ op: 'point', id, who: member.name }) }),
+        // 资质道具 in the bag, for one whose 资质 can still rise.
+        nextTalent(member.talent) && refinersOf(sheet, book).length ? el('div', { class: 'slab-refine' }, refinersOf(sheet, book).map(thing => el('button', { type: 'button', class: 'btn small', text: t`用「${thing.name}」把资质提升到${talentWord(nextTalent(member.talent))}（有 ${thing.count} 个）`, onclick: () => act({ op: 'use', name: thing.name, who: member.name, label: name }) }))) : null,
         el('h3', { text: said('skill', t`技能`) }),
         el('div', { class: 'slab-moves' }, member.skills.map(skill => el('div', {}, [growth.skillShown(skill, member.mastery?.[skill]), el('small', { text: growth.kindText(book, skill) })]))),
         chain.length > 1 ? el('h3', { text: said('form', t`形态`) }) : null,

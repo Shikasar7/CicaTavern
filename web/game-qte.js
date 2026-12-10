@@ -60,15 +60,18 @@ export function playQte(qte, { el, into, mode = '', say = '', picture = null, pl
   const timer = el('i', { class: 'qte-time' })
   const play = el('div', { class: 'qte-play' })
   const line = el('p', { class: 'qte-line', role: 'status' })
-  const stage = el('div', { class: `qte-cg${picture ? '' : ' qte-bare'}`, 'aria-hidden': 'true' }, [cgOf(el, picture, placeholder, qte.depth)])
+  const stage = el('div', { class: `qte-cg${picture ? '' : ' qte-bare'}`, 'aria-hidden': 'true' }, [cgOf(el, picture, plain ? '' : placeholder, qte.depth)])
   const give = canGive && !holding ? el('button', { type: 'button', class: 'qte-give', text: t`放弃挣扎`, title: t`主动迎合：这一层算失败，故事会记下你是自己放弃的`, onclick: () => end({ ok: false, give: true }) }) : null
-  const box = el('div', { class: `qte qte-${qte.type}${holding ? ' holding' : ''}`, role: 'dialog', 'aria-label': t`缠斗：${qte.name}，${LAYER_WORDS()[qte.depth]}` }, [
+  const box = el('div', { class: `qte qte-${qte.type}${holding ? ' holding' : ''}`, role: 'dialog', 'aria-label': qte.pin ? t`压制：${qte.name}，${LAYER_WORDS()[qte.depth]}` : t`缠斗：${qte.name}，${LAYER_WORDS()[qte.depth]}` }, [
     stage,
     el('div', { class: 'qte-panel' }, [
       el('div', { class: 'qte-head' }, [
         el('b', { class: 'qte-name', text: qte.name }),
         el('span', { class: 'qte-layer', text: LAYER_WORDS()[qte.depth] }),
         el('span', { class: 'qte-kind', text: TITLE()[qte.type] }),
+        // 压制 (plans/38): laying it on, or keeping it on against its 回气.
+        qte.pin ? el('span', { class: 'qte-kind qte-pin', text: qte.pin === 'enter' ? t`压制入手` : t`回气 ${Math.round((qte.gauge ?? 0) * 100)}%` }) : null,
+        qte.rescues ? el('span', { class: 'qte-kind', text: t`解围 ×${qte.rescues}` }) : null,
         el('span', { class: 'qte-odds', text: t`胜算 ${qte.chance}%` }),
       ]),
       say ? el('p', { class: 'qte-say', text: say }) : null,
@@ -266,14 +269,15 @@ export const isVideo = url => VIDEO.test(String(url ?? ''))
 
 /**
  * A CG for the 缠斗: a picture, or a short video looped without sound; where the video cannot play, the still that
- * goes with it (`still`) pushed in slowly; with nothing, a placeholder that says the group's name.
+ * goes with it (`still`) pushed in slowly; with nothing, a placeholder that says the group's name (and nothing when
+ * there is no name to say: without adult content a group added to the card would not be shown either).
  */
 export function cgOf(el, picture, placeholder = '', depth = 1) {
   if (!picture?.url) {
-    return el('div', { class: 'qte-placeholder', 'data-depth': String(depth) }, [
+    return el('div', { class: 'qte-placeholder', 'data-depth': String(depth) }, placeholder ? [
       el('b', { text: placeholder }),
       el('span', { text: t`（占位：在卡的 CG 里加这一组就会换成图或视频）` }),
-    ])
+    ] : [])
   }
   if (!isVideo(picture.url)) return el('img', { class: 'qte-picture cg-moving cg-push-left', src: picture.url, alt: '' })
   const video = el('video', { class: 'qte-picture', src: picture.url, autoplay: '', loop: '', playsinline: '', 'aria-hidden': 'true' })

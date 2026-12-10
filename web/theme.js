@@ -276,8 +276,9 @@ function namesIn(property) {
 const fontHere = font => font === 'song' || font === 'hei' || font === 'custom' || namesIn(`--font-${font}`).some(hasFont)
 
 /** A picture file → a JPEG data URL no larger than MAX_SIDE on its long side. */
-export async function shrink(file) {
-  const bitmap = await createImageBitmap(file).catch(() => {
+export async function shrink(file, rect = null) {
+  // `rect`: the part the player framed (crop.js); none: the whole picture.
+  const bitmap = await (rect ? createImageBitmap(file, rect.x, rect.y, rect.w, rect.h) : createImageBitmap(file)).catch(() => {
     throw new Error(t`读不出这张图片，换一张 PNG、JPG 或 WebP 试试`)
   })
   const scale = Math.min(1, MAX_SIDE / Math.max(bitmap.width, bitmap.height))
@@ -884,10 +885,14 @@ export function initTheme({ api, el, toast, guard, getSettings, setSettings, onR
       const [picked] = file.files
       file.value = ''
       if (!picked) return
+      // Any part of it, or the whole picture (the frame starts on the whole: left there, as before).
+      const { cropImage } = await import('/crop.js')
+      const chosen = await cropImage(picked, { whole: true, start: 'whole', title: t`裁切背景图` })
+      if (!chosen) return
       upload.disabled = true
       upload.textContent = t`上传中…`
       try {
-        const saved = await api('/api/appearance/backdrop', { method: 'PUT', body: { image: await shrink(picked) } })
+        const saved = await api('/api/appearance/backdrop', { method: 'PUT', body: { image: await shrink(picked, chosen.whole || !chosen.moved ? null : chosen) } })
         setSettings(saved)
         applyAppearance(saved.appearance)
         toast(t`背景图已换上`)

@@ -38,16 +38,16 @@ export const ABILITY_WORDS = Object.freeze({
 
 // Which codes each kind's check may give (the spec page lists them with how to fix).
 const CODES_OF = {
-  card: ['file-too-big', 'card-unreadable', 'pack-manifest', 'card-check-error', 'remote-code', 'scripts-why-missing', 'scripts-present', 'prompt-code', 'schema-skipped'],
-  cicapack: ['file-too-big', 'card-unreadable', 'pack-manifest', 'card-check-error', 'remote-code', 'scripts-present', 'kit-outdated'],
+  card: ['file-too-big', 'card-unreadable', 'pack-manifest', 'card-check-error', 'remote-code', 'scripts-why-missing', 'scripts-present', 'prompt-code', 'schema-skipped', 'file-ref-unpacked'],
+  cicapack: ['file-too-big', 'card-unreadable', 'pack-manifest', 'card-check-error', 'remote-code', 'scripts-present', 'kit-outdated', 'file-ref-unpacked'],
   mod: ['file-too-big', 'mod-unreadable', 'mod-for-mismatch', 'remote-code', 'scripts-why-missing', 'scripts-present', 'urls-inside', 'kit-outdated'],
-  plugin: ['file-too-big', 'plugin-unreadable', 'remote-code', 'scripts-why-missing', 'plugin-code', 'kit-outdated'],
+  plugin: ['file-too-big', 'plugin-unreadable', 'remote-code', 'scripts-why-missing', 'plugin-code', 'kit-outdated', 'file-ref-unpacked'],
   palette: ['json-unreadable', 'palette-invalid', 'palette-contrast', 'palette-picture', 'kit-outdated'],
   look: ['json-unreadable', 'look-invalid', 'look-trimmed', 'look-pictures', 'kit-outdated'],
   genre: ['json-unreadable', 'genre-invalid', 'genre-summary', 'kit-outdated'],
-  preset: ['json-unreadable', 'preset-invalid', 'preset-empty', 'pack-runs-code', 'prompt-read', 'prompt-code', 'urls-inside'],
-  regex: ['json-unreadable', 'regex-none', 'regex-too-many', 'regex-too-long', 'regex-invalid', 'regex-slow', 'regex-no-placement', 'pack-runs-code', 'prompt-read', 'urls-inside'],
-  worldbook: ['json-unreadable', 'worldbook-invalid', 'worldbook-empty', 'worldbook-never', 'worldbook-template', 'pack-runs-code', 'prompt-code', 'urls-inside'],
+  preset: ['json-unreadable', 'preset-invalid', 'preset-empty', 'pack-runs-code', 'prompt-read', 'prompt-code', 'urls-inside', 'file-ref-unpacked'],
+  regex: ['json-unreadable', 'regex-none', 'regex-too-many', 'regex-too-long', 'regex-invalid', 'regex-slow', 'regex-no-placement', 'pack-runs-code', 'prompt-read', 'urls-inside', 'file-ref-unpacked'],
+  worldbook: ['json-unreadable', 'worldbook-invalid', 'worldbook-empty', 'worldbook-never', 'worldbook-template', 'pack-runs-code', 'prompt-code', 'urls-inside', 'file-ref-unpacked'],
   style: ['style-none', 'style-empty', 'pack-runs-code', 'prompt-read'],
   item: [],
 }
@@ -121,7 +121,7 @@ function indexPage(version) {
     '',
     table(['种类', '页面', '文件'], Object.entries(FIELDS).map(([kind, spec]) => [spec.title, `[${kind}.md](${kind}.md)`, spec.file])),
     '',
-    `共同的上限：单个文件 ${LIMITS.file / MB} MB；文件包和 mod 投到工坊的服务器 ${LIMITS.pack / MB} MB（官方源 ${LIMITS.officialPack / MB} MB）；缩略图和预览图每张 ${LIMITS.picture / MB} MB、最多 ${LIMITS.previews} 张。`,
+    `共同的上限：单个文件 ${LIMITS.file / MB} MB；文件包和 mod 投到官方工坊 ${LIMITS.uploadPack / MB} MB（在线提交和「只导出文件」一样；第三方源 ${LIMITS.pack / MB} MB）；缩略图和预览图每张 ${LIMITS.picture / MB} MB、最多 ${LIMITS.previews} 张。`,
     '',
     '检查代码：[checks.md](checks.md)。预设、正则集、世界书、文风这四种也合在 [json-packs.md](json-packs.md) 里列出。',
     '',

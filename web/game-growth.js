@@ -258,7 +258,9 @@ export function perkSection({ el, who, book, seed, word, act, name = '' }) {
   if (!perksOn(book)) return []
   const owed = perksOwed(who, book)
   const had = (who.perks ?? []).map(key => perkShown(book, key)).filter(Boolean)
-  const offer = perkOffer(who, book, seed).map(perk => perkShown(book, perk))
+  // One of the party (`name`) does not roll the 检定: a 天赋 that only helps with those is not put before them.
+  const rolls = !name
+  const offer = perkOffer(who, book, seed, false, { rolls }).map(perk => perkShown(book, perk))
   const tag = name ? { who: name } : {}
   const level = who.level ?? 1
   const bigs = bigsOwed(who, book)
@@ -280,7 +282,7 @@ export function perkSection({ el, who, book, seed, word, act, name = '' }) {
     // 大天赋: one for each 突破.
     bigs ? el('h3', { text: t`大${word}（突破得来，有 ${bigs} 个可选）` }) : null,
     bigs ? el('div', { class: 'growth-offer big' }, [
-      ...perkOffer(who, book, seed, true).map(perk => perkShown(book, perk)).map(card),
+      ...perkOffer(who, book, seed, true, { rolls }).map(perk => perkShown(book, perk)).map(card),
       el('button', { type: 'button', class: 'btn small growth-skip', text: t`都不要，换成 ${SKIP_POINTS} 点属性`, onclick: () => act({ op: 'perk', skip: true, big: true, ...tag }) }),
     ]) : null,
   ]

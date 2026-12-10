@@ -44,6 +44,11 @@
 /* The page's height unit, and the only place dvh is written. A line like height: calc(100dvh / var(--page-zoom)) has a var() in it, so a browser
    without dvh (an old system WebView) does not drop it: it keeps it, finds it void later, and the vh line above it never comes back. */
 :root { --dvh: 1vh; }
+/* 繁體中文 (設定 → 界面語言): Traditional glyphs from Traditional fonts first; the Simplified ones still cover what they lack. */
+:root:lang(zh-TW) {
+  --serif: "Noto Serif TC", "Source Han Serif TC", "Songti TC", "PMingLiU", "Noto Serif SC", "Source Han Serif SC", "Songti SC", "STSong", "SimSun", serif;
+  --ui: "PingFang TC", "Microsoft JhengHei UI", "Microsoft JhengHei", "Noto Sans TC", "HarmonyOS Sans SC", "MiSans", "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif;
+}
 @supports (height: 1dvh) { :root { --dvh: 1dvh; } }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
@@ -1320,6 +1325,7 @@ select.pill { appearance: none; padding-right: 28px; background-image: linear-gr
 .status-bar.theme-afterschool .status-title { min-width: 0; margin-right: auto; font: 400 46px/1.08 var(--as-sign); letter-spacing: .06em; color: var(--as-red); text-shadow: 1.6px 0 0 rgba(47, 160, 175, .5), -1.2px 0 0 rgba(244, 197, 49, .6); }
 .status-bar.theme-afterschool .status-title::before { content: "日用记事 · 闲话 · 回家路上"; display: block; margin-bottom: 5px; font: 700 11px/1.4 var(--as-body); letter-spacing: .3em; color: #1f2a44; text-shadow: none; }
 :lang(en) .status-bar.theme-afterschool .status-title::before { content: "DAILY NOTES · SMALL TALK · THE WAY HOME"; }
+:lang(zh-TW) .status-bar.theme-afterschool .status-title::before { content: "日用記事 · 閒話 · 回家路上"; }
 /* An old camera's date stamp. */
 .status-bar.theme-afterschool .status-title::after { content: "'99 10 24   PM 4:30"; display: block; margin-top: 8px; font: 700 12px/1.3 var(--as-mono); letter-spacing: .2em; white-space: pre; color: #e8731c; text-shadow: 0 0 5px rgba(255, 150, 40, .55); }
 .status-bar.theme-afterschool .status-note { color: #48557a; font: 11px var(--as-mono); }
@@ -2693,6 +2699,30 @@ select.pill { appearance: none; padding-right: 28px; background-image: linear-gr
 .battle-bar.foe { flex: none; width: 100%; }
 .battle-bar.foe i:not(.lag) { background: linear-gradient(90deg, #a03a29, var(--cinnabar)); }
 .battle-bar.energy i { background: var(--azurite); }
+/* 护体 (plans/38): under the life, coloured by its kind; broken, a dim 破防; held, the 回气 rising. */
+.foe-guard { --guard: #d9b45a; display: flex; align-items: center; gap: 6px; width: 100%; font-size: 11px; line-height: 1.5; letter-spacing: .06em; }
+.foe-guard.guard-zhen { --guard: #5cc8d6; }
+.foe-guard.guard-ling { --guard: #a98cf0; }
+.foe-guard.guard-xin { --guard: #ef8fb7; }
+.foe-guard.guard-other { --guard: #b8c0c8; }
+.foe-guard-word { flex: none; color: var(--guard); font-weight: 600; text-shadow: 0 1px 4px rgb(0 0 0 / .6); }
+.foe-guard .battle-bar.guard { flex: 1; height: 3px; }
+.foe-guard .battle-bar.guard i { background: var(--guard); box-shadow: 0 0 6px var(--guard); }
+.foe-guard.broken .foe-guard-word { color: var(--cinnabar); }
+.foe-guard.gauge .foe-guard-word { color: #f3d27a; }
+.foe-guard.gauge .battle-bar.guard i { background: repeating-linear-gradient(90deg, #f3d27a 0 6px, #c99a32 6px 8px); box-shadow: none; }
+.battle-foe.charging .foe-tag { color: var(--cinnabar); }
+/* 压制技: laid on when a 护体 breaks, over the actions. */
+.battle-pins { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin: 0 0 8px; padding: 6px 10px; border: 1px solid rgb(var(--gold-c) / .5); border-radius: 8px; background: rgb(var(--night-c) / .7); animation: edge-in .3s var(--ease) both; }
+.battle-pins-word { flex: 1 1 100%; color: var(--gold); font-size: 13px; letter-spacing: .06em; }
+.battle-pin { display: inline-flex; flex-direction: column; align-items: flex-start; min-height: 44px; padding: 4px 14px; border: 1px solid var(--gold); border-radius: 6px; background: linear-gradient(180deg, rgb(var(--gold-c) / .26), rgb(var(--gold-c) / .1)); color: var(--bone); cursor: pointer; }
+.battle-pin:hover, .battle-pin:focus-visible { background: rgb(var(--gold-c) / .36); }
+.battle-pin small { color: rgb(var(--bone-c) / .7); font-size: 11px; }
+/* 劲路 against the 护体 of the foe a skill would strike: 克, 被克, 真劲. */
+.battle-force { padding: 0 .55em; border-radius: 999px; font-size: 11px; font-style: normal; font-weight: 600; line-height: 1.6; }
+.battle-force.crack { background: #c2432f; color: #fff8ee; }
+.battle-force.blunt { background: rgb(var(--night-c) / .84); color: rgb(var(--bone-c) / .66); box-shadow: inset 0 0 0 1px rgb(var(--bone-c) / .26); }
+.battle-force.true { background: #e9d9a6; color: #3a2a10; }
 .battle-line { min-height: 1.7em; display: flex; align-items: center; justify-content: center; gap: 16px; width: 100%; text-align: center; font-size: 17px; line-height: 1.7; letter-spacing: .06em; text-shadow: 0 1px 8px rgb(var(--halo-c) / .9); }
 .battle-line:not(:empty)::before, .battle-line:not(:empty)::after { content: ""; flex: 0 1 84px; height: 1px; background: linear-gradient(90deg, transparent, var(--rule)); }
 .battle-line:not(:empty)::after { background: linear-gradient(270deg, transparent, var(--rule)); }
@@ -3068,6 +3098,7 @@ html[data-ui-lang="en"] .battle-end-card h2 { writing-mode: horizontal-tb; borde
 .slab-hurt { color: #c2574f !important; }
 .slab-lv { display: flex; align-items: baseline; } .slab-lv b { font-size: 17px; font-variant-numeric: tabular-nums; } .slab-lv span { margin-left: auto; color: var(--muted); font-size: 12px; } .slab-lv span b { color: var(--accent); }
 .slab .raise-stats { grid-template-columns: 1fr; gap: 5px; }
+.slab-refine { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; } .slab-refine .btn { white-space: normal; text-align: left; }
 .slab-moves { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; } .slab-moves div { padding: 6px 10px; border-radius: 9px; background: var(--line-soft); font-size: 13px; } .slab-moves small { display: block; color: var(--muted); font-size: 11.5px; }
 .slab-chain { display: flex; align-items: flex-start; } .slab-arrow { flex: none; margin-top: 14px; color: var(--faint); } .slab-step { flex: 1; display: grid; justify-items: center; gap: 2px; min-width: 0; text-align: center; font-size: 11px; color: var(--muted); } .slab-step .slab-face { width: 48px; height: 48px; } .slab-step.now { color: var(--ink); } .slab-step.now .slab-face { box-shadow: 0 0 0 2px var(--accent); }
 .slab-need { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 10px; padding: 9px 12px; border-radius: 12px; background: var(--accent-soft); font-size: 13px; color: var(--muted); } .slab-need .ok { color: #4c8a63; }
@@ -3473,6 +3504,19 @@ html[data-ui-lang="en"] .roll-tier { font-size: 42px; }
 /* 隐藏这一轮: kept and shown, not sent. */
 .msg.hidden-round > :not(.msg-tools):not(.msg-fixes):not(.msg-head), .msg.hidden-round > .msg-head > :not(.hidden-tag) { opacity: .45; }
 .msg-head .hidden-tag { margin-left: 4px; }
+/* 隐藏楼层: hidden rounds side by side behind one bar (app.js foldHidden), a stack of pages under it while closed. */
+.msg.fold-away { display: none; }
+.hidden-fold {
+  position: relative; max-width: var(--read); margin: 0 auto 38px; padding: 8px 10px 8px 14px; display: flex; align-items: center; gap: 10px;
+  border: 1px dashed var(--line); border-radius: 12px; font: 12px/1.6 var(--ui); color: var(--muted);
+  background: repeating-linear-gradient(135deg, color-mix(in srgb, var(--faint) 10%, transparent) 0 6px, transparent 6px 12px);
+}
+.hidden-fold::after { content: ''; position: absolute; left: 12px; right: 12px; bottom: -6px; height: 5px; border: 1px dashed var(--line-soft); border-top: 0; border-radius: 0 0 10px 10px; pointer-events: none; }
+.hidden-fold.open { margin-bottom: 22px; border-style: solid; border-color: var(--line-soft); background: none; }
+.hidden-fold.open::after { display: none; }
+.hidden-fold .act-icon { flex: none; width: 16px; height: 16px; color: var(--faint); }
+.hidden-fold-text { flex: 1; min-width: 0; font-variant-numeric: tabular-nums; }
+.hidden-fold .btn { flex: none; }
 /* 长期记忆: what a round recalled, on its own line under the reply's buttons; the first time it shows,
    the entries surface out of a haze one by one, each with a glint passing over it. */
 .recall-line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 6px 0 0; padding: 0 8px; border: 0; background: none; font: 12px var(--ui); color: var(--faint); cursor: pointer; text-align: left; }
@@ -3594,12 +3638,28 @@ html[data-ui-lang="en"] .roll-tier { font-size: 42px; }
 .script-layer.docked.dragging { pointer-events: auto; cursor: move; }
 .script-layer.dragging .script-frame { pointer-events: none; }
 @media (max-width: 700px) { .script-layer.docked .script-window-body { height: var(--size-body, min(260px, 30vh)); } }
-/* Script windows put away with something still on them: a chip each to bring them back (web/card-scripts.js drawChips). */
-.script-chips { position: fixed; right: 12px; bottom: var(--dock-bottom, 124px); z-index: 59; display: flex; flex-direction: column; align-items: flex-end; gap: 6px; max-width: min(260px, calc(100vw - 24px)); }
+/* Script windows put away with something still on them: a chip each to bring them back (web/card-scripts.js drawChips),
+   behind a slim tab at the edge of the screen until it is pressed. The list hangs off the tab, which never moves by it. */
+.script-chips { position: fixed; right: env(safe-area-inset-right, 0px); bottom: var(--dock-bottom, 124px); z-index: 59; touch-action: none; }
 .script-chips[hidden] { display: none; }
-.script-chips { touch-action: none; }
-.script-chips.moved { left: var(--chips-x); top: var(--chips-y); right: auto; bottom: auto; }
-.script-chips.dragging .script-chip { cursor: grabbing; box-shadow: 0 8px 22px rgba(0, 0, 0, .26); }
+.script-chips.moved { top: var(--chips-y); bottom: auto; }
+.script-chips.left { right: auto; left: env(safe-area-inset-left, 0px); }
+.script-chips-tab { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; width: 18px; height: 46px; padding: 0; border: 1px solid var(--line); border-right: 0; border-radius: 10px 0 0 10px; background: var(--raised); color: var(--muted); font: 600 11px/1 var(--ui); cursor: pointer; box-shadow: 0 2px 10px rgba(0, 0, 0, .14); opacity: .8; user-select: none; -webkit-user-select: none; transition: opacity .15s, color .15s; }
+.script-chips.left .script-chips-tab { border: 1px solid var(--line); border-left: 0; border-radius: 0 10px 10px 0; }
+.script-chips-tab:hover, .script-chips-tab:focus-visible, .script-chips.out .script-chips-tab, .script-chips.dragging .script-chips-tab { opacity: 1; color: var(--ink); }
+/* A finger's room around it, wider than what it covers. */
+.script-chips-tab::before { content: ""; position: absolute; inset: -6px 0 -6px -14px; }
+.script-chips.left .script-chips-tab::before { inset: -6px -14px -6px 0; }
+.script-chips.dragging .script-chips-tab { cursor: grabbing; box-shadow: 0 8px 22px rgba(0, 0, 0, .26); }
+.script-chips-count:empty { display: none; }
+.script-chips-chevron { display: grid; place-items: center; }
+.script-chips-chevron svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; transition: transform .2s cubic-bezier(.2, .8, .2, 1); }
+.script-chips.out:not(.left) .script-chips-chevron svg, .script-chips.left:not(.out) .script-chips-chevron svg { transform: rotate(180deg); }
+.script-chips-list { --from: 18px; position: absolute; right: calc(100% + 6px); bottom: 0; display: flex; flex-direction: column; align-items: flex-end; gap: 6px; width: max-content; max-width: min(260px, calc(100vw - 48px)); opacity: 0; visibility: hidden; transform: translateX(var(--from)); transition: opacity .2s, transform .2s cubic-bezier(.2, .8, .2, 1), visibility 0s .2s; }
+.script-chips.left .script-chips-list { --from: -18px; right: auto; left: calc(100% + 6px); align-items: flex-start; }
+.script-chips.down .script-chips-list { top: 0; bottom: auto; }
+.script-chips.out .script-chips-list { opacity: 1; visibility: visible; transform: none; transition-delay: 0s; }
+@media (pointer: coarse) { .script-chip { min-height: 38px; } }
 /* Full over the whole app (web/card-scripts.js): a script's layer over its whole window, as a galgame covers all of
    SillyTavern's page. No head and no edges, see-through where the script draws nothing; clear of a phone's notch and
    home bar. The bar at the top is the app's own way out. */
@@ -3678,6 +3738,22 @@ html[data-ui-lang="en"] .roll-tier { font-size: 42px; }
 .qr-btn:hover:not(:disabled) { border-color: var(--accent); color: var(--ink); }
 .qr-btn:disabled { opacity: .5; cursor: default; }
 .qr-btn.qr-edit-open { padding: 0 9px; }
+/* The buttons over the input box (快捷回复 and the script buttons) fold away together behind a handle at their right end
+   (app.js quickArea): their height and fade eased, the handle a small pill saying how many there are while folded. */
+.quick-area { width: 100%; max-width: calc(var(--read) + 48px); margin: 0 auto; display: flex; align-items: flex-start; gap: 6px; }
+.quick-area[hidden] { display: none; }
+.quick-area-body { --quick-ease: cubic-bezier(.2, .8, .2, 1); flex: 1 1 auto; min-width: 0; display: grid; grid-template-rows: 1fr; transition: grid-template-rows .24s var(--quick-ease), opacity .24s var(--quick-ease), transform .24s var(--quick-ease); }
+.quick-area-inner { min-height: 0; overflow: hidden; display: flex; flex-direction: column; gap: 6px; }
+.quick-area-inner .script-bar { margin-bottom: 0; }
+.quick-area.folded .quick-area-body { grid-template-rows: 0fr; opacity: 0; transform: translateY(4px); }
+.quick-area.folded .quick-area-inner { visibility: hidden; transition: visibility 0s .24s; }
+.quick-area-toggle { flex: none; display: inline-flex; align-items: center; gap: 4px; height: 28px; min-width: 28px; padding: 0 7px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface); color: var(--muted); font: 12.5px var(--ui); white-space: nowrap; cursor: pointer; transition: border-color .15s, color .15s; }
+.quick-area-toggle:hover { border-color: var(--accent); color: var(--ink); }
+.quick-area.folded .quick-area-toggle { padding: 0 8px 0 11px; }
+.quick-area-count:empty { display: none; }
+.quick-area-chevron { display: grid; place-items: center; }
+.quick-area-chevron svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; transition: transform .24s cubic-bezier(.2, .8, .2, 1); }
+.quick-area:not(.folded) .quick-area-chevron svg { transform: rotate(180deg); }
 /* Its editor (web/quick-replies.js). */
 .dialog.quick-replies { position: relative; width: min(640px, calc(calc(100vw / var(--page-zoom)) - 32px)); overflow-y: auto; }
 .dialog.quick-replies h2 { padding-right: 36px; }
@@ -3935,6 +4011,7 @@ dl.usage dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; 
 }
 /* Words written here in CSS: the English page has its own (the i18n check reads these too). */
 :lang(en) .app.dragging::after { content: "Drop to import cards, worldbooks or presets"; }
+:lang(zh-TW) .app.dragging::after { content: "鬆開匯入角色卡、世界書或預設"; }
 
 /* ─── Presets ────────────────────────────────────────────────────── */
 .dialog.presets { width: min(1120px, calc(calc(100vw / var(--page-zoom)) - 32px)); height: min(820px, calc(calc(100 * var(--dvh) / var(--page-zoom)) - 32px)); padding: 0; overflow: hidden; }
@@ -4007,6 +4084,23 @@ dl.usage dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; 
 .plugin-uses ul { margin: 2px 0 0; padding-left: 20px; }
 .plugin-uses p { margin: 4px 0 0; }
 .plugin-tools { flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+/* Folded to its head by default (2026-12-08): [switch][name, badges][chevron]; the rest opens under it, full width. */
+.plugin-list > li.plugin.plugin-fold { padding: 0; }
+.plugin-list > li.plugin.plugin-fold:not(.on) { border-color: var(--line); }
+.plugin-fold .plugin-head { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 10px; padding: 10px 12px; cursor: pointer; }
+.plugin-fold .plugin-head .switch { margin: 0; }
+.plugin-fold-toggle { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; min-width: 0; padding: 0; border: 0; background: none; color: var(--ink); font: 13px var(--ui); text-align: left; cursor: pointer; }
+.plugin-fold-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
+.plugin-fold-toggle .pscript-name { margin-right: 2px; }
+.plugin-fold-chevron { display: grid; place-items: center; width: 24px; height: 24px; color: var(--muted); }
+.plugin-fold-chevron svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; transition: transform .22s ease-out; }
+.plugin-fold.open .plugin-fold-chevron svg { transform: rotate(180deg); }
+.plugin-fold-body { display: grid; grid-template-rows: 0fr; opacity: 0; transition: grid-template-rows .22s ease-out, opacity .22s ease-out; }
+.plugin-fold.open .plugin-fold-body { grid-template-rows: 1fr; opacity: 1; }
+.plugin-fold-inner { min-height: 0; overflow: hidden; padding: 0 12px; visibility: hidden; transition: visibility 0s .22s; }
+.plugin-fold.open .plugin-fold-inner { visibility: visible; transition: none; }
+.plugin-fold-inner > :first-child { margin-top: 0; }
+.plugin-fold-inner > :last-child { margin-bottom: 12px; }
 .plugin-page { width: min(720px, 94vw); }
 .plugin-page-body .card-frame, .plugin-panel-body .card-frame { width: 100%; border: 0; display: block; }
 .plugin-page-body { max-height: 70vh; overflow: auto; }
@@ -4415,6 +4509,7 @@ button.chip.on { background: var(--accent); border-color: var(--accent); color: 
 .failed-actions { display: flex; flex-wrap: wrap; gap: 6px; }
 .msg.speaking .msg-head .name::after { content: "  正在朗读"; font: 12px var(--ui); color: var(--faint); letter-spacing: 0; }
 :lang(en) .msg.speaking .msg-head .name::after { content: "  reading aloud"; }
+:lang(zh-TW) .msg.speaking .msg-head .name::after { content: "  正在朗讀"; }
 /* Reading aloud: a small pill floating over the input's top right, taking no room; the line shows on hover. */
 .player {
   position: absolute; z-index: 3; right: max(24px, calc((100% - var(--read) - 48px) / 2)); bottom: calc(100% + 6px);
@@ -4871,6 +4966,8 @@ details.turn-table summary { font-size: 12px; color: var(--muted); cursor: point
   .stage.bar-tucked .topbar-pull { display: flex; }
   /* The first lines clear the tab. */
   .stage.bar-tucked .transcript { padding-top: 26px; }
+  /* A CG full screen: its top row under the tab, so a thumb on 铺满 or 关闭 never pulls the bar down instead. */
+  .stage.bar-tucked .vn-cg-tools.vn-cg-top { top: max(28px, env(safe-area-inset-top, 0px)); }
   .stage.bar-tucked.bar-out .topbar { transform: none; box-shadow: var(--shadow-2); }
   .stage.bar-tucked.bar-out .topbar-pull svg { transform: rotate(180deg); }
 }
@@ -4985,6 +5082,23 @@ details.turn-table summary { font-size: 12px; color: var(--muted); cursor: point
 .dialog.wear { width: min(520px, calc(100vw - 32px)); }
 .wear-rows { display: grid; gap: 12px; margin: 12px 0; }
 .wear-row { display: grid; grid-template-columns: minmax(5em, auto) minmax(0, 1fr); gap: 4px 12px; align-items: center; }
+/* 换画风 (plans/37, web/art-style.js): a card per style with its 例图, then anyone of their own. */
+.dialog.art-style { width: min(640px, calc(100vw - 32px)); }
+.art-style-choices { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px; margin: 12px 0; }
+.art-style-choice { display: flex; flex-direction: column; gap: 4px; padding: 8px; border: 2px solid var(--line); border-radius: 10px; background: var(--raised); color: inherit; text-align: left; cursor: pointer; }
+.art-style-choice.on { border-color: var(--accent); background: var(--accent-soft); }
+.art-style-choice b { font-size: 15px; }
+.art-style-samples { display: grid; grid-template-columns: repeat(auto-fit, minmax(0, 1fr)); gap: 4px; }
+.art-style-samples img { width: 100%; aspect-ratio: 3 / 4; object-fit: cover; object-position: top; border-radius: 6px; background: var(--surface); }
+.art-style-people summary { cursor: pointer; color: var(--muted); }
+/* 卡的画风 in the visual novel's library and 图库: which style a picture is in, and the switch under someone. */
+.vn-style-tag { display: inline-block; width: fit-content; justify-self: start; align-self: flex-start; padding: 0 6px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); font-size: 11px; line-height: 1.7; white-space: nowrap; }
+.vn-style-switch { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 4px; margin: 2px 0 4px; }
+.vn-style-option { padding: 1px 8px; border: 1px solid var(--line); border-radius: 999px; background: transparent; color: var(--muted); font-size: 12px; cursor: pointer; min-height: 28px; }
+.vn-style-option[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
+.vn-cg-style { margin-top: 6px; padding-top: 6px; border-top: 1px dashed var(--line-soft); }
+.vn-cg-style-head { gap: 8px; align-items: center; }
+.gallery-style { position: absolute; bottom: 30px; right: 6px; z-index: 1; }
 .wear-note { grid-column: 2; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin: 0; overflow-wrap: anywhere; }
 .roster-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .roster-row > input[data-field="name"] { flex: 1 1 8em; min-width: 0; }
@@ -5113,6 +5227,7 @@ details.turn-table summary { font-size: 12px; color: var(--muted); cursor: point
 /* A long chat's folded rounds: a hatched band at the end of the rail, a mark every so many rounds. */
 .rail-fold { position: absolute; right: 5px; width: 5px; border-radius: 3px; opacity: .55; pointer-events: none; background: repeating-linear-gradient(to bottom, var(--faint) 0 1px, transparent 1px 3px); }
 .tick.folded { opacity: 0; }
+.tick.hidden-tick:not(.here):not(.hit) { opacity: .22; }
 .tick.folded.mark { width: 9px; opacity: .7; }
 .tick.folded:is(.here, .hit) { opacity: 1; }
 .rail.reflow :is(.tick, .rail-fold, .rail-thumb) { transition: top .38s var(--ease), height .38s var(--ease), opacity .3s, width .2s var(--ease), background .2s; }
@@ -5610,6 +5725,55 @@ details.turn-table summary { font-size: 12px; color: var(--muted); cursor: point
 .backup-report { margin: 8px 0; padding-left: 18px; line-height: 1.7; }
 .dialog details.hint p { white-space: pre-line; }
 
+/* 设置 → 更多 → 多端同步 (web/sync.js): this device, each paired one with what waits for a decision, the 合并 window. */
+.dialog.sync { width: min(640px, calc(100vw - 24px)); }
+.sync-section, .sync-peer { margin: 10px 0; padding: 10px 12px; border: 1px solid var(--line-soft); border-radius: 12px; }
+.dialog label.sync-line:not(.sync-switch) { display: flex; flex-direction: row; align-items: center; gap: 10px; margin: 4px 0; }
+.dialog label.sync-switch { color: var(--ink); font-size: 14px; display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: start; gap: 4px 10px; cursor: pointer; }
+.sync-switch input { margin: 3px 0 0; }
+.sync-label { flex: none; font-size: 14px; color: var(--muted); white-space: nowrap; }
+.sync-name { flex: 1; min-width: 0; }
+.sync-h { margin: 16px 0 4px; font-size: 15px; font-weight: 600; }
+.sync-peer-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 10px; }
+.sync-peer-head b { font-size: 15px; }
+.sync-status { font-size: 12.5px; color: var(--muted); }
+.sync-status.bad { color: var(--bad); }
+.sync-peer .hint { margin: 4px 0 8px; }
+.sync-peer-actions, .sync-choice { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.dialog label.sync-auto { display: inline-flex; flex-direction: row; align-items: center; gap: 6px; margin: 0; font-size: 13.5px; color: var(--ink); cursor: pointer; }
+.btn.subtle { background: transparent; border-color: transparent; color: var(--muted); }
+.sync-waiting { margin-top: 10px; padding-top: 8px; border-top: 1px dashed var(--line-soft); }
+.sync-decision { margin: 8px 0 0; padding: 8px 10px; border-radius: 10px; background: var(--line-soft); }
+.sync-decision.warn { box-shadow: inset 3px 0 0 var(--warn); }
+.sync-decision p { margin: 0 0 6px; overflow-wrap: anywhere; }
+.sync-more { margin: 14px 0 6px; }
+.sync-more summary { cursor: pointer; color: var(--muted); font-size: 14px; }
+.sync-history h4 { margin: 12px 0 4px; font-size: 14px; }
+.sync-history-row, .sync-found-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 6px 0; border-bottom: 1px solid var(--line-soft); }
+.sync-history-row .card-pack-name, .sync-found-row .card-pack-name { min-width: 0; overflow-wrap: anywhere; }
+.sync-code-box { margin: 6px 0 12px; padding: 12px; border-radius: 12px; background: var(--accent-soft); text-align: center; }
+.sync-code-box p { margin: 0 0 6px; }
+.sync-code { font-size: 34px; font-weight: 600; letter-spacing: 0.12em; font-variant-numeric: tabular-nums; color: var(--ink); }
+.sync-pair-row { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0 6px; }
+.sync-address { flex: 2 1 180px; min-width: 0; }
+.sync-pin { flex: 1 1 100px; min-width: 0; letter-spacing: 0.1em; }
+.sync-cards { display: flex; flex-wrap: wrap; gap: 4px 14px; max-height: 200px; overflow: auto; margin: 4px 0 8px 28px; }
+.sync-cards[hidden] { display: none; }
+.dialog label.sync-card { display: inline-flex; flex-direction: row; align-items: center; gap: 6px; margin: 0; font-size: 13.5px; color: var(--ink); }
+.sync-parts { display: flex; flex-direction: column; gap: 12px; margin: 8px 0 12px; max-height: 60vh; overflow: auto; }
+.sync-part-name { margin: 0 0 4px; font-size: 13.5px; font-weight: 600; }
+.sync-sides { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.dialog label.sync-side { display: flex; flex-direction: column; gap: 4px; margin: 0; padding: 6px 8px; font-size: 13px; color: var(--ink); border: 1px solid var(--line-soft); border-radius: 10px; cursor: pointer; min-width: 0; }
+.dialog label.sync-side:has(input:checked) { border-color: var(--accent); background: var(--accent-soft); }
+.sync-side-head { display: flex; align-items: center; gap: 6px; }
+.sync-text { margin: 0; max-height: 180px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font: 12.5px/1.55 var(--mono, ui-monospace, monospace); }
+.sync-foot { margin-top: 12px; }
+@media (max-width: 560px) {
+  .sync-sides { grid-template-columns: 1fr; }
+  .dialog label.sync-line:not(.sync-switch) { flex-wrap: wrap; }
+  .sync-code { font-size: 28px; }
+}
+
 /* Five steps, the titles and the model picker do not fit one row in a middling window: the steps take a row of their own. */
 @media (min-width: 781px) and (max-width: 1200px) {
   .forge-head { grid-template-columns: minmax(0, 1fr) auto; row-gap: 8px; }
@@ -5631,6 +5795,8 @@ details.turn-table summary { font-size: 12px; color: var(--muted); cursor: point
   .forge-sketch.open .sketch-head::after { content: "收起"; }
   :lang(en) .forge-sketch .sketch-head::after { content: "Show"; }
   :lang(en) .forge-sketch.open .sketch-head::after { content: "Hide"; }
+  :lang(zh-TW) .forge-sketch .sketch-head::after { content: "展開"; }
+  :lang(zh-TW) .forge-sketch.open .sketch-head::after { content: "收起"; }
   .forge-sketch .sketch-pct { margin-left: auto; }
   .forge-sketch .sketch-bar { margin-bottom: 2px; }
   .forge-count { display: none; }
@@ -6202,6 +6368,55 @@ details.turn-table summary { font-size: 12px; color: var(--muted); cursor: point
 .slash-dialog p { font-size: 14px; line-height: 1.7; margin: 0 0 12px; white-space: pre-wrap; }
 .slash-dialog input { width: 100%; margin-bottom: 12px; }
 .slash-dialog-actions { justify-content: flex-end; flex-wrap: wrap; gap: 8px; }
+.slash-dialog .slash-dialog-stepper { margin-bottom: 12px; }
+.slash-dialog .slash-dialog-stepper input { width: 6em; margin: 0; }
+.slash-dialog p.slash-dialog-note { margin: -4px 0 14px; font-size: 12px; color: var(--faint); }
+
+/* 隐藏楼层 (web/hide-floors.js): the window. What goes is striped in the lamp's colour, what is hidden already grey. */
+.hide-floors { width: min(540px, calc(calc(100vw / var(--page-zoom)) - 32px)); }
+.hf-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding-right: 36px; }
+.hf-head h2 { margin: 0; }
+.hf-latest { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.hide-floors > .hint { margin: 6px 0 14px; }
+.hf-modes { display: inline-flex; flex-wrap: wrap; gap: 2px; padding: 3px; margin-bottom: 14px; background: var(--bg); border: 1px solid var(--line-soft); border-radius: 11px; }
+.hf-modes button { border: 0; background: transparent; padding: 5px 12px; border-radius: 8px; cursor: pointer; font: 13px var(--ui); color: var(--muted); transition: background .2s, color .2s, box-shadow .2s; }
+.hf-modes button:hover { color: var(--ink); }
+.hf-modes button[aria-pressed="true"] { background: var(--raised); color: var(--ink); box-shadow: var(--shadow-1); }
+.hf-numbers { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; min-height: 42px; }
+.hf-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.hf-row[hidden], .hf-remembered[hidden], .hf-note[hidden] { display: none; }
+.hf-label { font-size: 14px; color: var(--muted); }
+.hf-remembered { margin-left: auto; font-size: 12px; color: var(--faint); }
+.hf-stepper { display: inline-flex; align-items: stretch; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; background: var(--surface); }
+.hf-stepper:focus-within { border-color: color-mix(in srgb, var(--accent) 60%, var(--line)); box-shadow: 0 0 0 3px var(--accent-soft); }
+.hf-stepper .hf-step { border: 0; border-radius: 0; width: 38px; min-height: 38px; padding: 0; font-size: 18px; line-height: 1; background: transparent; color: var(--muted); box-shadow: none; }
+.hf-stepper .hf-step:hover { background: var(--accent-soft); color: var(--accent); }
+.hf-stepper .hf-number { width: 4.2em; min-height: 38px; padding: 0 4px; text-align: center; border: 0; border-inline: 1px solid var(--line-soft); border-radius: 0; outline: 0; font: 600 18px var(--ui); font-variant-numeric: tabular-nums; color: var(--ink); background: transparent; box-shadow: none; }
+.hf-strip { display: flex; align-items: flex-end; gap: 1px; height: 36px; margin: 16px 0 4px; cursor: ew-resize; touch-action: none; user-select: none; -webkit-user-select: none; }
+.hf-strip.still { cursor: default; }
+.hf-strip > i { flex: 1; min-width: 1px; height: 100%; border-radius: 2px; background: color-mix(in srgb, var(--accent) 48%, transparent); transition: background .15s, height .15s; }
+.hf-strip > i.user { height: 70%; }
+.hf-strip > i.opening { background: var(--accent); }
+/* Hidden already: pressed flat, as the rounds folded in the chat. */
+.hf-strip > i.was { height: 26%; background: color-mix(in srgb, var(--faint) 50%, transparent); }
+.hf-strip > i.will, .hf-strip > i.will.was { background: repeating-linear-gradient(135deg, color-mix(in srgb, var(--lamp) 70%, transparent) 0 3px, color-mix(in srgb, var(--lamp) 22%, transparent) 3px 6px); }
+.hf-strip > i.back { background: color-mix(in srgb, var(--ok) 60%, transparent); }
+.hf-strip > i.archived { opacity: .4; }
+.hf-axis { display: flex; justify-content: space-between; gap: 8px; font-size: 11px; color: var(--faint); font-variant-numeric: tabular-nums; }
+.hf-preview { margin: 12px 0 0; font-size: 14px; line-height: 1.7; color: var(--ink); font-variant-numeric: tabular-nums; }
+.hf-note { margin: 4px 0 0; font-size: 12px; line-height: 1.6; color: var(--muted); }
+.hf-keys { margin: 10px 0 0; font-size: 12px; color: var(--faint); }
+.hf-also { margin-top: 10px; font-size: 13px; color: var(--muted); }
+.hf-also[hidden] { display: none; }
+.hide-floors > .row.end { margin-top: 16px; }
+@media (hover: none) { .hf-keys { display: none; } }
+@media (max-width: 480px) {
+  .hf-axis-mid { display: none; }
+  .hf-stepper .hf-step { width: 44px; min-height: 44px; }
+  .hf-stepper .hf-number { min-height: 44px; }
+  .hf-strip { height: 44px; }
+  .hf-remembered { margin-left: 0; flex-basis: 100%; }
+}
 
 /* 主题 (web/theme.js) */
 .theme-dialog { width: min(520px, calc(calc(100vw / var(--page-zoom)) - 32px)); }
@@ -6424,7 +6639,7 @@ details.turn-table summary { font-size: 12px; color: var(--muted); cursor: point
 @keyframes vn-snow { to { background-position: 30px 90px, -20px 60px; } }
 @media (prefers-reduced-motion: reduce) { .vn-tint::after { animation: none; } }
 
-/* The one speaking stands behind the text box, cut out and outlined (web/shared/cutout.js); narration has nobody. */
+/* The one speaking stands behind the text box, cut out (web/shared/cutout.js), outlined in some looks; narration has nobody. */
 .vn {
   --vn-outline: rgb(255 255 255 / .92);
   --vn-narration: color-mix(in srgb, var(--ink) 60%, var(--bg));
@@ -6464,6 +6679,8 @@ details.turn-table summary { font-size: 12px; color: var(--muted); cursor: point
   object-fit: contain; object-position: bottom; opacity: 0; transition: opacity .25s var(--ease), filter .3s var(--ease);
   filter: var(--dim) drop-shadow(2px 0 0 var(--vn-outline)) drop-shadow(-2px 0 0 var(--vn-outline)) drop-shadow(0 2px 0 var(--vn-outline)) drop-shadow(0 -2px 0 var(--vn-outline)) drop-shadow(0 10px 24px rgb(0 0 0 / .28));
 }
+/* 简约 outlines them only when asked (主题 → 立绘白边): round thin hair and half see-through silk the white reads as a bad cut. */
+html[data-look="plain"]:not(.sprites-outlined) .vn-actor { --vn-outline: transparent; }
 .vn-actor img.show, .vn-actor .vn-live.show { opacity: 1; }
 /* 立绘微动 without the shader (web/sprite-live.js): the whole picture breathes from its feet, in a little out longer.
    Each picture's delay continues the person's breath, so a new expression never jumps. transform, not scale (old WebViews). */
@@ -6589,9 +6806,38 @@ details.turn-table summary { font-size: 12px; color: var(--muted); cursor: point
 .vn-cg-thumb span { position: absolute; right: 4px; bottom: 3px; padding: 0 6px; border-radius: 999px; background: rgb(0 0 0 / .55); color: #fff; font: 600 10px/1.6 var(--ui); }
 /* One cell exactly the stage's size: without it the row grows to fit the picture, so its 100% height means nothing and
    a picture taller than the stage (a portrait CG) fills the width and loses its top and bottom. */
-.vn-cg { position: absolute; inset: 0; z-index: 3; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); place-items: center; background: rgb(0 0 0 / .82); cursor: zoom-out; }
+.vn-cg { position: absolute; inset: 0; z-index: 3; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); place-items: center; background: rgb(0 0 0 / .82); }
 .vn-cg[hidden] { display: none; }
-.vn-cg img, .vn-cg > video { max-width: 100%; max-height: 100%; object-fit: contain; }
+/* 看一张 CG (web/zoom-view.js): pinched, wheeled, dragged and swiped in its frame; the buttons sit outside it, over it. */
+.zoom-frame { position: absolute; top: 0; right: 0; bottom: 0; left: 0; overflow: hidden; touch-action: none; -webkit-user-select: none; user-select: none; }
+.zoom-frame.zoomed { cursor: grab; }
+.zoom-frame.zoomed:active { cursor: grabbing; }
+.zoom-layer { position: absolute; top: 0; right: 0; bottom: 0; left: 0; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); place-items: center; transform-origin: 50% 50%; will-change: transform; }
+.zoom-layer.glide { transition: transform .22s var(--ease); }
+.zoom-layer > img, .zoom-layer > video { width: 100%; height: 100%; object-fit: contain; -webkit-user-drag: none; -webkit-touch-callout: none; }
+@media (prefers-reduced-motion: reduce) { .zoom-layer.glide { transition: none; } }
+.vn-cg-frame { cursor: default; }
+.vn-cg[data-mode="event"] .vn-cg-frame:not(.zoomed) { cursor: pointer; }
+/* ‹ › at the sides, a thumb's size, away from 关闭; the tools in a row at the top (where it is, 关闭 last) and at the foot. */
+.vn-cg .vn-btn { min-height: 36px; padding: 6px 14px; font-size: 13px; }
+.vn-cg .vn-cg-side { position: absolute; top: 50%; width: 48px; height: 72px; margin-top: -36px; padding: 0; border-radius: 14px; font: 600 30px/1 var(--ui); color: #fff; background: rgb(0 0 0 / .38); border-color: rgb(255 255 255 / .22); }
+.vn-cg .vn-cg-side.prev { left: max(8px, env(safe-area-inset-left, 0px)); }
+.vn-cg .vn-cg-side.next { right: max(8px, env(safe-area-inset-right, 0px)); }
+.vn-cg .vn-cg-side:hover:not(:disabled) { background: rgb(0 0 0 / .55); }
+.vn-cg-tools.vn-cg-top { top: max(12px, env(safe-area-inset-top, 0px)); align-items: center; flex-wrap: nowrap; }
+.vn-cg-top .vn-cg-count { margin-right: auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vn-cg-top .vn-cg-close, .cg-bar .cg-close { margin-left: 12px; }
+.vn-cg-tools.vn-cg-bottom { top: auto; bottom: max(12px, env(safe-area-inset-bottom, 0px)); justify-content: center; }
+.vn-cg-bottom .vn-cg-note { order: -1; text-align: center; }
+.vn-cg > :not(.vn-cg-frame, .cg-flash) { transition: opacity .2s var(--ease); }
+.vn-cg.bare > :not(.vn-cg-frame, .cg-flash) { opacity: 0; pointer-events: none; }
+.vn-cg.bare > :not(.vn-cg-frame, .cg-flash) * { pointer-events: none; }
+@media (prefers-reduced-motion: reduce) { .vn-cg > :not(.vn-cg-frame, .cg-flash) { transition: none; } }
+/* A finger: every button at least 44 px. */
+@media (pointer: coarse) {
+  .vn-cg .vn-btn { min-height: 44px; min-width: 44px; padding: 8px 14px; font-size: 14px; }
+  .vn-cg .vn-cg-side { width: 52px; height: 84px; margin-top: -42px; }
+}
 /* 卡的 CG 全屏放（web/game-look.js playCg）：普通对话里点开、战斗结束时的战败/胜利立绘。 */
 .cg-player { position: fixed; inset: 0; width: 100vw; height: 100vh; height: calc(var(--dvh, 1vh) * 100); max-width: none; max-height: none; margin: 0; padding: 0; border: 0; background: rgb(0 0 0 / .97); color: #fff; overflow: hidden; cursor: pointer; }
 .cg-player::backdrop { background: rgb(0 0 0 / .6); }
@@ -6603,6 +6849,16 @@ details.turn-table summary { font-size: 12px; color: var(--muted); cursor: point
 .cg-count { margin-right: auto; padding: 2px 10px; border-radius: 999px; background: rgb(0 0 0 / .5); font: 600 12px/1.8 var(--ui); }
 .cg-bar button { min-width: 34px; height: 34px; border: 1px solid rgb(255 255 255 / .35); border-radius: 999px; background: rgb(0 0 0 / .5); color: #fff; font: 600 16px/1 var(--ui); cursor: pointer; }
 .cg-bar button:disabled { opacity: .35; cursor: default; }
+.cg-bar .cg-fit { padding: 0 14px; font-size: 13px; }
+.cg-player .cg-side { position: absolute; top: 50%; width: 48px; height: 72px; margin-top: -36px; padding: 0; border: 1px solid rgb(255 255 255 / .25); border-radius: 14px; background: rgb(0 0 0 / .38); color: #fff; font: 600 30px/1 var(--ui); cursor: pointer; }
+.cg-player .cg-side.prev { left: max(8px, env(safe-area-inset-left, 0px)); }
+.cg-player .cg-side.next { right: max(8px, env(safe-area-inset-right, 0px)); }
+.cg-player .cg-side:disabled { opacity: .3; cursor: default; }
+.cg-player .zoom-frame:not(.zoomed) { cursor: pointer; }
+@media (pointer: coarse) {
+  .cg-bar button { min-width: 44px; height: 44px; }
+  .cg-player .cg-side { width: 52px; height: 84px; margin-top: -42px; }
+}
 .cg-flash { position: absolute; inset: 0; background: #fff; opacity: 0; pointer-events: none; }
 .cg-flash.on { animation: cg-flash 900ms ease-out 1.1s both; }
 /* 假动态：缓慢推镜 + 呼吸；高潮那张落下时震屏、闪白。 */
@@ -6925,7 +7181,7 @@ label.cast-voice, .dialog label.cast-voice { display: grid; grid-template-column
 .stage.vn-on .composer { position: absolute; left: 0; right: 0; bottom: 0; z-index: 8; }
 .stage.vn-on .composer::before { display: none; }
 /* 快捷回复 too: over the visual novel's box they hid its 回看 / 自动 / 跳过 row (2.6.0); they come back with the box to type in. */
-.stage.vn-on:not(.vn-compose) .composer :is(.composer-box, .composer-row, .branch-note, .script-bar, .qr-bar, .guide-bar, .plot-bar) { display: none; }
+.stage.vn-on:not(.vn-compose) .composer :is(.composer-box, .composer-row, .branch-note, .script-bar, .qr-bar, .quick-area, .guide-bar, .plot-bar) { display: none; }
 .vn-compose-close { display: none; }
 /* Writing an action: a row of its own between the choices and the text box, in the choices' glass, the line still there to read. */
 .stage.vn-on.vn-compose .vn-compose-close { display: block; position: absolute; right: 14px; bottom: 13px; }
@@ -7074,6 +7330,12 @@ label.cast-voice, .dialog label.cast-voice { display: grid; grid-template-column
 .vn-library-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px; max-height: calc(58vh / var(--page-zoom)); overflow-y: auto; padding: 2px; }
 .vn-library-item { margin: 0; border: 1px solid var(--line-soft); border-radius: 12px; overflow: hidden; background: var(--surface); display: flex; flex-direction: column; }
 .vn-library-item.current { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft); }
+/* A picture just finished (web/vn.js flashDrawn): its place in the library lights up twice (an outline over the
+   picture, inside it: the list's scrolling box would clip a glow outside). */
+.vn-library .vn-just-drawn { outline: 3px solid transparent; outline-offset: -3px; animation: vn-just-drawn .9s ease-in-out 2; }
+@keyframes vn-just-drawn { 45% { outline-color: var(--accent); background-color: color-mix(in srgb, var(--accent) 18%, var(--surface)); } }
+@keyframes vn-just-drawn-still { 0%, 99% { outline-color: var(--accent); } }
+@media (prefers-reduced-motion: reduce) { .vn-library .vn-just-drawn { animation: vn-just-drawn-still 2.2s linear 1; } }
 .vn-library-item img, .vn-library-empty { width: 100%; aspect-ratio: 3 / 2; object-fit: cover; display: block; background: var(--pane); }
 .vn-library-empty { display: grid; place-items: center; color: var(--faint); font-size: 12px; }
 .vn-library-item figcaption { display: flex; flex-direction: column; gap: 2px; padding: 8px 10px 4px; font-size: 13px; }
@@ -7095,8 +7357,7 @@ label.cast-voice, .dialog label.cast-voice { display: grid; grid-template-column
 .vn-cg-cell img { width: 100%; aspect-ratio: 16 / 10; object-fit: cover; display: block; border-radius: 8px; background: var(--pane); }
 .vn-cg-cell .btn { position: absolute; top: 4px; right: 4px; padding: 0 7px; min-height: 0; line-height: 1.6; }
 .vn-cg-group .row { flex-wrap: wrap; gap: 4px; }
-.vn-cg[data-mode="event"] { cursor: pointer; background: #000; }
-.vn-cg[data-mode="event"] img { width: 100%; height: 100%; object-fit: contain; }
+.vn-cg[data-mode="event"] { background: #000; }
 @media (max-width: 560px) {
   .vn-cg-thumb { width: 72px; }
 }
@@ -7698,6 +7959,19 @@ label.cast-voice, .dialog label.cast-voice { display: grid; grid-template-column
 .novel-vn-chapter { display: flex; align-items: center; gap: 8px; padding: 2px 8px 2px 2px; border-bottom: 1px solid var(--line-soft); font-size: 13px; }
 .novel-vn-chapter:last-child { border-bottom: 0; }
 .novel-vn-chapter .btn.small { flex: none; }
+/* 一键画地点 / 一键备齐 (web/vn.js pickPlaces): the story's places to tick and rename. */
+.vn-place-pick { width: min(560px, calc(calc(100vw / var(--page-zoom)) - 32px)); }
+.vn-place-pick h2 { margin: 0 0 6px; }
+.vn-place-list { display: flex; flex-direction: column; gap: 4px; max-height: calc(52 * var(--dvh) / var(--page-zoom)); overflow-y: auto; margin: 6px 0; padding: 2px; }
+.dialog label.vn-place-row { display: flex; flex-direction: row; align-items: center; margin: 0; font-size: 13px; color: var(--ink); gap: 8px; padding: 6px 8px; border: 1px solid var(--line-soft); border-radius: 10px; background: var(--surface); cursor: pointer; }
+.vn-place-row input[type=checkbox] { flex: none; width: 18px; height: 18px; margin: 0; }
+.vn-place-main { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.vn-place-main small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vn-place-name { width: 100%; min-width: 0; padding: 3px 6px; }
+.vn-place-row .vn-progress-kind { align-self: flex-start; }
+.vn-place-tools { gap: 6px; }
+.vn-place-add { gap: 6px; flex-wrap: nowrap; }
+.vn-place-add input { flex: 1 1 auto; min-width: 0; }
 /* 画图进度 (web/vn.js openProgress): what is drawn, waits, was drawn, failed. */
 .vn-progress-dialog { width: min(560px, calc(calc(100vw / var(--page-zoom)) - 32px)); }
 .vn-progress-dialog h2 { margin: 0 0 8px; }
@@ -7722,6 +7996,12 @@ label.cast-voice, .dialog label.cast-voice { display: grid; grid-template-column
 .lm-frame { position: absolute; box-sizing: border-box; border: 2px solid var(--accent); border-radius: 4px; box-shadow: 0 0 0 999px rgb(0 0 0 / .38); cursor: move; touch-action: none; }
 .lm-grip { position: absolute; right: -2px; bottom: -2px; width: 16px; height: 16px; border-radius: 3px 0 3px 0; background: var(--accent); cursor: nwse-resize; }
 .lm-blink-row { display: flex; gap: 10px; align-items: center; margin: 2px 0 6px; }
+.lm-edit-note { margin: 0 0 8px; padding: 8px 10px; border-radius: 8px; border: 1px solid color-mix(in srgb, var(--warn) 45%, var(--line-soft)); background: color-mix(in srgb, var(--warn) 10%, var(--surface)); }
+.lm-edit-note[hidden] { display: none; }
+.lm-edit-note p { margin: 0 0 4px; }
+.lm-edit-note ul { margin: 0 0 8px; padding-left: 1.3em; }
+.lm-edit-note li { margin: 2px 0; }
+.lm-eye-up { padding: 1px 8px; font-size: 11px; }
 .lm-backend { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin: 6px 0 0; }
 .lm-cost { margin: 8px 0 0; }
 .lm-status { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; min-height: 1.6em; margin-top: 8px; }
@@ -7841,6 +8121,13 @@ label.cast-voice, .dialog label.cast-voice { display: grid; grid-template-column
 .game-hold { display: grid; gap: 6px; padding: 10px; border: 1px solid var(--line-soft); border-radius: 8px; }
 .game-hold-head, .game-hold-left { display: flex; flex-wrap: wrap; gap: 6px; }
 .game-hold input[type="text"] { min-width: 0; flex: 1 1 140px; }
+/* 护体与压制 (plans/38): a 层's words with what the foe becomes there, on a line or two; small checks and numbers. */
+.game-hold-layer { display: grid; gap: 4px; }
+.game-hold-form { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; padding-left: 10px; border-left: 2px solid var(--line-soft); font-size: 12px; color: var(--muted); }
+.game-hold-check { display: inline-flex; flex: none; align-items: center; gap: 4px; font-size: 12px; color: var(--muted); white-space: nowrap; }
+.game-hold-check input[type="checkbox"] { width: auto; margin: 0; }
+.game-hold input.game-hold-percent, .game-adds input.game-hold-percent { flex: none; width: 4.5em; min-width: 0; padding: 2px 6px; }
+.game-hold-form input[type="text"] { flex: 1 1 160px; }
 /* 印记 in the 游戏菜单 (plans/29): two short meters, how deep and how often given in to. */
 .bag-brand .bag-main { flex-basis: 100%; }
 .bag-brand-row { display: grid; grid-template-columns: 7.5em 1fr; align-items: center; gap: 8px; font-size: 12px; color: var(--muted); }

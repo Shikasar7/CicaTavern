@@ -2,6 +2,7 @@
 // data-look-palette, with data-look-tone for the app's light or dark; web/look.css does the rest. The moves that want more than a
 // style sheet (a fight opening, the banner across the screen) are here.
 import { lang, t, zh } from '/i18n.js'
+import { zoomView } from '/zoom-view.js'
 import { PALETTES, cleanLook, faceOf, headCrop, washStrength } from '/shared/look.js'
 
 const KEY = 'cicatavern.look'
@@ -49,6 +50,7 @@ function applyLook() {
   root.dataset.look = current.look
   root.dataset.lookPalette = current.palette
   root.classList.toggle('speakers-shown', current.speakers === true)
+  root.classList.toggle('sprites-outlined', current.outline === true)
   root.style.setProperty('--look-strength', String(washStrength(current.strength)))
   applyTone()
 }
@@ -426,11 +428,26 @@ export function playCg(group, { into = document.body, auto = 0, start = 0 } = {}
       b.addEventListener('click', event => { event.stopPropagation(); onclick() })
       return b
     }
-    const prev = button('‹', t`上一张（←）`, () => go(-1))
-    const next = button('›', t`下一张（→）`, () => go(1))
+    // ‹ › at the sides, apart from ✕; a tap on the picture is the next one, a pinch, a drag or a double tap looks closer.
+    const prev = button('‹', t`上一张（←，或在画面上往右滑）`, () => go(-1))
+    const next = button('›', t`下一张（→，或在画面上往左滑）`, () => go(1))
+    prev.className = 'cg-side prev'
+    next.className = 'cg-side next'
     const close = button('✕', t`关掉（Esc）`, () => done())
-    bar.append(count, ...(urls.length > 1 ? [prev, next] : []), close)
-    dialog.append(frame, flash, bar)
+    close.className = 'cg-close'
+    const fit = button(t`铺满`, t`铺满屏幕 / 看全貌（双击画面也行；双指或滚轮缩放，放大后拖动看别处；键盘 + − 0）`, () => zoom.toggle())
+    fit.className = 'cg-fit'
+    const zoom = zoomView(frame, {
+      onTap: () => go(1),
+      onStep: by => go(by),
+      canStep: by => by > 0 || at > 0,
+      onChange: ({ zoomed, covers }) => {
+        fit.textContent = zoomed ? t`看全貌` : covers ? t`铺满` : t`放大`
+        fit.setAttribute('aria-pressed', String(zoomed))
+      },
+    })
+    bar.append(count, fit, close)
+    dialog.append(frame, flash, ...(urls.length > 1 ? [prev, next] : []), bar)
     // 动态 CG (plans/29): a short video loops without sound; where it cannot play, the group's next still, pushed in.
     const still = from => urls.slice(from).concat(urls.slice(0, from)).find(url => !VIDEO_CG.test(url)) ?? ''
     const moving = url => {
@@ -441,7 +458,7 @@ export function playCg(group, { into = document.body, auto = 0, start = 0 } = {}
         const instead = picture.cloneNode()
         instead.src = still(at)
         instead.className = 'cg-moving cg-push-left'
-        if (instead.src && video.isConnected) video.replaceWith(instead)
+        if (instead.src && video.isConnected) zoom.show(instead)
       }
       video.addEventListener('error', back, { once: true })
       if (typeof video.canPlayType === 'function' && !video.canPlayType(/\.webm/i.test(url) ? 'video/webm' : 'video/mp4')) queueMicrotask(back)
@@ -453,7 +470,7 @@ export function playCg(group, { into = document.body, auto = 0, start = 0 } = {}
       const fresh = VIDEO_CG.test(urls[at]) ? moving(urls[at]) : picture.cloneNode()
       if (fresh.tagName === 'IMG') fresh.src = urls[at]
       fresh.className = fresh.tagName === 'IMG' ? cgMotion(group.motion, at, urls.length) : ''
-      frame.replaceChildren(fresh)
+      zoom.show(fresh)
       flash.classList.remove('on')
       if (fresh.classList.contains('cg-climax')) {
         void flash.offsetWidth
@@ -474,6 +491,7 @@ export function playCg(group, { into = document.body, auto = 0, start = 0 } = {}
       if (finished) return
       finished = true
       clearTimeout(timer)
+      zoom.destroy()
       if (dialog.open) dialog.close()
       dialog.remove()
       resolve()
@@ -487,6 +505,9 @@ export function playCg(group, { into = document.body, auto = 0, start = 0 } = {}
       if (event.key === 'ArrowLeft') go(-1)
       else if (event.key === 'ArrowRight' || event.key === 'Enter' || event.key === ' ') go(1)
       else if (event.key === 'Escape') done()
+      else if (event.key === '+' || event.key === '=') zoom.zoomBy(1.25)
+      else if (event.key === '-' || event.key === '_') zoom.zoomBy(0.8)
+      else if (event.key === '0') zoom.fit()
       else return
       event.preventDefault()
     })

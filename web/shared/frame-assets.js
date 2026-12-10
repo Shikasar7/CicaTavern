@@ -5,6 +5,7 @@
 // (frameAssets), so a card's page can ask as it draws, without waiting.
 import { FACE_WORDS, PACK_NAMES } from './stage.js'
 import { imageList } from './card-images.js'
+import { cleanArtStyles, hasStyles, stylesOf } from './art-styles.js'
 
 const splitAliases = value => (Array.isArray(value) ? value : String(value ?? '').split(/[,，、/|]+/)).map(name => String(name).trim()).filter(Boolean)
 
@@ -13,11 +14,15 @@ const splitAliases = value => (Array.isArray(value) ? value : String(value ?? ''
  * expressions?: { smile: file }, outfits?: [{ id, name, file }] }], scenes: [{ id, name, aliases, file, at }],
  * cgs: [{ id, name, aliases, note?, pictures: [file] }], images: [{ name, file }], foes: [{ name, file }],
  * skills: [{ name, file }] }. Only what has a picture (a character is listed without one).
+ * 卡的画风 (plans/37): with a card of a few styles, `artStyles` ({ var, styles }), and a character's pictures in the
+ * other styles (`styles: { id: { sprite?, expressions?, outfits? } }`, an outfit's by its id), a CG group's too
+ * (`styles: { id: [file] }`); the frame picks the style its message shows (frameAssets, where.style).
  * @param parts - the card's 名册 (media.roster), its sprites.json as read (scenes.sprites), its scenes and CG groups,
- *   its 界面图 ({ name: file }, server/card-images.mjs), and its 游戏规则 as read (the pictures of its foes, 魔宠 and
- *   形态 among them, and of its skills).
+ *   its 界面图 ({ name: file }, server/card-images.mjs), its 游戏规则 as read (the pictures of its foes, 魔宠 and
+ *   形态 among them, and of its skills), and its styles (server/art-styles.mjs).
  */
-export function assetIndexOf({ roster = [], sprites = {}, expressions = {}, outfits = {}, scenes = [], groups = [], images = {}, game = null } = {}) {
+export function assetIndexOf({ roster = [], sprites = {}, expressions = {}, outfits = {}, scenes = [], groups = [], images = {}, game = null, art = null } = {}) {
+  const styled = hasStyles(art)
   const characters = roster.filter(entry => entry?.id && entry.name).map(entry => {
     const out = { id: entry.id, name: entry.name, aliases: splitAliases(entry.aliases) }
     if (entry.player) out.player = true
@@ -26,14 +31,28 @@ export function assetIndexOf({ roster = [], sprites = {}, expressions = {}, outf
     if (faces.length) out.expressions = Object.fromEntries(faces.map(([name, face]) => [name, face.file]))
     const worn = (entry.wardrobe ?? []).filter(item => outfits[entry.id]?.[item.id]?.file).map(item => ({ id: item.id, name: item.name ?? '', file: outfits[entry.id][item.id].file }))
     if (worn.length) out.outfits = worn
+    if (styled) {
+      const other = {}
+      const put = (style, key, value) => {
+        other[style] = other[style] ?? {}
+        if (key === 'sprite') other[style].sprite = value
+        else other[style][key] = { ...other[style][key], ...value }
+      }
+      for (const [style, picture] of Object.entries(stylesOf(sprites[entry.id]))) put(style, 'sprite', picture.file)
+      for (const [name, face] of faces) for (const [style, picture] of Object.entries(stylesOf(face))) put(style, 'expressions', { [name]: picture.file })
+      for (const item of worn) for (const [style, picture] of Object.entries(stylesOf(outfits[entry.id][item.id]))) put(style, 'outfits', { [item.id]: picture.file })
+      if (Object.keys(other).length) out.styles = other
+    }
     return out
   })
   return {
+    ...(styled ? { artStyles: cleanArtStyles(art) } : {}),
     characters,
     scenes: scenes.filter(scene => scene?.file).map(scene => ({ id: scene.id, name: scene.name ?? '', aliases: splitAliases(scene.aliases), file: scene.file, at: scene.updatedAt ?? scene.at ?? '' })),
     cgs: groups.filter(group => group?.pictures?.length).map(group => ({
       id: group.id, name: group.name ?? '', aliases: splitAliases(group.aliases), ...(group.note ? { note: group.note } : {}),
       pictures: group.pictures.map(picture => picture.file).filter(Boolean),
+      ...(styled && group.styles && typeof group.styles === 'object' ? { styles: Object.fromEntries(Object.entries(group.styles).filter(([, list]) => Array.isArray(list) && list.length).map(([style, list]) => [style, list.map(picture => picture.file).filter(Boolean)])) } : {}),
     })),
     images: imageList(images),
     foes: Object.entries(game?.foes ?? {}).filter(([, foe]) => foe?.file).map(([name, foe]) => ({ name, file: foe.file })),
@@ -52,7 +71,8 @@ export const FACE_NAMES = (() => {
 /**
  * CicaTavern.assetUrl and assetIndex for one frame. Runs inside the frame: self-contained, serialised with toString().
  * @param index - assetIndexOf's, or null (an older server: every answer is empty).
- * @param where - { origin (the app's address), cardId, key (the card's frame key), avatar (the card's picture's address) }
+ * @param where - { origin (the app's address), cardId, key (the card's frame key), avatar (the card's picture's address),
+ *   style (卡的画风, plans/37: { base, people: { entry id: style id } } at the frame's message, shared/art-styles.js stylesOn) }
  * @param helpers - { normalize (shared/vn.js normalizePlace), match (matchScene), faces (FACE_NAMES) }
  */
 export function frameAssets(index, where, helpers) {
@@ -65,6 +85,25 @@ export function frameAssets(index, where, helpers) {
   const foes = pictures(data.foes)
   const skills = pictures(data.skills)
   const { normalize, match, faces } = helpers
+  // 卡的画风: which style each one is shown in; a picture with none of it is the card's own.
+  const art = data.artStyles && Array.isArray(data.artStyles.styles) ? data.artStyles : { var: '', styles: [] }
+  const shown = where.style && typeof where.style === 'object' ? where.style : {}
+  const baseOf = () => (typeof shown.base === 'string' && shown.base) || (art.styles[0] && art.styles[0].id) || ''
+  const styleOf = who => (who && shown.people && typeof shown.people[who.id] === 'string' && shown.people[who.id]) || baseOf()
+  const inStyle = who => {
+    const own = who && who.styles && who.styles[styleOf(who)]
+    if (!own) return who
+    return {
+      ...who,
+      sprite: own.sprite || who.sprite,
+      expressions: { ...(who.expressions || {}), ...(own.expressions || {}) },
+      outfits: (who.outfits || []).map(item => ((own.outfits || {})[item.id] ? { ...item, file: own.outfits[item.id] } : item)),
+    }
+  }
+  const groupIn = group => {
+    const own = group && group.styles && group.styles[baseOf()]
+    return Array.isArray(own) && own.length ? { ...group, pictures: own } : group
+  }
   const url = (kind, file) => (file && where.cardId ? `${where.origin}/api/${kind}/${encodeURIComponent(where.cardId)}/${encodeURIComponent(file)}${where.key ? `?fk=${where.key}` : ''}` : '')
   const keysOf = item => [item.id, item.name, ...(item.aliases || [])].map(normalize).filter(Boolean)
   const named = (list, name) => {
@@ -102,14 +141,14 @@ export function frameAssets(index, where, helpers) {
     if (q.avatar) return where.avatar || ''
     if (q.sprite != null || q.character != null) {
       const who = character(q.sprite ?? q.character)
-      return who ? spriteUrl(who, q.expression, q.outfit) : ''
+      return who ? spriteUrl(inStyle(who), q.expression, q.outfit) : ''
     }
     if (q.scene != null) {
       const scene = match(String(q.scene), scenes)
       return scene ? url('scenes', scene.file) : ''
     }
     if (q.cg != null) {
-      const group = named(cgs, q.cg) || match(String(q.cg), cgs)
+      const group = groupIn(named(cgs, q.cg) || match(String(q.cg), cgs))
       const at = Math.trunc(Number(q.index ?? 0))
       return group && at >= 0 && at < group.pictures.length ? url('cgs', group.pictures[at]) : ''
     }
@@ -125,7 +164,7 @@ export function frameAssets(index, where, helpers) {
     }
     if (q.name != null) {
       const who = character(q.name)
-      if (who) return spriteUrl(who, q.expression, q.outfit)
+      if (who) return spriteUrl(inStyle(who), q.expression, q.outfit)
       const scene = match(String(q.name), scenes)
       return scene ? url('scenes', scene.file) : ''
     }
@@ -133,19 +172,27 @@ export function frameAssets(index, where, helpers) {
   }
   /**
    * Everything at once, as addresses: for a page that lists the cast (人物志), the places (舆图), the CG gallery, or
-   * its own pictures (界面图: an item's icon in its 市集).
+   * its own pictures (界面图: an item's icon in its 市集). Each picture in the style it shows in here (卡的画风: `style`
+   * the whole card's, a character's own `style`; `styles` the card's, each with its 例图's addresses).
    */
   function assetIndex() {
+    const imageUrl = name => {
+      const found = images.find(item => item.name === String(name).trim())
+      return found ? url('images', found.file) : ''
+    }
     return {
       avatar: where.avatar || '',
-      characters: characters.map(who => ({
+      style: baseOf(),
+      styles: art.styles.map(style => ({ id: style.id, name: style.name, note: style.note || '', samples: (style.samples || []).map(imageUrl).filter(Boolean) })),
+      characters: characters.map(inStyle).map(who => ({
         id: who.id, name: who.name, aliases: [...(who.aliases || [])], player: Boolean(who.player),
+        ...(art.styles.length ? { style: styleOf(who) } : {}),
         sprite: url('sprites', who.sprite),
         expressions: Object.fromEntries(Object.entries(who.expressions || {}).map(([name, file]) => [name, url('sprites', file)])),
         outfits: (who.outfits || []).map(item => ({ id: item.id, name: item.name, url: url('sprites', item.file) })),
       })),
       scenes: scenes.map(scene => ({ id: scene.id, name: scene.name, aliases: [...(scene.aliases || [])], url: url('scenes', scene.file) })),
-      cgs: cgs.map(group => ({ id: group.id, name: group.name, aliases: [...(group.aliases || [])], note: group.note || '', pictures: group.pictures.map(file => url('cgs', file)) })),
+      cgs: cgs.map(groupIn).map(group => ({ id: group.id, name: group.name, aliases: [...(group.aliases || [])], note: group.note || '', pictures: group.pictures.map(file => url('cgs', file)) })),
       images: images.map(item => ({ name: item.name, url: url('images', item.file) })),
       foes: foes.map(item => ({ name: item.name, url: url('foes', item.file) })),
       skills: skills.map(item => ({ name: item.name, url: url('skills', item.file) })),

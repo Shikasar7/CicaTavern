@@ -514,6 +514,64 @@ export function createWorkshop({ store, local, version, edition = 'personal', so
     return write
   }
   const readInstalled = async () => ({ items: {}, undo: null, ...(await readJsonFile(installedFile, {})) })
+  // Cards 多端同步 brought from another device (server/sync/) that the workshop put in there: what they are held to by,
+  // { cards: { localId: [record, the card's first, then the mods on it] } }. Not installed here (已安装 and updates are the
+  // other device's; a new version comes with the next sync), but held, marked and taken down as what is.
+  const syncedFile = path.join(dir, 'synced.json')
+  const readSynced = async () => {
+    const value = await readJsonFile(syncedFile, {})
+    return value?.cards && typeof value.cards === 'object' ? value.cards : {}
+  }
+  let syncedWrites = Promise.resolve()
+  const changeSynced = change => {
+    const write = syncedWrites.then(async () => {
+      const cards = await readSynced()
+      const before = JSON.stringify(cards)
+      const result = await change(cards)
+      if (JSON.stringify(cards) !== before) await writeJson(syncedFile, { cards })
+      return result
+    })
+    syncedWrites = write.catch(() => {})
+    return write
+  }
+  /** Those records, for cards this device did not install itself: [{ …record, localId }]. */
+  async function syncedRecords(installed) {
+    const own = new Set(Object.values(installed.items).map(record => record.type === 'card' && record.localId))
+    return Object.entries(await readSynced()).filter(([localId]) => !own.has(localId)).flatMap(([localId, records]) => records.map(record => ({ ...record, localId })))
+  }
+  const cleanOrigin = origin => (Array.isArray(origin) ? origin : []).slice(0, 60).map(record => {
+    const text = (value, max = 200) => (typeof value === 'string' ? value.slice(0, max) : '')
+    const print = value => (/^[0-9a-f]{64}$/.test(String(value)) ? String(value) : '')
+    if (!record || typeof record !== 'object' || !['card', 'mod'].includes(record.type) || !text(record.id) || !text(record.source)) return null
+    return {
+      type: record.type, id: text(record.id), source: text(record.source), name: text(record.name), version: text(record.version, 60), fileSha256: print(record.fileSha256),
+      ...(record.rating ? { rating: text(record.rating, 10) } : {}), ...(record.zone ? { zone: text(record.zone, 40) } : {}),
+      // A takedown already answered on the other device (its scripts turned on again knowingly) is not made twice.
+      ...(record.scriptsLockedAt ? { scriptsLockedAt: text(record.scriptsLockedAt, 40), lockedBy: record.lockedBy === 'official' ? 'official' : 'source' } : {}),
+      history: (Array.isArray(record.history) ? record.history : []).slice(0, 10).map(one => ({ version: text(one?.version, 60), fileSha256: print(one?.fileSha256) })).filter(one => one.fileSha256),
+    }
+  }).filter(Boolean)
+
+  /** Where a card here came from, to go with it to another device: its records, or null for one of the player's own. */
+  async function originOf(localId) {
+    const installed = await readInstalled()
+    const card = Object.values(installed.items).find(record => record.type === 'card' && record.localId === localId)
+    if (!card) return (await readSynced())[localId] ?? null
+    return cleanOrigin([card, ...Object.values(installed.items).filter(record => record.type === 'mod' && record.for === card.id && record.enabled !== false)])
+  }
+  /** A card coming from another device, and where from; kept before its files are, so it is never here without its limits. */
+  async function noteCard(localId, origin) {
+    const records = cleanOrigin(origin)
+    if (records[0]?.type !== 'card' || !/^[\w-]{1,64}$/.test(localId) || localId === '__proto__') return
+    await changeSynced(cards => {
+      const before = cards[localId] ?? []
+      cards[localId] = records.map(record => {
+        const was = before.find(one => one.type === record.type && one.id === record.id && one.version === record.version)
+        return was?.scriptsLockedAt && !record.scriptsLockedAt ? { ...record, scriptsLockedAt: was.scriptsLockedAt, lockedBy: was.lockedBy } : record
+      })
+    })
+  }
+
   const saveInstalled = async value => {
     await writeJson(installedFile, value)
     await pruneFiles(value).catch(() => {})
@@ -861,7 +919,8 @@ export function createWorkshop({ store, local, version, edition = 'personal', so
       const source = sourceOf(record.source)
       return Boolean(source?.keys?.length && source.addresses?.length && !loaded.get(source.id)?.header)
     })
-    if (prefs.agreed && prefs.checkAtStart !== false && Object.keys(installed.items).length && (due || lost)) {
+    const any = Object.keys(installed.items).length || (await syncedRecords(installed)).length
+    if (prefs.agreed && prefs.checkAtStart !== false && any && (due || lost)) {
       if (lost) await savePrefs({ lostReadAt: now() })
       await refresh().catch(() => {})
     }
@@ -874,16 +933,43 @@ export function createWorkshop({ store, local, version, edition = 'personal', so
   // malicious one turn its card's scripts off. Nothing else: no file of the player's is deleted, no setting changed,
   // nothing updated. The player turns the scripts on again knowingly (the card's ⋯) and deletes what they want to.
 
+  // Marked malicious itself, or from a source the official 下架表 names as malicious (设计稿第八节 5).
+  const malicious = record => {
+    const revoked = loaded.get(record.source)?.revoked
+    return (revoked ? revokedFor(revoked, record.id, record.version) : null)?.reason === 'malicious' || badSourceOf(record.source)
+  }
+
+  /**
+   * The same for cards that came with 多端同步: the device they were installed on may be off, or never see the list. By
+   * the lists as kept; no connection.
+   */
+  async function lockSynced(installed) {
+    const fromSync = new Set((await syncedRecords(installed)).filter(record => !record.scriptsLockedAt && malicious(record)).map(record => record.localId))
+    if (fromSync.size) await changeSynced(async cards => {
+      for (const localId of fromSync) {
+        try {
+          await local.lockScripts(localId, 'malicious')
+        } catch (error) {
+          // Not here (yet): looked at again once it is.
+          if (error.status === 404) continue
+          throw error
+        }
+        for (const record of cards[localId] ?? []) if (!record.scriptsLockedAt && malicious(record)) Object.assign(record, { scriptsLockedAt: new Date(now()).toISOString(), lockedBy: isOfficial(record.source) || badSourceOf(record.source) ? 'official' : 'source' })
+      }
+    })
+  }
+  async function checkCards() {
+    await fromCacheOnly().catch(() => {})
+    await lockSynced(await readInstalled())
+  }
+
   /** A card installed from the workshop and since marked malicious, in the version it has: its scripts off, once. */
   async function applyTakedowns() {
     const installed = await readInstalled()
     let changed = false
     for (const record of Object.values(installed.items)) {
       if (!['card', 'mod', 'plugin'].includes(record.type) || record.scriptsLockedAt) continue
-      const revoked = loaded.get(record.source)?.revoked
-      const entry = revoked ? revokedFor(revoked, record.id, record.version) : null
-      // Marked malicious itself, or from a source the official 下架表 names as malicious (设计稿第八节 5).
-      if (entry?.reason !== 'malicious' && !badSourceOf(record.source)) continue
+      if (!malicious(record)) continue
       // A malicious mod: the scripts of the card it is on (the player takes the mod off themself).
       const localId = record.type === 'mod' ? installed.items[record.for]?.localId : record.localId
       if (!localId) continue
@@ -901,6 +987,7 @@ export function createWorkshop({ store, local, version, edition = 'personal', so
       changed = true
     }
     if (changed) await saveInstalled(installed)
+    await lockSynced(installed)
     // What is known to be malicious now is remembered for good (trustMarks).
     await rememberBlocked().catch(() => {})
     // And what the sources say now holds a plugin from 成人源 or 深渊区, or lets it go.
@@ -970,6 +1057,7 @@ export function createWorkshop({ store, local, version, edition = 'personal', so
       // A mod on it that is on, held: its scripts are the card's now, so the card is held (the reviewer's M3 on 153d2cf).
       else if (record.type === 'mod' && record.enabled !== false) hold(installed.items[record.for]?.localId, heldWhy(record, prefs))
     }
+    for (const record of await syncedRecords(installed)) hold(record.localId, heldWhy(record, prefs))
     return out
   }
 
@@ -1246,6 +1334,56 @@ export function createWorkshop({ store, local, version, edition = 'personal', so
     return catalog()
   }
 
+  /**
+   * 我的发布, for a 投稿 handed in as a file (只导出文件: the backend has no record of it): what an official source kept
+   * on this device lists under `id` — its version, its author's key print, its 下架 — or null. Taken down whole, it is
+   * no longer listed: only its 下架 then (no version, no key). The 成人源 only with 成人内容 on; never a connection.
+   */
+  async function officialListing(id) {
+    await fromCacheOnly()
+    const prefs = await readPrefs()
+    const seen = source => kindOf(source.id) === 'normal' || (kindOf(source.id) === 'adult' && adultOpen(prefs))
+    const found = allItems().find(entry => entry.item.id === id && seen(entry.source))
+    if (found) return { version: found.item.version, key: found.item.author?.key ?? null, revoked: found.state.revoked ? revokedFor(found.state.revoked, found.item.id, found.item.version) : null }
+    for (const source of sources.filter(seen)) {
+      const whole = (loaded.get(source.id)?.revoked ?? []).find(entry => entry.id === id && !entry.versions)
+      if (whole) return { version: null, key: null, revoked: revokedFor([whole], id, null) ?? whole }
+    }
+    return null
+  }
+
+  /**
+   * 接着发 on a device with no record of the work: what its 信息 were, as an official source kept here lists it (as the
+   * 发布 page's form has them), or null. The 成人源 only with 成人内容 on; never a connection.
+   */
+  async function listedInfo(id) {
+    await fromCacheOnly()
+    const prefs = await readPrefs()
+    const item = allItems().find(entry => entry.item.id === id && (kindOf(entry.source.id) === 'normal' || (kindOf(entry.source.id) === 'adult' && adultOpen(prefs))))?.item
+    if (!item) return null
+    const { name, summary, description, rating, zone, ratingWhy, tags, language, terms, conflicts } = item
+    return { name, summary, description, rating, zone, ratingWhy, tags, language, terms, conflicts, scriptsWhy: item.scripts?.why ?? {}, requiresItems: item.requires?.items ?? [], ...(item.type === 'card' ? { mods: item.mods !== false } : {}), ...(item.type === 'mod' ? { forVersion: item.for?.version ?? '' } : {}) }
+  }
+
+  /**
+   * 发布新版本 on a device that kept no pictures of the last one (another device, or published before they were kept):
+   * the item's thumbnail and previews as an official source read here has them in its cache (data URLs), only what is
+   * there; never a connection. The 成人源 only with 成人内容 on.
+   */
+  async function cachedPictures(id) {
+    await fromCacheOnly()
+    const prefs = await readPrefs()
+    const found = allItems().find(entry => entry.item.id === id && (kindOf(entry.source.id) === 'normal' || (kindOf(entry.source.id) === 'adult' && adultOpen(prefs))))
+    if (!found) return null
+    const read = async relative => {
+      if (!relative) return null
+      const bytes = await readFile(path.join(cacheOf(found.source.id), 'pictures', createHash('sha256').update(relative).digest('hex'))).catch(() => null)
+      const type = bytes ? pictureType(bytes) : null
+      return type && type !== 'image/gif' ? `data:${type};base64,${bytes.toString('base64')}` : null
+    }
+    return { thumb: await read(found.item.thumb), previews: (await Promise.all((found.item.previews ?? []).map(read))).filter(Boolean) }
+  }
+
   async function detail(id) {
     const entry = await seenItem(id)
     return itemView(entry, await readInstalled(), { full: true, abyss: abyssOpen(await readPrefs()) })
@@ -1253,14 +1391,17 @@ export function createWorkshop({ store, local, version, edition = 'personal', so
 
   // ─── 装的次数和喜欢 (第十二节 6) ───────────────────────────────────────
   // The backend's stats.json for each official source, read with the sources (once a day at most) and kept in
-  // workshop/stats-<kind>.json: the list shows the numbers kept, and nothing when there are none.
+  // workshop/stats-<kind>.json: the list shows the numbers kept (0 for what they leave out), and nothing when none were read.
   const statsFile = kind => path.join(dir, `stats-${kind}.json`)
   const counted = { normal: null, adult: null }
   const kindOf = sourceId => (sourceId === OFFICIAL_ADULT.id ? 'adult' : isOfficial(sourceId) ? 'normal' : null)
+  // Read for its source, an item the numbers leave out has none yet (the backend lists only what is above 0): 0 and 0.
   function countsOf(entry) {
     const kind = kindOf(entry.source.id)
-    const one = kind ? counted[kind]?.items?.[entry.item.id] : null
-    return one ? { installs: one.installs ?? 0, likes: one.likes ?? 0 } : null
+    const all = kind ? counted[kind]?.items : null
+    if (!all || typeof all !== 'object') return null
+    const one = all[entry.item.id]
+    return { installs: one?.installs ?? 0, likes: one?.likes ?? 0 }
   }
   async function loadCounts() {
     for (const kind of ['normal', 'adult']) counted[kind] ??= await readJsonFile(statsFile(kind), null)
@@ -2141,8 +2282,10 @@ export function createWorkshop({ store, local, version, edition = 'personal', so
    * 全部更新 (十.3): every item with a newer version that needs no question — not changed here, no more its code can do,
    * no mod to ask about. The others are left, each with why, for the player to update one by one.
    */
-  async function updateAll() {
+  /** `except`: those whose newer version the player ignores (忽略这一版): left as they are, not said either. */
+  async function updateAll({ except = [] } = {}) {
     const list = await installedList()
+    list.items = list.items.filter(one => !except.includes(one.id))
     const updated = []
     // Changed here and with a newer version: not tried, said (the player chooses 覆盖 or a new card one by one).
     const skipped = list.items.filter(one => one.status === 'modified' && one.newer).map(one => ({ id: one.id, name: one.name, why: 'modified', message: '' }))
@@ -2399,7 +2542,8 @@ export function createWorkshop({ store, local, version, edition = 'personal', so
     // `thirdParty`: `type|localId` of what came from a third-party source, which nobody reviewed (the page asks before
     // trusting it, wherever its trust card is).
     const thirdParty = new Set()
-    for (const record of Object.values((await readInstalled()).items)) {
+    const installed = await readInstalled()
+    for (const record of [...Object.values(installed.items), ...(await syncedRecords(installed)).filter(record => record.type === 'card')]) {
       if (!record.localId) continue
       ;(out[record.type] ??= new Map()).set(record.localId, record.fileSha256 ?? '')
       if (!isOfficial(record.source)) thirdParty.add(`${record.type}|${record.localId}`)
@@ -2470,7 +2614,8 @@ export function createWorkshop({ store, local, version, edition = 'personal', so
         }
       }
     }
-    for (const record of Object.values((await readInstalled()).items)) {
+    const installedNow = await readInstalled()
+    for (const record of [...Object.values(installedNow.items), ...(await syncedRecords(installedNow))]) {
       const versions = [{ version: record.version, print: record.fileSha256 }, ...(record.history ?? []).map(one => ({ version: one.version, print: one.fileSha256 }))].filter(one => one.print)
       const locked = Boolean(record.scriptsLockedAt)
       for (const { version, print } of versions) {
@@ -2561,7 +2706,7 @@ export function createWorkshop({ store, local, version, edition = 'personal', so
     return trustMarks()
   }
 
-  return { backendAddresses, status, atStart, refresh, downloads, cancelDownload, ensureRead, refreshIfStale, catalog, cachedCatalog, detail, preview, install, installModFile, update, undo, remove, setMod, cardBase, localIds, installed: installedList, updateAll, acknowledge, picture, agree, settings, inspectSource, addSource, removeSource, officialKindOf, officialSeen, seenIds, shownOfficialIds, heldCards, syncHolds, clearCache, blockText, trustMarks, rebuildMarks }
+  return { backendAddresses, status, atStart, refresh, downloads, cancelDownload, ensureRead, refreshIfStale, catalog, cachedCatalog, detail, preview, install, installModFile, update, undo, remove, setMod, cardBase, localIds, originOf, noteCard, checkCards, installed: installedList, updateAll, acknowledge, picture, agree, settings, inspectSource, addSource, removeSource, officialKindOf, officialSeen, officialListing, listedInfo, cachedPictures, seenIds, shownOfficialIds, heldCards, syncHolds, clearCache, blockText, trustMarks, rebuildMarks }
 }
 
 function parseJson(bytes) {

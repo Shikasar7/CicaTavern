@@ -17,6 +17,8 @@ import path from 'node:path'
 import { normalizePlace, placeKeys } from '../web/shared/vn.js'
 import { EXPRESSIONS } from '../web/shared/stage.js'
 import { LIVE_KINDS, cleanLive, liveFiles } from '../web/shared/sprite-live.js'
+import { baseStyle, stylesOf } from '../web/shared/art-styles.js'
+import { pictureFiles, readArtStyles, spriteFiles } from './art-styles.mjs'
 import { imageKind } from './appearance.mjs'
 import { booksForCard } from './chats.mjs'
 import { entryText } from './worldbook.mjs'
@@ -119,13 +121,21 @@ export function createScenes(store, { media, history = null }) {
     if (file && FILE.test(file)) await rm(path.join(folder, file), { force: true })
   }
 
-  /** A picture taken down for a new one: kept in 抽图历史 with what it was drawn with, else deleted. */
-  async function keepOld(cardId, slot, before, folder = dir(cardId)) {
-    // A 立绘's extra pictures were made for it: they go with it, never into 抽图历史.
-    for (const file of liveFiles(before)) await dropFile(cardId, file, folder)
+  /**
+   * A picture taken down for a new one: kept in 抽图历史 with what it was drawn with, else deleted.
+   * @param shared - another record shows the same file (a 立绘's: keepOldSprite): a copy is kept, the file stays.
+   */
+  async function keepOld(cardId, slot, before, { folder = dir(cardId), shared = false } = {}) {
     if (!before?.file || !FILE.test(before.file)) return
+    const from = path.join(folder, before.file)
+    const how = { at: before.updatedAt ?? before.at, backend: before.backend, source: before.source, prompt: before.prompt }
+    if (shared) {
+      const buffer = history ? await readFile(from).catch(() => null) : null
+      if (buffer) await history.push(cardId, slot, { buffer, ...how })
+      return
+    }
     if (!history) return dropFile(cardId, before.file, folder)
-    await history.push(cardId, slot, { from: path.join(folder, before.file), at: before.updatedAt ?? before.at, backend: before.backend, source: before.source, prompt: before.prompt })
+    await history.push(cardId, slot, { from, ...how })
   }
 
   /** Draws one picture for the card, or answers 409 while another is being drawn. */
@@ -146,10 +156,13 @@ export function createScenes(store, { media, history = null }) {
    * name or alias is already a scene returns that scene without drawing.
    * @param options.prompt - draw from this prompt instead of asking the helper.
    * @param options.rewrite - a scene drawn again gets a new prompt (else it keeps its own).
+   * @param options.aliases - other names of a new place (一键画地点: the one it was listed under, renamed before drawing):
+   *   kept with it, so the list knows it has a picture, and its worldbook text found by them too.
    * @param options.passage - 画这一轮的场景: the helper reads this reply and names the place;
    *   always a new scene, the place given (if any) its alias, so it is the one used there from now on.
    */
-  async function draw(cardId, { place = '', sceneId = '', prompt = '', rewrite = false, passage = '', choice = {} } = {}, signal) {
+  // options.shape: 'landscape' (the default) or 'portrait' (背景画成竖版, for a phone held upright).
+  async function draw(cardId, { place = '', aliases = [], sceneId = '', prompt = '', rewrite = false, passage = '', choice = {}, shape = 'landscape' } = {}, signal) {
     const scenes = await read(cardId)
     const existing = sceneId ? scenes.find(s => s.id === sceneId) : null
     if (sceneId && !existing) throw httpError(404, msg`没有这个场景`)
@@ -165,14 +178,16 @@ export function createScenes(store, { media, history = null }) {
     }
     return alone(cardId, name || msg`这一轮的场景`, async () => {
       const card = await store.getCard(cardId)
-      const lore = name ? placeLore(await booksForCard(store, card), name) : ''
-      const picture = await media.drawScenery({ cardId, place: name, lore, passage: story, prompt: clip(prompt, 2000) || (existing && !rewrite ? existing.prompt : ''), choice }, signal)
+      const books = name ? await booksForCard(store, card) : []
+      const others = existing || story ? [] : (Array.isArray(aliases) ? aliases : []).filter(alias => typeof alias === 'string')
+      const lore = name ? [name, ...others].reduce((found, one) => found || placeLore(books, one), '') : ''
+      const picture = await media.drawScenery({ cardId, place: name, lore, passage: story, prompt: clip(prompt, 2000) || (existing && !rewrite ? existing.prompt : ''), choice, shape: shape === 'portrait' ? 'portrait' : 'landscape' }, signal)
       const id = existing?.id ?? newId()
       const file = await writeImage(cardId, id, picture.buffer)
       const now = new Date().toISOString()
       const result = await change(cardId, async list => {
         const before = list.find(s => s.id === id)
-        let fresh = { id, name, aliases: [], at: now }
+        let fresh = { id, ...cleanNames(name, others), at: now }
         if (!before && story) {
           // The helper's name for the place; a second picture of a place gets a number.
           const base = clip(picture.place, 40) || name || msg`这一轮的场景`
@@ -255,11 +270,16 @@ export function createScenes(store, { media, history = null }) {
     const card = await store.getCard(cardId)
     const ids = new Set((card.media?.roster ?? []).map(entry => entry.id))
     const picture = value => FILE.test(value?.file ?? '')
-    // 立绘微动's extra pictures (plans/31): only file names the app would write.
-    const kept = record => {
-      const { live: _live, ...rest } = record
+    // 立绘微动's extra pictures (plans/31): only file names the app would write. 卡的画风 (plans/37): the same picture
+    // in the card's other styles, each kept the same way.
+    const one = record => {
+      const { live: _live, styles: _styles, ...rest } = record
       const live = cleanLive(record.live)
       return live ? { ...rest, live } : rest
+    }
+    const kept = record => {
+      const styles = Object.fromEntries(Object.entries(stylesOf(record)).filter(([, value]) => picture(value)).map(([id, value]) => [id, one(value)]))
+      return { ...one(record), ...(Object.keys(styles).length ? { styles } : {}) }
     }
     const value = await readJsonFile(spriteFile(cardId), null)
     const sprites = Object.fromEntries(Object.entries(value?.sprites ?? {}).filter(([id, sprite]) => ids.has(id) && picture(sprite)).map(([id, sprite]) => [id, kept(sprite)]))
@@ -280,14 +300,29 @@ export function createScenes(store, { media, history = null }) {
 
   const readSprites = async cardId => (await readSpriteFile(cardId)).sprites
 
-  /** fn({ sprites, expressions, outfits }) changes them in place, alone for this card; the file is saved after. */
+  // The change under way per card (changeSprites): { all: the records, gone: the files let go of }.
+  const changing = new Map()
+
+  /**
+   * fn({ sprites, expressions, outfits }) changes them in place, alone for this card; the file is saved after, then the
+   * files let go of (dropPicture) deleted, but for one another record still shows: a pack may give two records one
+   * file. Nothing is deleted when fn fails.
+   */
   function changeSprites(cardId, fn) {
     const key = `${cardId}:sprites`
     const run = (locks.get(key) ?? Promise.resolve()).then(async () => {
       const all = await readSpriteFile(cardId)
-      const result = await fn(all)
-      await writeJson(spriteFile(cardId), all)
-      return result
+      const gone = new Set()
+      changing.set(cardId, { all, gone })
+      try {
+        const result = await fn(all)
+        await writeJson(spriteFile(cardId), all)
+        const used = new Set(spriteFiles(all))
+        for (const file of gone) if (!used.has(file)) await dropFile(cardId, file, spriteDir(cardId))
+        return result
+      } finally {
+        changing.delete(cardId)
+      }
     })
     locks.set(key, run.catch(() => {}))
     return run
@@ -299,15 +334,71 @@ export function createScenes(store, { media, history = null }) {
       const had = (await readJsonFile(spriteFile(cardId), null))?.outfits ?? {}
       for (const [entryId, own] of Object.entries(had)) {
         for (const [outfitId, picture] of Object.entries(own ?? {})) {
-          if (!outfits[entryId]?.[outfitId] && FILE.test(picture?.file ?? '')) await dropPicture(cardId, picture)
+          if (!outfits[entryId]?.[outfitId] && FILE.test(picture?.file ?? '')) dropPicture(cardId, picture)
         }
       }
     })
   }
 
-  /** A 立绘, 表情 or outfit taken away: its file and its 立绘微动 extra pictures. */
-  async function dropPicture(cardId, picture) {
-    for (const file of [picture?.file, ...liveFiles(picture)]) await dropFile(cardId, file, spriteDir(cardId))
+  /**
+   * A 立绘, 表情 or outfit taken away (inside changeSprites): its file and its 立绘微动 extra pictures, and the same
+   * picture in the card's other styles, deleted once the change is saved.
+   */
+  function dropPicture(cardId, picture) {
+    for (const file of pictureFiles(picture)) changing.get(cardId).gone.add(file)
+  }
+
+  /** keepOld for a 立绘, 表情 or outfit (inside changeSprites); its other styles stay with the new one. */
+  async function keepOldSprite(cardId, slot, before) {
+    const { all, gone } = changing.get(cardId)
+    // A 立绘's extra pictures were made for it: they go with it, never into 抽图历史.
+    for (const file of liveFiles(before)) gone.add(file)
+    const shared = spriteFiles(all).filter(file => file === before?.file).length > 1
+    await keepOld(cardId, slot, before, { folder: spriteDir(cardId), shared })
+  }
+
+  // ─── 卡的画风 (plans/37): a picture in another of the card's styles ─────────
+
+  /** The style a picture is put in: '' for the card's own (the record itself), else one of its other styles. */
+  async function styleSlot(cardId, style) {
+    if (!style) return ''
+    const art = await readArtStyles(store.dirs, cardId)
+    if (!art.styles.some(item => item.id === style)) throw httpError(400, msg`这张卡没有这种画风`)
+    return style === baseStyle(art) ? '' : style
+  }
+
+  /**
+   * A new picture (its file written already) into holder[slot]: in the card's own style the record is replaced (the
+   * old one kept in 抽图历史 as `historySlot`) and its other styles stay; in another style only that one is, and the
+   * card's own picture must be there (its file is dropped when it is not).
+   */
+  async function placePicture(cardId, holder, slot, historySlot, file, extra, style) {
+    const before = holder[slot]
+    const made = { file, updatedAt: new Date().toISOString(), ...extra }
+    if (style) {
+      if (!before) {
+        await dropFile(cardId, file, spriteDir(cardId))
+        throw httpError(400, msg`先要有默认画风的这张图，才能放别的画风的`)
+      }
+      const styles = { ...stylesOf(before) }
+      if (styles[style]) dropPicture(cardId, styles[style])
+      holder[slot] = { ...before, styles: { ...styles, [style]: made } }
+      return
+    }
+    await keepOldSprite(cardId, historySlot, before)
+    const styles = stylesOf(before)
+    holder[slot] = { ...made, ...(Object.keys(styles).length ? { styles } : {}) }
+  }
+
+  /** holder[slot] in one of the card's other styles taken away (the card's own picture stays). */
+  async function unplacePicture(cardId, holder, slot, style) {
+    const before = holder?.[slot]
+    const styles = { ...stylesOf(before) }
+    if (!styles[style]) return
+    dropPicture(cardId, styles[style])
+    delete styles[style]
+    const { styles: _styles, ...rest } = before
+    holder[slot] = Object.keys(styles).length ? { ...rest, styles } : rest
   }
 
   /**
@@ -316,8 +407,9 @@ export function createScenes(store, { media, history = null }) {
    * missing to keep. `file`, when given, is the picture they were made from: one replaced meanwhile (a new upload, the
    * 人设图 taken) gets none of them (409). → the sprites view.
    */
-  async function setLive(cardId, entryId, { kind = 'sprite', key = '', file, ...given } = {}) {
+  async function setLive(cardId, entryId, { kind = 'sprite', key = '', file, style: asked = '', ...given } = {}) {
     await memberOf(cardId, entryId)
+    const style = await styleSlot(cardId, typeof asked === 'string' ? asked : '')
     if (kind === 'face') expressionName(key)
     else if (kind === 'outfit') await outfitOf(cardId, entryId, key)
     else if (kind !== 'sprite') throw httpError(400, msg`没有这种图`)
@@ -326,13 +418,13 @@ export function createScenes(store, { media, history = null }) {
     await changeSprites(cardId, async all => {
       const holder = kind === 'sprite' ? all.sprites : kind === 'face' ? all.expressions[entryId] : all.outfits[entryId]
       const slot = kind === 'sprite' ? entryId : key
-      const picture = holder?.[slot]
+      const picture = style ? stylesOf(holder?.[slot])[style] : holder?.[slot]
       if (!picture) throw httpError(404, msg`先要有这张立绘`)
       if (typeof file === 'string' && file && picture.file !== file) throw httpError(409, msg`做微动的时候这张图换掉了，做好的没存：再做一次`)
       const live = { ...cleanLive(picture.live) }
       for (const part of LIVE_KINDS) {
         if (given[part] === undefined) continue
-        if (live[part]) await dropFile(cardId, live[part], spriteDir(cardId))
+        if (live[part]) changing.get(cardId).gone.add(live[part])
         delete live[part]
         if (buffers[part]) live[part] = await writeImage(cardId, `lv-${part}`, buffers[part], spriteDir(cardId))
       }
@@ -342,7 +434,11 @@ export function createScenes(store, { media, history = null }) {
     return spriteView(cardId)
   }
 
-  const spriteView = async cardId => ({ ...(await readSpriteFile(cardId)), drawing: drawing.get(cardId) ?? null })
+  // With the card's styles (plans/37): the page shows a 画风 switch when it has more than one.
+  const spriteView = async cardId => {
+    const art = await readArtStyles(store.dirs, cardId)
+    return { ...(await readSpriteFile(cardId)), drawing: drawing.get(cardId) ?? null, ...(art.styles.length ? { artStyles: art } : {}) }
+  }
 
   async function memberOf(cardId, entryId) {
     if (!ENTRY.test(String(entryId))) throw httpError(404, msg`名单里没有这个角色`)
@@ -351,12 +447,9 @@ export function createScenes(store, { media, history = null }) {
     return entry
   }
 
-  async function putSprite(cardId, entryId, buffer, extra) {
+  async function putSprite(cardId, entryId, buffer, extra, style = '') {
     const file = await writeImage(cardId, entryId, buffer, spriteDir(cardId))
-    await changeSprites(cardId, async ({ sprites }) => {
-      await keepOld(cardId, `sprite:${entryId}`, sprites[entryId], spriteDir(cardId))
-      sprites[entryId] = { file, updatedAt: new Date().toISOString(), ...extra }
-    })
+    await changeSprites(cardId, ({ sprites }) => placePicture(cardId, sprites, entryId, `sprite:${entryId}`, file, extra, style))
     return spriteView(cardId)
   }
 
@@ -374,14 +467,17 @@ export function createScenes(store, { media, history = null }) {
   }
 
   /** A 立绘 from the page (a data URL, source 'upload'), or the 名册's 人设图 taken as it is (a buffer, source 'ref'): the page cuts out its plain background. */
-  async function setSprite(cardId, entryId, image, source = 'upload') {
+  async function setSprite(cardId, entryId, image, source = 'upload', style = '') {
     await memberOf(cardId, entryId)
-    return putSprite(cardId, entryId, Buffer.isBuffer(image) ? image : decode(image), { backend: '', source })
+    return putSprite(cardId, entryId, Buffer.isBuffer(image) ? image : decode(image), { backend: '', source }, await styleSlot(cardId, style))
   }
 
-  async function removeSprite(cardId, entryId) {
+  /** The 立绘 taken away: in the card's own style with its other styles, in another style just that one. */
+  async function removeSprite(cardId, entryId, style = '') {
+    const slot = await styleSlot(cardId, style)
     await changeSprites(cardId, async ({ sprites }) => {
-      await dropPicture(cardId, sprites[entryId])
+      if (slot) return unplacePicture(cardId, sprites, entryId, slot)
+      dropPicture(cardId, sprites[entryId])
       delete sprites[entryId]
     })
     return spriteView(cardId)
@@ -394,11 +490,12 @@ export function createScenes(store, { media, history = null }) {
     return expression
   }
 
-  async function putExpression(cardId, entryId, expression, buffer, extra) {
+  async function putExpression(cardId, entryId, expression, buffer, extra, style = '') {
     const file = await writeImage(cardId, `${entryId}-${expression}`, buffer, spriteDir(cardId))
     await changeSprites(cardId, async ({ expressions }) => {
-      await keepOld(cardId, `face:${entryId}:${expression}`, expressions[entryId]?.[expression], spriteDir(cardId))
-      expressions[entryId] = { ...expressions[entryId], [expression]: { file, updatedAt: new Date().toISOString(), ...extra } }
+      const own = { ...expressions[entryId] }
+      await placePicture(cardId, own, expression, `face:${entryId}:${expression}`, file, extra, style)
+      expressions[entryId] = own
     })
     return spriteView(cardId)
   }
@@ -415,15 +512,17 @@ export function createScenes(store, { media, history = null }) {
     })
   }
 
-  async function setExpression(cardId, entryId, expression, image) {
+  async function setExpression(cardId, entryId, expression, image, style = '') {
     await memberOf(cardId, entryId)
-    return putExpression(cardId, entryId, expressionName(expression), decode(image), { backend: '', source: 'upload' })
+    return putExpression(cardId, entryId, expressionName(expression), decode(image), { backend: '', source: 'upload' }, await styleSlot(cardId, style))
   }
 
-  async function removeExpression(cardId, entryId, expression) {
+  async function removeExpression(cardId, entryId, expression, style = '') {
     expressionName(expression)
+    const slot = await styleSlot(cardId, style)
     await changeSprites(cardId, async ({ expressions }) => {
-      await dropPicture(cardId, expressions[entryId]?.[expression])
+      if (slot) return unplacePicture(cardId, expressions[entryId], expression, slot)
+      dropPicture(cardId, expressions[entryId]?.[expression])
       if (expressions[entryId]) delete expressions[entryId][expression]
       if (expressions[entryId] && !Object.keys(expressions[entryId]).length) delete expressions[entryId]
     })
@@ -439,11 +538,12 @@ export function createScenes(store, { media, history = null }) {
     return { entry, outfit }
   }
 
-  async function putOutfit(cardId, entryId, outfitId, buffer, extra) {
+  async function putOutfit(cardId, entryId, outfitId, buffer, extra, style = '') {
     const file = await writeImage(cardId, `${entryId}-${outfitId}`, buffer, spriteDir(cardId))
     await changeSprites(cardId, async ({ outfits }) => {
-      await keepOld(cardId, `outfit:${entryId}:${outfitId}`, outfits[entryId]?.[outfitId], spriteDir(cardId))
-      outfits[entryId] = { ...outfits[entryId], [outfitId]: { file, updatedAt: new Date().toISOString(), ...extra } }
+      const own = { ...outfits[entryId] }
+      await placePicture(cardId, own, outfitId, `outfit:${entryId}:${outfitId}`, file, extra, style)
+      outfits[entryId] = own
     })
     return spriteView(cardId)
   }
@@ -460,14 +560,16 @@ export function createScenes(store, { media, history = null }) {
     })
   }
 
-  async function setOutfit(cardId, entryId, outfitId, image) {
+  async function setOutfit(cardId, entryId, outfitId, image, style = '') {
     await outfitOf(cardId, entryId, outfitId)
-    return putOutfit(cardId, entryId, outfitId, decode(image), { backend: '', source: 'upload' })
+    return putOutfit(cardId, entryId, outfitId, decode(image), { backend: '', source: 'upload' }, await styleSlot(cardId, style))
   }
 
-  async function removeOutfit(cardId, entryId, outfitId) {
+  async function removeOutfit(cardId, entryId, outfitId, style = '') {
+    const slot = await styleSlot(cardId, style)
     await changeSprites(cardId, async ({ outfits }) => {
-      await dropPicture(cardId, outfits[entryId]?.[outfitId])
+      if (slot) return unplacePicture(cardId, outfits[entryId], outfitId, slot)
+      dropPicture(cardId, outfits[entryId]?.[outfitId])
       if (outfits[entryId]) delete outfits[entryId][outfitId]
     })
     return spriteView(cardId)

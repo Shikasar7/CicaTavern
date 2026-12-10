@@ -20,6 +20,7 @@ import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { runAsCommand } from './run-as-command.mjs'
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..')
 export const KIT_FORMAT = 1
@@ -127,4 +128,4 @@ export async function main(args) {
   return command ? 2 : 0
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) process.exitCode = await main(process.argv.slice(2))
+if (runAsCommand(import.meta.url)) process.exitCode = await main(process.argv.slice(2))
