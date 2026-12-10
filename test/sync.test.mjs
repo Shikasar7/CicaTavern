@@ -455,7 +455,8 @@ test('a picture that cannot be read leaves its card out, and the other device ke
   await now(b, idOfA)
   await b.put('cards/c1/new.png', PNG)
   // Held by another program, or no right to read it: whatever the reason, it is there.
-  const free = await unreadable(b.file('cards/c1/new.png'))
+  const { free, why } = await unreadable(b.file('cards/c1/new.png'))
+  if (!free) return t.skip(`this machine cannot hold a file: ${why}`)
   try {
     const done = await now(b, idOfA)
     assert.equal(done.deleted, 0)
@@ -468,26 +469,33 @@ test('a picture that cannot be read leaves its card out, and the other device ke
   assert.ok(await a.has('cards/c1/new.png'))
 })
 
-/** Make `file` unreadable to this process → a function that lets it go. */
+/** Make `file` unreadable to this process → a function that lets it go; null with `why` where this machine cannot. */
 async function unreadable(file) {
   if (process.platform !== 'win32') {
     const { chmod } = await import('node:fs/promises')
     await chmod(file, 0)
-    return () => chmod(file, 0o644)
+    return { free: () => chmod(file, 0o644) }
   }
   const { spawn } = await import('node:child_process')
-  const holder = spawn('powershell', ['-NoProfile', '-Command', `$f=$null; while(-not $f){ try { $f=[IO.File]::Open('${file.replace(/'/g, "''")}','Open','Read','None') } catch { Start-Sleep -Milliseconds 50 } }; 'held'; [Console]::In.ReadLine() | Out-Null; $f.Close()`])
-  await new Promise((resolve, reject) => {
-    holder.stdout.once('data', resolve)
+  // Held once nobody else has it open (a virus scanner reading the new file): tried for ten seconds.
+  const script = `$f=$null; $e=''; for($i=0; -not $f -and $i -lt 200; $i++){ try { $f=[IO.File]::Open('${path.resolve(file).replace(/'/g, "''")}','Open','Read','None') } catch { $e=$_.Exception.Message; Start-Sleep -Milliseconds 50 } }; if(-not $f){ "no: $e"; exit }; 'held'; [Console]::In.ReadLine() | Out-Null; $f.Close()`
+  const holder = spawn('powershell', ['-NoProfile', '-NonInteractive', '-Command', script])
+  const gone = new Promise(resolve => holder.once('exit', resolve))
+  const said = await new Promise((resolve, reject) => {
+    holder.stdout.once('data', data => resolve(String(data).trim()))
     holder.once('error', reject)
-    holder.once('exit', () => reject(new Error('not held')))
+    holder.once('exit', () => resolve('no: it ended'))
   })
-  // Held only once nobody else had it open (a virus scanner reading the new file): said here, not as sync's fault.
-  await assert.rejects(readFile(file), 'the file is held')
-  return () => new Promise(resolve => {
-    holder.once('exit', resolve)
+  const free = () => {
     holder.stdin.end('\n')
-  })
+    return gone
+  }
+  if (said !== 'held') return { free: null, why: said }
+  if (await readFile(file).then(() => true, () => false)) {
+    await free()
+    return { free: null, why: 'held, and read all the same' }
+  }
+  return { free }
 }
 
 test('the background picture arrives with the settings, shows there, and is never deleted from the device that set it', async t => {

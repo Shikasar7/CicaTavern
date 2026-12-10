@@ -59,7 +59,7 @@ Game rules are switched on per card and are off by default. Pick a genre pack, a
 </tr>
 </table>
 
-<p align="center"><img src="docs/screenshots/companions.webp" alt="The beast book on a phone: the team of three, and one beast with its stats, skills and forms" width="440"><br><b>Raise companions</b>: tame them, team them up, level and evolve them.</p>
+<p align="center"><img src="docs/screenshots/companions.webp" alt="The beast book on a phone: the team of three, and one beast with its stats, skills and forms" width="440"><br><b>Companions to raise and evolve</b>: tame them, team them up, level and evolve them.</p>
 
 ### Drawn, and alive
 
@@ -67,7 +67,7 @@ Illustrate a scene with one click. Draw sprites, expressions, outfits, scenes an
 
 <p align="center"><img src="docs/screenshots/art-styles.webp" alt="One face in two art styles: ink and wash on the left, dramatic light on the right" width="880"></p>
 
-Read-aloud works with cloud voices, the browser's own or a local model. Voice input works too.
+**Read aloud**: click a line to hear it, or let it read on. The narrator and each character have their own voice, from the cloud, the browser or a local model. Voice input works too. There is a [story to turn and hear](https://cicatavern.com/en/#modes) on the website.
 
 ### More to play
 

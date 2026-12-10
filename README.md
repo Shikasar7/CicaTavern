@@ -70,7 +70,7 @@ Game rules are switched on per card and are off by default. Pick a genre pack, a
 </tr>
 </table>
 
-<p align="center"><img src="docs/screenshots/companions.webp" alt="The beast book on a phone: the team of three, and one beast with its stats, skills and forms" width="440"><br><b>Raise companions</b>: tame them, team them up, level and evolve them.</p>
+<p align="center"><img src="docs/screenshots/companions.webp" alt="The beast book on a phone: the team of three, and one beast with its stats, skills and forms" width="440"><br><b>Companions to raise and evolve</b>: tame them, team them up, level and evolve them.</p>
 
 ### Drawn, and alive
 
@@ -78,7 +78,7 @@ Illustrate a scene with one click. Draw sprites, expressions, outfits, scenes an
 
 <p align="center"><img src="docs/screenshots/art-styles.webp" alt="One face in two art styles: ink and wash on the left, dramatic light on the right" width="880"></p>
 
-Read-aloud works with cloud voices, the browser's own or a local model. Voice input works too.
+**Read aloud**: click a line to hear it, or let it read on. The narrator and each character have their own voice, from the cloud, the browser or a local model. Voice input works too. There is a [story to turn and hear](https://cicatavern.com/en/#modes) on the website.
 
 ### More to play
 
@@ -217,15 +217,15 @@ This project is not affiliated with Anthropic, OpenAI, Google or any other model
 </tr>
 </table>
 
-<p align="center"><img src="docs/screenshots/companions.webp" alt="手机上的灵兽册：出战的三只，和一只灵兽的属性、技能、进化路线" width="440"><br><b>养宠物</b>：收服、组队、升级、进化。</p>
+<p align="center"><img src="docs/screenshots/companions.webp" alt="手机上的灵兽册：出战的三只，和一只灵兽的属性、技能、进化路线" width="440"><br><b>支持宠物养成进化玩法</b>：收服、组队、升级、进化。</p>
 
 ### 画出来，还会动
 
 一键给剧情配图。立绘、表情、衣服、场景和 CG 都能在应用里画，支持 OpenAI 兼容接口、Gemini、NovelAI、ComfyUI 和 SD WebUI。立绘会呼吸、眨眼、看向鼠标；一张卡还能带几种画风，玩家自己选。
 
-<p align="center"><img src="docs/screenshots/art-styles.webp" alt="同一张脸的两种画风：左半边水墨丹青，右半边极光旧梦" width="880"></p>
+<p align="center"><img src="docs/screenshots/art-styles.webp" alt="同一张脸的两种画风：左半边水墨丹青，右半边浮光掠影" width="880"></p>
 
-朗读支持云端音色、浏览器音色和本机模型，对白和旁白各用一种声音；也能语音输入。
+**朗读**：点一句对白就念一句，也能整段连着听。旁白和每个角色各用一种音色，支持云端音色、浏览器音色和本机模型；也能语音输入。官网上有一段[能翻能听的故事](https://cicatavern.com/#modes)。
 
 ### 更多玩法
 
