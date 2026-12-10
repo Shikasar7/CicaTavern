@@ -93,6 +93,11 @@ export async function openPage(url, { width = 1200, height = 900, network = fals
     // The page opens blank and goes to `url` once all is set: its requests listened to, 更新了什么 seen.
     const { targetId } = await send('Target.createTarget', { url: 'about:blank' })
     const { sessionId } = await send('Target.attachToTarget', { targetId, flatten: true })
+    // With motion whatever the machine's setting (GitHub's Windows has animations off: what a test sees drawn in or lit
+    // for a moment was over at once), and what a page downloads into this browser's own folder, gone with it.
+    const MOVING = { name: 'prefers-reduced-motion', value: 'no-preference' }
+    await send('Emulation.setEmulatedMedia', { features: [MOVING] }, sessionId)
+    await send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: path.join(profile, 'downloads') })
     if (network) await send('Network.enable', {}, sessionId)
     await send('Page.enable', {}, sessionId)
     if (!whatsNew) {
@@ -127,8 +132,8 @@ export async function openPage(url, { width = 1200, height = 900, network = fals
     const once = (condition, read, ms) => until(`(() => { if (!(${condition})) return null; return JSON.stringify({ value: ${read} }) })()`, ms).then(text => JSON.parse(text).value)
     // What the page looks like now, as PNG bytes (a test saves it where SCREENSHOTS says, to be looked at).
     const screenshot = async () => Buffer.from((await send('Page.captureScreenshot', { format: 'png' }, sessionId)).data, 'base64')
-    // The media features the page sees, e.g. [{ name: 'prefers-reduced-motion', value: 'reduce' }] ([] for the machine's).
-    const media = features => send('Emulation.setEmulatedMedia', { features }, sessionId)
+    // The media features the page sees, e.g. [{ name: 'prefers-reduced-motion', value: 'reduce' }] ([] for with motion).
+    const media = features => send('Emulation.setEmulatedMedia', { features: features.some(one => one.name === MOVING.name) ? features : [MOVING, ...features] }, sessionId)
     // The page at exactly this size: a window cannot be made narrower than about 500, so a phone's width needs this.
     const resize = (w, h) => send('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: 1, mobile: false }, sessionId)
     // The DevTools protocol itself, for what the helpers above do not do (fingers on a touch screen: Input.dispatchTouchEvent).

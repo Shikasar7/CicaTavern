@@ -476,12 +476,14 @@ async function unreadable(file) {
     return () => chmod(file, 0o644)
   }
   const { spawn } = await import('node:child_process')
-  const holder = spawn('powershell', ['-NoProfile', '-Command', `$f=[IO.File]::Open('${file.replace(/'/g, "''")}','Open','Read','None'); 'held'; [Console]::In.ReadLine() | Out-Null; $f.Close()`])
+  const holder = spawn('powershell', ['-NoProfile', '-Command', `$f=$null; while(-not $f){ try { $f=[IO.File]::Open('${file.replace(/'/g, "''")}','Open','Read','None') } catch { Start-Sleep -Milliseconds 50 } }; 'held'; [Console]::In.ReadLine() | Out-Null; $f.Close()`])
   await new Promise((resolve, reject) => {
     holder.stdout.once('data', resolve)
     holder.once('error', reject)
     holder.once('exit', () => reject(new Error('not held')))
   })
+  // Held only once nobody else had it open (a virus scanner reading the new file): said here, not as sync's fault.
+  await assert.rejects(readFile(file), 'the file is held')
   return () => new Promise(resolve => {
     holder.once('exit', resolve)
     holder.stdin.end('\n')
