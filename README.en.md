@@ -61,6 +61,22 @@ Game rules are switched on per card and are off by default. Pick a genre pack, a
 
 <p align="center"><img src="docs/screenshots/companions.webp" alt="The beast book on a phone: the team of three, and one beast with its stats, skills and forms" width="440"><br><b>Companions to raise and evolve</b>: tame them, team them up, level and evolve them.</p>
 
+### Venue simulation: run a shop beside the story
+
+A card can come with a shop. Give each spot, the kitchen or the hall, a standing order, and whoever you send keeps to it. Press Close for the day and the guests come in one by one to pay: you see what sold out and who went without, and then the day is written as story. There is hiring and ranking up, what each faction thinks of you, the seasons, a debt paid off deed by deed, and several endings. The demo card, an inn on an old road, is in the Workshop; authors write their own shop in the card editor.
+
+<p align="center"><img src="docs/screenshots/sim.webp" alt="The inn in winter: on the computer, the closing bill is open, 210 taels taken today and all fifty guests fed; beside it, the same inn's front room on a phone" width="880"></p>
+
+<p align="center"><img src="docs/screenshots/sim-phones.webp" alt="Three pages on a phone: today's guests, a staff member's file, and four kinds of contraband in the hidden ledger" width="880"></p>
+
+<table>
+<tr>
+<td width="33%"><b>Guests</b>: each has dishes they like and ones they won't touch; serve the right one or sit down for a talk and they warm to you, and the people behind them remember.</td>
+<td width="33%"><b>Staff</b>: four skills, a point for each level, and affection from strangers all the way to sworn.</td>
+<td width="33%"><b>Hidden ledger</b>: smuggle on the side and the stake comes back doubled or more in a few days; the louder the rumours, the likelier a search or an arrest.</td>
+</tr>
+</table>
+
 ### Drawn, and alive
 
 Illustrate a scene with one click. Draw sprites, expressions, outfits, scenes and CGs in the app with any OpenAI-compatible service, Gemini, NovelAI, ComfyUI or SD WebUI. Sprites breathe, blink and follow your cursor, and a card can carry several art styles for the player to choose from.
@@ -129,9 +145,9 @@ You can play without an account. Your chats never pass through a server of ours:
 
 ## Support the project
 
-Building CicaTavern has taken over 30 billion tokens so far, and since October it has shipped 50+ versions in about a month.
+Building CicaTavern has taken over 50 billion tokens so far, and since October it has shipped 60+ versions in under three months.
 
-<p align="center"><img src="docs/screenshots/support-usage.png" alt="Development usage: 38.8 billion tokens and 120,000 requests from October to early December" width="720"></p>
+<p align="center"><img src="docs/screenshots/support-usage.png" alt="Development usage: 54.7 billion tokens and 170,000 requests from October 1 to December 19" width="720"></p>
 
 If you're having fun and would like to support the author, you can buy them a bubble tea. Thank you so much! With your support the updates will come even faster (ง •̀_•́)ง
 

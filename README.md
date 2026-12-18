@@ -72,6 +72,22 @@ Game rules are switched on per card and are off by default. Pick a genre pack, a
 
 <p align="center"><img src="docs/screenshots/companions.webp" alt="The beast book on a phone: the team of three, and one beast with its stats, skills and forms" width="440"><br><b>Companions to raise and evolve</b>: tame them, team them up, level and evolve them.</p>
 
+### Venue simulation: run a shop beside the story
+
+A card can come with a shop. Give each spot, the kitchen or the hall, a standing order, and whoever you send keeps to it. Press Close for the day and the guests come in one by one to pay: you see what sold out and who went without, and then the day is written as story. There is hiring and ranking up, what each faction thinks of you, the seasons, a debt paid off deed by deed, and several endings. The demo card, an inn on an old road, is in the Workshop; authors write their own shop in the card editor.
+
+<p align="center"><img src="docs/screenshots/sim.webp" alt="The inn in winter: on the computer, the closing bill is open, 210 taels taken today and all fifty guests fed; beside it, the same inn's front room on a phone" width="880"></p>
+
+<p align="center"><img src="docs/screenshots/sim-phones.webp" alt="Three pages on a phone: today's guests, a staff member's file, and four kinds of contraband in the hidden ledger" width="880"></p>
+
+<table>
+<tr>
+<td width="33%"><b>Guests</b>: each has dishes they like and ones they won't touch; serve the right one or sit down for a talk and they warm to you, and the people behind them remember.</td>
+<td width="33%"><b>Staff</b>: four skills, a point for each level, and affection from strangers all the way to sworn.</td>
+<td width="33%"><b>Hidden ledger</b>: smuggle on the side and the stake comes back doubled or more in a few days; the louder the rumours, the likelier a search or an arrest.</td>
+</tr>
+</table>
+
 ### Drawn, and alive
 
 Illustrate a scene with one click. Draw sprites, expressions, outfits, scenes and CGs in the app with any OpenAI-compatible service, Gemini, NovelAI, ComfyUI or SD WebUI. Sprites breathe, blink and follow your cursor, and a card can carry several art styles for the player to choose from.
@@ -140,9 +156,9 @@ You can play without an account. Your chats never pass through a server of ours:
 
 ## Support the project
 
-Building CicaTavern has taken over 30 billion tokens so far, and since October it has shipped 50+ versions in about a month.
+Building CicaTavern has taken over 50 billion tokens so far, and since October it has shipped 60+ versions in under three months.
 
-<p align="center"><img src="docs/screenshots/support-usage.png" alt="Development usage: 38.8 billion tokens and 120,000 requests from October to early December" width="720"></p>
+<p align="center"><img src="docs/screenshots/support-usage.png" alt="Development usage: 54.7 billion tokens and 170,000 requests from October 1 to December 19" width="720"></p>
 
 If you're having fun and would like to support the author, you can buy them a bubble tea. Thank you so much! With your support the updates will come even faster (ง •̀_•́)ง
 
@@ -218,6 +234,22 @@ This project is not affiliated with Anthropic, OpenAI, Google or any other model
 </table>
 
 <p align="center"><img src="docs/screenshots/companions.webp" alt="手机上的灵兽册：出战的三只，和一只灵兽的属性、技能、进化路线" width="440"><br><b>支持宠物养成进化玩法</b>：收服、组队、升级、进化。</p>
+
+### 模拟经营：在故事旁边开一家店
+
+角色卡可以带一家店。后厨、大堂，每一处定一张单子，派了伙计就照着做；点「打烊」，客人一位位进来结账，卖断了哪样、谁没吃上都看得见，这一天的故事随后写出来。还有招人和升星、各家势力的好感、四季节令、欠债和地契，走到最后有好几种结局。示例卡「红尘客栈」在创意工坊里就能装，作者在卡的编辑器里写自己的店。
+
+<p align="center"><img src="docs/screenshots/sim.webp" alt="红尘客栈的冬天：电脑上打烊结算单摊开着，今天进账 210 两，五十位客人都吃上了；旁边手机上是同一家店的前堂" width="880"></p>
+
+<p align="center"><img src="docs/screenshots/sim-phones.webp" alt="手机上的三页：今天上门的客人、伙计白缨的档案、暗账里的四样私货" width="880"></p>
+
+<table>
+<tr>
+<td width="33%"><b>来客</b>：每位客人有爱吃的和忌口的，上对了菜、坐下说说话，好感就涨，他背后那一家也记着。</td>
+<td width="33%"><b>伙计</b>：手艺、待客、武艺、眼力，升一级加一点；好感从陌路一路走到相许。</td>
+<td width="33%"><b>暗账</b>：夹带私货，本钱押出去，几天后翻一两倍回来。风声越大，越容易招来搜店和拿人。</td>
+</tr>
+</table>
 
 ### 画出来，还会动
 
@@ -313,11 +345,11 @@ GitHub 下载慢的话，用[国内镜像](https://cnb.cool/cicatavern/CicaTaver
 
 没有账号也能玩。聊天不经过我们的服务器：角色卡、对话和密钥都在你自己的设备上，内容只发给你填的模型、画图和朗读服务。只有创意工坊的登录、评论和投稿会用到工坊的服务器。
 
-## 赞赏
+## 支持
 
-本项目开发至今已花费 300 亿 + token，从 10 月开始几十天里更新了 50+ 个版本w
+本项目开发至今已花费 500 亿 + token，从 10 月开始几十天里更新了 60+ 个版本w
 
-<p align="center"><img src="docs/screenshots/support-usage.png" alt="开发用量统计：10 月到 12 月初共 388 亿 token、12 万次请求" width="720"></p>
+<p align="center"><img src="docs/screenshots/support-usage.png" alt="开发用量统计：10 月 1 日到 12 月 19 日共 547 亿 token、17 万次请求" width="720"></p>
 
 如果您玩得开心，也想支持一下作者的话，可以请作者喝杯奶茶回回血嘿嘿，万分感谢！有了您的支持，作者一定小皮鞭抽自己加速更新 (ง •̀_•́)ง
 
