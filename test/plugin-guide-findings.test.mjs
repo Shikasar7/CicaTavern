@@ -53,15 +53,29 @@ test('a plugin read in again from a file: asked first; replaced in place (name, 
   const list = async () => (await call('/api/plugins')).body
 
   // Nothing of its name yet: nothing to ask.
-  assert.deepEqual((await upload(pluginFile([script('计分', 'let n = 0')]), { check: true })).body, { same: null })
+  assert.deepEqual((await upload(pluginFile([script('计分', 'let n = 0')]), { check: true })).body, { name: '计分板', same: null, matches: [] })
   const first = (await upload(pluginFile([script('计分', 'let n = 0')]))).body
   await call(`/api/plugins/${first.id}`, 'PUT', { on: true })
   assert.equal((await list()).length, 1)
 
+  const check = await upload(pluginFile([script('计分', 'let n = 0')]), { check: true, capacity: true })
+  assert.equal(check.body.capacity.scriptChars, 9)
+  const prep = await call('/api/workshop/publish/prepare', 'POST', { type: 'plugin', localId: first.id })
+  assert.equal(prep.body.capacity?.scriptChars, 9, prep.body.error)
+  const before = (await call(`/api/plugins/${first.id}/file`)).body
+  const oversized = { ...pluginFile([script('改动', '2')]), pages: { settings: { html: 'x'.repeat(2_000_003) } } }
+  for (const options of [{ check: true, capacity: true }, { replace: first.id }]) {
+    const refused = await upload(oversized, options)
+    assert.equal(refused.status, 400)
+    assert.match(refused.body.error, /settings.*超出 3 /)
+  }
+  assert.deepEqual((await call(`/api/plugins/${first.id}/file`)).body, before)
+  assert.equal((await list())[0].on, true)
+
   // Read in again: asked, nothing put in yet.
-  assert.deepEqual((await upload(pluginFile([script('计分', 'let n = 1')]), { check: true })).body, { same: { id: first.id, name: '计分板' } })
+  assert.deepEqual((await upload(pluginFile([script('计分', 'let n = 1')]), { check: true })).body, { name: '计分板', same: { id: first.id, name: '计分板' }, matches: [{ id: first.id, name: '计分板', by: 'name', on: true, more: { uses: [], hosts: [] } }] })
   assert.equal((await list()).length, 1)
-  // Replaced: the same plugin, its name (what its settings are kept under) and its switch.
+  // Replaced: the same plugin, its switch and (the file says the same one) its name; a new name is test/plugin-replace's.
   const replaced = (await upload(pluginFile([script('计分', 'let n = 1')], '计分，新版'), { replace: first.id })).body
   assert.deepEqual([replaced.id, replaced.name, replaced.on, replaced.turnedOff ?? false], [first.id, '计分板', true, false])
   assert.deepEqual((await list()).map(one => [one.id, one.name, one.about]), [[first.id, '计分板', '计分，新版']])
@@ -481,7 +495,16 @@ test("the reviewer's M-a on b730d1a and 6 on 51e5c05: a plugin's frames and a pl
   const write = who => `localStorage.setItem('who', '${who}'); localStorage.setItem('${who}-saw', String(localStorage.getItem('secret')));
     const req = indexedDB.open('notes-${who}', 1); req.onupgradeneeded = () => req.result.createObjectStore('s');
     req.onsuccess = () => { const tx = req.result.transaction('s', 'readwrite'); tx.objectStore('s').put('${who}', 'k') }`
-  const plugin = await call('/api/plugins/import', namedPlugin('计分板', `localStorage.setItem('secret', 'plugin'); ${write('plugin')}`))
+  const plugin = await call('/api/plugins/import', namedPlugin('计分板', `localStorage.setItem('secret', 'plugin'); ${write('plugin')};
+    (async () => {
+      const store = CicaTavern.plugin.storage
+      await store.write([['a','ok']])
+      const { entries, revision } = await store.read()
+      await store.remove(['a'], revision)
+      await store.write([['roundtrip', entries[0][1]]])
+      // A refusal says which it is in error.code (the review of b33e044): here a revision that is not the current one.
+      await store.write([['late', '1']], 'stale').catch(e => store.write([['refused', e.code + '|' + Boolean(e.message)]]))
+    })().catch(e => localStorage.setItem('failure', String(e)))`))
   await call(`/api/plugins/${plugin.id}`, { on: true }, 'PUT')
   // The player's own script 计分板, put in as a list from before this change could have it (the import now refuses it).
   const { addScripts, scriptsOfFile } = await import('../server/global-scripts.mjs')
@@ -502,6 +525,8 @@ test("the reviewer's M-a on b730d1a and 6 on 51e5c05: a plugin's frames and a pl
   }
   assert.deepEqual(its, { secret: 'plugin', who: 'plugin', 'plugin-saw': 'plugin' }, 'the plugin\'s own')
   assert.deepEqual(mine, { who: 'script', 'script-saw': 'null' }, 'the script\'s own: nothing of the plugin\'s')
+  await page.until(`fetch('/api/plugins/${plugin.id}/storage-manage', { method: 'POST', headers: { 'content-type': 'application/json', 'x-agent-tavern': '1' }, body: '{"op":"export"}' }).then(r => r.json()).then(data => data.rows?.some(row => row[1] === 'roundtrip' && row[2] === 'ok'))`)
+  await page.until(`fetch('/api/plugins/${plugin.id}/storage-manage', { method: 'POST', headers: { 'content-type': 'application/json', 'x-agent-tavern': '1' }, body: '{"op":"export"}' }).then(r => r.json()).then(data => data.rows?.some(row => row[1] === 'refused' && row[2] === 'conflict|true') && !data.rows.some(row => row[1] === 'late'))`)
   // Their frames are each its own owner; their databases are kept apart, under the same keys.
   // Read again till both databases are there, the frames' owners in the same go.
   const seen = await page.until(`(async () => {

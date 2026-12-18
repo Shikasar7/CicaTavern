@@ -25,7 +25,7 @@ import { createHash, randomBytes } from 'node:crypto'
 import { mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import YAML from 'yaml'
-import { cardSummary, keptScriptSwitch, normalizeCard, pictureMark, rulebookOf, writeCardPng } from '../cards.mjs'
+import { cardSummary, keptScriptSwitch, normalizeCard, pictureMark, rulebookOf, simbookOf, writeCardPng } from '../cards.mjs'
 import { cleanPlots } from '../../web/shared/plot.js'
 import { madeAt } from '../draw-history.mjs'
 import { helperSummary } from '../helper-scripts.mjs'
@@ -50,17 +50,20 @@ import { createCheck, helpersOf } from './check-session.mjs'
 import { keepOptionPictures } from './creation.mjs'
 import { SKIN_OUTPUT, cleanBase, cleanProblems, cleanStyle, cleanWish, readSkin, skinRequest } from './skin.mjs'
 import { statusSpecOf, withStatusCopy } from './status.mjs'
+import { SIM_BATCHES, readSimBatch, simBatchRequest, simBatches, withSeasons } from '../sim-write.mjs'
+import { cleanSimBook } from '../../web/shared/sim/archetypes.js'
+import { keepSimParts, simMaterial } from './prompts.mjs'
 import { cleanEffect, cleanLayout, cleanPalette, cleanSkin, cleanSkinCss, cleanStatusSpec, layoutFor, skinClass } from '../../web/shared/status.js'
 import { cleanCover, coverWords } from '../../web/shared/cover.js'
 import { FACE_WORDS } from '../../web/shared/stage.js'
 import { applyStatusChange } from './check-apply.mjs'
 import { drawsOwnBar, startingState } from './check.mjs'
 import { createTrial, trialSessionId } from './trial.mjs'
-import { bookSource, createNovel, novelMaterial } from './novel.mjs'
+import { bookSource, cardMaterial, cardSource, createNovel, novelMaterial } from './novel.mjs'
 import { cutSource } from './source.mjs'
 import { TIERS, TIER_RULES, cleanTier, crossbookMaterial, loadBooks, mergedSource, needsShorter, readShorter, shorterRequest, sourceSummary, tierStats } from './crossbook.mjs'
 import { cleanScripts } from '../regex.mjs'
-import { VN_ID, editsKey, isBuiltinPreset } from '../../web/shared/basic.js'
+import { VN_ID, cleanBuiltinEdits, editsKey, isBuiltinPreset } from '../../web/shared/basic.js'
 import { currentLanguage, msg } from '../i18n.mjs'
 import { MAX_REFERENCES, TOTAL_REFERENCE_CHARS, chatReference, creditsOf, keptMaterial, novelReference, readMaterial, readReference, referenceView, studying, withMode, withReference } from './references.mjs'
 import { structureText } from './structure.mjs'
@@ -130,7 +133,7 @@ export function rosterOf(plan) {
  * @param history - createDrawHistory() (抽图历史): where a saved card's picture goes when 更新这张卡 replaces one set elsewhere;
  *   its keep() is also how many old avatars a draft keeps.
  */
-export function createForge(store, { proxyNow = () => null, ledger = null, engine = null, draw = null, drawBackdrop = null, storeBackdrop = null, rulebooks = null, writeChatState = null, history = null, lookPictures = null } = {}) {
+export function createForge(store, { proxyNow = () => null, ledger = null, engine = null, draw = null, drawBackdrop = null, storeBackdrop = null, rulebooks = null, simbooks = null, writeChatState = null, history = null, lookPictures = null } = {}) {
   // 定制外观的图: what a look may name on a saved card (look-pictures.mjs).
   const lookPrompt = async cardId => (lookPictures ? lookPictures.forPrompt(cardId) : { pictures: [], drawn: [] })
   const dir = path.join(store.dirs.root, 'forge')
@@ -379,6 +382,8 @@ export function createForge(store, { proxyNow = () => null, ledger = null, engin
       writing: stepsView(draft, job),
       job: job ? { kind: job.kind, step: job.step, startedAt: job.startedAt, partial: job.kind === 'discuss' ? partialReply(job.partial) : '', chars: job.partial.length, ...(job.more ? { more: job.more } : {}) } : null,
       error: draft.error ?? null,
+      // 模拟经营's parts: why the last one asked for is not there (the plan is, all the same).
+      simError: draft.simError ?? null,
     }
   }
 
@@ -444,6 +449,7 @@ export function createForge(store, { proxyNow = () => null, ledger = null, engin
     draft.error = null
     await serial(draft.id, () => save(draft))
     const ctx = {
+      id: draft.id,
       get label() {
         return chosen?.label ?? ''
       },
@@ -674,7 +680,7 @@ export function createForge(store, { proxyNow = () => null, ledger = null, engin
   async function planWork(ctx, request, language, names = {}) {
     const result = await ctx.call(request)
     await ctx.update(fresh => {
-      const plan = withCardOptions(readPlan(result.text, { language, ...names, scale: optionsOf(fresh).scale }), optionsOf(fresh))
+      const plan = keepSimParts(withCardOptions(readPlan(result.text, { language, ...names, scale: optionsOf(fresh).scale }), optionsOf(fresh)), fresh.plan?.sim)
       if (!plan) throw planUnread(ctx, result)
       fresh.plan = plan
       fresh.planModel = ctx.label
@@ -685,6 +691,45 @@ export function createForge(store, { proxyNow = () => null, ledger = null, engin
       // A revision asked for from 状态栏与门面 comes back there.
       fresh.stage = fresh.stage === 'look' ? 'look' : 'plan'
     })
+    await simRest(ctx, ctx.id)
+  }
+
+  /** The parts of the plan's venue still to be written (its people, events, endings), after the plan. What fails is told beside them: the plan is there. */
+  async function simRest(ctx, id) {
+    const draft = await load(id)
+    const { sim } = draft.plan ?? {}
+    if (!sim) return
+    const there = { people: sim.factions?.length || sim.recruits?.length, events: sim.events?.length, 'events-more': sim.events?.length, endings: sim.endings?.length }
+    const batches = simBatches(optionsOf(draft).simParts ?? []).filter(batch => !there[batch])
+    if (!batches.length) return
+    try {
+      await simWork(ctx, id, batches)
+    } catch (error) {
+      const message = ctx.signal.aborted ? msg`已经停下了。` : error.message
+      await ctx.update(fresh => { fresh.simError = message })
+    }
+  }
+
+  /**
+   * Parts of the venue written one after another (sim-write.mjs), each kept as it comes. @param note - the player's word
+   * on the part, when it is written again.
+   */
+  async function simWork(ctx, id, batches, note = '') {
+    await ctx.update(fresh => { fresh.simError = null })
+    for (const batch of batches) {
+      ctx.step(`sim:${batch}`)
+      const draft = await load(id)
+      const options = optionsOf(draft)
+      const request = simBatchRequest(batch, { book: draft.plan.sim, material: simMaterial(draft.plan), parts: options.simParts, foes: (draft.plan.game?.foes ?? []).map(foe => foe.name), note })
+      const result = await ctx.call(request)
+      await ctx.update(fresh => {
+        const sim = readSimBatch(batch, result.text, fresh.plan.sim)
+        if (!sim) throw new Error(msg`${ctx.label} 写的这一批经营内容读不出来${cutNote(result)}，再试一次，或者换个模型`)
+        // What the seasons ask goes by who is there to earn it.
+        fresh.plan = { ...fresh.plan, sim: batch === 'people' || batch === 'endings' ? withSeasons(sim) : sim }
+        keepPick(fresh)
+      })
+    }
   }
 
   /**
@@ -719,6 +764,7 @@ export function createForge(store, { proxyNow = () => null, ledger = null, engin
       fresh.planWriting = null
       fresh.stage = 'plan'
     })
+    await simRest(ctx, ctx.id)
   }
 
   /** The draft's plan changed by hand: the version it was picked from follows, so going back to it keeps the change. */
@@ -1066,6 +1112,7 @@ export function createForge(store, { proxyNow = () => null, ledger = null, engin
       async load(id) {
         if (id === 'basic') throw httpError(400, msg`基础预设用选项调整，不能对话修改`)
         const preset = await store.getPreset(id)
+        if (preset.builtin) throw httpError(400, msg`基础预设用选项调整，不能对话修改`)
         return { subject: preset, name: preset.name }
       },
       save: loaded => store.savePreset(loaded.subject),
@@ -1101,6 +1148,8 @@ export function createForge(store, { proxyNow = () => null, ledger = null, engin
         }
         if (id.startsWith('preset-')) {
           const preset = await store.getPreset(id.slice(7))
+          // A built-in preset's 快照: the player's own regex is among its edits.
+          if (preset.builtin) return { subject: { scripts: cleanBuiltinEdits(preset.edits).regexScripts }, name: preset.name, holder: preset, copy: true }
           return { subject: { scripts: preset.regexScripts ?? [] }, name: preset.name, holder: preset, preset: true }
         }
         throw httpError(404, msg`不认识的修改对象`)
@@ -1116,6 +1165,10 @@ export function createForge(store, { proxyNow = () => null, ledger = null, engin
         }
         if (loaded.field) return store.updateSettings(current => ({ [loaded.field]: { ...current[loaded.field], regexScripts: loaded.subject.scripts } }))
         if (!loaded.holder) return store.saveRegex(loaded.subject.scripts)
+        if (loaded.copy) {
+          loaded.holder.edits = { ...cleanBuiltinEdits(loaded.holder.edits), regexScripts: loaded.subject.scripts }
+          return store.savePreset(loaded.holder)
+        }
         loaded.holder.regexScripts = loaded.subject.scripts
         return loaded.preset ? store.savePreset(loaded.holder) : store.saveCard(loaded.holder)
       },
@@ -1485,8 +1538,15 @@ export function createForge(store, { proxyNow = () => null, ledger = null, engin
         book = { from: 'book', bookId: stored.id, ...bookSource(stored) }
         if (!book.entries.length) throw httpError(400, msg`这本世界书里没有能用的条目`)
       }
-      if (book) kept = withReference(kept, novelReference(book.name, novelMaterial(book)))
-      const idea = clip(text, MAX_TEXT) || (book ? msg`我想照《${book.name}》做一张卡` : kept.length ? msg`我附了一些资料，想用它们做一张卡` : '')
+      // 以一张已有的卡为底: one of the cards here, its world and people the new one's to go by; that card is not touched.
+      else if (source?.cardId) {
+        const base = await store.getCard(String(source.cardId)).catch(() => null)
+        if (!base) throw httpError(404, msg`找不到这张角色卡`)
+        book = { from: 'card', cardId: base.id, ...cardSource(base, (() => { try { return startingState(base) } catch { return null } })()) }
+        if (!book.entries.length && !book.digest.trim()) throw httpError(400, msg`这张卡里没有能用的设定`)
+      }
+      if (book) kept = withReference(kept, novelReference(book.name, book.from === 'card' ? cardMaterial(book) : novelMaterial(book)))
+      const idea = clip(text, MAX_TEXT) || (book?.from === 'card' ? msg`我想以《${book.name}》这张卡为底，做一张新的卡` : book ? msg`我想照《${book.name}》做一张卡` : kept.length ? msg`我附了一些资料，想用它们做一张卡` : '')
       if (!idea) throw httpError(400, msg`先说说你想要一张什么样的卡，一句话也行`)
       const now = new Date().toISOString()
       // `front`: a draft begun from now on has its 门面 (cover, pictures, phone) on till turned off; one from before has none.
@@ -1495,7 +1555,7 @@ export function createForge(store, { proxyNow = () => null, ledger = null, engin
       // take the book only as far as one of them (`until`, set from the plan page).
       const placed = book?.stretches?.length && book.entries.some(entry => entry.first) ? { stretches: book.stretches.map(title => clip(title, 60)) } : {}
       // `tiers`: what each detail (精简 / 标准 / 详细) puts into the card, for the plan and polish pages.
-      if (book) draft.source = { from: book.from, name: book.name, count: book.entries.length, ...(book.bookId ? { bookId: book.bookId } : {}), ...placed, tier: 'full', tiers: tierStats(book) }
+      if (book) draft.source = { from: book.from, name: book.name, count: book.entries.length, ...(book.bookId ? { bookId: book.bookId } : {}), ...(book.cardId ? { cardId: book.cardId } : {}), ...placed, tier: 'full', tiers: tierStats(book) }
       await save(draft)
       if (book) await writeFile(sourceFile(draft.id), JSON.stringify({ name: book.name, digest: book.digest, entries: book.entries }), 'utf8')
       await run(draft, 'discuss', ctx => discussWork(ctx, draft))
@@ -1593,6 +1653,7 @@ export function createForge(store, { proxyNow = () => null, ledger = null, engin
         if (draft.card && draft.plan) draft.card = alignCard(draft.card, draft.plan)
         return startWrite(draft, other)
       }
+      if (kind === 'sim' && draft.simAsked) return this.writeSim(id, draft.simAsked, { other })
       if (kind === 'rewrite' && draft.lastRewrite) return startRewrite(draft, draft.lastRewrite.target, draft.lastRewrite.note, other)
       if (kind === 'avatar') return startAvatar(draft, draft.lastAvatar?.description, draft.lastAvatar?.choice)
       const last = draft.rounds.at(-1)
@@ -1627,8 +1688,8 @@ export function createForge(store, { proxyNow = () => null, ledger = null, engin
     },
 
     /** The user's edits: the model to use, the sketch (values, locks, title), the stage to look at. */
-    async update(id, { model, brief, stage, tracking, userName, userGender, cardType, options, greetingCount, planPick, look, planList, front, sourceUntil, sourceTier, crossbookTiers } = {}) {
-      if (((tracking && typeof tracking === 'object') || typeof userName === 'string' || typeof userGender === 'string' || planPick !== undefined || look !== undefined || planList !== undefined || front !== undefined) && jobs.has(id)) throw httpError(409, msg`上一步还在进行，等它写完或先停下`)
+    async update(id, { model, brief, stage, tracking, userName, userGender, cardType, options, greetingCount, planPick, look, planList, front, sourceUntil, sourceTier, crossbookTiers, sim } = {}) {
+      if (((tracking && typeof tracking === 'object') || typeof userName === 'string' || typeof userGender === 'string' || planPick !== undefined || look !== undefined || planList !== undefined || front !== undefined || sim !== undefined) && jobs.has(id)) throw httpError(409, msg`上一步还在进行，等它写完或先停下`)
       const draft = await mutate(id, draft => {
         const briefBefore = draft.brief
         if (typeof model === 'string') draft.model = clip(model, 200)
@@ -1644,6 +1705,12 @@ export function createForge(store, { proxyNow = () => null, ledger = null, engin
         // 从小说开始: how much of the book's entries the card takes when saved.
         if (sourceTier !== undefined && draft.source && draft.source.from !== 'crossbook') draft.source = { ...draft.source, tier: cleanSourceTier(sourceTier) }
         if (brief && typeof brief === 'object') draft.brief = editBrief(draft.brief, brief)
+        // 模拟经营 edited on the plan page: the whole book as it is there, cleaned as any is.
+        if (sim && typeof sim === 'object') {
+          if (!draft.plan?.sim) throw httpError(409, msg`这张卡的方案里没有模拟经营`)
+          draft.plan = { ...draft.plan, sim: cleanSimBook({ ...sim, level: 'on' }) }
+          keepPick(draft)
+        }
         // What kind of card, and how many openings: the next round and the next plan go by them.
         if (typeof cardType === 'string') draft.options = cleanCardOptions(null, cardType)
         if (options && typeof options === 'object') draft.options = cleanCardOptions(options)
@@ -1802,6 +1869,16 @@ export function createForge(store, { proxyNow = () => null, ledger = null, engin
       draft.planPending = { text: general, notes: cleanNotes }
       const names = { userName: draft.plan.user_role.name ?? '', said: [general, ...cleanNotes.map(n => n.text)].join('\n') }
       await run(draft, 'plan', ctx => planWork(ctx, reviseRequest(draft.rounds.filter(r => r.assistant), draft.plan, { text: general, notes: cleanNotes }, { options: optionsOf(draft), references: draft.references }), planLanguage(draft.plan), names), { other })
+      return view(draft)
+    },
+
+    /** 模拟经营: one part of the plan's venue written (again): 'people', 'events', 'events-more' or 'endings' (sim-write.mjs), by the player's `note` if any. */
+    async writeSim(id, { batch, note } = {}, { other = '' } = {}) {
+      const draft = await load(id)
+      if (!draft.plan?.sim) throw httpError(409, msg`这张卡的方案里没有模拟经营`)
+      if (!SIM_BATCHES.includes(batch)) throw httpError(400, msg`没有这一批`)
+      draft.simAsked = { batch, note: clip(note, 600) }
+      await run(draft, 'sim', ctx => simWork(ctx, id, [batch], draft.simAsked.note), { other })
       return view(draft)
     },
 
@@ -1979,9 +2056,11 @@ export function createForge(store, { proxyNow = () => null, ledger = null, engin
       // 建角页的图 drawn on the card before: the form written anew keeps them for the options it still has.
       if (old) card.regexScripts = keepOptionPictures(card.regexScripts ?? [], old.regexScripts ?? [])
       await store.saveCard(card, png)
-      // 战斗与成长: the plan's rules; what the bestiary has learned from play stays.
+      // 战斗与成长 & 模拟经营: the plan's rules; what the bestiary has learned from play stays.
       const game = rulebookOf(raw)
       if (game) await rulebooks?.change(card.id, book => ({ ...game, foes: { ...game.foes, ...book.foes } }))
+      const sim = simbookOf(raw)
+      if (sim) await simbooks?.change(card.id, sim)
       const saved = await mutate(id, fresh => {
         fresh.card.savedCardId = card.id
         fresh.card.savedAt = new Date().toISOString()

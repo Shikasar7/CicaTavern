@@ -26,6 +26,21 @@ test('开局 is read from the last field of a fight, in the words a model would 
   assert.equal(fightOf('F【战斗|开局:先手】'), undefined)
 })
 
+test('an opening note written without 开局: is read as one, not as one more foe (2026-12-11 real-model run)', () => {
+  const stray = fightOf('A【战斗|讨债修士×2:普通|宁玄霄:精英|宁玄霄血75】')
+  assert.deepEqual(stray.foes.map(foe => foe.name), ['讨债修士', '宁玄霄'])
+  assert.deepEqual(stray.opening, { lives: { 宁玄霄: 0.75 } })
+  // A name that is no foe there is dropped, not fielded.
+  const unknown = fightOf('B【战斗|讨债修士×2:普通|紫霄门送聘礼的人血75】')
+  assert.deepEqual(unknown.foes.map(foe => foe.name), ['讨债修士'])
+  assert.equal(unknown.opening, undefined)
+  // An opening word alone, beside a 开局 that says more.
+  assert.deepEqual(fightOf('C【战斗|狼王:精英|先手|开局:狼王血60】').opening, { first: true, lives: { 狼王: 0.6 } })
+  assert.deepEqual(fightOf('D【战斗|狼王:精英、先手】').foes.map(foe => foe.name), ['狼王'])
+  // Foes whose names hold such words are still foes.
+  assert.deepEqual(fightOf('E【战斗|伏击者×2:杂兵|血魔:精英】').foes.map(foe => foe.name), ['伏击者', '血魔'])
+})
+
 test('never more than two of what helps, never a foe under a quarter of its life, and surprise cuts one way only', () => {
   const most = cleanOpening({ first: true, open: true, boost: true, life: 0.5 })
   assert.equal(Object.keys(most).length, OPENING_MOST)

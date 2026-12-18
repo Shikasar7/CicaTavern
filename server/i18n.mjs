@@ -32,6 +32,11 @@ const tags = { zh: createTag(null), en: createTag(serverEnglish), 'zh-Hant': cre
 /** A message the page shows, in the current request's language: msg`角色卡不存在`. */
 export const msg = (strings, ...args) => (tags[currentLanguage()] ?? tags.zh)(strings, ...args)
 
+// The page's words, for a file in web/shared/ the server reads too (its t`…`, kept in web/i18n/): web/shared/abilities.js.
+const pageTags = { zh: tags.zh, en: createTag(webEnglish), 'zh-Hant': createTag(webHant) }
+/** A page's t`…` from a shared file, in the current request's language: abilityWords(pageMsg). */
+export const pageMsg = (strings, ...args) => (pageTags[currentLanguage()] ?? pageTags.zh)(strings, ...args)
+
 /**
  * msg for a file that keeps its own English table beside its messages: English from
  * that table, 繁體中文 from the shared one (scripts/i18n-zh-hant.mjs takes these files' texts too).

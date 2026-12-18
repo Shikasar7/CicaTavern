@@ -390,7 +390,8 @@ test('a file cut off midway goes on from where it stopped', async t => {
 })
 
 test('opening a chat brings what the other side wrote first', async t => {
-  const { a, b, idOfA } = await pairedPair(t)
+  // It is waited for 1.5 s at most before the chat opens without; a machine busy with every other test needs longer.
+  const { a, b, idOfA } = await pairedPair(t, { extraB: { openWait: 60_000 } })
   await a.put('cards/c1/card.json', card('c1', 'Lin'))
   await a.put('chats/h1.json', chat('h1', 'c1', nodes('hello')))
   await now(b, idOfA)
@@ -455,7 +456,8 @@ test('a picture that cannot be read leaves its card out, and the other device ke
   await now(b, idOfA)
   await b.put('cards/c1/new.png', PNG)
   // Held by another program, or no right to read it: whatever the reason, it is there.
-  const free = await unreadable(b.file('cards/c1/new.png'))
+  const { free, why } = await unreadable(b.file('cards/c1/new.png'))
+  if (!free) return t.skip(`this machine cannot hold a file: ${why}`)
   try {
     const done = await now(b, idOfA)
     assert.equal(done.deleted, 0)
@@ -468,24 +470,33 @@ test('a picture that cannot be read leaves its card out, and the other device ke
   assert.ok(await a.has('cards/c1/new.png'))
 })
 
-/** Make `file` unreadable to this process → a function that lets it go. */
+/** Make `file` unreadable to this process → a function that lets it go; null with `why` where this machine cannot. */
 async function unreadable(file) {
   if (process.platform !== 'win32') {
     const { chmod } = await import('node:fs/promises')
     await chmod(file, 0)
-    return () => chmod(file, 0o644)
+    return { free: () => chmod(file, 0o644) }
   }
   const { spawn } = await import('node:child_process')
-  const holder = spawn('powershell', ['-NoProfile', '-Command', `$f=[IO.File]::Open('${file.replace(/'/g, "''")}','Open','Read','None'); 'held'; [Console]::In.ReadLine() | Out-Null; $f.Close()`])
-  await new Promise((resolve, reject) => {
-    holder.stdout.once('data', resolve)
+  // Held once nobody else has it open (a virus scanner reading the new file): tried for ten seconds.
+  const script = `$f=$null; $e=''; for($i=0; -not $f -and $i -lt 200; $i++){ try { $f=[IO.File]::Open('${path.resolve(file).replace(/'/g, "''")}','Open','Read','None') } catch { $e=$_.Exception.Message; Start-Sleep -Milliseconds 50 } }; if(-not $f){ "no: $e"; exit }; 'held'; [Console]::In.ReadLine() | Out-Null; $f.Close()`
+  const holder = spawn('powershell', ['-NoProfile', '-NonInteractive', '-Command', script])
+  const gone = new Promise(resolve => holder.once('exit', resolve))
+  const said = await new Promise((resolve, reject) => {
+    holder.stdout.once('data', data => resolve(String(data).trim()))
     holder.once('error', reject)
-    holder.once('exit', () => reject(new Error('not held')))
+    holder.once('exit', () => resolve('no: it ended'))
   })
-  return () => new Promise(resolve => {
-    holder.once('exit', resolve)
+  const free = () => {
     holder.stdin.end('\n')
-  })
+    return gone
+  }
+  if (said !== 'held') return { free: null, why: said }
+  if (await readFile(file).then(() => true, () => false)) {
+    await free()
+    return { free: null, why: 'held, and read all the same' }
+  }
+  return { free }
 }
 
 test('the background picture arrives with the settings, shows there, and is never deleted from the device that set it', async t => {
@@ -729,6 +740,26 @@ test('the workshop\'s 正则集, presets and plugins stay where they are install
   // Nor do a device's own notes on the sources, its age confirmation, or what its player let a card's scripts do.
   assert.equal(validKey('file:workshop/sources.json'), false)
   assert.equal(validKey('file:script-permissions.json'), false)
+})
+
+test('global scripts both changed are not offered as 另存一份: replaced or merged, never written over without a copy', async t => {
+  const { a, b, idOfA } = await pairedPair(t)
+  const script = (id, name, content) => ({ id, name, content, enabled: false, button: { enabled: true, buttons: [] }, info: '', data: {} })
+  const write = (side, content) => Promise.all([
+    side.put('global-scripts-text.json', { scripts: [script('1', 'mine', content)] }),
+    side.put('global-scripts.json', { helperList: [{ on: true, name: 'mine' }], plugins: [], scriptPermissions: {} }),
+  ])
+  await write(a, '// first')
+  await now(b, idOfA)
+  await write(a, '// from A')
+  await write(b, '// from B')
+  assert.equal((await now(b, idOfA)).conflicts, 1)
+  const [waiting] = (await peerView(b, idOfA)).conflicts
+  assert.deepEqual([waiting.key, waiting.canCopy], ['globals', false])
+  const refused = await b.call(`/api/sync/peers/${idOfA}/resolve`, { method: 'POST', body: { key: 'globals', action: 'copy' } })
+  assert.equal(refused.status, 400)
+  assert.equal((await b.read('global-scripts-text.json')).scripts[0].content, '// from B')
+  assert.equal((await a.read('global-scripts-text.json')).scripts[0].content, '// from A')
 })
 
 test('a card from the workshop is held on the other device as here, and a 下架 reaches it there', async t => {
@@ -1129,6 +1160,25 @@ test('what the player saves at the very moment of the write is kept; one item is
   const both = await Promise.all(['one', 'two'].map(name => applier.applyItem(applier.begin(), 'book:x', { doc: { id: 'x', name, entries: [] }, files: {} }, { source: null, opts, expect: fp })))
   assert.deepEqual(both.map(one => Boolean(one.ok)), [true, false])
   assert.equal((await store.getBook('x')).name, 'one')
+})
+
+test('the preset a card\'s new chats use goes with 预设和脚本; one from the workshop stays on its own device, both ways', async t => {
+  const root = await mkdtemp(path.join(tmpdir(), 'sync-card-presets-'))
+  t.after(() => rm(root, { recursive: true, force: true, maxRetries: 5 }))
+  const store = createStore(root)
+  await store.init()
+  const owned = async () => ({ preset: new Set(['wp']) })
+  const items = createItems(store, { root: path.join(root, 'sync'), owned })
+  await store.saveSettings({ presetId: 'op', scanDepth: 6, cardPresets: { c1: 'wp', c2: 'op' } })
+  assert.deepEqual((await items.readDoc('settings', { kinds: new Set(['presets']) })).cardPresets, { c2: 'op' })
+  assert.equal((await items.readDoc('settings', { kinds: new Set(['settings']) })).cardPresets, undefined)
+  // What comes from the other device: its own picks, and this one's of the workshop's presets kept.
+  const opts = { kinds: new Set(['presets', 'settings']) }
+  const applier = createApplier(store, items, { root: path.join(root, 'sync'), owned })
+  const was = await items.describe('settings', opts)
+  const done = await applier.applyItem(applier.begin(), 'settings', { doc: { cardPresets: { c2: 'other', c3: 'op' } }, files: {} }, { source: null, opts, expect: was.fp })
+  assert.equal(done.ok, true)
+  assert.deepEqual((await store.getSettings()).cardPresets, { c1: 'wp', c2: 'other', c3: 'op' })
 })
 
 test('a file that lay beside a damaged card goes over once the card is back', async t => {

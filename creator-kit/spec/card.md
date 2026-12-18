@@ -1,8 +1,8 @@
-<!-- 由 scripts/creator-kit.mjs build 按 CicaTavern 3.1.0 的代码生成（server/workshop/fields.mjs、checks.mjs），不要手改：改应用代码再生成。 -->
+<!-- 由 scripts/creator-kit.mjs build 按 CicaTavern 3.2.0 的代码生成（server/workshop/fields.mjs、checks.mjs），不要手改：改应用代码再生成。 -->
 
 # 角色卡（card）
 
-适用：CicaTavern 3.0.0 起。SillyTavern 的 chara_card_v2 格式，CicaTavern 自己的设置放在 data.extensions.cicatavern 里。下表是应用会读的字段；没列出的字段原样保留。
+适用：CicaTavern 3.0.0 起。SillyTavern 的角色卡格式（V2、V3 都认，data 里的字段一样；样板用 V3），CicaTavern 自己的设置放在 data.extensions.cicatavern 里。下表是应用会读的字段；没列出的字段原样保留。
 
 - 文件：.png（卡的数据写在 PNG 里，最大 20 MB）或 card.json；带素材时打成 .cicapack（见 cicapack）
 - Schema：[schema/card.schema.json](schema/card.schema.json)（`node tools/cica-workshop.mjs schema card` 也能打印）
@@ -14,8 +14,8 @@
 
 | 字段 | 类型 | 必填 | 限制 | 说明 |
 | --- | --- | --- | --- | --- |
-| spec | string |  | 固定为 "chara_card_v2" | 写 chara_card_v2 |
-| spec_version | string |  |  | 写 2.0 |
+| spec | string |  | 之一：chara_card_v3、chara_card_v2 | chara_card_v3（spec_version 写 3.0）或 chara_card_v2（写 2.0） |
+| spec_version | string |  |  | 3.0 或 2.0，和 spec 对上 |
 | data | object | 必填 |  | 卡的内容 |
 | data.name | string | 必填 |  | 角色名 |
 | data.description | string |  |  | 角色描述 |
@@ -32,7 +32,7 @@
 | data.tags[] | string |  |  | 标签 |
 | data.creator | string |  |  | 作者 |
 | data.character_version | string |  |  | 卡的版本 |
-| data.character_book | object |  |  | 卡里的世界书 |
+| data.character_book | object |  |  | 卡里的世界书。条目的字段两套名字都认：下面这套（世界书文件的），和角色卡格式的 keys、secondary_keys、enabled、insertion_order、position 写 before_char / after_char（样板用的这套） |
 | data.character_book.name | string |  |  | 书名 |
 | data.character_book.entries | array |  |  | 条目 |
 | data.character_book.entries[] | object |  |  | 一个条目（SillyTavern 的格式） |
@@ -42,7 +42,7 @@
 | data.character_book.entries[].keysecondary | array |  |  | 次要关键词（和 selective 一起用） |
 | data.character_book.entries[].keysecondary[] | string |  |  | 关键词 |
 | data.character_book.entries[].content | string |  |  | 条目的内容，用上时放进提示词 |
-| data.character_book.entries[].comment | string |  |  | 标题，只给人看 |
+| data.character_book.entries[].comment | string |  |  | 标题；也会写成【标题】跟着内容发给模型，要写得模型看得懂 |
 | data.character_book.entries[].constant | boolean |  |  | 常驻：不看关键词，一直用上 |
 | data.character_book.entries[].disable | boolean |  |  | 先关着 |
 | data.character_book.entries[].order | integer |  |  | 排在第几（小的在前） |
@@ -67,12 +67,13 @@
 | data.extensions.cicatavern.status_bar | object |  |  | 状态栏：显示哪些变量、怎么显示（spec 里没展开，用应用里的状态栏编辑器做好再导出最稳） |
 | data.extensions.cicatavern.cover | object |  |  | 开场页 |
 | data.extensions.cicatavern.user_name | string |  | 最多 24 字 | 建议玩家用的名字 |
-| data.extensions.cicatavern.read_only | array |  |  | 只读的部分 |
-| data.extensions.cicatavern.read_only[] | string |  |  | 部分 |
+| data.extensions.cicatavern.read_only | array |  |  | 只读的变量：变量路径的列表（如「角色.林.身份」），模型写的改动不生效；每项最多 60 字，最多 200 项 |
+| data.extensions.cicatavern.read_only[] | string |  |  | 变量路径 |
 | data.extensions.cicatavern.plots | array |  |  | 剧本 |
 | data.extensions.cicatavern.plots[] | object |  |  | 一个剧本 |
 | data.extensions.cicatavern.default_plot | string |  |  | 默认的剧本 |
 | data.extensions.cicatavern.game | object |  |  | 游戏规则（规则书） |
+| data.extensions.cicatavern.sim | object |  |  | 模拟经营（经营配置，写法见 tutorial/04a-模拟经营.md） |
 
 ## 要注意
 

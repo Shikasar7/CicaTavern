@@ -11,6 +11,9 @@
 // shown from their reference picture, with no 立绘 of their own. The other clothes
 // of a 衣柜 too, under outfits: { entryId: { outfitId: {…} } }. One picture is
 // drawn at a time per card, scene, sprite, expression or outfit.
+// 自选背景: one picture the player picked for the card (from 图库 or their own file), shown in every place or only
+// where no background has been drawn yet. cards/<id>/backdrop.json says which ({ file, scope, position, source, at }); the
+// picture is a copy beside the scenes' (scenes/own-<6 hex>.<ext>), so the one it was picked from may go.
 import { randomBytes } from 'node:crypto'
 import { copyFile, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
@@ -149,7 +152,63 @@ export function createScenes(store, { media, history = null }) {
     }
   }
 
-  const view = async cardId => ({ scenes: await read(cardId), drawing: drawing.get(cardId) ?? null })
+  const view = async cardId => ({ scenes: await read(cardId), own: await readOwn(cardId), drawing: drawing.get(cardId) ?? null })
+
+  // ─── 自选背景 ───────────────────────────────────────────────────────
+  const ownFile = cardId => path.join(store.dirs.cards, cardId, 'backdrop.json')
+
+  // Which part of it shows where the screen cuts it (a wide picture on an upright phone): its left or top, the middle, its right or bottom.
+  const OWN_POSITIONS = ['start', 'center', 'end']
+  /** The card's 自选背景: { file, scope: 'all' | 'missing', position: 'start' | 'center' | 'end', source: 'gallery' | 'upload', at }, or null. */
+  async function readOwn(cardId) {
+    const kept = await readJsonFile(ownFile(cardId), null)
+    if (!kept || !FILE.test(kept.file ?? '')) return null
+    return { file: kept.file, scope: kept.scope === 'missing' ? 'missing' : 'all', position: OWN_POSITIONS.includes(kept.position) ? kept.position : 'center', source: kept.source === 'gallery' ? 'gallery' : 'upload', at: String(kept.at ?? '') }
+  }
+
+  /** fn() run alone for this card, after the changes before it. */
+  function queued(cardId, fn) {
+    const run = (locks.get(cardId) ?? Promise.resolve()).then(fn)
+    locks.set(cardId, run.catch(() => {}))
+    return run
+  }
+
+  /**
+   * 自选背景 set or changed: a picture (`buffer`, or `image`: a data URL from the page) and where it is used
+   * (`scope`: 'all' every place, 'missing' only places with no background of their own). With no picture, the
+   * one already picked stays and only the scope or the position (`position`: which part shows) changes; a new
+   * picture starts from the middle again unless told.
+   */
+  function setOwn(cardId, { buffer = null, image = '', scope, position, source = 'upload' } = {}) {
+    const picture = buffer ?? (image ? decode(image) : null)
+    return queued(cardId, async () => {
+      await store.getCard(cardId)
+      const before = await readOwn(cardId)
+      if (!picture && !before) throw httpError(400, msg`先选一张图当背景`)
+      const file = picture ? await writeImage(cardId, 'own', picture) : before.file
+      const own = {
+        file,
+        scope: scope === 'missing' || scope === 'all' ? scope : before?.scope ?? 'all',
+        position: OWN_POSITIONS.includes(position) ? position : picture ? 'center' : before.position,
+        source: picture ? (source === 'gallery' ? 'gallery' : 'upload') : before.source,
+        at: picture ? new Date().toISOString() : before.at,
+      }
+      await writeJson(ownFile(cardId), own)
+      if (picture && before && before.file !== file) await dropFile(cardId, before.file)
+      return view(cardId)
+    })
+  }
+
+  /** 取消自选: the picture goes; the places show their own backgrounds again. */
+  function clearOwn(cardId) {
+    return queued(cardId, async () => {
+      await store.getCard(cardId)
+      const before = await readOwn(cardId)
+      await rm(ownFile(cardId), { force: true })
+      if (before) await dropFile(cardId, before.file)
+      return view(cardId)
+    })
+  }
 
   /**
    * A picture for a place, or a new one for a scene (sceneId). A place whose
@@ -627,6 +686,13 @@ export function createScenes(store, { media, history = null }) {
     }
     const scenes = await read(fromId).catch(() => [])
     if (scenes.length) await copy(dir(fromId), dir(toId), scenes, list => writeJson(listFile(toId), { scenes: list }))
+    // 自选背景 goes along (its picture is in the scenes' folder; copied here when the card has no scenes).
+    const own = await readOwn(fromId).catch(() => null)
+    if (own) {
+      await mkdir(dir(toId), { recursive: true })
+      const copied = await copyFile(path.join(dir(fromId), own.file), path.join(dir(toId), own.file)).then(() => true, () => false)
+      if (copied) await writeJson(ownFile(toId), own)
+    }
     // Roster entries keep their ids in the new version (inheritCardMedia), so the sprites still belong.
     const sprites = (await readJsonFile(spriteFile(fromId), null).catch(() => null)) ?? {}
     if (Object.keys(sprites.sprites ?? {}).length || Object.keys(sprites.expressions ?? {}).length || Object.keys(sprites.outfits ?? {}).length) {
@@ -635,7 +701,7 @@ export function createScenes(store, { media, history = null }) {
   }
 
   return {
-    list: view, draw, add, update, setImage, remove, readPicture, inherit,
+    list: view, draw, add, update, setImage, remove, readPicture, inherit, setOwn, clearOwn,
     sprites: spriteView, drawSprite, setSprite, removeSprite, readSprite, drawExpression, setExpression, removeExpression,
     drawOutfit, setOutfit, removeOutfit, dropGoneOutfits, setLive,
     restore,

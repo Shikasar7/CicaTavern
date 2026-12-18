@@ -3,6 +3,7 @@
 // the panel reads it again while one is being written. The plan is the chat's (chat.guide, its view from
 // server/guide-text.mjs guideView): taking, changing and ending it answer with the chat.
 import { t } from '/i18n.js'
+import { watchModels } from '/model-catalog.js'
 import { markdownHtml } from '/render.js'
 
 const STRENGTHS = () => [
@@ -298,7 +299,7 @@ export function initGuide({ api, el, guard, toast, getChat, setChat, getModels, 
       el('option', { value: 'chat', text: t`对话模型：带着整段剧情看，更准`, selected: picked === 'chat' }),
       el('option', { value: 'helper', text: t`辅助模型：只看摘要和最近 20 轮，省钱`, selected: picked === 'helper' }),
       named.length ? el('optgroup', { label: t`指定模型：只看摘要和最近 20 轮` }, named.map(m => el('option', { value: m.id, text: `${m.group ?? ''} · ${m.label}`, selected: m.id === picked }))) : null,
-      gone ? el('option', { value: picked, text: t`${picked}（已不在模型列表里，改用辅助模型）`, selected: true }) : null,
+      gone ? el('option', { value: picked, disabled: true, text: t`${picked}（已不在模型列表里，改用辅助模型）`, selected: true }) : null,
       el('option', { value: '__providers', text: t`管理供应商…` }),
     ].filter(Boolean))
     model.title = t`对话模型是订阅的模型时，向导改用辅助模型`
@@ -306,6 +307,7 @@ export function initGuide({ api, el, guard, toast, getChat, setChat, getModels, 
     read.textContent = turns ? t`故事到第 ${turns} 轮` : t`故事还没开始`
   }
 
+  watchModels(model, renderModels)
   model.addEventListener('change', guard(async () => {
     if (model.value === '__providers') {
       renderModels()

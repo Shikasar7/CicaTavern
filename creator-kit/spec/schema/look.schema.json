@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://cicatavern.com/creator-kit/schema/look.schema.json",
+  "$id": "https://raw.githubusercontent.com/CicaTavern-Workshop/creator-kit/main/spec/schema/look.schema.json",
   "title": "CicaTavern 状态栏外观",
   "description": "look.json",
   "type": "object",

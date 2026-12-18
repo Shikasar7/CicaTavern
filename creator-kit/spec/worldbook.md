@@ -1,4 +1,4 @@
-<!-- 由 scripts/creator-kit.mjs build 按 CicaTavern 3.1.0 的代码生成（server/workshop/fields.mjs、checks.mjs），不要手改：改应用代码再生成。 -->
+<!-- 由 scripts/creator-kit.mjs build 按 CicaTavern 3.2.0 的代码生成（server/workshop/fields.mjs、checks.mjs），不要手改：改应用代码再生成。 -->
 
 # 世界书（worldbook）
 
@@ -23,7 +23,7 @@
 | entries.*.keysecondary | array |  |  | 次要关键词（和 selective 一起用） |
 | entries.*.keysecondary[] | string |  |  | 关键词 |
 | entries.*.content | string |  |  | 条目的内容，用上时放进提示词 |
-| entries.*.comment | string |  |  | 标题，只给人看 |
+| entries.*.comment | string |  |  | 标题；也会写成【标题】跟着内容发给模型，要写得模型看得懂 |
 | entries.*.constant | boolean |  |  | 常驻：不看关键词，一直用上 |
 | entries.*.disable | boolean |  |  | 先关着 |
 | entries.*.order | integer |  |  | 排在第几（小的在前） |

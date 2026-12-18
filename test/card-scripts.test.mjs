@@ -57,7 +57,7 @@ const cardJson = (name, scripts) => ({
   },
 })
 
-async function setup(t) {
+async function setup(t, { reasoning } = {}) {
   // What the model was sent, each request's body.
   const sent = []
   const model = createServer(async (req, res) => {
@@ -65,7 +65,7 @@ async function setup(t) {
     for await (const chunk of req) body += chunk
     sent.push(body)
     res.writeHead(200, { 'content-type': 'application/json' })
-    res.end(JSON.stringify({ choices: [{ message: { content: REPLY }, finish_reason: 'stop' }], usage: { prompt_tokens: 10, completion_tokens: 5 } }))
+    res.end(JSON.stringify({ choices: [{ message: { content: REPLY, ...(reasoning ? { reasoning_content: reasoning } : {}) }, finish_reason: 'stop' }], usage: { prompt_tokens: 10, completion_tokens: 5 } }))
   })
   await new Promise(resolve => model.listen(0, '127.0.0.1', resolve))
   const root = await mkdtemp(path.join(tmpdir(), 'tavern-hooks-'))
@@ -427,4 +427,105 @@ ${'// 开局页、九栏、书案\n'.repeat(200)}`
   const rules = await importCard('只有变量规则', [script('Zod', `${REGISTER}
 $(() => registerMvuSchema(z.object({})))`)])
   assert.equal((await get('/api/cards')).find(item => item.id === rules.id)?.pageScripts, false)
+})
+
+test('background scripts: eventOnButton hears its button, a listener put on later hears the next event, shipped variables are where they start, two of one name keep their own', async t => {
+  const { send, get, importCard } = await setup(t)
+  const follows = `eventOn(Mvu.events.VARIABLE_UPDATE_ENDED, () => {})\n`
+  const change = body => `{ const data = Mvu.getMvuData(); ${body}; Mvu.replaceMvuData(data) }`
+  const counts = key => `${follows}eventOn('数数', () => { const own = getVariables({ type: 'script' }); own.n = (own.n || 0) + 1; replaceVariables(own, { type: 'script' }); ${change(`data.stat_data.${key} = own.n`)} })`
+  const scripts = [
+    script('按钮', `${follows}eventOnButton('开', () => { ${change("data.stat_data.开过 = true")}; eventOn('后来', () => ${change("data.stat_data.后来 = true")}) })`),
+    { ...script('数', counts('甲')), data: { n: 10 } },
+    script('数', counts('乙')),
+  ]
+  const card = await importCard('后台', scripts)
+  const chat = await (await send('/api/chats', { cardId: card.id })).json()
+  const press = async type => {
+    const res = await send(`/api/chats/${chat.id}/script-event`, { type, args: [] })
+    assert.equal(res.ok, true, type)
+    return (await get(`/api/chats/${chat.id}`)).path.at(-1).state
+  }
+  assert.equal((await press('开')).开过, true)
+  assert.equal((await press('后来')).后来, true, 'put on while the button ran')
+  await press('数数')
+  const state = await press('数数')
+  assert.deepEqual([state.甲, state.乙], [12, 2], 'the first from its shipped 10, the second from nothing, neither seeing the other')
+})
+
+test('a card’s own variables (tavern_helper.variables): the page’s frames and the background scripts start from them', async t => {
+  const { send, get } = await setup(t)
+  const json = cardJson('角色变量', [script('读', `eventOn(Mvu.events.VARIABLE_UPDATE_ENDED, () => {})\neventOn('读', () => { const data = Mvu.getMvuData(); data.stat_data.难度 = getVariables({ type: 'character' }).难度; Mvu.replaceMvuData(data) })`)])
+  json.data.extensions.tavern_helper.variables = { 难度: '困难' }
+  const put = async body => (await send('/api/cards/import', { filename: 'c.json', data: Buffer.from(JSON.stringify(json)).toString('base64'), ...body })).json()
+  const card = await put({})
+  const chat = await (await send('/api/chats', { cardId: card.id })).json()
+  assert.deepEqual((await get(`/api/chats/${chat.id}/frame-info`)).cardVars, { 难度: '困难' })
+  await send(`/api/chats/${chat.id}/script-event`, { type: '读', args: [] })
+  assert.equal((await get(`/api/chats/${chat.id}`)).path.at(-1).state.难度, '困难')
+  json.data.extensions.tavern_helper = [['scripts', json.data.extensions.tavern_helper.scripts], ['variables', { 难度: '简单' }]]
+  await put({ replace: card.id })
+  assert.deepEqual((await get(`/api/chats/${chat.id}/frame-info`)).cardVars, { 难度: '简单' }, 'read again after an import')
+})
+
+test('显示思考过程: the reply being written has its thinking as extra.reasoning to background scripts, in the variable events and MESSAGE_RECEIVED', async t => {
+  const { send, importCard, turn } = await setup(t, { reasoning: '吾有一梦，今方始筑。' })
+  const READS = `
+eventOn(Mvu.events.VARIABLE_UPDATE_ENDED, variables => { variables.stat_data.更新时 = getChatMessages(-1)[0].extra.reasoning ?? '没有' })
+eventOn(tavern_events.MESSAGE_RECEIVED, id => {
+  const data = Mvu.getMvuData({ type: 'message', message_id: 'latest' })
+  data.stat_data.收到时 = getChatMessages(id)[0].extra.reasoning ?? '没有'
+  data.stat_data.酒馆里 = SillyTavern.chat[id].extra.reasoning ?? '没有'
+  Mvu.replaceMvuData(data, { type: 'message', message_id: 'latest' })
+})`
+  const card = await importCard('梦', [script('读思考', READS)])
+  // Off: no thinking is kept, so none is there to read.
+  let chat = await turn(await (await send('/api/chats', { cardId: card.id })).json())
+  assert.equal(chat.path.at(-1).state.更新时, '没有')
+  assert.equal(chat.path.at(-1).state.收到时, '没有')
+  await send('/api/settings', { showReasoning: true }, 'PUT')
+  chat = await turn(chat)
+  const tip = chat.path.at(-1)
+  assert.equal(tip.reasoning, '吾有一梦，今方始筑。')
+  assert.equal(tip.state.更新时, '吾有一梦，今方始筑。')
+  assert.equal(tip.state.收到时, '吾有一梦，今方始筑。')
+  assert.equal(tip.state.酒馆里, '吾有一梦，今方始筑。')
+})
+
+test('background scripts past 40 floors: SillyTavern.chat[id] is floor id, the new reply is the floor after the player\'s, after a regenerate and a delete too', async t => {
+  const { send, get, importCard, turn } = await setup(t)
+  const READS = `
+eventOn(Mvu.events.VARIABLE_UPDATE_ENDED, () => {})
+eventOn(tavern_events.MESSAGE_RECEIVED, id => {
+  const data = Mvu.getMvuData({ type: 'message', message_id: 'latest' })
+  data.stat_data.楼号 = id
+  data.stat_data.读到 = getChatMessages(id)[0].message_id
+  data.stat_data.数组 = SillyTavern.chat[id]?.mes ?? '没有'
+  data.stat_data.上下文 = SillyTavern.getContext().chat[id]?.mes ?? '没有'
+  data.stat_data.上一楼是玩家 = SillyTavern.chat[id - 1]?.is_user ?? '没有'
+  data.stat_data.长度 = SillyTavern.chat.length
+  Mvu.replaceMvuData(data, { type: 'message', message_id: 'latest' })
+})`
+  const card = await importCard('长', [script('读楼', READS)])
+  let chat = await (await send('/api/chats', { cardId: card.id })).json()
+  const check = (view, why) => {
+    const tip = view.path.at(-1)
+    const id = view.path.length - 1
+    assert.equal(tip.state.楼号, id, `${why}: the reply is the floor after the player's, as the page numbers it`)
+    assert.equal(tip.state.读到, id, why)
+    assert.match(tip.state.数组, /^她点头。/, `${why}: SillyTavern.chat[id] is that floor`)
+    assert.match(tip.state.上下文, /^她点头。/, why)
+    assert.equal(tip.state.上一楼是玩家, true, why)
+    assert.equal(tip.state.长度, id + 1, why)
+  }
+  for (let i = 0; i < 22; i++) chat = await turn(chat)
+  assert.ok(chat.path.length > 41, 'past the 40 floors a script sees')
+  check(chat, 'a new reply')
+  const again = await (await send(`/api/chats/${chat.id}/regenerate`, { userNodeId: chat.path.at(-2).id })).text()
+  assert.match(again, /"type":"done"/)
+  chat = await get(`/api/chats/${chat.id}`)
+  check(chat, 'a regenerate')
+  await send(`/api/chats/${chat.id}/delete-message`, { nodeId: chat.path[3].id })
+  chat = await turn(await get(`/api/chats/${chat.id}`))
+  check(chat, 'after a delete')
 })

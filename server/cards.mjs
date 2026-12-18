@@ -1,8 +1,9 @@
 // SillyTavern character card import: PNG (tEXt/iTXt "ccv3" or "chara") and
 // raw JSON (V1 flat, V2/V3 `{ spec, data }`).
 import { createHash } from 'node:crypto'
-import { readFile } from 'node:fs/promises'
+import { readFile, rm, writeFile } from 'node:fs/promises'
 import { inflateSync } from 'node:zlib'
+import path from 'node:path'
 import { normalizeBook } from './worldbook.mjs'
 import { httpError, newId } from './store.mjs'
 import { normalizeScripts, withoutMarks, withUniqueIds } from '../web/shared/regex.js'
@@ -76,7 +77,7 @@ function crc32(bytes) {
   return (c ^ 0xffffffff) >>> 0
 }
 
-function chunk(type, data) {
+export function pngChunk(type, data) {
   const head = Buffer.alloc(8)
   head.writeUInt32BE(data.length, 0)
   head.write(type, 4, 'latin1')
@@ -93,9 +94,9 @@ function chunk(type, data) {
 export function writeCardPng(png, card) {
   if (png.length < 8 || !png.subarray(0, 8).equals(PNG_SIGNATURE)) throw httpError(400, msg`头像不是 PNG`)
   const kept = [png.subarray(0, 8), ...pictureChunks(png)]
-  const text = (keyword, value) => chunk('tEXt', Buffer.concat([Buffer.from(keyword, 'latin1'), Buffer.from([0]), Buffer.from(Buffer.from(JSON.stringify(value), 'utf8').toString('base64'), 'latin1')]))
+  const text = (keyword, value) => pngChunk('tEXt', Buffer.concat([Buffer.from(keyword, 'latin1'), Buffer.from([0]), Buffer.from(Buffer.from(JSON.stringify(value), 'utf8').toString('base64'), 'latin1')]))
   const v2 = { ...card, spec: 'chara_card_v2', spec_version: '2.0' }
-  return Buffer.concat([...kept, text('chara', v2), text('ccv3', card), chunk('IEND', Buffer.alloc(0))])
+  return Buffer.concat([...kept, text('chara', v2), text('ccv3', card), pngChunk('IEND', Buffer.alloc(0))])
 }
 
 /** A PNG's chunks before IEND, less the card ones: the picture itself. */
@@ -115,6 +116,13 @@ function pictureChunks(png) {
     kept.push(whole)
   }
   return kept
+}
+
+/** A PNG less all its text chunks (the card's and others'), for showing; anything else as it is. */
+export function pictureOnly(buffer) {
+  if (buffer.length < 8 || !buffer.subarray(0, 8).equals(PNG_SIGNATURE)) return buffer
+  const kept = pictureChunks(buffer).filter(part => !['tEXt', 'iTXt', 'zTXt'].includes(part.toString('latin1', 4, 8)))
+  return Buffer.concat([buffer.subarray(0, 8), ...kept, pngChunk('IEND', Buffer.alloc(0))])
 }
 
 /**
@@ -159,10 +167,10 @@ export function importOwnCard(json) {
   if (json?.format !== CARD_FORMAT) return null
   const card = json.card
   if (!card || typeof card !== 'object' || typeof card.name !== 'string' || !card.name.trim()) throw httpError(400, msg`角色卡文件不完整`)
-  const { media, game, coverArt: _picked, ...rest } = card
+  const { media, game, sim, coverArt: _picked, ...rest } = card
   const avatar = typeof json.avatar === 'string' && json.avatar ? Buffer.from(json.avatar, 'base64') : null
   const coverArt = typeof json.coverArt === 'string' && json.coverArt ? Buffer.from(json.coverArt, 'base64') : null
-  return { card: { ...rest, ...ownCardFields(card), id: newId(), worldbookIds: [], hasAvatar: Boolean(avatar), ...(coverArt ? { coverArt: Date.now() } : {}), importedAt: new Date().toISOString() }, avatar, coverArt, game }
+  return { card: { ...rest, ...ownCardFields(card), id: newId(), worldbookIds: [], hasAvatar: Boolean(avatar), ...(coverArt ? { coverArt: Date.now() } : {}), importedAt: new Date().toISOString() }, avatar, coverArt, game, sim }
 }
 
 const strings = value => (Array.isArray(value) ? value.filter(item => typeof item === 'string') : [])
@@ -234,10 +242,19 @@ export function parseCardFile(filename, buffer) {
     return { raw: decodeCardPayload(payload), avatar: buffer }
   }
   try {
-    return { raw: unwrapWorkspace(JSON.parse(buffer.toString('utf8').replace(/^﻿/, ''))), avatar: null }
+    return { raw: withOldNames(unwrapWorkspace(JSON.parse(buffer.toString('utf8').replace(/^﻿/, '')))), avatar: null }
   } catch {
     throw httpError(400, msg`无法解析角色卡 JSON`)
   }
+}
+
+// The older tools' card (TavernAI's and Pygmalion's char_name…), under the names every later one has.
+const OLD_NAMES = { char_name: 'name', char_persona: 'description', char_greeting: 'first_mes', world_scenario: 'scenario', example_dialogue: 'mes_example' }
+function withOldNames(raw) {
+  if (!isRecord(raw) || isRecord(raw.data) || typeof raw.char_name !== 'string' || str(raw.name)) return raw
+  const card = { ...raw }
+  for (const [from, to] of Object.entries(OLD_NAMES)) if (typeof raw[from] === 'string' && !str(raw[to])) card[to] = raw[from]
+  return card
 }
 
 const str = value => (typeof value === 'string' ? value : '')
@@ -245,6 +262,12 @@ const str = value => (typeof value === 'string' ? value : '')
 /** The rule book a SillyTavern file carries: it is kept beside the card (server/game.mjs), so the card itself has none. */
 export function rulebookOf(raw) {
   const book = (raw?.data ?? raw)?.extensions?.cicatavern?.game
+  return book && typeof book === 'object' && !Array.isArray(book) ? book : null
+}
+
+/** The simulation rule book a SillyTavern file carries (server/sim.mjs). */
+export function simbookOf(raw) {
+  const book = (raw?.data ?? raw)?.extensions?.cicatavern?.sim
   return book && typeof book === 'object' && !Array.isArray(book) ? book : null
 }
 
@@ -332,6 +355,38 @@ export function greetingsOf(card) {
 // from there and the fields kept here go over it.
 
 /** The card JSON in a picture's text chunks, or null. */
+/**
+ * The SillyTavern JSON a card's exports build on: the one in its picture, else the JSON file it was imported from
+ * (store.sourcePath; a card imported from a JSON has no picture to carry it). `picture` when the caller has read it
+ * already (undefined: read it here). Null when there is neither.
+ */
+export async function cardRaw(store, card, picture = undefined) {
+  const png = picture !== undefined ? picture : card?.hasAvatar ? await readFile(store.avatarPath(card.id)).catch(() => null) : null
+  const fromPicture = rawOfPicture(png)
+  if (fromPicture || !card?.id) return fromPicture
+  try {
+    const raw = JSON.parse(await readFile(store.sourcePath(card.id), 'utf8'))
+    if (raw && typeof raw === 'object' && !Array.isArray(raw)) return raw
+  } catch {
+    // none kept: a card imported from a JSON before the file was kept (3.1.0 and before)
+  }
+  // Such a card still has its Tavern Helper scripts as they came, kept for running them (card-scripts.mjs remember):
+  // its exports get those back, if not the rest of the file.
+  if (!(card.helperScripts > 0)) return null
+  try {
+    const helpers = JSON.parse(await readFile(path.join(path.dirname(store.sourcePath(card.id)), 'hook-scripts.json'), 'utf8'))?.helpers
+    return Array.isArray(helpers) && helpers.length ? { data: { extensions: { tavern_helper: { scripts: helpers } } } } : null
+  } catch {
+    return null
+  }
+}
+
+/** Keeps `raw`, the JSON a card came in, beside it when it came without a picture; a picture of its own drops it. */
+export async function keepCardSource(store, cardId, raw, { picture = false } = {}) {
+  if (picture) return rm(store.sourcePath(cardId), { force: true })
+  if (raw && typeof raw === 'object') await writeFile(store.sourcePath(cardId), JSON.stringify(raw))
+}
+
 export function rawOfPicture(buffer) {
   if (!buffer) return null
   try {
@@ -398,7 +453,7 @@ export function sillyTavernCard(card, base = null) {
     extensions.regex_scripts = withoutMarks(card.regexScripts.map((script, i) => ({ ...plain(before.find(s => s?.id && String(s.id) === script.id) ?? before[i]), ...script })))
   }
   extensions.depth_prompt = { depth: 4, role: 'system', ...plain(extensions.depth_prompt), prompt: card.depthPrompt ?? '' }
-  const own = { ...plain(extensions.cicatavern), ...(card.statusBar ? { status_bar: card.statusBar } : {}), ...(card.cover ? { cover: card.cover } : {}), ...(card.userName ? { user_name: card.userName } : {}), ...(card.readOnly?.length ? { read_only: card.readOnly } : {}), ...(card.game ? { game: card.game } : {}), ...(card.plots?.length ? { plots: card.plots.map(({ source: _source, ...plot }) => plot) } : {}), ...(card.plots?.length && card.defaultPlot ? { default_plot: card.defaultPlot } : {}) }
+  const own = { ...plain(extensions.cicatavern), ...(card.statusBar ? { status_bar: card.statusBar } : {}), ...(card.cover ? { cover: card.cover } : {}), ...(card.userName ? { user_name: card.userName } : {}), ...(card.readOnly?.length ? { read_only: card.readOnly } : {}), ...(card.game ? { game: card.game } : {}), ...(card.sim ? { sim: card.sim } : {}), ...(card.plots?.length ? { plots: card.plots.map(({ source: _source, ...plot }) => plot) } : {}), ...(card.plots?.length && card.defaultPlot ? { default_plot: card.defaultPlot } : {}) }
   if (Object.keys(own).length) extensions.cicatavern = own
   const data = {
     ...from,
@@ -421,7 +476,10 @@ export function sillyTavernCard(card, base = null) {
     const book = plain(from.character_book)
     const rawEntries = Array.isArray(book.entries) ? book.entries : Object.values(plain(book.entries))
     const byUid = new Map(rawEntries.filter(e => e && typeof e === 'object').map((e, i) => [String(e.uid ?? e.id ?? i), e]))
-    data.character_book = { ...book, name: book.name ?? card.book.name, entries: card.book.entries.map(entry => stEntry(entry, byUid.get(entry.uid))) }
+    data.character_book = { ...book, name: book.name || card.book.name || card.name, entries: card.book.entries.map(entry => stEntry(entry, byUid.get(entry.uid))) }
+    // SillyTavern links the book it takes out of a card only by this name (1.18: its 「导入世界书」 fills the form in and
+    // saves nothing): without it the entries, and the variables that start in them, were never used there.
+    if (!extensions.world) extensions.world = data.character_book.name
   } else delete data.character_book
   return { spec: 'chara_card_v3', spec_version: '3.0', data }
 }

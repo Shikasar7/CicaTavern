@@ -22,6 +22,29 @@ export function newId() {
 }
 
 const SAFE_ID = /^[a-zA-Z0-9_-]{1,64}$/
+// A bounded duplicate-delivery window, not a queue: loading a file never replays an operation.
+const receipts = raw => Array.isArray(raw?._globalTurnIds)
+  ? raw._globalTurnIds.slice(-256).filter(id => typeof id === 'string' && SAFE_ID.test(id)) : []
+
+// 全局变量的写入版本: each name's count of the saves that changed it, whoever wrote (a turn, a page, a script, the
+// settings), kept in settings.json beside the settings, never in their views, sync or exports. An opening that wrote
+// one keeps the count it left, so a switch of opening sees it changed since, even if back to the same value.
+// (`GLOBAL_VARS_REV` on what a save returns; the second argument of updateSettings' `change`.)
+export const GLOBAL_VARS_REV = Symbol('globalVarsRev')
+const GLOBAL_VARS_REV_MAX = 5000
+const revsOf = raw => (raw?._globalVarsRev && typeof raw._globalVarsRev === 'object' && !Array.isArray(raw._globalVarsRev)
+  ? Object.fromEntries(Object.entries(raw._globalVarsRev).filter(([, count]) => Number.isInteger(count) && count > 0)) : {})
+/** `revs` with one more for each name whose value differs between `before` and `after`. */
+function bumpRevs(revs, before = {}, after = {}) {
+  const next = { ...revs }
+  for (const name of new Set([...Object.keys(before), ...Object.keys(after)])) {
+    if (JSON.stringify(before[name]) !== JSON.stringify(after[name])) next[name] = (next[name] ?? 0) + 1
+  }
+  const names = Object.keys(next)
+  // Bounded: names no longer there go first.
+  if (names.length > GLOBAL_VARS_REV_MAX) for (const name of names.filter(one => !Object.hasOwn(after, one)).slice(0, names.length - GLOBAL_VARS_REV_MAX)) delete next[name]
+  return next
+}
 
 function checkId(id) {
   if (typeof id !== 'string' || !SAFE_ID.test(id)) throw httpError(400, '无效的 ID')
@@ -205,8 +228,9 @@ export async function renameOver(from, to) {
     try {
       return await rename(from, to)
     } catch (error) {
-      if (attempt >= 8 || !RENAME_REFUSED.has(error.code)) throw error
-      await new Promise(resolve => setTimeout(resolve, 20 * attempt))
+      // About 1.6 s in all: a virus scanner looking at the file just written held it past 0.7 s on a busy machine.
+      if (attempt >= 12 || !RENAME_REFUSED.has(error.code)) throw error
+      await new Promise(resolve => setTimeout(resolve, Math.min(25 * attempt, 250)))
     }
   }
 }
@@ -272,6 +296,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
   toolPrompts: null, // 内置功能的附加提示词: { memory, check, forge, helper } (context.mjs cleanToolPrompts); null = none
   replyLength: 0, // target reply length in characters; 0 = no requirement
   presetId: '', // SillyTavern preset for new chats; empty = the built-in preset (basic.mjs)
+  cardPresets: {}, // 这张卡的新对话用哪个预设: { <card id>: <preset id> }, a card not here follows presetId; set through PUT /api/cards/:id/preset
   basic: null, // the built-in preset's options (web/shared/basic.js); null = their defaults
   vn: null, // the visual novel preset's (视觉小说预设, the same file); null = its defaults
   basicEdits: null, // the built-in presets' own edits: rewritten and switched-off paragraphs, added entries, own regex
@@ -323,6 +348,9 @@ export function cleanQuickReplies(value) {
 }
 
 /** Book ids as settings keep them: strings that can name a file, each once. */
+/** 这张卡的新对话用哪个预设 as the settings keep it: card id → preset id. */
+const cleanCardPresets = value => Object.fromEntries(Object.entries(value !== null && typeof value === 'object' && !Array.isArray(value) ? value : {}).filter(([card, preset]) => /^[\w-]{1,64}$/.test(card) && typeof preset === 'string' && /^[\w-]{1,64}$/.test(preset)).slice(-5000))
+
 const cleanIds = ids => [...new Set((Array.isArray(ids) ? ids : []).filter(id => typeof id === 'string' && /^[\w-]{1,64}$/.test(id)))]
 
 /** Variables as settings keep them: a plain object. */
@@ -407,10 +435,17 @@ export function createStore(root = defaultDataRoot(), { subscription = true, lan
     }
   }
   const readInList = file => readListed(file, damaged)
+  // The card list's row of each card (listCardSummaries), by its folder: kept while card.json stays the same file
+  // (identity, time, size), so opening the list does not read every card whole again (64 cards were 48 MB to read,
+  // 0.3–2 s a list; user 2026-12-17: 新开 8791 加载列表有点慢).
+  const cardRows = new Map()
   /** The settings a saved file means, cleaned as every read cleans them. */
   const settingsFrom = file => {
     const saved = { ...DEFAULT_SETTINGS, ...file }
-    return lockSettings({ ...saved, basic: cleanBasic(saved.basic), vn: cleanVn(saved.vn), basicEdits: cleanBuiltinEdits(saved.basicEdits), vnEdits: cleanBuiltinEdits(saved.vnEdits), appearance: cleanAppearance(saved.appearance), globalBookIds: cleanIds(saved.globalBookIds), globalVars: cleanVars(saved.globalVars), pluginWriters: cleanPluginWriters(saved.pluginWriters), workshopRegexSeen: (Array.isArray(saved.workshopRegexSeen) ? saved.workshopRegexSeen : []).filter(one => /^[0-9a-f]{64}$/.test(String(one))).slice(-2000), compaction: cleanCompaction(saved.compaction), memory: cleanMemory(saved.memory), toolPrompts: cleanToolPrompts(saved.toolPrompts), quickReplies: cleanQuickReplies(saved.quickReplies) })
+    // Local receipts travel with the atomic file write, not with settings views, sync or exports.
+    delete saved._globalTurnIds
+    delete saved._globalVarsRev
+    return lockSettings({ ...saved, basic: cleanBasic(saved.basic), vn: cleanVn(saved.vn), basicEdits: cleanBuiltinEdits(saved.basicEdits), vnEdits: cleanBuiltinEdits(saved.vnEdits), appearance: cleanAppearance(saved.appearance), globalBookIds: cleanIds(saved.globalBookIds), cardPresets: cleanCardPresets(saved.cardPresets), globalVars: cleanVars(saved.globalVars), pluginWriters: cleanPluginWriters(saved.pluginWriters), workshopRegexSeen: (Array.isArray(saved.workshopRegexSeen) ? saved.workshopRegexSeen : []).filter(one => /^[0-9a-f]{64}$/.test(String(one))).slice(-2000), compaction: cleanCompaction(saved.compaction), memory: cleanMemory(saved.memory), toolPrompts: cleanToolPrompts(saved.toolPrompts), quickReplies: cleanQuickReplies(saved.quickReplies) })
   }
 
   return {
@@ -447,14 +482,26 @@ export function createStore(root = defaultDataRoot(), { subscription = true, lan
     settingsFrom,
     /** Settings worked out from the saved ones and saved, with no other save in between (template global writes). */
     updateSettings(change, options) {
-      return locked('settings', async () => this.saveSettings(await change(await this.getSettings()), options))
+      return locked('settings', async () => {
+        const raw = await readData(path.join(root, 'settings.json'), {})
+        const current = settingsFrom(raw)
+        if (options?.globalTurnId && receipts(raw).includes(options.globalTurnId)) return current
+        return this.saveSettings(await change(current, { globalVarsRev: revsOf(raw) }), options)
+      })
     },
     // One at a time: each starts from what the last one saved.
-    saveSettings(patch, { backdrop } = {}) {
+    saveSettings(patch, { backdrop, globalTurnId } = {}) {
       return locked('settings', async () => {
         // Only a save that writes them: settings already that big still save everything else.
         if (patch.globalVars !== undefined && JSON.stringify(cleanVars(patch.globalVars)).length > GLOBAL_VARS_MAX) throw httpError(400, '全局变量太大')
-        const current = await this.getSettings()
+        const raw = await readData(path.join(root, 'settings.json'), {})
+        const current = settingsFrom(raw)
+        const ids = receipts(raw)
+        if (globalTurnId) {
+          checkId(globalTurnId)
+          if (ids.includes(globalTurnId)) return current
+          ids.push(globalTurnId)
+        }
         const next = { ...current }
         for (const key of Object.keys(DEFAULT_SETTINGS)) {
           if (patch[key] !== undefined) next[key] = patch[key]
@@ -487,12 +534,14 @@ export function createStore(root = defaultDataRoot(), { subscription = true, lan
         next.basicEdits = cleanBuiltinEdits(next.basicEdits)
         next.vnEdits = cleanBuiltinEdits(next.vnEdits)
         next.globalBookIds = cleanIds(next.globalBookIds)
+        next.cardPresets = cleanCardPresets(next.cardPresets)
         next.globalVars = cleanVars(next.globalVars)
         // The picture's file name only changes with the picture (setBackdrop below).
         next.appearance = cleanAppearance({ ...current.appearance, ...next.appearance, backdrop: backdrop ?? current.appearance.backdrop })
         const saved = lockSettings(next)
-        await writeJson(path.join(root, 'settings.json'), saved)
-        return saved
+        const revs = bumpRevs(revsOf(raw), current.globalVars, saved.globalVars)
+        await writeJson(path.join(root, 'settings.json'), { ...saved, ...(ids.length ? { _globalTurnIds: ids.slice(-256) } : {}), ...(Object.keys(revs).length ? { _globalVarsRev: revs } : {}) })
+        return Object.assign(saved, { [GLOBAL_VARS_REV]: revs })
       })
     },
     async ensureAccessToken() {
@@ -571,6 +620,55 @@ export function createStore(root = defaultDataRoot(), { subscription = true, lan
       }
       return cards.sort((a, b) => b.importedAt.localeCompare(a.importedAt))
     },
+    /**
+     * The cards as the list shows them, in listCards' order: `{ id, importedAt, workshopPending, summary, error }`,
+     * `summary` what `summarize(card)` made of it (or `error` what it threw). A card is read again only when its
+     * card.json changed since; the summary given out is a copy, the caller may add to it.
+     */
+    async listCardSummaries(summarize) {
+      let names = []
+      try {
+        names = await readdir(dirs.cards)
+      } catch (error) {
+        if (error.code !== 'ENOENT') throw error
+      }
+      const rows = []
+      const seen = new Set()
+      for (const name of names) {
+        if (!SAFE_ID.test(name)) continue
+        const file = path.join(dirs.cards, name, 'card.json')
+        let info
+        try {
+          info = await stat(file, { bigint: true })
+        } catch (error) {
+          if (error.code === 'ENOENT') continue
+          throw error
+        }
+        seen.add(name)
+        // Read after the look at the file: what is kept is never older than the stamp it is kept under.
+        const stamp = `${info.ino}:${info.mtimeNs}:${info.size}`
+        let row = cardRows.get(name)
+        if (row?.stamp !== stamp || row.summarize !== summarize) {
+          const card = await readInList(file)
+          if (!card) {
+            cardRows.delete(name)
+            continue
+          }
+          let summary = null
+          let error = null
+          try {
+            summary = summarize(card)
+          } catch (caught) {
+            error = caught
+          }
+          row = { stamp, summarize, id: card.id, importedAt: card.importedAt, direct: Boolean(card.direct), workshopPending: card.workshopPending === true, summary, error }
+          cardRows.set(name, row)
+        }
+        if (!row.direct) rows.push({ id: row.id, importedAt: row.importedAt, workshopPending: row.workshopPending, summary: row.summary && { ...row.summary }, error: row.error })
+      }
+      for (const name of cardRows.keys()) if (!seen.has(name)) cardRows.delete(name)
+      return rows.sort((a, b) => b.importedAt.localeCompare(a.importedAt))
+    },
     async getCard(id) {
       const card = await readData(cardFile(id), null)
       if (!card) throw httpError(404, '角色卡不存在')
@@ -585,6 +683,18 @@ export function createStore(root = defaultDataRoot(), { subscription = true, lan
     avatarPath(id) {
       return path.join(dirs.cards, checkId(id), 'avatar.png')
     },
+    /** The small copy of it the lists show (avatar-thumb.mjs): outside the card's folder, which is backed up and synced. */
+    avatarThumbPath(id) {
+      return path.join(root, 'thumbs', `${checkId(id)}.png`)
+    },
+    /**
+     * The SillyTavern JSON a card came in when it came without a picture (a JSON file): kept whole beside it, as a
+     * picture keeps its own, so an export or a picture set later still has what the app does not keep (Tavern Helper
+     * scripts, other extensions, group_only_greetings…). cards.mjs cardRaw reads it.
+     */
+    sourcePath(id) {
+      return path.join(dirs.cards, checkId(id), 'source.json')
+    },
     /** 开场页的图: the picture the card's cover shows behind it, picked in 修改角色卡 (card.coverArt says when). */
     coverArtPath(id) {
       return path.join(dirs.cards, checkId(id), 'cover.jpg')
@@ -592,6 +702,7 @@ export function createStore(root = defaultDataRoot(), { subscription = true, lan
     async deleteCard(id) {
       // Not while the card is being written (多端同步): it would come back without its pictures.
       await lockFile(cardFile(id), () => rm(path.join(dirs.cards, checkId(id)), { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }))
+      await rm(this.avatarThumbPath(id), { force: true }).catch(() => {})
       changed({ kind: 'card', id, deleted: true })
     },
 

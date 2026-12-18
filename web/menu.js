@@ -56,7 +56,25 @@ const ICON_OPEN = '<svg viewBox="0 0 20 20"><path d="M9 4.5H6A1.5 1.5 0 0 0 4.5 
 const ICON_BACK = '<svg viewBox="0 0 20 20"><path d="m12 5-5 5 5 5"/></svg>'
 
 /** A change that waits for 保存: a named field, not a file picker, not a key field (those save at once). */
-const countsAsEdit = target => Boolean(target?.name) && target.type !== 'file' && !/Key$/.test(target.name)
+export const countsAsEdit = target => Boolean(target?.name) && target.type !== 'file' && !/Key$/.test(target.name)
+
+// Boxes the player has been in (createMenu notes them), by hand or with Tab.
+const visited = new WeakSet()
+/**
+ * Whether what a box holds was put there by the browser, not the player: filled in from a saved sign-in as the window
+ * opened (a user name in the box before a key's, the password in the key's), in a box the player has not been in.
+ */
+export function filledByBrowser(box) {
+  if (!box?.matches || visited.has(box)) return false
+  // Each on its own: a browser that does not know the one refuses the whole selector.
+  return [':autofill', ':-webkit-autofill'].some(state => {
+    try {
+      return box.matches(state)
+    } catch {
+      return false
+    }
+  })
+}
 
 /**
  * The line in a panel that says whose settings follow: a card's picture (or its
@@ -81,7 +99,7 @@ let comboCount = 0
  * so a window that scrolls scrolls to it, on any screen.
  * @param el - the page's element helper.
  * @param input - the text box; its name, form and change handlers stay as they are.
- * @param options - () => the names, read each time the list opens.
+ * @param options - () => the names, read each time the list opens; [name, note] for one with a word on it beside.
  * @param empty - what the arrow says while there are none.
  * @returns box to place instead of the input; open() to show the list once there is something new in it.
  */
@@ -91,7 +109,16 @@ export function comboBox(el, { input, options, empty = '' }) {
   const arrow = el('button', { type: 'button', class: 'combo-arrow', tabindex: '-1', title: t`展开列表`, 'aria-label': t`展开列表`, html: '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="m5.5 8 4.5 4.5L14.5 8" /></svg>' })
   const box = el('span', { class: 'combo' }, [input, arrow, list])
   for (const [name, value] of Object.entries({ role: 'combobox', autocomplete: 'off', 'aria-autocomplete': 'list', 'aria-expanded': 'false', 'aria-controls': id })) input.setAttribute(name, value)
-  const names = () => [...new Set(options().filter(Boolean))]
+  /** name → its note ('' for none), each name once. */
+  const offered = () => {
+    const out = new Map()
+    for (const item of options()) {
+      const [name, note = ''] = Array.isArray(item) ? item : [item]
+      if (name && !out.has(name)) out.set(name, note)
+    }
+    return out
+  }
+  const names = () => [...offered().keys()]
   // A finger's keyboard would cover the list: only a mouse gets the box focused for it.
   const focusBox = () => { if (matchMedia('(hover: hover) and (pointer: fine)').matches) input.focus({ preventScroll: true }) }
   let rows = []
@@ -132,12 +159,13 @@ export function comboBox(el, { input, options, empty = '' }) {
   /** Every name for an empty query; what has all its words otherwise, or no list when nothing does. */
   function show(query) {
     const terms = query.toLowerCase().split(/\s+/).filter(Boolean)
-    const all = names()
+    const notes = offered()
+    const all = [...notes.keys()]
     const current = input.value.trim()
-    rows = all.filter(name => terms.every(term => name.toLowerCase().includes(term)))
+    rows = all.filter(name => terms.every(term => `${name} ${notes.get(name)}`.toLowerCase().includes(term)))
     if (!rows.length && (all.length || !empty || query)) return close()
     list.replaceChildren(...(rows.length
-      ? rows.map((name, i) => el('button', { type: 'button', id: `${id}-${i}`, class: `combo-option${name === current ? ' current' : ''}`, role: 'option', 'aria-selected': String(name === current), text: name, onclick: () => pick(name) }))
+      ? rows.map((name, i) => el('button', { type: 'button', id: `${id}-${i}`, class: `combo-option${name === current ? ' current' : ''}`, role: 'option', 'aria-selected': String(name === current), onclick: () => pick(name) }, [name, notes.get(name) ? el('span', { class: 'combo-note', text: notes.get(name) }) : null]))
       : [el('span', { class: 'combo-empty', text: empty })]))
     if (list.hidden) document.addEventListener('pointerdown', outside, true)
     list.hidden = false
@@ -209,6 +237,16 @@ export function createMenu({ dialog, form, el, title: menuTitle, edits = countsA
     if (!view) return
     view.dirtyNote.hidden = !dirty
     view.saveButton?.classList.toggle('pending', dirty)
+  }
+  for (const type of ['focusin', 'pointerdown']) form.addEventListener(type, event => visited.add(event.target), true)
+  // What the browser fills in by itself is taken out again before anything hears of it: it made the window say
+  // 有改动还没保存 as it opened, and stopped 保存 for a box on another page (2026-12-16).
+  for (const type of ['input', 'change']) {
+    form.addEventListener(type, event => {
+      if (!filledByBrowser(event.target)) return
+      event.stopPropagation()
+      event.target.value = event.target.defaultValue ?? ''
+    }, true)
   }
   form.addEventListener('input', event => edits(event.target) && setDirty(true))
   form.addEventListener('change', event => edits(event.target) && setDirty(true))

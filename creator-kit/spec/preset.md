@@ -1,4 +1,4 @@
-<!-- 由 scripts/creator-kit.mjs build 按 CicaTavern 3.1.0 的代码生成（server/workshop/fields.mjs、checks.mjs），不要手改：改应用代码再生成。 -->
+<!-- 由 scripts/creator-kit.mjs build 按 CicaTavern 3.2.0 的代码生成（server/workshop/fields.mjs、checks.mjs），不要手改：改应用代码再生成。 -->
 
 # 预设（preset）
 
@@ -20,6 +20,14 @@
 | prompts[].name | string |  |  | 名字 |
 | prompts[].role | string |  | 之一：system、user、assistant | system、user 或 assistant |
 | prompts[].content | string |  |  | 内容 |
+| uses | object |  |  | 条目的用途（可以不写，CicaTavern 3.2.0 起认，SillyTavern 不看）：标了的条目不进每一轮的提示，只在压缩时用 |
+| uses.compact | array |  | 最多 10 项 | 写剧情存档时照着做的条目编号（identifier），最多 10 个 |
+| uses.compact[] | string |  |  | 编号 |
+| uses.memory | array |  | 最多 10 项 | 写记忆条目时照着做的条目编号，最多 10 个 |
+| uses.memory[] | string |  |  | 编号 |
+| uses.replace | object |  |  | true：用这些条目代替应用讲「写什么」的那段说明（输出格式照旧）；不写是追加在后面 |
+| uses.replace.compact | boolean |  |  | 压缩要求是替换 |
+| uses.replace.memory | boolean |  |  | 记忆要求是替换 |
 | prompt_order | array |  |  | 顺序和开关 |
 | prompt_order[] | object |  |  | 一组顺序 |
 | prompt_order[].character_id | integer |  |  | 100001 是 SillyTavern 通用的那组 |

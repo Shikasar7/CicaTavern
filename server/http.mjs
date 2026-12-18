@@ -12,33 +12,35 @@ import { homedir } from 'node:os'
 import path from 'node:path'
 import YAML from 'yaml'
 import { fileURLToPath } from 'node:url'
-import { backfillEntryPositions, cardSummary, keptScriptSwitch, cleanGroup, directCard, exportCard, greetingsOf, importOwnCard, normalizeCard, orderCards, organizeCard, parseCardFile, previousVersion, rawOfPicture, rulebookOf, sillyTavernCard, unwrapWorkspace, writeCardPng } from './cards.mjs'
+import { backfillEntryPositions, cardSummary, keptScriptSwitch, cleanGroup, directCard, exportCard, greetingsOf, importOwnCard, normalizeCard, orderCards, organizeCard, parseCardFile, previousVersion, pictureOnly, rawOfPicture, rulebookOf, sillyTavernCard, simbookOf, unwrapWorkspace, writeCardPng, cardRaw, keepCardSource } from './cards.mjs'
 import { memoryWorldFile } from './memory.mjs'
-import { chatRegexes, notePluginWrite, onPluginWriters, useWorkshopPlugins, useWorkshopRegex, workshopWriter, chatSummary, chatView as viewOfChat, childrenOf, createChat, deleteMessage, selectNode, activePath, rebuildPrompt, restoreFolded, rollbackTo, hideRound, memoryView, saveMemory, editCompaction, dropCompaction, exportStory, importStory, importSillyTavern, exportSillyTavern, forkChat, mountChange, switchOpening, booksForCard, playerOf, chatPicks, newChatPicks, switchPicks } from './chats.mjs'
+import { chatRegexes, scriptsOf, notePluginWrite, onPluginWriters, useWorkshopPlugins, useWorkshopRegex, workshopWriter, chatSummary, chatView as viewOfChat, childrenOf, createChat, deleteMessage, selectNode, activePath, rebuildPrompt, restoreFolded, rollbackTo, hideRound, memoryView, saveMemory, dropCompaction, exportStory, importStory, importSillyTavern, exportSillyTavern, forkChat, switchOpening, booksForCard, presetFor, playerOf, chatPicks, newChatPicks, switchPicks } from './chats.mjs'
 import { onSchemaProblem } from './schema.mjs'
 import { cardScriptsFor, onCardScriptProblem } from './card-scripts.mjs'
 import { dropInjections, injectPrompts, uninjectPrompts } from './injections.mjs'
 import { unpackedFileRefs, unpackedFileWords } from './file-refs.mjs'
 import { compareVersions } from './update/release.mjs'
 import { cleanHideKeep } from '../web/shared/hide-floors.js'
+import { syncRoutes } from './routes/sync.mjs'
 import { createSync } from './sync/index.mjs'
 import { TAVERN_EVENTS } from '../web/shared/th-api.js'
 import { bookByName, bookNames, chatBooks, createChatBook, fieldChange, parseUpdates, setFrameVars, thEntry, withChatChanges, writeChatBook } from './frames.mjs'
-import { editPreset, exportPreset, importOwnPreset, normalizePreset, presetDetail, presetSummary } from './presets.mjs'
+import { cleanReasoningTags, editPreset, exportPreset, importOwnPreset, normalizePreset, presetDetail, presetSummary, REASONING_TAGS_MAX, snapshotName, snapshotPreset } from './presets.mjs'
 import { applyThPreset, presetPermissions, presetScriptsOf, scriptsAsSwitched, thPreset, withPresetScripts } from './preset-scripts.mjs'
 import { addScripts, globalPermissionOf, globalPermissions, globalView, listOf, pluginPermissionOf, scriptsOfFile, gonePluginsOf, withPluginAnswers, withScriptAnswers } from './global-scripts.mjs'
 import { decideEntry } from '../web/shared/frame-permissions.js'
-import { VN_ID, basicDetail, editBuiltin, ownTexts } from './basic.mjs'
+import { BASIC_ID, VN_ID, basicDetail, builtinCopy, builtinCopyRecord, builtinDetail, builtinPreset, editBuiltin, editBuiltinCopy, isCopyRecord, ownTexts } from './basic.mjs'
 import { DIRECT_CARD, builtinKey, editsKey } from '../web/shared/basic.js'
 import { assetIndexOf } from '../web/shared/frame-assets.js'
 import { STYLE_ID } from '../web/shared/art-styles.js'
 import { artStyleView, changeArtStyle, createArtStyles } from './art-styles.mjs'
-import { librariesUsed, mayUseIndexedDb } from '../web/shared/frame-libraries.js'
+import { librariesUsed } from '../web/shared/frame-libraries.js'
 import { appVersion, featuresOf } from './edition.mjs'
 import { createProxy, proxyOverride } from './proxy.mjs'
 import { createEngine } from './engine.mjs'
 import { waitsForRest } from './reply-end.mjs'
 import { createRulebooks } from './game.mjs'
+import { createSimbooks } from './sim.mjs'
 import { createMusic } from './music.mjs'
 import { APIS, CHAT_THINKING, draftProvider, exportProviders, importProviders, isProviderRef, listRemoteModelDetails, mergeDshProviders, normalizeProvider, providersFromDsh, providerChoices, providerError, publicProvider, refLabel } from './providers.mjs'
 import { initTemplates, templateSyntaxError } from './template.mjs'
@@ -49,8 +51,13 @@ import { crcOf, zipParts } from './update/zip.mjs'
 import { createCodexDrawing } from './codex-drawing.mjs'
 import { createAppearance, imageKind } from './appearance.mjs'
 import { createPalettes } from './palettes.mjs'
+import { createThemes } from './themes.mjs'
+import { createThemeLink } from './theme-link.mjs'
+import { themeGuide } from './theme-guide.mjs'
 import { createLooks } from './looks.mjs'
-import { createPlugins } from './plugins.mjs'
+import { createPlugins, pluginsOf } from './plugins.mjs'
+import { pluginRunnable } from '../web/shared/plugin-state.js'
+import { fileKind } from '../web/shared/file-kind.js'
 import { createGenrePacks, genreRoutes } from './genre-packs.mjs'
 import { attachedSummary, createRegex, withAttachedScripts } from './regex.mjs'
 import { createPickLists } from './personas.mjs'
@@ -60,6 +67,7 @@ import { createScenes } from './scenes.mjs'
 import { mergePlaces } from './places.mjs'
 import { createCardCgs } from './card-cgs.mjs'
 import { createCardImages } from './card-images.mjs'
+import { createAvatarThumbs } from './avatar-thumb.mjs'
 import { createDrawHistory, dropImage, dropOldImage, madeAt, oldImageFiles, pickImage, redrawImage } from './draw-history.mjs'
 import { createSaves } from './saves.mjs'
 import { KEYED as VOICE_KEYED } from './voice/index.mjs'
@@ -69,7 +77,7 @@ import { createGallery } from './gallery.mjs'
 import { createStorage } from './storage.mjs'
 import { createStickers, decodeSticker } from './stickers.mjs'
 import { MAX_PACK, PACK_MANIFEST, createCardPacks } from './card-pack.mjs'
-import { backupName, createBackup } from './backup.mjs'
+import { BACKUP_MANIFEST, backupName, createBackup } from './backup.mjs'
 import { charxFiles, createBundles, openZip, readCharx, surveyBundle, zipKind } from './card-bundle.mjs'
 import { createLookPictures, decodePicture } from './look-pictures.mjs'
 import { creationOf, withOptionPicture } from './forge/creation.mjs'
@@ -81,10 +89,10 @@ import { createTools } from './tools/index.mjs'
 import { anchorOf, changeGuide } from './guide-text.mjs'
 import { changePlot, chatPlot, refreshPlot } from './plot.mjs'
 import { readEndings } from './plot-endings.mjs'
+import { readSimEndings } from './sim-endings.mjs'
 import { cleanPlots } from '../web/shared/plot.js'
 import { qrSvg } from './qr.mjs'
 import { lostPaths, setStatePath } from './state.mjs'
-import { ensureBook } from './forge/edit.mjs'
 import { changeWear, wearView } from './wear.mjs'
 import { WARDROBE_MAX } from './roster.mjs'
 import { forSillyTavern } from './forge/st-export.mjs'
@@ -96,34 +104,46 @@ import { contentOf, normalizeScripts, stScripts, withoutMarks, withUniqueIds, wr
 const pageScripts = list => (Array.isArray(list) ? withoutMarks(list) : list)
 const pageBody = body => (body && Array.isArray(body.scripts) ? { ...body, scripts: withoutMarks(body.scripts) } : body ?? {})
 import { skillsNamed } from '../web/shared/game/sheet.js'
-import { chatPackage, importChatPackage, savePackagePicture } from './transfer.mjs'
+import { chatPackage, importChatPackage, reattachChat, savePackagePicture } from './transfer.mjs'
 import { createStore, defaultDataRoot, httpError, newId, PRIVACY_NOTICE, readJsonFile, writeJson } from './store.mjs'
 import { contextInfo } from './context.mjs'
-import { currentLanguage, localize, msg, pageIn, requestLanguage, withLanguage } from './i18n.mjs'
+import { readOf } from './plugin-reads.mjs'
+import { DECLARED_MAX, MACRO_POLICY, declaredKey, declaredMacro, macroPolicyOf, usesNewMacros } from './macros.mjs'
+import { createVoiceCounter, decideVoice, forgetVoice, VOICE_LIMITS, voiceGrantOf, voiceGrants } from './plugin-voice.mjs'
+import { abilityWords, wordsOf } from '../web/shared/abilities.js'
+import { currentLanguage, localize, msg, pageIn, pageMsg, requestLanguage, withLanguage } from './i18n.mjs'
+// An ability as the player reads it (web/shared/abilities.js).
+const abilityName = code => wordsOf(code, abilityWords({ t: pageMsg })).short
 import { createUpdater } from './update/index.mjs'
 import { createWorkshop, defaultAdult, defaultSources } from './workshop/index.mjs'
 import { createLocal } from './workshop/local.mjs'
 import { createAuthorKey } from './workshop/author.mjs'
 import { BACKEND, createBackend, usableBackend } from './workshop/backend.mjs'
 import { createPublisher, toCicapack, withPackRegex } from './workshop/publish.mjs'
+import { createProposals } from './workshop/proposals.mjs'
+import { createFileUpdates } from './workshop/file-updates.mjs'
 import { isDiskFile } from './workshop/zip-source.mjs'
 import { MOD_MANIFEST, MOD_PARTS, cleanMod, modAsCard } from './workshop/mods.mjs'
 import { diffCard, emptyMod } from './workshop/make-mod.mjs'
 import { zipData, zipEntries } from '../web/shared/zip.js'
 import { inflateRawSync } from 'node:zlib'
-import { ABYSS_OPEN, CREATOR_KIT, creatorKitLinks, ITEM_REPORT_NOTE, ITEM_REPORT_REASONS, runsCode, scriptSigns } from './workshop/format.mjs'
+import { ABYSS_OPEN, runsCode, scriptSigns } from './workshop/format.mjs'
+import { workshopCommunityRoutes, workshopCatalogRoutes } from './routes/workshop.mjs'
 import { isFrameUiEntry } from './workshop/scan.mjs'
 import { checkCard } from './forge/check.mjs'
 import { helpersOf } from './forge/check-session.mjs'
 import { stStyles } from '../web/shared/personas.js'
 import { cardPrint } from './workshop/format.mjs'
 import { createShortcut, fixedFor } from './update/install.mjs'
-import { addEntries, AT_DEPTH, bookCounts, depthOf, editBook, editBookInfo, emptyBook, inPrefix, isDynamic, isInitvar, normalizeBook, standaloneBook, worldFile } from './worldbook.mjs'
+import { AT_DEPTH, depthOf, isDynamic, isInitvar, normalizeBook, standaloneBook, worldFile } from './worldbook.mjs'
+import { worldbookRoutes } from './routes/worldbooks.mjs'
 import { replaceMacros } from './prompt.mjs'
 import { accessCookie, hostAllowed, isLoopback, lanAddresses, loginPage, signedIn, tokensEqual } from './access.mjs'
 import { createDiagnostics } from './diagnostics.mjs'
 import { createFrameStorage } from './frame-storage.mjs'
-import { AVATAR_BYTES, avatarKind, createAvatarCache } from './workshop/avatars.mjs'
+import { createTransport } from './transport.mjs'
+import { decideTransport, grantsNow, transportGrants } from './transport-grants.mjs'
+import { avatarKind, createAvatarCache } from './workshop/avatars.mjs'
 import { relayRequest } from './relay.mjs'
 import { onSlowPattern } from './regex-guard.mjs'
 import { span, trace, traced, traceReport } from './perf.mjs'
@@ -142,9 +162,17 @@ const KIND_OF = { personas: 'persona', styles: 'style' }
 
 const STATIC = {
   '/': ['index.html', 'text/html; charset=utf-8'],
+  '/cards-view.js': ['cards-view.js', 'text/javascript; charset=utf-8'],
+  '/navigation.js': ['navigation.js', 'text/javascript; charset=utf-8'],
+  '/shared/card-sorting.js': ['shared/card-sorting.js', 'text/javascript; charset=utf-8'],
   '/app.js': ['app.js', 'text/javascript; charset=utf-8'],
   '/style.css': ['style.css', 'text/css; charset=utf-8'],
   '/look.css': ['look.css', 'text/css; charset=utf-8'],
+  '/theme-pack.css': ['theme-pack.css', 'text/css; charset=utf-8'],
+  '/theme-preview.html': ['theme-preview.html', 'text/html; charset=utf-8'],
+  '/theme-preview.js': ['theme-preview.js', 'text/javascript; charset=utf-8'],
+  '/theme-maker.js': ['theme-maker.js', 'text/javascript; charset=utf-8'],
+  '/shared/theme-pack.js': ['shared/theme-pack.js', 'text/javascript; charset=utf-8'],
   '/workshop.css': ['workshop.css', 'text/css; charset=utf-8'],
   '/fonts/mashanzheng.woff2': ['fonts/mashanzheng.woff2', 'font/woff2'],
   '/fonts/zcool.woff2': ['fonts/zcool.woff2', 'font/woff2'],
@@ -167,22 +195,29 @@ const STATIC = {
   '/history.js': ['history.js', 'text/javascript; charset=utf-8'],
   '/menu.js': ['menu.js', 'text/javascript; charset=utf-8'],
   '/select-sheet.js': ['select-sheet.js', 'text/javascript; charset=utf-8'],
+  '/forge-watch.js': ['forge-watch.js', 'text/javascript; charset=utf-8'],
+  '/card-media.js': ['card-media.js', 'text/javascript; charset=utf-8'],
+  '/media-roster.js': ['media-roster.js', 'text/javascript; charset=utf-8'],
+  '/model-catalog.js': ['model-catalog.js', 'text/javascript; charset=utf-8'],
   '/forge.js': ['forge.js', 'text/javascript; charset=utf-8'],
   '/update.js': ['update.js', 'text/javascript; charset=utf-8'],
   '/workshop.js': ['workshop.js', 'text/javascript; charset=utf-8'],
   '/workshop-publish.js': ['workshop-publish.js', 'text/javascript; charset=utf-8'],
   '/crop.js': ['crop.js', 'text/javascript; charset=utf-8'],
   '/workshop-community.js': ['workshop-community.js', 'text/javascript; charset=utf-8'],
+  '/workshop-proposals.js': ['workshop-proposals.js', 'text/javascript; charset=utf-8'],
   '/workshop-badges.js': ['workshop-badges.js', 'text/javascript; charset=utf-8'],
   '/look-capture.js': ['look-capture.js', 'text/javascript; charset=utf-8'],
   '/plugins.js': ['plugins.js', 'text/javascript; charset=utf-8'],
   '/privacy.js': ['privacy.js', 'text/javascript; charset=utf-8'],
   '/status.js': ['status.js', 'text/javascript; charset=utf-8'],
+  '/map-editor.js': ['map-editor.js', 'text/javascript; charset=utf-8'],
   '/cover.js': ['cover.js', 'text/javascript; charset=utf-8'],
   '/card-art.js': ['card-art.js', 'text/javascript; charset=utf-8'],
   '/group-chat.js': ['group-chat.js', 'text/javascript; charset=utf-8'],
   '/stickers.js': ['stickers.js', 'text/javascript; charset=utf-8'],
   '/shared/cover.js': ['shared/cover.js', 'text/javascript; charset=utf-8'],
+  '/shared/file-kind.js': ['shared/file-kind.js', 'text/javascript; charset=utf-8'],
   '/basic-options.js': ['basic-options.js', 'text/javascript; charset=utf-8'],
   '/i18n.js': ['i18n.js', 'text/javascript; charset=utf-8'],
   '/i18n/en.js': ['i18n/en.js', 'text/javascript; charset=utf-8'],
@@ -201,6 +236,7 @@ const STATIC = {
   '/shared/hide-floors.js': ['shared/hide-floors.js', 'text/javascript; charset=utf-8'],
   '/hide-floors.js': ['hide-floors.js', 'text/javascript; charset=utf-8'],
   '/shared/status.js': ['shared/status.js', 'text/javascript; charset=utf-8'],
+  '/shared/status-map.js': ['shared/status-map.js', 'text/javascript; charset=utf-8'],
   '/shared/crossbook.js': ['shared/crossbook.js', 'text/javascript; charset=utf-8'],
   '/shared/appearance.js': ['shared/appearance.js', 'text/javascript; charset=utf-8'],
   '/shared/genre-packs.js': ['shared/genre-packs.js', 'text/javascript; charset=utf-8'],
@@ -233,6 +269,10 @@ const STATIC = {
   '/shared/stage.js': ['shared/stage.js', 'text/javascript; charset=utf-8'],
   '/shared/zip.js': ['shared/zip.js', 'text/javascript; charset=utf-8'],
   '/shared/plugin-state.js': ['shared/plugin-state.js', 'text/javascript; charset=utf-8'],
+  '/shared/abilities.js': ['shared/abilities.js', 'text/javascript; charset=utf-8'],
+  '/shared/kit-links.js': ['shared/kit-links.js', 'text/javascript; charset=utf-8'],
+  '/shared/api-lines.js': ['shared/api-lines.js', 'text/javascript; charset=utf-8'],
+  '/shared/plugin-notices.js': ['shared/plugin-notices.js', 'text/javascript; charset=utf-8'],
   '/shared/hud.js': ['shared/hud.js', 'text/javascript; charset=utf-8'],
   '/shared/game/dice.js': ['shared/game/dice.js', 'text/javascript; charset=utf-8'],
   '/shared/game/marks.js': ['shared/game/marks.js', 'text/javascript; charset=utf-8'],
@@ -263,17 +303,96 @@ const STATIC = {
   '/game-raise.js': ['game-raise.js', 'text/javascript; charset=utf-8'],
   '/game-slab.js': ['game-slab.js', 'text/javascript; charset=utf-8'],
   '/game-rules.js': ['game-rules.js', 'text/javascript; charset=utf-8'],
+  '/sim-edit.js': ['sim-edit.js', 'text/javascript; charset=utf-8'],
+  '/sim-board.js': ['sim-board.js', 'text/javascript; charset=utf-8'],
+  '/sim-stage.js': ['sim-stage.js', 'text/javascript; charset=utf-8'],
+  '/sim-almanac.js': ['sim-almanac.js', 'text/javascript; charset=utf-8'],
+  '/sim-person.js': ['sim-person.js', 'text/javascript; charset=utf-8'],
+  '/sim-tour.js': ['sim-tour.js', 'text/javascript; charset=utf-8'],
+  '/shared/sim/archetypes.js': ['shared/sim/archetypes.js', 'text/javascript; charset=utf-8'],
+  '/shared/sim/deeds.js': ['shared/sim/deeds.js', 'text/javascript; charset=utf-8'],
+  '/shared/sim/next.js': ['shared/sim/next.js', 'text/javascript; charset=utf-8'],
+  '/shared/sim/patrons.js': ['shared/sim/patrons.js', 'text/javascript; charset=utf-8'],
+  '/shared/sim/stock.js': ['shared/sim/stock.js', 'text/javascript; charset=utf-8'],
+  '/shared/sim/yield.js': ['shared/sim/yield.js', 'text/javascript; charset=utf-8'],
+  '/shared/sim/bouts.js': ['shared/sim/bouts.js', 'text/javascript; charset=utf-8'],
+  '/shared/sim/calendar.js': ['shared/sim/calendar.js', 'text/javascript; charset=utf-8'],
+  '/shared/sim/crew.js': ['shared/sim/crew.js', 'text/javascript; charset=utf-8'],
+  '/shared/sim/sides.js': ['shared/sim/sides.js', 'text/javascript; charset=utf-8'],
+  '/shared/sim/shadow.js': ['shared/sim/shadow.js', 'text/javascript; charset=utf-8'],
+  '/sim-shadow.js': ['sim-shadow.js', 'text/javascript; charset=utf-8'],
+  '/shared/sim/renown.js': ['shared/sim/renown.js', 'text/javascript; charset=utf-8'],
+  '/shared/sim/mystery.js': ['shared/sim/mystery.js', 'text/javascript; charset=utf-8'],
+  '/sim-layout.js': ['sim-layout.js', 'text/javascript; charset=utf-8'],
+  '/sim-beasts.js': ['sim-beasts.js', 'text/javascript; charset=utf-8'],
+  '/sim-places.js': ['sim-places.js', 'text/javascript; charset=utf-8'],
+  '/sim-trek.js': ['sim-trek.js', 'text/javascript; charset=utf-8'],
+  '/sim-ledger.js': ['sim-ledger.js', 'text/javascript; charset=utf-8'],
+  '/sim-tastes.js': ['sim-tastes.js', 'text/javascript; charset=utf-8'],
+  '/sim-forge.js': ['sim-forge.js', 'text/javascript; charset=utf-8'],
+  '/sim-house.js': ['sim-house.js', 'text/javascript; charset=utf-8'],
+  '/sim-serve.js': ['sim-serve.js', 'text/javascript; charset=utf-8'],
+  '/sim-gather.js': ['sim-gather.js', 'text/javascript; charset=utf-8'],
+  '/shared/sim/beasts.js': ['shared/sim/beasts.js', 'text/javascript; charset=utf-8'],
+  '/shared/sim/places.js': ['shared/sim/places.js', 'text/javascript; charset=utf-8'],
+  '/shared/sim/trek.js': ['shared/sim/trek.js', 'text/javascript; charset=utf-8'],
+  '/shared/sim/ledger.js': ['shared/sim/ledger.js', 'text/javascript; charset=utf-8'],
+  '/shared/sim/feasts.js': ['shared/sim/feasts.js', 'text/javascript; charset=utf-8'],
+  '/shared/sim/tastes.js': ['shared/sim/tastes.js', 'text/javascript; charset=utf-8'],
+  '/shared/sim/stuff.js': ['shared/sim/stuff.js', 'text/javascript; charset=utf-8'],
+  '/shared/sim/forge.js': ['shared/sim/forge.js', 'text/javascript; charset=utf-8'],
+  '/shared/sim/serve.js': ['shared/sim/serve.js', 'text/javascript; charset=utf-8'],
+  '/sim-wait.js': ['sim-wait.js', 'text/javascript; charset=utf-8'],
+  '/sim-clues.js': ['sim-clues.js', 'text/javascript; charset=utf-8'],
+  '/shared/sim/rise.js': ['shared/sim/rise.js', 'text/javascript; charset=utf-8'],
+  '/shared/sim/dossier.js': ['shared/sim/dossier.js', 'text/javascript; charset=utf-8'],
+  '/sim-dossier.js': ['sim-dossier.js', 'text/javascript; charset=utf-8'],
+  '/shared/sim/gear.js': ['shared/sim/gear.js', 'text/javascript; charset=utf-8'],
+  '/shared/sim/house.js': ['shared/sim/house.js', 'text/javascript; charset=utf-8'],
+  '/shared/sim/look.js': ['shared/sim/look.js', 'text/javascript; charset=utf-8'],
+  '/sim-art/bistro-day.webp': ['sim-art/bistro-day.webp', 'image/webp'],
+  '/sim-art/bistro-night.webp': ['sim-art/bistro-night.webp', 'image/webp'],
+  '/sim-art/bistro-tall-day.webp': ['sim-art/bistro-tall-day.webp', 'image/webp'],
+  '/sim-art/bistro-tall-night.webp': ['sim-art/bistro-tall-night.webp', 'image/webp'],
+  '/sim-art/coin.webp': ['sim-art/coin.webp', 'image/webp'],
+  '/sim-art/estate-day.webp': ['sim-art/estate-day.webp', 'image/webp'],
+  '/sim-art/estate-night.webp': ['sim-art/estate-night.webp', 'image/webp'],
+  '/sim-art/estate-tall-day.webp': ['sim-art/estate-tall-day.webp', 'image/webp'],
+  '/sim-art/estate-tall-night.webp': ['sim-art/estate-tall-night.webp', 'image/webp'],
+  '/sim-art/farm-day.webp': ['sim-art/farm-day.webp', 'image/webp'],
+  '/sim-art/farm-night.webp': ['sim-art/farm-night.webp', 'image/webp'],
+  '/sim-art/farm-tall-day.webp': ['sim-art/farm-tall-day.webp', 'image/webp'],
+  '/sim-art/farm-tall-night.webp': ['sim-art/farm-tall-night.webp', 'image/webp'],
+  '/sim-art/gate.webp': ['sim-art/gate.webp', 'image/webp'],
+  '/sim-art/lantern.webp': ['sim-art/lantern.webp', 'image/webp'],
+  '/sim-art/pawn-day.webp': ['sim-art/pawn-day.webp', 'image/webp'],
+  '/sim-art/pawn-night.webp': ['sim-art/pawn-night.webp', 'image/webp'],
+  '/sim-art/pawn-tall-day.webp': ['sim-art/pawn-tall-day.webp', 'image/webp'],
+  '/sim-art/pawn-tall-night.webp': ['sim-art/pawn-tall-night.webp', 'image/webp'],
+  '/shared/sim/staff.js': ['shared/sim/staff.js', 'text/javascript; charset=utf-8'],
+  '/shared/sim/effects.js': ['shared/sim/effects.js', 'text/javascript; charset=utf-8'],
+  '/shared/sim/engine.js': ['shared/sim/engine.js', 'text/javascript; charset=utf-8'],
+  '/shared/sim/endings.js': ['shared/sim/endings.js', 'text/javascript; charset=utf-8'],
+  '/shared/sim/trial.js': ['shared/sim/trial.js', 'text/javascript; charset=utf-8'],
+  '/shared/sim/events.js': ['shared/sim/events.js', 'text/javascript; charset=utf-8'],
+  '/shared/sim/factions.js': ['shared/sim/factions.js', 'text/javascript; charset=utf-8'],
+  '/shared/sim/tune.js': ['shared/sim/tune.js', 'text/javascript; charset=utf-8'],
   '/settings-search.js': ['settings-search.js', 'text/javascript; charset=utf-8'],
   '/game-play.js': ['game-play.js', 'text/javascript; charset=utf-8'],
   '/vn-saves.js': ['vn-saves.js', 'text/javascript; charset=utf-8'],
   '/vn-hud.js': ['vn-hud.js', 'text/javascript; charset=utf-8'],
+  '/vn-page.js': ['vn-page.js', 'text/javascript; charset=utf-8'],
+  '/vn-frames.js': ['vn-frames.js', 'text/javascript; charset=utf-8'],
   '/zoom-view.js': ['zoom-view.js', 'text/javascript; charset=utf-8'],
   '/sprite-live.js': ['sprite-live.js', 'text/javascript; charset=utf-8'],
+  '/crisp.js': ['crisp.js', 'text/javascript; charset=utf-8'],
+  '/shared/crisp.js': ['shared/crisp.js', 'text/javascript; charset=utf-8'],
   '/shared/sprite-live.js': ['shared/sprite-live.js', 'text/javascript; charset=utf-8'],
   '/shared/live-make.js': ['shared/live-make.js', 'text/javascript; charset=utf-8'],
   '/live-maker.js': ['live-maker.js', 'text/javascript; charset=utf-8'],
   '/live-make-worker.js': ['live-make-worker.js', 'text/javascript; charset=utf-8'],
   '/shared/cutout.js': ['shared/cutout.js', 'text/javascript; charset=utf-8'],
+  '/shared/voice-models.js': ['shared/voice-models.js', 'text/javascript; charset=utf-8'],
   '/whatsnew.js': ['whatsnew.js', 'text/javascript; charset=utf-8'],
   '/shared/whatsnew.js': ['shared/whatsnew.js', 'text/javascript; charset=utf-8'],
   '/diagnostics.js': ['diagnostics.js', 'text/javascript; charset=utf-8'],
@@ -316,6 +435,8 @@ const STATIC = {
 // /script.js too: a card's frame (no cookie of its own) imports it, and it holds nothing of the player's.
 const OPEN_FILES = new Set(['/icon.png', '/favicon.ico', '/apple-touch-icon.png', '/icon-192.png', '/icon-512.png', '/manifest.webmanifest', '/script.js'])
 const MAX_BODY = 40 * 1024 * 1024
+// How long /api/boot/restart waits for the device sync to stop before the process goes anyway.
+const RESTART_STOP_MS = 3000
 // 导出文本 handed over for the Android app to fetch (POST /api/text-exports): token → { type, text, at }.
 const textExports = new Map()
 const TEXT_EXPORT_KEPT_MS = 10 * 60 * 1000
@@ -331,8 +452,11 @@ const UPLOADS = /^\/api\/(?:cards\/(?:import|inspect)|worldbooks\/import|presets
 const modelRef = ref => (isProviderRef(ref) ? ref : canonicalModel(ref))
 const VERSION = appVersion()
 
+// What an agent sends to the theme lent to it (theme-link.mjs): one picture, or a change in words.
+const THEME_BODY = 8 * 1024 * 1024
+
 /** @param max - the most it reads; past it (said up front or arriving) the request is refused, the rest never kept. */
-async function readBody(req, max = MAX_BODY) {
+async function readBytes(req, max) {
   if (Number(req.headers['content-length']) > max) throw httpError(413, msg`文件太大`)
   const chunks = []
   let size = 0
@@ -341,7 +465,11 @@ async function readBody(req, max = MAX_BODY) {
     if (size > max) throw httpError(413, msg`文件太大`)
     chunks.push(chunk)
   }
-  const text = Buffer.concat(chunks).toString('utf8')
+  return Buffer.concat(chunks)
+}
+
+async function readBody(req, max = MAX_BODY) {
+  const text = (await readBytes(req, max)).toString('utf8')
   if (!text) return {}
   let body
   try {
@@ -356,7 +484,7 @@ async function readBody(req, max = MAX_BODY) {
 
 // Requests that change nothing worth retracing, or come too often to read (a card frame's own
 // writes, previews, checks, read-aloud): left out of the operations log. Turns are logged by streamTurn.
-const UNLOGGED = /^\/api\/(diagnostics|presence|tts|frame-fetch|ejs\/check|mvu\/parse|vn\/expressions|cards\/inspect|providers\/models|media\/(voices\/|transcribe|novelai\/check|comfy\/models|draws-from-picture)|chats\/[\w-]+\/(turn|regenerate|continue|preview|display-render|frame-vars|stop)$)/
+const UNLOGGED = /^\/api\/(diagnostics|presence|theme-link\/|theme-agent|tts|frame-fetch|ejs\/check|mvu\/parse|vn\/expressions|cards\/inspect|providers\/models|media\/(voices\/|transcribe|novelai\/check|comfy\/models|draws-from-picture)|chats\/[\w-]+\/(turn|regenerate|continue|preview|display-render|frame-vars|stop)$)/
 // Settings whose short values are worth seeing (which model, which proxy mode), not only that they changed.
 const VALUES_SHOWN = /^\/api\/(settings|media\/settings|update\/settings)$/
 
@@ -465,9 +593,6 @@ function bookView(book, id = book.id) {
   }
 }
 
-/** An imported book in the list (世界书 window, 设置 → 挂载的世界书). */
-const bookSummary = b => ({ id: b.id, name: b.name, description: b.description ?? '', scanDepth: b.scanDepth ?? null, ...bookCounts(b), importedAt: b.importedAt })
-
 /** A card's fields as 修改角色卡 edits them (web/card-edit.js), with its counts from cardSummary. */
 function cardEditView(card) {
   return {
@@ -503,14 +628,28 @@ function summaryOrNone(summarize, item, kind, warn = () => {}) {
   }
 }
 
+/** Why a file is no card (web/shared/file-kind.js): what it is, never what is in it. */
+function notCard(kind, filename) {
+  const name = String(filename ?? '').slice(0, 80)
+  const what = {
+    plugin: msg`插件`, palette: msg`界面配色`, theme: msg`主题`, look: msg`状态栏外观`, genre: msg`题材包`, preset: msg`预设`, worldbook: msg`世界书`, regex: msg`正则`, style: msg`文风`,
+    scripts: msg`酒馆助手脚本`, story: msg`剧情存档`, 'author-key': msg`作者钥匙`, providers: msg`供应商文件`, submission: msg`投稿文件`, backup: msg`备份`, plot: msg`剧本`,
+  }[kind]
+  return what ? msg`「${name}」是${what}，不是角色卡` : msg`「${name}」里没有角色卡的内容，没有导入`
+}
+
 /** → { card, avatar, raw, game, coverArt }: `raw` the SillyTavern JSON it was read from (null for this app's own export), `game` its rule book, `coverArt` 开场页的图 (only this app's own export has one). */
 function readCardUpload(body, packed = null) {
   const { filename, buffer } = packed ?? decodeUpload(body)
   const { raw, avatar } = parseCardFile(filename, buffer)
+  // No card (a plugin, an author key, any JSON with a name in it): said so, never made into an empty one (plans/44). A
+  // picture or a pack brings a card by what it is: only what says it is another of this app's files is refused there.
+  const kind = fileKind(raw)
+  if (kind !== 'card' && (!(avatar || packed) || /^(cicatavern|agent-tavern)-/.test(raw?.format))) throw httpError(400, notCard(kind, filename))
   // Made with the creator kit and never packed: its scripts and pages are still "@file …" (file-refs.mjs).
   const refs = unpackedFileRefs(raw)
   if (refs.length) throw httpError(400, unpackedFileWords(refs, '.cicapack'))
-  return importOwnCard(raw) ?? { card: normalizeCard(raw), avatar, raw, game: rulebookOf(raw) }
+  return importOwnCard(raw) ?? { card: normalizeCard(raw), avatar, raw, game: rulebookOf(raw), sim: simbookOf(raw) }
 }
 
 /**
@@ -532,7 +671,7 @@ function readCardUpload(body, packed = null) {
  * @param toolGuard - tests: where the file tools may go (tools/paths.mjs createGuard), instead of this computer's.
  * @param workshop - tests: { sources } in place of the official 工坊 source (server/workshop/index.mjs).
  */
-export function createApp({ dataRoot, proxy, onShutdown, idleExitMs = 0, edition = 'personal', accessToken = null, update = {}, toolGuard = null, workshop: workshopOptions = {}, sync: syncOptions = {} } = {}) {
+export function createApp({ dataRoot, proxy, onShutdown, boot = null, idleExitMs = 0, edition = 'personal', accessToken = null, update = {}, toolGuard = null, workshop: workshopOptions = {}, sync: syncOptions = {} } = {}) {
   const features = { ...featuresOf(edition), direct: true }
   // Which server process answers: a page waiting out a restart (设置 → 更多 → 更新) reloads when it changes.
   const instance = randomBytes(6).toString('hex')
@@ -583,12 +722,21 @@ export function createApp({ dataRoot, proxy, onShutdown, idleExitMs = 0, edition
       })
     : null
   const rulebooks = createRulebooks(store)
+  const simbooks = createSimbooks(store)
   const music = createMusic(store)
   // 应用帮助 tells the assistant which version and platform the user is on.
   const platform = features.edition === 'android' ? '安卓' : process.platform === 'darwin' ? 'Mac' : process.platform === 'win32' ? 'Windows' : process.platform
   // 直连对话's tools (files): what waits for the player's yes is told to the open pages.
   const tools = createTools(store, { features, onPending: id => tellPages({ kind: 'tools', id }), guard: toolGuard })
-  const engine = createEngine(store, isolation, ledger, { subscription, rulebooks, app: { version: VERSION, platform }, tools })
+  // 插件请求钩子 (transport.mjs, plans/53): a plugin's beforeRequest / afterResponse / onInterrupted, in a sandbox of its own.
+  const transport = createTransport(store, { frameStorage, onProblem: (plugin, message) => diagnostics.record({ source: 'process', what: plugin ? msg`插件「${plugin}」的请求钩子` : msg`插件请求钩子`, message }).catch(() => {}) })
+  const engine = createEngine(store, isolation, ledger, {
+    subscription, rulebooks, simbooks, app: { version: VERSION, platform }, tools, transport,
+    onNotice: (chat, kind, nodeId) => notice(chat, kind, nodeId),
+    onSaveWarning: ({ code, stage, turnId, reason }) => diagnostics.note({
+      level: 'warn', what: msg`回复已保存，但全局变量未保存`, detail: `${code} · ${stage} · ${turnId} · ${reason}`,
+    }),
+  })
   // 多端同步 (server/sync/, plans/36): its own port when this device lets others connect; started with the server.
   const sync = createSync(store, {
     features, isRunning: chatId => engine.isRunning(chatId), version: VERSION,
@@ -601,10 +749,16 @@ export function createApp({ dataRoot, proxy, onShutdown, idleExitMs = 0, edition
   // Image backends of this computer's own, offered beside the usual ones: Codex where the user has it (codex-drawing.mjs).
   const ownBackends = features.codexDrawing ? [createCodexDrawing({ store, proxy: () => isolation.proxy })] : []
   // 抽图历史: the pictures a card's places had before they were drawn again (draw-history.mjs).
+  const avatarThumbs = createAvatarThumbs(store)
   const drawHistory = createDrawHistory(store, { keep: async () => (await media.settings()).drawHistory })
   const media = createMedia(store, { proxy: () => isolation.proxy, askInContext: engine.askInContext, features, ownBackends, history: drawHistory })
   const appearance = createAppearance(store)
   const palettes = createPalettes(store)
+  // 我的主题 (themes.mjs, plans/42).
+  const themes = createThemes(store)
+  // 让 agent 来改 (theme-link.mjs): the theme open in the maker, lent to the player's own agent on this computer.
+  const themeLink = createThemeLink({ guide: () => themeGuide(agentBase()) })
+  const agentBase = () => `http://127.0.0.1:${bound().port}/api/theme-agent`
   // 我的题材包 (genre-packs.mjs, plans/19 第八节 4.3).
   const genrePacks = createGenrePacks(store)
   // What the workshop put in (created below; asked only when a request comes): copies of its regex keep the mark.
@@ -625,11 +779,46 @@ export function createApp({ dataRoot, proxy, onShutdown, idleExitMs = 0, edition
   const looks = createLooks(store, { lookPictures, checks: { checkSkinPut: (cardId, look) => forge.checkSkinPut(cardId, look) } })
   // 插件 (plugins.mjs, plans/19 第八节 5): global scripts with a list of what they may do, a panel and a settings page.
   const plugins = createPlugins(store, {
+    appVersion: VERSION,
     onChanged: () => {
       engine.cardScripts.forgetGlobal()
       tellPages({ kind: 'global-scripts' })
     },
   })
+  // All chat deletion paths (including trials and sync). A pending write checks existence inside
+  // the same owner queue, so it either precedes cleanup or is refused.
+  const deleteChat = store.deleteChat.bind(store)
+  store.deleteChat = async id => {
+    await deleteChat(id)
+    for (const plugin of pluginsOf(await store.getGlobalScripts())) {
+      await frameStorage.plugin(plugin.id, id, { op: 'forgetChat' }, { admin: true }).catch(error => {
+        if (error.status !== 410) console.warn('Plugin storage cleanup failed', error.code ?? error.status)
+      })
+    }
+  }
+  // Each refusal carries `storageCode` (plugin-storage.mjs: conflict, quota, invalid, damaged; here: unavailable,
+  // chat-gone; anything else, a save that failed too: failed), which the answer gives as `code` beside the words (the
+  // server's last catch, below) and the page passes on to the plugin (web/compat.js): the words change with the language.
+  const storageError = (status, message, storageCode) => Object.assign(httpError(status, message), { storageCode })
+  const pluginStorage = async (id, body, admin) => {
+    try {
+      const chat = admin ? null : body?.chat
+      if (admin && !['usage', 'grant', 'export', 'clear'].includes(body?.op)) throw storageError(400, 'Invalid operation', 'invalid')
+      if (!admin && (typeof chat !== 'string' || !/^[\w-]{1,64}$/.test(chat))) throw storageError(400, 'Invalid chat', 'invalid')
+      return await frameStorage.plugin(id, chat, body, { admin, verify: async () => {
+        const plugin = pluginsOf(await store.getGlobalScripts()).find(one => one.id === id)
+        if (!plugin) throw storageError(404, msg`插件不存在`, 'unavailable')
+        if (!admin) {
+          if (!pluginRunnable(plugin)) throw storageError(403, msg`插件当前不可用`, 'unavailable')
+          const exists = await stat(path.join(store.dirs.chats, `${chat}.json`)).catch(() => null)
+          if (!exists?.isFile()) throw storageError(404, msg`对话不存在`, 'chat-gone')
+        }
+      } })
+    } catch (error) {
+      if (error && typeof error === 'object') error.storageCode ??= 'failed'
+      throw error
+    }
+  }
   // A plugin removed (its window, or the workshop's 删除): what its frames kept goes with it (the reviewer's 第 5 条 on
   // 9473618), under plugin:<id> (given from its record when a frame is made: web/plugins.js, card-scripts.js). What
   // they kept before b730d1a under global:<its name> goes too, unless one of the player's own scripts has that name
@@ -639,9 +828,13 @@ export function createApp({ dataRoot, proxy, onShutdown, idleExitMs = 0, edition
   plugins.remove = async id => {
     const plugin = await plugins.get(id).catch(() => null)
     const done = await removePlugin(id)
+    // What this server's player said to its reading aloud on a cloud service (plugin-voice.mjs).
+    await forgetVoice(store, id).catch(() => {})
     const forgot = [`plugin:${id}`]
     const meta = await store.getGlobalScripts().catch(() => null)
-    if (plugin?.name && meta && !meta.helperList.some(item => !item.plugin && item.name === plugin.name)) forgot.push(`global:${plugin.name}`)
+    // Its first name, when it was renamed since (plugins.mjs keptNameOf): what it kept by name is under that one.
+    const named = done.gone?.name ?? plugin?.name
+    if (plugin && named && meta && !meta.helperList.some(item => !item.plugin && item.name === named)) forgot.push(`global:${named}`)
     for (const owner of forgot) await frameStorage.forget(owner).catch(() => {})
     // A script of that name imported later keeps its saves again (frameStorage.again).
     if (forgot.length > 1) frameStorage.again(forgot[1])
@@ -658,7 +851,7 @@ export function createApp({ dataRoot, proxy, onShutdown, idleExitMs = 0, edition
     await sweepInjections(id)
     const { gone: _gone, ...rest } = done
     // The player's own scripts under its name: the page keeps their variables as the server keeps their storage.
-    return { ...rest, forgot, keepScripts: gone?.keep ?? [] }
+    return { ...rest, forgot, keepScripts: gone?.keep ?? [], firstName: gone?.name ?? '' }
   }
 
   // Every chat changed by `edit` (→ whether it changed the chat): each in its own lock (store.withChat, as the engine
@@ -716,7 +909,7 @@ export function createApp({ dataRoot, proxy, onShutdown, idleExitMs = 0, edition
   let galleryExport = null
   // 导出角色卡 → 带上图片和设置 (card-pack.mjs): the zip built for a card, kept to be fetched; and a zip sent to be
   // imported, kept until the import that names it (one of each at a time, let go of when too old).
-  const cardPacks = createCardPacks(store, { rulebooks, regex, look: lookPictures, cgs: cardCgs, images: cardImages, artStyles })
+  const cardPacks = createCardPacks(store, { rulebooks, simbooks, regex, look: lookPictures, cgs: cardCgs, images: cardImages, artStyles })
   let packExport = null
   let packUpload = null
   // 备份与换设备 (backup.mjs): the export ticked (fetched from GET /api/backup/exports/:token, written as it is sent),
@@ -806,6 +999,7 @@ export function createApp({ dataRoot, proxy, onShutdown, idleExitMs = 0, edition
     drawBackdrop: (prompt, signal) => media.drawBackdrop(prompt, signal),
     storeBackdrop: buffer => appearance.storeBackdrop(buffer),
     rulebooks,
+    simbooks,
     writeChatState,
     history: drawHistory,
     lookPictures,
@@ -853,6 +1047,13 @@ export function createApp({ dataRoot, proxy, onShutdown, idleExitMs = 0, edition
   // countdown runs; any request restarts it, and a turn still generating
   // postpones it.
   const presence = new Set()
+  // Only bin/start.mjs opts in. Never accept relaunch arguments from the page.
+  const desktop = features.edition === 'personal' ? boot : null
+  let preparing = false
+  let leaving = false
+  const health = () => ({ ok: true, app: 'agent-tavern', version: VERSION, edition: features.edition, instance })
+  let transfers = 0
+  const restartBusy = () => transfers > 0 || writing() || updater.working() || backup.status().state === 'running' || sync.busy()
   let idleTimer = null
   function armIdle() {
     clearTimeout(idleTimer)
@@ -860,7 +1061,7 @@ export function createApp({ dataRoot, proxy, onShutdown, idleExitMs = 0, edition
     if (!idleExitMs || !onShutdown || presence.size || access.mode === 'lan' || sync.serverPort()) return
     idleTimer = setTimeout(() => {
       if (presence.size) return
-      if (writing() || updater.working()) return armIdle()
+      if (preparing || writing() || updater.working()) return armIdle()
       onShutdown()
     }, idleExitMs)
     idleTimer.unref?.()
@@ -871,6 +1072,26 @@ export function createApp({ dataRoot, proxy, onShutdown, idleExitMs = 0, edition
   function tellPages(change) {
     const line = `data: ${JSON.stringify({ type: 'changed', ...change })}\n\n`
     for (const res of presence) res.write(line)
+  }
+  // 通知 (plans/56 第三节): something a plugin with `system` reads, saved: { chatId, nodeId, revision, eventId, kind }, no
+  // content, once, to the pages (which pass it on only to the frames that should hear it: shared/plugin-notices.js);
+  // the archive and the 记忆簿 to the server's sandbox too, as `compacted` and `memoryChanged` (card-scripts.mjs: only a
+  // plugin's script with `system` hears them). Not kept for a page that is not there.
+  let noticeCount = 0
+  // Each plugin's readings aloud of the last minute (plugin-voice.mjs).
+  const voiceCounter = createVoiceCounter()
+  const SANDBOX_NOTICES = { compaction: 'compacted', memory: 'memoryChanged' }
+  function notice(chat, kind, nodeId = null) {
+    if (!chat?.id) return
+    const said = { chatId: chat.id, nodeId: nodeId ?? activePath(chat).at(-1)?.id ?? null, revision: chat.updatedAt ?? null, eventId: `${Date.now().toString(36)}-${(++noticeCount).toString(36)}`, kind }
+    const line = `data: ${JSON.stringify({ type: 'notice', notice: said })}\n\n`
+    for (const res of presence) res.write(line)
+    const event = SANDBOX_NOTICES[kind]
+    if (event) {
+      store.getCard(chat.cardId).catch(() => null)
+        .then(card => engine.cardScripts.emit(card, chat, event, [said], activePath(chat), 'global'))
+        .catch(() => {})
+    }
   }
   store.onChange(tellPages)
   // 多端同步's news (a sync done, what waits, a device paired): the 多端同步 window and the 设置 badge hear it.
@@ -967,11 +1188,12 @@ export function createApp({ dataRoot, proxy, onShutdown, idleExitMs = 0, edition
    */
   async function frameInfoOf(chat) {
     const [card, settings] = await Promise.all([store.getCard(chat.cardId), store.getSettings()])
-    const [books, { persona }, assets, ui, library] = await Promise.all([booksForCard(store, card, settings), chatPicks(store, chat, card), cardAssets(card), frameUiOf(card), store.listBooks().catch(() => [])])
+    const [books, { persona }, assets, ui, library, cardVars, mirrorAnchors] = await Promise.all([booksForCard(store, card, settings), chatPicks(store, chat, card), cardAssets(card), frameUiOf(card), store.listBooks().catch(() => []), engine.cardScripts.variablesOf(card), engine.cardScripts.anchorsOf(card).catch(() => [])])
     // 卡片界面代码: which version (its address changes with it, so frames keep it cached) and the libraries it uses.
-    const frameUi = ui ? { v: ui.v, libs: ui.libs, idb: ui.idb } : null
+    const frameUi = ui ? { v: ui.v, libs: ui.libs } : null
     // The library's books by name too (library): Tavern Helper reads any imported book by name, used by the chat or not.
-    return { books: { ...bookNames(books, card, settings.globalBookIds ?? [], chat), library: library.map(book => book.name) }, vars: chat.frameVars ?? {}, globalVars: settings.globalVars ?? {}, persona: { description: playerOf(card, persona, chat.names.user).description ?? '' }, avatarKey: avatarKey(chat.cardId), assets, frameUi }
+    // mirrorAnchors: the card's own markup its scripts look for (plans/63, compat.js frameMirror).
+    return { books: { ...bookNames(books, card, settings.globalBookIds ?? [], chat), library: library.map(book => book.name) }, vars: chat.frameVars ?? {}, globalVars: settings.globalVars ?? {}, ...(Object.keys(cardVars).length ? { cardVars } : {}), persona: { description: playerOf(card, persona, chat.names.user).description ?? '' }, avatarKey: avatarKey(chat.cardId), assets, frameUi, ...(mirrorAnchors.length ? { mirrorAnchors } : {}) }
   }
 
   /**
@@ -987,7 +1209,7 @@ export function createApp({ dataRoot, proxy, onShutdown, idleExitMs = 0, edition
       .map(entry => String(entry.content))
     if (!parts.length) return null
     const code = parts.join('\n;\n')
-    return { code, v: createHash('sha256').update(code).digest('hex').slice(0, 16), libs: librariesUsed(code), idb: mayUseIndexedDb(code) }
+    return { code, v: createHash('sha256').update(code).digest('hex').slice(0, 16), libs: librariesUsed(code) }
   }
 
   /** A card's pictures by name for its frames; none when they cannot be read (a frame then finds none). */
@@ -1013,15 +1235,17 @@ export function createApp({ dataRoot, proxy, onShutdown, idleExitMs = 0, edition
     const what = `${args.continueId ? msg`继续生成` : args.userNodeId ? msg`重新生成` : msg`生成回复`} · ${chatId}`
     try {
       const turn = await engine.runTurn(chatId, args, send, { keepCut: true })
-      const { nodeId, cut } = turn
+      const { nodeId, cut, warnings } = turn
       // A reply that stopped partway stays as it is: nothing more is asked of a provider that just went, or of one told to stop.
+      // An incomplete settings save is not a failed generation: the reply is whole and saved, so what follows a
+      // reply (补写变量, 选项, 边玩边整理) follows this one too, and the page is told of the warning with it.
       const chat = cut ? turn.chat : await autoChoices(chatId, await autoFill(chatId, turn.chat, nodeId, send, what), nodeId, send, what)
       const said = cut?.message ? localize(cut.message) : ''
       if (said) await diagnostics.record({ source: 'turn', status: cut.status, message: said, stack: '', model: await turnModel(chatId), detail: cut.detail }).catch(() => {})
       const viewing = span('chat.view')
       const view = chatView(chat)
       viewing({ messages: view.path.length })
-      send({ type: 'done', nodeId, chat: shared ? shareStates(view) : view, ...(cut ? { cut: { stopped: cut.stopped, message: said } } : {}), ...(trace() ? { perf: traceReport() } : {}) })
+      send({ type: 'done', nodeId, chat: shared ? shareStates(view) : view, ...(warnings?.length ? { warnings } : {}), ...(cut ? { cut: { stopped: cut.stopped, message: said } } : {}), ...(trace() ? { perf: traceReport() } : {}) })
       await noteTurn(what, chat, chat.nodes[nodeId]).catch(() => {})
       if (cut) return res.end()
       // 边玩边整理 (长期记忆), on its own once the turn is in: the pages hear when it starts and when it ends.
@@ -1082,6 +1306,20 @@ export function createApp({ dataRoot, proxy, onShutdown, idleExitMs = 0, edition
     const tokens = msg`输入 ${(usage.input ?? 0) + (usage.cacheRead ?? 0) + (usage.cacheWrite ?? 0)}（缓存 ${usage.cacheRead ?? 0}） · 输出 ${usage.output ?? 0}`
     await diagnostics.note({ what, detail: [node.model, seconds, tokens].filter(Boolean).join(' · ') })
     if (node.api?.more) await diagnostics.note({ what, detail: msg`回复写到了输出上限，自动接着写了 ${node.api.more} 次` })
+    if (node.api?.searchDropped) await diagnostics.note({ what, detail: msg`这一轮带着工具，本应用在 Gemini 原生接口上同时启用时优先使用函数工具，联网搜索没有带上` })
+    // 插件请求钩子 (transport-turn.mjs summary): who changed this turn's request or reply, and how.
+    const hooks = node.api?.transport
+    if (hooks) {
+      const parts = [
+        hooks.changed?.length ? msg`改了请求：${hooks.changed.join('、')}` : '',
+        hooks.system ? msg`系统提示被插件改过（提示词缓存会失效）` : '',
+        hooks.history ? msg`历史被插件改过（提示词缓存会失效）` : '',
+        hooks.replace ? msg`流式替换 ${hooks.replace} 条` : '',
+        hooks.after?.length ? msg`回复被改过：${hooks.after.join('、')}` : '',
+        ...(hooks.rescues ?? []).map(one => msg`「${one.plugin}」补救断掉的回复（${one.kind}，${one.action === 'retry' ? msg`重发` : msg`续写`}，第 ${one.round} 次）`),
+      ].filter(Boolean)
+      await diagnostics.note({ what, detail: msg`插件请求钩子（${(hooks.plugins ?? []).join('、')}）：${parts.join('；') || msg`没有改动`}` })
+    }
     if (node.api?.truncated === 'stopped') await diagnostics.note({ what, detail: msg`已停止，写好的部分留下了` })
     else if (node.api?.truncated === 'broken') await diagnostics.note({ level: 'warn', what, detail: msg`回复写到中途断了，写好的部分留下了` })
     else if (node.api?.truncated === 'timeout') await diagnostics.note({ level: 'warn', what, detail: msg`上游写到中途停住，应用等到超时断开了，写好的部分留下了` })
@@ -1093,6 +1331,11 @@ export function createApp({ dataRoot, proxy, onShutdown, idleExitMs = 0, edition
     else if (await engine.missesUpdate(chat, node)) await diagnostics.note({ level: 'warn', what, detail: node.updateUnread ? msg`这张 MVU 卡的回复写了变量更新块，但一条也读不出来，状态没跟着这一轮变（回复下方有「补写变量」）` : msg`这张 MVU 卡的回复没写变量更新块（<UpdateVariable>），状态没跟着这一轮变（回复下方有「补写变量」）` })
     if (node.timing?.gapMs >= 8000) await diagnostics.note({ what, detail: msg`写的中途，上游最长有 ${Math.round(node.timing.gapMs / 1000)} 秒没有发来内容` })
     if (node.templateErrors?.length) await diagnostics.note({ level: 'warn', what, detail: msg`回复里的 EJS 模板出错：${node.templateErrors.map(String).join(' / ').slice(0, 400)}` })
+    // What went to the model is kept on the player's message: noted with its first reply, not again for each other one.
+    const asked = chat.nodes[node.parent]
+    if (asked?.templateErrors?.length && asked.role === 'user' && Object.values(chat.nodes).filter(other => other.parent === asked.id).length === 1) {
+      await diagnostics.note({ level: 'warn', what, detail: msg`发给模型的内容里有 EJS 模板出错：${asked.templateErrors.map(String).join(' / ').slice(0, 400)}` })
+    }
   }
 
   /** The model a chat's turns go to, as the model menu names it. */
@@ -1184,7 +1427,7 @@ export function createApp({ dataRoot, proxy, onShutdown, idleExitMs = 0, edition
   async function ownBookCopy(cardId, name = '') {
     const card = await store.getCard(cardId)
     if (!card.book) throw httpError(404, msg`这张卡没有自带世界书`)
-    const raw = rawOfPicture(card.hasAvatar ? await readFile(store.avatarPath(cardId)).catch(() => null) : null)
+    const raw = await cardRaw(store, card)
     const data = raw?.data && typeof raw.data === 'object' ? raw.data : raw
     return standaloneBook(card.book, data?.character_book ?? null, { name: typeof name === 'string' ? name : '' })
   }
@@ -1199,8 +1442,8 @@ export function createApp({ dataRoot, proxy, onShutdown, idleExitMs = 0, edition
 
   /** A card as it leaves the app: its rule book, kept beside it, goes along. */
   async function withRulebook(card) {
-    const game = await rulebooks.portable(card.id)
-    return game ? { ...card, game } : card
+    const [game, sim] = await Promise.all([rulebooks.portable(card.id), simbooks.portable(card.id)])
+    return { ...card, ...(game ? { game } : {}), ...(sim ? { sim } : {}) }
   }
 
   /** 开场页的图 (a JPEG) written beside a saved card, which says when (save the card after). */
@@ -1219,7 +1462,7 @@ export function createApp({ dataRoot, proxy, onShutdown, idleExitMs = 0, edition
    * workshop's when its list cannot be read (the reviewer's 9 on 51e5c05). A file read in never carries the mark.
    */
   async function importCard(body, pack = null, { workshop = false } = {}) {
-    const { card, avatar, raw = null, game = null, coverArt = null } = readCardUpload(body, pack?.card)
+    const { card, avatar, raw = null, game = null, sim = null, coverArt = null } = readCardUpload(body, pack?.card)
     // The file it came from, by SHA-256, and the card as it was then: 工坊 says when that is a version it reviewed
     // (and stops saying so once the card is changed here). Not for a card out of a zip.
     const fileSha256 = !pack && typeof body.data === 'string' ? createHash('sha256').update(Buffer.from(body.data, 'base64')).digest('hex') : null
@@ -1241,15 +1484,18 @@ export function createApp({ dataRoot, proxy, onShutdown, idleExitMs = 0, edition
         const before = await readFile(store.avatarPath(old.id)).catch(() => null)
         try {
           // This app's own export carries no SillyTavern JSON: the old picture's stays the base, as exports read it.
-          picture = before ? writeCardPng(before, sillyTavernCard(card, raw ?? rawOfPicture(before))) : null
+          picture = before ? writeCardPng(before, sillyTavernCard(card, raw ?? (await cardRaw(store, old, before)))) : null
         } catch {
           picture = null // not a PNG (a picture set by hand): kept as it is
         }
       }
       stamp(card)
       await store.saveCard(card, picture)
+      // A file without a picture whose card has none either: the JSON stays beside it, for its exports (cardRaw).
+      if (raw || avatar) await keepCardSource(store, card.id, raw, { picture: Boolean(avatar) || Boolean(picture) })
       if (raw) await cardScriptsFor(store).remember(card.id, raw)
       await rulebooks.arrive(card.id, game)
+      await simbooks.arrive(card.id, sim)
       return { ...cardSummary(card), updated: old.name }
     }
     card.hasAvatar = Boolean(avatar)
@@ -1262,6 +1508,8 @@ export function createApp({ dataRoot, proxy, onShutdown, idleExitMs = 0, edition
     delete card.coverArt
     stamp(card)
     await store.saveCard(card, avatar)
+    // A card from a JSON file has no picture to keep that file in: it is kept beside the card (cardRaw).
+    if (raw && !avatar) await keepCardSource(store, card.id, raw)
     // 开场页的图: the file's own, else the older version's.
     if (coverArt) await writeCoverArt(card, coverArt)
     else if (previous?.coverArt && (await copyFile(store.coverArtPath(previous.id), store.coverArtPath(card.id)).then(() => true, () => false))) card.coverArt = Date.now()
@@ -1275,12 +1523,16 @@ export function createApp({ dataRoot, proxy, onShutdown, idleExitMs = 0, edition
       await cardImages.inherit(previous.id, card.id)
       await artStyles.inherit(previous.id, card.id)
       await rulebooks.inherit(previous.id, card.id)
+      await simbooks.inherit(previous.id, card.id)
       await music.inherit(previous.id, card.id)
       await rulebooks.arrive(card.id, game)
+      await simbooks.arrive(card.id, sim)
       await picks.inheritCard(previous.id, card.id)
+      await store.updateSettings(current => (current.cardPresets[previous.id] && !current.cardPresets[card.id] ? { cardPresets: { ...current.cardPresets, [card.id]: current.cardPresets[previous.id] } } : {}))
       return { ...cardSummary(card), inherited: previous.name }
     }
     await rulebooks.arrive(card.id, game)
+    await simbooks.arrive(card.id, sim)
     return cardSummary(card)
   }
 
@@ -1312,11 +1564,14 @@ export function createApp({ dataRoot, proxy, onShutdown, idleExitMs = 0, edition
     const kept = await store.getCard(cardId)
     const card = withRules ? await withRulebook(kept) : kept
     const picture = card.hasAvatar ? await readFile(store.avatarPath(cardId)).catch(() => null) : null
-    const raw = rawOfPicture(picture)
+    const raw = await cardRaw(store, card, picture)
     const written = sillyTavernCard(forSillyTavern(card, raw), raw)
     if (!withRules) {
       const own = (written.data ?? written).extensions?.cicatavern
-      if (own) delete own.game
+      if (own) {
+        delete own.game
+        delete own.sim
+      }
     }
     try {
       if (picture) return { name: 'card.png', data: writeCardPng(picture, written) }
@@ -1346,6 +1601,7 @@ export function createApp({ dataRoot, proxy, onShutdown, idleExitMs = 0, edition
     // 正则集 attached to it stay, for the other cards or later; so do the personas and styles it picked.
     await regex.dropCard(id)
     await picks.dropCard(id)
+    await store.updateSettings(current => (id in current.cardPresets ? { cardPresets: Object.fromEntries(Object.entries(current.cardPresets).filter(([card]) => card !== id)) } : {}))
     // What its frames kept (frame-storage.mjs).
     await frameStorage.forget(id).catch(() => {})
     return { ok: true }
@@ -1367,6 +1623,32 @@ export function createApp({ dataRoot, proxy, onShutdown, idleExitMs = 0, edition
     return { ok: true, detached }
   }
 
+  /**
+   * 预设快照: the preset as it is now, kept as a new preset of the player's own under `wanted` (snapshotName). A
+   * built-in preset's (`basic`, `vn`) is its options and edits out of the settings; the preset itself is not touched.
+   */
+  async function takeSnapshot(id, wanted) {
+    const [settings, list] = await Promise.all([store.getSettings(), store.listPresets()])
+    const stock = id === BASIC_ID || id === VN_ID
+    const source = stock ? builtinPreset(settings, id) : await store.getPreset(id)
+    const name = snapshotName(wanted, source.name, ['基础预设', '视觉小说预设', msg`基础预设`, msg`视觉小说预设`, ...list.map(p => p.name)])
+    if (stock || isCopyRecord(source)) return store.savePreset(builtinCopyRecord(source, name))
+    // What its regex from the workshop does is known as the workshop's before there is a second preset with it.
+    await workshopRegexNow().catch(() => null)
+    const print = (await workshop.localIds().catch(() => ({}))).preset?.get(id) ?? ''
+    const scripts = source.helperSaved ? await store.getPresetScripts(id) : []
+    const copy = snapshotPreset(source, scripts, name, typeof print === 'string' ? print : '')
+    if (scripts.length) {
+      withPresetScripts(copy, scripts)
+      // Each script on or off as in the preset it was taken from.
+      copy.helperList.forEach((item, i) => {
+        if (typeof source.helperList?.[i]?.on === 'boolean') item.on = source.helperList[i].on
+      })
+    }
+    await store.savePresetScripts(copy.id, scripts)
+    return store.savePreset(copy)
+  }
+
   async function removePreset(id) {
     // What a preset from the workshop's regex does is kept before it goes, so a script cannot take it in as a chat's own
     // after (第十次复核 Y4, as a 正则集's: regex.mjs beforeDelete).
@@ -1378,6 +1660,8 @@ export function createApp({ dataRoot, proxy, onShutdown, idleExitMs = 0, edition
     await forge.dropTalk('regex', `preset-${id}`)
     const settings = await store.getSettings()
     if (settings.presetId === id) await store.saveSettings({ presetId: '' })
+    // The cards whose new chats used it go back to the default.
+    if (Object.values(settings.cardPresets).includes(id)) await store.updateSettings(current => ({ cardPresets: Object.fromEntries(Object.entries(current.cardPresets).filter(([, preset]) => preset !== id)) }))
     return { ok: true }
   }
 
@@ -1435,7 +1719,7 @@ export function createApp({ dataRoot, proxy, onShutdown, idleExitMs = 0, edition
     // 装的次数和喜欢: the anonymous count after an install, the daily numbers to show.
     report: ids => workshopBackend.installs(ids),
     stats: kind => workshopBackend.stats(kind),
-    local: createLocal({ store, regex, picks, palettes, looks, genrePacks, plugins, importCard: body => importCard(body, null, { workshop: true }), importPack: importPackCard, packCardJson, restorePack: (cardId, pack, options) => cardPacks.restore(cardId, pack, options), importBook: importBookJson, importPreset: importPresetJson, removeCard, removeBook, removePreset }),
+    local: createLocal({ store, regex, picks, palettes, themes, looks, genrePacks, plugins, importCard: body => importCard(body, null, { workshop: true }), importPack: importPackCard, packCardJson, restorePack: (cardId, pack, options) => cardPacks.restore(cardId, pack, options), importBook: importBookJson, importPreset: importPresetJson, removeCard, removeBook, removePreset }),
   })
   // A card from 深渊区 while it is not open, or 18+ with 成人内容 off: its scripts held on the server too.
   // Only a card from the workshop can be held; one of them whose state cannot be read is held (isHeld). The workshop's
@@ -1464,11 +1748,12 @@ export function createApp({ dataRoot, proxy, onShutdown, idleExitMs = 0, edition
    * A 文件包 from the workshop (checked against its files.json already): the card and what it brought. `data`: its
    * bytes, or the downloaded file on disk (read entry by entry: workshop/zip-source.mjs).
    */
-  async function importPackCard(data, replace = null, workshopPrint = '') {
+  // `workshop`: put in from the workshop (its code held as such); false for one read in as the player's own file would be.
+  async function importPackCard(data, replace = null, workshopPrint = '', { workshop = true } = {}) {
     // A workshop 文件包: its names must be read as written (strict), as its files.json was checked by them.
     const pack = await cardPacks.read(isDiskFile(data) ? data : Buffer.from(data), { strict: true })
     try {
-      const saved = await importCard({ filename: pack.card.filename, ...(replace ? { replace } : {}) }, { card: pack.card }, { workshop: true })
+      const saved = await importCard({ filename: pack.card.filename, ...(replace ? { replace } : {}) }, { card: pack.card }, { workshop })
       // Its 正则集 are the workshop file's (第七次复核 U3).
       await cardPacks.restore(saved.id, pack, { workshopPrint })
       return saved
@@ -1528,7 +1813,8 @@ export function createApp({ dataRoot, proxy, onShutdown, idleExitMs = 0, edition
     return { record, mod, changes, notes, bytes, empty: emptyMod(mod) }
   }
 
-  async function publishFileOf(type, id, { parts = [], leave = [] } = {}) {
+  // `anyCode`: to keep a copy of, not to send: a 内容包 with a script in it too.
+  async function publishFileOf(type, id, { parts = [], leave = [], anyCode = false } = {}) {
     if (type === 'mod') {
       const draft = await modDraft(id, { parts, leave })
       return { name: 'mod.cicamod', data: draft.bytes, raw: modAsCard(cleanMod(draft.mod)), draft }
@@ -1558,6 +1844,7 @@ export function createApp({ dataRoot, proxy, onShutdown, idleExitMs = 0, edition
       if (!item) throw httpError(404, msg`没有这个文风`)
       json = stStyles([item])
     } else if (type === 'palette') json = await palettes.fileOf(id)
+    else if (type === 'theme') json = await themes.fileOf(id)
     else if (type === 'look') json = await looks.fileOf(id)
     else if (type === 'genre') json = await genrePacks.fileOf(id)
     else if (type === 'plugin') {
@@ -1565,7 +1852,7 @@ export function createApp({ dataRoot, proxy, onShutdown, idleExitMs = 0, edition
       const file = await plugins.fileOf(id)
       return { name: 'plugin.json', data: Buffer.from(JSON.stringify(file, null, 2), 'utf8'), plugin: file }
     } else throw httpError(400, msg`不认识的类型`)
-    if (runsCode(scriptSigns(type, json))) throw httpError(400, msg`带脚本的内容包暂时不能发布到工坊`)
+    if (!anyCode && runsCode(scriptSigns(type, json))) throw httpError(400, msg`带脚本的内容包暂时不能发布到工坊`)
     return { name: `${type}.json`, data: Buffer.from(JSON.stringify(json, null, 2), 'utf8') }
   }
   async function publishLabelOf(type, id) {
@@ -1574,6 +1861,7 @@ export function createApp({ dataRoot, proxy, onShutdown, idleExitMs = 0, edition
     if (type === 'worldbook') return (await store.getBook(id)).name
     if (type === 'regex') return (await store.getRegexSets()).find(one => one.id === id)?.name ?? ''
     if (type === 'palette') return (await palettes.get(id)).name
+    if (type === 'theme') return (await themes.get(id)).name
     if (type === 'look') return (await looks.get(id)).name
     if (type === 'genre') return (await genrePacks.get(id)).name
     if (type === 'plugin') return (await plugins.get(id)).name
@@ -1602,13 +1890,102 @@ export function createApp({ dataRoot, proxy, onShutdown, idleExitMs = 0, edition
     labelOf: publishLabelOf,
     cachedPictures: id => workshop.cachedPictures(id),
     listedInfo: id => workshop.listedInfo(id),
+    listing: id => workshop.officialListing(id),
+    hintOf: async (type, id) => {
+      if (type !== 'plugin') return null
+      const { release, fileVersion } = await plugins.get(id)
+      return { version: release?.version ?? fileVersion, changes: release?.changes }
+    },
     async checkOf(cardId) {
       const card = await store.getCard(cardId)
       return checkCard(card, { helpers: await helpersOf(store, card) })
     },
   })
+  // 共同更新 (plans/19 第五节): the things here as the player's own (not marked as from the workshop), for an update
+  // someone handed in to be tried beside them, or adopted over the author's own.
+  const ownLocal = createLocal({ store, regex, picks, palettes, themes, looks, genrePacks, plugins, importCard: body => importCard(body), importPack: (data, replace, print) => importPackCard(data, replace, print, { workshop: false }), packCardJson, importBook: importBookJson, importPreset: importPresetJson, removeCard, removeBook, removePreset })
+  /**
+   * 装到本机看看: an update someone handed in, put in as something new and unreviewed, as a file read in by hand is: a
+   * card's code asks to be trusted when it first runs, a plugin comes in switched off. A card goes in a group of its own
+   * and carries the words as a tag (its name is the character's, so stays); the rest are named with them.
+   */
+  async function tryProposalFile({ type, data, fileName, label, by }) {
+    const mark = msg`来自 @${by || '?'} 的提交（未审核）`
+    if (type === 'plugin') {
+      const saved = await plugins.importJson(data.toString('utf8'), label)
+      return { localId: saved.id, label: saved.name }
+    }
+    if (type === 'card') {
+      const saved = /\.cicapack$/i.test(fileName) ? await importPackCard(data, null, '', { workshop: false }) : await importCard({ filename: fileName, data: data.toString('base64') })
+      const card = await store.getCard(saved.id)
+      await store.saveCard({ ...card, group: mark.slice(0, 40), tags: [...new Set([...(card.tags ?? []), mark])].slice(0, 20) })
+      return { localId: card.id, label: `${card.name} · ${mark}` }
+    }
+    return ownLocal.put(type, data, { name: label, fileName })
+  }
+  /** 采纳: the update put over the author's own thing (a plugin switched off: its code is someone else's), or in as new. */
+  async function putAdopted(type, data, { replace = null, name = '', fileName = '' } = {}) {
+    if (type === 'plugin') {
+      const saved = plugins.put(JSON.parse(data.toString('utf8').replace(/^\uFEFF/, '')), { name, replace, from: 'file', unreviewed: true, off: true })
+      const record = await saved
+      return { localId: record.id, label: record.name }
+    }
+    return ownLocal.put(type, data, { name, fileName, replace })
+  }
+  const proposals = createProposals({ root: store.dirs.root, backend: workshopBackend, fileOf: publishFileOf, listedFile: id => workshop.listedFile(id), tryFile: tryProposalFile, putLocal: putAdopted, publisher, existsOf: publishExists, backupOf: keptBefore })
+  /**
+   * 选文件更新 (file-updates.mjs): a file put in as the player's own, as its own window or 导入 puts it, over `replace` when
+   * there is one. Their own file, not someone else's code: a plugin is switched off only when it can do more.
+   */
+  async function putFile(type, file, replace) {
+    if (type === 'plugin') {
+      const saved = await pluginImport({ ...file, replace })
+      return { localId: saved.id, label: saved.name, turnedOff: saved.turnedOff === true }
+    }
+    if (type === 'card') {
+      const saved = await takeCard({ ...file, ...(replace ? { replace } : {}) })
+      return { localId: saved.id, label: saved.name }
+    }
+    const { filename, buffer } = decodeUpload(file)
+    return ownLocal.put(type, buffer, { name: filename.replace(/\.[^.]*$/, ''), fileName: filename, replace })
+  }
+  /** What such a file is called, and what a plugin in it can do more than the one it would replace. */
+  async function lookAtFile(type, file, replace) {
+    if (type === 'plugin') {
+      const { name, matches, problems } = await pluginImport({ ...file, check: true, replace })
+      return { name, more: matches.find(one => one.id === replace)?.more ?? null, ...(problems ? { problems } : {}) }
+    }
+    if (type !== 'card') return { name: String(file.filename).replace(/\.[^.]*$/, '') }
+    const pack = uploadedPack(file)
+    if (pack?.kind === 'bundle') throw httpError(400, msg`这是整合包，里面不止一张卡：从左上角的「导入」导进来，再发布那张卡`)
+    return { name: readCardUpload(file, pack?.card).card.name }
+  }
+  /**
+   * What a thing here was, kept before a file goes over it (选文件更新, 采纳): its file. A card a 文件包 or CharX goes over:
+   * a zip as 导出 makes it, with the parts of it the new one brings (what it may write over: pictures, settings…).
+   * `incoming`: the upload ({ filename, data } | { pack }) or the file ({ name, data }).
+   */
+  async function keptBefore(type, id, incoming) {
+    if (type !== 'card') return publishFileOf(type, id, { anyCode: true })
+    const pack = incoming?.pack ? uploadedPack(incoming) : /\.cicapack$/i.test(String(incoming?.name ?? '')) ? await cardPacks.read(Buffer.from(incoming.data)) : null
+    if (!pack || pack.kind === 'bundle') return packedCardFile(id)
+    const brings = pack.kind === 'charx' ? ['roster', 'sprites', 'scenes', 'cgs'] : pack.manifest?.parts ?? []
+    try {
+      const built = await cardPacks.build(id, brings, withRules => packedCardFile(id, withRules))
+      return { name: 'card.zip', data: Buffer.concat(built.parts) }
+    } catch (error) {
+      throw error.status === 413 ? httpError(413, msg`这张卡会被换掉的素材超过 500MB，留不了备份：没有动。先导出一份留着，或者在卡里删掉用不着的图片`) : error
+    }
+  }
+  const fromFile = createFileUpdates({
+    root: store.dirs.root, publisher, existsOf: publishExists, labelOf: publishLabelOf, put: putFile, look: lookAtFile, backupOf: keptBefore,
+  })
   // 只导出文件: the last one made, fetched once by the page (a pack may be large).
   let submissionExport = null
+  function rememberExport(made) {
+    submissionExport = { token: newId(), ...made, at: Date.now() }
+    return { path: `/api/workshop/exports/${submissionExport.token}`, name: made.name, size: made.data.length, item: made.item }
+  }
   /** My account as the page shows it: logged in or not, the identity, the author key here (never its private half). */
   async function accountView() {
     return { ...(await workshopBackend.status()), key: await authorKey.status() }
@@ -1671,123 +2048,123 @@ export function createApp({ dataRoot, proxy, onShutdown, idleExitMs = 0, edition
     return workshop.catalog()
   }
 
+  /** 导入角色卡: a card's file ({ filename, data }) or an uploaded zip ({ pack }), over `replace` or as a new one. */
+  async function takeCard(body) {
+    const pack = uploadedPack(body)
+    if (pack?.kind === 'bundle') throw httpError(400, msg`这个压缩包要在导入窗口里选好再导入`)
+    const saved = await importCard(body, pack)
+    if (!pack) return saved
+    // What the zip brought beside the card: pictures, 正则集, settings (a CharX: its 表情 and backgrounds).
+    const arrived = pack.kind === 'charx' ? await bundles.restoreCharx(saved.id, pack) : await cardPacks.restore(saved.id, pack)
+    clearTimeout(packUpload?.timer)
+    packUpload = null
+    return { ...cardSummary(await store.getCard(saved.id)), ...(saved.updated ? { updated: saved.updated } : {}), ...(saved.inherited ? { inherited: saved.inherited } : {}), arrived }
+  }
+
+  async function pluginImport(body) {
+    const { filename, buffer } = decodeUpload(body)
+    const saved = await plugins.importJson(buffer.toString('utf8'), undefined, { fileName: filename, capacity: body?.capacity === true, check: body?.check === true, replace: typeof body?.replace === 'string' && body.replace ? body.replace : null, published: await publisher.slugs('plugin').catch(() => new Map()) })
+    // Switched off by what it can do more: what the old one injected goes, as when the player switches it off.
+    if (saved.turnedOff) await sweepInjections(saved.id)
+    return saved.id ? (await withPublished([saved]))[0] : saved
+  }
+  /** Each plugin with what it was last published as from here: `published` { itemId, version } (its 发布更新…). */
+  async function withPublished(list) {
+    return Promise.all(list.map(async plugin => {
+      const record = plugin.from === 'file' ? await publisher.recordOf('plugin', plugin.id).catch(() => null) : null
+      return record ? { ...plugin, published: { itemId: record.itemId, version: record.version } } : plugin
+    }))
+  }
+
   const routes = [
     ...genreRoutes(genrePacks),
     // ─── 插件 (plugins.mjs): global scripts with a list of what they may do ───
-    ['GET', /^\/api\/plugins$/, async () => (await withPluginPrints({ plugins: await plugins.list() })).plugins],
+    ['GET', /^\/api\/plugins$/, async () => {
+      const list = await plugins.list()
+      const grants = grantsNow(await transportGrants(store), list)
+      // transportGrant: what was said here to its request hooks as it is now (transport-grants.mjs; not synced).
+      return (await withPublished((await withPluginPrints({ plugins: list })).plugins)).map(plugin => ({ ...plugin, transportGrant: grants[plugin.id] ?? null }))
+    }],
+    // 插件请求钩子 (plans/53): the plugins on that change requests and replies and have not been answered on this device
+    // (the page asks before a turn goes out), and the answers.
+    ['GET', /^\/api\/plugins\/transport$/, async () => {
+      const list = await plugins.list()
+      const grants = grantsNow(await transportGrants(store), list)
+      const ask = list.filter(plugin => pluginRunnable(plugin) && plugin.uses.includes('transport') && !grants[plugin.id]).map(({ id, name }) => ({ id, name }))
+      return { grants, ask }
+    }],
+    ['PUT', /^\/api\/plugins\/([\w-]+)\/transport$/, async ([id], body) => {
+      const plugin = await plugins.get(id)
+      const decision = ['allow', 'deny'].includes(body?.decision) ? body.decision : null
+      await decideTransport(store, decision ? plugin : plugin.id, decision)
+      return { grants: grantsNow(await transportGrants(store), await plugins.list()) }
+    }],
     // 从文件安装: a plugin file the player has ({ filename, data }); it comes in switched off, marked 未审核.
-    // check: whether one of its name came from a file (asked first: replace it, or another copy); replace: that one's id.
-    ['POST', /^\/api\/plugins\/import$/, (_, body) => plugins.importJson(decodeUpload(body).buffer.toString('utf8'), undefined, { check: body?.check === true, replace: typeof body?.replace === 'string' ? body.replace : null })],
+    // check: which plugins from files it may be a new version of (asked first: replace one, or another copy); replace: that
+    // one's id, taken as the match with check (从文件更新…). undo: what a replacement put away comes back (its `backup`).
+    ['POST', /^\/api\/plugins\/import$/, (_, body) => pluginImport(body)],
+    ['POST', /^\/api\/plugins\/([\w-]+)\/undo$/, async ([id], body) => {
+      const back = await plugins.undo(id, body?.backup)
+      if (!back.on) await sweepInjections(id)
+      return back
+    }],
+    ['POST', /^\/api\/plugins\/([\w-]+)\/storage$/, ([id], body) => pluginStorage(id, body, false)],
+    // 朗读 (CicaTavern.voice, plans/56 第五节): may this plugin read `text` aloud now, on `service` (the page found which
+    // the player's voice uses)? Declared `audio`; at most VOICE_LIMITS a time and a minute, counted here; a cloud
+    // service asked about once (→ { ask: true }: the page asks, then PUT …/voice-grant). → { ok: true } and counted.
+    ['POST', /^\/api\/plugins\/([\w-]+)\/voice$/, async ([id], body) => {
+      const plugin = pluginsOf(await store.getGlobalScripts()).find(one => one.id === id)
+      if (!plugin) throw httpError(404, msg`插件不存在`)
+      if (!pluginRunnable(plugin)) throw httpError(403, msg`插件当前不可用`)
+      if (!plugin.uses.includes('audio')) throw httpError(403, msg`插件「${plugin.name}」没有声明「${abilityName('audio')}」，没有读`)
+      const text = typeof body?.text === 'string' ? body.text.trim() : ''
+      if (!text) throw httpError(400, msg`没有要读的字`)
+      if ([...text].length > VOICE_LIMITS.chars) throw httpError(400, msg`插件一次最多读 ${VOICE_LIMITS.chars} 个字`)
+      const service = String(body?.service ?? '')
+      if (!/^\w{1,20}$/.test(service)) throw httpError(400, 'Invalid service')
+      const decision = voiceGrantOf(await voiceGrants(store), plugin, service)
+      if (decision === null) return { ask: true }
+      if (decision === 'deny') throw httpError(403, msg`没有允许插件「${plugin.name}」用这个朗读服务`)
+      if (!voiceCounter.take(id)) throw httpError(429, msg`插件「${plugin.name}」一分钟内最多朗读 ${VOICE_LIMITS.perMinute} 次`)
+      return { ok: true }
+    }],
+    ['PUT', /^\/api\/plugins\/([\w-]+)\/voice-grant$/, async ([id], body) => {
+      const plugin = pluginsOf(await store.getGlobalScripts()).find(one => one.id === id)
+      if (!plugin) throw httpError(404, msg`插件不存在`)
+      const service = String(body?.service ?? '')
+      if (!/^\w{1,20}$/.test(service)) throw httpError(400, 'Invalid service')
+      await decideVoice(store, plugin, service, body?.decision === 'allow' ? 'allow' : body?.decision === 'deny' ? 'deny' : null)
+      return { ok: true }
+    }],
+    // 读剧情存档和记忆簿 (plans/56 第二节): a plugin's frame reads what the app keeps of the open chat. Checked again
+    // here each time: the plugin on, with `system`; the chat's active path (plugin-reads.mjs).
+    ['POST', /^\/api\/plugins\/([\w-]+)\/read$/, async ([id], body) => {
+      const plugin = pluginsOf(await store.getGlobalScripts()).find(one => one.id === id)
+      if (!plugin) throw httpError(404, msg`插件不存在`)
+      if (!pluginRunnable(plugin)) throw httpError(403, msg`插件当前不可用`)
+      if (!plugin.uses.includes('system')) throw httpError(403, msg`插件「${plugin.name}」没有声明「${abilityName('system')}」，没有读`)
+      const chatId = String(body?.chat ?? '')
+      if (!/^[\w-]{1,64}$/.test(chatId)) throw httpError(400, 'Invalid chat')
+      const chat = await store.getChat(chatId)
+      const settings = await store.getSettings()
+      const what = String(body?.what ?? '')
+      const learned = what === 'usage' ? await store.getModelContext() : {}
+      return { value: readOf(what, activePath(chat), { ref: chat.model || settings.model, settings, learned, kind: body?.kind ?? null, since: Number.isInteger(body?.since) ? body.since : null }) }
+    }],
+    ['POST', /^\/api\/plugins\/([\w-]+)\/storage-manage$/, ([id], body) => pluginStorage(id, body, true)],
     // Its switch ({ on, knowingly }: one marked malicious goes on only knowingly).
     ['PUT', /^\/api\/plugins\/([\w-]+)$/, ([id], body) => plugins.setOn(id, body?.on === true, { knowingly: body?.knowingly === true })],
     ['DELETE', /^\/api\/plugins\/([\w-]+)$/, ([id]) => plugins.remove(id)],
     // One of its pages (its panel, its settings page) as HTML, for the page to put in a frame of the plugin's own.
     ['GET', /^\/api\/plugins\/([\w-]+)\/pages\/(panel|settings)$/, async ([id, which]) => ({ html: await plugins.page(id, which) })],
-    ['GET', /^\/api\/plugins\/([\w-]+)\/file$/, ([id]) => plugins.fileOf(id)],
-    // 工坊 (plans/19 M1). Nothing connects before POST /api/workshop/agree.
-    // With the 创作者工具包's links for the 发布 page (none while its place is not set; a test passes workshop.creatorKit).
-    ['GET', /^\/api\/workshop$/, async () => ({ ...(await workshop.status()), creatorKit: creatorKitLinks(workshopOptions.creatorKit ?? CREATOR_KIT) })],
-    ['POST', /^\/api\/workshop\/agree$/, (_, body) => workshop.agree({ show15: body?.show15, report: typeof body?.report === 'boolean' ? body.report : undefined })],
-    ['PUT', /^\/api\/workshop\/settings$/, (_, body) => workshop.settings({ show15: body?.show15, checkAtStart: body?.checkAtStart, adult: typeof body?.adult === 'boolean' ? body.adult : undefined, adultConfirmed: body?.adultConfirmed === true, abyss: typeof body?.abyss === 'boolean' ? body.abyss : undefined, abyssConfirmed: body?.abyssConfirmed === true, blur18: typeof body?.blur18 === 'boolean' ? body.blur18 : undefined, report: typeof body?.report === 'boolean' ? body.report : undefined })],
-    // 第三方源 (plans/19 第九节): look at a link first (the confirmation page), then add; remove.
-    ['POST', /^\/api\/workshop\/sources\/inspect$/, (_, body) => workshop.inspectSource(body?.link)],
-    ['POST', /^\/api\/workshop\/sources$/, (_, body) => workshop.addSource(body?.link, { adultConfirmed: body?.adultConfirmed === true, print: typeof body?.print === 'string' ? body.print : null })],
-    ['DELETE', /^\/api\/workshop\/sources\/([\w.-]+)$/, ([id]) => workshop.removeSource(id)],
-    // 喜欢 (第十二节 6): logged in, the official sources' items only.
-    // Only what the player sees now (none in 深渊区 while it is not open: the reviewer's 第 7 条 on 9473618).
-    ['GET', /^\/api\/workshop\/likes$/, async () => {
-      if (!(await workshopBackend.status()).loggedIn) return { items: [] }
-      // The ids only: nothing else the backend says passes through (the reviewer's L7 on 153d2cf).
-      return { items: await workshop.seenIds((await workshopBackend.likes())?.items) }
+    ['GET', /^\/api\/plugins\/([\w-]+)\/file$/, async ([id]) => {
+      const record = await publisher.recordOf('plugin', id).catch(() => null)
+      return plugins.exportOf(id, record ? { slug: record.itemId.split('.').slice(1).join('.'), version: record.version } : null)
     }],
-    ['PUT', /^\/api\/workshop\/likes\/([\w.-]+)$/, async ([id]) => {
-      if (!workshop.officialKindOf(id)) throw httpError(400, msg`第三方源的条目没有喜欢`)
-      // One the player does not see now: as one not there.
-      if (!(await workshop.officialSeen(id))) throw httpError(400, msg`第三方源的条目没有喜欢`)
-      return workshopBackend.like(id)
-    }],
-    ['DELETE', /^\/api\/workshop\/likes\/([\w.-]+)$/, ([id]) => workshopBackend.unlike(id)],
-    // 评论和社区 (plans/19 第十三节, M5): the official sources' items only; an 18+ item's only with 成人内容 on.
-    // An item in 深渊区 only with that open too.
-    // ?sort=new: newest first (评论区排序, plans/19 第十节); else 有用 first, as the backend does by default.
-    ['GET', /^\/api\/workshop\/items\/([\w.-]+)\/comments$/, async ([id], _, url) => {
-      const seen = await workshop.officialSeen(id)
-      if (!seen) return { comments: [], count: 0, none: true }
-      return workshopBackend.comments(id, seen.kind === 'adult', url.searchParams.get('sort') === 'new' ? 'new' : '')
-    }],
-    // 最近回复 (plans/19 第十节): each item's last visible comment time, for the items the player sees (only their ids go to
-    // the backend, 500 at a time). Not reached: an error, and the page leaves that sort out.
-    ['GET', /^\/api\/workshop\/last-comments$/, async () => {
-      const ids = await workshop.shownOfficialIds()
-      const items = {}
-      for (let i = 0; i < ids.length; i += 500) Object.assign(items, (await workshopBackend.lastComments(ids.slice(i, i + 500)))?.items ?? {})
-      const asked = new Set(ids)
-      return { items: Object.fromEntries(Object.entries(items).filter(([id, at]) => asked.has(id) && typeof at === 'string')) }
-    }],
-    // 创作者等级、成就、称号、Discord (plans/19 第十三节 5): mine (logged in), and the switches (title, Discord, 喜报, seen).
-    ['GET', /^\/api\/workshop\/creator$/, async () => ((await workshopBackend.status()).loggedIn ? workshopBackend.creator() : { loggedIn: false })],
-    ['PUT', /^\/api\/workshop\/creator$/, (_, body) => {
-      const change = {}
-      if (body?.title === null || typeof body?.title === 'string') change.title = body.title
-      for (const key of ['discord', 'congrats']) if (typeof body?.[key] === 'boolean') change[key] = body[key]
-      if (body?.seen === 'all' || (Array.isArray(body?.seen) && body.seen.every(code => typeof code === 'string'))) change.seen = body.seen
-      // 主页展示的徽章: in order; none, an empty list; null, never chosen.
-      if (body?.badges === null || (Array.isArray(body?.badges) && body.badges.every(code => typeof code === 'string'))) change.badges = body.badges
-      return workshopBackend.setCreator(change)
-    }],
-    ['POST', /^\/api\/workshop\/items\/([\w.-]+)\/comments$/, async ([id], body) => {
-      const seen = await workshop.officialSeen(id)
-      if (!seen) throw httpError(400, msg`第三方源的条目没有评论`)
-      return workshopBackend.comment(id, String(body?.text ?? ''), typeof body?.replyTo === 'string' ? body.replyTo : undefined)
-    }],
-    ['PUT', /^\/api\/workshop\/comments\/([\w-]+)$/, ([id], body) => workshopBackend.editComment(id, String(body?.text ?? ''))],
-    ['DELETE', /^\/api\/workshop\/comments\/([\w-]+)$/, ([id]) => workshopBackend.deleteComment(id)],
-    ['PUT', /^\/api\/workshop\/comments\/([\w-]+)\/useful$/, ([id]) => workshopBackend.useful(id, true)],
-    ['DELETE', /^\/api\/workshop\/comments\/([\w-]+)\/useful$/, ([id]) => workshopBackend.useful(id, false)],
-    ['POST', /^\/api\/workshop\/comments\/([\w-]+)\/report$/, ([id], body) => workshopBackend.report(id, String(body?.reason ?? '').slice(0, 200))],
-    // 条目举报 (用户 2026-12-07): an item of the official sources the player sees (成人源 too), a reason from the list, a
-    // note of at most 500 characters; 5 new items a day (the backend counts).
-    ['POST', /^\/api\/workshop\/items\/([\w.-]+)\/report$/, async ([id], body) => {
-      if (!(await workshop.officialSeen(id))) throw httpError(400, msg`只有官方源和成人源的作品能在这里举报`)
-      const reason = String(body?.reason ?? '')
-      if (!ITEM_REPORT_REASONS.includes(reason)) throw httpError(400, msg`先选一个举报原因`)
-      const note = [...String(body?.note ?? '').trim()].slice(0, ITEM_REPORT_NOTE).join('')
-      try {
-        return await workshopBackend.reportItem(id, reason, note)
-      } catch (error) {
-        if (error.code === 'rate') throw httpError(429, msg`今天已经举报了 5 个作品，明天再来`)
-        throw error
-      }
-    }],
-    ['POST', /^\/api\/workshop\/comments\/([\w-]+)\/pin$/, ([id], body) => workshopBackend.pin(id, body?.pinned !== false)],
-    ['POST', /^\/api\/workshop\/comments\/([\w-]+)\/hide$/, ([id], body) => workshopBackend.hide(id, body?.hidden !== false)],
-    ['GET', /^\/api\/workshop\/moderation\/queue$/, () => workshopBackend.moderationQueue()],
-    ['POST', /^\/api\/workshop\/moderation\/comments\/([\w-]+)$/, ([id], body) => workshopBackend.moderate(id, String(body?.action ?? ''), String(body?.reason ?? '').slice(0, 200))],
-    // 头像 (plans/19 第十三节 4): mine set from what the page drew (base64 of a 256×256 webp or png, at most 200 KB, its
-    // kind checked by its first bytes here too), or back to the default; someone's reported.
-    ['PUT', /^\/api\/workshop\/me\/avatar$/, (_, body) => {
-      const bytes = typeof body?.data === 'string' ? Buffer.from(body.data, 'base64') : Buffer.alloc(0)
-      if (bytes.length > AVATAR_BYTES) throw httpError(413, msg`头像超过 200 KB，换一张小一点的图`)
-      if (!avatarKind(bytes)) throw httpError(400, msg`头像只能是 webp 或 png 图片`)
-      return workshopBackend.setAvatar(bytes)
-    }],
-    ['DELETE', /^\/api\/workshop\/me\/avatar$/, () => workshopBackend.dropAvatar()],
-    ['POST', /^\/api\/workshop\/avatars\/report$/, (_, body) => workshopBackend.reportAvatar(String(body?.handle ?? ''), String(body?.reason ?? '').slice(0, 200))],
-    // 管理: a reported avatar put back or kept reset; someone's reset.
-    ['POST', /^\/api\/workshop\/moderation\/avatars\/([\w-]+)$/, ([id], body) => workshopBackend.moderateAvatar(id, String(body?.action ?? ''), String(body?.reason ?? '').slice(0, 200))],
-    ['POST', /^\/api\/workshop\/moderation\/avatar$/, (_, body) => workshopBackend.resetAvatar(String(body?.uid ?? ''), String(body?.reason ?? '').slice(0, 200))],
-    ['POST', /^\/api\/workshop\/moderation\/mute$/, (_, body) => workshopBackend.mute(String(body?.uid ?? ''), Number(body?.days) || 1, String(body?.reason ?? '').slice(0, 200))],
-    ['GET', /^\/api\/workshop\/authors\/([\w-]+)$/, ([handle]) => workshopBackend.author(handle)],
-    ['GET', /^\/api\/workshop\/follows$/, async () => ((await workshopBackend.status()).loggedIn ? workshopBackend.follows() : { handles: [] })],
-    ['PUT', /^\/api\/workshop\/follows\/([\w-]+)$/, ([handle]) => workshopBackend.follow(handle, true)],
-    ['DELETE', /^\/api\/workshop\/follows\/([\w-]+)$/, ([handle]) => workshopBackend.follow(handle, false)],
-    ['GET', /^\/api\/workshop\/polls\/([\w-]+)$/, ([id]) => workshopBackend.poll(id)],
-    ['PUT', /^\/api\/workshop\/polls\/([\w-]+)$/, ([id], body) => workshopBackend.vote(id, Math.floor(Number(body?.choice)))],
-    // 把这次错误发给作者 (第十二节 6): only what the page showed the player first, sent when they say so.
-    ['POST', /^\/api\/workshop\/error-reports$/, (_, body) => workshopBackend.errorReport(String(body?.text ?? '').slice(0, 4000), { ...(body?.context && typeof body.context === 'object' ? body.context : {}), app: VERSION, platform: features.edition === 'android' ? 'android' : process.platform })],
-    // The page's start: 下架 news on what is installed (read again at most once a day, 启动时检查下架 on).
-    ['POST', /^\/api\/workshop\/start$/, () => workshop.atStart()],
-    // What trust goes by (file prints taken down as malicious, and the official ones): read before a chat is drawn.
+    ...workshopCommunityRoutes({
+      workshop, workshopBackend, workshopOptions, version: VERSION,
+      platform: features.edition === 'android' ? 'android' : process.platform,
+    }),
     // What cards' and plugins' frames keep in their localStorage (frame-storage.mjs): one owner's (the page reads it when
     // a frame of it is made: ?owner=), one owner's changes in order, and what a browser kept itself before, taken over.
     ['GET', /^\/api\/frame-storage\/owner$/, (_, __, url) => frameStorage.one(url.searchParams.get('owner') ?? '')],
@@ -1795,111 +2172,12 @@ export function createApp({ dataRoot, proxy, onShutdown, idleExitMs = 0, edition
     ['POST', /^\/api\/frame-storage\/take-over$/, async (_, body) => {
       return frameStorage.takeOver(body?.owners)
     }],
-    ['GET', /^\/api\/workshop\/trust-marks$/, () => workshop.trustMarks()],
-    // 重新整理: the record of malicious files made again from what can be worked out now, when it does not read.
-    ['POST', /^\/api\/workshop\/trust-marks\/rebuild$/, () => workshop.rebuildMarks()],
-    ['GET', /^\/api\/workshop\/catalog$/, (_, __, url) => workshopCatalog(url)],
-    // The window opened: read again only when the last read is over an hour old; { refreshed } and, if so, the new list.
-    ['POST', /^\/api\/workshop\/refresh-if-stale$/, async () => ((await workshop.refreshIfStale()) ? { refreshed: true, ...(await workshop.catalog()) } : { refreshed: false })],
-    ['POST', /^\/api\/workshop\/refresh$/, async () => {
-      await workshop.refresh({ force: true })
-      return workshop.catalog()
-    }],
-    ['GET', /^\/api\/workshop\/items\/([\w.-]+)$/, ([id]) => workshop.detail(id)],
-    ['GET', /^\/api\/workshop\/items\/([\w.-]+)\/preview$/, ([id]) => workshop.preview(id)],
-    ['POST', /^\/api\/workshop\/items\/([\w.-]+)\/install$/, ([id], body) => workshop.install(id, { withDeps: body?.withDeps !== false, choice: body?.choice ?? null, ticket: typeof body?.ticket === 'string' ? body.ticket.slice(0, 40) : '' })],
-    // `choice` when it was changed here: 'overwrite' or 'new' (不更新 sends nothing).
-    ['POST', /^\/api\/workshop\/items\/([\w.-]+)\/update$/, ([id], body) => workshop.update(id, { choice: body?.choice ?? null, confirmMore: body?.confirmMore === true, ticket: typeof body?.ticket === 'string' ? body.ticket.slice(0, 40) : '' })],
-    ['POST', /^\/api\/workshop\/items\/([\w.-]+)\/rollback$/, ([id], body) => workshop.update(id, { choice: body?.choice ?? null, confirmMore: body?.confirmMore === true, back: true, ticket: typeof body?.ticket === 'string' ? body.ticket.slice(0, 40) : '' })],
-    ['GET', /^\/api\/workshop\/installed$/, () => workshop.installed()],
-    ['POST', /^\/api\/workshop\/update-all$/, (_, body) => workshop.updateAll({ except: Array.isArray(body?.except) ? body.except.map(String) : [] })],
-    ['POST', /^\/api\/workshop\/undo$/, () => workshop.undo()],
-    // What a big download (a 文件包, a mod) has got so far: the page shows it while installing.
-    ['GET', /^\/api\/workshop\/downloads$/, () => ({ downloads: workshop.downloads() })],
-    ['POST', /^\/api\/workshop\/downloads\/([0-9a-f]{16})\/cancel$/, ([id]) => workshop.cancelDownload(id)],
-    ['DELETE', /^\/api\/workshop\/installed\/([\w.-]+)$/, ([id], body) => workshop.remove(id, { keep: body?.keep === true, choice: body?.choice ?? null })],
-    // A mod's 开 / 关 and its place among its card's (plans/19 第八节 3).
-    ['POST', /^\/api\/workshop\/mods\/([\w.-]+)$/, ([id], body) => workshop.setMod(id, { ...(typeof body?.enabled === 'boolean' ? { enabled: body.enabled } : {}), move: Number(body?.move) || 0, choice: body?.choice ?? null, confirmMore: body?.confirmMore === true })],
-    ['POST', /^\/api\/workshop\/installed\/([\w.-]+)\/seen$/, ([id]) => workshop.acknowledge(id)],
-    // 工坊 M3: 登录, 作者钥匙, 发布, 我的发布 (backend.mjs talks to the backend; nothing here prints the token or the key).
-    ['GET', /^\/api\/workshop\/account$/, () => accountView()],
-    ['POST', /^\/api\/workshop\/login\/email$/, (_, body) => workshopBackend.loginEmail(String(body?.email ?? '').trim())],
-    ['POST', /^\/api\/workshop\/login\/resend$/, (_, body) => workshopBackend.resend(String(body?.ticket ?? ''), String(body?.via ?? ''))],
-    ['POST', /^\/api\/workshop\/login\/verify$/, async (_, body) => {
-      const done = await workshopBackend.verify(String(body?.ticket ?? ''), String(body?.code ?? '').trim())
-      await registerKeyIfIn({ replace: false }).catch(() => null)
-      return { ...done, account: await accountView() }
-    }],
-    ['POST', /^\/api\/workshop\/login\/oauth$/, (_, body) => workshopBackend.oauthStart(String(body?.provider ?? ''))],
-    ['POST', /^\/api\/workshop\/login\/oauth\/poll$/, async (_, body) => {
-      const code = typeof body?.code === 'string' ? body.code.slice(0, 20) : undefined
-      const done = await workshopBackend.oauthPoll(String(body?.state ?? ''), code)
-      if (done.waiting || done.confirm) return done
-      await registerKeyIfIn({ replace: false }).catch(() => null)
-      return { ...done, account: await accountView() }
-    }],
-    ['POST', /^\/api\/workshop\/logout$/, async (_, body) => {
-      await (body?.all === true ? workshopBackend.logoutAll() : workshopBackend.logout())
-      return accountView()
-    }],
-    ['GET', /^\/api\/workshop\/sessions$/, () => workshopBackend.sessions()],
-    ['GET', /^\/api\/workshop\/me$/, () => workshopBackend.me()],
-    ['PUT', /^\/api\/workshop\/me$/, async (_, body) => {
-      await workshopBackend.setMe({ ...(typeof body?.handle === 'string' ? { handle: body.handle.trim().toLowerCase() } : {}), ...(typeof body?.name === 'string' ? { name: body.name.trim() } : {}), ...(typeof body?.about === 'string' ? { about: body.about } : {}) })
-      return accountView()
-    }],
-    ['DELETE', /^\/api\/workshop\/me$/, async (_, body) => {
-      await workshopBackend.deleteMe(body?.withdrawItems === true)
-      return accountView()
-    }],
-    ['POST', /^\/api\/workshop\/key\/rotate$/, async () => {
-      await authorKey.rotate()
-      return registerKeyIfIn()
-    }],
-    // 导出钥匙: the key locked with the player's passphrase, as text the page saves as a file.
-    ['POST', /^\/api\/workshop\/key\/export$/, async (_, body) => ({ name: 'cicatavern-author-key.json', text: await authorKey.exportKey(body?.passphrase) })],
-    ['POST', /^\/api\/workshop\/key\/import$/, async (_, body) => {
-      await authorKey.importKey(body?.text, body?.passphrase)
-      return registerKeyIfIn()
-    }],
-    ['POST', /^\/api\/workshop\/publish\/prepare$/, (_, body) => publisher.prepare({ type: String(body?.type ?? ''), localId: String(body?.localId ?? '') })],
-    ['POST', /^\/api\/workshop\/publish\/submit$/, (_, body) => publisher.submit(body ?? {})],
-    // 接上: a record whose item is gone made this item's (its next 发布 is that work's next version); `move` takes one
-    // whose item is still here (asked twice on the page).
-    ['POST', /^\/api\/workshop\/publish\/relink$/, (_, body) => publisher.relink({ type: String(body?.type ?? ''), localId: String(body?.localId ?? ''), itemId: String(body?.itemId ?? ''), move: body?.move === true })],
-    // What the 提交 under way is doing (the page says 服务器正在核对文件… while the backend checks a big file).
-    ['GET', /^\/api\/workshop\/publish\/stage$/, () => publisher.stage()],
-    ['POST', /^\/api\/workshop\/publish\/export$/, async (_, body) => {
-      const made = await publisher.exportFile(body ?? {})
-      submissionExport = { token: newId(), ...made, at: Date.now() }
-      return { path: `/api/workshop/exports/${submissionExport.token}`, name: made.name, size: made.data.length, item: made.item }
-    }],
-    // 我的发布: what was published from here, and (logged in) every 投稿 of the player's with its state. ?remote=0: only
-    // what is on this device, at once (the page asks the backend's part by itself, /api/workshop/submissions, and fills
-    // it in when it comes: a slow backend does not hold the page; an Android phone's report, 2026-12-07).
-    ['GET', /^\/api\/workshop\/published$/, async (_, __, url) => {
-      const [local, account] = await Promise.all([publisher.published(), accountView()])
-      const remote = url.searchParams.get('remote') === '0' || !account.loggedIn ? { submissions: null, error: null } : await submissionsOfBackend()
-      return { account, local: await withListing(Object.values(local.items)), ...remote }
-    }],
-    ['GET', /^\/api\/workshop\/submissions$/, async () => ((await workshopBackend.status()).loggedIn ? submissionsOfBackend() : { submissions: null, error: null })],
-    // 投过的作品 hidden on this device (不再显示: a 投稿 by its id, one handed in as a file by 编号@版本), and the 申诉
-    // answers seen there (no longer 要处理). Never the backend's.
-    ['GET', /^\/api\/workshop\/hidden-submissions$/, () => readHiddenSubmissions()],
-    ['POST', /^\/api\/workshop\/hidden-submissions$/, async (_, body) => {
-      const kept = await readHiddenSubmissions()
-      const key = typeof body?.key === 'string' ? body.key.slice(0, 160) : ''
-      if (key) kept.keys = body.hidden === false ? kept.keys.filter(one => one !== key) : [...new Set([key, ...kept.keys])].slice(0, 5000)
-      if (Array.isArray(body?.answersSeen)) kept.answersSeen = [...new Set([...body.answersSeen.filter(one => typeof one === 'string').map(one => one.slice(0, 80)), ...kept.answersSeen])].slice(0, 5000)
-      await writeJson(hiddenSubmissionsFile, kept)
-      return kept
-    }],
-    ['DELETE', /^\/api\/workshop\/submissions\/([\w-]+)$/, ([id]) => workshopBackend.cancel(id)],
-    ['POST', /^\/api\/workshop\/withdraw$/, (_, body) => publisher.withdraw(body ?? {})],
-    ['POST', /^\/api\/workshop\/appeal$/, (_, body) => workshopBackend.appeal({ ...(body?.submission ? { submission: String(body.submission) } : { itemId: String(body?.itemId ?? '') }), text: String(body?.text ?? '').slice(0, 2000) })],
-    ['GET', /^\/api\/workshop\/notices$/, () => workshopBackend.notices()],
-    ['POST', /^\/api\/workshop\/notices\/read$/, (_, body) => workshopBackend.readNotices(body?.all === true ? 'all' : Array.isArray(body?.ids) ? body.ids.map(String) : [])],
-    ['GET', /^\/api\/health$/, () => ({ ok: true, app: 'agent-tavern', version: VERSION, edition: features.edition, instance })],
+    ...workshopCatalogRoutes({
+      workshop, workshopBackend, workshopCatalog, accountView, registerKeyIfIn, authorKey,
+      publisher, rememberExport, submissionsOfBackend, withListing, readHiddenSubmissions, proposals, fromFile,
+      saveHiddenSubmissions: kept => writeJson(hiddenSubmissionsFile, kept),
+    }),
+    ['GET', /^\/api\/health$/, () => health()],
     ['GET', /^\/api\/status$/, () => ({
       rateLimit: engine.rateLimit(),
       lastInit: engine.lastInit(),
@@ -2062,6 +2340,20 @@ export function createApp({ dataRoot, proxy, onShutdown, idleExitMs = 0, edition
     ['PUT', /^\/api\/cards\/([\w-]+)\/scenes\/([\w-]+)$/, ([id, sceneId], body) => scenes.update(id, sceneId, body ?? {})],
     ['PUT', /^\/api\/cards\/([\w-]+)\/scenes\/([\w-]+)\/image$/, ([id, sceneId], body) => scenes.setImage(id, sceneId, body?.image)],
     ['DELETE', /^\/api\/cards\/([\w-]+)\/scenes\/([\w-]+)$/, ([id, sceneId]) => scenes.remove(id, sceneId)],
+    // 自选背景 (scenes.mjs): a picture from 图库 (`gallery`: its id) or the player's own (`image`: a data URL) as the
+    // card's background, in every place (`scope` 'all') or only where none has been drawn ('missing'). With neither
+    // picture, only the scope or the position (`position`: which part of it shows) of the one already picked changes. DELETE: back to each place's own background.
+    ['PUT', /^\/api\/cards\/([\w-]+)\/backdrop$/, async ([id], body) => {
+      let buffer = null
+      if (typeof body?.gallery === 'string' && body.gallery) {
+        const item = (await gallery.list()).items.find(entry => entry.id === body.gallery)
+        if (item && /\.(mp4|webm)$/i.test(item.id)) throw httpError(400, msg`场景图要是 PNG、JPG 或 WebP`)
+        buffer = item ? await gallery.read(item.id) : null
+        if (!buffer) throw httpError(404, msg`这张图已经不在了`)
+      }
+      return scenes.setOwn(id, { buffer, image: buffer ? '' : body?.image, scope: body?.scope, position: body?.position, source: buffer ? 'gallery' : 'upload' })
+    }],
+    ['DELETE', /^\/api\/cards\/([\w-]+)\/backdrop$/, ([id]) => scenes.clearOwn(id)],
     // 界面图 (card-images.mjs): one picture at a time by name, besides the whole set a card pack brings.
     ['GET', /^\/api\/cards\/([\w-]+)\/images$/, async ([id]) => ({ images: await cardImages.list(id) })],
     ['PUT', /^\/api\/cards\/([\w-]+)\/images$/, ([id], body) => cardImages.put(id, body?.name, body?.image)],
@@ -2153,6 +2445,17 @@ export function createApp({ dataRoot, proxy, onShutdown, idleExitMs = 0, edition
     // 游戏规则 (game.mjs): a card's rule book.
     ['GET', /^\/api\/cards\/([\w-]+)\/game$/, ([id]) => rulebooks.read(id)],
     ['PUT', /^\/api\/cards\/([\w-]+)\/game$/, ([id], body) => rulebooks.change(id, body)],
+    // 模拟经营 (sim.mjs): a card's book as it is kept. Who can be posted and which variables are bound are read from
+    // the card and the story each time, by the page and by a turn alike (web/shared/sim/engine.js resolveSimBook),
+    // so neither is in what is sent here or saved back.
+    ['GET', /^\/api\/cards\/([\w-]+)\/sim$/, ([id]) => simbooks.read(id)],
+    // 结局图鉴: the endings the card's venue has come to, on this device.
+    ['GET', /^\/api\/cards\/([\w-]+)\/sim\/endings$/, async ([id]) => {
+      await store.getCard(id)
+      return readSimEndings(store, id)
+    }],
+    ['PUT', /^\/api\/cards\/([\w-]+)\/sim$/, ([id], body) => simbooks.change(id, body)],
+    ['POST', /^\/api\/cards\/([\w-]+)\/sim\/suggest$/, ([id], body) => engine.suggestSim(id, typeof body?.chatId === 'string' ? body.chatId : '', { batch: body?.batch, book: body?.book, note: body?.note })],
     // 辅助模型配置: a proposal the rule window shows; taking it is a PUT like any other.
     ['POST', /^\/api\/cards\/([\w-]+)\/game\/suggest$/, ([id], body) => engine.suggestRules(id, typeof body?.chatId === 'string' ? body.chatId : '')],
     // 按角色定开局: a chat's player read from who they are, rolled again, or back to the card's own opening.
@@ -2205,7 +2508,9 @@ export function createApp({ dataRoot, proxy, onShutdown, idleExitMs = 0, edition
         if (!chat?.nodes[save.nodeId]) throw httpError(404, msg`这个存档的那一轮已经删掉了`)
         if (childrenOf(chat, save.nodeId).length) rollbackTo(chat, save.nodeId)
         else selectNode(chat, save.nodeId)
-        return { save, chat: chatView(await store.saveChat(chat)) }
+        const saved = await store.saveChat(chat)
+        notice(saved, 'reload')
+        return { save, chat: chatView(saved) }
       })
     }],
     // 正则管理 (regex.mjs): the global scripts, 正则集 for the cards ticked for them, and the
@@ -2242,6 +2547,18 @@ export function createApp({ dataRoot, proxy, onShutdown, idleExitMs = 0, edition
     ['POST', /^\/api\/(personas|styles)\/([\w-]+)\/copy$/, ([kinds, id], body) => picks.copy(KIND_OF[kinds], id, body ?? {})],
     ['POST', /^\/api\/(personas|styles)\/([\w-]+)\/default$/, ([kinds, id]) => picks.setDefault(KIND_OF[kinds], id)],
     ['PUT', /^\/api\/(personas|styles)\/([\w-]+)\/cards$/, ([kinds, id], body) => picks.setCards(KIND_OF[kinds], id, body?.ids)],
+    // 这张卡的新对话用哪个预设: { presetId } ('basic', 'vn' or a preset's id; '' for the default for new chats again).
+    // Chats already begun keep theirs. → { cardPresets }
+    ['PUT', /^\/api\/cards\/([\w-]+)\/preset$/, async ([id], body) => {
+      const card = await store.getCard(id)
+      const presetId = typeof body?.presetId === 'string' ? body.presetId : ''
+      if (presetId && presetId !== BASIC_ID && presetId !== VN_ID) await store.getPreset(presetId)
+      const settings = await store.updateSettings(current => {
+        const { [card.id]: _was, ...rest } = current.cardPresets
+        return { cardPresets: presetId ? { ...rest, [card.id]: presetId } : rest }
+      })
+      return { cardPresets: settings.cardPresets }
+    }],
     ['PUT', /^\/api\/cards\/([\w-]+)\/picks$/, ([id], body) => picks.setCardPicks(id, body ?? {})],
     // 屏蔽词 (blockwords.mjs): one list for every chat. A save says whether what is sent
     // changes and, for the open chat (chatId), from where its cache is written again.
@@ -2264,6 +2581,22 @@ export function createApp({ dataRoot, proxy, onShutdown, idleExitMs = 0, edition
     ['DELETE', /^\/api\/palettes\/([\w-]+)$/, ([id]) => palettes.remove(id)],
     ['POST', /^\/api\/palettes\/([\w-]+)\/use$/, ([id], body) => palettes.use(id, { colorsOnly: body?.colorsOnly === true, appearance })],
     ['GET', /^\/api\/palettes\/([\w-]+)\/file$/, ([id]) => palettes.fileOf(id)],
+    // 我的主题 (themes.mjs, plans/42): made, changed, worn (界面), written to a file and read from one.
+    ['GET', /^\/api\/themes$/, () => themes.list()],
+    ['POST', /^\/api\/themes$/, (_, body) => themes.importJson(body?.json, body?.name)],
+    ['PUT', /^\/api\/themes\/([\w-]+)$/, ([id], body) => themes.replace(id, body?.json, body?.name)],
+    ['DELETE', /^\/api\/themes\/([\w-]+)$/, ([id]) => themes.remove(id)],
+    ['POST', /^\/api\/themes\/([\w-]+)\/use$/, ([id]) => themes.use(id)],
+    ['GET', /^\/api\/themes\/([\w-]+)\/file$/, ([id]) => themes.fileOf(id)],
+    // 让 agent 来改: the maker's side of it (the agent's is /api/theme-agent, serve below).
+    ['POST', /^\/api\/theme-link$/, (_, body) => {
+      // A start that asks a token of everyone (the phone apps) lets no other program in, and there is none to let in.
+      if (accessToken) throw httpError(400, msg`这个平台上不能连接 agent`)
+      return { ...themeLink.open(body?.json), url: agentBase() }
+    }],
+    ['PUT', /^\/api\/theme-link\/(\w+)$/, ([id], body) => themeLink.edit(id, body ?? {})],
+    ['POST', /^\/api\/theme-link\/(\w+)\/shot$/, ([id], body) => themeLink.shot(id, body ?? {})],
+    ['DELETE', /^\/api\/theme-link\/(\w+)$/, ([id]) => themeLink.close(id)],
     // 外观库 (looks.mjs, plans/19 第八节 4.2): from a card, onto a card (as its 定制外观's draft), to and from a file.
     ['GET', /^\/api\/looks$/, () => looks.list()],
     ['POST', /^\/api\/looks$/, (_, body) => looks.saveFromCard(String(body?.cardId ?? ''), body?.name)],
@@ -2288,22 +2621,40 @@ export function createApp({ dataRoot, proxy, onShutdown, idleExitMs = 0, edition
         voiceKey = /(?:^|&)k=([^&]+)/.exec(fragment)?.[1] ?? null
         body = { ...body, ttsUrl: url }
       }
-      const next = media.cleanSettings(body, previous)
-      if (voiceKey) await media.setTtsKey(decodeURIComponent(voiceKey))
+      // `partial` (the settings window's 保存): a setting written wrong is said ([{ field, error }]) and left as it was,
+      // and the rest is saved. It used to stop them all: a user name the browser had filled in at 配图's address box
+      // (out of sight) kept 朗读's settings from being saved, 2026-12-16.
+      const refused = body.partial === true ? [] : null
+      const put = async (field, run) => {
+        try {
+          await run()
+        } catch (error) {
+          if (!refused || !error.status) throw error
+          refused.push({ field, error: error.message })
+        }
+      }
+      const wrong = field => Boolean(refused?.some(item => item.field === field))
+      const next = media.cleanSettings(body, previous, refused)
+      if (voiceKey) await put('ttsUrl', () => media.setTtsKey(decodeURIComponent(voiceKey)))
       // A key belongs to the address it came with: a new address without one drops it.
       else if (body.ttsClearKey === true || next.ttsUrl !== previous.ttsUrl) await media.setTtsKey('')
       // NovelAI's address first ('' for NovelAI's own), so a wrong one stops the save before the key for it is kept.
-      if (typeof body.naiUrl === 'string') await media.setNaiUrl(body.naiUrl)
+      if (typeof body.naiUrl === 'string') await put('naiUrl', () => media.setNaiUrl(body.naiUrl))
       // The NovelAI token goes to its own file; a blank field keeps the saved one.
-      if (typeof body.naiToken === 'string' && body.naiToken.trim()) await media.setNaiToken(body.naiToken)
+      // One typed for an address not taken is not kept for the address before it.
+      if (typeof body.naiToken === 'string' && body.naiToken.trim()) {
+        if (!wrong('naiUrl')) await put('naiToken', () => media.setNaiToken(body.naiToken))
+      }
       else if (body.naiClearToken === true) await media.setNaiToken('')
       // Cloud speech keys (fishKey, minimaxKey, mossKey) the same way, each in voice-keys.json.
       for (const id of VOICE_KEYED) {
-        if (typeof body[`${id}Key`] === 'string' && body[`${id}Key`].trim()) await media.setVoiceKey(id, body[`${id}Key`])
+        if (typeof body[`${id}Key`] === 'string' && body[`${id}Key`].trim()) await put(`${id}Key`, () => media.setVoiceKey(id, body[`${id}Key`]))
         else if (body[`${id}ClearKey`] === true) await media.setVoiceKey(id, '')
       }
       // 手动填地址: the key goes with the address saved now (image-keys.json).
-      if (typeof body.imageKey === 'string' && body.imageKey.trim()) await media.setImageKey(next.imageUrl, body.imageKey)
+      if (typeof body.imageKey === 'string' && body.imageKey.trim()) {
+        if (!wrong('imageUrl')) await put('imageKey', () => media.setImageKey(next.imageUrl, body.imageKey))
+      }
       else if (body.imageClearKey === true && next.imageUrl) await media.setImageKey(next.imageUrl, '')
       // 生图方案: a plan saved now names the workflow imported now; one switched to brings its workflow back
       // (none kept under that tag, or a plan that draws otherwise: the imported one stays).
@@ -2311,7 +2662,7 @@ export function createApp({ dataRoot, proxy, onShutdown, idleExitMs = 0, edition
       if (next.comfyWorkflowTag !== previous.comfyWorkflowTag && !(await media.useWorkflowTag(next.comfyWorkflowTag))) next.comfyWorkflowTag = previous.comfyWorkflowTag
       await store.saveSettings({ media: next })
       await media.pruneWorkflows(next)
-      return mediaSettingsView(next)
+      return { ...(await mediaSettingsView(next)), ...(refused?.length ? { refused: refused.map(({ field, error }) => ({ field, error: localize(error) })) } : {}) }
     }],
     ['POST', /^\/api\/media\/novelai\/check$/, (_, body) => media.naiCheck(typeof body?.token === 'string' ? body.token.trim() : '', typeof body?.url === 'string' ? body.url : undefined)],
     // body.purpose: 'scene' / 'sprite' for the one 背景 or 立绘 are drawn with; with workflow null, that one goes.
@@ -2338,7 +2689,7 @@ export function createApp({ dataRoot, proxy, onShutdown, idleExitMs = 0, edition
     // fp_card, its whole program). Asked only by a card's script window whose code reads them (card-scripts.js).
     ['GET', /^\/api\/cards\/([\w-]+)\/extensions$/, async ([id]) => {
       const card = await store.getCard(id)
-      const raw = card.hasAvatar ? rawOfPicture(await readFile(store.avatarPath(id)).catch(() => null)) : null
+      const raw = await cardRaw(store, card)
       const extensions = (raw?.data ?? raw)?.extensions
       return extensions && typeof extensions === 'object' && !Array.isArray(extensions) ? extensions : {}
     }],
@@ -2390,7 +2741,7 @@ export function createApp({ dataRoot, proxy, onShutdown, idleExitMs = 0, edition
       await media.saveCardMedia(chat.cardId, { ...card.media, roster: roster.map(item => (item.id === entry.id ? { ...item, wardrobe: [...(item.wardrobe ?? []), { name: temp.name, tags: temp.tags }] } : item)) })
       return { people: wearView(chat, activePath(chat), media.cardMediaOf(await store.getCard(chat.cardId)).roster) }
     }],
-    ['POST', /^\/api\/cards\/([\w-]+)\/roster\/draft$/, ([id]) => media.draftRoster(id, AbortSignal.timeout(180000))],
+    ['POST', /^\/api\/cards\/([\w-]+)\/roster\/draft$/, ([id]) => media.draftRoster(id, AbortSignal.timeout(600000))],
     // 从对话里补充: the characters in an open chat's recent turns that the list (`cast`, as the page
     // has it) does not have yet, and the names the story calls those it has by now.
     ['POST', /^\/api\/cards\/([\w-]+)\/roster\/draft-chat$/, async ([id], body) => {
@@ -2512,6 +2863,7 @@ export function createApp({ dataRoot, proxy, onShutdown, idleExitMs = 0, edition
     ['POST', /^\/api\/forge\/([\w-]+)\/undo$/, ([id]) => forge.undo(id)],
     ['POST', /^\/api\/forge\/([\w-]+)\/plan$/, ([id], body) => forge.plan(id, body ?? {})],
     ['POST', /^\/api\/forge\/([\w-]+)\/revise$/, ([id], body) => forge.revise(id, body ?? {})],
+    ['POST', /^\/api\/forge\/([\w-]+)\/sim$/, ([id], body) => forge.writeSim(id, body ?? {})],
     ['POST', /^\/api\/forge\/([\w-]+)\/write$/, ([id], body) => forge.write(id, body ?? {})],
     ['POST', /^\/api\/forge\/([\w-]+)\/rewrite$/, ([id], body) => forge.rewrite(id, body ?? {})],
     ['POST', /^\/api\/forge\/([\w-]+)\/preview$/, ([id], body) => forge.preview(id, body ?? {})],
@@ -2567,10 +2919,20 @@ export function createApp({ dataRoot, proxy, onShutdown, idleExitMs = 0, edition
       // Not read: every card from the workshop held as not known ('unknown'), never let go (the reviewer's L6 on 153d2cf).
       const held = await workshop.heldCards().catch(() => null)
       const heldOf = id => (held ? held.get(id) : 'unknown')
-      const cards = await store.listCards()
+      // Each card's summary as the store keeps it, read again only when its file changed (store.mjs listCardSummaries).
+      const rows = await store.listCardSummaries(cardSummary)
       // One whose install has not finished is held as not known, as the server holds it (useHeld).
-      const pending = new Set(cards.filter(card => card.workshopPending === true).map(card => card.id))
-      return orderCards(cards, await store.getCardOrder()).flatMap(card => summaryOrNone(cardSummary, card, 'card', leftOut)).map(card => (ids.has(card.id) ? { ...card, workshop: true, ...(heldOf(card.id) ? { workshopHeld: heldOf(card.id) } : {}) } : pending.has(card.id) ? { ...card, workshop: true, workshopHeld: 'unknown' } : card))
+      const pending = new Set(rows.filter(row => row.workshopPending).map(row => row.id))
+      const summaryOf = row => {
+        if (row.error) throw row.error
+        return row.summary
+      }
+      const listed = orderCards(rows, await store.getCardOrder()).flatMap(row => summaryOrNone(summaryOf, row, 'card', leftOut))
+      // Each avatar's version, for its address in the list (?thumb=1&v=): one that has not changed is not asked for again.
+      await Promise.all(listed.map(async card => {
+        if (card.hasAvatar) card.avatarVersion = await avatarThumbs.version(card.id)
+      }))
+      return listed.map(card => (ids.has(card.id) ? { ...card, workshop: true, ...(heldOf(card.id) ? { workshopHeld: heldOf(card.id) } : {}) } : pending.has(card.id) ? { ...card, workshop: true, workshopHeld: 'unknown' } : card))
     }],
     // 拖拽排序: `{ ids }`, every card in the new order; the ones left out (deleted since) drop away.
     ['PUT', /^\/api\/cards\/order$/, async (_, body) => {
@@ -2593,17 +2955,7 @@ export function createApp({ dataRoot, proxy, onShutdown, idleExitMs = 0, edition
     // `replace`: update that card in place (its chats, picture and voice settings, cast and
     // linked worldbooks stay). Otherwise a new card, which still takes over the settings and
     // reference pictures of an older version of itself, so deleting that one loses nothing.
-    ['POST', /^\/api\/cards\/import$/, async (_, body) => {
-      const pack = uploadedPack(body)
-      if (pack?.kind === 'bundle') throw httpError(400, msg`这个压缩包要在导入窗口里选好再导入`)
-      const saved = await importCard(body, pack)
-      if (!pack) return saved
-      // What the zip brought beside the card: pictures, 正则集, settings (a CharX: its 表情 and backgrounds).
-      const arrived = pack.kind === 'charx' ? await bundles.restoreCharx(saved.id, pack) : await cardPacks.restore(saved.id, pack)
-      clearTimeout(packUpload?.timer)
-      packUpload = null
-      return { ...cardSummary(await store.getCard(saved.id)), ...(saved.updated ? { updated: saved.updated } : {}), ...(saved.inherited ? { inherited: saved.inherited } : {}), arrived }
-    }],
+    ['POST', /^\/api\/cards\/import$/, (_, body) => takeCard(body)],
     // An 整合包 looked through (POST /api/card-packs, kind 'bundle'), imported as ticked in its window.
     ['POST', /^\/api\/card-bundles\/import$/, async (_, body) => {
       const pack = uploadedPack(body)
@@ -2617,28 +2969,7 @@ export function createApp({ dataRoot, proxy, onShutdown, idleExitMs = 0, edition
     // GET /api/card-packs/:token).
     // 备份与换设备: what there is to take, by kind; the export of what was ticked (a link to fetch); an import's progress.
     // 多端同步 (server/sync/, web/sync.js): this device, the partners and what waits; pairing; a sync now; deciding.
-    ['GET', /^\/api\/sync$/, () => sync.view()],
-    ['PUT', /^\/api\/sync\/device$/, (_, body) => sync.setDevice({ name: body?.name, serve: typeof body?.serve === 'boolean' ? body.serve : undefined })],
-    ['POST', /^\/api\/sync\/pairing$/, () => sync.openPairing()],
-    ['DELETE', /^\/api\/sync\/pairing$/, () => {
-      sync.closePairing()
-      return { ok: true }
-    }],
-    ['POST', /^\/api\/sync\/find$/, () => sync.find()],
-    ['POST', /^\/api\/sync\/pair$/, (_, body) => sync.pair({ host: body?.host, port: body?.port, code: body?.code })],
-    ['PUT', /^\/api\/sync\/peers\/([\w-]+)$/, ([id], body) => sync.updatePeer(id, { include: body?.include, cards: body?.cards, auto: body?.auto })],
-    ['DELETE', /^\/api\/sync\/peers\/([\w-]+)$/, ([id]) => sync.unpair(id)],
-    ['POST', /^\/api\/sync\/peers\/([\w-]+)\/now$/, ([id]) => sync.syncNow(id)],
-    ['POST', /^\/api\/sync\/peers\/([\w-]+)\/conflict$/, ([id], body) => sync.conflictView(id, String(body?.key ?? ''))],
-    ['POST', /^\/api\/sync\/peers\/([\w-]+)\/resolve$/, ([id], body) => sync.resolve(id, { key: String(body?.key ?? ''), action: body?.action, side: ['mine', 'theirs', 'newer'].includes(body?.side) ? body.side : 'newer', picks: body?.picks && typeof body.picks === 'object' ? body.picks : {} })],
-    ['POST', /^\/api\/sync\/peers\/([\w-]+)\/resolve-all$/, ([id], body) => sync.resolveAll(id, body?.how === 'merge' ? 'merge' : 'newer')],
-    ['POST', /^\/api\/sync\/peers\/([\w-]+)\/deletes$/, ([id], body) => sync.confirmDeletes(id, body?.apply === true)],
-    ['POST', /^\/api\/sync\/peers\/([\w-]+)\/same$/, ([id], body) => sync.decideSame(id, { local: String(body?.local ?? ''), remote: String(body?.remote ?? ''), link: body?.link === true })],
-    ['POST', /^\/api\/sync\/chat-opened$/, (_, body) => sync.chatOpened(String(body?.chatId ?? ''))],
-    ['GET', /^\/api\/sync\/history$/, () => sync.history()],
-    ['POST', /^\/api\/sync\/history\/([\w-]+)\/undo$/, ([id]) => sync.undo(id)],
-    ['GET', /^\/api\/sync\/trash$/, () => sync.trash()],
-    ['POST', /^\/api\/sync\/trash\/restore$/, (_, body) => sync.restore(String(body?.batch ?? ''), String(body?.key ?? ''))],
+    ...syncRoutes(sync),
     ['GET', /^\/api\/backup$/, () => backup.survey()],
     ['POST', /^\/api\/backup\/export$/, async (_, body) => {
       const token = randomBytes(12).toString('hex')
@@ -2655,6 +2986,7 @@ export function createApp({ dataRoot, proxy, onShutdown, idleExitMs = 0, edition
       const { file } = backupUpload
       return backup.startImport(file, { include: body?.include, conflict: body?.conflict === 'replace' ? 'replace' : 'keep' }, {
         done: async () => {
+          store.notify({ kind: 'card' })
           prompts.forget()
           uiLanguage = null
           if (backupUpload?.file === file) await dropBackupUpload()
@@ -2684,7 +3016,7 @@ export function createApp({ dataRoot, proxy, onShutdown, idleExitMs = 0, edition
       packExport = null
       const card = await withRulebook(await store.getCard(id))
       const picture = card.hasAvatar ? await readFile(store.avatarPath(id)).catch(() => null) : null
-      const raw = rawOfPicture(picture)
+      const raw = await cardRaw(store, card, picture)
       const written = sillyTavernCard(forSillyTavern(card, raw), raw)
       // The card's own character: the cast entry of its name, else the only one who is not the player.
       const cast = cleanCardMedia(card.media).roster
@@ -2726,7 +3058,7 @@ export function createApp({ dataRoot, proxy, onShutdown, idleExitMs = 0, edition
       const names = { char: card.name, user: newChatPicks(card, personas, styles).name }
       return {
         ...cardSummary(card),
-        greetingTexts: greetingsOf(card).map(text => replaceMacros(text.replace(/\{\{random[^}]*\}\}/gi, '…'), names)),
+        greetingTexts: greetingsOf(card).map(text => replaceMacros(text.replace(/\{\{(?:random|pick)[^}]*\}\}/gi, '…'), names)),
         // 剧本 (web/shared/plot.js): what 新对话 offers and the top bar's 剧本 pill reads.
         plots: card.plots ?? [],
         defaultPlot: card.defaultPlot ?? '',
@@ -2774,12 +3106,14 @@ export function createApp({ dataRoot, proxy, onShutdown, idleExitMs = 0, edition
       if (png.length > MAX_AVATAR) throw httpError(400, msg`图片太大了（15 MB 以内）`)
       const card = await store.getCard(id)
       const old = card.hasAvatar ? await readFile(store.avatarPath(id)).catch(() => null) : null
-      const file = writeCardPng(png, sillyTavernCard(await withRulebook(card), rawOfPicture(old)))
+      const file = writeCardPng(png, sillyTavernCard(await withRulebook(card), await cardRaw(store, card, old)))
       // 抽图历史: a picture taken from there (`history`) is no longer kept there; the one it replaces is.
       if (typeof body.history === 'string' && body.history) await drawHistory.remove(id, body.history).catch(() => {})
       if (old) await drawHistory.push(id, 'avatar', { buffer: old, at: await madeAt(store.avatarPath(id)), source: 'avatar' })
       card.hasAvatar = true
       await store.saveCard(card, file)
+      // The picture carries the card now: the JSON kept for want of one is no longer read.
+      await keepCardSource(store, id, null, { picture: true })
       return cardEditView(card)
     }],
     // 修改角色卡 → 开场页 → 背景图: a picture of the player's own (JPEG; the page converts others and makes it smaller),
@@ -2809,7 +3143,7 @@ export function createApp({ dataRoot, proxy, onShutdown, idleExitMs = 0, edition
     ['GET', /^\/api\/cards\/([\w-]+)\/sillytavern$/, async ([id], _, url) => {
       const card = await exportedCard(id, url)
       const picture = card.hasAvatar ? await readFile(store.avatarPath(id)).catch(() => null) : null
-      const raw = rawOfPicture(picture)
+      const raw = await cardRaw(store, card, picture)
       return sillyTavernCard(forSillyTavern(card, raw), raw)
     }],
     // 修改角色卡 → 对话修改: the card's edit session (forge/edit.mjs), run like a draft's jobs.
@@ -2936,133 +3270,7 @@ export function createApp({ dataRoot, proxy, onShutdown, idleExitMs = 0, edition
       if (order.includes(from)) await store.saveGroupOrder(order.map(name => (name === from ? to : name)))
       return { moved }
     }],
-    ['PUT', /^\/api\/cards\/([\w-]+)\/worldbooks$/, async ([id], body) => {
-      const card = await store.getCard(id)
-      card.worldbookIds = Array.isArray(body.ids) ? body.ids.filter(x => typeof x === 'string') : []
-      await store.saveCard(card)
-      // The open chat (`chatId`) of this card keeps the constant entries it started with until its prefix is rebuilt.
-      const chat = typeof body.chatId === 'string' ? await store.getChat(body.chatId).catch(() => null) : null
-      return { ...cardSummary(card), prefixChange: chat?.cardId === card.id ? await mountChange(store, chat, card) : null }
-    }],
-
-    // A card's own worldbook entry by entry (worldbook.mjs editBook); chats know it as card-<id>.
-    ['GET', /^\/api\/cards\/([\w-]+)\/book$/, async ([id]) => {
-      const card = await store.getCard(id)
-      if (!card.book) throw httpError(404, msg`这张卡没有自带世界书`)
-      return bookView(card.book, `card-${card.id}`)
-    }],
-    ['PUT', /^\/api\/cards\/([\w-]+)\/book$/, async ([id], body) => {
-      const card = await store.getCard(id)
-      // A card without a book of its own gets one with its first entry (修改角色卡).
-      if (!card.book && body?.add) ensureBook(card)
-      if (!card.book) throw httpError(404, msg`这张卡没有自带世界书`)
-      const { prefix, added } = editBook(card.book, body ?? {})
-      await store.saveCard(card)
-      return { ...bookView(card.book, `card-${card.id}`), prefix, added, card: cardSummary(card) }
-    }],
-    // A card's own worldbook out of the card: as SillyTavern's world file (导出), or as an
-    // imported book of its own (抽出, named `name`) that other cards can mount or every
-    // chat can use (全局). The card keeps its own.
-    ['GET', /^\/api\/cards\/([\w-]+)\/book\/export$/, async ([id]) => worldFile(await ownBookCopy(id))],
-    ['POST', /^\/api\/cards\/([\w-]+)\/book\/extract$/, async ([id], body) => {
-      const book = await store.saveBook(await ownBookCopy(id, body?.name))
-      return { ...bookSummary(book), global: false }
-    }],
-
-    // Imported books as whole books (web/books.js, 世界书): which cards use one is
-    // each card's worldbookIds, which the page has in its card list.
-    ['GET', /^\/api\/worldbooks$/, async () => {
-      const { globalBookIds } = await store.getSettings()
-      return (await store.listBooks()).map(book => ({ ...bookSummary(book), global: globalBookIds.includes(book.id) }))
-    }],
-    ['POST', /^\/api\/worldbooks$/, async (_, body) => bookSummary(await store.saveBook(emptyBook(body?.name)))],
-    ['GET', /^\/api\/worldbooks\/([\w-]+)$/, async ([id]) => bookView(await store.getBook(id))],
-    // Entries as for a card's own book, and the book's name, description and scan depth.
-    ['PUT', /^\/api\/worldbooks\/([\w-]+)$/, async ([id], body) => {
-      const book = editBookInfo(await store.getBook(id), body ?? {})
-      const { prefix, added } = editBook(book, body ?? {})
-      await store.saveBook(book)
-      return { ...bookView(book), prefix, added }
-    }],
-    // 全局: every chat uses the book, mounted or not. `prefix`: it has constant
-    // entries, so open chats keep their prefix as it was until it is applied again.
-    ['PUT', /^\/api\/worldbooks\/([\w-]+)\/global$/, async ([id], body) => {
-      const book = await store.getBook(id)
-      const global = body?.global === true
-      const { globalBookIds } = await store.getSettings()
-      if (globalBookIds.includes(id) !== global) {
-        await store.updateSettings(current => ({ globalBookIds: [...current.globalBookIds.filter(x => x !== id), ...(global ? [id] : [])] }))
-      }
-      return { id, global, prefix: book.entries.some(inPrefix) }
-    }],
-    ['GET', /^\/api\/worldbooks\/([\w-]+)\/export$/, async ([id]) => worldFile(await store.getBook(id))],
-    // A copy to change apart from the original; no card uses it yet.
-    ['POST', /^\/api\/worldbooks\/([\w-]+)\/copy$/, async ([id]) => {
-      const book = await store.getBook(id)
-      const copy = { ...structuredClone(book), id: newId(), name: msg`${book.name}（副本）`, importedAt: new Date().toISOString() }
-      return bookSummary(await store.saveBook(copy))
-    }],
-    // The cards that use a book, ticked at once: `{ ids }` is all of them.
-    // Their open chats keep the constant entries they started with until applied.
-    ['PUT', /^\/api\/worldbooks\/([\w-]+)\/cards$/, async ([id], body) => {
-      await store.getBook(id)
-      const wanted = new Set(Array.isArray(body?.ids) ? body.ids.map(String) : [])
-      const changed = []
-      for (const card of await store.listCards()) {
-        const ids = card.worldbookIds ?? []
-        if (ids.includes(id) === wanted.has(card.id)) continue
-        card.worldbookIds = wanted.has(card.id) ? [...ids, id] : ids.filter(x => x !== id)
-        await store.saveCard(card)
-        changed.push(card.id)
-      }
-      return { changed }
-    }],
-    /**
-     * Entries copied or moved (`move`) out of a book into another, a card's
-     * own one (card-<id>; made if it has none) or an imported one on either
-     * side, or into a new one (`to` empty, named `name`). The copy is saved
-     * before anything leaves the source.
-     */
-    ['POST', /^\/api\/worldbooks\/transfer$/, async (_, body) => {
-      const from = String(body?.from ?? '')
-      const ownCard = from.startsWith('card-') ? await store.getCard(from.slice(5)) : null
-      if (ownCard && !ownCard.book) throw httpError(404, msg`这张卡没有自带世界书`)
-      const source = ownCard ? ownCard.book : await store.getBook(from)
-      const uids = new Set(Array.isArray(body?.uids) ? body.uids.map(String) : [])
-      const picked = source.entries.filter(e => uids.has(e.uid))
-      if (!picked.length) throw httpError(400, msg`没选条目`)
-      const to = String(body?.to ?? '')
-      if (to === from) throw httpError(400, msg`已经在这本里了`)
-      const toCard = to.startsWith('card-') ? await store.getCard(to.slice(5)) : null
-      if (toCard?.direct) throw httpError(404, msg`这张卡没有自带世界书`)
-      const target = toCard ? ensureBook(toCard) : to ? await store.getBook(to) : emptyBook(body?.name)
-      const { added, prefix: targetPrefix } = addEntries(target, picked)
-      if (toCard) await store.saveCard(toCard)
-      else await store.saveBook(target)
-      let sourcePrefix = false
-      if (body?.move === true) {
-        sourcePrefix = editBook(source, { remove: picked.map(e => e.uid) }).prefix
-        if (ownCard) await store.saveCard(ownCard)
-        else await store.saveBook(source)
-      }
-      return {
-        from: { ...bookView(source, from), prefix: sourcePrefix, ...(ownCard ? { card: cardSummary(ownCard) } : {}) },
-        to: { ...bookSummary(target), ...(toCard ? { id: to, card: cardSummary(toCard) } : {}), prefix: targetPrefix, added },
-      }
-    }],
-    ['POST', /^\/api\/worldbooks\/import$/, async (_, body) => {
-      const { filename, buffer } = decodeUpload(body)
-      let json
-      try {
-        json = JSON.parse(buffer.toString('utf8').replace(/^﻿/, ''))
-      } catch {
-        throw httpError(400, msg`无法解析世界书 JSON`)
-      }
-      const book = await importBookJson(json, filename.replace(/\.json$/i, ''))
-      return { id: book.id, name: book.name, entries: book.entries.length }
-    }],
-    // The cards it was attached to let go of it too, and the global list (chats already skip a missing book).
-    ['DELETE', /^\/api\/worldbooks\/([\w-]+)$/, ([id]) => removeBook(id)],
+    ...worldbookRoutes({ store, bookView, ownBookCopy, decodeUpload, importBookJson, removeBook }),
 
     ['GET', /^\/api\/presets$/, async () => (await store.listPresets()).flatMap(preset => summaryOrNone(presetSummary, preset, 'preset', leftOut))],
     ['POST', /^\/api\/presets\/import$/, async (_, body) => {
@@ -3126,7 +3334,7 @@ export function createApp({ dataRoot, proxy, onShutdown, idleExitMs = 0, edition
       const meta = await store.getGlobalScripts()
       let next
       try {
-        next = addScripts(await store.getGlobalScriptTexts(), meta.helperList, incoming, (await plugins.list()).map(plugin => plugin.name))
+        next = addScripts(await store.getGlobalScriptTexts(), meta.helperList, incoming, (await plugins.list()).flatMap(plugin => (plugin.keyName ? [plugin.name, plugin.keyName] : [plugin.name])))
       } catch (error) {
         if (!error.limit) throw error
         throw httpError(400, error.limit === 'count' ? msg`最多 ${error.max} 个全局脚本，先删掉几个用不着的` : msg`全局脚本加起来太大了，先删掉几个用不着的`)
@@ -3227,12 +3435,41 @@ export function createApp({ dataRoot, proxy, onShutdown, idleExitMs = 0, edition
           : { [key]: editBuiltin(current[key], body ?? {}, ownTexts(current, id)) })
       return basicDetail(settings, id)
     }],
+    // 预设快照 (存成快照): { name } → the new preset's summary. Any preset, the built-in ones too.
+    ['POST', /^\/api\/presets\/([\w-]+)\/snapshot$/, async ([id], body) => presetSummary(await takeSnapshot(id, body?.name))],
     ['GET', /^\/api\/presets\/([\w-]+)$/, async ([id]) => {
       const [preset, ids] = await Promise.all([store.getPreset(id), workshop.localIds()])
+      // A built-in preset's 快照: shown as that preset is, with its own options and entries.
+      if (isCopyRecord(preset)) return builtinDetail(builtinCopy(preset), (await store.getSettings()).language)
       return { ...presetDetail(preset), ...(ids.preset?.has(id) ? { workshop: true, workshopPrint: ids.preset.get(id), ...(ids.thirdParty?.has(`preset|${id}`) ? { workshopUnreviewed: true } : {}) } : {}) }
     }],
-    ['PUT', /^\/api\/presets\/([\w-]+)$/, async ([id], body) => presetDetail(await store.savePreset(editPreset(await store.getPreset(id), body)))],
+    ['PUT', /^\/api\/presets\/([\w-]+)$/, async ([id], body) => {
+      const preset = await store.getPreset(id)
+      // 改名: never the name another preset has (the built-in ones' too), so no two read the same in a list.
+      const renamed = typeof body?.name === 'string' ? body.name.trim().slice(0, 80) : ''
+      if (renamed && renamed !== preset.name) {
+        const taken = ['基础预设', '视觉小说预设', msg`基础预设`, msg`视觉小说预设`, ...(await store.listPresets()).filter(p => p.id !== id).map(p => String(p.name ?? '').trim())]
+        if (taken.includes(renamed)) throw httpError(409, msg`已经有预设叫「${renamed}」，换个名字`)
+      }
+      if (!isCopyRecord(preset)) return presetDetail(await store.savePreset(editPreset(preset, body)))
+      const { language } = await store.getSettings()
+      return builtinDetail(builtinCopy(await store.savePreset(editBuiltinCopy(preset, body ?? {}, language))), language)
+    }],
     ['DELETE', /^\/api\/presets\/([\w-]+)$/, ([id]) => removePreset(id)],
+    // 自定义思考标签 (plans/58 第 2.2 节): a script's getPresetManager('reasoning').savePreset with a pair of its own,
+    // kept on the preset (at most 3; a built-in one keeps none). → { reasoningTags }.
+    ['POST', /^\/api\/presets\/([\w-]+)\/reasoning-tags$/, async ([id], body) => {
+      const name = String(body?.name ?? '')
+      if (!/^[A-Za-z0-9_-]{1,40}$/.test(name)) throw httpError(400, msg`思考标签只能是 <名字> 和 </名字>，名字由字母、数字、下划线和连字符组成，最多 40 个字`)
+      const preset = id === BASIC_ID || id === VN_ID ? null : await store.getPreset(id)
+      if (!preset || preset.builtin || isCopyRecord(preset)) throw httpError(400, msg`应用自带的预设不保存自定义的思考标签：换成导入的预设再试`)
+      const kept = cleanReasoningTags(preset.reasoningTags)
+      if (!kept.includes(name) && cleanReasoningTags([name]).length) {
+        if (kept.length >= REASONING_TAGS_MAX) throw httpError(409, msg`一个预设最多保存 ${REASONING_TAGS_MAX} 个自定义思考标签：先在预设窗口里删掉一个`)
+        await store.savePreset(editPreset(preset, { reasoningTags: [...kept, name] }))
+      }
+      return { reasoningTags: cleanReasoningTags((await store.getPreset(id)).reasoningTags) }
+    }],
 
     // A 试玩体检's chat is the window's, and goes when it ends, or here when the app did not live through it.
     ['GET', /^\/api\/chats$/, async (_, __, url) => {
@@ -3271,7 +3508,9 @@ export function createApp({ dataRoot, proxy, onShutdown, idleExitMs = 0, edition
       // The stamp before the record is read (AA8).
       const pluginWritersStamp = writersStamp
       const pluginWriters = (await store.getSettings()).pluginWriters ?? {}
-      return { ...view, running: engine.isRunning(id), ...tidyState(id), ...frameInfo, pluginWriters, pluginWritersStamp }
+      // A turn under way: the tags its start said, so a page coming back to it folds its thinking by them.
+      const runningTags = engine.runningTags(id)
+      return { ...view, running: engine.isRunning(id), ...(runningTags.length ? { runningTags } : {}), ...tidyState(id), ...frameInfo, pluginWriters, pluginWritersStamp }
     }],
     ['PUT', /^\/api\/chats\/([\w-]+)$/, ([id], body) => store.withChat(id, async () => {
       const chat = await store.getChat(id)
@@ -3304,7 +3543,9 @@ export function createApp({ dataRoot, proxy, onShutdown, idleExitMs = 0, edition
       const chat = await store.getChat(id)
       selectNode(chat, String(body.nodeId))
       await afterMessages(chat, TAVERN_EVENTS.MESSAGE_SWIPED, String(body.nodeId))
-      return chatView(await store.saveChat(chat))
+      const saved = await store.saveChat(chat)
+      notice(saved, 'reload')
+      return chatView(saved)
     })],
     // Rollback hides the later turns (kept as a branch); the next message forks
     // the SDK session at that point, so the cache up to there still hits.
@@ -3313,7 +3554,9 @@ export function createApp({ dataRoot, proxy, onShutdown, idleExitMs = 0, edition
       const chat = await store.getChat(id)
       rollbackTo(chat, String(body.nodeId))
       await afterMessages(chat, TAVERN_EVENTS.MESSAGE_DELETED, String(body.nodeId))
-      return chatView(await store.saveChat(chat))
+      const saved = await store.saveChat(chat)
+      notice(saved, 'reload')
+      return chatView(saved)
     })],
     // 剧本 (plans/22, web/shared/plot.js): a card's plots, and a chat's copy of one (plot.mjs): put on, taken off, the
     // player's own changes to where the story is (sent with the next turn), its copy edited.
@@ -3394,6 +3637,7 @@ export function createApp({ dataRoot, proxy, onShutdown, idleExitMs = 0, edition
         saveMemory(chat, body?.entries)
         return store.saveChat(chat)
       })
+      notice(chat, 'memory')
       return memoryReply(id, chat)
     }],
     ['POST', /^\/api\/chats\/([\w-]+)\/memory\/tidy$/, async ([id]) => {
@@ -3477,12 +3721,10 @@ export function createApp({ dataRoot, proxy, onShutdown, idleExitMs = 0, edition
     ['POST', /^\/api\/chats\/([\w-]+)\/nodes\/([\w-]+)\/fix-update$/, async ([id, nodeId]) => ({ ...chatView(await engine.fixUpdate(id, nodeId)), running: false })],
     ['POST', /^\/api\/chats\/([\w-]+)\/nodes\/([\w-]+)\/undo-fix$/, async ([id, nodeId]) => ({ ...chatView(await engine.undoFix(id, nodeId)), running: false })],
     ['POST', /^\/api\/chats\/([\w-]+)\/nodes\/([\w-]+)\/rewrite-choices$/, async ([id, nodeId]) => ({ ...chatView(await engine.rewriteChoices(id, nodeId)), running: false })],
-    ['PUT', /^\/api\/chats\/([\w-]+)\/compaction$/, ([id], body) => store.withChat(id, async () => {
-      if (engine.isRunning(id)) throw httpError(409, msg`正在生成，先停止`)
-      const chat = await store.getChat(id)
-      editCompaction(chat, String(body.nodeId), body.summary)
-      return chatView(await store.saveChat(chat))
-    })],
+    ['PUT', /^\/api\/chats\/([\w-]+)\/compaction$/, async ([id], body) => {
+      const { chat, ...outcome } = await engine.editArchive(id, String(body.nodeId), body.summary)
+      return { ...chatView(chat), edit: outcome }
+    }],
     // Story archive: the summary, the last turns verbatim and the variables, to
     // carry a story into a new chat (another card version, another machine).
     ['GET', /^\/api\/chats\/([\w-]+)\/archive$/, async ([id], _, url) => exportStory(await store.getChat(id), url.searchParams.get('nodeId'))],
@@ -3490,6 +3732,11 @@ export function createApp({ dataRoot, proxy, onShutdown, idleExitMs = 0, edition
     ['POST', /^\/api\/chats\/import-package$/, async (_, body) => {
       const { chat, card, missingPreset } = await importChatPackage(store, { header: body.header, cardId: String(body.cardId ?? '') })
       return { chat: chatView(chat), cardId: card.id, cardName: card.name, missingPreset }
+    }],
+    // 使用空间 → 接过去: a chat whose card was deleted, under another card.
+    ['POST', /^\/api\/chats\/([\w-]+)\/reattach$/, ([id], body) => {
+      if (engine.isRunning(id)) throw httpError(409, msg`正在生成，先停止`)
+      return store.withChat(id, () => reattachChat(store, id, String(body?.cardId ?? '')))
     }],
     ['POST', /^\/api\/chats\/import$/, async (_, body) => chatView(await importStory(store, String(body.cardId ?? ''), body.archive))],
     // The chat on screen as a SillyTavern chat file (.jsonl, chats.mjs exportSillyTavern) → { text, filename }. The
@@ -3511,7 +3758,9 @@ export function createApp({ dataRoot, proxy, onShutdown, idleExitMs = 0, edition
       if (engine.isRunning(id)) throw httpError(409, msg`正在生成，先停止`)
       const chat = await store.getChat(id)
       dropCompaction(chat, String(url.searchParams.get('nodeId')))
-      return chatView(await store.saveChat(chat))
+      const saved = await store.saveChat(chat)
+      notice(saved, 'compactionDropped', String(url.searchParams.get('nodeId')))
+      return chatView(saved)
     })],
     // Another persona or style for a chat ('' for what its card picks now, else the default): its prefix is
     // built again, so the next turn writes the cache once more.
@@ -3556,6 +3805,7 @@ export function createApp({ dataRoot, proxy, onShutdown, idleExitMs = 0, edition
     // 图库: every picture of every card and chat; an export of the ones picked, as a zip to fetch.
     ['GET', /^\/api\/gallery$/, () => gallery.list()],
     ['GET', /^\/api\/storage$/, () => storage.usage()],
+    ['GET', /^\/api\/storage\/card-sizes$/, () => storage.cardSizes()],
     // 图库 → 删除所选: each picture through the way it is deleted where it lives (a reply's picture with its old ones,
     // a background, a 立绘 or one of its expressions, a CG). → { removed, missing }
     ['POST', /^\/api\/gallery\/delete$/, (_, body) => gallery.remove(body?.ids, { forget: (chatId, file) => prompts.forgetPicture(chatId, file) })],
@@ -3631,7 +3881,8 @@ export function createApp({ dataRoot, proxy, onShutdown, idleExitMs = 0, edition
       if (engine.isRunning(id)) throw httpError(409, msg`正在生成，先停止`)
       const chat = await store.getChat(id)
       const name = typeof body?.name === 'string' ? body.name : 'in_use'
-      const list = await store.listPresets()
+      // Not a built-in preset's 快照: it has no entries of SillyTavern's kind to change.
+      const list = (await store.listPresets()).filter(p => !isCopyRecord(p))
       const target = name === 'in_use' ? list.find(p => p.id === chat.presetId) : list.find(p => p.name === name)
       if (!target) throw httpError(400, name === 'in_use' ? msg`这个对话用的是应用自带的预设，脚本不能改它` : msg`没有叫「${name}」的预设`)
       // A card from the workshop changes only the preset its chat uses (专门复核 W2; the page asks the player first).
@@ -3649,6 +3900,56 @@ export function createApp({ dataRoot, proxy, onShutdown, idleExitMs = 0, edition
       await rebuildPrompt(store, chat, chat.presetId)
       const view = chatView(await store.saveChat(chat))
       return { changed: true, rebuilt: chat.systemPrompt !== before, info: await thPresetInfo(chat), chat: view }
+    })],
+    // 宏统一 (plans/58 第 1.6 节): which macro rules a chat is on, and whether its books or preset use what only the new
+    // know (the page offers to rebuild it on them). POST: the player's 「用新规则重建」: on the new rules, the prefix
+    // rebuilt, the next turn's <动态设定> sent whole. An automatic rebuild never does this.
+    ['GET', /^\/api\/chats\/([\w-]+)\/macro-policy$/, async ([id]) => {
+      const chat = await store.getChat(id)
+      const policy = macroPolicyOf(chat)
+      if (policy >= MACRO_POLICY) return { policy, current: MACRO_POLICY, usesNew: false }
+      const card = await store.getCard(chat.cardId).catch(() => null)
+      const books = card ? await booksForCard(store, card, null, chat) : []
+      const preset = await presetFor(store, chat.presetId).catch(() => null)
+      // The 作者注释 and the replacements of the regex this chat runs take them too (plans/58 第 1.1 节).
+      const [globalScripts, regexSets] = await Promise.all([store.getRegex(), store.getRegexSets()])
+      const usesNew = books.some(book => book.entries.some(entry => usesNewMacros(entry.content))) || (preset?.prompts ?? []).some(p => usesNewMacros(p.content))
+        || usesNewMacros(card?.postHistoryInstructions) || scriptsOf(card, preset, globalScripts, regexSets, chat.regexChanges).some(script => !script.disabled && usesNewMacros(script.replaceString))
+      return { policy, current: MACRO_POLICY, usesNew }
+    }],
+    ['POST', /^\/api\/chats\/([\w-]+)\/macro-policy$/, ([id]) => store.withChat(id, async () => {
+      if (engine.isRunning(id)) throw httpError(409, msg`正在生成，先停止`)
+      const chat = await store.getChat(id)
+      chat.macroPolicy = MACRO_POLICY
+      chat.dynamicFull = true
+      await rebuildPrompt(store, chat)
+      return chatView(await store.saveChat(chat))
+    })],
+    // 声明式的脚本宏 (plans/58 第 1.5 节): registerMacroLike({ name, text | replace }) from a script running on the page
+    // (`owner` the frame's, as the page has it; `script` its name), kept on the chat so a turn puts it in with no page
+    // open. Those of a script no longer on are dropped here, and not put in meanwhile (card-scripts.mjs applyMacros).
+    ['POST', /^\/api\/chats\/([\w-]+)\/script-macros$/, ([id], body) => store.withChat(id, async () => {
+      const chat = await store.getChat(id)
+      const card = await store.getCard(chat.cardId)
+      const owner = typeof body?.owner === 'string' ? body.owner : ''
+      const script = typeof body?.script === 'string' ? body.script : ''
+      const live = await engine.cardScripts.pageScriptKeys(card, chat)
+      if (!live.has(`${owner}\u0000${script}`)) throw httpError(400, msg`只有正在页面上运行的脚本能注册宏`)
+      const name = typeof body?.name === 'string' ? body.name.trim() : ''
+      const kept = (Array.isArray(chat.scriptMacros) ? chat.scriptMacros : []).filter(macro => live.has(declaredKey(macro)) && !(macro.owner === owner && macro.script === script && macro.name.toLowerCase() === name.toLowerCase()))
+      if (body?.remove !== true) {
+        const macro = declaredMacro(body)
+        if (!macro) throw httpError(400, msg`宏的写法不对：要 { name, text } 或 { name, replace: '变量路径' }，名字不超过 40 个字`)
+        if (kept.length >= DECLARED_MAX) throw httpError(409, msg`这个对话注册的宏太多了（最多 ${DECLARED_MAX} 个）`)
+        kept.push({ owner, script, ...macro })
+      }
+      // The same again (a script registers its macros each time the chat opens): nothing saved, the page not redrawn.
+      if (JSON.stringify(kept) === JSON.stringify(chat.scriptMacros ?? [])) return { macros: kept.length, updatedAt: chat.updatedAt }
+      if (kept.length) chat.scriptMacros = kept
+      else delete chat.scriptMacros
+      // Kept without a new time: it is not a change of the story, and the page does not take it for one.
+      await store.saveChat(chat, { keepTime: true })
+      return { macros: kept.length, updatedAt: chat.updatedAt }
     })],
     // Tavern Helper's chat variables (the templates' local scope): `vars` whole, or a card UI's
     // { set, unset } over those saved now (patchVars), so two UIs open at once keep each other's keys.
@@ -3669,14 +3970,19 @@ export function createApp({ dataRoot, proxy, onShutdown, idleExitMs = 0, edition
     ['PUT', /^\/api\/chats\/([\w-]+)\/worldbook$/, ([id], body) => store.withChat(id, () => frameBook(id, body ?? {}))],
     ['GET', /^\/api\/chats\/([\w-]+)\/prompt$/, async ([id]) => {
       const [chat, words] = await Promise.all([store.getChat(id), store.getBlockWords()])
-      const lastUser = [...activePath(chat)].reverse().find(n => n.role === 'user')
+      // The newest message as it went: 同酒馆's entries as the messages of their own they went as (engine turnShown).
+      const lastTurn = await engine.lastTurnShown(id)
       // 分项大小 (engine.promptBreakdown): left out when it cannot be worked out, the texts still shown.
       const parts = await engine.promptBreakdown(id).catch(error => {
         console.warn(`[CicaTavern] prompt breakdown: ${error.message}`)
         return null
       })
       // As the model gets them: with the 屏蔽词.
-      return { systemPrompt: blockSent(chat.systemPrompt, words), lastTurnPrompt: blockSent(lastUser?.prompt ?? '', words), parts }
+      // The preview runs no plugin's request hooks: it names the ones that will change the request as it goes out.
+      const list = await plugins.list()
+      const grants = grantsNow(await transportGrants(store), list)
+      const transportPlugins = list.filter(plugin => pluginRunnable(plugin) && plugin.uses.includes('transport') && grants[plugin.id] === 'allow').map(plugin => plugin.name)
+      return { systemPrompt: blockSent(chat.systemPrompt, words), lastTurnPrompt: blockSent(lastTurn, words), parts, ...(transportPlugins.length ? { transportPlugins } : {}) }
     }],
   ]
 
@@ -3772,6 +4078,19 @@ export function createApp({ dataRoot, proxy, onShutdown, idleExitMs = 0, edition
     if (!url) return sendJson(res, 400, { error: msg`地址不对` })
     if (!(await allow(req, res, url))) return
     res.logFailures = true
+    if (desktop) {
+      if (leaving) {
+        // Still this instance until the replacement takes the port: a launcher that got 503 here took the port for
+        // free and started a second server.
+        if (req.method === 'GET' && url.pathname === '/api/health') return sendJson(res, 200, { ...health(), restarting: true })
+        if (req.method === 'GET' && url.pathname === '/api/boot' && isLoopback(req.socket.remoteAddress)) return sendJson(res, 200, { ...(await desktop.status()), restarting: true })
+        return sendJson(res, 503, { code: 'RESTARTING' })
+      }
+      if (url.pathname !== '/api/boot/restart' && (req.method !== 'GET' || /\/(exports|card-packs|text-exports)\//.test(url.pathname))) {
+        transfers++
+        res.once('close', () => { transfers-- })
+      }
+    }
     if (!presence.size) armIdle()
     if (req.method === 'GET' && url.pathname === '/api/presence') return holdPresence(req, res)
 
@@ -3783,7 +4102,14 @@ export function createApp({ dataRoot, proxy, onShutdown, idleExitMs = 0, edition
     if (req.method === 'GET' && STATIC[url.pathname]) {
       const [file, type] = STATIC[url.pathname]
       let body = await readFile(path.join(WEB_ROOT, file))
-      if (file === 'index.html') body = pageIn(body.toString('utf8'), currentLanguage())
+      if (file === 'index.html') {
+        body = pageIn(body.toString('utf8'), currentLanguage())
+        if (desktop && isLoopback(req.socket.remoteAddress)) {
+          const info = await desktop.status()
+          const marker = '<meta name="cica-boot" content="' + instance + '" data-stale="' + info.stale + '" data-restart="' + info.restart + '">'
+          body = body.replace('</head>', marker + '</head>')
+        }
+      }
       // The fonts (several MB) kept a month: they do not change between versions, and the page asked for them anew on
       // every open. The rest is asked again each time, so an update shows at once.
       // /script.js is a module a card's sandboxed frame (an opaque origin) imports: it may.
@@ -3796,7 +4122,7 @@ export function createApp({ dataRoot, proxy, onShutdown, idleExitMs = 0, edition
       try {
         const card = await exportedCard(cardPng[1], url)
         const picture = await readFile(store.avatarPath(card.id))
-        const raw = rawOfPicture(picture)
+        const raw = await cardRaw(store, card, picture)
         const data = writeCardPng(picture, sillyTavernCard(forSillyTavern(card, raw), raw))
         res.writeHead(200, { 'content-type': 'image/png', 'cache-control': 'no-store', 'content-disposition': `attachment; filename*=UTF-8''${encodeURIComponent(`${card.name}.png`)}` })
         return res.end(data)
@@ -3834,9 +4160,35 @@ export function createApp({ dataRoot, proxy, onShutdown, idleExitMs = 0, edition
     const avatar = /^\/api\/cards\/([\w-]+)\/avatar$/.exec(url.pathname)
     if (req.method === 'GET' && avatar) {
       try {
+        // The small copy for the lists (avatar-thumb.mjs); the whole file is the card, its lorebook and scripts inside.
+        if (url.searchParams.has('thumb')) {
+          const version = await avatarThumbs.version(avatar[1])
+          if (!version) throw httpError(404, msg`没有头像`)
+          const etag = `"thumb-${version}"`
+          const cache = { etag, 'cache-control': url.searchParams.get('v') === version ? 'private, max-age=31536000, immutable' : 'private, no-cache' }
+          if (req.headers['if-none-match'] === etag) {
+            res.writeHead(304, cache)
+            return res.end()
+          }
+          const { png, final } = await avatarThumbs.get(avatar[1], version)
+          // The picture itself where a small copy may come later (iOS, plans/65): asked for again next time.
+          res.writeHead(200, { 'content-type': 'image/png', ...(final ? cache : { etag: `"full-${version}"`, 'cache-control': 'private, no-cache' }) })
+          return res.end(png)
+        }
+        // The picture, to be shown (开场页, 视觉小说, the card's own pages…): without the card's text, which can be
+        // ten times the picture (11.6 MB for a 1.2 MB picture, on every chat opened). ?whole=1: the card file itself.
+        const whole = url.searchParams.has('whole')
+        const version = await avatarThumbs.version(avatar[1])
+        if (!version) throw httpError(404, msg`没有头像`)
+        const etag = `"${whole ? 'card' : 'pic'}-${version}"`
+        const cache = { etag, 'cache-control': 'max-age=3600' }
+        if (req.headers['if-none-match'] === etag) {
+          res.writeHead(304, cache)
+          return res.end()
+        }
         const data = await readFile(store.avatarPath(avatar[1]))
-        res.writeHead(200, { 'content-type': 'image/png', 'cache-control': 'max-age=3600' })
-        return res.end(data)
+        res.writeHead(200, { 'content-type': 'image/png', ...cache })
+        return res.end(whole ? data : pictureOnly(data))
       } catch {
         res.logFailures = false // a card without a picture: nothing failed
         return sendJson(res, 404, { error: msg`没有头像` })
@@ -4009,6 +4361,14 @@ export function createApp({ dataRoot, proxy, onShutdown, idleExitMs = 0, edition
       res.writeHead(200, { 'content-type': found.type, 'cache-control': 'max-age=31536000, immutable' })
       return res.end(found.data)
     }
+    // 我的主题's pictures (themes.mjs), each a name of its own.
+    const ownThemePicture = /^\/api\/themes\/pictures\/(theme-[\w.-]+)$/.exec(url.pathname)
+    if (req.method === 'GET' && ownThemePicture) {
+      const found = await themes.picture(ownThemePicture[1])
+      if (!found) return sendJson(res, 404, { error: msg`图片不存在` })
+      res.writeHead(200, { 'content-type': found.type, 'cache-control': 'max-age=31536000, immutable' })
+      return res.end(found.data)
+    }
     const backdrop = /^\/api\/appearance\/(backdrop-[\w.-]+)$/.exec(url.pathname)
     if (req.method === 'GET' && backdrop) {
       const found = await appearance.readBackdrop(backdrop[1])
@@ -4074,6 +4434,7 @@ export function createApp({ dataRoot, proxy, onShutdown, idleExitMs = 0, edition
       if (filled !== length) return sendJson(res, 400, { error: msg`文件没有传完` })
       // This app's own pack, a CharX, or anything else (card-bundle.mjs): what it is says what comes back.
       const zip = openZip(buffer)
+      if (zip.has(BACKUP_MANIFEST)) return sendJson(res, 400, { error: msg`这是 CicaTavern 的备份，没有导入：到 设置 → 更多 → 备份与换设备 → 从备份导入` })
       const kind = zip.has(PACK_MANIFEST) ? 'cica' : await zipKind(zip)
       const token = randomBytes(12).toString('hex')
       const keep = pack => {
@@ -4208,6 +4569,20 @@ export function createApp({ dataRoot, proxy, onShutdown, idleExitMs = 0, edition
       return res.end(data)
     }
 
+    // An agent the player lent a theme to (theme-link.mjs): from this computer, with the link's token, never a web page (a
+    // browser says where a request comes from). It reaches the draft and nothing else by this path.
+    const themeAgent = /^\/api\/theme-agent(\/.*)?$/.exec(url.pathname)
+    if (themeAgent) {
+      res.logFailures = false
+      if (!isLoopback(req.socket.remoteAddress) || req.headers.origin || req.headers['sec-fetch-site']) return sendJson(res, 403, { error: msg`只能由这台电脑上的 agent 连接` })
+      if (!themeLink.knows(/^Bearer ([\w-]+)$/.exec(String(req.headers.authorization ?? ''))?.[1] ?? '')) return sendJson(res, 401, { error: msg`口令不对，或者玩家已经断开了连接` })
+      const answer = await themeLink.answer(req.method, (themeAgent[1] ?? '').replace(/\/$/, ''), url.searchParams, () => readBytes(req, THEME_BODY))
+      if (answer.json) return sendJson(res, 200, answer.json)
+      const [type, data] = answer.jpeg ? ['image/jpeg', answer.jpeg] : ['text/markdown; charset=utf-8', answer.text]
+      res.writeHead(200, { 'content-type': type, 'cache-control': 'no-store' })
+      return res.end(data)
+    }
+
     if (req.method !== 'GET' && req.headers['x-agent-tavern'] !== '1') {
       // Not the page's own request (another site's form): not an error of the app's.
       res.logFailures = false
@@ -4224,6 +4599,47 @@ export function createApp({ dataRoot, proxy, onShutdown, idleExitMs = 0, edition
     if (req.method === 'GET' && url.pathname.startsWith('/api/') && site && site !== 'same-origin' && site !== 'none') {
       res.logFailures = false
       return sendJson(res, 403, { error: msg`缺少请求头` })
+    }
+
+    if (desktop && req.method === 'GET' && url.pathname === '/api/boot') {
+      if (!isLoopback(req.socket.remoteAddress)) return sendJson(res, 403, { code: 'LOCAL_ONLY' })
+      return sendJson(res, 200, await desktop.status())
+    }
+    if (desktop?.prepare && onShutdown && req.method === 'POST' && url.pathname === '/api/boot/restart') {
+      if (!isLoopback(req.socket.remoteAddress) || site !== 'same-origin') return sendJson(res, 403, { code: 'LOCAL_ONLY' })
+      const body = await readBody(req, 256)
+      if (body?.instance !== instance) return sendJson(res, 409, { code: 'CHANGED' })
+      if (preparing || restartBusy()) return sendJson(res, 409, { code: 'BUSY' })
+      preparing = true
+      let decide
+      try {
+        decide = await desktop.prepare()
+        if (res.destroyed || restartBusy()) {
+          decide(false)
+          return sendJson(res, 409, { code: 'BUSY' })
+        }
+        leaving = true
+        await decide(true)
+      } catch {
+        leaving = false
+        return sendJson(res, 503, { code: 'PREPARE_FAILED' })
+      } finally {
+        if (!leaving) preparing = false
+      }
+      sendJson(res, 202, { ok: true })
+      // The replacement waits ten seconds for this process to go (server/boot.mjs): a stop that hangs must not hold it.
+      let late
+      const stopped = await Promise.race([
+        sync.stop().then(() => true, () => true),
+        new Promise(resolve => { late = setTimeout(resolve, RESTART_STOP_MS, false) }),
+      ])
+      clearTimeout(late)
+      if (!stopped) {
+        console.warn('restart: sync.stop() did not return in ' + RESTART_STOP_MS + ' ms, exiting anyway')
+        diagnostics.note({ level: 'warn', what: msg`重启后台`, detail: msg`多端同步没能在 ${RESTART_STOP_MS / 1000} 秒内停下，后台照常重启` }).catch(() => {})
+      }
+      setTimeout(onShutdown, 150)
+      return
     }
 
     // A backup to import, sent as it is and written to a file as it comes (gigabytes: never in memory). → what it
@@ -4303,6 +4719,11 @@ export function createApp({ dataRoot, proxy, onShutdown, idleExitMs = 0, edition
       const body = await readBody(req)
       const source = typeof body.source === 'string' ? body.source : ''
       return sendJson(res, 200, await media.accountVoices({ source, media: body.media, keys: body.keys }, cancelOnClose()))
+    }
+    // 获取 beside a speech model: the models the service lists for the saved or typed key.
+    if (req.method === 'POST' && url.pathname === '/api/media/voices/models') {
+      const body = await readBody(req)
+      return sendJson(res, 200, await media.speechModels({ source: typeof body.source === 'string' ? body.source : '', keys: body.keys }, cancelOnClose()))
     }
     // 语音输入: a recording (base64 + its type) as text for the input box; with `media`, the settings form's values (试一试).
     if (req.method === 'POST' && url.pathname === '/api/media/transcribe') {
@@ -4598,13 +5019,19 @@ export function createApp({ dataRoot, proxy, onShutdown, idleExitMs = 0, edition
       })
     }
 
+    // What the agent did to the theme lent to it, held until there is something (theme-maker.js asks again and again).
+    const linkNext = /^\/api\/theme-link\/(\w+)\/next$/.exec(url.pathname)
+    if (req.method === 'GET' && linkNext) {
+      return sendJson(res, 200, await themeLink.next(linkNext[1], Number(url.searchParams.get('after')) || 0, new Promise(resolve => { res.once('close', resolve) })))
+    }
+
     const turn = /^\/api\/chats\/([\w-]+)\/(turn|regenerate|continue)$/.exec(url.pathname)
     if (req.method === 'POST' && turn) {
       const body = await readBody(req)
       // 读小说: a book's chat is read, not written in.
       if (isBookChat(await store.getChat(turn[1]).catch(() => null))) return sendJson(res, 409, { error: msg`这是读小说的对话，不能在这里写；想接着这个故事玩，可以照这部小说做一张卡` })
       const args = turn[2] === 'turn'
-        ? { parentId: String(body.parentId), input: body.input, marks: turnMarks(body.marks), game: body.game ?? null, files: body.files, by: await turnWriters(body.by) }
+        ? { parentId: String(body.parentId), input: body.input, marks: turnMarks(body.marks), game: body.game ?? null, sim: body.sim ?? null, files: body.files, by: await turnWriters(body.by) }
         : turn[2] === 'continue' ? { continueId: String(body.nodeId) } : { userNodeId: String(body.userNodeId) }
       return streamTurn(res, turn[1], args, { shared: req.headers[SHARED_STATES_HEADER] === '1' })
     }
@@ -4660,7 +5087,7 @@ export function createApp({ dataRoot, proxy, onShutdown, idleExitMs = 0, edition
             // Not an answer a route chose (httpError): where in this app it went wrong.
             if (!error.status) res.errorStack = error.stack
             if (error.detail) res.errorDetail = error.detail
-            sendJson(res, error.status ?? 500, { error: error.message, ...(error.contextFull ? { contextFull: true } : {}), ...(error.needsChoice ? { needsChoice: true, ...(error.modsOnly ? { modsOnly: true } : {}) } : {}), ...(error.needsConfirm ? { needsConfirm: true, more: error.more } : {}), ...(error.blocks ? { blocks: error.blocks } : {}), ...(error.needsAdult ? { needsAdult: true } : {}), ...(error.needsAbyss ? { needsAbyss: true } : {}), ...(error.cancelled ? { cancelled: true } : {}) })
+            sendJson(res, error.status ?? 500, { error: error.message, ...(error.syncFailure ? { syncFailure: error.syncFailure } : {}), ...(error.contextFull ? { contextFull: true } : {}), ...(error.needsChoice ? { needsChoice: true, ...(error.modsOnly ? { modsOnly: true } : {}) } : {}), ...(error.needsConfirm ? { needsConfirm: true, more: error.more } : {}), ...(error.blocks ? { blocks: error.blocks } : {}), ...(error.needsAdult ? { needsAdult: true } : {}), ...(error.needsAbyss ? { needsAbyss: true } : {}), ...(error.cancelled ? { cancelled: true } : {}), ...(error.withdrawn ? { withdrawn: error.withdrawn } : {}), ...(error.storageCode ? { code: error.storageCode } : {}) })
           })
           // Answering the error failed too: that request goes, the server stays.
           .catch(() => res.destroy())
@@ -4677,6 +5104,9 @@ export function createApp({ dataRoot, proxy, onShutdown, idleExitMs = 0, edition
       server.on('close', () => sync.stop().catch(() => {}))
       // Where a run begins, in the operations log: what came after happened in this version and mode.
       diagnostics.note({ what: msg`后台服务启动`, detail: `${VERSION} · ${features.edition} · ${mode === 'lan' ? msg`手机访问开` : msg`只限本机`}` }).catch(() => {})
+      // Every card read once now, in the background, so the page's first card list does not wait for it (store.mjs
+      // listCardSummaries keeps them; user 2026-12-17: 新开 8791 加载列表有点慢).
+      store.listCardSummaries(cardSummary).catch(() => {})
       // Covers a launch whose window never connects.
       armIdle()
       return server

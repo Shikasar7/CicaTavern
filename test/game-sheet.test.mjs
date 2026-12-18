@@ -183,10 +183,15 @@ test('a long story does not slow the map down', () => {
   const story = '她看了你一眼，把茶碗推过来。「雨大，歇歇再走。」窗外的雨声一阵紧一阵松。\n'.repeat(30)
   const path = Array.from({ length: 800 }, (_, i) => (i % 2 ? told(`地点${i % 40}`, story) : { role: 'user', raw: '走' }))
   const scenes = Array.from({ length: 200 }, (_, i) => ({ id: `s${i}`, name: `场景${i}`, aliases: Array.from({ length: 12 }, (__, a) => `别名${i}-${a}`) }))
-  const started = performance.now()
-  const { places } = visitedPlaces(path, scenes)
-  const took = performance.now() - started
-  assert.equal(places.length, 20)
+  // The fastest of three: a busy machine (the other test files running beside this one) slows one run, not all of
+  // them; a map that got slower by its own work (a pass over every scene per reply) is slow every time.
+  let took = Infinity
+  for (let run = 0; run < 3; run++) {
+    const started = performance.now()
+    const { places } = visitedPlaces(path, scenes)
+    took = Math.min(took, performance.now() - started)
+    assert.equal(places.length, 20)
+  }
   assert.ok(took < 200, `${took.toFixed(0)} ms for 400 replies`)
 })
 

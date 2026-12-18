@@ -45,7 +45,7 @@ function bricksOf(card, { counts, blocks, scripts, entries, greetings }) {
   const found = []
   if (counts.book > 0) found.push('books')
   if (blocks.some(tag => CHECK_TAG.test(tag))) found.push('selfcheck')
-  if (drawn || entries.some(entry => /\{\{random\b/.test(textOf(entry)))) found.push('events')
+  if (drawn || entries.some(entry => /\{\{(random|pick)\b/.test(textOf(entry)))) found.push('events')
   if (/\{\{roll\b/.test(words) || titles.some(title => JUDGE_TITLE.test(title))) found.push('judge')
   if (titles.some(title => WORLD_TITLE.test(title))) found.push('world')
   if (greetings.some(text => CREATION_PAGE.test(text)) || titles.some(title => CREATION_TITLE.test(title))) found.push('creation')

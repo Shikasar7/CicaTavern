@@ -183,3 +183,74 @@ test('the reviewer\'s L2 and L3 on e0a4c7f: a script of the player\'s named 「p
   assert.deepEqual(kept['\u0000global/旧插件/留着'].local, { mine: '1' })
   assert.equal(kept['\u0000global/plugin/记数'].local.n, '3')
 })
+
+test('plugin storage checks the switch, cleans deleted chats and removes the snapshot on uninstall', async t => {
+  const { call, send } = await setup(t)
+  const card = await call('/api/cards/import', cardFile('存储'))
+  const chat = (await call('/api/chats', { cardId: card.id })).id
+  const plugin = await call('/api/plugins/import', pluginFile('记忆', 'void 0'))
+  const root = `/api/plugins/${plugin.id}`
+  const write = () => send(root + '/storage', { chat, op: 'write', entries: [['k', 'v']] })
+  assert.equal((await write()).status, 403)
+  await call(root, { on: true }, 'PUT')
+  assert.equal((await write()).status, 200)
+  assert.equal((await send(root + '/storage', { chat, op: 'grant', expanded: true })).status, 400)
+  await call(root, { on: false }, 'PUT')
+  assert.equal((await write()).status, 403)
+  assert.deepEqual((await call(root + '/storage-manage', { op: 'export' })).rows, [[chat, 'k', 'v']])
+  await call(`/api/chats/${chat}`, undefined, 'DELETE')
+  assert.equal((await call(root + '/storage-manage', { op: 'usage' })).batch, 0)
+  await call(root, { on: true }, 'PUT')
+  assert.equal((await write()).status, 404)
+  await call(root, undefined, 'DELETE')
+  assert.equal((await write()).status, 410)
+})
+
+// The review of b33e044 (2026-12-14): a plugin tells the refusals apart by `code`, which stays the same in every
+// language; the words beside it are for the player. Other routes' answers have no `code`.
+test('each refusal of plugin storage says which it is in `code`; a damaged batch file is cleared from 数据与容量', async t => {
+  const { app, base, call, send } = await setup(t)
+  const card = await call('/api/cards/import', cardFile('代码'))
+  const chat = (await call('/api/chats', { cardId: card.id })).id
+  const plugin = await call('/api/plugins/import', pluginFile('记忆', 'void 0'))
+  const root = `/api/plugins/${plugin.id}`
+  const ask = async (body, where = root + '/storage') => {
+    const res = await send(where, body)
+    return [res.status, (await res.json()).code]
+  }
+  const write = (entries, more = {}) => ask({ chat, op: 'write', entries, ...more })
+  assert.deepEqual(await write([['k', 'v']]), [403, 'unavailable'])
+  await call(root, { on: true }, 'PUT')
+  assert.deepEqual(await write([['k', 'v']]), [200, undefined])
+  assert.deepEqual(await write([['k', 'w']], { revision: 'stale' }), [409, 'conflict'])
+  assert.deepEqual(await write([['k', 1]]), [400, 'invalid'])
+  assert.deepEqual(await ask({ chat: 'a/b', op: 'read' }), [400, 'invalid'])
+  assert.deepEqual(await ask({ chat: 'nochat', op: 'read' }), [404, 'chat-gone'])
+  assert.deepEqual(await ask({ chat, op: 'read' }, '/api/plugins/nosuch/storage'), [404, 'unavailable'])
+  assert.deepEqual(await ask({ op: 'forgetChat' }, root + '/storage-manage'), [400, 'invalid'])
+  for (let i = 0; i < 7; i++) assert.deepEqual(await write([[`big${i}`, 'x'.repeat(63_000)]]), [200, undefined])
+  assert.deepEqual(await write([['big7', 'x'.repeat(63_000)]]), [409, 'quota'])
+  // The words in the page's language, the code the same.
+  const english = await fetch(base + root + '/storage', { method: 'POST', headers: { 'content-type': 'application/json', 'x-agent-tavern': '1', 'accept-language': 'en-US,en' }, body: JSON.stringify({ chat: 'nochat', op: 'read' }) })
+  assert.deepEqual(await english.json(), { error: 'Chat not found', code: 'chat-gone' })
+  // Another route's refusal is as it was.
+  assert.deepEqual(Object.keys(await call('/api/chats/nochat', undefined, 'GET')), ['error'])
+
+  const { frameStorageName } = await import('../server/frame-storage.mjs')
+  const { readdir, writeFile } = await import('node:fs/promises')
+  const dir = path.join(app.store.dirs.root, 'frame-storage')
+  await writeFile(path.join(dir, 'batch-' + frameStorageName(`plugin:${plugin.id}`)), 'not json')
+  assert.deepEqual(await write([['k', 'v']]), [503, 'damaged'])
+  const exported = await send(root + '/storage-manage', { op: 'export' })
+  const told = await exported.json()
+  assert.deepEqual([exported.status, told.code], [503, 'damaged'])
+  assert.match(told.error, /清空分批数据/)
+  // localStorage beside it goes on.
+  assert.equal((await call('/api/frame-storage/change', { owner: `plugin:${plugin.id}`, changes: [{ key: 'a', value: '1' }] })).refused, undefined)
+  assert.equal((await call(root + '/storage-manage', { op: 'clear' })).batch, 0)
+  assert.deepEqual(await write([['k', 'v']]), [200, undefined])
+  assert.equal((await readdir(dir)).filter(name => name.includes('.damaged-')).length, 1)
+  // Uninstalled: the copy kept aside goes too.
+  await call(root, undefined, 'DELETE')
+  assert.deepEqual((await readdir(dir)).filter(name => name.startsWith('batch-')), [])
+})

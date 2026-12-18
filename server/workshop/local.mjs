@@ -35,7 +35,7 @@ function parseJson(bytes) {
  * @param importPreset - (json, name) → the preset kept.
  * @param removeCard / removeBook / removePreset - what 删除 does in their own windows.
  */
-export function createLocal({ store, regex, picks, palettes = null, looks = null, genrePacks = null, plugins = null, importCard, importPack, packCardJson, restorePack = null, importBook, importPreset, removeCard, removeBook, removePreset }) {
+export function createLocal({ store, regex, picks, palettes = null, themes = null, looks = null, genrePacks = null, plugins = null, importCard, importPack, packCardJson, restorePack = null, importBook, importPreset, removeCard, removeBook, removePreset }) {
   const ways = {
     card: {
       async put(bytes, { name, fileName, replace, sha256 = '' }) {
@@ -119,6 +119,21 @@ export function createLocal({ store, regex, picks, palettes = null, looks = null
         return contentPrint({ light: one.light, dark: one.dark, backdrop: Boolean(one.backdrop) })
       },
       remove: id => palettes.remove(id),
+    },
+    // 我的主题 (themes.mjs): a new version in its place, so whoever wears it goes along.
+    theme: {
+      async put(bytes, { name, replace }) {
+        const json = parseJson(bytes)
+        const here = replace && (await themes.list()).some(one => one.id === replace)
+        const saved = here ? await themes.replace(replace, json, name) : await themes.importJson(json, name)
+        return { localId: saved.id, label: saved.name }
+      },
+      // As it would be written out, its pictures with it, less its name (the player may call it something else).
+      async print(id) {
+        const { name: _name, ...rest } = await themes.fileOf(id)
+        return contentPrint(rest)
+      },
+      remove: id => themes.remove(id),
     },
     // 外观库 (looks.mjs): the same, a new version a new look, the old one gone (a card that wears it keeps its copy).
     look: {

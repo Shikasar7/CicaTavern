@@ -26,7 +26,7 @@ import { keptAgent, staleReuse } from './agents.mjs'
 import { httpError, readJsonFile, writeJson } from '../store.mjs'
 import { msg } from '../i18n.mjs'
 import { compareVersions } from '../update/release.mjs'
-import { ASKED, asksMore, moreThan, scanCard, scanPromptCode, unionScripts } from './scan.mjs'
+import { REASK_ON_UPGRADE, asksMore, moreThan, scanCard, scanPromptCode, unionScripts } from './scan.mjs'
 import { cleanPluginFile, scanPlugin } from '../plugins.mjs'
 import { cardFileOfPackFile, checkCicapack } from './publish.mjs'
 import { diskFile, hashFile } from './zip-source.mjs'
@@ -57,6 +57,11 @@ const SIGNATURE_RETRY_MS = 5000
 // A 文件包 or mod bigger than this keeps only one older version in the cache (pruneFiles).
 const BIG_KEPT = 100 * 1024 * 1024
 const LISTING_SETTLE_MS = 6 * 60 * 1000
+// The backend's numbers are a snapshot an hour (UTC hours; the user 2026-12-11: a new like shows within the hour).
+const HOUR_MS = 60 * 60 * 1000
+const hourStart = time => Math.floor(time / HOUR_MS) * HOUR_MS
+// A read of the numbers that failed is tried again no sooner than this, however often the list is read.
+const COUNTS_RETRY_MS = 5 * 60 * 1000
 
 /** A source the app may use: the official one, or (tests, a local test instance) one whose addresses are all on this machine. */
 export function usableSource(source) {
@@ -1304,9 +1309,11 @@ export function createWorkshop({ store, local, version, edition = 'personal', so
     }
   }
 
-  async function catalog() {
+  // `offline`: the app's start with the window closed (cachedCatalog), which connects to nothing, counts included.
+  async function catalog({ offline = false } = {}) {
     const [prefs, installed] = await Promise.all([readPrefs(), readInstalled()])
     await loadCounts()
+    if (!offline) freshenCounts(prefs)
     const items = []
     for (const entry of allItems()) {
       if (entry.item.rating === '15' && prefs.show15 === false) continue
@@ -1331,7 +1338,7 @@ export function createWorkshop({ store, local, version, edition = 'personal', so
    */
   async function cachedCatalog() {
     await fromCacheOnly()
-    return catalog()
+    return catalog({ offline: true })
   }
 
   /**
@@ -1344,7 +1351,7 @@ export function createWorkshop({ store, local, version, edition = 'personal', so
     const prefs = await readPrefs()
     const seen = source => kindOf(source.id) === 'normal' || (kindOf(source.id) === 'adult' && adultOpen(prefs))
     const found = allItems().find(entry => entry.item.id === id && seen(entry.source))
-    if (found) return { version: found.item.version, key: found.item.author?.key ?? null, revoked: found.state.revoked ? revokedFor(found.state.revoked, found.item.id, found.item.version) : null }
+    if (found) return { version: found.item.version, key: found.item.author?.key ?? null, scripts: found.item.scripts ? { uses: found.item.scripts.uses ?? [], hosts: found.item.scripts.hosts ?? [] } : null, revoked: found.state.revoked ? revokedFor(found.state.revoked, found.item.id, found.item.version) : null }
     for (const source of sources.filter(seen)) {
       const whole = (loaded.get(source.id)?.revoked ?? []).find(entry => entry.id === id && !entry.versions)
       if (whole) return { version: null, key: null, revoked: revokedFor([whole], id, null) ?? whole }
@@ -1362,7 +1369,7 @@ export function createWorkshop({ store, local, version, edition = 'personal', so
     const item = allItems().find(entry => entry.item.id === id && (kindOf(entry.source.id) === 'normal' || (kindOf(entry.source.id) === 'adult' && adultOpen(prefs))))?.item
     if (!item) return null
     const { name, summary, description, rating, zone, ratingWhy, tags, language, terms, conflicts } = item
-    return { name, summary, description, rating, zone, ratingWhy, tags, language, terms, conflicts, scriptsWhy: item.scripts?.why ?? {}, requiresItems: item.requires?.items ?? [], ...(item.type === 'card' ? { mods: item.mods !== false } : {}), ...(item.type === 'mod' ? { forVersion: item.for?.version ?? '' } : {}) }
+    return { name, summary, description, rating, zone, ratingWhy, tags, language, terms, credits: item.credits ?? [], conflicts, scriptsWhy: item.scripts?.why ?? {}, requiresItems: item.requires?.items ?? [], ...(item.type === 'card' ? { mods: item.mods !== false } : {}), ...(item.type === 'mod' ? { forVersion: item.for?.version ?? '' } : {}) }
   }
 
   /**
@@ -1390,8 +1397,9 @@ export function createWorkshop({ store, local, version, edition = 'personal', so
   }
 
   // ─── 装的次数和喜欢 (第十二节 6) ───────────────────────────────────────
-  // The backend's stats.json for each official source, read with the sources (once a day at most) and kept in
-  // workshop/stats-<kind>.json: the list shows the numbers kept (0 for what they leave out), and nothing when none were read.
+  // The backend's stats.json for each official source, read with the sources and again when the list is read in a later
+  // UTC hour (the backend makes one an hour), and kept in workshop/stats-<kind>.json: the list shows the numbers kept (0
+  // for what they leave out), and nothing when none were read.
   const statsFile = kind => path.join(dir, `stats-${kind}.json`)
   const counted = { normal: null, adult: null }
   const kindOf = sourceId => (sourceId === OFFICIAL_ADULT.id ? 'adult' : isOfficial(sourceId) ? 'normal' : null)
@@ -1406,10 +1414,22 @@ export function createWorkshop({ store, local, version, edition = 'personal', so
   async function loadCounts() {
     for (const kind of ['normal', 'adult']) counted[kind] ??= await readJsonFile(statsFile(kind), null)
   }
+  const countKinds = prefs => (prefs.adult === true && adultOffered ? ['normal', 'adult'] : ['normal'])
+  // Read in this UTC hour (and not in the future: a clock put back): the backend has nothing newer.
+  const readThisHour = kept => Boolean(kept) && (kept.fetchedAt ?? 0) >= hourStart(now()) && (kept.fetchedAt ?? 0) <= now()
+  let countsReading = null
+  let countsTriedAt = 0
+  /** The list read in a later hour than the numbers kept: read them again meanwhile, the next look shows them. */
+  function freshenCounts(prefs) {
+    if (!prefs.agreed || countsReading || now() - countsTriedAt < COUNTS_RETRY_MS) return
+    if (countKinds(prefs).every(kind => readThisHour(counted[kind]))) return
+    countsTriedAt = now()
+    countsReading = updateCounts(prefs).catch(() => {}).finally(() => { countsReading = null })
+  }
   async function updateCounts(prefs) {
-    for (const kind of prefs.adult === true && adultOffered ? ['normal', 'adult'] : ['normal']) {
+    for (const kind of countKinds(prefs)) {
       const kept = await readJsonFile(statsFile(kind), null)
-      if (kept && now() - (kept.fetchedAt ?? 0) < DAY_MS / 4) {
+      if (readThisHour(kept)) {
         counted[kind] = kept
         continue
       }
@@ -1519,6 +1539,17 @@ export function createWorkshop({ store, local, version, edition = 'personal', so
       if (error.code === 'cancelled' || held.getStore()?.controller.signal.aborted) throw failure(409, msg`已取消下载`, { cancelled: true })
       throw failure(502, msg`下载失败：${error.message}`)
     }
+  }
+
+  /**
+   * 共同更新: the file of an item as an official source lists it now (to compare an update handed in against), fetched as
+   * installing fetches it (kept in the cache). → { name, data, version }; not listed in an official source: 404.
+   */
+  async function listedFile(itemId) {
+    await ensureRead()
+    const entry = allItems().find(one => isOfficial(one.source.id) && one.item.id === itemId)
+    if (!entry) throw failure(404, msg`官方工坊里找不到这个作品（可能还没刷新到）`)
+    return { name: entry.item.file.name, data: await fileOf(entry), version: entry.item.version, type: entry.item.type, title: entry.item.name }
   }
 
   // Big downloads one at a time (a phone has one connection and little room), and what each has got so far, for the
@@ -1985,7 +2016,7 @@ export function createWorkshop({ store, local, version, edition = 'personal', so
         if (choice !== 'new' && !view.missing) await layers.restore(record.localId)
         await layers.forget(record.localId)
       }
-      const resetGrants = more.uses.some(code => ASKED.includes(code)) || more.hosts.length > 0
+      const resetGrants = more.uses.some(code => REASK_ON_UPGRADE.includes(code)) || more.hosts.length > 0
       const replace = view.missing || choice === 'new' ? null : record.localId
       const saved = await putEntry(entry, { ...target, replace, record, installed, resetGrants })
       if (choice === 'new') saved.keptLocal = record.localId
@@ -2163,7 +2194,7 @@ export function createWorkshop({ store, local, version, edition = 'personal', so
     if (scripts?.remote) throw failure(400, msg`装上这些 mod 后卡会从网上加载代码运行，官方的工坊不收这种`)
     const more = moreThan(confirmed === undefined ? card.scripts : confirmed, scripts)
     if (asksMore(more) && !confirmMore) throw failure(409, msg`装上 mod 后卡的脚本多了能力`, { needsConfirm: true, more })
-    const resetGrants = more.uses.some(code => ASKED.includes(code)) || more.hosts.length > 0
+    const resetGrants = more.uses.some(code => REASK_ON_UPGRADE.includes(code)) || more.hosts.length > 0
     if (dryRun) return { more }
 
     // Written: pictures back to the card's own, the text, the mods' pictures over it, what the code may do.
@@ -2706,7 +2737,7 @@ export function createWorkshop({ store, local, version, edition = 'personal', so
     return trustMarks()
   }
 
-  return { backendAddresses, status, atStart, refresh, downloads, cancelDownload, ensureRead, refreshIfStale, catalog, cachedCatalog, detail, preview, install, installModFile, update, undo, remove, setMod, cardBase, localIds, originOf, noteCard, checkCards, installed: installedList, updateAll, acknowledge, picture, agree, settings, inspectSource, addSource, removeSource, officialKindOf, officialSeen, officialListing, listedInfo, cachedPictures, seenIds, shownOfficialIds, heldCards, syncHolds, clearCache, blockText, trustMarks, rebuildMarks }
+  return { backendAddresses, listedFile, status, atStart, refresh, downloads, cancelDownload, ensureRead, refreshIfStale, catalog, cachedCatalog, detail, preview, install, installModFile, update, undo, remove, setMod, cardBase, localIds, originOf, noteCard, checkCards, installed: installedList, updateAll, acknowledge, picture, agree, settings, inspectSource, addSource, removeSource, officialKindOf, officialSeen, officialListing, listedInfo, cachedPictures, seenIds, shownOfficialIds, heldCards, syncHolds, clearCache, blockText, trustMarks, rebuildMarks }
 }
 
 function parseJson(bytes) {

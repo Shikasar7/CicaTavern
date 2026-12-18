@@ -25,6 +25,9 @@ await cp(path.join(root, 'bin', 'android.mjs'), path.join(out, 'bin', 'android.m
 for (const name of MODULES) {
   await cp(path.join(root, 'node_modules', name), path.join(out, 'node_modules', name), { recursive: true })
 }
+// A 内测包 (gradlew -PcicaBeta, -PcicaBundled=<dir>): apart from the released app, and with what it brings (server/bundled.mjs).
+if (process.env.CICA_BETA) await writeFile(path.join(out, 'edition.json'), JSON.stringify({ edition: 'android', beta: true }))
+if (process.env.CICA_BUNDLED) await cp(path.resolve(process.env.CICA_BUNDLED), path.join(out, 'bundled'), { recursive: true })
 // "type": "module" makes web/shared/*.js load as ES modules, as on the desktop.
 const pkg = JSON.parse(await readFile(path.join(root, 'package.json'), 'utf8'))
 await writeFile(path.join(out, 'package.json'), JSON.stringify({ name: pkg.name, version: pkg.version, private: true, type: 'module' }, null, 2))
@@ -32,7 +35,7 @@ await writeFile(path.join(out, 'package.json'), JSON.stringify({ name: pkg.name,
 // The app re-extracts the assets only when this changes (NodeRuntime.extractIfChanged): everything the phone's
 // Node loads, so a release that only bumps the version (package.json) or a dependency reaches it too.
 const hash = createHash('sha256')
-for (const dir of ['server', 'web', 'docs', 'bin', 'node_modules']) {
+for (const dir of ['server', 'web', 'docs', 'bin', 'node_modules', ...(process.env.CICA_BUNDLED ? ['bundled'] : [])]) {
   for (const file of readdirSync(path.join(out, dir), { recursive: true }).sort()) {
     const full = path.join(out, dir, String(file))
     try { hash.update(String(file)).update(await readFile(full)) } catch { /* a directory */ }

@@ -8,18 +8,20 @@ import { createHash } from 'node:crypto'
 import path from 'node:path'
 import { mkdir } from 'node:fs/promises'
 import { readJsonFile, writeJson, httpError } from '../store.mjs'
-import { msg } from '../i18n.mjs'
+import { msg, pageMsg } from '../i18n.mjs'
+import { abilityWords, wordsOf } from '../../web/shared/abilities.js'
 import { appVersion } from '../edition.mjs'
 import { zipParts, crcOf } from '../update/zip.mjs'
 import { inflateRawSync } from 'node:zlib'
 import { zipData as rawZipData, zipEntries } from '../../web/shared/zip.js'
 import { parseVersion, compareVersions } from '../update/release.mjs'
-import { ABYSS_OPEN, MAX_FILE, MAX_PACK_FILE, RATINGS, TYPES, UPLOAD_MAX_PACK_FILE, ZONES, sha256, zoneMatchesRating } from './format.mjs'
+import { ABYSS_OPEN, CREDITS, HANDLE, MAX_ABILITIES, MAX_FILE, MAX_PACK_FILE, RATINGS, TYPES, UPLOAD_MAX_PACK_FILE, ZONES, cleanCredits, sha256, zoneMatchesRating } from './format.mjs'
 import { scanCard } from './scan.mjs'
-import { parseCardFile } from '../cards.mjs'
+import { baseName, parseCardFile } from '../cards.mjs'
 import { cleanScripts } from '../regex.mjs'
 import { PACK_MANIFEST } from '../card-pack.mjs'
-import { cleanPluginFile, scanPlugin } from '../plugins.mjs'
+import { cleanPluginFile, scanPlugin, pluginCapacity, moreOf } from '../plugins.mjs'
+import { pluginBase, versionIn } from '../../web/shared/file-kind.js'
 import { checkItemFile } from './checks.mjs'
 import { zipProblem, zipSource } from './zip-source.mjs'
 
@@ -30,7 +32,27 @@ export const ADULT_PLEDGE = '2026-12-7'
 export { MAX_PACK_FILE }
 export const FILES_LIST = 'files.json'
 // What the 发布 page's form may hold (itemOf keeps to it; the 创作者工具包's spec/item.md states it: workshop/fields.mjs).
-export const ITEM_LIMITS = Object.freeze({ slug: 48, name: 80, summary: 200, description: 2000, tags: 8, tagLength: 20, ratingWhy: 6, ratingWhyLength: 20, source: 80, scriptsWhy: 300, changes: 600 })
+export const ITEM_LIMITS = Object.freeze({ slug: 48, name: 80, summary: 200, description: 2000, tags: 8, tagLength: 20, ratingWhy: 6, ratingWhyLength: 20, source: 80, scriptsWhy: 300, changes: 600, credits: CREDITS.most, creditName: CREDITS.name, creditRole: CREDITS.role })
+
+/**
+ * 贡献者 as the page wrote them → the item's, or thrown in words on the first wrong one. A row left empty is no one; a
+ * handle may be written with its @.
+ */
+export function creditsOf(value) {
+  const rows = (Array.isArray(value) ? value : []).map(one => ({
+    name: typeof one?.name === 'string' ? one.name.replace(/\s+/g, ' ').trim() : '',
+    role: typeof one?.role === 'string' ? one.role.replace(/\s+/g, ' ').trim() : '',
+    handle: typeof one?.handle === 'string' ? one.handle.trim().replace(/^@/, '') : '',
+  })).filter(one => one.name || one.role || one.handle)
+  if (rows.length > CREDITS.most) throw httpError(400, msg`贡献者最多 ${CREDITS.most} 位`)
+  rows.forEach((one, i) => {
+    if (!one.name) throw httpError(400, msg`第 ${i + 1} 位贡献者没写名字`)
+    if (one.name.length > CREDITS.name) throw httpError(400, msg`第 ${i + 1} 位贡献者的名字最多 ${CREDITS.name} 个字`)
+    if (one.role.length > CREDITS.role) throw httpError(400, msg`第 ${i + 1} 位贡献者做了什么最多写 ${CREDITS.role} 个字`)
+    if (one.handle && !HANDLE.test(one.handle)) throw httpError(400, msg`第 ${i + 1} 位贡献者的工坊短名只能用小写字母、数字和连字符`)
+  })
+  return cleanCredits(rows)
+}
 // A file out of a zip, stored or deflated (an uploaded pack may have been zipped again by hand), at most 200 MB.
 const zipData = (zip, entry) => rawZipData(zip, entry, bytes => inflateRawSync(bytes, { maxOutputLength: 200 * 1024 * 1024 }))
 const SLUG = /^[a-z0-9][a-z0-9-]{0,47}$/
@@ -134,7 +156,7 @@ export function withPackRegex(raw, sets) {
 export function packSizeProblem(name, size) {
   const packFile = /\.(cicapack|cicamod)$/.test(String(name))
   if (size <= (packFile ? UPLOAD_MAX_PACK_FILE : MAX_FILE)) return null
-  return packFile ? msg`文件超过 ${Math.round(UPLOAD_MAX_PACK_FILE / 1048576)} MB，官方工坊收不了：把图片、音乐压小一点再发` : msg`文件太大`
+  return packFile ? msg`文件超过 ${Math.round(UPLOAD_MAX_PACK_FILE / 1048576)} MB，官方工坊收不了：把图片、音乐压小一点再发` : msg`文件太大：${size} 字节，上限 ${MAX_FILE} 字节（20 MiB），超出 ${size - MAX_FILE} 字节`
 }
 
 export async function checkCicapack(input, max = MAX_PACK_FILE) {
@@ -204,10 +226,12 @@ export async function cardFileOfPackFile(input) {
  * @param checkOf - (cardId) → the program's 检查这张卡 findings (no model).
  */
 /**
+ * @param listing - (itemId) → { version, scripts? } as an official source kept here lists it now, or null.
+ * @param hintOf - (type, localId) → { version?, changes? } what the file it came from says of the version it is, or null.
  * @param existsOf - (type, localId) → whether that item is still on this device. A record whose item is gone (deleted,
  *   imported again under a new id) is an orphan: the item that takes its place may take its record over (relink).
  */
-export function createPublisher({ root, author, backend, fileOf, checkOf, labelOf, existsOf = async () => true, cachedPictures = async () => null, listedInfo = async () => null, now = () => Date.now(), abyssOpen = ABYSS_OPEN }) {
+export function createPublisher({ root, author, backend, fileOf, checkOf, labelOf, existsOf = async () => true, cachedPictures = async () => null, listedInfo = async () => null, listing = async () => null, hintOf = async () => null, now = () => Date.now(), abyssOpen = ABYSS_OPEN }) {
   const publishedFile = path.join(root, 'workshop', 'published.json')
   // The thumbnail and previews a 投稿 or 投稿文件 went with, kept by item (workshop/pictures/<id>.json, data URLs): the
   // next version starts with them (the user, 2026-12-08: a new version without its pictures chosen again had none).
@@ -224,6 +248,7 @@ export function createPublisher({ root, author, backend, fileOf, checkOf, labelO
     const cached = await cachedPictures(itemId).catch(() => null)
     return cached && (cached.thumb || cached.previews.length) ? { ...cached, from: 'source' } : null
   }
+  const cleanParts = value => strings(value, 40, 20).filter(key => /^\w+$/.test(key))
   const readPublished = async () => ({ items: {}, ...(await readJsonFile(publishedFile, {})) })
   const recordOf = async (type, localId) => Object.values((await readPublished()).items).find(one => one.type === type && one.localId === localId) ?? null
   const sameName = (a, b) => String(a ?? '').trim().toLowerCase() === String(b ?? '').trim().toLowerCase()
@@ -240,13 +265,33 @@ export function createPublisher({ root, author, backend, fileOf, checkOf, labelO
     const others = await Promise.all(records.map(async one => {
       const orphan = !(await existsOf(type, one.localId).catch(() => true))
       const owner = orphan ? null : await labelOf(type, one.localId).catch(() => '')
-      return { itemId: one.itemId, name: one.name, version: one.version, at: one.at ?? '', orphan, owner }
+      return { itemId: one.itemId, name: one.name, version: one.version, at: one.at ?? '', orphan, owner, localId: one.localId }
     }))
     const orphans = others.filter(one => one.orphan).sort((a, b) => String(b.at).localeCompare(String(a.at)))
     const named = orphans.filter(one => sameName(one.name, label))
     const relink = (named.length ? named : orphans.length === 1 ? orphans : []).map(({ itemId, name, version }) => ({ itemId, name, version }))
-    return { others: others.map(({ at: _at, ...one }) => one), relink }
+    // And those whose item is still here but goes by the same name apart from its version (plans/44 第二节 4: the new
+    // version put in beside the old one): asked about too, unless the player said it is another work.
+    const not = (await readPublished()).notSame?.[`${type}|${localId}`] ?? []
+    const base = baseOf(type, label)
+    const same = others.filter(one => !one.orphan && !not.includes(one.itemId) && base && [one.owner, one.name].some(name => baseOf(type, name) === base))
+      .sort((a, b) => String(b.at).localeCompare(String(a.at))).map(({ itemId, name, version, owner, localId: id }) => ({ itemId, name, version, owner: owner || name, localId: id }))
+    return { others: others.map(({ at: _at, localId: _id, ...one }) => one), relink, same }
   }
+  const baseOf = (type, name) => (type === 'plugin' ? pluginBase(name) : baseName(name).toLowerCase())
+
+  /** 「不是，当新作品」: not asked again whether this is a new version of those. */
+  async function notSame({ type, localId, itemIds = [] }) {
+    if (!TYPES.includes(type) || !localId) throw httpError(400, msg`不认识的类型`)
+    const all = await readPublished()
+    const key = `${type}|${localId}`
+    all.notSame = { ...(all.notSame ?? {}), [key]: [...new Set([...(all.notSame?.[key] ?? []), ...strings(itemIds, 50, 81)])] }
+    await writeJson(publishedFile, all)
+    return { ok: true }
+  }
+
+  /** The record of an item published from here, or made from the account's own 投稿 of it (relink); null for neither. */
+  const recordFor = async itemId => (await readPublished()).items[itemId] ?? (await recordFromAccount(itemId))
 
   /**
    * 接上: the record `itemId` made this item's (`localId`), so its next 发布 is that work's next version. Only a record of
@@ -293,24 +338,37 @@ export function createPublisher({ root, author, backend, fileOf, checkOf, labelO
     if (!TYPES.includes(type)) throw httpError(400, msg`不认识的类型`)
     const before = await recordOf(type, localId)
     const label = await labelOf(type, localId)
-    const { others, relink } = before ? { others: [], relink: [] } : await othersOf(type, localId, label)
+    const { others, relink, same } = before ? { others: [], relink: [], same: [] } : await othersOf(type, localId, label)
     const findings = type === 'card' ? await checkOf(localId) : []
     const file = await fileOf(type, localId, { parts: [] })
     // A card's code, or (做成 mod) the code the mod brings, or a plugin's.
     const scripts = codeOf(type, file)
+    // Not dead after codeOf (whose cleanPluginFile throws past a limit in UTF-16 units): the file's 20 MiB is bytes,
+    // counted only here, and a plugin within every unit limit can be past it (text of three bytes a unit).
+    const capacity = type === 'plugin' && file.plugin ? pluginCapacity(file.plugin, file.data.length) : null
+    for (const title of capacity?.errors ?? []) findings.push({ level: 'error', title })
     const draft = type === 'mod' ? file.draft : null
     const status = await backend.status()
     const key = await author.status()
+    const online = before ? await listing(before.itemId).catch(() => null) : null
+    const hint = await hintOf(type, localId).catch(() => null)
+    // What the code can do now that the last version could not: by what was kept of it, else as it is listed.
+    const was = before ? before.scripts ?? online?.scripts ?? null : null
     return {
       type,
       localId,
       label,
-      before: before ? { itemId: before.itemId, version: before.version, name: before.name, info: before.info ?? null } : null,
+      before: before ? { itemId: before.itemId, version: before.version, name: before.name, info: before.info ?? null, parts: Array.isArray(before.parts) ? before.parts : null, online: online?.version ?? null } : null,
       // Its thumbnail and previews to start the new version with (沿用上一版), to change or take away.
       lastPictures: before ? await lastPictures(before.itemId) : null,
-      nextVersion: before ? bump(before.version) : '1.0.0',
+      // The file's own word, or the one in its name, when it is above the last; else the last one's and one more.
+      nextVersion: before ? [hint?.version, versionIn(label)].find(version => parseVersion(version) && compareVersions(version, before.version) > 0) ?? bump(before.version) : '1.0.0',
+      // 改了什么 as the file says it, when it is this new version's (said of one already out, it is an old story).
+      changes: before && hint?.changes && (hint.version ? compareVersions(hint.version, before.version) > 0 : hint.changes !== before.info?.changes) ? hint.changes : '',
+      more: was && scripts ? moreOf(scripts, { uses: was.uses ?? [], hosts: was.hosts ?? [] }) : null,
       // Not published from here before: published records it may be the next version of (othersOf).
       relink,
+      same,
       others,
       handle: status.identity?.handle ?? '',
       // The 分区 page greys 深渊区 out while it is not open.
@@ -320,6 +378,7 @@ export function createPublisher({ root, author, backend, fileOf, checkOf, labelO
       errors: findings.filter(item => item.level === 'error').map(item => ({ title: item.title, why: item.why })),
       warnings: findings.filter(item => item.level === 'warn').map(item => ({ title: item.title, why: item.why })),
       scripts,
+      ...(capacity ? { capacity } : {}),
       size: file.data.length,
       // 做成 mod: the card it is for, and every change it found (the page lets the author leave some out).
       ...(draft ? { mod: { for: draft.record, changes: draft.changes, notes: draft.notes } } : {}),
@@ -375,7 +434,8 @@ export function createPublisher({ root, author, backend, fileOf, checkOf, labelO
       tags: strings(info.tags, L.tags, L.tagLength),
       language: /^[a-z]{2,3}(-[A-Za-z]{2,4})?$/.test(str(info.language, 10)) ? info.language : 'zh',
       terms: { repost: terms.repost, remix: terms.remix, credit: terms.credit, source, basedOn: str(terms.basedOn, 81) || null },
-      scriptsWhy: Object.fromEntries(Object.entries(info.scriptsWhy ?? {}).filter(([code, text]) => /^\w{1,20}$/.test(code) && str(text, L.scriptsWhy)).map(([code, text]) => [code, str(text, L.scriptsWhy)])),
+      credits: creditsOf(info.credits),
+      scriptsWhy: Object.fromEntries(Object.entries(info.scriptsWhy ?? {}).filter(([code, text]) => /^\w{1,20}$/.test(code) && str(text, L.scriptsWhy)).slice(0, MAX_ABILITIES).map(([code, text]) => [code, str(text, L.scriptsWhy)])),
       requiresItems: (Array.isArray(info.requiresItems) ? info.requiresItems : []).filter(dep => /^[a-z0-9-]+\.[a-z0-9-]+$/.test(str(dep?.id, 81))).slice(0, 20).map(dep => ({ id: dep.id, version: str(dep.version, 40) })),
       conflicts: strings(info.conflicts, 20, 81).filter(id => /^[a-z0-9-]+\.[a-z0-9-]+$/.test(id)),
       changes: str(info.changes, L.changes),
@@ -396,7 +456,7 @@ export function createPublisher({ root, author, backend, fileOf, checkOf, labelO
    * The 投稿 put together: files, the 投稿单 (its exact bytes: the signature covers them) and the signature.
    * → { item, form (string), signature, files: [{ role, name, data }] }
    */
-  async function build({ type, localId, info = {}, parts = [], leave = [], thumb, previews = [], pledge = {}, handle, exportOnly = false }) {
+  async function build({ type, localId, info = {}, parts = [], leave = [], thumb, previews = [], pledge = {}, handle, exportOnly = false, proposal = null }) {
     const before = await recordOf(type, localId)
     const main = await fileOf(type, localId, { parts, leave: Array.isArray(leave) ? leave.map(String).slice(0, 5000) : [] })
     if (type === 'mod' && main.draft.empty) throw httpError(400, msg`这个 mod 是空的：和装的那一版比，没有留下任何改动`)
@@ -422,7 +482,7 @@ export function createPublisher({ root, author, backend, fileOf, checkOf, labelO
     if (remote) throw httpError(400, type === 'plugin' ? msg`插件里有从网上加载代码的部分，官方的工坊不收。把代码放进插件里，或者投到第三方源` : msg`卡里有从网上加载代码的脚本，官方的工坊不收。把代码放进卡里，或者投到第三方源`)
     const unexplained = errors.find(found => found.code === 'scripts-why-missing')
     if (unexplained) {
-      const code = unexplained.where.replace(/^scriptsWhy\./, '')
+      const code = wordsOf(unexplained.where.replace(/^scriptsWhy\./, ''), abilityWords({ t: pageMsg })).words
       throw httpError(400, type === 'plugin' ? msg`插件会「${code}」，写一句为什么需要` : msg`卡的脚本会「${code}」，写一句为什么需要`)
     }
     // 检查这张卡's own: with what to do about it (its why), so the author need not run the check again.
@@ -432,23 +492,26 @@ export function createPublisher({ root, author, backend, fileOf, checkOf, labelO
     if (thumbPicture) files.push({ role: 'thumb', name: `thumb.${thumbPicture.ext}`, data: thumbPicture.bytes })
     previews.map(pictureOf).filter(Boolean).slice(0, MAX_PREVIEWS).forEach((picture, i) => files.push({ role: 'preview', name: `preview-${i + 1}.${picture.ext}`, data: picture.bytes }))
     const key = await author.ensure()
+    // 共同更新: the update someone handed in that this publishes (the backend marks it 已采纳 once it is up).
+    const adopted = typeof proposal?.id === 'string' && /^p_[a-f0-9]{48}$/.test(proposal.id) ? { id: proposal.id } : null
     const form = JSON.stringify({
       format: SUBMISSION_FORMAT,
       version: 1,
       item,
+      ...(adopted ? { proposal: adopted } : {}),
       author: { publicKey: key.publicKey },
       pledge: { ownWork: true, adult: item.rating === '18' ? ADULT_PLEDGE : null, at: new Date(now()).toISOString() },
       builtWith: appVersion(),
       files: files.map(file => ({ role: file.role, name: file.name, size: file.data.length, sha256: sha256(file.data) })),
     }, null, 1)
     const signature = await author.sign(Buffer.from(form, 'utf8'))
-    return { item, form, signature, files, info }
+    return { item, form, signature, files, info, parts: cleanParts(parts), scripts: codeOf(type, main) }
   }
 
   // `exported`: handed in as a file (只导出文件), so the backend has no record of it (我的发布 shows it from here).
   async function remember(type, localId, built, submission, { exported = false } = {}) {
     const all = await readPublished()
-    all.items[built.item.id] = { itemId: built.item.id, type, localId, name: built.item.name, version: built.item.version, info: built.info, submission: submission ?? null, ...(exported ? { exported: true } : {}), at: new Date(now()).toISOString() }
+    all.items[built.item.id] = { itemId: built.item.id, type, localId, name: built.item.name, version: built.item.version, info: built.info, parts: built.parts, scripts: built.scripts ? { uses: built.scripts.uses, hosts: built.scripts.hosts } : { uses: [], hosts: [] }, submission: submission ?? null, ...(exported ? { exported: true } : {}), at: new Date(now()).toISOString() }
     await writeJson(publishedFile, all)
   }
 
@@ -477,6 +540,11 @@ export function createPublisher({ root, author, backend, fileOf, checkOf, labelO
     const key = await author.ensure()
     if (!keys.includes(key.print)) await backend.registerKey(key.publicKey)
     const built = await build({ ...request, handle })
+    // One of it waits for review already, and an item has one at a time there: this one takes its place, once the player
+    // said so of that very one (`replaceQueued`, its id). Asked before anything is uploaded.
+    const itemId = built.item.id
+    const waiting = await queuedOf(itemId).catch(() => null)
+    if (waiting) mayReplace(waiting, request, me)
     const uploads = {}
     try {
       for (const file of built.files) {
@@ -486,10 +554,85 @@ export function createPublisher({ root, author, backend, fileOf, checkOf, labelO
     } finally {
       stage = null
     }
-    const answer = await backend.submit(built.form, built.signature, uploads, str(request.contact, 300) || undefined)
+    const handIn = () => backend.submit(built.form, built.signature, uploads, str(request.contact, 300) || undefined)
+    // Handed in first as it is: the backend looks at all of it (the signature, the files) before it says one is waiting,
+    // so the old one is only taken back for a new one it would take.
+    const answer = await handIn().catch(async error => {
+      if (error.code !== 'pending') throw error
+      const queued = await queuedOf(itemId)
+      if (queued) mayReplace(queued, request, me)
+      stage = 'swapping'
+      try {
+        return await swap(queued, handIn, built.item)
+      } finally {
+        stage = null
+      }
+    })
     await remember(request.type, request.localId, built, answer.submission?.id ?? null)
     await keepPictures(built.item.id, request)
     return { submission: answer.submission, item: built.item }
+  }
+
+  /** The 投稿 of an item waiting for review, with how many were sent today (`sentToday`); null for none. */
+  async function queuedOf(itemId) {
+    const list = (await backend.submissions()).submissions ?? []
+    const queued = list.find(one => one.itemId === itemId && one.status === 'queued')
+    const midnight = Math.floor(now() / 86_400_000) * 86_400_000
+    return queued ? { ...queued, sentToday: list.filter(one => !String(one.id).startsWith('file-') && Date.parse(one.at) >= midnight).length } : null
+  }
+
+  /** Throws unless the player said the waiting one may go for this one, and the day has a 投稿 left to send it with. */
+  function mayReplace(queued, request, me) {
+    if (request.replaceQueued !== queued.id) {
+      throw Object.assign(httpError(409, msg`${queued.version} 还在审核。一个作品同时只能有一份在审核：要换成这一版，再点一次提交`), { needsConfirm: true, more: { replaceQueued: { id: queued.id, version: queued.version } } })
+    }
+    // Taken back it still counts for its day, and the new one needs one more: with none left, the old one would go and
+    // nothing take its place. As the backend counts (5 a day from UTC midnight, 2 in the account's first; the date here
+    // has no hour, so the first day is taken as the longest it may be), files handed over by hand aside.
+    const { role, since } = me.identity ?? {}
+    if (['owner', 'moderator'].includes(role)) return
+    const day = 86_400_000
+    const limit = now() - Date.parse(since) < 2 * day ? 2 : 5
+    if (queued.sentToday < limit) return
+    const hours = Math.max(1, Math.ceil((day - (now() % day)) / 3_600_000))
+    throw httpError(429, msg`今天投稿的次数用完了（每天 ${limit} 份）。现在换，${queued.version} 会撤下，新的又交不上去，所以没有动：${hours} 小时后再换，或者先「只导出文件」交给站长`)
+  }
+
+  /**
+   * The waiting one taken back and the new one handed in (its files are up). What came of it is said as it is: the old
+   * one still there, or gone with the new one not in, which pressing 提交 again puts right.
+   */
+  async function swap(queued, handIn, item) {
+    let gone = false
+    if (queued) {
+      try {
+        await backend.cancel(queued.id)
+        gone = true
+      } catch (error) {
+        // 409: decided meanwhile (passed, returned): nothing waits any more.
+        if (error.status !== 409) {
+          // The answer was lost: what the backend has of it now.
+          const now = await backend.submissions().then(list => list.submissions?.find(one => one.id === queued.id) ?? null, () => null)
+          gone = now?.status === 'withdrawn'
+          if (now?.status === 'queued') throw Object.assign(httpError(error.status ?? 502, msg`${error.message}。${queued.version} 还在审核，没有动`), { code: error.code })
+          if (!now) throw Object.assign(httpError(error.status ?? 502, msg`${error.message}。${queued.version} 可能撤下了，也可能还在审核：到「我的发布」看一眼再交`), { code: error.code })
+        }
+      }
+    }
+    for (let tries = 1; ; tries++) {
+      try {
+        return await handIn()
+      } catch (error) {
+        if (error.code === 'network') {
+          // It may have gone in, its answer lost.
+          const landed = await backend.submissions().then(list => list.submissions?.find(one => one.itemId === item.id && one.version === item.version && one.status === 'queued') ?? null, () => null)
+          if (landed) return { submission: landed }
+          if (tries < 2) continue
+        }
+        if (!gone) throw error
+        throw Object.assign(httpError(error.status ?? 502, msg`${queued.version} 已经撤下，新的没交上去：${error.message}。填的都还在，再点一次就会重新提交`), { withdrawn: queued.version })
+      }
+    }
   }
 
   /**
@@ -523,5 +666,8 @@ export function createPublisher({ root, author, backend, fileOf, checkOf, labelO
   // What a 提交 is doing now, for the page to say (web/workshop-publish.js): 'uploading', 'checking' (the backend puts a
   // file together and checks it; a big one takes a minute or more), or null.
   let stage = null
-  return { prepare, build, submit, exportFile, withdraw, markListed, relink, published: publishedHere, stage: () => ({ stage }) }
+  /** What the items of `type` here were published as: local id → its 条目名 (no author before it). */
+  const slugs = async type => new Map(Object.values((await readPublished()).items).filter(one => one.type === type).map(one => [one.localId, one.itemId.split('.').slice(1).join('.')]))
+
+  return { recordOf, recordFor, slugs, notSame, prepare, build, submit, exportFile, withdraw, markListed, relink, published: publishedHere, stage: () => ({ stage }) }
 }

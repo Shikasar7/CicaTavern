@@ -1,4 +1,4 @@
-<!-- 由 scripts/creator-kit.mjs build 按 CicaTavern 3.1.0 的代码生成（server/workshop/fields.mjs、checks.mjs），不要手改：改应用代码再生成。 -->
+<!-- 由 scripts/creator-kit.mjs build 按 CicaTavern 3.2.0 的代码生成（server/workshop/fields.mjs、checks.mjs），不要手改：改应用代码再生成。 -->
 
 # mod（mod）
 
@@ -28,7 +28,7 @@
 | entries.add[].keysecondary | array |  |  | 次要关键词（和 selective 一起用） |
 | entries.add[].keysecondary[] | string |  |  | 关键词 |
 | entries.add[].content | string |  |  | 条目的内容，用上时放进提示词 |
-| entries.add[].comment | string |  |  | 标题，只给人看 |
+| entries.add[].comment | string |  |  | 标题；也会写成【标题】跟着内容发给模型，要写得模型看得懂 |
 | entries.add[].constant | boolean |  |  | 常驻：不看关键词，一直用上 |
 | entries.add[].disable | boolean |  |  | 先关着 |
 | entries.add[].order | integer |  |  | 排在第几（小的在前） |
@@ -45,7 +45,7 @@
 | entries.replace[].entry.keysecondary | array |  |  | 次要关键词（和 selective 一起用） |
 | entries.replace[].entry.keysecondary[] | string |  |  | 关键词 |
 | entries.replace[].entry.content | string |  |  | 条目的内容，用上时放进提示词 |
-| entries.replace[].entry.comment | string |  |  | 标题，只给人看 |
+| entries.replace[].entry.comment | string |  |  | 标题；也会写成【标题】跟着内容发给模型，要写得模型看得懂 |
 | entries.replace[].entry.constant | boolean |  |  | 常驻：不看关键词，一直用上 |
 | entries.replace[].entry.disable | boolean |  |  | 先关着 |
 | entries.replace[].entry.order | integer |  |  | 排在第几（小的在前） |
@@ -106,6 +106,8 @@
 | fields.depthPrompt.append | string |  | 最多 200000 字 | 接在后面 |
 | fields.depthPrompt.replace | string |  | 最多 200000 字 | 整段换掉 |
 | statusBar | object |  |  | 换掉卡的状态栏（整个） |
+| sim | object |  |  | 模拟经营 |
+| sim.tune | object |  |  | 经营数值表：只写要改的几项，盖在原卡的数值上（项和范围见 sim-tune.md） |
 | pack | object |  |  | 带的图和规则（文件包清单的格式） |
 | pack.parts | array |  |  | 带了哪些部分 |
 | pack.parts[] | string |  | 之一：roster、sprites、scenes、cgs、stickers、rules、foes、skills | 部分 |

@@ -48,18 +48,19 @@ function namer(spec, paths) {
   }
 }
 
-/** One line of a value's words. */
+/** A value's words, all of them. */
 function wordsOf(value) {
   const v = unwrap(value)
   if (v === null || v === undefined) return ''
   if (Array.isArray(v)) return v.map(wordsOf).filter(Boolean).join('、') // i18n-ignore: state values
   if (typeof v === 'object') return Object.keys(v).join('、') // i18n-ignore: state values
-  const text = String(v)
-  return text.length > 24 ? `${text.slice(0, 23)}…` : text
+  return String(v)
 }
+const LONG = 24
 
 /**
- * The HUD's rows for a state: { path, label, look, value?, percent?, text?, on?, icon? } (on: a switch, yes or no);
+ * The HUD's rows for a state: { path, label, look, value?, percent?, text?, full?, on?, icon? } (on: a switch, yes or no;
+ * full: the whole of words too long for their line);
  * a kept variable with no value now is left out, a number that is not one shows as words.
  */
 export function hudRows(spec, picks, state) {
@@ -75,7 +76,8 @@ export function hudRows(spec, picks, state) {
     }
     const n = Number(value)
     if (look === 'text' || !Number.isFinite(n)) {
-      rows.push({ path, label, look: 'text', text: wordsOf(value) })
+      const words = wordsOf(value)
+      rows.push({ path, label, look: 'text', ...(words.length > LONG ? { text: `${words.slice(0, LONG - 1)}…`, full: words } : { text: words }) })
       continue
     }
     const row = { path, label, look, value: round(n) }
@@ -90,6 +92,66 @@ export function hudRows(spec, picks, state) {
   }
   return rows
 }
+
+/** How the HUD is drawn on this device (web/vn-hud.js): its size in percent, its lines to a page, how solid its ground is. */
+export const HUD_SIZE = Object.freeze({ min: 70, max: 150, step: 5, home: 100 })
+export const HUD_LINES = Object.freeze({ min: 2, max: 8 })
+/** 自动: everything on one page while it is no taller than this share of the picture, on a wide screen and on a phone. */
+export const HUD_SHARE = Object.freeze({ wide: 0.4, narrow: 0.25 })
+export const HUD_GROUND = Object.freeze({ min: 0, max: 100, step: 5, home: 100 })
+/** 竖排 one to a line, 横排 a few, 迷你 icons and numbers only; how many each has to a line, on a wide screen and on a phone. */
+export const HUD_LAYOUTS = Object.freeze({ column: [1, 1], row: [3, 2], mini: [4, 3] })
+export const HUD_SIDES = Object.freeze(['left', 'right'])
+
+const within = (value, { min, max }, otherwise) => (value === null || value === undefined || value === '' || !Number.isFinite(Number(value)) ? otherwise : Math.min(max, Math.max(min, Math.round(Number(value)))))
+
+/** The choices kept on this device (prefs.hudSize…), what is missing or odd as the HUD always was. `lines`: how many to a page, null for 自动; `across`: variables to a line. */
+export function hudView(prefs = {}, narrow = false) {
+  const layout = Object.hasOwn(HUD_LAYOUTS, prefs?.hudLayout ?? '') ? prefs.hudLayout : 'column'
+  return {
+    layout, lines: within(prefs?.hudLines, HUD_LINES, null), across: HUD_LAYOUTS[layout][narrow ? 1 : 0],
+    size: within(prefs?.hudSize, HUD_SIZE, HUD_SIZE.home),
+    ground: within(prefs?.hudGround, HUD_GROUND, HUD_GROUND.home),
+    side: HUD_SIDES.includes(prefs?.hudSide) ? prefs.hudSide : 'left',
+    shut: prefs?.hudShut === true,
+  }
+}
+
+/**
+ * The HUD's rows in pages: `each` to a page, and a new one before each row whose path is in `breaks` (从这里另起一页).
+ * `on(row)`: whether it shows now. One that does not takes no room, and the page it would have begun begins at the next.
+ */
+export function hudPages(rows, { each = Infinity, breaks = [], on = () => true } = {}) {
+  const pages = []
+  let due = false
+  for (const row of rows) {
+    if (breaks.includes(row.path)) due = true
+    if (!on(row)) continue
+    if (!pages.length || pages.at(-1).length >= each || due) pages.push([])
+    due = false
+    pages.at(-1).push(row)
+  }
+  return pages
+}
+
+/**
+ * 自动: how many lines a page has when `lines` of them may stand no taller than `room`. All of them while they fit;
+ * else as many as do, with the dots under them. `line` is one line's height, `gap` between two, `pad` around them all,
+ * `foot` the dots' own (its gap too).
+ */
+export function hudFit({ lines, room, line, gap = 0, pad = 0, foot = 0 }) {
+  if (!(line > 0) || pad + lines * line + (lines - 1) * gap <= room) return Infinity
+  return Math.max(HUD_LINES.min, Math.floor((room - pad - foot + gap) / (line + gap)))
+}
+
+/** Whose a page's variables are when they are all one's (主角·体力, 主角·内力): said once for the page; '' for a page of several. */
+export function pageOwner(rows) {
+  const owner = splitPath(rows[0]?.path ?? '').at(-2) ?? ''
+  return owner && rows.every(row => splitPath(row.path).at(-2) === owner && row.label.startsWith(`${owner}·`)) ? owner : ''
+}
+
+/** A variable with no picture of its own, in a small round: the first letter of its name (its owner's left out). */
+export const letterFor = label => [...(String(label ?? '').split('·').at(-1).trim() || '?')][0].toUpperCase()
 
 /** The things a value holds, with how many of each: a list, a {名字: 数量} bag, or words split on commas. */
 function itemsOf(value) {
@@ -165,10 +227,12 @@ const ICONS = [
   ['😨', /恐惧|压力|紧张|fear|stress/i],
 ]
 
+const NO_ICON = '◆'
 /** The icon for a variable's name, or a plain diamond. */
 export function iconFor(label) {
-  return ICONS.find(([, pattern]) => pattern.test(String(label ?? '')))?.[0] ?? '◆'
+  return ICONS.find(([, pattern]) => pattern.test(String(label ?? '')))?.[0] ?? NO_ICON
 }
+export const hasIcon = label => iconFor(label) !== NO_ICON
 
 /** The icon a change comes with: its own, a bag for what was gained or lost, else its variable's. */
 export function noteIcon(note) {

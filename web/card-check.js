@@ -5,10 +5,12 @@
 // one or all that went in together. Only safe fixes come ticked for 一键采用. The last 试玩体检's problems have a
 // section of their own: a model is asked for changes to them only by their buttons, and they can be fixed by hand.
 import { t } from '/i18n.js'
-import { EFFECTS, SHOWS, STATUS_THEMES, backdropLayers, cleanMap, cleanStatusSpec, colorContrast, lookTokensUsed, statusPages, triedExtreme, withTried } from '/shared/status.js'
+import { fillToolModels, loadCatalog, watchModels } from '/model-catalog.js'
+import { EFFECTS, SHOWS, STATUS_THEMES, backdropLayers, cleanStatusSpec, colorContrast, laidOut, lookTokensUsed, statusPages, triedExtreme, withTried } from '/shared/status.js'
 import { getPath, unwrap } from '/shared/vars.js'
 import { runsOnPage } from '/shared/th-api.js'
-import { laidOut, layoutTakes, statusBar } from '/status.js'
+import { MAP_NAME, NO_PICTURE, crowded, mapScene, mapSceneLost } from '/shared/status-map.js'
+import { layoutTakes, statusBar } from '/status.js'
 import { coverPage } from '/cover.js'
 import { decorBlock, lookPictures } from '/look-pictures.js'
 import { diffView } from '/talk.js'
@@ -25,14 +27,12 @@ const FIRST_COLORS = { bg: '#f7f8f5', ink: '#1c2427', accent: '#2b5869' }
 // A long look is left out of the editing box: the page would hang on it, and a model never wrote it.
 const MAX_EDIT = 20000
 const FOLD_OVER = 6
-// The 场景 that is the card's map, not a place the story is at.
-const MAP_SCENE = /^(?:地图|世界地图|全图|大地图|map|world ?map)$/i
 const SCENES_NAMED = 6
 
 const LEVELS = [['error', t`会出错`, t`这些地方现在不起作用。`], ['warn', t`可能有问题`, t`能用，但多半不是作者想要的效果。`], ['tip', t`可以更好`, t`不改也能玩。`]]
 const FOCUS = [['rules', t`玩法和变量`, t`规则打架、变量没写清、和开场白对不上`], ['tokens', t`省上下文`, t`常驻改关键词、重复条目、太宽的关键词`], ['look', t`美化`, t`状态栏显示什么、用什么主题`], ['style', t`文笔`, t`套话和前后矛盾。默认不查，别人的写法不去挑`]]
-const SHOW_TEXT = { meter: t`进度条`, number: t`数字`, rating: t`星级`, text: t`文字`, long: t`长文字`, badge: t`徽章`, tags: t`标签`, list: t`列表`, stats: t`数值表`, table: t`表格`, flag: t`是或否`, map: t`地图`, types: t`克制图`, forms: t`形态链`, hidden: t`不显示` }
-const THEME_TEXT = { plain: t`朴素`, editorial: t`文艺杂志`, meadow: t`晴野`, sigil: t`夜曜纹章`, daybreak: t`晨笺`, aquarelle: t`天光云影`, cobalt: t`钴蓝`, afterschool: t`放课后`, lineart: t`线稿`, signal: t`信号`, mercury: t`流银`, redink: t`赤墨`, kaleido: t`万华`, [OWN_COLORS]: t`按卡配色` }
+const SHOW_TEXT = { meter: t`进度条`, number: t`数字`, rating: t`星级`, text: t`文字`, long: t`长文字`, badge: t`徽章`, tags: t`标签`, list: t`列表`, stats: t`数值表`, table: t`表格`, flag: t`是或否`, map: t`地图`, types: t`克制图`, forms: t`形态链`, bonds: t`红线`, flags: t`挂旗`, hidden: t`不显示` }
+const THEME_TEXT = { plain: t`朴素`, editorial: t`文艺杂志`, meadow: t`晴野`, sigil: t`夜曜纹章`, daybreak: t`晨笺`, aquarelle: t`天光云影`, cobalt: t`钴蓝`, afterschool: t`放课后`, lineart: t`线稿`, signal: t`信号`, mercury: t`流银`, redink: t`赤墨`, kaleido: t`万华`, seasons: t`四时`, [OWN_COLORS]: t`按卡配色` }
 const BRICK_TEXT = { books: t`册子`, selfcheck: t`写前自查`, events: t`随机事件`, judge: t`裁判表`, world: t`世界动态`, schedule: t`日程`, relations: t`关系网`, routes: t`路线与结局`, creation: t`建角页` }
 // What a Tavern Helper script's absence comes to (server/helper-scripts.mjs).
 const HELPER_EFFECT = { none: t`不受影响`, some: t`部分影响`, lost: t`功能缺失` }
@@ -72,6 +72,7 @@ function helperWords(script) {
     HELPER_PAGE,
     script.buttons.length ? t`它的按钮在输入框上方。` : '',
     script.stPage ? t`它要改 SillyTavern 自己页面上的东西（消息列表、菜单），这部分不起作用。` : '',
+    script.uses?.includes('fnMacro') ? t`它用函数注册的宏只在页面开着时才展开；要在页面不开时也展开，改成 registerMacroLike({ name, text }) 或 { name, replace: '变量路径' }。` : '',
     script.stRequest ? t`它要改 SillyTavern 组装和发出请求的方式（当前预设的设置、工具调用、拦截请求）。这里的请求由程序在后台组装发出，这部分不起作用；它因此每次都弹提示的话，关掉它不影响其余内容。` : '',
     lacking,
   ].filter(Boolean).join('')
@@ -106,18 +107,24 @@ function artNotes(spec, takes, info) {
  * @param change - a statusBar change ({ spec }); `edit` keeps what is written over it, { spec, paged }
  * @param options - { spare: fields the card's variables could show and the bar does not, state: the variables as they
  *   start (the preview), redraw(): draw it again (a row added or gone, the look changed), design: { api, cardId }
- *   where a model can be asked for a look of the card's own (定制外观; skinPanel's options), tryKey: what the scenes
+ *   where a model can be asked for a look of the card's own (定制外观; skinPanel's options), card: { api, cardId }
+ *   for the map's picture and its places (编辑地图) where no look is designed, tryKey: what the scenes
  *   tried in the preview are kept under on this device (the card's id) }
  */
-export function statusEditor(el, change, edit, { spare = [], state = {}, redraw, design = null, tryKey = '' }) {
+export function statusEditor(el, change, edit, { spare = [], state = {}, redraw, design = null, card = design, tryKey = '' }) {
   edit.spec = edit.spec ?? (structuredClone(change.spec))
   edit.paged = edit.paged ?? (statusPages(edit.spec).length > 0)
   const { spec } = edit
   const preview = el('div', { class: 'status-preview cc-status-preview' })
   edit.tryKey = tryKey
+  // The picture the map is on, of the card's 场景.
+  const mapPicture = () => {
+    const scene = spec.fields.some(field => field.show === 'map') ? mapScene(edit.scenes, spec.map) : null
+    return scene ? `/api/scenes/${card.cardId}/${scene.file}` : ''
+  }
   const drawPreview = () => {
     const shown = cleanStatusSpec(spec)
-    preview.replaceChildren((shown && statusBar(el, shown, triedState(edit, state), { collapsible: false, note: triedNote(edit), art: edit.lookArt ?? null })) || el('p', { class: 'hint', text: t`还没有要显示的项。` }))
+    preview.replaceChildren((shown && statusBar(el, shown, triedState(edit, state), { collapsible: false, note: triedNote(edit), art: mapPicture() ? { ...edit.lookArt, map: mapPicture() } : edit.lookArt ?? null })) || el('p', { class: 'hint', text: t`还没有要显示的项。` }))
   }
   // 定制外观的图 came (skinPanel loads them): the preview is drawn again with them.
   edit.onArt = drawPreview
@@ -213,7 +220,7 @@ export function statusEditor(el, change, edit, { spare = [], state = {}, redraw,
       edit.artInfo = {
         figure: cast.some(entry => drawn?.sprites?.[entry.id]?.file || entry.ref),
         avatar: design.hasAvatar === true,
-        scenes: (places?.scenes ?? []).filter(scene => scene.file && !MAP_SCENE.test(String(scene.name ?? '').trim())).map(scene => String(scene.name ?? '').trim()).filter(Boolean),
+        scenes: (places?.scenes ?? []).filter(scene => scene.file && !MAP_NAME.test(String(scene.name ?? '').trim()) && scene.id !== spec.map?.scene).map(scene => String(scene.name ?? '').trim()).filter(Boolean),
       }
       edit.drawNotes?.()
     })
@@ -225,16 +232,18 @@ export function statusEditor(el, change, edit, { spare = [], state = {}, redraw,
     redraw()
   } }, [el('option', { value: '', text: t`加一项…` }), ...left.map(field => el('option', { value: field.path, text: field.label ? `${field.label} (${field.path})` : field.path }))])
   drawPreview()
-  // The picture of the card's map (the 场景 called 地图), where there is one: asked for once, then drawn again with it.
-  if (design?.api && design.cardId && edit.mapSrc === undefined && spec.fields.some(field => field.show === 'map')) {
-    edit.mapSrc = ''
-    design.api(`/api/cards/${design.cardId}/scenes`).then(found => {
-      const scene = (found?.scenes ?? []).find(one => one.file && MAP_SCENE.test(String(one.name ?? '').trim()))
-      if (!scene) return
-      edit.mapSrc = `/api/scenes/${design.cardId}/${scene.file}`
-      redraw()
-    }, () => {})
+  // The card's 场景, where the bar has a map: one of them may be its picture. Asked for once, and again by 重新读取.
+  const readScenes = async () => {
+    edit.scenes = null
+    edit.scenesError = ''
+    try {
+      edit.scenes = (await card.api(`/api/cards/${card.cardId}/scenes`))?.scenes ?? []
+    } catch (error) {
+      edit.scenesError = error.message
+    }
+    redraw()
   }
+  if (card?.api && card.cardId && edit.scenes === undefined && spec.fields.some(field => field.show === 'map')) readScenes()
   return [
     preview,
     tryout,
@@ -244,83 +253,67 @@ export function statusEditor(el, change, edit, { spare = [], state = {}, redraw,
     pictures,
     paging,
     el('div', { class: 'cc-status-rows' }, spec.fields.map(row)),
-    spec.fields.some(field => field.show === 'map') ? mapEditor(el, spec, { drawPreview, paths: spec.fields.map(field => field.path), src: edit.mapSrc ?? '' }) : null,
+    spec.fields.some(field => field.show === 'map') ? mapPart(el, spec, { drawPreview, redraw, readScenes, card, edit, src: mapPicture(), state: triedState(edit, state) }) : null,
     left.length ? adding : null,
   ]
 }
 
-// 地图: the places of the card's map, a line each (区域：地点), and where each is on it: its pin is dragged there.
-const PLACE_LINE = /^(?:(.{1,16}?)[：:])?\s*(.{1,40})$/
-
 /**
+ * 地图 in the bar's settings: the map as it stands, the picture it is on, and the variable of where the player is. The
+ * places are changed in a window of their own (web/map-editor.js).
  * @param spec - the bar being edited; its `map` is written here.
- * @param options - { drawPreview(), paths: the bar's variables (for 当前地点), src: the picture of the map, or '' }
+ * @param options - { drawPreview(), redraw(), readScenes(), card: { api, cardId }, edit (scenes, scenesError), src: the
+ *   picture of the map, or '', state: the variables as the preview shows them }
  */
-function mapEditor(el, spec, { drawPreview, paths, src }) {
+function mapPart(el, spec, { drawPreview, redraw, readScenes, card, edit, src, state }) {
   spec.map = spec.map ?? { places: [] }
   const map = spec.map
-  const stage = el('div', { class: `status-map-stage cc-map-stage${src ? '' : ' plain'}` })
-  const draw = () => {
-    stage.replaceChildren(...[src ? el('img', { class: 'status-map-img', src, alt: '', draggable: 'false' }) : null, ...laidOut(map.places).map((shown, index) => {
-      const place = map.places[index]
-      const pin = el('button', { type: 'button', class: 'status-pin cc-map-pin', style: `left:${shown.x}%;top:${shown.y}%`, title: t`拖到它在图上的位置` }, [el('i', { class: 'status-pin-dot', 'aria-hidden': 'true' }), el('span', { class: 'status-pin-name', text: place.short || place.name })])
-      const move = event => {
-        const box = stage.getBoundingClientRect()
-        place.x = Math.max(0, Math.min(100, Math.round(((event.clientX - box.left) / box.width) * 1000) / 10))
-        place.y = Math.max(0, Math.min(100, Math.round(((event.clientY - box.top) / box.height) * 1000) / 10))
-        pin.style.left = `${place.x}%`
-        pin.style.top = `${place.y}%`
-      }
-      pin.addEventListener('pointerdown', event => {
-        event.preventDefault()
-        pin.setPointerCapture(event.pointerId)
-        pin.addEventListener('pointermove', move)
-        pin.addEventListener('pointerup', () => {
-          pin.removeEventListener('pointermove', move)
-          drawPreview()
-        }, { once: true })
-      })
-      // Without a mouse: the arrow keys, a step at a time.
-      pin.addEventListener('keydown', event => {
-        const step = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[event.key]
-        if (!step) return
-        event.preventDefault()
-        place.x = Math.max(0, Math.min(100, (place.x ?? shown.x) + step[0]))
-        place.y = Math.max(0, Math.min(100, (place.y ?? shown.y) + step[1]))
-        pin.style.left = `${place.x}%`
-        pin.style.top = `${place.y}%`
-        drawPreview()
-      })
-      return pin
-    })].filter(Boolean))
+  const field = spec.fields.find(one => one.show === 'map')
+  const places = laidOut(map.places)
+  const touching = crowded(places).length
+  const onCard = Boolean(card?.api && card.cardId)
+  const book = unwrap(getPath(state, field.path))
+  const known = book && typeof book === 'object' && !Array.isArray(book) ? Object.keys(book).filter(name => !name.startsWith('$')) : []
+  const open = async () => {
+    const { editMap } = await import('/map-editor.js')
+    const result = await editMap(el, { map, api: card.api, cardId: card.cardId, scenes: edit.scenes ?? null, path: field.path, label: field.label ?? '', state, known })
+    if (!result) return
+    spec.map = result.map
+    edit.scenes = result.scenes ?? edit.scenes
+    redraw()
   }
-  const lines = el('textarea', { class: 'cc-map-places', rows: 5, 'aria-label': t`地图上的地点`, placeholder: t`一行一个地点，可以在前面写它属于哪一片，比如：\n上城区：白塔神殿\n下城区：旧桥酒馆`, onchange: () => {
-    const next = []
-    for (const line of lines.value.split('\n')) {
-      const [, zone = '', name = ''] = PLACE_LINE.exec(line.trim()) ?? []
-      if (!name.trim() || next.some(one => one.name === name.trim())) continue
-      const old = map.places.find(one => one.name === name.trim())
-      next.push({ ...old, name: name.trim(), ...(zone.trim() ? { zone: zone.trim() } : {}) })
-      if (!zone.trim()) delete next.at(-1).zone
-    }
-    map.places = cleanMap({ places: next })?.places ?? []
-    draw()
-    drawPreview()
-  } })
-  lines.value = map.places.map(place => (place.zone ? t`${place.zone}：${place.name}` : place.name)).join('\n')
-  const here = el('select', { 'aria-label': t`记着当前地点的变量`, onchange: () => {
+  // Only what holds words can say where the player is; one picked before stays in the list.
+  const worded = spec.fields.filter(one => one !== field && ['string', 'undefined'].includes(typeof unwrap(getPath(state, one.path)))).map(one => one.path)
+  const here = el('select', { 'aria-label': t`玩家当前所在`, onchange: () => {
     if (here.value) map.here = here.value
     else delete map.here
     drawPreview()
-  } }, [el('option', { value: '', text: t`没有` }), ...[...new Set([map.here, ...paths].filter(Boolean))].map(path => el('option', { value: path, text: path }))])
+  } }, [el('option', { value: '', text: t`没有` }), ...[...new Set([map.here, ...worded].filter(Boolean))].map(path => el('option', { value: path, text: path }))])
   here.value = map.here ?? ''
-  draw()
+  const pictureWords = () => {
+    if (edit.scenesError) return t`底图：读取失败（${edit.scenesError}）`
+    if (!edit.scenes) return t`底图：正在读取…`
+    if (map.scene === NO_PICTURE) return t`底图：不用图`
+    const scene = mapScene(edit.scenes, map)
+    if (mapSceneLost(edit.scenes, map)) return scene ? t`底图：原来选的不在了，先用「${scene.name}」` : t`底图：原来选的不在了，重新选一张`
+    return scene ? t`底图：已使用「${scene.name}」` : t`底图：没有。点「编辑地图」可以选一张场景图，或者上传`
+  }
   return el('div', { class: 'cc-map' }, [
-    el('b', { text: t`地图` }),
-    el('small', { class: 'hint', text: src ? t`把每个地点的图钉拖到它在图上的位置。` : t`没有地图的图时，地点按片区排成几行；想放一张图，在「配图与朗读 → 场景」里加一个叫「地图」的场景，再回来把图钉拖到位置上。` }),
-    lines,
-    map.places.length ? stage : null,
-    el('label', { class: 'cc-map-here' }, [el('span', { text: t`当前地点的变量` }), here]),
+    el('div', { class: 'cc-map-head' }, [
+      el('b', { text: t`地图` }),
+      el('span', { class: 'hint', text: touching ? t`${map.places.length} 处地点，${touching} 处重叠` : t`${map.places.length} 处地点` }),
+      el('span', { class: 'grow' }),
+      onCard ? el('button', { type: 'button', class: 'btn small primary cc-map-open', text: t`编辑地图…`, onclick: open }) : null,
+    ]),
+    map.places.length || src ? el('div', { class: `status-map-stage cc-map-stage${src ? '' : ' plain'}`, 'aria-hidden': 'true' }, [
+      src ? el('img', { class: 'status-map-img', src, alt: '', draggable: 'false' }) : null,
+      ...places.map(place => el('span', { class: 'status-pin', style: `left:${place.x}%;top:${place.y}%` }, [el('i', { class: 'status-pin-dot' }), el('span', { class: 'status-pin-name', text: place.short || place.name })])),
+    ]) : el('p', { class: 'hint', text: t`还没有摆地点：对话里按变量里记着的地点排成几行。点「编辑地图」把地点摆好，没去过的会显示成问号。` }),
+    onCard ? el('div', { class: 'cc-map-here' }, [
+      el('span', { class: 'hint cc-map-picture', text: pictureWords() }),
+      el('button', { type: 'button', class: 'btn small ghost', text: t`重新读取`, title: t`在别处画了或传了场景图以后，点这里就能看到；地点和位置不动`, onclick: () => readScenes() }),
+    ]) : null,
+    el('label', { class: 'cc-map-here' }, [el('span', { text: t`玩家当前所在（文字变量）` }), here, el('small', { class: 'hint', text: t`用来在图上标出玩家在哪，和选底图没有关系。` })]),
   ])
 }
 
@@ -491,6 +484,7 @@ const SKIN_STARTS = () => [
   ['mercury', t`流银`, t`在流银上改：留着它流动的镀铬、烟色玻璃面板和水银管，模型只写要改的地方`],
   ['redink', t`赤墨`, t`在赤墨上改：留着它的黑色块、黑柱、毛笔标题和那一道红，模型只写要改的地方`],
   ['kaleido', t`万华`, t`在万华上改：留着它的黑底、彩色喷流、镶色的黑玻璃分组和虹彩边框，模型只写要改的地方`],
+  ['seasons', t`四时`, t`在四时上改：留着它跟着季节和昼夜换的纸色、毛笔标题和顶上的场景图，模型只写要改的地方`],
 ]
 
 const PROBE_WIDTHS = [340, 720]
@@ -1185,8 +1179,6 @@ export function initCardCheck({ api, el, toast, guard, getChat, isGenerating, op
     cardId: '',
     fromForge: false,
     data: null, // GET /api/cards/:id/check
-    models: [],
-    defaultModel: '',
     ticked: new Set(), // findings 一键采用 takes in
     seen: new Set(), // findings already given their first tick
     opened: new Set(), // findings shown open
@@ -1212,7 +1204,10 @@ export function initCardCheck({ api, el, toast, guard, getChat, isGenerating, op
       el('div', { class: 'forge cc' }, [
         el('header', { class: 'forge-head' }, [
           el('div', { class: 'forge-titles' }, [el('h2', { text: t`检查这张卡` }), view.sub]),
-          el('div', { class: 'forge-tools' }, [el('button', { type: 'button', class: 'btn ghost icon', title: t`关闭`, 'aria-label': t`关闭`, html: ICON_CLOSE, onclick: () => dialog.close() })]),
+          el('div', { class: 'forge-tools' }, [
+            // 试玩体检: its own window over this one's place (the card list's ⋯ had it beside 检查这张卡).
+            openTrial ? el('button', { type: 'button', class: 'btn small', text: t`试玩体检…`, title: t`让模型替你玩几回合，查变量和格式有没有写对，再读一遍挑抢话和出戏；点了才发送，发之前告诉你大概多少 token。查出的问题回到这里改`, onclick: () => { dialog.close(); openTrial(state.cardId) } }) : null,
+            el('button', { type: 'button', class: 'btn ghost icon', title: t`关闭`, 'aria-label': t`关闭`, html: ICON_CLOSE, onclick: () => dialog.close() })]),
         ]),
         view.main,
         view.foot,
@@ -1260,12 +1255,6 @@ export function initCardCheck({ api, el, toast, guard, getChat, isGenerating, op
         schedule()
       }
     }, 1200)
-  }
-
-  async function loadModels() {
-    const data = await api('/api/models').catch(() => ({ choices: [], defaultModel: '' }))
-    state.models = data.choices.filter(model => model.id.includes('/'))
-    state.defaultModel = data.defaultModel || ''
   }
 
   // ─── The page ─────────────────────────────────────────────────────────
@@ -1373,6 +1362,8 @@ export function initCardCheck({ api, el, toast, guard, getChat, isGenerating, op
     const notes = [
       facts.helperScripts && !facts.helperList?.length ? t`这张卡带了 ${facts.helperScripts} 个酒馆助手脚本，这里不运行。读不到它们各是什么：卡图换过，或者是早先用 JSON 导入的。` : '',
       facts.schema ? t`变量规则由卡里的脚本决定，自检不判断变量有没有写漏。` : '',
+      // plans/63: a server not yet restarted sends none.
+      facts.faceAnchors?.length ? t`这张卡的脚本会接管回复里的卡面（给按钮、面板接上功能）。在这里，脚本在自己的隔离框架里操作卡面的一份副本：你在回复里点击、输入，会转给它；它改了什么，再显示回回复里。` : '',
       state.data.ownBar ? t`这张卡的状态栏是它自己的正则或脚本画的，这里调不了样式。` : '',
       facts.attachedBooks ? t`另外挂了 ${facts.attachedBooks} 本独立世界书，这里只查卡自带的。` : '',
       facts.remote.length ? t`美化要联网加载：${facts.remote.slice(0, 3).join(t`、`)}${facts.remote.length > 3 ? t` 等 ${facts.remote.length} 处` : ''}。` : '',
@@ -1552,7 +1543,7 @@ export function initCardCheck({ api, el, toast, guard, getChat, isGenerating, op
     const edit = change => (edits[change.id] = edits[change.id] ?? ({}))
     return item.changes.filter(change => !/^remove/.test(change.kind)).map(change => el('div', { class: 'cc-change' }, [
       el('p', { class: 'ce-change-note', text: changeLabel(change) }),
-      ...(change.kind === 'statusBar' ? statusEditor(el, change, edit(change), { state: state.data.state, redraw: render }) : change.kind === 'regex' || change.kind === 'newRegex' ? regexEditor(change, edit(change)) : textEditor(item, change, edit(change))),
+      ...(change.kind === 'statusBar' ? statusEditor(el, change, edit(change), { state: state.data.state, redraw: render, card: { api, cardId: state.cardId } }) : change.kind === 'regex' || change.kind === 'newRegex' ? regexEditor(change, edit(change)) : textEditor(item, change, edit(change))),
     ]))
   }
 
@@ -1652,8 +1643,6 @@ export function initCardCheck({ api, el, toast, guard, getChat, isGenerating, op
   // ─── The model ────────────────────────────────────────────────────────
   function modelChoice() {
     const { model } = state.data
-    const known = state.models.find(item => item.id === state.defaultModel)
-    const label = item => `${item.group} · ${item.label}`
     const select = el('select', { class: 'forge-model', title: t`让哪个模型看`, disabled: Boolean(state.data.job) || Boolean(state.pending), onchange: guard(async () => {
       if (select.value === MANAGE_PROVIDERS || select.value === TOOL_PROMPTS) {
         const asked = select.value
@@ -1663,13 +1652,13 @@ export function initCardCheck({ api, el, toast, guard, getChat, isGenerating, op
         return
       }
       load(await api(url(), { method: 'PUT', body: { model: select.value } }))
-    }) }, [
-      el('option', { value: '', selected: !model, text: known ? t`默认模型（${label(known)}）` : t`默认模型（还没选）` }),
-      ...state.models.map(item => el('option', { value: item.id, selected: item.id === model, text: label(item) })),
+    }) })
+    const refresh = () => fillToolModels(select, el, model, [
       el('option', { value: MANAGE_PROVIDERS, text: t`管理模型供应商…` }),
       openToolPrompts ? el('option', { value: TOOL_PROMPTS, text: t`附加提示词…` }) : null,
-    ].filter(Boolean))
-    return select
+    ])
+    refresh()
+    return watchModels(select, refresh)
   }
 
   /** @param trial - for the trial's problems: each click sends once, the problems along with the card. */
@@ -1983,7 +1972,7 @@ export function initCardCheck({ api, el, toast, guard, getChat, isGenerating, op
       }
       if (!dialog.open) dialog.showModal()
       try {
-        const [data, edit] = await Promise.all([api(url()), api(`/api/cards/${cardId}/edit`), loadModels()])
+        const [data, edit] = await Promise.all([api(url()), api(`/api/cards/${cardId}/edit`), loadCatalog(api)])
         state.fromForge = edit.fromForge === true
         // Closed while it was read: nothing to show it in.
         if (!dialog.open || state.cardId !== cardId) return

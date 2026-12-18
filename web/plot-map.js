@@ -4,8 +4,8 @@
 // scenes opens with its chapters folded but the one now (按章折叠); on a phone a map too wide becomes an indented list.
 // The arrow keys go from scene to scene.
 import { t } from '/i18n.js'
-import { exitLacks, sceneOf, shown } from '/shared/plot.js'
-import { blindMap, chaptersOf, COL, edgePath, foldChapters, layoutMap, neighbour } from '/shared/plot-map.js'
+import { exitLacks, sceneOf, scenesIn, shown, volumeOf } from '/shared/plot.js'
+import { blindMap, chaptersOf, COL, edgePath, foldChapters, foldVolumes, layoutMap, neighbour } from '/shared/plot-map.js'
 
 const SVG = 'http://www.w3.org/2000/svg'
 const svg = (tag, attrs = {}, children = []) => {
@@ -22,6 +22,8 @@ const labelWidth = (text, size = 12) => [...text].reduce((sum, char) => sum + (c
 const FOLD_AT = 12
 // The chapters folded, by plot, while the page is open (the map is drawn anew at each change of the chat).
 const foldKept = new Map()
+// 卷: the volume looked at, by plot, until the story goes into another: { volume, story }.
+const volumeKept = new Map()
 const phone = matchMedia('(max-width: 560px)')
 
 /**
@@ -67,7 +69,7 @@ export function askYes(el, question, { yes = t`确定`, no = t`取消` } = {}) {
  * @param path - the chat's way (chatView().path), for 从这里换一条路 at a fork walked; onBranch(after, to): the next turn
  *   is sent from reply `after`, on the way `to` (回到岔路口). `forks`: say so above the map (the ending card's button).
  */
-export function plotMap(view, { el, guard, onJump, onSpoiler, path = null, onBranch = null, forks = false, preview = false, onShowBar = null }) {
+export function plotMap(view, { el, guard, onJump, onSpoiler, path = null, onBranch = null, forks = false, preview = false, onShowBar = null, volume = null }) {
   const { copy, progress, spoiler } = view
   const blind = spoiler === 'blind'
   const walked = new Set([...progress.seen, progress.at])
@@ -91,12 +93,25 @@ export function plotMap(view, { el, guard, onJump, onSpoiler, path = null, onBra
     ]),
   ])
 
+  // 按卷看: one volume's scenes at a time, the others a point each. It opens on the volume the story is in (`volume`:
+  // the one the editor is on), and stays on the one picked until the story goes into another.
+  const volumes = copy.volumes?.length > 1 ? copy.volumes : []
+  const storyVolume = volumeOf(copy, progress.at)
+  const keptVolume = volumeKept.get(copy.id)
+  let viewing = volume ?? (keptVolume?.story === storyVolume && volumes.some(item => item.id === keptVolume.volume) ? keptVolume.volume : storyVolume)
+  // Played blind: only the volumes the story has been in.
+  const volumesShown = volumes.filter(item => !blind || scenesIn(copy, item.id).some(scene => walked.has(scene.id)))
+  const volumeChips = el('div', { class: 'pm-chapters pm-volumes', role: 'group', 'aria-label': t`卷`, hidden: volumesShown.length < 2 })
+  const showVolume = id => {
+    viewing = id
+    if (!preview) volumeKept.set(copy.id, { volume: id, story: storyVolume })
+    card.hidden = true
+    draw()
+  }
   // 按章折叠: never the chapter the story is in; played blind, nothing to fold.
-  const chapters = blind ? [] : chaptersOf(copy)
   const nowChapter = sceneOf(copy, progress.at)?.chapter ?? ''
-  if (!foldKept.has(copy.id)) foldKept.set(copy.id, new Set(copy.scenes.filter(scene => !scene.side).length > FOLD_AT ? chapters.filter(chapter => chapter !== nowChapter) : []))
+  if (!foldKept.has(copy.id)) foldKept.set(copy.id, new Set(scenesIn(copy, storyVolume).filter(scene => !scene.side).length > FOLD_AT ? chaptersOf({ scenes: scenesIn(copy, storyVolume) }).filter(chapter => chapter !== nowChapter) : []))
   const collapsed = foldKept.get(copy.id)
-  collapsed.delete(nowChapter)
   const chips = el('div', { class: 'pm-chapters', role: 'group', 'aria-label': t`按章折叠` })
   const holder = el('div', { class: 'pm-holder' })
   let current = null
@@ -109,13 +124,32 @@ export function plotMap(view, { el, guard, onJump, onSpoiler, path = null, onBra
     draw()
   }
 
+  // Played blind in a volume the story has left: the way it went there, nothing below it.
+  function blindOf() {
+    if (!volumes.length) return blindMap(copy, progress)
+    const here = id => volumeOf(copy, id) === viewing
+    if (viewing === storyVolume) return blindMap(copy, { ...progress, seen: progress.seen.filter(here) })
+    const went = progress.seen.filter(here)
+    const map = blindMap(copy, { ...progress, seen: went.slice(0, -1), at: went.at(-1) })
+    const nodes = map.nodes.filter(node => node.kind !== 'unknown').map(node => ({ ...node, kind: 'walked' }))
+    return { ...map, nodes, edges: map.edges.filter(edge => !edge.dashed), height: Math.max(...nodes.map(node => node.y)) + 28 }
+  }
+
   function draw() {
-    const folded = foldChapters(copy, collapsed)
-    const map = blind ? blindMap(copy, progress) : layoutMap(folded)
+    const inVolume = foldVolumes(copy, viewing)
+    const chapters = blind ? [] : chaptersOf(inVolume)
+    if (viewing === storyVolume) collapsed.delete(nowChapter)
+    const folded = foldChapters(inVolume, new Set(chapters.filter(chapter => collapsed.has(chapter))))
+    const map = blind ? blindOf() : layoutMap(folded)
+    volumeChips.replaceChildren(...volumesShown.map(item => el('button', {
+      type: 'button', class: 'btn small ghost pm-chapter pm-volume', 'aria-pressed': String(item.id === viewing),
+      title: item.id === storyVolume && !preview ? t`故事现在在这一卷` : t`看这一卷`,
+      text: item.id === storyVolume && !preview ? t`${item.name} · 现在` : item.name, onclick: () => showVolume(item.id),
+    })))
     chips.hidden = chapters.length < 2
     chips.replaceChildren(...chapters.map(chapter => el('button', {
-      type: 'button', class: 'btn small ghost pm-chapter', 'aria-pressed': String(!collapsed.has(chapter)), disabled: chapter === nowChapter,
-      title: chapter === nowChapter ? t`故事现在在这一章` : collapsed.has(chapter) ? t`展开这一章` : t`把这一章收成一个点`,
+      type: 'button', class: 'btn small ghost pm-chapter', 'aria-pressed': String(!collapsed.has(chapter)), disabled: chapter === nowChapter && viewing === storyVolume,
+      title: chapter === nowChapter && viewing === storyVolume ? t`故事现在在这一章` : collapsed.has(chapter) ? t`展开这一章` : t`把这一章收成一个点`,
       text: `${collapsed.has(chapter) ? '▸' : '▾'} ${chapter}`, onclick: () => toggle(chapter),
     })))
     const columns = new Set(map.nodes.map(node => node.x)).size
@@ -131,7 +165,7 @@ export function plotMap(view, { el, guard, onJump, onSpoiler, path = null, onBra
     const now = blind ? node.kind === 'now' : node.id === progress.at
     const kind = blind ? (node.kind === 'unknown' ? 'ahead' : now ? 'now' : 'walked') : now ? 'now' : isWalked(node.id) ? 'walked' : 'ahead'
     // No scene (a blind map's way not found yet, or the bare call for isWalked below): a question mark.
-    const label = scene?.folded ? t`${scene.chapter}（${scene.members.length} 幕）` : !scene || node.kind === 'unknown' || seen === 'none' ? t`？` : scene.title
+    const label = scene?.folded ? t`${scene.title}（${scene.members.length} 幕）` : !scene || node.kind === 'unknown' || seen === 'none' ? t`？` : scene.title
     return { scene, seen, now, kind, label, isWalked }
   }
 
@@ -173,7 +207,7 @@ export function plotMap(view, { el, guard, onJump, onSpoiler, path = null, onBra
         class: `pm-node ${kind}${ending}${scene?.folded ? ' folded' : ''}`,
         tabindex: node.id ? '0' : null,
         role: node.id ? 'button' : null,
-        'aria-label': node.id ? (scene?.folded ? t`${scene.chapter}，收起了 ${scene.members.length} 幕：点开` : `${seen === 'none' ? t`没走到的一幕` : scene.title}${now ? t`（现在）` : ''}`) : t`还没发现的路`,
+        'aria-label': node.id ? (scene?.folded ? t`${scene.title}，收起了 ${scene.members.length} 幕：点开` : `${seen === 'none' ? t`没走到的一幕` : scene.title}${now ? t`（现在）` : ''}`) : t`还没发现的路`,
       }, [
         now ? svg('circle', { cx: node.x, cy: node.y, r: 14, class: 'pm-ring' }) : null,
         shape,
@@ -183,7 +217,7 @@ export function plotMap(view, { el, guard, onJump, onSpoiler, path = null, onBra
       if (now) current = node
       if (node.id) {
         groups.set(node.id, { group, node })
-        const pick = () => (scene?.folded ? toggle(scene.chapter) : showCard(node.id, seen))
+        const pick = () => (scene?.volumeId ? showVolume(scene.volumeId) : scene?.folded ? toggle(scene.chapter) : showCard(node.id, seen))
         group.addEventListener('click', pick)
         group.addEventListener('keydown', event => {
           if (event.key === 'Enter' || event.key === ' ') {
@@ -217,7 +251,7 @@ export function plotMap(view, { el, guard, onJump, onSpoiler, path = null, onBra
       const { scene, seen, kind, label } = nodeInfo(plot, node)
       const depth = Math.min(4, Math.round((node.x - left) / COL))
       return el('li', { class: `pm-item ${kind}${scene?.ending ? ` ending ${scene.ending.kind}` : ''}${scene?.side ? ' side' : ''}`, style: `padding-left: ${depth * 14}px` }, [
-        el('button', { type: 'button', onclick: () => (scene?.folded ? toggle(scene.chapter) : showCard(node.id, seen)) }, [
+        el('button', { type: 'button', onclick: () => (scene?.volumeId ? showVolume(scene.volumeId) : scene?.folded ? toggle(scene.chapter) : showCard(node.id, seen)) }, [
           el('i', { class: 'pm-item-dot', 'aria-hidden': 'true' }),
           el('span', { text: label }),
           kind === 'now' ? el('small', { class: 'muted', text: t`（现在）` }) : null,
@@ -285,5 +319,5 @@ export function plotMap(view, { el, guard, onJump, onSpoiler, path = null, onBra
   draw()
   // 剧本条 hidden on this device: shown again from here.
   const barNote = onShowBar ? el('p', { class: 'pm-hint small' }, [el('span', { text: t`剧本条藏起来了。` }), el('button', { type: 'button', class: 'btn small ghost', text: t`显示剧本条`, onclick: () => onShowBar() })]) : null
-  return el('div', { class: 'pm' }, [head, barNote, forks ? el('p', { class: 'pm-hint small', text: t`点一个走过的岔路口，从那里换一条路` }) : null, chips, holder, card, el('p', { class: 'pm-legend muted small', text: blind ? t`只显示走过的路，问号是这一幕还能去的地方` : t`实心是走过的，带圈的是现在，空心是还没到的，菱形是结局` })].filter(Boolean))
+  return el('div', { class: 'pm' }, [head, barNote, forks ? el('p', { class: 'pm-hint small', text: t`点一个走过的岔路口，从那里换一条路` }) : null, volumeChips, chips, holder, card, el('p', { class: 'pm-legend muted small', text: blind ? t`只显示走过的路，问号是这一幕还能去的地方` : t`实心是走过的，带圈的是现在，空心是还没到的，菱形是结局` })].filter(Boolean))
 }

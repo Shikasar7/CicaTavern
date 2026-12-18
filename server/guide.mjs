@@ -41,8 +41,10 @@ export function createGuide(store, { engine } = {}) {
   async function load(chatId) {
     const running = jobs.has(chatId)
     const session = (await readJsonFile(fileOf(chatId), null)) ?? { chatId, model: 'chat', turns: [], job: null, error: null }
-    // A job on disk that is not running here: the server stopped in the middle of it.
-    if (session.job && !running && !jobs.has(chatId)) {
+    // A job on disk that is not running here: the server stopped in the middle of it, or (it was running when asked)
+    // it ended while the file was read, and its answer is saved by now.
+    if (session.job && !jobs.has(chatId)) {
+      if (running) return load(chatId)
       session.job = null
       session.error = { message: msg`上次还没写完服务就停了，再试一次。` }
     }

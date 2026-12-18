@@ -1,6 +1,7 @@
 // 喜欢 shown beside 装了 (the player's ask, 2026-12-08: 「现在似乎只显示安装次数不显示喜欢次数？也加上吧」): an official
-// item shows both of its daily numbers, 0 included (one the backend's numbers leave out has 0 and 0); a third-party one
-// none. The details say 「N 人喜欢」 always, a like made says the number moves once a day, and 已安装 says both too.
+// item shows both of the backend's numbers, 0 included (one the numbers leave out has 0 and 0); a third-party one none.
+// The details say 「N 人喜欢」 always, and 已安装 says both too. The numbers are the backend's hourly ones, read again in a
+// later hour (the user 2026-12-11: 「新账号的喜欢也能立刻更新」); a like made here moves the number on this device at once.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import http from 'node:http'
@@ -24,7 +25,7 @@ async function serve(t, handler) {
   return `http://127.0.0.1:${server.address().port}`
 }
 
-async function world(t) {
+async function world(t, { now, stats = () => ({ at: '2026-12-08', items: { 'someone.yanhuiguan': { installs: 5, likes: 0 } } }), statsRead = () => {} } = {}) {
   const files = buildSource({ items: [card('someone.yanhuiguan', '雁回关'), card('someone.rain', '雨巷书店')], privateKeyPem: KEYS.privateKeyPem })
   const source = await serve(t, (req, res) => {
     const found = files.get(decodeURIComponent(new URL(req.url, 'http://x').pathname.slice(1)))
@@ -48,8 +49,14 @@ async function world(t) {
       else liked.delete(id)
       return json({ ok: true })
     }
-    // The daily numbers list only what is above 0: 雨巷书店 is not in them.
-    if (p === '/v1/stats') return json({ at: '2026-12-08', items: { 'someone.yanhuiguan': { installs: 5, likes: 0 } } })
+    // The numbers list only what is above 0: 雨巷书店 is not in them.
+    if (p === '/v1/stats') {
+      statsRead()
+      const answer = stats()
+      if (answer) return json(answer)
+      res.writeHead(503, { 'content-type': 'application/json' })
+      return res.end('{"error":"unavailable"}')
+    }
     if (p === '/v1/last-comments') return json({ items: {} })
     if (p === '/v1/installs') return json({ ok: true })
     res.writeHead(404, { 'content-type': 'application/json' })
@@ -58,7 +65,7 @@ async function world(t) {
   const dataRoot = await mkdtemp(path.join(tmpdir(), 'tavern-likes-'))
   await mkdir(path.join(dataRoot, 'workshop'), { recursive: true })
   await writeFile(path.join(dataRoot, 'workshop', 'session.json'), JSON.stringify({ token: 't', identity: { uid: 'u1', handle: 'me', name: '读者', role: 'user', since: '2026-12-05' } }))
-  const app = createApp({ dataRoot, proxy: 'off', edition: 'release', workshop: { sources: [{ ...OFFICIAL, keys: [KEYS.publicKey], addresses: [{ name: 'a', base: source }] }], backend: [`${backend}/v1`] } })
+  const app = createApp({ dataRoot, proxy: 'off', edition: 'release', workshop: { sources: [{ ...OFFICIAL, keys: [KEYS.publicKey], addresses: [{ name: 'a', base: source }] }], backend: [`${backend}/v1`], ...(now ? { now } : {}) } })
   const listening = await app.listen({ port: 0 })
   t.after(async () => {
     app.network.stop()
@@ -80,7 +87,49 @@ test('an official item left out of the daily numbers has 0 and 0, not none', asy
   assert.deepEqual(Object.fromEntries(items.map(item => [item.id, item.counts])), { 'someone.yanhuiguan': { installs: 5, likes: 0 }, 'someone.rain': { installs: 0, likes: 0 } })
 })
 
-test('装了 and ♥ on the tiles, N 人喜欢 in the details, the once-a-day line after a like, both in 已安装 (in a browser)', { skip: !browserPath() && 'no Chrome or Edge here' }, async t => {
+test('the numbers are read again when the list is read in a later UTC hour, not before; a failed read waits 5 minutes', async t => {
+  let clock = Date.parse('2026-12-11T05:10:00Z')
+  let reads = 0
+  let answer = { at: '2026-12-11', items: { 'someone.yanhuiguan': { installs: 5, likes: 0 } } }
+  const { call } = await world(t, { now: () => clock, stats: () => answer, statsRead: () => reads++ })
+  const likes = async () => Object.fromEntries((await call('/api/workshop/catalog')).items.map(item => [item.id, item.counts.likes]))
+  assert.equal(reads, 1, 'read with the sources')
+  answer = { at: '2026-12-11', items: { 'someone.yanhuiguan': { installs: 5, likes: 1 }, 'someone.rain': { installs: 0, likes: 2 } } }
+  clock = Date.parse('2026-12-11T05:59:00Z')
+  assert.deepEqual(await likes(), { 'someone.yanhuiguan': 0, 'someone.rain': 0 })
+  assert.equal(reads, 1, 'the same hour: the backend has nothing newer')
+  clock = Date.parse('2026-12-11T06:01:00Z')
+  await likes()
+  const until = async test => { for (let tries = 0; tries < 500 && !test(); tries++) await new Promise(resolve => setTimeout(resolve, 10)) }
+  await until(() => reads === 2)
+  assert.equal(reads, 2, 'a later hour: read again')
+  let seen
+  for (let tries = 0; tries < 50; tries++) {
+    seen = await likes()
+    if (seen['someone.rain'] === 2) break
+    await new Promise(resolve => setTimeout(resolve, 10))
+  }
+  assert.deepEqual(seen, { 'someone.yanhuiguan': 1, 'someone.rain': 2 })
+  assert.equal(reads, 2)
+  // The numbers are shown before they are saved: let the saving end.
+  await new Promise(resolve => setTimeout(resolve, 100))
+
+  answer = null
+  clock = Date.parse('2026-12-11T07:01:00Z')
+  await likes()
+  await until(() => reads === 3)
+  await new Promise(resolve => setTimeout(resolve, 50))
+  clock = Date.parse('2026-12-11T07:03:00Z')
+  assert.deepEqual(await likes(), { 'someone.yanhuiguan': 1, 'someone.rain': 2 }, 'the numbers kept stay')
+  await new Promise(resolve => setTimeout(resolve, 50))
+  assert.equal(reads, 3, 'not tried again within 5 minutes')
+  clock = Date.parse('2026-12-11T07:07:00Z')
+  await likes()
+  await until(() => reads === 4)
+  assert.equal(reads, 4)
+})
+
+test('装了 and ♥ on the tiles, N 人喜欢 in the details moving by one at once on 喜欢 and 取消, the within-the-hour line after a like, both in 已安装 (in a browser)', { skip: !browserPath() && 'no Chrome or Edge here' }, async t => {
   const { root, call } = await world(t)
   await call('/api/workshop/items/someone.yanhuiguan/install', 'POST', {})
   const page = await openPage(`${root}/?mute`)
@@ -93,10 +142,19 @@ test('装了 and ♥ on the tiles, N 人喜欢 in the details, the once-a-day li
   await page.clickWhen("[...document.querySelectorAll('.workshop-dialog .ws-tile')].find(tile => tile.textContent.includes('雨巷书店'))")
   const hero = JSON.parse(await page.until("(() => { const stats = document.querySelector('.workshop-dialog .ws-hero-stats'); const like = document.querySelector('.workshop-dialog .ws-like'); return stats && like ? JSON.stringify({ stats: stats.textContent, title: like.title, note: Boolean(document.querySelector('.ws-like-note')) }) : null })()"))
   assert.match(hero.stats, /装了 0 次 · 0 人喜欢/)
-  assert.match(hero.title, /喜欢数每天更新一次/)
+  assert.match(hero.title, /喜欢数每小时更新一次/)
   assert.equal(hero.note, false, 'no line before a like')
   await page.click('.workshop-dialog .ws-like')
-  assert.equal(await page.until("document.querySelector('.workshop-dialog .ws-like.on') && document.querySelector('.workshop-dialog .ws-like-note')?.textContent"), '喜欢数每天更新一次')
+  assert.equal(await page.until("document.querySelector('.workshop-dialog .ws-like.on') && document.querySelector('.workshop-dialog .ws-like-note')?.textContent"), '别人看到的喜欢数一小时内更新')
+  assert.match(await page.evaluate("document.querySelector('.workshop-dialog .ws-hero-stats').textContent"), /装了 0 次 · 1 人喜欢/, 'my like counted here at once')
+  await page.click('.workshop-dialog .ws-like')
+  await page.until("!document.querySelector('.workshop-dialog .ws-like.on')")
+  assert.match(await page.evaluate("document.querySelector('.workshop-dialog .ws-hero-stats').textContent"), /装了 0 次 · 0 人喜欢/, 'and taken back')
+  await page.click('.workshop-dialog .ws-like')
+  await page.until("document.querySelector('.workshop-dialog .ws-like.on')")
+  await page.click('.workshop-dialog [data-tab="browse"]')
+  const tileMeta = await page.until("[...document.querySelectorAll('.workshop-dialog .ws-tile')].find(tile => tile.textContent.includes('雨巷书店'))?.querySelector('.ws-tile-meta').textContent ?? null")
+  assert.match(tileMeta, /装了 0 次 · ♥ 1/, 'the tile says it too')
 
   await page.click('.workshop-dialog [data-tab="installed"]')
   const meta = await page.until("[...document.querySelectorAll('.workshop-dialog .ws-installed .ws-tile-meta')].map(one => one.textContent).find(text => text.includes('装了')) ?? null")

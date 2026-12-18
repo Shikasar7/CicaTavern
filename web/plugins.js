@@ -9,18 +9,20 @@ import { htmlFrame } from '/render.js'
 import { forgetScriptVariables } from '/compat.js'
 import { pluginRunnable } from '/shared/plugin-state.js'
 import { workshopTrustRow } from '/regex.js'
+import { dropFile, moreLines } from '/workshop.js'
+import { fileKind, IMPORTED_HERE, kindNames, notHere } from '/shared/file-kind.js'
+import { ABILITIES, abilityWords, wordsOf } from '/shared/abilities.js'
+import { pluginNoteForAi } from '/shared/kit-links.js'
 
 const ICON_CLOSE = '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="m5 5 10 10M15 5 5 15"/></svg>'
 // The panels the player folded, by plugin id, on this device.
 const FOLDED_KEY = 'agentTavernPluginPanelsFolded'
 
-/** What a plugin may do, as the window lists it (server/workshop/scan.mjs ABILITIES). */
-export const PLUGIN_USES = () => ({
-  vars: t`读写这段故事的状态数值`, messages: t`读和修改最近的几条消息`, book: t`修改这段故事用的设定和正则（不影响别的对话）`,
-  inject: t`给模型加额外的指示`, audio: t`播放声音`, buttons: t`在输入框上方加按钮`,
-  send: t`自己替你发送消息`, model: t`自己调用模型（每次都计费）`, net: t`连接网络`, remote: t`从网上加载代码运行`,
-  panel: t`在右栏放一块面板`, settings: t`在 设置 → 更多 → 插件 里放自己的设置页`,
-})
+/** What a plugin may do, as the window lists it (shared/abilities.js): { code: words }. */
+export const PLUGIN_USES = () => {
+  const all = abilityWords({ t })
+  return Object.fromEntries(ABILITIES.map(code => [code, wordsOf(code, all).words]))
+}
 
 /**
  * A plugin switched on or off: its card here and its row in 工坊 → 已安装 both do it this way (the player's ask,
@@ -37,6 +39,9 @@ export async function switchPlugin(api, plugin, on, ask = text => confirm(text))
   return true
 }
 
+// Said to the player as it is, not an error of the app's (guard writes those down).
+const plain = message => Object.assign(new Error(message), { status: 400 })
+
 const base64Of = file => new Promise((resolve, reject) => {
   const reader = new FileReader()
   reader.onload = () => resolve(String(reader.result).split(',')[1] ?? '')
@@ -47,9 +52,9 @@ const base64Of = file => new Promise((resolve, reject) => {
 /**
  * @param deps - { api, el, toast, guard, getPlugins() (the list as the global scripts' view has it), getChat(),
  *   frameContext(owner): what a frame of the plugin's has, onChanged(view): the global scripts changed (app.js),
- *   openPermissions(plugin), openWorkshop(), publish(id), saveFile(name, text, message) }
+ *   openPermissions(plugin), openWorkshop(), publish(id), saveFile(name, text, message), copyText(text), appVersion() }
  */
-export function initPlugins({ api, el, toast, guard, getPlugins, getChat, frameContext, onChanged, openPermissions, openWorkshop, publish, saveFile, forgetData = async () => {} }) {
+export function initPlugins({ api, el, toast, guard, getPlugins, getChat, frameContext, onChanged, openPermissions, openWorkshop, publish, saveFile, forgetData = async () => {}, copyText = text => navigator.clipboard.writeText(String(text)), appVersion = () => '' }) {
   // Its frames' owner: its id (the reviewer's 6 on 51e5c05), never its name.
   const ownerOf = plugin => `plugin:${plugin.id}`
   const changed = async () => onChanged(await api('/api/global-scripts'))
@@ -59,41 +64,102 @@ export function initPlugins({ api, el, toast, guard, getPlugins, getChat, frameC
   let list = null
 
   const picker = el('input', { type: 'file', accept: '.json,application/json', hidden: true })
+  // Whose 从文件更新… it was opened by; null for 从文件安装….
+  let pickFor = null
+  const pickFile = (plugin = null) => {
+    pickFor = plugin
+    picker.click()
+  }
   picker.addEventListener('change', guard(async () => {
     const file = picker.files?.[0]
     picker.value = ''
-    if (!file) return
-    const upload = { filename: file.name, data: await base64Of(file) }
-    // One of its name read in from a file before: replace it (its settings kept) or put in another copy.
-    const { same } = await api('/api/plugins/import', { method: 'POST', body: { ...upload, check: true } })
-    const choice = same ? await askReplace(same.name) : 'copy'
-    if (!choice) return
-    const saved = await api('/api/plugins/import', { method: 'POST', body: { ...upload, ...(choice === 'replace' ? { replace: same.id } : {}) } })
-    await changed()
-    await renderList()
-    toast(choice !== 'replace' ? t`装上了插件「${saved.name}」：先关着，看过它能做什么再打开`
-      : saved.turnedOff ? t`已替换「${saved.name}」，设置都留着；新版本能做的事变多了，先关着，看过再打开`
-        : t`已替换「${saved.name}」，设置和开关都留着`, 6000)
+    if (file) await takeFile(file, { target: pickFor })
   }))
 
-  /** Read in again: → 'replace', 'copy', or null (closed). */
-  function askReplace(name) {
+  /**
+   * A plugin file read in (从文件安装…, 从文件更新…, dropped on a row, the window or 导入: all of them here). One it may be
+   * a new version of is asked about first, never replaced by itself; `target`: the plugin it is to replace, whatever it
+   * is called, asked about too. → null (nothing done), or { name, line, actions }: what was done in words, and what can
+   * follow (撤销, 发布更新…), as it was said in a toast unless `quiet` (several files dropped at once: app.js says it all).
+   */
+  async function takeFile(file, { target = null, quiet = false } = {}) {
+    let json = null
+    try {
+      json = JSON.parse(await file.text())
+    } catch {}
+    const kind = fileKind(json)
+    if (kind !== 'plugin') {
+      const what = kindNames({ t })[kind]
+      if (target) throw plain(what ? t`「${file.name}」是${what}，不是插件。「${target.name}」没有动` : t`「${file.name}」不是插件文件。「${target.name}」没有动`)
+      throw plain(IMPORTED_HERE.includes(kind) ? t`「${file.name}」是${what}，不是插件：把它拖进窗口，或点左上角的「导入」` : notHere({ t, kind, name: file.name }))
+    }
+    const upload = { filename: file.name, data: await base64Of(file) }
+    const { matches, capacity, name, problems } = await api('/api/plugins/import', { method: 'POST', body: { ...upload, check: true, capacity: true, ...(target ? { replace: target.id } : {}) } })
+    // Asked first only where its size is worth a look: more than older versions take (extended), or close to a limit
+    // (near). A small plugin goes straight in (it comes in switched off anyway).
+    const size = [capacity?.extended || capacity?.near ? capacity.text : '', ...(problems ?? [])].filter(Boolean).join('\n')
+    const large = capacity?.extended || capacity?.near
+    if (!matches.length && large && !confirm(`${size}\n\n${t`安装这个插件？`}`)) return null
+    const choice = matches.length ? await askReplace({ name, matches, size, target }) : 'copy'
+    if (choice === null) return null
+    const replace = choice === 'copy' ? '' : choice
+    const saved = await api('/api/plugins/import', { method: 'POST', body: { ...upload, ...(replace ? { replace } : {}) } })
+    await changed()
+    await renderList()
+    const renamed = replace && saved.was !== saved.name
+    let line = !replace ? t`装上了插件「${saved.name}」：先关着，看过它能做什么再打开`
+      : saved.turnedOff ? (renamed ? t`「${saved.was}」换成了「${saved.name}」，设置和数据都留着；新版能做的事变多了，先关着，看过再打开` : t`已替换「${saved.name}」，设置和数据都留着；新版能做的事变多了，先关着，看过再打开`)
+        : renamed ? t`「${saved.was}」换成了「${saved.name}」，设置、开关和数据都留着` : t`已替换「${saved.name}」，设置、开关和数据都留着`
+    const actions = replace ? [
+      ...(saved.backup ? [{ text: t`撤销`, run: guard(() => undoReplace(saved)) }] : []),
+      ...(saved.published ? [{ text: t`发布更新…`, run: () => { dialog?.close(); publish(saved.id) } }] : []),
+    ] : []
+    // A part of its `release` written wrong: passed over, and said.
+    if (saved.problems?.length) line = [line, ...saved.problems].join('\n')
+    if (!quiet) toast(line, actions.length ? 15000 : 6000, { actions })
+    return { name: saved.name, line, actions }
+  }
+
+  /** 撤销 a replacement: the version before it back, with its name, switch and permissions. */
+  async function undoReplace({ id, backup }) {
+    const back = await api(`/api/plugins/${id}/undo`, { method: 'POST', body: { backup } })
+    await changed()
+    await renderList()
+    toast(back.on ? t`已换回「${back.name}」，开着` : t`已换回「${back.name}」，关着`)
+  }
+
+  /**
+   * A new version of a plugin here: → the id it replaces, 'copy' (another one beside it), or null (closed). As a card's
+   * is asked about (app.js askReplace). `target`: picked by the player (从文件更新…), so there is no copy to offer.
+   */
+  function askReplace({ name, matches, size, target }) {
     return new Promise(resolve => {
       let answer = null
-      const box = el('dialog', { class: 'dialog plugin-replace' })
+      const box = el('dialog', { class: 'dialog ask-replace plugin-replace', 'aria-labelledby': 'plugin-replace-title' })
       const pick = value => () => {
         answer = value
         box.close()
       }
-      box.append(
-        el('h2', { text: t`已经装过「${name}」` }),
-        el('p', { class: 'hint', text: t`这个文件和一个从文件装的插件同名。替换会保留它的设置、开关和权限；另装一份会多出一个新插件，设置从头开始。` }),
-        el('div', { class: 'row' }, [
-          el('button', { type: 'button', class: 'btn ghost', text: t`取消`, onclick: pick(null) }),
-          el('button', { type: 'button', class: 'btn', text: t`另装一份`, onclick: pick('copy') }),
-          el('button', { type: 'button', class: 'btn primary', text: t`替换旧的（保留设置）`, onclick: pick('replace') }),
-        ]),
-      )
+      const [first] = matches
+      const several = matches.length > 1
+      const same = !several && first.name === name
+      const kept = one => {
+        const more = moreLines(one.more)
+        return [
+          el('span', { text: more.length ? t`设置和存的数据都留着。新版能做的事多了下面几样，换上后先关着，允许过的权限也会重新问：` : one.on ? t`设置、权限和存的数据都留着，照旧开着。` : t`设置、权限和存的数据都留着，照旧关着。` }),
+          more.length ? el('ul', { class: 'ask-replace-more' }, more.map(text => el('li', { text }))) : null,
+        ].filter(Boolean)
+      }
+      const choice = (label, notes, value, primary) => el('button', { type: 'button', class: `ask-replace-choice${primary ? ' primary' : ''}`, onclick: pick(value) }, [el('b', { text: label }), ...notes])
+      box.append(...[
+        el('h2', { id: 'plugin-replace-title', text: several ? t`「${name}」是哪一个的新版？` : same ? t`已经装过「${name}」` : t`用「${name}」换掉「${first.name}」？` }),
+        size ? el('pre', { class: 'hint', style: 'white-space:pre-wrap', text: size }) : null,
+        el('div', { class: 'ask-replace-choices' }, [
+          ...matches.map((one, i) => choice(several ? t`替换「${one.name}」` : same ? t`替换旧的` : t`替换，名字改成「${name}」`, kept(one), one.id, !i)),
+          target ? null : choice(t`另装一份`, [el('span', { text: t`多出一个新插件，设置从头开始，旧的不动。` })], 'copy'),
+        ].filter(Boolean)),
+        el('div', { class: 'row end' }, [el('button', { type: 'button', class: 'btn small', text: t`取消`, onclick: pick(null) })]),
+      ].filter(Boolean))
       box.addEventListener('close', () => {
         box.remove()
         resolve(answer)
@@ -113,7 +179,7 @@ export function initPlugins({ api, el, toast, guard, getPlugins, getChat, frameC
         el('p', { class: 'hint', text: t`插件是别人写的小程序：在所有对话里运行，可以在输入框上方加按钮、在右栏放一块面板、在这里放自己的设置页。每个插件都写明了它能做什么，应用只让它做写明的事，别的一律拦下。装上后先关着：看过它能做什么、信得过再打开。` }),
         el('div', { class: 'row' }, [
           el('button', { type: 'button', class: 'btn small primary', text: t`到工坊找插件`, onclick: () => { dialog.close(); openWorkshop() } }),
-          el('button', { type: 'button', class: 'btn small', text: t`从文件安装…`, title: t`别人发给你的插件文件（.json）。从文件装的插件没有经过审核`, onclick: () => picker.click() }),
+          el('button', { type: 'button', class: 'btn small', text: t`从文件安装…`, title: t`别人发给你的插件文件（.json）。从文件装的插件没有经过审核`, onclick: () => pickFile() }),
           picker,
         ]),
         list,
@@ -124,9 +190,84 @@ export function initPlugins({ api, el, toast, guard, getPlugins, getChat, frameC
     if (!dialog.open) dialog.showModal()
   }
 
+  async function manageStorage(plugin) {
+    const request = (op, options = {}) => api(`/api/plugins/${plugin.id}/storage-manage`, { method: 'POST', body: { op, ...options } })
+    const box = el('dialog', { class: 'dialog plugin-replace' })
+    const button = (text, run) => el('button', { class: 'btn small', type: 'button', text, onclick: guard(run) })
+    const show = ({ used, limit, local, batch, readOnly, expanded, revision }) => {
+      box.replaceChildren(
+        el('h2', { text: t`插件数据：${plugin.name}` }),
+        el('p', { text: t`共 ${used} / ${limit} 个 UTF-16 单位。localStorage：${local}（最多 50 万），所有对话分批数据：${batch}。` }),
+        el('p', { class: 'hint', text: readOnly ? t`已超出当前额度。分批数据仍可读取、导出或删除，降到限额内再写。` : t`导出包含所有对话的插件数据，可能有隐私信息，请妥善保管。` }),
+        el('div', { class: 'row' }, [
+          button(expanded ? t`撤销扩容` : t`扩到 500 万`, async () => {
+            if (!confirm(expanded ? t`恢复 50 万总额度？不会删除已有数据，超额时分批存储只读，可导出和删除。` : t`允许这个插件在本机合计保存 500 万个 UTF-16 单位？localStorage 上限不变。`)) return
+            show(await request('grant', { expanded: !expanded, revision }))
+          }),
+          button(t`导出数据`, async () => {
+            const data = await request('export')
+            saveFile(`${plugin.name}.storage.json`, JSON.stringify({ format: 'cicatavern-plugin-storage', version: 1, plugin: plugin.id, ...data }), t`已导出插件数据`)
+          }),
+          button(t`清空分批数据`, async () => {
+            if (confirm(t`删除这个插件在所有对话的分批数据？不能撤销。localStorage 不受影响。`)) show(await request('clear', { revision }))
+          }),
+          button(t`关闭`, () => box.close()),
+        ]),
+      )
+    }
+    // Its batch file damaged (the server's `damaged`): nothing to count or export, and the way out is here. 清空 keeps
+    // the damaged file aside under another name (server/frame-storage.mjs) and the plugin starts with no batches.
+    const showDamaged = message => box.replaceChildren(
+      el('h2', { text: t`插件数据：${plugin.name}` }),
+      el('p', { text: message }),
+      el('div', { class: 'row' }, [
+        button(t`清空分批数据`, async () => {
+          if (confirm(t`清空这个插件的分批数据？坏文件会改名留在数据文件夹的 frame-storage 里，localStorage 不受影响。`)) show(await request('clear'))
+        }),
+        button(t`关闭`, () => box.close()),
+      ]),
+    )
+    await request('usage').then(show, error => {
+      if (error.code !== 'damaged') throw error
+      showDamaged(error.message)
+    })
+    box.addEventListener('close', () => box.remove(), { once: true })
+    document.body.append(box)
+    box.showModal()
+  }
+
   // The rows fold to their head (switch, name, badges) by default (the player's ask, 2026-12-08: long descriptions folded,
   // only the name shown); which are open is kept while the page is open, not saved.
   const openRows = new Set()
+
+  /** 卸载, asked first. → whether it went. */
+  async function uninstall(plugin) {
+    if (!confirm(t`卸载插件「${plugin.name}」？脚本、页面、权限、localStorage 和所有对话的分批数据都会删除，请先导出需要的数据。`)) return false
+    const gone = await api(`/api/plugins/${plugin.id}`, { method: 'DELETE' })
+    // Its own, and what it kept under its name before, when the server let that go too.
+    for (const owner of new Set([ownerOf(plugin), ...(Array.isArray(gone?.forgot) ? gone.forgot : [])])) await forgetData(owner).catch(() => {})
+    // Its scripts' variables in this browser, by their key and by the one they had before (the reviewer's 2 on the
+    // release-p0 merge). The server drops what they kept on chats the next time a chat's scripts run.
+    // Its scripts are named 「<its name>/…」; a script of the player's under that name (one from before it could
+    // not have it) keeps its own, as on the server (the reviewer's L3-c on e1f3ca7).
+    forgetScriptVariables([`plugin/${plugin.id}/`, `global/${gone?.firstName || plugin.name}/`], (Array.isArray(gone?.keepScripts) ? gone.keepScripts : []).map(name => `global/${name}`))
+    await changed()
+    await renderList()
+    toast(t`已卸载「${plugin.name}」`)
+    return true
+  }
+
+  /**
+   * The old copy of a plugin whose record its new version took over (发布页): switched off ('off') or uninstalled ('remove').
+   */
+  async function setAside(id, how) {
+    const plugin = (await api('/api/plugins')).find(one => one.id === id)
+    if (!plugin) return
+    if (how === 'remove') return void await uninstall(plugin)
+    if (plugin.on) await switchPlugin(api, plugin, false)
+    await changed()
+    await renderList()
+  }
 
   /** One plugin's row: its switch, name and badges on its head; what it says, may do and its buttons folded under it. */
   function row(plugin) {
@@ -148,6 +289,7 @@ export function initPlugins({ api, el, toast, guard, getPlugins, getChat, frameC
       plugin.locked ? el('span', { class: 'chip warn', text: t`被标为恶意内容` }) : null,
       plugin.unreviewed ? el('span', { class: 'chip quiet', title: t`没有经过官方源的人工读代码`, text: t`未审核` }) : el('span', { class: 'chip quiet', title: t`工坊的人工读过这一版的代码`, text: t`已审核` }),
       el('span', { class: 'chip quiet', text: plugin.from === 'workshop' ? t`来自工坊` : t`来自文件` }),
+      plugin.published ? el('span', { class: 'chip quiet', title: plugin.published.itemId, text: t`投过 ${plugin.published.version}` }) : null,
     ].filter(Boolean)
     const may = (plugin.uses ?? []).filter(code => code !== 'remote')
     const open = openRows.has(plugin.id)
@@ -177,33 +319,36 @@ export function initPlugins({ api, el, toast, guard, getPlugins, getChat, frameC
         plugin.hosts?.length ? el('p', { class: 'small', text: t`会连接：${plugin.hosts.join(t`、`)}` }) : null,
         // 第九次复核 X6: what it tells the model, or the settings it changes, may lead the model to write a page with a script.
         may.includes('inject') || may.includes('book') ? el('p', { class: 'small', text: t`它能给模型加指示或改设定：模型可能照着写出带脚本的界面，这是已知限制。` }) : null,
+        // 插件请求钩子 (plans/53): answered on this device only; the next turn goes by the new answer.
+        may.includes('transport') ? el('p', { class: 'small row' }, [
+          el('span', { text: plugin.transportGrant === 'allow' ? t`改写请求和回复：这台酒馆上允许了` : plugin.transportGrant === 'deny' ? t`改写请求和回复：这台酒馆上没有允许` : t`改写请求和回复：还没问过（下次发送时问）` }),
+          el('button', { type: 'button', class: 'btn small ghost', text: plugin.transportGrant === 'allow' ? t`不允许` : t`允许`, onclick: guard(async () => {
+            await api(`/api/plugins/${plugin.id}/transport`, { method: 'PUT', body: { decision: plugin.transportGrant === 'allow' ? 'deny' : 'allow' } })
+            await renderList()
+          }) }),
+        ]) : null,
       ].filter(Boolean)),
       el('div', { class: 'row plugin-tools' }, [
         plugin.pages?.settings ? el('button', { type: 'button', class: 'btn small', text: t`设置页`, disabled: !pluginRunnable(plugin), title: pluginRunnable(plugin) ? '' : t`打开插件后才能用`, onclick: guard(() => openPage(plugin.id)) }) : null,
+        plugin.from === 'file' ? el('button', { type: 'button', class: 'btn small ghost', text: t`从文件更新…`, title: t`用一个新版的插件文件换掉这一个，设置和数据都留着。也可以把文件拖到这一行上`, onclick: () => pickFile(plugin) }) : null,
+        el('button', { type: 'button', class: 'btn small ghost', text: t`数据与容量`, onclick: guard(() => manageStorage(plugin)) }),
         el('button', { type: 'button', class: 'btn small ghost', text: t`权限…`, title: t`这个插件能不能自己发送、调用模型、经 CicaTavern 联网：第一次用到时问一次，在这里改`, onclick: () => openPermissions(plugin) }),
+        // For the author's agent (plans/55 第四节): what it is and where the kit is; nothing of the player's.
+        el('button', { type: 'button', class: 'btn small ghost', text: t`复制给 AI 的说明`, title: t`复制一小段说明（插件名、应用版本、能力、最低版本、创作者工具包的地址），粘贴给你的编程助手。不含你的对话、Key 和数据`, onclick: guard(async () => {
+          await copyText(pluginNoteForAi({ t }, plugin, appVersion(), uses))
+          toast(t`已复制：粘贴给你的编程助手`)
+        }) }),
         el('button', { type: 'button', class: 'btn small ghost', text: t`导出`, onclick: guard(async () => {
           const file = await api(`/api/plugins/${plugin.id}/file`)
           saveFile(`${plugin.name}.cicaplugin.json`, JSON.stringify(file, null, 2), t`已导出插件「${plugin.name}」`)
         }) }),
-        plugin.from === 'file' ? el('button', { type: 'button', class: 'btn small ghost', text: t`发布到工坊…`, onclick: () => { dialog.close(); publish(plugin.id) } }) : null,
-        el('button', { type: 'button', class: 'btn small ghost', text: t`卸载`, onclick: guard(async () => {
-          if (!confirm(t`卸载插件「${plugin.name}」？它的脚本、面板、设置页和你给它的权限一起删掉。`)) return
-          const gone = await api(`/api/plugins/${plugin.id}`, { method: 'DELETE' })
-          // Its own, and what it kept under its name before, when the server let that go too.
-          for (const owner of new Set([ownerOf(plugin), ...(Array.isArray(gone?.forgot) ? gone.forgot : [])])) await forgetData(owner).catch(() => {})
-          // Its scripts' variables in this browser, by their key and by the one they had before (the reviewer's 2 on the
-          // release-p0 merge). The server drops what they kept on chats the next time a chat's scripts run.
-          // Its scripts are named 「<its name>/…」; a script of the player's under that name (one from before it could
-          // not have it) keeps its own, as on the server (the reviewer's L3-c on e1f3ca7).
-          forgetScriptVariables([`plugin/${plugin.id}/`, `global/${plugin.name}/`], (Array.isArray(gone?.keepScripts) ? gone.keepScripts : []).map(name => `global/${name}`))
-          await changed()
-          await renderList()
-          toast(t`已卸载「${plugin.name}」`)
-        }) }),
+        plugin.from === 'file' ? el('button', { type: 'button', class: 'btn small ghost', text: plugin.published ? t`发布更新…` : t`发布到工坊…`, onclick: () => { dialog.close(); publish(plugin.id) } }) : null,
+        el('button', { type: 'button', class: 'btn small ghost', text: t`卸载`, onclick: guard(() => uninstall(plugin)) }),
       ].filter(Boolean)),
     ].filter(Boolean))])
     fold.inert = !open
     item.append(head, fold)
+    if (plugin.from === 'file') dropFile(item, guard(file => takeFile(file, { target: plugin })))
     return item
   }
 
@@ -359,5 +504,5 @@ export function initPlugins({ api, el, toast, guard, getPlugins, getChat, frameC
     return true
   }
 
-  return { open, refresh, panel, openPage: guard(openPage) }
+  return { open, refresh, panel, takeFile, setAside, openPage: guard(openPage) }
 }

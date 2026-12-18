@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { ROSTER_MAX, chatMaterial, cleanFrame, cleanRoster, countTags, draftMaterial, flattenFrame, isFramePrompt, leadOf, naiCharacters, parseFrame, parseRosterChat, parseRosterDraft, rosterBrief, rosterChatRequest, withSomeone } from '../server/roster.mjs'
+import { ROSTER_MAX, rosterBatches, rosterDraftRequest, mergeDrafts, chatMaterial, cleanFrame, cleanRoster, countTags, draftMaterial, flattenFrame, isFramePrompt, leadOf, naiCharacters, parseFrame, parseRosterChat, parseRosterDraft, rosterBrief, rosterChatRequest, withSomeone } from '../server/roster.mjs'
 import { imagePromptRequest, naiRequest, referenceModel, withStyle } from '../server/media.mjs'
 
 const ROSTER = cleanRoster([
@@ -31,7 +31,7 @@ test('roster: entries cleaned, one player, names and aliases matched', () => {
 })
 
 test('roster: a large cast with a picture for every form fits, the rest past the limit is left out', () => {
-  assert.equal(ROSTER_MAX, 48)
+  assert.equal(ROSTER_MAX, 96)
   const many = Array.from({ length: ROSTER_MAX + 3 }, (_, i) => ({ id: `cast${String(i).padStart(4, '0')}`, name: `角色${i}` }))
   const kept = cleanRoster(many)
   assert.equal(kept.length, ROSTER_MAX)
@@ -244,4 +244,79 @@ test('the cast\'s names may stay Chinese in an English prompt; without a cast no
   assert.match(asked(), /no Chinese/)
   assert.match(asked(ROSTER), /A cast member who is not there stays out, even 林雪/)
   assert.ok(!/at least one/.test(asked(ROSTER)), 'nobody is added to fill the frame')
+})
+
+test('draft: a long single lore entry keeps all ten escaped profiles and skips disabled material', () => {
+  const names = ['权和归', '姜崔来', '姜崔去', '尹行单', '司许', '时叙寒', '容柯', '边臣', '文在伊', '徐里安']
+  const content = names.map((name, i) => '\\# ' + (i + 1) + ' ' + name + '\nappearance: ' + '发'.repeat(450)).join('\n')
+  const { batches, truncated } = rosterBatches({ book: { entries: [{ content }, { content: 'disabled', enabled: false }] } })
+  assert.equal(truncated, false)
+  assert.equal(batches.length, 1)
+  assert.ok(batches[0].includes(content))
+  assert.ok(!batches[0].includes('disabled'))
+  assert.doesNotMatch(rosterDraftRequest(batches[0], 0).messages[0].content, /At most 12/)
+})
+
+test('draft: split on numbered profiles, not within them; enforce both limits', () => {
+  const profiles = Array.from({ length: 35 }, (_, i) => '# ' + (i + 1) + ' 姓名\n' + '眼'.repeat(800))
+  const { batches, truncated } = rosterBatches({ description: profiles.join('\n') })
+  assert.equal(truncated, false)
+  assert.equal(batches.length, 3)
+  for (const profile of profiles) assert.equal(batches.filter(b => b.includes(profile)).length, 1)
+  const entries = Array.from({ length: 25 }, (_, i) => ({ content: '姓名' + i + '，银发' }))
+  const short = rosterBatches({ book: { entries } })
+  assert.equal(short.batches.length, 2)
+  assert.ok(short.batches[1].includes('姓名24'))
+  const many = rosterBatches({ description: Array.from({ length: 110 }, (_, i) => '# ' + i + ' 人').join('\n') })
+  assert.equal(many.batches.length, 6)
+  assert.ok(many.truncated)
+  for (const n of [120000, 120001]) {
+    const long = rosterBatches({}, [{ entries: [{ content: '文'.repeat(n) }] }])
+    assert.equal(long.truncated, n > 120000)
+    assert.ok(long.batches.every(b => b.length <= 30000))
+    assert.equal(long.batches.join('').match(/文/g).length, 120000)
+  }
+})
+
+test('draft: lore that is not about anybody\'s looks fills a request by its length, not sixteen entries at a time', () => {
+  // Places and rules: 发, 眼, 衣, 穿 are in them as in any text (发现, 眼前, 衣服, 穿过), nobody is described.
+  const lore = i => '地点' + i + '：旅人在这里发现一座旧城，眼前是穿过山谷的石桥，城里的人靠卖衣服和饰物为生。' + '规'.repeat(150)
+  const entries = Array.from({ length: 100 }, (_, i) => ({ content: lore(i) }))
+  const { batches, truncated } = rosterBatches({ book: { entries } })
+  assert.equal(truncated, false)
+  assert.equal(batches.length, 1, 'about 20,000 characters: one request, as before batches')
+  for (let i = 0; i < 100; i++) assert.ok(batches[0].includes('地点' + i + '：'))
+  // More than a request holds: the next one, still by length (30,000 a request).
+  const longer = rosterBatches({ book: { entries: Array.from({ length: 250 }, (_, i) => ({ content: lore(i) })) } })
+  assert.equal(longer.truncated, false)
+  assert.equal(longer.batches.length, 2)
+  // People described among the lore still count: sixteen of them to a request.
+  const mixed = rosterBatches({ book: { entries: [...entries.slice(0, 40), ...Array.from({ length: 20 }, (_, i) => ({ content: '角色' + i + '：黑发，蓝色的眼睛' }))] } })
+  assert.equal(mixed.truncated, false)
+  assert.equal(mixed.batches.length, 2)
+})
+
+test('draft: merge aliases, player and missing clothes, keep more than 12 people', () => {
+  const groups = [cleanRoster([{ name: '甲', aliases: '阿甲', looks: 'red hair' }, { name: '主角', player: true }]),
+    cleanRoster([{ name: '阿甲', outfit: 'coat' }, { name: '乙', player: true }, ...Array.from({ length: 15 }, (_, i) => ({ name: '路人' + i }))])]
+  const { roster, truncated } = mergeDrafts(groups)
+  assert.equal(truncated, false)
+  assert.equal(roster.length, 17)
+  assert.equal(roster[0].outfit, 'coat')
+  assert.equal(roster[0].looks, 'red hair')
+  assert.equal(roster[1].name, '乙')
+  assert.equal(roster.filter(e => e.player).length, 1)
+})
+
+test('draft: an alias two people share does not make them one person', () => {
+  const { roster } = mergeDrafts([
+    cleanRoster([{ name: '林晚', aliases: '姐姐, 晚晚', looks: 'black hair' }, { name: '苏青', aliases: '姐姐', looks: 'silver hair' }]),
+    // A later section: the same alias again, a name that is another's alias, and an alias that is another's name.
+    cleanRoster([{ name: '周岚', aliases: '姐姐', looks: 'red hair' }, { name: '晚晚', outfit: 'school uniform' }, { name: '青姐', aliases: '苏青', outfit: 'lab coat' }]),
+  ])
+  assert.deepEqual(roster.map(e => e.name), ['林晚', '苏青', '周岚'])
+  assert.deepEqual(roster.map(e => e.looks), ['black hair', 'silver hair', 'red hair'])
+  assert.equal(roster[0].outfit, 'school uniform')
+  assert.equal(roster[1].outfit, 'lab coat')
+  assert.match(roster[1].aliases, /青姐/)
 })

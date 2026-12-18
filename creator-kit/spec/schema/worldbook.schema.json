@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://cicatavern.com/creator-kit/schema/worldbook.schema.json",
+  "$id": "https://raw.githubusercontent.com/CicaTavern-Workshop/creator-kit/main/spec/schema/worldbook.schema.json",
   "title": "CicaTavern 世界书",
   "description": "worldbook.json",
   "type": "object",
@@ -41,7 +41,7 @@
             "type": "string"
           },
           "comment": {
-            "description": "标题，只给人看",
+            "description": "标题；也会写成【标题】跟着内容发给模型，要写得模型看得懂",
             "type": "string"
           },
           "constant": {

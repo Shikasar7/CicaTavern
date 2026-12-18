@@ -21,7 +21,7 @@ const asked = new Set()
  *   operations, addOp (op), fill (text), onBook (book), onMusic () (the tracks changed), onClose (), itemPicture (an
  *   item's name → the card's 界面图 of that very name, or '') }
  */
-export function openBag({ el, api, toast, chat: firstChat, tab: firstTab = 'self', book: firstBook, play, sound, queue, addOp, fill, onBook, onMusic, onClose, onChat = null, faceFor = null, slab = null, itemPicture = () => '' }) {
+export function openBag({ el, api, toast, chat: firstChat, tab: firstTab = 'self', book: firstBook, play, sound, queue, addOp, fill, onBook, onMusic, onClose, onChat = null, faceFor = null, slab = null, itemPicture = () => '', partyBar = () => null, venue = '' }) {
   let book = firstBook
   let chat = firstChat
   let tab = firstTab
@@ -238,17 +238,33 @@ export function openBag({ el, api, toast, chat: firstChat, tab: firstTab = 'self
     const missing = play.leftOut(now, book, chat.path.findLast(node => node.role === 'assistant')?.state)
     const known = missing ?? Object.keys(book.companions ?? {}).filter(name => ![...party, ...(now.box ?? [])].some(member => member.name === name))
     const full = fielded.length >= play.MAX_FIELDED
+    // 入队 on a card with a venue: only whom the venue lets (shared/sim/house.js partyBar), and the turn on the server goes by the same.
+    const bar = partyBar()
+    const place = venue || t`店里`
+    const barWords = (why, name) => (why === 'left' ? t`${name}已经被你请走了，要先在经营里请回来`
+      : why === 'run' ? t`${name}押货在外，回来以后才能上场`
+      : why === 'held' ? t`${name}被扣着，救回来以后才能上场`
+      : why === 'beast' ? t`${name}是${place}养的，不进队伍：开打前在「带谁去」里挑上 TA`
+      : t`${name}不是${place}的伙计，进不了队伍：先在经营里把 TA 招进来`)
+    /** Tried on the sheet as it stands first: a name can be another the card has for someone. */
+    const join = name => {
+      const op = { op: 'party', act: 'join', name }
+      const stop = bar ? play.applyOps(now, book, [op], { bar }).barred[0] : null
+      if (stop) toast(barWords(stop.why, stop.name))
+      else act(op)
+    }
+    const benched = member => (bar && !member.hero && ['left', 'run', 'held'].includes(bar(member.name)) ? bar(member.name) : '')
     const memberCard = (member, fighting) => {
       const stats = play.attributesOf({ ...member, named: now.named })
       const at = fielded.indexOf(member)
       return el('div', { class: `bag-member${member.hurt ? ' hurt' : ''}` }, [
         el('div', { class: 'bag-member-head' }, [
           el('b', { class: 'bag-name', text: member.name }),
-          el('span', { class: 'hint', text: [member.hero ? t`主角` : '', t`${member.level} 级`, `${said('life', t`生命`)} ${member.life}/${member.maxLife}`, member.hurt ? t`负伤` : ''].filter(Boolean).join(' · ') }),
+          el('span', { class: 'hint', text: [member.hero ? t`主角` : '', t`${member.level} 级`, `${said('life', t`生命`)} ${member.life}/${member.maxLife}`, member.hurt ? t`负伤` : '', benched(member) === 'run' ? t`押货在外` : benched(member) === 'held' ? t`被扣着` : benched(member) === 'left' ? t`已经请走` : ''].filter(Boolean).join(' · ') }),
           el('span', { class: 'bag-actions' }, [
             fighting && at > 0 ? el('button', { type: 'button', class: 'btn small', text: t`前移`, onclick: () => act({ op: 'party', act: 'up', name: member.name }) }) : null,
             fighting ? el('button', { type: 'button', class: 'btn small', text: t`待命`, onclick: () => act({ op: 'party', act: 'bench', name: member.name }) }) : null,
-            !fighting && member.bench && !member.hurt ? el('button', { type: 'button', class: 'btn small', text: t`出战`, disabled: full, title: full ? t`出战最多 ${play.MAX_FIELDED} 人，先让一个人待命` : '', onclick: () => act({ op: 'party', act: 'field', name: member.name }) }) : null,
+            !fighting && member.bench && !member.hurt ? el('button', { type: 'button', class: 'btn small', text: t`出战`, disabled: full || Boolean(benched(member)), title: benched(member) ? barWords(benched(member), member.name) : full ? t`出战最多 ${play.MAX_FIELDED} 人，先让一个人待命` : '', onclick: () => act({ op: 'party', act: 'field', name: member.name }) }) : null,
             member.hurt ? el('button', { type: 'button', class: 'btn small', text: t`已经好了`, title: t`故事里伤已经好了，让${member.name}能上场`, onclick: () => act({ op: 'party', act: 'back', name: member.name }) }) : null,
             member.hero ? el('button', { type: 'button', class: 'btn small', text: t`切换`, title: t`下一轮起扮演${member.name}`, onclick: () => act({ op: 'hero', name: member.name }) }) : null,
             el('button', { type: 'button', class: 'btn small', text: member.hero ? t`分开` : t`离队`, title: member.hero ? t`${member.name}离开队伍，走自己那条线` : '', onclick: () => act({ op: 'party', act: 'leave', name: member.name }) }),
@@ -261,6 +277,7 @@ export function openBag({ el, api, toast, chat: firstChat, tab: firstTab = 'self
           member.points ? el('button', { type: 'button', class: 'btn small', text: '+', 'aria-label': t`给${member.name}加到${item.name}`, onclick: () => act({ op: 'point', id: item.id, who: member.name }) }) : null,
         ]))),
         el('p', { class: 'hint', text: [member.skills.length ? t`${said('skill', t`技能`)}：${member.skills.map(name => (grows() ? growth.skillShown(name, member.mastery?.[name]) : name)).join(t`、`)}` : '', member.points ? t`还有 ${member.points} 点可加` : '', `${said('experience', t`经验`)} ${member.experience ?? 0} / ${play.levelNeeds(member.level, book)}`].filter(Boolean).join(' · ') }),
+        ...(traitOf => (traitOf ? [el('p', { class: 'hint', title: traitOf.note, text: t`特性「${traitOf.name}」：${traitOf.text}` })] : []))(growth.fighterShown(book, member.name)?.trait),
         growth.bondLine(member, book) ? el('p', { class: 'hint', text: growth.bondLine(member, book) }) : null,
         ...growth.formSection({ el, who: member, sheet: sheet(), book, act, name: member.name, face: faceFor }),
         ...growth.gearSection({ el, who: member, sheet: sheet(), book, act, name: member.name }),
@@ -280,8 +297,8 @@ export function openBag({ el, api, toast, chat: firstChat, tab: firstTab = 'self
       known.length ? el('h3', { text: t`还没入队` }) : null,
       ...known.map(name => el('div', { class: 'bag-row' }, [
         el('span', { class: 'bag-name', text: name }),
-        el('span', { class: 'hint', text: missing ? t`卡的变量里有，队伍里没有：多半是回复漏写了` : t`故事里加入时会自动入队，也可以现在就加` }),
-        el('button', { type: 'button', class: 'btn small', text: t`入队`, onclick: () => act({ op: 'party', act: 'join', name }) }),
+        el('span', { class: 'hint', text: bar?.(name) ? barWords(bar(name), name) : missing ? t`卡的变量里有，队伍里没有：多半是回复漏写了` : t`故事里加入时会自动入队，也可以现在就加` }),
+        el('button', { type: 'button', class: 'btn small', text: t`入队`, disabled: Boolean(bar?.(name)), onclick: () => join(name) }),
       ])),
     ]
     // 养成: they are looked after in the 随身册, which has room for them all.
@@ -294,7 +311,7 @@ export function openBag({ el, api, toast, chat: firstChat, tab: firstTab = 'self
         el('p', { class: 'hint', text: t`${name}管出战、寄养、${said('evolve', t`进化`)}和图鉴。正文边上的圆印也能打开它；右键圆印收起来，点这里会再放出来。` }),
         ...joining,
         // Only those the card knows: one it does not would be a name with nothing to it.
-        missing ? el('p', { class: 'hint', text: t`故事里收服、过户的会自动入队。` }) : adder(t`名字`, t`让谁入队`, who => (play.knowsOf(book, who) ? act({ op: 'party', act: 'join', name: who }) : toast(t`同伴和敌人图鉴里没有「${who}」`))),
+        missing ? el('p', { class: 'hint', text: t`故事里收服、过户的会自动入队。` }) : adder(t`名字`, t`让谁入队`, who => (play.knowsOf(book, who) ? join(who) : toast(t`同伴和敌人图鉴里没有「${who}」`))),
       ]
     }
     return [
@@ -306,7 +323,8 @@ export function openBag({ el, api, toast, chat: firstChat, tab: firstTab = 'self
       ...resting.map(member => memberCard(member, false)),
       ...joining,
       party.length || known.length ? null : el('p', { class: 'hint', text: t`这张卡还没有同伴。可以在角色卡的「游戏规则」里加；故事里有人入队时，也会自动加进来。` }),
-      adder(t`名字`, t`让谁入队`, name => act({ op: 'party', act: 'join', name })),
+      bar ? el('p', { class: 'hint', text: t`这张卡开着模拟经营：只有${place}的伙计能入队，被请走的、押货在外的、被扣着的不行。` }) : null,
+      adder(t`名字`, t`让谁入队`, join),
     ]
   }
 
@@ -442,17 +460,20 @@ export function openBag({ el, api, toast, chat: firstChat, tab: firstTab = 'self
 
   function questsPage() {
     const { quests } = sheet()
-    const group = (title, status) => {
-      const list = quests.filter(item => item.status === status)
-      return list.length ? [el('h3', { text: title }), ...list.map(questRow)] : []
-    }
+    const active = quests.filter(item => item.status === 'new')
+    const done = quests.filter(item => item.status === 'done')
+    const failed = quests.filter(item => item.status === 'failed')
+    const fold = (title, list) => (list.length ? el('details', { class: 'bag-quest-fold' }, [
+      el('summary', { text: `${title} (${list.length})` }),
+      el('div', { class: 'bag-quest-list' }, list.map(questRow)),
+    ]) : null)
     return [
       brokenNote('quests'),
       bound('quests') ? el('p', { class: 'hint', text: t`这张卡自己记任务（变量 ${book.bindings.quests}），这里只看。` }) : null,
       quests.length ? null : el('p', { class: 'hint', text: t`还没有任务。` }),
-      ...group(t`进行中`, 'new'),
-      ...group(t`已完成`, 'done'),
-      ...group(t`已失败`, 'failed'),
+      ...(active.length ? [el('h3', { text: t`进行中` }), ...active.map(questRow)] : quests.length ? [el('p', { class: 'hint', text: t`暂无进行中的任务。` })] : []),
+      fold(t`已完成`, done),
+      fold(t`已失败`, failed),
       bound('quests') ? null : adder(t`漏记的任务`, t`添加`, name => act({ op: 'quest', name, status: 'new' })),
     ]
   }

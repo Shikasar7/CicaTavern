@@ -94,9 +94,12 @@ test('regex: one that does not compile, a group that is not there; plain text pa
     script('b', '多一组', '/(甲)/g', '$1和$2'),
     script('c', '纯文字', '<StatusPlaceHolderImpl/>', '<div></div>'),
     script('d', '关着的坏的', '/(/g', '', { disabled: true }),
+    script('f', '十组都有', '/(a)(b)(c)(d)(e)(f)(g)(h)(i)(j)/g', '$10'),
+    script('g', '没有第十组', '/(a)/g', '$10'),
     script('e', '脚本里的钱', '/(甲)/g', '<script>const price = "$9"</script>'),
   ] }))
-  assert.deepEqual(rules(found), ['regex-group', 'regex-invalid'])
+  assert.deepEqual(rules(found), ['regex-group', 'regex-group', 'regex-invalid'])
+  assert.deepEqual(found.filter(item => item.rule === 'regex-group').map(item => item.id).sort(), ['regex-group:b', 'regex-group:g'])
   assert.equal(one(found, 'regex-invalid').level, 'error')
   assert.equal(one(found, 'regex-invalid').manual, true)
 })
@@ -506,4 +509,14 @@ $(() => { registerMvuSchema(Schema); });`
   // Another start is asked about.
   card.book.entries[0].content = '好感度: 20\n'
   assert.deepEqual(startingState(card), { 好感度: 20, 次数: 2 })
+})
+
+test('a note titled 「初始变量说明」 is never sent: said so; [InitVar] itself, and one switched off, are left alone', () => {
+  const of = (title, more = {}) => checkCard(cardOf({ entries: [INIT, entry(5, title, '好感: 从 0 到 100，慢慢涨', { constant: true, ...more }), RULE], scripts: [HIDE, BAR] })).filter(item => item.rule.startsWith('initvar'))
+  assert.deepEqual(of('初始变量说明').map(item => [item.id, item.level]), [['initvar-title:5', 'warn']])
+  assert.deepEqual(of('[InitVar]说明').map(item => item.id), [])
+  assert.deepEqual(of('初始变量说明', { enabled: false }).map(item => item.id), [])
+  const prose = checkCard(cardOf({ entries: [INIT, entry(5, '初始变量说明', '好感从零开始，慢慢涨。', { constant: true }), RULE], scripts: [HIDE, BAR] })).filter(item => item.rule.startsWith('initvar'))
+  assert.deepEqual(prose.map(item => item.id), ['initvar-broken:5'], 'one finding for one entry')
+  assert.match(prose[0].why, /不发给模型/)
 })

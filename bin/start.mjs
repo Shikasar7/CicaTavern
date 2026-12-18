@@ -8,7 +8,9 @@
 import { lanAddresses } from '../server/access.mjs'
 import { openAppWindow } from '../server/app-window.mjs'
 import { featuresOf, packagedEdition } from '../server/edition.mjs'
-import { createApp } from '../server/http.mjs'
+import { desktopBoot, waitForHandover } from '../server/boot.mjs'
+import { unpackBundled } from '../server/bundled.mjs'
+import { defaultDataRoot } from '../server/store.mjs'
 
 const args = process.argv.slice(2)
 const option = name => {
@@ -22,7 +24,13 @@ const port = Number(option('port') ?? process.env.AGENT_TAVERN_PORT ?? edition.p
 const listen = option('listen')
 // Seconds with no page open before exiting; the desktop launcher passes 60.
 const idleExitSeconds = Number(option('idle-exit') ?? 0)
+const boot = edition.edition === 'personal' ? await desktopBoot(idleExitSeconds > 0 && port > 0) : null
+const brought = unpackBundled(option('data') ?? defaultDataRoot(edition.dataDir))
+if (brought) console.log(`${tag} 放好了随包带来的内容（${brought} 个文件）`)
+const { createApp } = await import('../server/http.mjs')
+if (process.env.CICA_RESTART_PARENT) await waitForHandover()
 const app = createApp({
+  boot,
   dataRoot: option('data'),
   proxy: option('proxy') ?? process.env.AGENT_TAVERN_PROXY,
   edition: edition.edition,

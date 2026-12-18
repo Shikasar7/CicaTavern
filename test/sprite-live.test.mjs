@@ -8,7 +8,7 @@ import { mkdtemp, readdir, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import zlib from 'node:zlib'
-import { BLINK, BLINK_TOTAL, LIVE_PARTS, SHOULDER_LAG, blinkClosure, cleanLiveParts, liveStrengths, blinkWeights, bodyRows, breathCurve, cleanLive, createTracks, eyeBand, liveFiles, liveMode, liveOf, nextBlink, nextBreath, nextGlance, pictureMode, sameShape, springTo } from '../web/shared/sprite-live.js'
+import { BLINK, BLINK_TOTAL, LIVE_PARTS, SHOULDER_LAG, blinkClosure, cleanLiveParts, liveStrengths, blinkWeights, bodyByEyes, bodyRows, breathCurve, cleanLive, createTracks, easePull, eyeBand, liveFiles, liveMode, liveOf, lookPull, nextBlink, nextBreath, nextGlance, pictureMode, sameShape, springTo } from '../web/shared/sprite-live.js'
 import { PACK_MANIFEST } from '../server/card-pack.mjs'
 import { writeCardPng } from '../server/cards.mjs'
 import { createApp } from '../server/http.mjs'
@@ -22,6 +22,28 @@ function seeded(seed = 7) {
     return s / 2 ** 32
   }
 }
+
+// ─── The mouse ───────────────────────────────────────────────────────
+
+test('the mouse holds a look while it moves, not from before the picture nor from outside its box', () => {
+  assert.equal(lookPull({ at: 1000, born: 500, now: 1100 }), 1)
+  assert.equal(lookPull({ at: 1000, born: 1200, now: 1300 }), 0, 'the click that brought the picture up does not turn it')
+  assert.equal(lookPull({ at: 1000, born: 500, now: 1100, inside: false }), 0)
+  assert.equal(lookPull({ at: 0, born: 0, now: 1100 }), 0, 'no mouse yet')
+  assert.equal(lookPull({ at: 1000, born: 500, now: 1000 + 3750 }), 0.5, 'fading after it stops')
+  assert.equal(lookPull({ at: 1000, born: 500, now: 9000 }), 0)
+})
+
+test('the pull is taken up and let go gently, the same at any frame rate', () => {
+  const run = (value, wanted, seconds, fps) => {
+    for (let i = 0; i < seconds * fps; i++) value = easePull(value, wanted, 1 / fps)
+    return value
+  }
+  assert.ok(easePull(0, 1, 1 / 60) < 0.05, 'no jump in the first frame')
+  assert.ok(run(0, 1, 2, 60) > 0.97)
+  assert.ok(run(1, 0, 3, 60) < 0.03)
+  assert.ok(Math.abs(run(0, 1, 0.5, 30) - run(0, 1, 0.5, 60)) < 1e-9)
+})
 
 // ─── The format ──────────────────────────────────────────────────────
 
@@ -294,6 +316,34 @@ test('bodyRows finds the head, the shoulders where it widens, a waist below, and
   for (let y = 10; y < height; y++) for (let x = 100; x < 140; x++) column[y * width + x] = 255
   const guess = bodyRows(column, width, height)
   assert.ok(guess.shoulder > guess.top && guess.shoulder < 0.45)
+})
+
+test('bodyRows: loose hair about the head is not the shoulders when a neck comes below it', () => {
+  const width = 240
+  const height = 360
+  const alpha = new Uint8Array(width * height)
+  // Thin on top, hair out to 134 wide at the cheeks, a neck of 90, then shoulders that fill the picture.
+  const wide = y => (y < 70 ? 70 + y * 0.9 : y < 100 ? 133 - (y - 70) * 1.4 : y < 112 ? 90 : Math.min(220, 90 + (y - 112) * 3))
+  for (let y = 4; y < height; y++) for (let x = Math.round(120 - wide(y) / 2); x < Math.round(120 + wide(y) / 2); x++) alpha[y * width + x] = 255
+  const rows = bodyRows(alpha, width, height)
+  assert.ok(rows.shoulder * height > 112 && rows.shoulder * height < 140, `shoulder ${rows.shoulder * height}`)
+})
+
+test('bodyByEyes: the chest that breathes is below the chin, however wide the hair and sleeves', () => {
+  const guess = { top: 0, shoulder: 0.1, waist: 0.29, axis: 0.5, headX: 0.5, headY: 0.05, headR: 0.05 }
+  const eye = (x, y) => ({ x0: x - 0.04, x1: x + 0.04, y0: y - 0.01, y1: y + 0.01 })
+  // A half-length picture 0.65 as wide as high, the eyes 0.1 of the height apart at 0.25.
+  const eyes = { x0: 0.38, x1: 0.62, y0: 0.24, y1: 0.26, eyes: [eye(0.423, 0.25), eye(0.577, 0.25)] }
+  const body = bodyByEyes(guess, eyes, 0.65)
+  const chin = 0.25 + 0.1 * 1.2
+  assert.ok(body.shoulder > chin && body.shoulder < 0.5, `shoulder ${body.shoulder}`)
+  assert.ok(body.waist > body.shoulder + 0.2 && body.waist <= 0.94)
+  assert.ok(Math.abs(body.headY - 0.24) < 0.01 && body.headY + body.headR > chin - 0.02, 'the head reaches the chin')
+  assert.equal(body.axis, guess.axis)
+  // One eye: the face as long below it as above. None: what the outline said.
+  const one = bodyByEyes(guess, { ...eyes, eyes: [eye(0.5, 0.25)] }, 0.65)
+  assert.ok(one.shoulder > 0.45 && one.shoulder < 0.65)
+  assert.equal(bodyByEyes(guess, null, 0.65), guess)
 })
 
 /** Two RGBA pictures: a skin-coloured figure, the second with dark eyes changed in `changes` boxes. */

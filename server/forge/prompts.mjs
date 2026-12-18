@@ -14,7 +14,14 @@ import { BRICK_TALK, brickEntries, brickGaps, brickPlanLines, cleanEvents, clean
 import { ATTRIBUTES, ATTRIBUTE_POINTS, AVERAGE, EFFECTS, STRENGTHS, cleanKit } from '../../web/shared/game/sheet.js'
 import { foeAddsAsk, formsAsk, gearAsk, modulesAsk, perksAsk, skillsAsk } from '../../web/shared/game/growth.js'
 import { holdsAsk } from '../../web/shared/game/plight.js'
+import { ITEM_TIERS, SIM_ARCHETYPES, SIM_THEMES, BASIC_SLOT_KINDS, cleanSimBook, withDynamicCast } from '../../web/shared/sim/archetypes.js'
+import { BASIC_EFFECT_IDS, SIM_SIZES } from '../../web/shared/sim/effects.js'
+import { simulateEconomy } from '../../web/shared/sim/engine.js'
+import { looseJson } from '../loose-json.mjs'
+import { cleanSimParts, scaleFrom } from '../sim-write.mjs'
 import { msg } from '../i18n.mjs'
+
+export { looseJson }
 
 // ─── Languages ────────────────────────────────────────────────────────────
 // The guide talks to the user in the page's language (界面语言). What goes into
@@ -81,14 +88,9 @@ export const CARD_TYPES = {
     talk: '几个角色（群像）：两到四个核心角色，各有自己想要的东西、和 <user> 的关系，彼此之间也有关系和张力。早一点问清有哪几个人、他们之间是什么关系。',
     cast: '核心角色 2 到 4 个，各有目的、和 <user> 的关系不同，彼此之间也有关系和张力；配角 0 到 4 个。',
   },
-  world: {
-    talk: '一个世界（冒险、探索、模拟）：主角是这个世界，模型当叙述者和主持人，<user> 在里面行动。先问清舞台、规则、地点、势力和 <user> 能做什么，再问会遇到的关键人物；人物不必一开始就定死。',
-    cast: '这是一张以世界为主的卡：地点、势力和规则写得具体，至少 3 个地点；核心角色 1 到 2 个关键人物（同伴、引路人或对手）；配角 3 到 8 个，各自属于某个地点或势力，给出能被遇到的理由。扮演准则里写明模型是叙述者，描写 <user> 所到之处和遇到的人，不替 <user> 行动。',
-  },
-  game: {
-    talk: '带玩法的卡（数值、成长、关系阶段）：除了人和故事，要商量清楚玩法：记录哪些会变化的数值、它们怎么涨落、到了什么程度剧情会变。这一类一定要记录数值，不必问要不要，直接问记哪些、怎么变。',
-    cast: '核心角色 1 到 3 个；配角 0 到 4 个。这是一张带玩法的卡：tracking.enabled 为 true，变量 4 到 10 个，check 写清什么事让它怎么变；扮演准则里写明数值到了什么程度剧情或角色态度会变。',
-  },
+  // An older draft's: cleanCardOptions turns it into the picks below.
+  world: {},
+  game: {},
 }
 
 export const cleanCardType = value => (Object.hasOwn(CARD_TYPES, value) ? value : '')
@@ -120,6 +122,7 @@ export const CARD_CHOICES = {
     countdown: '倒计时与事件（剩余天数或期限，到了节点就发生事件）',
     explore: '探索与线索（地点一个个解锁、线索一条条收集，够了才揭开真相）',
     battle: '战斗与成长（内置规则：检定、回合制战斗、背包、任务、升级）',
+    sim: '模拟经营（内置 2D 铺面/庄园盘面：排班、种田造物、鉴定交易、镇店招牌与角色好感加成）',
   },
   format: {
     text: { talk: '纯文本卡：不记录数值，不用问状态栏。', plan: 'tracking.enabled 为 false：这张卡不记录数值。' },
@@ -130,6 +133,63 @@ export const CARD_CHOICES = {
 const WORLD_TALK = '重世界观（冒险、探索、模拟）：世界本身也是主角，模型兼任叙述者和主持人，<user> 在里面行动。先问清舞台、规则、地点、势力和 <user> 能做什么，人物不必一开始就定死。'
 // 战斗与成长 runs on the app's rules, whatever the format: the numbers are not the card's to keep.
 const BATTLE_TALK = '这张卡用应用内置的规则：生命、气力、等级、背包、任务、检定和战斗都由程序算，不用记成变量。要和用户商量的是：玩家开局擅长什么、会哪几招、带什么东西，这个世界常见什么敌人。'
+const SIM_ARCHETYPE_NAMES = { estate: '楼阁排班与养成（如客栈、茶楼、事务所）', farm: '田园种植与工坊（如农场、牧场、灵药园）', pawn: '当铺鉴定与奇珍整修（如当铺、古玩行、黑市）', bistro: '餐酒调制与夜谈（如酒馆、小食堂、炼金铺）' }
+const SIM_PART_TALK = {
+  staff: '伙计从哪来：哪些角色能到店里做事，哪些要处熟了才肯来；没有故事的伙计有哪几类；招人用的帖子在这个世界叫什么（招募用游戏里的帖子，和真钱无关）',
+  factions: '有哪几方势力会和这家店打交道，谁属于哪边，谁和谁不对付',
+  events: '店里最容易出什么事：日常的、找上门的麻烦、会一直连下去的一条线',
+  endings: '一局开多久、大目标是什么（比如还清一笔债、保住这家店），想要哪几种收场：店最后怎样，和谁能走到一起',
+  tame: '战斗里收服的人能不能留在店里做事',
+}
+const simPartsTalk = parts => (parts.length ? `这张卡的经营还带这些玩法，每样问到有个方向就行，细节之后由程序分批写，不要一条条列给用户：${parts.map((part, i) => `${i + 1}. ${SIM_PART_TALK[part]}`).join('；')}。` : '')
+const simTalkText = archetype => `这张卡启用应用内置的 2D 模拟经营引擎${archetype ? `（选定原型：${SIM_ARCHETYPE_NAMES[archetype]}）` : ''}：每日收支、房间/地块计时、库房存货和乘区账单都由程序算，不用在变量里记格子和商品清单。要和用户商量清楚三件事（用户说交给你就按世界观定）：1. <user> 经营什么场地、靠什么赚钱、有没有定期考核或大目标（如交租、赎身、扩建）；2. 核心角色在店里扮演什么位置（驻场搭档、常客、债主还是隔壁行家）、关系亲近后各自能帮店里什么忙；3. 店里最有代表性的几样特色产物或镇店宝物。`
+const simPlanText = archetype => `这张卡启用应用内置的 2D 模拟经营引擎：每日收支、房间槽位、库存、培育天数和打烊账单都由程序算，tracking 里不要重复记库存清单（若开启了 tracking，可照常记录主要角色的好感度变量，程序会自动将其与经营搭档好感双向绑定）。方案里多写一个 sim 字段：{"archetype": "${archetype || 'estate'}", "theme": "ink", "words": {"venue": "场地名", "money": "货币名", "fame": "口碑名", "ap": "行动点名", "relic": "镇店招牌叫法", "openBtn": "开张按钮短词"}, "goals": {"enabled": true, "everyDays": 7, "label": "定期交租或考核名目"}, "slots": [{"id": "slot-1", "name": "房间或地块名", "kind": "service", "unlocked": true, "icon": "🏮"}], "catalog": [{"id": "raw-1", "name": "原料或待修物名", "kind": "crop", "tier": "normal", "days": 2, "tags": ["标签1"], "note": "一句话"}, {"id": "prod-1", "name": "高溢价成品名", "kind": "product", "from": "raw-1", "tier": "fine", "days": 1, "tags": ["标签1"], "note": "一句话"}], "relics": [{"id": "relic-1", "name": "镇店招牌名", "note": "一句话", "starter": true, "effects": [{"id": "add_base", "size": "small", "tag": "标签1"}]}], "cast": [{"name": "characters 里的角色名", "role": "店内定位", "specialty": "标签1", "likes": ["标签1", "标签2"], "tier2Effect": {"id": "add_base", "size": "small", "tag": "标签1"}, "tier3Effect": {"id": "mult_tag", "size": "medium", "tag": "标签1"}, "tier3Recipe": "信赖阶段倾授的独门产物名", "tier4Effect": {"id": "quality_up", "size": "medium"}, "tier5Relic": {"name": "满好感镇店信物名", "note": "一句话"}, "events": ["该角色驻场时触发的一句事件引子"]}], "events": ["日常经营随机事件引子"]}。${archetype ? `archetype 固定写 "${archetype}"；` : `archetype 从 ${SIM_ARCHETYPES.join('、')} 选最贴合的；`}theme 从 ${SIM_THEMES.join('、')} 选；slots 写 5~7 个（前 4 个 unlocked: true，涵盖 ${BASIC_SLOT_KINDS.join('、')}，后 1~3 个 unlocked: false 待扩建）；catalog 写 6~10 样（3~5 个基础品 kind 为 crop 或 pawn，3~5 个成品 kind 为 product 且 from 指向基础品 id，tier 从 ${ITEM_TIERS.join('、')} 选）；relics 写 4~5 件（首件 starter: true），effects.id 从 ${BASIC_EFFECT_IDS.join('、')} 选，size 从 ${SIM_SIZES.join('、')} 选；cast 为核心角色配齐专长标签与好感五阶加成。世界设定和开场白里要有接手或打理这处场地的自然缘由。`
+
+// 钱的尺度: one figure from the planner, the rest the rules' (sim-write.mjs scaleFrom).
+const SIM_PRICE_PLAN = 'sim 里再写 "usual_price"：店里一样普通的东西在这个世界卖多少钱，只写一个数字，用这个世界的钱算（比如一碗面 8 文就写 8）。程序按它定全部价格。'
+const SIM_PARTS_PLAN = '伙计、阵营、店里的事件和结局在方案之后另外写，sim 里不用写；势力写进 world.factions，会和这家店来往的人写进 characters。'
+
+/** What of a plan's venue is written apart from the plan (sim-write.mjs), and so kept when the plan is written anew. */
+const SIM_KEPT = ['cast', 'factions', 'factionTiers', 'recruits', 'recruit', 'events', 'endings', 'length', 'debt', 'bondTiers', 'keeper', 'statWords', 'eventEvery', 'moneyScale', 'startFunds', 'goals']
+const hasSimParts = sim => Boolean(sim?.factions?.length || sim?.recruits?.length || sim?.events?.length || sim?.endings?.length)
+
+/** A plan written anew (a revision) with the people, events and endings of the venue as they were, which it was not shown. */
+export function keepSimParts(plan, before) {
+  if (!plan?.sim || !hasSimParts(before)) return plan
+  const kept = Object.fromEntries(SIM_KEPT.filter(key => before[key] !== undefined).map(key => [key, before[key]]))
+  // 护院、打探、练功 came with the people; the rooms themselves are the plan's.
+  const posts = (before.slots ?? []).filter(slot => ['guard', 'intel', 'train'].includes(slot.kind) && !plan.sim.slots.some(one => one.id === slot.id))
+  return { ...plan, sim: cleanSimBook({ ...plan.sim, ...kept, slots: [...plan.sim.slots, ...posts].slice(0, 10), level: 'on' }) }
+}
+
+/** What the requests for a venue's parts read of the plan (sim-write.mjs simBatchRequest). */
+export function simMaterial(plan) {
+  const { world } = plan
+  return [
+    `${plan.name}：${plan.summary}`,
+    plan.user_role.identity ? `玩家：${plan.user_role.identity}` : '',
+    world.overview, world.rules.length ? `这个世界和常识不同的地方：${world.rules.join('；')}` : '',
+    `地点：${world.places.map(place => `${place.name}（${clip(place.description, 80)}）`).join('；')}`,
+    `势力：${world.factions.map(side => `${side.name}（${clip(side.description, 120)}${side.members.length ? `；有 ${side.members.join('、')}` : ''}）`).join('；')}`,
+    `人物：\n${plan.characters.map(one => `- ${one.name}（${one.kind === 'core' ? '核心' : '配角'}${one.gender ? `，${one.gender}` : ''}）：${[one.identity, one.personality.base, one.personality.main.join('、'), one.relationship].filter(Boolean).join('；')}`).join('\n')}`,
+    (plan.events ?? []).length ? `故事里会发生的事：${plan.events.map(event => event.name).join('、')}` : '',
+  ].filter(Boolean).join('\n')
+}
+
+function cleanForgeSim(rawSim, characters = [], forcedArchetype = '') {
+  const names = (Array.isArray(characters) ? characters : []).filter(c => c && c.kind !== 'npc' && c.name).map(c => c.name)
+  const fallbackNames = names.length ? names : (Array.isArray(characters) ? characters : []).map(c => c?.name).filter(Boolean).slice(0, 4)
+  const merged = {
+    ...(rawSim && typeof rawSim === 'object' ? rawSim : {}),
+    ...(SIM_ARCHETYPES.includes(forcedArchetype) ? { archetype: forcedArchetype } : {}),
+    level: 'on',
+  }
+  const scale = merged.moneyScale ? 0 : scaleFrom(merged.usual_price)
+  const clean = cleanSimBook({ ...merged, ...(scale ? { moneyScale: scale } : {}) })
+  // Once who is at the venue has been written (its sides, whom it takes on), nobody is put there by default.
+  const withCast = hasSimParts(clean) ? clean : withDynamicCast(clean, fallbackNames)
+  return simulateEconomy(withCast, { days: 30, calibrate: true }).book
+}
 const BATTLE_PLAN = `这张卡用应用内置的规则：生命、气力、等级、经验、背包、任务、检定和战斗结算都由程序算。tracking 里不要有这些数值，扮演准则也不写战斗流程和伤害。方案里多写一个 game 字段：{"attributes": {"body": 12, "grace": 10, "mind": 11, "charm": 10}, "skills": [{"name": "技能名", "kind": "strike"}], "things": [{"name": "物品名", "count": 2, "type": "heal", "size": "medium"}], "foes": [{"name": "敌人名", "looks": "English tags for its picture", "moves": ["招式名"]}]}。attributes 是 ${ATTRIBUTES.map(item => `${item.id}（${item.name}）`).join('、')}，常人 ${AVERAGE}，比 ${AVERAGE} 多出来的加起来不超过 ${ATTRIBUTE_POINTS} 点，贴合 <user> 的身份。${skillsAsk()}things 是开局带的 0 到 5 样东西，type 从 ${EFFECTS.join('、')} 选（回血、回气力、伤害、解毒、增益、没有效果），size 是 ${STRENGTHS.join('、')}。${gearAsk()}foes 写这个世界常见的 2 到 6 种敌人。${foeAddsAsk()}${holdsAsk()}"companions" 是和 <user> 一起行动、会一起打架的固定同伴：[{"name": "同伴名", "keys": ["别称"], "attributes": {...}, "skills": [{"name": "技能名", "kind": "strike"}], "start": true}]，从这张卡的主要角色里选 0 到 3 个，属性同样按常人 ${AVERAGE}、多出来的不超过 ${ATTRIBUTE_POINTS} 点、贴合人设，技能 1 到 3 个，start 写开局是否已经同行；<user> 独自行动的故事写 []。game 里再写："energy" 是这个世界对气力的叫法，两三个字；"words" 是这个世界对属性、生命、敌人档位这些的叫法，和默认（体魄、灵巧、心智、魅力、生命、杂兵、普通、精英、首领、技能、背包、经验、队伍、天赋）一样就不写，比如怪兽养成写 {"body": "力量", "grace": "速度", "mind": "智力", "charm": "羁绊", "life": "HP", "skill": "必杀技", "party": "伙伴"}，键是 body、grace、mind、charm、life、minion、normal、elite、boss、skill、bag、experience、party、perk（默认天赋，修仙可以叫神通，武侠叫心法，网游叫被动）、form（默认形态）、evolve（默认进化，变身英雄可以叫变身）；${perksAsk()}${formsAsk()}${modulesAsk()}"ranks" 是这个世界明确的等级，从低到高，只写大的等级，没有就写 []；"rank_span"：差一级就很难打写 wide，差几级才打不过写 narrow；"sanity"：这个世界的恐怖会伤到人的心智、要记理智就写 true，否则 false。世界设定和开场里要有能打起来的理由。`
 
 // 卡的规模: a bigger card is planned short and written in batches. The plan is the catalog: a line for each side
@@ -177,6 +237,9 @@ export function cleanCardOptions(raw, cardType = '') {
     // Only when picked: a draft from before it, or one left at 不限, keeps its options as they were.
     ...(pick(value.userGender, 'userGender') ? { userGender: value.userGender } : {}),
     play,
+    ...(play.includes('sim') && SIM_ARCHETYPES.includes(value.simArchetype) ? { simArchetype: value.simArchetype } : {}),
+    // 伙计、事件、阵营、结局 (and 收服进店 with fights): all but the last on till taken off. A draft from before them has none.
+    ...(play.includes('sim') ? { simParts: value.simParts === undefined ? [] : cleanSimParts(value.simParts, play.includes('battle')) } : {}),
     format,
     statusTheme: format === 'mvu-ui' && LOOKS.includes(value.statusTheme) ? value.statusTheme : format === 'mvu-ui' ? 'plain' : '',
     // 高级选项: there only when picked, so a card without them is kept as it always was.
@@ -197,8 +260,9 @@ export function cleanCardOptions(raw, cardType = '') {
 export function optionLines(options, language = DEFAULT_LANGUAGE) {
   const o = cleanCardOptions(options)
   const battle = o.play.includes('battle')
-  // Told apart from the rest: those are numbers of the card's own, this is the app's.
-  const playList = o.play.filter(p => p !== 'battle').map(p => CARD_CHOICES.play[p]).join('、')
+  const sim = o.play.includes('sim')
+  // Told apart from the rest: those are numbers of the card's own, these are the app's built-in engines.
+  const playList = o.play.filter(p => p !== 'battle' && p !== 'sim').map(p => CARD_CHOICES.play[p]).join('、')
   const talk = [
     o.cast && CARD_CHOICES.cast[o.cast].talk,
     o.world && WORLD_TALK,
@@ -208,6 +272,8 @@ export function optionLines(options, language = DEFAULT_LANGUAGE) {
       ? `玩法：${playList}。这是纯文本卡，玩法靠叙述体现，不记录数值。`
       : `玩法：${playList}。要和用户商量清楚记录哪些会变化的数值、怎么涨落、到了什么程度剧情会变；不必问要不要记录。`),
     battle && BATTLE_TALK,
+    sim && simTalkText(o.simArchetype),
+    sim && simPartsTalk(o.simParts),
     o.format && CARD_CHOICES.format[o.format].talk,
     ...(o.bricks ?? []).map(brick => BRICK_TALK[brick]),
     o.scale && SCALE_TALK[o.scale],
@@ -222,6 +288,9 @@ export function optionLines(options, language = DEFAULT_LANGUAGE) {
       ? `玩法写进扮演准则，由叙述体现：${playList}。`
       : `tracking.enabled 为 true，变量围绕这些玩法：${playList}；check 写清什么事让它怎么变；扮演准则写明数值到了什么程度剧情或角色态度会变。`),
     battle && BATTLE_PLAN,
+    sim && simPlanText(o.simArchetype),
+    sim && SIM_PRICE_PLAN,
+    sim && o.simParts.length > 0 && SIM_PARTS_PLAN,
     o.format && CARD_CHOICES.format[o.format].plan,
     ...brickPlanLines(o.bricks, { root: playerRoot(language), battle, dice: o.judgeDice }),
     o.scale && scalePlan(o.scale),
@@ -242,11 +311,15 @@ export function withCardOptions(given, options) {
   const o = cleanCardOptions(options)
   const plan = o.crossbook ? withBookWorld(given, o.crossbook, planLanguage(given)) : given
   const tracking = o.format === 'text' ? { ...plan.tracking, enabled: false } : plan.tracking
-  // A card that fights has its rules even when the planner left them out: they have their defaults.
-  const game = o.play.includes('battle') ? plan.game ?? cleanKit({}) : null
+  // A card that fights or runs a venue has its rules even when the planner left them out: they have their defaults.
+  const kit = o.play.includes('battle') ? plan.game ?? cleanKit({}) : null
+  const game = kit && o.simParts?.includes('tame') ? { ...kit, tame: true } : kit
+  const sim = o.play.includes('sim') ? cleanForgeSim(plan.sim ?? {}, plan.characters ?? [], o.simArchetype) : null
   const palette = o.statusTheme === 'auto' ? plan.status_colors ?? null : null
   const status = { ui: o.format !== 'mvu', theme: o.statusTheme || 'plain', ...(palette ? { palette } : {}), ...(o.statusPages ? { pages: true } : {}) }
-  return withBricks({ ...editUserGender(plan, o.userGender), tracking, game, status }, o)
+  // 模拟经营 not picked (or picked, then taken back): whatever venue the planner wrote goes, so none is saved with the card.
+  const { sim: _unpicked, ...kept } = editUserGender(plan, o.userGender)
+  return withBricks({ ...kept, tracking, game, ...(sim ? { sim } : {}), status }, o)
 }
 
 /** 穿书: the plan with the variable that says which book the player is in, its first value one of the books. */
@@ -530,58 +603,6 @@ function jsonValues(text) {
   return found
 }
 
-/** JSON from a model's answer: fences and chatter around it are ignored. */
-export function looseJson(text) {
-  const body = String(text ?? '').replace(/^\s*```(?:json)?\s*/i, '').replace(/\s*```\s*$/, '').trim()
-  try {
-    return JSON.parse(body)
-  } catch {
-    const start = body.search(/[[{]/)
-    const end = Math.max(body.lastIndexOf('}'), body.lastIndexOf(']'))
-    if (start < 0 || end <= start) return null
-    const json = body.slice(start, end + 1).replace(/,\s*([}\]])/g, '$1')
-    try {
-      return JSON.parse(json)
-    } catch {
-      try {
-        return JSON.parse(innerQuotes(json))
-      } catch {
-        return null
-      }
-    }
-  }
-}
-
-/**
- * Straight quotes inside a string turned into “ ”: models quote a line of dialogue
- * in a sample or an opening as "…" and the JSON breaks there. A quote ends the
- * string only where JSON can go on after it (a colon, a bracket, a comma before
- * the next value, the end).
- */
-function innerQuotes(json) {
-  let out = ''
-  let quoted = false
-  let inner = 0
-  for (let i = 0; i < json.length; i++) {
-    const char = json[i]
-    if (!quoted) {
-      if (char === '"') {
-        quoted = true
-        inner = 0
-      }
-      out += char
-    } else if (char === '\\') {
-      out += char + (json[i + 1] ?? '')
-      i++
-    } else if (char === '"') {
-      const after = json.slice(i + 1).match(/^\s*(.?)\s*(.?)/)
-      const ends = !after[1] || ':}]'.includes(after[1]) || (after[1] === ',' && /["{[\]}\d\-tfn]/.test(after[2]))
-      if (ends) quoted = false
-      out += ends ? char : inner++ % 2 ? '”' : '“'
-    } else out += char
-  }
-  return out
-}
 
 export function cleanQuestions(raw) {
   if (!Array.isArray(raw)) return []
@@ -903,6 +924,7 @@ const keywordsOf = (...names) => [...new Set(names.flat().map(n => clip(n, 24)).
 /** A plan as the model wrote it, without the parts the app derives or keeps. */
 function rawPlan(plan) {
   const { entries, warnings, language, ...rest } = plan ?? {}
+  if (hasSimParts(rest.sim)) rest.sim = Object.fromEntries(Object.entries(rest.sim).filter(([key]) => !SIM_KEPT.includes(key) || key === 'goals'))
   return rest
 }
 
@@ -956,7 +978,7 @@ export const ownWords = language => OWN_WORDS[englishCard(language) ? 'en' : 'zh
 
 const VARIABLE_TYPES = ['number', 'string', 'boolean', 'list', 'book']
 // DeepSeek writes the way a variable shows as its type ("type": "meter"). Left as a string, a meter compares as text.
-const TYPE_OF_SHOW = { meter: 'number', rating: 'number', tags: 'list', flag: 'boolean', map: 'book', forms: 'book' }
+const TYPE_OF_SHOW = { meter: 'number', rating: 'number', tags: 'list', flag: 'boolean', map: 'book', forms: 'book', bonds: 'book', flags: 'book' }
 
 /** A list's starting items as text. A model may write them as JSON in a string, which would read as one item. */
 function listText(raw) {
@@ -999,8 +1021,8 @@ export function cleanVariables(variables, most = MAX_VARIABLES) {
         variable.initial = bookText(v.initial, variable.columns)
       }
       variable.show = SHOWS.includes(v.show) ? v.show : defaultShow(variable)
-      // The three that draw a picture are for a book (map, forms) or a word (types): on anything else, the usual way.
-      if ((['map', 'forms'].includes(variable.show) && type !== 'book') || (variable.show === 'types' && type !== 'string')) variable.show = defaultShow(variable)
+      // Those that draw a picture are for a book (map, forms, bonds, flags) or a word (types): on anything else, the usual way.
+      if ((['map', 'forms', 'bonds', 'flags'].includes(variable.show) && type !== 'book') || (variable.show === 'types' && type !== 'string')) variable.show = defaultShow(variable)
       // A book of the story's places is drawn as a map.
       if (variable.show === 'table' && isMapPath(variable.path)) variable.show = 'map'
       // 状态栏分页: the page it shows on.
@@ -1136,6 +1158,7 @@ export function normalizePlan(raw, { language = DEFAULT_LANGUAGE, userName, said
     play_rules: list(raw.play_rules, most.playRules, 160),
     tracking: { enabled: tracking.enabled === true && variables.length > 0, title: clip(tracking.title, 30), variables },
     game: raw.game && typeof raw.game === 'object' ? cleanKit(raw.game) : null,
+    ...(raw.sim && typeof raw.sim === 'object' ? { sim: cleanForgeSim(raw.sim, characters) } : {}),
     greetings: (Array.isArray(raw.greetings) ? raw.greetings : [])
       .filter(g => g && typeof g === 'object')
       .slice(0, MAX_GREETINGS)

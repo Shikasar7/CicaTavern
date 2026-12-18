@@ -14,6 +14,7 @@ import { BRICKS, autoStatusSpec, cleanStatusSpec, joinPath } from '../../web/sha
 import { getPath, splitPath } from '../../web/shared/vars.js'
 import { estimateTokens } from '../context.mjs'
 import { helperSummary } from '../helper-scripts.mjs'
+import { mirrorAnchors, runsOnPage } from '../../web/shared/th-api.js'
 import { msg } from '../i18n.mjs'
 import { usesMvu } from '../mvu.mjs'
 import { keepToSchema } from '../schema.mjs'
@@ -36,6 +37,9 @@ const BIGGEST_SHOWN = 5
 const MAX_FRAME_PATHS = 40
 
 const OLD_ENTRY = /废弃|弃用|deprecated|obsolete/i
+// [InitVar] itself says what an entry is, whatever else its title has; a title like a note's (「初始变量说明」) may be one.
+const INIT_TAG = /\[(?:initvar|initialvariables)\]/i
+const NOTE_TITLE = /说明|介绍|规则|用法|注意|须知|指南|解释|guide|note|about|rule|explain/i
 // How a card writes its variables if not by update blocks.
 const SETS_ITSELF = /setvar|setchatvar|setglobalvar|setmessagevar/i
 // An example's stand-ins, not a variable: 角色.${名字}, 物品名, a.b[0]…
@@ -89,7 +93,7 @@ function factsOf(card, helpers = null) {
   // One loaded from elsewhere cannot be read, and a card with scripts that were not read may have one (创作角色卡 writes none).
   const unknownSchema = !schema && ((card.helperScripts > 0 && !helpers && !made) || Boolean(helpers?.some(script => /zod|schema|变量结构/i.test(String(script.name ?? '')))))
   const texts = [card.description, card.systemPrompt, card.postHistoryInstructions, ...live.filter(entry => !isInitvar(entry)).map(entry => entry.content)].filter(Boolean)
-  return { card, entries, live, initvars, state, known, scripts, texts, made, bricks: bricksOf(card), schema: Boolean(schema) || unknownSchema, mvu: usesMvu(card, books), variables: Object.keys(known).length > 0 }
+  return { card, entries, live, initvars, state, known, scripts, texts, made, bricks: bricksOf(card), schema: Boolean(schema) || unknownSchema, unfilled: Boolean(schema) && known === state, mvu: usesMvu(card, books), variables: Object.keys(known).length > 0 }
 }
 
 // What the card's rules made of the last few starting states. A big card's rules take seconds in the sandbox, and one
@@ -244,8 +248,8 @@ function regexFindings({ scripts }) {
     }
     if (/<script/i.test(script.replaceString)) continue
     const groups = new RegExp(`${pattern.source}|`, pattern.flags.replace(/[gy]/g, '')).exec('').length - 1
-    const used = Math.max(0, ...[...script.replaceString.matchAll(/\$(\d)/g)].map(match => Number(match[1])))
-    if (used > groups) out.push(finding('regex-group', script.id, 'warn', msg`正则「${name}」用了不存在的捕获组`, msg`替换内容写了 $${used}，查找的表达式只有 ${groups} 组括号，那一处会原样显示。`, [scriptChange(script)], { where: name, manual: true }))
+    const used = Math.max(0, ...[...script.replaceString.matchAll(/\$(\d+)/g)].map(match => Number(match[1])))
+    if (used > groups) out.push(finding('regex-group', script.id, 'warn', msg`正则「${name}」用了不存在的捕获组`, msg`替换内容写了 $${used}，查找的表达式只有 ${groups} 组括号，那一处会变成空的。`, [scriptChange(script)], { where: name, manual: true }))
   }
   return out
 }
@@ -385,14 +389,20 @@ function variableFindings({ card, initvars, state, mvu, texts, schema }) {
       if (entryText(entry).trim() && !isRecord(value)) throw new Error(msg`最外层要写成「名字: 值」`)
     } catch (error) {
       const name = nameOf(entry)
-      out.push(finding('initvar-broken', entry.uid, 'error', msg`初始变量「${name}」读不出来`, msg`这一条读不出来，开局时里面的变量都是空的（${String(error.message).split('\n')[0]}）。`, [entryChange(entry)], { where: name, manual: true }))
+      out.push(finding('initvar-broken', entry.uid, 'error', msg`初始变量「${name}」读不出来`, msg`这一条读不出来，开局时里面的变量都是空的（${String(error.message).split('\n')[0]}）。标题里有「初始变量」「initvar」或「[init」的条目都当成初始变量读，不发给模型；这一条要是写给模型看的说明，就改掉标题里的这几个字。`, [entryChange(entry)], { where: name, manual: true }))
     }
+  }
+  // A note for the model titled 「初始变量说明」 is read as initial variables all the same, and never sent.
+  for (const entry of initvars) {
+    if (entry.enabled === false || INIT_TAG.test(entry.comment) || !NOTE_TITLE.test(entry.comment) || out.some(item => item.id === `initvar-broken:${entry.uid}`)) continue
+    const name = nameOf(entry)
+    out.push(finding('initvar-title', entry.uid, 'warn', msg`「${name}」被当成了初始变量，不会发给模型`, msg`标题里有「初始变量」「initvar」或「[init」的条目都当成初始变量读。这一条看标题像是写给模型看的说明：是的话，在世界书里改掉标题里的这几个字；确实是初始变量就忽略这一条。`, [entryChange(entry)], { where: name, manual: true }))
   }
   if (mvu && !initvars.length && !schema) out.push(finding('rules-no-initvar', 'card', 'error', msg`写了变量规则，但没有初始变量`, msg`规则要模型更新变量，开局却一个变量都没有，状态栏是空的。要加一条初始变量条目，可以让模型帮忙（下面的「让模型再看看」）。`))
   const inUse = initvars.some(entry => !OLD_ENTRY.test(entry.comment))
   const paths = leafPaths(state).slice(0, MAX_FRAME_PATHS)
   if (!mvu && inUse && paths.length && !texts.some(text => SETS_ITSELF.test(text))) {
-    out.push(finding('initvar-no-rules', 'card', 'warn', msg`有初始变量，但没有写怎么更新`, msg`模型不知道要改这些变量，它们会一直停在开局的值。下面先搭好规则的架子，括号里要写清每个变量什么时候变，可以手动填，也可以让模型填。`, [{ id: 'new:rules', kind: 'newEntry', name: msg`变量更新规则`, keys: [], constant: true, after: rulesFrame(card, state, paths) }], { risky: true }))
+    out.push(finding('initvar-no-rules', 'card', 'warn', msg`有初始变量，但没有写怎么更新`, msg`模型看得到这些变量，但不知道每个什么时候该变，很可能一直停在开局的值。下面先搭好规则的架子，括号里要写清每个变量什么时候变，可以手动填，也可以让模型填。`, [{ id: 'new:rules', kind: 'newEntry', name: msg`变量更新规则`, keys: [], constant: true, after: rulesFrame(card, state, paths) }], { risky: true }))
   }
   return out
 }
@@ -498,10 +508,12 @@ function eventOnceFindings({ card, live, initvars, made, mvu }) {
   return [finding('event-once', 'card', 'tip', msg`有 ${old.length} 个事件只靠文字提醒「只发生一次」`, msg`模型不一定记得一件事已经写过，到了时机可能再写一遍。可以改成用变量记下：事件写进故事的那一轮，模型把它加进「${key}」，之后这一条就不再发出去。在这里已经开始的聊天也照样记。在 SillyTavern 里要装提示词模板扩展（ST-Prompt-Template）才生效，最好从新的聊天开始。`, changes, { risky: true })]
 }
 
-function statusFindings({ card, state, known, scripts, mvu, variables, initvars, bricks }) {
+function statusFindings({ card, state, known, scripts, mvu, variables, initvars, bricks, unfilled }) {
   const out = []
   const spec = card.statusBar
-  if (spec && variables) {
+  // The card's rules fill in variables its entries leave out: with no answer from them (the 创作者工具包 without QuickJS,
+  // a script that fails) nobody knows which are missing.
+  if (spec && variables && !unfilled) {
     // A book's rows come and go in play: a cell of one is no place for a field to point.
     const leaves = leafPaths(known).filter(keys => !bricks.books.some(book => book.every((key, i) => keys[i] === key)))
     const lost = spec.fields.filter(field => field.show !== 'hidden' && getPath(known, field.path) === undefined)
@@ -792,6 +804,7 @@ export function cardFacts(card, { helpers = null } = {}) {
   const { entries, live, known, scripts, schema, bricks } = factsOf(card, helpers)
   const fixed = entries.filter(inPrefix)
   const chars = fixed.reduce((sum, entry) => sum + entry.content.length, 0)
+  const kinds = helpers ? helperSummary(helpers) : []
   return {
     entries: entries.length,
     enabled: live.length,
@@ -802,10 +815,13 @@ export function cardFacts(card, { helpers = null } = {}) {
     greetings: greetingList(card).filter(text => text.trim()).length,
     helperScripts: card.helperScripts ?? 0,
     // What each is, from the file when there is one; null when neither that nor a list kept at import says.
-    helperList: helpers ? helperSummary(helpers) : card.helperList?.length ? card.helperList : null,
+    helperList: helpers ? kinds : card.helperList?.length ? card.helperList : null,
     schema,
     attachedBooks: card.worldbookIds?.length ?? 0,
     remote: remoteHosts(scripts),
+    // 回复里的卡面由卡脚本接管 (plans/63): its scripts look for markup its display regex or openings put in a reply.
+    // Of the scripts run on the page, as the chat reads them (server card-scripts anchorsOf; 发版前审查 15).
+    faceAnchors: helpers ? mirrorAnchors(helpers.filter((script, i) => kinds[i]?.on && runsOnPage(kinds[i])).map(script => script?.content), [...scripts.filter(script => !script.disabled && !script.promptOnly).map(script => String(script.replaceString ?? '')), ...greetingList(card)]) : [],
     bricks: BRICKS.filter(brick => (brick === 'books' ? bricks.books.length > 0 : Boolean(bricks[brick]))),
   }
 }

@@ -12,10 +12,12 @@ import { createChat } from '../server/chats.mjs'
 import { cleanMedia, createMedia, imageFormat, moderationRefused } from '../server/media.mjs'
 import { googleBase, normalizeProvider } from '../server/providers.mjs'
 import { createStore } from '../server/store.mjs'
-import { geminiDefaultVoices, geminiSpeechText } from '../server/voice/gemini.mjs'
+import { geminiDefaultVoices, geminiSpeechPart } from '../server/voice/gemini.mjs'
 
 const PNG = Buffer.from('89504e470d0a1a0a0000000d4948445200000001000000010806000000', 'hex')
 const KEY = 'AIza-backends-test-0000'
+// A WAV file of two silent 16-bit samples at 24 kHz, as the Gemini 3.8 speech models answer.
+const WAV = Buffer.concat([Buffer.from('RIFF'), Buffer.from([40, 0, 0, 0]), Buffer.from('WAVEfmt '), Buffer.from('1000000001000100c05d0000809b0000020010006461746104000000', 'hex'), Buffer.alloc(4)])
 const FRAME = '场景: tea house, rain, evening\n[林雪] holding a teacup, smiling | center'
 
 async function fake(t) {
@@ -29,11 +31,13 @@ async function fake(t) {
       res.writeHead(status, { 'content-type': 'application/json' })
       res.end(JSON.stringify(body))
     }
-    if (req.url === '/v1beta/models/gemini-2.5-flash-image:generateContent') {
+    if (req.url === '/v1beta/models/gemini-nano-banana-3:generateContent' || req.url === '/v1beta/models/gemini-3-pro-image:generateContent') {
       if (json.contents[0].parts.at(-1).text.includes('refuse me')) return send(200, { candidates: [{ finishReason: 'IMAGE_SAFETY', content: { parts: [{ text: 'I cannot draw that.' }] } }] })
       return send(200, { candidates: [{ content: { parts: [{ text: 'Here it is.' }, { inlineData: { mimeType: 'image/png', data: PNG.toString('base64') } }] } }] })
     }
-    if (req.url === '/v1beta/models/gemini-2.5-flash-preview-tts:generateContent') {
+    if (req.url === '/v1beta/models/gemini-3.8-flash-tts:generateContent') {
+      // The 3.8 models answer with a WAV file (Google's speech-generation page, 2026-12-18); Puck stands for that here.
+      if (json.generationConfig.speechConfig.voiceConfig.prebuiltVoiceConfig.voiceName === 'Puck') return send(200, { candidates: [{ content: { parts: [{ inlineData: { mimeType: 'audio/wav', data: WAV.toString('base64') } }] } }] })
       return send(200, { candidates: [{ content: { parts: [{ inlineData: { mimeType: 'audio/L16;codec=pcm;rate=24000', data: Buffer.alloc(480).toString('base64') } }] } }] })
     }
     if (req.url === '/sdapi/v1/txt2img') return send(200, { images: [PNG.toString('base64')], parameters: {}, info: '{}' })
@@ -70,7 +74,7 @@ test('Gemini images: Google\'s own API with its key, the cast\'s reference pictu
 
   const image = await media.generateImage(chat, 'root', FRAME)
   assert.deepEqual(await media.readImage(chat.id, image.file), PNG)
-  assert.equal(image.backend, 'gemini-2.5-flash-image')
+  assert.equal(image.backend, 'gemini-nano-banana-3')
   const call = server.seen.at(-1)
   assert.equal(call.key, KEY, 'the key as x-goog-api-key')
   assert.equal(call.auth, undefined)
@@ -80,6 +84,10 @@ test('Gemini images: Google\'s own API with its key, the cast\'s reference pictu
   assert.match(parts.at(-1).text, /holding a teacup/)
   assert.equal(call.json.generationConfig.imageConfig.aspectRatio, '2:3')
   assert.ok(call.json.safetySettings?.length >= 5 && call.json.safetySettings.every(s => s.threshold === 'OFF'), 'its filters off, as for chat')
+
+  // A turned-off preview picked for one drawing (a card's saved choice) draws with the stable model in its place.
+  await media.generateImage(chat, 'root', FRAME, undefined, { backend: 'gemini', model: 'gemini-3-pro-image-preview' })
+  assert.equal(server.seen.at(-1).url, '/v1beta/models/gemini-3-pro-image:generateContent')
 
   // Without references the prompt goes alone.
   await store.saveSettings({ media: cleanMedia({ geminiReference: false }, (await store.getSettings()).media) })
@@ -118,7 +126,10 @@ test('settings: the new backends and their fields are checked', () => {
   assert.equal(media.imageBackend, 'sdwebui')
   assert.equal(media.sdSteps, 80)
   assert.equal(media.sdCfg, 1)
-  assert.equal(media.geminiImageModel, 'gemini-3-pro-image-preview')
+  // Turned off by Google on 2026-06-25: saved settings move to the stable one in its place (aistudio.google.com/docs/deprecations).
+  assert.equal(media.geminiImageModel, 'gemini-3-pro-image')
+  assert.equal(cleanMedia({}, { geminiImageModel: 'gemini-3.1-flash-image-preview' }).geminiImageModel, 'gemini-3.1-flash-image')
+  assert.equal(cleanMedia({ geminiImageModel: 'gemini-2.5-flash-image' }).geminiImageModel, 'gemini-2.5-flash-image', 'still on until 2027-03-15')
   assert.deepEqual(media.geminiTtsVoices, [{ id: 'Kore', name: '女主' }, { id: 'Puck', name: '' }])
   assert.equal(cleanMedia({ imageBackend: 'midjourney' }).imageBackend, 'openai')
   assert.throws(() => cleanMedia({ sdUrl: 'no url' }), /SD WebUI/)
@@ -132,10 +143,10 @@ test('settings: the new backends and their fields are checked', () => {
   assert.deepEqual(imageFormat('grok-imagine-image-2.0'), { response_format: 'b64_json' })
 })
 
-test('Gemini speech: a voice source through the Gemini provider; emotions become a spoken-style prompt; PCM becomes WAV', async t => {
+test('Gemini speech: a voice source through the Gemini provider; emotions become the style of the line; PCM becomes WAV', async t => {
   const { server, store, media, google } = await setup(t)
-  assert.equal(geminiSpeechText('[开心地] 太好了！'), '用开心的语气说：太好了！')
-  assert.equal(geminiSpeechText('走吧。'), '走吧。')
+  assert.equal(geminiSpeechPart('[开心地] 太好了！').text, '太好了！')
+  assert.equal(geminiSpeechPart('走吧。').text, '走吧。')
   assert.equal(geminiDefaultVoices().length, 30)
   await store.saveSettings({ media: cleanMedia({ ttsUrl: '', geminiTtsProvider: google.id }) })
   const listed = (await media.voices()).sources.find(source => source.id === 'gemini')
@@ -147,11 +158,18 @@ test('Gemini speech: a voice source through the Gemini provider; emotions become
   assert.equal(audio.mime, 'audio/wav')
   assert.equal(audio.buffer.subarray(0, 4).toString(), 'RIFF')
   const call = server.seen.at(-1)
-  assert.equal(call.url, '/v1beta/models/gemini-2.5-flash-preview-tts:generateContent')
+  assert.equal(call.url, '/v1beta/models/gemini-3.8-flash-tts:generateContent')
   assert.equal(call.key, KEY)
-  assert.equal(call.json.contents[0].parts[0].text, '用开心的语气说：太好了！')
+  assert.deepEqual(call.json.contents[0].parts, [{ text: '太好了！', speechMetadata: { style: '开心' } }])
   assert.equal(call.json.generationConfig.speechConfig.voiceConfig.prebuiltVoiceConfig.voiceName, 'Kore')
   // Read once: the second time comes from the cache.
   await media.speak({ text: '[开心地] 太好了！', voice: 'gemini:Kore' })
   assert.equal(server.seen.length, 1)
+
+  // A WAV answer is played as it came, not wrapped in a second header; the direction never goes in the words.
+  const wav = await media.speak({ text: '[生气] 用开心的语气说也没用。', voice: 'gemini:Puck' })
+  assert.equal(wav.mime, 'audio/wav')
+  assert.deepEqual(wav.buffer, WAV)
+  assert.deepEqual(server.seen.at(-1).json.contents[0].parts, [{ text: '用开心的语气说也没用。', speechMetadata: { style: '生气' } }])
+  assert.equal(JSON.stringify(server.seen.at(-1).json).includes('speech_metadata'), false, 'the REST name only')
 })

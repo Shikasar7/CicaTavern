@@ -8,6 +8,7 @@ import android.content.ContentValues;
 import android.content.Intent;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
+import android.graphics.Color;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -64,6 +65,7 @@ public class MainActivity extends Activity {
     private final String bridgeKey = newKey();
     private WebView web;
     private boolean barsHidden;
+    private Integer barColor; // the page's colour under the phone's bars (setBars), null until the page said one
     private ValueCallback<Uri[]> pendingChooser;
     // The page's microphone request (语音输入) while Android asks the user for RECORD_AUDIO.
     private PermissionRequest pendingMicrophone;
@@ -113,6 +115,27 @@ public class MainActivity extends Activity {
             window.getDecorView().setSystemUiVisibility(hide
                 ? View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
                 : View.SYSTEM_UI_FLAG_VISIBLE);
+            if (barColor != null) paintBars(barColor);
+        }
+    }
+
+    /** The status and navigation bars in the page's colour, with dark icons over a light one and light icons over a dark one. */
+    @SuppressWarnings("deprecation")
+    private void paintBars(int color) {
+        barColor = color;
+        Window window = getWindow();
+        window.setStatusBarColor(color);
+        window.setNavigationBarColor(color);
+        boolean light = Color.luminance(color) > 0.4f;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            WindowInsetsController bars = window.getInsetsController();
+            int dark = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+            if (bars != null) bars.setSystemBarsAppearance(light ? dark : 0, dark);
+        } else {
+            View decor = window.getDecorView();
+            int dark = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+            int now = decor.getSystemUiVisibility();
+            decor.setSystemUiVisibility(light ? now | dark : now & ~dark);
         }
     }
 
@@ -590,6 +613,14 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public void setFullscreen(String key, boolean on) {
             if (allowed(key)) main.post(() -> hideBars(on));
+        }
+
+        /** `color`: #rrggbb, the page's colour (web/theme.js syncThemeColor). */
+        @JavascriptInterface
+        public void setBars(String key, String color) {
+            if (!allowed(key) || color == null || !color.matches("#[0-9a-fA-F]{6}")) return;
+            int painted = Color.parseColor(color);
+            main.post(() -> paintBars(painted));
         }
 
         @JavascriptInterface

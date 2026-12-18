@@ -22,7 +22,7 @@ import { scanPieces } from '../server/workshop/scan.mjs'
 import { cleanHelperList, helperSummary } from '../server/helper-scripts.mjs'
 import { createApp } from '../server/http.mjs'
 
-const found = code => scanPieces([{ where: 'script', name: 'x', code }])?.uses ?? []
+const found = code => scanPieces([{ where: 'script', name: 'x', code }], { plugin: true })?.uses ?? []
 /** Whether the scan of `code` finds `need` (one ability, or any of a list). */
 const finds = (code, need) => (Array.isArray(need) ? need.some(one => found(code).includes(one)) : found(code).includes(need))
 

@@ -3,6 +3,7 @@
 // it ends as a card. Each keeps the novel and asks again while it is read; here is what both draw of it: the file to
 // pick, how far it is and what the rest comes to, and its 梗概.
 import { t } from '/i18n.js'
+import { catalog, loadCatalog, modelPart } from '/model-catalog.js'
 import { decodeTextFile } from '/shared/card-edit.js'
 import { MOST_HITS, TIERS, TYPICAL_HITS } from '/shared/crossbook.js'
 
@@ -73,15 +74,15 @@ export function novelStepText(job, retry = null) {
  * 辅助模型, the default model, and the one picked last (settings.readModel).
  */
 export async function readModelContext(api) {
-  const [list, settings, media] = await Promise.all([
-    api('/api/models').catch(() => ({ choices: [] })),
+  const [, settings, media] = await Promise.all([
+    loadCatalog(api),
     api('/api/settings').catch(() => ({})),
     api('/api/media/settings').catch(() => ({})),
   ])
   return {
-    models: (list.choices ?? []).filter(model => model.id.includes('/')).map(model => ({ id: model.id, label: `${model.group} · ${model.label}`, short: model.label })),
+    get models() { return catalog.named.map(model => ({ id: model.id, label: `${model.group} · ${model.label}`, short: model.label })) },
     helper: media.media?.helperModel ?? '',
-    main: settings.model ?? '',
+    get main() { return catalog.defaultModel ?? settings.model ?? '' },
     last: settings.readModel ?? '',
   }
 }
@@ -102,9 +103,13 @@ export function rememberReadModel(api, pick, ref) {
  */
 export function readModelPicker(el, pick, value, onPick, { fallback = '', disabled = false, note = '' } = {}) {
   if (!pick) return null
+  return modelPart(() => drawReaderModels(el, pick, value, onPick, { fallback, disabled, note }))
+}
+
+function drawReaderModels(el, pick, value, onPick, { fallback, disabled, note }) {
   const models = pick.models
   const named = ref => (ref ? models.find(model => model.id === ref) : null)
-  const current = value || fallback
+  const current = value || (typeof fallback === 'function' ? fallback() : fallback)
   const quick = []
   for (const [ref, word] of [[pick.helper, t`辅助模型`], [pick.main, t`默认模型`], [pick.last, t`上次用的`]]) {
     const model = named(ref)
@@ -124,7 +129,8 @@ export function readModelPicker(el, pick, value, onPick, { fallback = '', disabl
       onclick: () => item.ref !== current && onPick(item.ref),
     }))) : null,
     el('select', { 'aria-label': t`其他模型`, disabled: disabled || !models.length, onchange: event => event.target.value && onPick(event.target.value) }, [
-      el('option', { value: '', text: models.length ? t`其他模型…` : t`还没有供应商的模型：先在「设置 → 模型」里添加`, selected: inQuick || !named(current) }),
+      el('option', { value: '', text: models.length ? t`其他模型…` : t`还没有供应商的模型：先在「设置 → 模型」里添加`, selected: inQuick || !current }),
+      current?.includes('/') && !named(current) ? el('option', { value: current, selected: true, disabled: true, text: t`${current}（不可用）` }) : null,
       ...models.map(model => el('option', { value: model.id, text: model.label, selected: !inQuick && model.id === current })),
     ]),
     note ? el('p', { class: 'hint', text: note }) : null,
@@ -168,7 +174,7 @@ export function novelTop(el, novel, on, { pick = null } = {}) {
   // Reading is many requests: the model for it can be a cheaper one than the card is written with. Shown while it
   // reads too (to be changed after 停下): 接着抽 goes on with the new one from where the last one stopped.
   const picker = pick && on.model
-    ? readModelPicker(el, pick, novel.model, on.model, { fallback: pick.main, disabled: busy, note: busy ? t`先点「停下」再换，接着抽就用新的接着读` : t`读书的请求多，挑个便宜快的就行；中途换了，接着抽就用新的接着读` })
+    ? readModelPicker(el, pick, novel.model, on.model, { fallback: () => pick.main, disabled: busy, note: busy ? t`先点「停下」再换，接着抽就用新的接着读` : t`读书的请求多，挑个便宜快的就行；中途换了，接着抽就用新的接着读` })
     : null
   // 出错时自动接着读: a failure waiting mends (限流, a provider down a while, a broken connection) is waited out.
   const auto = on.auto && (stage !== 'ready' || more || novel.redo?.length)

@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { frameIdb, mayUseIndexedDb, USES_INDEXED_DB } from '../web/frame-idb.js'
+import { frameIdb, mayUseIndexedDb } from '../web/frame-idb.js'
 
 // The browser's key ranges, as far as these tests use them (the stand-in reads lower, upper and whether each is open).
 const IDBKeyRange = {
@@ -76,21 +76,9 @@ function openSaves(idb, version = 1) {
   return ask(request)
 }
 
-test('only pages that may use IndexedDB get the stand-in', () => {
-  assert.ok(USES_INDEXED_DB.test('<script src="https://unpkg.com/dexie/dist/dexie.js"></script>'))
-  assert.ok(USES_INDEXED_DB.test('const request = indexedDB.open(DB_NAME)'))
-  assert.ok(!USES_INDEXED_DB.test('<div class="status">HP 10</div>'))
-  // Code the page cannot read first: a card's program kept on a CDN, a page or frame it brings in.
-  assert.ok(mayUseIndexedDb("import 'https://testingcf.jsdelivr.net/gh/someone/card/dist/index.js'"))
-  assert.ok(mayUseIndexedDb('<script src="https://cdn.jsdelivr.net/gh/someone/card@main/app.js"></script>'))
-  assert.ok(mayUseIndexedDb('const page = await import(where)'))
-  assert.ok(mayUseIndexedDb("$('#app').load('https://example.com/ui.html')"))
-  assert.ok(mayUseIndexedDb('const f = document.createElement("iframe"); f.srcdoc = html'))
-  // Not the usual libraries, style sheets or MVU's own scripts (the app has those).
-  assert.ok(!mayUseIndexedDb('<script src="https://code.jquery.com/jquery-3.7.1.min.js"></script><div class="important">HP</div>'))
-  assert.ok(!mayUseIndexedDb('<script src="https://unpkg.com/js-yaml@4/dist/js-yaml.min.js"></script><link rel="stylesheet" href="https://x.example/a.css">'))
-  assert.ok(!mayUseIndexedDb("import 'https://testingcf.jsdelivr.net/gh/MagicalAstrogy/MagVarUpdate/artifact/bundle.js'"))
-  assert.ok(!mayUseIndexedDb('<style>@import url("https://fonts.googleapis.com/css2?family=Noto+Serif+SC");</style>'))
+test('every page that runs code of its own gets the stand-in, however it brings its program in; one that only shows something does not', () => {
+  for (const page of ['<script>fetch(where).then(r => r.text()).then(eval)</script>', '<script src="https://cdn.example.org/my-vue-card/app.js"></script>', '<button onclick="go()">开始</button>', '<iframe srcdoc="x"></iframe>']) assert.ok(mayUseIndexedDb(page), page)
+  for (const page of ['<div class="status">HP 10</div>', '<style>@import url("https://fonts.googleapis.com/css2?family=Noto+Serif+SC");</style><details><summary>状态</summary></details>', '']) assert.ok(!mayUseIndexedDb(page), page)
 })
 
 test('a save outlives the frame: the next frame of the card loads it from the page', async () => {

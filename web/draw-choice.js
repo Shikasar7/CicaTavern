@@ -171,3 +171,20 @@ export function historyStrip(el, items, { onPick, onRemove, title = t`旧图` } 
     })),
   ])
 }
+
+/** Any picture the page can load, as PNG (cards carry their data in PNG text chunks); also used by 修改角色卡. */
+export async function pngOf(url) {
+  const img = new Image()
+  // onload rather than decode(): decode() can wait forever while the page is in the background.
+  await new Promise((resolve, reject) => {
+    img.onload = resolve
+    img.onerror = () => reject(new Error(t`读不了头像图片，换一张试试`))
+    img.src = url
+  })
+  const scale = Math.min(1, 1024 / Math.max(img.naturalWidth, img.naturalHeight))
+  const canvas = document.createElement('canvas')
+  canvas.width = Math.round(img.naturalWidth * scale)
+  canvas.height = Math.round(img.naturalHeight * scale)
+  canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height)
+  return canvas.toDataURL('image/png')
+}

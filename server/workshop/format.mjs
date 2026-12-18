@@ -12,6 +12,7 @@
 import { createHash, createPrivateKey, createPublicKey, generateKeyPairSync, sign, verify } from 'node:crypto'
 import { compareVersions, parseVersion } from '../update/release.mjs'
 import { presetScriptsOf } from '../preset-scripts.mjs'
+import { LOOKS } from '../../web/shared/look.js'
 import { scriptsInFile } from '../../web/shared/regex.js'
 import { assemblesTags, codeOfBook, codeOfCard, stylesOnly } from './scan.mjs'
 import { helperScriptsOf } from '../schema.mjs'
@@ -108,8 +109,8 @@ export const defaultZone = rating => rating === '18' ? 'nsfw-all' : 'sfw'
 export const zoneMatchesRating = (zone, rating) => ZONES.includes(zone)
   && (rating === '18' ? zone !== 'sfw' : (rating === 'all' || rating === '15') && zone === 'sfw')
 // plugin: 插件 (server/plugins.mjs, 第八节 5), code by what it is: held to the list of what it may do.
-export const TYPES = Object.freeze(['card', 'preset', 'style', 'worldbook', 'regex', 'mod', 'palette', 'look', 'genre', 'plugin'])
-export const PACK_TYPES = Object.freeze(['preset', 'style', 'worldbook', 'regex', 'palette', 'look', 'genre'])
+export const TYPES = Object.freeze(['card', 'preset', 'style', 'worldbook', 'regex', 'mod', 'palette', 'theme', 'look', 'genre', 'plugin'])
+export const PACK_TYPES = Object.freeze(['preset', 'style', 'worldbook', 'regex', 'palette', 'theme', 'look', 'genre'])
 export const REVOKE_REASONS = Object.freeze(['author', 'copied', 'rating', 'rules', 'malicious'])
 /** The most a card's PNG or a pack's JSON may weigh (plans/19 第六节, 暂定). */
 export const MAX_FILE = 20 * 1024 * 1024
@@ -169,6 +170,29 @@ export function verifyHeader(bytes, signature, keys) {
 const str = (value, max = 200) => (typeof value === 'string' ? value.slice(0, max) : '')
 const HEX64 = /^[a-f0-9]{64}$/
 export const ITEM_ID = /^[a-z0-9][a-z0-9-]{0,31}\.[a-z0-9][a-z0-9-]{0,47}$/
+// An author's handle on the workshop (the part of an item id before the dot).
+export const HANDLE = /^[a-z0-9][a-z0-9-]{0,31}$/
+// 贡献者 (the user, 2026-12-11: 「现在插件可以有共同作者/contributor嘛」「加」): at most this many, names and what each did this long.
+export const CREDITS = Object.freeze({ most: 10, name: 30, role: 30 })
+
+/**
+ * 贡献者 as an item lists them: [{ name, role, handle }], name required, role and handle '' when not given (handle: a
+ * workshop handle, to link the name to that author's page). What is not one is left out; at most CREDITS.most.
+ */
+export function cleanCredits(value) {
+  if (!Array.isArray(value)) return []
+  const out = []
+  for (const one of value) {
+    if (out.length >= CREDITS.most) break
+    if (!one || typeof one !== 'object') continue
+    const name = str(one.name).replace(/\s+/g, ' ').trim().slice(0, CREDITS.name)
+    if (!name) continue
+    const role = str(one.role).replace(/\s+/g, ' ').trim().slice(0, CREDITS.role)
+    const handle = HANDLE.test(str(one.handle, 40)) ? one.handle : ''
+    out.push({ name, role, handle })
+  }
+  return out
+}
 const FILE_NAME = /^[\w][\w.-]{0,119}$/
 const TAG = /^[\w][\w.-]{0,39}$/
 const isoTime = value => (typeof value === 'string' && Number.isFinite(Date.parse(value)) ? new Date(Date.parse(value)).toISOString() : null)
@@ -231,15 +255,20 @@ function cleanRequires(value) {
   return { app: parseVersion(requires.app) ? str(requires.app, 40) : '', features, items }
 }
 
+/** The most abilities (and reasons) an item's `scripts` lists. */
+export const MAX_ABILITIES = 32
+
 function cleanScripts(value) {
   if (!value || typeof value !== 'object' || !count(value.count)) return null
   const why = {}
-  if (value.why && typeof value.why === 'object') for (const [code, text] of Object.entries(value.why).slice(0, 12)) if (/^\w{1,20}$/.test(code)) why[code] = str(text, 300)
+  // Up to 32 abilities and as many reasons (plans/55: 16 and 12 before). An older app reading more keeps the first 16 and
+  // 12 and refuses nothing.
+  if (value.why && typeof value.why === 'object') for (const [code, text] of Object.entries(value.why).slice(0, MAX_ABILITIES)) if (/^\w{1,20}$/.test(code)) why[code] = str(text, 300)
   return {
     count: count(value.count),
     server: count(value.server),
     page: count(value.page),
-    uses: strings(value.uses, 16, 20).filter(code => /^\w+$/.test(code)),
+    uses: strings(value.uses, MAX_ABILITIES, 20).filter(code => /^\w+$/.test(code)),
     why,
     hosts: strings(value.hosts, 20, 120),
     remote: value.remote === true,
@@ -252,6 +281,17 @@ const SWATCH_KEYS = ['bg', 'surface', 'ink', 'muted', 'accent', 'lamp']
 function cleanSwatch(value) {
   const half = one => Object.fromEntries(SWATCH_KEYS.map(key => [key, /^#[0-9a-f]{6}$/i.test(str(one?.[key])) ? one[key].toLowerCase() : '#888888']))
   return { light: half(value?.light), dark: half(value?.dark) }
+}
+
+/**
+ * What a 主题 dresses (plans/42), and a few of its colours ([ground, ink, accent]): { light, dark } for 界面, { base, vn } for
+ * 视觉小说 (`vn` null where it keeps its look's own colours); a part it has not is null.
+ */
+function cleanThemeMark(value) {
+  const three = list => (Array.isArray(list) && list.length === 3 && list.every(color => /^#[0-9a-f]{6}$/i.test(str(color))) ? list.map(color => color.toLowerCase()) : null)
+  const [light, dark] = [three(value?.light), three(value?.dark)]
+  const base = LOOKS.includes(value?.base) ? value.base : ''
+  return { ui: light && dark ? { light, dark } : null, vn: base ? { base, colors: three(value?.vn) } : null }
 }
 
 /** A mod's card: { id, version (a range, as 依赖 have) }. */
@@ -338,12 +378,14 @@ export function cleanItem(value, allowed = RATINGS) {
     // Text that may lead the model to write a page with a script (专门复核 W3): shown on the item, never a refusal.
     promptCode: count(value.promptCode?.count) ? { count: count(value.promptCode.count), where: strings(value.promptCode.where, 20, 80) } : null,
     terms: { repost: terms.repost === true, remix: terms.remix === true, credit: terms.credit !== false, source: str(terms.source, 80), basedOn: ITEM_ID.test(str(terms.basedOn)) ? terms.basedOn : null },
+    credits: cleanCredits(value.credits),
     changes: str(value.changes, 600),
     // A card: whether it takes mods (its author may say no). A mod: the card it is for, the versions of it, what it changes.
     ...(type === 'card' ? { mods: value.mods !== false } : {}),
     ...(type === 'mod' ? { for: cleanFor(value.for), modChanges: cleanModChanges(value.modChanges) } : {}),
     // A 配色: a few of its colours, light and dark, for the list to show without fetching the file.
     ...(type === 'palette' ? { swatch: cleanSwatch(value.swatch) } : {}),
+    ...(type === 'theme' ? { theme: cleanThemeMark(value.theme) } : {}),
     // The author's Ed25519 signature over authorSigned(this item), base64, when the source carries one.
     authorSig: str(value.authorSig, 200),
     review: { at: isoTime(value.review?.at), fileSha256: HEX64.test(str(value.review?.fileSha256).toLowerCase()) ? value.review.fileSha256.toLowerCase() : '' },
@@ -467,7 +509,7 @@ export function revokedFor(revoked, id, version) {
  */
 export function appFeatures(edition = 'personal') {
   void edition
-  return { mvu: true, scripts: true, frames: true, template: true, statusBar: true, cover: true, game: true, vn: true, music: true, draw: true }
+  return { pluginCapacityV2: true, mvu: true, scripts: true, frames: true, template: true, statusBar: true, cover: true, game: true, vn: true, music: true, draw: true }
 }
 
 /** ">=1.0.0", "1.2.0", "<2.0.0"… against a version; an empty or unreadable range takes any. */

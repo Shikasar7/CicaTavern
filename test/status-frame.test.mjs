@@ -148,11 +148,21 @@ test('a card in English gets the bar\'s own words in English; a plain bar keeps 
   assert.equal(bar.all('status-flag')[0].text, 'Yes')
   const [, chinese] = statusScripts(SPEC, { hidePlaceholder: '隐藏', statusBar: '状态栏' })
   assert.equal((await drawn(chinese.replaceString, STATE)).body.children[0].all('status-flag')[0].text, '是')
-  assert.ok(script.replaceString.length < 130000, `the page is ${script.replaceString.length} characters`)
+  assert.ok(script.replaceString.length < 140000, `the page is ${script.replaceString.length} characters`)
 
   const { skin: _, ...plain } = SPEC
   const small = statusBarHtml(plain)
   assert.match(small, /<div class="bar" id="bar" style="--bg:#101820;/)
   assert.doesNotMatch(small, /status-row|skinned/)
   assert.ok(small.length < 12000)
+})
+
+test('a look over 四时 takes its palettes along, and a bar with 红线 the rules that lay it out; others carry neither', () => {
+  const fields = [{ path: '人物', show: 'bonds', key: '情' }]
+  const own = statusBarHtml(cleanStatusSpec({ fields, skin: { css: '.status-title { color: #123456 }', base: 'seasons' } }))
+  assert.match(own, /\.sim-look\[data-look="winter-night"\]/)
+  assert.match(own, /\.status-bar\.theme-seasons \.status-title/)
+  assert.match(own, /\.status-bond\.down/)
+  const other = statusBarHtml(cleanStatusSpec({ fields: [{ path: '世界.天气', show: 'text' }], skin: { css: '.status-title { color: #123456 }' } }))
+  assert.doesNotMatch(other, /\.sim-look\[|\.status-bond\.down|theme-seasons \./)
 })

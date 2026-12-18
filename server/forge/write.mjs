@@ -18,6 +18,7 @@ import { cleanCover } from '../../web/shared/cover.js'
 import { brickContent, brickScripts } from './bricks.mjs'
 import { writablePath } from '../../web/shared/vars.js'
 import { cleanRulebook, kitBook, kitWorld } from '../../web/shared/game/sheet.js'
+import { cleanSimBook } from '../../web/shared/sim/archetypes.js'
 
 const clip = (value, max) => (typeof value === 'string' ? value.trim().slice(0, max) : '')
 
@@ -971,7 +972,7 @@ export function cardJson(given, card, { author = '', credits = [], source = null
   const readOnly = plan.tracking.enabled ? plan.tracking.variables.filter(v => v.locked).map(v => v.path) : []
   // 开场页 (方案页 → 门面): drawn by the app above the opening; another app does not show it.
   const cover = cleanCover(plan.cover)
-  const own = { ...(status ? { status_bar: status } : {}), ...(cover ? { cover } : {}), ...(userName ? { user_name: userName } : {}), ...(readOnly.length ? { read_only: readOnly } : {}), ...(plan.game ? { game: planRulebook(plan.game) } : {}) }
+  const own = { ...(status ? { status_bar: status } : {}), ...(cover ? { cover } : {}), ...(userName ? { user_name: userName } : {}), ...(readOnly.length ? { read_only: readOnly } : {}), ...(plan.game ? { game: planRulebook(plan.game) } : {}), ...(plan.sim ? { sim: cleanSimBook({ ...plan.sim, level: 'on' }) } : {}) }
   const scripts = plan.tracking.enabled ? [regexScript(words.hideFromModel, { promptOnly: true }), regexScript(words.hideFromPlayer, { markdownOnly: true })] : []
   scripts.push(...brickScripts(plan, englishCard(planLanguage(plan))))
   if (status) scripts.push(...statusScripts(status, words))

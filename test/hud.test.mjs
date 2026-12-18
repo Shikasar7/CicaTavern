@@ -1,7 +1,7 @@
 // 游戏式 HUD (web/shared/hud.js): which variables it keeps, how they read, and what a reply changed.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { changeNotes, hudPicks, hudRows, iconFor } from '../web/shared/hud.js'
+import { changeNotes, hasIcon, hudFit, hudPages, hudPicks, hudRows, hudView, iconFor, letterFor, pageOwner } from '../web/shared/hud.js'
 import { autoStatusSpec } from '../web/shared/status.js'
 
 const state = {
@@ -86,4 +86,51 @@ test('a list that was not there before: nothing gained yet (the story is only st
 
 test('a switch reads as yes or no', () => {
   assert.deepEqual(hudRows(spec, [{ path: '你.受伤', look: 'text' }], state), [{ path: '你.受伤', label: '受伤', look: 'text', on: false }])
+})
+
+test('words too long for their line come with the whole of them; short ones as they were', () => {
+  const long = '警觉，又有一点压不住的好奇，像在等一个迟到了三年的答案'
+  const [row] = hudRows(spec, [{ path: '林青禾.心情', look: 'text' }], { 林青禾: { 心情: long } })
+  assert.equal(row.full, long)
+  assert.equal(row.text.length, 24)
+  assert.equal('full' in hudRows(spec, [{ path: '林青禾.心情', look: 'text' }], state)[0], false)
+})
+
+test('pages: so many to each, a new one where the player asked; one with no value now takes no line', () => {
+  const rows = 'abcdefgh'.split('').map(path => ({ path }))
+  const paths = pages => pages.map(page => page.map(row => row.path).join(''))
+  assert.deepEqual(paths(hudPages(rows, { each: 3 })), ['abc', 'def', 'gh'])
+  assert.deepEqual(paths(hudPages(rows, { each: 3, breaks: ['b', 'h'] })), ['a', 'bcd', 'efg', 'h'])
+  assert.deepEqual(paths(hudPages(rows, { each: 3, breaks: ['a'] })), ['abc', 'def', 'gh'], 'the first begins a page already')
+  // c is not shown now: the page it would begin begins at d.
+  assert.deepEqual(paths(hudPages(rows, { each: 5, breaks: ['c'], on: row => row.path !== 'c' })), ['ab', 'defgh'])
+  assert.deepEqual(hudPages([]), [])
+})
+
+test("how it is drawn on this device: nothing kept is as it always was, odd values come into range", () => {
+  const plain = { layout: 'column', lines: null, across: 1, size: 100, ground: 100, side: 'left', shut: false }
+  for (const saved of [{}, undefined, { hudLayout: 'ring', hudLines: 'x', hudSide: 'top', hudSize: '' }]) assert.deepEqual(hudView(saved), plain)
+  assert.deepEqual(hudView({}, true), plain, 'on a phone too: 自动')
+  assert.deepEqual(hudView({ hudLayout: 'row', hudLines: 99, hudSize: 10, hudGround: 0, hudSide: 'right', hudShut: true }), { layout: 'row', lines: 8, across: 3, size: 70, ground: 0, side: 'right', shut: true })
+  assert.equal(hudView({ hudLayout: 'mini', hudLines: 3 }, true).across, 3)
+  // What an older version kept has no pages: its choice reads as it did.
+  assert.deepEqual(hudPicks(spec, { page: 2 }), hudPicks(spec), 'a page remembered is no choice of variables')
+})
+
+test('自动: all on one page while they stand within their share of the picture, else as many as do with the dots', () => {
+  const at = (lines, room) => hudFit({ lines, room, line: 20, gap: 4, pad: 16, foot: 18 })
+  assert.equal(at(5, 132), Infinity, '5 × 20 + 4 × 4 + 16 is just the room')
+  assert.equal(at(6, 132), 4, 'six are not: four and the dots')
+  assert.equal(at(20, 30), 2, 'never one at a time')
+  assert.equal(hudFit({ lines: 9, room: 0, line: 0 }), Infinity, 'nothing to measure yet')
+})
+
+test("a page of one's own variables says whose once; 迷你 gives a name with no picture its first letter", () => {
+  const row = (path, label) => ({ path, label })
+  assert.equal(pageOwner([row('主角.体力', '主角·体力'), row('主角.内力', '主角·内力')]), '主角')
+  assert.equal(pageOwner([row('主角.体力', '主角·体力'), row('江离.好感', '江离·好感')]), '')
+  assert.equal(pageOwner([row('体力', '体力')]), '')
+  assert.equal(pageOwner([row('$game.level', '等级'), row('$game.life', '生命')]), '', "the rules' own are nobody's")
+  assert.deepEqual([letterFor('江离·戒心'), letterFor('wanted level'), letterFor('')], ['戒', 'W', '?'])
+  assert.deepEqual([hasIcon('好感'), hasIcon('江离·戒心')], [true, false])
 })

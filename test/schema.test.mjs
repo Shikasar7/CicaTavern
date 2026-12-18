@@ -33,6 +33,11 @@ test('the shapes cards carry their helper scripts in', () => {
   assert.deepEqual(helperScriptsOf({ TavernHelper_scripts: [{ type: 'script', value: script }] }), [script])
   assert.deepEqual(helperScriptsOf({}), [])
   assert.deepEqual(helperScriptsOf(null), [])
+  // In a folder, as Tavern Helper keeps them: the scripts come out of it; a folder switched off switches them off.
+  const other = { type: 'script', name: '悬浮球', content: 'x', enabled: true }
+  assert.deepEqual(helperScriptsOf({ tavern_helper: { scripts: [{ type: 'folder', name: '工具', scripts: [script, other] }] } }), [script, other])
+  assert.deepEqual(helperScriptsOf({ tavern_helper: { scripts: [{ type: 'folder', name: '工具', enabled: false, scripts: [other] }, script] } }), [{ ...other, enabled: false }, script])
+  assert.equal(schemaScript({ tavern_helper: { scripts: [{ type: 'folder', name: 'MVU', scripts: [script] }] } }), SCHEMA, 'a schema in a folder is kept to')
 })
 
 test('the schema script is the enabled one that registers a schema', () => {

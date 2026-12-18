@@ -199,8 +199,8 @@ CicaTavern 会弹出的报错：原文（中文和英文界面各一行）、什
 - 英文：{0}: {1}
 - 英文：Generation failed
 - 出现在：发出一轮对话、配图、朗读时
-- 原因：供应商返回了上面几节以外的错误，冒号后面是它的原话。常见的：402 或「Insufficient Balance」「余额不足」是账户没钱了；400 多是请求参数这个模型不接受（温度、额外请求参数、思考设置）；「生成失败」是供应商中途报错但没说原因。
-- 解决：余额不足去供应商网站充值；400 的话检查这个供应商「高级」里填的温度、额外请求参数、额外请求头，清空再试；还不行换个模型。看不懂原话可以截图问群（遮住 API Key）。
+- 原因：供应商返回了上面几节以外的错误，冒号后面是它的原话。常见的：402 或「Insufficient Balance」「余额不足」是账户没钱了；400 多是请求参数这个模型不接受（温度、top-p、惩罚、额外请求参数、思考设置）；「生成失败」是供应商中途报错但没说原因。
+- 解决：余额不足去供应商网站充值；400 的话检查这个供应商「高级」里填的温度、top-p、惩罚、额外请求参数、额外请求头，清空再试；还不行换个模型。看不懂原话可以截图问群（遮住 API Key）。
 
 ## 供应商还没有填 API Key {#err-provider-no-key}
 
@@ -388,17 +388,46 @@ CicaTavern 会弹出的报错：原文（中文和英文界面各一行）、什
 - 原因：角色卡、世界书、预设文件超过约 110 MB（以前是约 30 MB），存档超过 40 MB，或者 PNG 角色卡里藏的数据解压后太大。
 - 解决：确认选的是角色卡本身，不是整个文件夹打成的包。特别大的卡可以先在 SillyTavern 里导出成 JSON 再导入。
 
+## 经营设置没有加载 {#err-sim-settings}
+
+- 原文：经营设置读取失败，尚未加载这张卡的配置
+- 英文：Could not load this card’s management settings.
+- 出现在：角色卡 → 模拟经营设置
+- 原因：网络中断或后台没能读出这张卡的经营设置。为避免覆盖原配置，这时不会打开可保存的表单。
+- 解决：检查连接和后台服务，点「重试」。提示消失后，也可以重新打开经营设置。
+
+## 角色卡按大小排序时读不到大小 {#err-card-sort-size}
+
+- 也叫：按大小排序失败、大小未知、大小读取失败
+- 原文：当前后台不支持按大小排序，请更新并重启后台服务。
+- 原文：读取角色卡大小失败，保留原来的顺序。
+- 原文：大小读取失败
+- 原文：部分角色卡的大小暂时读不到，已放在各组末尾。
+- 英文：Update and restart the server to sort cards by size.
+- 英文：Couldn't read card sizes. Kept the previous order.
+- 英文：Size unavailable
+- 英文：Some card sizes are unavailable. These cards appear last in each group.
+- 出现在：左栏 → 角色卡 → 按大小
+- 原因：后台还在运行旧版本，或者统计时文件正在变化、暂时读不到。这不表示卡片内容丢失了。
+- 解决：如果提示后台不支持，先保存正在编辑的内容，退出应用并停止后台服务，更新后重新启动。其他情况先点「重试」；仍读不到时先用「手动排序」，检查数据目录能否读取。
+
 ## 角色卡导入失败 {#err-import-card}
 
 - 也叫：导入不了、读不出角色卡、不是角色卡
 - 原文：无法解析角色卡 JSON
 - 原文：角色卡缺少 name 字段
 - 原文：这张 PNG 里没有角色卡数据
+- 原文：「{0}」是{1}，不是角色卡
+- 原文：「{0}」里没有角色卡的内容，没有导入
+- 原文：认不出「{0}」是什么文件，没有导入
 - 英文：Couldn't parse the character card JSON
 - 英文：The character card has no name field
 - 英文：This PNG has no character card data
+- 英文：“{0}” is not a character card but: {1}
+- 英文：“{0}” holds nothing of a character card, so it was not imported
+- 英文：Cannot tell what “{0}” is, so it was not imported
 - 出现在：导入角色卡时
-- 原因：文件不是 SillyTavern 格式的角色卡：PNG 是普通图片（被网站、聊天软件压缩或转存过之后，藏在图里的卡数据会丢），JSON 损坏或者不是角色卡，或者卡里没有名字。
+- 原因：文件不是 SillyTavern 格式的角色卡：PNG 是普通图片（被网站、聊天软件压缩或转存过之后，藏在图里的卡数据会丢），JSON 损坏或者不是角色卡，或者卡里没有名字。文件是应用认识的另一种东西（插件、作者钥匙、供应商文件……）时，会说它是什么。
 - 解决：去原作者发布的地方重新下载原图（不要用 QQ、微信里转发后的图，那会被压缩）；JSON 文件可以先用记事本打开看看是不是完整的。
 
 ## 世界书导入失败 {#err-import-worldbook}
@@ -438,8 +467,20 @@ CicaTavern 会弹出的报错：原文（中文和英文界面各一行）、什
 - 原文：脚本「{0}」出错了：{1}
 - 英文：The script "{0}" failed: {1}
 - 出现在：打开对话后十秒内，卡、预设或全局的酒馆助手脚本在页面上启动时
-- 原因：这个脚本一启动就报错了，{1} 是它自己报的错。常见的是它要用的东西这里没有（SillyTavern 自己的页面、扩展、改预设的函数），或者从网上加载的部分没下载下来。同一张卡的其他脚本不受影响，照常运行；一个窗口只提示一次，之后的报错只记在浏览器的控制台里。
-- 解决：多数时候不影响玩，可以不管。想知道它在这里缺什么，打开「检查这张卡」，最上面的「酒馆助手脚本」逐个写着；从网上加载的脚本，确认「设置 → 更多 → 隐私与网络」里开着「加载酒馆助手脚本库」、网络能连上。不想要它时，可以在「检查这张卡」里看它是做什么的，再决定换一张卡或用「用对话重做」。
+- 原因：这个脚本一启动就报错了，{1} 是它自己报的错。常见的是它要用的东西这里没有（SillyTavern 自己的页面、扩展、改预设的函数），或者从网上加载的部分没下载下来。写法错了也会这样，例如 `$(async function () {…})();` 末尾多了一对括号：它要做的事照常会做，只是报一次错，在 SillyTavern 里也一样。同一张卡的其他脚本不受影响，照常运行。一个窗口只提示一次，提示里的报错太长会截短（iPhone 上报错里常带着整段代码）；每条完整的报错连同行号都记在「设置 → 更多 → 错误日志」里，点提示上的「错误日志」也能打开。
+- 解决：多数时候不影响玩，可以不管。要发给卡的作者或开发者，从错误日志里复制。想知道它在这里缺什么，打开「检查这张卡」，最上面的「酒馆助手脚本」逐个写着；从网上加载的脚本，确认「设置 → 更多 → 隐私与网络」里开着「加载酒馆助手脚本库」、网络能连上。不想要它时，可以在「检查这张卡」里看它是做什么的，再决定换一张卡或用「用对话重做」。
+
+## 脚本注册的宏没有保存 {#err-script-macro}
+
+- 原文：宏的写法不对：要 { name, text } 或 { name, replace: '变量路径' }，名字不超过 40 个字
+- 原文：只有正在页面上运行的脚本能注册宏
+- 原文：这个对话注册的宏太多了（最多 {0} 个）
+- 英文：The macro is not written right: it needs { name, text } or { name, replace: 'variable path' }, with a name of at most 40 characters
+- 英文：Only a script running on the page can register a macro
+- 英文：This chat has too many registered macros (at most {0})
+- 出现在：卡、预设或全局的酒馆助手脚本在页面上用 registerMacroLike 注册宏时（记在错误日志或浏览器控制台里）
+- 原因：宏的名字为空、带 `{`、`}`、`:` 或超过 40 个字，或者既没有 text 也没有 replace；注册它的脚本已经关掉；一个对话最多记 50 个脚本宏。
+- 解决：照提示改脚本的写法；宏太多时让脚本先用 unregisterMacroLike 撤掉不用的。不影响别的内容。
 
 ## 导入剧情存档失败 {#err-import-story-archive}
 
@@ -506,7 +547,7 @@ CicaTavern 会弹出的报错：原文（中文和英文界面各一行）、什
 - 英文：Too many regex scripts ({0} at most)
 - 英文：Too many blocked words ({0} at most)
 - 出现在：保存或导入正则、屏蔽词时
-- 原因：一组正则最多 200 条、每条的查找和替换各最多 40 万字；屏蔽词最多 500 个，每个词、替换词和例外最多 200 字。「」里是超出的那一条。
+- 原因：一组正则最多 200 条、每条的查找和替换各最多 600 万字；屏蔽词最多 500 个，每个词、替换词和例外最多 200 字。「」里是超出的那一条。
 - 解决：把这一条拆短，或者删掉用不上的。
 
 ## 正则表达式写得不对 {#err-regex-invalid}
@@ -632,13 +673,15 @@ CicaTavern 会弹出的报错：原文（中文和英文界面各一行）、什
 
 ## 剧情存档改不了 {#err-compaction-edit}
 
-- 原文：压缩之后已经接着写了，摘要不能再改；可以回滚到更早的地方重新压缩
+- 原文：后面又压缩过，模型现在读的是最后那份存档，改这份不起作用
+- 原文：压缩之后已经接着写了，不能再撤销这次压缩
 - 原文：摘要不能为空
-- 英文：The story has continued since this compaction, so its summary can't be changed anymore. You can roll back to an earlier point and compact again
+- 英文：The story was compacted again later and the model now reads that last archive, so changing this one does nothing
+- 英文：The story has continued since this compaction, so it can't be undone anymore
 - 英文：The summary can't be empty
-- 出现在：压缩记录的「查看 / 修改」里保存时
-- 原因：压缩之后已经写了新的回合，存档已经用进去了，不能再改；或者把存档内容清空了。
-- 解决：想换一份存档，在压缩点「回滚到这里」再压缩一次。存档不能是空的。
+- 出现在：剧情存档窗口里点「保存修改」或「撤销压缩」时
+- 原因：压缩过好几次时，模型只读最后那份存档，前面的改了也没用；接着写过以后，后面的回合都从存档开始，不能撤销压缩；或者把存档内容清空了。
+- 解决：到最后一次压缩的那条回复下面点「查看 / 修改」，改那一份。存档不能是空的。3.1.0 和更早的版本里，接着写过的存档不能改（提示「摘要不能再改」）：更新到新版，或者再点一次「压缩上下文」，在接着写之前改新的那份。
 
 ## 这条消息不能删除 {#err-delete-message}
 
@@ -710,14 +753,16 @@ CicaTavern 会弹出的报错：原文（中文和英文界面各一行）、什
 
 - 也叫：向导写剧本报错、生成剧本失败、剧本写不出来、拆大纲失败
 - 原文：向导的回答读不出来，再试一次
-- 原文：剧本已经有 {0} 幕了
+- 原文：这一卷已经有 {0} 幕了，在「改剧本」里开下一卷再加
+- 原文：一本剧本最多 {0} 卷
 - 原文：这条回复不在当前这条路上
 - 英文：The guide's answer couldn't be read. Try again.
-- 英文：The script already has {0} scenes
+- 英文：This volume already has {0} scenes; start the next volume under "Edit script" to add more
+- 英文：A script holds {0} volumes at most
 - 英文：That reply isn't on this way of the story
 - 出现在：让向导写剧本、贴大纲拆幕、问问向导改、就这样走、回到岔路口时
-- 原因：模型的回答里没有能读的剧本（写到一半断了，或者没按格式写）；剧本已经到 120 幕的上限，不能再加；换路时选的那条回复已经不在当前这条路上（比如刚切换了版本）。
-- 解决：点「再试一次」或换一个更强的辅助模型；删掉几幕再加；重新打开路线图再选一次。
+- 原因：模型的回答里没有能读的剧本（写到一半断了，或者没按格式写）；故事所在的这一卷已经有 120 幕，「就这样走」加不进新的一幕；剧本已经有 8 卷，不能再让向导写下一卷；换路时选的那条回复已经不在当前这条路上（比如刚切换了版本）。
+- 解决：点「再试一次」或换一个更强的辅助模型；在「改剧本」的「卷」里点「开下一卷」（见「剧本分卷」），或者删掉这一卷里的几幕再加；已经 8 卷的只能删掉一卷或把内容并进别的卷；重新打开路线图再选一次。
 
 ## 剧情向导没有回答 {#err-story-guide}
 
@@ -751,6 +796,38 @@ CicaTavern 会弹出的报错：原文（中文和英文界面各一行）、什
 - 原因：这个对话开着「联网」，而不少供应商、中转站或模型不支持联网搜索的参数，会直接拒绝整个请求。
 - 解决：点输入框左边的地球图标关掉联网再发；要联网的话换一个支持搜索的供应商或模型。
 
+## 模型只返回了工具调用，插件没有给出正文 {#err-plugin-only-calls}
+
+- 原文：模型只返回了工具调用，插件没有给出正文
+- 英文：The model only returned tool calls, and no plugin made a reply out of them
+- 出现在：开着会改写请求的插件，发出一轮对话时
+- 原因：插件给这一轮加了自己的工具，模型只回了工具调用、没写正文，而插件也没有把它变成回复。
+- 解决：重新生成一次；还是这样，到 设置 → 更多 → 插件 里先关掉这个插件，或者在它那一行改成不允许「改写请求和回复」，再告诉插件作者。
+
+## 错误日志里：插件的请求钩子跳过了 {#err-plugin-transport-skipped}
+
+- 原文：「{0}」出错了，这一次跳过它：{1}
+- 原文：「{0}」超过 {1} 毫秒，被打断了，这一次跳过它
+- 原文：「{0}」返回的东西格式不对，这一次跳过它
+- 原文：这一轮插件钩子合计超过 {0} 毫秒，「{1}」没有调用
+- 原文：请求钩子的脚本不能引用别的模块（{0}）
+- 原文：这个接口不支持模型自己的工具调用，插件给的工具没有用上
+- 原文：这一轮插件钩子的时间用完了，脚本「{0}」没有加载
+- 原文：插件的流式替换让回复变得太长（超过原文 4 倍或 100 万字），这一次没有替换
+- 原文：断流补救之前的错误：{0}
+- 英文："{0}" failed; skipped this time: {1}
+- 英文："{0}" ran over {1} ms and was stopped; skipped this time
+- 英文："{0}" returned something in the wrong shape; skipped this time
+- 英文：This turn's plugin hooks went over {0} ms in all; "{1}" wasn't called
+- 英文：A request hook script can't import other modules ({0})
+- 英文：This API has no tool calling of its own; the plugin's tools weren't used
+- 英文：This turn's time for plugin hooks ran out; the script "{0}" was not loaded
+- 英文：A plugin's stream replacements made the reply too long (over 4 times the original or 1,000,000 characters); nothing was replaced this time
+- 英文：The error before the rescue: {0}
+- 出现在：设置 → 更多 → 错误日志，开着会改写请求的插件时
+- 原因：插件改写请求或回复的那部分出错、太慢（每次 1.5 秒，一轮合计 3 秒，加载脚本也算在里面）、返回的东西不对，或者这个接口用不了插件给的工具；或者插件的替换规则把回复变得太长，这一条就按模型原文显示和保存。「断流补救之前的错误」是回复断掉、插件决定补救时，记下供应商原来的报错（插件本身只知道是哪一类问题）。
+- 解决：不用处理：这一次跳过这个插件，这一轮照常发出、照常保存。总是出现的话，把错误日志里的这几行发给插件作者；不想用它就在 设置 → 更多 → 插件 里关掉。
+
 ## 模型没有返回正文、被审查拦下 {#err-no-text}
 
 - 也叫：空回复、没反应、content_filter、PROHIBITED_CONTENT、SAFETY、RECITATION、审核、破限
@@ -758,12 +835,14 @@ CicaTavern 会弹出的报错：原文（中文和英文界面各一行）、什
 - 原文：{0} 的内容审查拦下了这次请求（{1}）。这是 Gemini 服务端的审查，设置里关不掉，换 API Key 或中转也一样。可以换用别的模型；或者回滚最近几轮、改掉角色卡和预设里可能触发它的内容再试（最常见的是露骨内容里出现了年龄小或看起来年幼的角色）。
 - 原文：{0} 的安全过滤拦下了这次回复（{1}）。可以重试、改写最近的输入，或者换用别的模型。
 - 原文：{0} 认为回复和已有的受版权保护的文字太像，没有给出（{1}）。重试一次，或者换个说法。
+- 原文：{0} 的模型拒绝了这次请求（{1}）。可以重试、改写最近的输入，或者换用别的模型。
 - 英文：{0} returned no text{1}
 - 英文：{0}'s content check blocked this request ({1}). This is Gemini's own check on Google's servers: no setting turns it off, and another API key or relay gets the same answer. Use another model, or roll back the last few turns and change what in the card or preset may trigger it (most often, explicit content with a young or young-looking character).
 - 英文：{0}'s safety filter blocked this reply ({1}). Try again, rephrase the last input, or use another model.
 - 英文：{0} held the reply back as too close to existing copyrighted text ({1}). Try again, or put it another way.
+- 英文：{0}'s model declined this request ({1}). Try again, rephrase the last input, or use another model.
 - 出现在：发出一轮对话时
-- 原因：模型回了空内容。括号里写着 PROHIBITED_CONTENT、SAFETY、content_filter 的，是供应商自己的内容审查拦下了，不是 CicaTavern 的问题，在 CicaTavern 里关不掉；RECITATION 是模型觉得和受版权保护的文字太像。请求里能放宽的审核应用都已经开到最宽（Gemini 的各类安全过滤和 Agent Platform 的破限检测都是关的）；剩下的是供应商服务器那边的检查，比如 Gemini 的 PROHIBITED_CONTENT，谁都关不掉。
+- 原因：模型回了空内容。括号里写着 PROHIBITED_CONTENT、SAFETY、content_filter 的，是供应商自己的内容审查拦下了；refusal 是模型自己拒绝回答（Claude 会这样说），不是 CicaTavern 的问题，在 CicaTavern 里关不掉；RECITATION 是模型觉得和受版权保护的文字太像。请求里能放宽的审核应用都已经开到最宽（Gemini 的各类安全过滤和 Agent Platform 的破限检测都是关的）；剩下的是供应商服务器那边的检查，比如 Gemini 的 PROHIBITED_CONTENT，谁都关不掉。
 - 解决：重试一次；不行就换个模型，或者回滚最近几轮、改掉可能触发审查的内容。Gemini 的 PROHIBITED_CONTENT 换密钥、换中转都一样。
 
 ## 助手查了很多次资料还没有回答 {#err-help-lookups}
@@ -877,9 +956,11 @@ CicaTavern 会弹出的报错：原文（中文和英文界面各一行）、什
 - 也叫：EJS、模板报错、楼层渲染
 - 原文：⚠ {0} 条 EJS 模板出错
 - 原文：回复里的 EJS 模板出错：{0}
+- 原文：发给模型的内容里有 EJS 模板出错：{0}
 - 英文：⚠ {0} EJS template errors
 - 英文：An EJS template in the reply failed: {0}
-- 出现在：回复下方的提示、错误日志里
+- 英文：An EJS template in what was sent to the model failed: {0}
+- 出现在：回复下方或你那条消息下方的提示、错误日志里
 - 原因：角色卡、世界书或正则里写的 EJS 模板（<% %> 这类）运行出错，多是卡作者的模板用到了这里没有的函数或变量。出错的那段不显示，其他照常。
 - 解决：把鼠标放在提示上能看到具体哪里出错。一般不影响剧情；想修的话把报错发给卡作者。
 
@@ -1092,6 +1173,9 @@ CicaTavern 会弹出的报错：原文（中文和英文界面各一行）、什
 - 原文：本地转写服务地址不对：要以 http:// 或 https:// 开头
 - 原文：尺寸要写成「宽x高」，比如 832x1216，每边 {0} 到 {1}：{2}
 - 原文：选了第三方中转，还没填中转站地址
+- 原文：生图接口地址要写成 http:// 或 https:// 开头的网址，写到 /v1 为止
+- 原文：其他设置都存好了，只有这一处没存：{0}
+- 原文：其他设置都存好了，有 {0} 处没存：{1}
 - 英文：{0} URL isn't valid
 - 英文：That model name isn't valid: {0}
 - 英文：That isn't a Gemini model name (for example {0})
@@ -1102,9 +1186,19 @@ CicaTavern 会弹出的报错：原文（中文和英文界面各一行）、什
 - 英文：The local transcription server's address isn't valid: it must start with http:// or https://
 - 英文：Write a size as width x height, such as 832x1216, each side {0} to {1}: {2}
 - 英文：Third-party relay chosen, but no relay address yet
+- 英文：Everything else is saved. Only this one is not: {0}
+- 英文：Everything else is saved; {0} are not: {1}
 - 出现在：设置 → 配图与朗读、语音输入里保存，或者画图前选模型时
-- 原因：填的地址或名字格式不对：地址要以 http:// 或 https:// 开头、中间不能有空格；模型名只能有字母、数字和 . _ - : / @ + 这些符号，不能有空格和中文。「ComfyUI地址不对」「SD WebUI地址不对」「本地语音桥接地址不对」都是这一类。
-- 解决：照括号里的例子改。模型名最好从下拉提示里选，或者点「读取模型」「从接口获取」让它填。自定义尺寸写成 832x1216 这样，每边 256 到 4096。NovelAI 选了「第三方中转」就要填「中转站地址」，不用中转就把「连到」改回「NovelAI 官方」。
+- 原因：填的地址或名字格式不对：地址要以 http:// 或 https:// 开头、中间不能有空格；模型名只能有字母、数字和 . _ - : / @ + 这些符号，不能有空格和中文。「ComfyUI地址不对」「SD WebUI地址不对」「本地语音桥接地址不对」都是这一类。3.1.0 和更早的版本里，一栏不对整页都存不了，哪怕它在别的页、看不见：改朗读设置却报「生图接口地址」，多半是浏览器把保存过的用户名和密码自动填进了配图的「接口地址」和「API Key」；这时窗口常常一打开就显示「有改动还没保存」，而且只有存过密码的那个浏览器（比如客户端用的 Edge）会这样。
+- 解决：3.1.0 以后的版本，其他设置照常保存，窗口会跳到没存的那一栏并写明原因，改好再点一次「保存」。3.1.0 和更早的版本报「生图接口地址」时，到「配图 → 画图方式」选「OpenAI 兼容图片接口」，「供应商」选「手动填地址和 Key」，把「接口地址」和「API Key」清空，再换回原来的选择保存；也可以在浏览器的密码管理里删掉为 127.0.0.1 保存的密码。其他的照括号里的例子改。模型名最好从下拉提示里选，或者点「读取模型」「从接口获取」让它填。自定义尺寸写成 832x1216 这样，每边 256 到 4096。NovelAI 选了「第三方中转」就要填「中转站地址」，不用中转就把「连到」改回「NovelAI 官方」。
+
+## 场景和自选背景没读出来 {#err-vn-scene-list}
+
+- 原文：没能读取场景和自选背景，请重试。
+- 英文：Could not load scenes and your chosen background. Please try again.
+- 出现在：视觉小说模式 → 场景
+- 原因：没能从后台读到这张卡的场景列表，可能是网络中断或后台还没准备好。
+- 解决：确认能连上后台，点「重新读取」或重新打开「场景」。不用重新上传自选背景。
 
 ## 上传的图片太大 {#err-image-too-large}
 
@@ -1174,7 +1268,7 @@ CicaTavern 会弹出的报错：原文（中文和英文界面各一行）、什
 ## 通义千问朗读报错 {#err-qwen-voice}
 
 - 也叫：Qwen TTS、阿里云百炼、InvalidParameter、音色不属于这个模型
-- 原文：（模型名不对，或者音色不属于这个模型：qwen-audio-3.1 的系统音色以 _v3.1 结尾）
+- 原文：（模型名不对，或者音色不属于这个模型：换了模型要换成它自己的音色，qwen-audio-3.1 的系统音色以 _v3.1 结尾）
 - 原文：（「{0}」不是阿里云百炼的地址：要选用「通义千问」模板建的供应商）
 - 原文：还没选通义千问朗读用的供应商：在「配图与朗读 → 朗读来源」里选用「通义千问」模板建的那个
 - 英文：(the model name is wrong, or the voice does not belong to this model: qwen-audio-3.1's system voices end in _v3.1)
@@ -1518,6 +1612,30 @@ CicaTavern 会弹出的报错：原文（中文和英文界面各一行）、什
 - 原因：页面已经是新版本，后台还在跑旧版本的服务。
 - 解决：关掉所有 CicaTavern 窗口（包括手机上打开的），等一分钟让服务退出，再从桌面图标打开；或者在 设置 → 更多 →「退出应用并停止后台服务」后重新打开。
 
+## 看得到界面但角色卡空白，设置也打不开 {#err-boot-modules}
+
+- 也叫：重启后台、启动失败、模块加载失败、Failed to fetch dynamically imported module、HTTP 404
+- 原文：页面没能启动
+- 原文：后台仍在运行旧代码
+- 原文：后台文件有更新，后台还在运行旧代码。
+- 原文：请重新加载。还是不行的话，把应用完全关掉再打开。
+- 原文：无法核对后台版本。若刚更新过程序，请先在电脑上停止旧后台，再重新打开。
+- 原文：无法确认重启结果，请重新加载或从桌面重新打开。
+- 原文：新后台未通过启动检查，原服务仍在运行。请检查代码或启动日志。
+- 原文：后台正在处理任务。请等任务完成后再试。
+- 原文：后台已更换，请重新加载页面。
+- 原文：此端口运行的是另一份安装。请先从原窗口退出后台，或换一个端口。
+- 英文：The page could not start
+- 出现在：刚打开或刷新页面时
+- 原因：首页已经送达，但启动脚本或它依赖的文件没能加载。提示中的 app.js 是入口，真正缺少的可能是下面列出的另一个文件。更新文件后，电脑上的旧后台也可能还在运行。
+- 解决：先检查连接，再点「重新加载」。若刚更新过程序，请保存其他窗口的内容，等生成、导入、备份和同步结束后重启后台。打开手机访问或入站同步时，关窗口不会退出后台。
+
+1. 电脑上如果还能打开设置，用「设置 → 更多 → 退出应用并停止后台服务」，再从桌面打开。
+2. 若提示中有「重启后台」，可以不进设置，点击后再确认。重启会短暂断开所有设备，等新后台启动后此页会自动重新加载。提示忙碌就稍后再试。不要重复点击。
+3. 若提示新后台没有通过启动检查，请保留原服务，检查启动日志。若同一文件始终返回 404，记录文件名和 HTTP 状态，检查安装是否完整；不要删除角色卡、聊天或设置。
+4. 页面顶部只出现一条「后台文件有更新，后台还在运行旧代码。」时，页面照常可用：方便时点「重启后台」，或点「先不管」收起。只有从桌面图标打开时刚好发现后台过期，才会先停在整页提示上，点「继续打开」照常进入。
+5. 安卓和 iPhone 应用自带后台，没有电脑上的后台可重启：先点「重新加载」，还不行就把应用完全关掉再打开。
+
 ## 旧手机打开后点哪里都没反应，或提示页面没能启动 {#err-page-cannot-start}
 
 - 也叫：打开没反应、点不动、点击无响应、白屏、荣耀、华为、旧手机、老手机、WebView 太旧、页面没能启动
@@ -1525,11 +1643,11 @@ CicaTavern 会弹出的报错：原文（中文和英文界面各一行）、什
 - 英文：The page could not start. On Android, update Android System WebView (Chrome 80 or later) and open the app again.
 - 出现在：安卓应用或手机浏览器打开 CicaTavern 时
 - 原因：手机系统自带的网页内核（WebView）太旧。国产手机，尤其没有谷歌服务的华为、荣耀，WebView 常年不更新；2.5.0 及以前在 Chrome 89 以下的内核上读不懂页面的脚本，页面出来了但什么都不响应。
-- 解决：更新到 2.6.0 以后，Chrome 80 以上的内核都能打开。还不行，提示里会写「浏览器内核」的版本：
+- 解决：更新到 2.6.0 以后，Chrome 80 以上的内核都能打开。如果明确提示更新 WebView：
 
 1. 在应用商店搜「Android System WebView」更新（华为、荣耀在「应用市场」搜 WebView）。
 2. 更新后把 CicaTavern 从后台划掉，重新打开。
-3. 还是不行，把提示里的内核版本和第一行的错误发到群里。
+3. 还是不行，请记录手机系统版本和页面报错。若显示缺少某个文件，见「看得到界面但角色卡空白，设置也打不开」。
 
 ## 打开对话时整个页面没反应 {#err-chat-froze}
 
@@ -1626,6 +1744,24 @@ CicaTavern 会弹出的报错：原文（中文和英文界面各一行）、什
 
 ## 多端同步连不上另一台 {#err-sync-unreachable}
 
+- 原文：连接超时。请确认两台设备在同一局域网，再核对同步地址。
+- 英文：Connection timed out. Check that both devices are on the same local network and verify the sync address.
+- 原文：对方拒绝连接。请确认电脑已开启同步，并核对同步端口。
+- 英文：Connection refused. Check that sync is enabled on the computer and verify its sync port.
+- 原文：收到了其他服务的回应。请填写同步端口，不是酒馆网页端口。
+- 英文：A different service replied. Enter the sync port, not the web app port.
+- 原文：对方返回了非预期的 HTTP 状态。请核对同步地址和端口。
+- 英文：Unexpected HTTP status. Check the sync address and port.
+- 原文：对方正在处理另一台设备的配对。请稍后重新打开「添加设备」。
+- 英文：The other device is pairing with another device. Reopen Add device later.
+- 原文：开始配对时连接中断。请在对方重新打开「添加设备」。
+- 英文：Connection interrupted while starting pairing. Reopen Add device on the other device.
+- 原文：已配对，但首次同步没有完成。请在设备列表点「立即同步」，不用重新配对。
+- 英文：Paired, but the first sync did not finish. Choose Sync now in the device list. No need to pair again.
+- 原文：局域网搜索没有完成，请手动填写电脑上的同步地址。
+- 英文：Local discovery did not finish. Enter the sync address shown on the computer.
+- 原文：配对没有完成，请检查同步地址。
+- 英文：Pairing did not finish. Check the sync address.
 - 原文：连不上这个地址：看看地址对不对、那边是不是开着「让别的设备连过来同步」
 - 英文：Can't reach this address: check it, and that “Let other devices connect to sync” is on over there
 - 原文：连不上「{0}」：两台要在同一个局域网，而且那边开着 CicaTavern
@@ -1638,7 +1774,8 @@ CicaTavern 会弹出的报错：原文（中文和英文界面各一行）、什
 
 1. 两台连同一个 WiFi，那台电脑开着 CicaTavern，「让别的设备连过来同步」是打开的。
 2. Windows 防火墙：第一次打开时弹出的提示要选「专用网络」允许；点错了的话到「Windows 安全中心 → 防火墙和网络保护 → 允许应用通过防火墙」里给 CicaTavern（node.exe）勾上专用网络。Mac 在「系统设置 → 网络 → 防火墙」里允许。
-3. 「在局域网里找」找不到时，把那台电脑同步页上写的地址照抄进来，形如 192.168.1.20:8797。
+3. 「在局域网里找」找不到时，把那台电脑同步页上写的地址照抄进来，形如 192.168.1.20:8797。注意这不是浏览器打开酒馆的端口。
+4. 如果已经配对，首次同步没有完成，在设备列表点「立即同步」，不用再输配对码。展开「同步诊断」可以复制阶段、原因和耗时，不包含配对码、设备名称或地址。
 
 ## 配对码不对 {#err-sync-pair-code}
 
@@ -2035,6 +2172,7 @@ CicaTavern 会弹出的报错：原文（中文和英文界面各一行）、什
 - 原文：外观文件不对：{0}
 - 英文：the look file is not right: {0}
 - 原文：配色文件不对：{0}
+- 原文：主题文件不对：{0}
 - 英文：the palette file is not right: {0}
 - 原文：题材包格式不对，或没有可用的设置
 - 英文：the genre pack is malformed or has no usable settings
@@ -2067,6 +2205,20 @@ CicaTavern 会弹出的报错：原文（中文和英文界面各一行）、什
 - 英文：This submission has already been reviewed, so "Withdraw submission" can't take it back. For a listed one, use "Withdraw from Workshop"
 - 原文：这个作品已经有一份投稿在等审核：等它审完，或者先「撤回投稿」再交新的
 - 英文：This item already has a submission waiting for review. Wait for it, or withdraw that submission before sending a new one
+- 原文：{0} 已经撤下，新的没交上去：{1}。填的都还在，再点一次就会重新提交
+- 英文：{0} has been withdrawn, but the new one did not go in: {1}. What you filled in is still here; press again to submit it
+- 原文：{0}。{1} 还在审核，没有动
+- 英文：{0}. {1} is still in review, unchanged
+- 原文：今天投稿的次数用完了（每天 {0} 份）。现在换，{1} 会撤下，新的又交不上去，所以没有动：{2} 小时后再换，或者先「只导出文件」交给站长
+- 英文：Today's submissions are used up ({0} a day). Swapping now would withdraw {1} with nothing able to take its place, so nothing was changed. Swap it in {2} h, or use Export file only and hand that to the owner
+- 原文：mod 是从卡上的改动做出来的，不能选文件更新：改好那张卡，再发布新版本
+- 英文：A mod is made from changes to a card, so it cannot be updated from a file. Change the card, then publish a new version
+- 原文：「{0}」是{1}，「{2}」是{3}：没有动
+- 英文：“{0}” is: {1}. “{2}” is: {3}. Nothing was changed
+- 原文：这张卡会被换掉的素材超过 500MB，留不了备份：没有动。先导出一份留着，或者在卡里删掉用不着的图片
+- 英文：The assets of this card that would be replaced are over 500MB, too big to keep a backup: nothing was changed. Export a copy first, or delete pictures the card doesn't need
+- 原文：读不到这张卡的素材：点「重新读取」再试
+- 英文：Couldn't read this card's assets: tap “Read again” and try once more
 - 原文：这份投稿已经申诉过了，每份只能申诉一次
 - 英文：This submission has been appealed already; each can be appealed once
 - 原文：这份投稿现在不能申诉（状态变了）：刷新「我的发布」看看
@@ -2085,9 +2237,11 @@ CicaTavern 会弹出的报错：原文（中文和英文界面各一行）、什
 - 英文：The file is over 500 MB, more than the official Workshop takes. Make the pictures and music smaller and submit again
 - 原文：文件超过 {0} MB，官方工坊收不了：把图片、音乐压小一点再发
 - 英文：The file is over {0} MB, more than the official Workshop takes. Make the pictures and music smaller and submit again
+- 原文：文件太大：{0} 字节，上限 {1} 字节（20 MiB），超出 {2} 字节
+- 英文：File too large: {0} bytes, limit {1} (20 MiB), over by {2} bytes
 - 出现在：创意工坊 → 我的发布 里提交审核、发布新版本、撤回投稿、从工坊撤回、申诉时
-- 原因：新版本要沿用上次的条目编号，版本号要比上次大。撤回和投稿都要用作者钥匙签名，工坊认的是账号现在登记的那一把：这台设备没有钥匙就撤不了；账号已经有钥匙、这台设备却没有（换了设备没导入）时，提交前会先问要不要换成这台设备的新钥匙；在别的设备上换过钥匙或用新钥匙发布过，这台设备上的旧钥匙就不能再用。「撤回投稿」只对还在等审核的有用；一个作品同时只能有一份投稿在等审核；每份投稿只能申诉一次。
-- 解决：版本号改大，比如 1.0.0 改成 1.0.1；条目名照上次的填。钥匙的问题：在现在用着钥匙的那台设备上「导出钥匙」，到这台设备「导入钥匙」；旧设备已经用不上了，就「换一把钥匙」（或者提交时选「换成新钥匙并提交」），其他设备上的那把从此作废。已经审核过的投稿用「从工坊撤回」。上传过期或等审核的太多，过一阵再交，或者「只导出文件」。文件包和 mod 最大 500 MB（在线提交和「只导出文件」一样），超过了就把图片、音乐压小一点；还在用旧后端时，超过 100 MB 的照提示「只导出文件」。见[改作品和撤回](features.md#workshop-update-withdraw)。
+- 原因：新版本要沿用上次的条目编号，版本号要比上次大。撤回和投稿都要用作者钥匙签名，工坊认的是账号现在登记的那一把：这台设备没有钥匙就撤不了；账号已经有钥匙、这台设备却没有（换了设备没导入）时，提交前会先问要不要换成这台设备的新钥匙；在别的设备上换过钥匙或用新钥匙发布过，这台设备上的旧钥匙就不能再用。「撤回投稿」只对还在等审核的有用；一个作品同时只能有一份投稿在等审核：审核中再交新版时，应用先传好新的，再撤下旧的、交上新的，中间断了会说清楚停在哪一步；每份投稿只能申诉一次。
+- 解决：写着「已经撤下，新的没交上去」时，不用关窗口，再点一次提交；写着「还在审核，没有动」时，旧的照常在审，过一会儿再试。写着「读不到这张卡的素材」时，点素材那里的「重新读取」，读到了再提交。用文件包更新一张卡、会换掉的素材超过 500MB 时，先在卡的「⋯ → 导出」里自己存一份。版本号改大，比如 1.0.0 改成 1.0.1；条目名照上次的填。钥匙的问题：在现在用着钥匙的那台设备上「导出钥匙」，到这台设备「导入钥匙」；旧设备已经用不上了，就「换一把钥匙」（或者提交时选「换成新钥匙并提交」），其他设备上的那把从此作废。已经审核过的投稿用「从工坊撤回」。上传过期或等审核的太多，过一阵再交，或者「只导出文件」。文件包和 mod 最大 500 MB（在线提交和「只导出文件」一样），超过了就把图片、音乐压小一点；还在用旧后端时，超过 100 MB 的照提示「只导出文件」。见[改作品和撤回](features.md#workshop-update-withdraw)。
 
 ## 连不上工坊后端或钥匙导入失败 {#err-workshop-account}
 
@@ -2185,9 +2339,64 @@ CicaTavern 会弹出的报错：原文（中文和英文界面各一行）、什
 - 英文：This plugin was marked as malicious by the workshop and has been switched off
 - 原文：最多装 {0} 个插件，先卸载几个用不着的
 - 英文：At most {0} plugins. Uninstall some you don't use first
-- 出现在：插件运行时（页面下方的提示、错误日志）；设置 → 更多 → 插件 → 从文件安装
-- 原因：插件只能做它清单上写明的事、连写明的地址；它试着做别的，应用会拦下并提示。选的文件不是插件格式时装不上。被工坊标为恶意的插件会被关掉。自己导入的全局脚本要是和插件或插件里的脚本重名，会自动改个名字导入（名字后面加编号），并提示改成了什么。
-- 解决：被拦下的事插件本来就不该做，一般不用管；经常出现说明插件有问题，可以告诉作者或卸载。标为恶意的插件建议卸载。插件太多时先卸载几个。
+- 原文：「{0}」是{1}，不是插件。「{2}」没有动
+- 英文：“{0}” is not a plugin but: {1}. “{2}” was left as it is
+- 原文：换掉的那一版没有留下备份，撤销不了
+- 英文：The replaced version left no backup, so this cannot be undone
+- 原文：「{0}」后来又换过一次，这次撤销不了
+- 英文：“{0}” has been replaced again since, so this cannot be undone
+- 原文：这个插件要 CicaTavern {0} 以上，现在是 {1}：先更新应用
+- 英文：This plugin needs CicaTavern {0} or later, and this is {1}. Update the app first
+- 原文：插件「{0}」没有声明「{1}」，没有读
+- 英文：The plugin “{0}” didn't declare “{1}”, so nothing was read
+- 原文：插件「{0}」一分钟内最多朗读 {1} 次
+- 英文：The plugin “{0}” can read aloud at most {1} times a minute
+- 原文：插件一次最多读 {0} 个字
+- 英文：A plugin can read at most {0} characters at a time
+- 原文：没有允许插件「{0}」用这个朗读服务
+- 英文：The plugin “{0}” isn't allowed to use this voice service
+- 出现在：插件运行时（页面下方的提示、错误日志）；设置 → 更多 → 插件 → 从文件安装、从文件更新，替换后点「撤销」
+- 原因：插件只能做它清单上写明的事、连写明的地址；它试着做别的，应用会拦下并提示。选的文件不是插件格式时装不上。被工坊标为恶意的插件会被关掉。自己导入的全局脚本要是和插件或插件里的脚本重名，会自动改个名字导入（名字后面加编号），并提示改成了什么。「撤销」只管最近一次替换：之后又换过，或者备份文件被删了，就撤销不了。插件文件里写了最低应用版本（`requires.app`），比它旧的应用不装。
+- 解决：被拦下的事插件本来就不该做，一般不用管；经常出现说明插件有问题，可以告诉作者或卸载。标为恶意的插件建议卸载。插件太多时先卸载几个。撤销不了时，拿旧版的插件文件点「从文件更新…」换回去，设置照样留着。要更新版本的插件：到 设置 → 更多 → 更新 把应用更新到它写的版本，或者找作者要一个旧版应用能用的版本。
+## 编辑地图时底图或地点放不进去 {#err-status-map}
+
+- 也叫：地图底图存不上、地图底图读不出来、地点太长
+- 原文：底图没有存上：{0}。地点和位置都还在，可以再点「应用」。
+- 英文：The picture was not saved: {0}. The places and positions are still here; press Apply again.
+- 原文：底图读取失败，先不带图编辑。
+- 英文：The picture could not be read; editing without it for now.
+- 原文：底图：读取失败（{0}）
+- 英文：Picture: could not be read ({0})
+- 原文：读不到这张卡的场景图：{0}
+- 英文：Could not read this card's scenes: {0}
+- 原文：太长放不进（地名最多 40 字，片区最多 16 字）：{0}
+- 英文：Too long (a name up to 40 characters, an area up to 16): {0}
+- 出现在：修改角色卡 → 状态栏 → 调整样式 → 地图，和它的「编辑地图…」窗口
+- 原因：第一条：上传的底图存成这张卡的场景时没成功（后台服务没响应、磁盘满了、这张卡的场景已经有 200 个），冒号后面是具体原因。第二条：选的场景图文件读不出来，多半是文件被删了或坏了。第三、四条：没读到这张卡的场景图清单，多半是后台服务没响应。第五条：粘贴的这几行地名超过 40 字，或者片区超过 16 字。
+- 解决：
+  1. 摆好的地点和位置都还在，不用重来。第一条按冒号后面的原因处理后再点「应用」；暂时不要图就在「底图…」里选「不用图」。
+  2. 第二条：在「底图…」里换一张，或者去「配图与朗读 → 场景」重新画、重新上传那张，回来点「重新读取」。
+  3. 第三、四条：点「重新读取」。还是不行，关掉应用等一分钟再打开。
+  4. 第五条：这几行留在框里，改短后再点「放进地图」。
+
+## 插件的分批数据存不进去 {#err-plugin-storage}
+
+- 也叫：插件存储失败、插件数据坏了、数据与容量
+- 原文：插件的分批数据文件坏了，没有改动它。可以在插件的「数据与容量」里清空分批数据（坏文件会改名留在原处）
+- 英文：This plugin's batch data file is damaged and was left unchanged. You can clear the batch data under the plugin's Data and storage (the damaged file is renamed and kept in place)
+- 原文：插件数据已变，请重新读取后再试
+- 英文：Plugin data changed. Read again and retry.
+- 原文：插件存储已超限：需要 {0}，上限 {1}。请先删除数据或在插件管理里扩容
+- 英文：Plugin storage needs {0} units; limit {1}. Delete data or increase storage in plugin settings.
+- 原文：插件当前不可用
+- 英文：Plugin unavailable
+- 原文：插件不可用或对话已切换，请重新打开
+- 英文：Plugin unavailable or chat changed. Reopen it.
+- 原文：插件存储请求无效或过大，请分批操作
+- 英文：Invalid or oversized plugin storage request. Use smaller batches.
+- 出现在：插件按对话分批存数据时（插件自己的提示、错误日志）；设置 → 更多 → 插件 → 某个插件的「数据与容量」
+- 原因：第一条：这个插件的分批数据文件读不出来（被杀毒软件长时间占着，或者内容坏了）。这时只有分批数据存不了，插件平时存的那份（localStorage）照常。第二条：另一个窗口或设备刚改过这个插件的数据，插件拿着的是旧的。第三条：存的数据加起来超过了这个插件的容量。第四、五条：插件已经关掉或卸载，或者存的时候对话已经切走了。第六条：插件一次存得太多，或者请求的格式不对。
+- 解决：第一条到插件的「数据与容量」里点「清空分批数据」：坏文件改名后留在原来的文件夹里，插件从空的重新开始。第二条插件重新读一次就好，一般插件会自己处理。第三条在「数据与容量」里删掉不要的数据，或者按插件的说明扩容。第四、五条重新打开对话或插件。第六条是插件的问题，可以告诉作者。分批数据只在这台设备上，不随多端同步；恢复备份时，对话已经不在的那些行不会恢复。
 
 ## 作品还没打包（@file） {#err-file-ref-unpacked}
 
@@ -2258,17 +2467,84 @@ CicaTavern 会弹出的报错：原文（中文和英文界面各一行）、什
 - 原因：每个工坊账号每天（按协调世界时，也就是北京时间早上 8 点换天）最多举报 5 个不同的作品；再报今天或以前报过的作品不算新的一次。举报原因是必选的。
 - 解决：先在小窗里选一个原因再提交；满 5 个就等第二天。同一个作品想补充说明，直接再报一次，会换成新写的说明。
 
-## 配色、外观或题材包读不进来 {#err-shared-styles}
+## 提交更新没交上去 {#err-workshop-proposal}
+
+- 原文：作者还没为现在这一版登记贡献者：等作者发布下一版之后才能提交
+- 英文：the contributors of the current version aren't registered yet: you can hand in an update once the author publishes the next version
+- 原文：只有作者在「贡献者」里写了你的工坊短名，你才能提交更新
+- 英文：you can hand in updates only if the author lists your workshop handle among the Contributors
+- 原文：你已经有 2 份提交在等作者处理：等作者处理，或者撤回一份再交
+- 英文：you already have 2 updates waiting for the author: wait for the author, or withdraw one first
+- 原文：这个作品还没在官方工坊上架，不能提交更新
+- 英文：this work isn't up in the official workshop yet, so updates can't be handed in
+- 原文：这个作品还没在官方工坊上架，不能提交更新。
+- 英文：This work isn't up in the official workshop yet, so updates can't be handed in.
+- 原文：作者已经发布了 {0}：先更新到新版，在新版上重新改
+- 英文：the author has published {0}: update to it and make your changes again on the new version
+- 原文：新版本号不对，或者和现在的版本一样
+- 英文：the new version number is invalid, or the same as the current one
+- 原文：文件太大：先导入到本机，再从上面的列表里选
+- 英文：The file is too large: import it here first, then pick it from the list above
+- 出现在：工坊里作品详情的「共同更新」，以及「提交更新…」小窗点「提交给作者」时
+- 原因：只有作者在「贡献者」里写了工坊短名的人能提交；作者发布一版时，工坊才登记这一版的贡献者，所以作者刚加上你、还没发下一版时也交不了。同一个作品最多 2 份在等。交的版本要基于现在上架的那一版，新版本号要更大、没用过。选文件一次最多 25 MB。
+- 解决：请作者把你的工坊短名写进「贡献者」并发布下一版；作者发了新版本，就先更新到新版、在新版上重新改；版本号写比现在大的；文件太大就先导入到本机，再在小窗的「本机的作品」里选它。
+
+## 更新提交处理不了 {#err-workshop-proposal-handle}
+
+- 原文：找不到这份更新提交：刷新「我的发布」再试
+- 英文：this update can't be found: refresh My publications and try again
+- 原文：这份提交已经处理过了（采纳、婉拒、过时或撤回）：刷新看看
+- 英文：this update has already ended (adopted, declined, outdated or withdrawn): refresh to see
+- 原文：这份更新提交已经结束（撤回或过时了），不能再采纳：照常发布就是作者自己的新版本
+- 英文：this update has ended (withdrawn or outdated) and can't be adopted anymore: publishing now makes it your own new version
+- 原文：官方工坊里找不到这个作品（可能还没刷新到）
+- 英文：this work isn't in the official workshop (maybe not refreshed yet)
+- 原文：读不出其中一个文件，不能逐行对照：装到本机看看
+- 英文：one of the files can't be read, so they can't be compared line by line: install it here to look
+- 原文：这种文件不能逐行对照：装到本机看看
+- 英文：this kind of file can't be compared line by line: install it here to look
+- 原文：太长了，不能逐行对照：装到本机看看
+- 英文：Too long to compare line by line: install it here to look
+- 出现在：工坊 → 我的发布 → 更新提交，点「看改了什么」「装到本机看看」「采纳并发布…」，或者发布采纳的版本时
+- 原因：对方刚撤回、你先发了新版本让它过时了，或者在别的设备上已经处理过；看差异和装到本机要从官方工坊取现在上架的版本，工坊目录还没刷新时找不到；文件读不出来或太长时不逐行对照。
+- 解决：关掉工坊再打开，刷新「我的发布」；找不到作品就先在「浏览」里刷新一下工坊；不能逐行对照的，点「装到本机看看」自己看。提交已经结束的，照常发布就是你自己的新版本，不会标「已采纳」。
+
+## 配色、主题、外观或题材包读不进来 {#err-shared-styles}
 
 - 原文：题材包格式不对，或没有可用的设置。
 - 英文：The genre pack is malformed or has no usable settings.
 - 原文：配色的背景图太大（最多 12MB）
 - 英文：The palette's backdrop is too large (12 MB at most)
+- 原文：主题里的图「{0}」太大（最多 {1} MB）
+- 英文：The theme’s picture “{0}” is too large (at most {1} MB)
+- 原文：主题里的图加起来太大（最多 {0} MB）
+- 英文：The theme’s pictures are too large together (at most {0} MB)
 - 原文：没能读到我的题材包，可以关掉这个窗口再打开。
 - 英文：Couldn't read your genre packs. Close this window and open it again.
-- 出现在：主题 → 我的配色、定制外观 → 外观库、游戏规则 → 题材包里「从文件读进来」，或从工坊安装这几种时
-- 原因：文件不是 CicaTavern 导出的配色、状态栏外观或题材包，或者里面没有能用的内容（配色要浅色深色各 12 个颜色，外观要有样式，题材包至少要有一样设置）；配色带的背景图超过 12 MB。读不到我的题材包，多半是刚更新完、后台还没准备好。
+- 出现在：主题 → 我的配色、主题 → 我的主题、定制外观 → 外观库、游戏规则 → 题材包里「从文件读进来」，或从工坊安装这几种时
+- 原因：文件不是 CicaTavern 导出的配色、主题、状态栏外观或题材包，或者里面没有能用的内容（配色要浅色深色各 12 个颜色，主题要有「界面」或「视觉小说」里的一样，外观要有样式，题材包至少要有一样设置）；配色带的背景图超过 12 MB；主题的背景图每张最大 5 MB，边框图每张最大 1 MB，加起来最大 14 MB。读不到我的题材包，多半是刚更新完、后台还没准备好。
 - 解决：用对方从 CicaTavern 里「导出」的文件；背景图先缩小再存进配色；读不到题材包就关掉规则窗口再打开。
+
+## agent 连不上主题，或截不了图 {#err-theme-agent}
+
+- 也叫：agent 连接失败、agent 改不了主题、连接断开了、截图失败
+- 原文：口令不对，或者玩家已经断开了连接
+- 英文：The token is wrong, or the player has disconnected
+- 原文：连接已经断开
+- 英文：The connection is closed
+- 原文：只能由这台电脑上的 agent 连接
+- 英文：Only an agent on this computer can connect
+- 原文：这个平台上不能连接 agent
+- 英文：Agents cannot be connected on this platform
+- 原文：主题编辑器的窗口没有回应：请玩家看看窗口是不是还开着
+- 英文：The theme window is not answering: ask the player whether it is still open
+- 原文：截图没有等到：请玩家把主题编辑器的窗口切到前面，再试一次
+- 英文：The picture did not come: ask the player to bring the theme window to the front, then try again
+- 原文：没能截图：{0}
+- 英文：The picture could not be taken: {0}
+- 出现在：agent 改主题时的回答里
+- 原因：口令只在这一次连接里有用：点了「断开」、关了主题编辑器的窗口、又重新连了一次或重启了应用，旧口令就失效。截图是编辑器的窗口画的，窗口关了或被系统暂停就画不出来。agent 装在别的电脑上、或在浏览器里运行的，也连不上；安卓应用里没有这个功能。
+- 解决：在做一套主题的窗口里重新点「连接 agent…」，把新的连接说明复制给 agent。截不了图时把那个窗口切到前面再让它试。见[让 agent 来改主题](features.md#theme-agent)。
 
 ## 装好了但没挂到卡上 {#err-workshop-attach}
 

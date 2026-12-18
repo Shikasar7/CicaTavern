@@ -10,13 +10,13 @@
 import YAML from 'yaml'
 // Old MVU values are [value, "description"]; reads and writes target the value slot.
 import { isDescribed, splitPath, UPDATE_BLOCK, writablePath } from '../web/shared/vars.js'
-import { CHOICES_BLOCK, SELF_CHECK_BLOCK, TIME_BOX_BLOCK } from '../web/shared/basic.js'
+import { CHOICES_BLOCK, SELF_CHECK_BLOCK, TIME_BOX_BLOCK, foldReasoning, reasoningRegex } from '../web/shared/basic.js'
 import { FOLD_TAG } from '../web/shared/vn.js'
 
 const HIDDEN_BLOCKS = [
   // Reasoning in its own tag (<thinking>, <思考>…): folded on the page, not story for summaries or pictures. First, so
   // an update or choices block the thinking only names (「结尾输出 <UpdateVariable>」) takes no story with it.
-  new RegExp(`<(${FOLD_TAG})>[\\s\\S]*?</\\1>`, 'gi'),
+  reasoningRegex([], { open: false }),
   UPDATE_BLOCK,
   /<StatusPlaceHolderImpl\s*\/>/gi,
   /<CreationPage\s*\/>/gi,
@@ -42,8 +42,11 @@ export function withoutOpenEnd(text) {
 }
 
 /** Reply text as shown to the player when the card has no display regex: bookkeeping removed. */
-export function displayText(text) {
+/** @param reasoningTags - the reply's own thinking tags (a preset's custom reasoning format, plans/58), besides FOLD_TAG's. */
+export function displayText(text, reasoningTags = []) {
   let out = String(text ?? '')
+  // A reply's own tags by their nesting, and one never closed to the end (shared/basic.js reasoningSpans, as the page folds them).
+  if (reasoningTags?.length) out = foldReasoning(out, reasoningTags, () => '', { open: true, builtin: false })
   for (const re of HIDDEN_BLOCKS) out = out.replace(re, '')
   return out.replace(/\n{3,}/g, '\n\n').trim()
 }
@@ -300,7 +303,7 @@ const isPlainObject = value => value !== null && typeof value === 'object' && !A
  * no `stat_data` prefix to drop and no old-MVU value slot, since the paths come
  * from the state itself.
  */
-export function applyWrites(state, writes) {
+export function applyWrites(state, writes, resolveReplacement = null) {
   if (!Array.isArray(writes) || !writes.length) return state ?? {}
   let next = structuredClone(state ?? {})
   for (const write of writes) {
@@ -316,7 +319,8 @@ export function applyWrites(state, writes) {
       const parent = readRaw(next, keys.slice(0, -1))
       if (parent !== null && typeof parent === 'object') delete parent[last]
     } else if (write.op === 'replace') {
-      parentOf(next, keys)[last] = structuredClone(write.value)
+      const value = resolveReplacement ? resolveReplacement(write, next, keys) : write.value
+      parentOf(next, keys)[last] = structuredClone(value)
     }
   }
   return next
@@ -647,7 +651,7 @@ function removePath(object, keys) {
 
 /** Parse a comma-separated list of JS literals (strings, numbers, bools, null, arrays, objects). */
 export function parseArgs(source) {
-  const p = { src: source.replace(/\/\/[^\n]*/g, ''), pos: 0 }
+  const p = { src: withoutComments(source), pos: 0 }
   const values = []
   skip(p)
   while (p.pos < p.src.length) {
@@ -657,7 +661,31 @@ export function parseArgs(source) {
     p.pos++
     skip(p)
   }
+  // Something after the last value that is not one (`_.set('a', 20 x)`): the call is not read, and 这轮变量没更新上
+  // says so, rather than the value before it being taken as all there was.
+  if (p.pos < p.src.length) throw new Error(`unexpected text at ${p.pos}`)
   return values
+}
+
+/** `//` comments to the end of their line taken out, those inside a string ('https://…') left in it. */
+function withoutComments(source) {
+  let out = ''
+  let quote = ''
+  for (let i = 0; i < source.length; i++) {
+    const ch = source[i]
+    if (quote) {
+      out += ch
+      if (ch === '\\' && i + 1 < source.length) out += source[++i]
+      else if (ch === quote) quote = ''
+    } else if (ch === '/' && source[i + 1] === '/') {
+      while (i < source.length && source[i] !== '\n') i++
+      if (i < source.length) out += '\n'
+    } else {
+      if (ch === '"' || ch === "'" || ch === '`') quote = ch
+      out += ch
+    }
+  }
+  return out
 }
 
 function skip(p) {
@@ -678,14 +706,57 @@ function parseValue(p) {
       return [key, parseValue(p)]
     }, {}, (acc, [k, v]) => { acc[k] = v })
   }
-  const word = /^(-?\d+(?:\.\d+)?(?:e[+-]?\d+)?|true|false|null|undefined)/i.exec(p.src.slice(p.pos))
-  if (!word) throw new Error(`unexpected token at ${p.pos}`)
-  p.pos += word[0].length
-  const w = word[0].toLowerCase()
-  if (w === 'true') return true
-  if (w === 'false') return false
-  if (w === 'null' || w === 'undefined') return null
-  return Number(word[0])
+  const word = /^(true|false|null|undefined)\b/i.exec(p.src.slice(p.pos))
+  if (word) {
+    p.pos += word[0].length
+    const w = word[0].toLowerCase()
+    return w === 'true' ? true : w === 'false' ? false : null
+  }
+  // A number, or sums of numbers as models write them (`20 + 3`, `(10 - 2) * 1.5`).
+  if (/[-+(\d.]/.test(ch ?? '')) return parseSum(p)
+  throw new Error(`unexpected token at ${p.pos}`)
+}
+
+function parseSum(p) {
+  let value = parseProduct(p)
+  for (skip(p); p.src[p.pos] === '+' || p.src[p.pos] === '-'; skip(p)) {
+    const op = p.src[p.pos++]
+    const right = parseProduct(p)
+    value = op === '+' ? value + right : value - right
+  }
+  return value
+}
+
+function parseProduct(p) {
+  let value = parseFactor(p)
+  for (skip(p); p.src[p.pos] === '*' || p.src[p.pos] === '/' || p.src[p.pos] === '%'; skip(p)) {
+    const op = p.src[p.pos++]
+    const right = parseFactor(p)
+    value = op === '*' ? value * right : op === '/' ? value / right : value % right
+  }
+  if (!Number.isFinite(value)) throw new Error('not a number')
+  return value
+}
+
+function parseFactor(p) {
+  skip(p)
+  const ch = p.src[p.pos]
+  if (ch === '-' || ch === '+') {
+    p.pos++
+    const value = parseFactor(p)
+    return ch === '-' ? -value : value
+  }
+  if (ch === '(') {
+    p.pos++
+    const value = parseSum(p)
+    skip(p)
+    if (p.src[p.pos++] !== ')') throw new Error('expected )')
+    return value
+  }
+  const number = /^(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?/i.exec(p.src.slice(p.pos))
+  if (!number) throw new Error(`unexpected token at ${p.pos}`)
+  p.pos += number[0].length
+  return Number(number[0])
 }
 
 function parseList(p, close, item, acc, add) {

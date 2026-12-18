@@ -9,14 +9,14 @@ import { CARD_FORMAT, importOwnCard, normalizeCard, unwrapWorkspace } from '../c
 import { stylesInFile } from '../../web/shared/personas.js'
 import { PRESET_FORMAT } from '../presets.mjs'
 import { HTML_LIKE } from '../../web/shared/regex.js'
-import { scriptKind } from '../helper-scripts.mjs'
+import { registersTransport, scriptKind } from '../helper-scripts.mjs'
 import { SLASH_INPUT, SLASH_NEEDS, SLASH_SENDS } from '../../web/shared/th-api.js'
+import { ABILITIES, abilityFor } from '../../web/shared/abilities.js'
 
-/** The abilities, in the order the page lists them (web/workshop.js USES). */
-// The last two are a plugin's own places on the page (plans/19 第八节 5): a panel in the right column, a page in 设置.
-export const ABILITIES = Object.freeze(['vars', 'messages', 'book', 'preset', 'inject', 'audio', 'buttons', 'send', 'model', 'net', 'remote', 'panel', 'settings'])
-/** The ones asked for on use (frame-permissions), whose grants reset when an update brings them anew. */
-export const ASKED = Object.freeze(['send', 'model', 'net'])
+// The abilities, what each is and in the order the page lists them: web/shared/abilities.js (plans/55). The last two
+// are a plugin's own places on the page (plans/19 第八节 5): a panel in the right column, a page in 设置. `transport`
+// (plans/53): a plugin's request hooks, changing what goes to the model and what comes back. Only a plugin's.
+export { ABILITIES, ASKED, REASONED, REASK_ON_UPGRADE } from '../../web/shared/abilities.js'
 
 // ─── Slash commands (STscript) ───
 // Read only where they run (the reviewer's 第 3、4 条 on 5233e11): the text handed to triggerSlash, triggerSlashWithResult,
@@ -157,8 +157,8 @@ const SIGNS = {
   messages: /\b(getChatMessages|setChatMessages?|deleteChatMessages|createChatMessages|rotateChatMessages|refreshOneMessage|formatAsDisplayedMessage|getLastMessageId)\b/,
   book: /\b((?:get|set|create|replace|update|delete)Lorebook\w*|(?:get|create|createOrReplace|replace|update|delete)Worldbook\w*|getCharWorldbookNames|rebindCharWorldbooks|replaceTavernRegexes|updateTavernRegexesWith|getTavernRegexes|formatAsTavernRegexedString)\b/,
   preset: /\b(loadPreset|createPreset|createOrReplacePreset|replacePreset|updatePresetWith|setPreset|deletePreset|renamePreset)\b/,
-  inject: /\b(injectPrompts|uninjectPrompts|setExtensionPrompt)\b/,
-  audio: /\bnew\s+Audio\b|<audio\b|\bAudioContext\b|\b(playAudio|pauseAudio|replaceAudioList|appendAudioList|setAudioSettings|getAudioList|getAudioSettings|getCurrentAudio|audioPlay|audioImport|audioSelect|audioEnable)\b/,
+  inject: /\b(injectPrompts|uninjectPrompts|setExtensionPrompt|(?:un)?registerMacroLike)\b/,
+  audio: /\bnew\s+Audio\b|<audio\b|\bAudioContext\b|\bCicaTavern\s*(?:\?\.|\.)\s*voice\s*(?:\?\.|\.)\s*(?:speak|stop)\b|\b(playAudio|pauseAudio|replaceAudioList|appendAudioList|setAudioSettings|getAudioList|getAudioSettings|getCurrentAudio|audioPlay|audioImport|audioSelect|audioEnable)\b/,
   buttons: /\b(replaceScriptButtons|appendInexistentScriptButtons|getScriptButtons|getButtonEvent|eventOnButton|updateScriptButtonsWith)\b/,
   send: /\bSillyTavern\s*\.\s*(sendMessage|generate)\b|\b(sendMessage|createChatMessages)\s*\([^)]*refresh/,
   model: /\b(generate|generateRaw|generateText|SillyTavern\.generateQuietPrompt)\s*\(/,
@@ -169,6 +169,8 @@ const SIGNS = {
   // for them counts too.
   panel: /\bCicaTavern\s*\.\s*panel\b/,
   settings: /\bCicaTavern\s*\.\s*settingsPage\b/,
+  // What the app keeps of a story (plans/56): CicaTavern.context, .memory, .vn, and hearing the app read aloud.
+  system: /\bCicaTavern\s*(?:\?\.|\.)\s*(?:context|memory|vn)\b|\bCicaTavern\s*(?:\?\.|\.)\s*voice\s*(?:\?\.|\.)\s*onSpeak\b/,
 }
 
 // Code loaded by address (<script src>, import, $.getScript). The usual libraries and style sheets are not a card's own
@@ -472,16 +474,20 @@ export function scanCard(raw) {
 }
 
 /** What pieces of code ([{ where, name, code }]) can do, as scanCard says of a card's; null for none. */
-export function scanPieces(pieces, { card = false } = {}) {
+/** @param plugin - a plugin's pieces: only a plugin's code may have `transport` (a card's or preset's same call is not one). */
+export function scanPieces(pieces, { card = false, plugin = false } = {}) {
   if (!pieces.length) return null
   const all = pieces.map(piece => piece.code).join('\n')
   // Calls by a name in brackets read by the name; the STscript the code runs read for its commands.
   const plain = all.replace(BRACKET_NAME, '.$2')
   const slashTexts = scriptTexts(plain)
   const signed = code => code === 'remote' ? loadsRemoteCode(all)
-    : SIGNS[code].test(plain) || Boolean(SLASH_SIGNS[code] && slashTexts.some(text => SLASH_SIGNS[code].test(text))) || (code === 'send' && clicksSend(plain))
+    : code === 'transport' ? pieces.some(piece => piece.where === 'script' && registersTransport(piece.code))
+    : Boolean(SIGNS[code]?.test(plain)) || Boolean(SLASH_SIGNS[code] && slashTexts.some(text => SLASH_SIGNS[code].test(text))) || (code === 'send' && clicksSend(plain))
   const writesInput = (writesInputBox(plain) || slashTexts.some(text => INPUT_SLASH.test(text))) && !signed('send')
-  const uses = ABILITIES.filter(code => (card || code !== 'preset') && (signed(code) || (code === 'messages' && writesInput)))
+  // An ability only a card's (or a plugin's) code has is not one of other code's, however it reads.
+  const kind = card ? 'card' : plugin ? 'plugin' : 'preset'
+  const uses = ABILITIES.filter(code => abilityFor(code, kind) && (signed(code) || (code === 'messages' && writesInput)))
   // Every host named counts as one it may connect to: the frame is let reach those (CSP), no others.
   const hosts = hostsIn(all)
   const scripts = pieces.filter(piece => piece.where === 'script')
@@ -489,7 +495,8 @@ export function scanPieces(pieces, { card = false } = {}) {
   // events and leaves the page alone, and is no MVU, no schema and no loader). Listening to an event is not that: a
   // scoreboard listening to messages runs on the page (the plugin guide's finding); a registerMvuSchema or a short loader
   // does not run there either (the reviewer's 第 7 条, 2026-12-06).
-  const server = scripts.filter(piece => scriptKind(piece.name, piece.code) === 'hooks').length
+  // A plugin's request hooks (kind 'transport') run on the server too; a card's or preset's run nowhere.
+  const server = scripts.filter(piece => scriptKind(piece.name, piece.code) === 'hooks' || (plugin && scriptKind(piece.name, piece.code) === 'transport')).length
   return {
     count: pieces.length,
     server,

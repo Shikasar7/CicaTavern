@@ -1,6 +1,7 @@
 // 设置 → 更多 → 使用空间 (server/storage.mjs): how much room the data folder takes, by card (its own pictures and
 // music) and by chat (the chat and its 配图), biggest first, then what belongs to no card. Only shows: deleting goes
-// where each thing is (the chat list, 图库). web/app.js loads this file when the window is first opened.
+// where each thing is (the chat list, 图库). One thing is done here: the chats of a deleted card, which no list shows,
+// go under another card (接过去). web/app.js loads this file when the window is first opened.
 import { t } from '/i18n.js'
 
 let dialog = null
@@ -24,9 +25,9 @@ const OTHER_NAMES = () => ({
 })
 
 /**
- * @param deps - { api, el, guard, openChat(cardId, chatId): shows that chat (the window closes first) }
+ * @param deps - { api, el, guard, toast, openChat(cardId, chatId): shows that chat (the window closes first) }
  */
-export async function openStorage({ api, el, guard, openChat }) {
+export async function openStorage({ api, el, guard, toast, openChat }) {
   dialog = dialog ?? document.body.appendChild(el('dialog', { class: 'dialog wide storage', 'aria-label': t`使用空间` }))
   const body = el('div', { class: 'storage-body' }, [el('p', { class: 'muted', text: t`正在统计…` })])
   dialog.replaceChildren(el('form', { method: 'dialog' }, [
@@ -38,7 +39,12 @@ export async function openStorage({ api, el, guard, openChat }) {
     el('div', { class: 'row end' }, [el('button', { class: 'btn', value: 'cancel', text: t`关闭` })]),
   ]))
   if (!dialog.open) dialog.showModal()
+  await show({ api, el, guard, toast, openChat }, body)
+}
 
+/** The sizes, counted anew into `body`; `opened`: the cards whose rows start open. */
+async function show(deps, body, opened = []) {
+  const { api, el, guard, toast, openChat } = deps
   const { root, total, cards, others } = await api('/api/storage')
   const biggest = Math.max(1, ...cards.map(card => card.bytes), ...others.map(item => item.bytes))
   const parts = PART_NAMES()
@@ -47,14 +53,56 @@ export async function openStorage({ api, el, guard, openChat }) {
   const bar = (bytes, of = biggest) => el('span', { class: 'storage-bar', 'aria-hidden': 'true' }, [el('i', { style: `width: ${Math.max(1, Math.round((bytes / of) * 100))}%` })])
   const line = (name, bytes, of, extra = []) => el('div', { class: 'storage-line' }, [el('span', { class: 'storage-name', text: name }), bar(bytes, of), el('span', { class: 'storage-size', text: sizeText(bytes) }), ...extra])
 
-  const cardName = card => (card.direct ? t`直连对话` : card.gone ? t`（已删除的卡）` : card.name || card.id)
+  const cardName = card => (card.direct ? t`直连对话` : card.gone ? (card.name ? t`${card.name}（已删除的卡）` : t`（已删除的卡）`) : card.name || card.id)
+
+  // 接过去: a deleted card's chats under another card. The one of the same name is picked to begin with (the card
+  // brought in again); another asks first, as it cannot be taken back here.
+  const targets = cards.filter(card => !card.gone && !card.direct).sort((a, b) => (a.name || a.id).localeCompare(b.name || b.id, 'zh'))
+  function reattaching(card) {
+    const chats = card.chats.filter(chat => !chat.trial)
+    if (!card.gone || !chats.length) return null
+    if (!targets.length) return { panel: el('p', { class: 'muted small', text: t`卡删掉后，这些对话在对话列表里看不到了。先导入一张角色卡，再回到这里把它们接过去，就能接着玩。` }) }
+    const same = targets.find(target => target.name === card.name)
+    const select = el('select', { 'aria-label': t`接到哪张卡` }, [
+      same ? null : el('option', { value: '', text: t`选一张卡…` }),
+      ...targets.map(target => el('option', { value: target.id, text: target.name || target.id, selected: target === same })),
+    ])
+    let moving = false
+    const move = guard(async list => {
+      if (moving) return
+      const target = targets.find(one => one.id === select.value)
+      if (!target) return select.focus()
+      if (target.name !== card.name && !confirm(t`「${target.name || target.id}」和这些对话原来的卡「${card.name || t`未命名`}」名字不一样。接过去以后，世界书、状态栏这些都按新卡来，而且不能再换到别的卡上。确定接过去吗？`)) return
+      let moved = 0
+      moving = true
+      try {
+        for (const chat of list) {
+          await api(`/api/chats/${chat.id}/reattach`, { method: 'POST', body: { cardId: target.id } })
+          moved++
+        }
+      } finally {
+        moving = false
+        // Part of them moved before one failed: what is shown is what is there now.
+        if (moved) await show(deps, body, [target.id, card.id])
+      }
+      toast(t`${moved} 段对话接到「${target.name || target.id}」了，可以接着玩`)
+    })
+    const all = el('button', { type: 'button', class: 'btn small', text: chats.length > 1 ? t`全部接过去（${chats.length} 段）` : t`接过去`, onclick: () => move(chats) })
+    const panel = el('div', { class: 'storage-reattach' }, [
+      el('p', { class: 'muted small', text: t`卡删掉后，这些对话在对话列表里看不到了。选一张卡接过去，就能接着玩。原来那张卡重新导入后，这里会自动选中它。` }),
+      el('div', { class: 'row' }, [select, all]),
+    ])
+    const one = chat => (chat.trial || chats.length < 2 ? null : el('button', { type: 'button', class: 'btn ghost small', text: t`接过去`, 'aria-label': t`把「${chat.title || t`未命名对话`}」接过去`, onclick: () => move([chat]) }))
+    return { panel, one }
+  }
   const cardRows = cards.map(card => {
     const chatBytes = card.chats.reduce((sum, chat) => sum + chat.bytes, 0)
     const own = [[t`卡本身（设定、头像、世界书）`, card.own], ...Object.entries(card.parts).map(([part, bytes]) => [parts[part] ?? part, bytes])]
       .filter(([, bytes]) => bytes)
       .sort((a, b) => b[1] - a[1])
+    const reattach = reattaching(card)
     const chats = card.chats.map(chat => {
-      const open = card.gone ? null : el('button', { type: 'button', class: 'btn ghost small', text: t`打开`, 'aria-label': t`打开「${chat.title || t`未命名对话`}」`, onclick: guard(async () => {
+      const open = card.gone ? reattach?.one?.(chat) : el('button', { type: 'button', class: 'btn ghost small', text: t`打开`, 'aria-label': t`打开「${chat.title || t`未命名对话`}」`, onclick: guard(async () => {
         dialog.close()
         await openChat(card.id, chat.id)
       }) })
@@ -64,9 +112,10 @@ export async function openStorage({ api, el, guard, openChat }) {
         el('span', { class: 'muted small storage-note', text: [chat.trial ? t`试玩` : '', chat.turns ? t`${chat.turns} 轮` : '', detail].filter(Boolean).join(' · ') }),
       ])
     })
-    return el('details', { class: 'storage-card' }, [
+    return el('details', { class: 'storage-card', open: opened.includes(card.id) }, [
       el('summary', {}, [line(cardName(card), card.bytes), el('span', { class: 'muted small storage-note', text: card.chats.length ? t`${card.chats.length} 段对话，共 ${sizeText(chatBytes)}` : t`没有对话` })]),
       el('div', { class: 'storage-inner' }, [
+        reattach?.panel,
         own.length ? el('div', { class: 'storage-group' }, [el('h4', { text: t`卡的文件` }), ...own.map(([name, bytes]) => line(name, bytes, card.bytes))]) : null,
         chats.length ? el('div', { class: 'storage-group' }, [el('h4', { text: t`对话（大的在前）` }), ...chats]) : null,
       ]),

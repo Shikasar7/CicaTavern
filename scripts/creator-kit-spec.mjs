@@ -4,6 +4,8 @@
 //   spec/checks.md                                   the codes the checks give (server/workshop/checks.mjs CHECK_CODES)
 //   api/tavern-helper.md                             Tavern Helper as the app has it (web/shared/th-api.js)
 //   api/cicatavern.md                                the CicaTavern object (the @api lines in web/compat.js)
+//   api/ejs.md                                       what an EJS template can call (server/template.mjs's sandbox)
+//   knowledge/README.md                              the knowledge pages' table of contents (scripts/creator-kit-kb.mjs)
 //   skills/claude-code/cicatavern-workshop/SKILL.md, skills/codex/AGENTS.snippet.md
 // Every page says it is generated and from what; the hand-written pages (README, AGENTS.md, tutorial/) link to them.
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
@@ -11,15 +13,19 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { FIELDS, LIMITS, rowsOf, schemaOf, WORKSHOP_SINCE } from '../server/workshop/fields.mjs'
 import { CHECK_CODES } from '../server/workshop/checks.mjs'
-import { ABILITIES } from '../server/workshop/scan.mjs'
-import { FRAME_OP_NEEDS, IFRAME_EVENTS, MISSING, MVU_EVENTS, SANDBOX_NEEDS, SLASH_INPUT, SLASH_NEEDS, SLASH_SENDS, TAVERN_EVENTS, TH_FUNCTIONS } from '../web/shared/th-api.js'
+import { ABILITY_TABLE, REASONED } from '../web/shared/abilities.js'
+import { apiLines } from '../web/shared/api-lines.js'
+import { SCHEMA_BASE } from '../web/shared/kit-links.js'
+import { initTemplates, MEMORY_LIMIT, MESSAGE_CHARS, renderTemplate, TIME_LIMIT_MS } from '../server/template.mjs'
+import { indexPage as knowledgeIndex, readPages } from './creator-kit-kb.mjs'
+import { PRICE_SPAN, TUNE } from '../web/shared/sim/tune.js'
+import { EVENT_FIRES, FRAME_OP_NEEDS, IFRAME_EVENTS, MISSING, NOT_FIRED, MVU_EVENTS, SANDBOX_NEEDS, SLASH_INPUT, SLASH_NEEDS, SLASH_SENDS, TAVERN_EVENTS, TH_FUNCTIONS } from '../web/shared/th-api.js'
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..')
-const SCHEMA_BASE = 'https://cicatavern.com/creator-kit/schema'
 const MB = 1024 * 1024
 
-// What each ability means to a player (web/workshop.js USES says the same in the app; test/workshop-kit-spec.test.mjs
-// keeps every ABILITIES code here).
+// What each ability means to a creator: the kit's own longer words (web/shared/abilities.js has the rest of each row, and
+// the player's words; test/abilities.test.mjs keeps a word here for every code there).
 export const ABILITY_WORDS = Object.freeze({
   vars: '读写这段故事的状态数值（变量）',
   messages: '读和修改最近的几条消息',
@@ -28,21 +34,40 @@ export const ABILITY_WORDS = Object.freeze({
   inject: '给模型加额外的指示',
   audio: '播放声音',
   buttons: '添加快捷按钮',
-  send: '自己替玩家发送消息（投稿时要写理由）',
-  model: '自己调用模型，每次都计费（投稿时要写理由）',
-  net: '连接网络（投稿时要写理由）',
+  send: '自己替玩家发送消息',
+  model: '自己调用模型，每次都计费',
+  net: '连接网络',
+  transport: '改写发给模型的请求和收到的回复（玩家在每台酒馆，就是运行它的电脑或手机上，第一次用时同意）',
+  system: '读应用为这段故事记下的东西：上下文用量、剧情存档、记忆簿、视觉小说的状态，收它们变了的通知（只读）',
   remote: '从网上加载代码运行（官方的工坊不收）',
-  panel: '在右栏放一块面板（插件）',
-  settings: '在设置里放自己的一页（插件）',
+  panel: '在右栏放一块面板',
+  settings: '在设置里放自己的一页',
 })
+
+const yes = flag => (flag ? '是' : '')
+/** The abilities table of api/tavern-helper.md: one row each, from the shared table (`table` for a test's own). */
+export function abilityRows(table = ABILITY_TABLE) {
+  return table.map(row => [
+    `\`${row.code}\``,
+    ABILITY_WORDS[row.code] ?? row.code,
+    row.pluginOnly ? '只限插件' : row.cardOnly ? '只限卡' : '',
+    [row.page ? '页面' : '', row.server ? '服务器' : ''].filter(Boolean).join('、'),
+    yes(row.asked),
+    yes(row.reason),
+    yes(row.reaskOnUpgrade),
+    row.since,
+  ])
+}
+export const ABILITY_HEAD = Object.freeze(['能力', '说明', '只限', '在哪能用', '第一次用时问玩家', '投稿要写理由', '更新新加了要重新问', '从哪版起'])
 
 // Which codes each kind's check may give (the spec page lists them with how to fix).
 const CODES_OF = {
   card: ['file-too-big', 'card-unreadable', 'pack-manifest', 'card-check-error', 'remote-code', 'scripts-why-missing', 'scripts-present', 'prompt-code', 'schema-skipped', 'file-ref-unpacked'],
   cicapack: ['file-too-big', 'card-unreadable', 'pack-manifest', 'card-check-error', 'remote-code', 'scripts-present', 'kit-outdated', 'file-ref-unpacked'],
   mod: ['file-too-big', 'mod-unreadable', 'mod-for-mismatch', 'remote-code', 'scripts-why-missing', 'scripts-present', 'urls-inside', 'kit-outdated'],
-  plugin: ['file-too-big', 'plugin-unreadable', 'remote-code', 'scripts-why-missing', 'plugin-code', 'kit-outdated', 'file-ref-unpacked'],
+  plugin: ['file-too-big', 'plugin-unreadable', 'plugin-release', 'plugin-requires', 'remote-code', 'scripts-why-missing', 'plugin-code', 'kit-outdated', 'file-ref-unpacked'],
   palette: ['json-unreadable', 'palette-invalid', 'palette-contrast', 'palette-picture', 'kit-outdated'],
+  theme: ['json-unreadable', 'theme-invalid', 'theme-contrast', 'theme-pictures', 'theme-unused', 'kit-outdated'],
   look: ['json-unreadable', 'look-invalid', 'look-trimmed', 'look-pictures', 'kit-outdated'],
   genre: ['json-unreadable', 'genre-invalid', 'genre-summary', 'kit-outdated'],
   preset: ['json-unreadable', 'preset-invalid', 'preset-empty', 'pack-runs-code', 'prompt-read', 'prompt-code', 'urls-inside', 'file-ref-unpacked'],
@@ -105,6 +130,13 @@ function checksPage(version) {
     '- `message`：中文的说明；',
     '- `fix`：一句话说怎么改（「检查这张卡」的那几条给的是它自己的修改建议）。',
     '',
+    '`--json` 的整份结果还有这几项（`check` 和 `pack` 一样）：',
+    '',
+    '- `findings`：上面那样的一条条结果；`errors`、`warnings`：error 和 warn 各几条；',
+    '- `uses`：代码能做的事（能力代号，见 [api/tavern-helper.md](../api/tavern-helper.md) 的「需要声明的能力」），没有代码是空数组；`hosts`：代码里连接的地址；',
+    '- `requires`：插件才有，`{ app, file, abilities }`：`app` 是算出来最低要哪一版应用（没有要求是 null），`file` 是插件文件自己写的 `requires.app`（没写是 null），`abilities` 是用到的能力里要的版本最高的那些 `{ version, codes }`（都是老能力是 null）；别的种类是 null；',
+    '- `requiredReasons`：带 `--item <投稿信息.json>`（照 [item.md](item.md) 写的投稿信息）查时，是用到了、要写理由、`scriptsWhy` 里却没写的能力；不带是 null。',
+    '',
     '有 error 时命令的退出码是 1，没有是 0，命令本身出错是 2。应用投稿前和工坊审核用的是同一套检查，所以 check 没有 error，投稿前的程序检查也会过；但审核时人还会看图片、分级、真人、搬运和代码的用途。',
     '',
     table(['代码', '级别', '怎么改'], Object.entries(CHECK_CODES).map(([code, one]) => [`\`${code}\``, LEVELS[one.level], one.fix])),
@@ -140,6 +172,31 @@ function jsonPacksPage(version) {
   ].join('\n')
 }
 
+/** 模拟经营的数值表 (web/shared/sim/tune.js): every number a card may set in `sim.tune`. */
+function simTunePage(version) {
+  const shown = value => (Array.isArray(value) ? value.join(' / ') : String(value))
+  const groups = [...new Set(Object.keys(TUNE).map(name => name.split('.')[0]))]
+  return [
+    generated('web/shared/sim/tune.js', version),
+    '# 模拟经营的数值表（sim.tune）',
+    '',
+    '经营配置里写 `tune`，只写想改的几项，没写的照下表的默认算。可以分组写（`{ "favour": { "liked": 2 } }`），也可以写点分的全名（`{ "favour.liked": 2 }`）。超出范围的按最近的上下限算，认不出的项照默认算，`check` 都会报出来（`card-check-warn`）。',
+    '',
+    '一串数的项（比如按星级的）要写成一串；写短了，后面的照默认；写长了，多的不算。',
+    '',
+    `货自己的价钱：\`catalog\` 里每样货可以写 \`price\`、\`cost\`，在它的档次本来价钱的 ${PRICE_SPAN[0]}–${PRICE_SPAN[1]} 倍之间；不写照档次算。`,
+    '',
+    '改了以后，下一轮起按新数值算，已经发生的不改；存档里不存这张表。',
+    '',
+    ...groups.flatMap(group => [
+      `## ${group}`,
+      '',
+      table(['项', '默认', '范围', '说明'], Object.entries(TUNE).filter(([name]) => name.split('.')[0] === group).map(([name, [plain, least, most, note]]) => [`\`${name}\``, shown(plain), `${least}–${most}`, note])),
+      '',
+    ]),
+  ].join('\n')
+}
+
 function tavernHelperPage(version) {
   const missingPage = new Set(MISSING.page)
   const missingServer = new Set(MISSING.server)
@@ -161,9 +218,9 @@ function tavernHelperPage(version) {
     '',
     '## 需要声明的能力',
     '',
-    '卡和插件的代码能做什么，应用都会读出来写给玩家看；插件只能做声明过的事。投稿时「自己发送」「调用模型」「联网」各要写一句理由。',
+    `卡和插件的代码能做什么，应用都会读出来写给玩家看；插件只能做声明过的事。投稿时${REASONED.map(code => `\`${code}\``).join('、')}各要写一句理由（\`scriptsWhy\`）。「从哪版起」之前的应用不认得这项能力：插件用到了，就在插件文件里写 \`requires.app\`（见 spec/plugin.md）。`,
     '',
-    table(['能力', '说明'], ABILITIES.map(code => [`\`${code}\``, ABILITY_WORDS[code]])),
+    table(ABILITY_HEAD, abilityRows()),
     '',
     '框架里的请求要什么能力：',
     '',
@@ -181,18 +238,186 @@ function tavernHelperPage(version) {
     '',
     '`eventOn(名字, fn)` 能听的事件：SillyTavern 的（`tavern_events`）、酒馆助手的（`iframe_events`）和 MVU 的。卡自己起的事件名不要和它们重名。',
     '',
-    table(['常量', '事件名'], [...Object.entries(TAVERN_EVENTS).map(([key, value]) => [`tavern_events.${key}`, value]), ...Object.entries(IFRAME_EVENTS).map(([key, value]) => [`iframe_events.${key}`, value]), ...Object.entries(MVU_EVENTS).map(([key, value]) => [`Mvu.events.${key}`, value])]),
+    '「会触发」是「否」的只是个名字：在这里听它，代码能加载，但它永远不会来。「能改什么」是听的代码在这一刻能影响这一轮的：页面上的事件只是通知，改不了正在进行的那一轮；服务器沙盒里的（跟着变量走的脚本）能改。',
+    '',
+    table(['常量', '事件名', '会触发', '什么时候', '参数', '能改什么', '页面', '服务器'], eventRows()),
     '',
   ].join('\n')
 }
 
-/** The @api lines of web/compat.js → [{ name, signature, who, about }]. */
-export async function cicaTavernApi(root = ROOT) {
-  const text = await readFile(path.join(root, 'web', 'compat.js'), 'utf8')
-  return [...text.matchAll(/^\s*\/\/ @api (.+)$/gm)].map(match => {
-    const [name, signature, who, about] = match[1].split(' | ').map(part => part.trim())
-    return { name, signature, who, about }
+// What each name an EJS template sees does (server/template.mjs's prelude, under ST-Prompt-Template's names), by group.
+// test/workshop-kit-spec.test.mjs keeps it to the names the sandbox really has: a name added there fails until it is here.
+export const EJS_WORDS = Object.freeze({
+  变量: {
+    variables: '这一刻能读到的全部变量（全局、初始、对话、这一楼和这次运行写过的合在一起），只读着用。',
+    stat_data: '和 `variables` 是同一份：MVU 卡的数值在最上层，也在 `stat_data` 下面。',
+    getvar: '`getvar(路径, 选项)` 读变量。路径写 `\'好感度\'` 或 `\'角色.林.好感\'`；选项 `{ defaults: 默认值, scope: \'local\' | \'global\' | \'message\' | \'initial\', index }`。没有时返回 `defaults`（不给就是 `undefined`）。',
+    setvar: '`setvar(路径, 值, 选项)` 写变量，默认写这一楼（`message`）；`scope: \'local\'` 写这段对话，`\'global\'` 写全局。`flags: \'nx\'` 只在没有时写，`\'xx\'` 只在有时写；`merge: true` 合并对象和数组。',
+    incvar: '`incvar(路径, 加多少 = 1, 选项)` 加上一个数，可给 `min`、`max` 钳住。',
+    decvar: '`decvar(路径, 减多少 = 1, 选项)` 减去一个数。',
+    delvar: '`delvar(路径)` 删掉变量；`delvar(路径, 元素)` 从数组、对象或字符串里删掉一项。',
+    insvar: '`insvar(路径, 值, 位置)` 往数组里插一项（不给位置就加在最后），或往对象里加一个键、往字符串里插字。',
+    getLocalVar: '只读这段对话的变量（`getvar` 加 `scope: \'local\'`）。', getGlobalVar: '只读全局变量。', getMessageVar: '只读这一楼的变量。',
+    getChatVariable: '同 `getLocalVar`。', getGlobalVariable: '同 `getGlobalVar`。', getMessageVariable: '同 `getMessageVar`。',
+    setLocalVar: '写这段对话的变量。', setGlobalVar: '写全局变量。', setMessageVar: '写这一楼的变量。',
+    setChatVariable: '同 `setLocalVar`。', setGlobalVariable: '同 `setGlobalVar`。', setMessageVariable: '同 `setMessageVar`。',
+    incLocalVar: '给对话变量加数。', incGlobalVar: '给全局变量加数。', incMessageVar: '给这一楼的变量加数。',
+    decLocalVar: '给对话变量减数。', decGlobalVar: '给全局变量减数。', decMessageVar: '给这一楼的变量减数。',
+    delLocalVar: '删对话变量。', delGlobalVar: '删全局变量。', delMessageVar: '删这一楼的变量。',
+    insertLocalVar: '往对话变量里插一项。', insertGlobalVar: '往全局变量里插一项。', insertMessageVar: '往这一楼的变量里插一项。',
+    findVariables: '`findVariables(路径)` 返回这一楼的变量（这一楼有这个路径时），否则返回初始变量。',
+    patchVariables: '`patchVariables(路径, 补丁)` 用 JSON Patch（RFC 6902）改一个变量；补丁可以是数组，也可以是 JSON 文字。',
+    jsonPatch: '`jsonPatch(对象, 补丁)` 对一份拷贝打 JSON Patch，返回结果，不写变量。支持 add、replace、remove、move、copy、test（test 不过时原样返回）。',
+    parseJSON: '`parseJSON(文字)` 宽松地读 JSON：注释、单引号、不带引号的键、多余的逗号、True/False/None、代码块包着的都能读。',
+  },
+  模板: {
+    define: '`define(名字, 值, merge)` 定义一个全局名字（常是函数），这一轮后面的模板都能用。函数里的 `this` 是模板的全局（`this.getvar`、`this._`）。',
+    evalTemplate: '`await evalTemplate(文字, 数据)` 把一段文字当模板渲染，`数据` 里的键成为模板里的名字。',
+    _: 'lodash 的常用部分（`_.get`、`_.set`、`_.sum`、`_.sample`、`_.random`、`_.clamp`、`_.sortBy`、`_.groupBy`……）。`_.random(1, 4)` 是 1 到 4 的整数，两头都包含；`_.sample(列表)` 取一个。不是完整的 lodash，没写到的函数不要用。',
+  },
+  世界书: {
+    getwi: '`await getwi(条目名)` 或 `await getwi(世界书名, 条目名)` 读一个条目的内容（内容里的模板也会渲染），没找到返回空字符串。条目名先精确匹配标题或编号，再当成文字或正则去匹配标题。',
+    getWorldInfo: '同 `getwi`。',
+    activewi: '`await activewi(条目名, force)` 让一个条目这一轮也发出去（像被关键词触发一样）；`force` 为 `true` 时连 `@@dont_activate` 的条目也发。',
+    activateWorldInfo: '同 `activewi`。',
+    activateWorldInfoByKeywords: '`await activateWorldInfoByKeywords(关键词或数组)` 用这些词去匹配关键词，匹配上的条目这一轮发出去。',
+  },
+  注入: {
+    injectPrompt: '`injectPrompt(键, 文字, 顺序 = 100)` 把一段文字记在一个键下面，按顺序排；放到用了 `getPromptsInjected(键)` 的地方。',
+    getPromptsInjected: '`getPromptsInjected(键)` 在这里放下那个键下的全部文字（等这一轮所有模板渲染完再填进来）。',
+    hasPromptsInjected: '`hasPromptsInjected(键)` 这一轮有没有往那个键下放过文字。',
+  },
+  '卡和预设': {
+    getchar: '`await getchar(名字, 模板)` 按 SillyTavern 提示词模板的默认格式写出卡的设定（名字、性格、描述、示例），可以给自己的模板。只认当前这张卡。',
+    getChara: '同 `getchar`。', getchr: '同 `getchar`。',
+    getCharData: '`getCharData()` 当前这张卡的字段（SillyTavern 的格式：`name`、`description`、`data.creator_notes`……）的拷贝。',
+    getCharaData: '同 `getCharData`。',
+    getpreset: '`await getpreset(条目名)` 渲染并返回当前预设里一个条目的内容，没有返回空字符串。',
+    getPresetPrompt: '同 `getpreset`。', getprp: '同 `getpreset`。',
+  },
+  聊天记录: {
+    getChatMessages: `\`getChatMessages(n)\` 几楼的文字：n 为负取最后 n 楼（\`getChatMessages(-3)\`），为正取最前面 n 楼，不给取全部；\`getChatMessages(条数, 'user' | 'assistant')\` 只要一方的；\`getChatMessages(起, 止, 角色)\` 取一段。每楼最多给前 ${MESSAGE_CHARS} 字。开场白是第 0 楼。`,
+    getChatMessage: '`getChatMessage(第几条, 角色)` 一楼的文字，负数从后数。',
+    matchChatMessages: '`matchChatMessages(文字或正则, { start: -2, end, role, and })` 最近几楼里有没有出现；给数组时默认出现任一个就算，`and: true` 要全部出现。',
+    lastMessageId: '最后一楼的编号。', lastUserMessageId: '玩家最后一条消息的编号（没有是 -1）。', lastCharMessageId: '角色最后一条回复的编号（没有是 -1）。',
+    lastUserMessage: '玩家最后一条消息的文字。', lastCharMessage: '角色最后一条回复的文字。',
+  },
+  名字和场合: {
+    char: '角色的名字。', user: '玩家的名字。', charName: '同 `char`。', assistantName: '同 `char`。', userName: '同 `user`。',
+    generateType: '这里总是 `\'normal\'`（重新生成、继续写也是）。',
+    runType: '这次在哪儿渲染：`\'generate\'` 拼这一轮要发的内容；`\'preparation\'` 建固定前缀；`\'render_permanent\'` 开场白、回复写完时渲染一次并存下；`\'render\'` 只为显示（显示正则里的模板）。',
+  },
+  '留着不做事（兼容用）': {
+    getqr: '快速回复：返回空字符串。', getQuickReply: '同 `getqr`。', execute: '斜杠命令：不执行，返回空字符串。',
+    activateRegex: '开关正则：不做事。', setVariableSchema: '不做事。', toastr: '弹提示：不显示。',
+  },
+})
+// Names in the sandbox that are its own workings, not for templates.
+export const EJS_INTERNAL = Object.freeze(['splitDecorators', 'compileEjs'])
+
+// What each @@ line at the top of a worldbook entry does here (server/worldbook.mjs, engine.mjs, template.mjs). The test
+// keeps every '@@…' the server's code names in this list.
+export const EJS_DECORATORS = Object.freeze({
+  '@@if 条件': '条件为真时这条才有内容（整条包进 `if`）。条件是 JS 表达式，比如 `@@if getvar(\'好感度\') >= 60`。几行 `@@if` 要全部为真。关键词条目的 `@@if` 不成立时，这条不算发过。',
+  '@@activate': '每轮都发，像常驻条目（不看关键词）。',
+  '@@dont_activate': '永远不自己发出去；`getwi` 还能读它，`activewi(名, true)` 能让它发。',
+  '@@preprocessing': '先渲染这条的内容和关键词，再做关键词匹配：关键词可以写成模板。标题里写 `[Preprocessing]` 也一样。',
+  '@@preload': '每轮先运行这条（输出丢掉），让它 `define()` 的函数这一轮其余模板都能用；条目要开着。',
+  '@@only_preload': '同 `@@preload`，条目关着也运行，而且它自己从不作为条目发出去。',
+  '@@dont_preload': '不预先运行。',
+  '@@initial_variables': '这条是初始变量（YAML 或 JSON），不发给模型。标题里写 `[InitialVariables]` 也一样，见 MVU 变量。',
+  '@@@': '以 `@@@` 开头的行结束装饰行，自己少一个 `@` 留在正文里（正文第一行真要以 `@@` 开头时用）。',
+})
+
+/** The names an EJS template sees, as the sandbox has them now (QuickJS, so this one is async). */
+export async function ejsGlobals() {
+  await initTemplates()
+  const { text, error } = await renderTemplate('<%= Object.keys(globalThis).filter(k => !k.startsWith("__")).join(",") %>', {})
+  if (error) throw new Error(`EJS sandbox: ${error}`)
+  return text.split(',').filter(Boolean)
+}
+
+function ejsPage(version) {
+  const rows = Object.entries(EJS_WORDS).flatMap(([group, words]) => Object.entries(words).map(([name, about]) => [`\`${name}\``, group, about]))
+  return [
+    generated('server/template.mjs 的沙箱', version),
+    '# EJS 模板能用的函数',
+    '',
+    '适用：CicaTavern 1.0.0 起（装饰行 1.9.3 起补齐）。卡、世界书、预设里写在 `<% %>` 里的模板，照 SillyTavern「提示词模板」扩展（ST-Prompt-Template）的写法运行。怎么用、在哪里会执行、常见的坑见 [../knowledge/ejs.md](../knowledge/ejs.md)。',
+    '',
+    '## 写法',
+    '',
+    table(['标签', '做什么'], [
+      ['`<% 代码 %>`', '运行代码，不输出'],
+      ['`<%= 值 %>`、`<%- 值 %>`', '输出值。两种都不转义（输出的是给模型的文字，不是网页）。数组用逗号接起来，对象输出成 JSON，`undefined` 和 `null` 输出空'],
+      ['`<%# 注释 %>`', '什么都不做'],
+      ['`<%_`、`_%>`、`-%>`', '去掉标签前面的空白、后面的空白或换行'],
+      ['`<%%`', '输出 `<%` 本身'],
+      ['`print(…)`', '在代码里输出'],
+    ]),
+    '',
+    '模板在一个异步函数里运行，可以直接 `await`。',
+    '',
+    '## 限制',
+    '',
+    '- 在隔离的沙箱（QuickJS）里运行：没有文件、网络和 `fetch`，也碰不到应用和页面。`setTimeout`、`structuredClone`、`btoa`、`URL`、`TextEncoder` 这类常用的有。',
+    `- 每段模板一次运行最多约 ${TIME_LIMIT_MS} 毫秒，整个沙箱最多 ${MEMORY_LIMIT / 1024 / 1024} MB 内存。超了这段模板算出错。`,
+    `- \`getChatMessages\` 这类读聊天记录的，每楼最多给前 ${MESSAGE_CHARS} 字。`,
+    '- 一轮里的模板共用一个沙箱：`define()` 定义的、写过的变量，后面的模板读得到；`let`、`const` 只在自己那段里。',
+    '',
+    '## 函数和名字',
+    '',
+    table(['名字', '类', '做什么'], rows),
+    '',
+    '## 世界书条目开头的装饰行',
+    '',
+    '写在条目内容最前面、以 `@@` 开头的行。别的 `@@` 开头的行（比如 `@@private`）从内容里去掉，不起作用。',
+    '',
+    table(['写法', '做什么'], Object.entries(EJS_DECORATORS).map(([name, about]) => [`\`${name}\``, about])),
+    '',
+  ].join('\n')
+}
+
+/** The events table of api/tavern-helper.md: every event name, what it is here (web/shared/th-api.js EVENT_FIRES). */
+export function eventRows() {
+  const all = [...Object.entries(TAVERN_EVENTS).map(([key, value]) => [`tavern_events.${key}`, value]), ...Object.entries(IFRAME_EVENTS).map(([key, value]) => [`iframe_events.${key}`, value]), ...Object.entries(MVU_EVENTS).map(([key, value]) => [`Mvu.events.${key}`, value])]
+  return all.map(([constant, name]) => {
+    const fires = EVENT_FIRES[name]
+    if (!fires) return [`\`${constant}\``, `\`${name}\``, '否', NOT_FIRED[name] ?? '', '', '', '', '']
+    return [`\`${constant}\``, `\`${name}\``, '是', fires.when, `\`${fires.args}\``, fires.change || '不能', fires.page ? '发' : '', fires.server ? '发' : '']
   })
+}
+
+/**
+ * The @api lines of web/compat.js → [{ name, signature, who, about, meta }] (web/shared/api-lines.js reads them: an
+ * `@api-meta <name> {JSON}` line after one says { since, needs: [ability…] (any one will do), click, errors }; a `|` in
+ * a signature is written &#124; there and put back, and the table's cell() writes it \\| again).
+ */
+export async function cicaTavernApi(root = ROOT) {
+  try {
+    return apiLines(await readFile(path.join(root, 'web', 'compat.js'), 'utf8'))
+  } catch (error) {
+    throw new Error(`web/compat.js 的 ${error.message}`)
+  }
+}
+
+/** The namespace an API is under ('' for CicaTavern's own top level). */
+const namespaceOf = name => (name.includes('.') ? name.split('.')[0] : '')
+const apiRow = one => [
+  `\`${one.name}\``, `\`${one.signature}\``, one.who,
+  (one.meta.needs ?? []).map(code => `\`${code}\``).join(' 或 '),
+  one.meta.since ?? '', one.meta.click ?? '', one.meta.errors ?? '', one.about,
+]
+/** The API tables, a section a namespace, each with its anchor. */
+function apiSections(api) {
+  const spaces = [...new Set(api.map(one => namespaceOf(one.name)))]
+  return spaces.flatMap(space => [
+    `<a id="${space || 'top'}"></a>`,
+    `### ${space ? `CicaTavern.${space}` : 'CicaTavern（顶层）'}`,
+    '',
+    table(['名字', '写法', '谁能用', '要声明的能力', '从哪版起', '要玩家刚点过', '失败时', '做什么'], api.filter(one => namespaceOf(one.name) === space).map(apiRow)),
+    '',
+  ])
 }
 
 function cicaTavernPage(version, api) {
@@ -202,21 +427,70 @@ function cicaTavernPage(version, api) {
     '',
     `适用：CicaTavern ${WORKSHOP_SINCE} 起（插件的 plugin、panel、settingsPage 要 3.0.0 起；卡用的 frameUi、assetUrl、assetIndex 2.9.1 起就有）。卡片界面、卡脚本和插件的框架里有一个全局的 \`CicaTavern\`，是 CicaTavern 自己的功能（酒馆助手的函数见 [tavern-helper.md](tavern-helper.md)）。在 SillyTavern 里没有它：写成 \`window.CicaTavern?.sheet?.()\` 这样，两边都能用。`,
     '',
-    '「谁能用」：卡 = 卡自己的框架（卡片界面、卡脚本）；插件 = 插件的框架；别处调用会失败。',
+    '「谁能用」：卡 = 卡自己的框架（卡片界面、卡脚本）；插件 = 插件的框架；别处调用会失败。「要声明的能力」：插件没声明就被拦下（卡不用声明）。「从哪版起」：比它旧的应用里没有这个接口，插件用到了就写 `requires.app`。「要玩家刚点过」：只在玩家刚在这个框架里点过之后有效。',
     '',
-    table(['名字', '写法', '谁能用', '做什么'], api.map(one => [`\`${one.name}\``, `\`${one.signature}\``, one.who, one.about])),
+    '## 接口',
+    '',
+    ...apiSections(api),
+    '## 插件分批存储（可选，需要新版）',
+    '',
+    '只在插件的页面或脚本框架、插件开启且有当前对话时使用。先检查 `window.CicaTavern?.plugin?.storage`；旧版没有这个接口，不要自动把大数据改存 localStorage。宿主只允许读写本插件当前对话；切换后重新读取，忽略旧请求返回的结果。权限、用量和 revision 按插件共享。',
+    '',
+    '硬限制：每批 1–100 对，按 JSON.stringify(entries).length 最多 64000 个 UTF-16 单位；键长 1–128，同批不重复，值为字符串。read 按键升序，prefix 是前缀，after 不含本键。usage 返回 {local,batch,used,limit,remaining,expanded,readOnly,revision}。local 是原 localStorage 对象的 JSON 长度（空对象为 2），上限仍为 50 万；batch 是所有 [对话ID,键,值] 行组成的数组的 JSON 长度，空为 0。默认合计 50 万；玩家可在插件管理 → 数据与容量主动扩到 500 万。撤权后超额仍可读、导出和删除，不能写入。每批独立原子保存，不是跨批事务。',
+    '',
+    '失败时 Promise 以 Error 拒绝：`error.message` 是给玩家看的文字，随界面语言变化，不要拿来判断；`error.code` 是固定的代码，按它分支：',
+    '',
+    table(['code', '什么时候', '怎么办'], [
+      ['`conflict`', '传了 revision，但数据已被别处改过', '重新读取，核对后再决定要不要写'],
+      ['`quota`', '写入后会超过合计上限，或已经超额（只读）', '删掉不要的数据，或请玩家在「数据与容量」扩容；整批没有写入'],
+      ['`unavailable`', '插件被关掉、停用或已卸载', '停止读写，不要重试'],
+      ['`chat-gone`', '这个对话已经不存在（被删除）', '丢掉这个对话的待写数据'],
+      ['`chat-changed`', '玩家已切到别的对话，这是旧对话发出的请求', '按新对话重新读取，忽略这次结果'],
+      ['`damaged`', '本机这个插件的分批数据文件坏了', '停止读写分批数据，提示玩家到「数据与容量」清空分批数据（坏文件会改名留底）；localStorage 不受影响'],
+      ['`invalid`', '参数不合上面的硬限制', '改代码，重试没有用'],
+      ['`failed`', '其它：网络断了、存盘失败等', '稍后重新读取确认，勿盲重试'],
+    ]),
+    '',
+    '没有 `code` 的旧版只有 `message`；以后可能增加新的代码，不认识的按 `failed` 处理。',
+    '',
+    '记忆插件示例（可选）：同一楼层重复生成时复用稳定键，避免重复追加。用 revision 检查并发修改；冲突、切换、超额或存盘失败时停止，重新读取确认，勿盲重试。',
+    '',
+    '```js',
+    'async function saveMemory(floorKey, summary) {',
+    '  const db = window.CicaTavern?.plugin?.storage',
+    '  if (!db) return false',
+    '  const { revision } = await db.usage()',
+    '  await db.write([[`memory/${floorKey}`, JSON.stringify(summary)]], revision)',
+    '  return true',
+    '}',
+    'async function readMemories(db, consume) {',
+    '  const { revision } = await db.usage()',
+    '  let after',
+    '  do {',
+    '    const page = await db.read({ prefix: "memory/", after, revision })',
+    '    await consume(page.entries)',
+    '    after = page.next',
+    '  } while (after)',
+    '}',
+    '```',
+    '',
+    '迁移先导出备份，确认旧记录所属对话后分批复制、回读核对，再删旧键；不要在每个对话重复搬同一份旧数据。测试重复生成、两窗同时改、写满、撤权、切换对话和重启。删除对话回收对应行，卸载会删除全部数据。玩家可在「数据与容量」导出含 localStorage 的所有对话快照（非插件文件）；整机备份勾选角色卡保存这些文件，恢复后需重新扩容；恢复时只留下恢复后本机还有的对话的行。',
+    '',
+    '分批数据只在本机：有意不随多端同步走（localStorage 那部分照旧同步），别的设备上从空的开始。降级到没有这个接口的旧版时，这部分数据不会被读取，也不会被删除，升回来还在。',
     '',
   ].join('\n')
 }
 
 const SKILL = `---
 name: cicatavern-workshop
-description: 为 CicaTavern 创意工坊做作品时用：角色卡（含卡片界面、状态栏、游戏规则、带素材的文件包）、插件、mod、预设、正则集、世界书、文风、界面配色、状态栏外观、题材包。用户说「给 CicaTavern 做一张卡」「做个工坊插件」「给这张卡做 mod」「检查能不能投工坊」时用。
+description: 为 CicaTavern 写卡、做创意工坊作品时用：角色卡（世界书、MVU 变量、EJS 模板、正则、状态栏、卡片界面、游戏规则、酒馆助手脚本、带素材的文件包，也包括接着改创作向导做的卡）、插件、mod、预设、正则集、世界书、文风、界面配色、主题、状态栏外观、题材包。用户说「给 CicaTavern 做一张卡」「改这张卡」「做个工坊插件」「给这张卡做 mod」「检查能不能投工坊」时用。
 ---
 
 # CicaTavern 创意工坊
 
-先读创作者工具包的 \`AGENTS.md\`，照里面的工作流做：先问作者，从 \`templates/\` 复制样板，照 \`spec/\` 改，用 \`node tools/cica-workshop.mjs check <路径> --json\` 查到没有 error，再用 \`pack\` 打包，最后交给作者在 CicaTavern 里试玩、由作者本人投稿。
+先读创作者工具包的 \`AGENTS.md\`，照里面的工作流做：先问作者，先定这件作品自己的设计，再从 \`templates/\` 复制样板（样板只教格式，不要照搬它的设计），照 \`spec/\` 改，用 \`node tools/cica-workshop.mjs check <路径> --json\` 查到没有 error，再用 \`pack\` 打包，最后交给作者在 CicaTavern 里试玩、由作者本人投稿。
+
+写卡要的知识（内容怎么拼给模型、世界书、宏、MVU 变量、EJS、正则、状态栏、脚本、向导做的卡、和 SillyTavern 的差别）在 \`knowledge/\`：先看 \`knowledge/README.md\` 的目录，读和这次有关的几篇。
 
 规矩、格式和接口都以工具包里的文件为准，这里不重复。工具包不在手边时，先下载它：\`git clone https://github.com/CicaTavern-Workshop/creator-kit.git\`（国内镜像 \`git clone https://cnb.cool/cicatavern/workshop/creator-kit.git\`）。
 `
@@ -224,8 +498,18 @@ description: 为 CicaTavern 创意工坊做作品时用：角色卡（含卡片�
 const CODEX = `<!-- 贴进项目的 AGENTS.md：让 Codex 为 CicaTavern 创意工坊做作品。 -->
 ## CicaTavern 创意工坊
 
-为 CicaTavern 创意工坊做作品（角色卡、插件、mod、预设、正则集、世界书、文风、界面配色、状态栏外观、题材包）时，先读创作者工具包（https://github.com/CicaTavern-Workshop/creator-kit，国内镜像 https://cnb.cool/cicatavern/workshop/creator-kit）的 \`AGENTS.md\`，照里面的工作流做：从 \`templates/\` 复制样板，照 \`spec/\` 改，用 \`node tools/cica-workshop.mjs check <路径> --json\` 查到没有 error，再 \`pack\`，最后交给作者在 CicaTavern 里试玩、由作者本人投稿。不要替作者投稿，不要生成或读取作者钥匙。
+为 CicaTavern 创意工坊做作品（角色卡、插件、mod、预设、正则集、世界书、文风、界面配色、主题、状态栏外观、题材包）时，先读创作者工具包（https://github.com/CicaTavern-Workshop/creator-kit，国内镜像 https://cnb.cool/cicatavern/workshop/creator-kit）的 \`AGENTS.md\`，写卡要的知识查 \`knowledge/README.md\` 的目录，照工作流做：从 \`templates/\` 复制样板，照 \`spec/\` 改，用 \`node tools/cica-workshop.mjs check <路径> --json\` 查到没有 error，再 \`pack\`，最后交给作者在 CicaTavern 里试玩、由作者本人投稿。不要替作者投稿，不要生成或读取作者钥匙。
 `
+
+// The generated pages the knowledge pages lean on, listed in knowledge/README.md.
+const KNOWLEDGE_GENERATED = [
+  { file: 'api/ejs.md', about: 'EJS 模板能用的每个函数、装饰行和沙箱的限制' },
+  { file: 'api/tavern-helper.md', about: '酒馆助手的函数在页面和服务器上各支持哪些、要什么能力、事件名' },
+  { file: 'api/cicatavern.md', about: 'CicaTavern 对象（卡片界面、卡脚本、插件里能用的）' },
+  { file: 'spec/card.md', about: '角色卡的每个字段和上限' },
+  { file: 'spec/checks.md', about: 'check 会报的每个结果代码和怎么改' },
+  { file: 'spec/sim-tune.md', about: '模拟经营的数值表：卡在 sim.tune 里能改的每个数、默认和范围' },
+]
 
 /** Every generated file → its text, by its path inside the kit. */
 export async function specFiles(root = ROOT) {
@@ -236,8 +520,11 @@ export async function specFiles(root = ROOT) {
   out['spec/checks.md'] = checksPage(version)
   out['spec/README.md'] = indexPage(version)
   out['spec/json-packs.md'] = jsonPacksPage(version)
+  out['spec/sim-tune.md'] = simTunePage(version)
   out['api/tavern-helper.md'] = tavernHelperPage(version)
   out['api/cicatavern.md'] = cicaTavernPage(version, await cicaTavernApi(root))
+  out['api/ejs.md'] = ejsPage(version)
+  out['knowledge/README.md'] = knowledgeIndex(await readPages(root), KNOWLEDGE_GENERATED)
   out['skills/claude-code/cicatavern-workshop/SKILL.md'] = SKILL
   out['skills/codex/AGENTS.snippet.md'] = CODEX
   return out

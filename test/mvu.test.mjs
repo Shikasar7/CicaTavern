@@ -5,13 +5,14 @@ import { createServer } from 'node:http'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
-import { applyStateUpdates } from '../server/state.mjs'
+import { applyStateUpdates, readUpdates, updateSteps } from '../server/state.mjs'
 import { applyScripts, normalizeScripts, PLACEMENT, regexFromString } from '../web/shared/regex.js'
 import { formatValue, replaceVariableMacros } from '../web/shared/vars.js'
 import { compileEjs, initTemplates, renderTemplate } from '../server/template.mjs'
 import { normalizeBook, constantEntries, dynamicEntries } from '../server/worldbook.mjs'
 import { buildSystemPrompt, renderEntry } from '../server/prompt.mjs'
 import { normalizeCard } from '../server/cards.mjs'
+import { greetingState } from '../server/chats.mjs'
 import { createApp } from '../server/http.mjs'
 
 before(() => initTemplates())
@@ -36,6 +37,29 @@ test('MVU JSON Patch: replace / add / remove / delta, stat_data prefix, <update>
   const lower = applyStateUpdates({ x: 1 }, '<update><JSONPatch>[{"op":"replace","path":"/x","value":2}]</JSONPatch></update>')
   assert.equal(lower.state.x, 2)
   assert.deepEqual(state.角色.好感度, 10, 'input state is not mutated')
+})
+
+test('MVU calls: sums are worked out, // inside a string is kept, what cannot be read is said so rather than cut short', () => {
+  const block = body => `正文。\n<UpdateVariable>\n${body}\n</UpdateVariable>`
+  assert.deepEqual(applyStateUpdates({ a: 1 }, block("_.set('a', 1, 20 + 3);//加了三")).state, { a: 23 })
+  assert.deepEqual(applyStateUpdates({ a: 1 }, block("_.set('a', (10 - 2) * 1.5);")).state, { a: 12 })
+  assert.deepEqual(applyStateUpdates({}, block("_.set('网址', 'https://a.b/c'); // 记下地址")).state, { 网址: 'https://a.b/c' })
+  // A value followed by something that is not one: not taken as the part before it.
+  const read = readUpdates({ a: 1 }, block("_.set('a', 20 天);"))
+  assert.deepEqual(read.state, { a: 1 })
+  assert.equal(read.unread, true)
+  assert.deepEqual(updateSteps({ a: 1 }, block("_.set('a', 20 天);")).lost, ["_.set('a', 20 天);"])
+})
+
+test('an opening\'s own <initvar> loses MVU\'s marks for what may grow, as the world book\'s initial variables do', () => {
+  const greeting = `<initvar>
+背包:
+  $meta: { extensible: true }
+  苹果: 2
+见闻: ['$__META_EXTENSIBLE__$', 雨夜]
+</initvar>
+门开了。`
+  assert.deepEqual(greetingState({ 背包: {} }, greeting), { 背包: { 苹果: 2 }, 见闻: ['雨夜'] })
 })
 
 test('update blocks with a stray or missing closing tag: applied when whole, hidden either way, story kept', async () => {

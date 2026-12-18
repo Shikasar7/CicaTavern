@@ -9,7 +9,7 @@ import path from 'node:path'
 import { isProviderRef } from './providers.mjs'
 import { httpError, newId } from './store.mjs'
 import { msg } from './i18n.mjs'
-import { isBuiltinPreset } from '../web/shared/basic.js'
+import { DIRECT_CARD, isBuiltinPreset } from '../web/shared/basic.js'
 import { withoutOldImages } from './draw-history.mjs'
 
 export const PACKAGE_MAGIC = 'AGENT-TAVERN-CHAT 1\n'
@@ -119,4 +119,26 @@ export async function savePackagePicture(store, chatId, file, buffer) {
   await mkdir(mediaDir(store, chatId), { recursive: true })
   await writeFile(path.join(mediaDir(store, chatId), file), buffer)
   return { ok: true }
+}
+
+/**
+ * 接到另一张卡: a chat whose card was deleted goes on under `cardId` (the same card brought in again has an id of its
+ * own). The chat stays as it is, its frozen prefix included; only one whose card is gone, so nothing moves a chat off a
+ * card that still has it (a card whose file is damaged is still there). → { id, cardId, cardName }
+ */
+export async function reattachChat(store, chatId, cardId) {
+  const chat = await store.getChat(chatId)
+  if (chat.trial) throw httpError(400, msg`试玩的对话不能接到别的卡上`)
+  const gone = await store.getCard(chat.cardId).then(() => false, error => {
+    if (error.status === 404) return true
+    throw error
+  })
+  if (!gone) throw httpError(409, msg`这段对话的角色卡还在，不用接到别的卡上`)
+  const card = await store.getCard(cardId)
+  if (card.direct || card.id === DIRECT_CARD) throw httpError(400, msg`请选一张角色卡`)
+  // The book its old card carried is this card's now: not told as one just mounted (chats.mjs mountChange).
+  if (Array.isArray(chat.bookIds)) chat.bookIds = chat.bookIds.map(id => (id === `card-${chat.cardId}` ? `card-${card.id}` : id))
+  chat.cardId = card.id
+  await store.saveChat(chat, { keepTime: true })
+  return { id: chat.id, cardId: card.id, cardName: card.name }
 }

@@ -230,7 +230,10 @@ export function discover({ port = DISCOVERY_PORT, wait = 1500, targets = broadca
   return new Promise(resolve => {
     const found = new Map()
     const socket = createSocket({ type: 'udp4' })
+    let repeat, deadline
     const done = () => {
+      clearTimeout(repeat)
+      clearTimeout(deadline)
       try {
         socket.close()
       } catch {}
@@ -250,14 +253,14 @@ export function discover({ port = DISCOVERY_PORT, wait = 1500, targets = broadca
       } catch {}
       for (const target of targets) socket.send(ASK, port, target, () => {})
       // Asked twice: one packet of a broadcast is easily lost.
-      setTimeout(() => {
+      repeat = setTimeout(() => {
         for (const target of targets) {
           try {
             socket.send(ASK, port, target, () => {})
           } catch {}
         }
       }, 300)
-      setTimeout(done, wait)
+      deadline = setTimeout(done, wait)
     })
   })
 }
@@ -288,14 +291,20 @@ export const addressOf = ({ host, port }) => `${hostPart(host)}:${port}`
 /** Who is at an address (no key needed): { deviceId, name, proto, time, pairing } or throws. */
 export async function hello(address, { timeout = 6000 } = {}) {
   const res = await send(address, '/sync/v1/hello', { timeout })
-  if (res.status !== 200) throw new Error(`hello ${res.status}`)
+  if (res.status !== 200) throw Object.assign(new Error(`hello ${res.status}`), { status: res.status })
   return JSON.parse(res.body.toString('utf8'))
 }
 
 export async function postJson(address, pathname, value, { timeout = 15000 } = {}) {
   const res = await send(address, pathname, { method: 'POST', body: Buffer.from(JSON.stringify(value)), headers: { 'content-type': 'application/json' }, timeout })
-  const answer = JSON.parse(res.body.toString('utf8') || '{}')
-  if (res.status !== 200) throw Object.assign(new Error(answer.error ?? `status ${res.status}`), { status: res.status, code: answer.code })
+  let answer
+  try {
+    answer = JSON.parse(res.body.toString('utf8'))
+  } catch (error) {
+    if (res.status !== 200) error.status = res.status
+    throw error
+  }
+  if (res.status !== 200) throw Object.assign(new Error(answer?.error ?? `status ${res.status}`), { status: res.status, code: answer?.code })
   return answer
 }
 

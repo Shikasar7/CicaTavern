@@ -21,7 +21,6 @@
 // window's 已采用 and can be taken back from either. 对话修改 can change it too:
 // the model writes the layout, it shows as a preview and before and after.
 import { t } from '/i18n.js'
-import { pngOf } from '/forge.js'
 import { CARD_FIELDS, EDIT_ACCESS, cleanAccess } from '/shared/card-edit.js'
 import { regexChangeParts } from '/regex.js'
 import { EFFECTS, cleanStatusSpec } from '/shared/status.js'
@@ -29,7 +28,7 @@ import { coverWords } from '/shared/cover.js'
 import { coverPage } from '/cover.js'
 import { statusBar } from '/status.js'
 import { createTalk } from '/talk.js'
-import { historyStrip, keptItems } from '/draw-choice.js'
+import { historyStrip, keptItems, pngOf } from '/draw-choice.js'
 
 const ICON_CLOSE = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>'
 
@@ -531,7 +530,7 @@ export function initCardEdit({ api, el, toast, guard, saveFile, saveDownload = n
     lines.value = (cover?.lines ?? []).join('\n')
     const abroad = el('input', { type: 'checkbox', onchange: () => put({ st: abroad.checked ? undefined : false }) })
     abroad.checked = cover?.st !== false
-    const layout = el('select', { 'aria-label': t`版式`, title: t`开场页怎么排。书页式：大标题、立绘和几行引子，开场一行一个；画卷式：顶上是背景图和毛笔题字，开场是一张张牌`, onchange: () => put({ layout: layout.value || undefined }) }, [['', t`简洁（原来的）`], ['book', t`书页式`], ['scroll', t`画卷式`]].map(([value, text]) => el('option', { value, text })))
+    const layout = el('select', { 'aria-label': t`版式`, title: t`开场页怎么排。书页式：大标题、立绘和几行引子，开场一行一个；画卷式：顶上是背景图和毛笔题字，开场是一张张牌；画屏式：每个开场一幅画并排立着，图用卡里名叫「开场·开场名」的界面图`, onchange: () => put({ layout: layout.value || undefined }) }, [['', t`简洁（原来的）`], ['book', t`书页式`], ['scroll', t`画卷式`], ['gallery', t`画屏式`]].map(([value, text]) => el('option', { value, text })))
     layout.value = cover?.layout ?? ''
     const figure = el('input', { type: 'checkbox', onchange: () => put({ figure: figure.checked ? undefined : false }) })
     figure.checked = cover?.figure !== false
@@ -930,7 +929,10 @@ export function initCardEdit({ api, el, toast, guard, saveFile, saveDownload = n
   // The entries window and 检查这张卡 change the card behind this one: read it again when they close.
   const readAgain = guard(async () => {
     if (!dialog.open || !state.card || state.opening) return
-    absorb(await api(`/api/cards/${state.card.id}/edit`))
+    const expected = state.card
+    const card = await api(`/api/cards/${expected.id}/edit`)
+    if (!dialog.open || state.opening || state.card !== expected) return
+    absorb(card)
     renderMain()
     loadStatus()
   })
@@ -944,10 +946,13 @@ export function initCardEdit({ api, el, toast, guard, saveFile, saveDownload = n
    * @param options.say - words to put in 对话修改's box, which opens.
    * @param options.status - straight to 状态栏 with its editor open (检查这张卡's 调整状态栏).
    */
-  async function openCard(cardId, { say = '', status = false } = {}) {
+  let opening = null
+  async function openCard(request, { say = '', status = false } = {}) {
+    const { cardId } = request
     if (!view.main) layout()
     const switching = state.card?.id !== cardId
     const [card, session] = await Promise.all([api(`/api/cards/${cardId}/edit`), api(`/api/cards/${cardId}/assistant`), talk.loadModels()])
+    if (opening !== request || !request.claim()) return
     if (switching) {
       state.card = null
       state.stale = false
@@ -973,19 +978,23 @@ export function initCardEdit({ api, el, toast, guard, saveFile, saveDownload = n
     talk.scroll()
     if (!status) return
     await statusRead
-    if (state.card?.id !== cardId || !dialog.open) return
+    if (opening !== request || state.card?.id !== cardId || !dialog.open) return
     if (state.status?.statusTune && !state.status.ownBar && !state.tuning) await openTuning()
     view.statusBox?.scrollIntoView({ block: 'start' })
   }
 
   return {
-    open: guard(async (cardId, options) => {
+    openDeferred: guard(async (request, cardId, options) => {
       // 检查这张卡 closing as this opens (its 调整状态栏): its reading again (readAgain) would draw the window over this.
+      opening = request
       state.opening = true
       try {
-        await openCard(cardId, options)
+        await openCard(request, options)
       } finally {
-        state.opening = false
+        if (opening === request) {
+          opening = null
+          state.opening = false
+        }
       }
     }),
     /**
@@ -994,6 +1003,10 @@ export function initCardEdit({ api, el, toast, guard, saveFile, saveDownload = n
      * → whether it was open (the import says so with the rest).
      */
     cardReplaced(cardId) {
+      if (opening?.cardId === cardId) {
+        opening = null
+        state.opening = false
+      }
       if (state.card?.id !== cardId) return false
       const open = dialog.open
       state.card = null

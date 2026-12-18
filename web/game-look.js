@@ -3,7 +3,8 @@
 // style sheet (a fight opening, the banner across the screen) are here.
 import { lang, t, zh } from '/i18n.js'
 import { zoomView } from '/zoom-view.js'
-import { PALETTES, cleanLook, faceOf, headCrop, washStrength } from '/shared/look.js'
+import { LOOKS, PALETTES, cleanLook, faceOf, headCrop, washStrength } from '/shared/look.js'
+import { THEME_PICTURE, cleanThemeVn, vnCss, vnMarks } from '/shared/theme-pack.js'
 
 const KEY = 'cicatavern.look'
 const root = document.documentElement
@@ -11,13 +12,16 @@ const root = document.documentElement
 /** What holds the player back, as named: the two the rules give have words of their own. */
 export const ailName = name => ({ 重伤: t`重伤`, 透支: t`透支`, 疯狂: t`疯狂`, 动摇: t`动摇`, 濒临崩溃: t`濒临崩溃` })[name] ?? name
 
-export const lookNames = () => ({ plain: t`简约`, ink: t`古风`, console: t`怀旧游戏机`, bold: t`撞色` })
+export const lookNames = () => ({ plain: t`简约`, ink: t`古风`, console: t`怀旧游戏机`, bold: t`撞色`, glass: t`琉璃` })
 export const lookHints = () => ({
   plain: t`安静克制，跟随应用的浅色和深色`,
   ink: t`水墨和宣纸，竹简、罗盘和朱印`,
   console: t`老游戏机的窗口，动作一格一格跳`,
   bold: t`纯色切割和技能横幅，动作夸张`,
+  glass: t`半透明的玻璃，黑白灰，名字写在对话框里`,
 })
+/** 琉璃: where the speaker's name stands ('in' is kept by leaving it out: shared/look.js NAME_PLACES). */
+export const namePlaces = () => ({ in: t`框内上方`, side: t`左边一栏`, out: t`框外` })
 export const paletteNames = () => ({ ink: t`水墨`, qing: t`青绿山水`, blue: t`午夜蓝`, teal: t`青绿`, plum: t`葡萄紫`, gold: t`金红`, ice: t`冰蓝`, night: t`紫金` })
 
 function recall() {
@@ -28,11 +32,61 @@ function recall() {
   }
 }
 
-let current = cleanLook(recall())
+// The page's colour style, as index.html or theme.js put it on the page: 琉璃 there brings 琉璃 here for whoever never picked a look.
+const pageStyle = () => root.dataset.style ?? ''
+let own = cleanLook(recall(), pageStyle())
+// Whether a look was ever picked: only then is it kept. (Before 琉璃 it was kept with any change here: that counts as picked.)
+let picked = LOOKS.includes(recall()?.look)
 // Whether 场景滤镜 was moved: only then is the strength kept, so a new default reaches everyone who never touched it.
 let chose = recall()?.chose === true
 
+// A 主题's 视觉小说 (plans/42) worn on this device: { id, name, stamp, vn }, kept beside the look the player picked, which is back
+// once the theme is taken off. While it is worn its ground is the look everything else goes by.
+const THEME_KEY = 'cicatavern.vnTheme'
+function cleanVnTheme(saved) {
+  const vn = cleanThemeVn(saved?.vn, name => (THEME_PICTURE.test(String(name ?? '')) ? name : ''))
+  return vn && typeof saved.id === 'string' ? { id: saved.id, name: String(saved.name ?? ''), stamp: String(saved.stamp ?? ''), vn } : null
+}
+function recallTheme() {
+  try {
+    return cleanVnTheme(JSON.parse(localStorage.getItem(THEME_KEY)))
+  } catch {
+    return null
+  }
+}
+let theme = recallTheme()
+const dressed = () => {
+  if (!theme) return own
+  const { base, palette, nameAt } = theme.vn
+  return { ...own, look: base, palette, ...(own.nameAt || !nameAt ? {} : { nameAt }) }
+}
+let current = dressed()
+
 export const currentLook = () => current
+/** The 主题 the visual novel wears here, or null. */
+export const currentVnTheme = () => theme
+
+/** Puts a 主题's 视觉小说 on (as 我的主题 gives it), or takes it off (null). */
+export function setVnTheme(value) {
+  theme = value ? cleanVnTheme(value) : null
+  try {
+    if (theme) localStorage.setItem(THEME_KEY, JSON.stringify(theme))
+    else localStorage.removeItem(THEME_KEY)
+  } catch {
+    // Private mode: for this visit only.
+  }
+  applyLook()
+}
+
+/** What the theme changes, as CSS of its own over the look's. */
+function applyTheme() {
+  if (!theme && !root.dataset.v) return
+  const css = theme ? vnCss(theme.vn, { urlOf: name => `/api/themes/pictures/${name}` }) : ''
+  const tag = document.getElementById('vn-theme') ?? document.head.appendChild(Object.assign(document.createElement('style'), { id: 'vn-theme' }))
+  tag.textContent = css
+  if (theme) root.dataset.v = vnMarks(theme.vn)
+  else delete root.dataset.v
+}
 export const palettesOf = look => PALETTES[look]
 export const quiet = () => matchMedia('(prefers-reduced-motion: reduce)').matches
 
@@ -44,28 +98,44 @@ function applyTone() {
 
 /** The choice onto the page. */
 function applyLook() {
+  current = dressed()
+  applyTheme()
   if (current.look === 'ink') import('/look-ink.js').then(ink => ink.paintTextures(root))
   // Asked for now, so that the first banner does not wait for its letters.
   document.fonts?.load(current.look === 'bold' ? '16px "Look Display"' : current.look === 'ink' ? '16px "Look Brush"' : '16px serif').catch(() => {})
   root.dataset.look = current.look
   root.dataset.lookPalette = current.palette
+  root.dataset.lookName = current.nameAt ?? 'in'
   root.classList.toggle('speakers-shown', current.speakers === true)
   root.classList.toggle('sprites-outlined', current.outline === true)
   root.style.setProperty('--look-strength', String(washStrength(current.strength)))
   applyTone()
+  // The visual novel, if it is up, places what stands by the box again (vn.js).
+  globalThis.dispatchEvent?.(new Event('lookchange'))
 }
 
 export function setLook(patch) {
+  // A look picked takes a theme off.
+  if (patch.look !== undefined && theme) setVnTheme(null)
   // Another look starts from its own first palette.
-  const palette = patch.look && patch.look !== current.look ? undefined : current.palette
-  current = cleanLook({ ...current, palette, ...patch, chose: true })
+  const palette = patch.look && patch.look !== own.look ? undefined : own.palette
+  own = cleanLook({ ...own, palette, ...patch, chose: true })
   if (patch.strength !== undefined) chose = true
-  const { strength: _default, ...rest } = current
+  if (patch.look !== undefined) picked = true
+  const { strength, look, palette: colours, ...rest } = own
   try {
-    localStorage.setItem(KEY, JSON.stringify(chose ? { ...current, chose } : rest))
+    localStorage.setItem(KEY, JSON.stringify({ ...(picked ? { look, palette: colours } : {}), ...rest, ...(chose ? { strength, chose } : {}) }))
   } catch {
     // Private mode: for this visit only.
   }
+  applyLook()
+}
+
+/** The page took another colour style (theme.js): the look goes along while none was picked. */
+export function followStyle() {
+  if (picked) return
+  const { look: _look, palette: _palette, ...rest } = own
+  own = cleanLook({ ...rest, chose: true }, pageStyle())
   applyLook()
 }
 
@@ -83,7 +153,7 @@ export function countWord(n) {
  * → a promise, when it can be played.
  */
 export async function enterFight(dialog) {
-  if (current.look === 'plain' || quiet()) return
+  if (current.look === 'plain' || current.look === 'glass' || quiet()) return
   dialog.classList.add('entering')
   if (current.look === 'ink') {
     const { bleed } = await import('/look-ink.js')
@@ -127,6 +197,7 @@ export async function sweep(host, swap, word = '') {
   if (word) {
     const title = document.createElement('div')
     title.className = 'look-sweep-word'
+    title.style.setProperty('--letters', [...word].length)
     title.append(...[...word].map((letter, i) => {
       const box = document.createElement('span')
       box.className = 'look-letter'
@@ -399,9 +470,11 @@ export function hoverPlay(tile) {
  * @param options.into - where the dialog goes (a dialog already open on the top layer: the fight's), else the body.
  * @param options.auto - each picture a while, then on (ms); 0 waits for the player.
  * @param options.start - the picture it opens on.
+ * @param options.title, options.line - words over its foot: what the moment is called, and a line under it.
+ * @param options.pan - a wide picture on an upright screen fills it and moves slowly from side to side (铺满 shows it whole).
  * → a promise settled once it is closed.
  */
-export function playCg(group, { into = document.body, auto = 0, start = 0 } = {}) {
+export function playCg(group, { into = document.body, auto = 0, start = 0, title = '', line = '', pan = false } = {}) {
   const urls = (group?.urls ?? []).filter(Boolean)
   if (!urls.length) return Promise.resolve()
   return new Promise(resolve => {
@@ -435,21 +508,37 @@ export function playCg(group, { into = document.body, auto = 0, start = 0 } = {}
     next.className = 'cg-side next'
     const close = button('✕', t`关掉（Esc）`, () => done())
     close.className = 'cg-close'
-    const fit = button(t`铺满`, t`铺满屏幕 / 看全貌（双击画面也行；双指或滚轮缩放，放大后拖动看别处；键盘 + − 0）`, () => zoom.toggle())
+    const panning = () => frame.classList.contains('pan')
+    const fit = button(t`铺满`, t`铺满屏幕 / 看全貌（双击画面也行；双指或滚轮缩放，放大后拖动看别处；键盘 + − 0）`, () => {
+      if (!panning()) return zoom.toggle()
+      frame.classList.remove('pan')
+      fit.textContent = t`铺满`
+    })
     fit.className = 'cg-fit'
     const zoom = zoomView(frame, {
       onTap: () => go(1),
       onStep: by => go(by),
       canStep: by => by > 0 || at > 0,
       onChange: ({ zoomed, covers }) => {
-        fit.textContent = zoomed ? t`看全貌` : covers ? t`铺满` : t`放大`
+        fit.textContent = panning() || zoomed ? t`看全貌` : covers ? t`铺满` : t`放大`
         fit.setAttribute('aria-pressed', String(zoomed))
       },
     })
     bar.append(count, fit, close)
     dialog.append(frame, flash, ...(urls.length > 1 ? [prev, next] : []), bar)
+    if (title) {
+      const words = document.createElement('div')
+      words.className = 'cg-words'
+      const [head, under] = [document.createElement('b'), document.createElement('span')]
+      head.textContent = title
+      under.textContent = line
+      words.append(head, ...(line ? [under] : []))
+      dialog.append(words)
+      bar.classList.add('bare')
+    }
+    if (pan && globalThis.innerWidth < globalThis.innerHeight) frame.classList.add('pan')
     // 动态 CG (plans/29): a short video loops without sound; where it cannot play, the group's next still, pushed in.
-    const still = from => urls.slice(from).concat(urls.slice(0, from)).find(url => !VIDEO_CG.test(url)) ?? ''
+    const still = from => group.still ?? urls.slice(from).concat(urls.slice(0, from)).find(url => !VIDEO_CG.test(url)) ?? ''
     const moving = url => {
       const video = document.createElement('video')
       Object.assign(video, { src: url, autoplay: true, loop: true, muted: true, playsInline: true })
@@ -476,7 +565,8 @@ export function playCg(group, { into = document.body, auto = 0, start = 0 } = {}
         void flash.offsetWidth
         flash.classList.add('on')
       }
-      count.textContent = urls.length > 1 ? `${group.name ?? ''} · ${at + 1} / ${urls.length}` : group.name ?? ''
+      if (panning()) fit.textContent = t`看全貌`
+      count.textContent = title ? '' : urls.length > 1 ? `${group.name ?? ''} · ${at + 1} / ${urls.length}` : group.name ?? ''
       prev.disabled = at === 0
       clearTimeout(timer)
       if (auto) timer = setTimeout(() => go(1), auto)

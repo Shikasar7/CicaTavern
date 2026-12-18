@@ -13,6 +13,7 @@ const SPANS = () => ({
   render: t`整段重画`,
   messages: t`生成消息`,
   regex: t`正则（显示）`,
+  sources: t`工坊内容的来源`,
   markdown: t`Markdown 排版`,
   status: t`状态栏`,
   frames: t`卡片界面（iframe）`,

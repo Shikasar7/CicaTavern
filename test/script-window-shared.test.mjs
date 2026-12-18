@@ -39,7 +39,9 @@ const SCRIPTS = [
     const idB = () => getScriptId()
     setTimeout(() => window.emitA && log.push('B-last:' + idB()), 400)
   ` },
-  { key: 'c/丙', id: 'id-c', name: '丙', code: `throw new Error('丙坏了')` },
+  { key: 'c/丙', id: 'id-c', name: '丙', code: `// 丙：第三行出错
+
+throw new Error('丙坏了')` },
   { key: 'c/丁', id: 'id-d', name: '丁', code: `await new Promise(resolve => setTimeout(resolve, 1500)); log.push('D-done')` },
   { key: 'c/戊', id: 'id-e', name: '戊', code: `import { v } from 'https://example.invalid/mapped.js'; log.push('E-map:' + v)` },
   // One that has a function of its own by a name of the stand-in's, and one that takes such a name in a way not seen
@@ -110,6 +112,10 @@ test("a card's scripts in one window: shared globals and events, each its own id
     assert.ok(made.some(call => call.op === 'vars' && call.args.script === 'c/甲' && call.args.value.a === 1), 'A saved its variables as its own')
     assert.ok(made.some(call => call.op === 'vars' && call.args.script === 'c/乙' && call.args.value.late === 1 && call.args.value.b === 0), 'B saved its own after a wait, though others ran meanwhile')
     assert.ok(made.some(call => call.op === 'scriptError' && call.args.script === '丙' && /丙坏了/.test(call.args.message)), 'the one that failed is named')
+    // With the line of its own code (the line put before it shares its first line) and its stack, for 错误日志.
+    const failure = made.find(call => call.op === 'scriptError' && call.args.script === '丙')
+    assert.equal(failure.args.line, 3)
+    assert.match(failure.args.stack, /丙坏了/)
     assert.equal(await ask('nameA()'), 'TH-script--甲--id-a')
     assert.equal(typeof (await ask('bound()')), 'string', 'a bound function goes by the last script told, and does not throw')
     // An event one emits reaches the other here, and the page once (for other windows and the server).

@@ -262,3 +262,42 @@ test('what is offered: the writing tools only where there is something to write;
     assert.equal(tool.parameters.type, 'object')
   }
 })
+
+// Gemini's own API (plans/53 第 1 节): functionDeclarations, the model's functionCall parts with their thought
+// signatures, the results as functionResponse parts; a direct chat's tool loop goes round on it as on the others.
+test('Gemini: a call read, run and answered; its signature goes back with it, the results by its name', async t => {
+  const answer = parts => ({ body: { candidates: [{ content: { role: 'model', parts }, finishReason: 'STOP' }], usageMetadata: { promptTokenCount: 50, candidatesTokenCount: 5 }, modelVersion: 'gemini-3-pro' } })
+  const { sent, turn, text } = await setup(t, 'google-generative', (_, n) => [
+    answer([{ text: '我先读。' }, { functionCall: { name: 'read_file', args: { path: 'novel/一.txt' } }, thoughtSignature: 'c2ln' }]),
+    answer([{ functionCall: { id: 'g2', name: 'edit_file', args: { path: 'novel/一.txt', old: '雨', new: '雪' } }, thoughtSignature: 'c2lnMg==' }, { functionCall: { id: 'g3', name: 'list_files', args: {} } }]),
+    answer([{ text: '改好了。' }]),
+  ][n - 1], { model: 'gemini-3-pro' })
+  const { node, end } = await turn('改')
+  assert.equal(node?.text, '改好了。', JSON.stringify(end).slice(0, 400))
+  assert.equal(await text(), '她抬起头。\n雪停了。\n')
+  assert.deepEqual(node.steps.map(step => [step.name, step.ok]), [['read_file', true], ['edit_file', true], ['list_files', true]])
+  const declared = sent[0].tools[0].functionDeclarations
+  assert.ok(declared.some(one => one.name === 'read_file' && one.parametersJsonSchema.type === 'object'))
+  assert.equal(sent[0].tools.length, 1)
+  const back = sent[1].contents.slice(-2)
+  assert.deepEqual(back[0], { role: 'model', parts: [{ text: '我先读。' }, { functionCall: { name: 'read_file', args: { path: 'novel/一.txt' } }, thoughtSignature: 'c2ln' }] })
+  assert.equal(back[1].role, 'user')
+  assert.equal(back[1].parts[0].functionResponse.name, 'read_file')
+  assert.match(back[1].parts[0].functionResponse.response.output, /雨停了/)
+  // Two calls at once: both answered after both, in their order, with the ids the API gave.
+  const both = sent[2].contents.slice(-2)
+  assert.deepEqual(both[0].parts.map(part => [part.functionCall.id, part.functionCall.name, part.thoughtSignature ?? null]), [['g2', 'edit_file', 'c2lnMg=='], ['g3', 'list_files', null]])
+  assert.deepEqual(both[1].parts.map(part => [part.functionResponse.id, part.functionResponse.name]), [['g2', 'edit_file'], ['g3', 'list_files']])
+})
+
+test('Gemini as a stream: calls across the chunks, beside text', async t => {
+  const chunk = (parts, finish) => ({ candidates: [{ content: { role: 'model', parts }, ...(finish ? { finishReason: finish } : {}) }] })
+  const { sent, turn } = await setup(t, 'google-generative', (_, n) => ({ events: [
+    [chunk([{ text: '看' }]), chunk([{ text: '看。' }, { functionCall: { name: 'list_files', args: { path: 'novel' } }, thoughtSignature: 'YQ==' }]), chunk([{ functionCall: { name: 'read_file', args: { path: 'novel/一.txt' } } }], 'STOP')],
+    [chunk([{ text: '好。' }], 'STOP')],
+  ][n - 1] }), { stream: true, model: 'gemini-3-pro' })
+  const { node, end } = await turn('看')
+  assert.equal(node?.text, '好。', JSON.stringify(end).slice(0, 400))
+  assert.deepEqual(node.steps.map(step => [step.name, step.ok, step.said ?? null]), [['list_files', true, '看看。'], ['read_file', true, null]])
+  assert.deepEqual(sent[1].contents.at(-2).parts.map(part => part.functionCall?.name ?? part.text), ['看看。', 'list_files', 'read_file'])
+})

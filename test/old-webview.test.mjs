@@ -4,6 +4,7 @@ import assert from 'node:assert/strict'
 import { readFileSync, readdirSync, statSync } from 'node:fs'
 import path from 'node:path'
 import test from 'node:test'
+import vm from 'node:vm'
 
 const WEB = path.join(import.meta.dirname, '..', 'web')
 const scripts = dir => readdirSync(dir).flatMap(name => {
@@ -38,4 +39,29 @@ test('the page loads its English words before app.js, and says so when it cannot
   assert.match(readFileSync(path.join(WEB, 'i18n.js'), 'utf8'), /globalThis\.cicatavernWords/)
   // Polyfilled before any script uses them.
   for (const name of ['replaceChildren', 'replaceAll', 'hasOwn', 'structuredClone', 'findLast']) assert.match(html, new RegExp(`'${name}'`))
+})
+test('on a WebView without color-mix() or container queries the sheets are rewritten: mixes picked, @container as @media', async () => {
+  const html = readFileSync(path.join(WEB, 'index.html'), 'utf8')
+  const code = html.match(/<script>(if \(window\.CSS && !CSS\.supports\('color', 'color-mix[\s\S]*?)<\/script>/)[1]
+  const run = async supportsContainers => {
+    const added = []
+    const link = { href: '/style.css', disabled: false, after: node => added.push(node) }
+    const sandbox = {
+      window: {}, CSS: { supports: (what, value) => (what === 'container-type' && value === 'inline-size' ? supportsContainers : false) },
+      document: { querySelectorAll: () => [link], createElement: () => ({ textContent: '' }) },
+      fetch: async () => ({ text: async () => '.a { color: color-mix(in srgb, red 80%, transparent); }\n@container (max-width: 640px) { .b { display: none; } }\n@container board (min-width: 641px) and (max-width: 980px) { .c { gap: 0; } }' }),
+    }
+    sandbox.window.CSS = sandbox.CSS
+    vm.runInNewContext(code, sandbox)
+    for (let i = 0; i < 20 && !added.length; i++) await new Promise(resolve => setTimeout(resolve, 5))
+    assert.equal(link.disabled, true)
+    return added[0].textContent
+  }
+  const old = await run(false)
+  assert.match(old, /\.a \{ color: red; \}/)
+  assert.match(old, /@media \(max-width: 640px\)/)
+  assert.match(old, /@media \(min-width: 641px\) and \(max-width: 980px\)/)
+  assert.doesNotMatch(old, /@container/)
+  // Chrome 105 to 110: container queries are there and stay.
+  assert.match(await run(true), /@container \(max-width: 640px\)/)
 })

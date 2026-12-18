@@ -5,6 +5,7 @@
 // (server/forge/index.mjs) and runs the model in the background; the talk polls
 // it while a job runs. The window around it belongs to whoever made it.
 import { t } from '/i18n.js'
+import { catalog, fillToolModels, loadCatalog, modelPart, watchModels } from '/model-catalog.js'
 import { decodeTextFile, diffLines, foldSame } from '/shared/card-edit.js'
 
 // On a phone the keyboard's Enter key starts a new line (it has no Shift+Enter); the button sends.
@@ -104,8 +105,6 @@ export function diffView(el, before, after) {
 export function createTalk({ api, el, guard, openProviders }, spec) {
   const state = {
     session: null,
-    models: [],
-    defaultModel: '',
     target: null, // { id, label }: the next request is kept to this piece
     labels: new Map(), // target id → label, as it was aimed
     picked: new Set(), // ticked changes of the waiting proposal
@@ -137,6 +136,7 @@ export function createTalk({ api, el, guard, openProviders }, spec) {
   view.stop = el('button', { type: 'button', class: 'btn', text: t`停下`, hidden: true, onclick: () => stopJob() })
   view.clear = el('button', { type: 'button', class: 'btn ghost small', text: t`清空对话`, title: t`忘掉这里聊过的内容（已经改进去的不受影响）`, onclick: () => clearTalk() })
   view.model = el('select', { class: 'forge-model', title: t`对话修改用哪个模型`, onchange: () => changeModel() })
+  watchModels(view.model, () => renderModels())
   view.references = el('div', { class: 'ce-refs', hidden: true })
   view.reader = el('div', { class: 'ce-ref-reader', hidden: true })
   view.reading = el('div', { class: 'ce-ref-text', hidden: true })
@@ -146,12 +146,6 @@ export function createTalk({ api, el, guard, openProviders }, spec) {
   view.compose = el('div', { class: 'ce-compose' }, [view.targetChip, view.references, view.reading, view.reader, view.composer, el('div', { class: 'forge-actions' }, [view.attach, view.readChat, view.file, el('span', { class: 'grow' }), view.stop, view.send])])
 
   // ─── Data ─────────────────────────────────────────────────────────────
-  async function loadModels() {
-    const data = await api('/api/models').catch(() => ({ choices: [], defaultModel: '' }))
-    state.models = data.choices.filter(m => m.id.includes('/'))
-    state.defaultModel = data.defaultModel || ''
-  }
-
   function load(session) {
     state.session = session
     const waiting = proposal()
@@ -191,7 +185,7 @@ export function createTalk({ api, el, guard, openProviders }, spec) {
   // ─── The thread ───────────────────────────────────────────────────────
   function renderThread() {
     const session = state.session
-    const key = JSON.stringify([spec.url(), session?.turns.map(turn => [turn.user.at, turn.assistant?.at, turn.outcome?.at, turn.outcome?.undone]), session?.job?.startedAt, session?.job?.step, session?.error, session?.undo, [...state.folded].join(), state.models.length])
+    const key = JSON.stringify([spec.url(), session?.turns.map(turn => [turn.user.at, turn.assistant?.at, turn.outcome?.at, turn.outcome?.undone]), session?.job?.startedAt, session?.job?.step, session?.error, session?.undo, [...state.folded].join(), catalog.revision])
     view.clear.hidden = !session?.turns.length
     if (key === state.shown) {
       if (session?.job) fillBusy(session.job)
@@ -238,8 +232,8 @@ export function createTalk({ api, el, guard, openProviders }, spec) {
       ]),
       turn.assistant ? answerBlock(turn, last) : null,
       job ? busyBlock() : null,
-      error ? el('div', { class: 'forge-error' }, [el('p', { text: error.message }), el('div', { class: 'row' }, [el('button', { type: 'button', class: 'btn small', text: t`重试`, onclick: () => retry() })]), otherModel(turn, error)]) : null,
-      last && turn.assistant && !turn.outcome && !job && !error ? otherModel(turn, null) : null,
+      error ? el('div', { class: 'forge-error' }, [el('p', { text: error.message }), el('div', { class: 'row' }, [el('button', { type: 'button', class: 'btn small', text: t`重试`, onclick: () => retry() })]), modelPart(() => otherModel(turn, error))]) : null,
+      last && turn.assistant && !turn.outcome && !job && !error ? modelPart(() => otherModel(turn, null)) : null,
     ])
   }
 
@@ -248,7 +242,7 @@ export function createTalk({ api, el, guard, openProviders }, spec) {
    * error, and under an answer whose changes have not been taken or set aside. Nothing is sent till the button.
    */
   function otherModel(turn, error) {
-    const choices = state.models.filter(m => m.id !== error?.model)
+    const choices = catalog.named.filter(m => m.id !== error?.model)
     if (!choices.length) return null
     const key = `${spec.url()}:${turn.user.at}:${turn.assistant?.at ?? ''}:${error?.message ?? ''}`
     if (state.otherPick.key !== key || !choices.some(m => m.id === state.otherPick.model)) state.otherPick = { key, model: '' }
@@ -455,19 +449,12 @@ export function createTalk({ api, el, guard, openProviders }, spec) {
   /** `force`: rebuild even when nothing changed (to put the choice back after 管理模型供应商…). */
   function renderModels(force = false) {
     const current = state.session?.model ?? ''
-    const known = state.models.find(m => m.id === state.defaultModel)
-    const label = m => `${m.group} · ${m.label}`
-    const key = JSON.stringify([current, state.defaultModel, state.models.map(label)])
-    if (!force && key === state.modelsShown) return
-    state.modelsShown = key
-    view.model.replaceChildren(
-      ...[
-        el('option', { value: '', selected: !current, text: known ? t`默认模型（${label(known)}）` : t`默认模型（还没选）` }),
-        ...state.models.map(m => el('option', { value: m.id, selected: m.id === current, text: label(m) })),
-        current && !state.models.some(m => m.id === current) ? el('option', { value: current, selected: true, text: t`${current}（不可用）` }) : null,
-        el('option', { value: MANAGE_PROVIDERS, text: t`管理模型供应商…` }),
-      ].filter(Boolean),
-    )
+    if (!force && state.modelRevision === catalog.revision && state.modelShown === current) return
+    state.modelRevision = catalog.revision
+    state.modelShown = current
+    fillToolModels(view.model, el, current, [
+      el('option', { value: MANAGE_PROVIDERS, text: t`管理模型供应商…` }),
+    ])
   }
 
   const changeModel = guard(async () => {
@@ -551,7 +538,7 @@ export function createTalk({ api, el, guard, openProviders }, spec) {
     compose: view.compose,
     clear: view.clear,
     model: view.model,
-    loadModels,
+    loadModels: () => loadCatalog(api),
     load,
     aim,
     scroll,

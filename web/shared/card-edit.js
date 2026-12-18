@@ -206,3 +206,6 @@ export function decodeTextFile(buffer) {
     return new TextDecoder('gb18030').decode(bytes)
   }
 }
+
+// Compatibility for callers of the previous shared entry point.
+export { cardSections } from './card-sorting.js'

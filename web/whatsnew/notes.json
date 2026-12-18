@@ -2180,6 +2180,78 @@
           }
         }
       ]
+    },
+    {
+      "version": "3.2.0",
+      "date": "2026-12",
+      "items": [
+        {
+          "image": "3.2.0-sim.webp",
+          "zh": {
+            "title": "模拟经营：在剧情旁边开一家店",
+            "text": "角色卡可以带一家店：派伙计、备货、待客、打烊结算，还有招募、来客心结、节令日程、暗账、欠债和多种结局。给每处定一张单子，派了人就照着一直做；点「打烊」，客人一位位进来结账，卖断了哪样、谁没吃上都看得见，故事这时候写，写完再拆开看。\n盘面上常驻「下一步」；欠的债分成几张地契，赎一张，店里就多一处。还有悬赏、出门、养活物、人物档案和升星，经营和对话也能并列。示例卡「红尘客栈」就是一家古道上的客栈；作者在卡的编辑器里就能写。"
+          },
+          "en": {
+            "title": "Venue simulation: a shop beside the story",
+            "text": "A card can come with a shop to run: send staff, stock up, serve guests and settle up at closing, with hiring, guests' worries, a calendar of seasons, a hidden ledger, debts and several endings. Give each place an order and whoever is sent keeps making it; press Close for the day and the guests come in one by one to pay, so you see what sold out and who went without, while the story is written and opened after.\nNext always shows what to do; the debt comes as deeds, and each one bought back adds a place to the shop. There are bounties, outings, a pet to raise, files on people and stars to earn, and the venue can sit side by side with the chat. The demo card is an inn on an old road; authors write all this in the card editor."
+          }
+        },
+        {
+          "image": "3.2.0-glass.webp",
+          "zh": {
+            "title": "内置主题「琉璃」",
+            "text": "半透明的玻璃界面，黑白灰加一个强调色，浅色深色都有，在「主题 → 配色」里选。背景有素净、柔光、流彩、场景色和自己的图片五种，「柔光」和「液态感」用滑块调，还能换强调色、给对白上色。\n视觉小说、战斗和掷骰也有一套琉璃，角色名写在对话框里。默认主题不变，想换就在左下角「主题」里点一下。"
+          },
+          "en": {
+            "title": "A built-in theme: Glass",
+            "text": "A see-through glass look in black, white and grey with one accent colour, light and dark, under Theme, Colours. Five backgrounds: plain, soft light, flowing colours, the scene's colours or a picture of your own; Soft light and Liquid have sliders, and you can change the accent and colour the dialogue.\nThe visual novel, fights and dice have a Glass look too, with the name inside the text box. The default theme stays as it was; Theme, bottom left, is where to switch."
+          }
+        },
+        {
+          "image": "3.2.0-themes.webp",
+          "zh": {
+            "title": "自己做一整套主题",
+            "text": "「主题 → 我的主题 → 做一套主题…」：左边调、右边马上看到样子。分界面和视觉小说两部分，可以只做一部分：界面调颜色、透明度、圆角、阴影、字体和背景图；视觉小说换对话框、名牌、选项、数值卡，还能围一圈自己的边框图。也可以让这台电脑上的 agent 来做。\n创意工坊多了「主题」这一种，发布时程序自动截预览图；装上后放进「我的主题」，不会自动换上，可以只用其中一半。主题只有颜色、数值和图片，不带代码。"
+          },
+          "en": {
+            "title": "Make a whole theme of your own",
+            "text": "Theme, My themes, Make a theme…: set things on the left and see them on the right at once. A theme has two halves, the app and the visual novel, and you can make just one: colours, see-through, corners, shadows, fonts and backgrounds for the app; the text box, name plate, choices and stat cards for the visual novel, with a frame picture of your own. An agent on this computer can do it for you, too.\nThe Workshop now has themes: publishing takes the preview pictures for you; an installed theme waits in My themes until you wear it, and you can wear just half. Themes are only colours, numbers and pictures, never code."
+          }
+        },
+        {
+          "image": "3.2.0-vn.webp",
+          "zh": {
+            "title": "视觉小说：看全文、调对话框、HUD 翻页",
+            "text": "对话框旁的「全文」（或按 R，手机上在对话框上往上滑）把这一轮的完整输出排成一页，卡自带的界面、状态栏和选项都在，点任何一段可以「从这里读」。\n「界面 → 对话框」里调高度、宽度和字号，电脑上也能直接拖上边缘；选「接着写」，一句接一句，写满一框再翻页。HUD 变量多了自动分页，能调大小、横排或迷你、放到右上。背景图也可以自选。"
+          },
+          "en": {
+            "title": "Visual novel: all text, a text box your size, HUD pages",
+            "text": "All text, beside the text box (or R; on a phone, swipe up on the box) lays the whole turn out as a page, with the card's own screens, the status bar and the choices; tap any part to read on from there.\nUnder Interface, Text box, set its height, width and font size, or drag its top edge on a computer; Keep going puts each line under the last until the box is full. The HUD splits into pages when there is a lot, and can be resized, laid out in rows or mini, and moved to the top right. You can pick your own background, too."
+          }
+        },
+        {
+          "image": "3.2.0-presets.webp",
+          "zh": {
+            "title": "预设快照，插件能做的更多",
+            "text": "预设窗口里每个预设都能「存成快照」，另存成一份独立的预设，之后各改各的，自带的基础预设和视觉小说预设也能存；「用于「卡名」的新对话」让这张卡以后新开的对话都用它。预设也能改名。\n插件可以改写发给模型的请求和收到的回复，在后台沙盒里跑、碰不到 Key 和网络，每台酒馆第一次发送前先问你；回复断掉时，插件还能让它接着写或重发一次。新版插件拖进来会认出旧版，设置和数据都留着。"
+          },
+          "en": {
+            "title": "Preset snapshots, and plugins that do more",
+            "text": "Every preset can Save as snapshot: a preset of its own that changes on its own from then on, the built-in Basic and Visual novel presets too. Use for new chats on a card makes that card's new chats start with it. Presets can be renamed.\nPlugins can change the request sent to the model and the reply that comes back, in a sandbox in the background that cannot reach your keys or the network, and each tavern asks you before the first time; when a reply breaks off, a plugin can have it written on or asked again. A newer plugin file is recognised and replaces the old one, settings and data kept."
+          }
+        },
+        {
+          "image": "3.2.0-more.webp",
+          "zh": {
+            "title": "更快、更新，还有这些",
+            "text": "卡多、卡大时，左栏角色卡列表从零点几秒到两秒降到几毫秒；5,000 轮的长对话切过去，从约 4–5 秒降到约 1.5 秒。各家模型更新到 12 月，上下文窗口表补齐，压缩时机更准。\n角色卡列表能按名字、最近访问或大小排序；剧本可以分卷；状态栏的地图有了自己的编辑窗口；删了的卡，对话还能接到别的卡下面。发布过的作品再发布只有一页「发布更新」。"
+          },
+          "en": {
+            "title": "Faster, up to date, and more",
+            "text": "With many or large cards, the card list on the left opens in a few milliseconds instead of up to two seconds; switching to a 5,000-turn chat takes about 1.5 seconds instead of 4 to 5. Every provider's models are up to December, and the context sizes are filled in, so compaction comes at the right time.\nThe card list sorts by name, last opened or size; plots can be split into volumes; the status bar's map has its own editor; chats of a deleted card can move to another card. Publishing a new version of your work is a single page: Publish update."
+          }
+        }
+      ]
     }
   ]
 }

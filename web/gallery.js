@@ -22,6 +22,7 @@ let dialog = null
  * @param options.cardId - the card to show at first ('' = all).
  * @param options.pick - 选图: one picture is picked, or a file of the player's own uploaded; resolves to
  *   { gallery: its id } or { image: a data URL } once the window closes, or null when nothing was chosen.
+ *   `{ title, hint }` in place of true: picked for something else than a reply (自选背景, web/vn.js), under these words.
  */
 export async function openGallery({ api, el, toast, guard, download, viewPicture = null }, { cardId = '', pick = false } = {}) {
   dialog = dialog ?? document.body.appendChild(el('dialog', { class: 'dialog wide gallery', 'aria-label': t`图库` }))
@@ -281,7 +282,7 @@ export async function openGallery({ api, el, toast, guard, download, viewPicture
 
   dialog.replaceChildren(el('form', { method: 'dialog' }, [
     el('div', { class: 'library-head' }, pick
-      ? [el('h2', { text: t`选一张配图` }), el('p', { class: 'muted small', text: t`从画过、传过的图里选一张当这段的配图（每轮的配图、背景、立绘、卡的 CG、敌人图鉴的立绘），也可以上传本地图片。点一张选中，再点「用这张」。` })]
+      ? [el('h2', { text: pick.title || t`选一张配图` }), el('p', { class: 'muted small', text: pick.hint || t`从画过、传过的图里选一张当这段的配图（每轮的配图、背景、立绘、卡的 CG、敌人图鉴的立绘），也可以上传本地图片。点一张选中，再点「用这张」。` })]
       : [el('h2', { text: t`图库` }), el('p', { class: 'muted small', text: t`所有卡和对话里画过、传过的图：每轮的配图和 CG、背景、立绘和表情、卡的 CG、敌人图鉴的立绘。点图选中，选好后导出成一个压缩包（按卡和种类分好文件夹），或者删掉。` })]),
     el('div', { class: 'library-tools gallery-tools' }, [cardPick, query, el('div', { class: 'seg', role: 'group', 'aria-label': t`种类` }, kindButtons), el('span', { class: 'row gallery-fold' }, [openAll, closeAll])]),
     grid,
@@ -289,7 +290,7 @@ export async function openGallery({ api, el, toast, guard, download, viewPicture
     el('div', { class: 'row', style: 'justify-content: center' }, [more]),
     el('div', { class: 'row between' }, [count, el('div', { class: 'row' }, buttons)]),
   ]))
-  dialog.classList.toggle('picking', pick)
+  dialog.classList.toggle('picking', Boolean(pick))
   draw()
   const closed = new Promise(resolve => {
     dialog.onclose = () => {

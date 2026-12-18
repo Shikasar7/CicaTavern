@@ -50,7 +50,7 @@ export async function instance(t, { prepare, discoveryPort = 0, extra = {}, work
 export async function pairedPair(t, options = {}) {
   const discoveryPort = 40000 + Math.floor(Math.random() * 20000)
   const a = await instance(t, { prepare: options.prepareA, discoveryPort, extra: options.extraA, workshop: options.workshop })
-  const b = await instance(t, { prepare: options.prepareB, discoveryPort, workshop: options.workshop })
+  const b = await instance(t, { prepare: options.prepareB, discoveryPort, extra: options.extraB, workshop: options.workshop })
   await a.ok('/api/sync/device', { method: 'PUT', body: { name: 'A', serve: true } })
   await b.ok('/api/sync/device', { method: 'PUT', body: { name: 'B' } })
   const { code } = await a.ok('/api/sync/pairing', { method: 'POST' })

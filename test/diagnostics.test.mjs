@@ -272,3 +272,23 @@ test('operations log: an MVU card\'s reply without its update block is a warning
   const second = steps((await report(call)).text)
   assert.equal(second.match(/没写变量更新块/g)?.length, 1, 'the reply with its block adds no warning')
 })
+
+test('operations log: a template that failed in what went to the model is a warning, once for its message', async t => {
+  const root = await dataFolder(t)
+  const { app, base, call } = await tavern(t, root)
+  const provider = normalizeProvider({ name: 'Gemini', api: 'openai-completions', baseURL: await replyingModel(t, ['她抬头。', '她笑了。']), apiKey: KEY, models: [{ id: 'gemini-x' }] })
+  await app.store.saveProviders([provider])
+  await call('/api/settings', { method: 'PUT', body: { model: `${provider.id}/gemini-x`, thinking: 'off', autoFillUpdate: false, autoFillChoices: false } })
+  const data = { name: '林雪', first_mes: '雪下了一整夜。', character_book: { entries: [{ keys: [], constant: true, enabled: true, comment: '坏模板', content: '<%= 没有这个() %>' }] } }
+  const card = (await call('/api/cards/import', { method: 'POST', body: { filename: 'card.json', data: Buffer.from(JSON.stringify({ spec: 'chara_card_v2', data })).toString('base64') } })).body
+  let chat = (await call('/api/chats', { method: 'POST', body: { cardId: card.id } })).body
+  const turn = async (body, what = 'turn') => {
+    const res = await fetch(`${base}/api/chats/${chat.id}/${what}`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-agent-tavern': '1' }, body: JSON.stringify(body) })
+    assert.match(await res.text(), /"type":"done"/)
+    chat = (await call(`/api/chats/${chat.id}`)).body
+  }
+  await turn({ parentId: chat.path.at(-1).id, input: '我推门进去。' })
+  await turn({ userNodeId: chat.path.at(-2).id }, 'regenerate')
+  const text = (await report(call)).text
+  assert.equal(text.match(/发给模型的内容里有 EJS 模板出错：坏模板/g)?.length, 1, text.slice(-1500))
+})

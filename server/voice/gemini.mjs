@@ -1,8 +1,8 @@
 // Gemini's speech models (generateContent answering with audio) through a
 // provider holding Google's key, the one the Gemini template sets up for chat.
 // 配图与朗读 picks the provider, the model and, if wanted, which voices to offer;
-// none listed = Google's prebuilt voices. A reply's [emotion] tags become a
-// spoken-style prompt before the line ("用…的语气说：…"), which these models follow.
+// none listed = Google's prebuilt voices. A reply's [emotion] tags become the
+// line's style (geminiSpeechPart).
 import { googleRequest, isGoogle, providerError } from '../providers.mjs'
 import { httpError } from '../store.mjs'
 import { audioOf } from './cloud.mjs'
@@ -36,12 +36,15 @@ export function geminiDefaultVoices() {
 
 const DELIVERY_TAG = /\[([^\]\n]{1,40})\]\s*/g
 
-/** The line as Gemini is asked to say it: its [emotion] tags as a spoken-style prompt in front. */
-export function geminiSpeechText(text) {
+/**
+ * The line as the 3.8 models take it: the words alone, its [emotion] tags as the part's speechMetadata.style, the
+ * REST name in Google's migration guide (docs.cloud.google.com/gemini/platform/models/text-to-speech/migration-guide,
+ * 2026-12-18). They may read a direction in the text out loud ("Say cheerfully: …"); the preview models took it there.
+ */
+export function geminiSpeechPart(text) {
   const raw = String(text ?? '')
   const tags = [...new Set([...raw.matchAll(DELIVERY_TAG)].map(match => match[1].trim().replace(/地$/, '')).filter(Boolean))]
-  const line = raw.replace(DELIVERY_TAG, '').trim()
-  return tags.length ? `用${tags.join('、')}的语气说：${line}` : line // i18n-ignore: a prompt for the voice, in the story's language
+  return { text: raw.replace(DELIVERY_TAG, '').trim(), ...(tags.length ? { speechMetadata: { style: tags.join('、') } } : {}) }
 }
 
 export function createGeminiSource() {
@@ -53,7 +56,7 @@ export function createGeminiSource() {
       return msg`Gemini 朗读`
     },
     chunkMax: 300,
-    // Kept in the text: geminiSpeechText turns them into the style prompt.
+    // Kept in the text: geminiSpeechPart turns them into the line's style.
     emotion: () => 'tags',
     model: media => media.geminiTtsModel,
     configured: ctx => Boolean(ctx.media.geminiTtsModel) && Boolean(providerOf(ctx)) && providerOf(ctx).api !== 'anthropic-messages',
@@ -68,7 +71,7 @@ export function createGeminiSource() {
       try {
         json = await googleRequest(provider, `/models/${model}:generateContent`, {
           body: {
-            contents: [{ role: 'user', parts: [{ text: geminiSpeechText(text) }] }],
+            contents: [{ role: 'user', parts: [geminiSpeechPart(text)] }],
             generationConfig: { responseModalities: ['AUDIO'], speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: voice } } } },
           },
           signal,
@@ -86,7 +89,8 @@ export function createGeminiSource() {
       }
       const data = part.inlineData ?? part.inline_data
       try {
-        // Raw 16-bit PCM, its rate in the type (audio/L16;codec=pcm;rate=24000).
+        // The preview models: raw 16-bit PCM, its rate in the type (audio/L16;codec=pcm;rate=24000). The 3.8 models
+        // answer with a WAV file, kept as it is (audioOf reads its header).
         return audioOf(Buffer.from(data.data, 'base64'), { contentType: data.mimeType ?? data.mime_type ?? '', pcmRate: 24000 })
       } catch (error) {
         throw httpError(502, msg`${provider.name}：${error.message}`)

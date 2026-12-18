@@ -39,13 +39,13 @@ const TEMPLATES = [
   {
     name: 'Anthropic', api: 'anthropic-messages', baseURL: 'https://api.anthropic.com', apiKeyEnv: 'ANTHROPIC_API_KEY', proxy: 'global', cacheTtl: '1h',
     site: 'https://www.anthropic.com/api', keys: 'https://console.anthropic.com/settings/keys',
-    models: [{ id: 'claude-opus-5-5', label: 'Opus 5.5' }, { id: 'claude-sonnet-5-5', label: 'Sonnet 5.5' }, { id: 'claude-haiku-4-5', label: 'Haiku 4.5' }, { id: 'claude-fable-5-1', label: 'Fable 5.1' }],
+    models: [{ id: 'claude-opus-5-5', label: 'Opus 5.5' }, { id: 'claude-sonnet-5-5', label: 'Sonnet 5.5' }, { id: 'claude-haiku-5-5', label: 'Haiku 5.5' }, { id: 'claude-fable-5-2', label: 'Fable 5.2' }],
     note: t`官方 API，按量计费，密钥在 console.anthropic.com 创建。和「Claude 订阅」是两回事：订阅额度不能当 API Key 用。`,
   },
   {
     name: 'OpenAI', api: 'openai-responses', baseURL: 'https://api.openai.com/v1', apiKeyEnv: 'OPENAI_API_KEY', proxy: 'global',
     site: 'https://platform.openai.com', keys: 'https://platform.openai.com/api-keys',
-    models: [{ id: 'gpt-6.1-sol' }, { id: 'gpt-6-astra' }],
+    models: [{ id: 'gpt-6.3-astra' }, { id: 'gpt-6.2-sol' }],
     note: t`ChatGPT 的官方 API，密钥在 platform.openai.com 创建；ChatGPT 会员不含 API 额度。缓存由 OpenAI 自动处理。`,
   },
   {
@@ -57,7 +57,7 @@ const TEMPLATES = [
   {
     name: 'Gemini API', api: 'google-generative', baseURL: 'https://generativelanguage.googleapis.com/v1beta', apiKeyEnv: 'GEMINI_API_KEY', proxy: 'global',
     site: 'https://aistudio.google.com', keys: 'https://aistudio.google.com/apikey',
-    models: [{ id: 'gemini-3.1-pro-preview' }, { id: 'gemini-3-flash-preview' }],
+    models: [{ id: 'gemini-4-carbon' }, { id: 'gemini-3.8-flash' }],
     note: t`Google AI Studio 的 Gemini API（原生接口，和 SillyTavern 的「Google AI Studio」一样），密钥在 aistudio.google.com 创建，需要走代理。以前用 OpenAI 兼容接口建的，可以在这里把「接口类型」改成「Gemini 原生」，Base URL 不用动。`,
   },
   // Agent Platform (once Vertex AI): an API key, or a JSON credential where an organization allows none (accounts: where
@@ -66,7 +66,7 @@ const TEMPLATES = [
   {
     name: 'Gemini Agent Platform', api: 'google-generative', baseURL: 'https://aiplatform.googleapis.com/v1/projects/PROJECT_ID/locations/global/publishers/google', apiKeyEnv: '', proxy: 'global',
     site: 'https://console.cloud.google.com/vertex-ai', keys: 'https://console.cloud.google.com/apis/credentials', accounts: 'https://console.cloud.google.com/iam-admin/serviceaccounts',
-    models: [{ id: 'gemini-4-argon' }, { id: 'gemini-3.1-pro-preview' }],
+    models: [{ id: 'gemini-4-carbon' }, { id: 'gemini-4-argon' }],
     // One line each (the note keeps its line breaks).
     note: [
       t`Google Cloud 的 Agent Platform（原 Vertex AI）。新账号的 300 美元赠金能用在这里，AI Studio 的密钥不行。需要走代理，模型 ID 直接写「gemini-…」。`,
@@ -81,7 +81,7 @@ const TEMPLATES = [
     name: 'OpenRouter', api: 'openai-completions', baseURL: 'https://openrouter.ai/api/v1', apiKeyEnv: 'OPENROUTER_API_KEY', proxy: 'global',
     site: 'https://openrouter.ai', keys: 'https://openrouter.ai/settings/keys',
     headers: { 'HTTP-Referer': 'http://localhost', 'X-Title': 'Agent Tavern' },
-    models: [{ id: 'anthropic/claude-sonnet-5.5' }, { id: 'google/gemini-3.1-pro-preview' }, { id: 'deepseek/deepseek-v4-flash' }],
+    models: [{ id: 'anthropic/claude-sonnet-5.5' }, { id: 'google/gemini-4-carbon' }, { id: 'deepseek/deepseek-v4.1-flash' }],
     note: t`一个密钥用各家模型，模型 ID 写成「厂商/模型」。主要跑 Claude 的话，用「OpenRouter · Claude」模板：Anthropic 接口能打缓存断点，长对话便宜很多。`,
   },
   {
@@ -93,31 +93,31 @@ const TEMPLATES = [
   {
     name: 'Kimi', api: 'openai-completions', baseURL: 'https://api.moonshot.cn/v1', apiKeyEnv: 'MOONSHOT_API_KEY', proxy: 'direct',
     site: 'https://platform.moonshot.cn', keys: 'https://platform.moonshot.cn/console/api-keys',
-    models: [{ id: 'kimi-k3' }],
+    models: [{ id: 'kimi-k3.1-pro' }, { id: 'kimi-k3' }],
     note: t`月之暗面，密钥在 platform.moonshot.cn 创建。国际站的密钥要把地址换成 https://api.moonshot.ai/v1，两边的密钥不通用。`,
   },
   {
     name: t`智谱 GLM`, api: 'openai-completions', baseURL: 'https://open.bigmodel.cn/api/paas/v4', apiKeyEnv: 'ZHIPU_API_KEY', proxy: 'direct',
     site: 'https://bigmodel.cn', keys: 'https://bigmodel.cn/usercenter/proj-mgmt/apikeys',
-    models: [{ id: 'glm-5.1' }],
+    models: [{ id: 'glm-5.4' }, { id: 'glm-5.3-flash' }],
     note: t`密钥在 bigmodel.cn 创建。国际站（z.ai）把地址换成 https://api.z.ai/api/paas/v4。`,
   },
   {
     name: t`通义千问`, api: 'openai-completions', baseURL: 'https://dashscope.aliyuncs.com/compatible-mode/v1', apiKeyEnv: 'DASHSCOPE_API_KEY', proxy: 'direct',
     site: 'https://www.aliyun.com/product/bailian', keys: 'https://bailian.console.aliyun.com',
-    models: [{ id: 'qwen-max' }, { id: 'qwen-plus' }],
-    note: t`阿里云百炼，密钥在 bailian.console.aliyun.com 创建。qwen-max / qwen-plus 自动指向当前版本。`,
+    models: [{ id: 'qwen4-max' }, { id: 'qwen3.7-plus' }],
+    note: t`阿里云百炼，密钥在 bailian.console.aliyun.com 创建。qwen-max、qwen-plus 已是旧版（qwen-max 只有 32K 上下文），新对话用 qwen4-max、qwen3.7-plus。`,
   },
   {
     name: t`硅基流动`, api: 'openai-completions', baseURL: 'https://api.siliconflow.cn/v1', apiKeyEnv: 'SILICONFLOW_API_KEY', proxy: 'direct',
     site: 'https://cloud.siliconflow.cn', keys: 'https://cloud.siliconflow.cn/account/ak',
-    models: [{ id: 'deepseek-ai/DeepSeek-V3' }, { id: 'Qwen/Qwen3-235B-A22B' }],
+    models: [{ id: 'deepseek-ai/DeepSeek-V4-Flash' }, { id: 'Qwen/Qwen3.6-35B-A3B' }],
     note: t`国内直连，密钥在 cloud.siliconflow.cn 创建，模型 ID 写成「厂商/模型」。也能在「配图与朗读 → 朗读来源 → 供应商的朗读接口」里选它朗读（FunAudioLLM/CosyVoice2-0.5B）。`,
   },
   {
     name: t`火山方舟 Agent Plan`, api: 'openai-responses', baseURL: 'https://ark.cn-beijing.volces.com/api/plan/v3', apiKeyEnv: 'ARK_API_KEY', proxy: 'direct',
     site: 'https://www.volcengine.com/product/ark', keys: 'https://console.volcengine.com/ark',
-    models: [{ id: 'deepseek-v4.1-flash' }, { id: 'glm-5.3-flash' }],
+    models: [{ id: 'deepseek-v4.1-flash-1214' }, { id: 'glm-5.3-flash' }, { id: 'kimi-k3.1-pro' }],
     // The plan's address has no model list (GET …/models is 404).
     listModels: false,
     note: t`字节火山引擎的 Agent Plan 包月套餐（DeepSeek、GLM、豆包、Kimi 等），国内直连。专属 API Key 在方舟控制台的 Agent Plan 页面创建，和按量付费、Coding Plan 的 Key 不通用。按量付费的方舟把地址换成 https://ark.cn-beijing.volces.com/api/v3，接口选 OpenAI 兼容。`,
@@ -131,7 +131,7 @@ const TEMPLATES = [
   {
     name: t`本机 Ollama`, api: 'openai-completions', baseURL: 'http://127.0.0.1:11434/v1', apiKeyEnv: '', proxy: 'direct',
     site: 'https://ollama.com/download',
-    models: [{ id: 'qwen3:8b' }],
+    models: [{ id: 'qwen3.5:9b' }],
     note: t`本机跑的开源模型，不用密钥。直接点「从接口获取模型列表」，选你已经 pull 下来的模型。LM Studio 把端口换成 1234。`,
   },
 ]
@@ -345,6 +345,19 @@ export function initProviders({ api, el, toast, guard, saveFile, onChanged }) {
     const fetchButton = el('button', { type: 'button', class: 'btn small', text: t`从接口获取模型列表` })
     const maxTokens = el('input', { name: 'maxTokens', type: 'number', min: 0, max: 1000000, step: 256, value: p.maxTokens || '', placeholder: t`自动` })
     const temperature = el('input', { name: 'temperature', type: 'number', min: 0, max: 2, step: 0.05, value: p.temperature ?? '', placeholder: t`服务默认` })
+    const topP = el('input', { name: 'topP', type: 'number', min: 0, max: 1, step: 0.05, value: p.topP ?? '', placeholder: t`服务默认` })
+    const frequencyPenalty = el('input', { name: 'frequencyPenalty', type: 'number', min: -2, max: 2, step: 0.1, value: p.frequencyPenalty ?? '', placeholder: t`服务默认` })
+    const presencePenalty = el('input', { name: 'presencePenalty', type: 'number', min: -2, max: 2, step: 0.1, value: p.presencePenalty ?? '', placeholder: t`服务默认` })
+    // The Messages and Responses APIs have no penalties (server/providers.mjs requestBody leaves them out).
+    const penalties = [field(t`频率惩罚`, frequencyPenalty), field(t`存在惩罚`, presencePenalty)]
+    const samplingHint = el('p', { class: 'hint' })
+    const syncSampling = () => {
+      const has = ['openai-completions', 'google-generative'].includes(apiSelect.value)
+      for (const one of penalties) one.hidden = !has
+      samplingHint.textContent = has ? t`采样参数留空就用服务默认。温度和 top-p 一般只调一个；惩罚能少些重复用词，太高会把状态栏、变量这类固定格式写乱，从 0.3 左右试起。有的模型不接受其中几项，报 400 就清空。` : t`采样参数留空就用服务默认。温度和 top-p 一般只调一个，有的模型不接受，报 400 就清空。这种接口类型没有频率惩罚和存在惩罚。`
+    }
+    apiSelect.addEventListener('change', syncSampling)
+    syncSampling()
     // 超时: seconds a request may go without a byte (server/providers.mjs TIMEOUT_RANGE); empty is ten minutes.
     const timeout = el('input', { name: 'timeout', type: 'number', min: 10, max: 3600, step: 10, value: p.timeout || '', placeholder: t`600（十分钟）` })
     const thinking = el('select', { name: 'thinking' }, [
@@ -374,6 +387,9 @@ export function initProviders({ api, el, toast, guard, saveFile, onChanged }) {
       maxTokens: Number(maxTokens.value) || 0,
       timeout: Number(timeout.value) || 0,
       temperature: temperature.value === '' ? null : Number(temperature.value),
+      topP: topP.value === '' ? null : Number(topP.value),
+      frequencyPenalty: frequencyPenalty.value === '' ? null : Number(frequencyPenalty.value),
+      presencePenalty: presencePenalty.value === '' ? null : Number(presencePenalty.value),
       cacheTtl: cacheTtl.value,
       thinking: thinking.value,
       stream: stream.value !== 'off',
@@ -502,9 +518,10 @@ export function initProviders({ api, el, toast, guard, saveFile, onChanged }) {
       el('div', { class: 'models-head' }, [el('span', { text: t`模型（每行一个 ID，要换显示名写成「ID = 显示名」）` }), fetchButton]),
       models,
       remoteBox,
-      el('details', { class: 'provider-advanced', open: Boolean(p.maxTokens || p.timeout || p.temperature !== null || p.extraBody || p.thinking || p.stream === false || Object.keys(p.headers ?? {}).length) }, [
+      el('details', { class: 'provider-advanced', open: Boolean(p.maxTokens || p.timeout || [p.temperature, p.topP, p.frequencyPenalty, p.presencePenalty].some(value => value != null) || p.extraBody || p.thinking || p.stream === false || Object.keys(p.headers ?? {}).length) }, [
         el('summary', { text: t`高级` }),
-        el('div', { class: 'grid' }, [field(t`最大输出 token`, maxTokens), field(t`温度`, temperature)]),
+        el('div', { class: 'grid' }, [field(t`最大输出 token`, maxTokens), field(t`温度`, temperature), field('top-p', topP), ...penalties]),
+        samplingHint,
         field(t`超时（秒）`, timeout, t`连上以后这么久一个字都没收到，就算这次请求失败。空着是 600 秒（十分钟）；本机模型、慢的中转可以调长，最多 3600 秒；不想干等、想早点看到报错可以调短，最少 10 秒。模型还在一个字一个字地输出就不会断；但有的服务在模型思考时什么都不发，调得太短会把还在思考的请求掐掉。`),
         field(t`思考`, thinking, t`DeepSeek、GLM、Qwen 和本地模型默认先思考。选关闭后这个供应商的模型都不思考，回复更快；个别服务不认时不起作用，模型还会照常思考。Claude 看「设置 → 模型」里的思考。对话顶栏给某个对话单独选的思考优先于这里。`),
         field(t`传输方式`, stream, t`有的中转站流式传输会把回复截断、出乱码或计费不对，选「不用流式」后，模型写完整段一次发回来。写的过程中只有加载动效，「停止」会放弃这一整段；超时按整段算，模型思考加写完要很久时把上面的超时调长。只想页面上不逐字出现，用「主题 → 出字效果 → 写完再显示」就行，不用改这里。`),

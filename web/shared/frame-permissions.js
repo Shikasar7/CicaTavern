@@ -6,6 +6,8 @@
 // card cannot ask again and again; both are changed in the card's menu
 // (web/card-permissions.js).
 
+import { GRANT_KINDS } from './abilities.js'
+
 export const PERMISSIONS_KEY = 'agent-tavern:frame-permissions'
 // Before: the cards allowed to call the model, and per card the addresses allowed (a no lasted until a reload).
 const OLD_GENERATE = 'agent-tavern:frame-generate'
@@ -14,14 +16,17 @@ const OLD_LOCAL = 'agent-tavern:frame-relay-local'
 
 const DECISIONS = new Set(['allow', 'deny'])
 const PER_ADDRESS = new Set(['relay', 'local'])
+// The answers kept one per card (or preset), as the abilities table names them (abilities.js `grant`): send, generate (an
+// ability's `model`), preset (a card from the workshop changing the chat's preset, 专门复核 W2: '' asks each time, allow
+// is 「这张卡以后都允许」). Nothing else is kept.
+const ONE_ANSWER = new Set(GRANT_KINDS.filter(kind => !PER_ADDRESS.has(kind)))
 const isObject = value => Boolean(value) && typeof value === 'object' && !Array.isArray(value)
 
 /** One card's (or preset's) answers, only what this file writes: { send, generate, relay: { [origin]: decision }, local: { … } }. */
 export function cleanEntry(entry) {
   if (!isObject(entry)) return {}
   const kept = {}
-  // preset: a card from the workshop changing the chat's preset (专门复核 W2): '' asks each time, allow is 「这张卡以后都允许」.
-  for (const kind of ['send', 'generate', 'preset']) if (DECISIONS.has(entry[kind])) kept[kind] = entry[kind]
+  for (const kind of ONE_ANSWER) if (DECISIONS.has(entry[kind])) kept[kind] = entry[kind]
   for (const kind of PER_ADDRESS) {
     if (!isObject(entry[kind])) continue
     const origins = Object.fromEntries(Object.entries(entry[kind]).filter(([origin, decision]) => origin.length <= 300 && DECISIONS.has(decision)).slice(0, 200))
@@ -58,7 +63,7 @@ export function decideEntry(entry, kind, decision, origin) {
       next.local = { ...next.local }
       delete next.local[origin]
     }
-  } else if (kind === 'send' || kind === 'generate' || kind === 'preset') {
+  } else if (ONE_ANSWER.has(kind)) {
     if (value) next[kind] = value
     else delete next[kind]
   }

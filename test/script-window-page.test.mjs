@@ -150,9 +150,10 @@ test("a script's layer over its whole window: full over the app, shrunk by the p
       await until(() => mode() === 'away' && document.querySelector('.script-chips:not([hidden]) .script-chip'))
       out.putAway = [mode(), document.querySelectorAll('.script-chips:not([hidden]) .script-chip').length]
       tell('close')
-      await wait(600)
-      tell('open')
-      await until(() => mode() === 'full')
+      await until(() => mode() === 'away' && !document.querySelector('.script-chips:not([hidden]) .script-chip'))
+      // Asked again till it is heard, as at the start: on a busy machine one sent while the script is still closing
+      // its layer can go unheard.
+      await until(() => (tell('open'), mode() === 'full'))
       out.reopened = mode()
       return out
     `)

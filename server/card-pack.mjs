@@ -65,7 +65,7 @@ const CG_FILE = /^[\w-]{1,64}\.(png|jpg|webp|mp4|webm)$/
 const STICKER_FILE = /^[\w-]{1,64}\.(png|jpg|webp|gif)$/
 const MAX_STICKER = 8 * 1024 * 1024
 const ENTRY = /^[\w-]{1,40}$/
-const SETTINGS = ['style', 'styleNegative', 'promptRules', 'loras', 'voice', 'narratorVoice']
+const SETTINGS = ['style', 'styleNegative', 'promptRules', 'loras', 'voice', 'narratorVoice', 'otherVoice', 'cardSelf']
 const ENTRY_SETTINGS = ['lora', 'loraTrigger', 'loraStrength', 'voice']
 const inflateRaw = promisify(zlib.inflateRaw)
 const clip = (value, max) => (typeof value === 'string' ? value.trim().slice(0, max) : '')
@@ -101,11 +101,12 @@ export function cleanParts(include) {
 
 /**
  * @param rulebooks - createRulebooks(): the bestiary's pictures.
+ * @param simbooks - createSimbooks(): the card's 模拟经营, which goes with 游戏规则设置.
  * @param regex - createRegex(): 正则集 made and attached.
  * @param look - createLookPictures(): the pictures a 定制外观 names.
  * @param images - createCardImages(): the card's 界面图.
  */
-export function createCardPacks(store, { rulebooks, regex, look = null, cgs = null, images = null, artStyles = null }) {
+export function createCardPacks(store, { rulebooks, simbooks = null, regex, look = null, cgs = null, images = null, artStyles = null }) {
   const cardDir = cardId => path.dirname(store.avatarPath(cardId))
   const at = (cardId, ...parts) => path.join(cardDir(cardId), ...parts)
 
@@ -262,7 +263,9 @@ export function createCardPacks(store, { rulebooks, regex, look = null, cgs = nu
 
     // The book as it travels (no pictures); null for a card that never had one.
     const rules = await rulebooks.portable(cardId).catch(() => null)
-    if (rules) found.rules = { count: 1, files: [], rules }
+    // 模拟经营 is rules too: ticked with them, or by itself on a card that has only that.
+    const sim = await simbooks?.portable(cardId).catch(() => null)
+    if (rules || sim) found.rules = { count: 1, files: [], rules, sim }
 
     const book = rules ? await rulebooks.read(cardId).catch(() => null) : null
     const foes = {}
@@ -291,7 +294,7 @@ export function createCardPacks(store, { rulebooks, regex, look = null, cgs = nu
     if (sets.length) found.regex = { count: sets.length, files: [], sets: sets.map(set => ({ name: set.name, description: set.description, scripts: withoutMarks(set.scripts) })) }
 
     const settings = Object.fromEntries(SETTINGS.map(key => [key, media[key]]))
-    const said = Boolean(settings.style || settings.styleNegative || settings.promptRules || settings.loras.length || settings.voice || settings.narratorVoice)
+    const said = Boolean(settings.style || settings.styleNegative || settings.promptRules || settings.loras.length || settings.voice || settings.narratorVoice || settings.otherVoice)
     const cast = media.roster.filter(entry => entry.lora || entry.voice).length
     if (said || cast) found.settings = { count: (said ? 1 : 0) + cast, files: [], settings }
 
@@ -340,7 +343,8 @@ export function createCardPacks(store, { rulebooks, regex, look = null, cgs = nu
       ...(has('cover') ? { cover: true } : {}),
       ...(has('look') ? { look: found.look.pictures } : {}),
       ...(has('images') ? { images: found.images.images } : {}),
-      ...(has('rules') ? { rules: found.rules.rules } : {}),
+      ...(has('rules') && found.rules.rules ? { rules: found.rules.rules } : {}),
+      ...(has('rules') && found.rules.sim ? { sim: found.rules.sim } : {}),
       ...(has('foes') ? { foes: found.foes.foes } : {}),
       ...(has('skills') ? { skills: found.skills.skills } : {}),
       ...(has('regex') ? { regexSets: found.regex.sets } : {}),
@@ -654,6 +658,12 @@ export function createCardPacks(store, { rulebooks, regex, look = null, cgs = nu
         const foes = Object.fromEntries(Object.entries(record(packed)).map(([name, foe]) => [name, { ...record(foe), ...(current.foes[name]?.file ? { file: current.foes[name].file } : {}) }]))
         return { ...rest, foes: { ...current.foes, ...foes } }
       })
+      arrived.rules = true
+    }
+
+    // The 模拟经营 likewise: a new version of a card brings its venue as its author has it now.
+    if (parts.has('rules') && simbooks && manifest.sim && typeof manifest.sim === 'object' && !Array.isArray(manifest.sim)) {
+      await simbooks.replace(cardId, manifest.sim)
       arrived.rules = true
     }
 

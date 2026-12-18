@@ -12,10 +12,12 @@
 // table (a row per item), flag (yes or no), hidden. Three draw a picture of what the variable holds (web/status.js):
 // map (a record of places, as pins on the card's map: `map` beside the fields says where each is), types (who is
 // fielded, on the ring of what beats what from the card's 游戏规则), forms (a record of companions, each with its
-// chain of 形态). Where there is nothing to draw them from, they show as a table or a word.
+// chain of 形态). Where there is nothing to draw them from, they show as a table or a word. Two lay a record of many
+// out by a number each has (`key` names it where each is a record itself): bonds (people on a red thread, the closer the
+// further along, `steps` the names of its stages) and flags (sides' banners, the friendlier the higher).
 import { getPath, splitPath, unwrap, writablePath } from './vars.js'
 
-export const SHOWS = ['meter', 'number', 'rating', 'text', 'long', 'badge', 'tags', 'list', 'stats', 'table', 'flag', 'map', 'types', 'forms', 'hidden']
+export const SHOWS = ['meter', 'number', 'rating', 'text', 'long', 'badge', 'tags', 'list', 'stats', 'table', 'flag', 'map', 'types', 'forms', 'bonds', 'flags', 'hidden']
 const MAX_FIELDS = 200
 const MAX_RATING = 10
 const str = (value, max) => (typeof value === 'string' ? value.trim().slice(0, max) : '')
@@ -45,21 +47,28 @@ export function joinPath(keys) {
 
 // 地图: the places a card's map has, and where on it (0–100 across and down). Without a place of their own on it,
 // places are laid out in rows (web/status.js).
-const MAX_PLACES = 40
+export const MAP_PLACES = 40
+const MAX_ALIASES = 4
 const spot = value => (num(value) === null ? null : Math.max(0, Math.min(100, Math.round(num(value) * 10) / 10)))
 
-/** A bar's map as saved: { places: [{ name, short?, zone?, x?, y? }], here?: the path of where the player is }; null for none. */
+/**
+ * A bar's map as saved: { places: [{ name, short?, zone?, x?, y?, locked?, aliases? }], here?, scene? }; null for none.
+ * locked: the map editor does not move it. aliases: names it had, that a chat's variables may still use. here: the path
+ * of where the player is. scene: the id of the 场景 whose picture it is drawn on (web/shared/status-map.js mapScene).
+ */
 export function cleanMap(raw) {
   if (!raw || typeof raw !== 'object') return null
   const places = []
   for (const place of Array.isArray(raw.places) ? raw.places : []) {
     const name = str(place?.name, 40)
-    if (!name || places.some(one => one.name === name) || places.length >= MAX_PLACES) continue
+    if (!name || places.some(one => one.name === name) || places.length >= MAP_PLACES) continue
     const [x, y] = [spot(place.x), spot(place.y)]
-    places.push({ name, ...(str(place.short, 12) ? { short: str(place.short, 12) } : {}), ...(str(place.zone, 16) ? { zone: str(place.zone, 16) } : {}), ...(x !== null && y !== null ? { x, y } : {}) })
+    const aliases = [...new Set((Array.isArray(place.aliases) ? place.aliases : []).map(alias => str(alias, 40)).filter(alias => alias && alias !== name))].slice(-MAX_ALIASES)
+    places.push({ name, ...(str(place.short, 12) ? { short: str(place.short, 12) } : {}), ...(str(place.zone, 16) ? { zone: str(place.zone, 16) } : {}), ...(x !== null && y !== null ? { x, y } : {}), ...(place.locked === true ? { locked: true } : {}), ...(aliases.length ? { aliases } : {}) })
   }
   const here = cleanPath(raw.here)
-  return places.length || here ? { places, ...(here ? { here } : {}) } : null
+  const scene = /^[\w-]{1,40}$/.test(raw.scene ?? '') ? raw.scene : ''
+  return places.length || here || scene ? { places, ...(here ? { here } : {}), ...(scene ? { scene } : {}) } : null
 }
 
 // A variable that is the places of the story (a book of them), and one that says where the player is now.
@@ -77,16 +86,60 @@ export function planMap(plan) {
   if (!variables.some(variable => variable.show === 'map')) return null
   const here = variables.find(variable => variable.type !== 'book' && variable.type !== 'list' && HERE_KEY.test(splitPath(variable.path).at(-1) ?? ''))?.path ?? ''
   const kept = cleanMap(plan.status?.map)
-  return cleanMap({ places: kept?.places.length ? kept.places : (plan.world?.places ?? []).map(place => ({ name: place?.name })), here: kept?.here ?? here })
+  return cleanMap({ places: kept?.places.length ? kept.places : (plan.world?.places ?? []).map(place => ({ name: place?.name })), here: kept?.here ?? here, scene: kept?.scene })
 }
 
 /** Whether two names mean one thing: the same, or one inside the other (深谷遗迹第二层·水晶溶洞, 水晶溶洞). */
 export const sameName = (a, b) => Boolean(a) && Boolean(b) && (a === b || (a.length > 1 && b.includes(a)) || (b.length > 1 && a.includes(b)))
 
+/** Whether a place is called this, now or before it was renamed (aliases). */
+const called = (place, name) => place.name === name || Boolean(place.aliases?.includes(name))
+
+/** The place called this: by its name, else by a name it had; undefined when none is. */
+const exactPlace = (places, name) => places.find(place => place.name === name) ?? places.find(place => called(place, name))
+
+/** The place a name in the variables means: the one called so, else the first whose name holds it or is held by it. */
+export const placeFor = (places, name) => (name ? exactPlace(places, name) ?? places.find(place => sameName(place.name, name)) : undefined)
+
+/**
+ * What the variables know of a place: the entry called the same, else the first that holds its name or is held by it,
+ * leaving out one that another pin is called by (北岸 lights the pin 北岸, not 北岸码头 too).
+ */
+export function spotFor(places, spots, place) {
+  return spots.find(spot => spot.name === place.name)
+    ?? spots.find(spot => called(place, spot.name) && exactPlace(places, spot.name) === place)
+    ?? spots.find(spot => sameName(spot.name, place.name) && !exactPlace(places, spot.name))
+}
+
+/** Whether someone said to be at `words` is at this place (or, off the map, at what is called `title`). */
+export function isAt(places, words, place, title = '') {
+  if (!words) return false
+  if (title && words === title) return true
+  const exact = exactPlace(places, words)
+  if (exact) return exact === place
+  return sameName(words, title) || Boolean(place && sameName(words, place.name))
+}
+
+/** Places without a spot of their own stand in rows, those of one part of the world together; the others stay put. */
+export function laidOut(places) {
+  const free = places.filter(place => place.x === undefined)
+  const zones = [...new Set(free.map(place => place.zone ?? ''))]
+  const ordered = zones.flatMap(zone => free.filter(place => (place.zone ?? '') === zone))
+  const columns = Math.max(1, Math.ceil(Math.sqrt(ordered.length * 1.6)))
+  const lines = Math.max(1, Math.ceil(ordered.length / columns))
+  const spots = new Map(ordered.map((place, i) => {
+    const line = Math.floor(i / columns)
+    // Every other row stands half a step along, so the names under the pins do not run into each other.
+    const along = (i % columns) + (line % 2 ? 0.75 : 0.25)
+    return [place.name, { x: Math.round((along / columns) * 1000) / 10, y: Math.round(((line + 0.5) / lines) * 800) / 10 + 8 }]
+  }))
+  return places.map(place => ({ ...place, ...(spots.get(place.name) ?? {}) }))
+}
+
 /** A layout as saved, or null when there is nothing to show. */
 // 状态栏样式 (web/style.css, and server/forge/status.mjs for SillyTavern). A card that still names one of the older
 // themes, since taken out, shows the plain bar.
-export const STATUS_THEMES = ['plain', 'editorial', 'meadow', 'sigil', 'daybreak', 'aquarelle', 'cobalt', 'afterschool', 'lineart', 'signal', 'mercury', 'redink', 'kaleido']
+export const STATUS_THEMES = ['plain', 'editorial', 'meadow', 'sigil', 'daybreak', 'aquarelle', 'cobalt', 'afterschool', 'lineart', 'signal', 'mercury', 'redink', 'kaleido', 'seasons']
 // 天光云影 (aquarelle): which sky is painted over the bar. The first row that tells the time (its name says so: 时间,
 // 时辰, time…) is read for a word of the day's time, then for an hour; a bar that tells none has the noon sky.
 const TIME_ROW = /时间|时辰|时段|时刻|天色|time|clock|hour/i
@@ -111,6 +164,22 @@ export function skyOf(groups) {
     }
   }
   return 'day'
+}
+
+// 四时 (seasons): which season the bar is coloured for, when no one says: a row that tells the date or the weather.
+const SEASON_ROW = /季|日期|时间|天气|节气|date|season|weather/i
+const SEASON_IN = [['spring', /春|spring/i], ['summer', /夏|summer/i], ['autumn', /秋|autumn|fall\b/i], ['winter', /冬|雪|winter|snow/i]]
+
+/** The season a bar's rows tell of: spring, summer, autumn or winter; spring when none does. */
+export function seasonIn(groups) {
+  for (const group of groups) {
+    for (const row of group.rows ?? []) {
+      if (!SEASON_ROW.test(`${row.label ?? ''} ${row.path ?? ''}`)) continue
+      const found = SEASON_IN.find(([, said]) => said.test(String(row.text ?? '')))
+      if (found) return found[0]
+    }
+  }
+  return 'spring'
 }
 
 // 版式: how the bar is laid out (web/status.js). None = the plain one, rows under a title.
@@ -142,6 +211,14 @@ export function cleanStatusSpec(raw) {
     if (show === 'rating') {
       const max = num(field.max) ?? 5
       out.max = max >= 1 && max <= MAX_RATING ? Math.round(max) : 5
+    }
+    if (show === 'bonds' || show === 'flags') {
+      const min = num(field.min) ?? (show === 'flags' ? -100 : 0)
+      const max = num(field.max) ?? 100
+      Object.assign(out, max > min ? { min, max } : { min: 0, max: 100 })
+      if (str(field.key, 24)) out.key = str(field.key, 24)
+      const steps = (Array.isArray(field.steps) ? field.steps : []).map(step => ({ name: str(step?.name, 8), at: num(step?.at) })).filter(step => step.name && step.at !== null && step.at >= out.min && step.at <= out.max).slice(0, 7)
+      if (steps.length) out.steps = steps
     }
     if (field.pair === true) out.pair = true
     if (str(field.page, 8)) out.page = str(field.page, 8)
@@ -217,7 +294,7 @@ export function statusPages(spec) {
 
 // 小手机: what a bar keeps off its face, to be opened like the apps of a phone. A bar in pages keeps its first page
 // and makes an app of each other one; in any bar a list, a table, a paragraph or a set of numbers is an app of its own.
-const APP_SHOWS = new Set(['table', 'list', 'long', 'stats', 'map', 'types', 'forms'])
+const APP_SHOWS = new Set(['table', 'list', 'long', 'stats', 'map', 'types', 'forms', 'bonds', 'flags'])
 
 /**
  * A layout with 小手机 on, cut in two: { bar: what stays on the bar (no pages left in it), apps: [{ name, spec }] }.
@@ -470,6 +547,23 @@ const SHUT = /受限|封|禁|不可|不能|关闭|锁|需要|须|凭|locked|clos
 const WHERE = /^(所在|所在地|位置|地点|当前位置|当前地点|现在在|where|location|place)$/i
 const FACT_MAX = 300
 
+const share = (value, { min, max }) => Math.max(0, Math.min(100, ((value - min) / (max - min)) * 100))
+
+/** Everyone a record holds with the number each has (红线, 挂旗): [{ name, value, percent, delta? }], those with none left out. */
+function marksOf(value, field, before) {
+  const numberIn = raw => {
+    const item = unwrap(raw)
+    const held = isPlain(item) ? unwrap(field.key ? item[field.key] : Object.values(item).map(unwrap).find(one => typeof one === 'number')) : item
+    return num(typeof held === 'object' ? null : held)
+  }
+  return (isPlain(value) ? shownEntries(value) : []).flatMap(([name, raw]) => {
+    const now = numberIn(raw)
+    if (now === null) return []
+    const was = isPlain(before) && before[name] !== undefined ? numberIn(before[name]) : null
+    return [{ name, value: now, percent: share(now, field), ...(was !== null && was !== now ? { delta: round(now - was) } : {}) }]
+  }).slice(0, MAX_FIELDS)
+}
+
 /** The places a map field holds: [{ name, facts: [[key, words]], shut, changed? }]. */
 function spotsOf(value, before) {
   const items = Array.isArray(value) ? shownItems(value).map(item => [isPlain(unwrap(item)) ? compactText(unwrap(item).名称 ?? unwrap(item).name ?? '', 40) : compactText(item, 40), item]) : isPlain(value) ? shownEntries(value) : []
@@ -572,6 +666,10 @@ export function statusGroups(spec, state, previous = null) {
       // Every word a companion's row says of it: which of its 形态 it is in is among them.
       row.lines = (isPlain(value) ? shownEntries(value) : []).slice(0, MAX_ROWS).map(([name, item]) => ({ name, words: isPlain(unwrap(item)) ? shownEntries(unwrap(item)).map(([, x]) => unwrap(x)).filter(x => typeof x === 'string') : typeof unwrap(item) === 'string' ? [unwrap(item)] : [] }))
       if (!row.table) Object.assign(row, { show: 'text', text: isPlain(value) || Array.isArray(value) ? '' : compactText(value) })
+    } else if (field.show === 'bonds' || field.show === 'flags') {
+      row.marks = marksOf(value, field, previous ? before : undefined)
+      row.steps = (field.steps ?? []).map(step => ({ ...step, percent: share(step.at, field) }))
+      if (!row.marks.length) Object.assign(row, { show: 'text', text: '' })
     } else if (field.show === 'flag') row.on = Boolean(value) && value !== 'false' && value !== '否' // i18n-ignore: a state value
     else if (field.show === 'long') row.text = compactText(value, LONG_MAX)
     else row.text = compactText(value)
@@ -584,7 +682,7 @@ export function statusGroups(spec, state, previous = null) {
     let group = groups.find(g => g.key === key)
     if (!group) groups.push((group = { key, name: owner.at(-1) ?? '', owner, rows: [], changed: false }))
     group.rows.push(row)
-    if (row.delta || row.changed || row.added?.length || row.table?.rows.some(item => item.changed) || row.stats?.some(stat => stat.delta)) group.changed = true
+    if (row.delta || row.changed || row.added?.length || row.table?.rows.some(item => item.changed) || row.stats?.some(stat => stat.delta) || row.marks?.some(mark => mark.delta)) group.changed = true
   }
   // Two people of one name in different places say where.
   const names = groups.map(group => group.name)

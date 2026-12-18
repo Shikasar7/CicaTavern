@@ -82,23 +82,24 @@ test('a plugin\'s next version: not chosen again, the last ones go; changed, the
     await page.click('#workshop-open')
     await page.click('.workshop-dialog[open] .ws-tabs [data-tab=mine]')
     await page.clickWhen("[...document.querySelectorAll('.workshop-dialog[open] .ws-submissions li[data-item=\"someone.dice\"] button')].find(b => b.textContent === '发布新版本')")
-    await page.until("[...document.querySelectorAll('dialog.ws-publish[open] h2')].some(h => h.textContent === '填信息') || ((b => b && !b.disabled && (b.click(), false))(document.querySelector('dialog.ws-publish[open] .ws-actions .btn.primary')))")
+    // Published before: 发布更新, one page; 改一改… opens the steps at 填信息.
+    await page.click('dialog.ws-publish[open] .ws-update-edit')
+    await page.until("[...document.querySelectorAll('dialog.ws-publish[open] h2')].some(h => h.textContent === '填信息')")
     const shown = await page.once(
       "document.querySelector('dialog.ws-publish[open] .ws-thumb img')",
       "{ thumb: document.querySelector('dialog.ws-publish[open] .ws-thumb img').src, previews: [...document.querySelectorAll('dialog.ws-publish[open] .ws-previews img')].map(img => img.src), reused: [...document.querySelectorAll('dialog.ws-publish[open] .ws-reused, dialog.ws-publish[open] .ws-previews-reused')].map(n => n.textContent), rating: document.querySelector('dialog.ws-publish[open] input[name=rating]:checked')?.value ?? null, zone: document.querySelector('dialog.ws-publish[open] input[name=zone]:checked')?.value ?? null }",
     )
     await change(page)
-    // To 提交: 分级 and 分区 picked on 填信息, 声明 ticked, 下一步 until 提交 is there.
+    // Back to 发布更新 with what was changed, the 声明 ticked there.
+    await page.click('dialog.ws-publish[open] .ws-back-update')
     await page.until(`(() => {
       const d = document.querySelector('dialog.ws-publish[open]')
-      const title = [...d.querySelectorAll('h2')].map(h => h.textContent).join()
-      if (title.includes('提交')) return true
-      // Picked only where nothing is (the last version's are, and stay).
-      if (title.includes('填信息')) for (const [name, value] of [['rating', 'all'], ['zone', 'sfw']]) { if (!d.querySelector('input[name=' + name + ']:checked')) d.querySelector('input[name=' + name + '][value=' + value + ']')?.click() }
-      if (title.includes('声明')) d.querySelectorAll('.ws-block input[type=checkbox]').forEach(box => { if (!box.checked) box.click() })
-      const next = d.querySelector('.ws-actions .btn.primary')
-      if (next && !next.disabled) next.click()
-      return false
+      if (!d.querySelector('.ws-update')) return false
+      d.querySelectorAll('.ws-pledge input').forEach(box => { if (!box.checked) box.click() })
+      const changes = d.querySelector('.ws-update-changes')
+      changes.value = '改了几处'
+      changes.dispatchEvent(new Event('input', { bubbles: true }))
+      return true
     })()`)
     // What 导出投稿文件 sends, caught on its way.
     await page.evaluate(`(() => {

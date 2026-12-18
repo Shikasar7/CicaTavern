@@ -43,7 +43,7 @@ const THEMES = () => ({
 
 /** @param deps - { el, api, toast, chatId (an open chat with the card, or ''), state (its variables, or null), drawFoe (name, done), drawSkill (name, note, done), onChange (the rules changed), viewPicture (src, caption, meta, options: the image viewer) } */
 export async function openGameRules(card, deps) {
-  const { el, api, toast, chatId, state, drawFoe, drawSkill, onChange, viewPicture } = deps
+  const { el, api, toast, chatId, state, drawFoe, drawSkill, onChange, viewPicture, openSim } = deps
   const packPath = '/api/genre-packs'
   const [book, details, packs] = await Promise.all([api(`/api/cards/${card.id}/game`), api(`/api/cards/${card.id}`).catch(() => null), api(packPath).catch(() => null)])
   const builtInThemes = THEMES()
@@ -371,7 +371,7 @@ export async function openGameRules(card, deps) {
     input.addEventListener('change', () => put(input.value.trim() === '' ? undefined : Number(input.value) / scale))
     return input
   }
-  const AMOUNT_WORDS = () => ({ heal: t`回复（% 生命）`, mend: t`每人回复（% 生命）`, ward: t`护盾（% 生命）`, block: t`格挡（% 生命）`, thorns: t`反伤（% 普通一击）`, might: t`每次加伤（%）`, boost: t`加伤（%）`, rally: t`全队加伤（%）` })
+  const AMOUNT_WORDS = () => ({ heal: t`回复（% 生命）`, mend: t`每人回复（% 生命）`, shelter: t`每人护盾（% 生命）`, ward: t`护盾（% 生命）`, block: t`格挡（% 生命）`, thorns: t`反伤（% 普通一击）`, might: t`每次加伤（%）`, boost: t`加伤（%）`, rally: t`全队加伤（%）` })
   const TUNE_WORDS = kind => ({ power: SKILLS[kind]?.counter ? t`还手威力（普通一击 = 1）` : t`威力（普通一击 = 1）`, amount: AMOUNT_WORDS()[kind] ?? t`数值`, rounds: t`持续回合`, count: t`次数`, chance: t`成功率（%）` })
   // 自定义数值 of an add: what its value is in, in the page's words.
   const ADD_VALUE_WORDS = () => ({ poison: t`每回合（% 普通一击）`, stun: t`打晕机会（%）`, weaken: t`减伤（%）`, expose: t`增伤（%）`, slow: t`每回合攒（%）`, leech: t`吸取（% 伤害）`, surge: t`回气（% 满值）`, recoil: t`反噬（% 生命）`, seal: t`封印回合`, multi: t`段数`, crit: t`暴击率（%）`, execute: t`处决机会（%）` })
@@ -1308,6 +1308,11 @@ export async function openGameRules(card, deps) {
         el('button', { class: 'btn small primary dialog-x', value: 'close', text: t`完成` }),
         el('h2', { text: t`「${card.name}」的游戏规则` }),
         el('p', { class: 'hint', text: t`打开后，成败、物品和数值由程序计算，模型只按结果写故事。只对这张卡生效，随时可以关掉，已有的对话不受影响。` }),
+        // 模拟经营: the card's other game, set in a window of its own (the card list's ⋯ had it beside 游戏规则).
+        openSim ? el('div', { class: 'gr-sim' }, [
+          el('span', { class: 'hint', text: t`想让这张卡带一家能经营的店（2D 铺面排班、种田造物、鉴定交易、打烊账单），在这里设置：` }),
+          el('button', { type: 'button', class: 'btn small', text: t`模拟经营…`, onclick: () => { dialog.close(); openSim() } }),
+        ]) : null,
       ]),
       nav,
       main,

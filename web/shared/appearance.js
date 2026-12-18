@@ -3,9 +3,41 @@
 // Light or dark (跟随系统 / 浅色 / 深色) stays with each browser, as before
 // (localStorage 'theme'); each style has both.
 
-export const STYLES = ['lamp', 'sakura', 'bamboo', 'paper', 'night']
+export const STYLES = ['lamp', 'sakura', 'bamboo', 'paper', 'night', 'glass']
 
 export const APPEARANCE_DEFAULTS = Object.freeze({ style: 'lamp', backdrop: '', backdropOpacity: 0.5, custom: null })
+
+// 琉璃's own choices (主题 → 配色 → 琉璃; style.css has what each looks like), kept while another style is worn:
+// the one accent colour, what lies behind the glass, 柔光 (how strong the soft lights of that wall are) and 液态感 (how far the glass
+// lets through and how it catches light at its edges; 0 is thick and plain), both in percent, and whether dialogue is tinted.
+// wall: 'scene' follows the chat's scene picture, 'image' is the picture behind the page (backdrop); either without a picture is 'plain'.
+export const GLASS_ACCENTS = ['blue', 'ink', 'violet', 'rose', 'amber', 'green']
+export const GLASS_WALLS = ['plain', 'soft', 'flow', 'scene', 'image']
+export const GLASS_DEFAULTS = Object.freeze({ accent: 'blue', wall: 'soft', glow: 50, liquid: 60, quotes: false })
+
+/** Any value → 琉璃's choices, what is unknown as by default. */
+export function cleanGlass(value) {
+  const one = (list, key) => (list.includes(value?.[key]) ? value[key] : GLASS_DEFAULTS[key])
+  const percent = key => (Number.isFinite(value?.[key]) ? Math.min(100, Math.max(0, Math.round(value[key]))) : GLASS_DEFAULTS[key])
+  return { accent: one(GLASS_ACCENTS, 'accent'), wall: one(GLASS_WALLS, 'wall'), glow: percent('glow'), liquid: percent('liquid'), quotes: value?.quotes === true }
+}
+
+// 新主题: the style that is news. A dot on the 主题 button until the window is opened once on this device, and a NEW on its
+// swatch until it has been worn once, or for 30 days from that first look. Another new theme: put its name here, and both light again.
+export const THEME_NEWS = 'glass'
+const NEWS_MS = 30 * 24 * 3600 * 1000
+
+/**
+ * @param saved - what this device kept: { id, since (when the window was first opened), worn }; one kept for another theme counts for nothing.
+ * @param style - the style worn now: whoever wears it needs no telling.
+ * → { dot, fresh, kept } (kept: what to keep, as it stands)
+ */
+export function themeNews(saved, style = '', now = Date.now()) {
+  const mine = saved?.id === THEME_NEWS ? saved : null
+  const since = Number.isFinite(mine?.since) ? mine.since : null
+  const worn = mine?.worn === true || style === THEME_NEWS
+  return { dot: !worn && since === null, fresh: !worn && (since === null || now - since < NEWS_MS), kept: { id: THEME_NEWS, since, worn } }
+}
 
 // 自定义配色 (主题 → 配色 → 自定义, and 对话修改 server/forge/theme-edit.mjs): the
 // twelve colours a style sets (style.css), for light and for dark, by their CSS
@@ -131,15 +163,61 @@ export function storyFontOf(reading) {
   return font === 'song' ? '' : `var(--font-${font})`
 }
 
+// ─── 主题's 界面 (plans/42; the rest of a theme is in shared/theme-pack.js) ───
+// Here, so the server's copy of this file needs nothing beside it.
+export const THEME_PICTURE = /^theme-[a-z0-9]{6,20}\.(jpg|png|webp)$/
+export const THEME_FONTS = ['song', 'hei', 'kai', 'fang']
+// Each number: least, most, and what leaves the page as the app draws it.
+export const UI_NUMBERS = Object.freeze({
+  solid: [30, 100, 100], blur: [0, 40, 0], round: [0, 220, 100], line: [0, 3, 1], shadow: [0, 200, 100], gloss: [0, 100, 0],
+})
+export const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value)
+export const number = (value, [least, most, usual]) => {
+  const n = Number(value)
+  return value !== null && value !== '' && Number.isFinite(n) ? Math.min(most, Math.max(least, Math.round(n))) : usual
+}
+export const numbers = (value, ranges) => Object.fromEntries(Object.entries(ranges).map(([key, range]) => [key, number(value?.[key], range)]))
+export const oneOf = (list, value) => (list.includes(value) ? value : '')
+
+/**
+ * @param pictureOf - a picture's name → the name kept, or '' for one there is not (a file has its own names, the server its files').
+ */
+export function cleanThemeUi(value, pictureOf = () => '') {
+  if (!isRecord(value)) return null
+  const light = cleanPalette(value.light)
+  const dark = cleanPalette(value.dark)
+  if (!light || !dark) return null
+  const wall = { light: pictureOf(value.wall?.light) || '', dark: pictureOf(value.wall?.dark) || '', opacity: number(value.wall?.opacity, [5, 100, 60]) }
+  return {
+    light, dark,
+    float: value.float === true,
+    ...numbers(value, UI_NUMBERS),
+    font: oneOf(THEME_FONTS, value.font),
+    story: oneOf(THEME_FONTS, value.story),
+    wall,
+  }
+}
+
+/** A 主题's 界面 as it is worn (style 'theme', plans/42): { id, name, ui }, its pictures by their files' names; null for none. */
+export function cleanWornTheme(value) {
+  const ui = cleanThemeUi(value?.ui, name => (THEME_PICTURE.test(String(name ?? '')) ? name : ''))
+  return ui && /^[\w-]{1,64}$/.test(String(value.id ?? '')) ? { id: value.id, name: String(value.name ?? '').slice(0, 30), ui } : null
+}
+
 /** Any value → a valid appearance; what is unknown falls back to the defaults. */
 export function cleanAppearance(value) {
   const raw = value && typeof value === 'object' ? value : {}
   const opacity = Number(raw.backdropOpacity)
   const custom = cleanCustom(raw.custom)
+  const theme = raw.style === 'theme' ? cleanWornTheme(raw.theme) : null
   return {
-    style: STYLES.includes(raw.style) || (raw.style === 'custom' && custom) ? raw.style : APPEARANCE_DEFAULTS.style,
+    style: STYLES.includes(raw.style) || (raw.style === 'custom' && custom) || theme ? raw.style : APPEARANCE_DEFAULTS.style,
     backdrop: typeof raw.backdrop === 'string' && BACKDROP_FILE.test(raw.backdrop) ? raw.backdrop : '',
     backdropOpacity: Number.isFinite(opacity) ? Math.min(1, Math.max(0.05, Math.round(opacity * 100) / 100)) : APPEARANCE_DEFAULTS.backdropOpacity,
     custom,
+    // Only while it is worn.
+    ...(theme ? { theme } : {}),
+    // Only once 琉璃 has been used: an appearance from before it stays as it was saved.
+    ...(raw.glass && typeof raw.glass === 'object' ? { glass: cleanGlass(raw.glass) } : {}),
   }
 }

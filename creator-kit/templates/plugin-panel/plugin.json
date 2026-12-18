@@ -1,8 +1,10 @@
 {
+  "$schema": "https://raw.githubusercontent.com/CicaTavern-Workshop/creator-kit/main/spec/schema/plugin.schema.json",
   "format": "cicatavern-plugin",
   "version": 1,
   "name": "回合计数",
   "about": "在右栏放一块面板，显示这段对话已经聊了几回合。每段对话各记各的，面板上可以清零。",
+  "release": { "id": "huihe-jishu", "version": "1.0.0", "changes": "" },
   "scripts": [
     {
       "type": "script",

@@ -134,7 +134,10 @@ test('第十二次复核 AA1–AA6: one entry for the input box (source of app.j
   assert.match(entry, /if \(context\) writersNeed\(context, null, \['messages', 'send'\]\)/)
   assert.match(entry, /draftWriters\.add\(one\)/)
   // Nothing else writes the box with a frame's text: the staged /send, /trigger, the bridge, a player-role message.
-  const slash = app.slice(app.indexOf('async function runFrameSlash'), app.indexOf('/** `3`, `2-4`'))
+  const start = app.indexOf('async function runFrameSlash(')
+  const end = app.indexOf('async function hideFloors(', start)
+  assert.ok(start >= 0 && end > start, 'check the boundaries of runFrameSlash before inspecting its handlers')
+  const slash = app.slice(start, end)
   assert.match(slash, /if \(staged !== null\) putDraft\(staged, \{ context, focus: false \}\)/)
   assert.match(slash, /if \(staged !== null\) putDraft\(staged, \{ context \}\)/)
   assert.match(slash, /case 'setinput':\s*putDraft\(text, \{ context \}\)/)
@@ -160,11 +163,10 @@ test('第十二次复核 AA7: a player\'s message a plugin wrote says so too (so
   assert.match(app, /\(!own \|\| source\.nodes\?\.has\(node\.id\)\)/)
 })
 
-test('第十二次复核 AA3: several writers go with one message, and the server keeps each of the workshop\'s', () => {
+// st-variable-macros.test.mjs checks the saved writer list and regeneration with the real engine.
+test('第十二次复核 AA3: the turn route resolves the workshop writers before generation', () => {
   const http2 = readFileSync(new URL('../server/http.mjs', import.meta.url), 'utf8').replace(/\r\n/g, '\n')
   assert.match(http2, /by: await turnWriters\(body\.by\)/)
-  const engine = readFileSync(new URL('../server/engine.mjs', import.meta.url), 'utf8').replace(/\r\n/g, '\n')
-  assert.match(engine, /pluginEdits: \[\.\.\.new Set\(\[by\]\.flat\(\)\.filter\(Boolean\)\)\]/)
 })
 
 test('第十二次复核 AA8: the record\'s stamp is taken before the record is read', () => {

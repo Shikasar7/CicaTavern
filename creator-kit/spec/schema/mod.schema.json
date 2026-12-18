@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://cicatavern.com/creator-kit/schema/mod.schema.json",
+  "$id": "https://raw.githubusercontent.com/CicaTavern-Workshop/creator-kit/main/spec/schema/mod.schema.json",
   "title": "CicaTavern mod",
   "description": "mod.json",
   "type": "object",
@@ -66,7 +66,7 @@
                 "type": "string"
               },
               "comment": {
-                "description": "标题，只给人看",
+                "description": "标题；也会写成【标题】跟着内容发给模型，要写得模型看得懂",
                 "type": "string"
               },
               "constant": {
@@ -137,7 +137,7 @@
                     "type": "string"
                   },
                   "comment": {
-                    "description": "标题，只给人看",
+                    "description": "标题；也会写成【标题】跟着内容发给模型，要写得模型看得懂",
                     "type": "string"
                   },
                   "constant": {
@@ -446,6 +446,16 @@
     "statusBar": {
       "description": "换掉卡的状态栏（整个）",
       "type": "object"
+    },
+    "sim": {
+      "description": "模拟经营",
+      "type": "object",
+      "properties": {
+        "tune": {
+          "description": "经营数值表：只写要改的几项，盖在原卡的数值上（项和范围见 sim-tune.md）",
+          "type": "object"
+        }
+      }
     },
     "pack": {
       "description": "带的图和规则（文件包清单的格式）",

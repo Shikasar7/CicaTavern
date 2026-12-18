@@ -9,7 +9,9 @@
 // one chat) is reported and the rest go on. Each unit is written beside its place and moved in whole.
 import { mkdir, readdir, readFile, rename, rm, rmdir, stat, writeFile } from 'node:fs/promises'
 import path from 'node:path'
-import { randomBytes } from 'node:crypto'
+import { randomBytes, randomUUID } from 'node:crypto'
+import { checkedStorage } from './plugin-storage.mjs'
+import { frameStorageName } from './frame-storage.mjs'
 import { createZipWriter, openZipFile } from './backup-zip.mjs'
 import { createStore, writeJson } from './store.mjs'
 import { exportProviders, importProviders, PROVIDERS_FORMAT } from './providers.mjs'
@@ -17,6 +19,7 @@ import { oldImageFiles, withoutOldImages } from './draw-history.mjs'
 import { DIRECT_CARD, isBuiltinPreset } from '../web/shared/basic.js'
 import { cleanMedia } from './media.mjs'
 import { cleanList } from '../web/shared/personas.js'
+import { THEME_PICTURE, cleanTheme, themePictures } from '../web/shared/theme-pack.js'
 
 export const BACKUP_FORMAT = 'cicatavern-backup'
 export const BACKUP_MANIFEST = 'cicatavern-backup.json'
@@ -36,8 +39,9 @@ const KEY_FILES = ['voice-keys.json', 'tts-key.json', 'novelai.json', 'image-key
 const GLOBAL_SCRIPT_FILES = ['global-scripts.json', 'global-scripts-text.json', 'plugin-pages.json']
 const LIST_FILES = { persona: 'personas.json', style: 'styles.json' }
 // A frame storage file (frame-storage.mjs fileName), a palette's background picture (palettes.mjs keepPicture).
-const FRAME_STORAGE_FILE = /^[0-9a-f]{40}\.json$/
+const FRAME_STORAGE_FILE = /^(?:batch-)?[0-9a-f]{40}\.json$/
 const PALETTE_PICTURE = /^palette-[a-z0-9]{6,20}\.(jpg|png|webp)$/
+const ownPicture = name => PALETTE_PICTURE.test(name) || THEME_PICTURE.test(name)
 // A header value under one of these names carries a key: left out with the keys.
 const SECRET_NAME = /key|token|secret|pass|auth|cookie/i
 
@@ -179,8 +183,10 @@ export function createBackup(store, { version = '0.0.0', edition = '', platform 
     if (settings.appearance?.backdrop && SEGMENT.test(settings.appearance.backdrop)) await rootFile('settings', `ui/${settings.appearance.backdrop}`)
     await rootFile('settings', 'model-context.json')
     // 我的配色 (palettes.mjs): the list and its background pictures (ui/palette-*).
+    // 我的主题 (themes.mjs): the same (ui/theme-*).
     await rootFile('settings', 'palettes.json')
-    for (const rel of await walk(at('ui'))) if (PALETTE_PICTURE.test(rel)) await add('settings', `ui/${rel}`)
+    await rootFile('settings', 'themes.json')
+    for (const rel of await walk(at('ui'))) if (ownPicture(rel)) await add('settings', `ui/${rel}`)
 
     const { archive, skipped } = exportProviders(await store.getProviders(), settings.model)
     for (const name of (await readdir(root).catch(() => [])).filter(name => /^comfy-workflow(-[\w-]+)?\.json$/.test(name)).sort()) await rootFile('providers', name)
@@ -344,7 +350,7 @@ export function createBackup(store, { version = '0.0.0', edition = '', platform 
       else if (top === 'presets' && rest.length === 1 && jsonId(rest[0])) out.presets.set(jsonId(rest[0]), entry)
       else if (top === 'preset-scripts' && rest.length === 1 && jsonId(rest[0])) out.presetScripts.set(jsonId(rest[0]), entry)
       else if (top === 'prompt-library' && rest.length === 1) out.library.push([entry, rest[0]])
-      else if (top === 'ui' && rest.length === 1 && (/^backdrop-[\w.-]+$/.test(rest[0]) || PALETTE_PICTURE.test(rest[0]))) out.ui.set(rest[0], entry)
+      else if (top === 'ui' && rest.length === 1 && (/^backdrop-[\w.-]+$/.test(rest[0]) || ownPicture(rest[0]))) out.ui.set(rest[0], entry)
       else if (top === 'frame-storage' && rest.length === 1 && FRAME_STORAGE_FILE.test(rest[0])) out.frameStorage.set(rest[0], entry)
       else if (top === 'looks' && rest.length >= 2 && SAFE_ID.test(rest[0])) push(out.looks, rest[0], [entry, rest.slice(1).join('/')])
       else if (rest.length === 0) out.root.set(top, entry)
@@ -396,7 +402,7 @@ export function createBackup(store, { version = '0.0.0', edition = '', platform 
         if (name.startsWith('data/cards/')) return /^data\/cards\/[^/]+\/history(\.json|\/)/.test(name) ? 'history' : 'cards'
         if (name.startsWith('data/frame-storage/')) return 'cards'
         if (name.startsWith('data/looks') || name === 'data/genre-packs.json') return 'lists'
-        if (name === 'data/palettes.json') return 'settings'
+        if (name === 'data/palettes.json' || name === 'data/themes.json') return 'settings'
         if (name.startsWith('data/forge/')) return /\.history\//.test(name) ? 'history' : 'cards'
         if (old.has(name)) return 'history'
         if (name.startsWith('data/chats/') || name.startsWith('data/media/') || name.startsWith('data/guides/')) return 'chats'
@@ -553,8 +559,10 @@ export function createBackup(store, { version = '0.0.0', edition = '', platform 
         }
       }
       const jsonOf = entry => readJsonEntry(zip, entry)
+      // Plugins' batch files read from the zip, to be written after the chats (see there): [{ name, target, here, owner, batch }].
+      const batches = []
       /**
-       * A list kept as [{ id, … }] at the data folder's top (palettes.json, looks.json, genre-packs.json): the zip's merged
+       * A list kept as [{ id, … }] at the data folder's top (palettes.json, themes.json, looks.json, genre-packs.json): the zip's merged
        * in by id: one not here added, one here kept or (replacing) replaced; `take(item, here)` brings what goes with
        * one taken (its pictures, its folder).
        */
@@ -667,6 +675,11 @@ export function createBackup(store, { version = '0.0.0', edition = '', platform 
           const entry = PALETTE_PICTURE.test(picture) ? sorted.ui.get(picture) : null
           if (entry && !(await exists(at('ui', picture)))) await placeFile(entry, at('ui', picture))
         })
+        // 我的主题, the same; the one worn names its pictures in the settings, from this list.
+        await mergeById('themes.json', 'themes', async theme => {
+          const names = themePictures(cleanTheme(theme, name => (THEME_PICTURE.test(String(name ?? '')) ? name : '')) ?? {}).map(one => one.name)
+          for (const picture of names) if (sorted.ui.get(picture) && !(await exists(at('ui', picture)))) await placeFile(sorted.ui.get(picture), at('ui', picture))
+        })
       }
 
       if (take('providers')) {
@@ -777,7 +790,13 @@ export function createBackup(store, { version = '0.0.0', edition = '', platform 
             const here = await exists(target)
             if (here && !replace) count('kept', 'frameStorage')
             else {
-              await placeFile(entry, target)
+              if (name.startsWith('batch-')) {
+                if (!/^plugin:[\w-]{1,100}$/.test(kept.owner) || name !== 'batch-' + frameStorageName(kept.owner) || !kept.batch) throw new Error('Invalid plugin snapshot')
+                // Restore the data, not a grant from a different device or an old revision. Written once the chats
+                // are in place (below: only the rows of chats that are there then).
+                batches.push({ name, target, here, owner: kept.owner, batch: { ...checkedStorage(kept.batch), expanded: false, revision: randomUUID() } })
+                continue
+              } else await placeFile(entry, target)
               count(here ? 'replaced' : 'added', 'frameStorage')
             }
           } catch (error) {
@@ -842,6 +861,21 @@ export function createBackup(store, { version = '0.0.0', edition = '', platform 
             fail('chats', id, error)
           }
           tick()
+        }
+      }
+
+      // A plugin's batches are rows of [chat, key, value] (plugin-storage.mjs): only those of chats this device has now,
+      // its own and the ones that just came, are kept. The rows of a chat that is nowhere (its card on neither side, 对话
+      // not ticked) would count against the plugin's room for good, with no chat to delete to let go of them.
+      if (batches.length) {
+        const chatIds = new Set((await readdir(store.dirs.chats).catch(() => [])).filter(name => name.endsWith('.json')).map(name => name.slice(0, -5)))
+        for (const { name, target, here, owner, batch } of batches) {
+          try {
+            await writeJson(target, { owner, data: {}, batch: { ...batch, rows: batch.rows.filter(([chat]) => chatIds.has(chat)) } })
+            count(here ? 'replaced' : 'added', 'frameStorage')
+          } catch (error) {
+            fail('cards', `frame-storage/${name}`, error)
+          }
         }
       }
 

@@ -3,7 +3,7 @@
 // marks and shifts by depth after the pointer or the phone's tilt. One canvas a picture, standing in for its <img>;
 // one animation loop for all of them, running only while one can be seen. Pictures without extra pictures, or a
 // device that cannot (or should not), breathe as a whole in CSS instead (.vn-actor img.breathing); see liveMode.
-import { blinkWeights, bodyRows, createTracks, eyeBand, liveMode, liveStrengths, sameShape, springTo } from '/shared/sprite-live.js'
+import { blinkWeights, bodyByEyes, bodyRows, createTracks, easePull, eyeBand, liveMode, liveStrengths, lookPull, sameShape, springTo } from '/shared/sprite-live.js'
 
 const VERTEX = `
 attribute vec2 a_pos;
@@ -75,6 +75,10 @@ void main() {
   float chestY = shoulder + span * 0.3;
   float ribs = smoothstep(shoulder - span * 0.35, chestY, uv.y) * (1.0 - smoothstep(chestY, waist, uv.y));
   ribs *= mix(1.0, m.g, u_useG);
+  // Never the head's, wherever the shoulders were taken to be: a face that swells with the breath looks wrong at once.
+  vec2 hp = vec2((uv.x - u_headAt.x) * u_aspect, uv.y - u_headAt.y);
+  float hr = u_headAt.z;
+  ribs *= smoothstep(hr * 1.0, hr * 1.6, length(hp));
   float side = (uv.x - axis) * u_aspect;
   float reach = span * 0.9;
   float outer = smoothstep(reach * 0.25, reach * 0.8, abs(side)) * smoothstep(shoulder - span * 0.5, shoulder, uv.y) * wb;
@@ -86,8 +90,6 @@ void main() {
   // The head, as Live2D's angles X, Y and Z: it turns toward where it looks, the near (the face) more than the hair
   // behind, looks up or down, and tilts about the neck; the shoulders stay. Hair hanging from it follows a moment
   // later and swings a little past, the tips later than the roots (u_hair: two springs after the head).
-  vec2 hp = vec2((uv.x - u_headAt.x) * u_aspect, uv.y - u_headAt.y);
-  float hr = u_headAt.z;
   float wh = (1.0 - smoothstep(hr * 1.15, hr * 2.0, length(hp))) * (1.0 - smoothstep(shoulder - span * 0.25, shoulder + span * 0.05, uv.y));
   // Near and far against the head's own depth (its face is nearer than its hair, though a head is shallower than a body).
   float face = clamp((d - u_headRef) * 4.0 + 0.5, 0.0, 1.5);
@@ -261,8 +263,9 @@ export function createSpriteLive({ paused = () => false, setting = () => true, c
       const pixels = drawn(image, sw, sh)
       const alpha = new Uint8Array(sw * sh)
       for (let i = 0; i < alpha.length; i++) alpha[i] = pixels[i * 4 + 3]
-      const body = bodyRows(alpha, sw, sh)
-      const band = blink ? eyeBand(drawn(image, sw * 2, sh * 2), drawn(blink, sw * 2, sh * 2), sw * 2, sh * 2, body.top) : null
+      const outline = bodyRows(alpha, sw, sh)
+      const band = blink ? eyeBand(drawn(image, sw * 2, sh * 2), drawn(blink, sw * 2, sh * 2), sw * 2, sh * 2, outline.top) : null
+      const body = bodyByEyes(outline, band, width / height)
       // Closed eyes the stage cannot find: never drawn, their canvases given back now (not when collected).
       if (!band) free(blink, half)
       // The head turns about its middle: between the eyes when they were found, else the middle of its rows.
@@ -287,9 +290,10 @@ export function createSpriteLive({ paused = () => false, setting = () => true, c
 
   /**
    * A canvas showing `src` alive, or null (the stage shows the <img>): the mode is not 'gl', it has no usable extra
-   * pictures, or WebGL failed. `tracks` are the person's clocks (createTracks), shared by their pictures.
+   * pictures, or WebGL failed. `tracks` are the person's clocks (createTracks), shared by their pictures. `framed`:
+   * they stand in a box of their own on a page (the canvas's parent), and answer the mouse only while it is over it.
    */
-  async function picture(src, urls, frame, tracks) {
+  async function picture(src, urls, frame, tracks, { framed = false } = {}) {
     if (mode() !== 'gl' || !urls || !frame) return null
     const layers = await prepare(src, urls, frame)
     if (!layers || mode() !== 'gl') return null
@@ -303,7 +307,7 @@ export function createSpriteLive({ paused = () => false, setting = () => true, c
       recheck()
       return null
     }
-    const item = setUp(gl, canvas, layers, tracks)
+    const item = setUp(gl, canvas, layers, tracks, framed)
     if (!item) return null
     // The still picture, for whatever reads the stage as pictures (a snapshot): a WebGL canvas keeps nothing.
     canvas.still = layers.image
@@ -324,6 +328,11 @@ export function createSpriteLive({ paused = () => false, setting = () => true, c
       wake()
     })
     item.observer.observe(canvas)
+    // Shown larger (看全身): drawn anew at that size, or it would only be stretched.
+    if (framed && typeof ResizeObserver === 'function') {
+      item.grown = new ResizeObserver(() => { item.sized = false; wake() })
+      item.grown.observe(canvas)
+    }
     listen()
     render(item, performance.now())
     wake()
@@ -336,12 +345,13 @@ export function createSpriteLive({ paused = () => false, setting = () => true, c
       if (item.canvas !== canvas) continue
       items.delete(item)
       item.observer?.disconnect()
+      item.grown?.disconnect()
       item.released = true
       item.gl.getExtension('WEBGL_lose_context')?.loseContext()
     }
   }
 
-  function setUp(gl, canvas, layers, tracks) {
+  function setUp(gl, canvas, layers, tracks, framed) {
     const program = linked(gl)
     if (!program) return null
     gl.useProgram(program)
@@ -379,6 +389,8 @@ export function createSpriteLive({ paused = () => false, setting = () => true, c
       canvas, gl, layers, tracks: tracks ?? createTracks(), visible: true, sized: false,
       // The head's springs: where it turns (x, y), its tilt (x), and the hair after it near the head and at the tips.
       head: still(), tilt: still(), near: still(), far: still(), last: 0, rect: null, rectAt: 0,
+      // The mouse: since when it counts, how much it holds the look now, where it last was while it counted.
+      framed, box: null, posed: false, born: performance.now(), pull: 0, seen: { x: 0, y: 0 },
       uniforms: {
         breath: u('u_breath'), shoulders: u('u_shoulders'), lean: u('u_lean'), time: u('u_time'), shut: u('u_shut'), half: u('u_halfW'), ptr: u('u_ptr'),
         head: u('u_head'), hair: u('u_hair'), sway: u('u_sway'),
@@ -386,11 +398,14 @@ export function createSpriteLive({ paused = () => false, setting = () => true, c
     }
   }
 
-  /** Drawing resolution: as shown × the screen's density (at most 1.5), never more than the picture's own. */
+  /**
+   * Drawing resolution: as shown × the screen's density, never more than the picture's own. One person on a page of
+   * their own is drawn as sharp as the screen is (a phone's is three to one); on the stage, where several stand, less.
+   */
   function size(item) {
     const shown = item.canvas.clientHeight
     if (!shown) return
-    const height = Math.min(item.layers.height, Math.round(shown * Math.min(1.5, devicePixelRatio || 1)))
+    const height = Math.min(item.layers.height, Math.round(shown * Math.min(item.framed ? 3 : 1.5, devicePixelRatio || 1)))
     const width = Math.round(height * item.layers.width / item.layers.height)
     if (item.canvas.height !== height) {
       item.canvas.height = height
@@ -417,7 +432,9 @@ export function createSpriteLive({ paused = () => false, setting = () => true, c
     const eyes = blinkWeights(strength.blink ? state.blink : 0, Boolean(item.layers.half))
     gl.uniform1f(uniforms.shut, eyes.shut)
     gl.uniform1f(uniforms.half, eyes.half)
-    gl.uniform2f(uniforms.ptr, pointer.x * strength.depth, pointer.y * strength.depth)
+    // In a box of their own the view shifts with the mouse only as far as it holds them (a phone's tilt always does).
+    const shift = strength.depth * (item.framed && fine ? item.pull : 1)
+    gl.uniform2f(uniforms.ptr, pointer.x * shift, pointer.y * shift)
     gl.clearColor(0, 0, 0, 0)
     gl.clear(gl.COLOR_BUFFER_BIT)
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)
@@ -426,20 +443,32 @@ export function createSpriteLive({ paused = () => false, setting = () => true, c
   /**
    * Where the head goes: toward the mouse while it moves (fading back over a few seconds after it stops), else
    * where the person glances (the tracks); eased by a spring, and the hair after it by two that swing a little past.
+   * How much the mouse counts comes and goes slowly too (easePull), from nothing for a picture just put up.
    */
   function steer(item, state, now, dt) {
     if (!item.rect || now - item.rectAt > 500) {
       item.rect = item.canvas.getBoundingClientRect()
+      item.box = item.framed ? item.canvas.parentElement?.getBoundingClientRect() ?? null : null
       item.rectAt = now
     }
-    const since = now - look.at
-    const attention = strength.look && fine && look.at && item.rect.width ? 1 - Math.min(1, Math.max(0, (since - 2500) / 2500)) : 0
+    const { box } = item
+    const inside = !item.framed || Boolean(box && look.x >= box.left && look.x <= box.right && look.y >= box.top && look.y <= box.bottom)
+    const wanted = strength.look && fine && item.rect.width ? lookPull({ at: look.at, born: item.born, now, inside }) : 0
+    // Leaving the box, they go on from where the mouse was inside it, not after where it went.
+    if (wanted) item.seen = { x: look.x, y: look.y }
+    item.pull = easePull(item.pull, wanted, dt)
     const clamp = value => Math.max(-1, Math.min(1, value))
-    const lookX = attention ? clamp((look.x - (item.rect.left + item.rect.width * item.layers.head.x)) / (innerWidth * 0.3)) : 0
-    const lookY = attention ? clamp((look.y - (item.rect.top + item.rect.height * item.layers.head.y)) / (innerHeight * 0.45)) : 0
-    const w = attention * 0.85
+    const lookX = clamp((item.seen.x - (item.rect.left + item.rect.width * item.layers.head.x)) / (innerWidth * 0.3))
+    const lookY = clamp((item.seen.y - (item.rect.top + item.rect.height * item.layers.head.y)) / (innerHeight * 0.45))
+    const w = item.pull * 0.85
     const k = strength.head
     const aim = { x: (state.head.x * 0.6 * (1 - w) + lookX * w) * k, y: (state.head.y * 0.5 * (1 - w) + lookY * 0.7 * w) * k }
+    if (!item.posed) {
+      // Just put up: already as they stand now, their glance under way; from face-on they would swing into it at once.
+      const tilt = state.head.tilt * 0.6 * k + aim.x * 0.2
+      Object.assign(item, { posed: true, head: { ...aim, vx: 0, vy: 0 }, tilt: { x: tilt, y: 0, vx: 0, vy: 0 }, near: { x: aim.x, y: tilt, vx: 0, vy: 0 }, far: { x: aim.x, y: tilt, vx: 0, vy: 0 } })
+      return
+    }
     item.head = springTo(item.head, aim, dt, 4.5)
     item.tilt = springTo(item.tilt, { x: state.head.tilt * 0.6 * k + aim.x * 0.2, y: 0 }, dt, 4)
     item.near = springTo(item.near, { x: item.head.x, y: item.tilt.x }, dt, 4.5, 0.45)

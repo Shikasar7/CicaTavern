@@ -7,6 +7,7 @@
 // (<往事>, prompt.mjs), never in the frozen prefix, and only brings back what the model no longer
 // has: entries from turns before the latest compaction.
 import { replaceMacros } from './prompt.mjs'
+import { assembleTask } from './task-asks.mjs'
 import { newId } from './store.mjs'
 import { withoutHidden } from './recap.mjs'
 import { MEMORY_DEFAULTS } from './context.mjs'
@@ -310,14 +311,18 @@ function existingNote(entries) {
     .join('\n')
 }
 
-/** What the compaction's request adds after asking for the archive (recap.mjs summaryInstruction). */
-export function memoryRequest(names, entries) {
+// Where the entries go, said in the format when a preset's asks take the place of the words that said it (plans/57).
+const PLACED = '把结果放在 <记忆条目> 和 </记忆条目> 之间，只输出这一段。'
+/** The format a request ends with (never replaced): where they go when the words before do not say it, the line format, the book now. */
+const formatOf = (entries, ask) => `${ask?.replace ? `${PLACED}\n\n` : ''}${FORMAT}\n\n${existingNote(entries)}`
+
+/**
+ * What the compaction's request adds after asking for the archive (recap.mjs summaryInstruction).
+ * @param ask - the preset's 记忆要求 (task-asks.mjs presetAsk), or null: added after the words, or in their place.
+ */
+export function memoryRequest(names, entries, ask = null) {
   return replaceMacros(
-    `另外，在 </剧情存档> 之后，再写一段 <记忆条目>，放在 <记忆条目> 和 </记忆条目> 之间：把这段剧情里以后可能用得上的具体事实记成一条条。压缩之后这些细节会从上下文里消失，以后提到时靠它们找回来。人物条目按最新情况重写。
-
-${FORMAT}
-
-${existingNote(entries)}`,
+    `另外，在 </剧情存档> 之后，再写一段 <记忆条目>，放在 <记忆条目> 和 </记忆条目> 之间：${assembleTask({ what: '把这段剧情里以后可能用得上的具体事实记成一条条。压缩之后这些细节会从上下文里消失，以后提到时靠它们找回来。人物条目按最新情况重写。', ask, format: `${FORMAT}\n\n${existingNote(entries)}`, joiner: '\n\n' })}`,
     names,
   )
 }
@@ -326,40 +331,32 @@ ${existingNote(entries)}`,
  * The request for an archive's entries alone, when the archive came without them: the same
  * history, then this.
  */
-export function memoryOnlyInstruction(names, entries) {
+export function memoryOnlyInstruction(names, entries, ask = null) {
   return replaceMacros(
     `【暂停扮演：整理记忆】
 这一条不是剧情，是系统请求，请不要续写故事。
-请把上面这段剧情里以后可能用得上的具体事实记成一条条记忆，放在 <记忆条目> 和 </记忆条目> 之间，只输出这一段。
-
-${FORMAT}
-
-${existingNote(entries)}`,
+${assembleTask({ what: '请把上面这段剧情里以后可能用得上的具体事实记成一条条记忆，放在 <记忆条目> 和 </记忆条目> 之间，只输出这一段。', ask, format: formatOf(entries, ask), joiner: '\n\n' })}`,
     names,
   )
 }
 
 /** 边玩边整理 by the chat's model: its history, then this, about the last `turns` turns. */
 /** @param lastInput - the last of them, when they stop before the latest turn (catching up). */
-export function tidyInContext(names, entries, turns, firstInput, lastInput = null) {
+export function tidyInContext(names, entries, turns, firstInput, lastInput = null, ask = null) {
   const which = lastInput === null
     ? `最近 ${turns} 轮（从{{user}}说「${String(firstInput).slice(0, 40)}」那一轮开始）`
     : `从{{user}}说「${String(firstInput).slice(0, 40)}」那一轮开始、到{{user}}说「${String(lastInput).slice(0, 40)}」那一轮为止的 ${turns} 轮（之后的剧情这次不用管）`
   return replaceMacros(
     `【暂停扮演：整理记忆】
 这一条不是剧情，是系统请求，请不要续写故事。
-请只整理${which}里以后可能用得上的具体事实，记成一条条记忆，放在 <记忆条目> 和 </记忆条目> 之间，只输出这一段。人物条目按${lastInput === null ? '最新' : '这几轮里的'}情况重写。
-
-${FORMAT}
-
-${existingNote(entries)}`,
+${assembleTask({ what: `请只整理${which}里以后可能用得上的具体事实，记成一条条记忆，放在 <记忆条目> 和 </记忆条目> 之间，只输出这一段。人物条目按${lastInput === null ? '最新' : '这几轮里的'}情况重写。`, ask: ask ? { ...ask, text: ask.replace ? `只整理${which}。\n${ask.text}` : ask.text } : null, format: formatOf(entries, ask), joiner: '\n\n' })}`,
     names,
   )
 }
 
 /** 边玩边整理 by the helper model, which reads only these turns: { system, user }. */
 /** @param latest - they are the latest turns (else the oldest not yet read, catching up). */
-export function tidyRequest(names, entries, turns, latest = true) {
+export function tidyRequest(names, entries, turns, latest = true, ask = null) {
   const story = turns.map(item => `〔第 ${item.turn} 轮〕\n【{{user}}】${item.user.trim()}\n【{{char}}】${item.reply.trim()}`).join('\n\n')
   return {
     system: replaceMacros('你在帮一部长篇互动小说整理「记忆簿」：从剧情原文里把以后可能用得上的具体事实记成一条条，供以后的章节查阅。只整理，不续写，不评论。', names),
@@ -372,9 +369,7 @@ export function tidyRequest(names, entries, turns, latest = true) {
 ${story}
 </原文>
 
-把这几轮里以后可能用得上的具体事实记成一条条记忆，放在 <记忆条目> 和 </记忆条目> 之间，只输出这一段。人物条目按最新情况重写。
-
-${FORMAT}`,
+${assembleTask({ what: '把这几轮里以后可能用得上的具体事实记成一条条记忆，放在 <记忆条目> 和 </记忆条目> 之间，只输出这一段。人物条目按最新情况重写。', ask, format: `${ask?.replace ? `${PLACED}\n\n` : ''}${FORMAT}`, joiner: '\n\n' })}`,
       names,
     ),
   }

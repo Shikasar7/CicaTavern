@@ -15,10 +15,13 @@ register(`data:text/javascript,${encodeURIComponent(`
     if (context.parentURL === ${JSON.stringify(workshop.href)}) {
       if (specifier === '/i18n.js') return { shortCircuit: true, url: 'data:text/javascript,export const locale = "zh"; export const t = (parts, ...values) => parts.reduce((all, part, i) => all + part + (i < values.length ? values[i] : ""), "")' }
       if (specifier === '/workshop-community.js') return { shortCircuit: true, url: 'data:text/javascript,export const initCommunity = () => {}; export const avatarEl = () => null; export const authorName = (n, h) => n || h; export const when = x => x' }
+      if (specifier === '/workshop-proposals.js') return { shortCircuit: true, url: 'data:text/javascript,export const initProposals = () => ({ readCount: async () => null, detailBlock: () => null, minePanel: async () => null })' }
       if (specifier === '/workshop-badges.js') return { shortCircuit: true, url: 'data:text/javascript,export const initBadges = () => ({}); export const isBadge = code => !String(code).startsWith(%22level:%22); export const badgeWords = (code, one) => ({ name: one?.name, about: one?.about })' }
       if (specifier === '/shared/basic.js') return { shortCircuit: true, url: ${JSON.stringify(new URL('../web/shared/basic.js', import.meta.url).href)} }
       if (specifier === '/shared/plugin-state.js') return { shortCircuit: true, url: ${JSON.stringify(new URL('../web/shared/plugin-state.js', import.meta.url).href)} }
       if (specifier === '/shared/whatsnew.js') return { shortCircuit: true, url: ${JSON.stringify(new URL('../web/shared/whatsnew.js', import.meta.url).href)} }
+      if (specifier === '/shared/file-kind.js') return { shortCircuit: true, url: ${JSON.stringify(new URL('../web/shared/file-kind.js', import.meta.url).href)} }
+      if (specifier === '/shared/abilities.js') return { shortCircuit: true, url: ${JSON.stringify(new URL('../web/shared/abilities.js', import.meta.url).href)} }
     }
     return next(specifier, context)
   }
@@ -26,8 +29,8 @@ register(`data:text/javascript,${encodeURIComponent(`
 const { handleOf, handleProblem } = await import(workshop.href)
 
 test('作者短名: what is wrong is said before it is sent', () => {
-  assert.equal(handleOf('  @Cicala '), 'cicala', 'spaces, upper case and a leading @ are forgiven')
-  assert.equal(handleProblem('cicala'), null)
+  assert.equal(handleOf('  @Tester '), 'tester', 'spaces, upper case and a leading @ are forgiven')
+  assert.equal(handleProblem('tester'), null)
   assert.equal(handleProblem('a-1'), null)
   assert.match(handleProblem(''), /先填/)
   assert.match(handleProblem('知更鸟'), /不能有「知 更 鸟」/)

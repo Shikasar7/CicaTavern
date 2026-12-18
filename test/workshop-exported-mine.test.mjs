@@ -146,7 +146,7 @@ test('我的发布, logged in: the file one is in 投过的作品 (waiting, and 
   let page = await open()
   // Read once the backend's part has come (正在读取… gone): the file one is still there, not replaced by its list.
   const waiting = await page.once(`!document.querySelector('.workshop-dialog[open] .ws-submissions .ws-loading') && ${row}`, `(li => ({ chip: li.querySelector('.ws-chip').textContent, note: li.querySelector('.ws-inst-note')?.textContent ?? '', buttons: [...li.querySelectorAll('button')].map(b => b.textContent) }))(${row})`)
-  assert.deepEqual(waiting, { chip: '已导出文件，等站长审核', note: '文件投稿的退回和拒绝不会显示在这里，站长会直接联系你。', buttons: ['发布新版本'] })
+  assert.deepEqual(waiting, { chip: '已导出文件，等站长审核', note: '文件投稿的退回和拒绝不会显示在这里，站长会直接联系你。', buttons: ['发布新版本', '选文件更新…'] })
   // What the summary leaves out (no 正在读取…, no 要你处理的) is not drawn as the word null.
   assert.doesNotMatch(await page.evaluate("document.querySelector('.workshop-dialog[open] .ws-submissions').textContent"), /null/)
   await page.close()
@@ -154,5 +154,5 @@ test('我的发布, logged in: the file one is in 投过的作品 (waiting, and 
   await listing({ items: [LISTED('someone.yanhuiguan', '雁回关', '15')], key: await deviceKey() })
   page = await open()
   const up = await page.once(`!document.querySelector('.workshop-dialog[open] .ws-submissions .ws-loading') && ${row}`, `(li => ({ chip: li.querySelector('.ws-chip').textContent, note: Boolean(li.querySelector('.ws-inst-note')), buttons: [...li.querySelectorAll('button')].map(b => b.textContent) }))(${row})`)
-  assert.deepEqual(up, { chip: '已上架', note: false, buttons: ['作品页', '发布新版本', '从工坊撤回'] })
+  assert.deepEqual(up, { chip: '已上架', note: false, buttons: ['作品页', '发布新版本', '选文件更新…', '从工坊撤回'] })
 })

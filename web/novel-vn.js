@@ -37,7 +37,7 @@ const STATE_WORDS = { done: t`已整理`, busy: t`整理中`, queued: t`排队`,
 
 /**
  * @param deps - { api, el, toast, guard, getChat, showBook(cardId, chatId), drawMoment(node, moment, at), castChanged(cardId),
- *   pictureWork(chatId), pictureFailure(nodeId), artIdle(cardId), chapterArt(cardId, need, options), artAuto(),
+ *   pictureWork(chatId), pictureFailure(nodeId), artIdle(cardId), chapterArt(cardId, need, options), artAuto(cardId),
  *   openArtProgress(cardId) }
  */
 const ICON_CLOSE = '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="m5 5 10 10M15 5 5 15"/></svg>'
@@ -81,7 +81,7 @@ export function initNovelVn(deps) {
       ...[readModelPicker(el, pick, pick?.last ?? '', ref => {
         rememberReadModel(api, pick, ref)
         intro()
-      }, { fallback: fallbackModel(), note: t`每章整理一次请求，挑个便宜快的就行；读的时候在目录里也能换。` })].filter(Boolean),
+      }, { fallback: fallbackModel, note: t`每章整理一次请求，挑个便宜快的就行；读的时候在目录里也能换。` })].filter(Boolean),
       pickButton,
     )
     const picked = { file: null, sent: null, inspect: null }
@@ -108,7 +108,7 @@ export function initNovelVn(deps) {
         rememberReadModel(api, pick, ref)
         drawModel()
         drawEstimate()
-      }, { fallback: fallbackModel(), note: t`每章整理一次请求，挑个便宜快的就行；读的时候在目录里也能换。` })].filter(Boolean))
+      }, { fallback: fallbackModel, note: t`每章整理一次请求，挑个便宜快的就行；读的时候在目录里也能换。` })].filter(Boolean))
       const style = el('input', { type: 'text', maxlength: 300, placeholder: t`可以不填：比如 厚涂、国风、柔和的光`, 'aria-label': t`画风` })
       const estimateLine = el('p', { class: 'hint' })
       // The book (up to tens of MB) sent again only for a model not priced yet: switching back and forth asks nothing.
@@ -248,7 +248,7 @@ export function initNovelVn(deps) {
         book.marking === 'off' ? null : readModelPicker(el, pick, book.model, ref => {
           rememberReadModel(api, pick, ref)
           call('', { method: 'PUT', body: { model: ref } })
-        }, { fallback: fallbackModel(), note: t`整理到的下一章起用新选的模型。` }),
+        }, { fallback: fallbackModel, note: t`整理到的下一章起用新选的模型。` }),
         list,
         el('details', { class: 'novel-vn-more', open: (moreOpen ?? busy) || undefined, ontoggle: event => { moreOpen = event.target.open } }, [
           el('summary', { text: t`整理设置` }),
@@ -350,7 +350,7 @@ export function initNovelVn(deps) {
    * next one's, once each is tidied; the visual novel draws them nearest the reading first.
    */
   const drawAhead = guard(async (book, at) => {
-    const auto = deps.artAuto?.()
+    const auto = deps.artAuto?.(book.cardId)
     if (!auto || (!auto.scenes && !auto.sprites)) return
     for (const n of [at, at + 1]) {
       if (n >= book.chapters.length || book.chapters[n]?.state !== 'done' || now.ahead.has(n)) continue

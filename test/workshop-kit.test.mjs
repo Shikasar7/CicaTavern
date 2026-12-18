@@ -180,6 +180,12 @@ test('the kit\'s own templates: packed by the tool, they come into the app as th
   // The plugin: one JSON with its script and page put in, installed from a file.
   const plugin = await report(file, ['pack', path.join(kit, 'plugin-panel'), '--out', path.join(dir, 'plugin.json')])
   assert.equal(plugin.code, 0, JSON.stringify(plugin.findings))
+  assert.equal(plugin.capacity.bytes, (await readFile(path.join(dir, 'plugin.json'))).length)
+  const oversized = path.join(dir, 'oversized.json')
+  await writeFile(oversized, JSON.stringify({ format: 'cicatavern-plugin', scripts: [{ content: '1' }], pages: { panel: { html: 'x'.repeat(2_000_004) } } }))
+  const rejected = await report(file, ['check', oversized])
+  assert.equal(rejected.code, 1)
+  assert.match(rejected.capacity.errors[0], /panel.*超出 4 /)
   const saved = await call('/api/plugins/import', { filename: 'plugin.json', data: (await readFile(path.join(dir, 'plugin.json'))).toString('base64') })
   assert.equal(saved.name, '回合计数')
   const json = JSON.parse(await readFile(path.join(dir, 'plugin.json'), 'utf8'))
@@ -249,4 +255,61 @@ test('@file reads only inside the folder', async t => {
   const done = await run(file, ['pack', at, '--json'])
   assert.match(parsed(done).error, /只能读文件夹里的文件/)
   assert.equal(done.code, 2)
+})
+
+// 检查命令的 --json (plans/55 第三节): the old fields kept; what the code can do, the hosts, the oldest app and the reasons
+// still to write (null without 投稿信息) added; check and pack say the same.
+test('--json: the old fields, and uses, hosts, requires and requiredReasons; check and pack the same', async t => {
+  const { file, dir } = await tool(t)
+  const at = path.join(dir, 'json-fields')
+  await mkdir(at, { recursive: true })
+  const plugin = { format: 'cicatavern-plugin', version: 1, name: '钩子', about: '', scripts: [{ name: '钩子', content: "CicaTavern.transport.register({ beforeRequest: r => r }); fetch('https://api.example.com/x')" }] }
+  await writeFile(path.join(at, 'plugin.json'), json(plugin))
+  const said = await report(file, ['check', path.join(at, 'plugin.json')])
+  for (const key of ['tool', 'version', 'kitFormat', 'path', 'type', 'capacity', 'notes', 'findings', 'errors', 'warnings', 'peopleLook']) assert.ok(key in said, key)
+  assert.deepEqual(said.uses, ['net', 'transport'])
+  assert.deepEqual(said.hosts, ['api.example.com'])
+  assert.equal(said.requires.file, null)
+  assert.deepEqual(said.requires.abilities.codes, ['transport'])
+  assert.equal(said.requires.app, said.requires.abilities.version)
+  assert.equal(said.requiredReasons, null, 'no 投稿信息: null')
+  assert.ok(said.findings.some(found => found.code === 'plugin-requires' && found.level === 'warn'))
+  // With 投稿信息: the reasons it still lacks.
+  const item = path.join(dir, 'json-fields-item.json')
+  await writeFile(item, json({ slug: 'hooks', scriptsWhy: { net: '查天气' } }))
+  const withItem = await report(file, ['check', path.join(at, 'plugin.json'), '--item', item])
+  assert.deepEqual(withItem.requiredReasons, ['transport'])
+  assert.ok(withItem.findings.some(found => found.code === 'scripts-why-missing' && found.where === 'scriptsWhy.transport'))
+  // Written as it should be: no warning, the file's version taken.
+  await writeFile(path.join(at, 'plugin.json'), json({ ...plugin, requires: { app: said.requires.app } }))
+  const fixed = await report(file, ['check', path.join(at, 'plugin.json')])
+  assert.ok(!fixed.findings.some(found => found.code === 'plugin-requires'))
+  assert.equal(fixed.requires.file, said.requires.app)
+  // pack says the same of what it packed.
+  const packed = await report(file, ['pack', at, '--out', path.join(dir, 'json-fields-packed.json')])
+  for (const key of ['uses', 'hosts', 'requires', 'requiredReasons']) assert.deepEqual(packed[key], fixed[key], key)
+  // Other kinds: no requires; a work with no code, nothing it can do.
+  const style = path.join(dir, 'json-fields-style.txt')
+  await writeFile(style, '短句，多用白描。')
+  const plain = await report(file, ['check', style])
+  assert.deepEqual([plain.uses, plain.hosts, plain.requires, plain.requiredReasons], [[], [], null, null])
+})
+
+// 插件文件指路 (plans/55 第四节): pack writes the kit's address at the top of a plugin's JSON, as the app's 导出 does.
+test('pack: a plugin\'s JSON starts with $schema and $comment, made anew; other works as they are', async t => {
+  const { pluginFileHeader } = await import('../web/shared/kit-links.js')
+  const { file, dir } = await tool(t)
+  const made = path.join(dir, 'pointers', 'plugin')
+  assert.equal((await run(file, ['new', 'plugin-panel', made])).code, 0)
+  const out = path.join(dir, 'pointers', 'plugin.json')
+  const done = await report(file, ['pack', made, '--out', out])
+  assert.equal(done.errors, 0)
+  const json = JSON.parse(await readFile(out, 'utf8'))
+  assert.deepEqual(Object.keys(json).slice(0, 3), ['$schema', '$comment', 'format'])
+  assert.deepEqual({ $schema: json.$schema, $comment: json.$comment }, pluginFileHeader())
+  const palette = path.join(dir, 'pointers', 'palette')
+  assert.equal((await run(file, ['new', 'palette', palette])).code, 0)
+  const paletteOut = path.join(dir, 'pointers', 'palette.json')
+  await report(file, ['pack', palette, '--out', paletteOut])
+  assert.ok(!('$comment' in JSON.parse(await readFile(paletteOut, 'utf8'))))
 })

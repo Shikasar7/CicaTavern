@@ -35,7 +35,13 @@ export function helperScriptsOf(extensions) {
   const helper = extensions?.tavern_helper
   const listed = Array.isArray(helper) ? helper.find(pair => Array.isArray(pair) && pair[0] === 'scripts')?.[1] : helper?.scripts
   const scripts = Array.isArray(listed) && listed.length ? listed : extensions?.TavernHelper_scripts
-  return (Array.isArray(scripts) ? scripts : []).filter(isRecord).map(script => (isRecord(script.value) ? script.value : script))
+  // Tavern Helper keeps scripts in folders too ({ type: 'folder', scripts: [...] }): the scripts in one run like the
+  // rest, each switched off when the folder is (a folder that is not a script never ran: 资料库复核, 2026-12-15).
+  return (Array.isArray(scripts) ? scripts : []).filter(isRecord).map(script => (isRecord(script.value) ? script.value : script)).flatMap(item => {
+    if (item.type !== 'folder') return [item]
+    const inside = (Array.isArray(item.scripts) ? item.scripts : []).filter(isRecord).map(script => (isRecord(script.value) ? script.value : script)).filter(script => script.type !== 'folder')
+    return item.enabled === false ? inside.map(script => ({ ...script, enabled: false })) : inside
+  })
 }
 
 /** The card's enabled schema script, or ''. */

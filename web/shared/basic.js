@@ -12,21 +12,96 @@
 // <thinking>, <think>, <cot_reasoning>, <draft>, <CoT>, <思考>, <思考过程>, <思维链>, <推理>… Matched
 // without case; a tag name only, for <(…)>…</\1>. Here rather than in vn.js, which imports this file.
 export const FOLD_TAG = '[\\w~-]*(?:think|draft|reasoning)[\\w~-]*|cot(?:[_~-][\\w~-]*)?|[\\w~-]*[_~-]cot|思考(?:过程)?|思维链?|推理(?:过程)?|草稿' // i18n-ignore: a pattern
+// 思考区间 (plans/58 第二节): what is a reply's thinking, in one place for the page, the server, the regex and the
+// templates. Its tags are FOLD_TAG's, and those a reply kept of its own (a preset's custom reasoning format: literal
+// names, letters, digits, _ and -, at most 40 each). One with no closing runs to the end; nested, the outer one counts.
+const REASONING_TAG_NAME = /^[A-Za-z0-9_-]{1,40}$/
+const escapeTagName = name => name.replace(/[-]/g, '\\-')
+/** The tag names a reply's thinking may have, as a pattern: FOLD_TAG's (unless `builtin` is false) and `tags`. */
+export function reasoningNames(tags = [], { builtin = true } = {}) {
+  const own = [...new Set((Array.isArray(tags) ? tags : []).filter(name => typeof name === 'string' && REASONING_TAG_NAME.test(name)))].map(escapeTagName)
+  return [...(builtin ? [FOLD_TAG] : []), ...own].join('|') || '(?!)'
+}
+/**
+ * A reasoning block as a RegExp: `closed` only, or with one still open at the end too (its own group 2). `tags` and
+ * `builtin` as reasoningNames.
+ */
+export function reasoningRegex(tags = [], { open = true, flags = 'gi', builtin = true, inner = false } = {}) {
+  const names = reasoningNames(tags, { builtin })
+  const body = inner ? '([\\s\\S]*?)' : '[\\s\\S]*?'
+  const closed = `<(${names})>${body}</\\1>`
+  return new RegExp(open ? `${closed}|<(${names})>(?![\\s\\S]*</\\${inner ? 3 : 2}>)${inner ? '([\\s\\S]*)' : '[\\s\\S]*'}$` : closed, flags)
+}
 // A reasoning block, and one still open at the end. Thinking often names the blocks it plans to write (「结尾
 // <choices>…」): a mention there is no block.
-export const REASONING = new RegExp(`<(${FOLD_TAG})>[\\s\\S]*?</\\1>|<(${FOLD_TAG})>(?![\\s\\S]*</\\2>)[\\s\\S]*$`, 'gi')
-/** `text` without its reasoning blocks. */
-export const outsideReasoning = text => String(text ?? '').replace(REASONING, '')
+export const REASONING = reasoningRegex()
+/** `text` without its reasoning blocks (`tags`: a reply's own, besides FOLD_TAG's). */
+/**
+ * A reasoning block opened and not closed at `text`'s end: [, tag, inside]. `tail` what may follow the opening tag
+ * (all the rest by default; '[^<]*' none of another tag).
+ */
+export const openReasoning = (tags = [], { tail = '[\\s\\S]*', builtin = true } = {}) => new RegExp(`<(${reasoningNames(tags, { builtin })})>(?![\\s\\S]*</\\1>)(${tail})$`, 'i')
+// A reply's own tags by their nesting (reasoningSpans); the built-in ones as they always were.
+export const outsideReasoning = (text, tags = []) => (tags.length ? foldReasoning(text, tags, () => '', { open: true }) : String(text ?? '').replace(REASONING, ''))
 
-const REASONING_CLOSED = new RegExp(`<(${FOLD_TAG})>[\\s\\S]*?</\\1>`, 'gi')
-/** Where `text`'s closed reasoning blocks are: [{ inner, close, end }], the offsets of what is inside, of the closing tag, and after it. */
-export function reasoningSpans(text) {
+/**
+ * Where `text`'s reasoning blocks are: [{ start, inner, close, end, tag, open }], the offsets of the block, of what is
+ * inside, of the closing tag and after it; `open` for one with no closing (its `close` and `end` the text's end), only
+ * with `options.open`. `tags`: a reply's own names besides FOLD_TAG's; `options.builtin` false: only those.
+ * FOLD_TAG's close at their first closing tag (as reasoningRegex has them); a reply's own close by their nesting (the
+ * same name opened inside counts one deeper), and one never closed runs to the end. Nested, the outer one counts.
+ * One pass over the tags, not a look ahead from each opening.
+ */
+export function reasoningSpans(text, tags = [], { open = false, builtin = true } = {}) {
+  const source = String(text ?? '')
+  const own = new Set((Array.isArray(tags) ? tags : []).filter(name => typeof name === 'string' && REASONING_TAG_NAME.test(name)).map(name => name.toLowerCase()))
+  const names = reasoningNames(tags, { builtin })
+  if (names === '(?!)') return []
+  // Every opening and closing tag of these names, in order.
+  const marks = [...source.matchAll(new RegExp(`<(/?)(${names})>`, 'gi'))].map(match => ({ at: match.index, end: match.index + match[0].length, closing: match[1] === '/', tag: match[2], name: match[2].toLowerCase() }))
+  // Where each opening is closed: a built-in one at the next closing of its name, a reply's own by its nesting.
+  const closedBy = new Map()
+  const next = new Map()
+  for (let i = marks.length - 1; i >= 0; i--) {
+    const mark = marks[i]
+    if (mark.closing) next.set(mark.name, i)
+    else if (!own.has(mark.name) && next.has(mark.name)) closedBy.set(i, next.get(mark.name))
+  }
+  const depth = new Map()
+  marks.forEach((mark, i) => {
+    if (!own.has(mark.name)) return
+    const stack = depth.get(mark.name) ?? []
+    depth.set(mark.name, stack)
+    if (!mark.closing) stack.push(i)
+    else if (stack.length) closedBy.set(stack.pop(), i)
+  })
   const spans = []
-  for (const match of String(text ?? '').matchAll(REASONING_CLOSED)) {
-    const end = match.index + match[0].length
-    spans.push({ inner: match.index + match[1].length + 2, close: end - match[1].length - 3, end })
+  let from = 0
+  for (let i = 0; i < marks.length; i++) {
+    const mark = marks[i]
+    if (mark.closing || mark.at < from) continue
+    const closing = closedBy.has(i) ? marks[closedBy.get(i)] : null
+    if (closing) {
+      spans.push({ start: mark.at, inner: mark.end, close: closing.at, end: closing.end, tag: mark.tag, open: false })
+      from = closing.end
+    } else if (open) {
+      spans.push({ start: mark.at, inner: mark.end, close: source.length, end: source.length, tag: mark.tag, open: true })
+      break
+    }
   }
   return spans
+}
+
+/** `text` with its reasoning blocks (reasoningSpans with these `tags` and options) taken out, or each put as `fold` gives. */
+export function foldReasoning(text, tags = [], fold = () => '', options = {}) {
+  const source = String(text ?? '')
+  let out = ''
+  let last = 0
+  for (const span of reasoningSpans(source, tags, options)) {
+    out += source.slice(last, span.start) + fold(source.slice(span.inner, span.close), span)
+    last = span.end
+  }
+  return out + source.slice(last)
 }
 
 const TAG_LIKE = /<(\/?)([A-Za-z_][\w~:.-]*)([^<>\n]*)>/g
@@ -156,6 +231,19 @@ export const cleanVn = value => cleanBasic(value, VN_OPTIONS, VN_DEFAULTS)
 
 /** The built-in presets: the basic one and the visual novel one. */
 export const isBuiltinPreset = id => id === BASIC_ID || id === VN_ID
+
+/**
+ * The built-in preset an id is, or is a 快照 of ('basic' / 'vn'), '' for any other preset. A 快照 of a built-in
+ * preset is a preset of the player's own, with its own options and edits (server/basic.mjs builtinCopy); its id
+ * says which one it copies (`basic-…`, `vn-…`), so a chat tells from its presetId alone that it is told that way.
+ */
+export const builtinBase = id => (isBuiltinPreset(id) ? id : /^(basic|vn)-[A-Za-z0-9_]{1,56}$/.exec(typeof id === 'string' ? id : '')?.[1] ?? '')
+
+/** A 快照 of a built-in preset, not the preset itself. */
+export const isBuiltinCopy = id => !isBuiltinPreset(id) && Boolean(builtinBase(id))
+
+/** A built-in preset's options (or its 快照's) cleaned: `base` is 'vn' or 'basic'. */
+export const cleanBuiltinOptions = (base, value) => (base === VN_ID ? cleanVn(value) : cleanBasic(value))
 
 /** Where a built-in preset's options are saved in the settings. */
 export const builtinKey = id => (id === VN_ID ? 'vn' : 'basic')

@@ -15,6 +15,26 @@ test('context windows: the table by model id (vendor prefixes ignored), what was
   assert.equal(knownWindow('gpt-5.4-mini'), 272_000)
   assert.equal(knownWindow('models/gemini-3.1-pro-preview'), 1_048_576)
   assert.equal(knownWindow('qwen-max'), 32 * 1024)
+  // The vendors' pages, 2026-12-18: Qwen 4 and MiniMax M4 1M, Qwen's open models by size 256K, Doubao Seed 2.2 1024K.
+  assert.equal(knownWindow('qwen4-max'), 991_808)
+  assert.equal(knownWindow('qwen3.7-plus'), 991_808)
+  assert.equal(knownWindow('Qwen/Qwen3.6-35B-A3B'), 256 * 1024)
+  // Ollama's names (model:tag, ollama.com/library/<model>/tags, 2026-12-18): the open Qwen 3.5–3.8 256K, not Model
+  // Studio's 1M; its Qwen3 8b / 14b / 32b 40K, 4b / 30b / 235b 256K; Model Studio's dashed names keep theirs.
+  for (const id of ['qwen3.5:9b', 'qwen3.5:4b', 'qwen3.5:0.8b', 'qwen3.5', 'qwen3.5:latest', 'qwen3.6:27b', 'qwen3.8:27b', 'qwen3.5-397b-a17b']) assert.equal(knownWindow(id), 256 * 1024, id)
+  // Every Qwen3 tag Ollama lists (ollama.com/library/qwen3/tags, 2026-12-18): the bare name too, and the quantized first releases.
+  for (const id of ['qwen3', 'qwen3:latest', 'qwen3:0.6b', 'qwen3:1.7b', 'qwen3:8b', 'qwen3:14b', 'qwen3:32b', 'qwen3:0.6b-fp16', 'qwen3:1.7b-q8_0', 'qwen3:8b-q4_K_M', 'qwen3:4b-q4_K_M', 'qwen3:30b-a3b-q8_0', 'qwen3:235b-a22b-fp16']) assert.equal(knownWindow(id), 40 * 1024, id)
+  for (const id of ['qwen3:4b', 'qwen3:30b', 'qwen3:235b', 'qwen3:30b-a3b', 'qwen3:235b-a22b', 'qwen3:4b-instruct', 'qwen3:4b-thinking-2507-q8_0', 'qwen3:30b-a3b-instruct-2507-q4_K_M', 'qwen3:30b-thinking', 'qwen3:235b-a22b-thinking-2507-fp16', 'qwen3:235b-instruct']) assert.equal(knownWindow(id), 256 * 1024, id)
+  // Model Studio's and the relays' dashed names are not Ollama's.
+  assert.notEqual(knownWindow('qwen3-max'), 40 * 1024)
+  for (const id of ['qwen3.5-plus', 'qwen3.8-flash', 'qwen3.8-max', 'qwen4:35b-a3b']) assert.equal(knownWindow(id), 991_808, id)
+  assert.equal(knownWindow('MiniMax-M4'), 1_000_000)
+  assert.equal(knownWindow('doubao-seed-2-2-turbo-261215'), 1_024 * 1024)
+  assert.equal(knownWindow('glm-5.4'), 1_000_000)
+  assert.equal(knownWindow('kimi-k3.1-pro'), 1_048_576)
+  assert.equal(knownWindow('gpt-6.3-astra'), 922_000)
+  assert.equal(knownWindow('claude-fable-5-2'), 1_000_000)
+  assert.equal(knownWindow('gemini-4-carbon'), 1_048_576)
   assert.equal(knownWindow('ep-20260101-abc'), 0, 'an Ark endpoint id names no model')
 
   assert.deepEqual(windowOf('ds/deepseek-flash'), { tokens: 1_000_000, source: 'table' })
@@ -35,8 +55,8 @@ test('the threshold: 70 % of the window, always with room for one more turn and 
   assert.equal(thresholdFor(16_000, null), 8_000)
   assert.equal(thresholdFor(16_000, { percent: 95 }), 8_000)
   assert.equal(thresholdFor(1_000_000, { percent: 50, cap: 150_000 }), 500_000, 'a cap saved before is no longer one')
-  assert.deepEqual(cleanCompaction(null), { auto: true, percent: 70, windows: {} })
-  assert.deepEqual(cleanCompaction({ auto: false, percent: 120, cap: 150_000, windows: { a: 500, b: '64000' } }), { auto: false, percent: 95, windows: { b: 64_000 } })
+  assert.deepEqual(cleanCompaction(null), { auto: true, percent: 70, windows: {}, trigger: 'usage', every: 30 })
+  assert.deepEqual(cleanCompaction({ auto: false, percent: 120, cap: 150_000, windows: { a: 500, b: '64000' } }), { auto: false, percent: 95, windows: { b: 64_000 }, trigger: 'usage', every: 30 })
 })
 
 test('what a reply\'s turn held: the whole input, cached or not, and the reply', () => {

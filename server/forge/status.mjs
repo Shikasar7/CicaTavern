@@ -148,6 +148,10 @@ body{margin:0;background:transparent}
 .theme-redink .meter{height:9px;border-radius:0;background:linear-gradient(rgba(13,13,13,.22),rgba(13,13,13,.22)) center/100% 1px no-repeat}.theme-redink .meter>i{border-radius:0;background:#0d0d0d;border-right:3px solid #e1111c}
 .theme-redink .tag{border:0;border-radius:0;background:#0d0d0d;color:#f3f1ec;padding:0 9px;font-weight:700}.theme-redink .stars{color:#e1111c}
 .theme-redink .tab{border:1.5px solid #0d0d0d;border-radius:0;font-weight:700;letter-spacing:.16em;color:#0d0d0d}.theme-redink .tab.on{background:#0d0d0d;color:#f3f1ec;box-shadow:4px 4px 0 #e1111c}
+.theme-seasons{--bg:#e2e8d9;--line:#bfcab6;--ink:#24352f;--muted:#51645b;--faint:#6c7d74;--ok:#2f7d4c;--bad:#b34843;--accent:#3f6d56;--soft:rgba(63,109,86,.14);--track:#cfdac6;padding:22px 24px;border:0;border-radius:12px;font-family:"Noto Serif SC","Source Han Serif SC","Songti SC","STSong",serif}
+.theme-seasons .title{font:400 34px/1.2 "STXingkai","Xingkai SC","KaiTi",serif;letter-spacing:.06em}.theme-seasons .gname{font:400 21px/1.3 "STXingkai","Xingkai SC","KaiTi",serif}
+.theme-seasons .meter{height:9px;border-radius:0;background:none;border-bottom:1px solid var(--line)}.theme-seasons .meter>i{clip-path:polygon(0 22%,4% 0,60% 8%,96% 0,100% 30%,93% 48%,99% 66%,88% 100%,40% 88%,3% 100%,1% 60%)}
+.theme-seasons .tab{border:0;font:400 19px/1.5 "STXingkai","KaiTi",serif}.theme-seasons .tab.on{background:none;color:var(--ink);box-shadow:inset 0 -3px #b34843}
 .theme-kaleido{--bg:#0b0b0f;--line:rgba(255,255,255,.14);--ink:#f6f4f1;--muted:#c2bece;--faint:#8f8b9d;--ok:#c6f03c;--bad:#ff5c86;--accent:#ff5a24;--soft:rgba(255,90,36,.16);--track:rgba(255,255,255,.1);position:relative;overflow:hidden;padding:22px 22px 20px;border:0;border-radius:10px;background:radial-gradient(70% 90px at 100% 0,rgba(255,61,180,.55),transparent 70%),radial-gradient(60% 80px at 70% 0,rgba(111,123,255,.5),transparent 72%),radial-gradient(50% 70px at 40% 0,rgba(255,90,36,.45),transparent 74%),radial-gradient(40% 60px at 88% 26px,rgba(198,240,60,.35),transparent 70%),#0b0b0f;box-shadow:0 0 0 1px rgba(255,255,255,.09),0 18px 36px -24px rgba(0,0,0,.85);font-family:"Helvetica Neue","Segoe UI",Arial,"PingFang SC","Microsoft YaHei UI",sans-serif}
 .theme-kaleido .title{margin:36px 0 18px;font-weight:900;font-size:28px;letter-spacing:.04em;color:#fff;text-shadow:-1.5px 0 0 rgba(255,42,85,.9),1.5px 0 0 rgba(42,212,255,.9),0 2px 14px #000}
 .theme-kaleido .gname{font-weight:800;font-size:16px;letter-spacing:.08em;color:#fff;border-bottom:1px solid;border-image:linear-gradient(90deg,#ff5a24,#ff4f9e 36%,transparent) 1;padding-bottom:4px}.theme-kaleido .group:nth-of-type(even) .gname{border-image:linear-gradient(90deg,#8f9bff,#2fd9ff 36%,transparent) 1}
@@ -195,7 +199,7 @@ function draw(stat,page){
     else if(f.show==='rating'&&Number.isFinite(n)){const top=f.max||5,on=Math.max(0,Math.min(top,Math.round(n)));row.append(h('span','wide stars','★'.repeat(on)+'☆'.repeat(top-on)))}
     else if(f.show==='list'){const t=h('div','wide');const list=lines(value);if(!list.length)t.append(h('span','faint','—'));for(const x of list)t.append(h('div','line',x));row.append(t)}
     else if(f.show==='tags'||f.show==='stats'||f.show==='badge'){const t=h('span','tags wide');const list=tags(value);if(!list.length)t.append(h('span','faint','—'));for(const x of list)t.append(h('span','tag',x));row.append(t)}
-    else if(f.show==='table'||f.show==='map'||f.show==='forms'){const t=h('div','wide');const rows=value&&typeof value==='object'?Object.entries(value).filter(([k])=>!k.startsWith('$')):[];if(!rows.length)t.append(h('span','faint','—'));for(const[k,x]of rows){const r=h('div','trow');r.append(h('b','',Array.isArray(value)?text(x):k));if(!Array.isArray(value))r.append(h('span','',text(x)));t.append(r)}row.append(t)}
+    else if(f.show==='table'||f.show==='map'||f.show==='forms'||f.show==='bonds'||f.show==='flags'){const t=h('div','wide');const rows=value&&typeof value==='object'?Object.entries(value).filter(([k])=>!k.startsWith('$')):[];if(!rows.length)t.append(h('span','faint','—'));for(const[k,x]of rows){const r=h('div','trow');r.append(h('b','',Array.isArray(value)?text(x):k));if(!Array.isArray(value))r.append(h('span','',text(f.key&&x&&typeof x==='object'?x[f.key]:x)));t.append(r)}row.append(t)}
     else if(f.show==='flag'){const on=Boolean(value)&&value!=='false'&&value!=='否';row.append(h('span','wide '+(on?'on':'faint'),on?'✓':'—'))}
     else row.append(h('span','wide',text(value)||'—'));
     g.rows.push(row);
@@ -295,10 +299,13 @@ export function mvuHelper(words) {
 
 /** How a model writes a layout: the <status_bar> block and what goes in it, for the format part of a system prompt. */
 export const STATUS_FORMAT = () => `<status_bar>{"title": "标题，可空", "theme": "editorial", "fields": [{"path": "变量路径", "label": "短名", "show": "meter", "min": 0, "max": 100, "page": "页名，两三个字，可不写"}]}</status_bar>
-  show 可选：${SHOWS.join('、')}。meter 要写 min 和 max，rating 要写 max。theme 可选：${STATUS_THEMES.join('、')}（editorial 是文艺杂志风：近白透一点清水蓝的纸、宋体和衬线字；meadow 是晴野：手绘线条、草地和小动物，明快可爱；sigil 是夜曜纹章：黑曜石、鎏金和绯红魔纹，西幻暗黑；daybreak 是晨笺：晨间手账风，暖白的纸，书脊竖排大字，雾蓝的衬线标题配花体字，磨砂面板，清爽雅致；aquarelle 是天光云影：水彩写生本，米白水彩纸、手绘墨线框，顶上的水彩天空随故事时间变化（状态栏里要有一个叫「时间」的变量才会变），楷体手写感，温柔通透；cobalt 是钴蓝：单色孔版印刷风，再生纸上一种钴蓝油墨，整块蓝底反白标题、网点、编号、粗体窄字，利落有冲击力；afterschool 是放课后：昭和招牌加千禧年游戏机菜单的感觉：奶油色搪瓷招牌和番茄红大字做标题，下面是深蓝的菜单底、白边蓝窗、明黄名牌、像素格数值条和视觉小说式对话框，带一点显像管扫描线，怀旧又俏皮；lineart 是线稿：工程图纸风，暖灰方格纸带图框和标题栏，近黑的均匀细线画一台拆开的机器人和引线标注，粗黑无衬线标题配等宽小字，尺寸线式数值条带红色箭头，冷静精致；signal 是信号：高科技追踪屏风，近黑的底只用一种薄荷绿，小格子点阵、方框和坐标读数、汇向目标的细线，等宽大写小标签，分组按扇区编号，数值条是一排格子，冷静利落；mercury 是流银：液态金属风，近黑的底，镀铬波纹和抛光金属字，暗色玻璃面板带一道亮边，水银管一样的数值条，只用银白灰黑，冷而有光泽；redink 是赤墨：暗黑撞色风，颗粒感白纸、大块纯黑、只用一种正红，毛笔字反白标题、黑底白字的小标签、红色印章，凌厉有冲击力；kaleido 是万华：黑底撞色，整条状态栏都是颜色：全色喷流、红绿蓝错开的圆环和碎片、虹彩边框，每组一块镶色黑玻璃加斜切色块组名，粗渐变数值条，张扬有冲击力）。写全所有要显示的变量。
+  show 可选：${SHOWS.join('、')}。meter 要写 min 和 max，rating 要写 max。bonds（红线：很多人的好感排在一条线上）和 flags（挂旗：各方势力按声望高低挂旗）只给「名字 → 数」的记录用，path 写到那个记录，每人又是一个记录时用 key 写数值那一项的名字，可以用 "steps": [{"name": "相识", "at": 15}] 写分档。theme 可选：${STATUS_THEMES.join('、')}（editorial 是文艺杂志风：近白透一点清水蓝的纸、宋体和衬线字；meadow 是晴野：手绘线条、草地和小动物，明快可爱；sigil 是夜曜纹章：黑曜石、鎏金和绯红魔纹，西幻暗黑；daybreak 是晨笺：晨间手账风，暖白的纸，书脊竖排大字，雾蓝的衬线标题配花体字，磨砂面板，清爽雅致；aquarelle 是天光云影：水彩写生本，米白水彩纸、手绘墨线框，顶上的水彩天空随故事时间变化（状态栏里要有一个叫「时间」的变量才会变），楷体手写感，温柔通透；cobalt 是钴蓝：单色孔版印刷风，再生纸上一种钴蓝油墨，整块蓝底反白标题、网点、编号、粗体窄字，利落有冲击力；afterschool 是放课后：昭和招牌加千禧年游戏机菜单的感觉：奶油色搪瓷招牌和番茄红大字做标题，下面是深蓝的菜单底、白边蓝窗、明黄名牌、像素格数值条和视觉小说式对话框，带一点显像管扫描线，怀旧又俏皮；lineart 是线稿：工程图纸风，暖灰方格纸带图框和标题栏，近黑的均匀细线画一台拆开的机器人和引线标注，粗黑无衬线标题配等宽小字，尺寸线式数值条带红色箭头，冷静精致；signal 是信号：高科技追踪屏风，近黑的底只用一种薄荷绿，小格子点阵、方框和坐标读数、汇向目标的细线，等宽大写小标签，分组按扇区编号，数值条是一排格子，冷静利落；mercury 是流银：液态金属风，近黑的底，镀铬波纹和抛光金属字，暗色玻璃面板带一道亮边，水银管一样的数值条，只用银白灰黑，冷而有光泽；redink 是赤墨：暗黑撞色风，颗粒感白纸、大块纯黑、只用一种正红，毛笔字反白标题、黑底白字的小标签、红色印章，凌厉有冲击力；kaleido 是万华：黑底撞色，整条状态栏都是颜色：全色喷流、红绿蓝错开的圆环和碎片、虹彩边框，每组一块镶色黑玻璃加斜切色块组名，粗渐变数值条，张扬有冲击力；seasons 是四时：古风的一页纸，按故事的季节和昼夜换颜色，毛笔标题，顶上铺场景图，数值条是一笔墨，雅致轻松）。写全所有要显示的变量。
   按这张卡配色时不写 theme，写 "palette": {"bg": "#101820", "ink": "#f2f2f2", "accent": "#e0a030"}，三个都是六位颜色，分别是背景、文字、强调。theme、palette 和 page 不改就不写，原样留着。`
 
-const themeNames = () => ({ editorial: msg`文艺杂志`, meadow: msg`晴野`, sigil: msg`夜曜纹章`, daybreak: msg`晨笺`, aquarelle: msg`天光云影`, cobalt: msg`钴蓝`, afterschool: msg`放课后`, lineart: msg`线稿`, signal: msg`信号`, mercury: msg`流银`, redink: msg`赤墨`, kaleido: msg`万华` })
+const themeNames = () => ({ editorial: msg`文艺杂志`, meadow: msg`晴野`, sigil: msg`夜曜纹章`, daybreak: msg`晨笺`, aquarelle: msg`天光云影`, cobalt: msg`钴蓝`, afterschool: msg`放课后`, lineart: msg`线稿`, signal: msg`信号`, mercury: msg`流银`, redink: msg`赤墨`, kaleido: msg`万华`, seasons: msg`四时` })
+
+/** A place of the map with all that is kept of it: a change of its zone, short name or lock alone is a change too. */
+const placeLine = place => [place.zone ? `${place.zone}/` : '', place.name, ...[place.short, ...(place.aliases ?? [])].filter(Boolean).map(name => ` = ${name}`), place.x === undefined ? '' : ` (${place.x}, ${place.y})`, place.locked ? ' *' : ''].join('')
 
 /** A layout in lines, as a change's before and after read: all of it, a change gone out of date is told by these. */
 export function statusLines(spec) {
@@ -314,7 +321,7 @@ export function statusLines(spec) {
     spec.effect ? `${msg`动效`}: ${spec.effect}` : '',
     spec.phone ? msg`小手机` : '',
     spec.layout ? `${msg`版式`}: ${spec.layout}` : '',
-    spec.map ? `${msg`地图`}: ${spec.map.places.map(place => (place.x === undefined ? place.name : `${place.name} (${place.x}, ${place.y})`)).join(' · ')}${spec.map.here ? ` · ${spec.map.here}` : ''}` : '',
+    spec.map ? `${msg`地图`}: ${spec.map.places.map(placeLine).join(' · ')}${[spec.map.here, spec.map.scene].filter(Boolean).map(text => ` · ${text}`).join('')}` : '',
   ].filter(Boolean)
   return [...head, ...spec.fields.map(field => `${field.label || field.path} (${field.path}): ${field.show}${field.page ? ` · ${msg`页`}: ${field.page}` : ''}`)].join('\n')
 }
@@ -348,7 +355,9 @@ function withOwnLook(spec, written, before) {
   const skin = before.skin && (written.theme === undefined || written.theme === before.skin.base) ? { skin: before.skin } : {}
   const paged = written.fields.some(field => field?.page !== undefined)
   const pageOf = field => before.fields.find(item => item.path === field.path)?.page
-  return { ...spec, ...look, ...skin, fields: paged ? spec.fields : spec.fields.map(field => (pageOf(field) ? { ...field, page: pageOf(field) } : field)) }
+  // The map's places are put by hand (web/map-editor.js): an answer that says nothing of them leaves them as they are.
+  const map = !written.map && before.map && spec.fields.some(field => field.show === 'map') ? { map: before.map } : {}
+  return { ...spec, ...look, ...skin, ...map, fields: paged ? spec.fields : spec.fields.map(field => (pageOf(field) ? { ...field, page: pageOf(field) } : field)) }
 }
 
 /** A model's <status_bar> in an answer as a change to the card's layout: [] when there is none, or it cannot be read. */

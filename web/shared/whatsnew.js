@@ -12,6 +12,25 @@ export function compareVersions(a, b) {
   return 0
 }
 
+/**
+ * Two versions of a work published to the workshop, in the order the server takes them (server/update/release.mjs
+ * compareVersions): x.y.z, a pre-release before its release (1.0.0-rc.1 before 1.0.0); one not written so before any.
+ */
+export function compareReleases(a, b) {
+  const read = value => {
+    const m = /^v?(\d+)\.(\d+)\.(\d+)(?:-([0-9a-z.-]+))?$/i.exec(String(value ?? '').trim())
+    return m ? [Number(m[1]), Number(m[2]), Number(m[3]), m[4] || null] : null
+  }
+  const x = read(a)
+  const y = read(b)
+  if (!x || !y) return x ? 1 : y ? -1 : 0
+  for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return x[i] < y[i] ? -1 : 1
+  if (x[3] === y[3]) return 0
+  if (!x[3]) return 1
+  if (!y[3]) return -1
+  return x[3] < y[3] ? -1 : 1
+}
+
 /** The release series a version belongs to: 1.8.1 → "1.8". */
 export const seriesOf = version => String(version ?? '').split(/[.-]/).slice(0, 2).map(part => Number.parseInt(part, 10) || 0).join('.')
 

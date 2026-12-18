@@ -1,7 +1,7 @@
 // 剧本 on a chat (plans/22): the copy of a card's plot a chat plays (chat.plot), what the page gets of it, and the
 // player's changes to it. The plot's own shape, the progress and the turn's block are web/shared/plot.js; the engine
 // sends the block and keeps each reply's progress (node.plot).
-import { applySet, cleanPace, cleanPlot, MAX_EXITS, MAX_SCENES, newPlotId, plotProblems, progressOn, sceneOf, SPOILERS, TIGHTNESS, turnsOf } from '../web/shared/plot.js'
+import { applySet, cleanPace, cleanPlot, MAX_EXITS, MAX_SCENES, newPlotId, plotProblems, progressOn, sceneOf, scenesIn, SPOILERS, TIGHTNESS, turnsOf, volumeOf } from '../web/shared/plot.js'
 import { pathTo } from './chats.mjs'
 import { msg } from './i18n.mjs'
 import { withoutHidden } from './recap.mjs'
@@ -126,7 +126,10 @@ export function changePlot(chat, body, tip) {
     const id = newPlotId('s', new Set(plot.copy.scenes.map(scene => scene.id)))
     const now = currentProgress(chat, pathTo(chat, tip.id))?.at
     const back = sceneOf(plot.copy, body.back) ? body.back : now
-    const scene = { ...(body.scene ?? {}), id, exits: back ? [{ to: back, when: '', hint: '' }] : [], ending: null }
+    // 卷: in the volume the story is in, which holds MAX_SCENES like a plot never split.
+    const volume = volumeOf(plot.copy, now)
+    if (scenesIn(plot.copy, volume).length >= MAX_SCENES) throw httpError(400, msg`这一卷已经有 ${MAX_SCENES} 幕了，在「改剧本」里开下一卷再加`)
+    const scene = { ...(body.scene ?? {}), id, exits: back ? [{ to: back, when: '', hint: '' }] : [], ending: null, ...(volume ? { volume } : {}) }
     const index = plot.copy.scenes.findIndex(item => item.id === now)
     // The scene it went off from leads into it (once: closed when it has been played), so the map shows where it is.
     const scenes = plot.copy.scenes.map(item => (item.id === now && !item.ending && item.exits.length < MAX_EXITS
@@ -134,7 +137,7 @@ export function changePlot(chat, body, tip) {
       : item))
     scenes.splice(index < 0 ? scenes.length : index + 1, 0, scene)
     const copy = cleanPlot({ ...plot.copy, scenes })
-    if (!copy || !sceneOf(copy, id) || copy.scenes.length > MAX_SCENES || scenes.length > MAX_SCENES) throw httpError(400, msg`剧本已经有 ${MAX_SCENES} 幕了`)
+    if (!copy || !sceneOf(copy, id)) throw httpError(400, msg`这一卷已经有 ${MAX_SCENES} 幕了，在「改剧本」里开下一卷再加`)
     plot.copy = copy
     plot.version = (plot.version ?? 1) + 1
     set({ at: id })

@@ -4,5 +4,10 @@
     <style name="AppTheme" parent="android:Theme.DeviceDefault.DayNight">
         <item name="android:windowActionBar">false</item>
         <item name="android:windowNoTitle">true</item>
+        <!-- Until the page says its own colour (MainActivity.setBars): dark icons on a light bar. values-night has the other. -->
+        <item name="android:statusBarColor">#fafafa</item>
+        <item name="android:navigationBarColor">#fafafa</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLightNavigationBar">true</item>
     </style>
 </resources>

@@ -101,9 +101,17 @@ test('a file is read by its name and what is in it; one that is none of these is
   assert.equal(fromTwee(''), null)
 })
 
-test('no more than the plot holds: 120 scenes, 4 ways on each', () => {
-  const many = Array.from({ length: 130 }, (_, i) => `:: p${i}\n${Array.from({ length: 6 }, (_, j) => `[[p${i * 6 + j + 1}]]`).join(' ')}`).join('\n')
-  const plot = fromTwee(many)
-  assert.equal(plot.scenes.length, 120)
+test('no more than the plot holds: 120 scenes a volume (卷), eight volumes, 4 ways on each', () => {
+  const twee = count => Array.from({ length: count }, (_, i) => `:: p${i}\n${Array.from({ length: 6 }, (_, j) => `[[p${i * 6 + j + 1}]]`).join(' ')}`).join('\n')
+  // Past 120 it is cut into volumes in the order it is reached, not cut off.
+  const plot = fromTwee(twee(130))
+  assert.equal(plot.scenes.length, 130)
+  assert.deepEqual(plot.volumes.map(volume => plot.scenes.filter(scene => scene.volume === volume.id).length), [120, 10])
   assert.ok(plot.scenes.every(scene => scene.exits.length <= 4))
+  // 120 or fewer: one volume, as before.
+  assert.equal(fromTwee(twee(120)).volumes, undefined)
+  // Past eight volumes' worth the rest is left out.
+  const most = fromTwee(twee(1000))
+  assert.equal(most.scenes.length, 960)
+  assert.equal(most.volumes.length, 8)
 })

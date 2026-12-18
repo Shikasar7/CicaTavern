@@ -48,7 +48,7 @@ async function dressedCard({ call }) {
   const png = writeCardPng(PNG, CARD)
   const card = (await call('/api/cards/import', { method: 'POST', body: { filename: '雨宿.png', data: png.toString('base64') } })).body
   const id = card.id
-  const media = (await call(`/api/cards/${id}/media`, { method: 'PUT', body: { style: 'watercolor', voice: 'edge:zh-CN-XiaoyiNeural', roster: [{ name: '林小雨', kind: 'girl', looks: 'black hair', lora: 'xiaoyu.safetensors', voice: 'edge:zh-CN-XiaoxiaoNeural' }, { name: '老周', kind: 'boy' }] } })).body
+  const media = (await call(`/api/cards/${id}/media`, { method: 'PUT', body: { style: 'watercolor', voice: 'edge:zh-CN-XiaoyiNeural', otherVoice: '-', cardSelf: 'none', roster: [{ name: '林小雨', kind: 'girl', looks: 'black hair', lora: 'xiaoyu.safetensors', voice: 'edge:zh-CN-XiaoxiaoNeural' }, { name: '老周', kind: 'boy' }] } })).body
   const [girl, boss] = media.roster
   assert.equal((await call(`/api/cards/${id}/roster/${girl.id}/ref`, { method: 'PUT', body: { image: url(PNG, 'png') } })).status, 200)
   assert.equal((await call(`/api/cards/${id}/sprites/${girl.id}`, { method: 'PUT', body: { image: url(PNG, 'png') } })).status, 200)
@@ -112,6 +112,8 @@ test('a card says what it has to take along, and a pack with everything puts it 
   const media = (await call(`/api/cards/${fresh.id}/media`)).body
   assert.equal(media.style, 'watercolor')
   assert.equal(media.voice, 'edge:zh-CN-XiaoyiNeural')
+  assert.equal(media.otherVoice, '-')
+  assert.equal(media.cardSelf, 'none')
   const cast = media.roster.find(entry => entry.name === '林小雨')
   assert.equal(cast.id, girl.id)
   assert.equal(cast.ref, true)
@@ -252,6 +254,25 @@ test('游戏规则设置 goes when ticked and stays behind when not; over a card
   assert.equal(book.foes['雨妖'].file, picture)
   // …and the skill pictures it had, which the pack did not bring.
   assert.match(book.skillPictures['强击'], /^skill-[0-9a-f]{12}\.png$/)
+})
+
+test('模拟经营 goes with 游戏规则设置: in the pack, and over the one the card has when it is updated in place', async t => {
+  const ctx = await setup(t)
+  const { id } = await dressedCard(ctx)
+  const { call, upload, download } = ctx
+  const put = body => call(`/api/cards/${id}/sim`, { method: 'PUT', body })
+  assert.equal((await put({ level: 'on', words: { venue: '渡口茶铺' }, bindings: { day: '茶铺.天数' } })).status, 200)
+  const bare = await download((await call(`/api/cards/${id}/pack`, { method: 'POST', body: { include: ['scenes'] } })).body.path)
+  assert.equal(JSON.parse((await fileIn(bare, PACK_MANIFEST)).toString('utf8')).sim, undefined)
+  const zip = await download((await call(`/api/cards/${id}/pack`, { method: 'POST', body: { include: ['rules'] } })).body.path)
+  assert.equal(JSON.parse((await fileIn(zip, PACK_MANIFEST)).toString('utf8')).sim.words.venue, '渡口茶铺')
+  await put({ words: { venue: '改过的' }, bindings: {} })
+  const sent = await upload(zip)
+  const updated = (await call('/api/cards/import', { method: 'POST', body: { pack: sent.body.pack, replace: id } })).body
+  assert.equal(updated.arrived.rules, true)
+  const book = (await call(`/api/cards/${id}/sim`)).body
+  assert.equal(book.words.venue, '渡口茶铺')
+  assert.equal(book.bindings.day, '茶铺.天数')
 })
 
 test('表情包 go with their cast: each member\'s pack and its pictures, onto the imported card', async t => {

@@ -9,7 +9,7 @@ import { createApp } from '../server/http.mjs'
 import { createStore } from '../server/store.mjs'
 import { normalizeCard } from '../server/cards.mjs'
 import { complete, normalizeProvider } from '../server/providers.mjs'
-import { stopsMidway, surelyAtGate, upstreamCut, waitsForRest } from '../server/reply-end.mjs'
+import { moderationIn, moderationOf, stopsMidway, surelyAtGate, upstreamCut, waitsForRest } from '../server/reply-end.mjs'
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
 const usageMetadata = { promptTokenCount: 10, candidatesTokenCount: 5 }
@@ -100,6 +100,19 @@ test('whose doing it was, by the reason the API gave', () => {
   assert.equal(cut('她笑了。\n<UpdateVariable>\n{"op": "re', { stop: null, ended: false }, true), null)
   assert.equal(cut(`她笑了。\n${BLOCK}`, { stop: 'SAFETY', ended: true }, true), null)
   assert.deepEqual(['paused', 'filtered', 'dropped', 'halfway', true, 'broken', undefined].map(waitsForRest), [true, true, true, true, false, false, false])
+})
+
+test('the content check, one test for every way it is told: a reason, Anthropic\'s stop_details, an error\'s words', () => {
+  assert.deepEqual(['PROHIBITED_CONTENT', 'BLOCKLIST', 'SPII', 'RECITATION', 'SAFETY', 'content_filter', 'refusal', 'STOP', 'length', null].map(moderationOf), ['prohibited', 'prohibited', 'prohibited', 'recitation', 'filtered', 'filtered', 'refusal', null, null, null])
+  assert.equal(moderationIn('Candidate was blocked due to SAFETY'), 'SAFETY')
+  assert.equal(moderationIn('{"code":"content_filter","message":"The response was filtered"}'), 'content_filter')
+  assert.equal(moderationIn('Invalid value at \'safetySettings[0].threshold\''), null, 'a request\'s field is not the check')
+  assert.equal(moderationIn('connect ECONNRESET'), null)
+})
+
+test('Anthropic\'s refusal by stop_details alone is one too', async t => {
+  const { turn } = await app(t, { api: 'anthropic-messages', answers: [[begun, said('她抬起头，'), anthropic('message_delta', { delta: { stop_reason: null, stop_details: { type: 'refusal', category: null, explanation: null } }, usage: { output_tokens: 4 } }), anthropic('message_stop', {})]] })
+  assert.equal((await turn()).reply.truncated, 'filtered')
 })
 
 test('kept back by the content check: marked, the reason kept, and no 补写变量 on half a story', async t => {

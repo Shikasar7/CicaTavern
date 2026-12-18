@@ -8,7 +8,7 @@ import { MAX_FORMS, PLAYER_FORMS, SHIFT_COST, fightOnly, formAt, formBudget, for
 import { bondPointsOf, everyGives, levelPointsOf, rankRestores } from '/shared/game/growth.js'
 import { STEPS_PER_RANK, rankAt } from '/shared/game/rank.js'
 import { skillKindIn, ATTRIBUTES, startSheet } from '/shared/game/sheet.js'
-import { ADD_LASTING, EXECUTE_BELOW, SKILLS, SKILL_ADDS, addSize, ruleOf } from '/shared/game/battle.js'
+import { ADD_LASTING, CUE_LOW, EXECUTE_BELOW, SKILLS, SKILL_ADDS, addSize, cueSize, ruleOf } from '/shared/game/battle.js'
 
 export { BIG_BUDGET, bigsOwed, bonusOf, growsOn, perkOf, perksOn, perksOwed, powerOf, practiceNeeds, stageOf, gearOf, EFFECT_IDS, GEAR_SLOTS, RARITIES, GEAR_BUDGET, formOf, formsOf, formReady, perkEveryOf, wearMove }
 
@@ -68,8 +68,8 @@ const ADD_WORDS = (energy = '') => ({ poison: t`3 回合持续掉血`, stun: t`�
 export const ADD_NOTES = ADD_WORDS
 
 // 技能的种类 (shared/game/battle.js SKILLS): a name for a list, and what it does in a few words.
-export const KIND_NAMES = () => ({ strike: t`重击`, sweep: t`群攻`, flurry: t`连击`, poison: t`中毒`, stun: t`眩晕`, heal: t`治疗`, boost: t`增益`, finish: t`斩杀`, mend: t`群体治疗`, ward: t`护盾`, rally: t`鼓舞全队`, taunt: t`挑衅`, block: t`格挡`, phase: t`虚化 / 闪避`, counter: t`反击`, thorns: t`荆棘`, might: t`力量`, windup: t`蓄力`, hold: t`擒技` })
-export const KIND_NOTES = () => ({ strike: t`重击一个敌人`, sweep: t`打所有敌人`, flurry: t`连打两下`, poison: t`打一下，让敌人中毒`, stun: t`打一下，可能打晕`, heal: t`回复生命`, boost: t`提高攻击力，3 回合`, finish: t`打一下，对快倒下的敌人翻倍`, mend: t`全队回复生命`, ward: t`护盾，挡下一部分伤害，3 回合`, rally: t`全队攻击力提高，3 回合`, taunt: t`引敌人来打自己，自己少受伤，3 回合`, block: t`立刻挡下一部分伤害，只管到下次出手`, phase: t`接下来几次被打不掉血；成功率低于 100% 就是闪避`, counter: t`几回合内被打中就还手一击`, thorns: t`几回合内打你的敌人自己掉血`, might: t`这场战斗里伤害一直提高，可以叠加`, windup: t`这回合准备，下回合打出一记重击；被打晕就白蓄了`, hold: t`擒住一个敌人进缠斗：三层 QTE 都成功就降服它` })
+export const KIND_NAMES = () => ({ strike: t`重击`, sweep: t`群攻`, flurry: t`连击`, poison: t`中毒`, stun: t`眩晕`, heal: t`治疗`, boost: t`增益`, finish: t`斩杀`, mend: t`群体治疗`, ward: t`护盾`, shelter: t`全队护盾`, rally: t`鼓舞全队`, taunt: t`挑衅`, block: t`格挡`, phase: t`虚化 / 闪避`, counter: t`反击`, thorns: t`荆棘`, might: t`力量`, windup: t`蓄力`, hold: t`擒技` })
+export const KIND_NOTES = () => ({ strike: t`重击一个敌人`, sweep: t`打所有敌人`, flurry: t`连打两下`, poison: t`打一下，让敌人中毒`, stun: t`打一下，可能打晕`, heal: t`回复生命`, boost: t`提高攻击力，3 回合`, finish: t`打一下，对快倒下的敌人翻倍`, mend: t`全队回复生命`, shelter: t`给全队每人一层护盾，3 回合`, ward: t`护盾，挡下一部分伤害，3 回合`, rally: t`全队攻击力提高，3 回合`, taunt: t`引敌人来打自己，自己少受伤，3 回合`, block: t`立刻挡下一部分伤害，只管到下次出手`, phase: t`接下来几次被打不掉血；成功率低于 100% 就是闪避`, counter: t`几回合内被打中就还手一击`, thorns: t`几回合内打你的敌人自己掉血`, might: t`这场战斗里伤害一直提高，可以叠加`, windup: t`这回合准备，下回合打出一记重击；被打晕就白蓄了`, hold: t`擒住一个敌人进缠斗：三层 QTE 都成功就降服它` })
 
 const share = value => Math.round(value * 100)
 
@@ -215,6 +215,30 @@ export function effectText(effect, words = {}, scale = 1) {
   return t`${on}威力 ${more}${percent(amount)}%`
 }
 
+/** 时机, the half of a 特性 that comes of itself, in the player's words: 打倒一个敌人时，下一击必定落空. */
+export function cueText(cue, words = {}) {
+  const life = words.life || t`生命`
+  const energy = words.energy || t`气力`
+  const size = cueSize(cue)
+  const share = percent(size)
+  const when = { start: t`开打时`, round: t`每回合开始`, hit: t`打中敌人时`, crit: t`打出暴击时`, kill: t`打倒一个敌人时`, struck: t`自己挨打时`, friend: t`同伴挨打时`, low: t`有同伴${life}低于 ${percent(CUE_LOW)}% 时（一场一次）` }[cue.on]
+  const what = {
+    dodge: () => (size >= 1 ? t`躲开下一次攻击` : t`下一次攻击有 ${share}% 机会落空`),
+    might: () => t`自己伤害 +${share}%，一直攒着`,
+    surge: () => t`自己回 ${share}% ${energy}`,
+    expose: () => (cue.on === 'start' ? t`所有敌人 3 回合受到的伤害 +${share}%` : t`对方 3 回合受到的伤害 +${share}%`),
+    weaken: () => (cue.on === 'start' ? t`所有敌人 3 回合伤害 −${share}%` : t`对方 3 回合伤害 −${share}%`),
+    slow: () => (cue.on === 'start' ? t`所有敌人 3 回合变慢` : t`对方 3 回合变慢`),
+    poison: () => t`对方中毒 3 回合`,
+    interrupt: () => t`打断对方的蓄力`,
+    strike: () => t`马上还对方一下，${Math.round(size * 100) / 100} 倍普通一击`,
+    energy: () => t`全队回 ${share}% ${energy}`,
+    heal: () => (cue.on === 'low' || cue.on === 'friend' ? t`给他回 ${share}% ${life}` : t`全队回 ${share}% ${life}`),
+    ward: () => (cue.on === 'low' || cue.on === 'friend' ? t`给他一层 ${share}% ${life}的护盾` : t`全队一层 ${share}% ${life}的护盾`),
+  }[cue.do]()
+  return t`${when}，${what}`
+}
+
 /** The card's own words (book.words), with what it calls 气力 as `energy`. */
 export const wordsOf = book => ({ ...(book.words ?? {}), energy: book.energyName })
 
@@ -302,7 +326,23 @@ const needText = (need, book, marked = true) => (need.kind === 'level' ? t`${nee
 /** The same for a page that marks it itself. */
 export const needWord = (need, book) => needText(need, book, false)
 /** What a skill does, in a few words: by its kind on this card. */
-export const kindText = (book, name) => ({ strike: t`重击一个敌人`, sweep: t`打所有敌人`, flurry: t`连打两下`, poison: t`打一下，让敌人中毒`, stun: t`打一下，可能打晕`, heal: t`回复生命`, boost: t`自己变强`, finish: t`残血的敌人伤害加倍`, mend: t`全队回复`, ward: t`一层护盾`, rally: t`全队变强`, taunt: t`引敌人来打自己` })[skillKindIn(book, name)] ?? ''
+export const kindText = (book, name) => ({ strike: t`重击一个敌人`, sweep: t`打所有敌人`, flurry: t`连打两下`, poison: t`打一下，让敌人中毒`, stun: t`打一下，可能打晕`, heal: t`回复生命`, boost: t`自己变强`, finish: t`残血的敌人伤害加倍`, mend: t`全队回复`, ward: t`一层护盾`, shelter: t`全队护盾`, rally: t`全队变强`, taunt: t`引敌人来打自己` })[skillKindIn(book, name)] ?? ''
+/**
+ * One of the card's companions as a fighter, for wherever they are shown: their 特性, and what they can do, the one that is
+ * theirs alone (绝技) first. → { trait: { name, note, text, party } | null, skills: [{ name, text, special }] }, or null.
+ */
+export function fighterShown(book, name) {
+  const companion = book?.companions?.[name]
+  if (!companion) return null
+  const { trait, special = '' } = companion
+  const skills = Object.keys(companion.skills ?? {}).sort((a, b) => Number(b === special) - Number(a === special)).map(skill => {
+    const kind = skillKindIn(book, skill)
+    const own = { name: skill, kind, ...(book.skillTune?.[skill] ? { tune: book.skillTune[skill] } : {}) }
+    return { name: skill, special: skill === special, text: [KIND_NOTES()[kind], skillNumbers(own), ...(book.skillAdds?.[skill] ?? []).map(add => addDetail(add, book.energyName))].filter(Boolean).join(t`；`) }
+  })
+  return { trait: trait ? { name: trait.name, note: trait.note ?? '', party: trait.party === true, text: [trait.effects.length ? `${trait.party ? t`全队：` : ''}${trait.effects.map(effect => effectText(effect, wordsOf(book))).join(t`，`)}` : '', trait.cue ? cueText(trait.cue, wordsOf(book)) : ''].filter(Boolean).join(t`；`) } : null, skills }
+}
+
 /** A form in a few words: 炎角兽（成熟期）. */
 export const formName = form => (form ? (form.stage ? t`${form.name}（${form.stage}）` : form.name) : '')
 /** What a form gives, in a line: 伤害 +10%，会「超级火焰」. */

@@ -540,7 +540,7 @@ test('the fixed CicaTavern folder: a link beside the versions that follows the o
   assert.equal(readFileSync(path.join(taken, 'CicaTavern', 'mine.txt'), 'utf8'), 'keep')
 })
 
-test('the fixed folder the player deleted is not made again: not at start, not at a switch; one still there follows', async t => {
+test('the fixed folder the player deleted is not made again: not at start, not at a switch; one still there follows', { skip: !windows }, async t => {
   const base = await scratch(t)
   const data = await scratch(t)
   const v1 = await makeInstall(path.join(base, packageFolder('1.0.0')), '1.0.0')

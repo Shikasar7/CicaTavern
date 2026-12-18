@@ -45,7 +45,13 @@ export function picturesOnLines(images, texts) {
 // As offered, the usual first.
 export const DRAW_BACKENDS = Object.freeze(['openai', 'gemini', 'novelai', 'comfy', 'sdwebui'])
 export const NAI_MODEL_IDS = Object.freeze(['nai-diffusion-5-full', 'nai-diffusion-5-curated', 'nai-diffusion-4-5-full', 'nai-diffusion-4-5-curated'])
-export const GEMINI_IMAGE_MODELS = Object.freeze(['gemini-2.5-flash-image', 'gemini-3-pro-image-preview'])
+// Google's image-generation page, 2026-12-18: "Use Nano Banana 3 for new projects" (aistudio.google.com/docs/image-generation).
+// gemini-2.5-flash-image is turned off 2027-03-15 (aistudio.google.com/docs/deprecations).
+export const GEMINI_IMAGE_MODELS = Object.freeze(['gemini-nano-banana-3', 'gemini-nano-banana-2.1', 'gemini-3.1-flash-image', 'gemini-3.1-flash-lite-image', 'gemini-3-pro-image', 'gemini-2.5-flash-image'])
+// Turned off on 2026-06-25, each with the stable model Google names in its place.
+export const GEMINI_IMAGE_GONE = Object.freeze({ 'gemini-3-pro-image-preview': 'gemini-3-pro-image', 'gemini-3.1-flash-image-preview': 'gemini-3.1-flash-image' })
+/** A Gemini image model as it can still be asked for: a turned-off one becomes the one in its place. */
+export const liveGeminiImageModel = model => GEMINI_IMAGE_GONE[model] ?? model
 
 // 生图方案 (设置 → 配图与朗读 → 配图 → 生图方案, server/media.mjs cleanImagePresets): what one saved way of drawing
 // holds. The NovelAI token and the providers' keys stay where they are (one of each): a plan names a provider, a model

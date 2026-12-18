@@ -39,6 +39,45 @@ export const MVU_EVENTS = Object.freeze({
   BEFORE_MESSAGE_UPDATE: 'mag_before_message_update',
 })
 
+// What each event is here (plans/55 第三节; the creator kit's api/tavern-helper.md lists it): by its name, when it fires,
+// what a listener gets, whether what a listener does changes the turn, and where (page: a card's or plugin's frames;
+// server: the scripts that run in the server's sandbox). An event of the three lists above not here never fires: it is a
+// name only, kept so a script that listens for it loads. NOT_FIRED says why for some of those. Words for creators: Chinese.
+export const EVENT_FIRES = Object.freeze({
+  chat_id_changed: { when: '切到另一段对话', args: '(chatId)', change: '', page: true, server: false }, // i18n-ignore
+  message_sent: { when: '玩家发出消息、这一轮开始之前', args: '(messageId)', change: '服务器上：改变量、加指示、改设定，这一轮就用上', page: true, server: true }, // i18n-ignore
+  generation_started: { when: '紧接着 message_sent', args: "('normal', {}, false)", change: '同 message_sent', page: true, server: true }, // i18n-ignore
+  GENERATION_AFTER_COMMANDS: { when: '紧接着 generation_started', args: "('normal', {}, false)", change: '同 message_sent', page: false, server: true }, // i18n-ignore
+  generation_ended: { when: '回复写完、变量更新之后', args: '(messageId)', change: '服务器上：改变量', page: true, server: true }, // i18n-ignore
+  message_received: { when: '同 generation_ended', args: "(messageId, 'normal')", change: '服务器上：改变量', page: true, server: true }, // i18n-ignore
+  character_message_rendered: { when: '回复显示出来之后', args: '(messageId)', change: '', page: true, server: false }, // i18n-ignore
+  message_edited: { when: '玩家改了一条消息', args: '(messageId)', change: '服务器上：改变量', page: true, server: true }, // i18n-ignore
+  message_swiped: { when: '换到另一条回复（重新生成、左右翻）', args: '(messageId)', change: '服务器上：改变量', page: true, server: true }, // i18n-ignore
+  message_deleted: { when: '删了一条消息', args: '(messageId)', change: '服务器上：改变量', page: true, server: true }, // i18n-ignore
+  js_generation_requested: { when: '框架自己调 generate / generateRaw，发出之前', args: "(id, 'generate' | 'generateRaw', config)", change: '', page: true, server: false }, // i18n-ignore
+  js_generation_started: { when: '框架自己的 generate 开始', args: '(id)', change: '', page: true, server: false }, // i18n-ignore
+  js_stream_token_received_incrementally: { when: '框架自己的 generate 流式收到一段', args: '(delta, id)', change: '', page: true, server: false }, // i18n-ignore
+  js_stream_token_received_fully: { when: '同上，给到目前为止的全文', args: '(text, id)', change: '', page: true, server: false }, // i18n-ignore
+  js_generation_ended: { when: '框架自己的 generate 写完', args: '(text, id)', change: '', page: true, server: false }, // i18n-ignore
+  world_info_activated: { when: '这一轮的提示拼好以后、发给模型之前（重新生成用原来那份，不发；查看提示词不发）；报的是插件改写请求之前的', args: '({ selected, included, carried })：各是 [{ book, uid, title }]，系统选中的、实际拼进去的、沿用之前发过的', change: '', page: true, server: true }, // i18n-ignore
+  mag_variable_initiailized: { when: '对话开始，变量第一次建好', args: '(variables, 0)', change: '改变量', page: false, server: true }, // i18n-ignore
+  mag_variable_update_started: { when: '回复写完，开始按回复更新变量', args: '(variables, false)', change: '改变量', page: false, server: true }, // i18n-ignore
+  mag_command_parsed: { when: '读出回复里的变量命令之后', args: '(variables, commands, text)', change: '改变量、增删命令', page: false, server: true }, // i18n-ignore
+  mag_variable_update_ended: { when: '变量更新完', args: '(variables, oldVariables)；页面上只有 (variables)', change: '服务器上：改变量', page: true, server: true }, // i18n-ignore
+  mag_before_message_update: { when: '变量更新完、存进这一楼之前', args: '({ variables, message_content })', change: '改变量', page: false, server: true }, // i18n-ignore
+})
+// Events that never fire, and what to use instead.
+const PROMPT_EVENT = '不会触发：应用自己拼请求，不经过 SillyTavern 的这一步。插件要改发给模型的请求，用 transport 能力（CicaTavern.transport.register）' // i18n-ignore
+export const NOT_FIRED = Object.freeze({
+  chat_completion_prompt_ready: PROMPT_EVENT,
+  generate_before_combine_prompts: PROMPT_EVENT,
+  generate_after_combine_prompts: PROMPT_EVENT,
+  generate_after_data: PROMPT_EVENT,
+  chat_completion_settings_ready: PROMPT_EVENT,
+  text_completion_settings_ready: PROMPT_EVENT,
+  stream_token_received: '不会触发：要看回复一段段出来，用框架自己的 generate 和 js_stream_token_received_incrementally', // i18n-ignore
+})
+
 const HOST_EVENTS = new Set([...Object.values(TAVERN_EVENTS), ...Object.values(IFRAME_EVENTS), ...Object.values(MVU_EVENTS)])
 
 /** Whether an event name is one of SillyTavern's, Tavern Helper's or MVU's (a card's own is none of these). */
@@ -210,7 +249,7 @@ export const runsOnPage = item => item?.kind === 'custom' || (item?.kind === 'sc
 export const FRAME_OP_NEEDS = Object.freeze({
   state: 'vars', chatVars: 'vars', editMessage: 'messages', createMessages: 'messages', deleteMessages: 'messages', opening: 'messages',
   worldbook: 'book', regex: 'book', inject: 'inject', audio: 'audio', generate: 'model', fetch: 'net', fetchAllow: 'net', send: 'send',
-  pluginPanel: 'panel', pluginSettings: 'settings', preset: 'card', openSlab: 'card', spar: 'card', switchHero: 'card',
+  pluginPanel: 'panel', pluginSettings: 'settings', pluginRead: 'system', vnState: 'system', voiceSpeak: 'audio', voiceStop: 'audio', reasoningTag: 'card', macroLike: 'inject', preset: 'card', openSlab: 'card', spar: 'card', switchHero: 'card',
 })
 /** What a frame's request needs: an ability, a list any one of which will do, or null. */
 export function frameNeed(op, args) {
@@ -230,7 +269,7 @@ export const SLASH_SENDS = Object.freeze(['trigger', 'regenerate', 'continue'])
 export const SLASH_INPUT = Object.freeze(['send', 'sys', 'narrator', 'setinput'])
 
 // The server sandbox's requests (card-scripts.mjs `host(op)`); a note that plays audio needs 'audio'.
-export const SANDBOX_NEEDS = Object.freeze({ 'regex.replace': 'book', 'book.replace': 'book', inject: 'inject', uninject: 'inject', generate: 'model' })
+export const SANDBOX_NEEDS = Object.freeze({ 'regex.replace': 'book', 'book.replace': 'book', inject: 'inject', uninject: 'inject', generate: 'model', read: 'system' })
 export const sandboxNeed = (op, data) => (op === 'note' ? (data && data.audio && typeof data.audio === 'object' && !Array.isArray(data.audio) ? 'audio' : null) : SANDBOX_NEEDS[op] || null)
 
 // ── A script button's name (replaceScriptButtons, a script's settings) ──
@@ -251,3 +290,44 @@ export function buttonLabel(name, max = 30) {
 }
 /** Buttons' names as they are shown, each one whole up to 30 (never `list.map(buttonLabel)`: its index would be the length). */
 export const buttonLabels = list => (Array.isArray(list) ? list : []).map(name => buttonLabel(name))
+
+// ── 回复里的卡面由卡脚本接管 (plans/63) ──
+// In SillyTavern a display regex puts its HTML straight into the floor's .mes_text, its scripts taken out, and the card's
+// Tavern Helper script finds it on the page (`$('[data-dpc="cover"]')`, `.closest('#chat > .mes')`) to bind its buttons.
+// Here that HTML is in a frame of its own and the script in another: the script's window gets a copy of it in its
+// stand-in chat (compat.js frameMirror). What is copied: the elements of the card's own regex output and openings (those
+// with no script of their own) that its scripts name: a data attribute in a selector, a class or an id written as one.
+// Names any page has (row, close, data-id…) are left out: a script's own panel would take the card's for its own.
+const ANCHOR_COMMON = new Set(['row', 'col', 'tag', 'tags', 'close', 'body', 'grid', 'title', 'name', 'item', 'items', 'text', 'icon', 'btn', 'button', 'active', 'open', 'show', 'hide', 'hidden', 'content', 'header', 'footer', 'wrap', 'wrapper', 'container', 'box', 'card', 'list', 'tab', 'tabs', 'label', 'value', 'modal', 'overlay', 'panel', 'main', 'left', 'right', 'top', 'bottom', 'line', 'selected', 'disabled', 'section', 'avatar', 'img', 'image', 'link', 'menu', 'page', 'mes', 'mes_text', 'mes_block', 'last_mes', 'name_text', 'ch_name', 'chat', 'json', 'code',
+  'data-id', 'data-name', 'data-type', 'data-index', 'data-key', 'data-value', 'data-action', 'data-tab', 'data-act', 'data-op', 'data-close', 'data-open', 'data-role', 'data-state', 'data-mode', 'data-page', 'data-target', 'data-theme'])
+// The most selectors one card gets: each frame of it tries them all once.
+const ANCHOR_MOST = 40
+
+/**
+ * The selectors of a card's own markup its scripts look for (plans/63): `codes` its enabled page scripts' code, `pages`
+ * the HTML its display regex puts in and its openings. → ['[data-dpc]', '.jx-history-panel', …], [] for nearly every card.
+ */
+export function mirrorAnchors(codes, pages) {
+  const code = (Array.isArray(codes) ? codes : []).filter(text => typeof text === 'string').join('\n')
+  if (!code) return []
+  // Only markup with no script of its own: one with a script binds itself.
+  const html = (Array.isArray(pages) ? pages : []).filter(page => typeof page === 'string' && /<[a-z]/i.test(page) && !/<script\b/i.test(page)).join('\n')
+  if (!html) return []
+  const found = new Set()
+  // [data-x] anywhere (a selector); .class and #id where one starts a selector: after a quote, a space, a combinator or
+  // a bracket, never after a name (`el.value`, `a.b`), and a class only with `custom-` taken off (SillyTavern adds it).
+  for (const m of code.matchAll(/\[\s*(data-[A-Za-z0-9_-]+)/g)) found.add(m[1])
+  for (const m of code.matchAll(/(?<![\w$\])}.])\.(?:custom-)?([A-Za-z_][\w-]{2,})/g)) found.add(`.${m[1]}`)
+  for (const m of code.matchAll(/(?<![\w$&\])}])#([A-Za-z_][\w-]{2,})/g)) found.add(`#${m[1]}`)
+  const has = new Set()
+  for (const m of html.matchAll(/\s(data-[A-Za-z0-9_-]+)(?=[\s=>/])/g)) has.add(m[1])
+  for (const m of html.matchAll(/\sclass\s*=\s*(["'])([^"']*)\1/gi)) for (const name of m[2].split(/\s+/)) if (name) has.add(`.${name.replace(/^custom-/, '')}`)
+  for (const m of html.matchAll(/\sid\s*=\s*(["'])([^"']*)\1/gi)) has.add(`#${m[2]}`)
+  const out = []
+  for (const token of found) {
+    if (!has.has(token) || ANCHOR_COMMON.has(token.replace(/^[.#]/, ''))) continue
+    out.push(token.startsWith('data-') ? `[${token}]` : token)
+    if (out.length >= ANCHOR_MOST) break
+  }
+  return out.sort()
+}

@@ -17,10 +17,13 @@ register(`data:text/javascript,${encodeURIComponent(`
     if (context.parentURL === ${JSON.stringify(workshop.href)}) {
       if (specifier === '/i18n.js') return { shortCircuit: true, url: 'data:text/javascript,export const locale = "zh"; export const t = parts => parts[0]' }
       if (specifier === '/workshop-community.js') return { shortCircuit: true, url: 'data:text/javascript,export const initCommunity = () => {}; export const avatarEl = () => null; export const authorName = (n, h) => n || h; export const when = x => x' }
+      if (specifier === '/workshop-proposals.js') return { shortCircuit: true, url: 'data:text/javascript,export const initProposals = () => ({ readCount: async () => null, detailBlock: () => null, minePanel: async () => null })' }
       if (specifier === '/workshop-badges.js') return { shortCircuit: true, url: 'data:text/javascript,export const initBadges = () => ({}); export const isBadge = code => !String(code).startsWith(%22level:%22); export const badgeWords = (code, one) => ({ name: one?.name, about: one?.about })' }
       if (specifier === '/shared/basic.js') return { shortCircuit: true, url: ${JSON.stringify(new URL('../web/shared/basic.js', import.meta.url).href)} }
       if (specifier === '/shared/plugin-state.js') return { shortCircuit: true, url: ${JSON.stringify(new URL('../web/shared/plugin-state.js', import.meta.url).href)} }
       if (specifier === '/shared/whatsnew.js') return { shortCircuit: true, url: ${JSON.stringify(new URL('../web/shared/whatsnew.js', import.meta.url).href)} }
+      if (specifier === '/shared/file-kind.js') return { shortCircuit: true, url: ${JSON.stringify(new URL('../web/shared/file-kind.js', import.meta.url).href)} }
+      if (specifier === '/shared/abilities.js') return { shortCircuit: true, url: ${JSON.stringify(new URL('../web/shared/abilities.js', import.meta.url).href)} }
     }
     return next(specifier, context)
   }
@@ -119,7 +122,7 @@ test('browse choices read only known storage values and survive invalid storage'
   // Every known 分区 kept (offeredChoices sets aside the ones not offered now); an unknown one not.
   assert.deepEqual(read('{"kinds":{"card":"only","plugin":"hide","mod":true,"future":"only"},"zones":{"sfw":"hide","nsfw-f":"only","future":"hide"}}'), { kinds: { card: 'only', plugin: 'hide' }, zones: { sfw: 'hide', 'nsfw-f': 'only' } })
   const all = read(JSON.stringify({ kinds: Object.fromEntries(TYPES.map(kind => [kind, 'only'])) }))
-  assert.deepEqual(Object.keys(all.kinds), ['card', 'mod', 'plugin', 'preset', 'regex', 'style', 'worldbook', 'palette', 'look', 'genre'])
+  assert.deepEqual(Object.keys(all.kinds), ['card', 'mod', 'plugin', 'preset', 'regex', 'style', 'worldbook', 'theme', 'palette', 'look', 'genre'])
 })
 
 test('分区 offered: 一般向; the three NSFW ones with 成人内容; 深渊区 only with it open too; kept choices of zones not offered set aside; 深渊区 pictures always blurred', async () => {

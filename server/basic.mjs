@@ -5,7 +5,7 @@
 // option takes effect in new chats, or in a chat after 用于当前对话 rebuilds
 // its prefix, as with any preset.
 import { randomUUID } from 'node:crypto'
-import { ADDED_PLACES, BASIC_ID, MAX_ADDED, VN_ID, choiceLetter, choicesOf, cleanBasic, cleanBuiltinEdits, cleanVn, isBuiltinPreset } from '../web/shared/basic.js'
+import { ADDED_PLACES, BASIC_ID, MAX_ADDED, VN_ID, builtinBase, choiceLetter, choicesOf, cleanBasic, cleanBuiltinEdits, cleanBuiltinOptions, cleanVn } from '../web/shared/basic.js'
 import { httpError } from './store.mjs'
 import { msg } from './i18n.mjs'
 import { hiddenBlock } from './forge/bricks.mjs'
@@ -52,7 +52,7 @@ export function replyScripts(scripts, chat, node) {
 
 /** Whether a chat on a built-in preset asks each reply for <choices> (its frozen prompt says so). */
 export function asksChoices(chat) {
-  const builtin = chat?.presetId === '' || isBuiltinPreset(chat?.presetId)
+  const builtin = chat?.presetId === '' || Boolean(builtinBase(chat?.presetId))
   return builtin && String(chat?.systemPrompt ?? '').includes('<choices>')
 }
 
@@ -83,10 +83,12 @@ export function basicPreset(settings) {
   return builtin({ id: BASIC_ID, name: '基础预设', options: cleanBasic(settings?.basic), edits: cleanBuiltinEdits(settings?.basicEdits) })
 }
 
-function builtin({ id, name, options, edits }) {
+function builtin({ id, name, options, edits, base = id }) {
   return {
     id,
     builtin: true,
+    // Which of the two it is: its own id, or the one a 快照 copies.
+    base,
     name,
     options,
     edits,
@@ -114,13 +116,77 @@ export function vnPreset(settings) {
 /** A built-in preset by id: the visual novel one, else the basic one. */
 export const builtinPreset = (settings, id) => (id === VN_ID ? vnPreset(settings) : basicPreset(settings))
 
+// ─── 预设快照 of a built-in preset ───────────────────────────────────────
+// A built-in preset's options and edits live in the settings, one set for every chat. A 快照 is those as they were
+// when it was taken, kept as a preset of the player's own (presets/<id>.json: { builtin: true, base, name, options,
+// edits }), so one chat can tell its story with 电影感 and another with 淡然. The app's paragraphs are not copied:
+// a 快照 follows them as they change with the app, as the preset it copies does.
+
+const baseOf = value => (value === VN_ID ? VN_ID : BASIC_ID)
+
+/**
+ * A 快照 as it is kept: `source` a built-in preset or another 快照 ({ base, options, edits }), under `name`.
+ * `prompts` and `regexScripts` are there, empty, for what reads any preset's file (its regex is in `edits`).
+ */
+export function builtinCopyRecord(source, name) {
+  const base = baseOf(source?.base)
+  return {
+    id: `${base}-${randomUUID().replace(/-/g, '').slice(0, 16)}`,
+    builtin: true,
+    base,
+    name,
+    options: cleanBuiltinOptions(base, source?.options),
+    edits: cleanBuiltinEdits(structuredClone(source?.edits ?? null)),
+    prompts: [],
+    regexScripts: [],
+    importedAt: new Date().toISOString(),
+  }
+}
+
+/** Whether a preset's file is a built-in preset's 快照. */
+export const isCopyRecord = record => record?.builtin === true && (record.base === BASIC_ID || record.base === VN_ID)
+
+/** A kept 快照 as the preset a chat is told with (as basicPreset is for the settings' one). */
+export function builtinCopy(record) {
+  const base = baseOf(record.base)
+  return {
+    ...builtin({ id: record.id, base, name: record.name, options: cleanBuiltinOptions(base, record.options), edits: cleanBuiltinEdits(record.edits) }),
+    copy: true,
+    importedAt: record.importedAt ?? '',
+  }
+}
+
+/**
+ * An edit from the preset window to a 快照, on its record: what editBuiltin takes, and `name`, `options` (all of
+ * them, as the settings take a built-in preset's), `reset: 'all'` (options and edits as the app comes; the name stays).
+ * @param language - the settings' 语言 (the narrator's rules name it).
+ */
+export function editBuiltinCopy(record, patch, language) {
+  const base = baseOf(record.base)
+  if (typeof patch?.name === 'string' && patch.name.trim()) record.name = patch.name.trim().slice(0, 80)
+  if (patch?.reset === 'all') {
+    record.options = cleanBuiltinOptions(base, null)
+    record.edits = cleanBuiltinEdits(null)
+    return record
+  }
+  if (patch?.options && typeof patch.options === 'object' && !Array.isArray(patch.options)) record.options = cleanBuiltinOptions(base, patch.options)
+  const known = new Map(builtinDetail(builtinCopy(record), language).prompts.filter(p => p.kind === 'own').map(p => [p.id, p.original]))
+  record.edits = editBuiltin(cleanBuiltinEdits(record.edits), patch ?? {}, known)
+  return record
+}
+
 /**
  * What the preset window shows: the options, the paragraphs they add (macros as written), and the preset as
  * entries in the order the prompt has them: `prompts` [{ id, slot, kind: 'own' | 'added' | 'marker', content,
  * original (own ones: the text as it comes), edited, enabled, place }].
  */
 export function basicDetail(settings, id = BASIC_ID) {
-  const preset = builtinPreset(settings, id)
+  return builtinDetail(builtinPreset(settings, id), settings?.language)
+}
+
+/** The same for a built-in preset as an object (the settings' one, or a 快照: builtinCopy). */
+export function builtinDetail(preset, language) {
+  const settings = { language }
   const { options, edits } = preset
   const own = (parts, place) => editedParts(parts, edits).map((part, i) => ({ id: part.key, slot: part.slot, kind: 'own', content: part.text, original: parts[i].text, edited: part.key in edits.texts, enabled: part.enabled, place }))
   const added = place => edits.added.filter(entry => entry.place === place).map(entry => ({ id: entry.id, name: entry.name, kind: 'added', content: entry.content, enabled: entry.enabled, place }))
@@ -139,6 +205,9 @@ export function basicDetail(settings, id = BASIC_ID) {
   return {
     id: preset.id,
     builtin: true,
+    base: preset.base,
+    // A 快照: the player's own, with a name, to rename, export or delete.
+    ...(preset.copy ? { copy: true, importedAt: preset.importedAt } : {}),
     name: preset.name,
     options,
     rules: basicRules(options, edits),

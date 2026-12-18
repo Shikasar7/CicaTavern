@@ -128,6 +128,27 @@ test('a card’s draft is written in the background and read back; the card and 
   assert.equal((await drafts.view(key)).result, null)
 })
 
+test('read in the moment it ends: the draft, never "the server stopped" (seen on a busy Mac)', async t => {
+  const { card, drafts } = await setup(t, ANSWER)
+  const key = `card-${card.id}`
+  for (let i = 0; i < 25; i++) {
+    await drafts.ask(key, { kind: 'outline', text: '一个夏天' })
+    // Many reads one on another, so some are under way as it ends; then a pause (Windows replaces no file that is
+    // always being read).
+    for (let done = false; !done; await new Promise(resolve => setTimeout(resolve, 30))) {
+      const views = await Promise.all(Array.from({ length: 30 }, async (_, n) => {
+        for (let turn = 0; turn < n; turn++) await new Promise(resolve => setImmediate(resolve))
+        return drafts.view(key)
+      }))
+      for (const view of views) {
+        assert.equal(view.error, null)
+        if (!view.job) assert.ok(view.result, 'no longer being written: the result is there')
+      }
+      done = views.every(view => !view.job)
+    }
+  }
+})
+
 test('written on the model picked where it is asked for: the chat’s, the card being made’s; else the helper', async t => {
   const { store, card, drafts, asked, until } = await setup(t, ANSWER)
   const chat = await createChat(store, card.id, 0, { plotId: 'p1' })

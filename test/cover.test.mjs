@@ -67,6 +67,22 @@ test('a cover as a card keeps it: words clipped, openings and an effect only whe
   assert.equal(cleanCover({ figure: true }).figure, undefined)
 })
 
+test('开局选择 on a cover: a label, a variable\'s path and two to four options; `who` only where given', () => {
+  const kept = cleanCover({ choices: [
+    { label: '江离', path: ' 故人.性别 ', options: ['女', '男', '女', ''], who: '江离' },
+    { label: '难度', path: '设置.难度', options: ['易', '中', '难', '极', '地狱'] },
+    { label: '只一个', path: 'a.b', options: ['是'] },
+    { label: '', path: 'a.b', options: ['是', '否'] },
+    { label: '坏路径', path: 'a..b', options: ['是', '否'] },
+  ] }).choices
+  assert.deepEqual(kept, [
+    { label: '江离', path: '故人.性别', options: ['女', '男'], who: '江离' },
+    { label: '难度', path: '设置.难度', options: ['易', '中', '难', '极'] },
+  ])
+  assert.equal(cleanCover({ choices: [{ label: 'x', path: 'a', options: ['1'] }] }).choices, undefined, 'none worth keeping: no field')
+  assert.equal(cleanCover({ choices: Array.from({ length: 5 }, (_, i) => ({ label: `第${i}`, path: `a.${i}`, options: ['是', '否'] })) }).choices.length, 3)
+})
+
 test('a summary as a cover\'s words, an opening\'s first words, and which opening a chat started with', () => {
   assert.deepEqual(coverWords(PLAN.summary), { tagline: '深夜便利店里，只在雨夜出现的女孩', lines: ['她每次来都买同一种热饮。', '你是唯一记得她的人！'] })
   assert.deepEqual(coverWords(''), { tagline: '', lines: [] })

@@ -36,3 +36,12 @@ test('the smaller checks: a never-used entry, a slow pattern, nowhere to apply, 
   assert.equal((await checkItemFile({ ...sends, item: { scriptsWhy: { net: '读数据' } } })).findings.find(found => found.code === 'scripts-why-missing'), undefined)
   assert.equal((await checkItemFile(sends)).findings.find(found => found.code === 'scripts-why-missing'), undefined, 'no 投稿单, no reasons asked')
 })
+
+test('a card: what 检查这张卡 finds 可能有问题 is listed too, as a warning; 可以更好 is not', async () => {
+  const card = { spec: 'chara_card_v2', spec_version: '2.0', data: { name: '林雪', description: '看守灯塔的人。', first_mes: '雪下了一整夜。', character_book: { entries: [{ keys: [], constant: true, enabled: true, comment: '[InitVar]', content: '好感度: 10' }] }, extensions: { cicatavern: { status_bar: { title: '', fields: [{ path: '好感', label: '好感', show: 'number' }] } } } } }
+  const { findings } = await checkItemFile({ type: 'card', name: 'card.json', data: json(card) })
+  const listed = findings.filter(found => found.code.startsWith('card-check'))
+  assert.ok(listed.some(found => found.code === 'card-check-warn' && found.level === 'warn' && found.where === 'status-path-missing:card'), JSON.stringify(listed))
+  assert.ok(!listed.some(found => found.code === 'card-check-error'))
+  assert.ok(!listed.some(found => found.where === 'status-none:card' || found.where === 'no-hide-regex:card'))
+})

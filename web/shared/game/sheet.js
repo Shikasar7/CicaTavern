@@ -8,7 +8,7 @@ import { INSIGHT_NEEDS, MAX_PINNED, MIRROR, PLAIN_PIN, cleanGuard, cleanGuardTab
 import { branded, brandsRead, brandsView, fallsView, plightAdded, plightEased, plightRead, plightView } from './plight.js'
 import { ailsOn, chanceOf, clampDc, judge, modifierOf, rollD20, seedOf, worstAil } from './dice.js'
 import { PLAYER_FORMS, PRACTICE_DC, WEAR_SLOTS, cleanGear, freeSlot, gearOf, practiceNeeds, slotFits } from './growth.js'
-import { SKIP_POINTS, bigsOwed, bonusOf, canTake, checkBonus, cleanGrowth, cleanPerks, fightBonus, grownMost, growsOn, perkFor, perkOf, perksOn, perksOwed, skillGrowth } from './growth.js'
+import { SKIP_POINTS, bigsOwed, bonusOf, canTake, checkBonus, cleanGrowth, cleanPerks, cleanTrait, fightBonus, grownMost, growsOn, perkFor, perkOf, perksOn, perksOwed, skillGrowth } from './growth.js'
 import { BENCH_SHARE, betterTalent, born, bornAttributes, catchUp, grownBy, leastTalent, liftOf, nextTalent, raisedNeeds, raisesOn, rankOf, reshaped, talentOf, talentRaised, wildLevel } from './raise.js'
 import { RAISED_MOST, cleanForms, cleanSpecies, fightOnly, formAt, formForFight, formOf, formReady, formsOf, nextStageAt, rankGives, skillsInForm, taughtSkills } from './growth.js'
 import { bondOf, bondPointsOf, everyGives, levelPointsOf, perkEveryOf, rankRestores } from './growth.js'
@@ -77,7 +77,7 @@ const MAX_FOES = 200
 const MAX_RANKS = 24
 const MAX_CONDITIONS = 8
 // 队伍: who the card has to stand with the player, who is with them now, and how many of those go into a fight.
-const MAX_COMPANIONS = 8
+const MAX_COMPANIONS = 40
 const MAX_PARTY = 8
 /** 寄养: how many more are kept apart from the party, on a card that raises. */
 export const MAX_BOX = 40
@@ -453,7 +453,10 @@ function cleanCompanions(value) {
     }
     const skills = {}
     for (const [skill, kind] of Object.entries(isRecord(companion.skills) ? companion.skills : {}).slice(0, 6)) if (skill.trim()) skills[skill.trim().slice(0, 40)] = SKILLS[kind] ? kind : ''
-    out[name.trim().slice(0, 40)] = { keys: words(companion.keys, 6), attributes, skills, ...(Number.isInteger(companion.level) && companion.level > 0 ? { level: Math.min(99, companion.level) } : {}), ...(typeName(companion.type) ? { type: typeName(companion.type) } : {}) }
+    // 特性, and which of the skills is theirs alone (绝技): the first the pages name, and the one a cut-in is drawn for.
+    const trait = cleanTrait(companion.trait)
+    const special = typeof companion.special === 'string' && Object.hasOwn(skills, companion.special.trim()) ? companion.special.trim() : ''
+    out[name.trim().slice(0, 40)] = { keys: words(companion.keys, 6), attributes, skills, ...(trait ? { trait } : {}), ...(special ? { special } : {}), ...(Number.isInteger(companion.level) && companion.level > 0 ? { level: Math.min(99, companion.level) } : {}), ...(typeName(companion.type) ? { type: typeName(companion.type) } : {}) }
   }
   return out
 }
@@ -720,6 +723,28 @@ function shiftFor(who, book, kinds, own, to = formForFight(who, book)) {
 }
 
 /** What stands with the player in a fight, in the shape battle.js takes. */
+/** What the 特性 of those who fight beside someone are worth to them: effects (growth.js bonusOf). `name` '' for the player. */
+export const auraFor = (sheet, book, name = '') => fieldedOf(sheet).filter(member => member.name !== name).flatMap(member => { const trait = book.companions?.[member.name]?.trait; return trait?.party ? trait.effects : [] })
+
+/**
+ * 带人去 (shared/sim/bouts.js): one of the card's companions who comes along for one fight and is in no party, at a level of
+ * their own: as the card has them, the points of their level on what they are best at. null for one the card does not know.
+ */
+export function helperOf(book, name, more = 0) {
+  const known = companionOf(book, name)
+  if (!known) return null
+  const level = Math.max(1, Math.min(99, (known.level ?? 1) + more))
+  const attributes = { ...known.attributes }
+  const best = ATTRIBUTES.map(({ id }) => id).sort((a, b) => attributes[b] - attributes[a]).slice(0, 2)
+  for (let points = joiningPoints(book, level, attributes), at = 0; points > 0 && best.some(id => attributes[id] < MAX_ATTRIBUTE); at++) {
+    const id = best[at % best.length]
+    if (attributes[id] >= MAX_ATTRIBUTE) continue
+    attributes[id]++
+    points--
+  }
+  return { ...memberOf(book, known.name), level, attributes, points: 0 }
+}
+
 export function alliesFor(sheet, book) {
   return fieldedOf(sheet).map(member => {
     // 群像: one of the heroes fights with the kinds their own opening gave their skills, beside the card's.
@@ -730,7 +755,7 @@ export function alliesFor(sheet, book) {
     if (!growsOn(book)) return { ...member, kinds, ...(type ? { type } : {}) }
     const shift = shiftFor(member, book, { ...book.skills, ...kinds }, false)
     const form = formAt(member, book) > 0 ? formOf(member, book) : null
-    return { ...member, kinds, ...(type ? { type } : {}), ...(form ? { shown: form.name } : {}), ...(lift ? { lift } : {}), bonus: fightBonus(bonusOf(member, book)), grown: skillGrowth(member, book, member.skills ?? [], { ...book.skills, ...kinds }), ...(shift ? { shift } : {}) }
+    return { ...member, kinds, ...(type ? { type } : {}), ...(form ? { shown: form.name } : {}), ...(lift ? { lift } : {}), ...(book.companions?.[member.name]?.trait?.cue ? { cue: { ...book.companions[member.name].trait.cue, name: book.companions[member.name].trait.name } } : {}), bonus: fightBonus(bonusOf(member, book, auraFor(sheet, book, member.name))), grown: skillGrowth(member, book, member.skills ?? [], { ...book.skills, ...kinds }, auraFor(sheet, book, member.name)), ...(shift ? { shift } : {}) }
   })
 }
 
@@ -740,7 +765,7 @@ export function playerGrowth(sheet, book) {
   const names = sheet.skills.length ? sheet.skills : DEFAULT_SKILLS
   const kinds = Object.fromEntries(names.map(name => [name, book.skills?.[name] ?? skillKindOf(name)]))
   const shift = shiftFor(sheet, book, book.skills ?? {}, true)
-  return { grows: true, bonus: fightBonus(bonusOf(sheet, book)), grown: skillGrowth(sheet, book, names, kinds), ...(shift ? { shift } : {}) }
+  return { grows: true, bonus: fightBonus(bonusOf(sheet, book, auraFor(sheet, book))), grown: skillGrowth(sheet, book, names, kinds, auraFor(sheet, book)), ...(shift ? { shift } : {}) }
 }
 
 /** The most life and energy of one who has not grown, kept the first time growth is counted: what a card's own numbers were. */
@@ -1132,7 +1157,7 @@ const rowForm = (chain, owner, name, words) => chain.find(form => form.name === 
  * they join. Only rows that were not there before, of those the card knows, so nobody let go of comes back and a name
  * the story made up is nobody's. `left`: whom this very turn sent away.
  */
-export function joinedByTable(sheet, book, before, after, left = [], seed = '') {
+export function joinedByTable(sheet, book, before, after, left = [], seed = '', bar = null) {
   const path = book.bindings?.party
   const was = path ? partyRows(getPath(before ?? {}, path)) : null
   const now = path ? partyRows(getPath(after ?? {}, path)) : null
@@ -1141,7 +1166,8 @@ export function joinedByTable(sheet, book, before, after, left = [], seed = '') 
   const gone = new Set(left.map(name => whoseRow(book, name) ?? name))
   return now.reduce((held, row) => {
     const who = whoseRow(book, row.name)
-    if (!who || there.has(who) || gone.has(who)) return held
+    // On a card with a venue the table brings in only whom the venue has (shared/sim/house.js partyBar).
+    if (!who || there.has(who) || gone.has(who) || bar?.(who)) return held
     if (raisesOn(book)) {
       // In the form its row says: that is what it is, not what it has come to since.
       const to = rowForm(book.forms?.[who] ?? [], who, row.name, row.words)
@@ -1752,6 +1778,12 @@ function applyOp(sheet, book, op) {
     const learns = growsOn(book) && ATTRIBUTES.some(item => item.id === op.practice) && grown.attributes[op.practice] < MAX_ATTRIBUTE
     return { sheet: learns ? drilled(grown, op.practice, op.by === 2 ? 2 : 1) : grown, line: grewLine(sheet, grown, book) }
   }
+  // 歇一夜 (shared/sim/engine.js): the venue closes for the night, on a card that keeps life or 气力 itself and so has no night of the rules' own.
+  if (op.op === 'rest') {
+    const up = (field, most, share) => (sheet.bound?.includes(field) && Number.isFinite(sheet[field]) ? Math.min(Math.max(sheet[most], sheet[field]), sheet[field] + Math.round(sheet[most] * share)) : sheet[field])
+    const after = { ...sheet, life: up('life', 'maxLife', op.life), energy: up('energy', 'maxEnergy', op.energy) }
+    return after.life === sheet.life && after.energy === sheet.energy ? null : { sheet: after, line: '' }
+  }
   if (op.op === 'perk') return perkTaken(sheet, book, op)
   if (op.op === 'form') return evolved(sheet, book, op)
   if (op.op === 'point' && op.who) {
@@ -1855,15 +1887,61 @@ function doomLine(before, after) {
   return fresh ? `玩家的「${fresh.name}」已经深到${fresh.layers}层，而且一再自甘沉沦：坏结局「${fresh.name}」的条件满足了，照卡里这条线的写法往坏结局走` : ''
 }
 
+// What of the 队伍 window brings someone into the party, or into the fight.
+const PARTY_ENTERS = ['join', 'field', 'fetch', 'swap']
+/** Why a reason of the venue's keeps someone already in the party out of a fight too (shared/sim/house.js barsField says the same). */
+const BARS_FIELD = ['left', 'run', 'held']
+
+/**
+ * 入队 on a card with a venue (shared/sim/house.js partyBar): whom a change to the party would bring into it, or into
+ * the fight, that the venue does not let: { name, why }, or null. One of the heroes (群像) is nobody's staff.
+ * @param bar - name → '' | 'stranger' | 'beast' | 'left' | 'run' | 'held'
+ */
+function partyBarred(before, after, op, bar) {
+  if (!PARTY_ENTERS.includes(op.act) || (op.act === 'join' && Object.hasOwn(before.heroes ?? {}, String(op.name ?? '').trim()))) return null
+  const held = new Set([...(before.party ?? []), ...(before.box ?? [])].map(member => member.name))
+  const fought = new Set(fieldedOf(before).map(member => member.name))
+  for (const member of after.party ?? []) {
+    if (member.hero) continue
+    const why = held.has(member.name) && fought.has(member.name) ? '' : bar(member.name)
+    if (!why) continue
+    if (!held.has(member.name)) return { name: member.name, why }
+    if (BARS_FIELD.includes(why) && fieldedOf(after).includes(member)) return { name: member.name, why }
+  }
+  return null
+}
+
+/**
+ * 【同伴|加入】 the venue would not have: whom a reply said joined that is not in the party, with why (partyBar), for the
+ * next turn to tell the model. Only names the sheet does not have: one who is in it joined.
+ */
+export function joinsTurnedAway(sheet, book, marks, bar) {
+  if (!bar) return []
+  const held = new Set([...(sheet.party ?? []), ...(sheet.box ?? [])].map(member => member.name))
+  const out = []
+  for (const mark of marks) {
+    if (mark.kind !== 'party' || mark.act !== 'join') continue
+    const name = companionOf(book, mark.name)?.name ?? String(mark.name ?? '').trim()
+    if (!name || held.has(name) || name === sheet.hero || Object.hasOwn(sheet.heroes ?? {}, name) || out.some(one => one.name === name)) continue
+    const why = bar(name)
+    if (why) out.push({ name, why })
+  }
+  return out
+}
+
 /**
  * The turn's operations on the sheet, in order; one that cannot be done is left out.
- * → { sheet, ops (those done), lines (for the model), spent (things used up), dropped }
+ * @param bar - on a card with a venue, why someone may not join the party or the fight (shared/sim/house.js partyBar): name → reason or ''.
+ * → { sheet, ops (those done), lines (for the model), spent (things used up), dropped, barred (those of `dropped` the venue would not have: { op, name, why }) }
  */
-export function applyOps(sheet, book, ops) {
-  const done = { sheet, ops: [], lines: [], spent: [], dropped: [] }
+export function applyOps(sheet, book, ops, { bar = null } = {}) {
+  const done = { sheet, ops: [], lines: [], spent: [], dropped: [], barred: [] }
   for (const op of ops) {
     const result = applyOp(done.sheet, book, op)
-    if (!result) {
+    // 入队 on a card with a venue: only whom the venue lets (`bar`).
+    const why = result && bar && op.op === 'party' ? partyBarred(done.sheet, result.sheet, op, bar) : null
+    if (why) done.barred.push({ op, ...why })
+    if (!result || why) {
       done.dropped.push(op)
       continue
     }
@@ -1882,7 +1960,10 @@ export function applyOps(sheet, book, ops) {
 const FIELDED_WORD = '出战'
 const BENCHED_WORD = '待命'
 // The words a row may hold it in: the last is a model's own, for one boarded out.
-const PLACE_WORDS = [FIELDED_WORD, BENCHED_WORD, '寄养']
+const BOXED_WORD = '寄养'
+const PLACE_WORDS = [FIELDED_WORD, BENCHED_WORD, BOXED_WORD]
+// A row's word for one hurt, which only the story and the fights change (never written over by a move).
+const HURT_WORD = '负伤'
 // How deep in a card's variables one of the party's own row is looked for (魔宠.火芽兽, 主角.队伍.火芽兽).
 const ROW_DEPTH = 3
 const ROW_NAMES = ['name', '名称', '名字', '姓名']
@@ -1945,8 +2026,56 @@ export function formWrites(book, state, before, after) {
       for (const [key, value] of Object.entries(row)) if (PLACE_WORDS.includes(value) && value !== now && !ROW_NAMES.includes(key)) writes.push({ op: 'replace', path: pointer([...keys, key]), value: now })
     }
   }
+  return [...writes, ...tableWrites(book, state, before, after)]
+}
+
+/**
+ * The card's own table of the party (bindings.party, rows by name) kept as the party is, every turn, so the card's
+ * status bar shows what the 契约晶板 does: a beast's 阶位 the model changed on its own goes back to the stage it is at;
+ * a beast of the party with no row gets one, in the shape the other rows have; one let go this very turn loses its
+ * row. Only beasts (a chain of forms, or the bestiary): people who fight beside the player are no rows of it. A row
+ * the model added for a beast the card knows has already joined (joinedByTable); a name nobody knows is left alone.
+ */
+function tableWrites(book, state, before, after) {
+  const path = book.bindings?.party
+  const table = path ? getPath(state ?? {}, path) : null
+  if (!table || typeof table !== 'object' || Array.isArray(table)) return []
+  const rows = Object.entries(table).filter(([key, row]) => !key.startsWith('$') && isRow(row))
+  if (!rows.length) return []
+  const base = String(path).split('.').filter(Boolean)
+  const isBeast = member => formsOf(member, book).length > 0 || Boolean(book.foes?.[member.name])
+  const held = sheet => [...(sheet?.party ?? []), ...(sheet?.box ?? [])].filter(isBeast)
+  const now = held(after)
+  const whose = name => whoseRow(book, name) ?? name
+  const stages = new Set(Object.values(book.forms ?? {}).flat().map(form => form.stage).filter(Boolean))
+  const typeNames = new Set(Object.keys(book.types ?? {}))
+  const writes = []
+  for (const member of now) {
+    const chain = formsOf(member, book)
+    const stage = formOf(member, book)?.stage ?? ''
+    const own = rows.filter(([name]) => whose(name) === member.name)
+    for (const [name, row] of own) {
+      for (const [key, value] of Object.entries(row)) {
+        if (stage && typeof value === 'string' && chain.some(form => form.stage === value.trim()) && value.trim() !== stage) writes.push({ op: 'replace', path: pointer([...base, name, key]), value: stage })
+      }
+    }
+    if (own.length) continue
+    // A new row in the others' shape: the stage, where it is, its type; what only the story can say left empty.
+    const row = {}
+    for (const key of Object.keys(rows[0][1])) {
+      const values = rows.map(([, one]) => (typeof one[key] === 'string' ? one[key].trim() : ''))
+      if (values.some(value => stages.has(value))) row[key] = stage
+      else if (values.some(value => PLACE_WORDS.includes(value) || value === HURT_WORD)) row[key] = member.hurt ? HURT_WORD : (after.box ?? []).some(one => one.name === member.name) ? BOXED_WORD : fieldedOf(after).some(one => one.name === member.name) ? FIELDED_WORD : BENCHED_WORD
+      else if (values.some(value => typeNames.has(value))) row[key] = formOf(member, book)?.type ?? member.type ?? companionOf(book, member.name)?.type ?? book.foes?.[member.name]?.type ?? ''
+      else row[key] = ''
+    }
+    writes.push({ op: 'replace', path: pointer([...base, member.name]), value: row })
+  }
+  const gone = held(before).filter(member => !now.some(one => one.name === member.name)).map(member => member.name)
+  for (const [name] of rows) if (gone.includes(whose(name))) writes.push({ op: 'remove', path: pointer([...base, name]) })
   return writes
 }
+
 
 /**
  * What the operations change in the card's own variables. A number as what it comes to, so whatever the
@@ -2080,7 +2209,7 @@ const wornOff = (conditions, newDay) => (conditions ?? []).map(item => ({ ...ite
  * @param options.book - the rule book, for who on the card one who joins is.
  * @param options.seed - 养成: what one who joins in this reply is born of.
  */
-export function settleReply(sheet, marks, { bound = [], spent = [], newDay = false, fought = false, ranks = [], book = {}, seed = '' } = {}) {
+export function settleReply(sheet, marks, { bound = [], spent = [], newDay = false, fought = false, ranks = [], book = {}, seed = '', bar = null } = {}) {
   const left = [...spent]
   // A card that keeps the player's life (or 气力) itself still has the party's counted here.
   const taken = marks.map(mark => {
@@ -2101,7 +2230,11 @@ export function settleReply(sheet, marks, { bound = [], spent = [], newDay = fal
   })
   // What this reply brought on is counted from this day.
   // A rank the story gave is felt at once, as a level won is.
-  const settled = grownSheet(taken.reduce((held, mark) => applyMark(held, mark, ranks, book, seed), { ...sheet, conditions: wornOff(sheet.conditions, newDay) }), book, bound)
+  const settled = grownSheet(taken.reduce((held, mark) => {
+    const after = applyMark(held, mark, ranks, book, seed)
+    // 入队 on a card with a venue: the story brings in only whom the venue has, as the 游戏菜单 does (applyOps `bar`).
+    return bar && mark.kind === 'party' && partyBarred(held, after, { act: mark.act, name: mark.name }, bar) ? held : after
+  }, { ...sheet, conditions: wornOff(sheet.conditions, newDay) }), book, bound)
   if (!newDay) return settled
   // A night's rest is the party's as well, and a hurt companion is fit again by morning.
   const party = (settled.party ?? []).map(member => ({ ...member, hurt: false, life: Math.min(member.maxLife, member.life + Math.round(member.maxLife * REST)), energy: Math.min(member.maxEnergy, member.energy + Math.round(member.maxEnergy * REST)) }))

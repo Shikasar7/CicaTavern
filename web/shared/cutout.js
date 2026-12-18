@@ -37,6 +37,10 @@ const HOLE_FLAT = 0.5
 const FLAT_NEAR = 6
 const HOLE_LIFT = 1
 const MIN_HOLE = 60
+// One solid figure (isFigure): how deep its core lies, as a share of the height, and how much of all that is painted the
+// largest piece of it must be.
+const CORE_REACH = 0.01
+const FIGURE_SHARE = 1 / 3
 const STEPS = [[1, 0], [-1, 0], [0, 1], [0, -1]]
 
 const distance = (data, i, [r, g, b]) => Math.max(Math.abs(data[i] - r), Math.abs(data[i + 1] - g), Math.abs(data[i + 2] - b))
@@ -437,6 +441,59 @@ function dropStrays(data, width, height) {
     gone += info.area
   }
   return gone
+}
+
+/**
+ * Whether what a cut-out picture leaves is one solid figure, not lettering, a logo or scattered ornaments: a card's
+ * own picture may be a title on nothing (web/vn.js spriteSources), and stood on the stage as if it were a 立绘.
+ * Told by its core, what is more than CORE_REACH of the height from anything see-through: a body keeps most of its
+ * own in one piece, strokes of lettering lose theirs and come apart. The frame is no edge (a figure runs off it).
+ * @param image - the picture cutOut cleared
+ */
+export function isFigure({ data, width, height }) {
+  const size = width * height
+  const reach = Math.max(1, Math.round(height * CORE_REACH))
+  // Rows then columns: a pixel stays with nothing see-through within reach of it.
+  const across = new Uint8Array(size)
+  let painted = 0
+  for (let y = 0; y < height; y++) {
+    let run = reach
+    for (let x = 0; x < width + reach; x++) {
+      const solid = x >= width || data[(y * width + x) * 4 + 3] > 128
+      if (solid && x < width) painted++
+      run = solid ? run + 1 : 0
+      if (x >= reach && run > 2 * reach) across[y * width + x - reach] = 1
+    }
+  }
+  if (!painted) return false
+  const core = new Uint8Array(size)
+  for (let x = 0; x < width; x++) {
+    let run = reach
+    for (let y = 0; y < height + reach; y++) {
+      run = y >= height || across[y * width + x] ? run + 1 : 0
+      if (y >= reach && run > 2 * reach) core[(y - reach) * width + x] = 1
+    }
+  }
+  const stack = new Int32Array(size)
+  for (let start = 0; start < size; start++) {
+    if (!core[start]) continue
+    let area = 0
+    let top = 0
+    stack[top++] = start
+    core[start] = 0
+    while (top) {
+      const p = stack[--top]
+      area++
+      const x = p % width
+      for (const q of [x > 0 ? p - 1 : -1, x < width - 1 ? p + 1 : -1, p - width, p + width]) {
+        if (q < 0 || q >= size || !core[q]) continue
+        core[q] = 0
+        stack[top++] = q
+      }
+    }
+    if (area >= painted * FIGURE_SHARE) return true
+  }
+  return false
 }
 
 /**

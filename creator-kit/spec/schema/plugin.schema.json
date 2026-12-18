@@ -1,10 +1,18 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://cicatavern.com/creator-kit/schema/plugin.schema.json",
+  "$id": "https://raw.githubusercontent.com/CicaTavern-Workshop/creator-kit/main/spec/schema/plugin.schema.json",
   "title": "CicaTavern 插件",
   "description": "plugin.json",
   "type": "object",
   "properties": {
+    "$schema": {
+      "description": "这份文件的 schema 地址（可以不写）。应用导出、投稿和工具包 pack 时都会重写在最前面，装的时候不看",
+      "type": "string"
+    },
+    "$comment": {
+      "description": "给编程助手的一句话：这是 CicaTavern 插件，改之前先读工具包的 AGENTS.md（可以不写，导出和 pack 时重写，装的时候不看）",
+      "type": "string"
+    },
     "format": {
       "description": "写 cicatavern-plugin",
       "type": "string",
@@ -25,10 +33,42 @@
       "type": "string",
       "maxLength": 1000
     },
+    "release": {
+      "description": "发布信息（可以不写）：导入新版时用来认出旧的那份，发布更新时预填。写错的一项会被忽略并提醒，旧版应用不看它",
+      "type": "object",
+      "properties": {
+        "id": {
+          "description": "条目名，和投稿时填的一样，不带作者短名。小写字母、数字和连字符",
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9-]{0,47}$"
+        },
+        "version": {
+          "description": "作品的版本，比如 0.41.0（上面的 version 是格式版本，不要改）",
+          "type": "string",
+          "pattern": "^\\d{1,9}\\.\\d{1,9}\\.\\d{1,9}(-[0-9A-Za-z.-]{1,20})?$"
+        },
+        "changes": {
+          "description": "这一版改了什么，发布更新时填进「这次改了什么」",
+          "type": "string",
+          "maxLength": 600
+        }
+      }
+    },
+    "requires": {
+      "description": "最低要哪一版应用（可以不写）。和 release.version（作品版本）、version（格式版本）是三回事",
+      "type": "object",
+      "properties": {
+        "app": {
+          "description": "CicaTavern 的版本，比如 3.2.0：比它旧的应用不装这个插件，从工坊装时也照它挡。3.2.0 以前的应用不认得这个字段，从文件装挡不住，只有工坊能挡",
+          "type": "string",
+          "pattern": "^\\d{1,9}\\.\\d{1,9}\\.\\d{1,9}(-[0-9A-Za-z.-]{1,20})?$"
+        }
+      }
+    },
     "scripts": {
       "description": "脚本（酒馆助手脚本的格式：name、content）",
       "type": "array",
-      "maxItems": 10,
+      "maxItems": 20,
       "items": {
         "description": "一段脚本",
         "type": "object",
@@ -60,7 +100,7 @@
             "html": {
               "description": "整页的 HTML（脚本写在里面）",
               "type": "string",
-              "maxLength": 500000
+              "maxLength": 2000000
             }
           },
           "required": [
@@ -79,7 +119,7 @@
             "html": {
               "description": "整页的 HTML",
               "type": "string",
-              "maxLength": 500000
+              "maxLength": 2000000
             }
           },
           "required": [

@@ -52,6 +52,13 @@ log(`node ${process.version} ${process.platform}/${process.arch}, entered JS`)
 setDefaultResultOrder('ipv4first')
 let createApp
 try {
+  const { unpackBundled } = await import('../server/bundled.mjs')
+  const brought = option('data') ? unpackBundled(option('data'), { take: true }) : 0
+  if (brought) log(`bundled: ${brought} files`)
+} catch (error) {
+  log(`bundled: ${describe(error)}`)
+}
+try {
   ;({ createApp } = await import('../server/http.mjs'))
   log('modules loaded')
 } catch (error) {

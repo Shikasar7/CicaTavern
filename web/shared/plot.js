@@ -4,7 +4,14 @@
 import { getPath, unwrap } from './vars.js'
 
 export const MAX_PLOTS = 12
+// The most 幕 in one 卷 (a plot never split into 卷 is one).
 export const MAX_SCENES = 120
+/**
+ * 卷 (2026-12-17): a plot split into volumes, each with up to MAX_SCENES scenes. Eight: a chat keeps its own copy of the
+ * whole plot and every reply the list of scenes walked, so both grow with the book; the turn itself is told only the
+ * scene now and a line for each volume before it.
+ */
+export const MAX_VOLUMES = 8
 export const MAX_EXITS = 4
 export const MAX_POINTS = 5
 /** 支线: small stories beside the main one, each with its own scene now (plans/22 十三·6). */
@@ -33,7 +40,7 @@ export const SPOILERS = Object.freeze(['blind', 'outline', 'all'])
 /** How an exit's 变量 condition compares (needs.vars). */
 export const OPS = Object.freeze(['>=', '>', '<=', '<', '=', '!='])
 export const MAX_VARS = 2
-const LIMITS = { sideName: 20, name: 40, intro: 200, summary: 300, title: 40, chapter: 30, what: 400, point: 80, done: 120, style: 200, when: 120, hint: 40, ending: 200 }
+const LIMITS = { volumeName: 30, volumeSummary: 300, sideName: 20, name: 40, intro: 200, summary: 300, title: 40, chapter: 30, what: 400, point: 80, done: 120, style: 200, when: 120, hint: 40, ending: 200 }
 const ID = /^[\w-]{1,40}$/
 
 const str = (value, max) => {
@@ -53,7 +60,7 @@ export function newPlotId(prefix = 's', taken = new Set()) {
   }
 }
 
-function cleanScene(raw, index, taken) {
+function cleanScene(raw, index, taken, volume = '') {
   let id = typeof raw?.id === 'string' && ID.test(raw.id) && !taken.has(raw.id) ? raw.id : newPlotId('s', taken)
   taken.add(id)
   const points = []
@@ -85,7 +92,20 @@ function cleanScene(raw, index, taken) {
     ending,
     // 支线: the side line it is on (cleanPlot keeps it only for one there is); the main line has none.
     ...(typeof raw?.side === 'string' && ID.test(raw.side) ? { side: raw.side } : {}),
+    // 卷: the volume it is in, in a plot split into them.
+    ...(volume ? { volume } : {}),
   }
+}
+
+/** 卷 as kept: [{ id, name, summary }], each id once, at most MAX_VOLUMES. */
+function cleanVolumes(raw) {
+  const out = []
+  for (const item of Array.isArray(raw) ? raw : []) {
+    const id = typeof item?.id === 'string' && ID.test(item.id) ? item.id : ''
+    if (!id || out.length >= MAX_VOLUMES || out.some(volume => volume.id === id)) continue
+    out.push({ id, name: str(item.name, LIMITS.volumeName), summary: str(item.summary, LIMITS.volumeSummary) })
+  }
+  return out
 }
 
 function cleanExit(raw, ids) {
@@ -119,7 +139,25 @@ function cleanVar(raw) {
 export function cleanPlot(raw) {
   if (!raw || typeof raw !== 'object') return null
   const taken = new Set()
-  const scenes = (Array.isArray(raw.scenes) ? raw.scenes : []).slice(0, MAX_SCENES).map((scene, index) => cleanScene(scene, index, taken))
+  // 卷: each volume's scenes together, in the volumes' order, the first MAX_SCENES of each; a scene that names none (or
+  // one not there) is the first volume's. A volume left with no scene goes. A plot with no volumes is as it always was.
+  let volumes = cleanVolumes(raw.volumes)
+  let rawScenes = (Array.isArray(raw.scenes) ? raw.scenes : []).map(scene => ({ scene, volume: '' }))
+  if (volumes.length) {
+    const lists = new Map(volumes.map(volume => [volume.id, []]))
+    for (const { scene } of rawScenes) {
+      const list = lists.get(lists.has(scene?.volume) ? scene.volume : volumes[0].id)
+      if (list.length < MAX_SCENES) list.push(scene)
+    }
+    volumes = volumes.filter(volume => lists.get(volume.id).length)
+    // One volume with no name and no summary says nothing: the plot as one never split.
+    if (volumes.length === 1 && !volumes[0].name && !volumes[0].summary) {
+      rawScenes = lists.get(volumes[0].id).map(scene => ({ scene, volume: '' }))
+      volumes = []
+    } else rawScenes = volumes.flatMap(volume => lists.get(volume.id).map(scene => ({ scene, volume: volume.id })))
+    volumes = volumes.map((volume, index) => ({ ...volume, name: volume.name || `第 ${index + 1} 卷` })) // i18n-ignore: the model reads it in Chinese
+  } else rawScenes = rawScenes.slice(0, MAX_SCENES)
+  const scenes = rawScenes.map(({ scene, volume }, index) => cleanScene(scene, index, taken, volume))
   if (!scenes.length) return null
   const ids = new Set(scenes.map(scene => scene.id))
   // 支线: each with a start among its own scenes, opened by a scene of the main line (or from the first); scenes of a
@@ -151,6 +189,7 @@ export function cleanPlot(raw) {
     // Who wrote it: 'imported' (came with a card from elsewhere: played blind by default), 'own'.
     source: raw.source === 'imported' ? 'imported' : 'own',
     scenes,
+    ...(volumes.length ? { volumes } : {}),
     ...(sides.length ? { sides } : {}),
     updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt : '',
   }
@@ -171,6 +210,127 @@ export function cleanPlots(list) {
 }
 
 export const sceneOf = (plot, id) => plot?.scenes.find(scene => scene.id === id) ?? null
+
+// ─── 卷 ──────────────────────────────────────────────────────────────────────
+// plot.volumes: [{ id, name, summary }], and each scene's `volume`. A plot with none is one volume, id ''.
+
+/** A plot's volumes; one of no name for a plot never split. */
+export const volumesOf = plot => (plot?.volumes?.length ? plot.volumes : [{ id: '', name: '', summary: '' }])
+
+/** The id of the volume a scene (or the scene of that id) is in: '' in a plot never split. */
+export function volumeOf(plot, scene) {
+  if (!plot?.volumes?.length) return ''
+  const found = typeof scene === 'string' ? sceneOf(plot, scene) : scene
+  return plot.volumes.some(volume => volume.id === found?.volume) ? found.volume : plot.volumes[0].id
+}
+
+/** The scenes of volume `volume`, in order. */
+export const scenesIn = (plot, volume) => (plot?.volumes?.length ? plot.scenes.filter(scene => volumeOf(plot, scene) === volume) : plot?.scenes ?? [])
+
+/** Where volume `volume` is come into: its scene that is the plot's start, else the first a scene of another volume leads to, else its first of the main line. */
+export function volumeStart(plot, volume) {
+  const own = scenesIn(plot, volume).filter(scene => !scene.side)
+  const ids = new Set(own.map(scene => scene.id))
+  if (ids.has(plot.start)) return plot.start
+  for (const scene of plot.scenes) {
+    if (ids.has(scene.id)) continue
+    const into = (scene.exits ?? []).find(exit => ids.has(exit.to))
+    if (into) return into.to
+  }
+  return own[0]?.id ?? ''
+}
+
+/**
+ * The scene of volume `volume` a volume after it best follows from: its first ending of the main line that is not a
+ * sad one, else any ending, else its last scene with room for a way on. '' when it has none.
+ */
+export function volumeEnd(plot, volume) {
+  const own = scenesIn(plot, volume).filter(scene => !scene.side)
+  const pick = own.find(scene => scene.ending && scene.ending.kind !== 'sad') ?? own.find(scene => scene.ending) ?? own.findLast(scene => (scene.exits ?? []).length < MAX_EXITS)
+  return pick?.id ?? ''
+}
+
+/**
+ * A way from scene `from` into scene `to` (a volume going on into the next), changed in place on `plot`: an ending
+ * stops being one. → false when `from` has no room for it.
+ */
+export function linkScenes(plot, from, to) {
+  const scene = sceneOf(plot, from)
+  if (!scene || !sceneOf(plot, to) || scene.id === to) return false
+  if (scene.ending) {
+    // What the ending was to play out is still what the scene plays, when it says nothing else of where it stops.
+    if (!scene.done && scene.ending.text) scene.done = str(scene.ending.text, LIMITS.done)
+    scene.ending = null
+    scene.exits = [{ to, when: '', hint: '' }]
+    return true
+  }
+  if (scene.exits.some(exit => exit.to === to)) return true
+  if (scene.exits.length >= MAX_EXITS) return false
+  scene.exits.push({ to, when: '', hint: '' })
+  return true
+}
+
+/**
+ * One volume of `plot` as a plot of its own, for the guide (which writes and changes a volume at a time): its scenes
+ * (their ways into other volumes kept as they are), the side lines that start in it, and `outside`: the scenes of other
+ * volumes its ways may lead to ([{ id, title, volume }]: those they lead to already, and where each other volume starts).
+ */
+export function volumePart(plot, volume) {
+  const scenes = scenesIn(plot, volume)
+  const ids = new Set(scenes.map(scene => scene.id))
+  const sides = (plot.sides ?? []).filter(side => ids.has(side.start))
+  const out = new Set()
+  for (const scene of scenes) for (const exit of scene.exits ?? []) if (!ids.has(exit.to)) out.add(exit.to)
+  for (const other of volumesOf(plot)) if (other.id !== volume) out.add(volumeStart(plot, other.id))
+  const outside = [...out].map(id => sceneOf(plot, id)).filter(Boolean).map(scene => ({ id: scene.id, title: scene.title, volume: volumeOf(plot, scene) }))
+  return {
+    part: { ...plot, start: ids.has(plot.start) ? plot.start : volumeStart(plot, volume), scenes, sides },
+    outside,
+  }
+}
+
+/**
+ * `plot` with volume `volume` written anew from `part` (the guide's answer: { scenes, sides?, volume?: { name, summary } }):
+ * the other volumes as they are. A scene of `part` whose id another volume has gets a new one (its own ways follow).
+ * `fresh`: a volume not in the plot yet, put after the others ({ id, name, summary }), `from` the scene that leads
+ * into it (linkScenes). → the plot cleaned, or null.
+ */
+export function mergeVolume(plot, volume, part, { fresh = null, from = '' } = {}) {
+  const volumes = fresh ? [...volumesOf(plot).map((item, index) => ({ ...item, id: item.id || 'v1', name: item.name || `第 ${index + 1} 卷` })), fresh] : volumesOf(plot) // i18n-ignore: the model reads it in Chinese
+  const first = volumes[0].id
+  // A plot never split, taking its second volume: its scenes are the first's.
+  const others = plot.scenes.filter(scene => fresh || volumeOf(plot, scene) !== volume).map(scene => ({ ...scene, exits: [...(scene.exits ?? [])], volume: plot.volumes?.length ? volumeOf(plot, scene) : first }))
+  const taken = new Set(others.map(scene => scene.id))
+  const renamed = new Map()
+  const raw = (Array.isArray(part?.scenes) ? part.scenes : []).filter(scene => scene && typeof scene === 'object')
+  for (const scene of raw) {
+    const id = typeof scene.id === 'string' ? scene.id : ''
+    if (!ID.test(id) || taken.has(id) || renamed.has(id)) renamed.set(id || scene, newPlotId('s', new Set([...taken, ...renamed.values()])))
+    else taken.add(id)
+  }
+  const idOf = id => renamed.get(id) ?? id
+  const scenes = raw.map(scene => ({
+    ...scene,
+    id: renamed.get(typeof scene.id === 'string' && scene.id ? scene.id : scene) ?? scene.id,
+    exits: (Array.isArray(scene.exits) ? scene.exits : []).map(exit => ({ ...exit, to: idOf(exit?.to) })),
+    volume: fresh?.id ?? volume,
+  }))
+  const own = new Set(scenes.map(scene => scene.id))
+  const sides = [...(plot.sides ?? []).filter(side => !(Array.isArray(part?.sides) ? part.sides : []).some(item => item?.id === side.id)), ...(Array.isArray(part?.sides) ? part.sides : []).map(side => ({ ...side, start: idOf(side?.start), opens: idOf(side?.opens) }))]
+  const said = part?.volume && typeof part.volume === 'object' ? part.volume : null
+  // A new volume: the scene it follows from leads into where it starts.
+  if (fresh && from) {
+    const entry = scenes.find(scene => scene.id === idOf(part?.start) && !scene.side) ?? scenes.find(scene => !scene.side)
+    if (entry) linkScenes({ scenes: [...others, ...scenes] }, from, entry.id)
+  }
+  return cleanPlot({
+    ...plot,
+    start: sceneOf({ scenes: [...others, ...scenes] }, plot.start) ? plot.start : idOf(part?.start),
+    volumes: volumes.length > 1 || volumes[0].id ? volumes.map(item => (said && item.id === (fresh?.id ?? volume) ? { ...item, ...(typeof said.name === 'string' && said.name.trim() ? { name: said.name } : {}), ...(typeof said.summary === 'string' ? { summary: said.summary } : {}) } : item)) : undefined,
+    scenes: [...others, ...scenes],
+    sides: sides.filter(side => !own.has(side?.start) || scenes.some(scene => scene.side === side.id)),
+  })
+}
 
 /**
  * What is wrong with a plot's shape, for the editor and before a story starts on it: { blocking: [...], hints: [...] },
@@ -210,6 +370,10 @@ export function plotProblems(plot) {
   for (const side of plot.sides ?? []) {
     const own = plot.scenes.filter(scene => scene.side === side.id)
     if (own.length > 1 && !own.some(scene => scene.ending)) blocking.push({ kind: 'sideNoEnding', title: side.name, text: `支线「${side.name}」还没有结局` }) // i18n-ignore: the model reads it in Chinese
+  }
+  // 卷: past a volume the turn tells the model only its summary.
+  for (const volume of (plot.volumes ?? []).slice(0, -1)) {
+    if (!volume.summary) hints.push({ kind: 'noVolumeSummary', title: volume.name, text: `「${volume.name}」还没写梗概：演到后面的卷时，模型只靠梗概知道这一卷讲了什么` }) // i18n-ignore: the model reads it in Chinese
   }
   return { blocking, hints }
 }
@@ -512,6 +676,28 @@ const RULES = {
 const clip = (text, max) => (text.length > max ? `${text.slice(0, max)}…` : text)
 const firstLine = text => clip(String(text ?? '').split(/[。！？\n]/)[0] ?? '', 40)
 
+/**
+ * 卷: which volume the story is in and, in a line each, what the volumes before it were (their summaries; the one just
+ * left whole, those further back cut short; one with none written, the scenes of it the story walked). Nothing of the
+ * volumes ahead, and nothing at all for a plot never split: so what a turn is told does not grow with the book.
+ */
+function volumeLines(plot, progress) {
+  const volumes = plot.volumes ?? []
+  if (volumes.length < 2) return []
+  const at = volumes.findIndex(volume => volume.id === volumeOf(plot, progress.at))
+  const now = volumes[at]
+  const lines = [`这本剧本分 ${volumes.length} 卷，现在是第 ${at + 1} 卷「${now.name}」${now.summary ? `：${now.summary}` : ''}`] // i18n-ignore: the model reads it in Chinese
+  if (at > 0) lines.push('前面各卷（已经演过，不要重演，记得接上）：') // i18n-ignore: the model reads it in Chinese
+  volumes.slice(0, at).forEach((volume, index) => {
+    const walked = progress.seen.map(id => sceneOf(plot, id)).filter(scene => scene && !scene.side && volumeOf(plot, scene) === volume.id).map(scene => scene.title)
+    const told = volume.summary
+      ? index === at - 1 ? volume.summary : clip(volume.summary, 100)
+      : walked.length ? `走过 ${clip(walked.slice(-6).join(' → '), 100)}` : '' // i18n-ignore: the model reads it in Chinese
+    lines.push(`第 ${index + 1} 卷「${volume.name}」${told ? `：${told}` : ''}`) // i18n-ignore: the model reads it in Chinese
+  })
+  return lines
+}
+
 /** 主动推进: what this one turn plays. */
 function pushLine(scene, push, ticked, ways) {
   const own = '玩家的行动照样写，顺着它引出来，不要替玩家做决定。' // i18n-ignore: the model reads it in Chinese
@@ -545,6 +731,7 @@ export function plotBlock(plot, progress, { tightness = plot.tightness, state = 
   const told = PACES[going] ?? (going === 0 && !push && !late ? STEADY : null)
   const lines = ['这是这段故事要照着走的剧本，玩家看不到；只管这一轮，之前消息里的剧本都作废，以这里为准。'] // i18n-ignore: the model reads it in Chinese
   if (plot.summary) lines.push(`故事总览：${plot.summary}`) // i18n-ignore: the model reads it in Chinese
+  lines.push(...volumeLines(plot, progress))
   const walked = progress.seen.map(id => sceneOf(plot, id)?.title).filter(Boolean)
   if (walked.length) lines.push(`已经走过：${walked.length > 8 ? `（之前还有 ${walked.length - 8} 幕）→ ` : ''}${walked.slice(-8).join(' → ')}`) // i18n-ignore: the model reads it in Chinese
   lines.push('', `当前这一幕：「${scene.title}」${scene.chapter ? `（${scene.chapter}）` : ''}`) // i18n-ignore: the model reads it in Chinese
@@ -641,7 +828,7 @@ export function shown(scene, spoiler, progress) {
 }
 
 // ─── The guide's changes to a plot, one by one (让向导改) ──────────────────────
-const INFO = ['name', 'intro', 'summary', 'tightness', 'start', 'sides']
+const INFO = ['name', 'intro', 'summary', 'tightness', 'start', 'sides', 'volumes']
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b)
 
 /**

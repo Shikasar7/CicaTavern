@@ -91,6 +91,10 @@ html[data-look="ink"] .vn-sign .time-box { padding: 2px 12px; background: var(--
 html[data-look="ink"] .vn-sign .time-box-icon, html[data-look="ink"] .vn-sign .time-box-dot { color: var(--bone-soft); }
 html[data-look="ink"] .vn-hud { padding: 6px 14px 8px 12px; border-left: 0; background: var(--ink-page); box-shadow: 1px 2px 4px rgb(40 30 10 / .25); color: var(--ink); font: 15px/1.5 var(--look-kai); text-shadow: none; }
 html[data-look="ink"] .vn-hud-label { color: var(--bone-soft); }
+html[data-look="ink"] .vn-hud-wrap { --hud-type: 15px; }
+/* 接着写: the name is at the head of the line, so nobody's seal stands at the left. */
+html[data-look="ink"] .vn.vn-flowing .vn-box { padding-left: 80px; padding-right: 64px; background: linear-gradient(90deg, transparent, rgb(var(--deep-c) / .94) 7%, rgb(var(--deep-c) / .94) 93%, transparent); }
+html[data-look="ink"] .vn-line-name { font: 400 1.05em/1 var(--look-brush); color: color-mix(in srgb, var(--cinnabar) 82%, var(--ink)); }
 html[data-look="ink"] .vn-hud-bar { height: 11px; background: none; }
 html[data-look="ink"] .vn-hud-bar i { background: var(--ink-jade, none) left center / 180px 100% no-repeat; }
 html[data-look="ink"] .vn-hud-row:nth-child(2) .vn-hud-bar i { background-image: var(--ink-blue, none); }
@@ -370,6 +374,12 @@ html[data-look="console"] .vn-sign .time-box { padding: 1px 12px; border: 3px so
 html[data-look="console"] .vn-sign .time-box-icon, html[data-look="console"] .vn-sign .time-box-dot { color: var(--bone-soft); }
 html[data-look="console"] .vn-hud { padding: 6px 14px 9px; border: 5px solid #fff; border-radius: 9px; background: var(--win); box-shadow: var(--frame); color: #fff; font: 700 14px/1.55 var(--ui); text-shadow: none; }
 html[data-look="console"] .vn-hud-label { color: var(--bone-soft); letter-spacing: 0; }
+html[data-look="console"] .vn-hud-wrap { --hud-type: 14px; }
+/* A box of a set height, or filled line after line: the buttons keep their row at its foot, the words scroll above it. */
+html[data-look="console"] .vn:is(.vn-tall, .vn-flowing) .vn-box { padding-bottom: 46px; }
+html[data-look="console"] .vn:is(.vn-tall, .vn-flowing) .vn-box:has(.vn-end:not([hidden])) { padding-bottom: 82px; }
+html[data-look="console"] .vn:is(.vn-tall, .vn-flowing) .vn-box .vn-text { padding-bottom: 0; }
+html[data-look="console"] .vn-line-name { color: var(--hit); }
 html[data-look="console"] .vn-hud-bar { height: 11px; border: 2px solid #fff; border-radius: 2px; background: var(--win-deep); }
 html[data-look="console"] .vn-hud-bar i { background: repeating-linear-gradient(90deg, var(--life) 0 7px, transparent 7px 9px); transition: width .4s steps(6); }
 html[data-look="console"] .vn-hud-row:nth-child(2) .vn-hud-bar i { background: repeating-linear-gradient(90deg, var(--mana) 0 7px, transparent 7px 9px); }
@@ -565,6 +575,7 @@ html[data-look="console"] .roll-hint { margin-top: 10px; color: #fff; text-shado
   html[data-look="console"] .vn-box.faced .vn-end { left: 100px; }
   html[data-look="console"] .vn-controls .vn-btn { padding: 0 7px; border-width: 2px; font-size: 12px; }
   html[data-look="console"] .vn-hud { border-width: 4px; font-size: 12px; }
+  html[data-look="console"] .vn-hud-wrap { --hud-type: 12px; }
   html[data-look="console"] .vn-menu { width: calc(100% - 20px); padding: 28px 10px 10px; border-width: 4px; }
   html[data-look="console"] .vn-menu.brief .vn-choice { padding: 6px 8px 6px 28px; font-size: var(--vn-choice-size, 14.5px); }
   html[data-look="console"] .vn-choice:hover:not(:disabled)::before { left: 7px; font-size: 13px; }
@@ -647,7 +658,7 @@ html[data-look="bold"] .vn:not(.has-picture) .look-wash { opacity: 1; }
 html[data-look="bold"] .vn-actor img, html[data-look="bold"] .vn-actor .vn-live { filter: var(--dim) drop-shadow(13px 9px 0 rgb(var(--deep-c) / .55)); }
 /* Everything framed the same way. */
 html[data-look="bold"] :is(.vn-box, .vn-hud, .vn-menu-list, .vn-pop, .game-bag, .vn-wait, .battle-self, .battle-panel.choose, .battle-panel.skill, .battle-panel.item, .battle-panel.target, .roll-calc, .battle-ledger), html[data-look="bold"] .stage.vn-on.vn-compose .composer { border: 3px solid var(--gold); border-radius: 0; background: var(--paper); color: var(--bone); box-shadow: var(--window); backdrop-filter: none; -webkit-backdrop-filter: none; }
-html[data-look="bold"] .vn-box { width: calc(100% - 68px); max-width: 1240px; max-height: none; min-height: 142px; overflow: visible; padding: 20px 26px 12px; font: 500 calc(21px * var(--story-scale))/1.6 var(--ui); animation: bold-enter-box .6s var(--out) both; }
+html[data-look="bold"] .vn-box { width: calc(100% - 68px); max-width: 1240px; --box-cap: min(46%, 330px); max-height: none; min-height: 142px; overflow: visible; padding: 20px 26px 12px; font: 500 calc(21px * var(--story-scale))/1.6 var(--ui); animation: bold-enter-box .6s var(--out) both; }
 @keyframes bold-enter-box { from { opacity: 0; transform: translateX(calc(-50% - 70px)) skewX(-8deg); } }
 html[data-look="bold"] .vn-box .vn-text { max-height: min(30vh, 200px); overflow-y: auto; color: var(--bone); }
 html[data-look="bold"] .vn-box[data-kind="dialogue"] .vn-text .q { color: var(--bone); }
@@ -664,6 +675,8 @@ html[data-look="bold"] .vn-sign .time-box { padding: 0 12px; background: var(--p
 html[data-look="bold"] .vn-sign .time-box-icon, html[data-look="bold"] .vn-sign .time-box-dot { color: var(--gold); }
 html[data-look="bold"] .vn-hud { padding: 6px 14px 9px; font: 500 14px/1.5 var(--ui); text-shadow: none; }
 html[data-look="bold"] .vn-hud-label { color: var(--gold); letter-spacing: 0; font-weight: 800; }
+html[data-look="bold"] .vn-hud-wrap { --hud-type: 14px; }
+html[data-look="bold"] .vn-line-name { color: var(--gold); font-weight: 800; }
 html[data-look="bold"] .vn-hud-value { font: 400 21px/1.1 var(--look-display); }
 html[data-look="bold"] .vn-hud-bar { height: 8px; background: rgb(255 255 255 / .16); transform: skewX(-24deg); }
 html[data-look="bold"] .vn-hud-bar i { background: var(--gold); }
@@ -867,7 +880,8 @@ html[data-look="bold"] .fx-name { display: none; }
 .look-sweep.out .two { animation: bold-out .55s var(--both) both; }
 @keyframes bold-in { from { transform: translateX(-101%); } to { transform: none; } }
 @keyframes bold-out { from { transform: none; } to { transform: translateX(101%); } }
-.look-sweep-word { position: absolute; left: 50%; top: 50%; z-index: 10; display: flex; font: 400 clamp(64px, 20vh, 150px)/1.14 var(--look-display); white-space: nowrap; transform: translate(-50%, -50%) rotate(-3deg); pointer-events: none; }
+/* As high as the screen allows, and never wider than it: on a tall phone three letters at 20vh were cut off (--letters, set by sweep). */
+.look-sweep-word { position: absolute; left: 50%; top: 50%; z-index: 10; display: flex; font: 400 min(clamp(64px, 20vh, 150px), calc((92vw - var(--letters, 3) * 4px) / (var(--letters, 3) * 1.2)))/1.14 var(--look-display); white-space: nowrap; transform: translate(-50%, -50%) rotate(-3deg); pointer-events: none; }
 .look-sweep-word .look-letter { display: inline-block; margin-right: 4px; padding: 0 .1em; background: var(--gold); color: var(--paper); transform: rotate(var(--r)); animation: bold-letter .55s var(--out) both; animation-delay: calc(var(--i) * 55ms); }
 .look-sweep-word .look-letter:nth-child(even) { background: var(--look-hot); color: #fff; }
 /* How it ended: the figure on the right, the word cut out, the tally in a window. */
@@ -1037,7 +1051,8 @@ html[data-look="bold"] .roll-hint { position: absolute; left: 44px; bottom: 30px
   .look-rays { animation: none; }
 }
 @media (max-height: 520px) and (orientation: landscape) {
-  html[data-look] .vn-box { width: min(62%, 720px); animation: none; }
+  html[data-look] .vn-box { animation: none; }
+  html[data-look] .stage.vn-aside .vn-box { width: min(62%, 720px); }
   html[data-look="bold"] .vn-menu, html[data-look="console"] .vn-menu { animation: none; }
   html[data-look="ink"] .vn-box { padding-left: 62px; }
   html[data-look="bold"] .vn-actors[data-count="1"], html[data-look="bold"] .vn.choosing .vn-actors { --stage-x: 0%; }
@@ -1284,3 +1299,376 @@ html[data-look="bold"] .battle-float.hurt.edge-weak { color: var(--bone-soft); f
   html[data-look="console"] .battle-float.hurt.edge-strong { font-size: 54px; }
 }
 @media (prefers-reduced-motion: reduce) { .foe-edge, .foe-edge::before { animation: none !important; } }
+
+/* ─── 琉璃 (glass): dark clear panes over the scene, black, white and grey only, so the pictures keep the colour. The same in the light
+   and in the dark: what it lies on is a picture either way. The name is a line of the text box itself, without a plate; what is chosen
+   turns white. How liquid (液态感, --liquid) goes for these too. --v-clear is its fourth power: up to the usual 60% the tint (--v-a) stays
+   .74 or more, which gives the small words 4.5 over a white picture; past that it thins fast, to next to nothing at 100%, and the words
+   get a shadow of their own, the rim more light, the foot of the scene more shade (--v-text, --v-rim, .vn-tint). ─── */
+html[data-look="glass"] {
+  --v-solid: 0; --v-veil: blur(14px); --v-rgb: 26 27 31; --v-l: var(--liquid, .6); --v-clear: calc(var(--v-l) * var(--v-l) * var(--v-l) * var(--v-l)); --v-a: calc(.84 - .74 * var(--v-clear)); --v-thick: calc(.9 - .5 * var(--v-clear));
+  --v-filter: blur(calc(28px - 10px * var(--v-l) - 14px * var(--v-clear))) saturate(calc(125% + 60% * var(--v-l))) brightness(calc(1 + .06 * var(--v-clear)));
+  --v-text: 0 0 2px rgb(0 0 0 / calc(.75 * var(--v-clear))), 0 1px 4px rgb(0 0 0 / calc(.6 * var(--v-clear))), 0 0 16px rgb(0 0 0 / calc(.5 * var(--v-clear)));
+  --v-rim: inset 0 1px 0 rgb(255 255 255 / calc(.16 + .2 * var(--v-l))), inset 0 0 0 1px rgb(255 255 255 / calc(.06 + .06 * var(--v-l))), inset 8px 10px 18px -13px rgb(255 255 255 / calc(.6 * var(--v-l))), inset -8px -10px 20px -13px rgb(255 255 255 / calc(.34 * var(--v-l))),
+    inset 1.5px 1.5px 1px -.5px rgb(255 255 255 / calc(.75 * var(--v-clear))), inset -1.5px -1.5px 1px -.5px rgb(255 255 255 / calc(.5 * var(--v-clear))), inset 0 0 14px rgb(255 255 255 / calc(.08 * var(--v-clear))); --v-shadow: 0 1px 2px rgb(0 0 0 / .22), 0 14px 40px rgb(0 0 0 / .28); --v-shadow-sm: 0 1px 2px rgb(0 0 0 / .24), 0 2px 6px rgb(0 0 0 / .2);
+  --v-hot: #f2f2f6; --v-hot-ink: #1d1d1f; --v-hot-muted: #55555a; --v-fill: rgb(255 255 255 / .12); --v-fill-2: rgb(255 255 255 / .2); --v-hair: rgb(255 255 255 / .16);
+  --paper: #141417; --paper-raised: #1c1c20; --paper-surface: #242428; --paper-glow: #1e1e22; --deep: #0c0c0e;
+  --gold: #f5f5f7; --gold-hi: #ffffff; --gold-soft: #dfdfe3; --bone: #f5f5f7; --bone-soft: #d0d0d6; --bone-faint: #b4b4bc;
+  --cinnabar: #ff9a8f; --cinnabar-soft: #ffb3aa; --malachite: #f5f5f7; --azurite: #c9c9d0;
+  --bone-c: 245 245 247; --gold-c: 245 245 247; --night-c: 26 27 31; --deep-c: 12 12 14; --shade-c: 12 12 14; --halo-c: 0 0 0;
+  --grade: transparent; --rule: rgb(255 255 255 / .16); --battle-filter: brightness(.86) saturate(1.02);
+}
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) { html[data-look="glass"] { --v-solid: 1; --v-a: 1; --v-filter: none; --v-veil: none; } }
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) { html[data-look="glass"] { --v-solid: 1; --v-a: 1; --v-filter: none; --v-veil: none; } }
+html[data-look="glass"] :is(.vn, .battle, .roll-layer, .game-bag, .vn-saves, .stage.vn-on .composer) {
+  --bg: #141417; --pane: #1c1c20; --surface: #26262a; --raised: #1e1e22; --ink: #f5f5f7; --muted: color-mix(in srgb, #fff calc(70% * var(--v-clear)), #cfcfd5); --faint: color-mix(in srgb, #fff calc(60% * var(--v-clear)), #bcbcc4); --line: rgb(255 255 255 / .22); --line-soft: rgb(255 255 255 / .12);
+  --accent: #f5f5f7; --accent-ink: #1d1d1f; --accent-soft: rgb(255 255 255 / .12); --accent-fill: #f5f5f7; --accent-on-fill: #1d1d1f; --lamp: #f5f5f7; --ok: #8bd8ae; --warn: #f0c777; --bad: #ff9a8f;
+  --fill: var(--v-fill); --fill-2: var(--v-fill-2); --fill-3: rgb(255 255 255 / .3); --hair: var(--v-hair); --vn-outline: transparent; --vn-narration: #dcdce1; --vn-dialogue: #f5f5f7; color-scheme: dark;
+}
+html[data-look="glass"] :is(.vn-box, .vn-hud, .vn-sign .time-box, .vn-controls, .vn-choice, .vn-menu-own, .vn-wait, .vn-scene-chip:not([hidden])) {
+  border: 0; background: rgb(var(--v-rgb) / var(--v-a)); -webkit-backdrop-filter: var(--v-filter); backdrop-filter: var(--v-filter); box-shadow: var(--v-rim), var(--v-shadow); text-shadow: var(--v-text);
+}
+/* The foot of the scene a shade darker, for the box to stand on. */
+html[data-look="glass"] .vn-tint::before { content: ""; position: absolute; inset: 0; background: linear-gradient(rgb(8 9 14 / .22), transparent 22%, transparent 55%, rgb(8 9 14 / calc(.5 + .14 * var(--v-clear)))); }
+
+/* The text box: one line for who speaks and what can be done, then the words, their left edges in line. The words scroll, not the box. */
+html[data-look="glass"] .vn-box {
+  bottom: 28px; display: grid; grid-template: "name ops" auto "text text" minmax(0, 1fr) "end end" auto / minmax(0, 1fr) auto; align-items: center;
+  width: min(1080px, calc(100% - 64px)); min-height: 170px; --box-cap: min(46%, 320px); overflow: visible; padding: 16px 40px 24px; border-radius: 30px;
+  font: calc(20px * var(--story-scale))/calc(1.85 * var(--story-leading)) var(--story-font); letter-spacing: .3px; color: var(--ink);
+}
+html[data-look="glass"] .vn-name, html[data-look="glass"] .vn-name[data-who] {
+  grid-area: name; justify-self: start; max-width: 100%; margin: 0; padding: 0; border-radius: 0; background: none; color: #fff;
+  font: 600 19px/1.6 var(--serif); letter-spacing: 1.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+html[data-look="glass"] .vn-name[data-who="player"] { color: var(--muted); }
+html[data-look="glass"] .vn-box .vn-text { grid-area: text; align-self: start; max-height: 100%; min-height: 0; margin-top: 2px; overflow-y: auto; overscroll-behavior: contain; }
+html[data-look="glass"] .vn-box[data-kind="dialogue"] .vn-text { color: var(--ink); }
+html[data-look="glass"] .vn-box[data-kind="dialogue"] .vn-text .q { color: inherit; }
+/* Half a letter out to the left: the empty half of a full-width quote mark. Padded back, so the scrolling box does not cut it. */
+html[data-look="glass"] .vn-box .vn-text { margin-left: -.5em; padding-left: .5em; }
+html[data-look="glass"] .vn-box .vn-text.hang > p:first-child { text-indent: -.5em; }
+html[data-look="glass"] .vn-box .vn-line.hang:not(.named) > p:first-child { text-indent: -.5em; }
+html[data-look="glass"] .vn-box .vn-line .q { color: inherit; }
+html[data-look="glass"] .vn-line-name { color: #fff; letter-spacing: .06em; }
+html[data-look="glass"] .vn-line-name[data-who="player"] { color: var(--muted); }
+html[data-look="glass"] .vn-end { grid-area: end; margin-top: 6px; }
+html[data-look="glass"] .vn-end .vn-btn { border: 0; background: var(--v-fill); -webkit-backdrop-filter: none; backdrop-filter: none; }
+html[data-look="glass"] .vn-end .vn-btn:hover:not(:disabled) { background: var(--v-fill-2); }
+html[data-look="glass"] .vn-turn-hint { color: var(--muted); letter-spacing: .04em; animation: none; }
+html[data-look="glass"] .vn-voice { top: -26px; right: 30px; }
+html[data-look="glass"] .vn-next { right: 22px; bottom: 14px; width: 17px; height: 17px; }
+html[data-look="glass"] .vn-next:not(.wait):not(.end)::after { content: ""; display: block; width: 17px; height: 17px; background: var(--muted); -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none' stroke='%23000' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m5 8 5 5 5-5'/%3E%3C/svg%3E") center / contain no-repeat; mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none' stroke='%23000' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m5 8 5 5 5-5'/%3E%3C/svg%3E") center / contain no-repeat; }
+html[data-look="glass"] .vn-next.wait { color: var(--muted); font-size: 16px; line-height: 1; }
+
+html[data-look="glass"] .vn-quickbar { position: static; grid-area: ops; flex-wrap: nowrap; gap: 2px; margin: 0 -12px 0 18px; padding: 0; }
+html[data-look="glass"] .vn-quickbar .vn-btn { display: inline-flex; align-items: center; gap: 5px; padding: 6px 10px; border-radius: 999px; font: 12.5px/1.5 var(--ui); letter-spacing: 0; }
+html[data-look="glass"] .vn-quickbar .vn-btn[hidden] { display: none; }
+html[data-look="glass"] .vn-quickbar .vn-btn.vn-quick-more { display: none; }
+html[data-look="glass"] .vn-quickbar .vn-btn::before { content: ""; flex: none; width: 15px; height: 15px; background: currentColor; -webkit-mask: var(--icon) center / contain no-repeat; mask: var(--icon) center / contain no-repeat; }
+html[data-look="glass"] .vn-btn[data-op="contents"] { --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none' stroke='%23000' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M10 5.5C8.3 4.3 6 3.8 3.5 4v11c2.5-.2 4.8.3 6.5 1.5 1.7-1.2 4-1.7 6.5-1.5V4c-2.5-.2-4.8.3-6.5 1.5ZM10 5.5v11'/%3E%3C/svg%3E"); }
+html[data-look="glass"] .vn-btn[data-op="menu"] { --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none' stroke='%23000' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 4h5v5H4zM11 4h5v5h-5zM4 11h5v5H4zM11 11h5v5h-5z'/%3E%3C/svg%3E"); }
+html[data-look="glass"] .vn-btn[data-op="log"] { --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none' stroke='%23000' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M8 5.5h8.5M8 10h8.5M8 14.5h8.5M4 5.5h.01M4 10h.01M4 14.5h.01'/%3E%3C/svg%3E"); }
+html[data-look="glass"] .vn-btn[data-op="page"] { --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none' stroke='%23000' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 3.5h10v13H5zM7.5 7h5M7.5 10h5M7.5 13h3'/%3E%3C/svg%3E"); }
+html[data-look="glass"] .vn-btn[data-op="auto"] { --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none' stroke='%23000' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6.5 4.5v11l9-5.5Z'/%3E%3C/svg%3E"); }
+html[data-look="glass"] .vn-btn[data-op="skip"] { --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none' stroke='%23000' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3.5 5.5v9l6.5-4.5ZM10.5 5.5v9l6.5-4.5Z'/%3E%3C/svg%3E"); }
+html[data-look="glass"] .vn-btn[data-op="fast"] { --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none' stroke='%23000' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 5v10l8-5ZM15.5 5v10'/%3E%3C/svg%3E"); }
+html[data-look="glass"] .vn-btn[data-op="save"] { --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none' stroke='%23000' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5.5 3.5h9v13L10 13l-4.5 3.5Z'/%3E%3C/svg%3E"); }
+html[data-look="glass"] .vn-btn[data-op="load"] { --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none' stroke='%23000' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 6h4.5l1.5 2h8v8H3zM10 10v4m-2-2 2 2 2-2'/%3E%3C/svg%3E"); }
+html[data-look="glass"] .vn-btn[data-op="more"] { --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none' stroke='%23000' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 6h12M4 10h12M4 14h12'/%3E%3C/svg%3E"); }
+html[data-look="glass"] .vn-quickbar .vn-btn:hover:not(:disabled) { color: var(--ink); background: var(--v-fill); }
+html[data-look="glass"] .vn-quickbar .vn-btn.on { color: #fff; background: var(--v-fill-2); }
+html[data-look="glass"] .vn-quickbar .vn-fast.idle { opacity: .82; }
+
+/* 名字: a column of its own, the buttons at the foot; or over the box, on the picture. */
+html[data-look="glass"][data-look-name="side"] .vn-box:has(> .vn-name:not([hidden])) { grid-template: "name text" minmax(0, 1fr) "name end" auto "name ops" auto / minmax(72px, 130px) minmax(0, 1fr); padding: 24px 40px 12px; }
+html[data-look="glass"][data-look-name="side"] .vn-name { align-self: start; font-size: 19px; line-height: calc(37px * var(--story-scale) * var(--story-leading)); }
+html[data-look="glass"][data-look-name="side"] .vn-box:has(> .vn-name:not([hidden])) :is(.vn-text, .vn-end) { margin-left: 0; padding-left: 28px; }
+html[data-look="glass"][data-look-name="side"] .vn-box:has(> .vn-name:not([hidden])) .vn-text { align-self: stretch; border-left: 1px solid var(--v-hair); }
+html[data-look="glass"][data-look-name="side"] .vn-box:has(> .vn-name:not([hidden])) .vn-quickbar { justify-content: flex-end; margin-top: 8px; }
+html[data-look="glass"][data-look-name="out"] .vn-name { grid-area: auto; position: absolute; left: 40px; bottom: calc(100% + 6px); max-width: 60%; font-size: 23px; letter-spacing: 2px; overflow: visible; padding: 0 4px; text-shadow: 0 0 2px rgb(0 0 0 / .85), 0 0 5px rgb(0 0 0 / .8), 0 0 12px rgb(0 0 0 / .7), 0 1px 24px rgb(0 0 0 / .6); }
+html[data-look="glass"][data-look-name="out"] .vn-name[data-who="player"] { color: #fff; }
+
+/* Top left: where and when, then the numbers, their bars thin and white. Top right: the switches and menus in one capsule. */
+html[data-look="glass"] .vn-corner { left: 24px; gap: 10px; }
+/* Room beside the controls: both corners start at the same height. */
+html[data-look="glass"] .vn { container: vn / inline-size; }
+@container vn (min-width: 860px) { html[data-look="glass"] .vn-corner { top: 24px; max-width: calc(100% - 500px); } }
+html[data-look="glass"] .vn-sign .time-box { min-height: 38px; align-items: center; padding: 7px 18px; border-radius: 22px; color: var(--ink); font: 13px/1.6 var(--ui); letter-spacing: 0; }
+html[data-look="glass"] .vn-cg-row .vn-btn { background: rgb(var(--v-rgb) / var(--v-a)); box-shadow: var(--v-rim); text-shadow: var(--v-text); -webkit-backdrop-filter: var(--v-filter); backdrop-filter: var(--v-filter); }
+html[data-look="glass"] .vn-hud { gap: 9px; min-width: 200px; max-width: min(260px, calc(62vw / var(--page-zoom))); padding: 13px 18px 15px; border-radius: 22px; font: 12.5px/1.5 var(--ui); color: var(--ink); }
+html[data-look="glass"] .vn-hud-wrap { --hud-type: 12.5px; --hud-wide: 260px; }
+html[data-look="glass"] .vn-hud-wrap:is([data-layout="row"], [data-layout="mini"]) .vn-hud { max-width: none; }
+html[data-look="glass"] .vn-corner-right { right: 24px; }
+html[data-look="glass"] .vn-hud-open { width: 38px; height: 38px; border: 0; background: rgb(var(--v-rgb) / var(--v-a)); -webkit-backdrop-filter: var(--v-filter); backdrop-filter: var(--v-filter); box-shadow: var(--v-rim), var(--v-shadow-sm); }
+html[data-look="glass"] .vn-hud-fold { border: 0; background: rgb(62 63 70); box-shadow: var(--v-shadow-sm); }
+html[data-look="glass"] .vn-hud-label { color: var(--muted); letter-spacing: 0; }
+html[data-look="glass"] .vn-hud-bar { height: 4px; border-radius: 4px; background: var(--v-fill-2); }
+html[data-look="glass"] .vn-hud-bar i, html[data-look="glass"] .vn-hud-row:nth-child(2) .vn-hud-bar i { border-radius: 4px; background: #fff; }
+html[data-look="glass"] .vn-hud-value { font-weight: 550; }
+html[data-look="glass"] .vn-controls { top: 24px; right: 24px; gap: 2px; max-width: calc(100% - 48px); padding: 4px; border-radius: 22px; }
+html[data-look="glass"] .vn-controls .vn-btn { padding: 5px 11px; border: 0; background: none; color: var(--ink); font-weight: 400; -webkit-backdrop-filter: none; backdrop-filter: none; }
+html[data-look="glass"] .vn-controls .vn-btn:hover:not(:disabled), html[data-look="glass"] .vn-controls .vn-btn.open { background: var(--v-fill); }
+html[data-look="glass"] .vn-controls .vn-btn.on { background: var(--v-fill-2); color: #fff; }
+html[data-look="glass"] .vn-controls .vn-split > .vn-btn:first-child { padding-right: 4px; }
+html[data-look="glass"] .vn-controls .vn-more { margin: 0; padding: 5px 8px 5px 3px; }
+html[data-look="glass"] .vn-quick { gap: 2px; margin: 0; padding: 0 4px 0 0; border-right: 1px solid var(--v-hair); }
+html[data-look="glass"] .vn-note { border: 0; border-radius: 999px; padding: 7px 18px; background: rgb(var(--v-rgb) / max(.86, var(--v-solid))); box-shadow: var(--v-rim); text-shadow: none; font: 500 14px/1.5 var(--ui); letter-spacing: 0; }
+
+/* The choices: pills one under another on the right, nothing behind them; the one in hand turns white. */
+html[data-look="glass"] .vn.choosing .vn-bg { filter: brightness(.82); }
+@media (min-width: 900px) { html[data-look="glass"] .vn.choosing .vn-actors[data-count="1"] { --stage-x: -13%; } }
+/* It scrolls, so it cuts what reaches past it: a small shadow for what it holds, and padding enough for that. */
+html[data-look="glass"] :is(.vn-choice, .vn-menu-own, .vn-menu .encounter) { box-shadow: var(--v-rim), var(--v-shadow-sm); }
+html[data-look="glass"] .vn-menu { left: auto; right: 34px; width: min(452px, 46%); padding: 10px; border: 0; border-radius: 0; background: none; box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none; transform: none; animation-name: vn-menu-rise; }
+/* Its title is at the foot of the text box (vn.js menuNote), except where that row is hidden. */
+html[data-look="glass"] .vn-menu-head { position: absolute; top: 0; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+@media (max-width: 560px), (max-height: 520px) and (orientation: landscape) {
+  html[data-look="glass"] .vn-menu .vn-menu-head.vn-menu-info { display: flex; position: static; width: auto; height: auto; overflow: visible; clip-path: none; flex: none; flex-wrap: wrap; gap: 4px 12px; padding: 8px 14px; border-radius: 18px; background: rgb(var(--v-rgb) / max(.8, var(--v-solid))); overflow-wrap: anywhere; }
+}
+html[data-look="glass"] .vn-menu-note { display: inline; margin-right: auto; color: var(--muted); font-size: 12.5px; }
+html[data-look="glass"] .vn-end .vn-turn-hint:has(+ .vn-menu-note) { margin-right: 4px; }
+html[data-look="glass"] .vn-menu-list { gap: 10px; }
+html[data-look="glass"] .vn-choice { gap: 4px 14px; min-height: 48px; padding: 10px 20px; border-radius: 24px; color: var(--ink); font-size: 15.5px; }
+html[data-look="glass"] .vn-choice-n { width: 12px; height: auto; border-radius: 0; background: none; color: var(--muted); font: 500 13px var(--ui); }
+html[data-look="glass"] .vn-choice:is(:hover, :active):not(:disabled), html[data-look="glass"] .vn-choice:focus-visible { background: var(--v-hot); color: var(--v-hot-ink); text-shadow: none; transform: none; box-shadow: var(--v-shadow-sm); outline: none; }
+html[data-look="glass"] .vn-choice:is(:hover:not(:disabled), :active:not(:disabled), :focus-visible) :is(.vn-choice-n, .choice-risk) { color: var(--v-hot-muted); }
+html[data-look="glass"] .vn-choice-edit { width: 44px; border: 0; border-radius: 24px; background: rgb(var(--v-rgb) / max(var(--v-thick), var(--v-solid))); color: var(--muted); }
+html[data-look="glass"] .vn-choice-edit { font-size: 0; }
+html[data-look="glass"] .vn-choice-edit::before, html[data-look="glass"] .vn-pencil { content: ""; display: inline-block; width: 16px; height: 16px; background: currentColor; -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none' stroke='%23000' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 16l.8-3.6L13.2 4a1.7 1.7 0 0 1 2.4 2.4L7.4 14.9ZM11.8 5.5l2.5 2.5'/%3E%3C/svg%3E") center / contain no-repeat; mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none' stroke='%23000' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 16l.8-3.6L13.2 4a1.7 1.7 0 0 1 2.4 2.4L7.4 14.9ZM11.8 5.5l2.5 2.5'/%3E%3C/svg%3E") center / contain no-repeat; }
+html[data-look="glass"] .vn-pencil { margin-right: 7px; overflow: hidden; font-size: 0; line-height: 0; vertical-align: -3px; }
+html[data-look="glass"] .vn-choice-edit:hover:not(:disabled) { background: var(--v-hot); color: var(--v-hot-ink); }
+html[data-look="glass"] .vn-menu-own { flex: 1; min-height: 44px; padding: 8px 20px; border-radius: 24px; color: var(--muted); font-size: 14px; text-align: left; }
+html[data-look="glass"] .vn-menu-own:hover { background: var(--v-hot); color: var(--v-hot-ink); text-shadow: none; }
+html[data-look="glass"] .vn-menu-foot .vn-btn { min-height: 44px; padding: 4px 16px; border: 0; background: rgb(var(--v-rgb) / max(var(--v-thick), var(--v-solid))); -webkit-backdrop-filter: none; backdrop-filter: none; color: var(--muted); }
+
+/* What opens over the picture, and over the glass on it: a solid sheet. */
+html[data-look="glass"] .vn-log-body b[data-who="cast"] { color: hsl(var(--who) 62% 78%); }
+html[data-look="glass"] .vn-log-divider { background: rgb(var(--v-rgb)); }
+html[data-look="glass"] :is(.vn-pop, .vn-log, .vn-panel) { border: 0; border-radius: 22px; background: rgb(var(--v-rgb)); box-shadow: var(--v-rim), var(--v-shadow); }
+html[data-look="glass"] .vn-pop .seg button[aria-pressed="true"], html[data-look="glass"] .vn-log .seg button[aria-pressed="true"] { background: var(--v-fill-2); color: #fff; }
+html[data-look="glass"] .vn-look-card { border-radius: 16px; border-color: transparent; background: var(--v-fill); }
+html[data-look="glass"] .vn-look-card[aria-pressed="true"] { background: var(--v-hot); color: var(--v-hot-ink); }
+html[data-look="glass"] .vn-look-card[aria-pressed="true"] small { color: var(--v-hot-muted); }
+html[data-look="glass"] .stage.vn-on.vn-compose .composer { border: 0; border-radius: 26px; background: rgb(var(--v-rgb) / max(var(--v-thick), var(--v-solid))); -webkit-backdrop-filter: var(--v-filter); backdrop-filter: var(--v-filter); box-shadow: var(--v-rim), var(--v-shadow); }
+html[data-look="glass"] .stage.vn-on.vn-compose .composer .composer-box { -webkit-backdrop-filter: none; backdrop-filter: none; background: none; box-shadow: none; }
+
+@media (max-width: 560px) {
+  html[data-look="glass"] .vn-box { bottom: 14px; width: calc(100% - 24px); min-height: 0; --box-cap: 46%; padding: 6px 22px 18px; border-radius: 28px; font-size: calc(17px * var(--story-scale)); line-height: calc(1.8 * var(--story-leading)); }
+  html[data-look="glass"] .vn.choosing .vn-box { --box-cap: min(40%, 250px); }
+  /* One row at the foot: the word that it is the player's move, and the turn's tools. */
+  html[data-look="glass"] .vn-menu-note { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  html[data-look="glass"] .vn-end { gap: 6px; }
+  html[data-look="glass"] .vn-end .vn-turn-hint:has(+ .vn-menu-note) { margin-right: auto; }
+  html[data-look="glass"] .vn-name { font-size: 18px; }
+  /* Icons only, a finger wide each; what does not fit is behind ⋯ (vn.js). The words stay for a screen reader. */
+  html[data-look="glass"] .vn-quickbar { gap: 0; margin: 0 -14px 0 6px; }
+  html[data-look="glass"] .vn-quickbar .vn-btn, html[data-look="glass"] .vn-quickbar .vn-btn.vn-quick-more { display: grid; place-items: center; width: 44px; height: 44px; padding: 0; font-size: 0; }
+  html[data-look="glass"] .vn-quickbar .vn-btn:is([data-op="contents"], [data-op="menu"], [data-op="page"], [data-op="fast"], [data-op="save"], [data-op="load"]), html[data-look="glass"] .vn-quickbar .vn-btn[hidden] { display: none; }
+  html[data-look="glass"] .vn-quickbar .vn-btn::before { width: 18px; height: 18px; }
+  html[data-look="glass"] .vn-quickbar .vn-btn.on { background: none; }
+  html[data-look="glass"] .vn-quickbar .vn-btn.on::before { background: #fff; filter: drop-shadow(0 0 4px rgb(255 255 255 / .9)); }
+  /* Small in the corner, so that faces show: three rows in about 70px, no wider than two fifths of the screen. */
+  html[data-look="glass"] .vn-corner { left: 12px; gap: 5px; }
+  html[data-look="glass"] .vn-sign .time-box { min-height: 28px; gap: 2px 5px; padding: 4px 12px; border-radius: 14px; font-size: 11px; line-height: 1.5; }
+  html[data-look="glass"] .vn-sign .time-box svg { width: 12px; height: 12px; }
+  html[data-look="glass"] .vn-hud { gap: 3px; min-width: 128px; max-width: calc(40vw / var(--page-zoom)); padding: 7px 12px 8px; border-radius: 15px; font-size: 11px; line-height: 1.45; }
+  html[data-look="glass"] .vn-hud-wrap { --hud-type: 11px; }
+  html[data-look="glass"] .vn-hud-wrap.sized .vn-hud { max-width: calc(40vw / var(--page-zoom)); }
+  html[data-look="glass"] .vn-hud-wrap:is([data-layout="row"], [data-layout="mini"]) .vn-hud { max-width: none; }
+  html[data-look="glass"] .vn-hud-open { width: 44px; height: 44px; }
+  html[data-look="glass"] .vn-hud-label { min-width: 2em; }
+  html[data-look="glass"] .vn-hud-bar { flex-basis: 40px; min-width: 28px; height: 3px; }
+  html[data-look="glass"] .vn-cg-row .vn-btn { padding: 3px 10px; font-size: 11px; }
+  html[data-look="glass"] .vn-controls { top: 10px; left: auto; right: 12px; max-width: calc(100% - 24px); }
+  html[data-look="glass"] .stage.vn-on .vn-menu { left: 4px; right: 4px; width: auto; gap: 6px; padding: 8px; border-radius: 0; }
+  html[data-look="glass"] .vn-menu-list { gap: 6px; }
+  html[data-look="glass"] .vn-choice, html[data-look="glass"] .vn-menu.brief .vn-choice { min-height: 44px; padding: 8px 18px; border-radius: 22px; }
+  html[data-look="glass"][data-look-name="side"] .vn-box:has(> .vn-name:not([hidden])) { grid-template-columns: minmax(44px, 72px) minmax(0, 1fr); padding: 16px 18px 4px; }
+  html[data-look="glass"][data-look-name="side"] .vn-box:has(> .vn-name:not([hidden])) :is(.vn-text, .vn-end) { padding-left: 16px; }
+  html[data-look="glass"][data-look-name="side"] .vn-box:has(> .vn-name:not([hidden])) .vn-quickbar { margin-top: 0; }
+  html[data-look="glass"][data-look-name="out"] .vn-name { left: 22px; font-size: 20px; }
+}
+
+/* A phone on its side: a low box, its buttons icons; the time and the HUD small. */
+@media (max-height: 520px) and (orientation: landscape) {
+  html[data-look="glass"] .vn-box { bottom: 10px; width: min(1080px, calc(100% - 32px)); min-height: 104px; --box-cap: 46%; padding: 4px 22px 14px; border-radius: 24px; font-size: calc(16px * var(--story-scale)); line-height: calc(1.65 * var(--story-leading)); }
+  html[data-look="glass"] .vn-name { font-size: 17px; }
+  html[data-look="glass"] .vn-quickbar { gap: 0; margin: -2px -14px -4px 6px; }
+  html[data-look="glass"] .vn-quickbar .vn-btn { display: grid; place-items: center; width: 44px; height: 44px; padding: 0; font-size: 0; }
+  html[data-look="glass"] .vn-quickbar .vn-btn[hidden] { display: none; }
+  html[data-look="glass"] .vn-quickbar .vn-btn::before { width: 18px; height: 18px; }
+  html[data-look="glass"] .vn-quickbar .vn-btn.on { background: none; }
+  html[data-look="glass"] .vn-quickbar .vn-btn.on::before { background: #fff; filter: drop-shadow(0 0 4px rgb(255 255 255 / .9)); }
+  html[data-look="glass"] .vn-controls { top: 10px; right: 16px; }
+  html[data-look="glass"] .vn-corner { top: var(--vn-above, 52px); left: 16px; max-width: calc(100% - 32px); gap: 5px; }
+  html[data-look="glass"] .vn-corner:not(.low) { top: 10px; max-width: calc(100% - var(--vn-controls-wide, 380px) - 44px); }
+  html[data-look="glass"] .stage.vn-aside .vn-corner { top: var(--vn-above, 52px); left: auto; right: 16px; max-width: calc(100% - 32px); }
+  html[data-look="glass"] .vn-sign .time-box { min-height: 28px; gap: 2px 5px; padding: 4px 12px; border-radius: 14px; font-size: 11px; line-height: 1.5; }
+  html[data-look="glass"] .vn-sign .time-box svg { width: 12px; height: 12px; }
+  html[data-look="glass"] .vn-hud { gap: 3px; min-width: 150px; padding: 7px 12px 8px; border-radius: 15px; font-size: 11px; line-height: 1.45; }
+  html[data-look="glass"] .vn-hud-wrap { --hud-type: 11px; }
+  html[data-look="glass"] .vn-hud-label { min-width: 2em; }
+  html[data-look="glass"] .vn-hud-bar { height: 3px; }
+  html[data-look="glass"] .vn-cg-row .vn-btn { padding: 3px 10px; font-size: 11px; }
+  html[data-look="glass"] .vn .vn-actors, html[data-look="glass"] .vn.choosing .vn-actors[data-count="1"] { --stage-x: 0%; }
+  html[data-look="glass"][data-look-name="side"] .vn-box:has(> .vn-name:not([hidden])) { grid-template-columns: minmax(44px, 72px) minmax(0, 1fr); padding: 14px 18px 2px; }
+  html[data-look="glass"][data-look-name="side"] .vn-box:has(> .vn-name:not([hidden])) :is(.vn-text, .vn-end) { padding-left: 16px; }
+  html[data-look="glass"][data-look-name="side"] .vn-box:has(> .vn-name:not([hidden])) .vn-quickbar { margin: 0 14px 0 0; }
+  html[data-look="glass"][data-look-name="side"] .vn-box:has(> .vn-name:not([hidden])) .vn-next { right: 12px; }
+  html[data-look="glass"][data-look-name="out"] .vn-name { left: 22px; font-size: 19px; }
+  html[data-look="glass"] .vn-menu-list { gap: 6px; }
+  html[data-look="glass"] .vn-choice, html[data-look="glass"] .vn-menu.brief .vn-choice { min-height: 44px; padding: 8px 18px; border-radius: 22px; }
+}
+
+/* The fight: nothing in front of the scene but the panes: what you have, what you can do, a plate under each foe. */
+html[data-look="glass"] :is(.battle, .roll-layer) { font-family: var(--ui); }
+/* More small words and numbers in its panes: they never get as clear as the visual novel's. */
+html[data-look="glass"] .battle { --v-a: max(calc(.84 - .74 * var(--v-clear)), .5, var(--v-solid)); }
+html[data-look="glass"] .battle::after { background: linear-gradient(rgb(var(--shade-c) / .42), transparent 16%), linear-gradient(0deg, rgb(var(--shade-c) / .62), transparent 34%); }
+html[data-look="glass"] .battle:not(.scene)::after { background: radial-gradient(90% 70% at 50% 42%, #26262b, transparent); }
+html[data-look="glass"] :is(.foe-plate, .battle-self, .battle-party, .battle-panel:is(.choose, .skill, .item, .target), .battle-line:not(:empty), .battle-round, .battle-order:not(:empty), .battle-pins) {
+  border: 0; background: rgb(var(--v-rgb) / var(--v-a)); -webkit-backdrop-filter: var(--v-filter); backdrop-filter: var(--v-filter); box-shadow: var(--v-rim), var(--v-shadow); text-shadow: none;
+}
+html[data-look="glass"] .battle-top { gap: 8px; padding: 22px 24px 6px; }
+html[data-look="glass"] .battle-round { padding: 7px 18px; border-radius: 999px; font: 600 14px/1.6 var(--ui); letter-spacing: 0; color: var(--bone); }
+html[data-look="glass"] .battle-round::after { content: none; }
+html[data-look="glass"] .battle-order:empty { display: none; }
+html[data-look="glass"] .foe-face:not(.drawn) { background: radial-gradient(circle at 50% 40%, rgb(70 71 78 / .9), rgb(var(--v-rgb) / .9)); outline-color: rgb(255 255 255 / .08); }
+html[data-look="glass"] :is(.member-life, .member-energy) { font-family: var(--ui); }
+html[data-look="glass"] .battle-order { margin: 0; padding: 7px 12px; border-radius: 999px; }
+html[data-look="glass"] .order-chip.foe { background: rgb(200 84 70 / .7); }
+html[data-look="glass"] .battle-top-button { min-height: 38px; padding: 6px 16px; border-radius: 999px; background: rgb(var(--v-rgb) / var(--v-a)); box-shadow: var(--v-rim); color: var(--bone); font: 13px/1.6 var(--ui); letter-spacing: 0; text-shadow: none; }
+html[data-look="glass"] .battle-top-button:is(:hover, .on) { background: var(--v-hot); box-shadow: none; color: var(--v-hot-ink); }
+html[data-look="glass"] .foe-plate { gap: 6px; padding: 7px 16px 10px; border-radius: 18px; }
+html[data-look="glass"] .foe-name { font: 500 15px/1.4 var(--serif); letter-spacing: .04em; text-shadow: none; }
+html[data-look="glass"] .foe-rank, html[data-look="glass"] .foe-type { border: 0; border-radius: 999px; background: var(--v-fill-2); color: var(--bone); letter-spacing: 0; }
+html[data-look="glass"] .foe-tag { text-shadow: none; letter-spacing: 0; color: var(--bone-soft); }
+html[data-look="glass"] .foe-tag:empty { display: none; }
+html[data-look="glass"] .battle-foe:is(:hover:not(:disabled), .aimed) .foe-plate { background: var(--v-hot); color: var(--v-hot-ink); }
+html[data-look="glass"] .battle-foe:is(:hover:not(:disabled), .aimed) .foe-plate :is(.foe-name, .foe-tag) { color: var(--v-hot-ink); }
+html[data-look="glass"] .battle-foe:is(:hover:not(:disabled), .aimed) .foe-plate :is(.foe-rank, .foe-type) { background: rgb(0 0 0 / .09); color: var(--v-hot-ink); }
+html[data-look="glass"] .battle-foe:is(:hover:not(:disabled), .aimed) .foe-plate .battle-bar { background: rgb(0 0 0 / .16); }
+html[data-look="glass"] .battle-bar { height: 4px; border-radius: 4px; background: var(--v-fill-2); }
+html[data-look="glass"] .battle-bar i { border-radius: 4px; }
+html[data-look="glass"] .battle-bar.foe i:not(.lag) { background: #e8796b; }
+html[data-look="glass"] .battle-line:not(:empty) { width: fit-content; max-width: 100%; margin-inline: auto; padding: 5px 22px; border-radius: 22px; font-size: 15px; letter-spacing: 0; }
+html[data-look="glass"] .battle-line:not(:empty)::before, html[data-look="glass"] .battle-line:not(:empty)::after { content: none; }
+html[data-look="glass"] .battle-bottom { background: none; }
+html[data-look="glass"] .battle-self { justify-self: start; padding: 16px 22px 18px; border-radius: 24px; }
+html[data-look="glass"] .battle-meter > span:first-child { font-size: 13px; letter-spacing: 0; color: var(--bone-soft); }
+html[data-look="glass"] .battle-meter b { font: 550 22px/1 var(--ui); }
+html[data-look="glass"] .battle-meter b small { color: var(--bone-soft); opacity: 1; }
+html[data-look="glass"] .self-tag { color: var(--bone); letter-spacing: 0; text-shadow: 0 1px 3px rgb(0 0 0 / .9); }
+html[data-look="glass"] .battle-party { gap: 2px; padding: 8px; border-radius: 24px; }
+html[data-look="glass"] .battle-member { border-left: 0; border-radius: 16px; }
+html[data-look="glass"] .battle-member.acting { background: var(--v-fill-2); }
+html[data-look="glass"] :is(.member-name, .member-word, .member-tag, .battle-who) { letter-spacing: 0; }
+html[data-look="glass"] .member-word { color: var(--bone-soft); }
+html[data-look="glass"] .battle-panel:is(.choose, .target) { border-radius: 26px; }
+html[data-look="glass"] .battle-panel.choose { padding: 6px; }
+html[data-look="glass"] .battle-panel.target { min-height: 0; padding: 14px 22px; text-align: center; }
+html[data-look="glass"] .battle-panel.target .battle-back { align-self: center; padding: 0 18px; }
+html[data-look="glass"] .battle-panel:is(.skill, .item) { padding: 12px 14px 8px; border-radius: 26px; background: rgb(var(--v-rgb) / max(.9, var(--v-solid))); }
+html[data-look="glass"] .battle-who { padding: 4px 14px 0; color: var(--bone); }
+html[data-look="glass"] :is(.battle-hint, .battle-back) { font-family: var(--ui); font-size: 14px; letter-spacing: 0; }
+html[data-look="glass"] .battle-back { border-radius: 999px; color: var(--bone-soft); }
+html[data-look="glass"] .battle-back:hover { background: var(--v-fill); color: var(--bone); }
+html[data-look="glass"] .battle-actions .battle-action, html[data-look="glass"] .battle-actions .battle-action:last-child { border: 0; border-radius: 20px; }
+html[data-look="glass"] .battle-action { font-family: var(--ui); }
+html[data-look="glass"] .battle-action::before { content: none; }
+html[data-look="glass"] .battle-action:hover:not(:disabled), html[data-look="glass"] .battle-action:focus-visible { background: var(--v-hot); color: var(--v-hot-ink); outline: none; }
+html[data-look="glass"] .battle-action:disabled { color: rgb(var(--bone-c) / .5); }
+html[data-look="glass"] .battle-key { font-size: 12px; opacity: .75; }
+html[data-look="glass"] .battle-row { border-bottom-color: var(--v-hair); padding-inline: 12px; font-family: var(--ui); }
+html[data-look="glass"] .battle-row b { font: 500 16px/1.5 var(--serif); letter-spacing: 0; }
+html[data-look="glass"] .battle-row:hover:not(:disabled):not(.levelled) { background: var(--v-fill); }
+html[data-look="glass"] .battle-level { border: 0; border-radius: 14px; background: var(--v-fill); font-family: var(--ui); color: var(--bone); }
+html[data-look="glass"] .battle-level:hover:not(:disabled) { background: var(--v-hot); color: var(--v-hot-ink); }
+html[data-look="glass"] .battle-level:hover:not(:disabled) small { color: var(--v-hot-muted); }
+html[data-look="glass"] .battle-pins { border-radius: 20px; } html[data-look="glass"] .battle-pin { border: 0; border-radius: 16px; background: var(--v-fill-2); }
+html[data-look="glass"] .battle-pin:is(:hover, :focus-visible) { background: var(--v-hot); color: var(--v-hot-ink); } html[data-look="glass"] .battle-pin:is(:hover, :focus-visible) small { color: var(--v-hot-muted); }
+/* What you can do in a row, each word across. */
+html[data-look="glass"] .battle-actions .battle-action { min-height: 56px; justify-content: center; gap: 2px; padding: 8px 4px; font-size: 16px; }
+html[data-look="glass"] .battle-actions .battle-action > span:last-child { writing-mode: horizontal-tb; max-height: none; letter-spacing: .04em; }
+@media (min-width: 561px) and (min-height: 521px) {
+  html[data-look="glass"] .battle-bottom { min-height: 150px; padding: 16px 24px 24px; }
+  html[data-look="glass"] .battle-actions { grid-auto-columns: minmax(84px, auto); }
+  html[data-look="glass"] .battle-actions .battle-action { min-height: 60px; padding: 8px 16px; }
+}
+/* How it ended: a window, the word across. */
+html[data-look="glass"] .battle-end { background: rgb(var(--shade-c) / .5); }
+html[data-look="glass"] .battle-end-card { max-width: 400px; padding: 26px 26px 24px; border-radius: 30px; background: rgb(var(--v-rgb) / max(.86, var(--v-solid))); -webkit-backdrop-filter: var(--v-filter); backdrop-filter: var(--v-filter); box-shadow: var(--v-rim), 0 30px 90px rgb(0 0 0 / .5); }
+html[data-look="glass"] .battle-end-card h2 { margin: 0 0 14px; padding: 0; border: 0; writing-mode: horizontal-tb; font-size: 40px; letter-spacing: .12em; text-indent: .12em; color: #fff; text-shadow: none; }
+html[data-look="glass"] .battle-end-card.lost h2 { color: var(--cinnabar); text-shadow: none; }
+html[data-look="glass"] .battle-tally { border-bottom-color: var(--v-hair); }
+html[data-look="glass"] .battle-tally-name { letter-spacing: 0; color: var(--bone-soft); }
+html[data-look="glass"] .battle-thing { border: 0; border-radius: 999px; background: var(--v-fill); }
+html[data-look="glass"] .battle-end-note { color: var(--bone-soft); }
+html[data-look="glass"] :is(.battle-end-actions, .battle-tame) .battle-action { border: 0; border-radius: 999px; background: var(--v-fill); font-size: 15px; letter-spacing: 0; }
+html[data-look="glass"] .battle-end-actions .battle-action.primary { background: var(--v-hot); color: var(--v-hot-ink); }
+html[data-look="glass"] :is(.battle-end-actions, .battle-tame) .battle-action:hover:not(:disabled) { background: #fff; color: var(--v-hot-ink); }
+
+/* The roll: the die in white lines over the scene, dimmed and blurred; its name over it, the word under. */
+html[data-look="glass"] .roll-layer { background: rgb(var(--shade-c) / max(.78, var(--v-solid))); -webkit-backdrop-filter: var(--v-veil); backdrop-filter: var(--v-veil); }
+html[data-look="glass"] .roll-stage { grid-template-columns: minmax(0, 1fr); justify-items: center; gap: 8px; }
+html[data-look="glass"] .roll-title { justify-self: center; min-height: 0; padding: 7px 20px; border: 0; border-radius: 999px; background: var(--v-fill-2); writing-mode: horizontal-tb; font: 500 15px/1.6 var(--ui); letter-spacing: 0; color: var(--bone); }
+html[data-look="glass"] .roll-dial { width: min(380px, 62vw, 46vh); }
+html[data-look="glass"] .roll-tier { justify-self: center; min-height: 0; padding: 0; border: 0; writing-mode: horizontal-tb; font: 600 46px/1.3 var(--serif); letter-spacing: .12em; text-indent: .12em; color: #fff; }
+html[data-look="glass"] .roll-layer.crit .roll-tier { text-shadow: 0 0 30px rgb(255 255 255 / .6); }
+html[data-look="glass"] .roll-layer.fail .roll-tier { color: var(--cinnabar); }
+html[data-look="glass"] .roll-hint { color: var(--bone-soft); }
+
+/* What you are about to fight, over the choices. */
+html[data-look="glass"] .vn-menu .encounter { padding: 4px 18px; border-radius: 22px; background: rgb(var(--v-rgb) / var(--v-a)); -webkit-backdrop-filter: var(--v-filter); backdrop-filter: var(--v-filter); box-shadow: var(--v-rim), var(--v-shadow-sm); }
+html[data-look="glass"] .vn-menu .encounter-foe { border-color: var(--v-hair); background: none; }
+html[data-look="glass"] .vn-menu .encounter-foe:is(:only-child, :last-child) { border-bottom: 0; }
+html[data-look="glass"] .vn-menu .encounter-foe:first-child { border-top: 0; }
+@media (max-width: 560px) {
+  html[data-look="glass"] .battle-top { gap: 6px; padding: 14px 12px 6px; }
+  html[data-look="glass"] .battle-round { padding: 7px 14px; }
+  html[data-look="glass"] .battle-top-button { min-height: 44px; padding: 6px 12px; }
+}
+
+/* 缠斗的 QTE: the panel a pane over the CG, what is pressed white, red only for what runs out or went wrong. */
+html[data-look="glass"] .qte-panel { gap: 10px; margin-bottom: 24px; padding: 18px 24px 16px; border: 0; border-radius: 28px; background: rgb(var(--v-rgb) / max(.84, var(--v-solid))); -webkit-backdrop-filter: var(--v-filter); backdrop-filter: var(--v-filter); box-shadow: var(--v-rim), var(--v-shadow); }
+html[data-look="glass"] .qte-name { letter-spacing: .04em; }
+html[data-look="glass"] .qte-layer { background: var(--v-fill-2); color: var(--bone); }
+html[data-look="glass"] .qte-timer, html[data-look="glass"] .qte-meter { background: var(--v-fill-2); box-shadow: none; }
+html[data-look="glass"] .qte-time { background: linear-gradient(90deg, var(--cinnabar), #fff 60%); }
+html[data-look="glass"] .qte-fill { background: #fff; }
+html[data-look="glass"] .qte-mash { background: var(--v-hot); color: var(--v-hot-ink); font-family: var(--ui); box-shadow: var(--v-shadow-sm); }
+html[data-look="glass"] .qte-point { background: rgb(var(--v-rgb) / max(.9, var(--v-solid))); font-family: var(--ui); }
+html[data-look="glass"] .qte-field { border-radius: 20px; background: var(--v-fill); }
+html[data-look="glass"] .qte-choice { border: 0; border-radius: 18px; background: var(--v-fill); }
+html[data-look="glass"] .qte-choice:is(:hover, .chosen) { background: var(--v-hot); color: var(--v-hot-ink); }
+html[data-look="glass"] .qte-choice kbd { background: var(--v-fill-2); color: inherit; }
+html[data-look="glass"] .qte-choice:is(:hover, .chosen) kbd { background: rgb(0 0 0 / .1); }
+html[data-look="glass"] .qte-line { font-family: var(--ui); }
+html[data-look="glass"] :is(.qte-give, .qte-auto) { padding: 7px 16px; border: 0; border-radius: 999px; background: var(--v-fill); }
+html[data-look="glass"] :is(.qte-give, .qte-auto):hover { background: var(--v-hot); color: var(--v-hot-ink); }
+html[data-look="glass"] .qte-give, html[data-look="glass"] .qte.lost .qte-line { color: var(--cinnabar); }
+html[data-look="glass"] .qte.won .qte-panel { box-shadow: 0 0 0 2px #fff, var(--v-shadow); }
+html[data-look="glass"] .qte.lost .qte-panel { box-shadow: 0 0 0 2px var(--cinnabar), var(--v-shadow); }
+html[data-look="glass"] .qte-placeholder { background: radial-gradient(80% 70% at 50% 36%, rgb(70 71 78 / .5), transparent); filter: none; }
+
+/* 技能特写: the name on a level band of glass, no slant and no gold. */
+html[data-look="glass"] .look-cutin { --cut-slant: 0deg; --cut-gold: #e3e3e8; }
+html[data-look="glass"] .look-cutin-band { left: 0; width: 100%; top: auto; bottom: 9vh; border: 0; background: rgb(var(--v-rgb) / max(.8, var(--v-solid))); -webkit-backdrop-filter: var(--v-filter); backdrop-filter: var(--v-filter); box-shadow: inset 0 1px 0 rgb(255 255 255 / .3), inset 0 -1px 0 rgb(255 255 255 / .12); }
+html[data-look="glass"] .look-cutin-text b { color: #fff; text-shadow: none; }
+
+/* 收服: a light sheet each in the ledger's window. */
+html[data-look="glass"] .battle-end-card:has(.battle-tame:not(:empty)) { max-width: 720px; }
+html[data-look="glass"] .tame-card { border: 0; border-radius: 22px; background: var(--v-fill); color: var(--bone); transition: background .2s, color .2s; }
+html[data-look="glass"] .tame-card:is(:hover:not(:disabled), :focus-visible) { background: var(--v-hot); color: var(--v-hot-ink); transform: none; box-shadow: none; outline: none; }
+html[data-look="glass"] .tame-face { border: 0; background-color: var(--v-fill-2); color: inherit; }
+html[data-look="glass"] .tame-name { font-family: var(--serif); font-weight: 600; }
+html[data-look="glass"] :is(.tame-rank, .tame-type) { border: 0; border-radius: 999px; background: var(--v-fill-2); color: inherit; }
+html[data-look="glass"] .tame-meter { background: var(--v-fill-2); }
+html[data-look="glass"] .tame-go { border: 0; background: var(--v-fill-2); color: inherit; font-weight: 600; }
+html[data-look="glass"] .tame-card:is(:hover:not(:disabled), :focus-visible) :is(.tame-odds, .tame-odds b) { color: var(--v-hot-muted); }
+html[data-look="glass"] .tame-card:is(:hover:not(:disabled), :focus-visible) :is(.tame-rank, .tame-type, .tame-meter, .tame-go) { background: rgb(0 0 0 / .1); color: inherit; }
+html[data-look="glass"] .tame-card:is(:hover:not(:disabled), :focus-visible) .tame-meter i { background: var(--v-hot-ink); }
+html[data-look="glass"] .tame-stamp { border: 0; border-radius: 999px; padding: 4px 14px; background: var(--v-fill-2); font-size: 14px; letter-spacing: 0; transform: none; animation: none; }
+html[data-look="glass"] .tame-lure { border: 0; border-radius: 999px; background: var(--v-fill); color: var(--bone); }
+html[data-look="glass"] .tame-lure[aria-pressed="true"] { background: var(--v-hot); color: var(--v-hot-ink); }

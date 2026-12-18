@@ -20,6 +20,8 @@ const PRIVATE = [
   /(^|\/)test\/workshop-review-checks\.test\.mjs$/,
   /(^|\/)test\/workshop-review-paths\.test\.mjs$/,
   /(^|\/)test\/workshop-review-files\.test\.mjs$/,
+  // 共同更新 in the review script (it imports it).
+  /(^|\/)test\/workshop-proposals-review\.test\.mjs$/,
   // Its page (workshop-review-ui) and the push of the 官方源 to GitHub and the 国内镜像.
   /(^|\/)scripts\/workshop-review-ui\.(mjs|html)$/,
   /(^|\/)scripts\/workshop-official-push\.mjs$/,

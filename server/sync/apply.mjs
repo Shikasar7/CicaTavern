@@ -282,6 +282,12 @@ export function createApplier(store, items, { root: syncRoot, isBusy = () => fal
           // What is known of the workshop's code only grows: forgotten, it would no longer be held.
           if (patch.pluginWriters) patch.pluginWriters = joinWriters(current.pluginWriters, patch.pluginWriters)
           if (patch.workshopRegexSeen) patch.workshopRegexSeen = [...new Set([...(current.workshopRegexSeen ?? []), ...patch.workshopRegexSeen])].slice(-2000)
+          // A card's new chats on a preset from this device's workshop: not sent (items.mjs portableSettings), so kept.
+          if (patch.cardPresets && typeof patch.cardPresets === 'object') {
+            const ids = await owned()
+            const here = Object.entries(current.cardPresets ?? {}).filter(([, presetId]) => ids.preset?.has(presetId))
+            patch.cardPresets = { ...Object.fromEntries(here), ...patch.cardPresets }
+          }
           return patch
         }, await backdropFor(doc))
         onSettings()

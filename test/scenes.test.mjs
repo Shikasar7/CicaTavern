@@ -81,7 +81,7 @@ test('a place\'s worldbook text: its own entry, found by key or name', () => {
 test('scenes: drawn once per place and reused, one at a time per card; edited by hand; carried to a newer version', async t => {
   const { fake, base, call, importCard, files } = await tavern(t)
   const { id } = await importCard(card('雨宿', ' v1'))
-  assert.deepEqual((await call(`/api/cards/${id}/scenes`)).body, { scenes: [], drawing: null })
+  assert.deepEqual((await call(`/api/cards/${id}/scenes`)).body, { scenes: [], own: null, drawing: null })
 
   const first = (await call(`/api/cards/${id}/scenes/draw`, { method: 'POST', body: { place: '旧城茶馆二楼' } })).body
   assert.equal(first.drawn, true)

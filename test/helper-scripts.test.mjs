@@ -115,3 +115,8 @@ test('helper scripts: one that rewrites the request SillyTavern sends says so, a
   assert.deepEqual([wraps.stRequest, wraps.effect], [true, 'some'])
   assert.deepEqual([plain.stRequest, plain.effect], [false, 'none'])
 })
+
+test('a script whose buttons its author switched off (button.enabled) shows none', () => {
+  const of = enabled => helperSummary([{ name: '掷骰', enabled: true, content: "eventOn(getButtonEvent('掷骰'), roll)", button: { enabled, buttons: [{ name: '掷骰', visible: true }] } }])[0].buttons
+  assert.deepEqual([of(true), of(undefined), of(false)], [['掷骰'], ['掷骰'], []])
+})

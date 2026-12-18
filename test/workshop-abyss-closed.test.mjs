@@ -112,7 +112,9 @@ test('closed, in the window: 源 shows the 深渊区 switch greyed out, 暂未�
   assert.deepEqual([abyss.disabled, abyss.checked], [true, false], 'shown, not tickable, not ticked though it was on before')
   assert.match(abyss.text, /暂未开放/)
 
-  // 发布 a card: on 填信息 with 18+ picked, 深渊区 is there and cannot be chosen.
+  // 发布 a card: on 填信息 with 18+ picked, 深渊区 is there and cannot be chosen. The start opens the card's chat first;
+  // 发布… asked for while it does is turned away (正在切换角色卡), as an editor is.
+  await until("document.querySelector('#card-list .active')")
   await click('.workshop-dialog[open] .ws-publish-open')
   await click('.workshop-dialog[open] .ws-pick .btn')
   // 检查, then 下一步 to 填信息: clicked until its 分级 is there (a click may land while the step draws itself).

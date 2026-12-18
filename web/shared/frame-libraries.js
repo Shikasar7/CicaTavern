@@ -18,22 +18,12 @@ export const LIBRARY_TESTS = {
 /** The libraries `text` seems to use, by name. */
 export const librariesUsed = text => Object.keys(LIBRARY_TESTS).filter(name => LIBRARY_TESTS[name].test(String(text ?? '')))
 
-// IndexedDB, which a card's frame is refused (web/frame-idb.js has a stand-in). The stand-in is long, so a frame gets it
-// only when its code may use the database: code that names it, and code that cannot be read before it runs, as a card
-// whose program is kept on a CDN (`import 'https://…'`, <script src>), pulls a page in, or makes a frame inside its own.
-export const USES_INDEXED_DB = /indexeddb|IDBKeyRange|dexie|localforage|idb-keyval/i
-// What a page loads by address that keeps nothing there: the usual libraries, style sheets.
-const PLAIN_LOAD = /jquery|lodash|underscore|\bvue\b|vue-router|tailwind|font-?awesome|bootstrap|gsap|animejs|anime\.min|chart\.?js|marked|katex|highlight|toastr|swiper|echarts|three\.|pixi|howler|\bzod\b|\byaml\b|mvu_zod|MagVarUpdate|fonts\.googleapis|\.css(?:[?#]|$)/i
-const LOADED_CODE = /<script\b[^>]*?\bsrc\s*=\s*["']?([^"'\s>]+)|\bimport\s*\(\s*([^)]{0,300})\)|\bimport\s*(?:[\w$*{}\s,]+?\s*from\s*)?["'`]([^"'`]+)["'`]|\$\.getScript\s*\(\s*([^)]{0,300})\)/gi
-const PULLS_IN = /\.load\(\s*["'`]https?:|\bsrcdoc\b|createElement\(\s*["'`]iframe/i
+// IndexedDB, which a card's frame is refused (web/frame-idb.js has a stand-in). Every frame that runs code of its own
+// gets it. Until 3.1.0 a frame got it only when its code named the database or plainly loaded a program by address, and
+// most ways a card brings its program in were missed (fetch then run, a <script> made by code, $.get, a page written
+// anew, an address with "vue" in it): 「access to the Indexed Database API is denied in this context」.
+// A page that only shows something (no script, no handler, no frame in it) still goes without: the stand-in is 45 KB.
+const RUNS_CODE = /<script\b|<iframe\b|\bon[a-z]+\s*=|javascript:/i
 
-/** Whether a frame's code (its HTML, a script, a card's 卡片界面代码) may use IndexedDB. */
-export function mayUseIndexedDb(text) {
-  const body = String(text ?? '')
-  if (USES_INDEXED_DB.test(body) || PULLS_IN.test(body)) return true
-  for (const found of body.matchAll(LOADED_CODE)) {
-    const where = found[1] ?? found[2] ?? found[3] ?? found[4] ?? ''
-    if (!PLAIN_LOAD.test(where)) return true
-  }
-  return false
-}
+/** Whether a frame's page (its HTML) runs code of its own, and so may use IndexedDB. */
+export const mayUseIndexedDb = html => RUNS_CODE.test(String(html ?? ''))

@@ -54,8 +54,9 @@ test('put together: no repeats, those with a picture left out and counted, at mo
 })
 
 /** A tavern whose helper lists HELPER (or fails) and whose images API draws a white picture. */
-async function tavern(t, { helperFails = false, listed = null } = {}) {
+async function tavern(t, { helperFails = false, listed = null, pictureMs = 300 } = {}) {
   const asked = []
+  const sizes = []
   const fake = createServer(async (req, res) => {
     let raw = ''
     for await (const part of req) raw += part
@@ -71,8 +72,9 @@ async function tavern(t, { helperFails = false, listed = null } = {}) {
       const content = raw.includes('background painter') ? JSON.stringify(HELPER) : 'an empty room'
       return res.end(JSON.stringify({ model: 'helper', choices: [{ message: { content } }], usage: { prompt_tokens: 1, completion_tokens: 1 } }))
     }
+    sizes.push(JSON.parse(raw).size)
     res.writeHead(200, { 'content-type': 'application/json' })
-    await new Promise(resolve => setTimeout(resolve, 300))
+    await new Promise(resolve => setTimeout(resolve, pictureMs))
     res.end(JSON.stringify({ data: [{ b64_json: PNG.toString('base64') }] }))
   })
   await new Promise(resolve => fake.listen(0, '127.0.0.1', resolve))
@@ -99,7 +101,7 @@ async function tavern(t, { helperFails = false, listed = null } = {}) {
   const row = (mes, user) => ({ name: user ? '小舟' : '十二楼', is_user: user, is_system: false, send_date: 'August 4, 2026 4:35am', mes, extra: {} })
   const rows = [{ user_name: '小舟', character_name: '十二楼', create_date: '2026-08-04@04h35m41s', chat_metadata: {} }, row('“你来了。”林一说。', false), row('上天台看看。', true), row('天台上风很大。', false)]
   const chat = (await call('/api/chats/import-sillytavern', { method: 'POST', body: { cardId: card.id, filename: '十二楼夜话.jsonl', text: rows.map(one => JSON.stringify(one)).join('\n') } })).body
-  return { root, call, card, chat, asked }
+  return { root, call, card, chat, asked, sizes }
 }
 
 test('POST /scenes/draft: the worldbook\'s first, then the helper\'s from the card, lore and chat; pictured left out', async t => {
@@ -184,6 +186,29 @@ test('a place drawn under a new name: the old one kept as another name, its worl
   // Drawn again: names as they were.
   const again = (await call(`/api/cards/${card.id}/scenes/draw`, { method: 'POST', body: { sceneId: body.scene.id, aliases: ['别的'] } })).body
   assert.deepEqual(again.scene.aliases, ['旧城茶馆二楼'])
+})
+
+test('背景画成 changed while pictures wait: those still waiting are drawn the new way; an upright one is shown upright in the list (用户 2026-12-10, in a browser)', { skip: !browserPath() && 'no Chrome or Edge here', timeout: 180000 }, async t => {
+  const { root, call, card, sizes } = await tavern(t, { pictureMs: 2500 })
+  for (const name of ['甲', '乙', '丙']) await call(`/api/cards/${card.id}/scenes`, { method: 'POST', body: { name, image: `data:image/png;base64,${PNG.toString('base64')}` } })
+  const page = await openPage(`${root}/?mute`, { width: 390, height: 844 })
+  t.after(() => page.close())
+  const tall = await page.evaluate(`(() => { const c = document.createElement('canvas'); c.width = 40; c.height = 60; c.getContext('2d').fillRect(0, 0, 40, 60); return c.toDataURL('image/png') })()`)
+  await call(`/api/cards/${card.id}/scenes`, { method: 'POST', body: { name: '竖的', image: tall } })
+  await page.clickWhen(`[...document.querySelectorAll('li')].find(li => li.textContent.includes('十二楼夜话'))`)
+  await page.clickWhen(`[...document.querySelectorAll('button')].find(b => (b.title || '').startsWith('视觉小说模式：'))`)
+  await page.clickWhen(`[...document.querySelectorAll('button')].find(b => b.textContent.trim() === '先不开' && b.offsetParent)`, 8000).catch(() => {})
+  await page.clickWhen(`[...document.querySelectorAll('button')].find(b => (b.title || b.getAttribute('aria-label') || '').startsWith('配图设置：'))`)
+  await page.clickWhen(`[...document.querySelectorAll('.vn-pop-page')].find(b => b.textContent.includes('角色说话时显示的立绘'))`)
+  await page.clickWhen(`[...document.querySelectorAll('.vn-library-tabs button')].find(b => b.textContent === '场景')`)
+  await page.until(`[...document.querySelectorAll('.vn-library-item')].find(f => f.textContent.includes('竖的'))?.querySelector('img.tall')`)
+  await page.clickWhen(`[...document.querySelectorAll('.vn-library .seg button')].find(b => b.textContent === '横版')`)
+  sizes.length = 0
+  for (const name of ['甲', '乙', '丙']) await page.clickWhen(`[...[...document.querySelectorAll('.vn-library-item')].find(f => f.querySelector('b')?.textContent === '${name}').querySelectorAll('button')].find(b => b.textContent === '重画')`)
+  for (let i = 0; i < 100 && !sizes.length; i++) await new Promise(resolve => setTimeout(resolve, 50))
+  await page.clickWhen(`[...document.querySelectorAll('.vn-library .seg button')].find(b => b.textContent === '竖版')`)
+  for (let i = 0; i < 100 && sizes.length < 3; i++) await new Promise(resolve => setTimeout(resolve, 200))
+  assert.deepEqual(sizes, ['1536x1024', '1024x1536', '1024x1536'])
 })
 
 test('一键画地点: a place added while the list is being made stays on it, and is what is drawn (in a browser)', { skip: !browserPath() && 'no Chrome or Edge here', timeout: 180000 }, async t => {

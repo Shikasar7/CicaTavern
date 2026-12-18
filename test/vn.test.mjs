@@ -2,7 +2,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import * as vnDays from '../web/shared/vn.js'
-import { carryTags, guessSpeaker, headerPlace, latestPlace, matchScene, normalizePlace, placeIn, placeOf, pronounNear, sceneTime, speakerNames, splitLines, timeOfDay, weatherOf, withoutFolds } from '../web/shared/vn.js'
+import { carryTags, flowStart, guessSpeaker, headerPlace, latestPlace, linesIn, matchScene, normalizePlace, placeIn, placeOf, pronounNear, sceneTime, speakerNames, splitLines, timeOfDay, weatherOf, withoutFolds } from '../web/shared/vn.js'
 
 const names = speakerNames({ char: '林青禾', user: '沈梨', roster: [{ name: '周管事', aliases: '老周，管事' }] })
 const beats = (text, opts = {}) => splitLines(text, { names, ...opts }).map(b => [b.kind, b.plain, b.speaker])
@@ -451,4 +451,48 @@ test('speakers: someone the story brings in without a name is not the card\'s ow
   assert.deepEqual(said('林雪说：「走吧。」\n\n路边的保安拦住了你们：「这里不让进。」'), ['林雪', '保安'])
   // Nothing says who, and nobody new: the talk goes on, the card's own as before.
   assert.deepEqual(said('窗外下起了雨。\n\n「好冷。」'), ['林雪'])
+})
+
+test('这张卡本身是谁: a world card\'s title is not a person; a cast member can be the card; the choice wins over the guess', () => {
+  const cast = [{ id: 'a1', name: '莉瑟', kind: 'girl' }, { id: 'b2', name: '希尔薇', kind: 'girl' }, { id: 'c3', name: '维拉', kind: 'girl' }, { id: 'p0', name: '主角', player: true }]
+  const who = (char, roster, self) => speakerNames({ char, user: '陆蝉', roster, self }).map(e => e.name + (e.char ? '*' : ''))
+  // Guessed: three people and none named like the card → a title.
+  assert.equal(vnDays.cardSelf({ char: '星纹录', roster: cast }), 'none')
+  assert.deepEqual(who('星纹录', cast), ['陆蝉', '莉瑟', '希尔薇', '维拉'])
+  // A cast member named in the card's name is the card.
+  assert.deepEqual(who('莉瑟的冒险', cast), ['莉瑟*', '陆蝉', '希尔薇', '维拉'])
+  // A cast member named like the card, or a small cast: the card's name is its character, as before.
+  assert.equal(vnDays.cardSelf({ char: '林雪-异能抽奖系统-v1.1', roster: [{ id: 'x', name: '林雪' }, ...cast] }), 'name')
+  assert.equal(vnDays.cardSelf({ char: '雨巷', roster: [{ id: 'x', name: '掌柜' }] }), 'name')
+  // Chosen: wins over the guess either way; a chosen id no longer in the cast falls back to the guess.
+  assert.deepEqual(who('星纹录', cast, 'name'), ['星纹录*', '陆蝉', '莉瑟', '希尔薇', '维拉'])
+  assert.deepEqual(who('雨巷', cast.slice(0, 1), 'none'), ['陆蝉', '莉瑟'])
+  assert.deepEqual(who('星纹录', cast, 'b2'), ['希尔薇*', '陆蝉', '莉瑟', '维拉'])
+  assert.equal(vnDays.cardSelf({ self: 'gone', char: '星纹录', roster: cast }), 'none')
+  // With no card character, a quote nobody can be told for stays nobody's instead of going to the title.
+  const names = speakerNames({ char: '星纹录', user: '陆蝉', roster: cast })
+  assert.deepEqual(splitLines('雨下得很大。\n\n「今晚就在这里歇脚吧。」', { names }).map(b => b.speaker), [null, null])
+  const old = speakerNames({ char: '星纹录', user: '陆蝉', roster: cast, self: 'name' })
+  assert.deepEqual(splitLines('雨下得很大。\n\n「今晚就在这里歇脚吧。」', { names: old }).map(b => b.speaker), [null, '星纹录'])
+})
+
+test('接着写: a box filled line after line, the same boxes whichever way the player comes to a line', () => {
+  const heights = [40, 40, 80, 40, 40, 200, 40, 0, 40, 40]
+  const starts = (room, alone = () => false) => heights.map((_, i) => flowStart(i, { heightOf: at => heights[at], room, gap: 10, alone }))
+  // 40+10+40 and 80 more is past 150; the line taller than the box has one to itself.
+  assert.deepEqual(starts(150), [0, 0, 2, 2, 4, 5, 6, 6, 6, 6])
+  // A card's page is no line: it is alone, and the next line begins a box.
+  assert.deepEqual(starts(150, i => i === 7).slice(5), [5, 6, 7, 8, 8])
+  // The name at the head of a box's first line may make it taller there than after another line of the same one's.
+  assert.equal(flowStart(2, { heightOf: (i, first) => (first ? 60 : 40), room: 140 }), 0)
+  assert.equal(flowStart(2, { heightOf: (i, first) => (first ? 61 : 40), room: 140 }), 2)
+})
+
+test('全文: where each line stands in the whole text, whatever breaks it there', () => {
+  const text = '雨停了。\n\n  她说：“走 吧。”她顿了顿，“天黑了。”\n雨停了。'
+  const found = linesIn(text, ['雨停了。', '她说：“走吧。”', '', '她顿了顿，“天黑了。”', '没有这一句', '雨停了。'])
+  assert.deepEqual(found.map(at => at && text.slice(...at)), ['雨停了。', '她说：“走 吧。”', null, '她顿了顿，“天黑了。”', null, '雨停了。'])
+  assert.ok(found.at(-1)[0] > found[0][0], 'the second time is not the first again')
+  // Only its beginning as written: that much of it.
+  assert.deepEqual(linesIn('灯笼晃了晃，她回头看。', ['灯笼晃了晃，★她回头看。']), [[0, 6]])
 })

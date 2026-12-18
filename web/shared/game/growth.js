@@ -4,7 +4,7 @@
 // source its name and picks its effects from the table, and how much each is worth is set here.
 // Nothing worked out here is kept: the sheet keeps what was chosen and how often a skill was used, the rest is read
 // from those each time. Runs on old WebViews too.
-import { ADD_BUDGET, FOE_ADDS, FOE_ADD_ROOM, MAX_ADDS, SHIFT_COST, SHIFT_UPKEEP, SKILLS, SKILL_ADDS } from './battle.js'
+import { ADD_BUDGET, FOE_ADDS, FOE_ADD_ROOM, MAX_ADDS, SHIFT_COST, SHIFT_UPKEEP, SKILLS, SKILL_ADDS, cleanCue } from './battle.js'
 import { modifierOf, randomFrom, seedOf } from './dice.js'
 
 /** How far a card takes it: not at all (as the rules were), what a level brings by itself, or 天赋 too. */
@@ -65,6 +65,7 @@ export const PERK_BUDGET = 3
 /** 大天赋: one for each rank crossed (突破), worth a point more. */
 export const BIG_BUDGET = 4
 const MAX_EFFECTS = 3
+const TRAIT_BUDGET = 3
 export const MAX_PERKS = 12
 /** What a skill a 天赋 teaches is worth, of the points the 天赋 has. */
 export const PERK_SKILL_COST = 2
@@ -130,6 +131,20 @@ function cleanEffect(value) {
   // Only what has a size can be a drawback: there is no less of standing back up.
   if (value.minus === true && rule.sizes) effect.minus = true
   return effect
+}
+
+/**
+ * 特性 of one of the card's companions, as kept: { name, note?, effects, party?, cue? }, or null. What they have of their own
+ * from the first, whatever their level: effects that always count (with `party`, for everyone who fights beside them too), a
+ * `cue` that comes of itself when its moment does (battle.js CUES), or both.
+ */
+export function cleanTrait(value) {
+  const name = isRecord(value) && typeof value.name === 'string' ? value.name.trim().slice(0, 12) : ''
+  const effects = name ? cleanEffects(value.effects, TRAIT_BUDGET) : []
+  const cue = name ? cleanCue(value.cue) : null
+  if (!effects.length && !cue) return null
+  const note = typeof value.note === 'string' ? value.note.trim().slice(0, 60) : ''
+  return { name, ...(note ? { note } : {}), effects, ...(value.party === true && effects.length ? { party: true } : {}), ...(cue ? { cue } : {}) }
 }
 
 /** Effects as kept: those known, no two of a kind, the last dropped while they come to more than the budget. */
@@ -559,7 +574,7 @@ const emptyBonus = () => ({ attack: 0, guard: 0, life: 0, energy: 0, speed: 0, c
  * thrift, cover, mend, gain (shares or points, as the table has them), first, stand, check: { attribute: points },
  * hone: { a skill's kind or name, or '' for all: share } }. Nothing at all on a card that does not count growth.
  */
-export function bonusOf(who, book) {
+export function bonusOf(who, book, aura = []) {
   const bonus = emptyBonus()
   if (!growsOn(book)) return bonus
   const level = Math.max(1, who.level ?? 1)
@@ -583,6 +598,9 @@ export function bonusOf(who, book) {
   if (perksOn(book)) for (const key of who.perks ?? []) for (const effect of perkOf(book, key)?.effects ?? []) take(effect)
   // 装备: what they have on, a thing to each slot.
   for (const name of Object.values(who.gear ?? {})) for (const effect of gearOf(book, name)?.effects ?? []) take(effect)
+  // 特性: their own, and what of the others' is worth to everyone (sheet.js auraFor).
+  for (const effect of book.companions?.[who.name]?.trait?.effects ?? []) take(effect)
+  for (const effect of aura) take(effect)
   // 羁绊: what fighting beside the player has come to, for a companion.
   for (const effect of bondEffects(who)) take(effect)
   // 形态: what the form they are in gives, the further along the more (形态倍率); those before it gave theirs while they lasted.
@@ -615,10 +633,10 @@ export function fightBonus(bonus) {
 }
 
 /** What growth does to each skill of one of the party in a fight: { name: { power?, cost?, stage? } }, only what is not as it was. */
-export function skillGrowth(who, book, names, kinds = {}) {
+export function skillGrowth(who, book, names, kinds = {}, aura = []) {
   const out = {}
   if (!growsOn(book)) return out
-  const bonus = bonusOf(who, book)
+  const bonus = bonusOf(who, book, aura)
   for (const name of names) {
     const stage = stageOf(who.mastery?.[name])
     const kind = kinds[name]

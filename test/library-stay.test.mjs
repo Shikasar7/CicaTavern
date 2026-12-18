@@ -69,16 +69,21 @@ async function tavern(t, { player = false } = {}) {
     res.end(JSON.stringify({ data: [{ b64_json: FIGURE.toString('base64') }] }))
   })
   await new Promise(resolve => fake.listen(0, '127.0.0.1', resolve))
-  const dataRoot = await mkdtemp(path.join(tmpdir(), 'library-stay-'))
-  const app = createApp({ dataRoot, proxy: 'off', edition: 'release' })
-  const listening = await app.listen({ port: 0 })
+  // Closed whatever got started: one that fails to start (ENOBUFS on a busy Windows machine) must not leave the fake
+  // open, which keeps the file's process alive after its tests.
+  let dataRoot = null
+  let app = null
+  let listening = null
   t.after(async () => {
-    app.network.stop()
-    listening.closeAllConnections?.()
-    listening.close()
+    app?.network.stop()
+    listening?.closeAllConnections?.()
+    listening?.close()
     fake.close()
-    await rm(dataRoot, { recursive: true, force: true, maxRetries: 5 })
+    if (dataRoot) await rm(dataRoot, { recursive: true, force: true, maxRetries: 5 })
   })
+  dataRoot = await mkdtemp(path.join(tmpdir(), 'library-stay-'))
+  app = createApp({ dataRoot, proxy: 'off', edition: 'release' })
+  listening = await app.listen({ port: 0 })
   const root = `http://127.0.0.1:${listening.address().port}`
   const call = async (pathname, { method = 'GET', body } = {}) => {
     const res = await fetch(`${root}${pathname}`, { method, headers: { 'content-type': 'application/json', 'x-agent-tavern': '1' }, body: body ? JSON.stringify(body) : undefined })
@@ -170,7 +175,8 @@ test('微动 with a 画图方式 that cannot edit: 做眨眼 pressable, why and 
   assert.deepEqual(still.disabled, [false, false], 'neither choice greyed out')
   assert.equal(still.note, true)
   await page.clickWhen(`${seg}.find(b => b.textContent === '做眨眼')`)
-  const blink = await page.once(`!document.querySelector('dialog.live-maker .lm-edit-note').hidden`, `({
+  // The three eyes are drawn once the 立绘 is decoded (drawEyes), which a busy machine may not have done when the note shows.
+  const blink = await page.once(`!document.querySelector('dialog.live-maker .lm-edit-note').hidden && document.querySelectorAll('dialog.live-maker .lm-eye-up').length === 2`, `({
     note: document.querySelector('dialog.live-maker .lm-edit-note').textContent,
     pressed: ${seg}.map(b => b.getAttribute('aria-pressed')),
     change: [...document.querySelectorAll('dialog.live-maker .lm-edit-note button')].map(b => b.textContent),

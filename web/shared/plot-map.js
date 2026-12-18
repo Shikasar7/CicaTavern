@@ -1,7 +1,7 @@
 // 剧本的路线图 (plans/22 十一·3): where each 幕 sits, laid out from the plot alone, so the map stays put as the story
 // walks it. Layers top to bottom (a scene below every way into it), the main line (each scene's first way on) in the
 // middle column, other ways fanned out to the sides, ways back up drawn round the outside. Shared, so it is tested.
-import { exitOpen, sceneOf } from './plot.js'
+import { exitOpen, sceneOf, volumeOf } from './plot.js'
 
 export const COL = 92
 export const ROW = 66
@@ -186,6 +186,44 @@ export function foldChapters(plot, collapsed = new Set()) {
   }
   for (const group of groups.values()) group.exits = dedupe(group.exits)
   return { ...plot, start: redirect(plot.start), sides: (plot.sides ?? []).map(side => ({ ...side, opens: redirect(side.opens) })), scenes }
+}
+
+/**
+ * 按卷看: `plot` with every volume but `keep` as one scene of its own, id `volume:<id>` (`folded`, `volumeId`, its
+ * `members` the scenes of its main line), as foldChapters folds a chapter: so the map draws one volume's scenes, and
+ * the volumes around it as a point each. Side lines that start in another volume are left out. A plot of one volume
+ * is given back as it is.
+ */
+export function foldVolumes(plot, keep) {
+  if (!plot?.volumes || plot.volumes.length < 2) return plot
+  const idOf = volume => `volume:${volume}`
+  const into = new Map()
+  for (const scene of plot.scenes) if (volumeOf(plot, scene) !== keep) into.set(scene.id, idOf(volumeOf(plot, scene)))
+  const redirect = id => into.get(id) ?? id
+  const sides = (plot.sides ?? []).filter(side => !into.has(side.start))
+  const lines = new Set(sides.map(side => side.id))
+  const scenes = []
+  const groups = new Map()
+  for (const scene of plot.scenes) {
+    if (scene.side && !lines.has(scene.side)) continue
+    const folded = into.get(scene.id)
+    if (!folded) {
+      scenes.push({ ...scene, exits: dedupe(scene.exits.map(exit => ({ ...exit, to: redirect(exit.to) }))) })
+      continue
+    }
+    if (scene.side) continue
+    if (!groups.has(folded)) {
+      const volume = plot.volumes.find(item => idOf(item.id) === folded)
+      const group = { id: folded, title: volume.name, chapter: '', what: volume.summary, points: [], done: '', style: '', minTurns: 0, maxTurns: null, exits: [], ending: null, folded: true, volumeId: volume.id, members: [] }
+      groups.set(folded, group)
+      scenes.push(group)
+    }
+    const group = groups.get(folded)
+    group.members.push(scene.id)
+    for (const exit of scene.exits) if (redirect(exit.to) !== folded) group.exits.push({ ...exit, to: redirect(exit.to) })
+  }
+  for (const group of groups.values()) group.exits = dedupe(group.exits)
+  return { ...plot, start: redirect(plot.start), sides: sides.map(side => ({ ...side, opens: redirect(side.opens) })), scenes }
 }
 
 const dedupe = exits => exits.filter((exit, index) => exits.findIndex(other => other.to === exit.to) === index)

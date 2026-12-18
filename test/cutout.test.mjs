@@ -1,7 +1,7 @@
 // 立绘 cut-out (web/shared/cutout.js): the plain background goes, the figure and what is inside it stay.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { cutOut, spriteFrame, blackBars } from '../web/shared/cutout.js'
+import { cutOut, isFigure, spriteFrame, blackBars } from '../web/shared/cutout.js'
 
 /** A width × height picture filled by paint(x, y) → [r, g, b]. */
 function picture(width, height, paint) {
@@ -211,4 +211,21 @@ test('a figure painted without line art: the white between bare legs goes; white
   assert.equal(cutOut(stockings).ok, true)
   assert.equal(alphaAt(stockings, 58, 95), 255, 'a stocking, ended by its own grey')
   assert.equal(alphaAt(stockings, 22, 99), 255)
+})
+
+test("what is left is one figure, or a title's letters and ornaments: a card's picture is a 立绘 only as the first", () => {
+  // On nothing already, as a card's picture may be.
+  const clear = (width, height, inked) => {
+    const image = picture(width, height, () => ROBE)
+    for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) if (!inked(x, y)) image.data[(y * width + x) * 4 + 3] = 0
+    return image
+  }
+  const body = (x, y) => (x - 150) ** 2 + (y - 90) ** 2 < 55 ** 2 || (Math.abs(x - 150) < 22 && y > 130 && y < 180) || (y > 170 && Math.abs(x - 150) < 70 + (y - 170) * 0.1)
+  assert.equal(isFigure(clear(300, 500, body)), true, 'running off the bottom edge too')
+  assert.equal(isFigure(clear(300, 500, (x, y) => body(x, y) || (x > 285 && y % 60 < 30))), true, 'a little lettering beside them')
+  // Slanted strokes all over, and rings joined to one another by thin lines.
+  const letters = (x, y) => { const u = (x + y * 0.3) % 70; const v = (y + x * 0.2) % 90; return (u > 10 && u < 50 && v > 15 && v < 28) || (u > 24 && u < 36 && v > 15 && v < 75) }
+  assert.equal(isFigure(clear(300, 500, letters)), false)
+  assert.equal(isFigure(clear(300, 500, (x, y) => Math.abs(Math.hypot(x % 100 - 50, y % 100 - 50) - 46) < 4)), false, 'joined, but no body in them')
+  assert.equal(isFigure(clear(50, 50, () => false)), false)
 })
