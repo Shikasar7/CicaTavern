@@ -35,6 +35,7 @@
       "extensions": {}
     },
     "extensions": {
+      "world": "三号矿洞",
       "cicatavern": {
         "game": {
           "level": "full",

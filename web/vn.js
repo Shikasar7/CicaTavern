@@ -7,25 +7,28 @@
 // (web/vn-saves.js). On or off per card (localStorage). It only reads the chat:
 // what the model is sent never changes. The transcript keeps rendering underneath.
 import { t } from '/i18n.js'
+import { createRosterReader } from '/card-media.js'
 import { htmlFrame, segments, streamingText } from '/render.js'
 import { timeBox } from '/status.js'
-import { advanceDay, fightGroupKind, isCreationPage, latestPlace, matchScene, normalizePlace, opensNextDay, placeIn, sameLine, sceneTime, speakerNames, splitLines, stateTime, storyDay, timeOfDay, timesIn, weatherOf, wornOn } from '/shared/vn.js'
-import { cutOut, spriteFrame } from '/shared/cutout.js'
+import { advanceDay, backdropFor, cardSelf, flowStart, heldGroup, joinTwins, isCreationPage, latestPlace, matchScene, normalizePlace, opensNextDay, placeIn, sameLine, sceneTime, speakerNames, splitLines, stateTime, storyDay, timeOfDay, timesIn, weatherOf, wornOn, fightGroupKind } from '/shared/vn.js'
+import { cutOut, spriteFrame, isFigure } from '/shared/cutout.js'
 import { baseStyle, groupByStyle, hasStyles, inStyle, styleFor, styleName, stylesOf, stylesOn, styledGroups } from '/shared/art-styles.js'
 import { picturesOnLines } from '/shared/draw.js'
 import { EXPRESSIONS, PACK_PICTURE, heroOf, lineEffects, packFaces, stageAt } from '/shared/stage.js'
 import { initVnSaves } from '/vn-saves.js'
 import { initVnHud, noteChips } from '/vn-hud.js'
+import { initVnPage } from '/vn-page.js'
+import { frameLender } from '/vn-frames.js'
 import { changeNotes } from '/shared/hud.js'
-import { shrink, zoomedQuery } from '/theme.js'
-import { cgMotion, currentLook, headIn, heroNow, hoverPlay, isVideoCg, letters, videoThumb, lookFields, lookHints, lookNames, paletteNames, palettesOf, setHero, setLook, slideSlab } from '/game-look.js'
-import { VN_ID, isBuiltinPreset } from '/shared/basic.js'
+import { glassScene, shrink, syncThemeColor, wantsGlassScene, zoomedQuery } from '/theme.js'
+import { cgMotion, currentLook, currentVnTheme, headIn, heroNow, hoverPlay, isVideoCg, letters, videoThumb, lookFields, lookHints, lookNames, namePlaces, paletteNames, palettesOf, setHero, setLook, slideSlab } from '/game-look.js'
+import { VN_ID, builtinBase, isBuiltinPreset } from '/shared/basic.js'
 import { historyStrip, keptItems } from '/draw-choice.js'
 import { smaller } from '/look-pictures.js'
 import { zoomView } from '/zoom-view.js'
 import { castOf } from '/shared/group.js'
 import { moodIn } from '/shared/stickers.js'
-import { LIVE_PARTS, cleanLiveParts, liveOf, liveStrengths, pictureMode } from '/shared/sprite-live.js'
+import { LIVE_PARTS, cleanLiveParts, createTracks, liveOf, liveStrengths, pictureMode } from '/shared/sprite-live.js'
 import { createSpriteLive } from '/sprite-live.js'
 import { initLiveMaker } from '/live-maker.js'
 
@@ -70,6 +73,12 @@ const NEW_ART = { auto: t`自动画`, ask: t`先问`, off: t`不画` }
 // 背景画成: the shape a new background is drawn in. 跟着屏幕: upright on a screen taller than wide (a phone held
 // upright, where a wide picture shows only its middle), wide otherwise. Kept on this device.
 const SCENE_SHAPES = { auto: t`跟着屏幕`, landscape: t`横版`, portrait: t`竖版` }
+// 回复里的界面: what a preset or card draws in the middle of the story (a phone, a little theatre, a panel), as a page
+// of its own while reading, into 状态 with what comes after the story, or not at all. A creation page is always a page;
+// what comes after the story (the card's status bar) is always in 状态. The player's choice is kept on this device;
+// without one it goes by the chat's preset, as 对白标注 does: the built-in ones as they always were (a page of its own),
+// an imported one into 状态 (its interfaces are what break the reading).
+const PANEL_MODES = { show: t`照常显示`, status: t`收进「状态」`, hide: t`不显示` }
 const LOG_REPLIES = 20
 /** When the story offers a CG group to the model (its 出现条件 and 关键词, the card's own; shared/vn.js cgList), in words; '' for always. */
 function cgWhenText(group) {
@@ -83,6 +92,8 @@ function cgWhenText(group) {
 // 回看: how much of an action its round's name in the list shows, where a round counts as being read, how far ahead the rest are drawn.
 const LOG_ACTION = 16
 const LOG_TOP = 24
+// How far up the text box a finger goes to open 全文.
+const PULL = 56
 const LOG_AHEAD = '900px 0px'
 const SPRITE_SIDE = 1400
 // Where the ones on stage stand (percent across), by how many there are.
@@ -104,6 +115,11 @@ const spriteSizeOf = value => (Number.isFinite(Number(value)) && value !== null 
 // 立绘高低: how far above (+) or below (-) where they stand, as a share of their usual height (prefs.spriteY, the same way).
 const SPRITE_Y = Object.freeze({ min: -0.4, max: 0.4, step: 0.02 })
 const spriteYOf = value => (Number.isFinite(Number(value)) && value !== null && value !== '' ? Math.min(SPRITE_Y.max, Math.max(SPRITE_Y.min, Math.round(Number(value) * 100) / 100)) : 0)
+// 对话框: how tall and wide it is (a share of the picture), and its words beside the story's size. Nothing kept: as the look has it.
+const BOX_HEIGHT = Object.freeze({ min: 20, max: 70, step: 1 })
+const BOX_WIDTH = Object.freeze({ min: 60, max: 100, step: 1 })
+const BOX_TYPE = Object.freeze({ min: 80, max: 150, step: 5 })
+const percentOf = (value, { min, max }) => (value === null || value === undefined || value === '' || !Number.isFinite(Number(value)) ? null : Math.min(max, Math.max(min, Math.round(Number(value)))))
 function recall(key, fallback) {
   try {
     return JSON.parse(localStorage.getItem(key)) ?? fallback
@@ -182,6 +198,7 @@ export function initVn(deps) {
   const root = $('vn')
   const toggle = $('vn-toggle')
   const prefs = { speed: 'normal', newScene: 'auto', newSprite: 'auto', sceneShape: 'auto', ...recall(PREFS_KEY, {}) }
+  const panelMode = (chat = getChat()) => (Object.hasOwn(PANEL_MODES, prefs.panels) ? prefs.panels : builtinPreset(chat) ? 'show' : 'status')
   /** The shape the next background is drawn in (SCENE_SHAPES). */
   const sceneShape = () => (prefs.sceneShape === 'portrait' || prefs.sceneShape === 'landscape' ? prefs.sceneShape : window.innerHeight > window.innerWidth ? 'portrait' : 'landscape')
   const stageChoices = recall(STAGE_KEY, {})
@@ -191,7 +208,7 @@ export function initVn(deps) {
   const state = {
     on: false, chatId: null, cardId: null, key: null, node: null, steps: [], trailing: [], options: [], available: 0,
     index: -1, seen: -1, phase: 'idle', streaming: false, pending: false, auto: false, follow: false,
-    typing: 0, autoTimer: 0, names: [], roster: new Map(), readId: null, reading: false,
+    typing: 0, autoTimer: 0, names: [], roster: new Map(), self: new Map(), readId: null, reading: false,
     readTo: -1, skipping: false, holding: false, skipTimer: 0, changeAt: Infinity,
   }
 
@@ -210,9 +227,15 @@ export function initVn(deps) {
   const sceneChip = el('div', { class: 'vn-scene-chip', hidden: true })
   const cgButton = el('button', { type: 'button', class: 'vn-cg-thumb', hidden: true, title: t`这一轮的配图` })
   // 游戏式 HUD: a few variables under the time box; what a reply changed pops up at its end.
-  const hud = initVnHud({ el, prefs, savePrefs: () => remember(PREFS_KEY, prefs), open: () => togglePop('hud') })
+  const narrow = () => matchMedia(zoomedQuery(NARROW)).matches
+  const hud = initVnHud({
+    el, prefs, savePrefs: () => remember(PREFS_KEY, prefs), open: () => togglePop('hud'),
+    slider: options => peekSlider(options), narrow: () => narrow(), tall: () => root.clientHeight, moved: () => placeHud(),
+  })
   const cgRow = el('div', { class: 'vn-cg-row' }, [cgButton])
   const corner = el('div', { class: 'vn-corner' }, [sign, hud.box, sceneChip, cgRow])
+  // The HUD's other place, under the controls (HUD 设置 → 位置).
+  const sideCorner = el('div', { class: 'vn-corner-right' })
   const title = el('div', { class: 'vn-title', hidden: true })
   // A new day: its title across the picture for a moment (第 3 天, the date, the place).
   const chapter = el('div', { class: 'vn-chapter', 'aria-hidden': 'true' })
@@ -251,6 +274,11 @@ export function initVn(deps) {
   // 怀旧游戏机: who is speaking looks out of a frame beside the words.
   const face = el('div', { class: 'vn-box-face', hidden: true, 'aria-hidden': 'true' })
   const box = el('div', { class: 'vn-box' }, [plate, face, voice, lineBox, nextMark, endRow, quickBar, spoken])
+  // Held at the box's upper edge: how tall it is, dragged (对话框 has the same as a slider).
+  const grip = el('div', { class: 'vn-box-grip', 'aria-hidden': 'true', title: t`拖动调对话框的高度，双击恢复` })
+  // 接着写: where lines are laid out to see how many of them fill the box (flowStartAt).
+  const ruler = el('div', { class: 'vn-text story flow vn-ruler', 'aria-hidden': 'true' })
+  box.append(ruler)
   const logBox = el('section', { class: 'vn-log', hidden: true, role: 'dialog', 'aria-label': t`回看` })
   const cgView = el('div', { class: 'vn-cg', hidden: true, role: 'dialog', 'aria-label': t`配图` })
 
@@ -293,6 +321,11 @@ export function initVn(deps) {
   const wearControl = control(t`换衣服`, t`谁现在穿哪一套`, () => deps.openWear?.())
   cgRow.append(drawCgControl, wearControl)
   const hideControl = control(t`隐藏`, t`隐藏界面（H），点一下恢复`, () => root.classList.add('bare'))
+  /** ✎ before a button's words in a box of its own: 琉璃 draws it as a line icon like the others. */
+  const pencil = button => {
+    if (button.textContent.startsWith('✎ ')) button.replaceChildren(el('span', { class: 'vn-pencil', 'aria-hidden': 'true', text: '✎ ' }), button.textContent.slice(2))
+    return button
+  }
   const actControl = control(t`✎ 行动`, t`写下你的行动（回车），再点一下收起`, () => compose(!stage.classList.contains('vn-compose')))
   const exitControl = control(t`退出`, t`退出视觉小说模式`, () => exitMode())
   // Where the top bar (and its switch) is gone: full screen, a phone on its side. Out in the open there, not only under 界面.
@@ -309,7 +342,13 @@ export function initVn(deps) {
   const bagControls = [selfControl, thingsControl, questsControl]
   const soundControl = control(t`声音`, t`音乐、音效和语音的开关与音量`, () => togglePop('sound'))
   const rulesControl = control(t`规则`, t`游戏规则：开关检定和战斗，调属性、技能和敌人`, () => deps.openRules())
+  const simControl = control(t`经营`, t`2D 模拟经营：打开铺面排班、种田造物、鉴定交易与经营设置`, () => deps.openSim?.())
+  // A card run as a venue: its board, one tap away, with a dot while something waits for the player (showSim).
+  const simQuick = control(t`经营`, t`打开经营盘面`, () => deps.openSim?.())
+  simQuick.classList.add('vn-sim')
+  simQuick.hidden = true
   const logControl = control(t`回看`, t`回看（L）`, () => openLog())
+  const pageControl = control(t`全文`, t`看这一轮的全文（R）`, () => page.open())
   const skipControl = control(t`跳过`, t`跳到最新一句`, () => skip())
   // 游戏规则 on: the 游戏菜单, where the hand already is.
   const bagQuick = control(t`菜单`, t`游戏菜单（I）`, () => deps.openBag())
@@ -318,31 +357,85 @@ export function initVn(deps) {
   const contentsControl = control(t`目录`, t`这本小说的章节：选一章读，看整理到哪了（T）`, () => deps.openBook?.())
   contentsControl.classList.add('vn-contents')
   contentsControl.hidden = true
-  quickBar.append(contentsControl, bagQuick, logControl, autoButton, skipControl, fastButton, saveControl, loadControl)
+  const quickControls = [contentsControl, bagQuick, logControl, pageControl, autoButton, skipControl, fastButton, saveControl, loadControl]
+  // 琉璃 on a phone has room for four, as icons: the rest of them wait behind ⋯ (look.css shows it there only).
+  const quickMore = control('⋯', t`更多操作`, () => togglePop('quick'))
+  quickMore.classList.add('vn-quick-more')
+  for (const [button, op] of [[contentsControl, 'contents'], [bagQuick, 'menu'], [logControl, 'log'], [pageControl, 'page'], [autoButton, 'auto'], [skipControl, 'skip'], [fastButton, 'fast'], [saveControl, 'save'], [loadControl, 'load'], [quickMore, 'more']]) button.dataset.op = op
+  quickBar.append(...quickControls, quickMore)
   // Clicked, they let go of the keyboard: Space goes on reading, not pressing the same button again.
   quickBar.addEventListener('click', event => {
     if (event.detail) document.activeElement?.blur()
   }, { capture: true })
+  pencil(actControl)
   // Up top only what sets the mode up. The rest of it is behind 游戏 and 界面, the same on a phone.
-  const gameControls = [rulesControl, ...bagControls, optionsButton, actControl, memoryControl, guideControl, cgControl]
+  const gameControls = [rulesControl, simControl, ...bagControls, optionsButton, actControl, memoryControl, guideControl, cgControl]
   const lookControl = control(t`主题`, t`视觉小说、战斗和掷骰的样子`, () => togglePop('look'))
-  const viewControls = [lookControl, speedButton, statusButton, hudControl, hideControl, fullButton, exitControl]
+  const boxControl = control(t`对话框`, t`对话框的大小、字号，一次显示一句还是接着写`, () => togglePop('box'))
+  const viewControls = [lookControl, boxControl, speedButton, statusButton, hudControl, hideControl, fullButton, exitControl]
   const menuButton = (kind, name, hint) => {
     const button = control(`${name} ▾`, hint, () => togglePop(kind))
     button.classList.add('vn-menu-btn')
     return button
   }
   const gameMenu = menuButton('game', t`游戏`, t`规则、角色、背包、任务、选项、行动、记忆、剧情向导和 CG`)
-  const viewMenu = menuButton('view', t`界面`, t`速度、状态、HUD、隐藏、全屏和退出`)
+  const viewMenu = menuButton('view', t`界面`, t`主题、对话框、速度、状态、HUD、隐藏、全屏和退出`)
   const controls = el('div', { class: 'vn-controls' }, [
     el('span', { class: 'vn-quick' }, [split(readButton, readMore), split(imageButton, imageMore), soundControl]),
+    simQuick,
     gameMenu,
     viewMenu,
     exitQuick,
   ])
-  root.append(bg, tint, lookFields(el), actors, stepPicture, memoryLayer, flash, pulse, corner, title, chapter, panel, menu, plotEnd, waitBox, hud.notes, box, controls, scrim, pop, logBox, cgView)
+  root.append(bg, tint, lookFields(el), actors, stepPicture, memoryLayer, flash, pulse, corner, sideCorner, title, chapter, panel, menu, plotEnd, waitBox, hud.notes, box, grip, controls, scrim, pop, logBox, cgView)
+
+  // A card's page looked at here is the transcript's own, lent (web/vn-frames.js): its scripts run once, whoever shows it.
+  const frames = frameLender({
+    transcript: $('transcript'),
+    taken: (ours, original) => {
+      if (panelBodies.has(ours)) panelBodies.set(original, panelBodies.get(ours))
+    },
+    stray: root => {
+      if (page.holds(root)) page.follow(true)
+    },
+  })
+
+  // 看全文 (web/vn-page.js): over the picture, outside this mode's own colours, so a reply looks there as it does in the transcript.
+  const page = initVnPage({
+    el, after: root, control,
+    rounds: () => readingRounds(getChat()),
+    story: round => pageOf(round),
+    lines: () => state.steps.map(step => (step.type === 'line' ? step.plain : '')),
+    here: () => ({ index: state.index, available: state.available }),
+    go: index => {
+      state.pending = false
+      state.follow = false
+      state.index = index
+      showStep(false)
+    },
+    pick: text => {
+      toEnd()
+      pick(text)
+    },
+    leave: () => {
+      toEnd()
+      hideMenu()
+      compose(false)
+    },
+    log: () => openLog(),
+    frames,
+    onOpen: () => {
+      setAuto(false)
+      setSkipping(false)
+      compose(false)
+      closePop()
+      closeLog()
+    },
+  })
 
   // Where the layers in between may go: under the controls (however they wrapped), above the text box and the input.
+  // A look or a theme put on from the 主题 window while this is up.
+  window.addEventListener('lookchange', () => { if (state.on) requestAnimationFrame(() => { placeLayers(); placeHud() }) })
   function placeLayers() {
     if (root.hidden) return
     clearFaces()
@@ -351,12 +444,23 @@ export function initVn(deps) {
     stage.style.setProperty('--vn-box-foot', `${root.clientHeight - box.offsetTop + 10}px`)
     const below = controls.offsetTop + controls.offsetHeight
     root.style.setProperty('--vn-above', `${below + 8}px`)
+    root.style.setProperty('--vn-controls-wide', `${controls.offsetWidth}px`)
+    // A phone on its side: the time box beside the controls if it fits there on one line, else under them.
+    const told = [...sign.querySelectorAll('.time-box > *')]
+    corner.classList.toggle('low', told.reduce((wide, part) => wide + part.offsetWidth + 10, 40) > root.clientWidth - controls.offsetWidth - 44)
+    // What a reply changed pops up on the right: under the HUD, when that is where it stands.
+    root.style.setProperty('--vn-notes-top', `${below + 8 + (sideCorner.offsetHeight ? sideCorner.offsetHeight + 8 : 0)}px`)
+    const [boxLeft, boxWide] = [placeOf(box).left, box.offsetWidth]
+    Object.assign(grip.style, { top: `${box.offsetTop}px`, left: `${boxLeft}px`, width: `${boxWide}px` })
     // The choices also keep clear of the time box (the CG under it may go behind them).
     const signFoot = sign.hidden || !sign.offsetHeight ? 0 : corner.offsetTop + sign.offsetTop + sign.offsetHeight
-    root.style.setProperty('--vn-menu-top', `${Math.max(below, signFoot) + 8}px`)
+    const sideFoot = sideCorner.offsetHeight ? sideCorner.offsetTop + sideCorner.offsetHeight : 0
+    root.style.setProperty('--vn-menu-top', `${Math.max(below, signFoot, sideFoot) + 8}px`)
     // What is above it stops at the input box, while it is open.
     const inputTop = composer ? composer.getBoundingClientRect().top - root.getBoundingClientRect().top : box.offsetTop
-    const foot = stage.classList.contains('vn-compose') ? Math.min(inputTop, box.offsetTop) : box.offsetTop
+    // 琉璃 with the name out of the box: the choices stay above the name.
+    const boxTop = box.offsetTop + (currentLook().nameAt === 'out' && currentLook().look === 'glass' && !plate.hidden ? Math.min(0, plate.offsetTop) : 0)
+    const foot = stage.classList.contains('vn-compose') ? Math.min(inputTop, boxTop) : boxTop
     root.style.setProperty('--vn-below', `${root.clientHeight - foot + 10}px`)
   }
   /** Where a node is on the picture, in the picture's own pixels (the page may be zoomed). */
@@ -436,8 +540,10 @@ export function initVn(deps) {
     if (asked !== facesAsked || !state.on) return
     const under = controls.offsetTop + controls.offsetHeight + FACE_GAP
     const input = stage.classList.contains('vn-compose') ? [placeOf($('composer'))] : []
+    // A box the player made taller, or filled line after line, may reach a face; as the look has it, it never did.
+    const talker = boxGrown() && !root.classList.contains('choosing') ? [placeOf(box)] : []
     if (!input.length) menu.classList.remove('away')
-    const overAt = height => (menu.hidden || !menu.offsetParent ? input : [menuOverFaces(faces, input, height), ...input])
+    const overAt = height => [...(menu.hidden || !menu.offsetParent ? [] : [menuOverFaces(faces, input, height)]), ...input, ...talker]
     let over = overAt(under)
     let ceiling = under
     let room = faces.length ? stageRoom(faces, over, ceiling) : { small: 1, up: 0 }
@@ -460,15 +566,23 @@ export function initVn(deps) {
     actors.style.setProperty('--vn-small-at', `${faces.length ? Math.min(...faces.map(face => face.picture)) : 0}px`)
   }
 
+  // Measured on their way to another place, they are measured again once there.
+  actors.addEventListener('transitionend', event => {
+    if (event.propertyName === 'left') clearFaces()
+  })
+
   // A big 立绘 reaches past the frame: a focus or a key never scrolls the frame after it (old WebViews have no overflow: clip).
   root.addEventListener('scroll', () => {
     if (root.scrollLeft || root.scrollTop) root.scrollTo(0, 0)
   })
   const layout = new ResizeObserver(() => {
-    placeLayers()
+    placeSide()
+    placeHud()
     fitChoices()
+    fitFlow()
+    hud.refit()
   })
-  for (const node of [root, controls, box, sign, $('composer')]) if (node) layout.observe(node)
+  for (const node of [root, controls, box, sign, sideCorner, $('composer')]) if (node) layout.observe(node)
   // The keyboard moves the input without changing the size of anything.
   window.visualViewport?.addEventListener('resize', () => requestAnimationFrame(placeLayers))
 
@@ -557,15 +671,27 @@ export function initVn(deps) {
   }
 
   function openPop(kind) {
+    // Drawn again after a change in it: the keyboard stays on what it was on.
+    const held = !pop.hidden && popKind === kind && pop.contains(document.activeElement) ? nameOf(document.activeElement) : ''
     popKind = kind
     const close = el('button', { type: 'button', class: 'vn-btn', text: '×', title: t`关闭（Esc）`, onclick: closePop })
     if (kind === 'hud') {
       pop.setAttribute('aria-label', t`HUD 设置`)
+      // Drawn again after each change: the list stays where it was scrolled to.
+      const kept = pop.dataset.kind === kind ? pop.scrollTop : 0
+      requestAnimationFrame(() => {
+        if (popKind === 'hud') pop.scrollTop = kept
+      })
       pop.replaceChildren(el('div', { class: 'vn-pop-head' }, [el('b', { text: t`HUD` }), close]), el('div', { class: 'vn-pop-own vn-hud-settings' }, hud.settings(() => openPop('hud'))))
-    } else if (kind === 'game' || kind === 'view') {
-      const [name, buttons] = kind === 'game' ? [t`游戏`, gameControls] : [t`界面`, viewControls]
+    } else if (kind === 'game' || kind === 'view' || kind === 'quick') {
+      const [name, buttons] = { game: [t`游戏`, gameControls], view: [t`界面`, [...viewControls]], quick: [t`更多操作`, quickControls.filter(b => !['log', 'auto', 'skip'].includes(b.dataset.op))] }[kind]
+      // 全文 has no button of its own on a phone: it is among what 琉璃 has behind ⋯, and the other looks in 界面.
+      if (kind === 'view' && narrow() && currentLook().look !== 'glass') buttons.unshift(pageControl)
       pop.setAttribute('aria-label', name)
       pop.replaceChildren(el('div', { class: 'vn-pop-head' }, [el('b', { text: name }), close]), el('div', { class: 'vn-more-grid' }, buttons.filter(b => !b.hidden).map(proxyOf)))
+    } else if (kind === 'box') {
+      pop.setAttribute('aria-label', t`对话框`)
+      pop.replaceChildren(el('div', { class: 'vn-pop-head' }, [el('b', { text: t`对话框` }), close]), el('div', { class: 'vn-pop-own' }, boxRows()))
     } else if (kind === 'look') {
       pop.setAttribute('aria-label', t`主题`)
       pop.replaceChildren(el('div', { class: 'vn-pop-head' }, [el('b', { text: t`主题` }), close]), el('div', { class: 'vn-pop-own' }, lookRows()))
@@ -584,15 +710,21 @@ export function initVn(deps) {
     }
     // Just below the controls, wherever they wrapped to (on a phone it rises from the foot instead).
     placeLayers()
+    // Never over what it is setting: the HUD on the right has it on the left.
+    pop.classList.toggle('aside', kind === 'hud' && prefs.hudSide === 'right')
+    pop.dataset.kind = kind
     pop.hidden = false
     scrim.hidden = false
+    if (held) [...pop.querySelectorAll('button, select, input')].find(node => nameOf(node) === held)?.focus({ preventScroll: true })
     for (const [button, which] of [[readMore, 'voice'], [imageMore, 'image'], [gameMenu, 'game'], [viewMenu, 'view'], [soundControl, 'sound']]) button.classList.toggle('open', kind === which)
     if (kind !== 'voice' && kind !== 'image') return
     if (deps.fillQuick) deps.fillQuick(popShared, kind)
     else popShared.replaceChildren()
   }
 
-  /** 主题: the four looks, the colours of the one chosen, and how far 撞色 washes the scene. */
+  const nameOf = node => node.getAttribute('aria-label') ?? node.textContent
+
+  /** 主题: the looks, the colours of the one chosen, and how far 撞色 washes the scene. */
   function lookRows() {
     const now = currentLook()
     const choose = patch => {
@@ -602,7 +734,7 @@ export function initVn(deps) {
     }
     const hints = lookHints()
     const cards = el('div', { class: 'vn-look-cards' }, Object.entries(lookNames()).map(([look, name]) => {
-      const b = el('button', { type: 'button', class: `vn-look-card ${look}`, 'aria-pressed': String(look === now.look) }, [el('b', { text: name }), el('small', { text: hints[look] })])
+      const b = el('button', { type: 'button', class: `vn-look-card ${look}`, 'aria-pressed': String(look === now.look && !currentVnTheme()) }, [el('b', { text: name }), el('small', { text: hints[look] })])
       b.addEventListener('click', () => choose({ look }))
       return b
     }))
@@ -625,13 +757,136 @@ export function initVn(deps) {
     // 立绘白边: 简约's alone (怀旧游戏机 always has it, the other two never).
     const outline = el('input', { type: 'checkbox', checked: now.outline === true, 'aria-label': t`立绘白边` })
     outline.addEventListener('change', () => setLook({ outline: outline.checked }))
+    // 液态感: the same one as in 主题 → 琉璃. The page follows the finger, and it is kept when let go.
+    const liquid = el('input', { type: 'range', min: 0, max: 100, step: 5, value: deps.liquid?.() ?? 60, 'aria-label': t`液态感` })
+    const liquidShown = el('b', { text: `${liquid.value}%` })
+    liquid.addEventListener('input', () => {
+      root.ownerDocument.documentElement.style.setProperty('--liquid', String(liquid.value / 100))
+      liquidShown.textContent = `${liquid.value}%`
+    })
+    liquid.addEventListener('change', () => deps.setLiquid?.(Number(liquid.value)))
+    const worn = currentVnTheme()
     return [
       cards,
-      palettes.length ? el('div', { class: 'vn-pop-row' }, [el('span', { text: t`配色` }), el('div', { class: 'seg' }, palettes)]) : null,
+      worn ? el('p', { class: 'hint', text: t`现在穿的是主题「${worn.name}」。点上面任意一套就换回去；在左栏「主题 → 我的主题」里换别的。` }) : null,
+      palettes.length && !worn ? el('div', { class: 'vn-pop-row' }, [el('span', { text: t`配色` }), el('div', { class: 'seg' }, palettes)]) : null,
       now.look === 'bold' ? row(t`场景滤镜`, el('span', { class: 'vn-look-strength' }, [strength, shown])) : null,
       now.look === 'plain' ? row(t`立绘白边`, outline) : null,
+      now.look === 'glass' ? row(t`液态感`, el('span', { class: 'vn-look-strength' }, [liquid, liquidShown])) : null,
+      now.look === 'glass' ? nameRow(choose) : null,
       row(t`技能特写`, cutIns),
-    ]
+    ].filter(Boolean)
+  }
+
+  /** 琉璃: where the name stands, in 主题 and in 对话框 alike. */
+  const nameRow = choose => el('div', { class: `vn-pop-row${flowing() ? ' off' : ''}` }, [
+    el('span', {}, [t`名字`, flowing() ? el('small', { text: t`接着写时名字写在句首` }) : null]),
+    el('div', { class: 'seg' }, Object.entries(namePlaces()).map(([place, name]) => el('button', { type: 'button', disabled: flowing(), 'aria-pressed': String(place === (currentLook().nameAt ?? 'in')), text: name, onclick: () => choose({ nameAt: place }) }))),
+  ])
+
+  // ─── 对话框: how big it is, and how much it shows at once ───────────
+  const flowing = () => prefs.boxFlow === 'flow'
+  const boxGrown = () => flowing() || percentOf(prefs.boxHeight, BOX_HEIGHT) !== null
+
+  /** The player's choices on the page: each left as the look has it until it is made. */
+  function drawBox() {
+    const [height, width, type] = [percentOf(prefs.boxHeight, BOX_HEIGHT), percentOf(prefs.boxWidth, BOX_WIDTH), percentOf(prefs.boxType, BOX_TYPE)]
+    root.classList.toggle('vn-tall', height !== null)
+    root.classList.toggle('vn-wide', width !== null)
+    root.classList.toggle('vn-flowing', flowing())
+    for (const [name, value] of [['--vn-box-h', height === null ? '' : `${height}%`], ['--vn-box-w', width === null ? '' : `${width}%`], ['--vn-type', type === null ? '' : String(type / 100)]]) {
+      if (value) root.style.setProperty(name, value)
+      else root.style.removeProperty(name)
+    }
+  }
+
+  function setBox(patch, kept = true) {
+    Object.assign(prefs, patch)
+    if (kept) remember(PREFS_KEY, prefs)
+    drawBox()
+    placeSide()
+    placeHud()
+    if (state.on && 'boxFlow' in patch) redrawLine()
+    else fitFlow()
+  }
+
+  /** The line on screen drawn again where it stands, with nothing played or read a second time. */
+  function redrawLine() {
+    const step = state.steps[state.index]
+    if (step?.type !== 'line') return
+    if (state.phase === 'typing') {
+      cancelTyping()
+      lineShown()
+    }
+    writeLine(step)
+    drawPlate(step)
+    if (!menu.hidden) showLast()
+  }
+
+  function boxRows() {
+    const shown = percent => (percent === null ? t`默认` : `${percent}%`)
+    const now = { height: percentOf(prefs.boxHeight, BOX_HEIGHT), width: percentOf(prefs.boxWidth, BOX_WIDTH) }
+    const drawn = (share, range) => Math.min(range.max, Math.max(range.min, Math.round(share * 100)))
+    const flow = { line: t`一句`, flow: t`接着写` }
+    return [
+      el('div', { class: 'vn-pop-row' }, [el('span', { text: t`每次显示` }), el('div', { class: 'seg', role: 'group', 'aria-label': t`每次显示` }, Object.entries(flow).map(([value, text]) => el('button', { type: 'button', 'aria-pressed': String((flowing() ? 'flow' : 'line') === value), text, onclick: () => {
+        setBox({ boxFlow: value })
+        openPop('box')
+      } })))]),
+      el('p', { class: 'hint', text: t`接着写：新的一句接在前面的下面，写满一框再翻页。朗读、立绘、存档还是一句一句地走。` }),
+      peekSlider({ name: t`高度`, hint: narrow() ? t`占画面的多少` : t`也能拖框的上边缘`, ...BOX_HEIGHT, home: null, value: now.height, at: drawn(box.offsetHeight / Math.max(1, root.clientHeight), BOX_HEIGHT), text: shown, undo: t`回到默认高度`, set: (value, kept) => setBox({ boxHeight: value }, kept) }),
+      narrow() ? null : peekSlider({ name: t`宽度`, hint: t`占画面的多少`, ...BOX_WIDTH, home: null, value: now.width, at: drawn(box.offsetWidth / Math.max(1, root.clientWidth), BOX_WIDTH), text: shown, undo: t`回到默认宽度`, set: (value, kept) => setBox({ boxWidth: value }, kept) }),
+      peekSlider({ name: t`字号`, hint: t`只管视觉小说`, ...BOX_TYPE, home: 100, value: percentOf(prefs.boxType, BOX_TYPE) ?? 100, text: value => `${value}%`, undo: t`回到默认字号（100%）`, set: (value, kept) => setBox({ boxType: value === 100 ? null : value }, kept) }),
+      // Only a phone is held on its side.
+      narrow() ? el('div', { class: 'vn-pop-row' }, [el('span', {}, [t`手机横屏`, el('small', { text: t`横过来拿时怎么排` })]), el('div', { class: 'seg', role: 'group', 'aria-label': t`手机横屏` }, [[false, t`居中`], [true, t`人物在左`]].map(([side, text]) => el('button', { type: 'button', 'aria-pressed': String((prefs.boxSide === true) === side), text, onclick: () => {
+        setBox({ boxSide: side })
+        openPop('box')
+      } })))]) : null,
+      currentLook().look === 'glass' ? nameRow(patch => {
+        setLook(patch)
+        placeLayers()
+        openPop('box')
+      }) : null,
+    ].filter(Boolean)
+  }
+
+  // Its upper edge dragged: the box follows, the people with it.
+  grip.addEventListener('pointerdown', event => {
+    if (event.button > 0) return
+    event.preventDefault()
+    grip.setPointerCapture(event.pointerId)
+    const before = prefs.boxHeight ?? null
+    let moved = false
+    const { bottom } = placeOf(box)
+    const move = at => {
+      if (!moved && Math.abs(at.clientY - event.clientY) < 3) return
+      moved = true
+      root.classList.add('vn-sizing')
+      const frame = root.getBoundingClientRect()
+      const y = (at.clientY - frame.top) * (root.offsetHeight / Math.max(1, frame.height))
+      setBox({ boxHeight: percentOf(((bottom - y) / Math.max(1, root.clientHeight)) * 100, BOX_HEIGHT) }, false)
+    }
+    const end = ended => {
+      grip.removeEventListener('pointermove', move)
+      for (const type of ['pointerup', 'pointercancel']) grip.removeEventListener(type, end)
+      root.classList.remove('vn-sizing')
+      if (moved) setBox({ boxHeight: ended.type === 'pointerup' ? prefs.boxHeight : before })
+    }
+    grip.addEventListener('pointermove', move)
+    for (const type of ['pointerup', 'pointercancel']) grip.addEventListener(type, end)
+  })
+  grip.addEventListener('dblclick', () => setBox({ boxHeight: null }))
+
+  /** A phone on its side (style.css): the people on the left and the box on the right, if chosen; the choices always have the right. */
+  const placeSide = () => stage.classList.toggle('vn-aside', matchMedia(zoomedQuery('(orientation: landscape) and (max-height: 520px)')).matches && (prefs.boxSide === true || root.classList.contains('choosing')))
+
+  /** The HUD in the corner the player gave it. */
+  function placeHud() {
+    // 人物在左 on a phone on its side has the time box on the right already: the HUD stands under it there, whichever was chosen.
+    const right = prefs.hudSide === 'right' && !(prefs.boxSide === true && matchMedia(zoomedQuery('(orientation: landscape) and (max-height: 520px)')).matches)
+    if (right && hud.box.parentElement !== sideCorner) sideCorner.append(hud.box)
+    else if (!right && hud.box.parentElement !== corner) sign.after(hud.box)
+    placeLayers()
   }
 
   /** 游戏's or 界面's menu: a control, as it is now. */
@@ -780,22 +1035,35 @@ export function initVn(deps) {
 
   /** One of the 立绘 sliders: the stage follows as it moves, kept for every card on this device. */
   function stageSlider({ name, hint, range, base, of, key, property, text, undo }) {
-    const percentOf = value => Math.round(of(value) * 100)
-    const now = percentOf(prefs[key])
-    const home = Math.round(base * 100)
-    const slider = el('input', { type: 'range', min: Math.round(range.min * 100), max: Math.round(range.max * 100), step: Math.round(range.step * 100), value: now, 'aria-label': name })
-    const shown = el('span', { class: 'vn-sound-level', text: text(now) })
+    const hundred = value => Math.round(value * 100)
+    return peekSlider({
+      name, hint, min: hundred(range.min), max: hundred(range.max), step: hundred(range.step), home: hundred(base), value: hundred(of(prefs[key])), text, undo,
+      set: (percent, keep) => {
+        const value = of(percent / 100)
+        prefs[key] = value
+        root.style.setProperty(property, String(value))
+        clearFaces()
+        if (keep) remember(PREFS_KEY, prefs)
+      },
+    })
+  }
+
+  /**
+   * A slider of a menu that fades while it is held, so what it changes is seen behind.
+   * @param options.value - where it is now; `home`, where 还原 takes it. Either may be null: nothing chosen, the slider
+   *   standing at `at`, what is on screen.
+   * @param options.set - (value, kept): as it moves, then once more when it is let go (kept).
+   */
+  function peekSlider({ name, hint, min, max, step, home, value, at = value, text, undo, set: apply }) {
+    const slider = el('input', { type: 'range', min, max, step, value: value ?? at, 'aria-label': name })
+    const shown = el('span', { class: 'vn-sound-level', text: text(value) })
     // 还原 at the default only goes invisible: its column stays, so the slider never moves under the finger.
-    const reset = el('button', { type: 'button', class: `btn small ghost${now === home ? ' off' : ''}`, text: t`还原`, disabled: now === home, title: undo })
-    const set = (percent, keep) => {
-      const value = of(percent / 100)
-      prefs[key] = value
-      root.style.setProperty(property, String(value))
-      shown.textContent = text(percentOf(value))
-      reset.disabled = percentOf(value) === home
+    const reset = el('button', { type: 'button', class: `btn small ghost${value === home ? ' off' : ''}`, text: t`还原`, disabled: value === home, title: undo })
+    const set = (to, keep) => {
+      shown.textContent = text(to)
+      reset.disabled = to === home
       reset.classList.toggle('off', reset.disabled)
-      clearFaces()
-      if (keep) remember(PREFS_KEY, prefs)
+      apply(to, keep)
     }
     // Held: the menu fades to this row and the stage follows at once (no easing on the fit). Letting go anywhere, or the
     // window losing focus, ends it: the slider's own pointerup never comes if it was redrawn or the pointer left it.
@@ -829,7 +1097,7 @@ export function initVn(deps) {
     slider.addEventListener('pointerdown', hold)
     reset.addEventListener('click', event => {
       event.stopPropagation()
-      slider.value = home
+      slider.value = home ?? at
       set(home, true)
     })
     return row
@@ -863,7 +1131,7 @@ export function initVn(deps) {
           artMode('newSprite', t`没有立绘的角色说话时：`, renderPopOwn),
           ...stageRows(switchRow),
         ]))
-    if (popKind === 'image') popOwn.prepend(el('div', { class: 'vn-pop-pages' }, [artPage('scenes', t`场景`, t`这张卡的背景图`), artPage('sprites', t`立绘`, t`角色说话时显示的立绘`), artPage('cgs', 'CG', t`卡自带的 CG，剧情到了就全屏放`)]))
+    if (popKind === 'image') popOwn.prepend(el('div', { class: 'vn-pop-pages' }, [artPage('scenes', t`场景`, t`这张卡的背景图，也可以自己挑一张`), artPage('sprites', t`立绘`, t`角色说话时显示的立绘`), artPage('cgs', 'CG', t`卡自带的 CG，剧情到了就全屏放`)]))
   }
 
   // ─── Saves (web/vn-saves.js): the line on screen, and getting back to it ──
@@ -1019,7 +1287,7 @@ export function initVn(deps) {
   function offerPreset(chat) {
     // A book's chat sends nothing to a model: no preset to offer.
     if (chat?.book) return Promise.resolve(false)
-    if (!chat || chat.presetId === VN_ID || offered.has(chat.id) || recall(PRESET_OFFER_KEY, '') === 'never' || !deps.usePreset) return Promise.resolve(false)
+    if (!chat || builtinBase(chat.presetId) === VN_ID || offered.has(chat.id) || recall(PRESET_OFFER_KEY, '') === 'never' || !deps.usePreset) return Promise.resolve(false)
     offered.add(chat.id)
     return new Promise(resolve => {
       const box = el('dialog', { class: 'dialog vn-preset-offer' })
@@ -1167,6 +1435,7 @@ export function initVn(deps) {
     const lines = parts.map((part, i) => (part.kind === 'story' ? splitLines(part.body, { names: state.names, partial: partial && i === parts.length - 1 }) : null))
     // The last part with a line to show: an options block after a variable-update card is not story.
     const lastStory = lines.findLastIndex(list => list?.some(line => line.kind !== 'option' && line.kind !== 'scene'))
+    const panels = panelMode()
     const steps = []
     const trailing = []
     const options = []
@@ -1181,8 +1450,8 @@ export function initVn(deps) {
         }
       } else if (partial) {
         // A frame still being written is not shown yet.
-      } else if (i < lastStory || isCreationPage(part)) steps.push({ type: 'panel', kind: part.kind, body: part.body, plain: '' })
-      else trailing.push(part)
+      } else if (isCreationPage(part) || (i < lastStory && panels === 'show')) steps.push({ type: 'panel', kind: part.kind, body: part.body, plain: '' })
+      else if (i > lastStory || panels === 'status') trailing.push(part)
     })
     return { steps, trailing, options }
   }
@@ -1192,20 +1461,16 @@ export function initVn(deps) {
     return stepsOf(display(chat, node, latest).shown, false).steps.filter(step => step.type === 'line')
   }
 
-  const rosterLoading = new Map()
-  /** The card's 角色名册, once (`fresh`: again, as the library opens). */
-  async function loadRoster(cardId, fresh = false) {
-    if (!cardId) return
-    // One already on its way is waited for: a fight's foes ask for the cast together, and the second must not take
-    // the empty list the first left while it loads (it would not find who it is, and draw them as a stranger).
-    if (rosterLoading.has(cardId)) return rosterLoading.get(cardId)
-    if (!fresh && state.roster.has(cardId)) return
-    if (!state.roster.has(cardId)) state.roster.set(cardId, [])
-    const loading = api(`/api/cards/${cardId}/media`).catch(() => null)
-      .then(media => { if (media || !fresh) takeRoster(cardId, media?.roster) })
-      .finally(() => rosterLoading.delete(cardId))
-    rosterLoading.set(cardId, loading)
-    return loading
+  const rosterReader = createRosterReader({ api, roster: state.roster, accept: takeRoster })
+  const loadRoster = rosterReader.load
+
+  /**
+   * Who can speak in a card's chats (web/shared/vn.js speakerNames), with 这张卡本身是谁 decided on the whole
+   * cast even when `roster` is only part of it.
+   */
+  function namesFor(chat, cardId, roster = state.roster.get(cardId) ?? []) {
+    const self = cardSelf({ self: state.self.get(cardId) ?? '', char: chat?.names?.char, roster: state.roster.get(cardId) ?? [] })
+    return joinTwins(speakerNames({ char: chat?.names?.char, user: chat?.names?.user, roster, self }), name => deps.sexIn?.(chat, name))
   }
 
   /**
@@ -1213,8 +1478,9 @@ export function initVn(deps) {
    * Its 人设图 and picture are cut out again: they keep their address when replaced
    * (a drawn 立绘 gets a new file name each time).
    */
-  function takeRoster(cardId, roster) {
+  function takeRoster(cardId, roster, self = '') {
     state.roster.set(cardId, Array.isArray(roster) ? roster : [])
+    state.self.set(cardId, self ?? '')
     cast.none.clear()
     for (const url of cast.cuts.keys()) if (url.startsWith(`/api/cards/${cardId}/`)) cast.cuts.delete(url)
     if (state.cardId !== cardId) return
@@ -1228,11 +1494,12 @@ export function initVn(deps) {
   // Saved in 配图与朗读 (web/media.js): the cast here is that one from now on.
   document.addEventListener('cicatavern:card-media', event => {
     const { cardId, media } = event.detail ?? {}
-    if (cardId && Array.isArray(media?.roster)) takeRoster(cardId, media.roster)
+    rosterReader.saved(cardId, media)
   })
 
   /** Redraws from the chat as it is now: a new reply starts at its first line, the same one keeps its place. */
   function render(chat) {
+    if (wantsGlassScene()) wallScene()
     const on = Boolean(chat) && isOn(chat.cardId)
     memoryControl.hidden = !deps.memoryOn()
     for (const b of [...bagControls, bagQuick]) b.hidden = !deps.rulesRunning()
@@ -1246,11 +1513,15 @@ export function initVn(deps) {
       toggle.hidden = !chat
       toggle.classList.toggle('fresh', !recall(TRIED_KEY, false))
     }
-    if (state.on && !on) leave()
+    const leaving = state.on && !on
+    if (leaving) leave()
     const entering = on && !state.on
     state.on = on
     root.hidden = !on
     stage.classList.toggle('vn-on', on)
+    // Only as it comes on or goes off: the colour reads the page's style, which a long chat just drawn makes the browser
+    // work out for every message (half a second on a phone, at each drawing of the chat, the visual novel off or not).
+    if (entering || leaving) syncThemeColor()
     if (!on) return fitInput?.()
     if (entering) offerRules(chat)
     quickDefaults()
@@ -1261,7 +1532,7 @@ export function initVn(deps) {
       state.cardId = chat.cardId
       loadRoster(chat.cardId)
     }
-    state.names = speakerNames({ char: chat.names?.char, user: chat.names?.user, roster: state.roster.get(chat.cardId) ?? [] })
+    state.names = namesFor(chat, chat.cardId)
     const job = live()
     const writing = job?.kind === 'turn'
     const node = latestReply(chat)
@@ -1277,6 +1548,7 @@ export function initVn(deps) {
     state.key = key
     // Another chat's pictures don't stay open over this one.
     if (state.chatId !== chat.id) {
+      page.close()
       closeCg()
       plotEnd.hidden = true
     }
@@ -1352,6 +1624,7 @@ export function initVn(deps) {
     if (writing && state.index < 0) waitingLine(job.echo)
     drawWait(writing ? job : null)
     drawFast()
+    page.follow()
   }
 
   /** While a turn is written: what the model is doing, for how long, and what the player's action came to. */
@@ -1394,6 +1667,7 @@ export function initVn(deps) {
   function waitingLine(echo) {
     plate.hidden = true
     box.dataset.kind = 'narration'
+    lineBox.classList.remove('flow', 'hang')
     lineBox.replaceChildren(el('p', { class: 'vn-waiting', text: echo ? `${echo}` : '…' }))
     nextMark.className = 'vn-next wait'
     clearStage()
@@ -1441,10 +1715,15 @@ export function initVn(deps) {
     return entry?.char ? 'char' : entry?.player ? 'player' : 'cast'
   }
 
+  /** Who speaks, over the line; 接着写 writes the name at the head of the line instead (flowLine). */
+  function drawPlate(step) {
+    box.dataset.kind = step.kind
+    plate.hidden = !step.speaker || flowing()
+  }
+
   /** The name plate and the stage, for a line; `fresh`: just reached, so its effects play. */
   function drawSpeaker(step, fresh = false) {
-    box.dataset.kind = step.kind
-    plate.hidden = !step.speaker
+    drawPlate(step)
     plate.textContent = step.speaker ? shownName(step.speaker) : ''
     plate.dataset.who = step.speaker ? whoIs(step.speaker) : ''
     plate.style.setProperty('--who', step.speaker ? String(hueOf(step.speaker)) : '')
@@ -1498,7 +1777,106 @@ export function initVn(deps) {
     }, STICKER_SHOWN_MS)
   }
 
+  // ─── 接着写: line after line till the box is full ────────────────────
+  // What is read is still a line: only how the box draws the ones before it on the same page changes.
+  const heights = { sign: '', of: new Map() }
+
+  /** A line as the filled box has it: the name at its head when it is another's than the line before. */
+  function flowLine(i, first) {
+    const step = state.steps[i]
+    const line = el('div', { class: `vn-line${/^[“‘「『]/.test(step.plain.trim()) ? ' hang' : ''}`, 'data-kind': step.kind, html: renderStory(step.text) })
+    markSpeech(line)
+    const before = first ? null : state.steps[i - 1]
+    if (step.speaker && step.speaker !== before?.speaker) {
+      line.classList.add('named')
+      ;(line.querySelector('p') ?? line).prepend(el('b', { class: 'vn-line-name', 'data-who': whoIs(step.speaker), style: `--who: ${hueOf(step.speaker)}`, text: shownName(step.speaker) }))
+    }
+    return line
+  }
+
+  /** The line the box on screen begins at (shared/vn.js flowStart), by how tall each is drawn at this width and size. */
+  function flowStartAt(index) {
+    const style = getComputedStyle(lineBox)
+    const scale = root.offsetHeight / Math.max(1, root.getBoundingClientRect().height)
+    const sign = [lineBox.offsetWidth, style.font, style.letterSpacing].join('|')
+    if (heights.sign !== sign) {
+      heights.sign = sign
+      heights.of.clear()
+    }
+    ruler.style.width = `${lineBox.offsetWidth}px`
+    const keyOf = (i, first) => {
+      const { speaker, text } = state.steps[i]
+      return `${speaker && (first || speaker !== state.steps[i - 1]?.speaker) ? speaker : ''}\n${text}`
+    }
+    // All of them laid out in one go, then read: one at a time, each would have the page laid out again.
+    const measure = wanted => {
+      const missing = wanted.filter(([i, first]) => state.steps[i].type === 'line' && !heights.of.has(keyOf(i, first)))
+      if (!missing.length) return
+      const lines = missing.map(([i, first]) => flowLine(i, first))
+      ruler.replaceChildren(...lines)
+      const tall = lines.map(line => line.getBoundingClientRect().height * scale)
+      tall.forEach((height, at) => heights.of.set(keyOf(...missing[at]), height))
+      ruler.replaceChildren()
+    }
+    measure(state.steps.slice(0, index + 1).map((_, i) => [i, i === 0]))
+    const pad = parseFloat(style.paddingTop) + parseFloat(style.paddingBottom)
+    return flowStart(index, {
+      room: lineBox.clientHeight - pad,
+      gap: parseFloat(style.rowGap) || 0,
+      alone: i => i >= 0 && state.steps[i].type !== 'line',
+      heightOf: (i, first) => {
+        if (state.steps[i].type !== 'line') return 0
+        measure([[i, first]])
+        return heights.of.get(keyOf(i, first))
+      },
+    })
+  }
+
+  /** The words of a line in the box, after those before it on the same page when 接着写 is on. → the element the new words are in. */
+  function writeLine(step) {
+    const flow = flowing()
+    lineBox.classList.toggle('flow', flow)
+    if (flow) {
+      lineBox.classList.remove('hang')
+      const start = flowStartAt(state.index)
+      const lines = []
+      for (let i = start; i <= state.index; i++) lines.push(flowLine(i, i === start))
+      for (const line of lines.slice(0, -1)) line.classList.add('past')
+      lineBox.replaceChildren(...lines)
+      lineBox.dataset.from = String(start)
+      lineBox.scrollTop = 0
+      return lines.at(-1)
+    }
+    lineBox.innerHTML = renderStory(step.text)
+    markSpeech(lineBox)
+    // 琉璃: a line that opens on a quote mark hangs it, so its first word stands under the name's.
+    lineBox.classList.toggle('hang', /^[“‘「『]/.test(step.plain.trim()))
+    return lineBox
+  }
+
+  /** The box changed its size, or its words theirs: the page it shows is filled again, if it holds more or fewer now. */
+  function fitFlow() {
+    if (!state.on || !flowing() || state.phase === 'typing' || !lineBox.classList.contains('flow')) return
+    // Over the choices it stands lower for a while: the same page, its last line in sight.
+    if (root.classList.contains('choosing')) return showLast()
+    const step = state.steps[state.index]
+    if (step?.type === 'line' && String(flowStartAt(state.index)) !== lineBox.dataset.from) writeLine(step)
+  }
+
+  const showLast = () => {
+    if (flowing()) lineBox.scrollTop = lineBox.scrollHeight
+  }
+
+  // vn.onChange (plans/56): once the line, the place or who stands there moved, a moment later (lines read in a run
+  // say so once).
+  let stateTimer = 0
+  const stateMoved = () => {
+    clearTimeout(stateTimer)
+    stateTimer = setTimeout(() => state.on && deps.onState?.(getChat()), 150)
+  }
+
   function showStep(animate) {
+    stateMoved()
     const step = state.steps[state.index]
     clearTimeout(state.autoTimer)
     cancelTyping()
@@ -1527,6 +1905,7 @@ export function initVn(deps) {
       box.dataset.kind = 'narration'
       clearStage()
       drawStepPicture()
+      lineBox.classList.remove('flow', 'hang')
       lineBox.replaceChildren(el('p', { class: 'vn-waiting', text: isCreationPage(step) ? t`（填好上面的表，故事就开始）` : t`（卡片画面）` }))
       showPanel(step.kind === 'html' ? frameOf(step.body, getChat()) : el('pre', { class: 'code', text: step.body }))
       return lineShown()
@@ -1534,8 +1913,8 @@ export function initVn(deps) {
     closePanel()
     drawSpeaker(step, animate)
     drawStepPicture()
-    lineBox.innerHTML = renderStory(step.text)
-    markSpeech(lineBox)
+    const words = writeLine(step)
+    page.moved()
     spoken.textContent = `${step.speaker ? t`${shownName(step.speaker)}：` : ''}${step.plain}`
     // Not the last line's 'shown' any more: a line with nothing to read is done at once, and must not take it for its own.
     state.phase = 'showing'
@@ -1543,9 +1922,9 @@ export function initVn(deps) {
     const cps = SPEEDS[prefs.speed]
     if (!animate || !cps || reducedMotion() || state.follow) return lineShown()
     // Type it out: fill the text nodes a few characters per frame, markup and all.
-    const walker = document.createTreeWalker(lineBox, NodeFilter.SHOW_TEXT)
+    const walker = document.createTreeWalker(words, NodeFilter.SHOW_TEXT)
     const nodes = []
-    while (walker.nextNode()) nodes.push({ node: walker.currentNode, text: walker.currentNode.textContent })
+    while (walker.nextNode()) if (!walker.currentNode.parentElement.closest('.vn-line-name')) nodes.push({ node: walker.currentNode, text: walker.currentNode.textContent })
     for (const item of nodes) item.node.textContent = ''
     const total = nodes.reduce((sum, item) => sum + item.text.length, 0)
     const start = performance.now()
@@ -1622,7 +2001,11 @@ export function initVn(deps) {
     const gate = deps.pendingGate()
     if (gate) return showGate(gate)
     const choices = currentChoices()
-    if (!choices.length) return
+    if (!choices.length) {
+      menuNote.textContent = ''
+      if (!menu.hidden) hideMenu()
+      return
+    }
     const busy = isGenerating()
     const noteOf = state.node ? deps.choiceNote(getChat(), state.node) : () => null
     const notes = choices.map(noteOf)
@@ -1646,7 +2029,7 @@ export function initVn(deps) {
       })
       return el('div', { class: 'vn-choice-row', style: `--i: ${i}` }, [go, edit])
     })
-    const own = el('button', { type: 'button', class: 'vn-menu-own', text: t`✎ 自己写行动` })
+    const own = pencil(el('button', { type: 'button', class: 'vn-menu-own', text: t`✎ 自己写行动` }))
     own.addEventListener('click', event => {
       event.stopPropagation()
       compose(true)
@@ -1702,11 +2085,16 @@ export function initVn(deps) {
     openMenu(t`岔路`, t`选一条，下一轮照着走；不选就按你的行动来定`, rows, back)
   }
 
+  // 琉璃 has no title over the choices: what it says stands at the foot of the text box, after the word that it is the player's move.
+  const menuNote = el('span', { class: 'vn-menu-note' })
+
   function openMenu(title, hint, rows, own, more = null) {
+    const info = ![t`轮到你了`, t`本章完`, t`全书完`].includes(title)
+    menuNote.textContent = info ? `${title} · ${hint}` : hint
     const list = el('div', { class: 'vn-menu-list' }, rows)
     slideSlab(el, list, '.vn-choice')
     menu.replaceChildren(
-      el('div', { class: 'vn-menu-head' }, [el('b', {}, letters(el, title)), el('span', { text: hint })]),
+      el('div', { class: info ? 'vn-menu-head vn-menu-info' : 'vn-menu-head' }, [el('b', {}, letters(el, title)), el('span', { text: hint })]),
       list,
       el('div', { class: 'vn-menu-foot' }, [own, more, control(t`收起`, t`先收起选项看看画面（「游戏」里的「选项」或 O 再打开）`, () => hideMenu())]),
     )
@@ -1715,9 +2103,11 @@ export function initVn(deps) {
     placeLayers()
     menu.hidden = false
     root.classList.add('choosing')
+    placeSide()
     optionsButton.classList.add('on')
     fitChoices()
     clearFaces()
+    showLast()
   }
 
   // On a phone each choice takes one line: the whole words, the full tag and ✎ wait behind 详情.
@@ -1753,7 +2143,7 @@ export function initVn(deps) {
       })
       return el('div', { class: 'vn-choice-row' }, [button])
     }
-    const own = el('button', { type: 'button', class: 'vn-menu-own', text: t`✎ 自己写行动` })
+    const own = pencil(el('button', { type: 'button', class: 'vn-menu-own', text: t`✎ 自己写行动` }))
     own.addEventListener('click', event => {
       event.stopPropagation()
       compose(true)
@@ -1802,7 +2192,9 @@ export function initVn(deps) {
   function hideMenu() {
     menu.hidden = true
     root.classList.remove('choosing')
+    placeSide()
     optionsButton.classList.remove('on')
+    if (flowing()) lineBox.scrollTop = 0
     clearFaces()
   }
 
@@ -1853,11 +2245,18 @@ export function initVn(deps) {
     })
     openMenu(next ? t`本章完` : t`全书完`, next ? t`接着读下一章，或者从目录里挑一章` : t`读到最后一章了，可以从目录里挑一章重读`, rows, contents)
     // 目录 is on the card above and in the row of controls already.
-    endRow.replaceChildren(el('span', { class: 'vn-turn-hint', text: next ? t`本章完` : t`全书完` }))
+    endRow.replaceChildren(el('span', { class: 'vn-turn-hint', text: next ? t`本章完` : t`全书完` }), menuNote, endPage())
     endRow.hidden = false
     // 自动 reads on into the next chapter.
     clearTimeout(state.autoTimer)
     if (next && state.auto) state.autoTimer = setTimeout(() => state.auto && state.phase === 'ended' && next.open(), 1500)
+  }
+
+  /** On a phone, 全文 stands with the turn's tools once it is read (style.css shows it there only). */
+  const endPage = () => {
+    const button = control(t`全文`, t`看这一轮的全文（R）`, () => page.open())
+    button.classList.add('vn-end-page')
+    return button
   }
 
   /** After the last line: the menu, and under the line the turn's tools and a word that it is the player's move. */
@@ -1868,11 +2267,12 @@ export function initVn(deps) {
     drawFast()
     const node = state.node
     const busy = isGenerating()
+    menuNote.textContent = ''
     showMenu()
     const gate = deps.pendingGate()
     // 自动 reads on through a roll, after a moment to see what it is.
     if (gate?.kind === 'check' && state.auto) state.autoTimer = setTimeout(() => state.auto && state.phase === 'ended' && deps.pendingGate() && throwDie(), GATE_WAIT)
-    const tools = [el('span', { class: 'vn-turn-hint', text: t`轮到你了` }), ...deps.queueChips()]
+    const tools = [el('span', { class: 'vn-turn-hint', text: t`轮到你了` }), endPage(), ...deps.queueChips()]
     if (node && node.siblingCount > 1) {
       const swipe = (delta, label) => control(label, '', () => selectNode(node.siblingIds[node.siblingIndex + delta]))
       const back = swipe(-1, '‹')
@@ -1898,7 +2298,7 @@ export function initVn(deps) {
       redo.disabled = busy
       tools.push(redo)
     }
-    tools.push(control(t`✎ 行动`, '', () => compose(true)))
+    tools.push(pencil(control(t`✎ 行动`, '', () => compose(true))))
     // 剧本: a fork here, picked the way the turn's choices are.
     const ways = plotWays(getChat())
     if (ways.length > 1) {
@@ -1911,6 +2311,7 @@ export function initVn(deps) {
         showPlotFork()
       }
     }
+    if (menuNote.textContent) tools.splice(1, 0, menuNote)
     endRow.replaceChildren(...tools)
     endRow.hidden = false
     // 剧本: an ending read to its last line, once.
@@ -1959,6 +2360,15 @@ export function initVn(deps) {
     showStep(false)
   }
 
+  /** Straight to the turn's end, for what is chosen in 全文 before the last line was read: a fight or a roll is asked about there. Not read aloud. */
+  function toEnd() {
+    if (state.streaming || !state.available || state.phase === 'ended') return
+    setAuto(false)
+    state.index = state.available - 1
+    state.readId = `${state.key}#${state.index}`
+    showStep(false)
+  }
+
   function setAuto(on) {
     const changed = state.auto !== on
     state.auto = on
@@ -1979,6 +2389,7 @@ export function initVn(deps) {
     // The choices above keep clear of it.
     placeLayers()
     if (open) {
+      deps.foldSim?.()
       // Filled while hidden, it has its height only now.
       fitInput?.()
       setAuto(false)
@@ -2007,21 +2418,34 @@ export function initVn(deps) {
     if (!chat) return
     // What its reply's pages may run, worked out again first (app.js replyDisplay keeps it for frameContext).
     if (state.node) display(chat, state.node, true)
-    for (const frame of panel.querySelectorAll('iframe')) {
-      const body = panelBodies.get(frame)
-      if (body !== undefined) frame.replaceWith(frameOf(body, chat))
+    const old = [...panel.querySelectorAll('iframe')].filter(frame => panelBodies.has(frame))
+    for (const frame of old) {
+      const drawn = document.createDocumentFragment()
+      drawn.append(frameOf(panelBodies.get(frame), chat))
+      frame.before(state.node ? frames.hold(drawn) : drawn)
     }
+    // What was lent goes back first (to be drawn again there, or out, by the same change); what was made here is gone.
+    frames.giveBack(panel)
+    for (const frame of old) if (panel.contains(frame)) frame.remove()
+    if (state.node) frames.lend(panel, state.node.id)
   }
   addEventListener('agentTavernTrustChanged', remakePanelFrames)
   addEventListener('agentTavernTrustMarksChanged', remakePanelFrames)
 
   function showPanel(content, kind = 'step') {
+    frames.giveBack(panel)
     panel.dataset.kind = kind
-    panel.replaceChildren(content)
+    // One still being written has no floor in the transcript yet: its page is its own, its scripts off (frameOf).
+    const theirs = state.node && !state.streaming
+    const drawn = document.createDocumentFragment()
+    drawn.append(content)
+    panel.replaceChildren(theirs ? frames.hold(drawn) : drawn)
     panel.hidden = false
+    if (theirs) frames.lend(panel, state.node.id)
   }
 
   function closePanel() {
+    frames.giveBack(panel)
     panel.hidden = true
     panel.replaceChildren()
   }
@@ -2468,8 +2892,12 @@ export function initVn(deps) {
     const fromId = node.plot.from && node.plot.from !== jumped ? node.plot.from : chat.path.slice(0, chat.path.indexOf(asked)).findLast(item => item.role === 'assistant' && item.plot?.of === view.copy.id)?.plot.at
     const from = view.copy.scenes.find(item => item.id === fromId)
     if (!scene) return
-    if (scene.chapter && scene.chapter !== from?.chapter) {
-      chapter.replaceChildren(el('b', { text: scene.chapter }), el('span', { text: scene.title }))
+    // 卷: into another volume of the plot, its name across the picture, the chapter and the scene under it.
+    const volumes = view.copy.volumes?.length > 1 ? view.copy.volumes : []
+    const volumeOf = item => (volumes.some(volume => volume.id === item?.volume) ? item.volume : volumes[0]?.id)
+    const volume = from && volumeOf(scene) !== volumeOf(from) ? volumes.find(item => item.id === volumeOf(scene)) : null
+    if (volume || (scene.chapter && scene.chapter !== from?.chapter)) {
+      chapter.replaceChildren(el('b', { text: volume ? volume.name : scene.chapter }), el('span', { text: volume && scene.chapter ? `${scene.chapter} · ${scene.title}` : scene.title }))
       chapter.classList.remove('show')
       void chapter.offsetWidth
       chapter.classList.add('show')
@@ -2617,6 +3045,8 @@ export function initVn(deps) {
       // 读小说: a chapter's CG being drawn goes first; pictures are drawn one at a time.
       while (getChat()?.book && deps.pictureWork?.(getChat().id)?.jobs.length && !controller.signal.aborted) await new Promise(resolve => setTimeout(resolve, 1500))
       if (controller.signal.aborted) throw new Error(t`已取消`)
+      // The player may have picked a background while this chapter's pictures were waiting.
+      if (job.spot && job.key.startsWith('scene:') && scenes.own.get(cardId)?.scope === 'all') return
       let data
       if (job.run) {
         data = await job.run(controller.signal, text => {
@@ -2630,7 +3060,8 @@ export function initVn(deps) {
         const res = await fetch(job.url, {
           method: 'POST',
           headers: { 'content-type': 'application/json', 'x-agent-tavern': '1' },
-          body: JSON.stringify(job.body ?? {}),
+          // `now`: what is taken as its turn comes, not as it was queued (背景画成 changed while a dozen wait).
+          body: JSON.stringify({ ...job.body, ...job.now?.() }),
           signal: controller.signal,
         })
         data = await res.json().catch(() => ({}))
@@ -2699,7 +3130,7 @@ export function initVn(deps) {
       }))
     }
     const now = scenes.current
-    if (!job && now?.cardId === cardId && now.place && !now.scene && prefs.newScene === 'ask') {
+    if (!job && now?.cardId === cardId && now.place && !now.scene && scenes.own.has(cardId) && prefs.newScene === 'ask' && scenes.own.get(cardId)?.scope !== 'all') {
       parts.push(el('span', { text: t`新地点「${now.place}」还没有背景` }))
       parts.push(control(t`画一张`, '', () => drawPlace(cardId, now.place)))
     }
@@ -2747,20 +3178,21 @@ export function initVn(deps) {
   }
 
   // ─── Scenes: a background per place, drawn once per card ──────────
-  const scenes = { lists: new Map(), loading: new Map(), current: null }
+  // own: each card's 自选背景 ({ file, scope }, or null), read with its list.
+  const scenes = { lists: new Map(), own: new Map(), loading: new Map(), current: null }
   const pins = () => recall(PINS_KEY, {})
 
   async function scenesOf(cardId) {
-    if (scenes.lists.has(cardId)) return scenes.lists.get(cardId)
+    if (scenes.lists.has(cardId) && scenes.own.has(cardId)) return scenes.lists.get(cardId)
     if (!scenes.loading.has(cardId)) {
       const loading = api(`/api/cards/${cardId}/scenes`)
-        .then(view => view.scenes)
-        .catch(() => [])
-        .then(list => {
-          scenes.lists.set(cardId, list)
-          scenes.loading.delete(cardId)
-          return list
+        .then(view => {
+          scenes.own.set(cardId, view.own ?? null)
+          scenes.lists.set(cardId, view.scenes)
+          return view.scenes
         })
+        .catch(() => [])
+        .finally(() => scenes.loading.delete(cardId))
       scenes.loading.set(cardId, loading)
     }
     return scenes.loading.get(cardId)
@@ -2878,14 +3310,33 @@ export function initVn(deps) {
     cgView.hidden = false
   }
 
-  function setBackground(cardId, scene) {
-    const url = scene?.file ? `/api/scenes/${cardId}/${scene.file}` : ''
+  /** `picture`: a scene, or the 自选背景 (backdropFor), or none. */
+  function setBackground(cardId, picture) {
+    const url = picture?.file ? `/api/scenes/${cardId}/${picture.file}` : ''
+    // 自选背景's 显示哪一段: where the screen cuts the picture, its start, middle or end (a scene's own: the middle).
+    bg.style.backgroundPosition = picture?.own && picture.position !== 'center' ? (picture.position === 'start' ? '0% 0%' : '100% 100%') : ''
     if (bg.dataset.url === url) return
     bg.dataset.url = url
     bg.style.backgroundImage = url ? `url("${url}")` : ''
     root.style.setProperty('--vn-picture', url ? `url("${url}")` : 'none')
     root.classList.toggle('has-picture', Boolean(url))
   }
+
+  /** 琉璃's 场景色: the picture of where the chat is, for the page's wall; the plain chat has one too. */
+  async function wallScene() {
+    const chat = getChat()
+    if (!chat) return glassScene('')
+    const list = await scenesOf(chat.cardId)
+    if (getChat()?.id !== chat.id) return
+    const where = (state.on && state.stepWhere) || latestPlace(chat.path)
+    const place = normalizePlace(where?.place) ? where.place : ''
+    const pin = pins()[chat.id]
+    const scene = (pin && pin.place === place && list.find(item => item.id === pin.sceneId)) || (place ? matchScene(place, list, sceneTime(where)) : null)
+    // 自选背景 stands in as it does behind the story.
+    const shown = backdropFor(scene, scenes.own.get(chat.cardId) ?? null)
+    glassScene(shown ? `/api/scenes/${chat.cardId}/${shown.file}` : '')
+  }
+  window.addEventListener('glasswall', () => wantsGlassScene() && wallScene())
 
   /** The place's picture (or the one drawn for this chat's turn there), or the fallback while it has none. */
   async function showScene(chat, where, writing) {
@@ -2899,9 +3350,14 @@ export function initVn(deps) {
     let scene = place ? matchScene(place, list, sceneTime(where)) : null
     const pin = pins()[chat.id]
     if (pin && pin.place === place) scene = list.find(item => item.id === pin.sceneId) ?? scene
-    scenes.current = { cardId: chat.cardId, place, scene, when: sceneTime(where) }
-    setBackground(chat.cardId, scene)
-    if (!scene && place && !writing && prefs.newScene === 'auto') autoDraw(chat.cardId, place)
+    // 自选背景: everywhere, or only where the place has no picture of its own.
+    const own = scenes.own.get(chat.cardId) ?? null
+    const shown = backdropFor(scene, own)
+    scenes.current = { cardId: chat.cardId, place, scene, when: sceneTime(where), own: Boolean(shown?.own) }
+    setBackground(chat.cardId, shown)
+    if (wantsGlassScene()) wallScene()
+    // Used everywhere, a new place's own picture would never be seen: none is drawn for it.
+    if (!scene && place && !writing && scenes.own.has(chat.cardId) && prefs.newScene === 'auto' && own?.scope !== 'all') autoDraw(chat.cardId, place)
     drawChip()
   }
 
@@ -2925,7 +3381,8 @@ export function initVn(deps) {
       key: extra.sceneId ? `scene-again:${extra.sceneId}` : `scene:${place}`,
       label: place,
       url: `/api/cards/${cardId}/scenes/draw`,
-      body: { place, shape: sceneShape(), ...extra },
+      body: { place, ...extra },
+      now: () => ({ shape: sceneShape() }),
       done: data => scenes.lists.set(cardId, data.scenes),
     })
   }
@@ -2960,7 +3417,8 @@ export function initVn(deps) {
       key: `turn:${chat.id}:${node.id}`,
       label: place || t`这一轮的场景`,
       url: `/api/cards/${cardId}/scenes/draw`,
-      body: { passage, place, shape: sceneShape() },
+      body: { passage, place },
+      now: () => ({ shape: sceneShape() }),
       done: data => {
         scenes.lists.set(cardId, data.scenes)
         remember(PINS_KEY, { ...pins(), [chat.id]: { place, sceneId: data.scene.id } })
@@ -3080,8 +3538,11 @@ export function initVn(deps) {
     return out
   }
 
-  /** A picture with its plain background cut out → an object URL, or null when its background is not plain. */
-  function cutPicture(url) {
+  /**
+   * A picture with its plain background cut out → an object URL, or null when its background is not plain. `figure`:
+   * null too when what is left is no one person (a card's picture that is a title, see-through around its letters).
+   */
+  function cutPicture(url, { figure = false } = {}) {
     if (!cast.cuts.has(url)) {
       cast.cuts.set(url, (async () => {
         const blob = await fetch(url).then(res => (res.ok ? res.blob() : null)).catch(() => null)
@@ -3104,6 +3565,7 @@ export function initVn(deps) {
           cast.why.set(url, result.why)
           return null
         }
+        if (figure && !isFigure(image)) return null
         context.putImageData(image, 0, 0)
         // Just the figure, so it stands on the bottom edge (a whole one from the thighs up, like the rest).
         const { x, y, width: w, height: h } = spriteFrame(image, result.box)
@@ -3136,7 +3598,7 @@ export function initVn(deps) {
   async function spriteFor(cardId, entry, style = styleNow(cardId, entry?.id)) {
     const list = await spritesOf(cardId)
     for (const source of spriteSources(cardId, entry, list, style)) {
-      const src = await cutPicture(source.url)
+      const src = await cutPicture(source.url, { figure: source.kind === 'avatar' })
       if (src) return { src, kind: source.kind }
     }
     return null
@@ -3378,7 +3840,7 @@ export function initVn(deps) {
     }
     await loadRoster(cardId)
     if (state.cardId !== cardId) return ''
-    state.names = speakerNames({ char: chat.names?.char, user: chat.names?.user, roster: state.roster.get(cardId) ?? [] })
+    state.names = namesFor(chat, cardId)
     const node = latestReply(chat)
     const steps = node ? stepsOf(display(chat, node, true).shown, false).steps : []
     const speakers = steps.filter(step => step.type === 'line' && step.kind === 'dialogue').map(step => step.speaker)
@@ -3420,7 +3882,7 @@ export function initVn(deps) {
   async function castPicture(chat, name) {
     if (!chat?.cardId || !name) return ''
     await loadRoster(chat.cardId)
-    const names = speakerNames({ char: chat.names?.char, user: chat.names?.user, roster: state.roster.get(chat.cardId) ?? [] })
+    const names = namesFor(chat, chat.cardId)
     const entry = names.find(item => item.name === name || (item.keys ?? []).includes(name))
     if (!entry || entry.player) return ''
     freshStyles(chat.cardId)
@@ -3430,6 +3892,31 @@ export function initVn(deps) {
       if (src) cast.pictures.set(key, src)
     }
     return cast.pictures.get(key) || ''
+  }
+
+  // Someone standing on a page of their own (the venue's 人物页), the visual novel on or not: its clock is not the stage's.
+  let standing = null
+  const livesNow = () => {
+    if (!standing) standing = createSpriteLive({ setting: () => prefs.live, parts: () => prefs.liveParts })
+    return standing
+  }
+  /** Whether pictures may move a little here at all: the player's 立绘微动 switch, and what their system asks for. */
+  const livesOn = () => livesNow().mode() !== 'off'
+  /**
+   * Someone of the cast, moving a little as they do on the stage: a live canvas where their picture has what it takes,
+   * else the picture breathing, else the picture. → { node, release } or null with no picture. `release`: when it goes.
+   */
+  async function castFigure(chat, name) {
+    const src = await castPicture(chat, name)
+    if (!src) return null
+    const lives = livesNow()
+    const urls = cast.lives.get(src) ?? null
+    const way = pictureMode(lives.mode(), urls)
+    if (way === 'gl') {
+      const canvas = await lives.picture(src, urls, cast.frames.get(src), createTracks(), { framed: true })
+      if (canvas) return { node: canvas, release: () => lives.release(canvas) }
+    }
+    return { node: el('img', { src, alt: '', class: way === 'off' ? '' : 'breathing' }), release: () => {} }
   }
 
   function pictureFor(name) {
@@ -3643,9 +4130,10 @@ export function initVn(deps) {
     // 一键画地点: nobody drawn (and no 名册 drafted).
     let roster = people ? (state.roster.get(cardId) ?? []).filter(member => !member.player && member.looks) : []
     if (people && !roster.length) {
-      if (!confirm(t`这张卡的角色名册里还没有写了长相的角色。让辅助模型读卡，列出角色和长相，存进角色名册（之后可以在「配图 → 角色名册」里改）？`)) return 0
+      if (!confirm(t`这张卡的角色名册里还没有写了长相的角色。让辅助模型读卡，列出角色和长相，存进角色名册（之后可以在「配图 → 角色名册」里改）？` + t`长卡会分批起草，最多调用辅助模型 6 次。`)) return 0
       toast(t`辅助模型正在读卡列角色名册…`, 60000)
-      const { roster: drafted } = await api(`/api/cards/${cardId}/roster/draft`, { method: 'POST', body: {} })
+      const { roster: drafted, partial } = await api(`/api/cards/${cardId}/roster/draft`, { method: 'POST', body: {} })
+      if (partial && !confirm(t`部分资料未读完或结果不完整，请核对名册。` + t`仍要把这次列出的角色存进名册吗？`)) return 0
       const before = state.roster.get(cardId) ?? []
       const hasPlayer = before.some(member => member.player)
       const fresh = drafted.filter(entry => !before.some(member => member.name === entry.name)).map(entry => ({ ...entry, player: entry.player && !hasPlayer }))
@@ -3658,7 +4146,7 @@ export function initVn(deps) {
     const [list, sceneList] = await Promise.all([spritesOf(cardId), scenesOf(cardId)])
     const faces = cast.faces.get(cardId) ?? {}
     const chat = getChat()
-    const names = speakerNames({ char: chat?.names?.char, user: chat?.names?.user, roster })
+    const names = namesFor(chat, cardId, roster)
     const entryOf = member => names.find(item => item.id === member.id) ?? { name: member.name, id: member.id, keys: [] }
     // 形态 in the cast (a pet's stages, a hero's suits) are drawn once, without faces.
     const book = await api(`/api/cards/${cardId}/game`).catch(() => null)
@@ -3945,7 +4433,7 @@ export function initVn(deps) {
     await loadRoster(cardId)
     const roster = (state.roster.get(cardId) ?? []).filter(member => !member.player && member.looks)
     const chat = getChat()
-    const names = speakerNames({ char: chat?.names?.char, user: chat?.names?.user, roster })
+    const names = namesFor(chat, cardId, roster)
     const spot = n => (urgent ? null : { chapter: need.chapter, frac: need.lines ? Math.min(1, n / need.lines) : 0 })
     const out = []
     // By where each first comes in the chapter.
@@ -3955,6 +4443,7 @@ export function initVn(deps) {
     ].filter(item => item.n >= from).sort((a, b) => a.n - b.n)
     for (const item of wanted) {
       if (item.kind === 'scene') {
+        if (!urgent && (!scenes.own.has(cardId) || scenes.own.get(cardId)?.scope === 'all')) continue
         if (matchScene(item.place, sceneList) || out.some(other => other.label === item.place)) continue
         if (!urgent && art.failed.has(`scene:${item.place}`)) continue
         if (dry || drawPlace(cardId, item.place, {}, spot(item.n))) out.push({ kind: 'scene', label: item.place })
@@ -4212,8 +4701,88 @@ export function initVn(deps) {
     }
   }
 
+  // ─── 自选背景: one picture of the player's choosing behind the story (server/scenes.mjs) ──────
+  const OWN_SCOPES = { all: t`所有场景`, missing: t`还没有背景的场景` }
+  const OWN_POSITIONS = { start: t`左边（上边）`, center: t`中间`, end: t`右边（下边）` }
+
+  /** 自选背景 set, changed (`body`: { gallery } or { image }, and/or { scope }) or taken off (null). */
+  async function ownCall(cardId, body) {
+    const view = await api(`/api/cards/${cardId}/backdrop`, body ? { method: 'PUT', body } : { method: 'DELETE' })
+    scenes.lists.set(cardId, view.scenes)
+    scenes.own.set(cardId, view.own ?? null)
+    const chat = getChat()
+    if (chat?.cardId === cardId && state.on) drawScene(chat, null)
+    renderLibrary()
+    return view
+  }
+
+  /** The 场景 page's 自选背景: pick one from 图库 or upload one, say where it is used, change it or take it off. */
+  function ownBox(cardId) {
+    const own = scenes.own.get(cardId) ?? null
+    const told = body => ownCall(cardId, { scope: own?.scope ?? 'all', ...body }).then(view => {
+      if (!own) toast(view.own?.scope === 'missing' ? t`自选背景用上了：还没有背景的场景用这张。` : t`自选背景用上了：所有场景都用这张。可以在这里改成只用在还没有背景的场景。`, 6000)
+    })
+    const fromGallery = act(own ? t`从图库换一张` : t`从图库选`, async () => {
+      if (!deps.pickPicture) return
+      const chosen = await deps.pickPicture({ cardId, words: { title: t`选一张背景`, hint: t`从画过、传过的图里选一张当背景（每轮的配图、背景、立绘、卡的 CG 都可以），也可以上传本地图片。点一张选中，再点「用这张」。` } })
+      if (chosen) await told(chosen)
+    }, { title: t`图库里有所有卡和对话画过、传过的图` })
+    const upload = act(own ? t`上传一张换掉` : t`上传一张`, async () => {
+      const file = await pickPicture()
+      if (file) await told({ image: await shrink(file) })
+    })
+    if (!own) {
+      return el('div', { class: 'vn-own' }, [
+        el('div', { class: 'vn-own-text' }, [
+          el('b', { text: t`自选背景` }),
+          el('span', { class: 'muted small', text: t`自己挑一张图当背景：从图库里选，或者上传一张。选好后可以定它用在所有场景，还是只用在还没有背景的场景。` }),
+          el('div', { class: 'row' }, [fromGallery, upload]),
+        ]),
+      ])
+    }
+    const seg = el('div', { class: 'seg', role: 'group', 'aria-label': t`自选背景用在` }, Object.entries(OWN_SCOPES).map(([value, text]) => {
+      const b = el('button', { type: 'button', 'aria-pressed': String(own.scope === value), text })
+      b.addEventListener('click', guard(async () => {
+        if (own.scope !== value) await ownCall(cardId, { scope: value })
+      }))
+      return b
+    }))
+    const where = el('div', { class: 'seg', role: 'group', 'aria-label': t`自选背景显示哪一段` }, Object.entries(OWN_POSITIONS).map(([value, text]) => {
+      const b = el('button', { type: 'button', 'aria-pressed': String(own.position === value), text })
+      b.addEventListener('click', guard(async () => {
+        if (own.position !== value) await ownCall(cardId, { position: value })
+      }))
+      return b
+    }))
+    return el('div', { class: 'vn-own on' }, [
+      zoomable(el('img', { class: 'vn-own-thumb', src: `/api/scenes/${cardId}/${own.file}`, alt: t`自选背景` }), t`自选背景`, false),
+      el('div', { class: 'vn-own-text' }, [
+        el('b', { text: t`自选背景` }),
+        el('div', { class: 'row vn-library-mode' }, [el('span', { class: 'muted small', text: t`用在：` }), seg]),
+        el('div', { class: 'row vn-library-mode', title: t`图和屏幕的形状不一样时只显示得下一段（比如横图放在竖着的手机上）：选显示左边、中间还是右边；竖图放在横屏上就是上边、中间、下边` }, [el('span', { class: 'muted small', text: t`放不下时显示：` }), where]),
+        el('span', { class: 'muted small', text: own.scope === 'all'
+          ? t`每个地点都用这张，下面各个场景自己的图先不显示，到了新地点也不再自动画。`
+          : t`已经有图的场景照旧用自己的图，还没有图的地点用这张；到了新地点画不画，照下面「到了新地点」的设置。` }),
+        el('div', { class: 'row' }, [
+          fromGallery,
+          upload,
+          act(t`取消自选`, async () => {
+            await ownCall(cardId, null)
+            toast(t`自选背景取消了，各个场景用回自己的背景。`)
+          }, { title: t`不再用这张图，各个场景用回自己的背景，没有背景的地点照「到了新地点」的设置` }),
+        ]),
+      ]),
+    ])
+  }
+
   async function sceneTab(chat, cardId, kept = {}) {
+    const retry = !scenes.own.has(cardId)
     const list = await scenesOf(cardId)
+    if (!scenes.own.has(cardId)) return [
+      el('p', { class: 'muted', text: t`没能读取场景和自选背景，请重试。` }),
+      el('button', { type: 'button', class: 'btn small', text: t`重新读取`, onclick: renderLibrary }),
+    ]
+    if (retry && getChat()?.id === chat.id && state.on) drawScene(chat, state.streaming ? live()?.text : null)
     const pick = pickFor('scenes', cardId, list.map(scene => scene.id))
     const picked = ids => list.filter(scene => ids.includes(scene.id))
     const ticking = pick.on ? picker(pick, list.map(scene => scene.id), n => t`已选 ${n} 张`, [
@@ -4249,14 +4818,16 @@ export function initVn(deps) {
       },
     ]) : null
     const place = scenes.current?.cardId === cardId ? scenes.current.place : ''
-    const shown = scenes.current?.cardId === cardId ? scenes.current.scene : null
+    const ownShown = scenes.current?.cardId === cardId && scenes.current.own
+    const shown = scenes.current?.cardId === cardId && !ownShown ? scenes.current.scene : null
     const matched = place ? matchScene(place, list, scenes.current.when) : null
     const head = el('div', { class: 'vn-library-head' }, [
       el('p', {
         text: place
-          ? shown ? t`现在在「${place}」，用的是「${shown.name}」。` : t`现在在「${place}」，还没有背景。`
+          ? ownShown ? t`现在在「${place}」，用的是自选背景。` : shown ? t`现在在「${place}」，用的是「${shown.name}」。` : t`现在在「${place}」，还没有背景。`
           : t`回复里还没出现地点（时间框、回复开头写日期时间和地点的一行、或者变量里的「当前地点」都算）。`,
       }),
+      ownBox(cardId),
       el('div', { class: 'row' }, [
         act(t`一键画地点`, () => preparePlaces(cardId), { title: t`辅助模型从卡、世界书和最近的对话列出地点，勾选后给每个画一张背景` }),
         act(t`画这一轮的场景`, () => drawTurn(cardId), { title: t`辅助模型读最新一轮回复，画出当时的地点（不带人物），作为这个对话这里的背景` }),
@@ -4274,8 +4845,13 @@ export function initVn(deps) {
       artMode('newScene', t`到了新地点：`),
       artMode('sceneShape', t`背景画成：`, renderLibrary, SCENE_SHAPES),
     ])
-    const grid = el('div', { class: `vn-library-grid${ticking ? ' picking' : ''}` }, list.length ? list.map(scene => {
+    // 自选背景 used in every scene: the scenes' own pictures are out of sight for now, and say so.
+    const covered = scenes.own.get(cardId)?.scope === 'all'
+    const coveredNote = covered && list.length ? el('p', { class: 'vn-own-covered muted small', text: t`现在所有场景都用自选背景，下面这些场景自己的图暂时不显示。在这里重画、换图照样会存下来，改成「还没有背景的场景」或取消自选后就用得上。` }) : null
+    const grid = el('div', { class: `vn-library-grid${ticking ? ' picking' : ''}${covered ? ' covered' : ''}` }, list.length ? list.map(scene => {
       const image = scene.file ? el('img', { src: `/api/scenes/${cardId}/${scene.file}`, alt: '', loading: 'lazy' }) : null
+      // An upright one shown whole: cut to the wide box it looked like a wide picture.
+      image?.addEventListener('load', () => image.classList.toggle('tall', image.naturalHeight > image.naturalWidth))
       // 多选: a click anywhere on it ticks it; its own buttons wait until 完成.
       if (ticking) {
         return ticking.tick(el('figure', { class: `vn-library-item${scene === shown ? ' current' : ''}`, 'data-art': artKeys(`scene:${scene.id}`) }, [
@@ -4285,7 +4861,7 @@ export function initVn(deps) {
       }
       const thumb = image ? zoomable(image, scene.name, false) : el('div', { class: 'vn-library-empty', text: t`没有图` })
       const tools = [
-        place && scene !== shown ? act(t`用在这里`, async () => {
+        place && scene !== shown && !covered ? act(t`用在这里`, async () => {
           // A scene chosen here wins over a pinned turn's picture.
           const all = pins()
           delete all[chat.id]
@@ -4320,7 +4896,7 @@ export function initVn(deps) {
         }),
       ])
     }) : [el('p', { class: 'muted small', text: t`还没有场景。到了新地点会画一张，也可以在上面上传。` })])
-    return [head, ticking?.bar(), grid].filter(Boolean)
+    return [head, ticking?.bar(), coveredNote, grid].filter(Boolean)
   }
 
   /** 卡的 CG: the card's groups, each a row of pictures; the server's view comes back from each change. */
@@ -4488,6 +5064,20 @@ export function initVn(deps) {
         setFormat(cardId, on)
         renderLibrary()
       }),
+      el('div', { class: 'row vn-library-mode' }, [
+        el('span', { class: 'muted small', text: t`回复里的界面：`, title: t`预设或卡在正文中间画的界面（手机、小剧场、面板）：读到那里单独弹一页、和正文后面的一起收进「状态」，或者不显示。没选过时跟着预设走：内置预设照常显示，导入的预设收进「状态」。建角这类要填的页照常弹出，正文后面的状态栏一直在「状态」里。` }),
+        el('div', { class: 'seg' }, Object.entries(PANEL_MODES).map(([value, text]) => {
+          const b = el('button', { type: 'button', 'aria-pressed': String(panelMode(chat) === value), text })
+          b.addEventListener('click', () => {
+            prefs.panels = value
+            remember(PREFS_KEY, prefs)
+            renderLibrary()
+            const chat = getChat()
+            if (chat) render(chat)
+          })
+          return b
+        })),
+      ]),
       toggleRow(t`演出效果`, t`闪电、巨响时画面闪白、震动，吓一跳时立绘跳一下，回忆的段落泛黄`, prefs.effects !== false, on => {
         prefs.effects = on
         remember(PREFS_KEY, prefs)
@@ -4513,7 +5103,7 @@ export function initVn(deps) {
         })]) : null,
       ])]
     }
-    const names = speakerNames({ char: chat.names?.char, user: chat.names?.user, roster })
+    const names = namesFor(chat, cardId, roster)
     const entryOf = member => names.find(item => item.id === member.id) ?? { name: member.name, id: member.id, keys: [] }
     const picked = ids => members.filter(member => ids.includes(member.id))
     // 卡的画风 (plans/37): of a card with a few, each one shows (and uploads go to) the style they are shown in at the
@@ -4952,13 +5542,10 @@ export function initVn(deps) {
 
   /**
    * A round as the 回看 shows it: what the player did and what came of it, the story, what it changed.
-   * `now`: the reply on screen, as far as it has been read, each line a way back to it. `before`: the reply it follows.
+   * `now`: the reply on screen, as far as it has been read, each line a way back to it.
    */
-  function roundRows(chat, round, now, userName, before) {
-    const rows = []
-    if (round.user && !round.user.auto) rows.push(actionRow(chat, round.user, before, userName))
-    const results = round.live ? [live()?.outcome].filter(Boolean) : deps.turnResults?.(round.user) ?? []
-    for (const { tier, text } of results) rows.push(el('p', { class: `vn-log-result ${tier}`, text }))
+  function roundRows(chat, round, now, userName) {
+    const rows = turnRows(chat, round, userName)
     let place = null
     const placeRow = step => {
       if (step.where?.place && step.where.place !== place) rows.push(el('p', { class: 'vn-log-scene', text: (place = step.where.place) }))
@@ -4987,6 +5574,50 @@ export function initVn(deps) {
     return rows
   }
 
+  /** The rounds as 回看 and 全文 count them: the one being written last, each `now` when it is the reply on screen. */
+  function readingRounds(chat) {
+    const rounds = roundsOf(chat)
+    const job = live()
+    if (state.streaming) rounds.push({ turn: (rounds.at(-1)?.turn ?? 0) + 1, user: { text: job?.echo ?? '', auto: !job?.echo }, reply: null, live: true })
+    const latestId = state.node?.id ?? latestReply(chat)?.id
+    return rounds.map((round, i) => ({ ...round, before: rounds[i - 1]?.reply ?? null, name: roundName(round), label: roundLabel(round), now: Boolean(round.live) || (!state.streaming && round.reply?.id === latestId) }))
+  }
+
+  /** What the player did in a round and what came of it, over its story. */
+  function turnRows(chat, round, userName) {
+    const rows = []
+    if (round.user && !round.user.auto) rows.push(actionRow(chat, round.user, round.before, userName))
+    const results = round.live ? [live()?.outcome].filter(Boolean) : deps.turnResults?.(round.user) ?? []
+    for (const { tier, text } of results) rows.push(el('p', { class: `vn-log-result ${tier}`, text }))
+    return rows
+  }
+
+  /**
+   * 全文 of a round: what the player did (`head`), and the reply as the transcript draws it (app.js replyPage, `draw`)
+   * with what it changed under it; one still being written as its words so far (`html`). `sign` changes with what it shows.
+   */
+  function pageOf(round) {
+    const chat = getChat()
+    const head = () => turnRows(chat, round, shownName(chat?.names?.user || '你')) // i18n-ignore: the default player name
+    if (round.live) return { head, html: () => deps.liveStory(chat, live()?.text ?? ''), sign: 'live' }
+    const node = round.reply
+    if (!node) return { head, draw: () => null, sign: '' }
+    return {
+      head,
+      nodeId: node.id,
+      sign: JSON.stringify([node.id, node.raw ?? node.text, isGenerating(), node.media?.images?.length ?? 0, round.now]),
+      draw: () => {
+        const article = deps.replyPage(chat, node)
+        const notes = changesOf(chat, node)
+        const told = article.querySelector(':scope > .game-changes')
+        const chips = notes.length ? noteChips(el, notes) : null
+        if (chips && told) told.replaceWith(chips)
+        else if (chips) article.querySelector(':scope > .msg-body')?.after(chips)
+        return article
+      },
+    }
+  }
+
   /** The story by rounds, with a way to any of them. The latest are drawn at once, the others as they come near. */
   function openLog() {
     setAuto(false)
@@ -4994,17 +5625,13 @@ export function initVn(deps) {
     compose(false)
     const chat = getChat()
     const userName = shownName(chat?.names?.user || '你') // i18n-ignore: the default player name
-    const rounds = roundsOf(chat)
-    const job = live()
-    if (state.streaming) rounds.push({ turn: (rounds.at(-1)?.turn ?? 0) + 1, user: { text: job?.echo ?? '', auto: !job?.echo }, reply: null, live: true })
-    const latestId = state.node?.id ?? latestReply(chat)?.id
-    const isNow = round => Boolean(round.live) || (!state.streaming && round.reply?.id === latestId)
+    const rounds = readingRounds(chat)
     const sections = rounds.map(round => el('section', { class: 'vn-log-round' }, [el('div', { class: 'vn-log-divider' }, [el('span', { text: roundName(round) })])]))
     const fill = i => {
       const section = sections[i]
       if (!section || section.dataset.filled) return
       section.dataset.filled = 'yes'
-      section.append(...roundRows(chat, rounds[i], isNow(rounds[i]), userName, rounds[i - 1]?.reply))
+      section.append(...roundRows(chat, rounds[i], rounds[i].now, userName))
     }
     const body = el('div', { class: 'vn-log-body' }, sections.length ? sections : [el('p', { class: 'vn-waiting', text: t`还没有内容` })])
     const jump = el('select', { class: 'vn-log-jump', 'aria-label': t`跳到某一轮` }, rounds.map((round, i) => el('option', { value: String(i), text: roundLabel(round) })))
@@ -5033,7 +5660,7 @@ export function initVn(deps) {
       control(t`最新`, t`回到最新一轮`, () => goTo(sections.length - 1)),
     ])
     logBox.replaceChildren(
-      el('div', { class: 'vn-log-head' }, [el('b', { text: t`回看` }), sections.length ? nav : null, control(t`关闭`, t`Esc`, () => closeLog())]),
+      el('div', { class: 'vn-log-head' }, [page.tabs('log'), sections.length ? nav : null, control(t`关闭`, t`Esc`, () => closeLog())]),
       body,
     )
     logBox.hidden = false
@@ -5062,14 +5689,26 @@ export function initVn(deps) {
       root.classList.remove('bare')
       return
     }
-    if (event.target.closest('button, a, input, select, textarea, details, iframe, .vn-log, .vn-panel, .vn-pop, .vn-menu, .vn-controls, .vn-end, .vn-corner, .vn-cg')) return
+    if (event.target.closest('button, a, input, select, textarea, details, iframe, .vn-log, .vn-panel, .vn-pop, .vn-menu, .vn-controls, .vn-end, .vn-corner, .vn-corner-right, .vn-box-grip, .vn-cg')) return
     if (String(getSelection?.() ?? '').trim()) return
     // A click beside the settings menu closes it, without reading on.
     if (!pop.hidden) return closePop()
     advance()
   })
   root.addEventListener('wheel', event => {
-    if (event.deltaY < 0 && logBox.hidden && cgView.hidden && !event.target.closest('.vn-panel, .vn-pop, .vn-log')) openLog()
+    if (event.deltaY < 0 && logBox.hidden && cgView.hidden && !(flowing() && lineBox.scrollTop > 0 && lineBox.contains(event.target)) && !event.target.closest('.vn-panel, .vn-pop, .vn-log')) openLog()
+  }, { passive: true })
+  // A finger up the text box opens 全文 (a phone has no button for it there); words that can still scroll scroll.
+  let pull = null
+  box.addEventListener('touchstart', event => {
+    const at = event.touches[0]
+    const more = [lineBox, box].some(one => one.scrollHeight - one.scrollTop - one.clientHeight > 2 && getComputedStyle(one).overflowY !== 'visible')
+    pull = event.touches.length === 1 && !more && !event.target.closest('button') ? { x: at.clientX, y: at.clientY } : null
+  }, { passive: true })
+  box.addEventListener('touchend', event => {
+    const [from, at] = [pull, event.changedTouches[0]]
+    pull = null
+    if (from && from.y - at.clientY > PULL && Math.abs(at.clientX - from.x) < from.y - at.clientY) page.open()
   }, { passive: true })
   lineBox.addEventListener('click', event => {
     const option = event.target.closest('.choice')
@@ -5083,7 +5722,7 @@ export function initVn(deps) {
     if (!state.on || root.hidden) return
     const target = event.target
     // Ctrl held: 快进 for as long as it is.
-    if (event.key === 'Control' && !event.repeat && menu.hidden && logBox.hidden && cgView.hidden && !target?.closest?.('input, textarea, select, [contenteditable="true"]') && !document.querySelector('dialog[open], .pop-menu')) {
+    if (event.key === 'Control' && !event.repeat && menu.hidden && logBox.hidden && !page.isOpen() && cgView.hidden && !target?.closest?.('input, textarea, select, [contenteditable="true"]') && !document.querySelector('dialog[open], .pop-menu')) {
       state.holding = true
       setSkipping(true)
       return
@@ -5091,6 +5730,7 @@ export function initVn(deps) {
     if (event.key === 'Escape') {
       // A window over the mode closes by itself: what is under it stays.
       if (document.querySelector('dialog[open]')) return
+      if (page.isOpen()) return page.close()
       if (!pop.hidden) return closePop()
       if (!cgView.hidden) return leaveCg()
       if (!logBox.hidden) return closeLog()
@@ -5106,6 +5746,7 @@ export function initVn(deps) {
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
         event.preventDefault()
         event.stopImmediatePropagation()
+        if (page.isOpen()) page.close()
         if (logBox.hidden) openLog()
         else closeLog()
       }
@@ -5114,6 +5755,8 @@ export function initVn(deps) {
     if (document.querySelector('dialog[open], .pop-menu')) return
     if ((event.key === ' ' || event.key === 'Enter') && target?.closest?.('button, a, summary, [role="button"]')) return
     const key = event.key
+    // 全文: the keys scroll it, ←/→ go through the rounds; nothing reads on underneath.
+    if (page.isOpen()) return page.key(event)
     // Over the pictures: ←/→ go through them, G is the gallery; nothing reads on underneath.
     if (!cgView.hidden) {
       if ((key === 'ArrowLeft' || key === 'ArrowRight') && state.cgStep) {
@@ -5157,6 +5800,7 @@ export function initVn(deps) {
     } else if (key === 'a' || key === 'A') setAuto(!state.auto)
     else if (key === 'h' || key === 'H') root.classList.toggle('bare')
     else if (key === 'l' || key === 'L') (logBox.hidden ? openLog() : closeLog())
+    else if (key === 'r' || key === 'R') page.open()
     else if (key === 'o' || key === 'O') (menu.hidden ? showMenu() : hideMenu())
     else if ((key === 'i' || key === 'I') && deps.rulesRunning()) deps.openBag()
     else if ((key === 't' || key === 'T') && getChat()?.book) deps.openBook?.()
@@ -5188,6 +5832,7 @@ export function initVn(deps) {
     closePanel()
     closePop()
     closeLog()
+    page.close()
     closeCg()
     clearStage()
     if (state.reading) deps.stopReading?.()
@@ -5219,7 +5864,7 @@ export function initVn(deps) {
   // so switching costs no cache. On by default with the built-in preset; an imported preset
   // has its own output format, which the two could fight over, so there it waits to be switched on.
 
-  const builtinPreset = chat => !chat?.presetId || isBuiltinPreset(chat.presetId)
+  const builtinPreset = chat => !chat?.presetId || Boolean(builtinBase(chat.presetId))
   const formatSaved = cardId => recall(FORMAT_KEY, {})[cardId]
 
   /** Whether the chat's next turn asks for the format. */
@@ -5245,7 +5890,7 @@ export function initVn(deps) {
         cgsOf(chat.cardId)
         return 'cg'
       }
-      return known.some(group => !fightGroupKind(group)) ? 'cg' : false
+      return known.some(group => !heldGroup(group)) ? 'cg' : false
     }
     const on = formatOn(chat)
     if (!on && shownCgs(chat.cardId)?.length) return 'cg'
@@ -5290,8 +5935,39 @@ export function initVn(deps) {
   const openCompose = () => {
     if (state.on) compose(true)
   }
+  /** The phone's back key: what is being read over the picture closes first. */
+  const closeTop = () => {
+    if (!state.on) return false
+    if (page.isOpen()) page.close()
+    else if (!logBox.hidden) closeLog()
+    else return false
+    return true
+  }
+  drawBox()
+  placeSide()
+  placeHud()
 
   // 创作角色卡's 备齐门面图: the same pictures 做成视觉小说 gets ready, without entering the mode.
   const prepareArt = (cardId, places = [], { faces = true, skipForms = false, map = null, creation = [] } = {}) => prepare(cardId, { places, faces, skipForms, map, creation })
-  return { openArtProgress: openProgress, chapterArt, artAuto: () => ({ scenes: prefs.newScene === 'auto', sprites: prefs.newSprite === 'auto' }), enter: cardId => setOn(cardId, true), artIdle: cardId => !art.jobs.has(cardId) && !art.queue.get(cardId)?.length, cgsOf, cgsShown, artStyleChanged, cgSrc, render, streamed, isOn, turnFlags, marks, makeReady, prepareArt, picturesChanged, refreshEnd, compose: openCompose, drawFoe, drawSkill, pictureFor, loadPictures, fightFigures, castPicture, cgsChanged, wearChanged }
+  /** The board's button: `state` is null for a chat without one, else { waiting, title }. */
+  function showSim(state) {
+    simQuick.hidden = !state
+    simQuick.classList.toggle('waiting', Boolean(state?.waiting))
+    if (state) simQuick.title = state.title
+  }
+
+  /** What a plugin reads of the visual novel (CicaTavern.vn.state, plans/56): on or not, the place, who stands there, the line. */
+  function stateOf(chat) {
+    const on = Boolean(chat) && isOn(chat.cardId) && state.on && state.chatId === chat.id
+    const now = scenes.current
+    return {
+      on,
+      scene: on && now?.cardId === chat.cardId && now.place ? { place: String(now.place), drawn: Boolean(now.scene) } : null,
+      sprites: on ? [...onStage.entries()].map(([name, actor]) => ({ name, expression: actor.box.dataset.expression ?? '' })) : [],
+      line: on ? Math.max(0, state.index) : 0,
+      lines: on ? state.steps.length : 0,
+    }
+  }
+
+  return { stateOf, openArtProgress: openProgress, showSim, closeCompose: () => compose(false), chapterArt, artAuto: cardId => ({ scenes: prefs.newScene === 'auto' && scenes.own.get(cardId)?.scope !== 'all', sprites: prefs.newSprite === 'auto' }), enter: cardId => setOn(cardId, true), artIdle: cardId => !art.jobs.has(cardId) && !art.queue.get(cardId)?.length, cgsOf, cgsShown, artStyleChanged, cgSrc, render, streamed, isOn, turnFlags, marks, makeReady, prepareArt, picturesChanged, refreshEnd, compose: openCompose, drawFoe, drawSkill, pictureFor, loadPictures, fightFigures, castPicture, castFigure, livesOn, cgsChanged, wearChanged, closeTop, keepOut: article => frames.keepOut(article) }
 }

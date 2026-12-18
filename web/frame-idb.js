@@ -6,7 +6,7 @@
 // its frames' localStorage is (compat.js storedFrameStorage).
 
 // Which frames get it: web/shared/frame-libraries.js mayUseIndexedDb.
-export { mayUseIndexedDb, USES_INDEXED_DB } from './shared/frame-libraries.js'
+export { mayUseIndexedDb } from './shared/frame-libraries.js'
 
 /* Runs inside the frame. Self-contained: it is serialised with toString(). `call(op, args)` asks the page (compat.js). */
 export function frameIdb({ call, frame }) {

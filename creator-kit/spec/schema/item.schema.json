@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://cicatavern.com/creator-kit/schema/item.schema.json",
+  "$id": "https://raw.githubusercontent.com/CicaTavern-Workshop/creator-kit/main/spec/schema/item.schema.json",
   "title": "CicaTavern 投稿时填的信息",
   "description": "投稿信息",
   "type": "object",
@@ -104,8 +104,38 @@
         "source"
       ]
     },
+    "credits": {
+      "description": "贡献者：帮过忙的人，详情页上写「贡献者：名字（做了什么）」；不会出现在他们自己的作者主页上",
+      "type": "array",
+      "maxItems": 10,
+      "items": {
+        "description": "一位贡献者",
+        "type": "object",
+        "properties": {
+          "name": {
+            "description": "名字",
+            "type": "string",
+            "maxLength": 30
+          },
+          "role": {
+            "description": "做了什么，比如「牌堆扩充」",
+            "type": "string",
+            "maxLength": 30
+          },
+          "handle": {
+            "description": "他在工坊的作者短名（填了，名字能点到他的作者主页，他也能给这个作品提交更新，由作者确认后发布）",
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9-]*$",
+            "maxLength": 32
+          }
+        },
+        "required": [
+          "name"
+        ]
+      }
+    },
     "scriptsWhy": {
-      "description": "代码用到的能力各写一句为什么：send（自己发送）、model（调模型）、net（联网）",
+      "description": "代码用到的能力各写一句为什么：send（自己发送）、model（调用模型）、net（联网）、transport（改写请求和回复，只限插件）",
       "type": "object",
       "additionalProperties": {
         "description": "理由",

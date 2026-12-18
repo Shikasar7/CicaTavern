@@ -1,0 +1,30 @@
+{
+  "format": "cicatavern-plugin",
+  "version": 1,
+  "name": "记分板",
+  "about": "在输入框上方加「加一分」「看分数」两个按钮，给每段对话记分。分数存在这段对话的变量里。",
+  "scripts": [
+    {
+      "type": "script",
+      "id": "scoreboard-main",
+      "name": "记分",
+      "enabled": true,
+      "content": "// 记分板：按「加一分」给这段对话记一分，按「看分数」看现在几分。\n// 分数存在对话变量「记分板.分数」里，每段对话各记各的。\nconst KEY = '记分板'\n\nfunction score() {\n  const board = getVariables({ type: 'chat' })[KEY]\n  return Number(board && board.分数) || 0\n}\n\neventOn(getButtonEvent('加一分'), () => {\n  const next = score() + 1\n  insertOrAssignVariables({ [KEY]: { 分数: next } }, { type: 'chat' })\n  toastr.success('现在 ' + next + ' 分')\n})\n\neventOn(getButtonEvent('看分数'), () => {\n  toastr.info('现在 ' + score() + ' 分')\n})\n",
+      "info": "按钮写在 button.buttons 里，代码用 getButtonEvent 听按钮。",
+      "button": {
+        "enabled": true,
+        "buttons": [
+          {
+            "name": "加一分",
+            "visible": true
+          },
+          {
+            "name": "看分数",
+            "visible": true
+          }
+        ]
+      },
+      "data": {}
+    }
+  ]
+}

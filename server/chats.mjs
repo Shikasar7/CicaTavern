@@ -7,19 +7,21 @@ import { chatPlot, plotView } from './plot.mjs'
 import { cleanPlot, fitProgress, progressOn, sceneOf, SPOILERS, cleanPace, TIGHTNESS } from '../web/shared/plot.js'
 import { buildChatPrompt, chatTemplates, fixedWorldBooks, replaceMacros, templateText } from './prompt.mjs'
 import YAML from 'yaml'
-import { constantEntries, entryText, initialState, isInitvar, lateEntries } from './worldbook.mjs'
+import { constantEntries, entryText, initialState, isInitvar, lateEntries, withoutGrowMarks } from './worldbook.mjs'
 import { applyStateUpdates, applyWrites, displayText } from './state.mjs'
 import { diffWrites, hasEjs, renderTemplate } from './template.mjs'
-import { httpError, newId } from './store.mjs'
-import { MIN_TURNS, RECENT_TURNS, STORY_FORMAT, storyPath, storyTurns, turnsSinceCompaction, withoutHidden } from './recap.mjs'
+import { GLOBAL_VARS_REV, httpError, newId } from './store.mjs'
+import { MIN_TURNS, RECENT_TURNS, STORY_FORMAT, storyPath, storyTurns, swapArchive, turnsSinceCompaction, withoutHidden } from './recap.mjs'
 import { msg } from './i18n.mjs'
+import { MACRO_POLICY, macroPolicyOf, perTurn, withMacroContext } from './macros.mjs'
 import { estimateTokens } from './context.mjs'
-import { BASIC_ID, VN_ID, asksChoices, basicPreset, vnPreset } from './basic.mjs'
+import { BASIC_ID, VN_ID, asksChoices, basicPreset, builtinCopy, isCopyRecord, vnPreset } from './basic.mjs'
 import { readSillyTavernChat, writeSillyTavernChat } from './st-chat.mjs'
 import { markSpeakers } from '../web/shared/vn.js'
-import { hasVariableMacros, replaceVariableMacros } from '../web/shared/vars.js'
+import { hasAnyVariableMacros, hasVariableMacros, objectVariables, replaceVariableMacros, writeVariableMacros } from '../web/shared/vars.js'
 import { gateOf, withoutGameMarks } from '../web/shared/game/marks.js'
 import { sheetOnPath } from '../web/shared/game/sheet.js'
+import { simOnPath, withoutSimMarks } from '../web/shared/sim/engine.js'
 import { chatScriptList, regexChanges, regexTarget, thRegex, withRegexChanges, writerOf } from '../web/shared/regex.js'
 import { applyScripts } from './regex-guard.mjs'
 import { cardPick, DEFAULT_ITEM, defaultOf, itemOf, pickFor } from '../web/shared/personas.js'
@@ -44,7 +46,21 @@ export async function booksForCard(store, card, settings = null, chat = null) {
       // A deleted worldbook is simply skipped.
     }
   }
-  return chat ? withChatChanges([...books, ...chatBooks(chat)], chat) : books
+  if (!chat) return books
+  const used = withChatChanges([...books, ...chatBooks(chat)], chat)
+  // 宏统一 (plans/58 第 1.3 节): on the new rules an entry whose text changes each turn (its time, the last messages,
+  // directly or by a field of the card it names) is worked out each turn, where it stands (worldbook.mjs isDynamic).
+  if (macroPolicyOf(chat) < MACRO_POLICY) return used
+  // {{persona}} names the player's own description, which may hold a {{time}} of its own.
+  const { persona } = await chatPicks(store, chat, card).catch(() => ({ persona: null }))
+  return markPerTurn(used, chat, card, persona ? playerOf(card, persona, chat.names?.user) : null)
+}
+
+/** `books` with the entries a chat on the new macro rules works out each turn marked so (as they are for the old: unmarked). */
+export function markPerTurn(books, chat, card, persona = null) {
+  if (macroPolicyOf(chat) < MACRO_POLICY) return books
+  const each = entry => perTurn(entry.content, card, persona)
+  return books.map(book => (book.entries.some(each) ? { ...book, entries: book.entries.map(entry => (each(entry) ? { ...entry, perTurn: true } : entry)) } : book))
 }
 
 /**
@@ -79,7 +95,9 @@ export async function presetFor(store, presetId) {
   if (presetId === '' || presetId === BASIC_ID) return basicPreset(await store.getSettings())
   if (presetId === VN_ID) return vnPreset(await store.getSettings())
   if (!presetId) return null
-  return store.getPreset(presetId).catch(() => null)
+  const kept = await store.getPreset(presetId).catch(() => null)
+  // 预设快照 of a built-in preset: told as that preset is, with the options and edits it was taken with.
+  return isCopyRecord(kept) ? builtinCopy(kept) : kept
 }
 
 /**
@@ -311,7 +329,7 @@ export async function rebuildPrompt(store, chat, presetId = chat.presetId ?? '')
   try {
     // The preset's {{getglobalvar}} reads the app's variables; what its {{setglobalvar}} writes is not kept on a rebuild, as
     // its templates' writes are not.
-    built = buildChatPrompt({ card, persona: playerOf(card, picks.persona, chat.names.user), style: picks.style.text, settings, books: fixedWorldBooks(books, scripts, chat.names), hasState, preset, render: prefix.render, fill: prefix.fill, globals: structuredClone(settings.globalVars ?? {}) })
+    built = buildChatPrompt({ card, persona: playerOf(card, picks.persona, chat.names.user), style: picks.style.text, settings, books: fixedWorldBooks(books, scripts, withMacroContext(chat.names, chat, { card, persona: playerOf(card, picks.persona, chat.names.user) })), hasState, preset, render: prefix.render, fill: prefix.fill, globals: structuredClone(settings.globalVars ?? {}), macroContext: macroPolicyOf(chat) >= MACRO_POLICY ? { card, persona: playerOf(card, picks.persona, chat.names.user) } : null })
     built.systemPrompt = prefix.resolve(built.systemPrompt)
     built.presetLead = leadOf(built, prefix)
   } finally {
@@ -391,8 +409,49 @@ function openWith(ctx, state, greeting) {
       session.dispose()
     }
   }
+  // 开场白的变量宏 (plans/58 第 1.4 节): on the new macro rules its {{setvar}}, {{setglobalvar}} and the like run once
+  // here, at the start or a switch of opening, and its {{getvar}} are read now and kept in its text (what the model is
+  // sent too). What they wrote is said variable by variable (`macroWrites`), for a switch to take it back.
+  let macroWrites = []
+  let local = writes?.local ?? []
+  let global = writes?.global ?? []
+  if (ctx.macroPolicy >= MACRO_POLICY && hasAnyVariableMacros(rendered)) {
+    const before = { local: structuredClone(applyWrites(ctx.local ?? {}, local)), global: structuredClone(applyWrites(ctx.global ?? {}, global)) }
+    const stores = structuredClone(before)
+    rendered = writeVariableMacros(rendered, objectVariables(stores, state))
+    rendered = replaceVariableMacros(rendered, state, { local: stores.local, global: stores.global })
+    local = [...local, ...diffWrites(before.local, stores.local)]
+    global = [...global, ...diffWrites(before.global, stores.global)]
+    macroWrites = ['local', 'global'].flatMap(scope => [...new Set([...Object.keys(before[scope]), ...Object.keys(stores[scope])])]
+      .filter(name => JSON.stringify(before[scope][name]) !== JSON.stringify(stores[scope][name]))
+      .map(name => ({ scope, name, had: Object.hasOwn(before[scope], name), before: before[scope][name] ?? null, after: stores[scope][name] ?? null })))
+  }
   const text = replaceMacros(rendered, ctx.names)
-  return { text, state: applyWrites(greetingState(state, text), writes?.message), local: writes?.local ?? [], global: writes?.global ?? [], errors }
+  return { text, state: applyWrites(greetingState(state, text), writes?.message), local, global, errors, macroWrites }
+}
+
+/**
+ * What an opening's variable macros wrote (openWith `macroWrites`), taken back before another opening's run: the chat's
+ * variables and the app's put back as they were, each one only where it still holds what the opening wrote (one changed
+ * since is left, and named). An app-wide one with the write count it was left at (`rev`, stampOpeningWrites) is changed
+ * since when the count (`revs`, store.mjs GLOBAL_VARS_REV) has moved on, even back to the same value; without one (an
+ * older chat, a count not kept), by its value. → { frameVars, globalVars, kept: [names left] }.
+ */
+export function undoOpeningWrites(writes, frameVars = {}, globalVars = {}, revs = null) {
+  const stores = { local: structuredClone(frameVars), global: structuredClone(globalVars) }
+  const kept = []
+  for (const write of Array.isArray(writes) ? writes : []) {
+    const store = stores[write.scope]
+    if (!store || typeof write.name !== 'string') continue
+    const counted = write.scope === 'global' && Number.isInteger(write.rev) && Number.isInteger(revs?.[write.name])
+    if (counted ? revs[write.name] !== write.rev : JSON.stringify(store[write.name] ?? null) !== JSON.stringify(write.after ?? null)) {
+      kept.push(write.name)
+      continue
+    }
+    if (write.had) store[write.name] = write.before
+    else delete store[write.name]
+  }
+  return { frameVars: stores.local, globalVars: stores.global, kept }
 }
 
 /**
@@ -419,19 +478,33 @@ function prefixTemplates(ctx) {
   }
 }
 
-/** Whether a chat's prefix material holds templates (an opening switched before the first turn renders it again). */
-function prefixHasTemplates(card, preset, persona) {
+/**
+ * Whether a chat's prefix material holds templates (an opening switched before the first turn renders it again). On the
+ * new macro rules its variable macros too ({{getvar::…}} reads what the new opening set). A rebuild keeps none of what
+ * the prefix's own macros write (rebuildPrompt), so nothing is written twice.
+ */
+function prefixHasTemplates(card, preset, persona, policy) {
   const texts = [card.description, card.personality, card.scenario, card.mesExample, card.systemPrompt, card.postHistoryInstructions, persona?.description, ...(preset?.prompts ?? []).map(p => p.content)]
-  return texts.some(hasEjs)
+  return texts.some(text => hasEjs(text) || (policy >= MACRO_POLICY && hasAnyVariableMacros(text)))
 }
 
-/** Template writes to the app-wide variables (the plugin's `global` scope), saved in settings. */
+/** Template writes to the app-wide variables (the plugin's `global` scope), saved in settings. → the saved settings, or null. */
 async function saveGlobalWrites(store, writes) {
-  if (!writes?.length) return
+  if (!writes?.length) return null
   // Too big to keep (store.mjs GLOBAL_VARS_MAX): left unwritten, as a turn's are; the chat opens all the same.
-  await store.updateSettings(settings => ({ globalVars: applyWrites(settings.globalVars ?? {}, writes) })).catch(error => {
+  return store.updateSettings(settings => ({ globalVars: applyWrites(settings.globalVars ?? {}, writes) })).catch(error => {
     if (error.status !== 400) throw error
+    return null
   })
+}
+
+/**
+ * An opening's writes with the write count each app-wide one was left at by the save (`saved`: saveGlobalWrites'), for
+ * undoOpeningWrites. Only where the saved value is the opening's own (the same save may have written it on).
+ */
+function stampOpeningWrites(writes, saved) {
+  const revs = saved?.[GLOBAL_VARS_REV]
+  return writes.map(write => (write.scope === 'global' && Number.isInteger(revs?.[write.name]) && JSON.stringify(saved.globalVars?.[write.name] ?? null) === JSON.stringify(write.after ?? null) ? { ...write, rev: revs[write.name] } : write))
 }
 
 /**
@@ -450,17 +523,43 @@ export async function switchOpening(store, chat, index, text) {
   const [settings, { persona }, globalScripts, regexSets] = await Promise.all([store.getSettings(), chatPicks(store, chat, card), store.getRegex(), store.getRegexSets()])
   const preset = await presetFor(store, chat.presetId ?? '')
   const books = await booksForCard(store, card, settings, chat)
-  const ctx = { names: chat.names, card, preset, books, scripts: scriptsOf(card, preset, globalScripts, regexSets, chat.regexChanges), local: chat.frameVars ?? {}, global: settings.globalVars ?? {} }
+  // On the new macro rules: what the last opening's macros wrote taken back first (A → B → A adds nothing up).
+  let globalVars = settings.globalVars ?? {}
+  let keptGlobals = []
+  if (macroPolicyOf(chat) >= MACRO_POLICY && chat.openingWrites?.length) {
+    const writes = chat.openingWrites
+    const local = undoOpeningWrites(writes.filter(write => write.scope === 'local'), chat.frameVars ?? {}, {})
+    chat.frameVars = local.frameVars
+    keptGlobals = local.kept
+    // The app-wide ones from what is saved now, inside the settings' lock: another chat's write in the meantime stays
+    // (only the names this opening wrote are touched). Said by value: one changed and changed back counts as unchanged.
+    const global = writes.filter(write => write.scope === 'global')
+    if (global.length) {
+      let kept = []
+      const saved = await store.updateSettings((current, { globalVarsRev } = {}) => {
+        const undone = undoOpeningWrites(global, {}, current.globalVars ?? {}, globalVarsRev)
+        kept = undone.kept
+        return { globalVars: undone.globalVars }
+      })
+      globalVars = saved.globalVars ?? {}
+      keptGlobals = [...keptGlobals, ...kept]
+    }
+    delete chat.openingWrites
+  }
+  const ctx = { names: chat.names, card, preset, books, scripts: scriptsOf(card, preset, globalScripts, regexSets, chat.regexChanges), local: chat.frameVars ?? {}, global: globalVars, macroPolicy: macroPolicyOf(chat) }
   const opened = openWith(ctx, initialState(books, initvarText(chat.names)), own ? text.replace(/\r\n/g, '\n') : greetings[index])
+  if (keptGlobals.length) chat.nodes.root.openingKept = keptGlobals
+  else delete chat.nodes.root.openingKept
   Object.assign(chat.nodes.root, { text: opened.text, display: displayText(opened.text), state: opened.state })
   // The card's scripts set the new opening's variables up as they did the first's (VARIABLE_INITIALIZED).
   chat.nodes.root.state = await cardScriptsFor(store).initialized(card, chat, chat.nodes.root.state)
   if (opened.errors.length) chat.nodes.root.templateErrors = opened.errors
   else delete chat.nodes.root.templateErrors
   if (opened.local.length) chat.frameVars = applyWrites(chat.frameVars ?? {}, opened.local)
-  await saveGlobalWrites(store, opened.global)
+  const savedGlobals = await saveGlobalWrites(store, opened.global)
+  if (opened.macroWrites.length) chat.openingWrites = stampOpeningWrites(opened.macroWrites, savedGlobals)
   // Nothing has been sent yet: a prefix whose templates read the opening's state is rendered again.
-  if (prefixHasTemplates(card, preset, persona)) await rebuildPrompt(store, chat, chat.presetId ?? '')
+  if (prefixHasTemplates(card, preset, persona, macroPolicyOf(chat))) await rebuildPrompt(store, chat, chat.presetId ?? '')
   chat.updatedAt = new Date().toISOString()
   return store.saveChat(chat)
 }
@@ -474,13 +573,14 @@ export function greetingState(state, greeting) {
   return applyStateUpdates(openingInit(state, greeting), greeting.replace(/<initvar>[\s\S]*?<\/initvar>/gi, '')).state
 }
 
-/** The state an opening starts from: its <initvar> block, else the card's initial values. */
+/** The state an opening starts from: its <initvar> block (its MVU marks off), else the card's initial values. */
 function openingInit(state, greeting) {
   const init = /<initvar>([\s\S]*?)<\/initvar>/i.exec(greeting)
   if (init) {
     try {
       const parsed = YAML.parse(init[1])
-      if (isPlainObject(parsed)) return parsed
+      // Without MVU's marks for what may grow, as the card's own initial values are read (worldbook.mjs initialState).
+      if (isPlainObject(parsed)) return withoutGrowMarks(parsed)
     } catch {
       // A malformed block keeps the card's initial values.
     }
@@ -504,13 +604,21 @@ async function startChat(store, cardId, makeRoot, { userName = '', initialize = 
   // 直连对话 answers under a name in the page's language, and without a preset's story rules.
   const card = stored.direct ? { ...stored, name: msg`助手` } : stored
   const [personas, styles, settings, globalScripts, regexSets] = await Promise.all([store.getPersonas(), store.getStyles(), store.getSettings(), store.getRegex(), store.getRegexSets()])
-  const preset = card.direct ? null : await presetFor(store, settings.presetId)
-  const books = await booksForCard(store, card, settings)
+  // 这张卡的新对话用哪个预设 (settings.cardPresets), else the default for new chats; a preset deleted since is the default too.
+  const own = card.direct ? '' : settings.cardPresets?.[cardId] ?? ''
+  const preset = card.direct ? null : (own ? await presetFor(store, own) : null) ?? await presetFor(store, settings.presetId)
+  // A new chat is on the new macro rules: its prefix is built without what it will work out each turn.
   const picks = newChatPicks(card, personas, styles)
   const player = playerOf(card, picks.persona, userName || picks.name)
+  const books = markPerTurn(await booksForCard(store, card, settings), { macroPolicy: MACRO_POLICY }, card, player)
   const names = { char: card.name, user: player.name }
-  const ctx = { names, card, preset, books, scripts: scriptsOf(card, preset, globalScripts, regexSets), local: {}, global: settings.globalVars ?? {} }
-  const root = makeRoot({ card, names, state: initialState(books, initvarText(names)), open: (state, greeting) => openWith(ctx, state, greeting) })
+  const ctx = { names, card, preset, books, scripts: scriptsOf(card, preset, globalScripts, regexSets), local: {}, global: settings.globalVars ?? {}, macroPolicy: MACRO_POLICY }
+  let openingWrites = []
+  const root = makeRoot({ card, names, state: initialState(books, initvarText(names)), open: (state, greeting) => {
+    const opened = openWith(ctx, state, greeting)
+    openingWrites = opened.macroWrites
+    return opened
+  } })
   let frameVars = applyWrites({}, root.local)
   const globalVars = applyWrites(settings.globalVars ?? {}, root.global)
   const errors = [...(root.errors ?? [])]
@@ -520,7 +628,7 @@ async function startChat(store, cardId, makeRoot, { userName = '', initialize = 
   let globalWrites = root.global ?? []
   try {
     const presetGlobals = structuredClone(globalVars)
-    built = buildChatPrompt({ card, persona: player, style: picks.style.text, settings, books: fixedWorldBooks(books, ctx.scripts, names), hasState: Object.keys(root.state).length > 0, preset, render: prefix.render, fill: prefix.fill, globals: presetGlobals })
+    built = buildChatPrompt({ card, persona: player, style: picks.style.text, settings, books: fixedWorldBooks(books, ctx.scripts, withMacroContext(names, { macroPolicy: MACRO_POLICY }, { card, persona: player })), hasState: Object.keys(root.state).length > 0, preset, render: prefix.render, fill: prefix.fill, globals: presetGlobals, macroContext: { card, persona: player } })
     built.systemPrompt = prefix.resolve(built.systemPrompt)
     built.presetLead = leadOf(built, prefix)
     const writes = prefix.writes()
@@ -532,7 +640,8 @@ async function startChat(store, cardId, makeRoot, { userName = '', initialize = 
   } finally {
     prefix.dispose()
   }
-  await saveGlobalWrites(store, globalWrites)
+  const savedGlobals = await saveGlobalWrites(store, globalWrites)
+  openingWrites = stampOpeningWrites(openingWrites, savedGlobals)
   const chat = {
     id: newId(),
     cardId,
@@ -543,6 +652,10 @@ async function startChat(store, cardId, makeRoot, { userName = '', initialize = 
     // Frozen at creation: editing the card later does not invalidate this chat's cache.
     systemPrompt: built.systemPrompt,
     loreAtDepth: true,
+    // 宏统一 (plans/58): a new chat is on the new macro rules; one from before stays on its own until the player rebuilds it.
+    macroPolicy: MACRO_POLICY,
+    // What the opening's variable macros wrote, for a switch of opening to take back (undoOpeningWrites).
+    ...(openingWrites.length ? { openingWrites } : {}),
     presetId: preset?.id ?? null,
     presetName: preset?.name ?? null,
     presetVars: built.presetVars,
@@ -568,6 +681,7 @@ async function startChat(store, cardId, makeRoot, { userName = '', initialize = 
         ...(errors.length ? { templateErrors: errors } : {}),
         ...(root.compaction ? { compaction: root.compaction } : {}),
         ...(root.game ? { game: root.game } : {}),
+        ...(root.sim ? { sim: root.sim } : {}),
         // 剧本: where an imported story was on its plot.
         ...(root.plot ? { plot: root.plot } : {}),
         sel: null,
@@ -599,7 +713,7 @@ export function mergeState(base, saved) {
  */
 export function exportStory(chat, nodeId) {
   const lastAssistant = [...activePath(chat)].reverse().find(node => node.role === 'assistant')
-  const path = pathTo(chat, nodeId || lastAssistant.id)
+  const path = pathTo(chat, nodeId ? compactionAt(chat, nodeId) : lastAssistant.id)
   const tip = path.at(-1)
   if (tip.role !== 'assistant') throw httpError(400, msg`只能从一条叙述导出`)
   const at = path.findLastIndex(node => node.compaction)
@@ -622,6 +736,8 @@ export function exportStory(chat, nodeId) {
     recent: tail.map(node => ({ role: node.role, text: node.text })),
     state: tip.state ?? {},
     ...(sheetOnPath(path) ? { game: sheetOnPath(path) } : {}),
+    // 模拟经营: the venue as it stood there (day, money, stock), so the story goes on from that day.
+    ...(simOnPath(path) ? { sim: simOnPath(path) } : {}),
     // 长期记忆: the 记忆簿 in force there (its turns numbered as this story's are).
     ...(memoryOf(path)?.entries.length ? { memory: memoryOf(path).entries } : {}),
     // 剧本: the chat's copy, its settings, and where the story was on it.
@@ -663,6 +779,8 @@ export function readStory(archive) {
     recent,
     state: isPlainObject(archive.state) ? archive.state : {},
     game: isPlainObject(archive.game) && Array.isArray(archive.game.things) && Array.isArray(archive.game.quests) ? archive.game : null,
+    // Read as it is: a damaged one is mended when the board reads it (web/shared/sim/engine.js simStateOf).
+    sim: isPlainObject(archive.sim) ? archive.sim : null,
     turns: Math.max(0, Number(archive.turns) || 0),
     model: typeof archive.model === 'string' ? archive.model : null,
     title: typeof archive.title === 'string' ? archive.title.replace(/(（导入）| \(imported\))$/, '').slice(0, 60) : '',
@@ -684,6 +802,7 @@ export async function importStory(store, cardId, archive) {
     text: story.recent.at(-1).text,
     state: mergeState(state, story.state),
     ...(story.game ? { game: story.game } : {}),
+    ...(story.sim ? { sim: story.sim } : {}),
     title: msg`${story.title || card.name}（导入）`,
     compaction: {
       summary: story.summary,
@@ -816,7 +935,7 @@ export function forkChat(chat, nodeId) {
   if (!tip || tip.role !== 'assistant') throw httpError(400, msg`只能从一条叙述分出新对话`)
   const now = new Date().toISOString()
   const nodes = {}
-  const path = pathTo(chat, nodeId)
+  const path = pathTo(chat, compactionAt(chat, nodeId))
   path.forEach((node, i) => {
     const copy = structuredClone(node)
     delete copy.cut
@@ -911,6 +1030,9 @@ export function foldedTurns(chat, index = childIndex(chat), path = activePath(ch
 
 /** Roll the visible chat back to assistant `id`; later turns stay as a folded branch. */
 export function rollbackTo(chat, id) {
+  // Back to a reply that shows a deleted one's compaction: the story goes on from that archive, as it did.
+  const compacted = compactionAt(chat, id)
+  if (childrenOf(chat, compacted).length) id = compacted
   const node = chat.nodes[id]
   if (!node || node.role !== 'assistant') throw httpError(400, msg`只能回滚到一条叙述`)
   selectNode(chat, id)
@@ -1023,27 +1145,76 @@ export function compactBlock(chat, path) {
 /** Turns written from a compaction point after it was made (turns folded behind a rollback came before). */
 const continuedAfter = (chat, node) => childrenOf(chat, node.id).filter(child => !node.compaction?.at || !child.createdAt || child.createdAt > node.compaction.at)
 
+/** Whether the story on screen goes on from this archive: the model reads the newest one on the path, not those before. */
+const archiveInForce = (chat, node) => activePath(chat).findLast(other => other.compaction)?.id === node.id
+
 function compactionView(chat, node) {
-  const { summary, turns, model, usage, at, imported, kept } = node.compaction
-  // Once a turn has been written from it, the summary is baked into that turn's prompt.
-  return { summary, chars: summary.length, turns, model, usage, at, imported, kept, editable: continuedAfter(chat, node).length === 0 }
+  const { summary, turns, model, usage, at, imported, kept, asks } = node.compaction
+  // asks: the preset's 压缩要求 / 记忆要求 it was written by (plans/57; `dropped`: tried, set aside).
+  return { summary, chars: summary.length, turns, model, usage, at, imported, kept, ...(asks ? { asks } : {}), editable: archiveInForce(chat, node), continued: continuedAfter(chat, node).length > 0 }
 }
 
-function editableCompaction(chat, id) {
-  const node = chat.nodes[id]
+/**
+ * The node whose compaction reply `id` shows: its own, or a deleted reply's after it. 压缩 writes into the latest
+ * reply, also one deleted, which the page does not have: the last reply before it that is still there shows it
+ * (chatView), and what the page asks of that reply is meant for the compaction.
+ */
+function compactionAt(chat, id) {
+  const path = activePath(chat)
+  const index = path.findIndex(node => node.id === id)
+  let at = id
+  for (const node of index < 0 ? [] : path.slice(index + 1)) {
+    if (node.role === 'assistant' && !node.deleted) break
+    if (node.compaction) at = node.id
+  }
+  return at
+}
+
+function compactedNode(chat, id) {
+  const node = chat.nodes[compactionAt(chat, id)]
   if (!node?.compaction) throw httpError(404, msg`这里没有压缩记录`)
-  if (continuedAfter(chat, node).length) throw httpError(409, msg`压缩之后已经接着写了，摘要不能再改；可以回滚到更早的地方重新压缩`)
   return node
 }
 
+/**
+ * Change the archive the story goes on from. The first turn written from it keeps it in its recorded prompt, on
+ * every branch and in every version: changed there too, so the next turn reads the new one.
+ * @returns { before, after, sessions, unchanged? }: the archive before and after, and the subscription sessions
+ *   that were opened with it (they hold a copy of their own).
+ */
 export function editCompaction(chat, id, summary) {
-  const text = String(summary ?? '').trim()
-  if (!text) throw httpError(400, msg`摘要不能为空`)
-  editableCompaction(chat, id).compaction.summary = text
+  const after = String(summary ?? '').replace(/\r\n/g, '\n').trim()
+  if (!after) throw httpError(400, msg`摘要不能为空`)
+  const node = compactedNode(chat, id)
+  if (!archiveInForce(chat, node)) throw httpError(409, msg`后面又压缩过，模型现在读的是最后那份存档，改这份不起作用`)
+  const before = node.compaction.summary
+  const sessions = new Set()
+  if (after === before) return { before, after, sessions, unchanged: true }
+  node.compaction.summary = after
+  const index = childIndex(chat)
+  const left = [{ node, carried: false }]
+  while (left.length) {
+    const { node: parent, carried } = left.pop()
+    for (const kid of index.get(parent.id) ?? []) {
+      let holds = carried
+      if (kid.role === 'user' && typeof kid.prompt === 'string') {
+        const swapped = swapArchive(kid.prompt, before, after, { loose: !node.compaction.at || !kid.createdAt || kid.createdAt > node.compaction.at })
+        if (swapped !== null) {
+          kid.prompt = swapped
+          holds = true
+        }
+      }
+      if (holds && kid.sdk?.sessionId) sessions.add(kid.sdk.sessionId)
+      // What was written from a later compaction opened with that one's archive.
+      if (!kid.compaction) left.push({ node: kid, carried: holds })
+    }
+  }
+  return { before, after, sessions }
 }
 
 export function dropCompaction(chat, id) {
-  const node = editableCompaction(chat, id)
+  const node = compactedNode(chat, id)
+  if (continuedAfter(chat, node).length) throw httpError(409, msg`压缩之后已经接着写了，不能再撤销这次压缩`)
   if (node.compaction.imported) throw httpError(400, msg`这是导入的存档，没有原来的上下文可接，不能撤销`)
   delete node.compaction
 }
@@ -1071,7 +1242,9 @@ export function editMessage(chat, id, text, { sentInput = input => input } = {})
   node.text = next
   let promptMissed = false
   if (node.role === 'assistant') {
-    node.display = displayText(node.game ? withoutGameMarks(next) : next)
+    // 模拟经营's marks go the same way: a reply settled with the venue on carries its board.
+    const shown = node.game ? withoutGameMarks(next) : next
+    node.display = displayText(node.sim ? withoutSimMarks(shown) : shown, node.reasoningTags ?? [])
     // The stop written out of the reply is no stop.
     if (node.gate && !gateOf(next)) delete node.gate
     delete node.historyTrim
@@ -1124,12 +1297,14 @@ export function chatView(chat) {
       text: node.role === 'user' ? node.text : node.display,
       raw: node.text,
       // A player's message: the variables before it, with what its turn's templates wrote.
-      state: node.role === 'assistant' ? node.state ?? {} : applyWrites(chat.nodes[node.parent]?.state ?? {}, [...(node.templateWrites ?? []), ...(node.gameWrites ?? [])]),
+      state: node.role === 'assistant' ? node.state ?? {} : applyWrites(chat.nodes[node.parent]?.state ?? {}, [...(node.templateWrites ?? []), ...(node.gameWrites ?? []), ...(node.simWrites ?? [])]),
       game: node.game ?? undefined,
+      sim: node.sim ?? undefined,
       gate: node.gate ?? undefined,
       check: node.check ?? undefined,
       battle: node.battle ?? undefined,
       gameOps: node.gameOps ?? undefined,
+      simOps: node.simOps ?? undefined,
       auto: node.auto ?? undefined,
       templateErrors: node.templateErrors?.length ? node.templateErrors : undefined,
       historyTrim: node.historyTrim ?? undefined,
@@ -1149,6 +1324,9 @@ export function chatView(chat) {
       // The output cap it ran into and where that came from; how many times it was written on by itself.
       cap: node.api?.truncated === true && node.api.capFrom ? { tokens: node.api.cap ?? 0, from: node.api.capFrom } : undefined,
       more: node.api?.more || undefined,
+      // 插件请求钩子 (plans/53): who changed this turn's request or reply, a rescue's kind and round (transport-turn.mjs summary).
+      transport: node.api?.transport || undefined,
+      rescued: node.api?.rescued || undefined,
       // 联网: what the reply searched for and the pages it drew on.
       search: node.search ?? undefined,
       // 应用帮助: what the assistant looked up before this reply ({ op, target }).
@@ -1162,6 +1340,8 @@ export function chatView(chat) {
       plotSet: node.plotSet ?? undefined,
       // 显示思考过程: the model's own thinking before this reply (not part of the story, never sent back).
       reasoning: node.reasoning || undefined,
+      // The reply's own thinking tags (a preset's custom reasoning format, plans/58): the page folds `raw` by them.
+      reasoningTags: node.reasoningTags?.length ? node.reasoningTags : undefined,
       stateChanges: node.stateChanges ?? undefined,
       updateUnread: node.updateUnread || undefined,
       schemaProblem: node.schemaProblem || undefined,
@@ -1170,6 +1350,7 @@ export function chatView(chat) {
       varFix: node.varFix ? { at: node.varFix.at, changed: node.varFix.changed ?? [], count: node.varFix.count ?? 0, undo: Boolean(node.varFix.before) && node.varFix.text === node.text } : undefined,
       // What the card's own scripts said with this reply (their toastr, card-scripts.mjs).
       scriptNotes: node.scriptNotes?.length ? node.scriptNotes : undefined,
+      ...(node.globalWriteFailed === true ? { globalWriteFailed: true } : {}),
       compaction: node.compaction ? compactionView(chat, node) : undefined,
       media: node.media?.images?.length ? node.media : undefined,
       // 换衣服: the player's own change here (wear.mjs), for the 立绘 on the stage.
@@ -1195,6 +1376,15 @@ export function chatView(chat) {
   path.forEach((node, index) => {
     if (node.role === 'user' && path[index + 1]?.hidden) node.hidden = true
   })
+  // A compaction in a deleted reply shows on the last reply before it that is still there (compactionAt).
+  if (active.some(node => node.deleted && node.compaction)) {
+    const shown = new Map(path.map(node => [node.id, node]))
+    let last = null
+    for (const node of active) {
+      if (node.role === 'assistant' && shown.has(node.id)) last = shown.get(node.id)
+      else if (node.compaction && last) last.compaction = compactionView(chat, node)
+    }
+  }
   const lastAssistant = active.findLast(n => n.role === 'assistant')
   const tip = active.at(-1)
   const tipHasKids = Boolean(index.get(tip.id)?.length)
@@ -1274,6 +1464,8 @@ export function memoryView(chat) {
     at: snapshot?.at ?? null,
     by: snapshot?.by ?? null,
     model: snapshot?.model ?? null,
+    // The preset's 记忆要求 its last note was written by (plans/57), or null.
+    ask: snapshot?.ask ?? null,
     storyTurns: turn,
     compactedTurns: Number(compacted?.compaction.turns) || 0,
   }

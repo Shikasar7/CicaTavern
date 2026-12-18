@@ -2,7 +2,7 @@
 // HTML, no frames): the built-in preset's time box and choices, and the status
 // bar (web/shared/status.js decides what goes in it).
 import { t } from '/i18n.js'
-import { onPage, paletteColors, phoneApps, sameName, scopedSkinCss, skinClass, skyOf, statusGroups, statusPages } from '/shared/status.js'
+import { isAt, laidOut, onPage, paletteColors, phoneApps, placeFor, scopedSkinCss, seasonIn, skinClass, skyOf, spotFor, statusGroups, statusPages } from '/shared/status.js'
 
 const COLLAPSED = 'statusBarCollapsed'
 
@@ -150,6 +150,12 @@ function faceOf(el, art, name, size, words) {
   return face ? el('span', { class: `status-face ${size}${face.zoom ? ' zoom' : ''}` }, el('img', { src: face.src, alt: '', draggable: 'false', loading: 'lazy' })) : null
 }
 
+/** The card's own picture of a thing (its 界面图 of that very name), or null. */
+const goodOf = (el, art, name) => {
+  const src = name && art?.good?.(name)
+  return src ? el('img', { class: 'status-good', src, alt: '', draggable: 'false', loading: 'lazy' }) : null
+}
+
 // 小手机: what the bar keeps off its face (web/shared/status.js phoneApps) is a row of icons under it; one opens as the
 // screen of a small phone standing in the bar. An icon is picked by what the app is called.
 const ICON = body => `<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">${body}</svg>`
@@ -264,7 +270,7 @@ const ALL = '*'
 function statusTable(el, table, art = null) {
   const head = table.columns.length ? el('thead', {}, el('tr', {}, [table.named ? el('th', {}) : null, ...table.columns.map(text => el('th', { text }))])) : null
   const body = el('tbody', {}, table.rows.map(row => el('tr', { class: row.changed ? 'changed' : '' }, [
-    table.named ? el('th', { scope: 'row' }, [faceOf(el, art, row.name, 'small', row.cells), el('span', { text: row.name })]) : null,
+    table.named ? el('th', { scope: 'row' }, [goodOf(el, art, row.name) ?? faceOf(el, art, row.name, 'small', row.cells), el('span', { text: row.name })]) : null,
     ...row.cells.map(text => el('td', { text })),
   ])))
   return el('div', { class: 'status-table-wrap' }, [
@@ -284,23 +290,7 @@ function longText(el, text) {
   return el('div', {}, [words, toggle])
 }
 
-// 地图: the card's places as pins on its map. Where the card gave a place no spot of its own (or has no picture of the
-// map), they stand in rows, those of one part of the world together.
-export function laidOut(places) {
-  const free = places.filter(place => place.x === undefined)
-  const zones = [...new Set(free.map(place => place.zone ?? ''))]
-  const ordered = zones.flatMap(zone => free.filter(place => (place.zone ?? '') === zone))
-  const columns = Math.max(1, Math.ceil(Math.sqrt(ordered.length * 1.6)))
-  const lines = Math.max(1, Math.ceil(ordered.length / columns))
-  const spots = new Map(ordered.map((place, i) => {
-    const line = Math.floor(i / columns)
-    // Every other row stands half a step along, so the names under the pins do not run into each other.
-    const along = (i % columns) + (line % 2 ? 0.75 : 0.25)
-    return [place.name, { x: Math.round((along / columns) * 1000) / 10, y: Math.round(((line + 0.5) / lines) * 800) / 10 + 8 }]
-  }))
-  return places.map(place => ({ ...place, ...(spots.get(place.name) ?? {}) }))
-}
-
+// 地图: the card's places as pins on its map (where they stand and which is meant: web/shared/status.js).
 const ZONE = /^(区域|地区|分区|zone|area|region)$/i
 // The place the reader last looked at, and the type: shown again in the next bar drawn.
 let placeOpen = ''
@@ -310,8 +300,12 @@ function mapBlock(el, row, art) {
   // A card that says where nothing is still has a map: of the places the variables name.
   const zoneOf = spot => spot.facts.find(([key]) => ZONE.test(key))?.[1].slice(0, 16) ?? ''
   const places = laidOut(row.places.length ? row.places : row.spots.map(spot => ({ name: spot.name, ...(zoneOf(spot) ? { zone: zoneOf(spot) } : {}) })))
-  const spotOf = name => row.spots.find(spot => sameName(spot.name, name))
-  const placeOf = name => places.find(place => sameName(place.name, name))
+  const placeOf = name => placeFor(places, name)
+  // What the variables know of a name: by the pin it means; off the map, the entry called so.
+  const spotOf = name => {
+    const place = placeOf(name)
+    return place ? spotFor(places, row.spots, place) : row.spots.find(spot => spot.name === name)
+  }
   const stage = el('div', { class: `status-map-stage${art?.map ? '' : ' plain'}` }, art?.map ? el('img', { class: 'status-map-img', src: art.map, alt: '', draggable: 'false' }) : null)
   const detail = el('div', { class: 'status-map-detail', 'aria-live': 'polite' })
   const pins = new Map()
@@ -321,14 +315,14 @@ function mapBlock(el, row, art) {
     const spot = spotOf(name)
     for (const [key, pin] of pins) pin.setAttribute('aria-pressed', String(key === place?.name))
     const title = spot?.name ?? place?.name ?? name
-    const there = row.people.filter(one => sameName(one.where, title) || (place && sameName(one.where, place.name)))
+    const there = row.people.filter(one => isAt(places, one.where, place, title))
     const zone = place?.zone ?? ''
     detail.replaceChildren(...[
       el('div', { class: 'status-map-head' }, [
         el('b', { class: 'status-map-name', text: spot ? title : t`还没探明的地方` }),
         zone ? el('span', { class: 'status-chip', text: zone }) : null,
         spot?.shut ? el('span', { class: 'status-chip warn', text: t`受限` }) : null,
-        row.here && sameName(row.here, title) ? el('span', { class: 'status-chip here', text: t`你在这里` }) : null,
+        isAt(places, row.here, place, title) ? el('span', { class: 'status-chip here', text: t`你在这里` }) : null,
       ]),
       spot ? null : el('p', { class: 'status-map-text', text: t`只知道这一带有个去处，还没有去过，也没人说起过。` }),
       ...(spot?.facts ?? []).filter(([, words]) => words !== zone).map(([key, words]) => el('p', { class: 'status-map-text' }, [key ? el('span', { class: 'status-label', text: key }) : null, el('span', { text: words })])),
@@ -337,7 +331,7 @@ function mapBlock(el, row, art) {
   }
   for (const place of places) {
     const spot = spotOf(place.name)
-    const here = row.here && (sameName(row.here, place.name) || (spot && sameName(row.here, spot.name)))
+    const here = isAt(places, row.here, place, spot?.name)
     const pin = el('button', { type: 'button', class: `status-pin${spot ? '' : ' unknown'}${here ? ' here' : ''}${spot?.shut ? ' shut' : ''}${spot?.changed ? ' changed' : ''}`, style: `left:${place.x}%;top:${place.y}%`, title: spot ? place.name : t`还没探明`, 'aria-pressed': 'false', onclick: () => show(place.name, true) }, [
       el('i', { class: 'status-pin-dot', 'aria-hidden': 'true' }),
       el('span', { class: 'status-pin-name', text: spot ? place.short || place.name : '?' }),
@@ -476,6 +470,54 @@ function formsBlock(el, row, art) {
   ])
 }
 
+const markFace = (el, art, name, cls) => {
+  const face = art?.small?.(name) ?? art?.face?.(name, []) ?? null
+  return face ? el('span', { class: `${cls}${face.zoom ? ' zoom' : ''}` }, el('img', { src: face.src, alt: '', draggable: 'false', loading: 'lazy' })) : el('span', { class: `${cls} none`, 'aria-hidden': 'true', text: /^[老阿小]./.test(name) ? name[1] : name.slice(0, 1) }) // i18n-ignore: 老周 is 周
+}
+
+// 红线: everyone on one thread, the closer the further along. They hang over and under it by turns, on a longer string
+// where there is no room beside the one before.
+const THREAD_GAP = 10.5
+function bondsBlock(el, row, art) {
+  const on = row.marks.filter(mark => mark.percent > 0).sort((a, b) => a.percent - b.percent)
+  const off = row.marks.filter(mark => mark.percent <= 0)
+  const lanes = [-Infinity, -Infinity, -Infinity, -Infinity]
+  const placed = on.map((mark, i) => {
+    const at = Math.max(4, Math.min(96, mark.percent))
+    const order = i % 2 ? [1, 0, 3, 2] : [0, 1, 2, 3]
+    const lane = order.find(one => at - lanes[one] >= THREAD_GAP) ?? order.reduce((best, one) => (lanes[one] < lanes[best] ? one : best))
+    const x = Math.min(96, Math.max(at, lanes[lane] + THREAD_GAP))
+    lanes[lane] = x
+    return { mark, x, lane }
+  })
+  const high = lane => (placed.some(one => one.lane === lane + 2) ? 2 : placed.some(one => one.lane === lane) ? 1 : 0)
+  return el('div', { class: 'status-bonds' }, [
+    el('div', { class: 'status-thread-wrap' }, el('div', { class: 'status-thread', style: `--up:${high(0)};--down:${high(1)}` }, [
+      ...row.steps.map(step => el('i', { class: 'status-knot', style: `left:${step.percent}%` }, el('em', { text: step.name }))),
+      el('ul', {}, placed.map(({ mark, x, lane }) => el('li', { class: `status-bond ${lane % 2 ? 'down' : 'up'}${lane > 1 ? ' far' : ''}${mark.delta ? ' changed' : ''}`, style: `left:${x.toFixed(1)}%`, title: `${mark.name} ${shown(mark.value)}` }, [
+        markFace(el, art, mark.name, 'status-bond-face'),
+        el('span', {}, [el('b', { text: mark.name }), deltaMark(el, mark.delta)]),
+      ]))),
+    ])),
+    off.length ? el('div', { class: 'status-strangers' }, [el('span', { class: 'status-none', text: t`还没说上几句话` }), ...off.map(mark => el('span', { class: 'status-stranger', title: `${mark.name} ${shown(mark.value)}` }, [markFace(el, art, mark.name, 'status-bond-face'), el('span', { text: mark.name })]))]) : null,
+  ])
+}
+
+// 挂旗: a banner for each side, the friendlier the higher; those against the player hang under the line.
+function flagsBlock(el, row) {
+  // As high and as low as they reach, and the stages on either side of no feeling at all: a few points show.
+  const values = row.marks.map(mark => mark.value)
+  const [low, high] = [Math.min(-25, ...values) - 4, Math.max(25, ...values) + 4]
+  const at = value => `--at:${(((value - low) / (high - low)) * 100).toFixed(1)}`
+  return el('div', { class: 'status-flags-wrap' }, el('div', { class: 'status-flags' }, [
+    ...row.steps.filter(step => step.at >= low && step.at <= high).map(step => el('i', { class: 'status-flag-step', style: at(step.at) }, el('em', { text: step.name }))),
+    el('ul', {}, row.marks.map(mark => el('li', { class: `status-banner-flag ${mark.value >= 20 ? 'good' : mark.value <= -20 ? 'bad' : 'even'}${mark.delta ? ' changed' : ''}`, style: at(mark.value) }, [
+      el('b', { text: mark.name }),
+      el('span', {}, [el('small', { text: shown(mark.value) }), deltaMark(el, mark.delta)]),
+    ]))),
+  ]))
+}
+
 function statusRow(el, row, art = null) {
   const label = el('span', { class: 'status-label', text: row.label, title: row.path })
   // What a look of the card's own (定制外观) tells rows apart by.
@@ -519,6 +561,8 @@ function statusRow(el, row, art = null) {
   if (row.show === 'table') return block(statusTable(el, row.table, art))
   if (row.show === 'map') return block(mapBlock(el, row, art))
   if (row.show === 'forms') return block(formsBlock(el, row, art))
+  if (row.show === 'bonds') return block(bondsBlock(el, row, art))
+  if (row.show === 'flags') return block(flagsBlock(el, row))
   if (row.show === 'types') return art?.types ? block(typesBlock(el, row, art)) : line(el('span', { class: 'status-tags' }, el('span', { class: 'status-badge', text: row.text || '—' })))
   return line(el('span', { class: 'status-text', text: row.text || '—' }))
 }
@@ -942,6 +986,11 @@ export function statusBar(el, whole, state, { previous = null, note = '', collap
   const box = el('section', { class: `status-bar${spec.theme ? ` theme-${spec.theme}` : ''}${layout ? ` layout-${layout}` : ''}` })
   // 天光云影: the sky painted on the bar is the story's time of day.
   if (spec.theme === 'aquarelle') box.dataset.sky = skyOf(groups)
+  // 四时: the colours of the season, by day or by night, as 模拟经营's board has them (the sheet's .sim-look).
+  if (spec.theme === 'seasons') {
+    box.classList.add('sim-look')
+    box.dataset.look = `${art?.season ?? seasonIn(groups)}-${['dusk', 'night'].includes(skyOf(groups)) ? 'night' : 'day'}`
+  }
   if (spec.theme || spec.skin) followPointer(box)
   // Drawn live unless asked not to (a small picture of the look, where the theme's still fallback does).
   if (live && BAR_FX[spec.theme]) BAR_FX[spec.theme](box)
@@ -953,6 +1002,7 @@ export function statusBar(el, whole, state, { previous = null, note = '', collap
     barWatch?.observe(box)
   }
   const pictures = layout ? null : artBlock(el, art)
+  if (pictures) box.classList.add('has-art')
   const named = groups.filter(g => g.name).length
   const title = spec.title || (named === 1 && groups.length === 1 ? groups[0].name : '') || t`状态`
   const head = el('div', { class: 'status-head' }, [el('span', { class: 'status-title', text: title }), note ? el('span', { class: 'status-note', text: note }) : null])

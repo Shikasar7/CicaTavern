@@ -405,6 +405,23 @@ export function novelMaterial({ name, digest, entries }) {
   return [head, told ? `# 梗概\n${told}` : '', `# 名录\n${roster}`].filter(Boolean).join('\n\n')
 }
 
+/**
+ * 以一张已有的卡为底: a card of the player's as what a new one is made from: its worldbook as a book's entries (a name of
+ * its cast is a 人物), and what it says of itself as the 梗概. What only runs the card (its variables' rules, templates)
+ * is left out; the names of its variables come along, so the new one may keep them.
+ * @param state - the variables the card starts with, or null.
+ */
+export function cardSource(card, state = null) {
+  const cast = new Set((card.media?.roster ?? []).map(entry => String(entry?.name ?? '').trim()).filter(Boolean))
+  const told = (card.book?.entries ?? []).filter(entry => !/initvar|initialvariables|mvu|update_?rule|变量更新|变量规则/i.test(String(entry.comment ?? '')) && !/<%|@@/.test(String(entry.content ?? '')))
+  const { entries } = bookSource({ name: card.name, entries: told })
+  const digest = [card.description, card.personality, card.scenario, card.firstMes && `开场：\n${clip(card.firstMes, 1200)}`, state && Object.keys(state).length ? `这张卡记录的变量（沿用时名字一字不差）：\n${JSON.stringify(state).slice(0, 2000)}` : ''].filter(Boolean).join('\n\n')
+  return { name: card.name, digest: digest.slice(0, MAX_DIGEST), entries: entries.map(entry => (entry.type === '设定' && [entry.name, ...entry.aliases].some(name => cast.has(name)) ? { ...entry, type: '人物', parts: Math.max(2, entry.parts) } : entry)) }
+}
+
+/** What the guide reads of a card another is made from: read by the rules of a 小说资料, which its first line says it is. */
+export const cardMaterial = source => novelMaterial(source).replace(/^.*?一共记了/, `这是一份「小说资料」，整理自角色卡《${source.name}》，不是它的全文。新卡照它的世界另做一张，是它的衍生；原卡不改。里面一共记了`)
+
 /** A stored worldbook as the entries of a book: one made by 从小说抽取 gets its kinds and its 梗概 back from its comments. */
 export function bookSource(book) {
   let digest = ''

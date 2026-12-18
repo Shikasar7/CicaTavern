@@ -271,8 +271,45 @@ test('editing over HTTP keeps the card\'s id, chats, cast and settings; an open 
   // A new picture keeps the card file in it.
   const pictured = (await call(`/api/cards/${card.id}/avatar`, { method: 'PUT', body: { image: `data:image/png;base64,${PIXEL.toString('base64')}` } })).body
   assert.equal(pictured.hasAvatar, true)
-  assert.equal(rawOfPicture((await call(`/api/cards/${card.id}/avatar`)).body).data.character_version, '1.2')
+  assert.equal(rawOfPicture((await call(`/api/cards/${card.id}/avatar?whole=1`)).body).data.character_version, '1.2')
   assert.equal((await call(`/api/cards/${card.id}/avatar`, { method: 'PUT', body: { image: 'data:image/jpeg;base64,AAAA' } })).status, 400)
+})
+
+test('a card from a JSON file keeps that file: its exports and a picture set later still carry its scripts and other fields', async t => {
+  const { app, call } = await tavern(t)
+  const scripts = [{ type: 'script', id: 's1', name: '悬浮球', enabled: true, content: 'console.log(1)', info: '', button: { enabled: true, buttons: [] }, data: {} }]
+  const raw = { spec: 'chara_card_v3', spec_version: '3.0', data: { name: '无图的卡', description: '一张从 JSON 来的卡。', first_mes: '你好。', group_only_greetings: ['大家好。'], character_version: '2.0', extensions: { tavern_helper: { scripts, variables: { 金币: 5 } }, some_tool: { on: true } } } }
+  const card = (await call('/api/cards/import', { method: 'POST', body: { filename: 'c.json', data: Buffer.from(JSON.stringify(raw)).toString('base64') } })).body
+  const kept = (data) => {
+    assert.deepEqual(data.extensions.tavern_helper.scripts.map(s => s.name), ['悬浮球'])
+    assert.deepEqual(data.extensions.tavern_helper.variables, { 金币: 5 })
+    assert.deepEqual(data.extensions.some_tool, { on: true })
+    assert.deepEqual(data.group_only_greetings, ['大家好。'])
+    assert.equal(data.character_version, '2.0')
+  }
+  // Edited here, then exported as SillyTavern's JSON: what the app does not keep comes from the file.
+  const saved = await app.store.getCard(card.id)
+  saved.description = '改过的描述。'
+  await app.store.saveCard(saved)
+  const json = (await call(`/api/cards/${card.id}/sillytavern`)).body
+  assert.equal(json.data.description, '改过的描述。')
+  kept(json.data)
+  assert.deepEqual((await call(`/api/cards/${card.id}/extensions`)).body.some_tool, { on: true }, 'its page scripts read its extensions too')
+  // A picture set later: the card goes into it whole, and the PNG export has it all.
+  await call(`/api/cards/${card.id}/avatar`, { method: 'PUT', body: { image: `data:image/png;base64,${PIXEL.toString('base64')}` } })
+  kept(rawOfPicture((await call(`/api/cards/${card.id}/avatar?whole=1`)).body).data)
+  const png = (await call(`/api/cards/${card.id}/png`)).body
+  kept(rawOfPicture(png).data)
+  assert.equal(rawOfPicture(png).data.description, '改过的描述。')
+  // A new version from a JSON file put in its place, the old picture kept: the picture takes the new file's fields.
+  const next = { ...raw, data: { ...raw.data, character_version: '2.1' } }
+  await call('/api/cards/import', { method: 'POST', body: { filename: 'c.json', replace: card.id, data: Buffer.from(JSON.stringify(next)).toString('base64') } })
+  assert.equal(rawOfPicture((await call(`/api/cards/${card.id}/avatar?whole=1`)).body).data.character_version, '2.1')
+
+  // One imported before the file was kept (3.1.0 and before): its scripts still come back from what runs them.
+  const old = (await call('/api/cards/import', { method: 'POST', body: { filename: 'c.json', data: Buffer.from(JSON.stringify({ ...raw, data: { ...raw.data, name: '旧的无图卡' } })).toString('base64') } })).body
+  await rm(app.store.sourcePath(old.id), { force: true })
+  assert.deepEqual((await call(`/api/cards/${old.id}/sillytavern`)).body.data.extensions.tavern_helper.scripts.map(s => s.name), ['悬浮球'])
 })
 
 test('开场页的图: picked for a card, served, carried by its own export and by a newer version, and taken off again', async t => {
@@ -642,4 +679,12 @@ test('over HTTP: the card\'s regex changed by talking, tried on the reply sent a
   const sent = model.seen[1].messages.at(-1).content
   assert.doesNotMatch(sent, /<worldbook>|<regexes>/)
   assert.match(model.seen[1].system ?? model.seen[1].messages[0].content, /没有给你看：世界书、正则、脚本/)
+})
+
+test('an exported card names its world book for SillyTavern to link (extensions.world); one it came with stays', () => {
+  const card = more => normalizeCard({ spec: 'chara_card_v3', data: { name: '阿青', first_mes: '坐。', character_book: { name: '茶馆', entries: [{ keys: [], constant: true, content: '旧。', comment: '茶馆' }] }, ...more } })
+  assert.equal(sillyTavernCard(card({})).data.extensions.world, '茶馆')
+  assert.equal(sillyTavernCard(card({})).data.character_book.name, '茶馆')
+  assert.equal(sillyTavernCard(card({}), { data: { extensions: { world: '别名' } } }).data.extensions.world, '别名')
+  assert.equal('world' in sillyTavernCard(card({ character_book: undefined })).data.extensions, false)
 })

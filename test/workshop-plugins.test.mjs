@@ -7,7 +7,7 @@ import http from 'node:http'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { createApp } from '../server/http.mjs'
-import { newKeyPair, OFFICIAL } from '../server/workshop/format.mjs'
+import { newKeyPair, OFFICIAL, checkRequires, appFeatures } from '../server/workshop/format.mjs'
 import { PLUGIN_FORMAT } from '../server/plugins.mjs'
 import { buildSource } from '../scripts/workshop-source.mjs'
 
@@ -21,6 +21,16 @@ const PLUGIN = (version = '1.0.0', scripts = [script('报天气', WEATHER)], met
   bytes: file(scripts),
 })
 const source = (items, options = {}) => buildSource({ items, privateKeyPem: KEYS.privateKeyPem, serial: 1, ...options })
+
+test('large plugins require an app that keeps them whole', () => {
+  const item = PLUGIN('1.0.0', Array.from({ length: 11 }, (_, i) => script(String(i), '1')), { requires: { features: { pluginCapacityV2: 'optional' } } })
+  const files = source([item])
+  const [listed] = JSON.parse(files.get(JSON.parse(files.get('source.json')).shards[0].file))
+  const { pluginCapacityV2, ...old } = appFeatures()
+  assert.equal(pluginCapacityV2, true)
+  assert.ok(checkRequires(listed, { features: old }).blocks.some(b => b.code === 'unknown-feature'))
+  assert.deepEqual(checkRequires(listed, { features: appFeatures() }).blocks, [])
+})
 
 async function host(t, files) {
   const state = { files }

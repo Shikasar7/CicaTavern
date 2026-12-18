@@ -22,18 +22,18 @@ import { inflateRawSync } from 'node:zlib'
 import path from 'node:path'
 import { DIRECT_HOSTS, complete, fetchBytes, geminiSafety, googleRequest, isProviderRef, postJson, providerError, providerRequest, refLabel, resolveRef, unreadReply, withCode } from './providers.mjs'
 import { placeDraftRequest, parsePlaceDraft, placesInBooks } from './places.mjs'
-import { chatMaterial, cleanFrame, cleanLora, cleanRoster, cleanStrength, countTags, draftMaterial, flattenFrame, frameFormat, isFramePrompt, isRosterId, leadOf, naiCharacters, parseFrame, parseRosterChat, parseRosterDraft, parseWardrobeDraft, rosterBrief, rosterChatRequest, rosterDraftRequest, withSomeone, wardrobeDraftRequest } from './roster.mjs'
+import { chatMaterial, cleanFrame, cleanLora, cleanRoster, cleanStrength, countTags, draftMaterial, mergeDrafts, rosterBatches, flattenFrame, frameFormat, isFramePrompt, isRosterId, leadOf, naiCharacters, parseFrame, parseRosterChat, parseRosterDraft, parseWardrobeDraft, rosterBrief, rosterChatRequest, rosterDraftRequest, withSomeone, wardrobeDraftRequest } from './roster.mjs'
 import { httpError, newId } from './store.mjs'
 import { imageKind } from './appearance.mjs'
 import { blockRequest } from './blockwords.mjs'
 import { toolNote, withToolNote } from './context.mjs'
-import { FISH_MODELS } from './voice/cloud.mjs'
+import { FISH_MODELS, GEMINI_TTS_GONE, GEMINI_TTS_MODELS, isSpeechModel, plainAddress, plainModel, plainText } from '../web/shared/voice-models.js'
 import { KEYED, cleanVoiceKey, cleanVoiceList, createVoices } from './voice/index.mjs'
 import { DEFAULT_LISTEN, cleanListen, createListen, readAudio } from './voice/listen.mjs'
 import { msg } from './i18n.mjs'
 import { HISTORY_DEFAULT, cleanKeep, madeAt } from './draw-history.mjs'
 import { EXPRESSION_LOOK, expressionRequest, parseExpressionLabels } from '../web/shared/stage.js'
-import { IMAGE_PRESET_KEYS, IMAGE_URL_PROVIDER, MAX_ANCHOR, drawsWithWorkflow, imagePresetOf } from '../web/shared/draw.js'
+import { GEMINI_IMAGE_MODELS, IMAGE_PRESET_KEYS, IMAGE_URL_PROVIDER, MAX_ANCHOR, drawsWithWorkflow, imagePresetOf, liveGeminiImageModel } from '../web/shared/draw.js'
 import { dress, keepClothes, pathToNode, takeClothes, wearOn } from './wear.mjs'
 import { DECOR_SLOTS } from '../web/shared/status.js'
 import { EYE_PROMPTS } from '../web/shared/live-make.js'
@@ -89,7 +89,7 @@ export const DEFAULT_MEDIA = Object.freeze({
   // switching to the plan brings that workflow back from comfy-workflows/ (http.mjs PUT /api/media/settings).
   comfyWorkflowTag: '',
   geminiImageProvider: '', // a provider with Google's key: Gemini's own image models (generateContent)
-  geminiImageModel: 'gemini-2.5-flash-image',
+  geminiImageModel: GEMINI_IMAGE_MODELS[0],
   geminiReference: true, // cast members in the frame with a reference picture: sent along, so the faces stay
   sdUrl: 'http://127.0.0.1:7860', // Stable Diffusion WebUI / Forge, started with --api
   sdSteps: 28,
@@ -107,7 +107,7 @@ export const DEFAULT_MEDIA = Object.freeze({
   ttsProvider: '', // provider id whose /audio/speech reads (voices openai:<id>:<voice>)
   ttsModel: 'gpt-4o-mini-tts',
   ttsVoices: Object.freeze([]), // [{ id, name }]; none listed = the model's usual voices
-  fishModel: 'drama-3',
+  fishModel: 's3-pro',
   fishVoices: Object.freeze([]), // reference_id + name (voices fish:<id>)
   minimaxModel: 'speech-2.8-hd',
   minimaxRegion: 'cn', // 'cn' 国内站 | 'intl' 国际站
@@ -118,7 +118,7 @@ export const DEFAULT_MEDIA = Object.freeze({
   qwenTtsModel: 'qwen-audio-3.1-tts-plus',
   qwenTtsVoices: Object.freeze([]), // none listed = the qwen-audio-3.1 system voices
   geminiTtsProvider: '', // a provider with Google's key: Gemini's speech models (voices gemini:<name>)
-  geminiTtsModel: 'gemini-2.5-flash-preview-tts',
+  geminiTtsModel: GEMINI_TTS_MODELS[0],
   geminiTtsVoices: Object.freeze([]), // none listed = Gemini's prebuilt voices
   defaultVoice: '', // 默认对白音色: read with for a card that has no dialogue voice of its own; '' = the bridge's current one, else the browser's
   defaultVoiceAsked: Object.freeze([]), // the sources already asked about it (the page's offer after 朗读来源 is set up): each is asked once
@@ -168,7 +168,7 @@ export { IMAGE_PRESET_KEYS, imagePresetOf }
 // style / styleNegative: the card's look; NovelAI puts them on every picture of the card, ComfyUI and SD WebUI
 // the style (styleFirst) and the negative after their own, the others get the style in the prompt (portraits and 立绘 too).
 // promptRules: this card's 写提示词的额外要求, after every card's (media.promptRules).
-export const DEFAULT_CARD_MEDIA = Object.freeze({ voice: '', narratorVoice: '', style: '', styleNegative: '', promptRules: '', lora: '', loraTrigger: '', loraStrength: 0.8, loras: [], roster: [] })
+export const DEFAULT_CARD_MEDIA = Object.freeze({ voice: '', narratorVoice: '', otherVoice: '', cardSelf: '', style: '', styleNegative: '', promptRules: '', lora: '', loraTrigger: '', loraStrength: 0.8, loras: [], roster: [] })
 // 画风 LoRA a card may stack. More bleed into each other: each needs a lower strength.
 export const MAX_STYLE_LORAS = 4
 export const IMAGE_COUNT_MAX = 4
@@ -315,15 +315,24 @@ export function mediaDefaults(features) {
  *   back to its default ('' = no voice service where none is assumed).
  * @param options.backends - the image backends there are: IMAGE_BACKENDS and this install's own.
  */
-export function cleanMedia(input, previous = DEFAULT_MEDIA, defaults = DEFAULT_MEDIA, { backends = IMAGE_BACKENDS } = {}) {
+export function cleanMedia(input, previous = DEFAULT_MEDIA, defaults = DEFAULT_MEDIA, { backends = IMAGE_BACKENDS, refused = null } = {}) {
   const value = { ...defaults, ...previous }
   const source = input && typeof input === 'object' ? input : {}
+  // One setting read: what is wrong with it is thrown, or with `refused` noted there, that one setting left as it was.
+  const read = (field, run) => {
+    try {
+      run()
+    } catch (error) {
+      if (!refused || !error.status) throw error
+      refused.push({ field, error: error.message })
+    }
+  }
   const text = (key, max = 200) => {
     if (typeof source[key] === 'string') value[key] = source[key].trim().slice(0, max)
   }
   text('helperModel')
   text('imageProvider', 40)
-  if (typeof source.imageUrl === 'string') value.imageUrl = cleanImageUrl(source.imageUrl)
+  if (typeof source.imageUrl === 'string') read('imageUrl', () => { value.imageUrl = cleanImageUrl(source.imageUrl) })
   text('imageModel')
   text('imageEditModel')
   if (backends.includes(source.imageBackend)) value.imageBackend = source.imageBackend
@@ -333,33 +342,47 @@ export function cleanMedia(input, previous = DEFAULT_MEDIA, defaults = DEFAULT_M
     value.localModels = { ...value.localModels }
     for (const [id, model] of Object.entries(source.localModels)) {
       if (!/^[a-z][\w-]{0,30}$/.test(id) || typeof model !== 'string') continue
-      const name = model.trim()
-      if (name && !MODEL_NAME.test(name)) throw httpError(400, msg`模型名不对：${name.slice(0, 60)}`)
-      value.localModels[id] = name
+      read(`localModel:${id}`, () => {
+        const name = plainText(model)
+        if (name && !MODEL_NAME.test(name)) throw httpError(400, msg`模型名不对：${name.slice(0, 60)}`)
+        value.localModels[id] = name
+      })
     }
   }
   text('geminiImageProvider', 40)
   text('geminiTtsProvider', 40)
   text('qwenTtsProvider', 40)
-  if (typeof source.qwenTtsModel === 'string') {
-    const model = source.qwenTtsModel.trim()
-    if (model && !/^qwen-audio-[\w.-]{1,60}$/.test(model)) throw httpError(400, msg`通义千问朗读模型名不对（例如 qwen-audio-3.1-tts-plus）`)
-    value.qwenTtsModel = model || DEFAULT_MEDIA.qwenTtsModel
+  // A 朗读来源's model, typed or picked; blank is the one offered first.
+  const speechModel = (key, service, wrong) => {
+    if (typeof source[key] !== 'string') return
+    read(key, () => {
+      const model = plainModel(source[key])
+      if (model && !isSpeechModel(service, model)) throw httpError(400, wrong())
+      value[key] = model || DEFAULT_MEDIA[key]
+    })
   }
+  speechModel('qwenTtsModel', 'qwen', () => msg`通义千问朗读模型名不对（例如 qwen-audio-3.1-tts-plus）`)
   for (const key of ['geminiImageModel', 'geminiTtsModel']) {
     if (typeof source[key] !== 'string') continue
-    const model = source[key].trim().replace(/^models\//, '')
-    if (model && !MODEL_NAME.test(model)) throw httpError(400, msg`Gemini 模型名不对（例如 ${DEFAULT_MEDIA[key]}）`)
-    value[key] = model || DEFAULT_MEDIA[key]
+    read(key, () => {
+      const model = plainText(source[key]).replace(/^models\//, '')
+      if (model && !MODEL_NAME.test(model)) throw httpError(400, msg`Gemini 模型名不对（例如 ${DEFAULT_MEDIA[key]}）`)
+      value[key] = model || DEFAULT_MEDIA[key]
+    })
   }
+  // Turned off by Google: the model it names in their place.
+  if (GEMINI_TTS_GONE.includes(value.geminiTtsModel)) value.geminiTtsModel = GEMINI_TTS_MODELS[0]
+  if (value.geminiImageModel) value.geminiImageModel = liveGeminiImageModel(value.geminiImageModel)
   if (source.sdSteps !== undefined && Number.isFinite(Number(source.sdSteps))) value.sdSteps = Math.min(80, Math.max(1, Math.round(Number(source.sdSteps))))
   if (source.sdCfg !== undefined && Number.isFinite(Number(source.sdCfg))) value.sdCfg = Math.min(20, Math.max(1, Math.round(Number(source.sdCfg) * 10) / 10))
   if (typeof source.sdSampler === 'string') value.sdSampler = source.sdSampler.trim().slice(0, 60) || DEFAULT_MEDIA.sdSampler
   if (typeof source.sdNegative === 'string') value.sdNegative = source.sdNegative.trim().slice(0, 1500)
   if (typeof source.naiModel === 'string') {
-    const model = source.naiModel.trim()
-    if (!/^nai-diffusion-[a-z0-9-]{1,40}$/.test(model)) throw httpError(400, msg`NovelAI 模型名不对（例如 nai-diffusion-5-full）`)
-    value.naiModel = model
+    read('naiModel', () => {
+      const model = source.naiModel.trim()
+      if (!/^nai-diffusion-[a-z0-9-]{1,40}$/.test(model)) throw httpError(400, msg`NovelAI 模型名不对（例如 nai-diffusion-5-full）`)
+      value.naiModel = model
+    })
   }
   if (typeof source.naiRefFidelity === 'number' || typeof source.naiRefFidelity === 'string') {
     const fidelity = Number(source.naiRefFidelity)
@@ -375,7 +398,9 @@ export function cleanMedia(input, previous = DEFAULT_MEDIA, defaults = DEFAULT_M
   else if (shapeOf(source.imageSize)) value.imageShape = shapeOf(source.imageSize)
   if (SIZE_MODES.includes(source.imageSizeMode)) value.imageSizeMode = source.imageSizeMode
   if (!SIZE_MODES.includes(value.imageSizeMode)) value.imageSizeMode = DEFAULT_MEDIA.imageSizeMode
-  if (source.imageSizes && typeof source.imageSizes === 'object' && !Array.isArray(source.imageSizes)) value.imageSizes = cleanImageSizes(source.imageSizes, value.imageSizes)
+  if (source.imageSizes && typeof source.imageSizes === 'object' && !Array.isArray(source.imageSizes)) {
+    for (const shape of SHAPES) read(`imageSize:${shape}`, () => { value.imageSizes = cleanImageSizes({ [shape]: source.imageSizes[shape] }, value.imageSizes) })
+  }
   if (source.promptStyle === 'natural' || source.promptStyle === 'tags') value.promptStyle = source.promptStyle
   if (Number.isInteger(Number(source.imageCount)) && source.imageCount >= 1 && source.imageCount <= IMAGE_COUNT_MAX) value.imageCount = Number(source.imageCount)
   if (PROMPT_DETAILS.includes(source.promptDetail)) value.promptDetail = source.promptDetail
@@ -383,9 +408,11 @@ export function cleanMedia(input, previous = DEFAULT_MEDIA, defaults = DEFAULT_M
   if (source.promptSource === 'helper' || source.promptSource === 'chat') value.promptSource = source.promptSource
   for (const key of ['comfyUrl', 'sdUrl', 'ttsUrl']) {
     if (typeof source[key] !== 'string') continue
-    const url = source[key].trim().replace(/\/+$/, '')
-    if (url && !/^https?:\/\/[^\s/]+(\/\S*)?$/.test(url)) throw httpError(400, msg`${{ comfyUrl: 'ComfyUI', sdUrl: 'SD WebUI' }[key] ?? msg`本地语音桥接`}地址不对`)
-    value[key] = url || defaults[key]
+    read(key, () => {
+      const url = plainAddress(source[key]).replace(/\/+$/, '')
+      if (url && !/^https?:\/\/[^\s/]+(\/\S*)?$/.test(url)) throw httpError(400, msg`${{ comfyUrl: 'ComfyUI', sdUrl: 'SD WebUI' }[key] ?? msg`本地语音桥接`}地址不对`)
+      value[key] = url || defaults[key]
+    })
   }
   if (source.naiV5Empty === 'v45' || source.naiV5Empty === 'anlas') value.naiV5Empty = source.naiV5Empty
   if (source.comfyMode === 'workflow' || source.comfyMode === 'simple') value.comfyMode = source.comfyMode
@@ -393,15 +420,19 @@ export function cleanMedia(input, previous = DEFAULT_MEDIA, defaults = DEFAULT_M
   for (const key of ['comfyModel', 'comfyClip', 'comfyClip2', 'comfyVae']) {
     if (typeof source[key] !== 'string') continue
     // ComfyUI's own file names, a subfolder in front at most.
-    const name = source[key].trim()
-    if (name && (name.length > 300 || /\.\.|^[\\/]|[<>"|?*\u0000-\u001f]/.test(name))) throw httpError(400, msg`模型文件名不对：${name.slice(0, 60)}`)
-    value[key] = name
+    read(key, () => {
+      const name = source[key].trim()
+      if (name && (name.length > 300 || /\.\.|^[\\/]|[<>"|?*\u0000-\u001f]/.test(name))) throw httpError(400, msg`模型文件名不对：${name.slice(0, 60)}`)
+      value[key] = name
+    })
   }
   for (const key of ['comfyClipType', 'comfySampler', 'comfyScheduler']) {
     if (typeof source[key] !== 'string') continue
-    const name = source[key].trim()
-    if (name && !/^[\w.+-]{1,60}$/.test(name)) throw httpError(400, msg`ComfyUI 的选项名不对：${name.slice(0, 60)}`)
-    value[key] = name || (key === 'comfyClipType' ? '' : DEFAULT_MEDIA[key])
+    read(key, () => {
+      const name = source[key].trim()
+      if (name && !/^[\w.+-]{1,60}$/.test(name)) throw httpError(400, msg`ComfyUI 的选项名不对：${name.slice(0, 60)}`)
+      value[key] = name || (key === 'comfyClipType' ? '' : DEFAULT_MEDIA[key])
+    })
   }
   if (source.comfySteps !== undefined && Number.isFinite(Number(source.comfySteps))) value.comfySteps = Math.min(150, Math.max(1, Math.round(Number(source.comfySteps))))
   if (source.comfyCfg !== undefined && Number.isFinite(Number(source.comfyCfg))) value.comfyCfg = Math.min(30, Math.max(0, Math.round(Number(source.comfyCfg) * 10) / 10))
@@ -409,30 +440,28 @@ export function cleanMedia(input, previous = DEFAULT_MEDIA, defaults = DEFAULT_M
   if (typeof source.comfyWorkflowTag === 'string' && /^(?:[0-9a-f]{12})?$/.test(source.comfyWorkflowTag)) value.comfyWorkflowTag = source.comfyWorkflowTag
   text('ttsProvider', 40)
   if (typeof source.ttsModel === 'string') {
-    const model = source.ttsModel.trim()
-    if (model && !/^[\w.:/@+-]{1,120}$/.test(model)) throw httpError(400, msg`朗读模型名不对（例如 gpt-4o-mini-tts）`)
-    value.ttsModel = model || DEFAULT_MEDIA.ttsModel
+    read('ttsModel', () => {
+      const model = plainText(source.ttsModel)
+      if (model && !MODEL_NAME.test(model)) throw httpError(400, msg`朗读模型名不对（例如 gpt-4o-mini-tts）`)
+      value.ttsModel = model || DEFAULT_MEDIA.ttsModel
+    })
   }
-  if (typeof source.fishModel === 'string') {
-    if (!FISH_MODELS.includes(source.fishModel)) throw httpError(400, msg`Fish 模型只能选 ${FISH_MODELS.join(' / ')}`)
-    value.fishModel = source.fishModel
-  }
-  if (typeof source.minimaxModel === 'string') {
-    if (!/^speech-[\w.-]{1,40}$/.test(source.minimaxModel)) throw httpError(400, msg`MiniMax 模型名不对（例如 speech-2.8-hd）`)
-    value.minimaxModel = source.minimaxModel
-  }
+  speechModel('fishModel', 'fish', () => msg`Fish 模型名不对（例如 ${FISH_MODELS[0]}）`)
+  speechModel('minimaxModel', 'minimax', () => msg`MiniMax 模型名不对（例如 speech-2.8-hd）`)
   if (source.minimaxRegion === 'cn' || source.minimaxRegion === 'intl') value.minimaxRegion = source.minimaxRegion
-  if (typeof source.mossModel === 'string') {
-    if (!/^moss-tts-[\w.-]{1,40}$/.test(source.mossModel)) throw httpError(400, msg`MOSS 朗读模型名不对（例如 moss-tts-1.5-flash）`)
-    value.mossModel = source.mossModel
-  }
+  speechModel('mossModel', 'moss', () => msg`MOSS 朗读模型名不对（例如 moss-tts-1.5-flash）`)
   if (source.picturePlace === 'inline' || source.picturePlace === 'end') value.picturePlace = source.picturePlace
   if (typeof source.imagePresetUsed === 'string') value.imagePresetUsed = /^[a-z0-9]{4,16}$/.test(source.imagePresetUsed) ? source.imagePresetUsed : ''
   value.drawHistory = cleanKeep(source.drawHistory, cleanKeep(value.drawHistory))
   text('defaultVoice', 250)
   if (Array.isArray(source.defaultVoiceAsked)) value.defaultVoiceAsked = [...new Set(source.defaultVoiceAsked.filter(id => typeof id === 'string').map(id => id.slice(0, 20)))].slice(0, 12)
   for (const key of ['ttsVoices', 'fishVoices', 'minimaxVoices', 'mossVoices', 'qwenTtsVoices', 'geminiTtsVoices']) {
-    if (typeof source[key] === 'string' || Array.isArray(source[key])) value[key] = cleanVoiceList(source[key], { fish: key === 'fishVoices' })
+    if (typeof source[key] === 'string' || Array.isArray(source[key])) {
+      // With `refused` the lines that do name a voice are kept all the same; the first that does not is what is said.
+      let wrong = null
+      value[key] = cleanVoiceList(source[key], { fish: key === 'fishVoices', refused: refused ? error => { wrong ??= error } : null })
+      if (wrong) read(key, () => { throw wrong })
+    }
   }
   for (const key of ['imageReference', 'autoRead', 'autoImage', 'naiReference', 'naiRefStyle', 'geminiReference']) if (typeof source[key] === 'boolean') value[key] = source[key]
   if (Array.isArray(source.imagePresets)) value.imagePresets = cleanImagePresets(source.imagePresets, defaults, backends)
@@ -440,7 +469,7 @@ export function cleanMedia(input, previous = DEFAULT_MEDIA, defaults = DEFAULT_M
   value.styleLibrary = cleanStyleLibrary(Array.isArray(source.styleLibrary) ? source.styleLibrary : value.styleLibrary)
   if (typeof source.defaultStyle === 'string') value.defaultStyle = source.defaultStyle
   if (!value.styleLibrary.some(item => item.id === value.defaultStyle)) value.defaultStyle = ''
-  return cleanListen(source, value)
+  return cleanListen(source, value, read)
 }
 
 /**
@@ -476,7 +505,10 @@ function cleanImagePresets(list, defaults, backends) {
 export function cleanCardMedia(input, previous = DEFAULT_CARD_MEDIA) {
   const value = { ...DEFAULT_CARD_MEDIA, ...previous }
   // openai:<provider id>:<voice> runs long: SiliconFlow's CosyVoice voices carry their model.
-  for (const key of ['voice', 'narratorVoice']) if (typeof input?.[key] === 'string') value[key] = input[key].trim().slice(0, 250)
+  // otherVoice: 名册外的人, '' = the dialogue voice, '-' = not read.
+  for (const key of ['voice', 'narratorVoice', 'otherVoice']) if (typeof input?.[key] === 'string') value[key] = input[key].trim().slice(0, 250)
+  // 这张卡本身是谁 (web/shared/vn.js cardSelf): '' decides by itself, 'name', 'none', or a cast entry's id.
+  if (typeof input?.cardSelf === 'string') value.cardSelf = /^(|name|none|[a-z0-9]{1,40})$/.test(input.cardSelf.trim()) ? input.cardSelf.trim() : ''
   if (typeof input?.style === 'string') value.style = input.style.trim().slice(0, 600)
   if (typeof input?.styleNegative === 'string') value.styleNegative = input.styleNegative.trim().slice(0, 600)
   if (typeof input?.promptRules === 'string') value.promptRules = cleanRules(input.promptRules, RULES_MAX.card)
@@ -798,19 +830,47 @@ export function withStyle(prompt, style, promptStyle) {
 
 // ─── Scenery (视觉小说模式 backgrounds, server/scenes.mjs) ────────────────
 
-export const SCENERY_NEGATIVE = 'people, person, 1girl, 1boy, character, crowd, text, watermark'
+export const SCENERY_NEGATIVE = 'people, person, 1girl, 1boy, character, crowd, multiple views, split screen, collage, border, white border, letterboxed, pillarboxed, simple background, white background, text, watermark'
 
-// Tags in a 画风 that ask for a person (who, how many, how framed): a background leaves them out, else the
-// picture gets someone in it (a 画风 copied from a 立绘's prompt often starts with 1girl, solo).
-const PERSON_TAG = /^(?:\d+\+?\s*(?:girls?|boys?|others?|people)|solo(?:\s+focus)?|multiple\s+(?:girls|boys|others)|girls?|boys?|wom[ae]n|m[ae]n|female|male|person|people|character|couple|portrait|upper\s+body|lower\s+body|cowboy\s+shot|full\s+body|close-?up|looking\s+at\s+viewer|facing\s+viewer|pov)$/i
+// Tags that ask for a person (who, how many, how framed, what they look like): a background leaves them out, else the
+// picture gets someone in it (a 画风 copied from a 立绘's prompt often starts with 1girl, solo, and has detailed eyes).
+const PERSON_TAG = /^(?:\d+\+?\s*(?:girls?|boys?|others?|people)|solo(?:\s+focus)?|multiple\s+(?:girls|boys|others)|(?:[a-z-]+\s+){0,3}(?:girls?|boys?|wom[ae]n|m[ae]n|eyes?|pupils|eyelashes|hair|hair\s+strands|bangs|anatomy|poses?|face|facial features|skin|lips|breasts?|smile|blush|hands?|fingers|expressions?)|female|male|person|people|characters?|couple|portrait|upper\s+body|lower\s+body|cowboy\s+shot|full\s+body|close-?up|looking\s+at\s+viewer|facing\s+viewer|pov)$/i
+// And those that ask for nothing behind a person: the place came out cut out on white, or between white bars.
+const EMPTY_BACKGROUND = /^(?:(?:clean|simple|plain|blank|empty|white|gr[ae]y|black|transparent|solid|gradient|two-tone|monochrome)\s+)+background$/i
+// How a tag is weighted: ( [ { or NovelAI's 1.5:: before it, ) ] } :: or :1.2) after it.
+const WEIGHT_OPENS = /^(?:[([{\s]|-?\d*\.?\d+::)+/
+const WEIGHT_CLOSES = /(?::\s*[\d.]+(?=\s*[)\]}]))?(?:[)\]}\s]|::)+$/
 
-/** A 画风 for a background: its tags without the ones that ask for a person (sentences kept as they are). */
+/**
+ * A 画风 (or a background's prompt in tags) without the tags that ask for a person or an empty background; the rest as it is, sentences too. A
+ * weight over several tags stays on the ones left: {{1girl, watercolor}} → {{watercolor}}.
+ */
 export function sceneryStyle(style) {
   const text = String(style ?? '').trim()
-  // (upper body:1.2), [solo], {1girl}: the tag itself, without brackets or weight.
-  const bare = tag => tag.replace(/[()[\]{}]/g, '').replace(/:\s*[\d.]+$/, '').trim()
-  if (!text || !text.includes(',')) return PERSON_TAG.test(bare(text)) ? '' : text
-  return text.split(/\s*,\s*/).filter(tag => tag && !PERSON_TAG.test(bare(tag))).join(', ')
+  // looking_at_viewer, as booru tags are often written.
+  const asks = tag => {
+    const bare = tag.replace(WEIGHT_OPENS, '').replace(WEIGHT_CLOSES, '').replace(/:\s*[\d.]+$/, '').replace(/_/g, ' ').trim()
+    return PERSON_TAG.test(bare) || EMPTY_BACKGROUND.test(bare)
+  }
+  const tags = text.split(/\s*[,，\n]\s*/).filter(Boolean)
+  if (!tags.some(asks)) return text
+  const kept = []
+  let opened = ''
+  for (const tag of tags) {
+    if (!asks(tag)) {
+      kept.push(opened + tag)
+      opened = ''
+      continue
+    }
+    const opens = WEIGHT_OPENS.exec(tag)?.[0].trim() ?? ''
+    const closes = WEIGHT_CLOSES.exec(tag)?.[0].trim() ?? ''
+    if (opens && !closes) opened += opens
+    else if (closes && !opens) {
+      if (opened) opened = ''
+      else if (kept.length) kept[kept.length - 1] += closes
+    }
+  }
+  return kept.join(', ')
 }
 
 /**
@@ -823,16 +883,19 @@ export function sceneryStyle(style) {
  *   then where it happens, as it looks in it (light, weather, objects), and the
  *   answer starts with a PLACE: line naming it (readSceneryAnswer).
  */
-export function sceneryPromptRequest({ place, lore = '', setting = '', style = '', promptStyle = 'natural', passage = '' }) {
+export function sceneryPromptRequest({ place, lore = '', setting = '', style = '', promptStyle = 'natural', passage = '', shape = 'landscape' }) {
   const tags = promptStyle === 'tags'
+  // An upright picture asked for as a wide shot came out as two wide ones, one above the other.
+  const upright = shape === 'portrait'
+  const view = upright ? 'A tall upright picture for a phone screen, at eye level: one single continuous view of the place, the foreground at the bottom and the ceiling or sky at the top. Not a wide shot. It fills the whole frame, no borders.' : 'A wide establishing shot at eye level that fills the whole frame, no borders.'
   const format = tags
     ? 'Format: 25-50 comma-separated English tags starting with "scenery, no humans": the place, its architecture and objects, era and culture, lighting, camera. No sentences.'
-    : 'Format: one English paragraph of 30-70 words describing the empty place: architecture, objects, era and culture, lighting, a wide eye-level view. End with "No people."'
+    : `Format: one English paragraph of 30-70 words describing the empty place: architecture, objects, era and culture, lighting, ${upright ? 'one tall vertical eye-level view' : 'a wide eye-level view'}. End with "No people."`
   const task = passage
     ? [
         'TASK: write an image-generation prompt for a visual novel background of where the story in <passage> takes place, as it looks there and then. Do not write story text.',
         'The place is empty: leave out every person and animal in the passage, and any text or writing on signs. Keep the objects, light, time of day and weather it describes.',
-        'A wide establishing shot at eye level.',
+        view,
         'Match the era and culture of <setting>.',
         format,
         `First line: PLACE: the place's short name in the passage's language (at most 12 characters${place ? `; "${String(place).replace(/"/g, '')}" if it fits` : ''}). Then the prompt on the next line, in English. Nothing else.`,
@@ -841,7 +904,8 @@ export function sceneryPromptRequest({ place, lore = '', setting = '', style = '
         'TASK: write an image-generation prompt for a visual novel background of the place in <place>. Do not write story text, no Chinese.',
         'The place is empty: no people, no animals, no text or writing on signs.',
         // The page lays a night or a dusk over it: sunbeams and a blue sky would show through as day.
-        'A wide establishing shot at eye level in soft, even, neutral light with no particular weather: no sunbeams, no sun or moon, no sky that tells the time (time of day and weather are added separately).',
+        view,
+        'Soft, even, neutral light with no particular weather: no sunbeams, no sun or moon, no sky that tells the time (time of day and weather are added separately).',
         'Match the era and culture of <setting>.',
         format,
         'Reply with the prompt only.',
@@ -1510,7 +1574,7 @@ export function unzipFirst(buffer) {
  * app adds itself; '' (or the official one) for NovelAI's own.
  */
 export function cleanNaiUrl(value) {
-  const url = String(value ?? '').trim().replace(/\/+(ai\/generate-image(-stream)?|user\/subscription)\/?$/i, '').replace(/\/+$/, '')
+  const url = plainAddress(value).replace(/\/+(ai\/generate-image(-stream)?|user\/subscription)\/?$/i, '').replace(/\/+$/, '')
   if (!url || /^https:\/\/image\.novelai\.net$/i.test(url)) return ''
   if (!/^https?:\/\/[^\s/?#]+(\/[^\s?#]*)?$/i.test(url)) throw httpError(400, msg`NovelAI 接口地址要写成 http:// 或 https:// 开头的网址`)
   return url
@@ -1518,7 +1582,7 @@ export function cleanNaiUrl(value) {
 
 /** 手动填地址 (imageUrl): written to /v1, as a provider's Base URL; '' for none. One pasted with its path loses it. */
 export function cleanImageUrl(value) {
-  const url = String(value ?? '').replace(/\s+/g, '').replace(/\/+images\/(generations|edits)\/?$/i, '').replace(/\/+$/, '')
+  const url = plainAddress(String(value ?? '').replace(/\s+/g, '')).replace(/\/+images\/(generations|edits)\/?$/i, '').replace(/\/+$/, '')
   if (!url) return ''
   let parsed
   try {
@@ -1532,13 +1596,13 @@ export function cleanImageUrl(value) {
 }
 
 export function cleanImageKey(value) {
-  const key = String(value ?? '').trim().replace(/^Bearer\s+/i, '')
+  const key = plainText(value).replace(/^Bearer\s+/i, '')
   if (!/^[!-~]{8,4000}$/.test(key)) throw httpError(400, msg`生图接口的 API Key 格式不对：只能是一串不带空格的字母、数字和符号`)
   return key
 }
 
 export function cleanNaiToken(value) {
-  const token = String(value ?? '').trim().replace(/^Bearer\s+/i, '')
+  const token = plainText(value).replace(/^Bearer\s+/i, '')
   if (!/^[!-~]{16,1000}$/.test(token)) throw httpError(400, msg`NovelAI 令牌格式不对：在 NovelAI 网页「设置 → Account → Get Persistent API Token」复制（pst- 开头）`)
   return token
 }
@@ -1598,14 +1662,15 @@ export function createMedia(store, { proxy = null, askInContext = null, novelai 
   const mediaDir = chatId => path.join(store.dirs.root, 'media', chatId)
 
   async function settings() {
-    return cleanMedia((await store.getSettings()).media ?? {}, defaults, defaults, { backends })
+    // One saved setting this build would refuse is its default, not every setting unreadable.
+    return cleanMedia((await store.getSettings()).media ?? {}, defaults, defaults, { backends, refused: [] })
   }
 
   /** The player's 附加提示词 for the helper calls here (角色名册, 判断表情, 场景背景): context.mjs toolNote. */
   const helperNote = async () => toolNote(await store.getSettings(), 'helper')
 
   /** A settings form or patch over the saved settings (PUT /api/media/settings). */
-  const cleanSettings = (input, previous) => cleanMedia(input, previous, defaults, { backends })
+  const cleanSettings = (input, previous, refused = null) => cleanMedia(input, previous, defaults, { backends, refused })
 
   /** This install's own image backends as the page offers them, each with the model it draws with. */
   async function ownBackendViews() {
@@ -2065,7 +2130,8 @@ export function createMedia(store, { proxy = null, askInContext = null, novelai 
     const provider = (await store.getProviders()).find(p => p.id === media.geminiImageProvider)
     if (!provider) throw httpError(400, msg`还没选 Gemini 生图用的供应商：在「配图与朗读 → 画图方式」里选用「Gemini API」或「Gemini Agent Platform」模板建的那个`)
     if (provider.api === 'anthropic-messages') throw httpError(400, msg`${provider.name} 是 Anthropic 接口，没有生图接口`)
-    const model = media.geminiImageModel || DEFAULT_MEDIA.geminiImageModel
+    // A turned-off preview picked for one drawing (or kept in a card's choice) draws with the model in its place.
+    const model = liveGeminiImageModel(media.geminiImageModel || DEFAULT_MEDIA.geminiImageModel)
     const parts = []
     if (media.geminiReference && !scenery && cardId) {
       for (const { entry } of cast?.characters ?? []) {
@@ -2183,7 +2249,9 @@ export function createMedia(store, { proxy = null, askInContext = null, novelai 
     const [width, height] = imageSize('comfy', media.imageShape, media).split('x').map(Number)
     const negatives = [media.comfyNegative, cardMedia.styleNegative, scenery ? SCENERY_NEGATIVE : '', negative].filter(Boolean).join(', ')
     // 自定义尺寸 is drawn as set, the workflow's own size given up; otherwise the workflow keeps its number of pixels.
-    const workflow = withNegative(fitSize(withOwner, width, height, media.imageSizeMode === 'custom'), negatives)
+    const sized = withNegative(fitSize(withOwner, width, height, media.imageSizeMode === 'custom'), negatives)
+    // The workflow's own words beside {{prompt}} (masterpiece, 1girl, {{prompt}}): a background leaves out the same tags.
+    const workflow = scenery ? mapStrings(sized, text => (text.includes('{{prompt}}') ? sceneryStyle(text) : text)) : sized
     prompt = styleFirst(prompt, scenery ? sceneryStyle(cardMedia.style) : cardMedia.style)
     for (const owner of loras) prompt = withTrigger(prompt, owner.loraTrigger)
     const base = media.comfyUrl
@@ -2210,7 +2278,7 @@ export function createMedia(store, { proxy = null, askInContext = null, novelai 
     const filled = fillWorkflow(workflow, { prompt, negative: negatives, seed: randomInt(1, 2 ** 31), width, height, reference })
     let queued
     try {
-      queued = JSON.parse((await postJson(`${base}/prompt`, { prompt: filled, client_id: 'agent-tavern' }, { signal })).buffer.toString('utf8'))
+      queued = await submitComfy(base, { prompt: filled, client_id: 'agent-tavern' }, signal)
     } catch (error) {
       if (signal?.aborted) throw error
       throw httpError(502, (error.providerStatus === 400 && comfyRefusal(error.body, { simple })) || comfyError(error))
@@ -2296,6 +2364,31 @@ export function createMedia(store, { proxy = null, askInContext = null, novelai 
       families.set(key, ownLora && ownModel && ownLora !== ownModel ? msg`LoRA「${lora}」是 ${FAMILY_NAME[ownLora]} 的，工作流的底模「${file}」是 ${FAMILY_NAME[ownModel]}：ComfyUI 用不上这个 LoRA，画风不会变。换一个 ${FAMILY_NAME[ownModel]} 的 LoRA。` : '')
     }
     return families.get(key)
+  }
+
+  /**
+   * Hands a prompt to ComfyUI. Stopped meanwhile, the request is let through all the same: ComfyUI may have the prompt
+   * already, and only its answer says which one to take back.
+   */
+  async function submitComfy(base, body, signal) {
+    if (signal?.aborted) throw new Error('aborted')
+    const late = new AbortController()
+    const sent = postJson(`${base}/prompt`, body, { signal: late.signal }).then(({ buffer }) => JSON.parse(buffer.toString('utf8')))
+    let stop
+    const stopped = new Promise((_, reject) => { stop = () => reject(new Error('aborted')) })
+    signal?.addEventListener('abort', stop, { once: true })
+    try {
+      return await Promise.race([sent, stopped])
+    } catch (error) {
+      if (signal?.aborted) {
+        const timer = setTimeout(() => late.abort(), 30_000)
+        timer.unref?.()
+        sent.then(queued => queued.prompt_id && dropComfyPrompt(base, queued.prompt_id)).catch(() => {}).finally(() => clearTimeout(timer))
+      }
+      throw error
+    } finally {
+      signal?.removeEventListener('abort', stop)
+    }
   }
 
   /**
@@ -2487,7 +2580,7 @@ export function createMedia(store, { proxy = null, askInContext = null, novelai 
     return { model, note: '' }
   }
 
-  async function naiImage(media, prompt, signal, cast = null, cardId = '') {
+  async function naiImage(media, prompt, signal, cast = null, cardId = '', { scenery = false } = {}) {
     // The token and the address it is for, read once: a 生图方案 switched meanwhile cannot pair one with the other.
     const nai = await naiSaved()
     const token = nai.token
@@ -2497,7 +2590,9 @@ export function createMedia(store, { proxy = null, askInContext = null, novelai 
     const [width, height] = imageSize('novelai', media.imageShape, media).split('x').map(n => Math.max(64, Math.round(Number(n) / 64) * 64))
     // The card's look first on every picture, weighted up ({{ }}) so a long scene doesn't drown it;
     // taken out of the prompt where it was written in, so it isn't there twice.
-    const card = cardId ? await looksOf(cleanCardMedia((await store.getCard(cardId).catch(() => ({}))).media ?? {})) : DEFAULT_CARD_MEDIA
+    const looks = cardId ? await looksOf(cleanCardMedia((await store.getCard(cardId).catch(() => ({}))).media ?? {})) : DEFAULT_CARD_MEDIA
+    // A background: without the tags that ask for a person, as the other ways of drawing have it.
+    const card = scenery ? { ...looks, style: sceneryStyle(looks.style) } : looks
     const scene = cast ? { ...cast, scene: unstyled(cast.scene, card.style) } : null
     const base = scene ? [countTags(scene.characters), scene.scene].filter(Boolean).join(', ') : unstyled(prompt, card.style)
     const positive = [card.style ? `{{${card.style}}}` : '', base.replace(/[,，\s]+$/, ''), media.naiQuality].filter(Boolean).join(', ')
@@ -2650,22 +2745,37 @@ export function createMedia(store, { proxy = null, askInContext = null, novelai 
     const card = await store.getCard(cardId)
     const books = await Promise.all((card.worldbookIds ?? []).map(id => store.getBook(id).catch(() => null)))
     const { provider, modelId } = await helperTarget({ model: '' }, media)
-    let result
-    try {
-      result = await complete(provider, modelId, withToolNote({ ...rosterDraftRequest(draftMaterial(card, books.filter(Boolean))), signal }, await helperNote()), { proxy: proxyNow() })
-    } catch (error) {
-      if (error.status) throw error
-      throw httpError(502, providerError(provider, error))
+    const { batches, truncated } = rosterBatches(card, books)
+    const note = await helperNote()
+    const groups = []
+    let partial = books.includes(null), stopReason
+    for (const [index, material] of batches.entries()) {
+      try {
+        signal?.throwIfAborted()
+        const request = rosterDraftRequest(material, index)
+        const result = await complete(provider, modelId, withToolNote({ ...request, signal }, note), { proxy: proxyNow() })
+        stopReason = result.stopReason
+        const entries = parseRosterDraft(result.text)
+        if ((!entries.length && !/^\s*\[\s*\]\s*$/.test(result.text)) || /length|max_tokens/i.test(stopReason)) partial = true
+        if (entries.length) groups.push(entries)
+      } catch (error) {
+        if (groups.length) {
+          partial = true
+          break
+        }
+        if (error.status) throw error
+        throw httpError(502, providerError(provider, error))
+      }
     }
-    const roster = parseRosterDraft(result.text)
-    if (!roster.length) throw httpError(502, msg`${provider.name} · ${modelId} 没有列出角色${result.stopReason ? msg`（${result.stopReason}）` : ''}，可以再试一次，或者手动添加`)
+    const { roster, truncated: full } = mergeDrafts(groups)
+    if (!roster.length) throw httpError(502, msg`${provider.name} · ${modelId} 没有列出角色${stopReason ? msg`（${stopReason}）` : ''}，可以再试一次，或者手动添加`)
     // The card LoRA most likely belongs to the character the card is named after.
     const current = cleanCardMedia(card.media)
     if (current.lora) {
       const owner = roster.find(entry => !entry.player && card.name.includes(entry.name))
       if (owner) Object.assign(owner, { lora: current.lora, loraTrigger: current.loraTrigger, loraStrength: current.loraStrength })
     }
-    return { roster, model: `${provider.name} · ${modelId}` }
+    return { roster, partial: partial || truncated || full, model: `${provider.name} · ${modelId}` }
   }
 
   /** 从卡里找衣服: outfits for the cast as listed (on the page, saved or not), by the helper model; not saved. */
@@ -2828,7 +2938,7 @@ export function createMedia(store, { proxy = null, askInContext = null, novelai 
     if (media.imageBackend === 'novelai') {
       const { buffer, label, note } = await naiAlone(() => {
         if (signal?.aborted) throw new Error('aborted')
-        return naiImage(media, flat, signal, cast, cardId)
+        return naiImage(media, flat, signal, cast, cardId, { scenery })
       })
       return { buffer, note, backend: label }
     }
@@ -3203,7 +3313,7 @@ export function createMedia(store, { proxy = null, askInContext = null, novelai 
 
   /**
    * A background for a place (scenes.mjs): the helper writes the prompt from the
-   * place, its worldbook text, the card's setting and style; landscape, no
+   * place, its worldbook text, the card's setting and style; in the `shape` asked for, no
    * reference pictures, no LoRA. Without a helper, a plain prompt for sentence
    * style; tag style needs one. → { buffer, prompt, backend, note }
    */
@@ -3213,7 +3323,9 @@ export function createMedia(store, { proxy = null, askInContext = null, novelai 
     const looks = await looksOf(cleanCardMedia(card.media))
     // The 画风 without the tags that ask for a person (1girl, solo, upper body…): they put someone in the place.
     const cardMedia = { ...looks, style: sceneryStyle(looks.style) }
-    let text = String(prompt ?? '').trim()
+    // 重画 draws from the prompt kept with the picture: one written before 3.1.0 has the 画风's 1girl, solo in it.
+    const unpeopled = value => (media.promptStyle === 'tags' ? sceneryStyle(value) : value)
+    let text = unpeopled(String(prompt ?? '').trim())
     let named = ''
     if (!text) {
       let target = null
@@ -3224,7 +3336,7 @@ export function createMedia(store, { proxy = null, askInContext = null, novelai 
       }
       if (target) {
         const { provider, modelId } = target
-        const request = sceneryPromptRequest({ place, lore, passage, setting: card.scenario, style: cardMedia.style, promptStyle: media.promptStyle })
+        const request = sceneryPromptRequest({ place, lore, passage, setting: card.scenario, style: cardMedia.style, promptStyle: media.promptStyle, shape })
         let result
         try {
           result = await complete(provider, modelId, withToolNote({ ...request, signal }, await helperNote()), { proxy: proxyNow() })
@@ -3234,12 +3346,12 @@ export function createMedia(store, { proxy = null, askInContext = null, novelai 
         }
         const answer = passage ? readSceneryAnswer(result.text) : { place: '', prompt: result.text }
         named = answer.place
-        text = cleanPrompt(answer.prompt, media.promptStyle)
+        text = unpeopled(cleanPrompt(answer.prompt, media.promptStyle))
         if (!text) throw httpError(502, unreadReply(provider, result) ?? msg`${provider.name} · ${modelId} 没有写出场景提示词`)
       } else if (passage && !place) {
         throw httpError(400, msg`按这一轮画场景要辅助模型读回复：在「配图与朗读」里选一个辅助模型`)
       } else {
-        text = `A visual novel background of ${place}: the empty place, a wide eye-level view, soft natural light.`
+        text = `A visual novel background of ${place}: the empty place, ${shape === 'portrait' ? 'one tall vertical eye-level view' : 'a wide eye-level view'}, soft natural light.`
       }
       text = withStyle(ensureScenery(text, media.promptStyle), cardMedia.style, media.promptStyle)
     }
@@ -3351,11 +3463,16 @@ export function createMedia(store, { proxy = null, askInContext = null, novelai 
     return voices.accountVoices({ source, draft: await voiceDraft(draft, keys) }, signal)
   }
 
+  /** 获取 beside a 朗读来源's model, with the form's key; nothing is saved. */
+  async function speechModels({ source, keys = {} }, signal) {
+    return voices.speechModels({ source, draft: await voiceDraft(null, keys) }, signal)
+  }
+
   /** 语音输入: one recording as text, with the saved settings or the form's (试一试). Nothing is kept. */
   async function transcribe({ audio, type, names, media: draft }, signal) {
     const media = draft && typeof draft === 'object' ? cleanSettings(draft, await settings()) : await settings()
     return listen.transcribe({ media, audio: readAudio(audio, type), names: Array.isArray(names) ? names : [] }, signal)
   }
 
-  return { drawOutfit, draftWardrobe, cardMediaOf: card => cleanCardMedia(card?.media), drawDecor, drawOptionPicture, drawFoe, drawSkill, defaults, settings, cleanSettings, ownBackends: ownBackendViews, naiStatus, setNaiToken, setNaiUrl, naiCheck, imageKeyStatus, setImageKey, urlProvider, cardMediaView, saveCardMedia, inheritCardMedia, draftRoster, draftRosterFromChat, draftPlaces, drawPortrait, drawCardArt, drawAvatar, drawScenery, drawBackdrop, drawSprite, drawExpression, drawSticker, drawsFromPicture, editsPicture, editEyes, settingsFor, labelExpressions, readRosterRef, saveRosterRef, removeRosterRef, writeImagePrompt, generateImage, putImage, readImage, removeImage, removeChatMedia, copyChatMedia, loras, voices: voices.list, personaList: voices.personaList, ttsKeyStatus: voices.ttsKeyStatus, setTtsKey: voices.setTtsKey, voiceKeys: voices.keyStatus, setVoiceKey: voices.setKey, speak, previewVoice, accountVoices, transcribe, loadWorkflow, saveWorkflow, describeWorkflow, purposeWorkflows, comfyModels, tagWorkflow, useWorkflowTag, stampPresets, pruneWorkflows }
+  return { drawOutfit, draftWardrobe, cardMediaOf: card => cleanCardMedia(card?.media), drawDecor, drawOptionPicture, drawFoe, drawSkill, defaults, settings, cleanSettings, ownBackends: ownBackendViews, naiStatus, setNaiToken, setNaiUrl, naiCheck, imageKeyStatus, setImageKey, urlProvider, cardMediaView, saveCardMedia, inheritCardMedia, draftRoster, draftRosterFromChat, draftPlaces, drawPortrait, drawCardArt, drawAvatar, drawScenery, drawBackdrop, drawSprite, drawExpression, drawSticker, drawsFromPicture, editsPicture, editEyes, settingsFor, labelExpressions, readRosterRef, saveRosterRef, removeRosterRef, writeImagePrompt, generateImage, putImage, readImage, removeImage, removeChatMedia, copyChatMedia, loras, voices: voices.list, personaList: voices.personaList, ttsKeyStatus: voices.ttsKeyStatus, setTtsKey: voices.setTtsKey, voiceKeys: voices.keyStatus, setVoiceKey: voices.setKey, speak, previewVoice, accountVoices, speechModels, transcribe, loadWorkflow, saveWorkflow, describeWorkflow, purposeWorkflows, comfyModels, tagWorkflow, useWorkflowTag, stampPresets, pruneWorkflows }
 }

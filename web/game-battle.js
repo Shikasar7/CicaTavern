@@ -142,6 +142,8 @@ export function openBattle({ el, settled = null, setup, resume = null, onProgres
   let tamed = ''
   // 收服道具 the next try is made with; the one a go before this came to nothing with; whether there was one.
   let lure = ''
+  // 收服进店 (shared/sim/house.js): the one tamed stays and works at the venue, and does not join the party.
+  let house = false
   let spent = resume?.spent ?? ''
   let again = resume?.again === true
   let busy = false
@@ -861,7 +863,12 @@ export function openBattle({ el, settled = null, setup, resume = null, onProgres
       sound?.play('down')
       say(event.target === 'player' ? t`你倒下了` : t`${nameOf(event.target)}倒下了`)
     } else if (event.type === 'fizzle') say(event.reason === 'item' ? t`${nameOf(event.by)}伸手去拿，东西已经用完了` : event.reason === 'life' ? t`${nameOf(event.by)}${words.life || t`生命`}不够，招式没能使出` : t`${nameOf(event.by)}${energyWord}不够，招式没能使出`)
-    else if (event.type === 'energy') {
+    else if (event.type === 'cue') {
+      // 时机: a companion's 特性 came of itself; what it did follows, but for 全队回气, told here in one.
+      for (const [id, energy] of event.energies ?? []) drawMember(unitOf(id), { energy })
+      if (event.energies) sound?.play('buff')
+      say(event.energies ? t`${nameOf(event.by)}「${event.name ?? ''}」：全队回了一点${energyWord}` : t`${nameOf(event.by)}「${event.name ?? ''}」`)
+    } else if (event.type === 'energy') {
       if (party) drawMember(unitOf(event.target), { energy: event.energy })
       else drawEnergy(event.energy)
       if (event.amount) {
@@ -1285,6 +1292,7 @@ export function openBattle({ el, settled = null, setup, resume = null, onProgres
     // is thrown like any check's, landing on the rules' own roll; then the card says how it went.
     tamed = ''
     lure = ''
+    house = false
     const tameable = state.over === 'won' ? foesOf(state).filter((foe, i, all) => all.findIndex(other => other.name === foe.name) === i && tameTry(setup, foe)) : []
     const charm = words.charm || t`魅力`
     const tameBox = el('div', { class: 'battle-tame' })
@@ -1325,8 +1333,30 @@ export function openBattle({ el, settled = null, setup, resume = null, onProgres
         tameNote.textContent = t`没能收服${foe.name}。可以从头再打一场，赢了再试一次；这一场不算数，用掉的收服道具不退。只有这一次机会。`
         rematch.hidden = false
       }
+      if (tried.ok) drawHouse(foe)
       tameBox.lastElementChild?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
       endBox.querySelector('.primary')?.focus()
+    }
+    // Where the one tamed goes: beside the player, or to the venue; with the party full, only there.
+    const drawHouse = foe => {
+      const person = setup.tame.house?.names?.[foe.name]
+      if (!person) return
+      const venue = setup.tame.house.venue || t`店里`
+      const known = person === foe.name ? '' : t`（${person}）`
+      const box = el('div', { class: 'tame-lures', role: 'group', 'aria-label': t`去哪里` })
+      const draw = () => box.replaceChildren(...[[false, t`编入队伍`], [true, t`留在${venue}做事`]].map(([stays, label]) => el('button', {
+        type: 'button', class: 'tame-lure', 'aria-pressed': String(house === stays),
+        onclick: () => { house = stays; draw() },
+      }, el('b', { text: label }))))
+      tameNote.hidden = false
+      if (setup.tame.crowded) {
+        house = true
+        tameNote.textContent = t`队伍满了，${foe.name}${known}留在${venue}做事。`
+        return
+      }
+      tameNote.textContent = t`${foe.name}${known}跟你走，还是留在${venue}做事？`
+      draw()
+      tameBox.append(box)
     }
     const tameCards = () => tameBox.replaceChildren(...tameable.map((foe, i) => tameCard(foe, null, i)))
     tameCards()
@@ -1429,7 +1459,7 @@ export function openBattle({ el, settled = null, setup, resume = null, onProgres
   function finish(over) {
     auto = false
     close()
-    onEnd?.({ over, attempt, actions, ...(over === 'won' && tamed ? { tame: tamed, ...(lure ? { lure } : {}) } : {}), ...(spent ? { spent } : {}) })
+    onEnd?.({ over, attempt, actions, ...(over === 'won' && tamed ? { tame: tamed, ...(lure ? { lure } : {}), ...(house ? { house } : {}) } : {}), ...(spent ? { spent } : {}) })
   }
 
   // ─── Keys ────────────────────────────────────────────────────────

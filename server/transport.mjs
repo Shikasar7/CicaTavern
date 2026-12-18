@@ -1,0 +1,300 @@
+// 插件请求钩子 (plans/53 第 2、3 节): a plugin's scripts that call CicaTavern.transport.register({ priority?,
+// beforeRequest?, afterResponse?, onInterrupted? }) run here, in a QuickJS sandbox of the plugin's own on the server,
+// for a story turn's requests to a provider (engine.mjs). Only a plugin's (a card's or a preset's same code is not one:
+// helper-scripts.mjs kindOf), only one that is on, declares `transport` and that the player allowed on this device
+// (transport-grants.mjs): checked again at each turn, so one switched off, refused or uninstalled is not called the next.
+//
+// What a hook gets is a copy: the turn's system prompt and messages, a few of its options, and the plugin's own settings
+// to read (getStorage: its localStorage as kept, frame-storage.mjs; getChatStorage: its batches for this chat). Never a
+// key, an address, a header, a proxy, a file or the network. Each call has HOOK_MS, all of a turn's together TURN_MS,
+// cut off by QuickJS's interrupt; one that throws, runs over or answers in a shape not taken is passed over (the next
+// one goes on from what came before it) and said in the error log.
+import { createHash } from 'node:crypto'
+import { shouldInterruptAfterDeadline } from 'quickjs-emscripten'
+import { sandboxEngine } from './template.mjs'
+import { pluginsOf } from './plugins.mjs'
+import { registersTransport } from './helper-scripts.mjs'
+import { grantOf, transportGrants } from './transport-grants.mjs'
+import { pluginRunnable } from '../web/shared/plugin-state.js'
+import { msg } from './i18n.mjs'
+
+export const HOOK_MS = 1500
+export const TURN_MS = 3000
+export const HOOKS = Object.freeze(['beforeRequest', 'afterResponse', 'onInterrupted'])
+const MEMORY_LIMIT = 64 * 1024 * 1024
+// The most a rescue's rescueContext may be, as JSON in UTF-8 bytes.
+export const RESCUE_CONTEXT_BYTES = 16 * 1024
+const DEFAULT_PRIORITY = 100
+
+// What each sandbox has before the plugin's own code: register, and the call the server makes.
+const PRELUDE = `
+globalThis.__hooks = [];
+const __noop = () => {};
+globalThis.console = { log: __noop, info: __noop, warn: __noop, error: __noop, debug: __noop };
+globalThis.CicaTavern = Object.freeze({ transport: Object.freeze({ register(hooks) {
+  if (!hooks || typeof hooks !== 'object') throw new TypeError('CicaTavern.transport.register 要传一个对象');
+  const one = { priority: typeof hooks.priority === 'number' && isFinite(hooks.priority) ? hooks.priority : ${DEFAULT_PRIORITY} };
+  for (const name of ${JSON.stringify(HOOKS)}) if (typeof hooks[name] === 'function') one[name] = hooks[name];
+  __hooks.push(one);
+} }) });
+globalThis.__listed = () => JSON.stringify(__hooks.map(one => ({ priority: one.priority, has: ${JSON.stringify(HOOKS)}.filter(name => one[name]) })));
+globalThis.__storage = {}; globalThis.__chatStorage = {};
+const __own = (map, key) => Object.prototype.hasOwnProperty.call(map, String(key)) ? map[String(key)] : null;
+globalThis.__call = (index, name) => {
+  const ctx = JSON.parse(globalThis.__input);
+  ctx.getStorage = key => __own(__storage, key);
+  ctx.getChatStorage = key => __own(__chatStorage, key);
+  globalThis.__answer = undefined;
+  Promise.resolve().then(() => __hooks[index][name](ctx)).then(
+    value => { globalThis.__answer = JSON.stringify({ value: value === undefined ? null : value }); },
+    error => { globalThis.__answer = JSON.stringify({ error: String(error && error.message || error).slice(0, 300) }); });
+};
+`
+
+const hash = text => createHash('sha256').update(text).digest('hex').slice(0, 16)
+
+function evaluate(vm, code, options) {
+  const result = vm.evalCode(code, options?.file, options?.type ? { type: options.type } : undefined)
+  if (result.error) {
+    const error = vm.dump(result.error)
+    result.error.dispose()
+    throw new Error(String(error?.message ?? error).slice(0, 300))
+  }
+  return result.value
+}
+
+function runJobs(vm, runtime) {
+  const jobs = runtime.executePendingJobs()
+  if (jobs.error) {
+    const error = vm.dump(jobs.error)
+    jobs.error.dispose()
+    throw new Error(String(error?.message ?? error).slice(0, 300))
+  }
+}
+
+/**
+ * The plugins' hooks for one data folder.
+ * @param options.frameStorage - createFrameStorage's (the plugins' settings to read); none: they read nothing.
+ * @param options.onProblem - (pluginName, message): the error log.
+ */
+export function createTransport(store, { frameStorage = null, onProblem = () => {} } = {}) {
+  // plugin id → { sign, runtime, entries: [{ vm, index, priority, has }] } (opened again when its code changes).
+  const boxes = new Map()
+
+  function close(id) {
+    const box = boxes.get(id)
+    if (!box) return
+    boxes.delete(id)
+    for (const vm of box.vms) {
+      try {
+        vm.dispose()
+      } catch {
+        // gone with the runtime
+      }
+    }
+    try {
+      box.runtime.dispose()
+    } catch {
+      // already
+    }
+  }
+
+  /**
+   * A plugin's sandbox from its scripts that register hooks; a script that fails to load is left out, and said. Loading
+   * is the turn's time too (`budget.spent`, of TURN_MS; each script HOOK_MS at most): one not loaded for want of it
+   * leaves the sandbox `short`, to be opened again next turn.
+   */
+  function open(plugin, scripts, sign, budget) {
+    const runtime = sandboxEngine().newRuntime()
+    runtime.setMemoryLimit(MEMORY_LIMIT)
+    runtime.setMaxStackSize(1024 * 1024)
+    runtime.setModuleLoader(name => {
+      throw new Error(msg`请求钩子的脚本不能引用别的模块（${name}）`)
+    })
+    const box = { sign, runtime, vms: [], entries: [], short: false }
+    for (const script of scripts) {
+      const left = TURN_MS - budget.spent
+      if (left <= 0) {
+        box.short = true
+        onProblem(plugin.name, msg`这一轮插件钩子的时间用完了，脚本「${script.name}」没有加载`)
+        continue
+      }
+      const vm = runtime.newContext()
+      box.vms.push(vm)
+      const started = Date.now()
+      const deadline = started + Math.min(HOOK_MS, left)
+      try {
+        runtime.setInterruptHandler(shouldInterruptAfterDeadline(deadline))
+        evaluate(vm, PRELUDE).dispose()
+        const loaded = evaluate(vm, script.content, { file: `${script.name}.mjs`, type: 'module' })
+        runJobs(vm, runtime)
+        const state = vm.getPromiseState(loaded)
+        loaded.dispose()
+        if (state.type === 'rejected') {
+          const error = vm.dump(state.error)
+          state.error.dispose()
+          throw new Error(String(error?.message ?? error).slice(0, 300))
+        }
+        if (state.type === 'fulfilled' && !state.notAPromise) state.value.dispose()
+        const listedHandle = evaluate(vm, '__listed()')
+        const listed = JSON.parse(vm.dump(listedHandle))
+        listedHandle.dispose()
+        listed.forEach((one, index) => box.entries.push({ vm, index, priority: one.priority, has: new Set(one.has), script: script.name }))
+      } catch (error) {
+        if (Date.now() >= deadline) box.short = true
+        onProblem(plugin.name, msg`脚本「${script.name}」没有加载上：${error.message}`)
+      } finally {
+        budget.spent += Date.now() - started
+      }
+    }
+    return box
+  }
+
+  /**
+   * The plugins whose hooks run in a turn of `chatId` now, each with its sandbox: [{ plugin, box }]. `budget`: the turn's
+   * time (open). A sandbox is one chat's: what a script keeps in its own variables is not carried into another chat
+   * (opened again when the chat changes).
+   */
+  async function active(chatId, budget) {
+    const meta = await store.getGlobalScripts()
+    const plugins = pluginsOf(meta).filter(plugin => pluginRunnable(plugin) && plugin.uses.includes('transport'))
+    if (!plugins.length) {
+      for (const id of [...boxes.keys()]) close(id)
+      return []
+    }
+    const grants = await transportGrants(store)
+    const texts = await store.getGlobalScriptTexts()
+    const out = []
+    const here = new Set()
+    for (const plugin of plugins) {
+      if (grantOf(grants, plugin) !== 'allow') continue
+      const scripts = texts.filter(script => script.plugin === plugin.id && typeof script.content === 'string' && registersTransport(script.content))
+      if (!scripts.length) continue
+      here.add(plugin.id)
+      const sign = `${chatId}|${scripts.map(script => `${script.name}:${hash(script.content)}`).join('|')}`
+      const kept = boxes.get(plugin.id)
+      if (kept?.sign !== sign || kept.short) {
+        close(plugin.id)
+        boxes.set(plugin.id, open(plugin, scripts, sign, budget))
+      }
+      out.push({ plugin, box: boxes.get(plugin.id) })
+    }
+    for (const id of [...boxes.keys()]) if (!here.has(id)) close(id)
+    return out
+  }
+
+  /** The plugin's settings as kept now: { local: its localStorage, chat: its batches for this chat }. */
+  async function storageOf(plugin, chatId) {
+    if (!frameStorage) return { local: {}, chat: {} }
+    const owner = `plugin:${plugin.id}`
+    const local = await frameStorage.one(owner).then(kept => kept.data ?? {}, () => ({}))
+    const rows = await frameStorage.plugin(plugin.id, chatId, { op: 'export' }, { admin: true }).then(kept => kept.rows ?? [], () => [])
+    return { local, chat: Object.fromEntries(rows.filter(([id]) => id === chatId).map(([, key, value]) => [key, value])) }
+  }
+
+  /**
+   * One turn's hooks (engine.mjs runTurn), or null when no plugin's run. Its calls go by priority (the smaller first;
+   * equal ones as installed), and all of them share TURN_MS.
+   */
+  async function forTurn({ chatId }) {
+    // All of the turn's time: loading a sandbox (open), then every call.
+    const budget = { spent: 0 }
+    const list = await active(chatId, budget)
+    if (!list.length) return null
+    const storage = new Map()
+    for (const { plugin } of list) storage.set(plugin.id, await storageOf(plugin, chatId))
+    const order = list.flatMap(({ plugin, box }, at) => box.entries.map((entry, n) => ({ plugin, box, entry, at, n })))
+      .sort((a, b) => a.entry.priority - b.entry.priority || a.at - b.at || a.n - b.n)
+    const notes = []
+    const note = (plugin, text) => {
+      notes.push({ plugin: plugin.name, text })
+      onProblem(plugin.name, text)
+    }
+
+    /** One hook called: { value } or null (passed over: thrown, cut off, out of time). */
+    function call({ plugin, box, entry }, name, input) {
+      const left = TURN_MS - budget.spent
+      if (left <= 0) {
+        note(plugin, msg`这一轮插件钩子合计超过 ${TURN_MS} 毫秒，「${name}」没有调用`)
+        return null
+      }
+      const { vm, index } = entry
+      const { runtime } = box
+      const started = Date.now()
+      const deadline = started + Math.min(HOOK_MS, left)
+      try {
+        const kept = storage.get(plugin.id)
+        for (const [key, value] of [['__input', JSON.stringify(input)], ['__storageText', JSON.stringify(kept.local)], ['__chatStorageText', JSON.stringify(kept.chat)]]) {
+          const handle = vm.newString(value)
+          vm.setProp(vm.global, key, handle)
+          handle.dispose()
+        }
+        runtime.setInterruptHandler(shouldInterruptAfterDeadline(deadline))
+        evaluate(vm, `globalThis.__storage = JSON.parse(__storageText); globalThis.__chatStorage = JSON.parse(__chatStorageText); __call(${index}, ${JSON.stringify(name)})`).dispose()
+        let answer
+        for (let round = 0; round < 10_000; round++) {
+          runJobs(vm, runtime)
+          const handle = evaluate(vm, '__answer')
+          answer = vm.dump(handle)
+          handle.dispose()
+          if (typeof answer === 'string' || !runtime.hasPendingJob()) break
+          if (Date.now() > deadline) throw new Error('interrupted')
+        }
+        if (typeof answer !== 'string') throw new Error(msg`没有返回（在等一件这里不会发生的事）`)
+        const parsed = JSON.parse(answer)
+        if (parsed.error) throw new Error(parsed.error)
+        return { value: parsed.value }
+      } catch (error) {
+        const late = Date.now() >= deadline || /interrupted/i.test(String(error?.message))
+        note(plugin, late ? msg`「${name}」超过 ${Math.min(HOOK_MS, left)} 毫秒，被打断了，这一次跳过它` : msg`「${name}」出错了，这一次跳过它：${String(error?.message ?? error).slice(0, 300)}`)
+        return null
+      } finally {
+        budget.spent += Date.now() - started
+      }
+    }
+
+    const having = name => order.filter(one => one.entry.has.has(name))
+    return {
+      /** The plugins taking part, by name. */
+      names: [...new Set(order.map(one => one.plugin.name))],
+      has: name => having(name).length > 0,
+      notes,
+      /**
+       * beforeRequest along the chain: each gets what the one before made of it. `check(value, current)` → the next
+       * current, or null (the answer not taken). → the last current, with `by` (the plugins whose answers were taken).
+       */
+      chain(name, start, inputOf, check) {
+        let current = start
+        const by = []
+        for (const one of having(name)) {
+          const answer = call(one, name, inputOf(current))
+          if (!answer) continue
+          const next = check(answer.value, current, one.plugin)
+          if (next === null) {
+            note(one.plugin, msg`「${name}」返回的东西格式不对，这一次跳过它`)
+            continue
+          }
+          if (next !== current) by.push(one.plugin.name)
+          current = next
+        }
+        return { value: current, by: [...new Set(by)] }
+      },
+      /** The first of them to answer something but nothing (onInterrupted): { value, plugin } or null. */
+      first(name, input, check) {
+        for (const one of having(name)) {
+          const answer = call(one, name, input)
+          if (!answer) continue
+          const value = check(answer.value, one.plugin)
+          if (value === null) {
+            note(one.plugin, msg`「${name}」返回的东西格式不对，这一次跳过它`)
+            continue
+          }
+          if (value) return { value, plugin: one.plugin.name }
+        }
+        return null
+      },
+    }
+  }
+
+  return { forTurn, note: (plugin, text) => onProblem(plugin, text), close: () => [...boxes.keys()].forEach(close) }
+}

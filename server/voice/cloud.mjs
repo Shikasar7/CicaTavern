@@ -8,6 +8,9 @@
 import { errorCode, fetchBytes, postJson, withCode } from '../providers.mjs'
 import { httpError } from '../store.mjs'
 import { msg } from '../i18n.mjs'
+import { FISH_MODELS, isSpeechModel, MINIMAX_MODELS, MOSS_MODELS } from '../../web/shared/voice-models.js'
+
+export { FISH_MODELS, MINIMAX_MODELS, MOSS_MODELS }
 
 export const FISH_URL = 'https://api.fish.audio'
 // 国内站 / 国际站: a key works on the site it was made on only.
@@ -15,13 +18,8 @@ export const MINIMAX_URLS = Object.freeze({ cn: 'https://api.minimaxi.com', intl
 // The MOSI platform (platform.moss.cn), in mainland China: reached directly.
 export const MOSS_URL = 'https://api.mosi.cn'
 
-// Fish answers an unknown model with its default one instead of an error: only these are sent.
-export const FISH_MODELS = ['drama-3', 's2.1-pro', 's2.1-pro-free', 's2-pro']
 // The one Fish model that is free (fair use); the others bill the account, which answers 402 when it is empty.
-export const FISH_FREE_MODEL = 's2.1-pro-free'
-export const MINIMAX_MODELS = ['speech-2.8-hd', 'speech-2.8-turbo', 'speech-2.6-hd']
-// moss-tts-1.5-flash takes [pause 0.8s] in the text; 1.0-pro does not.
-export const MOSS_MODELS = ['moss-tts-1.5-flash', 'moss-tts-1.0-pro']
+export const FISH_FREE_MODEL = 's3-pro-free'
 // MiniMax's system voices, offered while no voice of the account is listed.
 // Names are getters: in the language of the page that asks (server/i18n.mjs).
 export const MINIMAX_VOICES = Object.freeze([
@@ -66,7 +64,7 @@ export function requestSpec({ service, key, model, voice, region = 'cn', urls = 
   if (!key) throw httpError(400, msg`${CLOUD[service]?.label ?? service} 还没填密钥：在「配图与朗读 → 朗读」里填`)
   if (!voice || !model) throw httpError(400, msg`还没选模型或音色`)
   if (service === 'fish') {
-    if (!FISH_MODELS.includes(model)) throw httpError(400, msg`Fish 不认模型 ${model}：只能选 ${FISH_MODELS.join(' / ')}`)
+    if (!isSpeechModel('fish', model)) throw httpError(400, msg`Fish 不认模型 ${model}：例如 ${FISH_MODELS.slice(0, 3).join(' / ')}`)
     return {
       url: `${urls.fish ?? FISH_URL}/v1/tts`,
       headers: { authorization: `Bearer ${key}`, model },
@@ -234,6 +232,23 @@ export async function listAccountVoices({ service, key, region = 'cn', urls = {}
   return found
 }
 
+/**
+ * The speech models a key may use, as the service lists them now (MOSS's GET /v1/models; the others have no such
+ * list). → names; [] when it lists none.
+ */
+export async function listSpeechModels({ service, key, urls = {} }, { signal, timeoutMs = TIMEOUTS.list, proxyMenu = true } = {}) {
+  const { label } = CLOUD[service]
+  if (!key) throw httpError(400, msg`${label} 还没填密钥：在「配图与朗读 → 朗读」里填`)
+  try {
+    const { buffer } = await bounded(timeoutMs, signal, bound => fetchBytes(`${urls.moss ?? MOSS_URL}/v1/models`, { headers: { authorization: `Bearer ${key}` }, proxy: null, signal: bound }))
+    const json = parseReply(buffer, label)
+    return (Array.isArray(json?.data) ? json.data : []).map(item => String(item?.id ?? '')).filter(id => isSpeechModel(service, id))
+  } catch (error) {
+    if (signal?.aborted) throw error
+    throw cloudFailure(label, error, key, { route: 'home', proxyMenu })
+  }
+}
+
 const statusText = () => ({ 400: msg`请求参数或音色不匹配`, 401: msg`密钥无效或已过期`, 402: msg`额度不足`, 403: msg`没有权限`, 404: msg`模型或音色不存在`, 429: msg`限流或额度不足` })
 // Node's codes and messages for a connection that failed; a reset during the TLS handshake says only the latter.
 const UNREACHABLE = /ECONNREFUSED|ENOTFOUND|EAI_AGAIN|ETIMEDOUT|ECONNRESET|EHOSTUNREACH|ENETUNREACH|socket hang up|secure TLS connection|请求超时/i
@@ -374,7 +389,7 @@ export function createCloudSource(service, { urls = {}, proxyMenu = true, timeou
         result = await bounded(timeouts.speech, signal, bound => postJson(spec.url, spec.body, { headers: spec.headers, signal: bound, proxy: through }))
       } catch (error) {
         if (signal?.aborted) throw error
-        if (service === 'fish' && error?.providerStatus === 402 && model !== FISH_FREE_MODEL) {
+        if (service === 'fish' && error?.providerStatus === 402 && !/-free$/.test(model)) {
           throw httpError(502, msg`Fish Audio 余额不足（HTTP 402）：${model} 按用量计费。去 fish.audio 充值，或在「配图与朗读 → 朗读来源 → Fish Audio」把模型换成 ${FISH_FREE_MODEL}（免费）。`)
         }
         throw cloudFailure(label, error, key, { route: routeOf(service, region, through), proxyMenu })
@@ -385,6 +400,8 @@ export function createCloudSource(service, { urls = {}, proxyMenu = true, timeou
         throw httpError(502, cloudError(label, error, key))
       }
     },
+    /** The speech models the key may use now (listSpeechModels); only MOSS says. */
+    ...(service === 'moss' ? { models: ({ keys, signal }) => listSpeechModels({ service, key: keys[service], urls }, { signal, proxyMenu, timeoutMs: timeouts.list }) } : {}),
     /** The account's own voices (listAccountVoices), with the key in `keys`. */
     account({ media, keys, proxy, signal }) {
       const { region } = settingsOf(media)

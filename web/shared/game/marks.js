@@ -91,6 +91,13 @@ function readOpening(text, foes) {
   }
   return cleanOpening(out)
 }
+// A part of the foe list that is really an opening note written without 开局: 「名字血70」 (a number after 血), or one of the
+// opening words standing alone (「先手」, not 「伏击者」, which is a foe).
+const OPENING_ALONE = new RegExp(`^(?:${OPENING_WORDS.map(([words]) => words.source).join('|')})$`)
+const isOpeningPart = part => {
+  const text = part.trim()
+  return Boolean(text) && (OPENING_LIFE.test(text) || OPENING_ALONE.test(text))
+}
 const fieldsOf = body => body.split(/[|｜]/).map(field => field.trim())
 const clip = text => text.slice(0, 40)
 
@@ -140,8 +147,13 @@ function readMark(kind, body) {
     const cut = OPENING.exec(body)
     const head = (cut ? body.slice(0, cut.index) : body).split(/[|｜]/)
     const spar = head.some(isSpar) || Boolean(cut && cut[1].split(/[|｜]/).some(isSpar))
-    const foes = readFoes(head.filter(field => !isSpar(field)).join('|'))
-    const opening = cut ? readOpening(cut[1], foes) : null
+    // The model sometimes leaves 开局: out and writes 「…|宁玄霄血70】」 or 「…|先手】」 among the foes (红尘剑心录 real-model run,
+    // 2026-12-11): that is an opening note, not one more foe.
+    const parts = head.filter(field => !isSpar(field)).flatMap(field => field.split(/[,，、]/))
+    const stray = parts.filter(isOpeningPart)
+    const foes = readFoes(parts.filter(part => !isOpeningPart(part)).join('|'))
+    const openingText = [cut?.[1], ...stray].filter(Boolean).join('、')
+    const opening = openingText ? readOpening(openingText, foes) : null
     return foes.length ? { kind: 'battle', foes, ...(opening ? { opening } : {}), ...(spar ? { spar: true } : {}) } : null
   }
   if (kind === '获得' || kind === '失去') {

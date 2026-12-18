@@ -35,6 +35,8 @@ env:
 jobs:
   windows:
     runs-on: windows-latest
+    # Tests, packing and signing take well under this; a hung step fails the run instead of waiting six hours.
+    timeout-minutes: 90
     env:
       SIGNING: ${{ secrets.SIGNPATH_API_TOKEN != '' && vars.SIGNPATH_ORGANIZATION_ID != '' }}
     steps:
@@ -57,7 +59,8 @@ jobs:
           curl -fsSLO "https://nodejs.org/dist/${NODE_VERSION}/${zip}"
           curl -fsSLO "https://nodejs.org/dist/${NODE_VERSION}/SHASUMS256.txt"
           grep "  ${zip}\$" SHASUMS256.txt | sha256sum -c -
-          unzip -q "$zip" -d "$RUNNER_TEMP"
+          # The windows-2025-vs2026 image (2026-12) has no unzip; 7-Zip is on every Windows image.
+          if command -v unzip > /dev/null; then unzip -q "$zip" -d "$RUNNER_TEMP"; else 7z x -y -bd -o"$RUNNER_TEMP" "$zip" > /dev/null; fi
           dir="$RUNNER_TEMP/node-${NODE_VERSION}-win-x64"
           echo "NODE_DIR=$dir" >> "$GITHUB_ENV"
           echo "$dir" >> "$GITHUB_PATH"
@@ -68,13 +71,12 @@ jobs:
         run: |
           node --version
           npm ci
-          # The suite once; the files with a failure run again, one at a time. This builder is slow and busy: a browser
-          # test that waits too little fails at random there, a different one each run. A real failure fails again.
-          if npm test 2>&1 | tee test-output.txt; then exit 0; fi
-          failed=$(grep -oE '(test at |✖ )test[\\/][A-Za-z0-9._-]+\.test\.mjs' test-output.txt | sed -E 's#^(test at |✖ )test[\\/]#test/#' | sort -u)
-          if [ -z "$failed" ]; then exit 1; fi
-          echo "Again, one at a time:" $failed
-          node --test --test-concurrency=1 $failed
+          # Same bounded suite as the preflight. Older tags do not contain the runner.
+          if [[ -f test/windows-ci.mjs ]]; then
+            node test/windows-ci.mjs
+          else
+            node --test --test-concurrency=3 --test-reporter=spec 'test/*.test.mjs'
+          fi
 
       - name: Build CicaTavern.exe
         shell: bash

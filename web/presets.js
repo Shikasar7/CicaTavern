@@ -33,6 +33,7 @@ const modeNote = mode => {
 export function scriptWhere(item) {
   const parts = []
   if (item.kind === 'hooks') parts.push(t`跟着变量更新，在服务器的沙盒里运行（手机上也一样）`)
+  else if (item.kind === 'transport') parts.push(item.plugin ? t`插件的请求钩子：在服务器的沙盒里运行，要你在这台设备上允许` : t`插件的请求钩子：只有插件里的才运行，这里不运行`)
   else if (item.kind === 'custom' && item.remote) parts.push(t`从网址加载（${item.hosts.join(t`、`)}），打开「加载酒馆助手脚本库」后在页面上运行`)
   else if (runsOnPage(item)) parts.push(item.kind === 'schema' ? t`变量规则，也是整套程序：打开对话时在页面上运行` : t`打开对话时在页面上运行`)
   else if (item.kind === 'mvu') parts.push(t`MVU 框架，这个应用已内置，不用运行`)
@@ -72,7 +73,7 @@ const PLACEMENT = {
  * @param deps - { …, openTalk(options) (talk-dialog.js: 对话修改 on the preset shown), openScriptPermissions(preset)
  *   (card-permissions.js: what the preset's scripts may do) }
  */
-export function initPresets({ api, el, toast, guard, saveFile, getChat, isGenerating, onChatChanged, onPresetEdited, onBasicChanged, openTalk, openScriptPermissions }) {
+export function initPresets({ api, el, toast, guard, saveFile, getChat, getCard, isGenerating, onChatChanged, onPresetEdited, onBasicChanged, onSettingsSaved, openTalk, openScriptPermissions }) {
   // 拖动调整顺序 (web/sort-rows.js): a grip on each row that moves; ↑ 上移 / ↓ 下移 stay for the keyboard and a phone.
   const grip = () => el('span', { class: 'drag-handle', title: t`拖动调整顺序`, 'aria-hidden': 'true', text: '⋮⋮' })
   function sortable(list, rows, onMove) {
@@ -99,6 +100,7 @@ export function initPresets({ api, el, toast, guard, saveFile, getChat, isGenera
   const state = {
     list: [],
     defaultId: '',
+    cardPresets: {}, // 这张卡的新对话用哪个预设: card id → preset id (the settings')
     selected: null, // preset id, or '' for the built-in preset
     detail: null,
     query: '',
@@ -110,6 +112,8 @@ export function initPresets({ api, el, toast, guard, saveFile, getChat, isGenera
     const [list, settings] = await Promise.all([api('/api/presets'), api('/api/settings')])
     state.list = list
     state.defaultId = settings.presetId || ''
+    state.cardPresets = settings.cardPresets ?? {}
+    state.showReasoning = settings.showReasoning === true
     const chat = getChat()
     const wanted = selectId ?? (chat ? listId(chat) : state.defaultId)
     await select(wanted === VN_ID || list.some(p => p.id === wanted) ? wanted : '')
@@ -136,6 +140,7 @@ export function initPresets({ api, el, toast, guard, saveFile, getChat, isGenera
       const tags = []
       if (state.defaultId === id) tags.push(el('span', { class: 'tag', text: t`默认` }))
       if (chat && listId(chat) === id) tags.push(el('span', { class: 'tag', text: t`当前对话` }))
+      if (cardUses(id)) tags.push(el('span', { class: 'tag', title: t`「${cardNow()?.name ?? ''}」的新对话用它`, text: t`这张卡` }))
       return el('li', { class: state.selected === id ? 'active' : '', onclick: () => guard(select)(id) }, [
         el('div', { class: 'item-title' }, [el('span', { class: 'item-main', text: name }), ...tags]),
         el('div', { class: 'item-sub', text: sub }),
@@ -144,8 +149,115 @@ export function initPresets({ api, el, toast, guard, saveFile, getChat, isGenera
     $('preset-list').replaceChildren(
       item('', t`基础预设`, t`应用自带，轻量，选项和条目可改`),
       item(VN_ID, t`视觉小说预设`, t`应用自带，对白多、旁白短，适合视觉小说模式`),
-      ...state.list.map(p => item(p.id, p.name, t`启用 ${p.enabled}/${p.prompts} 条${p.regexScripts ? t`　正则 ${p.regexScripts}` : ''}`)),
+      ...state.list.map(p => item(p.id, p.name, p.builtin
+        ? p.base === VN_ID ? t`视觉小说预设的快照，选项和条目另存一份` : t`基础预设的快照，选项和条目另存一份`
+        : t`启用 ${p.enabled}/${p.prompts} 条${p.regexScripts ? t`　正则 ${p.regexScripts}` : ''}`)),
     )
+  }
+
+  // ─── 这张卡的新对话用哪个预设 ─────────────────────────────────────────
+  // The card in question: the open chat's, else the one chosen in the list ({ id, name }), or none.
+  const cardNow = () => getCard?.() ?? null
+  const cardUses = id => {
+    const card = cardNow()
+    return Boolean(card) && state.cardPresets[card.id] === (id || BASIC_ID)
+  }
+  const shortName = name => (name.length > 10 ? `${name.slice(0, 9)}…` : name)
+
+  /** New chats on the card start with the preset shown; pressed again, with the default for new chats. */
+  async function useForCard() {
+    const card = cardNow()
+    if (!card) return
+    const on = !cardUses(state.selected)
+    const saved = await api(`/api/cards/${card.id}/preset`, { method: 'PUT', body: { presetId: on ? state.selected || BASIC_ID : '' } })
+    state.cardPresets = saved.cardPresets ?? {}
+    renderNav()
+    renderHead()
+    toast(on ? t`「${card.name}」之后新开的对话用这个预设，已经开始的对话不变。` : t`「${card.name}」之后新开的对话改回用「新对话默认」的预设。`, 5000)
+  }
+
+  // ─── 起名的小窗口 ───────────────────────────────────────────────────────
+  /** A small window asking for a name, over the preset window. → the name as typed (trimmed, '' allowed), or null when given up. */
+  function askName({ title, note, value, ok }) {
+    return new Promise(resolve => {
+      const input = el('input', { type: 'text', class: 'preset-name-input', value, maxlength: '76', spellcheck: 'false', autocomplete: 'off', 'aria-label': title })
+      const box = el('dialog', { class: 'dialog preset-name' })
+      const done = answer => {
+        box.close()
+        box.remove()
+        resolve(answer)
+      }
+      const form = el('form', { method: 'dialog' }, [
+        el('h2', { text: title }),
+        el('p', { class: 'muted small', text: note }),
+        input,
+        el('div', { class: 'row end' }, [
+          el('button', { type: 'button', class: 'btn', text: t`取消`, onclick: () => done(null) }),
+          el('button', { type: 'submit', class: 'btn primary', text: ok }),
+        ]),
+      ])
+      form.addEventListener('submit', event => {
+        event.preventDefault()
+        done(input.value.trim())
+      })
+      box.addEventListener('cancel', event => {
+        event.preventDefault()
+        done(null)
+      })
+      box.append(form)
+      document.body.append(box)
+      box.showModal()
+      input.select()
+    })
+  }
+
+  // ─── 改名: on the title itself ─────────────────────────────────────────
+  /** The title of a preset of the player's own: pressed (or its pencil), it becomes a box; Enter or leaving it saves, Esc gives up. */
+  function titleOf(detail) {
+    const title = el('h3', { class: 'preset-title editable' })
+    const show = () => {
+      const name = el('button', { type: 'button', class: 'preset-title-name', title: t`点一下改名`, text: detail.name })
+      const pencil = el('button', { type: 'button', class: 'prow-edit preset-title-edit', title: t`改名`, 'aria-label': t`改名`, text: '✎' })
+      name.addEventListener('click', edit)
+      pencil.addEventListener('click', edit)
+      title.replaceChildren(name, pencil)
+    }
+    const edit = () => {
+      const input = el('input', { type: 'text', class: 'preset-title-input', value: detail.name, maxlength: '80', spellcheck: 'false', autocomplete: 'off', 'aria-label': t`预设的名字` })
+      let over = false
+      const finish = guard(async save => {
+        if (over) return
+        over = true
+        const typed = input.value.trim()
+        if (save && typed && typed !== detail.name) {
+          try {
+            await rename(typed)
+            return
+          } catch (error) {
+            show()
+            throw error
+          }
+        }
+        show()
+      })
+      input.addEventListener('keydown', event => {
+        if (event.key === 'Enter') {
+          event.preventDefault()
+          finish(true)
+        } else if (event.key === 'Escape') {
+          // Not the window's own Esc: only the box goes.
+          event.preventDefault()
+          event.stopPropagation()
+          finish(false)
+        }
+      })
+      input.addEventListener('blur', () => finish(true))
+      title.replaceChildren(input)
+      input.focus()
+      input.select()
+    }
+    show()
+    return title
   }
 
   // ─── Main column ──────────────────────────────────────────────────────
@@ -159,15 +271,24 @@ export function initPresets({ api, el, toast, guard, saveFile, getChat, isGenera
     // A chat from before the built-in preset still has the plain built-in rules in its prefix.
     const stale = inChat && (state.stale.has(id) || (detail.builtin && !chat.presetId))
 
+    // The two the app comes with: not exported or deleted. A 快照 of one is the player's own.
+    const stock = detail.builtin && !detail.copy
     const actions = el('div', { class: 'preset-actions' }, [
       el('button', { class: 'btn small', type: 'button', disabled: isDefault, text: isDefault ? t`已是新对话默认` : t`设为新对话默认`, onclick: guard(setDefault) }),
       chat ? el('button', {
         class: `btn small${stale ? ' primary' : ''}`, type: 'button', disabled: (inChat && !stale) || isGenerating(),
         text: inChat && !stale ? t`当前对话正在用` : t`用于当前对话`, onclick: guard(applyToChat),
       }) : null,
+      el('button', { class: 'btn small', type: 'button', text: t`存成快照`, title: t`把这个预设现在的样子（开关、选项、条目和顺序、正则）另存成一份独立的预设。之后各改各的，可以让不同的卡、不同的对话用同一个预设的不同设置`, onclick: guard(snapshot) }),
+      cardNow() ? el('button', {
+        class: 'btn small', type: 'button', 'aria-pressed': String(cardUses(id)),
+        text: cardUses(id) ? t`「${shortName(cardNow().name)}」的新对话在用 ✓` : t`用于「${shortName(cardNow().name)}」的新对话`,
+        title: cardUses(id) ? t`「${cardNow().name}」之后新开的对话都用这个预设。再点一下取消，改回用「新对话默认」的预设` : t`让「${cardNow().name}」之后新开的对话都用这个预设，不用每次再换。别的卡照旧用「新对话默认」的预设；已经开始的对话不变`,
+        onclick: guard(useForCard),
+      }) : null,
       detail.builtin ? null : el('button', { class: 'btn small', type: 'button', text: t`对话修改`, title: t`说说想怎么改，或者问问某一条在做什么：向导把要改的条目整条写出来，勾上的才会改进预设`, onclick: () => talkAbout() }),
-      detail.builtin ? null : el('button', { class: 'btn small', type: 'button', text: t`导出`, title: t`连同在这里做的修改存成文件，用来搬到另一台设备（手机版）`, onclick: guard(exportPreset) }),
-      detail.builtin ? null : el('button', { class: 'btn small danger', type: 'button', text: t`删除`, onclick: guard(remove) }),
+      stock ? null : el('button', { class: 'btn small', type: 'button', text: t`导出`, title: t`连同在这里做的修改存成文件，用来搬到另一台设备（手机版）`, onclick: guard(exportPreset) }),
+      stock ? null : el('button', { class: 'btn small danger', type: 'button', text: t`删除`, onclick: guard(remove) }),
       detail.builtin ? el('button', { class: 'btn small', type: 'button', text: t`恢复默认`, title: t`选项、改过的文字、自己加的条目和正则都回到应用自带的样子`, onclick: guard(resetBasic) }) : null,
     ])
     const applyBar = stale ? el('div', { class: 'preset-apply' }, [
@@ -178,8 +299,10 @@ export function initPresets({ api, el, toast, guard, saveFile, getChat, isGenera
     if (detail.builtin) {
       return [
         el('header', { class: 'preset-head' }, [
-          el('h3', { class: 'preset-title', text: id === VN_ID ? t`视觉小说预设` : t`基础预设` }),
-          el('div', { class: 'preset-meta', text: id === VN_ID
+          detail.copy ? titleOf(detail) : el('h3', { class: 'preset-title', text: id === VN_ID ? t`视觉小说预设` : t`基础预设` }),
+          el('div', { class: 'preset-meta', text: detail.copy
+            ? t`「${detail.base === VN_ID ? t`视觉小说预设` : t`基础预设`}」的快照：一份独立的预设，选项和条目是存的时候的样子，之后在这里改的只算它自己的，原来的预设不受影响。固定前缀里约 ${detail.rules.length.toLocaleString()} 字。改了选项对用它的新对话生效，正在进行的对话点「应用到当前对话」。`
+            : id === VN_ID
             ? t`应用自带，按视觉小说、galgame 的写法讲故事：对白为主，旁白和场景描写简明，段落短，适合在文字框里一句一句读。基础预设的选项这里也都有，另存一份，互不影响。固定前缀里约 ${detail.rules.length.toLocaleString()} 字。改了选项对新对话生效，正在进行的对话点「应用到当前对话」。`
             : t`应用自带的轻量预设：叙述规则加上下面这些选项，固定前缀里约 ${detail.rules.length.toLocaleString()} 字。改了选项对新对话生效，正在进行的对话点「应用到当前对话」。你在设置里写的文风要求照常生效。` }),
           actions,
@@ -202,14 +325,113 @@ export function initPresets({ api, el, toast, guard, saveFile, getChat, isGenera
     ].filter(Boolean)
     return [
       el('header', { class: 'preset-head' }, [
-        el('h3', { class: 'preset-title', text: detail.name }),
+        titleOf(detail),
         el('div', { class: 'preset-meta', text: meta.join(t`。`) + t`。` }),
         actions,
         // From the workshop: whether what its regex builds runs (第五次复核 Q2).
         detail.workshop && detail.regexScripts ? workshopTrustRow(el, `preset:${detail.id}`, detail.workshopPrint, undefined, { unreviewed: detail.workshopUnreviewed === true, name: detail.name }) : null,
+        effortRow(detail),
+        usesRow(detail),
       ]),
+      thoughtsBar(detail),
       applyBar,
     ]
+  }
+
+  // ─── 预设条目的用途 (plans/57): entries the app's compaction and 记忆簿 use, never sent with a turn ───
+  const USE_NAMES = () => ({ compact: t`压缩要求`, memory: t`记忆要求` })
+  // As the server cuts them (server/task-asks.mjs PRESET_ASKS_MAX).
+  const USES_CHARS = 8000
+  const usesOf = detail => detail.uses ?? { compact: [], memory: [], replace: {} }
+  const useOf = (detail, id) => ['compact', 'memory'].find(kind => usesOf(detail)[kind].includes(id)) ?? ''
+  /** `uses` saved as the server keeps them (a use left with no entries loses its 替换); `prefixChanged`: 应用到当前对话 offered. */
+  async function saveUses(uses, prefixChanged = false) {
+    const detail = await save({ uses }, false)
+    state.detail.uses = detail.uses ?? uses
+    if (prefixChanged) markStale()
+    renderHead()
+    renderMain()
+  }
+  /** An entry's use in its row: none, or one of them (a file may give one entry both; this window sets one). */
+  function useSelect(p) {
+    const detail = state.detail
+    const select = el('select', { class: 'prow-use', 'aria-label': t`「${p.name}」的用途`, title: t`用作压缩要求或记忆要求的条目不进每一轮的提示，只在压缩上下文、整理记忆时照着做。开关照旧管用不用。` }, [
+      el('option', { value: '', text: t`用途…` }),
+      el('option', { value: 'compact', text: t`用作压缩要求` }),
+      el('option', { value: 'memory', text: t`用作记忆要求` }),
+    ])
+    select.value = useOf(detail, p.id)
+    select.addEventListener('change', guard(async () => {
+      const uses = structuredClone(usesOf(state.detail))
+      for (const kind of ['compact', 'memory']) uses[kind] = uses[kind].filter(id => id !== p.id)
+      if (select.value) {
+        if (uses[select.value].length >= 10) {
+          select.value = useOf(state.detail, p.id)
+          throw new Error(t`每种用途最多 10 个条目`)
+        }
+        uses[select.value].push(p.id)
+      }
+      // An entry of the prefix given a use, or given back: the prefix changes.
+      const moved = Boolean(useOf(state.detail, p.id)) !== Boolean(select.value)
+      await saveUses(uses, moved && p.enabled && p.placement !== 'turn')
+    }))
+    return select
+  }
+  /** The badge of an entry with a use: which, added or in the app's words' place. */
+  function useBadge(p) {
+    const kind = useOf(state.detail, p.id)
+    if (!kind) return null
+    const replace = usesOf(state.detail).replace?.[kind] === true
+    return el('span', { class: 'badge use', title: replace ? t`代替应用自己讲「写什么」的那段说明，输出格式照旧` : t`追加在应用自己的说明后面`, text: t`${USE_NAMES()[kind]} · ${replace ? t`替换` : t`追加`}` })
+  }
+  /** At the top: append or replace for each use that has entries; the 8000 characters; entries that look like a summary's. */
+  function usesRow(detail) {
+    const uses = usesOf(detail)
+    const rows = []
+    for (const kind of ['compact', 'memory']) {
+      if (!uses[kind].length) continue
+      const box = el('input', { type: 'checkbox', checked: uses.replace?.[kind] === true })
+      box.addEventListener('change', guard(async () => {
+        const next = structuredClone(uses)
+        next.replace = { ...next.replace, [kind]: box.checked }
+        if (!box.checked) delete next.replace[kind]
+        await saveUses(next)
+      }))
+      const chars = detail.prompts.filter(p => uses[kind].includes(p.id) && p.enabled).reduce((n, p) => n + p.content.length, 0)
+      rows.push(el('label', { class: 'check-row small' }, [box, t`${USE_NAMES()[kind]}替换系统说明（不勾是追加在后面；输出格式都照旧）`]))
+      if (chars > USES_CHARS) rows.push(el('p', { class: 'hint warn', text: kind === 'memory' ? t`${USE_NAMES()[kind]}合计 ${chars.toLocaleString()} 字，超过 ${USES_CHARS} 字的部分整理记忆时会截掉` : t`${USE_NAMES()[kind]}合计 ${chars.toLocaleString()} 字，超过 ${USES_CHARS} 字的部分压缩时会截掉` }))
+    }
+    // 导入 SillyTavern 预设: not guessed; an entry named like a summary's, switched off, is offered.
+    const like = detail.prompts.filter(p => !p.marker && !p.enabled && !useOf(detail, p.id) && /总结|摘要|summary|summar/i.test(p.name)) // i18n-ignore: names a preset uses
+    for (const p of like.slice(0, 3)) {
+      rows.push(el('p', { class: 'hint row' }, [
+        el('span', { text: t`「${p.name}」像是总结用的，要不要设成压缩要求？` }),
+        el('button', { type: 'button', class: 'btn small ghost', text: t`设成压缩要求`, onclick: guard(async () => {
+          const next = structuredClone(usesOf(state.detail))
+          if (next.compact.length >= 10) throw new Error(t`压缩要求已满 10 条`)
+          next.compact = [...next.compact, p.id]
+          // Its switch on with its use, in one save: an entry with a use is never sent with a turn, so on it only works
+          // for compaction (saved apart, a failure between left it on as an entry of the turns).
+          const saved = await save({ prompts: [{ id: p.id, enabled: true }], uses: next }, false)
+          p.enabled = true
+          state.detail.uses = saved.uses ?? next
+          renderHead()
+          renderMain()
+        }) }),
+      ]))
+    }
+    // 自定义思考标签 (plans/58): a script's own, kept here; taken away one at a time.
+    const tags = detail.reasoningTags ?? []
+    if (tags.length) rows.push(el('p', { class: 'hint row' }, [
+      el('span', { text: t`自定义思考标签（脚本设的，这些标签里的内容当作思考折叠）：` }),
+      ...tags.map(name => el('button', { type: 'button', class: 'btn small ghost', title: t`删掉这个标签：之后写的回复不再按它折叠，已经写的照旧`, text: `<${name}> ×`, onclick: guard(async () => {
+        const next = tags.filter(one => one !== name)
+        await save({ reasoningTags: next }, false)
+        state.detail.reasoningTags = next
+        renderHead()
+      }) })),
+    ]))
+    return rows.length ? el('div', { class: 'preset-uses' }, rows) : null
   }
 
   /** The built-in preset's page: its options, then its entries (its own paragraphs and the player's), editable. */
@@ -221,9 +443,15 @@ export function initPresets({ api, el, toast, guard, saveFile, getChat, isGenera
     const fields = fieldsOf(detail.id)
     const pick = guard(async (key, value) => {
       options = { ...options, [key]: value }
-      const settings = await api('/api/settings', { method: 'PUT', body: { [builtinKey(detail.id)]: options } })
-      state.detail = await api(`/api/presets/${detail.id}`)
-      onBasicChanged?.(settings)
+      // A 快照 keeps its options itself; a built-in preset's are in the settings.
+      if (detail.copy) {
+        state.detail = await api(`/api/presets/${detail.id}`, { method: 'PUT', body: { options } })
+        onPresetEdited?.(detail.id)
+      } else {
+        const settings = await api('/api/settings', { method: 'PUT', body: { [builtinKey(detail.id)]: options } })
+        state.detail = await api(`/api/presets/${detail.id}`)
+        onBasicChanged?.(settings)
+      }
       const field = fields.find(f => f.key === key || f.keys?.includes(key))
       if (field?.prompt !== false && !field?.perTurn) markStale()
       renderHead()
@@ -424,7 +652,7 @@ export function initPresets({ api, el, toast, guard, saveFile, getChat, isGenera
 
   /** 恢复默认: the options, the texts, the player's entries and regex as the app comes. */
   async function resetBasic() {
-    const name = state.detail.id === VN_ID ? t`视觉小说预设` : t`基础预设`
+    const name = state.detail.copy ? state.detail.name : state.detail.id === VN_ID ? t`视觉小说预设` : t`基础预设`
     if (!confirm(t`把「${name}」恢复成应用自带的样子？选项回到默认，改过的文字、自己加的条目和正则都会删掉，不能撤销。`)) return
     const fresh = await api(`/api/presets/${state.detail.id}`, { method: 'PUT', body: { reset: 'all' } })
     state.detail = fresh
@@ -579,6 +807,42 @@ export function initPresets({ api, el, toast, guard, saveFile, getChat, isGenera
     ])
   }
 
+  // ─── 思考 (SillyTavern's show_thoughts / reasoning_effort, server/presets.mjs) ───────────────
+  /** A preset that wants the model's thinking shown, while it is not: said, with the switch (the setting stays the player's). */
+  function thoughtsBar(detail) {
+    if (!detail.showThoughts || state.showReasoning) return null
+    return el('div', { class: 'preset-apply' }, [
+      el('span', { text: t`这个预设希望显示模型的思考过程：它让模型用自己的思考按步骤来写，关着就看不到这些思考，容易以为预设没生效。` }),
+      el('button', {
+        class: 'btn small primary', type: 'button', text: t`打开显示思考`,
+        onclick: guard(async () => {
+          const settings = await api('/api/settings', { method: 'PUT', body: { showReasoning: true } })
+          state.showReasoning = settings.showReasoning === true
+          onSettingsSaved?.(settings)
+          renderHead()
+          toast(t`已打开「显示模型的思考过程」（设置 → 模型），对所有对话生效`)
+        }),
+      }),
+    ])
+  }
+
+  /** The 努力程度 the preset sends (its reasoning_effort): under a chat's own 思考 in the top bar, over the settings'. */
+  function effortRow(detail) {
+    const select = el('select', { 'aria-label': t`这个预设的努力程度` }, [
+      el('option', { value: '', text: t`跟随设置` }),
+      ...['low', 'medium', 'high', 'xhigh', 'max'].map(level => el('option', { value: level, text: level })),
+    ])
+    select.value = detail.effort || ''
+    select.addEventListener('change', guard(async () => {
+      await save({ effort: select.value })
+      renderHead()
+    }))
+    return el('label', { class: 'preset-effort', title: t`用这个预设的对话按这里的努力程度发；对话顶栏单独选了思考的按顶栏。选「跟随设置」用设置 → 模型里的` }, [
+      el('span', { text: t`努力程度` }),
+      select,
+    ])
+  }
+
   function modeButton(value, label) {
     return el('button', {
       type: 'button', 'aria-pressed': String(state.detail.postMode === value), text: label,
@@ -592,9 +856,10 @@ export function initPresets({ api, el, toast, guard, saveFile, getChat, isGenera
   }
 
   function sumChars(detail, placement) {
-    // A split prompt counts toward the prefix: its per-turn paragraphs are usually a few lines.
+    // A split prompt counts toward the prefix: its per-turn paragraphs are usually a few lines. One with a use is
+    // never sent with a turn.
     const side = p => (p.placement === 'split' ? 'prefix' : p.placement)
-    return detail.prompts.filter(p => p.enabled && side(p) === placement).reduce((n, p) => n + p.content.length, 0)
+    return detail.prompts.filter(p => p.enabled && !useOf(detail, p.id) && side(p) === placement).reduce((n, p) => n + p.content.length, 0)
   }
 
   /** Pin an entry to the quick-switch panel beside the chat input. */
@@ -656,6 +921,8 @@ export function initPresets({ api, el, toast, guard, saveFile, getChat, isGenera
         p.absolute ? el('span', { class: 'badge role', title: t`聊天中，按深度排序`, text: `@${p.depth}` }) : null,
         el('span', { class: `badge place ${p.placement}`, title: tip, text: label }),
         el('span', { class: 'prow-size', text: t`${p.content.length.toLocaleString()} 字` }),
+        useBadge(p),
+        useSelect(p),
         pinButton(p),
         pencil,
       ]),
@@ -802,10 +1069,12 @@ export function initPresets({ api, el, toast, guard, saveFile, getChat, isGenera
     else {
       state.detail.enabled = detail.enabled
       state.detail.postMode = detail.postMode
+      state.detail.effort = detail.effort
       syncPlacements(detail)
     }
     onPresetEdited?.(state.selected)
     await refreshList()
+    return detail
   }
 
   /** A toggle can move later prompts between 前缀 and 每轮; update their badges in place. */
@@ -907,6 +1176,35 @@ export function initPresets({ api, el, toast, guard, saveFile, getChat, isGenera
     renderNav()
     renderMain()
     toast(t`这个对话改用「${view.presetId === BASIC_ID ? t`基础预设` : view.presetId === VN_ID ? t`视觉小说预设` : view.presetName}」。下一轮会重新写入一次缓存。`)
+  }
+
+  /**
+   * 存成快照: the preset shown as it is now, kept as a new preset of the player's own (the built-in ones too),
+   * so two cards can use the same preset set two ways. The server names it when the name is empty or taken.
+   */
+  async function snapshot() {
+    const source = state.detail.builtin && !state.detail.copy ? (state.detail.id === VN_ID ? t`视觉小说预设` : t`基础预设`) : state.detail.name
+    const wanted = await askName({
+      title: t`存成快照`,
+      note: t`给这份快照起个名字。它是一份独立的预设：现在的开关、选项和条目都复制过去，之后各改各的，原来的预设不变。`,
+      value: t`${source} 快照`,
+      ok: t`存成快照`,
+    })
+    if (wanted === null) return
+    const made = await api(`/api/presets/${state.selected || BASIC_ID}/snapshot`, { method: 'POST', body: { name: wanted } })
+    await refreshList()
+    await select(made.id)
+    const said = wanted && made.name !== wanted ? t`已经有预设叫「${wanted}」，快照存成了「${made.name}」` : t`已存成快照「${made.name}」`
+    toast(getChat() ? t`${said}。要让某个对话用它，打开那个对话，在这里点「用于当前对话」。` : said, 6000)
+  }
+
+  /** 改名: the preset's name alone; the chats that use it show the new one. A name in use is refused by the server. */
+  async function rename(typed) {
+    state.detail = await api(`/api/presets/${state.selected}`, { method: 'PUT', body: { name: typed } })
+    onPresetEdited?.(state.selected)
+    await refreshList()
+    renderHead()
+    toast(t`已改名为「${state.detail.name}」`)
   }
 
   async function exportPreset() {

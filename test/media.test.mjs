@@ -69,6 +69,7 @@ async function fakeBackends(t) {
     if (req.url === '/v1/chat/completions') {
       const asked = json.messages.at(-1).content
       if (asked.includes('TASK: list the recurring characters')) {
+        if (asked.includes('INVALID_DRAFT_FIXTURE')) return send(200, { choices: [{ message: { content: 'not JSON' } }] })
         const cast = '[{"name":"林雪","kind":"girl","looks":"short black hair, blue eyes","outfit":"light blue police uniform"},{"name":"主角","kind":"boy","player":true,"looks":"short brown hair"}]'
         return send(200, { model: json.model, choices: [{ message: { content: `好的\n${cast}` } }], usage: { prompt_tokens: 10, completion_tokens: 5 } })
       }
@@ -628,6 +629,22 @@ test('a cast member keeps the voice picked for them; none means the card\'s dial
   assert.equal(cleanRoster([{ name: '长', voice: 'x'.repeat(400) }])[0].voice.length, 250)
 })
 
+test('名册外的人: a voice, 不读 (-) or nothing (the dialogue voice), kept with the card and left alone when not sent', () => {
+  assert.equal(cleanCardMedia({}).otherVoice, '')
+  assert.equal(cleanCardMedia({ otherVoice: ' - ' }).otherVoice, '-')
+  const saved = cleanCardMedia({ voice: 'fish:abc', otherVoice: 'browser:Xiaoxiao' })
+  assert.equal(saved.otherVoice, 'browser:Xiaoxiao')
+  assert.equal(cleanCardMedia({ voice: 'fish:def' }, saved).otherVoice, 'browser:Xiaoxiao')
+  assert.equal(cleanCardMedia({ otherVoice: 'x'.repeat(400) }).otherVoice.length, 250)
+})
+
+test('这张卡本身是谁 is kept with the card: empty (decide), name, none or a cast entry id; anything else is dropped', () => {
+  assert.equal(cleanCardMedia({}).cardSelf, '')
+  for (const ok of ['name', 'none', 'a1b2c3d4e5']) assert.equal(cleanCardMedia({ cardSelf: ok }).cardSelf, ok)
+  assert.equal(cleanCardMedia({ cardSelf: '<b>x</b>' }).cardSelf, '')
+  assert.equal(cleanCardMedia({ voice: 'v' }, cleanCardMedia({ cardSelf: 'none' })).cardSelf, 'none')
+})
+
 test('a newer version of a card takes over the older one\'s picture settings, cast and reference pictures', async t => {
   const { store, card, media } = await setup(t)
   const named = name => normalizeCard({ ...CARD, data: { ...CARD.data, name } })
@@ -731,6 +748,44 @@ test('scenery: no person from the 画风 or the card\'s picture, drawn upright w
   assert.ok(sent[5].inputs.width > sent[5].inputs.height)
   await media.drawScenery({ cardId: card.id, place: '码头', prompt: 'scenery, no humans, a pier at dusk', shape: 'portrait' })
   assert.ok(fake.workflowSent()[5].inputs.width < fake.workflowSent()[5].inputs.height)
+})
+
+test('scenery: no person from NovelAI\'s 画风, an old prompt drawn again, the helper or the workflow\'s own words (用户 2026-12-10)', async t => {
+  const { fake, store, card, media } = await setup(t)
+  assert.equal(sceneryStyle('{{1girl, watercolor}}, soft light'), '{{watercolor}}, soft light', 'a weight stays on what is left')
+  assert.equal(sceneryStyle('(masterpiece, 1girl:1.2), ink'), '(masterpiece:1.2), ink')
+  assert.equal(sceneryStyle('1.5::1girl, solo::, artist:abc, 0.8::flat color::'), 'artist:abc, 0.8::flat color::')
+  assert.equal(sceneryStyle('1girl，looking_at_viewer，水彩, beautiful detailed eyes, long hair'), '水彩')
+  assert.equal(sceneryStyle('水彩，柔和的光'), '水彩，柔和的光', 'nothing to leave out: as it is')
+  // The 画风 of the report: a place drawn with it had someone in it, then stood cut out on white (clean background).
+  assert.equal(
+    sceneryStyle('newest, 2people, (@sapphire \\(nine\\):1.1), glossy skin, silky textured hair, fine hair strands, sharp clean lineart, perfect hands, correct anatomy, natural pose, detailed scene, clean background, no text'),
+    'newest, (@sapphire \\(nine\\):1.1), sharp clean lineart, detailed scene, no text',
+  )
+  assert.equal(sceneryStyle('simple white background, blurry background, ink'), 'blurry background, ink')
+  const own = await store.getCard(card.id)
+  own.media = cleanCardMedia({ style: '1girl, solo, watercolor' })
+  await store.saveCard(own)
+  // NovelAI puts the 画风 first, weighted up: 3.1.0 left the person in it.
+  await store.saveSettings({ media: cleanMedia({ imageBackend: 'novelai', promptStyle: 'tags' }, (await store.getSettings()).media) })
+  await media.setNaiToken(NAI_TOKEN)
+  // 重画: the prompt kept with a picture from before 3.1.0.
+  const again = await media.drawScenery({ cardId: card.id, place: '码头', prompt: '1girl, solo, watercolor, scenery, no humans, a pier at dusk', shape: 'portrait' })
+  const sent = fake.seen.findLast(r => r.url === '/ai/generate-image').json
+  assert.match(sent.input, /^\{\{watercolor\}\}, scenery, no humans, a pier at dusk/)
+  assert.doesNotMatch(sent.input, /1girl|solo/)
+  assert.ok(sent.parameters.height > sent.parameters.width)
+  assert.equal(again.prompt, 'watercolor, scenery, no humans, a pier at dusk', 'kept without them')
+  // A workflow with words of its own beside {{prompt}}.
+  await store.saveSettings({ media: cleanMedia({ imageBackend: 'comfy', promptStyle: 'tags' }, (await store.getSettings()).media) })
+  await media.saveWorkflow({ 5: { class_type: 'EmptyLatentImage', inputs: { width: 832, height: 1216 } }, 6: { class_type: 'CLIPTextEncode', inputs: { text: 'masterpiece, 1girl, {{prompt}}' } }, 7: { class_type: 'CLIPTextEncode', inputs: { text: '{{negative}}' } } })
+  await media.drawScenery({ cardId: card.id, place: '码头', prompt: 'scenery, no humans, a pier at dusk' })
+  assert.equal(fake.workflowSent()[6].inputs.text, 'masterpiece, watercolor, scenery, no humans, a pier at dusk')
+  // An upright one is not asked for as a wide shot (two wide pictures, one above the other).
+  const asked = shape => sceneryPromptRequest({ place: '旧书店', promptStyle: 'tags', shape }).messages[0].content
+  assert.match(asked('portrait'), /one single continuous view/)
+  assert.doesNotMatch(asked('portrait'), /wide establishing shot/)
+  assert.match(asked('landscape'), /wide establishing shot/)
 })
 
 test('reference pictures: someone other than the card\'s character is never drawn from its avatar', async t => {
@@ -1111,14 +1166,15 @@ test('ComfyUI: a LoRA of another family than the model is said so; SDXL text enc
   assert.equal(comfy.seen.filter(r => r.url.startsWith('/view_metadata/loras')).length, 1, 'asked once')
 
   // A picture that waits its turn longer than it may run is still drawn; one that runs too long is given up.
-  const media = createMedia(store, { comfyTimes: { poll: 10, run: 150, queue: 3000 } })
-  state.pendingUntil = Date.now() + 600
-  state.doneAt = Date.now() + 700
+  // The queue is looked at once every four asks: the time to draw leaves room for those four on a busy machine (100 ms did not).
+  const media = createMedia(store, { comfyTimes: { poll: 10, run: 500, queue: 5000 } })
+  state.pendingUntil = Date.now() + 900
+  state.doneAt = Date.now() + 1000
   assert.deepEqual(await media.readImage(chat.id, (await media.generateImage(chat, 'root', 'x')).file), PNG)
   state.pendingUntil = 0
   state.doneAt = Date.now() + 60_000
   await assert.rejects(media.generateImage(chat, 'root', 'x'), /十分钟还没出图/)
-  const short = createMedia(store, { comfyTimes: { poll: 10, run: 100, queue: 300 } })
+  const short = createMedia(store, { comfyTimes: { poll: 10, run: 500, queue: 900 } })
   state.pendingUntil = Date.now() + 60_000
   await assert.rejects(short.generateImage(chat, 'root', 'x'), /一小时还没轮到这张/)
 })
@@ -1380,9 +1436,13 @@ test('an image answer\'s link: a data: URL, or one that redirects on to the pict
 })
 
 test('a stopped ComfyUI or SD WebUI picture is stopped there too', async t => {
-  let running = false
+  let running = false, answer = null
   const comfy = await tinyServer(t, {
-    '/prompt': (req, res) => res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ prompt_id: 'p9' })),
+    '/prompt': (req, res) => {
+      const send = () => res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ prompt_id: 'p9' }))
+      if (answer) answer.push(send)
+      else send()
+    },
     '/history/p9': (req, res) => res.writeHead(200, { 'content-type': 'application/json' }).end('{}'),
     '/queue': (req, res) => res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(running ? { queue_running: [[0, 'p9']], queue_pending: [] } : { queue_running: [[0, 'other']], queue_pending: [[1, 'p9']] })),
     '/interrupt': (req, res) => res.writeHead(200).end(),
@@ -1401,28 +1461,38 @@ test('a stopped ComfyUI or SD WebUI picture is stopped there too', async t => {
   const media = createMedia(store)
   await media.saveWorkflow({ 6: { class_type: 'CLIPTextEncode', inputs: { text: '{{prompt}}' } } })
   const until = async check => {
-    for (let i = 0; i < 100 && !check(); i += 1) await new Promise(resolve => setTimeout(resolve, 20))
+    for (let i = 0; i < 3000 && !check(); i += 1) await new Promise(resolve => setTimeout(resolve, 20))
     assert.ok(check())
   }
-  const stopAfter = async (ms, run) => {
-    const controller = new AbortController()
-    setTimeout(() => controller.abort(), ms)
-    await assert.rejects(run(controller.signal))
+  // Stopped once the backend has got so far, not after so long: how long that takes is up to what else the machine does.
+  const stopAt = async (url, run) => {
+    const controller = new AbortController(), before = comfy.seen.length
+    const stopped = assert.rejects(run(controller.signal))
+    await until(() => comfy.seen.slice(before).some(r => r.url === url))
+    controller.abort()
+    await stopped
   }
 
   // Still waiting in the queue: deleted from it, and someone else's running prompt left alone.
-  await stopAfter(200, signal => media.generateImage(chat, 'root', 'x', signal))
+  await stopAt('/history/p9', signal => media.generateImage(chat, 'root', 'x', signal))
   await until(() => comfy.seen.some(r => r.url === '/queue' && r.json))
   assert.deepEqual(comfy.seen.find(r => r.url === '/queue' && r.json).json, { delete: ['p9'] })
   assert.equal(comfy.seen.some(r => r.url === '/interrupt'), false)
   // Running: interrupted, by its id.
   running = true
-  await stopAfter(200, signal => media.generateImage(chat, 'root', 'x', signal))
+  await stopAt('/history/p9', signal => media.generateImage(chat, 'root', 'x', signal))
   await until(() => comfy.seen.some(r => r.url === '/interrupt'))
   assert.deepEqual(comfy.seen.find(r => r.url === '/interrupt').json, { prompt_id: 'p9' })
+  // Just handed over, and ComfyUI has not said yet which it is: taken back as soon as it does.
+  answer = []
+  const interrupts = () => comfy.seen.filter(r => r.url === '/interrupt').length
+  await stopAt('/prompt', signal => media.generateImage(chat, 'root', 'x', signal))
+  assert.equal(interrupts(), 1)
+  answer.forEach(send => send())
+  await until(() => interrupts() === 2)
 
   await store.saveSettings({ media: cleanMedia({ imageBackend: 'sdwebui' }, (await store.getSettings()).media) })
-  await stopAfter(200, signal => media.generateImage(chat, 'root', 'x', signal))
+  await stopAt('/sdapi/v1/txt2img', signal => media.generateImage(chat, 'root', 'x', signal))
   await until(() => comfy.seen.some(r => r.url === '/sdapi/v1/interrupt'))
 })
 
@@ -1431,7 +1501,8 @@ test('NovelAI through another address: a relay that takes its own requests, with
   await store.saveSettings({ media: cleanMedia({ imageBackend: 'novelai', naiModel: 'nai-diffusion-4-5-full' }, (await store.getSettings()).media) })
   assert.equal(cleanNaiUrl('https://image.novelai.net/'), '', 'the official one is no other address')
   assert.equal(cleanNaiUrl('https://relay.example.com/nai/ai/generate-image'), 'https://relay.example.com/nai', 'without the path the app adds')
-  assert.throws(() => cleanNaiUrl('relay.example.com'), /https:\/\//)
+  assert.equal(cleanNaiUrl('relay.example.com'), 'https://relay.example.com', 'https:// left out is put in')
+  assert.throws(() => cleanNaiUrl('小明'), /https:\/\//)
   assert.deepEqual(await media.setNaiUrl(`${fake.base}/nairelay/`), { hasToken: false, tokenHint: '', url: `${fake.base}/nairelay`, keyed: [] })
   assert.deepEqual(await media.setNaiToken('relay-key-0123456789'), { hasToken: true, tokenHint: '…6789', url: `${fake.base}/nairelay`, keyed: [] })
   const image = await media.generateImage(chat, 'root', '1girl')
@@ -1454,4 +1525,20 @@ test('NovelAI through another address: a relay that takes its own requests, with
   // The token cleared, the address stays; both cleared, nothing is left.
   assert.deepEqual(await media.setNaiToken(''), { hasToken: false, tokenHint: '', url: `${fake.base}/nairelay`, keyed: [] })
   assert.deepEqual(await media.setNaiUrl(''), { hasToken: false, tokenHint: '', url: '', keyed: [] })
+})
+
+test('cast: multiple helper calls reach the last profile and merge repeated names', async t => {
+  const { fake, store, card, media } = await setup(t)
+  const description = Array.from({ length: 18 }, (_, i) => '# ' + (i + 1) + ' 角色' + i + '\nhair: red').join('\n')
+  await store.saveCard({ ...(await store.getCard(card.id)), description })
+  const draft = await media.draftRoster(card.id)
+  const calls = fake.seen.filter(r => r.url === '/v1/chat/completions')
+  assert.equal(calls.length, 2)
+  assert.ok(calls[1].json.messages.at(-1).content.includes('角色17'))
+  assert.equal(draft.partial, false)
+  assert.deepEqual(draft.roster.map(e => e.name), ['林雪', '主角'])
+  await store.saveCard({ ...(await store.getCard(card.id)), description: description + ' INVALID_DRAFT_FIXTURE' })
+  const incomplete = await media.draftRoster(card.id)
+  assert.ok(incomplete.partial)
+  assert.deepEqual(incomplete.roster.map(e => e.name), ['林雪', '主角'])
 })

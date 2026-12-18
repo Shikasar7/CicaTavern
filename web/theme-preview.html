@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="zh-CN" data-look="plain">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>CicaTavern</title>
+  <!-- A theme on a sample page (web/theme-preview.js): the app's own sheets, so what is seen here is what it looks like worn. -->
+  <link rel="stylesheet" href="/fonts/notoserifsc.css">
+  <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/look.css">
+  <link rel="stylesheet" href="/theme-pack.css">
+  <style>
+    .vn .vn-bg.tp-scene { background: radial-gradient(60% 46% at 74% 22%, #fff6dc, transparent 70%), linear-gradient(#8fb4d8 0 34%, #e8c9a4 58%, #6f6a72 59%, #2c2b36 100%); }
+    .tp-figure { position: absolute; left: 50%; bottom: 0; width: min(38%, 330px); height: 82%; transform: translateX(-50%); }
+    .tp-figure svg { width: 100%; height: 100%; }
+    :is(button, a, textarea, select) { pointer-events: none; }
+  </style>
+</head>
+<body>
+  <script type="module">
+    // In the language of the page that shows this one (theme-maker.js says it), its words loaded first, as index.html does.
+    const lang = new URLSearchParams(location.search).get('lang') || 'zh'
+    document.documentElement.dataset.uiLang = lang
+    const words = { en: '/i18n/en.js', 'zh-Hant': '/i18n/zh-hant.js' }[lang]
+    ;(words ? import(words).then(m => { window.cicatavernWords = m.default }) : Promise.resolve()).then(() => import('/theme-preview.js'))
+  </script>
+</body>
+</html>

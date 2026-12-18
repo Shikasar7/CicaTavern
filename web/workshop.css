@@ -133,6 +133,29 @@
 .dialog.ws-choice .ws-choice-list { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; }
 .dialog.ws-choice .ws-block { margin: 8px 0; }
 .dialog.ws-choice .ws-actions { display: flex; justify-content: flex-end; margin-top: 12px; }
+/* 共同更新 (plans/19 第五节): 提交更新, 看改了什么 (body-level windows), and 我的发布's list. */
+.dialog.ws-proposal-submit .ws-field { display: flex; flex-direction: column; gap: 4px; margin: 10px 0 0; font-size: 13.5px; }
+.dialog.ws-proposal-submit .ws-field > span:first-child { color: var(--muted); }
+.dialog.ws-proposal-submit .ws-field input[type="text"], .dialog.ws-proposal-submit .ws-field select, .dialog.ws-proposal-submit textarea { width: 100%; min-width: 0; }
+.dialog.ws-choice textarea { width: 100%; min-width: 0; margin-top: 8px; }
+.dialog.ws-diff-dialog { width: min(860px, calc(100vw - 32px)); }
+.dialog.ws-diff-dialog .ws-diff { max-height: min(62vh, 640px); overflow: auto; }
+.dialog.ws-diff-dialog h3 { margin: 12px 0 6px; font-size: 14px; }
+.ws-diff-rows { margin: 0; padding: 8px 10px; border-radius: 10px; background: var(--surface-2, rgba(127,127,127,.08)); font: 12.5px/1.5 var(--mono, ui-monospace, monospace); white-space: pre-wrap; overflow-wrap: anywhere; }
+.ws-diff-rows .add { display: block; color: var(--good, #2f7d4b); background: color-mix(in srgb, var(--good, #2f7d4b) 10%, transparent); }
+.ws-diff-rows .del { display: block; color: var(--bad); background: color-mix(in srgb, var(--bad) 10%, transparent); }
+.ws-diff-rows .same { display: block; color: var(--muted); }
+.ws-diff-rows .gap { display: block; color: var(--muted); font-style: italic; }
+.workshop-dialog .ws-proposal-list { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+.workshop-dialog .ws-proposal { padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; }
+.workshop-dialog .ws-proposal.waiting { border-color: color-mix(in srgb, var(--bad) 35%, var(--line)); }
+.workshop-dialog .ws-proposal-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.workshop-dialog .ws-proposal-dot { flex: none; width: 9px; height: 9px; border-radius: 999px; background: var(--bad); }
+.workshop-dialog .ws-proposal-note { margin: 6px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.workshop-dialog .ws-proposal-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.workshop-dialog .ws-proposal-switches { margin-top: 12px; }
+.workshop-dialog .ws-proposal-switches .check-row { display: flex; align-items: center; gap: 8px; margin-top: 6px; }
+.workshop-dialog .ws-proposal-why { margin: 0; }
 /* 举报作品: the reasons two to a row, the note full width. */
 .workshop-dialog .ws-fine-row { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
 .workshop-dialog .ws-fine-row .ws-fine { flex: 1; min-width: 0; }
@@ -177,6 +200,15 @@
 .workshop-dialog .ws-form { display: flex; flex-direction: column; gap: 10px; }
 .workshop-dialog .ws-form .row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
 .workshop-dialog .ws-field { display: flex; flex-direction: column; gap: 4px; margin: 0; font-size: 13.5px; }
+/* 贡献者 on the publish page: 名字 · 做了什么 · 工坊短名 · 删, one row a person; on a phone, two lines. */
+.workshop-dialog .ws-credits { display: flex; flex-direction: column; gap: 6px; margin-bottom: 8px; }
+.workshop-dialog .ws-credits:empty { display: none; }
+.workshop-dialog .ws-credit { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr) minmax(0, 1fr) auto; gap: 6px; align-items: center; }
+.workshop-dialog .ws-credit input { min-width: 0; width: 100%; }
+@media (max-width: 560px) {
+  .workshop-dialog .ws-credit { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; }
+  .workshop-dialog .ws-credit input:nth-child(2) { grid-column: 1 / -1; grid-row: 2; }
+}
 .workshop-dialog .ws-field > span:first-child { color: var(--muted); }
 .workshop-dialog .ws-field input, .workshop-dialog .ws-field textarea, .workshop-dialog .ws-form > .row > input { width: 100%; min-width: 0; }
 .workshop-dialog .ws-form > .row > input { flex: 1 1 200px; width: auto; }
@@ -473,6 +505,7 @@
 .workshop-dialog .ws-pick { display: flex; align-items: center; gap: 12px; min-width: 0; padding: 8px 10px 8px 8px; border: 1px solid var(--line-soft); border-radius: 12px; background: var(--surface); }
 .workshop-dialog .ws-pick .ws-mini-body { flex: 1; }
 .workshop-dialog .ws-pick > .btn { flex: none; }
+.workshop-dialog .ws-pick-actions { flex: none; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
 .workshop-dialog .ws-publish-pick > .hint { margin: 12px 2px 0; }
 
 /* 挂到哪些卡上: in the install preview and in its own small window. */
@@ -505,6 +538,7 @@
   .workshop-dialog .ws-kit-actions .btn { flex: 1 1 0; justify-content: center; text-align: center; }
   .workshop-dialog .ws-pick { flex-wrap: wrap; }
   .workshop-dialog .ws-pick > .btn { margin-left: 68px; }
+  .workshop-dialog .ws-pick-actions { flex: 1 1 100%; justify-content: flex-start; margin-left: 68px; }
   .ws-cardlist { grid-template-columns: 1fr; }
 }
 .workshop-dialog .ws-held { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
@@ -831,3 +865,37 @@
   .workshop-dialog .ws-fold-inner { padding: 0 10px; }
   .workshop-dialog .ws-fold .ws-inst-actions .btn { min-height: 34px; }
 }
+
+/* ─── 发布更新 (web/workshop-publish.js showUpdate): one page in place of the five steps ─── */
+/* A long name goes on a second line on a phone: cut, 「0.41」 read 「0.4」. */
+.workshop-dialog.ws-publish .ws-title { white-space: normal; overflow-wrap: anywhere; }
+.workshop-dialog .ws-update { max-width: 720px; margin: 0 auto; }
+.workshop-dialog .ws-update .ws-form > h3, .workshop-dialog .ws-update .ws-form > .hint, .workshop-dialog .ws-update .ws-send-where { margin: 0; }
+.workshop-dialog .ws-update .ws-send-where { margin-bottom: 10px; }
+.workshop-dialog .ws-update .ws-actions { margin-top: 10px; }
+.workshop-dialog .ws-update-head { display: flex; align-items: center; gap: 14px; }
+.workshop-dialog .ws-update-names { min-width: 0; }
+.workshop-dialog .ws-update-names strong { display: block; font-size: 16px; overflow-wrap: anywhere; }
+.workshop-dialog .ws-update-names p { margin: 2px 0 0; overflow-wrap: anywhere; }
+.workshop-dialog .ws-update .ws-update-versions { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; margin-top: 6px; font-size: 14px; }
+.workshop-dialog .ws-update-to { color: var(--accent); overflow-wrap: anywhere; }
+.workshop-dialog .ws-field input.ws-update-version { max-width: 180px; }
+.workshop-dialog .ws-update-look p { margin: 0; font-size: 13.5px; }
+.workshop-dialog .ws-update-look p.bad { color: var(--bad); }
+.workshop-dialog .ws-update-look summary, .workshop-dialog .ws-update-export summary { cursor: pointer; font-size: 13.5px; }
+.workshop-dialog .ws-update-export[open] summary { margin-bottom: 8px; }
+.workshop-dialog .ws-update-kept { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.workshop-dialog .ws-update-kept > div { min-width: 0; }
+.workshop-dialog .ws-update-kept > .btn { flex: none; }
+.workshop-dialog .ws-update-kept h3 { margin: 0 0 4px; font-size: 14.5px; font-weight: 600; color: var(--ink); }
+.workshop-dialog .ws-update-summary { margin: 0; font-size: 13.5px; color: var(--muted); overflow-wrap: anywhere; }
+.workshop-dialog .ws-update .ws-pledge ul { margin-bottom: 8px; }
+.workshop-dialog .ws-update .ws-pledge .check-row, .workshop-dialog .ws-update .ws-pledge-adult .check-row { display: flex; align-items: flex-start; gap: 8px; margin: 6px 0 0; font-size: 13.5px; }
+.workshop-dialog .ws-update .ws-pledge .check-row input, .workshop-dialog .ws-update .ws-pledge-adult .check-row input { flex: none; margin-top: 3px; }
+.workshop-dialog .ws-why { display: flex; flex-direction: column; gap: 4px; margin: 0; font-size: 13.5px; }
+.workshop-dialog .ws-same-old { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin: 8px 0 10px; font-size: 13.5px; }
+.workshop-dialog .ws-same-old .check-row { display: inline-flex; align-items: center; gap: 6px; margin: 0; }
+
+/* 主题 (plans/42): its colours in its 详情. */
+.ws-theme-chips { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0; }
+.ws-theme-chip { padding: 8px 16px; border: 2px solid; border-radius: 10px; font-weight: 600; }

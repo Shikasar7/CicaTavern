@@ -10,6 +10,7 @@ import { hostname } from 'node:os'
 import path from 'node:path'
 import { lockFile, writeJson } from '../store.mjs'
 import { msg } from '../i18n.mjs'
+import { builtinBase, isBuiltinCopy } from '../../web/shared/basic.js'
 import { lanAddresses } from '../access.mjs'
 import { AUTO_KEEP } from '../saves.mjs'
 import { canonical, conflictDetail, mergeChat, mergeParts, mergeSaves, partHash, partHashes, partsOf, rebuild, sha } from './parts.mjs'
@@ -81,7 +82,7 @@ const sameSet = (a, b) => a.length === b.length && a.every(one => b.includes(one
  * @param options.onTrouble(error) - sync cannot be used (its folder cannot be written or read): for the error log.
  * @param options.discoveryPort, options.discoveryTargets, options.clock - tests run two instances on one machine.
  */
-export function createSync(store, { features = {}, isRunning = () => false, version = '0.0.0', workshop = null, globals = null, discoveryPort = DISCOVERY_PORT, discoveryTargets, timers = true, port: fixedPort, clock = Date.now, onTrouble = () => {} } = {}) {
+export function createSync(store, { features = {}, isRunning = () => false, version = '0.0.0', workshop = null, globals = null, discoveryPort = DISCOVERY_PORT, discoveryTargets, timers = true, port: fixedPort, clock = Date.now, openWait = OPEN_WAIT_MS, onTrouble = () => {} } = {}) {
   const root = path.join(store.dirs.root, 'sync')
   const stagingDir = path.join(root, 'staging')
   const owned = async () => (await workshop?.owned()) ?? {}
@@ -299,6 +300,7 @@ export function createSync(store, { features = {}, isRunning = () => false, vers
 
   let pairing = null
   let server = null
+  let incoming = 0
   let responder = null
   let mainPort = 0
 
@@ -626,6 +628,11 @@ export function createSync(store, { features = {}, isRunning = () => false, vers
     const first = fixedPort ?? device.port ?? (mainPort ? mainPort + 7 : 8797)
     for (let port = first; port < first + 10; port++) {
       const candidate = createSyncServer(hooks, { clock })
+      candidate.on('request', (req, res) => {
+        if (req.method !== 'POST') return
+        incoming++
+        res.once('close', () => { incoming-- })
+      })
       const ok = await new Promise(resolve => {
         candidate.once('error', () => resolve(false))
         candidate.listen(port, '0.0.0.0', () => resolve(true))
@@ -756,8 +763,10 @@ export function createSync(store, { features = {}, isRunning = () => false, vers
   let queue = Promise.resolve()
   const running = new Map()
   const state = new Map()
+  let queued = 0
   function oneAtATime(work) {
-    const next = queue.catch(() => {}).then(work)
+    queued++
+    const next = queue.catch(() => {}).then(work).finally(() => { queued-- })
     queue = next.catch(() => {})
     return next
   }
@@ -1212,7 +1221,8 @@ export function createSync(store, { features = {}, isRunning = () => false, vers
     const { type } = parseKey(key)
     const both = Boolean(mine && theirs)
     const hasDoc = !['draft', 'plib', 'look', 'ui'].includes(type)
-    return { canMerge: both && hasDoc, canCopy: both && !['settings', 'ui', 'frame'].includes(type) && (hasDoc || type === 'draft') }
+    // The global scripts and plugins are one document of this device's (a plugin's scripts go by its id): no second one.
+    return { canMerge: both && hasDoc, canCopy: both && !['settings', 'ui', 'frame', 'globals'].includes(type) && (hasDoc || type === 'draft') }
   }
 
   /** A part's path in words a player knows; `value` names an element by its own name or comment. */
@@ -1293,7 +1303,8 @@ export function createSync(store, { features = {}, isRunning = () => false, vers
     if (!item) throw new Error(msg`那边已经删掉了`)
     if (item.fp === mine.fp) return { copied: null }
     // The same id when pressed again after a dropped connection: one copy, not two.
-    const fresh = sha(`${key}|${item.fp}`).slice(0, 16)
+    // A built-in preset's 快照 keeps the start of its id, which says what it copies (web/shared/basic.js builtinBase).
+    const fresh = `${type === 'preset' && isBuiltinCopy(id) ? `${builtinBase(id)}-` : ''}${sha(`${key}|${item.fp}`).slice(0, 16)}`
     const newKey = `${type}:${fresh}`
     const move = rel => (type === 'card' ? rel.replace(`cards/${id}/`, `cards/${fresh}/`)
       : type === 'chat' ? rel.replace(`media/${id}/`, `media/${fresh}/`).replace(`guides/${id}.json`, `guides/${fresh}.json`)
@@ -1524,34 +1535,51 @@ export function createSync(store, { features = {}, isRunning = () => false, vers
     return found.filter(one => one.deviceId !== device.id).map(one => ({ ...one, paired: list.some(peer => peer.id === one.deviceId) }))
   }
 
+  // Local API metadata only. Nothing here is sent to the other device.
+  function pairError(stage, reason, status, message, retryable = false) {
+    return Object.assign(new Error(message), { status, syncFailure: { stage, reason, retryable } })
+  }
+
+  function connectionFailure(stage, error) {
+    if (stage === 'start' && error?.status === 403) return pairError(stage, 'closed', 409, msg`那边没有在等配对：先在那边点「添加设备」拿到配对码`)
+    if (stage === 'start' && error?.status === 409 && error.message === 'busy') return pairError(stage, 'busy', 409, msg`对方正在处理另一台设备的配对。请稍后重新打开「添加设备」。`, true)
+    if (error?.status) return pairError(stage, 'http', 502, msg`对方返回了非预期的 HTTP 状态。请核对同步地址和端口。`)
+    if (error?.code === 'ETIMEDOUT') return pairError(stage, 'timeout', 502, msg`连接超时。请确认两台设备在同一局域网，再核对同步地址。`, true)
+    if (error?.code === 'ECONNREFUSED') return pairError(stage, 'refused', 502, msg`对方拒绝连接。请确认电脑已开启同步，并核对同步端口。`, true)
+    if (error instanceof SyntaxError) return pairError(stage, 'invalid-response', 502, msg`收到了其他服务的回应。请填写同步端口，不是酒馆网页端口。`)
+    return pairError(stage, 'unreachable', 502, stage === 'start' ? msg`开始配对时连接中断。请在对方重新打开「添加设备」。` : msg`连不上这个地址：看看地址对不对、那边是不是开着「让别的设备连过来同步」`, true)
+  }
+
   const burned = new Map() // a code used here → when
   /** Pair with the device at host:port, with the code its screen shows. */
   async function pair({ host, port, code }) {
     await loadDevice()
     const address = { host: String(host ?? '').trim().replace(/^\[|\]$/g, ''), port: Number(port) }
-    if (!address.host || !Number.isInteger(address.port) || address.port <= 0 || address.port > 65535) throw Object.assign(new Error(msg`地址不对，要写成 192.168.1.20:8797 这样`), { status: 400 })
-    if (!/^\d{6}$/.test(String(code ?? '').trim())) throw Object.assign(new Error(msg`配对码是 6 位数字`), { status: 400 })
+    if (!address.host || !Number.isInteger(address.port) || address.port <= 0 || address.port > 65535) throw pairError('input', 'address', 400, msg`地址不对，要写成 192.168.1.20:8797 这样`)
+    if (!/^\d{6}$/.test(String(code ?? '').trim())) throw pairError('input', 'code', 400, msg`配对码是 6 位数字`)
     let who
     try {
       who = await hello(address)
-    } catch {
-      throw Object.assign(new Error(msg`连不上这个地址：看看地址对不对、那边是不是开着「让别的设备连过来同步」`), { status: 502 })
+    } catch (error) {
+      throw connectionFailure('hello', error)
     }
-    if (who.app !== 'cicatavern-sync') throw Object.assign(new Error(msg`那个地址上不是 CicaTavern 的同步端口`), { status: 502 })
-    if (who.proto !== PROTO) throw Object.assign(new Error(msg`那边的 CicaTavern 版本和这台不一样，先把两台都更新到最新版`), { status: 409 })
-    if (who.deviceId === device.id) throw Object.assign(new Error(msg`这是这台设备自己`), { status: 400 })
-    if (!who.pairing) throw Object.assign(new Error(msg`那边没有在等配对：先在那边点「添加设备」拿到配对码`), { status: 409 })
+    if (!who || typeof who !== 'object' || Array.isArray(who)) throw connectionFailure('hello', new SyntaxError())
+    if (who.app !== 'cicatavern-sync') throw pairError('hello', 'wrong-service', 502, msg`那个地址上不是 CicaTavern 的同步端口`)
+    if (who.proto !== PROTO) throw pairError('hello', 'version', 409, msg`那边的 CicaTavern 版本和这台不一样，先把两台都更新到最新版`)
+    if (who.deviceId === device.id) throw pairError('hello', 'self', 400, msg`这是这台设备自己`)
+    if (!who.pairing) throw pairError('hello', 'closed', 409, msg`那边没有在等配对：先在那边点「添加设备」拿到配对码`)
     // A code used here once may be partly known to whoever answered: never typed into another try.
     const pin = String(code).trim()
     for (const [one, at] of burned) if (Date.now() - at > BURNED_MS) burned.delete(one)
-    if (burned.has(pin)) throw Object.assign(new Error(msg`这个配对码已经作废了：在那边重新点「添加设备」，用新的配对码`), { status: 409 })
+    if (burned.has(pin)) throw pairError('start', 'used', 409, msg`这个配对码已经作废了：在那边重新点「添加设备」，用新的配对码`)
     const mine = newKeyPair()
     const myPort = device.serve && server ? server.address().port : 0
     let started
     try {
       started = await postJson(address, '/sync/v1/pair/start', { proto: PROTO, deviceId: device.id, name: device.name, pub: mine.pub, port: myPort })
-    } catch {
-      throw Object.assign(new Error(msg`那边没有在等配对：先在那边点「添加设备」拿到配对码`), { status: 409 })
+      if (!started || !started.pairId || !isDeviceId(started.deviceId) || typeof started.pub !== 'string') throw new SyntaxError()
+    } catch (error) {
+      throw connectionFailure('start', error)
     }
     burned.set(pin, Date.now())
     let secret
@@ -1569,7 +1597,7 @@ export function createSync(store, { features = {}, isRunning = () => false, vers
       const finished = await postJson(address, '/sync/v1/pair/finish', { pairId, proof: pairProof(secret, 'client', transcript) })
       if (!sameProof(finished.proof, pairProof(secret, 'hub', transcript))) throw new Error('wrong answer')
     } catch {
-      throw Object.assign(new Error(msg`没配对上：配对码不对，或者中途断了。为了安全，这个配对码已经作废，在那边重新点「添加设备」，用新的配对码`), { status: 403 })
+      throw pairError('confirm', 'unconfirmed', 403, msg`没配对上：配对码不对，或者中途断了。为了安全，这个配对码已经作废，在那边重新点「添加设备」，用新的配对码`)
     }
     const list = await loadPeers()
     const peer = { id: started.deviceId, name: started.name || who.name || msg`新设备`, key: pairKey(secret), host: address.host, port: address.port, serves: true, include: [...DEFAULT_KINDS], cards: null, auto: true, pairedAt: new Date().toISOString() }
@@ -1634,7 +1662,7 @@ export function createSync(store, { features = {}, isRunning = () => false, vers
         if (done?.pulled || done?.merged) updated = true
       }
     })()
-    await Promise.race([work, new Promise(resolve => setTimeout(resolve, OPEN_WAIT_MS))])
+    await Promise.race([work, new Promise(resolve => setTimeout(resolve, openWait))])
     return { updated }
   }
 
@@ -1685,6 +1713,7 @@ export function createSync(store, { features = {}, isRunning = () => false, vers
     syncNow: id => syncWith(id, { reason: 'manual' }),
     syncAll, conflictView, resolve, resolveAll, confirmDeletes, decideSame, chatOpened,
     history, undo, restore, trash: () => applier.trash(), totalPending,
+    busy: () => Boolean(queued || incoming || writing || (pairingOpen() && pairing.session?.begun)),
     serverPort: () => server?.address()?.port ?? null,
   }
 }

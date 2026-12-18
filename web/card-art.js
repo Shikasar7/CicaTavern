@@ -2,24 +2,27 @@
 // ones 配图与朗读 and 视觉小说 already keep for the card: each character's 立绘 and 表情 (or 人设图), the 场景 by
 // place, the card's picture, and the one picked for the cover in 修改角色卡. Nothing is drawn here; a card with none
 // of them shows none. The rest of what a bar draws from is here too: a face for each person it names, the picture of the
-// card's map (the 场景 called 地图), and from the card's 游戏规则 what beats what and each companion's 形态.
+// card's map (the 场景 picked for it, else the one called 地图), and from the card's 游戏规则 what beats what and each companion's 形态.
 import { t } from '/i18n.js'
 import { sameName } from '/shared/status.js'
+import { mapScene } from '/shared/status-map.js'
 import { formIndex } from '/status.js'
 import { faceOf } from '/shared/stage.js'
-import { latestPlace, matchScene, sceneTime, speakerNames } from '/shared/vn.js'
+import { joinTwins, latestPlace, matchScene, sceneTime, speakerNames } from '/shared/vn.js'
 import { moodIn } from '/shared/stickers.js'
 import { moodPath } from '/shared/cover.js'
 import { getPath, unwrap } from '/shared/vars.js'
 
-// A word for the player in a card's variables, and what the 场景 that is the card's map is called.
+// A word for the player in a card's variables.
 const PLAYER_WORD = /^(?:你|玩家|主角|我|you|player|protagonist|<user>|\{\{user\}\})$/i
-const MAP_NAME = /^(?:地图|世界地图|全图|大地图|map|world ?map)$/i
 
 const namesOf = entry => [entry.name, ...String(entry.aliases ?? '').split(/[,，、/|]/)].map(name => name.trim().toLowerCase()).filter(Boolean)
 
-/** @param deps - { api, onLoaded(cardId): what is known of a card's pictures has changed } */
-export function initCardArt({ api, onLoaded }) {
+/**
+ * @param deps - { api, onLoaded(cardId): what is known of a card's pictures has changed, sexIn(chat, name): what the
+ *   chat's variables say someone drawn both ways is (江离 / 江离·男) }
+ */
+export function initCardArt({ api, onLoaded, sexIn }) {
   // cardId → { data: { roster, sprites, expressions, scenes } or null, asking, stale }
   const kept = new Map()
 
@@ -34,7 +37,7 @@ export function initCardArt({ api, onLoaded }) {
     ])
     // 定制外观的图: { '--pic-…': address }, what web/status.js wear() fills the look's variables with.
     const lookPictures = Object.fromEntries((look?.pictures ?? []).map(item => [item.token, item.url]))
-    return { roster: media?.roster ?? [], sprites: drawn?.sprites ?? {}, expressions: drawn?.expressions ?? {}, scenes: places?.scenes ?? [], lookPictures, stickers: stickers?.packs ?? {} }
+    return { roster: media?.roster ?? [], self: media?.cardSelf ?? '', sprites: drawn?.sprites ?? {}, expressions: drawn?.expressions ?? {}, scenes: places?.scenes ?? [], lookPictures, stickers: stickers?.packs ?? {} }
   }
 
   /**
@@ -72,6 +75,16 @@ export function initCardArt({ api, onLoaded }) {
     return card.hasAvatar ? { src: `/api/cards/${card.id}/avatar`, zoom: false } : null
   }
 
+  /**
+   * The 角色名册 entry drawn for `entry` in this chat: 「江离·男」 for 江离 where the chat's variables say he is a man and
+   * the cast has him drawn that way too (the name, its variables and its moods stay 江离's); else `entry` itself.
+   */
+  function drawnAs(data, chat, entry) {
+    if (!entry || entry.player || !entry.name || !sexIn) return entry
+    const sex = sexIn(chat, entry.name)
+    return (sex && data.roster.find(one => !one.player && one.name === `${entry.name}·${sex}`)) || entry
+  }
+
   /** Who a bar is about: the first of its groups that is someone in 角色名册 (not the player), else the first one there. */
   function leadOf(data, spec) {
     const cast = data.roster.filter(entry => !entry.player)
@@ -107,15 +120,15 @@ export function initCardArt({ api, onLoaded }) {
    * What a bar draws from besides the pictures on top of it (web/status.js): a face for a name, the map, the types
    * and the chains of 形态. `book`: the card's 游戏规则, when they are on.
    */
-  function extras(card, data, chat, book) {
+  function extras(card, data, chat, book, spec = null) {
     const userName = String(chat?.userName ?? '').trim().toLowerCase()
     const entryOf = name => {
       const wanted = String(name).trim().toLowerCase()
       if (!wanted) return null
-      return data.roster.find(entry => namesOf(entry).includes(wanted))
+      return drawnAs(data, chat, data.roster.find(entry => namesOf(entry).includes(wanted))
         ?? (PLAYER_WORD.test(wanted) || wanted === userName ? data.roster.find(entry => entry.player) : null)
         ?? data.roster.find(entry => namesOf(entry).some(known => known.length > 1 && wanted.length > 1 && (wanted.includes(known) || known.includes(wanted))))
-        ?? null
+        ?? null)
     }
     const pictured = entry => {
       if (!entry) return null
@@ -137,7 +150,7 @@ export function initCardArt({ api, onLoaded }) {
         || pictured(entryOf(name)) || bestiary(name)
         || (grown ? pictured(entryOf(grown.owner)) || bestiary(grown.owner) : null)
     }
-    const map = data.scenes.find(scene => scene.file && MAP_NAME.test(String(scene.name ?? '').trim()))
+    const map = mapScene(data.scenes, spec?.map)
     const beats = book?.types && Object.keys(book.types).length > 1 ? book.types : null
     const typeOf = name => {
       const grown = chainOf(book, name)
@@ -161,11 +174,11 @@ export function initCardArt({ api, onLoaded }) {
     if (!card?.id || !spec) return null
     const data = of(card.id)
     if (!data) return null
-    const more = extras(card, data, chat, book)
+    const more = extras(card, data, chat, book, spec)
     if (!spec.portrait && !spec.scene) return more
     const lead = spec.portrait ? leadOf(data, spec) : null
     const mood = lead ? unwrap(getPath(node?.state ?? {}, moodPath(spec, lead.name))) : ''
-    const portrait = spec.portrait ? pictureOf(card, data, lead, typeof mood === 'string' ? faceOf(mood) : null) : null
+    const portrait = spec.portrait ? pictureOf(card, data, drawnAs(data, chat, lead), typeof mood === 'string' ? faceOf(mood) : null) : null
     const scene = spec.scene ? sceneAt(card, data, chat, node) : null
     if (!portrait && !scene) return more
     return { ...more, portrait: portrait?.src ?? '', zoom: portrait?.zoom === true, scene: scene?.src ?? '', name: portrait ? lead?.name ?? card.name ?? '' : '', place: scene?.place ?? '' }
@@ -181,7 +194,7 @@ export function initCardArt({ api, onLoaded }) {
     if (!data) return own ? { backdrop: own.src, soft: false, portrait: '', zoom: false } : card?.hasAvatar ? { backdrop: `/api/cards/${card.id}/avatar`, soft: true, portrait: '', zoom: false } : null
     const scene = own ?? sceneAt(card, data, chat, null) ?? (data.scenes.find(one => one.file) ? { src: `/api/scenes/${card.id}/${data.scenes.find(one => one.file).file}` } : null)
     const lead = data.roster.find(entry => !entry.player) ?? null
-    const portrait = card.cover?.figure === false ? null : pictureOf(card, data, lead, null)
+    const portrait = card.cover?.figure === false ? null : pictureOf(card, data, drawnAs(data, chat, lead), null)
     const avatar = card.hasAvatar ? `/api/cards/${card.id}/avatar` : ''
     const look = Object.keys(data.lookPictures ?? {}).length ? { lookPictures: data.lookPictures } : {}
     if (!scene && !portrait) return look.lookPictures ? { backdrop: '', soft: false, portrait: '', zoom: false, ...look } : null
@@ -203,7 +216,7 @@ export function initCardArt({ api, onLoaded }) {
   function cast(card, chat) {
     const data = card?.id ? of(card.id) : null
     if (!data) return null
-    const names = speakerNames({ char: chat?.names?.char || card.name || '', user: chat?.names?.user ?? '', roster: data.roster })
+    const names = joinTwins(speakerNames({ char: chat?.names?.char || card.name || '', user: chat?.names?.user ?? '', roster: data.roster, self: data.self }), name => sexIn?.(chat, name))
     const picture = (id, name) => {
       const entry = id ? data.roster.find(one => one.id === id) : null
       const file = entry ? data.sprites[entry.id]?.file : ''

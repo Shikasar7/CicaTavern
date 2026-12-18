@@ -320,11 +320,20 @@ test('zip64 throughout reads back, here and in its sizes', async t => {
 
 test('3.0.0\'s own data goes and comes back: the frames\' saves, 我的配色 with its picture, 外观库 with its folders, 我的题材包 (the release check on 7dbcef5)', async t => {
   const frameFile = 'a'.repeat(40) + '.json'
+  const { createFrameStorage } = await import('../server/frame-storage.mjs')
   const from = await start(t, async root => {
+    const frames = createFrameStorage(path.join(root, 'frame-storage'))
+    await frames.plugin('p', null, { op: 'grant', expanded: true }, { admin: true })
+    await frames.plugin('p', 'chat', { op: 'write', entries: [['k', 'value']] })
+    // The chat those rows are of (a plugin's batches come back only for chats that are there: the test below).
+    await put(root, 'cards/card1/card.json', CARD('card1'))
+    await put(root, 'chats/chat.json', { id: 'chat', cardId: 'card1', title: '第一夜', updatedAt: '2026-11-02T00:00:00.000Z', nodes: { root: { id: 'root', parent: null, role: 'system' } } })
     await put(root, 'frame-storage/' + frameFile, { owner: 'card1', data: { save: '第三关' } })
     await put(root, 'palettes.json', [{ id: 'pal1', name: '旧书店', light: {}, dark: {}, backdrop: 'palette-abc123.png', backdropOpacity: 0.5, createdAt: '2026-12-01T00:00:00.000Z' }])
     await mkdir(path.join(root, 'ui'), { recursive: true })
     await writeFile(path.join(root, 'ui', 'palette-abc123.png'), Buffer.from('png'))
+    await put(root, 'themes.json', [{ id: 'th1', name: '落霞', vn: { base: 'ink', box: { fill: '#241a16', ink: '#f7ecdc', frame: { picture: 'theme-abc123def456.png' } } }, stamp: 's', createdAt: '2026-12-01T00:00:00.000Z' }])
+    await writeFile(path.join(root, 'ui', 'theme-abc123def456.png'), Buffer.from('png'))
     await put(root, 'looks.json', [{ id: 'look1', name: '借书卡', skin: { css: '' }, decor: {}, previews: [], createdAt: '2026-12-01T00:00:00.000Z' }])
     await mkdir(path.join(root, 'looks', 'look1'), { recursive: true })
     await writeFile(path.join(root, 'looks', 'look1', 'decor-corner.png'), Buffer.from('decor'))
@@ -334,19 +343,74 @@ test('3.0.0\'s own data goes and comes back: the frames\' saves, 我的配色 wi
   const to = await start(t, async root => {
     await put(root, 'palettes.json', [{ id: 'mine', name: '我的', light: {}, dark: {}, backdrop: '', createdAt: '2026-12-02T00:00:00.000Z' }])
   })
-  const zip = await from.exported(['cards', 'lists', 'settings'])
-  const { report } = await to.imported(zip, ['cards', 'lists', 'settings'])
+  const zip = await from.exported(['cards', 'chats', 'lists', 'settings'])
+  const { report } = await to.imported(zip, ['cards', 'chats', 'lists', 'settings'])
   assert.deepEqual(report.failed, [])
   const root = to.dataRoot
+  const restored = createFrameStorage(path.join(root, 'frame-storage'))
+  assert.deepEqual((await restored.plugin('p', 'chat', { op: 'read' })).entries, [['k', 'value']])
+  assert.equal((await restored.plugin('p', 'chat', { op: 'usage' })).expanded, false)
   assert.deepEqual((await read(root, 'frame-storage/' + frameFile)).data, { save: '第三关' })
   assert.deepEqual((await read(root, 'palettes.json')).map(one => one.id).sort(), ['mine', 'pal1'])
   assert.ok(await has(root, 'ui/palette-abc123.png'))
+  assert.deepEqual((await read(root, 'themes.json')).map(one => one.id), ['th1'])
+  assert.ok(await has(root, 'ui/theme-abc123def456.png'))
   assert.deepEqual((await read(root, 'looks.json')).map(one => one.id), ['look1'])
   assert.ok(await has(root, 'looks/look1/decor-corner.png'))
   assert.deepEqual((await read(root, 'genre-packs.json')).map(one => one.name), ['修仙'])
-  assert.deepEqual([report.added.frameStorage, report.added.palettes, report.added.looks, report.added.genrePacks], [1, 1, 1, 1])
+  assert.deepEqual([report.added.frameStorage, report.added.palettes, report.added.themes, report.added.looks, report.added.genrePacks], [2, 1, 1, 1, 1])
   // Again, keeping what is here: nothing doubled.
-  const again = (await to.imported(zip, ['cards', 'lists', 'settings'])).report
-  assert.deepEqual([again.kept.frameStorage, again.kept.palettes, again.kept.looks, again.kept.genrePacks], [1, 1, 1, 1])
+  const again = (await to.imported(zip, ['cards', 'chats', 'lists', 'settings'])).report
+  assert.deepEqual([again.kept.frameStorage, again.kept.palettes, again.kept.themes, again.kept.looks, again.kept.genrePacks], [2, 1, 1, 1, 1])
   assert.equal((await read(root, 'palettes.json')).length, 2)
+})
+
+// The review of b33e044 (2026-12-14): a plugin's batches came back whole, rows of chats that did not come (their card
+// on neither side, 对话 not ticked) with them: counted against the plugin's room for good, with no chat to delete to let
+// go of them. Only the rows of chats the device has once the import is done are kept.
+test('a plugin\'s batches come back only for the chats that are there after the import', async t => {
+  const { createFrameStorage } = await import('../server/frame-storage.mjs')
+  const rowsOf = async root => (await createFrameStorage(path.join(root, 'frame-storage')).plugin('p', null, { op: 'export' }, { admin: true })).rows
+  const CHAT = (id, cardId) => ({ id, cardId, title: id, updatedAt: '2026-11-02T00:00:00.000Z', nodes: { root: { id: 'root', parent: null, role: 'system' } } })
+  const from = await start(t, async root => {
+    await put(root, 'cards/card1/card.json', CARD('card1'))
+    await put(root, 'chats/chat1.json', CHAT('chat1', 'card1'))
+    // Its card is on neither side: the chat is left out, and its rows with it.
+    await put(root, 'chats/orphan.json', CHAT('orphan', 'nocard'))
+    const frames = createFrameStorage(path.join(root, 'frame-storage'))
+    // 'ghost': a chat that is not on the first device either. 'local1': one only the second device has.
+    for (const chat of ['chat1', 'orphan', 'ghost', 'local1']) await frames.plugin('p', chat, { op: 'write', entries: [['k', chat]] })
+  })
+  const zip = await from.exported(['cards', 'chats'])
+  // The chats come in the same import as the batches: theirs are kept.
+  const fresh = await start(t)
+  const first = (await fresh.imported(zip, ['cards', 'chats'])).report
+  assert.deepEqual(first.failed, [])
+  assert.deepEqual(await rowsOf(fresh.dataRoot), [['chat1', 'k', 'chat1']])
+  assert.equal(first.added.frameStorage, 1)
+  // 对话 not ticked: only the rows of chats the device has itself.
+  const own = await start(t, async root => {
+    await put(root, 'cards/card9/card.json', CARD('card9'))
+    await put(root, 'chats/local1.json', CHAT('local1', 'card9'))
+  })
+  assert.deepEqual((await own.imported(zip, ['cards'])).report.failed, [])
+  assert.deepEqual(await rowsOf(own.dataRoot), [['local1', 'k', 'local1']])
+  // Replacing: the plugin's batches here are replaced by the zip's, again only for chats that are there.
+  await createFrameStorage(path.join(own.dataRoot, 'frame-storage')).plugin('p', 'local1', { op: 'write', entries: [['mine', '1']] })
+  assert.deepEqual((await own.imported(zip, ['cards', 'chats'], 'replace')).report.failed, [])
+  assert.deepEqual((await rowsOf(own.dataRoot)).sort(), [['chat1', 'k', 'chat1'], ['local1', 'k', 'local1']])
+})
+
+// 插件文件的最低应用版本 (plans/55 第二节): a plugin's requires.app goes with the backup and comes back with it.
+test('a plugin\'s requires.app goes with a backup and comes back', async t => {
+  const plugin = { format: 'cicatavern-plugin', version: 1, name: '天气', about: '', requires: { app: '3.1.0' }, scripts: [{ type: 'script', enabled: true, name: '报天气', id: 'a', content: "toastr.info('晴')", info: '', button: { enabled: true, buttons: [] }, data: {} }] }
+  const from = await start(t)
+  const sent = await from.call('/api/plugins/import', { method: 'POST', body: { filename: 'weather.json', data: Buffer.from(JSON.stringify(plugin)).toString('base64') } })
+  assert.equal(sent.status, 200, JSON.stringify(sent.body))
+  const to = await start(t)
+  const { report } = await to.imported(await from.exported(['presets']), ['presets'])
+  assert.deepEqual(report.failed, [])
+  const [back] = (await to.call('/api/plugins')).body
+  assert.deepEqual(back.requires, { app: '3.1.0' })
+  assert.deepEqual((await to.call(`/api/plugins/${back.id}/file`)).body.requires, { app: '3.1.0' })
 })

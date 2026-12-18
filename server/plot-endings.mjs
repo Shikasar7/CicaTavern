@@ -16,6 +16,13 @@ export async function readEndings(store, cardId) {
 
 const queues = new Map()
 
+/** Whether `scene` would be new to the collection, nothing written: asked before the chat is saved, noted after it. */
+export async function isNewEnding(store, cardId, plotId, scene) {
+  if (!ID.test(String(cardId)) || !ID.test(String(plotId)) || !scene?.ending) return false
+  await queues.get(cardId)
+  return !(await readEndings(store, cardId))[plotId]?.[scene.id]
+}
+
 /**
  * An ending reached: `scene` of plot `plotId` (the chat's copy keeps the card plot's id). The first time stays.
  * → whether it was new.

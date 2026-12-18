@@ -21,11 +21,13 @@ import { existsSync } from 'node:fs'
 import path from 'node:path'
 import { parseCardFile } from '../server/cards.mjs'
 import { estimateTokens } from '../server/context.mjs'
-import { cleanPluginFile, scanPlugin } from '../server/plugins.mjs'
+import { cleanPluginFile, newestVersion, pluginNeedsApp, scanPlugin, pluginCapacity } from '../server/plugins.mjs'
 import { scanCard, scanPromptCode } from '../server/workshop/scan.mjs'
 import { cardFileOfPack, packCodeRaw } from '../server/workshop/publish.mjs'
 import { modAsCard, modOfZip, modSummary } from '../server/workshop/mods.mjs'
 import { authorSigned, defaultZone, FORMAT, FORMAT_VERSION, isOfficial, keyPrint, maxFileOf, newKeyPair, scriptSigns, sha256, signHeader, VALID_DAYS, zoneMatchesRating } from '../server/workshop/format.mjs'
+import { cleanThemeFile } from '../server/themes.mjs'
+import { themeSwatch } from '../web/shared/theme-pack.js'
 import { msg } from '../server/i18n.mjs'
 import { runAsCommand } from './run-as-command.mjs'
 
@@ -73,12 +75,15 @@ function surveyPack(type, bytes) {
   if (type === 'preset') contains.prompts = Array.isArray(json.prompts) ? json.prompts.length : 0
   // A 配色: a few colours to show in the list, and whether it brings a picture.
   if (type === 'palette' && json.backdrop) contains.pictures = 1
+  if (type === 'theme' && Object.keys(json.pictures ?? {}).length) contains.pictures = Object.keys(json.pictures).length
   if (type === 'look') contains.pictures = Object.keys(json.pictures ?? {}).length
   const swatch = type === 'palette' ? Object.fromEntries(['light', 'dark'].map(mode => [mode, Object.fromEntries(['bg', 'surface', 'ink', 'muted', 'accent', 'lamp'].map(key => [key, json[mode]?.[key]]))])) : null
   const text = type === 'worldbook' ? Object.values(json.entries ?? {}).map(entry => entry.content ?? '').join('\n') : type === 'style' ? json.content ?? json.text ?? '' : ''
   return {
     contains,
     ...(swatch ? { swatch } : {}),
+    // A 主题: which parts it dresses and a few of its colours.
+    ...(type === 'theme' ? { theme: themeSwatch(cleanThemeFile(json)) } : {}),
     tokens: { constant: 0, total: estimateTokens(text) },
     features: {},
     scripts: signs.helper + signs.html ? { count: signs.helper + signs.html, server: 0, page: signs.helper + signs.html, uses: [], hosts: [], remote: false, sha256: '', read: false } : null,
@@ -99,12 +104,15 @@ export function readPluginFile(bytes) {
 }
 
 function surveyPlugin(bytes) {
-  const scanned = scanPlugin(readPluginFile(bytes))
+  const plugin = readPluginFile(bytes)
+  const scanned = scanPlugin(plugin)
   return {
     contains: {},
     tokens: { constant: 0, total: 0 },
-    features: {},
+    features: pluginCapacity(plugin).extended ? { pluginCapacityV2: 'required' } : {},
     scripts: scanned ? { ...scanned, why: {}, read: false } : null,
+    // The oldest app it works in: its file's requires.app and what its abilities need (plans/55 第二节).
+    app: pluginNeedsApp(plugin, scanned?.uses ?? []).app,
   }
 }
 
@@ -193,8 +201,10 @@ export function buildSource({ items, revoked = [], privateKeyPem, serial = 1, id
       older: olderFiles,
       contains: survey.contains,
       ...(survey.swatch ? { swatch: survey.swatch } : {}),
+      ...(survey.theme ? { theme: survey.theme } : {}),
       tokens: survey.tokens,
-      requires: { app: meta.requires?.app ?? '', features: { ...survey.features, ...(meta.requires?.features ?? {}) }, items: meta.requires?.items ?? [] },
+      // The newest of what the author listed and what the file needs: a lower one never covers a higher (plans/55).
+      requires: { app: newestVersion([meta.requires?.app ?? '', survey.app ?? '']), features: { ...survey.features, ...meta.requires?.features, ...(survey.features.pluginCapacityV2 ? { pluginCapacityV2: 'required' } : {}) }, items: meta.requires?.items ?? [] },
       scripts: survey.scripts ? { ...survey.scripts, ...(meta.scripts ?? {}) } : null,
       review: { at: now.toISOString(), fileSha256: file.sha256 },
       ...signedBy,

@@ -7,6 +7,7 @@ import { cleanChoiceNames, editPreset, expandMacros, exportPreset, importOwnPres
 // The tests below look at 放进前缀 (the placement before imports defaulted to 同酒馆) unless they pick another.
 const inPrefix = (...args) => ({ ...normalizePreset(...args), postMode: 'prefix' })
 import { buildChatPrompt, buildTurnPrompt, everyTurnReminder } from '../server/prompt.mjs'
+import { thPreset } from '../server/preset-scripts.mjs'
 
 const CARD = {
   name: '小雨', description: '一个爱下雨天的姑娘。', personality: '安静', scenario: '雨夜的书店', mesExample: '<START>\n{{char}}：你好',
@@ -73,10 +74,34 @@ test('用户 / AI 助手 entries before the history become the lead messages; af
   assert.equal(prefix.text, '你是小雨的叙述者。')
   assert.deepEqual(prefix.lead, [{ role: 'user', content: '照规范写给旅人看。' }, { role: 'assistant', content: '明白。' }])
   const tail = renderPresetTailParts(preset, { card: CARD, persona: PERSONA, names: NAMES, vars: prefix.vars, input: '你好' })
-  const parts = { text: '正文后写选项。\n\n（短一点）', system: '正文后写选项。', user: '（短一点）' }
+  const parts = { text: '正文后写选项。\n\n（短一点）', system: '正文后写选项。', user: '（短一点）', messages: [{ role: 'system', text: '正文后写选项。' }, { role: 'user', text: '（短一点）' }] }
   // Its last entry is a 用户 one: nothing to send as the reply's start.
   assert.deepEqual(tail, { ...parts, prefill: '', rest: parts, deep: [], globals: {} })
   assert.equal(renderPresetTail(preset, { card: CARD, persona: PERSONA, names: NAMES, input: '你好' }), tail.text)
+})
+
+test('同酒馆: the after-history entries by role in order, a run of one role in one message, a last AI 助手 one the 预填', () => {
+  const preset = normalizePreset({
+    prompts: [
+      { identifier: 'main', content: '写' },
+      { identifier: 'chatHistory', marker: true },
+      { identifier: 'cot', role: 'user', content: '思维链要求' },
+      { identifier: 'cot2', role: 'user', content: '步骤二' },
+      { identifier: 'yes', role: 'assistant', content: '我会照做' },
+      { identifier: 'rule', role: 'system', content: '守规则' },
+      { identifier: 'go', role: 'user', content: '先思考' },
+      { identifier: 'think', role: 'assistant', content: '<think>' },
+    ],
+  })
+  const tail = renderPresetTailParts(preset, { card: CARD, persona: PERSONA, names: NAMES, input: '你好' })
+  assert.deepEqual(tail.rest.messages, [
+    { role: 'user', text: '思维链要求\n\n步骤二' },
+    { role: 'assistant', text: '我会照做' },
+    { role: 'system', text: '守规则' },
+    { role: 'user', text: '先思考' },
+  ])
+  assert.equal(tail.prefill, '<think>')
+  assert.equal(tail.messages.at(-1).role, 'assistant', 'whole, the 预填 last')
 })
 
 test('系统 entries and the card after the first 用户 / AI 助手 one stay where they sit, in a user message among the lead, as SillyTavern sends them', () => {
@@ -347,4 +372,34 @@ test('选项的标签名或类名: kept on the preset as names, from a text or a
   assert.deepEqual(presetDetail(preset).choiceNames, ['抉择', 'choice-item'], 'other edits leave them')
   editPreset(preset, { choiceNames: [] })
   assert.deepEqual(presetDetail(preset).choiceNames, [])
+})
+
+test('思考: a preset’s show_thoughts is kept to be said, its reasoning_effort as a 努力程度 the window can change; what is not known, not kept', () => {
+  const base = { prompts: [{ identifier: 'main', content: '写' }, { identifier: 'chatHistory', marker: true }] }
+  const asks = normalizePreset({ ...base, show_thoughts: true, reasoning_effort: 'low' })
+  assert.equal(asks.showThoughts, true)
+  assert.equal(asks.effort, 'low')
+  assert.equal(presetDetail(asks).effort, 'low')
+  assert.equal(presetDetail(asks).showThoughts, true)
+  assert.equal(normalizePreset({ ...base, reasoning_effort: 'maximum' }).effort, 'max', 'SillyTavern’s 最高')
+  assert.equal(normalizePreset({ ...base, reasoning_effort: 'min' }).effort, 'low', 'its 最低')
+  for (const value of ['auto', 'whatever', 3, null]) assert.equal(normalizePreset({ ...base, reasoning_effort: value }).effort, undefined, String(value))
+  const plain = normalizePreset({ ...base, show_thoughts: false })
+  assert.equal(plain.showThoughts, undefined)
+  assert.deepEqual([presetDetail(plain).showThoughts, presetDetail(plain).effort], [false, ''])
+  // A script's getPreset reads the preset's own (its reasoning_effort, request_thoughts), not a fixed 'auto'.
+  assert.deepEqual([thPreset(asks).settings.reasoning_effort, thPreset(asks).settings.request_thoughts], ['low', true])
+  assert.deepEqual([thPreset(plain).settings.reasoning_effort, thPreset(plain).settings.request_thoughts], ['auto', false])
+  // Changed in the preset window: a level, or '' for the settings'.
+  editPreset(asks, { effort: 'high' })
+  assert.equal(asks.effort, 'high')
+  editPreset(asks, { effort: 'nonsense' })
+  assert.equal(asks.effort, 'high', 'not a level: unchanged')
+  editPreset(asks, { effort: '' })
+  assert.equal(asks.effort, undefined)
+  // Exported and brought back: kept, cleaned.
+  const back = importOwnPreset(exportPreset({ ...asks, effort: 'medium' }))
+  assert.deepEqual([back.showThoughts, back.effort], [true, 'medium'])
+  const odd = importOwnPreset(exportPreset({ ...asks, showThoughts: 'yes', effort: 'turbo' }))
+  assert.deepEqual([odd.showThoughts, odd.effort], [undefined, undefined])
 })

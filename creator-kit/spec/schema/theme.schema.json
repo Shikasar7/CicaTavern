@@ -1,0 +1,743 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/CicaTavern-Workshop/creator-kit/main/spec/schema/theme.schema.json",
+  "title": "CicaTavern 主题",
+  "description": "theme.json",
+  "type": "object",
+  "properties": {
+    "format": {
+      "description": "写 cicatavern-theme",
+      "type": "string",
+      "const": "cicatavern-theme"
+    },
+    "version": {
+      "description": "格式版本，写 1",
+      "type": "integer",
+      "const": 1
+    },
+    "name": {
+      "description": "主题名",
+      "type": "string",
+      "maxLength": 30
+    },
+    "ui": {
+      "description": "界面（不做就不写）",
+      "type": "object",
+      "properties": {
+        "light": {
+          "description": "浅色的 12 个颜色",
+          "type": "object",
+          "properties": {
+            "bg": {
+              "description": "页面底色，写成 #rrggbb",
+              "type": "string",
+              "pattern": "^#[0-9a-fA-F]{6}$"
+            },
+            "pane": {
+              "description": "两侧的栏，写成 #rrggbb",
+              "type": "string",
+              "pattern": "^#[0-9a-fA-F]{6}$"
+            },
+            "surface": {
+              "description": "卡片和状态栏，写成 #rrggbb",
+              "type": "string",
+              "pattern": "^#[0-9a-fA-F]{6}$"
+            },
+            "raised": {
+              "description": "窗口、菜单和输入框，写成 #rrggbb",
+              "type": "string",
+              "pattern": "^#[0-9a-fA-F]{6}$"
+            },
+            "line": {
+              "description": "分隔线，写成 #rrggbb",
+              "type": "string",
+              "pattern": "^#[0-9a-fA-F]{6}$"
+            },
+            "line-soft": {
+              "description": "更淡的分隔线，写成 #rrggbb",
+              "type": "string",
+              "pattern": "^#[0-9a-fA-F]{6}$"
+            },
+            "ink": {
+              "description": "正文文字，写成 #rrggbb",
+              "type": "string",
+              "pattern": "^#[0-9a-fA-F]{6}$"
+            },
+            "muted": {
+              "description": "次要文字，写成 #rrggbb",
+              "type": "string",
+              "pattern": "^#[0-9a-fA-F]{6}$"
+            },
+            "faint": {
+              "description": "提示文字，写成 #rrggbb",
+              "type": "string",
+              "pattern": "^#[0-9a-fA-F]{6}$"
+            },
+            "accent": {
+              "description": "强调色：按钮、链接、选中，写成 #rrggbb",
+              "type": "string",
+              "pattern": "^#[0-9a-fA-F]{6}$"
+            },
+            "accent-ink": {
+              "description": "写在强调色上的字，写成 #rrggbb",
+              "type": "string",
+              "pattern": "^#[0-9a-fA-F]{6}$"
+            },
+            "lamp": {
+              "description": "正文里的对白，写成 #rrggbb",
+              "type": "string",
+              "pattern": "^#[0-9a-fA-F]{6}$"
+            }
+          },
+          "required": [
+            "bg",
+            "pane",
+            "surface",
+            "raised",
+            "line",
+            "line-soft",
+            "ink",
+            "muted",
+            "faint",
+            "accent",
+            "accent-ink",
+            "lamp"
+          ]
+        },
+        "dark": {
+          "description": "深色的 12 个颜色",
+          "type": "object",
+          "properties": {
+            "bg": {
+              "description": "页面底色，写成 #rrggbb",
+              "type": "string",
+              "pattern": "^#[0-9a-fA-F]{6}$"
+            },
+            "pane": {
+              "description": "两侧的栏，写成 #rrggbb",
+              "type": "string",
+              "pattern": "^#[0-9a-fA-F]{6}$"
+            },
+            "surface": {
+              "description": "卡片和状态栏，写成 #rrggbb",
+              "type": "string",
+              "pattern": "^#[0-9a-fA-F]{6}$"
+            },
+            "raised": {
+              "description": "窗口、菜单和输入框，写成 #rrggbb",
+              "type": "string",
+              "pattern": "^#[0-9a-fA-F]{6}$"
+            },
+            "line": {
+              "description": "分隔线，写成 #rrggbb",
+              "type": "string",
+              "pattern": "^#[0-9a-fA-F]{6}$"
+            },
+            "line-soft": {
+              "description": "更淡的分隔线，写成 #rrggbb",
+              "type": "string",
+              "pattern": "^#[0-9a-fA-F]{6}$"
+            },
+            "ink": {
+              "description": "正文文字，写成 #rrggbb",
+              "type": "string",
+              "pattern": "^#[0-9a-fA-F]{6}$"
+            },
+            "muted": {
+              "description": "次要文字，写成 #rrggbb",
+              "type": "string",
+              "pattern": "^#[0-9a-fA-F]{6}$"
+            },
+            "faint": {
+              "description": "提示文字，写成 #rrggbb",
+              "type": "string",
+              "pattern": "^#[0-9a-fA-F]{6}$"
+            },
+            "accent": {
+              "description": "强调色：按钮、链接、选中，写成 #rrggbb",
+              "type": "string",
+              "pattern": "^#[0-9a-fA-F]{6}$"
+            },
+            "accent-ink": {
+              "description": "写在强调色上的字，写成 #rrggbb",
+              "type": "string",
+              "pattern": "^#[0-9a-fA-F]{6}$"
+            },
+            "lamp": {
+              "description": "正文里的对白，写成 #rrggbb",
+              "type": "string",
+              "pattern": "^#[0-9a-fA-F]{6}$"
+            }
+          },
+          "required": [
+            "bg",
+            "pane",
+            "surface",
+            "raised",
+            "line",
+            "line-soft",
+            "ink",
+            "muted",
+            "faint",
+            "accent",
+            "accent-ink",
+            "lamp"
+          ]
+        },
+        "float": {
+          "description": "两侧的栏做成浮起来的卡片，离窗口边一点距离",
+          "type": "boolean"
+        },
+        "solid": {
+          "description": "面板的不透明度，百分比。太透、字看不清时应用会自动加厚（不写是 100）",
+          "type": "integer",
+          "maximum": 100,
+          "minimum": 30
+        },
+        "blur": {
+          "description": "面板背后的模糊，像素（不写是 0）",
+          "type": "integer",
+          "maximum": 40,
+          "minimum": 0
+        },
+        "round": {
+          "description": "圆角，原来大小的百分之几；0 是直角（不写是 100）",
+          "type": "integer",
+          "maximum": 220,
+          "minimum": 0
+        },
+        "line": {
+          "description": "边线粗细，像素（不写是 1）",
+          "type": "integer",
+          "maximum": 3,
+          "minimum": 0
+        },
+        "shadow": {
+          "description": "阴影深浅，原来的百分之几（不写是 100）",
+          "type": "integer",
+          "maximum": 200,
+          "minimum": 0
+        },
+        "gloss": {
+          "description": "面板上沿的高光，百分比（不写是 0）",
+          "type": "integer",
+          "maximum": 100,
+          "minimum": 0
+        },
+        "font": {
+          "description": "界面的字体，不写就是应用原来的",
+          "type": "string",
+          "enum": [
+            "song",
+            "hei",
+            "kai",
+            "fang"
+          ]
+        },
+        "story": {
+          "description": "正文的字体；玩家在自己设备上选过字体的，以玩家选的为准",
+          "type": "string",
+          "enum": [
+            "song",
+            "hei",
+            "kai",
+            "fang"
+          ]
+        },
+        "wall": {
+          "description": "背景图，浅色、深色各一张，可以只放一张或不放",
+          "type": "object",
+          "properties": {
+            "light": {
+              "description": "图片名：pictures 里的一个",
+              "type": "string"
+            },
+            "dark": {
+              "description": "图片名：pictures 里的一个",
+              "type": "string"
+            },
+            "opacity": {
+              "description": "背景图的不透明度，百分比",
+              "type": "integer",
+              "maximum": 100,
+              "minimum": 5
+            }
+          }
+        }
+      },
+      "required": [
+        "light",
+        "dark"
+      ]
+    },
+    "vn": {
+      "description": "视觉小说（不做就不写）",
+      "type": "object",
+      "properties": {
+        "base": {
+          "description": "底子：排法、字体和战斗界面照它来",
+          "type": "string",
+          "enum": [
+            "plain",
+            "ink",
+            "console",
+            "bold",
+            "glass"
+          ]
+        },
+        "palette": {
+          "description": "底子自己的配色：ink 有 ink、qing；console 有 blue、teal、plum；bold 有 gold、ice、night",
+          "type": "string"
+        },
+        "nameAt": {
+          "description": "底子是 glass 时，角色名放在哪：side 左边一栏，out 框外，不写是框内上方",
+          "type": "string",
+          "enum": [
+            "side",
+            "out"
+          ]
+        },
+        "bar": {
+          "description": "对话框贴着底边，从左铺到右",
+          "type": "boolean"
+        },
+        "quote": {
+          "description": "对白的颜色，写成 #rrggbb；不写用对话框的强调色",
+          "type": "string",
+          "pattern": "^#[0-9a-fA-F]{6}$"
+        },
+        "font": {
+          "description": "对话框正文的字体",
+          "type": "string",
+          "enum": [
+            "song",
+            "hei",
+            "kai",
+            "fang"
+          ]
+        },
+        "motion": {
+          "description": "选项出现的动效：none 没有，soft 柔和，spring 回弹；不写照底子",
+          "type": "string",
+          "enum": [
+            "none",
+            "soft",
+            "spring"
+          ]
+        },
+        "box": {
+          "description": "对话框（不写就照底子）",
+          "type": "object",
+          "properties": {
+            "fill": {
+              "description": "底色，写成 #rrggbb",
+              "type": "string",
+              "pattern": "^#[0-9a-fA-F]{6}$"
+            },
+            "ink": {
+              "description": "字的颜色",
+              "type": "string",
+              "pattern": "^#[0-9a-fA-F]{6}$"
+            },
+            "accent": {
+              "description": "强调色：选中、数值条、小标记",
+              "type": "string",
+              "pattern": "^#[0-9a-fA-F]{6}$"
+            },
+            "edge": {
+              "description": "边线的颜色",
+              "type": "string",
+              "pattern": "^#[0-9a-fA-F]{6}$"
+            },
+            "solid": {
+              "description": "底色的不透明度，百分比。后面是什么图都要看得清字，不够时应用会自动加厚（不写是 88）",
+              "type": "integer",
+              "maximum": 100,
+              "minimum": 0
+            },
+            "blur": {
+              "description": "背后的模糊，像素（不写是 10）",
+              "type": "integer",
+              "maximum": 40,
+              "minimum": 0
+            },
+            "round": {
+              "description": "圆角，像素（不写是 14）",
+              "type": "integer",
+              "maximum": 40,
+              "minimum": 0
+            },
+            "line": {
+              "description": "边线粗细，像素（不写是 1）",
+              "type": "integer",
+              "maximum": 6,
+              "minimum": 0
+            },
+            "shadow": {
+              "description": "阴影，百分比（不写是 40）",
+              "type": "integer",
+              "maximum": 100,
+              "minimum": 0
+            },
+            "frame": {
+              "description": "边框图，按九宫格切",
+              "type": "object",
+              "properties": {
+                "picture": {
+                  "description": "图片名：pictures 里的一个",
+                  "type": "string"
+                },
+                "slice": {
+                  "description": "从图的四边各切进去百分之几当边框（不写是 30）",
+                  "type": "integer",
+                  "maximum": 50,
+                  "minimum": 1
+                },
+                "size": {
+                  "description": "边框画多宽，像素（不写是 24）",
+                  "type": "integer",
+                  "maximum": 80,
+                  "minimum": 4
+                },
+                "under": {
+                  "description": "底色伸进边框底下多深，边框宽度的百分之几（不写是 60）",
+                  "type": "integer",
+                  "maximum": 100,
+                  "minimum": 0
+                },
+                "repeat": {
+                  "description": "四边怎么铺：stretch 拉伸，round 重复",
+                  "type": "string",
+                  "enum": [
+                    "stretch",
+                    "round"
+                  ]
+                }
+              },
+              "required": [
+                "picture"
+              ]
+            }
+          },
+          "required": [
+            "fill",
+            "ink"
+          ]
+        },
+        "name": {
+          "description": "名牌（不写就照底子）",
+          "type": "object",
+          "properties": {
+            "fill": {
+              "description": "底色，写成 #rrggbb",
+              "type": "string",
+              "pattern": "^#[0-9a-fA-F]{6}$"
+            },
+            "ink": {
+              "description": "字的颜色",
+              "type": "string",
+              "pattern": "^#[0-9a-fA-F]{6}$"
+            },
+            "accent": {
+              "description": "强调色：选中、数值条、小标记",
+              "type": "string",
+              "pattern": "^#[0-9a-fA-F]{6}$"
+            },
+            "edge": {
+              "description": "边线的颜色",
+              "type": "string",
+              "pattern": "^#[0-9a-fA-F]{6}$"
+            },
+            "solid": {
+              "description": "底色的不透明度，百分比。后面是什么图都要看得清字，不够时应用会自动加厚（不写是 88）",
+              "type": "integer",
+              "maximum": 100,
+              "minimum": 0
+            },
+            "blur": {
+              "description": "背后的模糊，像素（不写是 10）",
+              "type": "integer",
+              "maximum": 40,
+              "minimum": 0
+            },
+            "round": {
+              "description": "圆角，像素（不写是 14）",
+              "type": "integer",
+              "maximum": 40,
+              "minimum": 0
+            },
+            "line": {
+              "description": "边线粗细，像素（不写是 1）",
+              "type": "integer",
+              "maximum": 6,
+              "minimum": 0
+            },
+            "shadow": {
+              "description": "阴影，百分比（不写是 40）",
+              "type": "integer",
+              "maximum": 100,
+              "minimum": 0
+            },
+            "frame": {
+              "description": "边框图，按九宫格切",
+              "type": "object",
+              "properties": {
+                "picture": {
+                  "description": "图片名：pictures 里的一个",
+                  "type": "string"
+                },
+                "slice": {
+                  "description": "从图的四边各切进去百分之几当边框（不写是 30）",
+                  "type": "integer",
+                  "maximum": 50,
+                  "minimum": 1
+                },
+                "size": {
+                  "description": "边框画多宽，像素（不写是 24）",
+                  "type": "integer",
+                  "maximum": 80,
+                  "minimum": 4
+                },
+                "under": {
+                  "description": "底色伸进边框底下多深，边框宽度的百分之几（不写是 60）",
+                  "type": "integer",
+                  "maximum": 100,
+                  "minimum": 0
+                },
+                "repeat": {
+                  "description": "四边怎么铺：stretch 拉伸，round 重复",
+                  "type": "string",
+                  "enum": [
+                    "stretch",
+                    "round"
+                  ]
+                }
+              },
+              "required": [
+                "picture"
+              ]
+            }
+          },
+          "required": [
+            "fill",
+            "ink"
+          ]
+        },
+        "choice": {
+          "description": "行动选项（不写就照底子）",
+          "type": "object",
+          "properties": {
+            "fill": {
+              "description": "底色，写成 #rrggbb",
+              "type": "string",
+              "pattern": "^#[0-9a-fA-F]{6}$"
+            },
+            "ink": {
+              "description": "字的颜色",
+              "type": "string",
+              "pattern": "^#[0-9a-fA-F]{6}$"
+            },
+            "accent": {
+              "description": "强调色：选中、数值条、小标记",
+              "type": "string",
+              "pattern": "^#[0-9a-fA-F]{6}$"
+            },
+            "edge": {
+              "description": "边线的颜色",
+              "type": "string",
+              "pattern": "^#[0-9a-fA-F]{6}$"
+            },
+            "solid": {
+              "description": "底色的不透明度，百分比。后面是什么图都要看得清字，不够时应用会自动加厚（不写是 88）",
+              "type": "integer",
+              "maximum": 100,
+              "minimum": 0
+            },
+            "blur": {
+              "description": "背后的模糊，像素（不写是 10）",
+              "type": "integer",
+              "maximum": 40,
+              "minimum": 0
+            },
+            "round": {
+              "description": "圆角，像素（不写是 14）",
+              "type": "integer",
+              "maximum": 40,
+              "minimum": 0
+            },
+            "line": {
+              "description": "边线粗细，像素（不写是 1）",
+              "type": "integer",
+              "maximum": 6,
+              "minimum": 0
+            },
+            "shadow": {
+              "description": "阴影，百分比（不写是 40）",
+              "type": "integer",
+              "maximum": 100,
+              "minimum": 0
+            },
+            "frame": {
+              "description": "边框图，按九宫格切",
+              "type": "object",
+              "properties": {
+                "picture": {
+                  "description": "图片名：pictures 里的一个",
+                  "type": "string"
+                },
+                "slice": {
+                  "description": "从图的四边各切进去百分之几当边框（不写是 30）",
+                  "type": "integer",
+                  "maximum": 50,
+                  "minimum": 1
+                },
+                "size": {
+                  "description": "边框画多宽，像素（不写是 24）",
+                  "type": "integer",
+                  "maximum": 80,
+                  "minimum": 4
+                },
+                "under": {
+                  "description": "底色伸进边框底下多深，边框宽度的百分之几（不写是 60）",
+                  "type": "integer",
+                  "maximum": 100,
+                  "minimum": 0
+                },
+                "repeat": {
+                  "description": "四边怎么铺：stretch 拉伸，round 重复",
+                  "type": "string",
+                  "enum": [
+                    "stretch",
+                    "round"
+                  ]
+                }
+              },
+              "required": [
+                "picture"
+              ]
+            }
+          },
+          "required": [
+            "fill",
+            "ink"
+          ]
+        },
+        "hud": {
+          "description": "数值卡、时间和右上角的按钮（不写就照底子）",
+          "type": "object",
+          "properties": {
+            "fill": {
+              "description": "底色，写成 #rrggbb",
+              "type": "string",
+              "pattern": "^#[0-9a-fA-F]{6}$"
+            },
+            "ink": {
+              "description": "字的颜色",
+              "type": "string",
+              "pattern": "^#[0-9a-fA-F]{6}$"
+            },
+            "accent": {
+              "description": "强调色：选中、数值条、小标记",
+              "type": "string",
+              "pattern": "^#[0-9a-fA-F]{6}$"
+            },
+            "edge": {
+              "description": "边线的颜色",
+              "type": "string",
+              "pattern": "^#[0-9a-fA-F]{6}$"
+            },
+            "solid": {
+              "description": "底色的不透明度，百分比。后面是什么图都要看得清字，不够时应用会自动加厚（不写是 88）",
+              "type": "integer",
+              "maximum": 100,
+              "minimum": 0
+            },
+            "blur": {
+              "description": "背后的模糊，像素（不写是 10）",
+              "type": "integer",
+              "maximum": 40,
+              "minimum": 0
+            },
+            "round": {
+              "description": "圆角，像素（不写是 14）",
+              "type": "integer",
+              "maximum": 40,
+              "minimum": 0
+            },
+            "line": {
+              "description": "边线粗细，像素（不写是 1）",
+              "type": "integer",
+              "maximum": 6,
+              "minimum": 0
+            },
+            "shadow": {
+              "description": "阴影，百分比（不写是 40）",
+              "type": "integer",
+              "maximum": 100,
+              "minimum": 0
+            },
+            "frame": {
+              "description": "边框图，按九宫格切",
+              "type": "object",
+              "properties": {
+                "picture": {
+                  "description": "图片名：pictures 里的一个",
+                  "type": "string"
+                },
+                "slice": {
+                  "description": "从图的四边各切进去百分之几当边框（不写是 30）",
+                  "type": "integer",
+                  "maximum": 50,
+                  "minimum": 1
+                },
+                "size": {
+                  "description": "边框画多宽，像素（不写是 24）",
+                  "type": "integer",
+                  "maximum": 80,
+                  "minimum": 4
+                },
+                "under": {
+                  "description": "底色伸进边框底下多深，边框宽度的百分之几（不写是 60）",
+                  "type": "integer",
+                  "maximum": 100,
+                  "minimum": 0
+                },
+                "repeat": {
+                  "description": "四边怎么铺：stretch 拉伸，round 重复",
+                  "type": "string",
+                  "enum": [
+                    "stretch",
+                    "round"
+                  ]
+                }
+              },
+              "required": [
+                "picture"
+              ]
+            }
+          },
+          "required": [
+            "fill",
+            "ink"
+          ]
+        }
+      },
+      "required": [
+        "base"
+      ]
+    },
+    "pictures": {
+      "description": "图片：名字自己起，值是 data URL。背景图每张最大 5 MB，边框图每张最大 1 MB，加起来最大 14 MB",
+      "type": "object",
+      "additionalProperties": {
+        "description": "data URL",
+        "type": "string",
+        "pattern": "^data:image/(png|jpeg|webp);base64,"
+      }
+    }
+  },
+  "required": [
+    "format",
+    "version"
+  ]
+}

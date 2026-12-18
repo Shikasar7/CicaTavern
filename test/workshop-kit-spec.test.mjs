@@ -7,17 +7,18 @@ import assert from 'node:assert/strict'
 import { readFile, readdir } from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { ABILITY_WORDS, cicaTavernApi, schemas, specFiles } from '../scripts/creator-kit-spec.mjs'
+import { ABILITY_WORDS, cicaTavernApi, EJS_DECORATORS, EJS_INTERNAL, EJS_WORDS, ejsGlobals, schemas, specFiles } from '../scripts/creator-kit-spec.mjs'
 import { CHECK_CODES, checkItemFile } from '../server/workshop/checks.mjs'
 import { FIELDS } from '../server/workshop/fields.mjs'
 import { ABILITIES } from '../server/workshop/scan.mjs'
-import { TH_FUNCTIONS } from '../web/shared/th-api.js'
+import { compareVersions } from '../server/update/release.mjs'
+import { EVENT_FIRES, FRAME_OP_NEEDS, IFRAME_EVENTS, MVU_EVENTS, NOT_FIRED, TAVERN_EVENTS, TH_FUNCTIONS } from '../web/shared/th-api.js'
 import { SAMPLES, packOf } from './fixtures/workshop-samples.mjs'
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..')
 const TEMPLATES = path.join(ROOT, 'test', 'fixtures', 'kit-templates')
 // Each template: its kind and its one file.
-const KIND = { 'card-basic': ['card', 'card.json'], 'plugin-panel': ['plugin', 'plugin.json'], 'mod-basic': ['mod', 'mod.json'], palette: ['palette', 'palette.json'], look: ['look', 'look.json'], genre: ['genre', 'genre.json'], preset: ['preset', 'preset.json'], regex: ['regex', 'regex.json'], worldbook: ['worldbook', 'worldbook.json'], style: ['style', 'style.json'] }
+const KIND = { 'card-basic': ['card', 'card.json'], 'plugin-panel': ['plugin', 'plugin.json'], 'mod-basic': ['mod', 'mod.json'], palette: ['palette', 'palette.json'], theme: ['theme', 'theme.json'], look: ['look', 'look.json'], genre: ['genre', 'genre.json'], preset: ['preset', 'preset.json'], regex: ['regex', 'regex.json'], worldbook: ['worldbook', 'worldbook.json'], style: ['style', 'style.json'] }
 
 /** The JSON Schema the kit writes, checked as far as it goes (type, const, enum, pattern, sizes, required, nested). → problems */
 function validate(schema, value, at = '$') {
@@ -93,13 +94,18 @@ test('the CicaTavern object\'s members, Tavern Helper\'s functions and every abi
   const body = source.slice(source.indexOf('  const CicaTavern = {'), source.indexOf('  Object.assign(window, helper, { TavernHelper'))
   const members = []
   let group = ''
+  let subgroup = ''
   for (const line of body.split(/\r?\n/)) {
     const top = /^ {4}(\w+):/.exec(line)
     const inner = /^ {6}(\w+):/.exec(line)
     if (top) {
       group = /: \{$/.test(line.trim()) && !/^ {4}compat:/.test(line) ? top[1] : ''
       if (!group) members.push(top[1])
-    } else if (inner && group) members.push(`${group}.${inner[1]}`)
+      subgroup = ''
+    } else if (inner && group) {
+      subgroup = /: \{$/.test(line.trim()) ? inner[1] : ''
+      if (!subgroup) members.push(`${group}.${inner[1]}`)
+    } else if (subgroup && /^ {8}\w+:/.test(line)) members.push(`${group}.${subgroup}.${line.trim().split(':')[0]}`)
   }
   assert.deepEqual(api.map(one => one.name).sort(), members.sort(), 'an @api line for each member, and none for what is not one')
   for (const one of api) assert.ok(one.signature && ['卡', '插件', '都可以'].includes(one.who) && one.about, one.name)
@@ -107,6 +113,70 @@ test('the CicaTavern object\'s members, Tavern Helper\'s functions and every abi
   for (const name of Object.values(TH_FUNCTIONS).flat()) assert.ok(files['api/tavern-helper.md'].includes(`\`${name}\``), name)
   assert.deepEqual(Object.keys(ABILITY_WORDS).sort(), [...ABILITIES].sort())
   for (const code of ABILITIES) assert.ok(files['api/tavern-helper.md'].includes(`\`${code}\``), code)
+})
+
+test('each @api has its @api-meta: since, the abilities it needs, a click, what a failure is; the page has those columns', async () => {
+  const api = await cicaTavernApi()
+  const source = await readFile(path.join(ROOT, 'web', 'compat.js'), 'utf8')
+  const metaNames = [...source.matchAll(/^\s*\/\/ @api-meta (\S+) /gm)].map(m => m[1])
+  assert.deepEqual(metaNames.sort(), api.map(one => one.name).sort(), 'an @api-meta for each @api, none for what is not one')
+  const version = JSON.parse(await readFile(path.join(ROOT, 'package.json'), 'utf8')).version
+  for (const one of api) {
+    assert.match(one.meta.since ?? '', /^\d+\.\d+\.\d+$/, `${one.name}: since`)
+    assert.ok(compareVersions(one.meta.since, '3.2.0') <= 0 || compareVersions(one.meta.since, version) <= 0, `${one.name}: since no later than the next version`)
+    for (const code of one.meta.needs ?? []) assert.ok(ABILITIES.includes(code), `${one.name}: needs ${code}`)
+    for (const key of Object.keys(one.meta)) assert.ok(['since', 'needs', 'click', 'errors'].includes(key), `${one.name}: ${key}`)
+    assert.ok(!one.signature.includes('&#124;'), `${one.name}: &#124; put back`)
+  }
+  // A plugin's panel and settings page say what they need, as the frame checks it (shared/th-api.js FRAME_OP_NEEDS).
+  for (const one of api.filter(one => /^(panel|settingsPage)\./.test(one.name))) assert.deepEqual(one.meta.needs, [one.name.startsWith('panel') ? FRAME_OP_NEEDS.pluginPanel : FRAME_OP_NEEDS.pluginSettings], one.name)
+  const page = (await specFiles())['api/cicatavern.md']
+  assert.ok(page.includes('| 名字 | 写法 | 谁能用 | 要声明的能力 | 从哪版起 | 要玩家刚点过 | 失败时 | 做什么 |'))
+  for (const space of ['top', 'plugin', 'panel', 'settingsPage']) assert.ok(page.includes(`<a id="${space}"></a>`), space)
+  for (const one of api) assert.ok(page.includes(`| \`${one.name}\` | `) && page.includes(` | ${one.meta.since} | `), one.name)
+})
+
+test('the events table says of each event whether it fires, when, with what, and where', async () => {
+  const page = (await specFiles())['api/tavern-helper.md']
+  const names = [...Object.values(TAVERN_EVENTS), ...Object.values(IFRAME_EVENTS), ...Object.values(MVU_EVENTS)]
+  assert.ok(page.includes('| 常量 | 事件名 | 会触发 | 什么时候 | 参数 | 能改什么 | 页面 | 服务器 |'))
+  for (const name of Object.keys(EVENT_FIRES)) {
+    assert.ok(names.includes(name), `${name} is an event`)
+    const fires = EVENT_FIRES[name]
+    assert.ok(fires.when && fires.args && (fires.page || fires.server), name)
+  }
+  for (const name of Object.keys(NOT_FIRED)) assert.ok(names.includes(name) && !EVENT_FIRES[name], name)
+  // What fires, page or server, is in the table as firing; what the app never fires is said so.
+  const row = name => page.split('\n').find(line => line.includes(`| \`${name}\` |`))
+  assert.match(row('message_received'), /\| 是 \|.*\| 发 \| 发 \|$/)
+  assert.match(row('character_message_rendered'), /\| 是 \|.*\| 发 \|  \|$/)
+  assert.match(row('chat_completion_prompt_ready'), /\| 否 \| 不会触发：.*transport/)
+  assert.match(row('app_ready'), /\| 否 \|/)
+  // The events the page and the server send are all in the table (web/app.js broadcastEvent, compat.js eventEmit,
+  // server/card-scripts.mjs and http.mjs).
+  const sent = new Set()
+  for (const file of ['web/app.js', 'web/compat.js', 'server/card-scripts.mjs', 'server/http.mjs']) {
+    const text = await readFile(path.join(ROOT, file), 'utf8')
+    for (const m of text.matchAll(/(TAVERN_EVENTS|MVU_EVENTS)\.([A-Z_]+)/g)) sent.add((m[1] === 'MVU_EVENTS' ? MVU_EVENTS : TAVERN_EVENTS)[m[2]])
+    for (const m of text.matchAll(/eventEmit\('([a-z_]+)'/g)) sent.add(m[1])
+  }
+  for (const name of sent) assert.ok(EVENT_FIRES[name], `${name} fires: in EVENT_FIRES`)
+})
+
+test('api/ejs.md names every name an EJS template sees, and every @@ line the server acts on', async () => {
+  const described = Object.values(EJS_WORDS).flatMap(words => Object.keys(words))
+  assert.equal(new Set(described).size, described.length, 'each name once')
+  const globals = (await ejsGlobals()).filter(name => !EJS_INTERNAL.includes(name))
+  assert.deepEqual([...described].sort(), [...globals].sort(), 'EJS_WORDS in scripts/creator-kit-spec.mjs is what the sandbox has (server/template.mjs prelude)')
+  const page = (await specFiles())['api/ejs.md']
+  for (const name of described) assert.ok(page.includes(`\`${name}\``), name)
+  // Every '@@…' the server's code tests for is on the page.
+  const named = new Set()
+  for (const file of ['server/worldbook.mjs', 'server/engine.mjs', 'server/template.mjs', 'server/prompt.mjs']) {
+    for (const match of (await readFile(path.join(ROOT, ...file.split('/')), 'utf8')).matchAll(/'(@@[a-z_]+)'/g)) named.add(match[1])
+  }
+  const listed = Object.keys(EJS_DECORATORS).map(name => name.split(' ')[0])
+  for (const name of named) assert.ok(listed.includes(name), `${name} is in EJS_DECORATORS`)
 })
 
 test('the skills only send the agent to AGENTS.md: no rules of their own to drift', async () => {

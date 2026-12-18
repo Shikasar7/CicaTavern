@@ -78,7 +78,7 @@ async function world(t) {
   for (const [id, name] of [['alpha', '甲'], ['gamma', '丙'], ['delta', '丁'], ['eps', '戊'], ['eta', '己'], ['phi', '庚']]) {
     local[id] = (await call('/api/cards/import', { method: 'POST', body: { filename: `${id}.png`, data: cardPng(name).toString('base64') } })).id
   }
-  const record = (id, name, version, submission, extra = {}) => [`someone.${id}`, { itemId: `someone.${id}`, type: 'card', localId: local[id] ?? 'gone-card', name, version, info: INFO(name), submission, at: at(1), ...extra }]
+  const record = (id, name, version, submission, extra = {}) => [`someone.${id}`, { itemId: `someone.${id}`, type: 'card', localId: local[id] ?? 'gone-card', name, version, info: id === 'gamma' ? { ...INFO(name), rating: '15', zone: 'sfw' } : INFO(name), submission, at: at(1), ...extra }]
   await writeFile(path.join(dataRoot, 'workshop', 'published.json'), JSON.stringify({ items: Object.fromEntries([
     record('alpha', '甲', '1.0.0', 's1'), record('beta', '乙', '1.0.0', 's2'), record('gamma', '丙', '1.0.0', 's3'), record('delta', '丁', '1.0.0', 's4'),
     record('eps', '戊', '1.0.0', 's5'), record('eta', '己', '2.2.0', 's7'),
@@ -107,15 +107,15 @@ test('投过的作品: one row an item, the buttons its state gives; 作品页 o
   const page = await minePage(t, root)
   const rows = await page.once("document.querySelectorAll('.workshop-dialog[open] .ws-subs-list li[data-item]').length === 7", ROWS)
   assert.deepEqual(rows, {
-    phi: { chip: '已导出文件，等站长审核', online: null, buttons: ['发布新版本'] },
-    eta: { chip: '待审核', online: '线上是 2.1.0', buttons: ['修改', '撤回投稿'] },
+    phi: { chip: '已导出文件，等站长审核', online: null, buttons: ['发布新版本', '选文件更新…'] },
+    eta: { chip: '待审核', online: '线上是 2.1.0', buttons: ['修改', '选文件更新…', '撤回投稿'] },
     // Done with: 不再显示 too (hidden on this device, 2026-12-08).
     eps: { chip: '拒收', online: null, buttons: ['申诉', '不再显示'] },
-    delta: { chip: '被退回', online: null, buttons: ['修改后重投', '申诉', '不再显示'] },
-    gamma: { chip: '待审核', online: null, buttons: ['修改', '撤回投稿'] },
+    delta: { chip: '被退回', online: null, buttons: ['修改后重投', '选文件更新…', '申诉', '不再显示'] },
+    gamma: { chip: '待审核', online: null, buttons: ['修改', '选文件更新…', '撤回投稿'] },
     // 乙's card is gone from this device: 选一个接着发… in place of 发布新版本 (接上, 2026-12-10).
-    beta: { chip: '已通过，等发布', online: null, buttons: ['选一个接着发…'] },
-    alpha: { chip: '已上架', online: null, buttons: ['作品页', '发布新版本', '从工坊撤回'] },
+    beta: { chip: '已通过，等发布', online: null, buttons: ['选一个接着发…', '选文件更新…'] },
+    alpha: { chip: '已上架', online: null, buttons: ['作品页', '发布新版本', '选文件更新…', '从工坊撤回'] },
   })
   // 从工坊撤回 keeps its red.
   assert.ok(await page.evaluate(`${rowButton('alpha', '从工坊撤回')}.classList.contains('danger')`))
@@ -124,10 +124,11 @@ test('投过的作品: one row an item, the buttons its state gives; 作品页 o
   await page.until("document.querySelector('.workshop-dialog[open] .ws-detail') && document.querySelector('.workshop-dialog[open]').textContent.includes('someone.alpha')")
 })
 
-test('发布新版本 goes straight into that work\'s publishing, its 信息 filled in, the next version; 修改 takes back the one being reviewed first; a work not here says so and offers one to continue with (in a browser)', { skip: !browserPath() && 'no Chrome or Edge here', timeout: 180000 }, async t => {
+test('发布新版本 goes straight into that work\'s publishing, its 信息 filled in, the next version; 修改 leaves the one being reviewed where it is till the new one is handed in; a work not here says so and offers one to continue with (in a browser)', { skip: !browserPath() && 'no Chrome or Edge here', timeout: 180000 }, async t => {
   const { root, asked } = await world(t)
   let page = await minePage(t, root)
   await page.clickWhen(rowButton('alpha', '发布新版本'))
+  // Its last 信息 has no 分级 (not all there): the steps, not the one page.
   await page.until("[...document.querySelectorAll('dialog.ws-publish[open] p')].some(p => p.textContent.includes('someone.alpha 1.0.0'))")
   // On to 填信息 (clicked until it is there: a click may land while the step draws itself).
   await page.until("[...document.querySelectorAll('dialog.ws-publish[open] h2')].some(h => h.textContent === '填信息') || ((b => b && !b.disabled && (b.click(), false))(document.querySelector('dialog.ws-publish[open] .ws-actions .btn.primary')))")
@@ -138,12 +139,12 @@ test('发布新版本 goes straight into that work\'s publishing, its 信息 fil
   await page.evaluate("document.querySelector('dialog.ws-publish[open]').close()")
   await page.close()
 
-  // 修改 of one being reviewed: asked first, taken back, then its publishing.
+  // 修改 of one being reviewed: its 发布更新, which says the one waiting gives way to it; nothing is taken back for opening it.
   page = await minePage(t, root)
-  await page.evaluate('window.confirm = () => true')
   await page.clickWhen(rowButton('gamma', '修改'))
-  await page.until("[...document.querySelectorAll('dialog.ws-publish[open] p')].some(p => p.textContent.includes('someone.gamma 1.0.0'))")
-  assert.ok(asked.includes('DELETE /v1/submissions/s3'), asked.join(' '))
+  await page.until("[...document.querySelectorAll('dialog.ws-publish[open] p')].some(p => p.textContent.startsWith('1.0.0 还在审核，提交后会换成这一份'))")
+  assert.equal(await page.evaluate("document.querySelector('dialog.ws-publish[open] .ws-submit').textContent"), '换成这一版提交')
+  assert.ok(!asked.some(one => one.startsWith('DELETE')), asked.join(' '))
   await page.evaluate("document.querySelector('dialog.ws-publish[open]').close()")
 
   // 乙's card is no longer on this device: the row says so; 选一个接着发… offers the cards here with no record of their

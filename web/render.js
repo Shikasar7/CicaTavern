@@ -65,7 +65,9 @@ function guarded(text, strip) {
   return kept.length ? out.replace(/\u0000(\d+)\u0000/g, (_, i) => kept[i]) : out
 }
 
-function stripHidden(text) {
+/** What is never shown as story: the update blocks, the status placeholder, time box, choices, 写前自查, 剧本进度 (HIDDEN). Also
+ * for the SillyTavern build of a card's game, which reads the story the way the visual novel here does. */
+export function stripHidden(text) {
   return guarded(text, out => {
     for (const re of HIDDEN) out = out.replace(re, '')
     return out.replace(/\n{3,}/g, '\n\n').trim()
@@ -124,13 +126,13 @@ export function withoutOwnStatus(scripts) {
 export function displayOf(node, { scripts, names, depth, withStatus, variables = {} }) {
   // Before the regex: the words come out of what was written, not out of the HTML a card's regex builds.
   let text = blockShown(node.raw ?? node.text ?? '')
-  if (node.role === 'user' && !scripts.length) return text
   if (shownMarks && node.role !== 'user') text = shownMarks.strip(text)
   // The status bar always goes after the story: models often write the placeholder first,
   // or before their variable-update block.
   if (withStatus || PLACEHOLDER.test(text)) text = `${text.replace(/<StatusPlaceHolderImpl\s*\/>/gi, '').trimEnd()}\n\n<StatusPlaceHolderImpl/>`
   // RisuAI's {{#if}} and comparisons (web/shared/risu.js) on what the variables have filled in.
   const macros = text => risuBlocks(nameMacros(replaceVariableMacros(text, node.state, variables), names))
+  if (node.role === 'user' && !scripts.length) return macros(text)
   if (scripts.length) {
     const placement = node.role === 'user' ? PLACEMENT.USER_INPUT : PLACEMENT.AI_OUTPUT
     text = applyScripts(text, scripts, { placement, target: 'display', depth, macros })
@@ -376,9 +378,14 @@ const heights = new Map() // content → last measured height, so re-renders do 
 const inkRule = color => `html,body{color:${color}}`
 let inkGiven = ''
 let inkCheck = 0
+// The colour as last read, '' once anything that may change it changed: read for every frame made, straight after the
+// transcript was drawn, it had the browser work out the style of a long chat's every message again (seconds on a phone).
+let inkNow = ''
+const pageInk = () => (inkNow = inkNow || getComputedStyle(document.documentElement).getPropertyValue('--ink').trim() || '#222')
 function retellInk() {
   inkCheck = 0
-  const color = getComputedStyle(document.documentElement).getPropertyValue('--ink').trim() || '#222'
+  inkNow = ''
+  const color = pageInk()
   if (color === inkGiven) return
   inkGiven = color
   for (const frame of document.querySelectorAll('iframe.card-frame')) {
@@ -393,7 +400,10 @@ function retellInk() {
   }
 }
 if (typeof document !== 'undefined' && typeof MutationObserver !== 'undefined') {
-  const later = () => { if (!inkCheck) inkCheck = requestAnimationFrame(retellInk) }
+  const later = () => {
+    inkNow = ''
+    if (!inkCheck) inkCheck = requestAnimationFrame(retellInk)
+  }
   new MutationObserver(later).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme', 'data-look-tone', 'class', 'style'] })
   // Palettes are <style>s of the page's own (theme.js styleTag).
   if (document.head) new MutationObserver(later).observe(document.head, { childList: true, subtree: true, characterData: true })
@@ -787,8 +797,7 @@ function frameDocument(body, id, context, key = '') {
     // Nothing of the card's in the page itself: htmlFrame moves its nodes in once it has loaded (fillInert).
     body = ''
   }
-  const css = getComputedStyle(document.documentElement)
-  const color = css.getPropertyValue('--ink').trim() || '#222'
+  const color = pageInk()
   // Tavern Helper's frame name: TH-message--<floor>--<n>.
   // 卡片界面代码 (@frame-ui in the card's world book): loaded by address into a message frame of that card whose HTML
   // names it, after the libraries it uses and before the frame's own scripts. The browser keeps one copy for them all.
@@ -798,13 +807,15 @@ function frameDocument(body, id, context, key = '') {
   const code = context?.scriptCode ?? body
   if (context) context = { ...context, frameUi: ui ? { src: ui.src } : null, scriptCode: undefined }
   const uiTag = ui ? `<script crossorigin="anonymous" src="${ui.src.replace(/"/g, '&quot;')}"><\/script>` : ''
-  const compat = context ? frameShim({ ...context, frame: id, key, frameName: `TH-message--${context.messageId}--${id.replace(/\D/g, '')}` }, { indexedDb: mayUseIndexedDb(code) || ui?.idb === true }) + libraryTags(code, Boolean(context.scriptFrame), ui?.libs ?? []) + uiTag : ''
+  const compat = context ? frameShim({ ...context, frame: id, key, frameName: `TH-message--${context.messageId}--${id.replace(/\D/g, '')}` }, { indexedDb: Boolean(context.scriptFrame || ui) || mayUseIndexedDb(body) }) + libraryTags(code, Boolean(context.scriptFrame), ui?.libs ?? []) + uiTag : ''
   if (context) body = replaceViewportHeight(body)
   // Measure the content, not the document: the document is never shorter than the frame, so a
   // block that collapses (a folded thinking panel, a re-render at a cached height) left a gap.
   // The frame says how tall it is; past FRAME_MAX (the most the page gives it) it scrolls inside itself
   // instead of cutting the rest off (a long reply wrapped whole by a card's display regex).
-  const report = scriptsOff ? '' : `<script${scriptsOff ? ` nonce="${nonce}"` : ''}>(()=>{const b=document.body;const height=()=>{let h=b.scrollHeight;for(const el of b.children){const r=el.getBoundingClientRect();if(r.height||r.width)h=Math.max(h,r.bottom+scrollY+(parseFloat(getComputedStyle(el).marginBottom)||0))}return Math.ceil(h)};const post=()=>{const h=height();document.documentElement.style.overflowY=h>${FRAME_MAX}?'auto':'';parent.postMessage({agentTavernFrame:${JSON.stringify(id)},agentTavernKey:${JSON.stringify(key)},height:h},'*')};addEventListener('load',post);const ro=new ResizeObserver(post);ro.observe(b);for(const el of b.children)ro.observe(el);setTimeout(post,60);setTimeout(post,600);addEventListener('message',e=>{if(e.data&&e.data.agentTavernText===${JSON.stringify(id)})parent.postMessage({agentTavernFrame:${JSON.stringify(id)},agentTavernKey:${JSON.stringify(key)},text:(${readableText})(b)},'*')})})()<\/script>`
+  // A page that writes itself anew (document.close, as in `hello` below) has another body: measured from then on, or the
+  // frame kept the height of the old one, gone: 20px, the new page cut off.
+  const report = scriptsOff ? '' : `<script${scriptsOff ? ` nonce="${nonce}"` : ''}>(()=>{const d=document;let ro=null;const text=e=>{if(e.data&&e.data.agentTavernText===${JSON.stringify(id)})parent.postMessage({agentTavernFrame:${JSON.stringify(id)},agentTavernKey:${JSON.stringify(key)},text:(${readableText})(d.body)},'*')};const start=()=>{const b=d.body;if(!b)return;const height=()=>{let h=b.scrollHeight;for(const el of b.children){const r=el.getBoundingClientRect();if(r.height||r.width)h=Math.max(h,r.bottom+scrollY+(parseFloat(getComputedStyle(el).marginBottom)||0))}return Math.ceil(h)};const post=()=>{const h=height();document.documentElement.style.overflowY=h>${FRAME_MAX}?'auto':'';parent.postMessage({agentTavernFrame:${JSON.stringify(id)},agentTavernKey:${JSON.stringify(key)},height:h},'*')};addEventListener('load',post);ro&&ro.disconnect();ro=new ResizeObserver(post);ro.observe(b);for(const el of b.children)ro.observe(el);setTimeout(post,60);setTimeout(post,600);addEventListener('message',text)};start();const c=d.close;d.close=function(){const r=c.apply(this,arguments);start();addEventListener('load',start);return r}})()<\/script>`
   // First in the head, so it holds before anything the card's HTML brings. What it blocks is told to the page (a card
   // from the workshop reaching an address it did not declare: the error log says so).
   // Scripts off, the frame is this app's origin: the browser is asked not to look up its links' hosts ahead either (第六次复核).

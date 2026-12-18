@@ -95,6 +95,28 @@ export const EFFECT_WORDS = {
   jump: ['跳动', '一跳', '跳', 'jump', 'hop'], // i18n-ignore: words the model writes
   tremble: ['发抖', '颤抖', '抖', 'tremble', 'shiver'], // i18n-ignore: words the model writes
 }
+
+/**
+ * 视觉小说格式: the words asking for every line on a line of its own, marked with who says it and how they look
+ * (【名字|表情】「…」; takeMarks in web/shared/vn.js reads them back). The app asks it with each turn while the visual
+ * novel mode has it on (server/prompt.mjs dialogueFormat, effects included); the SillyTavern build of a card's game
+ * asks it while its 立绘舞台 is on, without effects and with the cast's names. One text for both.
+ * @param effects - also offer 【效果|震屏】 and the like.
+ * @param names - the names the marks should use (at most NAMED_MOST); none, no list.
+ */
+export function dialogueFormatText({ effects = true, names = [] } = {}) {
+  const faces = Object.values(FACE_WORDS).join('、') // i18n-ignore: words for the model
+  const listed = names.filter(Boolean).slice(0, NAMED_MOST)
+  return [
+    '<对白格式>', // i18n-ignore: words for the model
+    `本轮的对白按视觉小说格式写：每句台词单独起一行，开头标上说话人和表情，写成【名字|表情】「台词」，例如【名字|微笑】「……」。表情从 ${faces} 中选一个。动作、神态和叙述照常写在台词前后的行里，不放进标记。`, // i18n-ignore: words for the model
+    listed.length ? `名字照这份名单写：${listed.join('、')}；名单外的人物用故事里的称呼。` : '', // i18n-ignore: words for the model
+    effects ? `需要画面效果时，在那一句前面单独一行写【效果|震屏】，可选 ${Object.values(EFFECT_WORDS).map(words => words[0]).join('、')}；只在冲击、雷电、受惊、害怕这类时候用，不要每段都加。其余格式要求不变。` : '其余格式要求不变。', // i18n-ignore: words for the model
+    '</对白格式>', // i18n-ignore: words for the model
+  ].filter(Boolean).join('\n')
+}
+// The most names the format lists (a large cast: the rest go by what the story calls them).
+const NAMED_MOST = 24
 export const EFFECT_KINDS = ['效果', '演出', '特效', 'effect', 'fx'] // i18n-ignore: words the model writes
 // 【CG|组名】: one of the card's CG groups (server/card-cgs.mjs), shown full screen from the line after it.
 export const CG_KINDS = ['cg', '插图', '事件图'] // i18n-ignore: words the model writes

@@ -62,6 +62,8 @@ test('第十一次复核 Z1: while the reply is written, the message sent shows 
   // app opens it at its start.
   await page.until("document.getElementById('chat-title')?.textContent.includes('Z1对话')")
   await page.clickWhen("[...document.querySelectorAll('li')].find(li => li.textContent.includes('Z1对话'))")
+  // Reselecting the open chat refreshes it; wait for the target to be ready to send.
+  await page.until("!document.getElementById('send').disabled")
   const sent = `<div class="z1">页</div><script>fetch('http://127.0.0.1:${outside.address().port}/ran')</script>`
   const started = await page.evaluate(`(() => { const box = document.getElementById('input'); box.value = ${JSON.stringify(sent)}; box.dispatchEvent(new Event('input')); const button = box.form.querySelector('button[type=submit]'); button.click(); return true })()`)
   assert.ok(started)

@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://cicatavern.com/creator-kit/schema/preset.schema.json",
+  "$id": "https://raw.githubusercontent.com/CicaTavern-Workshop/creator-kit/main/spec/schema/preset.schema.json",
   "title": "CicaTavern 预设",
   "description": "preset.json（SillyTavern 格式）",
   "type": "object",
@@ -37,6 +37,44 @@
         "required": [
           "identifier"
         ]
+      }
+    },
+    "uses": {
+      "description": "条目的用途（可以不写，CicaTavern 3.2.0 起认，SillyTavern 不看）：标了的条目不进每一轮的提示，只在压缩时用",
+      "type": "object",
+      "properties": {
+        "compact": {
+          "description": "写剧情存档时照着做的条目编号（identifier），最多 10 个",
+          "type": "array",
+          "maxItems": 10,
+          "items": {
+            "description": "编号",
+            "type": "string"
+          }
+        },
+        "memory": {
+          "description": "写记忆条目时照着做的条目编号，最多 10 个",
+          "type": "array",
+          "maxItems": 10,
+          "items": {
+            "description": "编号",
+            "type": "string"
+          }
+        },
+        "replace": {
+          "description": "true：用这些条目代替应用讲「写什么」的那段说明（输出格式照旧）；不写是追加在后面",
+          "type": "object",
+          "properties": {
+            "compact": {
+              "description": "压缩要求是替换",
+              "type": "boolean"
+            },
+            "memory": {
+              "description": "记忆要求是替换",
+              "type": "boolean"
+            }
+          }
+        }
       }
     },
     "prompt_order": {

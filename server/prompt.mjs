@@ -21,19 +21,26 @@ import { hasVariableMacros, objectVariables, replaceVariableMacros, writeVariabl
 import { PLACEMENT, worldScripts } from '../web/shared/regex.js'
 import { applyScripts } from './regex-guard.mjs'
 import { usesMvu } from './mvu.mjs'
-import { EFFECT_WORDS, FACE_WORDS } from '../web/shared/stage.js'
+import { EFFECT_WORDS, FACE_WORDS, dialogueFormatText } from '../web/shared/stage.js'
 import { cgFormat } from '../web/shared/vn.js'
 import { risuBlocks } from '../web/shared/risu.js'
+import { MACRO_CONTEXT, readOnlyMacros } from './macros.mjs'
 
 export function replaceMacros(text, names) {
+  // 宏统一 (plans/58, macros.mjs): on a chat on the new rules its names carry what the new macros read; filled in
+  // before the rest, read only. A chat on the old rules: left as written, as before.
+  const context = names?.[MACRO_CONTEXT]
+  const plain = context ? { char: names.char, user: names.user } : names
+  const source = context ? readOnlyMacros(String(text ?? ''), context, value => replaceMacros(value, plain)) : String(text ?? '')
   // RisuAI's {{#if}} and comparisons last, on what the other macros have filled in.
-  return risuBlocks(String(text ?? '')
+  return risuBlocks(source
     .replace(/\{\{\/\/[\s\S]*?\}\}/g, '')
     .replace(/\{\{char\}\}|<BOT>/gi, names.char)
     .replace(/\{\{user\}\}|<USER>/gi, names.user)
     .replace(/\{\{newline\}\}/gi, '\n')
     .replace(/\{\{trim\}\}/gi, '')
-    .replace(/\{\{random(?:::|:)([^}]*)\}\}/gi, (_, body) => {
+    // {{pick}} draws as {{random}} does: each time the text is made, not once for its place as in SillyTavern.
+    .replace(/\{\{(?:random|pick)(?:::|:)([^}]*)\}\}/gi, (_, body) => {
       const options = body.includes('::') ? body.split('::') : body.split(',')
       return options[Math.floor(Math.random() * options.length)]?.trim() ?? ''
     })
@@ -49,6 +56,9 @@ export function replaceMacros(text, names) {
 }
 
 const MAX_DICE = 1000
+
+/** Names that carry a chat's macro context (macros.mjs) when it is on the new rules. */
+const withContext = (names, context) => (context ? Object.assign(names, { [MACRO_CONTEXT]: context }) : names)
 
 /**
  * Render one worldbook entry against the current state: EJS in the sandbox,
@@ -128,13 +138,14 @@ export function drawnEntries(books, scripts, names, { atDepth = true } = {}) {
  * @param messages - [{ role, text }], oldest first, the greeting as floor 0.
  * @param local / global - the chat's frameVars and the settings' globalVars.
  */
-export function chatTemplates({ names, card = null, preset = null, books = [], scripts = [], state = {}, local = {}, global = {}, messages = [], runType = 'generate', context = {} }) {
+export function chatTemplates({ names, card = null, preset = null, books = [], scripts = [], state = {}, local = {}, global = {}, messages = [], runType = 'generate', context = {}, onGlobalMacro }) {
   const macros = text => replaceMacros(text, names)
   const last = messages.length - 1
   return templateSession({
     state,
     local,
     global,
+    onGlobalMacro,
     initial: () => templateInitialVariables(books, entry => renderTemplate(entry.content, { names }).text ?? entryText(entry)),
     names,
     books,
@@ -200,8 +211,8 @@ export function replyBlocks(entries, scripts) {
  * whose paragraphs open the every-turn section; without them the rules read as
  * they did before that preset existed. `style`: the chat's 文风 (its text).
  */
-export function buildSystemPrompt({ card, persona, style = '', settings, books, hasState, mvu = false, options = null, edits = null, render = text => text, fill = text => text }) {
-  const names = { char: card.name, user: persona.name || '你' }
+export function buildSystemPrompt({ card, persona, style = '', settings, books, hasState, mvu = false, options = null, edits = null, render = text => text, fill = text => text, macroContext = null }) {
+  const names = withContext({ char: card.name, user: persona.name || '你' }, macroContext)
   const m = text => replaceMacros(text, names)
   // The card's and the player's own text may hold templates (rendered once, see buildChatPrompt), then variable macros
   // as the chat starts ({{getvar::…}}, so a RisuAI {{#if}} reading one is worked out).
@@ -335,12 +346,13 @@ function asksForOutput(entry) {
  * @param globals - the app's variables, for the preset's {{getglobalvar}} and the like; changed in place by its
  *   {{setglobalvar}} and the like (the caller saves what it keeps).
  */
-export function buildChatPrompt({ card, persona, style = '', settings, books, hasState, preset = null, render = text => text, fill = text => text, globals = {} }) {
+/** @param macroContext - a chat on the new macro rules (macros.mjs): what its macros read; null for one on the old. */
+export function buildChatPrompt({ card, persona, style = '', settings, books, hasState, preset = null, render = text => text, fill = text => text, globals = {}, macroContext = null }) {
   if (card.direct) return { systemPrompt: DIRECT_SYSTEM, presetVars: {} }
   // MVU rules may sit in the card, a book attached beside it or the preset: any of them means no <state> protocol too.
   const mvu = usesMvu(card, [card.book, ...(books ?? [])].filter(Boolean), preset)
-  if (!preset || preset.builtin) return { systemPrompt: buildSystemPrompt({ card, persona, style, settings, books, hasState, mvu, options: preset?.options ?? null, edits: preset?.edits ?? null, render, fill }), presetVars: {} }
-  const names = { char: card.name, user: persona.name || '你' }
+  if (!preset || preset.builtin) return { systemPrompt: buildSystemPrompt({ card, persona, style, settings, books, hasState, mvu, options: preset?.options ?? null, edits: preset?.edits ?? null, render, fill, macroContext }), presetVars: {} }
+  const names = withContext({ char: card.name, user: persona.name || '你' }, macroContext)
   const m = text => replaceMacros(text, names)
   const world = after =>
     constantEntries(books)
@@ -378,18 +390,10 @@ export { cgFormat }
  * 视觉小说格式: while the player reads in the visual novel mode with it on
  * (web/vn.js), each turn's message asks for every line marked with who says it
  * and how they look, and effects on lines of their own (web/shared/vn.js reads
- * them). In the turn's message, never in the prefix: switching it costs no cache.
+ * them). In the turn's message, never in the prefix: switching it costs no cache. The words are web/shared/stage.js
+ * dialogueFormatText's, which the SillyTavern build uses too.
  */
-export function dialogueFormat() {
-  const faces = Object.values(FACE_WORDS).join('、')
-  const effects = Object.values(EFFECT_WORDS).map(words => words[0]).join('、')
-  return [
-    '<对白格式>',
-    `本轮的对白按视觉小说格式写：每句台词单独起一行，开头标上说话人和表情，写成【名字|表情】「台词」，例如【名字|微笑】「……」。表情从 ${faces} 中选一个。动作、神态和叙述照常写在台词前后的行里，不放进标记。`,
-    `需要画面效果时，在那一句前面单独一行写【效果|震屏】，可选 ${effects}；只在冲击、雷电、受惊、害怕这类时候用，不要每段都加。其余格式要求不变。`,
-    '</对白格式>',
-  ].join('\n')
-}
+export const dialogueFormat = () => dialogueFormatText()
 
 // 群聊显示 (plans/27): the names a group chat's marks are asked to use, at most this many.
 const GROUP_NAMES = 24
@@ -516,7 +520,7 @@ export function placeDeep(messages, deep) {
   return { messages: out, moved }
 }
 
-export function buildTurnPrompt({ names, opening, recap = '', entries = [], nearEntries = [], deep = [], memory = '', dynamic = [], characterNote = '', stateText, input, replyLength = 0, replyRange = '', replyTokens = 0, presetText = '', plot = '', guide = '', wear = '', reminder = '', marks = false, group = null, cgs = [], game = '', injected = { before: [], after: [] } }) {
+export function buildTurnPrompt({ names, opening, recap = '', entries = [], nearEntries = [], deep = [], memory = '', dynamic = [], characterNote = '', stateText, input, replyLength = 0, replyRange = '', replyTokens = 0, presetText = '', plot = '', guide = '', wear = '', reminder = '', marks = false, group = null, cgs = [], game = '', sim = '', injected = { before: [], after: [] } }) {
   const parts = [...deepBlocks(deep)]
   const block = (tag, items) => {
     const body = items.filter(item => item.text).map(item => titled(item.title, item.text)).join('\n\n')
@@ -554,6 +558,7 @@ export function buildTurnPrompt({ names, opening, recap = '', entries = [], near
   else if (marks === true) parts.push(dialogueFormat())
   if (marks && cgs.length) parts.push(cgFormat(cgs))
   if (game) parts.push(game)
+  if (sim) parts.push(sim)
   if (reminder) parts.push(`<本轮提醒>${reminder}</本轮提醒>`)
   return parts.join('\n\n')
 }

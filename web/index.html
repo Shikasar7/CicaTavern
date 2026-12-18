@@ -18,10 +18,14 @@
   <link rel="stylesheet" href="/fonts/notoserifsc.css">
   <link rel="stylesheet" href="/style.css">
   <link rel="stylesheet" href="/look.css">
+  <link rel="stylesheet" href="/theme-pack.css">
   <link rel="stylesheet" href="/workshop.css">
   <!-- Old Android system WebViews (before Chrome 111) drop every declaration with color-mix(): a panel's background goes
        transparent (the 视觉小说 text box and choices, unreadable over the picture), a border vanishes. There the page
-       takes its own copy of these two sheets with each mix replaced by the colour it is mostly made of. -->
+       takes its own copy of these two sheets with each mix replaced by the colour it is mostly made of. The oldest of
+       them (before Chrome 105) know no container queries either, and every @container block is dropped (the 模拟经营
+       board, the map editor and the top bar keep their wide layout on a phone): there each becomes the same @media on
+       the screen's width, which is near enough the container's on a phone, where these layouts are for. -->
   <script>if (window.CSS && !CSS.supports('color', 'color-mix(in srgb, red 50%, blue)')) {
     const topLevel = (text, split) => {
       const parts = []
@@ -68,10 +72,12 @@
         from = end + 1
       }
     }
+    // "@container (max-width: 640px)" or "@container name (…)" → "@media (max-width: 640px)".
+    const uncontain = CSS.supports('container-type', 'inline-size') ? css => css : css => css.replace(/@container\s+(?:[\w-]+\s+)?(?=\()/g, '@media ')
     for (const link of document.querySelectorAll('link[rel="stylesheet"][href^="/"]')) {
       fetch(link.href).then(response => response.text()).then(css => {
         const style = document.createElement('style')
-        style.textContent = unmix(css)
+        style.textContent = uncontain(unmix(css))
         link.after(style)
         link.disabled = true
       }).catch(() => {})
@@ -106,7 +112,12 @@
   <script>try {
     const root = document.documentElement, t = localStorage.getItem('theme'), a = JSON.parse(localStorage.getItem('appearance') || 'null')
     if (t === 'light' || t === 'dark') root.dataset.theme = t
-    if (a && /^(sakura|bamboo|paper|night)$/.test(a.style)) root.dataset.style = a.style
+    if (a && /^(sakura|bamboo|paper|night|glass)$/.test(a.style)) root.dataset.style = a.style
+    // 琉璃's own choices (theme.js applyGlass).
+    const glass = a && a.style === 'glass', g = (glass && a.glass) || {}
+    if (glass) for (const [key, name, usual] of [['accent', 'glass-accent', 'blue'], ['wall', 'glass-wall', 'soft']]) root.setAttribute('data-' + name, !/^[a-z]{1,10}$/.test(g[key]) ? usual : key === 'wall' && /^(image|scene)$/.test(g[key]) ? 'plain' : g[key])
+    if (glass) for (const [key, usual] of [['glow', 50], ['liquid', 60]]) root.style.setProperty('--' + key, String((Number.isFinite(g[key]) ? Math.min(100, Math.max(0, g[key])) : usual) / 100))
+    if (glass && g.quotes === true) root.setAttribute('data-glass-quotes', '')
     // The side panes folded on this device (app.js togglePane).
     for (const side of ['left', 'right']) if (localStorage.getItem('fold-' + side) === '1') root.setAttribute('data-fold-' + side, '')
     // Their widths, dragged on this device (app.js initPaneResize).
@@ -115,8 +126,16 @@
     const p = localStorage.getItem('appearance-palette')
     if (p) document.head.append(Object.assign(document.createElement('style'), { id: 'custom-palette', textContent: p }))
     if (a && a.style === 'custom' && p) root.dataset.style = 'custom'
-    if (a && /^backdrop-[a-z0-9]{4,16}\.(jpg|png|webp)$/.test(a.backdrop)) {
+    // A 主题 (plans/42), as theme.js wrote it last: its CSS, and what it dresses.
+    const worn = a && a.style === 'theme' && JSON.parse(localStorage.getItem('appearance-theme') || 'null')
+    if (worn && worn.css) {
+      document.head.append(Object.assign(document.createElement('style'), { id: 'theme-css', textContent: worn.css }))
+      root.dataset.style = 'theme'
+      root.dataset.t = worn.marks
+    }
+    if (a && !(worn && worn.wall) && (!glass || g.wall === 'image') && /^backdrop-[a-z0-9]{4,16}\.(jpg|png|webp)$/.test(a.backdrop)) {
       root.dataset.backdrop = ''
+      if (glass) root.setAttribute('data-glass-wall', 'image')
       root.style.setProperty('--backdrop-image', `url("/api/appearance/${a.backdrop}")`)
       root.style.setProperty('--backdrop-opacity', String(Number(a.backdropOpacity) || .5))
     }
@@ -159,11 +178,11 @@
         <span>创意工坊</span>
       </button>
       <div class="pane-actions">
-      <label class="import" title="SillyTavern 角色卡（PNG/JSON）、世界书或预设（JSON），也可以直接把文件拖进窗口">
+      <label class="import" title="SillyTavern 角色卡（PNG/JSON）、世界书、预设（JSON），或插件、主题、界面配色、状态栏外观、题材包的文件，也可以直接把文件拖进窗口">
         <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 3v10m0 0-4-4m4 4 4-4M4 16h12" /></svg>
         <span class="wide-label">导入角色卡、世界书或预设</span>
         <span class="short-label">导入</span>
-        <input type="file" id="import-input" accept=".png,.json,.zip,.cicapack,.charx,.txt,.md,.epub,image/png,application/json,application/zip,text/plain,application/epub+zip" multiple hidden>
+        <input type="file" id="import-input" accept=".png,.json,.zip,.cicapack,.cicamod,.charx,.txt,.md,.epub,image/png,application/json,application/zip,text/plain,application/epub+zip" multiple hidden>
       </label>
       <button class="import forge-open" id="forge-open" type="button" title="和创作向导聊一聊，把一个模糊的想法慢慢聊成一张完整的角色卡">
         <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 16c3.5-.6 6.3-2.4 8.4-5.4L16 5l-1-1-5.6 3.6C6.4 9.7 4.6 12.5 4 16Z" /><path d="M8.5 11.5 4 16" /></svg>
@@ -174,11 +193,11 @@
         <span>读小说</span>
       </button>
       </div>
-      <div class="section-title row">
-        <span>角色卡</span>
+      <div class="section-title row card-heading">
         <span class="row-actions">
-          <button class="btn small ghost" id="open-gallery" type="button" title="所有卡和对话里的图：配图、CG、背景、立绘，选好后批量导出或删除">图库</button>
+          <span>角色卡</span>
           <button class="btn small ghost" id="open-books" type="button" title="导入的世界书：改名、导出、挂到哪些卡上，逐条或成批编辑条目">世界书</button>
+          <button class="btn small ghost" id="open-gallery" type="button" title="所有卡和对话里的图：配图、CG、背景、立绘，选好后批量导出或删除">图库</button>
         </span>
       </div>
       <ul class="card-list" id="card-list"></ul>
@@ -428,7 +447,7 @@
         </div>
         <label class="check-row"><input type="checkbox" name="showReasoning"> 显示模型的思考过程</label>
         <p class="hint">打开后，模型的思考过程折叠显示在回复上方，生成时可以展开看。GLM、DeepSeek、Kimi、OpenRouter、Claude（Anthropic 接口）本来就会发回来；Gemini 和 OpenAI（Responses 接口）只在要的时候给一份思考摘要，打开后会向它们要（有的中转不给）。只是显示，不会发回给模型，也不算进正文。模型没发思考过程时什么也不显示；努力程度是 low 时，有的模型（比如 GLM）遇到简单的回合会不思考。</p>
-        <p class="hint">随时生效。顶栏可以给每个对话单独选模型和思考，单独选的思考优先于这里和供应商的设置。</p>
+        <p class="hint">随时生效。顶栏可以给每个对话单独选模型和思考，单独选的思考优先于这里和供应商的设置。导入的预设可以带自己的努力程度（预设窗口里改），排在顶栏单独选的之后、这里之前。</p>
       </div>
       <!-- 这张卡用的角色和文风: filled by app.js from the two lists (web/personas.js). -->
       <div data-section="picks">
@@ -477,7 +496,15 @@
         <div class="grid">
           <label>上下文用到百分之几时压缩<input name="compactPercent" type="number" min="30" max="95" step="5"></label>
           <label>当前模型的上下文（token，留空自动）<input name="compactWindow" type="number" min="1000" step="1000"></label>
+          <label>触发方式
+            <select name="compactTrigger">
+              <option value="usage">按用量</option>
+              <option value="both">按用量，另外每 N 轮也压一次</option>
+            </select>
+          </label>
+          <label>每几轮压缩一次（10–200）<input name="compactEvery" type="number" min="10" max="200" step="1"></label>
         </div>
+        <p class="hint">「每 N 轮」从上次压缩往后数，隐藏的回合也算；上下文用到上面的百分比时照样压缩。每次压缩后，下一轮会多花一次完整的输入费用（缓存要重写）。</p>
         <p class="hint" id="compact-window-hint"></p>
         <p class="hint">关掉自动压缩后，到了只提醒。压缩会调用一次模型写剧情存档，大约花一轮的额度；原文都留着，随时可以回滚到压缩之前。</p>
       </div>
@@ -788,6 +815,7 @@
       <pre class="prompt" id="prompt-system"></pre>
       <h3>最近一轮追加的消息</h3>
       <pre class="prompt" id="prompt-turn"></pre>
+      <p class="muted small" id="prompt-transport" hidden></p>
       <div class="row end"><button class="btn">关闭</button></div>
     </form>
   </dialog>
@@ -913,15 +941,180 @@
   </dialog>
 
   <div class="toast" id="toast" role="status" popover="manual" hidden></div>
-  <!-- The English or 繁體中文 words first (web/i18n.js reads them as it loads), then the page. A page that cannot start (an old
-       system WebView that cannot read the scripts) says so, with the browser's version, instead of not answering. -->
+  <!-- Self-contained: no dependency on app.js, its translations, or any new static route. -->
+  <template id="boot-recovery">
+    <div class="boot-failed" role="alertdialog" aria-modal="true" aria-labelledby="boot-title">
+      <section>
+        <h2 id="boot-title">页面没能启动</h2>
+        <p data-help></p>
+        <code data-module hidden></code>
+        <small data-error></small>
+        <p data-status role="status" hidden></p>
+        <div data-actions>
+          <button class="btn" data-continue>继续打开</button>
+          <button class="btn" data-retry>重新加载</button>
+          <button class="btn primary" data-restart>重启后台</button>
+        </div>
+        <div data-confirm hidden>
+          <button class="btn" data-cancel>取消</button>
+          <button class="btn primary" data-yes>确认重启</button>
+        </div>
+        <div hidden>
+          <span data-old>后台仍在运行旧代码</span>
+          <span data-stale>检测到后台文件已更新。重启后台后再加载页面，避免新旧代码混用。</span>
+          <span data-other>此端口运行的是另一份安装。请先从原窗口退出后台，或换一个端口。</span>
+          <span data-legacy>无法核对后台版本。若刚更新过程序，请先在电脑上停止旧后台，再重新打开。</span>
+          <span data-failure>请检查与后台的连接后重试。若刚更新过程序，请重启电脑上的酒馆后台。</span>
+          <span data-app>请重新加载。还是不行的话，把应用完全关掉再打开。</span>
+          <span data-android>请更新 Android System WebView（需要 Chrome 80 或更高版本）。</span>
+          <span data-warning>重启会短暂断开所有设备。请先保存其他窗口的编辑，确认没有正在进行的任务。</span>
+          <span data-busy>后台正在处理任务。请等任务完成后再试。</span>
+          <span data-changed>后台已更换，请重新加载页面。</span>
+          <span data-invalid>新后台未通过启动检查，原服务仍在运行。请检查代码或启动日志。</span>
+          <span data-wait>正在等待新后台启动…</span>
+          <span data-unknown>无法确认重启结果，请重新加载或从桌面重新打开。</span>
+        </div>
+      </section>
+    </div>
+  </template>
+  <!-- The server runs older code than the files on disk: said without holding the page back (a checkout changes all day). -->
+  <template id="boot-notice">
+    <div class="boot-notice" role="status">
+      <span>后台文件有更新，后台还在运行旧代码。</span>
+      <span class="boot-notice-actions">
+        <button class="btn primary" data-restart>重启后台</button>
+        <button class="btn" data-later>先不管</button>
+      </span>
+    </div>
+  </template>
   <script type="module">
+    const boot = document.querySelector('meta[name="cica-boot"]')
+    const address = new URL(location.href)
+    const hint = address.searchParams.get('boot')
+    const other = hint === 'other'
+    const stale = boot && boot.dataset.stale === 'true'
+    const reload = () => {
+      address.searchParams.delete('boot')
+      if (address.href !== location.href) history.replaceState(history.state, '', address)
+      location.reload()
+    }
+    async function request(path, options) {
+      const controller = new AbortController()
+      const timer = setTimeout(() => controller.abort(), options ? 25000 : 1800)
+      try {
+        const response = await fetch(path, { ...options, cache: 'no-store', signal: controller.signal })
+        return await response.json()
+      } finally { clearTimeout(timer) }
+    }
+    // import() usually reports only the entry point. Prefer the failed child request.
+    async function brokenModule() {
+      const scripts = performance.getEntriesByType('resource').filter(entry => {
+        const url = new URL(entry.name)
+        return url.origin === location.origin && /\.m?js$/.test(url.pathname) && entry.initiatorType === 'script'
+      })
+      const bad = scripts.find(entry => entry.responseStatus >= 400)
+      if (bad) return new URL(bad.name).pathname + ' · HTTP ' + bad.responseStatus
+      // Older engines don't report responseStatus. Recheck only observed, same-origin
+      // script URLs without parameters, never the API or a remote host.
+      const paths = scripts.map(s => new URL(s.name)).filter(u => !u.search && !u.pathname.startsWith('/api/'))
+      for (let i = 0; i < paths.length; i += 6) {
+        const results = await Promise.all(paths.slice(i, i + 6).map(async url => {
+          const controller = new AbortController()
+          const timer = setTimeout(() => controller.abort(), 1800)
+          try {
+            const r = await fetch(url, { cache: 'no-store', redirect: 'error', signal: controller.signal })
+            const mime = (r.headers.get('content-type') || '').split(';')[0]
+            if (r.body) r.body.cancel().catch(() => {})
+            if (!r.ok || !/javascript|ecmascript/i.test(mime)) return url.pathname + ' · HTTP ' + r.status + ' ' + mime
+          } catch (e) { return url.pathname }
+          finally { clearTimeout(timer) }
+        }))
+        if (results.some(Boolean)) return results.find(Boolean)
+      }
+    }
+    let started = false
+    function recover(reason, error, ask) {
+      const panel = document.getElementById('boot-recovery').content.firstElementChild.cloneNode(true)
+      const part = name => panel.querySelector('[data-' + name + ']')
+      const status = key => {
+        part('status').hidden = !key
+        part('status').textContent = key ? part(key).textContent : ''
+      }
+      if (reason === 'stale') panel.querySelector('h2').textContent = part('old').textContent
+      part('help').textContent = part(reason).textContent
+      if (error) {
+        part('error').textContent = error.message || String(error)
+        brokenModule().then(detail => {
+          if (detail) {
+            part('module').textContent = detail
+            part('module').hidden = false
+          }
+        }).catch(() => {})
+      }
+      part('retry').onclick = reload
+      part('continue').hidden = Boolean(error)
+      part('continue').onclick = () => {
+        panel.remove()
+        // The launcher's finding is for this opening only: a refresh shows the notice, not this panel again.
+        if (address.searchParams.has('boot')) {
+          address.searchParams.delete('boot')
+          history.replaceState(history.state, '', address)
+        }
+        if (!started) start()
+      }
+      part('restart').hidden = other || !boot || boot.dataset.restart !== 'true'
+      function confirmRestart(ask) {
+        part('actions').hidden = ask
+        part('confirm').hidden = !ask
+        status(ask ? 'warning' : '')
+        part(ask ? 'cancel' : 'retry').focus()
+      }
+      part('restart').onclick = () => confirmRestart(true)
+      part('cancel').onclick = () => confirmRestart(false)
+      part('yes').onclick = async () => {
+        part('confirm').hidden = true
+        status('wait')
+        try {
+          const reply = await request('/api/boot/restart', {
+            method: 'POST', headers: { 'content-type': 'application/json', 'x-agent-tavern': '1' },
+            body: JSON.stringify({ instance: boot.content }),
+          })
+          if (!reply.ok) {
+            if (reply.code === 'CHANGED') part('restart').hidden = true
+            return status(({ BUSY: 'busy', CHANGED: 'changed', PREPARE_FAILED: 'invalid' })[reply.code] || 'unknown')
+          }
+          const deadline = Date.now() + 45000
+          while (Date.now() < deadline) {
+            await new Promise(resolve => setTimeout(resolve, 450))
+            const health = await request('/api/health').catch(() => null)
+            if (health && health.ok && health.app === 'agent-tavern' && health.edition === 'personal' && health.instance && health.instance !== boot.content) return reload()
+          }
+          status('unknown')
+        } catch (e) { status('unknown') }
+        finally { part('actions').hidden = false }
+      }
+      document.body.append(panel)
+      if (ask) confirmRestart(true)
+      else part('retry').focus()
+    }
+    // The page works meanwhile; 重启后台 asks first, in the panel above.
+    function notice() {
+      const bar = document.getElementById('boot-notice').content.firstElementChild.cloneNode(true)
+      const restart = bar.querySelector('[data-restart]')
+      restart.hidden = boot.dataset.restart !== 'true'
+      restart.onclick = () => { bar.remove(); recover('stale', null, true) }
+      bar.querySelector('[data-later]').onclick = () => bar.remove()
+      document.body.append(bar)
+    }
+    // The phone apps (android/, ios/) carry their own server: there is no computer to restart it on. The app's bridge
+    // says so even when the server does not answer; a phone's browser on the computer's address has neither.
+    const phoneApp = () => window.AgentTavernAndroid || (window.cicatavernNative && /iPhone|iPad|iPod/.test(navigator.userAgent))
+      ? Promise.resolve(true)
+      : request('/api/health').then(health => health.edition === 'android' || health.edition === 'ios', () => false)
     const failed = error => {
-      const box = document.createElement('div')
-      box.className = 'boot-failed'
-      const version = (/Chrome\/([\d.]+)/.exec(navigator.userAgent) || [])[1] || navigator.userAgent
-      box.textContent = '页面没能启动：' + ((error && error.message) || error) + '\n浏览器内核：' + version + '\n\n安卓手机：在应用商店更新「Android System WebView」（华为、荣耀手机在「应用市场」搜 WebView），再重新打开。内核要 Chrome 80 以上。\n\nThe page could not start. On Android, update Android System WebView (Chrome 80 or later) and open the app again.'
-      document.body.append(box)
+      const chrome = /Chrome\/(\d+)/.exec(navigator.userAgent)
+      if (/Android/.test(navigator.userAgent) && chrome && Number(chrome[1]) < 80) return recover('android', error)
+      return phoneApp().then(phone => recover(phone ? 'app' : 'failure', error))
     }
     const said = document.documentElement.dataset.uiLang
     // As web/i18n.js decides it: the server says which; else the browser's first Chinese or English
@@ -930,9 +1123,20 @@
     const traditional = tag => !/-hans\b/.test(tag) && /-(hant|tw|hk|mo)\b/.test(tag)
     const lang = ['zh', 'en', 'zh-Hant'].includes(said) ? said : !first ? 'zh' : !first.startsWith('zh') ? 'en' : traditional(first) ? 'zh-Hant' : 'zh'
     const words = lang === 'en' ? '/i18n/en.js' : lang === 'zh-Hant' ? '/i18n/zh-hant.js' : ''
-    ;(words ? import(words).then(m => { window.cicatavernWords = m.default }) : Promise.resolve())
-      .then(() => import('/app.js'))
-      .catch(failed)
+    function start() {
+      started = true
+      return (words ? import(words).then(m => { window.cicatavernWords = m.default }) : Promise.resolve())
+        .then(() => import('/app.js'))
+        .catch(failed)
+    }
+    if (other) recover('other')
+    // The whole-page panel only when the launcher has just found it (?boot=stale, bin/launch.mjs).
+    else if (stale && hint === 'stale') recover('stale')
+    else if (hint === 'legacy' && !boot) recover('legacy')
+    else {
+      if (stale) notice()
+      start()
+    }
   </script>
 </body>
 </html>

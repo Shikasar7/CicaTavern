@@ -8,10 +8,10 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { normalizeCard } from '../server/cards.mjs'
-import { activePath, createChat, mountedInitWrites } from '../server/chats.mjs'
+import { activePath, createChat, forkChat, mountedInitWrites } from '../server/chats.mjs'
 import { createEngine } from '../server/engine.mjs'
-import { renderPresetPrefix, renderPresetTailParts } from '../server/presets.mjs'
-import { renderEntry } from '../server/prompt.mjs'
+import { expandMacros, renderPresetPrefix, renderPresetTailParts } from '../server/presets.mjs'
+import { renderEntry, replaceMacros } from '../server/prompt.mjs'
 import { normalizeProvider } from '../server/providers.mjs'
 import { applyWrites } from '../server/state.mjs'
 import { initTemplates, templateSession } from '../server/template.mjs'
@@ -78,7 +78,9 @@ test('a preset’s {{getglobalvar}} reads the app’s variables and its {{setglo
   assert.deepEqual(globals, { 难度: '困难', 轮数: 2, 开局: '是' })
   // A post-history paragraph that reads the app's variables goes with each turn, as they may change between turns.
   assert.equal(prefix.rules, '')
-  const tail = renderPresetTailParts(preset, { card, persona: { description: '' }, names, vars: prefix.vars, globals: { 难度: '简单', 轮数: 2 } })
+  const changes = []
+  const tail = renderPresetTailParts(preset, { card, persona: { description: '' }, names, vars: prefix.vars, globals: { 难度: '简单', 轮数: 2 }, onGlobalMacro: (...args) => changes.push(args) })
+  assert.deepEqual(changes, [['轮数', { before: 2, amount: 1 }]])
   assert.equal(tail.text, '第3轮，难度简单')
   assert.deepEqual(tail.globals, { 难度: '简单', 轮数: 3 })
 })
@@ -96,7 +98,7 @@ test('mountedInitWrites: a book none of whose variables the chat has starts them
 const block = ops => `<UpdateVariable>\n<JSONPatch>${JSON.stringify(ops)}</JSONPatch>\n</UpdateVariable>`
 const KEY = 'sk-test-1234567890abcd'
 
-async function setup(t) {
+async function setup(t, { ledger = null, onSaveWarning = null, onRequest = null } = {}) {
   const requests = []
   const replies = []
   const server = createServer(async (req, res) => {
@@ -104,6 +106,7 @@ async function setup(t) {
     for await (const chunk of req) body += chunk
     const json = JSON.parse(body)
     requests.push(JSON.stringify(json.messages))
+    if (onRequest && await onRequest(requests.length, res)) return
     const text = replies.shift() ?? `好的。\n${block([{ op: 'replace', path: '/好感', value: 13 }])}`
     res.writeHead(200, { 'content-type': 'text/event-stream' })
     res.write(`data: ${JSON.stringify({ model: json.model, choices: [{ delta: { content: text }, finish_reason: 'stop' }] })}\n\n`)
@@ -136,7 +139,7 @@ async function setup(t) {
   const provider = normalizeProvider({ name: 'Fake', api: 'openai-completions', baseURL: `http://127.0.0.1:${server.address().port}/v1`, apiKey: KEY, models: [{ id: 'm1' }] })
   await store.saveProviders([provider])
   await store.saveSettings({ model: `${provider.id}/m1`, subscription: 'off', autoFillUpdate: false, globalVars: { 难度: '困难', 好感步长: '3', 来访次数: '4' } })
-  const engine = createEngine(store, { proxy: null }, null, { subscription: testSubscription(store, root, () => { throw new Error('no SDK here') }) })
+  const engine = createEngine(store, { proxy: null }, ledger, { onSaveWarning, subscription: testSubscription(store, root, () => { throw new Error('no SDK here') }) })
   const chat = await createChat(store, card.id)
   const turn = async input => {
     const tip = activePath(await store.getChat(chat.id)).at(-1)
@@ -184,4 +187,243 @@ test('a book mounted after the chat began starts its variables; 修好 by a help
   assert.match(asked, /\\"天气\\": \\"晴\\"/, 'the variables before the turn hold the book’s')
   assert.equal(fixed.nodes[tip.id].state.气温, 14)
   assert.equal((await store.getSettings()).globalVars.来访次数, 6, 'reading the rules for the fix writes nothing')
+})
+
+// Only a reply that reached disk can carry a partial-success warning. Exercise
+// the same global counter as the ordinary macro tests, without touching user data.
+test('a failed chat write does not apply the turn’s global variables', async t => {
+  const { chat, engine, store } = await setup(t)
+  const before = activePath(chat)
+  store.saveChat = async () => { throw new Error('simulated chat write failure') }
+  await assert.rejects(engine.runTurn(chat.id, { parentId: before.at(-1).id, input: 'hello' }, () => {}))
+  assert.equal(activePath(await store.getChat(chat.id)).length, before.length)
+  assert.equal((await store.getSettings()).globalVars.来访次数, '4')
+})
+
+test('a failed settings write is reported without losing the reply or repeating the request', async t => {
+  const { chat, engine, store, requests } = await setup(t)
+  const before = activePath(chat)
+  const error = Object.assign(new Error('private-synthetic-path'), { code: 'ENOSPC' })
+  store.updateSettings = async () => { throw error }
+  const result = await engine.runTurn(chat.id, { parentId: before.at(-1).id, input: 'hello' }, () => {})
+  const saved = activePath(await store.getChat(chat.id))
+  assert.equal(saved.length, before.length + 2)
+  assert.equal(saved.at(-1).id, result.nodeId)
+  assert.equal((await store.getSettings()).globalVars.来访次数, '4')
+  assert.equal(requests.length, 1)
+  assert.deepEqual(result.warnings, [{ code: 'GLOBAL_WRITE_FAILED', stage: 'settings', turnId: result.nodeId, retryable: false }])
+  // Reopening the saved chat is not permission to reapply a failed change.
+  const reopened = createStore(store.dirs.root)
+  await reopened.init()
+  assert.equal(activePath(await reopened.getChat(chat.id)).at(-1).globalWriteFailed, true)
+  assert.equal((await reopened.getSettings()).globalVars.来访次数, '4')
+  assert.equal(requests.length, 1)
+})
+
+test('a usage ledger failure is not a failed variable write', async t => {
+  let calls = 0
+  const ledger = { async recordTurn() { calls++; throw new Error('ledger write failed') } }
+  const { chat, engine, store } = await setup(t, { ledger })
+  const result = await engine.runTurn(chat.id, { parentId: activePath(chat).at(-1).id, input: 'hello' }, () => {})
+  assert.equal(calls, 1)
+  assert.equal(result.warnings, undefined)
+  assert.equal((await store.getSettings()).globalVars.来访次数, 5)
+})
+
+test('if the marker and diagnostics also fail, the saved reply still comes back with a safe warning', async t => {
+  const events = []
+  const { chat, engine, store, requests } = await setup(t, { onSaveWarning: warning => {
+    events.push(warning)
+    throw new Error('log unavailable')
+  } })
+  const save = store.saveChat.bind(store)
+  let saved = false
+  store.saveChat = async (...args) => {
+    if (saved) throw new Error('disk full')
+    const result = await save(...args)
+    saved = true
+    return result
+  }
+  store.updateSettings = async () => { throw Object.assign(new Error('private-synthetic-path'), { code: 'ENOSPC' }) }
+  const result = await engine.runTurn(chat.id, { parentId: activePath(chat).at(-1).id, input: 'hello' }, () => {})
+  assert.equal(activePath(await store.getChat(chat.id)).at(-1).id, result.nodeId)
+  assert.equal(requests.length, 1)
+  assert.equal(result.warnings[0].code, 'GLOBAL_WRITE_FAILED')
+  assert.deepEqual(events, [{ ...result.warnings[0], reason: 'ENOSPC' }])
+})
+
+test('two chats can write +1 over the same snapshot without losing one of the visits', async t => {
+  let release
+  const gate = new Promise(done => { release = done })
+  let timedOut = false
+  const { chat, engine, store, requests } = await setup(t, { onRequest: async count => {
+    if (count === 2) release()
+    await gate
+  } })
+  const run = next => engine.runTurn(next.id, { parentId: activePath(next).at(-1).id, input: 'hello' }, () => {})
+  const other = await createChat(store, chat.cardId)
+  const timer = setTimeout(() => { timedOut = true; release() }, 15000)
+  try {
+    const results = await Promise.all([run(chat), run(other)])
+    assert.ok(results.every(result => !result.warnings))
+    assert.equal(timedOut, false, 'both requests must reach the provider before either finishes')
+  } finally {
+    clearTimeout(timer)
+  }
+  assert.equal(requests.length, 2)
+  for (const text of requests) assert.match(text, /这是第 5 次来到茶馆/)
+  const parallel = (await store.getSettings()).globalVars.来访次数
+  await store.updateSettings(current => ({ globalVars: { ...current.globalVars, 来访次数: '4' } }))
+  await run(await createChat(store, chat.cardId))
+  await run(await createChat(store, chat.cardId))
+  assert.equal((await store.getSettings()).globalVars.来访次数, 6, 'serial control')
+  assert.equal(parallel, 6, 'concurrent increments')
+})
+
+test('serial macro semantics: numeric strings, missing values, nesting, concatenation and scopes', () => {
+  const stores = { local: { score: 10 }, global: { score: '4', bag: [], items: '["A"]', tag: 'level', nested: { n: 1 }, empty: '', gone: 3 } }
+  const vars = objectVariables(stores)
+  writeVariableMacros('{{incvar::score}}{{addglobalvar::score::-2}}{{incglobalvar::empty}}{{decglobalvar::missing}}{{addglobalvar::bag::X}}{{addglobalvar::items::B}}{{addglobalvar::tag::2}}{{incglobalvar::nested.n}}{{deleteglobalvar::gone}}', vars)
+  assert.deepEqual(stores.local, { score:11 })
+  assert.deepEqual(stores.global, { score:2, empty:1, missing:-1, bag:['X'], items:'["A","B"]', tag:'level2', nested:{ n:2 } })
+  writeVariableMacros('{{setglobalvar::score::20}}{{incglobalvar::score}}', vars)
+  assert.equal(stores.global.score, 21)
+})
+
+test('a template records only explicit global macro arithmetic, with writes visible inside the prompt', () => {
+  const events = []
+  const session = templateSession({ global: { n:'4', label:'A', items:[1,2] }, onGlobalMacro:(...args) => events.push(args) })
+  try {
+    assert.equal(session.variableMacros('{{incglobalvar::n}}/{{decglobalvar::n}}/{{getglobalvar::n}}'), '5/4/4')
+    session.variableMacros('{{incvar::n}}{{addglobalvar::label::2}}{{setglobalvar::n::4}}{{deleteglobalvar::label}}')
+    assert.deepEqual(events, [['n', { before:'4', amount:1 }], ['n', { before:5, amount:-1 }], ['label', undefined], ['n', undefined], ['label', undefined]])
+  } finally {
+    session.dispose()
+  }
+})
+
+test('cancelling before any text leaves the global counter alone; a saved partial counts once', { timeout: 20000 }, async t => {
+  let stop
+  const { store, chat, engine, requests } = await setup(t, { onRequest: async (n, res) => {
+    if (n === 1) {
+      stop()
+      res.end()
+    } else {
+      res.writeHead(200, { 'content-type': 'text/event-stream' })
+      res.write('data: ' + JSON.stringify({ choices: [{ delta:{ content:'partial' } }] }) + '\n\n')
+      res.end('data: ' + JSON.stringify({ error: { message:'interrupted' } }) + '\n\n')
+    }
+    return true
+  } })
+  stop = () => engine.stop(chat.id)
+  const run = () => engine.runTurn(chat.id, { parentId:activePath(chat).at(-1).id, input:'hello' }, () => {}, {keepCut:true})
+  await assert.rejects(run(), { status:499 })
+  assert.equal((await store.getSettings()).globalVars.来访次数, '4')
+  const kept = await run()
+  assert.ok(kept.cut)
+  assert.equal((await store.getSettings()).globalVars.来访次数, 5)
+  assert.equal(requests.length, 2)
+})
+
+test('regenerating and opening a fork do not replay prompt increments; a new turn on it does', async t => {
+  const { store, chat, engine, turn, requests } = await setup(t)
+  const first = await turn('hello')
+  const user = activePath(first).at(-2)
+  const again = await engine.runTurn(chat.id, { userNodeId: user.id }, () => {})
+  const fork = forkChat(again.chat, again.nodeId)
+  await store.saveChat(fork)
+  assert.equal((await store.getSettings()).globalVars.来访次数, 5)
+  await engine.runTurn(fork.id, { parentId:again.nodeId, input:'again' }, () => {})
+  assert.equal((await store.getSettings()).globalVars.来访次数, 6)
+  assert.equal(requests.length, 3)
+})
+
+test('an intervening type change never resurrects a number over a new value', async t => {
+  let change
+  const { store, chat, engine, requests } = await setup(t, { onRequest: async () => { await change() } })
+  change = () => store.updateSettings(() => ({ globalVars:{ 来访次数:'paused', other:12 } }))
+  const result = await engine.runTurn(chat.id, { parentId:activePath(chat).at(-1).id, input:'hello' }, () => {})
+  assert.equal(result.warnings[0].code, 'GLOBAL_WRITE_FAILED')
+  // The counter stays what the other chat made it; the turn's own plain write (not a counter) is saved all the same.
+  assert.deepEqual((await store.getSettings()).globalVars, { 来访次数:'paused', other:12, 上次游玩:'雨夜茶馆' })
+  assert.equal(requests.length, 1)
+})
+
+test('commit re-reads under the chat lock; written precedes saving, and a regeneration keeps the original writers', async t => {
+  const events = []
+  const writers = Array.from({ length: 12 }, (_, i) => 'plugin:p' + i)
+  const { store, chat, engine } = await setup(t, {
+    ledger: { recordTurn: async () => { events.push('usage') } },
+    onRequest: async count => {
+      if (count !== 1) return
+      // Another actor edits unrelated chat state while the model is answering.
+      const fresh = await store.getChat(chat.id)
+      fresh.frameVars = { ...fresh.frameVars, concurrent: 'preserve' }
+      await store.saveChat(fresh)
+    },
+  })
+  const { withChat, getChat, saveChat, updateSettings } = store
+  let inside = false
+  store.withChat = (id, work) => withChat.call(store, id, async () => {
+    inside = true
+    try { return await work() } finally { inside = false }
+  })
+  store.getChat = (...args) => {
+    if (inside) events.push('read')
+    return getChat.apply(store, args)
+  }
+  store.saveChat = (...args) => {
+    if (inside) events.push('chat')
+    return saveChat.apply(store, args)
+  }
+  store.updateSettings = (change, options) => {
+    if (options?.globalTurnId) events.push('globals')
+    return updateSettings.call(store, change, options)
+  }
+  const emit = event => events.push(event.type)
+  const result = await engine.runTurn(chat.id, {
+    parentId: activePath(chat).at(-1).id, input: '第一版', by: [null, writers[0], ...writers],
+  }, emit)
+  assert.deepEqual(events, ['start', 'delta', 'written', 'read', 'chat', 'globals', 'usage'])
+  const saved = await store.getChat(chat.id)
+  assert.equal(saved.frameVars.concurrent, 'preserve')
+  assert.equal(saved.frameVars.本局, '有')
+  const user = activePath(saved).at(-2)
+  assert.deepEqual(user.pluginEdits, writers.slice(0, 11))
+  assert.equal(activePath(saved).at(-1).id, result.nodeId)
+  events.length = 0
+  const other = await engine.runTurn(chat.id, { userNodeId: user.id }, emit)
+  assert.deepEqual(events, ['start', 'delta', 'written', 'read', 'chat', 'usage'])
+  assert.notEqual(other.nodeId, result.nodeId)
+  assert.equal(other.chat.nodes[result.nodeId].parent, user.id)
+  assert.equal(other.chat.nodes[other.nodeId].parent, user.id)
+  assert.deepEqual(other.chat.nodes[user.id].pluginEdits, writers.slice(0, 11))
+  assert.equal((await store.getSettings()).globalVars.来访次数, 5)
+})
+
+test('{{getvar}} reads the same with or without a writing macro beside it, and a name with a dot is one name or a path', () => {
+  const names = { char: '阿青', user: '你' }
+  const entry = content => ({ uid: 1, comment: '', content, keys: [], constant: true, enabled: true, position: 0, order: 1 })
+  const session = templateSession({ state: { 好感: 7 }, local: { 'a.b': '整名', 甲: { 乙: '路径' } }, global: { '难度.战斗': '高' }, names })
+  try {
+    const of = content => renderEntry(entry(content), { state: { 好感: 7 }, names, session }).text
+    const reads = '[{{getvar::好感}}][{{getvar::stat_data.好感}}][{{getvar::a.b}}][{{getvar::甲.乙}}][{{getglobalvar::难度.战斗}}]'
+    assert.equal(of(reads), '[][7][整名][路径][高]')
+    assert.equal(of(`{{setvar::x::1}}${reads}`), '[][7][整名][路径][高]')
+    assert.equal(of('{{setvar::a.b::改}}{{getvar::a.b}}'), '改')
+    assert.equal(of('{{getvar::a.b}}'), '改')
+  } finally {
+    session.dispose()
+  }
+  const ctx = { names, vars: { 甲: { 乙: '路径' } }, globals: {} }
+  assert.equal(expandMacros('{{getvar::甲.乙}}|{{setvar::a.b::1}}{{getvar::a.b}}', ctx), '路径|1')
+  assert.deepEqual(ctx.vars, { 甲: { 乙: '路径' }, 'a.b': '1' }, 'a preset writes the name as it is, as SillyTavern does')
+})
+
+test('{{pick}} draws wherever {{random}} does; {{isodate}} is this device’s own day', () => {
+  assert.match(replaceMacros('{{pick::甲::乙}}', { char: '', user: '' }), /^[甲乙]$/)
+  assert.match(expandMacros('{{pick::甲::乙}}', { names: { char: '', user: '' }, vars: {} }), /^[甲乙]$/)
+  const now = new Date()
+  const two = n => String(n).padStart(2, '0')
+  assert.equal(expandMacros('{{isodate}}', { names: {}, vars: {} }), `${now.getFullYear()}-${two(now.getMonth() + 1)}-${two(now.getDate())}`)
 })

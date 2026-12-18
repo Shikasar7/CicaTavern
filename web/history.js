@@ -14,7 +14,12 @@ const RECENT = 10 // rounds spread out at a time
 const LEAD = 0.5 // of them above the top of the view, the rest below
 const REFLOW_MS = 400
 
-export function initHistory({ el, getChat, settleScroll, unfold = () => {} }) {
+/**
+ * @param deps.reveal - (node id) draws that message of the chat when it is above the rounds drawn (app.js ensureShown,
+ *   plans/66); true when it did.
+ * @param deps.drawnFrom - (chat) the index in its path the transcript is drawn from (app.js windowStart).
+ */
+export function initHistory({ el, getChat, settleScroll, unfold = () => {}, reveal = () => false, drawnFrom = () => 0 }) {
   const box = $('transcript')
   const rail = $('rail')
   const track = rail.querySelector('.rail-track')
@@ -33,7 +38,8 @@ export function initHistory({ el, getChat, settleScroll, unfold = () => {} }) {
   const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)')
 
   const state = {
-    rounds: [], // { n, input, reply, nodes: [article…], userId, top }
+    all: [], // every round of the chat: { n, input, reply, nodes: [article…] (none when not drawn), ids: [node id…], top }
+    rounds: [], // those drawn (a long chat is drawn from a later round, plans/66): the rail and the place in the page
     current: 0,
     scope: 'all',
     active: -1, // index into shown rows
@@ -57,30 +63,42 @@ export function initHistory({ el, getChat, settleScroll, unfold = () => {} }) {
     })
     return walker
   }
-  const bodyText = article => {
-    const body = article?.querySelector('.msg-body')
-    if (!body) return ''
-    const parts = []
-    const walker = readable(body)
-    for (let node = walker.nextNode(); node; node = walker.nextNode()) parts.push(node.data)
-    return flat(parts.join(' '))
+
+  // What a message says, from the chat itself (every round, drawn or not): its markup and the blocks it is not read
+  // for (thinking, the variables' update) left out. Read from the page instead, a long chat's every message was walked
+  // at each drawing, and the rounds not drawn had nothing to search.
+  const UNREAD = /<(think|thinking|reasoning|UpdateVariable|StatusPlaceHolderImpl)\b[^>]*>[\s\S]*?<\/\1\s*>/gi
+  const said = { chatId: null, texts: new Map() } // node id → { raw, text }
+  const textOf = (chatId, node) => {
+    if (said.chatId !== chatId) Object.assign(said, { chatId, texts: new Map() })
+    const raw = String(node.text ?? '')
+    const known = said.texts.get(node.id)
+    if (known?.raw === raw) return known.text
+    const text = flat(raw.replace(UNREAD, ' ').replace(/<[^>]*>/g, ' '))
+    said.texts.set(node.id, { raw, text })
+    return text
   }
 
   /** Round 0 is the opening; round n starts with your n-th message and holds the reply to it. */
   function collect(chat) {
     const articles = new Map([...box.querySelectorAll('.msg[data-id]')].map(a => [a.dataset.id, a]))
     const rounds = []
-    for (const node of chat?.path ?? []) {
+    const from = chat ? drawnFrom(chat) : 0
+    for (const [index, node] of (chat?.path ?? []).entries()) {
       const article = articles.get(node.id)
-      if (!article) continue
+      // Not drawn: above the rounds drawn, it counts all the same; below, it is out of sight while its new version is
+      // written (编辑重发, 继续生成) or there is nothing to show (直连对话's opening), and is left out as it always was.
+      if (!article && (index >= from || !node.text)) continue
+      const nodes = article ? [article] : []
       if (node.role === 'user') {
-        rounds.push({ n: 0, input: bodyText(article) || flat(node.text), reply: '', nodes: [article], top: 0 })
+        rounds.push({ n: 0, input: textOf(chat.id, node), reply: '', nodes, ids: [node.id], top: 0 })
       } else if (!rounds.length) {
-        rounds.push({ n: 0, input: '', reply: bodyText(article), nodes: [article], top: 0, opening: node.compaction ? t`前情` : t`开场` })
+        rounds.push({ n: 0, input: '', reply: textOf(chat.id, node), nodes, ids: [node.id], top: 0, opening: node.compaction ? t`前情` : t`开场` })
       } else {
         const round = rounds.at(-1)
-        round.reply = round.reply || (bodyText(article))
-        round.nodes.push(article)
+        round.reply = round.reply || textOf(chat.id, node)
+        round.nodes.push(...nodes)
+        round.ids.push(node.id)
       }
     }
     // An opening-less chat starts at round 1; renumber so numbers are consecutive.
@@ -101,7 +119,7 @@ export function initHistory({ el, getChat, settleScroll, unfold = () => {} }) {
   /** A quiet "第 n 轮" at the right of each of your messages, including the one being sent. */
   function tagRounds() {
     for (const round of state.rounds) {
-      if (round.n === 0) continue
+      if (round.n === 0 || round.nodes[0]?.dataset.id !== round.ids[0]) continue
       addTag(round.nodes[0], round.n)
     }
     const pending = box.querySelector('.msg[data-id="pending-user"]')
@@ -121,8 +139,8 @@ export function initHistory({ el, getChat, settleScroll, unfold = () => {} }) {
     head.append(el('span', { class: 'round-tag', text }))
   }
 
-  const last = () => state.rounds.at(-1)?.n ?? 0
-  const roundAt = n => state.rounds.find(r => r.n === n)
+  const last = () => state.all.at(-1)?.n ?? 0
+  const roundAt = n => state.all.find(r => r.n === n)
 
   // ─── Geometry ─────────────────────────────────────────────────────
   // A round folded away with others hidden (app.js foldHidden) is where its bar is.
@@ -352,7 +370,7 @@ export function initHistory({ el, getChat, settleScroll, unfold = () => {} }) {
 
   function paintWhere() {
     const away = box.scrollHeight - box.scrollTop - box.clientHeight > box.clientHeight * 0.8
-    const show = Boolean(getChat()) && away && state.rounds.length > 1 && panel.hidden
+    const show = Boolean(getChat()) && away && state.all.length > 1 && panel.hidden
     if (show && where.hidden) {
       where.hidden = false
       where.classList.remove('enter')
@@ -364,8 +382,14 @@ export function initHistory({ el, getChat, settleScroll, unfold = () => {} }) {
   }
 
   function jumpTo(n, { terms = [] } = {}) {
-    const round = roundAt(n)
+    let round = roundAt(n)
     if (!round) return
+    // Above the rounds drawn: drawn down to it first (that draws the list of rounds again).
+    if (!round.nodes.length) {
+      if (!reveal(round.ids[0])) return
+      round = roundAt(n)
+      if (!round?.nodes.length) return
+    }
     // Behind the bar of hidden rounds: opened first.
     if (round.nodes[0].classList.contains('fold-away')) unfold(round.nodes[0])
     measure()
@@ -535,7 +559,7 @@ export function initHistory({ el, getChat, settleScroll, unfold = () => {} }) {
   const isOpen = () => !panel.hidden
 
   function open() {
-    if (!getChat() || !state.rounds.length) return
+    if (!getChat() || !state.all.length) return
     panel.hidden = false
     panel.classList.remove('enter')
     void panel.offsetWidth
@@ -599,7 +623,7 @@ export function initHistory({ el, getChat, settleScroll, unfold = () => {} }) {
     const terms = termsOf(text)
     state.terms = terms
     const number = /^\d+$/.test(text) ? Number(text) : null
-    const hits = terms.length ? state.rounds.filter(r => matches(r, terms)) : state.rounds
+    const hits = terms.length ? state.all.filter(r => matches(r, terms)) : state.all
     const rows = []
     if (number !== null && roundAt(number)) rows.push({ round: roundAt(number), jump: true })
     for (const round of hits) if (!(number !== null && round.n === number && rows.length)) rows.push({ round })
@@ -650,7 +674,7 @@ export function initHistory({ el, getChat, settleScroll, unfold = () => {} }) {
   }
 
   function renderPages(searching) {
-    const total = state.rounds.length
+    const total = state.all.length
     if (searching || total <= 30) { pages.hidden = true; return }
     pages.hidden = false
     const size = total <= 200 ? 20 : 50
@@ -764,13 +788,14 @@ export function initHistory({ el, getChat, settleScroll, unfold = () => {} }) {
   /** After the transcript is redrawn. */
   function refresh() {
     const chat = getChat()
-    state.rounds = chat ? collect(chat) : []
-    $('history-open').hidden = !chat || state.rounds.length < 2
+    state.all = chat ? collect(chat) : []
+    state.rounds = state.all.filter(round => round.nodes.length)
+    $('history-open').hidden = !chat || state.all.length < 2
     tagRounds()
     layoutRail()
     state.current = readingRound()?.n ?? 0
     paintRail()
-    if (!chat || !state.rounds.length) close()
+    if (!chat || !state.all.length) close()
     else if (isOpen()) renderList({ keepActive: true })
     paintWhere()
   }

@@ -7,17 +7,23 @@
 // A field: { type, about, required?, max?, min?, const?, enum?, pattern?, props?, items?, values? }
 //   max: the most characters (string), items (array) or the largest number; values: what an object's every value is.
 import { PALETTE_KEYS } from '../../web/shared/appearance.js'
+import { LOOKS, NAME_PLACES, PALETTES } from '../../web/shared/look.js'
+import { FRAME_NUMBERS, PART_NUMBERS, THEME_FONTS, THEME_FORMAT, THEME_LIMITS, THEME_MOTIONS, UI_NUMBERS } from '../../web/shared/theme-pack.js'
 import { GENRE_ABOUT_MAX, GENRE_FORMAT, GENRE_NAME_MAX } from '../../web/shared/genre-packs.js'
-import { PLUGIN_LIMITS, PLUGIN_FORMAT } from '../plugins.mjs'
+import { PLUGIN_LIMITS, PLUGIN_FORMAT, RELEASE } from '../plugins.mjs'
 import { LOOK_FORMAT, LOOK_PICTURE_MAX } from '../looks.mjs'
 import { PALETTE_FORMAT, PALETTE_PICTURE_MAX } from '../palettes.mjs'
 import { MOD_FIELDS, MOD_FORMAT, MOD_LIMITS, MOD_PARTS } from './mods.mjs'
 import { FILES_LIST, ITEM_LIMITS, MAX_PREVIEWS } from './publish.mjs'
 import { PACK_FORMAT, PACK_MANIFEST, PARTS } from '../card-pack.mjs'
+import { abilityOf, abilityWords, REASONED, wordsOf } from '../../web/shared/abilities.js'
+import { createTag } from '../../web/shared/i18n.js'
 import { MAX_STYLES, MAX_STYLE_SAMPLES, STYLE_ID, STYLE_NAME_MAX, STYLE_NOTE_MAX, STYLE_VAR_MAX } from '../../web/shared/art-styles.js'
 import { MAX_FILE, MAX_PACK_FILE, MAX_PICTURE, OFFICIAL_MAX_PACK_FILE, RATINGS, TYPES, UPLOAD_MAX_PACK_FILE, ZONES } from './format.mjs'
 
 const MB = 1024 * 1024
+// The abilities an author writes why for (web/shared/abilities.js), as the field's about says them: in Chinese.
+const reasonedAbout = () => REASONED.map(code => `${code}（${wordsOf(code, abilityWords({ t: createTag(null) })).short}${abilityOf(code).pluginOnly ? '，只限插件' : ''}）`).join('、')
 const str = (about, more = {}) => ({ type: 'string', about, ...more })
 const bool = (about, more = {}) => ({ type: 'boolean', about, ...more })
 const int = (about, more = {}) => ({ type: 'integer', about, ...more })
@@ -36,11 +42,31 @@ const styleFields = {
   styleVar: str('选画风的变量路径，比如「设定.画风」：值写画风的 id 或名字，变了就整张卡换过去（应用按变量取图，不进提示词）', { max: STYLE_VAR_MAX }),
   styles: list('卡有哪几种画风（带了 sprites、cgs 或 images 时一起带上）；第一种是默认画风，它的图就是原来的位置（写在 file、pictures，别再写进 styles），其余画风的图挂在每张图的 styles 里', artStyle, { max: MAX_STYLES }),
 }
+// 主题 (plans/42): the twelve colours of one mode; its numbers, with the limits the app holds them to; one dressed part.
+const COLOR = '^#[0-9a-fA-F]{6}$'
+// What each of the twelve paints.
+const COLOR_OF = { bg: '页面底色', pane: '两侧的栏', surface: '卡片和状态栏', raised: '窗口、菜单和输入框', line: '分隔线', 'line-soft': '更淡的分隔线', ink: '正文文字', muted: '次要文字', faint: '提示文字', accent: '强调色：按钮、链接、选中', 'accent-ink': '写在强调色上的字', lamp: '正文里的对白' }
+const colors = about => obj(`${about}的 ${PALETTE_KEYS.length} 个颜色`, Object.fromEntries(PALETTE_KEYS.map(key => [key, need(str(`${COLOR_OF[key]}，写成 #rrggbb`, { pattern: COLOR }))])))
+const themeNumbers = (ranges, abouts) => Object.fromEntries(Object.entries(ranges).map(([key, [min, max, usual]]) => [key, int(`${abouts[key]}（不写是 ${usual}）`, { min, max })]))
+const themePart = about => obj(`${about}（不写就照底子）`, {
+  fill: need(str('底色，写成 #rrggbb', { pattern: COLOR })),
+  ink: need(str('字的颜色', { pattern: COLOR })),
+  accent: str('强调色：选中、数值条、小标记', { pattern: COLOR }),
+  edge: str('边线的颜色', { pattern: COLOR }),
+  ...themeNumbers(PART_NUMBERS, { solid: '底色的不透明度，百分比。后面是什么图都要看得清字，不够时应用会自动加厚', blur: '背后的模糊，像素', round: '圆角，像素', line: '边线粗细，像素', shadow: '阴影，百分比' }),
+  frame: obj('边框图，按九宫格切', {
+    picture: need(str('图片名：pictures 里的一个')),
+    ...themeNumbers(FRAME_NUMBERS, { slice: '从图的四边各切进去百分之几当边框', size: '边框画多宽，像素', under: '底色伸进边框底下多深，边框宽度的百分之几' }),
+    repeat: str('四边怎么铺：stretch 拉伸，round 重复', { enum: ['stretch', 'round'] }),
+  }),
+})
 const ITEM_ID = '^[a-z0-9][a-z0-9-]{1,31}\\.[a-z0-9-]{1,48}$'
 
 // The oldest CicaTavern each kind works with in the workshop (what a spec page says it is for; the kit's tool and pages
 // are made from whatever version builds them, which is not this). Every kind goes through the workshop, 3.0.0 on.
 export const WORKSHOP_SINCE = '3.0.0'
+/** 主题 (plans/42) came later: an older app does not list them. */
+export const THEME_SINCE = '3.2.0'
 
 /** The limits every spec page states (sizes in bytes). */
 export const LIMITS = Object.freeze({
@@ -72,7 +98,7 @@ const bookEntry = obj('一个条目（SillyTavern 的格式）', {
   key: list('关键词：对话里出现任意一个就用上这条', str('关键词')),
   keysecondary: list('次要关键词（和 selective 一起用）', str('关键词')),
   content: str('条目的内容，用上时放进提示词'),
-  comment: str('标题，只给人看'),
+  comment: str('标题；也会写成【标题】跟着内容发给模型，要写得模型看得懂'),
   constant: bool('常驻：不看关键词，一直用上'),
   disable: bool('先关着'),
   order: int('排在第几（小的在前）'),
@@ -86,10 +112,10 @@ export const FIELDS = Object.freeze({
     title: '角色卡',
     since: WORKSHOP_SINCE,
     file: `.png（卡的数据写在 PNG 里，最大 ${MAX_FILE / MB} MB）或 card.json；带素材时打成 .cicapack（见 cicapack）`,
-    about: 'SillyTavern 的 chara_card_v2 格式，CicaTavern 自己的设置放在 data.extensions.cicatavern 里。下表是应用会读的字段；没列出的字段原样保留。',
+    about: 'SillyTavern 的角色卡格式（V2、V3 都认，data 里的字段一样；样板用 V3），CicaTavern 自己的设置放在 data.extensions.cicatavern 里。下表是应用会读的字段；没列出的字段原样保留。',
     root: obj('角色卡', {
-      spec: str('写 chara_card_v2', { const: 'chara_card_v2' }),
-      spec_version: str('写 2.0'),
+      spec: str('chara_card_v3（spec_version 写 3.0）或 chara_card_v2（写 2.0）', { enum: ['chara_card_v3', 'chara_card_v2'] }),
+      spec_version: str('3.0 或 2.0，和 spec 对上'),
       data: need(obj('卡的内容', {
         name: need(str('角色名')),
         description: str('角色描述'),
@@ -104,7 +130,7 @@ export const FIELDS = Object.freeze({
         tags: list('标签', str('标签')),
         creator: str('作者'),
         character_version: str('卡的版本'),
-        character_book: obj('卡里的世界书', { name: str('书名'), entries: list('条目', bookEntry) }),
+        character_book: obj('卡里的世界书。条目的字段两套名字都认：下面这套（世界书文件的），和角色卡格式的 keys、secondary_keys、enabled、insertion_order、position 写 before_char / after_char（样板用的这套）', { name: str('书名'), entries: list('条目', bookEntry) }),
         extensions: obj('扩展数据', {
           regex_scripts: list('卡自带的正则', regexScript),
           tavern_helper: obj('酒馆助手脚本（scripts 列表；能调用的函数见 api/tavern-helper.md）', {}),
@@ -112,10 +138,11 @@ export const FIELDS = Object.freeze({
             status_bar: obj('状态栏：显示哪些变量、怎么显示（spec 里没展开，用应用里的状态栏编辑器做好再导出最稳）', {}),
             cover: obj('开场页', {}),
             user_name: str('建议玩家用的名字', { max: 24 }),
-            read_only: list('只读的部分', str('部分')),
+            read_only: list('只读的变量：变量路径的列表（如「角色.林.身份」），模型写的改动不生效；每项最多 60 字，最多 200 项', str('变量路径')),
             plots: list('剧本', obj('一个剧本', {})),
             default_plot: str('默认的剧本'),
             game: obj('游戏规则（规则书）', {}),
+            sim: obj('模拟经营（经营配置，写法见 tutorial/04a-模拟经营.md）', {}),
           }),
         }),
       })),
@@ -158,7 +185,7 @@ export const FIELDS = Object.freeze({
     notes: [
       '最方便的做法：在 CicaTavern 里把卡做好，用「导出角色卡 → 带上图片和设置」导出，再照这个清单改。',
       'files.json 列出包里每个文件；多一个、少一个或者指纹对不上，都装不上。',
-      '几种画风（plans/37）：sprites.<人物id> 写 { file, styles: { aurora: { file } } }，outfits、expressions 里的每张图也一样；cgs 里一组写 { name, pictures: [...], styles: { aurora: [...] } }。某种画风没有的图，玩家看到的是默认画风那张。立绘页每人一个画风开关，聊天页 ⋯ 里有「换画风…」。',
+      '几种画风：sprites.<人物id> 写 { file, styles: { aurora: { file } } }，outfits、expressions 里的每张图也一样；cgs 里一组写 { name, pictures: [...], styles: { aurora: [...] } }。某种画风没有的图，玩家看到的是默认画风那张。立绘页每人一个画风开关，聊天页 ⋯ 里有「换画风…」。',
       '只带别的画风的图（画风包）：立绘记录不写 file、只写 styles，CG 组不写 pictures、只写 styles，就只给卡里已有的那张图、那组 CG 补上这种画风；卡里没有的跳过。原卡没声明过 styles 的，应用在前面补一种「原来的画风」（id 是 default），就是卡原来的图；想自己给它起名，就把它写在 styles 的第一个，比如 [{ id: "ink", name: "水墨" }, { id: "aurora", name: "极光" }]。以后原卡更新时声明了自己的画风，就换成原卡写的。',
     ],
   },
@@ -183,6 +210,7 @@ export const FIELDS = Object.freeze({
       openings: obj('开场', { add: list('加的开场白', str('开场白'), { max: MOD_LIMITS.openings }) }),
       fields: obj(`改几段文字：${Object.keys(MOD_FIELDS).join('、')}，每段 { append } 或 { replace }`, Object.fromEntries(Object.keys(MOD_FIELDS).map(name => [name, obj(name, { append: str('接在后面', { max: MOD_LIMITS.field }), replace: str('整段换掉', { max: MOD_LIMITS.field }) })]))),
       statusBar: obj('换掉卡的状态栏（整个）', {}),
+      sim: obj('模拟经营', { tune: obj('经营数值表：只写要改的几项，盖在原卡的数值上（项和范围见 sim-tune.md）', {}) }),
       pack: obj('带的图和规则（文件包清单的格式）', { parts: list('带了哪些部分', str('部分', { enum: [...MOD_PARTS] })), ...styleFields }),
     }),
     notes: ['要替换、关掉的条目按 uid 找，标题也写上：对不上的会跳过，不会猜。', '做 mod 要原卡的许可允许改编，且原作者没有关掉「接受 mod」。', '在本机试：pack 打成 .cicamod，在 CicaTavern 的「创意工坊 → 已安装 → 从文件装 mod…」装到它写的那张卡上；装上的标「本地 · 未审核」，再装一次就替换。',
@@ -193,20 +221,31 @@ export const FIELDS = Object.freeze({
   plugin: {
     title: '插件',
     since: WORKSHOP_SINCE,
-    file: `plugin.json（最大 ${MAX_FILE / MB} MB）`,
+    file: `plugin.json（最大 ${MAX_FILE / MB} MiB）`,
     about: '在所有对话里运行的小程序：可以加按钮、右栏面板和自己的设置页。装上后默认关着，玩家看过能做什么再打开。至少要有一段脚本或一个页面。',
     root: obj('plugin.json', {
+      $schema: str('这份文件的 schema 地址（可以不写）。应用导出、投稿和工具包 pack 时都会重写在最前面，装的时候不看'),
+      $comment: str('给编程助手的一句话：这是 CicaTavern 插件，改之前先读工具包的 AGENTS.md（可以不写，导出和 pack 时重写，装的时候不看）'),
       format: need(str(`写 ${PLUGIN_FORMAT}`, { const: PLUGIN_FORMAT })),
       version: int('格式版本，写 1', { const: 1 }),
       name: str('插件名', { max: PLUGIN_LIMITS.name }),
       about: str('一段说明', { max: PLUGIN_LIMITS.about }),
+      release: obj('发布信息（可以不写）：导入新版时用来认出旧的那份，发布更新时预填。写错的一项会被忽略并提醒，旧版应用不看它', {
+        id: str('条目名，和投稿时填的一样，不带作者短名。小写字母、数字和连字符', { pattern: RELEASE.id }),
+        version: str('作品的版本，比如 0.41.0（上面的 version 是格式版本，不要改）', { pattern: RELEASE.version }),
+        changes: str('这一版改了什么，发布更新时填进「这次改了什么」', { max: RELEASE.changes }),
+      }),
+      requires: obj('最低要哪一版应用（可以不写）。和 release.version（作品版本）、version（格式版本）是三回事', {
+        app: str('CicaTavern 的版本，比如 3.2.0：比它旧的应用不装这个插件，从工坊装时也照它挡。3.2.0 以前的应用不认得这个字段，从文件装挡不住，只有工坊能挡', { pattern: '^\\d{1,9}\\.\\d{1,9}\\.\\d{1,9}(-[0-9A-Za-z.-]{1,20})?$' }),
+      }),
       scripts: list('脚本（酒馆助手脚本的格式：name、content）', obj('一段脚本', { name: str('名字'), content: str('代码') }), { max: PLUGIN_LIMITS.scripts }),
       pages: obj('页面', {
         panel: obj('右栏的面板', { title: str('标题', { max: PLUGIN_LIMITS.title }), html: need(str('整页的 HTML（脚本写在里面）', { max: PLUGIN_LIMITS.page })) }),
         settings: obj('设置页', { title: str('标题', { max: PLUGIN_LIMITS.title }), html: need(str('整页的 HTML', { max: PLUGIN_LIMITS.page })) }),
       }),
     }),
-    notes: ['插件能调用的 CicaTavern.plugin、panel、settingsPage 见 api/cicatavern.md；每种能力（发消息、联网……）都会写在插件的说明里给玩家看。'],
+    notes: ['用到某个能力从哪版起才有（api/tavern-helper.md「需要声明的能力」的「从哪版起」），就把 requires.app 写到那一版：check 发现用了新能力却没写（或写低了）会提醒。工坊取条目写的、插件文件写的、能力要的三者里最高的一个。', 'release 只用来认旧版和预填，不当作身份：替换前照样会问，权限照样重新问，投稿照样用作者钥匙签名。发布过的插件，在应用里「导出」会自动带上 id 和版本。', `页面各 ${PLUGIN_LIMITS.page}、独立脚本正文合计 ${PLUGIN_LIMITS.scriptChars}，按 UTF-16 单位计；脚本最多 ${PLUGIN_LIMITS.scripts} 段。超限整件拒绝。页面超过 500000 或脚本超过 10 段需支持 pluginCapacityV2 的应用。`, '插件能调用的 CicaTavern.plugin、panel、settingsPage 见 api/cicatavern.md；每种能力（发消息、联网……）都会写在插件的说明里给玩家看。',
+      '分批存储（CicaTavern.plugin.storage，按对话存大量数据）的用法、上限和失败时的 error.code（conflict、quota、unavailable、chat-gone、chat-changed、damaged、invalid、failed）见 api/cicatavern.md。分批数据只在本机：有意不随多端同步走；降级到没有这个接口的旧版时，这部分数据不会被读取，也不会被删除。'],
   },
   palette: {
     title: '界面配色',
@@ -217,12 +256,47 @@ export const FIELDS = Object.freeze({
       format: str(`写 ${PALETTE_FORMAT}`, { const: PALETTE_FORMAT }),
       version: int('格式版本，写 1', { const: 1 }),
       name: str('配色名'),
-      light: need(obj('浅色', Object.fromEntries(PALETTE_KEYS.map(key => [key, need(str(`颜色 ${key}，写成 #rrggbb`, { pattern: '^#[0-9a-fA-F]{6}$' }))])))),
-      dark: need(obj('深色', Object.fromEntries(PALETTE_KEYS.map(key => [key, need(str(`颜色 ${key}，写成 #rrggbb`, { pattern: '^#[0-9a-fA-F]{6}$' }))])))),
+      light: need(obj('浅色', Object.fromEntries(PALETTE_KEYS.map(key => [key, need(str(`${COLOR_OF[key]}，写成 #rrggbb`, { pattern: COLOR }))])))),
+      dark: need(obj('深色', Object.fromEntries(PALETTE_KEYS.map(key => [key, need(str(`${COLOR_OF[key]}，写成 #rrggbb`, { pattern: COLOR }))])))),
       backdrop: str(`背景图，data URL（最大 ${PALETTE_PICTURE_MAX / MB} MB）`, { pattern: DATA_URL }),
       backdropOpacity: { type: 'number', about: '背景图的不透明度，0 到 1', min: 0, max: 1 },
     }),
     notes: [`${PALETTE_KEYS.join('、')}：bg 是底色，ink 是正文，muted、faint 是次要的字，accent 是强调色，accent-ink 是强调色上的字。`],
+  },
+  theme: {
+    title: '主题',
+    since: THEME_SINCE,
+    file: 'theme.json',
+    about: '一整套样子，分「界面」（ui）和「视觉小说」（vn）两部分，可以只做一部分。只有数值、颜色和图片，没有 CSS，也没有代码。',
+    root: obj('theme.json', {
+      format: need(str(`写 ${THEME_FORMAT}`, { const: THEME_FORMAT })),
+      version: need(int('格式版本，写 1', { const: 1 })),
+      name: str('主题名', { max: THEME_LIMITS.name }),
+      ui: obj('界面（不做就不写）', {
+        light: need(colors('浅色')),
+        dark: need(colors('深色')),
+        float: bool('两侧的栏做成浮起来的卡片，离窗口边一点距离'),
+        ...themeNumbers(UI_NUMBERS, { solid: '面板的不透明度，百分比。太透、字看不清时应用会自动加厚', blur: '面板背后的模糊，像素', round: '圆角，原来大小的百分之几；0 是直角', line: '边线粗细，像素', shadow: '阴影深浅，原来的百分之几', gloss: '面板上沿的高光，百分比' }),
+        font: str('界面的字体，不写就是应用原来的', { enum: THEME_FONTS }),
+        story: str('正文的字体；玩家在自己设备上选过字体的，以玩家选的为准', { enum: THEME_FONTS }),
+        wall: obj('背景图，浅色、深色各一张，可以只放一张或不放', { light: str('图片名：pictures 里的一个'), dark: str('图片名：pictures 里的一个'), opacity: int('背景图的不透明度，百分比', { min: 5, max: 100 }) }),
+      }),
+      vn: obj('视觉小说（不做就不写）', {
+        base: need(str('底子：排法、字体和战斗界面照它来', { enum: LOOKS })),
+        palette: str(`底子自己的配色：${Object.entries(PALETTES).filter(([, list]) => list.length).map(([look, list]) => `${look} 有 ${list.join('、')}`).join('；')}`),
+        nameAt: str('底子是 glass 时，角色名放在哪：side 左边一栏，out 框外，不写是框内上方', { enum: NAME_PLACES }),
+        bar: bool('对话框贴着底边，从左铺到右'),
+        quote: str('对白的颜色，写成 #rrggbb；不写用对话框的强调色', { pattern: COLOR }),
+        font: str('对话框正文的字体', { enum: THEME_FONTS }),
+        motion: str('选项出现的动效：none 没有，soft 柔和，spring 回弹；不写照底子', { enum: THEME_MOTIONS }),
+        box: themePart('对话框'),
+        name: themePart('名牌'),
+        choice: themePart('行动选项'),
+        hud: themePart('数值卡、时间和右上角的按钮'),
+      }),
+      pictures: obj(`图片：名字自己起，值是 data URL。背景图每张最大 ${THEME_LIMITS.wall / MB} MB，边框图每张最大 ${THEME_LIMITS.frame / MB} MB，加起来最大 ${THEME_LIMITS.total / MB} MB`, {}, { values: str('data URL', { pattern: DATA_URL }) }),
+    }),
+    notes: ['ui 和 vn 至少要有一个。视觉小说不分浅色深色。', '边框图（frame）按九宫格切：四角不变形，四边拉伸或重复，中间不画，垫的是这一块自己的底色，所以字总在检查过的颜色上。', '图片按全年龄的标准审核。'],
   },
   look: {
     title: '状态栏外观',
@@ -271,6 +345,11 @@ export const FIELDS = Object.freeze({
     about: '发给模型的提示词怎么排。至少要有一段有内容的提示词；不能带脚本。',
     root: obj('preset.json（SillyTavern 格式）', {
       prompts: need(list('提示词', obj('一段提示词', { identifier: need(str('编号')), name: str('名字'), role: str('system、user 或 assistant', { enum: ['system', 'user', 'assistant'] }), content: str('内容') }))),
+      uses: obj('条目的用途（可以不写，CicaTavern 3.2.0 起认，SillyTavern 不看）：标了的条目不进每一轮的提示，只在压缩时用', {
+        compact: list('写剧情存档时照着做的条目编号（identifier），最多 10 个', str('编号'), { max: 10 }),
+        memory: list('写记忆条目时照着做的条目编号，最多 10 个', str('编号'), { max: 10 }),
+        replace: obj('true：用这些条目代替应用讲「写什么」的那段说明（输出格式照旧）；不写是追加在后面', { compact: bool('压缩要求是替换'), memory: bool('记忆要求是替换') }),
+      }),
       prompt_order: list('顺序和开关', obj('一组顺序', { character_id: int('100001 是 SillyTavern 通用的那组'), order: list('顺序', obj('一项', { identifier: str('编号'), enabled: bool('开着') })) })),
     }),
     notes: ['提示词里不要让模型写 <script>、onclick 或整页网页：审核时人会读。'],
@@ -321,7 +400,12 @@ export const FIELDS = Object.freeze({
       ratingWhy: list('分级理由', str('理由', { max: ITEM_LIMITS.ratingWhyLength }), { max: ITEM_LIMITS.ratingWhy }),
       tags: list('标签', str('标签', { max: ITEM_LIMITS.tagLength }), { max: ITEM_LIMITS.tags }),
       terms: need(obj('许可', { repost: need(bool('允许转载')), remix: need(bool('允许改编（别人做 mod 要这一项）')), credit: need(bool('转载、改编要署名')), source: need(str('来源：原创、同人（原作名）或获授权转载', { max: ITEM_LIMITS.source })), basedOn: str('改编自哪个工坊条目') })),
-      scriptsWhy: obj('代码用到的能力各写一句为什么：send（自己发送）、model（调模型）、net（联网）', {}, { values: str('理由', { max: ITEM_LIMITS.scriptsWhy }) }),
+      credits: list('贡献者：帮过忙的人，详情页上写「贡献者：名字（做了什么）」；不会出现在他们自己的作者主页上', obj('一位贡献者', {
+        name: need(str('名字', { max: ITEM_LIMITS.creditName })),
+        role: str('做了什么，比如「牌堆扩充」', { max: ITEM_LIMITS.creditRole }),
+        handle: str('他在工坊的作者短名（填了，名字能点到他的作者主页，他也能给这个作品提交更新，由作者确认后发布）', { pattern: '^[a-z0-9][a-z0-9-]*$', max: 32 }),
+      }), { max: ITEM_LIMITS.credits }),
+      scriptsWhy: obj(`代码用到的能力各写一句为什么：${reasonedAbout()}`, {}, { values: str('理由', { max: ITEM_LIMITS.scriptsWhy }) }),
       changes: str('这次改了什么（更新时）', { max: ITEM_LIMITS.changes }),
     }),
     notes: [`缩略图和预览图：每张最大 ${MAX_PICTURE / MB} MB，最多 ${MAX_PREVIEWS} 张预览图，一律不能有裸露。`, `种类：${TYPES.join('、')}。`],

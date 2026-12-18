@@ -2,14 +2,14 @@
 // at a time, a guess at who says each, and the scene a place belongs to.
 // Shared with the server (server/scenes.mjs matches places) and the tests, so
 // it keeps to what the phone app's Node has: no \p{…}, Intl or normalize().
-import { FOLD_TAG, timeBoxOf } from './basic.js'
+import { FOLD_TAG, reasoningRegex, timeBoxOf } from './basic.js'
 import { CG_KINDS, EFFECT_KINDS, faceOf, markEffects } from './stage.js'
 import { getPath } from './vars.js'
 import { OPS, varHolds } from './plot.js'
 
 // Reasoning in its own tag (<thinking>, <思考>…): FOLD_TAG is defined in basic.js and offered here as before.
 export { FOLD_TAG }
-const FOLD_BLOCK = new RegExp(`<(${FOLD_TAG})>[\\s\\S]*?</\\1>`, 'gi')
+const FOLD_BLOCK = reasoningRegex([], { open: false })
 const FOLD_OPEN = new RegExp(`<(${FOLD_TAG})>(?![\\s\\S]*</\\1>)[\\s\\S]*$`, 'i')
 
 const TAG = /<(\/?)([A-Za-z][\w~:.-]*)([^<>]*)>/g
@@ -98,7 +98,7 @@ export function carryTags(lines) {
  *   card's character first. `marks`: one-character names and aliases (枫), which
  *   count only where a name stands alone (【枫|微笑】, a line 枫：).
  */
-export function speakerNames({ char = '', user = '', roster = [] } = {}) {
+export function speakerNames({ char = '', user = '', roster = [], self = '' } = {}) {
   const out = []
   const shortOf = full => full.split(/[-－·|｜_ ]/)[0].trim() || full
   const add = (name, aliases = [], extra = {}) => {
@@ -122,9 +122,16 @@ export function speakerNames({ char = '', user = '', roster = [] } = {}) {
     } else if (keys.length || marks.length) out.push({ name: short, keys: [...new Set(keys)], ...(marks.length ? { marks: [...new Set(marks)] } : {}), ...extra })
   }
   const cast = Array.isArray(roster) ? roster.filter(entry => entry && (entry.name || entry.player)) : []
-  const charName = shortOf(String(char ?? '').trim())
-  const own = cast.find(entry => !entry.player && entry.name === charName)
-  add(char, own || !/^[一-鿿]{3}$/.test(charName) ? [] : [charName.slice(1)], { char: true })
+  const who = cardSelf({ self, char, roster: cast })
+  if (who === 'name') {
+    const charName = shortOf(String(char ?? '').trim())
+    const own = cast.find(entry => !entry.player && entry.name === charName)
+    add(char, own || !/^[一-鿿]{3}$/.test(charName) ? [] : [charName.slice(1)], { char: true })
+  } else if (who !== 'none') {
+    // Someone in the cast is the card itself: they come first, with the card's picture and its unattributed lines.
+    const entry = cast.find(one => one.id === who)
+    add(entry.name, String(entry.aliases ?? '').split(/[,，、/|]/), { ...(entry.kind ? { kind: entry.kind } : {}), id: entry.id, char: true })
+  }
   add(user, [], { player: true })
   for (const entry of cast) {
     const aliases = String(entry.aliases ?? '').split(/[,，、/|]/)
@@ -134,6 +141,46 @@ export function speakerNames({ char = '', user = '', roster = [] } = {}) {
     else add(entry.name, aliases, extra)
   }
   return out
+}
+
+/**
+ * Someone drawn both ways (江离 and 江离·男 in the cast) is one person: the other way is never called up by the bare
+ * name (two of them on the stage), and `sexOf(name)`, what the chat's variables say they are, picks which of the two
+ * pictures (the entry's id) stands for them. In place; `names` as speakerNames gives them.
+ */
+export function joinTwins(names, sexOf) {
+  for (const one of names) {
+    if (!one.id || one.player) continue
+    for (const twin of names.filter(other => other !== one && other.name.startsWith(`${one.name}·`))) {
+      twin.keys = twin.keys.filter(key => key !== one.name)
+      if (twin.marks) twin.marks = twin.marks.filter(key => key !== one.name)
+    }
+    const sex = sexOf?.(one.name)
+    const twin = sex && names.find(other => other.name === `${one.name}·${sex}`)
+    if (twin?.id) one.id = twin.id
+  }
+  return names
+}
+
+/**
+ * Who a card itself is (角色名册's 这张卡本身是谁): 'name' (the card's name is its one character, the way most cards
+ * are made), 'none' (the name is a title: a world or story card whose people are all in the cast), or a cast
+ * entry's id. `self` is what was chosen; '' decides: a cast member named like the card is that character ('name',
+ * merged with them as before); a cast member whose name is in the card's (莉瑟 in 莉瑟的冒险) is the card; with
+ * neither and three or more people in the cast the name is a title; else 'name'.
+ */
+export function cardSelf({ self = '', char = '', roster = [] } = {}) {
+  const cast = (Array.isArray(roster) ? roster : []).filter(entry => entry && entry.name && !entry.player)
+  if (self === 'name' || self === 'none') return self
+  if (self && cast.some(entry => entry.id === self)) return self
+  const full = String(char ?? '').trim()
+  if (!full) return 'name'
+  const short = full.split(/[-－·|｜_ ]/)[0].trim() || full
+  const namesOf = entry => [entry.name, ...String(entry.aliases ?? '').split(/[,，、/|]/)].map(name => name.trim()).filter(Boolean)
+  if (cast.some(entry => namesOf(entry).some(name => name === short || name === full))) return 'name'
+  const inside = cast.find(entry => entry.id && namesOf(entry).some(name => name.length >= 2 && full.includes(name)))
+  if (inside) return inside.id
+  return cast.length >= 3 ? 'none' : 'name'
 }
 
 /** The known name whose key appears last (or first) in `text`. */
@@ -926,6 +973,20 @@ export const isCreationPage = part => part?.kind === 'html' && part.body.include
 export const FIGHT_GROUP = /^\s*(战败|胜利|缠斗|沦陷|压制|降服)\s*[·・.:：\-]\s*/ // i18n-ignore: the card's own group names
 /** A group's kind: 'down', 'up', or '' for an ordinary one. */
 export const fightGroupKind = group => ({ 战败: 'down', 胜利: 'up' })[FIGHT_GROUP.exec(group?.name ?? '')?.[1]] ?? '' // i18n-ignore: the card's own group names
+// 经营's own moments (web/sim-board.js): 「经营结局·名字」 as a game of 模拟经营 ends, 「经营满好感·名字」 as someone's bond
+// comes to its last stage. The board shows them itself, so the model is never offered them either.
+export const MOMENT_GROUP = /^\s*(经营结局|经营满好感|venue ending|venue bond)\s*[·・.:：\-]\s*/i // i18n-ignore: the card's own group names
+/** Whether a group is shown by the app at its own time, never by the model's mark. */
+export const heldGroup = group => FIGHT_GROUP.test(group?.name ?? '') || MOMENT_GROUP.test(group?.name ?? '')
+/** The group for a moment: `kind` 'ending' or 'bond', the first of `names` one is for; null when the card has none. */
+export function momentGroup(groups, kind, names) {
+  const list = (Array.isArray(groups) ? groups : []).filter(group => group.pictures?.length && MOMENT_GROUP.test(group.name) && (kind === 'bond') === /满好感|bond/i.test(MOMENT_GROUP.exec(group.name)[1])) // i18n-ignore
+  for (const name of names.filter(Boolean)) {
+    const found = list.find(group => [group.name.replace(MOMENT_GROUP, ''), ...(group.aliases ?? [])].some(key => normalizePlace(key) === normalizePlace(name)))
+    if (found) return found
+  }
+  return null
+}
 // One of a few of the same in a fight is 山贼甲, 维拉 2: the picture is the person's.
 const unitName = name => normalizePlace(String(name ?? '').replace(/\s*(?:[甲乙丙丁戊己庚辛]|[A-Za-z]|\d+|[（(][^）)]*[）)])$/, '')) // i18n-ignore: the fight's own numbering
 
@@ -1063,7 +1124,7 @@ export const cgKeyHit = (keys, text) => {
 export function cgList(groups, used = [], at = {}) {
   const shown = new Set(used.map(normalizePlace).filter(Boolean))
   const fresh = group => !shown.size || ![group.name, ...(Array.isArray(group.aliases) ? group.aliases : [])].some(name => shown.has(normalizePlace(name)))
-  const open = (groups ?? []).filter(group => group.pictures?.length && !FIGHT_GROUP.test(group.name) && fresh(group) && cgWhenHolds(group.when, at))
+  const open = (groups ?? []).filter(group => group.pictures?.length && !heldGroup(group) && fresh(group) && cgWhenHolds(group.when, at))
   const hit = open.filter(group => group.keys?.length && cgKeyHit(group.keys, at.text))
   const plain = open.filter(group => !group.keys?.length)
   return [...hit, ...plain].slice(0, LISTED_GROUPS).map(group => (group.note ? `${group.name}（${group.note}）` : group.name)) // i18n-ignore: words the model reads
@@ -1107,6 +1168,16 @@ export function timedPlace(key) {
     if (part) return { base: key.slice(0, at), part }
   }
   return { base: key, part: null }
+}
+
+/**
+ * 自选背景: which picture is behind the story. `scene`: the place's own (matchScene, or none); `own`: the picture the
+ * player picked for the card ({ file, scope }), used everywhere ('all') or only where the place has no picture of
+ * its own ('missing'). → { file, own: true, position }, the scene, or null for no picture at all.
+ */
+export function backdropFor(scene, own) {
+  if (own?.file && (own.scope === 'all' || !scene?.file)) return { file: own.file, own: true, position: own.position ?? 'center' }
+  return scene?.file ? scene : null
 }
 
 /**
@@ -1457,6 +1528,58 @@ export function timesIn(text) {
   if (knownTimes.size >= KNOWN_TIMES) knownTimes.clear()
   knownTimes.set(raw, times)
   return times.slice()
+}
+
+/**
+ * 接着写 (the text box filled line after line, like a page): the line the box on screen begins at, when `index` is the
+ * last one shown. Counted from the reply's start each time, so a line stands in the same box whichever way the player
+ * came to it, and going back takes one line off, not a page.
+ * @param heightOf - (i, first) → how tall line i is drawn (first: the first of its box).
+ * @param room - how tall the box's words may be; `gap` between two lines.
+ * @param alone - (i) → whether step i is no line (a card's page): the next one starts a box.
+ */
+export function flowStart(index, { heightOf, room, gap = 0, alone = () => false }) {
+  let start = 0
+  let used = 0
+  for (let i = 0; i <= index; i++) {
+    const height = i === start ? 0 : heightOf(i, false)
+    if (i > start && !alone(i) && !alone(i - 1) && used + gap + height <= room) {
+      used += gap + height
+      continue
+    }
+    start = i
+    used = alone(i) ? 0 : heightOf(i, true)
+  }
+  return start
+}
+
+/**
+ * Where each line of a reply stands in its whole text as the transcript draws it (看全文): [from, to) in `text`, or
+ * null for one not found there (the next are looked for all the same). Blanks do not count on either side: the
+ * transcript breaks its lines elsewhere.
+ */
+export function linesIn(text, lines) {
+  const places = []
+  let bare = ''
+  for (let i = 0; i < text.length; i++) {
+    if (/\s/.test(text[i])) continue
+    bare += text[i]
+    places.push(i)
+  }
+  let from = 0
+  return lines.map(line => {
+    const words = String(line ?? '').replace(/\s+/g, '')
+    if (!words) return null
+    // The whole line; else as it begins (its end may be drawn another way, a mark or a tag in it).
+    for (const part of [words, words.slice(0, 12), words.slice(0, 6)]) {
+      const at = part.length > 1 || part === words ? bare.indexOf(part, from) : -1
+      if (at < 0) continue
+      const end = Math.min(bare.length, at + (part === words ? words.length : part.length))
+      from = end
+      return [places[at], places[end - 1] + 1]
+    }
+    return null
+  })
 }
 
 /** The time a chat's variables give (系统.当前时间), or ''. */

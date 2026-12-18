@@ -1,0 +1,219 @@
+/* 主题 (plans/42): what a theme changes, over style.css and look.css. A theme gives values only (web/shared/theme-pack.js checks
+   them and writes them as variables); every rule that uses them is here, so a theme reaches what is named here and nothing else.
+   What the app has to say for the player's safety (what a card may do, who writes into the reply, 18+, updates) is named nowhere below.
+   The root says what there is to dress: data-t for 界面 (uiMarks), data-v for 视觉小说 (vnMarks). */
+
+/* ─── 界面 ─── */
+:root[data-style="theme"] { color-scheme: light; }
+@media (prefers-color-scheme: dark) { :root[data-style="theme"]:not([data-theme="light"]) { color-scheme: dark; } }
+:root[data-style="theme"][data-theme="dark"] { color-scheme: dark; }
+
+/* The picture behind the page, a light one and a dark one. */
+:root[data-t~="wall"] body::before {
+  content: ""; position: fixed; inset: 0; z-index: -1; pointer-events: none;
+  background: var(--t-wall) center / cover no-repeat; opacity: var(--t-wall-strength);
+}
+:root[data-t~="wall"] .composer::before { display: none; }
+
+/* See-through sheets: the two side panes, the input box, the small menus. Windows stay solid: one opens over another. */
+:root[data-t~="glass"] .pane { background: var(--t-pane); -webkit-backdrop-filter: blur(var(--t-blur)); backdrop-filter: blur(var(--t-blur)); }
+:root[data-t~="glass"] :is(.composer-box, .pop-menu) { background: var(--t-raised); -webkit-backdrop-filter: blur(var(--t-blur)); backdrop-filter: blur(var(--t-blur)); }
+
+/* With a picture behind, the story lies on a sheet of its own, as thick as its words need. */
+:root[data-t~="sheet"] .stage::before {
+  content: ""; position: absolute; inset: 0; z-index: -1; pointer-events: none;
+  background: var(--t-sheet); -webkit-backdrop-filter: blur(var(--t-blur)); backdrop-filter: blur(var(--t-blur));
+}
+
+/* The panes float a little off the window's edges. */
+:root[data-t~="float"] .pane { border: var(--t-line) solid var(--line-soft); border-radius: calc(22px * var(--t-round)); box-shadow: var(--shadow-2); }
+:root[data-t~="float"] .pane.left { margin: 12px 0 12px 12px; overflow: hidden; }
+:root[data-t~="float"] .pane.right { margin: 12px 12px 12px 0; }
+:root[data-t~="float"][data-fold-left] .pane.left { margin-left: calc(-1 * var(--left-w)); }
+:root[data-t~="float"][data-fold-right] .pane.right { margin-right: calc(-1 * var(--right-w)); }
+:root[data-t~="float"] .pane-resize { margin: 38px 12px; }
+:root[data-t~="float"] .stage:not(.vn-full):not(:fullscreen) { margin: 0 12px; }
+:root[data-t~="float"][data-t~="sheet"] .stage::before { inset: 12px 0; border: var(--t-line) solid var(--line-soft); border-radius: calc(22px * var(--t-round)); box-shadow: var(--shadow-2); }
+:root[data-t~="float"] .composer { padding-bottom: 24px; }
+:root[data-t~="float"] .stage:not(.vn-full):not(:fullscreen) .vn { bottom: 12px; border-radius: calc(22px * var(--t-round)); }
+@media (max-width: 1180px) {
+  :root[data-t~="float"] .pane.right, :root[data-t~="float"][data-fold-right] .pane.right { top: 8px; right: 8px; bottom: 8px; margin: 0; background: var(--t-drawer); }
+}
+@media (max-width: 780px), (max-width: 1024px) and (hover: none), (max-width: 1024px) and (any-pointer: coarse) {
+  :root[data-t~="float"] .pane.left, :root[data-t~="float"][data-fold-left] .pane.left { top: 8px; left: 8px; bottom: 8px; margin: 0; background: var(--t-drawer); }
+  :root[data-t~="float"] .stage:not(.vn-full):not(:fullscreen) { margin: 0; }
+  :root[data-t~="float"] .stage:not(.vn-full):not(:fullscreen) .vn { bottom: 0; border-radius: 0; }
+  :root[data-t~="float"][data-t~="sheet"] .stage::before { inset: 0; border: 0; border-radius: 0; box-shadow: none; }
+  :root[data-t~="float"] .composer { padding-bottom: calc(12px + max(env(safe-area-inset-bottom), var(--kb, 0px))); }
+}
+
+/* Corners. :where keeps these as weak as the rules they follow, so whatever is shaped for a reason (a round face, half of a pill) stays so. */
+:where(:root[data-t~="round"]) .dialog { border-radius: calc(18px * var(--t-round)); }
+:where(:root[data-t~="round"]) .composer-box { border-radius: calc(20px * var(--t-round)); }
+:where(:root[data-t~="round"]) .pop-menu { border-radius: calc(12px * var(--t-round)); }
+:where(:root[data-t~="round"]) .btn { border-radius: calc(10px * var(--t-round)); }
+:root[data-t~="round"] .btn.small { border-radius: calc(8px * var(--t-round)); }
+:where(:root[data-t~="round"]) :is(.import, .foot-btn, .status-bar:not(.skinned):not([class*="theme-"])) { border-radius: calc(12px * var(--t-round)); }
+:root[data-t~="round"] :is(.card-list, .chat-list) li { border-radius: calc(10px * var(--t-round)); }
+:root[data-t~="round"] .dialog :is(input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"]), select, textarea) { border-radius: calc(10px * var(--t-round)); }
+
+/* Lines round things: thicker, or none. */
+:root[data-t~="line"] .pane.left { border-right-width: var(--t-line); }
+:root[data-t~="line"] .pane.right { border-left-width: var(--t-line); }
+:root[data-t~="line"] :is(.dialog, .composer-box, .pop-menu, .import, .btn:not(.ghost), .status-bar:not(.skinned):not([class*="theme-"])) { border-width: var(--t-line); }
+
+/* A line of light along the upper edge. */
+:root[data-t~="gloss"] :is(.pane, .composer-box, .dialog, .pop-menu) { box-shadow: inset 0 1px 0 rgb(255 255 255 / var(--t-gloss)), inset 0 0 0 1px rgb(255 255 255 / calc(var(--t-gloss) * .35)), var(--shadow-2); }
+:root[data-t~="gloss"] .dialog { box-shadow: inset 0 1px 0 rgb(255 255 255 / var(--t-gloss)), var(--shadow-3); }
+
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  :root[data-t] .pane { background: var(--pane); -webkit-backdrop-filter: none; backdrop-filter: none; }
+  :root[data-t] :is(.composer-box, .pop-menu) { background: var(--raised); -webkit-backdrop-filter: none; backdrop-filter: none; }
+  :root[data-t~="sheet"] .stage::before { background: var(--bg); -webkit-backdrop-filter: none; backdrop-filter: none; }
+}
+
+/* ─── 视觉小说 ─── The look under it (data-look) lays things out; a part that is dressed takes its colours, edge and corners from
+   the theme, on any look: `:not(#_)` outweighs every rule a look has for the same thing. Inside a dressed part the names the looks
+   draw with mean the theme's colours, so what stands in it follows. Not here: 战斗, 掷骰, the windows that open over the picture. */
+html[data-v~="box"] .vn .vn-box:not(#_) {
+  --bg: var(--v-box-flat); --surface: var(--v-box-flat); --raised: var(--v-box-flat); --paper: var(--v-box-flat); --ink: var(--v-box-ink); --bone: var(--v-box-ink); --bone-c: var(--v-box-ink-c);
+  --muted: var(--v-box-quiet); --faint: var(--v-box-quiet); --bone-soft: var(--v-box-quiet); --vn-past: var(--v-box-quiet); --vn-narration: var(--v-box-ink); --vn-dialogue: var(--v-box-ink);
+  --lamp: var(--v-box-quote); --accent: var(--v-box-accent); --gold: var(--v-box-accent); --accent-ink: var(--v-box-on-accent); --accent-soft: rgb(var(--v-box-ink-c) / .12);
+  --line: rgb(var(--v-box-ink-c) / .3); --line-soft: rgb(var(--v-box-ink-c) / .18); --v-fill: rgb(var(--v-box-ink-c) / .12); --v-fill-2: rgb(var(--v-box-ink-c) / .2); --v-hair: rgb(var(--v-box-ink-c) / .2);
+  border: var(--v-box-line) solid var(--v-box-edge); border-radius: var(--v-box-round); background: var(--v-box-fill); color: var(--v-box-ink); box-shadow: var(--v-box-shadow);
+  -webkit-backdrop-filter: var(--v-box-blur); backdrop-filter: var(--v-box-blur); -webkit-mask: none; mask: none; text-shadow: none;
+}
+html[data-v~="box"] .vn .vn-box:not(#_) :is(.vn-text, .vn-line) { color: var(--v-box-ink); }
+html[data-v~="box"] .vn .vn-box:not(#_) .vn-line.past { color: var(--v-box-quiet); }
+html[data-v~="box"] .vn .vn-box:not(#_)[data-kind="dialogue"] .vn-text:not(.flow) .q, html[data-v~="box"] .vn .vn-box:not(#_) .vn-line[data-kind="dialogue"]:not(.past) .q { color: var(--v-box-quote); }
+html[data-v~="box"] .vn .vn-box:not(#_) .vn-line-name { color: var(--v-box-accent); }
+html[data-v~="box"] .vn .vn-box:not(#_) :is(.vn-quickbar, .vn-end) .vn-btn { color: var(--v-box-quiet); border-color: var(--line); background: none; text-shadow: none; }
+html[data-v~="box"] .vn .vn-box:not(#_) :is(.vn-quickbar, .vn-end) .vn-btn:is(:hover:not(:disabled), .on) { color: var(--v-box-ink); background: rgb(var(--v-box-ink-c) / .14); }
+/* The name with no plate of its own: in the box it is the accent's; the plates the looks give it stay. */
+html[data-look="glass"][data-v~="box"]:not([data-v~="name"], [data-look-name="out"]) .vn .vn-name:not(#_) { color: var(--v-box-accent); }
+
+html[data-v~="name"] .vn .vn-name:not(#_) {
+  border: var(--v-name-line) solid var(--v-name-edge); border-radius: var(--v-name-round); background: var(--v-name-fill); color: var(--v-name-ink); box-shadow: var(--v-name-shadow);
+  -webkit-backdrop-filter: var(--v-name-blur); backdrop-filter: var(--v-name-blur); clip-path: none; filter: none; text-shadow: none;
+}
+html[data-look="glass"][data-v~="name"] .vn .vn-name:not(#_) { padding: 2px 16px; }
+
+html[data-v~="choice"] .vn .vn-menu:not(#_) .vn-choice {
+  --ink: var(--v-choice-ink); --bone: var(--v-choice-ink); --muted: var(--v-choice-quiet); --bone-soft: var(--v-choice-quiet); --raised: var(--v-choice-flat); --line: rgb(var(--v-choice-ink-c) / .3); --line-soft: rgb(var(--v-choice-ink-c) / .18);
+  --lamp: var(--v-choice-accent); --accent: var(--v-choice-accent); --gold: var(--v-choice-accent); --accent-ink: var(--v-choice-on-accent);
+  border: var(--v-choice-line) solid var(--v-choice-edge); border-radius: var(--v-choice-round); background: var(--v-choice-fill); color: var(--v-choice-ink); box-shadow: var(--v-choice-shadow);
+  -webkit-backdrop-filter: var(--v-choice-blur); backdrop-filter: var(--v-choice-blur); text-shadow: none;
+}
+/* What a choice risks keeps its warning: a plate of its own, whatever colour the choice is. */
+html[data-v~="choice"] .vn .vn-menu:not(#_) .vn-choice .choice-risk { padding: 0 9px; border: 1px solid var(--v-choice-ink); border-radius: 999px; background: var(--v-choice-flat); color: var(--v-choice-ink); }
+html[data-v~="choice"] .vn .vn-menu:not(#_) .vn-choice .choice-risk:is(.danger, .fight) { border-color: #b3352e; background: #b3352e; color: #fff; }
+html[data-v~="choice"] .vn .vn-menu:not(#_) .vn-choice:is(:hover:not(:disabled), :focus-visible, .look-on) { border-color: var(--v-choice-accent); background: color-mix(in srgb, var(--v-choice-accent) 16%, var(--v-choice-flat)); color: var(--v-choice-ink); outline: 2px solid var(--v-choice-accent); outline-offset: -1px; }
+html[data-v~="choice"] .vn .vn-menu:not(#_) .vn-choice:is(:hover:not(:disabled), :focus-visible) .vn-choice-n { color: inherit; }
+html[data-look="plain"][data-v~="choice"] .vn .vn-menu:not(#_) .vn-choice .vn-choice-n { background: var(--v-choice-accent); color: var(--v-choice-on-accent); }
+html[data-v~="choice"] .vn .vn-menu:not(#_) :is(.vn-choice-edit, .vn-menu-own, .vn-menu-foot .vn-btn) { border: var(--v-choice-line) solid var(--v-choice-edge); border-radius: var(--v-choice-round); background: var(--v-choice-fill); color: var(--v-choice-ink); box-shadow: none; text-shadow: none; }
+html[data-v~="choice"] .vn .vn-menu:not(#_) .look-slab { display: none; }
+html[data-look="ink"][data-v~="choice"] .vn .vn-menu:not(#_) .vn-menu-list::before, html[data-look="ink"][data-v~="choice"] .vn .vn-menu:not(#_) .vn-menu-list::after { content: none; }
+/* The window a look lays round its choices steps aside: the theme's stand on the picture, under a title that reads on any. */
+html:is([data-look="plain"], [data-look="console"], [data-look="bold"])[data-v~="choice"] .vn .vn-menu:not(#_), html[data-look="bold"][data-v~="choice"] .vn .vn-menu:not(#_) .vn-menu-list { border-color: transparent; background: none; box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none; }
+html:is([data-look="plain"], [data-look="console"])[data-v~="choice"] .vn .vn-menu:not(#_) :is(.vn-menu-head, .vn-menu-head b, .vn-menu-head > span) { border-color: transparent; background: none; box-shadow: none; color: #fff; text-shadow: 0 0 2px rgb(0 0 0 / .9), 0 0 6px rgb(0 0 0 / .8), 0 1px 12px rgb(0 0 0 / .7); }
+html[data-look="ink"][data-v~="choice"] .vn .vn-menu:not(#_) .vn-seal { display: none; }
+
+html[data-v~="hud"] .vn :is(.vn-hud, .vn-sign .time-box):not(#_) {
+  --ink: var(--v-hud-ink); --bone: var(--v-hud-ink); --bone-c: var(--v-hud-ink-c); --muted: var(--v-hud-quiet); --bone-soft: var(--v-hud-quiet); --gold: var(--v-hud-accent); --accent: var(--v-hud-accent); --malachite: var(--v-hud-accent); --azurite: var(--v-hud-quiet);
+  border: var(--v-hud-line) solid var(--v-hud-edge); border-radius: var(--v-hud-round); background: var(--v-hud-fill); color: var(--v-hud-ink); box-shadow: var(--v-hud-shadow); text-shadow: none;
+  -webkit-backdrop-filter: var(--v-hud-blur); backdrop-filter: var(--v-hud-blur);
+}
+html[data-v~="hud"] .vn .vn-sign .time-box:not(#_) { padding: 2px 12px; border-radius: min(var(--v-hud-round), 14px); transform: none; }
+html[data-v~="hud"] .vn .vn-sign .time-box:not(#_) :is(.time-box-icon, .time-box-dot) { color: var(--v-hud-quiet); }
+html[data-v~="hud"] .vn .vn-hud-wrap { --halo-c: 0 0 0; }
+html[data-v~="hud"] .vn .vn-hud-wrap.bare-words .vn-hud:not(#_, .vn-hud-ground) { color: #fff; --bone: #fff; --bone-soft: #fff; --muted: #fff; text-shadow: 0 0 2px rgb(0 0 0 / .9), 0 0 4px rgb(0 0 0 / .8), 0 1px 8px rgb(0 0 0 / .7); }
+html[data-v~="hud"] .vn .vn-hud:not(#_) .vn-hud-label { color: var(--v-hud-quiet); }
+html[data-v~="hud"] .vn .vn-hud-wrap.bare-words .vn-hud:not(#_) .vn-hud-label { color: #fff; }
+html[data-v~="hud"] .vn .vn-hud:not(#_) .vn-hud-bar { border: 0; background: rgb(var(--v-hud-ink-c) / .22); transform: none; }
+html[data-v~="hud"] .vn .vn-hud:not(#_) .vn-hud-bar i { background: var(--v-hud-accent); }
+html[data-v~="hud"] .vn .vn-controls:not(#_) .vn-btn:not(.on) { border-color: var(--v-hud-edge); background: var(--v-hud-fill); color: var(--v-hud-ink); text-shadow: none; }
+html[data-v~="hud"] .vn .vn-controls:not(#_) .vn-btn.on { border-color: var(--v-hud-accent); background: var(--v-hud-accent); color: var(--v-hud-on-accent); text-shadow: none; }
+html[data-look="glass"][data-v~="hud"] .vn .vn-controls:not(#_) { background: none; box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none; }
+
+/* (Its edge is written out, not as `border`: the browser gives that shorthand back empty beside a border-image, and 工坊's
+   pictures are drawn from the rules as it gives them back, theme-preview.js capture.)
+   A picture round a part, cut in nine: its corners stay as they are, its sides stretch or repeat. The middle is the part's own
+   colour, never the picture: words lie on a colour that was checked. It reaches in under the picture as far as the theme says
+   (--v-…-bare: how much of the edge, both sides together, it leaves bare). */
+html[data-v~="box-frame"] .vn .vn-box:not(#_) { border-width: var(--v-box-size); border-style: solid; border-color: transparent; border-image: var(--v-box-frame) var(--v-box-slice) / var(--v-box-size) var(--v-box-repeat); background: linear-gradient(var(--v-box-fill), var(--v-box-fill)) center / calc(100% - var(--v-box-bare) * var(--v-box-size)) calc(100% - var(--v-box-bare) * var(--v-box-size)) no-repeat border-box; box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none; }
+/* 琉璃 with the name over the box: over the frame too. */
+html[data-look="glass"][data-look-name="out"][data-v~="box-frame"] .vn .vn-name:not(#_) { bottom: calc(100% + 6px + var(--v-box-size)); }
+/* The edge is taken out of the box, not out of the words: it may grow by that much (a height the player set stays). */
+html[data-v~="box-frame"]:not([data-look="bold"]) .vn:not(.vn-tall, .vn-flowing) .vn-box:not(#_) { max-height: calc(var(--box-cap) + 2 * var(--v-box-size)); }
+html[data-v~="name-frame"] .vn .vn-name:not(#_) { border-width: var(--v-name-size); border-style: solid; border-color: transparent; border-image: var(--v-name-frame) var(--v-name-slice) / var(--v-name-size) var(--v-name-repeat); background: linear-gradient(var(--v-name-fill), var(--v-name-fill)) center / calc(100% - var(--v-name-bare) * var(--v-name-size)) calc(100% - var(--v-name-bare) * var(--v-name-size)) no-repeat border-box; box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none; }
+html[data-v~="choice-frame"] .vn .vn-menu:not(#_) .vn-choice { border-width: var(--v-choice-size); border-style: solid; border-color: transparent; border-image: var(--v-choice-frame) var(--v-choice-slice) / var(--v-choice-size) var(--v-choice-repeat); background: linear-gradient(var(--v-choice-fill), var(--v-choice-fill)) center / calc(100% - var(--v-choice-bare) * var(--v-choice-size)) calc(100% - var(--v-choice-bare) * var(--v-choice-size)) no-repeat border-box; box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none; }
+html[data-v~="hud-frame"] .vn .vn-hud:not(#_) { border-width: var(--v-hud-size); border-style: solid; border-color: transparent; border-image: var(--v-hud-frame) var(--v-hud-slice) / var(--v-hud-size) var(--v-hud-repeat); background: linear-gradient(var(--v-hud-fill), var(--v-hud-fill)) center / calc(100% - var(--v-hud-bare) * var(--v-hud-size)) calc(100% - var(--v-hud-bare) * var(--v-hud-size)) no-repeat border-box; box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none; }
+html[data-v~="hud-frame"] .vn .vn-hud-wrap.thin .vn-hud:not(#_, .vn-hud-ground) { border-image-source: none; }
+
+/* 贴底整条: the box from side to side at the foot. Not over a width the player set, nor beside a figure on a phone's side. */
+html[data-v~="bar"] .stage:not(.vn-aside) .vn:not(.vn-wide) .vn-box:not(#_) { left: 0; bottom: 0; width: 100%; max-width: none; border-left: 0; border-right: 0; border-bottom: 0; border-radius: 0; transform: none; animation: none; }
+@media (min-width: 900px) { html:is([data-look="plain"], [data-look="glass"])[data-v~="bar"] .stage:not(.vn-aside) .vn:not(.vn-wide) .vn-box:not(#_) { padding-left: max(40px, calc(50% - 480px)); padding-right: max(40px, calc(50% - 480px)); } }
+
+/* The story's font, unless the player chose one on this device (it is written on the root). */
+html[data-v~="font"]:not([style*="--story-font"]) .vn { --story-font: var(--v-font); }
+
+/* How the choices come in. */
+html[data-v~="motion-none"] .vn .vn-menu:not(#_) :is(.vn-choice-row, .vn-choice) { animation: none; transition: none; }
+html[data-v~="motion-soft"] .vn .vn-menu:not(#_) .vn-choice-row { animation: v-soft .5s ease both; animation-delay: calc(var(--i, 0) * 80ms); }
+html[data-v~="motion-spring"] .vn .vn-menu:not(#_) .vn-choice-row { animation: v-spring .55s cubic-bezier(.34, 1.56, .64, 1) both; animation-delay: calc(var(--i, 0) * 70ms); }
+html[data-v~="motion-spring"] .vn .vn-menu:not(#_) .vn-choice { transition: transform .35s cubic-bezier(.34, 1.56, .64, 1), background .15s; }
+@keyframes v-soft { from { opacity: 0; } }
+@keyframes v-spring { from { opacity: 0; transform: translateY(22px) scale(.94); } }
+
+@media (prefers-reduced-motion: reduce) { html[data-v] .vn .vn-menu:not(#_) :is(.vn-choice-row, .vn-choice) { animation: none; transition: none; } }
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  html[data-v~="box"] .vn .vn-box:not(#_) { background-color: var(--v-box-flat); -webkit-backdrop-filter: none; backdrop-filter: none; }
+  html[data-v~="name"] .vn .vn-name:not(#_) { background-color: var(--v-name-flat); -webkit-backdrop-filter: none; backdrop-filter: none; }
+  html[data-v~="choice"] .vn .vn-menu:not(#_) .vn-choice { background-color: var(--v-choice-flat); -webkit-backdrop-filter: none; backdrop-filter: none; }
+  html[data-v~="hud"] .vn :is(.vn-hud, .vn-sign .time-box):not(#_) { background-color: var(--v-hud-flat); -webkit-backdrop-filter: none; backdrop-filter: none; }
+}
+
+/* ─── 主题 → 我的主题, and 做一套主题 (theme-maker.js) ─── */
+.theme-own-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.theme-own-list li { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; padding: 8px 10px; border: 1px solid var(--line-soft); border-radius: 12px; }
+.theme-own-list .theme-swatch { width: 44px; flex: none; }
+.theme-own-list li.worn { border-color: var(--accent); }
+.theme-own-name { flex: 1 1 8em; min-width: 0; overflow-wrap: anywhere; }
+.theme-own-name small { display: block; color: var(--muted); font-size: 12px; }
+.theme-own-vn { display: grid; place-items: center; width: 30px; height: 22px; border-radius: 5px; border: 1px solid var(--line-soft); font: 600 11px/1 var(--ui); }
+.dialog.theme-maker { width: min(1240px, calc(calc(100vw / var(--page-zoom)) - 32px)); height: min(900px, calc(calc(100 * var(--dvh) / var(--page-zoom)) - 32px)); max-height: none; padding: 0; overflow: hidden; }
+.dialog.theme-maker[open] { display: grid; grid-template: auto minmax(0, 1fr) auto / minmax(330px, 400px) minmax(0, 1fr); }
+.tm-head { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 14px 18px; border-bottom: 1px solid var(--line-soft); }
+.dialog .tm-head h2 { margin: 0; font-size: 18px; }
+.dialog .tm-head input[type="text"] { flex: 1 1 10em; width: auto; max-width: 260px; min-width: 0; }
+.tm-head .tm-space { flex: 1; }
+.tm-side { min-height: 0; overscroll-behavior: contain; overflow-y: auto; padding: 14px 18px 24px; border-right: 1px solid var(--line-soft); }
+.tm-side fieldset { margin: 0 0 14px; padding: 12px 14px; border: 1px solid var(--line-soft); border-radius: 12px; min-width: 0; }
+.tm-side legend { padding: 0 6px; font-weight: 600; }
+.dialog .tm-row { display: grid; flex-direction: initial; grid-template-columns: 6.5em minmax(0, 1fr) auto; align-items: center; gap: 8px; margin: 8px 0; font-size: 13px; color: var(--ink); }
+.tm-row > output { min-width: 3.4em; text-align: right; color: var(--muted); font-variant-numeric: tabular-nums; }
+.dialog .tm-row > :is(select, input[type="range"]) { width: 100%; min-width: 0; margin: 0; }
+.dialog .tm-row input[type="range"] { padding: 0; border: 0; background: none; accent-color: var(--accent); }
+.tm-row > .wide { grid-column: 2 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.tm-colors { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 8px; margin: 8px 0; }
+.dialog .tm-colors label, .dialog .tm-color { display: flex; flex-direction: row; align-items: center; gap: 6px; margin: 0; font-size: 12px; color: var(--ink); }
+.dialog .tm-side input[type="color"] { flex: none; width: 30px; height: 26px; min-width: 0; padding: 0; border: 1px solid var(--line); border-radius: 6px; background: none; }
+.tm-agent-state { margin: 0 0 8px; font-size: 13px; }
+.tm-agent .row { flex-wrap: wrap; gap: 6px; }
+.tm-agent .hint { margin: 6px 0; }
+.tm-issues { margin: 6px 0 0; padding-left: 1.2em; color: var(--warn); font-size: 12px; }
+.tm-thumb { width: 54px; height: 40px; object-fit: contain; border: 1px solid var(--line-soft); border-radius: 6px; background: repeating-conic-gradient(rgb(128 128 128 / .25) 0 25%, transparent 0 50%) 0 / 12px 12px; }
+.tm-view { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--bg); }
+.tm-view-bar { display: flex; flex-wrap: wrap; gap: 8px; padding: 10px 14px; }
+.tm-stage { flex: 1; position: relative; min-height: 0; margin: 0 14px 14px; overflow: hidden; border: 1px solid var(--line); border-radius: 12px; }
+.tm-stage iframe { position: absolute; top: 0; left: 50%; border: 0; transform-origin: 0 0; }
+.tm-foot { grid-column: 1 / -1; display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 8px; padding: 12px 18px; border-top: 1px solid var(--line-soft); }
+.tm-foot .hint { flex: 1 1 14em; margin: 0; }
+@media (max-width: 780px) {
+  .dialog.theme-maker[open] { grid-template: auto minmax(0, 38%) minmax(0, 1fr) auto / minmax(0, 1fr); }
+  .tm-view { grid-row: 2; }
+  .tm-side { grid-row: 3; border-right: 0; border-top: 1px solid var(--line-soft); }
+  .tm-view-bar { padding: 6px 10px; }
+  .tm-foot { padding: 8px 12px; } .tm-foot .hint { display: none; }
+  .tm-stage { margin: 0 10px 8px; }
+}

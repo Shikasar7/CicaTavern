@@ -1,4 +1,4 @@
-<!-- 由 scripts/creator-kit.mjs build 按 CicaTavern 3.1.0 的代码生成（server/workshop/fields.mjs），不要手改：改应用代码再生成。 -->
+<!-- 由 scripts/creator-kit.mjs build 按 CicaTavern 3.2.0 的代码生成（server/workshop/fields.mjs），不要手改：改应用代码再生成。 -->
 
 # 格式说明
 
@@ -9,8 +9,9 @@
 | 角色卡 | [card.md](card.md) | .png（卡的数据写在 PNG 里，最大 20 MB）或 card.json；带素材时打成 .cicapack（见 cicapack） |
 | 文件包（带素材的卡） | [cicapack.md](cicapack.md) | .cicapack：一个 zip。投到官方工坊最大 500 MB（在线提交和「只导出文件」一样），第三方源最大 100 MB；最多 4000 个文件，单张图最大 12 MB |
 | mod | [mod.md](mod.md) | .cicamod：一个 zip，里面有 mod.json、files.json，带图时按文件包的布局放图 |
-| 插件 | [plugin.md](plugin.md) | plugin.json（最大 20 MB） |
+| 插件 | [plugin.md](plugin.md) | plugin.json（最大 20 MiB） |
 | 界面配色 | [palette.md](palette.md) | palette.json |
+| 主题 | [theme.md](theme.md) | theme.json |
 | 状态栏外观 | [look.md](look.md) | look.json |
 | 题材包 | [genre.md](genre.md) | genre.json |
 | 预设 | [preset.md](preset.md) | preset.json（SillyTavern 导出的预设，或 CicaTavern 导出的预设文件） |

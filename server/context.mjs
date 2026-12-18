@@ -14,7 +14,11 @@ const RESERVE_SHARE = 0.15
 // One number decides: the share of the model's window (room is kept below it on its own, RESERVE). A cap in
 // tokens (150 000 by default) came before it: on a 1M model it, not the 70 %, decided, and players read the
 // two as one; settings saved with it drop it (cleanCompaction).
-export const COMPACTION_DEFAULTS = Object.freeze({ auto: true, percent: 70, windows: {} })
+// 自动压缩的触发方式 (plans/57 第二节): 'usage' at the threshold (as before), 'both' every `every` turns as well. The
+// threshold always counts, so 'turns' does the same as 'both' (the page offers the two; it saves 'both').
+export const COMPACTION_TRIGGERS = Object.freeze(['usage', 'turns', 'both'])
+export const COMPACTION_EVERY = Object.freeze({ min: 10, max: 200, usual: 30 })
+export const COMPACTION_DEFAULTS = Object.freeze({ auto: true, percent: 70, windows: {}, trigger: 'usage', every: COMPACTION_EVERY.usual })
 
 const tokens = value => {
   const n = Math.floor(Number(value))
@@ -32,10 +36,14 @@ export function cleanCompaction(value) {
       if (typeof ref === 'string' && ref.length <= 260 && n >= 1_000 && n <= 100_000_000) windows[ref] = n
     }
   }
+  const every = Math.floor(Number(source.every))
   return {
     auto: source.auto !== false,
     percent: Number.isFinite(percent) ? Math.min(95, Math.max(30, percent)) : COMPACTION_DEFAULTS.percent,
     windows,
+    // Saved before there was a choice: by usage.
+    trigger: COMPACTION_TRIGGERS.includes(source.trigger) ? source.trigger : COMPACTION_DEFAULTS.trigger,
+    every: Number.isFinite(every) ? Math.min(COMPACTION_EVERY.max, Math.max(COMPACTION_EVERY.min, every)) : COMPACTION_EVERY.usual,
   }
 }
 
@@ -87,8 +95,8 @@ export function withToolNote(request, note) {
   return { ...request, system: request.system ? `${request.system}\n\n${note}` : note }
 }
 
-// Context windows as the vendors' own model pages gave them on 2026-10-27 (the maximum input where
-// that is lower), matched against the model id in lower case with any "vendor/" prefix left off.
+// Context windows as the vendors' own model pages gave them on 2026-10-27, checked again 2026-12-18 (the maximum
+// input where that is lower), matched against the model id in lower case with any "vendor/" prefix left off.
 // The first match wins, so narrower patterns come first. A model not here is guessed (GUESSED_WINDOW).
 const K = 1_024
 const KNOWN = [
@@ -115,17 +123,25 @@ const KNOWN = [
   [/^glm-(5\.[2-9]|4-long)/, 1_000_000],
   [/^glm-(5|4\.[67])/, 200_000],
   [/^glm-4/, 128_000],
-  // Alibaba (help.aliyun.com, Model Studio): the maximum input of the 1M models.
+  // Alibaba (help.aliyun.com, Model Studio): the maximum input of the 1M models; Qwen 4 is 1M too (2026-12-18).
+  // The open ones (Model Studio's qwen3.5-397b-a17b, SiliconFlow's Qwen/Qwen3.6-35B-A3B, Ollama's qwen3.5:9b,
+  // qwen3.6, qwen3.8:27b: ollama.com/library/<model>/tags, 2026-12-18) 256K: by size after "-" or ":", or Ollama's
+  // bare name. Ollama's Qwen3 (ollama.com/library/qwen3/tags, 2026-12-18): 4b, 30b(-a3b), 235b(-a22b) and their
+  // -instruct / -thinking tags 256K; the rest 40K: the bare name and latest (the 8b), 0.6b, 1.7b, 8b, 14b, 32b, and
+  // the quantized first releases (4b-q4_K_M, 30b-a3b-q8_0, 235b-a22b-fp16).
   [/^qwen-long/, 10_000_000],
   [/^qwen-max(-|$)/, 32 * K],
-  [/^(qwen3\.[5-9]|qwen-(plus|flash))/, 991_808],
+  [/^qwen3\.[5-9](?:[-:]\d+(?:\.\d+)?b|:|$)/, 256 * K],
+  [/^qwen3:(?:4b|30b(?:-a3b)?|235b(?:-a22b)?)(?:-(?:instruct|thinking)[\w.-]*)?$/, 256 * K],
+  [/^qwen3(?::|$)/, 40 * K],
+  [/^(qwen4|qwen3\.[5-9]|qwen-(plus|flash))/, 991_808],
   // ByteDance Volcengine Ark (ark.volcengine.com, model list); endpoint ids (ep-…) name no model.
-  [/^doubao-seed-(evolving|2-1-(pro|lite)-260915)/, 1_024 * K],
+  [/^doubao-seed-(evolving|2-2|2-1-(pro|lite)-260915)/, 1_024 * K],
   [/^doubao-seed-2-1/, 256 * K],
   [/^doubao-seed-2-0/, 224 * K],
   [/^doubao-seed-character/, 96 * K],
   // MiniMax (platform.minimax.io).
-  [/^minimax-m3/, 1_000_000],
+  [/^minimax-m[34]/, 1_000_000],
   // xAI (docs.x.ai).
   [/^grok-4\.(5|6|7)/, 500_000],
   [/^grok-4\.(3|20)/, 1_000_000],

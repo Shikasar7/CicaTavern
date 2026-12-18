@@ -4,7 +4,7 @@
 // (存回卡里, 另存为新剧本). The guide writes and changes plots too (web/plot-draft.js). Also the picker that puts a plot on
 // a chat, and the endings reached on each (结局收集).
 import { t } from '/i18n.js'
-import { cleanPlot, ENDINGS, MAX_EXITS, MAX_POINTS, MAX_SCENES, MAX_SIDES, MAX_VARS, newPlotId, OPS, plotProblems, sceneOf, startProgress } from '/shared/plot.js'
+import { cleanPlot, ENDINGS, linkScenes, MAX_EXITS, MAX_POINTS, MAX_SCENES, MAX_SIDES, MAX_VARS, MAX_VOLUMES, newPlotId, OPS, plotProblems, sceneOf, scenesIn, startProgress, volumeEnd, volumeOf, volumesOf, volumeStart } from '/shared/plot.js'
 
 const FILE_FORMAT = 'cicatavern-plot'
 const ENDING_NAMES = () => ({ good: t`圆满`, normal: t`普通`, sad: t`遗憾`, hidden: t`隐藏` })
@@ -12,6 +12,27 @@ const TIGHT_NAMES = () => ({ loose: t`宽松`, steady: t`适中`, tight: t`严�
 // The story's own endings (a side line's end only its part).
 const countEndings = plot => plot.scenes.filter(scene => scene.ending && !scene.side).length
 const draftUi = () => import('/plot-draft.js')
+/** 3 卷 · 96 幕, or 32 幕 for a plot never split. */
+export const scenesLine = plot => (plot.volumes?.length > 1 ? t`${plot.volumes.length} 卷 · ${plot.scenes.length} 幕` : t`${plot.scenes.length} 幕`)
+/** <option>s from [value, label, group?]: those with a group under an <optgroup> of that name. */
+function optionsOf(el, options, value) {
+  const out = []
+  let group = null
+  for (const [v, label, under] of options) {
+    const option = el('option', { value: v, text: label, selected: v === value })
+    if (!under) {
+      group = null
+      out.push(option)
+      continue
+    }
+    if (group?.label !== under) {
+      group = el('optgroup', { label: under })
+      out.push(group)
+    }
+    group.append(option)
+  }
+  return out
+}
 
 /** A structure problem (plotProblems) in the page's language. */
 export function problemText(item) {
@@ -27,6 +48,7 @@ export function problemText(item) {
     sideNoEnding: t`支线「${title}」还没有结局`,
     sameWhen: t`「${title}」有两个出口的条件一样，模型分不开`,
     fewEndings: t`有岔路，但只有一个结局：岔路最后都走到同一个地方`,
+    noVolumeSummary: t`「${title}」还没写梗概：演到后面的卷时，模型只靠梗概知道这一卷讲了什么`,
   }[item.kind] ?? item.text
 }
 
@@ -167,7 +189,7 @@ export async function openPlots({ api, el, guard, toast, cardId, cardName, onSav
           plot.id === state.defaultPlot ? el('span', { class: 'plot-badge', text: t`默认` }) : null,
           plot.source === 'imported' ? el('span', { class: 'plot-badge soft', text: t`别人做的` }) : null,
           blocking.length ? el('span', { class: 'plot-badge warn', text: t`还不能用`, title: problemText(blocking[0]) }) : null,
-          el('p', { class: 'muted small', text: [plot.intro, t`${plot.scenes.length} 幕 · ${countEndings(plot)} 个结局 · ${TIGHT_NAMES()[plot.tightness]}`].filter(Boolean).join(' · ') }),
+          el('p', { class: 'muted small', text: [plot.intro, t`${scenesLine(plot)} · ${countEndings(plot)} 个结局 · ${TIGHT_NAMES()[plot.tightness]}`].filter(Boolean).join(' · ') }),
           endingsBox(plot),
           usedBy(plot),
         ].filter(Boolean)),
@@ -216,7 +238,8 @@ export async function openPlots({ api, el, guard, toast, cardId, cardName, onSav
     const original = chat ? state.copy : state.plots.find(plot => plot.id === id)
     if (!original) return drawList()
     state.editing = structuredClone(original)
-    state.scene = state.editing.start
+    // While playing: opened on the scene the story is in (and so on its volume).
+    state.scene = sceneOf(state.editing, chat?.plot?.progress?.at) ? chat.plot.progress.at : state.editing.start
     state.dirty = false
     state.undo = []
     state.snap = JSON.stringify(state.editing)
@@ -245,11 +268,13 @@ export async function openPlots({ api, el, guard, toast, cardId, cardName, onSav
   // 帮我写: the guide writes one box of one scene; the editor takes it as the player's own typing (撤销 undoes it).
   async function helpWrite(scene, fieldName) {
     const plot = state.editing
-    state.helping = `${scene.id}:${fieldName}`
+    // 卷: its 梗概, written from its scenes.
+    const volume = fieldName === 'volume' ? volumeOf(plot, scene) : ''
+    state.helping = fieldName === 'volume' ? `volume:${volume}` : `${scene.id}:${fieldName}`
     drawEditing()
     try {
       const url = `/api/plot-drafts/${chat ? `chat-${chat.id}` : draftKey}`
-      let view = await api(url, { method: 'POST', body: { kind: 'field', plot: cleanPlot(plot), scene: scene.id, field: fieldName } })
+      let view = await api(url, { method: 'POST', body: { kind: 'field', plot: cleanPlot(plot), scene: scene.id, field: fieldName, ...(volume ? { volume } : {}) } })
       while (view.job) {
         await new Promise(resolve => setTimeout(resolve, 800))
         view = await api(url)
@@ -258,7 +283,11 @@ export async function openPlots({ api, el, guard, toast, cardId, cardName, onSav
       const value = view.result?.value
       const target = sceneOf(state.editing, scene.id)
       if (!value || !target) return
-      if (fieldName === 'points') target.points = value.map(text => ({ id: newPlotId('p', new Set(target.points.map(point => point.id))), text }))
+      if (fieldName === 'volume') {
+        const item = state.editing.volumes?.find(entry => entry.id === volume)
+        if (!item) return
+        item.summary = value
+      } else if (fieldName === 'points') target.points = value.map(text => ({ id: newPlotId('p', new Set(target.points.map(point => point.id))), text }))
       else if (fieldName === 'ending') target.ending = { ...(target.ending ?? { kind: 'normal' }), text: value }
       else target[fieldName] = value
       touch()
@@ -320,22 +349,208 @@ export async function openPlots({ api, el, guard, toast, cardId, cardName, onSav
       el('summary', { text: sides.length ? t`支线（${sides.length}）` : t`支线` }),
       el('p', { class: 'muted small', text: t`和主线并行的小故事，最多 ${MAX_SIDES} 条，各走各的、各有结局。走到主线上的某一幕时开，开了以后模型在玩家往那边走时穿插着演。` }),
       ...rows,
-      el('button', { type: 'button', class: 'btn small', text: t`加一条支线`, disabled: sides.length >= MAX_SIDES || plot.scenes.length + 2 > MAX_SCENES, onclick: () => {
+      el('button', { type: 'button', class: 'btn small', text: t`加一条支线`, disabled: sides.length >= MAX_SIDES || scenesIn(plot, volumeOf(plot, state.scene)).length + 2 > MAX_SCENES, onclick: () => {
         const taken = new Set(plot.scenes.map(scene => scene.id))
         const id = newPlotId('side', new Set(sides.map(side => side.id)))
         const first = newPlotId('s', taken)
         taken.add(first)
         const end = newPlotId('s', taken)
+        // 卷: its scenes go in the volume being looked at.
+        const inVolume = plot.volumes?.length ? { volume: volumeOf(plot, state.scene) } : {}
         plot.sides = [...sides, { id, name: t`支线${sides.length + 1}`, start: first, opens: '' }]
         plot.scenes.push(
-          { id: first, side: id, title: t`支线开头`, chapter: '', what: '', points: [], done: '', style: '', minTurns: 1, maxTurns: null, exits: [{ to: end, when: '', hint: '' }], ending: null },
-          { id: end, side: id, title: t`支线结局`, chapter: '', what: '', points: [], done: '', style: '', minTurns: 1, maxTurns: null, exits: [], ending: { kind: 'normal', text: '' } },
+          { id: first, side: id, title: t`支线开头`, chapter: '', what: '', points: [], done: '', style: '', minTurns: 1, maxTurns: null, exits: [{ to: end, when: '', hint: '' }], ending: null, ...inVolume },
+          { id: end, side: id, title: t`支线结局`, chapter: '', what: '', points: [], done: '', style: '', minTurns: 1, maxTurns: null, exits: [], ending: { kind: 'normal', text: '' }, ...inVolume },
         )
         state.scene = first
         touch()
         drawEditing()
       } }),
     ])
+  }
+
+  // ─── 卷 ─────────────────────────────────────────────────────────────────
+  // The editor shows one volume at a time: the one the scene picked is in.
+  const blankScene = (id, title, more = {}) => ({ id, title, chapter: '', what: '', points: [], done: '', style: '', minTurns: 3, maxTurns: null, exits: [], ending: null, ...more })
+
+  /**
+   * 开下一卷 asks first which scene of the last volume the new one follows from (an ending picked stops being one).
+   * → that scene's id, '' for none yet, or null when it is called off.
+   */
+  function askFrom(plot) {
+    const last = volumesOf(plot).at(-1)
+    const n = volumesOf(plot).length + 1
+    const scenes = scenesIn(plot, last.id).filter(scene => !scene.side)
+    return new Promise(resolve => {
+      const box = el('dialog', { class: 'dialog ask-yes plot-ask-from' })
+      let done = false
+      const finish = value => {
+        if (done) return
+        done = true
+        if (box.open) box.close()
+        box.remove()
+        resolve(value)
+      }
+      box.addEventListener('close', () => finish(null))
+      const pick = el('select', {}, optionsOf(el, [
+        ...scenes.map(scene => [scene.id, scene.ending ? t`${scene.title}（${ENDING_NAMES()[scene.ending.kind]}结局）` : scene.title]),
+        ['', t`先不接，过后自己连`],
+      ], volumeEnd(plot, last.id)))
+      const note = el('p', { class: 'muted small' })
+      const say = () => {
+        const scene = sceneOf(plot, pick.value)
+        note.textContent = !scene ? t`新的一卷先放着：之后在上一卷某一幕的出口里选它的开场，不然从开头走不到它。`
+          : scene.ending ? t`「${scene.title}」现在是结局：接过去以后它变成普通的一幕，演完就进第 ${n} 卷。别的结局不动。`
+            : scene.exits.length >= MAX_EXITS ? t`「${scene.title}」的出口已经满了（${MAX_EXITS} 个），接不上：换一幕，或先去掉它的一个出口。`
+              : t`「${scene.title}」多一个出口，通到第 ${n} 卷的开场。`
+      }
+      pick.addEventListener('change', say)
+      say()
+      box.append(
+        el('p', { class: 'ask-yes-text', text: t`开第 ${n} 卷：从上一卷的哪一幕接过来？` }),
+        el('label', { class: 'plot-field' }, [pick]),
+        note,
+        el('div', { class: 'row end' }, [
+          el('button', { type: 'button', class: 'btn small', text: t`取消`, onclick: () => finish(null) }),
+          el('button', { type: 'button', class: 'btn small primary', text: t`开下一卷`, onclick: () => finish(pick.value) }),
+        ]),
+      )
+      document.body.append(box)
+      box.showModal()
+    })
+  }
+
+  /** 开下一卷: a volume after the last, a first scene and an ending in it, the scene picked of the last volume leading into it. */
+  async function addVolume() {
+    const picked = await askFrom(state.editing)
+    if (picked === null) return
+    const plot = state.editing
+    // A plot never split: what it has is its first volume.
+    if (!plot.volumes?.length) {
+      plot.volumes = [{ id: 'v1', name: t`第 1 卷`, summary: '' }]
+      for (const scene of plot.scenes) scene.volume = 'v1'
+    }
+    const n = plot.volumes.length + 1
+    const from = sceneOf(plot, picked)
+    const wasEnding = Boolean(from?.ending)
+    const id = newPlotId('v', new Set(plot.volumes.map(volume => volume.id)))
+    const taken = new Set(plot.scenes.map(scene => scene.id))
+    const first = newPlotId('s', taken)
+    taken.add(first)
+    const end = newPlotId('s', taken)
+    plot.volumes.push({ id, name: t`第 ${n} 卷`, summary: '' })
+    plot.scenes.push(
+      blankScene(first, t`第 ${n} 卷开场`, { volume: id, exits: [{ to: end, when: '', hint: '' }] }),
+      blankScene(end, t`第 ${n} 卷结局`, { volume: id, ending: { kind: 'good', text: '' } }),
+    )
+    const linked = Boolean(from) && linkScenes(plot, from.id, first)
+    state.scene = first
+    touch()
+    drawEditing()
+    toast(!linked ? t`已开第 ${n} 卷。上一卷还没有哪一幕通到这一卷：在上一卷某一幕的出口里选这一卷的开场。`
+      : wasEnding ? t`已开第 ${n} 卷：上一卷的「${from.title}」接到这一卷的开场，它不再是结局。`
+        : t`已开第 ${n} 卷：上一卷的「${from.title}」接到这一卷的开场。`)
+  }
+
+  /** 让向导写下一卷: the guide's window; the plot it gives back has the new volume in it. */
+  async function writeVolume() {
+    const plot = state.editing
+    const { openPlotDraft } = await draftUi()
+    await openPlotDraft({ api, el, guard, toast, problemText }, { key: chat ? `chat-${chat.id}` : draftKey, mode: 'volume', plot: cleanPlot(plot), chatId: fromChat, onTake: (changed, volume) => {
+      state.editing = structuredClone({ ...changed, id: plot.id, source: plot.source })
+      state.scene = volumeStart(state.editing, volume) || state.editing.start
+      touch()
+      drawEditing()
+      toast(t`新的一卷放进来了，看过再保存`)
+    } })
+  }
+
+  function removeVolume(volume) {
+    const plot = state.editing
+    const gone = new Set(scenesIn(plot, volume.id).map(scene => scene.id))
+    plot.scenes = plot.scenes.filter(scene => !gone.has(scene.id))
+    for (const scene of plot.scenes) scene.exits = scene.exits.filter(exit => !gone.has(exit.to) && !gone.has(exit.needs?.seen) && !gone.has(exit.needs?.unseen))
+    if (plot.sides) plot.sides = plot.sides.filter(side => plot.scenes.some(scene => scene.side === side.id)).map(side => ({ ...side, start: gone.has(side.start) ? plot.scenes.find(scene => scene.side === side.id).id : side.start, opens: gone.has(side.opens) ? '' : side.opens }))
+    plot.volumes = plot.volumes.filter(item => item !== volume)
+    // One volume left that says nothing of its own: a plot not split, as before.
+    if (plot.volumes.length === 1 && !plot.volumes[0].summary) {
+      delete plot.volumes
+      for (const scene of plot.scenes) delete scene.volume
+    }
+    if (!sceneOf(plot, plot.start)) plot.start = (plot.scenes.find(scene => !scene.side) ?? plot.scenes[0]).id
+    state.scene = plot.start
+    touch()
+    drawEditing()
+  }
+
+  function volumesBox(scene) {
+    const plot = state.editing
+    const volumes = volumesOf(plot)
+    const split = Boolean(plot.volumes?.length)
+    const now = volumeOf(plot, scene)
+    const at = volumes.findIndex(volume => volume.id === now)
+    const volume = volumes[at]
+    const own = scenesIn(plot, now)
+    const full = volumes.length >= MAX_VOLUMES
+    const go = id => {
+      state.scene = volumeStart(plot, id) || scenesIn(plot, id)[0].id
+      drawEditing()
+    }
+    const swap = step => {
+      const to = at + step
+      if (to < 0 || to >= volumes.length) return
+      plot.volumes.splice(at, 1)
+      plot.volumes.splice(to, 0, volume)
+      plot.scenes = plot.volumes.flatMap(item => scenesIn(plot, item.id))
+      touch()
+      drawEditing()
+    }
+    const name = split ? el('input', { type: 'text', maxlength: '30', value: volume.name, 'aria-label': t`卷名` }) : null
+    name?.addEventListener('input', () => {
+      volume.name = name.value
+      touch('type')
+    })
+    const summary = split ? el('textarea', { rows: '2', maxlength: '300', placeholder: t`这一卷讲了什么、结束时局面怎样，两三句。演到后面的卷时，模型只看这几句。` }) : null
+    if (summary) summary.value = volume.summary ?? ''
+    summary?.addEventListener('input', () => {
+      volume.summary = summary.value
+      touch('type')
+    })
+    const helping = state.helping === `volume:${now}`
+    return el('div', { class: 'plot-volumes' }, [
+      el('div', { class: 'plot-volumes-row' }, [
+        el('span', { class: 'plot-volumes-name', text: t`卷` }),
+        split ? el('div', { class: 'plot-seg plot-volume-tabs', role: 'group', 'aria-label': t`卷` }, volumes.map(item => el('button', {
+          type: 'button', class: 'btn small', 'aria-pressed': String(item.id === now), text: t`${item.name}（${scenesIn(plot, item.id).length} 幕）`, onclick: () => go(item.id),
+        }))) : el('span', { class: 'muted small', text: t`还没分卷，现在 ${plot.scenes.length} 幕` }),
+        el('button', { type: 'button', class: 'btn small', text: t`开下一卷`, disabled: full, title: full ? t`一本最多 ${MAX_VOLUMES} 卷` : t`在最后加一卷，先选从上一卷的哪一幕接过来`, onclick: guard(() => addVolume()) }),
+        el('button', { type: 'button', class: 'btn small', text: t`让向导写下一卷`, disabled: full, title: full ? t`一本最多 ${MAX_VOLUMES} 卷` : t`向导读前面各卷的梗概和上一卷的幕，接着写一卷`, onclick: guard(() => writeVolume()) }),
+      ]),
+      split ? el('div', { class: 'plot-volume-edit' }, [
+        el('label', { class: 'plot-field' }, [el('span', { text: t`卷名` }), name]),
+        el('label', { class: 'plot-field' }, [
+          el('span', { class: 'plot-field-label' }, [
+            el('span', { text: t`这一卷的梗概` }),
+            el('button', { type: 'button', class: 'btn small ghost plot-help', text: helping ? t`向导在写……` : t`帮我写`, disabled: Boolean(state.helping), title: t`让向导照这一卷的幕写梗概`, onclick: guard(event => {
+              event.preventDefault()
+              return helpWrite(scene, 'volume')
+            }) }),
+          ]),
+          summary,
+        ]),
+        el('div', { class: 'plot-volume-tools' }, [
+          el('button', { type: 'button', class: 'btn small ghost', text: t`← 往前挪`, disabled: at === 0, onclick: () => swap(-1) }),
+          el('button', { type: 'button', class: 'btn small ghost', text: t`往后挪 →`, disabled: at === volumes.length - 1, onclick: () => swap(1) }),
+          el('button', { type: 'button', class: 'btn small ghost danger', text: t`删除这一卷`, disabled: volumes.length <= 1, onclick: guard(async () => {
+            if (!(await ask(t`删除「${volume.name}」和它的 ${own.length} 幕？通往它们的出口也会去掉。`, { yes: t`删除` }))) return
+            removeVolume(volume)
+          }) }),
+        ]),
+      ]) : null,
+      el('p', { class: 'muted small', text: split
+        ? t`「${volume.name}」现在 ${own.length} 幕，一卷最多 ${MAX_SCENES} 幕，一本最多 ${MAX_VOLUMES} 卷。下面只列这一卷的幕。`
+        : t`一卷最多 ${MAX_SCENES} 幕。想写更长就开下一卷（一本最多 ${MAX_VOLUMES} 卷）：故事演到哪一卷，模型就只看那一卷的幕和前面各卷的梗概。` }),
+    ].filter(Boolean))
   }
 
   function drawEditing() {
@@ -361,7 +576,7 @@ export async function openPlots({ api, el, guard, toast, cardId, cardName, onSav
       return input
     }
     const select = (options, value, onChange) => {
-      const box = el('select', {}, options.map(([v, label]) => el('option', { value: v, text: label, selected: v === value })))
+      const box = el('select', {}, optionsOf(el, options, value))
       box.addEventListener('change', () => {
         onChange(box.value)
         touch()
@@ -369,6 +584,14 @@ export async function openPlots({ api, el, guard, toast, cardId, cardName, onSav
       })
       return box
     }
+    // 卷: the outline lists the volume the scene picked is in; choices of a scene name its volume.
+    const scene = sceneOf(plot, state.scene) ?? plot.scenes[0]
+    const volume = volumeOf(plot, scene)
+    const listed = scenesIn(plot, volume)
+    const volumeNames = new Map(volumesOf(plot).map(item => [item.id, item.name]))
+    const groupOf = item => (plot.volumes?.length > 1 ? volumeNames.get(volumeOf(plot, item)) : undefined)
+    // This volume's first, then the others in their order.
+    const byVolume = list => (plot.volumes?.length > 1 ? [...list.filter(item => volumeOf(plot, item) === volume), ...list.filter(item => volumeOf(plot, item) !== volume)] : list)
     const top = el('div', { class: 'plot-top' }, [
       field(t`名称`, text(plot.name, 40, v => { plot.name = v })),
       field(t`简介`, text(plot.intro, 200, v => { plot.intro = v }, { placeholder: t`给玩家看的一两句，不剧透` })),
@@ -405,7 +628,7 @@ export async function openPlots({ api, el, guard, toast, cardId, cardName, onSav
         state.dragging = null
       },
     })
-    const outline = el('ol', { class: 'plot-outline' }, plot.scenes.map((scene, index) => el('li', {
+    const outline = el('ol', { class: 'plot-outline' }, listed.map((scene, index) => el('li', {
       class: `${scene.id === state.scene ? 'picked' : ''}${bad.has(scene.id) ? ' bad' : ''}`,
       title: t`拖动换顺序`,
       ...drag(scene),
@@ -419,20 +642,18 @@ export async function openPlots({ api, el, guard, toast, cardId, cardName, onSav
       scene.side ? el('span', { class: 'plot-badge soft', text: t`支线 · ${(plot.sides ?? []).find(side => side.id === scene.side)?.name ?? ''}` }) : null,
       scene.ending ? el('span', { class: `plot-badge end ${scene.ending.kind}`, text: t`${ENDING_NAMES()[scene.ending.kind]}结局` }) : el('span', { class: 'muted small', text: scene.exits.length ? `→ ${scene.exits.map(exit => sceneOf(plot, exit.to)?.title ?? '').join(' / ')}` : t`（没有出口）` }),
     ].filter(Boolean))])))
-    const scene = sceneOf(plot, state.scene) ?? plot.scenes[0]
     const move = step => {
-      const index = plot.scenes.indexOf(scene)
-      const to = index + step
-      if (to < 0 || to >= plot.scenes.length) return
-      plot.scenes.splice(index, 1)
-      plot.scenes.splice(to, 0, scene)
+      const other = listed[listed.indexOf(scene) + step]
+      if (!other) return
+      plot.scenes.splice(plot.scenes.indexOf(scene), 1)
+      plot.scenes.splice(plot.scenes.indexOf(other) + (step > 0 ? 1 : 0), 0, scene)
       touch()
       drawEditing()
     }
     const outlineTools = el('div', { class: 'plot-outline-tools' }, [
-      el('button', { type: 'button', class: 'btn small', text: t`加一幕`, disabled: plot.scenes.length >= MAX_SCENES, onclick: () => {
+      el('button', { type: 'button', class: 'btn small', text: t`加一幕`, disabled: listed.length >= MAX_SCENES, title: listed.length >= MAX_SCENES ? t`这一卷已经有 ${MAX_SCENES} 幕了，开下一卷再加` : '', onclick: () => {
         const id = newPlotId('s', new Set(plot.scenes.map(item => item.id)))
-        plot.scenes.splice(plot.scenes.indexOf(scene) + 1, 0, { id, title: t`第 ${plot.scenes.length + 1} 幕`, chapter: scene.chapter, what: '', points: [], done: '', style: '', minTurns: 3, maxTurns: null, exits: [], ending: null, ...(scene.side ? { side: scene.side } : {}) })
+        plot.scenes.splice(plot.scenes.indexOf(scene) + 1, 0, { id, title: t`第 ${listed.length + 1} 幕`, chapter: scene.chapter, what: '', points: [], done: '', style: '', minTurns: 3, maxTurns: null, exits: [], ending: null, ...(scene.side ? { side: scene.side } : {}), ...(plot.volumes?.length ? { volume } : {}) })
         if (!scene.ending && scene.exits.length < MAX_EXITS && !scene.exits.length) scene.exits.push({ to: id, when: '', hint: '' })
         state.scene = id
         touch()
@@ -440,18 +661,19 @@ export async function openPlots({ api, el, guard, toast, cardId, cardName, onSav
       } }),
       el('button', { type: 'button', class: 'btn small ghost', text: '↑', title: t`往前挪`, onclick: () => move(-1) }),
       el('button', { type: 'button', class: 'btn small ghost', text: '↓', title: t`往后挪`, onclick: () => move(1) }),
-      el('button', { type: 'button', class: 'btn small ghost danger', text: t`删除这一幕`, disabled: plot.scenes.length <= 1, onclick: guard(async () => {
+      el('button', { type: 'button', class: 'btn small ghost danger', text: t`删除这一幕`, disabled: listed.length <= 1, title: listed.length <= 1 && plot.scenes.length > 1 ? t`这一卷只剩这一幕：要去掉就删除这一卷` : '', onclick: guard(async () => {
         if (!(await ask(t`删除「${scene.title}」？通往它的出口也会去掉。`, { yes: t`删除` }))) return
         plot.scenes = plot.scenes.filter(item => item !== scene)
         for (const item of plot.scenes) item.exits = item.exits.filter(exit => exit.to !== scene.id && exit.needs?.seen !== scene.id && exit.needs?.unseen !== scene.id)
         if (plot.start === scene.id) plot.start = plot.scenes[0].id
-        state.scene = plot.start
+        // Still in the volume it was in.
+        state.scene = volumeOf(plot, plot.start) === volume ? plot.start : listed.find(item => item !== scene).id
         touch()
         drawEditing()
       }) }),
     ])
     const lineOf = item => item?.side ?? ''
-    const others = plot.scenes.filter(item => item !== scene && lineOf(item) === lineOf(scene)).map(item => [item.id, item.title])
+    const others = byVolume(plot.scenes.filter(item => item !== scene && lineOf(item) === lineOf(scene))).map(item => [item.id, item.title, groupOf(item)])
     const points = Array.from({ length: MAX_POINTS }, (_, i) => text(scene.points[i]?.text ?? '', 80, v => {
       const list = Array.from({ length: MAX_POINTS }, (_, j) => (j === i ? { id: scene.points[j]?.id, text: v } : scene.points[j] ?? { text: '' }))
       scene.points = list.filter(point => point.text.trim()).map(point => ({ id: point.id || newPlotId('p', new Set(scene.points.map(item => item.id))), text: point.text }))
@@ -475,8 +697,8 @@ export async function openPlots({ api, el, guard, toast, cardId, cardName, onSav
       ['check:fail', t`这一幕检定失败才开`],
       ['battle:won', t`这一幕战斗打赢才开`],
       ['battle:lost', t`这一幕战斗打输才开`],
-      ...plot.scenes.map(item => [`seen:${item.id}`, t`走过「${item.title}」才开`]),
-      ...plot.scenes.map(item => [`unseen:${item.id}`, t`没走过「${item.title}」才开`]),
+      ...byVolume(plot.scenes).map(item => [`seen:${item.id}`, t`走过「${item.title}」才开`, groupOf(item)]),
+      ...byVolume(plot.scenes).map(item => [`unseen:${item.id}`, t`没走过「${item.title}」才开`, groupOf(item)]),
     ]
     const ruled = exit => Boolean(exit.needs?.vars?.length || exit.needs?.check || exit.needs?.battle)
     const varRows = exit => el('div', { class: 'plot-vars' }, [
@@ -551,7 +773,14 @@ export async function openPlots({ api, el, guard, toast, cardId, cardName, onSav
             drawEditing()
           } }),
         plot.sides?.length ? select([['', t`主线`], ...plot.sides.map(side => [side.id, t`支线 · ${side.name}`])], scene.side ?? '', v => moveScene(scene, v)) : null,
-      ]),
+        // 卷: the scene put in another volume (its ways stay as they are).
+        plot.volumes?.length > 1 ? select(plot.volumes.map(item => [item.id, t`放在${item.name}`]), volume, v => {
+          if (scenesIn(plot, v).length >= MAX_SCENES) return toast(t`那一卷已经有 ${MAX_SCENES} 幕了`)
+          if (listed.length <= 1) return toast(t`这一卷只剩这一幕：要去掉就删除这一卷`)
+          scene.volume = v
+          plot.scenes = plot.volumes.flatMap(item => scenesIn(plot, item.id))
+        }) : null,
+      ].filter(Boolean)),
       el('div', { class: 'plot-grid' }, [
         field(t`标题`, text(scene.title, 40, v => { scene.title = v })),
         field(t`章（可空）`, text(scene.chapter, 30, v => { scene.chapter = v }, { placeholder: t`第一章` })),
@@ -595,7 +824,7 @@ export async function openPlots({ api, el, guard, toast, cardId, cardName, onSav
         el('button', { type: 'button', class: 'btn small', text: t`问问向导改`, title: t`说一句想怎么改，向导列出改动，逐条勾选`, onclick: guard(async () => {
           const { openPlotDraft } = await draftUi()
           const locked = chat ? [...new Set(chat.plot.progress.seen)] : []
-          await openPlotDraft({ api, el, guard, toast, problemText }, { key: chat ? `chat-${chat.id}` : draftKey, mode: 'edit', plot: cleanPlot(plot), locked, chatId: fromChat, onTake: changed => {
+          await openPlotDraft({ api, el, guard, toast, problemText }, { key: chat ? `chat-${chat.id}` : draftKey, mode: 'edit', plot: cleanPlot(plot), volume, locked, chatId: fromChat, onTake: changed => {
             state.editing = structuredClone({ ...changed, id: plot.id, source: plot.source })
             if (!sceneOf(state.editing, state.scene)) state.scene = state.editing.start
             touch()
@@ -609,7 +838,7 @@ export async function openPlots({ api, el, guard, toast, cardId, cardName, onSav
           if (mapBox.hidden) return
           const { plotMap } = await import('/plot-map.js')
           const copy = cleanPlot(plot)
-          mapBox.replaceChildren(plotMap({ copy, progress: startProgress(copy), spoiler: 'all' }, { el, guard, preview: true, onJump: id => {
+          mapBox.replaceChildren(plotMap({ copy, progress: startProgress(copy), spoiler: 'all' }, { el, guard, preview: true, volume, onJump: id => {
             state.scene = id
             drawEditing()
           }, onSpoiler: () => {} }))
@@ -646,6 +875,7 @@ export async function openPlots({ api, el, guard, toast, cardId, cardName, onSav
         }) }),
       ].filter(Boolean)),
       top,
+      volumesBox(scene),
       sidesBox(),
       problems,
       mapBox,
@@ -677,9 +907,11 @@ export async function pickPlot({ api, el, guard, cardId, cardName, chat, setChat
   const suggested = {}
   let asking = false
   const draw = () => {
-    const starts = picked ? picked.scenes.filter(scene => !scene.side).map(scene => [scene.id, scene.title]) : []
+    // 卷: the scenes under their volumes (their names, in a plot of several).
+    const groupOf = scene => (picked.volumes?.length > 1 ? picked.volumes.find(item => item.id === volumeOf(picked, scene))?.name : undefined)
+    const starts = picked ? picked.scenes.filter(scene => !scene.side).map(scene => [scene.id, scene.title, groupOf(scene)]) : []
     const chosen = suggested[picked?.id]?.at ?? picked?.start
-    const start = el('select', {}, starts.map(([id, title]) => el('option', { value: id, text: picked.source === 'imported' && id !== picked.start && id !== suggested[picked.id]?.at ? t`第 ${starts.findIndex(([s]) => s === id) + 1} 幕` : title, selected: id === chosen })))
+    const start = el('select', {}, optionsOf(el, starts.map(([id, title, group]) => [id, picked.source === 'imported' && id !== picked.start && id !== suggested[picked.id]?.at ? t`第 ${starts.findIndex(([s]) => s === id) + 1} 幕` : title, group]), chosen))
     dialog.replaceChildren(...[
       el('h2', { text: t`给这段对话用剧本` }),
       plots.length
@@ -692,7 +924,7 @@ export async function pickPlot({ api, el, guard, cardId, cardName, chat, setChat
           })
           return el('label', { class: `plot-choice${blocking.length ? ' off' : ''}` }, [radio, el('span', {}, [
             el('b', { text: plot.name }),
-            el('small', { class: 'muted', text: blocking.length ? problemText(blocking[0]) : [plot.intro, plot.source === 'imported' ? t`${plot.scenes.length} 幕 · 多个结局` : t`${plot.scenes.length} 幕 · ${countEndings(plot)} 个结局`, reachedLine(plot, endings[plot.id])].filter(Boolean).join(' · ') }),
+            el('small', { class: 'muted', text: blocking.length ? problemText(blocking[0]) : [plot.intro, plot.source === 'imported' ? t`${scenesLine(plot)} · 多个结局` : t`${scenesLine(plot)} · ${countEndings(plot)} 个结局`, reachedLine(plot, endings[plot.id])].filter(Boolean).join(' · ') }),
           ])])
         }))
         : el('p', { class: 'muted', text: t`「${cardName}」还没有剧本。` }),

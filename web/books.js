@@ -336,7 +336,7 @@ export function initBooks({ api, el, toast, guard, saveFile, getChat, getCards, 
         readModelPicker(el, state.readPick, state.readPick?.last, ref => {
           rememberReadModel(api, state.readPick, ref)
           renderMain()
-        }, { fallback: state.readPick?.main, note: t`读书的请求多，挑个便宜快的就行。选了文件后照它估用量，读的时候也能换。` }),
+        }, { fallback: () => state.readPick?.main, note: t`读书的请求多，挑个便宜快的就行。选了文件后照它估用量，读的时候也能换。` }),
         novelPick(el, guard, pickNovel),
       ]))
       return

@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://cicatavern.com/creator-kit/schema/cicapack.schema.json",
+  "$id": "https://raw.githubusercontent.com/CicaTavern-Workshop/creator-kit/main/spec/schema/cicapack.schema.json",
   "title": "CicaTavern 文件包（带素材的卡）",
   "description": "cicatavern-pack.json",
   "type": "object",

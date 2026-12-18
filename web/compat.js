@@ -12,7 +12,7 @@ import { IFRAME_EVENTS, MVU_EVENTS, TAVERN_EVENTS, olderLorebooks } from './shar
 import { frameData, frameIdb } from './frame-idb.js'
 import { FACE_NAMES, frameAssets } from './shared/frame-assets.js'
 import { LIBRARY_TESTS } from './shared/frame-libraries.js'
-import { matchScene, normalizePlace, partOfDay, placeKeys, timedPlace } from './shared/vn.js'
+import { FOLD_TAG, matchScene, normalizePlace, partOfDay, placeKeys, timedPlace } from './shared/vn.js'
 
 const STORAGE_KEY = 'agent-tavern:frame-storage'
 const VARS_KEY = 'agent-tavern:th-vars'
@@ -145,10 +145,13 @@ function writeJson(key, value, max = MAX_STORED) {
   }
 }
 
-/** Saved variables the frames may read: global, plus this preset's and card's. */
-export function storedVariables({ presetId, cardId }) {
+/**
+ * Saved variables the frames may read: global, plus this preset's and card's. The card's start as its author shipped
+ * them (`cardVars`, its tavern_helper.variables) until something here saves its own.
+ */
+export function storedVariables({ presetId, cardId, cardVars = {} }) {
   const all = readJson(VARS_KEY)
-  return { global: all.global ?? {}, preset: all.preset?.[presetId] ?? {}, character: all.character?.[cardId] ?? {} }
+  return { global: all.global ?? {}, preset: all.preset?.[presetId] ?? {}, character: all.character?.[cardId] ?? cardVars ?? {} }
 }
 
 /**
@@ -514,11 +517,12 @@ export function floorsWithState(chat, floors, near) {
  */
 export function frameShim(ctx, { indexedDb = false } = {}) {
   // `<` escaped so a `</script>` inside the story text cannot end the tag.
-  const json = JSON.stringify({ ...ctx, events: { tavern: TAVERN_EVENTS, iframe: IFRAME_EVENTS, mvu: MVU_EVENTS } }).replace(/</g, '\\u003c')
-  // IndexedDB's stand-in only for a page that may use it (frame-idb.js USES_INDEXED_DB): most never do.
+  // foldTag: the tags a reply's thinking is taken from (shared/basic.js FOLD_TAG), for SillyTavern's reasoning settings.
+  const json = JSON.stringify({ ...ctx, foldTag: FOLD_TAG, events: { tavern: TAVERN_EVENTS, iframe: IFRAME_EVENTS, mvu: MVU_EVENTS } }).replace(/</g, '\\u003c')
+  // IndexedDB's stand-in for every page that runs code of its own (shared/frame-libraries.js mayUseIndexedDb).
   // Read with JSON.parse, not as an object literal: a key named __proto__ (a card may store one) would set the prototype
   // there and be lost (the reviewer's L1 on 153d2cf).
-  return `<script>(${shimMain.toString()})(JSON.parse(${JSON.stringify(json)}), ${frameFetch.toString()}, ${olderLorebooks.toString()}, ${indexedDb ? frameIdb.toString() : 'null'}, ${FRAME_ASSETS_SOURCE})<\/script>`
+  return `<script>(${shimMain.toString()})(JSON.parse(${JSON.stringify(json)}), ${frameFetch.toString()}, ${olderLorebooks.toString()}, ${indexedDb ? frameIdb.toString() : 'null'}, ${FRAME_ASSETS_SOURCE}, ${ctx.mirrorAnchors?.length ? frameMirror.toString() : 'null'})<\/script>`
 }
 
 // CicaTavern.assetUrl / assetIndex inside a frame (shared/frame-assets.js): finding a picture by name, with the place
@@ -651,9 +655,473 @@ export function frameFetch({ direct, post, call, fetches, frame, appOrigin, rela
   return relayedFetch
 }
 
-/* Runs inside the frame. Self-contained: it is serialised with toString(). `makeFetch` is frameFetch. */
-function shimMain(ctx, makeFetch, olderLorebooks, indexedDb, makeAssets) {
+/**
+ * 回复里的卡面由卡脚本接管 (plans/63). In SillyTavern a display regex's HTML sits in the floor's .mes_text, and the card's
+ * Tavern Helper script finds it there to bind its buttons. Here the HTML is in a message's frame and the script in its
+ * window's: the window gets a copy of the card's own markup its scripts look for (ctx.mirrorAnchors, server card-scripts
+ * anchorsOf), in its stand-in chat under that floor, and the script works on the copy. What the player does in the
+ * message's frame (a click, typing, a key) is done again on the copy; what the script changes in the copy is made so in
+ * the message's frame. The script runs once, as in SillyTavern: nothing is sent or written twice.
+ * The message's frame sends a piece once, when it appears; from then on the copy is what it is (what the frame's own
+ * clicks change, the copy changes the same way when they are done again there), so the two never undo each other.
+ * Runs inside the frame. Self-contained: it is serialised with toString().
+ * @param deps - { ctx, post(op, args), call(op, args) → Promise, host, side: 'message' | 'script', floorText(messageId) → the
+ *   .mes_text of that floor in the stand-in chat (script side) }
+ * @returns script side: { place(), mine(node) } (place: after the stand-in chat was filled anew; mine: a node of a copy); else null
+ */
+export function frameMirror({ ctx, post, call, host, side, floorText }) {
+  const anchors = (Array.isArray(ctx.mirrorAnchors) ? ctx.mirrorAnchors : []).filter(selector => {
+    if (typeof selector !== 'string') return false
+    try {
+      document.createDocumentFragment().querySelector(selector)
+      return true
+    } catch {
+      return false
+    }
+  })
+  if (!anchors.length) return null
+  const selector = anchors.join(',')
+  const MARK = 'data-agent-tavern-anchor'
+  const BOX = 'data-agent-tavern-mirror'
+  const DROP = 'script, iframe, frame, frameset, object, embed, link, meta, base, noscript, template'
+  const URL_ATTR = /^(href|src|srcset|action|formaction|xlink:href|poster|background|data)$/i
+  /** `root` (a copy) without code: no script or page in it, no on… handler, no javascript: address, none of ours. */
+  const clean = (root, dropCustom) => {
+    for (const node of [...root.querySelectorAll(DROP)]) node.remove()
+    for (const node of [root, ...root.querySelectorAll('*')]) {
+      for (const { name, value } of [...node.attributes]) {
+        if (/^on/i.test(name) || name.startsWith('data-agent-tavern') || (URL_ATTR.test(name) && /^\s*(?:javascript|vbscript|data:text\/html)/i.test(value))) node.removeAttribute(name)
+      }
+      // The copy has SillyTavern's custom- classes beside the card's own (its HTML in a floor has them): not sent back.
+      if (dropCustom) for (const name of [...node.classList]) if (name.startsWith('custom-') && node.classList.contains(name.slice(7))) node.classList.remove(name)
+    }
+    return root
+  }
+  const htmlOf = (el, dropCustom) => clean(el.cloneNode(true), dropCustom).outerHTML
+  const parse = text => {
+    const made = document.createElement('template')
+    made.innerHTML = String(text ?? '')
+    const el = made.content.firstElementChild
+    return el ? clean(el, false) : null
+  }
+  const controls = root => [...root.querySelectorAll('input, select, textarea')]
+  const formOf = root => controls(root).map(c => (c.type === 'checkbox' || c.type === 'radio' ? { c: c.checked } : c.tagName === 'SELECT' && c.multiple ? { s: [...c.options].map(o => o.selected) } : { v: String(c.value ?? '') }))
+  const sameField = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null)
+  /**
+   * `root`'s fields as `form` says. `skip`: one left as it is. `seen`: the fields as the player's frame had them when it
+   * sent what the other side last answered (null: not known): a field the other side has as it was then is left as
+   * the player has it now (typed on since, or ticked); one it has otherwise, the script changed, so it is set, the field
+   * being typed in too. Not known, the field being typed in is left. A file field is never set (the browser refuses).
+   */
+  const setForm = (root, form, skip = null, seen = undefined) => {
+    if (!Array.isArray(form)) return
+    controls(root).forEach((c, i) => {
+      const f = form[i]
+      if (!f || typeof f !== 'object' || c === skip || c.type === 'file') return
+      if (seen !== undefined && (seen ? sameField(seen[i], f) : c === document.activeElement)) return
+      if ('c' in f) c.checked = Boolean(f.c)
+      else if (Array.isArray(f.s)) [...c.options].forEach((o, j) => (o.selected = Boolean(f.s[j])))
+      else if (typeof f.v === 'string' && c.value !== f.v) c.value = f.v
+    })
+  }
+  /** `to` made like `from` (parsed), keeping what is the same: the script's listeners on it, a field being typed in. */
+  const morph = (to, from, keep) => {
+    for (const { name } of [...to.attributes]) if (!from.hasAttribute(name) && !keep(name)) to.removeAttribute(name)
+    for (const { name, value } of [...from.attributes]) if (to.getAttribute(name) !== value) to.setAttribute(name, value)
+    const now = [...to.childNodes]
+    const wanted = [...from.childNodes]
+    wanted.forEach((y, i) => {
+      const x = now[i]
+      if (!x) to.append(document.importNode(y, true))
+      else if (x.nodeType !== y.nodeType || x.nodeName !== y.nodeName) to.replaceChild(document.importNode(y, true), x)
+      else if (x.nodeType === 1) morph(x, y, keep)
+      else if (x.nodeValue !== y.nodeValue) x.nodeValue = y.nodeValue
+    })
+    for (const x of now.slice(wanted.length)) x.remove()
+  }
+  const EVENTS = ['click', 'dblclick', 'input', 'change', 'keydown', 'keyup', 'submit']
+  const INIT_KEYS = ['key', 'code', 'ctrlKey', 'shiftKey', 'altKey', 'metaKey', 'repeat', 'button', 'data', 'inputType']
+  const plainInit = from => {
+    const init = {}
+    for (const key of INIT_KEYS) if (from && ['string', 'number', 'boolean'].includes(typeof from[key])) init[key] = from[key]
+    return init
+  }
+
+  // ── The message's frame: its pieces sent as they appear, the player's doings passed on, the script's changes taken ──
+  if (side === 'message') {
+    const roots = new Map()
+    const firsts = new Map()
+    // The fields of each piece as sent with the player's doings, by their number (the latest few): what an answer is to.
+    const sentForms = new Map()
+    let next = 0
+    let sequence = 0
+    let applying = false
+    const scan = () => {
+      if (!document.body) return
+      const fresh = []
+      for (const el of document.body.querySelectorAll(selector)) {
+        // The outermost of them: one inside another is part of it.
+        if (el.hasAttribute(MARK) || el.parentElement?.closest(`[${MARK}]`)) continue
+        const id = String(++next)
+        el.setAttribute(MARK, id)
+        roots.set(id, el)
+        // As it first was: what a script's window made later (or made again) starts from, as a reply drawn anew.
+        firsts.set(id, { id, html: htmlOf(el, false), form: formOf(el) })
+        fresh.push(el)
+      }
+      const gone = [...roots].filter(([, el]) => !el.isConnected).map(([id]) => id)
+      for (const id of gone) {
+        roots.delete(id)
+        firsts.delete(id)
+        sentForms.delete(id)
+      }
+      if (fresh.length || gone.length) post('mirrorPut', { messageId: ctx.messageId, gone, items: fresh.map(el => ({ ...firsts.get(el.getAttribute(MARK)), width: Math.round(el.getBoundingClientRect().width) })) })
+    }
+    let timer = 0
+    const later = () => {
+      if (applying || timer) return
+      timer = setTimeout(() => {
+        timer = 0
+        scan()
+      }, 120)
+    }
+    const watch = new MutationObserver(later)
+    const start = () => {
+      scan()
+      watch.observe(document.documentElement, { subtree: true, childList: true })
+    }
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start, { once: true })
+    else start()
+    window.addEventListener('load', later)
+    // Not said at pagehide: a frame taken away is told of by the page (installFrameBridge), and one loaded again (moved
+    // where the browser has no moveBefore) sends its pieces as they first were, to be shown as the copy has them.
+    const pathOf = (root, el) => {
+      const path = []
+      for (let node = el; node && node !== root; node = node.parentElement) path.unshift([...node.parentElement.children].indexOf(node))
+      return path
+    }
+    // The field a label's click goes on to: that second click is the label's doing, done again there by its own click.
+    let labelled = null
+    for (const type of EVENTS) {
+      document.addEventListener(type, event => {
+        const target = event.target instanceof Element ? event.target : event.target?.parentElement
+        const root = target?.closest?.(`[${MARK}]`)
+        const id = root?.getAttribute(MARK)
+        if (!id || roots.get(id) !== root) return
+        // A form in it is the script's to answer, as in SillyTavern (where its HTML has no handler of its own). One sent
+        // by its button (clicked, or Enter in a field: the browser clicks the form's button then) was passed on as that
+        // button's click.
+        if (type === 'submit') {
+          event.preventDefault()
+          if (event.submitter) return
+        }
+        // A box's or a round button's input and change follow its click: done again there by that click.
+        if ((type === 'input' || type === 'change') && (target.type === 'checkbox' || target.type === 'radio')) return
+        if (type === 'click') {
+          if (labelled && target === labelled) {
+            labelled = null
+            return
+          }
+          const label = target.closest('label')
+          const control = label?.control
+          if (control && control !== target && !control.contains(target)) {
+            labelled = control
+            setTimeout(() => (labelled = null))
+          }
+          // A link in it goes nowhere from here (its <base> would open it in a new tab): the script answers it. One to the
+          // web opens as any.
+          const link = target.closest('a[href]')
+          if (link && root.contains(link) && !/^\s*https?:\/\//i.test(link.getAttribute('href') ?? '')) event.preventDefault()
+        }
+        const form = formOf(root)
+        const seq = ++sequence
+        const forms = sentForms.get(id) ?? []
+        forms.push({ seq, form })
+        sentForms.set(id, forms.slice(-40))
+        post('mirrorEvent', { messageId: ctx.messageId, id, seq, type, path: pathOf(root, target), form, init: plainInit(event) })
+      }, true)
+    }
+    // The card's scripts' window started (opened after this reply was drawn, or made again): it has no copy yet.
+    window.addEventListener('message', event => {
+      if (event.source !== host || !event.data?.agentTavernMirrorAsk) return
+      const items = [...roots].filter(([, el]) => el.isConnected).map(([id, el]) => ({ ...firsts.get(id), width: Math.round(el.getBoundingClientRect().width) }))
+      if (items.length) post('mirrorPut', { messageId: ctx.messageId, gone: [], items })
+    })
+    window.addEventListener('message', event => {
+      const patch = event.source === host && event.data?.agentTavernMirrorPatch
+      if (!patch || !Array.isArray(patch.items)) return
+      applying = true
+      try {
+        for (const item of patch.items) {
+          const id = String(item?.id ?? '')
+          const root = roots.get(id)
+          if (!root?.isConnected) continue
+          // Taken away by the script: hidden here, as it is gone there.
+          if (item.gone) {
+            root.style.setProperty('display', 'none', 'important')
+            continue
+          }
+          const from = parse(item.html)
+          if (!from) continue
+          if (from.tagName !== root.tagName) {
+            const made = document.importNode(from, true)
+            made.setAttribute(MARK, id)
+            root.replaceWith(made)
+            roots.set(id, made)
+            setForm(made, item.form)
+            continue
+          }
+          morph(root, from, name => name === MARK)
+          // Its fields as they were when sent what this answers (none sent yet: as they first were).
+          const seen = Number.isInteger(item.seen) && item.seen > 0 ? (sentForms.get(id) ?? []).find(sent => sent.seq === item.seen)?.form ?? null : firsts.get(id)?.form ?? null
+          setForm(root, item.form, null, seen)
+        }
+      } finally {
+        watch.takeRecords()
+        applying = false
+      }
+    })
+    return null
+  }
+
+  // ── The script's window: the copies, under their floors in the stand-in chat ──
+  const kept = new Map()
+  const keyOf = (frame, id) => `${frame}:${id}`
+  const sent = new Map()
+  const dirty = new Set()
+  /**
+   * The copy of a piece: the element made of it, or, the script having put another in its place, that one. What the
+   * script puts beside it (a style before it) is not it.
+   */
+  const rootOf = item => {
+    if (item.root?.parentNode === item.box) return item.root
+    item.root = [...item.box.children].find(el => !/^(STYLE|SCRIPT|LINK|META|TEMPLATE|NOSCRIPT)$/.test(el.tagName)) ?? null
+    return item.root
+  }
+  // The card's own classes of each element of a copy (it has each twice there, as itself and as SillyTavern's custom-):
+  // what the script did to either name is done to the class (settle).
+  const classes = new WeakMap()
+  const own = el => {
+    const names = new Set(el.classList)
+    classes.set(el, new Set([...names].filter(name => !(name.startsWith('custom-') && names.has(name.slice(7))))))
+  }
+  const register = root => {
+    for (const el of [root, ...root.querySelectorAll('*')]) own(el)
+  }
+  const settle = root => {
+    for (const el of [root, ...root.querySelectorAll('*')]) {
+      const was = classes.get(el)
+      if (!was) continue
+      const now = new Set(el.classList)
+      const twice = [...was].filter(name => !name.startsWith('custom-'))
+      const before = new Set([...was, ...twice.map(name => `custom-${name}`)])
+      if (now.size === before.size && [...now].every(name => before.has(name))) continue
+      const base = name => (name.startsWith('custom-') && !was.has(name) ? name.slice(7) : name)
+      const plain = twice.some(name => now.has(name))
+      const custom = twice.some(name => now.has(`custom-${name}`))
+      let out
+      // All of it written anew, in SillyTavern's names or (of two or more) in the card's own: as written.
+      if (twice.length && ((!plain && custom) || (twice.length > 1 && plain && !custom))) out = new Set([...now].map(base))
+      else {
+        // Each class taken off as either name; each added as either.
+        out = new Set([...was].filter(name => (twice.includes(name) ? now.has(name) && now.has(`custom-${name}`) : now.has(name))))
+        for (const name of now) if (!before.has(name)) out.add(base(name))
+      }
+      const wanted = [...out, ...[...out].filter(name => !name.startsWith('custom-')).map(name => `custom-${name}`)]
+      if (wanted.length !== now.size || wanted.some(name => !now.has(name))) el.setAttribute('class', wanted.join(' '))
+      classes.set(el, out)
+    }
+  }
+  let flushTimer = 0
+  const flush = () => {
+    flushTimer = 0
+    const byFrame = new Map()
+    for (const key of dirty) {
+      const item = kept.get(key)
+      if (!item) continue
+      const root = rootOf(item)
+      if (root) settle(root)
+      // `seen`: the player's doing this answers (the frame keeps its fields as they were then): sent again after each.
+      const out = root ? { id: item.id, seen: item.seen, html: htmlOf(root, true), form: formOf(root) } : { id: item.id, seen: item.seen, gone: true }
+      const sign = JSON.stringify(out)
+      if (sent.get(key) === sign) continue
+      sent.set(key, sign)
+      if (!byFrame.has(item.frame)) byFrame.set(item.frame, [])
+      byFrame.get(item.frame).push(out)
+    }
+    dirty.clear()
+    for (const [frame, items] of byFrame) post('mirrorPatch', { frame, items })
+  }
+  const touch = key => {
+    dirty.add(key)
+    if (!flushTimer) flushTimer = setTimeout(flush, 30)
+  }
+  const watch = new MutationObserver(records => {
+    for (const record of records) {
+      const node = record.target.nodeType === 1 ? record.target : record.target.parentElement
+      const box = node?.closest?.(`[${BOX}]`)
+      if (box && kept.has(box.getAttribute(BOX))) touch(box.getAttribute(BOX))
+    }
+  })
+  const withCustom = root => {
+    for (const node of [root, ...root.querySelectorAll('[class]')]) for (const name of [...node.classList]) if (!name.startsWith('custom-')) node.classList.add(`custom-${name}`)
+    return root
+  }
+  // Placed under floor `id` (a floor past the chat's end has none: one gone, or one not told of yet).
+  const place = () => {
+    for (const item of kept.values()) {
+      const text = floorText(item.messageId)
+      if (text && item.box.parentNode !== text) text.append(item.box)
+      else if (!text) item.box.remove()
+    }
+  }
+  const drop = key => {
+    kept.get(key)?.box.remove()
+    kept.delete(key)
+    sent.delete(key)
+  }
+  window.addEventListener('message', event => {
+    const m = event.source === host && event.data?.agentTavernMirror
+    if (!m || typeof m.frame !== 'string') return
+    // The reply's frame is gone (taken away, the chat drawn anew): its copies go with it.
+    if (m.op === 'drop') {
+      for (const [key, item] of [...kept]) if (item.frame === m.frame) drop(key)
+      return
+    }
+    if (m.op === 'put') {
+      for (const id of Array.isArray(m.gone) ? m.gone : []) drop(keyOf(m.frame, id))
+      for (const piece of Array.isArray(m.items) ? m.items : []) {
+        const from = parse(piece?.html)
+        if (!from) continue
+        const key = keyOf(m.frame, String(piece.id))
+        const had = kept.get(key)
+        const root = had && rootOf(had)
+        if (root) {
+          // Its frame loaded again (the same piece as it first was): shown there as the copy has it now. Another piece in
+          // its place: the copy made like it.
+          had.seen = 0
+          had.form = Array.isArray(piece.form) ? piece.form : null
+          sent.delete(key)
+          if (had.first !== piece.html) {
+            had.first = String(piece.html ?? '')
+            morph(root, withCustom(from), () => false)
+            setForm(root, piece.form)
+            register(root)
+          }
+          touch(key)
+          continue
+        }
+        const box = document.createElement('div')
+        box.setAttribute(BOX, key)
+        // Laid out (a script may measure it) but out of sight, and no part of what the script's window shows: fixed, it
+        // makes nothing of the stand-in chat scroll.
+        box.style.cssText = `position:fixed;left:-99999px;top:0;width:${Math.max(40, Math.min(4000, Number(piece.width) || 600))}px`
+        const made = document.importNode(withCustom(from), true)
+        box.append(made)
+        setForm(made, piece.form)
+        register(made)
+        kept.set(key, { frame: m.frame, id: String(piece.id), messageId: Number.isInteger(m.messageId) ? m.messageId : 0, box, root: made, first: String(piece.html ?? ''), seen: 0, form: Array.isArray(piece.form) ? piece.form : null })
+        sent.set(key, JSON.stringify({ id: String(piece.id), seen: 0, html: htmlOf(made, true), form: formOf(made) }))
+        watch.observe(box, { subtree: true, childList: true, attributes: true, characterData: true })
+      }
+      place()
+    } else if (m.op === 'event') {
+      const key = keyOf(m.frame, String(m.id ?? ''))
+      const item = kept.get(key)
+      const root = item && rootOf(item)
+      if (!root || !EVENTS.includes(m.type)) return
+      let target = root
+      for (const i of Array.isArray(m.path) ? m.path : []) {
+        target = Number.isInteger(i) ? target.children[i] : null
+        if (!target) return
+      }
+      if (Number.isInteger(m.seq) && m.seq > 0) item.seen = m.seq
+      // The fields the player changed since what the frame last sent (a box ticked there is ticked already; ticked here by
+      // the click done again); not the ones the script has changed since (a field it cleared, the key's release after).
+      const form = Array.isArray(m.form) ? m.form : null
+      setForm(root, form, m.type === 'click' ? target : null, item.form)
+      if (form) item.form = form
+      const init = { bubbles: true, cancelable: true, composed: true, ...plainInit(m.init) }
+      const event = m.type === 'click' || m.type === 'dblclick' ? new MouseEvent(m.type, { ...init, view: window, detail: m.type === 'dblclick' ? 2 : 1 })
+        : m.type === 'keydown' || m.type === 'keyup' ? new KeyboardEvent(m.type, init)
+        : m.type === 'input' ? new InputEvent('input', { ...init, cancelable: false })
+        : new Event(m.type, init)
+      try {
+        target.dispatchEvent(event)
+      } catch (error) {
+        console.error(error)
+      }
+      // A value the script set (a field cleared) changes no markup: sent anyway.
+      touch(key)
+    }
+  })
+  // A copy's link or form goes nowhere from here (this window would leave its page): the script's handlers had it first.
+  window.addEventListener('click', event => {
+    if (event.target?.closest?.(`[${BOX}] a[href]`)) event.preventDefault()
+  })
+  window.addEventListener('submit', event => {
+    if (event.target?.closest?.(`[${BOX}]`)) event.preventDefault()
+  })
+  // The copies of frames no longer on the page (the chat drawn anew, another branch) go with them.
+  const prune = () => {
+    if (!kept.size) return
+    const frames = [...new Set([...kept.values()].map(item => item.frame))]
+    call('mirrorAlive', { frames }).then(alive => {
+      const live = new Set(Array.isArray(alive) ? alive : [])
+      for (const [key, item] of [...kept]) if (!live.has(item.frame)) drop(key)
+    }, () => {})
+  }
+  setInterval(prune, 15000)
+  window.addEventListener('message', event => {
+    if (event.source === host && event.data?.agentTavernChat) setTimeout(prune, 1500)
+  })
+  const mine = node => Boolean(node?.closest?.(`[${BOX}]`))
+  // The replies drawn before this window was made sent their pieces to nobody: asked again.
+  post('mirrorHello', {})
+  return { place, mine }
+}
+
+/* Runs inside the frame. Self-contained: it is serialised with toString(). `makeFetch` is frameFetch, `makeMirror` frameMirror. */
+function shimMain(ctx, makeFetch, olderLorebooks, indexedDb, makeAssets, makeMirror) {
   const host = window.parent
+  // A floor's extra as SillyTavern keeps it: the model's own thinking before a reply (显示思考过程) in `reasoning`, which
+  // a preset's script reads to take the story back out when the model wrote all of it as thinking.
+  const extraOf = m => (typeof m.reasoning === 'string' && m.reasoning ? { reasoning: m.reasoning } : {})
+  // A floor of SillyTavern.chat.
+  const stChatMessage = m => ({ name: m.name, is_user: m.role === 'user', is_system: Boolean(m.hidden), mes: m.message, extra: extraOf(m) })
+  // A page that writes itself anew (document.open, or document.write once loaded: a card that fetches its page and writes
+  // it in) keeps this window and all this puts on it, but the browser takes every listener off: the page's answers were
+  // no longer heard, and each call waited for ever. So the listeners put on the window here, while this script runs, are
+  // put back after it (one still there is not added twice). Not load: it comes again for the new page.
+  if (typeof Document === 'function' && document instanceof Document) {
+    const listen = window.addEventListener
+    const kept = []
+    window.addEventListener = function (type, fn, options) {
+      if (type !== 'load' && !options?.once) kept.push([type, fn, options])
+      return listen.call(window, type, fn, options)
+    }
+    // Before the next script runs, however this one ends.
+    Promise.resolve().then(() => {
+      delete window.addEventListener
+    })
+    const again = () => {
+      for (const one of kept) listen.call(window, ...one)
+    }
+    const { open, write, writeln } = document
+    document.open = function (...args) {
+      // With three, it is window.open.
+      const out = open.apply(document, args)
+      if (args.length < 3) again()
+      return out
+    }
+    for (const [name, own] of [['write', write], ['writeln', writeln]]) {
+      document[name] = function (...args) {
+        const out = own.apply(document, args)
+        again()
+        return out
+      }
+    }
+  }
   // A form submitted and not stopped by the card's own handler would load its action in the frame, the card's page gone
   // (as in SillyTavern no form ever leaves): the last to hear it, it stops it. One meant for a new window still opens.
   window.addEventListener('submit', event => {
@@ -887,23 +1355,40 @@ function shimMain(ctx, makeFetch, olderLorebooks, indexedDb, makeAssets) {
       },
     })
     // A script's error, named: the page says so once for one that fails as it starts.
-    const failed = (text, message) => {
+    // Whole for the 错误日志 (Safari puts the code it ran in the message: 「$(async function () {…}) is not a
+    // function」 was 300 characters of code on a toast with nothing to read the rest in); `line` of the script's own code
+    // (the line put before it is on its first line, so its lines keep their numbers).
+    const failed = (text, message, line = 0, stack = '') => {
       const script = scriptOf(text)
-      if (script) post('scriptError', { script: script.name, message: String(message || '').slice(0, 300) })
+      if (script) post('scriptError', { script: script.name, message: String(message || '').slice(0, 2000), line: Number(line) || 0, stack: String(stack || '').slice(0, 2000) })
     }
     window.addEventListener('error', event => {
-      const where = `${event.filename || ''}\n${(event.error && event.error.stack) || ''}`
+      const stack = (event.error && event.error.stack) || ''
+      const where = `${event.filename || ''}\n${stack}`
       // Not read as a program (the line put before it, most likely): loaded again as it is. One that has begun and
       // then fails this way (JSON.parse of something broken) has simply failed.
       if (event.error instanceof SyntaxError && loadPlain(scriptOf(where))) return
-      failed(where, event.message)
+      // A line counts in the script's own file only (written into the page, it would count in the page).
+      failed(where, event.message, /^blob:/.test(event.filename || '') ? event.lineno : 0, stack)
     })
-    window.addEventListener('unhandledrejection', event => failed((event.reason && event.reason.stack) || '', (event.reason && event.reason.message) || event.reason))
+    window.addEventListener('unhandledrejection', event => failed((event.reason && event.reason.stack) || '', (event.reason && event.reason.message) || event.reason, 0, (event.reason && event.reason.stack) || ''))
   }
   // CicaTavern.onSheet: the card's code that hears each change of the player's sheet.
   const sheetListeners = new Set()
+  // CicaTavern.onSim: code in a card or plugin frame that hears each change of the 2D venue board.
+  const simListeners = new Set()
   // CicaTavern.plugin.onMessage: a plugin's code that hears what another of its frames posted (plans/19 第八节 5).
   const pluginListeners = new Set()
+  // 通知 (plans/56 第三节): who hears what the app saved (CicaTavern.context.onCompaction, memory.onChange, vn.onChange),
+  // each notice once (its eventId).
+  const noticeListeners = { context: new Set(), memory: new Set(), vn: new Set(), voice: new Set() }
+  const NOTICE_TO = { compaction: ['context'], compactionStarted: ['context'], compactionFailed: ['context'], compactionEdited: ['context'], compactionDropped: ['context'], memory: ['memory'], reload: ['context', 'memory', 'vn'], vn: ['vn'], speakStart: ['voice'], speakEnd: ['voice'] }
+  const noticesHeard = []
+  const listenTo = (set, listener) => {
+    if (typeof listener !== 'function') return () => {}
+    set.add(listener)
+    return () => set.delete(listener)
+  }
   let seq = 0
   const pending = new Map()
   // What our input box holds, kept current by the host (see broadcastInput).
@@ -971,11 +1456,17 @@ function shimMain(ctx, makeFetch, olderLorebooks, indexedDb, makeAssets) {
     const data = event.data
     if (data && typeof data.agentTavernInput === 'string') draft = data.agentTavernInput
     // The chat's state changed (a card saved it, or 编辑状态): the latest floor and the chat variables follow.
+    // MVU's listeners hear it only when it is news here: not this frame's own write coming back as saved (`own`), and
+    // not the state this frame has already. In SillyTavern a script's own replaceVariables fires no MVU event; here it
+    // did, and a card that answers the event by writing again (星纹录's rules script stamps a new id each time)
+    // went round for ever: a save, the event, a save… (plans/66 第三节第 4 条).
     if (data && data.agentTavernState && typeof data.agentTavernState === 'object') {
-      ctx.vars.latest = data.agentTavernState.state || {}
+      const next = data.agentTavernState.state || {}
+      const news = data.agentTavernState.own !== true && JSON.stringify(next) !== JSON.stringify(ctx.vars.latest || {})
+      ctx.vars.latest = next
       messageVars.set(ctx.lastId, mvuShape(ctx.vars.latest))
       buckets.chat = chatShape()
-      eventEmit('mag_variable_update_ended', messageVars.get(ctx.lastId)).catch(() => {})
+      if (news) eventEmit('mag_variable_update_ended', messageVars.get(ctx.lastId)).catch(() => {})
     }
     // The chat moved on (a reply, 补写变量, 编辑状态, a swipe, a rollback): the latest floor, the messages near it and their
     // variables, as a frame made now would get them. A frame that lives on (a card script's window) read the chat as it
@@ -1002,7 +1493,7 @@ function shimMain(ctx, makeFetch, olderLorebooks, indexedDb, makeAssets) {
         }
         ctx.messages = [...byId.values()].sort((a, b) => a.message_id - b.message_id)
         chat.length = 0
-        for (const m of ctx.messages) chat[m.message_id] = { name: m.name, is_user: m.role === 'user', is_system: Boolean(m.hidden), mes: m.message }
+        for (const m of ctx.messages) chat[m.message_id] = stChatMessage(m)
       }
       ctx.vars.latest = fresh.latest && typeof fresh.latest === 'object' ? fresh.latest : {}
       if (ctx.messageId === ctx.lastId) ctx.vars.message = ctx.vars.latest
@@ -1018,6 +1509,32 @@ function shimMain(ctx, makeFetch, olderLorebooks, indexedDb, makeAssets) {
           listener(clone(ctx.sheet))
         } catch (error) {
           console.error(error)
+        }
+      }
+    }
+    if (data && data.agentTavernSim && typeof data.agentTavernSim === 'object') {
+      ctx.sim = data.agentTavernSim.sim || null
+      for (const listener of [...simListeners]) {
+        try {
+          listener(clone(ctx.sim))
+        } catch (error) {
+          console.error(error)
+        }
+      }
+    }
+    // Something the app saved, for a plugin with `system` (the page passes it on only to those: app.js noticeFrames).
+    const notice = data && data.agentTavernNotice
+    if (notice && typeof notice === 'object' && typeof notice.eventId === 'string' && NOTICE_TO[notice.kind] && noticesHeard.indexOf(notice.eventId) < 0) {
+      noticesHeard.push(notice.eventId)
+      if (noticesHeard.length > 200) noticesHeard.shift()
+      const said = { chatId: String(notice.chatId || ''), nodeId: notice.nodeId || null, revision: notice.revision || null, eventId: notice.eventId, kind: notice.kind }
+      for (const which of NOTICE_TO[notice.kind]) {
+        for (const listener of [...noticeListeners[which]]) {
+          try {
+            listener({ ...said })
+          } catch (error) {
+            console.error(error)
+          }
         }
       }
     }
@@ -1079,7 +1596,8 @@ function shimMain(ctx, makeFetch, olderLorebooks, indexedDb, makeAssets) {
       const { resolve, reject } = pending.get(data.id)
       pending.delete(data.id)
       if (data.ok) resolve(data.value)
-      else reject(new Error(data.error || '失败')) // i18n-ignore: for the card's scripts, inside its frame
+      // `code` (plugin.storage's refusals: STORAGE_CODES in installFrameBridge) says which refusal it is, in any language.
+      else reject(Object.assign(new Error(data.error || '失败'), typeof data.code === 'string' ? { code: data.code } : {})) // i18n-ignore: for the card's scripts, inside its frame
     }
   })
   const unsupported = name => (..._args) => {
@@ -1429,7 +1947,7 @@ function shimMain(ctx, makeFetch, olderLorebooks, indexedDb, makeAssets) {
     is_hidden: Boolean(m.hidden),
     message: m.message,
     data: clone(messageVars.get(m.message_id) || mvuShape(m.state)),
-    extra: {},
+    extra: extraOf(m),
   })
   // The frame's scripts' own macros (registerMacroLike), after the usual ones.
   const macroLikes = []
@@ -1777,15 +2295,41 @@ function shimMain(ctx, makeFetch, olderLorebooks, indexedDb, makeAssets) {
     getCurrentAudio: type => call('audio', { action: 'current', type }),
 
     // ── A script's own macros: in this frame's substitudeMacros (the page's messages and prompts are the server's) ──
+    // The declared form (plans/58 第 1.5 节), registerMacroLike({ name, text }) or ({ name, replace: '变量路径' }): {{name}}
+    // here, and kept by the server for the chat, so the turns put it in with no page open (till the script is off).
+    // The function form is this frame's only: while the page is open, in its substitudeMacros.
     registerMacroLike: (regex, replace) => {
+      if (regex && typeof regex === 'object' && !(regex instanceof RegExp)) {
+        const name = typeof regex.name === 'string' ? regex.name.trim() : ''
+        const text = typeof regex.text === 'string' ? regex.text : null
+        const path = typeof regex.replace === 'string' ? regex.replace.trim() : ''
+        if (!/^[^{}:\s][^{}:]{0,39}$/.test(name) || (text === null && !path)) return { unregister() {} }
+        const key = name.toLowerCase()
+        helper.unregisterMacroLike(key, { local: true })
+        const pattern = new RegExp(`\\{\\{\\s*${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*\\}\\}`, 'gi')
+        const read = () => {
+          const value = getPath(buckets.chat, path)
+          return value === undefined || value === null ? '' : typeof value === 'object' ? JSON.stringify(value) : String(value)
+        }
+        macroLikes.push({ regex: pattern, replace: () => (text !== null ? text : read()), key })
+        const script = callerScript()
+        call('macroLike', { name, ...(text !== null ? { text } : { replace: path }), script: script ? script.name : '' }).catch(error => console.warn(error))
+        return { unregister: () => helper.unregisterMacroLike(key) }
+      }
       if (!(regex instanceof RegExp) || typeof replace !== 'function') return { unregister() {} }
       helper.unregisterMacroLike(regex)
       macroLikes.push({ regex, replace })
       return { unregister: () => helper.unregisterMacroLike(regex) }
     },
-    unregisterMacroLike: regex => {
-      const at = macroLikes.findIndex(macro => macro.regex === regex || String(macro.regex) === String(regex))
+    unregisterMacroLike: (regex, { local = false } = {}) => {
+      const name = typeof regex === 'string' ? regex.trim() : regex && typeof regex === 'object' && !(regex instanceof RegExp) && typeof regex.name === 'string' ? regex.name.trim() : null
+      const key = name === null ? null : name.toLowerCase()
+      const at = macroLikes.findIndex(macro => (key !== null ? macro.key === key : macro.regex === regex || String(macro.regex) === String(regex)))
       if (at >= 0) macroLikes.splice(at, 1)
+      if (key !== null && !local) {
+        const script = callerScript()
+        call('macroLike', { name, remove: true, script: script ? script.name : '' }).catch(error => console.warn(error))
+      }
     },
 
     // ── Regex, changed for this chat only (web/shared/regex.js). Through the page, so these answer as promises (await them) ──
@@ -1925,7 +2469,7 @@ function shimMain(ctx, makeFetch, olderLorebooks, indexedDb, makeAssets) {
   }
   // Floor ids as indexes, as SillyTavern's chat array has them (floors not handed to this frame stay empty).
   const chat = []
-  for (const m of ctx.messages || []) chat[m.message_id] = { name: m.name, is_user: m.role === 'user', is_system: Boolean(m.hidden), mes: m.message }
+  for (const m of ctx.messages || []) chat[m.message_id] = stChatMessage(m)
 
   // The player's message a card added (createChatMessages): SillyTavern puts it at the end of the chat, a floor of its
   // own with the latest floor's variables; here it waits in the input box until the card's /trigger sends it as the
@@ -2030,6 +2574,45 @@ function shimMain(ctx, makeFetch, olderLorebooks, indexedDb, makeAssets) {
     extensionPrompts[id] = { value: content, position, depth, scan, role }
     helper.injectPrompts([{ id, content, position: position === -1 ? 'none' : 'in_chat', depth: Number(depth) || 0, role: ['system', 'user', 'assistant'][role] || 'system', should_scan: Boolean(scan) }])
   }
+  // SillyTavern's 推理格式 (Reasoning settings, power_user.reasoning), as this app works: a reply's <think> (and the like:
+  // shared/basic.js FOLD_TAG) is taken as its thinking by itself, folded and kept out of the story; nothing to set. It
+  // stays in the reply's text, which goes back to the model with the history (add_to_prompts: true) unless the
+  // preset's regex takes it out; the model's own thinking (extra.reasoning) never goes back. A tool that checks the setting finds it on. One that saves a template of its own
+  // (getPresetManager('reasoning').savePreset) has it taken when its tags are of those; a pair of its own (`<x>` … `</x>`,
+  // plans/58) is kept on the chat's preset (at most 3), and the replies written with it fold it as thinking; anything
+  // else (a pattern, two different names) is refused, said why.
+  const reasoningSettings = { name: '', auto_parse: true, add_to_prompts: true, auto_expand: false, show_hidden: false, prefix: '<think>\n', suffix: '\n</think>', separator: '', max_additions: 1 }
+  const folds = new RegExp(`^(?:${ctx.foldTag || 'think'})$`, 'i')
+  const reasoningPresets = []
+  const reasoningManager = {
+    apiId: 'reasoning',
+    savePreset: async (name, template) => {
+      const given = template && typeof template === 'object' ? template : {}
+      const open = String(given.prefix ?? '').trim().match(/^<([^<>\s/]+)>$/)
+      const close = String(given.suffix ?? '').trim().match(/^<\/([^<>\s/]+)>$/)
+      // A pair of its own: kept on the preset the chat uses (the page asks the server; refused there in words).
+      if (open && close && open[1] === close[1] && !folds.test(open[1]) && /^[A-Za-z0-9_-]{1,40}$/.test(open[1])) await call('reasoningTag', { name: open[1] })
+      else if (!open || !close || open[1].toLowerCase() !== close[1].toLowerCase() || !folds.test(open[1])) {
+        const shown = `${String(given.prefix ?? '').trim()}…${String(given.suffix ?? '').trim()}`
+        console.warn(`[酒馆] 推理格式 ${shown} 没有保存：CicaTavern 自己认 <think>、<thinking>、<思考> 这一类标签；自定义的只收一对字面标签 <名字>…</名字>（名字用字母、数字、_、-）`) // i18n-ignore: for the preset's scripts, inside its frame
+        throw new Error(`CicaTavern 不支持这种推理格式 ${shown}：自定义的只收一对字面标签 <名字>…</名字>（名字用字母、数字、_、-）`) // i18n-ignore: for the preset's scripts, inside its frame
+      }
+      const kept = { name: String(name ?? given.name ?? ''), prefix: String(given.prefix), suffix: String(given.suffix), separator: String(given.separator ?? '') }
+      const at = reasoningPresets.findIndex(item => item.name === kept.name)
+      if (at >= 0) reasoningPresets[at] = kept
+      else reasoningPresets.push(kept)
+      Object.assign(reasoningSettings, kept)
+      return kept
+    },
+    getSelectedPresetName: () => reasoningSettings.name,
+    getPresetList: () => ({ presets: reasoningPresets.map(item => ({ ...item })), preset_names: reasoningPresets.map(item => item.name) }),
+    getAllPresets: () => reasoningPresets.map(item => item.name),
+    findPreset: name => reasoningPresets.find(item => item.name === name)?.name,
+    selectPreset: name => {
+      const found = reasoningPresets.find(item => item.name === name)
+      if (found) Object.assign(reasoningSettings, found)
+    },
+  }
   const SillyTavern = {
     name1: ctx.names.user,
     name2: ctx.names.char,
@@ -2056,6 +2639,10 @@ function shimMain(ctx, makeFetch, olderLorebooks, indexedDb, makeAssets) {
     selectCharacterById: async () => {},
     reloadCurrentChat: async () => {},
     saveSettingsDebounced: () => {},
+    saveSettings: async () => {},
+    powerUserSettings: { reasoning: reasoningSettings },
+    // Only the reasoning one: the others (the APIs' presets) are the app's own here.
+    getPresetManager: apiId => (apiId === 'reasoning' ? reasoningManager : null),
     extensionPrompts,
     setExtensionPrompt,
     SlashCommandParser: { commands: {}, addCommandObject(command) { if (command && command.name) this.commands[command.name] = command } },
@@ -2270,13 +2857,66 @@ function shimMain(ctx, makeFetch, olderLorebooks, indexedDb, makeAssets) {
         srcdocOf.set.call(this, withPrelude(html, nestedPrelude(id, this)))
       },
     })
+    // A page made as a file of its own (a Blob's address given to src) is such a page too: the same goes ahead of it.
+    const srcOf = Object.getOwnPropertyDescriptor(FrameProto, 'src')
+    const pageBlobs = new Map()
+    const { createObjectURL, revokeObjectURL } = URL
+    if (indexedDb && srcOf && createObjectURL) {
+      URL.createObjectURL = function (blob) {
+        const url = createObjectURL.call(URL, blob)
+        if (blob instanceof Blob && /html/i.test(blob.type)) pageBlobs.set(url, blob)
+        return url
+      }
+      URL.revokeObjectURL = function (url) {
+        pageBlobs.delete(String(url))
+        return revokeObjectURL.call(URL, url)
+      }
+      Object.defineProperty(FrameProto, 'src', {
+        configurable: true,
+        enumerable: true,
+        get() {
+          return srcOf.get.call(this)
+        },
+        set(value) {
+          const blob = pageBlobs.get(String(value))
+          if (!blob) return srcOf.set.call(this, value)
+          nestedCount += 1
+          const id = `n${nestedCount}`
+          nestedPages.delete(nestedOf.get(this))
+          nestedOf.set(this, id)
+          nestedPages.set(id, { frame: this, html: '', height: 0, width: 0, watchers: new Set() })
+          // The doctype first, as the blob's own can no longer be: without one the page would be in quirks mode.
+          const url = createObjectURL.call(URL, new Blob(['<!doctype html>', nestedPrelude(id, this), blob], { type: blob.type }))
+          this.addEventListener('load', () => revokeObjectURL.call(URL, url), { once: true })
+          srcOf.set.call(this, url)
+        },
+      })
+    }
     const setAttribute = Element.prototype.setAttribute
     FrameProto.setAttribute = function (name, value) {
-      if (String(name).toLowerCase() === 'srcdoc') {
-        this.srcdoc = value
+      const attribute = String(name).toLowerCase()
+      if (attribute === 'srcdoc' || (attribute === 'src' && pageBlobs.has(String(value)))) {
+        this[attribute] = value
         return
       }
       return setAttribute.call(this, name, value)
+    }
+    // And one that comes as markup (innerHTML, the page's own HTML): given again as if by code, before its page has loaded.
+    if (indexedDb) {
+      const given = frame => {
+        if (nestedOf.has(frame)) return
+        if (frame.hasAttribute('srcdoc')) frame.srcdoc = frame.getAttribute('srcdoc')
+        else if (pageBlobs.has(frame.getAttribute('src') || '')) frame.src = frame.getAttribute('src')
+      }
+      new MutationObserver(records => {
+        for (const record of records) {
+          for (const node of record.addedNodes) {
+            if (node.nodeType !== 1) continue
+            if (node.tagName === 'IFRAME') given(node)
+            else if (node.firstElementChild) for (const frame of node.getElementsByTagName('iframe')) given(frame)
+          }
+        }
+      }).observe(document, { childList: true, subtree: true })
     }
     // Its window as this frame's code uses it: a name called is called there, with the chat as it is now.
     Object.defineProperty(FrameProto, 'contentWindow', {
@@ -2420,22 +3060,81 @@ function shimMain(ctx, makeFetch, olderLorebooks, indexedDb, makeAssets) {
   // The CicaTavern object, one line a member: what the 创作者工具包 publishes as api/cicatavern.md (scripts/creator-kit-spec.mjs
   // reads the @api lines; test/workshop-kit-spec.test.mjs keeps them and the object below one). Each line:
   //   @api <name> | <signature> | <who may call it: 卡 (a card's frames), 插件 (a plugin's), 都可以> | <what it does>
+  // and after it, optionally, `@api-meta <name> {JSON}`: since (the first app with it), needs (the abilities it needs, any one
+  // of them will do), click (要: only right after the player clicked in the frame), errors (what a failure, a refusal or
+  // a timeout looks like). A `|` in a signature is written &#124; (the generator puts it back).
+  // @api help | CicaTavern.help() → Promise<{ app, version, apis, abilities, docs }> | 都可以 | 这个应用给框架里的代码的说明：apis 是这一页列的每个接口（名字、写法、谁能用、从哪版起、要的能力……），abilities 是能力表（代号、说法、要不要问玩家、从哪版起……），docs 是创作者工具包的地址（github、mirror 国内镜像）。给编程助手查用
+  // @api-meta help {"since": "3.2.0", "errors": "不会失败；旧版应用没有这个函数，写成 CicaTavern.help?.()"}
   // @api compat | CicaTavern.compat → { app, target, functions } | 都可以 | 这是哪个应用；target 写明只兼容酒馆助手 4.x 的一部分；functions 是这里有的酒馆助手函数名
+  // @api-meta compat {"since": "1.9.3"}
   // @api openSlab | CicaTavern.openSlab() → Promise<boolean> | 卡 | 打开卡的随身册（养成）；只在玩家刚在这个框架里点过之后有效，返回打开了没有
+  // @api-meta openSlab {"since": "2.8.0", "click": "要", "errors": "没打开（没点过、没开游戏规则、在战斗里）返回 false"}
   // @api spar | CicaTavern.spar(name, { practice?, tier? }) → Promise<{ ok, error? }> | 卡 | 和卡的敌人图鉴里叫 name 的那个切磋；practice 为 true 是试招（不记结果，要先在框架里点一下）；tier 是 'normal'、'elite'（默认）或 'boss'；不会抛错
+  // @api-meta spar {"since": "2.9.1", "click": "试招要", "errors": "不抛错：失败返回 { ok: false, error }"}
   // @api assetUrl | CicaTavern.assetUrl(ask) → string | 卡 | 卡自己的一张图的地址，没有就是空字符串。ask 是 { sprite, expression?, outfit? }、{ scene }、{ cg, index? }、{ image }、{ avatar: true } 之一；只给一个字符串时先找人物的立绘、再找场景。卡有几种画风时，立绘和 CG 按这一条消息上的画风给（这种画风没有的退回默认那张）
+  // @api-meta assetUrl {"since": "2.9.1", "errors": "没有这张图返回空字符串"}
   // @api assetIndex | CicaTavern.assetIndex() → { avatar, characters, scenes, cgs, images, style, styles } | 卡 | 卡的全部图，按人物、场景、CG、界面图列出地址，给人物志、地图、CG 画廊用；卡有几种画风时 style 是这一条消息上整体用的画风 id，styles 是卡的画风（id、name、note、samples 例图地址），立绘和 CG 都按这条消息上的画风给
+  // @api-meta assetIndex {"since": "2.9.1"}
   // @api frameUi | CicaTavern.frameUi → boolean | 卡 | 应用有没有把卡片界面代码（标题为 @frame-ui 的世界书条目）放进这个框架；为 true 时卡自己不用再读那个条目
+  // @api-meta frameUi {"since": "2.9.1"}
   // @api sheet | CicaTavern.sheet() → object 或 null | 卡 | 玩家的角色表（等级、属性、技能、装备、队伍、钱），和游戏菜单里看到的一样，每次给一份拷贝；卡没开游戏规则时是 null。只读：要改就改卡的变量
+  // @api-meta sheet {"since": "2.9.1", "errors": "没开游戏规则是 null"}
   // @api onSheet | CicaTavern.onSheet(fn) → stop() | 卡 | 角色表每次变了就调用 fn；返回的函数用来停止
+  // @api-meta onSheet {"since": "2.9.1"}
+  // @api sim | CicaTavern.sim() → object 或 null | 都可以 | 2D 模拟经营盘面的当前视图（天数、节气天气、资金、口碑、预计营收、房间槽位、库房、搭档好感与精力、店里每个伙计的星级等级本事、岗位和是不是跟着出门、手里的招贤帖、等你拿主意的事件和它的选项、上一件事的结果、一局多少天、到了哪个结局、还欠多少债和每天的工钱、今天上门的客人、各方阵营对店里的态度），卡没开模拟经营时是 null。只读拷贝
+  // @api-meta sim {"since": "3.2.0", "errors": "没开模拟经营是 null"}
+  // @api simAct | CicaTavern.simAct(op) → Promise<boolean> | 卡 | 在模拟经营盘面上做一件事，和玩家在盘面上点是一样的：排进这一轮，下一条消息一起结算，盘面上能看到、能撤。op 是 {op, …}，比如 {op:'assign', slotId, who} 派岗、{op:'plant', slotId, itemId} 培育、{op:'serve', who, itemId} 给来客上菜、{op:'choose', eventId, option} 拿主意。做不了（钱不够、没有这个人）返回 false。招人、买帖子、接着开店和打烊要玩家自己点，返回 false
+  // @api-meta simAct {"since": "3.2.0", "errors": "做不了返回 false"}
+  // @api onSim | CicaTavern.onSim(fn) → stop() | 都可以 | 模拟经营盘面每次变了就调用 fn；返回的函数用来停止
+  // @api-meta onSim {"since": "3.2.0"}
   // @api switchHero | CicaTavern.switchHero(name) → Promise<boolean> | 卡 | 群像卡：从下一轮起扮演另一位主角，和游戏菜单里的「切换」一样；name 不是主角之一就不换
+  // @api-meta switchHero {"since": "2.9.1", "errors": "不是主角之一、没开游戏规则返回 false"}
+  // @api plugin.storage.usage | CicaTavern.plugin.storage.usage() → Promise | 插件 | 查询本插件所有对话合计用量、上限、只读状态和版本
+  // @api-meta plugin.storage.usage {"since": "3.2.0", "errors": "Promise 以 Error 拒绝，按 error.code 分支（见下）"}
+  // @api plugin.storage.read | CicaTavern.plugin.storage.read({prefix, after, revision}?) → Promise | 插件 | 当前对话的一批键值，返回 {entries, next, revision}；next 为空时读完
+  // @api-meta plugin.storage.read {"since": "3.2.0", "errors": "同 usage"}
+  // @api plugin.storage.write | CicaTavern.plugin.storage.write(entries, revision?) → Promise | 插件 | 当前对话批量写入 [[键, 字符串值]]；整批成功才返回新用量
+  // @api-meta plugin.storage.write {"since": "3.2.0", "errors": "同 usage；整批没写进去"}
+  // @api plugin.storage.remove | CicaTavern.plugin.storage.remove(keys, revision?) → Promise | 插件 | 当前对话批量删除，返回新用量
+  // @api-meta plugin.storage.remove {"since": "3.2.0", "errors": "同 usage"}
   // @api plugin.post | CicaTavern.plugin.post(data) → Promise | 插件 | 发给同一个插件的其他框架（脚本、面板、设置页），它们用 plugin.onMessage 收到
+  // @api-meta plugin.post {"since": "3.0.0", "errors": "不在插件的框架里调用会失败"}
   // @api plugin.onMessage | CicaTavern.plugin.onMessage(fn) → stop() | 插件 | 收同一个插件其他框架发来的消息；返回的函数用来停止
+  // @api-meta plugin.onMessage {"since": "3.0.0"}
   // @api panel.open | CicaTavern.panel.open() → Promise | 插件 | 打开插件在右栏的面板（要声明 panel）
+  // @api-meta panel.open {"since": "3.0.0", "needs": ["panel"], "errors": "没声明 panel：Promise 以 Error 拒绝，错误日志记一条"}
   // @api panel.close | CicaTavern.panel.close() → Promise | 插件 | 关上插件的面板（要声明 panel）
+  // @api-meta panel.close {"since": "3.0.0", "needs": ["panel"], "errors": "同 panel.open"}
   // @api panel.setTitle | CicaTavern.panel.setTitle(text) → Promise | 插件 | 改面板的标题，最多 30 个字（要声明 panel）
+  // @api-meta panel.setTitle {"since": "3.0.0", "needs": ["panel"], "errors": "同 panel.open；超过 30 个字截掉"}
+  // @api context.usage | CicaTavern.context.usage() → Promise<{ used, window, threshold, auto, source }> | 插件 | 这段对话上下文用了多少：和顶栏「8.6万/100万」同一个数（上一轮实际算的，不算思考；刚压缩完是 0），window 是模型上限，threshold 是到多少自动压缩，auto 是开没开自动压缩，source 是上限从哪来（set 玩家设的、learned、table、guess）
+  // @api-meta context.usage {"since": "3.2.0", "needs": ["system"], "errors": "没声明 system、插件关着、对话切走了：Promise 以 Error 拒绝"}
+  // @api context.archive | CicaTavern.context.archive() → Promise<{ summary, turns, at, model, kept } 或 null> | 插件 | 当前分支上最新一份剧情存档：summary 正文，turns 压缩到第几轮，at 时间，model 写它的模型，kept 是不用模型、只留原文时留的轮数；没有存档是 null
+  // @api-meta context.archive {"since": "3.2.0", "needs": ["system"], "errors": "同 context.usage"}
+  // @api memory.list | CicaTavern.memory.list({ kind?, since? }?) → Promise<条目[]> | 插件 | 当前分支在用的记忆簿条目 { id, kind, title, keys, text, from, to, pinned }，from、to 是整数轮次；kind 只要一类（person、event、thing、promise），since 只要到这一轮还有效的；玩家关着长期记忆时是空数组
+  // @api-meta memory.list {"since": "3.2.0", "needs": ["system"], "errors": "同 context.usage"}
+  // @api memory.recalled | CicaTavern.memory.recalled() → Promise<string[]> | 插件 | 最近一轮「想起」的记忆条目的标题
+  // @api-meta memory.recalled {"since": "3.2.0", "needs": ["system"], "errors": "同 context.usage"}
+  // @api vn.state | CicaTavern.vn.state() → Promise<{ on, scene, sprites, line, lines }> | 插件 | 视觉小说：on 是这段对话开没开视觉小说，scene 是当前地点 { place, drawn }，sprites 是台上的人 [{ name, expression }]，line 是正在读第几句（从 0 数），lines 是这一轮一共几句；没开时 scene、sprites 为空
+  // @api-meta vn.state {"since": "3.2.0", "needs": ["system"], "errors": "同 context.usage"}
+  // @api context.onCompaction | CicaTavern.context.onCompaction(fn) → stop() | 插件 | 剧情存档有变化时调用 fn({ chatId, nodeId, revision, eventId, kind })：kind 是 compactionStarted（开始压缩）、compaction（压缩完、存好了）、compactionFailed、compactionEdited（玩家改了存档）、compactionDropped（撤销了存档）、reload（切了分支、回退或同步了，状态要重读）。只说变了，不带内容：要内容调 context.archive()。只发保存成功之后的，页面关着、切走时的不补发：回来时自己重读一遍
+  // @api-meta context.onCompaction {"since": "3.2.0", "needs": ["system"], "errors": "不会失败；没声明 system 时收不到"}
+  // @api memory.onChange | CicaTavern.memory.onChange(fn) → stop() | 插件 | 记忆簿有变化时调用 fn（同上，kind 是 memory 或 reload）：压缩顺带写了记忆、边玩边整理、玩家改了记忆簿。要内容调 memory.list()；不补发
+  // @api-meta memory.onChange {"since": "3.2.0", "needs": ["system"], "errors": "不会失败；没声明 system 时收不到"}
+  // @api vn.onChange | CicaTavern.vn.onChange(fn) → stop() | 插件 | 视觉小说换了地点、人或读到下一句时调用 fn（kind 是 vn 或 reload）；要内容调 vn.state()
+  // @api-meta vn.onChange {"since": "3.2.0", "needs": ["system"], "errors": "不会失败；没声明 system 时收不到"}
+  // @api voice.speak | CicaTavern.voice.speak(text, { voice? }?) → Promise<boolean> | 插件 | 用玩家设好的朗读读一段话：voice 写卡的名册里一个人的名字就用他的音色，不写用对白音色。应用自己正在读时排在后面，不打断。读完是 true，被停下或没读成是 false。每个插件每分钟最多 10 次，一次最多 500 字；玩家的音色是云端服务时，第一次用会问玩家（按设备记），浏览器音色和本地语音桥接不问
+  // @api-meta voice.speak {"since": "3.2.0", "needs": ["audio"], "errors": "没声明 audio、超过 500 字、一分钟超过 10 次、玩家没允许云端朗读、这个人设成了不读：Promise 以 Error 拒绝"}
+  // @api voice.stop | CicaTavern.voice.stop() → Promise | 插件 | 停下这个插件的朗读（还在排队的一起取消），应用自己的朗读不动
+  // @api-meta voice.stop {"since": "3.2.0", "needs": ["audio"], "errors": "没声明 audio：Promise 以 Error 拒绝"}
+  // @api voice.onSpeak | CicaTavern.voice.onSpeak(fn) → stop() | 插件 | 应用自己的朗读开始、结束时调用 fn({ kind })，kind 是 speakStart 或 speakEnd（插件自己的不算）
+  // @api-meta voice.onSpeak {"since": "3.2.0", "needs": ["system"], "errors": "不会失败；没声明 system 时收不到"}
   // @api settingsPage.open | CicaTavern.settingsPage.open() → Promise | 插件 | 打开插件在 设置 → 更多 → 插件 里的设置页（要声明 settings）
+  // @api-meta settingsPage.open {"since": "3.0.0", "needs": ["settings"], "errors": "没声明 settings：Promise 以 Error 拒绝"}
   const CicaTavern = {
+    // What this app has for the code in a frame (plans/55 第四节), for an author's agent: the page answers it from the
+    // lines above and the abilities table (web/app.js frameHandlers.help).
+    help: () => call('help', {}),
     compat: { app: ctx.app || '', target: 'Tavern Helper 4.x, in part', functions: Object.keys(helper).sort() },
     openSlab: () => call('openSlab', {}),
     // 切磋 with one of the card's bestiary (encounter.js sparResult) → a promise of { ok, error? }, never a rejection.
@@ -2457,6 +3156,13 @@ function shimMain(ctx, makeFetch, olderLorebooks, indexedDb, makeAssets) {
       sheetListeners.add(listener)
       return () => sheetListeners.delete(listener)
     },
+    sim: () => (ctx.sim ? clone(ctx.sim) : null),
+    simAct: op => call('simAct', { op: op && typeof op === 'object' ? clone(op) : null }),
+    onSim: listener => {
+      if (typeof listener !== 'function') return () => {}
+      simListeners.add(listener)
+      return () => simListeners.delete(listener)
+    },
     // 群像 (plans/30): play another of the story's heroes from the next turn on, as the 游戏菜单's 切换 does; the rules
     // move the card's variables then (主角 and 群像.成员). → whether it was taken (a name that is none of them is not).
     switchHero: name => call('switchHero', { name: String(name ?? '') }),
@@ -2465,6 +3171,12 @@ function shimMain(ctx, makeFetch, olderLorebooks, indexedDb, makeAssets) {
     // `panel.open()` / `panel.close()` / `panel.setTitle(text)`: its panel in the right column (declared: panel).
     // `settingsPage.open()`: its page in 设置 → 更多 → 插件 (declared: settings).
     plugin: {
+      storage: {
+        usage: () => call('pluginStorage', { chat: ctx.chatId, op: 'usage' }),
+        read: ({ prefix, after, revision } = {}) => call('pluginStorage', { chat: ctx.chatId, op: 'read', prefix, after, revision }),
+        write: (entries, revision) => call('pluginStorage', { chat: ctx.chatId, op: 'write', entries, revision }),
+        remove: (keys, revision) => call('pluginStorage', { chat: ctx.chatId, op: 'delete', keys, revision }),
+      },
       post: data => call('pluginPost', { data: clone(data === undefined ? null : data) }),
       onMessage: listener => {
         if (typeof listener !== 'function') return () => {}
@@ -2479,6 +3191,28 @@ function shimMain(ctx, makeFetch, olderLorebooks, indexedDb, makeAssets) {
     },
     settingsPage: {
       open: () => call('pluginSettings', {}),
+    },
+    // 读剧情存档和记忆簿 (plans/56 第二节, declared: system): what the app keeps of the open chat, read through the page.
+    context: {
+      usage: () => call('pluginRead', { chat: ctx.chatId, what: 'usage' }),
+      archive: () => call('pluginRead', { chat: ctx.chatId, what: 'archive' }),
+      onCompaction: listener => listenTo(noticeListeners.context, listener),
+    },
+    memory: {
+      list: (options = {}) => call('pluginRead', { chat: ctx.chatId, what: 'memory', kind: options && typeof options.kind === 'string' ? options.kind : null, since: options && Number.isInteger(options.since) ? options.since : null }),
+      recalled: () => call('pluginRead', { chat: ctx.chatId, what: 'recalled' }),
+      onChange: listener => listenTo(noticeListeners.memory, listener),
+    },
+    vn: {
+      state: () => call('vnState', { chat: ctx.chatId }),
+      onChange: listener => listenTo(noticeListeners.vn, listener),
+    },
+    // 朗读 (plans/56 第五节): in a voice the player set, after the app's own reading (declared: audio; hearing the
+    // app's own reading start and end: system).
+    voice: {
+      speak: (text, options) => call('voiceSpeak', { text: String(text ?? ''), voice: options && typeof options.voice === 'string' ? options.voice : '' }),
+      stop: () => call('voiceStop', {}),
+      onSpeak: listener => listenTo(noticeListeners.voice, listener),
     },
   }
   Object.assign(window, helper, { TavernHelper, SillyTavern, Mvu, EjsTemplate, toastr, tavern_events, iframe_events, CicaTavern })
@@ -2571,13 +3305,17 @@ function shimMain(ctx, makeFetch, olderLorebooks, indexedDb, makeAssets) {
     // under the latest reply (a status bar's 内嵌模式): one empty message, the latest floor's, in this frame, so that
     // what it puts there shows in the script's window. Only for a script that looks for them (web/card-scripts.js).
     const stub = ctx.stubChat ? document.createElement('div') : null
+    // The card's own markup its scripts look for, copied here under its floor (plans/63, frameMirror): set below once the
+    // stand-in chat is made.
+    let mirror = null
     const stubText = document.createElement('div')
     if (stub) {
       stub.id = 'chat'
       stub.dataset.agentTavernStub = ''
       // The frame does not scroll (its page is the window's size): what is put here does, a status bar taller than
       // the docked window too.
-      stub.style.cssText = 'position: fixed; inset: 0; overflow: auto; overscroll-behavior: contain'
+      // What is put in it takes the clicks, not the chat itself: a script's own page beside it is not under it (发版前审查 11).
+      stub.style.cssText = 'position: fixed; inset: 0; overflow: auto; overscroll-behavior: contain; pointer-events: none'
       const message = document.createElement('div')
       message.className = 'mes last_mes'
       message.setAttribute('is_user', 'false')
@@ -2612,20 +3350,44 @@ function shimMain(ctx, makeFetch, olderLorebooks, indexedDb, makeAssets) {
         text.hidden = true
         text.append(...floorNodes(own?.message ?? ''))
         stubText.prepend(text)
+        mirror?.place()
       }
       fillStub()
       // Before the script runs (a module runs once the page is read, after 'interactive').
-      const place = () => { if (document.body && !stub.isConnected) document.body.prepend(stub) }
+      const clicks = document.createElement('style')
+      clicks.setAttribute(OWN, '')
+      clicks.textContent = '[data-agent-tavern-stub] > * { pointer-events: auto }'
+      const place = () => {
+        if (document.body && !stub.isConnected) document.body.prepend(stub)
+        if (!clicks.isConnected) (document.head || document.documentElement).append(clicks)
+      }
       place()
       document.addEventListener('readystatechange', place)
       // The chat moved on: the latest floor is another.
       window.addEventListener('message', event => {
         if (event.source === host && event.data?.agentTavernChat) fillStub()
       })
+      // The .mes_text of floor `id` in the stand-in chat, for a copy of its card face (plans/63): the latest floor's own, or
+      // a hidden floor (one of those above, or made for it in its place by number).
+      const floorText = id => {
+        // None past the chat's end: a floor gone (taken back, deleted) is not made again (发版前审查 1).
+        if (!Number.isInteger(id) || id < 0 || id > (ctx.lastId ?? 0)) return null
+        if (message.getAttribute('mesid') === String(id)) return stubText
+        let floor = stub.querySelector(`:scope > .mes[mesid="${id}"]`)
+        if (!floor) {
+          const m = (ctx.messages || []).find(item => item.message_id === id) || { message_id: id, role: 'assistant', name: '', message: '' }
+          floor = floorElement(m, false)
+          floor.hidden = true
+          const after = [...stub.querySelectorAll(':scope > .mes')].find(item => Number(item.getAttribute('mesid')) > id)
+          stub.insertBefore(floor, after || message)
+        }
+        return floor.querySelector('.mes_text')
+      }
+      if (makeMirror && ctx.mirrorAnchors) mirror = makeMirror({ ctx, post, call, host, side: 'script', floorText })
     }
     /** Something a script put in the stand-in chat (only the empty message there counts for nothing). */
     const stubUsed = () => {
-      const ours = node => node.hasAttribute(OWN) || Boolean(node.closest('[data-agent-tavern-text]')) || Boolean(node.closest('[hidden][' + OWN + ']'))
+      const ours = node => Boolean(mirror?.mine(node)) || node.hasAttribute(OWN) || Boolean(node.closest('[data-agent-tavern-text]')) || Boolean(node.closest('[hidden][' + OWN + ']'))
       if ([...stub.querySelectorAll('*')].some(node => !ours(node))) return true
       const walk = document.createTreeWalker(stub, NodeFilter.SHOW_TEXT)
       for (let node = walk.nextNode(); node; node = walk.nextNode()) if (node.textContent.trim() && !ours(node.parentElement)) return true
@@ -2657,7 +3419,9 @@ function shimMain(ctx, makeFetch, olderLorebooks, indexedDb, makeAssets) {
     const rootOf = item => item.shadowRoot || roots.get(item) || null
     const placed = () => [...(document.body?.children ?? []), ...[...document.documentElement.children].filter(item => item !== document.head && item !== document.body)]
       .filter(item => item !== stub && !SKIPPED.test(item.tagName))
-    const drawn = item => (item.checkVisibility ? item.checkVisibility({ opacityProperty: true, visibilityProperty: true }) : item.getClientRects().length > 0)
+    // A box of display: contents has none of its own, and is never "visible" itself: what is in it is looked at (a
+    // card's phone and its button in one, one card's #fc-phone-root on <html>, were taken for nothing drawn).
+    const drawn = item => (item.checkVisibility ? item.checkVisibility({ opacityProperty: true, visibilityProperty: true }) : item.getClientRects().length > 0) || getComputedStyle(item).display === 'contents'
     const children = item => [...item.children, ...(rootOf(item)?.children ?? [])]
     /** A box of `item` or under it that shows something: text, a picture, a control, a background. */
     function drawsSomething(item, budget) {
@@ -3006,6 +3770,9 @@ function shimMain(ctx, makeFetch, olderLorebooks, indexedDb, makeAssets) {
   try {
     window.parent = fakeParent
   } catch {}
+  // A message's frame of a card whose scripts look for its markup: what of it they look for goes to the card's scripts'
+  // window as a copy, and comes back as they change it (plans/63, frameMirror).
+  if (makeMirror && ctx.mirrorAnchors && !ctx.scriptFrame && !ctx.owner && !ctx.plugin) makeMirror({ ctx, post, call, host, side: 'message' })
   // vh, pinned to the page's height in a message's frame; a script's frame keeps its own (it does not grow).
   document.documentElement.style.setProperty('--TH-viewport-height', ctx.scriptFrame ? '100vh' : `${ctx.viewport.height}px`)
   // A page the card brings in later ($('body').load(url)) has its own `height: 100vh`: in a
@@ -3032,6 +3799,32 @@ function shimMain(ctx, makeFetch, olderLorebooks, indexedDb, makeAssets) {
   }).observe(document.documentElement, { childList: true, subtree: true })
 }
 
+// 回复里的卡面由卡脚本接管 (plans/63): what a reply's frame and a card's scripts' window say to each other through the page.
+const MIRROR_OPS = ['mirrorPut', 'mirrorEvent', 'mirrorPatch', 'mirrorAlive', 'mirrorHello']
+// The most pieces of a card face one message carries.
+const MIRROR_MOST = 50
+// The player's click or key on a card's face in a reply, and how long after it the card's scripts answering it count as
+// answering the player (its /send, what it asks to do only after a click).
+const MIRROR_PRESSES = /^(?:click|dblclick|keydown|change|submit)$/
+const MIRROR_PRESS_MS = 2000
+let mirrorPressed = null
+// The replies' frames that sent pieces, and their card: one taken off the page (the chat drawn anew, a reply edited or
+// taken back) is told to the card's scripts' windows at once, its copies to go (it cannot say so itself once taken off).
+const mirrorFrames = new Map()
+let mirrorSweep = 0
+function sweepMirrors() {
+  for (const [id, card] of [...mirrorFrames]) {
+    const frame = document.querySelector(`iframe[data-frame="${CSS.escape(id)}"]`)
+    if (frame?.isConnected && !('away' in frame.dataset)) continue
+    mirrorFrames.delete(id)
+    passOn(null, { agentTavernMirror: { op: 'drop', frame: id } }, card)
+  }
+  if (!mirrorFrames.size) {
+    clearInterval(mirrorSweep)
+    mirrorSweep = 0
+  }
+}
+
 /**
  * Host side: answers frames that are ours. `handlers.slash(command, context)` runs a
  * slash command (resolves to its output), `handlers.input(text)` fills the
@@ -3046,7 +3839,9 @@ export function installFrameBridge(handlers) {
   frameSaveFailed = (owner, why) => handlers.storageFailed?.(owner, why)
   frameStorageUnavailable = owner => handlers.storageUnavailable?.(owner)
   // What the frames may ask the page for, each answered with its result (handlers in web/app.js).
-  const ANSWERED = ['state', 'chatVars', 'mvuParse', 'editMessage', 'createMessages', 'deleteMessages', 'worldbook', 'generate', 'stopGenerate', 'ejs', 'fetch', 'fetchCancel', 'fetchAllow', 'inject', 'regex', 'audio', 'preset', 'openSlab', 'spar', 'switchHero', 'pluginPost', 'pluginPanel', 'pluginSettings']
+  // What a refusal of plugin.storage is, for the plugin's code (error.code); the words beside it are the player's.
+  const STORAGE_CODES = ['conflict', 'quota', 'unavailable', 'chat-gone', 'chat-changed', 'damaged', 'invalid', 'failed']
+  const ANSWERED = ['state', 'chatVars', 'mvuParse', 'editMessage', 'createMessages', 'deleteMessages', 'worldbook', 'generate', 'stopGenerate', 'ejs', 'fetch', 'fetchCancel', 'fetchAllow', 'inject', 'regex', 'audio', 'preset', 'openSlab', 'spar', 'switchHero', 'simAct', 'pluginPost', 'pluginStorage', 'pluginPanel', 'pluginSettings', 'help', 'pluginRead', 'vnState', 'voiceSpeak', 'voiceStop', 'reasoningTag', 'macroLike']
   window.addEventListener('message', async event => {
     const data = event.data
     const id = data?.agentTavernCall
@@ -3060,14 +3855,56 @@ export function installFrameBridge(handlers) {
     // And only a frame that is someone's (a card's, a script's or plugin's owner): one that is nobody's is never answered
     // (第十一次复核 Z1; render.js htmlFrame makes none with its scripts on).
     if (!frame || event.source !== frame.contentWindow || !frameListens(frame) || !frame.dataset.card || typeof data.agentTavernKey !== 'string' || data.agentTavernKey !== frameKeys.get(frame)) return
-    const reply =(ok, value) => data.id && event.source.postMessage({ agentTavernReply: id, id: data.id, ok, value: ok ? value : undefined, error: ok ? undefined : String(value) }, '*')
+    const reply =(ok, value, code) => data.id && event.source.postMessage({ agentTavernReply: id, id: data.id, ok, value: ok ? value : undefined, error: ok ? undefined : String(value), ...(code ? { code } : {}) }, '*')
     const args = data.args ?? {}
     // Who asks: the frame's id and window, the card it was made for (render.js htmlFrame), never one it names
     // itself, and whether the player just clicked in it: the click's activation reaches this page and the frame
     // has the focus (a click on the page's own buttons takes it away). Taken now, before a step such as /setinput
     // moves the focus. What a card may do without a click is asked per card (web/shared/frame-permissions.js).
-    const clicked = navigator.userActivation?.isActive === true && document.activeElement === frame
+    // A card's scripts' window answering what the player just clicked on that card's face in a reply (plans/63): the click
+    // was the player's, made in the reply's frame (the copy only heard it again).
+    const pressedFace = Boolean(frame.dataset.script) && mirrorPressed?.card === frame.dataset.card && Date.now() < mirrorPressed.until
+    const clicked = (navigator.userActivation?.isActive === true && document.activeElement === frame) || pressedFace
     const context = { frame: id, window: event.source, card: frame.dataset.card || null, node: frame.dataset.node || null, clicked }
+    // 回复里的卡面由卡脚本接管 (plans/63, frameMirror): a reply's frame of a card sends what of its markup the card's scripts
+    // look for, and what the player does there, to that card's own scripts' windows only (never a preset's, the player's
+    // own or a plugin's); the card's window sends its changes back to a reply's frame of the same card only.
+    if (MIRROR_OPS.includes(data.op)) {
+      const card = frame.dataset.card
+      if (data.op === 'mirrorPatch') {
+        const target = frame.dataset.script ? document.querySelector(`iframe[data-frame="${CSS.escape(String(args.frame ?? ''))}"]`) : null
+        if (!target || target.dataset.script || target.dataset.card !== card || !frameListens(target)) return
+        target.contentWindow?.postMessage({ agentTavernMirrorPatch: { items: Array.isArray(args.items) ? args.items.slice(0, MIRROR_MOST) : [] } }, '*')
+        return
+      }
+      if (data.op === 'mirrorHello') {
+        if (!frame.dataset.script) return
+        for (const other of document.querySelectorAll('iframe.card-frame:not([data-script])')) if (other.dataset.card === card && frameListens(other)) other.contentWindow?.postMessage({ agentTavernMirrorAsk: true }, '*')
+        return
+      }
+      if (data.op === 'mirrorAlive') {
+        const frames = Array.isArray(args.frames) ? args.frames.slice(0, 1000).map(String) : []
+        const live = frame.dataset.script ? frames.filter(other => {
+          const target = document.querySelector(`iframe[data-frame="${CSS.escape(other)}"]`)
+          return target && !target.dataset.script && target.dataset.card === card && frameListens(target)
+        }) : []
+        reply(true, live)
+        return
+      }
+      // From a reply's frame of a card (not a script's window, not a preset's, the player's own or a plugin's frame).
+      if (frame.dataset.script || !card || /^(?:preset|global|plugin):/.test(card)) return
+      const messageId = Number.isInteger(args.messageId) && args.messageId >= 0 ? args.messageId : 0
+      const message = data.op === 'mirrorPut'
+        ? { op: 'put', frame: id, messageId, gone: Array.isArray(args.gone) ? args.gone.slice(0, 1000).map(String) : [], items: Array.isArray(args.items) ? args.items.slice(0, MIRROR_MOST) : [] }
+        : { op: 'event', frame: id, messageId, id: String(args.id ?? ''), seq: Number.isInteger(args.seq) && args.seq > 0 ? args.seq : 0, type: String(args.type ?? ''), path: Array.isArray(args.path) ? args.path.slice(0, 200) : [], form: Array.isArray(args.form) ? args.form.slice(0, 500) : [], init: args.init && typeof args.init === 'object' ? args.init : {} }
+      if (data.op === 'mirrorPut' && message.items.length && !mirrorFrames.has(id)) {
+        mirrorFrames.set(id, card)
+        if (!mirrorSweep) mirrorSweep = setInterval(sweepMirrors, 400)
+      }
+      if (data.op === 'mirrorEvent' && context.clicked && MIRROR_PRESSES.test(message.type)) mirrorPressed = { card, until: Date.now() + MIRROR_PRESS_MS }
+      passOn(frame, { agentTavernMirror: message }, card)
+      return
+    }
     try {
       // A plugin's frame may do only what its plugin declared (app.js pluginGate): what else it asks fails here.
       handlers.gate?.(data.op, args, context)
@@ -3083,7 +3920,7 @@ export function installFrameBridge(handlers) {
       else if (data.op === 'scriptEvent') await handlers.scriptEvent({ type: String(args.type ?? ''), args: Array.isArray(args.args) ? args.args : [] }, context)
       else if (data.op === 'scriptView') handlers.scriptView?.({ visible: args.visible === true, full: args.full === true }, context)
       else if (data.op === 'scriptKey') handlers.scriptKey?.({ key: String(args.key ?? ''), handled: args.handled === true }, context)
-      else if (data.op === 'scriptError') handlers.scriptError?.({ script: String(args.script ?? ''), message: String(args.message ?? '') }, context)
+      else if (data.op === 'scriptError') handlers.scriptError?.({ script: String(args.script ?? '').slice(0, 200), message: String(args.message ?? '').slice(0, 2000), line: Number.isInteger(args.line) && args.line > 0 ? args.line : 0, stack: String(args.stack ?? '').slice(0, 2000) }, context)
       else if (data.op === 'reload') handlers.reloadScripts?.(context)
       else if (data.op === 'parentEvent') {
         // To the scripts' windows of the same owner (a card's pages and that card's scripts share "SillyTavern's window";
@@ -3129,7 +3966,9 @@ export function installFrameBridge(handlers) {
         else saveVariables(args.type, { ...handlers.ids(), script: scriptsOfFrame(frame).includes(args.script) ? args.script : '' }, value)
       }
     } catch (error) {
-      reply(false, error?.message ?? error)
+      // plugin.storage's refusals say which they are (creator-kit/api/cicatavern.md lists them): the error's own code
+      // where it is one of these (app.js pluginStorage, the server's answer), else `failed` (the network, the gate).
+      reply(false, error?.message ?? error, data.op === 'pluginStorage' ? (STORAGE_CODES.includes(error?.code) ? error.code : 'failed') : undefined)
     }
   })
 }
@@ -3287,6 +4126,11 @@ export function broadcastEvent(type, ...args) {
   for (const frame of loadedFrames()) frame.contentWindow?.postMessage({ agentTavernEvent: { type, args } }, '*')
 }
 
+/** broadcastEvent to the frames whose owner (a card's id, plugin:<id>…) `hears(owner)` says should hear it. */
+export function broadcastEventWhere(hears, type, ...args) {
+  for (const frame of loadedFrames()) if (hears(frame.dataset.card || '')) frame.contentWindow?.postMessage({ agentTavernEvent: { type, args } }, '*')
+}
+
 /** Tell every card frame whether a reply is being written in the open chat (SillyTavern's isGenerating, /script.js). */
 export function broadcastBusy(on) {
   for (const frame of loadedFrames()) frame.contentWindow?.postMessage({ agentTavernBusy: Boolean(on) }, '*')
@@ -3297,9 +4141,28 @@ export function broadcastSheet(sheet) {
   for (const frame of loadedFrames()) frame.contentWindow?.postMessage({ agentTavernSheet: { sheet: sheet ?? null } }, '*')
 }
 
-/** Tell every card frame the chat's state changed, so the latest floor's variables and MVU listeners follow. */
-export function broadcastState(state) {
-  for (const frame of loadedFrames()) frame.contentWindow?.postMessage({ agentTavernState: { state } }, '*')
+/**
+ * A notice (shared/plugin-notices.js) to the frames that should hear it: `hears(owner)` says of each frame's owner (a
+ * plugin's frames are owned by plugin:<id>).
+ */
+export function tellNotice(notice, hears) {
+  for (const frame of loadedFrames()) if (hears(frame.dataset.card || '')) frame.contentWindow?.postMessage({ agentTavernNotice: notice }, '*')
+}
+
+/** Tell every frame the 2D simulation board's current view (CicaTavern.sim()); null with simulation off. */
+export function broadcastSim(sim) {
+  for (const frame of loadedFrames()) frame.contentWindow?.postMessage({ agentTavernSim: { sim: sim ?? null } }, '*')
+}
+
+/**
+ * Tell every card frame the chat's state changed, so the latest floor's variables and MVU listeners follow. `from`: the
+ * window of the frame whose write this is; it takes the state as saved but its listeners do not hear its own write.
+ */
+export function broadcastState(state, from = null) {
+  for (const frame of loadedFrames()) {
+    const own = Boolean(from) && frame.contentWindow === from
+    frame.contentWindow?.postMessage({ agentTavernState: { state, ...(own ? { own } : {}) } }, '*')
+  }
 }
 
 /**

@@ -51,13 +51,17 @@ const dataRoot = option('data') ?? defaultDataRoot(edition.dataDir)
 const url = `http://127.0.0.1:${port}/`
 const logFile = path.join(dataRoot, 'logs', 'server.log')
 
-/** 'ours' when this edition already runs on the port, 'other' for another edition, else null. */
+/**
+ * 'ours' when this edition already runs on the port, 'other' for another edition, else null. 'restarting' while ours
+ * hands over to its replacement (POST /api/boot/restart): it still holds the port and answers nothing else.
+ */
 async function running() {
   try {
     const res = await fetch(`${url}api/health`, { signal: AbortSignal.timeout(1500) })
     const health = await res.json()
     if (health.app !== 'agent-tavern') return null
-    return editionName(health.edition) === edition.edition ? 'ours' : 'other'
+    if (editionName(health.edition) !== edition.edition) return 'other'
+    return health.restarting ? 'restarting' : 'ours'
   } catch {
     return null
   }
@@ -88,7 +92,20 @@ function tail() {
   }
 }
 
-const found = await running()
+let found = await running()
+if (found === 'restarting') {
+  // The replacement is already on its way: wait for it, and through the moment the port is free between the two,
+  // instead of starting a third server next to it.
+  const deadline = Date.now() + 30_000
+  while (found !== 'ours' && found !== 'other' && Date.now() < deadline) {
+    await new Promise(resolve => setTimeout(resolve, 400))
+    found = await running()
+  }
+  if (found === 'restarting') {
+    console.error(`${edition.appName}的后台正在重启，一直没换好。等一会儿再打开；还不行就结束后台进程后重开。日志：${logFile}`)
+    process.exit(1)
+  }
+}
 if (found === 'other') {
   console.error(`端口 ${port} 上开着另一个版本的酒馆。关掉它，或者用 --port 换一个端口。`)
   process.exit(1)
@@ -106,4 +123,16 @@ if (!found) {
     await new Promise(resolve => setTimeout(resolve, 400))
   }
 }
-if (!args.includes('--no-window')) openAppWindow(url)
+// Reusing a personal server is not the same as running this checkout's code.
+let target = url
+if (found === 'ours' && edition.edition === 'personal') {
+  const { workspaceId } = await import('../server/boot.mjs')
+  const info = await fetch(url + 'api/boot', { signal: AbortSignal.timeout(3000) })
+    .then(res => res.ok ? res.json() : null).catch(() => null)
+  const warning = !info?.workspace ? 'legacy' : info.workspace !== workspaceId() ? 'other' : info.stale ? 'stale' : ''
+  if (warning) {
+    console.warn('CicaTavern: check the running server before reusing it (' + warning + ')')
+    target += '?boot=' + warning
+  }
+}
+if (!args.includes('--no-window')) openAppWindow(target)

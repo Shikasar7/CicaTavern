@@ -78,7 +78,8 @@ test('the dot for updates leads to 已安装 on 有更新; rows folded; versions
   assert.deepEqual(landed, { tab: 'installed', label: '已安装2', filter: 'update', chips: ['全部（4）', '有更新（2）', '角色卡（2）', '插件（1）', '世界书（1）'], all: '全部更新（2）' })
 
   // Folded, one line each saying the versions in the accent.
-  await page.until("[...document.querySelectorAll('.workshop-dialog .ws-fold-body')].every(body => body.getBoundingClientRect().height < 0.5)")
+  // While the list is drawn anew there is none of them for a moment, and every one of none is folded.
+  await page.until("(bodies => bodies.length > 0 && bodies.every(body => body.getBoundingClientRect().height < 0.5))([...document.querySelectorAll('.workshop-dialog .ws-installed > li > .ws-fold .ws-fold-body')])")
   const rows = JSON.parse(await page.evaluate(ROWS))
   assert.deepEqual(rows.map(row => [row.name, row.open, row.expanded, row.line, row.tone, row.height]), [
     ['雁回关', false, 'false', '有更新 1.0.0 → 1.1.0', 'accent', 0],
@@ -128,6 +129,6 @@ test('the dot for updates leads to 已安装 on 有更新; rows folded; versions
   await page.click('#workshop-open')
   await page.until("document.querySelector('.workshop-dialog .ws-tabs .active')?.dataset.tab")
   await page.click('.workshop-dialog [data-tab="installed"]')
-  await page.until("document.querySelectorAll('.workshop-dialog .ws-installed > li > .ws-fold').length === 4")
-  assert.equal(await page.evaluate("document.querySelectorAll('.workshop-dialog .ws-just').length"), 0)
+  // The list as it was is there until it is drawn anew.
+  assert.equal(await page.until("document.querySelectorAll('.workshop-dialog .ws-installed > li > .ws-fold').length === 4 && !document.querySelector('.workshop-dialog .ws-just')"), true)
 })

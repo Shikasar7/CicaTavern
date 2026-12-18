@@ -52,6 +52,10 @@ const RELOADS_WITHIN_MS = 10000
 // A script that reads the card's data as SillyTavern keeps it (characters[…].data.extensions, getCharData().data…).
 const READS_EXTENSIONS = /\bextensions\b/
 const USES_PRESETS = /\b(?:getPreset|getLoadedPresetName|getPresetNames|replacePreset|updatePresetWith|setPreset|getTavernRegexes)\s*\(/
+// Or one whose code is not all here: it loads more from the web (a <script src>, import(), $.getScript), which may well
+// call them, and gets a promise where Tavern Helper answers at once (one card's workshop: `getTavernRegexes().find`).
+const LOADS_CODE = /createElement\(\s*['"`]script['"`]\s*\)|\bimport\s*\(|\bgetScript\s*\(/
+const mayUsePresets = (code, remote = false) => remote || USES_PRESETS.test(code) || LOADS_CODE.test(code)
 
 // A script that looks for SillyTavern's chat messages (a status bar put under the latest reply): its frame gets one to
 // find (compat.js stubChat).
@@ -89,7 +93,7 @@ export function barButtons(list, pluginOf) {
 /** How long the chips stay out when the player puts a window away, before they go in behind their tab. */
 const CHIPS_PEEK_MS = 1600
 
-export function initCardScripts({ api, el, toast, getChat, frameContext, ownerContext, serverEvent, onPresetChanged, pluginOf = () => null }) {
+export function initCardScripts({ api, el, toast, getChat, frameContext, ownerContext, serverEvent, onPresetChanged, pluginOf = () => null, logError = () => {} }) {
   const bar = el('div', { class: 'script-bar', role: 'toolbar', 'aria-label': t`卡的脚本按钮`, hidden: true })
   // With the quick replies over the input box: they fold away together (app.js quick area).
   const home = document.querySelector('#quick-area-inner')
@@ -586,12 +590,14 @@ export function initCardScripts({ api, el, toast, getChat, frameContext, ownerCo
   /**
    * A script's key (its variables, its window): a plugin's under its plugin's id (plugin/<id>/<name>), never its name
    * alone, so a script of the player's named so after the plugin is gone starts with nothing of it (the reviewer's 2 on
-   * the release-p0 merge); what it kept under its name before is moved there once.
+   * the release-p0 merge); what it kept under its name before is moved there once. A plugin renamed since goes on under
+   * the name it had first (`keptAs`, server/plugins.mjs keptNameOf): its variables stay where every browser has them.
    */
   function keyOfScript(script, owner) {
     if (!script.plugin) return `${owner.ownerKey}/${script.name}`
-    const key = `plugin/${script.plugin}/${script.name}`
-    moveScriptVariables(`${owner.ownerKey}/${script.name}`, key)
+    const name = script.keptAs ?? script.name
+    const key = `plugin/${script.plugin}/${name}`
+    moveScriptVariables(`${owner.ownerKey}/${name}`, key)
     return key
   }
 
@@ -691,7 +697,7 @@ export function initCardScripts({ api, el, toast, getChat, frameContext, ownerCo
   async function startAll(chatId) {
     const run = ++starting
     await new Promise(resolve => setTimeout(resolve, START_AFTER_MS))
-    if (!shown.presets && shown.list?.page.some(script => USES_PRESETS.test(script.content))) {
+    if (!shown.presets && shown.list?.page.some(script => mayUsePresets(String(script.content ?? ''), script.remote === true))) {
       const presets = await api(`/api/chats/${chatId}/th-preset`).catch(() => null)
       if (run !== starting) return
       shown.presets = presets
@@ -732,11 +738,14 @@ export function initCardScripts({ api, el, toast, getChat, frameContext, ownerCo
     // One whose page went elsewhere (render.js marks it away and empties it) is made again; one between its own pages
     // (leaving) is told nothing until it says hello again.
     const gone = made && (!made.frame.isConnected || 'away' in made.frame.dataset)
-    if (made && !gone && made.sign === signOf(scripts)) return made
+    const chat = getChat()
+    const context = chat && scripts.length ? frameContext(chat) : null
+    // The card's own markup its scripts look for (plans/63): only the card's window gets copies of it, in its stand-in
+    // chat. Known only once the chat's frame-info came: a window made before then is made again (发版前审查 13).
+    const mirrorAnchors = scripts[0]?.owner === 'card' && !scripts[0].plugin && Array.isArray(context?.mirrorAnchors) && context.mirrorAnchors.length ? context.mirrorAnchors : null
+    if (made && !gone && made.sign === signOf(scripts) && (!context || made.mirror === JSON.stringify(mirrorAnchors))) return made
     if (made) dropWindow(group)
     if (!scripts.length) throw new Error(t`没有可以运行的脚本`)
-    const chat = getChat()
-    const context = chat ? frameContext(chat) : null
     if (!context) throw new Error(t`没有打开的对话`)
     const [first] = scripts
     // A global script is its own owner (global:<name>): its storage and what it may do are its own, not all of theirs.
@@ -749,7 +758,7 @@ export function initCardScripts({ api, el, toast, getChat, frameContext, ownerCo
     // held by the workshop does not stop a plugin (the reviewer's 1 on the release-p0 merge).
     const own = first.owner === 'card' ? {} : { owner: ownerKey, ...ownerContext(ownerKey), ...(plugin ? { plugin: true, hosts: plugin.hosts, scriptsOff: !pluginRunnable(plugin) } : {}) }
     const code = scripts.map(script => script.content).join('\n')
-    const presets = shown.presets && USES_PRESETS.test(code) ? { presets: shown.presets } : {}
+    const presets = shown.presets && mayUsePresets(code, scripts.some(script => script.remote === true)) ? { presets: shown.presets } : {}
     // Each script's own id, as Tavern Helper has it (getScriptId), none the same in one window.
     const ids = new Set()
     const listed = scripts.map(script => {
@@ -760,7 +769,7 @@ export function initCardScripts({ api, el, toast, getChat, frameContext, ownerCo
     // Their own variables: what each one's author shipped (its data), as it last saved them here.
     const vars = { ...context.vars, scripts: Object.fromEntries(scripts.map(script => [script.key, storedScriptVariables(script.key, script.data)])) }
     const cardData = first.owner === 'card' && shown.cardExtensions ? { cardData: { extensions: shown.cardExtensions } } : {}
-    const frame = htmlFrame(scriptsPage(scripts), { ...context, ...own, ...presets, ...cardData, vars, scripts: listed, scriptCode: code, scriptFrame: labelOf(scripts), stubChat: LOOKS_FOR_CHAT.test(code) })
+    const frame = htmlFrame(scriptsPage(scripts), { ...context, ...own, ...presets, ...cardData, vars, scripts: listed, scriptCode: code, scriptFrame: labelOf(scripts), stubChat: LOOKS_FOR_CHAT.test(code) || Boolean(mirrorAnchors), mirrorAnchors })
     frame.classList.add('script-frame')
     frame.removeAttribute('loading')
     frame.dataset.script = group
@@ -776,7 +785,7 @@ export function initCardScripts({ api, el, toast, getChat, frameContext, ownerCo
     body.append(frame)
     // full: it has a layer over the whole window; declined: the player shrank it while that layer stays; everFull: it
     // has had one (its 自动全屏 switch shows).
-    const entry = { frame, ready, sign: signOf(scripts), scripts: scripts.map(script => script.key), visible: false, full: false, declined: false, everFull: false, pressedAt: 0, backAs: '', madeAt: Date.now(), dismissed: isAway(group), label: labelOf(scripts), toldMode: '', failed: false }
+    const entry = { frame, ready, sign: signOf(scripts), mirror: JSON.stringify(mirrorAnchors), scripts: scripts.map(script => script.key), visible: false, full: false, declined: false, everFull: false, pressedAt: 0, backAs: '', madeAt: Date.now(), dismissed: isAway(group), label: labelOf(scripts), toldMode: '', failed: false }
     frames.set(group, entry)
     return entry
   }
@@ -828,12 +837,24 @@ export function initCardScripts({ api, el, toast, getChat, frameContext, ownerCo
     }
   }
 
-  /** A script of a window failed as it started (compat.js): said once for that window. */
-  function scriptError({ script, message }, context = {}) {
+  /**
+   * A script of a window failed as it started (compat.js): said once for that window, the message cut short there (in
+   * Safari it holds the code that failed), and each one whole in 错误日志 with its line and stack.
+   */
+  function scriptError({ script, message, line = 0, stack = '' }, context = {}) {
     const entry = [...frames.values()].find(item => item.frame.dataset.frame === context.frame)
-    if (!entry || entry.failed || Date.now() - entry.madeAt > FAILS_STARTING_MS) return
+    if (!entry || Date.now() - entry.madeAt > FAILS_STARTING_MS) return
+    const logged = entry.logged || (entry.logged = new Set())
+    const key = `${script}\n${message}`
+    if (logged.has(key) || logged.size >= 10) return
+    logged.add(key)
+    // Whose it is: the window's name says (a card's, a preset's, a global one, a plugin's).
+    const where = entry.scripts.length > 1 ? t`${entry.label}「${script}」` : t`脚本「${entry.label}」`
+    logError(line ? t`${where}第 ${line} 行：${message}` : t`${where}：${message}`, stack)
+    if (entry.failed) return
     entry.failed = true
-    toast(t`脚本「${script}」出错了：${message}`, 6000)
+    const short = message.length > 120 ? `${message.slice(0, 120)}…` : message
+    toast(t`脚本「${script}」出错了：${short}`, 8000, { log: true })
   }
 
   // A script that reloads its window (reloadIframe): made again with the chat as it is now; not over and over.
@@ -955,5 +976,17 @@ export function initCardScripts({ api, el, toast, getChat, frameContext, ownerCo
   /** Whether a frame is one of the scripts' (its owner is then the preset or the card it was made for). */
   const isScriptFrame = frameId => [...frames.values()].some(entry => entry.frame.dataset.frame === frameId)
 
-  return { show, scriptView, scriptKey, back, deliver, scriptError, reloadScripts, changePreset, refreshPresets, isScriptFrame }
+  /**
+   * The chat's frame-info came (app.js loadFrameInfo) after its windows were made: one made without the card's markup
+   * its scripts look for (plans/63) is made again with it.
+   */
+  function frameInfoChanged() {
+    for (const key of [...frames.keys()]) {
+      try {
+        windowOf(key)
+      } catch {}
+    }
+  }
+
+  return { show, scriptView, scriptKey, back, deliver, scriptError, reloadScripts, changePreset, refreshPresets, isScriptFrame, frameInfoChanged }
 }

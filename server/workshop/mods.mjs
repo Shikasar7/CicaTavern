@@ -25,6 +25,7 @@ import { msg } from '../i18n.mjs'
 import { unpackedFileRefs, unpackedFileWords } from '../file-refs.mjs'
 import { ITEM_ID } from './format.mjs'
 import { checkCicapack } from './publish.mjs'
+import { cleanTune } from '../../web/shared/sim/tune.js'
 
 export const MOD_FORMAT = 'cicatavern-mod'
 export const MOD_MANIFEST = 'mod.json'
@@ -85,6 +86,8 @@ export function cleanMod(json) {
     if (typeof value.replace === 'string') fields[name] = { replace: value.replace.slice(0, MOD_LIMITS.field) }
     else if (typeof value.append === 'string' && value.append.trim()) fields[name] = { append: value.append.slice(0, MOD_LIMITS.field) }
   }
+  // 经营数值表 (web/shared/sim/tune.js): numbers only, laid over the card's own; what the rules do not know is left out.
+  const simTune = cleanTune(record(record(json.sim).tune)).given
   const pack = record(json.pack)
   const parts = (Array.isArray(pack.parts) ? pack.parts : []).filter(part => MOD_PARTS.includes(part))
   return {
@@ -103,6 +106,7 @@ export function cleanMod(json) {
     openings: { add: (Array.isArray(record(json.openings).add) ? json.openings.add : []).filter(text => typeof text === 'string' && text.trim()).slice(0, MOD_LIMITS.openings) },
     fields,
     statusBar: json.statusBar && typeof json.statusBar === 'object' ? json.statusBar : null,
+    ...(Object.keys(simTune).length ? { simTune } : {}),
     pack: parts.length ? { ...pack, parts } : null,
   }
 }
@@ -122,6 +126,7 @@ export function modSummary(mod) {
     openings: mod.openings.add.length,
     fields: Object.keys(mod.fields),
     statusBar: Boolean(mod.statusBar),
+    simTune: Object.keys(mod.simTune ?? {}),
     parts: mod.pack?.parts ?? [],
   }
 }
@@ -295,6 +300,14 @@ export function applyMod(raw, mod, modId = '') {
 
   // 状态栏
   if (mod.statusBar) extensions.cicatavern = { ...record(extensions.cicatavern), status_bar: clone(mod.statusBar) }
+
+  // 经营数值表: over the card's own numbers (a mod after it over both), on a card that has the 经营 to change.
+  if (mod.simTune) {
+    const own = record(extensions.cicatavern)
+    const sim = own.sim && typeof own.sim === 'object' ? own.sim : null
+    if (!sim) missing('sim', msg`经营数值表`)
+    else extensions.cicatavern = { ...own, sim: { ...sim, tune: { ...cleanTune(sim.tune).given, ...clone(mod.simTune) } } }
+  }
   return { raw: out, notes }
 }
 

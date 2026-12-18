@@ -224,6 +224,56 @@ test('a frame that outlives a turn hears the chat move on: the new latest floor,
   assert.deepEqual(heard, [3])
 })
 
+test('a frame\'s own variable write comes back without MVU\'s update event: a card that writes on the event does not go round for ever', async () => {
+  // 星纹录's rules script (ST 版) answers mag_variable_update_ended by settling the reply and stamping it with a new
+  // id each time: every write was a change, saved, told to every frame as MVU's update event, the writer's too, and
+  // written again — 150 saves a minute after each reply, until the chat was closed (plans/66 第三节第 4 条).
+  const { broadcastState } = await import('../web/compat.js')
+  const listeners = []
+  const saved = []
+  const other = []
+  const host = {
+    postMessage(data) {
+      if (data?.op !== 'state') return
+      saved.push(data.args.state)
+      // The page (app.js frameHandlers.state): saved, every frame told, the writer as its own.
+      setTimeout(() => {
+        broadcastState(data.args.state, writer.contentWindow)
+        writer.contentWindow.postMessage({ agentTavernReply: data.agentTavernCall, id: data.id, ok: true })
+      }, 5)
+    },
+  }
+  const writer = { contentWindow: { postMessage: data => listeners.forEach(fn => fn({ source: host, data })) } }
+  const statusBar = { contentWindow: { postMessage: data => other.push(data) } }
+  const document = globalThis.document
+  globalThis.document = { querySelectorAll: () => [writer, statusBar] }
+  try {
+    const context = frameWindow()
+    Object.assign(context, { parent: host, top: host, addEventListener: (type, fn) => type === 'message' && listeners.push(fn) })
+    const tag = frameShim({ names: { user: '你', char: 'x' }, frame: 'f8', scriptFrame: '规则', vars: { latest: { 好感: 1 } }, viewport: { height: 800, width: 1200 }, events: {}, messageId: 2, lastId: 2,
+      messages: [{ message_id: 2, name: 'x', role: 'assistant', message: '回复', state: { 好感: 1 } }] })
+    vm.runInContext(tag.replace(/^<script>/, '').replace(/<\\?\/script>$/, ''), context, { timeout: 5000 })
+    vm.runInContext(`var heard = 0
+      eventOn('mag_variable_update_ended', () => { heard += 1; setTimeout(() => updateVariablesWith(v => ({ ...v, ctg: { id: Math.random().toString(36) } }), { type: 'message', message_id: 'latest' }), 5) })`, context)
+    // 编辑状态 (not this frame's): its listeners hear it and write once.
+    writer.contentWindow.postMessage({ agentTavernState: { state: { 好感: 2 } } })
+    await new Promise(resolve => setTimeout(resolve, 1200))
+    assert.equal(vm.runInContext('heard', context), 1, 'its own write is not told back to it as MVU\'s update')
+    assert.equal(saved.length, 1, 'saved once, not over and over')
+    assert.equal(saved[0].好感, 2)
+    assert.equal(vm.runInContext("getVariables({ type: 'message', message_id: 'latest' }).stat_data.好感", context), 2, 'the saved state is still taken')
+    // Another frame (a status bar) hears the write as before, not marked as its own.
+    assert.deepEqual(other.map(data => [data.agentTavernState?.state?.好感, data.agentTavernState?.own]), [[2, undefined]])
+    // The same state told again (not its own): nothing new, no event.
+    writer.contentWindow.postMessage({ agentTavernState: { state: saved[0] } })
+    await new Promise(resolve => setTimeout(resolve, 20))
+    assert.equal(vm.runInContext('heard', context), 1)
+  } finally {
+    if (document === undefined) delete globalThis.document
+    else globalThis.document = document
+  }
+})
+
 test("a message's frame: SillyTavern's window is the page's, the frame grows with what is in it", () => {
   const tag = frameShim({ names: { user: '你', char: 'x' }, frame: 'f2', vars: { latest: {} }, viewport: { height: 800, width: 1200 }, events: {}, messages: [], lastId: 0 })
   const context = frameWindow()
@@ -289,4 +339,69 @@ test('隐藏楼层: a hidden floor is is_hidden to getChatMessages and is_system
   const read = code => JSON.parse(vm.runInContext(`JSON.stringify(${code})`, context))
   assert.deepEqual(read("getChatMessages('0-3').map(m => m.is_hidden)"), [false, true, true, false])
   assert.deepEqual(read('SillyTavern.getContext().chat.map(m => m.is_system)'), [false, true, true, false])
+})
+
+test('显示思考过程: a reply’s thinking is its extra.reasoning to getChatMessages and in SillyTavern’s chat, so a preset’s script can take the story back out of it', async () => {
+  const posted = []
+  const host = { postMessage: data => posted.push(data) }
+  const context = frameWindow()
+  Object.assign(context, { parent: host, top: host, addEventListener() {} })
+  // The model wrote all of it as thinking: the reply itself came out empty.
+  const messages = [
+    { message_id: 0, name: '你', role: 'user', message: '走' },
+    { message_id: 1, name: 'x', role: 'assistant', message: '', reasoning: '想了想。\n<content>她推门进来。</content>' },
+  ]
+  const tag = frameShim({ names: { user: '你', char: 'x' }, frame: 'f1', vars: { latest: {} }, viewport: { height: 800, width: 1200 }, events: {}, messages, lastId: 1 })
+  vm.runInContext(tag.replace(/^<script>/, '').replace(/<\\?\/script>$/, ''), context, { timeout: 5000 })
+  const read = code => JSON.parse(vm.runInContext(`JSON.stringify(${code})`, context))
+  assert.deepEqual(read('getChatMessages(0).map(m => m.extra)'), [{}], 'none where there was none')
+  assert.equal(read('getChatMessages(1)[0].extra.reasoning'), messages[1].reasoning)
+  assert.equal(read('SillyTavern.chat[1].extra.reasoning'), messages[1].reasoning)
+  assert.deepEqual(read('SillyTavern.getContext().chat[0].extra'), {})
+  // What such a script does with it: the story written back as the reply.
+  vm.runInContext(`(() => {
+    const m = getChatMessages(1)[0]
+    if (!m.message.trim()) setChatMessages([{ message_id: 1, message: m.extra.reasoning.match(/<content>([\\s\\S]*)<\\/content>/)[1] }])
+  })()`, context)
+  await new Promise(resolve => setTimeout(resolve, 20))
+  assert.match(JSON.stringify(posted), /她推门进来。/, 'the story goes to the page to be kept')
+})
+
+test('推理格式: SillyTavern’s reasoning settings say what the app does (<think> taken by itself); a template of its own is taken when its tags are of those, refused when not', async () => {
+  const host = { postMessage() {} }
+  const context = frameWindow()
+  Object.assign(context, { parent: host, top: host, addEventListener() {} })
+  const tag = frameShim({ names: { user: '你', char: 'x' }, frame: 'f1', vars: { latest: {} }, viewport: { height: 800, width: 1200 }, events: {}, messages: [], lastId: 0 })
+  vm.runInContext(tag.replace(/^<script>/, '').replace(/<\\?\/script>$/, ''), context, { timeout: 5000 })
+  const read = code => JSON.parse(vm.runInContext(`JSON.stringify(${code})`, context))
+  const run = code => vm.runInContext(`(async () => { ${code} })()`, context)
+  // A preset helper's checks: supported when the settings are there and the manager saves; set when <think> is parsed.
+  vm.runInContext(`
+    var bare = text => (typeof text === 'string' ? text.replace(/^[\\r\\n]+|[\\r\\n]+$/g, '') : '')
+    var check = () => {
+      const st = SillyTavern.getContext()
+      const r = st.powerUserSettings?.reasoning
+      const manager = st.getPresetManager?.('reasoning')
+      return { supported: Boolean(r) && typeof manager?.savePreset === 'function', satisfied: r?.auto_parse === true && bare(r.prefix) === '<think>' && bare(r.suffix) === '</think>' }
+    }`, context)
+  assert.deepEqual(read('check()'), { supported: true, satisfied: true })
+  assert.equal(read("SillyTavern.powerUserSettings.reasoning.add_to_prompts"), true, 'a <think> in the text goes back with the history unless a regex takes it out')
+  // Its one-click setup, step by step: saved, switched on, the box that is not here ticked, the settings saved.
+  await run(`
+    const st = SillyTavern.getContext()
+    await st.getPresetManager('reasoning').savePreset('思考格式', { name: '思考格式', prefix: '<think>\\n', suffix: '\\n</think>', separator: '' })
+    st.powerUserSettings.reasoning.auto_parse = true
+    await Promise.resolve(st.saveSettingsDebounced())
+  `)
+  assert.deepEqual(read('check()'), { supported: true, satisfied: true })
+  assert.equal(read("SillyTavern.getPresetManager('reasoning').getSelectedPresetName()"), '思考格式')
+  // A tag the app takes as thinking too.
+  await run("await SillyTavern.getPresetManager('reasoning').savePreset('t', { prefix: '<thinking>', suffix: '</thinking>' })")
+  assert.equal(read('SillyTavern.powerUserSettings.reasoning.prefix'), '<thinking>')
+  // One it cannot keep (a pair of its own goes to the chat's preset, plans/58; not a name of letters, digits, _ and -):
+  // refused, said so, nothing changed.
+  await assert.rejects(run("await SillyTavern.getPresetManager('reasoning').savePreset('d', { prefix: '<梦>', suffix: '</梦>' })"), /不支持这种推理格式 <梦>…<\/梦>/)
+  await assert.rejects(run("await SillyTavern.getPresetManager('reasoning').savePreset('m', { prefix: '<think>', suffix: '</thinking>' })"), /不支持/)
+  assert.equal(read('SillyTavern.powerUserSettings.reasoning.prefix'), '<thinking>')
+  assert.equal(read("SillyTavern.getPresetManager('openai')"), null, 'the other managers: not here')
 })

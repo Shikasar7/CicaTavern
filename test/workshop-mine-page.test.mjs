@@ -114,9 +114,9 @@ test('通知: the 小喇叭 only logged in; its count (9+); opened, the unread m
 })
 
 test('the 小喇叭 tapped while the window still reads what it reads at opening: its panel stays open once that comes (in a browser, a phone and a computer)', { skip: !browserPath() && 'no Chrome or Edge here', timeout: 180000 }, async t => {
-  const { root, state } = await world(t)
   for (const size of [{ width: 390, height: 844 }, { width: 1200, height: 900 }]) {
-    for (const one of state.notices) one.read = false
+    // A pending mark-read from the first browser must not clear the next browser's unread count.
+    const { root } = await world(t)
     const page = await openPage(`${root}/?mute`, size)
     t.after(() => page.close())
     // A slow phone: the list the window reads at opening held until let go.
@@ -133,8 +133,11 @@ test('the 小喇叭 tapped while the window still reads what it reads at opening
     await page.until("document.querySelector('.workshop-dialog[open] .ws-notices-pop li')")
     await page.evaluate("document.querySelector('.ws-notices-pop').scrollTop = 40; window.__let = true; window.__held.splice(0).forEach(go => go())")
     // The window drawn again with what came: the panel still there, under the new 小喇叭, said open on it.
-    const after = JSON.parse(await page.until("(() => { const refresh = document.querySelector('.workshop-dialog[open] .ws-refresh'); if (!refresh || refresh.disabled) return null; const pop = document.querySelector('.workshop-dialog[open] .ws-notices-pop'); const bell = document.querySelector('.workshop-dialog[open] .ws-notices-open'); return JSON.stringify({ pop: Boolean(pop), items: pop?.querySelectorAll('li').length ?? 0, expanded: bell?.getAttribute('aria-expanded'), count: bell?.querySelector('.ws-bell-count').hidden, under: pop && bell ? pop.getBoundingClientRect().top >= bell.getBoundingClientRect().bottom - 1 : false }) })()"))
-    assert.deepEqual(after, { pop: true, items: 11, expanded: 'true', count: true, under: true }, JSON.stringify(size))
+    const after = JSON.parse(await page.until("(() => { const refresh = document.querySelector('.workshop-dialog[open] .ws-refresh'); if (!refresh || refresh.disabled) return null; const pop = document.querySelector('.workshop-dialog[open] .ws-notices-pop'); const bell = document.querySelector('.workshop-dialog[open] .ws-notices-open'); return JSON.stringify({ pop: Boolean(pop), items: pop?.querySelectorAll('li').length ?? 0, expanded: bell?.getAttribute('aria-expanded'), under: pop && bell ? pop.getBoundingClientRect().top >= bell.getBoundingClientRect().bottom - 1 : false }) })()"))
+    assert.deepEqual(after, { pop: true, items: 11, expanded: 'true', under: true }, JSON.stringify(size))
+    // The lines seen are still marked read: the new 小喇叭's count goes. Waited for, as a line is marked a moment after it
+    // has been in view (whenSeen), which a busy machine may not have reached when the window was drawn again.
+    await page.until("document.querySelector('.workshop-dialog[open] .ws-notices-open .ws-bell-count')?.hidden")
     await page.close()
   }
 })

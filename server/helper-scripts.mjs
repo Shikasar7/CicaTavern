@@ -18,16 +18,116 @@ const CODE_CHARS = 6000
 const ALL_CODE_CHARS = 16000
 
 const clip = (value, max) => String(value ?? '').replace(/\s+/g, ' ').trim().slice(0, max)
-const KINDS = new Set(['mvu', 'schema', 'schema-remote', 'upkeep', 'updater', 'hooks', 'custom'])
+const KINDS = new Set(['mvu', 'schema', 'schema-remote', 'upkeep', 'updater', 'hooks', 'transport', 'custom'])
 // MVU's events: what a script that follows the story's variables listens to.
-const HOOKS = /\bMvu\.events\b|\bmag_(?:variable_|command_parsed|before_message_update)/
+// And what the app says of a story to a plugin's server scripts (plans/56): an archive or the 记忆簿 saved.
+const HOOKS = /\bMvu\.events\b|\bmag_(?:variable_|command_parsed|before_message_update)|\beventOn\s*\(\s*['"`](?:compacted|memoryChanged)['"`]/
 // SillyTavern's own page: what no sandbox on the server has. Reading its chat (SillyTavern.chat, getContext().chat) is not this.
 const HOST_PAGE = /\b(?:parent|top)\.document\b|\bwindow\.(?:parent|top)\b(?!\s*\.\s*(?:SillyTavern|TavernHelper|Mvu)\b)|\bdocument\s*\.\s*(?:querySelector|getElementBy|getElementsBy|createElement|body|head|documentElement|addEventListener)|\.showModal\s*\(|\$\(\s*['"`]|\bjQuery\s*\(\s*['"`]/
 
-/** Whether a script runs in the server's sandbox: it follows MVU's events and leaves SillyTavern's page alone. */
+/** Whether a script runs in the server's sandbox: it follows MVU's events and leaves SillyTavern's page alone, or registers request hooks. */
 export function runsOnServer(code) {
   const text = String(code ?? '')
-  return HOOKS.test(text) && !HOST_PAGE.test(text)
+  return (HOOKS.test(text) && !HOST_PAGE.test(text)) || registersTransport(text)
+}
+
+// 插件请求钩子 (plans/53 第 2 节, server/transport.mjs): a call of CicaTavern.transport.register, the whole name, with or
+// without optional chaining, a name in brackets read as one. Not the word `transport` alone, nor the call where it is
+// only written about (a comment) or quoted (a string, a regular expression); one in a template literal's `${…}` is one.
+const TRANSPORT_CALL = /\bCicaTavern\s*(?:\?\.|\.)\s*transport\s*(?:\?\.|\.)\s*register\s*(?:\?\.\s*)?\(/
+// A name in brackets, read as a name: `['register']`, `?.['register']` (its `?.` with it).
+const BRACKET_WORD = /(?:\?\.\s*)?\[\s*(['"`])([A-Za-z_$][\w$]*)\1\s*\]/g
+const MAX_READ = 2_000_000
+// What comes before a `/` that starts a regular expression, not a division: a mark an expression starts after, or one
+// of these words (`return /x/`). Read on the last few characters of the code before it.
+const BEFORE_PATTERN = /(?:[(,=:[!&|?{};+\-*%<>~^]|\b(?:return|typeof|instanceof|in|of|new|delete|void|throw|case|do|else|yield|await))$/
+
+/** What a `/` follows: the last characters of the code before it, white space at the end left out. */
+function lastBit(tail) {
+  let end = tail.length - 1
+  while (end >= 0 && /\s/.test(tail[end])) end--
+  return tail.slice(Math.max(0, end - 11), end + 1)
+}
+
+/**
+ * The code without its comments and the insides of its strings and regular expressions; a template literal's `${…}` is
+ * code and stays. From `start`; `inExpression`: inside a `${`, to its `}`. → [code, where it stopped].
+ * Only the last few characters of what it made are read back (`tail`): reading the whole of it would flatten it each time.
+ */
+function strip(text, start = 0, inExpression = false) {
+  let out = ''
+  let tail = ''
+  const put = piece => {
+    out += piece
+    tail = (tail + piece).slice(-32)
+  }
+  let depth = 0
+  let i = start
+  for (; i < text.length; i++) {
+    const c = text[i]
+    if (inExpression && c === '{') depth++
+    if (inExpression && c === '}') {
+      if (!depth) return [out, i]
+      depth--
+    }
+    if (c === '/' && text[i + 1] === '/') {
+      const end = text.indexOf('\n', i)
+      i = end < 0 ? text.length : end - 1
+      continue
+    }
+    if (c === '/' && text[i + 1] === '*') {
+      const end = text.indexOf('*/', i + 2)
+      i = end < 0 ? text.length : end + 1
+      put(' ')
+      continue
+    }
+    if (c === '"' || c === "'") {
+      for (i++; i < text.length && text[i] !== c && text[i] !== '\n'; i++) if (text[i] === '\\') i++
+      put('""')
+      continue
+    }
+    if (c === '`') {
+      put('`')
+      for (i++; i < text.length && text[i] !== '`'; i++) {
+        if (text[i] === '\\') i++
+        else if (text[i] === '$' && text[i + 1] === '{') {
+          const [inner, end] = strip(text, i + 2, true)
+          put(` ${inner} `)
+          i = end
+        }
+      }
+      put('`')
+      continue
+    }
+    if (c === '/') {
+      const before = lastBit(tail)
+      if (!before || BEFORE_PATTERN.test(before)) {
+        let inClass = false
+        for (i++; i < text.length && text[i] !== '\n'; i++) {
+          const d = text[i]
+          if (d === '\\') i++
+          else if (inClass) inClass = d !== ']'
+          else if (d === '[') inClass = true
+          else if (d === '/') break
+        }
+        while (/[A-Za-z]/.test(text[i + 1] ?? '')) i++
+        put('/r/')
+        continue
+      }
+    }
+    put(c)
+  }
+  return [out, i]
+}
+
+/** The code without its comments and the insides of its strings and regular expressions (strip). */
+const codeOnly = text => strip(text)[0]
+
+/** Whether code registers request hooks (CicaTavern.transport.register(...)): what a plugin needs `transport` for. */
+export function registersTransport(code) {
+  const text = String(code ?? '').slice(0, MAX_READ)
+  if (!/transport/.test(text)) return false
+  return TRANSPORT_CALL.test(codeOnly(text.replace(BRACKET_WORD, '.$2')))
 }
 // SillyTavern's own page, by the parts of it a script reaches for (its message list, its menus and panels): a card
 // frame has its own page instead, with only the input box standing in for SillyTavern's.
@@ -44,6 +144,8 @@ const USES = [
   ['vars', /insertOrAssignVariables|updateVariablesWith|replaceVariables/],
   ['messages', /setChatMessages?\b|createChatMessages|deleteChatMessages/],
   ['page', /\$\(\s*['"`]|\bcreateApp\b|\bdocument\.|\bparent\.document\b/],
+  // registerMacroLike with a function (plans/58 第 1.5 节): a script on the page puts it in only while the page is open.
+  ['fnMacro', /\bregisterMacroLike\s*\(\s*(?:\/|new\s+RegExp\b)/],
 ]
 
 function addresses(code) {
@@ -65,12 +167,17 @@ function kindOf(name, code, urls, remote, buttons) {
   if (remote && [name, ...urls].some(text => /zod|schema|变量结构/i.test(text))) return 'schema-remote'
   if (remote && urls.some(url => /自动更新(?:角色卡|世界书)/.test(url))) return 'updater'
   if (remote && urls.some(url => /世界书强制|自动开启角色卡局部正则|删除角色卡时删除绑定/.test(url))) return 'upkeep'
+  // A plugin's request hooks run in a sandbox of their own (transport.mjs), nowhere else; a card's or a preset's nowhere.
+  if (!remote && registersTransport(code)) return 'transport'
   if (!remote && runsOnServer(code)) return 'hooks'
   return 'custom'
 }
 
 // A button's name as its script listens for it, kept as written (shared/th-api.js buttonName); the bar shows it cleaned
 // and cut short (buttonLabel).
+
+/** The buttons it shows: none when its author switched them off (Tavern Helper's button.enabled); its code listens all the same. */
+const shownButtons = script => (script.button?.enabled === false ? [] : buttonsOf(script))
 
 /**
  * Its own buttons, in either shape cards keep them, then the ones its code puts up by names written out (codeButtons);
@@ -223,8 +330,11 @@ export function codeButtons(code) {
  *   itself), which the server does here.
  *   effect: what is lost of it here. Something the author left off, or that this app does itself, is none.
  */
+/** A script's name as a list has it (cleaned, cut). */
+export const listedName = name => clip(name, NAME_CHARS)
+
 function describe(script) {
-  const name = clip(script.name, NAME_CHARS)
+  const name = listedName(script.name)
   const code = String(script.content ?? '')
   const urls = addresses(code)
   const remote = code.length <= LOADER_CHARS && urls.some(url => /\.m?js(?:$|[?#])/.test(url))
@@ -249,7 +359,7 @@ function describe(script) {
     kind,
     remote,
     hosts: [...new Set(urls.map(hostOf).filter(Boolean))].slice(0, 3),
-    buttons: runs || kind === 'custom' ? buttons : [],
+    buttons: runs || kind === 'custom' ? shownButtons(script) : [],
     uses,
     missing,
     stPage,
@@ -288,7 +398,7 @@ export function cleanHelperList(list) {
   }))
 }
 
-const USE_WORDS = { buttons: '脚本按钮', events: '跟着对话事件自动运行', book: '读写世界书', model: '自己调用模型', vars: '改变量', messages: '改聊天消息', page: '在页面上加界面' }
+const USE_WORDS = { buttons: '脚本按钮', events: '跟着对话事件自动运行', book: '读写世界书', model: '自己调用模型', vars: '改变量', messages: '改聊天消息', page: '在页面上加界面', fnMacro: '用函数注册宏（这种宏只在页面开着时才展开）' }
 const KIND_WORDS = {
   mvu: 'MVU 框架，这个应用已内置',
   schema: '变量规则，这个应用已读进来照着用',
@@ -296,6 +406,7 @@ const KIND_WORDS = {
   upkeep: '管 SillyTavern 设置的小工具，这里用不上',
   updater: '检查作者更新的工具，这里不会自动更新',
   hooks: '跟着变量更新执行的脚本，这个应用在服务器的沙盒里照样运行',
+  transport: '插件的请求钩子（改写发给模型的请求和收到的回复），只在插件里、玩家允许后运行；卡和预设里的不运行',
   custom: '打开对话时在页面上运行，和同一张卡（或同一个预设）的其他页面脚本在同一个隔离框架里',
 }
 

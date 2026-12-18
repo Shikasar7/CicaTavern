@@ -81,6 +81,7 @@ test('the page: a reply shown without its words before the display regex, and an
     const scripts = [{ id: 's', scriptName: '', findRegex: '/狐/g', replaceString: '<b>狐</b>', trimStrings: [], placement: [2], disabled: false, markdownOnly: true, promptOnly: false, substituteRegex: 0, minDepth: null, maxDepth: null }]
     assert.equal(displayOf({ role: 'assistant', raw: '猫喝了咖啡。', state: {} }, { scripts, names: { char: '林雪', user: '你' }, depth: 0 }), '<b>狐</b>喝了咖啡。', 'the card regex sees the swapped word')
     assert.equal(displayOf({ role: 'user', text: '猫呢', state: {} }, { scripts: [], names: { char: '林雪', user: '你' }, depth: 0 }), '狐呢')
+    assert.equal(displayOf({ role: 'user', text: '{{char}}呢', state: {} }, { scripts: [], names: { char: '林雪', user: '你' }, depth: 0 }), '林雪呢', 'as the model gets it')
     useBlockWords(words([{ word: '咖啡豆', mode: 'remove' }]), blockText)
     assert.equal(streamingText('她磨了咖啡'), '她磨了', 'the end may still become 咖啡豆')
     assert.equal(streamingText('她磨了咖啡豆。'), '她磨了。')

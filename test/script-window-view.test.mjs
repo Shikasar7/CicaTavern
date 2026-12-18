@@ -216,6 +216,30 @@ test('a closed shadow root made before its host is on the page, and one whose ho
   })
 })
 
+test('what is in a box of display: contents on <html> is shown, and a full layer in one is full (drawn in a browser)', { skip, timeout: 120000 }, async () => {
+  await withPage('/script.html', async inPage => {
+    const result = await inPage(`
+      // As one card's scheme: its phone in a display: contents box put on <html>, a round button in a corner.
+      const root = document.createElement('div')
+      root.style.display = 'contents'
+      root.innerHTML = '<div style="position: fixed; left: 16px; bottom: 16px; width: 54px; height: 54px; border-radius: 50%; background: #5a1838">📱</div>'
+      document.documentElement.append(root)
+      await until(() => last() === 'V-')
+      const button = last()
+      // Its drawer opened over the whole window.
+      root.insertAdjacentHTML('beforeend', '<div style="position: fixed; inset: 0; background: #111">手机</div>')
+      await until(() => last() === 'VF')
+      const drawer = last()
+      root.remove()
+      await until(() => last() === '--')
+      return { button, drawer, gone: last() }
+    `)
+    assert.equal(result.button, 'V-')
+    assert.equal(result.drawer, 'VF')
+    assert.equal(result.gone, '--')
+  })
+})
+
 test('an Escape is the script\'s first: the page hears whether it did something with it, the player\'s key or the page\'s own (drawn in a browser)', { skip, timeout: 120000 }, async () => {
   await withPage('/script.html', async inPage => {
     const result = await inPage(`

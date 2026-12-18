@@ -84,7 +84,9 @@ test('voice input helpers: settings, models by provider, prompt, audio, answers,
 
   assert.equal(suggestedModel('https://api.siliconflow.cn/v1'), 'FunAudioLLM/SenseVoiceSmall')
   assert.equal(suggestedModel('https://api.groq.com/openai/v1'), 'whisper-large-v3-turbo')
-  assert.equal(suggestedModel('https://api.openai.com/v1'), 'gpt-4o-mini-transcribe')
+  // OpenAI's and Mistral's current ones (their pages, 2026-12-18): the older ones end or are deprecated.
+  assert.equal(suggestedModel('https://api.openai.com/v1'), 'gpt-transcribe')
+  assert.equal(suggestedModel('https://api.mistral.ai/v1'), 'voxtral-mini-transcribe-latest')
   assert.equal(suggestedModel('https://relay.example/v1'), 'whisper-1')
 
   // Chinese leads with a simplified sentence (whisper writes as its prompt does); names keep their spelling.

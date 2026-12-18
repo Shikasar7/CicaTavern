@@ -4,6 +4,9 @@
 // 修改角色卡, card.coverArt), and its colors are the status bar's three when the card has them.
 //   cover: { tagline: '零点以后才开门的钟表店', lines: ['…', '…'], openings: [{ title: '第一夜', brief: '雨夜，巷口' }], effect: 'rain' }
 //   `figure: false`: no one stands at its side (the picture behind it has them already).
+//   choices: [{ label: '江离', path: '故人.性别', options: ['女', '男'], who: '江离' }]: 开局选择, picked on the page
+//   before the story starts and written to that variable of the chat; the first option is the card's own. `who`: the
+//   one of the cast it says the sex of (性别), whose pictures drawn both ways (「江离·男」) then follow it.
 import { cleanEffect } from './status.js'
 
 // A card on its way to SillyTavern has the cover as its first opening: this mark, which a display regex of the card
@@ -14,11 +17,24 @@ export const COVER_HIDE_SCRIPT = 'cicatavern-cover-hide'
 
 const MAX_LINES = 4
 const MAX_OPENINGS = 12
+const MAX_CHOICES = 3
+const MAX_OPTIONS = 4
 
 const words = (value, max) => (typeof value === 'string' ? value.replace(/\s+/g, ' ').trim().slice(0, max) : '')
 
 // 版式: how the page is laid out (web/cover.js, the sheet's `.cover-book` and `.cover-scroll`). None = the first one.
-export const COVER_LAYOUTS = ['book', 'scroll']
+// gallery: each opening a tall picture (the card's 界面图 「开场·<its title>」), side by side under the name.
+export const COVER_LAYOUTS = ['book', 'scroll', 'gallery']
+
+/** 开局选择 as a card keeps them: each with a variable's path and two to four options. */
+function cleanChoices(raw) {
+  return (Array.isArray(raw) ? raw : []).slice(0, MAX_CHOICES).map(item => {
+    const options = [...new Set((Array.isArray(item?.options) ? item.options : []).map(option => words(option, 8)).filter(Boolean))].slice(0, MAX_OPTIONS)
+    const path = words(item?.path, 60).replace(/\s/g, '')
+    const who = words(item?.who, 24)
+    return { label: words(item?.label, 12), path, options, ...(who ? { who } : {}) }
+  }).filter(item => item.label && /^[^.]+(?:\.[^.]+)*$/.test(item.path) && item.options.length >= 2)
+}
 
 /** A cover as a card keeps it, or null when the card has none. */
 export function cleanCover(raw) {
@@ -26,8 +42,9 @@ export function cleanCover(raw) {
   const lines = (Array.isArray(raw.lines) ? raw.lines : []).map(line => words(line, 80)).filter(Boolean).slice(0, MAX_LINES)
   const openings = (Array.isArray(raw.openings) ? raw.openings : []).slice(0, MAX_OPENINGS).map(item => ({ title: words(item?.title, 24), brief: words(item?.brief, 60) }))
   const effect = cleanEffect(raw.effect)
+  const choices = cleanChoices(raw.choices)
   // `st: false`: the cover stays here; the card goes to SillyTavern with its own openings, as it would without one.
-  return { tagline: words(raw.tagline, 60), lines, ...(openings.some(item => item.title || item.brief) ? { openings } : {}), ...(effect ? { effect } : {}), ...(raw.figure === false ? { figure: false } : {}), ...(COVER_LAYOUTS.includes(raw.layout) ? { layout: raw.layout } : {}), ...(raw.st === false ? { st: false } : {}) }
+  return { tagline: words(raw.tagline, 60), lines, ...(openings.some(item => item.title || item.brief) ? { openings } : {}), ...(choices.length ? { choices } : {}), ...(effect ? { effect } : {}), ...(raw.figure === false ? { figure: false } : {}), ...(COVER_LAYOUTS.includes(raw.layout) ? { layout: raw.layout } : {}), ...(raw.st === false ? { st: false } : {}) }
 }
 
 /** A few sentences as lines of a cover: cut at the full stops, the first one the line under the name. */

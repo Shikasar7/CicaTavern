@@ -32,6 +32,12 @@ android {
         targetSdk 34
         versionCode appVersionCode
         versionName appVersion
+        manifestPlaceholders = [appLabel: 'CicaTavern']
+        // -PcicaBeta: a 内测包 that sits beside the released app, with data of its own.
+        if (project.hasProperty('cicaBeta')) {
+            applicationIdSuffix '.beta'
+            manifestPlaceholders = [appLabel: 'CicaTavern 内测']
+        }
         ndk {
             abiFilters 'arm64-v8a'
         }
@@ -101,5 +107,7 @@ android {
 tasks.register('stageNode', Exec) {
     workingDir rootProject.projectDir.parentFile
     commandLine 'node', 'android/scripts/stage-node.mjs'
+    if (project.hasProperty('cicaBeta')) environment 'CICA_BETA', '1'
+    if (project.hasProperty('cicaBundled')) environment 'CICA_BUNDLED', project.property('cicaBundled')
 }
 tasks.named('preBuild') { dependsOn 'stageNode' }

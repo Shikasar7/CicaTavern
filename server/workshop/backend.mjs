@@ -121,6 +121,26 @@ const backendWords = () => {
     '成人源未开放': msg`成人源还没开放`,
     '深渊区暂未开放': msg`深渊区暂未开放`,
     '操作太频繁，请稍后再试': msg`操作太频繁了：等一会儿再试`,
+    // 共同更新 (proposals). Who may hand one in: the detail page says why not from proposal-rules (web/workshop.js).
+    '这个条目还没有上架，不能提交更新': msg`这个作品还没在官方工坊上架，不能提交更新`,
+    '这是你自己的条目：直接发布新版本即可': msg`这是你自己的作品：直接发布新版本就行`,
+    '作者关掉了这个条目的更新提交': msg`作者关掉了这个作品的更新提交`,
+    '该身份不可提交': msg`这个工坊账号被禁止提交`,
+    '这个版本的贡献者还没有登记，等作者发布下一版后再提交': msg`作者还没为现在这一版登记贡献者：等作者发布下一版之后才能提交`,
+    '只有条目「贡献者」里写了你的工坊短名，才能提交更新': msg`只有作者在「贡献者」里写了你的工坊短名，你才能提交更新`,
+    '同一个条目最多同时有 2 份等作者处理的提交': msg`你已经有 2 份提交在等作者处理：等作者处理，或者撤回一份再交`,
+    '新版本号无效，或者和现在的版本一样': msg`新版本号不对，或者和现在的版本一样`,
+    '这个版本号已经用过': msg`这个版本号已经用过了：换一个更大的`,
+    '请写「改了什么」（600 字以内）': msg`写一下「改了什么」（600 字以内）`,
+    '成人区条目要先看完并勾选成人投稿说明': msg`成人区的作品要先看完并勾选成人投稿说明`,
+    '条目或提交的情况刚刚变了，请重试': msg`作品或提交的情况刚刚变了：刷新一下再试`,
+    '找不到该更新提交': msg`找不到这份更新提交：刷新「我的发布」再试`,
+    '这份提交已经结束': msg`这份提交已经处理过了（采纳、婉拒、过时或撤回）：刷新看看`,
+    '理由不能超过 300 字': msg`理由最多 300 字`,
+    '只能设置自己的条目': msg`只能设置自己的作品`,
+    '投稿单里的更新提交编号无效': msg`采纳的更新提交和这个作品对不上：回「我的发布」重新点「采纳并发布」`,
+    '投稿单里的更新提交不是这个条目的': msg`采纳的更新提交和这个作品对不上：回「我的发布」重新点「采纳并发布」`,
+    '这份更新提交已经结束，不能再采纳': msg`这份更新提交已经结束（撤回或过时了），不能再采纳：照常发布就是作者自己的新版本`,
   }
 }
 
@@ -147,8 +167,13 @@ function backendError(status, body, { method, route } = {}) {
   if (code === 'muted' && typeof body?.until === 'string') words = msg`你被禁言到 ${new Date(body.until).toLocaleString()}，之前不能发评论`
   // 昵称 once in 30 days, and the 7 days after an account was deleted: how long to wait.
   if (code === 'name-cooldown') words = msg`昵称 30 天只能改一次：${Math.max(1, Math.ceil((Number(body?.retryAfter) || 0) / 86400))} 天后可以再改`
+  // 共同更新: the version up now (the update was made on an older), a version not above it, a day's updates used up.
+  if (code === 'stale' && typeof body?.version === 'string') words = msg`作者已经发布了 ${body.version.slice(0, 40)}：先更新到新版，在新版上重新改`
+  const lower = /^版本号要比现在的 (.{1,64}) 大$/.exec(said)
+  if (lower) words = msg`版本号要比现在的 ${lower[1]} 大`
+  if (code === 'daily-limit' && said.startsWith('每个账号每天最多提交')) words = msg`每个账号每天最多提交 ${Number(body?.limit) || 10} 份更新：明天再交`
   if (code === 'cooldown') words = msg`这个账号刚注销，${Math.max(1, Math.ceil((Number(body?.retryAfter) || 0) / 86400))} 天后才能重新注册`
-  if (code === 'daily-limit' || (code === 'rate' && method === 'POST' && route === '/submissions')) words = dailyLimitWords(body)
+  if ((code === 'daily-limit' && route !== '/proposals') || (code === 'rate' && method === 'POST' && route === '/submissions')) words = dailyLimitWords(body)
   return Object.assign(httpError(status >= 500 ? 502 : status, words), { code, retryAfter: body?.retryAfter, backend: true })
 }
 
@@ -334,6 +359,15 @@ export function createBackend({ root, addresses = () => BACKEND, proxy = () => n
     submissions: () => call('GET', '/submissions'),
     cancel: id => call('DELETE', `/submissions/${encodeURIComponent(id)}`),
     withdraw: (statement, signature) => call('POST', '/withdrawals', { body: { statement, signature } }),
+    // 共同更新 (plans/19 第五节): may I hand in an update to an item; hand one in; the lists; a file of one; 婉拒、撤回; an
+    // author's 接受更新提交 switch.
+    proposalRules: itemId => call('GET', `/items/${encodeURIComponent(itemId)}/proposal-rules`),
+    propose: body => call('POST', '/proposals', { body }),
+    proposals: () => call('GET', '/proposals'),
+    proposalFile: (id, name) => call('GET', `/proposals/${encodeURIComponent(id)}/files/${encodeURIComponent(name)}`, { binary: true }),
+    declineProposal: (id, reason) => call('POST', `/proposals/${encodeURIComponent(id)}/decline`, { body: reason ? { reason } : {} }),
+    withdrawProposal: id => call('DELETE', `/proposals/${encodeURIComponent(id)}`),
+    proposalsOpen: (itemId, open) => call('PUT', `/items/${encodeURIComponent(itemId)}/proposals`, { body: { open } }),
     appeal: body => call('POST', '/appeals', { body }),
     notices: () => call('GET', '/notices'),
     readNotices: ids => call('POST', '/notices/read', { body: ids === 'all' ? { all: true } : { ids } }),

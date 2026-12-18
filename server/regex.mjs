@@ -8,7 +8,8 @@
 // so the next turn writes the cache once more; display-only ones never do.
 import { randomUUID } from 'node:crypto'
 import { chatScriptList, normalizeScripts, setsOfCard, withoutMarks } from '../web/shared/regex.js'
-import { editsKey, isBuiltinPreset } from '../web/shared/basic.js'
+import { cleanBuiltinEdits, editsKey, isBuiltinPreset } from '../web/shared/basic.js'
+import { isCopyRecord } from './basic.mjs'
 import { httpError, newId } from './store.mjs'
 import { msg } from './i18n.mjs'
 
@@ -154,6 +155,19 @@ export function createRegex(store, { workshopPrints = async () => ({}), beforeDe
         }
       }
       const preset = await store.getPreset(key.slice(7))
+      // A built-in preset's 快照: the player's own are among its edits, as the settings keep the preset's.
+      if (isCopyRecord(preset)) {
+        const edits = cleanBuiltinEdits(preset.edits)
+        return {
+          key,
+          scripts: edits.regexScripts,
+          async save(scripts) {
+            preset.edits = { ...edits, regexScripts: keepMarks(edits.regexScripts, cleanScripts(scripts)) }
+            await store.savePreset(preset)
+            return preset.edits.regexScripts
+          },
+        }
+      }
       return {
         key,
         scripts: preset.regexScripts ?? [],

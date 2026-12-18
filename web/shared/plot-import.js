@@ -1,7 +1,7 @@
 // 导入 Twine / Ink 的结构 (plans/22 十三·2): a story written in Twine (Twee 3, or the HTML Twine 2 publishes) or Ink
 // taken as a plot: each passage or knot a scene, its links the ways on, one with none an ending. Only the shape and the
 // words: no code of theirs is run. Shared by the page (剧本 → 导入…) and the tests. No \p{} here (old WebViews).
-import { cleanPlot, MAX_EXITS, MAX_SCENES } from './plot.js'
+import { cleanPlot, MAX_EXITS, MAX_SCENES, MAX_VOLUMES } from './plot.js'
 
 const WHAT = 400
 
@@ -30,11 +30,12 @@ export function plotFromPassages(passages, { name = '', start = '' } = {}) {
   for (const passage of passages) if (passage.name && !byName.has(passage.name)) byName.set(passage.name, passage)
   const first = byName.has(start) ? start : passages[0]?.name
   if (!first) return null
-  // From the start, in the order the links are written: what can be reached, the first MAX_SCENES of it.
+  // From the start, in the order the links are written: what can be reached, as much as a plot holds. Past one
+  // volume's worth it is cut into volumes in that order (卷: MAX_SCENES each).
   const order = []
   const seen = new Set([first])
   const queue = [first]
-  while (queue.length && order.length < MAX_SCENES) {
+  while (queue.length && order.length < MAX_SCENES * MAX_VOLUMES) {
     const passage = byName.get(queue.shift())
     order.push(passage)
     for (const link of passage.links) {
@@ -45,7 +46,8 @@ export function plotFromPassages(passages, { name = '', start = '' } = {}) {
     }
   }
   const ids = new Map(order.map((passage, index) => [passage.name, `s${index + 1}`]))
-  const scenes = order.map(passage => {
+  const volumes = order.length > MAX_SCENES ? Array.from({ length: Math.ceil(order.length / MAX_SCENES) }, (_, index) => ({ id: `v${index + 1}`, name: `第 ${index + 1} 卷`, summary: '' })) : [] // i18n-ignore: the volume's name, as the model reads it
+  const scenes = order.map((passage, index) => {
     const links = []
     for (const link of passage.links) if (ids.has(link.to) && !links.some(item => item.to === link.to)) links.push(link)
     const exits = links.slice(0, MAX_EXITS).map(link => ({ to: ids.get(link.to), when: link.label && link.label !== link.to ? clip(link.label, 120) : '', hint: link.label && link.label !== link.to ? clip(link.label, 40) : '' }))
@@ -56,9 +58,10 @@ export function plotFromPassages(passages, { name = '', start = '' } = {}) {
       minTurns: 1,
       exits,
       ending: exits.length ? null : { kind: 'normal', text: '' },
+      ...(volumes.length ? { volume: volumes[Math.floor(index / MAX_SCENES)].id } : {}),
     }
   })
-  return cleanPlot({ name: clip(String(name || order[0].name), 40), scenes, start: 's1', source: 'imported' })
+  return cleanPlot({ name: clip(String(name || order[0].name), 40), scenes, start: 's1', source: 'imported', ...(volumes.length ? { volumes } : {}) })
 }
 
 /** [[文字->目标]], [[目标<-文字]], [[文字|目标]], [[目标]] in a Twine passage. */

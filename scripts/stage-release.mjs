@@ -1,6 +1,9 @@
 #!/usr/bin/env node
 // Build the Windows release folder (and zip) for other people:
 //   node scripts/stage-release.mjs [--out <dir>] [--node <node.exe>] [--exe <CicaTavern.exe>] [--zip] [--no-node] [--no-exe]
+//                                  [--beta] [--bundled <dir>]
+// --beta: a 内测包, apart from the released app (server/edition.mjs). --bundled: what it brings (server/bundled.mjs); the
+// examples stay out, so that is all there is.
 //
 // dist/CicaTavern-<version>-win-x64/
 //   CicaTavern.exe             start in the background and open the app window (launcher/, built
@@ -80,7 +83,8 @@ await cp(path.join(root, 'docs', 'help'), path.join(out, 'docs', 'help'), { recu
 await cp(path.join(root, 'docs', 'brand', 'banner.jpg'), path.join(out, 'docs', 'brand', 'banner.jpg'))
 // The README's pictures.
 if (existsSync(path.join(root, 'docs', 'screenshots'))) await cp(path.join(root, 'docs', 'screenshots'), path.join(out, 'docs', 'screenshots'), { recursive: true })
-await cp(path.join(root, 'examples'), path.join(out, 'examples'), { recursive: true })
+if (option('bundled')) await cp(path.resolve(option('bundled')), path.join(out, 'bundled'), { recursive: true })
+else await cp(path.join(root, 'examples'), path.join(out, 'examples'), { recursive: true })
 for (const file of BIN) await cp(path.join(root, 'bin', file), path.join(out, 'bin', file))
 for (const name of RUNTIME_MODULES) {
   await cp(path.join(root, 'node_modules', name), path.join(out, 'node_modules', name), { recursive: true })
@@ -89,7 +93,7 @@ await writeFile(
   path.join(out, 'package.json'),
   JSON.stringify({ name: release.appName.toLowerCase(), version: pkg.version, private: true, type: 'module', description: '用自己的模型 API 游玩 SillyTavern 角色卡' }, null, 2) + '\n',
 )
-await writeFile(path.join(out, 'edition.json'), JSON.stringify({ edition: 'release' }) + '\n')
+await writeFile(path.join(out, 'edition.json'), JSON.stringify({ edition: 'release', ...(args.includes('--beta') ? { beta: true } : {}) }) + '\n')
 // The private repository keeps the release README apart from its own; the public tree has it as README.md.
 const releaseReadme = path.join(root, 'docs', 'README-release.md')
 await cp(existsSync(releaseReadme) ? releaseReadme : path.join(root, 'README.md'), path.join(out, 'README.md'))

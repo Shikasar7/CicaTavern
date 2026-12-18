@@ -194,8 +194,9 @@ test('the page: frames off the screen wait as slots, kept messages, one drawing 
   assert.match(app, /function lockWhileWriting\(box\)/)
   // (The options under the latest reply are drawn anew each time: they may read it directly.)
   assert.doesNotMatch(app.slice(app.indexOf('function renderNode('), app.indexOf('// When each reply\'s 想起 line')), /el\('button', \{[^\n]*disabled: ui\.generating/)
-  // Its rules and the card's regex loaded before the chat is drawn, once.
-  assert.match(app, /await Promise\.all\(\[loadRules\(view\), loadCardDetail\(view\.cardId\), loadPresetDetail\(view\.presetId\)\]\)\s*\n\s*followServerTurn\(view\)\s*\n\s*markOpening\(view\)\s*\n\s*setChat\(view\)/)
+  // Navigation timing and drawing are exercised in navigation-consistency.test.mjs.
+  const prepare = app.slice(app.indexOf('async function prepareSelection('), app.indexOf('async function openCreatedChat('))
+  assert.match(prepare, /await Promise\.all\(\[[\s\S]*readRules\(view\)[\s\S]*loadCardDetail\(view.cardId[\s\S]*loadPresetDetail\(view.presetId[\s\S]*commitSelection\(/)
   // Told only to frames that have loaded.
   const compat = read('compat.js')
   assert.doesNotMatch(compat, /document\.querySelectorAll\('iframe\.card-frame'\)\) frame\.contentWindow/)

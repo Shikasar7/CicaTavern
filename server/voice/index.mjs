@@ -24,6 +24,7 @@ import { createGeminiSource } from './gemini.mjs'
 import { createOpenaiSource, instructionsFor } from './openai.mjs'
 import { createQwenSource } from './qwen.mjs'
 import { msg } from '../i18n.mjs'
+import { plainText } from '../../web/shared/voice-models.js'
 
 // Services whose key the tavern keeps (voice-keys.json); a provider's key stays in providers.json.
 export const KEYED = ['fish', 'minimax', 'moss']
@@ -58,6 +59,9 @@ function parseVoice(item, fish) {
     text = text.replace(/\S*fish\.audio\S*/i, '').replace(FISH_ID, '')
   } else {
     ;[, id, text] = /^(\S+)\s*(.*)$/s.exec(text)
+    // The name written first (温柔 coral): the ID is the last word then.
+    const last = /^(.*\S)\s+(\S+)$/s.exec(`${id} ${text}`)
+    if (!VOICE_ID.test(id) && last && VOICE_ID.test(last[2])) [, text, id] = last
   }
   if (!VOICE_ID.test(id)) throw httpError(400, msg`音色 ID「${id.slice(0, 60)}」不对：每行写一个音色，ID 在前，后面可以空一格写名字`)
   return { id, name: text.replace(/^[\s·|:：\-–—]+|[\s·|]+$/g, '').slice(0, 40) }
@@ -66,15 +70,22 @@ function parseVoice(item, fish) {
 /**
  * The voices listed for a source: [{ id, name }] from the settings form's
  * lines (`<id> <name>`, or ids separated by commas on one line) or a saved list.
+ * @param refused - (error) => void: a line that names no voice is told to it and left out; else it is thrown.
  */
-export function cleanVoiceList(input, { fish = false } = {}) {
+export function cleanVoiceList(input, { fish = false, refused = null } = {}) {
   const items = typeof input === 'string'
     ? input.split(/\r?\n/).flatMap(line => (BARE_IDS.test(line.trim()) ? line.split(/[,，]/) : [line]))
     : Array.isArray(input) ? input : []
   const seen = new Set()
   const out = []
   for (const item of items) {
-    const voice = parseVoice(item, fish)
+    let voice = null
+    try {
+      voice = parseVoice(item, fish)
+    } catch (error) {
+      if (!refused) throw error
+      refused(error)
+    }
     if (!voice || seen.has(voice.id)) continue
     seen.add(voice.id)
     out.push(voice)
@@ -84,7 +95,7 @@ export function cleanVoiceList(input, { fish = false } = {}) {
 
 /** A pasted key: printable, no spaces; a leading "Bearer " is dropped. */
 export function cleanVoiceKey(value) {
-  const key = String(value ?? '').trim().replace(/^Bearer\s+/i, '')
+  const key = plainText(value).replace(/^(?:authorization:\s*)?Bearer\s+/i, '')
   if (!/^[!-~]{8,4000}$/.test(key)) throw httpError(400, msg`密钥格式不对：只粘贴密钥本身，不要带空格或换行`)
   return key
 }
@@ -321,6 +332,13 @@ export function createVoices({ root, settings, providers, proxy = () => null, fe
     return { voices, found: account.size, added, changed: added > 0 || named.some((v, i) => v.name !== listed[i].name), full: added < extra.length }
   }
 
+  /** 获取 beside a source's model: the names its service lists for the key (`draft`: a typed one too), [] for none. */
+  async function speechModels({ source: sourceId, draft }, signal) {
+    const source = byId.get(sourceId)
+    if (!source?.models) throw httpError(400, msg`不认识的语音来源：${String(sourceId).slice(0, 40)}`)
+    return { models: await source.models({ ...(await context(draft)), signal }) }
+  }
+
   /** Every source with its voices, for 配图与朗读; each says how long a piece it takes (chunkMax). */
   async function list() {
     const ctx = await context()
@@ -362,5 +380,5 @@ export function createVoices({ root, settings, providers, proxy = () => null, fe
     return { voices: external.voices.map(name => ({ name })), cloud_voices: [...external.cloud, ...cloud], current: { voice: external.current }, via: 'agent-tavern' }
   }
 
-  return { list, personaList, speak, preview, accountVoices, keyStatus, setKey, ttsKeyStatus: bridge.ttsKeyStatus, setTtsKey: bridge.setTtsKey }
+  return { list, personaList, speak, preview, accountVoices, speechModels, keyStatus, setKey, ttsKeyStatus: bridge.ttsKeyStatus, setTtsKey: bridge.setTtsKey }
 }

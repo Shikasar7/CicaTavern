@@ -10,7 +10,7 @@ import { httpError } from './store.mjs'
 import { msg } from './i18n.mjs'
 
 // Enough for a large cast and creatures with a picture for every form (a form takes the picture of the entry named like it).
-export const ROSTER_MAX = 48
+export const ROSTER_MAX = 96
 const KINDS = ['girl', 'boy', 'other']
 const ID = /^[a-z0-9]{6,16}$/
 // At most this many [Name] lines are used; more people go unnamed into the scene.
@@ -369,12 +369,15 @@ export function withSomeone(prompt, roster, userName, cardName = '', passage = '
 
 const LOOKS = /外貌|长相|相貌|容貌|样貌|外形|身材|身高|发|眸|眼|瞳|肤|穿|衣|裙|袍|衫|鞋|饰|appearance|hair|eyes/g
 
-/** The card and its lore, character entries first, within a budget. */
-export function draftMaterial(card, books = [], budget = 30000) {
-  const entries = [...(card.book?.entries ?? []), ...books.flatMap(book => book?.entries ?? [])]
+function rankedEntries(card, books) {
+  return [...(card.book?.entries ?? []), ...books.flatMap(book => book?.entries ?? [])]
     .filter(e => e && e.enabled !== false && typeof e.content === 'string' && e.content.trim())
     .map(e => ({ title: String(e.comment || (e.keys ?? []).join('/') || '').slice(0, 60), content: e.content, score: (e.content.match(LOOKS) ?? []).length / Math.sqrt(e.content.length + 1) }))
     .sort((a, b) => b.score - a.score)
+}
+
+export function draftMaterial(card, books = [], budget = 30000) {
+  const entries = rankedEntries(card, books)
   const parts = [
     card.description ? `<description>\n${card.description.slice(0, 6000)}\n</description>` : '',
     card.personality ? `<personality>\n${card.personality.slice(0, 2000)}\n</personality>` : '',
@@ -390,11 +393,119 @@ export function draftMaterial(card, books = [], budget = 30000) {
   return parts.join('\n\n')
 }
 
-export function rosterDraftRequest(material) {
+// Only roster drafting may make multiple calls. Keep single-shot consumers
+// (plots, places, wardrobe and avatar) on their original input budgets.
+const BATCH_SIZE = 30000
+const MATERIAL_LIMIT = 120000
+const MAX_BATCHES = 6
+const PROFILES_PER_BATCH = 16
+// An entry that describes somebody's looks, so one person towards a batch's PROFILES_PER_BATCH. Words of looks
+// only: LOOKS' single characters (发, 眼, 衣, 穿…) are in nearly every entry of lore (发现, 眼前, 穿过), and counting
+// those as people cut a worldbook of places and rules into 16 entries a request.
+const PROFILE = /外貌|长相|相貌|容貌|样貌|外形|身材|身高|头发|发色|发型|[长短卷直黑白金银红蓝紫粉棕灰绿青橙褐]发|马尾|眼睛|眼眸|瞳|眸|肤色|皮肤|appearance|hair|eyes/i
+
+export function rosterBatches(card, books = []) {
+  const batches = []
+  let batch = '', used = 0, people = 0
+  const flush = () => {
+    if (batch) batches.push(batch)
+    batch = ''
+    people = 0
+  }
+  function* sources() {
+    for (const field of ['description', 'personality', 'scenario']) {
+      if (card[field]) yield [field, '', card[field]]
+    }
+    for (const { title, content } of rankedEntries(card, books)) {
+      yield ['entry', ' title="' + title.replace(/"/g, "'") + '"', content]
+    }
+  }
+  for (const [tag, attr, content] of sources()) {
+    const open = '<' + tag + attr + '>\n', close = '\n</' + tag + '>'
+    const overhead = open.length + close.length + 2
+    let offset = 0
+    while (offset < content.length) {
+      let room = BATCH_SIZE - batch.length - overhead
+      const left = content.length - offset
+      // Prefer an intact entry over using the last few characters of a batch.
+      if (people >= PROFILES_PER_BATCH || (batch && left > room && (left + overhead <= BATCH_SIZE || room < 1500))) {
+        flush()
+        room = BATCH_SIZE - overhead
+      }
+      if (used >= MATERIAL_LIMIT || batches.length >= MAX_BATCHES) {
+        flush()
+        return { batches, truncated: true }
+      }
+      let end = offset + Math.min(room, MATERIAL_LIMIT - used, left)
+      let cut = false
+      const part = content.slice(offset, end)
+      // Numbered profile headings, including Markdown escaped by an editor.
+      const headings = [...part.matchAll(/^[ \t]*\\?#{1,6}[ \t]*\d{1,4}[.、:： \t]+/gm)]
+      if (people + headings.length > PROFILES_PER_BATCH) {
+        end = offset + headings[PROFILES_PER_BATCH - people].index
+        cut = true
+      } else if (end < content.length && end - offset === room) {
+        const boundary = headings.at(-1)?.index || part.lastIndexOf('\n\n')
+        const split = boundary > 0 ? boundary : part.lastIndexOf('\n')
+        if (split > room / 3 || (headings.at(-1)?.index > 0 && split > 500)) end = offset + split
+        cut = true
+      }
+      if (end < content.length && /[\uD800-\uDBFF]/.test(content[end - 1])) end--
+      if (end === offset && !cut) {
+        flush()
+        return { batches, truncated: true }
+      }
+      if (end > offset) {
+        batch += (batch ? '\n\n' : '') + open + content.slice(offset, end) + close
+        used += end - offset
+        people += headings.length || (tag === 'entry' && PROFILE.test(part) ? 1 : 0)
+        offset = end
+      }
+      if (cut) flush()
+    }
+  }
+  flush()
+  return { batches: batches.length ? batches : [''], truncated: false }
+}
+
+export function mergeDrafts(groups) {
+  // The same person when the names are the same, or one's name is among the other's aliases. An alias in common is
+  // not enough: two people can both be called 姐姐.
+  const roster = [], named = new Map(), called = new Map()
+  let player, truncated = false
+  for (const entry of groups.flat()) {
+    const [name, ...aliases] = [entry.name, ...entry.aliases.split(/[,，、/|]+/)].map(s => s.trim().toLowerCase())
+    let match = (entry.player && player) || named.get(name) || called.get(name) || aliases.map(key => key && named.get(key)).find(Boolean)
+    if (!match) {
+      if (roster.length >= ROSTER_MAX) {
+        truncated = true
+        continue
+      }
+      match = { ...entry }
+      roster.push(match)
+    } else {
+      for (const field of ['looks', 'outfit', 'wardrobe']) {
+        if (!match[field]?.length && entry[field]?.length) match[field] = entry[field]
+      }
+      if (entry.player && match.name === '主角') match.name = entry.name
+      match.player ||= entry.player
+      match.aliases = [...new Set([...match.aliases.split(/[,，、/|]+/), entry.name, ...entry.aliases.split(/[,，、/|]+/)]
+        .map(s => s.trim()).filter(s => s && s !== match.name && s !== '主角'))].join(', ').slice(0, 120)
+    }
+    if (match.player) player = match
+    for (const key of [name, match.name.trim().toLowerCase()]) if (key && !named.has(key)) named.set(key, match)
+    for (const key of aliases) if (key && !called.has(key)) called.set(key, match)
+  }
+  return { roster, truncated }
+}
+
+export function rosterDraftRequest(material, batchIndex = null) {
   const task = [
     'TASK: list the recurring characters of this story who could appear in pictures, for an anime image generator.',
-    'Include the player character ({{user}}, the role the player plays) as one entry with "player": true; name it as the story does, or 主角 if it never says.',
-    'Leave out characters with no defined look who only pass by. At most 12 entries.',
+    batchIndex > 0 ? 'This is a later section. Include the player only if explicitly described here. Return [] if nobody is described.' :
+      'Include the player character ({{user}}, the role the player plays) as one entry with "player": true; name it as the story does, or 主角 if it never says.',
+    batchIndex === null ? 'Leave out characters with no defined look who only pass by. At most 12 entries.' :
+      'Include EVERY named character with a defined appearance, including all numbered profiles and supporting roles. One entry per person, not per language or alias. Keep tags concise.',
     'Reply with a JSON array only, no other text:',
     '[{"name": "Chinese name as in the story", "aliases": "other names, comma-separated", "kind": "girl" | "boy" | "other", "player": false,',
     '  "looks": "8-20 English booru tags for what never changes: apparent age, hair colour and style, eye colour, build, skin, distinctive marks",',
@@ -405,7 +516,7 @@ export function rosterDraftRequest(material) {
   return {
     system: 'You extract character appearance sheets for an image generator. You reply with JSON only.',
     messages: [{ role: 'user', content: `${material}\n\n${task}` }],
-    maxTokens: 4000,
+    maxTokens: batchIndex === null ? 4000 : 8192,
   }
 }
 

@@ -12,7 +12,9 @@ import { createStore } from '../server/store.mjs'
 import { audioOf, audioType, cloudError, createCloudSource, listAccountVoices, requestSpec, unpack, wavFromPcm } from '../server/voice/cloud.mjs'
 import { cleanVoiceList, createVoices, prepareText } from '../server/voice/index.mjs'
 import { defaultVoices, speechRequest, takesInstructions } from '../server/voice/openai.mjs'
-import { dashscopeBase, isDashscope, qwenSpeechRequest } from '../server/voice/qwen.mjs'
+import { dashscopeBase, isDashscope, qwenDefaultVoices, qwenSpeechPath, qwenSpeechRequest } from '../server/voice/qwen.mjs'
+import { geminiSpeechPart } from '../server/voice/gemini.mjs'
+import { FISH_MODELS, isSpeechModel, MINIMAX_MODELS, MOSS_MODELS, QWEN_TTS_MODELS } from '../web/shared/voice-models.js'
 
 const MP3 = Buffer.concat([Buffer.from('ID3'), Buffer.from([4, 0, 0, 0, 0, 0, 0]), Buffer.alloc(32, 0x55)])
 const WAV = Buffer.concat([Buffer.from('RIFF'), Buffer.alloc(4), Buffer.from('WAVE'), Buffer.alloc(32)])
@@ -80,6 +82,10 @@ async function fakeVoices(t) {
       if (json.voice_id === 'gone') return send(404, { error: { code: 'voice_not_found', message: 'voice not found' } })
       return send(200, MP3, 'audio/mpeg')
     }
+    if (req.url === '/moss/v1/models') {
+      if (req.headers.authorization !== `Bearer ${MOSS_KEY}`) return send(401, { error: { code: 'invalid_api_key', message: 'bad key' } })
+      return send(200, { object: 'list', data: ['moss-tts-9.0-pro', 'moss-transcribe-diarize-pro', 'moss-vl-1.0'].map(id => ({ id, object: 'model' })) })
+    }
     if (req.url.startsWith('/moss/v1/audio/voices?')) {
       if (req.headers.authorization !== `Bearer ${MOSS_KEY}`) return send(401, { error: { code: 'invalid_api_key', message: 'bad key' } })
       const after = Number(new URL(req.url, 'http://fake').searchParams.get('after') ?? 0)
@@ -126,7 +132,7 @@ test('voice helpers: request formats, decoding, voice lists, emotion handling', 
   assert.equal(fish.url, 'https://api.fish.audio/v1/tts')
   assert.deepEqual(fish.headers, { authorization: 'Bearer k-123', model: 'drama-3' })
   assert.deepEqual(fish.body, { text: '[害羞地] 你来啦。', reference_id: FISH_VOICE, format: 'mp3', mp3_bitrate: 128, latency: 'normal' })
-  assert.throws(() => requestSpec({ service: 'fish', key: 'k', model: 's9', voice: 'x' }, '你好'), /Fish 不认模型/)
+  assert.throws(() => requestSpec({ service: 'fish', key: 'k', model: 'speech-2.8-hd', voice: 'x' }, '你好'), /Fish 不认模型/)
   assert.throws(() => requestSpec({ service: 'fish', key: '', model: 'drama-3', voice: 'x' }, '你好'), /还没填密钥/)
   // MiniMax: the site picks the host; hex audio comes back in JSON.
   const minimax = requestSpec({ service: 'minimax', key: 'k', model: 'speech-2.8-hd', voice: 'female-shaonv', region: 'intl' }, '你好')
@@ -170,8 +176,21 @@ test('voice helpers: request formats, decoding, voice lists, emotion handling', 
   assert.deepEqual(cleanVoiceList('FunAudioLLM/CosyVoice2-0.5B:anna 沉稳女声，旁白用'), [{ id: 'FunAudioLLM/CosyVoice2-0.5B:anna', name: '沉稳女声，旁白用' }])
   assert.deepEqual(cleanVoiceList([{ id: 'female-yujie', name: '御姐' }]), [{ id: 'female-yujie', name: '御姐' }])
   assert.throws(() => cleanVoiceList('坏<id> 名字'), /音色 ID/)
-  assert.throws(() => cleanMedia({ fishModel: 's9-pro' }), /Fish 模型/)
+  assert.throws(() => cleanMedia({ fishModel: 'gpt-4o' }), /Fish 模型/)
   assert.throws(() => cleanMedia({ minimaxModel: 'gpt-4o' }), /MiniMax 模型/)
+  // A model not listed yet is typed; one copied from a page as it is shown there is taken too.
+  assert.equal(cleanMedia({ fishModel: 's4-pro' }).fishModel, 's4-pro')
+  assert.equal(cleanMedia({ mossModel: ' “MOSS-TTS-2.0-Flash-Preview”' }).mossModel, 'moss-tts-2.0-flash-preview')
+  assert.equal(cleanMedia({ minimaxModel: '' }).minimaxModel, 'speech-2.8-hd')
+  // Google turned the preview ones off: saved settings move to the model in their place.
+  // Google's deprecations page, 2026-12-18: all three end that day; settings read back (as saved) move too.
+  for (const gone of ['gemini-2.5-flash-preview-tts', 'gemini-2.5-pro-preview-tts', 'gemini-3.1-flash-tts-preview']) {
+    assert.equal(cleanMedia({}, { geminiTtsModel: gone }).geminiTtsModel, 'gemini-3.8-flash-tts', gone)
+    assert.equal(cleanMedia({ geminiTtsModel: `models/${gone}` }).geminiTtsModel, 'gemini-3.8-flash-tts', gone)
+  }
+  assert.equal(cleanMedia({ geminiTtsModel: 'gemini-3.8-flash-lite-tts' }).geminiTtsModel, 'gemini-3.8-flash-lite-tts', 'a current one is kept')
+  // The name written before the ID.
+  assert.deepEqual(cleanVoiceList('周周 abc-123'), [{ id: 'abc-123', name: '周周' }])
   assert.equal(cleanMedia({ ttsModel: '  ' }).ttsModel, 'gpt-4o-mini-tts')
   assert.equal(cleanMedia({ minimaxRegion: 'intl' }).minimaxRegion, 'intl')
 
@@ -292,7 +311,7 @@ test('Fish and MiniMax: keys kept server-side, tags only for Fish, hex decoded, 
   assert.deepEqual([fish.mime, fish.buffer], ['audio/mpeg', MP3])
   const [fishCall] = calls('/fish/v1/tts')
   assert.equal(fishCall.headers.authorization, `Bearer ${FISH_KEY}`)
-  assert.equal(fishCall.headers.model, 'drama-3')
+  assert.equal(fishCall.headers.model, 's3-pro', 'the default: Fish’s own recommended model')
   assert.deepEqual(fishCall.json, { text: '[害羞地小声] 你来啦。', reference_id: FISH_VOICE, format: 'mp3', mp3_bitrate: 128, latency: 'normal' })
   // Another Fish model is another voice.
   await media.speak({ text: '[害羞地小声] 你来啦。', voice: `fish:${FISH_VOICE}` })
@@ -329,7 +348,7 @@ test('Fish and MiniMax: keys kept server-side, tags only for Fish, hex decoded, 
   await saveMedia(store, { fishModel: 'drama-3' })
   const broke = await media.speak({ text: '没钱也想听', voice: `fish:${FISH_VOICE}` }).catch(error => error)
   assert.equal(broke.status, 502)
-  assert.equal(broke.message, 'Fish Audio 余额不足（HTTP 402）：drama-3 按用量计费。去 fish.audio 充值，或在「配图与朗读 → 朗读来源 → Fish Audio」把模型换成 s2.1-pro-free（免费）。')
+  assert.equal(broke.message, 'Fish Audio 余额不足（HTTP 402）：drama-3 按用量计费。去 fish.audio 充值，或在「配图与朗读 → 朗读来源 → Fish Audio」把模型换成 s3-pro-free（免费）。')
   await saveMedia(store, { fishModel: 's2.1-pro-free' })
   assert.equal((await media.speak({ text: '没钱也想听', voice: `fish:${FISH_VOICE}` })).mime, 'audio/mpeg')
   fake.fishBroke = false
@@ -676,6 +695,26 @@ test('默认对白音色 is asked about once per source, and not with one chosen
   assert.deepEqual(sourcesToAsk(sources, null), [])
 })
 
+test('the models offered are ones each service is asked for, in the way that model is asked', async t => {
+  for (const [service, models] of [['fish', FISH_MODELS], ['minimax', MINIMAX_MODELS], ['moss', MOSS_MODELS], ['qwen', QWEN_TTS_MODELS]]) assert.deepEqual(models.filter(id => !isSpeechModel(service, id)), [], service)
+  // Qwen3-TTS: an address and a body of its own; CosyVoice as Qwen-Audio, the instruction only where it is taken.
+  assert.equal(qwenSpeechPath('qwen3-tts-flash'), '/services/aigc/multimodal-generation/generation')
+  assert.deepEqual(qwenSpeechRequest({ model: 'qwen3-tts-flash', voice: 'Cherry', text: '你好', instructions: '开心' }), { model: 'qwen3-tts-flash', input: { text: '你好', voice: 'Cherry' } })
+  assert.equal(qwenSpeechPath('cosyvoice-v3-flash'), '/services/audio/tts/SpeechSynthesizer')
+  assert.equal(qwenSpeechRequest({ model: 'cosyvoice-v3-flash', voice: 'longanyang', text: '你好', instructions: '开心' }).input.instruction, undefined)
+  assert.equal(qwenSpeechRequest({ model: 'cosyvoice-v3.5-plus', voice: 'mine', text: '你好', instructions: '开心' }).input.instruction, '开心')
+  assert.equal(qwenDefaultVoices('qwen3-tts-flash')[0].id, 'Cherry')
+  assert.deepEqual(qwenDefaultVoices('cosyvoice-v3.5-flash'), [], 'it has no system voices')
+  // Gemini 3.8 may read a direction in the text out loud: it goes beside the words.
+  assert.deepEqual(geminiSpeechPart('[害羞地] 你来啦。'), { text: '你来啦。', speechMetadata: { style: '害羞' } })
+  assert.deepEqual(geminiSpeechPart('你来啦。'), { text: '你来啦。' })
+  // 获取: the speech models among what the key may use.
+  const { media } = await setup(t)
+  await assert.rejects(media.speechModels({ source: 'moss' }), /还没填密钥/)
+  assert.deepEqual(await media.speechModels({ source: 'moss', keys: { moss: MOSS_KEY } }), { models: ['moss-tts-9.0-pro'] })
+  await assert.rejects(media.speechModels({ source: 'fish' }), /不认识的语音来源/)
+})
+
 test('通义千问: DashScope\'s own API beside the compatible address, the provider\'s key, emotions as the instruction, the linked audio fetched', async t => {
   assert.equal(dashscopeBase({ baseURL: 'https://dashscope.aliyuncs.com/compatible-mode/v1' }), 'https://dashscope.aliyuncs.com/api/v1')
   assert.equal(dashscopeBase({ baseURL: 'https://dashscope-intl.aliyuncs.com/compatible-mode/v1/' }), 'https://dashscope-intl.aliyuncs.com/api/v1')
@@ -683,7 +722,7 @@ test('通义千问: DashScope\'s own API beside the compatible address, the prov
   assert.equal(isDashscope({ api: 'openai-completions', baseURL: 'https://dashscope.aliyuncs.com/compatible-mode/v1' }), true)
   assert.equal(isDashscope({ api: 'openai-completions', baseURL: 'https://api.siliconflow.cn/v1' }), false)
   assert.deepEqual(qwenSpeechRequest({ model: 'qwen-audio-3.1-tts-plus', voice: 'longanhuan_v3.1', text: '你好', instructions: '' }), { model: 'qwen-audio-3.1-tts-plus', input: { text: '你好', voice: 'longanhuan_v3.1', format: 'mp3' } })
-  assert.equal(qwenSpeechRequest({ model: 'm', voice: 'v', text: 't', instructions: 'x'.repeat(300) }).input.instruction.length, 100)
+  assert.equal(qwenSpeechRequest({ model: 'qwen-audio-3.1-tts-flash', voice: 'v', text: 't', instructions: 'x'.repeat(300) }).input.instruction.length, 100)
   assert.throws(() => cleanMedia({ qwenTtsModel: 'speech-2.8-hd' }), /通义千问朗读模型/)
   assert.equal(cleanMedia({ qwenTtsModel: '' }).qwenTtsModel, 'qwen-audio-3.1-tts-plus')
   assert.deepEqual(cleanMedia({ qwenTtsVoices: 'longxiaochun_v3.1 小春' }).qwenTtsVoices, [{ id: 'longxiaochun_v3.1', name: '小春' }])

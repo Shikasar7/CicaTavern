@@ -3,6 +3,7 @@
 import { createTag } from '../../web/shared/i18n.js'
 
 export const msg = createTag(null)
+export const pageMsg = msg
 export const localize = text => text
 export const currentLanguage = () => 'zh'
 export const withLanguage = (_lang, fn) => fn()

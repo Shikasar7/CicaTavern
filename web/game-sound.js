@@ -410,11 +410,12 @@ export function createSound() {
     for (const layer of LAYERS) layers[layer].gain.setTargetAtTime(layerLevel(prefs, layer, reading), ctx.currentTime, FADE / 3)
   }
 
-  function play(name) {
+  /** @param rate - how much higher (over 1) or lower a recording is played: a run of the same one climbs. */
+  function play(name, rate = 1) {
     if (!layerLevel(prefs, 'effects') || !start()) return
     const at = ctx.currentTime + 0.01
     const parts = RECIPES[name] ? layersFor(name, ready(), lastPlayed) : []
-    if (parts.length) playLayers(ctx, effectsIn, at, parts, buffers)
+    if (parts.length) playLayers(ctx, effectsIn, at, rate === 1 ? parts : parts.map(part => ({ ...part, rate: (part.rate ?? 1) * rate })), buffers)
     else EFFECTS[SYNTH_FALLBACK[name] ?? name]?.(ctx, effectsIn, at)
     if (DUCKS[name]) duck(DUCKS[name])
   }

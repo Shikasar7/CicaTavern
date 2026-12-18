@@ -114,6 +114,10 @@ export function createGallery(store, { scenes, media, cgs = null, rulebooks = nu
         if (!FILE.test(scene?.file ?? '')) continue
         items.push({ id: `scene:${card.id}:${scene.file}`, kind: 'scene', cardId: card.id, sceneId: String(scene.id ?? ''), cardName: card.name, chatId: '', chatTitle: '', name: String(scene.name ?? ''), src: `/api/scenes/${card.id}/${scene.file}`, prompt: String(scene.prompt ?? ''), at: String(scene.updatedAt ?? scene.at ?? '') })
       }
+      // 自选背景 (scenes.mjs): the picture the player picked for the card, a background like the others.
+      if (FILE.test(placeList?.own?.file ?? '')) {
+        items.push({ id: `scene:${card.id}:${placeList.own.file}`, kind: 'scene', own: true, cardId: card.id, sceneId: '', cardName: card.name, chatId: '', chatTitle: '', name: msg`自选背景`, src: `/api/scenes/${card.id}/${placeList.own.file}`, prompt: '', at: placeList.own.at })
+      }
       if (!cast) continue
       const names = new Map((card.media?.roster ?? []).map(entry => [entry.id, entry.name]))
       for (const [entryId, picture] of Object.entries(cast.sprites ?? {})) {
@@ -215,7 +219,8 @@ export function createGallery(store, { scenes, media, cgs = null, rulebooks = nu
         continue
       }
       try {
-        if (item.kind === 'scene') await scenes.remove(item.cardId, item.sceneId)
+        if (item.own) await scenes.clearOwn(item.cardId)
+        else if (item.kind === 'scene') await scenes.remove(item.cardId, item.sceneId)
         else if (item.kind === 'cg') await cgs.removePicture(item.cardId, item.groupId, file)
         // The foe stays in the bestiary, its looks and moves with it: only the picture goes.
         else if (item.kind === 'foe') await rulebooks.setFoePicture(item.cardId, item.name, null)

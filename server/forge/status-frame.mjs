@@ -99,10 +99,16 @@ function frameParts() {
   if (from < 0 || to < from) throw new Error('status frame: web/style.css has no status bar rules where they were')
   // The bar's rules, and those of what drifts over it (动效) with the moves they name.
   const kept = line => line.startsWith('.status-') || line.startsWith('.drift') || /^@keyframes (?:status|drift)-/.test(line) || /^@media \(prefers-reduced-motion: reduce\) \{ \.(?:status-|drift)/.test(line)
-  const styles = css.slice(from, to + 1).filter(kept).join('\n')
+  // 四时's rules stand further down, after the palettes they take (.sim-look); 红线 and 挂旗 in a part of their own.
+  const styles = [...css.slice(from, to + 1).filter(kept), ...css.filter(line => line.startsWith('.status-bar.theme-seasons'))].join('\n')
+  const laid = css.findIndex(line => line.startsWith('/* 红线 and 挂旗'))
+  const palettes = css.findIndex(line => line.startsWith('.sim-look {'))
+  if (laid < 0 || palettes < 0) throw new Error('status frame: web/style.css has no rules for 红线 or 四时 where they were')
+  const marks = css.slice(laid, css.indexOf('', laid)).filter(line => line.startsWith('.status-')).join('\n')
+  const seasons = [...css.slice(palettes, css.indexOf('}', palettes) + 1), ...css.filter(line => line.startsWith('.sim-look[data-look'))].join('\n')
   // What drifts, by itself: the 开场页's page has it too (cover-frame.mjs).
   const drift = css.slice(from, to + 1).filter(line => line.startsWith('.drift') || /^@keyframes drift-/.test(line) || line.startsWith('@media (prefers-reduced-motion: reduce) { .drift')).join('\n')
-  parts = { script, said, styles, drift }
+  parts = { script, said, styles, drift, marks, seasons }
   return parts
 }
 
@@ -147,7 +153,7 @@ export function themeRules(theme) {
  * @param load - the code that finds the message's variables and calls draw(stat) (status.mjs BAR_LOAD).
  */
 export function skinnedFrame(spec, { english: inEnglish = false, load }) {
-  const { script, said, styles } = frameParts()
+  const { script, said, styles, marks, seasons } = frameParts()
   const scope = spec.skin ? skinClass(spec.skin.css) : ''
   // The rules stay out of the layout the script reads: they are in the styles, scoped as the page scopes them.
   const { skin, ...layout } = spec
@@ -168,7 +174,7 @@ export function skinnedFrame(spec, { english: inEnglish = false, load }) {
   // The look's rules are cleaned of anything that is not a rule; a tag's end in a string would still close the sheet.
   // Of the themes' rules only the bar's own go: each theme's are many and long (文艺杂志 draws its ornaments in them).
   const themed = styles.split('\n').filter(line => !/\.theme-[a-z]/.test(line) || (spec.theme && line.includes(`.theme-${spec.theme}`))).join('\n')
-  const style = [FRAME_VARS, themed, '.status-bar{margin:8px 0}', skin ? scopedSkinCss(skin.css, scope, Boolean(skin.base)) : ''].join('\n').replace(/<\/(?=style)/gi, '<\\/')
+  const style = [FRAME_VARS, spec.theme === 'seasons' ? seasons : '', themed, spec.fields.some(field => field.show === 'bonds' || field.show === 'flags') ? marks : '', '.status-bar{margin:8px 0}', skin ? scopedSkinCss(skin.css, scope, Boolean(skin.base)) : ''].join('\n').replace(/<\/(?=style)/gi, '<\\/')
   // What would end the script or the code block the page sits in, or what SillyTavern reads as a macro.
   if (/\{\{|<\/script|```/i.test(code) || /\{\{|```/.test(style)) throw new Error('status frame: the page holds what SillyTavern would read as its own')
   return { style, script: code }

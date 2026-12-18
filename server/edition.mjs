@@ -7,7 +7,8 @@
 //             and no local helpers assumed.
 //   android:  the CicaTavern phone app's embedded Node (android/): providers only,
 //             loopback only.
-// A packaged build names its edition in edition.json at the package root.
+// A packaged build names its edition in edition.json at the package root; `beta: true` there makes it a 内测包, which
+// keeps its data, its port and (the phone's) its app id apart from the released one, and looks for no updates.
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -29,6 +30,7 @@ const EDITIONS = {
   release: { subscription: false, lan: true, dshImport: false, xiaoya: false, proxy: true, defaultProxy: 'none', appName: 'CicaTavern', dataDir: '.cicatavern', port: 8790, updates: 'zip', privacyNotice: true, codexDrawing: true, files: 'any' },
   android: { subscription: false, lan: false, dshImport: false, xiaoya: false, proxy: false, defaultProxy: 'none', appName: 'CicaTavern', dataDir: '.cicatavern', port: 0, updates: 'apk', privacyNotice: true, codexDrawing: false, files: '' },
 }
+const BETA = { release: { dataDir: '.cicatavern-beta', port: 8793, updates: null }, android: { updates: null } }
 // The name this edition had before there were several.
 const ALIASES = { desktop: 'personal' }
 
@@ -39,19 +41,24 @@ export function editionName(value) {
 }
 
 /** { edition, subscription, lan, dshImport, xiaoya, proxy, defaultProxy, appName, dataDir, port, updates, privacyNotice } */
-export function featuresOf(edition) {
+export function featuresOf(edition, { beta = isBeta } = {}) {
   const name = editionName(edition)
-  return { edition: name, ...EDITIONS[name] }
+  return { edition: name, ...EDITIONS[name], ...(beta ? BETA[name] : {}) }
 }
+
+function packaged(root) {
+  try {
+    return JSON.parse(readFileSync(path.join(root, 'edition.json'), 'utf8')) ?? {}
+  } catch {
+    return {}
+  }
+}
+const isBeta = packaged(APP_ROOT).beta === true
 
 /** The edition a packaged build was made for (edition.json), or undefined. */
 export function packagedEdition(root = APP_ROOT) {
-  try {
-    const value = JSON.parse(readFileSync(path.join(root, 'edition.json'), 'utf8')).edition
-    return typeof value === 'string' ? value : undefined
-  } catch {
-    return undefined
-  }
+  const value = packaged(root).edition
+  return typeof value === 'string' ? value : undefined
 }
 
 /** The app version from package.json. */

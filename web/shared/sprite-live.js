@@ -261,6 +261,25 @@ export function springTo(state, target, dt, stiffness = 7, damping = 1) {
   return { x: state.x + vx * step, y: state.y + vy * step, vx, vy }
 }
 
+/** How long the head stays on a mouse that has stopped, and how long it takes to lose it (ms). */
+export const LOOK_HOLD = 2500
+export const LOOK_FADE = 2500
+
+/**
+ * How much the mouse holds someone's look, 0–1: all while it moves, less and less once it stops. Nothing for a move
+ * made before their picture `born` (a new one does not whip round to where the click was), nor one outside the place
+ * they answer to (`inside`).
+ */
+export function lookPull({ at = 0, born = 0, now = 0, inside = true } = {}) {
+  if (!at || at <= born || !inside) return 0
+  return 1 - Math.min(1, Math.max(0, (now - at - LOOK_HOLD) / LOOK_FADE))
+}
+
+/** That pull taken up and let go gently, `dt` seconds on: a head turns to the mouse, it is not thrown at it. */
+export function easePull(value, wanted, dt) {
+  return value + (wanted - value) * (1 - Math.exp(-Math.max(0, dt) / (wanted > value ? 0.45 : 0.7)))
+}
+
 // ─── Reading a picture ───────────────────────────────────────────────
 
 /**
@@ -300,6 +319,10 @@ export function bodyRows(alpha, width, height) {
       break
     }
   }
+  // Hair loose about the head passes for shoulders: where the figure narrows below that (a neck) and then goes wider
+  // than the head was, the shoulders are there.
+  const neck = neckOf(counts, top + Math.round(tall * 0.08), top + Math.round(tall * 0.42))
+  if (neck > shoulder) shoulder = neck
   const at = y => y / height
   const shoulderAt = Math.min(top + tall * 0.34, Math.max(top + tall * 0.1, shoulder < 0 ? top + tall * 0.22 : shoulder))
   const waistAt = Math.min(top + tall * 0.66, shoulderAt + (shoulderAt - top) * 1.25 + tall * 0.06)
@@ -320,6 +343,48 @@ export function bodyRows(alpha, width, height) {
     headX: headN ? headSum / headN / width : axis,
     headY: at(top + (shoulderAt - top) * 0.42),
     headR: at((shoulderAt - top) * 0.5),
+  }
+}
+
+/** The row the shoulders begin at below a neck between two rows (the narrowest one after the widest), or -1. */
+function neckOf(counts, from, to) {
+  let widest = from
+  for (let y = from; y < to; y++) {
+    if (counts[y] > counts[widest]) {
+      // Wider than ever after a narrowing: that was the neck.
+      let thin = widest
+      for (let i = widest; i < y; i++) if (counts[i] < counts[thin]) thin = i
+      if (y - widest > 2 && counts[thin] < counts[widest] * 0.8) return y
+      widest = y
+    }
+  }
+  return -1
+}
+
+/**
+ * The body again, by the eyes when the stage found them (eyeBand): the outline alone takes loose hair, a hat or wide
+ * sleeves beside the head for the shoulders, and the chest would then breathe across the face. A drawn face goes by
+ * the distance between its eyes: the chin a little over one below them, the shoulders about two, the waist some five.
+ * With one eye found (a face turned away), the face is as long below the eye as the head above it.
+ * @param aspect - the picture's width over its height
+ */
+export function bodyByEyes(body, eyes, aspect) {
+  if (!eyes) return body
+  const middle = box => ({ x: (box.x0 + box.x1) / 2, y: (box.y0 + box.y1) / 2 })
+  const all = middle(eyes)
+  const [one, two] = (eyes.eyes ?? []).map(middle)
+  const apart = two ? Math.hypot((two.x - one.x) * aspect, two.y - one.y) : 0
+  const known = apart > 0.015 && apart < 0.3
+  const unit = known ? apart : Math.max(0.02, (all.y - body.top) / 1.5)
+  const y = known ? (one.y + two.y) / 2 : all.y
+  const shoulder = Math.min(0.8, y + unit * 1.9)
+  return {
+    ...body,
+    shoulder,
+    waist: Math.max(shoulder + 0.08, Math.min(0.94, shoulder + unit * 3.4)),
+    headX: all.x,
+    headY: y - unit * 0.1,
+    headR: unit * 1.35,
   }
 }
 

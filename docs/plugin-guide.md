@@ -1,0 +1,799 @@
+# CicaTavern 插件开发指南
+
+这份文档写给 AI 编程助手，也写给自己动手的作者。照着写，插件能装上、能过审，按钮和面板都能出来。
+
+内容照 2026-12 的代码写。代码在哪一处决定了某条规矩，文中会写出文件名，有疑问以代码为准。给玩家看的说明在 `docs/help/features.md` 的插件一节。样板、打包和检查命令、分批存储的完整接口在[创作者工具包](https://github.com/CicaTavern-Workshop/creator-kit)（[国内镜像](https://cnb.cool/cicatavern/workshop/creator-kit)）。
+
+---
+
+## 0. 先记住这几条
+
+1. 插件是一个 JSON 文件，`format` 必须是 `"cicatavern-plugin"`。
+2. 插件 = 一到几段酒馆助手脚本，外加可选的右栏面板和设置页。
+3. **按钮写进脚本设置的 `button.buttons`**。代码里 `replaceScriptButtons([{ name: '…' }])` 这样直接写出名字的，也会读出来；名字放在变量里或拼出来的读不到（详见第 3 节）。
+4. 文件里**没有**声明能力的字段。程序读你的代码，认出用了哪些函数，就算声明了哪些。认不出来的调用，运行时会被拦下。
+5. 联网只能连代码里**写出完整地址**的主机，比如 `https://api.example.com/...`。
+6. 不要从网上加载代码。官方工坊不收。
+7. 装上后先关着。玩家看过它能做什么，在 设置 → 更多 → 插件（从工坊装的，也可以在 工坊 → 已安装）里自己打开。没经过官方审核的标「未审核」，打开前多问一句。
+8. 用到「自己发送」「调用模型」「联网」「改写请求和回复」的，投稿时每项要写一句理由。
+9. 要在发给模型之前改请求、在回复存下之前改回复、或者回复断掉时补救，用服务器沙盒里的 `CicaTavern.transport.register`（第 4.4 节），只有插件能用。
+
+---
+
+## 1. 插件文件
+
+### 1.1 整体结构
+
+```text
+{
+  "format": "cicatavern-plugin",   必填，写错就不认
+  "version": 1,                    写 1（现在不检查，导出时总是写 1）
+  "name": "记分板",                插件名
+  "about": "一段说明",             给玩家看的介绍
+  "release": {                     可选，见下
+    "id": "jifenban", "version": "1.0.0", "changes": "这一版改了什么"
+  },
+  "scripts": [ … ],                酒馆助手脚本，见 1.2
+  "pages": {                       可选，见 1.3
+    "panel":    { "title": "…", "html": "…" },
+    "settings": { "title": "…", "html": "…" }
+  }
+}
+```
+
+`scripts` 和 `pages` 至少要有一样。都没有，文件会被拒。
+
+`release` 是发布信息，可以不写：`id` 是投稿时的条目名（不带作者短名），`version` 是作品的版本（上面的 `version` 是格式版本，一直写 1），`changes` 最多 600 字。应用靠 `id` 认出装着的旧版（改了名字也认得），发布更新时预填版本和改了什么。它不当作身份：替换前照样会问。写错的一项会忽略并提醒。
+
+文件顶层的其他字段（比如设计稿里的 `uses`、`hosts`、`why`，或者顶层的 `data`）**都不读**。能力由程序从代码里认（第 2 节），理由在投稿时填（第 8 节），脚本自己的初始数据写在每段脚本的 `data` 里。
+
+### 1.2 `scripts` 里的每一项
+
+和酒馆助手（Tavern Helper）导出的脚本一样：
+
+| 字段 | 说明 |
+| --- | --- |
+| `type` | 写 `"script"`。 |
+| `id` | 随便一个字符串，最多 80 字。 |
+| `name` | 脚本名。装上后变成「插件名/脚本名」。 |
+| `content` | 脚本代码，必须是字符串。没有 `content` 的项直接跳过。 |
+| `enabled` | 写 `true`。装上时一律改成关，跟着插件的总开关走。 |
+| `button` | `{ "enabled": true, "buttons": [{ "name": "按钮名", "visible": true }] }`。按钮就写在这里。 |
+| `info` | 作者说明，最多 4000 字。 |
+| `data` | 这段脚本自己的初始变量，`getVariables({ type: 'script' })` 从这里开始。 |
+
+旧版酒馆助手把按钮写在脚本旁边的 `buttons` 数组里，也认，但新写的请用 `button.buttons`。
+
+### 1.3 `pages`
+
+只认两个键：
+
+- `panel`：右栏里的一块面板。
+- `settings`：设置 → 更多 → 插件 里这个插件的设置页。
+
+每个都是 `{ "title": "…", "html": "…" }`。`html` 是一整页 HTML，可以带 `<style>` 和 `<script>`。其他键名不认。
+
+### 1.4 上限，和会被拒的情况
+
+照 `server/plugins.mjs`（`PLUGIN_LIMITS`）、`server/preset-scripts.mjs` 的 `keptScripts` 和 `server/http.mjs`。字数按 JavaScript 的 `length` 算：
+
+| 项目 | 上限 / 规则 | 超了会怎样 |
+| --- | --- | --- |
+| 插件名 `name` | 40 字。连续空白并成一个空格。`/`、`\` 换成 `-`。 | 截断、替换。空的叫「插件」。和已装的插件或玩家自己的全局脚本重名时，自动加 ` (2)`。从文件装的像是已有插件的新版时，会先问替换还是另装一份（见 7.1）。 |
+| 说明 `about` | 1000 字 | 截断 |
+| 脚本数 | 一个插件最多 20 段 | 整个文件拒收（400） |
+| 脚本代码总长 | 所有脚本加起来 8,000,000 字 | 整个文件拒收（400） |
+| 脚本名 | 40 字，不能有 `/` | 截断、替换。空的叫「脚本1」「脚本2」…… |
+| 装上后的全名「插件名/脚本名」 | 60 字 | 按钮条和脚本说明里截到 60 字。插件名和脚本名合起来控制在 60 字以内 |
+| `info` | 4000 字 | 截断 |
+| 每段脚本的按钮 | 设置里最多 20 个；按钮名最多 40 字；**按钮条上每段脚本最多显示 6 个** | 名字超过 40 字的截到 40 字；多的按钮不显示 |
+| 脚本 `data` | 转成 JSON 后 200,000 字 | 整个丢掉 |
+| 页面 `html` | 每页 2,000,000 字 | 整个文件拒收（400）。空的页面跳过 |
+| 页面 `title` | 30 字 | 截断 |
+| 已装插件数 | 30 个 | 拒绝安装（409）：先卸载几个 |
+| 全局脚本总数 | 玩家自己的加上所有插件的，一共 40 段 | 拒绝安装（400），写明超出几个 |
+| 上传文件 | 请求体 40 MB | 拒绝（413） |
+
+面板或设置页超过 500,000 字、脚本超过 10 段的插件，3.1.0 和更早的版本装不全。用量超过旧版上限，或者接近现在的上限时，安装前会列出各项用量再问一句。
+
+整个文件被拒（400）的情况：
+
+- 不是 JSON：「读不懂这个 JSON 文件。」
+- 不是对象，或者 `format` 不是 `cicatavern-plugin`：「这不是 CicaTavern 的插件文件」。
+- 超过上表里写着「整个文件拒收」的任何一项：写明哪一项超了多少。
+- `scripts` 不是数组：「scripts 必须是数组」。
+- 跳过不合格的脚本和页面以后，一个都不剩：「这不是 CicaTavern 的插件文件」。
+
+### 1.5 装进去以后
+
+- 脚本进「全局脚本」列表（设置 → 写作 → 酒馆助手脚本），名字是「插件名/脚本名」，带插件编号。在那里只能看，不能单独开关和删除，跟着插件走。插件的开关在 设置 → 更多 → 插件；从工坊装的，工坊 → 已安装 里那一行也有开关，两处是同一份状态。
+- 插件记录（开关、能力、地址、来源、是否审核过）放在全局脚本的列表里，页面另存一个文件。都进备份。
+- 插件的所有框架（脚本、面板、设置页）都以同一个身份 `plugin:插件编号` 问权限、存东西。编号是安装时定的，和名字无关：替换旧版时编号不变，改了名字，权限和存的数据也都在；「另装一份」是新编号，从头开始。
+
+---
+
+## 2. 能力（uses）
+
+### 2.1 能力是读出来的，不是写出来的
+
+程序用 `server/workshop/scan.mjs` 的 `scanPieces` 读插件的全部脚本和页面，按函数名认能力；再加上：带 `panel` 页就有「右栏面板」，带 `settings` 页就有「设置页」，脚本设置里有可见按钮就有「加按钮」（`server/plugins.mjs` 的 `scanPlugin`）。
+
+从工坊装的，取「源里写的」和「应用自己读出来的」两者的并集，源不能少报。
+
+运行时查能力和扫描用的是同一组表：`web/shared/th-api.js` 的 `frameNeed`（框架的请求）、`SLASH_NEEDS` / `SLASH_SENDS` / `SLASH_INPUT`（斜杠命令）、`sandboxNeed`（服务器沙盒的请求），有测试把每个函数、每条命令都跑一遍和扫描对照。所以**运行时会查的，扫描都认得**。前提是代码里用原名直接调用。下面这种写法扫描看不见，运行时照样要查，结果就是被拦：
+
+```text
+globalThis['inject' + 'Prompts']([...])   ✗ 扫描看不见，调用时报「没有声明」
+injectPrompts([...])                      ✓
+```
+
+反过来，扫描是照字面找的，**注释和字符串里的字也算**：注释里写了 `fetch(`，就会多列一项「连接网络」；自己的函数叫 `generate`，就会多列「自己调用模型」。装上后对一对，多出来的去代码里（包括注释）找。
+
+### 2.2 能力清单
+
+照 `server/workshop/scan.mjs` 的 `SIGNS`、`SLASHES`：
+
+| 代号 | 玩家看到的说法 | 程序认的函数和写法 | 程序认的斜杠命令 | 没声明时 |
+| --- | --- | --- | --- | --- |
+| `vars` | 读写这段故事的状态数值 | `getVariables` `replaceVariables` `insertOrAssignVariables` `insertVariables` `updateVariablesWith` `deleteVariable` `getAllVariables` `Mvu.` `chatMetadata` | `/setvar` `/getvar` `/addvar` `/incvar` `/decvar` `/flushvar`，和对应的全局变量命令 `/setglobalvar` 等 | 页面上：改对话变量、全局变量被拦。服务器上：改的变量不保存。 |
+| `messages` | 读和修改最近的几条消息 | `getChatMessages` `setChatMessage` `setChatMessages` `createChatMessages` `deleteChatMessages` `rotateChatMessages` `refreshOneMessage` `formatAsDisplayedMessage` `getLastMessageId` | `/message` `/messages` `/sendas` `/cut` `/del` `/hide` `/unhide` `/hideold` | 改消息、改开场被拦 |
+| `book` | 修改这段故事用的设定和正则 | `getLorebook…` `setLorebook…` `createLorebook…` `replaceLorebook…` `updateLorebook…` `deleteLorebook…`；`getWorldbook…` `createWorldbook…` `createOrReplaceWorldbook…` `replaceWorldbook…` `updateWorldbook…` `deleteWorldbook…`；`getCharWorldbookNames` `rebindCharWorldbooks`；`getTavernRegexes` `replaceTavernRegexes` `updateTavernRegexesWith` `formatAsTavernRegexedString` | `/createentry` `/getentryfield` `/findentry` `/setentryfield` | 读写设定、正则被拦 |
+| `inject` | 给模型加额外的指示 | `injectPrompts` `uninjectPrompts` `setExtensionPrompt` | `/inject` | 被拦 |
+| `audio` | 播放声音 | `new Audio` `<audio>` `AudioContext`、`CicaTavern.voice.speak` / `.stop`；`playAudio` `pauseAudio` `replaceAudioList` `appendAudioList` `setAudioSettings` `getAudioList` `getAudioSettings` `getCurrentAudio` `audioPlay` `audioImport` `audioSelect` `audioEnable` | `/audio…` | 被拦 |
+| `buttons` | 在输入框上方加按钮 | 设置里的 `button.buttons`；代码里 `replaceScriptButtons` `appendInexistentScriptButtons` `getScriptButtons` `getButtonEvent` `eventOnButton` `updateScriptButtonsWith` | `/qr…` | 按钮条上不显示这个插件的按钮 |
+| `send` | 自己替你发送消息 | `SillyTavern.sendMessage` `SillyTavern.generate`、带 `refresh` 的 `sendMessage(…)` / `createChatMessages(…)`、`#send_but`（酒馆的发送按钮） | `/send` `/sys` `/swipe` `/trigger` `/regenerate` `/continue` | 被拦 |
+| `model` | 自己调用模型（每次都计费） | `generate(` `generateRaw(` `generateText(` `SillyTavern.generateQuietPrompt(` | `/gen` `/genraw` | 被拦 |
+| `net` | 连接网络 | `fetch(` `XMLHttpRequest` `new WebSocket` `new EventSource` `$.ajax` `$.get` `$.post` `$.getJSON` `axios` `sendBeacon` | | 经 CicaTavern 转发被拦；浏览器直连本来就只能连声明过的主机 |
+| `transport` | 改写发给模型的请求和收到的回复 | 脚本里调用 `CicaTavern.transport.register(`（完整名字；`CicaTavern?.transport?.register?.(`、`CicaTavern['transport'].register(`、`CicaTavern?.['transport']?.['register']?.(`、模板字符串 `${…}` 里的也认）。注释、字符串、正则字面量里的，叫 `transport` 的普通变量都不算；只有插件的脚本算，卡和预设里一样的代码不算 | | 钩子不调用（第 4.4 节） |
+| `system` | 读剧情存档和记忆簿 | 代码里 `CicaTavern.context`、`CicaTavern.memory`、`CicaTavern.vn`、`CicaTavern.voice.onSpeak`（3.2.0 起；只有插件的算） | | 读接口被拒、通知收不到 |
+| `remote` | 从网上加载代码运行 | `<script src="https://…">`、`import('https://…')`、`$.getScript('https://…')` 加载的不是常见库，或者 `eval(await fetch(...))` | | 官方工坊直接退回 |
+| `panel` | 在右栏放一块面板 | 带 `pages.panel`，或代码里 `CicaTavern.panel` | | 没有面板 |
+| `settings` | 在 设置 → 更多 → 插件 里放自己的设置页 | 带 `pages.settings`，或代码里 `CicaTavern.settingsPage` | | 没有设置页 |
+
+斜杠命令写在 `triggerSlash('…')` 的开头、管道 `|` 后面、换行后面，都认得。
+
+容易弄错的几条：
+
+- `/sendas` 是替角色加一条消息，不开始新的一轮：算 `messages`，**不算** `send`。`/hideold` 也算 `messages`。
+- 往输入框里写东西（`/setinput`、`/narrator`，或者用 jQuery 改酒馆的输入框 `#send_textarea`）：输入框里的内容会作为玩家的话发出去，所以要 `messages` 或 `send` 之一。代码里已经有 `send` 的写法就不再加；否则扫描记成 `messages`。
+- 点酒馆的发送按钮 `#send_but` 算 `send`。
+- `getVariables({ type: 'script' })` 读写的是脚本自己的变量，运行时不查；但扫描只看函数名，插件照样会显示 `vars`。
+
+另外两条：
+
+- **常见库按库名认，不按网站认**（`server/workshop/scan.mjs` 的 `PLAIN_LOAD`）：地址里有 jquery、lodash、vue、chart.js、three 这类库名的，或者是 `.css`，才算常见库。放在 jsdelivr、unpkg 这些网站上的**自己的代码**，照样算 `remote`。
+- **联网地址**：代码里 `http(s)://`、`ws(s)://` 开头的地址，主机名记下来，就是插件「会连接」的名单（`hostsIn`）。规则：
+  - 只认带域名后缀的主机名（`api.example.com`）和 IP 地址。`localhost` 这种不带点的名字不记。
+  - 常用库的网站（`cdn.jsdelivr.net`、`unpkg.com`、`cdnjs.cloudflare.com`、`code.jquery.com`、`fonts.googleapis.com` 等）不记。
+  - 名单只记主机，不记端口。插件的框架只能连应用自己、这些库的网站和名单里的主机（内容安全策略，`web/render.js` 的 `framePolicy`），而且只放行默认端口：`https://api.example.com:8443/…` 这种带别的端口的地址会被浏览器拦下。
+  - 地址要拼出来的，先在代码里把完整地址写成一个常量。
+- **卡自己的功能**插件一律不能用：随身册（`CicaTavern.openSlab`）、切磋（`CicaTavern.spar`）、群像切换（`CicaTavern.switchHero`）、改预设。调用会报「没有声明『卡自己的功能』」。
+
+读写**插件自己的**东西不会被拦：`localStorage`、`getVariables({ type: 'script' })`、弹提示（`toastr`）、读对话。
+
+### 2.3 被拦下时会发生什么
+
+- 页面上：调用抛出错误「插件「X」没有声明「Y」，没有执行」。同一个插件、同一种能力，第一次被拦时还会弹一次提示，并记进 设置 → 更多 → 错误日志（`web/app.js` 的 `pluginNeeds`）。
+- 服务器沙盒里：调用抛出错误，记进错误日志；没声明 `vars` 时，脚本改的变量不保存（`server/card-scripts.mjs` 的 `mayDo`）。
+
+### 2.4 玩家可以在「权限…」里改的三项
+
+设置 → 更多 → 插件 → 这个插件的「权限…」。答案按插件编号记，页面和服务器两边共用。页面框架里，这三项第一次用到时问玩家一次；**服务器沙盒里不问**，没被允许就直接拒绝（`server/card-scripts.mjs` 的 `hostLaterCall`）：
+
+| 项 | 什么时候问 | 说明 |
+| --- | --- | --- |
+| 自己发送 | 插件不是在玩家刚点过它之后，就要把输入框里的内容发出去 | 玩家刚在插件的框架里点过一下，算玩家自己发的，不问。两次发送至少隔 3 秒。 |
+| 调用模型 | 页面框架里第一次调 `generate` / `generateRaw` | 页面上同一时间只能跑一个，每分钟最多 10 次（所有卡、预设、脚本和插件合起来算），正在写回复时不能调。服务器沙盒里的脚本不问玩家：要先在「权限…」里允许「调用模型」，否则调用报错，记进错误日志。允许以后，服务器沙盒里每个插件每分钟最多 6 次、每个事件最多 3 次。 |
+| 经 CicaTavern 联网 | 浏览器直接连不上（多半是对方不允许网页直接调用）时 | 改由应用替它连。只能连名单里的主机。GET/HEAD 会自动重发；其他请求这一次不重发，玩家要再点一次。 |
+
+从工坊更新到一个能做更多事的新版本时，先问玩家，并把这三项的答案清掉、重新问。
+
+`transport`（改写请求和回复）不在「权限…」里：它的回答记在运行酒馆的那台电脑或手机的数据目录里（多端同步不带，连到同一台酒馆的页面共用），每台酒馆在第一次发送前问一次，在插件那一行的「改写请求和回复」里改。回答对的是插件当时的样子（安装时间、能做的事、能连的地址）：新版本能做的事变多、重新安装、被多端同步删掉又带回来，都会清掉重新问。
+
+---
+
+## 3. 按钮
+
+### 3.1 规则
+
+- **按钮写进脚本设置的 `button.buttons`。** 这种写法以前能用，以后也能用。
+- 代码里 `replaceScriptButtons([...])`、`appendInexistentScriptButtons([...])` 调用里**直接写出来的**按钮名，也会读出来，和设置里写的一样上按钮条（`server/helper-scripts.mjs` 的 `codeButtons`）。前面带不带脚本 id 都行。
+- `button.enabled` 写成 `false`，这段脚本的按钮都不显示。
+- 这是从代码文字里读的，不是运行时：这两个函数跑起来什么也不做（`web/compat.js` 里是空函数）。所以下面这些读不到：名字放在变量里、运行时拼出来的；写在注释或字符串里的调用；`visible: false` 的；代码 400,000 字以后的。运行时改名、增删按钮也不生效。这些情况把按钮写进设置。
+- **按钮名照原样保留**（`web/shared/th-api.js` 的 `buttonName`、`buttonLabel`）：两个空格、长名字都不改，按下去发出的就是原名，所以 `getButtonEvent('…')` 里照抄原名就行。按钮上显示的是整理过的名字（连续空白并成一个，去掉控制文字方向的字符），最多 30 字，超了显示省略号；完整的名字在鼠标悬停的提示里。原名超过 40 字会被截到 40 字，按下去用的也是截过的名字，所以名字别超过 40 字。
+- 代码用 `eventOn(getButtonEvent('按钮名'), fn)` 或 `eventOnButton('按钮名', fn)` 听按钮。这里 `getButtonEvent` 直接返回按钮名本身，两种写法等价，在酒馆助手里也能用。
+
+### 3.2 最小例子
+
+一段脚本，一个按钮，按一下弹个提示：
+
+```text
+"scripts": [{
+  "type": "script",
+  "id": "hello",
+  "name": "打招呼",
+  "enabled": true,
+  "content": "eventOn(getButtonEvent('你好'), () => toastr.info('你好！'))\n",
+  "button": { "enabled": true, "buttons": [{ "name": "你好", "visible": true }] },
+  "data": {}
+}]
+```
+
+完整可装的例子见第 9 节「记分板」。
+
+### 3.3 按钮什么时候出现
+
+全部满足才出现：
+
+1. 插件开着，没有被锁。
+2. 有对话开着。
+3. 插件有 `buttons` 能力（设置里写了可见按钮就自动有）。
+4. 这段脚本在页面上跑，或者在服务器沙盒里跑（两种都有按钮，见第 4 节）。
+5. 是这段脚本前 6 个可见按钮之一。6 个的上限是设置里的和代码里读出来的加在一起算，设置里的排前面，同名的只算一次。
+
+### 3.4 按下去以后
+
+- 页面脚本：脚本的框架在打开对话约 0.8 秒后建好。按钮把事件发进这个框架，你的 `eventOn` 收到。
+- 脚本往自己的页面上画了东西（往 `document.body` 里加内容），会显示成窗口：按钮刚按过就是大窗口，否则缩成右下角的小窗。什么都不画就不显示窗口。
+- 服务器沙盒脚本：按钮是服务器上的一个事件，名字就是按钮名。
+
+---
+
+## 4. 脚本跑在哪
+
+### 4.1 两个地方
+
+程序按代码决定（`server/helper-scripts.mjs` 的 `runsOnServer`）：
+
+| | 服务器沙盒 | 页面框架 |
+| --- | --- | --- |
+| 什么脚本 | 听 MVU 事件（`Mvu.events…`、`mag_variable_update_ended` 等），而且不碰页面（不用 `document.`、`window.parent`、`$('…')` 之类） | 其他所有脚本 |
+| 什么时候跑 | 每轮变量更新时，跟着事件跑 | 打开对话时启动，对话开着就一直在；切换对话会重建 |
+| 环境 | QuickJS 沙盒，内存 256 MB，空闲 5 分钟关掉 | 沙盒框架（没有同源权限），插件的每段脚本各一个，代码当 `<script type="module">` 运行 |
+| 代码大小 | 所有服务器脚本合计 4,000,000 字 | 每段 8,000,000 字 |
+| 适合做 | 跟着变量自动算东西 | 按钮、界面、联网、和玩家互动 |
+
+没有对话开着时，脚本都不跑。设置页例外：它不依赖对话。
+
+启动顺序和酒馆一样：全局脚本（包括插件的）先，然后预设的，最后卡的。
+
+### 4.2 页面框架里的环境
+
+- 有酒馆助手 4.x 的大部分函数、`SillyTavern`、`TavernHelper`、`Mvu`、`toastr`、`tavern_events`。jQuery、lodash 等常用库按需从 CDN 加载。
+- `localStorage`、`sessionStorage` 是替身：`localStorage` 按插件存在应用的数据文件夹里（不在浏览器里），`sessionStorage` 不保存。`document.cookie` 永远是空的。
+- 酒馆自己的页面（`#chat`、`.mes`、菜单、扩展面板）不存在，找这些元素的代码不起作用。
+- `getScriptId()`、`getScriptName()` 返回这段脚本自己的编号和名字；在面板和设置页里是空字符串。`getScriptButtons()` 返回空数组。
+
+### 4.3 不能用的酒馆助手函数
+
+这些函数在对应的地方没有，调用会报错或者不存在（`web/shared/th-api.js` 的 `MISSING`，有测试核对）。
+
+**页面框架里没有的：**
+
+`getChatHistoryBrief` `getChatHistoryDetail` `createCharacter` `createOrReplaceCharacter` `replaceCharacter` `updateCharacterWith` `deleteCharacter` `rotateChatMessages` `formatAsDisplayedMessage` `retrieveDisplayedMessage` `refreshOneMessage` `isAdmin` `getExtensionType` `getExtensionInstallationInfo` `installExtension` `uninstallExtension` `reinstallExtension` `updateExtension` `importRawCharacter` `importRawChat` `importRawPreset` `importRawWorldbook` `importRawTavernRegex` `getLorebookSettings` `setLorebookSettings` `setCurrentCharLorebooks` `deleteLorebook` `setChatLorebook` `getOrCreateChatLorebook` `createPersona` `createOrReplacePersona` `replacePersona` `updatePersonaWith` `deletePersona` `loadPreset` `createPreset` `createOrReplacePreset` `deletePreset` `renamePreset` `getTavernHelperVersion` `getFrontendVersion` `getTavernVersion` `updateTavernHelper` `updateFrontendVersion` `rebindGlobalWorldbooks` `rebindCharWorldbooks` `getOrCreateChatWorldbook` `deleteWorldbook`
+
+**服务器沙盒里没有的：**
+
+`getChatHistoryBrief` `getChatHistoryDetail` `createCharacter` `createOrReplaceCharacter` `replaceCharacter` `updateCharacterWith` `deleteCharacter` `retrieveDisplayedMessage` `isAdmin` `getExtensionType` `getExtensionInstallationInfo` `installExtension` `uninstallExtension` `reinstallExtension` `updateExtension` `importRawCharacter` `importRawChat` `importRawPreset` `importRawWorldbook` `importRawTavernRegex` `getLorebookSettings` `setLorebookSettings` `setCurrentCharLorebooks` `deleteLorebook` `setChatLorebook` `getOrCreateChatLorebook` `createPersona` `createOrReplacePersona` `replacePersona` `updatePersonaWith` `deletePersona` `getPresetNames` `getLoadedPresetName` `loadPreset` `getPreset` `createPreset` `createOrReplacePreset` `replacePreset` `updatePresetWith` `setPreset` `deletePreset` `renamePreset` `getAllEnabledScriptButtons` `getScriptTrees` `getFrontendVersion` `getTavernVersion` `updateTavernHelper` `updateFrontendVersion` `rebindGlobalWorldbooks` `rebindCharWorldbooks` `rebindChatWorldbook` `getOrCreateChatWorldbook` `deleteWorldbook`
+
+服务器沙盒里另外还没有页面：不能碰 DOM；`fetch` 直接拒绝，不能联网。
+
+### 4.4 请求钩子：`CicaTavern.transport.register`
+
+调用了 `CicaTavern.transport.register(...)` 的插件脚本，程序把它分到单独的一类（`server/helper-scripts.mjs` 的 `registersTransport`，kind `transport`），只在服务器上这个插件自己的 QuickJS 沙盒里跑（`server/transport.mjs`），不在页面上跑，也不跟 MVU 事件跑。按钮、面板放在别的脚本里，一个插件可以两种都有。
+
+```js
+CicaTavern.transport.register({
+  priority: 100,                 // 小的先跑，默认 100；一样的按安装顺序
+  beforeRequest(ctx) { /* 返回要改的部分，或 null */ },
+  afterResponse(ctx) { /* 返回新的正文字符串，或 null */ },
+  onInterrupted(ctx) { /* 返回 { action: 'none' | 'continue' | 'retry' } */ },
+})
+```
+
+沙盒里只有 `register`、`console`（什么都不打印）和 `ctx` 上的两个只读函数：`ctx.getStorage(key)` 读这个插件 `localStorage` 的当前快照（面板、设置页存的设置），`ctx.getChatStorage(key)` 读这段对话的分批存储，没有就是 `null`。每轮开始时读一次，面板改了设置，下一轮就读到。碰不到 Key、地址、请求头、代理、文件，不能联网，不能 `import`。
+
+沙盒按对话分开：同一段对话里连着几轮，脚本里自己的变量还在；换到别的对话，脚本重新加载，变量从头开始。要跨对话记东西，用面板或设置页存进 `localStorage`，钩子里用 `ctx.getStorage` 读。
+
+**什么时候跑：** 只在故事的每一轮（发出、继续生成、自动续写、断流补救的续写和重发）。压缩、长期记忆整理、帮手调用、插件自己的 `generate` 不调。只适用于能发消息列表的接口（OpenAI 兼容、Anthropic、Gemini 原生接口这类供应商）。
+
+**时限：** 每个钩子每次最多 1500 毫秒，一轮里所有插件的钩子合计最多 3000 毫秒，到点强行打断。脚本加载（第一次用、换对话、代码改了的时候跑一遍顶层代码）也算在这 3000 毫秒里，每段脚本最多 1500 毫秒；时间不够没加载上的，下一轮再加载。顶层只放 `register`，别在那里做重活。抛错、超时、返回的格式不对，这一次就跳过这个插件，用它之前那一份接着走，记进错误日志。
+
+**`beforeRequest(ctx)`：**
+
+- 输入：`{ meta, system, messages, options }`。`meta` 是 `{ chatId, turnKind: 'story' | 'continue', attempt, providerApi, modelId, stream, hasExternalTools, isContinue, rescueContext }`；`messages` 是 `{ role, content }`（`role` 有 `system`、`user`、`assistant`、`tool`；带工具时 assistant 有 `calls: [{ id, name, input }]`，tool 有 `results: [{ id, text, ok? }]`）；`options` 是 `{ stream, maxTokens, thinkingOff, effort }`。
+- 返回（都可选，不给的不变）：`{ system, messages, tools, toolChoice, options: { stream, thinkingOff, effort }, streamReplaceRules, preserveTags }`。`options` 只认这三个，值不对就忽略，供应商不支持的照样不发。`toolChoice` 是 `'auto'`、`'none'`、`'required'` 或 `{ name }`。
+- 应用工具（直连对话的文件工具）的结果，插件看到的是占位「（应用工具的结果，插件看不到）」，模型照样收到真实结果；带工具调用的 assistant 消息里插件看不到模型的签名和缓存标记。
+- 返回的 `messages` 要过检查：角色合法；普通消息要有 `content`（带 `calls` 的 assistant 可以没有）；内容是字符串，或者内容片段：`text` 片段随便加，别的类型（图片之类）只能是应用原来给的那些；`tool` 消息的 `results` 要对应前面某条消息的 `calls`；总长不超过原来的 2 倍加 200,000 字。不合格就当这个插件没改。
+- 原样留下的消息（和收到时一模一样，顺序不变）照应用原来的那条发出，带着签名、调用 ID、缓存标记；改过的消息里没改的工具调用也拿回自己的签名，占位的结果换回真实结果。插件自己写不出这些字段。
+- 这一轮有应用自带的工具循环（直连对话的文件工具、联网搜索、应用帮助）时，插件的 `tools` 不用，记一笔。模型拒绝插件的工具时，不带工具重发一次（不会因此把这个模型记成不支持工具）。
+- 多个插件依次传：上一个的结果是下一个的输入。`tools` 合在一起，`toolChoice` 取最后一个，`streamReplaceRules` 按顺序接起来。
+- **只改这一次发出去的那一份**，不写回聊天记录。「重新生成」时钩子再跑一遍，结果可能不同：要稳定，结果就只由输入决定。
+- 改了 `system` 或历史，提示词缓存会用不上，更贵。这一轮的错误日志会写「系统提示 / 历史被插件改过」。
+
+**`streamReplaceRules`：** `[[from, to], …]`，只做字面替换（不是正则），每个位置最长的 `from` 先。流式时跨分片切开的 `from` 也照样换（末尾留最长 `from` 减 1 个字等下一片）。`preserveTags: ['UpdateVariable', 'script', 'style']` 这些标签里面不换（从 `<名字` 到对应的 `</名字`，不分大小写；里面又开了保护标签的，要等它们先闭合；没闭合就一直保护到结尾；`<名字 … />` 自闭合的只保护它自己）。规则不会跨过保护标签的开头去换。上限：1000 条，`from` 128 字、`to` 1024 字，合计 200,000 字，标签 50 个、每个 40 字以内、只能是字母数字下划线连字符；空的 `from` 丢掉，同一个 `from` 以后一条为准，超了截掉并记一笔。替换后的回复超过原文 4 倍（开头另有 4096 字余量）或 100 万字时，这一条回复不替换，显示和存下的都是模型原文，错误日志记一笔。屏幕上显示的和存下的正文用同一套实现处理（`server/stream-replace.mjs`）；供应商最后存下的和流式发来的不一样时（比如 Anthropic 联网时删掉搜索前的几句），页面按存下的那份重新显示。直连对话里应用的文件工具调用只从模型原文里认，替换出来的「调用」不会执行。
+
+**`afterResponse(ctx)`：** 整轮写完（自动续写、补救也拼完）、存进对话之前。输入 `{ meta, text, calls, reasoning, stopReason }`：`text` 是要存下的整段正文，继续生成时前面原有的那段也在里面（`meta.isContinue` 为 `true`）；`calls` 是最后一段请求里插件工具的调用。返回新的整段正文字符串，或者 `null` 保持原样。多个插件依次处理。改过的正文就是存下的，回复写完时页面刷新成它。
+
+**插件自己的工具：** 这一轮用的是插件给的 `tools`、模型只回了调用没写正文时，不报错，也不进应用的工具循环（应用不会去执行），把 `calls` 交给 `afterResponse`。有插件返回了非空的正文，就当这一轮的回复照常显示、存下；都没给，报「模型只返回了工具调用，插件没有给出正文」。
+
+**`onInterrupted(ctx)`：**
+
+- 什么时候调：`dropped`（流断了、没说结束）、`halfway`（说结束了但停在半句）、`empty`（空回复）、`error`（连接断开、超时、5xx）。
+- 不调：模型的内容审查拦下的（`filtered`：结束原因或报错里是 SAFETY、PROHIBITED_CONTENT、RECITATION、content_filter、refusal 这些，空回复、写了一半、报错都一样）；400、401、403 和别的请求错误；玩家点了停止；写到输出上限的（照旧走自动续写）；这一轮用工具或查资料做过事的。
+- 输入：`{ meta, kind, stopReason, partialText, errorType, errorMessage, providerStatus }`。出错时 `errorType` 是 `empty`（空回复）、`timeout`（上游太久没回应）、`server`（供应商 5xx）、`network`（连接断开或别的上游错误）之一，`errorMessage` 是应用自己写的一句说明，`providerStatus` 是供应商的状态码；供应商的原始报错不给插件（里面可能有地址、请求头和 Key），只记在本机的错误日志里。没出错（`dropped`、`halfway`）时这三项是 `null`、空字符串、`null`。
+- 返回：`{ action: 'none' }` 照旧；`{ action: 'continue', nudge?, rescueContext? }` 以 `partialText` 为开头接着写（`nudge` 是给模型的续写说明，不给用应用自己的）；`{ action: 'retry', rescueContext? }` 清掉屏幕上的半截重发。两种都会先再过一遍 `beforeRequest`，`meta.attempt` 加 1、`meta.rescueContext` 是你给的值（能转成 JSON，最多 16 KB）。
+- 每轮最多补救 2 次。几个插件都注册了时，按 `priority` 取第一个给出不是 `none` 的。每次补救都是一次新的模型调用，照常计费（被补救的那次、补救失败的那次也都算进这一轮的用量）；页面上显示「插件「名字」正在补救断掉的回复（第 n 次）」。
+
+**不做的：** 为了躲开服务商内容检测而改写文字（可逆编码、把正文塞进工具参数、遇到审核换写法重发）。审核会退回这样的插件。
+
+**预览：** 「查看当前对话的提示词」不跑钩子，下面注一句哪些插件会在发送时改写。
+
+---
+
+## 5. 面板和设置页
+
+### 5.1 面板（`pages.panel`）
+
+- 在右栏「状态」下面，一个插件一块。标题用 `pages.panel.title`，没写就用插件名。
+- 只在插件开着、有对话开着时出现。切换对话、插件更新、能力变了，面板重建。
+- 玩家可以收起，收起状态记在这台设备上。收起后面板的代码照样在跑。
+- 面板区最高约屏幕高度的六成，超出出滚动条。
+- 手机布局下右栏默认收着，面板也就看不到（已知限制）。
+
+### 5.2 设置页（`pages.settings`）
+
+- 设置 → 更多 → 插件 → 这个插件的「设置页」按钮打开。插件关着时按钮是灰的。
+- 不需要开着对话。关掉窗口，框架就销毁。
+- 顶上会写一句：这一页是插件自己的，它存的设置只在它自己那里，不会改应用的设置。
+
+### 5.3 两种页面共同的规矩
+
+- 都跑在插件自己的沙盒框架里，和脚本的框架同一种，身份同为 `plugin:插件编号`（见 1.5），能力和联网名单的检查也一样。
+- 框架的背景是透明的，文字颜色是应用当前主题的正文颜色，所以什么都不写，深色、浅色主题下也看得清。想用自己的配色，就背景和文字颜色一起写，只写一样，换个主题就可能看不清。不要用 `prefers-color-scheme` 判断：它跟的是系统，不是应用的主题。
+- **设置存在哪：**
+  - `localStorage`：一个插件的所有框架（脚本、面板、设置页）共用一份，所有对话共用，存在应用的数据文件夹里，换浏览器、用手机访问时还在。按插件编号分开存，替换旧版、改名字都不丢；另装一份、卸载后重装，从头开始。
+  - 一个插件的所有框架合计最多存约 500,000 字，别的卡和插件存了多少不影响它。每次写都会检查，存不下时 `localStorage.setItem` 抛出 `QuotaExceededError`，这次的值不保存。只存设置这类小东西，几 KB 就够；可能变大的，`setItem` 外面包一层 `try … catch`。
+  - 一个框架改了 `localStorage`，这个插件别的框架会收到 `storage` 事件。要传别的消息，用 `CicaTavern.plugin.post`（见下）。
+  - `getVariables({ type: 'script' })` 只在脚本的框架里有，每段脚本一份。面板和设置页里没有。
+  - 按对话存大量数据（比如每段对话的记忆）用分批存储 `CicaTavern.plugin.storage`（见 5.4），不要塞进 `localStorage`。
+  - 插件存的东西永远不会写进应用的设置。
+
+### 5.4 `CicaTavern` 给插件的接口
+
+只在插件的框架里能用，别处调用报「只有插件能用这个」：
+
+| 接口 | 作用 | 需要的能力 |
+| --- | --- | --- |
+| `CicaTavern.plugin.post(data)` | 把 `data` 发给这个插件的其他框架（不发回自己） | 无 |
+| `CicaTavern.plugin.onMessage(fn)` | 收其他框架发来的数据，返回一个取消函数 | 无 |
+| `CicaTavern.plugin.storage.usage()` / `.read()` / `.write()` / `.remove()` | 按对话分批存键和值（3.1.0 之后的版本才有，用前先看 `window.CicaTavern?.plugin?.storage` 在不在） | 无 |
+| `CicaTavern.panel.open()` / `.close()` | 展开 / 收起自己的面板 | `panel` |
+| `CicaTavern.panel.setTitle(text)` | 改面板标题，最多 30 字 | `panel` |
+| `CicaTavern.settingsPage.open()` | 打开自己的设置页 | `settings` |
+| `CicaTavern.context.usage()` | 这段对话上下文用了多少 `{ used, window, threshold, auto, source }`，和顶栏同一个数（3.2.0 起，下同） | `system` |
+| `CicaTavern.context.archive()` | 当前分支最新一份剧情存档 `{ summary, turns, at, model, kept }`，没有是 `null` | `system` |
+| `CicaTavern.memory.list({ kind?, since? })` | 当前分支在用的记忆簿条目，`from`、`to` 是整数轮次；玩家关着长期记忆时是空数组 | `system` |
+| `CicaTavern.memory.recalled()` | 最近一轮「想起」的条目标题 | `system` |
+| `CicaTavern.vn.state()` | 视觉小说开没开、当前地点、台上的人、读到第几句 | `system` |
+| `CicaTavern.context.onCompaction(fn)` / `memory.onChange(fn)` / `vn.onChange(fn)` | 存档、记忆簿、视觉小说变了时通知（只说变了，不带内容；返回取消函数） | `system` |
+| `CicaTavern.voice.speak(text, { voice? })` / `.stop()` | 用玩家设好的音色读一段话 / 停下 | `audio` |
+| `CicaTavern.voice.onSpeak(fn)` | 应用自己的朗读开始、结束 | `system` |
+
+`data` 要能转成 JSON。
+
+读剧情存档和记忆簿（`system`）：都是只读的，装上时列给玩家看，不问。每次读，服务器都再查一遍插件开着、声明了 `system`；读的都是玩家当前这条分支。服务器沙盒里的脚本（跟着 MVU 事件的）也有同名的 `CicaTavern.context.usage/archive`、`CicaTavern.memory.list/recalled`，没有 `vn`。通知在保存成功之后才发，一件事一次，只发给这段对话这条分支里开着、有 `system` 的插件框架；`kind` 有 `compactionStarted`、`compaction`、`compactionFailed`、`compactionEdited`、`compactionDropped`、`memory`、`reload`（切了分支、回退、同步了）、`vn`。**不保证送达**：页面关着、休眠、切到别的对话时的通知不补发，插件在页面回来、换回这段对话时自己重读一遍，以读到的为准。服务器沙盒里另有 `compacted`、`memoryChanged` 两个事件（`eventOn('compacted', fn)`，只发给有 `system` 的插件脚本）。
+
+朗读（`CicaTavern.voice`）：每个插件每分钟最多 10 次、一次最多 500 字，服务器上计数。玩家的音色走云端语音服务（要花钱）时，插件第一次用会问玩家一次，回答按插件和服务记在运行酒馆的那台电脑或手机上；浏览器音色和本地语音桥接不问。应用自己正在朗读时，插件的排在后面，不打断。
+
+旧版应用里没有这些接口：先看 `window.CicaTavern?.context` 在不在，插件文件里写 `"requires": { "app": "3.2.0" }`。
+
+分批存储每批最多 100 对、约 64,000 字，和 `localStorage` 合计默认 500,000 字，玩家可以在「数据与容量」里放宽到 5,000,000 字。数据只在这台设备上，不随多端同步；删掉对话、卸载插件时一起删。参数、失败时的 `error.code` 和示例见创作者工具包的 `api/cicatavern.md`。
+
+---
+
+## 6. 信任和写入标记
+
+这一节说的是玩家那边会发生什么。开发时要知道，免得以为插件坏了。
+
+### 6.1 只对从工坊装的插件生效
+
+从文件装的插件算玩家自己的，它写的东西不标记、不拦。所以**你在本机从文件装着测试，看不到下面这些**；发布后别人从工坊装，就会遇到。
+
+### 6.2 玩家会看到什么
+
+- **写过变量、消息以后：** 插件改过这段对话的变量、消息，或者开场，这段对话里卡的界面会先关掉脚本，被关的那条消息上方挂一条提示条，带「信任这个插件」和「知道了」，直到玩家信任它。
+- **写过全局变量以后：** 所有对话里卡的界面都先关脚本，直到玩家信任。设置 → 更多 → 插件 的列表下面会列出这些插件。
+- **写过输入框以后：** 输入框上方一行写出哪些插件往这里写过。里面的斜杠命令在玩家信任之前**不执行**，留在输入框里。信任以后，命令也只能做那个插件声明过的事。发出去的消息带标记，算那个插件的。
+- **更新以后：** 信任是按插件文件的指纹记的。新版本文件变了，要重新信任。能力变多的新版本，更新前先问，「自己发送」「调用模型」「联网」也重新问。
+- **标签：** 从官方工坊装的标「官方审核过」；从第三方源装的、从文件装的标「未审核」，打开前会多问一句。
+
+### 6.3 玩家在哪里开关、信任
+
+不只是消息上方的提示条，下面几处都能做，用的是同一份状态：
+
+- **设置 → 更多 → 插件：** 每个插件一行，有开关。从工坊装的，下面还有一张信任小卡片：「工坊」徽章、一句说明、「信任这个插件」按钮；信任过的写「已信任 · 收回」。
+- **工坊 → 已安装：** 插件那一行也有开关，下面是同一张信任卡片。
+- **消息上方的提示条：** 见 6.2。
+- **未审核的**，不管在哪里点信任（设置、工坊 → 已安装、对话里的提示条、输入框上方的提示），都先确认一次；打开开关前也会问一句。
+- **被锁住的、被工坊当恶意内容下架的、来自被标为恶意的源的：** 工坊 → 已安装 里没有开关和信任按钮，只写一句为什么。被锁住的插件会被关掉；设置 → 插件 里还能自己打开，但要先确认「只有你清楚它是什么、信得过它时才这样做」。
+
+### 6.4 写插件时怎么少给玩家添麻烦
+
+- 只是插件自己的数据（设置、缓存、统计），存 `localStorage` 或 `getVariables({ type: 'script' })`，不写对话变量。这些不算写进对话。
+- 只在真需要时写对话变量、消息、输入框。写了，就在说明里写清楚写什么、为什么。
+- 不要往输入框塞斜杠命令让玩家发。
+
+---
+
+## 7. 本地测试
+
+### 7.1 步骤
+
+1. 把插件存成一个 `.json` 文件（导出的文件名是 `插件名.cicaplugin.json`，文件名随意）。
+2. 设置 → 更多 → 插件 →「从文件安装…」，选这个文件。提示「装上了插件……先关着」。
+3. 在列表里看「能做的事」和「会连接」，和你预期的对一对。少了，说明代码里认不出来那个调用（见 2.1）。
+4. 打开插件的开关（设置 → 更多 → 插件；从工坊装的也可以在 工坊 → 已安装 里开）。没审核过的会问一句「没有经过官方审核……确定打开吗？」，选确定。
+5. 打开任意一段对话：看输入框上方的按钮、右栏的面板；有设置页的，回到插件列表点「设置页」。
+6. 出了问题，看 设置 → 更多 → 错误日志。
+
+**改了代码要重装：** 再次「从文件安装…」，或者把文件拖进窗口。名字一样、去掉版本号后一样（「背包面板 0.40」和「背包面板 0.41」），或者 `release.id` 一样，就会问「替换旧的」还是「另装一份」；像的有好几个时列出来让你选。名字完全变了的，展开那个插件点「从文件更新…」：
+
+- **替换旧的**：名字跟着新文件走，开关、设置、存的数据、脚本变量和权限回答都留着。提示条上能「撤销」，每个插件留最近 3 份旧版。但新版本能做的事变多了，或者要连的地址变多了，替换后**先关上**，原来的「自己发送」「调用模型」「联网」回答也清掉，要重新打开、重新回答。
+- **另装一份**：多出一个新插件（重名的后面加 ` (2)`），设置从头开始。
+- 从工坊装的插件不能用文件替换，要在工坊里更新。
+
+卸载会一起删掉它的脚本、面板、设置页、玩家给它的权限，和它存的数据（`localStorage` 和分批存储）。
+
+### 7.2 常见问题
+
+**按钮不出来**
+
+- 插件没开，或者没有对话开着。
+- 按钮没写进 `button.buttons`，只在代码里用变量或拼接给了名字。
+- 按钮写了 `"visible": false`。
+- 一段脚本超过 6 个按钮（设置里的和代码里读出来的加起来），后面的不显示。
+- 插件列表里「能做的事」没有「在输入框上方加按钮」。
+- 作者在设置里写了 `button.enabled: false`。
+
+**被拦下（提示「没有声明……」）**
+
+- 那个函数是拼出来的、或者通过别的名字调用的，扫描认不出来。改成直接调用原名。
+- 联网：要连的主机没有以完整地址出现在代码里。把 `https://主机/…` 写出来。
+- 联网：地址带了非默认端口（`:8443` 之类），或者连的是 `localhost`。名单不记端口、不记 `localhost`，浏览器会拦下（见 2.2）。
+- 用了卡自己的功能（随身册、切磋、群像、改预设），插件不能用。
+
+**脚本没跑**
+
+- 插件关着、被锁，或者没有对话开着。
+- 脚本被当成服务器脚本了（它听 MVU 事件又不碰页面），而你以为它在页面上。服务器脚本只在变量更新时跑。
+- 调了 4.3 里没有的函数，脚本在那里报错停了。
+- 找酒馆自己的页面元素（`#chat`、`.mes` 等），这里没有。
+- 脚本被当成了「从网址加载的脚本」：**1500 字以内**的脚本，只要出现 `http(s)://…/….js` 或 `.mjs` 这样的地址，**写在注释里也算**，就被当成加载器（`server/helper-scripts.mjs` 的 `describe`）。这种脚本只有玩家在 设置 → 更多 → 隐私与网络 打开「加载酒馆助手脚本库」才跑。插件别从网址加载代码；短脚本里也别写 `.js` 地址，注释里也别写。
+- 语法错误：看错误日志。
+
+**面板或设置页是空的**
+
+- 没开对话（面板需要对话，设置页不需要）。
+- `pages.*.html` 是空的，被跳过了。插件列表里没有「设置页」按钮，就是这个原因。
+- 页面只写了背景色或只写了文字颜色，在某种主题下两者混在一起，看起来像空的。两个都写上，或者都不写（见 5.3）。
+
+---
+
+## 8. 发布到工坊
+
+### 8.1 从哪里发
+
+- 设置 → 更多 → 插件 → 从文件装的插件有「发布到工坊…」；或者
+- 工坊顶栏「发布」→ 种类选「插件」→ 选你的插件。
+
+从工坊装的插件不能再发布。发布要先登录，并设好作者短名（2 到 32 个小写字母、数字、连字符，不以连字符开头，不能用 admin、official、cicatavern 这类保留名）。不登录也可以「只导出文件」，得到一个 `.cicasubmit` 交给别人。
+
+### 8.2 要填什么
+
+照 `server/workshop/publish.mjs` 的 `itemOf` 和 `build`：
+
+| 项 | 规则 |
+| --- | --- |
+| 条目名 | 小写字母、数字、连字符，以字母或数字开头，最多 48 字。条目编号是「作者短名.条目名」，定了不能改。 |
+| 名字 | 必填，最多 80 字 |
+| 一句话简介 | 必填，最多 200 字 |
+| 详细介绍 | 最多 2000 字 |
+| 版本号 | `1.0.0` 这样。新版本必须比上次发布的大。 |
+| 分级 | 全年龄 / 15+ / 18+，必选 |
+| 分区 | 必选，要和分级对得上：全年龄、15+ 只能选一般向；18+ 选 NSFW 分区之一 |
+| 标签 | 最多 8 个，每个 20 字 |
+| 许可 | 能不能转载、能不能改编、要不要署名，三项都要选；来源必填（原创、同人写原作名、获授权转载） |
+| 理由 | 插件会「自己发送」「调用模型」「联网」的，每项写一句为什么需要（最多 300 字）。玩家装之前会看到。缺了不让提交。 |
+| 更新说明 | 最多 600 字。`release.changes` 写了的会预填 |
+| 贡献者 | 可以不填，最多 10 位：名字、做了什么、工坊短名 |
+| 图片 | 缩略图一张，预览图最多 6 张；只收 PNG、JPEG、WebP，每张 2 MB 以内，不合格的直接不带 |
+| 发布声明 | 必须勾选；18+ 还要看完并勾选成人投稿说明 |
+
+出新版本：插件那一行的「发布更新…」只有一页，上次填过的都带过来。
+
+文件最大 20 MB。插件里有从网上加载代码的部分（`remote`），提交时就会被拒：「插件里有从网上加载代码的部分，官方的工坊不收」。
+
+### 8.3 审核看什么
+
+官方工坊人工审核（审核脚本 `scripts/workshop-review.mjs`，能力判断同 `server/workshop/scan.mjs`）：
+
+- 程序列出：几段脚本、几个页面、能做的事、会连接的主机，和你写的理由放在一起对。
+- 审核人要**读完全部脚本和页面的代码**，才能标「脚本已读」。官方源只上架读过的版本。
+- 新版本列出和上一版的代码差别，审核人重读改动的部分。
+- 有 `remote` 的直接退回。
+
+容易过审的写法：
+
+- 代码短、可读、有注释。不要压缩、混淆，不要把代码藏在字符串里再执行。
+- 能力和主机只要用得到的。每多一个，审核和玩家都要多看一眼。
+- 理由写具体：「按『查天气』时从 api.example.com 取当地天气」，不要写「需要联网」。
+- 在 `about` 里写清楚：加了什么按钮、面板，写不写对话变量、写什么。
+
+审过以后，从官方工坊装的标「官方审核过」，但装上后照样先关着，由玩家自己打开（设置 → 更多 → 插件，或 工坊 → 已安装）。
+
+---
+
+## 9. 两个完整示例
+
+两个都放在 `docs/plugin-examples/`，可以直接「从文件安装」。`test/plugin-guide-examples.test.mjs` 会核对：文件被安装接口接受、装上关着并标「未审核」、能力和下面写的一样、按钮出现在按钮条的数据里、页面原样保存，并且这份文档里贴的代码和文件一字不差。（还没有在真浏览器里点过。）
+
+### 9.1 记分板：一个按钮加对话变量
+
+能力：`vars`、`buttons`。没有页面，不联网。
+
+做的事：输入框上方两个按钮。「加一分」把对话变量 `记分板.分数` 加 1，「看分数」弹出现在的分数。每段对话各记各的。
+
+脚本代码：
+
+```js
+// 记分板：按「加一分」给这段对话记一分，按「看分数」看现在几分。
+// 分数存在对话变量「记分板.分数」里，每段对话各记各的。
+const KEY = '记分板'
+
+function score() {
+  const board = getVariables({ type: 'chat' })[KEY]
+  return Number(board && board.分数) || 0
+}
+
+eventOn(getButtonEvent('加一分'), () => {
+  const next = score() + 1
+  insertOrAssignVariables({ [KEY]: { 分数: next } }, { type: 'chat' })
+  toastr.success('现在 ' + next + ' 分')
+})
+
+eventOn(getButtonEvent('看分数'), () => {
+  toastr.info('现在 ' + score() + ' 分')
+})
+```
+
+完整文件 `docs/plugin-examples/scoreboard.cicaplugin.json`：
+
+```json
+{
+  "format": "cicatavern-plugin",
+  "version": 1,
+  "name": "记分板",
+  "about": "在输入框上方加「加一分」「看分数」两个按钮，给每段对话记分。分数存在这段对话的变量里。",
+  "scripts": [
+    {
+      "type": "script",
+      "id": "scoreboard-main",
+      "name": "记分",
+      "enabled": true,
+      "content": "// 记分板：按「加一分」给这段对话记一分，按「看分数」看现在几分。\n// 分数存在对话变量「记分板.分数」里，每段对话各记各的。\nconst KEY = '记分板'\n\nfunction score() {\n  const board = getVariables({ type: 'chat' })[KEY]\n  return Number(board && board.分数) || 0\n}\n\neventOn(getButtonEvent('加一分'), () => {\n  const next = score() + 1\n  insertOrAssignVariables({ [KEY]: { 分数: next } }, { type: 'chat' })\n  toastr.success('现在 ' + next + ' 分')\n})\n\neventOn(getButtonEvent('看分数'), () => {\n  toastr.info('现在 ' + score() + ' 分')\n})\n",
+      "info": "按钮写在 button.buttons 里，代码用 getButtonEvent 听按钮。",
+      "button": {
+        "enabled": true,
+        "buttons": [
+          {
+            "name": "加一分",
+            "visible": true
+          },
+          {
+            "name": "看分数",
+            "visible": true
+          }
+        ]
+      },
+      "data": {}
+    }
+  ]
+}
+```
+
+要点：
+
+- 按钮名同时出现在 `button.buttons` 和 `getButtonEvent('…')` 里，两边要一字不差。
+- 分数是故事的一部分，所以存对话变量；如果只是插件自己的统计，存 `localStorage` 更好（见 6.4）。
+
+### 9.2 掷骰：按钮 + 右栏面板 + 设置页
+
+能力：`vars`、`buttons`、`panel`、`settings`。不联网。
+
+做的事：
+
+- 脚本：按「掷骰」掷一次，结果记进对话变量 `掷骰.记录`（最近 10 次），再用 `CicaTavern.plugin.post` 通知面板。
+- 面板：列出记录，带「清空」按钮；收到脚本的消息就重画。
+- 设置页：选几面骰，存进插件的 `localStorage`，同时通知正开着的脚本。
+
+这里用 `updateVariablesWith` 整个替换记录，不用 `insertOrAssignVariables`：后者按位置合并数组，清空时旧记录会留下。
+
+脚本代码：
+
+```js
+// 掷骰：按「掷骰」掷一次，结果记进对话变量「掷骰.记录」（只留最近 10 次），
+// 再告诉右栏面板重画。几面骰在设置页里选，存在插件自己的 localStorage 里。
+const KEY = '掷骰'
+let faces = Number(localStorage.getItem('faces')) || 20
+
+// 设置页改了面数会发消息过来：变量 faces 只在打开对话时读了一次，要跟着改。
+CicaTavern.plugin.onMessage(message => {
+  if (message && message.type === 'faces') faces = Number(message.faces) || 20
+})
+
+eventOn(getButtonEvent('掷骰'), () => {
+  const roll = 1 + Math.floor(Math.random() * faces)
+  const old = getVariables({ type: 'chat' })[KEY]
+  const list = ((old && old.记录) || []).concat([{ 面数: faces, 点数: roll }]).slice(-10)
+  updateVariablesWith(vars => {
+    vars[KEY] = { 记录: list }
+    return vars
+  }, { type: 'chat' })
+  toastr.info('d' + faces + ' → ' + roll)
+  CicaTavern.plugin.post({ type: 'rolled', list })
+})
+```
+
+面板 `pages.panel.html`：
+
+```html
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  body { margin: 0; padding: 8px 10px; font: 13px/1.6 system-ui, sans-serif; color: #2b2b2b; background: #f6f6f3; }
+  ol { margin: 0; padding-left: 1.6em; }
+  .empty { margin: 0; color: #777; }
+  button { margin-top: 6px; font: inherit; }
+</style>
+</head>
+<body>
+<div id="list"></div>
+<button id="clear" type="button">清空</button>
+<script>
+  const KEY = '掷骰'
+  const box = document.getElementById('list')
+
+  function draw(list) {
+    if (!list.length) {
+      box.innerHTML = '<p class="empty">还没掷过。按输入框上方的「掷骰」。</p>'
+      return
+    }
+    const ol = document.createElement('ol')
+    for (const one of list.slice().reverse()) {
+      const li = document.createElement('li')
+      li.textContent = 'd' + one.面数 + ' → ' + one.点数
+      ol.append(li)
+    }
+    box.replaceChildren(ol)
+  }
+
+  const saved = getVariables({ type: 'chat' })[KEY]
+  draw((saved && saved.记录) || [])
+
+  // 脚本掷完会发消息过来。
+  CicaTavern.plugin.onMessage(message => {
+    if (message && message.type === 'rolled') draw(message.list)
+  })
+
+  document.getElementById('clear').onclick = () => {
+    updateVariablesWith(vars => {
+      vars[KEY] = { 记录: [] }
+      return vars
+    }, { type: 'chat' })
+    draw([])
+  }
+
+  CicaTavern.panel.setTitle('掷骰记录')
+</script>
+</body>
+</html>
+```
+
+设置页 `pages.settings.html`：
+
+```html
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  body { margin: 0; padding: 12px; font: 14px/1.6 system-ui, sans-serif; color: #2b2b2b; background: #f6f6f3; }
+  .hint { color: #777; }
+</style>
+</head>
+<body>
+<label>几面骰：
+  <select id="faces">
+    <option value="6">6 面</option>
+    <option value="20">20 面</option>
+    <option value="100">100 面</option>
+  </select>
+</label>
+<p id="saved" class="hint">改了马上生效，存在这个插件自己那里。</p>
+<script>
+  const pick = document.getElementById('faces')
+  pick.value = localStorage.getItem('faces') || '20'
+  pick.onchange = () => {
+    localStorage.setItem('faces', pick.value)
+    // 正开着的对话里，脚本已经读过面数了：发消息告诉它。
+    CicaTavern.plugin.post({ type: 'faces', faces: Number(pick.value) })
+    document.getElementById('saved').textContent = '已保存：' + pick.value + ' 面'
+  }
+</script>
+</body>
+</html>
+```
+
+完整文件 `docs/plugin-examples/dice-panel.cicaplugin.json`：
+
+```json
+{
+  "format": "cicatavern-plugin",
+  "version": 1,
+  "name": "掷骰",
+  "about": "输入框上方加一个「掷骰」按钮，右栏放一块面板列出最近 10 次结果；几面骰在设置页里选。",
+  "scripts": [
+    {
+      "type": "script",
+      "id": "dice-main",
+      "name": "掷骰",
+      "enabled": true,
+      "content": "// 掷骰：按「掷骰」掷一次，结果记进对话变量「掷骰.记录」（只留最近 10 次），\n// 再告诉右栏面板重画。几面骰在设置页里选，存在插件自己的 localStorage 里。\nconst KEY = '掷骰'\nlet faces = Number(localStorage.getItem('faces')) || 20\n\n// 设置页改了面数会发消息过来：变量 faces 只在打开对话时读了一次，要跟着改。\nCicaTavern.plugin.onMessage(message => {\n  if (message && message.type === 'faces') faces = Number(message.faces) || 20\n})\n\neventOn(getButtonEvent('掷骰'), () => {\n  const roll = 1 + Math.floor(Math.random() * faces)\n  const old = getVariables({ type: 'chat' })[KEY]\n  const list = ((old && old.记录) || []).concat([{ 面数: faces, 点数: roll }]).slice(-10)\n  updateVariablesWith(vars => {\n    vars[KEY] = { 记录: list }\n    return vars\n  }, { type: 'chat' })\n  toastr.info('d' + faces + ' → ' + roll)\n  CicaTavern.plugin.post({ type: 'rolled', list })\n})\n",
+      "info": "",
+      "button": {
+        "enabled": true,
+        "buttons": [
+          {
+            "name": "掷骰",
+            "visible": true
+          }
+        ]
+      },
+      "data": {}
+    }
+  ],
+  "pages": {
+    "panel": {
+      "title": "掷骰记录",
+      "html": "<!doctype html>\n<html>\n<head>\n<meta charset=\"utf-8\">\n<style>\n  body { margin: 0; padding: 8px 10px; font: 13px/1.6 system-ui, sans-serif; color: #2b2b2b; background: #f6f6f3; }\n  ol { margin: 0; padding-left: 1.6em; }\n  .empty { margin: 0; color: #777; }\n  button { margin-top: 6px; font: inherit; }\n</style>\n</head>\n<body>\n<div id=\"list\"></div>\n<button id=\"clear\" type=\"button\">清空</button>\n<script>\n  const KEY = '掷骰'\n  const box = document.getElementById('list')\n\n  function draw(list) {\n    if (!list.length) {\n      box.innerHTML = '<p class=\"empty\">还没掷过。按输入框上方的「掷骰」。</p>'\n      return\n    }\n    const ol = document.createElement('ol')\n    for (const one of list.slice().reverse()) {\n      const li = document.createElement('li')\n      li.textContent = 'd' + one.面数 + ' → ' + one.点数\n      ol.append(li)\n    }\n    box.replaceChildren(ol)\n  }\n\n  const saved = getVariables({ type: 'chat' })[KEY]\n  draw((saved && saved.记录) || [])\n\n  // 脚本掷完会发消息过来。\n  CicaTavern.plugin.onMessage(message => {\n    if (message && message.type === 'rolled') draw(message.list)\n  })\n\n  document.getElementById('clear').onclick = () => {\n    updateVariablesWith(vars => {\n      vars[KEY] = { 记录: [] }\n      return vars\n    }, { type: 'chat' })\n    draw([])\n  }\n\n  CicaTavern.panel.setTitle('掷骰记录')\n</script>\n</body>\n</html>\n"
+    },
+    "settings": {
+      "title": "掷骰的设置",
+      "html": "<!doctype html>\n<html>\n<head>\n<meta charset=\"utf-8\">\n<style>\n  body { margin: 0; padding: 12px; font: 14px/1.6 system-ui, sans-serif; color: #2b2b2b; background: #f6f6f3; }\n  .hint { color: #777; }\n</style>\n</head>\n<body>\n<label>几面骰：\n  <select id=\"faces\">\n    <option value=\"6\">6 面</option>\n    <option value=\"20\">20 面</option>\n    <option value=\"100\">100 面</option>\n  </select>\n</label>\n<p id=\"saved\" class=\"hint\">改了马上生效，存在这个插件自己那里。</p>\n<script>\n  const pick = document.getElementById('faces')\n  pick.value = localStorage.getItem('faces') || '20'\n  pick.onchange = () => {\n    localStorage.setItem('faces', pick.value)\n    // 正开着的对话里，脚本已经读过面数了：发消息告诉它。\n    CicaTavern.plugin.post({ type: 'faces', faces: Number(pick.value) })\n    document.getElementById('saved').textContent = '已保存：' + pick.value + ' 面'\n  }\n</script>\n</body>\n</html>\n"
+    }
+  }
+}
+```
+
+---
+
+## 附：给 AI 编程助手的检查单
+
+写完插件，交给用户之前逐条对：
+
+- [ ] `format` 是 `"cicatavern-plugin"`，`scripts` 每项都有字符串 `content`。
+- [ ] 「插件名/脚本名」合起来不超过 60 字。
+- [ ] 每个按钮都写进了 `button.buttons`，名字和代码里 `getButtonEvent` 的一字不差；每段脚本不超过 6 个。
+- [ ] 用到的每种能力，代码里都直接调用了原名的函数；没有拼函数名。
+- [ ] 联网的主机都以完整 `https://` 地址写在代码里，用默认端口，不是 `localhost`；没有从网址加载代码；1500 字以内的脚本里（连注释）没有 `.js` 地址。
+- [ ] 没调第 4.3 节里那些函数，没找酒馆自己的页面元素。
+- [ ] 面板和设置页的背景色和文字颜色要么都写，要么都不写。
+- [ ] 跨框架的设置变化用 `CicaTavern.plugin.post` 通知，或者听 `storage` 事件。
+- [ ] 插件自己的数据存 `localStorage` 或脚本变量，只有故事需要的才写对话变量。
+- [ ] `about` 写清楚加了什么、写什么；用到发送、模型、联网的，准备好投稿理由。
+- [ ] 按钮名不超过 40 字，最好 30 字以内（按钮上只显示 30 字）。
+- [ ] 存 `localStorage` 的东西不大；可能变大的 `setItem` 包了 `try … catch`。
+- [ ] 告诉用户：从文件安装、打开开关、开一段对话试；改代码后再从文件安装，选「替换旧的」。

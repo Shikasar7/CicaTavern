@@ -20,6 +20,7 @@ import { heroSheet, rosterOf, switchedTo } from '/shared/game/heroes.js'
 
 export { createSound } from '/game-sound.js'
 export { growth, levelUpCard, pendingOf }
+export const fighterShown = growth.fighterShown
 export { ACHIEVEMENTS, tallyOf, reachedBy } from '/shared/game/achievements.js'
 export { TALENT, TEACH, refinable, refinersOf, teachGuess } from '/shared/game/sheet.js'
 export { frameSheet } from '/shared/game/sheet-view.js'
@@ -44,10 +45,11 @@ const DIE_LOOKS = {
     const [hot, gold, ink, cream] = ['--look-hot-c', '--gold-c', '--deep-c', '--bone-c'].map(pageColour)
     return { shaded: ink.map((value, i) => Math.round(value + (hot[i] - value) * 0.34)), lit: hot, edge: gold, number: cream, face: gold, onFace: ink, weight: 400, alpha: 1 }
   },
+  glass: () => ({ shaded: [70, 71, 78], lit: [172, 173, 182], edge: [255, 255, 255], number: [255, 255, 255], face: [242, 242, 246], onFace: [29, 29, 31], weight: 600, alpha: 0.92 }),
 }
 const SPIN_MS = 1500
 // From the die at rest to the word: the stat's bonus is added on the ring first.
-const SETTLE_MS = { plain: 460, console: 900, bold: 640 }
+const SETTLE_MS = { plain: 460, console: 900, bold: 640, glass: 520 }
 const HOLD_MS = 1500
 const FADE_MS = 300
 

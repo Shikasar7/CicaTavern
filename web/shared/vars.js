@@ -65,6 +65,11 @@ export function getPath(root, path) {
   return cursor
 }
 
+/** A variable by its name as it stands (SillyTavern's names may hold a dot: 「好感.小雪」), else by its path. */
+export function readNamed(root, name) {
+  return root !== null && typeof root === 'object' && Object.hasOwn(root, name) ? root[name] : getPath(root, name)
+}
+
 /**
  * Old MVU stores `[value, "description"]`; readers want the value. Only
  * numeric/boolean values are unwrapped: `["伞", "钥匙"]` is indistinguishable
@@ -126,9 +131,9 @@ export function replaceVariableMacros(text, state, { local = null, global = null
   const vars = variablesOf(state)
   return String(text ?? '').replace(VAR_MACRO, (_, kind, scope, path, getvarPath, globalName) => {
     // {{getglobalvar}} reads the app's variables only, as in SillyTavern.
-    if (globalName !== undefined) return macroText(global ? getPath(global, globalName) : undefined)
+    if (globalName !== undefined) return macroText(global ? readNamed(global, globalName) : undefined)
     const where = getvarPath !== undefined || scope?.toLowerCase() === 'chat' ? local : scope?.toLowerCase() === 'global' ? global : null
-    const own = where ? getPath(where, path ?? getvarPath) : undefined
+    const own = where ? readNamed(where, path ?? getvarPath) : undefined
     const value = own !== undefined ? own : getPath(vars, path ?? getvarPath)
     if (kind?.toLowerCase() === 'format') return formatValue(withoutMarks(value))
     return macroText(value)
@@ -252,7 +257,11 @@ function runMacro(kind, rest, vars) {
     const base = current === undefined || current === null || current === '' ? 0 : current
     next = numeric(base) && numeric(amount) ? Number(base) + Number(amount) : `${current ?? ''}${amount}`
   }
-  vars.write(scope, name, next)
+  // The value is still visible to subsequent macros in this prompt. Only actual
+  // arithmetic carries intent; concatenation and appending a list are not deltas.
+  const change = scope === 'global' && Number.isFinite(next) && Number.isFinite(Number(amount))
+    ? { before: current, amount: Number(amount) } : undefined
+  vars.write(scope, name, next, change)
   return op === 'addvar' ? '' : macroText(next)
 }
 
@@ -263,14 +272,14 @@ function runMacro(kind, rest, vars) {
 export function objectVariables(stores, state = null) {
   return {
     read: (scope, name) => {
-      let value = getPath(stores[scope] ?? {}, name)
+      let value = readNamed(stores[scope] ?? {}, name)
       if (value === undefined && scope === 'local' && state) value = getPath(variablesOf(state), name)
       return value === undefined ? undefined : unwrap(value)
     },
     write: (scope, name, value) => {
-      const keys = splitPath(name)
-      if (!keys.length || !writablePath(keys)) return
       if (!stores[scope]) stores[scope] = {}
+      const keys = Object.hasOwn(stores[scope], name) ? [name] : splitPath(name)
+      if (!keys.length || !writablePath(keys)) return
       let cursor = stores[scope]
       for (const key of keys.slice(0, -1)) {
         if (cursor[key] === null || typeof cursor[key] !== 'object') cursor[key] = {}

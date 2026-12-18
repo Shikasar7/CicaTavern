@@ -330,8 +330,8 @@ test('a new device on an account that has a key: logging in leaves the key alone
   assert.equal(done.status, 200, JSON.stringify(done.body))
   assert.equal(backend.identity.keys[0], local)
   assert.equal(backend.submissions.length, 1)
-  // With the account's key here, the next one is not asked about.
-  const next = await call('/api/workshop/publish/submit', { method: 'POST', body: { type: 'card', localId: card.id, info: { ...INFO, version: '1.0.1' }, pledge: { ownWork: true }, changes: '改了一点' } })
+  // With the account's key here, the next one is not asked about (that the first still waits for review is said already).
+  const next = await call('/api/workshop/publish/submit', { method: 'POST', body: { type: 'card', localId: card.id, info: { ...INFO, version: '1.0.1' }, pledge: { ownWork: true }, changes: '改了一点', replaceQueued: 's1' } })
   assert.equal(next.status, 200, JSON.stringify(next.body))
 
   // Another new device, no key at all: withdrawing says to import the key first (nothing sent).
@@ -422,6 +422,8 @@ test('the submit page on a new device: 先去导入 closes it and opens 我的�
   // go as it is there.
   const toSubmit = async () => {
     await closeAll()
+    // The start opens the last card's chat first; 发布… asked for while it does is turned away (正在切换角色卡), as an editor is.
+    await until("document.querySelector('#card-list .active')")
     await click('#workshop-open')
     await click('.workshop-dialog[open] .ws-publish-open')
     await click('.workshop-dialog[open] .ws-pick .btn')
@@ -521,6 +523,26 @@ test('发布 clicked in a window closed and opened again at once, still loading:
   assert.ok(after.heading)
 })
 
+test('发布 opened before the start has read the cards (a slow device, tapped at once): the card is still offered (in a browser)', { skip: !browserPath() && 'no Chrome or Edge here', timeout: 120000 }, async t => {
+  const backend = await fakeBackend(t)
+  const { app, call, base } = await tavern(t, { backend: backend.url })
+  await app.store.saveSettings({ privacyNotice: 1 })
+  await call('/api/workshop/agree', { method: 'POST', body: {} })
+  const { ticket } = (await call('/api/workshop/login/email', { method: 'POST', body: { email: 'a@example.com' } })).body
+  await call('/api/workshop/login/verify', { method: 'POST', body: { ticket, code: '123456' } })
+  await call('/api/workshop/me', { method: 'PUT', body: { handle: 'someone' } })
+  await call('/api/cards/import', { method: 'POST', body: { filename: 'x.png', data: writeCardPng(PNG, { spec: 'chara_card_v2', spec_version: '2.0', data: { name: '雁回关', description: '边关', first_mes: '你好。', extensions: {} } }).toString('base64') } })
+  const page = await appPage(t, base)
+  // The start's first read of the cards held back 4 s, so 发布 opens before it has come.
+  await page.cdp('Page.addScriptToEvaluateOnNewDocument', { source: "(() => { const real = window.fetch; let held = false; window.fetch = (url, options) => { if (!held && String(url) === '/api/cards') { held = true; return new Promise(resolve => setTimeout(resolve, 4000)).then(() => real(url, options)) } return real(url, options) } })()" })
+  await page.cdp('Page.reload', {})
+  await page.until("document.readyState === 'complete' && Boolean(document.documentElement.dataset.edition) && !document.querySelector('#card-list li[data-id]')")
+  await page.click('#workshop-open')
+  await page.click('.workshop-dialog[open] .ws-publish-open')
+  const names = await page.once("document.querySelector('.workshop-dialog[open] .ws-publish-pick') && document.querySelectorAll('.workshop-dialog[open] .ws-pick').length", "[...document.querySelectorAll('.workshop-dialog[open] .ws-pick strong')].map(one => one.textContent)")
+  assert.deepEqual(names, ['雁回关'])
+})
+
 test('裁切: the thumbnail\'s 4:3 frame starts where the automatic crop is (left there, the same picture), moved it gives that part, resized it stays 4:3; the avatar\'s stays square (in a browser)', { skip: !browserPath() && 'no Chrome or Edge here', timeout: 180000 }, async t => {
   const backend = await fakeBackend(t)
   const { app, call, base } = await tavern(t, { backend: backend.url })
@@ -533,6 +555,8 @@ test('裁切: the thumbnail\'s 4:3 frame starts where the automatic crop is (lef
   const page = await appPage(t, base)
   // Each step waits for what it needs; found and clicked, or read, in the same go as it is there.
   const { until, click, clickWhen, once } = page
+  // The start opens the last card's chat first; 发布… asked for while it does is turned away (正在切换角色卡), as an editor is.
+  await until("document.querySelector('#card-list .active')")
   // To 填信息, where the pictures are.
   await click('#workshop-open')
   await click('.workshop-dialog[open] .ws-publish-open')
@@ -665,7 +689,9 @@ test('提交 refused: too big says only that, with a way to the 导出投稿文�
     await click('.ws-publish .ws-actions .btn.primary:not(:disabled)')
     await until(stepIs(title))
   }
-  // To 提交, filled in as a player would.
+  // To 提交, filled in as a player would. The start opens the last card's chat first; 发布… asked for while it does is
+  // turned away (正在切换角色卡), as an editor is.
+  await until("document.querySelector('#card-list .active')")
   await click('#workshop-open')
   await click('.workshop-dialog[open] .ws-publish-open')
   await click('.workshop-dialog[open] .ws-pick .btn')

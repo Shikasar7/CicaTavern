@@ -52,6 +52,7 @@
       "extensions": {}
     },
     "extensions": {
+      "world": "雨巷茶馆的设定",
       "regex_scripts": [
         {
           "id": "hud-shell",

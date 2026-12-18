@@ -1,7 +1,9 @@
 // 界面主题: how the visual novel, the fights and the rolls look. What is pure about it is here, for the tests; the page's part is web/game-look.js.
 
-export const LOOKS = ['plain', 'ink', 'console', 'bold']
-export const PALETTES = { plain: [], ink: ['ink', 'qing'], console: ['blue', 'teal', 'plum'], bold: ['gold', 'ice', 'night'] }
+export const LOOKS = ['plain', 'ink', 'console', 'bold', 'glass']
+export const PALETTES = { plain: [], ink: ['ink', 'qing'], console: ['blue', 'teal', 'plum'], bold: ['gold', 'ice', 'night'], glass: [] }
+/** 琉璃: where the speaker's name stands. In the box over the words (said by leaving it out), in a column of its own, or over the box. */
+export const NAME_PLACES = ['side', 'out']
 /** 场景滤镜 (撞色): how much of the scene its colour wash takes, in percent. The page squares it (washStrength). */
 export const STRENGTH = 65
 // Every save used to keep the strength, untouched or not: a 45 kept without `chose` is that old default, not a choice.
@@ -26,15 +28,21 @@ const clamp = (value, low, high) => Math.min(high, Math.max(low, value))
 /** 缠斗的 QTE (plans/29), besides played as it comes: 'slow' gives more time, 'auto' rolls it on the fight's dice. */
 export const QTE_MODES = ['slow', 'auto']
 
-/** What was kept, made safe: a look it knows, a palette of that look, a strength in range (the default unless one was chosen). */
-export function cleanLook(saved) {
-  const look = LOOKS.includes(saved?.look) ? saved.look : 'plain'
+/** The look of someone who never picked one: 琉璃 goes with the page's 琉璃, 简约 with everything else. */
+export const lookFor = style => (style === 'glass' ? 'glass' : 'plain')
+
+/**
+ * What was kept, made safe: a look it knows, a palette of that look, a strength in range (the default unless one was chosen).
+ * @param style - the page's colour style, which says the look while none was picked.
+ */
+export function cleanLook(saved, style = '') {
+  const look = LOOKS.includes(saved?.look) ? saved.look : lookFor(style)
   const palettes = PALETTES[look]
   const palette = palettes.includes(saved?.palette) ? saved.palette : palettes[0] ?? ''
   const chosen = Number.isFinite(saved?.strength) && (saved.chose === true || saved.strength !== OLD_STRENGTH)
   const strength = chosen ? clamp(Math.round(saved.strength), 0, 100) : STRENGTH
   // 技能特写: on unless turned off, and said only when it is. 立绘白边 (简约's): off unless turned on.
-  return { look, palette, strength, ...(saved?.outline === true ? { outline: true } : {}), ...(saved?.cutIns === false ? { cutIns: false } : {}), ...(saved?.speakers === true ? { speakers: true } : {}), ...(QTE_MODES.includes(saved?.qte) ? { qte: saved.qte } : {}) }
+  return { look, palette, strength, ...(saved?.outline === true ? { outline: true } : {}), ...(saved?.cutIns === false ? { cutIns: false } : {}), ...(saved?.speakers === true ? { speakers: true } : {}), ...(QTE_MODES.includes(saved?.qte) ? { qte: saved.qte } : {}), ...(NAME_PLACES.includes(saved?.nameAt) ? { nameAt: saved.nameAt } : {}) }
 }
 
 /** How much the wash covers for a strength in percent: squared, so the low half of the slider stays light and 100% is all of it. */

@@ -146,7 +146,7 @@ test('the window: opens on 10, moves with the keys, hides with Enter, opens next
   const page = await openPage(`${root}/?mute`)
   t.after(() => page.close())
   await page.clickWhen(`[...document.querySelectorAll('li')].find(li => li.textContent.includes('雪夜'))`)
-  await page.until(`document.querySelectorAll('#transcript .msg').length >= 31`)
+  await page.until(`!document.querySelector('#send').disabled && document.querySelectorAll('#transcript .msg').length >= 31`)
 
   // `/hideold` typed alone: the window, on 10 (never used before), the latest floor said.
   await page.evaluate(typeCommand('/hideold'))
@@ -228,7 +228,7 @@ test('/input: Enter answers, a number moves with the arrows, the player\'s answe
   const page = await openPage(`${root}/?mute`)
   t.after(() => page.close())
   await page.clickWhen(`[...document.querySelectorAll('li')].find(li => li.textContent.includes('雪夜'))`)
-  await page.until(`document.querySelectorAll('#transcript .msg').length >= 13`)
+  await page.until(`!document.querySelector('#send').disabled && document.querySelectorAll('#transcript .msg').length >= 13`)
   const ask = '/input 隐藏到第几层？ | /hide 1-{{pipe}}'
   await page.evaluate(typeCommand(ask))
   const first = await page.once(`document.querySelector('dialog.slash-dialog[open] input')`, `({ value: document.querySelector('dialog.slash-dialog input').value, note: document.querySelector('.slash-dialog-note')?.textContent, stepper: Boolean(document.querySelector('.slash-dialog-stepper')) })`)

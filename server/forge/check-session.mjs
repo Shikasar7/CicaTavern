@@ -4,8 +4,7 @@
 // remembering what it touched, so any of them can be undone later. The model's step runs as a draft's jobs do.
 // The last 试玩体检's problems are listed too (from: 'trial'): the model is asked for changes to those only when the
 // user picks one, and a problem a taken change answers is left out until that change is undone.
-import { readFile } from 'node:fs/promises'
-import { rawOfPicture } from '../cards.mjs'
+import { cardRaw } from '../cards.mjs'
 import { latestState } from '../chats.mjs'
 import { estimateTokens } from '../context.mjs'
 import { msg } from '../i18n.mjs'
@@ -26,11 +25,10 @@ import { reportOutdated, trialFindings } from './trial.mjs'
 
 const PREFIX = 'edit-check-'
 
-/** The scripts in a card's file, read only for a card that has any; null when its picture is not that file. */
+/** The scripts in a card's file (cards.mjs cardRaw), read only for a card that has any; null when neither its picture nor a file kept is it. */
 export async function helpersOf(store, card) {
-  if (!card.helperScripts || !card.hasAvatar) return null
-  const picture = await readFile(store.avatarPath(card.id)).catch(() => null)
-  const raw = picture ? rawOfPicture(picture) : null
+  if (!card.helperScripts) return null
+  const raw = await cardRaw(store, card)
   const scripts = raw ? helperScriptsOf((raw.data ?? raw).extensions) : null
   return scripts?.length ? scripts : null
 }

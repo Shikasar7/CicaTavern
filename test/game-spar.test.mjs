@@ -133,6 +133,14 @@ test('experience: the first 切磋 of a story day, won in full or lost by half; 
   assert.equal(applyOps(after, BOOK, [second.op]).sheet.experience, after.experience)
   assert.ok(play(encounterSetup(after, BOOK, gate, 'c', 'n3', { day: 4 })).op.experience > 0, 'the next day')
   assert.equal(play(encounterSetup(sheet, BOOK, gate, 'c', 'n4')).op.experience, 0, 'no day said')
+  // A 切磋 starts fresh whatever the last real fight left, and leaves life and energy as they were (2026-12-11).
+  const worn = { ...sheet, life: Math.max(1, Math.round(sheet.maxLife * 0.3)), ...(sheet.maxEnergy != null ? { energy: 0 } : {}) }
+  const fresh = encounterSetup(worn, BOOK, gate, 'c', 'n6', { day: 5 })
+  assert.equal(fresh.player.life, worn.maxLife)
+  assert.equal(encounterSetup(worn, BOOK, { ...gate, spar: undefined }, 'c', 'n6').player.life, worn.life, 'a real fight keeps the wounds')
+  const rested = applyOps(worn, BOOK, [play(fresh).op]).sheet
+  assert.equal(rested.life, worn.life)
+  if (sheet.maxEnergy != null) assert.equal(rested.energy, 0)
   // Nobody is caught in a 切磋.
   assert.ok(encounterSetup(sheet, { ...BOOK, tame: true }, { ...gate, spar: undefined }, 'c', 'n5').tame)
   assert.equal(encounterSetup(sheet, { ...BOOK, tame: true }, gate, 'c', 'n5').tame, undefined)

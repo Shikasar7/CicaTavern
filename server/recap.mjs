@@ -4,6 +4,7 @@
 // last few turns verbatim. Nothing in the tree is deleted: turns before the
 // compaction still fork from the old session.
 import { replaceMacros } from './prompt.mjs'
+import { assembleTask } from './task-asks.mjs'
 
 /** `format` of an exported story archive (see chats.mjs exportStory). */
 export const STORY_FORMAT = 'agent-tavern-story'
@@ -13,15 +14,12 @@ export const RECENT_TURNS = 2
 /** Fewer turns than this since the last compaction: not worth a summary call. */
 export const MIN_TURNS = 2
 
-/**
- * @param extra - more to write after the archive (长期记忆's entries, memory.mjs memoryRequest), or ''.
- * @param note - the player's 附加提示词 for it (context.mjs toolNote), before the format, or ''.
- */
-export function summaryInstruction(names, extra = '', note = '') {
-  const text = replaceMacros(
-    `【暂停扮演：剧情存档】
+// The archive's request in its parts (task-asks.mjs puts them together): what it is (fixed), what to write (a preset may
+// replace it, plans/57), the output format (never replaced: the archive is read by its tags).
+const ARCHIVE_HEAD = `【暂停扮演：剧情存档】
 这一条不是剧情，是系统请求，请不要续写故事。
-故事要换到新的上下文里继续，之前的对话记录会被这份存档代替。请为接着写的作者写一份剧情存档，包括：
+故事要换到新的上下文里继续，之前的对话记录会被这份存档代替。`
+const ARCHIVE_WHAT = `请为接着写的作者写一份剧情存档，包括：
 
 1. 人物：出场过的重要人物——身份，性格和说话方式的要点，与{{user}}的关系及其变化，当前处境。
 2. 经过：按时间顺序列出关键事件。保留具体细节：地点、物品、数字、约定，以及值得记住的台词原话。
@@ -29,23 +27,37 @@ export function summaryInstruction(names, extra = '', note = '') {
 4. 当前场景：时间、地点、在场人物、正在发生什么、气氛。
 5. 文风：叙述的人称、节奏和惯用手法，以及{{char}}一方说话的腔调，方便保持一致。
 
-不要写变量、数值和状态栏（另有记录），不要评论，不要续写。用简体中文。篇幅和剧情量相称：只有几轮时几百字就够，长篇剧情一般不超过 4000 字。
-${note ? `${note}\n` : ''}只输出存档本身，放在 <剧情存档> 和 </剧情存档> 之间。`,
-    names,
-  )
+不要写变量、数值和状态栏（另有记录），不要评论，不要续写。用简体中文。篇幅和剧情量相称：只有几轮时几百字就够，长篇剧情一般不超过 4000 字。`
+const ARCHIVE_FORMAT = '只输出存档本身，放在 <剧情存档> 和 </剧情存档> 之间。'
+
+/**
+ * @param extra - more to write after the archive (长期记忆's entries, memory.mjs memoryRequest), or ''.
+ * @param note - the player's 附加提示词 for it (context.mjs toolNote), before the format, or ''.
+ * @param ask - the preset's asks for it (task-asks.mjs presetAsk), or null.
+ */
+export function summaryInstruction(names, extra = '', note = '', ask = null) {
+  const text = replaceMacros(`${ARCHIVE_HEAD}${assembleTask({ what: ARCHIVE_WHAT, ask, note, format: ARCHIVE_FORMAT })}`, names)
   return extra ? `${text.replace(/只输出存档本身，(放在 <剧情存档> 和 <\/剧情存档> 之间。)$/, '先写存档，$1')}\n\n${extra}` : text
 }
 
-/** The same for 直连对话: a conversation to carry on, not a story. The tags are the ones the archive is read by. */
-export const directSummaryInstruction = (note = '') => `【这一条是系统请求，不要回答之前的问题】
-这段对话要换到新的上下文里继续，之前的记录会被这份摘要代替。请写一份摘要，包括：
+const DIRECT_HEAD = `【这一条是系统请求，不要回答之前的问题】
+这段对话要换到新的上下文里继续，之前的记录会被这份摘要代替。`
+const DIRECT_WHAT = `请写一份摘要，包括：
 
 1. 用户想做什么、问过什么。
 2. 已经得出的结论和答案，保留具体的名称、数字和代码要点。
 3. 用户附过的文件讲了什么；用工具读过、改过哪些文件（写出路径），各是什么情况。
 4. 还没解决的问题。
 
-篇幅和对话量相称，不要评论。${note ? `\n${note}\n` : ''}只输出摘要本身，放在 <剧情存档> 和 </剧情存档> 之间。`
+篇幅和对话量相称，不要评论。`
+const DIRECT_FORMAT = '只输出摘要本身，放在 <剧情存档> 和 </剧情存档> 之间。'
+
+/** The same for 直连对话: a conversation to carry on, not a story. The tags are the ones the archive is read by. */
+export function directSummaryInstruction(note = '', ask = null) {
+  // As it was before asks: the player's note on lines of its own, the format straight after the words.
+  const body = !ask && !note ? `${DIRECT_WHAT}${DIRECT_FORMAT}` : assembleTask({ what: DIRECT_WHAT, ask, note, format: DIRECT_FORMAT })
+  return `${DIRECT_HEAD}${body}`
+}
 
 // The parts summaryInstruction asks for, as headings: an archive written without its tags still has them.
 const heading = words => new RegExp(`^\\s*(?:[#>*\\-]+\\s*|\\d+\\s*[.、．)]\\s*|【)?\\**(?:${words})\\**\\s*(?:】|[:：]|$)`, 'im')
@@ -155,4 +167,23 @@ export function recapBlock(summary, recent, { direct = false } = {}) {
   if (recent) parts.push(`<最近原文>\n${recent}\n</最近原文>`)
   parts.push('</前情提要>')
   return parts.join('\n')
+}
+
+/**
+ * A message that opens with recapBlock, its archive changed from `before` to `after`; null when it holds none.
+ * @param loose - also when the archive in it is not `before` word for word (a card's own macros went over the message):
+ *   what stands between the tags then.
+ */
+export function swapArchive(prompt, before, after, { loose = false } = {}) {
+  const block = prompt.indexOf('<前情提要>')
+  const open = block < 0 ? -1 : prompt.indexOf('<剧情存档>\n', block)
+  if (open < 0) return null
+  const start = open + '<剧情存档>\n'.length
+  const old = String(before).trim()
+  let end = prompt.startsWith(`${old}\n</剧情存档>`, start) ? start + old.length : -1
+  if (end < 0 && loose) {
+    const close = /\n<\/剧情存档>\n(?:<最近原文>|<\/前情提要>)/.exec(prompt.slice(start))
+    if (close) end = start + close.index
+  }
+  return end < 0 ? null : prompt.slice(0, start) + String(after).trim() + prompt.slice(end)
 }

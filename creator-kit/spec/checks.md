@@ -1,4 +1,4 @@
-<!-- 由 scripts/creator-kit.mjs build 按 CicaTavern 3.1.0 的代码生成（server/workshop/checks.mjs CHECK_CODES），不要手改：改应用代码再生成。 -->
+<!-- 由 scripts/creator-kit.mjs build 按 CicaTavern 3.2.0 的代码生成（server/workshop/checks.mjs CHECK_CODES），不要手改：改应用代码再生成。 -->
 
 # 检查代码
 
@@ -10,17 +10,25 @@
 - `message`：中文的说明；
 - `fix`：一句话说怎么改（「检查这张卡」的那几条给的是它自己的修改建议）。
 
+`--json` 的整份结果还有这几项（`check` 和 `pack` 一样）：
+
+- `findings`：上面那样的一条条结果；`errors`、`warnings`：error 和 warn 各几条；
+- `uses`：代码能做的事（能力代号，见 [api/tavern-helper.md](../api/tavern-helper.md) 的「需要声明的能力」），没有代码是空数组；`hosts`：代码里连接的地址；
+- `requires`：插件才有，`{ app, file, abilities }`：`app` 是算出来最低要哪一版应用（没有要求是 null），`file` 是插件文件自己写的 `requires.app`（没写是 null），`abilities` 是用到的能力里要的版本最高的那些 `{ version, codes }`（都是老能力是 null）；别的种类是 null；
+- `requiredReasons`：带 `--item <投稿信息.json>`（照 [item.md](item.md) 写的投稿信息）查时，是用到了、要写理由、`scriptsWhy` 里却没写的能力；不带是 null。
+
 有 error 时命令的退出码是 1，没有是 0，命令本身出错是 2。应用投稿前和工坊审核用的是同一套检查，所以 check 没有 error，投稿前的程序检查也会过；但审核时人还会看图片、分级、真人、搬运和代码的用途。
 
 | 代码 | 级别 | 怎么改 |
 | --- | --- | --- |
 | `file-ref-unpacked` | error（投不了稿） | 用创作者工具包打包：node tools/cica-workshop.mjs pack <文件夹>，它会把每个 @file 换成那个文件的内容；投打包出来的文件。 |
 | `abyss-closed` | error（投不了稿） | 深渊区暂未开放：18+ 的作品在 NSFW 全性向、NSFW 男性向、NSFW 女性向三个分区里选一个。 |
-| `type-unknown` | error（投不了稿） | 种类只能是 card、mod、plugin、palette、look、genre、preset、regex、worldbook、style 之一。 |
+| `type-unknown` | error（投不了稿） | 种类只能是 card、mod、plugin、palette、theme、look、genre、preset、regex、worldbook、style 之一。 |
 | `file-too-big` | error（投不了稿） | 减小文件：压缩图片、去掉用不到的素材；卡的文件包和 mod 的上限比单个文件大。 |
 | `card-unreadable` | error（投不了稿） | 角色卡要是带 chara 或 ccv3 数据的 PNG、角色卡 JSON，或者用 pack 打出来的 .cicapack。 |
 | `pack-manifest` | error（投不了稿） | 文件包里要有 cicatavern-pack.json，format 写 cicatavern-card-pack，card 写 card.json 或 card.png：pack 会补一个最小的。 |
 | `card-check-error` | error（投不了稿） | 照这一条的说明改卡；在 CicaTavern 里「检查这张卡」能看到同样的结果和修改建议。 |
+| `card-check-warn` | warn（多半有问题） | 照这一条的说明看看要不要改：不影响投稿；在 CicaTavern 里「检查这张卡」的「可能有问题」是同样的结果，多数能一键修复。 |
 | `remote-code` | error（投不了稿） | 把代码全部写进文件里，不从网上加载脚本（<script src>、import()、fetch 来的代码都不行）。 |
 | `scripts-why-missing` | error（投不了稿） | 在投稿时的「脚本」一步，给发消息、调模型、联网各写一句为什么需要。 |
 | `scripts-present` | info（审核时人会看） | 审核时会读代码，和写的理由对照：只做写明的事。 |
@@ -28,6 +36,8 @@
 | `mod-for-mismatch` | error（投不了稿） | mod.json 的 for 要和投稿时选的卡是同一个编号。 |
 | `urls-inside` | info（审核时人会看） | 审核时会看这些网址；不需要的就删掉。 |
 | `plugin-unreadable` | error（投不了稿） | 插件文件要是 format 为 cicatavern-plugin 的 JSON，至少有一段脚本或一个页面。 |
+| `plugin-release` | warn（多半有问题） | release 可以不写；要写就照 spec/plugin.md：id 是条目名（不带作者短名），version 写成 1.0.0 这样，changes 最多 600 字。写错的那一项会被忽略，不影响安装。 |
+| `plugin-requires` | warn（多半有问题） | 在插件文件顶层写 "requires": { "app": "x.y.z" }：比它旧的应用（认得这个字段的）不装这个插件，工坊也照它挡住旧版应用。不写也能装，只是在旧版应用里用到新能力的地方会失败。 |
 | `plugin-code` | info（审核时人会看） | 审核时会读全部脚本和页面，和写的理由对照。 |
 | `json-unreadable` | error（投不了稿） | 这种作品的文件要是 UTF-8 的 JSON。 |
 | `pack-runs-code` | error（投不了稿） | 预设、正则集、世界书、文风里不能带会运行的脚本或网页；要脚本的话做成卡或插件。 |
@@ -54,6 +64,10 @@
 | `genre-summary` | info（审核时人会看） | 审核时会读说明和改了哪些叫法。 |
 | `palette-contrast` | warn（多半有问题） | 这些颜色在它的底色上不好认：拉开明暗，对比度至少 4.5。 |
 | `palette-picture` | info（审核时人会看） | 背景图按全年龄的标准审核。 |
+| `theme-contrast` | warn（多半有问题） | 这些字在自己的底色上不好认：拉开明暗，对比度至少 4.5。视觉小说里不好认的字，应用会自动换成黑或白。 |
+| `theme-pictures` | info（审核时人会看） | 主题里的背景图和边框图按全年龄的标准审核。 |
+| `theme-invalid` | error（投不了稿） | 主题文件要是 format 为 cicatavern-theme 的 JSON，ui（界面）和 vn（视觉小说）至少有一个，图片写在 pictures 里。 |
+| `theme-unused` | warn（多半有问题） | pictures 里有图没被用到，应用装上时会去掉：删掉它，或者在 wall、frame 里写上它的名字。 |
 | `palette-invalid` | error（投不了稿） | 配色文件要是 format 为 cicatavern-palette 的 JSON，浅色、深色的 12 个颜色都要有。 |
 | `kit-outdated` | warn（多半有问题） | 这个检查工具比文件的格式旧：下载最新的创作者工具包再查。 |
 | `schema-skipped` | info（审核时人会看） | 要查卡里 MVU 变量规则，在工具旁边运行 npm i quickjs-emscripten 再查；不装的话导入 CicaTavern 后用「检查这张卡」。 |

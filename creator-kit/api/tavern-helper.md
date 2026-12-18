@@ -1,4 +1,4 @@
-<!-- 由 scripts/creator-kit.mjs build 按 CicaTavern 3.1.0 的代码生成（web/shared/th-api.js），不要手改：改应用代码再生成。 -->
+<!-- 由 scripts/creator-kit.mjs build 按 CicaTavern 3.2.0 的代码生成（web/shared/th-api.js），不要手改：改应用代码再生成。 -->
 
 # 酒馆助手兼容（Tavern Helper 4.x）
 
@@ -170,23 +170,25 @@
 
 ## 需要声明的能力
 
-卡和插件的代码能做什么，应用都会读出来写给玩家看；插件只能做声明过的事。投稿时「自己发送」「调用模型」「联网」各要写一句理由。
+卡和插件的代码能做什么，应用都会读出来写给玩家看；插件只能做声明过的事。投稿时`send`、`model`、`net`、`transport`各要写一句理由（`scriptsWhy`）。「从哪版起」之前的应用不认得这项能力：插件用到了，就在插件文件里写 `requires.app`（见 spec/plugin.md）。
 
-| 能力 | 说明 |
-| --- | --- |
-| `vars` | 读写这段故事的状态数值（变量） |
-| `messages` | 读和修改最近的几条消息 |
-| `book` | 修改这段故事用的设定和正则（不影响别的对话） |
-| `preset` | 改预设 |
-| `inject` | 给模型加额外的指示 |
-| `audio` | 播放声音 |
-| `buttons` | 添加快捷按钮 |
-| `send` | 自己替玩家发送消息（投稿时要写理由） |
-| `model` | 自己调用模型，每次都计费（投稿时要写理由） |
-| `net` | 连接网络（投稿时要写理由） |
-| `remote` | 从网上加载代码运行（官方的工坊不收） |
-| `panel` | 在右栏放一块面板（插件） |
-| `settings` | 在设置里放自己的一页（插件） |
+| 能力 | 说明 | 只限 | 在哪能用 | 第一次用时问玩家 | 投稿要写理由 | 更新新加了要重新问 | 从哪版起 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `vars` | 读写这段故事的状态数值（变量） |  | 页面、服务器 |  |  |  | 3.0.0 |
+| `messages` | 读和修改最近的几条消息 |  | 页面 |  |  |  | 3.0.0 |
+| `book` | 修改这段故事用的设定和正则（不影响别的对话） |  | 页面、服务器 |  |  |  | 3.0.0 |
+| `preset` | 改预设 | 只限卡 | 页面 | 是 |  |  | 3.0.0 |
+| `inject` | 给模型加额外的指示 |  | 页面、服务器 |  |  |  | 3.0.0 |
+| `audio` | 播放声音 |  | 页面、服务器 |  |  |  | 3.0.0 |
+| `buttons` | 添加快捷按钮 |  | 页面 |  |  |  | 3.0.0 |
+| `send` | 自己替玩家发送消息 |  | 页面 | 是 | 是 | 是 | 3.0.0 |
+| `model` | 自己调用模型，每次都计费 |  | 页面、服务器 | 是 | 是 | 是 | 3.0.0 |
+| `net` | 连接网络 |  | 页面 | 是 | 是 | 是 | 3.0.0 |
+| `transport` | 改写发给模型的请求和收到的回复（玩家在每台酒馆，就是运行它的电脑或手机上，第一次用时同意） | 只限插件 | 服务器 | 是 | 是 | 是 | 3.2.0 |
+| `system` | 读应用为这段故事记下的东西：上下文用量、剧情存档、记忆簿、视觉小说的状态，收它们变了的通知（只读） | 只限插件 | 页面、服务器 |  |  |  | 3.2.0 |
+| `remote` | 从网上加载代码运行（官方的工坊不收） |  | 页面 |  |  |  | 3.0.0 |
+| `panel` | 在右栏放一块面板 | 只限插件 | 页面 |  |  |  | 3.0.0 |
+| `settings` | 在设置里放自己的一页 | 只限插件 | 页面 |  |  |  | 3.0.0 |
 
 框架里的请求要什么能力：
 
@@ -208,6 +210,12 @@
 | `send` | `send` |
 | `pluginPanel` | `panel` |
 | `pluginSettings` | `settings` |
+| `pluginRead` | `system` |
+| `vnState` | `system` |
+| `voiceSpeak` | `audio` |
+| `voiceStop` | `audio` |
+| `reasoningTag` | 只有卡自己能用（插件不行） |
+| `macroLike` | `inject` |
 | `preset` | 只有卡自己能用（插件不行） |
 | `openSlab` | 只有卡自己能用（插件不行） |
 | `spar` | 只有卡自己能用（插件不行） |
@@ -245,104 +253,107 @@
 | `inject` | `inject` |
 | `uninject` | `inject` |
 | `generate` | `model` |
+| `read` | `system` |
 
 ## 事件
 
 `eventOn(名字, fn)` 能听的事件：SillyTavern 的（`tavern_events`）、酒馆助手的（`iframe_events`）和 MVU 的。卡自己起的事件名不要和它们重名。
 
-| 常量 | 事件名 |
-| --- | --- |
-| tavern_events.APP_READY | app_ready |
-| tavern_events.EXTRAS_CONNECTED | extras_connected |
-| tavern_events.MESSAGE_SWIPED | message_swiped |
-| tavern_events.MESSAGE_SENT | message_sent |
-| tavern_events.MESSAGE_RECEIVED | message_received |
-| tavern_events.MESSAGE_EDITED | message_edited |
-| tavern_events.MESSAGE_DELETED | message_deleted |
-| tavern_events.MESSAGE_UPDATED | message_updated |
-| tavern_events.MESSAGE_FILE_EMBEDDED | message_file_embedded |
-| tavern_events.MESSAGE_REASONING_EDITED | message_reasoning_edited |
-| tavern_events.MESSAGE_REASONING_DELETED | message_reasoning_deleted |
-| tavern_events.MESSAGE_SWIPE_DELETED | message_swipe_deleted |
-| tavern_events.MORE_MESSAGES_LOADED | more_messages_loaded |
-| tavern_events.IMPERSONATE_READY | impersonate_ready |
-| tavern_events.GENERATION_STARTED | generation_started |
-| tavern_events.GENERATION_STOPPED | generation_stopped |
-| tavern_events.GENERATION_ENDED | generation_ended |
-| tavern_events.SD_PROMPT_PROCESSING | sd_prompt_processing |
-| tavern_events.EXTENSIONS_FIRST_LOAD | extensions_first_load |
-| tavern_events.EXTENSION_SETTINGS_LOADED | extension_settings_loaded |
-| tavern_events.SETTINGS_LOADED | settings_loaded |
-| tavern_events.SETTINGS_UPDATED | settings_updated |
-| tavern_events.MOVABLE_PANELS_RESET | movable_panels_reset |
-| tavern_events.SETTINGS_LOADED_BEFORE | settings_loaded_before |
-| tavern_events.SETTINGS_LOADED_AFTER | settings_loaded_after |
-| tavern_events.CHATCOMPLETION_SOURCE_CHANGED | chatcompletion_source_changed |
-| tavern_events.CHATCOMPLETION_MODEL_CHANGED | chatcompletion_model_changed |
-| tavern_events.OAI_PRESET_CHANGED_BEFORE | oai_preset_changed_before |
-| tavern_events.OAI_PRESET_CHANGED_AFTER | oai_preset_changed_after |
-| tavern_events.OAI_PRESET_EXPORT_READY | oai_preset_export_ready |
-| tavern_events.OAI_PRESET_IMPORT_READY | oai_preset_import_ready |
-| tavern_events.WORLDINFO_SETTINGS_UPDATED | worldinfo_settings_updated |
-| tavern_events.WORLDINFO_UPDATED | worldinfo_updated |
-| tavern_events.CHARACTER_EDITOR_OPENED | character_editor_opened |
-| tavern_events.CHARACTER_EDITED | character_edited |
-| tavern_events.CHARACTER_PAGE_LOADED | character_page_loaded |
-| tavern_events.USER_MESSAGE_RENDERED | user_message_rendered |
-| tavern_events.CHARACTER_MESSAGE_RENDERED | character_message_rendered |
-| tavern_events.FORCE_SET_BACKGROUND | force_set_background |
-| tavern_events.CHAT_DELETED | chat_deleted |
-| tavern_events.CHAT_CREATED | chat_created |
-| tavern_events.GENERATE_BEFORE_COMBINE_PROMPTS | generate_before_combine_prompts |
-| tavern_events.GENERATE_AFTER_COMBINE_PROMPTS | generate_after_combine_prompts |
-| tavern_events.GENERATE_AFTER_DATA | generate_after_data |
-| tavern_events.WORLD_INFO_ACTIVATED | world_info_activated |
-| tavern_events.TEXT_COMPLETION_SETTINGS_READY | text_completion_settings_ready |
-| tavern_events.CHAT_COMPLETION_SETTINGS_READY | chat_completion_settings_ready |
-| tavern_events.CHAT_COMPLETION_PROMPT_READY | chat_completion_prompt_ready |
-| tavern_events.CHARACTER_FIRST_MESSAGE_SELECTED | character_first_message_selected |
-| tavern_events.CHARACTER_DUPLICATED | character_duplicated |
-| tavern_events.CHARACTER_RENAMED | character_renamed |
-| tavern_events.CHARACTER_RENAMED_IN_PAST_CHAT | character_renamed_in_past_chat |
-| tavern_events.STREAM_REASONING_DONE | stream_reasoning_done |
-| tavern_events.FILE_ATTACHMENT_DELETED | file_attachment_deleted |
-| tavern_events.WORLDINFO_FORCE_ACTIVATE | worldinfo_force_activate |
-| tavern_events.OPEN_CHARACTER_LIBRARY | open_character_library |
-| tavern_events.ONLINE_STATUS_CHANGED | online_status_changed |
-| tavern_events.IMAGE_SWIPED | image_swiped |
-| tavern_events.CONNECTION_PROFILE_LOADED | connection_profile_loaded |
-| tavern_events.CONNECTION_PROFILE_CREATED | connection_profile_created |
-| tavern_events.CONNECTION_PROFILE_DELETED | connection_profile_deleted |
-| tavern_events.CONNECTION_PROFILE_UPDATED | connection_profile_updated |
-| tavern_events.TOOL_CALLS_PERFORMED | tool_calls_performed |
-| tavern_events.TOOL_CALLS_RENDERED | tool_calls_rendered |
-| tavern_events.SECRET_WRITTEN | secret_written |
-| tavern_events.SECRET_DELETED | secret_deleted |
-| tavern_events.SECRET_ROTATED | secret_rotated |
-| tavern_events.SECRET_EDITED | secret_edited |
-| tavern_events.PRESET_CHANGED | preset_changed |
-| tavern_events.PRESET_DELETED | preset_deleted |
-| tavern_events.PRESET_RENAMED | preset_renamed |
-| tavern_events.PRESET_RENAMED_BEFORE | preset_renamed_before |
-| tavern_events.MAIN_API_CHANGED | main_api_changed |
-| tavern_events.WORLDINFO_ENTRIES_LOADED | worldinfo_entries_loaded |
-| tavern_events.WORLDINFO_SCAN_DONE | worldinfo_scan_done |
-| tavern_events.MEDIA_ATTACHMENT_DELETED | media_attachment_deleted |
-| tavern_events.CHAT_CHANGED | chat_id_changed |
-| tavern_events.STREAM_TOKEN_RECEIVED | stream_token_received |
-| tavern_events.SMOOTH_STREAM_TOKEN_RECEIVED | stream_token_received |
-| tavern_events.GENERATION_AFTER_COMMANDS | GENERATION_AFTER_COMMANDS |
-| iframe_events.MESSAGE_IFRAME_RENDER_STARTED | message_iframe_render_started |
-| iframe_events.MESSAGE_IFRAME_RENDER_ENDED | message_iframe_render_ended |
-| iframe_events.GENERATION_REQUESTED | js_generation_requested |
-| iframe_events.GENERATION_STARTED | js_generation_started |
-| iframe_events.STREAM_TOKEN_RECEIVED_FULLY | js_stream_token_received_fully |
-| iframe_events.STREAM_TOKEN_RECEIVED_INCREMENTALLY | js_stream_token_received_incrementally |
-| iframe_events.REASONING_TOKEN_RECEIVED_FULLY | js_reasoning_token_received_fully |
-| iframe_events.REASONING_TOKEN_RECEIVED_INCREMENTALLY | js_reasoning_token_received_incrementally |
-| iframe_events.GENERATION_ENDED | js_generation_ended |
-| Mvu.events.VARIABLE_INITIALIZED | mag_variable_initiailized |
-| Mvu.events.VARIABLE_UPDATE_STARTED | mag_variable_update_started |
-| Mvu.events.COMMAND_PARSED | mag_command_parsed |
-| Mvu.events.VARIABLE_UPDATE_ENDED | mag_variable_update_ended |
-| Mvu.events.BEFORE_MESSAGE_UPDATE | mag_before_message_update |
+「会触发」是「否」的只是个名字：在这里听它，代码能加载，但它永远不会来。「能改什么」是听的代码在这一刻能影响这一轮的：页面上的事件只是通知，改不了正在进行的那一轮；服务器沙盒里的（跟着变量走的脚本）能改。
+
+| 常量 | 事件名 | 会触发 | 什么时候 | 参数 | 能改什么 | 页面 | 服务器 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `tavern_events.APP_READY` | `app_ready` | 否 |  |  |  |  |  |
+| `tavern_events.EXTRAS_CONNECTED` | `extras_connected` | 否 |  |  |  |  |  |
+| `tavern_events.MESSAGE_SWIPED` | `message_swiped` | 是 | 换到另一条回复（重新生成、左右翻） | `(messageId)` | 服务器上：改变量 | 发 | 发 |
+| `tavern_events.MESSAGE_SENT` | `message_sent` | 是 | 玩家发出消息、这一轮开始之前 | `(messageId)` | 服务器上：改变量、加指示、改设定，这一轮就用上 | 发 | 发 |
+| `tavern_events.MESSAGE_RECEIVED` | `message_received` | 是 | 同 generation_ended | `(messageId, 'normal')` | 服务器上：改变量 | 发 | 发 |
+| `tavern_events.MESSAGE_EDITED` | `message_edited` | 是 | 玩家改了一条消息 | `(messageId)` | 服务器上：改变量 | 发 | 发 |
+| `tavern_events.MESSAGE_DELETED` | `message_deleted` | 是 | 删了一条消息 | `(messageId)` | 服务器上：改变量 | 发 | 发 |
+| `tavern_events.MESSAGE_UPDATED` | `message_updated` | 否 |  |  |  |  |  |
+| `tavern_events.MESSAGE_FILE_EMBEDDED` | `message_file_embedded` | 否 |  |  |  |  |  |
+| `tavern_events.MESSAGE_REASONING_EDITED` | `message_reasoning_edited` | 否 |  |  |  |  |  |
+| `tavern_events.MESSAGE_REASONING_DELETED` | `message_reasoning_deleted` | 否 |  |  |  |  |  |
+| `tavern_events.MESSAGE_SWIPE_DELETED` | `message_swipe_deleted` | 否 |  |  |  |  |  |
+| `tavern_events.MORE_MESSAGES_LOADED` | `more_messages_loaded` | 否 |  |  |  |  |  |
+| `tavern_events.IMPERSONATE_READY` | `impersonate_ready` | 否 |  |  |  |  |  |
+| `tavern_events.GENERATION_STARTED` | `generation_started` | 是 | 紧接着 message_sent | `('normal', {}, false)` | 同 message_sent | 发 | 发 |
+| `tavern_events.GENERATION_STOPPED` | `generation_stopped` | 否 |  |  |  |  |  |
+| `tavern_events.GENERATION_ENDED` | `generation_ended` | 是 | 回复写完、变量更新之后 | `(messageId)` | 服务器上：改变量 | 发 | 发 |
+| `tavern_events.SD_PROMPT_PROCESSING` | `sd_prompt_processing` | 否 |  |  |  |  |  |
+| `tavern_events.EXTENSIONS_FIRST_LOAD` | `extensions_first_load` | 否 |  |  |  |  |  |
+| `tavern_events.EXTENSION_SETTINGS_LOADED` | `extension_settings_loaded` | 否 |  |  |  |  |  |
+| `tavern_events.SETTINGS_LOADED` | `settings_loaded` | 否 |  |  |  |  |  |
+| `tavern_events.SETTINGS_UPDATED` | `settings_updated` | 否 |  |  |  |  |  |
+| `tavern_events.MOVABLE_PANELS_RESET` | `movable_panels_reset` | 否 |  |  |  |  |  |
+| `tavern_events.SETTINGS_LOADED_BEFORE` | `settings_loaded_before` | 否 |  |  |  |  |  |
+| `tavern_events.SETTINGS_LOADED_AFTER` | `settings_loaded_after` | 否 |  |  |  |  |  |
+| `tavern_events.CHATCOMPLETION_SOURCE_CHANGED` | `chatcompletion_source_changed` | 否 |  |  |  |  |  |
+| `tavern_events.CHATCOMPLETION_MODEL_CHANGED` | `chatcompletion_model_changed` | 否 |  |  |  |  |  |
+| `tavern_events.OAI_PRESET_CHANGED_BEFORE` | `oai_preset_changed_before` | 否 |  |  |  |  |  |
+| `tavern_events.OAI_PRESET_CHANGED_AFTER` | `oai_preset_changed_after` | 否 |  |  |  |  |  |
+| `tavern_events.OAI_PRESET_EXPORT_READY` | `oai_preset_export_ready` | 否 |  |  |  |  |  |
+| `tavern_events.OAI_PRESET_IMPORT_READY` | `oai_preset_import_ready` | 否 |  |  |  |  |  |
+| `tavern_events.WORLDINFO_SETTINGS_UPDATED` | `worldinfo_settings_updated` | 否 |  |  |  |  |  |
+| `tavern_events.WORLDINFO_UPDATED` | `worldinfo_updated` | 否 |  |  |  |  |  |
+| `tavern_events.CHARACTER_EDITOR_OPENED` | `character_editor_opened` | 否 |  |  |  |  |  |
+| `tavern_events.CHARACTER_EDITED` | `character_edited` | 否 |  |  |  |  |  |
+| `tavern_events.CHARACTER_PAGE_LOADED` | `character_page_loaded` | 否 |  |  |  |  |  |
+| `tavern_events.USER_MESSAGE_RENDERED` | `user_message_rendered` | 否 |  |  |  |  |  |
+| `tavern_events.CHARACTER_MESSAGE_RENDERED` | `character_message_rendered` | 是 | 回复显示出来之后 | `(messageId)` | 不能 | 发 |  |
+| `tavern_events.FORCE_SET_BACKGROUND` | `force_set_background` | 否 |  |  |  |  |  |
+| `tavern_events.CHAT_DELETED` | `chat_deleted` | 否 |  |  |  |  |  |
+| `tavern_events.CHAT_CREATED` | `chat_created` | 否 |  |  |  |  |  |
+| `tavern_events.GENERATE_BEFORE_COMBINE_PROMPTS` | `generate_before_combine_prompts` | 否 | 不会触发：应用自己拼请求，不经过 SillyTavern 的这一步。插件要改发给模型的请求，用 transport 能力（CicaTavern.transport.register） |  |  |  |  |
+| `tavern_events.GENERATE_AFTER_COMBINE_PROMPTS` | `generate_after_combine_prompts` | 否 | 不会触发：应用自己拼请求，不经过 SillyTavern 的这一步。插件要改发给模型的请求，用 transport 能力（CicaTavern.transport.register） |  |  |  |  |
+| `tavern_events.GENERATE_AFTER_DATA` | `generate_after_data` | 否 | 不会触发：应用自己拼请求，不经过 SillyTavern 的这一步。插件要改发给模型的请求，用 transport 能力（CicaTavern.transport.register） |  |  |  |  |
+| `tavern_events.WORLD_INFO_ACTIVATED` | `world_info_activated` | 是 | 这一轮的提示拼好以后、发给模型之前（重新生成用原来那份，不发；查看提示词不发）；报的是插件改写请求之前的 | `({ selected, included, carried })：各是 [{ book, uid, title }]，系统选中的、实际拼进去的、沿用之前发过的` | 不能 | 发 | 发 |
+| `tavern_events.TEXT_COMPLETION_SETTINGS_READY` | `text_completion_settings_ready` | 否 | 不会触发：应用自己拼请求，不经过 SillyTavern 的这一步。插件要改发给模型的请求，用 transport 能力（CicaTavern.transport.register） |  |  |  |  |
+| `tavern_events.CHAT_COMPLETION_SETTINGS_READY` | `chat_completion_settings_ready` | 否 | 不会触发：应用自己拼请求，不经过 SillyTavern 的这一步。插件要改发给模型的请求，用 transport 能力（CicaTavern.transport.register） |  |  |  |  |
+| `tavern_events.CHAT_COMPLETION_PROMPT_READY` | `chat_completion_prompt_ready` | 否 | 不会触发：应用自己拼请求，不经过 SillyTavern 的这一步。插件要改发给模型的请求，用 transport 能力（CicaTavern.transport.register） |  |  |  |  |
+| `tavern_events.CHARACTER_FIRST_MESSAGE_SELECTED` | `character_first_message_selected` | 否 |  |  |  |  |  |
+| `tavern_events.CHARACTER_DUPLICATED` | `character_duplicated` | 否 |  |  |  |  |  |
+| `tavern_events.CHARACTER_RENAMED` | `character_renamed` | 否 |  |  |  |  |  |
+| `tavern_events.CHARACTER_RENAMED_IN_PAST_CHAT` | `character_renamed_in_past_chat` | 否 |  |  |  |  |  |
+| `tavern_events.STREAM_REASONING_DONE` | `stream_reasoning_done` | 否 |  |  |  |  |  |
+| `tavern_events.FILE_ATTACHMENT_DELETED` | `file_attachment_deleted` | 否 |  |  |  |  |  |
+| `tavern_events.WORLDINFO_FORCE_ACTIVATE` | `worldinfo_force_activate` | 否 |  |  |  |  |  |
+| `tavern_events.OPEN_CHARACTER_LIBRARY` | `open_character_library` | 否 |  |  |  |  |  |
+| `tavern_events.ONLINE_STATUS_CHANGED` | `online_status_changed` | 否 |  |  |  |  |  |
+| `tavern_events.IMAGE_SWIPED` | `image_swiped` | 否 |  |  |  |  |  |
+| `tavern_events.CONNECTION_PROFILE_LOADED` | `connection_profile_loaded` | 否 |  |  |  |  |  |
+| `tavern_events.CONNECTION_PROFILE_CREATED` | `connection_profile_created` | 否 |  |  |  |  |  |
+| `tavern_events.CONNECTION_PROFILE_DELETED` | `connection_profile_deleted` | 否 |  |  |  |  |  |
+| `tavern_events.CONNECTION_PROFILE_UPDATED` | `connection_profile_updated` | 否 |  |  |  |  |  |
+| `tavern_events.TOOL_CALLS_PERFORMED` | `tool_calls_performed` | 否 |  |  |  |  |  |
+| `tavern_events.TOOL_CALLS_RENDERED` | `tool_calls_rendered` | 否 |  |  |  |  |  |
+| `tavern_events.SECRET_WRITTEN` | `secret_written` | 否 |  |  |  |  |  |
+| `tavern_events.SECRET_DELETED` | `secret_deleted` | 否 |  |  |  |  |  |
+| `tavern_events.SECRET_ROTATED` | `secret_rotated` | 否 |  |  |  |  |  |
+| `tavern_events.SECRET_EDITED` | `secret_edited` | 否 |  |  |  |  |  |
+| `tavern_events.PRESET_CHANGED` | `preset_changed` | 否 |  |  |  |  |  |
+| `tavern_events.PRESET_DELETED` | `preset_deleted` | 否 |  |  |  |  |  |
+| `tavern_events.PRESET_RENAMED` | `preset_renamed` | 否 |  |  |  |  |  |
+| `tavern_events.PRESET_RENAMED_BEFORE` | `preset_renamed_before` | 否 |  |  |  |  |  |
+| `tavern_events.MAIN_API_CHANGED` | `main_api_changed` | 否 |  |  |  |  |  |
+| `tavern_events.WORLDINFO_ENTRIES_LOADED` | `worldinfo_entries_loaded` | 否 |  |  |  |  |  |
+| `tavern_events.WORLDINFO_SCAN_DONE` | `worldinfo_scan_done` | 否 |  |  |  |  |  |
+| `tavern_events.MEDIA_ATTACHMENT_DELETED` | `media_attachment_deleted` | 否 |  |  |  |  |  |
+| `tavern_events.CHAT_CHANGED` | `chat_id_changed` | 是 | 切到另一段对话 | `(chatId)` | 不能 | 发 |  |
+| `tavern_events.STREAM_TOKEN_RECEIVED` | `stream_token_received` | 否 | 不会触发：要看回复一段段出来，用框架自己的 generate 和 js_stream_token_received_incrementally |  |  |  |  |
+| `tavern_events.SMOOTH_STREAM_TOKEN_RECEIVED` | `stream_token_received` | 否 | 不会触发：要看回复一段段出来，用框架自己的 generate 和 js_stream_token_received_incrementally |  |  |  |  |
+| `tavern_events.GENERATION_AFTER_COMMANDS` | `GENERATION_AFTER_COMMANDS` | 是 | 紧接着 generation_started | `('normal', {}, false)` | 同 message_sent |  | 发 |
+| `iframe_events.MESSAGE_IFRAME_RENDER_STARTED` | `message_iframe_render_started` | 否 |  |  |  |  |  |
+| `iframe_events.MESSAGE_IFRAME_RENDER_ENDED` | `message_iframe_render_ended` | 否 |  |  |  |  |  |
+| `iframe_events.GENERATION_REQUESTED` | `js_generation_requested` | 是 | 框架自己调 generate / generateRaw，发出之前 | `(id, 'generate' \| 'generateRaw', config)` | 不能 | 发 |  |
+| `iframe_events.GENERATION_STARTED` | `js_generation_started` | 是 | 框架自己的 generate 开始 | `(id)` | 不能 | 发 |  |
+| `iframe_events.STREAM_TOKEN_RECEIVED_FULLY` | `js_stream_token_received_fully` | 是 | 同上，给到目前为止的全文 | `(text, id)` | 不能 | 发 |  |
+| `iframe_events.STREAM_TOKEN_RECEIVED_INCREMENTALLY` | `js_stream_token_received_incrementally` | 是 | 框架自己的 generate 流式收到一段 | `(delta, id)` | 不能 | 发 |  |
+| `iframe_events.REASONING_TOKEN_RECEIVED_FULLY` | `js_reasoning_token_received_fully` | 否 |  |  |  |  |  |
+| `iframe_events.REASONING_TOKEN_RECEIVED_INCREMENTALLY` | `js_reasoning_token_received_incrementally` | 否 |  |  |  |  |  |
+| `iframe_events.GENERATION_ENDED` | `js_generation_ended` | 是 | 框架自己的 generate 写完 | `(text, id)` | 不能 | 发 |  |
+| `Mvu.events.VARIABLE_INITIALIZED` | `mag_variable_initiailized` | 是 | 对话开始，变量第一次建好 | `(variables, 0)` | 改变量 |  | 发 |
+| `Mvu.events.VARIABLE_UPDATE_STARTED` | `mag_variable_update_started` | 是 | 回复写完，开始按回复更新变量 | `(variables, false)` | 改变量 |  | 发 |
+| `Mvu.events.COMMAND_PARSED` | `mag_command_parsed` | 是 | 读出回复里的变量命令之后 | `(variables, commands, text)` | 改变量、增删命令 |  | 发 |
+| `Mvu.events.VARIABLE_UPDATE_ENDED` | `mag_variable_update_ended` | 是 | 变量更新完 | `(variables, oldVariables)；页面上只有 (variables)` | 服务器上：改变量 | 发 | 发 |
+| `Mvu.events.BEFORE_MESSAGE_UPDATE` | `mag_before_message_update` | 是 | 变量更新完、存进这一楼之前 | `({ variables, message_content })` | 改变量 |  | 发 |

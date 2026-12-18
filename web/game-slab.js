@@ -580,8 +580,21 @@ export function createSlab(deps) {
     seal.title = t`${nameOf(now.book)}：点开；能拖；右键收起`
     const arcs = svg('svg', { viewBox: '0 0 100 100', class: 'slab-arcs', 'aria-hidden': 'true' }, lead ? arc(share(lead.life, lead.maxLife), 47, share(lead.life, lead.maxLife) < 0.35 ? 'low' : 'life', 5) : [])
     seal.replaceChildren(arcs, lead ? faceFor(lead, now.book) : el('span', { class: 'slab-face' }, el('i', { text: '❖' })), ...(waiting ? [el('span', { class: 'slab-badge', 'aria-hidden': 'true', text: String(waiting) })] : []))
-    placeSeal()
+    // The first time at once, or it would show a frame where it has no place yet.
+    if (seal.style.left) placeSoon()
+    else placeSeal()
     if (open) draw()
+  }
+  // Placed at the next frame, once for all the refreshes before it: placing reads the page's layout, and read straight
+  // after a change it made the browser lay out the whole page again then and there (a long chat, a card writing its
+  // variables a few times a second: most of a phone's time).
+  let placing = 0
+  function placeSoon() {
+    if (placing) return
+    placing = requestAnimationFrame(() => {
+      placing = 0
+      if (!seal.hidden) placeSeal()
+    })
   }
   /** 离队, asked for in the 游戏菜单: shown, and asked again. */
   function release(name) {

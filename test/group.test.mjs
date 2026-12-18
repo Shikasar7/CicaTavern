@@ -2,7 +2,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { castOf, chatBeats, faceWord } from '../web/shared/group.js'
-import { speakerNames } from '../web/shared/vn.js'
+import { joinTwins, speakerNames } from '../web/shared/vn.js'
 
 const names = speakerNames({
   char: '林雪', user: '沈梨',
@@ -296,4 +296,15 @@ test('群聊显示: a status row is not a line, someone named after a cast membe
   assert.deepEqual(kinds('【林雪|平静】「第一段话。\n第二段话。」她停了停。'), [['say', '林雪', '第一段话。\n第二段话。'], ['narration', null, '她停了停。']])
   // A quote never closed does not take the rest of the reply with it.
   assert.deepEqual(kinds('【林雪|平静】「没收尾\n这是旁白。'), [['say', '林雪', '没收尾'], ['narration', null, '这是旁白。']])
+})
+
+test('群聊显示: someone drawn both ways (江离, 江离·男) is one person, and the chat says which face their bubble takes', () => {
+  const roster = [{ id: 'j', name: '江离' }, { id: 'jm', name: '江离·男' }]
+  const names = joinTwins(speakerNames({ char: '红尘客栈', user: '掌柜', roster, self: 'none' }), name => (name === '江离' ? '男' : ''))
+  const beats = chatBeats('【江离|微笑】「回来了。」', names)
+  assert.equal(beats.filter(beat => beat.kind === 'say').length, 1, 'one bubble, not two people')
+  assert.equal(beats[0].name, '江离')
+  assert.equal(beats[0].id, 'jm', 'the face is the one the chat chose')
+  const plain = joinTwins(speakerNames({ char: '红尘客栈', user: '掌柜', roster, self: 'none' }), () => '')
+  assert.equal(chatBeats('【江离|微笑】「回来了。」', plain)[0].id, 'j', 'none chosen: the bare name\'s own picture')
 })

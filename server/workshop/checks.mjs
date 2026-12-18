@@ -14,10 +14,14 @@
 // Only the file and its 投稿单 item: nothing here reads the catalog (查重, the card a mod is for, the last version's
 // code), the author's key or the backend. Those stay with the review script. This file and what it imports are pure:
 // no store, no author key, no backend client (the kit's bundle test lists its modules).
-import { importOwnCard, normalizeCard, parseCardFile, unwrapWorkspace } from '../cards.mjs'
+import { importOwnCard, normalizeCard, parseCardFile, simbookOf, unwrapWorkspace } from '../cards.mjs'
+import { cleanTune } from '../../web/shared/sim/tune.js'
 import { checkCard } from '../forge/check.mjs'
-import { cleanPluginFile, scanPlugin } from '../plugins.mjs'
+import { cleanPluginFile, pluginNeedsApp, scanPlugin, pluginCapacity, releaseOf, requiresOf } from '../plugins.mjs'
+import { compareVersions } from '../update/release.mjs'
+import { helperScriptsOf } from '../schema.mjs'
 import { cleanPaletteFile } from '../palettes.mjs'
+import { cleanThemeFile } from '../themes.mjs'
 import { cleanLookFile } from '../looks.mjs'
 import { importOwnPreset, normalizePreset } from '../presets.mjs'
 import { normalizeBook } from '../worldbook.mjs'
@@ -25,10 +29,11 @@ import { msg } from '../i18n.mjs'
 import { unpackedFileRefs, unpackedFileWords } from '../file-refs.mjs'
 import { cleanGenrePack } from '../../web/shared/genre-packs.js'
 import { paletteIssues } from '../../web/shared/appearance.js'
+import { themeVnIssues } from '../../web/shared/theme-pack.js'
 import { listOfRegexFile, regexFromString, scriptsInFile } from '../../web/shared/regex.js'
 import { stylesInFile } from '../../web/shared/personas.js'
 import { ABYSS_OPEN, maxFileOf, runsCode, scriptSigns, TYPES } from './format.mjs'
-import { scanCard, scanPromptCode } from './scan.mjs'
+import { REASONED, scanCard, scanPromptCode } from './scan.mjs'
 import { cardFileOfPack, checkCicapack, packCodeRaw, packManifestOf } from './publish.mjs'
 import { PACK_FORMAT } from '../card-pack.mjs'
 import { modAsCard, readModFile } from './mods.mjs'
@@ -40,11 +45,12 @@ import { modAsCard, readModFile } from './mods.mjs'
 export const CHECK_CODES = Object.freeze({
   'file-ref-unpacked': { level: 'error', fix: '用创作者工具包打包：node tools/cica-workshop.mjs pack <文件夹>，它会把每个 @file 换成那个文件的内容；投打包出来的文件。' },
   'abyss-closed': { level: 'error', fix: '深渊区暂未开放：18+ 的作品在 NSFW 全性向、NSFW 男性向、NSFW 女性向三个分区里选一个。' },
-  'type-unknown': { level: 'error', fix: '种类只能是 card、mod、plugin、palette、look、genre、preset、regex、worldbook、style 之一。' },
+  'type-unknown': { level: 'error', fix: '种类只能是 card、mod、plugin、palette、theme、look、genre、preset、regex、worldbook、style 之一。' },
   'file-too-big': { level: 'error', fix: '减小文件：压缩图片、去掉用不到的素材；卡的文件包和 mod 的上限比单个文件大。' },
   'card-unreadable': { level: 'error', fix: '角色卡要是带 chara 或 ccv3 数据的 PNG、角色卡 JSON，或者用 pack 打出来的 .cicapack。' },
   'pack-manifest': { level: 'error', fix: '文件包里要有 cicatavern-pack.json，format 写 cicatavern-card-pack，card 写 card.json 或 card.png：pack 会补一个最小的。' },
   'card-check-error': { level: 'error', fix: '照这一条的说明改卡；在 CicaTavern 里「检查这张卡」能看到同样的结果和修改建议。' },
+  'card-check-warn': { level: 'warn', fix: '照这一条的说明看看要不要改：不影响投稿；在 CicaTavern 里「检查这张卡」的「可能有问题」是同样的结果，多数能一键修复。' },
   'remote-code': { level: 'error', fix: '把代码全部写进文件里，不从网上加载脚本（<script src>、import()、fetch 来的代码都不行）。' },
   'scripts-why-missing': { level: 'error', fix: '在投稿时的「脚本」一步，给发消息、调模型、联网各写一句为什么需要。' },
   'scripts-present': { level: 'info', fix: '审核时会读代码，和写的理由对照：只做写明的事。' },
@@ -52,6 +58,8 @@ export const CHECK_CODES = Object.freeze({
   'mod-for-mismatch': { level: 'error', fix: 'mod.json 的 for 要和投稿时选的卡是同一个编号。' },
   'urls-inside': { level: 'info', fix: '审核时会看这些网址；不需要的就删掉。' },
   'plugin-unreadable': { level: 'error', fix: '插件文件要是 format 为 cicatavern-plugin 的 JSON，至少有一段脚本或一个页面。' },
+  'plugin-release': { level: 'warn', fix: 'release 可以不写；要写就照 spec/plugin.md：id 是条目名（不带作者短名），version 写成 1.0.0 这样，changes 最多 600 字。写错的那一项会被忽略，不影响安装。' },
+  'plugin-requires': { level: 'warn', fix: '在插件文件顶层写 "requires": { "app": "x.y.z" }：比它旧的应用（认得这个字段的）不装这个插件，工坊也照它挡住旧版应用。不写也能装，只是在旧版应用里用到新能力的地方会失败。' },
   'plugin-code': { level: 'info', fix: '审核时会读全部脚本和页面，和写的理由对照。' },
   'json-unreadable': { level: 'error', fix: '这种作品的文件要是 UTF-8 的 JSON。' },
   'pack-runs-code': { level: 'error', fix: '预设、正则集、世界书、文风里不能带会运行的脚本或网页；要脚本的话做成卡或插件。' },
@@ -78,6 +86,10 @@ export const CHECK_CODES = Object.freeze({
   'genre-summary': { level: 'info', fix: '审核时会读说明和改了哪些叫法。' },
   'palette-contrast': { level: 'warn', fix: '这些颜色在它的底色上不好认：拉开明暗，对比度至少 4.5。' },
   'palette-picture': { level: 'info', fix: '背景图按全年龄的标准审核。' },
+  'theme-contrast': { level: 'warn', fix: '这些字在自己的底色上不好认：拉开明暗，对比度至少 4.5。视觉小说里不好认的字，应用会自动换成黑或白。' },
+  'theme-pictures': { level: 'info', fix: '主题里的背景图和边框图按全年龄的标准审核。' },
+  'theme-invalid': { level: 'error', fix: '主题文件要是 format 为 cicatavern-theme 的 JSON，ui（界面）和 vn（视觉小说）至少有一个，图片写在 pictures 里。' },
+  'theme-unused': { level: 'warn', fix: 'pictures 里有图没被用到，应用装上时会去掉：删掉它，或者在 wall、frame 里写上它的名字。' },
   'palette-invalid': { level: 'error', fix: '配色文件要是 format 为 cicatavern-palette 的 JSON，浅色、深色的 12 个颜色都要有。' },
   // Only the kit's command says these (scripts/creator-kit-cli.mjs): about the tool, not the work.
   'kit-outdated': { level: 'warn', fix: '这个检查工具比文件的格式旧：下载最新的创作者工具包再查。' },
@@ -89,15 +101,20 @@ const urlsIn = text => [...new Set(String(text ?? '').match(URL_RE) ?? [])]
 const mb = bytes => Math.round(bytes / 1048576)
 
 /** A plugin's file read as the app reads it; throws in words. */
-export function readPluginBytes(bytes) {
+export function readPluginBytes(bytes, report) {
   let json
   try {
     json = JSON.parse(Buffer.from(bytes).toString('utf8').replace(/^﻿/, ''))
   } catch {
     throw new Error(msg`插件文件不是有效的 JSON`)
   }
+  if (report) report.capacity = pluginCapacity(json ?? {}, bytes.length)
   const plugin = cleanPluginFile(json)
   if (!plugin) throw new Error(msg`不是有效的插件文件`)
+  if (report) {
+    report.release = releaseOf(json)
+    report.requiresProblems = requiresOf(json).problems
+  }
   return plugin
 }
 
@@ -125,7 +142,7 @@ export async function checkItemFile({ type, name = '', data, item = null, max = 
   const codeChecks = (scripts, where) => {
     if (!scripts) return
     if (scripts.remote) add('remote-code', type === 'plugin' ? msg`有从网上加载代码的部分（官方的源不收）` : msg`有从网上加载代码的脚本（官方的源不收）`, where)
-    if (item) for (const code of scripts.uses ?? []) if (['send', 'model', 'net'].includes(code) && !why[code]) add('scripts-why-missing', msg`脚本会「${code}」，没写为什么需要`, `scriptsWhy.${code}`)
+    if (item) for (const code of scripts.uses ?? []) if (REASONED.includes(code) && !why[code]) add('scripts-why-missing', msg`脚本会「${code}」，没写为什么需要`, `scriptsWhy.${code}`)
   }
 
   if (type === 'card') {
@@ -149,7 +166,17 @@ export async function checkItemFile({ type, name = '', data, item = null, max = 
     if (cardRefs.length) add('file-ref-unpacked', unpackedFileWords(cardRefs, '.cicapack'), name)
     if (out.card) {
       out.promptCode = scanPromptCode('card', out.raw)
-      for (const error of checkCard(out.card, { helpers: null }).filter(found => found.level === 'error')) add('card-check-error', msg`检查这张卡：${error.title}`, error.id ?? '', error.why ?? '')
+      // What 检查这张卡 finds, its 可能有问题 too (the app's 投稿 shows both); 可以更好 is left to the app.
+      for (const found of checkCard(out.card, { helpers: helperScriptsOf((out.raw?.data ?? out.raw)?.extensions) })) {
+        if (found.level === 'error' || found.level === 'warn') add(found.level === 'error' ? 'card-check-error' : 'card-check-warn', msg`检查这张卡：${found.title}`, found.id ?? '', found.why ?? '')
+      }
+      // 经营数值表 (web/shared/sim/tune.js): names the rules do not know, and numbers brought within the table's span.
+      const tune = simbookOf(out.raw)?.tune
+      if (tune) {
+        const { unknown, clipped } = cleanTune(tune)
+        if (unknown.length) add('card-check-warn', msg`经营数值表里有认不出的项：${unknown.join('、')}`, 'sim.tune', msg`名字写错了，或者值的样子不对（该写一串数的写了一个数）：这几项照默认算。能写的项见工具包的 spec/sim-tune.md。`)
+        if (clipped.length) add('card-check-warn', msg`经营数值表里有超出范围的值：${clipped.join('、')}`, 'sim.tune', msg`已经按最近的上下限算；要的数在范围外，就得在应用里放宽这一项。`)
+      }
       // A 文件包's code is its card's and its 正则集' too, as the app's install reads it.
       out.scripts = scanCard(name.endsWith('.cicapack') ? packCodeRaw(bytes) : out.raw)
       codeChecks(out.scripts, name)
@@ -172,17 +199,26 @@ export async function checkItemFile({ type, name = '', data, item = null, max = 
       if (urls.length) add('urls-inside', msg`里面有网址：${urls.slice(0, 8).join(' ')}`, 'mod.json')
     }
   } else if (type === 'plugin') {
-    if (bytes.length > max) add('file-too-big', msg`文件太大（${mb(bytes.length)} MB）`, name)
+    if (bytes.length > max) add('file-too-big', msg`插件 JSON ${bytes.length} 字节，上限 ${max} 字节，超出 ${bytes.length - max} 字节`, name)
     try {
-      out.plugin = readPluginBytes(bytes)
+      out.plugin = readPluginBytes(bytes, out)
     } catch (error) {
       add('plugin-unreadable', msg`插件读不出来：${error.message}`, name)
     }
     const pluginRefs = out.plugin ? unpackedFileRefs(out.plugin) : []
     if (pluginRefs.length) add('file-ref-unpacked', unpackedFileWords(pluginRefs, '.json'), name)
+    for (const problem of out.release?.problems ?? []) add('plugin-release', problem, name)
+    for (const problem of out.requiresProblems ?? []) add('plugin-requires', problem, 'requires.app')
     if (out.plugin) {
       out.scripts = scanPlugin(out.plugin)
       codeChecks(out.scripts, name)
+      // The oldest app it works in (plans/55 第二节): an ability newer than the file says.
+      out.requires = pluginNeedsApp(out.plugin, out.scripts?.uses ?? [])
+      const newer = out.requires.abilities
+      if (newer && (!out.requires.file || compareVersions(out.requires.file, newer.version) < 0)) {
+        const codes = newer.codes.join('、')
+        add('plugin-requires', out.requires.file ? msg`用到了 ${codes}（${newer.version} 起），requires.app 写的 ${out.requires.file} 低了，建议写 ${newer.version}` : msg`用到了 ${codes}（${newer.version} 起），建议写 requires.app`, 'requires.app')
+      }
       if (out.scripts) {
         add('plugin-code', msg`带插件代码：${out.plugin.scripts.length} 段脚本，${Object.keys(out.plugin.pages).length} 个页面，能做 ${out.scripts.uses.join('、') || msg`（没认出）`}，连接 ${out.scripts.hosts.join('、') || msg`（不联网）`}——和写的理由对一对：${JSON.stringify(why)}`, name)
         add('plugin-code', msg`要读完全部脚本和页面的代码，才能标记为已读（--scripts-read）`, name)
@@ -226,6 +262,21 @@ export async function checkItemFile({ type, name = '', data, item = null, max = 
       const clean = cleanGenrePack(json)
       if (!clean) add('genre-invalid', msg`题材包格式不对，或没有可用的设置`, name)
       else add('genre-summary', msg`题材包「${clean.name}」：改 ${Object.keys(clean.pack).join('、') || msg`（没有）`}。说明：${clean.about || msg`（没写）`}`)
+    }
+    if (type === 'theme' && json) {
+      try {
+        const clean = cleanThemeFile(json)
+        for (const mode of clean.ui ? ['light', 'dark'] : []) {
+          const issues = paletteIssues(clean.ui[mode])
+          if (issues.length) add('theme-contrast', msg`${mode === 'light' ? msg`浅色` : msg`深色`}有 ${issues.length} 处字不好认：${issues.map(one => `${one.key} 在 ${one.on} 上 ${one.ratio}`).join('、')}`, `ui.${mode}`)
+        }
+        for (const { part, ratio } of themeVnIssues(clean.vn)) add('theme-contrast', msg`视觉小说的 ${part}：字和底色的对比度只有 ${ratio}，应用会把字换成黑或白`, `vn.${part}`)
+        if (clean.pictures.size) add('theme-pictures', msg`带 ${clean.pictures.size} 张图（背景或边框）：按全年龄的标准看一下`, 'pictures')
+        const unused = Object.keys(json.pictures ?? {}).filter(one => !clean.pictures.has(one))
+        if (unused.length) add('theme-unused', msg`有 ${unused.length} 张图没有用到：${unused.slice(0, 6).join('、')}`, 'pictures')
+      } catch (error) {
+        add('theme-invalid', msg`主题文件不对：${error.message}`, name)
+      }
     }
     if (type === 'palette' && json) {
       try {

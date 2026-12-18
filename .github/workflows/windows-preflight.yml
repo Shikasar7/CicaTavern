@@ -1,0 +1,24 @@
+# Manual check of the selected ref. No tag, release writes, signing or upload.
+name: Windows preflight
+on: workflow_dispatch
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: windows-latest
+    # A hung browser test or install fails the run instead of holding a runner for six hours.
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24.22.0'
+      - name: Install and test
+        shell: bash
+        run: |
+          npm ci
+          node test/windows-ci.mjs

@@ -1,17 +1,20 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://cicatavern.com/creator-kit/schema/card.schema.json",
+  "$id": "https://raw.githubusercontent.com/CicaTavern-Workshop/creator-kit/main/spec/schema/card.schema.json",
   "title": "CicaTavern 角色卡",
   "description": "角色卡",
   "type": "object",
   "properties": {
     "spec": {
-      "description": "写 chara_card_v2",
+      "description": "chara_card_v3（spec_version 写 3.0）或 chara_card_v2（写 2.0）",
       "type": "string",
-      "const": "chara_card_v2"
+      "enum": [
+        "chara_card_v3",
+        "chara_card_v2"
+      ]
     },
     "spec_version": {
-      "description": "写 2.0",
+      "description": "3.0 或 2.0，和 spec 对上",
       "type": "string"
     },
     "data": {
@@ -79,7 +82,7 @@
           "type": "string"
         },
         "character_book": {
-          "description": "卡里的世界书",
+          "description": "卡里的世界书。条目的字段两套名字都认：下面这套（世界书文件的），和角色卡格式的 keys、secondary_keys、enabled、insertion_order、position 写 before_char / after_char（样板用的这套）",
           "type": "object",
           "properties": {
             "name": {
@@ -118,7 +121,7 @@
                     "type": "string"
                   },
                   "comment": {
-                    "description": "标题，只给人看",
+                    "description": "标题；也会写成【标题】跟着内容发给模型，要写得模型看得懂",
                     "type": "string"
                   },
                   "constant": {
@@ -229,10 +232,10 @@
                   "maxLength": 24
                 },
                 "read_only": {
-                  "description": "只读的部分",
+                  "description": "只读的变量：变量路径的列表（如「角色.林.身份」），模型写的改动不生效；每项最多 60 字，最多 200 项",
                   "type": "array",
                   "items": {
-                    "description": "部分",
+                    "description": "变量路径",
                     "type": "string"
                   }
                 },
@@ -250,6 +253,10 @@
                 },
                 "game": {
                   "description": "游戏规则（规则书）",
+                  "type": "object"
+                },
+                "sim": {
+                  "description": "模拟经营（经营配置，写法见 tutorial/04a-模拟经营.md）",
                   "type": "object"
                 }
               }

@@ -126,8 +126,15 @@ test('W1: the page holds what an untrusted workshop plugin wrote (source of app.
 test('第九次复核 X1: what a plugin\'s frame writes with /setvar, /setglobalvar, /sendas carries the plugin (source of app.js)', async () => {
   const { readFileSync } = await import('node:fs')
   const app = readFileSync(new URL('../web/app.js', import.meta.url), 'utf8')
-  const slash = app.slice(app.indexOf('async function runFrameSlash'), app.indexOf('/** `3`, `2-4`'))
-  for (const call of slash.match(/frameHandlers\.(chatVars|globalVars|createMessages|worldbook)\(\{ action: 'field'[^\n]*|frameHandlers\.(chatVars|globalVars|createMessages)\([^\n]*/g)) assert.match(call, /context\)/, call)
+  const start = app.indexOf('async function runFrameSlash(')
+  const end = app.indexOf('async function hideFloors(', start)
+  assert.ok(start >= 0 && end > start, 'check the boundaries of runFrameSlash before inspecting its handlers')
+  const slash = app.slice(start, end)
+  const calls = slash.match(/frameHandlers\.(chatVars|globalVars|createMessages|worldbook)\(\{ action: 'field'[^\n]*|frameHandlers\.(chatVars|globalVars|createMessages)\([^\n]*/g) ?? []
+  for (const name of ['chatVars', 'globalVars', 'createMessages', 'worldbook']) {
+    assert.ok(calls.some(call => call.startsWith('frameHandlers.' + name + '(')), name)
+  }
+  for (const call of calls) assert.match(call, /context\)/, call)
 })
 
 test('第九次复核 X2, X3: the server keeps which workshop plugin wrote the global variables, with its file; a plugin from a file is the player\'s', async t => {

@@ -3,7 +3,7 @@
 // left the scene. What the player changes here goes with the next turn (server/plot.mjs changePlot); the chat that comes
 // back is drawn. While a turn is to be sent from an earlier reply (从这里分支, 回到岔路口) the bar shows the story there.
 import { t } from '/i18n.js'
-import { applySet, exitLacks, MAX_PACE, progressOn, sceneOf, shown, strayOf, turnsOf } from '/shared/plot.js'
+import { applySet, exitLacks, MAX_PACE, progressOn, sceneOf, shown, strayOf, turnsOf, volumeOf } from '/shared/plot.js'
 import { askYes } from '/plot-map.js'
 
 const TIGHTNESS = () => [['loose', t`宽松`, t`这一幕只是个方向，玩家往别处走就跟着走`], ['steady', t`适中`, t`要点陆续出现，偏离时两三轮内带回来`], ['tight', t`严格`, t`要点必须出现，偏离时用剧情把场面带回来`]]
@@ -146,7 +146,9 @@ export function initPlot({ api, el, guard, toast, getChat, setChat, getFrom = ()
         } })
         : !scene?.ending ? el('i', { class: 'ahead' }) : null,
     ].filter(Boolean))
-    const where = view.progress.ended ? t`结局 · ${scene.title}` : `${scene.chapter ? `${scene.chapter} · ` : ''}${scene.title}`
+    // 卷: which volume, in a plot of several.
+    const volume = view.copy.volumes?.length > 1 ? view.copy.volumes.find(item => item.id === volumeOf(view.copy, scene)) : null
+    const where = `${volume ? `${volume.name} · ` : ''}${view.progress.ended ? t`结局 · ${scene.title}` : `${scene.chapter ? `${scene.chapter} · ` : ''}${scene.title}`}`
     // 支线: those open and not played out.
     const lines = sideLines(view)
     const going = lines.filter(item => !item.line.ended)

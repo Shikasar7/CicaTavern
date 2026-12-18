@@ -3,8 +3,8 @@
 // Node 18 or newer with nothing installed. It never touches an author key, the backend or the app's data: a 投稿 is
 // made by the author in the app.
 //
-//   node cica-workshop.mjs check <file or folder> [--type <kind>] [--json]
-//   node cica-workshop.mjs pack <folder> [--out <file>] [--json]
+//   node cica-workshop.mjs check <file or folder> [--type <kind>] [--item <投稿信息.json>] [--json]
+//   node cica-workshop.mjs pack <folder> [--out <file>] [--item <投稿信息.json>] [--json]
 //   node cica-workshop.mjs new <kind or template> <folder>
 //   node cica-workshop.mjs schema <kind>
 //   node cica-workshop.mjs version
@@ -25,15 +25,17 @@ import { PRESET_FORMAT } from '../server/presets.mjs'
 import { crcOf, zipParts } from '../server/update/zip.mjs'
 import { initTemplates } from '../server/template.mjs'
 import { TYPES } from '../server/workshop/format.mjs'
+import { REASONED } from '../web/shared/abilities.js'
+import { withPluginHeader } from '../web/shared/kit-links.js'
 import { runAsCommand } from './run-as-command.mjs'
 
-const TYPE_NAMES = { card: '角色卡', mod: 'mod', plugin: '插件', palette: '界面配色', look: '状态栏外观', genre: '题材包', preset: '预设', regex: '正则集', worldbook: '世界书', style: '文风' }
+const TYPE_NAMES = { card: '角色卡', mod: 'mod', plugin: '插件', palette: '界面配色', theme: '主题', look: '状态栏外观', genre: '题材包', preset: '预设', regex: '正则集', worldbook: '世界书', style: '文风' }
 const LEVEL_NAMES = { error: '错误', warn: '注意', info: '提示' }
 // What a person still looks at in the review, whatever the program says (plans/35 第六节「检查放宽」).
 const PEOPLE_LOOK = '审核时人还会看：图片和分级是否相符（缩略图、预览图不能有裸露）、是否涉及真人、是否搬运、代码做的事和写的理由是否一致、角色外观是否像未成年人。check 通过不等于审核一定通过。'
-const FORMATS = { 'cicatavern-plugin': 'plugin', 'cicatavern-palette': 'palette', 'cicatavern-look': 'look', 'cicatavern-genre': 'genre', [MOD_FORMAT]: 'mod', [PRESET_FORMAT]: 'preset' }
+const FORMATS = { 'cicatavern-plugin': 'plugin', 'cicatavern-palette': 'palette', 'cicatavern-theme': 'theme', 'cicatavern-look': 'look', 'cicatavern-genre': 'genre', [MOD_FORMAT]: 'mod', [PRESET_FORMAT]: 'preset' }
 // The format versions this tool knows; a newer one is a newer app's: the tool says to update itself.
-const KNOWN_VERSIONS = { 'cicatavern-plugin': 1, 'cicatavern-palette': 1, 'cicatavern-look': 1, 'cicatavern-genre': 1, [MOD_FORMAT]: 1, [PACK_FORMAT]: 1 }
+const KNOWN_VERSIONS = { 'cicatavern-plugin': 1, 'cicatavern-palette': 1, 'cicatavern-theme': 1, 'cicatavern-look': 1, 'cicatavern-genre': 1, [MOD_FORMAT]: 1, [PACK_FORMAT]: 1 }
 const SKIP = /^(\.|Thumbs\.db$|desktop\.ini$)/i
 
 /** The kind a single file is, from its ending and (JSON) what it says it is. */
@@ -137,7 +139,7 @@ export async function packFolder(dir) {
     const single = await singleFile(dir)
     if (!single) throw new Error('文件夹里要有 card.json（或 card.png）、mod.json，或者只有一个作品的 .json 文件，才知道打成什么')
     const { data, used } = await filled(await readFile(single), dir)
-    return { kind: null, name: `${path.basename(path.resolve(dir))}${path.extname(single)}`, data, notes: used.length ? [`@file 放进去的：${used.join('、')}`] : [] }
+    return { kind: null, name: `${path.basename(path.resolve(dir))}${path.extname(single)}`, data: withHeader(data), notes: used.length ? [`@file 放进去的：${used.join('、')}`] : [] }
   }
   const notes = []
   const all = (await filesOf(dir)).filter(file => file.path !== FILES_LIST)
@@ -170,6 +172,21 @@ export async function packFolder(dir) {
   return { kind, name: `${path.basename(path.resolve(dir))}.${kind === 'mod' ? 'cicamod' : 'cicapack'}`, data, notes }
 }
 
+/**
+ * A plugin's JSON with the kit's address at its top ($schema, $comment, made anew: plans/55 第四节), as the app's 导出
+ * writes it; any other file as it is.
+ */
+function withHeader(data) {
+  let json
+  try {
+    json = JSON.parse(data.toString('utf8').replace(/^\uFEFF/, ''))
+  } catch {
+    return data
+  }
+  if (json?.format !== 'cicatavern-plugin') return data
+  return Buffer.from(`${JSON.stringify(withPluginHeader(json), null, 2)}\n`)
+}
+
 /** A file's format newer than this tool knows: the tool is older than the app the file was made for. */
 function newerFormat(bytes, name) {
   if (!/\.json$/i.test(name)) return null
@@ -195,8 +212,38 @@ async function withQuickJS() {
   return quickjs
 }
 
-/** check: what the checks say of a file or a folder. → { path, type, findings, notes } */
-export async function check(target, { type = null } = {}) {
+/**
+ * What a work's code can do and needs, as check and pack both say it (plans/55 第三节): `uses` and `hosts` (its code's
+ * abilities and the hosts it connects to; empty for no code), `requires` (a plugin's: { app, file, abilities }, the
+ * oldest app it works in and why; null for other kinds), `requiredReasons` (with 投稿信息 given: the abilities it uses
+ * that want a reason and have none there; null without).
+ */
+function codeReport({ scripts, requires }, kind, item) {
+  const uses = scripts?.uses ?? []
+  return {
+    uses,
+    hosts: scripts?.hosts ?? [],
+    requires: kind === 'plugin' && requires ? { app: requires.app || null, file: requires.file || null, abilities: requires.abilities } : null,
+    requiredReasons: item ? uses.filter(code => REASONED.includes(code) && !String(item.scriptsWhy?.[code] ?? '').trim()) : null,
+  }
+}
+
+/** 投稿信息 (spec/item.md) from a file, for check's --item. */
+export async function readItem(file) {
+  try {
+    const item = JSON.parse((await readFile(file, 'utf8')).replace(/^\uFEFF/, ''))
+    if (!item || typeof item !== 'object' || Array.isArray(item)) throw new Error('不是一个对象')
+    return item
+  } catch (error) {
+    throw new Error(`读不懂投稿信息 ${file}：${error.message}`)
+  }
+}
+
+/**
+ * check: what the checks say of a file or a folder. → { path, type, findings, notes, uses, hosts, requires, requiredReasons }
+ * @param item - 投稿信息 (spec/item.md), when there is one: its scriptsWhy are checked against what the code can do.
+ */
+export async function check(target, { type = null, item = null } = {}) {
   const info = await stat(target)
   let name = path.basename(target)
   let data
@@ -219,15 +266,16 @@ export async function check(target, { type = null } = {}) {
     kind ??= kindOfFile(name, data)
   }
   if (!kind) {
-    return { path: target, type: null, notes, findings: [{ code: 'type-unknown', level: 'error', where: name, message: `认不出这是哪种作品：${name}`, fix: `${CHECK_CODES['type-unknown'].fix}用 --type 指定。` }] }
+    return { path: target, type: null, notes, ...codeReport({}, null, item), findings: [{ code: 'type-unknown', level: 'error', where: name, message: `认不出这是哪种作品：${name}`, fix: `${CHECK_CODES['type-unknown'].fix}用 --type 指定。` }] }
   }
   const extra = []
   const newer = newerFormat(data, name)
   if (newer) extra.push({ code: 'kit-outdated', level: 'warn', where: name, message: `文件的格式（${newer}）比这个工具新`, fix: CHECK_CODES['kit-outdated'].fix })
   if (kind === 'card' && !(await withQuickJS())) extra.push({ code: 'schema-skipped', level: 'info', where: name, message: '没装 QuickJS，卡里 MVU 变量规则（schema）的检查跳过了', fix: CHECK_CODES['schema-skipped'].fix })
   // A single card.json is a card file as SillyTavern reads it: checked as card.json (not a PNG).
-  const { findings } = await checkItemFile({ type: kind, name: kind === 'card' && /\.json$/i.test(name) ? 'card.json' : name, data })
-  return { path: target, type: kind, notes, findings: [...extra, ...findings] }
+  const checked = await checkItemFile({ type: kind, name: kind === 'card' && /\.json$/i.test(name) ? 'card.json' : name, data, item })
+  const { findings, capacity } = checked
+  return { path: target, type: kind, ...(capacity ? { capacity } : {}), notes, ...codeReport(checked, kind, item), findings: [...extra, ...findings] }
 }
 
 /** new: a copy of a built-in template into a folder that is empty or not there. */
@@ -247,6 +295,10 @@ const counts = findings => ({ errors: findings.filter(found => found.level === '
 
 function printReport(report) {
   const lines = [`检查 ${report.path}${report.type ? `（${TYPE_NAMES[report.type] ?? report.type}）` : ''}`]
+  if (report.capacity) lines.push(report.capacity.text)
+  if (report.uses?.length || report.hosts?.length) lines.push(`代码能做：${report.uses.join('、') || '（没认出）'}${report.hosts.length ? `；连接：${report.hosts.join('、')}` : ''}`)
+  if (report.requires?.app) lines.push(`最低要 CicaTavern ${report.requires.app}${report.requires.abilities ? `（用到了 ${report.requires.abilities.codes.join('、')}，${report.requires.abilities.version} 起）` : ''}`)
+  if (report.requiredReasons?.length) lines.push(`投稿信息里还要写理由的能力：${report.requiredReasons.join('、')}`)
   for (const note of report.notes) lines.push(`  · ${note}`)
   // About the tool itself, not the work: with the notes.
   for (const found of report.findings.filter(found => found.code === 'schema-skipped')) lines.push(`  · ${found.message}：${found.fix}`)
@@ -279,8 +331,8 @@ function options(args) {
 }
 
 const USAGE = `CicaTavern 创作者工具包 ${APP_VERSION}
-  node cica-workshop.mjs check <文件或文件夹> [--type <种类>] [--json]
-  node cica-workshop.mjs pack <文件夹> [--out <文件>] [--json]
+  node cica-workshop.mjs check <文件或文件夹> [--type <种类>] [--item <投稿信息.json>] [--json]
+  node cica-workshop.mjs pack <文件夹> [--out <文件>] [--item <投稿信息.json>] [--json]
   node cica-workshop.mjs new <种类或样板> <文件夹>
   node cica-workshop.mjs schema <种类>
   node cica-workshop.mjs version
@@ -310,7 +362,7 @@ export async function main(args) {
     if (command === 'check') {
       if (!opts._[0]) throw new Error('要写检查哪个文件或文件夹')
       if (opts.type && !TYPES.includes(opts.type)) throw new Error(`不认识的种类：${opts.type}`)
-      const report = await check(opts._[0], { type: opts.type ?? null })
+      const report = await check(opts._[0], { type: opts.type ?? null, item: opts.item ? await readItem(opts.item) : null })
       if (opts.json) console.log(JSON.stringify(jsonReport(report), null, 1))
       else printReport(report)
       return counts(report.findings).errors ? 1 : 0
@@ -321,7 +373,7 @@ export async function main(args) {
       const out = opts.out ?? path.join(path.dirname(path.resolve(opts._[0])), packed.name)
       await writeFile(out, packed.data)
       // What was written, checked again as it will be handed in.
-      const report = await check(out, { type: packed.kind ?? opts.type ?? null })
+      const report = await check(out, { type: packed.kind ?? opts.type ?? null, item: opts.item ? await readItem(opts.item) : null })
       report.notes.unshift(...packed.notes, `打包好了：${out}（${packed.data.length} 字节）`)
       if (opts.json) console.log(JSON.stringify({ ...jsonReport(report), out }, null, 1))
       else printReport(report)

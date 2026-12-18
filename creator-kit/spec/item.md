@@ -1,4 +1,4 @@
-<!-- 由 scripts/creator-kit.mjs build 按 CicaTavern 3.1.0 的代码生成（server/workshop/fields.mjs、checks.mjs），不要手改：改应用代码再生成。 -->
+<!-- 由 scripts/creator-kit.mjs build 按 CicaTavern 3.2.0 的代码生成（server/workshop/fields.mjs、checks.mjs），不要手改：改应用代码再生成。 -->
 
 # 投稿时填的信息（item）
 
@@ -29,11 +29,16 @@
 | terms.credit | boolean | 必填 |  | 转载、改编要署名 |
 | terms.source | string | 必填 | 最多 80 字 | 来源：原创、同人（原作名）或获授权转载 |
 | terms.basedOn | string |  |  | 改编自哪个工坊条目 |
-| scriptsWhy | object |  |  | 代码用到的能力各写一句为什么：send（自己发送）、model（调模型）、net（联网） |
+| credits | array |  | 最多 10 项 | 贡献者：帮过忙的人，详情页上写「贡献者：名字（做了什么）」；不会出现在他们自己的作者主页上 |
+| credits[] | object |  |  | 一位贡献者 |
+| credits[].name | string | 必填 | 最多 30 字 | 名字 |
+| credits[].role | string |  | 最多 30 字 | 做了什么，比如「牌堆扩充」 |
+| credits[].handle | string |  | 最多 32 字；格式 `^[a-z0-9][a-z0-9-]*$` | 他在工坊的作者短名（填了，名字能点到他的作者主页，他也能给这个作品提交更新，由作者确认后发布） |
+| scriptsWhy | object |  |  | 代码用到的能力各写一句为什么：send（自己发送）、model（调用模型）、net（联网）、transport（改写请求和回复，只限插件） |
 | scriptsWhy.* | string |  | 最多 300 字 | 理由 |
 | changes | string |  | 最多 600 字 | 这次改了什么（更新时） |
 
 ## 要注意
 
 - 缩略图和预览图：每张最大 2 MB，最多 6 张预览图，一律不能有裸露。
-- 种类：card、preset、style、worldbook、regex、mod、palette、look、genre、plugin。
+- 种类：card、preset、style、worldbook、regex、mod、palette、theme、look、genre、plugin。

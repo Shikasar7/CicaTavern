@@ -1,0 +1,36 @@
+{
+  "format": "cicatavern-plugin",
+  "version": 1,
+  "name": "掷骰",
+  "about": "输入框上方加一个「掷骰」按钮，右栏放一块面板列出最近 10 次结果；几面骰在设置页里选。",
+  "scripts": [
+    {
+      "type": "script",
+      "id": "dice-main",
+      "name": "掷骰",
+      "enabled": true,
+      "content": "// 掷骰：按「掷骰」掷一次，结果记进对话变量「掷骰.记录」（只留最近 10 次），\n// 再告诉右栏面板重画。几面骰在设置页里选，存在插件自己的 localStorage 里。\nconst KEY = '掷骰'\nlet faces = Number(localStorage.getItem('faces')) || 20\n\n// 设置页改了面数会发消息过来：变量 faces 只在打开对话时读了一次，要跟着改。\nCicaTavern.plugin.onMessage(message => {\n  if (message && message.type === 'faces') faces = Number(message.faces) || 20\n})\n\neventOn(getButtonEvent('掷骰'), () => {\n  const roll = 1 + Math.floor(Math.random() * faces)\n  const old = getVariables({ type: 'chat' })[KEY]\n  const list = ((old && old.记录) || []).concat([{ 面数: faces, 点数: roll }]).slice(-10)\n  updateVariablesWith(vars => {\n    vars[KEY] = { 记录: list }\n    return vars\n  }, { type: 'chat' })\n  toastr.info('d' + faces + ' → ' + roll)\n  CicaTavern.plugin.post({ type: 'rolled', list })\n})\n",
+      "info": "",
+      "button": {
+        "enabled": true,
+        "buttons": [
+          {
+            "name": "掷骰",
+            "visible": true
+          }
+        ]
+      },
+      "data": {}
+    }
+  ],
+  "pages": {
+    "panel": {
+      "title": "掷骰记录",
+      "html": "<!doctype html>\n<html>\n<head>\n<meta charset=\"utf-8\">\n<style>\n  body { margin: 0; padding: 8px 10px; font: 13px/1.6 system-ui, sans-serif; color: #2b2b2b; background: #f6f6f3; }\n  ol { margin: 0; padding-left: 1.6em; }\n  .empty { margin: 0; color: #777; }\n  button { margin-top: 6px; font: inherit; }\n</style>\n</head>\n<body>\n<div id=\"list\"></div>\n<button id=\"clear\" type=\"button\">清空</button>\n<script>\n  const KEY = '掷骰'\n  const box = document.getElementById('list')\n\n  function draw(list) {\n    if (!list.length) {\n      box.innerHTML = '<p class=\"empty\">还没掷过。按输入框上方的「掷骰」。</p>'\n      return\n    }\n    const ol = document.createElement('ol')\n    for (const one of list.slice().reverse()) {\n      const li = document.createElement('li')\n      li.textContent = 'd' + one.面数 + ' → ' + one.点数\n      ol.append(li)\n    }\n    box.replaceChildren(ol)\n  }\n\n  const saved = getVariables({ type: 'chat' })[KEY]\n  draw((saved && saved.记录) || [])\n\n  // 脚本掷完会发消息过来。\n  CicaTavern.plugin.onMessage(message => {\n    if (message && message.type === 'rolled') draw(message.list)\n  })\n\n  document.getElementById('clear').onclick = () => {\n    updateVariablesWith(vars => {\n      vars[KEY] = { 记录: [] }\n      return vars\n    }, { type: 'chat' })\n    draw([])\n  }\n\n  CicaTavern.panel.setTitle('掷骰记录')\n</script>\n</body>\n</html>\n"
+    },
+    "settings": {
+      "title": "掷骰的设置",
+      "html": "<!doctype html>\n<html>\n<head>\n<meta charset=\"utf-8\">\n<style>\n  body { margin: 0; padding: 12px; font: 14px/1.6 system-ui, sans-serif; color: #2b2b2b; background: #f6f6f3; }\n  .hint { color: #777; }\n</style>\n</head>\n<body>\n<label>几面骰：\n  <select id=\"faces\">\n    <option value=\"6\">6 面</option>\n    <option value=\"20\">20 面</option>\n    <option value=\"100\">100 面</option>\n  </select>\n</label>\n<p id=\"saved\" class=\"hint\">改了马上生效，存在这个插件自己那里。</p>\n<script>\n  const pick = document.getElementById('faces')\n  pick.value = localStorage.getItem('faces') || '20'\n  pick.onchange = () => {\n    localStorage.setItem('faces', pick.value)\n    // 正开着的对话里，脚本已经读过面数了：发消息告诉它。\n    CicaTavern.plugin.post({ type: 'faces', faces: Number(pick.value) })\n    document.getElementById('saved').textContent = '已保存：' + pick.value + ' 面'\n  }\n</script>\n</body>\n</html>\n"
+    }
+  }
+}

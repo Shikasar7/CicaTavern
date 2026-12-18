@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://cicatavern.com/creator-kit/schema/palette.schema.json",
+  "$id": "https://raw.githubusercontent.com/CicaTavern-Workshop/creator-kit/main/spec/schema/palette.schema.json",
   "title": "CicaTavern 界面配色",
   "description": "palette.json",
   "type": "object",
@@ -24,62 +24,62 @@
       "type": "object",
       "properties": {
         "bg": {
-          "description": "颜色 bg，写成 #rrggbb",
+          "description": "页面底色，写成 #rrggbb",
           "type": "string",
           "pattern": "^#[0-9a-fA-F]{6}$"
         },
         "pane": {
-          "description": "颜色 pane，写成 #rrggbb",
+          "description": "两侧的栏，写成 #rrggbb",
           "type": "string",
           "pattern": "^#[0-9a-fA-F]{6}$"
         },
         "surface": {
-          "description": "颜色 surface，写成 #rrggbb",
+          "description": "卡片和状态栏，写成 #rrggbb",
           "type": "string",
           "pattern": "^#[0-9a-fA-F]{6}$"
         },
         "raised": {
-          "description": "颜色 raised，写成 #rrggbb",
+          "description": "窗口、菜单和输入框，写成 #rrggbb",
           "type": "string",
           "pattern": "^#[0-9a-fA-F]{6}$"
         },
         "line": {
-          "description": "颜色 line，写成 #rrggbb",
+          "description": "分隔线，写成 #rrggbb",
           "type": "string",
           "pattern": "^#[0-9a-fA-F]{6}$"
         },
         "line-soft": {
-          "description": "颜色 line-soft，写成 #rrggbb",
+          "description": "更淡的分隔线，写成 #rrggbb",
           "type": "string",
           "pattern": "^#[0-9a-fA-F]{6}$"
         },
         "ink": {
-          "description": "颜色 ink，写成 #rrggbb",
+          "description": "正文文字，写成 #rrggbb",
           "type": "string",
           "pattern": "^#[0-9a-fA-F]{6}$"
         },
         "muted": {
-          "description": "颜色 muted，写成 #rrggbb",
+          "description": "次要文字，写成 #rrggbb",
           "type": "string",
           "pattern": "^#[0-9a-fA-F]{6}$"
         },
         "faint": {
-          "description": "颜色 faint，写成 #rrggbb",
+          "description": "提示文字，写成 #rrggbb",
           "type": "string",
           "pattern": "^#[0-9a-fA-F]{6}$"
         },
         "accent": {
-          "description": "颜色 accent，写成 #rrggbb",
+          "description": "强调色：按钮、链接、选中，写成 #rrggbb",
           "type": "string",
           "pattern": "^#[0-9a-fA-F]{6}$"
         },
         "accent-ink": {
-          "description": "颜色 accent-ink，写成 #rrggbb",
+          "description": "写在强调色上的字，写成 #rrggbb",
           "type": "string",
           "pattern": "^#[0-9a-fA-F]{6}$"
         },
         "lamp": {
-          "description": "颜色 lamp，写成 #rrggbb",
+          "description": "正文里的对白，写成 #rrggbb",
           "type": "string",
           "pattern": "^#[0-9a-fA-F]{6}$"
         }
@@ -104,62 +104,62 @@
       "type": "object",
       "properties": {
         "bg": {
-          "description": "颜色 bg，写成 #rrggbb",
+          "description": "页面底色，写成 #rrggbb",
           "type": "string",
           "pattern": "^#[0-9a-fA-F]{6}$"
         },
         "pane": {
-          "description": "颜色 pane，写成 #rrggbb",
+          "description": "两侧的栏，写成 #rrggbb",
           "type": "string",
           "pattern": "^#[0-9a-fA-F]{6}$"
         },
         "surface": {
-          "description": "颜色 surface，写成 #rrggbb",
+          "description": "卡片和状态栏，写成 #rrggbb",
           "type": "string",
           "pattern": "^#[0-9a-fA-F]{6}$"
         },
         "raised": {
-          "description": "颜色 raised，写成 #rrggbb",
+          "description": "窗口、菜单和输入框，写成 #rrggbb",
           "type": "string",
           "pattern": "^#[0-9a-fA-F]{6}$"
         },
         "line": {
-          "description": "颜色 line，写成 #rrggbb",
+          "description": "分隔线，写成 #rrggbb",
           "type": "string",
           "pattern": "^#[0-9a-fA-F]{6}$"
         },
         "line-soft": {
-          "description": "颜色 line-soft，写成 #rrggbb",
+          "description": "更淡的分隔线，写成 #rrggbb",
           "type": "string",
           "pattern": "^#[0-9a-fA-F]{6}$"
         },
         "ink": {
-          "description": "颜色 ink，写成 #rrggbb",
+          "description": "正文文字，写成 #rrggbb",
           "type": "string",
           "pattern": "^#[0-9a-fA-F]{6}$"
         },
         "muted": {
-          "description": "颜色 muted，写成 #rrggbb",
+          "description": "次要文字，写成 #rrggbb",
           "type": "string",
           "pattern": "^#[0-9a-fA-F]{6}$"
         },
         "faint": {
-          "description": "颜色 faint，写成 #rrggbb",
+          "description": "提示文字，写成 #rrggbb",
           "type": "string",
           "pattern": "^#[0-9a-fA-F]{6}$"
         },
         "accent": {
-          "description": "颜色 accent，写成 #rrggbb",
+          "description": "强调色：按钮、链接、选中，写成 #rrggbb",
           "type": "string",
           "pattern": "^#[0-9a-fA-F]{6}$"
         },
         "accent-ink": {
-          "description": "颜色 accent-ink，写成 #rrggbb",
+          "description": "写在强调色上的字，写成 #rrggbb",
           "type": "string",
           "pattern": "^#[0-9a-fA-F]{6}$"
         },
         "lamp": {
-          "description": "颜色 lamp，写成 #rrggbb",
+          "description": "正文里的对白，写成 #rrggbb",
           "type": "string",
           "pattern": "^#[0-9a-fA-F]{6}$"
         }

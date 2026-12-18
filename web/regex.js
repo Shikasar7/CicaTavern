@@ -9,7 +9,7 @@
 // tells the player the next turn writes the cache once more; display-only
 // scripts never touch it.
 import { t } from '/i18n.js'
-import { VN_ID } from '/shared/basic.js'
+import { VN_ID, isBuiltinPreset } from '/shared/basic.js'
 import { applyScripts, effectFlags, effectOf, isRegexFile, PLACEMENT, regexFromString, scriptsInFile, stScripts } from '/shared/regex.js'
 import { HTML_LIKE, regexTrust } from '/render.js'
 
@@ -224,7 +224,7 @@ export function initRegex({ api, el, toast, guard, saveFile, context, getCards, 
     return [
       { key: 'global', kind: 'global', name: t`全局`, scripts: state.global, editable: true },
       // The built-in preset's name is its Chinese data name: shown in the page's language.
-      ...(state.preset ? [{ key: 'preset', kind: 'preset', name: state.preset.builtin ? (state.preset.id === VN_ID ? t`视觉小说预设` : t`基础预设`) : state.preset.name, scripts: state.preset.scripts, editable: true }] : []),
+      ...(state.preset ? [{ key: 'preset', kind: 'preset', name: isBuiltinPreset(state.preset.id) ? (state.preset.id === VN_ID ? t`视觉小说预设` : t`基础预设`) : state.preset.name, scripts: state.preset.scripts, editable: true }] : []),
       ...(state.card ? [{ key: 'card', kind: 'card', name: state.card.name, scripts: state.card.scripts, editable: true }] : []),
       ...state.sets.map(set => ({ key: `set-${set.id}`, kind: 'set', name: set.name, scripts: set.scripts, editable: true, set })),
     ]

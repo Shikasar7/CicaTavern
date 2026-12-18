@@ -313,7 +313,8 @@ export function stepMessages(steps, { undone = false, native = false, pair = '' 
     const raw = step.input ? written(fromInput(step)) : step.raw
     if (!raw) continue
     out.push({ role: 'assistant', content: [step.said, raw].filter(Boolean).join('\n\n') })
-    out.push({ role: 'user', content: `<tool_result name="${step.name}">\n${result(step)}\n</tool_result>` })
+    // toolResult: what a plugin's request hook does not see (transport-turn.mjs).
+    out.push({ role: 'user', content: `<tool_result name="${step.name}">\n${result(step)}\n</tool_result>`, toolResult: true })
   }
   return out
 }

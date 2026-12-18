@@ -25,7 +25,8 @@ const KIND_ORDER = ['settings', 'providers', 'keys', 'books', 'presets', 'lists'
 const SAFE_ID = /^[a-zA-Z0-9_-]{1,64}$/
 const JUNK = /\.tmp$|\.bak$|\.bak-|\.bad-\d+$|\.before-|\.importing-/
 const FRAME_STORAGE_FILE = /^[0-9a-f]{40}\.json$/
-const PALETTE_PICTURE = /^palette-[a-z0-9]{6,20}\.(jpg|png|webp)$/
+// The pictures of 我的配色 and 我的主题, each an item.
+const OWN_PICTURE = /^(palette|theme)-[a-z0-9]{6,20}\.(jpg|png|webp)$/
 // Not ending in a dot or a space either: to Windows programs card.json. is card.json.
 const SEGMENT = /^(?!\.{1,2}$)[^\\/:*?"<>|\0-\x1f]{0,179}[^\\/:*?"<>|\0-\x1f. ]$/
 
@@ -38,13 +39,13 @@ const FILES = {
   'card-order.json': 'cards', 'group-order.json': 'cards',
   'regex.json': 'lists', 'regex-sets.json': 'lists', 'personas.json': 'lists', 'persona.json': 'lists', 'styles.json': 'lists',
   'blockwords.json': 'lists', 'prompt-library.json': 'lists', 'looks.json': 'lists', 'genre-packs.json': 'lists',
-  'model-context.json': 'settings', 'palettes.json': 'settings',
+  'model-context.json': 'settings', 'palettes.json': 'settings', 'themes.json': 'settings',
   'voice-keys.json': 'keys', 'tts-key.json': 'keys', 'novelai.json': 'keys', 'image-keys.json': 'keys',
 }
 const COMFY = /^comfy-workflow(-[\w-]+)?\.json$/
 
 // Settings by the kind they go with; never: this device's own.
-const SETTINGS_OF = { presets: ['presetId', 'basic', 'vn', 'basicEdits', 'vnEdits'], books: ['globalBookIds'], providers: ['model', 'media'] }
+const SETTINGS_OF = { presets: ['presetId', 'cardPresets', 'basic', 'vn', 'basicEdits', 'vnEdits'], books: ['globalBookIds'], providers: ['model', 'media'] }
 export const LOCAL_SETTINGS = new Set(['listen', 'proxy', 'subscription', 'privacyNotice'])
 const LOCAL_MEDIA = ['comfyUrl', 'sdUrl', 'ttsUrl']
 const SECRET_NAME = /key|token|secret|pass|auth|cookie/i
@@ -87,7 +88,7 @@ export function validKey(key) {
   if (['card', 'chat', 'book', 'preset', 'draft', 'look'].includes(type)) return SAFE_ID.test(id) && !(type === 'card' && id === DIRECT_CARD)
   if (type === 'frame') return FRAME_STORAGE_FILE.test(id)
   // The background picture goes with the settings that name it.
-  if (type === 'ui') return PALETTE_PICTURE.test(id)
+  if (type === 'ui') return OWN_PICTURE.test(id)
   if (type === 'plib') return SEGMENT.test(id) && !id.includes('/')
   return false
 }
@@ -284,6 +285,8 @@ export function createItems(store, { root: syncRoot, owned = async () => ({}), g
     }
     // A preset from the workshop is not on the other device: new chats there keep to the one picked there.
     if (ids.preset?.has(out.presetId)) delete out.presetId
+    // Nor does a card's new chats' pick of one (apply.mjs keeps those of the device written to).
+    if (isRecord(out.cardPresets)) out.cardPresets = Object.fromEntries(Object.entries(out.cardPresets).filter(([, presetId]) => !ids.preset?.has(presetId)))
     if (isRecord(out.media)) out.media = Object.fromEntries(Object.entries(out.media).filter(([key]) => !LOCAL_MEDIA.includes(key)))
     return out
   }
@@ -467,7 +470,7 @@ export function createItems(store, { root: syncRoot, owned = async () => ({}), g
     }
     if (kinds.has('settings')) {
       out.push('settings')
-      for (const name of await names('ui')) if (PALETTE_PICTURE.test(name)) out.push(`ui:${name}`)
+      for (const name of await names('ui')) if (OWN_PICTURE.test(name)) out.push(`ui:${name}`)
     }
     if (kinds.has('providers')) {
       out.push('providers')

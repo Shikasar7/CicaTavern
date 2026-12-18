@@ -90,7 +90,7 @@ for (const [where, size] of [['a computer', undefined], ['a phone', { width: 375
   test(`on ${where} it was never published from: the work is in 投过的作品, 已上架; 选一个接着发… goes on with it, its last 信息 filled in, the next version (in a browser)`, { skip, timeout: 180000 }, async t => {
     const { root } = await world(t)
     const page = await minePage(t, root, size)
-    assert.deepEqual(await rowsOf(page), [{ name: '雁回关', chip: '已上架', meta: 'someone.sample 1.5.5', notes: [], buttons: ['作品页', '选一个接着发…', '从工坊撤回'] }])
+    assert.deepEqual(await rowsOf(page), [{ name: '雁回关', chip: '已上架', meta: 'someone.sample 1.5.5', notes: [], buttons: ['作品页', '选一个接着发…', '选文件更新…', '从工坊撤回'] }])
     assert.equal(await page.evaluate(`[...document.querySelectorAll('${LIST} button')].every(b => { const r = b.getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth })`), true)
     if (process.env.SCREENSHOTS) {
       await page.evaluate(`document.querySelector('${LIST}').scrollIntoView({ block: 'center' })`)
@@ -99,8 +99,9 @@ for (const [where, size] of [['a computer', undefined], ['a phone', { width: 375
     await page.click(`${LIST} .ws-relink-pick`)
     assert.match(await page.once("document.querySelector('dialog.ws-relink-dialog[open] .hint')", "document.querySelector('dialog.ws-relink-dialog[open] .hint').textContent"), /不是从这台设备发布的.*someone\.sample.*1\.5\.5/)
     await page.click('dialog.ws-relink-dialog[open] .ws-pick .btn')
-    await page.until("[...document.querySelectorAll('dialog.ws-publish[open] p')].some(p => p.textContent.includes('someone.sample 1.5.5'))")
-    await page.until("[...document.querySelectorAll('dialog.ws-publish[open] h2')].some(h => h.textContent === '填信息') || ((b => b && !b.disabled && (b.click(), false))(document.querySelector('dialog.ws-publish[open] .ws-actions .btn.primary')))")
+    assert.equal(await page.once("document.querySelector('dialog.ws-publish[open] .ws-update-versions')", "document.querySelector('dialog.ws-publish[open] .ws-update-versions').textContent"), '线上 1.5.5→这次1.5.6')
+    await page.click('dialog.ws-publish[open] .ws-update-edit')
+    await page.until("[...document.querySelectorAll('dialog.ws-publish[open] h2')].some(h => h.textContent === '填信息')")
     const fields = await page.once("document.querySelectorAll('dialog.ws-publish[open] .ws-field').length", "Object.fromEntries([...document.querySelectorAll('dialog.ws-publish[open] .ws-field')].map(f => [f.querySelector('span')?.textContent, f.querySelector('input, textarea')?.value]))")
     assert.deepEqual([fields['条目名'], fields['版本'], fields['名字'], fields['一句话简介'], fields['详细介绍'], fields['标签'], fields['来源']], ['sample', '1.5.6', '雁回关', '边关武侠。', '一座关。', '武侠', '原创'])
     await page.evaluate("document.querySelector('dialog.ws-publish[open]').close()")
@@ -114,13 +115,13 @@ test('with this device\'s export of it: one row, the backend\'s state; a newer e
   await exported(INFO)
   state.submissions = [UP]
   let page = await minePage(t, root)
-  assert.deepEqual(await rowsOf(page), [{ name: '雁回关', chip: '已上架', meta: 'someone.sample 1.5.5', notes: [], buttons: ['作品页', '发布新版本', '从工坊撤回'] }])
+  assert.deepEqual(await rowsOf(page), [{ name: '雁回关', chip: '已上架', meta: 'someone.sample 1.5.5', notes: [], buttons: ['作品页', '发布新版本', '选文件更新…', '从工坊撤回'] }])
   await page.close()
   await exported({ ...INFO, version: '1.6.0' })
   // The older one registered later than the newer was exported: the newer is still the row.
   state.submissions = [{ ...UP, at: '2099-01-01T00:00:00.000Z' }]
   page = await minePage(t, root)
-  assert.deepEqual(await rowsOf(page), [{ name: '雁回关', chip: '已导出文件，等站长审核', meta: 'someone.sample 1.6.0', notes: ['已上架 1.5.5，已导出 1.6.0 等审核', '文件投稿的退回和拒绝不会显示在这里，站长会直接联系你。'], buttons: ['发布新版本'] }])
+  assert.deepEqual(await rowsOf(page), [{ name: '雁回关', chip: '已导出文件，等站长审核', meta: 'someone.sample 1.6.0', notes: ['已上架 1.5.5，已导出 1.6.0 等审核', '文件投稿的退回和拒绝不会显示在这里，站长会直接联系你。'], buttons: ['发布新版本', '选文件更新…'] }])
   await page.close()
   // The backend above this device's export (the next one handed in elsewhere): the backend's.
   state.submissions = [{ ...UP, id: 'file-aaaaaaaaaaaa', version: '1.7.0', at: '2026-12-10T00:00:00.000Z' }, UP]

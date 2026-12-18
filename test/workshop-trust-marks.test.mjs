@@ -315,9 +315,13 @@ test('第 1 条 on 5233e11: a tab left open that reads a 下架 holds every repl
   const provider = await call('/api/providers', { method: 'POST', body: { name: '本机', api: 'openai-completions', baseURL: `http://127.0.0.1:${model.address().port}/v1`, apiKey: 'sk-test', models: ['writer'] } })
   await call('/api/settings', { method: 'PUT', body: { model: `${provider.id}/writer` } })
   const long = await chat(a.id, '长对话')
+  // A frame is only an 80px slot until it reports its height. Keep the conversation
+  // longer than the observer's 3000px margin at both ends even before any frame
+  // loads; otherwise a fast redraw can mount all twelve before the test starts.
+  const lines = Array.from({ length: 16 }, (_, i) => `等到第 ${i + 1} 声敲门。`).join('\n')
   for (let i = 0; i < 12; i++) {
     const now = await call(`/api/chats/${long.id}`)
-    await (await fetch(`${root}/api/chats/${long.id}/turn`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-agent-tavern': '1' }, body: JSON.stringify({ parentId: now.path.at(-1).id, input: `第 ${i + 1} 回` }) })).text()
+    await (await fetch(`${root}/api/chats/${long.id}/turn`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-agent-tavern': '1' }, body: JSON.stringify({ parentId: now.path.at(-1).id, input: `第 ${i + 1} 回\n${lines}` }) })).text()
   }
   // The frames' storage as the server keeps it (server/frame-storage.mjs).
   const ran = async () => Object.keys((await call(`/api/frame-storage/owner?owner=${a.id}`)).data ?? {}).filter(key => key.startsWith('ran-')).length

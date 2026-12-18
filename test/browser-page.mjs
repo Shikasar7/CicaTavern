@@ -3,7 +3,7 @@
 // In Chinese whatever the machine's language (GitHub's builders are English): the tests read the page's Chinese words.
 import { spawn } from 'node:child_process'
 import { existsSync } from 'node:fs'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 
@@ -44,6 +44,12 @@ export function browserPath() {
  */
 export async function openPage(url, { width = 1200, height = 900, network = false, whatsNew = false } = {}) {
   const profile = await mkdtemp(path.join(tmpdir(), 'browser-page-'))
+  // Downloads go to the profile's own folder from the browser's first moment: set over the debugging socket only, one
+  // begun before that took hold, or cut off by the browser killed mid-way, was left in the user's 下载 as a <GUID>.tmp.
+  const downloads = path.join(profile, 'downloads')
+  await mkdir(path.join(profile, 'Default'), { recursive: true })
+  await mkdir(downloads, { recursive: true })
+  await writeFile(path.join(profile, 'Default', 'Preferences'), JSON.stringify({ download: { default_directory: downloads, prompt_for_download: false }, savefile: { default_directory: downloads } }))
   const child = spawn(browserPath(), ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run', '--no-default-browser-check', '--disable-gpu', '--mute-audio', '--lang=zh-CN', '--accept-lang=zh-CN', `--window-size=${width},${height}`, 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] })
   // Once only: a page closed by its test and again by t.after waited for an exit that had come already (killed, the
   // child's exitCode stays null: signalCode says it), so the test hung until its timeout.
@@ -97,7 +103,7 @@ export async function openPage(url, { width = 1200, height = 900, network = fals
     // for a moment was over at once), and what a page downloads into this browser's own folder, gone with it.
     const MOVING = { name: 'prefers-reduced-motion', value: 'no-preference' }
     await send('Emulation.setEmulatedMedia', { features: [MOVING] }, sessionId)
-    await send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: path.join(profile, 'downloads') })
+    await send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: downloads })
     if (network) await send('Network.enable', {}, sessionId)
     await send('Page.enable', {}, sessionId)
     if (!whatsNew) {

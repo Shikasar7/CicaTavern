@@ -1,7 +1,9 @@
 // Claude model catalog: current model versions with per-model request rules
 // (thinking, effort) and the API list prices used for an "API-equivalent"
 // cost estimate.
-// Prices: Anthropic first-party API, USD per million tokens (cached 2026-09-25).
+// Prices: Anthropic first-party API, USD per million tokens (cached 2026-09-25; Fable 5.2 and the cache reads
+// checked on platform.claude.com/docs/en/about-claude/pricing, 2026-12-18: Fable 0.025x input, Opus 5.5 and
+// Sonnet 5.5 0.05x, the rest 0.1x).
 // The estimate only helps compare; providers bill by their own prices.
 
 const M = 1_000_000
@@ -9,11 +11,13 @@ const M = 1_000_000
 // thinking: 'optional' → can be turned off; 'always' → thinking cannot be
 // disabled (send adaptive, steer with effort); 'budget' → no adaptive / effort.
 const CATALOG = [
-  { id: 'claude-sonnet-5-5', label: 'Sonnet 5.5', family: 'sonnet', input: 2, output: 10, cacheRead: 0.2, thinking: 'optional', effort: ['low', 'medium', 'high', 'xhigh', 'max'] },
+  { id: 'claude-sonnet-5-5', label: 'Sonnet 5.5', family: 'sonnet', input: 2, output: 10, cacheRead: 0.1, thinking: 'optional', effort: ['low', 'medium', 'high', 'xhigh', 'max'] },
   { id: 'claude-opus-5-5', label: 'Opus 5.5', family: 'opus', input: 4, output: 20, cacheRead: 0.2, thinking: 'always', effort: ['low', 'medium', 'high', 'xhigh', 'max'] },
   // Haiku 5.5: thinking off only at effort high or below (requestOptions / reasoningFields cap it); prompts over 100K tokens cost 5x.
   { id: 'claude-haiku-5-5', label: 'Haiku 5.5', family: 'haiku', input: 0.1, output: 0.5, long: { above: 100_000, input: 0.5, output: 2.5 }, thinking: 'optional', effort: ['low', 'medium', 'high', 'xhigh', 'max'] },
   { id: 'claude-haiku-4-5', label: 'Haiku 4.5', family: 'haiku', input: 1, output: 5, thinking: 'budget', effort: [] },
+  // Fable 5.2: thinking and effort as 5.1 (the models page gives the price, not these).
+  { id: 'claude-fable-5-2', label: 'Fable 5.2', family: 'fable', input: 8, output: 40, cacheRead: 0.2, thinking: 'always', effort: ['low', 'medium', 'high', 'xhigh', 'max'], extraCredits: true },
   { id: 'claude-fable-5-1', label: 'Fable 5.1', family: 'fable', input: 10, output: 50, cacheRead: 0.25, thinking: 'always', effort: ['low', 'medium', 'high', 'xhigh', 'max'], extraCredits: true },
   { id: 'claude-opus-5', label: 'Opus 5', family: 'opus', input: 5, output: 25, thinking: 'optional', effort: ['low', 'medium', 'high', 'xhigh', 'max'] },
   { id: 'claude-opus-4-8', label: 'Opus 4.8', family: 'opus', input: 5, output: 25, thinking: 'optional', effort: ['low', 'medium', 'high', 'xhigh', 'max'] },

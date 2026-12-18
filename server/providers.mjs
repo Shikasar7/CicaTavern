@@ -14,6 +14,13 @@ import { httpError } from './store.mjs'
 import { msg } from './i18n.mjs'
 import { estimateTokens } from './context.mjs'
 import { accessToken, compactCredential, googleCredential } from './google-auth.mjs'
+import { addUsage, errorMessage, parseJson, readText } from './provider-protocols/common.mjs'
+import { completionsBody, openaiCompletions } from './provider-protocols/openai-completions.mjs'
+import { openaiResponses, responsesBody } from './provider-protocols/openai-responses.mjs'
+import { GEMINI_LEVELS, geminiBody, geminiDropsSearch, geminiGenerate, geminiModel, geminiStops } from './provider-protocols/google-generative.mjs'
+import { ANTHROPIC_SMALL_MAX, PAUSED_ROUNDS, anthropicMessages, joinPaused, messagesBody } from './provider-protocols/anthropic-messages.mjs'
+
+export { END_GRACE_MS } from './provider-protocols/common.mjs'
 
 // A getter: the label is in the language of the page that asks.
 export const APIS = {
@@ -35,7 +42,6 @@ const ANTHROPIC_VERSION = '2023-06-01'
 // The Messages API needs a number: what goes when nothing was set (the thinking counts against it, so a model that thinks
 // needs the room), and what goes when the model turns that down without saying how much it takes.
 const ANTHROPIC_DEFAULT_MAX = 32000
-const ANTHROPIC_SMALL_MAX = 8192
 const TIMEOUT_MS = 10 * 60 * 1000
 // 超时 in a provider's 高级: how long a request may go without a byte, in seconds (0 = TIMEOUT_MS).
 export const TIMEOUT_RANGE = Object.freeze({ min: 10, max: 3600 })
@@ -151,8 +157,16 @@ export function normalizeProvider(input, previous = null, taken = new Set()) {
   const typedKey = cleanKey(input.apiKey)
   const apiKeyEnv = String(input.apiKeyEnv ?? '').trim()
   if (apiKeyEnv && !ENV_NAME.test(apiKeyEnv)) throw httpError(400, msg`环境变量名只能用字母、数字和下划线`)
-  const temperature = input.temperature === '' || input.temperature == null ? null : Number(input.temperature)
-  if (temperature !== null && !(temperature >= 0 && temperature <= 2)) throw httpError(400, msg`温度要在 0 到 2 之间`)
+  // Sampling: empty (or blank text, which Number reads as 0) is null, the service's own default, and is not sent.
+  const sampling = (value, min, max, wrong) => {
+    if (value == null || (typeof value === 'string' && !value.trim())) return null
+    if (!(Number(value) >= min && Number(value) <= max)) throw httpError(400, wrong)
+    return Number(value)
+  }
+  const temperature = sampling(input.temperature, 0, 2, msg`温度要在 0 到 2 之间`)
+  const topP = sampling(input.topP, 0, 1, msg`top-p 要在 0 到 1 之间`)
+  const frequencyPenalty = sampling(input.frequencyPenalty, -2, 2, msg`频率惩罚要在 -2 到 2 之间`)
+  const presencePenalty = sampling(input.presencePenalty, -2, 2, msg`存在惩罚要在 -2 到 2 之间`)
   const extraBody = input.extraBody == null || input.extraBody === '' ? null : input.extraBody
   if (extraBody !== null && !isObject(extraBody)) throw httpError(400, msg`额外请求参数必须是 JSON 对象`)
   const models = cleanModels(input.models)
@@ -175,6 +189,9 @@ export function normalizeProvider(input, previous = null, taken = new Set()) {
     // 超时 (秒): out of range or empty is the default (TIMEOUT_MS).
     timeout: intIn(input.timeout, TIMEOUT_RANGE.min, TIMEOUT_RANGE.max),
     temperature,
+    topP,
+    frequencyPenalty,
+    presencePenalty,
     extraBody,
     // 思考: 'off' asks the model not to think, for models the 思考 setting does not reach (thinkingOff).
     thinking: input.thinking === 'off' ? 'off' : '',
@@ -448,47 +465,6 @@ export function webSearchKind(provider, modelId = '') {
   return null
 }
 
-// At most this many searches in one reply (Anthropic's max_uses).
-const SEARCHES_PER_REPLY = 5
-
-/** What a reply's searches leave: how many, what was asked, the pages it drew on (cited first). */
-function searchLog() {
-  const log = { count: 0, queries: [], sources: [], cited: new Set() }
-  const add = (url, title, cited = false) => {
-    if (typeof url !== 'string' || !/^https?:\/\//i.test(url)) return
-    const known = log.sources.find(source => source.url === url)
-    if (known) {
-      if (!known.title && title) known.title = String(title).slice(0, 200)
-    } else if (log.sources.length < 40) {
-      log.sources.push({ url: url.slice(0, 2000), title: title ? String(title).slice(0, 200) : '' })
-    }
-    if (cited) log.cited.add(url)
-  }
-  return {
-    log,
-    searched: () => log.count++,
-    asked: query => {
-      if (typeof query === 'string' && query.trim() && log.queries.length < 20) log.queries.push(query.trim().slice(0, 300))
-    },
-    found: (url, title) => add(url, title),
-    cited: (url, title) => add(url, title, true),
-    result: () => {
-      if (!log.count && !log.sources.length) return null
-      const sources = [...log.sources.filter(source => log.cited.has(source.url)), ...log.sources.filter(source => !log.cited.has(source.url))].slice(0, 12)
-      return { count: Math.max(log.count, log.queries.length), queries: log.queries, sources }
-    },
-  }
-}
-
-/**
- * Text written before the last search is the model saying what it will look up ("让我查一下"),
- * not story: dropped when it is that short. `cut` is where the text stood when the last results came.
- */
-function afterSearch(text, cut) {
-  if (cut <= 0 || text.slice(0, cut).trim().length >= 400) return text
-  return text.slice(cut).replace(/^\s+/, '')
-}
-
 /** Readable name for a reference, e.g. "DeepSeek · deepseek-chat". */
 export function refLabel(ref, providers) {
   if (!isProviderRef(ref)) return null
@@ -644,28 +620,6 @@ function abortError(signal) {
   return error
 }
 
-async function readText(res, limit = 64 * 1024) {
-  let text = ''
-  res.setEncoding('utf8')
-  for await (const chunk of res) {
-    if (text.length < limit) text += chunk
-  }
-  return text.slice(0, limit)
-}
-
-function errorMessage(text) {
-  try {
-    const parsed = JSON.parse(text)
-    // Gemini's OpenAI-compatible address wraps its error in an array.
-    const json = Array.isArray(parsed) && parsed.length === 1 ? parsed[0] : parsed
-    const message = json.error?.message ?? json.error ?? json.message ?? json.detail
-    if (message) return typeof message === 'string' ? message : JSON.stringify(message)
-  } catch {
-    // not JSON
-  }
-  return text.replace(/\s+/g, ' ').trim()
-}
-
 async function failIfBad(res) {
   if (res.statusCode >= 200 && res.statusCode < 300) return
   // Read already when it was looked at for a retry (a busy Vertex AI).
@@ -678,551 +632,6 @@ async function failIfBad(res) {
   error.body = text
   throw error
 }
-
-// How long a stream that has said the answer is over may stay quiet before it is let go: what still comes after the
-// end (the usage, [DONE]) comes at once, and some relays keep the connection open, or send keep-alives, long after.
-export const END_GRACE_MS = 4000
-
-/**
- * A stream's end, for sse(): `said()` once the protocol has said the answer is over; from then on, END_GRACE_MS without
- * a word of data (a keep-alive is none) ends the reading, as if the connection had closed.
- */
-function streamEnd(res, grace = END_GRACE_MS) {
-  let timer = null
-  let cut = false
-  const arm = () => {
-    clearTimeout(timer)
-    timer = setTimeout(() => {
-      cut = true
-      res.destroy()
-    }, grace)
-  }
-  return {
-    said: () => timer || arm(),
-    heard: () => timer && arm(),
-    stop: () => clearTimeout(timer),
-    get cut() {
-      return cut
-    },
-  }
-}
-
-/**
- * Server-sent events → { event, data } (data joined, not parsed). `onData`: called at each, but for a keep-alive
- * (a ping, a comment), which is no sign that the model writes. `end`: a streamEnd(res) the caller tells of the end.
- */
-async function* sse(res, onData, end = null) {
-  res.setEncoding('utf8')
-  let buffer = ''
-  try {
-    for await (const chunk of res) {
-      buffer += chunk
-      let cut
-      while ((cut = buffer.search(/\r?\n\r?\n/)) >= 0) {
-        const block = buffer.slice(0, cut)
-        buffer = buffer.slice(cut).replace(/^\r?\n\r?\n/, '')
-        let event = ''
-        const data = []
-        for (const line of block.split(/\r?\n/)) {
-          if (line.startsWith('event:')) event = line.slice(6).trim()
-          else if (line.startsWith('data:')) data.push(line.slice(5).replace(/^ /, ''))
-        }
-        if (!data.length) continue
-        if (event !== 'ping') {
-          onData?.()
-          end?.heard()
-        }
-        yield { event, data: data.join('\n') }
-      }
-    }
-  } catch (error) {
-    // Let go after the end: the connection closed by this app is no failure.
-    if (!end?.cut) throw error
-  } finally {
-    end?.stop()
-  }
-}
-
-function parseJson(text) {
-  try {
-    return JSON.parse(text)
-  } catch {
-    return null
-  }
-}
-
-// ─── Protocols ──────────────────────────────────────────────────────────
-// Each returns { text, usage: { input, cacheRead, cacheWrite, output, thinking? }, model, stopReason, reasoned, reasoning }.
-// A stream's also has `ended`: whether it said it was over (reply-end.mjs). request.onData is called as anything of it
-// comes; request.enough() says the answer may end here: the rest is not read (where its tokens are known by then).
-const ENOUGH = 'stop'
-// `input` counts uncached prompt tokens only, as in the SDK usage. `thinking`: the part of `output` the model
-// spent thinking (not sent back next turn, so not context): given by OpenAI-style APIs, worked out for Anthropic.
-
-function openaiUsage(usage) {
-  if (!usage) return null
-  const prompt = usage.prompt_tokens ?? usage.input_tokens ?? 0
-  const cached = usage.prompt_tokens_details?.cached_tokens ?? usage.input_tokens_details?.cached_tokens ?? usage.prompt_cache_hit_tokens ?? 0
-  const thinking = (usage.completion_tokens_details ?? usage.output_tokens_details)?.reasoning_tokens ?? 0
-  return { input: Math.max(0, prompt - cached), cacheRead: cached, cacheWrite: 0, output: usage.completion_tokens ?? usage.output_tokens ?? 0, ...(thinking > 0 ? { thinking } : {}) }
-}
-
-/**
- * Anthropic counts thinking in output_tokens: its share, by the thinking text's length against the
- * answer's (a summarized or hidden thinking reads short, so this errs on keeping tokens as context).
- */
-function withThinking(usage, thought, said) {
-  if (!usage || !thought) return usage
-  return { ...usage, thinking: Math.round((usage.output ?? 0) * (thought / (thought + Math.max(1, said)))) }
-}
-
-// `reasoned`: the model thought before answering (its thinking is not part of `text`). `reasoning`: that thinking
-// as the API gave it (GLM / DeepSeek reasoning_content, OpenRouter reasoning, Anthropic's thinking, a Responses
-// summary), '' when it gave none; streamed to `request.onReasoning` as it comes.
-const thoughtTokens = usage => (usage?.completion_tokens_details ?? usage?.output_tokens_details)?.reasoning_tokens > 0
-
-// OpenRouter's web plugin answers with url_citation annotations (on the message, or on a delta).
-function urlCitations(search, annotations) {
-  for (const note of Array.isArray(annotations) ? annotations : []) {
-    const cite = note?.url_citation ?? note
-    if (note?.type === 'url_citation' || cite?.url) search.cited(cite.url, cite.title)
-  }
-}
-
-/**
- * A model's own tool calls (request.tools) as they come, in pieces or whole: { id, name, input, extra?, bad? } each. `extra`:
- * what a service sends with one and wants back with it (Gemini's thought signature); `bad`: its arguments are not whole.
- */
-function callLog() {
-  const list = []
-  return {
-    take(pieces) {
-      for (const piece of Array.isArray(pieces) ? pieces : []) {
-        if (!piece || typeof piece !== 'object') continue
-        // By its index; some services leave that out: a new id is then a new call.
-        let at = Number.isInteger(piece.index) ? list.findIndex(item => item.index === piece.index) : list.findIndex(item => piece.id && item.id === piece.id)
-        if (at < 0 && !Number.isInteger(piece.index) && !piece.id && list.length) at = list.length - 1
-        if (at < 0) at = list.push({ index: piece.index, id: '', name: '', args: '', extra: {} }) - 1
-        const item = list[at]
-        const { index: _, id, type: __, function: fn, ...extra } = piece
-        if (id) item.id = String(id)
-        if (fn?.name && !item.name) item.name = String(fn.name)
-        if (typeof fn?.arguments === 'string') item.args += fn.arguments
-        else if (fn?.arguments && typeof fn.arguments === 'object') item.args = JSON.stringify(fn.arguments)
-        Object.assign(item.extra, extra)
-      }
-    },
-    result() {
-      return list.filter(item => item.name).map(({ id, name, args, extra }) => {
-        const input = args.trim() ? parseJson(args) : {}
-        const whole = input && typeof input === 'object' && !Array.isArray(input)
-        return { id, name, input: whole ? input : {}, ...(Object.keys(extra).length ? { extra } : {}), ...(whole ? {} : { bad: true }) }
-      })
-    },
-  }
-}
-
-async function openaiCompletions(provider, request, res) {
-  const calls = callLog()
-  // The field its thinking came in: the one it wants it back in (DeepSeek).
-  let thoughtKey = null
-  let ended = false
-  let text = ''
-  let usage = null
-  let model = null
-  let stopReason = null
-  let reasoned = false
-  let reasoning = ''
-  const search = searchLog()
-  if (!/event-stream/.test(res.headers['content-type'] ?? '')) {
-    const json = parseJson(await readText(res, 8 * 1024 * 1024)) ?? {}
-    const message = json.choices?.[0]?.message
-    text = message?.content ?? ''
-    reasoning = thoughtText(message)
-    thoughtKey = thoughtField(message)
-    calls.take(message?.tool_calls)
-    if (reasoning) request.onReasoning?.(reasoning)
-    if (text) request.onDelta?.(text)
-    reasoned = Boolean(reasoning) || thoughtTokens(json.usage)
-    urlCitations(search, message?.annotations)
-    return { text, usage: openaiUsage(json.usage), model: json.model ?? null, stopReason: json.choices?.[0]?.finish_reason ?? null, reasoned, reasoning, search: search.result(), ...ownCalls(request, calls, thoughtKey, reasoning) }
-  }
-  const end = streamEnd(res)
-  for await (const { data } of sse(res, request.onData, end)) {
-    if (data === '[DONE]') {
-      ended = true
-      break
-    }
-    const json = parseJson(data)
-    if (!json) continue
-    if (json.error) throw new Error(errorMessage(JSON.stringify(json)))
-    model ??= json.model ?? null
-    if (json.usage) usage = openaiUsage(json.usage)
-    if (thoughtTokens(json.usage)) reasoned = true
-    const choice = json.choices?.[0]
-    calls.take(choice?.delta?.tool_calls)
-    const thought = thoughtText(choice?.delta)
-    if (thought) {
-      thoughtKey ??= thoughtField(choice.delta)
-      reasoned = true
-      reasoning += thought
-      request.onReasoning?.(thought)
-    }
-    urlCitations(search, choice?.delta?.annotations)
-    const delta = isThought(choice?.delta) ? null : choice?.delta?.content
-    if (typeof delta === 'string' && delta) {
-      text += delta
-      request.onDelta?.(delta)
-    }
-    if (choice?.finish_reason) {
-      stopReason = choice.finish_reason
-      end.said()
-    }
-    if (usage && request.enough?.()) {
-      stopReason = ENOUGH
-      break
-    }
-  }
-  return { text, usage, model, stopReason, ended: ended || Boolean(stopReason), reasoned, reasoning, search: search.result(), ...ownCalls(request, calls, thoughtKey, reasoning) }
-}
-
-const thoughtField = part => (isThought(part) ? null : typeof part?.reasoning_content === 'string' && part.reasoning_content ? 'reasoning_content' : typeof part?.reasoning === 'string' && part.reasoning ? 'reasoning' : null)
-
-/** What a request with tools gets besides the text: the calls, and the thinking to be sent back with them. */
-function ownCalls(request, calls, key, reasoning) {
-  if (!request.tools) return {}
-  const list = calls.result()
-  return { ...(list.length ? { calls: list } : {}), ...(key && reasoning ? { thought: { key, text: reasoning } } : {}) }
-}
-
-/** Gemini's usageMetadata: its thinking (thoughtsTokenCount) is counted apart from the answer, so added in as output. */
-function geminiUsage(meta) {
-  if (!meta) return null
-  const cached = meta.cachedContentTokenCount ?? 0
-  const thinking = meta.thoughtsTokenCount ?? 0
-  return { input: Math.max(0, (meta.promptTokenCount ?? 0) - cached), cacheRead: cached, cacheWrite: 0, output: (meta.candidatesTokenCount ?? 0) + thinking, ...(thinking > 0 ? { thinking } : {}) }
-}
-
-/**
- * Gemini's own API (streamGenerateContent?alt=sse): parts of the answer, the thoughts asked for (marked
- * `thought`), Google Search's queries and pages, and why it stopped. A prompt it refused says so in
- * promptFeedback.blockReason; MAX_TOKENS is called max_tokens here, as a cut-off answer is elsewhere.
- */
-async function geminiGenerate(provider, request, res) {
-  let ended = true
-  let text = ''
-  let usage = null
-  let model = null
-  let stopReason = null
-  let reasoned = false
-  let reasoning = ''
-  const search = searchLog()
-  const take = json => {
-    if (json?.error) throw new Error(errorMessage(JSON.stringify(json)))
-    model ??= json?.modelVersion ?? null
-    if (json?.usageMetadata) usage = geminiUsage(json.usageMetadata)
-    if (json?.promptFeedback?.blockReason) stopReason = json.promptFeedback.blockReason
-    const candidate = json?.candidates?.[0]
-    for (const part of candidate?.content?.parts ?? []) {
-      if (typeof part?.text !== 'string' || !part.text) continue
-      if (part.thought) {
-        reasoned = true
-        reasoning += part.text
-        request.onReasoning?.(part.text)
-      } else {
-        text += part.text
-        request.onDelta?.(part.text)
-      }
-    }
-    const grounding = candidate?.groundingMetadata
-    for (const query of grounding?.webSearchQueries ?? []) search.asked(query)
-    for (const chunk of grounding?.groundingChunks ?? []) search.found(chunk?.web?.uri, chunk?.web?.title)
-    if (candidate?.finishReason) stopReason = candidate.finishReason === 'MAX_TOKENS' ? 'max_tokens' : candidate.finishReason
-    if (usage?.thinking) reasoned = true
-  }
-  if (/event-stream/.test(res.headers['content-type'] ?? '')) {
-    const end = streamEnd(res)
-    for await (const { data } of sse(res, request.onData, end)) {
-      take(parseJson(data))
-      if (stopReason) end.said()
-      if (usage && request.enough?.()) {
-        stopReason = ENOUGH
-        break
-      }
-    }
-    ended = Boolean(stopReason)
-  } else {
-    // Without alt=sse (a relay that drops it) the whole answer comes as an array of the same pieces.
-    const json = parseJson(await readText(res, 8 * 1024 * 1024))
-    for (const piece of Array.isArray(json) ? json : [json ?? {}]) take(piece)
-  }
-  return { text, usage, model, stopReason, ended, reasoned, reasoning, search: search.result() }
-}
-
-/**
- * The thinking in an OpenAI-style message or delta: reasoning_content (GLM, DeepSeek, Kimi…), reasoning
- * (OpenRouter), or Gemini's thoughts (include_thoughts), which come as content marked as one.
- */
-function thoughtText(part) {
-  const said = isThought(part) ? part.content : part?.reasoning_content ?? part?.reasoning
-  return typeof said === 'string' ? said : ''
-}
-
-const isThought = part => part?.extra_content?.google?.thought === true
-
-/** The searches in a Responses output: web_search_call items (what was asked) and the pages the text cites. */
-function responsesSearch(search, output) {
-  for (const item of Array.isArray(output) ? output : []) {
-    if (item?.type === 'web_search_call') {
-      search.asked(item.action?.query)
-      for (const source of item.action?.sources ?? []) search.found(source?.url, source?.title)
-    }
-    for (const part of item?.content ?? []) for (const note of part?.annotations ?? []) if (note?.type === 'url_citation') search.cited(note.url, note.title)
-  }
-}
-
-async function openaiResponses(provider, request, res) {
-  let text = ''
-  let usage = null
-  let model = null
-  let stopReason = null
-  let reasoned = false
-  let reasoning = ''
-  const search = searchLog()
-  let cut = 0
-  if (!/event-stream/.test(res.headers['content-type'] ?? '')) {
-    const json = parseJson(await readText(res, 8 * 1024 * 1024)) ?? {}
-    // The reasoning items' summaries (or their full text, where a model gives it).
-    reasoning = (json.output ?? [])
-      .filter(item => item?.type === 'reasoning')
-      .flatMap(item => [...(item.summary ?? []), ...(item.content ?? [])].map(part => String(part?.text ?? '')))
-      .filter(Boolean)
-      .join('\n\n')
-    if (reasoning) request.onReasoning?.(reasoning)
-    for (const item of json.output ?? []) {
-      if (item.type === 'web_search_call') {
-        search.searched()
-        cut = text.length
-      }
-      for (const part of item.content ?? []) if (part.type === 'output_text') text += part.text
-    }
-    responsesSearch(search, json.output)
-    text = afterSearch(text, cut)
-    if (text) request.onDelta?.(text)
-    reasoned = (json.output ?? []).some(item => item.type === 'reasoning') || thoughtTokens(json.usage)
-    return { text, usage: openaiUsage(json.usage), model: json.model ?? null, stopReason: json.status ?? null, reasoned, reasoning, search: search.result() }
-  }
-  const end = streamEnd(res)
-  for await (const { data } of sse(res, request.onData, end)) {
-    const json = parseJson(data)
-    if (!json) continue
-    if (json.type === 'response.output_text.delta' && typeof json.delta === 'string') {
-      text += json.delta
-      request.onDelta?.(json.delta)
-    } else if (json.type === 'response.output_item.added' && json.item?.type === 'web_search_call') {
-      search.searched()
-      cut = text.length
-    } else if (json.type === 'response.output_text.annotation.added' && json.annotation?.type === 'url_citation') {
-      search.cited(json.annotation.url, json.annotation.title)
-    } else if (json.type === 'response.completed' || json.type === 'response.incomplete') {
-      usage = openaiUsage(json.response?.usage)
-      model = json.response?.model ?? model
-      stopReason = json.response?.incomplete_details?.reason ?? json.response?.status ?? null
-      if (thoughtTokens(json.response?.usage)) reasoned = true
-      responsesSearch(search, json.response?.output)
-      end.said()
-    } else if (json.type === 'response.failed' || json.type === 'error') {
-      throw new Error(json.response?.error?.message ?? json.message ?? json.error?.message ?? msg`生成失败`)
-    } else if (json.type === 'response.created') {
-      model = json.response?.model ?? model
-    } else if (/^response\.reasoning/.test(json.type ?? '') || json.item?.type === 'reasoning') {
-      reasoned = true
-      // A summary part after another one starts a paragraph of its own.
-      if (json.type === 'response.reasoning_summary_part.added' && reasoning) {
-        reasoning += '\n\n'
-        request.onReasoning?.('\n\n')
-      } else if (/^response\.reasoning(_summary)?_text\.delta$/.test(json.type) && typeof json.delta === 'string') {
-        reasoning += json.delta
-        request.onReasoning?.(json.delta)
-      }
-    }
-  }
-  return { text: afterSearch(text, cut), usage, model, stopReason, ended: Boolean(stopReason), reasoned, reasoning, search: search.result() }
-}
-
-/** A web_search_tool_result block's pages (an error result has none). */
-function searchResults(search, block) {
-  for (const result of Array.isArray(block?.content) ? block.content : []) if (result?.type === 'web_search_result') search.found(result.url, result.title)
-}
-
-async function anthropicMessages(provider, request, res) {
-  let text = ''
-  const usage = { input: 0, cacheRead: 0, cacheWrite: 0, output: 0 }
-  let seenUsage = false
-  let model = null
-  let stopReason = null
-  let reasoned = false
-  const search = searchLog()
-  let cut = 0
-  let searches = 0
-  const takeUsage = u => {
-    if (!u) return
-    seenUsage = true
-    if (u.input_tokens != null) usage.input = u.input_tokens
-    if (u.cache_read_input_tokens != null) usage.cacheRead = u.cache_read_input_tokens
-    if (u.cache_creation_input_tokens != null) usage.cacheWrite = u.cache_creation_input_tokens
-    if (u.output_tokens != null) usage.output = u.output_tokens
-    if (u.server_tool_use?.web_search_requests != null) searches = u.server_tool_use.web_search_requests
-  }
-  const counted = () => {
-    for (let n = search.log.count; n < searches; n++) search.searched()
-    return search.result()
-  }
-  if (!/event-stream/.test(res.headers['content-type'] ?? '')) {
-    const json = parseJson(await readText(res, 8 * 1024 * 1024)) ?? {}
-    for (const block of json.content ?? []) {
-      if (block.type === 'text') {
-        text += block.text
-        for (const cite of block.citations ?? []) search.cited(cite?.url, cite?.title)
-      } else if (block.type === 'server_tool_use' && block.name === 'web_search') {
-        search.searched()
-        search.asked(block.input?.query)
-      } else if (block.type === 'web_search_tool_result') {
-        searchResults(search, block)
-        cut = text.length
-      }
-    }
-    const raw = text
-    text = afterSearch(text, cut)
-    takeUsage(json.usage)
-    checkSystemArrived(request, usage)
-    if (text) request.onDelta?.(text)
-    reasoned = (json.content ?? []).some(b => /thinking/.test(b.type ?? ''))
-    const reasoning = thinkingText(json.content)
-    if (reasoning) request.onReasoning?.(reasoning)
-    return { text, raw, cut, content: Array.isArray(json.content) ? json.content : [], ...toolUses(request, json.content), usage: seenUsage ? withThinking(usage, reasoning.length, raw.length) : null, model: json.model ?? null, stopReason: json.stop_reason ?? null, reasoned, reasoning, search: counted() }
-  }
-  const toolInput = new Map() // block index → the search's input JSON as it streams
-  // The reply's content blocks rebuilt from the stream (a paused one is sent back as it came: pause_turn).
-  const blocks = []
-  const inputs = new Map() // block index → a tool block's input JSON as it streams
-  const into = (index, change) => {
-    if (blocks[index]) change(blocks[index])
-  }
-  let ended = false
-  const end = streamEnd(res)
-  for await (const { data } of sse(res, request.onData, end)) {
-    const json = parseJson(data)
-    if (!json) continue
-    if (json.type === 'message_stop') {
-      ended = true
-      end.said()
-    }
-    if (json.type === 'content_block_start' && json.content_block) {
-      blocks[json.index] = structuredClone(json.content_block)
-      if (/tool_use$/.test(json.content_block.type ?? '')) inputs.set(json.index, '')
-    } else if (json.type === 'content_block_delta') {
-      const d = json.delta ?? {}
-      if (d.type === 'text_delta') into(json.index, b => { b.text = (b.text ?? '') + d.text })
-      else if (d.type === 'thinking_delta') {
-        // A later thinking block (after a search) starts a paragraph of its own on the page.
-        const fresh = !blocks[json.index]?.thinking && thinkingText(blocks.slice(0, json.index))
-        if (typeof d.thinking === 'string' && d.thinking) request.onReasoning?.(fresh ? `\n\n${d.thinking}` : d.thinking)
-        into(json.index, b => { b.thinking = (b.thinking ?? '') + d.thinking })
-      }
-      else if (d.type === 'signature_delta') into(json.index, b => { b.signature = d.signature })
-      else if (d.type === 'citations_delta' && d.citation) into(json.index, b => { b.citations = [...(b.citations ?? []), d.citation] })
-      else if (d.type === 'input_json_delta' && inputs.has(json.index)) inputs.set(json.index, inputs.get(json.index) + (d.partial_json ?? ''))
-    } else if (json.type === 'content_block_stop' && inputs.has(json.index)) {
-      const typed = inputs.get(json.index)
-      if (typed) into(json.index, b => { b.input = parseJson(typed) ?? b.input ?? {} })
-      // Ended in the middle (the output limit): not whole.
-      if (!typed || parseJson(typed)) inputs.delete(json.index)
-    }
-    if (json.type === 'message_start') {
-      model = json.message?.model ?? null
-      takeUsage(json.message?.usage)
-      checkSystemArrived(request, usage)
-    } else if (json.type === 'content_block_delta' && json.delta?.type === 'text_delta') {
-      text += json.delta.text
-      request.onDelta?.(json.delta.text)
-    } else if (json.type === 'content_block_delta' && json.delta?.type === 'citations_delta') {
-      search.cited(json.delta.citation?.url, json.delta.citation?.title)
-    } else if (json.type === 'content_block_delta' && json.delta?.type === 'input_json_delta' && toolInput.has(json.index)) {
-      toolInput.set(json.index, toolInput.get(json.index) + (json.delta.partial_json ?? ''))
-    } else if (json.type === 'content_block_start' && json.content_block?.type === 'server_tool_use') {
-      if (json.content_block.name === 'web_search') {
-        search.searched()
-        toolInput.set(json.index, '')
-      }
-    } else if (json.type === 'content_block_start' && json.content_block?.type === 'web_search_tool_result') {
-      searchResults(search, json.content_block)
-      cut = text.length
-    } else if (json.type === 'content_block_stop' && toolInput.has(json.index)) {
-      search.asked(parseJson(toolInput.get(json.index))?.query)
-      toolInput.delete(json.index)
-    } else if (json.type === 'content_block_start' && /thinking/.test(json.content_block?.type ?? '')) {
-      reasoned = true
-    } else if (json.type === 'message_delta') {
-      takeUsage(json.usage)
-      stopReason = json.delta?.stop_reason ?? stopReason
-    } else if (json.type === 'error') {
-      throw new Error(json.error?.message ?? msg`生成失败`)
-    }
-    if (usage.input + usage.cacheRead + usage.cacheWrite > 0 && request.enough?.()) {
-      stopReason = ENOUGH
-      // The tokens written are told at the end, which is not waited for.
-      usage.output = Math.max(usage.output, estimateTokens(text))
-      break
-    }
-  }
-  const reasoning = thinkingText(blocks)
-  // A relay that counts nothing until the end (message_start all zeros) shows the lost system prompt only now, the text out.
-  const systemDropped = Boolean(request.expectPrompt) && checkSystemArrived(request, usage, { late: true })
-  return { text: afterSearch(text, cut), raw: text, cut, content: blocks.filter(Boolean), ...toolUses(request, blocks, inputs), usage: seenUsage ? withThinking(usage, reasoning.length, text.length) : null, model, stopReason, ended: ended || Boolean(stopReason), reasoned, reasoning, search: counted(), ...(systemDropped ? { systemDropped } : {}) }
-}
-
-/** The tool calls in Anthropic content; `open`: the blocks (by index) whose input never came whole. */
-function toolUses(request, content, open = new Map()) {
-  if (!request.tools) return {}
-  const list = []
-  for (const [index, block] of (Array.isArray(content) ? content : []).entries()) {
-    if (block?.type !== 'tool_use') continue
-    const whole = !open.has(index) && block.input && typeof block.input === 'object' && !Array.isArray(block.input)
-    list.push({ id: String(block.id ?? ''), name: String(block.name ?? ''), input: whole ? block.input : {}, ...(whole ? {} : { bad: true }) })
-  }
-  return list.length ? { calls: list } : {}
-}
-
-/** The thinking blocks' text in Anthropic content, a paragraph each (a redacted one has none). */
-function thinkingText(content) {
-  return (Array.isArray(content) ? content : []).map(b => String(b?.thinking ?? '')).filter(Boolean).join('\n\n')
-}
-
-/** A reply that paused (pause_turn) and the rest the model wrote when given it back: one reply. */
-function joinPaused(first, rest) {
-  const raw = first.raw + rest.raw
-  const cut = rest.cut > 0 ? first.raw.length + rest.cut : first.cut
-  const sources = [...(first.search?.sources ?? []), ...(rest.search?.sources ?? [])].filter((s, i, all) => all.findIndex(o => o.url === s.url) === i)
-  const search = first.search || rest.search
-    ? { count: (first.search?.count ?? 0) + (rest.search?.count ?? 0), queries: [...(first.search?.queries ?? []), ...(rest.search?.queries ?? [])].slice(0, 20), sources: sources.slice(0, 12) }
-    : null
-  return {
-    ...rest,
-    text: afterSearch(raw, cut),
-    raw,
-    cut,
-    content: [...first.content, ...rest.content],
-    usage: addUsage(first.usage, rest.usage),
-    model: rest.model ?? first.model,
-    reasoned: first.reasoned || rest.reasoned,
-    reasoning: [first.reasoning, rest.reasoning].filter(Boolean).join('\n\n'),
-    search,
-  }
-}
-
-// How many times a reply paused mid-search is given back to carry on before it is kept as it is.
-const PAUSED_ROUNDS = 3
 
 const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max']
 
@@ -1292,9 +701,6 @@ export function thinkingOff(provider, modelId) {
   return { chat_template_kwargs: { enable_thinking: false } }
 }
 
-// Gemini's thinking_level for each 努力程度 (Gemini 3; it has nothing above high).
-const GEMINI_LEVELS = { low: 'low', medium: 'medium', high: 'high', xhigh: 'high', max: 'high' }
-
 /**
  * 显示思考过程 where the API gives the thinking only when asked, over the reasoning fields: a summary
  * on OpenAI's Responses API, Gemini's thoughts on its OpenAI-compatible API. Gemini takes no
@@ -1310,9 +716,9 @@ function thoughtFields(provider, fields, effort, mode) {
 }
 
 // Provider + model pairs that refused what 显示思考过程 asks for: 'nolevel' (a Gemini without thinking_level)
-// or 'off' (asked for nothing more from then on).
+// or 'off' (asked for nothing more from then on). Gemini's own API names the fields in camel case (thinkingLevel).
 const THOUGHTS = new Map()
-const THOUGHTS_REFUSED = /summar|thinking_config|thinking_level|include_thoughts|extra_body|thought/i
+const THOUGHTS_REFUSED = /summar|thinking_?config|thinking_?level|include_?thoughts|extra_body|thought/i
 
 // Provider + model pairs that refused the reasoning fields once, with the fields they refused: sent without those from
 // then on. Per fields, since a chat's own 思考 sends others: one chat's refused 关 or max takes nothing from the rest.
@@ -1339,61 +745,9 @@ const onOpenRouter = provider => {
 }
 /** The safety settings a generateContent request to `provider` sends (chat, and Gemini's own image models). */
 export const geminiSafety = provider => (isVertex(provider) ? AGENT_PLATFORM_SAFETY : GEMINI_SAFETY)
-// Gemini 2.x thinks to a token budget, where Gemini 3 takes a level.
-const GEMINI_BUDGETS = { low: 1024, medium: 8192, high: 24576, xhigh: 24576, max: 24576 }
-
-/**
- * 思考: 关闭 on Gemini's own API, as far as each model goes: none for Gemini 2.x Flash, the least the others take
- * (2.5 Pro thinks at least 128 tokens; Gemini 3 has no off, Flash goes down to minimal). geminiStops tells which stop.
- */
-function geminiLeast(modelId) {
-  if (/gemini-2\./i.test(modelId)) return { thinkingBudget: /flash/i.test(modelId) ? 0 : 128 }
-  return { thinkingLevel: /flash/i.test(modelId) ? 'minimal' : 'low' }
-}
-const geminiStops = modelId => /gemini-2\.[^/]*flash/i.test(modelId)
-
-/**
- * The model as Gemini's own API names it in the address, without the `models/` its list puts before it, or the
- * `google/` (or `publishers/google/models/`) Vertex AI's OpenAI-compatible address and its Model Garden write.
- */
-const geminiModel = modelId => String(modelId).replace(/^(?:models\/|publishers\/google\/models\/|google\/)/, '')
-
-/**
- * A request to Gemini's own API: the system prompt as systemInstruction, the turns as contents (one side's
- * turns in a row joined, as it wants them taking turns), the thinking in its own words (`thoughts`: the
- * thinking asked to be shown; 'nolevel', a model that refused the level), its filters at their loosest.
- */
-function geminiBody(provider, modelId, { system, messages, maxTokens, effort, off = false, thoughts, search }) {
-  const contents = []
-  for (const m of messages) {
-    const role = m.role === 'assistant' ? 'model' : 'user'
-    const said = typeof m.content === 'string' ? m.content : JSON.stringify(m.content)
-    const last = contents.at(-1)
-    if (last?.role === role) last.parts[0].text += `\n\n${said}`
-    else contents.push({ role, parts: [{ text: said }] })
-  }
-  const level = off ? geminiLeast(modelId) : effort && thoughts !== 'nolevel' ? (/gemini-2\./i.test(modelId) ? { thinkingBudget: GEMINI_BUDGETS[effort] } : { thinkingLevel: GEMINI_LEVELS[effort] }) : {}
-  const thinkingConfig = { ...(thoughts ? { includeThoughts: true } : {}), ...level }
-  const generationConfig = {
-    ...(maxTokens ? { maxOutputTokens: maxTokens } : {}),
-    ...(provider.temperature !== null && provider.temperature !== undefined ? { temperature: provider.temperature } : {}),
-    ...(Object.keys(thinkingConfig).length ? { thinkingConfig } : {}),
-  }
-  return {
-    ...(String(system ?? '').trim() ? { systemInstruction: { parts: [{ text: system }] } } : {}),
-    contents,
-    ...(Object.keys(generationConfig).length ? { generationConfig } : {}),
-    safetySettings: geminiSafety(provider),
-    ...(search === 'google' ? { tools: [{ google_search: {} }] } : {}),
-    ...(provider.extraBody ?? {}),
-  }
-}
-
-// Models that are not Claude, as relays name them behind the Anthropic API.
-const OTHER_MODELS = /deepseek|kimi|moonshot|qwen|qwq|glm|zhipu|gemini|gemma|gpt|o[134]-|grok|minimax|doubao|seed|step|mimo|hunyuan|ernie|baichuan|yi-|llama|mistral|mixtral|command/i
 
 // The API types a model's own tool calling goes through here (直连对话's tools); elsewhere the calls are text (tools/calls.mjs).
-const TOOL_APIS = new Set(['openai-completions', 'anthropic-messages'])
+const TOOL_APIS = new Set(['openai-completions', 'anthropic-messages', 'google-generative'])
 // Provider + model pairs that refused tools: asked without from then on.
 const NO_TOOLS = new Set()
 const TOOLS_REFUSED = /\btools?\b|tool[_ -]?(?:use|call|choice)|function[_ -]?call/i
@@ -1403,27 +757,7 @@ const THOUGHT_BACK = new Set()
 /** Whether tools can be asked for the model's own way. */
 export const nativeTools = (provider, modelId) => TOOL_APIS.has(provider?.api) && !NO_TOOLS.has(`${provider.id}/${modelId}`)
 
-/** An assistant message for Chat Completions, with its calls and the thinking this pair gave with it. */
-function openaiAssistant(message, pair, tools) {
-  const thought = message.thought?.by === pair ? message.thought : null
-  return {
-    role: 'assistant',
-    content: message.content || (message.calls?.length ? null : message.content),
-    ...(tools && thought ? { [thought.key]: thought.text } : tools && THOUGHT_BACK.has(pair) ? { reasoning_content: '' } : {}),
-    ...(message.calls?.length ? { tool_calls: message.calls.map(({ id, name, input, extra }) => ({ ...(message.thought?.by === pair || message.by === pair ? extra : {}), id, type: 'function', function: { name, arguments: JSON.stringify(input) } })) } : {}),
-  }
-}
-const openaiMessages = (messages, pair, tools) => messages.flatMap(m => (m.role === 'tool'
-  ? m.results.map(({ id, text }) => ({ role: 'tool', tool_call_id: id, content: text }))
-  : [m.role === 'assistant' && (tools || m.calls) ? openaiAssistant(m, pair, tools) : { role: m.role, content: m.content }]))
-
-/** The content of an assistant message with calls, for the Messages API: as the model wrote it this turn, thinking and all, or made anew. */
-function anthropicCalls(message) {
-  if (message.blocks) return message.blocks.filter(block => block?.type !== 'text' || block.text)
-  return [...(message.content ? [{ type: 'text', text: message.content }] : []), ...message.calls.map(({ id, name, input }) => ({ type: 'tool_use', id, name, input }))]
-}
-
-function requestBody(provider, modelId, { system, messages, maxTokens: cap, reasoning, webSearch, tools }, { ttl = provider.cacheTtl, withReasoning = true, thoughts = null } = {}) {
+function requestBody(provider, modelId, { system, messages, maxTokens: cap, reasoning, webSearch, tools, toolChoice }, { ttl = provider.cacheTtl, withReasoning = true, thoughts = null } = {}) {
   // A request may cap its own output (short helper calls); otherwise the provider's setting.
   const maxTokens = cap || provider.maxTokens
   // 联网: OpenRouter searches for the `:online` variant; Anthropic and Responses get the search tool.
@@ -1435,7 +769,7 @@ function requestBody(provider, modelId, { system, messages, maxTokens: cap, reas
     // 思考: 关闭 (the provider's, or a chat's own 关) in Gemini's words, and no effort beside it.
     const off = withReasoning && provider.thinking === 'off'
     const effort = withReasoning && !off && GEMINI_LEVELS[reasoning?.effort] ? reasoning.effort : null
-    return geminiBody(provider, modelId, { system, messages, maxTokens, effort, off, thoughts: withReasoning ? thoughts : null, search })
+    return geminiBody(provider, modelId, { system, messages, maxTokens, effort, off, thoughts: withReasoning ? thoughts : null, search, safetySettings: geminiSafety(provider), tools, toolChoice })
   }
   // 思考: 关闭 on the provider takes the place of the thinking settings, the effort too: no thinking, nothing to weigh.
   const off = withReasoning ? thinkingOff(provider, modelId) : {}
@@ -1443,72 +777,22 @@ function requestBody(provider, modelId, { system, messages, maxTokens: cap, reas
   const fields = stopped ? off : withReasoning && reasoning ? reasoningFields(provider.api, modelId, reasoning) : {}
   const common = {
     ...(provider.temperature !== null && provider.temperature !== undefined ? { temperature: provider.temperature } : {}),
+    ...(provider.topP != null ? { top_p: provider.topP } : {}),
+    // The Messages and Responses APIs have no penalties, and refuse a request that names them.
+    ...(provider.api === 'openai-completions' && provider.frequencyPenalty != null ? { frequency_penalty: provider.frequencyPenalty } : {}),
+    ...(provider.api === 'openai-completions' && provider.presencePenalty != null ? { presence_penalty: provider.presencePenalty } : {}),
     // The app's thinking settings (and the thinking asked for, `thoughts`); the provider's own extra parameters below win over them.
     ...((thoughts && withReasoning && reasoning && !stopped ? thoughtFields(provider, fields, reasoning.effort, thoughts) : null) ?? fields),
   }
-  if (provider.api === 'anthropic-messages') {
-    // One breakpoint on the system prompt and one on the newest message: each
-    // request reads the previous request's cached prefix and extends it. A message
-    // marked `cache` (the newest one later turns will not rewrite) gets a third. So does
-    // the `cacheHead` first characters of a message, what the next requests will start with word for word.
-    // The newest message of the conversation itself: a paused reply sent back after it (its blocks) has none, nor do
-    // the preset's after-history entries sent after it for this turn only (`tail`, engine.mjs turnMessages): the next
-    // turn has them no more, so it reads the cache up to the turn's message.
-    const last = messages.findLastIndex(m => !Array.isArray(m.content) && !m.tail && m.role !== 'tool' && !m.calls)
-    const cache = ttl === '1h' ? { type: 'ephemeral', ttl: '1h' } : { type: 'ephemeral' }
-    // Only Claude takes the breakpoints. Relays that put other models (DeepSeek, Kimi…) behind this
-    // API cache by themselves, and some drop the system prompt when a message comes as marked blocks.
-    const marked = !OTHER_MODELS.test(modelId)
-    const blocks = (m, mark) => {
-      const end = { type: 'text', text: m.content.slice(m.cacheHead ?? 0), ...(mark ? { cache_control: cache } : {}) }
-      return m.cacheHead ? [{ type: 'text', text: m.content.slice(0, m.cacheHead), cache_control: cache }, end] : [end]
-    }
-    return {
-      model: modelId,
-      max_tokens: maxTokens || ANTHROPIC_SMALL_MAX,
-      // An empty text block is refused, so a request without a system prompt has no system field.
-      ...(String(system ?? '').trim() ? { system: marked ? [{ type: 'text', text: system, cache_control: cache }] : system } : {}),
-      messages: messages.map((m, i) => {
-        const mark = i === last || m.cache
-        if (m.calls) return { role: 'assistant', content: anthropicCalls(m) }
-        if (m.role === 'tool') return { role: 'user', content: m.results.map(({ id, text, ok }, at) => ({ type: 'tool_result', tool_use_id: id, content: text, ...(ok === false ? { is_error: true } : {}), ...(marked && m.cache && at === m.results.length - 1 ? { cache_control: cache } : {}) })) }
-        return marked && !Array.isArray(m.content) && (mark || m.cacheHead) ? { role: m.role, content: blocks(m, mark) } : { role: m.role, content: m.content }
-      }),
-      stream,
-      ...(search === 'anthropic' || tools ? { tools: [...(tools ?? []).map(({ name, description, parameters }) => ({ name, description, input_schema: parameters })), ...(search === 'anthropic' ? [{ type: 'web_search_20250305', name: 'web_search', max_uses: SEARCHES_PER_REPLY }] : [])] } : {}),
-      ...common,
-      ...(provider.extraBody ?? {}),
-    }
-  }
-  if (provider.api === 'openai-responses') {
-    return {
-      model: modelId,
-      ...(String(system ?? '').trim() ? { instructions: system } : {}),
-      input: messages.map(m => ({ role: m.role, content: m.content })),
-      stream,
-      store: false,
-      ...(search === 'openai' ? { tools: [{ type: 'web_search' }] } : {}),
-      ...(maxTokens ? { max_output_tokens: maxTokens } : {}),
-      ...common,
-      ...(provider.extraBody ?? {}),
-    }
-  }
-  return {
-    // Vertex AI's OpenAI-compatible address wants google/<model>: a provider switched back from the native type keeps bare IDs.
-    model: isVertex(provider) && !modelId.includes('/') ? `google/${modelId}` : modelId,
-    messages: [...(String(system ?? '').trim() ? [{ role: 'system', content: system }] : []), ...openaiMessages(messages, `${provider.id}/${modelId}`, tools)],
-    ...(tools ? { tools: tools.map(({ name, description, parameters }) => ({ type: 'function', function: { name, description, parameters } })) } : {}),
-    stream,
-    // Only beside a stream: some services refuse stream_options in a request that asks for none.
-    ...(stream ? { stream_options: { include_usage: true } } : {}),
-    ...(maxTokens ? { max_tokens: maxTokens } : {}),
-    ...common,
-    ...(onOpenRouter(provider) && /gemini/i.test(modelId) ? { safety_settings: GEMINI_SAFETY } : {}),
-    ...(provider.extraBody ?? {}),
-    // Agent Platform's OpenAI-compatible address takes its safety settings in extra_body.google (beside what the
-    // provider's own 额外参数 put there, which win).
-    ...(isVertex(provider) ? { extra_body: { ...provider.extraBody?.extra_body, google: { safety_settings: AGENT_PLATFORM_SAFETY, ...provider.extraBody?.extra_body?.google } } } : {}),
-  }
+  const options = { system, messages, maxTokens, stream, search, common }
+  if (provider.api === 'anthropic-messages') return messagesBody(provider, modelId, { ...options, ttl, tools, toolChoice })
+  if (provider.api === 'openai-responses') return responsesBody(provider, modelId, options)
+  const pair = `${provider.id}/${modelId}`
+  return completionsBody(provider, modelId, {
+    ...options, tools, toolChoice, pair, thoughtBack: THOUGHT_BACK.has(pair),
+    vertexSafety: isVertex(provider) ? AGENT_PLATFORM_SAFETY : null,
+    routerSafety: onOpenRouter(provider) && /gemini/i.test(modelId) ? GEMINI_SAFETY : null,
+  })
 }
 
 const PROTOCOL = {
@@ -1570,7 +854,8 @@ export async function complete(provider, modelId, original, { proxy = null } = {
   const offFields = thinkingOff(provider, modelId)
   const asked = Object.keys(offFields).length ? offFields : request.reasoning ? reasoningFields(provider.api, modelId, request.reasoning) : {}
   const reasonKey = `${refusedKey} ${JSON.stringify(asked)}${provider.api === 'google-generative' && provider.thinking === 'off' ? ' off' : ''}`
-  const reasoning = !NO_REASONING.has(reasonKey) && (Object.keys(asked).length > 0 || (provider.api === 'google-generative' && provider.thinking === 'off'))
+  // Gemini's own API asks for the thoughts shown (includeThoughts) apart from any effort: that is a thinking field to send too.
+  const reasoning = !NO_REASONING.has(reasonKey) && (Object.keys(asked).length > 0 || (provider.api === 'google-generative' && (provider.thinking === 'off' || Boolean(request.onReasoning))))
   const short = request.maxTokens > 0 && request.maxTokens < THINKING_ROOM
   // Nothing set anywhere on an Anthropic address: the default, as soft as a preset's length (`unset`). And never more
   // than the model has said it writes in one go.
@@ -1623,7 +908,8 @@ export async function complete(provider, modelId, original, { proxy = null } = {
           return attempt()
         }
         if (TOOLS_REFUSED.test(`${error.message} ${error.body ?? ''}`) || /reasoning_content/i.test(error.message)) {
-          NO_TOOLS.add(pair)
+          // A plugin's tools (toolsFromPlugin) refused may be those tools' own fault: the app's are not taken from the pair for it.
+          if (!request.toolsFromPlugin) NO_TOOLS.add(pair)
           throw Object.assign(error, { toolsRefused: true })
         }
       }
@@ -1686,7 +972,9 @@ export async function complete(provider, modelId, original, { proxy = null } = {
     }
     // `cap`: the output cap it went out with in the end (0: the service's own).
     const cap = used.body.maxTokens || provider.maxTokens || (provider.api === 'anthropic-messages' ? ANTHROPIC_SMALL_MAX : 0)
-    return { ...result, truncated: TRUNCATED.test(String(result.stopReason ?? '')), cap }
+    // Gemini's functions took the place of its Google Search this time (geminiBody): said with the result.
+    const searchDropped = provider.api === 'google-generative' && geminiDropsSearch(request.webSearch ? webSearchKind(provider, modelId) : null, request.tools)
+    return { ...result, truncated: TRUNCATED.test(String(result.stopReason ?? '')), cap, ...(searchDropped ? { searchDropped } : {}) }
   }
   let first
   try {
@@ -1771,18 +1059,6 @@ function systemInMessages(request) {
   return { ...request, system: '', messages }
 }
 
-/**
- * An answer whose input is far less than its system prompt alone: the prompt never got there. Thrown before any
- * text shows; `late` (the stream over) says so instead.
- */
-function checkSystemArrived(request, usage, { late = false } = {}) {
-  if (!request.expectPrompt || !usage) return false
-  const prompt = (usage.input ?? 0) + (usage.cacheRead ?? 0) + (usage.cacheWrite ?? 0)
-  const lost = prompt > 0 && prompt < request.expectPrompt
-  if (lost && !late) throw Object.assign(new Error('system prompt dropped'), { systemDropped: true })
-  return lost
-}
-
 // Models that think before answering count the thinking against the output cap
 // (DeepSeek's flash thinks by default), so a short cap can run out before the
 // answer starts. A model seen thinking gets this much more on short caps.
@@ -1818,12 +1094,6 @@ export function outputLimit(message, asked) {
 
 // A balance too small for what the request may cost at its most (OpenRouter, one-api and its relatives).
 const QUOTA_SHORT = /can only afford|fewer max_tokens|预扣|pre-?consume/i
-
-/**
- * Two calls' tokens as one, for billing. `prompt` stays the last call's: what the context held is what
- * that one was sent (a paused reply sent back again, or asked once more, is no context twice over).
- */
-const addUsage = (a, b) => (a && b ? Object.fromEntries([...new Set([...Object.keys(a), ...Object.keys(b)])].map(key => [key, key === 'prompt' ? b[key] ?? a[key] : (a[key] ?? 0) + (b[key] ?? 0)])) : b ?? a)
 
 /** One call's result with its own prompt size kept (`prompt`: uncached, cached and newly cached input together). */
 function withPrompt(result) {

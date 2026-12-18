@@ -48,6 +48,7 @@ const el = (tag, props = {}, kids = []) => {
   return node
 }
 window.toasts = []
+window.logs = []
 window.globalSign = '1'
 const lists = { card: ${JSON.stringify(CARD)}, global: { 1: ${JSON.stringify(GLOBAL(1))}, 2: ${JSON.stringify(GLOBAL(2))} } }
 const chat = { id: 'c1', cardId: 'card1', path: [] }
@@ -60,6 +61,7 @@ const ui = initCardScripts({
   frameContext: () => frameContext(),
   ownerContext: () => ({}),
   serverEvent: async () => {},
+  logError: (message, stack) => logs.push([message, stack]),
 })
 window.ui = ui
 window.chat = chat
@@ -201,5 +203,26 @@ test('a window put away before the card\'s scripts shared one stays put away (dr
     assert.deepEqual(result.chips, ['「青」的脚本'])
     assert.equal(result.shown, '「青」的脚本')
     assert.deepEqual(result.away, [])
+  })
+})
+
+test('a script that fails as it starts: told once for its window, cut short, and each failure whole in 错误日志 (drawn in a browser)', { skip, timeout: 120000 }, async () => {
+  await withPage('', async inPage => {
+    const result = await inPage(`
+      await until(() => windows().some(w => w.key === 'card1'))
+      const frame = windows().find(w => w.key === 'card1').id
+      const long = '$(async function () { ' + 'x'.repeat(300) + ' }) is not a function'
+      ui.scriptError({ script: '乙', message: long, line: 12, stack: 'TypeError: …' }, { frame })
+      ui.scriptError({ script: '乙', message: long, line: 12, stack: 'TypeError: …' }, { frame })
+      ui.scriptError({ script: '甲', message: '甲坏了' }, { frame })
+      return { toasts: toasts.filter(t => t.includes('出错了')), logs }
+    `)
+    assert.equal(result.toasts.length, 1, 'one notice for the window')
+    assert.ok(result.toasts[0].startsWith('脚本「乙」出错了：$(async function'))
+    assert.ok(result.toasts[0].length < 160, 'the notice is cut short')
+    assert.equal(result.logs.length, 2, 'each failure once in the log')
+    assert.equal(result.logs[0][0], `「青」的脚本「乙」第 12 行：$(async function () { ${'x'.repeat(300)} }) is not a function`)
+    assert.equal(result.logs[0][1], 'TypeError: …')
+    assert.equal(result.logs[1][0], '「青」的脚本「甲」：甲坏了')
   })
 })

@@ -71,6 +71,16 @@ const FIGHTS_TOLD = '战斗选项'
 const PARTY_TOLD = '【同伴|加入|'
 // 【恢复】 for the party: a copy of the rules from before it is told apart by its words.
 const PARTY_LIFE_TOLD = '|名字|气力】'
+// 入队 on a card whose venue takes people on (shared/sim/house.js partyBar): only its staff, said before and after.
+const VENUE_PARTY_TOLD = '的伙计才能入队'
+const venuePartyRule = venue => `- 这个故事里只有${venue}${VENUE_PARTY_TOLD}，应用会按${venue}的名单核对。来客、路人、还没留下做事的人想同行，就写成临时搭伴走一程，不写 【同伴|加入】；被请走的、押货在外的、被扣着的也不写。谁留下做事由经营那边定，不由这个标记定。`
+const TURNED_WHY = { stranger: venue => `不是${venue}的伙计`, beast: venue => `是${venue}养的活物，不算队伍里的人`, left: () => '已经被请走了', run: () => '押货在外还没回来', held: () => '还被扣着' }
+/** What the model is told of those its last reply said joined and the venue would not have (sheet.js joinsTurnedAway). */
+export function turnedAwayLine(turned, venue) {
+  if (!turned.length) return ''
+  const place = venue || '店里'
+  return `上一条回复写了 ${turned.map(one => `【同伴|加入|${one.name}】`).join('')}，但${turned.map(one => `${one.name}${(TURNED_WHY[one.why] ?? TURNED_WHY.stranger)(place)}`).join('，')}，没有入队：队伍以游戏状态为准，后文按 TA 只是同行或在场来写，别当成队伍里的人`
+}
 const PARTY_RULE = `- 和玩家同行、会一起打架的角色组成队伍。有人入队写 ${PARTY_TOLD}名字】，离队写 【同伴|离开|名字】，在故事里受了重伤暂时不能上场写 【同伴|负伤|名字】，养好了写 【同伴|归队|名字】；同伴学到新本事写 【学会|名字|同伴名】。战斗时队伍里的人跟玩家一起上场，由应用决定，不用写谁上场。`
 // The party's life outside a fight: what the story does to it is only counted by these marks.
 const PARTY_LIFE_RULE = `- 同伴的生命和气力只有标记才算数：故事里同伴受了伤或被治好（医生、灵药、治疗的本事），在标记后面加名字，比如 【受伤|中|名字】 【恢复|重|名字】；只回了气力（这个世界叫魔力、法力的也一样）写 【恢复|中${PARTY_LIFE_TOLD}；完全治好写 【恢复|满|名字】，生命和气力一起回满，玩家和同伴都被治好写 【恢复|满|全队】。只写真被治到的那几个，轻重照治得多彻底来；歇一会儿不算，过夜应用自己会回。正文里写「都回满了」而不写标记，数值不会变。`
@@ -115,7 +125,7 @@ const TAME_RULE = `- ${TAME_TOLD}：玩家在战斗结束时可以试着把打�
 const HEROES_TOLD = '群像故事'
 const HEROES_RULE = `- 这是${HEROES_TOLD}：玩家轮流扮演几位主角，游戏状态里的「视角」写着现在扮的是谁，这些规则里的「玩家」就是这一位，数值和背包也是这一位的。不在一处的主角这一轮不出场，不要替他们行动。一条线告一段落、该换到另一位时，可以在正文最后写 【视角|切换|名号】，一般由玩家自己切换，切过以后 <本轮操作> 会告诉你。两位主角走到一处、决定同行时写 【同伴|加入|名号】，分开各走各的写 【同伴|离开|名号】。`
 
-function rulesBlock(pausing, bound, fights, foes, ranks, sanity, party, words = {}, grows = false, forms = null, lead = false, tame = false, heroes = false) {
+function rulesBlock(pausing, bound, fights, foes, ranks, sanity, party, words = {}, grows = false, forms = null, lead = false, tame = false, heroes = false, venueParty = '') {
   const grace = wordFor({ words }, 'grace')
   const mind = wordFor({ words }, 'mind')
   const stop = pausing
@@ -127,7 +137,7 @@ function rulesBlock(pausing, bound, fights, foes, ranks, sanity, party, words = 
     ...stop,
     ...(fights ? [...FIGHT_RULES, OPENING_RULE, strengthRule(ranks, grows)] : []),
     ...(fights && foes.length ? [`- 这个世界常见的敌人：${foes.slice(0, MAX_FOES_TOLD).join('、')}。写到其中的哪一种就照抄这个名字，几个一起上写数量（${foes[0]}×2），不要改叫法或给名字加编号。`] : []),
-    ...(fights && party ? [PARTY_RULE, PARTY_LIFE_RULE] : []),
+    ...(fights && party ? [PARTY_RULE, PARTY_LIFE_RULE, ...(venueParty ? [venuePartyRule(venueParty)] : [])] : []),
     `- 行动选项：每组挑 1 到 2 个有风险的，在那一行末尾加 【检定|属性|DC数字】，比如 B. 翻过断崖【检定|${grace}|DC12】。这种不用结束回复，其余的不加，不要每个都加。`,
     `- 检定可以带上物品，写背包里的名字：帮得上忙的写在后面，比如 B. 用绳索翻过断崖【检定|${grace}|DC12|绳索】，有它加 ${AID_BONUS} 点；非它不可的写需要，比如 【检定|${mind}|DC12|需要:铜钥匙】，没有就做不到。`,
     '- 带检定的选项是冒险：成功要比不带检定的明显拿到更多（线索、物品、先手、信任），失败要付出代价。不带检定的一定做得到，但只推进一小步，没有额外好处。写选项时让这个差别看得出来。',
@@ -332,7 +342,7 @@ function battleBlock(battle, words = {}) {
     battle.party?.length ? `同伴：${battle.party.map(member => `${member.name} ${life} ${member.life}/${member.maxLife}${member.skills.length ? `，用过 ${member.skills.join('、')}` : ''}${member.fell ? '，被打倒过' : ''}`).join('；')}。` : '',
     battle.party?.some(member => member.fell) ? '被打倒过的同伴受了伤，后文要写到。' : '',
     battle.rallied ? '玩家被打倒后硬撑着站了起来，透支了身体，接下来几天都虚弱。' : '',
-    battle.tame ? (battle.tame.ok ? `玩家${battle.tame.lure ? `用${battle.tame.lure}` : ''}收服了${battle.tame.name}：它从此跟着玩家，已经入队，不用再写 【同伴】 标记。${caughtWords(battle.tame)}写出它服气、认主或被说动的那一刻。` : `玩家${battle.tame.lure ? `用了${battle.tame.lure}，` : ''}想收服${battle.tame.name}，没有成：它挣脱跑了，或者宁死不从，你来写。不要写成收服成功。`) : '',
+    battle.tame ? (battle.tame.ok ? `玩家${battle.tame.lure ? `用${battle.tame.lure}` : ''}收服了${battle.tame.name}：${battle.tame.housed ? `没有进队伍，留在${battle.tame.venue || '店里'}做事${battle.tame.housed === battle.tame.name ? '' : `，真名叫${battle.tame.housed}`}，不要写 【同伴】 标记。` : '它从此跟着玩家，已经入队，不用再写 【同伴】 标记。'}${caughtWords(battle.tame)}写出它服气、认主或被说动的那一刻。` : `玩家${battle.tame.lure ? `用了${battle.tame.lure}，` : ''}想收服${battle.tame.name}，没有成：它挣脱跑了，或者宁死不从，你来写。不要写成收服成功。`) : '',
     // 形态: a fight worth the name that was won is where the story may give a form that nothing else can bring.
     battle.over === 'won' && battle.worth && battle.worth !== 'small' && battle.story?.length ? `这一仗是个转折点：${battle.story.join('、')}只能由剧情给，如果这一仗里它拼了命、或者和玩家的心意通了，就在这一轮让它成真，并写上 【进化】 标记；觉得还不到时候就不写。` : '',
     battle.shifted?.length ? `这一战里${battle.shifted.map(item => `${item.who ?? '玩家'}临时变成了${item.form}`).join('，')}，打完就变回原样了：写出这一下的变化，但不要写成从此就是那个${wordFor({ words }, 'form')}。` : '',
@@ -391,15 +401,15 @@ function lookBack(bound, sheet) {
  * @param rules - { sheet, rank, ranks, pausing, fights, fightRate, foes, check, battle, lines, bound, wantsFight, mayFight, own, safe, spot } (engine.mjs gameTurn).
  * @param turns - the turns the model will read: from the latest compaction, hidden ones left out.
  */
-export function gamePrompt({ sheet, rank = '', ranks = [], pausing, fights = false, fightRate = 'normal', foes = [], check, battle = null, lines = [], bound = [], wantsFight = false, mayFight = false, own = false, safe = false, spot = '', companions = false, words = {}, perks = [], grows = false, gear = [], forms = null, lead = false, tame = false, plain = false, spar = '', heroes = null }, turns) {
+export function gamePrompt({ sheet, rank = '', ranks = [], pausing, fights = false, fightRate = 'normal', foes = [], check, battle = null, lines = [], bound = [], wantsFight = false, mayFight = false, own = false, safe = false, spot = '', companions = false, words = {}, perks = [], grows = false, gear = [], forms = null, lead = false, tame = false, plain = false, spar = '', heroes = null, venueParty = '' }, turns) {
   // A party is told of where there are fights for it: the card has companions, or someone has joined.
   const sent = turns.filter(node => node.role === 'user').map(node => node.prompt ?? '')
   // A copy from before fights were on, or before they could be on a choice, says nothing of them.
   const party = fights && (companions || (sheet.party?.length ?? 0) > 0)
-  const haveRules = sent.slice(-RULES_EVERY).some(prompt => prompt.includes(RULES_OPEN) && prompt.includes(OWN_ACTIONS) && (!fights || (prompt.includes(FIGHTS_TOLD) && prompt.includes(OPENING_TOLD))) && (!party || (prompt.includes(PARTY_TOLD) && prompt.includes(PARTY_LIFE_TOLD))) && (!forms || prompt.includes(FORMS_TOLD)) && (!(fights && lead) || prompt.includes(LEAD_TOLD)) && (!(fights && tame) || prompt.includes(TAME_TOLD)) && (!heroes || prompt.includes(HEROES_TOLD)) && (!Object.keys(attributeNames({ words })).length || prompt.includes(attributesLine(words))))
+  const haveRules = sent.slice(-RULES_EVERY).some(prompt => prompt.includes(RULES_OPEN) && prompt.includes(OWN_ACTIONS) && (!fights || (prompt.includes(FIGHTS_TOLD) && prompt.includes(OPENING_TOLD))) && (!party || (prompt.includes(PARTY_TOLD) && prompt.includes(PARTY_LIFE_TOLD))) && (!forms || prompt.includes(FORMS_TOLD)) && (!(fights && lead) || prompt.includes(LEAD_TOLD)) && (!(fights && tame) || prompt.includes(TAME_TOLD)) && (!heroes || prompt.includes(HEROES_TOLD)) && (!(party && venueParty) || prompt.includes(VENUE_PARTY_TOLD)) && (!Object.keys(attributeNames({ words })).length || prompt.includes(attributesLine(words))))
   const line = sheetLine(sheet, rank, words, perks, gear, forms, heroes)
   const lastLine = sent.flatMap(prompt => prompt.match(SHEET_LINE) ?? []).at(-1)
-  const parts = [haveRules ? '' : rulesBlock(pausing, bound, fights, foes, ranks, sheet.sanity !== undefined, party, words, grows, forms, lead, tame, Boolean(heroes)), lastLine === line ? '' : line, lines.length ? `<本轮操作>${lines.join('；')}</本轮操作>` : '', check ? checkBlock(check) : '', battle ? battleBlock({ ...battle, ...(forms?.story?.length ? { story: forms.story } : {}), ...(plain && battle.holds ? { plain: true } : {}) }, words) : '', turnAsks({ fights, fightRate, foes, wantsFight, mayFight, own, safe, battle, spot, spar }, turns)]
+  const parts = [haveRules ? '' : rulesBlock(pausing, bound, fights, foes, ranks, sheet.sanity !== undefined, party, words, grows, forms, lead, tame, Boolean(heroes), venueParty), lastLine === line ? '' : line, lines.length ? `<本轮操作>${lines.join('；')}</本轮操作>` : '', check ? checkBlock(check) : '', battle ? battleBlock({ ...battle, ...(forms?.story?.length ? { story: forms.story } : {}), ...(plain && battle.holds ? { plain: true } : {}) }, words) : '', turnAsks({ fights, fightRate, foes, wantsFight, mayFight, own, safe, battle, spot, spar }, turns)]
   return {
     text: parts.filter(Boolean).join('\n\n'),
     reminder: !haveRules ? lookBack(bound, sheet) : `${pausing ? `行动结果不确定时写 【检定】 标记并结束回复；${fights ? '躲不掉的打斗写 【战斗】 标记并结束回复；' : ''}` : ''}行动选项里挑 1 到 2 个有风险的，行尾加 【检定|属性|DC数字】，成功的收获要比其余选项多；${fights ? FIGHT_REMINDER[fightRate] : ''}${bound.includes('things') ? '' : '得失写 【获得】【失去】，'}见之前的游戏规则。${lookBack(bound, sheet)}`,
@@ -410,8 +420,9 @@ export function gamePrompt({ sheet, rank = '', ranks = [], pausing, fights = fal
  * The sheet a reply leaves the story with: the turn's operations, what the reply settles, a night's rest when it
  * opened a new day, and the card's own variables as they ended up.
  * @param path - the story up to the reply before.
+ * @param bar - 入队 on a card with a venue: whom it would not have in the party (sim.mjs settledPartyBar), as the board stands after this turn.
  */
-export function settledSheet(book, path, userNode, replyText, state) {
+export function settledSheet(book, path, userNode, replyText, state, { bar = null } = {}) {
   const { sheet, spent } = applyOps(sheetOf(book, sheetOnPath(path), path.at(-1).state), book, userNode.gameOps ?? [])
   const told = path.filter(node => node.role === 'assistant').map(node => ({ text: node.text, time: stateTime(node.state) }))
   const before = storyDay(told)
@@ -420,14 +431,14 @@ export function settledSheet(book, path, userNode, replyText, state) {
   const marks = replyMarks(replyText)
   // 处境 and 印记 the reply's own update left as the turn began are as the reply settled them (one worn off, a
   // 【印记|沉沦】), not read back from the variable: engine.mjs writes them there (marksWrites).
-  const replied = settleReply(sheet, marks, { bound: Object.keys(book.bindings), spent, newDay, fought, ranks: book.ranks, book, seed: userNode.id })
+  const replied = settleReply(sheet, marks, { bound: Object.keys(book.bindings), spent, newDay, fought, ranks: book.ranks, book, seed: userNode.id, bar })
   // 群像: a reply that turned to another of the heroes (heroMarkWrites moved the variables) is weighed against how that
   // one began the turn: the variables are theirs now.
   const began = sheet.hero && replied.hero && replied.hero !== sheet.hero ? switchedTo(sheet, book, replied.hero) ?? sheet : sheet
   const settled = sheetOf(book, replied, state, { keep: untouchedMarks(book, began, state) })
   // Whom the player or the story sent away this turn stays away, whatever the table came to say.
   const left = [...marks.filter(mark => mark.kind === 'party' && mark.act === 'leave'), ...(userNode.gameOps ?? []).filter(op => op.op === 'party' && op.act === 'leave')].map(one => one.name)
-  return keptSheet(joinedByTable(wornOnArrival(sheet, settled, book), book, path.at(-1).state, state, left, userNode.id))
+  return keptSheet(joinedByTable(wornOnArrival(sheet, settled, book), book, path.at(-1).state, state, left, userNode.id, bar))
 }
 
 /**

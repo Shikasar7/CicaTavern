@@ -1,0 +1,20 @@
+{
+  "$schema": "https://raw.githubusercontent.com/CicaTavern-Workshop/creator-kit/main/spec/schema/plugin.schema.json",
+  "format": "cicatavern-plugin",
+  "version": 1,
+  "name": "回复整理",
+  "about": "每一轮发给模型之前，在玩家的话后面加一句要求；回复存下之前，去掉模型写的 <草稿>…</草稿>。只改发出去的那一份，聊天记录里不留。",
+  "release": { "id": "huifu-zhengli", "version": "1.0.0", "changes": "" },
+  "requires": { "app": "3.2.0" },
+  "scripts": [
+    {
+      "type": "script",
+      "id": "reply-tidy-hooks",
+      "name": "请求钩子",
+      "enabled": true,
+      "content": "@file src/hooks.js",
+      "info": "beforeRequest 给这一轮加一句要求，afterResponse 去掉 <草稿> 标签。",
+      "data": {}
+    }
+  ]
+}

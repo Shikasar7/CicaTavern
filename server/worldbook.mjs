@@ -232,7 +232,7 @@ const isGrowMark = item => item === EXTENSIBLE_MARK || (isPlainObject(item) && i
  * The initial variables without MVU's marks for what may grow ($meta, $__META_EXTENSIBLE__$): they are for
  * SillyTavern. Nothing here limits what is added, so they stay in the entry's text and out of the variables.
  */
-function withoutGrowMarks(value) {
+export function withoutGrowMarks(value) {
   if (Array.isArray(value)) return value.filter(item => !isGrowMark(item)).map(withoutGrowMarks)
   if (!isPlainObject(value)) return value
   return Object.fromEntries(Object.entries(value).filter(([key]) => key !== '$meta').map(([key, item]) => [key, withoutGrowMarks(item)]))
@@ -281,8 +281,17 @@ export function templateInitialVariables(books, render = entryText) {
  * (`preprocessed`): decorator features stay out of the prefix.
  */
 export function isDynamic(entry) {
-  return Boolean(entry.preprocessed) || hasTemplate(entry.content) || hasAnyVariableMacros(entry.content) || decoratorsOf(entry.content).has('@@activate')
+  // perTurn: a chat on the new macro rules marks an entry with a macro that changes each turn (chats.mjs booksForCard).
+  return entry.perTurn === true || changesWithState(entry)
 }
+const changesWithState = entry => Boolean(entry.preprocessed) || hasTemplate(entry.content) || hasAnyVariableMacros(entry.content) || decoratorsOf(entry.content).has('@@activate')
+
+/**
+ * A constant @深度 entry out of the prefix only for a macro that changes each turn ({{time}}…, perTurn): worked out each
+ * turn and still placed at its depth (plans/58: when it is worked out and where it goes are apart). One with templates
+ * or variable macros goes with the dynamic ones, as before.
+ */
+const perTurnDeep = e => e.perTurn === true && e.position === AT_DEPTH && !changesWithState(e)
 
 /**
  * Sent every turn regardless of keywords: constant, or `@@activate`. `@@dont_activate`
@@ -328,8 +337,11 @@ export function isLate(entry, { atDepth = true } = {}) {
 
 /** Constant entries sent each turn at their depth (a chat with loreAtDepth): the static ones placed at @深度. */
 export function deepConstantEntries(books) {
-  return sortEntries(books.flatMap(book => book.entries.filter(e => inPrefix(e) && e.position === AT_DEPTH)))
+  return sortEntries(books.flatMap(book => book.entries.filter(e => (inPrefix(e) || (constantText(e) && perTurnDeep(e))) && e.position === AT_DEPTH)))
 }
+
+/** Sent each turn as an entry of its own when constant: not initial variables or preload-only. */
+const constantText = e => e.enabled && isConstant(e) && !special(e)
 
 /** Static constant entries: rendered into a chat's frozen prefix when it starts. */
 export const inPrefix = e => e.enabled && isConstant(e) && !special(e) && !isDynamic(e)
@@ -354,9 +366,12 @@ export function entryTitle(entry) {
   return entry.comment || entryText(entry).replace(/\s+/g, ' ').slice(0, 16)
 }
 
-/** Constant entries rendered fresh each turn, at the tail. */
-export function dynamicEntries(books) {
-  return sortEntries(books.flatMap(book => book.entries.filter(e => e.enabled && isConstant(e) && !special(e) && isDynamic(e))))
+/**
+ * Constant entries rendered fresh each turn, at the tail. `atDepth` (chat.loreAtDepth): a @深度 one only out of the
+ * prefix for its per-turn macros goes at its depth instead (deepConstantEntries).
+ */
+export function dynamicEntries(books, { atDepth = false } = {}) {
+  return sortEntries(books.flatMap(book => book.entries.filter(e => constantText(e) && isDynamic(e) && !(atDepth && perTurnDeep(e)))))
 }
 
 function sortEntries(entries) {

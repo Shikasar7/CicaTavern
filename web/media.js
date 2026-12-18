@@ -1,13 +1,15 @@
 // Pictures and voice for replies: the 配图 / 朗读 buttons, the picture strip
 // under a reply, the reading bar above the input box and the settings window.
 // Nothing here changes what the model sees.
+import { createCardMedia } from '/card-media.js'
 import { applyGain, levelGain, loudnessDb, readyVoiceSources, sourcesToAsk, speechChunks, wavBytes } from '/shared/speech.js'
 import { hasMarks, speakerNames, splitLines } from '/shared/vn.js'
-import { ACTION_ICONS, comboBox, createMenu, MENU_ICONS, whoLine } from '/menu.js'
+import { ACTION_ICONS, comboBox, countsAsEdit, createMenu, filledByBrowser, MENU_ICONS, whoLine } from '/menu.js'
 import { locale, t, zh } from '/i18n.js'
-import { NAI_MODELS, historyStrip, keptItems } from '/draw-choice.js'
+import { watchModels } from '/model-catalog.js'
+import { FISH_MODELS, GEMINI_TTS_MODELS, isSpeechModel, MINIMAX_MODELS, MOSS_MODELS, OPENAI_TTS_MODELS, QWEN_TTS_MODELS, speaksByName } from '/shared/voice-models.js'
+import { NAI_MODELS, historyStrip } from '/draw-choice.js'
 import { GEMINI_IMAGE_MODELS, IMAGE_MODEL, IMAGE_URL_PROVIDER, STYLE_PRESETS, hostOf, findAnchor, currentImagePreset, imagePresetChange, imagePresetOf, stylePresetOf } from '/shared/draw.js'
-import { matchesTerms, searchBox, searchTerms } from '/books.js'
 import { blackBars } from '/shared/cutout.js'
 import { zoomedQuery } from '/theme.js'
 
@@ -116,8 +118,6 @@ const imageBackends = () => [
   ['comfy', t`ComfyUI 工作流（本地）`],
   ['sdwebui', t`SD WebUI / Forge（本地）`],
 ]
-const GEMINI_TTS_MODELS = ['gemini-2.5-flash-preview-tts', 'gemini-2.5-pro-preview-tts']
-const QWEN_TTS_MODELS = ['qwen-audio-3.1-tts-plus', 'qwen-audio-3.1-tts-flash']
 // Where to sign up for a picture or voice service (keys: where its key is made;
 // a local tool is downloaded), and how it is reached from mainland China.
 const NET_TEXT = { direct: t`国内直连`, proxy: t`需科学上网`, local: t`本机运行` }
@@ -173,6 +173,10 @@ const BRIDGE_NAME = t`本地语音桥接`
 // without that voice reads with its first Chinese voice instead. With no voice
 // service set up, a card without a voice reads with the browser too.
 const BROWSER = 'browser:'
+// A card's 名册外的人 set to 不读: lines by anyone but its character, the player and its roster are not read.
+const MUTE = '-'
+// A plugin's reading, in the player's queue: never the app's own (onSpeak tells of those).
+const PLUGIN_READING = 'plugin-voice:'
 const DELIVERY_TAG = /\[[^\]\n]{1,40}\]\s*/g
 const speech = typeof speechSynthesis !== 'undefined' && typeof SpeechSynthesisUtterance !== 'undefined' ? speechSynthesis : null
 speech?.getVoices()
@@ -182,12 +186,20 @@ const VOICE_SOURCES = ['openai', 'fish', 'minimax', 'moss', 'qwen', 'gemini']
 // The sources with an account to read voices from (从账户读取音色).
 const ACCOUNT_SOURCES = ['fish', 'minimax', 'moss']
 const VOICE_FIELDS = ['ttsProvider', 'ttsModel', 'ttsVoices', 'fishModel', 'fishVoices', 'minimaxModel', 'minimaxRegion', 'minimaxVoices', 'mossModel', 'mossVoices', 'qwenTtsProvider', 'qwenTtsModel', 'qwenTtsVoices', 'geminiTtsProvider', 'geminiTtsModel', 'geminiTtsVoices']
-const TTS_MODELS = ['gpt-4o-mini-tts', 'tts-1', 'tts-1-hd', 'FunAudioLLM/CosyVoice2-0.5B']
-const FISH_MODELS = [['drama-3', t`drama-3（情绪最足，按用量计费）`], ['s2.1-pro', 's2.1-pro'], ['s2.1-pro-free', t`s2.1-pro-free（免费，合理使用）`], ['s2-pro', 's2-pro']]
-const MINIMAX_MODELS = ['speech-2.8-hd', 'speech-2.8-turbo', 'speech-2.6-hd']
-const MOSS_MODELS = [['moss-tts-1.5-flash', t`moss-tts-1.5-flash（快，能写 [pause 0.8s] 停顿）`], ['moss-tts-1.0-pro', 'moss-tts-1.0-pro']]
-/** MOSS's models, with one the settings name that is not among them (a snapshot ID) kept. */
-const mossModels = current => (MOSS_MODELS.some(([id]) => id === current) || !current ? MOSS_MODELS : [...MOSS_MODELS, [current, current]])
+// What each 朗读来源 offers (shared/voice-models.js), and a word on the ones that need it. One not listed is typed.
+const SPEECH_MODELS = { openai: OPENAI_TTS_MODELS, fish: FISH_MODELS, minimax: MINIMAX_MODELS, moss: MOSS_MODELS, qwen: QWEN_TTS_MODELS, gemini: GEMINI_TTS_MODELS }
+const MODEL_NOTES = {
+  'gpt-4o-mini-tts': t`OpenAI 官方 2027-01-06 停用`, 'tts-1': t`OpenAI 官方 2027-01-06 停用`, 'tts-1-hd': t`OpenAI 官方 2027-01-06 停用`,
+  's3-pro': t`最新，按用量计费`, 's3-pro-free': t`免费，合理使用`, 'drama-3': t`情绪最足，价格约是 s3-pro 的三倍多`, 's2.1-pro': t`旧版`, 's2-pro': t`旧版`,
+  'speech-2.8-hd': t`最新，音质最好`, 'speech-2.8-turbo': t`最新，更快`,
+  'moss-tts-2.0-pro-preview': t`最新预览版（Pro）`, 'moss-tts-2.0-flash-preview': t`最新预览版，能写 [pause 0.8s] 停顿`, 'moss-tts-1.5-flash': t`官方推荐，快，能写 [pause 0.8s] 停顿`,
+  'qwen-audio-3.1-tts-plus': t`最新，音质最好`, 'qwen-audio-3.1-tts-flash': t`更快更便宜，音色多`,
+  'cosyvoice-v3.5-plus': t`只能用复刻或设计的音色`, 'cosyvoice-v3.5-flash': t`只能用复刻或设计的音色`,
+  'gemini-3.8-flash-tts': t`最新，音质最好`, 'gemini-3.8-flash-lite-tts': t`更快更便宜`,
+}
+// A key's box: 'new-password' and the marks of the usual password managers, so a browser or an extension does not put
+// a saved password in it by itself (nor a user name in the box before it, which 保存 would then send).
+const SECRET = { type: 'password', autocomplete: 'new-password', spellcheck: 'false', 'data-1p-ignore': '', 'data-lpignore': 'true', 'data-bwignore': '' }
 // Read in the story's language, which the voices are for.
 const PREVIEW_LINE = zh`你好呀，很高兴见到你。今天想听我讲点什么呢？`
 // Characters per chunk: the bridge's Qwen3 voices keep their intonation over ~100;
@@ -195,7 +207,8 @@ const PREVIEW_LINE = zh`你好呀，很高兴见到你。今天想听我讲点�
 const CHUNK_MAX = { bridge: 100, browser: 150, openai: 250, fish: 250, minimax: 300, moss: 300, qwen: 300, gemini: 300 }
 // 语音输入 (server/voice/listen.mjs): where a recording is written out.
 const STT_FIELDS = ['sttSource', 'sttProvider', 'sttModel', 'sttUrl', 'sttLocalModel', 'sttLanguage']
-const STT_MODELS = ['FunAudioLLM/SenseVoiceSmall', 'TeleAI/TeleSpeechASR', 'whisper-large-v3-turbo', 'whisper-large-v3', 'gpt-4o-mini-transcribe', 'gpt-4o-transcribe', 'whisper-1', 'voxtral-mini-latest']
+// OpenAI's gpt-4o ones and whisper-1 end 2027-02-26, Mistral's voxtral-mini-latest is deprecated (their pages, 2026-12-18).
+const STT_MODELS = ['FunAudioLLM/SenseVoiceSmall', 'TeleAI/TeleSpeechASR', 'whisper-large-v3-turbo', 'whisper-large-v3', 'gpt-transcribe', 'gpt-4o-mini-transcribe', 'gpt-4o-transcribe', 'whisper-1', 'voxtral-mini-transcribe-latest', 'voxtral-mini-latest']
 /** The browser's own speech recognition, where it works (not in the phone app's WebView, not on a page on plain http). */
 const canHear = () => Boolean(globalThis.SpeechRecognition ?? globalThis.webkitSpeechRecognition) && document.documentElement.dataset.edition !== 'android' && globalThis.isSecureContext !== false
 
@@ -222,49 +235,26 @@ function browserVoice(ref) {
  * @param deps - { api, el, toast, guard, getChat, getModels, openProviders, saveFile,
  *   pickDraw(options) (web/draw-choice.js: the 画图方式 and model for one picture) }
  */
-// 常用服装 for a 衣柜: a name to call it by and the tags it is drawn with, to pick and change.
-const OUTFITS = [
-  [t`校服`, 'white sailor shirt, navy pleated skirt, red neckerchief, black knee socks, loafers'],
-  [t`西式校服`, 'navy blazer, white dress shirt, striped necktie, grey pleated skirt, black thighhighs'],
-  [t`男生制服`, 'black gakuran, stand collar, black trousers'],
-  [t`运动服`, 'white gym shirt, navy track jacket, navy track pants, sneakers'],
-  [t`睡衣`, 'light blue pajamas, button-up pajama shirt, long pajama pants'],
-  [t`睡裙`, 'white nightgown, lace trim, bare feet'],
-  [t`浴衣`, 'floral yukata, obi, geta'],
-  [t`和服`, 'kimono, wide sleeves, embroidered obi, zori'],
-  [t`旗袍`, 'china dress, high collar, side slit, floral embroidery'],
-  [t`汉服`, 'hanfu, wide sleeves, flowing long skirt, sash'],
-  [t`礼服`, 'evening gown, long dress, bare shoulders, earrings, high heels'],
-  [t`婚纱`, 'white wedding dress, bridal veil, white gloves, bouquet'],
-  [t`西装`, 'black suit, white dress shirt, black necktie, dress shoes'],
-  [t`职业装`, 'white blouse, black pencil skirt, black jacket, pantyhose, high heels'],
-  [t`白大褂`, 'white lab coat, shirt, trousers'],
-  [t`护士服`, 'white nurse uniform, nurse cap'],
-  [t`警服`, 'police uniform, police hat, necktie, belt'],
-  [t`军装`, 'military uniform, epaulettes, belt, boots'],
-  [t`女仆装`, 'black maid dress, white frilled apron, maid headdress'],
-  [t`围裙`, 'casual shirt, apron, rolled up sleeves'],
-  [t`便装`, 'hoodie, jeans, sneakers'],
-  [t`毛衣`, 'oversized knit sweater, long skirt'],
-  [t`大衣`, 'long wool coat, scarf, turtleneck sweater, boots'],
-  [t`羽绒服`, 'puffer jacket, scarf, beanie, mittens'],
-  [t`雨衣`, 'yellow raincoat, hood up, rubber boots'],
-  [t`夏装`, 'white sundress, straw hat, sandals'],
-  [t`泳装`, 'one-piece swimsuit'],
-  [t`斗篷`, 'hooded cloak, travel clothes, leather boots'],
-  [t`铠甲`, 'plate armor, gauntlets, cape'],
-  [t`法袍`, 'wizard robe, long sleeves, ornate trim, pendant'],
-]
-const WARDROBE_MAX = 7 // besides the usual outfit (server/roster.mjs)
-
-export function initMedia({ popMenu, api, el, toast, guard, getChat, getModels, openProviders, saveFile, pickDraw, pickPicture = null, openGallery = null, onPictures = () => {}, onCgs = () => {}, getCards = null, onWear = () => {} }) {
+/** @param onSpeak - ({ state: 'start' | 'end', nodeId }) as the app's own reading starts and ends (CicaTavern.voice.onSpeak, plans/56). */
+export function initMedia({ deferredEditor, popMenu, api, el, toast, guard, getChat, getModels, openProviders, saveFile, pickDraw, pickPicture = null, openGallery = null, onPictures = () => {}, onCgs = () => {}, getCards = null, onWear = () => {}, onSpeak = () => {} }) {
   const $ = id => document.getElementById(id)
   // The settings window (配图与朗读) as a menu of parts (web/menu.js).
-  const settingsMenu = createMenu({ dialog: $('media-dialog'), form: $('media-form'), el, title: t`配图与朗读`, onPage: (_, left) => left === 'voice' && settleVoiceKeys() })
+  // The roster's saved fields have data keys instead of form names. Count only
+  // these and explicit list edits, not its search, file picker or preview tools.
+  let editRevision = 0
+  const settingsMenu = createMenu({
+    dialog: $('media-dialog'), form: $('media-form'), el, title: t`配图与朗读`,
+    onPage: (_, left) => left === 'voice' && settleVoiceKeys(),
+    edits(target) {
+      if (!countsAsEdit(target) && !target.matches?.('.roster-entry [data-field], .roster-entry [data-outfit], .lora-rows [data-lora], .roster-list, .lora-rows')) return false
+      editRevision++
+      return true
+    },
+  })
   const state = {
     settings: null,
     cardId: null,
-    cardMedia: { voice: '', narratorVoice: '', style: '', styleNegative: '', promptRules: '', lora: '', loraTrigger: '', loraStrength: 0.8 },
+    cardMedia: { voice: '', narratorVoice: '', otherVoice: '', style: '', styleNegative: '', promptRules: '', lora: '', loraTrigger: '', loraStrength: 0.8 },
     formCard: null, // { id, name }: the card the settings window is about, when it was opened for one (a card's ⋯)
     keySaved: false, // a voice key was saved on its own since 朗读来源 last offered 默认对白音色
     jobs: new Map(), // nodeId → { stage, chatId, controller, started, backend } of a picture in the works
@@ -292,23 +282,11 @@ export function initMedia({ popMenu, api, el, toast, guard, getChat, getModels, 
   /** The settings loaded or saved: the microphone beside the input box (app.js) follows 语音输入. */
   const announceSettings = () => document.dispatchEvent(new CustomEvent('cicatavern:media-settings'))
 
-  /** The card's settings just saved: the visual novel mode's cast (web/vn.js) follows its 角色名册. */
-  function announceCardMedia() {
-    document.dispatchEvent(new CustomEvent('cicatavern:card-media', { detail: { cardId: state.cardId, media: state.cardMedia } }))
-  }
-
-  /** A 人设图 put in, taken back or removed (kept at once, before 保存): the saved cast again, with who has one now. */
-  async function refChanged(cardId) {
-    const media = await api(`/api/cards/${cardId}/media`).catch(() => null)
-    if (!media || state.cardId !== cardId) return
-    state.cardMedia = media
-    announceCardMedia()
-  }
-
-  async function setCard(cardId) {
-    state.cardId = cardId
-    state.cardMedia = cardId ? await api(`/api/cards/${cardId}/media`).catch(() => state.cardMedia) : { voice: '', narratorVoice: '', style: '', styleNegative: '', promptRules: '', lora: '', loraTrigger: '', loraStrength: 0.8 }
-  }
+  const cardMedia = createCardMedia({
+    api, state,
+    notify: (cardId, media) => document.dispatchEvent(new CustomEvent('cicatavern:card-media', { detail: { cardId, media } })),
+  })
+  const { setCard, refChanged } = cardMedia
 
   const article = nodeId => document.querySelector(`.msg[data-id="${CSS.escape(nodeId)}"]`)
 
@@ -1238,7 +1216,8 @@ export function initMedia({ popMenu, api, el, toast, guard, getChat, getModels, 
     onStop: null, // called when it ends without being read to the end: failed, refused, stopped or replaced
 
     start(nodeId, queue, line = null, onDone = null, onStop = null) {
-      this.stop()
+      // Not stop(): a plugin's reading waiting would be started in between, and this one put over it.
+      this.halt()
       this.nodeId = nodeId
       this.onDone = onDone
       this.onStop = onStop
@@ -1251,6 +1230,7 @@ export function initMedia({ popMenu, api, el, toast, guard, getChat, getModels, 
       this.controller = new AbortController()
       article(nodeId)?.classList.add('speaking')
       refreshNode(nodeId)
+      if (!String(nodeId).startsWith(PLUGIN_READING)) onSpeak({ state: 'start', nodeId })
       this.play()
     },
 
@@ -1278,8 +1258,14 @@ export function initMedia({ popMenu, api, el, toast, guard, getChat, getModels, 
         const done = this.onDone
         this.onDone = null
         this.onStop = null
-        this.stop()
-        return done?.()
+        this.halt()
+        // Said read before the next one waiting starts.
+        try {
+          done?.()
+        } finally {
+          pluginTurn()
+        }
+        return
       }
       const signal = this.controller.signal
       if (spokenHere(this.queue[i])) return this.speakHere(i, signal)
@@ -1383,7 +1369,14 @@ export function initMedia({ popMenu, api, el, toast, guard, getChat, getModels, 
       this.render(false)
     },
 
+    /** Stopped, and a plugin's reading waiting goes next. */
     stop() {
+      this.halt()
+      pluginTurn()
+    },
+
+    /** Stopped, with nothing started after it (start puts its own in its place). */
+    halt() {
       this.onDone = null
       const stopped = this.onStop
       this.onStop = null
@@ -1405,6 +1398,7 @@ export function initMedia({ popMenu, api, el, toast, guard, getChat, getModels, 
       if (was) {
         article(was)?.classList.remove('speaking')
         refreshNode(was)
+        if (!String(was).startsWith(PLUGIN_READING)) onSpeak({ state: 'end', nodeId: was })
       }
       this.render(false)
       stopped?.()
@@ -1438,11 +1432,11 @@ export function initMedia({ popMenu, api, el, toast, guard, getChat, getModels, 
 
   const cast = () => state.cardMedia?.roster ?? []
   /** Anyone in the cast with a voice, 音量 or 默认语气 of their own: only then are speakers told apart. */
-  const castVoiced = () => cast().some(entry => entry.voice || entry.volume || entry.tone)
+  const castVoiced = () => Boolean(otherVoice()) || cast().some(entry => entry.voice || entry.volume || entry.tone)
 
   function castNames() {
     const chat = getChat()
-    return speakerNames({ char: chat?.names?.char, user: chat?.names?.user, roster: cast() })
+    return speakerNames({ char: chat?.names?.char, user: chat?.names?.user, roster: cast(), self: state.cardMedia?.cardSelf ?? '' })
   }
 
   /** The card's dialogue voice, else 默认对白音色; '' reads with the bridge's current voice, else the browser's. */
@@ -1454,8 +1448,63 @@ export function initMedia({ popMenu, api, el, toast, guard, getChat, getModels, 
     return (id && cast().find(entry => entry.id === id)) || null
   }
 
-  /** A speaker's voice: their cast entry's own, else the dialogue voice. */
-  const voiceOf = (speaker, names = castNames()) => castEntryOf(speaker, names)?.voice || dialogueVoice()
+  // ─── A plugin's reading (CicaTavern.voice, plans/56 第五节) ───
+  // In a voice the player set: a speaker's of the card's cast, else the dialogue voice. After the app's own reading,
+  // never over it; one at a time.
+  const pluginWaiting = []
+  // Once at a time: one starting (and what it stops saying so) may ask again, and is not started over.
+  let pluginTurning = false
+  function pluginTurn() {
+    if (pluginTurning) return
+    pluginTurning = true
+    try {
+      while (!player.nodeId && pluginWaiting.length) pluginWaiting.shift().go()
+    } finally {
+      pluginTurning = false
+    }
+  }
+  /** The voice a plugin's speak({ voice }) reads in, and where that goes: { voice, service } (service 'browser', 'bridge' or a cloud one's prefix), or null for 不读. */
+  function pluginVoiceOf(name = '') {
+    const voice = name ? voiceOf(String(name)) : dialogueVoice()
+    if (voice === MUTE) return null
+    const service = voice.startsWith(BROWSER) || (!voice && !state.settings?.ttsUrl) ? 'browser' : !voice || !voice.includes(':') ? 'bridge' : voice.slice(0, voice.indexOf(':'))
+    return { voice, service }
+  }
+  /** A plugin's text read in `voice` (pluginVoiceOf's), once the app's own reading is over. → once read or stopped. */
+  function speakForPlugin(pluginId, text, voice) {
+    return new Promise(resolve => {
+      const go = () => {
+        const chunks = speechChunks(String(text), { narration: true, tags: false, max: { dialogue: chunkMaxFor(voice), narration: chunkMaxFor(voice) } })
+        if (!chunks.length) return resolve(false)
+        player.start(`${PLUGIN_READING}${pluginId}`, chunks.map(chunk => ({ ...chunk, voice, gain: 1, stable: true })), null, () => resolve(true), () => resolve(false))
+      }
+      pluginWaiting.push({ pluginId, go, resolve })
+      pluginTurn()
+    })
+  }
+  /** A plugin's reading stopped, and what it had waiting dropped; the app's own is left alone. */
+  function stopPluginVoice(pluginId) {
+    for (let i = pluginWaiting.length - 1; i >= 0; i--) {
+      if (pluginWaiting[i].pluginId !== pluginId) continue
+      pluginWaiting[i].resolve(false)
+      pluginWaiting.splice(i, 1)
+    }
+    if (player.nodeId === `${PLUGIN_READING}${pluginId}`) player.stop()
+  }
+
+  /** 名册外的人: '' = the dialogue voice, MUTE = not read. */
+  const otherVoice = () => state.cardMedia?.otherVoice || ''
+
+  /**
+   * A speaker's voice: their cast entry's own; else the dialogue voice for the card's character, the player and the
+   * cast, and 名册外的人's for anyone else, or a line nobody could be told for.
+   */
+  function voiceOf(speaker, names = castNames()) {
+    const own = castEntryOf(speaker, names)?.voice
+    if (own) return own
+    const known = Boolean(speaker) && names.some(entry => entry.name === speaker)
+    return (!known && otherVoice()) || dialogueVoice()
+  }
 
   /** A speaker's 音量 as a gain on the levelled audio: their cast entry's, else 1. */
   const gainOf = (speaker, names = castNames()) => (castEntryOf(speaker, names)?.volume ?? 100) / 100
@@ -1464,7 +1513,10 @@ export function initMedia({ popMenu, api, el, toast, guard, getChat, getModels, 
   const toneOf = (speaker, names = castNames()) => castEntryOf(speaker, names)?.tone ?? ''
 
   /** Characters per dialogue chunk: the shortest any voice in use takes. */
-  const dialogueMax = () => Math.min(chunkMaxFor(dialogueVoice()), ...cast().filter(entry => entry.voice).map(entry => chunkMaxFor(entry.voice)))
+  function dialogueMax() {
+    const voices = [dialogueVoice(), otherVoice(), ...cast().filter(entry => entry.voice).map(entry => entry.voice)].filter((voice, i) => voice !== MUTE && (i !== 1 || voice))
+    return voices.length ? Math.min(...voices.map(chunkMaxFor)) : CHUNK_MAX.browser
+  }
 
   /**
    * (quote text) → who says it, for a reply's quotes in reading order: found in
@@ -1493,17 +1545,19 @@ export function initMedia({ popMenu, api, el, toast, guard, getChat, getModels, 
     // Emotions go before their lines as [tags]; the server keeps them only for voices that act on them (Fish).
     const chunks = speechChunks(text, { narration: Boolean(narratorVoice), tags: true, speakerOf, tone: speaker => toneOf(speaker, names), max: { dialogue: dialogueMax(), narration: chunkMaxFor(narratorVoice) } })
     if (!chunks.length) return toast(t`这一段没有能读的文字`)
-    if (!narratorVoice && !state.warnedNarrator) {
-      state.warnedNarrator = true
-      toast(t`旁白还没选音色，这次只读对白。在「配图与朗读」里给这张卡选旁白音色。`, 6000)
-    }
-    player.start(node.id, chunks.map(chunk => ({
+    const said = chunks.map(chunk => ({
       ...chunk,
       voice: chunk.kind === 'dialogue' ? voiceOf(chunk.speaker, names) : narratorVoice,
       gain: chunk.kind === 'dialogue' ? gainOf(chunk.speaker, names) : 1,
       // Narration is long and even: the bridge's steady mode keeps one voice across blocks.
       stable: chunk.kind === 'narration',
-    })))
+    })).filter(chunk => chunk.voice !== MUTE)
+    if (!said.length) return toast(narratorVoice ? t`这一段没有要读的：名册外的人设成了不读` : t`这一段没有要读的：名册外的人设成了不读，旁白也没选音色`, 6000)
+    if (!narratorVoice && !state.warnedNarrator) {
+      state.warnedNarrator = true
+      toast(t`旁白还没选音色，这次只读对白。在「配图与朗读」里给这张卡选旁白音色。`, 6000)
+    }
+    player.start(node.id, said)
   }
 
   /**
@@ -1517,7 +1571,9 @@ export function initMedia({ popMenu, api, el, toast, guard, getChat, getModels, 
     const plain = String(text ?? '').replace(/<[^<>]*>/g, '')
     const voice = voiceOf(speaker)
     const gain = gainOf(speaker)
+    // 不读 for this speaker: the narration around the quote is still read.
     const chunks = speechChunks(plain, { narration: Boolean(narratorVoice), tags: true, tone: toneOf(speaker), max: { dialogue: chunkMaxFor(voice), narration: chunkMaxFor(narratorVoice) } })
+      .filter(chunk => chunk.kind !== 'dialogue' || voice !== MUTE)
     if (!chunks.length) return done?.()
     // done() as well when the voice gives up (it failed, the browser would not play it, 停止): the visual novel's
     // 自动 waits for it, and would otherwise wait on that line for good.
@@ -1540,6 +1596,7 @@ export function initMedia({ popMenu, api, el, toast, guard, getChat, getModels, 
     const said = span.closest('.say[data-name]')?.dataset.name
     const speaker = castVoiced() && node ? said ?? quoteSpeakers(shownText(node), names)(span.innerText) : null
     const voice = voiceOf(speaker, names)
+    if (voice === MUTE) return toast(speaker ? t`名册外的人设成了不读：这句是${speaker}说的` : t`名册外的人设成了不读：认不出这句是谁说的`, 6000)
     const gain = gainOf(speaker, names)
     const chunks = speechChunks(span.innerText + voiceTagFor(span), { narration: false, tags: true, tone: toneOf(speaker, names), max: chunkMaxFor(voice) })
     if (!chunks.length) return toast(t`这句没有能读的文字`)
@@ -1581,11 +1638,20 @@ export function initMedia({ popMenu, api, el, toast, guard, getChat, getModels, 
    * @param options.panel - a fresh opening's menu is this panel alone: 'image' (配图) or 'voice' (朗读).
    * @param options.card - { id, name }: that card's settings, open or not (its ⋯ in the list).
    */
-  const openSettings = guard(async (section, { panel = null, card: forCard = null } = {}) => {
-    if (!$('media-dialog').open || typeof section === 'string') {
+  const settingsUi = deferredEditor('/media-roster.js', ({ initRoster }) => {
+    const roster = initRoster({ api, el, guard, toast, formCardId, getChat, viewPicture, pickDraw, refChanged, mendReference, padForReference })
+    return { ...roster, openDeferred: showSettings }
+  }, (_, options) => options?.card?.id)
+  const openSettings = settingsUi.open
+  let settingsRequest = 0
+  const showSettings = guard(async (ticket, section, { panel = null, card: forCard = null } = {}) => {
+    const refreshing = $('media-dialog').open
+    if (!refreshing || typeof section === 'string') {
       settingsMenu.start(typeof section === 'string' ? section : null, panel)
       state.formCard = forCard
     }
+    const request = ++settingsRequest
+    const cardId = formCardId()
     const [{ media, workflow, workflows = {}, novelai, voiceKey, voiceKeys, imageKey, ownBackends = [] }, providers, voiceInfo, loraInfo, browserVoices] = await Promise.all([
       api('/api/media/settings'),
       api('/api/providers'),
@@ -1593,11 +1659,13 @@ export function initMedia({ popMenu, api, el, toast, guard, getChat, getModels, 
       api('/api/media/loras'),
       loadBrowserVoices(),
     ])
+    if (!ticket.current() || request !== settingsRequest || formCardId() !== cardId) return
+    const card = cardId ? await api(`/api/cards/${cardId}/media`) : null
+    if (refreshing && !$('media-dialog').open) return
+    if (request !== settingsRequest || formCardId() !== cardId || !ticket.claim()) return
     state.settings = media
     state.ownBackends = ownBackends
     state.voiceInfo = voiceInfo
-    const cardId = formCardId()
-    const card = cardId ? await api(`/api/cards/${cardId}/media`) : null
     renderSettings({ media, workflow, workflows, novelai, voiceKey, voiceKeys, imageKey, providers: providers.providers, voiceInfo, loraInfo, card, browserVoices })
     if (!$('media-dialog').open) $('media-dialog').showModal()
   })
@@ -1607,6 +1675,8 @@ export function initMedia({ popMenu, api, el, toast, guard, getChat, getModels, 
 
   function renderSettings({ media, workflow, workflows = {}, novelai, voiceKey, voiceKeys, imageKey = null, providers, voiceInfo, loraInfo, card, browserVoices = [] }) {
     const form = $('media-form')
+    const targetCard = card ? formCardId() : null
+    const formVersion = settingsRequest
     const option = (value, text, selected) => el('option', { value, text, selected: value === selected })
     const field = (label, control, hint) => el('label', {}, [label, control, hint ? el('span', { class: 'hint', text: hint }) : null])
     // 写提示词的额外要求: typed, or read from a .md / .txt (a shared prompt skill: its front matter left out).
@@ -1637,7 +1707,7 @@ export function initMedia({ popMenu, api, el, toast, guard, getChat, getModels, 
     ])
     // 手动填地址: an images API that is no provider; the key is kept on the server by address (image-keys.json).
     const imageUrl = el('input', { name: 'imageUrl', value: media.imageUrl ?? '', placeholder: 'https://api.mosi.cn/v1', spellcheck: 'false', autocomplete: 'off' })
-    const imageKeyInput = el('input', { name: 'imageKey', type: 'password', autocomplete: 'off', spellcheck: 'false' })
+    const imageKeyInput = el('input', { name: 'imageKey', ...SECRET })
     const imageKeyHint = el('span', { class: 'hint' })
     // The address saved and whether it has a key: updated by each save (save, below), so the hint follows.
     let keyFor = { url: media.imageUrl ?? '', status: imageKey }
@@ -1716,15 +1786,24 @@ export function initMedia({ popMenu, api, el, toast, guard, getChat, getModels, 
       }
       toast(t`工作流已导入`)
     })
-    const helperChoices = getModels().filter(m => m.id.includes('/'))
-    // A picked model since gone from its provider's list (the list fetched again, the model taken out) stays picked,
-    // said so: shown as 跟随对话的模型, the next 保存 would have quietly put the chat's model in its place.
-    const helperGone = Boolean(media.helperModel) && !helperChoices.some(m => m.id === media.helperModel)
-    const helper = el('select', { name: 'helperModel' }, [
-      option('', t`跟随对话的模型（要是供应商的模型）`, media.helperModel),
-      ...helperChoices.map(m => option(m.id, `${m.group} · ${m.label}`, media.helperModel)),
-      helperGone ? option(media.helperModel, t`${media.helperModel}（已不在模型列表里）`, media.helperModel) : null,
-    ].filter(Boolean))
+    const helper = el('select', { name: 'helperModel' })
+    const helperHint = el('span', { class: 'hint', text: t`还没有供应商的模型` })
+    // Preserve unsaved changes, even a missing reference: never silently follow the chat.
+    function fillHelper(selected) {
+      const choices = getModels().filter(m => m.id.includes('/'))
+      const gone = selected && !choices.some(m => m.id === selected)
+      helper.replaceChildren(...[
+        option('', t`跟随对话的模型（要是供应商的模型）`, selected),
+        ...choices.map(m => option(m.id, `${m.group} · ${m.label}`, selected)),
+        gone ? el('option', { value: selected, text: t`${selected}（已不在模型列表里）`, selected: true, disabled: true }) : null,
+      ].filter(Boolean))
+      helperHint.hidden = Boolean(choices.length)
+    }
+    fillHelper(media.helperModel)
+    watchModels(helper, () => {
+      fillHelper(helper.value)
+      settingsMenu.refresh()
+    })
     const promptSource = el('select', { name: 'promptSource' }, [
       option('helper', t`辅助模型单独写（快、便宜）`, media.promptSource),
       option('chat', t`接着对话写（同一个模型，命中缓存，更贴合剧情）`, media.promptSource),
@@ -1883,7 +1962,7 @@ export function initMedia({ popMenu, api, el, toast, guard, getChat, getModels, 
     const naiTokenHint = el('span', { class: 'hint nai-token-hint' })
     const showNaiToken = info => naiTokenText(naiTokenHint, info)
     showNaiToken(novelai)
-    const naiToken = el('input', { name: 'naiToken', type: 'password', autocomplete: 'off', spellcheck: 'false', placeholder: novelai?.hasToken ? t`留空不改` : 'pst-…' })
+    const naiToken = el('input', { name: 'naiToken', ...SECRET, placeholder: novelai?.hasToken ? t`留空不改` : 'pst-…' })
     const checkNai = el('button', { type: 'button', class: 'btn small', text: t`检查` })
     const naiAllowance = el('span', { class: 'hint nai-allowance' })
     const showAllowance = info => {
@@ -2005,7 +2084,7 @@ export function initMedia({ popMenu, api, el, toast, guard, getChat, getModels, 
         el('input', { type: 'checkbox', name: 'geminiReference', checked: media.geminiReference }),
         el('span', { text: t`画面里的名册角色有人设图时，一起发过去照着画（最多三个人，长相更稳）` }),
       ]),
-      el('p', { class: 'hint', text: t`走 Google 自己的接口，和对话共用这个 Google 供应商的密钥和代理。gemini-2.5-flash-image 快、便宜；gemini-3-pro-image-preview 画得更细。提示词写法选「自然语言」。` }),
+      el('p', { class: 'hint', text: t`走 Google 自己的接口，和对话共用这个 Google 供应商的密钥和代理。gemini-nano-banana-3 是 Google 推荐的新模型，又快又便宜；gemini-3-pro-image 画得更细，贵一些。提示词写法选「自然语言」。` }),
     ])
     // Stable Diffusion WebUI / Forge: the model loaded there draws.
     const sdBox = el('div', {}, [
@@ -2104,7 +2183,7 @@ export function initMedia({ popMenu, api, el, toast, guard, getChat, getModels, 
     const ttsKeyHint = el('span', { class: 'hint tts-key-hint' })
     voiceKeyText(ttsKeyHint, voiceKey)
     const autoRead = el('input', { type: 'checkbox', name: 'autoRead', checked: media.autoRead })
-    const voicePicker = (name, value, empty, fallback = '') => voicePickerFrom(choices, { name, value, empty, form, silent: name === 'narratorVoice', fallback })
+    const voicePicker = (name, value, empty, fallback = '') => voicePickerFrom(choices, { name, value, empty, form, silent: name === 'narratorVoice', fallback, mute: name === 'otherVoice' ? t`不读` : null })
     const anyCloud = cloud.length || VOICE_SOURCES.some(id => sources[id]?.voices?.length)
     const narratorHint = anyCloud
       ? xiaoya && cloud.length
@@ -2153,7 +2232,8 @@ export function initMedia({ popMenu, api, el, toast, guard, getChat, getModels, 
     const charName = state.formCard?.name ?? openChat?.names?.char ?? ''
     const voiceText = new Map(groups.flatMap(([, list]) => list))
     const voiceName = (value, empty) => (value ? voiceText.get(value) ?? value.replace(BROWSER, '') : empty)
-    const roster = card ? rosterEditor(card, loraInfo, openChat?.names?.user ?? '') : null
+    const { rosterEditor, readLoras, loraList } = settingsUi.current()
+    const roster = card ? rosterEditor(card, loraInfo, openChat?.names?.user ?? '', charName) : null
     if (roster) roster.open = true
     // The card's 画风, a 画风预设 to fill it with, and its own 写提示词的额外要求.
     const styleBox = el('textarea', { name: 'style', rows: 2, text: card?.style ?? '', placeholder: t`例如 anime style, delicate lineart, soft cel shading, soft lighting` })
@@ -2245,8 +2325,8 @@ export function initMedia({ popMenu, api, el, toast, guard, getChat, getModels, 
     const saveCurrent = guard(async () => {
       // What the form shows is what goes in: saved first.
       if (settingsMenu.dirty) {
-        await save(form, Boolean(card))
-        if (settingsMenu.dirty) return
+        await save(form, targetCard)
+        if (settingsRequest !== formVersion || settingsMenu.dirty) return
       }
       const media = state.settings ?? {}
       const name = prompt(t`给这个方案起个名字`, presetLabel(media, providers, state.ownBackends).slice(0, 40))?.trim()
@@ -2264,8 +2344,8 @@ export function initMedia({ popMenu, api, el, toast, guard, getChat, getModels, 
     })
     const updatePreset = guard(async preset => {
       if (settingsMenu.dirty) {
-        await save(form, Boolean(card))
-        if (settingsMenu.dirty) return
+        await save(form, targetCard)
+        if (settingsRequest !== formVersion || settingsMenu.dirty) return
       }
       await putPresets(state.settings.imagePresets.map(p => (p.id === preset.id ? { ...p, settings: imagePresetOf(state.settings) } : p)), t`已用现在的设置更新「${preset.name}」`)
     })
@@ -2419,7 +2499,7 @@ export function initMedia({ popMenu, api, el, toast, guard, getChat, getModels, 
         body: [
           field(t`画面提示词怎么写`, promptSource, t`「接着对话写」把固定前缀和这段对话原样发给写这段剧情的模型，再追加一句要提示词：几乎全部命中缓存，人物现在穿什么、在哪都对得上，但用的是对话模型的价格和速度。` + (document.documentElement.dataset.edition === 'personal' ? t`订阅模型写的剧情借不了，会自动改用辅助模型。` : '')),
           el('div', { class: 'grid' }, [
-            field(t`辅助模型`, helper, helperChoices.length ? '' : t`还没有供应商的模型`),
+            el('label', {}, [t`辅助模型`, helper, helperHint]),
             field(t`提示词写法`, promptStyle),
             field(t`详细程度`, promptDetail),
             field(t`一次画几张`, imageCount),
@@ -2521,19 +2601,23 @@ export function initMedia({ popMenu, api, el, toast, guard, getChat, getModels, 
         title: t`音色`,
         summary: () => {
           const own = card.roster.filter(entry => form.elements[`castVoice:${entry.id}`]?.value).length
-          return t`对白：${voiceName(form.elements.voice?.value, dialogueDefault)} · 旁白：${voiceName(form.elements.narratorVoice?.value, t`不读`)}${own ? t` · ${own} 个角色有自己的音色` : ''}`
+          const other = form.elements.otherVoice?.value ?? ''
+          const others = !other ? '' : other === MUTE ? t` · 名册外的人不读` : t` · 名册外：${voiceName(other, '')}`
+          return t`对白：${voiceName(form.elements.voice?.value, dialogueDefault)} · 旁白：${voiceName(form.elements.narratorVoice?.value, t`不读`)}${own ? t` · ${own} 个角色有自己的音色` : ''}${others}`
         },
         status: () => {
           const voice = form.elements.voice?.value ?? ''
           // A card without a voice reads with the local bridge's current one.
           if (!voice && !media.defaultVoice && service && !external.ok) return ['warn', t`默认走${BRIDGE_NAME}，没开`]
-          if (voice && !known.has(voice)) return ['warn', t`音色不在了`]
+          const other = form.elements.otherVoice?.value ?? ''
+          if ((voice && !known.has(voice)) || (other && other !== MUTE && !known.has(other))) return ['warn', t`音色不在了`]
           return null
         },
         body: [
           el('div', { class: 'grid' }, [
             field(t`对白音色`, voicePicker('voice', card.voice, dialogueDefault, media.defaultVoice), tagHint),
             field(t`旁白音色`, voicePicker('narratorVoice', card.narratorVoice, t`不读旁白`), narratorHint),
+            field(t`名册外的人`, voicePicker('otherVoice', card.otherVoice, t`同对白音色`, () => form.elements.voice?.value || media.defaultVoice), t`说话的不是这张卡的角色、你自己，也不在角色名册里（路人、掌柜这类），或者认不出是谁时，用这个读。选「不读」就只听名册里的人。`),
           ]),
           el('p', { class: 'hint', text: t`没选对白音色时，用${media.defaultVoice ? t`默认对白音色` : service ? t`${BRIDGE_NAME}当前的音色` : t`浏览器默认的中文音色`}读。选了哪个来源的音色，就只用那个来源，别的来源开没开都不影响。` }),
           ...castVoiceBlock(card.roster, choices, form, () => settingsMenu.show('roster', 'forward'), null, () => form.elements.voice?.value || media.defaultVoice),
@@ -2556,7 +2640,7 @@ export function initMedia({ popMenu, api, el, toast, guard, getChat, getModels, 
       sections,
       note: t`配图和朗读都是点了才做，不进模型的上下文，也不影响缓存。`,
       footStart: [el('button', { type: 'button', class: 'btn ghost', text: t`管理供应商`, onclick: () => openProviders() })],
-      save: { text: t`保存`, onClick: () => save(form, Boolean(card)) },
+      save: { text: t`保存`, onClick: () => save(form, targetCard) },
     })
     syncBackend()
     syncReference()
@@ -2599,15 +2683,17 @@ export function initMedia({ popMenu, api, el, toast, guard, getChat, getModels, 
     return { sources, external, service, voices, cloud, chinese, groups, known, unset, dialogueDefault }
   }
 
-  function voiceSelectFrom({ groups, known }, { name, value, empty }) {
+  /** @param mute - the label of 不读 (MUTE), for a card's 名册外的人 only. */
+  function voiceSelectFrom({ groups, known }, { name, value, empty, mute = null }) {
     const option = (v, text) => el('option', { value: v, text, selected: v === value })
     const missing = v => (v.startsWith(BROWSER) ? t`${v.slice(BROWSER.length)}（这台设备没有，用默认中文音色）` : t`${v}（现在没有）`)
     return el('select', { name }, [
       option('', empty),
+      mute ? option(MUTE, mute) : null,
       ...(groups.length > 1
         ? groups.map(([label, list]) => el('optgroup', { label }, list.map(([v, text]) => option(v, text))))
         : groups.flatMap(([, list]) => list.map(([v, text]) => option(v, text)))),
-      value && !known.has(value) ? option(value, missing(value)) : null,
+      value && value !== MUTE && !known.has(value) ? option(value, missing(value)) : null,
     ].filter(Boolean))
   }
 
@@ -2615,11 +2701,15 @@ export function initMedia({ popMenu, api, el, toast, guard, getChat, getModels, 
    * A voice picker with its own 试听; onChange(value) once one is picked.
    * @param fallback - what 试听 reads with while nothing is picked: a voice, or a function that gives one.
    */
-  function voicePickerFrom(choices, { name, value, empty, form, silent = false, onChange = null, fallback = '', gain = null }) {
-    const select = voiceSelectFrom(choices, { name, value, empty })
+  function voicePickerFrom(choices, { name, value, empty, form, silent = false, onChange = null, fallback = '', gain = null, mute = null }) {
+    const select = voiceSelectFrom(choices, { name, value, empty, mute })
     if (onChange) select.addEventListener('change', () => onChange(select.value))
     const listen = el('button', { type: 'button', class: 'btn small', text: t`试听`, title: t`用这个音色读一句示例（没保存的设置也算）` })
-    listen.onclick = () => previewVoice(listen, { voice: select.value || (typeof fallback === 'function' ? fallback() : fallback) || '', form, silent, gain: gain?.() ?? 1 })
+    listen.onclick = () => {
+      const voice = select.value || (typeof fallback === 'function' ? fallback() : fallback) || ''
+      if (voice === MUTE) return toast(t`选的是不读，没有音色可以试听`)
+      previewVoice(listen, { voice, form, silent, gain: gain?.() ?? 1 })
+    }
     return el('span', { class: 'select-with-action' }, [select, listen])
   }
 
@@ -2649,7 +2739,7 @@ export function initMedia({ popMenu, api, el, toast, guard, getChat, getModels, 
     return [
       el('h4', { class: 'cast-voice-title', text: t`角色各自的音色` }),
       ...(rows.length
-        ? [el('div', { class: 'cast-voices' }, rows), el('p', { class: 'hint', text: t`说话的人在角色名册里，就用自己的音色；没选的、猜不出是谁的，用对白音色。视觉小说模式按每句的说话人读，普通模式点「朗读」或点一句对白也一样。` }), el('p', { class: 'hint', text: t`各个音色读出来会先自动拉到差不多响；谁还嫌大声或小声，拖名字下面的音量。「语气」写这个人平常怎么说话，回复里没标语气的台词就照它念。` })]
+        ? [el('div', { class: 'cast-voices' }, rows), el('p', { class: 'hint', text: t`说话的人在角色名册里，就用自己的音色，没选的用对白音色；名册外的人和猜不出是谁说的，按上面「名册外的人」读。视觉小说模式按每句的说话人读，普通模式点「朗读」或点一句对白也一样。` }), el('p', { class: 'hint', text: t`各个音色读出来会先自动拉到差不多响；谁还嫌大声或小声，拖名字下面的音量。「语气」写这个人平常怎么说话，回复里没标语气的台词就照它念。` })]
         : [el('p', { class: 'hint', text: t`先在角色名册里添加角色（「让辅助模型起草」最快），保存后就能给每个人选音色。` }), toRoster ? el('button', { type: 'button', class: 'btn small', 'data-settings': '', text: t`去角色名册`, onclick: toRoster }) : null]),
     ].filter(Boolean)
   }
@@ -2663,6 +2753,7 @@ export function initMedia({ popMenu, api, el, toast, guard, getChat, getModels, 
    *   'image' (how pictures are drawn, the model, the shape).
    */
   async function fillQuick(box, kind) {
+    const requestedCard = state.cardId
     const option = (value, text, selected) => el('option', { value, text, selected: value === selected })
     const row = (label, control, hint) => el('label', { class: 'quick-row' }, [el('span', { class: 'quick-label', text: label }), control, hint ? el('span', { class: 'hint', text: hint }) : null])
     // data-settings: the menu it sits in closes as the window opens.
@@ -2725,50 +2816,47 @@ export function initMedia({ popMenu, api, el, toast, guard, getChat, getModels, 
       loadBrowserVoices(),
       api('/api/providers').then(info => info.providers, () => []),
     ])
+    if (state.cardId !== requestedCard) return
     state.voiceInfo = voiceInfo
     const choices = voiceChoices({ voiceInfo, browserVoices, media, providers })
     // 试听 reads with the saved settings: a form holding only the bridge's address.
     const form = el('form', {}, [el('input', { type: 'hidden', name: 'ttsUrl', value: media.ttsUrl ?? '' })])
     const saveCard = guard(async patch => {
-      if (!state.cardId) return
-      state.cardMedia = await api(`/api/cards/${state.cardId}/media`, { method: 'PUT', body: patch })
-      announceCardMedia()
+      if (!requestedCard || requestedCard !== state.cardId) return
+      await cardMedia.save(requestedCard, patch)
       toast(t`已保存`, 1500)
     })
     const card = state.cardMedia ?? {}
     const { sources } = choices
     const models = []
+    const quickModel = (service, key) => {
+      const pick = speechModelBox(service, { value: media[key] ?? '', onchange: () => saveMedia({ [key]: pick.input.value.trim() }, true) })
+      return pick.box
+    }
     if (sources.openai?.configured) {
-      const input = el('input', { value: media.ttsModel ?? '', spellcheck: 'false', onchange: () => saveMedia({ ttsModel: input.value.trim() }, true) })
-      models.push(row(t`朗读模型（供应商）`, comboBox(el, { input, options: () => TTS_MODELS }).box))
+      models.push(row(t`朗读模型（供应商）`, quickModel('openai', 'ttsModel')))
     }
     if (sources.fish?.configured) {
-      const select = el('select', { onchange: () => saveMedia({ fishModel: select.value }, true) }, FISH_MODELS.map(([value, text]) => option(value, text, media.fishModel)))
-      models.push(row(t`朗读模型（Fish Audio）`, select))
+      models.push(row(t`朗读模型（Fish Audio）`, quickModel('fish', 'fishModel')))
     }
     if (sources.minimax?.configured) {
-      const list = MINIMAX_MODELS.includes(media.minimaxModel) ? MINIMAX_MODELS : [...MINIMAX_MODELS, media.minimaxModel]
-      const select = el('select', { onchange: () => saveMedia({ minimaxModel: select.value }, true) }, list.map(id => option(id, id, media.minimaxModel)))
-      models.push(row(t`朗读模型（MiniMax）`, select))
+      models.push(row(t`朗读模型（MiniMax）`, quickModel('minimax', 'minimaxModel')))
     }
     if (sources.moss?.configured) {
-      const select = el('select', { onchange: () => saveMedia({ mossModel: select.value }, true) }, mossModels(media.mossModel).map(([value, text]) => option(value, text, media.mossModel)))
-      models.push(row(t`朗读模型（MOSS）`, select))
+      models.push(row(t`朗读模型（MOSS）`, quickModel('moss', 'mossModel')))
     }
     if (sources.qwen?.configured) {
-      const list = QWEN_TTS_MODELS.includes(media.qwenTtsModel) ? QWEN_TTS_MODELS : [...QWEN_TTS_MODELS, media.qwenTtsModel]
-      const select = el('select', { onchange: () => saveMedia({ qwenTtsModel: select.value }, true) }, list.map(id => option(id, id, media.qwenTtsModel)))
-      models.push(row(t`朗读模型（通义千问）`, select))
+      models.push(row(t`朗读模型（通义千问）`, quickModel('qwen', 'qwenTtsModel')))
     }
     if (sources.gemini?.configured) {
-      const input = el('input', { value: media.geminiTtsModel ?? '', spellcheck: 'false', onchange: () => saveMedia({ geminiTtsModel: input.value.trim() }, true) })
-      models.push(row(t`朗读模型（Gemini）`, comboBox(el, { input, options: () => GEMINI_TTS_MODELS }).box))
+      models.push(row(t`朗读模型（Gemini）`, quickModel('gemini', 'geminiTtsModel')))
     }
     box.replaceChildren(...[
       ...(state.cardId
         ? [
             row(t`对白音色`, voicePickerFrom(choices, { name: 'voice', value: card.voice ?? '', empty: choices.dialogueDefault, form, fallback: media.defaultVoice, onChange: value => saveCard({ voice: value }) })),
             row(t`旁白音色`, voicePickerFrom(choices, { name: 'narratorVoice', value: card.narratorVoice ?? '', empty: t`不读旁白`, form, silent: true, onChange: value => saveCard({ narratorVoice: value }) })),
+            row(t`名册外的人`, voicePickerFrom(choices, { name: 'otherVoice', value: card.otherVoice ?? '', empty: t`同对白音色`, form, fallback: dialogueVoice, onChange: value => saveCard({ otherVoice: value }), mute: t`不读` })),
             ...castVoiceBlock(cast(), choices, form, () => openSettings('roster'), (entry, value) => saveCard({ roster: cast().map(e => (e.id === entry.id ? { ...e, voice: value } : e)) }), dialogueVoice, (entry, value) => saveCard({ roster: cast().map(e => (e.id === entry.id ? { ...e, volume: value } : e)) }), (entry, value) => saveCard({ roster: cast().map(e => (e.id === entry.id ? { ...e, tone: value } : e)) })),
           ]
         : [el('p', { class: 'hint', text: t`选一张角色卡后，这里可以给它选音色。` })]),
@@ -2776,578 +2864,6 @@ export function initMedia({ popMenu, api, el, toast, guard, getChat, getModels, 
       ...models,
       el('div', { class: 'quick-more' }, [more(t`更多朗读设置…`, state.cardId ? 'card-voice' : 'voice')]),
     ].filter(Boolean))
-  }
-
-  // ─── Cast (角色名册) ────────────────────────────────────────────────
-  // Who can appear in this card's pictures: fixed looks, an optional reference
-  // picture each, one entry may be the player. Saved with the card settings;
-  // reference pictures upload at once.
-
-  const KIND_TEXT = [['girl', t`女`], ['boy', t`男`], ['other', t`其他`]]
-  // As many as the server keeps (server/roster.mjs ROSTER_MAX).
-  const ROSTER_MAX = 48
-  /** 念念, 小师妹 → the names one by one, as the server splits them. */
-  const splitNames = value => String(value ?? '').split(/[,，、/|]+/).map(name => name.trim()).filter(Boolean)
-  const newEntryId = () => Array.from(crypto.getRandomValues(new Uint8Array(5)), b => b.toString(16).padStart(2, '0')).join('')
-  const refUrl = (cardId, id) => `/api/cards/${cardId}/roster/${id}/ref?v=${Date.now()}`
-
-  // Each 人设图 looked at once on this page for a black band of old.
-  const refsLooked = new Set()
-
-  /** A 人设图 padded in black by an earlier version, put right. The old one stays in 抽图历史. → whether it changed. */
-  async function mendRef(cardId, entryId) {
-    const key = `${cardId}:${entryId}`
-    if (refsLooked.has(key)) return false
-    refsLooked.add(key)
-    const blob = await fetch(`/api/cards/${cardId}/roster/${entryId}/ref`).then(res => (res.ok ? res.blob() : null), () => null)
-    const image = blob ? await mendReference(blob) : null
-    if (!image) return false
-    await api(`/api/cards/${cardId}/roster/${entryId}/ref`, { method: 'PUT', body: { image } })
-    return true
-  }
-
-  // 画风 LoRA (画风与 LoRA): up to this many on every picture of people (server/media.mjs MAX_STYLE_LORAS).
-  const MAX_STYLE_LORAS = 4
-
-  /**
-   * The card's 画风 LoRA as rows to fill: a file, its trigger word and strength each; one more can be added up to four.
-   * A lone cast member with a LoRA of their own has it on top of these.
-   */
-  function loraList(card, loraInfo) {
-    const option = (value, text, selected) => el('option', { value, text, selected: value === selected })
-    const rows = el('div', { class: 'lora-rows' })
-    const more = el('button', { type: 'button', class: 'btn small', text: t`＋ 再加一个 LoRA` })
-    const changed = () => {
-      more.hidden = rows.children.length >= MAX_STYLE_LORAS
-      rows.dispatchEvent(new Event('input', { bubbles: true }))
-    }
-    const row = (item = { lora: '', trigger: '', strength: 0.8 }) => {
-      const pick = el('select', { 'data-lora': 'lora', 'aria-label': t`LoRA 文件` }, [
-        option('', t`不用`, item.lora),
-        ...loraInfo.loras.map(name => option(name, name, item.lora)),
-        item.lora && !loraInfo.loras.includes(item.lora) ? option(item.lora, t`${item.lora}（ComfyUI 里现在没有）`, item.lora) : null,
-      ].filter(Boolean))
-      const line = el('div', { class: 'lora-row' }, [
-        pick,
-        el('input', { 'data-lora': 'trigger', value: item.trigger ?? '', placeholder: t`触发词，例如 linxue`, 'aria-label': t`触发词`, spellcheck: 'false' }),
-        el('input', { 'data-lora': 'strength', type: 'number', min: '0', max: '2', step: '0.05', value: String(item.strength ?? 0.8), 'aria-label': t`强度`, title: t`强度` }),
-        el('button', { type: 'button', class: 'btn small ghost', text: t`去掉`, onclick: () => { line.remove(); if (!rows.children.length) rows.append(row()); changed() } }),
-      ])
-      return line
-    }
-    const start = card.loras?.length ? card.loras : card.lora ? [{ lora: card.lora, trigger: card.loraTrigger, strength: card.loraStrength }] : []
-    rows.append(...(start.length ? start : [{ lora: '', trigger: '', strength: 0.8 }]).map(row))
-    more.onclick = () => { rows.append(row()); changed() }
-    more.hidden = rows.children.length >= MAX_STYLE_LORAS
-    return el('div', { class: 'field lora-list' }, [
-      el('span', { text: t`画风 LoRA（ComfyUI 和 SD WebUI 用；人设图、立绘也用，最多 ${MAX_STYLE_LORAS} 个叠在一起）` }),
-      rows,
-      more,
-      el('span', { class: 'hint', text: loraInfo.ok
-        ? t`画这张卡时一个接一个接在工作流的模型后面（SD WebUI 写进提示词），触发词放在提示词最前面。叠得越多，每个的强度要越低（比如画风 0.6、细节 0.4），不然画面会糊。名册里自带 LoRA 的角色单独出镜时，她自己的再叠在上面；画面里有两个人以上时只用这里的。`
-        : t`ComfyUI 没开，列不出 LoRA 文件；开着 ComfyUI 再打开这里。` }),
-    ])
-  }
-
-  /** The 画风 LoRA rows as the form shows them now, the empty ones left out. */
-  function readLoras(form) {
-    return [...form.querySelectorAll('.lora-row')]
-      .map(line => ({ lora: line.querySelector('[data-lora="lora"]').value, trigger: line.querySelector('[data-lora="trigger"]').value.trim(), strength: Number(line.querySelector('[data-lora="strength"]').value || 0.8) }))
-      .filter(item => item.lora)
-  }
-
-  /** The roster as the form shows it now; each one's voice and 音量 from 朗读 → 音色 (one added since has none yet). */
-  function collectRoster(form) {
-    return [...form.querySelectorAll('.roster-entry')].map(box => ({
-      ...readEntry(box),
-      voice: form.elements[`castVoice:${box.dataset.id}`]?.value ?? box.dataset.voice ?? '',
-      volume: Number(form.elements[`castVolume:${box.dataset.id}`]?.value ?? box.dataset.volume ?? 100),
-      tone: form.elements[`castTone:${box.dataset.id}`]?.value ?? box.dataset.tone ?? '',
-    }))
-  }
-
-  /** One roster entry as its box shows it now. */
-  function readEntry(box) {
-    const get = name => box.querySelector(`[data-field="${name}"]`)
-    return {
-      id: box.dataset.id,
-      name: get('name').value,
-      aliases: get('aliases').value,
-      kind: get('kind').value,
-      player: get('player').checked,
-      looks: get('looks').value,
-      outfit: get('outfit').value,
-      wearPath: get('wearPath').value.trim(),
-      wardrobe: [...box.querySelectorAll('.outfit-row')].map(row => ({ id: row.dataset.id, name: row.querySelector('[data-outfit="name"]').value, tags: row.querySelector('[data-outfit="tags"]').value, when: row.querySelector('[data-outfit="when"]').value })).filter(item => item.name.trim()),
-      lora: get('lora').value,
-      loraTrigger: get('loraTrigger').value,
-      loraStrength: Number(get('loraStrength').value || 0.8),
-      ref: box.dataset.ref === '1',
-      // A 形态 from 创作角色卡: drawn whole (no field for it here; it stays as it was).
-      ...(box.dataset.whole === '1' ? { whole: true } : {}),
-    }
-  }
-
-  /**
-   * 角色名册 in the settings: the ways to fill it first, then everyone as a line
-   * (face, name, the names they go by, what is set) that opens to their sheet,
-   * a search once the list is long. What the helper drafts or fills in from the
-   * chat is marked new or changed until saved; a change can be taken back.
-   */
-  function rosterEditor(card, loraInfo, userName) {
-    const cardId = formCardId()
-    const list = el('div', { class: 'roster-list' })
-    const summary = el('summary')
-    const status = el('span', { class: 'hint roster-status' })
-    const box = el('details', { class: 'roster', open: card.roster.length > 0 }, [summary])
-    const option = (value, text, selected) => el('option', { value, text, selected: value === selected })
-    // How an entry takes a change the helper found in the chat (fromChat).
-    const fixers = new WeakMap()
-    // Adds an outfit to an entry's 衣柜 (从卡里找衣服).
-    const outfitAdders = new WeakMap()
-    const boxes = () => [...list.querySelectorAll('.roster-entry')]
-    // Every name someone on the page goes by, lower-cased.
-    const takenNames = () => new Set(collectRoster($('media-form')).flatMap(e => [e.name, ...splitNames(e.aliases)]).map(name => name.trim().toLowerCase()).filter(Boolean))
-    // 抽图历史: everyone's old 人设图 (server/draw-history.mjs), read again after each change; each box draws its own row.
-    const kept = { slots: {} }
-    const oldRows = new Map() // entry id → redraws its row
-    const loadKept = () => cardId && api(`/api/cards/${cardId}/history`).then(view => {
-      kept.slots = view.slots ?? {}
-      for (const sync of oldRows.values()) sync()
-    }, () => {})
-    loadKept()
-
-    function entryBox(entry, { open = false, flag = '' } = {}) {
-      const thumb = el('div', { class: 'roster-thumb', title: t`点击放大` }, entry.ref ? [el('img', { src: refUrl(cardId, entry.id), alt: '' })] : [el('span', { text: t`没有人设图` })])
-      thumb.onclick = () => {
-        const img = thumb.querySelector('img')
-        if (!img) return
-        const current = readEntry(node)
-        viewPicture(img.src, t`${current.name}：${current.looks}${current.outfit ? t`；${current.outfit}` : ''}`, t`人设图`)
-      }
-      const node = el('details', { class: 'roster-entry', 'data-id': entry.id, 'data-ref': entry.ref ? '1' : '', 'data-voice': entry.voice ?? '', 'data-volume': entry.volume ?? 100, 'data-tone': entry.tone ?? '', 'data-flag': flag, 'data-whole': entry.whole ? '1' : '' })
-      node.open = open
-      // The line it shows closed: a face, the name and the names it goes by, what is set.
-      const face = el('span', { class: 'roster-face', 'aria-hidden': 'true' })
-      const lineName = el('span', { class: 'roster-line-name' })
-      const lineSub = el('span', { class: 'roster-line-sub' })
-      const lineTags = el('span', { class: 'roster-line-tags' })
-      const tag = (text, kind = '') => el('span', { class: `roster-tag${kind ? ` ${kind}` : ''}`, text })
-      const syncLine = () => {
-        const now = readEntry(node)
-        const shown = now.name.trim() || (now.player ? t`主角` : t`未命名`)
-        lineName.textContent = shown
-        const others = splitNames(now.aliases)
-        lineSub.textContent = others.length ? t`也叫 ${others.join(t`、`)}` : now.looks.trim() ? now.looks.trim() : t`还没写长相`
-        lineSub.classList.toggle('blank', !others.length && !now.looks.trim())
-        const img = thumb.querySelector('img')
-        face.replaceChildren(img ? el('img', { src: img.src, alt: '' }) : el('span', { text: Array.from(shown)[0] ?? '?' }))
-        lineTags.replaceChildren(...[
-          node.dataset.flag === 'new' ? tag(t`新`, 'new') : null,
-          node.dataset.flag === 'changed' ? tag(t`名字有更新`, 'new') : null,
-          now.player ? tag(t`主角`, 'player') : null,
-          tag(KIND_TEXT.find(([value]) => value === now.kind)?.[1] ?? ''),
-          now.wardrobe.length ? tag(t`${now.wardrobe.length + 1} 套衣服`) : null,
-          now.lora ? tag('LoRA') : null,
-        ].filter(Boolean))
-      }
-      const line = el('summary', { class: 'roster-line' }, [face, el('span', { class: 'roster-line-who' }, [lineName, lineSub]), lineTags])
-      const setRef = has => {
-        node.dataset.ref = has ? '1' : ''
-        thumb.replaceChildren(has ? el('img', { src: refUrl(cardId, entry.id), alt: '' }) : el('span', { text: t`没有人设图` }))
-        removeRef.hidden = !has
-        syncLine()
-      }
-      const upload = guard(async blob => {
-        thumb.replaceChildren(el('span', { text: t`处理中…` }))
-        try {
-          await api(`/api/cards/${cardId}/roster/${entry.id}/ref`, { method: 'PUT', body: { image: await padForReference(blob) } })
-        } catch (error) {
-          setRef(node.dataset.ref === '1')
-          throw error
-        }
-        setRef(true)
-        toast(t`人设图已上传，保存后生效`)
-        // The one it replaced joins the old ones.
-        loadKept()
-        refChanged(cardId)
-      })
-      if (entry.ref) {
-        mendRef(cardId, entry.id).then(changed => {
-          if (!changed) return
-          setRef(true)
-          loadKept()
-          refChanged(cardId)
-        }).catch(() => {})
-      }
-      const oldBox = el('div', { class: 'roster-old' })
-      const syncOld = () => oldBox.replaceChildren(...[historyStrip(el, keptItems(cardId, kept.slots[`roster:${entry.id}`]), {
-        title: t`旧人设图`,
-        onPick: guard(async item => {
-          const view = await api(`/api/cards/${cardId}/history/${item.file}/use`, { method: 'POST' })
-          kept.slots = view.history?.slots ?? kept.slots
-          setRef(true)
-          syncOld()
-          refChanged(cardId)
-        }),
-        onRemove: guard(async item => {
-          kept.slots = (await api(`/api/cards/${cardId}/history/${item.file}`, { method: 'DELETE' })).slots ?? {}
-          syncOld()
-        }),
-      })].filter(Boolean))
-      oldRows.set(entry.id, syncOld)
-      syncOld()
-      const file = el('input', { type: 'file', accept: 'image/png,image/jpeg,image/webp', hidden: true })
-      file.onchange = () => {
-        const chosen = file.files[0]
-        file.value = ''
-        if (chosen) upload(chosen)
-      }
-      const fromAvatar = guard(async () => {
-        const res = await fetch(`/api/cards/${cardId}/avatar`)
-        if (!res.ok) throw new Error(t`这张卡没有头像`)
-        await upload(await res.blob())
-      })
-      const portrait = el('button', { type: 'button', class: 'btn small ghost', text: t`画一张`, title: t`按长相和平时衣着画一张半身像当人设图，可以先选画图方式和模型（NovelAI 在 Opus 免费范围内）` })
-      portrait.onclick = () => drawPortrait()
-      const drawPortrait = guard(async () => {
-        const current = readEntry(node)
-        const picked = await pickDraw({ title: t`画「${current.name || t`这个角色`}」的人设图`, note: t`按长相和平时衣着画一张半身像。` })
-        if (!picked) return
-        portrait.disabled = true
-        thumb.replaceChildren(el('span', { text: t`正在画…` }))
-        try {
-          const { image, note } = await api(`/api/cards/${cardId}/roster/portrait`, { method: 'POST', body: { entry: current, ...picked.body } })
-          await upload(await (await fetch(image)).blob())
-          if (note) toast(note, 6000)
-        } catch (error) {
-          setRef(node.dataset.ref === '1')
-          throw error
-        } finally {
-          portrait.disabled = false
-        }
-      })
-      const removeRef = el('button', { type: 'button', class: 'btn small ghost', text: t`删人设图`, hidden: !entry.ref })
-      removeRef.onclick = guard(async () => {
-        await api(`/api/cards/${cardId}/roster/${entry.id}/ref`, { method: 'DELETE' })
-        setRef(false)
-        refChanged(cardId)
-      })
-      const player = el('input', { type: 'checkbox', 'data-field': 'player', checked: entry.player })
-      player.onchange = () => {
-        // Only one player entry.
-        if (player.checked) {
-          for (const other of list.querySelectorAll('[data-field="player"]')) {
-            if (other === player || !other.checked) continue
-            other.checked = false
-            other.dispatchEvent(new Event('input', { bubbles: true }))
-          }
-        }
-        syncSummary()
-        syncPlayerHint()
-      }
-      const name = el('input', { 'data-field': 'name', value: entry.name, placeholder: entry.player ? t`主角` : t`名字`, maxlength: '40' })
-      // 主角 (or the player's own name, which makes one of the same; web/shared/vn.js speakerNames): off the visual
-      // novel's stage unless chosen as one of its 常驻角色. Said here, where it is set.
-      const playerHint = el('p', { class: 'hint roster-player-hint' })
-      const sameName = () => {
-        const typed = name.value.trim()
-        const short = full => full.split(/[-－·|｜_ ]/)[0].trim() || full
-        // As speakerNames: a player name of one character (the default 你) is no name to find them by.
-        const own = short(String(userName ?? '').trim())
-        return Boolean(typed && own.length >= 2 && short(typed) === own)
-      }
-      const syncPlayerHint = () => {
-        const said = player.checked
-          ? t`主角是你自己：视觉小说里平时不上台。想看到自己的立绘，在视觉小说「配图 ▾」的「常驻角色」里选上。`
-          : sameName()
-            ? t`这个名字和你的角色名「${userName}」一样，会被当成主角（你自己）：视觉小说里平时不上台，可以在「配图 ▾」的「常驻角色」里选上。`
-            : ''
-        playerHint.textContent = said
-        playerHint.hidden = !said
-      }
-      name.addEventListener('input', syncPlayerHint)
-      syncPlayerHint()
-      const aliases = el('input', { 'data-field': 'aliases', value: entry.aliases, placeholder: t`别称，用逗号分开（例如 念念, 小师妹）` })
-      // What 从对话里补充 changed here, with a way back.
-      const note = el('div', { class: 'roster-note', hidden: true })
-      const mark = (said, before) => {
-        node.dataset.flag = 'changed'
-        note.replaceChildren(
-          el('span', { text: said }),
-          el('button', {
-            type: 'button', class: 'btn small ghost', text: t`撤销`,
-            onclick: () => {
-              name.value = before.name
-              aliases.value = before.aliases
-              node.dataset.flag = before.flag
-              note.hidden = true
-              syncLine()
-              syncSummary()
-            },
-          }),
-        )
-        note.hidden = false
-      }
-      /** A change the helper found: { rename, aliases } (parseRosterChat); false when it adds nothing. */
-      fixers.set(node, fix => {
-        const before = { name: name.value, aliases: aliases.value, flag: node.dataset.flag }
-        const rename = String(fix.rename ?? '').trim()
-        const have = new Set([rename || name.value, ...splitNames(aliases.value)].map(n => n.trim().toLowerCase()))
-        const adding = (fix.aliases ?? []).map(n => String(n).trim()).filter(n => n && !have.has(n.toLowerCase()) && have.add(n.toLowerCase()))
-        if (!rename && !adding.length) return false
-        if (rename) name.value = rename
-        if (adding.length) aliases.value = [...splitNames(aliases.value), ...adding].join(', ')
-        const kept = adding.filter(n => n !== before.name)
-        mark([
-          rename ? t`名字从「${before.name}」改成「${rename}」，原来的名字留作别称` : '',
-          kept.length ? t`别称加了 ${kept.join(t`、`)}` : '',
-        ].filter(Boolean).join(t`；`) + t`。`, before)
-        syncLine()
-        return true
-      })
-      // 衣柜: what they can wear besides the usual outfit (server/wear.mjs).
-      const outfitList = el('div', { class: 'outfit-list' })
-      const addOutfit = (item = {}, { fresh = false } = {}) => {
-        const names = [...outfitList.querySelectorAll('[data-outfit="name"]')].map(input => input.value.trim())
-        if (names.length >= WARDROBE_MAX) return toast(t`除平时外最多 ${WARDROBE_MAX} 套`)
-        if (item.name && (names.includes(item.name) || item.name === t`平时`)) return false
-        const row = el('div', { class: `outfit-row${fresh ? ' fresh' : ''}`, 'data-id': item.id ?? newEntryId() }, [
-          el('input', { 'data-outfit': 'name', value: item.name ?? '', maxlength: '20', placeholder: t`叫什么（校服）`, 'aria-label': t`这套的名字` }),
-          el('input', { 'data-outfit': 'when', value: item.when ?? '', maxlength: '40', placeholder: t`什么时候穿（可空）`, 'aria-label': t`什么时候穿` }),
-          el('button', { type: 'button', class: 'btn small ghost danger', text: '×', title: t`去掉这套`, 'aria-label': t`去掉这套`, onclick: () => { row.remove(); syncLine() } }),
-          el('input', { 'data-outfit': 'tags', class: 'outfit-tags', value: item.tags ?? '', maxlength: '400', spellcheck: 'false', placeholder: 'white sailor shirt, navy pleated skirt, red neckerchief', 'aria-label': t`衣服的英文 tag` }),
-        ])
-        outfitList.append(row)
-        syncLine()
-        return row
-      }
-      const common = el('select', { 'aria-label': t`从常用服装里挑` }, [el('option', { value: '', text: t`从常用服装里挑…` }), ...OUTFITS.map(([label], i) => el('option', { value: String(i), text: label }))])
-      common.addEventListener('change', () => {
-        const pick = OUTFITS[Number(common.value)]
-        if (common.value && pick && addOutfit({ name: pick[0], tags: pick[1] }) === false) toast(t`已经有「${pick[0]}」了`)
-        common.value = ''
-      })
-      const wardrobe = el('div', { class: 'outfits' }, [
-        el('div', { class: 'outfits-head' }, [
-          el('span', { text: t`衣柜（平时之外的衣服）` }),
-          common,
-          el('button', { type: 'button', class: 'btn small ghost', text: t`＋ 新增一套`, onclick: () => addOutfit()?.querySelector?.('input').focus() }),
-        ]),
-        outfitList,
-        el('label', { class: 'outfit-path' }, [t`衣服跟着变量走（可空）`, el('input', { 'data-field': 'wearPath', value: entry.wearPath ?? '', maxlength: '120', spellcheck: 'false', placeholder: t`卡里记衣着的变量，例如 沈岚.衣着`, title: t`卡自己有记衣着的变量（状态栏里的「服装」）时填它的路径：变量一改，衣服就跟着换。写的是衣柜里的名字就用那一套，写别的就当一套临时的。自己换的保持到变量再改。` })]),
-        el('p', { class: 'hint', text: t`有了别的衣服，画图时这一套的 tag 由程序原样拼进去，每张都一样；剧情里换了衣服，图跟着换，也可以在对话里自己换。一套都没有就照旧由模型写。` }),
-      ])
-      outfitAdders.set(node, addOutfit)
-      const loras = loraInfo.loras ?? []
-      node.append(
-        line,
-        el('div', { class: 'roster-body' }, [
-          note,
-          el('div', { class: 'roster-head' }, [
-            thumb,
-            el('div', { class: 'roster-main' }, [
-              el('div', { class: 'roster-row' }, [
-                name,
-                el('select', { 'data-field': 'kind' }, KIND_TEXT.map(([value, text]) => option(value, text, entry.kind))),
-                el('label', { class: 'check-row', title: t`玩家扮演的角色；剧情里叫「${userName || t`玩家`}」时也认得` }, [player, el('span', { text: t`主角` })]),
-                el('button', { type: 'button', class: 'btn small ghost danger', text: t`移除`, onclick: () => { node.remove(); syncSummary() } }),
-              ]),
-              playerHint,
-              aliases,
-              el('div', { class: 'roster-row' }, [
-                el('button', { type: 'button', class: 'btn small', text: t`上传人设图`, onclick: () => file.click() }),
-                el('button', { type: 'button', class: 'btn small ghost', text: t`用卡头像`, onclick: fromAvatar }),
-                portrait,
-                removeRef,
-                file,
-              ]),
-              oldBox,
-            ]),
-          ]),
-          el('label', {}, [t`长相（固定不变的：发型发色、眼睛、身形、记号）`, el('textarea', { 'data-field': 'looks', rows: 2, spellcheck: 'false', placeholder: 'black hair, hair bun, white ribbon, dark eyes, dimples, petite', text: entry.looks })]),
-          el('label', {}, [t`平时的衣着（辅助模型据此写当下穿什么）`, el('input', { 'data-field': 'outfit', value: entry.outfit, spellcheck: 'false', placeholder: 'white and pale blue wudang robe, wide sleeves' })]),
-          wardrobe,
-          el('div', { class: 'grid three' }, [
-            el('label', {}, [
-              t`LoRA（ComfyUI，单人画面用）`,
-              el('select', { 'data-field': 'lora' }, [
-                option('', t`不用`, entry.lora),
-                ...loras.map(n => option(n, n, entry.lora)),
-                entry.lora && !loras.includes(entry.lora) ? option(entry.lora, t`${entry.lora}（现在没有）`, entry.lora) : null,
-              ].filter(Boolean)),
-            ]),
-            el('label', {}, [t`触发词`, el('input', { 'data-field': 'loraTrigger', value: entry.loraTrigger, spellcheck: 'false' })]),
-            el('label', {}, [t`强度`, el('input', { 'data-field': 'loraStrength', type: 'number', min: '0', max: '2', step: '0.05', value: String(entry.loraStrength ?? 0.8) })]),
-          ]),
-        ]),
-      )
-      // The line follows the sheet as it is typed in.
-      node.addEventListener('input', syncLine)
-      node.addEventListener('change', syncLine)
-      for (const item of entry.wardrobe ?? []) addOutfit(item)
-      syncLine()
-      return node
-    }
-
-    // Past a handful of people: a search, and opening or closing them all.
-    const finder = searchBox(el, { placeholder: t`找角色：名字、别称或长相`, label: t`搜索角色名册`, onInput: () => filter() })
-    const toggleAll = el('button', { type: 'button', class: 'btn small ghost', onclick: () => {
-      const open = !boxes().some(node => node.open)
-      for (const node of boxes()) if (!node.hidden) node.open = open
-      syncSummary()
-    } })
-    const tools = el('div', { class: 'roster-tools' }, [finder.box, toggleAll])
-    const empty = el('p', { class: 'hint roster-empty' })
-    list.addEventListener('toggle', () => syncSummary(), true)
-
-    function filter() {
-      const terms = searchTerms(finder.input.value)
-      let shown = 0
-      for (const node of boxes()) {
-        const e = readEntry(node)
-        node.hidden = terms.length > 0 && !matchesTerms(`${e.name}\n${e.aliases}\n${e.looks}\n${e.outfit}`, terms)
-        if (!node.hidden) shown++
-      }
-      empty.hidden = !terms.length || shown > 0
-      empty.textContent = t`没有找到「${finder.input.value.trim()}」`
-    }
-
-    function syncSummary() {
-      const entries = boxes()
-      const hasPlayer = [...list.querySelectorAll('[data-field="player"]')].some(input => input.checked)
-      summary.textContent = t`角色名册（${entries.length} 人${entries.length && !hasPlayer ? t`，还没有主角` : ''}）`
-      finder.box.hidden = entries.length < 6
-      toggleAll.hidden = entries.length < 2
-      toggleAll.textContent = entries.some(node => node.open) ? t`全部收起` : t`全部展开`
-      if (finder.box.hidden && finder.input.value) {
-        finder.input.value = ''
-        filter()
-      }
-    }
-
-    const blank = extra => ({ id: newEntryId(), name: '', aliases: '', kind: 'girl', player: false, looks: '', outfit: '', lora: '', loraTrigger: '', loraStrength: 0.8, ref: false, ...extra })
-    /** One more on the list; false when it is full (ROSTER_MAX on the server). */
-    const add = (entry, options) => {
-      if (boxes().length >= ROSTER_MAX) return false
-      const node = entryBox(entry, options)
-      list.append(node)
-      syncSummary()
-      return node
-    }
-    /** A blank sheet to fill in, open and in view. */
-    const addBlank = extra => {
-      const node = add(blank(extra), { open: true })
-      if (!node) return toast(t`名册最多 ${ROSTER_MAX} 人`)
-      if (finder.input.value) {
-        finder.input.value = ''
-        filter()
-      }
-      node.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
-      node.querySelector('[data-field="name"]').select()
-    }
-    /** Drafted entries that nobody on the page goes by yet, marked new; how many there were room for. */
-    const addDrafted = entries => {
-      const taken = takenNames()
-      const fresh = entries.filter(e => ![e.name, ...splitNames(e.aliases)].some(name => taken.has(name.trim().toLowerCase())))
-      let added = 0
-      for (const entry of fresh) if (add(entry, { flag: 'new' })) added++
-      return { added, full: added < fresh.length }
-    }
-    const draft = guard(async () => {
-      draftButton.disabled = true
-      status.textContent = t`辅助模型在读卡和世界书，可能要一两分钟…`
-      try {
-        const { roster, model } = await api(`/api/cards/${cardId}/roster/draft`, { method: 'POST', body: {} })
-        const hasPlayer = collectRoster($('media-form')).some(e => e.player)
-        const { added, full } = addDrafted(roster.map(e => ({ ...e, player: e.player && !hasPlayer, ref: false })))
-        box.open = true
-        status.textContent = (added ? t`${model} 起草了 ${added} 个角色（标着「新」），看过、改好再保存。` : t`${model} 列出的角色名册里都有了。`) + (full ? t`名册最多 ${ROSTER_MAX} 人，其余的没加。` : '')
-      } catch (error) {
-        status.textContent = ''
-        throw error
-      } finally {
-        draftButton.disabled = false
-      }
-    })
-    const draftButton = el('button', { type: 'button', class: 'btn small', text: t`让辅助模型起草`, title: t`读这张卡的描述和世界书，列出主要角色和主角的长相、衣着`, onclick: draft })
-    // 从对话里补充: whoever joined the story in the open chat's recent turns and is
-    // not in the list yet, and the names the story calls those it has by now.
-    const chat = getChat()
-    const ownChat = chat?.cardId === cardId ? chat : null
-    const fromChat = guard(async () => {
-      chatButton.disabled = true
-      status.textContent = t`辅助模型在读最近几轮对话，可能要一两分钟…`
-      try {
-        const cast = collectRoster($('media-form')).map(({ id, name, aliases, player }) => ({ id, name, aliases, player }))
-        const { roster, fixes = [], model } = await api(`/api/cards/${cardId}/roster/draft-chat`, { method: 'POST', body: { chatId: ownChat.id, cast } })
-        let fixed = 0
-        for (const fix of fixes) {
-          const node = boxes().find(item => item.dataset.id === fix.id)
-          if (node && fixers.get(node)?.(fix)) fixed++
-        }
-        const { added, full } = addDrafted(roster.map(e => ({ ...e, player: false, ref: false })))
-        box.open = true
-        if (finder.input.value) {
-          finder.input.value = ''
-          filter()
-        }
-        list.querySelector('.roster-entry[data-flag]:not([data-flag=""])')?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
-        const found = [added ? t`${added} 个新角色` : '', fixed ? t`${fixed} 个角色的新名字（别称或改名）` : ''].filter(Boolean).join(t`，`)
-        status.textContent = (found ? t`${model} 从对话里找到 ${found}，都标出来了，看过、改好再保存。` : t`${model} 没在最近几轮里找到名册之外的角色，也没有要补的名字。`) + (full ? t`名册最多 ${ROSTER_MAX} 人，其余的没加。` : '')
-      } catch (error) {
-        status.textContent = ''
-        throw error
-      } finally {
-        chatButton.disabled = !ownChat
-      }
-    })
-    const chatButton = el('button', {
-      type: 'button', class: 'btn small', text: t`从对话里补充`, disabled: !ownChat, onclick: fromChat,
-      title: ownChat ? t`读正在打开的对话最近几轮：列出后来出场、名册里还没有的角色，给已有的角色补上剧情里的外号、改正写错的名字` : t`先打开这张卡的一个对话`,
-    })
-    const findClothes = guard(async () => {
-      clothesButton.disabled = true
-      status.textContent = t`辅助模型在读卡和世界书，可能要一两分钟…`
-      try {
-        const cast = collectRoster($('media-form'))
-        const { found, model } = await api(`/api/cards/${cardId}/wardrobe/draft`, { method: 'POST', body: { cast } })
-        let added = 0
-        for (const item of found) {
-          const node = boxes().find(one => one.dataset.id === item.id)
-          if (!node) continue
-          for (const outfit of item.wardrobe) if (outfitAdders.get(node)?.(outfit, { fresh: true })) added++
-          node.open = true
-        }
-        box.open = true
-        status.textContent = added ? t`${model} 找到 ${added} 套衣服，加进各人的衣柜了（标了颜色），看过、改好再保存。` : t`${model} 没在卡里找到别的衣服。`
-        list.querySelector('.outfit-row.fresh')?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
-      } catch (error) {
-        status.textContent = ''
-        throw error
-      } finally {
-        clothesButton.disabled = false
-      }
-    })
-    const clothesButton = el('button', { type: 'button', class: 'btn small', text: t`从卡里找衣服`, title: t`读这张卡的描述和世界书，列出每个人除平时之外穿的衣服`, onclick: findClothes })
-    box.append(
-      el('div', { class: 'roster-actions' }, [
-        el('button', { type: 'button', class: 'btn small', text: t`添加角色`, onclick: () => addBlank() }),
-        el('button', { type: 'button', class: 'btn small', text: t`添加主角`, onclick: () => addBlank({ player: !collectRoster($('media-form')).some(e => e.player), name: t`主角`, kind: 'boy' }) }),
-        draftButton,
-        chatButton,
-        clothesButton,
-      ]),
-      status,
-      el('p', { class: 'hint', text: t`名册里的人，长相按这里写的固定 tag 画，辅助模型只写谁在画面里、穿什么、在做什么。多人同框时每人单独成段，不会串。外貌和衣着用英文 tag。点一个人展开编辑。` }),
-      tools,
-      list,
-      empty,
-    )
-    for (const entry of card.roster) list.append(entryBox(entry, { open: card.roster.length === 1 }))
-    syncSummary()
-    filter()
-    return box
   }
 
 /** "Opus · V5 额度 53%（2.2 小时后回 1%）· 0 Anlas · 10月22日续期". */
@@ -3416,7 +2932,7 @@ export function initMedia({ popMenu, api, el, toast, guard, getChat, getModels, 
    * @param onChange - called with the saved key's status, to update the source's badge.
    */
   function keyField(id, label, status, placeholder, onChange = () => {}) {
-    const input = el('input', { name: `${id}Key`, type: 'password', autocomplete: 'off', spellcheck: 'false', placeholder: status?.hasKey ? t`留空不改` : placeholder })
+    const input = el('input', { name: `${id}Key`, ...SECRET, placeholder: status?.hasKey ? t`留空不改` : placeholder })
     const hint = el('span', { class: 'hint' })
     const clear = el('button', { type: 'button', class: 'btn small ghost', text: t`删除密钥` })
     let saved = status
@@ -3464,6 +2980,21 @@ export function initMedia({ popMenu, api, el, toast, guard, getChat, getModels, 
     return el('label', {}, [label, el('span', { class: 'select-with-action' }, [input, clear]), hint])
   }
 
+  /** A 朗读来源's model: picked from the list or typed. found(names) puts the ones its service lists in, and opens it. */
+  function speechModelBox(service, attrs) {
+    let listed = []
+    const input = el('input', { spellcheck: 'false', ...attrs })
+    const pick = comboBox(el, { input, options: () => [...new Set([...SPEECH_MODELS[service], ...listed])].map(id => [id, MODEL_NOTES[id] ?? '']) })
+    return {
+      input,
+      box: pick.box,
+      found(names) {
+        listed = names
+        pick.open()
+      },
+    }
+  }
+
   function voiceSourceBoxes({ media, voiceKeys = {}, providers, sources, form }) {
     const option = (value, text, selected) => el('option', { value, text, selected: value === selected })
     const field = (label, control, hint) => el('label', {}, [label, control, hint ? el('span', { class: 'hint', text: hint }) : null])
@@ -3496,6 +3027,24 @@ export function initMedia({ popMenu, api, el, toast, guard, getChat, getModels, 
       const source = sources[id]
       return source?.configured ? sourceState('ok', t`${source.voices.length} 个音色`) : sourceState('off', t`没设置`)
     }
+    /** 模型 with 获取: `list` asks the source which models it has (none asked: the box alone). */
+    const modelField = (service, name, { list = null, hint = t`列表里没有的可以直接填` } = {}) => {
+      const pick = speechModelBox(service, { name, value: media[name] ?? '' })
+      const fetch = list ? el('button', { type: 'button', class: 'btn small', text: t`获取` }) : null
+      if (fetch) {
+        fetch.onclick = guard(async () => {
+          const names = await list()
+          toast(names.length ? t`找到 ${names.length} 个朗读模型，在列表里选` : t`这个供应商没列出朗读模型，列的是常用的`)
+          pick.found(names)
+        })
+      }
+      return el('label', {}, [t`模型`, fetch ? el('span', { class: 'select-with-action' }, [pick.box, fetch]) : pick.box, el('span', { class: 'hint', text: hint })])
+    }
+    const modelsOf = (name, fits) => async () => {
+      const id = form.elements[name]?.value
+      if (!id) throw new Error(t`先选供应商`)
+      return (await api('/api/providers/models', { method: 'POST', body: { id } })).models.filter(fits)
+    }
     // A keyed source's badge follows its key as it is saved or removed.
     const keyBadge = id => {
       const badge = sourceState('off', t`没设置`)
@@ -3516,7 +3065,7 @@ export function initMedia({ popMenu, api, el, toast, guard, getChat, getModels, 
       serviceLinks('voice:openai', t`常用的朗读接口，在「管理供应商」里添加后在这里选：`),
       el('div', { class: 'grid' }, [
         field(t`供应商`, el('select', { name: 'ttsProvider' }, [option('', speakers.length ? t`不用` : t`先在「供应商」里添加`, media.ttsProvider), ...speakers.filter(openaiStyle).map(p => option(p.id, p.name, media.ttsProvider))])),
-        field(t`模型`, comboBox(el, { input: el('input', { name: 'ttsModel', value: media.ttsModel, spellcheck: 'false', placeholder: 'gpt-4o-mini-tts' }), options: () => TTS_MODELS }).box),
+        modelField('openai', 'ttsModel', { list: modelsOf('ttsProvider', speaksByName) }),
       ]),
       field(t`音色（每行一个：ID，后面可以空一格写名字）`, el('textarea', { name: 'ttsVoices', rows: 3, spellcheck: 'false', placeholder: t`coral 温柔\nnova`, text: voiceListText(media.ttsVoices) }),
         t`留空就用模型常见的音色：OpenAI 的 alloy、coral、nova…；硅基流动 FunAudioLLM/CosyVoice2-0.5B 的 8 个预置音色。用供应商自己的地址、密钥和代理设置；gpt-4o-mini-tts 会把回复里的情绪当语气说明。`),
@@ -3527,9 +3076,9 @@ export function initMedia({ popMenu, api, el, toast, guard, getChat, getModels, 
       el('summary', {}, [el('span', { class: 'voice-source-name' }, ['Fish Audio', netTag('proxy')]), fishBadge.badge]),
       serviceLinks('voice:fish'),
       keyField('fish', 'API Key', voiceKeys.fish, t`fish.audio → API Keys 里创建`, fishBadge.update),
-      field(t`模型`, el('select', { name: 'fishModel' }, FISH_MODELS.map(([value, text]) => option(value, text, media.fishModel)))),
+      modelField('fish', 'fishModel', { hint: t`列表里没有的可以直接填。名字要照 Fish 的写：它不认识的会按 s3-pro 读，照样收费。` }),
       field(t`音色（每行一个：音色页链接或 32 位 ID，后面可以空一格写名字）`, el('textarea', { name: 'fishVoices', rows: 3, spellcheck: 'false', placeholder: t`https://fish.audio/m/0123456789abcdef0123456789abcdef 南晚`, text: voiceListText(media.fishVoices) }),
-        t`自己克隆的音色点「从账户读取音色」；别人的音色在 fish.audio 打开，复制地址栏的链接粘贴进来。回复里的情绪放在台词前当语气标签。除 s2.1-pro-free 外按字数计费，账户没余额时换成它；走「设置」里的代理。`),
+        t`自己克隆的音色点「从账户读取音色」；别人的音色在 fish.audio 打开，复制地址栏的链接粘贴进来。回复里的情绪放在台词前当语气标签。除 s3-pro-free 外按字数计费，账户没余额时换成它；走「设置」里的代理。`),
       el('div', { class: 'row voice-actions' }, [listen('fish'), fromAccount('fish')]),
     ])
 
@@ -3539,10 +3088,7 @@ export function initMedia({ popMenu, api, el, toast, guard, getChat, getModels, 
       keyField('minimax', 'API Key', voiceKeys.minimax, t`开放平台 → 接口密钥`, minimaxBadge.update),
       el('div', { class: 'grid' }, [
         field(t`站点`, el('select', { name: 'minimaxRegion' }, [option('cn', t`国内站（api.minimaxi.com，直连）`, media.minimaxRegion), option('intl', t`国际站（api.minimax.io，走代理）`, media.minimaxRegion)]), t`密钥只在创建它的站点能用`),
-        field(t`模型`, el('select', { name: 'minimaxModel' }, [
-          ...MINIMAX_MODELS.map(id => option(id, id, media.minimaxModel)),
-          MINIMAX_MODELS.includes(media.minimaxModel) ? null : option(media.minimaxModel, media.minimaxModel, media.minimaxModel),
-        ].filter(Boolean))),
+        modelField('minimax', 'minimaxModel'),
       ]),
       field(t`音色（每行一个：voice_id，后面可以空一格写名字）`, el('textarea', { name: 'minimaxVoices', rows: 3, spellcheck: 'false', placeholder: t`留空用系统音色（少女、御姐、精英青年…）`, text: voiceListText(media.minimaxVoices) }),
         t`复刻或设计的音色点「从账户读取音色」，或者把 voice_id 写在这里。按字数计费。`),
@@ -3553,7 +3099,7 @@ export function initMedia({ popMenu, api, el, toast, guard, getChat, getModels, 
       el('summary', {}, [el('span', { class: 'voice-source-name' }, ['MOSS', netTag('direct')]), mossBadge.badge]),
       serviceLinks('voice:moss'),
       keyField('moss', 'API Key', voiceKeys.moss, t`开放平台 → API Keys`, mossBadge.update),
-      field(t`模型`, el('select', { name: 'mossModel' }, mossModels(media.mossModel).map(([value, text]) => option(value, text, media.mossModel)))),
+      modelField('moss', 'mossModel', { list: async () => (await api('/api/media/voices/models', { method: 'POST', body: { source: 'moss', keys: voiceDraft(form).keys } })).models }),
       field(t`音色（每行一个：voice_id，后面可以空一格写名字）`, el('textarea', { name: 'mossVoices', rows: 3, spellcheck: 'false', placeholder: t`留空用音色库里的几个音色（周周、温柔女友声、潇洒仙侠男主…）`, text: voiceListText(media.mossVoices) }),
         t`更多音色在 MOSS Create 的音色库（create.moss.cn/voice/library）：在音色卡片上点复制图标，把 ID 贴在这里；自己克隆或设计的音色点「从账户读取音色」。按用量扣积分。`),
       el('div', { class: 'row voice-actions' }, [listen('moss'), fromAccount('moss')]),
@@ -3569,43 +3115,28 @@ export function initMedia({ popMenu, api, el, toast, guard, getChat, getModels, 
           option('', speakers.length ? t`不用` : t`先在「供应商」里添加`, media.qwenTtsProvider),
           ...[...bailianSpeakers, ...speakers.filter(p => !isDashscope(p))].map(p => option(p.id, p.name, media.qwenTtsProvider)),
         ]), bailianSpeakers.length ? t`选用「通义千问」模板建的供应商，和对话共用密钥` : t`先用「通义千问」模板建一个供应商（密钥在 bailian.console.aliyun.com 创建）`),
-        field(t`模型`, el('select', { name: 'qwenTtsModel' }, [
-          option('qwen-audio-3.1-tts-plus', t`qwen-audio-3.1-tts-plus（音质最好）`, media.qwenTtsModel),
-          option('qwen-audio-3.1-tts-flash', t`qwen-audio-3.1-tts-flash（更快更便宜，音色多）`, media.qwenTtsModel),
-          QWEN_TTS_MODELS.includes(media.qwenTtsModel) ? null : option(media.qwenTtsModel, media.qwenTtsModel, media.qwenTtsModel),
-        ].filter(Boolean))),
+        modelField('qwen', 'qwenTtsModel', { list: modelsOf('qwenTtsProvider', id => isSpeechModel('qwen', id) && speaksByName(id)), hint: t`列表里没有的可以直接填。音色只能配它所属的模型，换了模型记得换音色。` }),
       ]),
-      field(t`音色（每行一个：voice 参数，后面可以空一格写名字）`, el('textarea', { name: 'qwenTtsVoices', rows: 3, spellcheck: 'false', placeholder: t`留空用 4 个系统音色（龙安欢、龙安灵心、龙安风悦、许南川）`, text: voiceListText(media.qwenTtsVoices) }),
-        t`flash 模型还有几十个音色（含方言），在百炼文档的 Qwen-Audio-TTS 音色列表里查 voice 参数贴在这里；复刻或设计的音色也贴 voice 参数。音色只能配它所属的模型。回复里的情绪会变成语气指令。按字数计费，国内直连。`),
+      field(t`音色（每行一个：voice 参数，后面可以空一格写名字）`, el('textarea', { name: 'qwenTtsVoices', rows: 3, spellcheck: 'false', placeholder: t`留空用这个模型的几个系统音色`, text: voiceListText(media.qwenTtsVoices) }),
+        t`更多音色（含方言）在百炼文档里这个模型的音色列表查 voice 参数贴在这里；复刻或设计的音色也贴 voice 参数。qwen-audio 和 cosyvoice-v3.5 会把回复里的情绪当语气指令，其他的不会。按字数计费，国内直连。`),
       el('div', { class: 'row voice-actions' }, [listen('qwen')]),
     ])
 
     // Gemini's speech models through a provider holding Google's key (the one chat uses).
     const googleSpeakers = speakers.filter(isGoogle)
-    let geminiTtsModels = GEMINI_TTS_MODELS
     const geminiProvider = el('select', { name: 'geminiTtsProvider' }, [
       option('', speakers.length ? t`不用` : t`先在「供应商」里添加`, media.geminiTtsProvider),
       ...[...googleSpeakers, ...speakers.filter(p => !isGoogle(p))].map(p => option(p.id, p.name, media.geminiTtsProvider)),
     ])
-    const geminiModelPick = comboBox(el, { input: el('input', { name: 'geminiTtsModel', value: media.geminiTtsModel, spellcheck: 'false' }), options: () => geminiTtsModels })
-    const fetchModels = el('button', { type: 'button', class: 'btn small', text: t`获取` })
-    fetchModels.onclick = guard(async () => {
-      if (!geminiProvider.value) throw new Error(t`先选供应商`)
-      const { models } = await api('/api/providers/models', { method: 'POST', body: { id: geminiProvider.value } })
-      const found = models.filter(id => /tts/i.test(id))
-      geminiTtsModels = found.length ? found : GEMINI_TTS_MODELS
-      toast(found.length ? t`找到 ${found.length} 个朗读模型，在列表里选` : t`这个供应商没列出朗读模型，列的是常用的`)
-      geminiModelPick.open()
-    })
     const gemini = el('details', { class: 'voice-source', open: Boolean(media.geminiTtsProvider) }, [
       el('summary', {}, [el('span', { class: 'voice-source-name' }, [t`Gemini 朗读（Google）`, netTag('proxy')]), state('gemini')]),
       serviceLinks('voice:gemini'),
       el('div', { class: 'grid' }, [
         field(t`供应商`, geminiProvider, googleSpeakers.length ? t`选用「Gemini API」或「Gemini Agent Platform」模板建的供应商，和对话共用密钥和代理` : t`先用「Gemini API」或「Gemini Agent Platform」模板建一个供应商（Gemini API 的密钥在 aistudio.google.com 创建）`),
-        el('label', {}, [t`模型`, el('span', { class: 'select-with-action' }, [geminiModelPick.box, fetchModels])]),
+        modelField('gemini', 'geminiTtsModel', { list: modelsOf('geminiTtsProvider', speaksByName) }),
       ]),
       field(t`音色（每行一个：音色名，后面可以空一格写说明）`, el('textarea', { name: 'geminiTtsVoices', rows: 3, spellcheck: 'false', placeholder: t`留空列出全部 30 个预置音色，例如\nKore 女主\nPuck 男主`, text: voiceListText(media.geminiTtsVoices) }),
-        t`预置音色有 Kore、Leda、Aoede（女声）、Puck、Charon、Fenrir（男声）等 30 个，中文也能读。回复里的情绪会变成「用…的语气说」放在台词前。按用量计费，走「设置」里的代理。`),
+        t`预置音色有 Kore、Leda、Aoede（女声）、Puck、Charon、Fenrir（男声）等 30 个，中文也能读。回复里的情绪会当这一句的语气说明。按用量计费，走「设置」里的代理。`),
       el('div', { class: 'row voice-actions' }, [listen('gemini')]),
     ])
     return [openai, fish, minimax, moss, qwen, gemini]
@@ -3767,9 +3298,15 @@ export function initMedia({ popMenu, api, el, toast, guard, getChat, getModels, 
     })
   }
 
+  /** A box of the form as the player left it: what the browser filled in by itself is as if it were not there. */
+  function typedIn(form, name) {
+    const box = form.elements[name]
+    return (filledByBrowser(box) ? box.defaultValue : box?.value) ?? ''
+  }
+
   /** The voice settings and typed keys as the form shows them, for 试听 and saving. */
   function voiceDraft(form) {
-    const value = name => form.elements[name]?.value ?? ''
+    const value = name => typedIn(form, name)
     const media = Object.fromEntries(VOICE_FIELDS.filter(name => form.elements[name]).map(name => [name, value(name)]))
     const keys = Object.fromEntries(VOICE_SOURCES.filter(id => value(`${id}Key`).trim()).map(id => [id, value(`${id}Key`).trim()]))
     return { media, keys }
@@ -4047,8 +3584,44 @@ export function initMedia({ popMenu, api, el, toast, guard, getChat, getModels, 
     return lines.join('\n')
   }
 
-  const save = guard(async (form, hasCard) => {
-    const value = name => form.elements[name]?.value ?? ''
+  /**
+   * The settings the server did not take ([{ field, error }]): each says why under its box, and the window goes to the
+   * first. One whose box is put away (another 画图方式's, filled in by something else) goes back to what is saved.
+   * → the ones left for the player to see to.
+   */
+  function pointOut(form, refused, media) {
+    for (const note of form.querySelectorAll('.field-error')) note.remove()
+    for (const input of form.querySelectorAll('[aria-invalid]')) input.removeAttribute('aria-invalid')
+    const left = []
+    for (const item of refused) {
+      const input = form.elements[item.field]
+      const pane = input?.closest?.('.menu-pane')
+      const away = input?.parentElement?.closest?.('[hidden]')
+      if (pane && away && away !== pane && pane.contains(away)) {
+        input.value = typeof media[item.field] === 'string' ? media[item.field] : ''
+        continue
+      }
+      left.push(item)
+      if (!pane) continue
+      const note = el('span', { class: 'field-error', role: 'alert', text: item.error })
+      input.setAttribute('aria-invalid', 'true')
+      ;(input.closest('label') ?? input.parentElement).append(note)
+      input.addEventListener('input', () => {
+        input.removeAttribute('aria-invalid')
+        note.remove()
+      }, { once: true })
+      if (left.length > 1) continue
+      for (let box = input.closest('details'); box; box = box.parentElement.closest('details')) box.open = true
+      settingsMenu.show(pane.dataset.section, 'forward')
+      input.scrollIntoView({ block: 'center' })
+      input.focus({ preventScroll: true })
+    }
+    return left
+  }
+
+  const save = guard(async (form, cardId) => {
+    const { readLoras, collectRoster } = settingsUi.current()
+    const value = name => typedIn(form, name)
     const checked = name => Boolean(form.elements[name]?.checked)
     if (value('imageBackend') === 'novelai' && value('naiWhere') === 'relay' && !value('naiUrl').trim()) throw new Error(t`选了第三方中转，还没填中转站地址`)
     if (value('imageBackend') === 'openai' && value('imageProvider') === IMAGE_URL_PROVIDER && !value('imageUrl').trim()) throw new Error(t`选了手动填地址，还没填接口地址`)
@@ -4058,14 +3631,27 @@ export function initMedia({ popMenu, api, el, toast, guard, getChat, getModels, 
     const voiceSettings = media => JSON.stringify(VOICE_FIELDS.map(name => media?.[name]))
     const voicesBefore = voiceSettings(state.settings)
     const defaultBefore = state.settings?.defaultVoice
+    // This form element is reused for every card. Snapshot both payloads before
+    // the first await: the user can close A and start editing B while it saves.
+    const version = settingsRequest
+    const revision = editRevision
+    const current = () => version === settingsRequest && revision === editRevision && $('media-dialog').open
+    const cardPatch = cardId ? {
+      voice: value('voice'), narratorVoice: value('narratorVoice'), otherVoice: value('otherVoice'),
+      ...(form.elements.cardSelf ? { cardSelf: value('cardSelf') } : {}),
+      style: value('style'), styleNegative: value('styleNegative'), promptRules: value('cardPromptRules'),
+      loras: readLoras(form), roster: collectRoster(form),
+    } : null
     const { media: draftVoices, keys } = voiceDraft(form)
-    const { media, novelai, voiceKey, imageKey, ownBackends } = await api('/api/media/settings', {
+    const { media, novelai, voiceKey, imageKey, ownBackends, refused = [] } = await api('/api/media/settings', {
       method: 'PUT',
       body: {
+        // What is written wrong is said in `refused`, and everything else is saved.
+        partial: true,
         imageBackend: value('imageBackend'),
         imageProvider: value('imageProvider'),
-        imageUrl: value('imageUrl'),
-        ...(value('imageProvider') === IMAGE_URL_PROVIDER && value('imageKey').trim() ? { imageKey: value('imageKey') } : {}),
+        // Only while 手动填地址 shows them.
+        ...(value('imageProvider') === IMAGE_URL_PROVIDER ? { imageUrl: value('imageUrl'), ...(value('imageKey').trim() ? { imageKey: value('imageKey') } : {}) } : {}),
         imageModel: value('imageModel'),
         imageShape: value('imageShape'),
         imageSizeMode: value('imageSizeMode'),
@@ -4112,17 +3698,24 @@ export function initMedia({ popMenu, api, el, toast, guard, getChat, getModels, 
         ...sttDraft(form),
       },
     })
-    for (const id of VOICE_SOURCES) if (form.elements[`${id}Key`]) form.elements[`${id}Key`].value = ''
+    // Finish the requested save even if the form has closed, but never touch
+    // a replacement form or mark another card's draft as clean.
+    if (!current()) {
+      if (cardPatch) await cardMedia.save(cardId, cardPatch)
+      return
+    }
+    const wrong = new Set(refused.map(item => item.field))
+    for (const id of VOICE_SOURCES) if (form.elements[`${id}Key`] && !wrong.has(`${id}Key`)) form.elements[`${id}Key`].value = ''
     state.settings = media
     announceSettings()
     state.ownBackends = ownBackends ?? state.ownBackends
     const keyHint = form.querySelector('.tts-key-hint')
     if (keyHint) voiceKeyText(keyHint, voiceKey)
-    if (form.elements.ttsUrl) form.elements.ttsUrl.value = media.ttsUrl
-    for (const [shape] of SHAPES) if (form.elements[`imageSize:${shape}`]) form.elements[`imageSize:${shape}`].value = media.imageSizes?.[shape] ?? ''
-    if (form.elements.naiToken) form.elements.naiToken.value = ''
+    if (form.elements.ttsUrl && !wrong.has('ttsUrl')) form.elements.ttsUrl.value = media.ttsUrl
+    for (const [shape] of SHAPES) if (form.elements[`imageSize:${shape}`] && !wrong.has(`imageSize:${shape}`)) form.elements[`imageSize:${shape}`].value = media.imageSizes?.[shape] ?? ''
+    if (form.elements.naiToken && !wrong.has('naiToken') && !wrong.has('naiUrl')) form.elements.naiToken.value = ''
     // A typed image key was saved for the address saved with it: never sent again with another address.
-    if (form.elements.imageKey) form.elements.imageKey.value = ''
+    if (form.elements.imageKey && !wrong.has('imageKey') && !wrong.has('imageUrl')) form.elements.imageKey.value = ''
     form.elements.imageUrl?.dispatchEvent(new CustomEvent('agent-key-saved', { detail: { url: media.imageUrl ?? '', status: imageKey } }))
     if (novelai?.hasToken && form.elements.naiToken) form.elements.naiToken.placeholder = t`留空不改`
     const hint = form.querySelector('.nai-token-hint')
@@ -4133,17 +3726,14 @@ export function initMedia({ popMenu, api, el, toast, guard, getChat, getModels, 
       if (form.elements.naiUrl) form.elements.naiUrl.dataset.saved = novelai?.url ?? ''
       form.elements.naiWhere.dispatchEvent(new Event('change'))
     }
-    const cardId = formCardId()
-    if (hasCard && cardId) {
-      const saved = await api(`/api/cards/${cardId}/media`, {
-        method: 'PUT',
-        body: { voice: value('voice'), narratorVoice: value('narratorVoice'), style: value('style'), styleNegative: value('styleNegative'), promptRules: value('cardPromptRules'), loras: readLoras(form), roster: collectRoster(form) },
-      })
-      // Another card's settings (its ⋯) change nothing in the chat that is open.
-      if (cardId === state.cardId) {
-        state.cardMedia = saved
-        announceCardMedia()
-      }
+    if (cardPatch) await cardMedia.save(cardId, cardPatch)
+    if (!current()) return
+    const left = pointOut(form, refused, media)
+    if (left.length) {
+      // The window stays as typed; the sources set up now are offered once the rest is right too.
+      if (voiceSettings(media) !== voicesBefore || Object.keys(keys).length) state.keySaved = true
+      toast(left.length === 1 ? t`其他设置都存好了，只有这一处没存：${left[0].error}` : t`其他设置都存好了，有 ${left.length} 处没存：${left[0].error}`, 9000)
+      return
     }
     settingsMenu.markClean()
     toast(t`已保存`)
@@ -4175,5 +3765,5 @@ export function initMedia({ popMenu, api, el, toast, guard, getChat, getModels, 
     if (player.audio) player.audio.volume = value
   }
 
-  return { voiceVolume, setVoiceVolume, settings: () => state.settings, pictureWork, pictureFailure: nodeId => state.failures.get(nodeId)?.message ?? '', drawMoment, redraw, editPrompt, keepCg, openLibrary, toolsFor: mediaTools, menuFor, hasWardrobe, openWear, gallery, placePictures, openSettings, viewPicture, setCard, afterTurn, flags, readBeat, fillQuick, stopReading: () => player.stop(), toggleReading: () => player.toggle() }
+  return { pluginVoiceOf, speakForPlugin, stopPluginVoice, voiceVolume, setVoiceVolume, settings: () => state.settings, pictureWork, pictureFailure: nodeId => state.failures.get(nodeId)?.message ?? '', drawMoment, redraw, editPrompt, keepCg, openLibrary, toolsFor: mediaTools, menuFor, hasWardrobe, openWear, gallery, placePictures, openSettings, viewPicture, setCard, afterTurn, flags, readBeat, fillQuick, stopReading: () => player.stop(), toggleReading: () => player.toggle() }
 }

@@ -1,0 +1,328 @@
+// A delayed result must not navigate on behalf of an earlier click.
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
+import { createApp } from '../server/http.mjs'
+import { openPage, browserPath } from './browser-page.mjs'
+
+async function setup(t, { paired = false } = {}) {
+  const root = await mkdtemp(path.join(tmpdir(), 'cica-navigation-'))
+  const app = createApp({ dataRoot: root, proxy: 'off' })
+  const server = await app.listen({ port: 0, listen: 'local' })
+  let page
+  t.after(async () => {
+    await page?.close()
+    await new Promise(done => { server.close(done); server.closeAllConnections() })
+    await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 150 })
+  })
+  const base = 'http://127.0.0.1:' + server.address().port
+  async function post(endpoint, body) {
+    const response = await fetch(base + '/api/' + endpoint, {
+      method: 'POST', headers: { 'content-type': 'application/json', 'x-agent-tavern': '1' }, body: JSON.stringify(body),
+    })
+    assert.ok(response.ok, endpoint)
+    return response.json()
+  }
+  const cards = {}
+  for (const name of ['Empty', 'A10', 'A2', 'B']) {
+    const data = Buffer.from(JSON.stringify({ name, description: 'demo', first_mes: 'hello-' + name })).toString('base64')
+    const { id } = await post('cards/import', { data, filename: 'demo.json' })
+    const chats = []
+    cards[name] = { id, chats }
+    if (name !== 'Empty') {
+      for (let i = 0; i < 2; i++) {
+        const view = await post('chats', { cardId: id, greetingIndex: 0 })
+        const chat = await app.store.getChat(view.id)
+        chat.title = name + '-' + i
+        chat.updatedAt = new Date(Date.UTC(2026, 0, Object.keys(cards).length, i)).toISOString()
+        await app.store.saveChat(chat, { keepTime: true })
+        chats.push(chat.id)
+      }
+    }
+  }
+  page = await openPage('about:blank')
+  // Capture the real listener's promise so that "the old response finished" is a barrier, not a sleep.
+  await page.cdp('Page.addScriptToEvaluateOnNewDocument', { source: `{
+    const listen = HTMLLIElement.prototype.addEventListener
+    HTMLLIElement.prototype.addEventListener = function(type, fn, options) {
+      if (type !== 'click') return listen.call(this, type, fn, options)
+      return listen.call(this, type, function(event) {
+        const result = fn.call(this, event)
+        if (this.matches('[data-id]') || result?.then) window.lastClick = result
+        return result
+      }, options)
+    }
+    const request = window.fetch
+    window.fetch = async (url, options) => {
+      if (${paired} && url === '/api/sync') return Response.json({peers:[{serves:true, auto:true}]})
+      const response = await request(url, options)
+      if (url === window.holdPath) {
+        window.holdPath = null
+        await new Promise(resolve => { window.releaseOld = resolve })
+        if (window.failOld) return Response.json({error:'stale-navigation-error'}, {status:409})
+      }
+      return response
+    }
+  }` })
+  await page.cdp('Page.navigate', { url: base + '/' })
+  await page.until("document.querySelector('#chat-title')?.textContent === 'B-1'")
+  const pick = name => page.click('#card-list li[data-id="' + cards[name].id + '"]')
+  const ready = name => page.until("document.querySelector('#chat-title')?.textContent === " + JSON.stringify(name))
+  async function delay(url, action, fail = false) {
+    await page.evaluate('window.releaseOld = null; window.failOld = ' + fail + '; window.holdPath = ' + JSON.stringify(url))
+    await action()
+    await page.until('!!window.releaseOld')
+    assert.ok(await page.evaluate('window.oldClick = window.lastClick; !!window.oldClick?.then'))
+    return () => page.evaluate('window.releaseOld(); window.oldClick')
+  }
+  async function check(name, i = 1) {
+    const state = await page.evaluate(`[
+      document.querySelector('#card-list .active .item-name')?.textContent,
+      document.querySelector('#chat-title')?.textContent,
+      document.querySelector('#chat-list .active .item-title')?.textContent,
+      document.querySelector('#transcript').textContent.includes('hello-${name}')
+    ]`)
+    assert.deepEqual(state, [name, name + '-' + i, name + '-' + i, true])
+  }
+  return { page, pick, ready, delay, check, cards }
+}
+
+const detail = id => '/api/chats/' + id + '?frameInfo=1'
+test('the last card wins even if an earlier chat detail arrives last', { skip: !browserPath() }, async t => {
+  const { pick, ready, delay, check, cards } = await setup(t)
+  const finish = await delay(detail(cards.A10.chats[1]), () => pick('A10'))
+  await pick('A2')
+  await ready('A2-1')
+  await finish()
+  await check('A2')
+})
+
+test('stale lists, card details, rules and failed reads cannot replace a newer selection', { skip: !browserPath() }, async t => {
+  const { page, pick, ready, delay, check, cards } = await setup(t)
+  const { id, chats } = cards.A10
+  for (const path of ['/api/chats?cardId=' + id, '/api/cards/' + id, '/api/cards/' + id + '/game', detail(chats[1])]) {
+    const finish = await delay(path, () => pick('A10'), path === detail(chats[1]))
+    await check('B')
+    await pick('A2')
+    await ready('A2-1')
+    await finish()
+    await check('A2')
+    assert.equal(await page.evaluate("document.body.textContent.includes('stale-navigation-error')"), false)
+    await pick('B')
+    await ready('B-1')
+  }
+})
+
+test('same card, two chats; A → B → A; an empty card has no previous transcript', { skip: !browserPath() }, async t => {
+  const { page, pick, ready, delay, check, cards } = await setup(t)
+  const byTitle = name => page.clickWhen("[...document.querySelectorAll('#chat-list .item-title')].find(n => n.textContent === '" + name + "')")
+  const oldChat = await delay(detail(cards.B.chats[0]), () => byTitle('B-0'))
+  await byTitle('B-1')
+  await page.evaluate('window.lastClick')
+  await oldChat()
+  await check('B')
+  const first = await delay(detail(cards.A10.chats[1]), () => pick('A10'))
+  await pick('A2')
+  await ready('A2-1')
+  await pick('A10')
+  await ready('A10-1')
+  await byTitle('A10-0')
+  await ready('A10-0')
+  await first()
+  await check('A10', 0)
+  const later = await delay(detail(cards.A2.chats[1]), () => pick('A2'))
+  await pick('Empty')
+  await page.click('#start-dialog[open] [value=no]')
+  await later()
+  assert.equal(await page.evaluate("document.querySelector('#card-list .active .item-name').textContent"), 'Empty')
+  assert.equal(await page.evaluate("document.querySelector('#transcript').textContent.includes('hello-')"), false)
+  assert.equal(await page.evaluate("document.querySelectorAll('#chat-list .active').length"), 0)
+})
+
+test('a failed current read keeps the previous chat together and offers a retry', { skip: !browserPath() }, async t => {
+  const { page, pick, ready, delay, check, cards } = await setup(t)
+  const fail = await delay(detail(cards.A10.chats[1]), () => pick('A10'), true)
+  await fail()
+  await check('B')
+  await page.clickWhen("[...document.querySelectorAll('.toast-link')].find(n => n.textContent === '重试')")
+  await ready('A10-1')
+  await check('A10')
+})
+
+test('pending navigation preserves the draft, then only the committed chat receives the turn', { skip: !browserPath() }, async t => {
+  const { page, pick, ready, delay, check, cards } = await setup(t)
+  const target = cards.A2.chats[1]
+  await page.evaluate(`{
+    const request = window.fetch
+    window.turns = []
+    window.fetch = async (url, options) => {
+      if (url.endsWith('/turn')) {
+        turns.push([url, JSON.parse(options.body)])
+        return new Response('data: {"type":"error","status":409,"message":"mock"}\\n\\n', {headers:{'content-type':'text/event-stream'}})
+      }
+      return request(url, options)
+    }
+    document.querySelector('#input').value = 'draft'
+  }`)
+  const finish = await delay(detail(target), () => pick('A2'))
+  const submit = () => page.evaluate("document.querySelector('#composer').requestSubmit()")
+  await submit()
+  assert.deepEqual(await page.evaluate("[document.querySelector('#send').disabled, document.querySelector('#transcript').inert, turns.length, document.querySelector('#input').value]"), [true, true, 0, 'draft'])
+  await finish()
+  await ready('A2-1')
+  await check('A2')
+  assert.deepEqual(await page.evaluate("[document.querySelector('#send').disabled, document.querySelector('#transcript').inert, document.querySelector('#input').value]"), [false, false, 'draft'])
+  const tip = await page.evaluate(`fetch('/api/chats/${target}').then(r => r.json()).then(chat => chat.replyTip ?? chat.path.at(-1).id)`)
+  await submit()
+  await page.until('turns.length')
+  const turns = await page.evaluate('turns')
+  assert.equal(turns.length, 1)
+  assert.equal(turns[0][0], '/api/chats/' + target + '/turn')
+  assert.equal(turns[0][1].parentId, tip)
+  assert.equal(turns[0][1].input, 'draft')
+})
+
+test('phone drawer: a late sync cannot navigate or close the drawer the reader reopened', { skip: !browserPath() }, async t => {
+  const { page, pick, ready, delay, check } = await setup(t, { paired: true })
+  await page.resize(375, 800)
+  await page.until("getComputedStyle(document.querySelector('#left')).position === 'fixed'")
+  const drawer = "document.querySelector('.app').classList.contains('show-left')"
+  await page.click('#toggle-left')
+  await page.until(drawer)
+  const finish = await delay('/api/sync/chat-opened', () => pick('A10'))
+  await pick('A2')
+  await ready('A2-1')
+  assert.equal(await page.evaluate(drawer), false)
+  await page.click('#toggle-left')
+  await finish()
+  await check('A2')
+  assert.equal(await page.evaluate(drawer), true)
+})
+
+test('deleting the requested chat while its response waits does not bring it back', { skip: !browserPath() }, async t => {
+  const { page, delay, check, cards } = await setup(t)
+  const finish = await delay(detail(cards.B.chats[0]), () => page.click('#chat-list li:last-child .item-title'))
+  await page.evaluate('window.confirm = () => true')
+  await page.click('#chat-list li:last-child button:last-child')
+  await page.until("document.querySelectorAll('#chat-list li').length === 1")
+  await finish()
+  await check('B')
+  assert.equal(await page.evaluate("document.querySelector('#send').disabled"), false)
+})
+
+test('a stream can finish in the background without switching the visible chat back', { skip: !browserPath() }, async t => {
+  const { page, pick, ready, check, cards } = await setup(t)
+  await page.evaluate(`{
+    const request = window.fetch
+    window.fetch = async (url, options) => {
+      if (!url.endsWith('/turn')) return request(url, options)
+      const chat = await (await request('/api/chats/${cards.B.chats[1]}')).json()
+      const body = new ReadableStream({
+        start(controller) {
+          const frame = event => controller.enqueue(new TextEncoder().encode('data: ' + JSON.stringify(event) + '\\n\\n'))
+          frame({type:'start'})
+          window.finishStream = () => {
+            frame({type:'delta',text:'old-chat-only'})
+            frame({type:'done',chat,nodeId:chat.path.at(-1).id})
+            controller.close()
+          }
+        }
+      })
+      return new Response(body,{headers:{'content-type':'text/event-stream'}})
+    }
+    document.querySelector('#input').value = 'test'
+    document.querySelector('#composer').requestSubmit()
+  }`)
+  await page.until("!!window.finishStream && !!document.querySelector('#chat-list .busy-dot')")
+  await pick('A2')
+  await ready('A2-1')
+  await page.evaluate('window.finishStream()')
+  await page.until("!document.querySelector('#transcript').textContent.includes('old-chat-only')")
+  await check('A2')
+  await pick('B')
+  await ready('B-1')
+  await page.until("!document.querySelector('#chat-list .busy-dot')")
+  await check('B')
+})
+
+test('the target row is pending until its navigation commits, fails or is replaced; active moves only on commit', { skip: !browserPath() }, async t => {
+  const { page, pick, ready, delay, check, cards } = await setup(t)
+  const byTitle = name => page.clickWhen("[...document.querySelectorAll('#chat-list .item-title')].find(n => n.textContent === '" + name + "')")
+  const marks = () => page.evaluate("[...document.querySelectorAll('#card-list li.pending .item-name, #chat-list li.pending .item-title')].map(n => n.textContent)")
+  const look = () => page.evaluate(`(() => {
+    const row = document.querySelector('#card-list li.pending')
+    return [getComputedStyle(row, '::after').animationName, getComputedStyle(row, '::after').width, document.querySelector('#transcript').getAttribute('aria-busy')]
+  })()`)
+  await delay(detail(cards.A10.chats[1]), () => pick('A10'))
+  assert.deepEqual(await marks(), ['A10'])
+  await check('B')
+  assert.deepEqual(await look(), ['pulse', '2px', 'true'])
+  await page.until("getComputedStyle(document.querySelector('#transcript')).opacity === '0.6'", 5000)
+  await page.media([{ name: 'prefers-reduced-motion', value: 'reduce' }])
+  assert.deepEqual(await look(), ['none', '2px', 'true'])
+  await page.media([])
+  // The list is drawn again while the target loads.
+  await page.evaluate(`for (const value of ['A', '']) {
+    const input = document.querySelector('.card-search-row input')
+    input.value = value
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+  }`)
+  assert.deepEqual(await marks(), ['A10'])
+  await page.evaluate('window.firstRelease = window.releaseOld')
+  const second = await delay(detail(cards.A2.chats[1]), () => pick('A2'))
+  assert.deepEqual(await marks(), ['A2'])
+  await check('B')
+  await page.evaluate('window.firstRelease()')
+  assert.deepEqual(await marks(), ['A2'])
+  await second()
+  await ready('A2-1')
+  await check('A2')
+  assert.deepEqual(await marks(), [])
+  assert.deepEqual(await page.evaluate("[document.querySelector('#transcript').getAttribute('aria-busy'), getComputedStyle(document.querySelector('#transcript')).opacity]"), ['false', '1'])
+
+  const chat = await delay(detail(cards.A2.chats[0]), () => byTitle('A2-0'))
+  assert.deepEqual(await marks(), ['A2-0'])
+  await check('A2')
+  await chat()
+  await ready('A2-0')
+  await check('A2', 0)
+  assert.deepEqual(await marks(), [])
+
+  const fail = await delay(detail(cards.B.chats[1]), () => pick('B'), true)
+  assert.deepEqual(await marks(), ['B'])
+  await fail()
+  await check('A2', 0)
+  assert.deepEqual(await marks(), [])
+})
+
+test('a chat asked for by id that the card no longer has opens the card’s latest chat instead', { skip: !browserPath() }, async t => {
+  const { page, pick, ready, delay, check, cards } = await setup(t)
+  const retry = "[...document.querySelectorAll('#toast:not([hidden]) .toast-link')].find(n => n.textContent === '重试')"
+  const fail = await delay(detail(cards.B.chats[0]), () => page.clickWhen("[...document.querySelectorAll('#chat-list .item-title')].find(n => n.textContent === 'B-0')"), true)
+  await fail()
+  await page.until('!!' + retry)
+  await pick('A2')
+  await ready('A2-1')
+  assert.equal(await page.evaluate(`fetch('/api/chats/${cards.B.chats[0]}', { method: 'DELETE', headers: { 'x-agent-tavern': '1' } }).then(r => r.ok)`), true)
+  // The retry still names the deleted chat.
+  await page.clickWhen(retry)
+  await ready('B-1')
+  await check('B')
+  assert.equal(await page.evaluate("document.querySelector('#toast').hidden"), true)
+  assert.equal(await page.evaluate("document.querySelectorAll('#chat-list li').length"), 1)
+})
+
+test('a card deleted elsewhere takes its own open chat with it; another card’s deletion leaves the open chat alone', { skip: !browserPath() }, async t => {
+  const { page, check, cards } = await setup(t)
+  const remove = name => page.evaluate(`fetch('/api/cards/${cards[name].id}', { method: 'DELETE', headers: { 'x-agent-tavern': '1' } }).then(r => r.ok)`)
+  const listed = name => `!!document.querySelector('#card-list li[data-id="${cards[name].id}"]')`
+  assert.equal(await remove('A2'), true)
+  await page.until('!' + listed('A2'), 10000)
+  await check('B')
+  assert.equal(await remove('B'), true)
+  await page.until('!' + listed('B'), 10000)
+  await page.until("!document.querySelector('#transcript').textContent.includes('hello-B')", 10000)
+  assert.deepEqual(await page.evaluate("[document.querySelectorAll('#card-list .active').length, document.querySelectorAll('#chat-list .active').length, document.querySelector('#new-chat').disabled]"), [0, 0, true])
+})

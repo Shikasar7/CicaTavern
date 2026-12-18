@@ -26,7 +26,7 @@ test('the request shows the layout and the variables; the format says how to wri
   assert.match(content, /<status_bar>\{"title":"小雨","theme":"editorial"/)
   assert.match(content, /<variables>\n开局时的变量：\n好感: 10\n体力: 50\n<\/variables>/)
   assert.match(request.system, /<status_bar>\{"title": "标题，可空"/)
-  assert.match(request.system, /theme 可选：plain、editorial、meadow、sigil、daybreak、aquarelle、cobalt、afterschool、lineart、signal、mercury、redink、kaleido/)
+  assert.match(request.system, /theme 可选：plain、editorial、meadow、sigil、daybreak、aquarelle、cobalt、afterschool、lineart、signal、mercury、redink、kaleido、seasons/)
   assert.doesNotMatch(request.system, /检查这张卡 → 调整状态栏/, 'no longer sent elsewhere for new variables')
   // Kept to the bar.
   const aimed = editRequest(card, { text: '换个配色', target: STATUS_TARGET }).request.messages[0].content

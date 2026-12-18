@@ -6,6 +6,7 @@
 import { helperScriptsOf } from './schema.mjs'
 import { cleanHelperList, helperSummary } from './helper-scripts.mjs'
 import { cleanEntry } from '../web/shared/frame-permissions.js'
+import { cleanPresetUses } from './presets.mjs'
 
 // A preset's scripts at most, all together (a big preset's seven came to 1.2 MB).
 const MAX_SCRIPTS_CHARS = 8_000_000
@@ -110,8 +111,9 @@ export function thPreset(preset) {
       top_a: 0,
       seed: -1,
       squash_system_messages: false,
-      reasoning_effort: 'auto',
-      request_thoughts: false,
+      // The preset's own 努力程度 and 显示思考 ask (its reasoning_effort / show_thoughts, presets.mjs), not the settings'.
+      reasoning_effort: preset?.effort || 'auto',
+      request_thoughts: preset?.showThoughts === true,
       request_images: false,
       enable_function_calling: false,
       enable_web_search: false,
@@ -123,6 +125,8 @@ export function thPreset(preset) {
     prompts: (preset?.prompts ?? []).map(thPrompt),
     prompts_unused: [],
     extensions: {},
+    // 预设条目的用途 (plans/57): read only here; changed in the preset's window.
+    ...(preset?.uses ? { uses: structuredClone(preset.uses) } : {}),
   }
 }
 
@@ -186,5 +190,11 @@ export function applyThPreset(preset, th) {
     preset.params = params
   }
   if (preset.quick) preset.quick = preset.quick.filter(id => preset.prompts.some(p => p.id === id))
+  // An entry a script took away goes from what it was used for (plans/57).
+  if (preset.uses) {
+    const uses = cleanPresetUses(preset.uses, preset.prompts)
+    if (uses) preset.uses = uses
+    else delete preset.uses
+  }
   return JSON.stringify([preset.prompts, preset.params]) !== before
 }

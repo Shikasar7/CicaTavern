@@ -34,7 +34,7 @@ async function host(t, routes) {
   return `http://127.0.0.1:${server.address().port}`
 }
 
-/** Logged in as `cicala` at a backend with no 投稿 (they were handed in as files), an empty official source. */
+/** Logged in as `tester` at a backend with no 投稿 (they were handed in as files), an empty official source. */
 async function world(t) {
   const files = buildSource({ items: [], privateKeyPem: OFFICIAL_KEYS.privateKeyPem })
   const source = http.createServer((req, res) => {
@@ -44,7 +44,7 @@ async function world(t) {
   })
   await new Promise(resolve => source.listen(0, '127.0.0.1', resolve))
   t.after(() => { source.closeAllConnections?.(); source.close() })
-  const identity = { uid: 'u1', handle: 'cicala', name: 'Cicala', avatar: null, role: 'user', since: '2026-12-05', about: '', keys: [] }
+  const identity = { uid: 'u1', handle: 'tester', name: 'Tester', avatar: null, role: 'user', since: '2026-12-05', about: '', keys: [] }
   const backend = await host(t, {
     'GET /v1/stats': () => ({ at: '2026-12-10', items: {} }),
     'GET /v1/me': () => ({ identity, notices: 0 }),
@@ -73,7 +73,7 @@ async function world(t) {
   const importCard = async (name, file = 'x.png') => (await call('/api/cards/import', { method: 'POST', body: { filename: file, data: cardPng(name).toString('base64') } })).body
   // 只导出文件, with a thumbnail: the record, its form and its pictures kept here.
   const exported = async (localId, info = INFO) => {
-    const made = await call('/api/workshop/publish/export', { method: 'POST', body: { type: 'card', localId, info, thumb: THUMB, pledge: { ownWork: true }, handle: 'cicala' } })
+    const made = await call('/api/workshop/publish/export', { method: 'POST', body: { type: 'card', localId, info, thumb: THUMB, pledge: { ownWork: true }, handle: 'tester' } })
     assert.equal(made.status, 200, JSON.stringify(made.body))
   }
   const prepare = async (localId, type = 'card') => (await call('/api/workshop/publish/prepare', { method: 'POST', body: { type, localId } })).body
@@ -86,35 +86,35 @@ test('a card deleted and imported again: its record is an orphan, offered to the
   const { call, importCard, exported, prepare, relink, mine } = await world(t)
   const old = await importCard('星纹录')
   await exported(old.id)
-  assert.equal((await mine())['cicala.frank'].missing, false)
+  assert.equal((await mine())['tester.frank'].missing, false)
   await call(`/api/cards/${old.id}`, { method: 'DELETE' })
-  assert.equal((await mine())['cicala.frank'].missing, true, '我的发布 knows its card is gone')
+  assert.equal((await mine())['tester.frank'].missing, true, '我的发布 knows its card is gone')
 
   const again = await importCard('星纹录', 'frank.png')
   assert.notEqual(again.id, old.id)
   let prep = await prepare(again.id)
   assert.equal(prep.before, null)
   assert.equal(prep.nextVersion, '1.0.0')
-  assert.deepEqual(prep.relink, [{ itemId: 'cicala.frank', name: '星纹录', version: '1.5.1' }])
-  assert.deepEqual(prep.others, [{ itemId: 'cicala.frank', name: '星纹录', version: '1.5.1', orphan: true, owner: null }])
+  assert.deepEqual(prep.relink, [{ itemId: 'tester.frank', name: '星纹录', version: '1.5.1' }])
+  assert.deepEqual(prep.others, [{ itemId: 'tester.frank', name: '星纹录', version: '1.5.1', orphan: true, owner: null }])
 
   // Publishing over the id without 接上 is refused (it would have taken the record silently).
-  const over = await call('/api/workshop/publish/export', { method: 'POST', body: { type: 'card', localId: again.id, info: { ...INFO, version: '1.0.0' }, pledge: { ownWork: true }, handle: 'cicala' } })
+  const over = await call('/api/workshop/publish/export', { method: 'POST', body: { type: 'card', localId: again.id, info: { ...INFO, version: '1.0.0' }, pledge: { ownWork: true }, handle: 'tester' } })
   assert.equal(over.status, 409)
   assert.match(over.body.error, /已经发布过「星纹录」/)
 
-  const linked = await relink(again.id, 'cicala.frank')
+  const linked = await relink(again.id, 'tester.frank')
   assert.equal(linked.status, 200, JSON.stringify(linked.body))
   prep = await prepare(again.id)
-  assert.equal(prep.before.itemId, 'cicala.frank')
+  assert.equal(prep.before.itemId, 'tester.frank')
   assert.equal(prep.before.info.summary, '魔纹与契约。')
   assert.equal(prep.nextVersion, '1.5.2')
   assert.equal(prep.lastPictures.thumb, THUMB)
   assert.deepEqual(prep.relink, [])
-  assert.equal((await mine())['cicala.frank'].missing, false)
+  assert.equal((await mine())['tester.frank'].missing, false)
   // And it publishes as that: the same id, the next version.
   await exported(again.id, { ...INFO, version: '1.5.2' })
-  assert.equal((await mine())['cicala.frank'].version, '1.5.2')
+  assert.equal((await mine())['tester.frank'].version, '1.5.2')
 })
 
 test('接上 only takes an orphan of the same type onto an item with no record of its own; a record whose card is still here moves only when asked (move)', async t => {
@@ -125,30 +125,30 @@ test('接上 only takes an orphan of the same type onto an item with no record o
   // Not an orphan: listed with whose it is, not offered; taken only with move.
   let prep = await prepare(b.id)
   assert.deepEqual(prep.relink, [])
-  assert.deepEqual(prep.others, [{ itemId: 'cicala.yanhuiguan', name: '雁回关', version: '1.0.0', orphan: false, owner: '雁回关' }])
-  const taken = await relink(b.id, 'cicala.yanhuiguan')
+  assert.deepEqual(prep.others, [{ itemId: 'tester.yanhuiguan', name: '雁回关', version: '1.0.0', orphan: false, owner: '雁回关' }])
+  const taken = await relink(b.id, 'tester.yanhuiguan')
   assert.equal(taken.status, 409)
   assert.match(taken.body.error, /原来的东西还在/)
-  assert.equal((await mine())['cicala.yanhuiguan'].localId, a.id, 'not taken')
+  assert.equal((await mine())['tester.yanhuiguan'].localId, a.id, 'not taken')
   // Another type: never.
   const set = (await call('/api/regex/sets', { method: 'POST', body: { name: '雁回关', scripts: [] } })).body
-  const wrongType = await call('/api/workshop/publish/relink', { method: 'POST', body: { type: 'regex', localId: set.id, itemId: 'cicala.yanhuiguan' } })
+  const wrongType = await call('/api/workshop/publish/relink', { method: 'POST', body: { type: 'regex', localId: set.id, itemId: 'tester.yanhuiguan' } })
   assert.equal(wrongType.status, 400)
   const setPrep = await prepare(set.id, 'regex')
   assert.deepEqual([setPrep.others, setPrep.relink], [[], []], 'a card\'s record is not offered to a 正则集')
   // An item with a record of its own takes no other.
   await exported(b.id, { ...INFO, slug: 'night', name: '夜宴', version: '1.0.0' })
   await call(`/api/cards/${a.id}`, { method: 'DELETE' })
-  const hasOwn = await relink(b.id, 'cicala.yanhuiguan')
+  const hasOwn = await relink(b.id, 'tester.yanhuiguan')
   assert.equal(hasOwn.status, 409)
   assert.match(hasOwn.body.error, /已经有自己的发布记录/)
   // Moved when asked: a card still here gives its record up.
   const c = await importCard('别的卡')
   const d = await importCard('又一张')
   await exported(c.id, { ...INFO, slug: 'other', name: '别的卡', version: '2.0.0' })
-  const moved = await relink(d.id, 'cicala.other', { move: true })
+  const moved = await relink(d.id, 'tester.other', { move: true })
   assert.equal(moved.status, 200, JSON.stringify(moved.body))
-  assert.equal((await mine())['cicala.other'].localId, d.id)
+  assert.equal((await mine())['tester.other'].localId, d.id)
   assert.equal((await prepare(c.id)).before, null, 'the card it was on is a new work now')
   assert.equal((await prepare(d.id)).nextVersion, '2.0.1')
 })
@@ -159,15 +159,15 @@ test('which orphans are asked about: those named as the item; else the only one;
   await exported(first.id, { ...INFO, slug: 'old', name: '旧名字', version: '1.0.0' })
   await call(`/api/cards/${first.id}`, { method: 'DELETE' })
   const renamed = await importCard('新名字')
-  assert.deepEqual((await prepare(renamed.id)).relink.map(one => one.itemId), ['cicala.old'], 'the only orphan, by another name')
+  assert.deepEqual((await prepare(renamed.id)).relink.map(one => one.itemId), ['tester.old'], 'the only orphan, by another name')
   const second = await importCard('另一个')
   await exported(second.id, { ...INFO, slug: 'another', name: '另一个', version: '1.0.0' })
   await call(`/api/cards/${second.id}`, { method: 'DELETE' })
   const prep = await prepare(renamed.id)
   assert.deepEqual(prep.relink, [], 'two orphans, neither named so')
-  assert.deepEqual(prep.others.map(one => [one.itemId, one.orphan]).sort(), [['cicala.another', true], ['cicala.old', true]])
+  assert.deepEqual(prep.others.map(one => [one.itemId, one.orphan]).sort(), [['tester.another', true], ['tester.old', true]])
   const named = await importCard('另一个')
-  assert.deepEqual((await prepare(named.id)).relink.map(one => one.itemId), ['cicala.another'], 'the one named as it is')
+  assert.deepEqual((await prepare(named.id)).relink.map(one => one.itemId), ['tester.another'], 'the one named as it is')
 })
 
 /** The app in a browser; what is on screen on a failure. */
@@ -211,7 +211,7 @@ test('the 发布 page of a card imported again asks at the top whether it is the
 
   await openPublish()
   const asked = await b.page.once("document.querySelector('dialog.ws-publish[open] .ws-relink')", "(box => ({ first: box === box.parentElement.firstElementChild, question: box.querySelector('.ws-relink-q').textContent, buttons: [...box.querySelectorAll('button')].map(one => one.textContent) }))(document.querySelector('dialog.ws-publish[open] .ws-relink'))")
-  assert.deepEqual(asked, { first: true, question: '这是不是已发布的「星纹录」（cicala.frank 1.5.1）的新版本？', buttons: ['是，接着发新版本', '不是，当新作品'] })
+  assert.deepEqual(asked, { first: true, question: '这是不是投过的「星纹录」（tester.frank 1.5.1）的新版本？', buttons: ['是，接着发新版本', '不是，当新作品'] })
 
   // 不是: gone; a new work at 1.0.0. The 条目名 typed as the published one's asks again, under the field.
   await b.clickText('dialog.ws-publish[open] .ws-relink', '不是，当新作品')
@@ -220,15 +220,17 @@ test('the 发布 page of a card imported again asks at the top whether it is the
   assert.equal((await b.form())['版本'].value, '1.0.0')
   await b.page.evaluate(`(() => { const input = [...document.querySelectorAll('.ws-publish .ws-field')].find(one => one.querySelector('span').textContent === '条目名').querySelector('input'); input.value = 'frank'; input.dispatchEvent(new Event('input', { bubbles: true })) })()`)
   const note = await b.page.once("document.querySelector('dialog.ws-publish[open] .ws-slug-taken')", "document.querySelector('dialog.ws-publish[open] .ws-slug-taken').textContent")
-  assert.match(note, /这个编号是已发布的「星纹录」（cicala\.frank 1\.5\.1）的.*是，接着发新版本/)
+  assert.match(note, /这个编号是投过的「星纹录」（tester\.frank 1\.5\.1）的.*是，接着发新版本/)
   assert.equal((await call('/api/workshop/published?remote=0')).body.local[0].localId, old.id, 'nothing changed yet')
 
   // Opened again, 是 at the top: the page opens again as the next version.
   await openPublish()
   await b.clickText('dialog.ws-publish[open] .ws-relink', '是，接着发新版本')
-  await b.until("[...document.querySelectorAll('dialog.ws-publish[open] p')].some(p => p.textContent === '这张以前发布过（cicala.frank 1.5.1），这次是新版本。')")
+  await b.until("document.querySelector('dialog.ws-publish[open] .ws-update-versions')?.textContent === '上一版 1.5.1→这次1.5.2'")
   assert.equal(await b.page.evaluate("Boolean(document.querySelector('dialog.ws-publish[open] .ws-relink'))"), false)
-  await b.next('填信息')
+  // All of the last 信息 is there: 发布更新, one page, its 改一改… to the steps.
+  await b.clickWhen("document.querySelector('dialog.ws-publish[open] .ws-update-edit')")
+  await b.until(b.stepIs('填信息'))
   const form = await b.form()
   assert.deepEqual(form['条目名'], { value: 'frank', disabled: true })
   assert.equal(form['版本'].value, '1.5.2')
@@ -248,16 +250,16 @@ test('我的发布: a published card no longer here says 原来的卡不在了 w
   const b = await browser(t, root)
   await b.clickWhen("document.querySelector('#workshop-open')")
   await b.clickWhen("document.querySelector('.workshop-dialog[open] .ws-tabs [data-tab=mine]')")
-  const row = "[...document.querySelectorAll('.workshop-dialog[open] .ws-submissions li')].find(li => li.textContent.includes('cicala.frank'))"
+  const row = "[...document.querySelectorAll('.workshop-dialog[open] .ws-submissions li')].find(li => li.textContent.includes('tester.frank'))"
   const seen = await b.page.once(`!document.querySelector('.workshop-dialog[open] .ws-submissions .ws-loading') && ${row}?.querySelector('.ws-gone')`, `(li => ({ gone: li.querySelector('.ws-gone').textContent, buttons: [...li.querySelectorAll('button')].map(one => one.textContent) }))(${row})`)
-  assert.deepEqual(seen, { gone: '原来的卡不在了', buttons: ['选一个接着发…'] })
+  assert.deepEqual(seen, { gone: '原来的卡不在了', buttons: ['选一个接着发…', '选文件更新…'] })
 
   await b.clickWhen(`${row}?.querySelector('.ws-relink-pick')`)
   const offered = await b.page.once("document.querySelector('dialog.ws-relink-dialog[open] li')", "[...document.querySelectorAll('dialog.ws-relink-dialog[open] li')].map(li => li.textContent)")
   assert.deepEqual(offered, ['星纹 重制接着发这个'])
   await b.clickText('dialog.ws-relink-dialog[open]', '接着发这个')
   await b.until("!document.querySelector('dialog.ws-relink-dialog[open]')")
-  await b.until("[...document.querySelectorAll('dialog.ws-publish[open] p')].some(p => p.textContent === '这张以前发布过（cicala.frank 1.5.1），这次是新版本。')")
+  await b.until("document.querySelector('dialog.ws-publish[open] .ws-update-versions')?.textContent === '上一版 1.5.1→这次1.5.2'")
   assert.equal((await call('/api/workshop/published?remote=0')).body.local[0].localId, again.id)
   // Behind it, the row is an ordinary one again.
   await b.until(`${row} && !${row}.querySelector('.ws-gone') && [...${row}.querySelectorAll('button')].some(one => one.textContent === '发布新版本')`)

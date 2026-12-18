@@ -280,7 +280,8 @@ export const VN_FIELDS = [
 ]
 
 /** A built-in preset's fields: the visual novel one's, else the basic one's. */
-export const fieldsOf = id => (id === 'vn' ? VN_FIELDS : BASIC_FIELDS)
+// By the preset's id, a 预设快照's too (`vn-…` shows the visual novel preset's options: web/shared/basic.js builtinBase).
+export const fieldsOf = id => (id === 'vn' || /^vn-/.test(String(id ?? '')) ? VN_FIELDS : BASIC_FIELDS)
 
 // A built-in preset's own paragraphs that no option names (server/basic.mjs basicParts, narratorParts).
 const OWN_SLOT = {

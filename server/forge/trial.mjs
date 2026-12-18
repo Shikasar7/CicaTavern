@@ -117,6 +117,7 @@ export function playerLine(text) {
 export function roundChecks({ text, shown, node }, needs) {
   const problems = []
   const add = (kind, what, extra = {}) => problems.push({ kind, what, ...extra })
+  if (node.globalWriteFailed) add('storage', msg`回复已保存，但全局变量未保存`)
   if (!text.trim()) add('empty', msg`回复是空的`)
   if (waitsForRest(node.api?.truncated) && node.api.truncated !== 'paused') add('cut', msg`上游没写完就停了（停止原因：${node.api.stop ?? '—'}）`)
   else if (node.api?.truncated) add('cut', msg`回复写到输出上限被截断了`)

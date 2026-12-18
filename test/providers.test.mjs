@@ -7,12 +7,13 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { normalizeCard } from '../server/cards.mjs'
 import { activePath, chatView, createChat, restoreFolded, rollbackTo } from '../server/chats.mjs'
-import { createEngine, turnMessages, withLead } from '../server/engine.mjs'
+import { createEngine, joinTurn, systemRefused, turnMessages, turnRequest, turnSent, turnShown, withLead, withPrefill } from '../server/engine.mjs'
 import { testSubscription } from './support/subscription.mjs'
 import { editPreset, normalizePreset } from '../server/presets.mjs'
 import { END_GRACE_MS, chatReasoning, complete, draftProvider, exportProviders, googleRequest, importProviders, isGoogle, listRemoteModelDetails, listRemoteModels, normalizeProvider, providerChoices, providerError, publicProvider, reasoningFields, retryWait, thinkingOff } from '../server/providers.mjs'
 import { createStore } from '../server/store.mjs'
 import { cleanScripts } from '../server/regex.mjs'
+import { geminiBody } from '../server/provider-protocols/google-generative.mjs'
 
 const CARD = {
   spec: 'chara_card_v2',
@@ -81,14 +82,18 @@ async function fakeProvider(t) {
     const lastUser = JSON.stringify((json.messages ?? json.input).at(-1))
     // 「标签写错」: a state block closed with MVU's tag, as some models write it.
     // flags.lead: what the reply starts with (thinking after a 预填 that opened its tag).
-    const text = (flags.lead ?? '') + (lastUser.includes('暂停扮演') ? flags.summaryText || SUMMARY : lastUser.includes('标签写错') ? `第 ${++count} 次回复${CROSSED}` : `第 ${++count} 次回复<hide>变量${count}</hide>`)
+    const written = (flags.lead ?? '') + (lastUser.includes('暂停扮演') ? flags.summaryText || SUMMARY : lastUser.includes('标签写错') ? `第 ${++count} 次回复${CROSSED}` : `第 ${++count} 次回复<hide>变量${count}</hide>`)
+    // tailOnce: that many replies more stop in the middle of a sentence (a plugin's 断流补救 takes them).
+    const text = flags.tailOnce > 0 && flags.tailOnce-- ? `${written}她推开门，` : written
     const half = Math.ceil(text.length / 2)
+    // cutOnce: that many replies more end at the output limit (自动续写 asks on).
+    const cut = flags.cutOnce > 0 && flags.cutOnce--
     res.writeHead(200, { 'content-type': 'text/event-stream' })
     const send = (data, event) => res.write(`${event ? `event: ${event}\n` : ''}data: ${typeof data === 'string' ? data : JSON.stringify(data)}\n\n`)
     if (req.url === '/v1/chat/completions') {
       send({ model: json.model, choices: [{ delta: { role: 'assistant', reasoning_content: '想一想' } }] })
       send({ model: json.model, choices: [{ delta: { content: text.slice(0, half) } }] })
-      send({ model: json.model, choices: [{ delta: { content: text.slice(half) }, finish_reason: 'stop' }] })
+      send({ model: json.model, choices: [{ delta: { content: text.slice(half) }, finish_reason: cut ? 'length' : 'stop' }] })
       send({ model: json.model, choices: [], usage: { prompt_tokens: flags.promptTokens, completion_tokens: 7, prompt_tokens_details: { cached_tokens: 60 } } })
       send('[DONE]')
     } else if (req.url === '/v1/responses') {
@@ -113,7 +118,7 @@ async function fakeProvider(t) {
       }
       send({ type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: text.slice(0, half) } }, 'content_block_delta')
       send({ type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: text.slice(half) } }, 'content_block_delta')
-      send({ type: 'message_delta', delta: { stop_reason: flags.stopReason }, usage: { ...(flags.lateUsage ? counts : {}), output_tokens: flags.thinking ? 1000 : 11 } }, 'message_delta')
+      send({ type: 'message_delta', delta: { stop_reason: cut ? 'max_tokens' : flags.stopReason }, usage: { ...(flags.lateUsage ? counts : {}), output_tokens: flags.thinking ? 1000 : 11 } }, 'message_delta')
       send({ type: 'message_stop' }, 'message_stop')
     }
     res.end()
@@ -123,7 +128,7 @@ async function fakeProvider(t) {
   return { requests, flags, baseURL: `http://127.0.0.1:${server.address().port}` }
 }
 
-async function setup(t, api, baseSuffix = '/v1') {
+async function setup(t, api, baseSuffix = '/v1', { transport = null } = {}) {
   const fake = await fakeProvider(t)
   const root = await mkdtemp(path.join(tmpdir(), 'tavern-provider-'))
   t.after(() => rm(root, { recursive: true, force: true }))
@@ -139,6 +144,7 @@ async function setup(t, api, baseSuffix = '/v1') {
   await store.saveSettings({ model: `${provider.id}/m1`, subscription: 'off', basic: { cliche: 'off', knowledge: 'off', repetition: 'off' }, basicEdits: { off: ['rules'] } })
   const sdkCalls = []
   const engine = createEngine(store, { proxy: null }, null, {
+    transport,
     subscription: testSubscription(store, root, args => {
       sdkCalls.push(args)
       throw new Error('the SDK must not be called for a provider model')
@@ -175,6 +181,53 @@ test('provider config: validation, kept and cleared keys, nothing secret in the 
   assert.throws(() => normalizeProvider({ ...first, api: 'gemini' }), /接口类型/)
   assert.throws(() => normalizeProvider({ ...first, extraBody: [1] }), /JSON 对象/)
   assert.deepEqual(providerChoices([first]).map(c => c.id), ['deepseek/deepseek-chat', 'deepseek/deepseek-reasoner'])
+})
+
+test('top-p and the penalties: checked when saved, sent in each API type\'s own words, left out when empty or unknown to it', async t => {
+  const asked = []
+  const server = createServer((req, res) => {
+    let raw = ''
+    req.on('data', part => { raw += part })
+    req.on('end', () => {
+      asked.push(JSON.parse(raw))
+      // What comes back does not matter here, only what was sent.
+      res.writeHead(400, { 'content-type': 'application/json' }).end('{"error":{"message":"no"}}')
+    })
+  })
+  await new Promise(done => server.listen(0, '127.0.0.1', done))
+  t.after(() => server.close())
+  const make = (api, more) => normalizeProvider({ name: 'x', api, baseURL: `http://127.0.0.1:${server.address().port}/v1`, apiKey: 'k', models: ['m'], ...more })
+  const sent = async (api, more) => {
+    await assert.rejects(complete(make(api, more), 'm', { messages: [{ role: 'user', content: '你好' }] }))
+    return asked.at(-1)
+  }
+  const all = { temperature: 0.8, topP: 0.9, frequencyPenalty: 0.3, presencePenalty: 0 }
+  const pick = ({ temperature, top_p, frequency_penalty, presence_penalty }) => ({ temperature, top_p, frequency_penalty, presence_penalty })
+
+  assert.deepEqual(pick(await sent('openai-completions', all)), { temperature: 0.8, top_p: 0.9, frequency_penalty: 0.3, presence_penalty: 0 }, '0 is a value, not empty')
+  for (const api of ['anthropic-messages', 'openai-responses']) {
+    const body = await sent(api, all)
+    assert.equal(body.top_p, 0.9, api)
+    assert.ok(!('frequency_penalty' in body) && !('presence_penalty' in body), `${api} has no penalties`)
+  }
+  const gemini = (await sent('google-generative', all)).generationConfig
+  assert.deepEqual([gemini.temperature, gemini.topP, gemini.frequencyPenalty, gemini.presencePenalty], [0.8, 0.9, 0.3, 0])
+
+  const bare = await sent('openai-completions', { topP: '', frequencyPenalty: null })
+  for (const key of ['temperature', 'top_p', 'frequency_penalty', 'presence_penalty']) assert.ok(!(key in bare), key)
+  assert.equal((await sent('openai-completions', { ...all, extraBody: { top_p: 0.5 } })).top_p, 0.5, 'the extra parameters win')
+  // Gemini's own: a generationConfig there wins field by field, the rest set here stays.
+  const merged = (await sent('google-generative', { ...all, extraBody: { generationConfig: { topP: 0.5, candidateCount: 1 } } })).generationConfig
+  assert.deepEqual([merged.temperature, merged.topP, merged.frequencyPenalty, merged.candidateCount], [0.8, 0.5, 0.3, 1])
+  const thinking = geminiBody({ extraBody: { generationConfig: { thinkingConfig: { thinkingLevel: 'low' } } } }, 'gemini-3-pro', { system: '', messages: [{ role: 'user', content: 'x' }], maxTokens: 900, effort: 'high', thoughts: 'full' }).generationConfig
+  assert.deepEqual([thinking.maxOutputTokens, thinking.thinkingConfig], [900, { includeThoughts: true, thinkingLevel: 'low' }])
+  // Blank text (an imported or hand-written provider) is empty too, not 0.
+  const blank = make('openai-completions', { temperature: ' ', topP: '  ', frequencyPenalty: '\t', presencePenalty: ' ' })
+  assert.deepEqual([blank.temperature, blank.topP, blank.frequencyPenalty, blank.presencePenalty], [null, null, null, null])
+
+  assert.throws(() => make('openai-completions', { topP: 1.1 }), /top-p/)
+  assert.throws(() => make('openai-completions', { frequencyPenalty: 'abc' }), /频率惩罚/)
+  assert.throws(() => make('openai-completions', { presencePenalty: -3 }), /存在惩罚/)
 })
 
 test('OpenAI-compatible provider: history rebuilt from the tree, regex-trimmed replies, cached tokens', async t => {
@@ -782,6 +835,61 @@ test('rebuilt history as SillyTavern sends it: preset block on the newest messag
   assert.ok(messages[4].content[0].cache_control, 'the newest message keeps the mark: the next turn reads up to it')
 })
 
+test('同酒馆 on other APIs: the entries after the turn by role (用户 → AI 助手 → 用户), the turn’s own additions ahead of them, shown so', async t => {
+  const { fake, turn, store, chat, engine } = await setup(t, 'openai-completions')
+  // A chain-of-thought preset's shape: its rules, the model's made-up yes, then the ask to think first.
+  const preset = normalizePreset({
+    name: 'P',
+    prompts: [
+      { identifier: 'main', content: '写' },
+      { identifier: 'chatHistory', marker: true },
+      { identifier: 'rule', content: '守规则' },
+      { identifier: 'cot', role: 'user', content: '按步骤思考' },
+      { identifier: 'yes', role: 'assistant', content: '我会照做' },
+      { identifier: 'go', role: 'user', content: '先按规则思考，再写正文' },
+    ],
+  })
+  await store.savePreset(preset)
+  await store.saveSettings({ ...(await store.getSettings()), replyLength: 300 })
+  await store.saveChat({ ...(await store.getChat(chat.id)), presetId: preset.id })
+  await turn('一')
+  await turn('二')
+  const messages = fake.requests.at(-1).body.messages.filter(m => m.role !== 'system')
+  const tailRoles = messages.slice(-3).map(m => m.role)
+  assert.deepEqual(tailRoles, ['user', 'assistant', 'user'])
+  assert.equal(messages.at(-1).content, '先按规则思考，再写正文', 'the preset has the last word')
+  assert.equal(messages.at(-2).content, '我会照做')
+  const turnMessage = messages.at(-3).content
+  assert.match(turnMessage, /<玩家输入>\n二\n<\/玩家输入>/)
+  assert.match(turnMessage, /<回复要求>[\s\S]*<预设指令>\n守规则\n<\/预设指令>\n\n按步骤思考$/, 'the app’s own asks before the entries, the 系统 one in <预设指令>')
+  assert.ok(turnMessage.indexOf('<本轮提醒>') < 0 || turnMessage.indexOf('<本轮提醒>') < turnMessage.indexOf('按步骤思考'))
+  // The turn before: as the history keeps it, none of the entries; one side at a time throughout.
+  assert.doesNotMatch(messages.slice(0, -3).map(m => m.content).join('\n'), /守规则|按步骤思考|我会照做/)
+  messages.forEach((m, i) => i && assert.notEqual(m.role, messages[i - 1].role, `messages ${i - 1} and ${i} are one side`))
+  // Gemini's own API gets the same turns.
+  const gemini = geminiBody({}, 'gemini-x', { system: 's', messages: turnMessages({ provider: { api: 'google-generative' } }, { prompt: '<玩家输入>\n走\n</玩家输入>', presetTail: { messages: [{ role: 'user', content: '按步骤思考' }, { role: 'assistant', content: '我会照做' }, { role: 'user', content: '先想' }] } }) })
+  assert.deepEqual(gemini.contents.map(c => [c.role, c.parts[0].text]), [['user', '<玩家输入>\n走\n</玩家输入>\n\n按步骤思考'], ['model', '我会照做'], ['user', '先想']])
+  // 查看提示词: the turn's message, then each entry as the message it goes as.
+  const tip = activePath(await store.getChat(chat.id)).at(-1)
+  const { prompt } = await engine.previewTurn(chat.id, { parentId: tip.id, input: '三' })
+  // As it goes: the 系统 entry in <预设指令> and the first 用户 one at the end of the turn's message, the rest each a message.
+  assert.match(prompt, /<玩家输入>\n三\n<\/玩家输入>[\s\S]*<预设指令>\n守规则\n<\/预设指令>\n\n按步骤思考\n\n【预设条目 · AI 助手[^】]*】\n我会照做\n\n【预设条目 · 用户[^】]*】\n先按规则思考，再写正文$/)
+  assert.doesNotMatch(prompt, /【预设条目 · (系统|用户)[^】]*】\n(守规则|按步骤思考)/)
+  // The dialog's 最近一轮: the newest turn as it went.
+  const last = await engine.lastTurnShown(chat.id)
+  assert.match(last, /<玩家输入>\n二\n<\/玩家输入>/)
+  assert.match(last, /【预设条目 · AI 助手[^】]*】\n我会照做\n\n【预设条目 · 用户[^】]*】\n先按规则思考，再写正文$/)
+  // As it went, whatever model the chat has now (one off a provider's API shows a turn as written).
+  await store.saveSettings({ ...(await store.getSettings()), model: 'sonnet' })
+  assert.equal(await engine.lastTurnShown(chat.id), last)
+  // A 预填 turned away shows as it went: at the end of the last user message, not a message of its own.
+  const tail = { prompt: '走', presetTail: { messages: [{ role: 'user', content: '先想' }] }, prefill: '<think>' }
+  assert.equal(turnShown(tail, { api: 'openai-completions', system: false, prefill: false }), '走\n\n先想\n\n<think>')
+  assert.match(turnShown(tail, { api: 'openai-completions', system: false, prefill: true }), /^走\n\n先想\n\n【预填[^】]*】\n<think>$/)
+  assert.equal(turnShown(tail, null), '走', 'the subscription: as written')
+  assert.match(turnShown(tail, { api: 'anthropic-messages', system: false, prefill: false }), /^走\n\n【预设条目 · 用户[^】]*】\n先想\n\n【预填：模型不接受[^】]*】\n<think>$/)
+})
+
 test('a preset ending with AI 助手 entries: sent as the reply\'s start (预填); turned away, as text from then on', async t => {
   for (const api of ['openai-completions', 'anthropic-messages']) {
     const { fake, turn, store, chat } = await setup(t, api, api === 'anthropic-messages' ? '' : '/v1')
@@ -830,23 +938,242 @@ test('a preset ending with AI 助手 entries: sent as the reply\'s start (预填
   }
 })
 
-test('同酒馆 on Claude: the after-history entries after the turn, 系统 ones as a system message on Anthropic’s own API', () => {
-  const prepared = { prompt: '<玩家输入>\n走\n</玩家输入>\n\n<预设指令>\n规则\n\n提醒\n</预设指令>', presetTail: { system: '规则', user: '提醒' } }
-  const target = (baseURL, modelId) => ({ provider: { id: 'p', api: 'anthropic-messages', baseURL }, modelId })
+test('同酒馆: the after-history entries after the turn, each with its role, 系统 ones as a system message on Anthropic’s own API', () => {
+  const prompt = '<玩家输入>\n走\n</玩家输入>\n\n<预设指令>\n规则\n\n要求\n\n好的\n\n先想\n</预设指令>\n\n<本轮提醒>守规矩</本轮提醒>'
+  const prepared = { prompt, presetTail: { messages: [{ role: 'system', content: '规则' }, { role: 'user', content: '要求' }, { role: 'assistant', content: '好的' }, { role: 'user', content: '先想' }] } }
+  const turnText = '<玩家输入>\n走\n</玩家输入>\n\n<本轮提醒>守规矩</本轮提醒>'
+  const target = (baseURL, modelId, api = 'anthropic-messages') => ({ provider: { id: 'p', api, baseURL }, modelId })
   const official = turnMessages(target('https://api.anthropic.com/v1', 'claude-haiku-5-5'), prepared)
   assert.deepEqual(official.map(m => [m.role, m.content, Boolean(m.tail)]), [
-    ['user', '<玩家输入>\n走\n</玩家输入>', false],
-    ['user', '<预设指令>\n提醒\n</预设指令>', true],
+    ['user', turnText, false],
     ['system', '规则', true],
+    ['user', '要求', true],
+    ['assistant', '好的', true],
+    ['user', '先想', true],
+  ], 'what the app adds each turn stays in the turn’s message, ahead of the entries: the preset has the last word')
+  // As it is sent: a system message only right after a user one, before an AI 助手 one or at the end (Anthropic's
+  // rule); this one stands before a 用户 entry, so it goes in a user message, joined with that entry.
+  assert.deepEqual(turnSent('anthropic-messages', prepared, { asSystem: true }).map(m => [m.role, m.content, Boolean(m.tail)]), [
+    ['user', turnText, false],
+    ['user', '<预设指令>\n规则\n</预设指令>\n\n要求', true],
+    ['assistant', '好的', true],
+    ['user', '先想', true],
   ])
-  // A relay, a model without mid-conversation system messages, or one that turned it away: all of it in the user message.
+  // A relay, a model without mid-conversation system messages, or one that turned it away: the 系统 ones in a user message.
   for (const sent of [turnMessages(target('https://relay.example/v1', 'claude-haiku-5-5'), prepared), turnMessages(target('https://api.anthropic.com/v1', 'claude-sonnet-5'), prepared), turnMessages(target('https://api.anthropic.com/v1', 'claude-haiku-5-5'), prepared, false)]) {
-    assert.deepEqual(sent.map(m => m.role), ['user', 'user'])
-    assert.equal(sent[1].content, '<预设指令>\n规则\n\n提醒\n</预设指令>')
+    assert.deepEqual(sent.map(m => [m.role, m.content, Boolean(m.tail)]), [
+      ['user', turnText, false],
+      ['user', '<预设指令>\n规则\n</预设指令>\n\n要求', true],
+      ['assistant', '好的', true],
+      ['user', '先想', true],
+    ])
   }
-  // Other protocols: the turn's message as it is, the entries in it.
-  assert.deepEqual(turnMessages({ provider: { api: 'openai-completions' } }, prepared), [{ role: 'user', content: prepared.prompt }])
+  // The other APIs: one message per side in a row, the first user one at the end of the turn's message.
+  for (const api of ['openai-completions', 'openai-responses', 'google-generative']) {
+    assert.deepEqual(turnMessages(target('https://x.example/v1', 'm', api), prepared), [
+      { role: 'user', content: `${turnText}\n\n<预设指令>\n规则\n</预设指令>\n\n要求` },
+      { role: 'assistant', content: '好的' },
+      { role: 'user', content: '先想' },
+    ], api)
+  }
+  // Where it may stand it stays a system message: after a 用户 entry and before an AI 助手 one, or last; two in a row as one.
+  const shaped = (...messages) => ({ prompt: '走', presetTail: { messages } })
+  const roles = sent => sent.map(m => [m.role, m.content])
+  assert.deepEqual(roles(turnSent('anthropic-messages', shaped({ role: 'user', content: '要求' }, { role: 'system', content: '规则' }, { role: 'assistant', content: '好的' }), { asSystem: true })), [
+    ['user', '走'], ['user', '要求'], ['system', '规则'], ['assistant', '好的'],
+  ])
+  assert.deepEqual(roles(turnSent('anthropic-messages', shaped({ role: 'user', content: '要求' }, { role: 'system', content: '规则' }), { asSystem: true })), [['user', '走'], ['user', '要求'], ['system', '规则']])
+  assert.deepEqual(roles(turnSent('anthropic-messages', shaped({ role: 'system', content: '规则' }), { asSystem: true, prefill: '<think>', asPrefill: true })), [
+    ['user', '走'], ['system', '规则'], ['assistant', '<think>'],
+  ], 'before the reply\'s start')
+  // The 预填 turned away goes as a user message after it: then it may not stand there, and joins it.
+  assert.deepEqual(roles(turnSent('anthropic-messages', shaped({ role: 'user', content: '要求' }, { role: 'system', content: '规则' }), { asSystem: true, prefill: '<think>' })), [
+    ['user', '走'], ['user', '要求\n\n<预设指令>\n规则\n</预设指令>\n\n<think>'],
+  ])
+  // After an AI 助手 entry (user → assistant → system → user): a user message, with the 用户 one after it.
+  assert.deepEqual(roles(turnSent('anthropic-messages', shaped({ role: 'assistant', content: '好的' }, { role: 'system', content: '规则' }, { role: 'user', content: '先想' }), { asSystem: true })), [
+    ['user', '走'], ['assistant', '好的'], ['user', '<预设指令>\n规则\n</预设指令>\n\n先想'],
+  ])
+  // What a refusal says: where it stood (that turn only), or that the model takes none (from now on).
+  assert.equal(systemRefused({ status: 400, message: 'messages.2: a system message must immediately follow a user message' }), 'placement')
+  assert.equal(systemRefused({ providerStatus: 400, message: 'messages: system message cannot be the first entry' }), 'placement')
+  assert.equal(systemRefused({ status: 400, message: 'messages.1.role: system is not supported for this model' }), 'model')
+  assert.equal(systemRefused({ status: 400, message: 'max_tokens: too large' }), null)
+  assert.equal(systemRefused({ status: 500, message: 'system overloaded' }), null)
+  // A turn kept before the entries went one message per role ({ system, user }) is sent from what it kept.
+  const older = { prompt: '<玩家输入>\n走\n</玩家输入>\n\n<预设指令>\n规则\n\n提醒\n</预设指令>', presetTail: { system: '规则', user: '提醒' } }
+  assert.deepEqual(turnMessages(target('https://api.anthropic.com/v1', 'claude-haiku-5-5'), older).map(m => [m.role, m.content]), [
+    ['user', '<玩家输入>\n走\n</玩家输入>'], ['user', '提醒'], ['system', '规则'],
+  ])
+  // Without them, the message as it is.
   assert.deepEqual(turnMessages(target('https://api.anthropic.com/v1', 'claude-haiku-5-5'), { prompt: 'x' }), [{ role: 'user', content: 'x' }])
+  assert.deepEqual(turnMessages({ provider: {} }, prepared), [{ role: 'user', content: prompt }], 'no API: as written')
+})
+
+test('a 预填 turned away after 同酒馆 entries ending with a 用户 one: one user message on the other APIs, not two in a row', async t => {
+  const { fake, turn, store, chat } = await setup(t, 'openai-completions')
+  const preset = normalizePreset({
+    name: 'P',
+    prompts: [
+      { identifier: 'main', content: '写' },
+      { identifier: 'chatHistory', marker: true },
+      { identifier: 'cot', role: 'user', content: '按步骤思考' },
+      { identifier: 'yes', role: 'assistant', content: '我会照做' },
+      { identifier: 'go', role: 'user', content: '先按规则思考' },
+      { identifier: 'think', role: 'assistant', content: '<think>' },
+    ],
+  })
+  await store.savePreset(preset)
+  await store.saveChat({ ...(await store.getChat(chat.id)), presetId: preset.id })
+  fake.flags.rejectPrefill = true
+  fake.flags.prefillMessage = 'Requests ending with a model turn are not supported.'
+  await turn('走')
+  const sent = fake.requests.at(-1).body.messages.filter(m => m.role !== 'system')
+  sent.forEach((m, i) => i && assert.notEqual(m.role, sent[i - 1].role, `messages ${i - 1} and ${i} are one side`))
+  assert.deepEqual(sent.slice(-2).map(m => [m.role, m.content]), [['assistant', '我会照做'], ['user', '先按规则思考\n\n<think>']], 'the 预填 at the end of the last 用户 entry')
+  // Taken as the reply's start where the model takes one; on the Messages API, a message of its own after them.
+  const openai = { provider: { api: 'openai-completions' } }
+  const claude = { provider: { api: 'anthropic-messages' } }
+  const turned = [{ role: 'user', content: '走' }, { role: 'assistant', content: '好的' }, { role: 'user', content: '先想' }]
+  assert.deepEqual(withPrefill(openai, turned, '<think>', true).at(-1), { role: 'assistant', content: '<think>', tail: true })
+  assert.deepEqual(withPrefill(claude, turned, '<think>', false).slice(-2), [turned[2], { role: 'user', content: '<think>', tail: true }])
+  assert.deepEqual(withPrefill(openai, turned, '', false), turned)
+  assert.equal(turned[2].content, '先想', 'not changed in place')
+})
+
+test('自动续写 asks on with the turn put together as its first call was (turnRequest): one side at a time, no system message out of place', async t => {
+  for (const api of ['openai-completions', 'anthropic-messages']) {
+    const { fake, turn, store, chat } = await setup(t, api, api === 'anthropic-messages' ? '' : '/v1')
+    const preset = normalizePreset({
+      name: 'P',
+      prompts: [
+        { identifier: 'main', content: '写' },
+        { identifier: 'chatHistory', marker: true },
+        { identifier: 'rule', content: '守规则' },
+        { identifier: 'cot', role: 'user', content: '按步骤思考' },
+        { identifier: 'yes', role: 'assistant', content: '我会照做' },
+        { identifier: 'go', role: 'user', content: '先想' },
+      ],
+    })
+    await store.savePreset(preset)
+    await store.saveChat({ ...(await store.getChat(chat.id)), presetId: preset.id })
+    await turn('一')
+    fake.flags.cutOnce = 1
+    const before = fake.requests.length
+    await turn('二')
+    const [first, more] = fake.requests.slice(before).map(request => request.body.messages.filter(m => m.role !== 'system'))
+    assert.ok(more, `${api}: asked on`)
+    const roles = list => list.map(m => m.role)
+    assert.deepEqual(roles(more).slice(0, first.length), roles(first), `${api}: the turn as it first went`)
+    assert.deepEqual(roles(more).slice(first.length), ['assistant', 'user'], `${api}: then the reply so far and the ask to go on`)
+    if (api === 'openai-completions') {
+      assert.deepEqual(more.slice(0, first.length), first)
+      more.forEach((m, i) => i && assert.notEqual(m.role, more[i - 1].role, `${api}: messages ${i - 1} and ${i} are one side`))
+    }
+  }
+  // On Claude's own API (system messages taken): asked on, a system entry still only where it may stand, and the
+  // history's last 用户 message (a first turn after the preset's) still at the front of the turn's.
+  const claude = { provider: { api: 'anthropic-messages', baseURL: 'https://api.anthropic.com/v1' }, modelId: 'claude-haiku-5-5' }
+  const sending = { prompt: '走', presetTail: { messages: [{ role: 'system', content: '规则' }, { role: 'user', content: '先想' }] } }
+  const history = [{ role: 'user', content: '照规范写' }]
+  const firstCall = turnRequest(claude, { history, sending, asSystem: true })
+  const goingOn = turnRequest(claude, { history, sending, asSystem: true, after: [{ role: 'assistant', content: '写到一半', tail: true }, { role: 'user', content: '接着写', tail: true }] })
+  assert.deepEqual(firstCall.map(m => [m.role, m.content]), [['user', '照规范写\n\n走'], ['user', '<预设指令>\n规则\n</预设指令>\n\n先想']])
+  assert.deepEqual(goingOn.slice(0, 2), firstCall)
+  assert.deepEqual(goingOn.slice(2).map(m => m.role), ['assistant', 'user'])
+  const misplaced = list => list.some((m, i) => m.role === 'system' && (list[i - 1]?.role !== 'user' || (list[i + 1] && list[i + 1].role !== 'assistant' && list[i + 1].role !== 'system')))
+  for (const list of [firstCall, goingOn]) assert.equal(misplaced(list), false)
+  // A system entry last: it stands before the reply so far when asked on.
+  const last = turnRequest(claude, { sending: { prompt: '走', presetTail: { messages: [{ role: 'user', content: '先想' }, { role: 'system', content: '规则' }] } }, asSystem: true, after: [{ role: 'assistant', content: '写到一半', tail: true }, { role: 'user', content: '接着写', tail: true }] })
+  assert.deepEqual(last.map(m => m.role), ['user', 'user', 'system', 'assistant', 'user'])
+  assert.equal(misplaced(last), false)
+  // The other APIs: two plain messages of one side in a row as one, a tool call never joined.
+  const openai = { provider: { api: 'openai-completions' } }
+  const joined = turnRequest(openai, { sending: { prompt: '走' }, after: [{ role: 'user', content: '再说', tail: true }, { role: 'assistant', content: '', tool_calls: [{ id: 'c' }] }, { role: 'assistant', content: '好' }] })
+  assert.deepEqual(joined.map(m => [m.role, m.content]), [['user', '走\n\n再说'], ['assistant', ''], ['assistant', '好']])
+})
+
+/** A stand-in for server/transport.mjs: one plugin whose onInterrupted writes on, with its own words. */
+const RESCUING = {
+  forTurn: async () => ({
+    names: ['补救'],
+    has: name => name === 'onInterrupted',
+    notes: [],
+    chain: (_, start) => ({ value: start, by: [] }),
+    first: (_, input, check) => {
+      const value = check({ action: 'continue', nudge: '从断开的地方接着写完这一句。' }, { name: '补救' })
+      return value ? { value, plugin: '补救' } : null
+    },
+  }),
+  note: () => {},
+}
+
+test('断流补救\'s 续写 goes as 自动续写 does (turnRequest): the turn as it first went, one side at a time, no system message out of place', async t => {
+  for (const api of ['openai-completions', 'anthropic-messages']) {
+    const { fake, turn, store, chat } = await setup(t, api, api === 'anthropic-messages' ? '' : '/v1', { transport: RESCUING })
+    const preset = normalizePreset({
+      name: 'P',
+      prompts: [
+        { identifier: 'main', content: '写' },
+        { identifier: 'chatHistory', marker: true },
+        { identifier: 'rule', content: '守规则' },
+        { identifier: 'cot', role: 'user', content: '按步骤思考' },
+        { identifier: 'yes', role: 'assistant', content: '我会照做' },
+        { identifier: 'go', role: 'user', content: '先想' },
+      ],
+    })
+    await store.savePreset(preset)
+    await store.saveChat({ ...(await store.getChat(chat.id)), presetId: preset.id })
+    // The chat's first turn: the history ends with the opening, a user message, which the turn's is joined to.
+    fake.flags.tailOnce = 1
+    const before = fake.requests.length
+    const { events } = await turn('一')
+    assert.ok(events.some(event => event.type === 'rescuing'), `${api}: rescued`)
+    // All of the messages but the system prompt in front (OpenAI's first message; Anthropic's own field): a system
+    // message anywhere else is one out of place.
+    const [first, rescue] = fake.requests.slice(before).map(request => (api === 'openai-completions' ? request.body.messages.slice(1) : request.body.messages))
+    assert.ok(rescue, `${api}: asked on`)
+    assert.ok(!rescue.some(m => m.role === 'system'), `${api}: no system message in the middle`)
+    const roles = list => list.map(m => m.role)
+    assert.deepEqual(roles(rescue).slice(0, first.length), roles(first), `${api}: the turn as it first went`)
+    assert.deepEqual(roles(rescue).slice(first.length), ['assistant', 'user'], `${api}: then the reply so far and the plugin's words`)
+    assert.match(JSON.stringify(rescue.at(-1)), /从断开的地方接着写完这一句/)
+    assert.deepEqual(rescue.slice(0, first.length), first, `${api}: the turn as it first went`)
+    if (api === 'openai-completions') rescue.forEach((m, i) => i && assert.notEqual(m.role, rescue[i - 1].role, `${api}: messages ${i - 1} and ${i} are one side`))
+  }
+  // On Claude's own API (only its address takes system messages, so not a local stand-in): what the rescue sends after
+  // the turn, put together by turnRequest, has a system entry only where it may stand.
+  const claude = { provider: { api: 'anthropic-messages', baseURL: 'https://api.anthropic.com/v1' }, modelId: 'claude-haiku-5-5' }
+  const misplaced = list => list.some((m, i) => m.role === 'system' && (list[i - 1]?.role !== 'user' || (list[i + 1] && list[i + 1].role !== 'assistant' && list[i + 1].role !== 'system')))
+  const after = [{ role: 'assistant', content: '她推开门，', tail: true }, { role: 'user', content: '从断开的地方接着写完这一句。', tail: true }]
+  for (const messages of [[{ role: 'system', content: '规则' }, { role: 'user', content: '先想' }], [{ role: 'user', content: '先想' }, { role: 'system', content: '规则' }]]) {
+    const sending = { prompt: '走', presetTail: { messages } }
+    const rescue = turnRequest(claude, { history: [{ role: 'user', content: '照规范写' }], sending, asSystem: true, after })
+    assert.equal(misplaced(rescue), false, JSON.stringify(rescue.map(m => m.role)))
+    assert.deepEqual(rescue.slice(-2).map(m => m.role), ['assistant', 'user'])
+    rescue.forEach((m, i) => i && m.role !== 'system' && rescue[i - 1].role !== 'system' && assert.ok(!(m.role === 'user' && rescue[i - 1].role === 'user' && m.tail && rescue[i - 1].tail), 'no two of the rescue\'s own in a row'))
+  }
+})
+
+test('查看提示词’s 最近一轮 goes by how its reply went (kept on the reply, not the player’s message), and shows the history’s 用户 message joined', async t => {
+  const { turn, store, chat, engine } = await setup(t, 'openai-completions')
+  const preset = normalizePreset({ name: 'P', prompts: [{ identifier: 'main', content: '写' }, { identifier: 'chatHistory', marker: true }, { identifier: 'go', role: 'user', content: '先想' }] })
+  await store.savePreset(preset)
+  await store.saveChat({ ...(await store.getChat(chat.id)), presetId: preset.id })
+  const { chat: after } = await turn('走')
+  const [player, reply] = activePath(after).slice(-2)
+  assert.equal(player.sentAs, undefined, 'not on the player’s message: a regenerate on another model is a reply of its own')
+  assert.deepEqual(reply.sentAs, { api: 'openai-completions', system: false, prefill: false })
+  assert.match(await engine.lastTurnShown(chat.id), /<玩家输入>\n走\n<\/玩家输入>[\s\S]*\n\n先想$/)
+  // Another branch's reply, on the subscription: that branch's 最近一轮 shows the message as written.
+  const fresh = await store.getChat(chat.id)
+  fresh.nodes[reply.id].sentAs = null
+  await store.saveChat(fresh)
+  assert.doesNotMatch(await engine.lastTurnShown(chat.id), /\n\n先想$/)
+  // The history's last message the player's (a first turn after a preset's 用户 entry): shown at the front of the turn's.
+  const sending = { prompt: '走', presetTail: { messages: [{ role: 'user', content: '先想' }] } }
+  assert.equal(turnShown(sending, { api: 'openai-completions' }, { role: 'user', content: '照规范写' }), '照规范写\n\n走\n\n先想')
+  assert.equal(turnShown(sending, { api: 'openai-completions' }, { role: 'assistant', content: '开场' }), '走\n\n先想')
 })
 
 test('the preset’s 用户 / AI 助手 entries before the history go ahead of it as messages, taking turns', () => {
@@ -859,6 +1186,14 @@ test('the preset’s 用户 / AI 助手 entries before the history go ahead of i
   assert.deepEqual(withLead({ presetLead: [{ role: 'assistant', content: '明白' }, { role: 'user', content: '开始吧' }] }, history), [
     { role: 'user', content: '开始。' }, { role: 'assistant', content: '明白' }, { role: 'user', content: '开始吧\n\n开场', cache: true }, history[1],
   ])
+  // A first turn: no history for a last 用户 entry to join, so it goes at the front of the turn's message, its mark with it.
+  const first = withLead({ presetLead: [{ role: 'user', content: '照规范写' }] }, [])
+  assert.deepEqual(first, [{ role: 'user', content: '照规范写' }])
+  const lead = [{ role: 'assistant', content: '明白' }, { role: 'user', content: '照规范写', cache: true }]
+  assert.deepEqual(joinTurn(lead, [{ role: 'user', content: '走' }, { role: 'assistant', content: '好的', tail: true }]), [
+    { role: 'assistant', content: '明白' }, { role: 'user', content: '照规范写\n\n走', cache: true }, { role: 'assistant', content: '好的', tail: true },
+  ])
+  assert.deepEqual(joinTurn(history, [{ role: 'user', content: '走' }]), [...history, { role: 'user', content: '走' }], 'sides taking turns: as they are')
 })
 
 test('cache marks: turn mode keeps the history fixed and marks only the newest message; latest adds one settled reply', async t => {
@@ -874,6 +1209,23 @@ test('cache marks: turn mode keeps the history fixed and marks only the newest m
   await store.savePreset(preset)
   await turn('四')
   assert.deepEqual(marked(fake.requests.at(-1)), [5, 6], 'latest: the newest reply in the history and the newest message')
+})
+
+test('a preset’s 努力程度 (its reasoning_effort): over the settings’, under the chat’s own pick in the top bar', async t => {
+  const { fake, turn, store, chat } = await setup(t, 'openai-completions')
+  const [provider] = await store.getProviders()
+  await store.saveProviders([normalizeProvider({ ...provider, models: [{ id: 'deepseek-v4-flash' }] }, provider)])
+  await store.saveSettings({ model: `${provider.id}/deepseek-v4-flash`, thinking: 'adaptive', effort: 'high' })
+  const preset = normalizePreset({ name: 'P', reasoning_effort: 'low', prompts: [{ identifier: 'main', content: '写' }, { identifier: 'chatHistory', marker: true }] })
+  await store.savePreset(preset)
+  await turn('一')
+  assert.equal(fake.requests.at(-1).body.reasoning_effort, 'high', 'a chat without the preset: the settings’')
+  await store.saveChat({ ...(await store.getChat(chat.id)), presetId: preset.id })
+  await turn('二')
+  assert.equal(fake.requests.at(-1).body.reasoning_effort, 'low', 'the preset’s')
+  await store.saveChat({ ...(await store.getChat(chat.id)), thinking: 'medium' })
+  await turn('三')
+  assert.equal(fake.requests.at(-1).body.reasoning_effort, 'medium', 'the chat’s own')
 })
 
 test('thinking and effort settings reach providers in each protocol’s fields, within each model’s rules', () => {
@@ -1657,6 +2009,10 @@ test("Gemini's own API: system instruction, turns taking turns, thinking level a
       res.writeHead(200, { 'content-type': 'application/json' })
       return res.end(JSON.stringify({ models: [{ name: 'models/gemini-3.8-flash', inputTokenLimit: 1048576 }, { name: 'models/gemini-2.5-flash', inputTokenLimit: 1048576 }] }))
     }
+    if (answer === 'nolevel' && body.generationConfig?.thinkingConfig?.thinkingLevel) {
+      res.writeHead(400, { 'content-type': 'application/json' })
+      return res.end(JSON.stringify({ error: { code: 400, message: 'Invalid JSON payload received. Unknown name "thinkingLevel": Cannot find field.', status: 'INVALID_ARGUMENT' } }))
+    }
     res.writeHead(200, { 'content-type': 'text/event-stream' })
     const send = piece => res.write(`data: ${JSON.stringify(piece)}\r\n\r\n`)
     if (answer === 'blocked') {
@@ -1727,6 +2083,16 @@ test("Gemini's own API: system instruction, turns taking turns, thinking level a
   assert.deepEqual(seen.at(-1).body.generationConfig.thinkingConfig, { thinkingBudget: 0 })
   const kinds = providerChoices([{ ...provider, thinking: 'off', models: [{ id: 'gemini-3.8-flash' }, { id: 'gemini-2.5-flash' }] }]).map(c => [c.thinkingOff, c.alwaysThinks])
   assert.deepEqual(kinds, [[true, true], [true, undefined]], 'the menu says which cannot stop')
+  // 显示思考过程 with no effort set: the thoughts asked for all the same, at the model's own level.
+  const unset = []
+  await complete(provider, 'gemini-3.8-flash', { messages: [{ role: 'user', content: '你好' }], onReasoning: d => unset.push(d) })
+  assert.deepEqual([seen.at(-1).body.generationConfig.thinkingConfig, unset], [{ includeThoughts: true }, ['先想想雨夜。']])
+  // A level refused in the API's own (camel-case) words: asked again without it, the thoughts still shown.
+  answer = 'nolevel'
+  const leveled = []
+  await complete(provider, 'gemini-3.9-pro', { messages: [{ role: 'user', content: '你好' }], reasoning: { effort: 'high' }, onReasoning: d => leveled.push(d) })
+  assert.deepEqual([seen.at(-1).body.generationConfig.thinkingConfig, leveled], [{ includeThoughts: true }, ['先想想雨夜。']])
+  answer = 'ok'
 
   // Gemini 2.x thinks to a budget; no thinking shown, no search: none asked for. A Base URL for the OpenAI-compatible
   // address (…/v1beta/openai) reaches the same place.

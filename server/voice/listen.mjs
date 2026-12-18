@@ -13,6 +13,7 @@
 import { providerError, providerRequest, withCode } from '../providers.mjs'
 import { httpError, newId } from '../store.mjs'
 import { msg } from '../i18n.mjs'
+import { plainAddress, plainText } from '../../web/shared/voice-models.js'
 
 export const LISTEN_SOURCES = ['provider', 'local', 'browser', 'off']
 // sttSource '' = not chosen yet: the button asks where the audio should go before anything is recorded.
@@ -23,30 +24,38 @@ export const MAX_AUDIO = 25 * 1024 * 1024
 const AUDIO_FILE = { 'audio/wav': 'wav', 'audio/x-wav': 'wav', 'audio/wave': 'wav', 'audio/webm': 'webm', 'audio/ogg': 'ogg', 'audio/mp4': 'm4a', 'audio/x-m4a': 'm4a', 'audio/m4a': 'm4a', 'audio/aac': 'm4a', 'audio/mpeg': 'mp3', 'audio/mp3': 'mp3', 'audio/flac': 'flac', 'audio/x-flac': 'flac' }
 const MODEL = /^[\w.:/@+-]{1,120}$/
 
-/** The usual speech-to-text model at a provider's address, for an empty model field. */
+/**
+ * The usual speech-to-text model at a provider's address, for an empty model field. OpenAI: gpt-transcribe
+ * (developers.openai.com/api/docs/models/gpt-transcribe; gpt-4o-mini-transcribe ends 2027-02-26); Mistral: Voxtral
+ * Mini Transcribe 3 (docs.mistral.ai/studio/audio/migrate-from-voxtral-2). Both 2026-12-18, same address and fields.
+ */
 export function suggestedModel(baseURL) {
   const url = String(baseURL ?? '')
   if (/siliconflow/i.test(url)) return 'FunAudioLLM/SenseVoiceSmall'
   if (/groq\.com/i.test(url)) return 'whisper-large-v3-turbo'
-  if (/mistral\.ai/i.test(url)) return 'voxtral-mini-latest'
-  if (/api\.openai\.com/i.test(url)) return 'gpt-4o-mini-transcribe'
+  if (/mistral\.ai/i.test(url)) return 'voxtral-mini-transcribe-latest'
+  if (/api\.openai\.com/i.test(url)) return 'gpt-transcribe'
   return 'whisper-1'
 }
 
 /** The voice input fields of a settings form or patch, over `value` (cleanMedia's). */
-export function cleanListen(source, value) {
+export function cleanListen(source, value, read = (_, run) => run()) {
   if (LISTEN_SOURCES.includes(source.sttSource) || source.sttSource === '') value.sttSource = source.sttSource
   if (typeof source.sttProvider === 'string') value.sttProvider = source.sttProvider.trim().slice(0, 40)
   for (const key of ['sttModel', 'sttLocalModel']) {
     if (typeof source[key] !== 'string') continue
-    const model = source[key].trim()
-    if (model && !MODEL.test(model)) throw httpError(400, msg`转写模型名不对（例如 whisper-1）`)
-    value[key] = model
+    read(key, () => {
+      const model = plainText(source[key])
+      if (model && !MODEL.test(model)) throw httpError(400, msg`转写模型名不对（例如 whisper-1）`)
+      value[key] = model
+    })
   }
   if (typeof source.sttUrl === 'string') {
-    const url = source.sttUrl.trim().replace(/\/+$/, '')
-    if (url && !/^https?:\/\/[^\s/]+(\/\S*)?$/.test(url)) throw httpError(400, msg`本地转写服务地址不对：要以 http:// 或 https:// 开头`)
-    value.sttUrl = url
+    read('sttUrl', () => {
+      const url = plainAddress(source.sttUrl).replace(/\/+$/, '')
+      if (url && !/^https?:\/\/[^\s/]+(\/\S*)?$/.test(url)) throw httpError(400, msg`本地转写服务地址不对：要以 http:// 或 https:// 开头`)
+      value.sttUrl = url
+    })
   }
   if (typeof source.sttLanguage === 'string' && /^([a-z]{2,3})?$/.test(source.sttLanguage.trim())) value.sttLanguage = source.sttLanguage.trim()
   return value

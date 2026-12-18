@@ -49,6 +49,8 @@
       ],
       "extensions": {}
     },
-    "extensions": {}
+    "extensions": {
+      "world": "林小满的设定"
+    }
   }
 }

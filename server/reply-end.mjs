@@ -10,7 +10,28 @@ import { hasUpdateBlock } from './mvu.mjs'
 export const PROHIBITED = /PROHIBITED_CONTENT|BLOCKLIST|SPII/i
 export const RECITATION = /RECITATION/i
 export const FILTERED = /SAFETY|content_filter|content_policy/i
-const REFUSED = /^refusal$/i
+// Anthropic's: `stop_reason: "refusal"` (with `stop_details.type` "refusal"), a reply, not an error.
+export const REFUSED = /^refusal$/i
+// In an error's words, only as an API spells its reasons (SAFETY, not the `safetySettings` of a request it refused).
+const IN_ERROR = /\b(?:PROHIBITED_CONTENT|BLOCKLIST|SPII|SAFETY|RECITATION)\b|content_filter|content_policy/
+
+/**
+ * Whether the model's content check kept a reply back, by the reason it ended with: 'prohibited', 'recitation',
+ * 'filtered', 'refusal', or null. The one test for an empty reply, one that ended and (moderationIn) an error alike;
+ * what it finds is never anything to write on from or ask again for (插件的断流补救).
+ */
+export function moderationOf(reason) {
+  const text = String(reason ?? '')
+  if (!text) return null
+  if (PROHIBITED.test(text)) return 'prohibited'
+  if (RECITATION.test(text)) return 'recitation'
+  if (FILTERED.test(text)) return 'filtered'
+  if (REFUSED.test(text.trim())) return 'refusal'
+  return null
+}
+
+/** The reason in an error's words that is the model's content check (for moderationOf), or null. */
+export const moderationIn = text => String(text ?? '').match(IN_ERROR)?.[0] ?? null
 
 // What an API says when a reply ended as it should, or at the output limit (told apart elsewhere).
 const NORMAL = /^(?:stop|end_turn|stop_sequence|completed|eos|max_tokens|length|max_output_tokens|tool_use|tool_calls|function_call|pause_turn)$/i
@@ -43,7 +64,7 @@ export function upstreamCut(text, { stop = null, ended = true } = {}, { more = f
   const source = String(text ?? '')
   if (OPEN_UPDATE.test(source)) return null
   const written = hasUpdateBlock(source)
-  if (PROHIBITED.test(reason) || RECITATION.test(reason) || FILTERED.test(reason) || REFUSED.test(reason)) return written ? null : 'filtered'
+  if (moderationOf(reason)) return written ? null : 'filtered'
   if (!stopsMidway(source, { more: more && !written })) return null
   return !ended || (reason && !NORMAL.test(reason)) ? 'dropped' : 'halfway'
 }

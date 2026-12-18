@@ -3,7 +3,7 @@
 // one), and writes the scene a story went into when it left its plot (就这样走). The guide works in the background
 // (server/plot-draft.mjs); this window reads it again while it writes. Nothing changes until the player takes it.
 import { t } from '/i18n.js'
-import { applyPlotChanges, plotChanges, plotProblems, sceneOf, startProgress } from '/shared/plot.js'
+import { applyPlotChanges, plotChanges, plotProblems, sceneOf, scenesIn, startProgress, volumeEnd, volumeOf, volumesOf } from '/shared/plot.js'
 
 const POLL_MS = 900
 const ENDING_NAMES = () => ({ good: t`圆满`, normal: t`普通`, sad: t`遗憾`, hidden: t`隐藏` })
@@ -15,20 +15,25 @@ const KIND_NAMES = () => ({ info: t`剧本信息`, add: t`新加`, change: t`修
  * @param options - { key: 'card-<id>' | 'chat-<id>', mode: 'write' | 'edit' | 'detour' | 'fromChat' (从对话整理: the chat
  *   as a plot, taken as 'write' takes one), plot (edit, detour: the plot as
  *   it is), locked (edit: scenes already played, not changed), progress (detour: where the story is), titleOf(id),
- *   chatId (a card's plot written from a chat: that chat's model), onTake(result): 'write' and 'edit' a plot, 'detour' { scene, back } }
+ *   chatId (a card's plot written from a chat: that chat's model), onTake(result): 'write' and 'edit' a plot, 'detour' { scene, back },
+ *   volume ('edit', a plot of several 卷: the one to change first). mode 'volume' (让向导写下一卷): the plot's next 卷,
+ *   onTake(plot with it in, the new volume's id) }
  */
-export async function openPlotDraft({ api, el, guard, toast, problemText = item => item.text }, { key, mode, plot = null, locked = [], progress = null, titleOf = id => id, onTake, openings = [], chatId = '' }) {
+export async function openPlotDraft({ api, el, guard, toast, problemText = item => item.text }, { key, mode, plot = null, locked = [], progress = null, titleOf = id => id, onTake, openings = [], chatId = '', volume = '' }) {
   const url = `/api/plot-drafts/${key}`
   const state = {
     view: null, tab: 'idea', idea: '', paste: '', ask: '', more: '', scenes: 8, endings: 3, tightness: 'steady', picked: null, timer: null, fresh: false,
     // 写一份's finer settings: kept for the outline's revisions too.
     endingKinds: [], forks: 'some', sides: 0, chapters: 0, tone: '', avoid: '', opening: -1,
+    // 卷: the volume 问问向导改 changes; for the next volume, the scene of the last one it follows from.
+    volume: plot?.volumes?.some(item => item.id === volume) ? volume : plot?.volumes?.[0]?.id ?? '',
+    from: mode === 'volume' && plot ? volumeEnd(plot, volumesOf(plot).at(-1).id) : '',
   }
   const settings = () => ({
     scenes: state.scenes, endings: state.endings, tightness: state.tightness, endingKinds: state.endingKinds, forks: state.forks,
     sides: state.sides, chapters: state.chapters, tone: state.tone, avoid: state.avoid, opening: openings[state.opening] ?? '',
   })
-  const titles = { write: t`让向导写剧本`, edit: t`问问向导改`, detour: t`就这样走`, fromChat: t`把这段对话整理成剧本` }
+  const titles = { write: t`让向导写剧本`, edit: t`问问向导改`, detour: t`就这样走`, fromChat: t`把这段对话整理成剧本`, volume: t`让向导写下一卷` }
   const dialog = el('dialog', { class: 'dialog wide plot-draft', 'aria-label': titles[mode] })
   const body = el('div', { class: 'plot-draft-body' })
   dialog.append(el('div', { class: 'plot-dialog-head' }, [
@@ -47,6 +52,8 @@ export async function openPlotDraft({ api, el, guard, toast, problemText = item 
     if (!view.result) return false
     if (mode === 'write') return ['outline', 'full', 'split', 'whole'].includes(view.kind)
     if (mode === 'fromChat') return view.kind === 'fromChat'
+    // Written for this plot as it is now (one volume more than it has).
+    if (mode === 'volume') return view.kind === 'volume' && view.result.plot?.id === plot?.id && (view.result.plot.volumes?.length ?? 0) === volumesOf(plot).length + 1
     if (mode === 'edit') return view.kind === 'edit' && view.result.plot?.id === plot?.id && state.fresh
     return view.kind === 'detour' && state.fresh
   }
@@ -230,6 +237,59 @@ export async function openPlotDraft({ api, el, guard, toast, problemText = item 
     return parts
   }
 
+  // ─── 让向导写下一卷 ──────────────────────────────────────────────────────
+  function drawVolume(view) {
+    const volumes = volumesOf(plot)
+    const last = volumes.at(-1)
+    const n = volumes.length + 1
+    const froms = scenesIn(plot, last.id).filter(scene => !scene.side).map(scene => [scene.id, scene.ending ? t`${scene.title}（${ENDING_NAMES()[scene.ending.kind]}结局）` : scene.title])
+    return [
+      el('p', { class: 'muted small', text: t`向导读前面各卷的梗概和上一卷的幕，接着写第 ${n} 卷：这一卷的幕、它的卷名和梗概。写好先给你看，放进剧本前什么都不会变。` }),
+      last.summary ? null : el('p', { class: 'muted small', text: t`上一卷还没写梗概，向导会顺手替它写一段。` }),
+      area(state.idea, v => { state.idea = v }, { rows: 3, max: 1000, placeholder: t`这一卷想写什么（可空）：两人到了京城，卷进一桩旧案` }),
+      field(t`从上一卷的哪一幕接过来`, select(froms, state.from, v => { state.from = v })),
+      el('p', { class: 'muted small', text: t`接过来的那一幕如果是结局，会改成普通的一幕，演完就进这一卷；别的结局不动。` }),
+      el('div', { class: 'plot-draft-size' }, [
+        field(t`大概几幕`, select([4, 6, 8, 10, 12, 16, 20, 30, 40].map(count => [count, String(count)]), state.scenes, v => { state.scenes = Number(v) })),
+        field(t`几个结局`, select([1, 2, 3, 4].map(count => [count, String(count)]), state.endings, v => { state.endings = Number(v) })),
+        field(t`岔路`, select([['few', t`少`], ['some', t`适中`], ['many', t`多`]], state.forks, v => { state.forks = v })),
+        field(t`分几章`, select([0, 2, 3, 4, 5, 6].map(count => [count, count ? t`${count} 章` : t`不分章`]), state.chapters, v => { state.chapters = Number(v) })),
+      ]),
+      field(t`基调和写法（可空）`, area(state.tone, v => { state.tone = v }, { rows: 1, max: 200, placeholder: t`慢热，前半段日常，后半段有一次大的误会` })),
+      field(t`不要写的（可空）`, area(state.avoid, v => { state.avoid = v }, { rows: 1, max: 200, placeholder: t`角色死亡、三角恋` })),
+      el('div', { class: 'row end' }, [
+        el('button', { type: 'button', class: 'btn small primary', text: t`写这一卷`, disabled: Boolean(view.job), onclick: guard(() => ask('volume', { plot, text: state.idea, from: state.from, ...settings(), sides: 0, opening: '' })) }),
+      ]),
+    ]
+  }
+
+  async function drawVolumeResult(view) {
+    const result = view.result.plot
+    const added = result.volumes.find(item => item.id === view.result.volume) ?? result.volumes.at(-1)
+    const own = scenesIn(result, added.id)
+    const part = { ...result, scenes: own }
+    const before = result.volumes.at(-2)
+    return [
+      el('div', { class: 'plot-draft-title' }, [
+        el('h3', { text: added.name }),
+        el('span', { class: 'muted small', text: t`第 ${result.volumes.length} 卷 · ${own.length} 幕 · ${own.filter(scene => scene.ending && !scene.side).length} 个结局` }),
+      ]),
+      added.summary ? el('p', { class: 'small', text: t`这一卷的梗概：${added.summary}` }) : null,
+      before?.summary && before.summary !== volumesOf(plot).at(-1).summary ? el('p', { class: 'muted small', text: t`向导替上一卷写的梗概：${before.summary}` }) : null,
+      view.result.notes ? el('p', { class: 'plot-draft-notes small', text: view.result.notes }) : null,
+      problems(result),
+      sceneList(part, { full: true }),
+      el('div', { class: 'row end' }, [
+        el('button', { type: 'button', class: 'btn small', text: t`重新开始`, onclick: guard(() => load(Object.assign(view, { result: null }))) }),
+        el('button', { type: 'button', class: 'btn small primary', text: t`放进剧本`, onclick: guard(async () => {
+          await onTake(result, added.id)
+          await api(url, { method: 'DELETE' }).catch(() => {})
+          dialog.close()
+        }) }),
+      ]),
+    ]
+  }
+
   // ─── 从对话整理 ──────────────────────────────────────────────────────────
   function drawFromChat() {
     return [
@@ -241,11 +301,14 @@ export async function openPlotDraft({ api, el, guard, toast, problemText = item 
   // ─── 问问向导改 ──────────────────────────────────────────────────────────
   function drawEdit(view) {
     const lockedSet = new Set(view.result?.locked ?? locked)
+    // 卷: a plot of several is changed a volume at a time.
+    const several = plot.volumes?.length > 1
     if (!view.result || !fits(view)) {
       return [
         el('p', { class: 'muted small', text: lockedSet.size ? t`说一句想怎么改。向导写出改动，你逐条决定要不要；已经演过的幕不会改。` : t`说一句想怎么改。向导写出改动，你逐条决定要不要。` }),
+        several ? field(t`改哪一卷（向导一次只改一卷，别的卷它只看梗概）`, select(plot.volumes.map(item => [item.id, t`${item.name}（${scenesIn(plot, item.id).length} 幕）`]), state.volume, v => { state.volume = v })) : null,
         area(state.ask, v => { state.ask = v }, { rows: 3, max: 2000, placeholder: t`中间加一场误会；第二个结局改成隐藏结局` }),
-        el('div', { class: 'row end' }, [el('button', { type: 'button', class: 'btn small primary', text: t`让向导改`, disabled: Boolean(view.job), onclick: guard(async () => (state.ask.trim() ? ask('edit', { plot, text: state.ask }) : toast(t`先写点什么`))) })]),
+        el('div', { class: 'row end' }, [el('button', { type: 'button', class: 'btn small primary', text: t`让向导改`, disabled: Boolean(view.job), onclick: guard(async () => (state.ask.trim() ? ask('edit', { plot, text: state.ask, ...(several ? { volume: state.volume } : {}) }) : toast(t`先写点什么`))) })]),
       ]
     }
     const changes = plotChanges(plot, view.result.plot, { locked: lockedSet })
@@ -285,7 +348,8 @@ export async function openPlotDraft({ api, el, guard, toast, problemText = item 
     const result = view.result
     if (!result || !fits(view)) return [el('p', { class: 'muted', text: t`向导读最近几轮，把岔开的这段写成新的一幕，再接回剧本。` })]
     const scene = result.scene
-    const options = [...new Set([progress?.at, ...(sceneOf(plot, progress?.at)?.exits ?? []).map(exit => exit.to), ...plot.scenes.filter(item => !progress?.seen.includes(item.id)).map(item => item.id)])].filter(id => id && sceneOf(plot, id))
+    // 卷: back into the volume the story is in.
+    const options = [...new Set([progress?.at, ...(sceneOf(plot, progress?.at)?.exits ?? []).map(exit => exit.to), ...scenesIn(plot, volumeOf(plot, progress?.at)).filter(item => !progress?.seen.includes(item.id)).map(item => item.id)])].filter(id => id && sceneOf(plot, id))
     let back = options.includes(result.back) ? result.back : options[0]
     return [
       el('div', { class: 'plot-card' }, [
@@ -319,6 +383,7 @@ export async function openPlotDraft({ api, el, guard, toast, problemText = item 
       if (view.error && failedHere(view)) parts.push(failed(view, mode === 'detour' ? () => ask('detour') : null))
       if (mode === 'write') parts.push(...(view.result && fits(view) ? await drawWriteResult(view) : drawWrite(view)))
       else if (mode === 'fromChat') parts.push(...(view.result && fits(view) ? await drawWriteResult(view) : drawFromChat()))
+      else if (mode === 'volume') parts.push(...(view.result && fits(view) ? await drawVolumeResult(view) : drawVolume(view)))
       else if (mode === 'edit') parts.push(...drawEdit(view))
       else parts.push(...drawDetour(view))
     }

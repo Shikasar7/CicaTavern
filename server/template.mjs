@@ -13,12 +13,13 @@
 // stays in the sandbox under the time limit.
 import { getQuickJS, shouldInterruptAfterDeadline } from 'quickjs-emscripten'
 import { browserBasics } from './sandbox-web.mjs'
-import { hasWriteMacros, writeVariableMacros } from '../web/shared/vars.js'
+import { hasWriteMacros, splitPath, writeVariableMacros } from '../web/shared/vars.js'
 
-const TIME_LIMIT_MS = 200
-const MEMORY_LIMIT = 32 * 1024 * 1024
+// Exported for the creator kit's EJS page (scripts/creator-kit-spec.mjs), which prints them.
+export const TIME_LIMIT_MS = 200
+export const MEMORY_LIMIT = 32 * 1024 * 1024
 // How much of each message getChatMessages / matchChatMessages hand a template.
-const MESSAGE_CHARS = 20000
+export const MESSAGE_CHARS = 20000
 // Rounds of getPromptsInjected placeholders inside injected text.
 const OUTLET_ROUNDS = 10
 let quickjs = null
@@ -101,8 +102,9 @@ export function decoratorsOf(text) {
  * kept as written, as ST-Prompt-Template keeps it when it runs a message.
  */
 export function escapeReasoning(text) {
-  // As /<(thinking|think|reasoning)>[\s\S]*?<\/\1>/gi would find the blocks, without its quadratic time on many
-  // openings and no closing: a tag with no closing after one opening has none after any later one either.
+  // As reasoningSpans(text, ['thinking', 'think', 'reasoning'], { builtin: false }) (web/shared/basic.js: ST-Prompt-
+  // Template's three) would find the blocks, without its quadratic time on many openings and no closing: a tag with
+  // no closing after one opening has none after any later one either.
   const source = String(text ?? '')
   const unclosed = new Set()
   const opening = /<(thinking|think|reasoning)>/gi
@@ -879,7 +881,13 @@ export function templateSession(options = {}) {
     variableMacros(text) {
       if (!hasWriteMacros(text)) return String(text ?? '')
       const box = open()
-      return writeVariableMacros(text, { read: (scope, name) => box.readVar(scope, name), write: (scope, name, value) => box.writeVar(scope, name, value) })
+      return writeVariableMacros(text, {
+        read: (scope, name) => box.readVar(scope, name),
+        write(scope, name, value, change) {
+          box.writeVar(scope, name, value)
+          if (scope === 'global') options.onGlobalMacro?.(name, change)
+        },
+      })
     },
     /** A message's text changed after it was rendered (the turn's input). */
     setMessage(index, text) {
@@ -1019,17 +1027,20 @@ function openSandbox(options) {
       const result = broken ? null : run(`__outlet(${JSON.stringify(text)}, ${OUTLET_ROUNDS})`)
       return result && !result.error ? result.text : text.replace(/\{\{outletPromptsInjected:(.+?)\}\}/g, '')
     },
-    /** A chat-wide ('local') or app-wide ('global') variable; a chat-wide name it does not have is read from the chat state. */
+    /**
+     * A chat-wide ('local') or app-wide ('global') variable; a chat-wide path it does not have is read from the chat
+     * state, by `stat_data…` only: the same macro reads the same without a writing one beside it (replaceVariableMacros).
+     */
     readVar(scope, name) {
       if (broken) return undefined
-      const read = where => evaluate(`JSON.stringify({ v: getvar(${JSON.stringify(name)}, { scope: ${JSON.stringify(where)} }) })`)?.v
+      const read = where => evaluate(`JSON.stringify({ v: getvar(${named(name, where)}, { scope: ${JSON.stringify(where)} }) })`)?.v
       const value = read(scope)
-      return value === undefined && scope === 'local' ? read('message') : value
+      return value === undefined && scope === 'local' && splitPath(name)[0] === 'stat_data' ? read('message') : value
     },
     /** Set (or with undefined, delete) a chat-wide or app-wide variable, as a template's setvar does. */
     writeVar(scope, name, value) {
       if (broken) return
-      run(`setvar(${JSON.stringify(name)}, ${value === undefined ? 'undefined' : JSON.stringify(value)}, { scope: ${JSON.stringify(scope)} })`)
+      run(`setvar(${named(name, scope)}, ${value === undefined ? 'undefined' : JSON.stringify(value)}, { scope: ${JSON.stringify(scope)} })`)
     },
     stores() {
       const value = broken ? null : evaluate('JSON.stringify(__scopes)')
@@ -1039,6 +1050,12 @@ function openSandbox(options) {
       vm.dispose()
       runtime.dispose()
     },
+  }
+
+  /** A variable's key, in the sandbox's own code: its name as it stands where there is one so (readNamed), else its path. */
+  function named(name, scope) {
+    const [key, where] = [JSON.stringify(name), JSON.stringify(scope)]
+    return `(Object.prototype.hasOwnProperty.call(__scopes[${where}] ?? {}, ${key}) ? [${key}] : ${key})`
   }
 
   /** A value out of the sandbox as JSON, or null when it fails. */

@@ -8,7 +8,10 @@ import { locale, t } from '/i18n.js'
 import { DIRECT_CARD } from '/shared/basic.js'
 import { pluginRunnable } from '/shared/plugin-state.js'
 import { compareVersions } from '/shared/whatsnew.js'
+import { fileKind, kindNames, notHere } from '/shared/file-kind.js'
+import { ABILITIES, abilityWords, wordsOf } from '/shared/abilities.js'
 import { authorName, avatarEl, initCommunity, when } from '/workshop-community.js'
+import { initProposals } from '/workshop-proposals.js'
 import { badgeWords, initBadges, isBadge } from '/workshop-badges.js'
 
 const MB = 1024 * 1024
@@ -78,10 +81,33 @@ const blobBase64 = blob => new Promise((resolve, reject) => {
   reader.readAsDataURL(blob)
 })
 
-const TYPE_NAMES = () => ({ card: t`角色卡`, preset: t`预设`, style: t`文风`, worldbook: t`世界书`, regex: t`正则集`, mod: t`mod`, palette: t`界面配色`, look: t`状态栏外观`, genre: t`题材包`, plugin: t`插件` })
+const TYPE_NAMES = () => ({ card: t`角色卡`, preset: t`预设`, style: t`文风`, worldbook: t`世界书`, regex: t`正则集`, mod: t`mod`, palette: t`界面配色`, theme: t`主题`, look: t`状态栏外观`, genre: t`题材包`, plugin: t`插件` })
+// The visual novel's looks a 主题 may stand on (web/game-look.js lookNames).
+const LOOK_NAMES = () => ({ plain: t`简约`, ink: t`古风`, console: t`怀旧游戏机`, bold: t`撞色`, glass: t`琉璃` })
+/**
+ * A row a file can be dropped on: lit while one is over it, and the drop is the row's, not the window's (app.js imports
+ * what no row took). Only the first file: a row is one thing.
+ */
+export function dropFile(row, take) {
+  const files = event => [...(event.dataTransfer?.types ?? [])].includes('Files')
+  let over = 0
+  const light = () => row.classList.toggle('drop-here', over > 0)
+  row.addEventListener('dragenter', event => { if (files(event)) { over++; light() } })
+  row.addEventListener('dragleave', event => { if (files(event)) { over = Math.max(0, over - 1); light() } })
+  row.addEventListener('dragover', event => { if (files(event)) { event.preventDefault(); event.dataTransfer.dropEffect = 'copy' } })
+  row.addEventListener('drop', event => {
+    over = 0
+    light()
+    const file = event.dataTransfer?.files?.[0]
+    if (!file) return
+    event.preventDefault()
+    take(file)
+  })
+}
+
 export const ZONE_NAMES = () => ({ sfw: t`一般向`, 'nsfw-all': t`NSFW 全性向`, 'nsfw-m': t`NSFW 男性向`, 'nsfw-f': t`NSFW 女性向`, abyss: t`深渊区` })
 const FILTER_KEY = 'agentTavernWorkshopKinds'
-const KIND_ORDER = ['card', 'mod', 'plugin', 'preset', 'regex', 'style', 'worldbook', 'palette', 'look', 'genre']
+const KIND_ORDER = ['card', 'mod', 'plugin', 'preset', 'regex', 'style', 'worldbook', 'theme', 'palette', 'look', 'genre']
 const ALL_ZONES = ['sfw', 'nsfw-all', 'nsfw-m', 'nsfw-f', 'abyss']
 /**
  * The 分区 the list offers (设计稿第十节 3): 一般向; the three NSFW ones with 成人内容 on; 深渊区 only with it open in 源 too
@@ -207,14 +233,22 @@ const FEATURE_NAMES = () => ({
   mvu: t`变量系统`, scripts: t`卡脚本`, frames: t`消息里的网页界面`, template: t`条目里的模板代码`, statusBar: t`状态栏`,
   cover: t`开场页`, game: t`游戏规则`, vn: t`视觉小说素材`, music: t`背景音乐`, draw: t`画图`,
 })
-/** What a card's scripts may do (第八节): what 安装 says, and the tag on the grid for the ones worth seeing at a glance. */
-const USES = () => ({
-  vars: [t`读写这段故事的状态数值`], messages: [t`读和修改最近的几条消息`], book: [t`修改这段故事用的设定和正则（不影响别的对话）`],
-  preset: [t`会改预设`], inject: [t`给模型加额外的指示`], audio: [t`播放声音`], buttons: [t`添加快捷按钮`],
-  send: [t`自己替你发送消息`, t`会自己发送`], model: [t`自己调用模型（每次都计费）`, t`会调用模型`],
-  net: [t`连接网络`, t`联网`], remote: [t`从网上加载代码运行`, t`远程代码`],
-  panel: [t`在右栏放一块面板`], settings: [t`在设置里放自己的一页`],
-})
+/** What a new version can do that the last could not ({ uses, hosts }, plugins.mjs moreOf), a line each. */
+export const moreLines = ({ uses, hosts }) => [
+  ...uses.filter(code => code !== 'net' || !hosts.length).map(code => USES()[code]?.[0] ?? code),
+  ...(hosts.length ? [uses.includes('net') ? t`连接网络：${hosts.join(t`、`)}` : t`连接 ${hosts.join(t`、`)}`] : []),
+]
+/**
+ * What a card's scripts may do (第八节; shared/abilities.js): what 安装 says, and the tag on the grid for the ones worth
+ * seeing at a glance. { code: [words, tag?] }
+ */
+const USES = () => {
+  const all = abilityWords({ t })
+  return Object.fromEntries(ABILITIES.map(code => {
+    const { words, tag } = wordsOf(code, all)
+    return [code, tag ? [words, tag] : [words]]
+  }))
+}
 const STATUS_NAMES = () => ({ latest: t`最新`, update: t`可更新`, revoked: t`已下架`, modified: t`本地改过`, missing: t`本地已删除`, gone: t`工坊里没有了`, local: t`本地 · 未审核` })
 const REVOKE_NAMES = () => ({ author: t`作者撤回`, copied: t`搬运`, rating: t`分级标错`, rules: t`违反收录规则`, malicious: t`恶意内容` })
 // 排序 (plans/19 第十节; the player's choice 2026-12-06: no ranking anywhere, only the order of the list). 最近回复 only when
@@ -260,7 +294,7 @@ export function sortWorkshopItems(list, sort, lastComments = null) {
 /** The filters of 浏览 as they start (and as 重置 and 清除筛选 put them back). */
 const noFilters = () => ({ tag: '', rating: '', language: '', scripts: '', feature: '', installable: false, reviewed: false, source: '' })
 
-export function initWorkshop({ api, el, toast, guard, onInstalled = () => {}, onListed = () => {}, onDot = () => {}, saveFile = () => {}, publish = null, localLists = async () => ({}), trust = null }) {
+export function initWorkshop({ api, el, toast, guard, onInstalled = () => {}, onListed = () => {}, onDot = () => {}, saveFile = () => {}, publish = null, onReplaced = () => {}, localLists = async () => ({}), trust = null }) {
   const dialog = document.getElementById('workshop-dialog')
   const state = {
     status: null,
@@ -282,6 +316,9 @@ export function initWorkshop({ api, el, toast, guard, onInstalled = () => {}, on
     likes: null,
     // Liked in this window: the line that says the number comes a day later (likeButton).
     likedNow: new Set(),
+    // My 喜欢 and 取消 this run, by item: what the number was when made and how far it moved (+1, -1), shown until the
+    // backend's hourly numbers change.
+    likeShift: new Map(),
     // Updated in this window: 「刚更新」 on its row in 已安装 until the window closes.
     justUpdated: new Set(),
     // 已安装's strip: 'all', 'update' (有更新) or a kind.
@@ -527,7 +564,8 @@ export function initWorkshop({ api, el, toast, guard, onInstalled = () => {}, on
     const src = picture(thumbOf(item))
     const hide = blurred(item)
     // A 配色 without a picture of its own shows its colours: light on the left, dark on the right.
-    const swatch = !src && item.swatch ? el('span', { class: 'ws-swatch' }, ['light', 'dark'].map(mode => el('span', { style: `background:${item.swatch[mode].bg}` }, [el('i', { style: `background:${item.swatch[mode].accent}` }), el('b', { style: `color:${item.swatch[mode].ink}`, text: t`字` })]))) : null
+    const colours = item.theme?.ui ? [item.theme.ui.light, item.theme.ui.dark] : item.theme?.vn?.colors ? [item.theme.vn.colors] : null
+    const swatch = !src && colours ? el('span', { class: 'ws-swatch' }, colours.map(([bg, ink, accent]) => el('span', { style: `background:${bg}` }, [el('i', { style: `background:${accent}` }), el('b', { style: `color:${ink}`, text: t`字` })]))) : !src && item.swatch ? el('span', { class: 'ws-swatch' }, ['light', 'dark'].map(mode => el('span', { style: `background:${item.swatch[mode].bg}` }, [el('i', { style: `background:${item.swatch[mode].accent}` }), el('b', { style: `color:${item.swatch[mode].ink}`, text: t`字` })]))) : null
     return el('div', { class: `${cls}${hide ? ' blur' : ''}`, ...(hide ? { title: t`点一下显示`, onclick: reveal(item) } : {}) }, [src ? el('img', { src, alt: '', loading: 'lazy', onerror: event => event.target.remove() }) : null, swatch ?? el('span', { class: 'ws-thumb-letter', text: item.name.slice(0, 1) }), hide ? el('span', { class: 'ws-blur-note', text: item.zone === 'abyss' ? t`深渊区 · 点一下显示` : t`18+ · 点一下显示` }) : null])
   }
 
@@ -542,7 +580,7 @@ export function initWorkshop({ api, el, toast, guard, onInstalled = () => {}, on
       thumbBox(item),
       el('div', { class: 'ws-tile-body' }, [
         el('div', { class: 'ws-tile-name' }, [el('strong', { text: item.name }), installed ? el('span', { class: 'ws-chip', text: installed.status === 'update' ? t`可更新` : t`已安装` }) : null]),
-        el('div', { class: 'ws-tile-meta', text: [item.type === 'card' ? null : item.type === 'mod' ? t`给「${forNameOf(item)}」` : TYPE_NAMES()[item.type], item.author.name, item.tokens.total ? t`约 ${num(item.tokens.total)} token` : null, ...countWords(item.counts)].filter(Boolean).join(' · ') }),
+        el('div', { class: 'ws-tile-meta', text: [item.type === 'card' ? null : item.type === 'mod' ? t`给「${forNameOf(item)}」` : item.type === 'theme' ? t`主题：${themeParts(item)}` : TYPE_NAMES()[item.type], item.author.name, item.tokens.total ? t`约 ${num(item.tokens.total)} token` : null, ...countWords(item.counts && { ...item.counts, likes: likesShown(item) })].filter(Boolean).join(' · ') }),
         el('p', { class: 'ws-tile-summary', text: item.summary }),
         item.tags.length ? el('div', { class: 'ws-tags', text: item.tags.map(tag => `#${tag}`).join(' ') }) : null,
         badges(item),
@@ -563,11 +601,24 @@ export function initWorkshop({ api, el, toast, guard, onInstalled = () => {}, on
     return notes
   }
 
+  /** 主题 alone: those for the 界面, for the 视觉小说, or that do both. */
+  function themePartRow() {
+    const options = [['', t`都看`], ['ui', t`有界面的`], ['vn', t`有视觉小说的`], ['both', t`两样都有`]]
+    return el('div', { class: 'ws-choice-row', role: 'group', 'aria-label': t`主题换哪里` }, [
+      el('span', { class: 'ws-choice-label', text: t`换哪里` }),
+      ...options.map(([key, text]) => el('button', { type: 'button', class: 'btn small ghost ws-choice', 'aria-pressed': String((state.themePart ?? '') === key), text, onclick: () => {
+        state.themePart = key
+        renderBody()
+      } })),
+    ])
+  }
+
   function listView() {
     const choices = browseChoices()
-    const list = shown(choices)
     const onlyKinds = KIND_ORDER.filter(kind => choices.kinds[kind] === 'only')
     const onlyKind = onlyKinds.length === 1 ? onlyKinds[0] : ''
+    const part = onlyKind === 'theme' ? state.themePart ?? '' : ''
+    const list = shown(choices).filter(item => !part || (part === 'both' ? item.theme?.ui && item.theme.vn : item.theme?.[part]))
     const featured = !state.query.trim() && !Object.values(state.filters).some(Boolean) && !Object.keys(choices.kinds).length && !Object.keys(choices.zones).length
       ? (state.status.sources[0]?.featured ?? []).map(id => state.items.find(item => item.id === id)).filter(Boolean)
       : []
@@ -578,6 +629,7 @@ export function initWorkshop({ api, el, toast, guard, onInstalled = () => {}, on
         choiceRow('kinds', t`种类`, KIND_ORDER, TYPE_NAMES(), choices.kinds),
         choiceRow('zones', t`分区`, browseZones(state.status), ZONE_NAMES(), choices.zones),
       ]),
+      onlyKind === 'theme' ? themePartRow() : null,
       onlyKind === 'mod' ? el('p', { class: 'muted small', text: MOD_ABOUT() }) : null,
       onlyKind === 'plugin' ? el('p', { class: 'muted small', text: PLUGIN_ABOUT() }) : null,
       filterBar(),
@@ -679,6 +731,20 @@ export function initWorkshop({ api, el, toast, guard, onInstalled = () => {}, on
     ])
   }
 
+  /** Which parts a 主题 dresses (plans/42), in words. */
+  const themeParts = ({ theme }) => (theme?.ui && theme.vn ? t`界面和视觉小说` : theme?.ui ? t`应用界面` : theme?.vn ? t`视觉小说` : '')
+  /** A 主题's 详情: what it changes, its ground and colours, and what installing does. */
+  function themeBlock(item) {
+    const { ui, vn } = item.theme ?? {}
+    const chip = (label, colors) => el('span', { class: 'ws-theme-chip', style: `background:${colors[0]};color:${colors[1]};border-color:${colors[2]}`, text: label })
+    return el('div', { class: 'ws-block' }, [
+      el('h3', { text: t`主题` }),
+      el('p', { text: [t`换的是：${themeParts(item)}`, vn ? t`视觉小说以「${LOOK_NAMES()[vn.base]}」为底子` : null, item.contains?.pictures ? t`带 ${item.contains.pictures} 张图` : null].filter(Boolean).join(t`；`) }),
+      ui || vn?.colors ? el('div', { class: 'ws-theme-chips' }, [ui ? chip(t`浅色`, ui.light) : null, ui ? chip(t`深色`, ui.dark) : null, vn?.colors ? chip(t`视觉小说`, vn.colors) : null].filter(Boolean)) : null,
+      el('p', { class: 'muted small', text: t`只有颜色、数值和图片，不带代码。装上后放进「主题 → 我的主题」，不会自动换上；可以只用其中一部分。` }),
+    ].filter(Boolean))
+  }
+
   /** What a mod changes on its card, a line each (详情 and 安装 preview). */
   function modChangeLines(item) {
     const c = item.modChanges
@@ -746,18 +812,20 @@ export function initWorkshop({ api, el, toast, guard, onInstalled = () => {}, on
 
   /**
    * 喜欢 (第十二节 6): the official sources' items. Not logged in, the login opens first and the like is made after. Liked
-   * here in this window, a quiet line says the number beside it moves once a day (the backend's daily numbers).
+   * here in this window, the number beside it moves at once on this device, and a quiet line says others see it within
+   * the hour (the backend's hourly numbers).
    */
   function likeButton(item) {
     if (!item.badge.reviewed) return null
     const liked = state.likes?.has(item.id) ?? false
     const button = el('button', {
       type: 'button', class: `btn ws-like${liked ? ' on' : ''}`, 'aria-pressed': liked ? 'true' : 'false',
-      title: t`喜欢数每天更新一次，只影响「最受喜欢」这一种排序`,
+      title: t`喜欢数每小时更新一次，只影响「最受喜欢」这一种排序`,
       onclick: guard(() => requireLogin(async () => {
         if (state.likes === null) state.likes = new Set((await api('/api/workshop/likes').catch(() => ({ items: [] }))).items ?? [])
         const now = state.likes.has(item.id)
         await api(`/api/workshop/likes/${encodeURIComponent(item.id)}`, { method: now ? 'DELETE' : 'PUT' })
+        if (item.counts) shiftLikes(item, now ? -1 : 1)
         if (now) state.likes.delete(item.id)
         else {
           state.likes.add(item.id)
@@ -766,7 +834,20 @@ export function initWorkshop({ api, el, toast, guard, onInstalled = () => {}, on
         renderBody()
       })),
     }, [icon('heart'), el('span', { text: liked ? t`已喜欢` : t`喜欢` })])
-    return liked && state.likedNow.has(item.id) ? el('span', { class: 'ws-like-wrap' }, [button, el('span', { class: 'ws-like-note', text: t`喜欢数每天更新一次` })]) : button
+    return liked && state.likedNow.has(item.id) ? el('span', { class: 'ws-like-wrap' }, [button, el('span', { class: 'ws-like-note', text: t`别人看到的喜欢数一小时内更新` })]) : button
+  }
+
+  // A shift made on the numbers it was made on: + or - one more, or back to none.
+  function shiftLikes(item, by) {
+    const was = state.likeShift.get(item.id)
+    const total = (was && was.from === item.counts.likes ? was.by : 0) + by
+    if (total) state.likeShift.set(item.id, { from: item.counts.likes, by: total })
+    else state.likeShift.delete(item.id)
+  }
+  // The likes to show: the backend's, moved by mine made here while its numbers are still the ones they were made on.
+  function likesShown(item) {
+    const shift = state.likeShift.get(item.id)
+    return shift && shift.from === item.counts.likes ? Math.max(0, item.counts.likes + shift.by) : item.counts.likes
   }
 
   // ─── 举报作品 (用户 2026-12-07) ──────────────────────────────────────
@@ -819,8 +900,24 @@ export function initWorkshop({ api, el, toast, guard, onInstalled = () => {}, on
     return el('button', { type: 'button', class: 'btn primary', text: t`安装…`, disabled: !item.installable, onclick: () => go({ kind: 'preview', id: item.id }) })
   }
 
-  /** Label and value pairs as a grid of facts. */
-  const facts = pairs => el('dl', { class: 'ws-facts' }, pairs.filter(pair => pair && pair[1]).flatMap(([label, value]) => [el('dt', { text: label }), el('dd', { text: value })]))
+  /** Label and value pairs as a grid of facts (a value: text, or what to put there). */
+  const facts = pairs => el('dl', { class: 'ws-facts' }, pairs.filter(pair => pair && pair[1]).flatMap(([label, value]) => [el('dt', { text: label }), typeof value === 'string' ? el('dd', { text: value }) : el('dd', {}, [value])]))
+
+  /**
+   * 贡献者: 名字（做了什么）、…; one with a workshop handle, on an official source's item, links to that author's page.
+   * Not on the helpers' own pages (they were not asked).
+   */
+  function creditsLine(item) {
+    const parts = []
+    item.credits.forEach((one, i) => {
+      if (i) parts.push(t`、`)
+      parts.push(one.handle && item.badge.reviewed
+        ? el('button', { type: 'button', class: 'btn-link', text: one.name, title: t`作者主页：@${one.handle}`, onclick: () => go({ kind: 'author', handle: one.handle }) })
+        : el('span', { text: one.name }))
+      if (one.role) parts.push(t`（${one.role}）`)
+    })
+    return el('span', { class: 'ws-credits-line' }, parts)
+  }
 
   // An item's author: the list says the handle when the author chose no name (format.mjs), shown as @handle then.
   const authorLine = author => authorName(author.name !== author.handle ? author.name : '', author.handle)
@@ -837,7 +934,7 @@ export function initWorkshop({ api, el, toast, guard, onInstalled = () => {}, on
     const stats = [
       t`${item.version} · ${day(item.updatedAt)}`,
       item.counts ? t`装了 ${num(item.counts.installs)} 次` : null,
-      item.counts ? t`${num(item.counts.likes)} 人喜欢` : null,
+      item.counts ? t`${num(likesShown(item))} 人喜欢` : null,
     ].filter(Boolean).join(' · ')
     return el('div', { class: 'ws-detail' }, [
       el('header', { class: 'ws-hero' }, [
@@ -860,6 +957,7 @@ export function initWorkshop({ api, el, toast, guard, onInstalled = () => {}, on
       item.description ? el('section', { class: 'ws-block' }, [el('h3', { text: t`介绍` }), el('p', { class: 'ws-text', text: item.description })]) : null,
       item.type === 'mod' ? modBlock(item) : null,
       item.type === 'palette' ? paletteBlock(item) : null,
+      item.type === 'theme' ? themeBlock(item) : null,
       relatedBlock(item),
       el('section', { class: 'ws-block' }, [
         el('h3', { text: t`版本和内容` }),
@@ -884,8 +982,10 @@ export function initWorkshop({ api, el, toast, guard, onInstalled = () => {}, on
           [t`能否改编`, terms.remix ? t`可以` : t`不可以`],
           [t`署名`, terms.credit ? t`转载或改编要署名` : t`不用署名`],
           terms.basedOn ? [t`改编自`, terms.basedOn] : null,
+          item.credits?.length ? [t`贡献者`, creditsLine(item)] : null,
         ]),
       ]),
+      proposals.detailBlock(item, { loggedIn: state.loggedIn }),
       el('section', { class: 'ws-block' }, [el('h3', { text: t`需要` }), needsBlock(item)]),
       scriptsBlock(item),
       item.badge.reviewed ? el('div', { class: 'ws-fine-row' }, [
@@ -917,6 +1017,7 @@ export function initWorkshop({ api, el, toast, guard, onInstalled = () => {}, on
       : change.type === 'genre' ? t`「题材包」里加一个「${change.name}」：角色卡的「⋯」→ 游戏规则… → 快速配置 → 题材包里套用，不改任何卡`
       : change.type === 'look' ? t`「外观库」里加一套「${change.name}」：修改角色卡 → 状态栏 → 定制外观 → 外观库里换上`
       : change.type === 'palette' ? t`「主题 → 我的配色」里加一套「${change.name}」，不会自动换上`
+      : change.type === 'theme' ? t`「主题 → 我的主题」里加一套「${change.name}」，不会自动换上`
       : change.kind === 'adopt' ? t`你自己导入的「${change.name}」和工坊里审核过的版本一模一样：mod 装在它上面，不另装一张`
       : change.type === 'mod' ? t`在角色卡「${forNameOf(item)}」上装 mod「${change.name}」，以后可以关掉或卸掉`
       : change.type === 'card' ? t`新增一张角色卡「${change.name}」`
@@ -1565,7 +1666,8 @@ export function initWorkshop({ api, el, toast, guard, onInstalled = () => {}, on
     const mods = item.type === 'card' ? (state.installed?.items ?? []).filter(one => one.type === 'mod' && one.for === item.id).length : 0
     const what = item.type === 'mod'
       ? t`卸载 mod「${item.name}」？「${item.cardLabel}」会回到没装它的样子。`
-      : item.type === 'card' ? t`删除角色卡「${item.label ?? item.name}」？它的对话记录会保留。${mods ? t`装在它上面的 ${mods} 个 mod 也会一起去掉。` : ''}` : t`删除${TYPE_NAMES()[item.type]}「${item.label ?? item.name}」？`
+      : item.type === 'plugin' ? t`删除插件「${item.label ?? item.name}」？localStorage 和所有对话的分批数据都会删除，请先在插件管理里导出。`
+      : item.type === 'card' ? [t`删除角色卡「${item.label ?? item.name}」？`, mods ? t`装在它上面的 ${mods} 个 mod 也会一起去掉。` : '', t`删了不能撤销，立绘、背景、CG、配乐和视觉小说存档会一起删掉。\n\n对话文件会留着，但对话列表里看不到了。以后想接着玩，到「设置 → 更多 → 使用空间」里接到另一张卡上。`].filter(Boolean).join('\n\n') : t`删除${TYPE_NAMES()[item.type]}「${item.label ?? item.name}」？`
     if (item.adopted) {
       if (!confirm(t`「${item.name}」和你原来就有的一项相同，只去掉工坊的记录，不删它。`)) return
     } else if (!confirm(what)) return
@@ -1665,21 +1767,25 @@ export function initWorkshop({ api, el, toast, guard, onInstalled = () => {}, on
     input.addEventListener('change', guard(async () => {
       const file = input.files[0]
       input.remove()
-      if (!file) return
-      const send = async answers => {
-        const query = new URLSearchParams({ name: file.name, ...(answers.choice ? { choice: answers.choice } : {}), ...(answers.confirmMore ? { confirmMore: '1' } : {}) })
-        const res = await fetch(`/api/workshop/mods/file?${query}`, { method: 'POST', headers: { 'content-type': 'application/octet-stream', 'x-agent-tavern': '1' }, body: file })
-        const sent = await res.json().catch(() => ({}))
-        if (!res.ok) throw Object.assign(new Error(sent.error || t`请求失败（${res.status}）`), sent, { status: res.status })
-        return sent
-      }
-      const done = await answered(send, file.name, { modsOnly: true })
-      if (!done) return
-      await afterChange(['card'])
-      toast([t`已把「${done.installed.name}」装到「${done.installed.cardLabel}」上（本地 · 未审核）`, ...(done.notices ?? [])].join(t`。`), 10000)
+      if (file) await installModFile(file)
     }))
     document.body.append(input)
     input.click()
+  }
+
+  /** A .cicamod put on the card it names (picked above, or dropped on the window: app.js importFiles). */
+  async function installModFile(file) {
+    const send = async answers => {
+      const query = new URLSearchParams({ name: file.name, ...(answers.choice ? { choice: answers.choice } : {}), ...(answers.confirmMore ? { confirmMore: '1' } : {}) })
+      const res = await fetch(`/api/workshop/mods/file?${query}`, { method: 'POST', headers: { 'content-type': 'application/octet-stream', 'x-agent-tavern': '1' }, body: file })
+      const sent = await res.json().catch(() => ({}))
+      if (!res.ok) throw Object.assign(new Error(sent.error || t`请求失败（${res.status}）`), sent, { status: res.status })
+      return sent
+    }
+    const done = await answered(send, file.name, { modsOnly: true })
+    if (!done) return
+    await afterChange(['card'])
+    toast([t`已把「${done.installed.name}」装到「${done.installed.cardLabel}」上（本地 · 未审核）`, ...(done.notices ?? [])].join(t`。`), 10000)
   }
 
   /**
@@ -1880,6 +1986,21 @@ export function initWorkshop({ api, el, toast, guard, onInstalled = () => {}, on
 
   let body = null
   const community = initCommunity({ api, el, toast, guard, go: view => go(view), render: () => renderBody(), tile: item => tile(item), requireLogin: action => requireLogin(action), icon: name => icon(name), emptyState: options => emptyState(options), onFollowSeen: () => followDot(), onComments: id => commentsDrawn(id), editBadges: () => editBadges() })
+  // 共同更新 (plans/19 第五节): 「提交更新…」 on an item's page; in 我的发布 the updates handed in, and its dot.
+  const proposals = initProposals({
+    api, el, toast, guard,
+    askLogin: () => askLogin(() => renderBody()),
+    openPublish: options => publish?.open(options),
+    onReplaced: (type, localId) => onReplaced(type, localId),
+    onInstalled: types => onInstalled(types),
+    localLists: options => localLists(options),
+    setDot: (kind, count) => setDot(kind, count),
+    goMine: () => {
+      state.tab = 'mine'
+      state.view = null
+      render()
+    },
+  })
   const medals = initBadges({ el, toast, guard })
 
   // ─── 需要登录的操作 (用户 2026-12-06) ──────────────────────────────────
@@ -2038,7 +2159,7 @@ export function initWorkshop({ api, el, toast, guard, onInstalled = () => {}, on
           render()
           readNotices()
         }),
-      }, [el('span', { class: 'ws-tab-text', text }), TAB_DOTS[key] ? el('span', { class: 'ws-count-dot', 'data-dot': TAB_DOTS[key], 'aria-hidden': 'true', hidden: true }) : null]))),
+      }, [el('span', { class: 'ws-tab-text', text }), TAB_DOTS[key] ? el('span', { class: 'ws-count-dot', 'data-dot': TAB_DOTS[key], ...(TAB_ALSO[key] ? { 'data-also': TAB_ALSO[key] } : {}), 'aria-hidden': 'true', hidden: true }) : null]))),
       el('div', { class: 'ws-tools' }, [
         search,
         el('button', { type: 'button', class: 'btn small ghost ws-filter-toggle', title: t`筛选和排序`, 'aria-label': t`筛选和排序`, onclick: toggleFilters }, [toolIcon('filter'), el('span', { class: 'ws-tool-text', text: t`筛选` }), el('span', { class: 'ws-filter-count', hidden: true })]),
@@ -2386,7 +2507,7 @@ export function initWorkshop({ api, el, toast, guard, onInstalled = () => {}, on
     readNotices().then(() => (notices && dialog.open ? openNotices() : null)).catch(() => {})
     // A new level or achievement not yet seen: its dot (logged in only; nothing asked otherwise). Here, not at the app's
     // start: the backend is reached only once the window is open (the release check on 7dbcef5).
-    community.me().then(who => (who.loggedIn ? readCreator() : null)).catch(() => {})
+    community.me().then(who => (who.loggedIn ? Promise.all([readCreator(), proposals.readCount()]) : null)).catch(() => {})
     await load()
     freshen()
     readLastComments()
@@ -2458,7 +2579,9 @@ export function initWorkshop({ api, el, toast, guard, onInstalled = () => {}, on
   // shows them, a notice once its line has been in view, an unlock once its card has. The window's own marks and the
   // button's dot are one number (setDot), so neither outlives the other.
   const TAB_DOTS = { installed: 'updates', following: 'follow', mine: 'creator' }
-  const DOT_WORDS = { updates: n => t`${n} 个有更新`, follow: n => t`${n} 个新作品`, notices: n => t`${n} 条未读`, creator: n => t`${n} 个新的等级或成就` }
+  // A tab's mark may add up more than its own (我的发布: new unlocks, and the updates handed in that wait for me).
+  const TAB_ALSO = { mine: 'proposals' }
+  const DOT_WORDS = { updates: n => t`${n} 个有更新`, follow: n => t`${n} 个新作品`, notices: n => t`${n} 条未读`, creator: n => t`${n} 个新的等级或成就`, proposals: n => t`${n} 份更新提交等你处理` }
   function setDot(kind, count) {
     state.dots[kind] = count
     onDot(count, kind)
@@ -2466,14 +2589,15 @@ export function initWorkshop({ api, el, toast, guard, onInstalled = () => {}, on
   }
   function drawDots() {
     for (const mark of dialog?.querySelectorAll?.('.ws-count-dot') ?? []) {
-      const kind = mark.dataset.dot
-      const count = state.dots[kind]
+      const kinds = [mark.dataset.dot, ...String(mark.dataset.also ?? '').split(',')].filter(kind => DOT_WORDS[kind])
+      const count = kinds.reduce((sum, kind) => sum + (state.dots[kind] ?? 0), 0)
       mark.textContent = count > 9 ? '9+' : count ? String(count) : ''
       mark.hidden = !count
       // For the ear, and for a pointer resting on it: what the number is.
       const button = mark.closest('button')
+      if (!button) continue
       const name = button.querySelector('.ws-tab-text, .ws-tool-text').textContent
-      const words = count ? t`${name}（${DOT_WORDS[kind](count)}）` : name
+      const words = count ? t`${name}（${kinds.filter(kind => state.dots[kind]).map(kind => DOT_WORDS[kind](state.dots[kind])).join(t`，`)}）` : name
       button.setAttribute('aria-label', words)
       button.title = words
     }
@@ -2483,7 +2607,7 @@ export function initWorkshop({ api, el, toast, guard, onInstalled = () => {}, on
     const lit = Object.keys(state.dots).filter(kind => state.dots[kind])
     if (!lit.length) return open()
     if (lit.length > 1) return open({ tab: 'browse' })
-    return open({ updates: { tab: 'installed', filter: 'update' }, follow: { tab: 'following' }, notices: { tab: 'browse', notices: true }, creator: { tab: 'mine', aim: { at: '.ws-creator' } } }[lit[0]])
+    return open({ updates: { tab: 'installed', filter: 'update' }, follow: { tab: 'following' }, notices: { tab: 'browse', notices: true }, creator: { tab: 'mine', aim: { at: '.ws-creator' } }, proposals: { tab: 'mine', aim: { at: '.ws-proposals' } } }[lit[0]])
   }
   /** New items of followed authors since 关注 was last looked at; logged out, 关注 shows none, so none are new. */
   function followDot() {
@@ -2496,6 +2620,7 @@ export function initWorkshop({ api, el, toast, guard, onInstalled = () => {}, on
       state.creator = null
       creatorDot()
       setDot('notices', 0)
+      setDot('proposals', 0)
     }
     followDot()
   }
@@ -2914,7 +3039,7 @@ export function initWorkshop({ api, el, toast, guard, onInstalled = () => {}, on
 
   // ─── 发布 (the player's ask, 2026-12-06): publish from the workshop itself ──────────────
   // What can be published here, in this order (a mod is made from a card's ⋯, a 配色 or 外观 from their own windows).
-  const PUBLISH_KINDS = ['card', 'plugin', 'preset', 'style', 'worldbook', 'regex']
+  const PUBLISH_KINDS = ['card', 'plugin', 'preset', 'style', 'worldbook', 'regex', 'theme']
 
   /** The 发布 button and 我的发布 lead here; not logged in, the login comes first and then this page. */
   const openPublish = guard(() => requireLogin(async () => {
@@ -2951,7 +3076,7 @@ export function initWorkshop({ api, el, toast, guard, onInstalled = () => {}, on
       const sent = (data.submissions ?? []).filter(sub => sub.itemId === record.itemId).sort((a, b) => String(b.at ?? '').localeCompare(String(a.at ?? '')))[0]
       // Handed in as a file: what the official sources kept here say (已上架, 已下架), the backend having none.
       const listed = { published: 'published', revoked: 'revoked' }[record.listed] ?? null
-      return { version: record.version, status: sent?.status ?? (record.submission ? null : listed) }
+      return { record, version: record.version, status: sent?.status ?? (record.submission ? null : listed) }
     }
     const search = el('input', {
       type: 'search', class: 'ws-search', placeholder: t`按名字找`, value: state.publishQuery ?? '', 'aria-label': t`按名字找`,
@@ -2964,7 +3089,8 @@ export function initWorkshop({ api, el, toast, guard, onInstalled = () => {}, on
     const row = one => {
       const status = statusOf(one)
       const thumb = one.picture ? el('span', { class: 'ws-thumb mini' }, [el('img', { src: one.picture, alt: '', loading: 'lazy', onerror: event => event.target.remove() }), el('span', { class: 'ws-thumb-letter', text: String(one.name).slice(0, 1) })]) : el('span', { class: 'ws-thumb mini' }, [el('span', { class: 'ws-thumb-letter', text: String(one.name).slice(0, 1) })])
-      return el('li', { class: 'ws-pick' }, [
+      const update = status ? updateFromFile(status.record) : null
+      const item = el('li', { class: 'ws-pick' }, [
         thumb,
         el('span', { class: 'ws-mini-body' }, [
           el('span', { class: 'ws-mini-name' }, [
@@ -2973,11 +3099,16 @@ export function initWorkshop({ api, el, toast, guard, onInstalled = () => {}, on
           ]),
           el('span', { class: 'ws-mini-meta', text: status ? t`上次是 ${status.version}，这次会作为新版本` : TYPE_NAMES()[kind] }),
         ]),
-        el('button', {
-          type: 'button', class: `btn${status ? '' : ' primary'}`, text: status ? t`发布新版本…` : t`发布…`,
-          onclick: () => publish?.open({ type: kind, localId: one.id, ...(one.picture ? { avatar: one.picture } : {}) }),
-        }),
+        el('span', { class: 'ws-pick-actions' }, [
+          update ? fileButton(update, 'btn ghost') : null,
+          el('button', {
+            type: 'button', class: `btn${status ? '' : ' primary'}`, text: status ? t`发布新版本…` : t`发布…`,
+            onclick: () => publish?.open({ type: kind, localId: one.id, ...(one.picture ? { avatar: one.picture } : {}) }),
+          }),
+        ]),
       ])
+      if (update) dropFile(item, update)
+      return item
     }
     return el('div', { class: 'ws-list ws-publish-pick' }, [
       el('h2', { class: 'ws-page-title', text: t`发布作品` }),
@@ -3032,6 +3163,7 @@ export function initWorkshop({ api, el, toast, guard, onInstalled = () => {}, on
     style: t`还没有写了内容的文风。`,
     worldbook: t`还没有世界书。`,
     regex: t`还没有正则集。`,
+    theme: t`还没有自己的主题。在左栏「主题 → 我的主题」里做一套。`,
   })
 
   // ─── 投过的作品 (the user, 2026-12-08: 「数量一多有点乱列表也很长，被退回的也不能舍弃隐藏」) ───
@@ -3146,6 +3278,88 @@ export function initWorkshop({ api, el, toast, guard, onInstalled = () => {}, on
   }
 
   /**
+   * 选文件更新 (plans/44 第二节 6): a file picked, or dropped on the row, put over the thing here the work was published from
+   * (kept aside first), or put in and joined to its record when that is not on this device; asked first either way; then
+   * its 发布更新. → take(file). Null for a mod (made from a card's changes, not from a file).
+   */
+  function updateFromFile(record) {
+    if (!record?.itemId || record.type === 'mod') return null
+    return guard(async file => {
+      const plain = message => Object.assign(new Error(message), { status: 400 })
+      const zip = /\.(zip|cicapack|charx)$/i.test(file.name)
+      const mine = TYPE_NAMES()[record.type] ?? record.type
+      // Told apart here too, before a big file is sent anywhere; the server looks again.
+      if (zip && record.type !== 'card') throw plain(t`「${file.name}」是压缩包，「${record.name}」是${mine}：没有动`)
+      if (/\.json$/i.test(file.name)) {
+        const json = await file.text().then(JSON.parse).catch(() => null)
+        const raw = typeof json?.kind === 'string' && json.raw && typeof json.raw === 'object' ? json.raw : json
+        const kind = fileKind(raw)
+        if (kind !== record.type) throw plain(kindNames({ t })[kind] ? t`「${file.name}」是${kindNames({ t })[kind]}，「${record.name}」是${mine}：没有动` : notHere({ t, kind, name: file.name }))
+      }
+      let sent
+      if (zip) {
+        const res = await fetch('/api/card-packs', { method: 'POST', headers: { 'content-type': 'application/octet-stream', 'x-agent-tavern': '1' }, body: file })
+        const answer = await res.json().catch(() => ({}))
+        if (!res.ok) throw Object.assign(new Error(answer.error || t`请求失败（${res.status}）`), { status: res.status })
+        sent = { filename: file.name, pack: answer.pack }
+      } else sent = { filename: file.name, data: await fileAsBase64(file) }
+      const seen = await api('/api/workshop/publish/from-file', { method: 'POST', body: { itemId: record.itemId, ...sent, check: true } })
+      if (!(await askUpdate(record, { ...seen, zip }))) return
+      const done = await api('/api/workshop/publish/from-file', { method: 'POST', body: { itemId: record.itemId, ...sent } })
+      onReplaced(done.type, done.localId)
+      // Waited for: its 发布更新 opens on the lists as they are now.
+      await onInstalled([done.type])
+      if (dialog.open) renderBody()
+      const line = seen.here ? (done.turnedOff ? t`换成了「${done.label}」，旧的留了备份。新版能做的事变多了，先关着，看过再打开` : t`换成了「${done.label}」，旧的留了备份`) : t`装上了「${done.label}」，接上了「${record.itemId}」的发布记录`
+      toast([line, ...(done.problems ?? [])].join('\n'), 6000)
+      publish?.open({ type: done.type, localId: done.localId, ...(done.type === 'card' ? { avatar: `/api/cards/${done.localId}/avatar` } : {}), fresh: { version: done.version } })
+    })
+  }
+  const fileAsBase64 = file => new Promise((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => resolve(String(reader.result).split(',')[1] ?? '')
+    reader.onerror = () => reject(reader.error)
+    reader.readAsDataURL(file)
+  })
+  /** Its button: picks the file. Dropping one on the row does the same (dropFile). */
+  function fileButton(take, cls) {
+    return el('button', {
+      type: 'button', class: `${cls} ws-from-file`, text: t`选文件更新…`, title: t`选新版的文件，换掉本机这一份（旧的留备份），接着发布更新。也可以把文件拖到这一行上`,
+      onclick: () => {
+        const input = el('input', { type: 'file', accept: '.json,.png,.cicapack,.zip,.charx,.txt,.md,application/json,image/png,application/zip,text/plain', hidden: true })
+        input.addEventListener('change', () => {
+          const [file] = input.files
+          input.remove()
+          if (file) take(file)
+        })
+        document.body.append(input)
+        input.click()
+      },
+    })
+  }
+  /** What the file will do, asked first, as a card's new version is (app.js askReplace). → yes or no. */
+  function askUpdate(record, { here, name, more, zip }) {
+    return new Promise(resolve => {
+      let answer = false
+      const box = el('dialog', { class: 'dialog ask-replace ws-ask-update', 'aria-labelledby': 'ws-ask-update-title' })
+      const added = more ? moreLines(more) : []
+      const notes = !here ? [el('span', { text: t`装好以后，它的发布就是「${record.itemId}」的新版本，从 ${record.version} 往上加。` })]
+        : added.length ? [el('span', { text: t`设置和数据都留着，旧的那份留备份。新版能做的事多了下面几样，换上后先关着：` }), el('ul', { class: 'ask-replace-more' }, added.map(text => el('li', { text })))]
+          : [el('span', { text: zip ? t`对话都保留，压缩包里带的图片和设置会盖到这张卡上。旧的卡文件留备份。` : record.type === 'card' ? t`对话、配图与朗读设置、角色名册和人设图都保留，旧的卡文件留备份。` : t`旧的那份留备份。` })]
+      box.append(
+        el('h2', { id: 'ws-ask-update-title', text: here ? (here.label === name ? t`用新文件换掉「${here.label}」？` : t`用「${name}」换掉「${here.label}」？`) : t`本机没有「${record.name}」，把「${name}」装进来？` }),
+        el('div', { class: 'ask-replace-choices' }, [
+          el('button', { type: 'button', class: 'ask-replace-choice primary', onclick: () => { answer = true; box.close() } }, [el('b', { text: here ? t`换掉，接着发布更新` : t`装进来，接着发布更新` }), ...notes]),
+        ]),
+        el('div', { class: 'row end' }, [el('button', { type: 'button', class: 'btn small', text: t`取消`, onclick: () => box.close() })]),
+      )
+      box.addEventListener('close', () => { box.remove(); resolve(answer) })
+      document.body.append(box)
+      box.showModal()
+    })
+  }
+
+  /**
    * One row: name, state, the item and version, 线上是… when an older version is up, the reason, the 申诉; on the right the
    * ways on by its state (df96149): 作品页, 发布新版本 / 修改, 撤回, 申诉, and 不再显示 (恢复显示 under 已隐藏).
    * `changed` draws again what holds it.
@@ -3177,7 +3391,12 @@ export function initWorkshop({ api, el, toast, guard, onInstalled = () => {}, on
     }
     // 发布新版本 and 修改 alike: the work's publishing, its last 信息 filled in, the next version.
     const publishFrom = row => withWork(row, work => publish?.open(work))
-    const publishButton = text => (picks && !pickable ? null : picks ? button(t`选一个接着发…`, () => publishFrom(one), ' ws-relink-pick') : button(text, () => publishFrom(one)))
+    // With 选文件更新… after it: a new file for it, wherever its next version may be handed in from.
+    const update = !one.hidden && pickable && !['rejected', 'revoked'].includes(one.status) ? updateFromFile(from) : null
+    const publishButton = text => (picks && !pickable ? [] : [
+      picks ? button(t`选一个接着发…`, () => publishFrom(one), ' ws-relink-pick') : button(text, () => publishFrom(one)),
+      update ? fileButton(update, 'btn small ghost') : null,
+    ])
     const button = (text, onclick, cls = '') => el('button', { type: 'button', class: `btn small ghost${cls}`, text, onclick: guard(onclick) })
     const appealButton = () => button(t`申诉`, async () => {
       const text = prompt(t`写下申诉的理由（每次只能申诉一次，答复一次即终局）：`)
@@ -3201,7 +3420,7 @@ export function initWorkshop({ api, el, toast, guard, onInstalled = () => {}, on
       if (one.status === 'published') {
         return [
           shown.has(one.itemId) ? button(t`作品页`, () => openItem(one.itemId)) : null,
-          publishButton(t`发布新版本`),
+          ...publishButton(t`发布新版本`),
           button(t`从工坊撤回`, async () => {
             const reason = prompt(t`从工坊撤回「${one.itemId}」？下次发布时生效，已经装了的玩家照常能用。\n\n可以写一句原因（可以不写）：`)
             if (reason === null) return
@@ -3210,27 +3429,22 @@ export function initWorkshop({ api, el, toast, guard, onInstalled = () => {}, on
           }, ' danger'),
         ]
       }
-      if (one.status === 'passed') return [publishButton(t`发布新版本`)]
+      if (one.status === 'passed') return publishButton(t`发布新版本`)
       if (one.status === 'queued') {
         return [
-          // The one being reviewed goes: taken back first, then the changed one is handed in.
-          picks && !pickable ? null : button(t`修改`, () => withWork(one, async work => {
-            if (!confirm(t`会撤下正在审核的这份，用改过的重新投`)) return
-            await api(`/api/workshop/submissions/${encodeURIComponent(one.id)}`, { method: 'DELETE' })
-            renderBody()
-            publish?.open(work)
-          })),
+          // The one being reviewed stays till the changed one is handed in (publish.mjs swap): its page says so.
+          ...publishButton(t`修改`),
           button(t`撤回投稿`, async () => { if (!confirm(t`撤回这次投稿？`)) return; await api(`/api/workshop/submissions/${encodeURIComponent(one.id)}`, { method: 'DELETE' }); renderBody() }),
         ]
       }
-      if (one.status === 'returned') return [publishButton(t`修改后重投`), canAppeal ? appealButton() : null, hide]
+      if (one.status === 'returned') return [...publishButton(t`修改后重投`), canAppeal ? appealButton() : null, hide]
       if (['rejected', 'revoked'].includes(one.status)) return [canAppeal ? appealButton() : null, hide]
-      if (one.file && !one.status) return [publishButton(t`发布新版本`)]
-      return [picks ? publishButton('') : null, hide]
+      if (one.file && !one.status) return publishButton(t`发布新版本`)
+      return [...(picks ? publishButton('') : [update ? fileButton(update, 'btn small ghost') : null]), hide]
     }
     const online = shown.get(one.itemId)
     const told = ctx.focus && ctx.focus !== one.id ? (ctx.data.submissions ?? []).find(sub => sub.id === ctx.focus && sub.itemId === one.itemId) : null
-    return el('li', { class: 'ws-inst', 'data-item': one.itemId, 'data-submission': one.id || one.key }, [
+    const row = el('li', { class: 'ws-inst', 'data-item': one.itemId, 'data-submission': one.id || one.key }, [
       el('div', { class: 'ws-inst-body' }, [
         el('div', { class: 'ws-tile-name' }, [el('strong', { text: one.name || model.local.get(one.itemId)?.name || one.itemId }), one.status ? el('span', { class: `ws-chip ${statusTone[one.status] ?? ''}`, text: SUBMISSION_STATUS()[one.status] ?? one.status }) : el('span', { class: 'ws-chip muted', text: t`已导出文件，等站长审核` })]),
         el('div', { class: 'ws-tile-meta', text: [one.itemId, one.version, one.at ? day(one.at) : ''].filter(Boolean).join(' · ') }),
@@ -3248,6 +3462,8 @@ export function initWorkshop({ api, el, toast, guard, onInstalled = () => {}, on
       ]),
       el('div', { class: 'ws-inst-actions' }, actions()),
     ])
+    if (update) dropFile(row, update)
+    return row
   }
 
   /**
@@ -3537,6 +3753,9 @@ export function initWorkshop({ api, el, toast, guard, onInstalled = () => {}, on
     level: { go: toMine('.ws-creator') },
     achievement: { go: toMine('.ws-creator') },
     key: { go: toMine('.ws-key') },
+    // 共同更新: one handed in to my item, or what became of mine.
+    proposal: { go: toMine('.ws-proposals') },
+    'proposal-result': { go: toMine('.ws-proposals') },
   }
 
   // ─── 创作者等级、成就、称号、Discord (plans/19 第十三节 5) ───
@@ -3682,6 +3901,11 @@ export function initWorkshop({ api, el, toast, guard, onInstalled = () => {}, on
         return creatorPanel(fresh)
       }) : null,
       publishPanel(),
+      // 共同更新: the updates handed in to my items (each of my items' switch), and mine.
+      account.loggedIn ? later(pending(t`更新提交`), () => proposals.minePanel({
+        items: [...new Map((data.local ?? []).filter(one => one.itemId && (one.submission || one.listed === 'published')).map(one => [one.itemId, { itemId: one.itemId, name: one.name }])).values()],
+        redraw: () => renderBody(),
+      })) : null,
       // 通知 are the toolbar's 小喇叭 now.
       account.loggedIn
         ? later(submissionsSummary(first), async () => {
@@ -3707,5 +3931,5 @@ export function initWorkshop({ api, el, toast, guard, onInstalled = () => {}, on
     badge.textContent = name
   }
 
-  return { open: guard(open), openLit: guard(openLit), openItem: guard(openItem), checkAtStart: () => checkAtStart().catch(() => {}), login: then => askLogin(then) }
+  return { open: guard(open), openLit: guard(openLit), openItem: guard(openItem), checkAtStart: () => checkAtStart().catch(() => {}), login: then => askLogin(then), installModFile }
 }

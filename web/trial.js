@@ -2,6 +2,7 @@
 // button here, which says first which model and about how much; the chat it plays in is never shown and goes when it ends
 // (server/forge/trial.mjs). Loaded when asked for: a page already open from before an update goes on working without it.
 import { t } from '/i18n.js'
+import { fillToolModels, loadCatalog, watchModels } from '/model-catalog.js'
 
 const ICON_CLOSE = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>'
 const MANAGE_PROVIDERS = '__manage__'
@@ -15,7 +16,7 @@ export function initTrial({ api, el, toast, guard, copyText, openProviders, open
   const dialog = document.getElementById('trial-dialog')
   const view = {}
   // forge: opened from 创作角色卡; changed: with edits made there after the save (the trial plays the saved card).
-  const state = { cardId: '', data: null, models: [], defaultModel: '', poll: null, changed: false, forge: false }
+  const state = { cardId: '', data: null, poll: null, changed: false, forge: false }
   const url = (path = '') => `/api/cards/${state.cardId}/trial${path}`
 
   function layout() {
@@ -55,18 +56,11 @@ export function initTrial({ api, el, toast, guard, copyText, openProviders, open
     }, 1200)
   }
 
-  async function loadModels() {
-    const data = await api('/api/models').catch(() => ({ choices: [], defaultModel: '' }))
-    state.models = data.choices.filter(model => model.id.includes('/'))
-    state.defaultModel = data.defaultModel || ''
-  }
-
   // ─── Before it starts ──────────────────────────────────────
   const label = model => model.label || model.id
 
   function modelChoice() {
     const { model, job } = state.data
-    const known = state.models.find(item => item.id === state.defaultModel)
     const select = el('select', { class: 'forge-model', title: t`用哪个模型玩`, disabled: Boolean(job), onchange: guard(async () => {
       if (select.value === MANAGE_PROVIDERS) {
         select.value = model
@@ -74,12 +68,12 @@ export function initTrial({ api, el, toast, guard, copyText, openProviders, open
         return
       }
       load(await api(url(), { method: 'PUT', body: { model: select.value } }))
-    }) }, [
-      el('option', { value: '', selected: !model, text: known ? t`默认模型（${label(known)}）` : t`默认模型（还没选）` }),
-      ...state.models.map(item => el('option', { value: item.id, selected: item.id === model, text: label(item) })),
+    }) })
+    const refresh = () => fillToolModels(select, el, model, [
       el('option', { value: MANAGE_PROVIDERS, text: t`管理模型…` }),
-    ])
-    return select
+    ], label)
+    refresh()
+    return watchModels(select, refresh)
   }
 
   // Who the stand-in plays as (server/forge/trial.mjs PLAYERS); 自己写 opens a line to describe one.
@@ -244,7 +238,7 @@ export function initTrial({ api, el, toast, guard, copyText, openProviders, open
       state.changed = changed
       state.forge = forge
       state.data = null
-      await loadModels()
+      await loadCatalog(api)
       load(await api(url()))
       if (!dialog.open) dialog.showModal()
       schedule()

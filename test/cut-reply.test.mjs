@@ -52,10 +52,28 @@ async function app(t, fake) {
   const headers = { 'content-type': 'application/json', 'x-agent-tavern': '1' }
   const call = async (where, method = 'GET', body) => (await fetch(`${base}${where}`, { method, headers, body: body ? JSON.stringify(body) : undefined })).json()
   const chat = await call('/api/chats', 'POST', { cardId: card.id })
-  const events = text => text.split('\n\n').filter(line => line.startsWith('data: ')).map(line => JSON.parse(line.slice(6)))
-  const turn = async ({ stopAfter = 0 } = {}) => {
-    if (stopAfter) setTimeout(() => call(`/api/chats/${chat.id}/stop`, 'POST', {}), stopAfter)
-    return events(await (await fetch(`${base}/api/chats/${chat.id}/turn`, { method: 'POST', headers, body: JSON.stringify({ parentId: 'root', input: '走吧' }) })).text())
+  // Wait for the stream, not the runner's clock: starting a turn alone can take over 150 ms.
+  const turn = async ({ stopOn } = {}) => {
+    const response = await fetch(`${base}/api/chats/${chat.id}/turn`, {
+      method: 'POST', headers, body: JSON.stringify({ parentId: 'root', input: '走吧' }), signal: AbortSignal.timeout(30000),
+    })
+    const events = []
+    let buffer = '', stopped = false
+    for await (const chunk of response.body.pipeThrough(new TextDecoderStream())) {
+      const frames = (buffer + chunk).split('\n\n')
+      buffer = frames.pop()
+      for (const frame of frames) {
+        if (!frame.startsWith('data: ')) continue
+        const event = JSON.parse(frame.slice(6))
+        events.push(event)
+        if (stopOn && !stopped && event.type === stopOn) {
+          stopped = (await call(`/api/chats/${chat.id}/stop`, 'POST', {})).stopped
+          assert.equal(stopped, true, 'the turn was running when stopped')
+        }
+      }
+    }
+    if (stopOn) assert.ok(stopped, `the stream reached ${stopOn}`)
+    return events
   }
   return { turn, call, chat, server }
 }
@@ -92,7 +110,7 @@ test('an error from upstream partway says it came from there', async t => {
 
 test('stopped by hand: what was written stays, and no error is made of it', async t => {
   const { turn, call, chat } = await app(t, { text: '她点点头。', end: 'hang' })
-  const events = await turn({ stopAfter: 150 })
+  const events = await turn({ stopOn: 'delta' })
   const done = doneOf(events)
   assert.deepEqual(done.cut, { stopped: true, message: '' })
   assert.equal(done.chat.path.at(-1).truncated, 'stopped')
@@ -114,7 +132,7 @@ test('nothing written yet: the turn fails whole, as before, in the same words', 
   assert.equal((await thinking.call(`/api/chats/${thinking.chat.id}`)).path.length, 1)
 
   const stopped = await app(t, { text: '', end: 'hang' })
-  assert.equal(doneOf(await stopped.turn({ stopAfter: 150 })), undefined)
+  assert.equal(doneOf(await stopped.turn({ stopOn: 'start' })), undefined)
 })
 
 test('a turn asked for without keepCut (试玩) fails whole', async t => {

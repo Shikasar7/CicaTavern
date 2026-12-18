@@ -12,14 +12,18 @@
 //             upload the avatar, save it as a card and export the PNG.
 // The model works in the background; the window polls the draft while it does.
 import { t, zh } from '/i18n.js'
+import { catalog, fillToolModels, loadCatalog, modelPart, watchModels } from '/model-catalog.js'
 import { addsText } from '/game-growth.js'
 import { EFFECTS, EVENT_RATES, VARIABLE_TEMPLATES, bookValue, cleanPath, cleanStatusSpec, layoutFor, planMap, rangeOf, settlePicks, templateVariables } from '/shared/status.js'
 import { splitPath } from '/shared/vars.js'
 import { layoutTakes, statusBar } from '/status.js'
 import { REFERENCE_FILES, cutShort, cutShortNote, referenceBody, referenceChips } from '/talk.js'
 import { TIER_HINTS, novelDigest, novelFile, novelPick, novelTop, readModelContext, readModelPicker, rememberReadModel, tierButtons } from '/novel-read.js'
+import { moneyShown } from '/shared/sim/effects.js'
+import { currentGoalOf } from '/shared/sim/engine.js'
 import { MAX_CROSSBOOKS, MOST_HITS, TYPICAL_HITS, crossbookTotals } from '/shared/crossbook.js'
-import { historyStrip } from '/draw-choice.js'
+import { historyStrip, pngOf } from '/draw-choice.js'
+import { elapsed } from '/forge-watch.js'
 
 // On a phone the keyboard's Enter key starts a new line (it has no Shift+Enter); the button sends.
 const touchKeyboard = matchMedia('(hover: none) and (pointer: coarse)')
@@ -89,10 +93,13 @@ const OPTION_GROUPS = [
   { key: 'gender', kind: 'one', label: t`角色性别`, values: [['', t`不限`], ['female', t`女性`], ['male', t`男性`], ['mixed', t`男女都有`]], hint: t`核心角色的性别；给我灵感和交给 Cica 也按它来。` },
   // <user>'s own: how the card calls them. 不限 sends nothing; the summary says whose gender it is.
   { key: 'userGender', kind: 'one', label: t`你的性别`, values: [['', t`不限`], ['female', t`女`], ['male', t`男`]], short: label => t`你是${label}`, hint: t`你在故事里是男是女：角色怎么称呼你、用「他」还是「她」都按它写。这里不选，向导聊到你的身份时会问，你在聊天里说了也算。方案页还能改。` },
-  { key: 'play', kind: 'many', label: t`玩法`, values: [['bond', t`好感与关系阶段`], ['growth', t`成长与能力`], ['resources', t`经营与资源`], ['countdown', t`倒计时与事件`], ['explore', t`探索与线索`], ['battle', t`战斗与成长`]], hint: t`可多选。每种玩法记录对应的数值：好感和信任（性格随它分阶段）、等级和修为、金钱和物资、剩余天数、解锁的地点和线索。战斗与成长用应用内置的规则，不占变量，开局就有检定、回合制战斗、背包和升级。` },
+  { key: 'play', kind: 'many', label: t`玩法`, values: [['bond', t`好感与关系阶段`], ['growth', t`成长与能力`], ['resources', t`经营与资源`], ['countdown', t`倒计时与事件`], ['explore', t`探索与线索`], ['battle', t`战斗与成长`], ['sim', t`模拟经营`]], hint: t`可多选。每种玩法记录对应的数值：好感和信任（性格随它分阶段）、等级和修为、金钱和物资、剩余天数、解锁的地点和线索。战斗与成长、模拟经营使用应用内置引擎，开局就有检定与战斗，或 2D 铺面排班、种田造物、鉴定交易与打烊账单。` },
+  { key: 'simArchetype', kind: 'one', label: t`经营原型`, values: [['', t`交给向导`], ['estate', t`楼阁与排班`], ['farm', t`田园与工坊`], ['pawn', t`当铺与奇珍`], ['bistro', t`餐酒与调制`]], hint: t`楼阁：客栈、茶楼、事务所；田园：农场、药园；当铺：奇客鉴定议价与整修；餐酒：酒馆、小食堂、炼金铺。`, when: options => options.play.includes('sim') },
+  { key: 'simParts', kind: 'many', label: t`经营里有`, values: [['staff', t`招募伙计`], ['events', t`店里的事件`], ['factions', t`阵营和来客`], ['endings', t`多种结局`]], hint: t`方案写完以后，这几样会接着各写一批，多用三四次请求。写完能在方案里逐条改。不要的去掉。`, when: options => options.play.includes('sim') && !options.play.includes('battle') },
+  { key: 'simParts', kind: 'many', label: t`经营里有`, values: [['staff', t`招募伙计`], ['events', t`店里的事件`], ['factions', t`阵营和来客`], ['endings', t`多种结局`], ['tame', t`收服的人进店`]], hint: t`方案写完以后，这几样会接着各写一批，多用三四次请求。写完能在方案里逐条改。收服进店：打赢以后可以把人收服，留在店里做事。不要的去掉。`, when: options => options.play.includes('sim') && options.play.includes('battle') },
   { key: 'format', kind: 'one', label: t`格式`, values: [['', t`向导定`], ['text', t`纯文本卡`], ['mvu', t`MVU 变量卡`], ['mvu-ui', t`MVU + 美化状态栏`]], hint: t`纯文本：不记录数值。MVU：记录数值，每条回复下面有状态栏。美化状态栏：在 SillyTavern 里也显示成好看的面板（要装酒馆助手）。` },
   // Each shown as a small bar drawn in it (themeTile). The themes from before are being made anew; a draft that has one keeps it.
-  { key: 'statusTheme', kind: 'one', tiles: true, label: t`状态栏样式`, values: [['plain', t`简洁`], ['editorial', t`文艺杂志`], ['meadow', t`晴野`], ['sigil', t`夜曜纹章`], ['daybreak', t`晨笺`], ['aquarelle', t`天光云影`], ['cobalt', t`钴蓝`], ['afterschool', t`放课后`], ['lineart', t`线稿`], ['signal', t`信号`], ['mercury', t`流银`], ['redink', t`赤墨`], ['kaleido', t`万华`], ['auto', t`按卡配色`]], when: options => options.format === 'mvu-ui' },
+  { key: 'statusTheme', kind: 'one', tiles: true, label: t`状态栏样式`, values: [['plain', t`简洁`], ['editorial', t`文艺杂志`], ['meadow', t`晴野`], ['sigil', t`夜曜纹章`], ['daybreak', t`晨笺`], ['aquarelle', t`天光云影`], ['cobalt', t`钴蓝`], ['afterschool', t`放课后`], ['lineart', t`线稿`], ['signal', t`信号`], ['mercury', t`流银`], ['redink', t`赤墨`], ['kaleido', t`万华`], ['seasons', t`四时`], ['auto', t`按卡配色`]], when: options => options.format === 'mvu-ui' },
   // 高级选项: folded away, and nothing changes while none is picked. server/forge/bricks.mjs writes what the bricks put in a card.
   { key: 'bricks', kind: 'many', advanced: true, label: t`玩法积木`, values: [['books', t`背包和册子`], ['selfcheck', t`写前自查`], ['events', t`随机事件`], ['judge', t`裁判表`], ['world', t`世界动态`], ['schedule', t`日程`], ['relations', t`关系网`], ['routes', t`路线与结局`], ['creation', t`建角页`]], about: {
     books: t`玩的时候能增能减的记录：物品、认识的人、任务、回忆、线索。向导按卡定一到三本，状态栏里显示成表格。`,
@@ -115,7 +122,7 @@ const OPTION_GROUPS = [
 // Words that ask for another card's own text. Asked for with a card only being learned from, the page asks first.
 const COPY_WORDS = /照搬|照抄|抄过来|搬过来|原文|原样|原封不动|一模一样|复制(这张|那张|它|原)|照着(它|这张|那张|原卡)写|直接用(它|这张|那张|原卡|原来)/
 const OPTION_GROUPS_LABELS = Object.fromEntries(OPTION_GROUPS.find(group => group.key === 'bricks').values)
-const NO_OPTIONS = { cast: '', world: false, gender: '', userGender: '', play: [], format: '', statusTheme: 'plain', bricks: [], eventRate: '', judgeDice: '', worldRate: '', scale: '', statusPages: false, plot: false }
+const NO_OPTIONS = { cast: '', world: false, gender: '', userGender: '', play: [], simArchetype: '', simParts: ['staff', 'events', 'factions', 'endings'], format: '', statusTheme: 'plain', bricks: [], eventRate: '', judgeDice: '', worldRate: '', scale: '', statusPages: false, plot: false }
 /** The examples that fit the picks (EXAMPLES is by the old kinds). */
 const exampleKind = options => (options.play?.length || options.format.startsWith('mvu') ? 'game' : options.world ? 'world' : options.cast || '')
 /** The picks in a few words, for the sketch's folded row. */
@@ -123,7 +130,7 @@ function optionsSummary(options) {
   const words = OPTION_GROUPS.flatMap(group => {
     if (group.when && !group.when(options)) return []
     const value = options[group.key]
-    if (group.kind === 'many') return value.map(v => group.values.find(([key]) => key === v)?.[1]).filter(Boolean)
+    if (group.kind === 'many') return (value ?? []).map(v => group.values.find(([key]) => key === v)?.[1]).filter(Boolean)
     if (group.kind === 'flag') return value ? [group.values[1][1]] : []
     const label = value && !(group.key === 'statusTheme' && value === 'plain') ? group.values.find(([key]) => key === value)?.[1] : ''
     return label ? [group.short ? group.short(label) : label] : []
@@ -149,10 +156,10 @@ const STRATEGY = { constant: [t`常驻`, 'on'], keyword: [t`提到时`, 'key'], 
 const POSITION = { before: t`角色定义前`, after: t`角色定义后`, depth: t`紧挨着回复（深度 0）` }
 const STAGE_TEXT = { discuss: t`聊想法`, plan: t`定方案`, look: t`状态栏与门面`, write: t`动笔`, plot: t`剧本`, polish: t`打磨与头像` }
 // How a tracked variable shows in the status bar, and the value type each implies (hidden keeps its own).
-const SHOWS = [['meter', t`进度条`], ['number', t`数字`], ['rating', t`星级`], ['text', t`文字`], ['badge', t`徽章`], ['long', t`长文字`], ['tags', t`标签`], ['list', t`列表`], ['table', t`表格`], ['flag', t`是或否`], ['map', t`地图`], ['forms', t`形态链`], ['types', t`克制图`], ['hidden', t`不显示`]]
+const SHOWS = [['meter', t`进度条`], ['number', t`数字`], ['rating', t`星级`], ['text', t`文字`], ['badge', t`徽章`], ['long', t`长文字`], ['tags', t`标签`], ['list', t`列表`], ['table', t`表格`], ['flag', t`是或否`], ['map', t`地图`], ['forms', t`形态链`], ['bonds', t`红线`], ['flags', t`挂旗`], ['types', t`克制图`], ['hidden', t`不显示`]]
 // 变量模板 (web/shared/status.js VARIABLE_TEMPLATES): a set of variables for a kind of story.
 const TEMPLATE_TEXT = { romance: t`恋爱日常`, adventure: t`冒险闯荡`, mystery: t`悬疑调查`, survival: t`荒野求生`, growth: t`修炼成长`, business: t`经营养成` }
-const SHOW_TYPE = { meter: 'number', number: 'number', rating: 'number', text: 'string', badge: 'string', long: 'string', tags: 'list', list: 'list', table: 'book', flag: 'boolean', map: 'book', forms: 'book', types: 'string' }
+const SHOW_TYPE = { meter: 'number', number: 'number', rating: 'number', text: 'string', badge: 'string', long: 'string', tags: 'list', list: 'list', table: 'book', flag: 'boolean', map: 'book', forms: 'book', bonds: 'book', flags: 'book', types: 'string' }
 
 /** The variables' initial values as the card's [InitVar] will have them (server/forge/write.mjs typedValue). */
 function initialOf(variables) {
@@ -191,43 +198,25 @@ function ago(iso) {
   return days === 1 ? t`昨天` : t`${days} 天前`
 }
 
-/** Any picture the page can load, as PNG (cards carry their data in PNG text chunks); also used by 修改角色卡. */
-export async function pngOf(url) {
-  const img = new Image()
-  // onload rather than decode(): decode() can wait forever while the page is in the background.
-  await new Promise((resolve, reject) => {
-    img.onload = resolve
-    img.onerror = () => reject(new Error(t`读不了头像图片，换一张试试`))
-    img.src = url
-  })
-  const scale = Math.min(1, 1024 / Math.max(img.naturalWidth, img.naturalHeight))
-  const canvas = document.createElement('canvas')
-  canvas.width = Math.round(img.naturalWidth * scale)
-  canvas.height = Math.round(img.naturalHeight * scale)
-  canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height)
-  return canvas.toDataURL('image/png')
-}
-
 // The start page's sources (sourceTile): a clip, an open book, a stack of pages, two books with a way between them.
 const SOURCE_ICONS = {
   file: '<svg viewBox="0 0 24 24"><path d="M15.5 6.5 8 14a2.1 2.1 0 0 0 3 3l7.8-7.8a4 4 0 0 0-5.7-5.7L5.4 11.2a6 6 0 0 0 8.5 8.5l6.6-6.6"/></svg>',
   novel: '<svg viewBox="0 0 24 24"><path d="M3 5.5c2.7-1 5.7-.8 9 1v13c-3.3-1.8-6.3-2-9-1zM21 5.5c-2.7-1-5.7-.8-9 1v13c3.3-1.8 6.3-2 9-1z"/></svg>',
   book: '<svg viewBox="0 0 24 24"><path d="M5 4.5h11a3 3 0 0 1 3 3v12H8a3 3 0 0 1-3-3zM5 16.5a3 3 0 0 1 3-3h11M9 8.5h6"/></svg>',
   cross: '<svg viewBox="0 0 24 24"><path d="M3 6.5h6v12H3zM15 6.5h6v12h-6zM9.5 12.5h5M12.5 10l2.5 2.5-2.5 2.5"/></svg>',
+  card: '<svg viewBox="0 0 24 24"><rect x="3.5" y="4" width="11" height="15" rx="2"/><path d="M17.5 7.5 20 8l-2.2 11.5-5-.9M9 9.5v5M6.5 12h5"/></svg>',
 }
 
 /**
  * @param deps - { api, el, toast, guard, openProviders, onCardSaved, startChatWith, makeVisualNovel(cardId, places),
  *   pickDraw(options) (web/draw-choice.js: the 画图方式 and model for the avatar), openTrial(cardId, { changed }) (试玩体检) }
  */
-export function initForge({ api, el, toast, guard, saveDownload = null, exportPack = null, openProviders, openToolPrompts = null, onCardSaved, startChatWith, makeVisualNovel, prepareArt = null, pickDraw, openTrial, onClosed }) {
+export function initForge({ jobs, api, el, toast, guard, saveDownload = null, exportPack = null, openProviders, openToolPrompts = null, onCardSaved, startChatWith, makeVisualNovel, prepareArt = null, pickDraw, openTrial, onClosed }) {
   const $ = id => document.getElementById(id)
   const dialog = $('forge-dialog')
   const state = {
     draft: null, // the open draft as the server shows it; null on the home view
     list: [],
-    models: [],
-    defaultModel: '',
     // Picks for the latest round: question id → { labels: Set, delegate, custom, other }.
     picks: new Map(),
     picksFor: '', // `${draftId}:${round}` the picks belong to
@@ -265,6 +254,7 @@ export function initForge({ api, el, toast, guard, saveDownload = null, exportPa
     view.title = el('span', { class: 'forge-sub' })
     view.steps = el('ol', { class: 'forge-steps' })
     view.model = el('select', { class: 'forge-model', title: t`和你聊、写方案用哪个模型`, onchange: () => changeModel() })
+    watchModels(view.model, () => renderModels())
     // Back to the start: a new card, or another draft. Words, not just an icon: as an icon it went unnoticed.
     view.home = el('button', { type: 'button', class: 'btn ghost small forge-new', title: t`回到开始页：写一张新卡，或打开别的草稿`, onclick: () => goHome() }, [el('span', { html: ICON_NEW }), el('span', { text: t`新卡 · 草稿` })])
     const close = el('button', { type: 'button', class: 'btn ghost icon', title: t`关闭（草稿会保留）`, 'aria-label': t`关闭`, html: ICON_CLOSE, onclick: () => dialog.close() })
@@ -353,17 +343,11 @@ export function initForge({ api, el, toast, guard, saveDownload = null, exportPa
   }
 
   // ─── Data ─────────────────────────────────────────────────────────────
-  async function loadModels() {
-    const data = await api('/api/models').catch(() => ({ choices: [], defaultModel: '' }))
-    state.models = data.choices.filter(m => m.id.includes('/'))
-    state.defaultModel = data.defaultModel || ''
-  }
-
   function apply(draft) {
     const before = state.draft
     state.draft = draft
     // A job started or going on: watched, so the chip shows once the dialog is closed (however it closes).
-    if (draft.job && !background.timer) watchBackground()
+    jobs.track(draft)
     // A new round, or the same round answered again (换一组问题): new questions, fresh picks.
     const round = `${draft.id}:${draft.rounds.length}:${draft.rounds.at(-1)?.assistant?.at ?? ''}`
     if (state.picksFor !== round) {
@@ -526,22 +510,14 @@ export function initForge({ api, el, toast, guard, saveDownload = null, exportPa
   function renderModels(force = false) {
     const draft = state.draft
     const current = draft ? draft.model : state.homeModel
-    const known = state.models.some(m => m.id === state.defaultModel)
-    const label = m => `${m.group} · ${m.label}`
     view.model.disabled = Boolean(draft?.job)
-    // Rebuilding the list on every poll would also close it under the user's mouse.
-    const key = JSON.stringify([current, state.defaultModel, state.models.map(label)])
-    if (!force && key === state.modelsShown) return
-    state.modelsShown = key
-    view.model.replaceChildren(
-      ...[
-        el('option', { value: '', selected: !current, text: known ? t`默认模型（${label(state.models.find(m => m.id === state.defaultModel))}）` : t`默认模型（还没选）` }),
-        ...state.models.map(m => el('option', { value: m.id, selected: m.id === current, text: label(m) })),
-        current && !state.models.some(m => m.id === current) ? el('option', { value: current, selected: true, text: t`${current}（不可用）` }) : null,
-        el('option', { value: MANAGE_PROVIDERS, text: t`管理模型供应商…` }),
-        openToolPrompts ? el('option', { value: TOOL_PROMPTS, text: t`附加提示词…` }) : null,
-      ].filter(Boolean),
-    )
+    if (!force && state.modelRevision === catalog.revision && state.modelShown === current) return
+    state.modelRevision = catalog.revision
+    state.modelShown = current
+    fillToolModels(view.model, el, current, [
+      el('option', { value: MANAGE_PROVIDERS, text: t`管理模型供应商…` }),
+      openToolPrompts ? el('option', { value: TOOL_PROMPTS, text: t`附加提示词…` }) : null,
+    ])
   }
 
   /** In the talk, keep the reader at the bottom when they were there; elsewhere, where they were. */
@@ -634,12 +610,21 @@ export function initForge({ api, el, toast, guard, saveDownload = null, exportPa
     state.homeReading = ''
     state.novelOpen = false
     state.bookPick = null
+    state.cardPick = null
     state.cross = null
     clearTimeout(state.novelPoll)
     apply(draft)
   })
 
+  /** 以一张已有的卡为底: one of the player's cards, its world and its people what the new one goes by. */
+  const openCardPick = guard(async () => {
+    state.bookPick = null
+    state.cardPick = state.cardPick ? null : { cards: (await api('/api/cards')).filter(card => card.id !== 'direct'), id: '' }
+    redrawHome()
+  })
+
   const openBookPick = guard(async () => {
+    state.cardPick = null
     state.bookPick = state.bookPick ? null : { books: (await api('/api/worldbooks')).filter(book => book.entries > 0), id: '' }
     redrawHome()
   })
@@ -661,7 +646,7 @@ export function initForge({ api, el, toast, guard, saveDownload = null, exportPa
         readModelPicker(el, state.readPick, state.readPick?.last, ref => {
           rememberReadModel(api, state.readPick, ref)
           redrawHome()
-        }, { fallback: state.readPick?.main, note: t`读书的请求多，挑个便宜快的就行；写卡用的模型在右上角，和这个分开。选了文件后照它估用量，读的时候也能换。` }),
+        }, { fallback: () => state.readPick?.main, note: t`读书的请求多，挑个便宜快的就行；写卡用的模型在右上角，和这个分开。选了文件后照它估用量，读的时候也能换。` }),
         novelPick(el, guard, async file => novelCall('', { method: 'POST', body: await novelFile(file) })),
       ])])
     }
@@ -917,6 +902,15 @@ export function initForge({ api, el, toast, guard, saveDownload = null, exportPa
       ]),
       el('button', { type: 'button', class: 'btn small', text: t`照这本世界书开始聊`, onclick: () => (pick.id ? startFrom({ bookId: pick.id }) : toast(t`先选一本世界书`)) }),
     ] : [el('span', { class: 'hint', text: t`应用里还没有世界书。可以先在「世界书 → 从小说抽取」里做一本，或者导入一本。` })]) : null
+    const base = state.cardPick
+    const cardRow = base ? el('div', { class: 'forge-attach-row' }, base.cards.length ? [
+      el('select', { 'aria-label': t`选一张卡`, onchange: event => (base.id = event.target.value) }, [
+        el('option', { value: '', text: t`选一张卡…` }),
+        ...base.cards.map(card => el('option', { value: card.id, text: card.name, selected: base.id === card.id })),
+      ]),
+      el('button', { type: 'button', class: 'btn small', text: t`以这张卡为底开始聊`, onclick: () => (base.id ? startFrom({ cardId: base.id }) : toast(t`先选一张卡`)) }),
+      el('span', { class: 'hint', text: t`原卡不会改。别人做的卡，做出来的衍生卡要公开发布，先问过作者。` }),
+    ] : [el('span', { class: 'hint', text: t`应用里还没有别的角色卡。` })]) : null
     const idea = el('textarea', {
       class: 'forge-idea',
       rows: 3,
@@ -986,10 +980,12 @@ export function initForge({ api, el, toast, guard, saveDownload = null, exportPa
           sourceTile('file', t`附文件`, t`设定、大纲、别人的卡，向导照着聊、照着写（只读前 6 万字；别人的卡默认只学结构）`, () => view.file.click()),
           sourceTile('novel', t`从小说开始`, t`整本小说读完再做卡，最多 1000 万字`, () => openNovel()),
           sourceTile('book', t`用已有的世界书`, t`照应用里存着的一本世界书做卡，条目跟着这张卡`, () => openBookPick()),
+          sourceTile('card', t`以一张已有的卡为底`, t`沿用它的世界、人物和变量，做一张衍生的新卡，比如同一个江湖里开间客栈`, () => openCardPick()),
           sourceTile('cross', t`穿书`, t`选几本读过的小说，在它们的世界之间穿越`, () => openCross()),
         ]),
       ]),
       bookRow,
+      cardRow,
       el('div', { class: 'forge-ideas-head' }, [
         el('span', { class: 'hint', text: state.ideas.length ? t`点一个填进上面，可以再改` : t`没想好？` }),
         el('span', { class: 'row' }, [
@@ -1048,7 +1044,7 @@ export function initForge({ api, el, toast, guard, saveDownload = null, exportPa
   // page for it replayed every bubble's fade-in, so the page flickered.
   function busyBlock(draft) {
     const stop = el('button', { type: 'button', class: 'btn ghost small', text: t`停下`, onclick: () => stopJob() })
-    const voice = draft.job.kind === 'plan' ? null : el('div', { class: 'forge-voice' })
+    const voice = draft.job.kind === 'plan' || draft.job.kind === 'sim' ? null : el('div', { class: 'forge-voice' })
     const label = document.createTextNode('')
     const working = el('p', { class: 'forge-working' }, [el('span', { class: 'dots' }), label])
     // A moving bar and the time it has taken: a plan's bar follows what is written of it, talk just moves.
@@ -1064,6 +1060,12 @@ export function initForge({ api, el, toast, guard, saveDownload = null, exportPa
     const { voice, label, fill, clock } = state.busy
     if (clock) clock.textContent = elapsed(job.startedAt)
     if (fill && job.kind === 'plan') fill.style.width = `${Math.round(Math.min(95, 4 + (job.chars ?? 0) / 80))}%`
+    if (String(job.step ?? '').startsWith('sim:')) {
+      const part = { 'sim:people': t`店里的人和各方势力`, 'sim:events': t`店里的事件（第一批）`, 'sim:events-more': t`店里的事件（第二批）`, 'sim:endings': t`结局` }[job.step] ?? ''
+      const text = t`方案已经出来了，正在接着写${part}${job.chars ? t`（已写 ${job.chars} 字）` : ''}。可以先看下面的方案。`
+      if (label.data !== text) label.data = text
+      return
+    }
     if (job.kind === 'plan') {
       const text = job.more
         ? t`写到了模型单次输出的上限，正在从断开的地方接着写（第 ${job.more} 次${job.chars ? t`，已写 ${job.chars} 字` : ''}）。可以关掉窗口，回来再看。`
@@ -1081,17 +1083,11 @@ export function initForge({ api, el, toast, guard, saveDownload = null, exportPa
     if (label.data !== text) label.data = text
   }
 
-  /** 1:23 since an ISO time. */
-  function elapsed(iso) {
-    const seconds = Math.max(0, Math.floor((Date.now() - new Date(iso).getTime()) / 1000))
-    return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`
-  }
-
   function errorBlock(error) {
     return el('div', { class: 'forge-error' }, [
       el('p', { text: error.message }),
       el('div', { class: 'row' }, [el('button', { type: 'button', class: 'btn small', text: t`重试`, onclick: () => retry() })]),
-      otherModel(error),
+      modelPart(() => otherModel(error)),
     ])
   }
 
@@ -1101,7 +1097,7 @@ export function initForge({ api, el, toast, guard, saveDownload = null, exportPa
    */
   function otherModel(error) {
     if (!error.kind || error.kind === 'avatar' || !state.draft) return null
-    const choices = state.models.filter(m => m.id !== error.model)
+    const choices = catalog.named.filter(m => m.id !== error.model)
     if (!choices.length) return null
     const id = state.draft.id
     // The failed model is in the key: a swapped model can fail with the very same message.
@@ -1345,6 +1341,7 @@ export function initForge({ api, el, toast, guard, saveDownload = null, exportPa
     mercury: t`整条状态栏铺在一片会流动的液态金属上：镀铬的波纹缓缓起伏，鼠标划过会压出一道涟漪；记录浮在一块块烟色玻璃上，标题和数字是抛光的金属字，数值条是一管带高光的水银，只有银色。`,
     redink: t`黑、白和一种红：粗颗粒的白纸上压着一排黑色块，标题用毛笔字反白写在上面，一轮红日和一道红色飞白横扫而过；左边一根黑柱贯到底，分组一白一黑交替，背后压着巨大的红色编号，数值条是一笔带枯笔的墨。`,
     kaleido: t`黑底上所有颜色撞在一起：标题区一道带颗粒的全色喷流，底边再涌起一道；每个分组是一块镶着自己颜色的黑玻璃，组名压在斜切的色块上，数值条是粗粗的渐变色；鼠标移过会带起一团棱镜光，边框的虹彩跟着转。`,
+    seasons: t`一页跟着故事换颜色的纸：春青、夏碧、秋褐、冬蓝，入夜再换一套深色；标题和页签用毛笔字，顶上铺着眼前的场景，数值条是一笔墨。人和势力多的时候，可以用红线和挂旗两种画法。`,
     auto: t`向导按这张卡的气氛挑三种颜色，方案页还能改。`,
   })
 
@@ -1531,11 +1528,13 @@ export function initForge({ api, el, toast, guard, saveDownload = null, exportPa
    */
   function optionsPanel(options, onChange, { compact = false, disabled = false } = {}) {
     const row = group => {
-      const value = options[group.key]
+      const value = options[group.key] ?? (group.kind === 'many' ? [] : '')
       const on = key => (group.kind === 'many' ? value.includes(key) : value === key)
       const pick = key => {
         const next = group.kind === 'many' ? (on(key) ? value.filter(v => v !== key) : [...value, key]) : key
-        onChange(settlePicks({ ...options, [group.key]: next }, options))
+        // 模拟经营 picked: all its parts on to begin with, for a draft that had none to say.
+        const parts = key === 'sim' && !on(key) && !options.simParts?.length ? { simParts: NO_OPTIONS.simParts } : {}
+        onChange(settlePicks({ ...options, ...parts, [group.key]: next }, options))
       }
       // Bricks say what they do where there is room: each is a choice that costs something. Themes show themselves.
       const cards = group.about && !compact
@@ -1729,6 +1728,7 @@ export function initForge({ api, el, toast, guard, saveDownload = null, exportPa
         plan.play_rules.length ? bullets(plan.play_rules) : null,
       ]),
       plan.game ? section(t`战斗与成长`, gameSection(plan.game, fields)) : null,
+      plan.sim ? section(t`模拟经营`, simSection(plan.sim, fields, draft)) : null,
       plan.bricks?.length ? section(t`玩法积木`, brickSection(draft, fields, bullets)) : null,
       lookSummary(draft),
       section(t`开场白`, [
@@ -1746,7 +1746,7 @@ export function initForge({ api, el, toast, guard, saveDownload = null, exportPa
       section(t`头像`, [fields([[t`画谁`, plan.avatar.character], [t`样子`, plan.avatar.description], [t`画风`, plan.avatar.style ? t`${plan.avatar.style}（保存时写进「配图 → 画风」，立绘和背景都按它画）` : '']])]),
     ]
     return el('div', { class: 'forge-plan' }, [
-      draft.job?.kind === 'plan' ? busyBlock(draft) : draft.error ? errorBlock(draft.error) : null,
+      draft.job?.kind === 'plan' || draft.job?.kind === 'sim' ? busyBlock(draft) : draft.error ? errorBlock(draft.error) : null,
       el('p', { class: 'forge-lead', text: t`方案出来了。哪里不合意，就在那一块点「提意见」写一句，写完点下面的「按意见修改方案」；也可以回去接着聊。` }),
       sourceRow(draft),
       draft.planOptions.length > 1 ? planOptions(draft) : null,
@@ -2242,6 +2242,58 @@ export function initForge({ api, el, toast, guard, saveDownload = null, exportPa
     ]
   }
 
+  /** 模拟经营 in the plan: venue, 2D room slots, catalog recipes, house relics, and partner bond bonuses. */
+  /** 经营编辑器 over the plan's venue (sim-edit.js); a page of it may be written by the draft's model. */
+  const openVenue = guard(async draft => {
+    const { openSimEditor } = await import('/sim-edit.js')
+    const id = draft.id
+    const put = async book => apply(await api(`/api/forge/${id}`, { method: 'PUT', body: { sim: book } }))
+    openSimEditor({
+      el, toast, book: draft.plan.sim, title: draft.plan.name,
+      onSave: put,
+      writePart: async ({ batch, note, book }) => {
+        await put(book)
+        let now = await api(`/api/forge/${id}/sim`, { method: 'POST', body: { batch, note } })
+        while (now.job) {
+          await new Promise(resolve => setTimeout(resolve, 1500))
+          now = await api(`/api/forge/${id}`)
+        }
+        if (state.draft?.id === id) apply(now)
+        if (now.error) throw new Error(now.error.message)
+        return now.plan.sim
+      },
+    })
+  })
+
+  function simSection(simPlan, fields, draft) {
+    const archNames = { estate: t`楼阁与排班`, farm: t`田园与工坊`, pawn: t`当铺与奇珍`, bistro: t`餐酒与调制` }
+    const money = simPlan.words?.money || t`金币`
+    const stars = star => (simPlan.recruits ?? []).filter(one => one.star === star && !one.foe).length
+    const parts = draft.options.simParts ?? []
+    const missing = [
+      parts.includes('staff') && !simPlan.recruits?.length ? t`伙计` : '', parts.includes('factions') && !simPlan.factions?.length ? t`阵营` : '',
+      parts.includes('events') && !simPlan.events?.length ? t`事件` : '', parts.includes('endings') && !simPlan.endings?.length ? t`结局` : '',
+    ].filter(Boolean)
+    return [
+      draft.simError && !draft.job ? el('div', { class: 'plan-warn' }, [el('b', { text: t`经营内容没写全` }), el('p', { text: draft.simError })]) : null,
+      missing.length && !draft.job ? el('p', { class: 'hint', text: t`还没有写：${missing.join(t`、`)}。打开「编辑经营内容」，在那一页点「让模型写」。` }) : null,
+      el('div', { class: 'row' }, [el('button', { type: 'button', class: 'btn small', disabled: Boolean(draft.job), text: t`编辑经营内容`, onclick: () => openVenue(draft) }), el('span', { class: 'hint', text: t`场地、物品、伙计、阵营、事件、结局都能逐条改，还能自动玩 200 局看结局到不到得了。` })]),
+      el('p', { class: 'hint', text: t`保存后这张卡自带 2D 经营盘面与 30 日校准经济曲线，开局就能排班营业。想改场地或商品可在此提意见，或保存后在卡的「模拟经营…」里随时调整。` }),
+      fields([
+        [t`铺面与原型`, t`${simPlan.words?.venue || ''}（${archNames[simPlan.archetype] || simPlan.archetype} · ${money} / ${simPlan.words?.ap || t`行动点`}）`],
+        [t`阶段考核`, simPlan.goals?.enabled === false ? t`无（悠闲经营）` : t`每 ${simPlan.goals?.everyDays || 7} 天 · ${simPlan.goals?.label || ''}（首期目标 ${moneyShown(simPlan, currentGoalOf(simPlan, 1)?.target ?? 0)} ${money}）`],
+        [t`房间与地块`, (simPlan.slots ?? []).map(s => (s.unlocked === false ? t`${s.icon || ''} ${s.name}（待扩建）` : `${s.icon || ''} ${s.name}`))],
+        [t`特色产物与配方`, (simPlan.catalog ?? []).map(i => (i.from ? t`${i.name}（加工品 · ${i.tags?.join('/')}）` : t`${i.name}（${i.days} 天 · ${i.tags?.join('/')}）`))],
+        [simPlan.words?.relic || t`镇店招牌`, (simPlan.relics ?? []).map(r => (r.note ? t`${r.name}：${r.note}` : r.name))],
+        [t`能招来的伙计`, simPlan.recruits?.length ? t`四星 ${stars(4)}、三星 ${stars(3)}、二星 ${stars(2)}、一星 ${stars(1)}` : ''],
+        [t`阵营`, (simPlan.factions ?? []).map(side => side.name)],
+        [t`店里的事件`, (simPlan.events ?? []).map(event => event.title)],
+        [t`结局`, (simPlan.endings ?? []).map(ending => ending.name)],
+        [t`搭档好感加成`, (simPlan.cast ?? []).map(c => (c.tier3Recipe ? t`${c.name} [${c.specialty}]（信赖秘方：${c.tier3Recipe}）` : `${c.name} [${c.specialty}]`))],
+      ]),
+    ]
+  }
+
   /** 玩法积木 in the plan: the works are the code's; this is what the model filled in, and what they add. */
   function brickSection(draft, fields, bullets) {
     const plan = draft.plan
@@ -2360,7 +2412,7 @@ export function initForge({ api, el, toast, guard, saveDownload = null, exportPa
       overall,
       el('p', { class: 'forge-lead', text: running ? t`按方案一步步写：先写世界和角色，后面的参照前面的保持一致；最后检查一遍套话和前后矛盾。可以关掉窗口，回来再看。` : t`已经写好的部分都留着，从停下的地方接着写。` }),
       el('ol', { class: 'write-steps' }, steps),
-      draft.error ? el('div', { class: 'forge-error' }, [el('p', { text: draft.error.message }), running ? null : otherModel(draft.error)]) : null,
+      draft.error ? el('div', { class: 'forge-error' }, [el('p', { text: draft.error.message }), running ? null : modelPart(() => otherModel(draft.error))]) : null,
       el('div', { class: 'row' }, [
         running ? el('button', { type: 'button', class: 'btn', text: t`停下`, onclick: () => stopJob() }) : el('button', { type: 'button', class: 'btn primary', text: t`接着写`, onclick: () => startWrite() }),
       ]),
@@ -2950,6 +3002,7 @@ export function initForge({ api, el, toast, guard, saveDownload = null, exportPa
     }
     if (!state.draft) {
       state.homeModel = value
+      renderModels()
       return
     }
     apply(await api(`/api/forge/${state.draft.id}`, { method: 'PUT', body: { model: value } }))
@@ -2974,103 +3027,29 @@ export function initForge({ api, el, toast, guard, saveDownload = null, exportPa
     render()
   })
 
-  // ─── The chip outside the dialog: drafts being written in the background ───
-  // Jobs run on the server whatever the page does. With the dialog closed, a chip in the corner
-  // says what is being written and how far (polled every few seconds), then that it is done;
-  // a click opens that draft.
-  const chip = el('div', { class: 'forge-chip', hidden: true, role: 'status' })
-  document.body.append(chip)
-  const background = { timer: null, running: new Map(), done: null }
-
-  async function watchBackground() {
-    clearTimeout(background.timer)
-    background.timer = null
-    // With the dialog open the page itself shows the job: look again in a while, in case it is closed.
-    if (dialog.open) {
-      chip.hidden = true
-      if (state.draft?.job) {
-        background.running.set(state.draft.id, state.draft.title)
-        background.timer = setTimeout(watchBackground, 3000)
-      }
-      return
-    }
-    const list = await api('/api/forge').catch(() => null)
-    if (!list || dialog.open) return
-    const running = list.filter(d => d.busy)
-    // One that was running and is no longer: done, or stopped by an error.
-    for (const [id, title] of background.running) {
-      if (running.some(d => d.id === id)) continue
-      const now = list.find(d => d.id === id)
-      background.done = { id, title: now?.title ?? title, failed: Boolean(now?.error) }
-    }
-    background.running = new Map(running.map(d => [d.id, d.title]))
-    drawChip(running)
-    if (running.length) background.timer = setTimeout(watchBackground, 3000)
-    else background.timer = null
-  }
-
-  function drawChip(running) {
-    const open = id => {
-      background.done = null
-      chip.hidden = true
-      openAt(id)
-    }
-    if (running.length) {
-      const d = running[0]
-      const p = d.progress
-      const share = p ? Math.round((p.done / p.total) * 100) : null
-      const step = d.job?.kind === 'write' ? p?.label || t`写卡` : d.job?.kind === 'plan' ? t`写方案` : d.job?.kind === 'discuss' ? t`向导在想` : t`进行中`
-      chip.replaceChildren(
-        el('button', { type: 'button', class: 'forge-chip-main', title: t`点开看进度`, onclick: () => open(d.id) }, [
-          el('span', { class: 'dots' }),
-          el('span', { class: 'forge-chip-text', text: t`正在创作「${d.title}」· ${step}${share !== null ? ` · ${share}%` : ''} · ${d.job ? elapsed(d.job.startedAt) : ''}${running.length > 1 ? t`（还有 ${running.length - 1} 张）` : ''}` }),
-        ]),
-        el('div', { class: `forge-progress${share === null ? ' unknown' : ' running'}` }, el('i', share === null ? {} : { style: `width: ${share}%` })),
-      )
-      chip.className = 'forge-chip'
-      chip.hidden = false
-      return
-    }
-    if (background.done) {
-      const { id, title, failed } = background.done
-      chip.replaceChildren(
-        el('button', { type: 'button', class: 'forge-chip-main', onclick: () => open(id) }, [el('span', { class: 'forge-chip-text', text: failed ? t`「${title}」写到一半停下了，点开看看` : t`「${title}」这一步完成了，点开看看` })]),
-        el('button', { type: 'button', class: 'forge-chip-close', 'aria-label': t`关掉`, text: '×', onclick: () => { background.done = null; chip.hidden = true } }),
-      )
-      chip.className = `forge-chip ${failed ? 'failed' : 'done'}`
-      chip.hidden = false
-      return
-    }
-    chip.hidden = true
-  }
-
   // Closed while something is being written: it goes on on the server, and the chip follows it.
   dialog.addEventListener('close', () => {
     clearTimeout(state.poll)
-    watchBackground()
     onClosed?.()
   })
   // Esc while editing a sketch item only ends the edit (handled there).
 
-  const forge = {
+  return {
     /** @param id - a draft to open at once (the chip for a job running in the background). */
-    async open(id = '') {
-      clearTimeout(background.timer)
-      chip.hidden = true
+    openDeferred: guard(async (request, id = '') => {
       if (!view.main) layout()
-      await loadModels()
+      await loadCatalog(api)
+      if (!request.current()) return
       const persona = await api('/api/persona').catch(() => null)
+      if (!request.claim()) return
       state.settingsName = /^(你|you)?$/i.test(String(persona?.name ?? '').trim()) ? '' : persona.name.trim()
       if (!dialog.open) dialog.showModal()
+      jobs.pause()
       if (id) await openDraft(id)
       else if (state.draft) {
         state.shown = ''
         await openDraft(state.draft.id)
       } else await goHome()
-    },
-    /** Look for drafts being written (the page has just loaded: a job may have gone on without it). */
-    watch: () => watchBackground(),
+    }),
   }
-  const openAt = guard(id => forge.open(id))
-  return forge
 }

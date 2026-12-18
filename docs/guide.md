@@ -150,7 +150,7 @@ flowchart LR
 在「配图与朗读 → 画图方式」里选一种：
 
 - **OpenAI 兼容图片接口**：选一个已经添加的供应商和它的图片模型（gpt-image、grok、硅基流动等），可以拿头像或人设图当参考。供应商是 OpenRouter 时，用它的出图模型（`google/gemini-…-image` 等）。
-- **Gemini 原生生图**（Nano Banana）：选用 Google 的模板（Gemini API 或 Gemini Agent Platform）建的供应商，模型默认 `gemini-2.5-flash-image`，也可以换 `gemini-3-pro-image-preview`。画面里的名册角色有人设图时一起发过去照着画，长相更稳。
+- **Gemini 原生生图**（Nano Banana）：选用 Google 的模板（Gemini API 或 Gemini Agent Platform）建的供应商，模型默认 `gemini-nano-banana-3`，也可以换 `gemini-3-pro-image`（画得更细）。画面里的名册角色有人设图时一起发过去照着画，长相更稳。
 - **ComfyUI**：导入「导出（API）」格式的工作流 JSON，里面用占位符标出提示词、尺寸等：正向提示词写 `%prompt%`，和 SillyTavern 的写法一样，它的 ComfyUI 工作流可以直接导入。`examples/comfy-illustrious-api.json` 是一个文生图示例，模型名换成你自己的。
 - **NovelAI**：填持久令牌，支持 V4.5 / V5 和角色参考，画二次元最合适。
 - **SD WebUI / Forge**：本机的 AUTOMATIC1111、Forge、reForge（启动参数加 `--api`），用 WebUI 里当前加载的模型；可设采样器、步数、CFG 和负面提示词，名册角色或这张卡的 LoRA 写成 `<lora:…>` 加进提示词。
@@ -168,7 +168,7 @@ flowchart LR
 - **供应商的朗读接口**：选一个已经添加的供应商，填模型和音色。用它的 OpenAI 兼容 `/audio/speech`，地址、密钥和代理设置都沿用供应商的。OpenAI 用 `gpt-4o-mini-tts`（会按回复里的情绪调整语气）；硅基流动用 `FunAudioLLM/CosyVoice2-0.5B`，音色框留空就列出它的预置音色。本机的 Kokoro、GPT-SoVITS 这类 OpenAI 兼容封装也走这里，但它们是本地模型，不收费。
 - **Fish Audio**：填 API Key（离开输入框或按回车就保存），把喜欢的音色页链接（`fish.audio/m/…`）贴进音色框，后面可以空一格写名字；自己克隆的音色点「从账户读取音色」。回复里的情绪会放在台词前当语气标签。
 - **MiniMax**：填 API Key，选国内站或国际站（密钥只在创建它的站点能用）。音色框留空就用系统音色；复刻或设计的音色点「从账户读取音色」，或写 voice_id。
-- **Gemini 朗读**：选用 Google 的模板（Gemini API 或 Gemini Agent Platform）建的供应商（和对话共用密钥和代理），模型默认 `gemini-2.5-flash-preview-tts`。音色框留空就列出 Google 的 30 个预置音色（Kore、Leda、Puck、Charon…），中文也能读；回复里的情绪变成「用…的语气说」放在台词前。
+- **Gemini 朗读**：选用 Google 的模板（Gemini API 或 Gemini Agent Platform）建的供应商（和对话共用密钥和代理），模型默认 `gemini-3.8-flash-tts`。音色框留空就列出 Google 的 30 个预置音色（Kore、Leda、Puck、Charon…），中文也能读；回复里的情绪当这一句的语气说明。
 
 **浏览器**（这台设备自带，免费，默认就能用）
 
@@ -187,7 +187,7 @@ Fish 和 MiniMax 的密钥存在数据目录的 `voice-keys.json`，页面只看
 
 第一次点麦克风时会先打开「配图与朗读 → 语音输入」，选录音交给谁转成文字（设置 →「配图与朗读」下面的「语音输入」也能打开）。选好之前不录音。前两种不用安装任何东西，选了就能用；whisper 服务是给自己已经装好的人用的，CicaTavern 不会替你下载模型。
 
-- **供应商的语音转写接口**：选一个已经添加的供应商，用它的 OpenAI 兼容 `/audio/transcriptions`，地址、密钥和代理设置都沿用供应商的。模型留空时按供应商自动选：硅基流动 `FunAudioLLM/SenseVoiceSmall`（免费，国内直连），Groq `whisper-large-v3-turbo`（很快、便宜，需科学上网），OpenAI `gpt-4o-mini-transcribe`，其余 `whisper-1`。DeepSeek、Anthropic 这类只有对话接口的供应商转不了。
+- **供应商的语音转写接口**：选一个已经添加的供应商，用它的 OpenAI 兼容 `/audio/transcriptions`，地址、密钥和代理设置都沿用供应商的。模型留空时按供应商自动选：硅基流动 `FunAudioLLM/SenseVoiceSmall`（免费，国内直连），Groq `whisper-large-v3-turbo`（很快、便宜，需科学上网），OpenAI `gpt-transcribe`，Mistral `voxtral-mini-transcribe-latest`，其余 `whisper-1`。DeepSeek、Anthropic 这类只有对话接口的供应商转不了。
 - **浏览器自带的语音识别**：Edge、Chrome、Safari 有，免费、不用设置，边说边出字。录音不经过 CicaTavern，由浏览器发给它自己的识别服务（见[隐私](#隐私)）。安卓应用、Firefox 和用 http 链接打开的手机浏览器里没有：在这一页再选一个供应商，这些地方就自动改用它转写。
 - **自己装的 whisper 服务**（本机或局域网）：不用密钥，录音不出你的网络。OpenAI 兼容的服务（[speaches](https://github.com/speaches-ai/speaches)、LocalAI 等）填到 `/v1`，例如 `http://127.0.0.1:8000/v1`，speaches 还要填模型（例如 `Systran/faster-whisper-small`）；[whisper.cpp](https://github.com/ggml-org/whisper.cpp) 的 server 填到 `/inference`。在手机上用时填电脑的局域网地址。
 - **不用**：不显示麦克风按钮。

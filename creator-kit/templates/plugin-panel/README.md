@@ -27,10 +27,10 @@
 
 ## 改成自己的
 
-1. 改 `plugin.json` 的 `name`、`about`、脚本的 `id` 和 `name`、面板的 `title`。
+1. 改 `plugin.json` 的 `name`、`about`、脚本的 `id` 和 `name`、面板的 `title`。`release` 里的 `id` 改成你打算用的条目名；每出一版把 `version` 加一，在 `changes` 里写改了什么（不想写就把整个 `release` 删掉）。
 2. 改 `src/` 里的代码。要设置页的话，加一个 `src/settings.html`，在 `pages` 里加 `"settings": { "title": "…", "html": "@file src/settings.html" }`。
 3. 要按钮的话，在脚本里加 `"button": { "enabled": true, "buttons": [{ "name": "按钮名", "visible": true }] }`，代码里 `eventOn(getButtonEvent('按钮名'), fn)`。
-4. `node tools/cica-workshop.mjs check <你的文件夹>` 查到没有 error，再 `pack`，「从文件安装…」打出来的文件，选「替换旧的（保留设置）」。
+4. `node tools/cica-workshop.mjs check <你的文件夹>` 查到没有 error，再 `pack`，把打出来的文件拖进 CicaTavern 的窗口（或者「从文件安装…」），选「替换」，设置都留着。
 
 详见 [tutorial/05](../../tutorial/05-插件.md)。
 
