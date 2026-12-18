@@ -74,19 +74,15 @@ Game rules are switched on per card and are off by default. Pick a genre pack, a
 
 ### Venue simulation: run a shop beside the story
 
-A card can come with a shop. Give each spot, the kitchen or the hall, a standing order, and whoever you send keeps to it. Press Close for the day and the guests come in one by one to pay: you see what sold out and who went without, and then the day is written as story. There is hiring and ranking up, what each faction thinks of you, the seasons, a debt paid off deed by deed, and several endings. The demo card, an inn on an old road, is in the Workshop; authors write their own shop in the card editor.
+A card can come with a shop, and you run it.
 
-<p align="center"><img src="docs/screenshots/sim.webp" alt="The inn in winter: on the computer, the closing bill is open, 210 taels taken today and all fifty guests fed; beside it, the same inn's front room on a phone" width="880"></p>
+Each day, give the kitchen and the hall a standing order and send someone to keep to it. Press Close for the day and the guests come in one by one to pay: you see at a glance what sold out and who went without, and then the day is written as story.
 
-<p align="center"><img src="docs/screenshots/sim-phones.webp" alt="Three pages on a phone: today's guests, a staff member's file, and four kinds of contraband in the hidden ledger" width="880"></p>
+Over time you hire staff and rank them up, keep the factions on your side, see the four seasons through, and buy back the deeds one by one before time runs out. There is more than one ending.
 
-<table>
-<tr>
-<td width="33%"><b>Guests</b>: each has dishes they like and ones they won't touch; serve the right one or sit down for a talk and they warm to you, and the people behind them remember.</td>
-<td width="33%"><b>Staff</b>: four skills, a point for each level, and affection from strangers all the way to sworn.</td>
-<td width="33%"><b>Hidden ledger</b>: smuggle on the side and the stake comes back doubled or more in a few days; the louder the rumours, the likelier a search or an arrest.</td>
-</tr>
-</table>
+The demo card, an inn on an old road, is in the Workshop; to open your own shop, write it in the card editor.
+
+<p align="center"><img src="docs/screenshots/sim.webp" alt="The inn on a computer in winter, with a staff member's page open on the right; on a phone in spring, the back garden with its vegetable beds and wine cellar" width="880"></p>
 
 ### Drawn, and alive
 
@@ -237,19 +233,15 @@ This project is not affiliated with Anthropic, OpenAI, Google or any other model
 
 ### 模拟经营：在故事旁边开一家店
 
-角色卡可以带一家店。后厨、大堂，每一处定一张单子，派了伙计就照着做；点「打烊」，客人一位位进来结账，卖断了哪样、谁没吃上都看得见，这一天的故事随后写出来。还有招人和升星、各家势力的好感、四季节令、欠债和地契，走到最后有好几种结局。示例卡「红尘客栈」在创意工坊里就能装，作者在卡的编辑器里写自己的店。
+角色卡可以带一家店，你来当掌柜。
 
-<p align="center"><img src="docs/screenshots/sim.webp" alt="红尘客栈的冬天：电脑上打烊结算单摊开着，今天进账 210 两，五十位客人都吃上了；旁边手机上是同一家店的前堂" width="880"></p>
+每天给后厨、大堂各定一张单子，派伙计照着做。点「打烊」，客人一位位进门结账：哪道菜卖断了、谁没吃上，一眼就看得见，这一天的故事接着写出来。
 
-<p align="center"><img src="docs/screenshots/sim-phones.webp" alt="手机上的三页：今天上门的客人、伙计白缨的档案、暗账里的四样私货" width="880"></p>
+日子长了，要招人、给伙计升星，和各家势力处好关系，过完春夏秋冬，还得赶在期限前把地契一张张赎回来。结局不止一种。
 
-<table>
-<tr>
-<td width="33%"><b>来客</b>：每位客人有爱吃的和忌口的，上对了菜、坐下说说话，好感就涨，他背后那一家也记着。</td>
-<td width="33%"><b>伙计</b>：手艺、待客、武艺、眼力，升一级加一点；好感从陌路一路走到相许。</td>
-<td width="33%"><b>暗账</b>：夹带私货，本钱押出去，几天后翻一两倍回来。风声越大，越容易招来搜店和拿人。</td>
-</tr>
-</table>
+示例卡「红尘客栈」在创意工坊里就能装；想开自己的店，在卡的编辑器里写。
+
+<p align="center"><img src="docs/screenshots/sim.webp" alt="电脑上是冬天的红尘客栈，右边翻开伙计白缨的一页；手机上是春天的后院，菜畦、酒窖，还有几处等着扩建" width="880"></p>
 
 ### 画出来，还会动
 
