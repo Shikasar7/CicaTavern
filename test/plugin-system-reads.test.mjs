@@ -262,9 +262,14 @@ test('memory output options reach the selected provider through a real plugin fr
   const record = await (await upload('/api/plugins/import',file)).json()
   await send('/api/plugins/' + record.id,{on:true},'PUT')
   await send('/api/global-scripts/permissions',{plugin:record.id,kind:'generate',decision:'allow'},'PUT')
-  const page = await openPage(base + '/?mute')
+  // The panel starts generating on its first load. Catch its one-shot completion
+  // even when both local model calls finish before openPage would return.
+  const page = await openPage('about:blank')
   t.after(()=>page.close())
-  await page.evaluate("addEventListener('message',e=>{if(e.data?.doneOutput) window.outputTest=e.data.doneOutput})")
+  await page.cdp('Page.addScriptToEvaluateOnNewDocument', { source:
+    "if(window===top) addEventListener('message',e=>{if(e.data?.doneOutput) window.outputTest=e.data.doneOutput})" })
+  await page.cdp('Page.navigate', { url: base + '/?mute' })
+  await page.until("document.readyState === 'complete' && !!document.documentElement.dataset.edition")
   await page.clickWhen("[...document.querySelectorAll('#card-list li')].find(li=>li.textContent.includes('记忆上限测试'))")
   await page.until("window.outputTest",6000)
   assert.equal(await page.evaluate("window.outputTest"),'ok')
