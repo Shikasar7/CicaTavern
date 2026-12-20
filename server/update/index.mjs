@@ -22,7 +22,7 @@
 import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { createWriteStream, existsSync } from 'node:fs'
-import { readFile, rename, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, rmdir } from 'node:fs/promises'
 import http from 'node:http'
 import https from 'node:https'
 import path from 'node:path'
@@ -30,7 +30,7 @@ import { fileURLToPath } from 'node:url'
 import { appVersion } from '../edition.mjs'
 import { agentFor } from '../providers.mjs'
 import { compareVersions, FEED, LATEST_FILE, LATEST_KEY, latestFileUrl, MIRROR, mirrorLatestUrl, releaseInfo, REPO, SIGNATURE_FILE, trustedDownload, verifyLatest } from './release.mjs'
-import { canonical, checkRuntime, ensureFixed, fixedFor, fixedPath, installBase, isLink, retargetShortcuts, isInstall, otherInstalls, previousInstall, readJson, removeInstall, stateDir, stageInstall, writeJsonFile } from './install.mjs'
+import { canInstallIn, canonical, checkRuntime, ensureFixed, fixedFor, fixedPath, pickUpdateFolder, isLink, retargetShortcuts, isInstall, otherInstalls, previousInstall, readJson, removeInstall, stateDir, stageInstall, writeJsonFile } from './install.mjs'
 import { localize, msg } from '../i18n.mjs'
 
 const APP_ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..')
@@ -145,6 +145,8 @@ export function createUpdater({
   env = process.env,
   platform = process.platform,
   check = checkRuntime,
+  pickFolder = pickUpdateFolder,
+  makeTemp = mkdtemp,
   spawnSwitch = spawnApply,
 } = {}) {
   root = canonical(root)
@@ -161,6 +163,9 @@ export function createUpdater({
     if (!isInstall(root)) return msg`这份 CicaTavern 不是从发布包运行的（比如从源码运行），用 git pull 或到发布页下载更新`
     return null
   }
+  const beside = path.dirname(root)
+  let chosen = null // Only a native selection for this release, never an arbitrary path sent from the page.
+  let picking = false
   let dir = null // the state folder, found on first use
   let saved = null // state.json
   let job = { step: 'idle' } // downloading | verifying | unpacking | ready | restarting | error
@@ -214,7 +219,8 @@ export function createUpdater({
   /** The staged folder from state.json while it is still the package it was. */
   function staged(state) {
     const s = state.staged
-    if (!s?.path || !isInstall(s.path)) return null
+    // Read-only installs may share a metadata folder. Do not adopt another copy's download.
+    if (!s?.path || (s.from ? canonical(s.from) !== root : path.dirname(canonical(s.path)) !== beside) || !isInstall(s.path)) return null
     return compareVersions(s.version, version) > 0 ? s : null
   }
 
@@ -231,6 +237,7 @@ export function createUpdater({
       kind,
       version,
       root: kind === 'zip' ? root : null,
+      installBase: kind === 'zip' ? beside : null,
       fixed: persist && kind === 'zip' && platform === 'win32' ? ((await fixedReady), fixedFor(root)) : null,
       installable: !notInstallable(),
       reason: notInstallable(),
@@ -401,15 +408,39 @@ export function createUpdater({
       .sort((a, b) => (b.from === first) - (a.from === first))
   }
 
+  async function chooseFolder() {
+    const reason = notInstallable()
+    if (reason) throw failure(400, reason)
+    const targetVersion = (await load()).latest?.version
+    if (!targetVersion || compareVersions(targetVersion, version) <= 0) throw failure(400, msg`没有更新的版本`)
+    if (working()) throw failure(409, msg`请先完成当前的更新操作`)
+    picking = true
+    try {
+      const folder = await pickFolder(root).catch(() => { throw failure(400, msg`无法打开文件夹选择窗口，请重试`) })
+      if (!folder) return { path: null }
+      const base = canonical(folder)
+      if (!canInstallIn(base, root, dataRoot)) throw failure(400, msg`请选择程序目录和数据目录以外的文件夹`)
+      chosen = { base, version: targetVersion }
+      return { path: base, version: targetVersion }
+    } finally {
+      picking = false
+    }
+  }
+
   /** @param source - 'github' or 'mirror' to try that one first. */
-  async function download({ source } = {}) {
+  async function download({ source, base = beside } = {}) {
     const reason = notInstallable()
     if (kind !== 'zip' || reason) throw failure(400, reason ?? msg`这个版本不能在应用里安装更新`)
-    if (UPDATING.includes(job.step)) return status()
     const state = await load()
+    if (UPDATING.includes(job.step)) return status()
+    if (picking) throw failure(409, msg`请先完成当前的更新操作`)
     const latest = state.latest
     if (!latest || compareVersions(latest.version, version) <= 0) throw failure(400, msg`没有更新的版本`)
     if (staged(state)?.version === latest.version) return status()
+    if (typeof base !== 'string' || (base !== beside && (chosen?.base !== base || chosen?.version !== latest.version)) || canonical(base) !== base) {
+      throw failure(400, msg`更新位置已变，请重新选择文件夹`)
+    }
+    if (!canInstallIn(base, root, dataRoot)) throw failure(400, msg`请选择程序目录和数据目录以外的文件夹`)
     const asset = latest.assets?.zip
     if (!asset) throw failure(400, msg`这个版本没有 Windows 安装包`)
     if (!asset.sha256) throw failure(400, asset.hashError)
@@ -417,7 +448,7 @@ export function createUpdater({
     if (!order.length) throw failure(400, msg`这个版本没有可信的下载地址`)
     controller = new AbortController()
     job = { step: 'downloading', version: latest.version, from: order[0].from, received: 0, total: asset.size }
-    run(latest, asset, order, controller.signal).catch(() => {})
+    run(latest, asset, order, controller.signal, base).catch(() => {})
     return status()
   }
 
@@ -459,12 +490,14 @@ export function createUpdater({
   }
 
   /** Each source in turn until one gives the published file; then unpack it. */
-  async function run(latest, asset, order, signal) {
-    const folder = await stateFolder()
-    const part = path.join(folder, `${asset.name}.part`)
-    const zipFile = path.join(folder, asset.name)
-    let done
+  async function run(latest, asset, order, signal, base) {
+    // Creating a private working folder also tests directory creation before any download.
+    // Never use the metadata fallback or overwrite a zip the player already has here.
+    let folder, part, done
     try {
+      folder = await makeTemp(path.join(base, '.cicatavern-download-'))
+      part = path.join(folder, 'package.part')
+      signal.throwIfAborted()
       const failures = []
       let sha256 = null
       for (const { from, url } of order) {
@@ -473,23 +506,27 @@ export function createUpdater({
           sha256 = await fetchTo(url, from, part, asset, signal)
           break
         } catch (error) {
-          if (error.name === 'AbortError') throw error
+          if (error.name === 'AbortError' || error.path === part) throw error
           failures.push(order.length > 1 ? msg`${sourceName(from)}：${error.message}` : error.message)
         }
       }
       if (!sha256) throw new Error(failures.join(' / '))
-      await rename(part, zipFile)
       job.step = 'unpacking'
-      const base = await installBase(root, env)
-      const folderPath = await stageInstall(await readFile(zipFile), { base, version: latest.version, check })
-      await save({ staged: { version: latest.version, path: folderPath, sha256 } })
+      const folderPath = await stageInstall(await readFile(part), { base, version: latest.version, check })
+      await save({ staged: { version: latest.version, path: folderPath, sha256, from: root } })
       done = { step: 'ready', version: latest.version }
     } catch (error) {
-      done = { step: 'error', version: latest.version, error: error.name === 'AbortError' ? msg`已取消下载` : localize(error.message) }
+      const cancelled = error.name === 'AbortError'
+      const disk = !cancelled && (!folder || error.path === part || ['ENOSPC', 'EDQUOT', 'EROFS', 'EACCES', 'EPERM'].includes(error.code))
+      const errorText = error.code === 'ENOSPC' || error.code === 'EDQUOT'
+        ? msg`空间不足，请清理空间或更换更新位置。`
+        : msg`无法写入，请检查文件夹权限或更换更新位置。`
+      done = { step: 'error', version: latest.version, error: disk ? errorText : cancelled ? msg`已取消下载` : localize(error.message) }
+      if (disk) done.failedBase = base
     } finally {
       controller = null
-      await rm(part, { force: true }).catch(() => {})
-      await rm(zipFile, { force: true }).catch(() => {})
+      if (part) await rm(part, { force: true, maxRetries: 3 }).catch(() => {})
+      if (folder) await rmdir(folder).catch(() => {})
       // Ready (or failed) once the download is gone, so nothing asking then still finds the zip.
       job = done
     }
@@ -503,7 +540,7 @@ export function createUpdater({
   /** Hand over to bin/update-apply.mjs: it stops this server and starts `target`, or this one again on failure. */
   async function switchTo(target, mode) {
     // A restart now would stop the download or unpacking halfway and leave its files behind (a second one too).
-    if (UPDATING.includes(job.step)) throw failure(409, msg`正在下载或安装更新，等这一步做完再切换`)
+    if (working()) throw failure(409, msg`正在下载或安装更新，等这一步做完再切换`)
     if (busy()) throw failure(409, msg`正在生成，等它写完再重启`)
     if (!onShutdown) throw failure(400, msg`这个服务不能从页面重启：关掉控制台窗口，再从桌面图标打开`)
     const from = { path: root, version }
@@ -535,13 +572,12 @@ export function createUpdater({
     return switchTo(previous, 'rollback')
   }
 
-  /** The other package folders next to this one (and the LOCALAPPDATA fallback). */
+  /** Neighbouring packages and the actual staged/previous versions across a change of drive. */
   async function installs() {
     if (kind !== 'zip' || notInstallable()) return { installs: [] }
-    const bases = [...new Set([path.dirname(root), await installBase(root, env)])]
-    const list = otherInstalls(root, bases)
     const state = await load()
     const keep = staged(state)?.path
+    const list = otherInstalls(root, [beside], [keep, (await previousInstall(root))?.path])
     return { installs: list.map(item => ({ ...item, staged: Boolean(keep && path.resolve(keep) === path.resolve(item.path)) })) }
   }
 
@@ -605,9 +641,9 @@ export function createUpdater({
   }
 
   /** Whether an update is downloading, being set up or switched to (the idle exit waits for it). */
-  const working = () => UPDATING.includes(job.step)
+  const working = () => picking || UPDATING.includes(job.step)
 
-  return { kind, status, check: checkNow, settings, download, cancel, apply, rollback, installs, remove, clean, acknowledge, skip, working }
+  return { kind, status, check: checkNow, settings, chooseFolder, download, cancel, apply, rollback, installs, remove, clean, acknowledge, skip, working }
 }
 
 /** Start bin/update-apply.mjs from this install, detached, so it outlives this server. */

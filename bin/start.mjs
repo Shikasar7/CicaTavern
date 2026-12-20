@@ -29,7 +29,9 @@ const brought = unpackBundled(option('data') ?? defaultDataRoot(edition.dataDir)
 if (brought) console.log(`${tag} 放好了随包带来的内容（${brought} 个文件）`)
 const { createApp } = await import('../server/http.mjs')
 if (process.env.CICA_RESTART_PARENT) await waitForHandover()
+const { runtimeContent } = await import('../server/update/content/runtime.mjs')
 const app = createApp({
+  contentUpdates: await runtimeContent({ edition: edition.edition, safeMode: args.includes('--content-safe') }),
   boot,
   dataRoot: option('data'),
   proxy: option('proxy') ?? process.env.AGENT_TAVERN_PROXY,

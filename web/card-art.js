@@ -189,7 +189,7 @@ export function initCardArt({ api, onLoaded, sexIn }) {
    * and who the card is about (unless the cover says no one stands there).
    */
   function coverArt(card, chat) {
-    const own = card?.coverArt ? { src: `/api/cards/${card.id}/cover-art?v=${card.coverArt}` } : null
+    const own = card?.remoteCover ? { src: `/api/cached-assets/${card.id}/${card.remoteCover}` } : card?.coverArt ? { src: `/api/cards/${card.id}/cover-art?v=${card.coverArt}` } : null
     const data = card?.id ? of(card.id) : null
     if (!data) return own ? { backdrop: own.src, soft: false, portrait: '', zoom: false } : card?.hasAvatar ? { backdrop: `/api/cards/${card.id}/avatar`, soft: true, portrait: '', zoom: false } : null
     const scene = own ?? sceneAt(card, data, chat, null) ?? (data.scenes.find(one => one.file) ? { src: `/api/scenes/${card.id}/${data.scenes.find(one => one.file).file}` } : null)

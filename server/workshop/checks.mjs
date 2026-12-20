@@ -33,7 +33,7 @@ import { themeVnIssues } from '../../web/shared/theme-pack.js'
 import { listOfRegexFile, regexFromString, scriptsInFile } from '../../web/shared/regex.js'
 import { stylesInFile } from '../../web/shared/personas.js'
 import { ABYSS_OPEN, maxFileOf, runsCode, scriptSigns, TYPES } from './format.mjs'
-import { REASONED, scanCard, scanPromptCode } from './scan.mjs'
+import { REASONED, scanCard, scanPromptCode, codeOfCard, loadsRemoteCode } from './scan.mjs'
 import { cardFileOfPack, checkCicapack, packCodeRaw, packManifestOf } from './publish.mjs'
 import { PACK_FORMAT } from '../card-pack.mjs'
 import { modAsCard, readModFile } from './mods.mjs'
@@ -178,8 +178,10 @@ export async function checkItemFile({ type, name = '', data, item = null, max = 
         if (clipped.length) add('card-check-warn', msg`经营数值表里有超出范围的值：${clipped.join('、')}`, 'sim.tune', msg`已经按最近的上下限算；要的数在范围外，就得在应用里放宽这一项。`)
       }
       // A 文件包's code is its card's and its 正则集' too, as the app's install reads it.
-      out.scripts = scanCard(name.endsWith('.cicapack') ? packCodeRaw(bytes) : out.raw)
-      codeChecks(out.scripts, name)
+      const source = name.endsWith('.cicapack') ? packCodeRaw(bytes) : out.raw
+      out.scripts = scanCard(source)
+      const locations = out.scripts?.remote ? codeOfCard(source).filter(p => loadsRemoteCode(p.code)).map(p => p.where + ':' + p.name.slice(0, 80)) : []
+      codeChecks(out.scripts, [name, ...locations.slice(0, 10)].join(' · '))
       if (out.scripts) add('scripts-present', codeLine(out.scripts, why), name)
     }
   } else if (type === 'mod') {

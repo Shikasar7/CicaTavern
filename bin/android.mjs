@@ -66,10 +66,15 @@ try {
 }
 if (createApp) {
   try {
+    const { runtimeContent } = await import('../server/update/content/runtime.mjs')
+    const edition = option('edition') === 'ios' ? 'ios' : 'android'
     const app = createApp({
+      contentUpdates: await runtimeContent({
+        edition, mobilePlatform: edition, runtimeRoot: option('content-root'), nativeBuild: option('content-build'),
+      }),
       dataRoot: option('data'),
       // No proxy unless 设置 → 网络代理 names one: phones usually route through a VPN-style proxy app.
-      edition: 'android',
+      edition,
       accessToken: option('token'),
     })
     // Errors caught above (the app carries on) also go to 设置 → 更多 → 错误日志.

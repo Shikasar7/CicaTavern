@@ -21,7 +21,7 @@ import { existsSync } from 'node:fs'
 import path from 'node:path'
 import { parseCardFile } from '../server/cards.mjs'
 import { estimateTokens } from '../server/context.mjs'
-import { cleanPluginFile, newestVersion, pluginNeedsApp, scanPlugin, pluginCapacity } from '../server/plugins.mjs'
+import { cleanPluginFile, newestVersion, pluginNeedsApp, scanPlugin, pluginCapacity, needsPluginMemory } from '../server/plugins.mjs'
 import { scanCard, scanPromptCode } from '../server/workshop/scan.mjs'
 import { cardFileOfPack, packCodeRaw } from '../server/workshop/publish.mjs'
 import { modAsCard, modOfZip, modSummary } from '../server/workshop/mods.mjs'
@@ -103,7 +103,7 @@ export function readPluginFile(bytes) {
   return plugin
 }
 
-function surveyPlugin(bytes) {
+export function surveyPlugin(bytes) {
   const plugin = readPluginFile(bytes)
   const scanned = scanPlugin(plugin)
   return {
@@ -111,6 +111,7 @@ function surveyPlugin(bytes) {
     tokens: { constant: 0, total: 0 },
     features: {
       ...(pluginCapacity(plugin).extended ? { pluginCapacityV2: 'required' } : {}),
+      ...(needsPluginMemory(plugin) ? { pluginMemoryV1: 'required' } : {}),
       ...(plugin.pages.overlay ? { pluginOverlayV1: 'required' } : {}),
     },
     scripts: scanned ? { ...scanned, why: {}, read: false } : null,

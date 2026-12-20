@@ -13,7 +13,7 @@
 import { providerError, providerRequest, withCode } from '../providers.mjs'
 import { httpError, newId } from '../store.mjs'
 import { msg } from '../i18n.mjs'
-import { plainAddress, plainText } from '../../web/shared/voice-models.js'
+import { isMediaModel, plainAddress, plainText } from '../../web/shared/voice-models.js'
 
 export const LISTEN_SOURCES = ['provider', 'local', 'browser', 'off']
 // sttSource '' = not chosen yet: the button asks where the audio should go before anything is recorded.
@@ -22,7 +22,6 @@ export const DEFAULT_LISTEN = Object.freeze({ sttSource: '', sttProvider: '', st
 export const MAX_AUDIO = 25 * 1024 * 1024
 // What a recording may be, as the services name the file.
 const AUDIO_FILE = { 'audio/wav': 'wav', 'audio/x-wav': 'wav', 'audio/wave': 'wav', 'audio/webm': 'webm', 'audio/ogg': 'ogg', 'audio/mp4': 'm4a', 'audio/x-m4a': 'm4a', 'audio/m4a': 'm4a', 'audio/aac': 'm4a', 'audio/mpeg': 'mp3', 'audio/mp3': 'mp3', 'audio/flac': 'flac', 'audio/x-flac': 'flac' }
-const MODEL = /^[\w.:/@+-]{1,120}$/
 
 /**
  * The usual speech-to-text model at a provider's address, for an empty model field. OpenAI: gpt-transcribe
@@ -46,7 +45,7 @@ export function cleanListen(source, value, read = (_, run) => run()) {
     if (typeof source[key] !== 'string') continue
     read(key, () => {
       const model = plainText(source[key])
-      if (model && !MODEL.test(model)) throw httpError(400, msg`转写模型名不对（例如 whisper-1）`)
+      if (model && !isMediaModel(model)) throw httpError(400, msg`转写模型名不对（例如 whisper-1）`)
       value[key] = model
     })
   }

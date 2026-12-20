@@ -1,7 +1,33 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { allowLibraries, FRAME_STATE_CHARS, floorsWithState, frameShim, libraryTags, replaceViewportHeight } from '../web/compat.js'
+import { librariesUsed } from '../web/shared/frame-libraries.js'
 import { editPreset } from '../server/presets.mjs'
+
+test('dynamic page loaders share the same dependencies in messages and separately stored frame UI', () => {
+  for (const code of [
+    "const root = 'https://cdn.example/{version}'; await host.fetch(url, {method:'HEAD'}); $('body').load(found.root + '/frontend/home/index.html')",
+    '$("#app").load(pageUrl)',
+    'jQuery(document.body).load (url)',
+    'const entry = "frontend/custom_start/index.htm"; await fetch(root + entry)',
+    'fetch(new URL("status.HTML?v=2", base))',
+    '$.get(root + "/ui.html#app")',
+    'const res = await fetch(url); document.body.innerHTML = await res.text()',
+  ]) {
+    const direct = libraryTags(code)
+    for (const lib of [/jquery\.min\.js/g, /lodash\.min\.js/g, /vue\.global/g, /vue-router\.global/g, /zod\.js/g]) assert.equal(direct.match(lib)?.length, 1, code)
+    assert.equal(libraryTags('', false, librariesUsed(code)), direct)
+  }
+  for (const code of ['audio.load()', 'model.load("file.json")', 'fetch(root + "/data.json")', 'fetch(url).then(r => r.text())', '$("video").get(0).load()', '$(window).load(function () {})']) {
+    assert.doesNotMatch(libraryTags(code), /lodash|vue\.global/, code)
+  }
+  try {
+    allowLibraries(false)
+    assert.equal(libraryTags('$("body").load(url)', false, librariesUsed('$("body").load(url)')), '')
+  } finally {
+    allowLibraries(true)
+  }
+})
 
 test('frames load only the libraries their code uses', () => {
   assert.equal(libraryTags('<div>plain</div>'), '')
@@ -12,12 +38,12 @@ test('frames load only the libraries their code uses', () => {
   assert.match(libraryTags('<div class="flex items-center gap-2"></div>'), /tailwind/)
 })
 
-test('a frame that loads its page from elsewhere gets what Tavern Helper always has: jQuery, lodash, Vue', () => {
+test('a frame that loads its page from elsewhere gets what Tavern Helper always has: the shared runtime', () => {
   const tags = libraryTags(`<body><script>$('body').load('https://raw.githubusercontent.com/a/b/main/dist/ui/index.html')</script></body>`)
   assert.match(tags, /jquery\.min\.js/)
   assert.match(tags, /lodash/)
   assert.match(tags, /vue\.global/)
-  assert.doesNotMatch(tags, /tailwind|fontawesome/, 'only those three')
+  assert.doesNotMatch(tags, /tailwind|fontawesome/, 'no unrelated styles')
   assert.match(libraryTags(`<script>fetch('https://cdn.jsdelivr.net/gh/a/b/ui.html').then(r => r.text())</script>`), /lodash/)
   // The addresses in a list, fetched in turn (a status bar that tries two CDNs): its page uses $ too.
   const listed = '<script type="module">const VERSION = \'v7.5.3\'; const URLS = [`https://gcore.jsdelivr.net/gh/a/b@${VERSION}/statusbar/index.html`]; for (const url of URLS) { const res = await fetch(url) }</script>'
@@ -33,9 +59,9 @@ test("a script's own frame has jQuery and lodash, and the globals a bundled scri
   assert.match(tags, /jquery\.min\.js/)
   assert.match(tags, /lodash/)
   assert.match(tags, /vue\.global/)
-  assert.match(tags, /<script>\(function zodNow\(url\)[\s\S]*\)\("[^"]+zod\/\+esm"\)<\/script>/, 'the whole module, there before the plain scripts of the frame run')
-  assert.match(tags, /type="module">import \* as m from "[^"]+zod\/\+esm"; window\.z = window\.z \|\| m</, 'the module where that failed')
-  assert.match(libraryTags('<script>YAML.parse(t)</script>'), /yaml\/\+esm"; window\.YAML/)
+  assert.match(tags, /frame-libs\/zod\.js/)
+  assert.doesNotMatch(tags, /https?:/)
+  assert.match(libraryTags('<script>YAML.parse(t)</script>'), /frame-libs\/yaml\.js/)
 })
 
 test("a card's program that imports MVU's schema registrar gets one that does nothing here, the network library off too", async () => {

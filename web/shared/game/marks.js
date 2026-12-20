@@ -24,7 +24,7 @@
 // the model's: it writes sizes and names, and the rules work out the rest.
 import { clampDc } from './dice.js'
 import { cleanOpening } from './battle.js'
-import { REASONING, SELF_CHECK_BLOCK, asideBlocks, optionWords, otherChoices, outsideReasoning, replyBlocks } from '../basic.js'
+import { REASONING, SELF_CHECK_BLOCK, asideBlocks, choicesOf, optionWords, otherChoices, outsideReasoning, replyBlocks } from '../basic.js'
 
 // Models do write them in the wrong brackets (<检定|灵巧|DC12>): the page would swallow that as a tag, and the story would
 // stop with nothing to do. The kind and the bar are what tell it from anything else.
@@ -299,7 +299,15 @@ class ChoiceMap extends Map {
 /** What a reply's action choices ask for, by the choice's text as shown. Thinking that names one is no choice. */
 function choiceMarks(text, kind) {
   const found = new ChoiceMap()
-  for (const line of outsideReasoning(text).replace(SELF_CHECK_BLOCK, '').split('\n')) {
+  const source = outsideReasoning(text).replace(SELF_CHECK_BLOCK, '')
+  const lines = source.split('\n')
+  // A wrapped action can span lines, or share one with a different action. Index the same items as the
+  // buttons too, retaining the old line lookup for custom card controls outside the list.
+  if (/<(?:option|choice|li)[\s>]/i.test(source)) {
+    const builtIn = choicesOf(source)
+    lines.push(...(builtIn.length ? builtIn : otherChoices(source).choices))
+  }
+  for (const line of lines) {
     const choice = parseChoice(line)
     if (choice[kind]) found.set(optionWords(choice.text.replace(OPTION_LABEL, '')), choice[kind])
   }

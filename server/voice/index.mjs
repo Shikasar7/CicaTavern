@@ -24,7 +24,7 @@ import { createGeminiSource } from './gemini.mjs'
 import { createOpenaiSource, instructionsFor } from './openai.mjs'
 import { createQwenSource } from './qwen.mjs'
 import { msg } from '../i18n.mjs'
-import { plainText } from '../../web/shared/voice-models.js'
+import { isVoiceId, plainText, splitVoiceLine, voiceNameFirst } from '../../web/shared/voice-models.js'
 
 // Services whose key the tavern keeps (voice-keys.json); a provider's key stays in providers.json.
 export const KEYED = ['fish', 'minimax', 'moss']
@@ -45,8 +45,6 @@ export function prepareText(text, emotion) {
 }
 
 const FISH_ID = /(?<![0-9a-f])[0-9a-f]{32}(?![0-9a-f])/i
-const VOICE_ID = /^[\w.:/@+-]{1,200}$/
-const BARE_IDS = /^[\w.:/@+-]+(\s*[,，]\s*[\w.:/@+-]+)+$/
 
 /** One listed voice: `<id> <name>`; for Fish, a voice page link (fish.audio/m/<id>) works too. */
 function parseVoice(item, fish) {
@@ -57,13 +55,19 @@ function parseVoice(item, fish) {
   if (fishId) {
     id = fishId.toLowerCase()
     text = text.replace(/\S*fish\.audio\S*/i, '').replace(FISH_ID, '')
+  } else if (typeof item !== 'string') {
+    // Saved IDs and labels already have unambiguous fields.
+    id = String(item?.id ?? '').trim()
+    text = String(item?.name ?? '').trim()
   } else {
     ;[, id, text] = /^(\S+)\s*(.*)$/s.exec(text)
-    // The name written first (温柔 coral): the ID is the last word then.
-    const last = /^(.*\S)\s+(\S+)$/s.exec(`${id} ${text}`)
-    if (!VOICE_ID.test(id) && last && VOICE_ID.test(last[2])) [, text, id] = last
+    if (/^"[^"]+"$/.test(id)) id = id.slice(1, -1)
+    else {
+      const last = /^(.*\S)\s+(\S+)$/s.exec(item.trim())
+      if (last && voiceNameFirst(id, last[2])) [, text, id] = last
+    }
   }
-  if (!VOICE_ID.test(id)) throw httpError(400, msg`音色 ID「${id.slice(0, 60)}」不对：每行写一个音色，ID 在前，后面可以空一格写名字`)
+  if (!isVoiceId(id)) throw httpError(400, msg`音色 ID「${id.slice(0, 60)}」不对：每行写一个音色，ID 在前，后面可以空一格写名字`)
   return { id, name: text.replace(/^[\s·|:：\-–—]+|[\s·|]+$/g, '').slice(0, 40) }
 }
 
@@ -74,7 +78,7 @@ function parseVoice(item, fish) {
  */
 export function cleanVoiceList(input, { fish = false, refused = null } = {}) {
   const items = typeof input === 'string'
-    ? input.split(/\r?\n/).flatMap(line => (BARE_IDS.test(line.trim()) ? line.split(/[,，]/) : [line]))
+    ? input.split(/\r?\n/).flatMap(splitVoiceLine)
     : Array.isArray(input) ? input : []
   const seen = new Set()
   const out = []
@@ -320,7 +324,7 @@ export function createVoices({ root, settings, providers, proxy = () => null, fe
     if (!source.configured(ctx)) throw httpError(400, msg`${source.label} 还没填密钥`)
     const account = new Map()
     for (const voice of await source.account({ ...ctx, signal })) {
-      if (VOICE_ID.test(voice.id) && !account.has(voice.id)) account.set(voice.id, voice.name)
+      if (isVoiceId(voice.id) && !account.has(voice.id)) account.set(voice.id, voice.name)
     }
     // MiniMax's and MOSS's lists start as their own voices: they stay offered.
     const listed = source.listed(ctx.media)

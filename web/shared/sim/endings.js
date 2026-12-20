@@ -218,6 +218,17 @@ export function endingFits(sim, book, when = {}) {
 /** What a game that came to none of the card's own endings comes to. */
 export const PLAIN_ENDING = { id: 'plain', builtin: 'plain', name: '日子照旧', kind: 'venue', text: '没有大富大贵，也没有散场。店还开着，灯还亮着，明天照旧有人推门进来。' }
 
+// The last invitation is independent of who's visiting today. Keep each route's
+// threshold (including the default bond tier) and recheck all ending requirements.
+export function finalHeartChoices(sim, book) {
+  if (sim.heart || sim.endless || sim.ending) return []
+  return (book.events ?? []).filter(event => {
+    if (event.builtin !== 'heart') return false
+    const pair = endingById(book, event.heartEnding)
+    return pair?.kind === 'bond' && endingFits(sim, book, event.when) && endingFits(sim, book, pair.when)
+  })
+}
+
 /** An ending by its id, the plain one too. */
 export const endingById = (book, id) => (id === PLAIN_ENDING.id ? PLAIN_ENDING : (book?.endings ?? []).find(ending => ending.id === id) ?? null)
 
@@ -263,8 +274,8 @@ export const atEnding = sim => Boolean(sim?.ending) && !sim.endless
 // ─── 表明心意 ──────────────────────────────────────────────────────────────
 
 /**
- * The 表明心意 events of a card's `bond` endings: on a day such a one is there and all the ending asks for holds, the
- * two of them may say it. Said, it goes with the venue's ending, and nobody else asks. Added to the book as it is read
+ * 表明心意 belongs to the player's own actions and the final invitation, outside the daily draw.
+ * Once said it goes with the venue's ending. Added to the book as it is read
  * (engine.js resolveSimBook), never kept.
  */
 export function heartEvents(book) {
@@ -274,12 +285,13 @@ export function heartEvents(book) {
     return {
       id: `heart-${ending.id.slice(0, 18)}`,
       builtin: 'heart',
+      heartEnding: ending.id,
       title: `和${ending.who}的话`,
       kind: 'story',
       text: `打烊以后，${ending.who}没有走。灯底下只剩你们两个，有些话再不说，就一直不说了。`,
       who: ending.who,
       weight: 1,
-      when: { bond: { ...(bond ?? {}), [ending.who]: bond?.[ending.who] ?? last }, ...(rep ? { rep } : {}), ...(flags ? { flags } : {}), ...(notFlags ? { notFlags } : {}), ...(staff ? { staff } : {}), ...(minDay ? { minDay } : {}), heartFree: true, forced: true, cooldown: 10 },
+      when: { bond: { ...(bond ?? {}), [ending.who]: bond?.[ending.who] ?? last }, ...(rep ? { rep } : {}), ...(flags ? { flags } : {}), ...(notFlags ? { notFlags } : {}), ...(staff ? { staff } : {}), ...(minDay ? { minDay } : {}), heartFree: true, cooldown: 10 },
       options: [
         { label: '说出来', risk: 'safe', win: [{ id: 'heart', ending: ending.id }] },
         { label: '放在心里', risk: 'safe', win: [] },

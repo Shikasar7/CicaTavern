@@ -475,29 +475,31 @@ const markFace = (el, art, name, cls) => {
   return face ? el('span', { class: `${cls}${face.zoom ? ' zoom' : ''}` }, el('img', { src: face.src, alt: '', draggable: 'false', loading: 'lazy' })) : el('span', { class: `${cls} none`, 'aria-hidden': 'true', text: /^[老阿小]./.test(name) ? name[1] : name.slice(0, 1) }) // i18n-ignore: 老周 is 周
 }
 
-// 红线: everyone on one thread, the closer the further along. They hang over and under it by turns, on a longer string
-// where there is no room beside the one before.
-const THREAD_GAP = 10.5
+// Alternate above and below the thread. Reserve a slot for every remaining face before
+// placing the next one, so even a run of ties at 100 can spread back from the right edge.
 function bondsBlock(el, row, art) {
   const on = row.marks.filter(mark => mark.percent > 0).sort((a, b) => a.percent - b.percent)
   const off = row.marks.filter(mark => mark.percent <= 0)
-  const lanes = [-Infinity, -Infinity, -Infinity, -Infinity]
+  const width = Math.max(540, Math.ceil(on.length / 2) * 88)
+  const step = 88 * 100 / width
+  const last = [-step / 2, -step / 2]
   const placed = on.map((mark, i) => {
-    const at = Math.max(4, Math.min(96, mark.percent))
-    const order = i % 2 ? [1, 0, 3, 2] : [0, 1, 2, 3]
-    const lane = order.find(one => at - lanes[one] >= THREAD_GAP) ?? order.reduce((best, one) => (lanes[one] < lanes[best] ? one : best))
-    const x = Math.min(96, Math.max(at, lanes[lane] + THREAD_GAP))
-    lanes[lane] = x
-    return { mark, x, lane }
-  })
-  const high = lane => (placed.some(one => one.lane === lane + 2) ? 2 : placed.some(one => one.lane === lane) ? 1 : 0)
-  return el('div', { class: 'status-bonds' }, [
-    el('div', { class: 'status-thread-wrap' }, el('div', { class: 'status-thread', style: `--up:${high(0)};--down:${high(1)}` }, [
-      ...row.steps.map(step => el('i', { class: 'status-knot', style: `left:${step.percent}%` }, el('em', { text: step.name }))),
-      el('ul', {}, placed.map(({ mark, x, lane }) => el('li', { class: `status-bond ${lane % 2 ? 'down' : 'up'}${lane > 1 ? ' far' : ''}${mark.delta ? ' changed' : ''}`, style: `left:${x.toFixed(1)}%`, title: `${mark.name} ${shown(mark.value)}` }, [
+    const side = i % 2
+    const remaining = Math.floor((on.length - i - 1) / 2)
+    const end = 100 - (remaining + .5) * step
+    const x = Math.min(end, Math.max(mark.percent, last[side] + step))
+    last[side] = x
+    return el('li', { class: `status-bond ${side ? 'down' : 'up'}${mark.delta ? ' changed' : ''}`, style: `--face:${x}%;--score:${mark.percent}%;--rise:${x > mark.percent ? 1.3 : 0}px` }, [
+      el('span', { class: 'status-bond-person', title: `${mark.name} ${shown(mark.value)}` }, [
         markFace(el, art, mark.name, 'status-bond-face'),
         el('span', {}, [el('b', { text: mark.name }), deltaMark(el, mark.delta)]),
-      ]))),
+      ]),
+    ])
+  })
+  return el('div', { class: 'status-bonds' }, [
+    el('div', { class: 'status-thread-wrap' }, el('div', { class: 'status-thread', style: `min-width:${width}px;--up:${Number(on.length > 0)};--down:${Number(on.length > 1)}` }, [
+      ...row.steps.map(step => el('i', { class: 'status-knot', style: `left:${step.percent}%` }, el('em', { text: step.name }))),
+      el('ul', {}, placed),
     ])),
     off.length ? el('div', { class: 'status-strangers' }, [el('span', { class: 'status-none', text: t`还没说上几句话` }), ...off.map(mark => el('span', { class: 'status-stranger', title: `${mark.name} ${shown(mark.value)}` }, [markFace(el, art, mark.name, 'status-bond-face'), el('span', { text: mark.name })]))]) : null,
   ])

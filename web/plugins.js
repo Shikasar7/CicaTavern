@@ -397,7 +397,7 @@ export function initPlugins({ api, el, toast, guard, overlayAccess, getPlugins, 
     // Its storage under plugin:<id> (from its record, not its name: a global script of the same name keeps its own).
     // Its own state, not the open card's: a card with 脚本 off or held by the workshop does not stop a plugin (the
     // reviewer's 1 on the release-p0 merge). Off or locked, it runs nothing.
-    const frame = htmlFrame(html, { ...frameContext(ownerOf(plugin)), plugin: true, hosts: plugin.hosts ?? [], scriptsOff: !pluginRunnable(plugin) })
+    const frame = htmlFrame(html, { ...frameContext(ownerOf(plugin)), plugin: true, pluginPalette: html.includes('--cica-'), hosts: plugin.hosts ?? [], scriptsOff: !pluginRunnable(plugin) })
     frame.classList.add('plugin-frame')
     // Made at once, not when it comes near the screen: a folded panel's code keeps running as a script's does.
     frame.removeAttribute('loading')
@@ -406,20 +406,38 @@ export function initPlugins({ api, el, toast, guard, overlayAccess, getPlugins, 
 
   // ─── the settings page ────────────────────────────────────────────────
   let pageDialog = null
+  let unsaved = false
+  function setDirty(id, frame, dirty) {
+    const open = pageDialog?.querySelector('.plugin-page-body iframe')
+    if (!pageDialog?.open || !open || open.dataset.frame !== frame || open.dataset.card !== 'plugin:' + id) return false
+    unsaved = dirty === true
+    return true
+  }
+  const mayClosePage = () => !unsaved || confirm(t`插件里有未保存的修改。放弃修改并关闭吗？`)
   async function openPage(id) {
     const plugin = getPlugins().find(one => one.id === id)
     if (!plugin?.pages?.settings) throw new Error(t`这个插件没有设置页`)
     if (!pluginRunnable(plugin)) throw new Error(t`「${plugin.name}」关着：打开后才能用它的设置页`)
     const html = await pageHtml(plugin, 'settings')
     pageDialog = pageDialog ?? document.body.appendChild(el('dialog', { class: 'dialog plugin-page' }))
+    if (pageDialog.open && !mayClosePage()) return
+    unsaved = false
+    const memoryPage = ['system', 'transport', 'messages'].every(code => plugin.uses?.includes(code))
     pageDialog.replaceChildren(
       el('form', { method: 'dialog', class: 'preset-close' }, [el('button', { class: 'btn ghost icon', 'aria-label': t`关闭`, html: ICON_CLOSE })]),
-      el('h2', { text: plugin.pages.settings.title || t`「${plugin.name}」的设置` }),
-      el('p', { class: 'hint', text: t`这一页是插件「${plugin.name}」自己的：它存的设置只在它自己那里，不会改应用的设置。` }),
+      el('h2', { text: memoryPage ? plugin.name : plugin.pages.settings.title || t`「${plugin.name}」的设置` }),
+      ...(memoryPage ? [] : [el('p', { class: 'hint', text: t`这一页是插件「${plugin.name}」自己的：它存的设置只在它自己那里，不会改应用的设置。` })]),
       el('div', { class: 'plugin-page-body' }, [frameOf(plugin, html)]),
     )
     // Closed, its frame goes: what it saved is in its own storage.
-    pageDialog.onclose = () => pageDialog.querySelector('.plugin-page-body')?.replaceChildren()
+    pageDialog.oncancel = pageDialog.onsubmit = event => {
+      if (!mayClosePage()) event.preventDefault()
+    }
+    pageDialog.onclose = () => {
+      if (pageDialog.open) return
+      unsaved = false
+      pageDialog.querySelector('.plugin-page-body')?.replaceChildren()
+    }
     if (!pageDialog.open) pageDialog.showModal()
   }
 
@@ -505,5 +523,5 @@ export function initPlugins({ api, el, toast, guard, overlayAccess, getPlugins, 
     return true
   }
 
-  return { open, refresh, panel, takeFile, setAside, openPage: guard(openPage) }
+  return { open, refresh, panel, takeFile, setAside, setDirty, openPage: guard(openPage) }
 }

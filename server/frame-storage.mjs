@@ -108,6 +108,18 @@ export function createFrameStorage(dir, { read = readFile, write = writeJson } =
   const answer = data => ({ data: Object.fromEntries(data), room: Math.max(0, FRAME_OWNER_CHARS - storageChars(data)) })
 
   return {
+    // Read only the one chat, within one owner queue turn. No full export, duplicate usage measurement
+    // or re-encoding other chats just to invoke the hook. A damaged store still stops the turn's hooks.
+    async hookSnapshot(id, chat) {
+      const owner = 'plugin:' + id
+      return inTurn(owner, async () => {
+        if (gone.has(owner)) throw Object.assign(new Error('Plugin removed'), { status: 410 })
+        const batch = await readBatch(owner)
+        const items = new Map()
+        for (const [cid, key, value] of batch?.rows ?? []) if (cid === chat) items.set(key, value)
+        return { local: Object.fromEntries(await readOwn(owner)), chat: items }
+      })
+    },
     // Same owner queue and atomic rename as legacy writes. A failed batch never changes either store.
     async plugin(id, chat, request, { admin = false, verify } = {}) {
       const owner = `plugin:${id}`

@@ -376,6 +376,41 @@ const heights = new Map() // content → last measured height, so re-renders do 
 // readable without the frame being made anew. A frame with scripts runs a listener for it (frameDocument's hello);
 // one with them off is this page's origin and is changed from here.
 const inkRule = color => `html,body{color:${color}}`
+// Only a panel/settings document opting in to --cica-* gets this palette. Resolve the custom
+// properties through the browser's color parser, never copy CSS source, images, or theme settings.
+const paletteNames = ['surface', 'raised', 'pane', 'line', 'line-soft', 'ink', 'muted', 'accent', 'accent-ink', 'accent-soft', 'lamp', 'ok', 'warn', 'bad']
+let lastPalette
+function pluginPalette() {
+  const root = document.documentElement
+  const style = getComputedStyle(root)
+  // The root's style also changes on every viewport adjustment. Only resolve colors again if
+  // one of the inputs changed; the private source values never leave the host.
+  const key = JSON.stringify([style.colorScheme, style.color, ...paletteNames.map(name => style.getPropertyValue('--' + name))])
+  if (key === lastPalette?.key) return lastPalette.colors
+  const host = document.createElement('div')
+  host.hidden = true
+  const probes = paletteNames.map(name => {
+    const probe = document.createElement('span')
+    probe.style.cssText = `all:initial;color:var(--${name})`
+    host.append(probe)
+    return probe
+  })
+  root.append(host)
+  try {
+    const colors = {}
+    for (const [i, name] of paletteNames.entries()) {
+      const color = getComputedStyle(probes[i]).color
+      // Known numeric CSSOM serializations, including color-mix() resolved to a plain sRGB value.
+      if (/^(?:rgba?\(|color\((?:srgb|srgb-linear|display-p3) |okl(?:ab|ch)\(|l(?:ab|ch)\()[0-9.+eE,%/ -]+\)$/.test(color)) colors[name] = color
+    }
+    lastPalette = { key, colors }
+    return colors
+  } finally {
+    host.remove()
+  }
+}
+
+let paletteGiven
 let inkGiven = ''
 let inkCheck = 0
 // The colour as last read, '' once anything that may change it changed: read for every frame made, straight after the
@@ -386,9 +421,19 @@ function retellInk() {
   inkCheck = 0
   inkNow = ''
   const color = pageInk()
+  // A custom palette can change its accent without changing the text color.
+  const panels = document.querySelectorAll('iframe[data-plugin-palette]:not([data-away])')
+  if (panels.length) {
+    const colors = pluginPalette()
+    if (colors !== paletteGiven) {
+      paletteGiven = colors
+      for (const frame of panels) frame.contentWindow?.postMessage({ agentTavernPalette: colors }, '*')
+    }
+  }
   if (color === inkGiven) return
   inkGiven = color
   for (const frame of document.querySelectorAll('iframe.card-frame')) {
+    if (frame.dataset.pluginPalette !== undefined) continue
     if (frame.dataset.scriptsOff === undefined) {
       frame.contentWindow?.postMessage({ agentTavernInk: color }, '*')
       continue
@@ -404,7 +449,7 @@ if (typeof document !== 'undefined' && typeof MutationObserver !== 'undefined') 
     inkNow = ''
     if (!inkCheck) inkCheck = requestAnimationFrame(retellInk)
   }
-  new MutationObserver(later).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme', 'data-look-tone', 'class', 'style'] })
+  new MutationObserver(later).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme', 'data-look-tone', 'data-style', 'data-t', 'class', 'style'] })
   // Palettes are <style>s of the page's own (theme.js styleTag).
   if (document.head) new MutationObserver(later).observe(document.head, { childList: true, subtree: true, characterData: true })
   matchMedia?.('(prefers-color-scheme: dark)').addEventListener?.('change', later)
@@ -797,7 +842,8 @@ function frameDocument(body, id, context, key = '') {
     // Nothing of the card's in the page itself: htmlFrame moves its nodes in once it has loaded (fillInert).
     body = ''
   }
-  const color = pageInk()
+  if (context?.pluginPalette === true) context = { ...context, pluginPalette: pluginPalette() }
+  const color = context?.pluginPalette ? 'var(--cica-ink, #222)' : pageInk()
   // Tavern Helper's frame name: TH-message--<floor>--<n>.
   // 卡片界面代码 (@frame-ui in the card's world book): loaded by address into a message frame of that card whose HTML
   // names it, after the libraries it uses and before the frame's own scripts. The browser keeps one copy for them all.
@@ -894,6 +940,13 @@ export function htmlFrame(body, context = null) {
   frameKeys.set(frame, key)
   // Scripts off: nothing in it listens, so it is told nothing and asks for nothing (compat.js frameListens).
   if (off) frame.dataset.scriptsOff = ''
+  if (!off && context?.pluginPalette === true) {
+    frame.dataset.pluginPalette = ''
+    // A theme switch while the frame is loading can precede its message listener.
+    frame.addEventListener('load', () => {
+      if (!('away' in frame.dataset)) frame.contentWindow?.postMessage({ agentTavernPalette: pluginPalette() }, '*')
+    }, { once: true })
+  }
   frame.srcdoc = frameDocument(body, id, context, key)
   if (off) {
     inertSources.set(frame, body)

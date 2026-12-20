@@ -40,12 +40,12 @@ globalThis.CicaTavern = Object.freeze({ transport: Object.freeze({ register(hook
   __hooks.push(one);
 } }) });
 globalThis.__listed = () => JSON.stringify(__hooks.map(one => ({ priority: one.priority, has: ${JSON.stringify(HOOKS)}.filter(name => one[name]) })));
-globalThis.__storage = {}; globalThis.__chatStorage = {};
+globalThis.__storage = {};
 const __own = (map, key) => Object.prototype.hasOwnProperty.call(map, String(key)) ? map[String(key)] : null;
 globalThis.__call = (index, name) => {
   const ctx = JSON.parse(globalThis.__input);
   ctx.getStorage = key => __own(__storage, key);
-  ctx.getChatStorage = key => __own(__chatStorage, key);
+  ctx.getChatStorage = key => __readBatch(String(key));
   globalThis.__answer = undefined;
   Promise.resolve().then(() => __hooks[index][name](ctx)).then(
     value => { globalThis.__answer = JSON.stringify({ value: value === undefined ? null : value }); },
@@ -149,6 +149,16 @@ export function createTransport(store, { frameStorage = null, onProblem = () => 
       const deadline = started + Math.min(HOOK_MS, left)
       try {
         runtime.setInterruptHandler(shouldInterruptAfterDeadline(deadline))
+        // A hook that reads only the switch of a disabled plugin shouldn't copy or parse megabytes
+        // in QuickJS. Keep one read-only accessor in this VM. It has a snapshot only during a call.
+        const access = { rows: null }
+        const fn = vm.newFunction('__readBatch', key => {
+          if (!access.rows || !key || vm.typeof(key) !== 'string') return vm.null
+          const value = access.rows.get(vm.getString(key))
+          return value === undefined ? vm.null : vm.newString(value)
+        })
+        vm.setProp(vm.global, '__readBatch', fn)
+        fn.dispose()
         evaluate(vm, PRELUDE).dispose()
         const loaded = evaluate(vm, script.content, { file: `${script.name}.mjs`, type: 'module' })
         runJobs(vm, runtime)
@@ -163,7 +173,7 @@ export function createTransport(store, { frameStorage = null, onProblem = () => 
         const listedHandle = evaluate(vm, '__listed()')
         const listed = JSON.parse(vm.dump(listedHandle))
         listedHandle.dispose()
-        listed.forEach((one, index) => box.entries.push({ vm, index, priority: one.priority, has: new Set(one.has), script: script.name }))
+        listed.forEach((one, index) => box.entries.push({ vm, access, index, priority: one.priority, has: new Set(one.has), script: script.name }))
       } catch (error) {
         if (Date.now() >= deadline) box.short = true
         onProblem(plugin.name, msg`脚本「${script.name}」没有加载上：${error.message}`)
@@ -226,11 +236,12 @@ export function createTransport(store, { frameStorage = null, onProblem = () => 
 
   /** The plugin's settings as kept now: { local: its localStorage, chat: its batches for this chat }. */
   async function storageOf(plugin, chatId) {
-    if (!frameStorage) return { local: {}, chat: {} }
+    if (!frameStorage) return { local: {}, chat: new Map() }
     const owner = `plugin:${plugin.id}`
+    if (frameStorage.hookSnapshot) return frameStorage.hookSnapshot(plugin.id, chatId)
     const local = await frameStorage.one(owner).then(kept => kept.data ?? {}, () => ({}))
     const rows = await frameStorage.plugin(plugin.id, chatId, { op: 'export' }, { admin: true }).then(kept => kept.rows ?? [], () => [])
-    return { local, chat: Object.fromEntries(rows.filter(([id]) => id === chatId).map(([, key, value]) => [key, value])) }
+    return { local, chat: new Map(rows.filter(([id]) => id === chatId).map(([, key, value]) => [key, value])) }
   }
 
   /**
@@ -249,12 +260,7 @@ export function createTransport(store, { frameStorage = null, onProblem = () => 
       letGo(list)
     }
     const storage = new Map()
-    try {
-      for (const { plugin } of list) storage.set(plugin.id, await storageOf(plugin, chatId))
-    } catch (error) {
-      release()
-      throw error
-    }
+    for (const { plugin } of list) storage.set(plugin.id, await storageOf(plugin, chatId).catch(() => null))
     const order = list.flatMap(({ plugin, box }, at) => box.entries.map((entry, n) => ({ plugin, box, entry, at, n })))
       .sort((a, b) => a.entry.priority - b.entry.priority || a.at - b.at || a.n - b.n)
     const notes = []
@@ -264,15 +270,22 @@ export function createTransport(store, { frameStorage = null, onProblem = () => 
     }
 
     /** One hook called: { value } or null (passed over: thrown, cut off, out of time). */
-    function call({ plugin, box, entry }, name, input) {
+    function call({ plugin, box, entry }, name, input, failed = () => {}) {
       const left = TURN_MS - budget.spent
       if (left <= 0) {
+        failed('timeout')
         note(plugin, msg`这一轮插件钩子合计超过 ${TURN_MS} 毫秒，「${name}」没有调用`)
+        return null
+      }
+      if (!storage.get(plugin.id)) {
+        failed('failed')
+        note(plugin, msg`读取插件数据失败，本轮未调用它的请求钩子`)
         return null
       }
       const { vm, index } = entry
       const { runtime } = box
       if (released || !living.has(box)) {
+        failed('failed')
         note(plugin, msg`「${name}」没有调用：这一轮已经结束了`)
         return null
       }
@@ -280,13 +293,14 @@ export function createTransport(store, { frameStorage = null, onProblem = () => 
       const deadline = started + Math.min(HOOK_MS, left)
       try {
         const kept = storage.get(plugin.id)
-        for (const [key, value] of [['__input', JSON.stringify(input)], ['__storageText', JSON.stringify(kept.local)], ['__chatStorageText', JSON.stringify(kept.chat)]]) {
+        entry.access.rows = kept.chat
+        for (const [key, value] of [['__input', JSON.stringify(input)], ['__storageText', JSON.stringify(kept.local)]]) {
           const handle = vm.newString(value)
           vm.setProp(vm.global, key, handle)
           handle.dispose()
         }
         runtime.setInterruptHandler(shouldInterruptAfterDeadline(deadline))
-        evaluate(vm, `globalThis.__storage = JSON.parse(__storageText); globalThis.__chatStorage = JSON.parse(__chatStorageText); __call(${index}, ${JSON.stringify(name)})`).dispose()
+        evaluate(vm, `globalThis.__storage = JSON.parse(__storageText); __call(${index}, ${JSON.stringify(name)})`).dispose()
         let answer
         for (let round = 0; round < 10_000; round++) {
           runJobs(vm, runtime)
@@ -302,9 +316,11 @@ export function createTransport(store, { frameStorage = null, onProblem = () => 
         return { value: parsed.value }
       } catch (error) {
         const late = Date.now() >= deadline || /interrupted/i.test(String(error?.message))
+        failed(late ? 'timeout' : 'failed')
         note(plugin, late ? msg`「${name}」超过 ${Math.min(HOOK_MS, left)} 毫秒，被打断了，这一次跳过它` : msg`「${name}」出错了，这一次跳过它：${String(error?.message ?? error).slice(0, 300)}`)
         return null
       } finally {
+        entry.access.rows = null
         budget.spent += Date.now() - started
       }
     }
@@ -324,14 +340,15 @@ export function createTransport(store, { frameStorage = null, onProblem = () => 
        * beforeRequest along the chain: each gets what the one before made of it. `check(value, current)` → the next
        * current, or null (the answer not taken). → the last current, with `by` (the plugins whose answers were taken).
        */
-      chain(name, start, inputOf, check) {
+      chain(name, start, inputOf, check, onFailure = () => {}) {
         let current = start
         const by = []
         for (const one of having(name)) {
-          const answer = call(one, name, inputOf(current))
+          const answer = call(one, name, inputOf(current, one.plugin), status => onFailure(one.plugin, status))
           if (!answer) continue
           const next = check(answer.value, current, one.plugin)
           if (next === null) {
+            onFailure(one.plugin, 'failed')
             note(one.plugin, msg`「${name}」返回的东西格式不对，这一次跳过它`)
             continue
           }

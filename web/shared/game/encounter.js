@@ -2,6 +2,7 @@
 // turn after it settles). The page and the server both work these out from what was done: what the page reports is
 // played through again, so what the model is told is what the rules say happened.
 import { MAX_LEVELS, MAX_PARTY, alliesOf, attemptSetup, autoCommands, battleSetup, cleanOpening, fieldFoes, foesOf, levelBeside, playerOf, replay, rewardOf, shockOf, simulate, startBattle, step, tameTry } from './battle.js'
+import { resonanceSetup } from './resonance.js'
 import { modifierOf } from './dice.js'
 import { MAX_BOX, alliesFor, helperOf, bestiaryName, effectOf, fieldedOf, gateKinds, guardOn, luresOf, pinnedOf, playerGrowth, rulesOn, typesFor, withOwn } from './sheet.js'
 import { INSIGHT } from './guard.js'
@@ -160,14 +161,17 @@ export function encounterSetup(sheet, rulebook, gate, chatId, nodeId, { day = nu
   const places = inn && !gate.spar ? Object.fromEntries([...new Set(foes.map(foe => foe.name))].map(name => [name, inn.housed(name)]).filter(([, who]) => who)) : {}
   const barred = inn ? [...inn.named, ...(berth ? [] : foes.map(foe => foe.name).filter(name => !places[name]))] : []
   const room = !gate.spar && (berth || Object.keys(places).length > 0)
+  // Only the card can opt a named boss in. Never trust a flag in a story mark or player action.
+  const bosses = foes.filter(foe => foe.tier === 'boss' && book.foes?.[foe.name]?.tameBoss === true).map(foe => foe.name)
   const tame = book.tame && room ? { ...(Object.keys(places).length ? { house: { venue: inn.venue, names: places } } : {}), ...(berth ? {} : { crowded: true }), charm: modifierOf(sheet.attributes?.charm ?? 10), have: [...new Set([...(sheet.party ?? []), ...(sheet.box ?? [])].map(member => member.name).concat(Object.keys(book.companions ?? {})).flatMap(name => (raisesOn(book) ? [name, ...(book.forms?.[name] ?? []).map(form => form.name)] : [name])).concat(barred))], ...(raisesOn(book) ? { raise: true } : {}), ...(luresOf(sheet, book).length ? { lures: luresOf(sheet, book) } : {}) } : null
+  if (tame && bosses.length) tame.bosses = bosses
   // 擒技 (plans/29): the player's own, what the foes' left on them, and whether it is told without adult content.
   const plight = plightByFoe(sheet)
   const brands = brandsByKind(sheet)
   const holding = { ...(book.skillHolds ? { holds: book.skillHolds } : {}), ...(Object.keys(plight).length ? { plight } : {}), ...(Object.keys(brands).length ? { brands } : {}), ...(book.adult === false ? { plain: true } : {}) }
   // 护体、劲路、压制技 (plans/38), on a card that has them.
   if (guardOn(book)) holding.guard = { ...(book.guards ? { table: book.guards } : {}), as: book.skillAs ?? {}, pins: pinnedOf(sheet, book) }
-  return { ...battleSetup(sheet, { foes, seed: `${chatId}:${nodeId}`, difficulty, effects: name => effectOf(book, name), kinds: book.skills, allies, ...holding, ...(book.skillAdds ? { adds: book.skillAdds } : {}), ...(book.skillTune ? { tunes: book.skillTune } : {}), ...playerGrowth(sheet, book), ...(types ? { types } : {}), ...(lead ? { lead } : {}), ...(tame ? { tame } : {}) }), ...(opening ? { opening } : {}), ...(Object.keys(met).length ? { met } : {}), ...(gate.spar ? { spar: sparOf(sheet, day) } : {}), ...(along.length ? { crew: along.map(one => one.name) } : {}) }
+  return { ...resonanceSetup(sheet, book, allies), ...battleSetup(sheet, { foes, seed: `${chatId}:${nodeId}`, difficulty, effects: name => effectOf(book, name), kinds: book.skills, allies, ...holding, ...(book.skillAdds ? { adds: book.skillAdds } : {}), ...(book.skillTune ? { tunes: book.skillTune } : {}), ...playerGrowth(sheet, book), ...(types ? { types } : {}), ...(lead ? { lead } : {}), ...(tame ? { tame } : {}) }), ...(opening ? { opening } : {}), ...(Object.keys(met).length ? { met } : {}), ...(gate.spar ? { spar: sparOf(sheet, day) } : {}), ...(along.length ? { crew: along.map(one => one.name) } : {}) }
 }
 
 /** Whether a fight is beyond the player: a foe in it stands well above them. Such a one can be left to the story even when the story forced it. */
@@ -278,7 +282,7 @@ export function fightResult(setup, fight) {
   const holding = holdsOutcome(setup, state, fight.over)
   if (setup.spar) return sparResult(setup, fight, state, { foes: foesAll, downed, used, uses, skills, party, holding })
   return {
-    battle: { over: fight.over, foes: foesAll, downed: foesLine(downed), rounds: state.round, before: setup.player.life, life: player.life, maxLife: player.maxLife, used, skills, moments: state.moments.slice(0, 3), experience, ...(setup.crew ? { crew: party.filter(one => setup.crew.includes(one.name)).map(one => ({ name: one.name, ...(one.fell ? { fell: true } : {}), ...(one.skills.length ? { skills: one.skills.slice(0, 4) } : {}) })) } : {}), ...(shifted.length ? { shifted } : {}), ...(tame ? { tame } : {}), ...(player.commander ? { commanded: true } : {}), ...(fight.over === 'won' ? { worth: worthOf(downed) } : {}), ...(state.cured.length ? { cured: state.cured.slice() } : {}), ...(state.rallied ? { rallied: true } : {}), ...(shock ? { shock } : {}), ...(party.length ? { party: party.map(({ uses: counted, ...member }) => member) } : {}), ...holding.battle },
+    battle: { over: fight.over, foes: foesAll, downed: foesLine(downed), rounds: state.round, before: setup.player.life, life: player.life, maxLife: player.maxLife, used, skills, moments: state.moments.slice(0, 3), ...(state.resonanceReport ? { resonance: state.resonanceReport } : {}), experience, ...(setup.crew ? { crew: party.filter(one => setup.crew.includes(one.name)).map(one => ({ name: one.name, ...(one.fell ? { fell: true } : {}), ...(one.skills.length ? { skills: one.skills.slice(0, 4) } : {}) })) } : {}), ...(shifted.length ? { shifted } : {}), ...(tame ? { tame } : {}), ...(player.commander ? { commanded: true } : {}), ...(fight.over === 'won' ? { worth: worthOf(downed) } : {}), ...(state.cured.length ? { cured: state.cured.slice() } : {}), ...(state.rallied ? { rallied: true } : {}), ...(shock ? { shock } : {}), ...(party.length ? { party: party.map(({ uses: counted, ...member }) => member) } : {}), ...holding.battle },
     op: { op: 'battle', over: fight.over, life: player.life, energy: player.energy, used, experience, ...(tame?.ok && !housed ? { tamed: met?.kind && !(setup.tame.have ?? []).includes(met.kind) ? met.kind : tame.name } : {}), ...(caught && !housed ? { caught } : {}), ...(player.commander ? { commanded: true } : {}), ...(state.rallied ? { rallied: true } : {}), ...(state.cured.length ? { cured: state.cured } : {}), ...(shock ? { shock } : {}), ...(setup.grows && Object.keys(uses).length ? { uses } : {}), ...(setup.met ? { met: setup.met } : {}), ...(party.length ? { party: party.map(({ name, life, fell, uses: used }) => ({ name, life, ...(fell ? { fell } : {}), ...(used ? { uses: used } : {}) })) } : {}), ...holding.op },
   }
 }
@@ -301,7 +305,7 @@ function sparResult(setup, fight, state, { foes, downed, used, uses, skills, par
   // 领悟 too stays out of it: a bout between friends teaches nothing that lasts.
   const { brand, fell, insight, ...told } = holding.battle
   return {
-    battle: { over: fight.over, spar: sparWord(setup.spar), foes, downed: foesLine(downed), rounds: state.round, before: setup.player.life, life: player.life, maxLife: player.maxLife, used, skills, moments: state.moments.slice(0, 3), experience, ...(player.commander ? { commanded: true } : {}), ...(state.cured.length ? { cured: state.cured.slice() } : {}), ...(party.length ? { party: party.map(({ uses: counted, ...member }) => member) } : {}), ...told, ...(fell ? { fell: { by: fell.by, name: fell.name } } : {}) },
+    battle: { over: fight.over, spar: sparWord(setup.spar), foes, downed: foesLine(downed), rounds: state.round, before: setup.player.life, life: player.life, maxLife: player.maxLife, used, skills, moments: state.moments.slice(0, 3), ...(state.resonanceReport ? { resonance: state.resonanceReport } : {}), experience, ...(player.commander ? { commanded: true } : {}), ...(state.cured.length ? { cured: state.cured.slice() } : {}), ...(party.length ? { party: party.map(({ uses: counted, ...member }) => member) } : {}), ...told, ...(fell ? { fell: { by: fell.by, name: fell.name } } : {}) },
     op: { op: 'battle', spar: true, over: fight.over, life: setup.player.life, energy: setup.player.energy, used, experience, ...(setup.spar.first ? { sparDay: setup.spar.day } : {}), ...(player.commander ? { commanded: true } : {}), ...(state.cured.length ? { cured: state.cured } : {}), ...(setup.grows && Object.keys(uses).length ? { uses } : {}), ...(setup.met ? { met: setup.met } : {}), ...(party.length ? { party: party.map(({ name, life, fell: down, uses: done }) => ({ name, life, ...(down ? { fell: down } : {}), ...(done ? { uses: done } : {}) })) } : {}) },
   }
 }

@@ -24,7 +24,7 @@ import {
   simulateEconomy,
 } from '../web/shared/sim/engine.js'
 import { boutGate, boutSpot, crewOfBout, fightsOn, wallNow } from '../web/shared/sim/bouts.js'
-import { pendingEventOf } from '../web/shared/sim/events.js'
+import { heartChoices, pendingEventOf } from '../web/shared/sim/events.js'
 import { HEAT_AT, comingFor, didOf, heatOf, lodgerNow, shadowOf, shadowOpen } from '../web/shared/sim/shadow.js'
 import { endingById } from '../web/shared/sim/endings.js'
 import { gameView, innOf, partyBar, seenBy, settleBattle, sharesParty } from '../web/shared/sim/house.js'
@@ -118,6 +118,16 @@ function repWords(book, before, after) {
 }
 
 /** The event that now waits on the board, as the model is told it: up to the choice, and no further. */
+function waitingFor(sim, book) {
+  const choices = heartChoices(sim, book)
+  if (choices.length === 1) return choices[0]
+  if (!choices.length) {
+    const event = pendingEventOf(sim, book)
+    return event?.builtin === 'heart' ? null : event
+  }
+  return { title: '向谁表明心意', text: '掌柜还没有选人，不要安排任何人单独留下', options: choices.map(event => ({ label: event.who })) }
+}
+
 function waitingLine(event) {
   const options = event.options.map((option, i) => `${i + 1}. ${option.label}`).join('；')
   return `接下来的事（等掌柜拿主意）：「${event.title}」${event.who ? `（${event.who}）` : ''}${event.text ? `：${event.text}` : ''}。写到这件事摆在掌柜面前为止，不要替掌柜选，也不要写出结果；盘面上的选项是：${options}。`
@@ -370,7 +380,7 @@ export function simTurn(chat, parent, input, simPayload, { simBook, card = null,
     // 背包互通: what the moves between the store and the bag are to the sheet, and what of it the turn went by.
     gameOps: applied.gameOps ?? [],
     seen: applied.done.length || battle ? seenBy(view, applied.done) : null,
-    waiting: pendingEventOf(applied.sim, book),
+    waiting: waitingFor(applied.sim, book),
     writes,
     input: effectiveInput,
   }

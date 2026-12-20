@@ -2303,6 +2303,57 @@
           }
         }
       ]
+    },
+    {
+      "version": "3.2.2",
+      "date": "2026-12",
+      "after": true,
+      "items": [
+        {
+          "image": "3.2.2-assets.webp",
+          "zh": {
+            "title": "一张 PNG，素材按需下",
+            "text": "有素材包的角色卡，在「⋯」里就能下载配图和音频。可以先用静图，再补动态 CG。下载前会显示大小和站点，确认后直接连接素材站，不经过应用代理。\n关闭列表后仍可后台下载。作者提供分包时，小图会分批下载。素材站支持时，大文件可以断点续传。工坊更新大包时也会尽量只下载变动部分。"
+          },
+          "en": {
+            "title": "One PNG, with media on demand",
+            "text": "On supported cards, open the card menu to download images and audio. Start with stills and add videos later. Review the size and hosts before connecting directly to the media sites outside the app proxy.\nDownloads continue when you close the list. Bundled images download in batches, and supported hosts can resume large files. Workshop updates reuse unchanged parts of large packs when possible."
+          }
+        },
+        {
+          "image": "3.2.2-battle.webp",
+          "zh": {
+            "title": "宠物养成卡，新增和魔宠共鸣的玩法规则。",
+            "text": "支持共鸣的养成卡，在「游戏规则 → 玩法模块」里可以单独开关。魔宠满足条件后，去随身册完成练习。战斗时全队限用一次，自动战斗不会替你用掉。\n关闭后保留技能和画册。作者还可以指定哪些首领允许收服，切磋时不能收服。"
+          },
+          "en": {
+            "title": "Pet-raising cards now support Contract Resonance",
+            "text": "On supported cards, turn on Contract Resonance in Game rules and train your pet once it qualifies. The party can use it once per battle. Auto battle leaves that choice to you.\nDisabling Resonance preserves skills and artwork. Card creators can also allow specific bosses to be tamed outside sparring."
+          }
+        },
+        {
+          "image": "3.2.2-fixes.webp",
+          "zh": {
+            "title": "热更新，等下次启动生效",
+            "text": "在「设置 → 更多 → 更新」里，可以选择自动接收小修复。少量界面间距、说明文字或配图调整，下载后等下次完整启动再生效。可以暂缓、关闭或回退。\n新增功能仍随完整版本更新。Windows 下次下载新版前，还可以更换更新位置，角色卡和对话留在原处。"
+          },
+          "en": {
+            "title": "Small fixes take effect at the next launch",
+            "text": "In Settings, open More and then Updates to manage small changes to spacing, help text and illustrations. They take effect at the next full launch. You can defer them, turn them off or roll back.\nNew features still require a full update. Windows can download the next release to a different folder without moving cards or chats."
+          }
+        },
+        {
+          "icon": "💌",
+          "zh": {
+            "title": "经营里的心意，自己选人说",
+            "text": "有情缘结局的经营卡，条件满足后可以主动表明心意。符合条件的人有好几位时，你可以先选人再确认。每局只能向一人表白。\n还没有表白的掌柜，结局前满足条件时有最后一次选择，也可以独自迎接结局。"
+          },
+          "en": {
+            "title": "Choose whom to confess to",
+            "text": "In simulations with relationship endings, you can choose someone and confirm once the conditions are met. You can confess to only one person per playthrough.\nIf you have not confessed and still qualify, you get one last choice before the ending. You can also finish the story on your own."
+          }
+        }
+      ]
     }
   ]
 }

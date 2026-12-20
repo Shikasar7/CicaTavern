@@ -41,10 +41,10 @@ export const forceOf = name => FORCE_WORDS.find(([word]) => word.test(String(nam
 export const cleanForce = value => (FORCES.includes(value) ? value : '')
 
 /** 劲路 the card set for its skills: { name: force }; `攻击` is the player's plain attack. */
-export function cleanSkillAs(value) {
+export function cleanSkillAs(value, limit) {
   const out = {}
   if (!isRecord(value)) return out
-  for (const [name, force] of Object.entries(value).slice(0, 200)) if (name.trim() && cleanForce(force)) out[name.trim().slice(0, 40)] = force
+  for (const [name, force] of Object.entries(value).slice(0, limit)) if (name.trim() && cleanForce(force)) out[name.trim().slice(0, 40)] = force
   return out
 }
 

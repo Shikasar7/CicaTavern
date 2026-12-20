@@ -26,6 +26,29 @@ const NAMES = {
 }
 export const isSpeechModel = (source, model) => NAMES[source]?.test(String(model ?? '')) ?? false
 
+// Relays may prefix model and voice IDs with Han characters. Explicit ranges work on Android's Node without ICU.
+// Keep the existing punctuation and UTF-16 length limits (voice references are stored in bounded fields).
+const mediaId = /^[\w.:/@+\u3007\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\u{20000}-\u{2a6df}\u{2a700}-\u{2ee5f}\u{30000}-\u{323af}-]+$/u
+export const isMediaModel = id => id.length <= 120 && mediaId.test(id)
+export const isVoiceId = id => id.length <= 200 && mediaId.test(id)
+
+// Separate bare IDs before checking lengths, so one overlong item cannot swallow its neighbours.
+export function splitVoiceLine(line) {
+  const ids = line.split(/[,，]/)
+  return ids.length > 1 && ids.every(id => mediaId.test(id.trim())) ? ids : [line]
+}
+
+// Old forms also accept "温柔 coral". Quote a Chinese ID when its label would be read as the ID on save.
+const asciiId = /^[\w.:/@+-]{1,200}$/
+export const voiceNameFirst = (first, last) => !asciiId.test(first) && asciiId.test(last)
+export function voiceListText(list) {
+  return (list ?? []).map(({ id, name }) => {
+    if (!name) return id
+    const explicit = voiceNameFirst(id, name.trim().split(/\s+/).at(-1))
+    return (explicit ? '"' + id + '"' : id) + ' ' + name
+  }).join('\n')
+}
+
 /** Which of a provider's models read aloud, by name (the list it gives has all of them). */
 export const speaksByName = id => /(?:^|[-_/.])(?:tts|speech)(?:$|[-_/.\d])|cosyvoice|indextts|fish-speech|kokoro|sovits/i.test(id) && !/realtime|transcri|asr|whisper|ttsd|voice-design/i.test(id)
 

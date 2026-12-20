@@ -116,6 +116,8 @@ final class NodeRuntime {
             "node",
             new File(project, "bin/android.mjs").getAbsolutePath(),
             "--data", data.getAbsolutePath(),
+            "--content-root", ContentSignals.root(context).getAbsolutePath(),
+            "--content-build", ContentSignals.build(context),
             "--port", String.valueOf(port),
             "--token", token,
             "--log", logFile.getAbsolutePath(),

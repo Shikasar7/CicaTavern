@@ -1,6 +1,7 @@
 // The only runTurn path that can persist a generated answer. Never call a
 // provider to retry a turn here: a failed settings save can follow a saved chat.
 import { activePath, childrenOf, forgetDeleted, pathTo, selectNode } from './chats.mjs'
+import { lineageOf } from './plugin-reads.mjs'
 import { newId } from './store.mjs'
 import { afterTurn } from './injections.mjs'
 import { applyStateUpdates, applyWrites, displayText, keepReadOnly, writeLabels } from './state.mjs'
@@ -299,6 +300,10 @@ export function createTurnCommitter({
       // A chat from before replies kept their choices: this one and those after it do, the older ones stay as sent.
       fresh.choicesKept ??= now
       fresh.nodes[node.id] = node
+      if (outcome.feedback?.length) {
+        const { path } = lineageOf(pathTo(fresh, node.id))
+        node.pluginFeedback = { marker: path.at(-1), rows: outcome.feedback }
+      }
       // 撤销修复 is for the latest reply: the one this turn follows keeps that it was put right, not what it was before.
       if (fresh.nodes[parent.id]?.varFix?.before) delete fresh.nodes[parent.id].varFix.before
       // A card script's injection for the next turn only has been sent.

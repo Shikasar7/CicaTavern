@@ -45,7 +45,7 @@ export function placeDraftRequest(material, turns = '', known = []) {
   return {
     system: 'You list the settings of a story for a background painter. You reply with JSON only.',
     messages: [{ role: 'user', content: `${parts}\n\n${task}` }],
-    maxTokens: 2000,
+    maxTokens: 8192, boundedOutput: true,
   }
 }
 

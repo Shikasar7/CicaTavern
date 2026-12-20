@@ -1991,8 +1991,10 @@ export function initVn(deps) {
 
   /** The reply's choices: its <choices>, else its 1️⃣ options. */
   function currentChoices() {
-    const listed = state.node ? display(getChat(), state.node, true).choices ?? [] : []
-    return state.streaming ? [] : listed.length ? listed : state.options
+    if (state.streaming) return []
+    const view = state.node ? display(getChat(), state.node, true) : null
+    if (view?.hideChoiceButtons) return []
+    return view?.choices?.length ? view.choices : state.options
   }
 
   /** The choices as a game's menu: number keys pick one, ✎ edits it first, 自己写 opens the input. */

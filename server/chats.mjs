@@ -6,8 +6,8 @@ import { guideView } from './guide-text.mjs'
 import { chatPlot, plotView } from './plot.mjs'
 import { cleanPlot, fitProgress, progressOn, sceneOf, SPOILERS, cleanPace, TIGHTNESS } from '../web/shared/plot.js'
 import { buildChatPrompt, chatTemplates, fixedWorldBooks, replaceMacros, templateText } from './prompt.mjs'
-import YAML from 'yaml'
-import { constantEntries, entryText, initialState, isInitvar, lateEntries, withoutGrowMarks } from './worldbook.mjs'
+import { openingInit, greetingState } from './initial-vars.mjs'
+import { constantEntries, entryText, initialState, isInitvar, lateEntries } from './worldbook.mjs'
 import { applyStateUpdates, applyWrites, displayText } from './state.mjs'
 import { diffWrites, hasEjs, renderTemplate } from './template.mjs'
 import { GLOBAL_VARS_REV, httpError, newId } from './store.mjs'
@@ -566,29 +566,7 @@ export async function switchOpening(store, chat, index, text) {
   return store.saveChat(chat)
 }
 
-/**
- * MVU per-greeting variables: an <initvar> YAML/JSON block in the chosen
- * opening replaces the card's [InitVar] values (as MVU does), then any update
- * block in the opening applies on top.
- */
-export function greetingState(state, greeting) {
-  return applyStateUpdates(openingInit(state, greeting), greeting.replace(/<initvar>[\s\S]*?<\/initvar>/gi, '')).state
-}
-
-/** The state an opening starts from: its <initvar> block (its MVU marks off), else the card's initial values. */
-function openingInit(state, greeting) {
-  const init = /<initvar>([\s\S]*?)<\/initvar>/i.exec(greeting)
-  if (init) {
-    try {
-      const parsed = YAML.parse(init[1])
-      // Without MVU's marks for what may grow, as the card's own initial values are read (worldbook.mjs initialState).
-      if (isPlainObject(parsed)) return withoutGrowMarks(parsed)
-    } catch {
-      // A malformed block keeps the card's initial values.
-    }
-  }
-  return state
-}
+export { greetingState }
 
 /**
  * A new chat for `cardId` whose root is what `makeRoot({ card, names, state, open })`

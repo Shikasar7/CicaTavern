@@ -7,6 +7,7 @@
 // skills. A round is then as in RPG Maker: every one of the party who can still act is given a command, and then all,
 // foes too, act in the order of their speed. A fight of the player alone keeps the order it always had (the player,
 // then the foes in turn) and rolls nothing more, so its dice, and so its outcomes, are what they were.
+import { absorb, afterAttack, beginPair, endPair, offeredPair, pairedHit } from './resonance-round.js'
 import { chanceOf, judge, marredBy, modifierOf, randomFrom, seedOf, worstAil } from './dice.js'
 import { FORCE_X, KIND_EFFECT, TRUE_FORCE, cleanLayers, cleanTell, forceEdge, forceOf, guardLayersOf, guardTable } from './guard.js'
 
@@ -987,8 +988,9 @@ export const EDGE = { strong: 1.5, weak: 0.8 }
 const EDGE_TAKEN = { strong: 1.1, weak: 0.9 }
 // 指挥: one who leads from behind and does not fight can hearten one of those who do, a little less than a skill would.
 const CHEER = 1.2
-// 收服: what a roll on 魅力 has to come to, by the foe's tier; a 首领 is nobody's to tame.
+// 收服: bosses require an explicit opt-in on the card, even with a guaranteed lure.
 export const TAME_DC = { minion: 8, normal: 11, elite: 14 }
+const BOSS_TAME_DC = 17
 // 收服道具: what one adds to the roll; a large one needs none.
 export const LURES = { small: 3, medium: 6, large: Infinity }
 // 成长 (growth.js): from here down, one who fights harder when cornered is cornered.
@@ -1204,6 +1206,7 @@ export function startBattle(setup) {
   const allies = (setup.allies ?? []).slice(0, MAX_PARTY - 1).map((ally, i) => ({ id: `ally-${i}`, side: 'player', ally: true, name: ally.name, life: ally.life, maxLife: ally.maxLife, energy: ally.energy, maxEnergy: ally.maxEnergy, modifiers: ally.modifiers, skills: ally.skills, guarding: false, boost: 0, ...(ally.type ? { type: ally.type } : {}), ...(ally.shown ? { shown: ally.shown } : {}), ...(ally.bonus ? { bonus: ally.bonus } : {}), ...(ally.cue ? { cue: ally.cue } : {}), ...(ally.lift ? { lift: ally.lift } : {}), ...(ally.shift ? { shift: ally.shift } : {}) }))
   return {
     round: 1,
+    ...(setup.resonance?.version === 1 ? { resonance: setup.resonance } : {}),
     rng: seedOf('battle', String(setup.seed)),
     difficulty: setup.difficulty,
     units: [opened({ id: 'player', side: 'player', ...(player.attackAs ? { attackAs: player.attackAs } : {}), life: player.life, maxLife: player.maxLife, energy: player.energy, maxEnergy: player.maxEnergy, modifiers: player.charm === undefined ? player.modifiers : { ...player.modifiers, charm: player.charm }, guarding: false, boost: 0, ...(setup.lead === 'command' && allies.length ? { commander: true } : {}), ...(player.type ? { type: player.type } : {}), ...(player.bonus ? { bonus: player.bonus } : {}), ...(player.shift ? { shift: player.shift } : {}) }), ...allies.map(opened), ...foes],
@@ -1257,8 +1260,10 @@ export const edgeOf = (state, from, to) => (!state.types || !from || !to ? '' : 
  * → { dc, modifier, roll, total, tier, ok, chance (percent), sure? }, or null for one that cannot be tamed.
  */
 export function tameTry(setup, foe, { lure = '', attempt = 0 } = {}) {
-  if (!setup.tame || !Object.hasOwn(TAME_DC, foe?.tier) || (setup.tame.have ?? []).includes(foe.name)) return null
-  const dc = TAME_DC[foe.tier] + 2 * (foe.gap ?? 0)
+  if (!setup.tame || !foe || (setup.tame.have ?? []).includes(foe.name)) return null
+  const boss = foe.tier === 'boss' && setup.tame.bosses?.includes(foe.name)
+  if (!boss && !Object.hasOwn(TAME_DC, foe.tier)) return null
+  const dc = (boss ? BOSS_TAME_DC : TAME_DC[foe.tier]) + 2 * (foe.gap ?? 0)
   const size = lure ? setup.tame.lures?.find(thing => thing.name === lure)?.size : ''
   const sure = LURES[size] === Infinity
   const modifier = (setup.tame.charm ?? 0) + (sure ? 0 : LURES[size] ?? 0)
@@ -1364,6 +1369,11 @@ export function refusal(state, action) {
   if (actor.windup && action.kind !== 'release') return 'windup'
   if (action.kind === 'release') return actor.windup ? null : 'unknown'
   if (action.kind === 'cheer') return !actor.commander ? 'unknown' : fightersOf(state).some(unit => unit.id === action.target) ? null : 'target'
+  if (action.kind === 'resonance') {
+    const pair = offeredPair(state, actor)
+    if (!pair) return 'unknown'
+    return pair.effect === 'dive' ? (foe ? null : 'target') : action.target ? 'target' : null
+  }
   if (action.kind === 'attack') return foe ? null : 'target'
   if (action.kind === 'guard') return null
   if (action.kind === 'shift') return !actor.shift ? 'unknown' : actor.energy < shiftCost(actor) ? 'energy' : null
@@ -1417,12 +1427,26 @@ export function roundRefusal(state, commands) {
     const reason = refusal(state, command)
     if (reason) return reason
   }
+  if (state.resonance) {
+    const chosen = list.filter(c => c.kind === 'resonance')
+    if (chosen.length > 1) return 'resonance'
+    if (chosen.length && state.resonance.pairs[chosen[0].who].effect === 'chase' && !canChase(state, list.find(c => (c.who ?? 'player') === 'player'))) return 'target'
+  }
   return null
+}
+
+export function canChase(state, action) {
+  if (action?.kind === 'attack') return true
+  if (action?.kind === 'release') return Boolean(foeAt(state, playerOf(state).windup?.target))
+  if (action?.kind !== 'skill') return false
+  const rule = SKILLS[state.skills.find(s => s.name === action.name)?.kind]
+  return Boolean(rule?.power && rule.target === 'one' && !rule.windup)
 }
 
 /** Whether an action needs a foe picked. */
 export function needsTarget(state, action) {
   const actor = actorOf(state, action) ?? playerOf(state)
+  if (action.kind === 'resonance') return offeredPair(state, actor)?.effect === 'dive'
   if (action.kind === 'attack' || action.kind === 'rescue' || action.kind === 'subdue' || action.kind === 'pin') return true
   if (action.kind === 'skill') return SKILLS[skillsOf(state, actor).find(item => item.name === action.name)?.kind]?.target === 'one'
   if (action.kind === 'item') return state.things.find(item => item.name === action.name)?.effect.type === 'damage'
@@ -1800,7 +1824,7 @@ function victimOf(state) {
   return alive[alive.length - 1]
 }
 
-function foeActs(state, foe, events) {
+function foeActs(state, foe, events, joint) {
   if (foe.stun > 0) {
     foe.stun -= 1
     events.push({ type: 'stunned', by: foe.id, ...(foe.late ? { late: true } : {}) })
@@ -1907,6 +1931,8 @@ function foeActs(state, foe, events) {
     amount -= held
     events.push({ type: 'warded', target: victim.id, amount: held, left: victim.ward })
   }
+  const absorbed = absorb(joint, victim, amount, events)
+  amount -= absorbed
   // 不屈: the first blow that would bring them down in a fight leaves them standing, on 1 point or, from a later form
   // (a share for `stand`), on that much of their most life: never more than they had before the blow.
   const stands = victim.bonus?.stand && !victim.stood && amount >= victim.life
@@ -1919,6 +1945,7 @@ function foeActs(state, foe, events) {
   // 封印: what its blows would leave is held back.
   if (foe.adds && amount > 0 && !(foe.seal > 0) && sealed < 3 && disarmed < 2) afflict(state, foe, victim, amount, events)
   if (charged) state.moments.push({ round: state.round, kind: 'charged', foe: foe.name })
+  if (absorbed && victim.life > 0) pairedHit(joint, state, foe, events, blow)
   // 荆棘 and 反击: what striking them costs the foe, while they stand.
   if (victim.life > 0 && victim.thorns > 0 && foe.life > 0) {
     const hurt = Math.max(1, Math.round(BLOW * victim.thornsBy))
@@ -2204,6 +2231,8 @@ export function step(before, commands) {
     if (state.round === 1) cued(state, unit, 'start', events)
     cued(state, unit, 'round', events)
   }
+  const joint = state.resonance && beginPair(state, list.find(c => c.kind === 'resonance'), told.get('player'), events)
+  let lastHit
   // A guard holds from the start of the round, whoever is quicker.
   for (const [id, command] of told) {
     if (command.kind !== 'guard') continue
@@ -2229,7 +2258,7 @@ export function step(before, commands) {
         if (unit.lag >= 1 - 1e-9) {
           unit.lag -= 1
           events.push({ type: 'slowed', by: unit.id })
-        } else foeActs(state, unit, events)
+        } else foeActs(state, unit, events, joint)
       }
     }
     else if (unit.stun > 0) {
@@ -2243,11 +2272,30 @@ export function step(before, commands) {
       }
     } else {
       const from = events.length
-      act(state, unit, told.get(unit.id), events)
-      cuedByAct(state, unit, from, events)
+      const command = told.get(unit.id)
+      if (command.kind === 'resonance') {
+        if (unit.blockFor === 1) unit.block = unit.blockFor = 0
+        if (joint.pair.effect === 'dive') {
+          pairedHit(joint, state, foeAt(state, joint.target), events, blow)
+          cuedByAct(state, unit, from, events)
+        }
+      } else {
+        const exposed = joint && foeAt(state, joint.target)?.open > 0
+        act(state, unit, command, events)
+        if (joint && unit === joint.hero) afterAttack(joint, state, command, events, from, exposed, blow)
+        if (state.resonance && !joint) {
+          const hits = events.slice(from).filter(e => e.type === 'hit' && e.by === unit.id)
+          if (lastHit && (lastHit.by === 'player') !== (unit.id === 'player') && hits.some(e => e.target === lastHit.target)) {
+            events.push({ type: 'linked', by: unit.id, other: lastHit.by, target: lastHit.target })
+          }
+          lastHit = hits.at(-1)
+        }
+        cuedByAct(state, unit, from, events)
+      }
     }
   }
   if (!state.over && !lostAll(state)) endRound(state, events)
+  if (joint) endPair(joint, state, events)
   // 毒发 at the end of the round may take down the one in the 缠斗 just begun.
   holdGone(state)
   pinGone(state)

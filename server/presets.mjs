@@ -433,6 +433,7 @@ export function presetDetail(preset) {
     uses: cleanPresetUses(preset.uses, preset.prompts) ?? { compact: [], memory: [], replace: {} },
     reasoningTags: cleanReasoningTags(preset.reasoningTags),
     choiceNames: cleanChoiceNames(preset.choiceNames),
+    hideChoiceButtons: preset.hideChoiceButtons === true,
     prompts: preset.prompts.map((p, i) => ({ ...p, section: sections[i], placement: placements[i] })),
   }
 }
@@ -507,6 +508,7 @@ export function editPreset(preset, patch) {
   }
   // 选项的标签名或类名: the preset's own way of writing choices, when the page does not know it (web/shared/basic.js).
   if (patch.choiceNames !== undefined) preset.choiceNames = cleanChoiceNames(patch.choiceNames)
+  if (typeof patch.hideChoiceButtons === 'boolean') preset.hideChoiceButtons = patch.hideChoiceButtons
   // Entries pinned to the chat's quick-switch panel (what Tavern Helper floating menus are usually for).
   if (Array.isArray(patch.quick)) {
     const known = new Set(preset.prompts.filter(p => !p.marker).map(p => p.id))

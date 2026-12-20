@@ -107,6 +107,13 @@ android {
 tasks.register('stageNode', Exec) {
     workingDir rootProject.projectDir.parentFile
     commandLine 'node', 'android/scripts/stage-node.mjs'
+    // This task stages shared assets, so never opt a mixed debug/release invocation in.
+    def requested = gradle.startParameter.taskNames.collect { it.tokenize(':').last() }
+    def releaseOnly = requested.any { it in ['assembleRelease', 'bundleRelease'] } &&
+        requested.every { it in ['clean', 'assembleRelease', 'bundleRelease'] }
+    if (signing.storeFile && releaseOnly && !project.hasProperty('cicaBeta') && !project.hasProperty('cicaBundled')) {
+        environment 'CICA_CONTENT_CONFIG', 'stable'
+    }
     if (project.hasProperty('cicaBeta')) environment 'CICA_BETA', '1'
     if (project.hasProperty('cicaBundled')) environment 'CICA_BUNDLED', project.property('cicaBundled')
 }

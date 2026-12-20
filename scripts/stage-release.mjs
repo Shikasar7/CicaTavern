@@ -28,6 +28,7 @@ import { publicFile } from './public-files.mjs'
 import { RUNTIME_MODULES } from './runtime-modules.mjs'
 import { featuresOf } from '../server/edition.mjs'
 import { packageFolder } from '../server/update/install.mjs'
+import { stageContent } from './patch-build.mjs'
 import { zipFolder } from '../server/update/zip.mjs'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
@@ -94,6 +95,7 @@ await writeFile(
   JSON.stringify({ name: release.appName.toLowerCase(), version: pkg.version, private: true, type: 'module', description: '用自己的模型 API 游玩 SillyTavern 角色卡' }, null, 2) + '\n',
 )
 await writeFile(path.join(out, 'edition.json'), JSON.stringify({ edition: 'release', ...(args.includes('--beta') ? { beta: true } : {}) }) + '\n')
+await stageContent(out, { version: pkg.version, platform: 'win32', arch: 'x64', beta: args.includes('--beta') })
 // The private repository keeps the release README apart from its own; the public tree has it as README.md.
 const releaseReadme = path.join(root, 'docs', 'README-release.md')
 await cp(existsSync(releaseReadme) ? releaseReadme : path.join(root, 'README.md'), path.join(out, 'README.md'))

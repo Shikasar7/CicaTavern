@@ -13,6 +13,7 @@ import { BENCH_SHARE, betterTalent, born, bornAttributes, catchUp, grownBy, leas
 import { RAISED_MOST, cleanForms, cleanSpecies, fightOnly, formAt, formForFight, formOf, formReady, formsOf, nextStageAt, rankGives, skillsInForm, taughtSkills } from './growth.js'
 import { bondOf, bondPointsOf, everyGives, levelPointsOf, perkEveryOf, rankRestores } from './growth.js'
 import { STEPS_PER_RANK, levelOfRank, rankAt, rankPower } from './rank.js'
+import { cleanResonances, collectResonances, learnResonance, readPartners, resonanceFor, resonanceOn } from './resonance.js'
 import { getPath, unwrap } from '../vars.js'
 import { FIGHT_FIELDS, MAX_HEROES, castIn, cleanHeroFields, heroBindings, heroMember, heroSheet, heroesOn, memberRecord, recordOf, rosterOf, selfRoot, storyKeys, swapWrites, switchedTo, withWrites } from './heroes.js'
 
@@ -109,9 +110,9 @@ const MADNESS = { name: '疯狂', stat: '', size: 'heavy' }
 // Low, the mind is not to be trusted: not a condition, it lasts as long as the sanity stays there.
 const STRAINS = [[0.25, { name: '濒临崩溃', stat: 'mind', size: 'medium' }], [0.5, { name: '动摇', stat: 'mind', size: 'light' }]]
 const FOE_PICTURE = /^[\w-]{1,64}\.(png|jpg|webp)$/
-export const MAX_SKILL_PICTURES = 240
-// A skill's 属性: as many as a card with a large bestiary has skills.
-const MAX_SKILL_TYPES = 240
+// Skill definitions and their parallel tables share one limit, independent of inventory size.
+export const MAX_SKILLS = 384
+export const MAX_SKILL_PICTURES = MAX_SKILLS
 const MAX_OPS = 100
 // What a day's rest gives back, of the most there is.
 const REST = 0.5
@@ -176,6 +177,13 @@ export function cleanRulebook(value) {
   // 形态 and the skills a 天赋 or a form teaches: a skill that comes with its kind is one the card knows from then on.
   const forms = cleanForms(book.forms, words(book.ranks, MAX_RANKS))
   const taught = { ...taughtByThings(cleanItems(book.items)), ...taughtSkills({ perks: cleanPerks(book.perks), forms }) }
+  const skills = cleanSkills(book.skills)
+  const source = { skills, companions: book.companions }
+  const skillAdds = cleanSkillAdds(book.skillAdds, source)
+  const skillTune = cleanSkillTunes(book.skillTune, source)
+  const skillHolds = cleanSkillHolds(book.skillHolds, { ...taught, ...skills })
+  const skillAs = cleanSkillAs(book.skillAs, MAX_SKILLS)
+  const skillPictures = cleanSkillPictures(book.skillPictures)
   const attributes = {}
   for (const { id } of ATTRIBUTES) {
     const stored = Number(book.attributes?.[id])
@@ -205,26 +213,27 @@ export function cleanRulebook(value) {
     bindings: cleanBindings(book.bindings),
     items: cleanItems(book.items),
     // 压制技 (plans/38) are skills of the kind `hold`.
-    skills: { ...taught, ...cleanSkills(book.skills), ...Object.fromEntries(Object.keys(cleanPins(book.pins)).map(name => [name, 'hold'])) },
+    skills: { ...taught, ...skills, ...Object.fromEntries(Object.keys(cleanPins(book.pins)).map(name => [name, 'hold'])) },
     foes: cleanFoes(book.foes),
     // 技能特写: a skill's own picture, cut in full screen when it is used. Kept only when some skill has one.
-    ...(Object.keys(cleanSkillPictures(book.skillPictures)).length ? { skillPictures: cleanSkillPictures(book.skillPictures) } : {}),
+    ...cleanResonances(book.resonances, forms, book.resonanceEnabled),
+    ...(Object.keys(skillPictures).length ? { skillPictures } : {}),
     companions: cleanCompanions(book.companions),
     words: cleanWords(book.words),
     // 成长 (growth.js): how far it goes, and the 天赋 that are this card's own. Neither said is the rules as they were.
     ...(cleanGrowth(book.growth) ? { growth: cleanGrowth(book.growth) } : {}),
     // 技能的附加: kept only when a skill has some.
-    ...(Object.keys(cleanSkillAdds(book.skillAdds, { skills: cleanSkills(book.skills), companions: book.companions })).length ? { skillAdds: cleanSkillAdds(book.skillAdds, { skills: cleanSkills(book.skills), companions: book.companions }) } : {}),
+    ...(Object.keys(skillAdds).length ? { skillAdds } : {}),
     // 自定义数值: a skill's own numbers and 倍率, kept only when some skill has them (plans/26).
-    ...(Object.keys(cleanSkillTunes(book.skillTune, { skills: cleanSkills(book.skills), companions: book.companions })).length ? { skillTune: cleanSkillTunes(book.skillTune, { skills: cleanSkills(book.skills), companions: book.companions }) } : {}),
+    ...(Object.keys(skillTune).length ? { skillTune } : {}),
     // 擒技 (plans/29): what kind of one each of the skills of the kind `hold` is; and adult content said to be off.
-    ...(Object.keys(cleanSkillHolds(book.skillHolds, { ...taught, ...cleanSkills(book.skills) })).length ? { skillHolds: cleanSkillHolds(book.skillHolds, { ...taught, ...cleanSkills(book.skills) }) } : {}),
+    ...(Object.keys(skillHolds).length ? { skillHolds } : {}),
     ...(book.adult === false ? { adult: false } : {}),
     // 护体、劲路、压制技 (plans/38): said on or off (else on where the card has 擒技 or 护体), the card's own 护体, what
     // its skills strike as, and its 压制技. Each kept only when there is something.
     ...(typeof book.guard === 'boolean' ? { guard: book.guard } : {}),
     ...(Object.keys(cleanGuardTable(book.guards)).length ? { guards: cleanGuardTable(book.guards) } : {}),
-    ...(Object.keys(cleanSkillAs(book.skillAs)).length ? { skillAs: cleanSkillAs(book.skillAs) } : {}),
+    ...(Object.keys(skillAs).length ? { skillAs } : {}),
     ...(Object.keys(cleanPins(book.pins)).length ? { pins: cleanPins(book.pins) } : {}),
     // 群像 (plans/30): the fields a row of the other heroes keeps that the one played has outside their subtree.
     ...(Object.keys(cleanHeroFields(book.heroFields)).length ? { heroFields: cleanHeroFields(book.heroFields) } : {}),
@@ -359,11 +368,13 @@ export function skillsNamed(book) {
 export function cleanSkillPictures(value) {
   const out = {}
   if (!isRecord(value)) return out
+  let kept = 0
   for (const [name, file] of Object.entries(value)) {
     const key = name.trim().slice(0, 40)
     if (!key || !FOE_PICTURE.test(file ?? '')) continue
+    if (!Object.hasOwn(out, key)) kept++
     out[key] = file
-    if (Object.keys(out).length >= MAX_SKILL_PICTURES) break
+    if (kept >= MAX_SKILL_PICTURES) break
   }
   return out
 }
@@ -381,6 +392,8 @@ function cleanFoes(value) {
     out[name.slice(0, 40)] = {
       looks: typeof foe.looks === 'string' ? foe.looks.trim().slice(0, 300) : '',
       moves: words(foe.moves, 4),
+      ...(foe.tameBoss === true ? { tameBoss: true } : {}),
+      ...(foe.syncParty === false ? { syncParty: false } : {}),
       ...(FOE_PICTURE.test(foe.file ?? '') ? { file: foe.file } : {}),
       ...(cleanFoeAdds(foe.adds).length ? { adds: cleanFoeAdds(foe.adds) } : {}),
       // 擒技 (plans/29): two at most here; a fight keeps what the foe's tier has room for.
@@ -431,7 +444,7 @@ export function cleanTypes(value) {
 /** The types of skills by name, for those of a type the card has. */
 function cleanSkillTypes(value, types) {
   const out = {}
-  for (const [name, type] of Object.entries(isRecord(value) ? value : {}).slice(0, MAX_SKILL_TYPES)) if (name.trim() && Object.hasOwn(types, typeName(type))) out[name.trim().slice(0, 40)] = typeName(type)
+  for (const [name, type] of Object.entries(isRecord(value) ? value : {}).slice(0, MAX_SKILLS)) if (name.trim() && Object.hasOwn(types, typeName(type))) out[name.trim().slice(0, 40)] = typeName(type)
   return out
 }
 
@@ -850,7 +863,7 @@ export function skillKindIn(book, name) {
 function cleanSkillAdds(value, book) {
   const out = {}
   if (!isRecord(value)) return out
-  for (const [name, adds] of Object.entries(value).slice(0, MAX_THINGS)) {
+  for (const [name, adds] of Object.entries(value).slice(0, MAX_SKILLS)) {
     const kept = cleanAdds(adds, skillKindIn(book, name))
     if (name.trim() && kept.length) out[name.trim().slice(0, 40)] = kept
   }
@@ -861,7 +874,7 @@ function cleanSkillAdds(value, book) {
 function cleanSkillTunes(value, book) {
   const out = {}
   if (!isRecord(value)) return out
-  for (const [name, tune] of Object.entries(value).slice(0, MAX_THINGS)) {
+  for (const [name, tune] of Object.entries(value).slice(0, MAX_SKILLS)) {
     const kept = cleanTune(tune, skillKindIn(book, name))
     if (name.trim() && kept) out[name.trim().slice(0, 40)] = kept
   }
@@ -938,7 +951,7 @@ function cleanSkillHolds(value, skills) {
 function cleanSkills(value) {
   const out = {}
   if (!isRecord(value)) return out
-  for (const [name, kind] of Object.entries(value).slice(0, MAX_THINGS)) if (SKILLS[kind]) out[name.slice(0, 40)] = kind
+  for (const [name, kind] of Object.entries(value).slice(0, MAX_SKILLS)) if (SKILLS[kind]) out[name.slice(0, 40)] = kind
   return out
 }
 
@@ -1207,6 +1220,7 @@ export const knowsOf = (book, name) => Boolean(whoseRow(book, String(name ?? '')
 export function sheetOf(book, game, state, { keep = [] } = {}) {
   const cast = castRead(game ?? startSheet(book), book, state)
   const sheet = { conditions: [], ...cast }
+  if (resonanceOn(book)) sheet.partners = readPartners(book, state)
   // A story from before there were parties starts with the one the card has now.
   if (!Array.isArray(sheet.party)) sheet.party = startParty(book, sheet.level ?? 1)
   sheet.party = tableParty(sheet.party, book, sheet.level ?? 1, state)
@@ -1338,7 +1352,7 @@ export function marksWrites(book, state, sheet) {
 }
 
 /** A sheet as a reply keeps it: a rank in words is the card's, read again each time. */
-export function keptSheet({ bound, broken, rank, strain, named, ...sheet }) {
+export function keptSheet({ bound, broken, rank, strain, named, partners, ...sheet }) {
   return sheet
 }
 
@@ -1521,6 +1535,8 @@ export function cleanOps(value) {
     else if (op.op === 'hero' && name) out.push({ op: 'hero', name })
     else if (op.op === 'equip' && name) out.push({ op: 'equip', name, ...(WEAR_SLOTS.includes(op.slot) ? { slot: op.slot } : {}), ...(typeof op.who === 'string' && op.who.trim() ? { who: op.who.trim().slice(0, 40) } : {}) })
     else if (op.op === 'unequip' && WEAR_SLOTS.includes(op.slot)) out.push({ op: 'unequip', slot: op.slot, ...(typeof op.who === 'string' && op.who.trim() ? { who: op.who.trim().slice(0, 40) } : {}) })
+    else if (op.op === 'resonance' && name && Array.isArray(op.answers)) out.push({ op: 'resonance', name, answers: op.answers.slice(0, 4) })
+    else if (op.op === 'partner' && name) out.push({ op: 'partner', name })
     else if (op.op === 'form') out.push({ op: 'form', ...(typeof op.who === 'string' && op.who.trim() ? { who: op.who.trim().slice(0, 40) } : {}) })
     else if (op.op === 'perk' && (op.skip === true || (typeof op.key === 'string' && op.key.trim()))) out.push({ op: 'perk', ...(op.skip === true ? { skip: true, ...(op.big === true ? { big: true } : {}) } : { key: op.key.trim().slice(0, 41) }), ...(typeof op.who === 'string' && op.who.trim() ? { who: op.who.trim().slice(0, 40) } : {}) })
   }
@@ -1785,6 +1801,7 @@ function applyOp(sheet, book, op) {
     return after.life === sheet.life && after.energy === sheet.energy ? null : { sheet: after, line: '' }
   }
   if (op.op === 'perk') return perkTaken(sheet, book, op)
+  if (op.op === 'resonance' || op.op === 'partner') return learnResonance(sheet, book, op)
   if (op.op === 'form') return evolved(sheet, book, op)
   if (op.op === 'point' && op.who) {
     const item = ATTRIBUTES.find(attribute => attribute.id === op.id)
@@ -1952,7 +1969,7 @@ export function applyOps(sheet, book, ops, { bar = null } = {}) {
     if (op.op === 'battle') for (const [name, count] of Object.entries(op.used)) done.spent.push(...Array(count).fill(name))
   }
   // A level or a 天赋 gained just now is felt at once; gear won just now goes on where there is room.
-  if (done.ops.length) done.sheet = wornOnArrival(sheet, grownSheet(done.sheet, book), book)
+  if (done.ops.length) done.sheet = collectResonances(wornOnArrival(sheet, grownSheet(done.sheet, book), book), book)
   return done
 }
 
@@ -2043,7 +2060,8 @@ function tableWrites(book, state, before, after) {
   const rows = Object.entries(table).filter(([key, row]) => !key.startsWith('$') && isRow(row))
   if (!rows.length) return []
   const base = String(path).split('.').filter(Boolean)
-  const isBeast = member => formsOf(member, book).length > 0 || Boolean(book.foes?.[member.name])
+  // Some battle companions have a separate story record, outside the bound creature table.
+  const isBeast = member => book.foes?.[member.name]?.syncParty !== false && (formsOf(member, book).length > 0 || Boolean(book.foes?.[member.name]))
   const held = sheet => [...(sheet?.party ?? []), ...(sheet?.box ?? [])].filter(isBeast)
   const now = held(after)
   const whose = name => whoseRow(book, name) ?? name
@@ -2108,6 +2126,11 @@ export function opWrites(book, state, before, after, ops) {
 function ownWrites(book, state, before, after, ops) {
   const bindings = book.bindings ?? {}
   const writes = []
+  for (const op of ops) if (op.op === 'partner') {
+    const path = resonanceFor(book, op.name)?.path
+    if (!path) continue
+    writes.push({ op: 'add', path: pointer([...path.split('.'), '同行']), value: '是' })
+  }
   // A fight settles them even where they end as they began (hurt, then healed back with a pill): the model's own
   // change to them in that turn would stand otherwise.
   const fought = ops.some(op => op.op === 'battle')

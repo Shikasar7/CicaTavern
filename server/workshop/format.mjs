@@ -511,7 +511,7 @@ export function revokedFor(revoked, id, version) {
  */
 export function appFeatures(edition = 'personal') {
   void edition
-  return { pluginCapacityV2: true, pluginOverlayV1: true, mvu: true, scripts: true, frames: true, template: true, statusBar: true, cover: true, game: true, vn: true, music: true, draw: true }
+  return { pluginMemoryV1: true, pluginCapacityV2: true, pluginOverlayV1: true, mvu: true, scripts: true, frames: true, template: true, statusBar: true, cover: true, game: true, vn: true, music: true, draw: true }
 }
 
 /** ">=1.0.0", "1.2.0", "<2.0.0"… against a version; an empty or unreadable range takes any. */

@@ -13,6 +13,8 @@
 //       Shortcuts on the desktop, in the Start menu and pinned to the taskbar
 //       (or in DIR) that open the folder OLD now open NEW: the in-app updater's
 //       switch-over (server/update/). Prints each shortcut changed.
+//   CicaTavern.exe --pick-update-folder
+//       Prints the chosen directory, or nothing on Cancel.
 //   CicaTavern.exe --list-shortcuts [--dir DIR]...
 //       Prints each shortcut there: file, target, arguments, start folder, icon.
 //
@@ -426,6 +428,35 @@ int RetargetShortcuts(const std::vector<std::wstring>& args) {
   return 0;
 }
 
+int PickUpdateFolder(const std::wstring& dir) {
+  IFileOpenDialog* picker = nullptr;
+  HRESULT hr = CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&picker));
+  if (FAILED(hr)) return 1;
+  FILEOPENDIALOGOPTIONS options = 0;
+  hr = picker->GetOptions(&options);
+  if (SUCCEEDED(hr)) hr = picker->SetOptions(options | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST | FOS_DONTADDTORECENT);
+  picker->SetTitle(L"CicaTavern");
+  IShellItem* start = nullptr;
+  if (SUCCEEDED(SHCreateItemFromParsingName(Join(dir, L"..").c_str(), nullptr, IID_PPV_ARGS(&start)))) {
+    picker->SetFolder(start);
+    start->Release();
+  }
+  if (SUCCEEDED(hr)) hr = picker->Show(nullptr);
+  if (SUCCEEDED(hr)) {
+    IShellItem* item = nullptr;
+    hr = picker->GetResult(&item);
+    if (SUCCEEDED(hr)) {
+      PWSTR folder = nullptr;
+      hr = item->GetDisplayName(SIGDN_FILESYSPATH, &folder);
+      if (SUCCEEDED(hr)) Print(folder);
+      CoTaskMemFree(folder);
+      item->Release();
+    }
+  }
+  picker->Release();
+  return SUCCEEDED(hr) || hr == HRESULT_FROM_WIN32(ERROR_CANCELLED) ? 0 : 1;
+}
+
 int ListShortcuts(const std::vector<std::wstring>& args) {
   for (const auto& path : LinksIn(FoldersFrom(args, 1))) {
     Link link;
@@ -449,10 +480,10 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
   std::wstring dir = ParentOf(exe);
 
   const std::wstring mode = args.empty() ? L"" : args[0];
-  if (mode != L"--create-shortcut" && mode != L"--retarget-shortcuts" && mode != L"--list-shortcuts") return Start(dir, args);
+  if (mode != L"--create-shortcut" && mode != L"--retarget-shortcuts" && mode != L"--list-shortcuts" && mode != L"--pick-update-folder") return Start(dir, args);
 
   if (FAILED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED))) return Error(L"COM 初始化失败。");
-  int code = mode == L"--create-shortcut" ? CreateShortcut(exe, dir, args) : mode == L"--retarget-shortcuts" ? RetargetShortcuts(args) : ListShortcuts(args);
+  int code = mode == L"--create-shortcut" ? CreateShortcut(exe, dir, args) : mode == L"--retarget-shortcuts" ? RetargetShortcuts(args) : mode == L"--pick-update-folder" ? PickUpdateFolder(dir) : ListShortcuts(args);
   CoUninitialize();
   return code;
 }

@@ -103,6 +103,11 @@ export function requiresOf(json) {
   return { requires: null, problems: [msg`requires.app 要写成 "3.2.0" 这样（最低要哪一版 CicaTavern）；这一项没有用上`] }
 }
 
+/** A read introduced after the original system capability: older 3.2.x can read a book but not the visible branch. */
+export const PLUGIN_MEMORY_VERSION = '3.2.2'
+export const needsPluginMemory = plugin => [...(plugin.scripts ?? []).map(one => one.content), ...Object.values(plugin.pages ?? {}).map(one => one.html)]
+  .some(code => /\bCicaTavern\s*(?:\?\.|\.)\s*memory\s*(?:\?\.|\.)\s*(?:lineage|turns)\b|\bmemoryLineage\b/.test(code))
+
 /** The newest of some versions ('' and unreadable ones passed over), or ''. */
 export const newestVersion = versions => versions.filter(version => parseVersion(version)).reduce((top, version) => (!top || compareVersions(version, top) > 0 ? version : top), '')
 
@@ -113,7 +118,9 @@ export const newestVersion = versions => versions.filter(version => parseVersion
  */
 export function pluginNeedsApp(plugin, uses = scanPlugin(plugin)?.uses ?? []) {
   const since = abilitiesSince(uses)
-  const abilities = since && compareVersions(since.version, ABILITIES_SINCE) > 0 ? since : null
+  const abilities = needsPluginMemory(plugin) && (!since || compareVersions(since.version, PLUGIN_MEMORY_VERSION) < 0)
+    ? { version: PLUGIN_MEMORY_VERSION, codes: ['pluginMemoryV1'] }
+    : since && compareVersions(since.version, ABILITIES_SINCE) > 0 ? since : null
   const file = plugin?.requires?.app ?? ''
   return { app: newestVersion([file, abilities?.version ?? '']), file, abilities }
 }

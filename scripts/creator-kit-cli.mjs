@@ -275,6 +275,13 @@ export async function check(target, { type = null, item = null } = {}) {
   // A single card.json is a card file as SillyTavern reads it: checked as card.json (not a PNG).
   const checked = await checkItemFile({ type: kind, name: kind === 'card' && /\.json$/i.test(name) ? 'card.json' : name, data, item })
   const { findings, capacity } = checked
+  if (checked.card?.assetPack?.manifestUrl) {
+    notes.push(`服务器素材清单：${new URL(checked.card.assetPack.manifestUrl).host}。未联网，内容可由作者独立更新，下载时校验。`)
+  } else if (checked.card?.assetPack) {
+    const { version, files } = checked.card.assetPack
+    const domains = [...new Set(files.map(f => new URL(f.url).host))]
+    notes.push(`素材包 ${version}：${files.length} 份，${files.reduce((n, f) => n + f.size, 0)} 字节，来源：${domains.join('、')}。只检查了清单，下载时才会核对内容。`)
+  }
   return { path: target, type: kind, ...(capacity ? { capacity } : {}), notes, ...codeReport(checked, kind, item), findings: [...extra, ...findings] }
 }
 

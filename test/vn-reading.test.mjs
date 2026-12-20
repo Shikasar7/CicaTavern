@@ -111,22 +111,22 @@ const CARD = { spec: 'chara_card_v2', spec_version: '2.0', data: {
 const PATHS = CARD.data.extensions.cicatavern.status_bar.fields.map(field => field.path)
 
 /** The app with that card, its two faces and one round written by a model of our own; the page on it, in the visual novel. */
-async function reading(t, { prefs = {}, hud = null, level = 'off', width = 1280, height = 860, look = 'glass', paced = null } = {}) {
+async function reading(t, { prefs = {}, hud = null, level = 'off', width = 1280, height = 860, look = 'glass', paced = null, story = STORY } = {}) {
   const fake = createServer(async (req, res) => {
     let raw = ''
     for await (const part of req) raw += part
     if (!JSON.parse(raw || '{}').stream) {
       res.writeHead(200, { 'content-type': 'application/json' })
-      return res.end(JSON.stringify({ model: 'm', choices: [{ message: { content: STORY }, finish_reason: 'stop' }], usage: { prompt_tokens: 1, completion_tokens: 1 } }))
+      return res.end(JSON.stringify({ model: 'm', choices: [{ message: { content: story }, finish_reason: 'stop' }], usage: { prompt_tokens: 1, completion_tokens: 1 } }))
     }
     res.writeHead(200, { 'content-type': 'text/event-stream' })
     const say = (content, end = null) => res.write(`data: ${JSON.stringify({ choices: [{ index: 0, delta: content ? { content } : {}, finish_reason: end }], ...(end ? { usage: { prompt_tokens: 1, completion_tokens: 1 } } : {}) })}\n\n`)
     // Held halfway while the test looks at a reply being written.
     if (paced) {
-      say(STORY.slice(0, 190))
+      say(story.slice(0, 190))
       await paced.hold
     }
-    say(paced ? STORY.slice(190) : STORY)
+    say(paced ? story.slice(190) : story)
     say('', 'stop')
     res.end('data: [DONE]\n\n')
   })
@@ -347,7 +347,8 @@ test('全文 while the reply is written: it grows, and stays where the player lo
 })
 
 test("全文's choices are the picture's: one sends, a roll is rolled, a fight is fought", { skip: NO_BROWSER, timeout: 300000 }, async t => {
-  const { page, key, round, call, chat } = await reading(t, { level: 'full' })
+  const story = STORY.replace(/^([A-C]\. )(.+)$/gm, '$1<option>$2</option>')
+  const { page, key, round, call, chat } = await reading(t, { level: 'full', story })
   const pick = async words => {
     await key('r')
     await page.clickWhen(`[...document.querySelectorAll('.vn-page .choice-fill')].find(b => !b.disabled && b.textContent.includes('${words}'))`)
@@ -356,6 +357,7 @@ test("全文's choices are the picture's: one sends, a roll is rolled, a fight i
   const settled = n => page.until(`!document.querySelector('#transcript .msg.streaming') && document.querySelectorAll('#transcript .msg.assistant').length === ${n} && document.querySelector('#transcript .msg.assistant.latest .choices')`, 60000)
   const last = async () => (await call(`/api/chats/${chat.id}`)).path.findLast(node => node.role === 'user')
   await round()
+  assert.doesNotMatch(await page.evaluate(`document.querySelector('#transcript .msg.assistant.latest .choices').textContent`), /<\/?option>/i)
   await pick('跟她从后门走')
   await settled(3)
   assert.equal((await last()).text, '跟她从后门走')

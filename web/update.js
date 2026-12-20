@@ -86,12 +86,15 @@ function notesView(el, markdown) {
 /** @param openPage - opens 设置 → 更多 → 更新 (the new version's notice has a button to it). */
 export function initUpdate({ api, el, toast, guard, android = null, onChange = () => {}, isGenerating = () => false, openNotes = null, openPage = null }) {
   let info = null
+  let fixes = null
   // The newer version told in this page: told again at each start of the app until it is installed or skipped (a toast
   // once ever was missed by many, under another one or with nobody looking), and once more if a newer one comes.
   let told = null
   let installs = null
   let poll = null
   let checking = false
+  let picking = false
+  let chosen = null
   const pane = () => document.querySelector('#settings-form [data-section="update"]')
   // The phone app's own download: { step, received, total, error, detail } (ApkUpdate.java).
   const phone = android
@@ -109,6 +112,7 @@ export function initUpdate({ api, el, toast, guard, android = null, onChange = (
   }
 
   function set(next) {
+    if (next?.latest?.version !== chosen?.version || info?.root !== next?.root) chosen = null
     info = next
     render()
     onChange()
@@ -390,6 +394,19 @@ export function initUpdate({ api, el, toast, guard, android = null, onChange = (
     return info.latest.source === 'mirror' && mirror ? { first: mirror, other: github } : { first: github, other: mirror }
   }
 
+  const chooseFolder = guard(async () => {
+    if (picking) return
+    picking = true
+    render()
+    try {
+      const picked = await api('/api/update/folder', { method: 'POST', body: {} })
+      if (picked.path && picked.version === info.latest?.version) chosen = picked
+    } finally {
+      picking = false
+      render()
+    }
+  })
+
   function actions() {
     const job = info.job ?? { step: 'idle' }
     const latest = info.latest
@@ -416,6 +433,9 @@ export function initUpdate({ api, el, toast, guard, android = null, onChange = (
     if (!zip) return [el('p', { class: 'hint', text: t`这个版本没有 Windows 安装包。` }), open]
     if (zip.hashError) return [el('p', { class: 'hint warn', text: zip.hashError }), open]
     const choice = sourceChoice(zip)
+    const base = chosen?.path ?? info.installBase
+    const download = source => act('/api/update/download', { body: { source, base } })
+    const failedHere = job.failedBase === base && Boolean(base)
     switch (job.step) {
       case 'downloading':
         return [
@@ -436,13 +456,18 @@ export function initUpdate({ api, el, toast, guard, android = null, onChange = (
         return [el('p', { class: 'hint', text: t`正在重启到 ${job.version}，页面会自动刷新…` })]
       default:
         return [
-          job.step === 'error' ? el('p', { class: 'hint warn', text: job.error }) : null,
           el('div', { class: 'row' }, [
-            el('button', { type: 'button', class: 'btn primary', text: t`${job.step === 'error' ? t`重新下载` : t`下载更新`}（${mb(zip.size)}）`, onclick: act('/api/update/download', { body: { source: choice.first.from } }) }),
-            choice.other ? el('button', { type: 'button', class: 'btn small', text: choice.other.label, onclick: act('/api/update/download', { body: { source: choice.other.from } }) }) : null,
+            el('span', { class: 'small upd-path', text: t`更新位置：${base}` }),
+            el('button', { type: 'button', class: failedHere ? 'btn small primary' : 'btn small', text: picking ? t`正在选择文件夹…` : t`更换更新位置`, disabled: picking, onclick: chooseFolder }),
+            base !== info.installBase ? el('button', { type: 'button', class: 'btn small ghost', text: t`恢复默认位置`, disabled: picking, onclick: () => { chosen = null; render() } }) : null,
+          ]),
+          job.step === 'error' && (!job.failedBase || failedHere) ? el('p', { class: 'hint warn', text: job.error }) : null,
+          el('div', { class: 'row' }, [
+            el('button', { type: 'button', class: failedHere ? 'btn' : 'btn primary', text: t`${job.step === 'error' ? t`重新下载` : t`下载更新`}（${mb(zip.size)}）`, disabled: picking, onclick: download(choice.first.from) }),
+            choice.other ? el('button', { type: 'button', class: 'btn small', text: choice.other.label, disabled: picking, onclick: download(choice.other.from) }) : null,
             open,
           ]),
-          el('p', { class: 'hint', text: t`下载后核对发布页公布的 SHA-256，解压到 ${info.root ? info.root.replace(/[\\/][^\\/]+$/, '') : t`现在的文件夹旁边`}，不碰数据目录。` }),
+          el('p', { class: 'hint', text: t`在所选位置下载并核对 SHA-256，解压到新的版本文件夹。角色卡和对话不会移动。` }),
         ]
     }
   }
@@ -479,7 +504,11 @@ export function initUpdate({ api, el, toast, guard, android = null, onChange = (
 
   function render() {
     const box = pane()
-    if (!box || !info?.enabled) return
+    if (!box) return
+    if (!info?.enabled) {
+      if (fixes) box.replaceChildren(...[fixes.panel()].filter(Boolean))
+      return
+    }
     const latest = info.latest
     const parts = [
       el('div', { class: 'upd-head' }, [
@@ -549,13 +578,22 @@ export function initUpdate({ api, el, toast, guard, android = null, onChange = (
       if (installs && olderOf(installs).length) others.push(el('button', { type: 'button', class: 'btn small danger upd-clean-all', text: t`清理旧版本（${olderOf(installs).length} 个）`, onclick: clean }))
       parts.push(el('details', { class: 'upd-installs', open: Boolean(installs) }, [el('summary', { text: t`旧版本文件夹` }), ...others]))
     }
+    if (fixes) parts.push(fixes.panel(info.autoCheck))
     box.replaceChildren(...parts.filter(Boolean))
   }
 
   return {
     boot,
     load: () => load().catch(() => null),
-    enabled: () => Boolean(info?.enabled),
+    async initFixes() {
+      const { smallFixes } = await import('/content-update.js')
+      fixes = await smallFixes({ api, el, guard, render })
+      render()
+    },
+    ready: () => fixes?.ready(),
+    contentAuto: () => fixes?.auto(),
+    setContentAuto: value => fixes?.setAuto(value),
+    enabled: () => Boolean(info?.enabled || fixes),
     /** The menu row: the version, or what is waiting. */
     summary() {
       if (!info?.enabled) return ''

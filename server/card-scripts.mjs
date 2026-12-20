@@ -1210,7 +1210,7 @@ function createCardScripts(store) {
     const times = (modelCalls.get(owner.key) ?? []).filter(at => now - at < 60_000)
     if (times.length >= MODEL_PER_MINUTE || (active.modelCalls = (active.modelCalls ?? 0) + 1) > MODEL_PER_EVENT) throw new Error(msg`调用模型太频繁`)
     modelCalls.set(owner.key, [...times, now])
-    return model(active.chat, { raw: data?.raw === true, config: data?.config ?? {} }, active.signal)
+    return model(active.chat, { plugin: script.pluginId, raw: data?.raw === true, config: data?.config ?? {} }, active.signal)
   }
 
   /** What the player lets an owner's scripts call the model: a card's in 检查这张卡, a preset's or the global ones' in their 脚本权限. */

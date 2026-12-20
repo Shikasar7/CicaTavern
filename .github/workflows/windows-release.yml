@@ -114,6 +114,9 @@ jobs:
 
       - name: Stage and zip
         shell: bash
+        env:
+          CICA_CONTENT_CONFIG: stable
+          CICA_CONTENT_REVISION: r${{ github.run_id }}.${{ github.run_attempt }}
         run: |
           set -euo pipefail
           # Forward slashes: RUNNER_TEMP is D:\a\_temp, and coreutils mark a name with

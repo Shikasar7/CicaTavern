@@ -18,6 +18,7 @@ import { createUpdater } from '../server/update/index.mjs'
 import { checkRuntime, createShortcut, ensureFixed, fixedFor, fixedTarget, followFixed, freeFolder, isInstall, listShortcuts, otherInstalls, packageFolder, removeInstall, retargetShortcuts, stageInstall, supersededBy } from '../server/update/install.mjs'
 import { compareVersions, digestHash, expectedHash, LATEST_KEY, latestFile, latestFileUrl, MIRROR, mirrorDownload, notesHash, releaseInfo, signLatest, trustedDownload, verifyLatest } from '../server/update/release.mjs'
 import { extractZip, listZip, safeEntryPath, zipFolder } from '../server/update/zip.mjs'
+import { browserPath, openPage } from './browser-page.mjs'
 import { buildLauncher, findVcvars } from '../scripts/build-launcher.mjs'
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
@@ -308,7 +309,7 @@ async function tavern(t, { version = '1.0.0', feed, edition = 'release', update 
     }
     throw new Error('the download did not finish')
   }
-  return { app, base, root, dataRoot, call, settle, switches, shutdowns: () => shutdowns }
+  return { app, url, base, root, dataRoot, call, settle, switches, shutdowns: () => shutdowns }
 }
 
 // ─── Release parsing ───────────────────────────────────────────────────
@@ -620,6 +621,100 @@ test('清理旧版本 is off by default and never runs after a rollback or a fai
 })
 
 // ─── The updater through the app ────────────────────────────────────────
+
+test('update: unavailable install drive stops before downloading; only a local picker can change the destination', async t => {
+  const github = await fakeGitHub(t, { version: '1.1.0', zip: await packageZip(t, '1.1.0') })
+  const fallback = await scratch(t)
+  const target = await scratch(t, '新版 位置-')
+  const attempts = []
+  let selection = null
+  const { base, root, dataRoot, call, settle, switches } = await tavern(t, {
+    feed: github.feed,
+    update: {
+      env: { LOCALAPPDATA: fallback },
+      pickFolder: async () => selection,
+      makeTemp: async prefix => {
+        attempts.push(path.dirname(prefix))
+        if (path.dirname(prefix) === base) throw Object.assign(new Error('permission denied'), { code: 'EACCES' })
+        return mkdtemp(prefix)
+      },
+    },
+  })
+  const post = (action, body = {}) => call('/api/update/' + action, { method: 'POST', body })
+  assert.equal((await post('check')).body.installBase, base)
+  await post('download')
+  const failed = await settle()
+  assert.equal(failed.job.step, 'error')
+  assert.equal(failed.job.failedBase, base)
+  assert.match(failed.job.error, /更换更新位置/)
+  assert.equal(github.hits.download, 0)
+  assert.deepEqual(attempts, [base])
+  assert.deepEqual(readdirSync(fallback), [])
+  assert.equal((await post('folder')).body.path, null)
+  assert.equal((await post('download', { base: target })).status, 400)
+  for (selection of [root, path.join(root, 'update'), dataRoot]) assert.equal((await post('folder')).status, 400)
+  selection = target
+  const chosen = (await post('folder')).body
+  assert.equal(chosen.path, target)
+  assert.equal(github.hits.download, 0, 'choosing does not start a download')
+  const original = path.join(target, packageFolder('1.1.0') + '.zip')
+  await writeFile(original, 'keep')
+  await post('download', { base: chosen.path, source: 'github' })
+  const ready = await settle()
+  assert.equal(ready.job.step, 'ready', ready.job.error)
+  assert.equal(ready.ready.path, path.join(target, packageFolder('1.1.0')))
+  assert.deepEqual(attempts, [base, target])
+  assert.equal(github.hits.download, 1)
+  assert.equal(readFileSync(original, 'utf8'), 'keep')
+  assert.equal(readdirSync(target).length, 2)
+  assert.equal((await call('/api/update/installs')).body.installs.find(item => item.path === ready.ready.path)?.staged, true)
+  assert.equal((await post('apply')).status, 200)
+  assert.equal(switches[0].to.path, ready.ready.path)
+  assert.deepEqual(readdirSync(fallback), [])
+})
+
+test('update page: cancelling, selecting and restoring a destination require a separate download click', { skip: !browserPath(), timeout: 60000 }, async t => {
+  const github = await fakeGitHub(t, { version: '1.1.0', zip: await packageZip(t, '1.1.0') })
+  const target = await scratch(t, 'update-choice-')
+  let picks = 0
+  const { url, base, call } = await tavern(t, { feed: github.feed, update: { pickFolder: async () => ++picks === 1 ? null : target } })
+  await call('/api/update/check', { method: 'POST' })
+  const page = await openPage(url + '/?mute')
+  t.after(() => page.close())
+  const box = "document.querySelector('#settings-form [data-section=update] .upd-new')"
+  const button = title => `[...${box}.querySelectorAll('button')].find(b => b.textContent.startsWith('${title}') && !b.disabled)`
+  const shows = value => `${box}?.textContent.includes(${JSON.stringify(value)})`
+  await page.until(shows(base))
+  await page.clickWhen(button('更换更新位置'))
+  await page.until(button('更换更新位置') + ' != null')
+  assert.equal(picks, 1)
+  assert.ok(await page.evaluate(shows(base)))
+  await page.clickWhen(button('更换更新位置'))
+  await page.until(shows(target))
+  await page.clickWhen(button('恢复默认位置'))
+  await page.until(shows(base))
+  await page.clickWhen(button('更换更新位置'))
+  await page.until(shows(target))
+  assert.equal(github.hits.download, 0)
+  await page.clickWhen(button('下载更新'))
+  await page.until(shows(path.join(target, packageFolder('1.1.0'))))
+  assert.equal(github.hits.download, 1)
+})
+
+test('update: disk fills while unpacking, choose again without leaving the partial download or switching drives', async t => {
+  const github = await fakeGitHub(t, { version: '1.1.0', zip: await packageZip(t, '1.1.0') })
+  const { base, call, settle } = await tavern(t, {
+    feed: github.feed,
+    update: { check: async () => { throw Object.assign(new Error('full'), { code: 'ENOSPC' }) } },
+  })
+  await call('/api/update/check', { method: 'POST' })
+  await call('/api/update/download', { method: 'POST' })
+  const failed = await settle()
+  assert.equal(failed.job.failedBase, base)
+  assert.match(failed.job.error, /空间不足/)
+  assert.equal(failed.ready, null)
+  assert.ok(!readdirSync(base).some(name => name.startsWith('.')))
+})
 
 test('update: checks by itself every 6 hours at most, downloads, verifies, unpacks beside; the data folder is untouched', async t => {
   const zip = await packageZip(t, '1.1.0')
@@ -1058,6 +1153,8 @@ async function runSwitch(t, { broken = false, mode = 'update', older = false } =
   await createShortcut(path.join(a, 'CicaTavern.exe'), { folder: links })
   await mkdir(path.join(a, 'update'), { recursive: true })
   await writeFile(path.join(a, 'update', 'state.json'), JSON.stringify({ autoCheck: false, checkedAt: 123, latest: { version: '1.1.0' }, staged: { version: '1.1.0', path: b } }))
+  await mkdir(path.join(a, 'update', 'content-updates'))
+  await writeFile(path.join(a, 'update', 'content-updates', 'preferences.json'), JSON.stringify({ auto: false, wifiOnly: true, other: 'ignored' }))
   if (mode === 'rollback') {
     // B (the target) was replaced by A earlier.
     await mkdir(path.join(b, 'update'))
@@ -1103,6 +1200,7 @@ test('switch-over: the new version starts, then the shortcuts and the old folder
   assert.equal(result.shortcuts, 1)
   const carried = JSON.parse(readFileSync(path.join(b, 'update', 'state.json'), 'utf8'))
   assert.equal(carried.autoCheck, false, '自动检查更新 carries over')
+  assert.deepEqual(JSON.parse(readFileSync(path.join(b, 'update', 'content-updates', 'preferences.json'), 'utf8')), { auto: false, wifiOnly: true })
   const fixed = path.join(path.dirname(b), 'CicaTavern')
   assert.equal(realpathSync.native(fixed).toLowerCase(), realpathSync.native(b).toLowerCase(), 'the fixed folder points at the new one')
   assert.equal(result.fixed, fixed)

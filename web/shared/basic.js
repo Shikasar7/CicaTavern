@@ -104,6 +104,16 @@ export function foldReasoning(text, tags = [], fold = () => '', options = {}) {
   return out + source.slice(last)
 }
 
+// Frames and plugin reads share the same recent-history window. Always include the latest three floors.
+export function firstFrameFloor(floors) {
+  let used = 0
+  for (let i = floors.length - 1; i >= 0; i--) {
+    used += (floors[i].raw ?? floors[i].text ?? '').length
+    if (used > 300_000 && i < floors.length - 3) return i + 1
+  }
+  return 0
+}
+
 const TAG_LIKE = /<(\/?)([A-Za-z_][\w~:.-]*)([^<>\n]*)>/g
 /**
  * `text` with the tags its thinking only names written ＜like this＞, where the same tag is a real block outside the
@@ -298,7 +308,6 @@ export const TIME_BOX_BLOCK = new RegExp(TIME_BOX_SOURCE, 'gim')
 export const CHOICES_BLOCK = /<choices>[\s\S]*?(?:<\/choices>|$)/gi
 /** 写前自查: never story, whichever way the option stands now. One left open ends with its paragraph. */
 export const SELF_CHECK_BLOCK = /<self_check>(?:[\s\S]*?<\/self_check>|(?![\s\S]*<\/self_check>)[\s\S]*?(?:\n\s*\n|$))\s*/gi
-const ITEM = /^\s*(?:[-*•]\s*)?(?:[A-Ia-i]|[1-9]|[①-⑨])\s*[.、:：)）．]\s*/
 /** The most choices a reply shows: A–I, so the visual novel's number keys reach each one. */
 export const MAX_CHOICES = 9
 /** A choice's letter: A, B, C… */
@@ -319,9 +328,7 @@ export function timeBoxOf(text) {
 export function choicesOf(text) {
   const match = CHOICES.exec(outsideReasoning(text))
   if (!match) return []
-  const lines = match[1].split('\n').map(line => line.trim()).filter(Boolean)
-  const marked = lines.filter(line => ITEM.test(line))
-  return (marked.length ? marked : lines).map(line => line.replace(ITEM, '').trim()).filter(Boolean).slice(0, MAX_CHOICES)
+  return blockItems(match[1], line => line.trim()).slice(0, MAX_CHOICES)
 }
 
 /** Remove both blocks (the page draws them on its own). */
@@ -356,6 +363,50 @@ const MAX = MAX_CHOICES
 const TAIL = 24
 
 const tidy = text => text.replace(/\*\*/g, '').replace(/\s+/g, ' ').trim()
+
+// Only unwrap rows *inside an already recognized list*. In particular a card's HTML <select> is not a menu
+// of actions. Match the whole group, not arbitrary substrings: prose before/after a tag must not disappear.
+// Item boundaries are stronger than line breaks (several per line, or a long answer split across lines).
+function wrappedItems(body) {
+  if (!body.includes('<')) return null
+  const tags = /<(\/?)(option|choice|li)(?:\s[^<>]*)?>/gi
+  let from = 0
+  let pending = ''
+  const items = []
+  for (const tag of body.matchAll(tags)) {
+    const name = tag[2].toLowerCase()
+    const part = body.slice(from, tag.index)
+    if (!tag[1]) {
+      const prefix = part.replace(/<br\s*\/?>/gi, '').replace(LETTER, '').trim()
+      if (pending || (prefix && !/^[-*•]$/.test(prefix))) return null
+      pending = name
+    } else {
+      if (pending !== name) return null
+      items.push(itemText(part))
+      pending = ''
+    }
+    from = tag.index + tag[0].length
+  }
+  if (!from) return null
+  const tail = body.slice(from)
+  if (pending) {
+    // Streaming: don't collapse several ordinary numbered lines into a single unfinished item.
+    if (tail.trim().includes('\n')) return null
+    items.push(itemText(tail))
+  } else if (tail.replace(/<br\s*\/?>/gi, '').trim()) return null
+  return items.filter(Boolean)
+}
+
+// Remove presentation around a wrapped action, not emoji, comparisons, game marks or unknown card syntax.
+function itemText(text) {
+  return tidy(text.replace(/<br\s*\/?>/gi, ' ').replace(/<\/?(?:font|span|strong|em|b|i|u)(?:\s[^<>]*)?>/gi, '')).replace(LETTER, '').trim()
+}
+
+// A mixed list can have both plain and wrapped rows.
+function itemLine(text, format = tidy) {
+  const wrapped = wrappedItems(text)
+  return wrapped && wrapped.length <= 1 ? wrapped[0] ?? '' : format(text)
+}
 
 // A preset's or card's own blocks: a tag of its own at the start of a line, to its closing tag (or the end, while
 // it is still being written). <content>…</content>, <opt_sel>…</opt_sel>, <side_tip>…</side_tip>. HTML is no such
@@ -424,17 +475,25 @@ function optionBlock(text) {
   const source = String(text ?? '')
   for (const block of asideBlocks(source, blocks)) {
     if (!OPTIONS_TAG.test(block.name)) continue
-    const items = source.slice(block.inner, block.close).split('\n').map(line => tidy(optionWords(line).replace(BULLET, ''))).filter(Boolean)
+    const items = presetItems(source.slice(block.inner, block.close))
     if (items.length >= 2 && items.length <= MAX * 2) return { items, start: block.start, end: block.end }
   }
   return null
 }
 
 /** One block's items: A–I lines when it has them, else every line. */
-function blockItems(body) {
+function blockItems(body, format = tidy) {
+  const wrapped = wrappedItems(body)
+  if (wrapped) return wrapped
   const lines = body.split('\n').map(line => line.trim()).filter(Boolean)
   const marked = lines.filter(line => LETTER.test(line))
-  return (marked.length ? marked : lines).map(line => tidy(line.replace(LETTER, ''))).filter(Boolean)
+  return (marked.length ? marked : lines).map(line => itemLine(line.replace(LETTER, ''), format)).filter(Boolean)
+}
+
+function presetItems(body, named = false) {
+  const plain = line => tidy(optionWords(line).replace(BULLET, ''))
+  const items = wrappedItems(body) ?? body.split(named ? /\n|<br\s*\/?>/i : '\n').map(line => itemLine(line, plain))
+  return items.filter(item => named ? HAS_WORD.test(item) : Boolean(item))
 }
 
 const escapeName = name => name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
@@ -452,8 +511,8 @@ function namedChoices(source, names) {
     const blocks = [...open.matchAll(new RegExp(`<${tag}(?:\\s[^<>]*)?>([\\s\\S]*?)(?:</${tag}\\s*>|$)`, 'gi'))]
     const block = blocks.at(-1)
     if (block) {
-      const items = source.slice(block.index, block.index + block[0].length).replace(/^<[^<>]*>/, '').replace(new RegExp(`</${tag}\\s*>$`, 'i'), '')
-        .split(/\n|<br\s*\/?>/i).map(line => tidy(optionWords(line).replace(BULLET, ''))).filter(item => HAS_WORD.test(item))
+      const body = source.slice(block.index, block.index + block[0].length).replace(/^<[^<>]*>/, '').replace(new RegExp(`</${tag}\\s*>$`, 'i'), '')
+      const items = presetItems(body, true)
       if (items.length) return { items, cut: [[block.index, block.index + block[0].length]] }
     }
   }
@@ -527,7 +586,7 @@ export function otherChoices(text, names = []) {
     const labelled = LABELLED.exec(line)
     if (labelled && (!kind || kind === 'label')) {
       kind = 'label'
-      items.unshift(`${labelled[1]}：${tidy(labelled[2])}`) // i18n-ignore: the story's own words
+      items.unshift(`${labelled[1]}：${itemLine(labelled[2])}`) // i18n-ignore: the story's own words
       start = i
       continue
     }
@@ -538,13 +597,13 @@ export function otherChoices(text, names = []) {
     }
     if ((!kind || kind === 'bullet') && BULLET.test(line) && !LETTER.test(line)) {
       kind = 'bullet'
-      items.unshift(tidy(line.replace(BULLET, '')))
+      items.unshift(itemLine(line.replace(BULLET, '')))
       start = i
       continue
     }
     if ((!kind || kind === 'letter') && LETTER.test(line) && /^[A-Ia-i]/.test(line.trim().replace(/^[-*•]\s*/, ''))) {
       kind = 'letter'
-      items.unshift(tidy(line.replace(LETTER, '')))
+      items.unshift(itemLine(line.replace(LETTER, '')))
       start = i
       continue
     }

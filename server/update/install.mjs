@@ -81,11 +81,19 @@ export async function writable(dir) {
   }
 }
 
-/** Where downloads go and new versions are unpacked: beside this install, else under LOCALAPPDATA. */
-export async function installBase(root, env = process.env) {
-  const beside = path.dirname(root)
-  if (await writable(beside)) return beside
-  return path.join(env.LOCALAPPDATA ?? path.join(env.USERPROFILE ?? '', 'AppData', 'Local'), 'Programs', 'CicaTavern')
+/** The picker belongs to the running Windows package. Cancel is not permission to pick a default. */
+export async function pickUpdateFolder(root) {
+  const [folder] = await runLauncher(path.join(root, 'CicaTavern.exe'), ['--pick-update-folder'], 300_000)
+  return folder || null
+}
+
+/** Never nest a new version inside data or a package that cleanup might delete. */
+export function canInstallIn(base, root, dataRoot) {
+  if (inside(base, root) || (dataRoot && inside(base, canonical(dataRoot)))) return false
+  for (let dir = base; ; dir = path.dirname(dir)) {
+    if (isInstall(dir)) return false
+    if (path.dirname(dir) === dir) return true
+  }
 }
 
 /** The updater's own files for this install: <install>/update, else under LOCALAPPDATA. */
@@ -192,25 +200,27 @@ function folderSize(dir) {
 }
 
 /** Other packages in the given folders (the old versions next to this one): [{ path, version, bytes, superseded }]. */
-export function otherInstalls(root, bases) {
+export function otherInstalls(root, bases, linked = []) {
   const seen = new Set([path.resolve(root).toLowerCase()])
   const found = []
+  function add(dir) {
+    const key = path.resolve(dir).toLowerCase()
+    // The fixed folder is a link to one of them, not a version of its own.
+    if (seen.has(key) || path.basename(dir).startsWith('.') || isLink(dir) || !isInstall(dir)) return
+    seen.add(key)
+    found.push({ path: dir, version: installVersion(dir), bytes: folderSize(dir), superseded: existsSync(path.join(dir, UPDATE_DIR, 'superseded.json')) })
+  }
   for (const base of bases) {
-    let names = []
+    let names
     try {
       names = readdirSync(base)
     } catch {
       continue
     }
-    for (const name of names) {
-      const dir = path.join(base, name)
-      const key = path.resolve(dir).toLowerCase()
-      // The fixed folder is a link to one of them, not a version of its own (and deleting it would delete that one).
-      if (seen.has(key) || name.startsWith('.') || isLink(dir) || !isInstall(dir)) continue
-      seen.add(key)
-      found.push({ path: dir, version: installVersion(dir), bytes: folderSize(dir), superseded: existsSync(path.join(dir, UPDATE_DIR, 'superseded.json')) })
-    }
+    for (const name of names) add(path.join(base, name))
   }
+  // A deliberate move: include just the linked versions, not their unrelated neighbours.
+  for (const dir of linked) if (dir) add(dir)
   return found
 }
 
@@ -341,9 +351,9 @@ export async function followFixed(from, to, { make = true } = {}) {
 // CicaTavern.exe edits them itself through the shell's IShellLink (launcher/):
 // no script is written or run.
 
-function runLauncher(exe, args) {
+function runLauncher(exe, args, timeout = 60_000) {
   return new Promise((resolve, reject) => {
-    execFile(exe, args, { encoding: 'utf8', timeout: 60_000, windowsHide: true }, (error, stdout, stderr) => {
+    execFile(exe, args, { encoding: 'utf8', timeout, windowsHide: true }, (error, stdout, stderr) => {
       if (error) return reject(new Error(String(stderr || error.message).trim().slice(0, 400)))
       resolve(String(stdout).split(/\r?\n/).filter(Boolean))
     })

@@ -15,8 +15,31 @@ export const LIBRARY_TESTS = {
   tailwind: /class=["'][^"']*\b(?:flex|grid|p[xy]?-\d|m[xy]?-\d|bg-[a-z]+-\d{2,3}|text-(?:xs|sm|lg|[2-9]?xl)|rounded(?:-[a-z]+)?|gap-\d|w-full|items-center)\b/,
 }
 
-/** The libraries `text` seems to use, by name. */
-export const librariesUsed = text => Object.keys(LIBRARY_TESTS).filter(name => LIBRARY_TESTS[name].test(String(text ?? '')))
+// A page's code isn't present when the frame starts. Its URL may be assembled
+// from a versioned root and a relative entry, or just be a variable. Use the
+// same defaults for message HTML and separately stored @frame-ui code.
+const PAGE_LIBS = new Set(['jquery', 'lodash', 'vue', 'vue-router', 'zod', 'yaml'])
+const JQUERY_PAGE = /(?:\$|\bjQuery)\s*\([^()]{0,256}\)\s*\.load\s*\(\s*(?!function\b)[\w$"'\x60]/
+const DIRECT_LOAD = /\.load\s*\(\s*["'\x60](https?:\/\/[^"'\x60\s]+)/gi
+const MEDIA = /\.(?:png|jpe?g|webp|gif|mp3|ogg|wav|mp4)(?:[?#]|$)/i
+const PAGE_FILE = /\.html?(?=[?#"'\x60])/i
+const REQUEST = /\bfetch\s*\(|(?:\$|\bjQuery)\s*\.\s*(?:get|ajax)\s*\(/
+const READ_TEXT = /\.text\s*\(\s*\)/
+const INSERT_HTML = /\.(?:innerHTML\s*=(?!=)|insertAdjacentHTML\s*\(|html\s*\()|\bdocument\.write\s*\(/
+
+export function pullsPage(code) {
+  if (JQUERY_PAGE.test(code)) return true
+  // An audio/image loader can also have .load(url). Don't treat a media URL as executable code.
+  for (const [, url] of code.matchAll(DIRECT_LOAD)) if (!MEDIA.test(url)) return true
+  if (!REQUEST.test(code)) return /\.load\s*\(\s*[^)\s]/.test(code) && PAGE_FILE.test(code)
+  return PAGE_FILE.test(code) || (READ_TEXT.test(code) && INSERT_HTML.test(code))
+}
+
+export function librariesUsed(text) {
+  const code = String(text ?? '')
+  const remote = pullsPage(code)
+  return Object.keys(LIBRARY_TESTS).filter(name => (remote && PAGE_LIBS.has(name)) || LIBRARY_TESTS[name].test(code))
+}
 
 // IndexedDB, which a card's frame is refused (web/frame-idb.js has a stand-in). Every frame that runs code of its own
 // gets it. Until 3.1.0 a frame got it only when its code named the database or plainly loaded a program by address, and

@@ -3735,7 +3735,7 @@ html[data-ui-lang="en"] .roll-tier { font-size: 42px; }
   .memory-story summary, #memory-form .check-row, #memory-settings { min-height: 44px; }
   .memory-story-flags { margin-top: 2px; gap: 0 16px; }
   .memory-story p { padding-top: 0; }
-  .memory-story-grid { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 8px; }
+  .memory-story-grid { grid-template-columns: repeat(2,minmax(0,1fr)); gap: var(--memory-story-mobile-gap, 8px) 8px; }
   .memory-edit-title { grid-template-columns: minmax(0,1fr); gap: 8px; }
   #memory-form .memory-field > :is(input,select,textarea) { font-size: 16px; min-height: 44px; }
 }
@@ -9268,6 +9268,14 @@ button:is(.sim-load-head, .sim-job-head):hover { filter: brightness(1.1); }
 .sim-look .sim-ending-pair { color: var(--bad); }
 .sim-event-head strong { font-size: 20px; line-height: 1.4; }
 .sim-event-text { margin: 0; line-height: 1.75; }
+.sim-tale.sim-heart-picker { width: min(540px, 100%); grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
+.sim-heart-warning { padding: 10px 12px; border-inline-start: 3px solid var(--seal, var(--bad)); background: var(--paper-2); color: var(--ink); font-size: 13px; line-height: 1.6; }
+.sim-tale .sim-heart-confirm, .sim-tale .sim-heart-solo, .sim-side-body .sim-heart-open { min-height: 38px; white-space: normal; }
+.sim-heart-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 138px), 1fr)); gap: 8px; }
+.sim-heart-person { display: flex; align-items: center; gap: 9px; text-align: start; border: 1px solid var(--line); border-radius: 10px; padding: 9px; font: inherit; color: var(--ink); background: var(--paper-2); cursor: pointer; }
+.sim-heart-person:is(:hover, :focus-visible) { border-color: var(--sim-accent, var(--accent)); }
+.sim-heart-person b, .sim-heart-person small { display: block; overflow-wrap: anywhere; }
+.sim-heart-person small { color: var(--muted); margin-top: 3px; }
 .sim-tale .sim-event-option { border: 0; background: var(--paper-2); padding: 9px 12px; }
 .sim-tale .sim-mini-btn:not(.primary) { box-shadow: inset 0 0 0 1px var(--line); }
 .sim-later { align-self: flex-start; text-decoration: underline; text-underline-offset: 3px; }
@@ -9415,28 +9423,25 @@ button:is(.sim-load-head, .sim-job-head):hover { filter: brightness(1.1); }
 
 /* 红线 and 挂旗 (web/status.js bondsBlock, flagsBlock): in any theme's own colours. */
 .status-thread-wrap, .status-flags-wrap { overflow-x: auto; padding: 2px 0; scrollbar-width: thin; }
-.status-thread { position: relative; min-width: 540px; height: calc((var(--up) + var(--down)) * 78px + 34px); margin: 2px 4px 0; --line-at: calc(var(--up) * 78px + 10px); --thread: var(--seal, var(--bad, #c5442f)); }
+.status-thread { position: relative; height: calc((var(--up) + var(--down)) * 114px + 30px); margin: 2px 7px 0; --line-at: calc(var(--up) * 114px + 8px); --thread: var(--seal, var(--bad, #c5442f)); }
 .status-thread::before { content: ""; position: absolute; left: 0; right: 0; top: var(--line-at); border-top: 2.5px solid var(--thread); }
 .status-thread ul, .status-flags ul { list-style: none; margin: 0; padding: 0; }
 .status-knot { position: absolute; z-index: 1; top: calc(var(--line-at) - 5px); width: 12px; height: 12px; margin-left: -6px; border: 3px solid var(--thread); border-radius: 50%; background: var(--surface); }
 .status-knot em { position: absolute; left: 9px; top: 6px; font-style: normal; font-size: 12px; line-height: 1.4; color: var(--thread); white-space: nowrap; }
-.status-bond { position: absolute; display: grid; justify-items: center; transform: translateX(-50%); font-size: 12.5px; line-height: 1.3; white-space: nowrap; }
-.status-bond::before { content: ""; position: absolute; z-index: -1; left: 50%; border-left: 1.5px solid var(--thread); opacity: .5; }
-.status-bond.up { top: calc(var(--line-at) - 80px); }
-.status-bond.up.far { top: calc(var(--line-at) - 158px); }
-.status-bond.down { top: calc(var(--line-at) + 24px); }
-.status-bond.down.far { top: calc(var(--line-at) + 102px); }
-.status-bond.up::before { top: 62px; height: 19px; }
-.status-bond.up.far::before { top: 62px; height: 97px; }
-.status-bond.down::before { bottom: 100%; height: 24px; }
-.status-bond.down.far::before { bottom: 100%; height: 102px; }
-.status-thread { isolation: isolate; }
+.status-bond { position: absolute; inset-inline: 0; pointer-events: none; font-size: 12.5px; line-height: 1.3; }
+.status-bond.up { bottom: calc(100% - var(--line-at) + 32px); }
+.status-bond.down { top: calc(var(--line-at) + 54px); }
+.status-bond::before { content: ""; position: absolute; inset-inline: 0; height: 30px; background: var(--thread); opacity: .5; clip-path: polygon(calc(var(--face) - .8px) 0, calc(var(--face) + .8px) 0, calc(var(--face) + .8px) var(--rise), calc(var(--score) + .8px) calc(100% - 1.3px + var(--rise)), calc(var(--score) + .8px) 100%, calc(var(--score) - .8px) 100%, calc(var(--score) - .8px) calc(100% - var(--rise)), calc(var(--face) - .8px) calc(1.3px - var(--rise))); }
+.status-bond.up::before { bottom: -33px; }
+.status-bond.down::before { top: -34px; transform: scaleY(-1); }
+.status-bond.down::after { content: ""; position: absolute; left: var(--score); top: -53px; height: 19px; border-left: 1.5px solid var(--thread); opacity: .5; }
+.status-bond-person { position: relative; left: var(--face); transform: translateX(-50%); width: 84px; display: grid; justify-items: center; pointer-events: auto; }
 .status-bond-face { display: block; width: 44px; height: 44px; border-radius: 50%; overflow: hidden; background: var(--paper-2, var(--raised)); box-shadow: 0 0 0 2.5px var(--surface), 0 0 0 4px var(--line); }
 .status-bond-face.none { display: grid; place-items: center; font: 400 19px/1 "Look Brush", var(--serif); }
 .status-bond-face > img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: 50% 12%; }
 .status-bond-face.zoom > img { width: 190%; height: auto; margin-left: -45%; object-fit: initial; }
-.status-bond > span:last-child { display: flex; gap: 4px; align-items: baseline; margin-top: 2px; }
-.status-bond b { font-weight: 500; }
+.status-bond-person > span:last-child { display: flex; flex-wrap: wrap; justify-content: center; align-items: baseline; gap: 0 4px; margin-top: 4px; max-width: 100%; }
+.status-bond b { font-weight: 500; max-width: 84px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .status-bond small { color: var(--muted); }
 .status-bond.changed .status-bond-face { box-shadow: 0 0 0 2.5px var(--thread); }
 .status-strangers { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin-top: 14px; font-size: 12.5px; color: var(--muted); }

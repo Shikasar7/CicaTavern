@@ -4,7 +4,7 @@ import { choiceList, statusBar, timeBox } from '/status.js'
 import { cardRows, orderedGroups, recentStamp } from '/shared/card-sorting.js'
 import { renderCardList } from '/cards-view.js'
 import { createNavigation } from '/navigation.js'
-import { BASIC_ID, DIRECT_CARD, VN_ID, builtinBase, builtinKey, builtinOptions, cleanBuiltinOptions, isBuiltinCopy, choiceLetter, choicesByName, choicesOf, isBuiltinPreset, otherChoices, quietMentions, timeBoxOf, foldReasoning, openReasoning, reasoningRegex, reasoningSpans } from '/shared/basic.js'
+import { BASIC_ID, DIRECT_CARD, VN_ID, builtinBase, builtinKey, builtinOptions, cleanBuiltinOptions, isBuiltinCopy, choiceLetter, choicesByName, choicesOf, isBuiltinPreset, otherChoices, firstFrameFloor, quietMentions, timeBoxOf, foldReasoning, openReasoning, reasoningRegex, reasoningSpans } from '/shared/basic.js'
 import { autoStatusSpec, withNewcomers } from '/shared/status.js'
 import { SHARED_STATES_HEADER, getPath, splitPath, unshareStates, writablePath } from '/shared/vars.js'
 import { pluginRunnable } from '/shared/plugin-state.js'
@@ -2757,6 +2757,63 @@ async function makeVisualNovel(id, places = []) {
   await newChat()
 }
 
+function confirmAssetStep(card, title, message, action) {
+  return new Promise(resolve => {
+    const box = el('dialog', { class:'ws-assets-dialog', 'aria-label':title }, [
+      el('small', { text:card.name }),
+      el('h3', { text:title }),
+      el('p', { text:message }),
+      el('footer', {}, [
+        el('button', { type:'button', class:'btn ghost', text:t`取消`, autofocus:true, onclick:() => box.close() }),
+        el('button', { type:'button', class:'btn primary', text:action, onclick:() => box.close('yes') }),
+      ]),
+    ])
+    box.onclose = () => { box.remove(); resolve(box.returnValue === 'yes') }
+    document.body.append(box)
+    box.showModal()
+  })
+}
+
+async function manageAssetPack(card, clear, video = false) {
+  const url = `/api/cards/${card.id}/asset-pack`
+  let status = clear ? {} : await api(url)
+  if (status.manifestUrl) {
+    const site = new URL(status.manifestUrl).host
+    if (!await confirmAssetStep(card, t`检查素材清单`, t`直接连接 ${site} 检查作者最新的素材清单？清单可由作者随时修改，检查不经过应用代理。`, t`检查清单`)) return
+    status = await api(url, { method: 'POST', body: { checkUrl: status.manifestUrl, video } })
+  }
+  const { version, count, hosts = [], bytes, missing, revision, changed } = status
+  if (!clear && !missing && !changed) return toast(t`素材包已完整缓存，无需下载。`)
+  const size = bytes >= 1024 ** 2 ? (bytes / 1024 ** 2).toFixed(1) + ' MiB' : Math.ceil(bytes / 1024) + ' KiB'
+  const sites = hosts.join(', ')
+  const question = clear ? t`清除这张卡缓存的图片、视频和音频？再次下载前将无法离线使用这些素材。` :
+    !missing ? t`素材文件已齐全，应用新版清单 ${version}？` :
+    t`素材包 ${version}，共 ${count} 份。将直接连接 ${sites} 下载缺少的 ${missing} 份图片、视频或音频（约 ${size}），不经过应用代理。继续吗？`
+  const title = clear ? t`清除素材包缓存…` : video ? t`下载素材（含动态 CG）` : t`下载素材`
+  const info = status.reused ? t`已匹配本地卡包中的 ${status.reused} 份素材，无需重复下载。` + '\n' + question : question
+  if (!await confirmAssetStep(card, title, info, clear ? t`清除` : missing ? t`后台下载` : t`应用`)) return
+  const result = await api(url, { method:'POST', body:{ revision:clear ? 'clear' : revision, video, background:!clear } })
+  if (!clear) {
+    const job = await workshopUi.assetStarted(result.ticket)
+    if (job && ['done','failed'].includes(job.state)) assetTaskEnded(job)
+    else toast(t`已加入后台下载`, 5000, { action:{ text:t`看下载列表`, run:workshopUi.openAssets } })
+    return
+  }
+  ui.cardDetails.delete(card.id)
+  cardArt.forget()
+  toast(t`缓存已清除。重新打开对话后生效。`)
+}
+
+function assetTaskEnded(task) {
+  if (task.state === 'done') {
+    ui.cardDetails.delete(task.cardId)
+    cardArt.forget()
+    toast(t`素材已缓存。重新打开对话后生效。`)
+  } else if (task.state === 'failed') {
+    toast(t`素材下载失败：${task.error}`, 8000, { action:{ text:t`看下载列表`, run:workshopUi.openAssets } })
+  }
+}
+
 function openCardMenu(card, anchor) {
   const groups = cardGroups()
   popMenu(anchor, [
@@ -2779,6 +2836,10 @@ function openCardMenu(card, anchor) {
     { label: t`游戏规则…`, hint: t`给这张卡加上由程序计算的检定和物品，模型只按结果写故事；铺面排班、种田造物的「模拟经营」也在里面`, onClick: () => openCardRules(card) },
     '-',
     { header: t`配图与朗读` },
+    card.hasAssetPack && !card.workshopHeld && card.assetVideo ? { label: t`下载或更新素材包（含动态 CG）…`, onClick: guard(() => manageAssetPack(card, false, true)) } : null,
+    card.hasAssetPack && !card.workshopHeld ? { label: card.assetVideo ? t`只用静图（移除缓存的视频）…` : t`下载或更新素材包…`, onClick: guard(() => manageAssetPack(card, false)) } : null,
+    card.hasAssetPack ? { label: t`素材下载`, onClick: workshopUi.openAssets } : null,
+    card.hasAssetPack ? { label: t`清除素材包缓存…`, onClick: guard(() => manageAssetPack(card, true)) } : null,
     { label: t`配图设置`, hint: t`这张卡的画风、LoRA 和写提示词的额外要求`, onClick: () => mediaUi.openSettings('card-style', { card }) },
     { label: t`角色名册`, hint: t`这张卡每个角色的长相、衣着、人设图和 LoRA`, onClick: () => mediaUi.openSettings('roster', { card }) },
     { label: t`音色设置`, hint: t`这张卡的对白音色、旁白音色和每个角色的音色`, onClick: () => mediaUi.openSettings('card-voice', { card }) },
@@ -3920,8 +3981,8 @@ function slabContext() {
   if (!rulesRunning() || !chat || rules.cardId !== chat.cardId || rules.book?.growth?.raise !== true || rules.book.level !== 'full') return null
   const ops = queueOf(chat)
   const sheet = rules.play.sheetFor(chat, rules.book, ops)
-  if (!(sheet.party ?? []).length && !(sheet.box ?? []).length) return null
-  return { chat, book: rules.book, play: rules.play, sheet, ops, face: name => cardArt.faces(ui.cardDetails.get(chat.cardId), chat, rules.book)?.(name, [name])?.src ?? '' }
+  if (!sheet.party?.length && !sheet.box?.length && !rules.play.resonanceAlbum(sheet, rules.book).length) return null
+  return { chat, book: rules.book, play: rules.play, sheet, ops, skillPicture: skillShown(chat), face: name => cardArt.faces(ui.cardDetails.get(chat.cardId), chat, rules.book)?.(name, [name])?.src ?? '' }
 }
 function refreshSlab() {
   if (slab) return slab.refresh()
@@ -4240,9 +4301,9 @@ function drawSimBoard() {
         return { chat, ...result, ops, generating: ui.generating, time: simTimeOf(result.preview) }
       },
       setOps: ops => setSimQueue(ui.chat, ops),
-      onOpenDay: () => {
+      onOpenDay: closing => {
         if (!ui.chat || ui.generating) return
-        setSimQueue(ui.chat, [...simQueueOf(ui.chat).filter(op => op.op !== 'open_day'), { op: 'open_day' }])
+        setSimQueue(ui.chat, [...simQueueOf(ui.chat).filter(op => op.op !== 'open_day'), closing])
         send()
       },
       job: () => (ui.chat && ui.generating ? ui.busy.get(ui.chat.id) ?? null : null),
@@ -6257,8 +6318,11 @@ function replyDisplay(chat, node, isLastAssistant, depth = 0, pass = null) {
   // A card's or preset's own options (🩶探索选项🩶：…, <w2g>, a 请选择… list) as the same buttons,
   // unless its display regex already drew them.
   // The preset's own 选项的标签名或类名 (预设 → 选项的写法), read before the formats the page knows.
-  const choiceNames = (!isUser && isLastAssistant && ui.presetDetails.get(chat.presetId)?.choiceNames) || []
-  if (!isUser && isLastAssistant && !choices.length) {
+  const preset = !isUser && isLastAssistant ? ui.presetDetails.get(chat.presetId) : null
+  const choiceNames = preset?.choiceNames ?? []
+  const hideChoiceButtons = preset?.hideChoiceButtons === true
+  // Don't cut the preset's own rendered elements out of the reply. Still match rolls against the raw actions.
+  if (!isUser && isLastAssistant && !hideChoiceButtons && !choices.length) {
     const other = otherChoices(shown, choiceNames)
     if (other.choices.length) ({ choices, text: shown } = other)
     // A display regex turned the named block into something else: its choices from the reply as written.
@@ -6269,7 +6333,7 @@ function replyDisplay(chat, node, isLastAssistant, depth = 0, pass = null) {
   if (play) choices = choices.map(text => play.parseChoice(text).text)
   // The choices a sent text is matched against: those shown, or those a preset's display regex drew in a page of its own.
   const picks = play && !choices.length ? otherChoices(raw, choiceNames).choices.map(text => play.parseChoice(text).text) : choices
-  return { shown, raw, cardStatus, time: isUser ? null : timeBoxOf(raw), choices, picks, checks: play?.choiceChecks(raw) ?? null, fights: play?.choiceFights(raw) ?? null }
+  return { shown, raw, cardStatus, time: isUser ? null : timeBoxOf(raw), hideChoiceButtons, choices: hideChoiceButtons ? [] : choices, picks, checks: play?.choiceChecks(raw) ?? null, fights: play?.choiceFights(raw) ?? null }
 }
 
 // 楼层渲染: EJS left in what a message shows (a card's display regex writes `<%= getvar(…) %>`) is rendered
@@ -6494,7 +6558,7 @@ function coverFor(chat) {
   const gallery = card.cover.layout === 'gallery'
   const picture = itemShown(chat)
   // 画屏式: a venue's own picture stands behind the name, where the card has one.
-  const venue = gallery && !card.coverArt ? sceneNames('spring', 'day').map(one => picture(one.name)).find(Boolean) : ''
+  const venue = gallery && !card.coverArt && !card.remoteCover ? sceneNames('spring', 'day').map(one => picture(one.name)).find(Boolean) : ''
   const art = venue ? { ...cardArt.coverArt(card, chat), backdrop: venue, soft: false, portrait: '' } : cardArt.coverArt(card, chat)
   const doorPicture = title => [`开场·${title}`, `opening·${title}`].map(picture).find(Boolean) ?? '' // i18n-ignore: names of a card's pictures
   const palette = card.statusBar?.palette ?? null
@@ -6681,9 +6745,6 @@ function openEditor(chat, node, article) {
 
 // ─── Tavern Helper stand-in for card HTML (web/compat.js) ───────────────
 
-// How much story the frames of the latest messages get to read (getChatMessages over the whole chat).
-const FRAME_HISTORY_CHARS = 300_000
-
 /**
  * What a message's HTML may read: its floor, the messages (all of them for the
  * latest two floors, where a card's live UI is; nearby ones elsewhere),
@@ -6705,14 +6766,8 @@ function frameContextFor(chat, node) {
   const last = chat.path.length - 1
   let floors = [...new Set([0, index - 1, index, last - 1, last].filter(i => i >= 0))]
   if (index >= last - 1) {
-    // Newest first until the budget, then oldest first again.
-    let used = 0
-    floors = []
-    for (let i = last; i >= 0; i--) {
-      used += (chat.path[i].raw ?? chat.path[i].text ?? '').length
-      if (used > FRAME_HISTORY_CHARS && floors.length > 2) break
-      floors.push(i)
-    }
+    const first = firstFrameFloor(chat.path)
+    floors = Array.from({ length: last - first + 1 }, (_, i) => first + i)
   }
   // Their variables only within a budget: a big state on every floor was megabytes into each frame (compat.js).
   const withState = floorsWithState(chat, floors, [0, index - 1, index, last - 1, last])
@@ -6775,6 +6830,7 @@ function frameContextFor(chat, node) {
     relay: framePermissions.allowedOrigins(chat.cardId),
     // A chat still on its opening can switch to another of the card's (a welcome page's swipe).
     openings: last === 0 ? card?.greetings ?? 0 : 0,
+    openingTexts: last === 0 ? info?.openingTexts : undefined,
     input: $('input').value,
     viewport: { width: innerWidth, height: innerHeight },
   }
@@ -7475,7 +7531,7 @@ const scriptPermissions = {
     // A plugin no longer here: nothing to keep.
     if (kept.gone) return
     kept.keep(decideEntry(kept.entry, kind, decision, origin))
-    api(kept.url, { method: 'PUT', body: { ...(kept.body ?? {}), kind, decision, origin } })
+    return api(kept.url, { method: 'PUT', body: { ...(kept.body ?? {}), kind, decision, origin } })
       .then(saved => kept.keep(cleanEntry(saved)))
       .catch(error => toast(error.message, 6000))
   },
@@ -7970,7 +8026,22 @@ const frameHandlers = {
     if (frameGenerationTimes.length >= GENERATE_PER_MINUTE) throw new Error(t`调用太频繁`)
     const cardId = card ?? chat.cardId
     pluginNeeds(cardId, 'model')
-    if (pluginOfOwner(cardId)) {
+    const tidy = config?.memoryModel === true || config?.memoryModelRef !== undefined ||
+      config?.memoryMaxTokens !== undefined || config?.memoryThinking !== undefined
+    const plugin = pluginOfOwner(cardId)
+    if (tidy) {
+      if (!raw || !pluginRunnable(plugin)) throw new Error(t`仅记忆插件能调用整理模型`)
+      pluginNeeds(cardId, 'system')
+      pluginNeeds(cardId, 'messages')
+      let answer = scriptPermissions.decision(cardId, 'generate')
+      if (!answer) {
+        answer = confirm(t`插件「${plugin.name}」想调用你选择的模型（包括记忆簿的整理模型），调用可能消耗 Token。允许吗？` + PLUGIN_PERMISSION_NOTE) ? 'allow' : 'deny'
+        // The host rechecks the saved permission before sending. Wait for this first decision to arrive.
+        await scriptPermissions.decide(cardId, 'generate', answer)
+      }
+      if (answer !== 'allow') throw new Error(t`用户没有允许这个插件调用模型`)
+      if (chat.id !== ui.chat?.id || !pluginRunnable(pluginById(plugin.id)) || frameGenerations.size) throw new Error(t`插件状态或对话已变化，请重新检查数据`)
+    } else if (plugin) {
       if (!permitted(cardId, 'generate', t`插件「${pluginOfOwner(cardId).name}」想自己调用模型，每次都按一次对话计费。\n\n允许这个插件这样做吗？（它在服务器上运行的部分也照这个来）`)) throw new Error(t`用户没有允许这个插件调用模型`)
     } else if (isGlobalOwner(cardId)) {
       if (!permitted(cardId, 'generate', t`全局脚本「${globalScriptOf(cardId)}」想自己调用模型，每次都按一次对话计费。\n\n允许这个脚本这样做吗？（它在服务器上运行的部分也照这个来）`)) throw new Error(t`用户没有允许全局脚本调用模型`)
@@ -7986,7 +8057,7 @@ const frameHandlers = {
     toast(t`卡片界面正在调用模型，点这条提示可以停止`, 600000)
     let full = ''
     try {
-      full = await streamFrameGeneration(chat.id, { raw, config }, controller.signal, delta => {
+      full = await streamFrameGeneration(chat.id, { raw, config, ...(tidy ? { plugin: plugin.id } : {}) }, controller.signal, delta => {
         full += delta
         if (config.should_stream) relay({ delta, full })
       })
@@ -8084,12 +8155,13 @@ const frameHandlers = {
   },
   // 读剧情存档和记忆簿 (plans/56 第二节): a plugin's frame reads what the app keeps of the open chat; the server checks
   // again that the plugin is on and has `system` (pluginGate has already held one without it).
-  async pluginRead({ chat, what, kind, since }, { card }) {
+  async pluginRead({ chat, what, kind, since, from, to, anchor }, { card }) {
     const plugin = pluginOfOwner(card)
     if (!plugin) throw new Error(t`只有插件能用`)
     if (!pluginRunnable(plugin) || !ui.chat?.id || chat !== ui.chat.id) throw new Error(t`插件不可用或对话已切换，请重新打开`)
-    if (!['usage', 'archive', 'memory', 'recalled'].includes(what)) throw new Error(t`不认识的读取请求`)
-    const { value } = await api(`/api/plugins/${plugin.id}/read`, { method: 'POST', body: { chat: ui.chat.id, what, kind: typeof kind === 'string' ? kind : null, since: Number.isInteger(since) ? since : null } })
+    if (!['usage', 'archive', 'memory', 'recalled', 'lineage', 'turns'].includes(what)) throw new Error(t`不认识的读取请求`)
+    const { value } = await api(`/api/plugins/${plugin.id}/read`, { method: 'POST', body: { chat, what, ...(what === 'turns' ? { from, to, anchor } : {}), kind: typeof kind === 'string' ? kind : null, since: Number.isInteger(since) ? since : null } })
+    if (ui.chat?.id !== chat || !pluginRunnable(pluginById(plugin.id))) throw new Error(t`插件不可用或对话已切换，请重新打开`)
     return value
   },
   // 朗读 (CicaTavern.voice, plans/56 第五节): a plugin's text in a voice the player set, after the app's own reading. The
@@ -8141,7 +8213,13 @@ const frameHandlers = {
     return vnUi.stateOf(ui.chat)
   },
   pluginPanel: ({ action, text }, { card }) => pluginsUi?.panel(pluginOfOwner(card)?.id, action, text),
-  pluginSettings: (_, { card }) => pluginsUi?.openPage(pluginOfOwner(card)?.id),
+  async pluginSettings({ action, dirty }, { card, frame }) {
+    const plugin = pluginOfOwner(card)
+    if (!pluginRunnable(plugin)) return false
+    const host = await loadPlugins()
+    if (action === 'dirty') return host.setDirty(plugin.id, frame, dirty)
+    return host.openPage(plugin.id)
+  },
   // A frame's call other than GET / HEAD that failed in the browser may have reached the API all the same (a page
   // is refused the answer after the API took the call), so it is not sent again: the player is asked as for any
   // other, and the card's next call goes through the app.
@@ -8335,6 +8413,14 @@ const openMemory = guard(async () => {
   Object.assign(memoryUi, { view, editing: null, editor: null, busy: false })
   $('memory-filters')?.remove()
   $('memory-meta').after(memoryFilters())
+  // The plugin opens its own dialog; closing it brings the player back here, with any draft intact.
+  for (const button of $('memory-form').querySelectorAll('[data-memory-plugin]')) button.remove()
+  for (const plugin of pluginsList()) {
+    if (!pluginRunnable(plugin) || !plugin.pages?.settings || !['system', 'transport', 'messages'].every(need => plugin.uses?.includes(need))) continue
+    const button = el('button', { type: 'button', class: 'btn small', text: plugin.name, onclick: guard(async () => (await loadPlugins()).openPage(plugin.id)) })
+    button.dataset.memoryPlugin = plugin.id
+    $('memory-settings').after(button)
+  }
   renderMemory()
   if (!$('memory-dialog').open) $('memory-dialog').showModal()
 })
@@ -8347,7 +8433,7 @@ function renderMemory() {
   const meta = []
   const on = Boolean(ui.settings?.memory?.enabled ?? view.settings?.enabled)
   $('memory-on').checked = on
-  if (!on) meta.push(t`长期记忆没开：勾上面的「打开长期记忆」后，压缩上下文时会记下记忆簿，之后提到时想起来`)
+  if (!on) meta.push(hasTidyPlugin() ? t`内置长期记忆已关。下方“整理用”仍可为记忆插件指定模型，插件不会自动换用其他模型` : t`长期记忆没开：勾上面的「打开长期记忆」后，压缩上下文时会记下记忆簿，之后提到时想起来`)
   if (!view.entries.length) meta.push(t`还没有条目`)
   if (view.turns) meta.push(t`${by[view.by] ?? ''}记到第 ${view.turns} 轮`)
   // 预设的记忆要求 (plans/57): the last note was written by it, or it was set aside.
@@ -8365,7 +8451,9 @@ function renderMemory() {
   status.textContent = view.tidying ? t`正在整理记忆…` : view.memoryError ? t`上次整理没成功：${view.memoryError}` : ''
   $('memory-tidy').disabled = Boolean(view.tidying) || !on || view.folded || !!memoryUi.editing
   $('memory-model').replaceChildren(...memoryModelOptions(ui.settings?.memory?.tidy?.model ?? view.settings?.tidy?.model ?? 'helper'))
-  $('memory-model').disabled = !on
+  const hasPlugin = hasTidyPlugin()
+  $('memory-model').disabled = !on && !hasPlugin
+  $('memory-model').title = hasPlugin ? t`选择记忆整理模型。插件只使用所选模型，不会自动换用其他模型。` : t`「现在整理」和边玩边整理用哪个模型：和「设置 → 长期记忆」里的是同一个`
   $('memory-export').disabled = !view.entries.length
   const kinds = MEMORY_KINDS()
   const groups = Object.keys(kinds).map(kind => {
@@ -10199,7 +10287,7 @@ const openSettings = guard(async () => {
   form.workshopShow15.checked = ui.workshopSettings?.show15 !== false
   form.workshopReport.checked = ui.workshopSettings?.report !== false
   fillInterfaceLanguage(form)
-  $('privacy-list').replaceChildren(connectionList(el, { updates: Boolean(ui.features?.updates) }))
+  $('privacy-list').replaceChildren(connectionList(el, { updates: Boolean(ui.features?.updates), sources: ui.features?.contentUpdates }))
   if (!form.model.value) form.model.value = ui.defaultModel ?? ui.models[0]?.id ?? ''
   const card = ui.cards.find(c => c.id === ui.cardId)
   renderBookOptions(card)
@@ -10409,6 +10497,7 @@ function fillCompaction(form) {
 /** 长期记忆（Beta） in the settings: the saved switches; the tidy's options only count with it on. */
 function fillMemory(form) {
   const saved = ui.settings.memory ?? {}
+  $('memory-plugin-model-hint').hidden = !hasTidyPlugin()
   form.memoryOn.checked = saved.enabled === true
   form.memoryTidy.checked = saved.tidy?.enabled === true
   form.memoryEvery.value = saved.tidy?.every ?? 10
@@ -10416,7 +10505,8 @@ function fillMemory(form) {
   form.memoryBudget.value = saved.budget ?? 1500
   const sync = () => {
     form.memoryTidy.disabled = form.memoryBudget.disabled = !form.memoryOn.checked
-    form.memoryEvery.disabled = form.memoryModel.disabled = !form.memoryOn.checked || !form.memoryTidy.checked
+    form.memoryEvery.disabled = !form.memoryOn.checked || !form.memoryTidy.checked
+    form.memoryModel.disabled = form.memoryEvery.disabled && !hasTidyPlugin()
   }
   form.memoryOn.onchange = form.memoryTidy.onchange = sync
   sync()
@@ -10426,14 +10516,19 @@ function fillMemory(form) {
  * 整理用的模型 (settings.memory.tidy.model): the helper, the chat's own, or one of the providers' models by name (a
  * picked one since gone stays shown, said so). For 设置 → 长期记忆 and the 记忆簿 window alike.
  */
+function hasTidyPlugin() {
+  return pluginsList().some(p => pluginRunnable(p) && ['system', 'messages', 'model'].every(code => p.uses?.includes(code)))
+}
+
 function memoryModelOptions(selected) {
+  const plugin = hasTidyPlugin()
   const named = ui.models.filter(m => m.id.includes('/'))
   const gone = selected !== 'helper' && selected !== 'chat' && !named.some(m => m.id === selected)
   return [
-    el('option', { value: 'helper', text: t`辅助模型：只看最近这几轮，省钱`, selected: selected === 'helper' }),
-    el('option', { value: 'chat', text: t`对话模型：带着整段剧情看，记得更准`, selected: selected === 'chat' }),
+    el('option', { value: 'helper', text: plugin ? t`辅助模型（插件需要先指定辅助模型）` : t`辅助模型：只看最近这几轮，省钱`, selected: selected === 'helper' }),
+    el('option', { value: 'chat', text: plugin ? t`对话模型（插件只发送选中片段）` : t`对话模型：带着整段剧情看，记得更准`, selected: selected === 'chat' }),
     named.length ? el('optgroup', { label: t`指定模型：只看最近这几轮` }, named.map(m => el('option', { value: m.id, text: `${m.group ?? ''} · ${m.label}`, selected: m.id === selected }))) : null,
-    gone ? el('option', { value: selected, disabled: true, text: t`${selected}（已不在模型列表里，整理时改用辅助模型）`, selected: true }) : null,
+    gone ? el('option', { value: selected, disabled: true, text: plugin ? t`模型已移除，请重选（插件不会改用其他模型）` : t`${selected}（已不在模型列表里，整理时改用辅助模型）`, selected: true }) : null,
   ].filter(Boolean)
 }
 
@@ -11471,6 +11566,7 @@ const workshopUi = initWorkshop({
   },
   saveFile: (name, text, message) => saveFile(name, text, message),
   // Something being installed or updated while the workshop is closed: how far it is, after its name in the pane.
+  onAssetTask: assetTaskEnded,
   onDownloads: ({ active, words, share }) => {
     const name = $('workshop-open').querySelector('span')
     if (active) Object.assign(name.dataset, { task: words, share: share === null ? '…' : `${share}%` })
@@ -12556,6 +12652,7 @@ async function boot() {
   if (status?.edition) document.documentElement.dataset.edition = status.edition
   // data-feature-lan="false" and the like hide what this edition cannot do (style.css).
   ui.features = status?.features ?? {}
+  if (ui.features.contentUpdates) await updateUi.initFixes().catch(error => reportError('small-fixes', error))
   if (['android', 'ios'].includes(status?.edition)) enableDeviceTrust()
   for (const [key, value] of Object.entries(ui.features)) {
     if (typeof value === 'boolean') document.documentElement.dataset[`feature${key[0].toUpperCase()}${key.slice(1)}`] = String(value)
@@ -12579,7 +12676,9 @@ async function boot() {
       features: ui.features,
       settings: ui.settings,
       autoCheck: update.autoCheck,
+      contentAuto: updateUi.contentAuto(),
       async save(choice) {
+        if (choice.contentAuto !== undefined) await updateUi.setContentAuto(choice.contentAuto)
         if (choice.autoCheck !== undefined) await api('/api/update/settings', { method: 'PUT', body: { autoCheck: choice.autoCheck } })
         ui.settings = await api('/api/settings', { method: 'PUT', body: { cdnLibraries: choice.cdnLibraries, privacyNotice: status.privacyNoticeVersion } })
       },
@@ -12626,5 +12725,6 @@ async function boot() {
 }
 
 const booted = boot()
+booted.then(() => updateUi.ready()).catch(() => {})
 // An install the app was loaded again over goes on: shown again (this device's own list, no connection).
 booted.then(() => workshopUi.watchDownloads()).catch(() => {})

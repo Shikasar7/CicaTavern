@@ -2,6 +2,8 @@
 // the 图鉴 and the 克制. What is done here joins the turn's operations, like everything in the 游戏菜单, and can be taken
 // back one at a time. The panel is not modal: the story can be read beside it. On a phone it comes up from the bottom.
 import { lang, t, zh } from '/i18n.js'
+import { resonanceArt, resonancePanel } from '/game-resonance.js'
+import { albumOf } from '/shared/game/resonance.js'
 import { pageZoom } from '/theme.js'
 import { MAX_BOX, MAX_FIELDED, dexKnown, dexOf, fieldedOf, levelNeeds, refinersOf } from '/shared/game/sheet.js'
 import { bondOf, formAt, formNeeds, formOf, formReady, formsOf, nextForm } from '/shared/game/growth.js'
@@ -206,6 +208,7 @@ export function createSlab(deps) {
     const now = was ? find(op.who) : null
     if (now && now.form !== was.form) showEvolved(el, { before: was, after: now, book, face: c().face, word: said('evolve', t`进化`), sound: deps.sound() })
     else if (now && now.talent !== was.talent) toast(refinedWords(was, now, book))
+    return true
   }
   const all = (sheet = c().sheet) => [...(sheet.party ?? []), ...(sheet.box ?? [])]
   const find = name => all().find(member => member.name === name) ?? null
@@ -347,8 +350,15 @@ export function createSlab(deps) {
         el('span', { class: 'slab-tag' }, [name, el('small', { text: [`Lv.${member.level}`, stageOfMember(member, book)].filter(Boolean).join(' · ') })]),
       ]), member))
     })
+    const album = albumOf(sheet, book)
     return [
       ring,
+      album.length ? el('div', { class: 'resonance-choices' }, [
+        el('strong', { text: t`共鸣画册` }),
+        ...album.map(pair => button(pair.name, async () => {
+          if (!await resonanceArt(el, document.body, { pair, picture: c().skillPicture(pair.name), gallery: true })) toast(t`插画暂时无法加载`)
+        })),
+      ]) : null,
       el('h3', {}, [t`待命`, el('small', { text: t`跟着走，得一半经验` })]),
       el('div', { class: 'slab-bench' }, [
         ...bench.map(member => mini(member, 'bench')),
@@ -539,6 +549,7 @@ export function createSlab(deps) {
         chain.length > 1 ? el('h3', { text: said('form', t`形态`) }) : null,
         chain.length > 1 ? el('div', { class: 'slab-chain' }, chain.flatMap((form, k) => [k ? el('span', { class: 'slab-arrow', 'aria-hidden': 'true', text: '›' }) : null, el('div', { class: `slab-step${k === at ? ' now' : ''}` }, [face(form.name === member.name || faces?.(form.name) ? form.name : k ? form.name : member.name, k > at ? 'shadow' : ''), el('span', { text: form.stage || form.name }), k > at && form.at?.level ? el('span', { text: `Lv.${form.at.level}` }) : null])])) : null,
         needs.length ? el('div', { class: 'slab-need' }, needs.map(need => el('span', { class: need.met ? 'ok' : '', text: `${need.met ? '✓' : '○'} ${growth.needWord(need, book)}` }))) : null,
+        resonancePanel({ el, context: c(), member, ask, closeAsk, button, act, toast, host: slab }),
         ...folds,
       ]),
       el('div', { class: 'slab-foot' }, foot),

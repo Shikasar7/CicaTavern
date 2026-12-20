@@ -1,5 +1,6 @@
 // 游戏规则 (角色卡菜单): how far this card's rules go. Each change is kept at once and counts from the card's next turn.
 import { t } from '/i18n.js'
+import { canResonate } from '/shared/game/resonance.js'
 import { ATTRIBUTES, ATTRIBUTE_POINTS, AVERAGE, MAX_FIELDED, MIN_ATTRIBUTE, TALENT, TEACH, WORD_KEYS, effectOf, skillsNamed, startSheet, teachGuess } from '/shared/game/sheet.js'
 import { ADD_LASTING, ADD_RANGES, ADD_SIZES, EXECUTE_BELOW, FOE_ADD_IDS, FOE_ADD_ROOM, MAX_ADDS, MAX_ALL_ADDS, MAX_LEVELS, MAX_SET_COST, SKILLS, SKILL_ADDS, SKILL_ADD_IDS, TUNE_RANGES, addFits, cleanFoeAdds, levelsFit, skillKindOf, tuneDefaults, tuneFieldsOf } from '/shared/game/battle.js'
 import { RAISED_LEAST, RAISED_MOST, BIG_BUDGET, BOND_AT, BOND_POINTS_MOST, EFFECTS, EFFECT_IDS, LEVEL_POINTS_MOST, MAX_PERKS, PERK_BUDGET, PERK_EVERY_RANGE, PERK_SKILL_COST, RANK_POINTS_MOST, SHIFT_COST, SHIFT_UPKEEP, SIZES, bondPointsOf, formScaleAt, cleanPerks, everyGives, levelPointsOf, perkEveryOf, rankRestores, slotByName } from '/shared/game/growth.js'
@@ -72,6 +73,10 @@ export async function openGameRules(card, deps) {
   const send = async change => {
     const kept = await api(`/api/cards/${card.id}/game`, { method: 'PUT', body: change })
     Object.assign(book, kept)
+    if (!kept.resonances) {
+      delete book.resonances
+      delete book.resonanceEnabled
+    }
     // The last of these taken away leaves the answer without the field.
     for (const key of ['forms', 'perks', 'types', 'skillTypes', 'selfType', 'lead', 'tame', 'skillPictures', 'adult', 'skillHolds', 'guard', 'guards', 'skillAs', 'pins']) if (!Object.hasOwn(kept, key)) delete book[key]
     // A field the answer left out is one that is no more: the last add of the last skill, taken off.
@@ -488,7 +493,26 @@ export async function openGameRules(card, deps) {
     const names = [...new Set([...book.start.skills, ...Object.values(book.companions).flatMap(companion => Object.keys(companion.skills)), ...Object.keys(book.skillAdds ?? {}), ...Object.keys(book.skillTune ?? {})])]
     skillAdds.replaceChildren(...(names.length ? [el('p', { class: 'hint', text: t`附加效果：小幅、中幅、大幅的最多两条，各算 1、2、3 点，最多 3 点，超出的会被削掉；附加越多，这一招本身越轻（每一点少半成）。「反噬」是代价，能退回一半点数。在「自定义数值」里自己填了数的附加不占点数，可以再加第三条。` }), skillGuide(), ...names.map(addsRow)] : []))
   }
+  const resonanceSetting = el('div')
+  function showResonance() {
+    resonanceSetting.hidden = !canResonate(book)
+    resonanceSetting.replaceChildren()
+    if (resonanceSetting.hidden) return
+    const control = el('select', { 'aria-label': t`契约共鸣` }, [
+      el('option', { value: 'off', text: t`关` }),
+      el('option', { value: 'on', text: t`开` }),
+    ])
+    control.value = book.resonanceEnabled ? 'on' : 'off'
+    control.addEventListener('change', async () => {
+      control.disabled = true
+      try { await save({ resonanceEnabled: control.value === 'on' }) }
+      catch (error) { showResonance(); failed(error) }
+    })
+    resonanceSetting.append(row(t`契约共鸣`, t`只对这张卡生效。魔宠完成练习后，全队每场战斗可用一次共鸣。关闭后保留已学技能和画册。`, control))
+  }
+  showResonance()
   afterSave = () => {
+    showResonance()
     showSkillKinds()
     showSkillAdds()
     showSkillArt()
@@ -1205,7 +1229,8 @@ export async function openGameRules(card, deps) {
     { key: 'modules', full: true, title: t`玩法模块`, about: t`谁上场、收服、类型克制`, children: [
       el('p', { class: 'hint', text: t`按题材开的几样玩法，不开就和以前一样。可以让「读卡配置」按这张卡来定。` }),
       row(t`谁上场`, t`亲自上场：你和同伴一起打。只指挥：你不动手也不挨打，给同伴鼓劲、递道具、喊撤退，同伴都倒下才算输；身边没有同伴时还是你自己打。适合驯兽师、召唤师、指挥官。`, choice(t`谁上场`, book.lead === 'command' ? 'command' : 'self', [['self', t`亲自上场`], ['command', t`只指挥`]], lead => ({ lead }))),
-      row(t`收服`, t`打赢以后可以试着把一个打倒的敌人收为同伴，首领除外。成不成看你的${book.words?.charm || t`魅力`}；背包里有收服道具可以用上，没成还能再战一次。`, choice(t`收服`, book.tame ? 'on' : 'off', [['off', t`关`], ['on', t`开`]], value => ({ tame: value === 'on' }))),
+      row(t`收服`, t`打赢以后可以试着把一个打倒的敌人收为同伴。首领只有在卡片允许时才能收服。成不成看你的${book.words?.charm || t`魅力`}；背包里有收服道具可以用上，没成还能再战一次。`, choice(t`收服`, book.tame ? 'on' : 'off', [['off', t`关`], ['on', t`开`]], value => ({ tame: value === 'on' }))),
+      resonanceSetting,
       typesBox,
       // 护体破防与压制 (plans/38).
       row(t`护体破防与压制`, t`敌人有护体，打空了破防、可以用压制技压制；技能分劲路（克 / 被克）；擒技先起手一回合；群战里队友能解围；挣脱攒领悟。不选就是卡里写了护体或压制技时自动开；只有擒技的卡照以前的打法。`, choice(t`护体破防与压制`, typeof book.guard === 'boolean' ? (book.guard ? 'on' : 'off') : 'auto', [['auto', guardOn({ ...book, guard: undefined }) ? t`自动（现在开着）` : t`自动（现在关着）`], ['on', t`开`], ['off', t`关`]], value => ({ guard: value === 'auto' ? null : value === 'on' }))),

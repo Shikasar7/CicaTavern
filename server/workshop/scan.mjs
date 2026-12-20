@@ -8,6 +8,7 @@ import { helperScriptsOf } from '../schema.mjs'
 import { CARD_FORMAT, importOwnCard, normalizeCard, unwrapWorkspace } from '../cards.mjs'
 import { stylesInFile } from '../../web/shared/personas.js'
 import { PRESET_FORMAT } from '../presets.mjs'
+import { pullsPage } from '../../web/shared/frame-libraries.js'
 import { HTML_LIKE } from '../../web/shared/regex.js'
 import { registersTransport, scriptKind } from '../helper-scripts.mjs'
 import { SLASH_INPUT, SLASH_NEEDS, SLASH_SENDS } from '../../web/shared/th-api.js'
@@ -154,7 +155,7 @@ const BRACKET_NAME = /\[\s*(['"`])([A-Za-z_$][\w$]*)\1\s*\]/g
 // under that ability (test/plugin-needs-scan.test.mjs runs them all and compares).
 const SIGNS = {
   vars: /\b(getVariables|replaceVariables|insertOrAssignVariables|insertVariables|updateVariablesWith|deleteVariable|getAllVariables|Mvu\s*\.|chatMetadata|(?:set|get|add|inc|dec|flush)(?:global)?var)\b/,
-  messages: /\b(getChatMessages|setChatMessages?|deleteChatMessages|createChatMessages|rotateChatMessages|refreshOneMessage|formatAsDisplayedMessage|getLastMessageId)\b/,
+  messages: /\bCicaTavern\s*(?:\?\.|\.)\s*memory\s*(?:\?\.|\.)\s*turns\b|\b(getChatMessages|setChatMessages?|deleteChatMessages|createChatMessages|rotateChatMessages|refreshOneMessage|formatAsDisplayedMessage|getLastMessageId)\b/,
   book: /\b((?:get|set|create|replace|update|delete)Lorebook\w*|(?:get|create|createOrReplace|replace|update|delete)Worldbook\w*|getCharWorldbookNames|rebindCharWorldbooks|replaceTavernRegexes|updateTavernRegexesWith|getTavernRegexes|formatAsTavernRegexedString)\b/,
   preset: /\b(loadPreset|createPreset|createOrReplacePreset|replacePreset|updatePresetWith|setPreset|deletePreset|renamePreset)\b/,
   inject: /\b(injectPrompts|uninjectPrompts|setExtensionPrompt|(?:un)?registerMacroLike)\b/,
@@ -193,7 +194,7 @@ const PLAIN_LOAD = /jquery|lodash|underscore|\bvue\b|vue-router|tailwind|font-?a
 
 /** Whether code loads code of a card's own from the web (official sources take none: plans/19 第七节 2). */
 export function loadsRemoteCode(code) {
-  if (SIGNS.remote.test(code)) return true
+  if (SIGNS.remote.test(code) || pullsPage(String(code))) return true
   for (const found of String(code).matchAll(LOADED_CODE)) {
     const where = found[1] ?? found[2] ?? found[3] ?? found[4] ?? ''
     if (/^(https?:)?\/\//i.test(where) && !PLAIN_LOAD.test(where)) return true
@@ -494,7 +495,7 @@ export function scanPieces(pieces, { card = false, plugin = false } = {}) {
   const overlay = plugin && pieces.find(piece => piece.where === 'page' && piece.name === 'overlay')
   const overlayCode = overlay ? overlay.code.replace(BRACKET_NAME, '.$2') : ''
   const slashTexts = scriptTexts(plain)
-  const signed = code => code === 'remote' ? loadsRemoteCode(all)
+  const signed = code => code === 'remote' ? pieces.some(piece => loadsRemoteCode(piece.code))
     : OVERLAY_SIGNS[code] ? OVERLAY_SIGNS[code].test(overlayCode)
     : code === 'transport' ? pieces.some(piece => piece.where === 'script' && registersTransport(piece.code))
     : Boolean(SIGNS[code]?.test(plain)) || Boolean(SLASH_SIGNS[code] && slashTexts.some(text => SLASH_SIGNS[code].test(text))) || (code === 'send' && clicksSend(plain))

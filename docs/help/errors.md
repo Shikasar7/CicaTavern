@@ -357,6 +357,18 @@ CicaTavern 会弹出的报错：原文（中文和英文界面各一行）、什
 - 原因：后台服务回了一个错误，但没说原因。500 多半是程序自己出错；404 常见于刚更新、页面和后台不是同一个版本；502、504 常见于中间隔着代理或网关。
 - 解决：先刷新页面再试一次。还出现的话，打开 设置 → 更多 → 错误日志，复制后连同操作步骤发给开发者。
 
+## 角色卡的素材包下载失败 {#err-card-asset-pack}
+
+- 原文：素材下载失败，请检查网络后重试。
+- 原文：素材包清单无效，请检查版本、文件名、HTTPS 地址、格式、大小和 SHA-256。
+- 原文：素材内容与清单不符，已停止下载。请联系作者检查文件。
+- 英文：Could not download the asset. Check your connection and try again.
+- 英文：Invalid asset manifest. Check the version, file names, HTTPS URLs, formats, sizes and SHA-256 hashes.
+- 英文：Download stopped. The asset does not match the manifest. Ask the author to check the files.
+- 出现在：导入角色卡，或在角色卡菜单选「下载或更新素材包…」时。
+- 原因：素材站不允许直连、地址会跳转，或者作者改了文件但没有同步修改卡里的清单。
+- 解决：检查能否直接连接素材站，再点一次下载。它不会重下已通过校验的文件。清单或文件不符时，请作者确认文件格式、字节数和摘要，更新角色卡。应用不接受内网地址或重定向。
+
 ## 卡片界面替连接没连上 {#err-card-relay}
 
 - 也叫：卡片自带 API、状态栏联网、经 CicaTavern 连接
@@ -1544,6 +1556,36 @@ CicaTavern 会弹出的报错：原文（中文和英文界面各一行）、什
 - 原因：GitHub 限制了查询次数（同一个网络地址每小时 60 次，共用网络很容易用完），备用的版本文件也没读到（括号里是原因，「超时」就是没等到回应）。
 - 解决：等提示的时间过去再查；或者直接打开发布页看有没有新版本。
 
+## 小修复没有生效 {#err-content-update}
+
+- 也叫：补丁已过期、配图无法显示、启动回退
+- 原文：待用补丁已过期，请重新检查
+- 英文：Pending patch expired. Check again.
+- 原文：说明配图无法显示，下次启动会恢复原来的补丁。
+- 英文：The preview failed to load. The previous patch will be restored on restart.
+- 出现在：设置 → 更多 → 更新 → 小修复（只在已配置小修复的版本中出现）
+- 原因：准备启用的补丁需要重新确认有效期，或者启动时无法显示补丁里的说明配图。
+- 解决：过期时先核对设备日期和时间，再点「检查并下载小修复」。配图无法显示时，保存正在编辑的内容，完整退出后重新打开应用。要暂停使用补丁，打开「记录和来源」里的「使用原版启动」。切换补丁不会回退聊天记录。
+
+## 更新位置选不了或写不进去 {#err-update-location}
+
+- 平台：Windows
+- 原文：无法打开文件夹选择窗口，请重试
+- 原文：无法写入，请检查文件夹权限或更换更新位置。
+- 原文：空间不足，请清理空间或更换更新位置。
+- 原文：请选择程序目录和数据目录以外的文件夹
+- 原文：更新位置已变，请重新选择文件夹
+- 原文：请先完成当前的更新操作
+- 英文：Could not open the folder picker. Try again.
+- 英文：Cannot write here. Check folder permissions or change the update location.
+- 英文：Not enough disk space. Free up space or change the update location.
+- 英文：Choose a folder outside the application and data folders.
+- 英文：The update location has changed. Choose a folder again.
+- 英文：Finish the current update operation first.
+- 出现在：设置 → 更多 → 更新 →「更换更新位置」或「下载更新」
+- 原因：更新需要在目标位置下载和解压新版。目录只读、磁盘已满、选在旧程序或数据目录里面，或选好后位置发生变化，都会阻止更新。不会自动换到其他盘。
+- 解决：先结束正在进行的选择或下载，再点「更换更新位置」。选择能新建文件夹且空间充足的上级目录，核对路径后点下载。如果选择窗口一直打不开，可以手动将 Windows 发布包解压到新文件夹运行。
+
 ## 下载更新失败 {#err-update-download}
 
 - 平台：Windows
@@ -2677,3 +2719,35 @@ CicaTavern 会弹出的报错：原文（中文和英文界面各一行）、什
 - 出现在：设置 → 写作 → 正则里正则集或副本的「工坊」小卡片、预设页、设置 → 更多 → 插件、工坊 → 已安装
 - 原因：第一条：这个正则集、预设或插件（或者复制出来的正则所来自的那个文件）被工坊当恶意内容下架了，或者来自被官方标为恶意的源；以前点过的信任在所有设备上都不再算数。第二条：应用一时没读到工坊的下架记录（多半是刚启动、后台还没准备好），为了安全先都按没信任处理。第三条：它来自的那个源的清单现在读不到也验不过（比如清了缓存又连不上，或者那个源已经移除），不知道它有没有被下架，先按没信任处理。
 - 解决：第一条不用处理，被标恶意的东西建议在 工坊 → 已安装 里删掉。「安全记录损坏」点提示里的「重新整理」（记录读得出来时不用整理，也整理不了；坏掉的那两份会先另存一份，另存不了就不整理；记录一时读不了（比如被杀毒软件占着）不算坏，稍后再试）；角色卡脚本和插件本身的开关不看这份记录，被标恶意的照样关着；「成人内容已关闭」到 工坊 的设置里打开成人内容，或者就让它关着；「深渊区已关闭」：深渊区暂未开放，开放以后在 工坊 →「源」里开启深渊区就恢复，装着的东西和存的数据都还在。第二、三条关掉窗口再打开，或者切到别的窗口再切回来，读到记录或清单后就恢复；第三条也可以在工坊里点「刷新」。见[工坊](features.md#workshop)。
+
+## 插件无法整理记忆 {#err-plugin-tidy}
+
+- 原文：当前对话模型不可用，请重新选择对话模型
+- 英文：The current chat model is unavailable. Select a chat model again.
+- 原文：所选整理模型调用失败，请检查模型设置。未重试或改用其他模型
+- 英文：The selected memory model failed. Check its settings. No retry or model switch was attempted.
+- 原文：读取插件数据失败，本轮未调用它的请求钩子
+- 英文：Could not read plugin data. Its request hook was skipped this turn.
+- 原文：内置长期记忆已开启，已暂停插件整理
+- 英文：Built-in long-term memory is on. Plugin tidying is paused.
+- 原文：整理结果截断，未重试。请提高输出上限或缩小轮次范围
+- 英文：The result was cut short. Increase the output limit or select fewer turns. No retry was attempted.
+- 原文：整理模型思考耗尽输出上限，未写出正文。请关闭思考或提高输出上限，未重试
+- 英文：Reasoning used the entire output allowance. Turn reasoning off or increase the limit. No retry was attempted.
+- 原文：整理模型返回空回复，没有返回正文，未重试
+- 英文：The memory model returned no text. No retry was attempted.
+- 出现在：使用记忆插件整理选定的对话或发送消息时
+- 原因：模型不可用、输出达到上限、内置长期记忆仍在运行，或插件暂时读不到数据。
+- 解决：先核对模型设置、插件授权和内置长期记忆开关。需要时到记忆簿底部选择整理模型。输出超限可缩小范围或调整上限。核对已保存的条目后再试，以免重复调用。
+
+## 素材包或插画无法载入 {#err-card-assets}
+
+- 原文：服务器素材清单无效，请联系作者检查文件。
+- 英文：Invalid remote asset manifest. Ask the author to check the file.
+- 原文：素材下载失败：{0}
+- 英文：Asset download failed: {0}
+- 原文：插画暂时无法加载
+- 英文：Illustration unavailable
+- 出现在：检查或下载角色卡素材、查看共鸣画册时
+- 原因：作者的素材清单或文件不完整、网络中断，或当前卡没有相应插画。
+- 解决：先检查素材站是否可访问和本机剩余空间，再从卡片菜单重新检查素材。已下载的完整文件可以复用。仍提示清单无效时，请作者核对清单和文件。

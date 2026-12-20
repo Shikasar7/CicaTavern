@@ -119,7 +119,7 @@ const formsRule = (forms, words) => `- ${FORMS_TOLD}成别的${wordFor({ words }
 const LEAD_TOLD = '玩家自己不上场'
 const leadRule = words => `- ${LEAD_TOLD}：打起来是${wordFor({ words }, 'party')}里的同伴在打，玩家在后面指挥、递东西、喊撤。叙述战斗前后时照这个写，不要写玩家亲自动手；同伴都倒下才算输，玩家本人不会在战斗里受伤。`
 const TAME_TOLD = '打赢以后可以收服'
-const TAME_RULE = `- ${TAME_TOLD}：玩家在战斗结束时可以试着把打倒的敌人（首领除外）收为同伴，成不成由应用掷骰决定，<战斗结果> 会告诉你。收服成功的已经入队，不用再写 【同伴|加入】；你也不要自己写谁被收服了。`
+const TAME_RULE = `- ${TAME_TOLD}：玩家在战斗结束时可以试着把打倒的敌人（首领仅限卡片明确允许的对象，切磋不可收服）收为同伴，成不成由应用掷骰决定，<战斗结果> 会告诉你。收服成功的已经入队，不用再写 【同伴|加入】；你也不要自己写谁被收服了。`
 
 // 群像 (plans/30): told to a story with more than one hero. The words are how a copy of the rules is known to have it.
 const HEROES_TOLD = '群像故事'
@@ -322,6 +322,7 @@ function sparBlock(battle) {
     used ? `用掉 ${used}。` : '',
     battle.party?.length ? `一起上场的同伴：${battle.party.map(member => member.name).join('、')}。` : '',
     ...holdLines(battle),
+    battle.resonance || '',
     SPAR_WORTH[battle.spar] ?? '',
     '切磋只是过招，收手时双方都没有真的受伤，也没有留下任何后果（伤势、处境、印记都没有），玩家的状态和切磋前一样。写收手的那一刻和之后的气氛：互相点评、看出对方的长短、交情更近一步。不要写战利品，不要写谁被俘、重伤或结下仇怨。',
     '数值已结算，不要改写胜负。从收手这一刻接着写，不用逐回合复述。',
@@ -341,6 +342,7 @@ function battleBlock(battle, words = {}) {
     battle.commanded ? `玩家在后面指挥，没有亲自动手，也没有挨打${used ? `；用掉 ${used}` : ''}。` : `玩家：${life} ${battle.life}/${battle.maxLife}${used ? `，用掉 ${used}` : ''}${battle.skills.length ? `，用过 ${battle.skills.join('、')}` : ''}。`,
     battle.party?.length ? `同伴：${battle.party.map(member => `${member.name} ${life} ${member.life}/${member.maxLife}${member.skills.length ? `，用过 ${member.skills.join('、')}` : ''}${member.fell ? '，被打倒过' : ''}`).join('；')}。` : '',
     battle.party?.some(member => member.fell) ? '被打倒过的同伴受了伤，后文要写到。' : '',
+    battle.resonance || '',
     battle.rallied ? '玩家被打倒后硬撑着站了起来，透支了身体，接下来几天都虚弱。' : '',
     battle.tame ? (battle.tame.ok ? `玩家${battle.tame.lure ? `用${battle.tame.lure}` : ''}收服了${battle.tame.name}：${battle.tame.housed ? `没有进队伍，留在${battle.tame.venue || '店里'}做事${battle.tame.housed === battle.tame.name ? '' : `，真名叫${battle.tame.housed}`}，不要写 【同伴】 标记。` : '它从此跟着玩家，已经入队，不用再写 【同伴】 标记。'}${caughtWords(battle.tame)}写出它服气、认主或被说动的那一刻。` : `玩家${battle.tame.lure ? `用了${battle.tame.lure}，` : ''}想收服${battle.tame.name}，没有成：它挣脱跑了，或者宁死不从，你来写。不要写成收服成功。`) : '',
     // 形态: a fight worth the name that was won is where the story may give a form that nothing else can bring.

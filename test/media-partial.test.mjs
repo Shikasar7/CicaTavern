@@ -107,10 +107,13 @@ for (const [label, size] of [['a computer', { width: 1200, height: 900 }], ['a p
     assert.deepEqual([told.marked, told.typed, told.seen, told.unsaved], ['true', 'MOSS 朗读', true, true])
     assert.equal((await saved()).minimaxModel, 'speech-02-turbo')
     if (process.env.SHOTS) await (await import('node:fs/promises')).writeFile(path.join(process.env.SHOTS, `partial-${size.width}.png`), await page.screenshot())
-    await type('ttsModel', 'tts-1-hd')
+    const model = '熊猫-ais-1-gemini-3.8-flash-tts'
+    await type('ttsModel', model)
+    await type('ttsVoices', 'coral 温柔')
     assert.equal(await page.evaluate(`document.querySelectorAll('#media-form .field-error, #media-form [aria-invalid]').length`), 0)
     await press()
     await page.until(`document.querySelector('#media-form .menu-dirty').hidden`)
-    assert.equal((await saved()).ttsModel, 'tts-1-hd')
+    assert.equal((await saved()).ttsModel, model)
+    assert.deepEqual((await saved()).ttsVoices, [{ id: 'coral', name: '温柔' }])
   })
 }
