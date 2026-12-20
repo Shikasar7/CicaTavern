@@ -30,6 +30,7 @@ import { REASK_ON_UPGRADE, asksMore, moreThan, scanCard, scanPromptCode, unionSc
 import { cleanPluginFile, scanPlugin } from '../plugins.mjs'
 import { cardFileOfPackFile, checkCicapack } from './publish.mjs'
 import { diskFile, hashFile } from './zip-source.mjs'
+import { deltaTo } from './delta.mjs'
 import { applyMod, createLayers, modAsCard, readModFile } from './mods.mjs'
 import { parseCardFile, writeCardPng } from '../cards.mjs'
 import { createPrintBook } from './print-book.mjs'
@@ -220,6 +221,8 @@ async function freeSpaceOf(dir) {
   return Number(info.bavail) * Number(info.bsize)
 }
 
+/** How many ended installs and updates the 下载列表 keeps. */
+const TASKS_KEPT = 30
 /** How many times a big download is tried at one address (taken up again where it stopped when the server can). */
 const DOWNLOAD_TRIES = 3
 /**
@@ -402,6 +405,77 @@ export async function downloadTo(urls, dest, { sha, max, size = null, proxy = nu
   throw new Error(reasons.join('；') || msg`现在连不上工坊`)
 }
 
+/**
+ * Parts of the one file of `size` bytes at `urls`, for an update by its changed parts (delta.mjs): { fetchRange(from,
+ * to), stopped, close }. A part cut off or too slow is taken up where it stopped, DOWNLOAD_TRIES times at each address,
+ * the one that answered last first; a server that does not give exactly the part asked for is passed over. `signal` and
+ * `deadline` as downloadTo's, and so is the most fetched in all.
+ */
+export function rangesOf(urls, { size, proxy = null, signal = null, deadline = Infinity, retryMs = 1000, minRate = MIN_RATE, rateWindowMs = RATE_WINDOW_MS, headersTimeoutMs = HEADERS_TIMEOUT_MS } = {}) {
+  const stop = new AbortController()
+  const cancel = () => stop.abort(cancelledError())
+  if (signal?.aborted) cancel()
+  signal?.addEventListener('abort', cancel, { once: true })
+  const late = Number.isFinite(deadline) ? setTimeout(() => stop.abort(lateError()), Math.max(0, deadline - Date.now())) : null
+  const stopped = () => (stop.signal.aborted ? stop.signal.reason : null)
+  let first = 0
+  let fetched = 0
+  async function* fetchRange(from, to) {
+    let at = from
+    let lastError = null
+    for (let i = 0; i < urls.length; i++) {
+      const which = (first + i) % urls.length
+      for (let left = DOWNLOAD_TRIES; left > 0; left--) {
+        if (lastError) await new Promise(resolve => setTimeout(resolve, retryMs))
+        if (stopped()) throw stopped()
+        const before = at
+        let res = null
+        let timer = null
+        const onStop = () => res?.destroy(stop.signal.reason)
+        try {
+          res = await openGet(urls[which], { proxy, signal: stop.signal, headersTimeoutMs, headers: { range: `bytes=${at}-${to - 1}` } })
+          if (stopped()) throw stopped()
+          stop.signal.addEventListener('abort', onStop, { once: true })
+          if (res.statusCode !== 206 || String(res.headers['content-range'] ?? '') !== `bytes ${at}-${to - 1}/${size}`) throw Object.assign(new Error(`HTTP ${res.statusCode}`), { final: true })
+          let seen = at
+          timer = setInterval(() => {
+            if (at - seen < (minRate * rateWindowMs) / 1000) res.destroy(new Error(msg`下载太慢，停了下来`))
+            seen = at
+          }, rateWindowMs)
+          for await (const chunk of res) {
+            fetched += chunk.length
+            if (at + chunk.length > to || fetched > BUDGET_TIMES * size) throw Object.assign(new Error(msg`文件比清单里写的大`), { final: true })
+            at += chunk.length
+            yield chunk
+          }
+          if (at === to) {
+            first = which
+            return
+          }
+          throw new Error('cut off')
+        } catch (error) {
+          if (stopped()) throw stopped()
+          lastError = error
+          if (error.final) break
+          if (at - before >= PROGRESS_BYTES) left++
+        } finally {
+          clearInterval(timer)
+          stop.signal.removeEventListener('abort', onStop)
+          res?.destroy()
+        }
+      }
+    }
+    throw lastError ?? new Error('no address')
+  }
+  return {
+    fetchRange, stopped,
+    close: () => {
+      clearTimeout(late)
+      signal?.removeEventListener('abort', cancel)
+    },
+  }
+}
+
 const errorText = error => String(error?.code ?? error?.cause?.code ?? error?.message ?? error).slice(0, 120)
 const hostOf = href => {
   try {
@@ -494,6 +568,76 @@ export function createWorkshop({ store, local, version, edition = 'personal', so
     const next = queue.catch(() => {}).then(() => holding(work, ticket))
     queue = next
     return next
+  }
+
+  // 下载列表 (the user, 2026-12-19): every install, update and 退回 asked for since the app started, by its ticket, for the
+  // page to show however it left and came back. An ended one stays till it is cleared (the last TASKS_KEPT of them).
+  const jobs = new Map()
+  const jobStops = new Map()
+  const jobActive = job => ['waiting', 'working'].includes(job.state)
+  /**
+   * `work(key)` (one of oneAtATime's, under the ticket `key`) kept on the list while it waits, runs and after. It may be
+   * stopped while it waits its turn (cancelTask): answered at once, and it does nothing when its turn comes. One that
+   * has a question for the player leaves the list, and comes back as the same one when asked again with the answer.
+   */
+  function tracked(kind, itemId, ticket, work) {
+    const key = /^[\w-]{1,40}$/.test(ticket) && !(jobs.has(ticket) && jobActive(jobs.get(ticket))) ? ticket : randomBytes(8).toString('hex')
+    const job = { ticket: key, itemId, kind, name: '', state: 'waiting', error: '', at: new Date(now()).toISOString(), ended: null }
+    jobs.delete(key)
+    // Asked for again: how it ended before says nothing any more.
+    for (const one of [...jobs.values()]) if (one.itemId === itemId && !jobActive(one)) jobs.delete(one.ticket)
+    jobs.set(key, job)
+    const stop = new AbortController()
+    jobStops.set(key, stop)
+    const stopped = () => failure(409, msg`已取消下载`, { cancelled: true })
+    const begin = async () => {
+      if (stop.signal.aborted) throw stopped()
+      job.state = 'working'
+      // Named once it is known to be one the player may see (an id of a closed 分区 says nothing of itself).
+      job.name = (await seenItem(itemId).catch(() => null))?.item.name ?? ''
+    }
+    const end = (state, error = '') => {
+      Object.assign(job, { state, error, ended: new Date(now()).toISOString() })
+      const ended = [...jobs.values()].filter(one => !jobActive(one))
+      for (const one of ended.slice(0, Math.max(0, ended.length - TASKS_KEPT))) jobs.delete(one.ticket)
+    }
+    return Promise.race([
+      work(key, begin),
+      new Promise((_, reject) => stop.signal.addEventListener('abort', () => reject(stopped()), { once: true })),
+    ]).then(done => {
+      end('done')
+      return done
+    }, error => {
+      if (error.needsChoice || error.needsConfirm || error.status === 404) jobs.delete(key)
+      else if (error.cancelled) end('cancelled')
+      else end('failed', error.message)
+      throw error
+    }).finally(() => jobStops.delete(key))
+  }
+  /** The list, oldest first: each with the file it is fetching now (`part`) and whether 取消 can still stop it. */
+  function tasks() {
+    const parts = [...downloading.values()]
+    return [...jobs.values()].map(job => {
+      const part = job.state === 'working' ? parts.find(one => one.ticket === job.ticket) ?? null : null
+      return {
+        ...job, state: part ? (part.waiting ? 'waiting' : 'downloading') : job.state, cancellable: job.state === 'waiting' || Boolean(part),
+        ...(part ? { part: { id: part.id, itemId: part.itemId, name: part.name, received: part.received, total: part.total, whole: part.whole ?? 0 } } : {}),
+      }
+    })
+  }
+  function cancelTask(ticket) {
+    const job = jobs.get(ticket)
+    if (!job || !jobActive(job)) throw failure(404, msg`这个下载已经结束了`)
+    if (job.state === 'waiting') {
+      jobStops.get(ticket)?.abort()
+      return { ok: true }
+    }
+    const part = [...downloading.values()].find(one => one.ticket === ticket)
+    if (!part) throw failure(409, msg`已经下载完、正在装了，停不下来；装好后可以撤销或删除`)
+    return cancelDownload(part.id)
+  }
+  function clearTasks(ticket = null) {
+    for (const job of [...jobs.values()]) if (!jobActive(job) && (!ticket || job.ticket === ticket)) jobs.delete(job.ticket)
   }
 
   // checkAtStart: 启动时检查下架 (隐私与网络), the only connection the workshop makes without being opened.
@@ -1558,7 +1702,7 @@ export function createWorkshop({ store, local, version, edition = 'personal', so
   const downloading = new Map()
   const stoppers = new Map()
   // The task each download is part of (its stop: holding).
-  const tasks = new Map()
+  const downloadTasks = new Map()
 
   /** A cached big file still holds what it should: its size, then its SHA-256 read as a stream. → its path, or null. */
   async function keptFile(sourceId, sha, ext, size = null) {
@@ -1590,7 +1734,7 @@ export function createWorkshop({ store, local, version, edition = 'personal', so
     const stop = new AbortController()
     stoppers.set(id, stop)
     downloading.set(id, { id, itemId: entry.item.id, ticket: held.getStore()?.ticket ?? '', name: entry.item.name, received: 0, total: known ? file.size : 0, waiting: true })
-    tasks.set(id, held.getStore()?.controller ?? null)
+    downloadTasks.set(id, held.getStore()?.controller ?? null)
     const run = bigLane.then(async () => {
       if (stop.signal.aborted) throw cancelledError()
       downloading.set(id, { ...downloading.get(id), waiting: false })
@@ -1602,6 +1746,23 @@ export function createWorkshop({ store, local, version, edition = 'personal', so
       const dest = path.join(cacheOf(entry.source.id), 'files', `${file.sha256}.${ext}`)
       await mkdir(path.dirname(dest), { recursive: true })
       const deadline = Date.now() + Math.max(10 * 60 * 1000, (2 * weight * 1000) / DEADLINE_RATE)
+      // An update: only the parts of it that are not in the version kept here (增量更新), where that can be; else whole.
+      const say = change => downloading.has(id) && downloading.set(id, { ...downloading.get(id), ...change })
+      const base = known ? await oldFileOf(entry) : null
+      if (base) {
+        const parts = rangesOf(urls, { size: file.size, proxy: proxy(), retryMs: downloadRetryMs, signal: stop.signal, deadline, ...downloadLimits })
+        let need = file.size
+        try {
+          if (await deltaTo(base, dest, { sha: file.sha256, size: file.size, fetchRange: parts.fetchRange, stopped: parts.stopped, onPlan: bytes => { need = bytes; say({ total: bytes, whole: file.size }) }, onProgress: received => say({ received }) })) {
+            const job = jobs.get(downloading.get(id)?.ticket)
+            if (job) job.partial = { fetched: need, whole: file.size }
+            return diskFile(dest, file.size)
+          }
+        } finally {
+          parts.close()
+        }
+        say({ received: 0, total: file.size, whole: 0 })
+      }
       await downloadTo(urls, dest, { sha: file.sha256, max, size: known ? file.size : null, proxy: proxy(), retryMs: downloadRetryMs, signal: stop.signal, deadline, ...downloadLimits, onProgress: received => downloading.set(id, { ...downloading.get(id), received }) })
       return diskFile(dest, (await stat(dest)).size)
     })
@@ -1614,8 +1775,22 @@ export function createWorkshop({ store, local, version, edition = 'personal', so
     } finally {
       downloading.delete(id)
       stoppers.delete(id)
-      tasks.delete(id)
+      downloadTasks.delete(id)
     }
+  }
+
+  /** The version of `entry`'s 文件包 or mod installed here, or one before it, still kept on disk: its path, or null. */
+  async function oldFileOf(entry) {
+    const record = (await readInstalled()).items[entry.item.id]
+    if (record?.source !== entry.source.id) return null
+    for (const one of [record, ...(record.history ?? [])]) {
+      if (!packLike(one.fileName ?? '')) continue
+      const file = path.join(cacheOf(entry.source.id), 'files', `${one.fileSha256}.${fileKind(one.fileName)}`)
+      if (!(await stat(file).catch(() => null))?.isFile()) continue
+      hold(one.fileSha256)
+      return file
+    }
+    return null
   }
 
   /** Stops the download `id` (waiting or under way): what it wrote is deleted, its install says 已取消下载. */
@@ -1624,7 +1799,7 @@ export function createWorkshop({ store, local, version, edition = 'personal', so
     if (!stop) throw failure(404, msg`这个下载已经结束了`)
     stop.abort()
     // The rest of what it was for (an install's other files) stops too.
-    tasks.get(id)?.abort(cancelledError())
+    downloadTasks.get(id)?.abort(cancelledError())
     return { ok: true }
   }
 
@@ -1823,7 +1998,8 @@ export function createWorkshop({ store, local, version, edition = 'personal', so
 
   /** 安装: the item and (unless said otherwise) the 依赖 it lacks. The page can undo it once. */
   function install(id, { withDeps = true, choice = null, ticket = '' } = {}) {
-    return oneAtATime(async () => {
+    return tracked('install', id, ticket, (key, begin) => oneAtATime(async () => {
+      await begin()
       const entry = await seenItem(id)
       const abyss = abyssOpen(await readPrefs())
       const installed = await readInstalled()
@@ -1875,7 +2051,7 @@ export function createWorkshop({ store, local, version, edition = 'personal', so
       const reported = done.filter(doneId => isOfficial(installed.items[doneId]?.source))
       if (prefs.report !== false && reported.length) Promise.resolve().then(() => report(reported)).catch(() => {})
       return { installed: await Promise.all(done.map(doneId => installedView(installed.items[doneId], installed))), undo: installed.undo, ...(tried ? { replaced: 'local' } : {}) }
-    }, ticket)
+    }, key))
   }
 
   /**
@@ -1968,7 +2144,8 @@ export function createWorkshop({ store, local, version, edition = 'personal', so
    * the changed one left as the player's own) or nothing (409, which says so; 不更新 is not asking).
    */
   function update(id, { choice = null, back = false, confirmMore = false, ticket = '' } = {}) {
-    return oneAtATime(async () => {
+    return tracked(back ? 'rollback' : 'update', id, ticket, (key, begin) => oneAtATime(async () => {
+      await begin()
       // Nothing of 深渊区 fetched while it is not open (nor of 18+ with 成人内容 off): no update, no going back; and
       // answered as for an id that is not there, before anything else, so a guess learns nothing (the reviewer's M5).
       const entry = await seenItem(id)
@@ -2026,7 +2203,7 @@ export function createWorkshop({ store, local, version, edition = 'personal', so
       // The mods that are on but not for this version: they wait (第八节 3), and the page says so.
       const paused = modsOf(installed, id).filter(one => one.enabled !== false && !versionInRange(saved.version, one.forVersion ?? '')).map(one => one.name)
       return { installed: await installedView(saved, installed), ...(paused.length ? { paused } : {}) }
-    }, ticket)
+    }, key))
   }
 
   /** 撤销这次安装: what the last install put in comes out, once, if nothing was installed or updated since. */
@@ -2737,7 +2914,7 @@ export function createWorkshop({ store, local, version, edition = 'personal', so
     return trustMarks()
   }
 
-  return { backendAddresses, listedFile, status, atStart, refresh, downloads, cancelDownload, ensureRead, refreshIfStale, catalog, cachedCatalog, detail, preview, install, installModFile, update, undo, remove, setMod, cardBase, localIds, originOf, noteCard, checkCards, installed: installedList, updateAll, acknowledge, picture, agree, settings, inspectSource, addSource, removeSource, officialKindOf, officialSeen, officialListing, listedInfo, cachedPictures, seenIds, shownOfficialIds, heldCards, syncHolds, clearCache, blockText, trustMarks, rebuildMarks }
+  return { backendAddresses, listedFile, status, atStart, refresh, downloads, cancelDownload, tasks, cancelTask, clearTasks, ensureRead, refreshIfStale, catalog, cachedCatalog, detail, preview, install, installModFile, update, undo, remove, setMod, cardBase, localIds, originOf, noteCard, checkCards, installed: installedList, updateAll, acknowledge, picture, agree, settings, inspectSource, addSource, removeSource, officialKindOf, officialSeen, officialListing, listedInfo, cachedPictures, seenIds, shownOfficialIds, heldCards, syncHolds, clearCache, blockText, trustMarks, rebuildMarks }
 }
 
 function parseJson(bytes) {

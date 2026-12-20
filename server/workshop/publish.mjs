@@ -15,7 +15,7 @@ import { zipParts, crcOf } from '../update/zip.mjs'
 import { inflateRawSync } from 'node:zlib'
 import { zipData as rawZipData, zipEntries } from '../../web/shared/zip.js'
 import { parseVersion, compareVersions } from '../update/release.mjs'
-import { ABYSS_OPEN, CREDITS, HANDLE, MAX_ABILITIES, MAX_FILE, MAX_PACK_FILE, RATINGS, TYPES, UPLOAD_MAX_PACK_FILE, ZONES, cleanCredits, sha256, zoneMatchesRating } from './format.mjs'
+import { ABYSS_OPEN, CREDITS, HANDLE, MAX_ABILITIES, MAX_FILE, MAX_PACK_FILE, MAX_PICTURE, MAX_PREVIEWS, RATINGS, TYPES, UPLOAD_MAX_PACK_FILE, ZONES, cleanCredits, sha256, zoneMatchesRating } from './format.mjs'
 import { scanCard } from './scan.mjs'
 import { baseName, parseCardFile } from '../cards.mjs'
 import { cleanScripts } from '../regex.mjs'
@@ -56,8 +56,6 @@ export function creditsOf(value) {
 // A file out of a zip, stored or deflated (an uploaded pack may have been zipped again by hand), at most 200 MB.
 const zipData = (zip, entry) => rawZipData(zip, entry, bytes => inflateRawSync(bytes, { maxOutputLength: 200 * 1024 * 1024 }))
 const SLUG = /^[a-z0-9][a-z0-9-]{0,47}$/
-export const MAX_PREVIEWS = 6
-const MAX_PICTURE = 2 * 1024 * 1024
 
 const str = (value, max) => (typeof value === 'string' ? value.trim().slice(0, max) : '')
 const strings = (value, most, each) => (Array.isArray(value) ? value.map(v => str(v, each)).filter(Boolean).slice(0, most) : [])

@@ -109,7 +109,10 @@ function surveyPlugin(bytes) {
   return {
     contains: {},
     tokens: { constant: 0, total: 0 },
-    features: pluginCapacity(plugin).extended ? { pluginCapacityV2: 'required' } : {},
+    features: {
+      ...(pluginCapacity(plugin).extended ? { pluginCapacityV2: 'required' } : {}),
+      ...(plugin.pages.overlay ? { pluginOverlayV1: 'required' } : {}),
+    },
     scripts: scanned ? { ...scanned, why: {}, read: false } : null,
     // The oldest app it works in: its file's requires.app and what its abilities need (plans/55 第二节).
     app: pluginNeedsApp(plugin, scanned?.uses ?? []).app,
@@ -148,8 +151,8 @@ function surveyMod(bytes) {
 export function buildSource({ items, revoked = [], privateKeyPem, serial = 1, id = 'official', name = 'CicaTavern 工坊', about = '', ratings = ['all', '15'], now = new Date(), days = VALID_DAYS, minApp = '', featured = [], notices = [], tag = `p-${now.toISOString().slice(0, 7)}`, override = {}, authors = null, hashedNames = false }) {
   const out = new Map()
   // `thumbs/a.png` → `thumbs/a-<12 hex>.png` when hashedNames.
-  const named = (file, bytes) => {
-    if (!hashedNames) return file
+  const named = (file, bytes) => (hashedNames ? byContent(file, bytes) : file)
+  const byContent = (file, bytes) => {
     const dot = file.lastIndexOf('.')
     const at = dot > file.lastIndexOf('/') ? dot : file.length
     return `${file.slice(0, at)}-${sha256(bytes).slice(0, 12)}${file.slice(at)}`
@@ -174,7 +177,8 @@ export function buildSource({ items, revoked = [], privateKeyPem, serial = 1, id
     const file = { tag, name: fileName, size: bytes.length, sha256: sha256(bytes) }
     const thumbPath = thumb ? named(`thumbs/${thumb.name}`, thumb.bytes) : ''
     if (thumb) out.set(thumbPath, thumb.bytes)
-    const previewPaths = previews.map(preview => named(`previews/${preview.name}`, preview.bytes))
+    // Always by content: the app keeps a picture by its path, and the next version's `<id>-1.webp` is another picture.
+    const previewPaths = previews.map(preview => byContent(`previews/${preview.name}`, preview.bytes))
     previews.forEach((preview, i) => out.set(previewPaths[i], preview.bytes))
     const olderFiles = older.map(one => {
       out.set(`files/${one.tag ?? tag}/${one.name}`, one.bytes)
@@ -204,7 +208,13 @@ export function buildSource({ items, revoked = [], privateKeyPem, serial = 1, id
       ...(survey.theme ? { theme: survey.theme } : {}),
       tokens: survey.tokens,
       // The newest of what the author listed and what the file needs: a lower one never covers a higher (plans/55).
-      requires: { app: newestVersion([meta.requires?.app ?? '', survey.app ?? '']), features: { ...survey.features, ...meta.requires?.features, ...(survey.features.pluginCapacityV2 ? { pluginCapacityV2: 'required' } : {}) }, items: meta.requires?.items ?? [] },
+      requires: {
+        app: newestVersion([meta.requires?.app ?? '', survey.app ?? '']),
+        // A plugin's detected requirements are mandatory. List them first
+        // (the reader caps the list) and never let metadata downgrade them.
+        features: { ...survey.features, ...meta.requires?.features, ...(type === 'plugin' ? survey.features : {}) },
+        items: meta.requires?.items ?? [],
+      },
       scripts: survey.scripts ? { ...survey.scripts, ...(meta.scripts ?? {}) } : null,
       review: { at: now.toISOString(), fileSha256: file.sha256 },
       ...signedBy,

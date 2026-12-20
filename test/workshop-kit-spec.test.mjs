@@ -136,6 +136,38 @@ test('each @api has its @api-meta: since, the abilities it needs, a click, what 
   for (const one of api) assert.ok(page.includes(`| \`${one.name}\` | `) && page.includes(` | ${one.meta.since} | `), one.name)
 })
 
+test('isolated overlay: tutorial, schema, scanner, version gate and host API stay in step', async () => {
+  const guide = await readFile(path.join(ROOT, 'creator-kit/tutorial/05-插件.md'), 'utf8')
+  const source = guide.split('<a id="overlay"></a>')[1].split('```json')[1].split('```')[0]
+  const sample = JSON.parse(source)
+  const schema = schemas().plugin
+  assert.deepEqual(validate(schema, sample), [])
+  assert.ok(validate(schema, { ...sample, pages: { overlay: {} } }).some(error => error.includes('overlay.html')))
+  const check = plugin => checkItemFile({ type: 'plugin', name: 'plugin.json', data: Buffer.from(JSON.stringify(plugin)) })
+  const report = await check(sample)
+  assert.deepEqual(report.findings.filter(f => f.level === 'error' || f.code === 'plugin-requires'), [])
+  assert.equal(report.scripts.page, 1)
+  assert.equal(report.scripts.server, 0)
+  assert.deepEqual(report.scripts.uses, ['overlay', 'navigationRead', 'navigationSwitch'])
+  assert.equal(report.requires.app, '3.2.1')
+  const old = await check({ ...sample, requires: { app: '3.2.0' } })
+  assert.ok(old.findings.some(f => f.code === 'plugin-requires' && f.level === 'warn'))
+  const page = (await specFiles())['api/cicatavern.md']
+  const methods = {
+    overlay: ['overlay.close', 'overlay.minimize', 'overlay.onOpen', 'overlay.onClose', 'overlay.preferences.get', 'overlay.preferences.set', 'ui.theme', 'ui.onThemeChange'],
+    navigationRead: ['navigation.cards', 'navigation.chats', 'navigation.recent', 'navigation.avatar', 'navigation.current', 'navigation.onChange'],
+    navigationSwitch: ['navigation.openChat', 'navigation.openCard'],
+    appUi: ['ui.toast', 'ui.dialog', 'ui.open'],
+    libraryEdit: ['library.updateCard', 'library.renameChat'],
+  }
+  for (const [code, names] of Object.entries(methods)) for (const name of names) {
+    const method = 'CicaTavern.' + name
+    assert.ok(page.split('\n').some(line => line.startsWith('| `' + method + '(') && line.includes('| `' + code + '` |')), method)
+    const file = { ...sample, pages: { overlay: { html: '<script>' + method + '()</script>' } } }
+    assert.deepEqual((await check(file)).scripts.uses, code === 'overlay' ? ['overlay'] : ['overlay', code], method)
+  }
+})
+
 test('the events table says of each event whether it fires, when, with what, and where', async () => {
   const page = (await specFiles())['api/tavern-helper.md']
   const names = [...Object.values(TAVERN_EVENTS), ...Object.values(IFRAME_EVENTS), ...Object.values(MVU_EVENTS)]

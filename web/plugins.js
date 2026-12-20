@@ -54,7 +54,7 @@ const base64Of = file => new Promise((resolve, reject) => {
  *   frameContext(owner): what a frame of the plugin's has, onChanged(view): the global scripts changed (app.js),
  *   openPermissions(plugin), openWorkshop(), publish(id), saveFile(name, text, message), copyText(text), appVersion() }
  */
-export function initPlugins({ api, el, toast, guard, getPlugins, getChat, frameContext, onChanged, openPermissions, openWorkshop, publish, saveFile, forgetData = async () => {}, copyText = text => navigator.clipboard.writeText(String(text)), appVersion = () => '' }) {
+export function initPlugins({ api, el, toast, guard, overlayAccess, getPlugins, getChat, frameContext, onChanged, openPermissions, openWorkshop, publish, saveFile, forgetData = async () => {}, copyText = text => navigator.clipboard.writeText(String(text)), appVersion = () => '' }) {
   // Its frames' owner: its id (the reviewer's 6 on 51e5c05), never its name.
   const ownerOf = plugin => `plugin:${plugin.id}`
   const changed = async () => onChanged(await api('/api/global-scripts'))
@@ -329,6 +329,7 @@ export function initPlugins({ api, el, toast, guard, getPlugins, getChat, frameC
         ]) : null,
       ].filter(Boolean)),
       el('div', { class: 'row plugin-tools' }, [
+        plugin.pages?.overlay ? el('button', { type: 'button', class: 'btn small', text: t`悬浮窗权限`, disabled: !pluginRunnable(plugin), onclick: () => overlayAccess?.(plugin.id) }) : null,
         plugin.pages?.settings ? el('button', { type: 'button', class: 'btn small', text: t`设置页`, disabled: !pluginRunnable(plugin), title: pluginRunnable(plugin) ? '' : t`打开插件后才能用`, onclick: guard(() => openPage(plugin.id)) }) : null,
         plugin.from === 'file' ? el('button', { type: 'button', class: 'btn small ghost', text: t`从文件更新…`, title: t`用一个新版的插件文件换掉这一个，设置和数据都留着。也可以把文件拖到这一行上`, onclick: () => pickFile(plugin) }) : null,
         el('button', { type: 'button', class: 'btn small ghost', text: t`数据与容量`, onclick: guard(() => manageStorage(plugin)) }),

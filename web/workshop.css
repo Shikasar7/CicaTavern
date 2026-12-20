@@ -82,11 +82,31 @@
 .workshop-dialog .ws-detail-title p { margin: 2px 0; line-height: 1.6; }
 .workshop-dialog .ws-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
 .workshop-dialog .ws-blocks { margin: 4px 0 0; padding-left: 18px; color: var(--bad); font-size: 13px; }
-.workshop-dialog .ws-previews { display: flex; gap: 8px; overflow-x: auto; margin-bottom: 12px; }
-.workshop-dialog .ws-previews img { height: 180px; border-radius: 10px; }
+.workshop-dialog .ws-previews { display: flex; gap: 10px; overflow-x: auto; margin-bottom: 14px; padding-bottom: 6px; scroll-snap-type: x proximity; }
+.workshop-dialog .ws-previews img { height: 260px; border-radius: 10px; }
+.workshop-dialog .ws-preview-open { flex: none; min-width: 60px; padding: 0; border: 0; border-radius: 10px; overflow: hidden; background: var(--accent-soft); cursor: zoom-in; scroll-snap-align: start; }
+.workshop-dialog .ws-preview-open img { display: block; max-width: min(640px, 78vw); object-fit: cover; }
+.workshop-dialog .ws-preview-open:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.workshop-dialog .ws-previews.blur .ws-preview-open { cursor: pointer; }
+@media (max-width: 600px) { .workshop-dialog .ws-detail .ws-previews img { height: 220px; } }
+/* The pictures looked at large (web/workshop-pictures.js): over everything, on its own dark ground. */
+.ws-pictures { width: 100vw; height: 100dvh; max-width: none; max-height: none; margin: 0; padding: 0; border: 0; overflow: hidden; background: #0c0c0e; color: #fff; }
+.ws-pictures::backdrop { background: transparent; }
+.ws-pictures[open] { display: flex; flex-direction: column; }
+.ws-pictures-head { display: flex; align-items: center; justify-content: space-between; padding: max(8px, env(safe-area-inset-top)) 12px 4px 16px; font-size: 14px; }
+.ws-pictures-stage { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; padding: 0 12px max(16px, env(safe-area-inset-bottom)); touch-action: pan-y pinch-zoom; user-select: none; -webkit-user-select: none; }
+.ws-pictures-stage img { max-width: 100%; max-height: 100%; object-fit: contain; border-radius: 6px; }
+.ws-pictures-stage img[hidden] { display: none; }
+.ws-pictures-close, .ws-pictures-turn { width: 44px; height: 44px; padding: 0 0 3px; border: 0; border-radius: 50%; background: rgba(40, 40, 44, .72); color: #fff; font-size: 26px; line-height: 1; cursor: pointer; }
+.ws-pictures-close:hover, .ws-pictures-turn:hover { background: rgba(80, 80, 86, .9); }
+.ws-pictures-close:focus-visible, .ws-pictures-turn:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+.ws-pictures-turn { position: absolute; top: calc(50% - 22px); }
+.ws-pictures-turn.prev { left: 12px; }
+.ws-pictures-turn.next { right: 12px; }
 /* 发布: each preview can be taken away; 沿用上一版 beside what is still the last version's. */
 .workshop-dialog .ws-preview-one { position: relative; flex: none; }
-.workshop-dialog .ws-previews-edit img { height: 120px; display: block; }
+.workshop-dialog .ws-previews-edit .ws-preview-open img { height: 130px; max-width: 260px; display: block; }
+.workshop-dialog .ws-preview-tools { display: flex; gap: 4px; justify-content: center; margin-top: 4px; }
 .workshop-dialog .ws-preview-drop { position: absolute; top: 4px; right: 4px; width: 24px; height: 24px; border: 0; border-radius: 50%; background: color-mix(in srgb, var(--surface) 85%, transparent); color: var(--text); font-size: 15px; line-height: 1; cursor: pointer; }
 .workshop-dialog .ws-preview-drop:hover { color: var(--bad); }
 .workshop-dialog .ws-reused { align-self: center; color: var(--muted); font-size: 12.5px; }
@@ -390,8 +410,8 @@
 
 /* 通知: the toolbar's 小喇叭 (the user, 2026-12-08). Its count a small red dot; opened, a panel under it (a phone's: from
    the bottom, below). Unread ones bold with a dot; one about a 投稿 a link to its row. */
-.workshop-dialog .ws-notices-open { position: relative; }
-.workshop-dialog .ws-bell-count { top: -5px; right: -7px; }
+.workshop-dialog :is(.ws-notices-open, .ws-downloads-open) { position: relative; }
+.workshop-dialog .ws-bell-count, .workshop-dialog .ws-tools .ws-count-dot { top: -5px; right: -7px; }
 /* What is new, where it is dealt with: a red number on 已安装, 关注, 我的发布 and the 小喇叭 (workshop.js drawDots), and a red
    dot down to the row or card itself (.ws-here). */
 .workshop-dialog .ws-count-dot { position: absolute; top: -3px; right: -3px; display: grid; place-items: center; min-width: 17px; height: 17px; padding: 0 4px; border-radius: 999px; background: var(--bad); color: #fff; font-size: 11px; font-weight: 700; line-height: 1; box-shadow: 0 0 0 2px var(--surface); }
@@ -400,7 +420,7 @@
 .workshop-dialog .ws-here { flex: none; display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--bad); }
 .workshop-dialog .ws-inst-filter .ws-here { margin-inline-end: 6px; vertical-align: 1px; }
 .workshop-dialog .ws-chip.ws-new { color: #fff; background: var(--bad); }
-.workshop-dialog .ws-notices-pop { position: absolute; z-index: 30; width: min(360px, calc(100% - 16px)); max-height: 60vh; overflow-y: auto; padding: 12px 14px; border: 1px solid var(--line); border-radius: 14px; background: var(--raised); box-shadow: 0 12px 32px rgb(0 0 0 / .18); }
+.workshop-dialog :is(.ws-notices-pop, .ws-downloads-pop) { position: absolute; z-index: 30; width: min(360px, calc(100% - 16px)); max-height: 60vh; overflow-y: auto; padding: 12px 14px; border: 1px solid var(--line); border-radius: 14px; background: var(--raised); box-shadow: 0 12px 32px rgb(0 0 0 / .18); }
 .workshop-dialog .ws-notices-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
 .workshop-dialog .ws-notices-head h3 { margin: 0; font-size: 15px; }
 .workshop-dialog .ws-notices-pop .ws-notices li { align-items: baseline; gap: 8px; }
@@ -416,9 +436,32 @@
 .workshop-dialog .ws-notice-more { display: block; margin-top: 2px; }
 .workshop-dialog .ws-notice-go { flex: none; color: var(--faint); font-size: 17px; line-height: 1; }
 .workshop-dialog .ws-notice-link:hover .ws-notice-go, .workshop-dialog .ws-notice-link:focus-visible .ws-notice-go { color: var(--accent); }
-.workshop-dialog .ws-notices-pop:focus { outline: none; }
-.workshop-dialog .ws-notices-backdrop { display: none; }
+.workshop-dialog :is(.ws-notices-pop, .ws-downloads-pop):focus { outline: none; }
+.workshop-dialog :is(.ws-notices-backdrop, .ws-downloads-backdrop) { display: none; }
 .workshop-dialog .ws-notice-link:hover .ws-notice-text, .workshop-dialog .ws-notice-link:focus-visible .ws-notice-text { color: var(--accent); text-decoration: underline; }
+
+/* 下载列表 (workshop-downloads.js): the toolbar's button, its panel (laid as 通知's), and an item under way in its own
+   button or label, filled as far as it has come. */
+.workshop-open > span[data-task]::after { content: " · " attr(data-task); color: var(--muted); font-size: .86em; }
+.workshop-dialog .ws-downloads-open .ws-count-dot { background: var(--accent); color: var(--accent-ink); }
+.workshop-dialog .ws-downloads-pop { width: min(420px, calc(100% - 16px)); }
+.workshop-dialog .ws-tasks { list-style: none; margin: 0; padding: 0; }
+.workshop-dialog .ws-task { display: grid; grid-template-columns: 40px minmax(0, 1fr) auto; align-items: center; gap: 4px 12px; padding: 10px 0; border-top: 1px solid var(--line-soft); }
+.workshop-dialog .ws-task:first-child { border-top: 0; }
+.workshop-dialog .ws-task .ws-thumb.small { width: 40px; border-radius: 8px; }
+.workshop-dialog .ws-task .ws-thumb.small .ws-thumb-letter { font-size: 17px; }
+.workshop-dialog .ws-task-main { display: grid; gap: 4px; min-width: 0; }
+.workshop-dialog .ws-task-name { justify-self: start; max-width: 100%; overflow: hidden; padding: 0; border: 0; background: none; color: var(--ink); font: 600 14px/1.4 var(--ui); text-align: start; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
+.workshop-dialog .ws-task-line { margin: 0; color: var(--muted); font-size: 12.5px; line-height: 1.5; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.workshop-dialog .ws-task[data-state="failed"] .ws-task-line { color: var(--bad); }
+.workshop-dialog .ws-task[data-state="done"] .ws-task-line { color: var(--ok); }
+.workshop-dialog .ws-task-bar { height: 4px; overflow: hidden; border-radius: 999px; background: color-mix(in srgb, var(--ink) 10%, transparent); }
+.workshop-dialog .ws-task-bar > span { display: block; width: 0; height: 100%; border-radius: inherit; background: var(--accent); transition: width .6s linear; }
+.workshop-dialog .ws-task-bar.unsure > span { width: 30%; animation: ws-task-run 1.3s ease-in-out infinite alternate; }
+.workshop-dialog .ws-task[data-state="waiting"] .ws-task-bar > span { display: none; }
+@keyframes ws-task-run { from { margin-left: 0; } to { margin-left: 70%; } }
+.workshop-dialog .ws-task-btn, .workshop-dialog .ws-task-chip { color: var(--ink); background: linear-gradient(color-mix(in srgb, var(--accent) 26%, transparent) 0 0) 0 0 / var(--share, 0%) 100% no-repeat, color-mix(in srgb, var(--accent) 10%, var(--raised)); border-color: transparent; font-variant-numeric: tabular-nums; transition: background-size .6s linear; }
+@media (prefers-reduced-motion: reduce) { .workshop-dialog .ws-task-bar.unsure > span { animation: none; width: 100%; opacity: .45; } }
 
 /* 投过的作品: the summary in 我的发布 (counts, what wants me) and its page (kinds, states, search, pages). */
 .workshop-dialog .ws-subs-counts { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 4px; margin: -2px 0 10px; font-size: 13.5px; }
@@ -494,6 +537,7 @@
 .workshop-dialog .ws-kit-actions { display: flex; gap: 8px; flex-wrap: wrap; }
 .workshop-dialog .ws-kit-actions .btn { text-decoration: none; }
 .workshop-dialog .ws-kit-link { margin-top: 4px !important; }
+.workshop-dialog .ws-kit-link a { color: var(--accent); text-underline-offset: 3px; }
 /* 深渊区 not open yet (format.mjs ABYSS_OPEN): its switch in 源 and its 分区 in 发布 shown greyed out. */
 .workshop-dialog .check-row.muted { color: var(--faint); cursor: not-allowed; }
 .workshop-dialog .check-row.muted input { cursor: not-allowed; }
@@ -537,8 +581,10 @@
   .workshop-dialog .ws-kit-actions { width: 100%; }
   .workshop-dialog .ws-kit-actions .btn { flex: 1 1 0; justify-content: center; text-align: center; }
   .workshop-dialog .ws-pick { flex-wrap: wrap; }
-  .workshop-dialog .ws-pick > .btn { margin-left: 68px; }
+  .workshop-dialog .ws-pick .ws-mini-body { flex: 1 1 0; }
   .workshop-dialog .ws-pick-actions { flex: 1 1 100%; justify-content: flex-start; margin-left: 68px; }
+  /* Its one button beside the name (an old WebView without :has keeps it under). */
+  .workshop-dialog .ws-pick-actions:has(> .btn:only-child) { flex: none; margin-left: 0; }
   .ws-cardlist { grid-template-columns: 1fr; }
 }
 .workshop-dialog .ws-held { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
@@ -684,21 +730,22 @@
 
   /* The top: three rows, fixed above the list (the list scrolls under it). */
   .workshop-dialog .ws-head {
-    display: grid; grid-template-columns: minmax(0, 1fr) repeat(3, 44px);
-    grid-template-areas: "title sources refresh close" "tabs tabs tabs tabs" "search search search filter" "bar bar bar bar";
+    display: grid; grid-template-columns: minmax(0, 1fr) repeat(4, 44px);
+    grid-template-areas: "title sources refresh downloads close" "tabs tabs tabs tabs tabs" "search search search search filter" "bar bar bar bar bar";
     align-items: center; gap: 8px 2px; padding: max(6px, env(safe-area-inset-top)) 8px 10px 16px;
   }
-  .workshop-dialog:not(.ws-browsing) .ws-head { grid-template-areas: "title sources refresh close" "tabs tabs tabs tabs"; }
+  .workshop-dialog:not(.ws-browsing) .ws-head { grid-template-areas: "title sources refresh downloads close" "tabs tabs tabs tabs tabs"; }
   /* Logged in: the 小喇叭 between 刷新 and 关闭. */
-  .workshop-dialog.ws-bell-on .ws-head { grid-template-columns: minmax(0, 1fr) repeat(4, 44px); grid-template-areas: "title sources refresh notices close" "tabs tabs tabs tabs tabs" "search search search search filter" "bar bar bar bar bar"; }
-  .workshop-dialog.ws-bell-on:not(.ws-browsing) .ws-head { grid-template-areas: "title sources refresh notices close" "tabs tabs tabs tabs tabs"; }
+  .workshop-dialog.ws-bell-on .ws-head { grid-template-columns: minmax(0, 1fr) repeat(5, 44px); grid-template-areas: "title sources refresh downloads notices close" "tabs tabs tabs tabs tabs tabs" "search search search search search filter" "bar bar bar bar bar bar"; }
+  .workshop-dialog.ws-bell-on:not(.ws-browsing) .ws-head { grid-template-areas: "title sources refresh downloads notices close" "tabs tabs tabs tabs tabs tabs"; }
   .workshop-dialog .ws-notices-open { grid-area: notices; }
-  .workshop-dialog .ws-count-dot, .workshop-dialog .ws-bell-count { top: 4px; right: 4px; }
+  .workshop-dialog .ws-downloads-open { grid-area: downloads; }
+  .workshop-dialog .ws-count-dot, .workshop-dialog .ws-tools .ws-count-dot { top: 4px; right: 4px; }
   .workshop-dialog .ws-tabs .ws-count-dot { top: 2px; right: 2px; min-width: 16px; height: 16px; font-size: 10.5px; box-shadow: none; }
   /* 通知 from the bottom on a phone, over a shade that closes it. */
-  .workshop-dialog .ws-notices-backdrop { display: block; position: fixed; inset: 0; z-index: 29; background: rgb(0 0 0 / .45); animation: ws-shade-in .18s ease-out; }
+  .workshop-dialog :is(.ws-notices-backdrop, .ws-downloads-backdrop) { display: block; position: fixed; inset: 0; z-index: 29; background: rgb(0 0 0 / .45); animation: ws-shade-in .18s ease-out; }
   @keyframes ws-shade-in { from { opacity: 0; } }
-  .workshop-dialog .ws-notices-pop { position: fixed; top: auto !important; right: 0 !important; bottom: 0; left: 0; width: auto; max-height: 70vh; padding: 16px 16px max(16px, env(safe-area-inset-bottom)); border-radius: 18px 18px 0 0; border-bottom: 0; }
+  .workshop-dialog :is(.ws-notices-pop, .ws-downloads-pop) { position: fixed; top: auto !important; right: 0 !important; bottom: 0; left: 0; width: auto; max-height: 70vh; padding: 16px 16px max(16px, env(safe-area-inset-bottom)); border-radius: 18px 18px 0 0; border-bottom: 0; }
   .workshop-dialog .ws-notices-pop .ws-notices li { padding: 10px 0; font-size: 14.5px; }
   /* 投过的作品's page: the kinds on a strip that scrolls sideways, the states wrapping, buttons big enough. */
   .workshop-dialog .ws-subs-kinds { flex-wrap: nowrap; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; margin: 0 -16px; padding: 0 16px; }
@@ -798,7 +845,8 @@
 }
 
 /* ─── 已安装 (the player's ask, 2026-12-08): rows folded to one line by default, a strip of filters on top ─────────── */
-.workshop-dialog .ws-inst-filterbar { display: flex; align-items: center; gap: 8px; }
+.workshop-dialog .ws-inst-filterbar { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; }
+.workshop-dialog .ws-mod-file { margin: 0 0 10px; }
 .workshop-dialog .ws-inst-filters { display: flex; flex-wrap: wrap; gap: 6px; flex: 1 1 auto; min-width: 0; }
 .workshop-dialog .ws-inst-filter { flex: none; height: 30px; padding: 0 12px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface); color: var(--muted); font: 13px var(--ui); white-space: nowrap; cursor: pointer; transition: border-color .15s, color .15s, background .15s; }
 .workshop-dialog .ws-inst-filter:hover { color: var(--ink); }
@@ -857,13 +905,44 @@
 
 @media (max-width: 600px) {
   .workshop-dialog .ws-inst-filterbar { flex-wrap: wrap; }
-  .workshop-dialog .ws-inst-filters { flex-wrap: nowrap; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; margin: 0 -12px; padding: 0 12px; }
+  .workshop-dialog .ws-inst-filters { flex: 1 0 100%; flex-wrap: nowrap; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; margin: 0 -16px; padding: 0 16px; }
   .workshop-dialog .ws-inst-filters::-webkit-scrollbar { display: none; }
   .workshop-dialog .ws-inst-filter { height: 34px; padding: 0 14px; font-size: 13.5px; }
   .workshop-dialog .ws-update-all { margin-left: auto; }
   .workshop-dialog .ws-fold-head { gap: 10px; padding: 10px; }
   .workshop-dialog .ws-fold-inner { padding: 0 10px; }
-  .workshop-dialog .ws-fold .ws-inst-actions .btn { min-height: 34px; }
+  .workshop-dialog .ws-fold .ws-inst-actions .btn { min-height: 36px; }
+  .workshop-dialog .ws-inst-actions { gap: 8px; margin-top: 8px; }
+  .workshop-dialog .ws-inst-actions .btn.primary { order: -1; }
+  .workshop-dialog .ws-note.row { justify-content: space-between; }
+
+  /* Headings clear of what is under them; 返回 starts where the page does, its own padding outside. */
+  .workshop-dialog .ws-preview > h2, .workshop-dialog .ws-page-title { margin: 0 0 12px; }
+  .workshop-dialog .ws-sources > h2 { margin: 0 0 6px; }
+  .workshop-dialog .ws-back { margin: -6px 0 4px -12px; }
+
+  /* An item's head: the picture beside its name, then the words and the buttons the whole width. */
+  .workshop-dialog .ws-hero { grid-template-columns: 96px minmax(0, 1fr); gap: 8px 14px; }
+  .workshop-dialog .ws-hero-main { display: contents; }
+  .workshop-dialog .ws-thumb.hero { grid-row: 1 / span 3; }
+  .workshop-dialog .ws-hero-title, .workshop-dialog .ws-hero-by, .workshop-dialog .ws-hero-main > .ws-badges { grid-column: 2; }
+  .workshop-dialog .ws-hero-by .ws-dot { display: none; }
+  .workshop-dialog .ws-hero-by > span:last-child { flex-basis: 100%; }
+  .workshop-dialog :is(.ws-hero-summary, .ws-hero-actions, .ws-hero-main > .ws-blocks) { grid-column: 1 / -1; }
+  .workshop-dialog .ws-hero-actions > .btn { flex: 1 1 0; min-height: 44px; }
+  .workshop-dialog .ws-hero-actions > .ws-like-wrap { flex: 1 1 0; }
+  .workshop-dialog .ws-hero-actions > .ws-like-wrap > .btn { flex: 1 1 auto; min-height: 44px; }
+  .workshop-dialog .ws-hero-actions .btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
+
+  /* The last row of a page that goes ahead: back and on, as wide as the page. */
+  .workshop-dialog .ws-preview > .ws-actions { margin-top: 14px; }
+  .workshop-dialog .ws-preview > .ws-actions > .btn { flex: 1 1 0; min-height: 44px; }
+  .workshop-dialog .ws-preview > .ws-actions > .btn.primary { flex-grow: 2; }
+}
+
+@media (max-width: 600px) {
+  .workshop-dialog.ws-publish .ws-step { text-align: center; padding: 8px 2px; }
+  .workshop-dialog.ws-publish .ws-close { font-size: 22px; }
 }
 
 /* ─── 发布更新 (web/workshop-publish.js showUpdate): one page in place of the five steps ─── */

@@ -2252,6 +2252,57 @@
           }
         }
       ]
+    },
+    {
+      "version": "3.2.1",
+      "date": "2026-12",
+      "after": true,
+      "items": [
+        {
+          "image": "3.2.1-memory.webp",
+          "zh": {
+            "title": "记忆簿能记下谁知道这件事",
+            "text": "旧船票背面的留言，只有谁读过？在记忆簿里点「修改」，展开「剧情标注」，可以写下时间、人物和知情人，分清事实、传闻与推测，也能标明约定是否履行。\n限定知情人或勾选「仅留档」后，这条记忆不会自动带进「往事」。原文和剧情存档仍在，导出的世界书里也有正文，分享前请检查。"
+          },
+          "en": {
+            "title": "Who knows what? Add story notes",
+            "text": "Who read the message on the back of the ticket? Edit a Memory book entry and expand Story notes. Record when it happened, who was there and who knows. Mark a rumor as such, or track a promise.\nRestricted and archive-only entries stay out of automatic Backstory recall. The text remains in messages, story archives and exported world books. Check before sharing."
+          }
+        },
+        {
+          "image": "3.2.1-downloads.webp",
+          "zh": {
+            "title": "工坊下载排到哪了，随时能看",
+            "text": "点工坊顶部的「下载」，看排队、速度、进度和安装结果。离开工坊或刷新页面，回来还能接着看，也可以取消或重试。\n更新大的角色卡文件包和 mod 时，能复用的部分就不再下载。一次实测中，168 MB 的包只下了 18 MB。最后仍会核对整个文件。"
+          },
+          "en": {
+            "title": "Track downloads in the Workshop",
+            "text": "Open Downloads to see the queue, speed, progress and results. You can cancel or retry, leave the Workshop or reload the page and check again later.\nUpdates to large card packs and mods reuse unchanged parts when possible. In one test, a 168 MB pack needed just 18 MB of downloads. The complete file is still checked."
+          }
+        },
+        {
+          "image": "3.2.1-orbit.webp",
+          "zh": {
+            "title": "插件可以有自己的悬浮窗",
+            "text": "支持悬浮窗的插件能跟着你切换角色卡，拖到屏幕边缘就能收起。图里的「对话轮盘」是需要另装的插件，轻点头像就能切换对话。\n能看哪些导航信息、能否切换对话和调用界面，都由你决定。修改收藏、置顶、分组或对话标题时还会再次确认。"
+          },
+          "en": {
+            "title": "Plugin overlays can follow you across cards",
+            "text": "Drag an overlay to the edge to tuck it away. The chat wheel shown here is an optional plugin installed separately. Tap a portrait to switch chats.\nChoose what navigation details a plugin can read and whether it can switch chats or open app controls. Changes to favorites, pins, groups or chat titles still ask for confirmation."
+          }
+        },
+        {
+          "icon": "📚",
+          "zh": {
+            "title": "长对话更好翻，备份多一道检查",
+            "text": "从记忆簿或「回看历史」跳到很早的一轮，不必等中间几百轮都显示出来。切换分支、结算游戏回合更快，经营盘面也减少了重复计算。\n在一个分支修改记忆，其他分支保留原来的版本。导出备份前会检查对话能否导回，覆盖恢复中断后会核对正文、配图和剧情向导。"
+          },
+          "en": {
+            "title": "Faster navigation and safer backups",
+            "text": "Jump to an earlier turn without loading hundreds of intervening messages. Switching branches, resolving game turns and revisiting the simulation board take less work.\nMemory edits stay on their branch. Backups check chats before export. After an interrupted restore, the app checks the chat, its pictures and its story guide together."
+          }
+        }
+      ]
     }
   ]
 }

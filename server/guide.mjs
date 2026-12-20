@@ -245,6 +245,7 @@ export function createGuide(store, { engine } = {}) {
       jobs.get(chatId)?.controller.abort()
       await serial(chatId, () => rm(fileOf(chatId), { force: true }))
     },
+    isRunning: id => jobs.has(id),
     busy: () => jobs.size > 0,
   }
 }

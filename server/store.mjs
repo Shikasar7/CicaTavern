@@ -11,6 +11,7 @@ import { cleanAppearance } from '../web/shared/appearance.js'
 import { cleanList, DEFAULT_ITEM, defaultOf } from '../web/shared/personas.js'
 import { cleanCompaction, cleanMemory, cleanToolPrompts } from './context.mjs'
 import { span } from './perf.mjs'
+import { unpackChat, isPacked } from './chat-form.mjs'
 
 /** @param dir - the edition's folder under the home directory (edition.mjs dataDir). */
 export function defaultDataRoot(dir = '.agent-tavern') {
@@ -22,6 +23,7 @@ export function newId() {
 }
 
 const SAFE_ID = /^[a-zA-Z0-9_-]{1,64}$/
+const DAMAGED_FILE = '有个数据文件坏了，读不出来，多半是存档时断电或强制关机。设置 → 更多 → 错误日志 里写了是哪个文件'
 // A bounded duplicate-delivery window, not a queue: loading a file never replays an operation.
 const receipts = raw => Array.isArray(raw?._globalTurnIds)
   ? raw._globalTurnIds.slice(-256).filter(id => typeof id === 'string' && SAFE_ID.test(id)) : []
@@ -190,7 +192,7 @@ export function lockFile(file, work) {
  * `still`: asked last, with everything ready and no other write to the file under way; false leaves the file as it
  * is (多端同步: the player saved it since). → whether it was written.
  */
-export function writeJson(file, value, { still = null } = {}) {
+export function writeJson(file, value, { still = null, beforeReplace = null } = {}) {
   const text = JSON.stringify(value, null, 1)
   return lockFile(file, async () => {
     await mkdir(path.dirname(file), { recursive: true })
@@ -210,6 +212,8 @@ export function writeJson(file, value, { still = null } = {}) {
         await rm(tmp, { force: true })
         return false
       }
+      // A restore swaps prepared attachments only after the full chat is on disk.
+      if (beforeReplace) await beforeReplace(tmp)
       await renameOver(tmp, file)
       return true
     } catch (error) {
@@ -252,6 +256,31 @@ function createLocks() {
     }).catch(() => {})
     return run
   }
+}
+
+// Navigation only needs file stamps for unchanged entries. Bound concurrency
+// on phones, preserve directory order on ties and never parse many large
+// dossiers at once.
+const listStamp = info => [info.ino, info.size, info.mtimeMs, info.ctimeMs].join(':')
+async function listedStats(dir) {
+  let names
+  try {
+    names = (await readdir(dir)).filter(name => name.endsWith('.json'))
+  } catch (error) {
+    if (error.code === 'ENOENT') return new Map()
+    throw error
+  }
+  const files = names.map(name => path.join(dir, name))
+  const found = new Map(files.map(file => [file, null]))
+  let next = 0
+  async function worker() {
+    while (next < files.length) {
+      const file = files[next++]
+      found.set(file, await stat(file).catch(() => null))
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(files.length, 8) }, worker))
+  return found
 }
 
 async function listJson(dir, damaged) {
@@ -396,6 +425,7 @@ export function createStore(root = defaultDataRoot(), { subscription = true, lan
   const chatFile = id => path.join(dirs.chats, `${checkId(id)}.json`)
   // chatHeads: a chat file's summary, kept while the file stays as it was read (its time and size).
   const headCache = new Map()
+  const bookNames = new Map()
   const presetFile = id => path.join(dirs.presets, `${checkId(id)}.json`)
   // A preset's Tavern Helper scripts (server/preset-scripts.mjs), beside it rather than in it: the list reads every preset.
   const presetScriptsFile = id => path.join(root, 'preset-scripts', `${checkId(id)}.json`)
@@ -403,6 +433,7 @@ export function createStore(root = defaultDataRoot(), { subscription = true, lan
   const globalScriptsFile = path.join(root, 'global-scripts.json')
   const globalScriptTextsFile = path.join(root, 'global-scripts-text.json')
   const locked = createLocks()
+  const restoring = new Set()
   // Told of each chat and card saved or deleted (http.mjs passes it on to the open pages: a phone's turn shows on the computer).
   const listeners = new Set()
   const changed = change => {
@@ -431,10 +462,19 @@ export function createStore(root = defaultDataRoot(), { subscription = true, lan
     } catch (error) {
       if (!error.unreadable) throw error
       damaged({ file, message: error.message })
-      throw httpError(500, '有个数据文件坏了，读不出来，多半是存档时断电或强制关机。设置 → 更多 → 错误日志 里写了是哪个文件')
+      throw httpError(500, DAMAGED_FILE)
     }
   }
   const readInList = file => readListed(file, damaged)
+  // For a list: one that cannot be put back together is listed as its file says (its title is there) and stays where it
+  // is; opening it says why.
+  const listedChat = (chat, summaryOnly = false) => {
+    try {
+      return unpackChat(chat)
+    } catch {
+      return summaryOnly && chat ? { id: chat.id, cardId: chat.cardId, title: chat.title, updatedAt: chat.updatedAt, nodes: {} } : null
+    }
+  }
   // The card list's row of each card (listCardSummaries), by its folder: kept while card.json stays the same file
   // (identity, time, size), so opening the list does not read every card whole again (64 cards were 48 MB to read,
   // 0.3–2 s a list; user 2026-12-17: 新开 8791 加载列表有点慢).
@@ -468,8 +508,12 @@ export function createStore(root = defaultDataRoot(), { subscription = true, lan
       return () => damagedListeners.delete(listener)
     },
     /** Run `fn` (its getChat … saveChat of chat `id`) with no other such section on that chat meanwhile. */
-    withChat(id, fn) {
-      return locked(`chat:${id}`, fn)
+    withChat(id, fn, { restore = false } = {}) {
+      if (!restore) return locked(`chat:${id}`, fn)
+      return locked(`chat:${id}`, async () => {
+        restoring.add(id)
+        try { return await fn() } finally { restoring.delete(id) }
+      })
     },
     async init() {
       for (const dir of Object.values(dirs)) await mkdir(dir, { recursive: true })
@@ -709,6 +753,26 @@ export function createStore(root = defaultDataRoot(), { subscription = true, lan
     async listBooks() {
       return (await listJson(dirs.books, damaged)).sort((a, b) => a.name.localeCompare(b.name))
     },
+    // Frames need the names of the whole library, not every book's entries.
+    // Only names are retained; attached books still use the normal fresh read.
+    async listBookNames() {
+      const files = await listedStats(dirs.books)
+      const result = []
+      for (const [file, info] of files) {
+        if (!info) continue
+        const stamp = listStamp(info)
+        let cached = bookNames.get(file)
+        if (cached?.stamp !== stamp) {
+          const book = await readInList(file)
+          if (typeof book?.name !== 'string') continue
+          cached = { stamp, name: book.name }
+          bookNames.set(file, cached)
+        }
+        result.push(cached.name)
+      }
+      for (const file of bookNames.keys()) if (!files.has(file)) bookNames.delete(file)
+      return result.sort((a, b) => a.localeCompare(b))
+    },
     async getBook(id) {
       const book = await readData(bookFile(id), null)
       if (!book) throw httpError(404, '世界书不存在')
@@ -716,10 +780,12 @@ export function createStore(root = defaultDataRoot(), { subscription = true, lan
     },
     async saveBook(book) {
       await writeJson(bookFile(book.id), book)
+      bookNames.delete(bookFile(book.id))
       return book
     },
     async deleteBook(id) {
       await lockFile(bookFile(id), () => rm(bookFile(id), { force: true }))
+      bookNames.delete(bookFile(id))
     },
 
     async listPresets() {
@@ -860,7 +926,8 @@ export function createStore(root = defaultDataRoot(), { subscription = true, lan
     async listChats(cardId) {
       const chats = await listJson(dirs.chats, damaged)
       return chats
-        .filter(chat => !cardId || chat.cardId === cardId)
+        .map(chat => listedChat(chat))
+        .filter(chat => chat && (!cardId || chat.cardId === cardId))
         .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
     },
     /**
@@ -871,27 +938,17 @@ export function createStore(root = defaultDataRoot(), { subscription = true, lan
     async chatHeads(cardId, summarize) {
       const timing = span('chat.list')
       let read = 0
-      let names
-      try {
-        names = await readdir(dirs.chats)
-      } catch (error) {
-        if (error.code === 'ENOENT') return []
-        throw error
-      }
       const heads = []
-      const present = new Set()
-      for (const name of names) {
-        if (!name.endsWith('.json')) continue
-        const file = path.join(dirs.chats, name)
-        present.add(file)
-        const info = await stat(file).catch(() => null)
+      const present = await listedStats(dirs.chats)
+      for (const [file, info] of present) {
         if (!info) continue
         let head = headCache.get(file)
-        if (!head || head.mtimeMs !== info.mtimeMs || head.size !== info.size || head.summarize !== summarize) {
-          const chat = await readInList(file)
+        const stamp = listStamp(info)
+        if (!head || head.stamp !== stamp || head.summarize !== summarize) {
+          const chat = listedChat(await readInList(file), true)
           read++
           if (!chat) continue
-          head = { mtimeMs: info.mtimeMs, size: info.size, summarize, cardId: chat.cardId, trial: Boolean(chat.trial), id: chat.id, updatedAt: String(chat.updatedAt ?? ''), summary: summarize(chat) }
+          head = { stamp, summarize, cardId: chat.cardId, trial: Boolean(chat.trial), id: chat.id, updatedAt: String(chat.updatedAt ?? ''), summary: summarize(chat) }
           headCache.set(file, head)
         }
         if (!cardId || head.cardId === cardId) heads.push(head)
@@ -900,24 +957,38 @@ export function createStore(root = defaultDataRoot(), { subscription = true, lan
       timing({ files: present.size, read })
       return heads.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
     },
-    async getChat(id) {
+    async getChat(id, { preview = false } = {}) {
+      if (restoring.has(id)) await locked(`chat:${id}`, () => {})
       const timing = span('chat.read')
-      const chat = await readData(chatFile(id), null)
+      const file = chatFile(id)
+      const saved = await readData(file, null)
+      let chat
+      try {
+        chat = unpackChat(saved, { preview })
+      } catch (error) {
+        if (error.code === 'CHAT_EDITED') throw httpError(409, '旧版改动过提示页，原对话只读。请先保留原文件再恢复。')
+        if (error.code === 'CHAT_NEWER') throw httpError(409, '这段对话是用更新的 CicaTavern 存的，请先更新再打开')
+        damaged({ file, message: error.message })
+        throw httpError(500, DAMAGED_FILE)
+      }
       timing({ nodes: chat ? Object.keys(chat.nodes ?? {}).length : 0 })
       if (!chat) throw httpError(404, '对话不存在')
       return chat
     },
     /** `keepTime`: a change no one made to the story (housekeeping): the chat keeps its place in the lists. */
-    async saveChat(chat, { keepTime = false } = {}) {
+    async saveChat(chat, { keepTime = false, notify = true, beforeReplace = null } = {}) {
+      if (isPacked(chat) || chat.noticeEdited) throw httpError(409, '旧版改动过提示页，原对话只读。请先保留原文件再恢复。')
       if (!keepTime || !chat.updatedAt) chat.updatedAt = new Date().toISOString()
       const timing = span('chat.write')
-      await writeJson(chatFile(chat.id), chat)
+      await writeJson(chatFile(chat.id), chat, { beforeReplace })
+      headCache.delete(chatFile(chat.id))
       timing()
-      changed({ kind: 'chat', id: chat.id, cardId: chat.cardId })
+      if (notify) changed({ kind: 'chat', id: chat.id, cardId: chat.cardId })
       return chat
     },
     async deleteChat(id) {
       await rm(chatFile(id), { force: true })
+      headCache.delete(chatFile(id))
       changed({ kind: 'chat', id, deleted: true })
     },
   }

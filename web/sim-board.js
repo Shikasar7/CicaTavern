@@ -567,6 +567,32 @@ export function previewSimFor(chat, rawBook, ops = [], { card = null, gameBook =
   return { book, base, preview: applied.sim, applied, view: view ?? null }
 }
 
+/**
+ * One read-only preview for the visible board. The host clears it on every data refresh,
+ * including edits in place. Between refreshes, a tab switch or a person's page can ask for
+ * the same preview many times. Check both queues by value (another window can replace
+ * an operation without changing the tip or length). Never retain the generating flag.
+ */
+export function createBoardPreview() {
+  let last = null
+  return {
+    clear() { last = null },
+    read({ chat, rawBook, card, gameBook, play, ops, gameOps }, sources) {
+      const path = chat.path
+      const reply = path.findLast(node => node.role === 'assistant')
+      const inputs = [
+        chat, chat.id, chat.cardId, chat.updatedAt, path, path.at(-1), reply, reply?.state,
+        simOnPath(path), path.findLast(node => node.game)?.game, rawBook, card, gameBook, play,
+      ]
+      const queued = JSON.stringify([ops, gameOps])
+      if (last && last.queued === queued && inputs.every((value, i) => value === last.inputs[i])) return last.result
+      const result = previewSimFor(chat, rawBook, ops, sources())
+      last = { inputs, queued, result }
+      return result
+    },
+  }
+}
+
 // What a card's page may not do for the player (CicaTavern.simAct): what cannot be taken back, and what ends the day or a game.
 const PLAYER_ONLY = new Set(['draw', 'buy_token', 'open_day', 'continue', 'dismiss', 'job', 'rescue'])
 

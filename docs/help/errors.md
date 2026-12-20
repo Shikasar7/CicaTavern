@@ -654,6 +654,42 @@ CicaTavern 会弹出的报错：原文（中文和英文界面各一行）、什
 
 聊想法、出方案、写卡、按意见改报错停下时，报错下面可以「换个模型…」选另一个模型，看过估出的花费再点「换这个模型重写」，只这一次用它，草稿的模型不变，见[创作用哪个模型、花多少](features.md#forge-model)。
 
+## 恢复对话时文件不一致或还在写入 {#err-chat-restore-pending}
+
+- 原文：这段对话正在生成，请等生成结束再恢复。
+- 英文：Wait for the reply to finish before restoring this chat.
+- 原文：另一进程可能仍在恢复对话，请关闭它后再打开。
+- 英文：Another process may still be restoring a chat. Close it before reopening the app.
+- 原文：对话在恢复期间有变动，请保留原文件并重新确认。
+- 英文：The chat changed during restore. Keep the original files and review the changes.
+- 原文：备份里的剧情向导记录与对话不符，未替换。
+- 英文：The guide in the backup does not match this chat. Nothing was replaced.
+- 出现在：导入备份，或导入中途强制关闭后重新打开应用时。
+- 原因：对话仍在生成，备份中的剧情向导出错，或中断后本地文件已经变化，无法判断应该保留哪份图片和向导。
+- 解决：先等生成或其他窗口的恢复操作完成。若仍提示文件有变动，退出应用，先复制整个数据文件夹，再核对 chats、media、guides 和 backup-restore 中对应的文件。不要删除恢复记录，也不要在原件上反复覆盖。遇到向导不匹配，请从原设备重新导出完整备份。
+
+## 无法导出完整的对话备份 {#err-chat-backup-export}
+
+- 原文：对话「{0}」展开后超过备份导入上限 64 MiB，超出 {1} 字节。请保留原文件，未导出备份。
+- 英文：Chat “{0}” exceeds the 64 MiB backup import limit by {1} bytes when expanded. Keep the original file. No backup was exported.
+- 原文：对话 {0} 无法完整读取，请保留原文件，未导出备份。
+- 英文：Chat {0} could not be read in full. Keep the original file. No backup was exported.
+- 原文：对话在备份时有变动，请重新导出。
+- 英文：A chat changed during backup. Export again.
+- 原文：配图或剧情向导在备份时有变动，请重新导出。
+- 英文：An image or guide changed during backup. Export again.
+- 出现在：导出备份时，或下载中断后查看诊断记录时。
+- 原因：单段对话展开后超过导入上限，文件读不全，或导出过程中对话及附件有变动。
+- 解决：保留原设备上的数据，不要卸载应用。等生成和编辑结束再试。如果提示超限或无法读取，可以取消勾选「对话和配图」先备份其他内容。这样导出的文件不含对话。
+
+## 旧版改动了存档里的更新提示 {#err-chat-notice-edited}
+
+- 原文：旧版改动过提示页，原对话只读。请先保留原文件再恢复。
+- 原文：An older version edited the notice. This chat is read-only. Keep the original file before recovery.
+- 出现在：用较老版本打开新存档并改动了提示页，再用支持新格式的版本打开时。
+- 原因：真正的对话保存在文件中的另一处，提示页上添加的内容不属于原来的分支。
+- 解决：停止两边的写入，保留原文件和媒体目录，再将原对话恢复为独立副本。不要直接用旧备份覆盖当前进度。
+
 ## 对话太长，超出模型的上下文 {#err-context-full}
 
 - 也叫：上下文超长、context length exceeded、prompt is too long、maximum context、token 超了
@@ -716,6 +752,34 @@ CicaTavern 会弹出的报错：原文（中文和英文界面各一行）、什
 - 出现在：点「隐藏这一轮」时；最后一轮隐藏着时压缩上下文
 - 原因：压缩之前的回合模型已经只读剧情存档，压缩点和开场白是后面的剧情接着写的起点；最后一轮隐藏着时，压缩会把它算进来。
 - 解决：压缩之前的内容在存档里改（「查看 / 修改」）；压缩前先取消最后一轮的隐藏，或者接着写一轮。
+
+## 记忆簿保存或撤销失败 {#err-memory-write}
+
+- 原文：记忆簿已满，请先删除不需要的条目再保存
+- 原文：记忆过长，请精简后保存（标题 40 字、正文 600 字、整条 4 KiB）
+- 原文：请先恢复后面的回合，或接着写一轮再改记忆
+- 原文：记忆或剧情已变动，请复制草稿后重新打开记忆簿核对
+- 原文：改动太大，无法撤销
+- 英文：Memory book full. Remove unwanted entries before saving.
+- 英文：Shorten the memory before saving (title: 40 characters, body: 600, total: 4 KiB).
+- 英文：Restore the folded turns or write a new turn before editing memories.
+- 英文：Memories or story changed. Copy your draft and reopen the book to compare.
+- 英文：Change too large to undo
+- 出现在：聊天页 → 记忆 → 保存、最近修改与撤销
+- 原因：超过容量、回退的位置还有别的分支，或另一处已经改过这条记忆或剧情。单次改动太大时只保留修改记录，不保留可撤销的正文。
+- 解决：保存没成功时先复制草稿。满 300 条要先腾出位置；有冲突时重新打开记忆簿，核对最新内容。显示「无法撤销」不等于保存失败，想恢复时请对照原文手动修改。
+
+## 记忆簿超过导入或同步上限 {#err-memory-merge}
+
+- 原文：存档中的记忆超过 300 条，请先精简再导入
+- 原文：合并后记忆簿会超出 {0} 条。两边都没改，精简记忆后再同步，或把两份对话都留下。
+- 原文：合并后记忆簿会超出 {0} 条。请先精简记忆再同步，或另存一份。
+- 英文：Archive has more than 300 memories. Reduce the number before importing.
+- 英文：Merging would put the memory book {0} over its limit. Both copies are unchanged. Trim the book and sync again, or keep both chats.
+- 英文：Merging would put the memory book {0} over its limit. Trim it before syncing, or save a separate copy.
+- 出现在：导入存档、多端同步 → 待你决定
+- 原因：单本记忆簿最多 300 条。两边各自没满，合并时也可能超出上限。
+- 解决：先备份，再在原设备精简后重新导出或同步。同步时也可以点「另存一份」，保留两份对话再分别整理。
 
 ## 整理记忆没成功 {#err-memory-tidy}
 
@@ -1742,6 +1806,14 @@ CicaTavern 会弹出的报错：原文（中文和英文界面各一行）、什
 - 原因：上传的压缩包只在后台留十分钟，或者中间又导入了另一个压缩包。
 - 解决：重新点「导入角色卡」选一次这个 zip。
 
+## 记忆簿需要新版同步 {#err-sync-memory-version}
+
+- 原文：这段对话的记忆簿在新版中改过。为防止覆盖，已暂停同步这段对话。请把两台设备都更新后再同步。
+- 英文：The memory book in this chat was edited in a newer version. Sync is paused for this chat to avoid overwriting changes. Update both devices and sync again.
+- 出现在：多端同步 → 上次有几项没同步成功
+- 原因：发起同步的设备不会逐条合并新版记忆，可能把一边的修改整本覆盖掉。另一台设备没有把这段对话交给旧版合并。其他对话和素材可以继续同步。
+- 解决：两台设备都更新后点「立即同步」。不用删对话、删记忆或重新配对。
+
 ## 多端同步连不上另一台 {#err-sync-unreachable}
 
 - 原文：连接超时。请确认两台设备在同一局域网，再核对同步地址。
@@ -2556,8 +2628,28 @@ CicaTavern 会弹出的报错：原文（中文和英文界面各一行）、什
 - 原因：东西已经装好了，只是挂到卡上这一步没成功，多半是装的同时卡被删了或改了，或者后台刚好忙。
 - 解决：点提示里的「挂到卡上…」再选一次；提示关掉了就到 工坊 → 已安装，在它那一行点「挂到卡上…」。见[工坊](features.md#workshop)。
 
+## 插件悬浮窗无法打开或保存权限 {#err-plugin-overlay}
+
+- 原文：没能打开插件悬浮窗，请重新打开插件后再试。
+- 英文：Could not open the overlay. Turn the plugin off and on again.
+- 原文：未能保存悬浮窗权限。请检查存储空间，重新确认前先关闭这个插件。
+- 英文：Could not save overlay permissions. Check your storage and disable this plugin until you can review it again.
+- 原因：页面未能读取、应用后台版本过旧或浏览器写入失败。
+- 解决：先停用插件。确认应用版本支持悬浮窗、存储空间足够再重新启用，打开「悬浮窗权限」确认选择。
+
+## 插件信任设置没保存 {#err-workshop-plugin-trust}
+
+- 原文：插件信任记录损坏，已保留原件并清空信任选择。请核对插件后重新选择。
+- 英文：Plugin trust records were damaged. The original was kept and trust choices were cleared. Check the plugins before choosing again.
+- 原文：没能保存插件信任设置，请重新打开插件设置核对后再试。
+- 英文：Could not save plugin trust. Reopen plugin settings to check it and try again.
+- 原因：本机插件信任记录损坏、保存时本机服务暂不可用、设备写入失败，或插件已更新。
+- 解决：等应用恢复连接，确认手机存储空间足够，重新打开「设置 → 更多 → 插件」核对。若插件刚更新，请核对新版来源和权限。收回失败时不要假定已生效。
+
 ## 工坊来的正则不能信任 {#err-workshop-trust-blocked}
 
+- 原文：工坊已将这个文件标记为恶意，不能信任。
+- 英文：The workshop marked this file as malicious. It cannot be trusted.
 - 原文：工坊把它标为恶意，不能信任：它拼出或改过的界面一直不运行脚本。
 - 英文：The workshop marked this as malicious, so it cannot be trusted: the pages it builds or changes never run scripts.
 - 原文：没能读到工坊的下架记录，暂时不能信任：它拼出或改过的界面先不运行脚本。

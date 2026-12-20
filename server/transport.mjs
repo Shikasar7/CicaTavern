@@ -25,6 +25,8 @@ const MEMORY_LIMIT = 64 * 1024 * 1024
 // The most a rescue's rescueContext may be, as JSON in UTF-8 bytes.
 export const RESCUE_CONTEXT_BYTES = 16 * 1024
 const DEFAULT_PRIORITY = 100
+// The most sandboxes kept between turns (a plugin's in one chat each); those of turns still going are over it.
+export const KEPT_BOXES = 16
 
 // What each sandbox has before the plugin's own code: register, and the call the server makes.
 const PRELUDE = `
@@ -78,13 +80,17 @@ function runJobs(vm, runtime) {
  * @param options.onProblem - (pluginName, message): the error log.
  */
 export function createTransport(store, { frameStorage = null, onProblem = () => {} } = {}) {
-  // plugin id → { sign, runtime, entries: [{ vm, index, priority, has }] } (opened again when its code changes).
+  // `${plugin id}|${chat id}` → { plugin, sign, runtime, vms, entries: [{ vm, index, priority, has }], refs, retired },
+  // the least lately used first (opened again when its code changes). A turn holds the sandboxes it runs on (`refs`,
+  // forTurn → release) from before its request till its reply is through afterResponse, however long the model takes:
+  // one taken out of use meanwhile (another chat's turn, the plugin switched off or changed) is only `retired`, and
+  // disposed by the last turn that holds it. Disposed under a turn, its next call would find its context gone.
   const boxes = new Map()
+  // Every sandbox not disposed yet, kept or retired.
+  const living = new Set()
 
-  function close(id) {
-    const box = boxes.get(id)
-    if (!box) return
-    boxes.delete(id)
+  function dispose(box) {
+    living.delete(box)
     for (const vm of box.vms) {
       try {
         vm.dispose()
@@ -96,6 +102,23 @@ export function createTransport(store, { frameStorage = null, onProblem = () => 
       box.runtime.dispose()
     } catch {
       // already
+    }
+  }
+
+  /** Out of use: disposed now, or when the last turn holding it lets it go (release). */
+  function retire(key) {
+    const box = boxes.get(key)
+    if (!box) return
+    boxes.delete(key)
+    box.retired = true
+    if (!box.refs) dispose(box)
+  }
+
+  /** No more than KEPT_BOXES kept: the least lately used of those no turn holds go first. */
+  function trim() {
+    for (const [key, box] of boxes) {
+      if (boxes.size <= KEPT_BOXES) return
+      if (!box.refs) retire(key)
     }
   }
 
@@ -111,7 +134,8 @@ export function createTransport(store, { frameStorage = null, onProblem = () => 
     runtime.setModuleLoader(name => {
       throw new Error(msg`请求钩子的脚本不能引用别的模块（${name}）`)
     })
-    const box = { sign, runtime, vms: [], entries: [], short: false }
+    const box = { plugin: plugin.id, sign, runtime, vms: [], entries: [], short: false, refs: 0, retired: false }
+    living.add(box)
     for (const script of scripts) {
       const left = TURN_MS - budget.spent
       if (left <= 0) {
@@ -151,15 +175,15 @@ export function createTransport(store, { frameStorage = null, onProblem = () => 
   }
 
   /**
-   * The plugins whose hooks run in a turn of `chatId` now, each with its sandbox: [{ plugin, box }]. `budget`: the turn's
-   * time (open). A sandbox is one chat's: what a script keeps in its own variables is not carried into another chat
-   * (opened again when the chat changes).
+   * The plugins whose hooks run in a turn of `chatId` now, each with its sandbox, held for the turn (refs; forTurn lets
+   * them go): [{ plugin, box }]. `budget`: the turn's time (open). A sandbox is one chat's: what a script keeps in its
+   * own variables is not carried into another chat, and is there again when the chat's next turn comes (unless trimmed).
    */
   async function active(chatId, budget) {
     const meta = await store.getGlobalScripts()
     const plugins = pluginsOf(meta).filter(plugin => pluginRunnable(plugin) && plugin.uses.includes('transport'))
     if (!plugins.length) {
-      for (const id of [...boxes.keys()]) close(id)
+      for (const key of [...boxes.keys()]) retire(key)
       return []
     }
     const grants = await transportGrants(store)
@@ -171,16 +195,33 @@ export function createTransport(store, { frameStorage = null, onProblem = () => 
       const scripts = texts.filter(script => script.plugin === plugin.id && typeof script.content === 'string' && registersTransport(script.content))
       if (!scripts.length) continue
       here.add(plugin.id)
-      const sign = `${chatId}|${scripts.map(script => `${script.name}:${hash(script.content)}`).join('|')}`
-      const kept = boxes.get(plugin.id)
-      if (kept?.sign !== sign || kept.short) {
-        close(plugin.id)
-        boxes.set(plugin.id, open(plugin, scripts, sign, budget))
-      }
-      out.push({ plugin, box: boxes.get(plugin.id) })
+      const sign = scripts.map(script => `${script.name}:${hash(script.content)}`).join('|')
+      // Its code changed: its sandboxes of the old code, in every chat, are of no more use.
+      for (const [key, box] of [...boxes]) if (box.plugin === plugin.id && box.sign !== sign) retire(key)
+      const key = `${plugin.id}|${chatId}`
+      let box = boxes.get(key)
+      if (box?.short) retire(key)
+      if (!boxes.has(key)) box = open(plugin, scripts, sign, budget)
+      // The most lately used last (trim).
+      boxes.delete(key)
+      boxes.set(key, box)
+      box.refs += 1
+      out.push({ plugin, box })
     }
-    for (const id of [...boxes.keys()]) if (!here.has(id)) close(id)
+    for (const [key, box] of [...boxes]) if (!here.has(box.plugin)) retire(key)
+    trim()
     return out
+  }
+
+  /** A turn's sandboxes let go of (each once): those retired meanwhile, disposed by the last turn holding them. */
+  function letGo(list) {
+    for (const { box } of list) {
+      box.refs -= 1
+      if (box.refs > 0) continue
+      if (box.retired) {
+        if (living.has(box)) dispose(box)
+      } else trim()
+    }
   }
 
   /** The plugin's settings as kept now: { local: its localStorage, chat: its batches for this chat }. */
@@ -201,8 +242,19 @@ export function createTransport(store, { frameStorage = null, onProblem = () => 
     const budget = { spent: 0 }
     const list = await active(chatId, budget)
     if (!list.length) return null
+    let released = false
+    const release = () => {
+      if (released) return
+      released = true
+      letGo(list)
+    }
     const storage = new Map()
-    for (const { plugin } of list) storage.set(plugin.id, await storageOf(plugin, chatId))
+    try {
+      for (const { plugin } of list) storage.set(plugin.id, await storageOf(plugin, chatId))
+    } catch (error) {
+      release()
+      throw error
+    }
     const order = list.flatMap(({ plugin, box }, at) => box.entries.map((entry, n) => ({ plugin, box, entry, at, n })))
       .sort((a, b) => a.entry.priority - b.entry.priority || a.at - b.at || a.n - b.n)
     const notes = []
@@ -220,6 +272,10 @@ export function createTransport(store, { frameStorage = null, onProblem = () => 
       }
       const { vm, index } = entry
       const { runtime } = box
+      if (released || !living.has(box)) {
+        note(plugin, msg`「${name}」没有调用：这一轮已经结束了`)
+        return null
+      }
       const started = Date.now()
       const deadline = started + Math.min(HOOK_MS, left)
       try {
@@ -255,6 +311,11 @@ export function createTransport(store, { frameStorage = null, onProblem = () => 
 
     const having = name => order.filter(one => one.entry.has.has(name))
     return {
+      /**
+       * The turn is over (its reply kept, failed or stopped): its sandboxes are let go of. engine.mjs calls it however the
+       * turn ends; more than once is once.
+       */
+      release,
       /** The plugins taking part, by name. */
       names: [...new Set(order.map(one => one.plugin.name))],
       has: name => having(name).length > 0,
@@ -296,5 +357,15 @@ export function createTransport(store, { frameStorage = null, onProblem = () => 
     }
   }
 
-  return { forTurn, note: (plugin, text) => onProblem(plugin, text), close: () => [...boxes.keys()].forEach(close) }
+  return {
+    forTurn,
+    note: (plugin, text) => onProblem(plugin, text),
+    /** How many sandboxes: kept for turns to come, and not disposed yet (kept, or retired and held by a turn going on). */
+    sandboxes: () => ({ kept: boxes.size, alive: living.size }),
+    /** The server going: every sandbox disposed, held or not. */
+    close: () => {
+      boxes.clear()
+      for (const box of [...living]) dispose(box)
+    },
+  }
 }

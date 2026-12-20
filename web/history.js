@@ -14,12 +14,71 @@ const RECENT = 10 // rounds spread out at a time
 const LEAD = 0.5 // of them above the top of the view, the rest below
 const REFLOW_MS = 400
 
-/**
- * @param deps.reveal - (node id) draws that message of the chat when it is above the rounds drawn (app.js ensureShown,
- *   plans/66); true when it did.
- * @param deps.drawnFrom - (chat) the index in its path the transcript is drawn from (app.js windowStart).
- */
-export function initHistory({ el, getChat, settleScroll, unfold = () => {}, reveal = () => false, drawnFrom = () => 0 }) {
+// Only the currently open chat needs anchors. Keep them by message id rather
+// than index: inserting a message cannot put a reply in a different round.
+// A distant jump adds a small reading range before the live tail, never
+// replacing the latest card, streaming reply or its controls.
+const RECENT_ROUNDS = 40
+export const MORE_ROUNDS = 20
+export function transcriptWindow() {
+  let saved
+  const reset = () => { saved = null }
+  function remember(chat, from, gap, tail) {
+    saved = { id: chat.id, first: chat.path[from]?.id, gap: chat.path[gap]?.id, tail: chat.path[tail]?.id }
+  }
+  function range(chat) {
+    const path = chat.path
+    const locate = id => id ? path.findIndex(node => node.id === id) : -1
+    let from = saved?.id === chat.id ? locate(saved.first) : -1
+    let gap = locate(saved?.gap)
+    let tail = locate(saved?.tail)
+    if (from < 0 || (saved?.gap && !(from < gap && gap < tail))) {
+      const starts = roundStarts(path)
+      from = starts.length > RECENT_ROUNDS + MORE_ROUNDS / 2 ? starts[starts.length - RECENT_ROUNDS] : 0
+      gap = tail = -1
+      remember(chat, from)
+    }
+    return { from, gap, tail, omitted: i => i < from || (i >= gap && i < tail) }
+  }
+  function reveal(chat, nodeId) {
+    const index = chat.path.findIndex(node => node.id === nodeId)
+    const current = range(chat)
+    if (index < 0 || !current.omitted(index)) return false
+    const starts = roundStarts(chat.path)
+    const before = starts.filter(at => at <= index).length
+    const start = Math.max(0, before - 3)
+    const from = start ? starts[start] : 0
+    const live = current.tail < 0 ? current.from : current.tail
+    const distance = starts.filter(at => at < live).length - start
+    if (distance > MORE_ROUNDS * 3) remember(chat, from, starts[start + MORE_ROUNDS], live)
+    else remember(chat, from)
+    return true
+  }
+  function expand(chat, where) {
+    const { from, gap, tail } = range(chat)
+    if (where === 'all') return remember(chat, 0)
+    const starts = roundStarts(chat.path)
+    if (where === 'earlier') {
+      const older = starts.filter(at => at < from)
+      remember(chat, older.length <= MORE_ROUNDS * 1.5 ? 0 : older[older.length - MORE_ROUNDS], gap, tail)
+    } else if (gap >= 0) {
+      const middle = starts.filter(at => at >= gap && at < tail)
+      if (middle.length <= MORE_ROUNDS * 1.5) remember(chat, from)
+      else if (where === 'next') remember(chat, from, middle[MORE_ROUNDS], tail)
+      else remember(chat, from, gap, middle[middle.length - MORE_ROUNDS])
+    }
+  }
+  return { range, reveal, expand, reset }
+}
+
+export function roundStarts(path) {
+  const starts = []
+  path.forEach((node, index) => { if (node.role === 'user' && node.id !== 'pending-user') starts.push(index) })
+  return starts
+}
+
+/** A reveal draws the round requested; the search index includes unloaded ranges. */
+export function initHistory({ el, getChat, settleScroll, unfold = () => {}, reveal = () => false, latest }) {
   const box = $('transcript')
   const rail = $('rail')
   const track = rail.querySelector('.rail-track')
@@ -80,15 +139,14 @@ export function initHistory({ el, getChat, settleScroll, unfold = () => {}, reve
   }
 
   /** Round 0 is the opening; round n starts with your n-th message and holds the reply to it. */
-  function collect(chat) {
+  function collect(chat, omitted) {
     const articles = new Map([...box.querySelectorAll('.msg[data-id]')].map(a => [a.dataset.id, a]))
     const rounds = []
-    const from = chat ? drawnFrom(chat) : 0
     for (const [index, node] of (chat?.path ?? []).entries()) {
       const article = articles.get(node.id)
-      // Not drawn: above the rounds drawn, it counts all the same; below, it is out of sight while its new version is
-      // written (编辑重发, 继续生成) or there is nothing to show (直连对话's opening), and is left out as it always was.
-      if (!article && (index >= from || !node.text)) continue
+      // Keep unloaded rounds in search, but not a reply temporarily hidden by
+      // regeneration or the empty opening of a direct chat.
+      if (!article && (!omitted(index) || (!node.text && node.role !== 'user'))) continue
       const nodes = article ? [article] : []
       if (node.role === 'user') {
         rounds.push({ n: 0, input: textOf(chat.id, node), reply: '', nodes, ids: [node.id], top: 0 })
@@ -337,6 +395,10 @@ export function initHistory({ el, getChat, settleScroll, unfold = () => {}, reve
     remeasure = setTimeout(() => {
       measuredAt = performance.now()
       layoutRail()
+      // Messages above a distant jump now have their real heights. There
+      // need not be another scroll event to update the reading indicator.
+      state.current = readingRound()?.n ?? 0
+      paintWhere()
     }, REMEASURE_MS)
   }
 
@@ -397,6 +459,7 @@ export function initHistory({ el, getChat, settleScroll, unfold = () => {}, reve
     const far = Math.abs(target - box.scrollTop) > box.clientHeight * LONG_JUMP
     box.scrollTo({ top: target, behavior: far || reducedMotion.matches ? 'instant' : 'smooth' })
     const land = () => {
+      if (!round.nodes[0]?.isConnected) return
       // Messages out of view were laid out at a guessed height, and take their real one around now: it stays on
       // the round until that is over, or a hand takes the page.
       settleScroll(() => {
@@ -763,6 +826,9 @@ export function initHistory({ el, getChat, settleScroll, unfold = () => {}, reve
   $('history-open').addEventListener('click', toggle)
   $('where-open').addEventListener('click', open)
   $('where-latest').addEventListener('click', () => {
+    clearTimeout(landTimer)
+    box.removeEventListener('scrollend', pendingLand)
+    if (latest?.()) return
     const far = box.scrollHeight - box.scrollTop > box.clientHeight * LONG_JUMP
     box.scrollTo({ top: box.scrollHeight, behavior: far || reducedMotion.matches ? 'instant' : 'smooth' })
   })
@@ -781,14 +847,15 @@ export function initHistory({ el, getChat, settleScroll, unfold = () => {}, reve
   box.addEventListener('scroll', onScroll, { passive: true })
   new ResizeObserver(() => {
     layoutRail()
+    state.current = readingRound()?.n ?? 0
     paintWhere()
   }).observe(box)
   finePointer.addEventListener?.('change', () => layoutRail())
 
   /** After the transcript is redrawn. */
-  function refresh() {
+  function refresh(omitted = () => false) {
     const chat = getChat()
-    state.all = chat ? collect(chat) : []
+    state.all = chat ? collect(chat, omitted) : []
     state.rounds = state.all.filter(round => round.nodes.length)
     $('history-open').hidden = !chat || state.all.length < 2
     tagRounds()

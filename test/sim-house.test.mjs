@@ -151,6 +151,64 @@ register(`data:text/javascript,${encodeURIComponent(`
   }
 `)}`)
 
+test('board reuses a read, not a same-length sale, undo or different game loadout', async () => {
+  const { createBoardPreview, previewSimFor, frameSimView } = await import('../web/sim-board.js')
+  const board = createBoardPreview()
+  const gameBook = { level: 'full' }
+  const opening = { role: 'assistant', id: 'root', state: {}, sim: startSimState(BOOK) }
+  const input = { chat: { ...chat, path: [opening] }, rawBook: RAW, gameBook, ops: [], gameOps: [] }
+  const sources = () => ({ gameBook, game: { sheet: { things: [{ name: '剑', count: 1 }], gear: { hand: input.gameOps[0]?.name } } } })
+  const read = () => board.read(input, sources)
+  const compare = () => {
+    const expected = previewSimFor(input.chat, RAW, input.ops, sources())
+    const actual = read()
+    assert.deepEqual(actual, expected)
+    assert.deepEqual(frameSimView(actual.preview, actual.book, chat.id), frameSimView(expected.preview, expected.book, chat.id))
+    assert.strictEqual(board.read({ ...input, ops: structuredClone(input.ops), gameOps: structuredClone(input.gameOps) }, () => assert.fail('rebuilt the same sheet')), actual)
+    return actual
+  }
+  const before = structuredClone(compare())
+  input.ops = [{ op: 'sell_stock', itemId: 'wine', count: 1 }]
+  const sale = compare()
+  assert.ok(sale.preview.funds > before.preview.funds)
+  input.ops[0].itemId = 'noodles'
+  assert.notDeepEqual(compare().preview.stock, sale.preview.stock)
+  input.ops = []
+  assert.deepEqual(compare(), before)
+  input.gameOps = [{ name: '剑' }]
+  assert.equal(compare().view.things.剑, undefined)
+  input.gameOps[0].name = '弓'
+  assert.equal(compare().view.things.剑, 1)
+  assert.deepEqual(opening.sim, startSimState(BOOK))
+})
+
+test('board drops the last preview on host edits, rule reload, branch and chat changes', async () => {
+  const { createBoardPreview, previewSimFor } = await import('../web/sim-board.js')
+  const board = createBoardPreview()
+  const reply = { id: 'root', role: 'assistant', state: {}, sim: startSimState(BOOK) }
+  const input = { chat: { ...chat, path: [reply] }, rawBook: RAW, ops: [], gameOps: null }
+  const read = () => board.read(input, () => ({}))
+  const original = read()
+  reply.sim.funds += 123
+  board.clear()
+  assert.equal(read().preview.funds, original.preview.funds + 123)
+  for (const change of [
+    () => { input.rawBook = { ...RAW, words: { ...RAW.words, venue: '小店' } } },
+    () => { reply.state = { 银两: 125 } },
+    () => { input.chat.path = [{ ...reply, sim: { ...reply.sim, funds: 700 } }] },
+    () => { input.chat = { ...input.chat, id: 'different' } },
+  ]) {
+    const old = read()
+    change()
+    const next = read()
+    assert.notStrictEqual(next, old)
+    assert.deepEqual(next, previewSimFor(input.chat, input.rawBook, []))
+  }
+  board.clear()
+  assert.throws(() => board.read(input, () => { throw Error('sheet unavailable') }), /sheet unavailable/)
+  assert.deepEqual(read(), previewSimFor(input.chat, input.rawBook, []))
+})
+
 test('failed settings read offers retry instead of constructing a writable default form', async () => {
   const { openSimSettings } = await import('../web/sim-board.js')
   let retry, reads = 0

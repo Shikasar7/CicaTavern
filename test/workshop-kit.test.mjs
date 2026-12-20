@@ -5,13 +5,14 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { builtinModules } from 'node:module'
+import { existsSync } from 'node:fs'
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { createApp } from '../server/http.mjs'
-import { buildTool, FORBIDDEN, LICENSE_ID, templates } from '../scripts/creator-kit.mjs'
-import { schemas } from '../scripts/creator-kit-spec.mjs'
+import { buildTool, FORBIDDEN, LICENSE_ID, templates, staleKitFiles } from '../scripts/creator-kit.mjs'
+import { schemas, writeSpec } from '../scripts/creator-kit-spec.mjs'
 import { CHECK_CODES, checkItemFile } from '../server/workshop/checks.mjs'
 import { cardFileOfPack, checkCicapack } from '../server/workshop/publish.mjs'
 import { readModFile } from '../server/workshop/mods.mjs'
@@ -56,6 +57,28 @@ const report = async (file, args) => {
   const done = await run(file, [...args, '--json'])
   return { code: done.code, ...parsed(done) }
 }
+
+// A clean source checkout intentionally has no tools/. Once built locally,
+// however, the installed CLI must follow changes even without a version bump.
+if (existsSync(new URL('../creator-kit/tools/', import.meta.url))) {
+  test('the local creator kit is current (run node scripts/creator-kit.mjs build)', async () => {
+    assert.deepEqual(await staleKitFiles(), [])
+  })
+}
+
+test('verify checks the generated tool, license and reference, even at the same app version', async t => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'kit-verify-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  await writeSpec(dir)
+  const file = path.join(dir, 'tools', 'cica-workshop.mjs')
+  await buildTool({ out: file })
+  assert.deepEqual(await staleKitFiles(dir), [])
+  const text = await readFile(file, 'utf8')
+  await writeFile(file, text + '// old checks')
+  await rm(path.join(dir, 'tools', 'LICENSE'))
+  await writeFile(path.join(dir, 'api', 'cicatavern.md'), 'old documentation')
+  assert.deepEqual((await staleKitFiles(dir)).sort(), ['api/cicatavern.md', 'tools/LICENSE', 'tools/cica-workshop.mjs'])
+})
 
 test('the bundle: no store, author key, backend or language files; only Node\'s own modules; one file that says its version', async t => {
   const { file, inputs } = await tool(t)

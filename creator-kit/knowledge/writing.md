@@ -2,10 +2,10 @@
 title: 卡的内容怎么写
 summary: CicaTavern 自己的写卡标准：人设、开场白、条目长度、套话清单、`<user>` 的写法
 since: 3.0.0
-checked: 3.1.0
+checked: 3.2.0
 help: [forge-plan, forge-write, forge-polish, forge-options, forge-stages-events, forge-player-name, forge-player-gender, card-check, card-interview, card-trial, card-edit-talk, blockwords]
 sources: [server/forge/prompts.mjs, server/forge/write.mjs, server/forge/configure.mjs, server/forge/check.mjs, server/forge/check-model.mjs, server/forge/interview.mjs, server/forge/trial.mjs, server/forge/edit.mjs, server/prompt.mjs]
-fingerprint: 880dd176d5bb
+fingerprint: 0c6a6ef49373
 ---
 
 # 卡的内容怎么写

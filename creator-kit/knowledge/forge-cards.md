@@ -2,10 +2,10 @@
 title: 创作向导做的卡
 summary: 向导做的卡里有什么、哪些能手改、和草稿的关系，怎么接着改和投稿
 since: 3.0.0
-checked: 3.1.0
+checked: 3.2.0
 help: [forge-start, forge-advanced, forge-bricks, forge-bricks-story, forge-stages-events, forge-status-bar, forge-polish, forge-save, forge-export-st, forge-front, card-check, card-check-bricks, card-edit, card-edit-talk, card-export, card-update-version, workshop-publish, forge-novel]
-sources: [server/forge/write.mjs, server/forge/prompts.mjs, server/forge/configure.mjs, server/forge/bricks.mjs, server/forge/status.mjs, server/forge/creation.mjs, server/forge/st-export.mjs, server/forge/index.mjs, server/forge/check-model.mjs, server/workshop/checks.mjs]
-fingerprint: c8a145041776
+sources: [server/forge/write.mjs, server/forge/prompts.mjs, server/forge/configure.mjs, server/forge/bricks.mjs, server/forge/status.mjs, server/forge/creation.mjs, server/forge/st-export.mjs, server/forge/index.mjs, server/forge/check-model.mjs, server/workshop/checks.mjs, server/workshop/publish.mjs]
+fingerprint: f6997cfa096f
 ---
 
 # 创作向导做的卡
@@ -318,6 +318,8 @@ fingerprint: c8a145041776
 
 - **检查**：投稿第一步跑的是「检查这张卡」的程序检查，有 error 不让发。向导刚做好的卡通常没有问题；agent 手改过的，常见的是 `template-syntax`（EJS 改坏）、`initvar-broken`（YAML 改坏）、`draw-missing`（随机事件的正则改坏）。
 - **工坊的文件检查**（和 `node tools/cica-workshop.mjs check` 同一套，见 [spec/checks.md](../spec/checks.md)）：带状态栏、MVU、建角页或开场页的卡有一条 `scripts-present`（info），写着「带脚本：几段」，审核时人会读代码。这些代码不发消息、不调模型、不联网，「脚本」一步不用写理由。MVU 从 jsdelivr 加载，按库名认，不算「从网上加载代码」。纯文本卡没有这一条。`worldbook-template` 只查单独投的世界书，卡里的 EJS 不报它。
+- **模拟经营**：手改过 `sim.tune` 时先看检查结果。认不出的名字或写错格式的值会用默认值，超过范围的数会按最接近的上限或下限算。可用的名字和范围见 [经营数值表](../spec/sim-tune.md)。
+- **预览图**：一个作品最多放 12 张。可以一次选多张，再逐张裁切、调顺序。旧版只显示前 6 张，建议先放最能说明玩法的图。
 - **作者**：卡里的 `creator` 是「默认人设的名字 + CicaTavern」，名字取「设置 → 写作 → 你的角色」里默认人设的；工坊显示的作者是投稿的账号，两者不必一样。
 - **分级**：向导不定分级，投稿时作者自己选，按 [RULES.md](../RULES.md) 第一节。向导能写成人向内容，标准由作者负责。
 - **来源**：从小说开始、穿书做的卡是同人，要原作允许才公开发布；以别人的卡为底做的衍生卡，公开发布前先问过原作者；用了别人卡的原文的，卡的简介末尾已经写着参考作品和声明，「来源」照实填。

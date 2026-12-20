@@ -1022,7 +1022,72 @@ const TRUST_KEY = 'agentTavernTrustedRegex'
 // Not read yet, or not read at all: nothing is trusted (fails closed) and everything asks.
 let trustMarks = null
 const setOf = list => new Set(Array.isArray(list) ? list : [])
+// Real workshop plugins only. A missing writer or a chat-only exception
+// remains browser-local, as do regex sets and presets.
+const deviceKey = key => /^plugin:[a-zA-Z0-9_-]{1,64}$/.test(key) && !['plugin:unknown', 'plugin:unknown-globals'].includes(key)
+function browserChoices() {
+  try {
+    const kept = JSON.parse(localStorage.getItem(TRUST_KEY) ?? '{}')
+    return kept && typeof kept === 'object' && !Array.isArray(kept) ? kept : {}
+  } catch {
+    return {}
+  }
+}
+
+let device = null
+function acceptDeviceRecord(record) {
+  if (!Number.isSafeInteger(record?.revision) || record.revision < 1 || !record.choices ||
+      typeof record.choices !== 'object' || Array.isArray(record.choices)) throw new Error('INVALID_TRUST_RECORD')
+  // An earlier refresh may arrive after the user has taken a decision back.
+  if (record.revision >= device.revision) {
+    device.ready = true
+    device.choices = record.choices
+    device.revision = record.revision
+  }
+}
+
+// Wait for the atomic save before applying a grant. Do not retry a user's
+// decision automatically: a later explicit revocation must win.
+function changeDeviceChoice(key, print) {
+  // A takedown redraws synchronously. Don't let a pending save (or an
+  // overlapping refresh) make the revoked plugin run in the meantime.
+  if (print === null) device.revoking.set(key, save)
+  async function save() {
+    try {
+      acceptDeviceRecord(await device.write({ key, print }))
+      return true
+    } catch {
+      device.failed()
+      return false
+    } finally {
+      if (device.revoking.get(key) === save) device.revoking.delete(key)
+    }
+  }
+  device.queue = device.queue.then(save, save)
+  return device.queue
+}
+
 export const regexTrust = {
+  useDevice(write, failed) {
+    if (!device) device = { write, failed, revision: 0, choices: {}, revoking: new Map(), queue: Promise.resolve() }
+  },
+  async restoreDevice(record, current = () => true) {
+    if (!device) return true
+    try {
+      if (record?.revision === 0 && !device.revision) {
+        const migrate = Object.fromEntries(Object.entries(browserChoices()).filter(([key, print]) =>
+          deviceKey(key) && typeof print === 'string' && /^[a-f0-9]{64}$/.test(print)))
+        record = await device.write({ migrate })
+        if (!current()) return false
+      }
+      acceptDeviceRecord(record)
+      return true
+    } catch {
+      if (current()) device.ready = false
+      return false
+    }
+  },
+  deviceRevision: () => device ? (device.ready ? device.revision : 0) : null,
   /** The marks the server gave (null: not read, or could not be). */
   setMarks(marks) {
     trustMarks = marks && Array.isArray(marks.blocked) && Array.isArray(marks.reviewed)
@@ -1034,41 +1099,50 @@ export const regexTrust = {
    * Why a file is held now, or null when it is not: 'unknown' (the marks not read), 'broken', 'blocked', 'unread',
    * 'adult', 'abyss'. 'gone' is not held: it is asked about.
    */
-  why(print) {
+  why(print, key) {
     if (!trustMarks) return 'unknown'
     if (trustMarks.broken) return 'broken'
     if (trustMarks.blocked.has(print)) return 'blocked'
     if (trustMarks.unread.has(print)) return 'unread'
     if (trustMarks.adultOff.has(print)) return 'adult'
     if (trustMarks.abyssOff.has(print)) return 'abyss'
+    if (device && !device.ready && deviceKey(key)) return 'device'
     return null
   },
   /** Whether a file was taken down as malicious (or the marks are not known). */
   blocked: print => !trustMarks || trustMarks.blocked.has(print),
   /** Whether a file is held for now (why() says why). */
-  held(print) {
-    return this.why(print) !== null
+  held(print, key) {
+    return this.why(print, key) !== null
   },
   /** Whether a file came from a third-party source the player removed: asked about before it is trusted. */
   gone: print => Boolean(trustMarks && trustMarks.gone.has(print)),
   /** Whether a file is an official one, reviewed (not when the marks are not known): anything else asks before trusting. */
   reviewed: print => Boolean(trustMarks && !trustMarks.broken && typeof print === 'string' && trustMarks.reviewed.has(print)),
   all() {
-    try {
-      const kept = JSON.parse(localStorage.getItem(TRUST_KEY) ?? '{}')
-      return kept && typeof kept === 'object' && !Array.isArray(kept) ? kept : {}
-    } catch {
-      return {}
-    }
+    const kept = browserChoices()
+    if (!device) return kept
+    for (const key of Object.keys(kept)) if (deviceKey(key)) delete kept[key]
+    const result = { ...kept, ...device.choices }
+    for (const key of device.revoking.keys()) delete result[key]
+    return result
   },
   trusted(key, print) {
-    return typeof print === 'string' && print !== '' && !this.held(print) && this.all()[key] === print
+    if (typeof print !== 'string' || !print || this.held(print, key)) return false
+    if (device && deviceKey(key)) return !device.revoking.has(key) && device.choices[key] === print
+    return browserChoices()[key] === print
   },
   trust(key, print) {
-    if (typeof print === 'string' && print) localStorage.setItem(TRUST_KEY, JSON.stringify({ ...this.all(), [key]: print }))
+    if (typeof print !== 'string' || !print) return
+    if (device && deviceKey(key)) {
+      if (this.held(print, key)) return
+      return changeDeviceChoice(key, print)
+    }
+    localStorage.setItem(TRUST_KEY, JSON.stringify({ ...browserChoices(), [key]: print }))
   },
   revoke(key) {
-    const all = this.all()
+    if (device && deviceKey(key)) return changeDeviceChoice(key, null)
+    const all = browserChoices()
     delete all[key]
     localStorage.setItem(TRUST_KEY, JSON.stringify(all))
   },

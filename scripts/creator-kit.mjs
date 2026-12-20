@@ -64,7 +64,7 @@ async function appVersion() {
 }
 
 /** The single-file tool. → { file, inputs (the bundle's modules, relative), bytes } */
-export async function buildTool({ out = path.join(ROOT, 'creator-kit', 'tools', 'cica-workshop.mjs') } = {}) {
+async function renderTool() {
   const { build } = await import('esbuild')
   const { schemas } = await import(pathToFileURL(path.join(ROOT, 'scripts', 'creator-kit-spec.mjs')).href)
   const made = await templates()
@@ -86,26 +86,53 @@ export const TEMPLATES = ${JSON.stringify(made.templates)}
       })
     },
   }
-  await mkdir(path.dirname(out), { recursive: true })
   const result = await build({
+    absWorkingDir: ROOT,
+    write: false,
     entryPoints: [path.join(ROOT, 'scripts', 'creator-kit-cli.mjs')],
     bundle: true,
     platform: 'node',
     format: 'esm',
     target: 'node18',
-    outfile: out,
+    outfile: 'cica-workshop.mjs',
     metafile: true,
     legalComments: 'none',
     logLevel: 'silent',
     plugins: [kitPlugin],
     banner: { js: `#!/usr/bin/env node\n// SPDX-License-Identifier: ${LICENSE_ID}\n// CicaTavern 创作者工具包的检查和打包命令（${await appVersion()}）。由 scripts/creator-kit.mjs build 从应用代码生成，不要手改。\n// 授权：AGPL-3.0-only（全文在同一文件夹的 LICENSE）。源代码：${SOURCE_REPO} 的 scripts/creator-kit-cli.mjs、scripts/creator-kit.mjs 和 server/。\n// 用法：node cica-workshop.mjs check <文件或文件夹> [--json]；node cica-workshop.mjs 看全部命令。\nimport { createRequire as __kitRequire } from 'node:module'\nconst require = __kitRequire(import.meta.url)` },
   })
-  // The tool is the app's code: under the app's license, its text beside it (creator-kit/LICENSE.md says so).
-  await writeFile(path.join(path.dirname(out), 'LICENSE'), await readFile(path.join(ROOT, 'LICENSE')))
   const inputs = Object.keys(result.metafile.inputs).map(name => name.replace(/\\/g, '/'))
   const bad = inputs.filter(name => FORBIDDEN.some(re => re.test(name)))
   if (bad.length) throw new Error(`the tool would carry what it must not: ${bad.join(', ')}`)
-  return { file: out, inputs, bytes: (await readFile(out)).length, templatesFrom: made.from }
+  return { text: result.outputFiles[0].text, inputs, templatesFrom: made.from }
+}
+
+export async function buildTool({ out = path.join(ROOT, 'creator-kit', 'tools', 'cica-workshop.mjs') } = {}) {
+  const { text, inputs, templatesFrom } = await renderTool()
+  await mkdir(path.dirname(out), { recursive: true })
+  await writeFile(out, text)
+  await writeFile(path.join(path.dirname(out), 'LICENSE'), await readFile(path.join(ROOT, 'LICENSE')))
+  return { file: out, inputs, bytes: Buffer.byteLength(text), templatesFrom }
+}
+
+// Rebuild in memory. A version string alone misses changed checks, templates
+// and permission rules between releases. Never execute a stale CLI to verify it.
+export async function staleKitFiles(root = path.join(ROOT, 'creator-kit')) {
+  const { specFiles } = await import('./creator-kit-spec.mjs')
+  const expected = {
+    ...await specFiles(),
+    'tools/LICENSE': await readFile(path.join(ROOT, 'LICENSE'), 'utf8'),
+    'tools/cica-workshop.mjs': (await renderTool()).text,
+  }
+  const stale = []
+  for (const [name, text] of Object.entries(expected)) {
+    const actual = await readFile(path.join(root, name), 'utf8').catch(error => {
+      if (error.code === 'ENOENT') return null
+      throw error
+    })
+    if (actual?.replace(/\r\n/g, '\n') !== text.replace(/\r\n/g, '\n')) stale.push(name)
+  }
+  return stale
 }
 
 /** Whether this is the private checkout (the subscription backend is here; the public tree has none of it). */
@@ -114,6 +141,7 @@ export const privateCheckout = (root = ROOT) => existsSync(path.join(root, 'serv
 export async function main(args) {
   const [command] = args
   const outAt = args.indexOf('--out')
+  if (outAt >= 0 && !args[outAt + 1]) throw new Error('--out needs a folder')
   const root = outAt >= 0 ? path.resolve(args[outAt + 1]) : path.join(ROOT, 'creator-kit')
   if (command === 'build') {
     if (privateCheckout()) console.warn('注意：这是私有检出。这里打出的 tools/cica-workshop.mjs 只给自己试用，不进 git；发给创作者的工具包要在公开导出的检出里重新 build。')
@@ -124,7 +152,16 @@ export async function main(args) {
     console.log(`spec, api, skills: ${written.length} files`)
     return 0
   }
-  console.log('node scripts/creator-kit.mjs build [--out <folder>]')
+  if (command === 'verify') {
+    const stale = await staleKitFiles(root)
+    if (stale.length) {
+      console.error('生成物缺失或过期，请用同一份源码重新 build：\n' + stale.join('\n'))
+      return 1
+    }
+    console.log('创作者工具包生成物与当前源码一致')
+    return 0
+  }
+  console.log('node scripts/creator-kit.mjs build | verify [--out <folder>]')
   return command ? 2 : 0
 }
 

@@ -2,10 +2,10 @@
 title: MVU 变量
 summary: 记数值的卡在 CicaTavern 里怎么运作：初始变量、每轮更新、存在哪、变量规则、补写和修好
 since: 3.0.0
-checked: 3.1.0
+checked: 3.2.0
 help: [mvu-variables, mvu-status-panel, mvu-fill-variables, mvu-turn-issues, card-helper-scripts, card-script-hooks, forge-var-templates, book-state-refresh, book-state-present, book-variable-macros, card-newcomer, chat-edit-message, card-check]
-sources: [server/mvu.mjs, server/state.mjs, server/turn-vars.mjs, server/schema.mjs, server/schema-z.mjs, web/shared/vars.js, server/worldbook.mjs, server/chats.mjs, server/engine.mjs, server/forge/check.mjs, server/turn-commit.mjs]
-fingerprint: dd330bed7b26
+sources: [server/mvu.mjs, server/state.mjs, server/turn-vars.mjs, server/schema.mjs, server/schema-z.mjs, web/shared/vars.js, server/worldbook.mjs, server/chats.mjs, server/engine.mjs, server/forge/check.mjs, server/turn-commit.mjs, server/turn-side.mjs]
+fingerprint: bc34f88d52e9
 ---
 
 # MVU 变量
@@ -167,6 +167,7 @@ MVU 卡说的「变量」是楼层变量。几处要知道：
 - **宏要写 `stat_data.`**：`{{getvar::stat_data.林小雨.好感度}}`、`{{get_message_variable::stat_data.林小雨}}`、`{{format_message_variable::stat_data}}`（整份写成缩进的 YAML 样子）。`{{getvar::林小雨.好感度}}` 先找对话变量，找不到再按这个路径从 `stat_data` 那一层往下找，不带 `stat_data.` 前缀就找不到，写出来是空的。宏的细节见 [./macros.md](./macros.md)。
 - 酒馆助手的 `display_data` 和 `stat_data` 一样，`delta_data` 是空的。
 - 重新生成、切换回复版本：每个版本从它上一楼的变量算起，切回哪个版本变量就是哪个版本的。对话变量和全局变量不跟楼层，不会退回（见 [./ejs.md](./ejs.md)）。
+- 3.2.1 起，后台脚本在发送时改了对话变量，页面又在等待回复时保存了别的字段，回复写完后会保留两边的修改。两边都改了同一个值时用脚本的结果。变量里的数组按一个值处理，别让两边同时往同一个数组里追加。
 - 在「修改」里改回复原文、删掉里面的更新块，**不会退回已经算好的变量**；要改数值用右栏「状态」的「编辑」。
 
 ## 每一轮按什么顺序算

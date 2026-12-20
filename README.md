@@ -72,6 +72,18 @@ Game rules are switched on per card and are off by default. Pick a genre pack, a
 
 <p align="center"><img src="docs/screenshots/companions.webp" alt="The beast book on a phone: the team of three, and one beast with its stats, skills and forms" width="440"><br><b>Companions to raise and evolve</b>: tame them, team them up, level and evolve them.</p>
 
+### Venue simulation: run a shop beside the story
+
+A card can come with a shop, and you run it.
+
+Each day, give the kitchen and the hall a standing order and send someone to keep to it. Press Close for the day and the guests come in one by one to pay: you see at a glance what sold out and who went without, and then the day is written as story.
+
+Over time you hire staff and rank them up, keep the factions on your side, see the four seasons through, and buy back the deeds one by one before time runs out. There is more than one ending.
+
+The demo card, an inn on an old road, is in the Workshop; to open your own shop, write it in the card editor.
+
+<p align="center"><img src="docs/screenshots/sim.webp" alt="The inn on a computer in winter, with a staff member's page open on the right; on a phone in spring, the back garden with its vegetable beds and wine cellar" width="880"></p>
+
 ### Drawn, and alive
 
 Illustrate a scene with one click. Draw sprites, expressions, outfits, scenes and CGs in the app with any OpenAI-compatible service, Gemini, NovelAI, ComfyUI or SD WebUI. Sprites breathe, blink and follow your cursor, and a card can carry several art styles for the player to choose from.
@@ -140,9 +152,9 @@ You can play without an account. Your chats never pass through a server of ours:
 
 ## Support the project
 
-Building CicaTavern has taken over 30 billion tokens so far, and since October it has shipped 50+ versions in about a month.
+Building CicaTavern has taken over 50 billion tokens so far, and since October it has shipped 60+ versions in under three months.
 
-<p align="center"><img src="docs/screenshots/support-usage.png" alt="Development usage: 38.8 billion tokens and 120,000 requests from October to early December" width="720"></p>
+<p align="center"><img src="docs/screenshots/support-usage.png" alt="Development usage: 54.7 billion tokens and 170,000 requests from October 1 to December 19" width="720"></p>
 
 If you're having fun and would like to support the author, you can buy them a bubble tea. Thank you so much! With your support the updates will come even faster (ง •̀_•́)ง
 
@@ -218,6 +230,18 @@ This project is not affiliated with Anthropic, OpenAI, Google or any other model
 </table>
 
 <p align="center"><img src="docs/screenshots/companions.webp" alt="手机上的灵兽册：出战的三只，和一只灵兽的属性、技能、进化路线" width="440"><br><b>支持宠物养成进化玩法</b>：收服、组队、升级、进化。</p>
+
+### 模拟经营：在故事旁边开一家店
+
+角色卡可以带一家店，你来当掌柜。
+
+每天给后厨、大堂各定一张单子，派伙计照着做。点「打烊」，客人一位位进门结账：哪道菜卖断了、谁没吃上，一眼就看得见，这一天的故事接着写出来。
+
+日子长了，要招人、给伙计升星，和各家势力处好关系，过完春夏秋冬，还得赶在期限前把地契一张张赎回来。结局不止一种。
+
+示例卡「红尘客栈」在创意工坊里就能装；想开自己的店，在卡的编辑器里写。
+
+<p align="center"><img src="docs/screenshots/sim.webp" alt="电脑上是冬天的红尘客栈，右边翻开伙计白缨的一页；手机上是春天的后院，菜畦、酒窖，还有几处等着扩建" width="880"></p>
 
 ### 画出来，还会动
 
@@ -313,11 +337,11 @@ GitHub 下载慢的话，用[国内镜像](https://cnb.cool/cicatavern/CicaTaver
 
 没有账号也能玩。聊天不经过我们的服务器：角色卡、对话和密钥都在你自己的设备上，内容只发给你填的模型、画图和朗读服务。只有创意工坊的登录、评论和投稿会用到工坊的服务器。
 
-## 赞赏
+## 支持
 
-本项目开发至今已花费 300 亿 + token，从 10 月开始几十天里更新了 50+ 个版本w
+本项目开发至今已花费 500 亿 + token，从 10 月开始几十天里更新了 60+ 个版本w
 
-<p align="center"><img src="docs/screenshots/support-usage.png" alt="开发用量统计：10 月到 12 月初共 388 亿 token、12 万次请求" width="720"></p>
+<p align="center"><img src="docs/screenshots/support-usage.png" alt="开发用量统计：10 月 1 日到 12 月 19 日共 547 亿 token、17 万次请求" width="720"></p>
 
 如果您玩得开心，也想支持一下作者的话，可以请作者喝杯奶茶回回血嘿嘿，万分感谢！有了您的支持，作者一定小皮鞭抽自己加速更新 (ง •̀_•́)ง
 

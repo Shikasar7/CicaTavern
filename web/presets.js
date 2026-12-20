@@ -29,6 +29,14 @@ const modeNote = mode => {
   return mode === 'latest' && document.documentElement.dataset.featureSubscription === 'true' ? `${note}${SUBSCRIPTION_NOTE}` : note
 }
 
+/** What requires an external extension, without running any code from it. */
+export function presetCompatibilityNote(preset) {
+  if (!Array.isArray(preset?.externalSteps)) return ''
+  const names = { request: t`发送前改写请求`, tools: t`绑定工具`, response: t`整理模型返回的内容` }
+  const steps = Object.keys(names).filter(key => preset.externalSteps.includes(key)).map(key => names[key])
+  return steps.length ? t`部分兼容：预设已导入。以下步骤需要外部扩展，不会自动运行：${steps.join(t`、`)}。` : ''
+}
+
 /** What one Tavern Helper script does here, in a line (a preset's, and the global ones: web/global-scripts.js). */
 export function scriptWhere(item) {
   const parts = []
@@ -151,7 +159,7 @@ export function initPresets({ api, el, toast, guard, saveFile, getChat, getCard,
       item(VN_ID, t`视觉小说预设`, t`应用自带，对白多、旁白短，适合视觉小说模式`),
       ...state.list.map(p => item(p.id, p.name, p.builtin
         ? p.base === VN_ID ? t`视觉小说预设的快照，选项和条目另存一份` : t`基础预设的快照，选项和条目另存一份`
-        : t`启用 ${p.enabled}/${p.prompts} 条${p.regexScripts ? t`　正则 ${p.regexScripts}` : ''}`)),
+        : (p.externalSteps?.length ? t`部分兼容 · ` : '') + t`启用 ${p.enabled}/${p.prompts} 条${p.regexScripts ? t`　正则 ${p.regexScripts}` : ''}`)),
     )
   }
 
@@ -311,6 +319,7 @@ export function initPresets({ api, el, toast, guard, saveFile, getChat, getCard,
       ]
     }
 
+    const compatibility = presetCompatibilityNote(detail)
     const prefixChars = sumChars(detail, 'prefix')
     const turnChars = sumChars(detail, 'turn')
     const ignored = [
@@ -327,6 +336,7 @@ export function initPresets({ api, el, toast, guard, saveFile, getChat, getCard,
       el('header', { class: 'preset-head' }, [
         titleOf(detail),
         el('div', { class: 'preset-meta', text: meta.join(t`。`) + t`。` }),
+        compatibility ? el('p', { class: 'hint warn preset-compatibility', role: 'status', text: compatibility }) : null,
         actions,
         // From the workshop: whether what its regex builds runs (第五次复核 Q2).
         detail.workshop && detail.regexScripts ? workshopTrustRow(el, `preset:${detail.id}`, detail.workshopPrint, undefined, { unreviewed: detail.workshopUnreviewed === true, name: detail.name }) : null,
@@ -1226,6 +1236,7 @@ export function initPresets({ api, el, toast, guard, saveFile, getChat, getCard,
     const files = [...event.target.files]
     event.target.value = ''
     let last = null
+    const partial = []
     for (const file of files) {
       const data = await new Promise((resolve, reject) => {
         const reader = new FileReader()
@@ -1234,11 +1245,13 @@ export function initPresets({ api, el, toast, guard, saveFile, getChat, getCard,
         reader.readAsDataURL(file)
       })
       last = await api('/api/presets/import', { method: 'POST', body: { filename: file.name, data } })
+      if (last.externalSteps?.length) partial.push(last)
     }
     if (!last) return
     await refreshList()
-    await select(last.id)
-    toast(t`已导入预设「${last.name}」`)
+    await select(partial[0]?.id ?? last.id)
+    if (partial.length) toast(t`已导入 ${files.length} 个预设，其中 ${partial.length} 个只部分兼容，详情见预设顶部。`, 10000)
+    else toast(t`已导入预设「${last.name}」`)
   }))
 
   return { open: guard(open) }

@@ -36,11 +36,11 @@ export function workshopTrustRow(el, key, print, changed = () => dispatchEvent(n
   const draw = () => {
     const trusted = regexTrust.trusted(key, print)
     // Taken down as malicious, from a source not read now, or the server's marks not read: nothing to trust, whatever was kept.
-    const barred = regexTrust.held(print)
-    const turn = () => {
-      if (trusted) regexTrust.revoke(key)
-      else if (ask && !ask()) return
-      else regexTrust.trust(key, print)
+    const barred = regexTrust.held(print, key)
+    const turn = async () => {
+      if (!trusted && ask && !ask()) return
+      const saved = trusted ? regexTrust.revoke(key) : regexTrust.trust(key, print)
+      if (saved) await saved
       draw()
       changed()
     }
@@ -59,7 +59,7 @@ export function workshopTrustRow(el, key, print, changed = () => dispatchEvent(n
       row.classList.toggle('quiet', false)
       row.replaceChildren(...[
         el('span', { class: 'workshop-trust-badge', text: t`工坊` }),
-        el('span', { class: 'workshop-trust-text', text: heldText(regexTrust.why(print)) }),
+        el('span', { class: 'workshop-trust-text', text: heldText(regexTrust.why(print, key)) }),
         // The record of malicious files does not read: the player has it made again (rebuildTrustMarks).
         regexTrust.why(print) === 'broken' ? el('span', { class: 'workshop-trust-actions' }, [el('button', { type: 'button', class: 'btn small', text: t`重新整理`, onclick: () => rebuildTrustMarks().then(draw, error => alert(error.message)) })]) : null,
       ].filter(Boolean))
@@ -75,11 +75,13 @@ export function workshopTrustRow(el, key, print, changed = () => dispatchEvent(n
         : [el('button', { type: 'button', class: 'btn small primary', text: label, onclick: turn })]),
     ].filter(Boolean))
   }
+  row.refreshTrust = draw
   draw()
   return row
 }
 /** Why a file from the workshop is held now (render.js regexTrust.why), in a line. */
 export function heldText(why) {
+  if (why === 'device') return t`暂时没读到安全记录，正在恢复。状态栏可能暂时没有数据，不用重新信任。`
   if (why === 'unknown') return t`没能读到工坊的下架记录，暂时不能信任：它拼出或改过的界面先不运行脚本。`
   if (why === 'broken') return t`安全记录损坏，工坊装的正则集、预设和插件先不能信任：它们拼出或改过的界面先不运行脚本。点「重新整理」按现在能查到的重建记录。`
   if (why === 'blocked') return t`工坊把它标为恶意，不能信任：它拼出或改过的界面一直不运行脚本。`

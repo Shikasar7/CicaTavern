@@ -25,7 +25,7 @@ import { syncRoutes } from './routes/sync.mjs'
 import { createSync } from './sync/index.mjs'
 import { TAVERN_EVENTS } from '../web/shared/th-api.js'
 import { bookByName, bookNames, chatBooks, createChatBook, fieldChange, parseUpdates, setFrameVars, thEntry, withChatChanges, writeChatBook } from './frames.mjs'
-import { cleanReasoningTags, editPreset, exportPreset, importOwnPreset, normalizePreset, presetDetail, presetSummary, REASONING_TAGS_MAX, snapshotName, snapshotPreset } from './presets.mjs'
+import { cleanReasoningTags, editPreset, exportPreset, importOwnPreset, normalizePreset, presetCompatibility, presetDetail, presetSummary, REASONING_TAGS_MAX, snapshotName, snapshotPreset } from './presets.mjs'
 import { applyThPreset, presetPermissions, presetScriptsOf, scriptsAsSwitched, thPreset, withPresetScripts } from './preset-scripts.mjs'
 import { addScripts, globalPermissionOf, globalPermissions, globalView, listOf, pluginPermissionOf, scriptsOfFile, gonePluginsOf, withPluginAnswers, withScriptAnswers } from './global-scripts.mjs'
 import { decideEntry } from '../web/shared/frame-permissions.js'
@@ -78,6 +78,7 @@ import { createStorage } from './storage.mjs'
 import { createStickers, decodeSticker } from './stickers.mjs'
 import { MAX_PACK, PACK_MANIFEST, createCardPacks } from './card-pack.mjs'
 import { BACKUP_MANIFEST, backupName, createBackup } from './backup.mjs'
+import { recoverChatRestores } from './chat-restore.mjs'
 import { charxFiles, createBundles, openZip, readCharx, surveyBundle, zipKind } from './card-bundle.mjs'
 import { createLookPictures, decodePicture } from './look-pictures.mjs'
 import { creationOf, withOptionPicture } from './forge/creation.mjs'
@@ -128,6 +129,7 @@ import { diffCard, emptyMod } from './workshop/make-mod.mjs'
 import { zipData, zipEntries } from '../web/shared/zip.js'
 import { inflateRawSync } from 'node:zlib'
 import { ABYSS_OPEN, runsCode, scriptSigns } from './workshop/format.mjs'
+import { deviceTrust } from './workshop/device-trust.mjs'
 import { workshopCommunityRoutes, workshopCatalogRoutes } from './routes/workshop.mjs'
 import { isFrameUiEntry } from './workshop/scan.mjs'
 import { checkCard } from './forge/check.mjs'
@@ -164,6 +166,7 @@ const STATIC = {
   '/': ['index.html', 'text/html; charset=utf-8'],
   '/cards-view.js': ['cards-view.js', 'text/javascript; charset=utf-8'],
   '/navigation.js': ['navigation.js', 'text/javascript; charset=utf-8'],
+  '/plugin-overlays.js': ['plugin-overlays.js', 'text/javascript; charset=utf-8'],
   '/shared/card-sorting.js': ['shared/card-sorting.js', 'text/javascript; charset=utf-8'],
   '/app.js': ['app.js', 'text/javascript; charset=utf-8'],
   '/style.css': ['style.css', 'text/css; charset=utf-8'],
@@ -206,6 +209,8 @@ const STATIC = {
   '/crop.js': ['crop.js', 'text/javascript; charset=utf-8'],
   '/workshop-community.js': ['workshop-community.js', 'text/javascript; charset=utf-8'],
   '/workshop-proposals.js': ['workshop-proposals.js', 'text/javascript; charset=utf-8'],
+  '/workshop-pictures.js': ['workshop-pictures.js', 'text/javascript; charset=utf-8'],
+  '/workshop-downloads.js': ['workshop-downloads.js', 'text/javascript; charset=utf-8'],
   '/workshop-badges.js': ['workshop-badges.js', 'text/javascript; charset=utf-8'],
   '/look-capture.js': ['look-capture.js', 'text/javascript; charset=utf-8'],
   '/plugins.js': ['plugins.js', 'text/javascript; charset=utf-8'],
@@ -216,6 +221,7 @@ const STATIC = {
   '/card-art.js': ['card-art.js', 'text/javascript; charset=utf-8'],
   '/group-chat.js': ['group-chat.js', 'text/javascript; charset=utf-8'],
   '/stickers.js': ['stickers.js', 'text/javascript; charset=utf-8'],
+  '/shared/chat-delta.js': ['shared/chat-delta.js', 'text/javascript; charset=utf-8'],
   '/shared/cover.js': ['shared/cover.js', 'text/javascript; charset=utf-8'],
   '/shared/file-kind.js': ['shared/file-kind.js', 'text/javascript; charset=utf-8'],
   '/basic-options.js': ['basic-options.js', 'text/javascript; charset=utf-8'],
@@ -914,7 +920,7 @@ export function createApp({ dataRoot, proxy, onShutdown, boot = null, idleExitMs
   let packUpload = null
   // 备份与换设备 (backup.mjs): the export ticked (fetched from GET /api/backup/exports/:token, written as it is sent),
   // and the zip sent to be imported, kept in a file of its own until it is imported or let go of. One of each.
-  const backup = createBackup(store, { version: VERSION, edition: features.edition, platform: features.edition === 'android' ? 'android' : process.platform, storeOptions: { subscription: features.subscription, lan: features.lan } })
+  const backup = createBackup(store, { chatBusy: id => engine.isRunning(id) || guide.isRunning(id), version: VERSION, edition: features.edition, platform: features.edition === 'android' ? 'android' : process.platform, storeOptions: { subscription: features.subscription, lan: features.lan } })
   const backupUploads = path.join(store.dirs.root, 'backup-upload')
   let backupExport = null
   let backupUpload = null
@@ -1188,12 +1194,12 @@ export function createApp({ dataRoot, proxy, onShutdown, boot = null, idleExitMs
    */
   async function frameInfoOf(chat) {
     const [card, settings] = await Promise.all([store.getCard(chat.cardId), store.getSettings()])
-    const [books, { persona }, assets, ui, library, cardVars, mirrorAnchors] = await Promise.all([booksForCard(store, card, settings), chatPicks(store, chat, card), cardAssets(card), frameUiOf(card), store.listBooks().catch(() => []), engine.cardScripts.variablesOf(card), engine.cardScripts.anchorsOf(card).catch(() => [])])
+    const [books, { persona }, assets, ui, library, cardVars, mirrorAnchors] = await Promise.all([booksForCard(store, card, settings), chatPicks(store, chat, card), cardAssets(card), frameUiOf(card), store.listBookNames().catch(() => []), engine.cardScripts.variablesOf(card), engine.cardScripts.anchorsOf(card).catch(() => [])])
     // 卡片界面代码: which version (its address changes with it, so frames keep it cached) and the libraries it uses.
     const frameUi = ui ? { v: ui.v, libs: ui.libs } : null
     // The library's books by name too (library): Tavern Helper reads any imported book by name, used by the chat or not.
     // mirrorAnchors: the card's own markup its scripts look for (plans/63, compat.js frameMirror).
-    return { books: { ...bookNames(books, card, settings.globalBookIds ?? [], chat), library: library.map(book => book.name) }, vars: chat.frameVars ?? {}, globalVars: settings.globalVars ?? {}, ...(Object.keys(cardVars).length ? { cardVars } : {}), persona: { description: playerOf(card, persona, chat.names.user).description ?? '' }, avatarKey: avatarKey(chat.cardId), assets, frameUi, ...(mirrorAnchors.length ? { mirrorAnchors } : {}) }
+    return { books: { ...bookNames(books, card, settings.globalBookIds ?? [], chat), library }, vars: chat.frameVars ?? {}, globalVars: settings.globalVars ?? {}, ...(Object.keys(cardVars).length ? { cardVars } : {}), persona: { description: playerOf(card, persona, chat.names.user).description ?? '' }, avatarKey: avatarKey(chat.cardId), assets, frameUi, ...(mirrorAnchors.length ? { mirrorAnchors } : {}) }
   }
 
   /**
@@ -2156,7 +2162,7 @@ export function createApp({ dataRoot, proxy, onShutdown, boot = null, idleExitMs
     ['PUT', /^\/api\/plugins\/([\w-]+)$/, ([id], body) => plugins.setOn(id, body?.on === true, { knowingly: body?.knowingly === true })],
     ['DELETE', /^\/api\/plugins\/([\w-]+)$/, ([id]) => plugins.remove(id)],
     // One of its pages (its panel, its settings page) as HTML, for the page to put in a frame of the plugin's own.
-    ['GET', /^\/api\/plugins\/([\w-]+)\/pages\/(panel|settings)$/, async ([id, which]) => ({ html: await plugins.page(id, which) })],
+    ['GET', /^\/api\/plugins\/([\w-]+)\/pages\/(panel|settings|overlay)$/, async ([id, which]) => ({ html: await plugins.page(id, which) })],
     ['GET', /^\/api\/plugins\/([\w-]+)\/file$/, async ([id]) => {
       const record = await publisher.recordOf('plugin', id).catch(() => null)
       return plugins.exportOf(id, record ? { slug: record.itemId.split('.').slice(1).join('.'), version: record.version } : null)
@@ -2173,6 +2179,7 @@ export function createApp({ dataRoot, proxy, onShutdown, boot = null, idleExitMs
       return frameStorage.takeOver(body?.owners)
     }],
     ...workshopCatalogRoutes({
+      phoneTrust: ['ios', 'android'].includes(features.edition) ? deviceTrust(store, workshop) : null,
       workshop, workshopBackend, workshopCatalog, accountView, registerKeyIfIn, authorKey,
       publisher, rememberExport, submissionsOfBackend, withListing, readHiddenSubmissions, proposals, fromFile,
       saveHiddenSubmissions: kept => writeJson(hiddenSubmissionsFile, kept),
@@ -2304,10 +2311,15 @@ export function createApp({ dataRoot, proxy, onShutdown, boot = null, idleExitMs
     }],
     ['PUT', /^\/api\/settings$/, async (_, body) => {
       let stamp = writersStamp
-      const before = (await store.getSettings()).proxy
+      const previous = await store.getSettings()
+      const before = previous.proxy
       // A card UI's global variables come as the keys it changed (globalVarsPatch), put over those saved now.
       // Written by a plugin from the workshop: every chat's pages that may show them are held until it is trusted (第九次复核 X2).
-      if (body?.globalVarsPatch !== undefined || body?.globalVars !== undefined) {
+      // An empty delta cannot write any variables. Don't mark every chat for a no-op.
+      const patch = body?.globalVarsPatch
+      const writesGlobals = patch === undefined ? body?.globalVars !== undefined
+        : Object.keys(patch?.set ?? {}).length > 0 || (Array.isArray(patch?.unset) && patch.unset.length > 0)
+      if (writesGlobals) {
         await workshopWriter(store, body.by, { globals: true })
         // One it cannot tell (第十四次复核 F6): kept as plugin:unknown-globals with a print of its own, so trusting it trusts
         // this one write and no later one, and never what a chat could not tell (plugin:unknown, 针对性复核 G1); every chat's
@@ -2331,6 +2343,8 @@ export function createApp({ dataRoot, proxy, onShutdown, boot = null, idleExitMs
         ? await store.updateSettings(current => ({ globalVars: patchVars(current.globalVars, body.globalVarsPatch) }))
         : await store.saveSettings({ ...body, media: undefined, pluginWriters: undefined, workshopRegexSeen: undefined })
       uiLanguage = saved.uiLanguage
+      // Page only: toggling visibility must not run server memoryChanged scripts.
+      if (previous.memory.enabled !== saved.memory.enabled) tellPages({ kind: 'memorySetting', enabled: saved.memory.enabled })
       if (saved.proxy !== before) await network.apply(saved.proxy)
       return withStamp(saved, stamp)
     }],
@@ -2973,6 +2987,7 @@ export function createApp({ dataRoot, proxy, onShutdown, boot = null, idleExitMs
     ['GET', /^\/api\/backup$/, () => backup.survey()],
     ['POST', /^\/api\/backup\/export$/, async (_, body) => {
       const token = randomBytes(12).toString('hex')
+      await backup.checkExport(body?.include)
       clearTimeout(backupExport?.timer)
       backupExport = keepFor({ token, include: Array.isArray(body?.include) ? body.include : [] }, () => {
         if (backupExport?.token === token) backupExport = null
@@ -3301,6 +3316,10 @@ export function createApp({ dataRoot, proxy, onShutdown, boot = null, idleExitMs
       const scripts = presetScriptsOf(json)
       if (!scripts.length) throw httpError(400, msg`这个文件里没有酒馆助手脚本`)
       withPresetScripts(preset, scripts)
+      // An older import did not keep this information. Reading its helper
+      // scripts again can add a warning, not replace the edited prompts.
+      const { externalSteps } = presetCompatibility(json)
+      if (externalSteps) preset.externalSteps = externalSteps
       await store.savePresetScripts(preset.id, scripts)
       engine.cardScripts.forgetPreset(preset.id)
       return presetDetail(await store.savePreset(preset))
@@ -3498,7 +3517,7 @@ export function createApp({ dataRoot, proxy, onShutdown, boot = null, idleExitMs
     }],
     // `frameInfo=1`: what its card's frames read too (frame-info), from the same reading of a long chat's file.
     ['GET', /^\/api\/chats\/([\w-]+)$/, async ([id], _, url) => {
-      const chat = await store.getChat(id)
+      const chat = await store.getChat(id, { preview: true })
       const viewing = span('chat.view')
       const view = chatView(chat)
       viewing({ messages: view.path.length })
@@ -3510,7 +3529,7 @@ export function createApp({ dataRoot, proxy, onShutdown, boot = null, idleExitMs
       const pluginWriters = (await store.getSettings()).pluginWriters ?? {}
       // A turn under way: the tags its start said, so a page coming back to it folds its thinking by them.
       const runningTags = engine.runningTags(id)
-      return { ...view, running: engine.isRunning(id), ...(runningTags.length ? { runningTags } : {}), ...tidyState(id), ...frameInfo, pluginWriters, pluginWritersStamp }
+      return { ...view, ...(chat.noticeEdited ? { noticeEdited: true } : {}), running: engine.isRunning(id), ...(runningTags.length ? { runningTags } : {}), ...tidyState(id), ...frameInfo, pluginWriters, pluginWritersStamp }
     }],
     ['PUT', /^\/api\/chats\/([\w-]+)$/, ([id], body) => store.withChat(id, async () => {
       const chat = await store.getChat(id)
@@ -3634,7 +3653,8 @@ export function createApp({ dataRoot, proxy, onShutdown, boot = null, idleExitMs
     ['PUT', /^\/api\/chats\/([\w-]+)\/memory$/, async ([id], body) => {
       const chat = await store.withChat(id, async () => {
         const chat = await store.getChat(id)
-        saveMemory(chat, body?.entries)
+        if (engine.isRunning(id)) throw httpError(409, msg`正在生成，先停止`)
+        saveMemory(chat, body)
         return store.saveChat(chat)
       })
       notice(chat, 'memory')
@@ -3757,10 +3777,10 @@ export function createApp({ dataRoot, proxy, onShutdown, boot = null, idleExitMs
     ['DELETE', /^\/api\/chats\/([\w-]+)\/compaction$/, ([id], _, url) => store.withChat(id, async () => {
       if (engine.isRunning(id)) throw httpError(409, msg`正在生成，先停止`)
       const chat = await store.getChat(id)
-      dropCompaction(chat, String(url.searchParams.get('nodeId')))
+      const keptMemory = dropCompaction(chat, String(url.searchParams.get('nodeId')))
       const saved = await store.saveChat(chat)
       notice(saved, 'compactionDropped', String(url.searchParams.get('nodeId')))
-      return chatView(saved)
+      return { ...chatView(saved), keptMemory }
     })],
     // Another persona or style for a chat ('' for what its card picks now, else the default): its prefix is
     // built again, so the next turn writes the cache once more.
@@ -3955,8 +3975,9 @@ export function createApp({ dataRoot, proxy, onShutdown, boot = null, idleExitMs
     // { set, unset } over those saved now (patchVars), so two UIs open at once keep each other's keys.
     ['PUT', /^\/api\/chats\/([\w-]+)\/frame-vars$/, ([id], body) => store.withChat(id, async () => {
       const chat = await store.getChat(id)
-      notePluginWrite(chat, await writersOf(body?.by))
-      setFrameVars(chat, body?.vars !== undefined ? body.vars : patchVars(chat.frameVars, body))
+      const vars = body?.vars !== undefined ? body.vars : patchVars(chat.frameVars, body)
+      if (JSON.stringify(vars) !== JSON.stringify(chat.frameVars ?? {})) notePluginWrite(chat, await writersOf(body?.by))
+      setFrameVars(chat, vars)
       await store.saveChat(chat)
       // The save's time too: the page that wrote them keeps its copy of the chat current, and does not take its own
       // save for a change made elsewhere (and draw the chat again, restarting the frame that wrote them).
@@ -5067,6 +5088,7 @@ export function createApp({ dataRoot, proxy, onShutdown, boot = null, idleExitMs
     /** @param host - the address to bind instead of the mode's own (tests keep a LAN-mode server on loopback). */
     async listen({ port = 8791, listen, host: bindHost } = {}) {
       await store.init()
+      await recoverChatRestores(store)
       await store.getCard(DIRECT_CARD).catch(() => store.saveCard(directCard()))
       await backfillEntryPositions(store)
       if (subscription) await subscription.prepareStorage()
@@ -5087,7 +5109,7 @@ export function createApp({ dataRoot, proxy, onShutdown, boot = null, idleExitMs
             // Not an answer a route chose (httpError): where in this app it went wrong.
             if (!error.status) res.errorStack = error.stack
             if (error.detail) res.errorDetail = error.detail
-            sendJson(res, error.status ?? 500, { error: error.message, ...(error.syncFailure ? { syncFailure: error.syncFailure } : {}), ...(error.contextFull ? { contextFull: true } : {}), ...(error.needsChoice ? { needsChoice: true, ...(error.modsOnly ? { modsOnly: true } : {}) } : {}), ...(error.needsConfirm ? { needsConfirm: true, more: error.more } : {}), ...(error.blocks ? { blocks: error.blocks } : {}), ...(error.needsAdult ? { needsAdult: true } : {}), ...(error.needsAbyss ? { needsAbyss: true } : {}), ...(error.cancelled ? { cancelled: true } : {}), ...(error.withdrawn ? { withdrawn: error.withdrawn } : {}), ...(error.storageCode ? { code: error.storageCode } : {}) })
+            sendJson(res, error.status ?? 500, { error: error.message, ...(error.syncFailure ? { syncFailure: error.syncFailure } : {}), ...(error.contextFull ? { contextFull: true } : {}), ...(error.needsChoice ? { needsChoice: true, ...(error.modsOnly ? { modsOnly: true } : {}) } : {}), ...(error.needsConfirm ? { needsConfirm: true, more: error.more } : {}), ...(error.blocks ? { blocks: error.blocks } : {}), ...(error.needsAdult ? { needsAdult: true } : {}), ...(error.needsAbyss ? { needsAbyss: true } : {}), ...(error.cancelled ? { cancelled: true } : {}), ...(error.withdrawn ? { withdrawn: error.withdrawn } : {}), ...(error.storageCode ? { code: error.storageCode } : {}), ...(error.memoryConflict ? { code: 'memory-conflict' } : {}) })
           })
           // Answering the error failed too: that request goes, the server stays.
           .catch(() => res.destroy())

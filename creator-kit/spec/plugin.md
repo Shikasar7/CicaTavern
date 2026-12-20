@@ -1,8 +1,8 @@
-<!-- 由 scripts/creator-kit.mjs build 按 CicaTavern 3.2.0 的代码生成（server/workshop/fields.mjs、checks.mjs），不要手改：改应用代码再生成。 -->
+<!-- 由 scripts/creator-kit.mjs build 按 CicaTavern 3.2.1 的代码生成（server/workshop/fields.mjs、checks.mjs），不要手改：改应用代码再生成。 -->
 
 # 插件（plugin）
 
-适用：CicaTavern 3.0.0 起。在所有对话里运行的小程序：可以加按钮、右栏面板和自己的设置页。装上后默认关着，玩家看过能做什么再打开。至少要有一段脚本或一个页面。
+适用：CicaTavern 3.0.0 起。在所有对话里运行的小程序：可以加按钮、右栏面板、自己的设置页和跨对话的悬浮页。装上后默认关着，玩家看过能做什么再打开。至少要有一段脚本或一个页面。
 
 - 文件：plugin.json（最大 20 MiB）
 - Schema：[schema/plugin.schema.json](schema/plugin.schema.json)（`node tools/cica-workshop.mjs schema plugin` 也能打印）
@@ -34,6 +34,9 @@
 | pages.panel | object |  |  | 右栏的面板 |
 | pages.panel.title | string |  | 最多 30 字 | 标题 |
 | pages.panel.html | string | 必填 | 最多 2000000 字 | 整页的 HTML（脚本写在里面） |
+| pages.overlay | object |  |  | 悬浮页（跨对话保留，3.2.1 起） |
+| pages.overlay.title | string |  | 最多 30 字 | 标题 |
+| pages.overlay.html | string | 必填 | 最多 2000000 字 | 整页的 HTML（脚本写在里面） |
 | pages.settings | object |  |  | 设置页 |
 | pages.settings.title | string |  | 最多 30 字 | 标题 |
 | pages.settings.html | string | 必填 | 最多 2000000 字 | 整页的 HTML |
@@ -43,7 +46,7 @@
 - 用到某个能力从哪版起才有（api/tavern-helper.md「需要声明的能力」的「从哪版起」），就把 requires.app 写到那一版：check 发现用了新能力却没写（或写低了）会提醒。工坊取条目写的、插件文件写的、能力要的三者里最高的一个。
 - release 只用来认旧版和预填，不当作身份：替换前照样会问，权限照样重新问，投稿照样用作者钥匙签名。发布过的插件，在应用里「导出」会自动带上 id 和版本。
 - 页面各 2000000、独立脚本正文合计 8000000，按 UTF-16 单位计；脚本最多 20 段。超限整件拒绝。页面超过 500000 或脚本超过 10 段需支持 pluginCapacityV2 的应用。
-- 插件能调用的 CicaTavern.plugin、panel、settingsPage 见 api/cicatavern.md；每种能力（发消息、联网……）都会写在插件的说明里给玩家看。
+- 带悬浮页的插件还需要 pluginOverlayV1。插件能调用的 CicaTavern.plugin、panel、settingsPage、overlay、navigation、ui、library 见 api/cicatavern.md；每种能力（发消息、联网……）都会写在插件的说明里给玩家看。
 - 分批存储（CicaTavern.plugin.storage，按对话存大量数据）的用法、上限和失败时的 error.code（conflict、quota、unavailable、chat-gone、chat-changed、damaged、invalid、failed）见 api/cicatavern.md。分批数据只在本机：有意不随多端同步走；降级到没有这个接口的旧版时，这部分数据不会被读取，也不会被删除。
 
 ## 检查会报的

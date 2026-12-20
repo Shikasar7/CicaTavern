@@ -7,7 +7,7 @@ import path from 'node:path'
 import { createApp } from '../server/http.mjs'
 import { openPage, browserPath } from './browser-page.mjs'
 
-async function setup(t, { paired = false } = {}) {
+async function setup(t, { paired = false, grouped = false } = {}) {
   const root = await mkdtemp(path.join(tmpdir(), 'cica-navigation-'))
   const app = createApp({ dataRoot: root, proxy: 'off' })
   const server = await app.listen({ port: 0, listen: 'local' })
@@ -29,6 +29,7 @@ async function setup(t, { paired = false } = {}) {
   for (const name of ['Empty', 'A10', 'A2', 'B']) {
     const data = Buffer.from(JSON.stringify({ name, description: 'demo', first_mes: 'hello-' + name })).toString('base64')
     const { id } = await post('cards/import', { data, filename: 'demo.json' })
+    if (grouped && name === 'B') await app.store.saveCard({ ...await app.store.getCard(id), group: 'G' })
     const chats = []
     cards[name] = { id, chats }
     if (name !== 'Empty') {
@@ -86,17 +87,19 @@ async function setup(t, { paired = false } = {}) {
     ]`)
     assert.deepEqual(state, [name, name + '-' + i, name + '-' + i, true])
   }
-  return { page, pick, ready, delay, check, cards }
+  return { page, pick, ready, delay, check, cards, post }
 }
 
 const detail = id => '/api/chats/' + id + '?frameInfo=1'
 test('the last card wins even if an earlier chat detail arrives last', { skip: !browserPath() }, async t => {
-  const { pick, ready, delay, check, cards } = await setup(t)
+  const { page, pick, ready, delay, check, cards } = await setup(t)
+  await page.evaluate("window.__previousCard = document.querySelector('#card-list li.active')")
   const finish = await delay(detail(cards.A10.chats[1]), () => pick('A10'))
   await pick('A2')
   await ready('A2-1')
   await finish()
   await check('A2')
+  assert.equal(await page.evaluate("window.__previousCard.isConnected && !window.__previousCard.classList.contains('active')"), true)
 })
 
 test('stale lists, card details, rules and failed reads cannot replace a newer selection', { skip: !browserPath() }, async t => {
@@ -325,4 +328,88 @@ test('a card deleted elsewhere takes its own open chat with it; another card’s
   await page.until('!' + listed('B'), 10000)
   await page.until("!document.querySelector('#transcript').textContent.includes('hello-B')", 10000)
   assert.deepEqual(await page.evaluate("[document.querySelectorAll('#card-list .active').length, document.querySelectorAll('#chat-list .active').length, document.querySelector('#new-chat').disabled]"), [0, 0, true])
+})
+
+test('leaving a collapsed group clears its current marker', { skip: !browserPath() }, async t => {
+  const { page, pick, ready, check } = await setup(t, { grouped: true })
+  await page.click('#card-list li[data-group="G"]')
+  assert.equal(await page.evaluate("!!document.querySelector('.group-current')"), true)
+  await pick('A2')
+  await ready('A2-1')
+  await check('A2')
+  assert.equal(await page.evaluate("!!document.querySelector('.group-current')"), false)
+})
+
+test('optional overlay: SUMMARY only, retry a failed read, user switches chat, edge tray and uninstall', { skip: !browserPath() }, async t => {
+  const { page, ready, check, post, cards } = await setup(t)
+  assert.equal(await page.evaluate("document.querySelectorAll('.plugin-orb').length"), 0)
+  const html = `<body style="margin:0"><button style="position:fixed;inset:100px 10px auto;height:55px">Open</button>
+    <script>
+    CicaTavern.overlay.onOpen(async () => {
+      const known = await CicaTavern.navigation.cards()
+      let failed = false
+      try { await CicaTavern.navigation.chats() } catch { failed = true }
+      const rows = await CicaTavern.navigation.recent({limit: 20})
+      parent.postMessage({ summaryTest: { failed, known, rows } }, '*')
+      document.querySelector('button').onpointermove = () => parent.postMessage({ listHover: true }, '*')
+      document.querySelector('button').onclick = () => CicaTavern.navigation.openChat(rows.find(row => row.title === 'A2-0').id)
+    })
+    </script>`
+  const json = { format: 'cicatavern-plugin', version: 1, name: 'My list', scripts: [], pages: { overlay: { html } } }
+  const plugin = await post('plugins/import', { filename: 'list.json', data: Buffer.from(JSON.stringify(json)).toString('base64') })
+  const endpoint = '/api/plugins/' + plugin.id
+  assert.equal(plugin.on, false)
+  assert.equal(await page.evaluate(`fetch('` + endpoint + `',{method:'PUT',headers:{'x-agent-tavern':'1','content-type':'application/json'},body:'{"on":true}'}).then(r=>r.ok)`), true)
+  // Wait for a fresh page so the test doesn't rely on SSE subscription timing.
+  await page.evaluate('window.__before = true; location.reload()')
+  await page.until("!window.__before && !!document.querySelector('.plugin-orb') && document.querySelector('#chat-title').textContent === 'B-1'")
+  await page.click('.plugin-orb')
+  await page.until("document.querySelectorAll('.overlay-permissions input').length === 2")
+  await page.evaluate(`{
+    addEventListener('message', e => {
+      if (e.source !== document.querySelector('.plugin-overlay iframe')?.contentWindow) return
+      if (e.data?.summaryTest) window.summary = e.data.summaryTest
+      if (e.data?.listHover) window.listHover = true
+    })
+    const real = window.fetch
+    let once = true
+    window.fetch = (url, opts) => {
+      if (url === '/api/chats' && once && document.querySelector('.plugin-overlay[open]')) {
+        once = false
+        return Promise.reject(new Error('resuming'))
+      }
+      return real(url,opts)
+    }
+    document.querySelectorAll('.overlay-permissions input').forEach(box=>box.click())
+  }`)
+  await page.click('.overlay-approve')
+  const sample = await page.until('window.summary')
+  assert.equal(sample.failed, true)
+  assert.equal(sample.rows.length, 6)
+  assert.ok(sample.known.some(one => one.id === cards.A2.id))
+  assert.deepEqual(Object.keys(sample.rows[0]).sort(), ['cardId', 'id', 'title', 'turns', 'updatedAt'])
+  assert.doesNotMatch(JSON.stringify(sample), /hello-|description/)
+  await page.evaluate("window.previousOverlay = document.querySelector('.plugin-overlay iframe')")
+  // The outer page can see a frame before its compositor is accepting input.
+  // Confirm a real move reached the inner button, then send exactly one click.
+  for (let n = 0, end = Date.now() + 15000; ; n++) {
+    await page.cdp('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 120 + n % 2, y: 121 })
+    if (await page.evaluate('new Promise(done => requestAnimationFrame(() => done(!!window.listHover)))')) break
+    assert.ok(Date.now() < end, 'the overlay received no pointer movement')
+  }
+  for (const type of ['mousePressed', 'mouseReleased']) {
+    await page.cdp('Input.dispatchMouseEvent', { type, x: 120, y: 121, button: 'left', clickCount: 1 })
+  }
+  await ready('A2-0')
+  await check('A2', 0)
+  await page.click('.plugin-orb')
+  await page.until("!!document.querySelector('.plugin-overlay[open]')")
+  assert.equal(await page.evaluate("previousOverlay === document.querySelector('.plugin-overlay iframe')"), true)
+  await page.click('.overlay-minimize')
+  await page.until("!!document.querySelector('.script-chips:not([hidden]) .overlay-chip')")
+  await page.click('.script-chips-tab')
+  await page.click('.overlay-chip')
+  await page.until("!!document.querySelector('.plugin-overlay[open]')")
+  assert.equal(await page.evaluate(`fetch('` + endpoint + `',{method:'DELETE',headers:{'x-agent-tavern':'1'}}).then(r=>r.ok)`), true)
+  await page.until("!document.querySelector('.plugin-orb,.plugin-overlay,.overlay-chip')")
 })

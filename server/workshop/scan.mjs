@@ -13,8 +13,8 @@ import { registersTransport, scriptKind } from '../helper-scripts.mjs'
 import { SLASH_INPUT, SLASH_NEEDS, SLASH_SENDS } from '../../web/shared/th-api.js'
 import { ABILITIES, abilityFor } from '../../web/shared/abilities.js'
 
-// The abilities, what each is and in the order the page lists them: web/shared/abilities.js (plans/55). The last two
-// are a plugin's own places on the page (plans/19 第八节 5): a panel in the right column, a page in 设置. `transport`
+// The abilities, what each is and in the order the page lists them: web/shared/abilities.js (plans/55).
+// Plugins can bring a panel, settings or an overlay; navigation is separate from showing an overlay. `transport`
 // (plans/53): a plugin's request hooks, changing what goes to the model and what comes back. Only a plugin's.
 export { ABILITIES, ASKED, REASONED, REASK_ON_UPGRADE } from '../../web/shared/abilities.js'
 
@@ -171,6 +171,17 @@ const SIGNS = {
   settings: /\bCicaTavern\s*\.\s*settingsPage\b/,
   // What the app keeps of a story (plans/56): CicaTavern.context, .memory, .vn, and hearing the app read aloud.
   system: /\bCicaTavern\s*(?:\?\.|\.)\s*(?:context|memory|vn)\b|\bCicaTavern\s*(?:\?\.|\.)\s*voice\s*(?:\?\.|\.)\s*onSpeak\b/,
+}
+
+// Only the isolated overlay has these APIs. A mention in a different page
+// or a global script must not grant extra abilities to the overlay. Its
+// presence declares overlay itself (scanPlugin); preferences and theme are
+// included without navigation, app UI or edit access.
+const OVERLAY_SIGNS = {
+  navigationRead: /\bCicaTavern\s*(?:\?\.|\.)\s*navigation\s*(?:\?\.|\.)\s*(?:cards|chats|recent|current|avatar|onChange)\b/,
+  navigationSwitch: /\bCicaTavern\s*(?:\?\.|\.)\s*navigation\s*(?:\?\.|\.)\s*(?:openChat|openCard)\b/,
+  appUi: /\bCicaTavern\s*(?:\?\.|\.)\s*ui\s*(?:\?\.|\.)\s*(?:toast|dialog|open)\b/,
+  libraryEdit: /\bCicaTavern\s*(?:\?\.|\.)\s*library\s*(?:\?\.|\.)\s*(?:updateCard|renameChat)\b/,
 }
 
 // Code loaded by address (<script src>, import, $.getScript). The usual libraries and style sheets are not a card's own
@@ -480,8 +491,11 @@ export function scanPieces(pieces, { card = false, plugin = false } = {}) {
   const all = pieces.map(piece => piece.code).join('\n')
   // Calls by a name in brackets read by the name; the STscript the code runs read for its commands.
   const plain = all.replace(BRACKET_NAME, '.$2')
+  const overlay = plugin && pieces.find(piece => piece.where === 'page' && piece.name === 'overlay')
+  const overlayCode = overlay ? overlay.code.replace(BRACKET_NAME, '.$2') : ''
   const slashTexts = scriptTexts(plain)
   const signed = code => code === 'remote' ? loadsRemoteCode(all)
+    : OVERLAY_SIGNS[code] ? OVERLAY_SIGNS[code].test(overlayCode)
     : code === 'transport' ? pieces.some(piece => piece.where === 'script' && registersTransport(piece.code))
     : Boolean(SIGNS[code]?.test(plain)) || Boolean(SLASH_SIGNS[code] && slashTexts.some(text => SLASH_SIGNS[code].test(text))) || (code === 'send' && clicksSend(plain))
   const writesInput = (writesInputBox(plain) || slashTexts.some(text => INPUT_SLASH.test(text))) && !signed('send')

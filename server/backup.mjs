@@ -9,13 +9,16 @@
 // one chat) is reported and the rest go on. Each unit is written beside its place and moved in whole.
 import { mkdir, readdir, readFile, rename, rm, rmdir, stat, writeFile } from 'node:fs/promises'
 import path from 'node:path'
-import { randomBytes, randomUUID } from 'node:crypto'
+import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { checkedStorage } from './plugin-storage.mjs'
 import { frameStorageName } from './frame-storage.mjs'
 import { createZipWriter, openZipFile } from './backup-zip.mjs'
 import { createStore, writeJson } from './store.mjs'
 import { exportProviders, importProviders, PROVIDERS_FORMAT } from './providers.mjs'
 import { oldImageFiles, withoutOldImages } from './draw-history.mjs'
+import { unpackChat, ancestorOrder } from './chat-form.mjs'
+import { msg } from './i18n.mjs'
+import { chatIdentity, restoreChat } from './chat-restore.mjs'
 import { DIRECT_CARD, isBuiltinPreset } from '../web/shared/basic.js'
 import { cleanMedia } from './media.mjs'
 import { cleanList } from '../web/shared/personas.js'
@@ -86,6 +89,31 @@ const readJsonOr = async (file, fallback) => {
     return fallback
   }
 }
+const JSON_ENTRY_LIMIT = 64 * 1024 * 1024
+function checkedChat(saved, id) {
+  const chat = unpackChat(saved)
+  if (!isRecord(chat) || !isRecord(chat.nodes) || (chat.id && chat.id !== id) || typeof chat.updatedAt !== 'string') throw new Error('not a chat')
+  // Older files sometimes omit the root's parent or an id that
+  // the containing key supplies. Validate links without rewriting.
+  ancestorOrder(Object.fromEntries(Object.entries(chat.nodes).map(([key, node]) => {
+    if (!isRecord(node)) throw new Error('not a floor')
+    return [key, { id: node.id ?? key, parent: node.parent ?? null }]
+  })))
+  return chat
+}
+function checkGuide(session, id) {
+  if (!isRecord(session) || (session.chatId && session.chatId !== id) || !Array.isArray(session.turns)) {
+    throw new Error(msg`备份里的剧情向导记录与对话不符，未替换。`)
+  }
+}
+
+function portableChat(chat, history) {
+  const text = JSON.stringify(history ? chat : { ...chat, nodes: withoutOldImages(chat.nodes) })
+  const excess = Buffer.byteLength(text) - JSON_ENTRY_LIMIT
+  if (excess > 0) throw Object.assign(new Error(msg`对话「${chat.title || chat.id}」展开后超过备份导入上限 64 MiB，超出 ${excess} 字节。请保留原文件，未导出备份。`), { status: 413 })
+  return text
+}
+const digest = text => createHash('sha256').update(text).digest('hex')
 const exists = async file => Boolean(await stat(file).catch(() => null))
 
 /** A provider without its key and the headers that carry one (导出 without 密钥). */
@@ -106,15 +134,45 @@ export function cleanInclude(include) {
  * @param info - { version, edition, platform }: what the manifest says the zip came from; storeOptions, the store's
  *   own ({ subscription, lan }), so this device's defaults are known.
  */
-export function createBackup(store, { version = '0.0.0', edition = '', platform = process.platform, storeOptions = {} } = {}) {
+export function createBackup(store, { version = '0.0.0', edition = '', platform = process.platform, storeOptions = {}, chatBusy = () => false } = {}) {
   const root = store.dirs.root
   const at = (...parts) => path.join(root, ...parts)
 
+  // The download request checks the same files as the preflight, without
+  // retaining chat content or walking unrelated folders during preflight.
+  async function visitChats(picked, visit) {
+    for (const name of (await readdir(store.dirs.chats)).sort()) {
+      const id = name.replace(/\.json$/, '')
+      if (!name.endsWith('.json') || !SAFE_ID.test(id)) continue
+      let chat, guide
+      try {
+        chat = checkedChat(await readJsonOr(at('chats', name), null), id)
+        const file = at('guides', name)
+        const info = await stat(file).catch(error => {
+          if (error.code !== 'ENOENT') throw error
+          return null
+        })
+        if (info) {
+          guide = { size: info.size }
+          if (picked) {
+            if (info.size > JSON_ENTRY_LIMIT) throw new Error('guide too large')
+            const data = await readFile(file)
+            checkGuide(JSON.parse(data.toString('utf8')), id)
+            guide.digest = digest(data)
+          }
+        }
+      } catch {
+        if (picked) throw Object.assign(new Error(msg`对话 ${id} 无法完整读取，请保留原文件，未导出备份。`), { status: 409 })
+      }
+      const text = picked ? portableChat(chat, picked.has('history')) : null
+      if (visit) await visit(id, name, chat, text, guide)
+    }
+  }
+
   /**
-   * What would go, by kind: { kind: [{ name (in the zip), file, bytes, strip? }] } (strip: a chat whose old pictures,
-   * 抽图历史, come out of its file when they stay behind), plus the providers left out for their address.
+   * Plan the archive without keeping whole stories in memory. Only a selected chat needs a digest.
    */
-  async function plan() {
+  async function plan(picked = null) {
     const files = Object.fromEntries(CATEGORIES.map(kind => [kind, []]))
     const items = { cards: [], chats: [], books: [], presets: [] }
     const add = async (kind, rel, extra = {}) => {
@@ -143,19 +201,14 @@ export function createBackup(store, { version = '0.0.0', edition = '', platform 
     // 创作中的卡 (drafts): with the cards; a draft's old avatars (<id>.history/) are 抽图历史.
     for (const rel of await walk(at('forge'))) await add(/\.history\//.test(rel) ? 'history' : 'cards', `forge/${rel}`)
 
-    // 对话: each chat, and its pictures; the old ones are 抽图历史.
-    for (const name of (await readdir(store.dirs.chats).catch(() => [])).sort()) {
-      const id = name.replace(/\.json$/, '')
-      if (!name.endsWith('.json') || !SAFE_ID.test(id)) continue
-      const chat = await readJsonOr(at('chats', name), null)
-      if (!chat?.nodes) continue
-      items.chats.push({ id, title: String(chat.title ?? ''), cardId: String(chat.cardId ?? '') })
-      const old = new Set(oldImageFiles(chat))
-      await add('chats', `chats/${name}`, { strip: old.size > 0 })
-      // 剧情向导: the talk beside it (guide.mjs).
-      if (await exists(at('guides', name))) await add('chats', `guides/${name}`, { unit: id })
+    // The survey includes unreadable files so a lone damaged chat never disappears from the choices.
+    if (!picked || picked.has('chats')) await visitChats(picked, async (id, name, chat, text, guide) => {
+      items.chats.push({ id, title: String(chat?.title ?? ''), cardId: String(chat?.cardId ?? '') })
+      await add('chats', 'chats/' + name, { chatId: id, snapshot: text && digest(text) })
+      if (guide) await add('chats', 'guides/' + name, { unit: id, guideDigest: guide.digest, bytes: guide.size })
+      const old = new Set(chat ? oldImageFiles(chat) : [])
       for (const rel of await walk(at('media', id))) await add(old.has(rel) ? 'history' : 'chats', `media/${id}/${rel}`, { unit: id })
-    }
+    })
 
     for (const name of (await readdir(store.dirs.books).catch(() => [])).filter(name => name.endsWith('.json')).sort()) {
       const book = await readJsonOr(at('worldbooks', name), null)
@@ -236,7 +289,7 @@ export function createBackup(store, { version = '0.0.0', edition = '', platform 
    */
   async function exportTo(include, write, { signal } = {}) {
     const picked = cleanInclude(include)
-    const { files, items, settings, providers, skippedProviders } = await plan()
+    const { files, items, settings, providers, skippedProviders } = await plan(picked)
     const zip = createZipWriter(write)
     const history = picked.has('history')
     const counts = {}
@@ -249,12 +302,19 @@ export function createBackup(store, { version = '0.0.0', edition = '', platform 
       counts[kind] = 0
       for (const file of files[kind]) {
         stopped()
-        // A chat without its old pictures says so in its file too.
-        if (file.strip && !history) {
-          const chat = await readJsonOr(file.file, null)
-          if (!chat) continue
-          await zip.addBuffer(file.name, Buffer.from(JSON.stringify({ ...chat, nodes: withoutOldImages(chat.nodes) }, null, 1), 'utf8'))
-        } else if ((await zip.addFile(file.name, file.file)) < 0) continue
+        // Never stream a raw chat: an older tree may have changed form since enumeration.
+        if (file.chatId) {
+          const text = portableChat(await store.getChat(file.chatId), history)
+          if (file.snapshot !== digest(text)) throw new Error(msg`对话在备份时有变动，请重新导出。`)
+          await zip.addBuffer(file.name, Buffer.from(text))
+        } else if (file.guideDigest) {
+          const data = await readFile(file.file)
+          if (digest(data) !== file.guideDigest) throw new Error(msg`配图或剧情向导在备份时有变动，请重新导出。`)
+          await zip.addBuffer(file.name, data)
+        } else if ((await zip.addFile(file.name, file.file)) < 0) {
+          if (kind === 'chats') throw new Error(msg`配图或剧情向导在备份时有变动，请重新导出。`)
+          continue
+        }
         counts[kind]++
       }
     }
@@ -266,7 +326,10 @@ export function createBackup(store, { version = '0.0.0', edition = '', platform 
         const chat = file.name.startsWith('data/media/')
         const forge = file.name.startsWith('data/forge/')
         if (!(forge ? picked.has('cards') : chat ? picked.has('chats') : picked.has('cards'))) continue
-        if ((await zip.addFile(file.name, file.file)) < 0) continue
+        if ((await zip.addFile(file.name, file.file)) < 0) {
+          if (chat) throw new Error(msg`配图或剧情向导在备份时有变动，请重新导出。`)
+          continue
+        }
         counts.history++
         // A chat's old pictures sit in its folder with the others: the import window tells them apart by this list.
         if (chat) oldPictures.push(file.name)
@@ -359,7 +422,7 @@ export function createBackup(store, { version = '0.0.0', edition = '', platform 
     return out
   }
 
-  const readJsonEntry = async (zip, entry, most = 64 * 1024 * 1024) => JSON.parse((await zip.read(entry, most)).toString('utf8'))
+  const readJsonEntry = async (zip, entry, most = JSON_ENTRY_LIMIT) => JSON.parse((await zip.read(entry, most)).toString('utf8'))
 
   /** The import window's rows: what the zip holds by kind, and how many of each are here already. */
   async function inspect(file) {
@@ -531,8 +594,8 @@ export function createBackup(store, { version = '0.0.0', edition = '', platform 
         if (step) progress.step = step
       }
 
-      /** Write `files` ([entry, rel]) into a fresh folder, then put it at `target` (the old one gone when replacing). */
-      const placeFolder = async (files, target) => {
+      /** Prepare all entries on the same volume before replacing a live folder. */
+      const stageFolder = async (files, target) => {
         const temp = path.join(stage, path.basename(target) + '-' + randomBytes(3).toString('hex'))
         await mkdir(temp, { recursive: true })
         for (const [entry, rel] of files) {
@@ -541,6 +604,10 @@ export function createBackup(store, { version = '0.0.0', edition = '', platform 
           await mkdir(path.dirname(dest), { recursive: true })
           await zip.copyTo(entry, dest)
         }
+        return temp
+      }
+      const placeFolder = async (files, target) => {
+        const temp = await stageFolder(files, target)
         await mkdir(path.dirname(target), { recursive: true })
         await rm(target, { recursive: true, force: true })
         await rename(temp, target)
@@ -825,15 +892,15 @@ export function createBackup(store, { version = '0.0.0', edition = '', platform 
         progress.step = 'chats'
         for (const [id, entry] of sorted.chats) {
           try {
-            let chat = await jsonOf(entry)
-            if (!isRecord(chat) || !isRecord(chat.nodes) || (chat.id && chat.id !== id) || typeof chat.updatedAt !== 'string') throw new Error('not a chat')
+            let chat = checkedChat(await jsonOf(entry), id)
             if (!cardIds.has(String(chat.cardId))) {
               report.skipped.push({ kind: 'chats', what: String(chat.title || id), reason: 'no-card' })
               tick()
               continue
             }
             const target = at('chats', `${id}.json`)
-            const here = await exists(target)
+            const before = await chatIdentity(target)
+            const here = before !== null
             if (here && !replace) {
               count('kept', 'chats')
               tick()
@@ -845,17 +912,18 @@ export function createBackup(store, { version = '0.0.0', edition = '', platform 
             if (chat.presetId && !isBuiltinPreset(chat.presetId) && !presetIds.has(chat.presetId)) chat.presetId = null
             if (Array.isArray(chat.bookIds)) chat.bookIds = chat.bookIds.filter(bookId => bookIds.has(bookId))
             const pictures = (sorted.media.get(id) ?? []).filter(([, rel]) => !old.has(rel))
-            await store.withChat(id, async () => {
-              if (pictures.length || replace) {
-                if (pictures.length) await placeFolder(pictures, at('media', id))
-                else await rm(at('media', id), { recursive: true, force: true })
-              }
-              await writeJson(target, { ...chat, id })
-              // 剧情向导's talk goes with its chat: one replaced leaves no talk from before it.
-              const guide = sorted.guides.get(id)
-              if (guide) await placeFile(guide, at('guides', `${id}.json`))
-              else if (replace) await rm(at('guides', `${id}.json`), { force: true })
-            })
+            // Check the entire unit before moving any live attachment. In
+            // particular, a bad guide must not leave the new story installed.
+            const talk = sorted.guides.get(id)
+            let guide = null
+            if (talk) {
+              checkGuide(await jsonOf(talk), id)
+              guide = path.join(stage, 'guide-' + randomBytes(6).toString('hex'))
+              await mkdir(stage, { recursive:true })
+              await zip.copyTo(talk, guide)
+            }
+            const media = pictures.length ? await stageFolder(pictures, at('media', id)) : null
+            await restoreChat(store, { ...chat, id }, { before, media, guide, replace, busy: chatBusy })
             count(here ? 'replaced' : 'added', 'chats')
           } catch (error) {
             fail('chats', id, error)
@@ -1058,7 +1126,11 @@ export function createBackup(store, { version = '0.0.0', edition = '', platform 
     count(replace ? 'replaced' : 'added', 'settings', Object.keys(patch).length)
   }
 
-  return { survey, exportTo, inspect, startImport, status }
+  async function checkExport(include) {
+    const picked = cleanInclude(include)
+    if (picked.has('chats')) await visitChats(picked)
+  }
+  return { survey, checkExport, exportTo, inspect, startImport, status }
 }
 
 /** A name for the zip: CicaTavern-backup-20261118-2130.zip. */

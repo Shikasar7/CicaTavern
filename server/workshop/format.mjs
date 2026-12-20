@@ -130,6 +130,8 @@ export const UPLOAD_MAX_PACK_FILE = OFFICIAL_MAX_PACK_FILE
 export const MAX_SHARD = 4 * 1024 * 1024
 export const MAX_HEADER = 512 * 1024
 export const MAX_PICTURE = 2 * 1024 * 1024
+/** An item's preview pictures, at most (the user, 2026-12-19: more of them; 6 before, which an older app still shows of it). */
+export const MAX_PREVIEWS = 12
 export const DAY_MS = 24 * 60 * 60 * 1000
 /** How long a signed header is good for (第五节 expiresAt). */
 export const VALID_DAYS = 14
@@ -367,7 +369,7 @@ export function cleanItem(value, allowed = RATINGS) {
     createdAt: isoTime(value.createdAt),
     updatedAt: isoTime(value.updatedAt) ?? isoTime(value.createdAt),
     thumb: safePath(value.thumb),
-    previews: (Array.isArray(value.previews) ? value.previews : []).map(safePath).filter(Boolean).slice(0, 6),
+    previews: (Array.isArray(value.previews) ? value.previews : []).map(safePath).filter(Boolean).slice(0, MAX_PREVIEWS),
     file,
     older,
     contains,
@@ -509,7 +511,7 @@ export function revokedFor(revoked, id, version) {
  */
 export function appFeatures(edition = 'personal') {
   void edition
-  return { pluginCapacityV2: true, mvu: true, scripts: true, frames: true, template: true, statusBar: true, cover: true, game: true, vn: true, music: true, draw: true }
+  return { pluginCapacityV2: true, pluginOverlayV1: true, mvu: true, scripts: true, frames: true, template: true, statusBar: true, cover: true, game: true, vn: true, music: true, draw: true }
 }
 
 /** ">=1.0.0", "1.2.0", "<2.0.0"… against a version; an empty or unreadable range takes any. */

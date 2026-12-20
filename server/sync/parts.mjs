@@ -7,7 +7,9 @@
 // holds: markers never conflict, the order is the primary side's with what only the other side has after it.
 // A file of the item (a picture, a script) is a part too: its key ['f:<rel>'], its value the file's hash.
 import { createHash } from 'node:crypto'
+import { MAX_ENTRIES, memoryOf, trimLog, memoryRecord, stampMemory, supersedes, keepRestrictions } from '../memory-snapshot.mjs'
 
+const order = (a, b) => a === b ? 0 : a > b ? 1 : -1
 const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value)
 
 /** JSON with every object's keys sorted: the same value gives the same text on every device. */
@@ -20,6 +22,31 @@ export function canonical(value) {
 export const sha = text => createHash('sha256').update(text).digest('hex')
 /** A part's hash: 64 bits are plenty to tell versions of one part apart. */
 export const partHash = value => sha(canonical(value)).slice(0, 16)
+
+// An older initiator asks for the same item whether it is pulling or about
+// to merge it. It would replace an entire book during a merge. Remember one
+// digest per chat, not a list of every entry at every turn. Legacy books
+// with no new edits or annotations still travel exactly as before.
+export const MEMORY_PART = JSON.stringify(['v:memory'])
+export function memoryStamp(chat) {
+  const books = []
+  for (const node of Object.values(chat?.nodes ?? {})) {
+    for (const [where, book] of [['note', node?.memory], ['archive', node?.compaction?.memory]]) {
+      if (!book) continue
+      const entries = Array.isArray(book.entries) ? book.entries : []
+      const versioned = (book.ver && entries.length) || book.blocked?.length || book.removed?.length ||
+        entries.some(entry => entry?.lastOp || entry?.story)
+      if (versioned) books.push([node.id, where, partHash(book)])
+    }
+  }
+  return books.length ? partHash(books.sort(([a, key], [b, key2]) => order(a, b) || order(key, key2))) : null
+}
+
+export function needsMemoryUpgrade(doc, fp, shared, memoryMerge) {
+  if (memoryMerge === 1 || shared?.fp === fp) return false
+  const current = memoryStamp(doc)
+  return !!current && current !== shared?.parts?.[MEMORY_PART]
+}
 
 // What each kind expands below the top level, and what its parts leave out of their hashes.
 //   deep: paths (dot-joined field names) expanded like the top level.
@@ -344,6 +371,7 @@ function joinNode(kept, other) {
     if (out[key] === undefined || out[key] === null) out[key] = value
     else if (BESIDE.has(key)) out[key] = join(out[key], value)
   }
+  joinMemory(out, kept, other)
   if (out.deleted && !other.deleted) delete out.deleted
   return out
 }
@@ -354,7 +382,7 @@ function joinNode(kept, other) {
  * that reply); one both changed beside its text (a picture here, the 画风 there) is joined; a node one side deleted and
  * the other changed is kept. The sibling's id is made from what it is, so a merge done again (the other device was
  * busy, the connection dropped) adds nothing.
- * → { doc, files, forked: n (siblings made), branches: bool (both sides went on) }
+ * → { doc, files, forked: n (siblings made), branches: bool (both sides went on) } or { memoryOverflow: n }.
  */
 export function mergeChat({ base, mine, theirs, primary }) {
   const m = partsOf(mine.doc, 'chat', mine.files)
@@ -375,7 +403,13 @@ export function mergeChat({ base, mine, theirs, primary }) {
     }
     if (kept === undefined || other === undefined) continue
     if (kept.role === other.role && kept.parent === other.parent && (kept.text ?? '') === (other.text ?? '')) {
-      parts.set(key, joinNode(kept, other))
+      const joinedNode = joinNode(kept, other)
+      // Two legal 300-entry books can have different additions. Do not make
+      // a chat which cannot be exported and brought back in. Neither side
+      // may be written until the player trims the book or saves both copies.
+      const count = memoryOf([joinedNode])?.entries?.length ?? 0
+      if (count > MAX_ENTRIES) return { memoryOverflow: count - MAX_ENTRIES }
+      parts.set(key, joinedNode)
       joined.push(path[1].slice(2))
       continue
     }
@@ -439,4 +473,85 @@ export function mergeChat({ base, mine, theirs, primary }) {
   const b = newOn(theirs)
   const branches = [...a].some(id => !b.has(id)) && [...b].some(id => !a.has(id))
   return { doc, files, forked, branches }
+}
+
+// The peer baseline is still the whole node. Only an explicit predecessor id
+// proves that a delete, undo or release superseded the other side's version.
+const newer = (a, b) => (a.ver ?? a.rev ?? 0) - (b.ver ?? b.rev ?? 0) ||
+  order(a.at ?? '', b.at ?? '') || order(a.lastOp ?? '', b.lastOp ?? '') || order(canonical(a), canonical(b))
+const manual = entry => Number(entry.edited === true || entry.source === 'edit' || entry.source === 'player')
+const memoryFields = ['entries', 'blocked', 'removed']
+function memoryItems(book) {
+  const items = new Map()
+  for (const field of memoryFields) {
+    for (const item of book[field] ?? []) if (!items.has(item.id)) items.set(item.id, { field, item })
+  }
+  return items
+}
+
+function joinMemoryItem(left, right, conflicts) {
+  const a = left.item
+  const b = right.item
+  if (left.field === right.field && canonical(a) === canonical(b)) return left
+  if (supersedes(a, b)) return left
+  if (supersedes(b, a)) return right
+
+  // Concurrent edit vs deletion: retain the edit. Concurrent bans take precedence
+  // over an unrelated receipt; an explicit allow is handled by supersedes above.
+  if (left.field !== right.field) return memoryFields.indexOf(left.field) < memoryFields.indexOf(right.field) ? left : right
+  if (left.field !== 'entries') return newer(a, b) >= 0 ? left : right
+
+  const [winner, before] = (manual(a) - manual(b) || newer(a, b)) >= 0 ? [a, b] : [b, a]
+  const opId = 'sync-' + sha(canonical([winner, before])).slice(0, 24)
+  const at = [winner.at ?? '', before.at ?? ''].sort()[1]
+  const item = stampMemory(keepRestrictions(winner, before), [winner, before], opId, at)
+  // Different operation ids for identical content do not need a visible undo.
+  const content = e => canonical([e.kind, e.title, e.text, e.keys, !!e.pinned, e.story])
+  if (content(item) !== content(before)) conflicts.push({ id: item.id, before, expected: opId })
+  return { field: 'entries', item }
+}
+
+function joinMemory(out, left, right) {
+  const a = memoryOf([left])
+  const b = memoryOf([right])
+  if (!a && !b) return
+  const log = new Map()
+  for (const record of [...(left.memoryLog ?? []), ...(right.memoryLog ?? [])]) {
+    const old = log.get(record.opId)
+    if (!old || (!old.changes && record.changes)) log.set(record.opId, record)
+  }
+  if (a && b && canonical(a) !== canonical(b)) {
+    const [first, second] = newer(a, b) >= 0 ? [a, b] : [b, a]
+    const conflicts = []
+    const items = memoryItems(first)
+    for (const [id, other] of memoryItems(second)) {
+      items.set(id, items.has(id) ? joinMemoryItem(items.get(id), other, conflicts) : other)
+    }
+    // Keep individual recoveries for small merges. One large merge must not
+    // evict its own first conflicts from the 50-operation undo window.
+    const width = Math.max(1, Math.ceil(conflicts.length / 50))
+    for (let i = 0; i < conflicts.length; i += width) {
+      const group = conflicts.slice(i, i + width)
+      const opId = group.length === 1 ? group[0].expected : 'sync-' + sha(canonical(group.map(c => c.expected))).slice(0, 24)
+      const at = group.map(change => items.get(change.id).item.at).sort().at(-1)
+      log.set(opId, memoryRecord(opId, at, 'sync', group, (first.ver ?? 0) + 1))
+    }
+    const { nodeId, onCompaction, ...snapshot } = first
+    const merged = { ...snapshot, turns: Math.max(a.turns ?? 0, b.turns ?? 0), entries: [], blocked: [], removed: [] }
+    for (const { field, item } of items.values()) merged[field].push(item)
+    if (!merged.removed.length) delete merged.removed
+    // A retried merge already contains the result. Never tick the version merely
+    // because another device sent the same older snapshot again.
+    if (canonical(merged) !== canonical(snapshot)) merged.ver = (snapshot.ver ?? 0) + 1
+    if (a.onCompaction && b.onCompaction && out.compaction) out.compaction = { ...out.compaction, memory: merged }
+    else {
+      const compactionVer = Math.max(left.compaction?.memory?.ver ?? -1, right.compaction?.memory?.ver ?? -1)
+      out.memory = { ...merged, ver: Math.max(merged.ver ?? 0, compactionVer + 1) }
+    }
+  } else if ((a ?? b).onCompaction && !out.compaction?.memory && out.compaction) {
+    // A newer archive on the primary side may lack a memory field entirely.
+    out.compaction = { ...out.compaction, memory: (a ? left : right).compaction.memory }
+  }
+  if (log.size) out.memoryLog = trimLog([...log.values()].sort((x, y) =>
+    (x.ver ?? 0) - (y.ver ?? 0) || order(x.at ?? '', y.at ?? '') || Number(x.actor === 'sync') - Number(y.actor === 'sync') || order(x.opId, y.opId)))
 }

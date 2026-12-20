@@ -107,6 +107,25 @@
             "html"
           ]
         },
+        "overlay": {
+          "description": "悬浮页（跨对话保留，3.2.1 起）",
+          "type": "object",
+          "properties": {
+            "title": {
+              "description": "标题",
+              "type": "string",
+              "maxLength": 30
+            },
+            "html": {
+              "description": "整页的 HTML（脚本写在里面）",
+              "type": "string",
+              "maxLength": 2000000
+            }
+          },
+          "required": [
+            "html"
+          ]
+        },
         "settings": {
           "description": "设置页",
           "type": "object",

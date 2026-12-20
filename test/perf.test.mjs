@@ -8,7 +8,7 @@ import { readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { activePath, chatView, childIndex, childrenOf, foldedTurns } from '../server/chats.mjs'
+import { activePath, chatView, childIndex, childrenOf, foldedTurns, pathTo } from '../server/chats.mjs'
 import { createStore } from '../server/store.mjs'
 import { span, timed, trace, traced, traceReport } from '../server/perf.mjs'
 import { storyDay, timesIn } from '../web/shared/vn.js'
@@ -69,6 +69,21 @@ test('the active path comes out as before, walked once over an index of children
   assert.equal(activePath(loop).length, 7)
 })
 
+test('pathTo follows parents, even off the selected branch or past a fold, and stops at a repeated object', () => {
+  const chat = longChat(5000, { cutAt: 10 })
+  const path = pathTo(chat, 'b5000')
+  assert.equal(path.length, 10001)
+  assert.equal(path[0], chat.nodes.root)
+  assert.equal(path.at(-1), chat.nodes.b5000)
+  for (let i = 1; i < path.length; i++) assert.equal(path[i - 1], chat.nodes[path[i].parent])
+  assert.throws(() => pathTo(chat, 'missing'), { status: 404 })
+  chat.nodes.alias = chat.nodes.u5000
+  chat.nodes.a4999.parent = 'alias'
+  assert.deepEqual(pathTo(chat, 'b5000').map(n => n.id), ['a4999', 'u5000', 'b5000'])
+  chat.nodes.a4999.parent = 'missing'
+  assert.deepEqual(pathTo(chat, 'a5000').map(n => n.id), ['a4999', 'u5000', 'a5000'])
+})
+
 test('a chat of 600 rounds is viewed in well under the time the walk node by node took', () => {
   const chat = longChat(600)
   const view = chatView(chat)
@@ -114,6 +129,27 @@ test('the chat list is read from summaries kept while each file stays as it was'
   // A file written by something else (an import, a copy) counts as changed.
   await writeFile(path.join(root, 'chats', `${b.id}.json`), JSON.stringify({ ...b, title: '别处写的' }))
   assert.equal((await store.chatHeads('k2', summarize))[0].summary.title, '别处写的')
+})
+
+test('the frame library follows book renames, external edits, additions and deletions without keeping book contents', async t => {
+  const root = await mkdtemp(path.join(tmpdir(), 'tavern-library-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const store = createStore(root, { subscription: false })
+  await store.init()
+  assert.deepEqual(await store.listBookNames(), [])
+  const book = { id: 'b1', name: 'One', entries: [{ content: 'x'.repeat(160000) }] }
+  await store.saveBook(book)
+  assert.deepEqual(await store.listBookNames(), ['One'])
+  await store.saveBook({ ...book, name: 'Two' })
+  await store.saveBook({ ...book, id: 'b2', name: 'Two' })
+  const list = await store.listBookNames()
+  assert.deepEqual(list, ['Two', 'Two'])
+  list.pop()
+  assert.deepEqual(await store.listBookNames(), ['Two', 'Two'])
+  await writeFile(path.join(store.dirs.books, 'b2.json'), JSON.stringify({ ...book, id: 'b2', name: 'External' }))
+  assert.deepEqual(await store.listBookNames(), ['External', 'Two'])
+  await store.deleteBook('b1')
+  assert.deepEqual(await store.listBookNames(), ['External'])
 })
 
 test('the server keeps timings only for a request asked to be timed', async () => {
@@ -196,7 +232,7 @@ test('the page: frames off the screen wait as slots, kept messages, one drawing 
   assert.doesNotMatch(app.slice(app.indexOf('function renderNode('), app.indexOf('// When each reply\'s 想起 line')), /el\('button', \{[^\n]*disabled: ui\.generating/)
   // Navigation timing and drawing are exercised in navigation-consistency.test.mjs.
   const prepare = app.slice(app.indexOf('async function prepareSelection('), app.indexOf('async function openCreatedChat('))
-  assert.match(prepare, /await Promise\.all\(\[[\s\S]*readRules\(view\)[\s\S]*loadCardDetail\(view.cardId[\s\S]*loadPresetDetail\(view.presetId[\s\S]*commitSelection\(/)
+  assert.match(prepare, /await Promise\.all\(\[[\s\S]*readRules\(view, false, bookRead\)[\s\S]*loadCardDetail\(view.cardId[\s\S]*loadPresetDetail\(view.presetId[\s\S]*commitSelection\(/)
   // Told only to frames that have loaded.
   const compat = read('compat.js')
   assert.doesNotMatch(compat, /document\.querySelectorAll\('iframe\.card-frame'\)\) frame\.contentWindow/)

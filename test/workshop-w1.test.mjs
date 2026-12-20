@@ -4,10 +4,11 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import http from 'node:http'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
+import { browserPath, openPage } from './browser-page.mjs'
 import { createApp } from '../server/http.mjs'
 import { writeCardPng } from '../server/cards.mjs'
 import { newKeyPair, OFFICIAL } from '../server/workshop/format.mjs'
@@ -55,7 +56,7 @@ const PLUGIN = { meta: { id: 'someone.writer', type: 'plugin', name: '写手', v
 // A 正则集 from the workshop (第九次复核 X8).
 const REGEX_SET = { meta: { id: 'someone.bar', type: 'regex', name: '状态栏', version: '1.0.0', rating: 'all', fileName: 'someone.bar-1.0.0.json' }, bytes: Buffer.from(JSON.stringify([{ id: 'ws1', scriptName: '状态栏', findRegex: '/ws/', replaceString: '<div>ws</div>', placement: [2], markdownOnly: true }])) }
 
-async function world(t) {
+async function world(t, edition = 'release') {
   const files = buildSource({ items: [PLUGIN, REGEX_SET], privateKeyPem: KEYS.privateKeyPem, serial: 1 })
   const server = http.createServer((req, res) => {
     const body = files.get(decodeURIComponent(new URL(req.url, 'http://x').pathname.slice(1)))
@@ -65,7 +66,7 @@ async function world(t) {
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
   t.after(() => server.close())
   const dataRoot = await mkdtemp(path.join(tmpdir(), 'tavern-w1-'))
-  const app = createApp({ dataRoot, proxy: 'off', edition: 'release', workshop: { sources: [{ ...OFFICIAL, keys: [KEYS.publicKey], addresses: [{ name: 'a', base: `http://127.0.0.1:${server.address().port}` }] }] } })
+  const app = createApp({ dataRoot, proxy: 'off', edition, workshop: { sources: [{ ...OFFICIAL, keys: [KEYS.publicKey], addresses: [{ name: 'a', base: `http://127.0.0.1:${server.address().port}` }] }] } })
   const listening = await app.listen({ port: 0 })
   t.after(async () => {
     app.network.stop()
@@ -81,7 +82,7 @@ async function world(t) {
   await call('/api/settings', { method: 'PUT', body: { privacyNotice: 1 } })
   await call('/api/workshop/agree', { method: 'POST', body: {} })
   await call('/api/workshop/refresh', { method: 'POST' })
-  return { call }
+  return { call, root, dataRoot }
 }
 
 test('W1: the server keeps which plugin wrote a chat\'s regex, a message or its variables; a plugin from the workshop says its file', async t => {
@@ -172,4 +173,95 @@ test('第九次复核 X8: a workshop 正则集 deleted since still never becomes
   const chat = (await call('/api/chats', { method: 'POST', body: { cardId: card.id, greetingIndex: 0 } })).body
   const answer = (await call(`/api/chats/${chat.id}/regexes`, { method: 'POST', body: { action: 'replace', list: [th('ws1', '/ws/', '<div>ws</div>'), th('mine', '/m/', 'M')], option: { type: 'character' } } })).body
   assert.deepEqual(answer.chat.regexChanges.added.map(script => script.id), ['mine'])
+})
+
+const choicePath = '/api/workshop/plugin-trust'
+const marksPath = '/api/workshop/trust-marks'
+
+test('device plugin trust: one migration, matching installed file only, no export to a desktop browser', async t => {
+  const desktop = await world(t)
+  assert.equal((await desktop.call(marksPath)).body.deviceTrust, undefined)
+  assert.equal((await desktop.call(choicePath, { method: 'PUT', body: { migrate: {} } })).status, 404)
+  const { call, dataRoot } = await world(t, 'android')
+  await call('/api/workshop/items/someone.writer/install', { method: 'POST', body: {} })
+  const [plugin] = (await call('/api/plugins')).body
+  const key = 'plugin:' + plugin.id
+  const print = plugin.workshopPrint
+  const put = body => call(choicePath, { method: 'PUT', body })
+  assert.equal((await call(marksPath)).body.deviceTrust.revision, 0)
+  assert.deepEqual((await put({ migrate: { [key]: print, 'plugin:gone': print } })).body.choices, { [key]: print })
+  assert.equal((await put({ key, print: '0'.repeat(64) })).status, 409)
+  assert.equal((await put({ key: 'set:test', print })).status, 400)
+  assert.equal((await put({ key: 'plugin:unknown-globals', print })).status, 400)
+  assert.equal((await put({ key, print: 'chat' })).status, 400)
+  assert.deepEqual((await put({ key, print: null })).body.choices, {})
+  assert.deepEqual((await put({ migrate: { [key]: print } })).body.choices, {})
+  assert.deepEqual((await call(marksPath)).body.deviceTrust.choices, {})
+  assert.equal((await call('/api/settings')).body.deviceTrust, undefined)
+
+  const dir = path.join(dataRoot, 'workshop')
+  const file = 'device-plugin-trust.json'
+  await writeFile(path.join(dir, file), '{"revision":')
+  const repaired = (await call(marksPath)).body.deviceTrust
+  assert.equal(repaired.reset, true)
+  assert.ok(repaired.revision > 0)
+  const backup = (await readdir(dir)).find(name => name.startsWith(file + '.bad-'))
+  assert.equal(await readFile(path.join(dir, backup), 'utf8'), '{"revision":')
+  assert.deepEqual((await put({ migrate: { [key]: print } })).body.choices, {})
+  assert.deepEqual((await put({ key, print })).body.choices, { [key]: print })
+  assert.deepEqual((await put({ key, print: null })).body.choices, {})
+})
+
+test('phone: plugin status page, trust, cold start at a different port, transient mark failure and recovery', { skip: !browserPath() && 'no browser' }, async t => {
+  const { call, dataRoot, root } = await world(t, 'android')
+  await call('/api/workshop/items/someone.writer/install', { method: 'POST', body: {} })
+  const [plugin] = (await call('/api/plugins')).body
+  const by = 'plugin:' + plugin.id
+  const first = '<div id="status">Status</div><script>document.body.dataset.ready="yes"</script>'
+  const data = writeCardPng(PNG, { spec: 'chara_card_v2', spec_version: '2.0', data: { name: 'Tea', description: 'Test', first_mes: first, extensions: {} } }).toString('base64')
+  const card = (await call('/api/cards/import', { method: 'POST', body: { filename: 'tea.png', data } })).body
+  const chat = (await call('/api/chats', { method: 'POST', body: { cardId: card.id, greetingIndex: 0 } })).body
+  const vars = body => call('/api/chats/' + chat.id + '/frame-vars', { method: 'PUT', body: { ...body, by } })
+  await vars({ set: {}, unset: [] })
+  assert.equal((await call('/api/chats/' + chat.id)).body.pluginVars, undefined)
+  const saved = await call('/api/settings', { method: 'PUT', body: { globalVarsPatch: { set: {}, unset: [] }, by } })
+  assert.ok(!saved.body.pluginWriters?.[by]?.globals)
+  await vars({ set: { tea: 1 } })
+  assert.deepEqual((await call('/api/chats/' + chat.id)).body.pluginVars, [by])
+  const held = "!!document.querySelector('iframe[data-scripts-off]')"
+  const active = "!!document.querySelector('iframe[data-key][sandbox*=allow-scripts]') && !document.querySelector('.regex-notice')"
+  const page = await openPage(root)
+  try {
+    await page.until(held)
+    await page.clickWhen("[...document.querySelectorAll('.regex-notice button')].find(b => b.textContent === '信任这个插件')")
+    await page.until(active)
+    assert.equal((await call(marksPath)).body.deviceTrust.choices[by], plugin.workshopPrint)
+  } finally { await page.close() }
+
+  // A fresh WebView and fresh server. The old socket remains bound to guarantee a different origin.
+  const again = createApp({ dataRoot, proxy: 'off', edition: 'android' })
+  const listening = await again.listen({ port: 0 })
+  try {
+    const next = await openPage('http://127.0.0.1:' + listening.address().port)
+    try {
+      await next.until(active)
+      assert.equal(await next.evaluate("localStorage.getItem('agentTavernTrustedRegex')"), null)
+      await next.evaluate(`(() => {
+        const original = window.fetch
+        window.__attempts = 0
+        window.fetch = (url, init) => {
+          if (url === '/api/workshop/trust-marks' && ++window.__attempts <= 2) return Promise.reject(new Error('resuming'))
+          return original(url, init)
+        }
+        dispatchEvent(new Event('agentTavernWorkshopListed'))
+      })()`)
+      await next.until(held)
+      await next.until('window.__attempts >= 3 && ' + active)
+      assert.equal((await call(marksPath)).body.deviceTrust.choices[by], plugin.workshopPrint)
+    } finally { await next.close() }
+  } finally {
+    again.network.stop()
+    listening.closeAllConnections?.()
+    listening.close()
+  }
 })

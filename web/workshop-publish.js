@@ -17,6 +17,7 @@ import { compareReleases } from '/shared/whatsnew.js'
 import { ABILITIES, REASONED, abilityWords, wordsOf } from '/shared/abilities.js'
 import { pluginNoteForAi } from '/shared/kit-links.js'
 import { cropImage, drawCrop } from '/crop.js'
+import { fitPicture, MAX_PREVIEWS, openPictures } from '/workshop-pictures.js'
 
 const TYPE_NAMES = () => ({ card: t`角色卡`, preset: t`预设`, style: t`文风`, worldbook: t`世界书`, regex: t`正则集`, mod: t`mod`, palette: t`界面配色`, theme: t`主题`, look: t`状态栏外观`, genre: t`题材包`, plugin: t`插件` })
 // The parts of a card a mod may bring (server/workshop/mods.mjs MOD_PARTS).
@@ -67,12 +68,15 @@ async function thumbOf(src, rect = null) {
   return webp.startsWith('data:image/webp') ? webp : canvas.toDataURL('image/png')
 }
 
-/** The framed part of a picture at its own size, in its own format (PNG, JPG or WebP; quality 0.92). */
-async function croppedFile(file, rect) {
-  const canvas = await drawCrop(URL.createObjectURL(file), rect, rect.w, rect.h)
-  const type = ['image/png', 'image/jpeg', 'image/webp'].includes(file.type) ? file.type : 'image/png'
+/** The framed part of a picture (a file, or a data URL) at its own size, in its own format (PNG, JPG or WebP; quality 0.92). */
+async function croppedFile(source, rect) {
+  const url = typeof source === 'string' ? source : URL.createObjectURL(source)
+  const canvas = await drawCrop(url, rect, rect.w, rect.h)
+  const was = typeof source === 'string' ? /^data:([^;,]+)/.exec(source)?.[1] : source.type
+  const type = ['image/png', 'image/jpeg', 'image/webp'].includes(was) ? was : 'image/png'
   const blob = await new Promise(resolve => canvas.toBlob(resolve, type, 0.92))
-  return blob ?? file
+  if (!blob) throw new Error(t`这张图读不了，换一张试试`)
+  return blob
 }
 
 const fileAsDataUrl = file => new Promise((resolve, reject) => {
@@ -307,8 +311,9 @@ export function initPublish({ api, el, toast, guard, openAccount, saveUrl, login
     const canUpdate = type !== 'mod' && Boolean(prep.before) && !missingOf(state.info)
     const steps = [type === 'mod' ? modStep : checkStep, scriptsStep, infoStep, pledgeStep, sendStep].filter(step => step !== scriptsStep || prep.scripts)
 
+    const title = type === 'mod' ? t`做成 mod：${prep.label}` : t`发布到工坊：${prep.label}`
     const head = () => el('header', { class: 'ws-head' }, [
-      el('h2', { class: 'ws-title', text: type === 'mod' ? t`做成 mod：${prep.label}` : t`发布到工坊：${prep.label}` }),
+      el('h2', { class: 'ws-title', text: title, 'data-phone': title }),
       el('nav', { class: 'ws-tabs' }, steps.map((step, i) => el('span', { class: `ws-step${i === state.step ? ' active' : ''}${i < state.step ? ' done' : ''}`, text: step.title() }))),
       el('div', { class: 'ws-tools' }, [el('button', { type: 'button', class: 'btn small ghost ws-close', text: '×', title: t`关闭`, 'aria-label': t`关闭`, onclick: close })]),
     ])
@@ -492,14 +497,13 @@ export function initPublish({ api, el, toast, guard, openAccount, saveUrl, login
         : radio('zone', zone, zoneNames[zone], info.zone === zone, () => { info.zone = zone; forgetAdult() })))
       const zones = el('div', { class: 'row', role: 'group', 'aria-label': t`分区（必选）` }, zoneRadios())
       // The pictures' rule under the pictures follows the rating (用户 2026-12-07: 18+ ones show no nudity either).
-      const pictureRule = () => (info.rating === '18' ? t`缩略图和预览图不能有裸露，18+ 也一样；不合格的会退回。` : t`缩略图和预览图按全年龄的标准：15+ 的作品也一样。`)
-      const pictureHint = el('p', { class: 'hint', text: pictureRule() })
+      const pictures = picturesBlock()
       const setRating = rating => {
         forgetAdult()
         info.rating = rating
         if (!zonesFor(rating).includes(info.zone)) info.zone = ''
         zones.replaceChildren(...zoneRadios())
-        pictureHint.textContent = pictureRule()
+        pictures.draw()
       }
       const yesNo = (key, label) => el('div', { class: 'ws-row' }, [
         el('span', { class: 'ws-row-label', text: label }),
@@ -510,11 +514,6 @@ export function initPublish({ api, el, toast, guard, openAccount, saveUrl, login
       const slugInput = text('slug', { placeholder: 'yanhuiguan', disabled: Boolean(prep.before), maxlength: 48 })
       slugInput.addEventListener('input', () => slugNote(slugBox))
       slugNote(slugBox)
-      const thumbBox = el('div', { class: 'ws-thumb small' }, state.thumb ? [el('img', { src: state.thumb, alt: '' })] : [])
-      // 沿用上一版: said while the picture is still the last version's.
-      const reused = () => el('span', { class: 'ws-reused muted small', text: t`沿用上一版` })
-      const thumbReused = Boolean(state.last?.thumb) && state.thumb === state.last.thumb
-      const previewsReused = Boolean(state.last?.previews.length) && state.previews.length === state.last.previews.length && state.previews.every((src, i) => src === state.last.previews[i])
       return [
         el('h2', { text: t`填信息` }),
         el('div', { class: 'ws-block ws-form' }, [
@@ -557,84 +556,7 @@ export function initPublish({ api, el, toast, guard, openAccount, saveUrl, login
           creditRows,
           addCredit,
         ]),
-        el('div', { class: 'ws-block ws-form' }, [
-          el('h3', { text: t`图片` }),
-          el('div', { class: 'row' }, [
-            thumbBox,
-            el('label', { class: 'btn small' }, [t`换缩略图`, el('input', {
-              type: 'file', accept: 'image/png,image/jpeg,image/webp', hidden: true, onchange: guard(async event => {
-                const file = event.target.files[0]
-                event.target.value = ''
-                if (!file) return
-                // The player places the 4:3 frame (it starts where the automatic crop is; left there, the same picture).
-                const src = URL.createObjectURL(file)
-                const chosen = await cropImage(src, { aspect: 4 / 3, title: t`裁切缩略图（4:3）` })
-                if (!chosen) return
-                state.thumb = await thumbOf(src, chosen.moved ? chosen : null)
-                go(state.step)
-              }),
-            })]),
-            thumbReused ? reused() : null,
-            // A new version of one with a thumbnail: changed only. Sent without one, the review keeps the last one's
-            // (the 投稿单 cannot say 「none」), so taking it away here would say what does not happen.
-            state.thumb && !state.last?.thumb ? el('button', { type: 'button', class: 'btn small ghost ws-thumb-drop', text: t`去掉缩略图`, onclick: () => { state.thumb = null; go(state.step) } }) : null,
-            el('label', { class: 'btn small ghost' }, [t`加预览图（${state.previews.length}/6）`, el('input', {
-              type: 'file', accept: 'image/png,image/jpeg,image/webp', multiple: true, hidden: true, onchange: guard(async event => {
-                const files = [...event.target.files].slice(0, 6 - state.previews.length)
-                event.target.value = ''
-                for (const [i, file] of files.entries()) {
-                  // Any shape, or the picture as it is (the frame starts on the whole picture: left there, the file as it came).
-                  const chosen = await cropImage(file, { whole: true, start: 'whole', title: files.length > 1 ? t`裁切预览图（${i + 1}/${files.length}）` : t`裁切预览图` })
-                  if (!chosen) continue
-                  const made = chosen.whole || !chosen.moved ? file : await croppedFile(file, chosen)
-                  if (made.size > 2 * 1024 * 1024) toast(t`「${file.name}」超过 2 MB，没有加`)
-                  else state.previews.push(await fileAsDataUrl(made))
-                }
-                go(state.step)
-              }),
-            })]),
-          ]),
-          pictureHint,
-          state.last?.thumb ? el('p', { class: 'hint ws-thumb-kept', text: t`线上会一直有缩略图：要换就选新的` }) : null,
-          // 状态栏外观: the program draws the look on a sample bar, a phone's width and a computer's (plans/19 第八节 4.2).
-          type === 'look' ? el('button', {
-            type: 'button', class: 'btn small', text: t`让程序截两张（手机宽、电脑宽）`, title: t`用一组示例数值把这套外观画在状态栏上截下来，每套外观的预览都这样画，看到的就是装上的样子`,
-            onclick: guard(async event => {
-              event.target.disabled = true
-              try {
-                const pair = await captureLookPair(el, await api(`/api/looks/${encodeURIComponent(localId)}/file`))
-                state.previews = pair
-                state.thumb = await thumbOf(pair[1])
-                go(state.step)
-              } finally {
-                event.target.disabled = false
-              }
-            }),
-          }) : null,
-          // 主题: the sample page wearing it, light, dark, the visual novel, a phone (web/theme-maker.js themeShots).
-          type === 'theme' ? el('button', {
-            type: 'button', class: 'btn small', text: t`让程序截图（界面、视觉小说、手机）`, title: t`用一页示例把这套主题穿上截下来，每套主题的预览都这样画，看到的就是装上的样子`,
-            onclick: guard(async event => {
-              event.target.disabled = true
-              try {
-                const { themeShots } = await import('/theme-maker.js')
-                const shots = await themeShots(el, await api(`/api/themes/${encodeURIComponent(localId)}/file`))
-                state.previews = shots
-                state.thumb = await thumbOf(shots[0])
-                go(state.step)
-              } finally {
-                event.target.disabled = false
-              }
-            }),
-          }) : null,
-          state.previews.length ? el('div', { class: 'ws-previews ws-previews-edit' }, state.previews.map((src, i) => el('span', { class: 'ws-preview-one' }, [
-            el('img', { src, alt: '' }),
-            el('button', { type: 'button', class: 'ws-preview-drop', title: t`去掉这张`, 'aria-label': t`去掉这张`, text: '×', onclick: () => { state.previews.splice(i, 1); go(state.step) } }),
-          ]))) : null,
-          previewsReused ? el('p', { class: 'hint ws-previews-reused', text: t`预览图沿用上一版` }) : null,
-          // All of the last version's taken away: the review keeps those (none sent says nothing).
-          state.last?.previews.length && !state.previews.length ? el('p', { class: 'hint ws-previews-kept', text: t`一张都不留的话，线上会继续用上一版的预览图；要换就放新的` }) : null,
-        ]),
+        pictures.block,
         type === 'card' && (parts.parts.length || parts.failed) ? el('div', { class: 'ws-block ws-form ws-info-parts' }, [
           el('h3', { text: t`带上素材（可以不带）` }),
           parts.failed ? partsFailed() : el('p', { class: 'hint', text: t`勾了就打成「文件包」，玩家装上时一起装好；不勾就只发卡本身（PNG）。文件包最大 500 MB。` }),
@@ -657,6 +579,135 @@ export function initPublish({ api, el, toast, guard, openAccount, saveUrl, login
           },
         }),
       ]
+    }
+
+    // ── 图片 ──
+    /**
+     * The thumbnail and the previews, to add to, look at large, crop, order and take away: on 填信息 and on 发布更新 alike.
+     * It draws itself again where it stands (what is typed beside it stays). → { block, draw }; `onChange`: after each.
+     */
+    function picturesBlock({ onChange = () => {} } = {}) {
+      const info = state.info
+      const pictureRule = () => (info.rating === '18' ? t`缩略图和预览图不能有裸露，18+ 也一样；不合格的会退回。` : t`缩略图和预览图按全年龄的标准：15+ 的作品也一样。`)
+      const block = el('div', { class: 'ws-block ws-form ws-pictures-block' })
+      // 沿用上一版: said while the picture is still the last version's.
+      const reused = () => el('span', { class: 'ws-reused muted small', text: t`沿用上一版` })
+      const changed = () => { draw(); onChange() }
+      /** One more preview: over 2 MB made to fit, said when it cannot be. */
+      const addPreview = async (file, name) => {
+        const fits = await fitPicture(file).catch(() => null)
+        if (!fits) return toast(t`「${name}」读不了，或者压不到 2 MB 以内，没有加`)
+        if (state.previews.length < MAX_PREVIEWS) state.previews.push(await fileAsDataUrl(fits))
+      }
+      const picked = guard(async event => {
+        const all = [...event.target.files]
+        event.target.value = ''
+        const room = MAX_PREVIEWS - state.previews.length
+        const files = all.slice(0, room)
+        // One picture: any shape, or as it is (the frame starts on the whole picture: left there, the file as it came).
+        // Several: as they are, each with its own 裁切 after.
+        if (files.length === 1) {
+          const chosen = await cropImage(files[0], { whole: true, start: 'whole', title: t`裁切预览图` })
+          if (!chosen) return
+          await addPreview(chosen.whole || !chosen.moved ? files[0] : await croppedFile(files[0], chosen), files[0].name)
+        } else for (const file of files) await addPreview(file, file.name)
+        if (all.length > room) toast(t`预览图最多 ${MAX_PREVIEWS} 张，多出来的 ${all.length - room} 张没有加`)
+        changed()
+      })
+      const cropAgain = i => guard(async () => {
+        const src = state.previews[i]
+        const chosen = await cropImage(src, { whole: true, start: 'whole', title: t`裁切预览图` })
+        if (!chosen || chosen.whole || !chosen.moved) return
+        const file = await fitPicture(await croppedFile(src, chosen))
+        if (!file) return
+        // The same one still there (the page may have been changed under the crop window).
+        const at = state.previews.indexOf(src)
+        if (at < 0) return
+        state.previews[at] = await fileAsDataUrl(file)
+        changed()
+      })
+      const move = i => {
+        [state.previews[i - 1], state.previews[i]] = [state.previews[i], state.previews[i - 1]]
+        changed()
+        block.querySelectorAll('.ws-preview-one')[i - 1]?.querySelector('.ws-preview-move, .ws-preview-crop')?.focus()
+      }
+      const previewOne = (src, i) => el('span', { class: 'ws-preview-one' }, [
+        el('button', { type: 'button', class: 'ws-preview-open', 'aria-label': t`看第 ${i + 1} 张预览图的大图`, onclick: () => openPictures({ el, sources: state.previews, at: i, title: info.name }) }, [el('img', { src, alt: '' })]),
+        el('button', { type: 'button', class: 'ws-preview-drop', title: t`去掉这张`, 'aria-label': t`去掉这张`, text: '×', onclick: () => { state.previews.splice(i, 1); changed() } }),
+        el('span', { class: 'ws-preview-tools' }, [
+          i ? el('button', { type: 'button', class: 'btn small ghost ws-preview-move', text: t`往前挪`, onclick: () => move(i) }) : null,
+          el('button', { type: 'button', class: 'btn small ghost ws-preview-crop', text: t`裁切`, onclick: cropAgain(i) }),
+        ]),
+      ])
+      function draw() {
+        const thumbReused = Boolean(state.last?.thumb) && state.thumb === state.last.thumb
+        const previewsReused = Boolean(state.last?.previews.length) && state.previews.length === state.last.previews.length && state.previews.every((src, i) => src === state.last.previews[i])
+        const full = state.previews.length >= MAX_PREVIEWS
+        block.replaceChildren(...[
+          el('h3', { text: t`图片` }),
+          el('div', { class: 'row' }, [
+            el('div', { class: 'ws-thumb small' }, state.thumb ? [el('img', { src: state.thumb, alt: '' })] : []),
+            el('label', { class: 'btn small' }, [t`换缩略图`, el('input', {
+              type: 'file', accept: 'image/png,image/jpeg,image/webp', hidden: true, onchange: guard(async event => {
+                const file = event.target.files[0]
+                event.target.value = ''
+                if (!file) return
+                // The player places the 4:3 frame (it starts where the automatic crop is; left there, the same picture).
+                const src = URL.createObjectURL(file)
+                const chosen = await cropImage(src, { aspect: 4 / 3, title: t`裁切缩略图（4:3）` })
+                if (!chosen) return
+                state.thumb = await thumbOf(src, chosen.moved ? chosen : null)
+                changed()
+              }),
+            })]),
+            thumbReused ? reused() : null,
+            // A new version of one with a thumbnail: changed only. Sent without one, the review keeps the last one's
+            // (the 投稿单 cannot say 「none」), so taking it away here would say what does not happen.
+            state.thumb && !state.last?.thumb ? el('button', { type: 'button', class: 'btn small ghost ws-thumb-drop', text: t`去掉缩略图`, onclick: () => { state.thumb = null; changed() } }) : null,
+            full ? el('span', { class: 'muted small', text: t`预览图已经有 ${MAX_PREVIEWS} 张，加满了` }) : el('label', { class: 'btn small ws-preview-add' }, [t`加预览图（${state.previews.length}/${MAX_PREVIEWS}）`, el('input', { type: 'file', accept: 'image/png,image/jpeg,image/webp', multiple: true, hidden: true, onchange: picked })]),
+          ]),
+          el('p', { class: 'hint', text: t`预览图显示在详情页的简介下面，点开能看大图；一次可以选好几张，超过 2 MB 的自动压小。` }),
+          el('p', { class: 'hint', text: pictureRule() }),
+          state.last?.thumb ? el('p', { class: 'hint ws-thumb-kept', text: t`线上会一直有缩略图：要换就选新的` }) : null,
+          // 状态栏外观: the program draws the look on a sample bar, a phone's width and a computer's (plans/19 第八节 4.2).
+          type === 'look' ? el('button', {
+            type: 'button', class: 'btn small', text: t`让程序截两张（手机宽、电脑宽）`, title: t`用一组示例数值把这套外观画在状态栏上截下来，每套外观的预览都这样画，看到的就是装上的样子`,
+            onclick: guard(async event => {
+              event.target.disabled = true
+              try {
+                const pair = await captureLookPair(el, await api(`/api/looks/${encodeURIComponent(localId)}/file`))
+                state.previews = pair
+                state.thumb = await thumbOf(pair[1])
+                changed()
+              } finally {
+                event.target.disabled = false
+              }
+            }),
+          }) : null,
+          // 主题: the sample page wearing it, light, dark, the visual novel, a phone (web/theme-maker.js themeShots).
+          type === 'theme' ? el('button', {
+            type: 'button', class: 'btn small', text: t`让程序截图（界面、视觉小说、手机）`, title: t`用一页示例把这套主题穿上截下来，每套主题的预览都这样画，看到的就是装上的样子`,
+            onclick: guard(async event => {
+              event.target.disabled = true
+              try {
+                const { themeShots } = await import('/theme-maker.js')
+                const shots = await themeShots(el, await api(`/api/themes/${encodeURIComponent(localId)}/file`))
+                state.previews = shots
+                state.thumb = await thumbOf(shots[0])
+                changed()
+              } finally {
+                event.target.disabled = false
+              }
+            }),
+          }) : null,
+          state.previews.length ? el('div', { class: 'ws-previews ws-previews-edit' }, state.previews.map(previewOne)) : null,
+          previewsReused ? el('p', { class: 'hint ws-previews-reused', text: t`预览图沿用上一版` }) : null,
+          // All of the last version's taken away: the review keeps those (none sent says nothing).
+          state.last?.previews.length && !state.previews.length ? el('p', { class: 'hint ws-previews-kept', text: t`一张都不留的话，线上会继续用上一版的预览图；要换就放新的` }) : null,
+        ].filter(Boolean))
+      }
+      draw()
+      return { block, draw }
     }
 
     // ── 声明 ──
@@ -909,8 +960,7 @@ export function initPublish({ api, el, toast, guard, openAccount, saveUrl, login
       // 5. what stays as it was, in a line.
       const ratings = { all: t`全年龄`, 15: '15+', 18: '18+' }
       const terms = [info.terms.repost ? t`可以转载` : t`不能转载`, info.terms.remix ? t`可以改编` : t`不能改编`, ...(info.terms.credit ? [t`要署名`] : [])]
-      const pictures = (state.thumb ? 1 : 0) + state.previews.length
-      const summary = [ratings[info.rating], ZONE_NAMES()[info.zone], info.tags.length ? t`标签：${info.tags.join(t`、`)}` : '', terms.join(t`、`), pictures ? t`${pictures} 张图` : '', info.credits.length ? t`${info.credits.length} 位贡献者` : ''].filter(Boolean).join(' · ')
+      const summary = [ratings[info.rating], ZONE_NAMES()[info.zone], info.tags.length ? t`标签：${info.tags.join(t`、`)}` : '', terms.join(t`、`), info.credits.length ? t`${info.credits.length} 位贡献者` : ''].filter(Boolean).join(' · ')
 
       // 6. a card's 素材.
       const partsBlock = () => {
@@ -935,9 +985,14 @@ export function initPublish({ api, el, toast, guard, openAccount, saveUrl, login
         ])
       }
 
+      // 图片: right here (the user, 2026-12-19: more previews), not behind 改一改….
+      const headThumb = el('div', { class: 'ws-thumb small' })
+      const drawHead = () => headThumb.replaceChildren(state.thumb ? el('img', { src: state.thumb, alt: '' }) : el('span', { class: 'ws-thumb-letter', text: info.name.slice(0, 1) }))
+      drawHead()
+
       const page = el('div', { class: 'ws-preview ws-update' }, [
         el('div', { class: 'ws-block ws-update-head' }, [
-          el('div', { class: 'ws-thumb small' }, state.thumb ? [el('img', { src: state.thumb, alt: '' })] : [el('span', { class: 'ws-thumb-letter', text: info.name.slice(0, 1) })]),
+          headThumb,
           el('div', { class: 'ws-update-names' }, [
             el('strong', { text: info.name }),
             el('p', { class: 'muted small', text: itemId }),
@@ -951,9 +1006,10 @@ export function initPublish({ api, el, toast, guard, openAccount, saveUrl, login
         ]),
         look,
         partsBlock(),
+        picturesBlock({ onChange: drawHead }).block,
         el('div', { class: 'ws-block ws-update-kept' }, [
           el('div', {}, [el('h3', { text: t`其他照上一版` }), el('p', { class: 'ws-update-summary', text: summary })]),
-          el('button', { type: 'button', class: 'btn small ws-update-edit', text: t`改一改…`, title: t`打开完整的步骤：介绍、分级、图片、许可都能改，这里填的不会丢`, onclick: () => go(steps.indexOf(infoStep)) }),
+          el('button', { type: 'button', class: 'btn small ws-update-edit', text: t`改一改…`, title: t`打开完整的步骤：介绍、分级、许可都能改，这里填的不会丢`, onclick: () => go(steps.indexOf(infoStep)) }),
         ]),
         type === 'plugin' ? el('div', { class: 'ws-block row' }, [aiNoteButton()]) : null,
         ...pledge.nodes,

@@ -27,6 +27,8 @@ import { applyScripts } from './regex-guard.mjs'
 import { cardPick, DEFAULT_ITEM, defaultOf, itemOf, pickFor } from '../web/shared/personas.js'
 import { chatBooks, withChatChanges } from './frames.mjs'
 import { cardScriptsFor } from './card-scripts.mjs'
+import { canUndoMemory, retainEditedBook } from './memory-snapshot.mjs'
+import { revision, storyRevision, writeMemory, historyOf } from './memory-write.mjs'
 import { cleanEntry, MAX_ENTRIES, memoryOf, snapshotOf } from './memory.mjs'
 
 /**
@@ -786,7 +788,7 @@ export function readStory(archive) {
     title: typeof archive.title === 'string' ? archive.title.replace(/(（导入）| \(imported\))$/, '').slice(0, 60) : '',
     card: typeof archive.card === 'string' ? archive.card : '',
     exportedAt: typeof archive.exportedAt === 'string' ? archive.exportedAt : null,
-    memory: (Array.isArray(archive.memory) ? archive.memory : []).map(entry => cleanEntry(entry)).filter(Boolean).slice(0, MAX_ENTRIES),
+    memory: importedMemory(archive.memory),
     plot: storyPlot(archive.plot),
   }
 }
@@ -1113,11 +1115,13 @@ export function pathTo(chat, id) {
   const path = []
   let node = chat.nodes[id]
   if (!node) throw httpError(404, msg`节点不存在`)
-  while (node && !path.includes(node)) {
-    path.unshift(node)
+  const seen = new Set()
+  while (node && !seen.has(node)) {
+    seen.add(node)
+    path.push(node)
     node = node.parent ? chat.nodes[node.parent] : null
   }
-  return path
+  return path.reverse()
 }
 
 /** Make `id` visible: point every ancestor's `sel` along its path and lift any rollback above it. */
@@ -1151,7 +1155,7 @@ const archiveInForce = (chat, node) => activePath(chat).findLast(other => other.
 function compactionView(chat, node) {
   const { summary, turns, model, usage, at, imported, kept, asks } = node.compaction
   // asks: the preset's 压缩要求 / 记忆要求 it was written by (plans/57; `dropped`: tried, set aside).
-  return { summary, chars: summary.length, turns, model, usage, at, imported, kept, ...(asks ? { asks } : {}), editable: archiveInForce(chat, node), continued: continuedAfter(chat, node).length > 0 }
+  return { memorySkipped: node.compaction.memorySkipped, memoryFull: node.compaction.memory?.skipped, summary, chars: summary.length, turns, model, usage, at, imported, kept, ...(asks ? { asks } : {}), editable: archiveInForce(chat, node), continued: continuedAfter(chat, node).length > 0 }
 }
 
 /**
@@ -1216,7 +1220,9 @@ export function dropCompaction(chat, id) {
   const node = compactedNode(chat, id)
   if (continuedAfter(chat, node).length) throw httpError(409, msg`压缩之后已经接着写了，不能再撤销这次压缩`)
   if (node.compaction.imported) throw httpError(400, msg`这是导入的存档，没有原来的上下文可接，不能撤销`)
+  const kept = retainEditedBook(node)
   delete node.compaction
+  return kept
 }
 
 /**
@@ -1387,7 +1393,6 @@ export function chatView(chat) {
   }
   const lastAssistant = active.findLast(n => n.role === 'assistant')
   const tip = active.at(-1)
-  const tipHasKids = Boolean(index.get(tip.id)?.length)
   const blocked = compactBlock(chat, active)
   const sinceCompaction = turnsSinceCompaction(active)
   return {
@@ -1421,9 +1426,9 @@ export function chatView(chat) {
     replyTip: lastAssistant?.id ?? null,
     folded: foldedTurns(chat, index, active),
     // Turns a manual compaction would fold into a summary; 0 when there is nothing worth it, and why
-    // (compactBlock). A subscription session cannot reach turns folded behind a rollback: 'session'.
-    compactable: !blocked && !(tip.sdk && tipHasKids) ? sinceCompaction : 0,
-    compactBlock: blocked || (tip.sdk && tipHasKids ? 'session' : ''),
+    // (compactBlock). Folded branches can be summarized without changing the book.
+    compactable: !blocked ? sinceCompaction : 0,
+    compactBlock: blocked,
     state: lastAssistant?.state ?? {},
     // The chat variables (Tavern Helper's chat scope, the templates' local scope), for the card's frames.
     frameVars: chat.frameVars ?? {},
@@ -1437,6 +1442,7 @@ export function chatView(chat) {
     // What compaction cannot shrink (card, constant worldbook entries, preset): the page warns when it is most of the threshold.
     systemPromptTokens: estimateTokens(chat.systemPrompt) + estimateTokens(leadText(chat)),
     // 长期记忆: how many entries the 记忆簿 in force has.
+    memoryFull: memoryOf(active)?.skipped,
     memoryEntries: memoryOf(active)?.entries.length ?? 0,
     // 剧情向导: the plan being followed, and whether it holds on this branch (guide-text.mjs); it rests while a 剧本 runs.
     guide: guideView(chat.guide, active, { held: Boolean(chat.plot?.copy && !chat.plot.paused) }),
@@ -1458,7 +1464,26 @@ export function memoryView(chat) {
   const ids = {}
   for (const node of path) if (node.role === 'user') ids[++turn] = node.id
   const compacted = path.findLast(node => node.compaction)
+  const story = storyRevision(path)
   return {
+    nodeId: path.at(-1).id,
+    storyRevision: story,
+    baseRevision: revision(path, story),
+    folded: !!childrenOf(chat, path.at(-1).id).length,
+    blocked: snapshot?.blocked ?? [],
+    skipped: snapshot?.skipped ?? 0,
+    shortened: snapshot?.shortened,
+    history: historyOf(path).reverse().map(({ opId, changes, count, actor }) => {
+      const change = changes?.[0]
+      const prev = change?.before
+      const current = snapshot?.entries.find(e => e.id === change?.id)
+      const action = !current ? 'delete' : !prev ? 'add' : !!prev.pinned !== !!current.pinned ? (current.pinned ? 'pin' : 'unpin') : 'edit'
+      return {
+        opId, count, actor, action, oversized: !changes,
+        title: prev?.title ?? change?.block?.title ?? current?.title,
+        available: canUndoMemory(snapshot, { opId, changes }),
+      }
+    }),
     entries: (snapshot?.entries ?? []).map(entry => ({ ...entry, sourceId: ids[entry.from] ?? null })),
     turns: snapshot?.turns ?? 0,
     at: snapshot?.at ?? null,
@@ -1471,24 +1496,39 @@ export function memoryView(chat) {
   }
 }
 
-/**
- * The player's 记忆簿 (edited, added, removed, pinned) written over the snapshot in force on the
- * active path; with none yet, a new one on the last reply.
- */
-export function saveMemory(chat, entries) {
-  if (!Array.isArray(entries)) throw httpError(400, msg`记忆条目格式无效`)
-  const clean = entries.map(entry => cleanEntry(entry)).filter(Boolean).slice(0, MAX_ENTRIES)
+export function saveMemory(chat, body) {
   const path = activePath(chat)
-  const snapshot = memoryOf(path)
-  const now = new Date().toISOString()
-  if (snapshot) {
-    const node = chat.nodes[snapshot.nodeId]
-    const kept = snapshot.onCompaction ? node.compaction.memory : node.memory
-    Object.assign(kept, { entries: clean, at: now })
-  } else {
-    const reply = path.findLast(node => node.role === 'assistant')
-    reply.memory = snapshotOf(clean, { turns: 0, by: 'edit' })
+  const tip = path.at(-1)
+  if (tip?.pendingBody) throw httpError(409, 'pending_body')
+  if (!Array.isArray(body?.ops)) throw httpError(400, msg`记忆条目格式无效`)
+  if (tip?.role !== 'assistant' || childrenOf(chat, tip.id).length) throw httpError(409, msg`请先恢复后面的回合，或接着写一轮再改记忆`)
+  // Validate the stamped result without changing the live tip on failure.
+  const draft = { ...tip }
+  writeMemory([...path.slice(0, -1), draft], body)
+  if (draft.memory === tip.memory) return
+  const op = body.ops[0]
+  if (op.type === 'add' || op.type === 'edit') {
+    const saved = draft.memory.entries.find(e => e.lastOp === draft.memory.lastOp)
+    if (saved && (Buffer.byteLength(JSON.stringify(saved)) > 4096 ||
+        saved.text !== String(op.entry.text).trim() || saved.title !== String(op.entry.title).trim())) {
+      throw httpError(400, msg`记忆过长，请精简后保存（标题 40 字、正文 600 字、整条 4 KiB）`)
+    }
   }
+  Object.assign(tip, draft)
+}
+
+function importedMemory(raw) {
+  const entries = []
+  const ids = new Set()
+  for (const item of Array.isArray(raw) ? raw : []) {
+    const entry = cleanEntry(item, { archive: true })
+    if (!entry) continue
+    if (ids.has(entry.id)) entry.id = newId()
+    ids.add(entry.id)
+    entries.push({ ...entry, source: 'import' })
+  }
+  if (entries.length > MAX_ENTRIES) throw httpError(400, msg`存档中的记忆超过 300 条，请先精简再导入`)
+  return entries
 }
 
 export function chatSummary(chat) {

@@ -419,6 +419,15 @@ export function initCardScripts({ api, el, toast, getChat, frameContext, ownerCo
   }, true)
 
   /** A chip for each script the player put away while it still has something on it; pressed, it comes back docked. */
+  const overlayChips = new Map()
+  function setOverlayChip(id, label, open) {
+    if (!open) overlayChips.delete(id)
+    else overlayChips.set(id, el('button', {
+      type: 'button', class: 'btn small script-chip overlay-chip', text: label,
+      onclick: () => { setChipsOut(false); open() },
+    }))
+    drawChips()
+  }
   function drawChips() {
     const put = [...frames.values()].filter(entry => entry.visible && entry.dismissed && entry.frame.dataset.script !== showing)
     chipList.replaceChildren(...put.map(entry => el('button', {
@@ -433,8 +442,10 @@ export function initCardScripts({ api, el, toast, getChat, frameContext, ownerCo
       },
     })))
     // Not over the window while it is open: they come back when it is put away.
-    chips.hidden = !put.length || isOpen()
-    chipCount.textContent = put.length > 1 ? String(put.length) : ''
+    chipList.prepend(...overlayChips.values())
+    const count = put.length + overlayChips.size
+    chips.hidden = !count || isOpen()
+    chipCount.textContent = count > 1 ? String(count) : ''
     setChipsOut(chipsOut && !chips.hidden)
     if (!chips.hidden) {
       placeDock()
@@ -988,5 +999,5 @@ export function initCardScripts({ api, el, toast, getChat, frameContext, ownerCo
     }
   }
 
-  return { show, scriptView, scriptKey, back, deliver, scriptError, reloadScripts, changePreset, refreshPresets, isScriptFrame, frameInfoChanged }
+  return { show, setOverlayChip, scriptView, scriptKey, back, deliver, scriptError, reloadScripts, changePreset, refreshPresets, isScriptFrame, frameInfoChanged }
 }

@@ -49,6 +49,7 @@ import { canonicalModel } from './models.mjs'
 import { completeWhole, goesRound, joinContinued, joinedStream } from './whole.mjs'
 import { createReplacer, replaceAll } from './stream-replace.mjs'
 import { turnHooks } from './transport-turn.mjs'
+import { sideChanges } from './turn-side.mjs'
 import { directSummaryInstruction, extractSummary, keptArchive, looksLikeArchive, MIN_TURNS, recapBlock, recentExchanges, storyPath, storyTurns, summaryInstruction, turnsSinceCompaction, withoutHidden } from './recap.mjs'
 import { contextUsed, limitFromError, thresholdFor, toolNote, windowOf, withToolNote } from './context.mjs'
 import { promptParts } from './prompt-parts.mjs'
@@ -64,7 +65,9 @@ import { keepToSchema, schemaScript } from './schema.mjs'
 import { rawRequest } from './frames.mjs'
 import { blockRequest, blockSent } from './blockwords.mjs'
 import { blockText } from '../web/shared/blockwords.js'
-import { memoryOf, memoryOnlyInstruction, memoryRequest, memoryText, mergeEntries, parseEntries, placeEntries, recallEntries, recalledSince, snapshotOf, TIDY_FIRST_MAX, tidyInContext, tidyRequest, turnTexts } from './memory.mjs'
+import { applyMemoryOps, revision, installLog } from './memory-write.mjs'
+import { retainEditedBook } from './memory-snapshot.mjs'
+import { recallKey, memoryOf, memoryOnlyInstruction, memoryRequest, memoryText, parseEntries, placeEntries, recallEntries, recalledSince, TIDY_FIRST_MAX, tidyInContext, tidyRequest, turnTexts } from './memory.mjs'
 import { span } from './perf.mjs'
 import { cardScriptsFor } from './card-scripts.mjs'
 import { turnInjections } from './injections.mjs'
@@ -535,6 +538,7 @@ export function createEngine(store, isolation, ledger = null, { subscription = n
     return recallEntries(snapshot, {
       compactedTurns: Number(compacted.compaction.turns) || 0,
       recalled: newSession ? new Set() : recalledSince(path),
+      inputText: input,
       scanText: scanWindow(seen, settings.scanDepth, input),
       focusText: `${input}\n${seen.at(-1)?.text ?? ''}`,
       budget: settings.memory.budget,
@@ -877,7 +881,7 @@ export function createEngine(store, isolation, ledger = null, { subscription = n
       injected: sent.map(hit => hit.ref),
       injectedTitles: sent.map(hit => hit.entry.comment || hit.entry.keys[0] || hit.entry.uid),
       // 长期记忆: the entries the turn's <往事> brought back.
-      recalled: recalled.map(entry => entry.id),
+      recalled: recalled.map(recallKey),
       recalledTitles: recalled.map(entry => entry.title),
       templateErrors,
       // 剧本: the player's change this turn carried and what the turn told the model, for the reply's progress.
@@ -1345,7 +1349,12 @@ export function createEngine(store, isolation, ledger = null, { subscription = n
       // 动手 (shared/sim/bouts.js): a fight fought over something on the venue's board, settled in the turn that tells of it.
       const bout = venue && game?.settle === true ? simBout(chat, parent, simPayload, venue) : null
       if (bout === false) throw httpError(409, msg`盘面上这件事已经变了，刷新一下再看`)
-      const ruled = userNode ? null : await gameTurn(chat, parent, input, game, venue ? sheet => simInn(chat, parent, { ...venue, sheet }) : null, bout, venue ? simPartyBar(chat, parent, venue) : null)
+      const ruled = userNode ? null : await gameTurn(chat, parent, input, game, {
+        path: venue?.path,
+        innFor: venue ? sheet => simInn(chat, parent, { ...venue, sheet }) : null,
+        bout,
+        partyBar: venue ? simPartyBar(chat, parent, venue) : null,
+      })
       const sim = venue ? simTurn(chat, parent, ruled?.input ?? input, simPayload, { ...venue, sheet: ruled?.sheet ?? null, battle: ruled?.battle ?? null }) : null
       const rules = ruled && sim?.gameOps.length ? movedByVenue(ruled, gameBookAhead, parent, sim.gameOps) : ruled
       const text = userNode ? userNode.text : sim?.input ?? rules?.input ?? String(input ?? '').trim()
@@ -1367,14 +1376,12 @@ export function createEngine(store, isolation, ledger = null, { subscription = n
       let startNotes = []
       let startSide = null
       if (!userNode && chat.cardId !== DIRECT_CARD) {
-        const sides = () => new Map(Object.keys(chat).filter(key => key !== 'nodes').map(key => [key, JSON.stringify(chat[key])]))
-        const before = sides()
+        const { nodes: _nodes, ...sides } = chat
+        const before = structuredClone(sides)
         const started = await cardScripts.turnStarting(await store.getCard(chat.cardId).catch(() => null), chat, [...pathTo(chat, parent.id).filter(node => !node.deleted), { role: 'user', text, state: parent.state ?? {} }])
         if (started.state) startWrites = stateWrites(parent.state ?? {}, started.state)
         startNotes = started.notes
-        const after = sides()
-        const changed = [...new Set([...before.keys(), ...after.keys()])].filter(key => before.get(key) !== after.get(key))
-        if (changed.length) startSide = Object.fromEntries(changed.map(key => [key, chat[key]]))
+        startSide = sideChanges(before, chat)
       }
       // Regenerating reuses the recorded prompt verbatim, so the fork's prefix
       // (and its worldbook injections) matches the original attempt exactly.
@@ -1512,6 +1519,9 @@ export function createEngine(store, isolation, ledger = null, { subscription = n
         const turnPreset = await presetFor(store, chat.presetId)
         const presetEffort = turnPreset?.effort
         const presetReasoningTags = cleanReasoningTags(turnPreset?.reasoningTags)
+        // 插件请求钩子: the sandboxes this turn's hooks run in, held from its first request till its reply has been
+        // through afterResponse (transport.mjs): let go of however the turn ends (the finally below).
+        let transportTurn = null
         try {
           // 同酒馆 on a provider that takes them: the turn's message as the history will keep it, its after-history
           // entries after it as messages of their own (tailMessages); the cache mark stays on the turn's message.
@@ -1537,7 +1547,7 @@ export function createEngine(store, isolation, ledger = null, { subscription = n
           // 插件请求钩子 (plans/53; transport-turn.mjs): this turn's, or null. Every request of the story turn passes them
           // (viaHooks); what they change goes out this once and is not kept with the turn, so a regenerate runs them again.
           const settingsNow = await store.getSettings()
-          const hooked = transport ? turnHooks(await transport.forTurn({ chatId }).catch(() => null), {
+          const hooked = transport ? turnHooks((transportTurn = await transport.forTurn({ chatId }).catch(() => null)), {
             chatId,
             providerApi: target.provider.api,
             modelId: target.modelId,
@@ -1935,6 +1945,8 @@ export function createEngine(store, isolation, ledger = null, { subscription = n
           const stopped = abortController.signal.aborted
           cut = stopped ? { stopped } : { stopped, status: error.status ?? 500, message: error.message, detail: error.detail }
           outcome = { reply: kept, model: target.model, tokens: usage, sdk: null, api: { provider: target.provider.id, model: target.modelId, truncated: stopped ? 'stopped' : error.gaveUp ? 'timeout' : 'broken' }, search: null, joined: Boolean(continued), ...(thought.trim() ? { reasoning: thought.trim() } : {}) }
+        } finally {
+          transportTurn?.release?.()
         }
       } else {
         // The turn's message as the session will hold it: the 屏蔽词 applied (the system prompt in beforeTurn).
@@ -2003,14 +2015,16 @@ export function createEngine(store, isolation, ledger = null, { subscription = n
       let tip = activePath(chat).at(-1)
       // 重写这份存档: the latest reply is the compaction point (just compacted, nothing written since). It is
       // written again from what came before it, the old one replaced only once the new one is in.
+      const base = revision(activePath(chat))
       if (options.again && tip?.compaction) {
         if (tip.compaction.imported) throw httpError(400, msg`这是导入的存档，没有原来的剧情可以重写`)
         if (childrenOf(chat, tip.id).length) throw httpError(400, msg`回滚收起的回合还在这条后面：先恢复它们，或从这里接着写一轮再压缩`)
         chat = structuredClone(chat)
-        delete chat.nodes[tip.id].compaction
         tip = chat.nodes[tip.id]
+        retainEditedBook(tip)
+        delete tip.compaction
       }
-      return await compactAt(chat, tip, abortController, options)
+      return await compactAt(chat, tip, abortController, { ...options, base })
     } catch (error) {
       if (abortController.signal.aborted) throw httpError(499, msg`已停止压缩`)
       if (!error.status) error.message = friendlyError(error.message, subscription)
@@ -2034,8 +2048,9 @@ export function createEngine(store, isolation, ledger = null, { subscription = n
    * @param options.again - asked for all the same (the page said so first): one turn since the last compaction is
    *   enough, before a switch to a model with a shorter context, say.
    */
-  async function compactAt(chat, tip, abortController, { model = '', keepRecent = false, again = false } = {}) {
+  async function compactAt(chat, tip, abortController, { base = revision(activePath(chat)), model = '', keepRecent = false, again = false } = {}) {
     const path = pathTo(chat, tip.id)
+    const folded = !!childrenOf(chat, tip.id).length
     const blocked = compactBlock(chat, path)
     if (blocked === 'none') throw httpError(400, msg`还没有可以压缩的剧情`)
     if (tip.hidden) throw httpError(400, msg`最后一轮已隐藏：先取消隐藏，或接着写一轮再压缩`)
@@ -2060,14 +2075,12 @@ export function createEngine(store, isolation, ledger = null, { subscription = n
         const names = await taskNames(chat, path)
         const askWith = { names, state: tip.state ?? {}, vars: { local: chat.frameVars ?? {}, global: settings.globalVars ?? {} } }
         compactAsk = presetAsk(preset, 'compact', askWith)
-        memoryAsk = settings.memory?.enabled && target.api ? presetAsk(preset, 'memory', askWith) : null
+        memoryAsk = !folded && !tip.pendingBody && settings.memory?.enabled && target.api ? presetAsk(preset, 'memory', askWith) : null
         const archive = (useAsks = true) => {
           if (target.api) {
-            const extra = settings.memory?.enabled ? memoryRequest(names, memoryOf(path)?.entries ?? [], useAsks ? memoryAsk : null) : ''
+            const extra = !folded && !tip.pendingBody && settings.memory?.enabled ? memoryRequest(names, memoryOf(path)?.entries ?? [], useAsks ? memoryAsk : null) : ''
             return archiveByApi(target, chat, tip, abortController.signal, settings, extra, toolNote(settings, 'memory'), useAsks ? compactAsk : null, names)
           }
-          // A subscription session holds the turns after it, which its summary would not reach.
-          if (childrenOf(chat, tip.id).length) throw httpError(400, msg`回滚收起的回合还在这条后面：先恢复它们，或从这里接着写一轮再压缩`)
           return subscription.compact({ chat, tip, settings, abortController, model: target.model, ask: useAsks ? compactAsk : null, names })
         }
         // Not an archive by the preset's asks (in parts, a half not one: archiveInvalid): once more by the app's own
@@ -2102,13 +2115,21 @@ export function createEngine(store, isolation, ledger = null, { subscription = n
     // 长期记忆: the entries go with the archive; a failure there leaves the compaction as it is.
     // The 记忆要求 set aside too when the archive's entries did not come by them (compactionMemory asks again without).
     const memoryDropped = Boolean(memoryAsk) && (asksDropped || !(used.replies ?? [used.reply]).some(reply => parseEntries(reply)))
-    const memorySnapshot = settings.memory?.enabled && !keepRecent ? await compactionMemory(chat, path, used, target, abortController.signal).catch(() => null) : null
-    const memory = memorySnapshot && memoryAsk ? { ...memorySnapshot, ask: askRecord(memoryAsk, memoryDropped) } : memorySnapshot
+    const resultMemory = !folded && !tip.pendingBody && settings.memory?.enabled && !keepRecent ? await compactionMemory(chat, path, used, target, abortController.signal).catch(() => null) : null
+    const memorySnapshot = resultMemory?.snapshot
+    let memory = memorySnapshot && memoryAsk ? { ...memorySnapshot, ask: askRecord(memoryAsk, memoryDropped) } : memorySnapshot
     const asks = { ...(compactAsk ? { compact: askRecord(compactAsk, asksDropped) } : {}), ...(memoryAsk ? { memory: askRecord(memoryAsk, memoryDropped) } : {}) }
     const now = new Date().toISOString()
     const fresh = await store.withChat(chat.id, async () => {
       const latest = await store.getChat(chat.id)
-      latest.nodes[tip.id].compaction = { summary, turns: storyTurns(path), model: used.model, usage: used.tokens, at: now, ...(keepRecent ? { kept: since } : {}), ...(memory ? { memory } : {}), ...(Object.keys(asks).length ? { asks } : {}) }
+      const targetPath = activePath(latest)
+      if (abortController.signal.aborted || targetPath.at(-1)?.id !== tip.id || revision(targetPath) !== base ||
+          folded !== !!childrenOf(latest, tip.id).length) throw httpError(409, msg`剧情或记忆已变动，请重新压缩`)
+      const node = latest.nodes[tip.id]
+      if (memory && !(await store.getSettings()).memory.enabled) memory = null
+      if (again) retainEditedBook(node)
+      if (memory) installLog(node, resultMemory.log)
+      node.compaction = { memoryBase: node.memory?.ver ?? 0, ...(folded && settings.memory?.enabled ? { memorySkipped: true } : {}), summary, turns: storyTurns(path), model: used.model, usage: used.tokens, at: now, ...(keepRecent ? { kept: since } : {}), ...(memory ? { memory } : {}), ...(Object.keys(asks).length ? { asks } : {}) }
       return store.saveChat(latest)
     })
     // Saved: a plugin with `system` hears it (the 记忆簿 written with the archive too).
@@ -2158,6 +2179,7 @@ export function createEngine(store, isolation, ledger = null, { subscription = n
     const entries = before?.entries ?? []
     let notes = (used.replies ?? [used.reply]).map(parseEntries).filter(Boolean)
     if (!notes.length && target?.api) {
+      if (!(await store.getSettings()).memory.enabled) return null
       const started = Date.now()
       const history = await apiMessages(chat, path.at(-1))
       const names = await taskNames(chat, path)
@@ -2170,11 +2192,9 @@ export function createEngine(store, isolation, ledger = null, { subscription = n
     if (!notes.length) return null
     const total = storyTurns(path)
     const place = placeEntries(turnTexts(path), { from: Math.min((before?.turns ?? 0) + 1, total), to: total })
-    const book = notes.reduce((book, note) => mergeEntries(book, note, { locate: place }), entries)
-    return snapshotOf(book, { turns: total, model: used.model, by: 'compaction' })
+    return applyMemoryOps(before, notes, { actor: 'compaction', turns: total, model: used.model, locate: place })
   }
 
-  // 边玩边整理 under way, by chat: { controller, nodeId }; and the last one's failure, by chat.
   const tidying = new Map()
   const tidyErrors = new Map()
 
@@ -2212,8 +2232,10 @@ export function createEngine(store, isolation, ledger = null, { subscription = n
       if (!settings.memory.enabled || (!force && !settings.memory.tidy.enabled)) return false
       const chat = await store.getChat(chatId)
       const node = chat.nodes[nodeId]
-      if (node?.role !== 'assistant') return false
-      const path = pathTo(chat, nodeId)
+      if (node?.role !== 'assistant' || node.pendingBody || running.has(chatId)) return false
+      const path = activePath(chat)
+      if (path.at(-1)?.id !== nodeId || childrenOf(chat, nodeId).length) return false
+      const base = revision(path)
       const snapshot = memoryOf(path)
       const total = storyTurns(path)
       const since = Math.min(snapshot?.turns ?? 0, total)
@@ -2256,11 +2278,15 @@ export function createEngine(store, isolation, ledger = null, { subscription = n
         const fresh = await store.getChat(chatId).catch(() => null)
         const reply = fresh?.nodes[nodeId]
         if (!reply) return false
-        const freshPath = pathTo(fresh, nodeId)
-        // On what is there now: the player may have edited the book meanwhile.
-        const base = memoryOf(freshPath)?.entries ?? []
+        const freshPath = activePath(fresh)
+        const current = (await store.getSettings()).memory
+        if (!current.enabled || (!force && !current.tidy.enabled) || controller.signal.aborted || running.has(chatId) || freshPath.at(-1)?.id !== nodeId ||
+            childrenOf(fresh, nodeId).length || revision(freshPath) !== base) return false
+
         const place = placeEntries(turnTexts(freshPath), { from: turns[0].turn, to: turns.at(-1).turn })
-        reply.memory = { ...snapshotOf(mergeEntries(base, notes, { locate: place }), { turns: readTo, model: result.model, by: 'tidy' }), ...(ask ? { ask: askRecord(ask, askDropped) } : {}) }
+        const merged = applyMemoryOps(snapshot, [notes], { actor: 'tidy', turns: readTo, model: result.model, locate: place })
+        reply.memory = { ...merged.snapshot, ...(ask ? { ask: askRecord(ask, askDropped) } : {}) }
+        installLog(reply, merged.log)
         const saved = await store.saveChat(fresh)
         notice(saved, 'memory', nodeId)
         return true
@@ -2719,13 +2745,15 @@ export function createEngine(store, isolation, ledger = null, { subscription = n
    * from the player: the turn's input is then the roll in a line. A fight taken from the choices settles
    * the same way (`game.choice`), with the choice as the player's words.
    */
-  async function gameTurn(chat, parent, input, game, innFor = null, bout = null, partyBar = null) {
+  async function gameTurn(chat, parent, input, game, { path, innFor = null, bout = null, partyBar = null }) {
     const book = await rulebooks?.read(chat.cardId).catch(() => null)
     // 切磋 asked for from the card's page (CicaTavern.spar): one of the bestiary, on a new turn, where fights are on.
     const spar = typeof game?.spar === 'string' ? game.spar.trim() : ''
     if (spar && (game?.settle === true || sparRefused(book, spar))) throw httpError(400, msg`现在不能切磋：要开着完整的游戏规则，对手要在敌人图鉴里`)
     if (!rulesOn(book)) return null
-    const before = sheetOf(book, sheetOnPath(pathTo(chat, parent.id)), parent.state)
+    // The venue and the rules resolve the same parent before any compaction or scripts run.
+    path ??= pathTo(chat, parent.id)
+    const before = sheetOf(book, sheetOnPath(path), parent.state)
     // 入队: on a card with a venue only whom the venue lets (sim.mjs simPartyBar); the page lets no other through, so one here was not sent by it.
     const queued = applyOps(before, book, cleanOps(game?.ops), { bar: partyBar })
     // Whom the reply before said joined and the venue would not have: the model is told, so the story does not go on as if they had.
@@ -2738,7 +2766,7 @@ export function createEngine(store, isolation, ledger = null, { subscription = n
     const gate = bout?.gate ?? parent.gate ?? chosen
     if (settling && !gate) throw httpError(400, msg`这条回复没有待掷的检定`)
     // 切磋: its experience goes by the story's day, counted here.
-    const fight = settling && gate.kind === 'battle' ? settleFight(queued.sheet, book, chat, gate, bout ? `${parent.id}:${bout.spot}` : chosen ? `${parent.id}:${choice}` : parent.id, game.battle, gate.spar ? sparDayOf(pathTo(chat, parent.id)) : null, innFor?.(queued.sheet) ?? null, bout?.crew ?? []) : null
+    const fight = settling && gate.kind === 'battle' ? settleFight(queued.sheet, book, chat, gate, bout ? `${parent.id}:${bout.spot}` : chosen ? `${parent.id}:${choice}` : parent.id, game.battle, gate.spar ? sparDayOf(path) : null, innFor?.(queued.sheet) ?? null, bout?.crew ?? []) : null
     const asked = fight ? null : settling ? gate : cleanCheck(game?.check)
     const check = asked ? rollCheck(queued.sheet, book, asked, chat.id, parent.id, settling ? '' : String(input ?? '').trim()) : null
     const earned = check ? checkExperience(book, check) : 0
@@ -2759,7 +2787,7 @@ export function createEngine(store, isolation, ledger = null, { subscription = n
       battle: fight?.battle ?? null,
       ops: done,
       // A 坏结局 the reply before came to by the story is told now, as a fight's is in its own turn.
-      lines: [doomReached(book, pathTo(chat, parent.id)), turnedAway, ...queued.lines, ...lines].filter(Boolean),
+      lines: [doomReached(book, path), turnedAway, ...queued.lines, ...lines].filter(Boolean),
       writes,
       bound: Object.keys(book.bindings),
       auto: settling && !chosen,
@@ -3032,11 +3060,12 @@ export function createEngine(store, isolation, ledger = null, { subscription = n
     const chat = await store.getChat(chatId)
     const parent = chat.nodes[parentId]
     if (!parent || parent.role !== 'assistant') throw httpError(400, msg`只能在一条叙述之后继续`)
-    const rules = await gameTurn(chat, parent, input, null)
+    const path = pathTo(chat, parent.id)
+    const rules = await gameTurn(chat, parent, input, null, { path })
     const simBook = chat.cardId !== DIRECT_CARD ? await simbooks?.read(chat.cardId).catch(() => null) : null
     const simCard = simOn(simBook) ? await store.getCard(chat.cardId).catch(() => null) : null
     const simGame = simCard ? await rulebooks?.read(chat.cardId).catch(() => null) : null
-    const sim = simTurn(chat, parent, rules?.input ?? input, null, { simBook, card: simCard, path: pathTo(chat, parent.id), gameBook: simGame, sheet: rules?.sheet ?? null })
+    const sim = simTurn(chat, parent, rules?.input ?? input, null, { simBook, card: simCard, path, gameBook: simGame, sheet: rules?.sheet ?? null })
     let prepared = await preparePrompt(chat, parent, String(input ?? ''), { marks, rules, sim })
     const api = isProviderRef(modelFor(chat, prepared.settings))
     const inPlace = subscription?.inPlace(chat, parent) ?? false

@@ -2,10 +2,10 @@
 title: 世界书条目怎么写才会被发出去
 summary: 关键词怎么匹配、扫描哪些文字、递归和重发、哪些 SillyTavern 设置不生效、检查会报什么、条目怎么设计
 since: 3.0.0
-checked: 3.1.0
+checked: 3.2.0
 help: [macros, book-constant-keyword, book-scan-depth, book-recursion, book-reinject, book-st-compat, book-entry-edit, book-settings, book-mount, book-global, book-own, book-bulk, book-variable-macros, card-check, card-ejs-template, mvu-variables, card-ui-frames]
 sources: [server/macros.mjs, server/worldbook.mjs, server/engine.mjs, server/prompt.mjs, server/forge/check.mjs, server/chats.mjs, server/store.mjs, server/template.mjs, web/books.js]
-fingerprint: 407c30bec3fc
+fingerprint: 5542107b5d4f
 ---
 
 # 世界书条目怎么写才会被发出去

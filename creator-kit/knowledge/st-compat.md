@@ -2,10 +2,10 @@
 title: 同一张卡在 CicaTavern 和 SillyTavern 里的差别
 summary: 一张卡导到另一边时哪些照常、哪些要装扩展、哪些只有 CicaTavern 有，怎么写一张两边都能玩的卡
 since: 3.0.0
-checked: 3.1.0
-help: [macros, chat-show-reasoning, card-export, card-export-charx, card-export-pack, card-edit-export, forge-export-st, card-import, card-import-zip, risu-cards, card-ejs-template, mvu-variables, mvu-status-bar, card-cover, card-ui-frames, regex-st-compat, book-st-compat, book-variable-macros, forge-player-name, writing-persona-import-export, game-heroes, faq-group-chat, chat-export-sillytavern, preset-post-mode, preset-thinking, sim-gameplay]
+checked: 3.2.0
+help: [macros, chat-show-reasoning, card-export, card-export-charx, card-export-pack, card-edit-export, forge-export-st, card-import, card-import-zip, risu-cards, card-ejs-template, mvu-variables, mvu-status-bar, card-cover, card-ui-frames, regex-st-compat, book-st-compat, book-variable-macros, forge-player-name, writing-persona-import-export, game-heroes, faq-group-chat, chat-export-sillytavern, preset-post-mode, preset-thinking, sim-gameplay, preset-import]
 sources: [server/macros.mjs, server/cards.mjs, server/forge/st-export.mjs, server/forge/cover-frame.mjs, server/card-pack.mjs, web/shared/risu.js, server/prompt.mjs, server/presets.mjs, server/helper-scripts.mjs, web/shared/regex.js, web/compat.js, server/card-scripts.mjs, server/turn-commit.mjs, server/engine.mjs]
-fingerprint: 35b12cd94fe1
+fingerprint: 02a71ee70caf
 ---
 
 # 同一张卡在 CicaTavern 和 SillyTavern 里的差别
@@ -52,6 +52,7 @@ fingerprint: 35b12cd94fe1
 | 推理格式（`powerUserSettings.reasoning`、`getPresetManager('reasoning')`） | 只在页面脚本和卡片界面里有；固定是自动认 `<think>` 这一类标签（折叠显示，但留在正文里，会随历史发回，除非预设正则删掉，所以 `add_to_prompts` 是 `true`）；自己起名的一对字面标签（`<名字>`、`</名字>`，名字用字母、数字、`_`、`-`）`savePreset` 存进对话正在用的预设（最多 3 个，应用自带的预设不存），之后写的回复按它折叠（3.2.0 起；以前存不进）；别的写法拒绝；别的 `getPresetManager(...)` 返回 `null` | 照常，能设任意标签 | 先看 `auto_parse`，开着就不设；`savePreset` 包 `try/catch` |
 | 预设的「同酒馆」条目（聊天记录之后的） | 用供应商的模型时按各自的角色单独成消息，挨着的同角色合成一条；「系统」条目只在 Anthropic 官方接口的较新 Claude 模型上、而且站在允许的位置（紧跟用户消息，后面是 AI 助手消息或结尾）时单独发，其他情况放进用户消息的 `<预设指令>` 里 | 按各自的角色发 | 别靠「系统」条目的位置做关键功能；见 [./prompt-assembly.md](./prompt-assembly.md) |
 | 预设的 `show_thoughts`、`reasoning_effort` | `show_thoughts` 只在导入后提示玩家打开「显示模型的思考过程」，不自动改；`reasoning_effort` 记成预设的努力程度（`auto` 和认不出的值不记），脚本 `getPreset('in_use').settings.reasoning_effort` 读到的就是它（没设是 `auto`），`request_thoughts` 是预设的 `show_thoughts` | 照常 | 见 [../tutorial/07-预设、正则集、世界书、文风.md](../tutorial/07-预设、正则集、世界书、文风.md) |
+| 预设依赖外部扩展 | 3.2.1 起，识别出已启用的请求改写、工具绑定或回复整理步骤时，预设列表会标「部分兼容」。导入不会执行这些外部步骤 | 取决于安装和启用的扩展 | 在预设顶部看缺哪些步骤。没有提示也要核对实际发出的内容和收到的回复 |
 | 多张卡一起群聊 | 没有，多角色写在一张卡里，用角色名册 | 有群聊 | 一张卡写多个角色两边都能用；`group_only_greetings` CicaTavern 不用 |
 
 ## 导出：PNG、JSON、charx、卡包

@@ -9,7 +9,7 @@
 ## 0. 先记住这几条
 
 1. 插件是一个 JSON 文件，`format` 必须是 `"cicatavern-plugin"`。
-2. 插件 = 一到几段酒馆助手脚本，外加可选的右栏面板和设置页。
+2. 插件可以带酒馆助手脚本、右栏面板、设置页或独立悬浮页。只有悬浮页、没有脚本也可以。
 3. **按钮写进脚本设置的 `button.buttons`**。代码里 `replaceScriptButtons([{ name: '…' }])` 这样直接写出名字的，也会读出来；名字放在变量里或拼出来的读不到（详见第 3 节）。
 4. 文件里**没有**声明能力的字段。程序读你的代码，认出用了哪些函数，就算声明了哪些。认不出来的调用，运行时会被拦下。
 5. 联网只能连代码里**写出完整地址**的主机，比如 `https://api.example.com/...`。
@@ -36,7 +36,8 @@
   "scripts": [ … ],                酒馆助手脚本，见 1.2
   "pages": {                       可选，见 1.3
     "panel":    { "title": "…", "html": "…" },
-    "settings": { "title": "…", "html": "…" }
+    "settings": { "title": "…", "html": "…" },
+    "overlay":  { "title": "…", "html": "…" }
   }
 }
 ```
@@ -44,6 +45,8 @@
 `scripts` 和 `pages` 至少要有一样。都没有，文件会被拒。
 
 `release` 是发布信息，可以不写：`id` 是投稿时的条目名（不带作者短名），`version` 是作品的版本（上面的 `version` 是格式版本，一直写 1），`changes` 最多 600 字。应用靠 `id` 认出装着的旧版（改了名字也认得），发布更新时预填版本和改了什么。它不当作身份：替换前照样会问。写错的一项会忽略并提醒。
+
+`requires.app` 是最低应用版本。包含悬浮页的文件应写 `"requires": { "app": "3.2.1" }`，工坊源还会标记必需特性 `pluginOverlayV1`。若还用到更晚才有的功能，按其中最高的版本填写。
 
 文件顶层的其他字段（比如设计稿里的 `uses`、`hosts`、`why`，或者顶层的 `data`）**都不读**。能力由程序从代码里认（第 2 节），理由在投稿时填（第 8 节），脚本自己的初始数据写在每段脚本的 `data` 里。
 
@@ -66,8 +69,9 @@
 
 ### 1.3 `pages`
 
-只认两个键：
+支持以下键：
 
+- `overlay`：独立悬浮页。使用下文 5.5 节的专用接口，不继承普通脚本环境。
 - `panel`：右栏里的一块面板。
 - `settings`：设置 → 更多 → 插件 里这个插件的设置页。
 
@@ -116,7 +120,7 @@
 
 ### 2.1 能力是读出来的，不是写出来的
 
-程序用 `server/workshop/scan.mjs` 的 `scanPieces` 读插件的全部脚本和页面，按函数名认能力；再加上：带 `panel` 页就有「右栏面板」，带 `settings` 页就有「设置页」，脚本设置里有可见按钮就有「加按钮」（`server/plugins.mjs` 的 `scanPlugin`）。
+程序用 `server/workshop/scan.mjs` 的 `scanPieces` 读插件的全部脚本和页面，按函数名认能力；再加上：带 `panel` 页就有「右栏面板」，带 `settings` 页就有「设置页」，带 `overlay` 页就有「悬浮窗」，脚本设置里有可见按钮就有「加按钮」（`server/plugins.mjs` 的 `scanPlugin`）。
 
 从工坊装的，取「源里写的」和「应用自己读出来的」两者的并集，源不能少报。
 
@@ -147,6 +151,11 @@ injectPrompts([...])                      ✓
 | `transport` | 改写发给模型的请求和收到的回复 | 脚本里调用 `CicaTavern.transport.register(`（完整名字；`CicaTavern?.transport?.register?.(`、`CicaTavern['transport'].register(`、`CicaTavern?.['transport']?.['register']?.(`、模板字符串 `${…}` 里的也认）。注释、字符串、正则字面量里的，叫 `transport` 的普通变量都不算；只有插件的脚本算，卡和预设里一样的代码不算 | | 钩子不调用（第 4.4 节） |
 | `system` | 读剧情存档和记忆簿 | 代码里 `CicaTavern.context`、`CicaTavern.memory`、`CicaTavern.vn`、`CicaTavern.voice.onSpeak`（3.2.0 起；只有插件的算） | | 读接口被拒、通知收不到 |
 | `remote` | 从网上加载代码运行 | `<script src="https://…">`、`import('https://…')`、`$.getScript('https://…')` 加载的不是常见库，或者 `eval(await fetch(...))` | | 官方工坊直接退回 |
+| `overlay` | 独立悬浮窗 | 带 `pages.overlay` | 开启插件 | 不创建小窗 |
+| `navigationRead` | 卡片和对话摘要 | 悬浮页的 `CicaTavern.navigation.cards/chats/current/recent/avatar/onChange` | 用户勾选 | 不返回列表或通知 |
+| `navigationSwitch` | 切换卡片或对话 | 悬浮页的 `CicaTavern.navigation.openCard/openChat` | 勾选、用户操作 | 不跳转 |
+| `appUi` | 应用提示、对话框和功能入口 | 悬浮页的 `CicaTavern.ui.toast/dialog/open` | 勾选；除提示外还要用户操作 | 不弹出 |
+| `libraryEdit` | 整理卡片、改对话标题 | 悬浮页的 `CicaTavern.library.updateCard/renameChat` | 勾选、用户操作、逐次确认 | 不修改 |
 | `panel` | 在右栏放一块面板 | 带 `pages.panel`，或代码里 `CicaTavern.panel` | | 没有面板 |
 | `settings` | 在 设置 → 更多 → 插件 里放自己的设置页 | 带 `pages.settings`，或代码里 `CicaTavern.settingsPage` | | 没有设置页 |
 
@@ -331,7 +340,7 @@ CicaTavern.transport.register({
 
 ---
 
-## 5. 面板和设置页
+## 5. 面板、设置页和独立悬浮页
 
 ### 5.1 面板（`pages.panel`）
 
@@ -347,7 +356,7 @@ CicaTavern.transport.register({
 - 不需要开着对话。关掉窗口，框架就销毁。
 - 顶上会写一句：这一页是插件自己的，它存的设置只在它自己那里，不会改应用的设置。
 
-### 5.3 两种页面共同的规矩
+### 5.3 面板和设置页共同的规矩（不适用于独立悬浮页）
 
 - 都跑在插件自己的沙盒框架里，和脚本的框架同一种，身份同为 `plugin:插件编号`（见 1.5），能力和联网名单的检查也一样。
 - 框架的背景是透明的，文字颜色是应用当前主题的正文颜色，所以什么都不写，深色、浅色主题下也看得清。想用自己的配色，就背景和文字颜色一起写，只写一样，换个主题就可能看不清。不要用 `prefers-color-scheme` 判断：它跟的是系统，不是应用的主题。
@@ -373,8 +382,8 @@ CicaTavern.transport.register({
 | `CicaTavern.settingsPage.open()` | 打开自己的设置页 | `settings` |
 | `CicaTavern.context.usage()` | 这段对话上下文用了多少 `{ used, window, threshold, auto, source }`，和顶栏同一个数（3.2.0 起，下同） | `system` |
 | `CicaTavern.context.archive()` | 当前分支最新一份剧情存档 `{ summary, turns, at, model, kept }`，没有是 `null` | `system` |
-| `CicaTavern.memory.list({ kind?, since? })` | 当前分支在用的记忆簿条目，`from`、`to` 是整数轮次；玩家关着长期记忆时是空数组 | `system` |
-| `CicaTavern.memory.recalled()` | 最近一轮「想起」的条目标题 | `system` |
+| `CicaTavern.memory.list({ kind?, since? })` | 当前分支生效的条目，`from`、`to` 为轮次，`story` 为可选的剧情标注；关闭长期记忆时返回空数组 | `system` |
+| `CicaTavern.memory.recalled()` | 上轮想起的标题；不是条目编号，同名时不能据此认定是哪一条。先核对当前列表，列表为空时不要单独展示旧标题 | `system` |
 | `CicaTavern.vn.state()` | 视觉小说开没开、当前地点、台上的人、读到第几句 | `system` |
 | `CicaTavern.context.onCompaction(fn)` / `memory.onChange(fn)` / `vn.onChange(fn)` | 存档、记忆簿、视觉小说变了时通知（只说变了，不带内容；返回取消函数） | `system` |
 | `CicaTavern.voice.speak(text, { voice? })` / `.stop()` | 用玩家设好的音色读一段话 / 停下 | `audio` |
@@ -386,11 +395,29 @@ CicaTavern.transport.register({
 
 朗读（`CicaTavern.voice`）：每个插件每分钟最多 10 次、一次最多 500 字，服务器上计数。玩家的音色走云端语音服务（要花钱）时，插件第一次用会问玩家一次，回答按插件和服务记在运行酒馆的那台电脑或手机上；浏览器音色和本地语音桥接不问。应用自己正在朗读时，插件的排在后面，不打断。
 
+剧情标注在 `memory.list()` 条目的可选字段 `story` 里。没有标注或使用较早版本时，不要假设它存在。以下字段也都可能省略：
+
+- `when` 是故事里的时间文字，`people` 是涉及人物的名字数组。出场不等于知情，不要从这里推断谁知道秘密。
+- `basis` 为 `fact`、`rumor`、`guess`（事实、传闻、推测）；`state` 为 `open`、`done`、`cancelled`、`past`（待履行、已履行、已取消、已过时）。过往记录不代表当前情况。
+- `muted: true` 表示只留档。若有 `knownBy` 数组，仅列出明确知情的人；空数组表示范围待核对，不能当作公开。字段缺失是未标注，不是所有角色已知。玩家查阅和角色视角要分开，选取参考资料时先核对所有发言人，资料或视角不明就不要自动带出受限内容，摘要和标题也一样。
+
 旧版应用里没有这些接口：先看 `window.CicaTavern?.context` 在不在，插件文件里写 `"requires": { "app": "3.2.0" }`。
 
 分批存储每批最多 100 对、约 64,000 字，和 `localStorage` 合计默认 500,000 字，玩家可以在「数据与容量」里放宽到 5,000,000 字。数据只在这台设备上，不随多端同步；删掉对话、卸载插件时一起删。参数、失败时的 `error.code` 和示例见创作者工具包的 `api/cicatavern.md`。
 
 ---
+
+### 5.5 独立悬浮页：跨卡小工具
+
+读 [工具包的完整接口和示例](../creator-kit/api/cicatavern.md)（在独立工具包中是 `api/cicatavern.md`）。这里是宿主入口，和 5.4 的普通框架不同：没有酒馆助手全局对象、消息正文、模型、普通联网桥或宿主 DOM。只在 `pages.overlay.html` 里按完整函数名调用；不要把名字拆开动态拼装。即便这个插件还有普通脚本，其权限也不能带进悬浮页。
+
+1. 启用后系统显示可拖动的入口。第一次打开，玩家独立勾选允许的权限；设置 → 更多 → 插件 → 展开 → 悬浮窗权限里能收回。更新、替换后重新核对，首次操作要能处理玩家拒绝的情况。
+2. `CicaTavern.overlay.onOpen(fn)` 中读取最新数据。每次打开触发；`onClose(fn)` 中释放图片并移除事件监听。关闭后不再取新数据，同一个页面可以重用；停用、替换、卸载会销毁。顶部预留宿主的名称、收起和关闭按钮，不用自己重复画。页面不能自行强制弹出。
+3. `navigation.cards()` 只给编号、名称、分组、置顶与收藏。已归档卡除当前卡外不列出。头像用 `avatar(id)` 按需读重绘的 96 像素缩略图；`chats({cardId})` 和 `recent({limit:32})` 只返回编号、卡编号、标题、更新时间、轮数，不含正文或预览。`recent` 默认 64，最多 512。标题相同要靠编号区分。
+4. 读取和切换分开。让用户点选后直接调用 `CicaTavern.navigation.openChat(id)` 或 `openCard(id)`；成功返回表示已交给应用处理，实际导航仍遵循同步、失败重试与草稿规则，不代表对话已加载。不要在打开事件、定时器里尝试操作或自动重试写入。
+5. `ui.open(name)` 仅可打开 settings、presets、worldbooks、gallery、memory、plugins；`ui.dialog({title,text,buttons})` 是标明插件名的纯文本选择框，最多五项，返回从 0 开始的选择或 -1。返回的选择不是下一次操作的点击授权。`ui.toast(text)` 有频率限制。`ui.theme()`、`ui.onThemeChange(fn)` 只提供语言和主题色。`overlay.preferences.get()/set(object)` 只在本浏览器按插件编号保存 16 KiB 以内的 JSON 对象，不是同步存档。
+6. `library.updateCard(id,{favorite:true,group:'在读'})` 还支持 `pinned`；`library.renameChat(id,title)` 改对话标题。由宿主显示实际目标，用户取消返回 false。未开放删除、替换正文等操作。
+7. 未获权限、缺少操作、页面已关闭时可能收到 `NOT_ALLOWED`、`NEED_GESTURE`、`OVERLAY_CLOSED` 等错误。运行时在 `web/plugin-overlays.js` 单独校验。弹窗关闭和切换会中断未完成的读取，请保留取消路径。
 
 ## 6. 信任和写入标记
 
@@ -507,7 +534,7 @@ CicaTavern.transport.register({
 | 理由 | 插件会「自己发送」「调用模型」「联网」的，每项写一句为什么需要（最多 300 字）。玩家装之前会看到。缺了不让提交。 |
 | 更新说明 | 最多 600 字。`release.changes` 写了的会预填 |
 | 贡献者 | 可以不填，最多 10 位：名字、做了什么、工坊短名 |
-| 图片 | 缩略图一张，预览图最多 6 张；只收 PNG、JPEG、WebP，每张 2 MB 以内，不合格的直接不带 |
+| 图片 | 缩略图一张，预览图最多 12 张；只收 PNG、JPEG、WebP，每张 2 MB 以内，不合格的直接不带 |
 | 发布声明 | 必须勾选；18+ 还要看完并勾选成人投稿说明 |
 
 出新版本：插件那一行的「发布更新…」只有一页，上次填过的都带过来。

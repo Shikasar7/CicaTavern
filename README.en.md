@@ -61,6 +61,18 @@ Game rules are switched on per card and are off by default. Pick a genre pack, a
 
 <p align="center"><img src="docs/screenshots/companions.webp" alt="The beast book on a phone: the team of three, and one beast with its stats, skills and forms" width="440"><br><b>Companions to raise and evolve</b>: tame them, team them up, level and evolve them.</p>
 
+### Venue simulation: run a shop beside the story
+
+A card can come with a shop, and you run it.
+
+Each day, give the kitchen and the hall a standing order and send someone to keep to it. Press Close for the day and the guests come in one by one to pay: you see at a glance what sold out and who went without, and then the day is written as story.
+
+Over time you hire staff and rank them up, keep the factions on your side, see the four seasons through, and buy back the deeds one by one before time runs out. There is more than one ending.
+
+The demo card, an inn on an old road, is in the Workshop; to open your own shop, write it in the card editor.
+
+<p align="center"><img src="docs/screenshots/sim.webp" alt="The inn on a computer in winter, with a staff member's page open on the right; on a phone in spring, the back garden with its vegetable beds and wine cellar" width="880"></p>
+
 ### Drawn, and alive
 
 Illustrate a scene with one click. Draw sprites, expressions, outfits, scenes and CGs in the app with any OpenAI-compatible service, Gemini, NovelAI, ComfyUI or SD WebUI. Sprites breathe, blink and follow your cursor, and a card can carry several art styles for the player to choose from.
@@ -129,9 +141,9 @@ You can play without an account. Your chats never pass through a server of ours:
 
 ## Support the project
 
-Building CicaTavern has taken over 30 billion tokens so far, and since October it has shipped 50+ versions in about a month.
+Building CicaTavern has taken over 50 billion tokens so far, and since October it has shipped 60+ versions in under three months.
 
-<p align="center"><img src="docs/screenshots/support-usage.png" alt="Development usage: 38.8 billion tokens and 120,000 requests from October to early December" width="720"></p>
+<p align="center"><img src="docs/screenshots/support-usage.png" alt="Development usage: 54.7 billion tokens and 170,000 requests from October 1 to December 19" width="720"></p>
 
 If you're having fun and would like to support the author, you can buy them a bubble tea. Thank you so much! With your support the updates will come even faster (ง •̀_•́)ง
 

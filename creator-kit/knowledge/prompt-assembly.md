@@ -2,10 +2,10 @@
 title: 发给模型的内容怎么拼
 summary: 卡的每个字段、世界书条目、预设和聊天记录在一轮请求里放在哪、什么时候生效
 since: 3.0.0
-checked: 3.2.0
-help: [plugins-transport, prefix-cache, prefix-view, prefix-rebuild, preset-prefix-turn, preset-post-mode, preset-edit, preset-import, preset-basic, preset-apply, book-constant-keyword, book-entry-edit, book-st-compat, book-dynamic-strip, book-state-refresh, book-reinject, card-edit-prefix, context-compact, context-compact-settings, context-meter, context-memory, preset-thinking, preset-snapshot]
-sources: [server/prompt.mjs, server/presets.mjs, server/engine.mjs, server/worldbook.mjs, server/dynamic.mjs, server/context.mjs, server/memory.mjs, server/cards.mjs, server/recap.mjs]
-fingerprint: 9f87a07e7bba
+checked: 3.2.1
+help: [plugins-transport, prefix-cache, prefix-view, prefix-rebuild, preset-prefix-turn, preset-post-mode, preset-edit, preset-import, preset-basic, preset-apply, book-constant-keyword, book-entry-edit, book-st-compat, book-dynamic-strip, book-state-refresh, book-reinject, card-edit-prefix, context-compact, context-compact-settings, context-meter, context-memory, preset-thinking, preset-snapshot, context-memory-book]
+sources: [server/prompt.mjs, server/presets.mjs, server/engine.mjs, server/worldbook.mjs, server/dynamic.mjs, server/context.mjs, server/memory.mjs, server/cards.mjs, server/recap.mjs, server/memory-recall.mjs, server/memory-story.mjs]
+fingerprint: 12a9762a8071
 ---
 
 # 发给模型的内容怎么拼
@@ -321,6 +321,8 @@ AI 回复按卡、预设和全局的「发送用」正则处理后再发（按�
 - 压缩不动固定前缀。卡的字段、静态常驻条目、`## 每轮回复都要遵守` 一字不减，每轮都在。
 - 压缩后，之前在历史里的关键词条目没了，提到时重新发；`<动态设定>` 和 `<当前状态>` 在压缩后第一轮发完整的。
 - 打开「长期记忆（Beta）」时，压缩掉的剧情记成记忆簿，提到时作为 `<往事>` 附在这一轮消息里，每轮最多 8 条、默认约 1500 字（玩家可设 300 到 6000）。它不改卡的任何内容，也不进前缀。
+- 3.2.1 起，先从已压缩的剧情里选符合条件的固定记忆，再看玩家这句话提到的人和事，之后才看近几轮的线索。已经带过的条目通常不再带，手动更正后可以重新想起。固定条目也受字数限制。
+- 「仅留档」或限定知情人的条目不自动放进这轮的 `<往事>`。这项设置不改聊天原文、剧情存档或世界书。想写只有一个人知道的秘密，还要检查这些地方有没有写出答案。
 - 真超出模型上限时供应商报错，提示条上有「压缩后重试」。
 - 固定前缀占到压缩线一半以上时，上下文用量那里会提醒一次：压缩后很快又会满。「检查这张卡」在静态常驻条目合计 30000 字以上，或动态常驻条目合计 20000 字以上时提示「常驻内容偏多」。
 

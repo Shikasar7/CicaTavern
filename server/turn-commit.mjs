@@ -5,6 +5,7 @@ import { newId } from './store.mjs'
 import { afterTurn } from './injections.mjs'
 import { applyStateUpdates, applyWrites, displayText, keepReadOnly, writeLabels } from './state.mjs'
 import { applyTurnGlobals } from './turn-globals.mjs'
+import { applySide } from './turn-side.mjs'
 import { hasUpdateBlock } from './mvu.mjs'
 import { hasEjs } from './template.mjs'
 import { span } from './perf.mjs'
@@ -125,11 +126,9 @@ export function createTurnCommitter({
     const settling = span('settle')
     return await store.withChat(chatId, async () => {
       const fresh = await store.getChat(chatId)
-      // What the card's scripts changed on the chat as the turn began, now that the turn has its reply.
-      for (const [key, value] of Object.entries(startSide ?? {})) {
-        if (value === undefined) delete fresh[key]
-        else fresh[key] = value
-      }
+      // What the card's scripts changed on the chat as the turn began, now that the turn has its reply: over what a page
+      // saved while it was being written.
+      applySide(fresh, startSide)
       const now = new Date().toISOString()
       // Sent whole this turn after a rebuild on the new macro rules (http.mjs macro-policy): done.
       delete fresh.dynamicFull

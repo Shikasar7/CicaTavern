@@ -413,13 +413,17 @@ export function openPersonPage({ el, icon, name: opened, context, tools, view = 
   /** Within the board's window where that is room enough (a phone has it as a sheet, style.css). */
   function fit() {
     const board = tools.frame?.()
-    const top = Math.max(8, (board?.top ?? 0) + 10)
-    const tall = Math.min(innerHeight - 8, (board?.bottom ?? 0) - 10) - top
-    const framed = Boolean(board) && tall >= 420 && innerWidth > 720
+    // In the middle of the board both ways, a little in from its edges, and no wider than the picture and the
+    // words want: a board taller than the page had it hung from the top; a narrow one was filled edge to edge.
+    const pad = 24
+    const from = Math.max(8, (board?.top ?? 0) + pad)
+    const room = Math.min(innerHeight - 8, (board?.bottom ?? 0) - pad) - from
+    const framed = Boolean(board) && room >= 420 && innerWidth > 720
     dialog.classList.toggle('framed', framed)
     if (!framed) return
-    const wide = Math.min(1140, board.width - 20)
-    for (const [key, value] of Object.entries({ top, tall: Math.min(780, tall), wide, left: board.left + (board.width - wide) / 2 })) dialog.style.setProperty(`--${key}`, `${Math.round(value)}px`)
+    const tall = Math.min(780, room)
+    const wide = Math.min(1140, board.width - pad * 2, tall * 1.55)
+    for (const [key, value] of Object.entries({ top: from + (room - tall) / 2, tall, wide, left: board.left + (board.width - wide) / 2 })) dialog.style.setProperty(`--${key}`, `${Math.round(value)}px`)
   }
 
   /** Their picture on the left; asked for again when the keeper's look is changed. */
