@@ -192,16 +192,24 @@ test('panel and settings inherit only palette colors, including an accent-only c
   plain.pages.panel = { title: '原版', html: '<p>原样显示</p>' }
   const untouched = await (await upload('/api/plugins/import', plain)).json()
   for (const id of [rec.id, untouched.id]) await send('/api/plugins/' + id, { on:true }, 'PUT')
-  const page = await openPage(base + '/?mute')
+  // Install the observer and the test palette before either iframe can render.
+  // The edition flag is set before the first chat loads, not a frame creation barrier.
+  const page = await openPage('about:blank')
   t.after(() => page.close())
-  await page.evaluate(`(() => {
-    window.probed = {}
-    addEventListener('message', e => { if (e.data?.themeTest) probed[e.data.themeTest] = e.data })
-    const root = document.documentElement
-    root.dataset.theme='light'
-    root.style.setProperty('--private','DO_NOT_FORWARD')
-    root.style.setProperty('--accent','#125678')
-  })()`)
+  await page.cdp('Page.addScriptToEvaluateOnNewDocument', { source: `
+    if (window === top) {
+      window.probed = {}
+      addEventListener('message', e => { if (e.data?.themeTest) probed[e.data.themeTest] = e.data })
+      addEventListener('DOMContentLoaded', () => {
+        const root = document.documentElement
+        root.dataset.theme='light'
+        root.style.setProperty('--private','DO_NOT_FORWARD')
+        root.style.setProperty('--accent','#125678')
+      }, { once: true })
+    }
+  ` })
+  await page.cdp('Page.navigate', { url: base + '/?mute' })
+  await page.until("document.readyState === 'complete' && !!document.documentElement.dataset.edition")
   await page.clickWhen(`[...document.querySelectorAll('#card-list li')].find(li => li.textContent.includes('换色测试'))`)
   await page.until("document.querySelectorAll('.plugin-panel-body iframe').length === 2")
   assert.equal(await page.evaluate("document.querySelectorAll('.plugin-panel-body iframe[data-plugin-palette]').length"),1)

@@ -72,6 +72,10 @@ test('使用空间: a deleted card shows by name with its chats, the same-named 
     const page = await openPage(url, { width, height })
     t.after(() => page.close())
     await page.resize(width, height)
+    // Resizing closes the card menu. Let the viewport change and initial navigation
+    // finish before opening it, even on a browser that starts at the requested size.
+    await page.until("document.getElementById('chat-title')?.textContent === '重逢' && innerWidth === " + width)
+    await page.evaluate('new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done(true))))')
     const button = text => `[...document.querySelectorAll('button, [role=menuitem]')].find(one => one.textContent.trim().startsWith('${text}'))`
     await page.evaluate(`window.asked = []; window.confirm = text => { window.asked.push(text); return true }`)
     // Deleted from its ⋯ menu: the question says what goes, where the chats are then, and 归档 instead.
