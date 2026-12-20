@@ -153,6 +153,7 @@ test('a plugin\'s frame reads through the page: with system and on, the active p
   // 长期记忆 off: no entries.
   await app.store.saveSettings({ memory: { enabled: false } })
   assert.deepEqual((await (await read(reader, 'memory')).json()).value, [])
+  assert.deepEqual((await (await read(reader, 'recalled')).json()).value, [])
   assert.equal((await read(reader, 'nothing')).status, 400)
   assert.equal((await get('/api/plugins')).length, 2)
 })

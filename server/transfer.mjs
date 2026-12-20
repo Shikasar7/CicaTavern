@@ -11,6 +11,7 @@ import { httpError, newId } from './store.mjs'
 import { msg } from './i18n.mjs'
 import { DIRECT_CARD, isBuiltinPreset } from '../web/shared/basic.js'
 import { withoutOldImages } from './draw-history.mjs'
+import { isPacked } from './chat-form.mjs'
 
 export const PACKAGE_MAGIC = 'AGENT-TAVERN-CHAT 1\n'
 export const PACKAGE_FORMAT = 'agent-tavern-chat'
@@ -80,6 +81,9 @@ export async function chatPackage(store, chatId) {
 export async function importChatPackage(store, { header, cardId = '' }) {
   const source = header?.chat
   if (header?.format !== PACKAGE_FORMAT || !source || typeof source !== 'object' || !source.nodes?.root) throw httpError(400, msg`这不是酒馆的对话包`)
+  // Every version that reads the second form packs chats in the first: one in it was made by an older app from a file of
+  // a newer one, and has only the floor that asks for the newer app.
+  if (isPacked(source)) throw httpError(400, msg`这个对话包是旧版应用导出的，里面的对话它读不了。请用新版重新导出`)
   const cards = await store.listCards()
   const card = cards.find(c => c.name === header.cardName) ?? cards.find(c => c.id === cardId)
   if (!card) throw httpError(404, msg`这台设备上没有角色卡「${header.cardName}」，先导入它`)

@@ -11,6 +11,7 @@ import { createHash } from 'node:crypto'
 import path from 'node:path'
 import { canonical, sha } from './parts.mjs'
 import { mendControlChars, writeJson } from '../store.mjs'
+import { unpackChat } from '../chat-form.mjs'
 import { BACKDROP_FILE } from '../../web/shared/appearance.js'
 import { exportProviders } from '../providers.mjs'
 import { oldImageFiles, withoutOldImages } from '../draw-history.mjs'
@@ -226,7 +227,7 @@ export function createItems(store, { root: syncRoot, owned = async () => ({}), g
     return value
   }
   /** A document, read as the store reads it: control characters a power cut left in it are mended, not a damaged file. */
-  const readJsonFile = async rel => {
+  const readWritten = async rel => {
     const text = await readFile(at(rel), 'utf8')
     try {
       return JSON.parse(text)
@@ -238,6 +239,16 @@ export function createItems(store, { root: syncRoot, owned = async () => ({}), g
     }
   }
   const mended = new WeakSet()
+  /**
+   * readWritten, a chat in the second form (chat-form.mjs) as the app works with it: that is what travels and what is
+   * compared. One that cannot be put back together throws: left out of the sync, not taken for deleted.
+   */
+  const readJsonFile = async rel => {
+    const value = await readWritten(rel)
+    const whole = rel.startsWith('chats/') ? unpackChat(value) : value
+    if (whole !== value && mended.has(value)) mended.add(whole)
+    return whole
+  }
 
   /** What a chat's document is without the pictures it keeps as old ones (抽图历史), when those stay. */
   const chatVariant = (chat, history) => (history ? chat : { ...chat, nodes: withoutOldImages(chat.nodes) })

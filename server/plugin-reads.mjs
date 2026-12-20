@@ -47,6 +47,6 @@ export function readOf(what, path, { ref, settings, learned, kind, since } = {})
   if (what === 'usage') return usageOf(path, { ref, settings, learned })
   if (what === 'archive') return archiveOf(path)
   if (what === 'memory') return memoryListOf(path, { enabled: settings?.memory?.enabled === true, kind, since })
-  if (what === 'recalled') return recalledOf(path)
+  if (what === 'recalled') return settings?.memory?.enabled === true ? recalledOf(path) : []
   throw Object.assign(new Error('Unknown read'), { status: 400 })
 }

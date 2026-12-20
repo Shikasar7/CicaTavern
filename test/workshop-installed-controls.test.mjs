@@ -21,6 +21,7 @@ register(`data:text/javascript,${encodeURIComponent(`
       if (specifier === '/i18n.js') return { shortCircuit: true, url: ${JSON.stringify(T)} }
       if (specifier === '/books.js') return { shortCircuit: true, url: 'data:text/javascript,export const matchesTerms = () => true; export const searchTerms = () => []' }
       if (specifier === '/workshop-community.js') return { shortCircuit: true, url: 'data:text/javascript,export const initCommunity = () => {}; export const avatarEl = () => null; export const authorName = (n, h) => n || h; export const when = x => x' }
+      if (specifier === '/workshop-downloads.js') return { shortCircuit: true, url: 'data:text/javascript,export const initDownloads = () => ({ activeOf: () => null, keep: () => () => {}, panel: () => null, closePanel: () => {}, watch: async () => {}, started: () => {}, look: async () => ({ downloads: [] }), toolbarButton: () => null })' }
       if (specifier === '/workshop-proposals.js') return { shortCircuit: true, url: 'data:text/javascript,export const initProposals = () => ({ readCount: async () => null, detailBlock: () => null, minePanel: async () => null })' }
       if (specifier === '/workshop-badges.js') return { shortCircuit: true, url: 'data:text/javascript,export const initBadges = () => ({}); export const isBadge = code => !String(code).startsWith(%22level:%22); export const badgeWords = (code, one) => ({ name: one?.name, about: one?.about })' }
       return { shortCircuit: true, url: new URL(specifier.slice(1), web).href }
@@ -336,4 +337,34 @@ test('the reviewer\'s 第 2、4 条 on 838d06d: each reason a file is held is sa
   }
   regexTrust.setMarks({ blocked: [], reviewed: OFFICIAL_PRINTS })
   delete globalThis.confirm
+})
+
+test('phone trust: a late migration failure cannot undo a fresh read, and automatic revocation holds immediately', async () => {
+  const { regexTrust: trust } = await import(new URL('render.js?phone', web).href)
+  const key = 'plugin:abc'
+  const print = 'a'.repeat(64)
+  const previous = { revision: 1, choices: { [key]: print } }
+  let rejectOld, finish, done
+  const old = new Promise((resolve, reject) => { rejectOld = reject })
+  const writing = new Promise(resolve => { finish = resolve })
+  const redrawn = new Promise(resolve => { done = resolve })
+  trust.setMarks({ blocked: [], reviewed: [print] })
+  trust.useDevice(body => body.migrate ? old : writing, () => assert.fail('unexpected save error'))
+  let current = true
+  const pending = trust.restoreDevice({ revision: 0 }, () => current)
+  current = false
+  await trust.restoreDevice(previous)
+  rejectOld(new Error('offline'))
+  await pending
+  assert.equal(trust.trusted(key, print), true)
+  assert.equal(trust.trusted(key, 'b'.repeat(64)), false)
+  const removed = [{ type: 'plugin', localId: 'abc', filePrint: print, revoked: { reason: 'malicious' } }]
+  assert.equal(untrustMarked(removed, trust, done), 1)
+  assert.equal(trust.trusted(key, print), false, 'held even before the write starts')
+  await trust.restoreDevice(previous)
+  assert.equal(trust.all()[key], undefined, 'still held during a refresh')
+  finish({ revision: 2, choices: {} })
+  await redrawn
+  await trust.restoreDevice(previous)
+  assert.equal(trust.trusted(key, print), false, 'late read after save')
 })

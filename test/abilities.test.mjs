@@ -30,7 +30,7 @@ test('the table: every row has each field, a code once, a version, and at most o
     assert.ok(Object.isFrozen(row))
   }
   // What it was before the table: the same codes in the same order, and the same answers to ask again.
-  assert.deepEqual([...ABILITIES], ['vars', 'messages', 'book', 'preset', 'inject', 'audio', 'buttons', 'send', 'model', 'net', 'transport', 'system', 'remote', 'panel', 'settings'])
+  assert.deepEqual([...ABILITIES], ['vars', 'messages', 'book', 'preset', 'inject', 'audio', 'buttons', 'send', 'model', 'net', 'transport', 'system', 'remote', 'panel', 'settings', 'overlay', 'navigationRead', 'navigationSwitch', 'appUi', 'libraryEdit'])
   assert.deepEqual([...REASONED], ['send', 'model', 'net', 'transport'])
   assert.deepEqual([...REASK_ON_UPGRADE], ['send', 'model', 'net', 'transport'])
   assert.ok(ASKED.includes('transport') && ASKED.includes('preset'))
@@ -88,6 +88,17 @@ test('only a card has a card-only ability, only a plugin a plugin-only one', () 
   const panel = [{ where: 'script', name: 'p', code: 'CicaTavern.panel.open(); loadPreset("x")' }]
   assert.deepEqual(scan.scanPieces(panel, { plugin: true }).uses, ['panel'])
   assert.deepEqual(scan.scanPieces(panel, { card: true }).uses, ['preset'])
+})
+
+test('isolated overlay abilities are plugin page only and do not enter the normal permission store', () => {
+  const codes = ['overlay', 'navigationRead', 'navigationSwitch', 'appUi', 'libraryEdit']
+  assert.deepEqual(abilitiesSince(['panel', ...codes]), { version: '3.2.1', codes })
+  for (const code of codes) {
+    const row = ABILITY_TABLE.find(row => row.code === code)
+    assert.deepEqual(row, { code, asked: false, reason: false, reaskOnUpgrade: false, pluginOnly: true, cardOnly: false, page: true, server: false, since: '3.2.1', grant: null })
+    for (const kind of ['card', 'preset', 'plugin']) assert.equal(abilityFor(code, kind), kind === 'plugin')
+    assert.deepEqual(decideEntry({}, code, 'allow'), {})
+  }
 })
 
 test('an ability added to a table is known to what reads it', () => {

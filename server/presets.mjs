@@ -131,6 +131,7 @@ export function importOwnPreset(json) {
       exampleChat: str(formats.exampleChat) || '[Example Chat]',
     },
     regexScripts: withUniqueIds(withoutMarks(normalizeScripts(preset.regexScripts))),
+    ...presetCompatibility(json),
     helperScripts: Number.isInteger(preset.helperScripts) && preset.helperScripts > 0 ? preset.helperScripts : 0,
     params: { temperature: num(params.temperature), topP: num(params.topP), maxTokens: num(params.maxTokens), maxContext: num(params.maxContext) },
     postMode: POST_MODES.includes(preset.postMode) ? preset.postMode : 'prefix',
@@ -144,6 +145,33 @@ export function importOwnPreset(json) {
 }
 
 const isRecord = value => Boolean(value) && typeof value === 'object' && !Array.isArray(value)
+
+// Diagnostics only. A helper script name or a tag in the prompt does not
+// prove a dependency. Never persist extension scripts or addresses here.
+const EXTERNAL_STEPS = ['request', 'tools', 'response']
+function savedCompatibility(preset) {
+  const saved = preset?.externalSteps
+  if (!Array.isArray(saved)) return {}
+  const externalSteps = EXTERNAL_STEPS.filter(step => saved.includes(step))
+  return externalSteps.length ? { externalSteps } : {}
+}
+export function presetCompatibility(json) {
+  if (json?.format === PRESET_FORMAT) return savedCompatibility(json.preset)
+  const ext = json?.extensions?.SPreset
+  if (!isRecord(ext) || ext.enabled === false) return {}
+  const enabled = part => part?.enabled === true
+  const hasScript = part => enabled(part) && typeof part.script === 'string' && part.script.trim().length > 0
+  const output = ext?.OutputPreprocessing
+  const force = ext?.ForcedPostProcessing
+  const active = {
+    request: hasScript(ext?.FinalRequestProcessing) || enabled(ext?.ChatSquash) ||
+      (enabled(force) && typeof force.mode === 'string' && !['', 'none', 'off'].includes(force.mode.trim().toLowerCase())),
+    tools: isRecord(ext?.ToolBindings) && Object.values(ext.ToolBindings).some(binding => enabled(binding) && binding.valid !== false),
+    response: hasScript(output) || (enabled(output) && (output.consumeToolCalls === true || hasScript(output.toolCallFormatter))),
+  }
+  const externalSteps = EXTERNAL_STEPS.filter(step => active[step])
+  return externalSteps.length ? { externalSteps } : {}
+}
 
 function countHelperScripts(value) {
   if (Array.isArray(value)) return value.length
@@ -193,6 +221,7 @@ export function normalizePreset(json, fallbackName = '预设') {
     },
     regexScripts: withUniqueIds(withoutMarks(normalizeScripts(json.extensions?.regex_scripts))),
     helperScripts: countHelperScripts(json.extensions?.tavern_helper),
+    ...presetCompatibility(json),
     // Sampling knobs: only maxTokens is used, said to the model (engine softLength).
     params: { temperature: num(json.temperature), topP: num(json.top_p), maxTokens: num(json.openai_max_tokens), maxContext: num(json.openai_max_context) },
     // As SillyTavern sends them: the after-history entries with the newest message (同酒馆). Presets imported
@@ -341,6 +370,7 @@ export function presetSummary(preset) {
     enabled: enabled.length,
     regexScripts: Array.isArray(preset.regexScripts) ? preset.regexScripts.length : 0,
     importedAt: preset.importedAt,
+    ...savedCompatibility(preset),
     // 预设快照 of a built-in preset: shown with that preset's options, not as a list of entries.
     ...(isCopyRecord(preset) ? { builtin: true, base: preset.base } : {}),
   }

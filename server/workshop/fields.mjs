@@ -14,12 +14,12 @@ import { PLUGIN_LIMITS, PLUGIN_FORMAT, RELEASE } from '../plugins.mjs'
 import { LOOK_FORMAT, LOOK_PICTURE_MAX } from '../looks.mjs'
 import { PALETTE_FORMAT, PALETTE_PICTURE_MAX } from '../palettes.mjs'
 import { MOD_FIELDS, MOD_FORMAT, MOD_LIMITS, MOD_PARTS } from './mods.mjs'
-import { FILES_LIST, ITEM_LIMITS, MAX_PREVIEWS } from './publish.mjs'
+import { FILES_LIST, ITEM_LIMITS } from './publish.mjs'
 import { PACK_FORMAT, PACK_MANIFEST, PARTS } from '../card-pack.mjs'
 import { abilityOf, abilityWords, REASONED, wordsOf } from '../../web/shared/abilities.js'
 import { createTag } from '../../web/shared/i18n.js'
 import { MAX_STYLES, MAX_STYLE_SAMPLES, STYLE_ID, STYLE_NAME_MAX, STYLE_NOTE_MAX, STYLE_VAR_MAX } from '../../web/shared/art-styles.js'
-import { MAX_FILE, MAX_PACK_FILE, MAX_PICTURE, OFFICIAL_MAX_PACK_FILE, RATINGS, TYPES, UPLOAD_MAX_PACK_FILE, ZONES } from './format.mjs'
+import { MAX_FILE, MAX_PACK_FILE, MAX_PICTURE, MAX_PREVIEWS, OFFICIAL_MAX_PACK_FILE, RATINGS, TYPES, UPLOAD_MAX_PACK_FILE, ZONES } from './format.mjs'
 
 const MB = 1024 * 1024
 // The abilities an author writes why for (web/shared/abilities.js), as the field's about says them: in Chinese.
@@ -222,7 +222,7 @@ export const FIELDS = Object.freeze({
     title: '插件',
     since: WORKSHOP_SINCE,
     file: `plugin.json（最大 ${MAX_FILE / MB} MiB）`,
-    about: '在所有对话里运行的小程序：可以加按钮、右栏面板和自己的设置页。装上后默认关着，玩家看过能做什么再打开。至少要有一段脚本或一个页面。',
+    about: '在所有对话里运行的小程序：可以加按钮、右栏面板、自己的设置页和跨对话的悬浮页。装上后默认关着，玩家看过能做什么再打开。至少要有一段脚本或一个页面。',
     root: obj('plugin.json', {
       $schema: str('这份文件的 schema 地址（可以不写）。应用导出、投稿和工具包 pack 时都会重写在最前面，装的时候不看'),
       $comment: str('给编程助手的一句话：这是 CicaTavern 插件，改之前先读工具包的 AGENTS.md（可以不写，导出和 pack 时重写，装的时候不看）'),
@@ -241,10 +241,11 @@ export const FIELDS = Object.freeze({
       scripts: list('脚本（酒馆助手脚本的格式：name、content）', obj('一段脚本', { name: str('名字'), content: str('代码') }), { max: PLUGIN_LIMITS.scripts }),
       pages: obj('页面', {
         panel: obj('右栏的面板', { title: str('标题', { max: PLUGIN_LIMITS.title }), html: need(str('整页的 HTML（脚本写在里面）', { max: PLUGIN_LIMITS.page })) }),
+        overlay: obj(`悬浮页（跨对话保留，${abilityOf('overlay').since} 起）`, { title: str('标题', { max: PLUGIN_LIMITS.title }), html: need(str('整页的 HTML（脚本写在里面）', { max: PLUGIN_LIMITS.page })) }),
         settings: obj('设置页', { title: str('标题', { max: PLUGIN_LIMITS.title }), html: need(str('整页的 HTML', { max: PLUGIN_LIMITS.page })) }),
       }),
     }),
-    notes: ['用到某个能力从哪版起才有（api/tavern-helper.md「需要声明的能力」的「从哪版起」），就把 requires.app 写到那一版：check 发现用了新能力却没写（或写低了）会提醒。工坊取条目写的、插件文件写的、能力要的三者里最高的一个。', 'release 只用来认旧版和预填，不当作身份：替换前照样会问，权限照样重新问，投稿照样用作者钥匙签名。发布过的插件，在应用里「导出」会自动带上 id 和版本。', `页面各 ${PLUGIN_LIMITS.page}、独立脚本正文合计 ${PLUGIN_LIMITS.scriptChars}，按 UTF-16 单位计；脚本最多 ${PLUGIN_LIMITS.scripts} 段。超限整件拒绝。页面超过 500000 或脚本超过 10 段需支持 pluginCapacityV2 的应用。`, '插件能调用的 CicaTavern.plugin、panel、settingsPage 见 api/cicatavern.md；每种能力（发消息、联网……）都会写在插件的说明里给玩家看。',
+    notes: ['用到某个能力从哪版起才有（api/tavern-helper.md「需要声明的能力」的「从哪版起」），就把 requires.app 写到那一版：check 发现用了新能力却没写（或写低了）会提醒。工坊取条目写的、插件文件写的、能力要的三者里最高的一个。', 'release 只用来认旧版和预填，不当作身份：替换前照样会问，权限照样重新问，投稿照样用作者钥匙签名。发布过的插件，在应用里「导出」会自动带上 id 和版本。', `页面各 ${PLUGIN_LIMITS.page}、独立脚本正文合计 ${PLUGIN_LIMITS.scriptChars}，按 UTF-16 单位计；脚本最多 ${PLUGIN_LIMITS.scripts} 段。超限整件拒绝。页面超过 500000 或脚本超过 10 段需支持 pluginCapacityV2 的应用。`, '带悬浮页的插件还需要 pluginOverlayV1。插件能调用的 CicaTavern.plugin、panel、settingsPage、overlay、navigation、ui、library 见 api/cicatavern.md；每种能力（发消息、联网……）都会写在插件的说明里给玩家看。',
       '分批存储（CicaTavern.plugin.storage，按对话存大量数据）的用法、上限和失败时的 error.code（conflict、quota、unavailable、chat-gone、chat-changed、damaged、invalid、failed）见 api/cicatavern.md。分批数据只在本机：有意不随多端同步走；降级到没有这个接口的旧版时，这部分数据不会被读取，也不会被删除。'],
   },
   palette: {

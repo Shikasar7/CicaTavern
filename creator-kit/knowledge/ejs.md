@@ -2,10 +2,10 @@
 title: EJS 模板（提示词模板）
 summary: 卡里 `<% %>` 模板在哪里、什么时候执行，变量写到哪，怎么写分阶段和只发生一次的事件
 since: 1.0.0
-checked: 3.1.0
+checked: 3.2.0
 help: [macros, card-ejs-template, book-dynamic-strip, forge-values-preview, forge-export-st, card-check]
 sources: [server/template.mjs, server/engine.mjs, server/chats.mjs, server/prompt.mjs, server/worldbook.mjs, server/forge/write.mjs, server/forge/check.mjs, server/workshop/checks.mjs]
-fingerprint: 81fbb14bb97e
+fingerprint: 441c03e1de99
 ---
 
 # EJS 模板（提示词模板）

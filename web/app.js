@@ -19,10 +19,10 @@ import { forgetFrameData } from '/frame-idb.js'
 import { SLASH_NEEDS, TAVERN_EVENTS, frameNeed, runsOnPage } from '/shared/th-api.js'
 import { floorsIn, floorsOf, hiddenRuns, roundsOf } from '/shared/hide-floors.js'
 import { renderUsage } from '/usage.js'
-import { initPresets } from '/presets.js'
+import { initPresets, presetCompatibilityNote } from '/presets.js'
 import { initProviders } from '/providers.js'
 import { initMedia } from '/media.js'
-import { initHistory } from '/history.js'
+import { initHistory, transcriptWindow, roundStarts, MORE_ROUNDS } from '/history.js'
 import { ACTION_ICONS, createMenu, MENU_ICONS, whoLine } from '/menu.js'
 import { initForgeWatch } from '/forge-watch.js'
 import { initUpdate } from '/update.js'
@@ -858,10 +858,14 @@ const syncModule = () => import('/sync.js').catch(() => {
   throw Object.assign(new Error(t`多端同步要重启后台服务后才能用：关掉所有窗口等一分钟，再从桌面图标打开。`), { status: 404 })
 })
 /** 设置 → 更多 → 多端同步 (web/sync.js, server/sync/). */
-const openSync = guard(async () => (await syncModule()).openSync({ api, el, toast, guard, copyText, version: ui.appVersion, cards: async () => ui.cards?.length ? ui.cards : api('/api/cards') }))
+const openSync = guard(async () => (await syncModule()).openSync({ api, el, toast, guard, copyText, onPeers: takeSyncPeers, version: ui.appVersion, cards: async () => ui.cards?.length ? ui.cards : api('/api/cards') }))
 // 多端同步's count of what waits for a decision here (the row's summary, a toast when it grows).
 let syncWaiting = 0
 function noteSync(event) {
+  if (typeof event.autoOpen === 'boolean') {
+    syncEpoch++
+    syncPaired = event.autoOpen
+  } else if (['paired', 'unpaired', 'peer-options'].includes(event.what)) refreshSyncPeers()
   window.dispatchEvent(new CustomEvent('cicatavern-sync', { detail: event }))
   // A sync that brought something: the open chat's plugins read again (plans/56 第三节 reload).
   if (event.what === 'done' && ui.chat && (event.summary?.pulled || event.summary?.merged)) noticeFrames({ chatId: ui.chat.id, nodeId: null, revision: null, eventId: `sync-${Date.now()}`, kind: 'reload' })
@@ -881,18 +885,29 @@ function noteSync(event) {
 }
 /** A chat about to open: what the other devices have newer of it first (at most 1.5 s; nothing when none is paired). */
 function syncBeforeOpen(chatId) {
-  if (!syncPaired) return Promise.resolve()
+  if (syncPaired === false) return Promise.resolve()
   return api('/api/sync/chat-opened', { method: 'POST', body: { chatId } }).catch(() => {})
 }
-let syncPaired = false
-api('/api/sync').then(view => {
-  syncPaired = view.peers.some(peer => peer.serves && peer.auto)
-  syncWaiting = view.pending
-  // What waited from before this page opened: said once, after the page's own first hints.
-  if (view.pending) setTimeout(() => {
-    if (!document.querySelector('dialog.sync')?.open) toast(t`多端同步：有 ${syncWaiting} 处两边不一样，等你决定`, 8000, { action: { text: t`去处理`, run: () => openSync() } })
-  }, 6000)
-}, () => {})
+let syncPaired // unknown: the server checks eligibility, including at first open
+let syncEpoch = 0
+function takeSyncPeers(view) {
+  if (!Array.isArray(view?.peers)) return
+  syncEpoch++
+  syncPaired = view.peers.some(peer => peer.serves && peer.auto && (!peer.include || peer.include.includes('chats')))
+}
+function refreshSyncPeers(first = false) {
+  const epoch = ++syncEpoch
+  syncPaired = undefined
+  api('/api/sync').then(view => {
+    if (epoch !== syncEpoch) return
+    takeSyncPeers(view)
+    syncWaiting = view.pending ?? 0
+    if (first && syncWaiting) setTimeout(() => {
+      if (syncWaiting && !document.querySelector('dialog.sync')?.open) toast(t`多端同步：有 ${syncWaiting} 处两边不一样，等你决定`, 8000, { action: { text: t`去处理`, run: () => openSync() } })
+    }, 6000)
+  }, () => {})
+}
+refreshSyncPeers(true)
 
 /** 导出 → .charx: the card with its picture, its own character's 立绘 and expressions, scenes and CG (server/card-bundle.mjs charxFiles). */
 const exportCardCharx = guard(async card => {
@@ -1408,22 +1423,35 @@ function takeWriters(writers, stamp) {
  * held and drawn again, though no plugin was ever installed).
  */
 const writersPossible = () => Object.keys(ui.pluginWriters ?? {}).length > 0 || pluginsList().some(plugin => plugin.workshopPrint && (plugin.uses ?? []).some(need => ['vars', 'messages', 'book'].includes(need)))
-/** The record read again (it changed, or this page was away): when it cannot be read, every page is held till it is. */
-function reloadWriters() {
-  // Drawn again only when it changed: a redraw starts every frame of the chat over.
-  const before = `${JSON.stringify(ui.pluginWriters ?? {})}|${Boolean(ui.pluginWritersUnknown)}`
-  return api('/api/settings')
-    .then(saved => takeWriters(saved?.pluginWriters ?? {}, saved?.pluginWritersStamp))
-    .catch(() => {
-      // Nobody could have written: the record as it was, nothing held, nothing drawn again.
-      if (writersPossible()) ui.pluginWritersUnknown = true
-    })
-    .finally(() => {
-      if (ui.chat && `${JSON.stringify(ui.pluginWriters ?? {})}|${Boolean(ui.pluginWritersUnknown)}` !== before) renderChat()
-    })
+// The phone server may still be resuming. Only repeat reads, not commands.
+// A fresh event supersedes both the timer and any late answer from the last read.
+function recoveringRead(read) {
+  let generation = 0
+  let timer
+  return async function refresh(attempt = 0) {
+    clearTimeout(timer)
+    const own = ++generation
+    const current = () => own === generation
+    const ok = await read(current)
+    const delay = [400, 1200, 3000, 6000][attempt]
+    if (!ok && current() && delay) timer = setTimeout(() => refresh(attempt + 1), delay)
+  }
 }
+
+const writersKey = () => JSON.stringify([ui.pluginWriters ?? {}, Boolean(ui.pluginWritersUnknown)])
+const reloadWriters = recoveringRead(async current => {
+  const saved = await api('/api/settings').catch(() => null)
+  if (!current()) return true
+  const before = writersKey()
+  const known = Number.isFinite(saved?.pluginWritersStamp)
+  if (known) takeWriters(saved.pluginWriters ?? {}, saved.pluginWritersStamp)
+  else if (writersPossible()) ui.pluginWritersUnknown = true
+  if (ui.chat && writersKey() !== before) renderChat()
+  return known
+})
 addEventListener('agentTavernTrustChanged', () => {
   if (ui.chat) renderChat()
+  for (const row of document.querySelectorAll('.workshop-trust')) row.refreshTrust?.()
 })
 
 /**
@@ -1433,20 +1461,30 @@ addEventListener('agentTavernTrustChanged', () => {
  * changed.
  */
 let trustMarksText = null
-async function loadTrustMarks() {
+function enableDeviceTrust() {
+  regexTrust.useDevice(body => api('/api/workshop/plugin-trust', { method: 'PUT', body }),
+    () => toast(t`没能保存插件信任设置，请重新打开插件设置核对后再试。`, 8000))
+}
+
+const loadTrustMarks = recoveringRead(async current => {
   const marks = await api('/api/workshop/trust-marks').catch(() => null)
+  if (!current()) return true
+  if (marks && Object.prototype.hasOwnProperty.call(marks, 'deviceTrust')) enableDeviceTrust()
+  const restored = await regexTrust.restoreDevice(marks?.deviceTrust, current)
+  if (!current()) return true
   regexTrust.setMarks(marks)
-  const text = regexTrust.marksKnown() ? JSON.stringify(marks) : ''
-  const changed = text !== trustMarksText
+  if (marks?.deviceTrust?.reset) toast(t`插件信任记录损坏，已保留原件并清空信任选择。请核对插件后重新选择。`, 10000)
+  const known = regexTrust.marksKnown() && restored
+  const { deviceTrust: ignored, ...safety } = marks ?? {}
+  const text = JSON.stringify([regexTrust.marksKnown() ? safety : null, regexTrust.deviceRevision()])
+  if (text === trustMarksText) return known
   trustMarksText = text
-  if (!changed) return
-  // The cards read again first: one the workshop holds now, or no longer (深渊区, 成人内容: workshopHeld), runs its
-  // scripts or not as it says. Then the chat drawn again (what each reply's pages may run is worked out there), then the
-  // visual novel's panel makes its frames again from it (vn.js).
   if (ui.cards.some(card => card.workshop)) await refreshCards().catch(() => {})
   if (ui.chat) renderChat()
+  for (const row of document.querySelectorAll('.workshop-trust')) row.refreshTrust?.()
   dispatchEvent(new Event('agentTavernTrustMarksChanged'))
-}
+  return known
+})
 addEventListener('agentTavernWorkshopListed', () => loadTrustMarks())
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible') loadTrustMarks()
@@ -1512,18 +1550,18 @@ function regexNotice(chat, node, { own = false } = {}) {
   // A plugin gone with no file kept: trusted for this chat only (第十次复核 Y2).
   const trustLabel = !one ? t`都信任` : one.kind === 'preset' ? t`信任这个预设的正则` : one.kind === 'copy' ? t`信任这些正则` : one.kind === 'plugin' && one.thisChat ? t`这个对话里的都信任` : one.kind === 'plugin' ? t`信任这个插件` : t`信任这个正则集`
   // A file taken down as malicious, or from a source not read now (render.js regexTrust.held), has nothing to trust.
-  const trustable = sources.some(source => source.print && !regexTrust.held(source.print))
+  const trustable = sources.some(source => source.print && !regexTrust.held(source.print, source.key))
   return el('div', { class: 'regex-notice', role: 'note', 'data-keys': sources.map(source => source.key).sort().join(' ') }, [
     el('span', { class: 'regex-notice-icon', 'aria-hidden': 'true', html: NOTICE_ICON }),
     // Held for a reason of the server's marks (render.js regexTrust.why): said, nothing to trust till it changes.
     el('span', { class: 'regex-notice-text', text: `${text}${heldNote(sources)}` }),
     el('span', { class: 'regex-notice-actions' }, [sources.some(source => source.print && regexTrust.why(source.print) === 'broken') ? el('button', { type: 'button', class: 'btn small', text: t`重新整理`, onclick: () => rebuildTrustMarks().catch(error => toast(error.message, 6000)) }) : null, !trustable ? null : el('button', {
       type: 'button', class: 'btn small primary', text: trustLabel, title: one?.thisChat ? t`写这些内容的插件已经卸载，也没有留下它的文件：信任后，这个对话里它写的内容和你自己的一样，界面照常运行脚本。只对这个对话有效。` : one?.kind === 'plugin' ? t`信任后，这个插件写进对话的内容和你自己的一样，界面照常运行脚本。可以在 设置 → 更多 → 插件 里收回。它更新后会再问。` : t`信任后，它拼出或改过的界面照常运行脚本，和你自己导入的正则一样。可以在正则管理或预设里收回。它更新后会再问。`,
-      onclick: () => {
+      onclick: async () => {
         // As in 设置 and 已安装 (the reviewer's 第 1 条): what nobody reviewed is asked about first.
         if (!askUnreviewed(sources)) return
-        for (const source of sources) regexTrust.trust(source.key, source.print)
-        renderChat()
+        await Promise.all(sources.map(source => regexTrust.trust(source.key, source.print)))
+        dispatchEvent(new Event('agentTavernTrustChanged'))
       },
     }),
     el('button', {
@@ -1536,11 +1574,14 @@ function regexNotice(chat, node, { own = false } = {}) {
 }
 /** What a notice adds when what it names is held for a reason of the server's marks (not a 下架: that one is plain). */
 function heldNote(sources) {
-  const reasons = new Set(sources.filter(source => source.print).map(source => regexTrust.why(source.print)))
+  const reasons = new Set(sources.filter(source => source.print).map(source => regexTrust.why(source.print, source.key)))
+  if (reasons.has('unknown') || reasons.has('device')) return t`暂时没读到安全记录，正在恢复。状态栏可能暂时没有数据，不用重新信任。`
   if (reasons.has('broken')) return t`安全记录损坏，工坊装的正则集、预设和插件先不能信任。`
   if (reasons.has('unread')) return t`它来自的源的清单没读到，先关着。`
   if (reasons.has('adult')) return t`成人内容已关闭。`
   if (reasons.has('abyss')) return t`深渊区已关闭。`
+  if (reasons.has('blocked')) return t`工坊已将这个文件标记为恶意，不能信任。`
+  if (sources.some(source => source.kind === 'plugin')) return t`状态栏可能因此没有数据。请先确认插件来源，再决定是否信任。`
   return ''
 }
 /**
@@ -1549,7 +1590,7 @@ function heldNote(sources) {
  * and 已安装 use (regex.js unreviewedTrustQuestion). → whether to go on.
  */
 function askUnreviewed(sources) {
-  const asked = sources.filter(source => source.print && !regexTrust.held(source.print) && !regexTrust.reviewed(source.print))
+  const asked = sources.filter(source => source.print && !regexTrust.held(source.print, source.key) && !regexTrust.reviewed(source.print))
   if (!asked.length) return true
   const nameOf = source => (source.kind === 'plugin' && (source.gone || source.unknownWriter) ? t`一个已卸载的插件` : source.name || t`它`)
   if (asked.length === 1) return confirm(unreviewedTrustQuestion(nameOf(asked[0]), asked[0].kind === 'plugin', regexTrust.gone(asked[0].print)))
@@ -2032,6 +2073,10 @@ function renderCards() {
     empty: !ui.cards.length, cardQuery, searching: terms.length > 0, favoritesOnly,
     el, avatarFor, cardSortLabel, selectCard, openCardMenu, openGroupMenu, toggleGroup,
   })
+  reflectCardSelection()
+}
+
+function reflectCardSelection() {
   $('new-chat').disabled = !ui.cardId
   $('import-story').disabled = !ui.cardId
   $('import-story-label').setAttribute('aria-disabled', String(!ui.cardId))
@@ -2107,6 +2152,8 @@ function renderChats() {
           el('div', { class: 'item-title' }, [chat.title, ui.busy.has(chat.id) ? el('span', { class: 'busy-dot', title: t`正在生成` }) : null]),
           el('div', { class: 'item-sub', text: t`${ago(chat.updatedAt)}　${chat.turns} 轮　${blockShown(chat.preview)}` }),
         ]),
+        // 琉璃 on a touch screen: one ⋯ as on a card's row, in place of the three after it (style.css .chat-more).
+        el('button', { class: 'item-del item-edit item-more chat-more', title: t`更多`, 'aria-label': t`更多`, text: '⋯', onclick: event => { event.stopPropagation(); chatMenu(event.currentTarget, chat) } }),
         document.documentElement.dataset.edition === 'android' && !android?.saveDownload
           ? null
           : el('button', { class: 'item-del item-edit', title: t`导出这段对话：对话包、SillyTavern 对话记录，或文本、Markdown 文件`, text: '⇩', onclick: event => {
@@ -2184,7 +2231,7 @@ function setPendingNavigation(intent) {
   markPendingRows(intent)
   for (const id of ['transcript', 'state-editor', 'edit-state', 'new-chat']) $(id).inert = waiting
   $('transcript').setAttribute('aria-busy', String(waiting))
-  $('send').disabled = waiting || (!ui.chat && !canDirect()) || ui.generating || Boolean(ui.chat?.book)
+  $('send').disabled = waiting || (!ui.chat && !canDirect()) || ui.generating || Boolean(ui.chat?.book || ui.chat?.noticeEdited)
 }
 
 // The row being opened shows that the click was taken; `.active` moves only on commit.
@@ -2266,10 +2313,21 @@ function commitSelection(intent, { card, chats, view = null, info, game }) {
     ui.cardDetails.set(card.id, card)
     mediaUi.setCard(card.id)
     const chosen = ui.cards.find(item => item.id === card.id)
+    const reveal = chosen?.archived ? !ui.archiveOpen : chosen?.group && foldedGroups.has(chosen.group)
     if (chosen?.archived) ui.archiveOpen = true
     else if (chosen?.group && foldedGroups.delete(chosen.group)) saveFolded()
     showCardInfo(card)
-    renderCards()
+    // Don't recreate every avatar and menu just to move the active highlight.
+    // Recent order is drawn once below, after both the list and visit stamp.
+    if (cardSort !== 'recent') {
+      if (reveal || $('card-list').querySelector('.group-current')) renderCards()
+      else {
+        for (const row of $('card-list').children) {
+          row.classList.toggle('active', card.id === DIRECT_CARD ? row.classList.contains('direct-item') : row.dataset.id === card.id)
+        }
+        reflectCardSelection()
+      }
+    }
   }
   if (chats) {
     chatListRequest++
@@ -2283,7 +2341,8 @@ function commitSelection(intent, { card, chats, view = null, info, game }) {
     markOpening(view)
   }
   setChat(view, { select: true })
-  if (view && intent.visit && intent.current()) visitChat(cardId)
+  if (view) overlays?.visit(view.id)
+  if (view && intent.visit && intent.current() && cardId !== DIRECT_CARD) visitChat(cardId)
   else if (chats && cardSort === 'recent') renderCards()
   closeDrawers()
 }
@@ -2802,11 +2861,17 @@ const deleteCard = guard(async card => {
 const renameChat = guard(async chat => {
   const title = prompt(t`对话的新名字`, chat.title)?.trim()
   if (!title || title === chat.title) return
-  const saved = await api(`/api/chats/${chat.id}`, { method: 'PUT', body: { title } })
-  if (ui.chat?.id === chat.id) ui.chat = { ...ui.chat, title: saved.title, updatedAt: saved.updatedAt }
-  renderChat()
-  await refreshChats()
+  await saveChatTitle(chat.id, title)
 })
+
+async function saveChatTitle(id, title) {
+  const saved = await api(`/api/chats/${id}`, { method: 'PUT', body: { title } })
+  if (ui.chat?.id === id) {
+    ui.chat = { ...ui.chat, title: saved.title, updatedAt: saved.updatedAt }
+    renderChat()
+  }
+  await refreshChats()
+}
 
 const deleteChat = guard(async chat => {
   if (!confirm(t`删除对话「${chat.title}」？`)) return
@@ -2851,6 +2916,7 @@ const importFiles = guard(async files => {
   const actions = []
   let failed = false
   let presets = 0
+  let partialPreset
   let reselect = false
   let importedCardId = null
   const beforeImport = navigation.version
@@ -2942,7 +3008,9 @@ const importFiles = guard(async files => {
     // A SillyTavern preset, or one exported from this app (agent-tavern-preset).
     if (kind === 'preset') {
       const preset = await api('/api/presets/import', { method: 'POST', body: { filename: file.name, data } })
-      done.push(t`预设「${preset.name}」${preset.prompts} 条`)
+      const note = presetCompatibilityNote(preset)
+      if (note && partialPreset == null) partialPreset = preset.id
+      done.push(t`预设「${preset.name}」${preset.prompts} 条` + (note ? t`（部分兼容）` : ''))
       presets++
       return
     }
@@ -2990,7 +3058,7 @@ const importFiles = guard(async files => {
   // Several plugins replaced at once: each 撤销 says whose it is.
   const several = new Set(actions.map(one => one.name)).size > 1
   if (said) toast(said, left.length || actions.length ? 15000 : 6000, { log: failed, actions: actions.map(({ text, run, name }) => ({ text: several ? t`${text}（${name}）` : text, run })) })
-  if (presets) presetsUi.open()
+  if (presets) presetsUi.open(partialPreset)
   if (packages.length) await importPackages(packages)
 })
 
@@ -3052,7 +3120,12 @@ function setChat(chat, { select = false } = {}) {
   if (chat && !select && ui.chat?.id !== chat.id) return
   const switched = chat && chat.id !== ui.chat?.id
   // Opened (again): drawn from its latest rounds, not from as far up as it was read last time (plans/66).
-  if (switched) windowFrom.delete(chat.id)
+  if (switched || !chat) {
+    memoryUi.request++
+    $('memory-dialog')?.close()
+  }
+  if (switched || !chat) chatWindow.reset()
+  if (switched && chat.noticeEdited) toast(t`旧版改动过提示页，原对话只读。请先保留原文件再恢复。`)
   ui.chat = chat
   // The plugins from the workshop that wrote into chats (第九次复核 X2), as the chat was opened: kept over later views.
   if (chat?.pluginWriters) takeWriters(chat.pluginWriters, chat.pluginWritersStamp)
@@ -3172,6 +3245,10 @@ function forgetGonePlugins(view) {
   const done = new Set(JSON.parse(localStorage.getItem(GONE_FORGOTTEN) || '[]'))
   const now = gone.filter(one => !done.has(String(one.id)))
   if (!now.length) return
+  for (const one of now) {
+    localStorage.removeItem('cicatavern.overlay.' + one.id)
+    localStorage.removeItem('cicatavern.overlay.prefs.' + one.id)
+  }
   for (const one of now) forgetScriptVariables([`plugin/${one.id}/`, `global/${one.name}/`], (one.keep ?? []).map(name => `global/${name}`))
   localStorage.setItem(GONE_FORGOTTEN, JSON.stringify([...done, ...now.map(one => String(one.id))].slice(-200)))
 }
@@ -3184,18 +3261,54 @@ function globalScriptsChanged(view) {
   forgetGonePlugins(view)
   // A plugin put in or taken out: the line above the input box names it as it is now (针对性复核 G3).
   renderDraftWriters()
+  refreshOverlays()
   scriptEventLists.clear()
   showScriptButtons(ui.chat)
   showPluginPanels(ui.chat)
 }
 
 // 插件 (web/plugins.js): loaded when there is one, or when its window is first opened.
+// Overlay tools have their own bridge: no frameContext, message data or
+// direct access to the host DOM. Navigation follows the normal sidebar path.
+let overlays = null
+const refreshOverlays = guard(async () => {
+  if (!overlays && !pluginsList().some(p => p.pages?.overlay && pluginRunnable(p))) return
+  if (!overlays) {
+    const { initOverlays } = await import('/plugin-overlays.js')
+    overlays = overlays ?? initOverlays({
+      api, el, toast, plugins: pluginsList, avatarThumb,
+      cards: () => ui.cards,
+      current: () => ({ cardId: ui.cardId, chatId: ui.chat?.id ?? null }),
+      pending: () => Boolean(navigation.pending),
+      select: (id, chatId) => id === ui.cardId && chatId
+        ? openChat(chatId) : selectCard(id, { byHand: true, chatId }),
+      async dock(id, label, open, still) {
+        const windows = open ? await scriptWindows() : cardScriptsUi
+        if (open && !still()) return false
+        windows?.setOverlayChip(id, label, open)
+        return Boolean(windows)
+      },
+      screens: {
+        settings: () => openSettings(), presets: () => presetsUi.open(), worldbooks: () => openBookManager(),
+        gallery: () => openGallery(), memory: () => openMemory(), plugins: async () => (await loadPlugins()).open(),
+      },
+      async editCard(id, change) {
+        await api(`/api/cards/${id}/organize`, { method: 'PUT', body: change })
+        await refreshCards()
+      },
+      rename: saveChatTitle,
+    })
+  }
+  overlays.refresh()
+})
+
 let pluginsUi = null
 async function loadPlugins() {
   if (pluginsUi) return pluginsUi
   const module = await import('/plugins.js').catch(() => null)
   if (!module) throw new Error(t`插件要重启后台服务后才能用：关掉所有窗口等一分钟，再从桌面图标打开。`)
   pluginsUi = pluginsUi ?? module.initPlugins({
+    overlayAccess: id => overlays?.permissions(id),
     api, el, toast, guard,
     getPlugins: pluginsList,
     getChat: () => ui.chat,
@@ -3228,14 +3341,7 @@ function emptyFrameContext() {
   }
 }
 
-async function showScriptButtons(chat) {
-  showPluginPanels(chat)
-  if (chat?.presetId) await loadPresetDetail(chat.presetId)
-  if (chat && ui.chat?.id !== chat.id) return
-  const card = chat ? ui.cards.find(item => item.id === chat.cardId) : null
-  const preset = presetPageScripts(chat)
-  const global = globalPageScripts()
-  if (!card?.pageScripts && !preset && !global && !cardScriptsUi) return
+async function scriptWindows() {
   if (!cardScriptsUi) {
     const module = await import('/card-scripts.js').catch(() => null)
     if (!module) return
@@ -3254,6 +3360,19 @@ async function showScriptButtons(chat) {
       logError: (message, stack) => reportError(t`卡的脚本`, { message, stack }),
     })
   }
+  return cardScriptsUi
+}
+
+async function showScriptButtons(chat) {
+  showPluginPanels(chat)
+  if (chat?.presetId) await loadPresetDetail(chat.presetId)
+  if (chat && ui.chat?.id !== chat.id) return
+  const card = chat ? ui.cards.find(item => item.id === chat.cardId) : null
+  const preset = presetPageScripts(chat)
+  const global = globalPageScripts()
+  if (!card?.pageScripts && !preset && !global && !cardScriptsUi) return
+  if (!cardScriptsUi && !(await scriptWindows())) return
+  if (chat && ui.chat?.id !== chat.id) return
   const open = ui.chat && (card?.pageScripts || preset || global) ? ui.chat : null
   // Its scripts switched off or on in the chat: started or stopped (发版前审查 3; pageScripts says what it has, not whether on).
   await cardScriptsUi.show(open, { card: Boolean(card?.pageScripts) && card?.scriptsOff !== true, cardName: card?.name ?? '', preset, global })
@@ -3281,14 +3400,17 @@ async function showChat(id, intent, selection = {}) {
   intent.chatId = id
   await syncBeforeOpen(id)
   if (!intent.current()) return
+  // Once sync has completed, the new card's rule book is independent of
+  // the chat payload. Same-card navigation still reuses the loaded rules.
+  const bookRead = rules.cardId !== intent.cardId ? readRuleBook(intent.cardId) : null
   const { frameInfo, ...view } = await api(`/api/chats/${id}?frameInfo=1`)
   if (!intent.current()) return
-  await prepareSelection(intent, selection, view, frameInfo)
+  await prepareSelection(intent, selection, view, frameInfo, bookRead)
 }
 
-async function prepareSelection(intent, selection, view, frameInfo) {
+async function prepareSelection(intent, selection, view, frameInfo, bookRead = null) {
   const [game, info] = await Promise.all([
-    readRules(view),
+    readRules(view, false, bookRead),
     frameInfo ?? api(`/api/chats/${view.id}/frame-info`).catch(() => null),
     selection.card ? null : loadCardDetail(view.cardId, intent),
     loadPresetDetail(view.presetId, intent),
@@ -3864,9 +3986,10 @@ const openCardRules = guard(async card => {
 const hasGameMarks = chat => chat.path.some(node => node.game || /【(检定|战斗)[|｜]/.test(node.text ?? '')) // i18n-ignore: the marks' own words
 
 // Navigation prepares the rules without replacing the game on screen.
-async function readRules(chat, force = false) {
+const readRuleBook = id => api(`/api/cards/${id}/game`).catch(() => null)
+async function readRules(chat, force = false, bookRead = null) {
   if (!force && rules.cardId === chat.cardId && (rules.play || !hasGameMarks(chat))) return { book: rules.book, play: rules.play }
-  const book = await api(`/api/cards/${chat.cardId}/game`).catch(() => null)
+  const book = await (bookRead ?? readRuleBook(chat.cardId))
   const wanted = (book && book.level !== 'off') || hasGameMarks(chat)
   const play = wanted ? await import('/game-play.js').catch(() => null) : null
   return { book, play }
@@ -3894,7 +4017,7 @@ function installRules(cardId, { book = null, play = null } = {}) {
 }
 
 // ─── 2D 模拟经营 (plans/40) ─────────────────────────────────────────────
-const sim = { cardId: null, book: null, mod: null, board: null }
+const sim = { cardId: null, book: null, mod: null, board: null, preview: null }
 const SIM_QUEUE_KEY = 'cicatavern.simQueue'
 const simRunning = () => Boolean(sim.mod && sim.book && sim.book.level === 'on')
 const hasSimHistory = chat => Boolean(chat?.path?.some(node => node.sim))
@@ -3946,11 +4069,14 @@ function markSimQueueSent(chatId) {
  * What the stored book is read with, the same as the server reads it for a turn (shared/sim/engine.js resolveSimBook):
  * the card (its 角色名册) and its 游戏规则, for the money the two share.
  */
-function simSourcesFor(chat) {
+function simCardFor(chat) {
   const detail = chat ? ui.cardDetails.get(chat.cardId) : null
-  const card = detail?.name ? detail : chat ? ui.cards.find(c => c.id === chat.cardId) ?? null : null
+  return detail?.name ? detail : chat ? ui.cards.find(c => c.id === chat.cardId) ?? null : null
+}
+
+function simSourcesFor(chat, gameOps = null, card = simCardFor(chat)) {
   const ruled = Boolean(chat && rules.cardId === chat.cardId)
-  return { card, gameBook: ruled ? rules.book : null, ...(ruled && rules.book && (rules.play || rules.book.level === 'off') ? { game: simGameFor(chat) } : {}) }
+  return { card, gameBook: ruled ? rules.book : null, ...(ruled && rules.book && (rules.play || rules.book.level === 'off') ? { game: simGameFor(chat, gameOps) } : {}) }
 }
 
 /**
@@ -4072,6 +4198,7 @@ function simTimeOf(preview) {
 
 /** A board that cannot be drawn (a damaged snapshot) is hidden: it never keeps the chat from opening. */
 function refreshSimBoard() {
+  sim.preview?.clear()
   try {
     drawSimBoard()
   } catch (error) {
@@ -4090,6 +4217,7 @@ function drawSimBoard() {
     return
   }
   if (!sim.board) {
+    sim.preview = sim.mod.createBoardPreview()
     sim.board = sim.mod.createSimBoard({
       el, toast,
       page: document.querySelector('.stage'),
@@ -4102,8 +4230,14 @@ function drawSimBoard() {
         if (!chat || !simRunning() || chat.cardId !== sim.cardId) return null
         // The day is closed and sent at once: a closing still in the queue is one being written, or one that did not get through.
         const ops = simQueueOf(chat).filter(op => op.op !== 'open_day')
-        const { book, base, preview, applied, view } = sim.mod.previewSimFor(chat, sim.book, ops, simSourcesFor(chat))
-        return { chat, book, base, preview, applied, view, ops, generating: ui.generating, time: simTimeOf(preview) }
+        const card = simCardFor(chat)
+        const gameBook = rules.cardId === chat.cardId ? rules.book : null
+        const gameOps = gameBook && rulesRunning() ? queueOf(chat) : null
+        const result = sim.preview.read(
+          { chat, rawBook: sim.book, card, gameBook, play: rules.play, ops, gameOps },
+          () => simSourcesFor(chat, gameOps, card),
+        )
+        return { chat, ...result, ops, generating: ui.generating, time: simTimeOf(result.preview) }
       },
       setOps: ops => setSimQueue(ui.chat, ops),
       onOpenDay: () => {
@@ -4868,14 +5002,14 @@ function drawChat() {
   const chat = ui.chat
   renderQueue()
   // A book's chat (读小说) is read, not written in: the box says so.
-  const bookChat = Boolean(chat?.book)
+  const bookChat = Boolean(chat?.book || chat?.noticeEdited)
   $('input').disabled = (!chat && !canDirect()) || ui.generating || bookChat
   $('send').disabled = Boolean(navigation.pending) || (!chat && !canDirect()) || ui.generating || bookChat
   fitPlaceholder()
   $('stop').hidden = !ui.generating
   $('send').hidden = ui.generating
   busyChanged()
-  $('edit-state').disabled = !chat || ui.generating
+  $('edit-state').disabled = !chat || ui.generating || Boolean(chat.noticeEdited)
   const heading = $('chat-title')
   heading.textContent = chat ? chat.title : canDirect() ? t`直连对话` : ui.cardId ? t`点「新对话」开始` : t`选择一张角色卡开始`
   heading.classList.toggle('renamable', Boolean(chat))
@@ -4939,7 +5073,8 @@ function drawChat() {
   const cutAt = job?.after ? chat.path.findIndex(node => node.id === job.after) : -1
   const cut = cutAt >= 0 ? new Set(chat.path.slice(cutAt + 1).map(node => node.id)) : null
   const blank = node => (chat.cardId === DIRECT_CARD && node.id === 'root' && !node.compaction) || node.id === continuing || Boolean(cut?.has(node.id))
-  const nodes = drawMessages(chat, lastAssistant, blank)
+  const range = chatWindow.range(chat)
+  const nodes = drawMessages(chat, lastAssistant, blank, range)
   if (chat.folded > 0) {
     nodes.push(
       el('div', { class: 'folded-note' }, [
@@ -4953,7 +5088,7 @@ function drawChat() {
   const back = reading?.moved || (ui.busy.has(chat.id) && !follow.on) ? rememberPlace() : null
   const drawnAt = perf.start('dom', { messages: nodes.length })
   // Drawn from a later round (a long chat, plans/66): the bar that brings the earlier ones, in place of the 开场页.
-  const from = windowStart(chat)
+  const { from } = range
   const cover = from > 0 ? null : coverFor(chat)
   for (const article of nodes) vnUi.keepOut(article)
   placeChildren(box, [...(from > 0 ? [earlierBar(chat, from)] : cover ? [cover] : []), ...nodes, ...liveNodes(chat)])
@@ -4971,7 +5106,7 @@ function drawChat() {
     settleScroll(() => (reading ? showReplyStart(reading.nodeId) : (box.scrollTop = atCover ? 0 : box.scrollHeight)))
   }
   const historyTiming = perf.start('history')
-  historyUi.refresh()
+  historyUi.refresh(range.omitted)
   historyTiming()
   const vnTiming = perf.start('vn')
   vnUi.render(chat)
@@ -5016,7 +5151,7 @@ function drawingKey(chat, scripts) {
     // anyway. With them here, a chat opened after a reload was drawn whole twice, the second time as they came in.
     document.documentElement.dataset.cardMotion ?? '',
     // What is trusted from the workshop, and the notices said 知道了 to: a held page and its bar follow them.
-    localStorage.getItem('agentTavernTrustedRegex') ?? '', localStorage.getItem(NOTICE_SEEN_KEY) ?? '',
+    regexTrust.all(), [...noticeSeen()], writersKey(), chat.pluginVars ?? [],
     // And the server's marks (loadTrustMarks): a 下架 read in a tab left open draws every message again, the ones whose
     // frames are not made yet included (the reviewer's 第 1 条 on 5233e11).
     trustMarksText,
@@ -5047,7 +5182,7 @@ function drawingPass(chat, scripts = scriptsFor(chat), lastCompaction = chat.pat
 }
 
 /** The articles for `chat.path`: kept ones where nothing they show changed, the rest drawn (renderNode). */
-function drawMessages(chat, lastAssistant, blank) {
+function drawMessages(chat, lastAssistant, blank, range) {
   const timing = perf.start('messages', { messages: chat.path.length })
   const scripts = scriptsFor(chat)
   const key = drawingKey(chat, scripts)
@@ -5060,13 +5195,15 @@ function drawMessages(chat, lastAssistant, blank) {
   const lastCompaction = chat.path.findLastIndex(node => node.compaction)
   const pass = drawingPass(chat, scripts, lastCompaction)
   let reused = 0
-  const from = windowStart(chat)
+  let drawn = 0
   drawing.lazy = true
   try {
     const out = []
     const plotted = plotMarks(chat)
     chat.path.forEach((node, index) => {
-      if (index < from || blank(node)) return
+      if (range.omitted(index) || blank(node)) return
+      if (index === range.tail) out.push(middleBar(chat, range))
+      drawn++
       const mark = plotted.get(node.id)
       if (mark?.before) out.push(mark.before)
       const depth = chat.path.length - 1 - index
@@ -5101,7 +5238,7 @@ function drawMessages(chat, lastAssistant, blank) {
     drawing.chats.delete(chat.id)
     drawing.chats.set(chat.id, { key, messages })
     while (drawing.chats.size > KEPT_DRAWINGS) drawing.chats.delete(drawing.chats.keys().next().value)
-    timing({ reused, drawn: chat.path.length - from })
+    timing({ reused, drawn })
     settleNotices(out)
     return out
   } finally {
@@ -5109,66 +5246,50 @@ function drawMessages(chat, lastAssistant, blank) {
   }
 }
 
-// ─── Only the latest rounds of a long chat (plans/66) ─────────────────────
-// A chat of hundreds of rounds drawn whole took seconds on a phone whenever it was drawn again (a switch that changes how
-// replies look, the settings saved, the card picked again): every message made, and the page's style and layout worked
-// out for all of them. So it is drawn from its last WINDOW_ROUNDS rounds; scrolling up to the top brings MORE_ROUNDS
-// more at a time, and they stay while the chat is open. What is not drawn is still the chat's: 回看历史 lists and
-// searches every round, and going to one draws down to it (ensureShown). Opened again, the chat starts from its latest.
-const WINDOW_ROUNDS = 40
-const MORE_ROUNDS = 20
-const windowFrom = new Map() // chat id → the id of the first message drawn
+// ─── Long chat: the reading range and the latest replies ──────────────
+const chatWindow = transcriptWindow()
 
-/** Where each round begins in `path`: the player's messages. */
-function roundStarts(path) {
-  const starts = []
-  path.forEach((node, index) => { if (node.role === 'user' && node.id !== 'pending-user') starts.push(index) })
-  return starts
-}
-
-/** The index in `chat.path` the transcript is drawn from (0: all of it). Kept once worked out, so new rounds add to it. */
-function windowStart(chat) {
-  const kept = windowFrom.get(chat.id)
-  const at = kept ? chat.path.findIndex(node => node.id === kept) : -1
-  if (at >= 0) return at
-  const starts = roundStarts(chat.path)
-  // A few rounds more are drawn rather than hidden behind a bar of their own.
-  const from = starts.length > WINDOW_ROUNDS + MORE_ROUNDS / 2 ? starts[starts.length - WINDOW_ROUNDS] : 0
-  if (chat.path[from]) windowFrom.set(chat.id, chat.path[from].id)
-  return from
-}
-
-/** Draws from `index` on (the start of the round it is in), keeping the reader where they are. */
-function drawFrom(chat, index) {
-  windowFrom.set(chat.id, chat.path[index].id)
+function expandRounds(where) {
+  if (!ui.chat) return
   const place = rememberPlace()
+  chatWindow.expand(ui.chat, where)
   renderChat()
-  // Not following a reply as it comes: the reader went up.
   follow.on = false
   place()
 }
 
-/** The rounds before those drawn, MORE_ROUNDS of them (or all). */
-function showEarlier({ all = false } = {}) {
-  const chat = ui.chat
-  if (!chat) return
-  const from = windowStart(chat)
-  if (from <= 0) return
-  const before = roundStarts(chat.path).filter(at => at < from)
-  drawFrom(chat, all || before.length <= MORE_ROUNDS * 1.5 ? 0 : before[before.length - MORE_ROUNDS])
+function ensureShown(nodeId) {
+  if (!ui.chat || !chatWindow.reveal(ui.chat, nodeId)) return false
+  renderChat()
+  // History or the memory book will position the selected round.
+  settling++
+  follow.on = false
+  return true
 }
 
-/**
- * A message of the open chat drawn, if it was above the rounds drawn: with a couple of rounds before it, so it is not
- * the first thing under the bar. Says whether it drew (the caller then goes to it).
- */
-function ensureShown(nodeId) {
+function backToLatest() {
   const chat = ui.chat
-  const index = chat ? chat.path.findIndex(node => node.id === nodeId) : -1
-  if (index < 0 || index >= windowStart(chat)) return false
-  const before = roundStarts(chat.path).filter(at => at <= index)
-  drawFrom(chat, before.length > 2 ? before[before.length - 3] : 0)
+  if (!chat) return false
+  const { from, gap } = chatWindow.range(chat)
+  const starts = roundStarts(chat.path)
+  if (gap < 0 && starts.filter(at => at >= from).length <= 50) return false
+  ui.readFrom = null
+  chatWindow.reset()
+  follow.on = true
+  renderChat()
   return true
+}
+
+function middleBar(chat, { gap, tail }) {
+  const count = roundStarts(chat.path).filter(at => at >= gap && at < tail).length
+  const step = count <= MORE_ROUNDS * 1.5 ? count : MORE_ROUNDS
+  const button = (text, where) => el('button', { type: 'button', class: 'btn small ghost', 'data-expand': where, text, onclick: () => expandRounds(where) })
+  return el('div', { class: 'earlier-bar middle-bar' }, [
+    el('span', { class: 'earlier-text', text: t`中间还有 ${count} 轮没显示` }),
+    button(t`接着看 ${step} 轮`, 'next'),
+    step < count ? button(t`往前显示 ${step} 轮`, 'previous') : null,
+    button(t`全部显示`, 'all'),
+  ])
 }
 
 // The bar at the top of a chat drawn from a later round: what is above, a button for more, one for all. Coming near the
@@ -5178,8 +5299,8 @@ function earlierBar(chat, from) {
   if (!earlier.bar) {
     earlier.bar = el('div', { class: 'earlier-bar' }, [
       el('span', { class: 'earlier-text' }),
-      el('button', { type: 'button', class: 'btn small ghost earlier-more', onclick: () => showEarlier() }),
-      el('button', { type: 'button', class: 'btn small ghost', text: t`全部显示`, title: t`很长的对话全部显示会慢一些`, onclick: () => showEarlier({ all: true }) }),
+      el('button', { type: 'button', class: 'btn small ghost earlier-more', onclick: () => expandRounds('earlier') }),
+      el('button', { type: 'button', class: 'btn small ghost', text: t`全部显示`, title: t`很长的对话全部显示会慢一些`, onclick: () => expandRounds('all') }),
     ])
   }
   const rounds = roundStarts(chat.path).filter(at => at < from).length
@@ -5192,7 +5313,7 @@ function watchEarlier() {
   if (typeof IntersectionObserver === 'undefined') return
   earlier.watcher = earlier.watcher ?? new IntersectionObserver(entries => {
     // Only when the reader has gone up: a chat just opened is at its latest words, the bar far above.
-    if (entries.some(entry => entry.isIntersecting) && !follow.on && earlier.bar.isConnected) showEarlier()
+    if (entries.some(entry => entry.isIntersecting) && !follow.on && earlier.bar.isConnected) expandRounds('earlier')
   }, { root: $('transcript'), rootMargin: '600px 0px 0px 0px' })
   earlier.watcher.unobserve(earlier.bar)
   earlier.watcher.observe(earlier.bar)
@@ -5560,6 +5681,14 @@ function followServerTurn(view, tags = view.runningTags) {
 const changes = { cards: false, chats: false, chat: false, activity: false, timer: 0 }
 
 function noteChange(change) {
+  if (change.kind === 'memorySetting') {
+    if (ui.settings?.memory) ui.settings.memory.enabled = change.enabled
+    if (memoryUi.view?.settings) memoryUi.view.settings.enabled = change.enabled
+    if ($('memory-dialog').open) renderMemory()
+    renderMemoryPill()
+    if (ui.chat) noticeFrames({ chatId: ui.chat.id, nodeId: null, revision: null, eventId: `memory-toggle-${Date.now()}-${Number(change.enabled)}`, kind: 'memory' })
+    return
+  }
   // 直连对话's tools: something waits for a yes, or no longer does.
   if (change.kind === 'tools') {
     if (change.id === ui.chat?.id) toolsUi?.then(tools => tools.load()).catch(() => {})
@@ -5618,9 +5747,9 @@ async function applyChanges() {
     const view = await api(`/api/chats/${chat.id}`).catch(() => null)
     if (!view || ui.chat !== chat || ui.busy.has(chat.id)) return
     // The record it brings counts even when the chat itself did not change (第十一次复核 Z4).
-    const writersBefore = JSON.stringify(ui.pluginWriters ?? {})
+    const writersBefore = writersKey()
     if (view.pluginWriters) takeWriters(view.pluginWriters, view.pluginWritersStamp)
-    if (JSON.stringify(ui.pluginWriters ?? {}) !== writersBefore) renderChat()
+    if (writersKey() !== writersBefore) renderChat()
     if (view.updatedAt === chat.updatedAt && !view.running && Boolean(view.tidying) === Boolean(chat.tidying) && view.memoryError === chat.memoryError) return
     // Where the reader is stays put, unless the story went on (a new turn shows at the bottom).
     const back = rememberPlace()
@@ -5895,6 +6024,7 @@ function renderNode(chat, node, isLastAssistant, depth = 0, pass = null, index =
   // 长期记忆: the 记忆簿 entries this round's message brought back (a line of their own, below); the tidy after the latest reply.
   const recalled = !isUser ? chat.path[at - 1]?.recalled : null
   if (latest && chat.tidying) say(t`整理记忆中…`, '', { act: { label: t`停止整理`, onClick: () => cancelTidy() } })
+  else if (latest && chat.memoryFull) say(t`记忆簿已满，这次有 ${chat.memoryFull} 条没记`, '', { warn: true })
   else if (latest && chat.memoryError) say(t`⚠ 整理记忆没成功`, chat.memoryError, { warn: true, act: { label: t`查看`, onClick: () => openMemory() } })
   // 隐藏这一轮: replies after the last compaction (the model reads the ones before only as its archive).
   const hideable = !isUser && whole && at > lastCompaction
@@ -6001,7 +6131,7 @@ function renderNode(chat, node, isLastAssistant, depth = 0, pass = null, index =
             ? t`从剧情存档接着写：「${imported.title || imported.card || t`导入的故事`}」前 ${node.compaction.turns} 轮 → ${fmt(node.compaction.chars)} 字存档，上面是存档里的最后一轮。`
             : node.compaction.kept
               ? t`已压缩上下文：只保留了最近两轮原文，之前的 ${node.compaction.kept} 轮没有写进存档（模型读不下全文）。可以在存档里补写要记住的内容。`
-              : t`已压缩上下文：前 ${node.compaction.turns} 轮 → ${fmt(node.compaction.chars)} 字剧情存档，之后在新的上下文里接着写。` + asksLine(node.compaction.asks),
+              : t`已压缩上下文：前 ${node.compaction.turns} 轮 → ${fmt(node.compaction.chars)} 字剧情存档，之后在新的上下文里接着写。` + asksLine(node.compaction.asks) + (node.compaction.memorySkipped ? t`这个位置后面还有别的分支，这次没写记忆` : ''),
         }),
         el('button', { type: 'button', class: 'btn small', text: node.compaction.editable ? t`查看 / 修改` : t`查看`, onclick: () => openRecap(node) }),
       ])
@@ -6778,11 +6908,11 @@ function sayDraftHeld(held) {
   const names = held.map(writerName).join(t`、`)
   // Trust is offered for one installed plugin only: one gone or not told has nothing to trust (G3).
   const one = held.length === 1 && ui.chat ? pluginHeld(ui.chat, held[0]) : null
-  const trustable = one && !one.unknownWriter && !one.gone && !regexTrust.held(one.print)
-  toast(trustable ? t`输入框里的命令是${names}放进来的，没有执行。是你自己写的话，点输入框上面那行的 ×；信得过它就信任它` : t`输入框里的命令是${names}放进来的，没有执行。是你自己写的话，点输入框上面那行的 ×`, 9000, trustable ? { action: { text: t`信任这个插件`, run: () => {
+  const trustable = one && !one.unknownWriter && !one.gone && !regexTrust.held(one.print, one.key)
+  toast(trustable ? t`输入框里的命令是${names}放进来的，没有执行。是你自己写的话，点输入框上面那行的 ×；信得过它就信任它` : t`输入框里的命令是${names}放进来的，没有执行。是你自己写的话，点输入框上面那行的 ×`, 9000, trustable ? { action: { text: t`信任这个插件`, run: async () => {
     if (!askUnreviewed([one])) return
-    regexTrust.trust(one.key, one.print)
-    if (ui.chat) renderChat()
+    await regexTrust.trust(one.key, one.print)
+    dispatchEvent(new Event('agentTavernTrustChanged'))
   } } } : undefined)
 }
 /** The writers in the box the player has not trusted (pluginHeld): none of a command put there by one of them runs. */
@@ -8126,7 +8256,36 @@ const restoreFolded = guard(async () => {
 // ─── 长期记忆（Beta）: the 记忆簿 (server/memory.mjs) ────────────────────────
 
 const MEMORY_KINDS = () => ({ person: t`人物`, event: t`事件`, thing: t`物品与地点`, promise: t`约定与伏笔` })
-const memoryUi = { view: null, editing: null }
+const memoryUi = { view: null, editing: null, request: 0 }
+
+// A dialog close event is queued: a new open may already be fetching by the
+// time the previous close fires. Check visibility on receipt instead.
+function currentMemory(request, opening = false) {
+  return memoryUi.request === request && ui.chat?.id === memoryUi.chatId && (opening || $('memory-dialog').open)
+}
+
+function memoryFilters() {
+  const search = el('input', { type: 'search', placeholder: t`搜索标题、关键词或正文`, oninput: renderMemory })
+  const kind = el('select', { onchange: renderMemory }, Object.entries({ '': t`全部类别`, ...MEMORY_KINDS() }).map(([value, text]) => el('option', { value, text })))
+  const pin = el('input', { type: 'checkbox', onchange: renderMemory })
+  Object.assign(memoryUi, { search, kind, pin })
+  return el('div', { id: 'memory-filters', class: 'row' }, [search, kind, el('label', { class: 'check-row' }, [pin, t`只看固定`])])
+}
+
+function memoryHistory(view) {
+  const button = (text, op) => el('button', { type: 'button', class: 'btn small ghost', text, disabled: view.folded, onclick: () => {
+    if (op.type !== 'undo' || confirm(t`撤销这次修改？只影响当前分支的记忆簿。`)) saveMemoryEntries(op)
+  } })
+  return el('details', {}, [
+    el('summary', { text: t`最近修改与撤销 · 不再自动记录 ${view.blocked.length} 条` }),
+    ...view.blocked.map(e => el('div', { class: 'row' }, [e.title, button(t`允许再次记录`, { type: 'allow', id: e.id })])),
+    ...view.history.filter(r => r.oversized).map(() => el('p', { text: t`改动太大，无法撤销` })),
+    ...view.history.filter(r => r.available).map(r => el('div', { class: 'row' }, [
+      r.actor === 'sync' ? t`同步冲突` : r.actor !== 'edit' ? t`自动整理` :
+        ({ add: t`新增条目`, delete: t`删除`, pin: t`固定`, unpin: t`取消固定` })[r.action] ?? t`修改`, r.title, button(t`撤销这次修改（${r.count} 条）`, { type: 'undo', opId: r.opId }),
+    ])),
+  ])
+}
 
 /**
  * The topbar's 记忆 pill: how many entries the open chat's book has, and a tidy under way. With 长期记忆 off it is
@@ -8169,8 +8328,13 @@ const switchMemory = guard(async () => {
 
 const openMemory = guard(async () => {
   if (!ui.chat) return
-  memoryUi.view = await api(`/api/chats/${ui.chat.id}/memory`)
-  memoryUi.editing = null
+  const request = ++memoryUi.request
+  memoryUi.chatId = ui.chat.id
+  const view = await api(`/api/chats/${ui.chat.id}/memory`)
+  if (!currentMemory(request, true)) return
+  Object.assign(memoryUi, { view, editing: null, editor: null, busy: false })
+  $('memory-filters')?.remove()
+  $('memory-meta').after(memoryFilters())
   renderMemory()
   if (!$('memory-dialog').open) $('memory-dialog').showModal()
 })
@@ -8181,56 +8345,133 @@ function renderMemory() {
   const view = memoryUi.view
   const by = { compaction: t`压缩时`, tidy: t`边玩边整理`, edit: t`手动`, import: t`导入的存档` }
   const meta = []
-  const on = Boolean(view.settings?.enabled)
+  const on = Boolean(ui.settings?.memory?.enabled ?? view.settings?.enabled)
   $('memory-on').checked = on
   if (!on) meta.push(t`长期记忆没开：勾上面的「打开长期记忆」后，压缩上下文时会记下记忆簿，之后提到时想起来`)
-  meta.push(view.entries.length ? t`共 ${view.entries.length} 条` : t`还没有条目`)
+  if (!view.entries.length) meta.push(t`还没有条目`)
   if (view.turns) meta.push(t`${by[view.by] ?? ''}记到第 ${view.turns} 轮`)
   // 预设的记忆要求 (plans/57): the last note was written by it, or it was set aside.
   if (view.ask) meta.push(view.ask.dropped ? t`预设「${view.ask.presetName}」的记忆要求上次没用上` : t`用了预设「${view.ask.presetName}」的记忆要求`)
   meta.push(view.compactedTurns ? t`最近一次压缩到第 ${view.compactedTurns} 轮：那之前的条目，提到时会想起来` : t`还没压缩过：原文都在上下文里，条目先只记不发`)
+  meta.unshift(`${view.entries.length} / 300`)
+  if (view.folded) meta.unshift(t`请先恢复后面的回合，或接着写一轮再改记忆`)
+  if (view.shortened && view.by !== 'edit') meta.unshift(t`有条目过长，未自动写入，请核对`)
+  if (view.skipped) meta.unshift(t`记忆簿已满，这次有 ${view.skipped} 条没记`)
   $('memory-meta').textContent = meta.join(' · ')
+  $('memory-add').disabled = !!memoryUi.editing || view.folded
   const status = $('memory-status')
   status.hidden = !view.tidying && !view.memoryError
   status.className = `small${view.memoryError && !view.tidying ? ' warn' : ''}`
   status.textContent = view.tidying ? t`正在整理记忆…` : view.memoryError ? t`上次整理没成功：${view.memoryError}` : ''
-  $('memory-tidy').disabled = Boolean(view.tidying) || !on
+  $('memory-tidy').disabled = Boolean(view.tidying) || !on || view.folded || !!memoryUi.editing
   $('memory-model').replaceChildren(...memoryModelOptions(ui.settings?.memory?.tidy?.model ?? view.settings?.tidy?.model ?? 'helper'))
   $('memory-model').disabled = !on
   $('memory-export').disabled = !view.entries.length
   const kinds = MEMORY_KINDS()
   const groups = Object.keys(kinds).map(kind => {
-    const entries = view.entries.filter(entry => entry.kind === kind)
+    const query = memoryUi.search.value.trim().toLowerCase()
+    const entries = view.entries.filter(entry => entry.kind === kind && (entry.id === memoryUi.editing ||
+      ((!memoryUi.kind.value || memoryUi.kind.value === kind) && (!memoryUi.pin.checked || entry.pinned) &&
+        [entry.title, entry.text, ...entry.keys, memoryStorySummary(entry.story), ...(entry.story?.people ?? [])].some(v => v.toLowerCase().includes(query)))))
     const adding = memoryUi.editing === 'new' && kind === 'person' ? [memoryEditor({ id: 'new', kind: 'person', title: '', keys: [], text: '' })] : []
     if (!entries.length && !adding.length) return null
     return el('section', { class: 'memory-group' }, [el('h3', { text: `${kinds[kind]} · ${entries.length}` }), ...adding, ...entries.map(memoryCard)])
   })
-  const empty = !view.entries.length && memoryUi.editing !== 'new' ? el('p', { class: 'muted small', text: t`压缩上下文之后，这里会列出模型记下的人物、事件、物品与地点、约定与伏笔。也可以自己新增。` }) : null
-  $('memory-list').replaceChildren(...[empty, ...groups].filter(Boolean))
+  const empty = !groups.some(Boolean) && view.entries.length ? el('p', { text: t`没有符合条件的记忆` }) : !view.entries.length && memoryUi.editing !== 'new' ? el('p', { class: 'muted small', text: t`压缩上下文之后，这里会列出模型记下的人物、事件、物品与地点、约定与伏笔。也可以自己新增。` }) : null
+  $('memory-list').replaceChildren(...[!memoryUi.editing && memoryHistory(view), empty, ...groups].filter(Boolean))
+}
+
+const storyBasis = () => ({ fact: t`事实`, rumor: t`传闻`, guess: t`推测` })
+const storyState = () => ({ open: t`待办`, done: t`已履行`, cancelled: t`已取消`, past: t`过往` })
+
+function memoryStorySummary(story) {
+  if (!story) return ''
+  const audience = story.knownBy?.length ? t`仅 ${story.knownBy.join(', ')} 知情` : story.knownBy ? t`知情人待核实` : ''
+  return [story.when, storyBasis()[story.basis], storyState()[story.state], audience, story.muted && t`仅留档`].filter(Boolean).join(' · ')
+}
+
+function memoryField(label, control, wide = false) {
+  return el('label', { class: wide ? 'memory-field wide-field' : 'memory-field' }, [label, control])
+}
+
+function memoryStoryEditor(story = {}) {
+  const flag = (label, control) => el('label', { class: 'check-row' }, [control, label])
+  const input = (value = '') => el('input', { value })
+  const select = (options, selected) => el('select', {}, Object.entries({ '': '—', ...options }).map(([value, text]) => el('option', { value, text, selected: value === selected })))
+  const when = input(story.when)
+  const people = input(story.people?.join(', '))
+  const known = input(story.knownBy?.join(', '))
+  const basis = select(storyBasis(), story.basis)
+  const state = select(storyState(), story.state)
+  const muted = el('input', { type: 'checkbox', checked: story.muted })
+  const clear = el('input', { type: 'checkbox', onchange: () => { known.disabled = clear.checked } })
+  const names = box => box.value.split(/[,，、]/).map(x => x.trim()).filter(Boolean)
+  const node = el('details', { class: 'memory-story' }, [
+    el('summary', { text: t`剧情标注` }),
+    el('div', { class: 'memory-story-grid' }, [
+      memoryField(t`剧情时间`, when, true), memoryField(t`依据`, basis), memoryField(t`进度`, state),
+      memoryField(t`涉及人物（用逗号隔开）`, people, true),
+      memoryField(t`仅谁知情（用逗号隔开）`, known, true),
+    ]),
+    el('div', { class: 'memory-story-flags' }, [
+      story.knownBy ? flag(t`解除知情限制`, clear) : null,
+      flag(t`仅留档`, muted),
+    ]),
+    el('p', { class: 'small muted', text: t`限定知情人或仅留档的条目不会自动发给模型。标注不隐藏原文或剧情存档。` }),
+  ])
+  function read() {
+    const data = {}
+    const involved = names(people)
+    const audience = clear.checked ? [] : names(known)
+    if (when.value.trim().length > 40 || involved.length > 12 || audience.length > 12 ||
+        [...involved, ...audience].some(n => n.length > 32) || /[〔〕<>]/.test(when.value + people.value + known.value)) {
+      node.open = true
+      throw new Error(t`时间最多 40 字，人物每栏最多 12 人，每人最多 32 字。请去掉尖括号和六角括号。`)
+    }
+    if (when.value.trim()) data.when = when.value.trim()
+    if (involved.length) data.people = involved
+    if (!clear.checked && (story.knownBy || audience.length)) data.knownBy = audience
+    if (basis.value) data.basis = basis.value
+    if (state.value) data.state = state.value
+    if (muted.checked) data.muted = true
+    return Object.keys(data).length ? data : null
+  }
+  return { node, read }
 }
 
 function memoryCard(entry) {
+  const summary = memoryStorySummary(entry.story)
   if (memoryUi.editing === entry.id) return memoryEditor(entry)
-  const entries = memoryUi.view.entries
-  const small = (text, title, onclick, extra = {}) => el('button', { type: 'button', class: 'btn small ghost', text, title, onclick, ...extra })
+  const small = (text, title, onclick, extra = {}) => el('button', { type: 'button', class: 'btn small ghost', text, title, onclick, disabled: !!memoryUi.editing || memoryUi.view.folded, ...extra })
   return el('article', { class: `memory-entry${entry.pinned ? ' pinned' : ''}` }, [
     el('div', { class: 'memory-head' }, [
       el('strong', { text: entry.title }),
+      !entry.edited && entry.source ? el('span', { class: 'muted small', text: ({ tidy: t`边玩边整理`, compaction: t`压缩时`, import: t`导入的存档` })[entry.source] ?? '' }) : null,
       entry.pinned ? el('span', { class: 'chip', text: t`固定` }) : null,
       entry.edited ? el('span', { class: 'chip quiet', title: t`你改过或新增的条目：之后模型整理时不会覆盖它`, text: t`你改过` }) : null,
       el('span', { class: 'spacer' }),
       entry.from !== undefined ? small(memoryTurns(entry), t`跳到这一轮的原文`, () => jumpToTurn(entry.sourceId), { disabled: !entry.sourceId }) : null,
-      small(entry.pinned ? t`取消固定` : t`固定`, t`固定的条目压缩之后第一轮就带上，不用等提到`, () => saveMemoryEntries(entries.map(e => (e.id === entry.id ? { ...e, pinned: !e.pinned } : e)))),
-      small(t`修改`, '', () => { memoryUi.editing = entry.id; renderMemory() }),
-      small(t`删除`, '', () => { if (confirm(t`删除「${entry.title}」？`)) saveMemoryEntries(entries.filter(e => e.id !== entry.id)) }),
+      el('div', { class: 'memory-actions' }, [
+        small(entry.pinned ? t`取消固定` : t`固定`, t`固定优先想起，仍受字数和知情限制；未手改的内容可随剧情更新`, () => saveMemoryEntries({ type: 'pin', id: entry.id, pinned: !entry.pinned })),
+        small(t`修改`, '', () => editMemory(entry.id)),
+        small(t`删除`, '', () => { if (confirm(t`从当前分支删除「${entry.title}」？同名记忆不再自动记回。原文、剧情存档和其他分支不变。`)) saveMemoryEntries({ type: 'delete', id: entry.id }) }),
+      ]),
     ]),
-    entry.keys.length ? el('div', { class: 'chips' }, entry.keys.map(key => el('span', { class: 'chip quiet', text: key }))) : null,
     // {{user}} and {{char}} as the names; the entry keeps them, so an edit shows what is stored.
     el('p', { class: 'memory-text', text: entry.text.replace(/\{\{user\}\}/gi, ui.chat?.names.user ?? '{{user}}').replace(/\{\{char\}\}/gi, ui.chat?.names.char ?? '{{char}}') }),
+    summary ? el('div', { class: 'memory-label small', text: summary }) : null,
+    entry.keys.length ? el('div', { class: 'chips' }, entry.keys.map(key => el('span', { class: 'chip quiet', text: key }))) : null,
   ])
 }
 
+function editMemory(id) {
+  memoryUi.editing = id
+  renderMemory()
+  memoryUi.editor?.scrollIntoView({ block: 'start' })
+}
+
 function memoryEditor(entry) {
+  if (memoryUi.editor) return memoryUi.editor
   const kinds = MEMORY_KINDS()
   const kind = el('select', {}, Object.entries(kinds).map(([value, label]) => el('option', { value, text: label })))
   kind.value = entry.kind
@@ -8238,29 +8479,80 @@ function memoryEditor(entry) {
   const keys = el('input', { value: entry.keys.join(', '), placeholder: t`关键词，用逗号隔开：人名、别名、称呼、地名、物品名` })
   const text = el('textarea', { rows: '4', maxlength: '600', placeholder: t`具体的事实：发生了什么、说过的话、约定、物品去向…` })
   text.value = entry.text
+  const annotations = memoryStoryEditor(entry.story)
   const save = () => {
-    const changed = { ...entry, kind: kind.value, title: title.value.trim(), keys: keys.value.split(/[,，、;；]/).map(key => key.trim()).filter(Boolean), text: text.value.trim(), edited: true }
-    if (!changed.title || !changed.text) return toast(t`标题和正文都要写`)
-    const entries = memoryUi.view.entries
-    saveMemoryEntries(entry.id === 'new' ? [...entries, { ...changed, id: undefined }] : entries.map(e => (e.id === entry.id ? changed : e)))
+    let story
+    try { story = annotations.read() } catch (error) { return showMemoryFailure(error.message) }
+    const changed = { ...entry, story, kind: kind.value, title: title.value.trim(), keys: keys.value.split(/[,，、;；]/).map(key => key.trim()).filter(Boolean), text: text.value.trim(), edited: true }
+    if (!changed.title || !changed.text) return showMemoryFailure(t`标题和正文都要写`)
+    saveMemoryEntries({ type: entry.id === 'new' ? 'add' : 'edit', id: entry.id, entry: changed })
   }
-  return el('article', { class: 'memory-entry editing' }, [
-    el('div', { class: 'row' }, [kind, title]),
-    keys,
-    text,
+  return memoryUi.editor = el('article', { class: 'memory-entry editing' }, [
+    el('div', { class: 'memory-edit-title' }, [memoryField(t`类型`, kind), memoryField(t`标题`, title)]),
+    memoryField(t`关键词`, keys),
+    memoryField(t`内容`, text),
+    annotations.node,
     el('div', { class: 'row end' }, [
-      el('button', { type: 'button', class: 'btn small ghost', text: t`取消`, onclick: () => { memoryUi.editing = null; renderMemory() } }),
+      el('button', { type: 'button', class: 'btn small ghost', text: t`取消`, onclick: () => { if (!memoryUi.busy) { memoryUi.editor = null; memoryUi.editing = null; renderMemory() } } }),
       el('button', { type: 'button', class: 'btn small primary', text: t`保存`, onclick: save }),
     ]),
   ])
 }
 
-const saveMemoryEntries = guard(async entries => {
-  memoryUi.view = await api(`/api/chats/${ui.chat.id}/memory`, { method: 'PUT', body: { entries } })
-  memoryUi.editing = null
-  ui.chat.memoryEntries = memoryUi.view.entries.length
-  renderMemory()
-  renderMemoryPill()
+function showMemoryFailure(message) {
+  const status = $('memory-status')
+  status.hidden = false
+  status.className = 'small warn'
+  status.textContent = message
+}
+
+// A second reader changed some other item. Re-apply only a single independent
+// edit to a fresh version, never the whole old book or a different story.
+function independentNote(before, after, op) {
+  if (!before.storyRevision || before.storyRevision !== after.storyRevision || before.nodeId !== after.nodeId ||
+      before.baseRevision === after.baseRevision || after.folded) return false
+  if (op.type === 'add') {
+    const key = title => title.replace(/\s+/g, '').toLowerCase()
+    const same = e => key(e.title) === key(op.entry.title)
+    return ![before, after].some(view => view.entries.some(same) || view.blocked.some(same))
+  }
+  if (!['edit', 'pin', 'delete'].includes(op.type)) return false
+  const find = view => view.entries.find(e => e.id === op.id)
+  const old = find(before)
+  return !!old && JSON.stringify(old) === JSON.stringify(find(after))
+}
+
+async function saveNote(chatId, before, op, request) {
+  const path = `/api/chats/${chatId}/memory`
+  const put = ({ nodeId, baseRevision }) => api(path, { method: 'PUT', body: { nodeId, baseRevision, ops: [op] } })
+  try {
+    return await put(before)
+  } catch (error) {
+    if (error.code !== 'memory-conflict' || !currentMemory(request) || !['add', 'edit', 'pin', 'delete'].includes(op.type)) throw error
+    const latest = await api(path).catch(() => null)
+    if (!latest || !currentMemory(request) || !independentNote(before, latest, op)) throw error
+    return put(latest)
+  }
+}
+
+const saveMemoryEntries = guard(async op => {
+  if (memoryUi.busy || ui.chat?.id !== memoryUi.chatId) return
+  const request = ++memoryUi.request
+  memoryUi.busy = true
+  try {
+    const view = await saveNote(memoryUi.chatId, memoryUi.view, op, request)
+    if (!currentMemory(request)) return
+    Object.assign(memoryUi, { view, editing: null, editor: null })
+    if (view.shortened) toast(t`部分内容过长或重复，已精简，请核对`)
+    ui.chat.memoryEntries = view.entries.length
+    ui.chat.memoryFull = view.skipped
+    renderMemory()
+    renderMemoryPill()
+  } catch (error) {
+    if (currentMemory(request)) showMemoryFailure(error.message)
+  } finally {
+    if (currentMemory(request)) memoryUi.busy = false
+  }
 })
 
 /** 记忆簿 → 第 N 轮: the window closes on the player message of that turn. */
@@ -8268,11 +8560,17 @@ function jumpToTurn(nodeId) {
   // Opened from the visual novel's own 记忆: the text it would show is behind the picture.
   if (vnUi.isOn(ui.chat?.cardId)) return toast(t`退出视觉小说模式后才能跳到这一轮的原文`)
   if (nodeId) ensureShown(nodeId)
-  const article = nodeId && $('transcript').querySelector(`[data-id="${nodeId}"]`)
+  const locate = () => nodeId && $('transcript').querySelector(`.msg[data-id="${CSS.escape(nodeId)}"]`)
+  let article = locate()
+  if (article?.classList.contains('fold-away')) {
+    unfold(article)
+    article = locate()
+  }
   if (!article) return toast(t`这一轮不在当前显示的对话里`)
   $('memory-dialog').close()
   // Once the window has given the focus back (that scrolls to where it was), in one go: usually far up the story.
   requestAnimationFrame(() => {
+    if (!article.isConnected) return
     settleScroll(() => $('transcript').scrollTo({ top: Math.max(0, article.offsetTop - 12), behavior: 'instant' }))
     article.classList.remove('found')
     void article.offsetWidth
@@ -8281,27 +8579,44 @@ function jumpToTurn(nodeId) {
 }
 
 const tidyMemoryNow = guard(async () => {
+  if (memoryUi.busy) return
+  const request = ++memoryUi.request
   memoryUi.view = { ...memoryUi.view, tidying: true, memoryError: null }
   renderMemory()
   try {
     const view = await api(`/api/chats/${ui.chat.id}/memory/tidy`, { method: 'POST', body: {} })
+    if (!currentMemory(request) || memoryUi.editing) return
     memoryUi.view = view
-    toast(view.wrote ? t`记忆簿已更新` : t`上次记下之后还没有新的剧情`)
+    toast(view.wrote ? t`记忆簿已更新` : t`本次没有更新记忆，请检查剧情或记忆是否有变化`)
   } finally {
-    memoryUi.view = await api(`/api/chats/${ui.chat.id}/memory`).catch(() => memoryUi.view)
-    ui.chat.memoryEntries = memoryUi.view.entries.length
-    renderMemory()
-    renderMemoryPill()
+    const latest = currentMemory(request) && await api(`/api/chats/${memoryUi.chatId}/memory`).catch(() => null)
+    if (!latest && currentMemory(request)) {
+      memoryUi.view.tidying = false
+      renderMemory()
+    }
+    if (latest && currentMemory(request)) {
+      if (memoryUi.editing) memoryUi.view.tidying = false
+      else memoryUi.view = latest
+      ui.chat.memoryEntries = memoryUi.view.entries.length
+      ui.chat.memoryFull = memoryUi.view.skipped
+      renderMemory()
+      renderMemoryPill()
+    }
   }
 })
 
 const cancelTidy = guard(async () => {
-  await api(`/api/chats/${ui.chat.id}/memory/cancel`, { method: 'POST', body: {} })
+  const id = ui.chat.id
+  await api(`/api/chats/${id}/memory/cancel`, { method: 'POST', body: {} })
+  if (ui.chat?.id !== id) return
   toast(t`已停止整理`)
 })
 
 const exportMemory = guard(async () => {
+  const request = memoryUi.request
   const book = await api(`/api/chats/${ui.chat.id}/memory/worldbook`)
+  if (!currentMemory(request)) return
+  if (Object.values(book.entries).some(e => e.disable) && !confirm(t`导出文件包含限定知情人或仅留档的正文。这些条目在世界书里默认禁用，仍要导出吗？`)) return
   saveFile(`${book.name}.json`, JSON.stringify(book, null, 2), t`已导出记忆簿：可以在世界书里导入，或导入 SillyTavern`)
 })
 
@@ -8749,7 +9064,7 @@ const dropRecap = guard(async () => {
   if (!confirm(t`撤销这次压缩？下一轮会照常接着原来的上下文写。`)) return
   setChat(await api(`/api/chats/${ui.chat.id}/compaction?nodeId=${encodeURIComponent(ui.recapNode)}`, { method: 'DELETE' }))
   $('recap-dialog').close()
-  toast(t`已撤销压缩`)
+  toast(ui.chat.keptMemory ? t`压缩后改过记忆，这次只撤销了剧情存档，记忆保留现在的样子` : t`已撤销压缩`)
 })
 
 // ─── Story archive: export / import (server/chats.mjs exportStory) ──────
@@ -8896,6 +9211,17 @@ function textStoryOnly() {
   } catch {
     return true
   }
+}
+
+/** What a chat's row does, in one menu (its ⋯). */
+function chatMenu(anchor, chat) {
+  const exports = !(document.documentElement.dataset.edition === 'android' && !android?.saveDownload)
+  popMenu(anchor, [
+    exports ? { label: t`导出对话`, onClick: () => chatExportMenu(anchor, chat) } : null,
+    { label: t`重命名`, onClick: () => renameChat(chat) },
+    '-',
+    { label: t`删除对话`, danger: true, onClick: () => deleteChat(chat) },
+  ].filter(Boolean))
 }
 
 function chatExportMenu(anchor, chat) {
@@ -10693,14 +11019,16 @@ function holdPresence() {
     if (change?.type === 'changed') noteChange(change)
     if (change?.type === 'notice') noticeFrames(change.notice)
     if (change?.type === 'sync') {
-      if (change.what === 'paired') syncPaired = true
       noteSync(change)
     }
   }
   // Back after the stream was cut (the server restarted, the phone slept): what changed meanwhile was not heard.
   let opened = false
   presence.onopen = () => {
-    if (opened) noteAllChanged()
+    if (opened) {
+      refreshSyncPeers()
+      noteAllChanged()
+    }
     opened = true
   }
 }
@@ -10833,7 +11161,7 @@ const mediaUi = initMedia({
   onCgs: (cardId, groups, artStyles) => vnHooks.cgsChanged?.(cardId, groups, artStyles),
 })
 
-const historyUi = initHistory({ el, getChat: () => ui.chat, settleScroll, unfold, reveal: ensureShown, drawnFrom: chat => windowStart(chat) })
+const historyUi = initHistory({ el, getChat: () => ui.chat, settleScroll, unfold, reveal: ensureShown, latest: backToLatest })
 const vnUi = initVn({
   api, el, toast, guard, renderStory, perf,
   // One of the cast the chat's variables say is a man, where the card draws them both ways: the stage stands 「江离·男」 for 江离.
@@ -11142,6 +11470,15 @@ const workshopUi = initWorkshop({
     showWorkshopDot()
   },
   saveFile: (name, text, message) => saveFile(name, text, message),
+  // Something being installed or updated while the workshop is closed: how far it is, after its name in the pane.
+  onDownloads: ({ active, words, share }) => {
+    const name = $('workshop-open').querySelector('span')
+    if (active) Object.assign(name.dataset, { task: words, share: share === null ? '…' : `${share}%` })
+    else {
+      delete name.dataset.task
+      delete name.dataset.share
+    }
+  },
   publish: publishUi,
   // 选文件更新 put a new version over a card: its picture is read again, an open 修改角色卡 of the old one shut.
   onReplaced: (type, id) => {
@@ -12156,12 +12493,12 @@ function bind() {
   $('quick-apply').addEventListener('click', applyQuick)
   $('recap-save').addEventListener('click', saveRecap)
   $('memory-book').addEventListener('click', () => openMemory())
-  $('memory-add').addEventListener('click', () => { memoryUi.editing = 'new'; renderMemory() })
+  $('memory-add').addEventListener('click', () => editMemory('new'))
   $('memory-tidy').addEventListener('click', tidyMemoryNow)
   $('memory-on').addEventListener('change', switchMemory)
   $('memory-model').addEventListener('change', switchMemoryModel)
   $('memory-settings').addEventListener('click', guard(async () => {
-    $('memory-dialog').close()
+    // Keep the editor mounted beneath the settings dialog, including an unsaved draft.
     await openSettings()
     settingsMenu.show('memory')
   }))
@@ -12219,6 +12556,7 @@ async function boot() {
   if (status?.edition) document.documentElement.dataset.edition = status.edition
   // data-feature-lan="false" and the like hide what this edition cannot do (style.css).
   ui.features = status?.features ?? {}
+  if (['android', 'ios'].includes(status?.edition)) enableDeviceTrust()
   for (const [key, value] of Object.entries(ui.features)) {
     if (typeof value === 'boolean') document.documentElement.dataset[`feature${key[0].toUpperCase()}${key.slice(1)}`] = String(value)
   }
@@ -12278,6 +12616,7 @@ async function boot() {
   // asked for. With no chat anywhere yet, on the top card of the list as it shows.
   const open = new Set([...ui.cards.filter(card => !card.archived).map(card => card.id), ...(ui.features?.direct ? [DIRECT_CARD] : [])])
   const first = chats.find(chat => open.has(chat.cardId))?.cardId ?? $('card-list').querySelector('li[data-id]')?.dataset.id ?? (ui.cards.length ? ui.cards[0].id : ui.features?.direct ? DIRECT_CARD : null)
+  refreshOverlays()
   if (first && !navigation.version) await selectCard(first, { held: takeHeldOpening() })
   else renderChat()
   sayTurnStopped()
@@ -12287,3 +12626,5 @@ async function boot() {
 }
 
 const booted = boot()
+// An install the app was loaded again over goes on: shown again (this device's own list, no connection).
+booted.then(() => workshopUi.watchDownloads()).catch(() => {})

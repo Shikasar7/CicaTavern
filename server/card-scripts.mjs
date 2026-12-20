@@ -41,6 +41,7 @@ import { cardRaw, rawOfPicture } from './cards.mjs'
 import { applyCommands, applyStateUpdates, readUpdates } from './state.mjs'
 import { bookByName, bookNames, chatBooks, thEntry, withChatChanges, writeChatBook } from './frames.mjs'
 import { injectPrompts, uninjectPrompts } from './injections.mjs'
+import { mergeChange } from './turn-side.mjs'
 import { writerOf } from '../web/shared/regex.js'
 import { applyDeclared, declaredKey } from './macros.mjs'
 import { replaceVariableMacros } from '../web/shared/vars.js'
@@ -1594,7 +1595,8 @@ function createCardScripts(store) {
       const active = box.active
       box.active = null
       if (JSON.stringify(chatVars) !== before.chatVars && JSON.stringify(chatVars).length <= 200_000) chat.frameVars = chatVars
-      if (JSON.stringify(globalVars) !== before.globalVars) await store.updateSettings(() => ({ globalVars })).catch(() => {})
+      // Over those saved now: a page, or another chat's turn, may have saved some since they were read (a script waits on the model).
+      if (JSON.stringify(globalVars) !== before.globalVars) await store.updateSettings(saved => ({ globalVars: mergeChange(settings.globalVars ?? {}, globalVars, saved.globalVars ?? {}) })).catch(() => {})
       for (const by of new Set([...writers, ...globalsBy])) await chats.workshopWriter(store, by, { globals: globalsBy.has(by), prints })
       if (active.prefix) ctx.onPrefix?.()
     }

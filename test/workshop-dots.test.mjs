@@ -157,7 +157,7 @@ for (const [where, size] of [['a computer', { width: 1200, height: 900 }], ['a p
     assert.equal(await b.outside(), '工坊：1 个有更新、关注的作者有新作、有未读通知、有新的等级或成就')
     // Each in sight without scrolling or opening anything, and said in words.
     await b.marksAre({ updates: '1', follow: '1', notices: '1', creator: '1' })
-    const seen = JSON.parse(await b.page.evaluate("JSON.stringify([...document.querySelectorAll('.workshop-dialog .ws-count-dot')].map(mark => { const r = mark.getBoundingClientRect(); const top = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2); return { label: mark.closest('button').getAttribute('aria-label'), shown: r.width >= 14 && r.left >= 0 && r.right <= innerWidth && mark.closest('button').contains(top) } }))"))
+    const seen = JSON.parse(await b.page.evaluate("JSON.stringify([...document.querySelectorAll('.workshop-dialog .ws-count-dot[data-dot]')].map(mark => { const r = mark.getBoundingClientRect(); const top = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2); return { label: mark.closest('button').getAttribute('aria-label'), shown: r.width >= 14 && r.left >= 0 && r.right <= innerWidth && mark.closest('button').contains(top) } }))"))
     assert.deepEqual(seen, [['已安装（1 个有更新）', true], ['关注（1 个新作品）', true], ['我的发布（1 个新的等级或成就）', true], ['通知（1 条未读）', true]].map(([label, shown]) => ({ label, shown })))
     await shoot(b.page, `dots-four-${size.width}`)
 

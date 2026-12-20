@@ -2,10 +2,10 @@
 title: 状态栏有几种、各怎么做
 summary: 应用照变量画的状态栏、卡自己的卡片界面、插件右栏面板各怎么做，怎么选，外观和配色，检查怎么报
 since: 3.0.0
-checked: 3.2.0
+checked: 3.2.1
 help: [mvu-status-bar, mvu-status-panel, card-edit-status-bar, status-bar-tryout, status-bar-skin, status-bar-look-library, status-bar-skin-pictures, status-bar-layout, status-bar-phone, status-bar-effect, status-bar-art, forge-status-bar, forge-status-skin, card-ui-frames, card-check-bricks, plugins-make, status-map-edit]
 sources: [web/shared/status.js, web/shared/status-map.js, web/app.js, web/render.js, web/card-art.js, server/forge/status.mjs, server/forge/check.mjs, server/forge/check-apply.mjs, server/cards.mjs, server/looks.mjs]
-fingerprint: 9e83f8e1cb5d
+fingerprint: 6bf617ca9991
 ---
 
 # 状态栏有几种、各怎么做
@@ -132,6 +132,7 @@ fingerprint: 9e83f8e1cb5d
 ### 在应用里做
 
 - 「修改角色卡 → 状态栏 → 调整样式」：主题或按卡配色、标题、每项的名字和显示方式、分页、去掉或加回某一项、版式、小手机、动效、顶上放立绘或场景图、地图上的图钉，边改边看预览，「保存」（见帮助资料 `#card-edit-status-bar`）。卡还没有状态栏时，先按变量排一个给你改。
+- 地图上点「拆开重叠」只挪压在一起的图钉。「全部重排」按片区重排没锁定的图钉。底图太宽时，自动排列可能放不下地名，可以手动挪图钉或换一张高些的图。见 `#status-map-edit`。
 - 「按意见改」：在「对话修改」里用说的改。
 - 「试数值」：看进度条满了、标签空了是什么样（`#status-bar-tryout`）。
 - 「创作角色卡 → 状态栏与门面」：方案里每个变量直接带显示方式和范围（`#forge-status-bar`）。
@@ -166,6 +167,8 @@ fingerprint: 9e83f8e1cb5d
 ## 插件的右栏面板
 
 插件文件里写 `pages.panel`（标题最多 30 字，整页 HTML 最多 2000000 字）。面板在右栏「状态」下面，有对话开着、插件开着时才出现，右栏窄的时候只有约 240 px 宽。读写卡的数值和卡片界面一样（`getVariables`、`Mvu`）。做法见 [../tutorial/05-插件.md](../tutorial/05-插件.md)，字段见 [../spec/plugin.md](../spec/plugin.md)。每张卡的数值叫法不同，插件要让玩家填名字，或者只读 `getVariables` 给的、自己判断。
+
+手机应用从 3.2.1 起会在本机记住对同一份工坊插件文件的信任选择。回到前台看到安全记录还没读到的提示时，先等应用重新读取，再检查面板。插件文件换过后需要重新确认。
 
 ## 外观和配色
 
@@ -220,7 +223,7 @@ fingerprint: 9e83f8e1cb5d
 
 ## 常见错误
 
-- **状态栏的路径和初始变量差一个字**：`好感` 对 `好感度`。那一项不画。路径照初始变量抄，导进应用跑一次「检查这张卡」（工具包查不出来）。
+- **状态栏的路径和初始变量差一个字**：`好感` 对 `好感度`。那一项不画。路径照初始变量抄，导进应用跑一次「检查这张卡」，或看工具包的 `card-check-warn` 提示。
 - **只写了一个 `page`**：分页要至少两个不同的页名，只有一个时等于没分页。
 - **`meter` 不写范围、值又不在 0 到 100**：金钱 5000 的进度条永远是满的。没范围的数用 `number`，或者写对 `min`、`max`。
 - **手写 `status_bar` 就以为 SillyTavern 那边也有**：手写的没有 `cicatavern-status-bar` 正则。要两边都有，`card.json` 里先不写 `status_bar`，导进 CicaTavern 后在「修改角色卡 → 状态栏」里排（卡原来没有 `status_bar` 时才会写那两条正则，已经有的再改也不补），或者自己写一条占位符式的正则。

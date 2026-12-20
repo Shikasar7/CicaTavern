@@ -142,6 +142,8 @@ export function turnHooks(hooks, base, { onNote = () => {} } = {}) {
       return attempt
     },
     has: name => hooks.has(name),
+    /** The turn is over: its sandboxes let go of (transport.mjs forTurn's release). */
+    release: () => hooks.release?.(),
     /**
      * A request through beforeRequest: { request (what goes to generateApi), replace (rules for the reply, or null),
      * options ({ stream?, thinkingOff?, effort? }) }.

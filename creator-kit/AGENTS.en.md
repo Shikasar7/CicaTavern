@@ -103,7 +103,8 @@ Only what the templates use; every number is taken from the app's code. **For a 
 
 **Plugin (JSON)**:
 
-- `{ "format": "cicatavern-plugin", "version": 1, "name", "about", "scripts": [...], "pages": { "panel": { "title", "html" }, "settings": { "title", "html" } } }`. At least one script or one page.
+- `{ "format": "cicatavern-plugin", "version": 1, "name", "about", "scripts": [...], "pages": { "panel": { "title", "html" }, "settings": { "title", "html" }, "overlay": { "title", "html" } } }`. At least one script or one page.
+- Set `requires.app` to 3.2.1 or later for `pages.overlay`. This host-managed page has no network, message bodies or regular frame APIs. Use the [isolated overlay API](api/cicatavern.md#overlay); reading lists, switching, invoking app UI and organizing cards or chats require separate permission.
 - Optional `"release": { "id": "item-slug", "version": "0.2.0", "changes": "what changed" }`: the app uses it to recognize an installed older version and to fill in the update page. `id` is the item slug the author publishes under (without the author handle; ask the author, do not invent one). After each change raise `version` and say in `changes` what is new (at most 600 characters). The outer `version` is the format's and stays 1.
 - Each script: `{ "type": "script", "id", "name", "enabled": true, "content": "code", "info", "button": { "enabled": true, "buttons": [{ "name": "button name", "visible": true }] }, "data": {} }`. Buttons go in `button.buttons`; the code hears one with `eventOn(getButtonEvent('button name'), fn)`.
 - Limits: name 40 characters, `about` 1000, at most 20 scripts (8,000,000 characters of code in all), each page 2,000,000 characters, page title 30. A plugin with a panel or settings page over 500,000 characters, or more than 10 scripts, does not install whole on 3.1.0 and earlier.

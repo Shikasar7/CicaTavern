@@ -1,4 +1,4 @@
-<!-- 由 scripts/creator-kit.mjs build 按 CicaTavern 3.2.0 的代码生成（server/workshop/fields.mjs、checks.mjs），不要手改：改应用代码再生成。 -->
+<!-- 由 scripts/creator-kit.mjs build 按 CicaTavern 3.2.1 的代码生成（server/workshop/fields.mjs、checks.mjs），不要手改：改应用代码再生成。 -->
 
 # 投稿时填的信息（item）
 
@@ -40,5 +40,5 @@
 
 ## 要注意
 
-- 缩略图和预览图：每张最大 2 MB，最多 6 张预览图，一律不能有裸露。
+- 缩略图和预览图：每张最大 2 MB，最多 12 张预览图，一律不能有裸露。
 - 种类：card、preset、style、worldbook、regex、mod、palette、theme、look、genre、plugin。

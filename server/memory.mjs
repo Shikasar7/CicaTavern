@@ -10,14 +10,16 @@ import { replaceMacros } from './prompt.mjs'
 import { assembleTask } from './task-asks.mjs'
 import { newId } from './store.mjs'
 import { withoutHidden } from './recap.mjs'
-import { MEMORY_DEFAULTS } from './context.mjs'
+import { cleanStory, hasUnparsedAudience, mergeModelStory, parseStoryLine, storyLabel, storyVisible, STORY_HINT } from './memory-story.mjs'
+import { MAX_ENTRIES, stampMemory } from './memory-snapshot.mjs'
+import { KIND_LABELS } from './memory-recall.mjs'
+export { KIND_LABELS, RECALL_MAX, bigrams, recallKey, recallEntries, memoryText } from './memory-recall.mjs'
 
 // settings.memory is cleaned where the settings are (context.mjs cleanMemory, which the launcher's store loads).
 export { cleanMemory, MEMORY_DEFAULTS } from './context.mjs'
 
 export const KINDS = ['person', 'event', 'thing', 'promise']
 /** The four kinds as the model writes and the page shows them. */
-export const KIND_LABELS = Object.freeze({ person: '人物', event: '事件', thing: '物品与地点', promise: '约定与伏笔' })
 const KIND_WORDS = [
   [/^(人物|角色|人)$/, 'person'],
   [/^(事件|经历|经过|事)$/, 'event'],
@@ -27,19 +29,17 @@ const KIND_WORDS = [
 const REMOVE_WORD = /^(删除|删去|移除|作废)$/
 
 // A book of this many entries at most (a few hundred is tens of KB on each snapshot).
-export const MAX_ENTRIES = 300
+export { MAX_ENTRIES }
 const TITLE_MAX = 40
 const TEXT_MAX = 600
 const KEYS_MAX = 12
-// Entries one turn recalls at most, besides the characters of settings.memory.budget.
-export const RECALL_MAX = 8
 // One tidy reads this many turns at most: the first on a long story its latest ones; one behind (tidies that failed,
 // 边玩边整理 off for a while) the oldest it has not read, and the next ones go on from there until it is caught up.
 export const TIDY_FIRST_MAX = 30
 
 const isObject = value => value !== null && typeof value === 'object' && !Array.isArray(value)
 
-const titleKey = title => String(title ?? '').replace(/\s+/g, '').toLowerCase()
+export const titleKey = title => String(title ?? '').replace(/\s+/g, '').toLowerCase()
 const splitKeys = text =>
   String(text ?? '')
     .split(/[,，、;；/]/)
@@ -47,13 +47,16 @@ const splitKeys = text =>
     .filter(key => key && key.length <= 30)
 
 /** An entry as the book keeps it, or null when it has no title or text. */
-export function cleanEntry(raw, { keepId = true } = {}) {
+export function cleanEntry(raw, { keepId = true, archive = false } = {}) {
   if (!isObject(raw)) return null
-  const title = String(raw.title ?? '').trim().slice(0, TITLE_MAX)
-  const text = String(raw.text ?? '').trim().slice(0, TEXT_MAX)
+  const cut = (text, max) => archive ? text : text.slice(0, max).replace(/[\uD800-\uDBFF]$/, '')
+  const title = cut(String(raw.title ?? '').trim(), TITLE_MAX)
+  const text = cut(String(raw.text ?? '').trim(), TEXT_MAX)
   if (!title || !text) return null
-  const keys = [...new Set((Array.isArray(raw.keys) ? raw.keys.map(String) : splitKeys(raw.keys)).map(key => key.trim()).filter(key => key && titleKey(key) !== titleKey(title)))].slice(0, KEYS_MAX)
+  const keys = [...new Set((Array.isArray(raw.keys) ? raw.keys.map(String) : splitKeys(raw.keys)).map(key => cut(key.trim(), 100)).filter(key => key && titleKey(key) !== titleKey(title)))].slice(0, KEYS_MAX)
   const entry = { id: keepId && typeof raw.id === 'string' && /^[\w-]{1,64}$/.test(raw.id) ? raw.id : newId(), kind: KINDS.includes(raw.kind) ? raw.kind : 'event', title, keys, text }
+  const story = cleanStory(raw.story)
+  if (story) entry.story = story
   const turn = value => (Number.isInteger(value) && value >= 0 ? value : undefined)
   if (turn(raw.from) !== undefined) entry.from = raw.from
   if (turn(raw.to) !== undefined) entry.to = Math.max(raw.to, entry.from ?? 0)
@@ -82,7 +85,13 @@ export function parseEntries(reply) {
   const removed = []
   let current = null
   const finish = () => {
-    if (current?.title && current.lines.length) entries.push({ kind: current.kind, title: current.title, keys: current.keys, text: current.lines.join('\n') })
+    if (current?.title && current.lines.length) {
+      const { kind, title, keys, lines } = current
+      const parsed = parseStoryLine(lines[0])
+      const story = parsed ?? (hasUnparsedAudience(lines[0]) ? { knownBy: [] } : undefined)
+      if (parsed) lines.shift()
+      if (lines.length) entries.push({ kind, title, keys, text: lines.join('\n'), ...(story ? { story } : {}) })
+    }
     current = null
   }
   for (const raw of text.split(/\r?\n/)) {
@@ -96,7 +105,7 @@ export function parseEntries(reply) {
       finish()
       const [title = '', keys = ''] = header[2].replace(/\*+$/, '').split(/\s*[|｜]\s*/)
       const cleanTitle = title.replace(/^\**|\**$/g, '').trim()
-      if (kind) current = { kind, title: cleanTitle.slice(0, TITLE_MAX), keys: splitKeys(keys), lines: [] }
+      if (kind) current = { kind, title: cleanTitle.slice(0, TITLE_MAX).replace(/[\uD800-\uDBFF]$/, ''), keys: splitKeys(keys), lines: [] }
       else if (cleanTitle) removed.push(cleanTitle)
       continue
     }
@@ -111,25 +120,39 @@ export function parseEntries(reply) {
  * pinned kept), a new title is added, a removed one goes. Entries the player wrote or changed
  * (`edited`) stay as they are. `locate` gives each changed entry its source turns.
  */
-export function mergeEntries(entries, notes, { locate = () => ({}) } = {}) {
+export function mergeEntries(entries, notes, { locate = () => ({}), blocked = [], stats = {} } = {}) {
   if (!notes) return entries
   const gone = new Set((notes.removed ?? []).map(titleKey))
-  const book = entries.filter(entry => entry.edited || !gone.has(titleKey(entry.title)))
+  const protectedEntry = entry => !storyVisible(entry.story) || entry.edited || entry.pinned || entry.source === 'plugin'
+  const unique = key => entries.filter(e => titleKey(e.title) === key).length === 1
+  const book = entries.filter(entry => protectedEntry(entry) || !gone.has(titleKey(entry.title)) || !unique(titleKey(entry.title)))
   for (const note of notes.entries ?? []) {
     const fresh = cleanEntry({ ...note, from: undefined, to: undefined }, { keepId: false })
     if (!fresh) continue
-    const at = book.findIndex(entry => titleKey(entry.title) === titleKey(fresh.title))
-    if (at >= 0 && book[at].edited) continue
+    const key = titleKey(fresh.title)
+    const matches = book.filter(e => titleKey(e.title) === key)
+    if (blocked.some(e => titleKey(e.title) === key) || matches.length > 1 ||
+        matches.some(e => e.edited || e.source === 'plugin' || e.kind !== fresh.kind)) continue
+    const at = book.indexOf(matches[0])
+    if (at < 0 && book.length >= MAX_ENTRIES) {
+      stats.skipped = (stats.skipped ?? 0) + 1
+      continue
+    }
     const merged = at >= 0 ? { ...book[at], kind: fresh.kind, keys: fresh.keys, text: fresh.text } : fresh
+    const story = mergeModelStory(book[at]?.story, fresh.story)
+    if (story) merged.story = story
+    else delete merged.story
     const found = locate(merged)
     if (found.from !== undefined) Object.assign(merged, { from: found.from, to: found.to })
+    // Include the revision metadata that the host will stamp, not just plain text.
+    const stamped = stampMemory({ ...merged, source: 'compaction' }, [book[at]], fresh.id, new Date().toISOString())
+    if (Buffer.byteLength(JSON.stringify(stamped)) > 4096 || fresh.text !== String(note.text ?? '').trim()) {
+      stats.shortened = true
+      continue
+    }
+    if (at >= 0 && JSON.stringify(merged) === JSON.stringify(book[at])) continue
     if (at >= 0) book[at] = merged
     else book.push(merged)
-  }
-  // Too many: the oldest notes the player has not pinned or written go first.
-  while (book.length > MAX_ENTRIES) {
-    const drop = book.findIndex(entry => !entry.pinned && !entry.edited)
-    book.splice(drop < 0 ? 0 : drop, 1)
   }
   return book
 }
@@ -186,99 +209,13 @@ export function placeEntries(turns, range) {
   }
 }
 
-/**
- * The snapshot in force on `path`: the latest written on it (a compaction point's or a reply's),
- * with `nodeId` where it is kept, or null.
- */
-export function memoryOf(path) {
-  for (let i = path.length - 1; i >= 0; i--) {
-    const node = path[i]
-    const own = node.memory
-    const compacted = node.compaction?.memory
-    const snapshot = own && compacted ? (String(own.at) > String(compacted.at) ? own : compacted) : own ?? compacted
-    if (snapshot) return { ...snapshot, nodeId: node.id, onCompaction: snapshot === compacted }
-  }
-  return null
-}
+export { memoryOf } from './memory-snapshot.mjs'
 
 /** A snapshot as nodes keep it. */
 export function snapshotOf(entries, { turns, model = null, by }) {
   return { entries, turns, at: new Date().toISOString(), model, by }
 }
 
-// Pairs of characters too common to say what a text is about.
-const COMMON = new Set(
-  '的是 一个 我们 你们 他们 她们 自己 什么 没有 这个 那个 这样 那样 已经 还是 就是 不是 可以 知道 时候 现在 然后 因为 所以 但是 如果 一下 一样 一起 起来 出来 过来 回来 下来 这里 那里 怎么 为什么 不会 不要 一点 有点 觉得 看着 说道 轻轻 微微 似乎 仿佛 只是 还有 一边 声音 目光 眼睛 东西 事情'.split(/\s+/),
-)
-const HAN = /[㐀-鿿]/
-
-/** The distinct pairs of Chinese characters in `text`, the common ones left out. */
-export function bigrams(text) {
-  const pairs = new Set()
-  const chars = [...String(text ?? '')]
-  for (let i = 0; i < chars.length - 1; i++) {
-    if (!HAN.test(chars[i]) || !HAN.test(chars[i + 1])) continue
-    const pair = chars[i] + chars[i + 1]
-    if (!COMMON.has(pair)) pairs.add(pair)
-  }
-  return pairs
-}
-
-/**
- * What this turn recalls from `snapshot`: entries from turns up to `compactedTurns` (the ones
- * before that are out of the model's context), not recalled since that compaction (`recalled`,
- * ids). Pinned entries first; then those whose title or keys `scanText` names (the more the
- * earlier, then the newer); then, among the rest, those sharing at least three uncommon pairs of
- * characters with `focusText` (the input and the reply before it). Within `budget` characters and
- * RECALL_MAX entries, one kind at most half the budget while others are waiting.
- */
-export function recallEntries(snapshot, { compactedTurns, recalled = new Set(), scanText = '', focusText = '', budget = MEMORY_DEFAULTS.budget }) {
-  if (!snapshot?.entries?.length || !(compactedTurns > 0)) return []
-  const pool = snapshot.entries.filter(entry => (entry.from ?? 0) <= compactedTurns && !recalled.has(entry.id))
-  if (!pool.length) return []
-  const scan = String(scanText).toLowerCase()
-  // How many entries hold a pair: a pair most of the book shares says nothing about one of them.
-  const pairsOf = new Map(pool.map(entry => [entry, bigrams(`${entry.title} ${(entry.keys ?? []).join(' ')} ${entry.text}`)]))
-  const spread = new Map()
-  for (const pairs of pairsOf.values()) for (const pair of pairs) spread.set(pair, (spread.get(pair) ?? 0) + 1)
-  const rare = Math.max(1, Math.floor(pool.length * 0.2))
-  const focus = bigrams(focusText)
-  const scored = pool.map(entry => {
-    const hits = keysOf(entry).filter(key => scan.includes(key)).length
-    const shared = hits ? 0 : [...pairsOf.get(entry)].filter(pair => focus.has(pair) && spread.get(pair) <= rare).length
-    return { entry, hits, shared }
-  })
-  const ordered = [
-    ...scored.filter(item => item.entry.pinned),
-    ...scored.filter(item => !item.entry.pinned && item.hits > 0).sort((a, b) => b.hits - a.hits || (b.entry.to ?? 0) - (a.entry.to ?? 0)),
-    ...scored.filter(item => !item.entry.pinned && !item.hits && item.shared >= 3).sort((a, b) => b.shared - a.shared),
-  ]
-  const kinds = new Set(ordered.map(item => item.entry.kind))
-  const half = Math.floor(budget / 2)
-  const picked = []
-  const perKind = {}
-  let used = 0
-  for (const { entry } of ordered) {
-    const size = entry.title.length + entry.text.length + 8
-    if (picked.length >= RECALL_MAX || used + size > budget) continue
-    if (!entry.pinned && kinds.size > 1 && (perKind[entry.kind] ?? 0) + size > half) continue
-    picked.push(entry)
-    used += size
-    perKind[entry.kind] = (perKind[entry.kind] ?? 0) + size
-  }
-  return picked
-}
-
-/** The <往事> block body: the recalled entries as the turn's message carries them. */
-export function memoryText(entries) {
-  if (!entries.length) return ''
-  return [
-    '以下是更早剧情里和这一轮有关的记忆（那部分对话已经收起，模型看不到原文）。用来保持前后一致，不要复述，也不要提到这份记录。',
-    ...entries.map(entry => `【${KIND_LABELS[entry.kind]}｜${entry.title}】${entry.text}`),
-  ].join('\n')
-}
-
-/** Entries the player messages since the last compaction on `path` recalled (their ids). */
 export function recalledSince(path) {
   const ids = new Set()
   const start = path.findLastIndex(node => node.compaction) + 1
@@ -295,17 +232,19 @@ const FORMAT = `格式：每条第一行是「[类别] 标题 | 关键词」，�
 - 类别只用这四种：人物、事件、物品与地点、约定与伏笔。
 - 标题简短，一件事一个标题。关键词写这件事以后在对话里会怎么被提到：人名、别名、称呼、地名、物品名，用逗号隔开。
 - 正文写具体的事实：发生了什么、说过的原话、约定、物品的来历和去向、地点的样子，一两句到一小段，不超过 150 字。
-- 不要记变量和数值（好感度、金钱、物品数量这些另有记录），不要记文风，不要评论。`
+- 不要记变量和数值（好感度、金钱、物品数量这些另有记录），不要记文风，不要评论。
+${STORY_HINT}`
 
 /** The existing book for the model: titles, with the people's entries in full (they are rewritten as they change). */
 function existingNote(entries) {
+  entries = entries.filter(entry => storyVisible(entry.story))
   if (!entries.length) return '记忆簿现在是空的。'
   const people = entries.filter(entry => entry.kind === 'person')
   const others = entries.filter(entry => entry.kind !== 'person')
   return [
     '记忆簿里已经有这些条目（同一件事沿用原标题，写出来就整条替换；没有变化的不用再写；已经不成立的写一行「[删除] 标题」）：',
-    ...people.map(entry => `[人物] ${entry.title} | ${(entry.keys ?? []).join(', ')}\n${entry.text}`),
-    others.length ? `其他条目的标题：${others.map(entry => `[${KIND_LABELS[entry.kind]}] ${entry.title}`).join('；')}` : '',
+    ...people.map(entry => `[人物] ${entry.title} | ${(entry.keys ?? []).join(', ')}\n${storyLabel(entry.story)}${entry.text}`),
+    others.length ? `其他条目的标题：${others.map(entry => `${storyLabel(entry.story)}[${KIND_LABELS[entry.kind]}] ${entry.title}`).join('；')}` : '',
   ]
     .filter(Boolean)
     .join('\n')
@@ -387,10 +326,10 @@ export function memoryWorldFile(entries, name) {
           key: [entry.title, ...(entry.keys ?? [])],
           keysecondary: [],
           comment: `${KIND_LABELS[entry.kind]}｜${entry.title}`,
-          content: entry.text,
-          constant: entry.pinned === true,
+          content: storyLabel(entry.story) + entry.text,
+          constant: storyVisible(entry.story) && entry.pinned === true,
           selective: true,
-          disable: false,
+          disable: !storyVisible(entry.story),
           order: 100,
           position: 0,
         },

@@ -34,7 +34,7 @@ async function appWithChat(t, rounds) {
   const rows = [{ user_name: '小舟', character_name: '沈念念', create_date: '2026-08-04@04h35m41s', chat_metadata: {} }, row('雪下了一整夜。', false)]
   for (let n = 1; n <= rounds; n++) rows.push(row(`第${n}句话。`, true), row(`第${n}条回复。`, false))
   const chat = await call('/api/chats/import-sillytavern', { method: 'POST', body: { cardId: card.id, filename: '雪夜.jsonl', text: rows.map(one => JSON.stringify(one)).join('\n') } })
-  return { root, call, card, chat }
+  return { root, call, card, chat, app }
 }
 
 // The round of the first message at the top of the transcript, and how far it is from the top.
@@ -94,6 +94,63 @@ test('a long chat opens on its latest 40 rounds; going up brings 20 more in plac
   await page.until(`${shown} <= 2`)
   await page.clickWhen(`[...document.querySelectorAll('li')].find(li => li.textContent.includes('雪夜'))`)
   await page.until(`${shown} === 80`)
+})
+
+test('jumping into 500 rounds keeps the live tail and search, expands in either direction and collapses on return', { skip: !browserPath(), timeout: 120000 }, async t => {
+  const { root, app, chat } = await appWithChat(t, 500)
+  const saved = await app.store.getChat(chat.id)
+  const last = Object.values(saved.nodes).find(n => n.text === '第500条回复。')
+  last.memory = { turns: 500, by: 'tidy', at: new Date().toISOString(), entries: [
+    { id: 'early', kind: 'event', title: '起点', text: '首轮', keys: [], from: 1, to: 1 },
+  ] }
+  await app.store.saveChat(saved)
+  const page = await openPage(`${root}/?mute`, { width: 390, height: 844 })
+  t.after(() => page.close())
+  await page.resize(390, 844)
+  await page.clickWhen(`[...document.querySelectorAll('li')].find(li => li.textContent.includes('雪夜'))`)
+  await page.until(`!document.querySelector('#send').disabled && ${shown} === 80`)
+  await page.click('#memory-book')
+  await page.click('#memory-list button[title*=跳到]')
+  await page.until(`document.querySelector('.middle-bar') && document.querySelector('.msg.found')?.textContent.includes('第1句话')`, 8000)
+  assert.equal(await page.evaluate(shown), 121)
+  assert.deepEqual((await page.evaluate(tags)).slice(19, 22), ['第 20 轮', '第 461 轮', '第 462 轮'])
+  assert.ok(await page.evaluate("document.querySelector('.middle-bar').scrollWidth <= document.querySelector('.middle-bar').clientWidth"))
+  // After the browser has replaced estimated message heights the indicator
+  // must follow the actual reading line, even with no further scroll event.
+  await page.evaluate(`(() => {
+    document.getElementById('transcript').dispatchEvent(new WheelEvent('wheel', { deltaY: 500 }))
+    document.querySelector('.middle-bar').scrollIntoView({ block: 'center', behavior: 'instant' })
+  })()`)
+  await page.until(`(() => {
+    const box = document.getElementById('transcript')
+    const line = box.getBoundingClientRect().top + box.clientHeight * 0.33
+    const label = [...box.querySelectorAll('.round-tag')].filter(n => n.closest('.msg').getBoundingClientRect().top <= line).at(-1)
+    return label?.textContent === '第 20 轮' && document.getElementById('where-round').textContent === label.textContent
+  })()`, 8000)
+  await page.click('.middle-bar button[data-expand=next]')
+  assert.equal(await page.evaluate(shown), 161)
+  await page.click('.middle-bar button[data-expand=previous]')
+  assert.deepEqual((await page.evaluate(tags)).slice(39, 41), ['第 40 轮', '第 441 轮'])
+  await page.click('#history-open')
+  await page.until("!document.querySelector('#history').hidden")
+  assert.equal(await page.evaluate("document.querySelector('#history-count').textContent"), '共 500 轮')
+  await page.evaluate(`(() => {
+    const q = document.querySelector('#history-query')
+    q.value = '第210句话'
+    q.dispatchEvent(new Event('input', { bubbles: true }))
+    q.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+  })()`)
+  await page.until(`[...document.querySelectorAll('.msg.found')].some(node => node.textContent.includes('第210句话'))`, 9000)
+  assert.ok(await page.evaluate(shown) <= 200, 'jumps must not draw every intervening response')
+  assert.ok((await page.evaluate(tags)).includes('第 500 轮'))
+  assert.ok(!(await page.evaluate(tags)).includes('第 1 轮'), 'a distant jump replaces the earlier reading window')
+  await page.click('#where-latest')
+  await page.until(`${shown} === 80 && !document.querySelector('.middle-bar')`, 8000)
+  assert.equal((await page.evaluate(tags))[0], '第 461 轮')
+  await page.click('#memory-book')
+  await page.click('#memory-list button[title*=跳到]')
+  await page.click('.middle-bar button[data-expand=all]')
+  await page.until(`${shown} === 1001 && !document.querySelector('.middle-bar')`, 8000)
 })
 
 test('a chat of 50 rounds or fewer is drawn whole (in a browser)', { skip: !browserPath() && 'no Chrome or Edge here', timeout: 120000 }, async t => {

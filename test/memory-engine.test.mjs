@@ -9,7 +9,7 @@ import path from 'node:path'
 import { normalizeCard } from '../server/cards.mjs'
 import { activePath, chatView, createChat, exportStory, importStory, memoryView, saveMemory } from '../server/chats.mjs'
 import { createEngine } from '../server/engine.mjs'
-import { memoryOf } from '../server/memory.mjs'
+import { memoryOf, cleanEntry, memoryWorldFile, memoryRequest, mergeEntries, parseEntries, recallEntries } from '../server/memory.mjs'
 import { normalizeProvider } from '../server/providers.mjs'
 import { createStore } from '../server/store.mjs'
 
@@ -98,6 +98,23 @@ test('a compaction writes the book; a later turn that talks of it recalls it onc
   await turn('怀表停了')
   assert.ok(!lastText(fake.requests.at(-1)).includes('<往事>'), 'still in the context: not again')
   assert.equal(first.nodes.length > 0, true)
+})
+
+test('rewriting an old archive promotes in-place player edits, even if automatic notes are now off', async t => {
+  const { store, engine, chat, turn } = await setup(t, { answer: compactionAnswer() })
+  await turn('去邮局')
+  await turn('收下怀表')
+  await engine.compactChat(chat.id)
+  const saved = await store.getChat(chat.id)
+  const tip = activePath(saved).at(-1)
+  delete tip.compaction.memoryBase
+  tip.compaction.memory = { turns: 2, by: 'compaction', at: new Date(Date.parse(tip.compaction.at) + 5000).toISOString(),
+    entries: [{ id: 'manual', title: '手写', kind: 'thing', text: '银色', keys: [], edited: true }] }
+  await store.saveChat(saved)
+  await store.saveSettings({ ...await store.getSettings(), memory: { enabled: false } })
+  const result = await engine.compactChat(chat.id, { again: true })
+  assert.deepEqual(memoryView(result).entries.map(e => e.title), ['手写'])
+  assert.equal(activePath(result).at(-1).memory.entries[0].edited, true)
 })
 
 test('switched off: the archive request and the turns are as they were', async t => {
@@ -200,10 +217,10 @@ test('the player’s edits go to the snapshot in force; an exported story carrie
   const view = memoryView(saved)
   assert.equal(view.compactedTurns, 2)
   assert.ok(view.entries.every(entry => entry.sourceId), 'each entry knows the message to jump to')
-  saveMemory(saved, [...view.entries, { kind: 'promise', title: '看海之约', keys: ['看海'], text: '说好了去看海。', edited: true, pinned: true }])
+  saveMemory(saved, { ...view, ops: [{ type: 'add', entry: { kind: 'promise', title: '看海之约', keys: ['看海'], text: '说好了去看海。', edited: true, pinned: true } }] })
   await store.saveChat(saved)
   saved = await store.getChat(chat.id)
-  assert.equal(activePath(saved).at(-1).compaction.memory.entries.length, 3, 'written where the book was')
+  assert.equal(activePath(saved).at(-1).memory.entries.length, 3, 'written independently on the tip')
 
   const archive = exportStory(saved)
   assert.equal(archive.memory.length, 3)
@@ -237,4 +254,124 @@ test('边玩边整理 with a model picked by name: that one, reading the latest 
   for (const input of ['六', '七', '八', '九', '十']) last = await turn(input)
   assert.equal(await engine.tidyMemory(chat.id, last.nodeId), true)
   assert.equal(fake.requests.at(-1).model, 'helper')
+})
+
+test('turning memory off during compaction keeps the archive and cancels the fallback request', async t => {
+  const answer = async request => {
+    if (!lastText(request).includes('【暂停扮演：剧情存档】')) return null
+    await store.saveSettings({ ...await store.getSettings(), memory: { enabled: false } })
+    return ARCHIVE
+  }
+  const { store, engine, chat, turn, fake } = await setup(t, { answer })
+  await turn('一')
+  await turn('二')
+  const saved = await engine.compactChat(chat.id)
+  assert.equal(fake.requests.length, 3)
+  assert.ok(activePath(saved).at(-1).compaction.summary)
+  assert.equal(memoryOf(activePath(saved)), null)
+})
+
+test('a manual correction while the tidy reads wins without replacing its draft', async t => {
+  const answer = async request => {
+    if (!request.messages.some(m => textOf(m.content).includes('<原文>'))) return null
+    const saved = await store.getChat(chat.id)
+    saveMemory(saved, { ...memoryView(saved), ops: [{ type: 'add', entry: { title: '林雪', text: '玩家更正' } }] })
+    await store.saveChat(saved)
+    return ENTRIES
+  }
+  const { store, engine, chat, turn } = await setup(t, { answer })
+  const last = await turn('一')
+  assert.equal(await engine.tidyMemory(chat.id, last.nodeId, { force: true }), false)
+  assert.deepEqual(memoryView(await store.getChat(chat.id)).entries.map(e => e.text), ['玩家更正'])
+})
+
+test('story: keep old prose, do not turn an orphan annotation into a fact or widen a restricted audience', () => {
+  const notes = parseEntries(`<记忆条目>
+[事件] 旧记
+雨夜
+[人物] 孤行
+@剧情 时间=第一夜
+[人物] 暗号
+@剧情 知情=甲；依据=不确定
+只在城中使用
+[人物] 看门人
+@剧情 知情=甲、乙；时间=第三夜
+守门
+</记忆条目>`)
+  assert.equal(notes.entries.length, 3)
+  assert.equal(notes.entries[0].story, undefined)
+  assert.match(notes.entries[1].text, /^@剧情/)
+  assert.deepEqual(notes.entries[1].story.knownBy, [])
+  let entries = mergeEntries([], notes)
+  for (const story of [{ knownBy: ['乙', '丙'] }, undefined, { state: 'past' }]) {
+    entries = mergeEntries(entries, { entries: [{ kind: 'person', title: '看门人', text: '守门', story }] })
+  }
+  assert.deepEqual(entries[2].story, { knownBy: ['乙'], when: '第三夜', state: 'past' })
+  const choose = viewers => recallEntries({ entries }, { inputText: '看门人', viewers, compactedTurns: 2 }).map(e => e.title)
+  assert.deepEqual(choose(['乙']), ['看门人'])
+  assert.deepEqual(choose(['乙', '丙']), [])
+  assert.deepEqual(choose([]), [])
+  assert.doesNotMatch(memoryRequest({ user: '甲', char: '乙' }, entries), /看门人|暗号|城中使用/)
+})
+
+test('story: no silent loss of a negative clause in a long annotated entry', () => {
+  const names = Array.from({ length: 12 }, (_, i) => '人'.repeat(30) + i)
+  const raw = { title: '长句', text: '引'.repeat(596) + '，不可以', story: { people: names, knownBy: names } }
+  const e = cleanEntry(raw)
+  assert.equal(e.text, raw.text)
+  assert.deepEqual(e.story.knownBy, names)
+  const chat = { nodes: { root: { id: 'root', role: 'assistant' } } }
+  assert.throws(() => saveMemory(chat, { ...memoryView(chat), ops: [{ type: 'add', entry: raw }] }), /4 KiB/)
+  assert.equal(chat.nodes.root.memory, undefined)
+  assert.equal(cleanEntry({ ...raw, text: 'x'.repeat(599) + '🌟' }).text, 'x'.repeat(599))
+})
+
+test('story: real tidy, archive, manual changes, export, import and the next model input', async t => {
+  const annotated = `<记忆条目>
+[人物] 密使
+@剧情 知情=林雪
+秘密正文
+[事件] 北塔
+@剧情 时间=第二夜；依据=传闻；状态=过往
+曾有旧钟
+[事件] 南桥
+南边的桥
+</记忆条目>`
+  const answer = request => {
+    const last = lastText(request)
+    if (last.includes('【暂停扮演：剧情存档】')) {
+      assert.doesNotMatch(last, /密使|秘密正文/)
+      assert.match(last, /过往，非现状/)
+      return ARCHIVE + '\n' + annotated
+    }
+    if (request.messages.some(m => textOf(m.content).includes('<原文>'))) return annotated
+    return null
+  }
+  const { store, engine, chat, turn, fake } = await setup(t, { answer })
+  await turn('南桥')
+  const last = await turn('南桥的旧事')
+  assert.equal(await engine.tidyMemory(chat.id, last.nodeId, { force: true }), true)
+  assert.match(JSON.stringify(fake.requests.at(-1)), /@剧情/)
+  const saved = await engine.compactChat(chat.id)
+  const view = memoryView(saved)
+  const secret = view.entries.find(e => e.title === '密使')
+  assert.deepEqual(secret.story.knownBy, ['林雪'])
+  saveMemory(saved, { ...view, ops: [{ type: 'edit', id: secret.id, entry: { kind: secret.kind, title: secret.title, text: '手改秘密' } }] })
+  await store.saveChat(saved)
+  const archive = exportStory(saved)
+  const imported = await importStory(store, chat.cardId, JSON.parse(JSON.stringify(archive)))
+  const entries = memoryView(imported).entries
+  assert.deepEqual(entries.find(e => e.title === '密使').story.knownBy, ['林雪'])
+  const world = Object.values(memoryWorldFile(entries.map(e => ({ ...e, pinned: true })), 'example').entries)
+  const hidden = world.find(e => e.content === '手改秘密')
+  assert.equal(hidden.disable, true)
+  assert.equal(hidden.constant, false)
+  assert.match(world.find(e => e.content.includes('旧钟')).content, /传闻/)
+  await turn('北塔和密使呢')
+  const sent = lastText(fake.requests.at(-1))
+  assert.match(sent, /<往事>[^【]*【事件｜北塔】〔第二夜 · 传闻 · 过往，非现状〕曾有旧钟/)
+  assert.doesNotMatch(sent, /手改秘密|秘密正文/)
+  await turn('北塔呢')
+  assert.doesNotMatch(lastText(fake.requests.at(-1)), /曾有旧钟/)
+  assert.equal(fake.requests.length, 6)
 })

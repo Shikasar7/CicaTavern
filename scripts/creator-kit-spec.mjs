@@ -42,6 +42,11 @@ export const ABILITY_WORDS = Object.freeze({
   remote: '从网上加载代码运行（官方的工坊不收）',
   panel: '在右栏放一块面板',
   settings: '在设置里放自己的一页',
+  overlay: '在宿主管理的浮窗里展示独立页面（仅 pages.overlay）',
+  navigationRead: '在悬浮页读取角色卡、头像和对话摘要，不含消息正文（需玩家另行授权）',
+  navigationSwitch: '在悬浮页按玩家操作切换卡片或对话（需玩家另行授权）',
+  appUi: '在悬浮页请求宿主显示提示、按钮选择框或打开指定功能页（需玩家另行授权）',
+  libraryEdit: '在悬浮页请求更改卡的收藏、置顶、分组或重命名对话（需玩家授权和宿主确认）',
 })
 
 const yes = flag => (flag ? '是' : '')
@@ -420,18 +425,66 @@ function apiSections(api) {
   ])
 }
 
+// The overlay is a separate document, not part of compat.js's regular frame API.
+function overlayReference() {
+  const version = ABILITY_TABLE.find(row => row.code === 'overlay').since
+  return [
+    '<a id="overlay"></a>',
+    '## 独立悬浮页：浮窗、导航、应用界面与整理',
+    '',
+    '仅在插件的 `pages.overlay.html` 里提供。插件写 `requires.app` 为 `' + version + '` 或更高；工坊还要求应用支持 `pluginOverlayV1`。可以只提供悬浮页，不写独立脚本。见[可运行示例](../tutorial/05-插件.md#overlay)。',
+    '',
+    '浮球和展开动作由应用管理，只有玩家能打开。悬浮页不能联网，不注入消息正文、酒馆助手、普通框架 API 或下文的分批存储。读列表、切换、调用宿主界面、整理资料是四项独立授权；代码中直接写完整方法名，以便应用识别。页面关闭后不能继续读取；换卡或换对话后不要使用上一次请求留下的旧结果。',
+    '',
+    '所有 `on…(fn)` 同步返回取消监听函数；其余方法都返回 Promise。请处理玩家拒绝、关闭页面或目标已经删除等情况；不要在异常后自动重试切换。',
+    '',
+    '<a id="navigation"></a>',
+    table(['调用', '要声明的能力', '结果或用途'], [
+      ['CicaTavern.overlay.close()', 'overlay', '关闭悬浮页'],
+      ['CicaTavern.overlay.minimize()', 'overlay', '收起悬浮页'],
+      ['CicaTavern.overlay.onOpen(fn)', 'overlay', '监听打开；返回取消函数'],
+      ['CicaTavern.overlay.onClose(fn)', 'overlay', '监听关闭；返回取消函数'],
+      ['CicaTavern.overlay.preferences.get()', 'overlay', '获取此插件在本机的悬浮页偏好'],
+      ['CicaTavern.overlay.preferences.set(object)', 'overlay', '保存 JSON 对象，上限 16 KiB，适合记住排序和布局'],
+      ['CicaTavern.ui.theme()', 'overlay', '获取 `{ lang, colors }`'],
+      ['CicaTavern.ui.onThemeChange(fn)', 'overlay', '主题变化时通知 `fn({ lang, colors })`；返回取消函数'],
+      ['CicaTavern.navigation.cards()', 'navigationRead', '角色卡数组，每项有 `id`、`name`，还可能有 `favorite`、`pinned`、`group`'],
+      ['CicaTavern.navigation.chats({ cardId } = {})', 'navigationRead', '对话摘要数组，不设条数上限；可指定角色卡'],
+      ['CicaTavern.navigation.recent({ limit } = {})', 'navigationRead', '最近对话摘要数组，默认 64 条，最多 512 条'],
+      ['CicaTavern.navigation.avatar(cardId)', 'navigationRead', '头像的 data URL 或 `null`'],
+      ['CicaTavern.navigation.current()', 'navigationRead', '`{ cardId, chatId }`'],
+      ['CicaTavern.navigation.onChange(fn)', 'navigationRead', '监听切换；返回取消函数'],
+      ['CicaTavern.navigation.openChat(id)', 'navigationSwitch', '由玩家点击后打开指定对话'],
+      ['CicaTavern.navigation.openCard(id)', 'navigationSwitch', '由玩家点击后打开指定角色卡'],
+      ['CicaTavern.ui.toast(text)', 'appUi', '显示纯文本提示'],
+      ['CicaTavern.ui.dialog({ title, text, buttons })', 'appUi', '`buttons` 为字符串数组；返回所选按钮的索引，取消为 `-1`'],
+      ['CicaTavern.ui.open(name)', 'appUi', '仅限 `settings`、`presets`、`worldbooks`、`gallery`、`memory`、`plugins`'],
+      ['CicaTavern.library.updateCard(id, { favorite?, pinned?, group? })', 'libraryEdit', '经宿主确认后调整指定卡的收藏、置顶或分组'],
+      ['CicaTavern.library.renameChat(id, title)', 'libraryEdit', '经宿主确认后修改对话标题，不更改消息正文'],
+    ].map(([call, code, note]) => ['`' + call + '`', '`' + code + '`', note])),
+    '',
+    '主题、主题通知和偏好只需基础悬浮页能力。偏好不是聊天存档，也不是普通插件分批存储。整理操作需玩家手势和宿主确认，不能用插件自己的选择框代替；不支持删除卡片或对话。',
+    '',
+    '每条对话摘要为 `{ id, cardId, title, updatedAt, turns }`。名称或标题可能相同，请用编号切换，用 `textContent` 显示名称和标题。',
+    '',
+  ]
+}
+
 function cicaTavernPage(version, api) {
   return [
-    generated('web/compat.js 的 @api 注释', version),
+    generated('web/compat.js 的 @api 注释、独立悬浮页接口', version),
     '# CicaTavern 对象',
     '',
     `适用：CicaTavern ${WORKSHOP_SINCE} 起（插件的 plugin、panel、settingsPage 要 3.0.0 起；卡用的 frameUi、assetUrl、assetIndex 2.9.1 起就有）。卡片界面、卡脚本和插件的框架里有一个全局的 \`CicaTavern\`，是 CicaTavern 自己的功能（酒馆助手的函数见 [tavern-helper.md](tavern-helper.md)）。在 SillyTavern 里没有它：写成 \`window.CicaTavern?.sheet?.()\` 这样，两边都能用。`,
     '',
     '「谁能用」：卡 = 卡自己的框架（卡片界面、卡脚本）；插件 = 插件的框架；别处调用会失败。「要声明的能力」：插件没声明就被拦下（卡不用声明）。「从哪版起」：比它旧的应用里没有这个接口，插件用到了就写 `requires.app`。「要玩家刚点过」：只在玩家刚在这个框架里点过之后有效。',
     '',
-    '## 接口',
+    '悬浮页不使用普通框架，另见[独立悬浮页接口](#overlay)。',
+    '',
+    '## 普通框架接口',
     '',
     ...apiSections(api),
+    ...overlayReference(),
     '## 插件分批存储（可选，需要新版）',
     '',
     '只在插件的页面或脚本框架、插件开启且有当前对话时使用。先检查 `window.CicaTavern?.plugin?.storage`；旧版没有这个接口，不要自动把大数据改存 localStorage。宿主只允许读写本插件当前对话；切换后重新读取，忽略旧请求返回的结果。权限、用量和 revision 按插件共享。',

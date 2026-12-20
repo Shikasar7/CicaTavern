@@ -1,4 +1,4 @@
-<!-- 由 scripts/creator-kit.mjs build 按 CicaTavern 3.2.0 的代码生成（web/compat.js 的 @api 注释），不要手改：改应用代码再生成。 -->
+<!-- 由 scripts/creator-kit.mjs build 按 CicaTavern 3.2.1 的代码生成（web/compat.js 的 @api 注释、独立悬浮页接口），不要手改：改应用代码再生成。 -->
 
 # CicaTavern 对象
 
@@ -6,7 +6,9 @@
 
 「谁能用」：卡 = 卡自己的框架（卡片界面、卡脚本）；插件 = 插件的框架；别处调用会失败。「要声明的能力」：插件没声明就被拦下（卡不用声明）。「从哪版起」：比它旧的应用里没有这个接口，插件用到了就写 `requires.app`。「要玩家刚点过」：只在玩家刚在这个框架里点过之后有效。
 
-## 接口
+悬浮页不使用普通框架，另见[独立悬浮页接口](#overlay)。
+
+## 普通框架接口
 
 <a id="top"></a>
 ### CicaTavern（顶层）
@@ -62,9 +64,9 @@
 
 | 名字 | 写法 | 谁能用 | 要声明的能力 | 从哪版起 | 要玩家刚点过 | 失败时 | 做什么 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| `memory.list` | `CicaTavern.memory.list({ kind?, since? }?) → Promise<条目[]>` | 插件 | `system` | 3.2.0 |  | 同 context.usage | 当前分支在用的记忆簿条目 { id, kind, title, keys, text, from, to, pinned }，from、to 是整数轮次；kind 只要一类（person、event、thing、promise），since 只要到这一轮还有效的；玩家关着长期记忆时是空数组 |
-| `memory.recalled` | `CicaTavern.memory.recalled() → Promise<string[]>` | 插件 | `system` | 3.2.0 |  | 同 context.usage | 最近一轮「想起」的记忆条目的标题 |
-| `memory.onChange` | `CicaTavern.memory.onChange(fn) → stop()` | 插件 | `system` | 3.2.0 |  | 不会失败；没声明 system 时收不到 | 记忆簿有变化时调用 fn（同上，kind 是 memory 或 reload）：压缩顺带写了记忆、边玩边整理、玩家改了记忆簿。要内容调 memory.list()；不补发 |
+| `memory.list` | `CicaTavern.memory.list({ kind?, since? }?) → Promise<条目[]>` | 插件 | `system` | 3.2.0 |  | 同 context.usage | 当前分支在用的记忆簿条目 { id, kind, title, keys, text, from, to, pinned, story? }，旧版或未标注时可无 story；可选标注含 when（时间）、people（涉及人物数组）、knownBy（知情人数组，空数组表示待核实）、basis（fact/rumor/guess）、state（open/done/cancelled/past）、muted（仅留档）。读取包含受限条目，勿当作角色已知。from、to 是整数轮次；kind 只要一类（person、event、thing、promise），since 只要到这一轮还有效的；玩家关着长期记忆时是空数组 |
+| `memory.recalled` | `CicaTavern.memory.recalled() → Promise<string[]>` | 插件 | `system` | 3.2.0 |  | 同 context.usage | 最近一轮「想起」的记忆条目的标题；关闭长期记忆时是空数组 |
+| `memory.onChange` | `CicaTavern.memory.onChange(fn) → stop()` | 插件 | `system` | 3.2.0 |  | 不会失败；没声明 system 时收不到 | 记忆簿有变化时调用 fn（同上，kind 是 memory 或 reload）：压缩顺带写了记忆、边玩边整理、玩家改了记忆簿。要内容调 memory.list()；不补发。仅页面的可选标志 CicaTavern.memory.notifiesSwitch === true 表示开关变化也会通知，无需轮询；旧版可无此标志 |
 
 <a id="vn"></a>
 ### CicaTavern.vn
@@ -89,6 +91,44 @@
 | 名字 | 写法 | 谁能用 | 要声明的能力 | 从哪版起 | 要玩家刚点过 | 失败时 | 做什么 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | `settingsPage.open` | `CicaTavern.settingsPage.open() → Promise` | 插件 | `settings` | 3.0.0 |  | 没声明 settings：Promise 以 Error 拒绝 | 打开插件在 设置 → 更多 → 插件 里的设置页（要声明 settings） |
+
+<a id="overlay"></a>
+## 独立悬浮页：浮窗、导航、应用界面与整理
+
+仅在插件的 `pages.overlay.html` 里提供。插件写 `requires.app` 为 `3.2.1` 或更高；工坊还要求应用支持 `pluginOverlayV1`。可以只提供悬浮页，不写独立脚本。见[可运行示例](../tutorial/05-插件.md#overlay)。
+
+浮球和展开动作由应用管理，只有玩家能打开。悬浮页不能联网，不注入消息正文、酒馆助手、普通框架 API 或下文的分批存储。读列表、切换、调用宿主界面、整理资料是四项独立授权；代码中直接写完整方法名，以便应用识别。页面关闭后不能继续读取；换卡或换对话后不要使用上一次请求留下的旧结果。
+
+所有 `on…(fn)` 同步返回取消监听函数；其余方法都返回 Promise。请处理玩家拒绝、关闭页面或目标已经删除等情况；不要在异常后自动重试切换。
+
+<a id="navigation"></a>
+| 调用 | 要声明的能力 | 结果或用途 |
+| --- | --- | --- |
+| `CicaTavern.overlay.close()` | `overlay` | 关闭悬浮页 |
+| `CicaTavern.overlay.minimize()` | `overlay` | 收起悬浮页 |
+| `CicaTavern.overlay.onOpen(fn)` | `overlay` | 监听打开；返回取消函数 |
+| `CicaTavern.overlay.onClose(fn)` | `overlay` | 监听关闭；返回取消函数 |
+| `CicaTavern.overlay.preferences.get()` | `overlay` | 获取此插件在本机的悬浮页偏好 |
+| `CicaTavern.overlay.preferences.set(object)` | `overlay` | 保存 JSON 对象，上限 16 KiB，适合记住排序和布局 |
+| `CicaTavern.ui.theme()` | `overlay` | 获取 `{ lang, colors }` |
+| `CicaTavern.ui.onThemeChange(fn)` | `overlay` | 主题变化时通知 `fn({ lang, colors })`；返回取消函数 |
+| `CicaTavern.navigation.cards()` | `navigationRead` | 角色卡数组，每项有 `id`、`name`，还可能有 `favorite`、`pinned`、`group` |
+| `CicaTavern.navigation.chats({ cardId } = {})` | `navigationRead` | 对话摘要数组，不设条数上限；可指定角色卡 |
+| `CicaTavern.navigation.recent({ limit } = {})` | `navigationRead` | 最近对话摘要数组，默认 64 条，最多 512 条 |
+| `CicaTavern.navigation.avatar(cardId)` | `navigationRead` | 头像的 data URL 或 `null` |
+| `CicaTavern.navigation.current()` | `navigationRead` | `{ cardId, chatId }` |
+| `CicaTavern.navigation.onChange(fn)` | `navigationRead` | 监听切换；返回取消函数 |
+| `CicaTavern.navigation.openChat(id)` | `navigationSwitch` | 由玩家点击后打开指定对话 |
+| `CicaTavern.navigation.openCard(id)` | `navigationSwitch` | 由玩家点击后打开指定角色卡 |
+| `CicaTavern.ui.toast(text)` | `appUi` | 显示纯文本提示 |
+| `CicaTavern.ui.dialog({ title, text, buttons })` | `appUi` | `buttons` 为字符串数组；返回所选按钮的索引，取消为 `-1` |
+| `CicaTavern.ui.open(name)` | `appUi` | 仅限 `settings`、`presets`、`worldbooks`、`gallery`、`memory`、`plugins` |
+| `CicaTavern.library.updateCard(id, { favorite?, pinned?, group? })` | `libraryEdit` | 经宿主确认后调整指定卡的收藏、置顶或分组 |
+| `CicaTavern.library.renameChat(id, title)` | `libraryEdit` | 经宿主确认后修改对话标题，不更改消息正文 |
+
+主题、主题通知和偏好只需基础悬浮页能力。偏好不是聊天存档，也不是普通插件分批存储。整理操作需玩家手势和宿主确认，不能用插件自己的选择框代替；不支持删除卡片或对话。
+
+每条对话摘要为 `{ id, cardId, title, updatedAt, turns }`。名称或标题可能相同，请用编号切换，用 `textContent` 显示名称和标题。
 
 ## 插件分批存储（可选，需要新版）
 

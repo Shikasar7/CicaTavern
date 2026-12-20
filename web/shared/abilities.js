@@ -16,6 +16,8 @@
 // Words, as the player reads them, are abilityWords({ t }): the page gives its t, the server pageMsg (server/i18n.mjs).
 // The kit's longer words for creators are in scripts/creator-kit-spec.mjs (ABILITY_WORDS), one for each code here.
 
+const OVERLAY_SINCE = '3.2.1'
+
 /** The abilities, in the order the page lists them. */
 // `transport` (plans/53) has no app out yet: its `since` is the next version, set to the real one when it is released.
 export const ABILITY_TABLE = Object.freeze([
@@ -36,6 +38,12 @@ export const ABILITY_TABLE = Object.freeze([
   { code: 'remote', asked: false, reason: false, reaskOnUpgrade: false, pluginOnly: false, cardOnly: false, page: true, server: false, since: '3.0.0', grant: null },
   { code: 'panel', asked: false, reason: false, reaskOnUpgrade: false, pluginOnly: true, cardOnly: false, page: true, server: false, since: '3.0.0', grant: null },
   { code: 'settings', asked: false, reason: false, reaskOnUpgrade: false, pluginOnly: true, cardOnly: false, page: true, server: false, since: '3.0.0', grant: null },
+  // Isolated plugin overlay only. The host controls access separately, not via frame grants.
+  { code: 'overlay', asked: false, reason: false, reaskOnUpgrade: false, pluginOnly: true, cardOnly: false, page: true, server: false, since: OVERLAY_SINCE, grant: null },
+  { code: 'navigationRead', asked: false, reason: false, reaskOnUpgrade: false, pluginOnly: true, cardOnly: false, page: true, server: false, since: OVERLAY_SINCE, grant: null },
+  { code: 'navigationSwitch', asked: false, reason: false, reaskOnUpgrade: false, pluginOnly: true, cardOnly: false, page: true, server: false, since: OVERLAY_SINCE, grant: null },
+  { code: 'appUi', asked: false, reason: false, reaskOnUpgrade: false, pluginOnly: true, cardOnly: false, page: true, server: false, since: OVERLAY_SINCE, grant: null },
+  { code: 'libraryEdit', asked: false, reason: false, reaskOnUpgrade: false, pluginOnly: true, cardOnly: false, page: true, server: false, since: OVERLAY_SINCE, grant: null },
 ].map(row => Object.freeze(row)))
 
 /** The first app with abilities at all (the workshop's, server/workshop/fields.mjs WORKSHOP_SINCE): none needs less. */
@@ -117,6 +125,11 @@ export const abilityWords = ({ t }) => ({
   remote: { words: t`从网上加载代码运行`, short: t`远程代码`, tag: t`远程代码` },
   panel: { words: t`在右栏放一块面板`, short: t`右栏面板` },
   settings: { words: t`在 设置 → 更多 → 插件 里放自己的设置页`, short: t`设置页` },
+  overlay: { words: t`在应用上方显示独立浮窗`, short: t`悬浮窗` },
+  navigationRead: { words: t`读取角色卡名称、头像和对话列表（不含消息正文）`, short: t`读卡片和对话列表` },
+  navigationSwitch: { words: t`替你切换角色卡或对话`, short: t`切换卡片和对话` },
+  appUi: { words: t`显示应用提示、选择框并打开指定功能页`, short: t`使用应用界面` },
+  libraryEdit: { words: t`经你确认后调整角色卡收藏、置顶、分组或重命名对话`, short: t`整理卡片和对话` },
 })
 
 /** One ability's words, out of `all` (abilityWords' answer); its code for each it has none of. */

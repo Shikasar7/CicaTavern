@@ -17,6 +17,7 @@ register(`data:text/javascript,${encodeURIComponent(`
     if (context.parentURL === ${JSON.stringify(workshop.href)}) {
       if (specifier === '/i18n.js') return { shortCircuit: true, url: 'data:text/javascript,export const locale = "zh"; export const t = parts => parts[0]' }
       if (specifier === '/workshop-community.js') return { shortCircuit: true, url: 'data:text/javascript,export const initCommunity = () => {}; export const avatarEl = () => null; export const authorName = (n, h) => n || h; export const when = x => x' }
+      if (specifier === '/workshop-downloads.js') return { shortCircuit: true, url: 'data:text/javascript,export const initDownloads = () => ({ activeOf: () => null, keep: () => () => {}, panel: () => null, closePanel: () => {}, watch: async () => {}, started: () => {}, look: async () => ({ downloads: [] }), toolbarButton: () => null })' }
       if (specifier === '/workshop-proposals.js') return { shortCircuit: true, url: 'data:text/javascript,export const initProposals = () => ({ readCount: async () => null, detailBlock: () => null, minePanel: async () => null })' }
       if (specifier === '/workshop-badges.js') return { shortCircuit: true, url: 'data:text/javascript,export const initBadges = () => ({}); export const isBadge = code => !String(code).startsWith(%22level:%22); export const badgeWords = (code, one) => ({ name: one?.name, about: one?.about })' }
       if (specifier === '/shared/basic.js') return { shortCircuit: true, url: ${JSON.stringify(new URL('../web/shared/basic.js', import.meta.url).href)} }

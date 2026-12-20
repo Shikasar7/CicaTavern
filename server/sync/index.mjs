@@ -10,10 +10,11 @@ import { hostname } from 'node:os'
 import path from 'node:path'
 import { lockFile, writeJson } from '../store.mjs'
 import { msg } from '../i18n.mjs'
+import { unpackChat } from '../chat-form.mjs'
 import { builtinBase, isBuiltinCopy } from '../../web/shared/basic.js'
 import { lanAddresses } from '../access.mjs'
 import { AUTO_KEEP } from '../saves.mjs'
-import { canonical, conflictDetail, mergeChat, mergeParts, mergeSaves, partHash, partHashes, partsOf, rebuild, sha } from './parts.mjs'
+import { canonical, conflictDetail, MEMORY_PART, memoryStamp, needsMemoryUpgrade, mergeChat, mergeParts, mergeSaves, partHash, partHashes, partsOf, rebuild, sha } from './parts.mjs'
 import { cleanKinds, createItems, DEFAULT_KINDS, docKindOf, hashFile, isVirtual, KINDS, kindOfKey, leftOut, orderOf, parseKey, validKey } from './items.mjs'
 import { createApplier, newBatchId, relBelongs } from './apply.mjs'
 import { addressOf, call, CHUNK, createSyncServer, digitSeal, discover, DISCOVERY_PORT, hello, isNonce, newKeyPair, newNonce, pairKey, pairProof, pairSecret, postJson, PROTO, sameProof, startResponder } from './channel.mjs'
@@ -33,6 +34,7 @@ const POLL_MS = 5 * 60 * 1000
 const SCAN_MS = 60 * 1000
 const START_MS = 10 * 1000
 const OPEN_WAIT_MS = 1500
+const OPEN_OFFLINE_MS = 30_000 // skip repeated discovery only on chat opens
 const MANY_DELETES = 10
 const MANY_SHARE = 0.3
 const STAGING_DAYS = 1
@@ -160,6 +162,14 @@ export function createSync(store, { features = {}, isRunning = () => false, vers
   const savePeers = () => writeJson(path.join(root, 'peers.json'), { peers })
   const peerOf = async id => (await loadPeers()).find(peer => peer.id === id) ?? null
   const kindsOf = peer => cleanKinds(peer?.include ?? DEFAULT_KINDS)
+  const opensChats = peer => peer.auto !== false && peer.serves && peer.port && kindsOf(peer).has('chats')
+  const offlineUntil = new Map()
+  const opening = new Map()
+  const cooling = id => (offlineUntil.get(id) ?? 0) > clock()
+  function notifyPeers(what, peer) {
+    offlineUntil.delete(peer.id)
+    emit({ type: 'sync', what, peer: peer.id, ...(what === 'paired' ? { name: peer.name } : {}), autoOpen: peers.some(opensChats) })
+  }
 
   // The base of a partner: <id>.json, and what changed since in <id>.log, a line for each item: written whole for every
   // item, a first sync of a thousand chats wrote gigabytes. A line is added only once its item is written, so after a
@@ -207,6 +217,11 @@ export function createSync(store, { features = {}, isRunning = () => false, vers
       if (!validKey(key)) continue
       const kept = entry && typeof entry.fp === 'string' ? { fp: entry.fp, other: typeof entry.other === 'string' ? entry.other : entry.fp, parts: entry.parts && typeof entry.parts === 'object' ? entry.parts : {}, at: Date.now() } : null
       if (!kept && !base[key]) continue
+      // An older client returns node hashes only, even when it just copied
+      // an unchanged book. A title edit must not invalidate previous proof.
+      if (kept && key.startsWith('chat:') && !kept.parts[MEMORY_PART] && base[key]?.parts?.[MEMORY_PART]) {
+        kept.parts = { ...kept.parts, [MEMORY_PART]: base[key].parts[MEMORY_PART] }
+      }
       if (kept) base[key] = kept
       else delete base[key]
       // Its line end in front: one cut off before it does not take this one with it.
@@ -379,7 +394,7 @@ export function createSync(store, { features = {}, isRunning = () => false, vers
         peers = [...list.filter(one => one.id !== peer.id), peer]
         await savePeers()
         await forgetPeer(peer.id)
-        emit({ type: 'sync', what: 'paired', peer: peer.id, name: peer.name })
+        notifyPeers('paired', peer)
         return { proof: pairProof(session.secret, 'hub', session.transcript), deviceId: device.id, name: device.name }
       },
     },
@@ -389,6 +404,7 @@ export function createSync(store, { features = {}, isRunning = () => false, vers
     async call(id, op, args, payload, address) {
       const peer = await peerOf(id)
       if (!peer) throw Object.assign(new Error('unpaired'), { status: 401 })
+      offlineUntil.delete(peer.id)
       peer.lastSeen = new Date().toISOString()
       peer.host = String(address ?? peer.host).replace(/^::ffff:/i, '')
       return serveCall(peer, op, args, payload)
@@ -447,7 +463,13 @@ export function createSync(store, { features = {}, isRunning = () => false, vers
           if (await items.damaged(args.key, (await loadBase(peer.id))[args.key]?.at)) throw leftOut('unreadable')
           return { result: null }
         }
-        return { result: { key: item.key, kind: item.kind, label: item.label, at: item.at, fp: item.fp, doc, files: item.files, hurt: await hurtOf(item, (await loadBase(peer.id))[args.key]), ...(await originOf(args.key)) } }
+        const shared = (await loadBase(peer.id))[args.key]
+        // Refuse before the old client applies a lossy merge locally. Other
+        // items in this batch (including chats without a changed book) go on.
+        if (item.key.startsWith('chat:') && needsMemoryUpgrade(doc, item.fp, shared, args.memoryMerge)) {
+          throw Object.assign(new Error(msg`这段对话的记忆簿在新版中改过。为防止覆盖，已暂停同步这段对话。请把两台设备都更新后再同步。`), { status: 409, code: 'memory-update' })
+        }
+        return { result: { key: item.key, kind: item.kind, label: item.label, at: item.at, fp: item.fp, doc, files: item.files, hurt: await hurtOf(item, shared), ...(await originOf(args.key)) } }
       }
       case 'file': {
         await allow(args.key)
@@ -488,6 +510,7 @@ export function createSync(store, { features = {}, isRunning = () => false, vers
       case 'commit': {
         await allow(args.key)
         const sent = args.packed ? await unpack(args.packed) : args
+        if (String(args.key).startsWith('chat:')) sent.doc = unpackChat(sent.doc)
         if (!args.delete) await allow(args.key, sent.doc ?? {})
         const batch = await hubBatch(peer, args.batch)
         const incoming = args.delete ? null : { doc: sent.doc ?? null, files: sent.files ?? {} }
@@ -512,7 +535,7 @@ export function createSync(store, { features = {}, isRunning = () => false, vers
         peers = (await loadPeers()).filter(one => one.id !== peer.id)
         await savePeers()
         await forgetPeer(peer.id)
-        emit({ type: 'sync', what: 'unpaired', peer: peer.id })
+        notifyPeers('unpaired', peer)
         return { result: { ok: true } }
       case 'report':
         // What waits on the other device for the player there (the computer's page says so).
@@ -570,6 +593,11 @@ export function createSync(store, { features = {}, isRunning = () => false, vers
   /** The base's parts of an item as it was sent or taken, with each 存档 of a card. */
   async function partsFor(key, doc, files) {
     const parts = partsEntry(key, doc, files)
+    if (key.startsWith('chat:')) {
+      const stamp = memoryStamp(doc)
+      if (stamp) parts[MEMORY_PART] = stamp
+      return parts
+    }
     const rel = savesRel(key)
     const hash = key.startsWith('card:') && hashesOf(files)[rel]
     if (hash && (await items.fileInfo(rel).catch(() => null))?.hash === hash) {
@@ -686,10 +714,13 @@ export function createSync(store, { features = {}, isRunning = () => false, vers
       peer.host = found.host
       peer.port = found.port
     }
+    offlineUntil.delete(peer.id)
     if (who.name && who.name !== peer.name) peer.name = who.name
     return { address, me: device.id, peer: peer.id, key: peer.key, offset: Number(who.time) - Date.now() || 0 }
   }
   async function rpc(conn, op, args, payload, options) {
+    // Optional feature bit; pre-3.2.1 responders ignore it.
+    if (op === 'item' && args.key.startsWith('chat:')) args = { ...args, memoryMerge: 1 }
     const answer = await call(conn, op, args, payload, options)
     // The other device's times by this one's clock: 较新的 compares them, and a phone an hour slow would always lose.
     const mine = item => {
@@ -697,6 +728,8 @@ export function createSync(store, { features = {}, isRunning = () => false, vers
     }
     if (op === 'manifest') Object.values(answer.result?.items ?? {}).forEach(mine)
     if (op === 'item') mine(answer.result)
+    // A device gone back to a version before 3.2.1 sends a chat's file as it lies there (chat-form.mjs).
+    if (op === 'item' && args.key.startsWith('chat:') && answer.result) answer.result.doc = unpackChat(answer.result.doc)
     return answer
   }
 
@@ -788,14 +821,20 @@ export function createSync(store, { features = {}, isRunning = () => false, vers
   async function runSync(peerId, { only, reason }) {
     await loadDevice()
     const peer = await peerOf(peerId)
+    // An open can have waited behind the first offline probe, or the user
+    // changed their mind while it was in the queue. Do not delay manual sync.
+    if (reason === 'open' && (!peer || !opensChats(peer) || cooling(peerId))) return null
     if (!peer) throw Object.assign(new Error(msg`没有这台设备`), { status: 404 })
-    state.set(peerId, { syncing: true, reason })
+    const activity = { syncing: true, reason, connecting: true }
+    state.set(peerId, activity)
     emit({ type: 'sync', what: 'start', peer: peerId })
     const summary = { pulled: 0, pushed: 0, merged: 0, deleted: 0, forked: 0, conflicts: 0, held: 0, errors: [], batch: null }
     let batch = null
     const batchOf = () => (batch ??= applier.begin({ peer: { id: peer.id, name: peer.name } }))
     try {
       const conn = await connect(peer)
+      activity.connecting = false
+      activity.slowOpen = false
       const asked = [...kindsOf(peer)]
       const { result: manifest } = await rpc(conn, 'manifest', { kinds: asked, cards: peer.cards, only })
       const kinds = new Set(manifest.kinds.filter(kind => kindsOf(peer).has(kind)))
@@ -928,8 +967,9 @@ export function createSync(store, { features = {}, isRunning = () => false, vers
         if (held.has(step.key)) continue
         try {
           const done = await runStep(conn, peer, step, { opts, local, remote, base, batchOf })
-          if (done === 'conflict') {
-            conflicts.push({ ...step, type: step.both ? 'both' : 'first', action: undefined, both: undefined })
+          if (done === 'conflict' || done?.memoryOverflow) {
+            conflicts.push({ ...step, type: step.both || done?.memoryOverflow ? 'both' : 'first', action: undefined, both: undefined,
+              ...(done?.memoryOverflow ? { memoryOverflow: done.memoryOverflow } : {}) })
             continue
           }
           if (done === 'pulled') summary.pulled++
@@ -959,6 +999,7 @@ export function createSync(store, { features = {}, isRunning = () => false, vers
       await items.flush().catch(() => {})
       return summary
     } catch (error) {
+      if (error.code === 'offline') offlineUntil.set(peer.id, clock() + OPEN_OFFLINE_MS)
       peer.lastError = error.code === 'unpaired' ? 'unpaired' : wordsOf(error)
       await savePeers().catch(() => {})
       throw error
@@ -1106,6 +1147,10 @@ export function createSync(store, { features = {}, isRunning = () => false, vers
     let forked = 0
     if (key.startsWith('chat:')) {
       const merged = mergeChat({ base, mine: { doc: mineDoc, files: hashesOf(mine.files) }, theirs: { doc: theirs.doc, files: hashesOf(theirs.files) }, primary: side })
+      if (merged.memoryOverflow) {
+        if (primary) throw Object.assign(new Error(msg`合并后记忆簿会超出 ${merged.memoryOverflow} 条。请先精简记忆再同步，或另存一份。`), { status: 409 })
+        return merged
+      }
       ;({ doc, files, forked } = merged)
     } else {
       const kind = docKindOf(key)
@@ -1339,6 +1384,8 @@ export function createSync(store, { features = {}, isRunning = () => false, vers
     const pending = await loadPending(peerId)
     const results = []
     for (const conflict of [...pending.conflicts]) {
+      // The bulk fallback to "newer" must never silently discard one book.
+      if (conflict.memoryOverflow) continue
       const action = how === 'merge' && abilities(conflict.key, conflict.mine, conflict.theirs).canMerge ? 'merge' : 'replace'
       try {
         await resolve(peerId, { key: conflict.key, action, side: 'newer' })
@@ -1496,7 +1543,7 @@ export function createSync(store, { features = {}, isRunning = () => false, vers
         id: peer.id, name: peer.name, address: peer.serves && peer.port ? addressOf({ host: peer.host, port: peer.port }) : '', serves: Boolean(peer.serves && peer.port),
         include: [...kindsOf(peer)], cards: peer.cards ?? null, auto: peer.auto !== false, lastSync: peer.lastSync ?? null, lastSeen: peer.lastSeen ?? null, lastError: peer.lastError ?? null, problems: peer.problems ?? [],
         syncing: Boolean(state.get(peer.id)?.syncing), waitingThere: peer.waiting ?? 0,
-        conflicts: pending.conflicts.map(one => ({ ...one, ...abilities(one.key, one.mine, one.theirs) })), deletes: pending.deletes, same: pending.same,
+        conflicts: pending.conflicts.map(one => ({ ...one, ...abilities(one.key, one.mine, one.theirs), ...(one.memoryOverflow ? { canMerge: false } : {}) })), deletes: pending.deletes, same: pending.same,
       })
     }
     return {
@@ -1604,7 +1651,7 @@ export function createSync(store, { features = {}, isRunning = () => false, vers
     peers = [...list.filter(one => one.id !== peer.id), peer]
     await savePeers()
     await forgetPeer(peer.id)
-    emit({ type: 'sync', what: 'paired', peer: peer.id, name: peer.name })
+    notifyPeers('paired', peer)
     return { id: peer.id, name: peer.name }
   }
 
@@ -1632,6 +1679,7 @@ export function createSync(store, { features = {}, isRunning = () => false, vers
     if (patch.cards === null || Array.isArray(patch.cards)) peer.cards = patch.cards ? patch.cards.map(String).filter(one => /^[\w-]{1,64}$/.test(one)).slice(0, 500) : null
     if (typeof patch.auto === 'boolean') peer.auto = patch.auto
     await savePeers()
+    notifyPeers('peer-options', peer)
     return view()
   }
 
@@ -1647,23 +1695,47 @@ export function createSync(store, { features = {}, isRunning = () => false, vers
     peers = (await loadPeers()).filter(one => one.id !== id)
     await savePeers()
     await forgetPeer(id)
+    notifyPeers('unpaired', peer)
     return view()
   }
 
   /** A chat being opened: what the partners have newer of it first, waiting at most 1.5 s. → { updated } */
   async function chatOpened(chatId) {
     if (!/^[\w-]{1,64}$/.test(String(chatId))) return { updated: false }
-    const list = (await autoPeers()).filter(peer => kindsOf(peer).has('chats'))
+    const list = (await loadPeers()).filter(peer => opensChats(peer) && !cooling(peer.id))
     if (!list.length) return { updated: false }
     let updated = false
-    const work = (async () => {
-      for (const peer of list) {
-        const done = await syncWith(peer.id, { only: [`chat:${chatId}`], reason: 'open' }).catch(() => null)
-        if (done?.pulled || done?.merged) updated = true
+    // Keep the same pre-read barrier for a reachable device. Share duplicate
+    // reads, and never build up more probes behind an unresponsive connection.
+    const checks = []
+    for (const peer of list) {
+      const key = `${peer.id}:${chatId}`
+      if (state.get(peer.id)?.slowOpen) continue
+      let pending = opening.get(key)
+      if (!pending) {
+        pending = syncWith(peer.id, { only: [`chat:${chatId}`], reason: 'open' })
+          .catch(() => null).finally(() => opening.delete(key))
+        opening.set(key, pending)
       }
-    })()
-    await Promise.race([work, new Promise(resolve => setTimeout(resolve, openWait))])
-    return { updated }
+      checks.push(pending.then(done => { if (done?.pulled || done?.merged) updated = true }))
+    }
+    if (!checks.length) return { updated: false }
+    let timer
+    const limit = new Promise(resolve => {
+      timer = setTimeout(() => {
+        for (const peer of list) {
+          const current = state.get(peer.id)
+          if (current?.connecting) current.slowOpen = true
+        }
+        resolve()
+      }, openWait)
+    })
+    try {
+      await Promise.race([Promise.all(checks), limit])
+      return { updated }
+    } finally {
+      clearTimeout(timer)
+    }
   }
 
   async function history() {

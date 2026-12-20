@@ -196,11 +196,21 @@ function peerBlock(peer, view) {
     }
   }) })
   const auto = el('input', { type: 'checkbox', checked: peer.auto, onchange: guard(async () => {
-    await api(`/api/sync/peers/${peer.id}`, { method: 'PUT', body: { auto: auto.checked } })
+    auto.disabled = true
+    try {
+      const view = await api(`/api/sync/peers/${peer.id}`, { method: 'PUT', body: { auto: auto.checked } })
+      deps.onPeers?.(view)
+    } catch (error) {
+      auto.checked = !auto.checked
+      throw error
+    } finally {
+      auto.disabled = false
+    }
   }) })
   const unpair = el('button', { type: 'button', class: 'btn small subtle', text: t`取消配对`, onclick: guard(async () => {
     if (!confirm(t`取消和「${peer.name}」的配对？两边已有的内容不会删，只是以后不再同步。要再同步得重新配对。`)) return
-    await api(`/api/sync/peers/${peer.id}`, { method: 'DELETE' })
+    const view = await api(`/api/sync/peers/${peer.id}`, { method: 'DELETE' })
+    deps.onPeers?.(view)
     await home()
   }) })
   const kinds = peer.include.map(kind => KIND_SHORT()[kind]).filter(Boolean).join(t`、`)
@@ -302,7 +312,10 @@ function decisions(peer) {
     const sideName = side => (side === 'mine' ? t`这边` : t`「${peer.name}」`)
     let line
     let buttons
-    if (conflict.type === 'deleted-here' || conflict.type === 'deleted-there') {
+    if (conflict.memoryOverflow) {
+      line = t`合并后记忆簿会超出 ${conflict.memoryOverflow} 条。两边都没改，精简记忆后再同步，或把两份对话都留下。`
+      buttons = [el('button', { type: 'button', class: 'btn small primary', text: t`另存一份`, onclick: act({ key: conflict.key, action: 'copy' }, t`已另存一份`) })]
+    } else if (conflict.type === 'deleted-here' || conflict.type === 'deleted-there') {
       const deletedSide = conflict.type === 'deleted-here' ? 'mine' : 'theirs'
       line = conflict.type === 'deleted-here' ? t`这边删了，「${peer.name}」那边改过（${when(theirsAt)}）` : t`「${peer.name}」那边删了，这边改过（${when(mineAt)}）`
       buttons = [
@@ -327,7 +340,7 @@ function decisions(peer) {
     ]))
   }
   if (!rows.length) return null
-  const bulk = peer.conflicts.length > 1 ? el('div', { class: 'sync-choice' }, [
+  const bulk = peer.conflicts.length > 1 && !peer.conflicts.some(c => c.memoryOverflow) ? el('div', { class: 'sync-choice' }, [
     el('button', { type: 'button', class: 'btn small', text: t`全部用较新的`, onclick: guard(async () => {
       await api(`/api/sync/peers/${peer.id}/resolve-all`, { method: 'POST', body: { how: 'newer' } })
       await home()
@@ -422,7 +435,8 @@ async function kindsView(peer) {
     return el('label', { class: 'sync-card' }, [box, el('span', { text: card.name })])
   }))
   const save = el('button', { type: 'button', class: 'btn primary', text: t`保存`, onclick: guard(async () => {
-    await api(`/api/sync/peers/${peer.id}`, { method: 'PUT', body: { include: [...picked], cards: some.checked ? [...chosen] : null } })
+    const updated = await api(`/api/sync/peers/${peer.id}`, { method: 'PUT', body: { include: [...picked], cards: some.checked ? [...chosen] : null } })
+    deps.onPeers?.(updated)
     toast(t`已保存，下次同步按新的来`, 3000)
     await home()
   }) })

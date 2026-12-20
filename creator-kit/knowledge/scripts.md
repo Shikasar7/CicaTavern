@@ -2,10 +2,10 @@
 title: 卡里的酒馆助手脚本在 CicaTavern 里怎么跑
 summary: 卡、预设、全局的酒馆助手脚本放在哪、怎么被分到后台或页面运行、有哪些限制、怎么写才两边都能用
 since: 2.4.3
-checked: 3.1.0
-help: [chat-show-reasoning, card-helper-scripts, card-script-hooks, card-script-buttons, card-script-fullscreen, preset-helper-scripts, global-helper-scripts, card-scripts-switch, card-ui-permissions, card-ui-generate, card-ui-chat-page, workshop-publish, preset-thinking, plugins-transport]
-sources: [server/card-scripts.mjs, server/helper-scripts.mjs, web/shared/th-api.js, web/card-scripts.js, web/compat.js, server/schema.mjs, server/preset-scripts.mjs, server/global-scripts.mjs, server/workshop/scan.mjs, web/card-check.js, server/transport.mjs, server/transport-turn.mjs, server/turn-commit.mjs]
-fingerprint: 50305a33db10
+checked: 3.2.0
+help: [chat-show-reasoning, card-helper-scripts, card-script-hooks, card-script-buttons, card-script-fullscreen, preset-helper-scripts, global-helper-scripts, card-scripts-switch, card-ui-permissions, card-ui-generate, card-ui-chat-page, workshop-publish, preset-thinking, plugins-transport, card-ui-face-takeover, plugin-overlay, context-memory-book]
+sources: [server/card-scripts.mjs, server/helper-scripts.mjs, web/shared/th-api.js, web/card-scripts.js, web/compat.js, server/schema.mjs, server/preset-scripts.mjs, server/global-scripts.mjs, server/workshop/scan.mjs, web/card-check.js, server/transport.mjs, server/transport-turn.mjs, server/turn-commit.mjs, server/plugin-reads.mjs]
+fingerprint: 0d51b1b48f58
 ---
 
 # 卡里的酒馆助手脚本在 CicaTavern 里怎么跑
@@ -171,6 +171,7 @@ eventOn(getButtonEvent('重掷气运'), async () => {
 - 一个脚本启动时出错，提示一次是哪个脚本（报错太长的截短），完整的报错连同第几行和调用栈记进「错误日志」；别的脚本照常。
 - 打包好的脚本要的 jQuery、lodash、Vue、VueRouter 总会先载好；Zod、YAML、jQuery UI、Font Awesome、Tailwind 在代码里看得出用到时载入。都从 jsDelivr 等公共 CDN 来，要开着「加载酒馆助手脚本库」。
 - 找 SillyTavern 聊天楼层（`#chat .mes .mes_text`）的脚本能找到一份排好的最近 100 楼原文，见 `#card-ui-chat-page`。
+- 3.2.0 起，开场白或显示正则画出的卡面本身没有脚本，卡自己的页面脚本又在找里面的特有标记时，脚本能在那一楼找到卡面的副本。比如卡面写 `<button data-inn-menu>菜单</button>`，脚本找 `[data-inn-menu]`。点击、输入和按键会传给副本，脚本改完的样子会显示回原处。预设、全局脚本和插件拿不到这份副本。见 `#card-ui-face-takeover`。
 - 用不了的：改 SillyTavern 自己的菜单、设置页、提示词管理页面；直接调用 SillyTavern 后台接口；注册模型工具（function calling）；拦截或改写发给模型的请求；切换、新建、删除预设，装扩展，新建或修改角色卡和用户角色。用到这些的那一步失败，其余照常。
 - 读和改**这个对话正在用的预设**可以（`getPreset`、`replacePreset`、`updatePresetWith`）。从工坊装的卡改预设，每次先问玩家。3.2.0 起 `getPreset()` 还给 `uses`（哪些条目是压缩要求、记忆要求），只读，改它要在预设窗口里。
 
@@ -293,6 +294,7 @@ ensureReasoning()
 - 联网的主机按代码里写出的完整地址算，常见库的主机不算。
 - `send`、`model`、`net`、`transport` 四项在投稿的「脚本」一步要各写一句为什么需要，不写报 `scripts-why-missing`，投不了稿。新版本多了能力或主机，玩家更新前会被问一次。
 - 每项能力只限谁（`preset` 只算卡的，`transport`、`panel`、`settings` 只算插件的）、第一次用时问不问玩家、从哪版起，见 [../api/tavern-helper.md](../api/tavern-helper.md) 的「需要声明的能力」。插件用到比 3.0.0 新的能力（比如 3.2.0 起的 `transport`），插件文件里要写 `requires.app`，`check` 不写会提醒。
+- 3.2.1 起，插件写 `pages.overlay` 可以提供跨对话保留的悬浮窗，`requires.app` 至少写 `3.2.1`。只有悬浮页里的代码会被检查是否用到导航摘要、切换对话、调用应用界面和整理资料这四项能力。它们分开授权。悬浮页读不到消息正文，也不能用普通页面的酒馆助手接口。见 [悬浮页示例](../tutorial/05-插件.md#overlay)。
 - 审核的人会读代码，和写的理由对照（`scripts-present`）。
 
 ## 插件的请求钩子
@@ -309,7 +311,7 @@ CicaTavern.transport.register({
 ```
 
 - **玩家同意**：能力表里叫「改写发给模型的请求和收到的回复」（`transport`）。每台酒馆（运行它的那台电脑或手机，连到它的页面共用）第一次发送前问玩家一次，回答不随多端同步；插件关掉、卸载或改成不允许，下一轮就不调。新版本能做的事变多、重新安装、被多端同步删掉又带回来，都重新问。
-- **沙盒里有什么**：`register`、什么都不打印的 `console`，和 `ctx` 上两个只读函数：`ctx.getStorage(key)` 读插件 `localStorage` 的当前快照，`ctx.getChatStorage(key)` 读这段对话的分批存储，没有就是 `null`。每轮开始读一次。没有 Key、地址、请求头、网络、文件，不能 `import`，没有酒馆助手的函数。沙盒按对话分开：换了对话脚本重新加载，脚本里自己的变量不带过去。
+- **沙盒里有什么**：`register`、什么都不打印的 `console`，和 `ctx` 上两个只读函数：`ctx.getStorage(key)` 读插件 `localStorage` 的当前快照，`ctx.getChatStorage(key)` 读这段对话的分批存储，没有就是 `null`。每轮开始读一次。没有 Key、地址、请求头、网络、文件，不能 `import`，没有酒馆助手的函数。3.2.1 起，每个插件在每段对话里各用一个沙盒。两段对话同时生成时，各自用到这一轮结束。同一段对话的下一轮可能复用沙盒，也可能重新加载脚本。要保留的数据请写进存储。
 - **时限**：每个钩子每次 1500 毫秒，一轮所有插件合计 3000 毫秒，到点打断；脚本加载（跑一遍顶层代码）也算在这 3000 毫秒里，顶层只放 `register`。抛错、超时、返回的格式不对，这次跳过这个插件，用它之前那一份接着走，记进「错误日志」。返回值要能转成 JSON。
 - **只管故事的每一轮**：发出、继续生成、自动续写、补救。压缩、长期记忆整理、插件自己的 `generate` 不经过。只适用于支持这个能力的接口（能发消息列表的那几种）。
 - **`beforeRequest(ctx)`**：拿到 `{ meta, system, messages, options }`（`meta` 有 `chatId`、`turnKind`、`attempt`、`providerApi`、`modelId`、`stream`、`hasExternalTools`、`isContinue`、`rescueContext`；`options` 有 `stream`、`maxTokens`、`thinkingOff`、`effort`）。返回 `{ system, messages, tools, toolChoice, options, streamReplaceRules, preserveTags }` 里要改的。`messages` 只能是合法角色，普通消息要有 `content`（字符串，或 `text` 片段加应用原来给的别的片段），`tool` 的结果要对应前面的调用，最长原来的 2 倍加 20 万字，不合格当没改。应用文件工具的结果插件看到的是占位，模型照样收到真的；原样留下的消息照应用原来的那条发（签名、调用 ID、缓存标记都在）。`options` 只认 `stream`、`thinkingOff`、`effort`。多个插件依次传。
@@ -327,6 +329,7 @@ CicaTavern.transport.register({
 3.2.0 起只有**插件**能用（卡的脚本里写一样的代码不算），旧版应用里没有：先判断 `window.CicaTavern?.context` 在不在，插件文件里写 `"requires": { "app": "3.2.0" }`。
 
 - **读**（能力 `system`，「读剧情存档和记忆簿」，装上时列给玩家看，不问）：`CicaTavern.context.usage()` 上下文用了多少（和顶栏同一个数）、`context.archive()` 最新一份剧情存档、`CicaTavern.memory.list({ kind, since })` 记忆簿条目（玩家关着长期记忆时是空数组）、`memory.recalled()` 最近一轮想起的标题、`CicaTavern.vn.state()` 视觉小说读到哪（只在页面上有）。都是 async、只读，读的是玩家当前这条分支；每次读服务器都再查插件开着、有 `system`。跟着变量的后台脚本里也有同名的 `context`、`memory` 四个函数。
+- **剧情标注**（3.2.1 起）：`memory.list()` 返回的条目可能有 `story`，也可能没有。插件能读到仅留档的记忆和限定知情人的记忆，不能把整个列表当作角色已知的事发给模型。字段见 [记忆簿接口](../api/cicatavern.md)。页面上 `memory.notifiesSwitch === true` 时，开关长期记忆也会触发 `memory.onChange`，收到后重新读取。
 - **收通知**：`context.onCompaction(fn)`、`memory.onChange(fn)`、`vn.onChange(fn)`，存好以后才发，一件事一次，只说变了（`{ chatId, nodeId, revision, eventId, kind }`），要内容自己再读。**不保证送达**：页面关着、休眠、切走时的不补发，回到这段对话时重读一遍，以读到的为准。后台脚本里是 `eventOn('compacted', fn)`、`eventOn('memoryChanged', fn)`，只发给有 `system` 的插件脚本，只听这两个、不碰页面的脚本也放在后台跑。
 - **世界书这一轮触发了哪些**：`tavern_events.WORLD_INFO_ACTIVATED`（`world_info_activated`），这一轮的提示拼好以后发一次，参数 `{ selected, included, carried }`，每条 `{ book, uid, title }`，不带正文；卡的脚本都收得到，插件要声明 `book`。重新生成和查看提示词不发；报的是插件改写请求之前的。
 - **朗读**：`CicaTavern.voice.speak(text, { voice })` 用玩家设好的音色读（`voice` 写名册里的人名），`voice.stop()` 停下，要能力 `audio`；每个插件每分钟 10 次、一次 500 字；玩家的音色是云端服务时第一次用会问玩家。`voice.onSpeak(fn)` 听应用自己的朗读开始、结束，要 `system`。

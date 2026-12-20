@@ -172,3 +172,49 @@ test('工坊 on a computer stays as it was: 发布 on the top, the words on the 
   assert.ok(await evaluate(shown('.workshop-dialog .ws-list > .ws-choices')), 'the kinds and 分区 above the list')
   assert.equal(await evaluate("document.querySelector('.workshop-dialog .ws-active')"), null)
 })
+
+test('琉璃 on a phone (the user, 2026-12-19: 「有些地方UI排版是乱的」): the drawer on one measure, a chat\'s actions in one ⋯; 工坊\'s buttons filled alike, an icon in its button\'s colour (in a browser)', { skip: !browserPath() && 'no Chrome or Edge here', timeout: 180000 }, async t => {
+  const root = await world(t)
+  const call = async (pathname, method, body) => (await fetch(`${root}${pathname}`, { method, headers: { 'content-type': 'application/json', 'x-agent-tavern': '1' }, body: JSON.stringify(body) })).json()
+  await call('/api/settings', 'PUT', { webFonts: false, appearance: { style: 'glass' } })
+  const made = await call('/api/cards/import', 'POST', { filename: 'x.png', data: card('me.x', '雁回关', 'all').bytes.toString('base64') })
+  await call('/api/chats', 'POST', { cardId: (made.card ?? made).id })
+  const page = await openPage('about:blank')
+  t.after(() => page.close())
+  await page.cdp('Emulation.setDeviceMetricsOverride', { width: 412, height: 907, deviceScaleFactor: 1, mobile: true })
+  await page.cdp('Emulation.setTouchEmulationEnabled', { enabled: true })
+  await page.cdp('Page.navigate', { url: `${root}/?mute` })
+  await page.until("document.documentElement.dataset.edition && document.querySelector('#chat-list li.active')")
+  await page.click('#toggle-left')
+  // Read once the drawer is all the way in.
+  const drawer = await page.once("(p => p.parentElement.classList.contains('show-left') && p.getBoundingClientRect().left === 8)(document.querySelector('.pane.left'))", `(() => {
+    const pane = document.querySelector('.pane.left').getBoundingClientRect()
+    const sides = selector => { const box = document.querySelector(selector).getBoundingClientRect(); return [Math.round(box.left - pane.left), Math.round(pane.right - box.right)] }
+    const entries = [...document.querySelectorAll('.pane-actions .import')].map(one => one.getBoundingClientRect())
+    return {
+      rows: ['#card-list li.active', '#chat-list li.active'].map(sides), search: sides('.card-search-row'),
+      lefts: [...new Set(entries.map(box => Math.round(box.left)))].length, tops: [...new Set(entries.map(box => Math.round(box.top)))].length,
+      buttons: [...document.querySelectorAll('#chat-list li.active button')].filter(one => one.offsetWidth).map(one => one.textContent),
+    }
+  })()`)
+  assert.deepEqual(drawer, { rows: [[12, 12], [12, 12]], search: [12, 12], lefts: 2, tops: 2, buttons: ['⋯'] })
+  await page.click('#chat-list li.active .chat-more')
+  assert.deepEqual(await page.once("document.querySelector('.pop-menu')", "[...document.querySelectorAll('.pop-menu button')].map(one => one.textContent)"), ['导出对话', '重命名', '删除对话'])
+  await page.clickWhen("[...document.querySelectorAll('.pop-menu button')].find(one => one.textContent === '导出对话')")
+  await page.until("document.querySelector('.pop-menu')?.textContent.includes('.tavernchat')")
+
+  await page.click('#workshop-open')
+  await page.click('.workshop-dialog[open] .ws-tabs [data-tab=browse]')
+  const browse = await page.once("document.querySelectorAll('.workshop-dialog .ws-tile').length >= 3", `(() => {
+    const colour = (selector, what = 'color') => getComputedStyle(document.querySelector('.workshop-dialog ' + selector))[what]
+    return { fab: colour('.ws-fab .ws-icon') === colour('.ws-fab'), line: colour('.ws-kind-strip .ws-choice', 'borderTopColor'), search: colour('.ws-search', 'borderTopLeftRadius'), wide: document.querySelector('.workshop-dialog .ws-body').scrollWidth <= innerWidth }
+  })()`)
+  assert.deepEqual(browse, { fab: true, line: 'rgba(0, 0, 0, 0)', search: '999px', wide: true })
+  // An item's page: 安装 and 喜欢 in one row, the same height, from side to side.
+  await page.click('.workshop-dialog .ws-tile')
+  const hero = await page.once("document.querySelector('.workshop-dialog .ws-like')", `(() => {
+    const boxes = [...document.querySelectorAll('.workshop-dialog .ws-hero-actions .btn')].map(one => one.getBoundingClientRect())
+    return { n: boxes.length, tops: new Set(boxes.map(box => Math.round(box.top))).size, heights: new Set(boxes.map(box => Math.round(box.height))).size, left: Math.round(boxes[0].left), right: Math.round(document.querySelector('.workshop-dialog .ws-detail').getBoundingClientRect().right - boxes.at(-1).right) }
+  })()`)
+  assert.deepEqual(hero, { n: 2, tops: 1, heights: 1, left: 16, right: 0 })
+})

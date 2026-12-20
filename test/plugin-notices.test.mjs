@@ -37,6 +37,7 @@ test('who hears a notice: the plugin on, with system, this chat, a floor of its 
 
 test('in a frame: each listener hears its kinds once; stop() stops it; reload reaches all three', async () => {
   const f = frame()
+  assert.equal(f.eval("CicaTavern.memory.notifiesSwitch"), true)
   f.eval(`globalThis.heard = { context: [], memory: [], vn: [] }
 globalThis.stops = {
   context: CicaTavern.context.onCompaction(n => heard.context.push(n.kind + ':' + n.eventId)),
@@ -135,7 +136,7 @@ test('the server: a notice once each, after the save, with no content; none for 
     for (let i = 0; i < 100 && heard.length < count; i++) await settle(20)
   }
   // The 记忆簿 edited by the player.
-  assert.equal((await send(`/api/chats/${chatId}/memory`, { entries: [{ kind: 'person', title: '林雪', text: '班长' }] }, 'PUT')).status, 200)
+  assert.equal((await send(`/api/chats/${chatId}/memory`, { ...await (await send(`/api/chats/${chatId}/memory`, undefined, 'GET')).json(), ops: [{ type: 'add', entry: { kind: 'person', title: '林雪', text: '班长' } }] }, 'PUT')).status, 200)
   await waitFor(1)
   assert.deepEqual(heard.map(one => one.kind), ['memory'])
   const first = heard[0]
@@ -179,7 +180,7 @@ test('a plugin\'s server script hears memoryChanged with system, and reads there
   assert.deepEqual(hearing.uses, ['system'])
   assert.deepEqual(deaf.uses, [])
   for (const one of [hearing, deaf]) await send(`/api/plugins/${one.id}`, { on: true }, 'PUT')
-  assert.equal((await send(`/api/chats/${chatId}/memory`, { entries: [{ kind: 'person', title: '林雪', text: '班长' }] }, 'PUT')).status, 200)
+  assert.equal((await send(`/api/chats/${chatId}/memory`, { ...await (await send(`/api/chats/${chatId}/memory`, undefined, 'GET')).json(), ops: [{ type: 'add', entry: { kind: 'person', title: '林雪', text: '班长' } }] }, 'PUT')).status, 200)
   let log = ''
   for (let i = 0; i < 150 && !log.includes('听者 heard'); i++) {
     await settle(20)

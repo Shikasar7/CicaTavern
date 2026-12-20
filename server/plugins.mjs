@@ -1,5 +1,5 @@
-// 插件 (plans/19 第八节 5): one or more global Tavern Helper scripts (global-scripts.mjs) and, if it has them, a panel
-// in the right column and a page of its own in 设置 → 更多 → 插件, with a list of what it may do that the app holds it
+// 插件 (plans/19 第八节 5): global Tavern Helper scripts (global-scripts.mjs) and/or pages (a panel in the right column,
+// a settings page or an overlay), with a list of what it may do that the app holds it
 // to (card-scripts.mjs on the server, app.js on the page). A plugin is not a card's: it runs in every chat.
 //
 // Its scripts are kept with the other global scripts, each tagged with the plugin's id and named 「插件名/脚本名」, so
@@ -27,7 +27,7 @@ import { httpError, newId, writeJson } from './store.mjs'
 import { decideTransport, forgetTransport, grantPrint, transportGrants } from './transport-grants.mjs'
 
 export const PLUGIN_FORMAT = 'cicatavern-plugin'
-export const PLUGIN_PAGES = Object.freeze(['panel', 'settings'])
+export const PLUGIN_PAGES = Object.freeze(['panel', 'settings', 'overlay'])
 // A plugin file's limits, as cleanPluginFile keeps to them and the 创作者工具包's spec states them (workshop/fields.mjs).
 export const PLUGIN_LIMITS = Object.freeze({ name: 40, about: 1000, title: 30, page: 2_000_000, scripts: 20, scriptChars: 8_000_000 })
 const NAME_MAX = PLUGIN_LIMITS.name
@@ -39,11 +39,13 @@ export function pluginCapacity(json, bytes) {
   const length = text => typeof text === 'string' ? text.length : 0
   const panel = length(json.pages?.panel?.html)
   const settings = length(json.pages?.settings?.html)
+  const overlay = length(json.pages?.overlay?.html)
   const scriptChars = scripts.reduce((n, script) => n + length(script?.content), 0)
-  const extended = panel > 500_000 || settings > 500_000 || scripts.length > 10
+  const extended = panel > 500_000 || settings > 500_000 || overlay > 500_000 || scripts.length > 10
   const rows = [
     [msg`右栏面板 pages.panel.html`, panel, PLUGIN_LIMITS.page],
     [msg`设置页 pages.settings.html`, settings, PLUGIN_LIMITS.page],
+    ...(overlay ? [[msg`悬浮页 pages.overlay.html`, overlay, PLUGIN_LIMITS.page]] : []),
     [msg`独立脚本`, scripts.length, PLUGIN_LIMITS.scripts, msg`段`],
     [msg`脚本正文合计`, scriptChars, PLUGIN_LIMITS.scriptChars],
     ...(bytes == null ? [] : [[msg`工坊 JSON（20 MiB）`, bytes, MAX_FILE, msg`字节`]]),
@@ -54,7 +56,7 @@ export function pluginCapacity(json, bytes) {
   if (extended) lines.push(msg`超过旧版容量，请用支持扩容的新版安装。`)
   // Past nine tenths of a limit: the page asks before it installs one that is (web/plugins.js), as it does for `extended`.
   const near = rows.some(([, used, limit]) => used > limit * 0.9)
-  return { panel, settings, scripts: scripts.length, scriptChars, bytes, extended, near, errors, text: lines.join('\n') }
+  return { panel, settings, overlay, scripts: scripts.length, scriptChars, bytes, extended, near, errors, text: lines.join('\n') }
 }
 
 /**
@@ -131,7 +133,7 @@ const line = (value, max) => String(value ?? '').replace(/\s+/g, ' ').trim().sli
 const cleanName = value => line(value, NAME_MAX).replace(/[/\\\u0000]/g, '-')
 
 /**
- * A plugin file as it may be kept: { name, about, scripts, pages: { panel?: { title, html }, settings?: … } }; null for
+ * A plugin file as it may be kept: { name, about, scripts, pages: { panel?: { title, html }, settings?: …, overlay?: … } }; null for
  * a file that is not one (no scripts and no pages, or not this format).
  */
 export function cleanPluginFile(json) {
@@ -157,7 +159,7 @@ export function cleanPluginFile(json) {
 
 /**
  * What a plugin's code can do, as scan.mjs reads a card's: its scripts and its pages, and the places it takes (a
- * panel, a settings page) by the pages it brings. → { count, server, page, uses, hosts, remote, sha256 } or null.
+ * panel, settings or overlay) by the pages it brings. → { count, server, page, uses, hosts, remote, sha256 } or null.
  */
 export function scanPlugin(plugin) {
   const pieces = [

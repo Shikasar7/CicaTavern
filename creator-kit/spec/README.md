@@ -1,4 +1,4 @@
-<!-- 由 scripts/creator-kit.mjs build 按 CicaTavern 3.2.0 的代码生成（server/workshop/fields.mjs），不要手改：改应用代码再生成。 -->
+<!-- 由 scripts/creator-kit.mjs build 按 CicaTavern 3.2.1 的代码生成（server/workshop/fields.mjs），不要手改：改应用代码再生成。 -->
 
 # 格式说明
 
@@ -20,6 +20,6 @@
 | 文风 | [style.md](style.md) | style.json（或一段纯文字的 .txt） |
 | 投稿时填的信息 | [item.md](item.md) | 在 CicaTavern 的「发布」里填，不在作品文件里 |
 
-共同的上限：单个文件 20 MB；文件包和 mod 投到官方工坊 500 MB（在线提交和「只导出文件」一样；第三方源 100 MB）；缩略图和预览图每张 2 MB、最多 6 张。
+共同的上限：单个文件 20 MB；文件包和 mod 投到官方工坊 500 MB（在线提交和「只导出文件」一样；第三方源 100 MB）；缩略图和预览图每张 2 MB、最多 12 张。
 
 检查代码：[checks.md](checks.md)。预设、正则集、世界书、文风这四种也合在 [json-packs.md](json-packs.md) 里列出。

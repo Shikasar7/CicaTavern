@@ -2,10 +2,10 @@
 title: 正则
 summary: 卡自带正则每个字段在 CicaTavern 里的效果、运行顺序、深度、美化和隐藏变量块、上限、超时和检查会报的问题
 since: 3.0.0
-checked: 3.1.0
-help: [macros, regex-window, regex-edit, regex-effect, regex-sets, regex-import-export, regex-st-compat, regex-talk, card-check, card-check-bricks, card-edit-export, card-ui-frames, err-regex-too-long, err-regex-invalid, err-chat-froze]
-sources: [web/shared/regex.js, server/regex.mjs, server/regex-guard.mjs, server/regex-worker.mjs, server/engine.mjs, server/prompt.mjs, web/render.js, server/forge/check.mjs, server/workshop/checks.mjs]
-fingerprint: 113c3a1ad2a0
+checked: 3.2.0
+help: [macros, regex-window, regex-edit, regex-effect, regex-sets, regex-import-export, regex-st-compat, regex-talk, card-check, card-check-bricks, card-edit-export, card-ui-frames, err-regex-too-long, err-regex-invalid, err-chat-froze, card-ui-face-takeover]
+sources: [web/shared/regex.js, server/regex.mjs, server/regex-guard.mjs, server/regex-worker.mjs, server/engine.mjs, server/prompt.mjs, web/render.js, server/forge/check.mjs, server/workshop/checks.mjs, web/shared/th-api.js]
+fingerprint: 7372222cc380
 ---
 
 # 正则
@@ -144,6 +144,7 @@ fingerprint: 113c3a1ad2a0
 - 整套界面代码不必塞进每条替换：代码放进世界书的 `@frame-ui` 条目，替换里只放一个小壳。写法和图片怎么拿见 [../tutorial/03-卡片界面和状态栏.md](../tutorial/03-卡片界面和状态栏.md) 和 [./status-bar.md](./status-bar.md)。
 - MVU 状态栏的老做法：正则查找 `<StatusPlaceHolderImpl/>`、换成整页状态栏。只要有一条开着的正则的查找里写了 `StatusPlaceHolderImpl`，页面就在最新一条回复末尾自动补上这个占位，模型没写也行；正文里别处的占位挪到正文之后。
 - 美化正则改的是显示，旧回复也会按新正则重画；要旧回复保持原样，用 `maxDepth` 限定。
+- 从 3.2.0 起，显示正则画出的按钮可以交给这张卡自己的页面脚本处理。卡面本身不带脚本，用特有的 `data-…` 属性标出按钮，让脚本用同一个选择器找到它。检查卡时看有没有「这张卡的脚本会接管回复里的卡面」提示，详见 [页面脚本](./scripts.md) 和 `#card-ui-face-takeover`。
 - 从工坊装来的正则集、预设里的正则拼出或改过的界面，在玩家信任它之前不运行脚本（`#err-workshop-trust-blocked`，在 CicaTavern 仓库 docs/help/errors.md）。正则集作品里本来就不能带会运行的代码（`pack-runs-code`）。
 
 ## 对玩家藏起变量块

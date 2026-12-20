@@ -3111,15 +3111,15 @@ function shimMain(ctx, makeFetch, olderLorebooks, indexedDb, makeAssets, makeMir
   // @api-meta context.usage {"since": "3.2.0", "needs": ["system"], "errors": "没声明 system、插件关着、对话切走了：Promise 以 Error 拒绝"}
   // @api context.archive | CicaTavern.context.archive() → Promise<{ summary, turns, at, model, kept } 或 null> | 插件 | 当前分支上最新一份剧情存档：summary 正文，turns 压缩到第几轮，at 时间，model 写它的模型，kept 是不用模型、只留原文时留的轮数；没有存档是 null
   // @api-meta context.archive {"since": "3.2.0", "needs": ["system"], "errors": "同 context.usage"}
-  // @api memory.list | CicaTavern.memory.list({ kind?, since? }?) → Promise<条目[]> | 插件 | 当前分支在用的记忆簿条目 { id, kind, title, keys, text, from, to, pinned }，from、to 是整数轮次；kind 只要一类（person、event、thing、promise），since 只要到这一轮还有效的；玩家关着长期记忆时是空数组
+  // @api memory.list | CicaTavern.memory.list({ kind?, since? }?) → Promise<条目[]> | 插件 | 当前分支在用的记忆簿条目 { id, kind, title, keys, text, from, to, pinned, story? }，旧版或未标注时可无 story；可选标注含 when（时间）、people（涉及人物数组）、knownBy（知情人数组，空数组表示待核实）、basis（fact/rumor/guess）、state（open/done/cancelled/past）、muted（仅留档）。读取包含受限条目，勿当作角色已知。from、to 是整数轮次；kind 只要一类（person、event、thing、promise），since 只要到这一轮还有效的；玩家关着长期记忆时是空数组
   // @api-meta memory.list {"since": "3.2.0", "needs": ["system"], "errors": "同 context.usage"}
-  // @api memory.recalled | CicaTavern.memory.recalled() → Promise<string[]> | 插件 | 最近一轮「想起」的记忆条目的标题
+  // @api memory.recalled | CicaTavern.memory.recalled() → Promise<string[]> | 插件 | 最近一轮「想起」的记忆条目的标题；关闭长期记忆时是空数组
   // @api-meta memory.recalled {"since": "3.2.0", "needs": ["system"], "errors": "同 context.usage"}
   // @api vn.state | CicaTavern.vn.state() → Promise<{ on, scene, sprites, line, lines }> | 插件 | 视觉小说：on 是这段对话开没开视觉小说，scene 是当前地点 { place, drawn }，sprites 是台上的人 [{ name, expression }]，line 是正在读第几句（从 0 数），lines 是这一轮一共几句；没开时 scene、sprites 为空
   // @api-meta vn.state {"since": "3.2.0", "needs": ["system"], "errors": "同 context.usage"}
   // @api context.onCompaction | CicaTavern.context.onCompaction(fn) → stop() | 插件 | 剧情存档有变化时调用 fn({ chatId, nodeId, revision, eventId, kind })：kind 是 compactionStarted（开始压缩）、compaction（压缩完、存好了）、compactionFailed、compactionEdited（玩家改了存档）、compactionDropped（撤销了存档）、reload（切了分支、回退或同步了，状态要重读）。只说变了，不带内容：要内容调 context.archive()。只发保存成功之后的，页面关着、切走时的不补发：回来时自己重读一遍
   // @api-meta context.onCompaction {"since": "3.2.0", "needs": ["system"], "errors": "不会失败；没声明 system 时收不到"}
-  // @api memory.onChange | CicaTavern.memory.onChange(fn) → stop() | 插件 | 记忆簿有变化时调用 fn（同上，kind 是 memory 或 reload）：压缩顺带写了记忆、边玩边整理、玩家改了记忆簿。要内容调 memory.list()；不补发
+  // @api memory.onChange | CicaTavern.memory.onChange(fn) → stop() | 插件 | 记忆簿有变化时调用 fn（同上，kind 是 memory 或 reload）：压缩顺带写了记忆、边玩边整理、玩家改了记忆簿。要内容调 memory.list()；不补发。仅页面的可选标志 CicaTavern.memory.notifiesSwitch === true 表示开关变化也会通知，无需轮询；旧版可无此标志
   // @api-meta memory.onChange {"since": "3.2.0", "needs": ["system"], "errors": "不会失败；没声明 system 时收不到"}
   // @api vn.onChange | CicaTavern.vn.onChange(fn) → stop() | 插件 | 视觉小说换了地点、人或读到下一句时调用 fn（kind 是 vn 或 reload）；要内容调 vn.state()
   // @api-meta vn.onChange {"since": "3.2.0", "needs": ["system"], "errors": "不会失败；没声明 system 时收不到"}
@@ -3199,6 +3199,7 @@ function shimMain(ctx, makeFetch, olderLorebooks, indexedDb, makeAssets, makeMir
       onCompaction: listener => listenTo(noticeListeners.context, listener),
     },
     memory: {
+      get notifiesSwitch() { return true },
       list: (options = {}) => call('pluginRead', { chat: ctx.chatId, what: 'memory', kind: options && typeof options.kind === 'string' ? options.kind : null, since: options && Number.isInteger(options.since) ? options.since : null }),
       recalled: () => call('pluginRead', { chat: ctx.chatId, what: 'recalled' }),
       onChange: listener => listenTo(noticeListeners.memory, listener),

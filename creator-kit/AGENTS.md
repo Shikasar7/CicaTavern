@@ -119,7 +119,8 @@
 
 **插件（JSON）**：
 
-- `{ "format": "cicatavern-plugin", "version": 1, "name", "about", "scripts": [...], "pages": { "panel": { "title", "html" }, "settings": { "title", "html" } } }`。脚本和页面至少要有一样。
+- `{ "format": "cicatavern-plugin", "version": 1, "name", "about", "scripts": [...], "pages": { "panel": { "title", "html" }, "settings": { "title", "html" }, "overlay": { "title", "html" } } }`。脚本和页面至少要有一样。
+- 插件的 `pages.overlay` 从 3.2.1 起可用：这是由宿主管理的独立悬浮页，不联网、不提供消息正文或普通框架 API。只用[独立接口](api/cicatavern.md#overlay)，读列表、切换、宿主界面操作、资料整理分别授权。
 - 可选的 `"release": { "id": "条目名", "version": "0.2.0", "changes": "改了什么" }`：应用靠它认出装着的旧版、预填发布更新。`id` 用作者投稿时的条目名（不带短名，问作者，不要编），每次改完把 `version` 加一、`changes` 写这一版改了什么（600 字以内）。上面的 `version` 是格式版本，一直是 1。
 - 每段脚本：`{ "type": "script", "id", "name", "enabled": true, "content": "代码", "info", "button": { "enabled": true, "buttons": [{ "name": "按钮名", "visible": true }] }, "data": {} }`。按钮写在 `button.buttons` 里，代码用 `eventOn(getButtonEvent('按钮名'), fn)` 听。
 - 上限：名字 40 字，`about` 1000 字，最多 20 段脚本（所有脚本的代码合计 800 万字），每个页面 200 万字，页面标题 30 字。面板或设置页超过 50 万字、脚本超过 10 段的插件，3.1.0 和更早的版本装不全。

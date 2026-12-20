@@ -173,11 +173,11 @@
       </header>
       <!-- 创意工坊: on top, in the same style as the buttons under it (the player's ask, 2026-12-06), a dot after its name
            when there is news, as after a card's name. -->
+      <div class="pane-actions">
       <button class="import workshop-open" id="workshop-open" type="button" title="别人分享的角色卡、插件和内容包：浏览、安装、更新，也能发布自己的">
         <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3.5 8.5 10 4l6.5 4.5" /><path d="M5 8v7.5h10V8" /><path d="M8.5 15.5v-4h3v4" /></svg>
         <span>创意工坊</span>
       </button>
-      <div class="pane-actions">
       <label class="import" title="SillyTavern 角色卡（PNG/JSON）、世界书、预设（JSON），或插件、主题、界面配色、状态栏外观、题材包的文件，也可以直接把文件拖进窗口">
         <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 3v10m0 0-4-4m4 4 4-4M4 16h12" /></svg>
         <span class="wide-label">导入角色卡、世界书或预设</span>
@@ -836,10 +836,12 @@
 
   <dialog id="memory-dialog" class="dialog wide">
     <form method="dialog" id="memory-form">
-      <h2>记忆簿 <span class="chip">Beta</span></h2>
-      <div class="memory-switch">
-        <label class="check-row"><input type="checkbox" id="memory-on"> 打开长期记忆（所有对话）</label>
-        <button class="btn small ghost" type="button" id="memory-settings" title="设置 → 模型 → 长期记忆：边玩边整理、每次附上多少">更多设置</button>
+      <div class="memory-top">
+        <h2><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><path d="M12 6C9 4 6 3.5 2 4v15c4-.5 7 0 10 2 3-2 6-2.5 10-2V4c-4-.5-7 0-10 2v15"/><path d="M16 4.5v7L18 10l2 1V4" fill="currentColor" stroke="none"/></svg>记忆簿 <span class="chip">Beta</span></h2>
+        <div class="memory-switch">
+          <label class="check-row"><input type="checkbox" id="memory-on"> 打开长期记忆（所有对话）</label>
+          <button class="btn small ghost" type="button" id="memory-settings" title="设置 → 模型 → 长期记忆：边玩边整理、每次附上多少">更多设置</button>
+        </div>
       </div>
       <p class="muted small" id="memory-meta"></p>
       <p class="small" id="memory-status" hidden></p>
@@ -850,7 +852,7 @@
           <select id="memory-model" aria-label="整理记忆簿用的模型" title="「现在整理」和边玩边整理用哪个模型：和「设置 → 长期记忆」里的是同一个"></select>
         </label>
         <button class="btn ghost" type="button" id="memory-tidy" title="现在就把上次记下之后的新剧情整理进记忆簿（一次模型调用）">现在整理</button>
-        <button class="btn" type="button" id="memory-add">新增条目</button>
+        <button class="btn primary" type="button" id="memory-add">新增条目</button>
         <button class="btn" value="cancel">关闭</button>
       </div>
     </form>

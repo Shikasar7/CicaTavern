@@ -16,6 +16,7 @@ import { ABILITIES, ASKED, scanCard, scanPieces } from '../server/workshop/scan.
 import { createPlugins, scanPlugin, cleanPluginFile } from '../server/plugins.mjs'
 import { HIDDEN_RESULT, MAX_TRANSPORT_RESCUES, checkMessages, failureOf, turnHooks } from '../server/transport-turn.mjs'
 import { geminiBody } from '../server/provider-protocols/google-generative.mjs'
+import { KEPT_BOXES, createTransport } from '../server/transport.mjs'
 
 // ─── The scan ───────────────────────────────────────────────────────────────
 
@@ -415,6 +416,83 @@ test('a script\'s own variables are one chat\'s: another chat starts afresh', as
   const other = await call('/api/chats', 'POST', { cardId: chat.cardId })
   await turn('三', other.id)
   assert.deepEqual(asked.map(request => systemOf(request).match(/\[(\d+)\]$/)?.[1]), ['1', '2', '1'])
+})
+
+// A turn's sandboxes are held from its request till its reply is through afterResponse: what happens meanwhile (another
+// chat's turn, the plugin switched off or changed) never disposes them under it ("Lifetime not alive").
+const marking = tag => `CicaTavern.transport.register({ beforeRequest(ctx) { return { system: ctx.system + "[${tag}]" } }, afterResponse(ctx) { return ctx.text + "<${tag}>" } })`
+const ASKING = { system: 'S', messages: [{ role: 'user', content: '走' }] }
+
+async function ownTransport(t, store) {
+  const problems = []
+  const transport = createTransport(store, { onProblem: (plugin, text) => problems.push(`${plugin}：${text}`) })
+  t.after(() => transport.close())
+  const turnOf = async chatId => turnHooks(await transport.forTurn({ chatId }), { ...BASE, chatId })
+  return { transport, problems, turnOf }
+}
+
+test('a turn waiting for its reply keeps its sandbox while another chat\'s turn runs; each chat its own, no more than KEPT_BOXES kept', async t => {
+  const { store, install } = await app(t, () => plain('好。'))
+  await install('改正文', marking('一'))
+  const { transport, problems, turnOf } = await ownTransport(t, store)
+  const a = await turnOf('chatA')
+  assert.equal(a.before(ASKING).request.system, 'S[一]')
+  // While chatA's turn waits for the model, another chat's turn (another tab, another device) comes and goes.
+  const b = await turnOf('chatB')
+  assert.equal(b.before(ASKING).request.system, 'S[一]')
+  assert.equal(b.after({ text: '乙' }), '乙<一>')
+  b.release()
+  // chatA's reply comes back: its afterResponse runs in its own sandbox, as it was.
+  assert.equal(a.after({ text: '甲' }), '甲<一>')
+  assert.deepEqual(problems, [])
+  a.release()
+  a.release()
+  assert.deepEqual(transport.sandboxes(), { kept: 2, alive: 2 }, 'one a chat; released twice is once')
+  // More chats than are kept: the least lately used go, but not one a turn still holds.
+  const held = await turnOf('chatA')
+  for (let i = 0; i < KEPT_BOXES + 4; i++) (await turnOf(`chat${i}`)).release()
+  assert.deepEqual(transport.sandboxes(), { kept: KEPT_BOXES, alive: KEPT_BOXES })
+  assert.equal(held.after({ text: '丙' }), '丙<一>')
+  held.release()
+  assert.deepEqual(transport.sandboxes(), { kept: KEPT_BOXES, alive: KEPT_BOXES })
+  assert.deepEqual(problems, [])
+})
+
+test('a turn waiting for its reply keeps its sandbox while the plugin is switched off or changed; let go of, the old one is disposed', async t => {
+  const { store, install, call } = await app(t, () => plain('好。'))
+  const one = await install('改正文', marking('旧'))
+  const { transport, problems, turnOf } = await ownTransport(t, store)
+  const on = async () => {
+    await call(`/api/plugins/${one.id}`, 'PUT', { on: true })
+    await call(`/api/plugins/${one.id}/transport`, 'PUT', { decision: 'allow' })
+  }
+  // Switched off while chatA's turn waits: the next turn runs none of it, chatA's ends on what it began with.
+  const a = await turnOf('chatA')
+  assert.equal(a.before(ASKING).request.system, 'S[旧]')
+  await call(`/api/plugins/${one.id}`, 'PUT', { on: false })
+  assert.equal(await transport.forTurn({ chatId: 'chatB' }), null)
+  assert.deepEqual(transport.sandboxes(), { kept: 0, alive: 1 }, 'chatA\'s turn still holds its own')
+  assert.equal(a.after({ text: '甲' }), '甲<旧>')
+  a.release()
+  assert.deepEqual(transport.sandboxes(), { kept: 0, alive: 0 })
+  // On again, and a new version put in while chatA's turn waits.
+  await on()
+  const old = await turnOf('chatA')
+  assert.equal(old.before(ASKING).request.system, 'S[旧]')
+  const file = { format: 'cicatavern-plugin', version: 1, name: '改正文', scripts: [{ name: 'hooks', content: marking('新') }] }
+  await call('/api/plugins/import', 'POST', { filename: 'x.json', data: Buffer.from(JSON.stringify(file)).toString('base64'), replace: one.id })
+  await on()
+  // chatA's next turn (from another device) on the new code; the one waiting ends on the old.
+  const next = await turnOf('chatA')
+  assert.equal(next.before(ASKING).request.system, 'S[新]')
+  assert.equal(old.after({ text: '甲' }), '甲<旧>')
+  assert.deepEqual(transport.sandboxes(), { kept: 1, alive: 2 })
+  old.release()
+  assert.deepEqual(transport.sandboxes(), { kept: 1, alive: 1 }, 'the old code\'s sandbox disposed once let go of')
+  assert.equal(next.after({ text: '乙' }), '乙<新>')
+  next.release()
+  assert.deepEqual(transport.sandboxes(), { kept: 1, alive: 1 })
+  assert.deepEqual(problems, [])
 })
 
 test('priority orders them; one that throws, runs past its time or answers wrongly is passed over and the next goes on', async t => {

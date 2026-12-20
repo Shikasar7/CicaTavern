@@ -8,6 +8,7 @@ import { httpError } from './store.mjs'
 import { msg } from './i18n.mjs'
 import { crcOf, zipParts } from './update/zip.mjs'
 import { dropImage } from './draw-history.mjs'
+import { unpackChat } from './chat-form.mjs'
 import { readArtStyles } from './art-styles.mjs'
 import { baseStyle, hasStyles, stylesOf, styleName } from '../web/shared/art-styles.js'
 
@@ -50,7 +51,7 @@ export function createGallery(store, { scenes, media, cgs = null, rulebooks = nu
       if (!kept || kept.mtimeMs !== info.mtimeMs || kept.size !== info.size) {
         let chat
         try {
-          chat = JSON.parse(await readFile(file, 'utf8'))
+          chat = unpackChat(JSON.parse(await readFile(file, 'utf8')))
         } catch {
           continue // being written, or broken: the chat list says so, not this
         }
