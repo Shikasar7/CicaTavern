@@ -127,8 +127,10 @@ test('overlay: basic preferences and theme, separate grants, gestures, host conf
       frame.contentWindow.postMessage({ fixtureFocus: ${i} }, '*')
     })()`)
     await page.until(`outcomes.focused === ${i} && document.activeElement === document.querySelector('.plugin-overlay[open] iframe')`)
-    for (const type of ['keyDown', 'keyUp']) await page.cdp('Input.dispatchKeyEvent', {
-      type, key: ' ', code: 'Space', windowsVirtualKeyCode: 32, nativeVirtualKeyCode: 32,
+    // A synthesized text event can blur the focused frame on macOS between
+    // press and release. Send just the physical Space pair, with no native scan code.
+    for (const type of ['rawKeyDown', 'keyUp']) await page.cdp('Input.dispatchKeyEvent', {
+      type, key: ' ', code: 'Space', windowsVirtualKeyCode: 32,
     })
   }
   await page.until("document.querySelector('#chat-title')?.textContent === 'Original'")
