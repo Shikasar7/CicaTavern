@@ -8,6 +8,7 @@ import { createHash } from 'node:crypto'
 import { readdirSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { stageContent } from '../../scripts/patch-build.mjs'
 import { publicFile } from '../../scripts/public-files.mjs'
 import { RUNTIME_MODULES } from '../../scripts/runtime-modules.mjs'
 
@@ -34,7 +35,14 @@ await writeFile(path.join(out, 'package.json'), JSON.stringify({ name: pkg.name,
 
 // The app re-extracts the assets only when this changes (NodeRuntime.extractIfChanged): everything the phone's
 // Node loads, so a release that only bumps the version (package.json) or a dependency reaches it too.
+const ios = process.env.CICA_STAGE_IOS === '1'
+const [major, minor, patch] = pkg.version.split(/[.-]/).map(Number)
+const config = await stageContent(out, {
+  platform: ios ? 'ios' : 'android', arch: 'arm64', version: pkg.version, beta: !!process.env.CICA_BETA,
+  nativeBuild: ios ? process.env.IOS_BUILD_NUMBER : String(major * 10000 + minor * 100 + patch),
+})
 const hash = createHash('sha256')
+if (config) hash.update(config)
 for (const dir of ['server', 'web', 'docs', 'bin', 'node_modules', ...(process.env.CICA_BUNDLED ? ['bundled'] : [])]) {
   for (const file of readdirSync(path.join(out, dir), { recursive: true }).sort()) {
     const full = path.join(out, dir, String(file))

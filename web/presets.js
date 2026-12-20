@@ -785,11 +785,13 @@ export function initPresets({ api, el, toast, guard, saveFile, getChat, getCard,
   /** 选项的标签名或类名: the preset writes its choices its own way; these make them the buttons under the reply. */
   function choiceSection(detail) {
     const names = detail.choiceNames ?? []
+    const hide = el('input', { type: 'checkbox', checked: detail.hideChoiceButtons === true })
     const input = el('input', { type: 'text', value: names.join(t`、`), placeholder: t`比如 抉择、next_step、choice-item`, spellcheck: 'false', autocomplete: 'off', 'aria-label': t`选项的标签名或类名` })
     const saveNames = guard(async () => {
-      await save({ choiceNames: input.value })
+      await save({ choiceNames: input.value, hideChoiceButtons: hide.checked })
       state.choicesOpen = true
       renderMain()
+      if (state.detail.hideChoiceButtons) return toast(t`已隐藏 Cica 的选项按钮`)
       toast(state.detail.choiceNames.length ? t`回复里的「${state.detail.choiceNames.join(t`、`)}」会当作选项按钮` : t`不再另外认选项的标签`)
     })
     input.addEventListener('keydown', event => {
@@ -799,9 +801,11 @@ export function initPresets({ api, el, toast, guard, saveFile, getChat, getCard,
       }
     })
     const offered = choiceTagsIn(detail).filter(name => !names.includes(name))
-    return el('details', { class: 'preset-scripts preset-choices', open: state.choicesOpen === true || names.length > 0, ontoggle: event => { state.choicesOpen = event.target.open } }, [
+    return el('details', { class: 'preset-scripts preset-choices', open: state.choicesOpen === true || names.length > 0 || detail.hideChoiceButtons, ontoggle: event => { state.choicesOpen = event.target.open } }, [
       el('summary', { text: names.length ? t`选项的写法：${names.join(t`、`)}` : t`选项的写法` }),
       el('p', { class: 'hint', text: t`页面认得 <choices>、<options>、<选项> 这类标签和「A. …」「请选择…：」这类写法，认出来的选项显示成回复下面的按钮。这个预设用自己的标签或样式写选项、显示不成按钮时，把它的标签名（<抉择> 就填 抉择）或者 HTML 的类名（class="choice-item" 就填 choice-item）填在这里，几个用顿号或空格隔开。标签里一行一个选项；类名是每个这样的元素一个选项。不用改预设本身。` }),
+      el('label', { class: 'check-row small' }, [hide, t`隐藏 Cica 的选项按钮，只用预设或角色卡的界面`]),
+      el('p', { class: 'hint', text: t`只影响使用这个预设的对话。请先确认回复里已有能点的选项，否则可能没有按钮可用。取消勾选并保存即可恢复。` }),
       el('div', { class: 'row preset-choice-row' }, [
         input,
         el('button', { type: 'button', class: 'btn small primary', text: t`保存`, onclick: saveNames }),

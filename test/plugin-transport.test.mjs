@@ -10,7 +10,7 @@ import path from 'node:path'
 import { createApp } from '../server/http.mjs'
 import { createStore } from '../server/store.mjs'
 import { normalizeCard } from '../server/cards.mjs'
-import { nativeTools, normalizeProvider } from '../server/providers.mjs'
+import { memoryReasoning, nativeTools, normalizeProvider } from '../server/providers.mjs'
 import { registersTransport, scriptKind } from '../server/helper-scripts.mjs'
 import { ABILITIES, ASKED, scanCard, scanPieces } from '../server/workshop/scan.mjs'
 import { createPlugins, scanPlugin, cleanPluginFile } from '../server/plugins.mjs'
@@ -293,6 +293,220 @@ async function app(t, answer, { settings = {}, card: cardData = {} } = {}) {
 
 const systemOf = request => request.messages.find(message => message.role === 'system')?.content ?? ''
 const plain = (...pieces) => ({ pieces, finish: 'stop' })
+
+test('only an authorized memory plugin controls output and thinking for explicit raw text; one request, no fallback', async t => {
+  const { install, turn, chat, store, stream, call, asked } = await app(t, request => {
+    const last = request.messages.at(-1).content
+    if (last === '空') return { finish: 'stop' }
+    if (last === '思考') return { finish: 'length', usage: { completion_tokens_details: { reasoning_tokens: 200 } } }
+    if (last === '截断') return { pieces: ['截'], finish: 'length' }
+    if (last === '拒绝') return { status: 400, message: 'unsupported thinking field' }
+    return plain('雨伞。')
+  })
+  const journal = await install('手记', 'CicaTavern.transport.register({ beforeRequest: () => null }); if (false) { CicaTavern.memory.turns(); generateRaw({}) }')
+  const [saved] = await store.getProviders()
+  const configured = { ...saved, extraBody: { thinking: { type: 'enabled' }, temperature: 0.45 } }
+  await store.saveProviders([configured])
+  const read = async () => (await call('/api/plugins/' + journal.id + '/read', 'POST', { chat: chat.id, what: 'lineage' })).value
+  assert.equal((await read()).memoryOptionsV1, true)
+  const run = async (params = {}, content = '整理', plugin = journal.id, raw = true) => (await stream('frame-generate', {
+    raw, plugin, config: { ordered_prompts: [{ role:'user', content }], ...params },
+  })).at(-1)
+  const big = { memoryMaxTokens: 65536 }
+  assert.equal((await run(big)).status, 403)
+  await call('/api/global-scripts/permissions', 'PUT', { plugin: journal.id, kind: 'generate', decision: 'allow' })
+  assert.equal((await run(big, '错', null)).status, 403)
+  assert.equal((await run(big, '错', journal.id, false)).status, 400)
+  for (const memoryMaxTokens of [0, -1, 65537, 1.2, '200', null]) assert.equal((await run({memoryMaxTokens})).status, 400)
+  assert.equal((await run({ memoryThinking:'unknown' })).status, 400)
+  assert.equal((await run({ ...big, max_chat_history: 1 })).status, 400)
+  assert.equal(asked.length, 0)
+  assert.equal((await run(big)).text, '雨伞。')
+  assert.equal(asked.at(-1).max_tokens, 65536)
+  assert.deepEqual(asked.at(-1).thinking, { type:'disabled' })
+  assert.equal(asked.at(-1).temperature, 0.45)
+  await run({ memoryThinking:'on', memoryMaxTokens:1 })
+  assert.equal(asked.at(-1).max_tokens, 1)
+  assert.deepEqual(asked.at(-1).thinking, { type:'enabled' })
+  await run({ memoryThinking:'inherit' })
+  assert.equal(asked.at(-1).max_tokens, 8192)
+  assert.deepEqual(asked.at(-1).thinking, { type:'enabled' })
+  for (const raw of [true,false]) {
+    await run({ maxTokens: 90000 },'普通',null,raw)
+    assert.equal(asked.at(-1).max_tokens,8192)
+    assert.deepEqual(asked.at(-1).thinking, { type:'enabled' })
+  }
+  for (const [content, pattern] of [['空', /空回复/],['思考',/思考耗尽/],['截断',/截断/],['拒绝',/调用失败/]]) {
+    const before = asked.length
+    const result = await run(big, content)
+    assert.equal(result.status,502)
+    assert.match(result.message,pattern)
+    assert.equal(asked.length, before+1)
+  }
+  await store.saveProviders([{ ...configured, maxTokens: 1200, extraBody: { ...configured.extraBody, max_tokens:1600 } }])
+  await run(big)
+  assert.equal(asked.at(-1).max_tokens, 1200)
+  await run({ memoryMaxTokens: 1000 })
+  assert.equal(asked.at(-1).max_tokens, 1000)
+  await run({},'普通',null)
+  assert.equal(asked.at(-1).max_tokens, 1200)
+  await store.saveSettings({ memory:{enabled:false,tidy:{model:saved.id+'/m1'}} })
+  const {memoryModelRef} = await read()
+  await run({memoryModel:true,memoryModelRef,memoryMaxTokens:1024,memoryThinking:'off'})
+  assert.equal(asked.at(-1).max_tokens, 1024)
+  assert.deepEqual(asked.at(-1).thinking, {type:'disabled'})
+  await turn('主剧情')
+  assert.equal(asked.at(-1).max_tokens,1600,'normal provider parameters still apply to the story')
+  assert.deepEqual(asked.at(-1).thinking, {type:'enabled'})
+  await store.saveSettings({memory:{enabled:true}})
+  assert.equal((await run(big)).status,409)
+})
+
+test('memory thinking: local protocol detection only, no invented fields for an unknown API', () => {
+  const qianfan = { api:'openai-completions', baseURL:'https://qianfan.baidubce.com/v2', extraBody:{temperature:0.2} }
+  const decide = (provider, mode='off') => memoryReasoning(provider,'model',{},null,mode)
+  assert.deepEqual(decide(qianfan).provider.extraBody, {temperature:0.2,thinking:{type:'disabled'}})
+  assert.deepEqual(decide(qianfan,'on').provider.extraBody.thinking, {type:'enabled'})
+  assert.deepEqual(qianfan.extraBody,{temperature:0.2})
+  const unknown = { ...qianfan, baseURL:'http://localhost:29000/v1' }
+  assert.deepEqual(decide(unknown).provider.extraBody,unknown.extraBody)
+  assert.equal(decide(unknown).reasoning,null)
+  assert.equal(decide({ ...unknown,api:'openai-responses' }).provider.extraBody.reasoning.effort,'none')
+  assert.equal(decide({ ...unknown,api:'google-generative' }).provider.thinking,'off')
+})
+
+test('explicit memory model: selected by player, never inherited by a story, raw call or another plugin, never retried', async t => {
+  const { install, turn, chat, store, stream, call, asked } = await app(t, () => plain('剧情回复。'))
+  const recorder = await provider(t, request => request.model === 'notes'
+    ? plain('只写记忆。')
+    : { status: 400, message: 'max_tokens unsupported, service-private-detail' })
+  const second = normalizeProvider({
+    name: '内部供应商名称', api: 'openai-completions', baseURL: recorder.url,
+    models: [{ id: 'notes', label: '记录员' }, { id: 'offline', label: '记录员' }],
+  })
+  const first = await store.getProviders()
+  await store.saveProviders([...first, second])
+  const select = (model, enabled = false) => store.saveSettings({ memory: { enabled, tidy: { model } } })
+  const script = 'CicaTavern.transport.register({ beforeRequest: () => null }); if (false) { CicaTavern.memory.turns(); generateRaw({}) }'
+  const journal = await install('手记', script)
+  const other = await install('普通', 'CicaTavern.transport.register({ beforeRequest: () => null }); if(false) generateRaw({})')
+  const lineage = async () => (await call('/api/plugins/' + journal.id + '/read', 'POST', { chat: chat.id, what: 'lineage' })).value
+  const permit = (plugin, decision) => call('/api/global-scripts/permissions', 'PUT', { plugin, kind: 'generate', decision })
+  await select('helper')
+  assert.equal((await lineage()).memoryModelLabel, '', 'no helper selected: no implicit fallback to chat')
+  await select(second.id + '/notes')
+  const ref = await lineage()
+  assert.equal(ref.memoryModelLabel, '记录员')
+  assert.ok(ref.memoryModelRef)
+  assert.doesNotMatch(JSON.stringify(ref), /内部供应商名称|127\.0\.0\.1/)
+  await turn('只在剧情里')
+  const ordered_prompts = [{ role: 'system', content: '整理' }, { role: 'user', content: '伞柄' }]
+  const run = async (config = {}, plugin = journal.id, raw = true) => (await stream('frame-generate', {
+    raw, plugin, config: { memoryModel: true, memoryModelRef: ref.memoryModelRef, ordered_prompts, ...config },
+  })).at(-1)
+  assert.equal((await run()).status, 403)
+  await permit(other.id, 'allow')
+  await permit(journal.id, 'allow')
+  assert.equal((await run({}, other.id)).status, 403)
+  assert.equal((await run({}, null)).status, 403)
+  assert.equal((await run({}, journal.id, false)).status, 400)
+  assert.equal((await run({ ordered_prompts: ['chat_history'] })).status, 400)
+  assert.equal((await run({ memoryModelRef: 'wrong' })).status, 409)
+  assert.equal(recorder.asked.length, 0)
+  assert.equal((await run({ model: 'overridden', provider: 'overridden' })).text, '只写记忆。')
+  assert.deepEqual(recorder.asked.map(row => row.model), ['notes'])
+  assert.doesNotMatch(JSON.stringify(recorder.asked), /只在剧情里|雨下了一整夜/)
+  assert.match(JSON.stringify(recorder.asked), /伞柄/)
+  const normal = (await stream('frame-generate', { raw: true, config: { ordered_prompts } })).at(-1)
+  assert.equal(normal.text, '剧情回复。')
+  await select(second.id + '/notes', true)
+  assert.equal((await run()).status, 409)
+  await select(second.id + '/offline')
+  const missing = await lineage()
+  assert.equal(missing.memoryModelLabel, ref.memoryModelLabel)
+  assert.notEqual(missing.memoryModelRef, ref.memoryModelRef)
+  assert.equal((await run()).status, 409)
+  const blocked = await run({ memoryModelRef: missing.memoryModelRef })
+  assert.equal(blocked.status, 502)
+  assert.doesNotMatch(blocked.message, /service-private-detail|内部供应商名称/)
+  await select(second.id + '/missing')
+  assert.equal((await lineage()).memoryModelLabel, '')
+  assert.equal((await run()).status, 400)
+  await select(second.id + '/notes')
+  await store.saveProviders(first)
+  assert.equal((await lineage()).memoryModelLabel, '')
+  assert.equal((await run()).status, 400)
+  assert.deepEqual(recorder.asked.map(row => row.model), ['notes', 'offline'])
+  assert.deepEqual(asked.map(row => row.model), ['m1', 'm1'])
+})
+
+test('per-plugin request receipts: only an insertion still present in this user input counts; retries replace and never share', async t => {
+  const { install, turn, stream, call, chat, asked } = await app(t, () => plain('晴天。'))
+  const writer = await install('手记', `
+    CicaTavern.transport.register({ beforeRequest(ctx) {
+      if (false) CicaTavern.memory.lineage()
+      const { messages, memoryLineage: { userIndex } } = ctx
+      const line = messages[userIndex]
+      if (line.content.includes('等雨')) { for (;;) {} }
+      if (line.content.includes('冬日')) return { memoryCount: 0 }
+      line.content = '【伞上有两只白鹭】' + line.content
+      return { messages, memoryCount: 2 }
+    } })
+  `)
+  const other = await install('观察', `CicaTavern.transport.register({priority:200, beforeRequest(ctx){
+    if (false) CicaTavern.memory.lineage()
+    if (ctx.messages.at(-1).content.includes('取消')) {
+      ctx.messages.at(-1).content=ctx.messages.at(-1).content.replace('【伞上有两只白鹭】','')
+      return { messages:ctx.messages }
+    }
+  }})`)
+  const receipt = async item => (await call('/api/plugins/' + item.id + '/read','POST',{chat:chat.id,what:'lineage'})).value.receipt
+  await turn('我的伞')
+  assert.match(JSON.stringify(asked.at(-1)), /两只白鹭/)
+  assert.deepEqual(await receipt(writer), { status: 'included', count: 2, n: 1 })
+  assert.equal(await receipt(other), null)
+  const field = await turn('冬日')
+  assert.deepEqual(await receipt(writer), { status: 'none', count: 0, n: 2 })
+  await turn('取消')
+  assert.deepEqual(await receipt(writer), { status: 'failed', count: 0, n: 3 })
+  await turn('等雨')
+  assert.deepEqual(await receipt(writer), { status: 'timeout', count: 0, n: 4 })
+  await stream('regenerate', { userNodeId: field.done.chat.path.at(-2).id })
+  assert.deepEqual(await receipt(writer), { status: 'none', count: 0, n: 2 })
+  assert.equal(await receipt(other), null)
+})
+
+
+test('the memory hook sees the actual parent prefix, not the old answer on regeneration, and only with system', async t => {
+  const { install, turn, stream, call, chat, asked } = await app(t, () => plain('她记得那把伞。'))
+  await install('普通', 'CicaTavern.transport.register({ beforeRequest(ctx) { return { system: ctx.memoryLineage ? "leak" : "ok" } } })')
+  const journal = await install('记忆', `
+    CicaTavern.transport.register({
+      beforeRequest(ctx) {
+        if (false) CicaTavern.memory.lineage()
+        const { path, native, userIndex } = ctx.memoryLineage
+        return { system: ctx.system + ':' + JSON.stringify({ path, native, who: ctx.messages[userIndex]?.role }) }
+      }
+    })
+  `)
+  const see = i => JSON.parse(systemOf(asked[i]).split('ok:')[1])
+  const first = await turn('借你一把伞。')
+  assert.ok(first.done)
+  const read = async () => (await call(`/api/plugins/${journal.id}/read`, 'POST', { chat: chat.id, what: 'lineage' })).value
+  const prefix = await read()
+  assert.equal(prefix.api, true)
+  assert.equal(prefix.grant, 'allow')
+  assert.deepEqual(see(0), { path: [], native: false, who: 'user' })
+  const second = await turn('还记得吗？')
+  assert.ok(second.done)
+  const old = await read()
+  const again = await stream('regenerate', { userNodeId: second.done.chat.path.at(-2).id })
+  assert.ok(again.some(event => event.type === 'done'))
+  assert.deepEqual(see(1), { path: prefix.path, native: false, who: 'user' })
+  assert.deepEqual(see(2), see(1))
+  assert.notEqual((await read()).path[1], old.path[1])
+})
+
 
 test('beforeRequest changes what goes out this once, afterResponse what is kept; the request is asked of the plugin each time, and a regenerate runs them again', async t => {
   const { turn, install, asked, stream, chat, call } = await app(t, () => plain('雨停了，', '她笑了。'))

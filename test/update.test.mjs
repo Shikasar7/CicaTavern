@@ -1065,6 +1065,8 @@ async function runSwitch(t, { broken = false, mode = 'update', older = false } =
   await createShortcut(path.join(a, 'CicaTavern.exe'), { folder: links })
   await mkdir(path.join(a, 'update'), { recursive: true })
   await writeFile(path.join(a, 'update', 'state.json'), JSON.stringify({ autoCheck: false, checkedAt: 123, latest: { version: '1.1.0' }, staged: { version: '1.1.0', path: b } }))
+  await mkdir(path.join(a, 'update', 'content-updates'))
+  await writeFile(path.join(a, 'update', 'content-updates', 'preferences.json'), JSON.stringify({ auto: false, wifiOnly: true, other: 'ignored' }))
   if (mode === 'rollback') {
     // B (the target) was replaced by A earlier.
     await mkdir(path.join(b, 'update'))
@@ -1110,6 +1112,7 @@ test('switch-over: the new version starts, then the shortcuts and the old folder
   assert.equal(result.shortcuts, 1)
   const carried = JSON.parse(readFileSync(path.join(b, 'update', 'state.json'), 'utf8'))
   assert.equal(carried.autoCheck, false, '自动检查更新 carries over')
+  assert.deepEqual(JSON.parse(readFileSync(path.join(b, 'update', 'content-updates', 'preferences.json'), 'utf8')), { auto: false, wifiOnly: true })
   const fixed = path.join(path.dirname(b), 'CicaTavern')
   assert.equal(realpathSync.native(fixed).toLowerCase(), realpathSync.native(b).toLowerCase(), 'the fixed folder points at the new one')
   assert.equal(result.fixed, fixed)

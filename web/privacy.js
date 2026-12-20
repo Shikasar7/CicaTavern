@@ -6,9 +6,10 @@
 import { t } from '/i18n.js'
 
 /** What CicaTavern connects to, for the notice and the settings page. */
-export function connectionList(el, { updates }) {
+export function connectionList(el, { updates, sources }) {
   return el('ul', { class: 'privacy-list' }, [
     el('li', { text: t`模型、画图和朗读：只连你自己添加的服务，内容只发给你填的那家。` }),
+    sources?.length ? el('li', { text: t`小修复：从 ${sources.join(', ')} 下载展示资源，可在更新设置关闭。` }) : null,
     updates ? el('li', { text: t`检查更新：每天最多一次，问 GitHub 或国内镜像 cnb.cool，只发版本号。` }) : null,
     el('li', { text: t`酒馆助手脚本库：有些卡片界面要从 jsDelivr 等公共 CDN 加载组件。` }),
     el('li', { text: t`创意工坊：打开并同意后才连。登录、评论、投稿会连工坊的服务器。` }),
@@ -22,21 +23,22 @@ export function connectionList(el, { updates }) {
  * The notice: shown once, before the first connection. → resolves when confirmed.
  * @param save - ({ cdnLibraries, autoCheck }) → stores them and marks the notice seen.
  */
-export function showPrivacyNotice({ el, features, settings, autoCheck, save }) {
+export function showPrivacyNotice({ el, features, settings, autoCheck, contentAuto, save }) {
   return new Promise(resolve => {
     const box = (label, checked) => {
       const input = el('input', { type: 'checkbox', checked })
       return { input, row: el('label', { class: 'check-row' }, [input, label]) }
     }
     const updates = features.updates ? box(t`每天检查一次更新`, autoCheck !== false) : null
+    const fixes = typeof contentAuto === 'boolean' ? box(t`自动接收小修复`, contentAuto && autoCheck !== false) : null
     const libraries = box(t`加载酒馆助手脚本库`, settings.cdnLibraries !== false)
     const dialog = el('dialog', { class: 'dialog privacy-notice' })
     const ok = el('button', { type: 'button', class: 'btn primary', text: t`好的，开始用` })
     dialog.append(
       el('h2', { text: t`开始之前：CicaTavern 会连哪些地方` }),
-      connectionList(el, { updates: Boolean(features.updates) }),
+      connectionList(el, { updates: Boolean(features.updates), sources: features.contentUpdates }),
       el('p', { class: 'hint', text: t`不用配置也会连的这几项，可以现在关掉：` }),
-      ...[updates, libraries].filter(Boolean).map(b => b.row),
+      ...[updates, fixes, libraries].filter(Boolean).map(b => b.row),
       el('p', { class: 'hint', text: t`以后在 设置 → 更多 →「隐私与网络」里随时能改。` }),
       el('div', { class: 'row privacy-actions' }, [ok]),
     )
@@ -50,7 +52,7 @@ export function showPrivacyNotice({ el, features, settings, autoCheck, save }) {
     ok.addEventListener('click', async () => {
       ok.disabled = true
       try {
-        await save({ cdnLibraries: libraries.input.checked, autoCheck: updates ? updates.input.checked : undefined })
+        await save({ ...(fixes ? { contentAuto: fixes.input.checked } : {}), cdnLibraries: libraries.input.checked, autoCheck: updates ? updates.input.checked : undefined })
         confirmed = true
         dialog.close()
         dialog.remove()

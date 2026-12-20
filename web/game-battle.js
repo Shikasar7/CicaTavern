@@ -7,7 +7,9 @@ import { fightResult } from '/shared/game/encounter.js'
 import { KIND_NOTES, foeAddsLine, skillLine } from '/game-growth.js'
 import { showRoll } from '/game-play.js'
 import { caughtPanel } from '/game-raise.js'
-import { ruleOf, EDGE, LURES, aliveFoes, alivePartyOf, attemptSetup, autoCommands, canPay, canRally, edgeOf, foesOf, needsFriend, needsTarget, partyOf, pinnable, playerOf, qteOf, refusal, replay as replayFight, roundRefusal, shiftCost, skillPreview, skillsOf, startBattle, step, tameTry } from '/shared/game/battle.js'
+import { offeredPair } from '/shared/game/resonance-round.js'
+import { linkStrike, resonanceArt } from '/game-resonance.js'
+import { canChase, ruleOf, EDGE, LURES, aliveFoes, alivePartyOf, attemptSetup, autoCommands, canPay, canRally, edgeOf, foesOf, needsFriend, needsTarget, partyOf, pinnable, playerOf, qteOf, refusal, replay as replayFight, roundRefusal, shiftCost, skillPreview, skillsOf, startBattle, step, tameTry } from '/shared/game/battle.js'
 import { GUARDS, forceEdge, pinShown } from '/shared/game/guard.js'
 import { playQte } from '/game-qte.js'
 import { cutOut } from '/shared/cutout.js'
@@ -126,7 +128,11 @@ export function openBattle({ el, settled = null, setup, resume = null, onProgres
   const still = matchMedia('(prefers-reduced-motion: reduce)').matches
   let attempt = resume?.attempt ?? 0
   let actions = resume?.actions ? [...resume.actions] : []
-  const tell = () => onProgress?.({ attempt, actions, ...(again ? { again } : {}), ...(spent ? { spent } : {}) })
+  if (resume && setup.resonance) {
+    // A pre-feature battle has no frozen pairs. Do not introduce any mid-fight.
+    setup = { ...setup, resonance: resume.resonance ?? (actions.flat().some(c => c.kind === 'resonance') ? setup.resonance : null) }
+  }
+  const tell = () => onProgress?.({ attempt, actions, ...(setup.resonance ? { resonance: setup.resonance } : {}), ...(again ? { again } : {}), ...(spent ? { spent } : {}) })
   let state
   try {
     state = replayFight(attemptSetup(setup, attempt), actions)
@@ -173,6 +179,7 @@ export function openBattle({ el, settled = null, setup, resume = null, onProgres
   const pictureOf = unit => (unit.id === 'player' ? playerFace : faceFor(shownOf(unit)) || faceFor(unit.name)) || ''
   // 技能特写: the pictures of the skills the party has, loaded now so that the first one used does not wait.
   const cutInOf = name => (cutInsOn() && skillPicture(name)) || ''
+  for (const pair of Object.values(state.resonance?.pairs ?? {})) if (cutInOf(pair.name)) loadCutIn(cutInOf(pair.name))
   for (const unit of partyOf(state)) for (const skill of skillsOf(state, unit)) if (cutInOf(skill.name)) loadCutIn(cutInOf(skill.name))
 
   const round = el('span', { class: 'battle-round' })
@@ -231,6 +238,12 @@ export function openBattle({ el, settled = null, setup, resume = null, onProgres
     auto = on
     autoButton.classList.toggle('on', on)
     if (on && !busy && !state.over) {
+      if (queue.some(c => c.kind === 'resonance')) {
+        const defaults = autoCommands(state)
+        if (Array.isArray(defaults)) return commitRound([...queue, ...defaults.slice(queue.length)])
+        setAuto(false)
+        return
+      }
       // 自动 tells the whole party, whatever was chosen so far.
       queue = []
       play(autoCommands(state))
@@ -380,18 +393,8 @@ export function openBattle({ el, settled = null, setup, resume = null, onProgres
     const picture = pictureOf(unit)
     const face = el('span', { class: 'member-face', text: picture ? '' : (unit.id === 'player' ? t`你` : shownOf(unit)).slice(0, 1) })
     if (picture && !bold) face.style.backgroundImage = `url("${picture}")`
-    // 撞色: the cut-out itself, its head over the band and cut only where the band ends, so its outline is the figure's own.
-    if (picture && bold) {
-      const figure = el('img', { src: picture, alt: '', draggable: 'false' })
-      face.append(figure)
-      headIn(picture).then(place => {
-        // A head found nearly half the picture's height is a hand or a sleeve: the style sheet's guess then.
-        if (!place || place.face.side > 0.45) return
-        figure.style.setProperty('--face-x', String(place.face.x))
-        figure.style.setProperty('--face-y', String(place.face.y))
-        figure.style.setProperty('--face-side', String(place.face.side))
-      })
-    }
+    // Keep the whole cut-out in the party slot. A guessed face can be a fang or a wing.
+    if (picture && bold) face.append(el('img', { src: picture, alt: '', draggable: 'false' }))
     return el('button', { type: 'button', class: `battle-member${unit.commander ? ' commander' : ''}`, 'data-id': unit.id, disabled: true, onclick: event => { event.stopPropagation(); giveTo(unit.id) } }, [
       face,
       el('span', { class: 'member-name', text: unit.commander ? t`你（指挥）` : unit.id === 'player' ? (unit.type ? t`你·${unit.type}` : t`你`) : unit.type ? `${shownOf(unit)}·${unit.type}` : shownOf(unit) }),
@@ -545,9 +548,27 @@ export function openBattle({ el, settled = null, setup, resume = null, onProgres
     if (mode === 'friend') return panel.replaceChildren(el('p', { class: 'battle-hint', text: t`给谁用：点队伍里的人` }), backButton())
     if (state.hold && state.hold.wait !== 'round' && !state.over) return panel.replaceChildren(el('p', { class: 'battle-hint', text: state.hold.to === 'player' ? t`被缠住了：挣脱它` : t`擒住了：别让她挣开` }))
     if (!state.hold && state.pin?.check && !state.over) return panel.replaceChildren(el('p', { class: 'battle-hint', text: t`压制中：别让它回过气来` }))
+    if (mode === 'confirm') {
+      const chosen = queue.find(c => c.kind === 'resonance')
+      const pair = state.resonance.pairs[chosen.who]
+      const target = chosen.target ?? (pair.effect === 'chase' ? queue[0].target ?? playerOf(state).windup?.target : null)
+      const who = nameOf(chosen.who)
+      panel.classList.add('skill')
+      return panel.replaceChildren(el('section', { class: 'resonance-confirm' }, [
+        el('strong', { text: pair.name + ' · ' + pair.partner + ' × ' + who + (target ? ' → ' + nameOf(target) : '') }),
+        el('p', { text: pair.detail }),
+        el('p', { text: t`${who}本回合放弃独立行动，全队每场仅一次。` }),
+        el('footer', {}, [
+          el('button', { class: 'btn primary', text: t`确认回合`, onclick: () => commitRound(queue) }),
+          el('button', { class: 'battle-back', text: t`重新选择`, onclick: unsay }),
+        ]),
+      ]))
+    }
     if (mode === 'skill') return panel.replaceChildren(listOf(skillsOf(state, acting()).map(skillRow), t`还没有技能`), backButton())
     if (mode === 'item') return panel.replaceChildren(listOf(state.things.filter(thing => left(thing) > 0).map(thingRow), t`没有能用的东西`), backButton())
     const who = acting()
+    const pair = !busy && !queue.some(c => c.kind === 'resonance') && offeredPair(state, who)
+    const needAttack = pair?.effect === 'chase' && !canChase(state, queue[0])
     const fleeReason = REFUSALS(words)[refusal(state, { kind: 'flee' })] ?? null
     // 蓄力: what was made ready is all there is to do; 指挥: one who leads from behind heartens, hands things out, waits, or calls the retreat.
     const actions = who.windup ? el('div', { class: 'battle-actions' }, [
@@ -566,6 +587,7 @@ export function openBattle({ el, settled = null, setup, resume = null, onProgres
       actionButton(words.skill || t`技能`, () => show('skill'), '2'),
       actionButton(t`道具`, () => show('item'), '3'),
       actionButton(t`防御`, () => choose({ kind: 'guard' }), '4'),
+      pair ? actionButton(t`共鸣`, () => choose({ kind: 'resonance' }), '6', needAttack ? t`需要主角单体攻击` : null, needAttack ? t`需单攻` : pair.name) : null,
       // Only the player can take the party away.
       who.id === 'player' ? actionButton(t`逃跑`, () => choose({ kind: 'flee' }), '5', fleeReason) : null,
       // 临时进化: the next 形态 for this fight, for one whose card lets it.
@@ -706,6 +728,7 @@ export function openBattle({ el, settled = null, setup, resume = null, onProgres
   }
 
   function goBack() {
+    if (mode === 'confirm') return unsay()
     const from = pending?.kind
     pending = null
     show((mode === 'target' || mode === 'friend') && (from === 'skill' || from === 'item') ? from : 'choose')
@@ -1144,7 +1167,16 @@ export function openBattle({ el, settled = null, setup, resume = null, onProgres
     pending = null
     mode = 'choose'
     if (queue.length < commanded().length) return drawPanel()
-    const round = queue
+    if (queue.some(c => c.kind === 'resonance')) return show('confirm')
+    commitRound(queue)
+  }
+
+  function commitRound(round) {
+    if (roundRefusal(state, round)) {
+      setAuto(false)
+      line.textContent = t`指令有冲突，请重新选择`
+      return unsay()
+    }
     queue = []
     play(round)
   }
@@ -1186,6 +1218,25 @@ export function openBattle({ el, settled = null, setup, resume = null, onProgres
         partyOf(state).forEach(unit => unit.id !== event.who && rowOf(unit.id).classList.remove('acting'))
         continue
       }
+      if (event.type === 'resonance') {
+        rowOf(event.by).classList.add('resonating')
+        line.textContent = event.partner + ' × ' + nameOf(event.by) + ' · ' + event.name
+        sound?.play('skill')
+        const shown = await resonanceArt(el, dialog, { pair: event, picture: cutInOf(event.name), still, speed })
+        if (!shown) await wait(EVENT_MS)
+        continue
+      }
+      if (event.type === 'linked') {
+        if (!still) linkStrike(el, dialog, rowOf(event.other), rowOf(event.by))
+        line.textContent = t`连续命中 · ${nameOf(event.target)}`
+        await wait(EVENT_MS)
+        continue
+      }
+      if (event.type === 'resonanceResult' || event.type === 'absorb') {
+        line.textContent = event.text ?? t`共鸣抵挡 ${event.amount} 点伤害`
+        await wait(EVENT_MS * 2)
+        continue
+      }
       // 技能特写: a skill with a picture of its own cuts to it, in every look; 撞色's banner is for those without.
       const cut = event.type === 'skill' && cutInOf(event.name) ? await cutInFor(event.name, action) : false
       if (bold && !still) {
@@ -1208,6 +1259,7 @@ export function openBattle({ el, settled = null, setup, resume = null, onProgres
     }
     heroBox?.classList.remove('away')
     order?.querySelectorAll('.now, .gone').forEach(chip => chip.classList.remove('now', 'gone'))
+    dialog.querySelector('.resonating')?.classList.remove('resonating')
     state = next
     busy = false
     drawAll()
@@ -1393,6 +1445,7 @@ export function openBattle({ el, settled = null, setup, resume = null, onProgres
         ])),
         op.experience ? row('gain', words.experience || t`经验`, el('b', { text: `+${op.experience}` })) : null,
         after?.rows?.length ? row('things', t`升级`, el('span', { class: 'battle-things' }, after.rows.map(text => el('span', { class: 'battle-thing' }, el('b', { text }))))) : null,
+        state.resonanceReport ? row('things', t`共鸣`, el('span', { class: 'battle-things', text: state.resonanceReport })) : null,
         things.length ? row('things', t`用掉`, el('span', { class: 'battle-things' }, things)) : null,
         // 缠斗: who was 降服, and the 处境 that beating its foe eased.
         foesOf(state).some(foe => foe.subdued) ? row('things', t`降服`, el('span', { class: 'battle-things' }, foesOf(state).filter(foe => foe.subdued).map(foe => el('span', { class: 'battle-thing' }, el('b', { text: foe.name }))))) : null,
@@ -1483,6 +1536,7 @@ export function openBattle({ el, settled = null, setup, resume = null, onProgres
       return
     }
     if (busy) return
+    if (mode === 'confirm' && (key === 'Enter' || key === ' ')) return commitRound(queue)
     if (key === 'Escape' && mode !== 'choose') return goBack()
     if (key === 'Escape' && queue.length) return unsay()
     if (mode === 'friend') {

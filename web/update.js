@@ -87,6 +87,7 @@ function notesView(el, markdown) {
 /** @param openPage - opens 设置 → 更多 → 更新 (the new version's notice has a button to it). */
 export function initUpdate({ api, el, toast, guard, android = null, onChange = () => {}, isGenerating = () => false, openNotes = null, openPage = null }) {
   let info = null
+  let fixes = null
   // The newer version told in this page: told again at each start of the app until it is installed or skipped (a toast
   // once ever was missed by many, under another one or with nobody looking), and once more if a newer one comes.
   let told = null
@@ -501,7 +502,11 @@ export function initUpdate({ api, el, toast, guard, android = null, onChange = (
 
   function render() {
     const box = pane()
-    if (!box || !info?.enabled) return
+    if (!box) return
+    if (!info?.enabled) {
+      if (fixes) box.replaceChildren(...[fixes.panel()].filter(Boolean))
+      return
+    }
     const latest = info.latest
     const parts = [
       el('div', { class: 'upd-head' }, [
@@ -571,13 +576,22 @@ export function initUpdate({ api, el, toast, guard, android = null, onChange = (
       if (installs && olderOf(installs).length) others.push(el('button', { type: 'button', class: 'btn small danger upd-clean-all', text: t`清理旧版本（${olderOf(installs).length} 个）`, onclick: clean }))
       parts.push(el('details', { class: 'upd-installs', open: Boolean(installs) }, [el('summary', { text: t`旧版本文件夹` }), ...others]))
     }
+    if (fixes) parts.push(fixes.panel(info.autoCheck))
     box.replaceChildren(...parts.filter(Boolean))
   }
 
   return {
     boot,
     load: () => load().catch(() => null),
-    enabled: () => Boolean(info?.enabled),
+    async initFixes() {
+      const { smallFixes } = await import('/content-update.js')
+      fixes = await smallFixes({ api, el, guard, render })
+      render()
+    },
+    ready: () => fixes?.ready(),
+    contentAuto: () => fixes?.auto(),
+    setContentAuto: value => fixes?.setAuto(value),
+    enabled: () => Boolean(info?.enabled || fixes),
     /** The menu row: the version, or what is waiting. */
     summary() {
       if (!info?.enabled) return ''

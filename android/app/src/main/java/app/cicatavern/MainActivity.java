@@ -70,6 +70,7 @@ public class MainActivity extends Activity {
     // The page's microphone request (语音输入) while Android asks the user for RECORD_AUDIO.
     private PermissionRequest pendingMicrophone;
     private ApkUpdate update;
+    private ContentSignals contentSignals;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -82,6 +83,7 @@ public class MainActivity extends Activity {
             web.evaluateJavascript("window.dispatchEvent(new CustomEvent('cicatavern-apk', { detail: " + state + " }))", null)));
         newWebView();
         recordCrashes();
+        contentSignals = ContentSignals.forPackage(getApplicationContext());
 
         // Show what went wrong last time instead of crashing again.
         String javaCrash = takeCrashFile();
@@ -294,6 +296,11 @@ public class MainActivity extends Activity {
         web.loadUrl(base());
     }
 
+    private String recoveryButton() {
+        return contentSignals == null ? "" : "<p><button onclick='AgentTavernAndroid.contentRecovery(\""
+            + bridgeKey + "\")'>下次使用原版启动</button></p>";
+    }
+
     /**
      * A plain page for starting and for errors; errors carry the device details
      * and a retry button. Node runs once per process, so once it has started,
@@ -312,6 +319,7 @@ public class MainActivity extends Activity {
             + "<h3>" + TextUtils.htmlEncode(title) + "</h3>"
             + (failed ? retry
                 + "<button onclick='AgentTavernAndroid.copy(\"" + bridgeKey + "\", document.querySelector(\"pre\").innerText)'>复制报错</button></p>" : "")
+            + (failed ? recoveryButton() : "")
             + "<pre>" + TextUtils.htmlEncode(body) + "</pre>";
         web.loadDataWithBaseURL(null, html, "text/html", "utf-8", null);
     }
@@ -338,6 +346,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        if (contentSignals != null) contentSignals.resume();
         if (update == null) return;
         update.foreground(true);
         update.resume();
@@ -346,11 +355,13 @@ public class MainActivity extends Activity {
     @Override
     protected void onPause() {
         if (update != null) update.foreground(false);
+        if (contentSignals != null) contentSignals.pause();
         super.onPause();
     }
 
     @Override
     protected void onDestroy() {
+        if (contentSignals != null) contentSignals.close();
         if (update != null) update.detach(this);
         if (isFinishing()) stopService(new Intent(this, NodeService.class));
         web.destroy();
@@ -394,7 +405,7 @@ public class MainActivity extends Activity {
             + "button{font:inherit;padding:8px 18px;border-radius:8px;border:1px solid #888;background:transparent;color:inherit}</style>"
             + "<h3>" + TextUtils.htmlEncode(why) + "</h3>"
             + "<p>后台服务还在运行，对话和正在写的回复都在。可能是某张卡片的界面占满了内存。</p>"
-            + "<p><button onclick='AgentTavernAndroid.reopen(\"" + bridgeKey + "\")'>重新打开</button></p>";
+            + "<p><button onclick='AgentTavernAndroid.reopen(\"" + bridgeKey + "\")'>重新打开</button></p>" + recoveryButton();
         web.loadDataWithBaseURL(null, html, "text/html", "utf-8", null);
     }
 
@@ -524,6 +535,24 @@ public class MainActivity extends Activity {
     private final class Bridge {
         private boolean allowed(String key) {
             return bridgeKey.equals(key);
+        }
+
+        @JavascriptInterface
+        public void contentRecovery(String key) {
+            if (!allowed(key)) return;
+            main.post(() -> {
+                if (contentSignals == null || isFinishing() || isDestroyed()) return;
+                new android.app.AlertDialog.Builder(MainActivity.this)
+                    .setTitle("下次使用原版启动？")
+                    .setMessage("跳过小修复并暂停自动接收。对话和角色卡都会保留。")
+                    .setNegativeButton("取消", null)
+                    .setPositiveButton("使用原版", (dialog, which) -> {
+                        String notice = contentSignals.requestRecovery()
+                            ? "已保存。请在后台服务完全退出后重新打开应用。"
+                            : "无法保存恢复设置，请检查可用空间。";
+                        android.widget.Toast.makeText(MainActivity.this, notice, android.widget.Toast.LENGTH_LONG).show();
+                    }).show();
+            });
         }
 
         @JavascriptInterface

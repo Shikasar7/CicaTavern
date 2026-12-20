@@ -120,12 +120,28 @@ export function failureOf(failure) {
   return { errorType: 'network', errorMessage: msg`连接断开了，或者上游出错` }
 }
 
+const userText = message => message?.role !== 'user' ? '' : typeof message.content === 'string' ? message.content :
+  Array.isArray(message.content) ? message.content.filter(part => part.type === 'text').map(part => part.text).join('\n') : ''
+
+// A report counts only a single insertion by this hook on the player's current floor. Matching words
+// elsewhere in the history, system, tool results or the reply cannot make it pass.
+function addedText(previous, changed) {
+  const before = userText(previous)
+  const after = userText(changed)
+  if (!before || after.length <= before.length) return null
+  let i = 0
+  while (i < before.length && before[i] === after[i]) i++
+  const end = i + after.length - before.length
+  return after.slice(end) === before.slice(i) ? after.slice(i, end) : null
+}
+
 /**
  * The hooks of one turn, or null when none run (transport.forTurn gave none).
  * @param base - { chatId, providerApi, modelId, stream, hasExternalTools, nativeTools, thinkingOff, effort }
  * @param onNote - (pluginName or '', text): the error log.
  */
 export function turnHooks(hooks, base, { onNote = () => {} } = {}) {
+  let receipts = []
   if (!hooks) return null
   let attempt = 0
   let rescueContext = null
@@ -138,6 +154,7 @@ export function turnHooks(hooks, base, { onNote = () => {} } = {}) {
 
   return {
     record,
+    receipts: () => receipts,
     get attempt() {
       return attempt
     },
@@ -148,12 +165,26 @@ export function turnHooks(hooks, base, { onNote = () => {} } = {}) {
      * A request through beforeRequest: { request (what goes to generateApi), replace (rules for the reply, or null),
      * options ({ stream?, thinkingOff?, effort? }) }.
      */
-    before(request, { turnKind = 'story', isContinue = false } = {}) {
+    before(request, { turnKind = 'story', isContinue = false, userIndex = -1 } = {}) {
       if (!hooks.has('beforeRequest')) return { request, replace: null, options: {} }
       const original = request.messages.map(shown)
       const start = { system: String(request.system ?? ''), messages: original, tools: [], toolChoice: undefined, options: {}, rules: [], tags: [] }
       const options = { stream: base.stream, maxTokens: request.maxTokens ?? null, thinkingOff: base.thinkingOff, effort: base.effort }
-      const inputOf = current => ({ meta: meta({ turnKind, isContinue }), system: current.system, messages: current.messages, options: { ...options, ...current.options } })
+      const memory = new Map()
+      const report = (plugin, status, count = 0, insertion = null) => {
+        if (base.memoryLineage && plugin?.uses?.includes('system')) memory.set(plugin.id, {
+          id: plugin.id, installedAt: plugin.installedAt, status, count, insertion,
+        })
+      }
+      const inputOf = (current, plugin) => {
+        const input = { meta: meta({ turnKind, isContinue }), system: current.system, messages: current.messages, options: { ...options, ...current.options } }
+        if (base.memoryLineage && plugin?.uses?.includes('system')) {
+          const turn = current.messages[userIndex]
+          const unchanged = turn?.role === 'user' && original[userIndex]?.role === 'user' && turn.content === original[userIndex].content
+          input.memoryLineage = { ...base.memoryLineage(), userIndex: unchanged ? userIndex : -1 }
+        }
+        return input
+      }
       const { value: end, by } = hooks.chain('beforeRequest', start, inputOf, (value, current, plugin) => {
         if (value === null || value === undefined) return current
         if (!isRecord(value)) return null
@@ -189,8 +220,25 @@ export function turnHooks(hooks, base, { onNote = () => {} } = {}) {
           if (!Array.isArray(value.preserveTags)) return null
           next.tags = [...next.tags, ...value.preserveTags]
         }
+        if (value.memoryCount === 0) {
+          report(plugin, 'none')
+          if (Object.keys(value).length === 1) return current
+        } else if (Number.isSafeInteger(value.memoryCount) && value.memoryCount > 0) {
+          const insertion = addedText(current.messages[userIndex], next.messages[userIndex])
+          if (insertion) report(plugin, 'included', value.memoryCount, insertion)
+          else report(plugin, 'failed')
+        }
         return next
-      })
+      }, report)
+      // A retry replaces the previous attempt. A continuation is not a fresh story request.
+      // Keep only per-plugin counters; never include plugin/other request text in the persisted receipt.
+      if (!isContinue && turnKind === 'story') {
+        const final = userText(end.messages[userIndex])
+        receipts = Array.from(memory.values(), ({ insertion, ...row }) => {
+          if (insertion && !final.includes(insertion)) return { ...row, status: 'failed', count: 0 }
+          return row
+        })
+      }
       if (end === start) return { request, replace: null, options: {} }
       record.changed = [...new Set([...record.changed, ...by])]
       const systemChanged = end.system !== start.system

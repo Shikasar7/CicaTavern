@@ -7,7 +7,7 @@ import { ARCHETYPE_WEATHERS, cleanSimBook, inCardWords, simOn, withDynamicCast }
 import { DATE_AHEAD, DATE_BOND, DATE_MISSED, addAgenda, askForDay, bidOf, canMeet, closeAgenda, dateWith, dayHas, dayMults, marketOf, noteTrade, noticesOf } from './calendar.js'
 import { isPeak, noteTalk, talkWorth, HANDS, INTEL_AT, gradeSum, LEARNED, MAX_SLOT, PATHS, PATH_AT, POST_STAT, SIM_STATS, canWork, charmLevel, crewAt, crewOf, goneFrom, hasLeft, hasPower, inCrew, leavePlace, pathOn, personOf, postScore, powerAt, seatsOf, statOf, workTogether, KEEPER_ARTS, KEEPER_TOP, artsOpen, bareStat, keeperLearns, keeperLook, keeperOf } from './crew.js'
 import { climbGrade, givesOf, masterWorth, maySign, noteMade, recipeOpen, relicRoom } from './renown.js'
-import { SMALL_SHARE, atEnding, hasEndings, heartEvents, judgeEnding, payWages, seasonGoalOf, wagesOf } from './endings.js'
+import { SMALL_SHARE, atEnding, hasEndings, heartEvents, finalHeartChoices, judgeEnding, payWages, seasonGoalOf, wagesOf } from './endings.js'
 import { fightable, mendWall, postBosses, postBounty, probe, sendHunter, settleBout } from './bouts.js'
 import { forgeOf, levelNeeds, mendForge, nightAtForge, startForge, takeForged, temper, topOf } from './forge.js'
 import { SPICE, pileOf, spicesAt, stuffOf, takeAll } from './stuff.js'
@@ -16,7 +16,7 @@ import { holdFeast, layDish, mendFeasts } from './feasts.js'
 import { albumHelp, layOffers, ledgerOn, mendLedger, pledgeNow, takePledge, tally } from './ledger.js'
 import { beastDef, evolveBeast, feedBeast, mendBeasts, petBeast, postBeast } from './beasts.js'
 import { areasOn, mendTrek, tameMet, trek } from './trek.js'
-import { chooseSimEvent, drawSimEvent, ignoreSimEvent, pendingEventOf, playEffects, takenBy, unmet } from './events.js'
+import { availableHearts, settleOption, chooseSimEvent, drawSimEvent, ignoreSimEvent, pendingEventOf, playEffects, takenBy, unmet } from './events.js'
 import { bondCapOf, bondOf, changeRep, drawGuests, factionById, factionOf, factionTiersOf, memberNames, moveBond, neutralRank, repOf, startRep } from './factions.js'
 import { CHARMS, SHIELD_DAYS, gainGear, gearById, gearPrice, gearResale, keepShelf, mayUse, noteUse, ownsGear, shelfOf, syncGear, wearGear } from './gear.js'
 import { BOND_TIERS, allRelicsOf, bondTierOf, collectSimBonuses, effectValue, moneyInner, moneyShown, nextBondTier, qualityOf, seasonOfDay } from './effects.js'
@@ -626,7 +626,7 @@ export function cleanSimOps(ops) {
   const VALID = new Set([
     'plant', 'craft', 'harvest', 'stock_service', 'sell_stock', 'assign',
     'appraise', 'haggle', 'fulfill_order', 'buy_relic', 'equip_relic', 'unequip_relic',
-    'unlock_slot', 'upgrade_slot', 'path', 'signature', 'amends', 'art', 'look', 'ascend', 'link', 'gift', 'talk_cast', 'serve', 'chat', 'choose', 'hunt', 'bout',
+    'unlock_slot', 'upgrade_slot', 'path', 'signature', 'amends', 'art', 'look', 'ascend', 'link', 'gift', 'talk_cast', 'serve', 'chat', 'choose', 'confess', 'hunt', 'bout',
     'buy_token', 'draw', 'train', 'study', 'learn', 'dismiss', 'house', 'to_bag', 'from_bag', 'repay', 'agree', 'postpone', 'meet', 'note', 'unnote', 'trade', 'raise', 'wear', 'buy_gear', 'sell_gear', 'recall', 'run', 'scout', 'job', 'rescue', 'ransom', 'plead', 'hush', 'lodge', 'unlodge', 'unplan', 'continue', 'open_day',
     // 成批生产 (yield.js), 按客人卖 (patrons.js), 地契 (deeds.js)
     'order', 'harvest_all', 'tend', 'menu', 'menu_same', 'redeem', 'buy_recipe', 'fill_posts',
@@ -661,6 +661,7 @@ export function cleanSimOps(ops) {
       ...(op.orderId ? { orderId: clip(op.orderId, 24) } : {}),
       ...(op.relicId ? { relicId: clip(op.relicId, 24) } : {}),
       ...(op.eventId ? { eventId: clip(op.eventId, 48) } : {}),
+      ...(op.op === 'open_day' && op.heartId ? { heartId: clip(op.heartId, 48) } : {}),
       ...(op.gear ? { gear: clip(op.gear, 24) } : {}),
       ...(op.op === 'gift' && op.gift ? { gift: clip(op.gift, 24) } : {}),
       // 暗账 (shadow.js): the load, the job, the guest without a name; who goes along; whom to ask.
@@ -1028,7 +1029,7 @@ function noteRecords(sim, today) {
 /**
  * 执行日终【开张营业】结算：生成逐级 `Base × Mult` 跳字步骤、推进跨天计时器、结算考核与刷新次日盘面。
  */
-function settleOpenDay(sim, book, { seedBase = 'sim', reveal = true, served = null } = {}) {
+function settleOpenDay(sim, book, { seedBase = 'sim', reveal = true, served = null, heartId = '' } = {}) {
   const dayEnded = sim.day
   // Someone who came today has on what was kept for them.
   if (sim.gear) syncGear(sim, book)
@@ -1204,7 +1205,14 @@ function settleOpenDay(sim, book, { seedBase = 'sim', reveal = true, served = nu
   const shadow = closeShadow(sim, book, { seedBase, moneyBase: eventMoneyBase(book, dayEnded), earned, addItem: addStockItem, reveal })
 
   // 结局 (endings.js): the last day's, an early one, or one an event called for.
-  const ending = judgeEnding(sim, book, { asked: sim.askedEnding ?? '' })
+  const askedEnding = sim.askedEnding ?? ''
+  let ending = judgeEnding(sim, book, { asked: askedEnding })
+  const finalists = ending && ending.kind !== 'bad' ? finalHeartChoices(sim, book) : []
+  const picked = heartId && finalists.find(event => event.id === heartId)
+  if (picked) {
+    sim.heart = picked.heartEnding
+    ending = judgeEnding(sim, book, { asked: askedEnding })
+  }
   delete sim.askedEnding
   if (ending) sim.ending = ending
 
@@ -1335,6 +1343,7 @@ function settleOpenDay(sim, book, { seedBase = 'sim', reveal = true, served = nu
     ...(pledged ? { pledged } : {}),
     ...(feast ? { feast } : {}),
   }
+  return finalists
 }
 
 /**
@@ -1647,7 +1656,21 @@ function houseOp(sim, book, op, seedBase) {
  * the store and the bag are to the sheet (sheet.js applyOps), for the caller to do; `bag`: the bag after them.
  * `battle` (game/encounter.js fightResult): the fight this turn settles, for the `bout` it was over (bouts.js).
  */
-export function applySimOps(startSim, book, rawOps = [], { seedBase = 'sim', reveal = true, game = null, own = false, battle = null } = {}) {
+export function applySimOps(startSim, book, rawOps = [], options = {}) {
+  // The visible preview keeps its rolls sealed. Only the invitation list comes from a separate
+  // settlement with the server's seed, including any ending the chosen event itself triggers.
+  const checkHearts = options.reveal === false && startSim && !startSim.heart && !startSim.endless
+    && book?.endings?.some(ending => ending.kind === 'bond')
+    && Array.isArray(rawOps) && rawOps.some(op => op?.op === 'open_day')
+  const finalists = checkHearts
+    ? runSimOps(startSim, book, rawOps, { ...options, own: false, reveal: true }, true).finalists
+    : null
+  const result = runSimOps(startSim, book, rawOps, options)
+  if (finalists?.length) result.finalists = finalists
+  return result
+}
+
+function runSimOps(startSim, book, rawOps, { seedBase = 'sim', reveal = true, game = null, own = false, battle = null }, collectFinalists = false) {
   if (!simOn(book) || !startSim) return { sim: startSim, done: [], dropped: [], notes: [], openedDay: false, unlocks: [], events: [], hires: [], harvests: [], gameOps: [], bag: {} }
   // `own`: the board is the caller's to change (trial.js plays thousands of turns); else a copy is.
   const sim = own ? startSim : structuredClone(startSim)
@@ -1670,6 +1693,7 @@ export function applySimOps(startSim, book, rawOps = [], { seedBase = 'sim', rev
   const bag = { ...(game?.things ?? {}) }
   const posts = postsOf(sim)
   let openedDay = false
+  let finalists = []
   /** A bed has come free: whoever waited for one is in it. */
   const moveIn = () => {
     for (const name of letIn(sim, book, seedBase)) {
@@ -2656,12 +2680,31 @@ export function applySimOps(startSim, book, rawOps = [], { seedBase = 'sim', rev
       continue
     }
 
+    if (op.op === 'confess') {
+      const person = availableHearts(sim, book).find(event => event.id === op.eventId)
+      if (!person || pendingEventOf(sim, book)?.builtin === 'heart') {
+        dropped.push(op)
+        continue
+      }
+      // A confession has no roll. Queueing one previews the commitment, without
+      // consuming or replacing a different event that still awaits a decision.
+      if (reveal) events.push(settleOption(sim, book, person, 0, { seedBase, addItem: addStockItem }).result)
+      else sim.heart = person.heartEnding
+      done.push(op)
+      continue
+    }
     if (op.op === 'choose' || op.op === 'hunt' || op.op === 'bout') {
       const options = { seedBase, moneyBase: eventMoneyBase(book, sim.day), reveal, addItem: addStockItem }
       const chosen = op.op === 'choose' ? chooseSimEvent(sim, book, op, options) : op.op === 'hunt' ? sendHunter(sim, book, op, options) : settleBout(sim, book, op, battle, options)
       if (!chosen.ok) {
         dropped.push(op)
         continue
+      }
+      // A saved game can still have a confession in the old event slot. Don't ask
+      // again at closing when its affirmative answer is already in this preview.
+      if (!reveal && op.op === 'choose' && op.option === 0) {
+        const queued = pendingEventOf(sim, book)
+        if (queued?.builtin === 'heart') sim.heart = queued.heartEnding
       }
       if (chosen.result) {
         events.push(chosen.result)
@@ -2678,7 +2721,7 @@ export function applySimOps(startSim, book, rawOps = [], { seedBase = 'sim', rev
     if (op.op === 'open_day') {
       openedDay = true
       notes.push(...postNotes(sim, book, posts))
-      settleOpenDay(sim, book, { seedBase, reveal, served })
+      finalists = settleOpenDay(sim, book, { seedBase, reveal, served, heartId: op.heartId })
       if (sim.lastReport?.event) events.push(sim.lastReport.event)
       if (events.length) sim.lastReport.events = events
       // 歇一夜: what the night gives back, more with someone in the house who knows how to look after it.
@@ -2699,7 +2742,7 @@ export function applySimOps(startSim, book, rawOps = [], { seedBase = 'sim', rev
   sim.maxAp = latestBonuses.maxAp
   // Only a turn that did something: a board merely looked at moves nobody.
   if (done.length) gameOps.push(...partySync(sim, book, houseWas))
-  return { sim, done, dropped, notes, openedDay, unlocks: allUnlocks, events, hires, harvests, gameOps, bag }
+  return { sim, done, dropped, notes, openedDay, ...(collectFinalists ? { finalists } : {}), unlocks: allUnlocks, events, hires, harvests, gameOps, bag }
 }
 
 /**
@@ -2716,7 +2759,7 @@ export function forecastOf(sim, book, { seedBase = 'sim' } = {}) {
     today.pending = null
   }
   // What tonight's work comes to, and who comes home, nobody has heard yet.
-  const next = applySimOps(today, book, [{ op: 'open_day' }], { seedBase, reveal: false }).sim
+  const next = runSimOps(today, book, [{ op: 'open_day' }], { seedBase, reveal: false }).sim
   const event = pendingEventOf(next, book)
   return {
     score,

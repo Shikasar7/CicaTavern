@@ -114,10 +114,14 @@ export function workshopCommunityRoutes({ workshop, workshopBackend, workshopOpt
 }
 
 export function workshopCatalogRoutes({
-  phoneTrust,
+  assetJobs, phoneTrust,
   workshop, workshopBackend, workshopCatalog, accountView, registerKeyIfIn, authorKey,
   publisher, rememberExport, submissionsOfBackend, withListing, readHiddenSubmissions, saveHiddenSubmissions, proposals, fromFile,
 }) {
+  const downloadList = () => ({
+    downloads: workshop.downloads(),
+    tasks: [...workshop.tasks(), ...assetJobs.tasks()].sort((a,b) => a.at.localeCompare(b.at)),
+  })
   return [
     // What trust goes by (file prints taken down as malicious, and the official ones): read before a chat is drawn.
     ['GET', /^\/api\/workshop\/trust-marks$/, async () => {
@@ -145,12 +149,15 @@ export function workshopCatalogRoutes({
     ['POST', /^\/api\/workshop\/update-all$/, (_, body) => workshop.updateAll({ except: Array.isArray(body?.except) ? body.except.map(String) : [] })],
     ['POST', /^\/api\/workshop\/undo$/, () => workshop.undo()],
     // What a big download (a 文件包, a mod) has got so far: the page shows it while installing.
-    ['GET', /^\/api\/workshop\/downloads$/, () => ({ downloads: workshop.downloads(), tasks: workshop.tasks() })],
+    ['GET', /^\/api\/workshop\/downloads$/, downloadList],
+    ['POST', /^\/api\/workshop\/downloads\/assets\/(a-[\w-]+)\/(pause|resume)$/, ([ticket, action]) => assetJobs.control(ticket, action)],
     // The whole install or update it is part of (下载列表): stopped; those that ended taken off the list (one, or all).
     ['POST', /^\/api\/workshop\/downloads\/tasks\/([\w-]{1,40})\/cancel$/, ([ticket]) => workshop.cancelTask(ticket)],
     ['POST', /^\/api\/workshop\/downloads\/clear$/, (_, body) => {
-      workshop.clearTasks(typeof body?.ticket === 'string' ? body.ticket : null)
-      return { downloads: workshop.downloads(), tasks: workshop.tasks() }
+      const ticket = typeof body?.ticket === 'string' ? body.ticket : null
+      if (!body?.assetsOnly) workshop.clearTasks(ticket)
+      assetJobs.clear(ticket)
+      return downloadList()
     }],
     ['POST', /^\/api\/workshop\/downloads\/([0-9a-f]{16})\/cancel$/, ([id]) => workshop.cancelDownload(id)],
     ['DELETE', /^\/api\/workshop\/installed\/([\w.-]+)$/, ([id], body) => workshop.remove(id, { keep: body?.keep === true, choice: body?.choice ?? null })],

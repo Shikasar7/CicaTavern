@@ -1,3 +1,4 @@
+import { gameTurn as computeGameTurn, movedByVenue, turnStops } from './game-turn.mjs'
 // One RP turn through a model provider's API (model `<provider>/<model>`, see
 // providers.mjs). The history is rebuilt from the chat tree on every turn
 // (apiMessages), byte-identical to what was sent before, so the provider's
@@ -19,18 +20,18 @@ import { judgeRequest, readJudge } from './plot.mjs'
 import { chatMaterial } from './roster.mjs'
 import { buildTurnPrompt, chatTemplates, drawnEntries, everyTurnReminder, openingBlock, placeDeep, renderEntry, replaceMacros, takeDeep, templateText, webSearchNote } from './prompt.mjs'
 import { applyStateUpdates, applyWrites, displayText, keepReadOnly, stateWrites, withoutOpenEnd, writeLabels } from './state.mjs'
-import { choiceFights, cutAtGate, replyMarks } from '../web/shared/game/marks.js'
+import { cutAtGate } from '../web/shared/game/marks.js'
 import { cgList, readCgs, usedCgs } from './card-cgs.mjs'
 import { sendableStickers } from './stickers.mjs'
-import { formsTold, growsOn, perkOf, perksOn } from '../web/shared/game/growth.js'
-import { applyOps, joinsTurnedAway, checkExperience, checkLine, checkPractice, cleanCheck, cleanOps, doomReached, fieldedOf, formWrites, gateKinds, keptSheet, opWrites, pausesOn, rankNow, rollCheck, rulesOn, sheetOf, sheetOnPath, startSheet } from '../web/shared/game/sheet.js'
+
+import { keptSheet, pausesOn, rulesOn, startSheet } from '../web/shared/game/sheet.js'
 import { startPickSheet, rebased } from '../web/shared/game/start.js'
-import { cleanFight, encounterSetup, fightLine, fightResult, sparDayOf, sparRefused } from '../web/shared/game/encounter.js'
-import { asksForFight, foesRequest, gamePrompt, turnedAwayLine, mayAskForFight, startRequest, parseFoes, parseStart, parseSuggestion, parseThings, suggestRequest, thingsRequest } from './game.mjs'
+
+import { foesRequest, gamePrompt, startRequest, parseFoes, parseStart, parseSuggestion, parseThings, suggestRequest, thingsRequest } from './game.mjs'
 import { parseSimSuggestion, simBout, simCardText, simInn, simPartyBar, simPeople, simPrompt, simTurn, suggestSimRequest } from './sim.mjs'
 import { SIM_BATCHES, readSimBatch, simBatchRequest, withSeasons } from './sim-write.mjs'
 import { simOn } from '../web/shared/sim/archetypes.js'
-import { heroesTold, withWrites } from '../web/shared/game/heroes.js'
+
 import { variablePaths } from '../web/shared/game/bindings.js'
 import { httpError } from './store.mjs'
 import { deepConstantEntries, depthOf, dynamicEntries, initialState, inPrefix, isConstant, isInitvar, isPreprocessing, triggeredEntries } from './worldbook.mjs'
@@ -44,10 +45,12 @@ import { macroJournal } from './turn-globals.mjs'
 import { createTurnCommitter } from './turn-commit.mjs'
 import { accumulatedDynamic, compactThreshold, dynamicMemory, planDynamic, stripDynamicText } from './dynamic.mjs'
 import { backNote, castNames, leftNote, presentState, returnedState } from './present.mjs'
-import { chatReasoning, complete, CONTEXT_FULL, isProviderRef, nativeTools, providerError, refLabel, resolveRef, streams, unreadReply, webSearchKind } from './providers.mjs'
+import { chatReasoning, memoryReasoning, complete, CONTEXT_FULL, isProviderRef, nativeTools, providerError, refLabel, resolveRef, streams, unreadReply, webSearchKind } from './providers.mjs'
 import { canonicalModel } from './models.mjs'
 import { completeWhole, goesRound, joinContinued, joinedStream } from './whole.mjs'
 import { createReplacer, replaceAll } from './stream-replace.mjs'
+import { checkedTidy, isMemoryRequest } from './plugin-memory-model.mjs'
+import { lineageOf } from './plugin-reads.mjs'
 import { turnHooks } from './transport-turn.mjs'
 import { sideChanges } from './turn-side.mjs'
 import { directSummaryInstruction, extractSummary, keptArchive, looksLikeArchive, MIN_TURNS, recapBlock, recentExchanges, storyPath, storyTurns, summaryInstruction, turnsSinceCompaction, withoutHidden } from './recap.mjs'
@@ -104,7 +107,7 @@ const QUIET_EVERY_MS = 2000
 // A thinking model spends thousands of tokens before the block starts.
 const FILL_MAX_TOKENS = 16000
 // 重写选项: four lines, with room for a thinking model's reasoning.
-const CHOICES_MAX_TOKENS = 2000
+const CHOICES_MAX_TOKENS = 4096
 // An imported chat's history is summarised in parts of about this many characters (well inside 200k tokens).
 const IMPORTED_PART_CHARS = 120000
 // A story too long for its model even in halves is read again under this much of the chat's system prompt.
@@ -482,7 +485,7 @@ const helpOn = chat => chat.cardId === DIRECT_CARD && chat.appHelp !== false
  * @param onNotice - (chat, kind, nodeId?) once something a plugin with `system` reads has been saved (plans/56 第三节):
  *   compaction, compactionStarted, compactionFailed, compactionEdited, memory.
  */
-export function createEngine(store, isolation, ledger = null, { subscription = null, rulebooks = null, simbooks = null, app = { version: '', platform: '' }, tools = null, onSaveWarning = null, transport = null, onNotice = () => {} } = {}) {
+export function createEngine(store, isolation, ledger = null, { readGroups = id => readCgs(store.dirs, id), subscription = null, rulebooks = null, simbooks = null, app = { version: '', platform: '' }, tools = null, onSaveWarning = null, transport = null, onNotice = () => {} } = {}) {
   const notice = (chat, kind, nodeId) => {
     try {
       onNotice(chat, kind, nodeId)
@@ -853,7 +856,7 @@ export function createEngine(store, isolation, ledger = null, { subscription = n
       // A CG the story has shown on this branch is not offered again: each moment is drawn once. One with a 出现条件 or
       // 关键词 (shared/vn.js cgList) only while the story is there: the variables now, the plot's scenes walked (paused or
       // ended, it was walked all the same), the last two rounds and the player's words.
-      cgs: marks ? cgList(await readCgs(store.dirs, chat.cardId), usedCgs(path.filter(node => node.role === 'assistant').map(node => node.raw ?? node.text)), { state, plot: chat.plot?.copy?.id ?? '', walked: plotWalked(chat, seen), text: scanWindow(withoutHidden(story), CG_KEY_DEPTH, said) }) : [],
+      cgs: marks ? cgList(await readGroups(chat.cardId), usedCgs(path.filter(node => node.role === 'assistant').map(node => node.raw ?? node.text)), { state, plot: chat.plot?.copy?.id ?? '', walked: plotWalked(chat, seen), text: scanWindow(withoutHidden(story), CG_KEY_DEPTH, said) }) : [],
       game: game?.text,
       sim: simBlock,
       injected: { before: injections.before.map(item => ({ ...item, text: resolve(item.text) })), after: injections.after.map(item => ({ ...item, text: resolve(item.text) })) },
@@ -1196,9 +1199,11 @@ export function createEngine(store, isolation, ledger = null, { subscription = n
     // `whole`: a made answer (a plot) is asked on till it is whole when it runs into the output limit.
     // A plugin's beforeRequest (transport-turn.mjs): `hookOptions` { stream?, thinkingOff?, effort? } for this request
     // (the provider's own tests of what it takes still apply), `replace` its rules for the reply (stream-replace.mjs).
-    const { chatThinking, presetEffort, whole, hookOptions = {}, replace = null, ...asked } = request
+    const { chatThinking, memoryThinking, presetEffort, whole, singleAttempt = false, hookOptions = {}, replace = null, ...asked } = request
     const ownThinking = hookOptions.thinkingOff === true ? 'off' : hookOptions.effort ?? chatThinking
-    const reasoned = chatReasoning(target.provider, { thinking, effort: PRESET_EFFORTS.includes(presetEffort) ? presetEffort : effort }, ownThinking)
+    const reasoned = memoryThinking
+      ? memoryReasoning(target.provider, target.modelId, { thinking, effort }, ownThinking, memoryThinking)
+      : chatReasoning(target.provider, { thinking, effort: PRESET_EFFORTS.includes(presetEffort) ? presetEffort : effort }, ownThinking)
     const provider = typeof hookOptions.stream === 'boolean' ? { ...reasoned.provider, stream: hookOptions.stream } : reasoned.provider
     const asks = reasoned.reasoning
     // 显示思考过程: a story turn's native thinking (request.onReasoning) goes to the page and stays with the reply.
@@ -1234,7 +1239,7 @@ export function createEngine(store, isolation, ledger = null, { subscription = n
       asked.onRestart?.()
     } : asked.onRestart
     try {
-      result = await (whole ? completeWhole : complete)(provider, target.modelId, { ...blockRequest(asked, words), onRestart, reasoning: asks, signal, onDelta, onReasoning }, { proxy: isolation.proxy })
+      result = await (whole ? completeWhole : complete)(provider, target.modelId, { ...blockRequest(asked, words), onRestart, reasoning: asks, signal, onDelta, onReasoning }, { proxy: isolation.proxy, singleAttempt })
       if (replace) {
         const tail = replacer?.flush() ?? ''
         if (tail && onText) onText(tail)
@@ -1275,7 +1280,7 @@ export function createEngine(store, isolation, ledger = null, { subscription = n
       const reason = String(result.stopReason ?? '')
       const filtered = filteredReply(target.provider.name, reason)
       // An empty reply: one a plugin may rescue (onInterrupted 'empty'), not the model's content check, not the output limit.
-      const kind = filtered ? { filtered: true } : result.truncated ? { capped: true } : { empty: true, stopReason: result.stopReason ?? null }
+      const kind = filtered ? { filtered: true } : result.truncated ? { capped: true, ...(memoryThinking && (result.reasoned || result.reasoning || u.thinking) ? { thoughtOnly: true } : {}) } : { empty: true, stopReason: result.stopReason ?? null }
       const said = filtered ?? unreadReply(target.provider, result) ?? (result.truncated ? msg`${target.provider.name} 的模型光是思考就用完了输出上限${result.cap ? msg`（${result.cap} token）` : ''}，还没写到正文。在「模型供应商」这个供应商的「高级」里把「最大输出 token」填大（比如 32000），或者把思考调低、关掉` : null) ?? msg`${target.provider.name} 没有返回正文${reason ? msg`（${reason}）` : ''}`
       // `tokens`: what it cost all the same (the turn counts them, a rescue or not).
       throw Object.assign(httpError(502, said), { detail: JSON.stringify({ stopReason: result.stopReason ?? null, model: result.model ?? target.modelId, usage: result.usage ?? null }) }, kind, result.usage ? { tokens } : {})
@@ -1547,8 +1552,15 @@ export function createEngine(store, isolation, ledger = null, { subscription = n
           // 插件请求钩子 (plans/53; transport-turn.mjs): this turn's, or null. Every request of the story turn passes them
           // (viaHooks); what they change goes out this once and is not kept with the turn, so a regenerate runs them again.
           const settingsNow = await store.getSettings()
+          // The request's parent, not the currently selected tip: on regeneration the old answer may still
+          // be selected, and must not be recalled. Only build the chain if a system-capable hook asks.
+          let lineage
           const hooked = transport ? turnHooks((transportTurn = await transport.forTurn({ chatId }).catch(() => null)), {
             chatId,
+            memoryLineage: () => lineage ??= {
+              ...lineageOf(pathTo(chat, parent.id), settingsNow),
+              carried: Boolean((userNode ?? prepared).recalledTitles?.length),
+            },
             providerApi: target.provider.api,
             modelId: target.modelId,
             stream: streamed,
@@ -1561,9 +1573,10 @@ export function createEngine(store, isolation, ledger = null, { subscription = n
           // Tools a plugin gave this turn (no app tools beside them), and whether the model refused them.
           let pluginTools = false
           let noPluginTools = false
+          let userIndex = -1
           const viaHooks = (request, how) => {
             if (!hooked) return request
-            const { request: sent, replace, options, pluginTools: own } = hooked.before(request, how)
+            const { request: sent, replace, options, pluginTools: own } = hooked.before(request, { ...how, userIndex })
             if (own && !noPluginTools) pluginTools = true
             const { tools: given, toolChoice, ...rest } = sent
             const keep = own && !noPluginTools ? { tools: given, toolsFromPlugin: true, ...(toolChoice ? { toolChoice } : {}) } : given && !own ? { tools: given } : {}
@@ -1597,7 +1610,12 @@ export function createEngine(store, isolation, ledger = null, { subscription = n
           const request = (asSystem, after, { going = false } = {}) => {
             const system = asSystem && sendsSystemTail(target, sending)
             if (!going) sentAs = { api: target.provider.api, system, prefill: asPrefill }
-            return turnRequest(target, { history: withSteps(history, { native, pair }), sending, asSystem: system, prefill: going && asPrefill ? '' : prefill, asPrefill: !going && asPrefill, after })
+            const earlier = withSteps(history, { native, pair })
+            const messages = turnRequest(target, { history: earlier, sending, asSystem: system, prefill: going && asPrefill ? '' : prefill, asPrefill: !going && asPrefill, after })
+            // joinTurn may fold the input into the last user message. Preset tails and tool results can
+            // themselves be user messages: do not guess the player's input by looking for the last one.
+            userIndex = earlier.length && messages[earlier.length - 1] !== earlier.at(-1) ? earlier.length - 1 : earlier.length
+            return messages
           }
           const ask = asSystem => {
             // A lookup or a tool call is held back from the page; an answer comes on as it is written.
@@ -1928,6 +1946,8 @@ export function createEngine(store, isolation, ledger = null, { subscription = n
             const changed = hooked.after({ text: whole, calls: outcome.calls ?? null, reasoning: outcome.reasoning ?? '', stopReason: outcome.end?.stop ?? null, isContinue: Boolean(continued) })
             if (changed !== null) outcome = { ...outcome, reply: changed, joined: Boolean(continued), afterHooks: true }
             if (onlyCalls && !String(changed ?? '').trim()) throw Object.assign(httpError(502, msg`模型只返回了工具调用，插件没有给出正文`), { detail: JSON.stringify({ calls: outcome.calls.map(call => call.name).slice(0, 20) }) })
+            const feedback = hooked.receipts()
+            if (feedback.length) outcome = { ...outcome, feedback }
             const summary = hooked.summary()
             if (summary) outcome = { ...outcome, api: { ...outcome.api, transport: summary } }
           }
@@ -2339,7 +2359,7 @@ export function createEngine(store, isolation, ledger = null, { subscription = n
    * (a subscription session cannot be borrowed for this).
    * @returns { text, model, usage } or null when no provider model can answer.
    */
-  async function askInContext(chatId, nodeId, instruction, { maxTokens, signal, onText = () => {} } = {}) {
+  async function askInContext(chatId, nodeId, instruction, { maxTokens, boundedOutput = false, signal, onText = () => {} } = {}) {
     const chat = await store.getChat(chatId)
     const node = chat.nodes[nodeId]
     if (!node || node.role !== 'assistant') throw httpError(404, msg`这条叙述不存在`)
@@ -2356,7 +2376,7 @@ export function createEngine(store, isolation, ledger = null, { subscription = n
       instruction = `${compactionRecap(node, storyPath(pathTo(chat, node.id)), chat.names, scriptsOf(card, preset, globalScripts, regexSets, chat.regexChanges), chat)}\n\n${instruction}`
     }
     const started = Date.now()
-    const result = await generateApi(target, { system: chat.systemPrompt, messages: [...history, { role: 'user', content: instruction }], maxTokens }, signal ?? new AbortController().signal, onText)
+    const result = await generateApi(target, { system: chat.systemPrompt, messages: [...history, { role: 'user', content: instruction }], maxTokens, boundedOutput }, signal ?? new AbortController().signal, onText)
     const record = { createdAt: new Date().toISOString(), model: result.model, usage: result.tokens, timing: { totalMs: Date.now() - started, firstTokenMs: null, forked: false, api: true } }
     await ledger?.recordTurn(chat, record).catch(() => {})
     return { text: result.reply, model: result.model, usage: result.tokens, history: history.length }
@@ -2370,9 +2390,9 @@ export function createEngine(store, isolation, ledger = null, { subscription = n
    * else by the helper model with the story written out. generateRaw: the card's
    * own prompt layout (frames.mjs rawRequest), by the same model.
    */
-  async function frameGenerate(chatId, { raw = false, config = {} }, signal, onText) {
+  async function frameGenerate(chatId, { raw = false, config = {}, plugin = null }, signal, onText) {
     if (running.has(chatId)) throw httpError(409, msg`正在生成，先停止`)
-    return generateFor(await store.getChat(chatId), { raw, config, borrow: true }, signal, onText)
+    return generateFor(await store.getChat(chatId), { raw, config, plugin, borrow: true }, signal, onText)
   }
 
   /**
@@ -2380,16 +2400,36 @@ export function createEngine(store, isolation, ledger = null, { subscription = n
    * a turn. `borrow`: a plain generate may ask inside the chat's own conversation (askInContext); a turn under way
    * keeps its conversation to itself.
    */
-  async function generateFor(chat, { raw = false, config = {}, borrow = false }, signal, onText = () => {}) {
+  async function generateFor(chat, { raw = false, config = {}, plugin = null, borrow = false }, signal, onText = () => {}) {
     const chatId = chat.id
     const path = activePath(chat)
     const tip = path.at(-1)
     const input = String(config.user_input ?? '').trim()
-    const maxTokens = 4000
+    const maxTokens = 8192
     // The card shows what it gets back: the 屏蔽词 that change what is shown apply to it.
     const shown = async text => blockText(text, await store.getBlockWords(), { target: 'display' })
+    if (isMemoryRequest(config)) {
+      const { target, memoryMaxTokens, memoryThinking, chatThinking } = await checkedTidy(store, chat, { plugin, raw, config })
+      // Only explicit text sent by the plugin. Never include a card, persona, system prompt or chat
+      // history. Do not expose a provider's diagnostics or partial output to an unrelated frame.
+      const request = rawRequest({ card: {}, config: { ordered_prompts: config.ordered_prompts } })
+      const started = Date.now()
+      let result
+      try {
+        result = await generateApi(target, { ...request, maxTokens: memoryMaxTokens, memoryThinking, chatThinking, singleAttempt: true }, signal, onText)
+      } catch (error) {
+        if (signal?.aborted) throw httpError(409, msg`已停止整理，未重试`)
+        if (error.thoughtOnly) throw httpError(502, msg`整理模型思考耗尽输出上限，未写出正文。请关闭思考或提高输出上限，未重试`)
+        if (error.capped) throw httpError(502, msg`整理结果截断，未重试。请提高输出上限或缩小轮次范围`)
+        if (error.empty) throw httpError(502, msg`整理模型返回空回复，没有返回正文，未重试`)
+        throw httpError(502, msg`所选整理模型调用失败，请检查模型设置。未重试或改用其他模型`)
+      }
+      await ledger?.recordTurn(chat, { createdAt: new Date().toISOString(), model: result.model, usage: result.tokens, timing: { totalMs: Date.now() - started, firstTokenMs: null, forked: false, api: true } }).catch(() => {})
+      if (result.api?.truncated || result.end?.ended === false) throw httpError(502, msg`整理结果截断，未重试。请提高输出上限或缩小轮次范围`)
+      return shown(result.reply)
+    }
     if (borrow && !raw && tip.role === 'assistant') {
-      const asked = await askInContext(chatId, tip.id, input || '继续。', { maxTokens, signal, onText })
+      const asked = await askInContext(chatId, tip.id, input || '继续。', { maxTokens, boundedOutput: true, signal, onText })
       if (asked) return shown(asked.text)
     }
     const settings = await store.getSettings()
@@ -2421,7 +2461,7 @@ export function createEngine(store, isolation, ledger = null, { subscription = n
       request = { system: chat.systemPrompt, messages: withLead(chat, messages), maxTokens }
     }
     const started = Date.now()
-    const result = await generateApi(target, request, signal, onText)
+    const result = await generateApi(target, { ...request, boundedOutput: true }, signal, onText)
     await ledger?.recordTurn(chat, { createdAt: new Date().toISOString(), model: result.model, usage: result.tokens, timing: { totalMs: Date.now() - started, firstTokenMs: null, forked: false, api: true } }).catch(() => {})
     return shown(result.reply)
   }
@@ -2705,7 +2745,7 @@ export function createEngine(store, isolation, ledger = null, { subscription = n
       if (!asksChoices(chat)) throw httpError(400, msg`这个对话的预设不写行动选项`)
       const previous = choicesOf(node.text)
       const started = Date.now()
-      let answer = await askInContext(chatId, nodeId, choicesInstruction(chat.names.user, previous), { maxTokens: CHOICES_MAX_TOKENS, signal: abortController.signal })
+      let answer = await askInContext(chatId, nodeId, choicesInstruction(chat.names.user, previous), { maxTokens: CHOICES_MAX_TOKENS, boundedOutput: true, signal: abortController.signal })
       if (!answer) {
         // A subscription session cannot be borrowed: the helper model reads the last turns.
         const settings = await store.getSettings()
@@ -2747,99 +2787,9 @@ export function createEngine(store, isolation, ledger = null, { subscription = n
    */
   async function gameTurn(chat, parent, input, game, { path, innFor = null, bout = null, partyBar = null }) {
     const book = await rulebooks?.read(chat.cardId).catch(() => null)
-    // 切磋 asked for from the card's page (CicaTavern.spar): one of the bestiary, on a new turn, where fights are on.
-    const spar = typeof game?.spar === 'string' ? game.spar.trim() : ''
-    if (spar && (game?.settle === true || sparRefused(book, spar))) throw httpError(400, msg`现在不能切磋：要开着完整的游戏规则，对手要在敌人图鉴里`)
-    if (!rulesOn(book)) return null
-    // The venue and the rules resolve the same parent before any compaction or scripts run.
-    path ??= pathTo(chat, parent.id)
-    const before = sheetOf(book, sheetOnPath(path), parent.state)
-    // 入队: on a card with a venue only whom the venue lets (sim.mjs simPartyBar); the page lets no other through, so one here was not sent by it.
-    const queued = applyOps(before, book, cleanOps(game?.ops), { bar: partyBar })
-    // Whom the reply before said joined and the venue would not have: the model is told, so the story does not go on as if they had.
-    const turnedAway = partyBar ? turnedAwayLine(joinsTurnedAway(before, book, replyMarks(parent.text ?? ''), partyBar), partyBar.venue) : ''
-    const settling = game?.settle === true
-    const fights = gateKinds(book).includes('battle')
-    const choice = String(game?.choice ?? '').trim()
-    const chosen = settling && !parent.gate && fights ? choiceFights(parent.text).get(choice) ?? null : null
-    if (bout && (parent.gate || !fights)) throw httpError(400, msg`故事正停在一个检定或战斗上，先把它了结`)
-    const gate = bout?.gate ?? parent.gate ?? chosen
-    if (settling && !gate) throw httpError(400, msg`这条回复没有待掷的检定`)
-    // 切磋: its experience goes by the story's day, counted here.
-    const fight = settling && gate.kind === 'battle' ? settleFight(queued.sheet, book, chat, gate, bout ? `${parent.id}:${bout.spot}` : chosen ? `${parent.id}:${choice}` : parent.id, game.battle, gate.spar ? sparDayOf(path) : null, innFor?.(queued.sheet) ?? null, bout?.crew ?? []) : null
-    const asked = fight ? null : settling ? gate : cleanCheck(game?.check)
-    const check = asked ? rollCheck(queued.sheet, book, asked, chat.id, parent.id, settling ? '' : String(input ?? '').trim()) : null
-    const earned = check ? checkExperience(book, check) : 0
-    // 历练: a roll that came off leaves its mark on the attribute, with the experience or without.
-    const practice = check ? checkPractice(queued.sheet, book, asked, check) : null
-    const settled = fight?.op ?? (earned || practice ? { op: 'grow', experience: earned, ...(practice ?? {}) } : null)
-    const { sheet, ops, lines } = settled ? applyOps(queued.sheet, book, [settled]) : { ...queued, ops: [], lines: [] }
-    const done = [...queued.ops, ...ops]
-    const writes = [...opWrites(book, parent.state, before, sheet, done), ...formWrites(book, parent.state, before, sheet)]
-    const own = game?.own === true && !settling && !check
-    const wantsFight = fights && !settling && !check && !spar && asksForFight(input)
-    return {
-      sheet,
-      before,
-      rank: fights ? rankNow(sheet, book) : '',
-      ranks: fights ? book.ranks : [],
-      check,
-      battle: fight?.battle ?? null,
-      ops: done,
-      // A 坏结局 the reply before came to by the story is told now, as a fight's is in its own turn.
-      lines: [doomReached(book, path), turnedAway, ...queued.lines, ...lines].filter(Boolean),
-      writes,
-      bound: Object.keys(book.bindings),
-      auto: settling && !chosen,
-      input: chosen ? null : fight ? fightLine(fight.battle) : settling ? checkLine(check) : null,
-      pausing: pausesOn(book, ownPreset(chat)),
-      fights,
-      fightRate: book.fightRate,
-      // Those with a picture first: they are the ones the story should call by the bestiary's names.
-      foes: Object.keys(book.foes).sort((a, b) => Boolean(book.foes[b].file) - Boolean(book.foes[a].file)),
-      wantsFight,
-      mayFight: fights && own && !spar && !wantsFight && mayAskForFight(input),
-      spar,
-      own,
-      safe: game?.safe === true && !settling,
-      spot: `${chat.id}:${parent.id}`,
-      companions: Object.keys(book.companions ?? {}).length > 0,
-      words: book.words ?? {},
-      perks: perksOn(book) ? (sheet.perks ?? []).map(key => perkOf(book, key)?.name).filter(Boolean) : [],
-      grows: growsOn(book),
-      gear: growsOn(book) ? Object.values(sheet.gear ?? {}) : [],
-      forms: formsTold(sheet, book),
-      lead: book.lead === 'command' && fieldedOf(sheet).length > 0,
-      tame: book.tame === true,
-      // 入队 only for the venue's staff, where they and the party are the same people (sim.mjs simPartyBar).
-      venueParty: partyBar?.venue ?? '',
-      // 群像: who is played, and where the others are once this turn's switch is made.
-      heroes: heroesTold(sheet, book, withWrites(parent.state, writes)),
-    }
-  }
-
-  /** 背包互通 (shared/sim/house.js): things moved between the venue's store and the bag this turn, done to the sheet with the rest of the turn's. The venue's summary tells the model of them, so the rules add no line. */
-  function movedByVenue(rules, book, parent, moves) {
-    const { sheet, ops } = applyOps(rules.sheet, book, moves)
-    const done = [...rules.ops, ...ops]
-    return { ...rules, sheet, ops: done, writes: [...opWrites(book, parent.state, rules.before, sheet, done), ...formWrites(book, parent.state, rules.before, sheet)] }
-  }
-
-  /** The stops a turn's reply can make (engine callers check the level and a fight first); a 切磋 asked for stops on its fight alone. */
-  function turnStops(book, turn) {
-    if (turn?.spar && gateKinds(book).includes('battle')) return ['battle']
-    return gateKinds(book).filter(kind => kind !== 'check' || !turn?.check)
-  }
-
-  /** The fight a reply stopped on or offered (`spot` tells them apart), as the page reports it, played through again here. */
-  function settleFight(sheet, book, chat, gate, spot, report, day = null, inn = null, crew = []) {
-    const fight = cleanFight(report)
-    if (!fight) throw httpError(400, msg`这场战斗的记录对不上，重打一次吧`)
-    try {
-      return fightResult(encounterSetup(sheet, book, gate, chat.id, spot, { day, inn, crew }), fight)
-    } catch {
-      throw httpError(400, msg`这场战斗的记录对不上，重打一次吧`)
-    }
+    // Reuse the venue path when available. Other cards only need it with game rules enabled.
+    if (rulesOn(book)) path ??= pathTo(chat, parent.id)
+    return computeGameTurn({ book, path, builtin: ownPreset(chat), chat, parent, input, game, innFor, bout, partyBar })
   }
 
   /** Which model sideCall would use: its ref (undefined: none of them is a provider's). */

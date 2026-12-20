@@ -8,6 +8,9 @@ import path from 'node:path'
 import { createApp } from '../server/http.mjs'
 import { createStore } from '../server/store.mjs'
 import { normalizeCard } from '../server/cards.mjs'
+import { choicesRequest } from '../server/basic.mjs'
+import { placeDraftRequest } from '../server/places.mjs'
+import { rosterDraftRequest, rosterChatRequest, wardrobeDraftRequest } from '../server/roster.mjs'
 import { createForge } from '../server/forge/index.mjs'
 import { complete, normalizeProvider, outputLimit } from '../server/providers.mjs'
 import { completeWhole, goesRound, joinedStream, joinWhole } from '../server/whole.mjs'
@@ -90,6 +93,24 @@ test('a model that says how much it takes gets that much, then and from then on,
   assert.equal(first.cap, 8192)
   await complete(mine, 'm1', { ...ask, maxTokens: 32000, softCap: true })
   assert.equal(fake.asked.length, 3, 'remembered')
+  // The memory plugin may request 65536, not override an output limit the model already gave us.
+  await complete(mine, 'm1', { ...ask, maxTokens: 65536 }, { singleAttempt: true })
+  assert.equal(fake.asked.length, 4)
+  assert.equal(fake.asked.at(-1).max_tokens, 8192)
+})
+
+test('bounded helper defaults stay within provider limits, even after a previous thinking answer', async t => {
+  const fake = await provider(t,[{ text:'好', think:'准备' }])
+  const mine = made(fake)
+  const choices = choicesRequest({names:{user:'玩家'},story:[]})
+  const cast = [rosterDraftRequest('人物'), rosterChatRequest('人物'), wardrobeDraftRequest('衣着',[]), placeDraftRequest('旧车站','玩家回到了车站')]
+  assert.deepEqual([choices, ...cast].map(row=>row.maxTokens), [4096,8192,8192,8192,8192])
+  await complete(mine,'m1',ask)
+  await complete(mine,'m1',choices)
+  for (const row of cast) await complete({...mine,maxTokens:3200},'m1',row)
+  await complete({...mine,extraBody:{max_tokens:1600}},'m1',choices)
+  assert.deepEqual(fake.asked.slice(1).map(row=>row.max_tokens),[4096,3200,3200,3200,3200,1600])
+  await complete(mine, 'm1', placeDraftRequest('旧车站'))
   assert.equal(fake.asked.at(-1).max_tokens, 8192)
 })
 

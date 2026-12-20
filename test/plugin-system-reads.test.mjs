@@ -12,7 +12,8 @@ import path from 'node:path'
 import { ABILITY_TABLE, REASONED, abilityFor } from '../web/shared/abilities.js'
 import { FRAME_OP_NEEDS, SANDBOX_NEEDS } from '../web/shared/th-api.js'
 import { scanPieces } from '../server/workshop/scan.mjs'
-import { archiveOf, memoryListOf, readOf, recalledOf, usageOf } from '../server/plugin-reads.mjs'
+import { archiveOf, lineageOf, memoryListOf, readOf, readTurns, recalledOf, usageOf } from '../server/plugin-reads.mjs'
+import { openPage, browserPath } from './browser-page.mjs'
 import { apiLines } from '../web/shared/api-lines.js'
 
 const { createApp } = await import('../server/http.mjs')
@@ -62,6 +63,53 @@ function chatOf() {
 }
 const pathOf = (chat, ids) => ids.map(id => chat.nodes[id])
 
+test('plugin memory: chain includes edits and swipe ids, not transient metadata; missing or hidden halves cannot form a pair', () => {
+  const nodes = pathOf(chatOf(), ['root', 'u1', 'a1', 'u2', 'a2'])
+  const original = lineageOf(nodes)
+  assert.equal(original.native, false)
+  assert.deepEqual(original.floors, [[1, 2], [3, 4]])
+  assert.equal(original.first, 1)
+  assert.deepEqual(original.nativeTurns, [1, 2])
+  const imported = structuredClone(nodes)
+  imported[0].compaction = { imported: true, turns: 20 }
+  imported[1].hidden = true
+  assert.deepEqual(lineageOf(imported).nativeTurns, [22])
+  assert.equal(original.path.length, 2)
+  assert.deepEqual(lineageOf(nodes.slice(0, -1)).path, original.path.slice(0, 1))
+  nodes[4].usage.prompt += 20
+  assert.deepEqual(lineageOf(nodes), original)
+  nodes[4].id = 'swiped'
+  assert.equal(lineageOf(nodes).path[0], original.path[0])
+  assert.notEqual(lineageOf(nodes).path[1], original.path[1])
+  nodes[4].id = 'a2'
+  nodes[1].text = '改了'
+  assert.ok(lineageOf(nodes).path.every((id, i) => id !== original.path[i]))
+  nodes[2].deleted = true
+  assert.deepEqual(lineageOf(nodes).floors, [[2, 3]])
+  nodes[3].hidden = true
+  assert.deepEqual(lineageOf(nodes).floors, [])
+  nodes[3].hidden = false
+  nodes[3].deleted = true
+  assert.deepEqual(lineageOf(nodes).floors, [])
+})
+
+test('plugin memory: reads exclude traces and honor the same recent window and revision even after an earlier edit', () => {
+  const nodes = pathOf(chatOf(), ['root', 'u1', 'a1', 'u2', 'a2'])
+  nodes[1].text = '一'.repeat(300000)
+  nodes[4].text = '<think>省略</think>雨伞<notes>隐藏</notes>'
+  nodes[4].reasoningTags = ['notes']
+  const { first, path } = lineageOf(nodes)
+  assert.equal(first, 2)
+  const req = { from: 2, to: 2, anchor: path[1] }
+  assert.deepEqual(readTurns(nodes, req), [{ n: 2, user: '再见', assistant: '雨伞' }])
+  assert.throws(() => readTurns(nodes, { ...req, from: 1 }), { status: 409 })
+  assert.throws(() => readTurns(nodes, { ...req, to: 12 }), { status: 400 })
+  assert.throws(() => readTurns(nodes, { ...req, anchor: null }), { status: 400 })
+  nodes[1].text = '一'
+  assert.throws(() => readTurns(nodes, req), { status: 409 })
+})
+
+
 test('the reads: of the path given, as the top bar counts and the 记忆簿 keeps; nothing with 长期记忆 off', () => {
   const chat = chatOf()
   const main = pathOf(chat, ['root', 'u1', 'a1', 'u2', 'a2'])
@@ -92,8 +140,11 @@ test('the reads: of the path given, as the top bar counts and the 记忆簿 keep
 })
 
 async function setup(t) {
+  const asked = []
   const model = createServer(async (req, res) => {
-    for await (const _ of req);
+    let text = ''
+    for await (const chunk of req) text += chunk
+    asked.push(JSON.parse(text))
     res.writeHead(200, { 'content-type': 'application/json' })
     res.end(JSON.stringify({ choices: [{ message: { content: REPLY }, finish_reason: 'stop' }], usage: { prompt_tokens: 10, completion_tokens: 5 } }))
   })
@@ -115,8 +166,150 @@ async function setup(t) {
   const provider = await (await send('/api/providers', { name: '本机', api: 'openai-completions', baseURL: `http://127.0.0.1:${model.address().port}/v1`, apiKey: 'sk-test', models: ['writer'] })).json()
   await send('/api/settings', { model: `${provider.id}/writer` }, 'PUT')
   const upload = (p, json, filename = 'x.json') => send(p, { filename, data: Buffer.from(JSON.stringify(json)).toString('base64') })
-  return { app, send, get, upload }
+  return { app, send, get, upload, base, asked }
 }
+
+test('panel and settings inherit only palette colors, including an accent-only change, without a reload', { skip: !browserPath() }, async t => {
+  const { app, send, upload, base } = await setup(t)
+  await app.store.saveSettings({ privacyNotice: 1 })
+  const card = await (await upload('/api/cards/import', cardJson('换色测试'))).json()
+  await send('/api/chats', { cardId: card.id })
+  const file = pluginFile('主题面板', [script('接口', 'CicaTavern.transport.register({ beforeRequest: () => null }); if (false) CicaTavern.memory.turns()')])
+  const names = ['surface','raised','pane','line','line-soft','ink','muted','accent','accent-ink','accent-soft','lamp','ok','warn','bad']
+  for (const slot of ['panel','settings']) {
+    file.pages[slot] = { title: slot, html: `<style>body{color:var(--cica-ink); background:var(--cica-surface)}</style>
+    <script>
+      const identify = Math.random()
+      const read = () => ${JSON.stringify(names)}.map(name => getComputedStyle(document.documentElement).getPropertyValue('--cica-' + name))
+      const first = read()
+      const report = () => parent.postMessage({themeTest:'${slot}', first, colors:read(), identify, private:getComputedStyle(document.documentElement).getPropertyValue('--cica-private')},'*')
+      addEventListener('message', e=>{if (e.data?.agentTavernPalette || e.data?.themeProbe) report()})
+      report()
+    </script>` }
+  }
+  const rec = await (await upload('/api/plugins/import', file)).json()
+  const plain = pluginFile('普通插件', [])
+  plain.pages.panel = { title: '原版', html: '<p>原样显示</p>' }
+  const untouched = await (await upload('/api/plugins/import', plain)).json()
+  for (const id of [rec.id, untouched.id]) await send('/api/plugins/' + id, { on:true }, 'PUT')
+  const page = await openPage(base + '/?mute')
+  t.after(() => page.close())
+  await page.evaluate(`(() => {
+    window.probed = {}
+    addEventListener('message', e => { if (e.data?.themeTest) probed[e.data.themeTest] = e.data })
+    const root = document.documentElement
+    root.dataset.theme='light'
+    root.style.setProperty('--private','DO_NOT_FORWARD')
+    root.style.setProperty('--accent','#125678')
+  })()`)
+  await page.clickWhen(`[...document.querySelectorAll('#card-list li')].find(li => li.textContent.includes('换色测试'))`)
+  await page.until("document.querySelectorAll('.plugin-panel-body iframe').length === 2")
+  assert.equal(await page.evaluate("document.querySelectorAll('.plugin-panel-body iframe[data-plugin-palette]').length"),1)
+  await page.click('#memory-book')
+  await page.click('#memory-dialog[open] [data-memory-plugin]')
+  await page.until("probed.panel && probed.settings", 5000)
+  const initial = await page.evaluate('probed')
+  for (const slot of ['panel','settings']) {
+    const { first, colors } = initial[slot]
+    assert.deepEqual(first,colors)
+    assert.equal(first.length,names.length)
+    assert.equal(first[7],'rgb(18, 86, 120)')
+    assert.ok(first.every(value=>value && CSS_COLOR.test(value)), JSON.stringify(first))
+    assert.equal(initial[slot].private, '')
+  }
+  await page.evaluate("document.documentElement.style.setProperty('--accent','#a33920')")
+  await page.until("probed.panel.colors[7] === 'rgb(163, 57, 32)' && probed.settings.colors[7] === 'rgb(163, 57, 32)'",5000)
+  await page.evaluate(`(() => {
+    document.documentElement.dataset.theme='dark'
+    document.documentElement.style.setProperty('--warn','url(invalid-example)')
+  })()`)
+  await page.until("probed.panel.colors[0] !== " + JSON.stringify(initial.panel.colors[0]) + " && probed.panel.colors[0] === probed.settings.colors[0]",5000)
+  const after = await page.evaluate('probed')
+  for (const slot of ['panel','settings']) {
+    assert.equal(after[slot].identify, initial[slot].identify)
+    assert.ok(after[slot].colors.every(value=>CSS_COLOR.test(value)))
+    assert.doesNotMatch(JSON.stringify(after[slot]),/DO_NOT_FORWARD|invalid-example/)
+  }
+})
+const CSS_COLOR = /^(?:rgb|color|okl|lab|lch)/
+
+test('memory output options reach the selected provider through a real plugin frame', { skip: !browserPath() }, async t => {
+  const { app, send, upload, base, asked } = await setup(t)
+  await app.store.saveSettings({ privacyNotice: 1 })
+  const [provider] = await app.store.getProviders()
+  await app.store.saveProviders([{ ...provider, stream: false, extraBody: { thinking: { type: 'enabled' } } }])
+  const card = await (await upload('/api/cards/import', cardJson('记忆上限测试'))).json()
+  await send('/api/chats', { cardId: card.id })
+  const file = pluginFile('整理页', [])
+  file.pages.panel = { title:'整理页', html:`<script>
+    (async () => {
+      if (false) CicaTavern.memory.turns()
+      if (!(await CicaTavern.memory.lineage()).memoryOptionsV1) throw Error('unknown host')
+      const ordered_prompts = [{ role:'user', content:'只发指定资料' }]
+      await generateRaw({memoryMaxTokens:16001,memoryThinking:'off',ordered_prompts})
+      await generateRaw({memoryMaxTokens:1024,memoryThinking:'on',ordered_prompts})
+      parent.postMessage({doneOutput:'ok'},'*')
+    })().catch(error=>parent.postMessage({doneOutput:String(error)},'*'))
+  </script>` }
+  const record = await (await upload('/api/plugins/import',file)).json()
+  await send('/api/plugins/' + record.id,{on:true},'PUT')
+  await send('/api/global-scripts/permissions',{plugin:record.id,kind:'generate',decision:'allow'},'PUT')
+  const page = await openPage(base + '/?mute')
+  t.after(()=>page.close())
+  await page.evaluate("addEventListener('message',e=>{if(e.data?.doneOutput) window.outputTest=e.data.doneOutput})")
+  await page.clickWhen("[...document.querySelectorAll('#card-list li')].find(li=>li.textContent.includes('记忆上限测试'))")
+  await page.until("window.outputTest",6000)
+  assert.equal(await page.evaluate("window.outputTest"),'ok')
+  assert.deepEqual(asked.map(b=>[b.max_tokens,b.thinking?.type]),[[16001,'disabled'],[1024,'enabled']])
+  assert.ok(asked.every(b=>b.messages.length===1 && b.messages[0].content==='只发指定资料'))
+})
+
+test('a memory plugin opens from the native dialog with the visible chat and closes back to it', { skip: !browserPath() }, async t => {
+  const { app, send, upload, base } = await setup(t)
+  await app.store.saveSettings({ privacyNotice: 1 })
+  const card = await (await upload('/api/cards/import', cardJson('故事页测试'))).json()
+  const chat = await (await send('/api/chats', { cardId: card.id })).json()
+  const data = await app.store.getChat(chat.id)
+  data.nodes = { ...chatOf().nodes, root: { ...data.nodes.root, sel: 'u1' } }
+  await app.store.saveChat(data)
+  const file = pluginFile('手记页', [script('答', 'CicaTavern.transport.register({ beforeRequest: () => null })')])
+  file.pages.settings = { title: '手记页', html: `<script>
+    (async () => {
+      if (false) generateRaw({})
+      const { path, memoryModelLabel } = await CicaTavern.memory.lineage()
+      if (memoryModelLabel !== 'writer') throw new Error('memory model selection missing')
+      const turns = await CicaTavern.memory.turns({ from: 1, to: 2, anchor: path[1] })
+      if (!await CicaTavern.settingsPage.setDirty(true)) throw new Error('setDirty was refused')
+      parent.postMessage({ journalTest: turns }, '*')
+    })().catch(e => parent.postMessage({ journalTest: String(e) }, '*'))
+  </script>` }
+  const record = await (await upload('/api/plugins/import', file)).json()
+  await send(`/api/plugins/${record.id}`, { on: true }, 'PUT')
+  const page = await openPage(base + '/?mute', { width: 390, height: 844 })
+  t.after(() => page.close())
+  await page.clickWhen(`[...document.querySelectorAll('#card-list li')].find(li => li.textContent.includes('故事页测试'))`)
+  await page.until("document.querySelector('#transcript').textContent.includes('再见')")
+  await page.evaluate("addEventListener('message', e => { if (e.data?.journalTest) window.testTurns = e.data.journalTest }); document.querySelector('#memory-book').click()")
+  await page.until("document.querySelector('#memory-dialog[open] [data-memory-plugin]')")
+  assert.equal(await page.evaluate("document.querySelector('#memory-on').checked"), false)
+  assert.equal(await page.evaluate("document.querySelector('#memory-model').disabled"), false)
+  const selected = await page.evaluate(`(() => {
+    const select = document.querySelector('#memory-model')
+    select.value = [...select.options].find(option => option.value.endsWith('/writer')).value
+    select.dispatchEvent(new Event('change', { bubbles: true }))
+    return select.value
+  })()`)
+  await page.until("fetch('/api/settings').then(r => r.json()).then(data => data.memory?.tidy?.model === " + JSON.stringify(selected) + ")", 4000)
+  assert.equal((await app.store.getSettings()).memory.enabled, false)
+  await page.evaluate("document.querySelector('[data-memory-plugin]').click()")
+  await page.until("window.testTurns")
+  assert.deepEqual(await page.evaluate("window.testTurns"), [{ n: 1, user: '你好', assistant: '好' }, { n: 2, user: '再见', assistant: '嗯' }])
+  await page.evaluate("window.confirm=()=>false; document.querySelector('dialog.plugin-page .preset-close button').click()")
+  assert.equal(await page.evaluate("document.querySelector('dialog.plugin-page').open"), true)
+  await page.evaluate("window.confirm=()=>true; document.querySelector('dialog.plugin-page .preset-close button').click()")
+  assert.equal(await page.evaluate("document.querySelector('dialog.plugin-page').open"), false)
+  assert.equal(await page.evaluate("document.querySelector('#memory-dialog').open"), true)
+})
 
 test('a plugin\'s frame reads through the page: with system and on, the active path; else refused', async t => {
   const { app, send, get, upload } = await setup(t)
@@ -134,6 +327,16 @@ test('a plugin\'s frame reads through the page: with system and on, the active p
   const read = (one, what, more = {}) => send(`/api/plugins/${one.id}/read`, { chat: created.id, what, ...more })
   assert.equal((await read(reader, 'archive')).status, 403, 'off: refused')
   for (const one of [reader, other]) await send(`/api/plugins/${one.id}`, { on: true }, 'PUT')
+  const { value: lineage } = await (await read(reader, 'lineage')).json()
+  assert.equal(lineage.native, true)
+  assert.equal(lineage.path.length, 2)
+  const range = { from: 1, to: 2, anchor: lineage.path[1] }
+  assert.equal((await read(reader, 'turns', range)).status, 403, 'system alone does not give story texts')
+  const journal = await (await upload('/api/plugins/import', pluginFile('长篇', [script('读', 'if (false) CicaTavern.memory.turns({})')]))).json()
+  assert.ok(['messages', 'system'].every(code => journal.uses.includes(code)))
+  await send(`/api/plugins/${journal.id}`, { on: true }, 'PUT')
+  assert.deepEqual((await (await read(journal, 'turns', range)).json()).value, [{ n: 1, user: '你好', assistant: '好' }, { n: 2, user: '再见', assistant: '嗯' }])
+  assert.equal((await read(journal, 'turns', { ...range, anchor: 'changed' })).status, 409)
   assert.equal((await (await read(reader, 'archive')).json()).value.summary, '第一份存档')
   assert.deepEqual((await (await read(reader, 'memory')).json()).value.map(entry => entry.id), ['e1', 'e2'])
   assert.deepEqual((await (await read(reader, 'memory', { kind: 'person' })).json()).value.map(entry => entry.id), ['e1'])
@@ -155,7 +358,12 @@ test('a plugin\'s frame reads through the page: with system and on, the active p
   assert.deepEqual((await (await read(reader, 'memory')).json()).value, [])
   assert.deepEqual((await (await read(reader, 'recalled')).json()).value, [])
   assert.equal((await read(reader, 'nothing')).status, 400)
-  assert.equal((await get('/api/plugins')).length, 2)
+  assert.equal((await get('/api/plugins')).length, 3)
+  const switched = (await (await read(reader, 'lineage')).json()).value
+  assert.equal(switched.native, false)
+  assert.equal(switched.path[0], lineage.path[0])
+  assert.notEqual(switched.path[1], lineage.path[1])
+  assert.equal((await read(journal, 'turns', range)).status, 409)
 })
 
 test('on the server a plugin\'s script reads the same with system; without it, refused', async t => {

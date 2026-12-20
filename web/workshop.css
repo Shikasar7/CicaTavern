@@ -978,3 +978,13 @@
 /* 主题 (plans/42): its colours in its 详情. */
 .ws-theme-chips { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0; }
 .ws-theme-chip { padding: 8px 16px; border: 2px solid; border-radius: 10px; font-weight: 600; }
+
+dialog.ws-assets-dialog { box-sizing: border-box; width: min(460px, calc(100vw - 24px)); max-height: 75dvh; overflow-y: auto; background: var(--raised); color: var(--ink); border: 1px solid var(--line); border-radius: 14px; padding: 16px; }
+dialog.ws-assets-dialog::backdrop { background: rgb(0 0 0 / .38); }
+.ws-assets-dialog .ws-notices-head h3 { margin-right: auto; }
+.ws-assets-dialog > .ws-task-line { margin-top: 12px; }
+.workshop-dialog strong.ws-task-name { cursor: default; }
+dialog.ws-assets-dialog > small { color: var(--muted); overflow-wrap: anywhere; }
+dialog.ws-assets-dialog > h3 { font-size: 18px; margin: 6px 0 12px; }
+dialog.ws-assets-dialog > p { font-size: 14px; line-height: 1.65; overflow-wrap: anywhere; }
+dialog.ws-assets-dialog > footer { display: flex; justify-content: flex-end; gap: 10px; margin-top: 20px; }

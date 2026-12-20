@@ -1,6 +1,6 @@
 // Worldbook normalization and keyword activation. Accepts both the card-embedded
 // `character_book` shape and SillyTavern's standalone world file shape.
-import YAML from 'yaml'
+import { mergedInitvar, readInitvar } from './initial-vars.mjs'
 import { httpError, newId } from './store.mjs'
 import { decoratorsOf, hasEjs, hasTemplate, splitDecorators, stripTemplates } from './template.mjs'
 import { hasAnyVariableMacros } from '../web/shared/vars.js'
@@ -21,8 +21,7 @@ const list = value =>
 
 // MVU-style cards keep the initial variables in an entry, not in the prompt.
 const INITVAR = /initvar|初始变量|\[init/i
-// The item that lets an array grow in MVU; an object says so with `$meta: { extensible: true }`.
-export const EXTENSIBLE_MARK = '$__META_EXTENSIBLE__$'
+export { EXTENSIBLE_MARK, withoutGrowMarks } from './initial-vars.mjs'
 
 // What normalizeEntry reads of an entry. An imported book keeps the rest
 // (depth, group, sticky…) as `extra`, so its export gives SillyTavern them back.
@@ -215,44 +214,6 @@ export function isInitvar(entry) {
 
 /** ST-Prompt-Template's own initial-variable entries (its `initial` scope), not MVU's [InitVar]. */
 const pluginInitvar = entry => /\[InitialVariables\]/i.test(entry.comment) || decoratorsOf(entry.content).has('@@initial_variables')
-
-const isPlainObject = value => Boolean(value) && typeof value === 'object' && !Array.isArray(value)
-
-/** `change` over `base`, objects merged all the way down as MVU's _.merge does (a later entry adds, never wipes). */
-function mergeDeep(base, change) {
-  const out = { ...base }
-  for (const [key, value] of Object.entries(change)) out[key] = isPlainObject(value) && isPlainObject(out[key]) ? mergeDeep(out[key], value) : value
-  return out
-}
-
-/** What in an array says it may grow in MVU: its marker, or a settings item. */
-const isGrowMark = item => item === EXTENSIBLE_MARK || (isPlainObject(item) && item.$arrayMeta === true)
-
-/**
- * The initial variables without MVU's marks for what may grow ($meta, $__META_EXTENSIBLE__$): they are for
- * SillyTavern. Nothing here limits what is added, so they stay in the entry's text and out of the variables.
- */
-export function withoutGrowMarks(value) {
-  if (Array.isArray(value)) return value.filter(item => !isGrowMark(item)).map(withoutGrowMarks)
-  if (!isPlainObject(value)) return value
-  return Object.fromEntries(Object.entries(value).filter(([key]) => key !== '$meta').map(([key, item]) => [key, withoutGrowMarks(item)]))
-}
-
-function mergedInitvar(entries, render) {
-  let state = {}
-  for (const entry of entries) {
-    try {
-      const parsed = YAML.parse(render(entry))
-      // Cards split them by character (one entry per 角色.小雨, 角色.小雪): each adds its own.
-      if (isPlainObject(parsed)) state = mergeDeep(state, parsed)
-    } catch {
-      // A malformed initvar entry is ignored; the card still plays without state.
-    }
-  }
-  return state
-}
-
-const readInitvar = (entries, render) => withoutGrowMarks(mergedInitvar(entries, render))
 
 /**
  * Initial state from `[initvar]`-style entries (JSON or YAML).

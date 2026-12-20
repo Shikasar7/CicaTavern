@@ -1,4 +1,4 @@
-<!-- 由 scripts/creator-kit.mjs build 按 CicaTavern 3.2.1 的代码生成（web/compat.js 的 @api 注释、独立悬浮页接口），不要手改：改应用代码再生成。 -->
+<!-- 由 scripts/creator-kit.mjs build 按 CicaTavern 3.2.2 的代码生成（web/compat.js 的 @api 注释、独立悬浮页接口），不要手改：改应用代码再生成。 -->
 
 # CicaTavern 对象
 
@@ -65,6 +65,8 @@
 | 名字 | 写法 | 谁能用 | 要声明的能力 | 从哪版起 | 要玩家刚点过 | 失败时 | 做什么 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | `memory.list` | `CicaTavern.memory.list({ kind?, since? }?) → Promise<条目[]>` | 插件 | `system` | 3.2.0 |  | 同 context.usage | 当前分支在用的记忆簿条目 { id, kind, title, keys, text, from, to, pinned, story? }，旧版或未标注时可无 story；可选标注含 when（时间）、people（涉及人物数组）、knownBy（知情人数组，空数组表示待核实）、basis（fact/rumor/guess）、state（open/done/cancelled/past）、muted（仅留档）。读取包含受限条目，勿当作角色已知。from、to 是整数轮次；kind 只要一类（person、event、thing、promise），since 只要到这一轮还有效的；玩家关着长期记忆时是空数组 |
+| `memory.lineage` | `CicaTavern.memory.lineage() → Promise<{native,path,floors,first,api,grant,nativeTurns,receipt,memoryModelLabel,memoryModelRef,memoryOptionsV1}>` | 插件 | `system` | 3.2.2 |  | 同 context.usage | native 为内置长期记忆开关；api 表示使用 API 对话模型；grant 为本机对本插件改写请求的授权（allow、deny 或尚未选择的 null）。path 是本分支可见完整问答对的指纹；floors 是对应楼层号对；first 是可取正文的首个序号（1 起）。nativeTurns 为每对对应的内置剧情轮次。memoryOptionsV1 为 true 才支持本次整理单独指定输出上限和思考。memoryModelLabel 为记忆簿所选整理模型的显示名，memoryModelRef 为对应的不透明标记，不可用时为空。receipt 只反馈本插件在当前已完成末轮给模型的请求：{status:included/none/timeout/failed,count:条数,n:问答序号} 或 null。旧版无此方法，请先检查。 |
+| `memory.turns` | `CicaTavern.memory.turns({from,to,anchor}) → Promise<数组>` | 插件 | `system` 和 `messages` | 3.2.2 |  | 无权限、范围不符、对话切换或指纹变化时拒绝 | 仅页面：取最近消息范围内的问答正文 [{n,user,assistant}]，从 first 起，含首尾最多十对，anchor 必须是 path[to-1]。请在整理完成后再次核对指纹。 |
 | `memory.recalled` | `CicaTavern.memory.recalled() → Promise<string[]>` | 插件 | `system` | 3.2.0 |  | 同 context.usage | 最近一轮「想起」的记忆条目的标题；关闭长期记忆时是空数组 |
 | `memory.onChange` | `CicaTavern.memory.onChange(fn) → stop()` | 插件 | `system` | 3.2.0 |  | 不会失败；没声明 system 时收不到 | 记忆簿有变化时调用 fn（同上，kind 是 memory 或 reload）：压缩顺带写了记忆、边玩边整理、玩家改了记忆簿。要内容调 memory.list()；不补发。仅页面的可选标志 CicaTavern.memory.notifiesSwitch === true 表示开关变化也会通知，无需轮询；旧版可无此标志 |
 
@@ -90,7 +92,20 @@
 
 | 名字 | 写法 | 谁能用 | 要声明的能力 | 从哪版起 | 要玩家刚点过 | 失败时 | 做什么 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
+| `settingsPage.setDirty` | `CicaTavern.settingsPage.setDirty(dirty) → Promise<boolean>` | 插件 | `settings` | 3.2.2 |  | 不是当前设置页返回 false | 只在自己的设置页里有效。编辑草稿时传 true，保存或放弃时传 false。用户点击关闭或按 Esc 时若有未保存内容会先询问。不会为插件保存草稿，也不拦退出应用。 |
 | `settingsPage.open` | `CicaTavern.settingsPage.open() → Promise` | 插件 | `settings` | 3.0.0 |  | 没声明 settings：Promise 以 Error 拒绝 | 打开插件在 设置 → 更多 → 插件 里的设置页（要声明 settings） |
+
+### 使用记忆簿单独选择的整理模型（开发版 3.2.2 起）
+
+只有已启用、声明 system、messages 和 model 并获得调用授权的插件，在内置长期记忆关闭时可使用。先调用 CicaTavern.memory.lineage()，用 memoryModelLabel 告诉玩家所选整理模型及调用可能消耗 Token，确认后调用 generateRaw({memoryModel:true, memoryModelRef, max_chat_history:0, ordered_prompts:[{role:"system",content:"整理说明"},{role:"user",content:"已选择的资料"}]})。模型由玩家在记忆簿底部「整理用」选择；memoryModelRef 只能原样传回，不可自行指定模型。未选择、已移除、所选模型变化或未获授权时不会自动切换或重试。旧版须检测字段，不能直接调用，否则旧版可能按普通调用计费。没有 memoryModel 选项的普通调用不受影响。
+
+普通卡片和插件调用 generate 或 generateRaw 默认最多输出 8192 Token，不能自行提高。记忆插件应先检查 lineage 结果的 memoryOptionsV1 === true；相同版本号的早期预览版也可能不支持，缺失时不要发起请求。只有上述具备授权的插件能在 generateRaw 中使用 memoryMaxTokens（1–65536 的整数，默认 8192）和 memoryThinking（off 尽量关闭、on 尽量开启、inherit 沿用，默认 off）。跟随对话模型时传这两个参数，不传 memoryModel 和 memoryModelRef；用整理模型时再同时传 memoryModel:true 和 memoryModelRef。限明确填写 system / user 文本，末条为 user，不附带额外历史。实际输出受供应商配置和已知模型上限影响，思考开关取决于协议支持。缺少权限、内置开启、空回复、思考耗尽或截断会报错，不自动换模型、不重试。
+
+### 分支记忆和发送反馈（开发版 3.2.2 起，工坊能力 pluginMemoryV1）
+
+记忆插件需要在页面或常驻脚本里明确调用 CicaTavern.memory.lineage()，并声明 system。读最近问答还要 messages；用 memory.turns({from,to,anchor:path[to-1]})，从 first 起，最多 10 对。最近约 30 万字符以外、隐藏或已删除的消息、没有配对的单条均不可补录。nativeTurns 和 path 一一对应，不要把问答序号当内置轮次。变更前后复核标记。
+
+需要 transport 且经玩家授权，只有 API 对话才调用 beforeRequest。声明 system 后 ctx.memoryLineage 给出请求父分支的 path、floors、first、nativeTurns、native、carried（已有内置召回）、userIndex（本轮玩家输入下标，-1 表示无法确定）。原生开关打开、已有内置召回、分支对不上时不要添加。预期一次插入：返回 {messages, memoryCount:条数}，无匹配返回 {memoryCount:0}，停用返回 null。应用复核本轮插入是否保留，反馈条数由插件统计；不证明模型使用了内容。重新生成不引用被替代的回答。只有提交成功的当前末轮有反馈。
 
 <a id="overlay"></a>
 ## 独立悬浮页：浮窗、导航、应用界面与整理

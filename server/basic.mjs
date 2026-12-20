@@ -630,7 +630,7 @@ export function choicesInstruction(user, previous = []) {
  * For a model that has not seen the chat (a subscription session wrote the reply): the last turns, the same ask.
  * @param story - [{ role, text }], oldest first, the reply last.
  */
-export function choicesRequest({ names, story, previous = [], language = '简体中文', maxTokens = 2000 }) {
+export function choicesRequest({ names, story, previous = [], language = '简体中文', maxTokens = 4096 }) {
   const lines = story.map(item => `【${item.role === 'user' ? names.user : names.char}】\n${item.text.trim()}`).join('\n\n')
   const recent = lines.length > 12000 ? `…（前略）\n${lines.slice(-12000)}` : lines
   const system = [
@@ -641,7 +641,7 @@ export function choicesRequest({ names, story, previous = [], language = '简体
     previousChoices(previous),
     `使用${language}写作。${ONLY_CHOICES}`,
   ].filter(Boolean).join('\n')
-  return { system, messages: [{ role: 'user', content: `<最近剧情>\n${recent}\n</最近剧情>\n\n只输出 <choices>…</choices> 这一个块。` }], maxTokens }
+  return { system, messages: [{ role: 'user', content: `<最近剧情>\n${recent}\n</最近剧情>\n\n只输出 <choices>…</choices> 这一个块。` }], maxTokens, boundedOutput: true }
 }
 
 /** The choices in a model's answer as a block written the usual way (A, B, C…), or '' with fewer than two. */

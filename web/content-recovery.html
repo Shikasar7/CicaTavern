@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CicaTavern · 恢复启动</title>
+<h1>使用原版启动</h1>
+<p>下次完整启动时跳过小修复并暂停自动接收。不会删除对话或角色卡。</p>
+<button type="button">下次使用原版</button>
+<p role="status"></p>
+<script>
+  const button = document.querySelector('button')
+  button.onclick = async () => {
+    button.disabled = true
+    const note = document.querySelector('[role=status]')
+    try {
+      const res = await fetch('/api/content-update', {
+        method: 'POST', headers: { 'content-type': 'application/json', 'x-agent-tavern': '1' },
+        body: JSON.stringify({ action: 'safe' }),
+      })
+      if (!res.ok) throw new Error()
+      note.textContent = '已保存。请先保存正在编辑的内容，再退出并重新启动应用。'
+    } catch {
+      note.textContent = '无法保存恢复设置。请检查本地服务和可用空间。'
+      button.disabled = false
+    }
+  }
+</script>
+</html>

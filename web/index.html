@@ -18,6 +18,7 @@
   <link rel="stylesheet" href="/fonts/notoserifsc.css">
   <link rel="stylesheet" href="/style.css">
   <link rel="stylesheet" href="/look.css">
+  <link rel="stylesheet" href="/resonance.css">
   <link rel="stylesheet" href="/theme-pack.css">
   <link rel="stylesheet" href="/workshop.css">
   <!-- Old Android system WebViews (before Chrome 111) drop every declaration with color-mix(): a panel's background goes
@@ -520,7 +521,8 @@
           <label>每轮最多想起多少字<input name="memoryBudget" type="number" min="300" max="6000" step="100"></label>
         </div>
         <p class="hint">Beta：还在试验，默认关。压缩上下文时，写剧情存档的同一次调用顺带把人物、事件、物品与地点、约定与伏笔记成一条条（多写约 1–3k token）。之后哪一轮提到它们（关键词、别名或相近的说法），就把相关的几条附在这一轮的消息里，不动固定前缀，缓存照常命中。只想起已经压缩掉的部分；记忆簿在顶栏「记忆」里，可以查看、修改、固定和删除。</p>
-        <p class="hint">边玩边整理每次多一次模型调用。整理用的模型：「辅助模型」是「配图与朗读」里选的那个（没选时用对话模型），只把最近这几轮原文和记忆簿交给它，花得少，但它不知道更早的剧情，前因后果偶尔记偏；「对话模型」就是你正在聊天的模型，带着整段对话一起看（大部分按缓存价计费），能联系前后文，记得更准，故事越长每次花得越多。也可以直接指定一个模型，和辅助模型一样只看最近这几轮；记忆簿窗口里「现在整理」旁边也能换。第一次压缩之前整理出的条目只记不发：那时原文都还在上下文里。</p>
+        <p class="hint" id="memory-plugin-model-hint" hidden>记忆插件也可以用上面选择的整理模型。插件只发选定的资料，没选辅助模型或模型不可用时，不会自动改用对话模型。</p>
+        <p class="hint">内置记忆簿：边玩边整理每次多一次模型调用。整理用的模型：「辅助模型」是「配图与朗读」里选的那个（没选时用对话模型），只把最近这几轮原文和记忆簿交给它，花得少，但它不知道更早的剧情，前因后果偶尔记偏；「对话模型」就是你正在聊天的模型，带着整段对话一起看（大部分按缓存价计费），能联系前后文，记得更准，故事越长每次花得越多。也可以直接指定一个模型，和辅助模型一样只看最近这几轮；记忆簿窗口里「现在整理」旁边也能换。第一次压缩之前整理出的条目只记不发：那时原文都还在上下文里。</p>
       </div>
       <div data-section="books">
         <div id="book-options" class="book-options muted small">先选择一张角色卡</div>

@@ -30,6 +30,7 @@
 //   swiftc -O -swift-version 5 -target arm64-apple-macos13.5 -framework Cocoa -framework WebKit -o CicaTavern main.swift
 // macOS 13.5 is Node 24's own minimum (Node's BUILDING.md); Info.plist says the same.
 import Cocoa
+import Network
 import WebKit
 
 let serverPort = 8790
@@ -372,7 +373,45 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var quitting = false
     private var quitReplied = false
 
+    private var patchFolder: URL?
+    private var patchMonitor: NWPathMonitor?
+
+    private func startPatchMonitor() {
+        guard let root = Bundle.main.resourceURL?.appendingPathComponent("app/content-updates.json"),
+              FileManager.default.fileExists(atPath: root.path),
+              let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else { return }
+        let dir = support.appendingPathComponent("CicaTavern/content-updates", isDirectory: true)
+        do { try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true) }
+        catch { NSLog("Content storage unavailable"); return }
+        patchFolder = dir
+        let watcher = NWPathMonitor()
+        patchMonitor = watcher
+        func record(_ path: NWPath) {
+            let values: [String: Any] = [
+                "wifi": path.status == .satisfied && path.usesInterfaceType(.wifi),
+                "metered": path.status != .satisfied || path.isExpensive || path.isConstrained,
+                "at": Int64(Date().timeIntervalSince1970 * 1000)
+            ]
+            do { try JSONSerialization.data(withJSONObject: values).write(to: dir.appendingPathComponent("network.json"), options: .atomic) }
+            catch { NSLog("Content network state unavailable") }
+        }
+        watcher.pathUpdateHandler = { record($0) }
+        watcher.start(queue: .main)
+        Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { _ in record(watcher.currentPath) }
+    }
+
+    @objc private func restoreOriginalContent() {
+        guard let dir = patchFolder else { return }
+        let alert = NSAlert()
+        do {
+            try Data().write(to: dir.appendingPathComponent("safe-next"), options: .atomic)
+            alert.messageText = L("下次服务启动时将使用内置资源。", "Built-in resources will be used on the next server start.")
+        } catch { alert.messageText = L("无法保存恢复设置。", "Could not save the recovery setting.") }
+        alert.runModal()
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
+        startPatchMonitor()
         NSApp.mainMenu = mainMenu()
         if MoveToApplications.offer() {
             NSApp.terminate(nil)
@@ -532,7 +571,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             bar.addItem(holder)
             return menu
         }
-        _ = submenu("CicaTavern", [
+        let appMenu = submenu("CicaTavern", [
             item(L("关于 CicaTavern", "About CicaTavern"), #selector(NSApplication.orderFrontStandardAboutPanel(_:))),
             NSMenuItem.separator(),
             item(L("隐藏 CicaTavern", "Hide CicaTavern"), #selector(NSApplication.hide(_:)), "h"),
@@ -541,6 +580,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             NSMenuItem.separator(),
             item(L("退出 CicaTavern", "Quit CicaTavern"), #selector(NSApplication.terminate(_:)), "q"),
         ])
+        if patchFolder != nil {
+            appMenu.insertItem(item(L("下次用内置资源启动", "Use Built-in Resources Next Start"),
+                                   #selector(restoreOriginalContent), mine: true), at: 1)
+        }
         _ = submenu(L("编辑", "Edit"), [
             item(L("撤销", "Undo"), Selector(("undo:")), "z"),
             item(L("重做", "Redo"), Selector(("redo:")), "z", [.command, .shift]),

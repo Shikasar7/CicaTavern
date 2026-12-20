@@ -516,7 +516,7 @@ export function rosterDraftRequest(material, batchIndex = null) {
   return {
     system: 'You extract character appearance sheets for an image generator. You reply with JSON only.',
     messages: [{ role: 'user', content: `${material}\n\n${task}` }],
-    maxTokens: batchIndex === null ? 4000 : 8192,
+    maxTokens: 8192, boundedOutput: true,
   }
 }
 
@@ -585,7 +585,7 @@ export function rosterChatRequest(material, { cast = [], userName = '', setting 
   return {
     system: 'You extract character appearance sheets for an image generator. You reply with JSON only.',
     messages: [{ role: 'user', content: `${context}<turns>\n${material}\n</turns>\n\n${task}` }],
-    maxTokens: 3000,
+    maxTokens: 8192, boundedOutput: true,
   }
 }
 
@@ -672,7 +672,7 @@ export function wardrobeDraftRequest(material, roster) {
   return {
     system: 'You extract clothing sheets for an image generator. You reply with JSON only.',
     messages: [{ role: 'user', content: `${material}\n\n${task}` }],
-    maxTokens: 3000,
+    maxTokens: 8192, boundedOutput: true,
   }
 }
 

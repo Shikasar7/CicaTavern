@@ -108,13 +108,15 @@ import { skillsNamed } from '../web/shared/game/sheet.js'
 import { chatPackage, importChatPackage, reattachChat, savePackagePicture } from './transfer.mjs'
 import { createStore, defaultDataRoot, httpError, newId, PRIVACY_NOTICE, readJsonFile, writeJson } from './store.mjs'
 import { contextInfo } from './context.mjs'
-import { readOf } from './plugin-reads.mjs'
+import { canTidy, memorySelection } from './plugin-memory-model.mjs'
+import { readOf, readTurns } from './plugin-reads.mjs'
 import { DECLARED_MAX, MACRO_POLICY, declaredKey, declaredMacro, macroPolicyOf, usesNewMacros } from './macros.mjs'
 import { createVoiceCounter, decideVoice, forgetVoice, VOICE_LIMITS, voiceGrantOf, voiceGrants } from './plugin-voice.mjs'
 import { abilityWords, wordsOf } from '../web/shared/abilities.js'
 import { currentLanguage, localize, msg, pageIn, pageMsg, requestLanguage, withLanguage } from './i18n.mjs'
 // An ability as the player reads it (web/shared/abilities.js).
 const abilityName = code => wordsOf(code, abilityWords({ t: pageMsg })).short
+import { openContent } from './update/content/client.mjs'
 import { createUpdater } from './update/index.mjs'
 import { createWorkshop, defaultAdult, defaultSources } from './workshop/index.mjs'
 import { createLocal } from './workshop/local.mjs'
@@ -144,8 +146,11 @@ import { accessCookie, hostAllowed, isLoopback, lanAddresses, loginPage, signedI
 import { createDiagnostics } from './diagnostics.mjs'
 import { createFrameStorage } from './frame-storage.mjs'
 import { createTransport } from './transport.mjs'
-import { decideTransport, grantsNow, transportGrants } from './transport-grants.mjs'
+import { decideTransport, grantOf, grantsNow, transportGrants } from './transport-grants.mjs'
 import { avatarKind, createAvatarCache } from './workshop/avatars.mjs'
+import { bindRoster, nativeViews } from './native-assets.mjs'
+import { assetDownloads } from './asset-downloads.mjs'
+import { createAssetCache } from './asset-cache.mjs'
 import { relayRequest } from './relay.mjs'
 import { onSlowPattern } from './regex-guard.mjs'
 import { span, trace, traced, traceReport } from './perf.mjs'
@@ -162,7 +167,9 @@ const subscriptionBackend = existsSync(path.join(path.dirname(fileURLToPath(impo
 // /api/personas and /api/styles: the kind of list (web/shared/personas.js KINDS).
 const KIND_OF = { personas: 'persona', styles: 'style' }
 
+const LOCAL_LIBS = ['jquery.min.js', 'lodash.min.js', 'vue.global.prod.js', 'vue-router.global.prod.js', 'zod.js', 'yaml.js', 'NOTICES.txt'].map(name => '/frame-libs/' + name)
 const STATIC = {
+  ...Object.fromEntries(LOCAL_LIBS.map(url => [url, [url.slice(1), url.endsWith('.js') ? 'text/javascript; charset=utf-8' : 'text/plain; charset=utf-8']])),
   '/': ['index.html', 'text/html; charset=utf-8'],
   '/cards-view.js': ['cards-view.js', 'text/javascript; charset=utf-8'],
   '/navigation.js': ['navigation.js', 'text/javascript; charset=utf-8'],
@@ -170,6 +177,7 @@ const STATIC = {
   '/shared/card-sorting.js': ['shared/card-sorting.js', 'text/javascript; charset=utf-8'],
   '/app.js': ['app.js', 'text/javascript; charset=utf-8'],
   '/style.css': ['style.css', 'text/css; charset=utf-8'],
+  '/resonance.css': ['resonance.css', 'text/css; charset=utf-8'],
   '/look.css': ['look.css', 'text/css; charset=utf-8'],
   '/theme-pack.css': ['theme-pack.css', 'text/css; charset=utf-8'],
   '/theme-preview.html': ['theme-preview.html', 'text/html; charset=utf-8'],
@@ -203,6 +211,7 @@ const STATIC = {
   '/media-roster.js': ['media-roster.js', 'text/javascript; charset=utf-8'],
   '/model-catalog.js': ['model-catalog.js', 'text/javascript; charset=utf-8'],
   '/forge.js': ['forge.js', 'text/javascript; charset=utf-8'],
+  '/content-update.js': ['content-update.js', 'text/javascript; charset=utf-8'],
   '/update.js': ['update.js', 'text/javascript; charset=utf-8'],
   '/workshop.js': ['workshop.js', 'text/javascript; charset=utf-8'],
   '/workshop-publish.js': ['workshop-publish.js', 'text/javascript; charset=utf-8'],
@@ -262,6 +271,7 @@ const STATIC = {
   '/card-permissions.js': ['card-permissions.js', 'text/javascript; charset=utf-8'],
   '/shared/frame-permissions.js': ['shared/frame-permissions.js', 'text/javascript; charset=utf-8'],
   '/shared/frame-assets.js': ['shared/frame-assets.js', 'text/javascript; charset=utf-8'],
+  '/shared/asset-transfer.js': ['shared/asset-transfer.js', 'text/javascript; charset=utf-8'],
   '/shared/card-images.js': ['shared/card-images.js', 'text/javascript; charset=utf-8'],
   '/shared/frame-libraries.js': ['shared/frame-libraries.js', 'text/javascript; charset=utf-8'],
   '/shared/draw.js': ['shared/draw.js', 'text/javascript; charset=utf-8'],
@@ -295,7 +305,9 @@ const STATIC = {
   '/game-sound.js': ['game-sound.js', 'text/javascript; charset=utf-8'],
   '/shared/game/sound.js': ['shared/game/sound.js', 'text/javascript; charset=utf-8'],
   '/shared/game/sfx.js': ['shared/game/sfx.js', 'text/javascript; charset=utf-8'],
+  '/shared/game/resonance.js': ['shared/game/resonance.js', 'text/javascript; charset=utf-8'],
   '/shared/game/battle.js': ['shared/game/battle.js', 'text/javascript; charset=utf-8'],
+  '/shared/game/resonance-round.js': ['shared/game/resonance-round.js', 'text/javascript; charset=utf-8'],
   '/shared/game/encounter.js': ['shared/game/encounter.js', 'text/javascript; charset=utf-8'],
   '/shared/game/rank.js': ['shared/game/rank.js', 'text/javascript; charset=utf-8'],
   '/shared/game/start.js': ['shared/game/start.js', 'text/javascript; charset=utf-8'],
@@ -307,6 +319,7 @@ const STATIC = {
   '/game-qte.js': ['game-qte.js', 'text/javascript; charset=utf-8'],
   '/game-hold-rules.js': ['game-hold-rules.js', 'text/javascript; charset=utf-8'],
   '/game-raise.js': ['game-raise.js', 'text/javascript; charset=utf-8'],
+  '/game-resonance.js': ['game-resonance.js', 'text/javascript; charset=utf-8'],
   '/game-slab.js': ['game-slab.js', 'text/javascript; charset=utf-8'],
   '/game-rules.js': ['game-rules.js', 'text/javascript; charset=utf-8'],
   '/sim-edit.js': ['sim-edit.js', 'text/javascript; charset=utf-8'],
@@ -439,7 +452,7 @@ const STATIC = {
 }
 // Fetched by a phone without the access cookie (the icon is read before anyone logs in).
 // /script.js too: a card's frame (no cookie of its own) imports it, and it holds nothing of the player's.
-const OPEN_FILES = new Set(['/icon.png', '/favicon.ico', '/apple-touch-icon.png', '/icon-192.png', '/icon-512.png', '/manifest.webmanifest', '/script.js'])
+const OPEN_FILES = new Set([...LOCAL_LIBS, '/icon.png', '/favicon.ico', '/apple-touch-icon.png', '/icon-192.png', '/icon-512.png', '/manifest.webmanifest', '/script.js'])
 const MAX_BODY = 40 * 1024 * 1024
 // How long /api/boot/restart waits for the device sync to stop before the process goes anyway.
 const RESTART_STOP_MS = 3000
@@ -525,7 +538,7 @@ function requestUrl(req) {
  * disk, read only for the piece (a 100 MB video CG is asked for many times in small pieces: never read whole each time).
  */
 function sendPiece(req, res, found) {
-  const headers = { 'content-type': found.type, 'accept-ranges': 'bytes', 'cache-control': 'max-age=31536000, immutable' }
+  const headers = { 'content-type': found.type, 'accept-ranges': 'bytes', 'cache-control': found.cacheControl ?? 'max-age=31536000, immutable' }
   const range = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range ?? '')
   const size = found.data ? found.data.length : found.size
   const send = (start, end) => {
@@ -677,7 +690,7 @@ function readCardUpload(body, packed = null) {
  * @param toolGuard - tests: where the file tools may go (tools/paths.mjs createGuard), instead of this computer's.
  * @param workshop - tests: { sources } in place of the official 工坊 source (server/workshop/index.mjs).
  */
-export function createApp({ dataRoot, proxy, onShutdown, boot = null, idleExitMs = 0, edition = 'personal', accessToken = null, update = {}, toolGuard = null, workshop: workshopOptions = {}, sync: syncOptions = {} } = {}) {
+export function createApp({ dataRoot, proxy, onShutdown, boot = null, idleExitMs = 0, edition = 'personal', accessToken = null, update = {}, contentUpdates = null, toolGuard = null, workshop: workshopOptions = {}, sync: syncOptions = {} } = {}) {
   const features = { ...featuresOf(edition), direct: true }
   // Which server process answers: a page waiting out a restart (设置 → 更多 → 更新) reloads when it changes.
   const instance = randomBytes(6).toString('hex')
@@ -689,6 +702,8 @@ export function createApp({ dataRoot, proxy, onShutdown, boot = null, idleExitMs
   if (features.subscription && subscriptionBackend?.createLocalBackends) localBackends = subscriptionBackend.createLocalBackends({ store })
   // 设置 → 更多 → 错误日志.
   const diagnostics = createDiagnostics(store.dirs.root, store, { version: VERSION, edition: features.edition, appName: features.appName })
+  const assetCache = createAssetCache(store.dirs.root)
+  const remoteMedia = nativeViews(store, assetCache)
   const frameStorage = createFrameStorage(path.join(store.dirs.root, 'frame-storage'))
   // A card's regex left out for running too long (regex-guard.mjs): said in the error log, so the card's author can be told.
   onSchemaProblem(message => diagnostics.record({ source: 'process', what: msg`卡片的变量规则`, message }).catch(() => {}))
@@ -737,6 +752,7 @@ export function createApp({ dataRoot, proxy, onShutdown, boot = null, idleExitMs
   // 插件请求钩子 (transport.mjs, plans/53): a plugin's beforeRequest / afterResponse / onInterrupted, in a sandbox of its own.
   const transport = createTransport(store, { frameStorage, onProblem: (plugin, message) => diagnostics.record({ source: 'process', what: plugin ? msg`插件「${plugin}」的请求钩子` : msg`插件请求钩子`, message }).catch(() => {}) })
   const engine = createEngine(store, isolation, ledger, {
+    readGroups: async id => (await views.cgs(id)).groups,
     subscription, rulebooks, simbooks, app: { version: VERSION, platform }, tools, transport,
     onNotice: (chat, kind, nodeId) => notice(chat, kind, nodeId),
     onSaveWarning: ({ code, stage, turnId, reason }) => diagnostics.note({
@@ -778,6 +794,10 @@ export function createApp({ dataRoot, proxy, onShutdown, boot = null, idleExitMs
   const cardCgs = createCardCgs(store)
   // 界面图 (card-images.mjs): the card's own pictures by name, for its interface and the 游戏菜单's items.
   const cardImages = createCardImages(store)
+  const views = {
+    images: remoteMedia.images(cardImages.list), game: remoteMedia.game(rulebooks.read),
+    cgs: remoteMedia.cgs(cardCgs.list), scenes: remoteMedia.scenes(scenes.list), sprites: remoteMedia.sprites(scenes.sprites),
+  }
   const artStyles = createArtStyles(store)
   // 定制外观的图 (look-pictures.mjs): drawn decorations and small copies of the card's own pictures a look names.
   const lookPictures = createLookPictures(store, { scenes, history: drawHistory })
@@ -785,7 +805,7 @@ export function createApp({ dataRoot, proxy, onShutdown, boot = null, idleExitMs
   const looks = createLooks(store, { lookPictures, checks: { checkSkinPut: (cardId, look) => forge.checkSkinPut(cardId, look) } })
   // 插件 (plugins.mjs, plans/19 第八节 5): global scripts with a list of what they may do, a panel and a settings page.
   const plugins = createPlugins(store, {
-    appVersion: VERSION,
+    appVersion: workshopOptions.testAppVersion ?? VERSION,
     onChanged: () => {
       engine.cardScripts.forgetGlobal()
       tellPages({ kind: 'global-scripts' })
@@ -1016,7 +1036,7 @@ export function createApp({ dataRoot, proxy, onShutdown, boot = null, idleExitMs
   // Something a model is writing for the player: the server does not quit or restart under it.
   // 读小说 (novel-vn.mjs): a novel read a chapter at a time in the visual novel mode.
   const novelVn = createNovelVn(store, { media, ledger, proxyNow: () => isolation.proxy })
-  const writing = () => engine.busy() || forge.busy() || guide.busy() || plotDraft.busy() || novelVn.busy()
+  const writing = () => downloads.busy() || engine.busy() || forge.busy() || guide.busy() || plotDraft.busy() || novelVn.busy()
   // 设置 → 更多 → 更新. A restart after an update starts the server the way this one was started.
   let listenArg
   const updater = createUpdater({
@@ -1029,6 +1049,34 @@ export function createApp({ dataRoot, proxy, onShutdown, boot = null, idleExitMs
     relaunch: () => ({ port: access.port, data: store.dirs.root, edition: features.edition, idleExit: Math.round(idleExitMs / 1000) || 60, proxy, listen: listenArg }),
     ...update,
   })
+
+  // Only a host can provide a pinned config and storage outside chat/backup data.
+  // Official builds pin the stable feed. Tests inject a temporary loopback origin and key.
+  // A newly shipped origin needs an explicit choice even if the device has seen
+  // the original release-check notice. A local rehearsal has no new external source.
+  const privacyVersion = contentUpdates?.channel === 'stable' ? PRIVACY_NOTICE + 1 : PRIVACY_NOTICE
+  let content = null
+  let contentError = null
+  let closingContent
+  const closeContent = () => (closingContent ??= content?.close())
+  async function startContent() {
+    if (!contentUpdates) return
+    try {
+      if (contentUpdates.invalid) throw new Error('小修复构建配置不匹配')
+      const root = path.resolve(contentUpdates.root)
+      const rel = path.relative(path.resolve(store.dirs.root), root)
+      if (!rel || !(rel.startsWith('..' + path.sep) || path.isAbsolute(rel))) throw new Error('小修复目录必须独立于用户数据')
+      content = await openContent({
+        ...contentUpdates, mobile: ['android', 'ios'].includes(features.edition), proxy: () => isolation.proxy,
+        permit: async () => (await allowed()) && (await updater.status()).autoCheck !== false,
+        busy: () => updater.working(),
+      })
+      features.contentUpdates = contentUpdates.sources
+    } catch {
+      contentError = '小修复无法启动，已使用内置资源。请检查目录、构建和签名配置。'
+      features.contentUpdates = []
+    }
+  }
 
   /** The media settings for the page: secrets only as "set, ends in …". */
   async function mediaSettingsView(settings) {
@@ -1182,7 +1230,7 @@ export function createApp({ dataRoot, proxy, onShutdown, boot = null, idleExitMs
 
   /** 换画风: the chat's styles at its newest message, for those of its cast with a 立绘 (art-styles.mjs artStyleView). */
   async function artStyleOfChat(chat) {
-    const [art, card, drawn] = await Promise.all([artStyles.read(chat.cardId), store.getCard(chat.cardId), scenes.sprites(chat.cardId).catch(() => ({}))])
+    const [art, card, drawn] = await Promise.all([artStyles.read(chat.cardId), store.getCard(chat.cardId), views.sprites(chat.cardId).catch(() => ({}))])
     const listed = new Set(Object.keys(drawn.sprites ?? {}))
     return artStyleView(activePath(chat), art, media.cardMediaOf(card).roster, { listed, userName: chat.names?.user ?? '' })
   }
@@ -1199,7 +1247,7 @@ export function createApp({ dataRoot, proxy, onShutdown, boot = null, idleExitMs
     const frameUi = ui ? { v: ui.v, libs: ui.libs } : null
     // The library's books by name too (library): Tavern Helper reads any imported book by name, used by the chat or not.
     // mirrorAnchors: the card's own markup its scripts look for (plans/63, compat.js frameMirror).
-    return { books: { ...bookNames(books, card, settings.globalBookIds ?? [], chat), library }, vars: chat.frameVars ?? {}, globalVars: settings.globalVars ?? {}, ...(Object.keys(cardVars).length ? { cardVars } : {}), persona: { description: playerOf(card, persona, chat.names.user).description ?? '' }, avatarKey: avatarKey(chat.cardId), assets, frameUi, ...(mirrorAnchors.length ? { mirrorAnchors } : {}) }
+    return { books: { ...bookNames(books, card, settings.globalBookIds ?? [], chat), library }, vars: chat.frameVars ?? {}, globalVars: settings.globalVars ?? {}, ...(Object.keys(cardVars).length ? { cardVars } : {}), persona: { description: playerOf(card, persona, chat.names.user).description ?? '' }, avatarKey: avatarKey(chat.cardId), assets, frameUi, ...(card.alternateGreetings?.length && activePath(chat).length === 1 ? { openingTexts: greetingsOf(card) } : {}), ...(mirrorAnchors.length ? { mirrorAnchors } : {}) }
   }
 
   /**
@@ -1221,14 +1269,16 @@ export function createApp({ dataRoot, proxy, onShutdown, boot = null, idleExitMs
   /** A card's pictures by name for its frames; none when they cannot be read (a frame then finds none). */
   async function cardAssets(card) {
     const [drawn, places, cgs, images, game, art] = await Promise.all([
-      scenes.sprites(card.id).catch(() => ({})),
-      scenes.list(card.id).catch(() => ({})),
-      cardCgs.list(card.id).catch(() => ({})),
-      cardImages.list(card.id).catch(() => ({})),
-      rulebooks.read(card.id).catch(() => null),
+      views.sprites(card.id).catch(() => ({})),
+      views.scenes(card.id).catch(() => ({})),
+      views.cgs(card.id).catch(() => ({})),
+      views.images(card.id).catch(() => ({})),
+      views.game(card.id).catch(() => null),
       artStyles.read(card.id).catch(() => null),
     ])
-    return assetIndexOf({ roster: card.media?.roster ?? [], sprites: drawn.sprites, expressions: drawn.expressions, outfits: drawn.outfits, scenes: places.scenes ?? [], groups: cgs.groups ?? [], images, game, art })
+    const cached = await assetCache.index(card)
+    const index = assetIndexOf({ roster: card.media?.roster ?? [], sprites: drawn.sprites, expressions: drawn.expressions, outfits: drawn.outfits, scenes: places.scenes ?? [], groups: cgs.groups ?? [], images, game, art })
+    return cached.length ? { ...index, cached } : index
   }
 
   async function streamTurn(res, chatId, args, { shared = false } = {}) {
@@ -1473,6 +1523,7 @@ export function createApp({ dataRoot, proxy, onShutdown, boot = null, idleExitMs
     // (and stops saying so once the card is changed here). Not for a card out of a zip.
     const fileSha256 = !pack && typeof body.data === 'string' ? createHash('sha256').update(Buffer.from(body.data, 'base64')).digest('hex') : null
     const stamp = target => {
+      bindRoster(target)
       if (fileSha256) Object.assign(target, { fileSha256, filePrint: cardPrint(target) })
       else delete target.fileSha256
     }
@@ -1524,6 +1575,11 @@ export function createApp({ dataRoot, proxy, onShutdown, boot = null, idleExitMs
     if (raw) await cardScriptsFor(store).remember(card.id, raw)
     if (previous) {
       await media.inheritCardMedia(previous.id, card.id)
+      if (card.assetBindings) {
+        const inherited = await store.getCard(card.id)
+        bindRoster(inherited)
+        await store.saveCard(inherited)
+      }
       await scenes.inherit(previous.id, card.id)
       await cardCgs.inherit(previous.id, card.id)
       await cardImages.inherit(previous.id, card.id)
@@ -1597,6 +1653,8 @@ export function createApp({ dataRoot, proxy, onShutdown, boot = null, idleExitMs
   /** 删除 a card (its chats stay), as the card's ⋯ menu does; 工坊's 删除 too. */
   async function removeCard(id) {
     novelVn.forget(id)
+    downloads.forget(id)
+    await assetCache.update({ id }, 'clear')
     await store.deleteCard(id)
     await forge.dropTalk('card', id)
     await forge.dropTalk('book', `card-${id}`)
@@ -1704,7 +1762,7 @@ export function createApp({ dataRoot, proxy, onShutdown, boot = null, idleExitMs
   // 工坊 (server/workshop/, plans/19 M1): browse and install from a signed source, through the 网络代理.
   const workshop = createWorkshop({
     store,
-    version: VERSION,
+    version: workshopOptions.testAppVersion ?? VERSION,
     edition: features.edition,
     proxy: () => isolation.proxy,
     sources: workshopOptions.sources ?? defaultSources(),
@@ -1733,7 +1791,7 @@ export function createApp({ dataRoot, proxy, onShutdown, boot = null, idleExitMs
   // importCard workshop, so one whose install stopped part-way is marked too: the reviewer's 9 on 51e5c05; a file read in
   // never carries it) is the player's own and is not held (the reviewer's L-b on b730d1a); one it marked, or one that
   // cannot be read, is.
-  engine.cardScripts.useHeld(async cardId => {
+  const heldForWorkshop = async cardId => {
     let ids
     try {
       ids = await workshop.localIds()
@@ -1748,6 +1806,19 @@ export function createApp({ dataRoot, proxy, onShutdown, boot = null, idleExitMs
       return card?.workshopPending === true
     }
     return (await workshop.heldCards()).has(cardId)
+  }
+  engine.cardScripts.useHeld(heldForWorkshop)
+
+  async function authorizeAssets(id) {
+    const card = await store.getCard(id)
+    if (!await allowed() || (card.workshopScripts && await heldForWorkshop(id))) {
+      throw httpError(403, msg`请先确认隐私与网络设置，并检查这张卡在工坊里是否可用。`)
+    }
+    return card
+  }
+  const downloads = assetDownloads({
+    cache: assetCache, authorize: authorizeAssets,
+    installed: id => tellPages({ kind: 'card', id }),
   })
 
   /**
@@ -2154,6 +2225,28 @@ export function createApp({ dataRoot, proxy, onShutdown, boot = null, idleExitMs
       const chat = await store.getChat(chatId)
       const settings = await store.getSettings()
       const what = String(body?.what ?? '')
+      if (what === 'turns') {
+        if (!plugin.uses.includes('messages')) throw httpError(403, msg`读取问答还需要插件声明读取消息的能力`)
+        return { value: readTurns(activePath(chat), body) }
+      }
+      if (what === 'lineage') {
+        const branch = activePath(chat)
+        const value = readOf(what, branch, { settings })
+        const tip = branch.at(-1)
+        const feedback = tip?.pluginFeedback
+        const row = plugin.uses.includes('transport') && value.path.length && tip.role === 'assistant' && !tip.hidden && !tip.deleted &&
+          value.path.at(-1) === feedback?.marker && Array.isArray(feedback.rows) &&
+          feedback.rows.find(one => one?.id === plugin.id && one.installedAt === plugin.installedAt)
+        value.receipt = row && ['included', 'none', 'timeout', 'failed'].includes(row.status) && Number.isSafeInteger(row.count)
+          ? { status: row.status, count: row.count, n: value.path.length } : null
+        const model = canTidy(plugin) ? memorySelection(chat, settings, await store.getProviders()) : null
+        value.memoryOptionsV1 = true
+        value.memoryModelLabel = model?.label ?? ''
+        value.memoryModelRef = model?.marker ?? ''
+        value.api = isProviderRef(chat.model || settings.model)
+        value.grant = plugin.uses.includes('transport') ? grantOf(await transportGrants(store), plugin) : null
+        return { value }
+      }
       const learned = what === 'usage' ? await store.getModelContext() : {}
       return { value: readOf(what, activePath(chat), { ref: chat.model || settings.model, settings, learned, kind: body?.kind ?? null, since: Number.isInteger(body?.since) ? body.since : null }) }
     }],
@@ -2179,6 +2272,7 @@ export function createApp({ dataRoot, proxy, onShutdown, boot = null, idleExitMs
       return frameStorage.takeOver(body?.owners)
     }],
     ...workshopCatalogRoutes({
+      assetJobs: downloads,
       phoneTrust: ['ios', 'android'].includes(features.edition) ? deviceTrust(store, workshop) : null,
       workshop, workshopBackend, workshopCatalog, accountView, registerKeyIfIn, authorKey,
       publisher, rememberExport, submissionsOfBackend, withListing, readHiddenSubmissions, proposals, fromFile,
@@ -2194,7 +2288,7 @@ export function createApp({ dataRoot, proxy, onShutdown, boot = null, idleExitMs
       network: network.describe(),
       claudeExecutable: subscription ? subscription.executable() : null,
       launcher: hasLauncher(),
-      privacyNoticeVersion: PRIVACY_NOTICE,
+      privacyNoticeVersion: privacyVersion,
       version: VERSION,
       edition: features.edition,
       features,
@@ -2349,7 +2443,7 @@ export function createApp({ dataRoot, proxy, onShutdown, boot = null, idleExitMs
       return withStamp(saved, stamp)
     }],
     // 场景图库 (scenes.mjs): a card's backgrounds for the visual novel mode; drawing is a slow call below.
-    ['GET', /^\/api\/cards\/([\w-]+)\/scenes$/, ([id]) => scenes.list(id)],
+    ['GET', /^\/api\/cards\/([\w-]+)\/scenes$/, ([id]) => views.scenes(id)],
     ['POST', /^\/api\/cards\/([\w-]+)\/scenes$/, ([id], body) => scenes.add(id, body ?? {})],
     ['PUT', /^\/api\/cards\/([\w-]+)\/scenes\/([\w-]+)$/, ([id, sceneId], body) => scenes.update(id, sceneId, body ?? {})],
     ['PUT', /^\/api\/cards\/([\w-]+)\/scenes\/([\w-]+)\/image$/, ([id, sceneId], body) => scenes.setImage(id, sceneId, body?.image)],
@@ -2369,18 +2463,18 @@ export function createApp({ dataRoot, proxy, onShutdown, boot = null, idleExitMs
     }],
     ['DELETE', /^\/api\/cards\/([\w-]+)\/backdrop$/, ([id]) => scenes.clearOwn(id)],
     // 界面图 (card-images.mjs): one picture at a time by name, besides the whole set a card pack brings.
-    ['GET', /^\/api\/cards\/([\w-]+)\/images$/, async ([id]) => ({ images: await cardImages.list(id) })],
+    ['GET', /^\/api\/cards\/([\w-]+)\/images$/, async ([id]) => ({ images: await views.images(id) })],
     ['PUT', /^\/api\/cards\/([\w-]+)\/images$/, ([id], body) => cardImages.put(id, body?.name, body?.image)],
     ['DELETE', /^\/api\/cards\/([\w-]+)\/images\/([^/]+)$/, ([id, name]) => cardImages.remove(id, decodeURIComponent(name))],
     // 卡的 CG (card-cgs.mjs): groups of pictures the visual novel shows when a reply marks them.
-    ['GET', /^\/api\/cards\/([\w-]+)\/cgs$/, ([id]) => cardCgs.list(id)],
+    ['GET', /^\/api\/cards\/([\w-]+)\/cgs$/, ([id]) => views.cgs(id)],
     ['POST', /^\/api\/cards\/([\w-]+)\/cgs$/, ([id], body) => cardCgs.add(id, body ?? {})],
     ['PUT', /^\/api\/cards\/([\w-]+)\/cgs\/([\w-]+)$/, ([id, groupId], body) => cardCgs.update(id, groupId, body ?? {})],
     ['DELETE', /^\/api\/cards\/([\w-]+)\/cgs\/([\w-]+)$/, ([id, groupId]) => cardCgs.remove(id, groupId)],
     ['POST', /^\/api\/cards\/([\w-]+)\/cgs\/([\w-]+)\/pictures$/, ([id, groupId], body) => cardCgs.addPicture(id, groupId, body?.image, styleAsked(body))],
     ['DELETE', /^\/api\/cards\/([\w-]+)\/cgs\/([\w-]+)\/pictures\/([\w.-]+)$/, ([id, groupId, file]) => cardCgs.removePicture(id, groupId, file)],
     // 立绘 (scenes.mjs): one picture per cast member; drawing is a slow call below.
-    ['GET', /^\/api\/cards\/([\w-]+)\/sprites$/, ([id]) => scenes.sprites(id)],
+    ['GET', /^\/api\/cards\/([\w-]+)\/sprites$/, ([id]) => views.sprites(id)],
     // 表情包 (plans/27, server/stickers.mjs): a pack per cast member, a picture per mood.
     ['GET', /^\/api\/cards\/([\w-]+)\/stickers$/, ([id]) => stickers.view(id)],
     ['POST', /^\/api\/cards\/([\w-]+)\/stickers\/([\w-]+)$/, ([id, entryId]) => stickers.create(id, entryId)],
@@ -2457,7 +2551,7 @@ export function createApp({ dataRoot, proxy, onShutdown, boot = null, idleExitMs
       return { ok: true }
     })],
     // 游戏规则 (game.mjs): a card's rule book.
-    ['GET', /^\/api\/cards\/([\w-]+)\/game$/, ([id]) => rulebooks.read(id)],
+    ['GET', /^\/api\/cards\/([\w-]+)\/game$/, ([id]) => views.game(id)],
     ['PUT', /^\/api\/cards\/([\w-]+)\/game$/, ([id], body) => rulebooks.change(id, body)],
     // 模拟经营 (sim.mjs): a card's book as it is kept. Who can be posted and which variables are bound are read from
     // the card and the story each time, by the page and by a turn alike (web/shared/sim/engine.js resolveSimBook),
@@ -3067,12 +3161,25 @@ export function createApp({ dataRoot, proxy, onShutdown, boot = null, idleExitMs
       })
       return { path: `/api/card-packs/${token}`, name: `${card.name}.charx`, size, counts }
     }],
+    ['GET', /^\/api\/cards\/([\w-]+)\/asset-pack\/progress$/, ([id]) => assetCache.progress(id)],
+    ['GET', /^\/api\/cards\/([\w-]+)\/asset-pack$/, async ([id]) => assetCache.status(await store.getCard(id))],
+    ['POST', /^\/api\/cards\/([\w-]+)\/asset-pack$/, async ([id], body) => {
+      const card = body.revision === 'clear' ? await store.getCard(id) : await authorizeAssets(id)
+      if (body.checkUrl && body.revision !== 'clear') return assetCache.status(card, body.checkUrl, body.video === true)
+      if (body.background === true && /^[a-f0-9]{64}$/.test(body.revision)) {
+        return downloads.start(card, body.revision, body.video === true)
+      }
+      downloads.forget(id)
+      return assetCache.update(card, body.revision, body.video === true)
+    }],
     ['GET', /^\/api\/cards\/([\w-]+)$/, async ([id]) => {
       const [card, personas, styles] = await Promise.all([store.getCard(id), store.getPersonas(), store.getStyles()])
       // The player as a new chat on the card would have them.
       const names = { char: card.name, user: newChatPicks(card, personas, styles).name }
       return {
         ...cardSummary(card),
+        ...(card.assetBindings?.cover ? { remoteCover: !card.coverArt || (await remoteMedia.index(id))?.coverOriginal
+          ? (await remoteMedia.index(id))?.cover : undefined } : {}),
         greetingTexts: greetingsOf(card).map(text => replaceMacros(text.replace(/\{\{(?:random|pick)[^}]*\}\}/gi, '…'), names)),
         // 剧本 (web/shared/plot.js): what 新对话 offers and the top bar's 剧本 pill reads.
         plots: card.plots ?? [],
@@ -4036,7 +4143,7 @@ export function createApp({ dataRoot, proxy, onShutdown, boot = null, idleExitMs
   // and nothing else; the access token never goes into a frame.
   const frameSecret = randomBytes(16)
   const avatarKey = cardId => createHmac('sha256', frameSecret).update(String(cardId)).digest('hex').slice(0, 32)
-  const FRAME_PICTURES = [/^\/api\/cards\/([\w-]+)\/(?:avatar|frame-ui\.js)$/, /^\/api\/(?:sprites|scenes|cgs|images|foes|skills)\/([\w-]+)\/[\w.-]+$/]
+  const FRAME_PICTURES = [/^\/api\/cards\/([\w-]+)\/(?:avatar|frame-ui\.js)$/, /^\/api\/(?:sprites|scenes|cgs|images|foes|skills|cached-assets)\/([\w-]+)\/[\w.-]+$/]
   const framePictureOf = pathname => FRAME_PICTURES.map(pattern => pattern.exec(pathname)?.[1]).find(Boolean) ?? null
 
   async function allow(req, res, url) {
@@ -4081,7 +4188,7 @@ export function createApp({ dataRoot, proxy, onShutdown, boot = null, idleExitMs
   async function allowed(setting) {
     const settings = await store.getSettings()
     if (setting && settings[setting] === false) return false
-    return !features.privacyNotice || settings.privacyNotice >= PRIVACY_NOTICE
+    return !features.privacyNotice || settings.privacyNotice >= privacyVersion
   }
 
   // 设置 → 界面语言, kept here so a request does not read the settings file for it.
@@ -4164,6 +4271,31 @@ export function createApp({ dataRoot, proxy, onShutdown, boot = null, idleExitMs
         res.logFailures = false // a card without one: nothing failed
         return sendJson(res, 404, { error: msg`这张卡没有选开场页的图` })
       }
+    }
+    // A content hash is served only in the media category of an installed asset.
+    const nativeAsset = /^\/api\/(images|sprites|scenes|cgs|foes|skills)\/([\w-]+)\/([a-f0-9]{64}\.(?:png|jpg|webp|mp4))$/.exec(url.pathname)
+    if (req.method === 'GET' && nativeAsset) {
+      const [, group, cardId, name] = nativeAsset
+      const found = await assetCache.nativeFile(await remoteMedia.metadata(cardId), group, name)
+      if (found) {
+        res.setHeader('x-content-type-options', 'nosniff')
+        return sendPiece(req, res, found)
+      }
+    }
+    const cachedAsset = /^\/api\/cached-assets\/([\w-]+)\/([a-f0-9]{64}\.\w+)$/.exec(url.pathname)
+    if (req.method === 'GET' && cachedAsset) {
+      const [, cardId, name] = cachedAsset
+      const card = await remoteMedia.metadata(cardId)
+      const cacheControl = 'private, no-store'
+      res.setHeader('x-content-type-options', 'nosniff')
+      res.setHeader('content-security-policy', "default-src 'none'; sandbox")
+      // WebKit probes a video with a byte range. Stream bound CGs directly from disk.
+      if (name.endsWith('.mp4')) {
+        const found = await assetCache.nativeFile(card, 'cgs', name)
+        if (found) return sendPiece(req, res, { ...found, cacheControl })
+      }
+      const { bytes, type } = await assetCache.read(card, name)
+      return sendPiece(req, res, { data: bytes, type, cacheControl })
     }
     // 卡片界面代码 (frameUiOf), loaded by the card's frames: a script whose errors they may read (crossorigin).
     const frameUi = /^\/api\/cards\/([\w-]+)\/frame-ui\.js$/.exec(url.pathname)
@@ -4958,6 +5090,28 @@ export function createApp({ dataRoot, proxy, onShutdown, boot = null, idleExitMs
 
     // 设置 → 更多 → 更新: any page may check; downloading, switching versions and
     // deleting old folders only from this computer, like 退出应用并停止后台服务.
+    if (contentUpdates && url.pathname === '/content-recovery' && req.method === 'GET') {
+      if (!isLoopback(req.socket.remoteAddress)) return sendJson(res, 403, { code: 'LOCAL_ONLY' })
+      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'content-security-policy': "default-src 'none'; script-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'" })
+      return res.end(await readFile(path.join(WEB_ROOT, 'content-recovery.html')))
+    }
+    if (contentUpdates && url.pathname === '/api/content-update') {
+      const local = isLoopback(req.socket.remoteAddress)
+      if (req.method === 'GET') {
+        if (!content) return sendJson(res, 200, { error: contentError })
+        const snapshot = content.snapshot()
+        if (!local) delete snapshot.bootId
+        return sendJson(res, 200, { snapshot, ...(local ? { status: content.status() } : {}) })
+      }
+      if (!local || (site && site !== 'same-origin') || req.headers.origin === 'null') return sendJson(res, 403, { code: 'LOCAL_ONLY' })
+      if (req.method !== 'POST' || !content) return sendJson(res, 409, { error: contentError })
+      const body = await readBody(req, 512)
+      try {
+        return sendJson(res, 200, await content.run(body.action, body))
+      } catch (error) {
+        return sendJson(res, 409, { error: error.message })
+      }
+    }
     if (url.pathname === '/api/update' || url.pathname.startsWith('/api/update/')) {
       const local = isLoopback(req.socket.remoteAddress)
       const action = url.pathname.slice('/api/update'.length) || '/'
@@ -5015,7 +5169,7 @@ export function createApp({ dataRoot, proxy, onShutdown, boot = null, idleExitMs
       // cancelOnClose does: the request has been read to its end by now, so its own 'close' is long past.
       const signal = cancelOnClose()
       try {
-        const text = await engine.frameGenerate(framed[1], { raw: body.raw === true, config: body.config ?? {} }, signal, delta => send({ type: 'delta', text: delta }))
+        const text = await engine.frameGenerate(framed[1], { plugin: typeof body.plugin === 'string' ? body.plugin : null, raw: body.raw === true, config: body.config ?? {} }, signal, delta => send({ type: 'delta', text: delta }))
         send({ type: 'done', text })
       } catch (error) {
         send({ type: 'error', status: error.status ?? 500, message: localize(error.message) })
@@ -5080,6 +5234,7 @@ export function createApp({ dataRoot, proxy, onShutdown, boot = null, idleExitMs
     network,
     sync,
     updater,
+    closeContent,
     bound,
     // The workshop (tests reach what no route does, e.g. clearCache).
     workshop,
@@ -5100,6 +5255,7 @@ export function createApp({ dataRoot, proxy, onShutdown, boot = null, idleExitMs
       const mode = features.lan ? wanted : 'local'
       const host = bindHost ?? (mode === 'lan' ? '0.0.0.0' : '127.0.0.1')
       access = { mode, port, host }
+      await startContent()
       const server = createServer((req, res) => {
         holdFailures(req, res)
         handle(req, res)
@@ -5118,8 +5274,18 @@ export function createApp({ dataRoot, proxy, onShutdown, boot = null, idleExitMs
       // WiFi (备份与换设备) takes longer. Headers still have to come within their own limit.
       server.requestTimeout = 2 * 60 * 60 * 1000
       await new Promise((resolve, reject) => {
-        server.once('error', reject)
-        server.listen(port, host, resolve)
+        const failed = error => {
+          closeContent()?.catch(() => {})
+          reject(error)
+        }
+        server.once('error', failed)
+        // On iOS relisten.mjs can drop and recreate the socket while keeping the
+        // same process. The native runtime, not the socket, owns the snapshot.
+        if (content && features.edition !== 'ios') server.once('close', () => closeContent()?.catch(() => {}))
+        server.listen(port, host, () => {
+          server.off('error', failed)
+          resolve()
+        })
       })
       access.port = server.address().port
       await sync.start(access.port)

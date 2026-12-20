@@ -66,6 +66,8 @@ export function playGame(book, seed, kind = 'careful', shady = 'none', watch = n
   const last = hasEndings(book) ? LONGEST : OPEN_DAYS
   const goals = (book.endings ?? []).filter(ending => ending.kind !== 'bad')
   const aim = kind === 'aimed' && goals.length ? goals[Math.floor(seed / 10) % goals.length] : null
+  // Aiming at a romance now requires choosing it at closing, not drawing it.
+  const invitation = aim?.kind === 'bond' ? book.events.find(event => event.heartEnding === aim.id) : null
   const wanted = new Set([aim?.who, ...Object.keys(aim?.when.bond ?? {})].filter(Boolean))
   const sides = aim ? (book.factions ?? []).filter(faction => Object.keys(aim.when.rep ?? {}).some(ref => ref === faction.id || ref === faction.name) || aim.when.sides || aim.when.noneBelow || faction.members.some(name => wanted.has(name))) : []
   const flags = new Set(aim?.when.flags ?? [])
@@ -84,7 +86,6 @@ export function playGame(book, seed, kind = 'careful', shady = 'none', watch = n
     + (effect.id === 'flag' && (flags.has(effect.name) || (aim?.when.notFlags ?? []).includes(effect.name)) ? (flags.has(effect.name) ? 9 : -9) : 0)
     + (effect.id === 'next' && leads.has(effect.event) ? 9 : 0)
     + (effect.id === 'bond' && wanted.has(effect.who ?? event.who) ? SIZE[effect.size] * (effect.minus ? -1 : 1) : 0)
-    + (effect.id === 'heart' && effect.ending === aim?.id ? 9 : 0)
     + (effect.id === 'join' && wanted.has(effect.who) ? 3 : 0)
     + (effect.id === 'rep' && sides.some(side => side.id === effect.faction || side.name === effect.faction) ? SIZE[effect.size] * (effect.minus ? -1 : 1) : 0), 0)
   const brings = new Set((book.events ?? []).filter(event => event.options.some(option => option.win.some(effect => ['gear', 'dust', 'core'].includes(effect.id)))).map(event => event.id))
@@ -184,7 +185,7 @@ export function playGame(book, seed, kind = 'careful', shady = 'none', watch = n
     for (const relic of batch ? [] : book.relics) if (!sim.unlockedRelics.includes(relic.id) && spare() > (relic.cost ?? 180) * 2) go({ op: 'buy_relic', relicId: relic.id })
     while (!deedsOn(book) && sim.debt > 0 && spare() + owing() > book.debt.total / 10) if (!go({ op: 'repay', count: 1 })) break
     if (!deedsOn(book) && sim.debt > 0 && book.debt.due - sim.day < 4) go({ op: 'repay', count: 10 })
-    go({ op: 'open_day' })
+    go({ op: 'open_day', ...(invitation ? { heartId: invitation.id } : {}) })
     watch?.(sim, book)
     if (!out.clear && book.debt && !sim.debt) out.clear = sim.day
     if (!out.short && (sim.lastReport?.goalResult?.passed === false || sim.unpaid > 0)) out.short = sim.lastReport.day

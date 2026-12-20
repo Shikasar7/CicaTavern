@@ -11,42 +11,16 @@
 import { IFRAME_EVENTS, MVU_EVENTS, TAVERN_EVENTS, olderLorebooks } from './shared/th-api.js'
 import { frameData, frameIdb } from './frame-idb.js'
 import { FACE_NAMES, frameAssets } from './shared/frame-assets.js'
-import { LIBRARY_TESTS } from './shared/frame-libraries.js'
+import { librariesUsed } from './shared/frame-libraries.js'
 import { FOLD_TAG, matchScene, normalizePlace, partOfDay, placeKeys, timedPlace } from './shared/vn.js'
 
 const STORAGE_KEY = 'agent-tavern:frame-storage'
 const VARS_KEY = 'agent-tavern:th-vars'
 const MAX_STORED = 1_000_000
 
-// CDN copies of what Tavern Helper preloads into every message frame, loaded
-// only when the frame's code looks like it uses them. `always`: also for a
-// frame that pulls its page in from elsewhere (REMOTE_PAGE), whose code cannot
-// be looked through beforehand.
-const ZOD = 'https://testingcf.jsdelivr.net/npm/zod/+esm'
-
-/* Runs inside the frame (serialised with toString). Zod, there before the next script runs: jsDelivr's build of it is
-   one module whose only export is the statement at its end, so it runs as a function returning what that names. */
-function zodNow(url) {
-  if (window.z) return
-  try {
-    const request = new XMLHttpRequest()
-    request.open('GET', url, false)
-    request.send()
-    if (request.status !== 200) return
-    const code = request.responseText
-    const at = code.lastIndexOf('export{')
-    const end = code.indexOf('}', at)
-    if (at < 0 || end < 0) return
-    const names = code.slice(at + 7, end).split(',').map(pair => pair.trim().split(/\s+as\s+/)).filter(pair => pair[0])
-    const body = `"use strict";${code.slice(0, at)}\nreturn{${names.map(([local, name]) => `${JSON.stringify(name || local)}:${local}`).join(',')}}`
-    window.z = new Function(body)()
-  } catch (error) {
-    console.warn('[酒馆] Zod 没能先载入，等模块载入后再有：', error) // i18n-ignore: for the card's scripts, inside its frame
-  }
-}
-
+// Pinned core libraries run before card scripts. Optional third-party styling remains online.
 const LIBRARIES = [
-  { name: 'jquery', always: true, script: true, tags: ['<script src="https://testingcf.jsdelivr.net/npm/jquery/dist/jquery.min.js"></script>'] },
+  { name: 'jquery', script: true, tags: ['<script src="/frame-libs/jquery.min.js"></script>'] },
   {
     name: 'jquery-ui',
     tags: [
@@ -54,20 +28,16 @@ const LIBRARIES = [
       '<link rel="stylesheet" href="https://testingcf.jsdelivr.net/npm/jquery-ui/themes/base/theme.min.css">',
     ],
   },
-  { name: 'lodash', always: true, script: true, tags: ['<script src="https://testingcf.jsdelivr.net/npm/lodash/lodash.min.js"></script>'] },
+  { name: 'lodash', script: true, tags: ['<script src="/frame-libs/lodash.min.js"></script>'] },
   // Tavern Helper's script windows always have Vue and VueRouter (its third_party_script.html): a script that only
   // imports its program from a CDN (`import 'https://…/index.js'`, 性斗学园) takes them as globals without naming them.
-  { name: 'vue', always: true, script: true, tags: ['<script src="https://testingcf.jsdelivr.net/npm/vue/dist/vue.global.prod.min.js"></script>'] },
-  { name: 'vue-router', script: true, tags: ['<script src="https://testingcf.jsdelivr.net/npm/vue-router/dist/vue-router.global.prod.min.js"></script>'] },
-  // Zod as Tavern Helper's frames have it, the global `z`: the whole module (a bundled script reads `z.z.object`, a
-  // hand-written one `z.object`). There it is there before any of the frame's scripts, and a page's plain script
-  // makes its schemas as it loads, before any module has run: so loaded at once (ZOD_NOW), the module only where that failed.
-  { name: 'zod', tags: [`<script>(${zodNow})(${JSON.stringify(ZOD)})</script>`, `<script type="module">import * as m from "${ZOD}"; window.z = window.z || m</script>`] },
-  // The yaml package's browser build is a module: the global `YAML` set the same way as `z`.
-  { name: 'yaml', tags: ['<script type="module">import * as m from "https://testingcf.jsdelivr.net/npm/yaml/+esm"; window.YAML = m.default ?? m</script>'] },
+  { name: 'vue', script: true, tags: ['<script src="/frame-libs/vue.global.prod.js"></script>'] },
+  { name: 'vue-router', script: true, tags: ['<script src="/frame-libs/vue-router.global.prod.js"></script>'] },
+  { name: 'zod', tags: ['<script src="/frame-libs/zod.js"></script>'] },
+  { name: 'yaml', tags: ['<script src="/frame-libs/yaml.js"></script>'] },
   { name: 'fontawesome', tags: ['<link rel="stylesheet" href="https://testingcf.jsdelivr.net/npm/@fortawesome/fontawesome-free/css/all.min.css">'] },
   { name: 'tailwind', tags: ['<script src="https://cdn.tailwindcss.com"></script>'] },
-].map(lib => ({ ...lib, test: LIBRARY_TESTS[lib.name] }))
+]
 
 // 隐私与网络 → 酒馆助手脚本库 (and, in the public builds, not before the notice).
 let librariesAllowed = true
@@ -75,13 +45,6 @@ export function allowLibraries(on) {
   librariesAllowed = Boolean(on)
 }
 export const librariesOn = () => librariesAllowed
-
-// A card's UI kept on GitHub or a CDN: $('body').load(url), or fetching a page. The address may sit apart from the
-// fetch (a status bar that keeps two CDNs' addresses in a list and fetches each in turn).
-const REMOTE_PAGE = /\.load\(\s*["'`]https?:\/\/|fetch\(\s*["'`]https?:\/\/[^"'`]+\.html?\b/
-const PAGE_ADDRESS = /["'`]https?:\/\/[^"'`\s]+\.html?(?:[?#][^"'`\s]*)?["'`]/
-const FETCHES = /\bfetch\s*\(/
-const pullsPage = body => REMOTE_PAGE.test(body) || (FETCHES.test(body) && PAGE_ADDRESS.test(body))
 
 /**
  * `<script>`/`<link>` tags for the libraries a frame body seems to use. A Tavern Helper script's own frame
@@ -92,8 +55,8 @@ const pullsPage = body => REMOTE_PAGE.test(body) || (FETCHES.test(body) && PAGE_
 export function libraryTags(body, script = false, also = []) {
   const map = schemaRegistrarMap(body)
   if (!librariesAllowed) return map
-  const remote = pullsPage(String(body))
-  return map + LIBRARIES.filter(lib => lib.test.test(body) || (remote && lib.always) || (script && lib.script) || also.includes(lib.name)).flatMap(lib => lib.tags).join('')
+  const needed = new Set([...librariesUsed(body), ...also])
+  return map + LIBRARIES.filter(lib => needed.has(lib.name) || (script && lib.script)).flatMap(lib => lib.tags).join('')
 }
 
 // MVU's schema registrar (StageDog's mvu_zod.js), where a card's program imports it from: here the server keeps the
@@ -1451,9 +1414,20 @@ function shimMain(ctx, makeFetch, olderLorebooks, indexedDb, makeAssets, makeMir
     const query = async () => ({ held: [...held].map(([name, { mode }]) => ({ name, mode })), pending: waiting.map(({ name, mode }) => ({ name, mode })) })
     Object.defineProperty(navigator, 'locks', { value: { request, query }, configurable: true })
   } catch {}
+  // The host supplies only resolved colors for an opted-in plugin page. Keep the original
+  // fixed set of property names; the page's own styles and fallback colors are left alone.
+  const paintPlugin = palette => {
+    for (const name of Object.keys(ctx.pluginPalette)) {
+      if (typeof palette[name] === 'string' && CSS.supports('color', palette[name])) {
+        document.documentElement.style.setProperty('--cica-' + name, palette[name])
+      } else document.documentElement.style.removeProperty('--cica-' + name)
+    }
+  }
+  if (ctx.pluginPalette) paintPlugin(ctx.pluginPalette)
   window.addEventListener('message', event => {
     if (event.source !== host) return
     const data = event.data
+    if (ctx.pluginPalette && data?.agentTavernPalette) paintPlugin(data.agentTavernPalette)
     if (data && typeof data.agentTavernInput === 'string') draft = data.agentTavernInput
     // The chat's state changed (a card saved it, or 编辑状态): the latest floor and the chat variables follow.
     // MVU's listeners hear it only when it is news here: not this frame's own write coming back as saved (`own`), and
@@ -1986,7 +1960,7 @@ function shimMain(ctx, makeFetch, olderLorebooks, indexedDb, makeAssets, makeMir
       .map(m => {
         const out = messageOf(m)
         // The opening of a chat nobody has played yet has the card's other openings as its swipes (setChatMessage below).
-        const swipes = m.message_id === 0 && ctx.openings > 1 ? Array.from({ length: ctx.openings }, (_x, i) => (i === 0 ? m.message : '')) : [m.message]
+        const swipes = m.message_id === 0 && ctx.openings > 1 ? Array.from({ length: ctx.openings }, (_x, i) => (i === 0 ? m.message : ctx.openingTexts?.[i] ?? '')) : [m.message]
         if (option.include_swipes || option.include_swipe) Object.assign(out, { swipe_id: 0, swipes, swipes_data: swipes.map(() => out.data), swipes_info: swipes.map(() => ({})) })
         return out
       })
@@ -2172,6 +2146,10 @@ function shimMain(ctx, makeFetch, olderLorebooks, indexedDb, makeAssets, makeMir
       config: {
         user_input: typeof config.user_input === 'string' ? config.user_input : '',
         should_stream: config.should_stream === true,
+        ...(config.memoryModel === true ? { memoryModel: true } : {}),
+        ...(config.memoryModelRef !== undefined ? { memoryModelRef: typeof config.memoryModelRef === 'string' ? config.memoryModelRef : '' } : {}),
+        ...(config.memoryMaxTokens !== undefined ? { memoryMaxTokens: Number.isInteger(config.memoryMaxTokens) ? config.memoryMaxTokens : null } : {}),
+        ...(config.memoryThinking !== undefined ? { memoryThinking: typeof config.memoryThinking === 'string' ? config.memoryThinking : null } : {}),
         max_chat_history: Number.isInteger(config.max_chat_history) ? config.max_chat_history : null,
         ordered_prompts: raw && Array.isArray(config.ordered_prompts) ? config.ordered_prompts.map(p => (typeof p === 'string' ? p : { role: String(p?.role ?? 'system'), content: String(p?.content ?? '') })) : null,
         overrides: strings(config.overrides),
@@ -3113,6 +3091,10 @@ function shimMain(ctx, makeFetch, olderLorebooks, indexedDb, makeAssets, makeMir
   // @api-meta context.archive {"since": "3.2.0", "needs": ["system"], "errors": "同 context.usage"}
   // @api memory.list | CicaTavern.memory.list({ kind?, since? }?) → Promise<条目[]> | 插件 | 当前分支在用的记忆簿条目 { id, kind, title, keys, text, from, to, pinned, story? }，旧版或未标注时可无 story；可选标注含 when（时间）、people（涉及人物数组）、knownBy（知情人数组，空数组表示待核实）、basis（fact/rumor/guess）、state（open/done/cancelled/past）、muted（仅留档）。读取包含受限条目，勿当作角色已知。from、to 是整数轮次；kind 只要一类（person、event、thing、promise），since 只要到这一轮还有效的；玩家关着长期记忆时是空数组
   // @api-meta memory.list {"since": "3.2.0", "needs": ["system"], "errors": "同 context.usage"}
+  // @api memory.lineage | CicaTavern.memory.lineage() → Promise<{native,path,floors,first,api,grant,nativeTurns,receipt,memoryModelLabel,memoryModelRef,memoryOptionsV1}> | 插件 | native 为内置长期记忆开关；api 表示使用 API 对话模型；grant 为本机对本插件改写请求的授权（allow、deny 或尚未选择的 null）。path 是本分支可见完整问答对的指纹；floors 是对应楼层号对；first 是可取正文的首个序号（1 起）。nativeTurns 为每对对应的内置剧情轮次。memoryOptionsV1 为 true 才支持本次整理单独指定输出上限和思考。memoryModelLabel 为记忆簿所选整理模型的显示名，memoryModelRef 为对应的不透明标记，不可用时为空。receipt 只反馈本插件在当前已完成末轮给模型的请求：{status:included/none/timeout/failed,count:条数,n:问答序号} 或 null。旧版无此方法，请先检查。
+  // @api-meta memory.lineage {"since": "3.2.2", "needs": ["system"], "errors": "同 context.usage"}
+  // @api memory.turns | CicaTavern.memory.turns({from,to,anchor}) → Promise<数组> | 插件 | 仅页面：取最近消息范围内的问答正文 [{n,user,assistant}]，从 first 起，含首尾最多十对，anchor 必须是 path[to-1]。请在整理完成后再次核对指纹。
+  // @api-meta memory.turns {"since": "3.2.2", "needs": ["system","messages"], "errors": "无权限、范围不符、对话切换或指纹变化时拒绝"}
   // @api memory.recalled | CicaTavern.memory.recalled() → Promise<string[]> | 插件 | 最近一轮「想起」的记忆条目的标题；关闭长期记忆时是空数组
   // @api-meta memory.recalled {"since": "3.2.0", "needs": ["system"], "errors": "同 context.usage"}
   // @api vn.state | CicaTavern.vn.state() → Promise<{ on, scene, sprites, line, lines }> | 插件 | 视觉小说：on 是这段对话开没开视觉小说，scene 是当前地点 { place, drawn }，sprites 是台上的人 [{ name, expression }]，line 是正在读第几句（从 0 数），lines 是这一轮一共几句；没开时 scene、sprites 为空
@@ -3129,6 +3111,8 @@ function shimMain(ctx, makeFetch, olderLorebooks, indexedDb, makeAssets, makeMir
   // @api-meta voice.stop {"since": "3.2.0", "needs": ["audio"], "errors": "没声明 audio：Promise 以 Error 拒绝"}
   // @api voice.onSpeak | CicaTavern.voice.onSpeak(fn) → stop() | 插件 | 应用自己的朗读开始、结束时调用 fn({ kind })，kind 是 speakStart 或 speakEnd（插件自己的不算）
   // @api-meta voice.onSpeak {"since": "3.2.0", "needs": ["system"], "errors": "不会失败；没声明 system 时收不到"}
+  // @api settingsPage.setDirty | CicaTavern.settingsPage.setDirty(dirty) → Promise<boolean> | 插件 | 只在自己的设置页里有效。编辑草稿时传 true，保存或放弃时传 false。用户点击关闭或按 Esc 时若有未保存内容会先询问。不会为插件保存草稿，也不拦退出应用。
+  // @api-meta settingsPage.setDirty {"since": "3.2.2", "needs": ["settings"], "errors": "不是当前设置页返回 false"}
   // @api settingsPage.open | CicaTavern.settingsPage.open() → Promise | 插件 | 打开插件在 设置 → 更多 → 插件 里的设置页（要声明 settings）
   // @api-meta settingsPage.open {"since": "3.0.0", "needs": ["settings"], "errors": "没声明 settings：Promise 以 Error 拒绝"}
   const CicaTavern = {
@@ -3191,6 +3175,7 @@ function shimMain(ctx, makeFetch, olderLorebooks, indexedDb, makeAssets, makeMir
     },
     settingsPage: {
       open: () => call('pluginSettings', {}),
+      setDirty: dirty => call('pluginSettings', { action: 'dirty', dirty: dirty === true }),
     },
     // 读剧情存档和记忆簿 (plans/56 第二节, declared: system): what the app keeps of the open chat, read through the page.
     context: {
@@ -3201,6 +3186,8 @@ function shimMain(ctx, makeFetch, olderLorebooks, indexedDb, makeAssets, makeMir
     memory: {
       get notifiesSwitch() { return true },
       list: (options = {}) => call('pluginRead', { chat: ctx.chatId, what: 'memory', kind: options && typeof options.kind === 'string' ? options.kind : null, since: options && Number.isInteger(options.since) ? options.since : null }),
+      lineage: () => call('pluginRead', { chat: ctx.chatId, what: 'lineage' }),
+      turns: ({ from, to, anchor } = {}) => call('pluginRead', { chat: ctx.chatId, what: 'turns', from, to, anchor }),
       recalled: () => call('pluginRead', { chat: ctx.chatId, what: 'recalled' }),
       onChange: listener => listenTo(noticeListeners.memory, listener),
     },

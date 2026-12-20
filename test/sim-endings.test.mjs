@@ -13,12 +13,12 @@ import { createEngine } from '../server/engine.mjs'
 import { createRulebooks } from '../server/game.mjs'
 import { normalizeProvider } from '../server/providers.mjs'
 import { noteSimEndings, readSimEndings } from '../server/sim-endings.mjs'
-import { createSimbooks } from '../server/sim.mjs'
+import { createSimbooks, simTurn, simPrompt } from '../server/sim.mjs'
 import { createStore } from '../server/store.mjs'
 import { cleanSimBook } from '../web/shared/sim/archetypes.js'
 import { atEnding, cleanEndings, endingFits, judgeEnding, payWages, seasonGoalOf, wagesOf } from '../web/shared/sim/endings.js'
 import { applySimOps, currentGoalOf, eventMoneyBase, resolveSimBook, simStateOf, simulateEconomy } from '../web/shared/sim/engine.js'
-import { drawSimEvent } from '../web/shared/sim/events.js'
+import { availableHearts, drawSimEvent } from '../web/shared/sim/events.js'
 import { takeOn } from '../web/shared/sim/staff.js'
 
 const RAW = {
@@ -141,9 +141,9 @@ test('表明心意: once what their ending asks for is there, the two may say it
   const fond = { cast: { 苏绾: { bond: 85, energy: 3, inspired: false } } }
   const ready = at(30, { ...fond, flags: [] })
   assert.notEqual(drawSimEvent(at(30), BOOK, { seedBase: 'n' }).event?.builtin, 'heart')
-  const { event } = drawSimEvent(ready, BOOK, { seedBase: 'n' })
-  assert.equal(event.builtin, 'heart')
-  const said = applySimOps({ ...ready, pending: { id: event.id, day: 30 } }, BOOK, [{ op: 'choose', eventId: event.id, option: 0 }], { seedBase: 'n' })
+  assert.notEqual(drawSimEvent(ready, BOOK, { seedBase: 'n' }).event?.builtin, 'heart')
+  const [event] = availableHearts(ready, BOOK)
+  const said = applySimOps(ready, BOOK, [{ op: 'confess', eventId: event.id }], { seedBase: 'n' })
   assert.equal(said.sim.heart, 'pair')
   assert.deepEqual(said.events[0].effects, [{ id: 'heart', who: '苏绾' }])
   assert.notEqual(drawSimEvent({ ...said.sim, day: 50 }, BOOK, { seedBase: 'n' }).event?.builtin, 'heart')
@@ -238,4 +238,94 @@ test('through the engine: the last day’s closing asks the model for the last c
   const after = await run({ parentId: on.id, input: '', sim: { ops: [{ op: 'open_day' }] } })
   assert.equal(after.sim.day, 58)
   assert.doesNotMatch(textOf(requests.at(-1).messages.at(-1).content), /<经营结局>/)
+})
+
+test('多人情缘：选人、撤回、锁定与结局用同一位，未达成或不在场的人不能替换', () => {
+  const names = ['苏绾', '江离', '裴昭', '秦三娘', '白缨', '沈惊鸿']
+  const book = resolveSimBook({ ...RAW, cast: names.map(name => ({ name })), endings: [
+    ...RAW.endings,
+    ...names.slice(1).map((who, i) => ({ id: 'pair' + i, name: who, kind: 'bond', who, when: { bond: { [who]: 80 }, minDay: 24, flags: ['心事'] } })),
+  ] })
+  const base = { ...simStateOf(book, null, null), day: 30, flags: ['心事'], cast: Object.fromEntries(names.map(name => [name, { bond: 100, energy: 3 }])) }
+  // A confession already pending in a save from before the manual entry.
+  const [event] = availableHearts(base, book)
+  assert.equal(event.who, '苏绾')
+  base.pending = { id: event.id, day: base.day }
+  const pick = { op: 'choose', eventId: 'heart-pair4', option: 0 }
+  const parent = { id: 'r1', role: 'assistant', state: {}, sim: base }
+  const turn = ops => simTurn({ id: 'chat' }, parent, '', { ops }, { simBook: book, path: [parent] })
+  assert.match(simPrompt(turn([])), /向谁表明心意/)
+  assert.equal(turn([pick]).after.heart, 'pair4')
+  const preview = applySimOps(base, book, [pick], { reveal: false }).sim
+  assert.equal(preview.pending.id, pick.eventId)
+  assert.equal(preview.heart, 'pair4')
+  assert.equal(base.heart, undefined)
+  assert.equal(base.pending.id, event.id)
+  assert.equal(applySimOps(base, book, [{ ...pick, option: 1 }]).sim.heart, undefined)
+  const said = applySimOps(base, book, [pick, { ...pick, eventId: event.id }])
+  assert.equal(said.events[0].about, '沈惊鸿')
+  assert.equal(said.sim.heart, 'pair4')
+  assert.equal(said.dropped.length, 1)
+  assert.equal(judgeEnding({ ...said.sim, day: 56, debt: 0 }, book).bond.who, '沈惊鸿')
+  for (const change of [{ day: 23 }, { flags: [] }, { heart: 'pair' }, { cast: { 苏绾: base.cast.苏绾 } }, { eventLog: { [pick.eventId]: { last: 29, count: 1 } } }, { pending: { id: 'unrelated' } }]) {
+    assert.equal(applySimOps({ ...base, ...change }, book, [pick]).dropped.length, 1, JSON.stringify(change))
+  }
+})
+
+test('主动表白不占当日事件，普通打烊不弹窗，最后一日可选未到店的人或独自收尾', () => {
+  const book = resolveSimBook({ ...RAW, events: [{ id: 'story', title: '灯火', when: { day: 30 }, options: [{label:'甲'}, {label:'乙'}] }], endings: [
+    ...RAW.endings, { id: 'second', name: '同去', kind: 'bond', who: '秦三娘', when: { flags: ['心事'], bond: { 秦三娘: 80 } } },
+  ] })
+  const sim = { ...at(30), guests: [], debt: 0, cast: { 苏绾: { bond: 100, energy: 3 } }, bonds: { 秦三娘: 100 }, flags: ['心事'], pending: {id:'story', day:30} }
+  const pick = { op: 'confess', eventId: 'heart-pair' }
+  const final = { op: 'open_day', heartId: 'heart-second' }
+  const run = (base, ops, reveal = true) => applySimOps(base, book, ops, {reveal})
+  assert.deepEqual(availableHearts(sim, book).map(event => event.who), ['苏绾'])
+  assert.equal(run(sim, [final], false).finalists, undefined)
+  assert.equal(run(sim, [final]).sim.heart, undefined)
+  const preview = run(sim, [pick], false)
+  assert.equal(preview.sim.heart, 'pair')
+  assert.equal(sim.heart, undefined)
+  assert.equal(preview.sim.pending.id, 'story')
+  const said = run(sim, [pick, pick, {op:'choose',eventId:'story',option:0}])
+  assert.equal(said.dropped.length, 1)
+  assert.deepEqual(said.events.map(e=>e.id), ['heart-pair','story'])
+  const last = { ...sim, day:56, pending:null }
+  const end = [{op:'open_day'}]
+  assert.deepEqual(run(last,end,false).finalists.map(e=>e.who), ['苏绾','秦三娘'])
+  assert.equal(run(last,end).sim.ending.bond, undefined)
+  assert.equal(run(last,[final]).sim.ending.bond.who,'秦三娘')
+  assert.equal(run({...last, flags:[]},[final]).sim.ending.bond,undefined)
+  assert.equal(run({...last,heart:'pair'},[final]).sim.ending.bond.who,'苏绾')
+  assert.equal(run({...last,heart:'pair'},end,false).finalists,undefined)
+  assert.equal(run({...last,debt:5000},end,false).finalists,undefined)
+  assert.equal(run({...last,endless:true},end,false).finalists,undefined)
+})
+
+test('最后一天未揭晓的事件使好感达标，打烊前仍能邀请并按选择结缘', () => {
+  const book = resolveSimBook({ ...RAW, events: [{
+    id: 'thanks', title: '灯下', options: [
+      { label: '道谢', win: [{ id: 'bond', who: '苏绾', size: 'medium' }] },
+      { label: '冷落', win: [{ id: 'bond', who: '苏绾', size: 'medium', minus: true }] },
+    ],
+  }] })
+  const base = at(56, { debt: 0, guests: [], cast: { 苏绾: { bond: 75, energy: 3 } }, pending: { id: 'thanks', day: 56 } })
+  const parent = { id: 'r1', role: 'assistant', state: {}, sim: base }
+  const ops = [{ op: 'choose', eventId: 'thanks', option: 0 }, { op: 'open_day' }]
+  const turn = () => simTurn({ id: 'chat' }, parent, '', { ops }, { simBook: book, path: [parent] }).after
+  const preview = () => applySimOps(base, book, ops, { seedBase: 'chat', reveal: false })
+  assert.equal(turn().cast.苏绾.bond, 80)
+  assert.equal(turn().ending.bond, undefined)
+  const local = preview()
+  assert.equal(local.sim.cast.苏绾.bond, 75)
+  assert.deepEqual(local.events, [])
+  assert.deepEqual(local.finalists?.map(e => e.who), ['苏绾'])
+  ops[1].heartId = local.finalists[0].id
+  assert.equal(preview().finalists[0].id, ops[1].heartId)
+  assert.equal(turn().ending.bond.who, '苏绾')
+  base.cast.苏绾.bond = 80
+  ops[0].option = 1
+  assert.equal(turn().cast.苏绾.bond, 75)
+  assert.equal(preview().finalists, undefined)
+  assert.equal(turn().ending.bond, undefined)
 })

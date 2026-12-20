@@ -650,6 +650,77 @@ export function chatReasoning(provider, { thinking, effort } = {}, choice = '') 
   return { provider, reasoning: { thinking, effort } }
 }
 
+/**
+ * A single memory extraction is not an ordinary story request. Dispatch only the switches
+ * a protocol or configured endpoint already understands. Keep unrelated provider parameters;
+ * never save these choices or apply them to a later story turn.
+ */
+export function memoryReasoning(provider, modelId, settings, choice, mode) {
+  if (mode === 'inherit') return chatReasoning(provider, settings, choice)
+  const on = mode === 'on'
+  const extra = { ...provider.extraBody }
+  const next = { ...provider, extraBody: extra, thinking: '' }
+  const effort = EFFORTS.includes(settings?.effort) ? settings.effort : 'medium'
+  let reasoning = null
+  if (provider.api === 'anthropic-messages') {
+    const info = claudeInfo(modelId)
+    if (info && info.thinking !== 'budget') {
+      delete extra.thinking
+      reasoning = { thinking: on ? 'adaptive' : 'off', effort }
+    } else if (!on && (info || extra.thinking)) {
+      extra.thinking = { type: 'disabled' }
+    }
+  } else if (provider.api === 'google-generative') {
+    next.thinking = on ? '' : 'off'
+    if (extra.generationConfig?.thinkingConfig) {
+      extra.generationConfig = { ...extra.generationConfig }
+      delete extra.generationConfig.thinkingConfig
+    }
+    if (on) reasoning = { thinking: 'adaptive', effort }
+  } else if (provider.api === 'openai-responses') {
+    extra.reasoning = { ...extra.reasoning, effort: on ? effort : 'none' }
+  } else if (provider.api === 'openai-completions') {
+    const { hostname, port } = new URL(provider.baseURL)
+    const vendor = /(^|\.)(?:qianfan\.baidubce\.com|deepseek\.com|volces\.com|bigmodel\.cn|moonshot\.cn)$/i.test(hostname)
+    if (vendor || ['enabled', 'disabled'].includes(extra.thinking?.type)) {
+      extra.thinking = { type: on ? 'enabled' : 'disabled' }
+      delete extra.reasoning_effort
+    } else if (/(^|\.)aliyuncs\.com$/i.test(hostname) || typeof extra.enable_thinking === 'boolean') {
+      extra.enable_thinking = on
+    } else if (port === '11434' || typeof extra.think === 'boolean') {
+      extra.think = on
+      if (!on) extra.reasoning_effort = 'none'
+      else delete extra.reasoning_effort
+    } else if (typeof extra.chat_template_kwargs?.enable_thinking === 'boolean') {
+      extra.chat_template_kwargs = { ...extra.chat_template_kwargs, enable_thinking: on }
+    } else if (isGoogle(provider) || extra.reasoning_effort !== undefined) {
+      extra.reasoning_effort = on ? effort : 'none'
+    }
+  }
+  return { provider: next, reasoning }
+}
+
+// Provider extra fields are applied last by the protocol writers. Resolve their output caps
+// here as well so they cannot silently undo a lower request cap or the model's known limit.
+function boundHelperOutput(provider, modelId, requested) {
+  const extra = { ...provider.extraBody }
+  const keys = provider.api === 'openai-completions' ? ['max_tokens', 'max_completion_tokens']
+    : provider.api === 'openai-responses' ? ['max_output_tokens'] : ['max_tokens']
+  const config = provider.api === 'google-generative' ? extra.generationConfig : null
+  const caps = [requested, provider.maxTokens, OUTPUT_LIMITS.get(provider.baseURL + '|' + modelId), config?.maxOutputTokens, ...keys.map(k => extra[k])]
+  const maxTokens = Math.min(...caps.map(Number).filter(n => Number.isInteger(n) && n > 0))
+  for (const key of keys) delete extra[key]
+  if (config?.maxOutputTokens !== undefined) {
+    extra.generationConfig = { ...config }
+    delete extra.generationConfig.maxOutputTokens
+  }
+  if (provider.api === 'openai-completions' && provider.extraBody?.max_completion_tokens !== undefined) {
+    extra.max_completion_tokens = maxTokens
+    extra.max_tokens = undefined
+  }
+  return { provider: { ...provider, extraBody: extra }, maxTokens }
+}
+
 /** The catalog entry behind a relay's id: "anthropic/claude-opus-5.5", "claude-opus-4-6-20260201". */
 function claudeInfo(modelId) {
   const id = String(modelId).split('/').pop().replace(/[:[].*$/, '').replace(/(\d)\.(\d)/g, '$1-$2')
@@ -829,7 +900,13 @@ export const streams = provider => provider?.stream !== false
  *   no tools fails with error.toolsRefused, and nativeTools says so from then on.
  * @param proxy - the app's proxy URL, or null; ignored when the provider is set to direct.
  */
-export async function complete(provider, modelId, original, { proxy = null } = {}) {
+export async function complete(provider, modelId, original, { proxy = null, singleAttempt = false } = {}) {
+  const bounded = (singleAttempt || original.boundedOutput) && original.maxTokens > 0
+  if (bounded) {
+    const limit = boundHelperOutput(provider, modelId, original.maxTokens)
+    provider = limit.provider
+    original = { ...original, maxTokens: limit.maxTokens }
+  }
   const added = ADDED_APIS.get(provider.api)
   if (added) {
     const result = withPrompt(await added(provider, modelId, original, { proxy }))
@@ -856,7 +933,7 @@ export async function complete(provider, modelId, original, { proxy = null } = {
   const reasonKey = `${refusedKey} ${JSON.stringify(asked)}${provider.api === 'google-generative' && provider.thinking === 'off' ? ' off' : ''}`
   // Gemini's own API asks for the thoughts shown (includeThoughts) apart from any effort: that is a thinking field to send too.
   const reasoning = !NO_REASONING.has(reasonKey) && (Object.keys(asked).length > 0 || (provider.api === 'google-generative' && (provider.thinking === 'off' || Boolean(request.onReasoning))))
-  const short = request.maxTokens > 0 && request.maxTokens < THINKING_ROOM
+  const short = !bounded && request.maxTokens > 0 && request.maxTokens < THINKING_ROOM
   // Nothing set anywhere on an Anthropic address: the default, as soft as a preset's length (`unset`). And never more
   // than the model has said it writes in one go.
   const capped = req => {
@@ -883,7 +960,7 @@ export async function complete(provider, modelId, original, { proxy = null } = {
         })
         // Vertex AI's shared capacity full at that moment (429 Resource exhausted): Google's advice is to wait and
         // ask again, a little longer each time. Nothing of the answer has come yet, so asking again repeats nothing.
-        if (res.statusCode !== 429 || !isVertex(provider)) return res
+        if (singleAttempt || res.statusCode !== 429 || !isVertex(provider)) return res
         res.bodyText = await readText(res)
         const wait = retry < BUSY_RETRIES ? busyWait(res, retry) : null
         if (wait === null) {
@@ -900,7 +977,7 @@ export async function complete(provider, modelId, original, { proxy = null } = {
     try {
       await failIfBad(res)
     } catch (error) {
-      if (request.signal?.aborted) throw error
+      if (singleAttempt || request.signal?.aborted) throw error
       // 404: a router with no upstream that takes tools; 422, 501: servers that do not know them.
       if (request.tools && [400, 404, 422, 501].includes(error.providerStatus)) {
         if (/reasoning_content/i.test(error.message) && !THOUGHT_BACK.has(pair)) {
@@ -963,7 +1040,7 @@ export async function complete(provider, modelId, original, { proxy = null } = {
     let result = withPrompt(await protocol.read(provider, request, res))
     // 联网 on Anthropic: a reply paused mid-search (pause_turn, after many searches) goes back as it came, and the
     // model carries on from there; the page has been showing it all along.
-    for (let round = 0; result.stopReason === 'pause_turn' && result.content?.length && round < PAUSED_ROUNDS && !request.signal?.aborted; round++) {
+    for (let round = 0; !singleAttempt && result.stopReason === 'pause_turn' && result.content?.length && round < PAUSED_ROUNDS && !request.signal?.aborted; round++) {
       const next = await post(used.options, { ...used.body, messages: [...used.body.messages, { role: 'assistant', content: result.content }] })
       await failIfBad(next).catch(error => {
         throw searchHint(contextHint(error), request)
@@ -982,12 +1059,16 @@ export async function complete(provider, modelId, original, { proxy = null } = {
   } catch (error) {
     // The system prompt never arrived (a relay passing some requests to an upstream that drops it, one relay's
     // Claude for one): asked again at once with it in the first message, and so for this model from now on.
-    if (!error.systemDropped || dropped || original.signal?.aborted) throw error
+    if (singleAttempt || !error.systemDropped || dropped || original.signal?.aborted) throw error
     SYSTEM_DROPPED.add(pair)
     return complete(provider, modelId, original, { proxy })
   }
   // Found out at the end, the answer already shown: asked again when the caller can take back what it showed
   // (`onRestart`) or showed nothing; otherwise this answer stands and the next one goes the other way.
+  if (singleAttempt) {
+    if (first.systemDropped || first.stopReason === 'pause_turn') throw new Error(msg`本次回答不完整，未自动重试`)
+    return first
+  }
   if (first.systemDropped && !dropped) {
     SYSTEM_DROPPED.add(pair)
     if ((!original.onDelta || original.onRestart) && !original.signal?.aborted) {

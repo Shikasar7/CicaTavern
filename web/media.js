@@ -7,7 +7,7 @@ import { hasMarks, speakerNames, splitLines } from '/shared/vn.js'
 import { ACTION_ICONS, comboBox, countsAsEdit, createMenu, filledByBrowser, MENU_ICONS, whoLine } from '/menu.js'
 import { locale, t, zh } from '/i18n.js'
 import { watchModels } from '/model-catalog.js'
-import { FISH_MODELS, GEMINI_TTS_MODELS, isSpeechModel, MINIMAX_MODELS, MOSS_MODELS, OPENAI_TTS_MODELS, QWEN_TTS_MODELS, speaksByName } from '/shared/voice-models.js'
+import { FISH_MODELS, GEMINI_TTS_MODELS, isSpeechModel, MINIMAX_MODELS, MOSS_MODELS, OPENAI_TTS_MODELS, QWEN_TTS_MODELS, speaksByName, voiceListText } from '/shared/voice-models.js'
 import { NAI_MODELS, historyStrip } from '/draw-choice.js'
 import { GEMINI_IMAGE_MODELS, IMAGE_MODEL, IMAGE_URL_PROVIDER, STYLE_PRESETS, hostOf, findAnchor, currentImagePreset, imagePresetChange, imagePresetOf, stylePresetOf } from '/shared/draw.js'
 import { blackBars } from '/shared/cutout.js'
@@ -2887,8 +2887,6 @@ export function initMedia({ deferredEditor, popMenu, api, el, toast, guard, getC
   // ─── Voice sources (配图与朗读 → 朗读) ─────────────────────────────────
   // Each server-side source is set up once here; cards only pick voices.
   // Keys go to the server's voice-keys.json and come back as their last four characters.
-
-  const voiceListText = list => (list ?? []).map(v => (v.name ? `${v.id} ${v.name}` : v.id)).join('\n')
 
   function sourceState(kind, text) {
     return el('span', { class: `source-state ${kind}`, text })

@@ -428,7 +428,8 @@ function weightOf(sim, book, event, moneyBase) {
  * → { event, scheduled } (what is left of the chains), with `event` null for none.
  */
 export function drawSimEvent(sim, book, { seedBase = 'sim', moneyBase = 260 } = {}) {
-  const events = book?.events ?? []
+  // Confessions have their own entry, never the day's story slot.
+  const events = (book?.events ?? []).filter(event => event.builtin !== 'heart')
   const day = sim.day
   const scheduled = [...(sim.scheduled ?? [])]
   if (!events.length) return { event: null, scheduled }
@@ -672,11 +673,14 @@ function logged(sim, event) {
  */
 export function chooseSimEvent(sim, book, op, options = {}) {
   const pending = sim.pending
-  if (!pending || pending.chosen || pending.id !== op.eventId) return { ok: false }
-  const event = (book.events ?? []).find(item => item.id === pending.id)
+  if (!pending || pending.chosen) return { ok: false }
+  const current = pendingEventOf(sim, book)
+  const event = current?.builtin === 'heart'
+    ? heartChoices(sim, book).find(one => one.id === op.eventId)
+    : current?.id === op.eventId ? current : null
   if (!event) return { ok: false }
   const settled = settleOption(sim, book, event, op.option, { ...options, who: op.who })
-  if (settled.ok) sim.pending = settled.result ? null : { ...pending, chosen: { option: op.option, ...(settled.who ? { who: settled.who } : {}) } }
+  if (settled.ok) sim.pending = settled.result ? null : { ...pending, id: event.id, chosen: { option: op.option, ...(settled.who ? { who: settled.who } : {}) } }
   return settled
 }
 
@@ -736,6 +740,16 @@ export function ignoreSimEvent(sim, book, { seedBase = 'sim', moneyBase = 260, a
   const result = { id: event.id, title: event.title, ...(event.builtin ? { builtin: event.builtin } : {}), ...(event.own ? { own: true } : {}), ...(event.worded ? { worded: true } : {}), ...(event.side ? { side: event.side } : {}), ignored: true, ...(event.who ? { about: event.who } : {}), tier: 'ignored', ok: false, effects, day: sim.day }
   sim.eventResult = result
   return result
+}
+
+// Old saves may still have a pending confession. New ones run alongside the day's event.
+export function heartChoices(sim, book) {
+  return pendingEventOf(sim, book)?.builtin === 'heart' && !sim.pending.chosen ? availableHearts(sim, book) : []
+}
+
+export function availableHearts(sim, book) {
+  if (sim.heart || sim.ending || sim.endless) return []
+  return (book.events ?? []).filter(event => event.builtin === 'heart' && fits(sim, book, event, sim.day))
 }
 
 /** The event waiting on the board, as the book has it, or null. */

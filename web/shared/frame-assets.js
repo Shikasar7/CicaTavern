@@ -81,6 +81,7 @@ export function frameAssets(index, where, helpers) {
   const scenes = Array.isArray(data.scenes) ? data.scenes : []
   const cgs = Array.isArray(data.cgs) ? data.cgs : []
   const pictures = list => (Array.isArray(list) ? list.filter(item => item && typeof item.name === 'string' && item.file) : [])
+  const cached = pictures(data.cached)
   const images = pictures(data.images)
   const foes = pictures(data.foes)
   const skills = pictures(data.skills)
@@ -138,6 +139,10 @@ export function frameAssets(index, where, helpers) {
    */
   function assetUrl(ask) {
     const q = typeof ask === 'string' ? { name: ask } : ask && typeof ask === 'object' ? ask : {}
+    if (q.asset != null) {
+      const found = cached.find(item => item.name === String(q.asset).trim())
+      return found ? url('cached-assets', found.file) : ''
+    }
     if (q.avatar) return where.avatar || ''
     if (q.sprite != null || q.character != null) {
       const who = character(q.sprite ?? q.character)
@@ -193,6 +198,7 @@ export function frameAssets(index, where, helpers) {
       })),
       scenes: scenes.map(scene => ({ id: scene.id, name: scene.name, aliases: [...(scene.aliases || [])], url: url('scenes', scene.file) })),
       cgs: cgs.map(groupIn).map(group => ({ id: group.id, name: group.name, aliases: [...(group.aliases || [])], note: group.note || '', pictures: group.pictures.map(file => url('cgs', file)) })),
+      ...(cached.length ? { cached: cached.map(item => ({ name: item.name, type: item.type, url: url('cached-assets', item.file) })) } : {}),
       images: images.map(item => ({ name: item.name, url: url('images', item.file) })),
       foes: foes.map(item => ({ name: item.name, url: url('foes', item.file) })),
       skills: skills.map(item => ({ name: item.name, url: url('skills', item.file) })),

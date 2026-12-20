@@ -5,7 +5,7 @@ import { createServer as createTcpServer } from 'node:net'
 import { mkdtemp, readdir, rm, utimes } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
-import { cleanMedia, createMedia, mediaDefaults } from '../server/media.mjs'
+import { cleanMedia, createMedia, mediaDefaults, withDrawChoice } from '../server/media.mjs'
 import { createApp } from '../server/http.mjs'
 import { normalizeProvider } from '../server/providers.mjs'
 import { createStore } from '../server/store.mjs'
@@ -14,7 +14,7 @@ import { cleanVoiceList, createVoices, prepareText } from '../server/voice/index
 import { defaultVoices, speechRequest, takesInstructions } from '../server/voice/openai.mjs'
 import { dashscopeBase, isDashscope, qwenDefaultVoices, qwenSpeechPath, qwenSpeechRequest } from '../server/voice/qwen.mjs'
 import { geminiSpeechPart } from '../server/voice/gemini.mjs'
-import { FISH_MODELS, isSpeechModel, MINIMAX_MODELS, MOSS_MODELS, QWEN_TTS_MODELS } from '../web/shared/voice-models.js'
+import { FISH_MODELS, isSpeechModel, MINIMAX_MODELS, MOSS_MODELS, QWEN_TTS_MODELS, voiceListText } from '../web/shared/voice-models.js'
 
 const MP3 = Buffer.concat([Buffer.from('ID3'), Buffer.from([4, 0, 0, 0, 0, 0, 0]), Buffer.alloc(32, 0x55)])
 const WAV = Buffer.concat([Buffer.from('RIFF'), Buffer.alloc(4), Buffer.from('WAVE'), Buffer.alloc(32)])
@@ -205,6 +205,35 @@ test('voice helpers: request formats, decoding, voice lists, emotion handling', 
   assert.equal(defaultVoices('gpt-4o-mini-tts')[0].id, 'alloy')
   assert.equal(defaultVoices('FunAudioLLM/CosyVoice2-0.5B')[0].id, 'FunAudioLLM/CosyVoice2-0.5B:anna')
   assert.deepEqual(defaultVoices('kokoro'), [])
+})
+
+test('Chinese relay model and voice IDs survive settings, listing and the actual speech request', async t => {
+  const model = '熊猫-ais-1-gemini-3.8-flash-tts'
+  const { calls, media, provider } = await setup(t, { ttsModel: model, ttsVoices: '春风-01 温柔\ncoral 温柔' })
+  const source = (await media.voices()).sources.find(s => s.id === 'openai')
+  assert.equal(source.model, model)
+  assert.equal(source.voices[0].ref, `openai:${provider.id}:春风-01`)
+  await media.speak({ text: '你好。', voice: source.voices[0].ref })
+  const [call] = calls('/v1/audio/speech')
+  assert.deepEqual([call.json.model, call.json.voice], [model, '春风-01'])
+})
+
+test('Chinese media IDs: legacy name-first input, saved labels, delimiter and length limits', () => {
+  const voices = [{ id: '小雪', name: 'Alice' }, { id: '春风', name: '温柔' }]
+  assert.deepEqual(cleanVoiceList(voices), voices)
+  assert.deepEqual(cleanVoiceList(voiceListText(voices)), voices)
+  assert.deepEqual(cleanVoiceList('温柔 coral'), [{ id: 'coral', name: '温柔' }])
+  assert.deepEqual(cleanVoiceList('小雪，春风, coral').map(v => v.id), ['小雪', '春风', 'coral'])
+  const refused = []
+  assert.deepEqual(cleanVoiceList('猫'.repeat(201) + ', coral', { refused: e => refused.push(e) }), [{ id: 'coral', name: '' }])
+  assert.equal(refused.length, 1)
+  const name = '熊猫/模型-01'
+  const fields = ['ttsModel', 'geminiTtsModel', 'geminiImageModel', 'sttModel', 'sttLocalModel']
+  for (const key of fields) assert.equal(cleanMedia({ [key]: name })[key], name)
+  assert.equal(withDrawChoice({}, { backend: 'openai', model: name }).imageModel, name)
+  assert.equal(cleanMedia({ ttsModel: '猫'.repeat(120) }).ttsModel.length, 120)
+  for (const bad of ['熊猫 tts', '猫?x', '猫\nfoo', '猫'.repeat(121)]) assert.throws(() => cleanMedia({ ttsModel: bad }), /朗读模型名不对/)
+  for (const bad of ['猫<id> 温柔', '猫'.repeat(201)]) assert.throws(() => cleanVoiceList(bad), /音色 ID/)
 })
 
 test('provider voices: /audio/speech with the provider key, emotions as instructions, cached as .mp3', async t => {

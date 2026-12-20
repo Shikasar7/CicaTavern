@@ -71,6 +71,7 @@ function startServer() {
   mkdirSync(path.dirname(logFile), { recursive: true })
   const log = openSync(logFile, 'w')
   const pass = ['port', 'data', 'proxy', 'listen', 'edition'].flatMap(name => (option(name) ? [`--${name}`, option(name)] : []))
+  if (args.includes('--content-safe')) pass.push('--content-safe')
   pass.push('--idle-exit', option('idle-exit') ?? '60')
   const child = spawn(process.execPath, [path.join(here, 'start.mjs'), ...pass], {
     cwd: path.join(here, '..'),
@@ -124,7 +125,7 @@ if (!found) {
   }
 }
 // Reusing a personal server is not the same as running this checkout's code.
-let target = url
+let target = found === 'ours' && args.includes('--content-safe') ? url + 'content-recovery' : url
 if (found === 'ours' && edition.edition === 'personal') {
   const { workspaceId } = await import('../server/boot.mjs')
   const info = await fetch(url + 'api/boot', { signal: AbortSignal.timeout(3000) })

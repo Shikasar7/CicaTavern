@@ -789,9 +789,9 @@ html[data-look="bold"] .battle-bottom:has(> .battle-party) { grid-template-colum
 html[data-look="bold"] .battle-party { --lean: -16deg; display: flex; align-items: flex-end; gap: 34px; max-width: none; padding: 0 0 0 40px; animation: bold-enter .6s var(--out) .2s both; }
 html[data-look="bold"] .battle-member { flex: 0 1 340px; min-width: 0; display: grid; grid-template-columns: 76px minmax(0, 1fr) auto; grid-template-rows: auto auto auto auto; align-items: end; column-gap: 8px; row-gap: 4px; padding: 8px 16px 9px 6px; border: 0; border-block: 4px solid var(--gold); background: var(--paper); box-shadow: 9px 9px 0 0 var(--look-hot); color: var(--bone); font: 15px var(--ui); transform: skewX(var(--lean)); transform-origin: 0 100%; transition: transform .35s var(--out), background .25s, box-shadow .25s, filter .25s; }
 html[data-look="bold"] .battle-member > :not(.battle-bar) { transform: skewX(calc(var(--lean) * -1)); }
-/* The cut-out: its head (--head tall) rises --poke over the band; only the band's lower edge cuts it. */
-html[data-look="bold"] .member-face { --head: 42px; --poke: 32px; grid-column: 1; grid-row: 1 / -1; align-self: stretch; position: relative; width: auto; height: auto; margin: -8px 0 -9px; border-radius: 0; background: none; color: var(--gold); font: 400 34px var(--look-display); clip-path: inset(-200px -16px 0 0); transform-origin: 50% 100%; transition: scale .35s var(--out); }
-html[data-look="bold"] .member-face img { position: absolute; left: 50%; top: calc(var(--poke) * -1); height: calc(var(--head) / var(--face-side, .28)); max-width: none; transform: translate(calc(var(--face-x, .5) * -100%), calc((var(--face-y, .2) - var(--face-side, .28) / 2) * -100%)); filter: drop-shadow(2px 0 0 var(--bone)) drop-shadow(-2px 0 0 var(--bone)) drop-shadow(0 -2px 0 var(--bone)) drop-shadow(4px 3px 0 var(--look-hot)); pointer-events: none; }
+/* Allow the portrait to rise above the band without cropping its silhouette or outline. */
+html[data-look="bold"] .member-face { --poke: 32px; grid-column: 1; grid-row: 1 / -1; align-self: stretch; position: relative; width: auto; height: auto; margin: -8px 0 -9px; border-radius: 0; background: none; color: var(--gold); font: 400 34px var(--look-display); transform-origin: 50% 100%; transition: scale .35s var(--out); }
+html[data-look="bold"] .member-face img { position: absolute; left: 0; bottom: 3px; width: 100%; height: calc(100% + var(--poke) - 3px); object-fit: contain; object-position: center; filter: drop-shadow(2px 0 0 var(--bone)) drop-shadow(-2px 0 0 var(--bone)) drop-shadow(0 -2px 0 var(--bone)) drop-shadow(4px 3px 0 var(--look-hot)); pointer-events: none; }
 html[data-look="bold"] .member-name { grid-column: 2 / -1; grid-row: 1; justify-self: start; max-width: 100%; margin-top: -22px; padding: 0 9px; background: var(--gold); color: var(--paper); font: italic 800 13px/1.6 var(--ui); letter-spacing: 0; }
 html[data-look="bold"] .member-life { grid-column: 2; grid-row: 2; justify-self: start; color: var(--gold); font: 400 34px/1 var(--look-display); }
 html[data-look="bold"] .member-life small { margin-left: 1px; font-size: 14px; color: var(--bone); opacity: .7; }
@@ -964,10 +964,10 @@ html[data-look="bold"] .roll-hint { position: absolute; left: 44px; bottom: 30px
   /* 队伍: one above another at the bottom left, the menu beside them; each its own short band, the bars hairlines. */
   html[data-look="bold"] .battle-bottom:has(> .battle-party) { grid-template-columns: minmax(0, 1fr) 158px; padding: 24px 14px 16px 0; }
   html[data-look="bold"] .battle-party { --lean: -12deg; flex-direction: column; align-self: end; gap: 18px; margin-left: -20px; padding: 0 0 0 20px; border: 0; background: none; box-shadow: none; transform: none; }
-  html[data-look="bold"] .battle-member { flex: none; grid-template-columns: 40px minmax(0, 1fr) auto; grid-template-rows: auto auto auto; column-gap: 6px; row-gap: 3px; padding: 4px 8px 5px 4px; border: 0; border-block: 2px solid var(--gold); background: var(--paper); box-shadow: 0 4px 0 0 var(--look-hot); transform: skewX(var(--lean)); transition: transform .3s var(--out), background .25s, filter .25s; }
+  html[data-look="bold"] .battle-member { flex: none; max-width: 100%; grid-template-columns: 40px minmax(0, 1fr) auto; grid-template-rows: auto auto auto; column-gap: 6px; row-gap: 3px; padding: 4px 8px 5px 4px; border: 0; border-block: 2px solid var(--gold); background: var(--paper); box-shadow: 0 4px 0 0 var(--look-hot); transform: skewX(var(--lean)); transition: transform .3s var(--out), background .25s, filter .25s; }
   html[data-look="bold"] .battle-member.acting { background: var(--look-hot); transform: translateX(8px) skewX(var(--lean)); }
   html[data-look="bold"] .battle.giving .battle-member:not(:disabled):hover, html[data-look="bold"] .battle.giving .battle-member:not(:disabled):focus-visible { transform: translateX(8px) skewX(var(--lean)); }
-  html[data-look="bold"] .member-face { --head: 24px; --poke: 15px; margin: -4px 0 -5px; clip-path: inset(-200px -8px 0 0); font-size: 20px; }
+  html[data-look="bold"] .member-face { --poke: 15px; margin: -4px 0 -5px; font-size: 20px; }
   html[data-look="bold"] .member-name { grid-column: 2; grid-row: 1; margin-top: -12px; padding: 0 4px; font-size: 10px; }
   html[data-look="bold"] .member-life { grid-column: 3; grid-row: 1; font-size: 18px; }
   html[data-look="bold"] :is(.member-life small, .member-energy) { display: none; }
@@ -999,14 +999,24 @@ html[data-look="bold"] .roll-hint { position: absolute; left: 44px; bottom: 30px
   html[data-look="bold"] .roll-line b { font-size: 26px; }
   html[data-look="bold"] .roll-hint { left: 14px; bottom: 16px; }
 }
+/* At tablet widths the three- and four-member rows share space with the command menu. */
+@media (min-width: 861px) and (max-width: 1230px) and (min-height: 521px) {
+  html[data-look="bold"] .battle-party:has(.battle-member:nth-child(3)) { gap: 24px; padding-left: 20px; }
+  html[data-look="bold"] .battle-party:has(.battle-member:nth-child(3)) .battle-member { grid-template-columns: 52px minmax(0, 1fr); grid-template-rows: auto auto auto auto; padding-inline: 4px 8px; column-gap: 5px; }
+  html[data-look="bold"] .battle-party:has(.battle-member:nth-child(3)) .member-energy { grid-column: 2; grid-row: 4; font-size: 14px; }
+  html[data-look="bold"] .battle-party:has(.battle-member:nth-child(3)) .battle-bar.energy { grid-row: 5; }
+  html[data-look="bold"] .battle-party:has(.battle-member:nth-child(3)) .member-face { grid-row: 1 / 6; }
+  html[data-look="bold"] .battle-party:has(.battle-member:nth-child(3)) .member-life { font-size: 22px; }
+  html[data-look="bold"] .battle-party:has(.battle-member:nth-child(3)) .member-name { padding: 0 4px; font-size: 11px; }
+}
 /* A party on a screen of middling width: the band across the bottom has no room for four, so they stand one above the other as on a phone. */
 @media (min-width: 561px) and (max-width: 860px) {
   html[data-look="bold"] .battle-bottom:has(> .battle-party) { grid-template-columns: minmax(0, 1fr) 216px; gap: 14px; padding: 24px 20px 20px 0; }
   html[data-look="bold"] .battle-party { --lean: -12deg; flex-direction: column; align-self: end; gap: 18px; margin-left: -20px; padding: 0 0 0 20px; border: 0; background: none; box-shadow: none; transform: none; }
-  html[data-look="bold"] .battle-member { flex: none; grid-template-columns: 40px minmax(0, 1fr) auto; grid-template-rows: auto auto auto; column-gap: 6px; row-gap: 3px; padding: 4px 8px 5px 4px; border: 0; border-block: 2px solid var(--gold); background: var(--paper); box-shadow: 0 4px 0 0 var(--look-hot); transform: skewX(var(--lean)); transition: transform .3s var(--out), background .25s, filter .25s; }
+  html[data-look="bold"] .battle-member { flex: none; max-width: 100%; grid-template-columns: 40px minmax(0, 1fr) auto; grid-template-rows: auto auto auto; column-gap: 6px; row-gap: 3px; padding: 4px 8px 5px 4px; border: 0; border-block: 2px solid var(--gold); background: var(--paper); box-shadow: 0 4px 0 0 var(--look-hot); transform: skewX(var(--lean)); transition: transform .3s var(--out), background .25s, filter .25s; }
   html[data-look="bold"] .battle-member.acting { background: var(--look-hot); transform: translateX(8px) skewX(var(--lean)); }
   html[data-look="bold"] .battle.giving .battle-member:not(:disabled):hover, html[data-look="bold"] .battle.giving .battle-member:not(:disabled):focus-visible { transform: translateX(8px) skewX(var(--lean)); }
-  html[data-look="bold"] .member-face { --head: 24px; --poke: 15px; margin: -4px 0 -5px; clip-path: inset(-200px -8px 0 0); font-size: 20px; }
+  html[data-look="bold"] .member-face { --poke: 15px; margin: -4px 0 -5px; font-size: 20px; }
   html[data-look="bold"] .member-name { grid-column: 2; grid-row: 1; margin-top: -12px; padding: 0 4px; font-size: 10px; }
   html[data-look="bold"] .member-life { grid-column: 3; grid-row: 1; font-size: 18px; }
   html[data-look="bold"] :is(.member-life small, .member-energy) { display: none; }
@@ -1026,16 +1036,20 @@ html[data-look="bold"] .roll-hint { position: absolute; left: 44px; bottom: 30px
   html[data-look="bold"] .battle-bottom { grid-template-columns: minmax(0, 1fr); align-content: end; gap: 10px; padding: 6px 12px 10px; }
   html[data-look="bold"] .battle-self { gap: 12px; padding: 4px 10px 6px; }
   html[data-look="bold"] .battle-meter b { font-size: 24px; }
-  /* 队伍: the band across the foot of the field, the menu alone on the right; numbers of life only. */
+  /* Keep the party below the foe plate even with four fighters in short landscape windows. */
+  html[data-look="bold"] .battle[open]:has(.battle-party) { --command-width: clamp(180px, 32vw, 266px); grid-template-columns: minmax(0, 1fr) var(--command-width); }
+  html[data-look="bold"] .battle:has(.battle-party) .battle-field { margin-bottom: 86px; padding-inline: 6px; gap: 5px; }
+  html[data-look="bold"] .battle:has(.battle-party) .foe-face.drawn { --foe-height: clamp(56px, 100vh - 296px, 164px); }
+  html[data-look="bold"] .battle:has(.battle-party) .battle-line { font-size: 14px; line-height: 1.35; }
   html[data-look="bold"] .battle-bottom:has(> .battle-party) { position: static; grid-template-columns: minmax(0, 1fr); padding-top: 6px; }
-  html[data-look="bold"] .battle-party { --lean: -14deg; position: absolute; left: 0; right: 316px; bottom: 14px; gap: 18px; margin: 0; padding-left: 24px; }
-  html[data-look="bold"] .battle-member { grid-template-columns: 42px minmax(0, 1fr); column-gap: 5px; row-gap: 3px; padding: 5px 8px 6px 4px; border-block-width: 3px; box-shadow: 6px 6px 0 0 var(--look-hot); }
-  html[data-look="bold"] .member-face { --head: 26px; --poke: 19px; margin: -5px 0 -6px; clip-path: inset(-200px -8px 0 0); font-size: 20px; }
-  html[data-look="bold"] .member-name { margin-top: -15px; padding: 0 4px; font-size: 10px; }
-  html[data-look="bold"] .member-life { font-size: 20px; }
+  html[data-look="bold"] .battle-party { --lean: -14deg; position: absolute; left: 0; right: calc(var(--command-width, 300px) + 10px); bottom: 14px; gap: 12px; margin: 0; padding-left: 10px; flex-direction: row; }
+  html[data-look="bold"] .battle-member { flex: 1 1 0; max-width: 220px; grid-template-columns: min(42px, 44%) minmax(0, 1fr); grid-template-rows: auto auto auto auto; column-gap: 5px; row-gap: 3px; padding: 5px 8px 6px 4px; border-block-width: 3px; box-shadow: 6px 6px 0 0 var(--look-hot); }
+  html[data-look="bold"] .member-face { --poke: 19px; margin: -5px 0 -6px; font-size: 20px; }
+  html[data-look="bold"] .member-name { grid-column: 2; grid-row: 1; margin-top: -15px; padding: 0 4px; font-size: 10px; }
+  html[data-look="bold"] .member-life { grid-column: 2; grid-row: 2; font-size: 20px; }
   html[data-look="bold"] :is(.member-life small, .member-energy) { display: none; }
-  html[data-look="bold"] .battle-member .battle-bar.life { height: 3px; }
-  html[data-look="bold"] .battle-member .battle-bar.energy { height: 2px; }
+  html[data-look="bold"] .battle-member .battle-bar.life { grid-row: 3; height: 3px; }
+  html[data-look="bold"] .battle-member .battle-bar.energy { grid-row: 4; height: 2px; }
   html[data-look="bold"] .member-tag { top: -13px; right: 6px; padding: 0 4px; font-size: 10px; }
   html[data-look="bold"] .battle-action { min-height: 26px; font-size: 14px; }
   html[data-look="bold"] .battle-end-card h2 { font-size: 64px; margin-bottom: 8px; }

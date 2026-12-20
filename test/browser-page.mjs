@@ -143,7 +143,7 @@ export async function openPage(url, { width = 1200, height = 900, network = fals
     // The page at exactly this size: a window cannot be made narrower than about 500, so a phone's width needs this.
     const resize = (w, h) => send('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: 1, mobile: false }, sessionId)
     // The DevTools protocol itself, for what the helpers above do not do (fingers on a touch screen: Input.dispatchTouchEvent).
-    const cdp = (method, params = {}) => send(method, params, sessionId)
+    const cdp = (method, params = {}, target = sessionId) => send(method, params, target)
     return { evaluate, until, clickWhen, click, once, screenshot, media, resize, cdp, requests, close: async () => { socket.close(); await close() } }
   } catch (error) {
     await close()

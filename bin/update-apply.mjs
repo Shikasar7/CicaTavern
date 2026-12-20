@@ -140,6 +140,15 @@ async function prepare() {
   const fromState = await readJson(path.join(state, 'state.json'), {})
   const toStateDir = await stateDir(to)
   const toState = await readJson(path.join(toStateDir, 'state.json'), {})
+  // Carry user choices across a folder change, never another build's patches.
+  if (state !== toStateDir) {
+    const preferences = await readJson(path.join(state, 'content-updates', 'preferences.json'))
+    if (typeof preferences?.auto === 'boolean' && typeof preferences.wifiOnly === 'boolean') {
+      const { auto, wifiOnly } = preferences
+      await writeJsonFile(path.join(toStateDir, 'content-updates', 'preferences.json'), { auto, wifiOnly })
+        .catch(error => log('content preferences: ' + error.message))
+    }
+  }
   const next = mode === 'update'
     ? { ...toState, autoCheck: fromState.autoCheck !== false, cleanOld: fromState.cleanOld === true, checkedAt: fromState.checkedAt ?? 0, latest: fromState.latest ?? null, error: null, staged: null }
     : { ...toState, skipped: fromVersion, staged: null }

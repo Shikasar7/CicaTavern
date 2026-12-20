@@ -150,7 +150,9 @@ build_app() {
   rm -rf "$app"
   mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" "$dist"
 
-  node "$root/scripts/stage-release.mjs" --platform mac --arch "$arch" --node "$node_bin" --out "$app/Contents/Resources/app"
+  local content="${CICA_CONTENT_CONFIG:-}"
+  if signing; then content=stable; fi
+  CICA_CONTENT_CONFIG="$content" node "$root/scripts/stage-release.mjs" --platform mac --arch "$arch" --node "$node_bin" --out "$app/Contents/Resources/app"
   swiftc -O -swift-version 5 -target "${cpu}-apple-macos${MACOS_MIN}" -framework Cocoa -framework WebKit \
     -o "$app/Contents/MacOS/CicaTavern" "$root/launcher/mac/main.swift"
   [ "$(lipo -archs "$app/Contents/MacOS/CicaTavern")" = "$cpu" ]

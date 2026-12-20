@@ -1,0 +1,51 @@
+.resonance-panel {
+  margin: 12px 0;
+  padding: 12px 14px;
+  border: 1px solid var(--line-soft);
+  border-radius: 12px;
+  background: var(--sunken);
+  line-height: 1.65;
+}
+.resonance-panel p, .resonance-confirm p { margin: 6px 0; font-size: .92em; }
+.resonance-panel small { color: var(--muted); }
+.resonance-choices { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 8px 0; }
+.slab-ask .resonance-choices .btn { width: 100%; white-space: normal; height: auto; padding: 8px; }
+.resonance-confirm { max-height: 60vh; overflow: auto; line-height: 1.55; color: var(--bone); }
+.resonance-confirm footer { display: flex; align-items: center; gap: 12px; }
+.battle-panel.confirm .resonance-confirm .battle-back { width: auto; margin: 0; padding: 8px; }
+.resonance-confirm strong { color: var(--gold-hi); }
+.resonance-confirm .btn { margin-right: 12px; }
+.battle .resonating { box-shadow: 0 0 12px #f9bd69, inset 0 0 0 1px #ffe4a6; }
+.resonance-link { position: absolute; z-index: 16; pointer-events: none; transform-origin: left; height: 2px; background: #ffefcc; box-shadow: 0 0 8px #ffc46b; animation: resonance-glow .43s both; }
+.resonance-art {
+  position: absolute;
+  inset: 0;
+  z-index: 100;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  border: 0;
+  background: #090914eb;
+  padding: 0;
+  cursor: pointer;
+}
+.resonance-art.album { position: fixed; z-index: 10000; }
+.resonance-art span { position: relative; display: block; overflow: hidden; }
+.resonance-art img { display: block; width: 100%; max-height: 85vh; object-fit: contain; }
+.resonance-art.album img { max-height: 100vh; }
+.slab .resonance-art img { max-height: 42vh; }
+.resonance-art strong { margin-top: .45em; color: #ffe7c1; font: 600 clamp(20px, 3vw, 36px) serif; letter-spacing: .25em; }
+@media (prefers-reduced-motion: no-preference) {
+  .resonance-art i { position: absolute; inset: 0; animation: resonance-glow var(--duration) both; }
+  .resonance-art.chase i { background: linear-gradient(32deg, transparent 48%, #fbe5ff 50%, transparent 52%), linear-gradient(-40deg, transparent 48%, #e1baff 50%, transparent 52%); }
+  .resonance-art.armour i { background: radial-gradient(circle at 68% 52%, #fff, #ffb54585 8%, transparent 29%); }
+  .resonance-art.echo i { border: 3px solid #ffdf95; border-radius: 50%; box-shadow: 0 0 28px #ffbf4c; animation: resonance-echo calc(var(--duration) / 2) ease-out 2 both; }
+  .resonance-art.dive i { background: linear-gradient(150deg, transparent 48%, #e4fcff 50%, transparent 52%); animation: resonance-sword var(--duration) ease-out both; }
+}
+@keyframes resonance-glow { 0%, 100% { opacity: 0; } 30% { opacity: .85; } }
+@keyframes resonance-echo { from { transform: scale(.1); } to { transform: scale(1.2); opacity: 0; } }
+@keyframes resonance-sword { from { transform: translateY(-90%); } to { transform: translateY(80%); opacity: 0; } }

@@ -299,7 +299,7 @@ export function sortWorkshopItems(list, sort, lastComments = null) {
 /** The filters of 浏览 as they start (and as 重置 and 清除筛选 put them back). */
 const noFilters = () => ({ tag: '', rating: '', language: '', scripts: '', feature: '', installable: false, reviewed: false, source: '' })
 
-export function initWorkshop({ api, el, toast, guard, onInstalled = () => {}, onListed = () => {}, onDot = () => {}, saveFile = () => {}, publish = null, onReplaced = () => {}, localLists = async () => ({}), trust = null, onDownloads = () => {} }) {
+export function initWorkshop({ api, el, toast, guard, onInstalled = () => {}, onListed = () => {}, onDot = () => {}, saveFile = () => {}, publish = null, onReplaced = () => {}, localLists = async () => ({}), trust = null, onDownloads = () => {}, onAssetTask = () => {} }) {
   const dialog = document.getElementById('workshop-dialog')
   const state = {
     status: null,
@@ -2130,7 +2130,8 @@ export function initWorkshop({ api, el, toast, guard, onInstalled = () => {}, on
     },
     onTurn: ended => {
       // One this page did not ask for (the app was loaded again since): what it changed is read here.
-      const strange = ended.filter(task => task.state === 'done' && !ownTickets.has(task.ticket))
+      for (const task of ended) if (task.kind === 'assets') onAssetTask(task)
+      const strange = ended.filter(task => task.kind !== 'assets' && task.state === 'done' && !ownTickets.has(task.ticket))
       if (strange.length) return afterChange(['card', 'preset', 'style', 'worldbook', 'regex', 'plugin', 'mod']).catch(() => {})
       if (!dialog.open || !state.status?.agreed) return
       // The install page keeps what is ticked on it; come back to, it shows the button of the one under way: drawn anew.
@@ -4005,5 +4006,10 @@ export function initWorkshop({ api, el, toast, guard, onInstalled = () => {}, on
     badge.textContent = name
   }
 
-  return { open: guard(open), openLit: guard(openLit), openItem: guard(openItem), checkAtStart: () => checkAtStart().catch(() => {}), login: then => askLogin(then), installModFile, watchDownloads: () => downloads.watch() }
+  return { open: guard(open), openLit: guard(openLit), openItem: guard(openItem), checkAtStart: () => checkAtStart().catch(() => {}), login: then => askLogin(then), installModFile, watchDownloads: () => downloads.watch(), openAssets: downloads.openAssets,
+    assetStarted: async ticket => {
+      downloads.started()
+      await downloads.watch()
+      return downloads.find(ticket)
+    } }
 }

@@ -178,7 +178,7 @@ export function createAvatarThumbs(store, { slow = typeof WebAssembly === 'undef
   let last = Promise.resolve()
   // The shell: not waited for again in this run once it let a wait pass without making anything at all.
   let shellGone = false
-  let shellWorked = 0
+  let shellCompletions = 0
   // Versions the shell gave up on (a picture it cannot read): not asked for again in this run.
   const refused = new Set()
 
@@ -192,6 +192,7 @@ export function createAvatarThumbs(store, { slow = typeof WebAssembly === 'undef
 
   /** The shell's copy of that version, or null when there is no shell, it gave up, or it took too long. */
   async function fromShell(id, version) {
+    const initialCompletions = shellCompletions
     const file = store.avatarThumbPath(id)
     const want = path.join(path.dirname(file), 'want')
     if (shellGone || refused.has(`${id} ${version}`) || !(await access(want).then(() => true, () => false))) return null
@@ -203,7 +204,8 @@ export function createAvatarThumbs(store, { slow = typeof WebAssembly === 'undef
     while (Date.now() - since < shellWaitMs) {
       await pause(SHELL_POLL_MS)
       if (await access(asked).then(() => false, () => true)) {
-        shellWorked = Date.now()
+        shellCompletions++
+        shellGone = false
         const made = await readFile(file).catch(() => null)
         if (made && markOf(made) === version) return made
         refused.add(`${id} ${version}`)
@@ -211,7 +213,9 @@ export function createAvatarThumbs(store, { slow = typeof WebAssembly === 'undef
       }
     }
     // Still working on others (a list asks for many at once): only this one is sent whole, the copy comes next time.
-    if (Date.now() - shellWorked > shellWaitMs) shellGone = true
+    // A delayed poll can wake well past the deadline even though a sibling
+    // completed during this wait. Only silence for the entire request counts.
+    if (shellCompletions === initialCompletions) shellGone = true
     return null
   }
 

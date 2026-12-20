@@ -27,7 +27,7 @@ import { httpError, newId } from './store.mjs'
 import { imageKind } from './appearance.mjs'
 import { blockRequest } from './blockwords.mjs'
 import { toolNote, withToolNote } from './context.mjs'
-import { FISH_MODELS, GEMINI_TTS_GONE, GEMINI_TTS_MODELS, isSpeechModel, plainAddress, plainModel, plainText } from '../web/shared/voice-models.js'
+import { FISH_MODELS, GEMINI_TTS_GONE, GEMINI_TTS_MODELS, isMediaModel, isSpeechModel, plainAddress, plainModel, plainText } from '../web/shared/voice-models.js'
 import { KEYED, cleanVoiceKey, cleanVoiceList, createVoices } from './voice/index.mjs'
 import { DEFAULT_LISTEN, cleanListen, createListen, readAudio } from './voice/listen.mjs'
 import { msg } from './i18n.mjs'
@@ -190,7 +190,6 @@ const PIXELS = {
   novelai: { square: '1024x1024', portrait: '832x1216', landscape: '1216x832' },
 }
 export const IMAGE_BACKENDS = ['openai', 'gemini', 'comfy', 'sdwebui', 'novelai']
-const MODEL_NAME = /^[\w.:/@+-]{1,120}$/
 export const NAI_MODELS = ['nai-diffusion-5-full', 'nai-diffusion-5-curated', 'nai-diffusion-4-5-full', 'nai-diffusion-4-5-curated']
 
 /**
@@ -211,7 +210,7 @@ export function withDrawChoice(media, choice = {}, backends = IMAGE_BACKENDS) {
     if (!/^nai-diffusion-[a-z0-9-]{1,40}$/.test(name)) throw httpError(400, msg`NovelAI 模型名不对`)
     return { ...next, naiModel: name, naiModelPicked: true }
   }
-  if (!MODEL_NAME.test(name)) throw httpError(400, msg`模型名不对：${name.slice(0, 60)}`)
+  if (!isMediaModel(name)) throw httpError(400, msg`模型名不对：${name.slice(0, 60)}`)
   if (using === 'gemini') return { ...next, geminiImageModel: name.replace(/^models\//, '') }
   if (using === 'openai') return { ...next, imageModel: name }
   if (!IMAGE_BACKENDS.includes(using)) return { ...next, localModels: { ...media.localModels, [using]: name } }
@@ -344,7 +343,7 @@ export function cleanMedia(input, previous = DEFAULT_MEDIA, defaults = DEFAULT_M
       if (!/^[a-z][\w-]{0,30}$/.test(id) || typeof model !== 'string') continue
       read(`localModel:${id}`, () => {
         const name = plainText(model)
-        if (name && !MODEL_NAME.test(name)) throw httpError(400, msg`模型名不对：${name.slice(0, 60)}`)
+        if (name && !isMediaModel(name)) throw httpError(400, msg`模型名不对：${name.slice(0, 60)}`)
         value.localModels[id] = name
       })
     }
@@ -366,7 +365,7 @@ export function cleanMedia(input, previous = DEFAULT_MEDIA, defaults = DEFAULT_M
     if (typeof source[key] !== 'string') continue
     read(key, () => {
       const model = plainText(source[key]).replace(/^models\//, '')
-      if (model && !MODEL_NAME.test(model)) throw httpError(400, msg`Gemini 模型名不对（例如 ${DEFAULT_MEDIA[key]}）`)
+      if (model && !isMediaModel(model)) throw httpError(400, msg`Gemini 模型名不对（例如 ${DEFAULT_MEDIA[key]}）`)
       value[key] = model || DEFAULT_MEDIA[key]
     })
   }
@@ -442,7 +441,7 @@ export function cleanMedia(input, previous = DEFAULT_MEDIA, defaults = DEFAULT_M
   if (typeof source.ttsModel === 'string') {
     read('ttsModel', () => {
       const model = plainText(source.ttsModel)
-      if (model && !MODEL_NAME.test(model)) throw httpError(400, msg`朗读模型名不对（例如 gpt-4o-mini-tts）`)
+      if (model && !isMediaModel(model)) throw httpError(400, msg`朗读模型名不对（例如 gpt-4o-mini-tts）`)
       value.ttsModel = model || DEFAULT_MEDIA.ttsModel
     })
   }

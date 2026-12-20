@@ -5,6 +5,12 @@
 import path from 'node:path'
 
 const PRIVATE = [
+  // The standalone ST extension ships through st-public, outside the app export.
+  // Its tests depend on that source and on the local SillyTavern fixtures.
+  // st-chat and st-variable-macros test the app's import compatibility.
+  /(^|\/)test\/st-(?:e2e\/|(?!(?:chat|variable-macros)\.test\.mjs$)[\w-]+\.test\.mjs$)/,
+  // The private signing / promotion tooling is never shipped in public snapshots.
+  /(^|\/)test\/patch-release\.test\.mjs$/,
   /(^|\/)server\/subscription(\/|$)/,
   /(^|\/)bin\/login\.mjs$/,
   /\.(vbs|vbe|wsf|ps1)$/i,

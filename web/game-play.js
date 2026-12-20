@@ -2,6 +2,7 @@
 // has used them. The sums are in shared/game/, the same the server makes, so the die lands on what the
 // model is told.
 import { t } from '/i18n.js'
+export { albumOf as resonanceAlbum } from '/shared/game/resonance.js'
 import { reachedWith } from '/shared/game/achievements.js'
 import { foeSheets } from '/shared/game/battle.js'
 import { changeWords, choiceChecks, choiceFights, choiceKey, cutAtGate, parseChoice, replyMarks, withoutGameMarks } from '/shared/game/marks.js'
@@ -135,6 +136,8 @@ export function opLabel(op) {
   if (op.op === 'pins') return t`压制技：${op.names.join(t`、`)}`
   if (op.op === 'equip') return op.who ? t`${op.who}装上 ${op.name}` : t`装上 ${op.name}`
   if (op.op === 'unequip') return op.who ? t`${op.who}卸下${growth.PLACE_WORDS()[op.slot]}` : t`卸下${growth.PLACE_WORDS()[op.slot]}`
+  if (op.op === 'resonance') return t`${op.name}学会共鸣`
+  if (op.op === 'partner') return t`确认共鸣搭档同行`
   if (op.op === 'form') return op.who ? t`${op.who}：${op.label ?? t`进化`}` : op.label ?? t`进化`
   if (op.op === 'perk') return op.skip ? t`不选，换成属性点` : op.who ? t`${op.who}：${op.label ?? op.key}` : op.label ?? op.key
   return op.status === 'new' ? t`新任务 ${op.name}` : op.status === 'done' ? t`完成 ${op.name}` : t`失败 ${op.name}`
@@ -368,10 +371,11 @@ const FIGHT_ENDS = () => ({ won: t`胜利`, lost: t`战败`, fled: t`逃脱` })
 /** A fight as the transcript shows it, life and experience in the card's words (`book`). */
 export function battleLine(battle, book = null) {
   if (battle.over === 'story') return battle.spar ? t`没有切磋下去：${battle.foes}` : t`没有开打，交给了剧情：${battle.foes}`
+  const report = battle.resonance ? ' · ' + battle.resonance : ''
   const gained = battle.experience ? ` · ${cardWord(book, 'experience', t`经验`)} +${battle.experience}` : ''
   // 切磋: nothing of it stays, so no life to show; another that day is worth no experience, and says so.
-  if (battle.spar) return t`切磋 · ${FIGHT_ENDS()[battle.over]} · ${battle.rounds} 回合${gained}${battle.spar === 'again' ? t` · 今天已经切磋过，不长经验` : ''}`
-  return t`战斗 · ${FIGHT_ENDS()[battle.over]} · ${battle.rounds} 回合 · ${cardWord(book, 'life', t`生命`)} ${battle.life}/${battle.maxLife}${gained}`
+  if (battle.spar) return t`切磋 · ${FIGHT_ENDS()[battle.over]} · ${battle.rounds} 回合${gained}${battle.spar === 'again' ? t` · 今天已经切磋过，不长经验` : ''}` + report
+  return t`战斗 · ${FIGHT_ENDS()[battle.over]} · ${battle.rounds} 回合 · ${cardWord(book, 'life', t`生命`)} ${battle.life}/${battle.maxLife}${gained}` + report
 }
 
 /** A roll in words: 掷出 14，灵巧 +2，共 16，需要 12. */

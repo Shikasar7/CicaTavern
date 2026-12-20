@@ -10,13 +10,47 @@ import { createStore } from '../server/store.mjs'
 import { cleanPluginFile, createPlugins, newestVersion, pluginNeedsApp, PLUGIN_FORMAT, requiresOf } from '../server/plugins.mjs'
 import { checkItemFile } from '../server/workshop/checks.mjs'
 import { newKeyPair } from '../server/workshop/format.mjs'
-import { buildSource } from '../scripts/workshop-source.mjs'
+import { appFeatures, checkRequires } from '../server/workshop/format.mjs'
+import { buildSource, surveyPlugin } from '../scripts/workshop-source.mjs'
 import { ABILITY_TABLE } from '../web/shared/abilities.js'
 
 const script = (name, content) => ({ type: 'script', enabled: true, name, id: name, content, info: '', button: { enabled: true, buttons: [] }, data: {} })
 const plain = "eventOn(tavern_events.MESSAGE_RECEIVED, () => { toastr.info('晴') })"
 const hooks = 'CicaTavern.transport.register({ beforeRequest(request) { return request } })'
 const pluginFile = (more = {}, scripts = [script('报天气', plain)]) => ({ format: PLUGIN_FORMAT, version: 1, name: '天气', about: '报天气', scripts, ...more })
+test('memory bridge: both version and capability required; an old host retains the installed plugin on both install paths', async t => {
+  const modern = pluginFile({ requires: { app: '3.2.2' } }, [script('手记', 'CicaTavern.memory.turns(); ' + hooks)])
+  const old = pluginFile({}, [script('手记', 'CicaTavern.memory.list()')])
+  const { plugins: first } = await plugins(t, '3.2.1')
+  const { id } = await first.importJson(old, '')
+  await first.setOn(id, true)
+  const original = await first.exportOf(id)
+  await assert.rejects(first.importJson(modern, '', { replace: id }), { needsApp: '3.2.2' })
+  assert.throws(() => first.put(modern, { from: 'workshop', replace: id }), { needsApp: '3.2.2' })
+  assert.deepEqual(await first.exportOf(id), original)
+  assert.equal((await first.get(id)).on, true)
+  const { plugins: fresh } = await plugins(t, '3.2.2')
+  const before = await fresh.importJson(old, '')
+  await fresh.setOn(before.id, true)
+  const upgraded = await fresh.importJson(modern, '', { replace: before.id })
+  assert.equal(upgraded.turnedOff, true)
+  await fresh.undo(before.id, upgraded.backup)
+  assert.deepEqual((await fresh.exportOf(before.id)).scripts, original.scripts)
+  const bytes = Buffer.from(JSON.stringify({ ...modern, requires: { app:'3.2.0' } }))
+  const report = await checkItemFile({ type:'plugin', name:'plugin.json', data:bytes })
+  assert.ok(report.findings.some(item=>item.code === 'plugin-requires'))
+  const { app, features } = surveyPlugin(bytes)
+  assert.equal(features.pluginMemoryV1,'required')
+  assert.equal(app, '3.2.2')
+  const item = { type: 'plugin', file: { name:'plugin.json', size:bytes.length }, requires: { app, features } }
+  const { pluginMemoryV1, ...missing } = appFeatures()
+  assert.equal(pluginMemoryV1, true)
+  const blocked = (version, features) => checkRequires(item, {version, features, official:true}).blocks
+  assert.ok(blocked('3.2.1', appFeatures()).some(row=>row.code === 'app'))
+  assert.ok(blocked('3.2.2', missing).some(row=>row.code === 'unknown-feature'))
+  assert.deepEqual(blocked('3.2.2', appFeatures()), [])
+})
+
 const TRANSPORT_SINCE = ABILITY_TABLE.find(row => row.code === 'transport').since
 
 async function plugins(t, appVersion = '3.2.0') {

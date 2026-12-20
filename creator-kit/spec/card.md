@@ -1,4 +1,4 @@
-<!-- 由 scripts/creator-kit.mjs build 按 CicaTavern 3.2.1 的代码生成（server/workshop/fields.mjs、checks.mjs），不要手改：改应用代码再生成。 -->
+<!-- 由 scripts/creator-kit.mjs build 按 CicaTavern 3.2.2 的代码生成（server/workshop/fields.mjs、checks.mjs），不要手改：改应用代码再生成。 -->
 
 # 角色卡（card）
 
@@ -74,6 +74,24 @@
 | data.extensions.cicatavern.default_plot | string |  |  | 默认的剧本 |
 | data.extensions.cicatavern.game | object |  |  | 游戏规则（规则书） |
 | data.extensions.cicatavern.sim | object |  |  | 模拟经营（经营配置，写法见 tutorial/04a-模拟经营.md） |
+
+## 可选：远程素材包
+
+两种方式选一种。工坊与 Discord 可以发布同一张 PNG。旧客户端可能不支持素材包，请保留无图模式。
+
+- 独立更新时，在 `data.extensions.cicatavern.asset_manifest_url` 填固定地址，例如 `https://assets.example/story/manifest.json`。服务器放下面的 UTF-8 JSON（最多 4 MiB），素材必须与清单同源。先上传带版本或内容摘要的素材文件，保留旧文件，再替换清单并刷新清单缓存。保持素材名称不变即可换图，无需重发卡。更换清单地址仍须更新卡。
+- 随卡更新时，把下面的对象直接写进 `data.extensions.cicatavern.asset_pack`。素材变动后重新发卡。
+
+双端单 PNG 可在同层加 `asset_bindings`（version 为 1），按卡包原有的 roster、sprites、expressions、outfits、scenes、cgs、images、skills、foes、cover 建立配图关系。图片的 name 写包内完整路径，含扩展名，例如 images/port.webp。选用动态 CG 时在远端 JSON 另列 videoFiles，用相同字段，格式 mp4、名称 cgs/文件名.mp4，组内同时保留静图。总容量和文件数合并计算。旧客户端忽略视频。换内容保持文件名不变，改映射须重发 PNG。
+
+示例中的大小和摘要必须替换成文件的实际值：
+
+```json
+{"version":"1.0","files":[{"name":"港口","url":"https://assets.example/port.webp","format":"webp","size":12345,"sha256":"填原文件的64位小写十六进制摘要"}]}
+```
+
+版本用 1–48 个英文字母、数字、点、下划线或短横线。名称唯一、首尾无空格、最长 96 字符。格式 png、jpg、webp、wav、ogg 或 mp3；size 按字节。最多 4096 份、单份 64 MiB、合计 4 GiB。卡内清单最多 8 个公网 HTTPS 主机，默认端口，无重定向，不带密钥。用 `node -e "const b=require('fs').readFileSync('port.webp');console.log(b.length,require('crypto').createHash('sha256').update(b).digest('hex'))"` 计算大小和摘要。
+玩家在卡菜单选「下载或更新素材包」，重新打开对话后用 `window.CicaTavern?.assetUrl?.({asset:"港口"}) || ""` 获取本地地址（没有时返回空串）；`CicaTavern.assetIndex().cached` 是已下载列表，可能不存在。不保存本地地址。玩家主动检查后确认更新，只下载缺失或损坏的文件。服务器清单更新中断时仍可使用上次安装的版本。不会授权卡脚本联网，官方工坊不收远程执行的代码。
 
 ## 要注意
 

@@ -4,7 +4,7 @@
 // wherever an item under way is shown, how far it is in place of 安装 / 更新.
 import { t } from '/i18n.js'
 
-const ACTIVE = ['waiting', 'downloading', 'working']
+const ACTIVE = ['waiting', 'checking', 'downloading', 'working']
 const EVERY_MS = 800
 export const taskActive = task => ACTIVE.includes(task?.state)
 
@@ -20,6 +20,7 @@ export const taskShare = task => (task.state === 'downloading' && task.part?.tot
 
 /** A task in a word or two, for a button or a card. */
 export function taskShort(task) {
+  if (task.state === 'checking') return t`正在检查本地素材…`
   const share = taskShare(task)
   if (task.state === 'waiting') return t`排队中…`
   if (task.state === 'working') return task.kind === 'install' ? t`正在安装…` : t`正在更新…`
@@ -29,6 +30,13 @@ export function taskShort(task) {
 /** A task's line in the list. */
 export function taskLine(task, { size, rate = 0 }) {
   const part = task.part
+  if (task.kind === 'assets') {
+    if (task.state === 'checking') return t`正在检查本地素材…`
+    if (task.state === 'working') return t`正在应用素材…`
+    if (task.state === 'done') return t`素材已缓存。重新打开对话后生效。`
+    if (task.state === 'paused') return t`已暂停，已完成的文件会保留`
+    if (task.state === 'failed') return t`素材下载失败：${task.error}`
+  }
   if (task.state === 'waiting') return t`排队中，等前一个完成`
   if (task.state === 'working') return task.kind === 'install' ? t`正在核对和安装…` : t`正在核对和更新…`
   if (task.state === 'failed') return t`没装上：${task.error}`
@@ -38,6 +46,7 @@ export function taskLine(task, { size, rate = 0 }) {
   if (task.state === 'done') return task.kind === 'install' ? t`已安装` : task.kind === 'rollback' ? t`已退回` : t`已更新`
   if (!part) return t`下载中…`
   return [
+    task.kind === 'assets' && part.count ? t`${part.done} / ${part.count} 个文件` : null,
     part.itemId !== task.itemId && part.name ? t`先下载它要用的「${part.name}」` : null,
     part.total ? `${size(part.received)} / ${size(part.total)}` : t`已下 ${size(part.received)}`,
     part.whole ? t`只下变了的，整包 ${size(part.whole)}` : null,
@@ -59,6 +68,7 @@ export function initDownloads({ api, el, toast, guard, icon, size, dialog, itemO
   let read = 0
   let reading = null
   let timer = null
+  let standalone = null
   // Asked for a moment ago: looked for until the server has it.
   let expecting = 0
   const rates = new Map()
@@ -169,9 +179,10 @@ export function initDownloads({ api, el, toast, guard, icon, size, dialog, itemO
       if (task) dress(node, task)
     }
     if (panel()) fill(panel())
+    if (standalone) fill(standalone)
   }
 
-  const nameOf = task => itemOf(task.itemId)?.name || task.name || task.itemId
+  const nameOf = task => task.kind === 'assets' ? t`${task.name} · 素材包` : itemOf(task.itemId)?.name || task.name || task.itemId
 
   /** One row; its parts changed in place at each look, so a button under a finger stays the same button. */
   function row(task) {
@@ -182,6 +193,7 @@ export function initDownloads({ api, el, toast, guard, icon, size, dialog, itemO
     const node = el('li', { class: 'ws-task', 'data-ticket': task.ticket }, [
       item ? picture(item) : el('span', { class: 'ws-thumb small' }, [el('span', { class: 'ws-thumb-letter', text: nameOf(task).slice(0, 1) })]),
       el('div', { class: 'ws-task-main' }, [
+        task.kind === 'assets' ? el('strong', { class: 'ws-task-name', text: nameOf(task) }) :
         el('button', { type: 'button', class: 'ws-task-name', text: nameOf(task), title: t`打开它的页面`, onclick: () => { closePanel(); openItem(task.itemId) } }),
         line, bar,
       ]),
@@ -190,12 +202,31 @@ export function initDownloads({ api, el, toast, guard, icon, size, dialog, itemO
     node.change = next => {
       node.dataset.state = next.state
       line.textContent = taskLine(next, { size, rate: rateOf(next) })
-      const share = taskShare(next)
-      bar.hidden = !taskActive(next)
+      const share = next.state === 'paused' ? taskShare({ ...next, state:'downloading' }) : taskShare(next)
+      bar.hidden = !taskActive(next) && !(next.state === 'paused' && next.part?.total)
       bar.classList.toggle('unsure', share === null)
       bar.firstChild.style.width = share === null ? '' : `${share}%`
       if (share === null) bar.removeAttribute('aria-valuenow')
       else bar.setAttribute('aria-valuenow', String(share))
+      if (next.kind === 'assets') {
+        const action = next.pausable ? 'pause' : ['paused', 'failed'].includes(next.state) ? 'resume' : ''
+        if (act.dataset.can === action) return
+        act.dataset.can = action
+        act.replaceChildren()
+        if (action) act.append(el('button', {
+          type: 'button', class: 'btn small', text: action === 'pause' ? t`暂停` : next.state === 'failed' ? t`重试` : t`继续下载`,
+          onclick: guard(async event => {
+            const button = event.currentTarget
+            button.disabled = true
+            try {
+              await api(`/api/workshop/downloads/assets/${next.ticket}/${action}`, { method:'POST' })
+              started()
+              await look()
+            } finally { button.disabled = false }
+          }),
+        }))
+        return
+      }
       const can = next.cancellable ? 'cancel' : ['failed', 'cancelled'].includes(next.state) ? 'retry' : next.state === 'done' ? 'open' : ''
       if (act.dataset.can === can) return
       act.dataset.can = can
@@ -219,8 +250,8 @@ export function initDownloads({ api, el, toast, guard, icon, size, dialog, itemO
   }
 
   function fill(pop) {
-    const list = [...tasks()].reverse()
-    pop.querySelector('.ws-downloads-clear').hidden = !list.some(task => !taskActive(task))
+    const list = tasks().filter(task => pop !== standalone || task.kind === 'assets').reverse()
+    pop.querySelector('.ws-downloads-clear').hidden = !list.some(task => !taskActive(task) && task.state !== 'paused')
     pop.querySelector('.ws-empty-line').hidden = list.length > 0
     const ul = pop.querySelector('.ws-tasks')
     const rows = new Map([...ul.children].map(node => [node.dataset.ticket, node]))
@@ -231,6 +262,28 @@ export function initDownloads({ api, el, toast, guard, icon, size, dialog, itemO
       return had
     })
     if (wanted.length !== ul.children.length || wanted.some((node, i) => ul.children[i] !== node)) ul.replaceChildren(...wanted)
+  }
+
+  // The card menu also works when the workshop has never been enabled.
+  async function openAssets() {
+    if (standalone) return
+    const box = el('dialog', { class: 'workshop-dialog ws-assets-dialog', 'aria-label': t`素材下载` }, [
+      el('div', { class: 'ws-notices-head' }, [
+        el('h3', { text: t`素材下载` }),
+        el('button', { type:'button', class:'btn small ghost ws-downloads-clear', text:t`清除已结束的`,
+          onclick:guard(async () => took(await api('/api/workshop/downloads/clear', { method:'POST', body:{ assetsOnly:true } }))) }),
+        el('button', { type:'button', class:'btn small', text:t`关闭`, onclick:() => box.close() }),
+      ]),
+      el('p', { class:'ws-empty-line', text:t`还没有素材下载任务。` }),
+      el('ul', { class:'ws-tasks' }),
+      el('p', { class:'ws-task-line', text:t`关闭此窗口后会继续下载。退出服务后，可从卡片菜单重新检查并补齐。` }),
+    ])
+    standalone = box
+    box.onclose = () => { standalone = null; box.remove() }
+    document.body.append(box)
+    fill(box)
+    box.showModal()
+    await watch()
   }
 
   function place(pop) {
@@ -282,5 +335,5 @@ export function initDownloads({ api, el, toast, guard, icon, size, dialog, itemO
     }
   }
 
-  return { look, started, watch, activeOf, taskButton, taskChip, toolbarButton, openPanel, closePanel, panel, keep, find: ticket => tasks().find(task => task.ticket === ticket) ?? null }
+  return { look, started, watch, openAssets, activeOf, taskButton, taskChip, toolbarButton, openPanel, closePanel, panel, keep, find: ticket => tasks().find(task => task.ticket === ticket) ?? null }
 }

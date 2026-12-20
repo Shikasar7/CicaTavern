@@ -1,5 +1,6 @@
 // Every script of the page is in the server's list of files (server/http.mjs STATIC): one that is not answers 404, and the
 // page that imports it does not start.
+import { instance } from './sync-helpers.mjs'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFile, readdir } from 'node:fs/promises'
@@ -17,10 +18,18 @@ async function scripts(dir, base = '') {
   return found
 }
 
-test('every script under web/ is served', async () => {
-  const source = await readFile(path.join(ROOT, 'server', 'http.mjs'), 'utf8')
-  const table = /const STATIC = \{[\s\S]*?\n\}/.exec(source)[0]
-  const served = new Set([...table.matchAll(/\['([^']+\.m?js)'/g)].map(match => match[1]))
-  const missing = (await scripts(path.join(ROOT, 'web'))).filter(file => !served.has(file))
-  assert.deepEqual(missing, [], 'add them to STATIC in server/http.mjs')
+// Routes include computed entries such as frame-libs. Check what a page actually receives.
+test('every script under web/ is served', async t => {
+  const { app } = await instance(t)
+  const root = path.join(ROOT, 'web')
+  const names = await scripts(root)
+  const port = app.bound().port
+  for (const name of names) {
+    const url = name === 'st-script.js' ? 'script.js' : name
+    const response = await fetch('http://127.0.0.1:' + port + '/' + url)
+    assert.equal(response.status, 200, name)
+    assert.match(response.headers.get('content-type'), /javascript/, name)
+    assert.ok(Buffer.from(await response.arrayBuffer()).equals(await readFile(path.join(root, name))), name)
+  }
+  t.diagnostic(names.length + ' scripts checked')
 })

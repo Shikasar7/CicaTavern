@@ -21,7 +21,7 @@ const asked = new Set()
  *   operations, addOp (op), fill (text), onBook (book), onMusic () (the tracks changed), onClose (), itemPicture (an
  *   item's name → the card's 界面图 of that very name, or '') }
  */
-export function openBag({ el, api, toast, chat: firstChat, tab: firstTab = 'self', book: firstBook, play, sound, queue, addOp, fill, onBook, onMusic, onClose, onChat = null, faceFor = null, slab = null, itemPicture = () => '', partyBar = () => null, venue = '' }) {
+export function openBag({ el, api, toast, chat: firstChat, tab: firstTab = 'self', book: firstBook, play, sound, queue, addOp, fill, onBook, onMusic, onClose, onChat = null, faceFor = null, slab = null, itemPicture = () => '', partyBar = () => null, venue = '', localScenes = null, present = null }) {
   let book = firstBook
   let chat = firstChat
   let tab = firstTab
@@ -217,10 +217,10 @@ export function openBag({ el, api, toast, chat: firstChat, tab: firstTab = 'self
       grows() && book.growth?.power ? el('div', { class: 'bag-row' }, [el('span', { class: 'bag-name', text: t`战力` }), el('b', { text: String(raisesOn(book) ? raisedPower(now, book) : growth.powerOf(now, book)) })]) : null,
       now.skills.length ? el('h3', { text: said('skill', t`技能`) }) : null,
       ...(now.skills.length && grows() ? growth.skillRows(el, now, play.withOwn(book, now)) : [now.skills.length ? el('p', { text: now.skills.join(t`、`) }) : null]),
-      ...startRows(now),
+      ...(localScenes ? [] : startRows(now)),
       ...growth.perkSection({ el, who: now, book, seed: chat.id, word: said('perk', t`天赋`), act: take }),
       ...growth.formSection({ el, who: now, sheet: now, book, act, face: faceFor }),
-      ...growth.gearSection({ el, who: now, sheet: now, book, act }),
+      ...(present ? [] : growth.gearSection({ el, who: now, sheet: now, book, act })),
     ]
   }
 
@@ -407,11 +407,11 @@ export function openBag({ el, api, toast, chat: firstChat, tab: firstTab = 'self
       el('div', { class: 'bag-main' }, [
         picture ? el('span', { class: 'bag-titled' }, [el('img', { class: 'bag-icon', src: picture, alt: '', loading: 'lazy', decoding: 'async' }), name]) : name,
         thing.note ? el('span', { class: 'hint', text: thing.note }) : null,
-        effectPicker(thing),
+        localScenes ? null : effectPicker(thing),
         effect?.type === 'tame' ? el('span', { class: 'hint', text: t`打赢以后收服时用，成不成都会用掉` }) : null,
         effect?.type === play.TEACH ? el('span', { class: 'hint', text: t`用了就学会${said('skill', t`技能`)}「${effect.skill}」，${thing.name}用掉` }) : null,
         effect?.type === play.TALENT ? el('span', { class: 'hint', text: raisesOn(book) ? t`给一只同伴用，资质提升一档，最高绝世，${thing.name}用掉` : t`这张卡的「养成」关着，用不了` }) : null,
-        effect?.type === 'gear' ? gearPicker(thing) : null,
+        !localScenes && effect?.type === 'gear' ? gearPicker(thing) : null,
         effect?.type === 'gear' ? el('span', { class: 'hint', text: grows() ? t`${growth.gearText(book, thing.name)}。给同伴装上在「队伍」页。` : t`${growth.gearText(book, thing.name)}。这张卡的「成长」关着，装备不起作用。` }) : null,
       ]),
       el('div', { class: 'bag-actions' }, [
@@ -479,10 +479,10 @@ export function openBag({ el, api, toast, chat: firstChat, tab: firstTab = 'self
   }
 
   // A card's scenes, for the pictures: read when the map is first opened.
-  let scenes = null
+  let scenes = localScenes
 
   function placeCard(place, here) {
-    const picture = place.scene?.file ? el('img', { src: `/api/scenes/${chat.cardId}/${place.scene.file}`, alt: '', loading: 'lazy' }) : el('span', { class: 'map-blank', 'aria-hidden': 'true', text: place.name.slice(0, 1) })
+    const picture = localScenes && place.scene?.src ? el('img', { src: place.scene.src, alt: '', loading: 'lazy' }) : place.scene?.file ? el('img', { src: `/api/scenes/${chat.cardId}/${place.scene.file}`, alt: '', loading: 'lazy' }) : el('span', { class: 'map-blank', 'aria-hidden': 'true', text: place.name.slice(0, 1) })
     const go = () => {
       dialog.close()
       fill(t`前往${place.name}`)
@@ -611,11 +611,22 @@ export function openBag({ el, api, toast, chat: firstChat, tab: firstTab = 'self
   function render() {
     // 成长 has a page of its own only where the card counts it.
     if (tab === 'growth' && !grows()) tab = 'self'
-    tabs.replaceChildren(...TABS().filter(([key]) => key !== 'growth' || grows()).map(([key, label]) => [key, key === 'party' ? said('party', label) : key === 'bag' ? said('bag', label) : label]).map(([key, label]) => el('button', { type: 'button', role: 'tab', 'aria-selected': String(key === tab), class: key === tab ? 'on' : '', text: label, onclick: () => { tab = key; render() } })))
+    const pages = TABS().filter(([key]) => !localScenes || key !== 'sound').filter(([key]) => key !== 'growth' || grows())
+    // The embedded menu can give the player's existing equipment controls their own page.
+    const now = present ? sheet() : null
+    const equipment = present ? growth.gearSection({ el, who: now, sheet: now, book, act }) : []
+    if (equipment.length) pages.splice(1, 0, ['gear', t`装备`])
+    else if (tab === 'gear') tab = 'self'
+    tabs.replaceChildren(...pages.map(([key, label]) => el('button', {
+      type: 'button', role: 'tab', 'aria-selected': String(key === tab), class: key === tab ? 'on' : '',
+      text: key === 'party' ? said('party', label) : key === 'bag' ? said('bag', label) : label,
+      onclick: () => { tab = key; render() },
+    })))
     const growthPage = () => growth.growthPage({ el, sheet: sheet(), book, path: chat.path, go: next => { tab = next; render() } })
-    const page = { self: selfPage, party: partyPage, growth: growthPage, bag: bagPage, quests: questsPage, map: mapPage, deeds: deedsPage, sound: soundPage }[tab]
+    const page = { self: selfPage, gear: () => equipment, party: partyPage, growth: growthPage, bag: bagPage, quests: questsPage, map: mapPage, deeds: deedsPage, sound: soundPage }[tab]
     body.replaceChildren(...page().filter(Boolean))
-    if (tab === 'bag') sortThings()
+    present?.({ dialog, body, tabs, tab, keys: pages.map(([key]) => key), now })
+    if (!localScenes && tab === 'bag') sortThings()
   }
 
   /** Things nobody has said anything about: the helper looks at them once, in one go. A failure only leaves the names to go by. */
