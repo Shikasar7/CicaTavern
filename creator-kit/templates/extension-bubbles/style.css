@@ -1,0 +1,23 @@
+/* 颜色用应用自己的变量（--surface、--accent、--line、--muted），换主题和暗色都跟着变。 */
+#transcript .msg[data-id] {
+  position: relative;
+  padding: 18px 20px 16px;
+  border: 1px solid var(--line);
+  border-left: 5px solid var(--accent);
+  border-radius: 4px 14px 14px 4px;
+  background: var(--surface);
+  box-shadow: 0 2px 0 var(--line-soft);
+}
+#transcript .msg[data-id].user { border-left-color: var(--muted); }
+.note-bubbles-tag {
+  position: absolute;
+  top: -9px;
+  right: 14px;
+  padding: 0 8px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 17px;
+}

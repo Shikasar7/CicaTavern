@@ -158,6 +158,38 @@ test('工坊 on a phone: three rows with icons, the kinds on a strip, the filter
   assert.ok(clear.lowest <= clear.fabTop, `the last row ends above the button: ${JSON.stringify(clear)}`)
 })
 
+test('工坊 on a phone, opened again: drawn at once and once, its pictures the same ones; nothing behind it goes dark; the back key leaves an item for the list, then the window', { skip: !browserPath() && 'no Chrome or Edge on this machine' }, async t => {
+  const root = await world(t)
+  const { page, until } = await opened(t, root, { width: 412, height: 915 })
+  const evaluate = page.evaluate
+  await until("!document.querySelector('.workshop-dialog .ws-refresh').disabled")
+  assert.deepEqual(await evaluate("(style => [style.backgroundColor, style.backdropFilter])(getComputedStyle(document.querySelector('.workshop-dialog'), '::backdrop'))"), ['rgba(0, 0, 0, 0)', 'none'])
+  await page.click('.workshop-dialog .ws-tile')
+  await until("document.querySelector('.workshop-dialog .ws-back')")
+  assert.equal(await evaluate('window.agentTavernBack()'), true)
+  await until("document.querySelectorAll('.workshop-dialog .ws-tile').length >= 3 && !document.querySelector('.workshop-dialog .ws-back')")
+  assert.equal(await evaluate('window.agentTavernBack()'), true)
+  assert.equal(await evaluate("document.querySelector('.workshop-dialog').open"), false)
+
+  // In the same go as the click: the list is there already, not the empty window (or the page it was closed on) first.
+  const now = await evaluate(`(() => {
+    window.drawnAnew = 0
+    new MutationObserver(records => { for (const { addedNodes } of records) for (const node of addedNodes) if (node.classList?.contains('ws-body')) drawnAnew++ }).observe(document.querySelector('.workshop-dialog'), { childList: true })
+    document.querySelector('#workshop-open').click()
+    return document.querySelector('.workshop-dialog').open && Boolean(document.querySelector('.workshop-dialog .ws-body'))
+  })()`)
+  assert.equal(now, true)
+  await until("document.querySelectorAll('.workshop-dialog .ws-tile').length >= 3")
+  await until("!document.querySelector('.workshop-dialog .ws-refresh').disabled")
+  await new Promise(resolve => setTimeout(resolve, 600))
+  assert.equal(await evaluate('drawnAnew'), 1)
+  // Read again by hand: the pictures shown stay the same elements.
+  await evaluate("window.pictures = [...document.querySelectorAll('.workshop-dialog .ws-tile img')]")
+  await page.click('.workshop-dialog .ws-refresh')
+  await until("!document.querySelector('.workshop-dialog .ws-refresh').disabled && drawnAnew > 1")
+  assert.equal(await evaluate("pictures.every(one => one.isConnected)"), true)
+})
+
 test('工坊 on a computer stays as it was: 发布 on the top, the words on the buttons, no strip, no floating button (in a browser)', { skip: !browserPath() && 'no Chrome or Edge here' }, async t => {
   const root = await world(t)
   const { page, until } = await opened(t, root, { width: 1200, height: 900 })

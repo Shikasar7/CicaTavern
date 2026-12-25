@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto'
 import { inflateSync } from 'node:zlib'
 import { crcOf, listZip, zipEntries } from '../zip.mjs'
 import { verifyLatest } from '../release.mjs'
+import { tuneProblem } from './tune.mjs'
 
 export const MAX_PACKAGE = 5 * 1024 * 1024
 export const MAX_FEED = 128 * 1024
@@ -21,9 +22,15 @@ function fields(value, names, all = true) {
   requireValue((!all || keys.length === names.length) && keys.every(k => names.includes(k)), '未登记的资源或字段')
 }
 
-export function validateContent(data) {
-  fields(data, ['schema', 'layout', 'text', 'images'])
-  requireValue(data.schema === 1)
+// Schema 2 (4.0.0) is schema 1 with the parameters of tune.mjs. One without any stays schema 1.
+export function validateContent(data, platform = null) {
+  const next = data?.schema === 2
+  fields(data, ['schema', 'layout', 'text', 'images', ...(next ? ['tune'] : [])])
+  requireValue(next || data.schema === 1)
+  if (next) {
+    const problem = tuneProblem(data.tune, platform)
+    requireValue(!problem && Object.keys(data.tune).length, problem || '没有参数的小修复用旧格式')
+  }
   fields(data.layout, ['memory.story.rowGapPx'], false)
   for (const gap of Object.values(data.layout)) requireValue(Number.isInteger(gap) && gap >= 8 && gap <= 16, '剧情标注行距须为 8 至 16 的整数')
   fields(data.text, ['zh-Hans', 'zh-Hant', 'en'], false)
@@ -88,7 +95,7 @@ export function pack(content, png = null) {
   return bytes
 }
 
-export function unpack(bytes, ref) {
+export function unpack(bytes, ref, platform = null) {
   requireValue(bytes.length <= MAX_PACKAGE && bytes.length === ref.bytes && hash(bytes) === ref.sha256, '小修复文件校验失败')
   requireValue(bytes.length >= 22 && bytes.readUInt16LE(bytes.length - 12) <= 2)
   const entries = listZip(bytes)
@@ -101,6 +108,7 @@ export function unpack(bytes, ref) {
   const content = JSON.parse(manifest.toString('utf8'))
   // Byte equality also excludes duplicate names/JSON fields, symlinks, extra data and mismatched local headers.
   requireValue(pack(content, png).equals(bytes), '小修复包与清单不符')
+  validateContent(content, platform)
   return { content, png }
 }
 

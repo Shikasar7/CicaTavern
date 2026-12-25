@@ -46,7 +46,7 @@ export function taskLine(task, { size, rate = 0 }) {
   if (task.state === 'done') return task.kind === 'install' ? t`已安装` : task.kind === 'rollback' ? t`已退回` : t`已更新`
   if (!part) return t`下载中…`
   return [
-    task.kind === 'assets' && part.count ? t`${part.done} / ${part.count} 个文件` : null,
+    task.kind === 'assets' && part.count ? t`${part.done} / ${part.count} 份素材` : null,
     part.itemId !== task.itemId && part.name ? t`先下载它要用的「${part.name}」` : null,
     part.total ? `${size(part.received)} / ${size(part.total)}` : t`已下 ${size(part.received)}`,
     part.whole ? t`只下变了的，整包 ${size(part.whole)}` : null,

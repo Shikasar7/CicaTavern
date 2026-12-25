@@ -7,8 +7,8 @@ import { openPage, browserPath } from './browser-page.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { memoryView, saveMemory, dropCompaction } from '../server/chats.mjs'
-import { applyMemoryOps, historyOf } from '../server/memory-write.mjs'
-import { memoryOf, recallKey, recallEntries } from '../server/memory.mjs'
+import { applyMemoryOps, condensed, historyOf, thinSnapshots } from '../server/memory-write.mjs'
+import { bookFor, condensePlan, memoryOf, parseEntries, recallKey, recallEntries } from '../server/memory.mjs'
 import { mergeChat, partsOf, partHashes } from '../server/sync/parts.mjs'
 
 const entry = (id, text = 'before') => ({ id, title: id, text, kind: 'person', keys: [] })
@@ -41,13 +41,32 @@ test('an inherited book is copied on the tip; stale and folded writes do not mut
 test('full books preserve every old item; duplicate names never select an arbitrary person', () => {
   const c = chat()
   const snapshot = c.nodes.root.memory
-  snapshot.entries = Array.from({ length: 300 }, (_, i) => ({ ...entry(String(i)), pinned: i < 150, edited: i >= 150 }))
+  snapshot.entries = Array.from({ length: 1000 }, (_, i) => ({ ...entry(String(i)), pinned: i < 500, edited: i >= 500 }))
   assert.throws(() => change(c, { type: 'add', entry: entry('another') }), /已满/)
   const result = automatic(snapshot, [entry('another'), entry('new')])
   assert.equal(result.snapshot.skipped, 2)
   assert.deepEqual(result.snapshot.entries, snapshot.entries)
   const names = { entries: [entry('a'), { ...entry('b'), title: 'a' }] }
   assert.deepEqual(automatic(names, [entry('a', 'changed')]).snapshot.entries, names.entries)
+})
+
+test('several entries ticked are deleted as one change, undone in one go and in their old places', () => {
+  const c = chat()
+  const text = '很久以前发生的一件事，记得很细。'.repeat(9)
+  c.nodes.root.memory.entries = Array.from({ length: 600 }, (_, i) => entry('e' + i, text))
+  const before = c.nodes.root.memory.entries
+  const ids = before.filter((_, i) => i % 3 !== 1).map(e => e.id)
+  assert.throws(() => change(c, { type: 'delete', ids: ['e0', 'gone'] }), /变动/)
+  assert.throws(() => change(c, { type: 'delete', ids: [] }), /变动/)
+  change(c, { type: 'delete', ids })
+  const view = memoryView(c)
+  assert.deepEqual(view.entries.map(e => e.id), before.filter((_, i) => i % 3 === 1).map(e => e.id))
+  assert.equal(view.blocked.length, ids.length)
+  assert.deepEqual([view.history[0].count, view.history[0].action, view.history[0].available], [ids.length, 'delete', true])
+  assert.deepEqual(automatic(c.nodes.root.memory, [entry('e0')]).snapshot.entries.map(e => e.id), view.entries.map(e => e.id))
+  change(c, { type: 'undo', opId: view.history[0].opId })
+  assert.deepEqual(memoryView(c).entries.map(e => [e.id, e.text]), before.map(e => [e.id, text]))
+  assert.equal(memoryView(c).blocked.length, 0)
 })
 
 test('block persists through tidy and compaction, undo restores, undoing add does not block', () => {
@@ -169,4 +188,76 @@ test('mobile book: manual entry, filter and stale draft', { skip: !browserPath()
     await page.until("document.querySelectorAll('.memory-entry').length > 10")
     assert.ok(await page.evaluate(`[...document.querySelectorAll('#memory-form > .row.end button')].every(b => b.getBoundingClientRect().bottom <= innerHeight)`))
   } finally { await page.close() }
+})
+
+// ── 合并条目, and what a tidy merges ──
+const auto = (id, extra = {}) => ({ id, kind: 'event', title: `事${id}`, keys: [], text: `第${id}件事`, from: Number(id), to: Number(id), ...extra })
+const mergeNotes = (text, refs) => ({ ...parseEntries(`<记忆条目>\n${text}\n</记忆条目>`), refs })
+
+test('a merge takes the place of its sources only once it is in; what it may not touch stays', () => {
+  const before = { entries: [auto('1'), auto('2', { edited: true }), auto('3'), auto('4', { pinned: true }), auto('5')], turns: 5, ver: 1 }
+  const refs = before.entries.map(e => e.id)
+  const run = text => applyMemoryOps(before, [mergeNotes(text, refs)], { actor: 'tidy', locate: () => ({ from: 9, to: 9 }) })
+  const done = run('#1 [事件] 合起来 | 甲\n@合并 #1 #2 #3 #4 #99\n两件并成一件。')
+  assert.deepEqual(done.snapshot.entries.map(e => e.title), ['合起来', '事2', '事4', '事5'])
+  assert.deepEqual([done.snapshot.entries[0].from, done.snapshot.entries[0].to], [1, 3], 'the turns of its sources, not of this tidy')
+  // Undone in one go.
+  const back = applyMemoryOps(done.snapshot, [{ type: 'undo', opId: done.log.opId }], { actor: 'edit', history: [done.log] })
+  assert.deepEqual(back.snapshot.entries.map(e => e.title).sort(), ['事1', '事2', '事3', '事4', '事5'])
+  // Too long to be written, made-up numbers, or the title of the player's own: nothing goes.
+  for (const text of [`[事件] 太长\n@合并 #1 #3\n${'长'.repeat(700)}`, '[事件] 编的\n@合并 #77 #78\n没有这两条。', '[事件] 事2\n@合并 #1 #3\n占了别人的标题。']) {
+    assert.deepEqual(run(text).snapshot.entries.map(e => e.id), ['1', '2', '3', '4', '5'])
+  }
+  // A full book: a merge makes the room the new one takes.
+  const full = { entries: Array.from({ length: 1000 }, (_, i) => auto(String(i + 1))), turns: 1 }
+  const made = applyMemoryOps(full, [mergeNotes('[事件] 新的\n刚发生。\n[事件] 合起来\n@合并 #1 #2\n并了。', ['1', '2'])], { actor: 'tidy', locate: () => ({}) }).snapshot
+  assert.equal(made.entries.length, 1000)
+  assert.ok(made.entries.some(e => e.title === '新的') && !made.skipped)
+})
+
+test('condensePlan: the lots come to the number asked for; the player’s own are not in them', () => {
+  const entries = [...Array.from({ length: 230 }, (_, i) => auto(String(i + 1))), ...Array.from({ length: 70 }, (_, i) => auto(String(i + 500), { kind: 'person' })), auto('900', { pinned: true }), auto('901', { story: { muted: true } })]
+  const { lots, kept, least } = condensePlan(entries, 120)
+  assert.deepEqual([kept, least], [2, 4])
+  assert.equal(lots.reduce((sum, lot) => sum + lot.entries.length, 0), 300)
+  assert.equal(lots.reduce((sum, lot) => sum + lot.keep, 0) + kept, 120)
+  assert.ok(lots.every(lot => lot.entries.length <= 50 && new Set(lot.entries.map(e => e.kind)).size === 1))
+})
+
+test('condensed: an entry changed while the model read stays as it is now, and one added meanwhile too', () => {
+  const base = [auto('1'), auto('2'), auto('3')]
+  const done = [{ ...auto('9'), title: '合' }, auto('3')]
+  assert.equal(condensed(base, done)(structuredClone(base)), done)
+  const now = [auto('1'), auto('2', { text: '改过', edited: true }), auto('3'), auto('4')]
+  assert.deepEqual(condensed(base, done)(now).map(e => e.id), ['2', '3', '4', '9'])
+})
+
+test('bookFor: a small book as before; a big one gives a different lot of old entries by number each time', () => {
+  const small = Array.from({ length: 10 }, (_, i) => auto(String(i + 1)))
+  assert.deepEqual(bookFor(small, []).refs, [])
+  const big = Array.from({ length: 60 }, (_, i) => auto(String(i + 1)))
+  const lots = [0, 1, 2, 3].map(seed => bookFor(big, [], seed).refs)
+  assert.deepEqual([...lots[0], ...lots[1], ...lots[2]], big.map(e => e.id))
+  assert.deepEqual(lots[3], lots[0])
+  assert.match(bookFor(big, [], 0).text, /#1 \[事件\] 事1[\s\S]*#20 \[事件\] 事20/)
+  // Many people: only those these turns name are given in full.
+  const crowd = Array.from({ length: 80 }, (_, i) => auto(String(i + 1), { kind: 'person', title: `路人${i + 1}号` }))
+  assert.deepEqual(bookFor(crowd, [{ user: '找路人7号', reply: '' }]).refs, ['7'])
+})
+
+test('thinSnapshots: old automatic books go, the player’s, a branch point’s and one every fifty turns stay', () => {
+  const c = { nodes: {} }
+  const path = []
+  for (let i = 0; i <= 200; i++) {
+    const node = { id: `n${i}`, parent: i ? `n${i - 1}` : null, role: i % 2 ? 'user' : 'assistant' }
+    if (i && i % 10 === 0) node.memory = { entries: [], turns: i, by: i === 30 ? 'edit' : 'tidy' }
+    c.nodes[node.id] = node
+    path.push(node)
+  }
+  c.nodes.side = { id: 'side', parent: 'n70', role: 'user' }
+  thinSnapshots(c, path)
+  const left = path.filter(node => node.memory).map(node => node.memory.turns)
+  assert.deepEqual(left, [20, 30, 70, 110, 160, 170, 180, 190, 200].filter(n => left.includes(n)))
+  for (const turns of [30, 70, 160, 170, 180, 190, 200]) assert.ok(left.includes(turns), String(turns))
+  assert.ok(left.length < 12, String(left))
 })

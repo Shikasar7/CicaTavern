@@ -12,6 +12,7 @@
 //             upload the avatar, save it as a card and export the PNG.
 // The model works in the background; the window polls the draft while it does.
 import { t, zh } from '/i18n.js'
+import { guideMark, withFix } from '/manual-links.js'
 import { catalog, fillToolModels, loadCatalog, modelPart, watchModels } from '/model-catalog.js'
 import { addsText } from '/game-growth.js'
 import { EFFECTS, EVENT_RATES, VARIABLE_TEMPLATES, bookValue, cleanPath, cleanStatusSpec, layoutFor, planMap, rangeOf, settlePicks, templateVariables } from '/shared/status.js'
@@ -315,7 +316,7 @@ export function initForge({ jobs, api, el, toast, guard, saveDownload = null, ex
     dialog.replaceChildren(
       el('div', { class: 'forge' }, [
         el('header', { class: 'forge-head' }, [
-          el('div', { class: 'forge-titles' }, [el('h2', { text: t`创作角色卡` }), view.title]),
+          el('div', { class: 'forge-titles' }, [el('h2', {}, [t`创作角色卡`, guideMark('create')]), view.title]),
           view.steps,
           el('div', { class: 'forge-tools' }, [view.model, view.home, close]),
         ]),
@@ -404,11 +405,17 @@ export function initForge({ jobs, api, el, toast, guard, saveDownload = null, ex
     const draft = state.draft
     const list = draft && (draft.stage === 'discuss' || draft.stage === 'plan') ? draft.references ?? [] : []
     view.refs.hidden = !list.length
-    const key = JSON.stringify([draft?.id, list.map(item => [item.id, item.mode]), Boolean(draft?.job)])
+    const reading = draft?.source?.reading
+    const key = JSON.stringify([draft?.id, reading?.done, list.map(item => [item.id, item.mode]), Boolean(draft?.job)])
     if (key === state.refsShown) return
     state.refsShown = key
     if (!list.some(item => item.id === state.readingRef)) closeReading()
     view.refList.replaceChildren(...(list.length ? referenceChips(el, list, { open: toggleReading, drop: dropReference, locked: Boolean(draft.job), studied: true }) : []))
+    if (reading && list.some(item => item.id === reading.id)) {
+      const { method, read, total, done, batches } = reading
+      const text = method === 'smart' ? t`分批阅读：已整理 ${done}/${batches} 批，${read}/${total} 字` : method === 'full' ? t`全文阅读：${total} 字` : t`仅梗概和名录：${list.find(item => item.id === reading.id).chars} 字`
+      view.refList.append(el('span', { class: 'hint', text }))
+    }
     view.refStudy.replaceChildren(...list.filter(item => item.structure).map(item => studyRow(item, { locked: Boolean(draft.job), change: changeDraftMode })))
   }
 
@@ -625,14 +632,14 @@ export function initForge({ jobs, api, el, toast, guard, saveDownload = null, ex
 
   const openBookPick = guard(async () => {
     state.cardPick = null
-    state.bookPick = state.bookPick ? null : { books: (await api('/api/worldbooks')).filter(book => book.entries > 0), id: '' }
+    state.bookPick = state.bookPick ? null : { books: (await api('/api/worldbooks')).filter(book => book.entries > 0), reading: 'smart', id: '' }
     redrawHome()
   })
 
   function novelHome() {
     const novel = state.novel?.novel
     const head = el('div', { class: 'forge-novel-head' }, [
-      el('button', { type: 'button', class: 'btn ghost small', text: t`← 返回`, onclick: closeNovel }),
+      el('button', { type: 'button', class: 'btn ghost small', 'data-back': '', text: t`← 返回`, onclick: closeNovel }),
       // From 穿书: one more book for its list, not a card of its own.
       el('h3', { class: 'forge-hero', text: state.cross ? t`读一本书，加进穿书` : t`从小说开始` }),
     ])
@@ -835,7 +842,7 @@ export function initForge({ jobs, api, el, toast, guard, saveDownload = null, ex
   function crossHome() {
     const cross = state.cross
     const head = el('div', { class: 'forge-novel-head' }, [
-      el('button', { type: 'button', class: 'btn ghost small', text: t`← 返回`, onclick: closeCross }),
+      el('button', { type: 'button', class: 'btn ghost small', 'data-back': '', text: t`← 返回`, onclick: closeCross }),
       el('h3', { class: 'forge-hero', text: t`穿书` }),
     ])
     const summary = cross.summary
@@ -891,16 +898,42 @@ export function initForge({ jobs, api, el, toast, guard, saveDownload = null, ex
     ])
   }
 
+  /** What the way picked to read this worldbook comes to, before anything is sent. */
+  const readingWords = pick => {
+    const cost = pick.costs?.[pick.id]
+    if (pick.reading === 'summary') return t`只带梗概和名字清单，最省。写卡时仍会补读相关条目。`
+    if (!cost) return pick.reading === 'full' ? t`每一轮都带上全文，最多 6 万字。` : t`放得下就每一轮都带全文，放不下就先分批读一遍、整理成笔记。`
+    if (!cost.batches) return t`这本约 ${cost.chars} 字，放得下：每一轮都带上全文。`
+    return pick.reading === 'full' ? t`这本约 ${cost.chars} 字，全文放不下，请选智能阅读。` : t`这本约 ${cost.chars} 字：开聊前先多调用 ${cost.batches} 次模型，把它读一遍、整理成笔记。`
+  }
+
   function homeView() {
     if (state.novelOpen) return novelHome()
     if (state.cross) return crossHome()
     const pick = state.bookPick
+    const readingHint = pick ? el('span', { class: 'hint', 'aria-live': 'polite', text: readingWords(pick) }) : null
     const bookRow = pick ? el('div', { class: 'forge-attach-row' }, pick.books.length ? [
-      el('select', { 'aria-label': t`选一本世界书`, onchange: event => (pick.id = event.target.value) }, [
+      el('select', { 'aria-label': t`选一本世界书`, onchange: guard(async event => {
+        const id = (pick.id = event.target.value)
+        readingHint.textContent = readingWords(pick)
+        if (!id || pick.costs?.[id]) return
+        const cost = await api(`/api/worldbooks/${id}/reading`)
+        pick.costs = { ...pick.costs, [id]: cost }
+        readingHint.textContent = readingWords(pick)
+      }) }, [
         el('option', { value: '', text: t`选一本世界书…` }),
         ...pick.books.map(book => el('option', { value: book.id, text: t`${book.name}（${book.entries} 条）`, selected: pick.id === book.id })),
       ]),
-      el('button', { type: 'button', class: 'btn small', text: t`照这本世界书开始聊`, onclick: () => (pick.id ? startFrom({ bookId: pick.id }) : toast(t`先选一本世界书`)) }),
+      el('select', { 'aria-label': t`世界书阅读方式`, onchange: event => {
+        pick.reading = event.target.value
+        readingHint.textContent = readingWords(pick)
+      } }, [
+        el('option', { value: 'smart', text: t`智能阅读`, selected: pick.reading === 'smart' }),
+        el('option', { value: 'full', text: t`全文阅读`, selected: pick.reading === 'full' }),
+        el('option', { value: 'summary', text: t`仅梗概和名录`, selected: pick.reading === 'summary' }),
+      ]),
+      readingHint,
+      el('button', { type: 'button', class: 'btn small', text: t`照这本世界书开始聊`, onclick: () => (pick.id ? startFrom({ bookId: pick.id, reading: pick.reading }) : toast(t`先选一本世界书`)) }),
     ] : [el('span', { class: 'hint', text: t`应用里还没有世界书。可以先在「世界书 → 从小说抽取」里做一本，或者导入一本。` })]) : null
     const base = state.cardPick
     const cardRow = base ? el('div', { class: 'forge-attach-row' }, base.cards.length ? [
@@ -1085,7 +1118,7 @@ export function initForge({ jobs, api, el, toast, guard, saveDownload = null, ex
 
   function errorBlock(error) {
     return el('div', { class: 'forge-error' }, [
-      el('p', { text: error.message }),
+      withFix(el('p', { text: error.message }), error.message),
       el('div', { class: 'row' }, [el('button', { type: 'button', class: 'btn small', text: t`重试`, onclick: () => retry() })]),
       modelPart(() => otherModel(error)),
     ])
@@ -2412,7 +2445,7 @@ export function initForge({ jobs, api, el, toast, guard, saveDownload = null, ex
       overall,
       el('p', { class: 'forge-lead', text: running ? t`按方案一步步写：先写世界和角色，后面的参照前面的保持一致；最后检查一遍套话和前后矛盾。可以关掉窗口，回来再看。` : t`已经写好的部分都留着，从停下的地方接着写。` }),
       el('ol', { class: 'write-steps' }, steps),
-      draft.error ? el('div', { class: 'forge-error' }, [el('p', { text: draft.error.message }), running ? null : modelPart(() => otherModel(draft.error))]) : null,
+      draft.error ? el('div', { class: 'forge-error' }, [withFix(el('p', { text: draft.error.message }), draft.error.message), running ? null : modelPart(() => otherModel(draft.error))]) : null,
       el('div', { class: 'row' }, [
         running ? el('button', { type: 'button', class: 'btn', text: t`停下`, onclick: () => stopJob() }) : el('button', { type: 'button', class: 'btn primary', text: t`接着写`, onclick: () => startWrite() }),
       ]),

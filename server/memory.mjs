@@ -27,8 +27,10 @@ const KIND_WORDS = [
   [/^(约定与伏笔|约定和伏笔|约定|伏笔|承诺|悬念|线索)$/, 'promise'],
 ]
 const REMOVE_WORD = /^(删除|删去|移除|作废)$/
+// A line under an entry's title: it takes the place of the numbered entries the request showed (bookFor, condenseRequest).
+const MERGE_LINE = /^[-*•]?\s*[@＠]\s*合并\s*[:：]?\s*((?:[#＃]?\s*\d+[\s,，、;；和]*)+)$/
 
-// A book of this many entries at most (a few hundred is tens of KB on each snapshot).
+// A book of this many entries at most (a thousand is about a MB on each snapshot: memory-write.mjs thinSnapshots).
 export { MAX_ENTRIES }
 const TITLE_MAX = 40
 const TEXT_MAX = 600
@@ -67,7 +69,7 @@ export function cleanEntry(raw, { keepId = true, archive = false } = {}) {
 }
 
 // One entry's first line: [类别] 标题 | 关键词, tolerant of the brackets, list marks and bold a model adds.
-const HEADER = /^(?:[-*>•]\s*)?\**\s*[[【［]\s*([^\]】］]{1,8}?)\s*[\]】］]\s*\**\s*(.*)$/
+const HEADER = /^(?:[-*>•]\s*)?\**\s*(?:#\d+\s*)?[[【［]\s*([^\]】］]{1,8}?)\s*[\]】］]\s*\**\s*(.*)$/
 
 /**
  * The entries a reply wrote in its <记忆条目> block (the last one), one per [类别] line with its
@@ -86,11 +88,17 @@ export function parseEntries(reply) {
   let current = null
   const finish = () => {
     if (current?.title && current.lines.length) {
-      const { kind, title, keys, lines } = current
-      const parsed = parseStoryLine(lines[0])
-      const story = parsed ?? (hasUnparsedAudience(lines[0]) ? { knownBy: [] } : undefined)
+      const { kind, title, keys } = current
+      const merges = []
+      const lines = current.lines.filter(line => {
+        const found = MERGE_LINE.exec(line)
+        if (found) merges.push(...found[1].match(/\d+/g).map(Number))
+        return !found
+      })
+      const parsed = lines.length ? parseStoryLine(lines[0]) : null
+      const story = parsed ?? (lines.length && hasUnparsedAudience(lines[0]) ? { knownBy: [] } : undefined)
       if (parsed) lines.shift()
-      if (lines.length) entries.push({ kind, title, keys, text: lines.join('\n'), ...(story ? { story } : {}) })
+      if (lines.length) entries.push({ kind, title, keys, text: lines.join('\n'), ...(story ? { story } : {}), ...(merges.length ? { merges } : {}) })
     }
     current = null
   }
@@ -119,6 +127,9 @@ export function parseEntries(reply) {
  * The book after a model's notes: an entry under a title already there takes its place (same id,
  * pinned kept), a new title is added, a removed one goes. Entries the player wrote or changed
  * (`edited`) stay as they are. `locate` gives each changed entry its source turns.
+ *
+ * An entry with `merges` takes the place of the ones it numbers in `notes.refs` (the ids the request showed in full):
+ * they go only once it is in, so a merge that cannot be written loses nothing.
  */
 export function mergeEntries(entries, notes, { locate = () => ({}), blocked = [], stats = {} } = {}) {
   if (!notes) return entries
@@ -126,7 +137,10 @@ export function mergeEntries(entries, notes, { locate = () => ({}), blocked = []
   const protectedEntry = entry => !storyVisible(entry.story) || entry.edited || entry.pinned || entry.source === 'plugin'
   const unique = key => entries.filter(e => titleKey(e.title) === key).length === 1
   const book = entries.filter(entry => protectedEntry(entry) || !gone.has(titleKey(entry.title)) || !unique(titleKey(entry.title)))
-  for (const note of notes.entries ?? []) {
+  const refs = notes.refs ?? []
+  const shown = new Set(refs)
+  // Merges first: the room they make is there for the new ones.
+  for (const note of [...(notes.entries ?? [])].sort((a, b) => Number(Boolean(b.merges)) - Number(Boolean(a.merges)))) {
     const fresh = cleanEntry({ ...note, from: undefined, to: undefined }, { keepId: false })
     if (!fresh) continue
     const key = titleKey(fresh.title)
@@ -134,7 +148,12 @@ export function mergeEntries(entries, notes, { locate = () => ({}), blocked = []
     if (blocked.some(e => titleKey(e.title) === key) || matches.length > 1 ||
         matches.some(e => e.edited || e.source === 'plugin' || e.kind !== fresh.kind)) continue
     const at = book.indexOf(matches[0])
-    if (at < 0 && book.length >= MAX_ENTRIES) {
+    const sources = new Set((note.merges ?? []).map(number => refs[number - 1]).filter(Boolean))
+    const merging = book.filter(e => sources.has(e.id) && !protectedEntry(e))
+    // Nothing left of what it was made from (a number made up, an entry changed meanwhile), or its title is another
+    // entry's whose text the model has not seen: not written, and nothing goes.
+    if (note.merges && (merging.length < 1 || (at >= 0 && (!shown.has(book[at].id) || book[at].pinned)))) continue
+    if (at < 0 && !merging.length && book.length >= MAX_ENTRIES) {
       stats.skipped = (stats.skipped ?? 0) + 1
       continue
     }
@@ -142,7 +161,9 @@ export function mergeEntries(entries, notes, { locate = () => ({}), blocked = []
     const story = mergeModelStory(book[at]?.story, fresh.story)
     if (story) merged.story = story
     else delete merged.story
-    const found = locate(merged)
+    const spans = merging.length ? [...merging, ...(at >= 0 ? [book[at]] : [])].filter(e => e.from !== undefined) : []
+    const found = !merging.length ? locate(merged)
+      : spans.length ? { from: Math.min(...spans.map(e => e.from)), to: Math.max(...spans.map(e => e.to ?? e.from)) } : {}
     if (found.from !== undefined) Object.assign(merged, { from: found.from, to: found.to })
     // Include the revision metadata that the host will stamp, not just plain text.
     const stamped = stampMemory({ ...merged, source: 'compaction' }, [book[at]], fresh.id, new Date().toISOString())
@@ -150,9 +171,12 @@ export function mergeEntries(entries, notes, { locate = () => ({}), blocked = []
       stats.shortened = true
       continue
     }
-    if (at >= 0 && JSON.stringify(merged) === JSON.stringify(book[at])) continue
-    if (at >= 0) book[at] = merged
-    else book.push(merged)
+    if (at >= 0 && !merging.length && JSON.stringify(merged) === JSON.stringify(book[at])) continue
+    const target = at >= 0 ? book[at].id : null
+    // A merged one stands where the first of its sources stood.
+    const place = at >= 0 ? at : merging.length ? book.indexOf(merging[0]) : book.length
+    book.splice(place, at >= 0 ? 1 : 0, merged)
+    for (const source of merging) if (source.id !== target) book.splice(book.indexOf(source), 1)
   }
   return book
 }
@@ -237,6 +261,8 @@ ${STORY_HINT}`
 
 /** The existing book for the model: titles, with the people's entries in full (they are rewritten as they change). */
 function existingNote(entries) {
+  // Made for this tidy already (bookFor).
+  if (!Array.isArray(entries)) return entries.text
   entries = entries.filter(entry => storyVisible(entry.story))
   if (!entries.length) return '记忆簿现在是空的。'
   const people = entries.filter(entry => entry.kind === 'person')
@@ -248,6 +274,120 @@ function existingNote(entries) {
   ]
     .filter(Boolean)
     .join('\n')
+}
+
+// Entries a tidy may merge away: what the model may read, and neither the player's own nor a plugin's.
+const mergeable = entry => storyVisible(entry.story) && !entry.edited && !entry.pinned && entry.source !== 'plugin'
+const numbered = (entry, number) => `#${number} [${KIND_LABELS[entry.kind]}] ${entry.title} | ${(entry.keys ?? []).join(', ')}\n${storyLabel(entry.story)}${entry.text}`
+
+// From this many entries on, a tidy also looks at this many of the old ones, a different lot each time.
+const REVIEW_FROM = 40
+const REVIEW_EACH = 20
+// More people than this: only those these turns name are given in full (the rest by title), the request stays short.
+const PEOPLE_FULL = 40
+
+/**
+ * The book for one 边玩边整理 of `turns`: as existingNote gives it, and from REVIEW_FROM entries on, a few old ones in
+ * full and by number, to be merged where they are over or say the same. → { text, refs } (refs: the ids by number).
+ */
+export function bookFor(entries, turns, seed = 0) {
+  const visible = entries.filter(entry => storyVisible(entry.story))
+  if (visible.length < REVIEW_FROM) return { text: existingNote(entries), refs: [] }
+  const story = turns.map(item => `${item.user}\n${item.reply}`).join('\n').toLowerCase()
+  const named = entry => keysOf(entry).some(key => story.includes(key))
+  const people = visible.filter(entry => entry.kind === 'person')
+  const full = people.length > PEOPLE_FULL ? people.filter(named).slice(0, PEOPLE_FULL) : people
+  const old = visible.filter(entry => entry.kind !== 'person' && mergeable(entry)).sort((a, b) => (a.from ?? 0) - (b.from ?? 0))
+  const lots = Math.ceil(old.length / REVIEW_EACH)
+  const lot = lots ? seed % lots : 0
+  const review = old.slice(lot * REVIEW_EACH, (lot + 1) * REVIEW_EACH)
+  const shown = [...full, ...review]
+  const inFull = new Set(shown)
+  const others = visible.filter(entry => !inFull.has(entry))
+  const text = [
+    '记忆簿里已经有这些条目（同一件事沿用原标题，写出来就整条替换；没有变化的不用再写；已经不成立的写一行「[删除] 标题」）：',
+    ...full.map((entry, index) => numbered(entry, index + 1)),
+    others.length ? `其他条目的标题：${others.map(entry => `${storyLabel(entry.story)}[${KIND_LABELS[entry.kind]}] ${entry.title}`).join('；')}` : '',
+    review.length ? `下面是一些较早的条目，顺便看看有没有该合并的：说的是同一件事的、一件事分成好几条的、已经了结或被后来的事取代的，合并成一条。各自独立、以后还可能单独提到的不要动，没有该合并的就不管。\n${MERGE_HOW}` : '',
+    ...review.map((entry, index) => numbered(entry, full.length + index + 1)),
+  ]
+  return { text: text.filter(Boolean).join('\n'), refs: shown.map(entry => entry.id) }
+}
+
+const MERGE_HOW = `合并的写法：写一条新条目，标题下一行写「@合并 #编号 #编号」，列出被它代替的条目，再下一行起写正文。例如：
+[事件] 渡口风波 | 渡口, 船夫, 失窃
+@合并 #3 #5
+船夫的船被偷，三天后在下游找到，偷船的是他侄子。
+被代替的条目会自动去掉，不用再写「[删除]」。正文要留住还有用的事实：结果、原话、约定、物品现在在谁手里。`
+
+/** 合并条目: this many entries at most are read in one call, and none of them is cut from its kind and its time. */
+export const CONDENSE_EACH = 50
+
+/**
+ * How a book of `entries` comes to `target`: the ones that can be merged in lots of CONDENSE_EACH (by kind, then in
+ * story order), each with how many are to be left of it. → { lots: [{ entries, keep }], kept, least }: `kept` the ones
+ * no merge may touch, `least` the smallest number that can be asked for.
+ */
+export function condensePlan(entries, target) {
+  const free = entries.filter(mergeable)
+  const kept = entries.length - free.length
+  const least = kept + Math.min(free.length, KINDS.filter(kind => free.some(entry => entry.kind === kind)).length)
+  const lots = []
+  for (const kind of KINDS) {
+    const own = free.filter(entry => entry.kind === kind).sort((a, b) => (a.from ?? 0) - (b.from ?? 0))
+    const count = Math.ceil(own.length / CONDENSE_EACH)
+    for (let i = 0; i < count; i++) lots.push({ entries: own.slice(Math.round((i * own.length) / count), Math.round(((i + 1) * own.length) / count)) })
+  }
+  const share = free.length ? Math.max(0, target - kept) / free.length : 1
+  for (const lot of lots) lot.keep = Math.min(lot.entries.length, Math.max(1, Math.floor(lot.entries.length * share)))
+  // Rounded down each: what is left over goes to the lots that lose the most.
+  let spare = target - kept - lots.reduce((sum, lot) => sum + lot.keep, 0)
+  for (const lot of [...lots].sort((a, b) => (b.entries.length - b.keep) - (a.entries.length - a.keep))) {
+    if (spare <= 0) break
+    if (lot.keep < lot.entries.length) { lot.keep++; spare-- }
+  }
+  return { lots: lots.filter(lot => lot.keep < lot.entries.length), kept, least }
+}
+
+/** The merges a reply wrote for a lot, up to how few it is to come to: a model that merges on and on is not followed. */
+export function mergesWithin(notes, lot) {
+  let left = lot.entries.length
+  const gone = new Set()
+  return notes.filter(note => {
+    const sources = [...new Set(note.merges ?? [])].filter(number => number >= 1 && number <= lot.entries.length && !gone.has(number))
+    if (sources.length < 2 || left <= lot.keep || left - sources.length + 1 < Math.floor(lot.keep * 0.8)) return false
+    left -= sources.length - 1
+    for (const number of sources) gone.add(number)
+    return true
+  })
+}
+
+/** 合并条目, one lot of it: { system, user }. The numbers are the lot's own, from 1. */
+export function condenseRequest(names, entries, keep) {
+  return {
+    system: replaceMacros('你在帮一部长篇互动小说精简「记忆簿」：把相关的旧条目合并起来，条目变少，事实尽量不丢。只整理，不续写，不评论，不添加条目里没有的事。', names),
+    user: replaceMacros(
+      `下面是记忆簿里的 ${entries.length} 条，合并之后大约留 ${keep} 条。
+
+${entries.map((entry, index) => numbered(entry, index + 1)).join('\n')}
+
+怎么合并：
+- 先并说同一件事的、前后相连的、已经了结或被后来的事取代的；还不够，再把同一段剧情、同一个地方的小事并成一条。
+- 不同的主要人物不要并成一条；很少出现的路人可以并成「某地的几个人」这样一条。
+- 还没了结的约定和伏笔、角色现在的状态和关系，尽量原样留着。
+- 标题要能看出合并后说的是什么；关键词收全各条里的人名、别名、地名和物品名，最多 12 个。
+- 正文不超过 400 字。
+- 只写合并出来的新条目。没有列进「@合并」的条目会原样保留，不用再写一遍。
+
+${MERGE_HOW}
+
+类别只用这四种：人物、事件、物品与地点、约定与伏笔。
+${STORY_HINT}
+
+${PLACED}`,
+      names,
+    ),
+  }
 }
 
 // Where the entries go, said in the format when a preset's asks take the place of the words that said it (plans/57).

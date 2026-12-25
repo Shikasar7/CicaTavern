@@ -14,7 +14,8 @@ const CARD_PARTS = {
 const ROOT_PARTS = {
   presets: 'presets', 'preset-scripts': 'presets', worldbooks: 'books', logs: 'logs', forge: 'forge',
   'prompt-library': 'prompts', 'prompt-library.json': 'prompts', 'plot-drafts': 'forge', guides: 'forge',
-  workspace: 'workspace', 'comfy-workflows': 'settings', 'backup-upload': 'backups', update: 'update', 'usage.jsonl': 'logs',
+  workspace: 'workspace', 'comfy-workflows': 'settings', 'backup-upload': 'backups', changes: 'bin', update: 'update', 'usage.jsonl': 'logs',
+  extensions: 'extensions', 'extension-data': 'extensions', 'extensions.json': 'extensions', 'extensions-devices.json': 'extensions', 'extension-snapshots': 'extensions',
 }
 
 /** Bytes under `target` (a file, or a folder and all it holds). Links are not followed: what they point at is elsewhere. */
@@ -79,7 +80,7 @@ export function createStorage(store, { summarize, measure = cardOwnBytes, now = 
   async function count() {
     const { root } = store.dirs
     const heads = await store.chatHeads('', summarize).catch(() => [])
-    const known = new Map((await store.listCards().catch(() => [])).map(card => [card.id, card]))
+    const known = new Map((await store.listCardNames().catch(() => [])).map(card => [card.id, card]))
     const cards = new Map()
     const cardOf = id => {
       if (!cards.has(id)) {

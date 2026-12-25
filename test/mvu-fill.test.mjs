@@ -9,8 +9,8 @@ import path from 'node:path'
 import { normalizeCard } from '../server/cards.mjs'
 import { activePath, createChat, mountChange } from '../server/chats.mjs'
 import { createEngine } from '../server/engine.mjs'
-import { extractUpdate, usesMvu } from '../server/mvu.mjs'
-import { everyTurnReminder } from '../server/prompt.mjs'
+import { extractUpdate, hasUpdateBlock, usesMvu } from '../server/mvu.mjs'
+import { buildChatPrompt, everyTurnReminder } from '../server/prompt.mjs'
 import { normalizeProvider } from '../server/providers.mjs'
 import { createStore } from '../server/store.mjs'
 import { normalizeBook } from '../server/worldbook.mjs'
@@ -43,6 +43,22 @@ test('MVU cards are told apart; an answer’s update block is found', () => {
   assert.equal(extractUpdate(`好的。\n${UPDATE}\n`), UPDATE)
   assert.equal(extractUpdate('<JSONPatch>[]</JSONPatch>'), '<UpdateVariable>\n<JSONPatch>[]</JSONPatch>\n</UpdateVariable>')
   assert.equal(extractUpdate('没有'), '')
+  // <update> is read as one (vars.js UPDATE_BLOCK), so it is not asked for again.
+  assert.equal(extractUpdate('<update>_.set("好感", 1, 2);</update>'), '<update>_.set("好感", 1, 2);</update>')
+  assert.deepEqual(['a<UpdateVariable>', '<update>_.set(', '<updates>', '更新', null].map(hasUpdateBlock), [true, true, false, false, false])
+})
+
+test('rules kept in the lore are to be followed: no prompt calls lore reference only, and the block is asked for wherever its rules sit', () => {
+  const card = normalizeCard({ spec: 'chara_card_v2', data: { name: '阿岚', description: '守塔人。', first_mes: '灯亮着。' } })
+  const imported = { id: 'p', name: '导入的', postMode: 'latest', prompts: [{ identifier: 'main', name: '主提示', role: 'system', content: '写小说。', enabled: true }] }
+  const rule = depth => [{ id: 'b', entries: [entry(0, '[mvu_update]变量输出格式', '正文后输出 <UpdateVariable>。', { depth })] }]
+  for (const preset of [null, imported]) for (const depth of [0, 4]) {
+    const { systemPrompt } = buildChatPrompt({ card, persona: {}, settings: {}, books: rule(depth), hasState: true, preset })
+    assert.doesNotMatch(systemPrompt, /只供参考/)
+    assert.match(systemPrompt, /<世界书>、<动态设定>、<角色备注>[^\n]*变量怎么更新）每轮都必须照做/)
+    assert.match(everyTurnReminder(systemPrompt, rule(depth), { mvu: true }), /^本轮回复.*结尾完整闭合的 <UpdateVariable> 变量更新块/)
+  }
+  assert.equal(everyTurnReminder('写小说。', rule(0), {}), '', 'a card with no variables gets none')
 })
 
 test('a card’s own options become choices; a story ending stays a story', () => {

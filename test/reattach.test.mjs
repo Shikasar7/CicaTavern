@@ -78,12 +78,14 @@ test('使用空间: a deleted card shows by name with its chats, the same-named 
     await page.evaluate('new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done(true))))')
     const button = text => `[...document.querySelectorAll('button, [role=menuitem]')].find(one => one.textContent.trim().startsWith('${text}'))`
     await page.evaluate(`window.asked = []; window.confirm = text => { window.asked.push(text); return true }`)
-    // Deleted from its ⋯ menu: the question says what goes, where the chats are then, and 归档 instead.
+    // Deleted from its ⋯ menu: nothing is asked; what is said tells of its chats and where it is brought back.
     await page.clickWhen(`[...document.querySelectorAll('#card-list li')].find(one => one.textContent.includes('白芷'))?.querySelector('.item-more')`)
     await page.clickWhen(button('删除角色卡'))
     await page.until(`!document.querySelector('#card-list').textContent.includes('白芷')`)
-    const [said] = await page.evaluate(`window.asked.splice(0)`)
-    for (const part of ['删除角色卡「白芷」？', '不能撤销', '使用空间', '归档']) assert.ok(said.includes(part), part)
+    await page.until(`document.querySelector('.toast:not([hidden])')?.textContent.includes('已删除「白芷」')`)
+    const said = await page.evaluate(`document.querySelector('.toast').textContent`)
+    for (const part of ['对话先收起来', '改动和回收站', '撤销']) assert.ok(said.includes(part), part)
+    assert.deepEqual(await page.evaluate(`window.asked`), [])
     const again = cardNamed('白芷')
     await store.saveCard(again)
     await page.click('#open-settings')

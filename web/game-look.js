@@ -371,6 +371,20 @@ export async function fitFigure(node, url) {
   node.style.setProperty('--face-side', String(place.face.side))
 }
 
+/**
+ * A picture in a small square frame (its box positioned, what is past it hidden) shows its head and no more: a whole
+ * upper body that small says nothing of the face. Until the head is found, and where none is, it stays as its style has it.
+ */
+export async function showHead(image, url = image.src) {
+  const place = await headIn(url)
+  if (!place) return
+  const tall = place.size * place.ratio
+  Object.assign(image.style, {
+    position: 'absolute', width: `${place.size}%`, height: `${tall}%`, maxWidth: 'none', objectFit: 'fill',
+    left: `${(place.x / 100) * (100 - place.size)}%`, top: `${(place.y / 100) * (100 - tall)}%`,
+  })
+}
+
 /** Where the head is in a picture, for a frame to show it: { size, x, y } in percent, or null. Worked out once per picture. */
 export function headIn(url) {
   if (!heads.has(url)) {

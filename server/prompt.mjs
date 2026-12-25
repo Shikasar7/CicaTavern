@@ -16,12 +16,12 @@
 import { constantEntries, deepConstantEntries, entryText, entryTitle, inPrefix, keywordEntries, lateEntries, preloadEntries, templateInitialVariables } from './worldbook.mjs'
 import { renderTemplate, stripTemplates, templateSession } from './template.mjs'
 import { renderPresetPrefix } from './presets.mjs'
-import { basicRules, narratorText } from './basic.mjs'
+import { LORE_NOTE, basicRules, narratorText } from './basic.mjs'
 import { hasVariableMacros, objectVariables, replaceVariableMacros, writeVariableMacros } from '../web/shared/vars.js'
 import { PLACEMENT, worldScripts } from '../web/shared/regex.js'
 import { applyScripts } from './regex-guard.mjs'
 import { usesMvu } from './mvu.mjs'
-import { EFFECT_WORDS, FACE_WORDS, dialogueFormatText } from '../web/shared/stage.js'
+import { EFFECT_WORDS, FACE_WORDS, dialogueFormatText, ownMoodsText } from '../web/shared/stage.js'
 import { cgFormat } from '../web/shared/vn.js'
 import { risuBlocks } from '../web/shared/risu.js'
 import { MACRO_CONTEXT, readOnlyMacros } from './macros.mjs'
@@ -237,7 +237,8 @@ export function buildSystemPrompt({ card, persona, style = '', settings, books, 
           '- 只写故事正文，不写解释、点评、选项菜单或任何元信息。',
           `- 不替玩家决定「${names.user}」的想法、台词和行动；可以写出他的行动带来的直接结果。`,
           '- 每条玩家消息里，<玩家输入> 是玩家本轮想做的事或希望看到的发展。用你自己的叙述把它演出来，不要照抄原句，然后顺着情节自然推进。',
-          '- <世界书> 和 <动态设定> 是和当前情节相关的设定资料，<当前状态> 是游戏状态的最新值，<角色备注> 是作者给本轮的提醒，<本轮提醒> 指向系统提示里每轮都要执行的规则。它们不要原样复述。',
+          LORE_NOTE,
+          '- <当前状态> 是游戏状态的最新值，<本轮提醒> 指向系统提示里每轮都要执行的规则。它们不要原样复述。',
           '- 角色按各自的人设行动和说话，可以有自己的意志，不必顺着玩家。',
           '- 篇幅随情节而定；不要重复前文已经写过的内容。',
           `- 使用${settings.language || '简体中文'}写作。`,
@@ -291,12 +292,13 @@ function rulesReminder(systemPrompt, books, { presetRules = false, mvu = false, 
   const late = lateEntries(books, { atDepth })
   const titles = late.map(entry => `【${entryTitle(entry)}】`)
   const hasSection = systemPrompt.includes(`## ${EVERY_TURN}`)
-  if (!titles.length && !hasSection) return ''
   // SillyTavern sends a preset's post-history prompts right before the reply; here they sit in
   // the prefix, a long history away, and the blocks they ask for after the story get dropped.
   const preset = presetRules && hasSection ? '预设规定的输出格式和顺序（正文之后要求附加的内容块一个都不能省）' : ''
   // An MVU card's update block is what a long chat drops first: named outright.
   const update = mvu ? `结尾完整闭合的 <UpdateVariable> 变量更新块（照卡里的变量规则写，不能省${choices ? '，写完选项也要接着写' : ''}）` : ''
+  // Rules in no section of the prefix (among its lore, or sent at their depth): the block is still asked for.
+  if (!titles.length && !hasSection) return update ? `本轮回复要写${update}。` : ''
   // The built-in presets' choices: older replies in the history went without them (basic.mjs), and the model followed those.
   const options = choices && hasSection ? '结尾 <choices>…</choices> 里的四个行动选项（之前的回复里没有也照写）' : ''
   // The blocks the rules ask for in the reply, from the @深度 entries sent each turn too (deepConstantEntries).
@@ -365,7 +367,8 @@ export function buildChatPrompt({ card, persona, style = '', settings, books, ha
     '## 本应用的消息格式',
     `玩家扮演「${names.user}」。每条玩家消息由标签块组成：`,
     '- <玩家输入> 是玩家本轮的行动、对白或希望看到的发展。',
-    '- <世界书>、<动态设定>、<当前状态>、<角色备注> 是与当前情节相关的设定资料，只供参考，不要原样复述。',
+    LORE_NOTE,
+    '- <当前状态> 是游戏状态的最新值，不要原样复述。',
     '- <预设指令> 是本轮要遵守的写作指令；<回复要求> 是本轮的篇幅要求；<本轮提醒> 指向系统提示里每轮都要执行的规则。',
     `- 使用${settings.language || '简体中文'}写作。`,
   ].join('\n')
@@ -392,8 +395,9 @@ export { cgFormat }
  * and how they look, and effects on lines of their own (web/shared/vn.js reads
  * them). In the turn's message, never in the prefix: switching it costs no cache. The words are web/shared/stage.js
  * dialogueFormatText's, which the SillyTavern build uses too.
+ * @param moods - 自己加的表情和动作 (plans/85) with a picture in what each one wears now: { 名字: [words] }.
  */
-export const dialogueFormat = () => dialogueFormatText()
+export const dialogueFormat = ({ moods = {} } = {}) => dialogueFormatText({ moods })
 
 // 群聊显示 (plans/27): the names a group chat's marks are asked to use, at most this many.
 const GROUP_NAMES = 24
@@ -406,14 +410,16 @@ const GROUP_NAMES = 24
  * @param names - the cast's names as the marks should write them (the roster's, not the player's).
  * @param effects - also ask for 【效果|…】 (the visual novel's format is on).
  * @param stickers - 表情包 (server/stickers.mjs sendableStickers): { 名字: [moods with a picture] }; none, no word of them.
+ * @param moods - 自己加的表情和动作, as for dialogueFormat; none, no word of them.
  */
-export function groupFormat({ names = [], effects = false, stickers = {} } = {}) {
+export function groupFormat({ names = [], effects = false, stickers = {}, moods = {} } = {}) {
   const sendable = Object.entries(stickers ?? {}).filter(([, moods]) => moods?.length)
   const faces = Object.values(FACE_WORDS).join('、')
   const listed = names.filter(Boolean).slice(0, GROUP_NAMES)
   return [
     '<群聊格式>',
     `本轮的对白按群聊排版写：叙述、动作和神态照常写成段落；人物说的每一句话单独起一行，开头标上说话人和表情，写成【名字|表情】「台词」，例如【名字|微笑】「……」。同一个人接着说的下一句也单独一行、照样标上。不要把台词夹在叙述的句子中间。表情从 ${faces} 中选一个。`,
+    ownMoodsText(moods),
     listed.length ? `名字照这份名单写：${listed.join('、')}；名单外的人物用故事里的称呼。` : '',
     effects ? `需要画面效果时，在那一句前面单独一行写【效果|震屏】，可选 ${Object.values(EFFECT_WORDS).map(words => words[0]).join('、')}；只在冲击、雷电、受惊、害怕这类时候用，不要每段都加。` : '',
     sendable.length ? `人物想发表情包时，在台词后面单独一行写【表情包|名字|情绪】，情绪照抄下面这个人有的。表情包是点缀，情绪到了再发，一轮最多一两张，不是每个人都要发。能发的表情包：${sendable.map(([name, moods]) => `${name}：${moods.join('、')}`).join('；')}。` : '',
@@ -445,7 +451,8 @@ export function webSearchNote() {
  * @param reminder - one line pointing at the prefix's every-turn rules.
  * @param marks - ask for the 视觉小说格式 (dialogueFormat): true; 'cg', only the card's CG (cgFormat).
  * @param cgs - with marks: the card's CG groups to offer (card-cgs.mjs cgList).
- * @param group - 群聊显示: { names } for groupFormat, or null (off).
+ * @param group - 群聊显示: { names, stickers } for groupFormat, or null (off).
+ * @param moods - with either format: 自己加的表情和动作 it offers, { 名字: [words] } (engine.mjs moodsTold).
  * @param game - what the turn says of the 游戏规则 (game.mjs gamePrompt).
  */
 /** The opening as the first turn's message carries it. */
@@ -520,7 +527,7 @@ export function placeDeep(messages, deep) {
   return { messages: out, moved }
 }
 
-export function buildTurnPrompt({ names, opening, recap = '', entries = [], nearEntries = [], deep = [], memory = '', dynamic = [], characterNote = '', stateText, input, replyLength = 0, replyRange = '', replyTokens = 0, presetText = '', plot = '', guide = '', wear = '', reminder = '', marks = false, group = null, cgs = [], game = '', sim = '', injected = { before: [], after: [] } }) {
+export function buildTurnPrompt({ names, opening, recap = '', entries = [], nearEntries = [], deep = [], memory = '', dynamic = [], characterNote = '', stateText, input, replyLength = 0, replyRange = '', replyTokens = 0, presetText = '', plot = '', guide = '', wear = '', reminder = '', marks = false, group = null, moods = {}, cgs = [], game = '', sim = '', injected = { before: [], after: [] } }) {
   const parts = [...deepBlocks(deep)]
   const block = (tag, items) => {
     const body = items.filter(item => item.text).map(item => titled(item.title, item.text)).join('\n\n')
@@ -554,8 +561,8 @@ export function buildTurnPrompt({ names, opening, recap = '', entries = [], near
   if (guide) parts.push(guide)
   // 衣柜 (wear.mjs): who wears what, taken out of the older messages the same way.
   if (wear) parts.push(wear)
-  if (group) parts.push(groupFormat({ names: group.names, stickers: group.stickers, effects: marks === true }))
-  else if (marks === true) parts.push(dialogueFormat())
+  if (group) parts.push(groupFormat({ names: group.names, stickers: group.stickers, effects: marks === true, moods }))
+  else if (marks === true) parts.push(dialogueFormat({ moods }))
   if (marks && cgs.length) parts.push(cgFormat(cgs))
   if (game) parts.push(game)
   if (sim) parts.push(sim)

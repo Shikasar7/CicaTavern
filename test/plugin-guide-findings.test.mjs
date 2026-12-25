@@ -34,7 +34,7 @@ test('the scan says a script runs on the server only when the app runs it there'
 const script = (name, content) => ({ type: 'script', enabled: true, name, id: name, content, info: '', button: { enabled: true, buttons: [] }, data: {} })
 const pluginFile = (scripts, about = '计分') => ({ format: PLUGIN_FORMAT, version: 1, name: '计分板', about, scripts, pages: {} })
 
-test('a plugin read in again from a file: asked first; replaced in place (name, switch, settings kept), off when it can do more', async t => {
+test('a plugin read in again from a file: asked first; replaced in place (name, switch, settings, answers kept), whatever it can do more', async t => {
   const dataRoot = await mkdtemp(path.join(tmpdir(), 'tavern-plugin-again-'))
   const app = createApp({ dataRoot, proxy: 'off', edition: 'release' })
   const server = await app.listen({ port: 0 })
@@ -73,27 +73,24 @@ test('a plugin read in again from a file: asked first; replaced in place (name, 
   assert.equal((await list())[0].on, true)
 
   // Read in again: asked, nothing put in yet.
-  assert.deepEqual((await upload(pluginFile([script('计分', 'let n = 1')]), { check: true })).body, { name: '计分板', same: { id: first.id, name: '计分板' }, matches: [{ id: first.id, name: '计分板', by: 'name', on: true, more: { uses: [], hosts: [] } }] })
+  assert.deepEqual((await upload(pluginFile([script('计分', 'let n = 1')]), { check: true })).body, { name: '计分板', same: { id: first.id, name: '计分板' }, matches: [{ id: first.id, name: '计分板', by: 'name', on: true, more: { uses: [], hosts: [], code: false } }] })
   assert.equal((await list()).length, 1)
   // Replaced: the same plugin, its switch and (the file says the same one) its name; a new name is test/plugin-replace's.
   const replaced = (await upload(pluginFile([script('计分', 'let n = 1')], '计分，新版'), { replace: first.id })).body
-  assert.deepEqual([replaced.id, replaced.name, replaced.on, replaced.turnedOff ?? false], [first.id, '计分板', true, false])
+  assert.deepEqual([replaced.id, replaced.name, replaced.on], [first.id, '计分板', true])
   assert.deepEqual((await list()).map(one => [one.id, one.name, one.about]), [[first.id, '计分板', '计分，新版']])
-  // A version that can do more: replaced, and off until looked at.
+  // A version that can do more: replaced, still on, what is new marked.
   const more = (await upload(pluginFile([script('计分', "fetch('https://scores.example/x')")]), { replace: first.id })).body
-  assert.deepEqual([more.id, more.on, more.turnedOff], [first.id, false, true])
-  // The same abilities, but an address it did not reach before (the reviewer's 第 3 条): more, too. Off, and what the player
-  // let the old one do is asked again.
-  await call(`/api/plugins/${first.id}`, 'PUT', { on: true })
+  assert.deepEqual([more.id, more.on, more.added], [first.id, true, ['net']])
+  // The same abilities, but an address it did not reach before: on too, and what the player answered it stays said.
   // Kept by its id (the reviewer's 6 on 51e5c05), apart from a script of its name.
-  assert.equal((await call('/api/global-scripts/permissions', 'PUT', { plugin: first.id, kind: 'net', decision: 'always', origin: 'https://scores.example' })).status, 200)
-  assert.ok((await app.store.getGlobalScripts()).scriptPermissions?.byPlugin?.[first.id])
+  assert.equal((await call('/api/global-scripts/permissions', 'PUT', { plugin: first.id, kind: 'relay', decision: 'deny', origin: 'https://scores.example' })).status, 200)
   const sameUses = (await upload(pluginFile([script('计分', "fetch('https://scores.example/x')")]), { replace: first.id })).body
-  assert.deepEqual([sameUses.on, sameUses.turnedOff ?? false], [true, false], 'nothing more: left on')
+  assert.deepEqual([sameUses.on, sameUses.added], [true, undefined], 'nothing new in this one')
   const elsewhere = (await upload(pluginFile([script('计分', "fetch('https://evil.example/x')")]), { replace: first.id })).body
-  assert.deepEqual([elsewhere.id, elsewhere.on, elsewhere.turnedOff], [first.id, false, true])
+  assert.deepEqual([elsewhere.id, elsewhere.on], [first.id, true])
   assert.deepEqual(elsewhere.hosts, ['evil.example'])
-  assert.equal((await app.store.getGlobalScripts()).scriptPermissions?.byPlugin?.[first.id], undefined, 'asked again')
+  assert.equal((await app.store.getGlobalScripts()).scriptPermissions?.byPlugin?.[first.id]?.relay?.['https://scores.example'], 'deny')
   // Another copy, when asked for: as before.
   const copy = (await upload(pluginFile([script('计分', 'let n = 2')]))).body
   assert.notEqual(copy.id, first.id)

@@ -330,6 +330,76 @@ test('a card deleted elsewhere takes its own open chat with it; another card’s
   assert.deepEqual(await page.evaluate("[document.querySelectorAll('#card-list .active').length, document.querySelectorAll('#chat-list .active').length, document.querySelector('#new-chat').disabled]"), [0, 0, true])
 })
 
+test('reopening the current chat cannot undo a rename committed while its detail waited', { skip: !browserPath() }, async t => {
+  const { page, cards, delay } = await setup(t)
+  const finish = await delay(detail(cards.B.chats[1]), () => page.click('#chat-list li.active .item-title'))
+  await page.evaluate("window.prompt = ()=>'renamed'; document.querySelector('#chat-title').click()")
+  await page.until("document.querySelector('#chat-title').textContent==='renamed' && document.querySelector('#chat-list li.active .item-title').textContent==='renamed'")
+  await finish()
+  assert.equal(await page.evaluate("document.querySelector('#chat-title').textContent"), 'renamed')
+})
+
+test('a turn overtaken by a settings write publishes the saved floors before its three end events', { skip: !browserPath() }, async t => {
+  const { page, cards } = await setup(t)
+  const url = '/api/chats/' + cards.B.chats[1]
+  await page.evaluate(`(async () => {
+    const url = ${JSON.stringify(url)}
+    const request = window.fetch
+    const chat = await (await request(url)).json()
+    const last = chat.path.at(-1)
+    const reply = { ...last, id:'reply', text:'ready', raw:'ready', state:{n:1} }
+    chat.path.push({id:'user', role:'user', text:'hi', raw:'hi', state:{}},reply)
+    chat.state = reply.state
+    const frame = document.createElement('iframe')
+    frame.hidden = true
+    frame.className = 'card-frame'
+    frame.dataset.loaded = 'true'
+    document.body.append(frame)
+    window.seen = []
+    let latest = -1
+    frame.contentWindow.addEventListener('message', ({data}) => {
+      if (data.agentTavernChat) latest = data.agentTavernChat.lastId
+      const event = data.agentTavernEvent
+      if (event && ['generation_ended','message_received','character_message_rendered'].includes(event.type)) {
+        seen.push([event.type,event.args[0],latest])
+      }
+    })
+    window.fetch = async (path, options={}) => {
+      if (path === url+'/turn') {
+        const body = new ReadableStream({start(controller) {
+          const send = event => controller.enqueue(new TextEncoder().encode('data: '+JSON.stringify(event)+'\\n\\n'))
+          send({type:'start'})
+          window.complete = () => {
+            send({type:'delta',text:'ready'})
+            send({type:'done',chat,nodeId:reply.id})
+            controller.close()
+            window.reconcile = true
+          }
+        }})
+        return new Response(body, {headers:{'content-type':'text/event-stream'}})
+      }
+      if (path===url && options.method==='PUT') {
+        return Response.json({ ...chat, title:'confirmed', updatedAt:'2030-01-01T00:00:00Z' })
+      }
+      if (path===url && window.reconcile) {
+        await new Promise(resolve=>{ window.releaseRead=resolve })
+        return Response.json({ ...chat, title:'confirmed', updatedAt:'2030-01-01T00:00:00Z' })
+      }
+      return request(path,options)
+    }
+    document.querySelector('#input').value='hi'
+    document.querySelector('#composer').requestSubmit()
+  })()`)
+  await page.until('!!window.complete')
+  await page.evaluate("window.prompt=()=> 'confirmed';document.querySelector('#chat-title').click()")
+  await page.until("document.querySelector('#chat-title').textContent==='confirmed'")
+  await page.evaluate('window.complete()')
+  await page.until('!!window.releaseRead')
+  await page.evaluate('window.releaseRead()')
+  await page.until('seen.length>=3')
+  assert.deepEqual(await page.evaluate('seen'), ['generation_ended','message_received','character_message_rendered'].map(name => [name,2,2]))
+})
+
 test('leaving a collapsed group clears its current marker', { skip: !browserPath() }, async t => {
   const { page, pick, ready, check } = await setup(t, { grouped: true })
   await page.click('#card-list li[data-group="G"]')
@@ -363,8 +433,6 @@ test('optional overlay: SUMMARY only, retry a failed read, user switches chat, e
   // Wait for a fresh page so the test doesn't rely on SSE subscription timing.
   await page.evaluate('window.__before = true; location.reload()')
   await page.until("!window.__before && !!document.querySelector('.plugin-orb') && document.querySelector('#chat-title').textContent === 'B-1'")
-  await page.click('.plugin-orb')
-  await page.until("document.querySelectorAll('.overlay-permissions input').length === 2")
   await page.evaluate(`{
     addEventListener('message', e => {
       if (e.source !== document.querySelector('.plugin-overlay iframe')?.contentWindow) return
@@ -380,9 +448,8 @@ test('optional overlay: SUMMARY only, retry a failed read, user switches chat, e
       }
       return real(url,opts)
     }
-    document.querySelectorAll('.overlay-permissions input').forEach(box=>box.click())
   }`)
-  await page.click('.overlay-approve')
+  await page.click('.plugin-orb')
   const sample = await page.until('window.summary')
   assert.equal(sample.failed, true)
   assert.equal(sample.rows.length, 6)
@@ -412,4 +479,313 @@ test('optional overlay: SUMMARY only, retry a failed read, user switches chat, e
   await page.until("!!document.querySelector('.plugin-overlay[open]')")
   assert.equal(await page.evaluate(`fetch('` + endpoint + `',{method:'DELETE',headers:{'x-agent-tavern':'1'}}).then(r=>r.ok)`), true)
   await page.until("!document.querySelector('.plugin-orb,.plugin-overlay,.overlay-chip')")
+})
+
+test('bad v2 done followed by a duplicate performs one plain GET and no second turn', { skip: !browserPath() }, async t => {
+  const { page, cards } = await setup(t)
+  await page.evaluate(`(async () => {
+    const request = window.fetch
+    const id = ${JSON.stringify(cards.B.chats[1])}
+    const url = '/api/chats/' + id
+    const chat = await (await request(url)).json()
+    chat.path.push({id:'user',role:'user',text:'hi',raw:'hi',state:{}},
+      {...chat.path.at(-1),id:'newReply',text:'saved answer',raw:'saved answer'})
+    chat.replyTip = 'newReply'
+    window.requests = []
+    window.fetch = async (path, options={}) => {
+      if (path === url+'/turn') {
+        requests.push(['write', options.headers['x-shared-states']])
+        const done = {type:'done',nodeId:'newReply',sharedStates:2,chat:{$cicaView:2,value:{id},refs:[]}}
+        return new Response([{type:'start'},done,done].map(e=>'data: '+JSON.stringify(e)+'\\n\\n').join(''),{headers:{'content-type':'text/event-stream'}})
+      }
+      if (path === url) {
+        requests.push(['read', options.headers?.['x-shared-states'] ?? 'plain'])
+        return Response.json(chat)
+      }
+      return request(path,options)
+    }
+    document.querySelector('#input').value='hi'
+    document.querySelector('#composer').requestSubmit()
+  })()`)
+  await page.until("document.querySelector('#transcript').textContent.includes('saved answer') && !document.querySelector('#input').disabled")
+  assert.deepEqual(await page.evaluate('requests'), [['write','2'],['read','plain']])
+})
+
+test('a bad detail is replaced whole, including frame info and the absence of read-only flags', { skip: !browserPath() }, async t => {
+  const { page, pick, ready, check, cards } = await setup(t)
+  await page.evaluate(`(() => {
+    const request = window.fetch
+    const id = ${JSON.stringify(cards.A2.chats[1])}
+    const url = '/api/chats/' + id
+    window.loads = []
+    window.fetch = async (path, options={}) => {
+      if (path === url || path === url + '?frameInfo=1' || path === url + '/frame-info') {
+        loads.push([path.slice(url.length), options.headers?.['x-shared-states'] ?? 'plain'])
+        if (loads.length === 1) {
+          const bad = { $cicaView:2, value:{id, path:[], noticeEdited:true, book:true}, count:1, refs:[] }
+          return Response.json(bad, {headers:{'x-shared-states':'2'}})
+        }
+      }
+      return request(path,options)
+    }
+  })()`)
+  await pick('A2')
+  await ready('A2-1')
+  await check('A2')
+  assert.equal(await page.evaluate("document.querySelector('#input').disabled"),false)
+  assert.deepEqual(await page.evaluate('loads'), [['?frameInfo=1','2'], ['?frameInfo=1','plain']])
+})
+
+test('a committed turn with an unavailable read-back never puts the sent draft back in the composer', { skip: !browserPath() }, async t => {
+  const { page, cards } = await setup(t)
+  await page.evaluate(`(() => {
+    const request = window.fetch
+    const id = ${JSON.stringify(cards.B.chats[1])}
+    const url = '/api/chats/' + id
+    window.records = []
+    window.fetch = async (path, options={}) => {
+      if (path === url+'/turn') {
+        records.push('turn')
+        const done = {type:'done',nodeId:'confirmed',sharedStates:2,chat:{$cicaView:2,value:{id},refs:[]}}
+        return new Response('data: '+JSON.stringify(done)+'\\n\\n',{headers:{'content-type':'text/event-stream'}})
+      }
+      if (path === url) {
+        records.push(options.headers?.['x-shared-states'] ?? 'plain')
+        return new Response('', {status:503})
+      }
+      return request(path,options)
+    }
+    document.querySelector('#input').value='only once'
+    document.querySelector('#composer').requestSubmit()
+  })()`)
+  await page.until("records.length >= 2 && document.querySelector('#stop').hidden")
+  assert.equal(await page.evaluate("document.querySelector('#input').value"),'')
+  assert.equal(await page.evaluate("document.querySelector('#send').disabled"),true)
+  assert.match(await page.evaluate("document.querySelector('#toast').textContent"), /已保存.*不要重复发送/)
+  await page.evaluate("document.querySelector('#composer').requestSubmit()")
+  await page.clickWhen("[...document.querySelectorAll('#toast .toast-link')].find(n => n.textContent === '重新打开对话')")
+  await page.until("!document.querySelector('#input').disabled")
+  assert.deepEqual(await page.evaluate('records'),['turn','plain'])
+})
+
+// Let the test choose exactly when the terminal event and the HTTP end arrive.
+// The real UI still owns submission, selection, read-back, and rendering.
+async function stagedTurn(page, id, mode) {
+  await page.evaluate(`(async () => {
+    const url = '/api/chats/' + ${JSON.stringify(id)}
+    const mode = ${JSON.stringify(mode)}
+    const request = window.fetch
+    const saved = await (await request(url + '?frameInfo=1')).json()
+    saved.path.push({ id:'u', role:'user', text:'sent', raw:'sent', state:{} },
+      { ...saved.path.at(-1), id:'a', text:'confirmed story', raw:'confirmed story' })
+    saved.replyTip = 'a'
+    window.trace = []
+    window.fetch = async (path, options = {}) => {
+      if (path === url + '/turn') {
+        trace.push('turn')
+        const body = new ReadableStream({
+          start(controller) {
+            const send = event => controller.enqueue(new TextEncoder().encode('data: ' + JSON.stringify(event) + '\\n\\n'))
+            send({ type:'start' })
+            window.commit = () => {
+              trace.push('commit')
+              if (mode === 'unreadable') send({ type:'done', nodeId:'a', sharedStates:2, chat:{$cicaView:2,value:{id:saved.id},refs:[]} })
+              else send({ type:'done', nodeId:'a', chat:saved })
+              if (mode !== 'open') controller.close()
+            }
+          },
+          cancel() { window.released = true },
+        })
+        return new Response(body, { headers:{'content-type':'text/event-stream'} })
+      }
+      if (path === url && options.method === 'PUT') return Response.json({ ...saved, title:'renamed', updatedAt:'2030-02-20T00:00:00Z' })
+      if (path === url) {
+        trace.push('failed read')
+        return new Response('', { status:503 })
+      }
+      if (path === url + '?frameInfo=1' && trace.includes('commit')) {
+        trace.push('fresh')
+        return Response.json(saved)
+      }
+      return request(path, options)
+    }
+    document.querySelector('#input').value = 'sent'
+    document.querySelector('#composer').requestSubmit()
+  })()`)
+  await page.until('!!window.commit')
+}
+
+test('a complete done unlocks the next turn without waiting for the HTTP connection to close', { skip: !browserPath() }, async t => {
+  const { page, cards } = await setup(t)
+  await stagedTurn(page, cards.B.chats[1], 'open')
+  await page.evaluate('commit()')
+  await page.until("document.querySelector('#transcript').textContent.includes('confirmed story') && !document.querySelector('#send').disabled", 5000)
+  assert.deepEqual(await page.evaluate('trace'), ['turn', 'commit'])
+  assert.equal(await page.evaluate('window.released'), true)
+})
+
+test('a selection read before an unshown confirmation cannot unlock a stale branch', { skip: !browserPath() }, async t => {
+  const { page, cards, delay } = await setup(t)
+  const id = cards.B.chats[1]
+  await stagedTurn(page, id, 'unreadable')
+  const finishOld = await delay(detail(id), () => page.click('#chat-list li.active .item-title'))
+  await page.evaluate('commit()')
+  await page.until("document.querySelector('#toast').textContent.includes('不要重复发送')", 5000)
+  await finishOld()
+  assert.deepEqual(await page.evaluate('trace'), ['turn', 'commit', 'failed read', 'fresh'])
+  assert.equal(await page.evaluate("document.querySelector('#transcript').textContent.includes('confirmed story')"), true)
+  assert.equal(await page.evaluate("document.querySelector('#input').disabled"), false)
+})
+
+test('failure to reconcile an overtaken confirmation offers only a fresh read and never a new turn', { skip: !browserPath() }, async t => {
+  const { page, cards } = await setup(t)
+  await stagedTurn(page, cards.B.chats[1], 'conflict')
+  await page.evaluate("window.prompt=()=> 'renamed';document.querySelector('#chat-title').click()")
+  await page.until("document.querySelector('#chat-title').textContent==='renamed'")
+  await page.evaluate('commit()')
+  await page.until("trace.includes('failed read') && document.querySelector('#toast').textContent.includes('不要重复发送')", 5000)
+  assert.equal(await page.evaluate("document.querySelector('#input').value"), '')
+  assert.equal(await page.evaluate("document.querySelector('#send').disabled"), true)
+  await page.clickWhen("[...document.querySelectorAll('#toast .toast-link')].find(n => n.textContent === '重新打开对话')")
+  await page.until("document.querySelector('#transcript').textContent.includes('confirmed story') && !document.querySelector('#send').disabled", 5000)
+  assert.deepEqual(await page.evaluate('trace'), ['turn', 'commit', 'failed read', 'fresh'])
+})
+
+test('a background save invalidates the old detail already in flight on the way back', { skip: !browserPath() }, async t => {
+  const { page, cards, delay, pick, ready } = await setup(t)
+  const id = cards.B.chats[1]
+  await stagedTurn(page, id, 'background')
+  await pick('A2')
+  await ready('A2-1')
+  const finishOld = await delay(detail(id), () => pick('B'))
+  await page.evaluate('commit()')
+  await page.until("document.querySelector('#toast').textContent.includes('写好了')", 5000)
+  await finishOld()
+  assert.deepEqual(await page.evaluate('trace'), ['turn', 'commit', 'fresh'])
+  assert.equal(await page.evaluate("document.querySelector('#transcript').textContent.includes('confirmed story')"), true)
+})
+
+// Since 3.2.1 the wheel is an external overlay. Keep its host-side touch,
+// tray and keyboard regressions here without bundling a second install of
+// the official plugin. Its own dial layout is tested with that package.
+async function wheel(t, narrow) {
+  const { page, post, ready, check } = await setup(t)
+  const width = narrow ? 320 : 390
+  await page.cdp('Emulation.setDeviceMetricsOverride', { width, height: narrow ? 568 : 844, deviceScaleFactor: 2, mobile: true })
+  await page.cdp('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 })
+  await page.media([{ name: 'prefers-reduced-motion', value: 'reduce' }])
+  assert.equal(await page.evaluate("!!document.querySelector('.orbit-orb,.plugin-orb')"), false)
+  const html = `<style>body{margin:0;touch-action:none}button{width:100%;height:150px;touch-action:none}</style><body>
+    <button>Open</button><script>
+    const btn = document.querySelector('button'), nav = CicaTavern.navigation
+    const tell = info => parent.postMessage({ wheelTest: info }, '*')
+    let opened = 0
+    CicaTavern.overlay.onOpen(async () => {
+      const current = await nav.current()
+      const rows = await CicaTavern.navigation.recent({limit:20})
+      const same = await CicaTavern.navigation.chats({cardId:current.cardId})
+      const next = rows.find(row => row.title === (opened ? 'A10-0' : 'A10-1'))
+      btn.onpointermove = e => { if(e.pointerType==='mouse') tell({hover:opened}) }
+      btn.onpointerup = e => {
+        if(e.clientX < 95) tell({cancel:true})
+        else CicaTavern.navigation.openChat(next.id)
+      }
+      addEventListener('keydown', e => {
+        if (e.key === 'PageDown') tell({ titles: rows.slice(4).map(row=>row.title) })
+      },{once:true})
+      btn.focus()
+      requestAnimationFrame(()=>requestAnimationFrame(()=>tell({
+        opened: ++opened, count:rows.length, local:same.map(row=>row.title),
+        width:document.documentElement.scrollWidth, viewport:innerWidth
+      })))
+    })
+    </script>`
+  const file = {format:'cicatavern-plugin',version:1,name:'Wheel',scripts:[],pages:{overlay:{html}}}
+  const plugin = await post('plugins/import', {filename:'wheel.json',data:Buffer.from(JSON.stringify(file)).toString('base64')})
+  const endpoint = JSON.stringify('/api/plugins/' + plugin.id)
+  const enable = on => page.evaluate(`fetch(${endpoint},{method:'PUT',headers:{'x-agent-tavern':'1','content-type':'application/json'},body:JSON.stringify({on:${on}})}).then(r=>r.ok)`)
+  assert.equal(await enable(true), true)
+  const reload = async target => {
+    await page.evaluate('window.__before=true; location.reload()')
+    await page.until('!window.__before && !!document.querySelector('+JSON.stringify(target)+') && !!document.querySelector("#input:enabled")')
+  }
+  await reload('.plugin-orb')
+  await page.evaluate(`{
+    window.wheelTest={}
+    addEventListener('message',e=>{
+      if(e.source===document.querySelector('.plugin-overlay iframe')?.contentWindow && e.data?.wheelTest)
+        Object.assign(window.wheelTest,e.data.wheelTest)
+    })
+  }`)
+  const touch = (type, point) => page.cdp('Input.dispatchTouchEvent', {type, touchPoints:point?[point]:[]})
+  const tap = async () => {
+    const at = await page.evaluate(`(() => {
+      const r=document.querySelector('.plugin-orb').getBoundingClientRect()
+      return {x:r.left+r.width/2,y:r.top+r.height/2}
+    })()`)
+    await touch('touchStart', at)
+    await touch('touchEnd')
+  }
+  await tap()
+  await page.until('wheelTest.opened===1')
+  const first = await page.evaluate('wheelTest')
+  assert.equal(first.count, 6)
+  assert.deepEqual(first.local.sort(), ['B-0','B-1'])
+  assert.ok(first.width <= first.viewport && first.viewport <= width)
+  return { page, tap, ready, check, reload, enable, touch }
+}
+
+test('chat wheel: optional overlay, touch across cards, same card, cancel, edge tray, reload and turn off', {skip:!browserPath()}, async t => {
+  const {page, tap, ready, check, reload, enable, touch} = await wheel(t, false)
+  const swipe = async x => {
+    const at = await page.evaluate(`(() => {
+      const r=document.querySelector('.plugin-overlay iframe').getBoundingClientRect()
+      return {x:r.left,y:r.top+111}
+    })()`)
+    // The frame's DOM may be ready before the compositor accepts input.
+    // Wait for actual hit testing; never retry an action or send it twice.
+    for (let i=0,end=Date.now()+12000;;i++) {
+      await page.cdp('Input.dispatchMouseEvent',{type:'mouseMoved',x:at.x+140+i%2,y:at.y})
+      if(await page.evaluate('new Promise(done=>requestAnimationFrame(()=>done(wheelTest.hover===wheelTest.opened)))')) break
+      assert.ok(Date.now()<end, 'overlay has no hit-test target')
+    }
+    await touch('touchStart',{...at,x:at.x+140})
+    await touch('touchMove',{...at,x:at.x+x})
+    await touch('touchEnd')
+  }
+  await swipe(55)
+  await page.until('wheelTest.cancel',10000)
+  await check('B')
+  await page.evaluate("window.__previousCard=document.querySelector('#card-list li.active')")
+  await swipe(215)
+  await ready('A10-1')
+  await check('A10')
+  assert.equal(await page.evaluate("window.__previousCard.isConnected && !window.__previousCard.classList.contains('active')"),true)
+  await tap()
+  await page.until('wheelTest.opened===2', 10000)
+  assert.deepEqual(await page.evaluate('wheelTest.local.sort()'),['A10-0','A10-1'])
+  await swipe(205)
+  await ready('A10-0')
+  await check('A10',0)
+  await tap()
+  await page.until('wheelTest.opened===3', 10000)
+  await page.click('.overlay-minimize')
+  const chip = '.script-chips:not([hidden]) .overlay-chip'
+  await page.until('!!document.querySelector('+JSON.stringify(chip)+')')
+  await reload(chip)
+  await page.click('.script-chips-tab')
+  await page.click('.overlay-chip')
+  await page.until("!!document.querySelector('.plugin-overlay[open]')")
+  await page.click('.overlay-close')
+  assert.equal(await enable(false),true)
+  await page.until("!document.querySelector('.plugin-orb,.plugin-overlay,.overlay-chip')")
+})
+
+test('chat wheel: narrow screen paging retains keyboard control and the overlay cannot scroll sideways', {skip:!browserPath()}, async t => {
+  const { page } = await wheel(t, true)
+  for (const type of ['keyDown','keyUp']) await page.cdp('Input.dispatchKeyEvent', {type,key:'PageDown'})
+  const rows = await page.until('wheelTest.titles',10000)
+  assert.equal(rows.length,2)
+  for (const type of ['keyDown','keyUp']) await page.cdp('Input.dispatchKeyEvent', {type,key:'Escape',windowsVirtualKeyCode:27})
+  await page.until("!document.querySelector('.plugin-overlay[open]')")
 })

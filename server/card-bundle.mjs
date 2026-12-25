@@ -10,6 +10,7 @@ import zlib from 'node:zlib'
 import { zipData, zipEntries } from '../web/shared/zip.js'
 import { EXPRESSIONS, PACK_NAMES, PACK_PICTURE, packFaces } from '../web/shared/stage.js'
 import { normalizePlace } from '../web/shared/vn.js'
+import { moodNamed } from '../web/shared/closet.js'
 import { imageKind } from './appearance.mjs'
 import { parseCardFile } from './cards.mjs'
 import { cleanCardMedia } from './media.mjs'
@@ -88,8 +89,8 @@ function assetPath(uri) {
 }
 
 /**
- * A CharX → { card: { filename, buffer }, faces: { expression: path }, backgrounds: [{ name, path }], left: [names],
- * iconPath }. The card's picture (the icon named main, else the first) goes into the card's PNG when it is one, else
+ * A CharX → { card: { filename, buffer }, faces: { expression: path }, moods: [{ name, kind, path }], backgrounds:
+ * [{ name, path }], left: [names], iconPath }. The card's picture (the icon named main, else the first) goes into the card's PNG when it is one, else
  * its path in the zip is iconPath (web/card-pack.js makes it a PNG and sets it); 表情 named the
  * SillyTavern or RisuAI way take the expression they mean (the plainest of several for one); the rest is listed.
  */
@@ -107,7 +108,10 @@ export async function readCharx(zip, writeCardPng) {
   if (iconData && imageKind(iconData) === 'png') card = { filename: 'card.png', buffer: writeCardPng(iconData, raw) }
   else if (iconData) iconPath = icon.path
   // 表情: by the asset's name (joy, 喜悦…), as a SillyTavern pack is read by its file names.
-  const emotions = assets.filter(asset => ['emotion', 'expression'].includes(asset.type) && PICTURE.test(asset.path))
+  // The 表情 and 动作 this app put in under names of their own (MOOD_FIELD) come back as those, never as one of the eight.
+  const isEmotion = asset => ['emotion', 'expression'].includes(asset.type) && PICTURE.test(asset.path)
+  const moods = assets.filter(asset => isEmotion(asset) && asset[MOOD_FIELD]).map(asset => ({ name: clip(asset.name, 40), kind: asset[MOOD_FIELD] === 'pose' ? 'pose' : 'face', path: asset.path }))
+  const emotions = assets.filter(asset => isEmotion(asset) && !asset[MOOD_FIELD])
   const named = emotions.map(asset => `${clip(asset.name, 40) || baseName(asset.path)}.${asset.path.split('.').pop()}`)
   const faces = {}
   for (const pack of packFaces(named)) {
@@ -131,7 +135,7 @@ export async function readCharx(zip, writeCardPng) {
   // Its regex comes in with the card (web/shared/risu.js); its trigger scripts and Lua are not run.
   const risu = (raw?.data ?? raw)?.extensions?.risuai
   if ((Array.isArray(risu?.triggerscript) && risu.triggerscript.length) || (typeof risu?.lua === 'string' && risu.lua.trim())) left.push(msg`RisuAI 触发脚本`)
-  return { card, faces, backgrounds, cgs, left, iconPath }
+  return { card, faces, moods, backgrounds, cgs, left, iconPath }
 }
 
 // The expressions as SillyTavern's labels (its expression extension and a CharX's emotion assets read these), each the
@@ -140,15 +144,34 @@ export const ST_LABELS = { neutral: 'neutral', smile: 'approval', happy: 'joy', 
 // A CharX's asset of the card's CG: an ordinary 'other' picture elsewhere (SillyTavern keeps those with the card's
 // images), with the group it belongs to for this app to read back.
 export const CG_FIELD = 'x_cicatavern_cg'
+// An emotion of a 表情 or 动作 the player added (plans/85), under its own name: 'face' or 'pose'.
+export const MOOD_FIELD = 'x_cicatavern_mood'
+
+/**
+ * Someone's own 表情 and 动作 in their usual clothes, for charxFiles: [{ name, kind, data }] of those with a picture.
+ * @param view - scenes.sprites' (its `closet`).
+ * @param read - (file) → the picture's bytes, or nothing when it is gone.
+ */
+export async function moodPictures(view, entryId, read) {
+  const out = []
+  for (const mood of view?.closet?.moods?.[entryId] ?? []) {
+    const file = view.closet.own?.[entryId]?.[mood.id]?.file
+    const data = file ? await read(file) : null
+    if (data) out.push({ name: mood.name, kind: mood.kind, data })
+  }
+  return out
+}
 
 /**
  * 导出 → .charx: the card file (SillyTavern V3) and its pictures in one zip, as SillyTavern 1.13 and later and RisuAI
  * import it: the card's picture as its icon, the card's own character's 立绘 and expressions as emotions (by
- * SillyTavern's labels), the scenes as backgrounds, the card's CG as other pictures (CG_FIELD says whose group).
- * @param pictures - { icon: Buffer | null, faces: { expression: Buffer }, backgrounds: [{ name, data }], cgs: [{ group, data }] }
- * → [{ name, data }] for zipParts, and what went in: { faces, backgrounds, cgs }.
+ * SillyTavern's labels; the 表情 and 动作 of the player's own by their names, MOOD_FIELD saying so), the scenes as
+ * backgrounds, the card's CG as other pictures (CG_FIELD says whose group).
+ * @param pictures - { icon: Buffer | null, faces: { expression: Buffer }, moods: [{ name, kind, data }] (moodPictures),
+ *   backgrounds: [{ name, data }], cgs: [{ group, data }] }
+ * → [{ name, data }] for zipParts, and what went in: { faces (moods with them), backgrounds, cgs }.
  */
-export function charxFiles(written, { icon = null, faces = {}, backgrounds = [], cgs = [] }) {
+export function charxFiles(written, { icon = null, faces = {}, moods = [], backgrounds = [], cgs = [] }) {
   const files = []
   const assets = []
   const add = (type, folder, base, data, extra = {}) => {
@@ -160,12 +183,15 @@ export function charxFiles(written, { icon = null, faces = {}, backgrounds = [],
   }
   if (icon) add('icon', 'icon', 'main', icon)
   for (const [expression, data] of Object.entries(faces)) if (ST_LABELS[expression]) add('emotion', 'emotion', ST_LABELS[expression], data)
+  // One named as a label that is in already (joy) would take that one's file in SillyTavern.
+  const own = moods.filter(mood => !Object.keys(faces).some(key => ST_LABELS[key] === mood.name.toLowerCase()))
+  own.forEach((mood, i) => add('emotion', 'emotion', `own${i + 1}`, mood.data, { name: mood.name, fields: { [MOOD_FIELD]: mood.kind } }))
   backgrounds.forEach((item, i) => add('background', 'background', `bg${i + 1}`, item.data, { name: item.name }))
   cgs.forEach((item, i) => add('other', 'other', `cg${i + 1}`, item.data, { name: `${item.group} ${i + 1}`, fields: { [CG_FIELD]: item.group } }))
   const card = { ...written, data: { ...written.data, assets } }
   return {
     files: [{ name: 'card.json', data: Buffer.from(JSON.stringify(card, null, 2), 'utf8') }, ...files],
-    counts: { faces: Object.keys(faces).filter(key => ST_LABELS[key]).length, backgrounds: backgrounds.length, cgs: cgs.length },
+    counts: { faces: Object.keys(faces).filter(key => ST_LABELS[key]).length + own.length, backgrounds: backgrounds.length, cgs: cgs.length },
   }
 }
 
@@ -361,6 +387,24 @@ export function createBundles({ store, media, scenes, cardCgs, regex, importCard
     return kept
   }
 
+  /** 表情 and 动作 of someone's own, by the names they went out under (MOOD_FIELD); one they have already gets the picture. → pictures kept. */
+  async function putMoods(cardId, entryId, moods, zip) {
+    let kept = 0
+    for (const { name, kind, path } of moods) {
+      const data = await pictureOf(zip, path, MAX_SPRITE)
+      if (!data) continue
+      const have = moodNamed((await scenes.sprites(cardId)).closet.moods[entryId], name)
+      try {
+        if (have) await scenes.setExpression(cardId, entryId, have.id, dataUrl(data))
+        else await scenes.addMood(cardId, entryId, { name, kind, image: dataUrl(data) })
+        kept++
+      } catch {
+        // no room for more, or no name it can go by: the others still come
+      }
+    }
+    return kept
+  }
+
   /** Pictures as scenes, each named after its file. */
   async function putScenes(cardId, items, zip) {
     let kept = 0
@@ -395,12 +439,12 @@ export function createBundles({ store, media, scenes, cardCgs, regex, importCard
 
   /** A CharX's 表情 (on the card's own cast entry) and backgrounds, after its card is in. */
   async function restoreCharx(cardId, pack) {
-    const { faces, backgrounds, cgs = [], left, iconPath } = pack.charx
+    const { faces, moods = [], backgrounds, cgs = [], left, iconPath } = pack.charx
     const arrived = { sprites: 0, scenes: 0, cgs: 0, left: [...left], ...(iconPath ? { iconPath } : {}) }
-    if (Object.keys(faces).length) {
+    if (Object.keys(faces).length || moods.length) {
       const card = await store.getCard(cardId)
       const id = (await castFor(cardId, [card.name])).get(card.name)
-      if (id) arrived.sprites = await putFaces(cardId, id, { faces }, pack.zip)
+      if (id) arrived.sprites = (await putFaces(cardId, id, { faces }, pack.zip)) + (await putMoods(cardId, id, moods, pack.zip))
     }
     arrived.scenes = await putScenes(cardId, backgrounds, pack.zip)
     arrived.cgs = (await putCgs(cardId, cgs, pack.zip)).pictures

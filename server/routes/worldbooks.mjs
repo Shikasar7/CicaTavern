@@ -11,14 +11,14 @@ const bookSummary = b => ({ id: b.id, name: b.name, description: b.description ?
 
 export function worldbookRoutes({ store, bookView, ownBookCopy, decodeUpload, importBookJson, removeBook }) {
   return [
-    ['PUT', /^\/api\/cards\/([\w-]+)\/worldbooks$/, async ([id], body) => {
+    ['PUT', /^\/api\/cards\/([\w-]+)\/worldbooks$/, ([id], body) => store.withItem(`card:${id}`, async () => {
       const card = await store.getCard(id)
       card.worldbookIds = Array.isArray(body.ids) ? body.ids.filter(x => typeof x === 'string') : []
       await store.saveCard(card)
       // The open chat (`chatId`) of this card keeps the constant entries it started with until its prefix is rebuilt.
       const chat = typeof body.chatId === 'string' ? await store.getChat(body.chatId).catch(() => null) : null
       return { ...cardSummary(card), prefixChange: chat?.cardId === card.id ? await mountChange(store, chat, card) : null }
-    }],
+    })],
 
     // A card's own worldbook entry by entry (worldbook.mjs editBook); chats know it as card-<id>.
     ['GET', /^\/api\/cards\/([\w-]+)\/book$/, async ([id]) => {
@@ -26,7 +26,7 @@ export function worldbookRoutes({ store, bookView, ownBookCopy, decodeUpload, im
       if (!card.book) throw httpError(404, msg`这张卡没有自带世界书`)
       return bookView(card.book, `card-${card.id}`)
     }],
-    ['PUT', /^\/api\/cards\/([\w-]+)\/book$/, async ([id], body) => {
+    ['PUT', /^\/api\/cards\/([\w-]+)\/book$/, ([id], body) => store.withItem(`card:${id}`, async () => {
       const card = await store.getCard(id)
       // A card without a book of its own gets one with its first entry (修改角色卡).
       if (!card.book && body?.add) ensureBook(card)
@@ -34,7 +34,7 @@ export function worldbookRoutes({ store, bookView, ownBookCopy, decodeUpload, im
       const { prefix, added } = editBook(card.book, body ?? {})
       await store.saveCard(card)
       return { ...bookView(card.book, `card-${card.id}`), prefix, added, card: cardSummary(card) }
-    }],
+    })],
     // A card's own worldbook out of the card: as SillyTavern's world file (导出), or as an
     // imported book of its own (抽出, named `name`) that other cards can mount or every
     // chat can use (全局). The card keeps its own.
@@ -48,17 +48,17 @@ export function worldbookRoutes({ store, bookView, ownBookCopy, decodeUpload, im
     // each card's worldbookIds, which the page has in its card list.
     ['GET', /^\/api\/worldbooks$/, async () => {
       const { globalBookIds } = await store.getSettings()
-      return (await store.listBooks()).map(book => ({ ...bookSummary(book), global: globalBookIds.includes(book.id) }))
+      return (await store.listBookSummaries(bookSummary)).map(book => ({ ...book, global: globalBookIds.includes(book.id) }))
     }],
     ['POST', /^\/api\/worldbooks$/, async (_, body) => bookSummary(await store.saveBook(emptyBook(body?.name)))],
     ['GET', /^\/api\/worldbooks\/([\w-]+)$/, async ([id]) => bookView(await store.getBook(id))],
     // Entries as for a card's own book, and the book's name, description and scan depth.
-    ['PUT', /^\/api\/worldbooks\/([\w-]+)$/, async ([id], body) => {
+    ['PUT', /^\/api\/worldbooks\/([\w-]+)$/, ([id], body) => store.withItem(`book:${id}`, async () => {
       const book = editBookInfo(await store.getBook(id), body ?? {})
       const { prefix, added } = editBook(book, body ?? {})
       await store.saveBook(book)
       return { ...bookView(book), prefix, added }
-    }],
+    })],
     // 全局: every chat uses the book, mounted or not. `prefix`: it has constant
     // entries, so open chats keep their prefix as it was until it is applied again.
     ['PUT', /^\/api\/worldbooks\/([\w-]+)\/global$/, async ([id], body) => {
@@ -82,15 +82,13 @@ export function worldbookRoutes({ store, bookView, ownBookCopy, decodeUpload, im
     ['PUT', /^\/api\/worldbooks\/([\w-]+)\/cards$/, async ([id], body) => {
       await store.getBook(id)
       const wanted = new Set(Array.isArray(body?.ids) ? body.ids.map(String) : [])
-      const changed = []
-      for (const card of await store.listCards()) {
+      const other = card => (card.worldbookIds ?? []).includes(id) !== wanted.has(card.id)
+      const saved = await store.changeCards(cardSummary, other, card => {
+        if (!other(card)) return false
         const ids = card.worldbookIds ?? []
-        if (ids.includes(id) === wanted.has(card.id)) continue
         card.worldbookIds = wanted.has(card.id) ? [...ids, id] : ids.filter(x => x !== id)
-        await store.saveCard(card)
-        changed.push(card.id)
-      }
-      return { changed }
+      })
+      return { changed: saved.map(card => card.id) }
     }],
     /**
      * Entries copied or moved (`move`) out of a book into another, a card's

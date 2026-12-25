@@ -521,7 +521,7 @@ export function initUpdate({ api, el, toast, guard, android = null, onChange = (
       ]),
       el('label', { class: 'check-row upd-auto' }, [
         el('input', { type: 'checkbox', checked: info.autoCheck, onchange: event => setAuto(event.target.checked) }),
-        t`自动检查更新（打开时，每天最多一次，访问 GitHub；没有及时回应时也问国内镜像 cnb.cool）`,
+        t`自动检查更新（打开时，最多 6 小时一次，访问 GitHub；没有及时回应时也问国内镜像 cnb.cool）`,
       ]),
       el('p', { class: 'hint', text: info.checkError ? t`上次检查没成功：${info.checkError}` : info.checkedAt ? t`上次检查：${new Date(info.checkedAt).toLocaleString(locale)}` : t`还没检查过` }),
       cleansHere()

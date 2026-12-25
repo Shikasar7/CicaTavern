@@ -222,6 +222,7 @@ test('failed import in the phone app does not send the user to a computer', { sk
   await page.cdp('Page.navigate', { url: 'http://127.0.0.1:' + server.address().port + '/' })
   const help = await page.until("(document.querySelector('.boot-failed [data-help]') || {}).textContent")
   assert.match(help, /把应用完全关掉再打开/)
+  await page.until("document.querySelector('.boot-failed [data-module]').textContent.includes('/app.js · HTTP 404')")
   assert.doesNotMatch(help, /电脑/)
 })
 
@@ -232,4 +233,54 @@ test('the boot script keeps to syntax the oldest module-capable engines read', a
   assert.ok(script.includes('boot-recovery'))
   assert.doesNotMatch(script, /catch\s*\{/)
   assert.doesNotMatch(script, /\?\.[a-zA-Z_$[(]|\?\?/)
+})
+
+test('local startup reads overlap, but a chat never precedes settings and trust', { skip: !browserPath(), timeout: 30000 }, async t => {
+  const { base, app } = await fixture(t, 'release')
+  await app.store.saveSettings({ privacyNotice: 1, subscription: 'off' })
+  const page = await openPage('about:blank')
+  t.after(() => page.close())
+  await page.cdp('Page.addScriptToEvaluateOnNewDocument', { source: `{
+    const request = window.fetch
+    const settings = new Promise(resolve => { window.allowSettings = resolve })
+    const trust = new Promise(resolve => { window.allowTrust = resolve })
+    window.initialReads = []
+    window.fetch = async (url, options) => {
+      const path = String(url).split('?')[0]
+      initialReads.push(path)
+      if (path === '/api/settings') await settings
+      if (path === '/api/workshop/trust-marks') await trust
+      return request(url, options)
+    }
+  }` })
+  await page.cdp('Page.navigate', { url: base + '/?mute' })
+  await page.until("['settings', 'regex', 'global-scripts', 'blockwords'].every(name => initialReads.includes('/api/' + name))", 7000)
+  assert.equal(await page.evaluate("initialReads.includes('/api/chats')"), false)
+  await page.evaluate('allowSettings()')
+  await page.until("initialReads.includes('/api/workshop/trust-marks') && initialReads.includes('/api/worldbooks')", 7000)
+  assert.equal(await page.evaluate("initialReads.includes('/api/chats')"), false)
+  await page.evaluate('allowTrust()')
+  await page.until("initialReads.includes('/api/chats') && initialReads.includes('/api/cards')", 7000)
+})
+
+test('an entry preloaded on a stale page is evaluated only after continue and the language import', { skip: !browserPath(), timeout: 30000 }, async t => {
+  const { base } = await fixture(t)
+  const updated = await fetch(base + '/api/settings', {
+    method: 'PUT', headers: { 'content-type': 'application/json', 'x-agent-tavern': '1' },
+    body: JSON.stringify({ uiLanguage: 'en' }),
+  })
+  assert.ok(updated.ok)
+  await updated.arrayBuffer()
+  const page = await openPage('about:blank', { network: true })
+  t.after(() => page.close())
+  await page.cdp('Page.navigate', { url: base + '/?boot=stale' })
+  await page.until("!!document.querySelector('.boot-failed')")
+  assert.equal(await page.evaluate("document.documentElement.dataset.uiLang"), 'en')
+  assert.equal(await page.evaluate("!!document.querySelector('link[rel=modulepreload][href=\"/app.js\"]')"), true)
+  assert.equal(await page.evaluate("Boolean(document.documentElement.dataset.edition || window.cicatavernWords)"), false)
+  await page.click('.boot-failed [data-continue]')
+  await page.until("document.documentElement.dataset.edition === 'personal'")
+  const translated = await page.evaluate("(async () => { const { t } = await import('/i18n.js'); return t('导入') })()")
+  assert.equal(translated, 'Import')
+  assert.equal(page.requests.filter(entry => entry.url === base + '/app.js').length, 1)
 })

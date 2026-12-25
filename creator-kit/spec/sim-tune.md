@@ -1,4 +1,4 @@
-<!-- 由 scripts/creator-kit.mjs build 按 CicaTavern 3.2.2 的代码生成（web/shared/sim/tune.js），不要手改：改应用代码再生成。 -->
+<!-- 由 scripts/creator-kit.mjs build 按 CicaTavern 4.0.0 的代码生成（web/shared/sim/tune.js），不要手改：改应用代码再生成。 -->
 
 # 模拟经营的数值表（sim.tune）
 

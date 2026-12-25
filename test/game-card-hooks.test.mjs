@@ -193,3 +193,28 @@ test('CicaTavern.sheet() is null in a frame made without one', () => {
   vm.runInContext(tag.replace(/^<script>/, '').replace(/<\\?\/script>$/, ''), context, { timeout: 5000 })
   assert.equal(vm.runInContext('CicaTavern.sheet()', context), null)
 })
+
+test('legacy venue bridge: clone, one notification, unsubscribe and unchanged simAct envelope', async () => {
+  const first = { v: 1, day: 3, funds: 18 }
+  const context = frameWindow()
+  const listeners = []
+  context.addEventListener = (type, fn) => { if (type === 'message') listeners.push(fn) }
+  const posted = []
+  const page = context.parent = { postMessage(message) { posted.push(message) } }
+  const tag = frameShim({ names: { user: '你', char: 'x' }, frame: 'f1', vars: { latest: {} }, viewport: { height: 800, width: 1200 }, events: {}, messages: [], lastId: 0, sim: first })
+  vm.runInContext(tag.replace(/^<script>/, '').replace(/<\\?\/script>$/, ''), context, { timeout: 5000 })
+  const read = code => JSON.parse(vm.runInContext(`JSON.stringify(${code})`, context))
+  const send = data => listeners.forEach(fn => fn({ source: page, data }))
+  vm.runInContext('CicaTavern.sim().day = 100; globalThis.heard = []; globalThis.off = CicaTavern.onSim(sim => heard.push(sim.day))', context)
+  assert.deepEqual(read('CicaTavern.sim()'), first)
+  send({ agentTavernSim: { sim: { ...first, day: 4 } } })
+  vm.runInContext('off()', context)
+  send({ agentTavernSim: { sim: null } })
+  assert.deepEqual(read('heard'), [4])
+  assert.equal(read('CicaTavern.sim()'), null)
+  const promise = vm.runInContext("CicaTavern.simAct({op:'assign',slotId:'s',who:'Lin'})", context)
+  const request = posted.find(m => m.op === 'simAct')
+  assert.deepEqual(JSON.parse(JSON.stringify(request.args)), { op: { op:'assign', slotId:'s', who:'Lin' } })
+  send({ agentTavernReply:'f1', id:request.id, ok:true, value:false })
+  assert.equal(await promise, false)
+})

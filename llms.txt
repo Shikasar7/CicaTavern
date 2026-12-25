@@ -10,7 +10,8 @@
 
 ## 使用说明
 
-- [docs/guide.md](docs/guide.md): 使用说明：安装、更新、代理、配图、朗读、隐私等（英文 docs/guide.en.md）
+- [docs/guide.md](docs/guide.md): 使用指南的目录，26 章，在 docs/guide/（英文 docs/guide.en.md、docs/guide/en/）；工作原理和隐私在 docs/how-it-works.md
+- [docs/guide/reference/README.md](docs/guide/reference/README.md): 功能详解和报错，按章分页，适合给人看的链接；内容和下面的 docs/help 一样
 - [docs/help/overview.md](docs/help/overview.md): 帮助资料概览：平台、最新版本、下载、数据在哪
 - [docs/help/features.md](docs/help/features.md): 每个功能一节，标题后有编号 {#…}
 - [docs/help/errors.md](docs/help/errors.md): 用户能看到的报错：原文、原因、怎么解决

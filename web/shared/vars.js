@@ -10,6 +10,9 @@
  */
 export const UPDATE_BLOCK = /<(state|update(?:variable)?)>([\s\S]*?)(?:<\/(?:state|update(?:variable)?)>|(?=<(?:state|update(?:variable)?)>)|$)/gi
 
+/** Whether a reply has an MVU update block, however its tag is spelled (closed or not). */
+export const hasUpdateBlock = text => /<update(?:variable)?>/i.test(String(text ?? ''))
+
 /** Split `a.b[0].c` or `/a/b/0/c` into keys. */
 export function splitPath(path) {
   const text = String(path ?? '').trim()

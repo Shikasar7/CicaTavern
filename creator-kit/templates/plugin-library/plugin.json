@@ -1,0 +1,16 @@
+{
+  "$schema": "https://raw.githubusercontent.com/CicaTavern-Workshop/creator-kit/main/spec/schema/plugin.schema.json",
+  "format": "cicatavern-plugin",
+  "version": 1,
+  "name": "雨夜书店",
+  "about": "点一下装好一套故事：一张角色卡和它的世界书、你在里面的人设、一个加了文风的预设。能改店名，也能整套收回。",
+  "release": { "id": "yuye-shudian", "version": "1.0.0", "changes": "" },
+  "requires": { "app": "4.0.0" },
+  "scripts": [],
+  "pages": {
+    "panel": {
+      "title": "雨夜书店",
+      "html": "@file src/panel.html"
+    }
+  }
+}

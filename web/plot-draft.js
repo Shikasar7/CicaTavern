@@ -3,6 +3,7 @@
 // one), and writes the scene a story went into when it left its plot (就这样走). The guide works in the background
 // (server/plot-draft.mjs); this window reads it again while it writes. Nothing changes until the player takes it.
 import { t } from '/i18n.js'
+import { withFix } from '/manual-links.js'
 import { applyPlotChanges, plotChanges, plotProblems, sceneOf, scenesIn, startProgress, volumeEnd, volumeOf, volumesOf } from '/shared/plot.js'
 
 const POLL_MS = 900
@@ -107,7 +108,7 @@ export async function openPlotDraft({ api, el, guard, toast, problemText = item 
 
   function failed(view, retry) {
     return el('div', { class: 'plot-draft-error' }, [
-      el('p', { class: 'bad small', text: view.error.message }),
+      withFix(el('p', { class: 'bad small', text: view.error.message }), view.error.message),
       view.error.model ? el('p', { class: 'muted small', text: t`这次用的是「${view.error.model}」` }) : null,
       retry ? el('button', { type: 'button', class: 'btn small', text: t`再试一次`, onclick: guard(retry) }) : null,
     ].filter(Boolean))

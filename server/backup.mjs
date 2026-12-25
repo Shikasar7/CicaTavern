@@ -4,21 +4,31 @@
 // the 朗读 cache, Codex's workspace, the proxy and listen settings, the local ComfyUI / SD / voice bridge addresses,
 // and providers on this machine's own address (exportProviders). Keys go only when asked for.
 //
+// 扩展 (server/extensions.mjs) go as a kind of their own, code and all, and come back switched off on every device.
+//
 // Import merges: what is not here is added under its own id (so a chat still finds its card, a card its books);
 // what is here already is kept or replaced, as the player chose once for all of it. A unit that fails (one card,
 // one chat) is reported and the rest go on. Each unit is written beside its place and moved in whole.
-import { mkdir, readdir, readFile, rename, rm, rmdir, stat, writeFile } from 'node:fs/promises'
+//
+// The text snapshot (exportText, restoreText: what an extension's 退回 goes by, server/extensions.mjs) is another thing in
+// the same clothes: for this device only, the words of everything and none of its pictures, sound or keys. Going back to
+// one writes file by file what it has and takes nothing away: a card's or chat's pictures stay where they are, and so
+// does all that was made since.
+import { mkdir, open, readdir, readFile, rename, rm, rmdir, stat, writeFile } from 'node:fs/promises'
+import { createWriteStream } from 'node:fs'
 import path from 'node:path'
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { checkedStorage } from './plugin-storage.mjs'
 import { frameStorageName } from './frame-storage.mjs'
 import { createZipWriter, openZipFile } from './backup-zip.mjs'
-import { createStore, writeJson } from './store.mjs'
-import { exportProviders, importProviders, PROVIDERS_FORMAT } from './providers.mjs'
+import { createStore, renameOver, writeJson } from './store.mjs'
+import { exportProviders, importProviders, originOf, PROVIDERS_FORMAT } from './providers.mjs'
+import { pictureMark, rawOfPicture, withoutCard, writeCardPng } from './cards.mjs'
 import { oldImageFiles, withoutOldImages } from './draw-history.mjs'
 import { unpackChat, ancestorOrder } from './chat-form.mjs'
 import { msg } from './i18n.mjs'
-import { chatIdentity, restoreChat } from './chat-restore.mjs'
+import { guideFor } from './guide-session.mjs'
+import { mediaDigest, restoreSnapshot, restoreChat } from './chat-restore.mjs'
 import { DIRECT_CARD, isBuiltinPreset } from '../web/shared/basic.js'
 import { cleanMedia } from './media.mjs'
 import { cleanList } from '../web/shared/personas.js'
@@ -29,8 +39,16 @@ export const BACKUP_MANIFEST = 'cicatavern-backup.json'
 const VERSION = 1
 
 /** The kinds, in the order the window lists them. history and keys are off unless ticked. */
-export const CATEGORIES = ['cards', 'chats', 'history', 'books', 'presets', 'lists', 'settings', 'providers', 'keys', 'usage']
+export const CATEGORIES = ['cards', 'chats', 'history', 'books', 'presets', 'lists', 'settings', 'providers', 'keys', 'usage', 'extensions']
 export const DEFAULT_OFF = new Set(['history', 'keys'])
+
+// What the text snapshot has: all but the keys and the bill (the old pictures' lists come with their cards).
+const TEXT_KINDS = ['cards', 'chats', 'books', 'presets', 'lists', 'settings', 'providers']
+const TEXT_FILE = /\.(json|txt)$/i
+// In it only: the card JSON inside a card's picture (Tavern Helper scripts and what else card.json does not keep), and
+// the 剧本 being written, which no backup takes.
+const CARD_TEXT = 'card-text'
+const PLOT_DRAFTS = 'plot-drafts'
 
 const SAFE_ID = /^[a-zA-Z0-9_-]{1,64}$/
 // Leftovers of earlier writes and hand repairs: never moved.
@@ -89,7 +107,14 @@ const readJsonOr = async (file, fallback) => {
     return fallback
   }
 }
-const JSON_ENTRY_LIMIT = 64 * 1024 * 1024
+// The chat will refer to these files once its own rename succeeds. Do not
+// replace a working unit if a delayed write error surfaces at flush time.
+async function flushCompanion(file) {
+  const handle = await open(file, 'r+')
+  try { await handle.sync() } finally { await handle.close() }
+}
+
+const CHAT_ENTRY_LIMIT = 64 * 1024 * 1024
 function checkedChat(saved, id) {
   const chat = unpackChat(saved)
   if (!isRecord(chat) || !isRecord(chat.nodes) || (chat.id && chat.id !== id) || typeof chat.updatedAt !== 'string') throw new Error('not a chat')
@@ -101,17 +126,26 @@ function checkedChat(saved, id) {
   })))
   return chat
 }
-function checkGuide(session, id) {
-  if (!isRecord(session) || (session.chatId && session.chatId !== id) || !Array.isArray(session.turns)) {
-    throw new Error(msg`备份里的剧情向导记录与对话不符，未替换。`)
-  }
-}
 
-function portableChat(chat, history) {
-  const text = JSON.stringify(history ? chat : { ...chat, nodes: withoutOldImages(chat.nodes) })
-  const excess = Buffer.byteLength(text) - JSON_ENTRY_LIMIT
-  if (excess > 0) throw Object.assign(new Error(msg`对话「${chat.title || chat.id}」展开后超过备份导入上限 64 MiB，超出 ${excess} 字节。请保留原文件，未导出备份。`), { status: 413 })
+function portableEntry(label, value) {
+  const text = JSON.stringify(value)
+  const excess = Buffer.byteLength(text) - CHAT_ENTRY_LIMIT
+  if (excess > 0) throw Object.assign(new Error(msg`对话「${label}」展开后超过备份导入上限 64 MiB，超出 ${excess} 字节。请保留原文件，未导出备份。`), { status: 413 })
   return text
+}
+function portableChat(chat, history) {
+  return portableEntry(chat.title || chat.id, history ? chat : { ...chat, nodes: withoutOldImages(chat.nodes) })
+}
+async function portableGuide(file, id, localChats) {
+  const raw = await readFile(file)
+  let session
+  try { session = JSON.parse(raw.toString('utf8')) } catch { /* guideFor reports an incomplete guide */ }
+  // A legacy sync copy can still name its original. Never trust that
+  // embedded ID as a path. An unknown owner fails preflight, as in 3.2.2.
+  if (localChats && session?.chatId && session.chatId !== id && !localChats.has(session.chatId)) {
+    throw Object.assign(new Error(msg`备份里的剧情向导记录与对话不符，未替换。`), { status: 409 })
+  }
+  return { text: portableEntry(id, guideFor(id, session)), snapshot: digest(raw) }
 }
 const digest = text => createHash('sha256').update(text).digest('hex')
 const exists = async file => Boolean(await stat(file).catch(() => null))
@@ -132,50 +166,51 @@ export function cleanInclude(include) {
 /**
  * @param store - createStore()
  * @param info - { version, edition, platform }: what the manifest says the zip came from; storeOptions, the store's
- *   own ({ subscription, lan }), so this device's defaults are known.
+ *   own ({ subscription, lan }), so this device's defaults are known; extensions, createExtensions() where there are any.
  */
-export function createBackup(store, { version = '0.0.0', edition = '', platform = process.platform, storeOptions = {}, chatBusy = () => false } = {}) {
+export function createBackup(store, { version = '0.0.0', edition = '', platform = process.platform, storeOptions = {}, chatBusy = () => false, extensions = null } = {}) {
   const root = store.dirs.root
   const at = (...parts) => path.join(root, ...parts)
 
-  // The download request checks the same files as the preflight, without
-  // retaining chat content or walking unrelated folders during preflight.
+  // Use the same projection for the estimate, preflight and download.
+  // A broken story still counts in the estimate. It blocks exporting
+  // chats, not an unrelated export of cards or settings.
   async function visitChats(picked, visit) {
-    for (const name of (await readdir(store.dirs.chats)).sort()) {
-      const id = name.replace(/\.json$/, '')
-      if (!name.endsWith('.json') || !SAFE_ID.test(id)) continue
-      let chat, guide
+    const ids = new Set((await readdir(store.dirs.chats))
+      .filter(name => name.endsWith('.json') && SAFE_ID.test(name.slice(0, -5)))
+      .map(name => name.slice(0, -5)).sort())
+    for (const id of ids) {
+      const name = id + '.json'
+      let chat
       try {
         chat = checkedChat(await readJsonOr(at('chats', name), null), id)
-        const file = at('guides', name)
-        const info = await stat(file).catch(error => {
-          if (error.code !== 'ENOENT') throw error
-          return null
-        })
-        if (info) {
-          guide = { size: info.size }
-          if (picked) {
-            if (info.size > JSON_ENTRY_LIMIT) throw new Error('guide too large')
-            const data = await readFile(file)
-            checkGuide(JSON.parse(data.toString('utf8')), id)
-            guide.digest = digest(data)
-          }
-        }
       } catch {
         if (picked) throw Object.assign(new Error(msg`对话 ${id} 无法完整读取，请保留原文件，未导出备份。`), { status: 409 })
       }
       const text = picked ? portableChat(chat, picked.has('history')) : null
+      const file = at('guides', name)
+      const info = await stat(file).catch(error => {
+        if (error.code !== 'ENOENT') throw error
+        return null
+      })
+      let guide
+      if (info) {
+        const snapshot = picked ? (await portableGuide(file, id, ids)).snapshot : null
+        guide = { unit: id, guideId: id, snapshot, bytes: info.size }
+      }
       if (visit) await visit(id, name, chat, text, guide)
     }
   }
 
   /**
-   * Plan the archive without keeping whole stories in memory. Only a selected chat needs a digest.
+   * What would go, by kind: { kind: [{ name (in the zip), file, bytes, strip? }] } (strip: a chat whose old pictures,
+   * 抽图历史, come out of its file when they stay behind), plus the providers left out for their address.
    */
-  async function plan(picked = null) {
+  async function plan(picked = null, { text = false } = {}) {
     const files = Object.fromEntries(CATEGORIES.map(kind => [kind, []]))
     const items = { cards: [], chats: [], books: [], presets: [] }
     const add = async (kind, rel, extra = {}) => {
+      if (text && !TEXT_FILE.test(rel)) return
       const file = at(...rel.split('/'))
       const bytes = extra.bytes ?? (await sizeOf(file))
       files[kind].push({ name: `data/${rel}`, file, bytes, ...extra })
@@ -190,7 +225,7 @@ export function createBackup(store, { version = '0.0.0', edition = '', platform 
       if (!card) continue
       if (!card.direct) items.cards.push({ id, name: String(card.name ?? '') })
       for (const rel of await walk(at('cards', id))) {
-        const old = rel === 'history.json' || rel.startsWith('history/')
+        const old = !text && (rel === 'history.json' || rel.startsWith('history/'))
         await add(old ? 'history' : 'cards', `cards/${id}/${rel}`, { unit: id })
       }
     }
@@ -199,15 +234,14 @@ export function createBackup(store, { version = '0.0.0', edition = '', platform 
     // till 3.0.0, which a backup never needed (the release check on 7dbcef5: restored elsewhere, it was gone).
     for (const rel of await walk(at('frame-storage'))) if (FRAME_STORAGE_FILE.test(rel)) await add('cards', `frame-storage/${rel}`)
     // 创作中的卡 (drafts): with the cards; a draft's old avatars (<id>.history/) are 抽图历史.
-    for (const rel of await walk(at('forge'))) await add(/\.history\//.test(rel) ? 'history' : 'cards', `forge/${rel}`)
+    for (const rel of await walk(at('forge'))) await add(!text && /\.history\//.test(rel) ? 'history' : 'cards', `forge/${rel}`)
 
-    // The survey includes unreadable files so a lone damaged chat never disappears from the choices.
     if (!picked || picked.has('chats')) await visitChats(picked, async (id, name, chat, text, guide) => {
       items.chats.push({ id, title: String(chat?.title ?? ''), cardId: String(chat?.cardId ?? '') })
       await add('chats', 'chats/' + name, { chatId: id, snapshot: text && digest(text) })
-      if (guide) await add('chats', 'guides/' + name, { unit: id, guideDigest: guide.digest, bytes: guide.size })
+      if (guide) await add('chats', 'guides/' + name, guide)
       const old = new Set(chat ? oldImageFiles(chat) : [])
-      for (const rel of await walk(at('media', id))) await add(old.has(rel) ? 'history' : 'chats', `media/${id}/${rel}`, { unit: id })
+      for (const rel of await walk(at('media', id))) await add(old.has(rel) ? 'history' : 'chats', 'media/' + id + '/' + rel, { unit: id })
     })
 
     for (const name of (await readdir(store.dirs.books).catch(() => [])).filter(name => name.endsWith('.json')).sort()) {
@@ -241,16 +275,21 @@ export function createBackup(store, { version = '0.0.0', edition = '', platform 
     await rootFile('settings', 'themes.json')
     for (const rel of await walk(at('ui'))) if (ownPicture(rel)) await add('settings', `ui/${rel}`)
 
-    const { archive, skipped } = exportProviders(await store.getProviders(), settings.model)
+    const { archive, skipped } = exportProviders((await store.getProviders()).filter(p => !p.local), settings.model)
     for (const name of (await readdir(root).catch(() => [])).filter(name => /^comfy-workflow(-[\w-]+)?\.json$/.test(name)).sort()) await rootFile('providers', name)
     for (const name of KEY_FILES) await rootFile('keys', name)
     await rootFile('usage', 'usage.jsonl')
-    return { files, items, settings, providers: archive, skippedProviders: skipped }
+    const packs = text || !extensions ? [] : await extensions.forBackup()
+    for (const { record, files: own, data } of packs) {
+      for (const rel of own) await add('extensions', `extensions/${record.id}/${record.print}/${rel}`)
+      if (data) await add('extensions', `extension-data/${record.id}.json`)
+    }
+    return { extensions: packs.map(pack => pack.record), files, items, settings, providers: archive, skippedProviders: skipped }
   }
 
   /** The export window's rows: { kinds: [{ key, files, bytes, count }], skippedProviders, keyNames }. */
   async function survey() {
-    const { files, items, settings, providers, skippedProviders } = await plan()
+    const { files, items, settings, providers, skippedProviders, extensions: packs } = await plan()
     const count = {
       cards: items.cards.length,
       chats: items.chats.length,
@@ -262,8 +301,10 @@ export function createBackup(store, { version = '0.0.0', edition = '', platform 
       lists: files.lists.length,
       settings: 1,
       usage: files.usage.length ? 1 : 0,
+      extensions: packs.length,
     }
-    const kinds = CATEGORIES.map(key => ({
+    // 扩展 is a row only where there are any.
+    const kinds = CATEGORIES.filter(key => key !== 'extensions' || packs.length).map(key => ({
       key,
       files: files[key].length,
       bytes: files[key].reduce((sum, file) => sum + file.bytes, 0) + (key === 'settings' ? JSON.stringify(settings).length : 0),
@@ -289,7 +330,7 @@ export function createBackup(store, { version = '0.0.0', edition = '', platform 
    */
   async function exportTo(include, write, { signal } = {}) {
     const picked = cleanInclude(include)
-    const { files, items, settings, providers, skippedProviders } = await plan(picked)
+    const { files, items, settings, providers, skippedProviders, extensions: packs } = await plan(picked)
     const zip = createZipWriter(write)
     const history = picked.has('history')
     const counts = {}
@@ -307,12 +348,14 @@ export function createBackup(store, { version = '0.0.0', edition = '', platform 
           const text = portableChat(await store.getChat(file.chatId), history)
           if (file.snapshot !== digest(text)) throw new Error(msg`对话在备份时有变动，请重新导出。`)
           await zip.addBuffer(file.name, Buffer.from(text))
-        } else if (file.guideDigest) {
-          const data = await readFile(file.file)
-          if (digest(data) !== file.guideDigest) throw new Error(msg`配图或剧情向导在备份时有变动，请重新导出。`)
-          await zip.addBuffer(file.name, data)
+        } else if (file.guideId) {
+          // Compare the original bytes, even when canonicalizing the owner
+          // would have hidden an edit to the embedded ID.
+          const guide = await portableGuide(file.file, file.guideId)
+          if (file.snapshot !== guide.snapshot) throw new Error(msg`配图或剧情向导在备份时有变动，请重新导出。`)
+          await zip.addBuffer(file.name, Buffer.from(guide.text))
         } else if ((await zip.addFile(file.name, file.file)) < 0) {
-          if (kind === 'chats') throw new Error(msg`配图或剧情向导在备份时有变动，请重新导出。`)
+          if (file.name.startsWith('data/media/')) throw new Error(msg`配图或剧情向导在备份时有变动，请重新导出。`)
           continue
         }
         counts[kind]++
@@ -343,6 +386,10 @@ export function createBackup(store, { version = '0.0.0', edition = '', platform 
       const archive = picked.has('keys') ? providers : { ...providers, providers: providers.providers.map(keyless) }
       await zip.addBuffer('data/providers.json', Buffer.from(JSON.stringify(archive, null, 1), 'utf8'))
     }
+    if (picked.has('extensions')) {
+      counts.extensions = packs.length
+      await zip.addBuffer('data/extensions.json', Buffer.from(JSON.stringify({ list: packs }, null, 1), 'utf8'))
+    }
     const portable = portableSettings(settings, picked)
     if (Object.keys(portable).length) await zip.addBuffer('data/settings.json', Buffer.from(JSON.stringify(portable, null, 1), 'utf8'))
     const manifest = {
@@ -369,6 +416,89 @@ export function createBackup(store, { version = '0.0.0', edition = '', platform 
     return { ...done, counts }
   }
 
+  /**
+   * The text snapshot into the new file `target`. A chat or file that cannot be read is left out and named, never a
+   * reason to have no snapshot. → { bytes, skipped: [{ kind, id, title, reason: 'unreadable' | 'large' }] }. `step` is told
+   * { done, total }. Whatever stops it (no room) takes the half file away and is thrown.
+   */
+  async function exportText(target, { step = () => {} } = {}) {
+    const kinds = new Set(TEXT_KINDS)
+    const { files, items, settings } = await plan(new Set(TEXT_KINDS.filter(kind => kind !== 'chats')), { text: true })
+    const chatIds = (await readdir(store.dirs.chats).catch(() => [])).filter(name => name.endsWith('.json') && SAFE_ID.test(name.slice(0, -5))).map(name => name.slice(0, -5)).sort()
+    const cardIds = (await readdir(store.dirs.cards).catch(() => [])).filter(name => SAFE_ID.test(name)).sort()
+    const plain = [...TEXT_KINDS.flatMap(kind => files[kind])]
+    for (const rel of await walk(at(PLOT_DRAFTS))) if (/^[\w-]+\.json$/.test(rel)) plain.push({ name: `data/${PLOT_DRAFTS}/${rel}`, file: at(PLOT_DRAFTS, rel) })
+    const total = plain.length + cardIds.length + chatIds.length
+    const skipped = []
+    let done = 0
+    const tick = () => step({ done: ++done, total })
+    await mkdir(path.dirname(target), { recursive: true })
+    const stream = createWriteStream(target, { flags: 'wx' })
+    let broken = null
+    stream.on('error', error => { broken ??= error })
+    // Each write waits until it is taken, so what goes wrong on the disk is thrown at the file it went wrong with.
+    const write = buffer => new Promise((resolve, reject) => {
+      if (broken) return reject(broken)
+      stream.write(buffer, error => (error ? reject(error) : resolve()))
+    })
+    try {
+      const zip = createZipWriter(write)
+      for (const file of plain) {
+        if ((await zip.addFile(file.name, file.file)) < 0 && (await exists(file.file))) skipped.push({ kind: 'files', id: file.name.slice(5), title: '', reason: 'unreadable' })
+        tick()
+      }
+      for (const id of cardIds) {
+        const picture = await readFile(store.avatarPath(id)).catch(error => (error.code === 'ENOENT' ? null : undefined))
+        const raw = rawOfPicture(picture)
+        // null, that there are none, is kept too: some may be written since (placeCardText). Not of one that cannot be read now.
+        if (raw || picture !== undefined) await zip.addBuffer(`data/${CARD_TEXT}/${id}.json`, Buffer.from(JSON.stringify(raw)))
+        tick()
+      }
+      const known = new Set(chatIds)
+      for (const id of chatIds) {
+        const file = at('chats', `${id}.json`)
+        const raw = await readFile(file).catch(() => null)
+        let text = raw
+        let chat = null
+        try {
+          chat = checkedChat(JSON.parse(raw.toString('utf8')), id)
+        } catch {
+          // Damaged in a way the store mends as it reads: as it reads it.
+          chat = await store.getChat(id).catch(() => null)
+          text = chat && Buffer.from(JSON.stringify(chat))
+        }
+        if (!chat || text.length > CHAT_ENTRY_LIMIT) {
+          // Gone since the folder was read: nothing to keep.
+          if (raw || (await exists(file))) skipped.push({ kind: 'chats', id, title: String(chat?.title ?? ''), reason: chat ? 'large' : 'unreadable' })
+          tick()
+          continue
+        }
+        items.chats.push({ id, title: String(chat.title ?? ''), cardId: String(chat.cardId ?? '') })
+        await zip.addBuffer(`data/chats/${id}.json`, text)
+        const guide = at('guides', `${id}.json`)
+        if (await exists(guide)) {
+          const kept = await portableGuide(guide, id, known).catch(() => null)
+          if (kept) await zip.addBuffer(`data/guides/${id}.json`, Buffer.from(kept.text))
+          else skipped.push({ kind: 'guides', id, title: String(chat.title ?? ''), reason: 'unreadable' })
+        }
+        tick()
+      }
+      const providers = (await store.getProviders()).filter(p => !p.local)
+      await zip.addBuffer('data/providers.json', Buffer.from(JSON.stringify({ format: PROVIDERS_FORMAT, version: 1, providers: providers.map(p => ({ ...keyless(p), hadKey: Boolean(p.apiKey) })) })))
+      await zip.addBuffer('data/settings.json', Buffer.from(JSON.stringify(portableSettings(settings, kinds))))
+      await zip.addBuffer(BACKUP_MANIFEST, Buffer.from(JSON.stringify({ format: BACKUP_FORMAT, version: VERSION, app: version, edition, platform, exportedAt: new Date().toISOString(), text: true, include: TEXT_KINDS, keys: false, items, skipped })))
+      const { bytes } = await zip.finish()
+      await new Promise((resolve, reject) => stream.end(error => (error ? reject(error) : resolve())))
+      await flushCompanion(target)
+      return { bytes, skipped }
+    } catch (error) {
+      stream.destroy()
+      await new Promise(resolve => (stream.closed ? resolve() : stream.once('close', resolve)))
+      await rm(target, { force: true }).catch(() => {})
+      throw error
+    }
+  }
+
   // ─── Import ─────────────────────────────────────────────────────────
 
   /**
@@ -388,7 +518,7 @@ export function createBackup(store, { version = '0.0.0', edition = '', platform 
     }
     if (manifest?.format !== BACKUP_FORMAT) throw Object.assign(new Error('not a backup'), { status: 400, code: 'NOT_BACKUP' })
     if (!(manifest.version <= VERSION)) throw Object.assign(new Error('newer backup'), { status: 400, code: 'NEWER' })
-    const out = { manifest, cards: new Map(), chats: new Map(), guides: new Map(), media: new Map(), forge: new Map(), books: new Map(), presets: new Map(), presetScripts: new Map(), library: [], ui: new Map(), frameStorage: new Map(), looks: new Map(), root: new Map(), unknown: 0 }
+    const out = { manifest, cards: new Map(), chats: new Map(), guides: new Map(), media: new Map(), forge: new Map(), books: new Map(), presets: new Map(), presetScripts: new Map(), library: [], ui: new Map(), frameStorage: new Map(), looks: new Map(), cardText: new Map(), plotDrafts: [], extensions: new Map(), extensionData: new Map(), root: new Map(), unknown: 0 }
     const push = (map, key, value) => map.set(key, [...(map.get(key) ?? []), value])
     for (const entry of zip.entries) {
       if (entry === manifestEntry) continue
@@ -416,13 +546,17 @@ export function createBackup(store, { version = '0.0.0', edition = '', platform 
       else if (top === 'ui' && rest.length === 1 && (/^backdrop-[\w.-]+$/.test(rest[0]) || ownPicture(rest[0]))) out.ui.set(rest[0], entry)
       else if (top === 'frame-storage' && rest.length === 1 && FRAME_STORAGE_FILE.test(rest[0])) out.frameStorage.set(rest[0], entry)
       else if (top === 'looks' && rest.length >= 2 && SAFE_ID.test(rest[0])) push(out.looks, rest[0], [entry, rest.slice(1).join('/')])
+      else if (top === 'extensions' && rest.length >= 3 && SAFE_ID.test(rest[0])) push(out.extensions, `${rest[0]}/${rest[1]}`, [entry, rest.slice(2).join('/')])
+      else if (top === 'extension-data' && rest.length === 1 && jsonId(rest[0])) out.extensionData.set(jsonId(rest[0]), entry)
+      else if (manifest.text === true && top === CARD_TEXT && rest.length === 1 && jsonId(rest[0])) out.cardText.set(jsonId(rest[0]), entry)
+      else if (manifest.text === true && top === PLOT_DRAFTS && rest.length === 1) out.plotDrafts.push([entry, rest[0]])
       else if (rest.length === 0) out.root.set(top, entry)
       else out.unknown++
     }
     return out
   }
 
-  const readJsonEntry = async (zip, entry, most = JSON_ENTRY_LIMIT) => JSON.parse((await zip.read(entry, most)).toString('utf8'))
+  const readJsonEntry = async (zip, entry, most = CHAT_ENTRY_LIMIT) => JSON.parse((await zip.read(entry, most)).toString('utf8'))
 
   /** The import window's rows: what the zip holds by kind, and how many of each are here already. */
   async function inspect(file) {
@@ -445,12 +579,14 @@ export function createBackup(store, { version = '0.0.0', edition = '', platform 
       conflicts.presets = (await Promise.all(here.presets.map(id => exists(at('presets', `${id}.json`))))).filter(Boolean).length
       const providersEntry = sorted.root.get('providers.json')
       const archive = providersEntry ? await readJsonEntry(zip, providersEntry).catch(() => null) : null
-      const saved = await store.getProviders()
+      const saved = (await store.getProviders()).filter(p => !p.local)
       const fileProviders = Array.isArray(archive?.providers) ? archive.providers : []
       conflicts.providers = fileProviders.filter(p => saved.some(s => s.id === p?.id)).length
       conflicts.keys = KEY_FILES.filter(name => sorted.root.has(name)).length
         ? (await Promise.all(KEY_FILES.filter(name => sorted.root.has(name)).map(name => exists(at(name))))).filter(Boolean).length
         : 0
+      const installedIds = extensions ? new Set((await extensions.forBackup()).map(pack => pack.record.id)) : new Set()
+      conflicts.extensions = new Set([...sorted.extensions.keys()].map(key => key.split('/')[0]).filter(id => installedIds.has(id))).size
       conflicts.lists = await listConflicts(zip, sorted)
       const settingsEntry = sorted.root.get('settings.json')
       const fileSettings = settingsEntry ? await readJsonEntry(zip, settingsEntry).catch(() => ({})) : {}
@@ -476,6 +612,7 @@ export function createBackup(store, { version = '0.0.0', edition = '', platform 
         if (name === 'data/providers.json' || /^data\/comfy-workflow/.test(name)) return 'providers'
         if (KEY_FILES.some(key => name === `data/${key}`)) return 'keys'
         if (name === 'data/usage.jsonl') return 'usage'
+        if (name === 'data/extensions.json' || name.startsWith('data/extensions/') || name.startsWith('data/extension-data/')) return 'extensions'
         // settings.json holds the settings of every kind ticked: no kind of its own (the manifest says which came).
         return ''
       }
@@ -486,7 +623,7 @@ export function createBackup(store, { version = '0.0.0', edition = '', platform 
         files[kind] = (files[kind] ?? 0) + 1
       }
       const withKeys = fileProviders.filter(p => typeof p?.apiKey === 'string' && p.apiKey).map(p => String(p.name ?? p.id))
-      const kinds = CATEGORIES.filter(kind => (manifest.include ?? []).includes(kind) || files[kind]).map(key => ({
+      const kinds = CATEGORIES.filter(kind => (kind !== 'extensions' || (extensions && sorted.extensions.size)) && ((manifest.include ?? []).includes(kind) || files[kind])).map(key => ({
         key,
         files: files[key] ?? 0,
         bytes: bytes[key] ?? 0,
@@ -570,13 +707,31 @@ export function createBackup(store, { version = '0.0.0', edition = '', platform 
     return status()
   }
 
+  /**
+   * Back to the text snapshot at `file` (exportText): all it has, as it was then; no picture touched, nothing made since
+   * taken away. Waits until it is done; meanwhile status() says how far and no import starts. → the report, `keyless` the
+   * providers whose key has to be typed again. `before`: awaited with what the snapshot has (['card:<id>', …], as
+   * changes.mjs names them) before anything is written.
+   */
+  async function restoreText(file, { before = null } = {}) {
+    if (job?.state === 'running') throw Object.assign(new Error('busy'), { status: 409, code: 'BUSY' })
+    const current = job = { state: 'running', done: 0, total: 0, step: '', report: null, error: null, startedAt: Date.now() }
+    try {
+      return await runImport(file, new Set(TEXT_KINDS), true, current, { text: true, before })
+    } finally {
+      // Not an import the backup window has to tell of.
+      if (job === current) job = null
+    }
+  }
+
   function status() {
     if (!job) return { state: 'idle' }
     const { state, done, total, step, report, error, code } = job
     return { state, done, total, step, report, error, code }
   }
 
-  async function runImport(file, picked, replace, progress) {
+  /** `text`: from a text snapshot (restoreText): written file by file, no folder and no picture ever taken away. */
+  async function runImport(file, picked, replace, progress, { text = false, before = null } = {}) {
     const zip = await openZipFile(file)
     const stage = at('backup-import', randomBytes(6).toString('hex'))
     const report = { added: {}, replaced: {}, kept: {}, failed: [], skipped: [] }
@@ -586,7 +741,8 @@ export function createBackup(store, { version = '0.0.0', edition = '', platform 
     const fail = (kind, what, error) => report.failed.push({ kind, what: String(what), error: String(error?.message ?? error).slice(0, 300) })
     try {
       const sorted = await sortEntries(zip)
-      const history = picked.has('history')
+      if (text !== (sorted.manifest.text === true)) throw Object.assign(new Error('not that kind of zip'), { status: 400, code: 'NOT_BACKUP' })
+      const history = text || picked.has('history')
       const take = kind => picked.has(kind)
       progress.total = (take('cards') ? sorted.cards.size + sorted.forge.size : 0) + (take('chats') ? sorted.chats.size : 0) + (take('books') ? sorted.books.size : 0) + (take('presets') ? sorted.presets.size : 0) + 6
       const tick = step => {
@@ -594,16 +750,33 @@ export function createBackup(store, { version = '0.0.0', edition = '', platform 
         if (step) progress.step = step
       }
 
-      /** Prepare all entries on the same volume before replacing a live folder. */
-      const stageFolder = async (files, target) => {
+      /** Write `files` ([entry, rel]) into a fresh folder, then put it at `target` (the old one gone when replacing). */
+      const stageFolder = async (files, target, hashes = null) => {
         const temp = path.join(stage, path.basename(target) + '-' + randomBytes(3).toString('hex'))
         await mkdir(temp, { recursive: true })
-        for (const [entry, rel] of files) {
+        const copy = async ([entry, rel]) => {
           const dest = path.join(temp, ...rel.split('/'))
           if (path.relative(temp, dest).startsWith('..')) throw new Error(`bad path ${rel}`)
-          await mkdir(path.dirname(dest), { recursive: true })
-          await zip.copyTo(entry, dest)
+          if (path.dirname(dest) !== temp) await mkdir(path.dirname(dest), { recursive: true })
+          const hash = await zip.copyTo(entry, dest, { hash: Boolean(hashes), exclusive: Boolean(hashes) })
+          if (hashes) {
+            await flushCompanion(dest)
+            hashes.set(rel, hash)
+          }
         }
+        // Only independent media entries overlap. The ZIP reads use explicit
+        // byte offsets. Stop scheduling on error and drain the active copies
+        // before the staging directory or archive can be closed.
+        const queue = files.values()
+        let failure
+        const worker = async () => {
+          for (const pair of queue) {
+            if (failure) return
+            try { await copy(pair) } catch (error) { failure ??= error }
+          }
+        }
+        await Promise.all(Array.from({ length: hashes ? Math.min(4, files.length) : 1 }, worker))
+        if (failure) throw failure
         return temp
       }
       const placeFolder = async (files, target) => {
@@ -626,6 +799,23 @@ export function createBackup(store, { version = '0.0.0', edition = '', platform 
         }
       }
       const jsonOf = entry => readJsonEntry(zip, entry)
+      if (before) {
+        const keys = [...[...sorted.cards.keys()].map(id => `card:${id}`), ...[...sorted.books.keys()].map(id => `book:${id}`), ...[...sorted.presets.keys()].map(id => `preset:${id}`)]
+        for (const [kind, name] of Object.entries(LIST_FILES)) {
+          const list = sorted.root.get(name) ? await jsonOf(sorted.root.get(name)).catch(() => null) : null
+          for (const item of Array.isArray(list?.items) ? list.items : []) keys.push(`${kind}:${item?.id}`)
+        }
+        await before(keys)
+      }
+      /** Each of `files` ([entry, rel]) to its place under `dir`, the others there left alone; one that is the same already not written. */
+      const placeEach = async (files, dir) => {
+        for (const [entry, rel] of files) {
+          const target = path.join(dir, ...rel.split('/'))
+          const local = await stat(target).catch(() => null)
+          if (local?.size === entry.size && digest(await readFile(target)) === (await zip.hash(entry))) continue
+          await placeFile(entry, target)
+        }
+      }
       // Plugins' batch files read from the zip, to be written after the chats (see there): [{ name, target, here, owner, batch }].
       const batches = []
       /**
@@ -692,7 +882,7 @@ export function createBackup(store, { version = '0.0.0', edition = '', platform 
             else {
               await writeJson(target, { ...preset, id })
               const scripts = sorted.presetScripts.get(id)
-              await rm(at('preset-scripts', `${id}.json`), { force: true })
+              if (!text) await rm(at('preset-scripts', `${id}.json`), { force: true })
               if (scripts) await writeJson(at('preset-scripts', `${id}.json`), await jsonOf(scripts))
               count(here ? 'replaced' : 'added', 'presets')
             }
@@ -710,11 +900,18 @@ export function createBackup(store, { version = '0.0.0', edition = '', platform 
             else {
               const [meta, texts, pages] = await Promise.all(globals.map(entry => (entry ? jsonOf(entry) : null)))
               if (!isRecord(meta) || !Array.isArray(meta.helperList)) throw new Error('not the global scripts')
-              await writeJson(at(GLOBAL_SCRIPT_FILES[0]), meta)
-              await rm(at(GLOBAL_SCRIPT_FILES[1]), { force: true })
-              await rm(at(GLOBAL_SCRIPT_FILES[2]), { force: true })
-              if (isRecord(texts)) await writeJson(at(GLOBAL_SCRIPT_FILES[1]), texts)
-              if (isRecord(pages)) await writeJson(at(GLOBAL_SCRIPT_FILES[2]), pages)
+              if (text) {
+                const merged = await withLaterGlobals(meta, texts, pages)
+                await writeJson(at(GLOBAL_SCRIPT_FILES[1]), { scripts: merged.scripts })
+                await writeJson(at(GLOBAL_SCRIPT_FILES[2]), merged.pages)
+                await writeJson(at(GLOBAL_SCRIPT_FILES[0]), merged.meta)
+              } else await writeJson(at(GLOBAL_SCRIPT_FILES[0]), meta)
+              if (!text) {
+                await rm(at(GLOBAL_SCRIPT_FILES[1]), { force: true })
+                await rm(at(GLOBAL_SCRIPT_FILES[2]), { force: true })
+                if (isRecord(texts)) await writeJson(at(GLOBAL_SCRIPT_FILES[1]), texts)
+                if (isRecord(pages)) await writeJson(at(GLOBAL_SCRIPT_FILES[2]), pages)
+              }
               count(here ? 'replaced' : 'added', 'presets')
             }
           } catch (error) {
@@ -725,11 +922,12 @@ export function createBackup(store, { version = '0.0.0', edition = '', platform 
 
       if (take('lists')) {
         progress.step = 'lists'
-        await mergeLists(zip, sorted, replace, { count, fail, placeFile })
+        await mergeLists(zip, sorted, replace, { count, fail, placeFile, text })
         // 外观库: each look with its folder; 我的题材包.
         await mergeById('looks.json', 'looks', async (look, here) => {
           const files = sorted.looks.get(look.id) ?? []
-          if (files.length) await placeFolder(files, at('looks', look.id))
+          if (text) await placeEach(files, at('looks', look.id))
+          else if (files.length) await placeFolder(files, at('looks', look.id))
           else if (here) await rm(at('looks', look.id), { recursive: true, force: true })
         })
         await mergeById('genre-packs.json', 'genrePacks')
@@ -755,11 +953,12 @@ export function createBackup(store, { version = '0.0.0', edition = '', platform 
           const entry = sorted.root.get('providers.json')
           if (entry) {
             const archive = await jsonOf(entry)
-            const saved = await store.getProviders()
+            const saved = (await store.getProviders()).filter(p => !p.local)
             const incoming = (Array.isArray(archive?.providers) ? archive.providers : [])
               .filter(p => replace || !saved.some(s => s.id === p?.id))
               // Keys only when 密钥 was ticked, whatever the file has.
               .map(p => (picked.has('keys') ? p : keyless(p)))
+              .map(p => (text ? withOwnHeaders(p, saved.find(s => s.id === p?.id)) : p))
             const kept = (Array.isArray(archive?.providers) ? archive.providers.length : 0) - incoming.length
             if (kept) count('kept', 'providers', kept)
             if (incoming.length && archive?.format === PROVIDERS_FORMAT) {
@@ -769,6 +968,9 @@ export function createBackup(store, { version = '0.0.0', edition = '', platform 
               if (merged.updated.length) count('replaced', 'providers', merged.updated.length)
               for (const failed of merged.failed) fail('providers', failed, '')
               if (merged.keyless.length) report.keyless = merged.keyless
+              // From a snapshot, which has no keys: one deleted since comes back without the key it had.
+              const without = text ? incoming.filter(p => p.hadKey === true && !saved.some(s => s.id === p.id)).map(p => String(p.name)) : []
+              if (without.length) report.keyless = [...(report.keyless ?? []), ...without]
             }
           }
           for (const [name, entry] of sorted.root) {
@@ -817,7 +1019,8 @@ export function createBackup(store, { version = '0.0.0', edition = '', platform 
             if (here && !replace) {
               if (counted) count('kept', 'cards')
             } else {
-              await placeFolder(own, target)
+              if (text) await placeCardText(card, own.filter(([, rel]) => rel !== 'card.json'), sorted.cardText.get(id), { jsonOf, placeEach })
+              else await placeFolder(own, target)
               if (counted) count(here ? 'replaced' : 'added', 'cards')
             }
           } catch (error) {
@@ -836,7 +1039,7 @@ export function createBackup(store, { version = '0.0.0', edition = '', platform 
               const base = path.basename(group)
               // The draft's own files and folder (<id>.history/), none of the others in forge/.
               const folder = path.dirname(at('forge', ...group.split('/')))
-              for (const name of await readdir(folder).catch(() => [])) {
+              if (!text) for (const name of await readdir(folder).catch(() => [])) {
                 if (name === `${base}.json` || name.startsWith(`${base}.`)) await rm(path.join(folder, name), { recursive: true, force: true })
               }
               for (const [entry, rel] of own) await placeFile(entry, at('forge', ...rel.split('/')))
@@ -847,7 +1050,8 @@ export function createBackup(store, { version = '0.0.0', edition = '', platform 
           }
           tick()
         }
-        await mergeOrders(zip, sorted, replace)
+        await mergeOrders(zip, sorted, replace, text)
+        if (text) await placeEach(sorted.plotDrafts, at(PLOT_DRAFTS)).catch(error => fail('cards', PLOT_DRAFTS, error))
         // What the frames kept, an owner a file: kept unless replacing (an owner's storage is one, as a card is).
         for (const [name, entry] of sorted.frameStorage) {
           try {
@@ -861,7 +1065,18 @@ export function createBackup(store, { version = '0.0.0', edition = '', platform 
                 if (!/^plugin:[\w-]{1,100}$/.test(kept.owner) || name !== 'batch-' + frameStorageName(kept.owner) || !kept.batch) throw new Error('Invalid plugin snapshot')
                 // Restore the data, not a grant from a different device or an old revision. Written once the chats
                 // are in place (below: only the rows of chats that are there then).
-                batches.push({ name, target, here, owner: kept.owner, batch: { ...checkedStorage(kept.batch), expanded: false, revision: randomUUID() } })
+                const batch = { ...checkedStorage(kept.batch), expanded: false, revision: randomUUID() }
+                if (text) {
+                  // This device's own: the room the player gave it stays, and so do the rows of the chats the snapshot
+                  // does not put back (made since, or left out of it).
+                  let now = null
+                  try {
+                    now = checkedStorage((await readJsonOr(target, null))?.batch)
+                  } catch { /* damaged since: the snapshot's alone */ }
+                  batch.expanded = kept.batch.expanded || now?.expanded === true
+                  batch.rows = [...batch.rows.filter(([chat]) => chat === '*' || sorted.chats.has(chat)), ...(now?.rows ?? []).filter(([chat]) => chat !== '*' && !sorted.chats.has(chat))]
+                }
+                batches.push({ name, target, here, owner: kept.owner, batch })
                 continue
               } else await placeFile(entry, target)
               count(here ? 'replaced' : 'added', 'frameStorage')
@@ -892,15 +1107,28 @@ export function createBackup(store, { version = '0.0.0', edition = '', platform 
         progress.step = 'chats'
         for (const [id, entry] of sorted.chats) {
           try {
+            if (text) {
+              const live = await readFile(at('chats', `${id}.json`)).catch(() => null)
+              // As it is already: not written again, so its time and the other devices' copy stay.
+              if (live && digest(live) === digest(await zip.read(entry, CHAT_ENTRY_LIMIT))) {
+                await placeGuide(id, sorted.guides.get(id), placeEach)
+                count('kept', 'chats')
+                tick()
+                continue
+              }
+              // One that cannot be read any more must not keep the readable one out: kept beside it.
+              if (live) await store.getChat(id).catch(async error => {
+                if (error.status === 500) await renameOver(at('chats', `${id}.json`), at('chats', `${id}.json.bad-${Date.now()}`))
+              })
+            }
+            const snapshot = await restoreSnapshot(store, id)
             let chat = checkedChat(await jsonOf(entry), id)
             if (!cardIds.has(String(chat.cardId))) {
               report.skipped.push({ kind: 'chats', what: String(chat.title || id), reason: 'no-card' })
               tick()
               continue
             }
-            const target = at('chats', `${id}.json`)
-            const before = await chatIdentity(target)
-            const here = before !== null
+            const here = snapshot.chat !== null
             if (here && !replace) {
               count('kept', 'chats')
               tick()
@@ -910,20 +1138,32 @@ export function createBackup(store, { version = '0.0.0', edition = '', platform 
             if (!history) chat = { ...chat, nodes: withoutOldImages(chat.nodes) }
             // What it points at that this device does not have: let go of, as when a preset or book is deleted.
             if (chat.presetId && !isBuiltinPreset(chat.presetId) && !presetIds.has(chat.presetId)) chat.presetId = null
-            if (Array.isArray(chat.bookIds)) chat.bookIds = chat.bookIds.filter(bookId => bookIds.has(bookId))
+            // The card's own book (server/chats.mjs booksForCard) is in the card, not among the books.
+            if (Array.isArray(chat.bookIds)) chat.bookIds = chat.bookIds.filter(bookId => bookIds.has(bookId) || bookId === `card-${chat.cardId}`)
             const pictures = (sorted.media.get(id) ?? []).filter(([, rel]) => !old.has(rel))
             // Check the entire unit before moving any live attachment. In
             // particular, a bad guide must not leave the new story installed.
             const talk = sorted.guides.get(id)
             let guide = null
             if (talk) {
-              checkGuide(await jsonOf(talk), id)
-              guide = path.join(stage, 'guide-' + randomBytes(6).toString('hex'))
-              await mkdir(stage, { recursive:true })
-              await zip.copyTo(talk, guide)
+              const contents = await zip.read(talk, CHAT_ENTRY_LIMIT)
+              const session = JSON.parse(contents.toString('utf8'))
+              if (!isRecord(session) || (session.chatId && session.chatId !== id) || !Array.isArray(session.turns)) throw new Error(msg`备份里的剧情向导记录与对话不符，未替换。`)
+              const file = path.join(stage, 'guide-' + randomBytes(6).toString('hex'))
+              await mkdir(stage, { recursive: true })
+              await writeFile(file, contents, { flag: 'wx' })
+              await flushCompanion(file)
+              guide = { file, proof: digest(contents) }
             }
-            const media = pictures.length ? await stageFolder(pictures, at('media', id)) : null
-            await restoreChat(store, { ...chat, id }, { before, media, guide, replace, busy: chatBusy })
+            let media = null
+            if (pictures.length) {
+              const hashes = new Map()
+              const file = await stageFolder(pictures, at('media', id), hashes)
+              media = { file, proof: mediaDigest(hashes) }
+            }
+            // Not replacing, to restoreChat: what the zip lacks stays (a text snapshot has no picture).
+            await restoreChat(store, { ...chat, id }, { snapshot, media, guide, replace: replace && !text, busy: chatBusy })
+            if (text) (report.chats ??= []).push({ id, cardId: chat.cardId })
             count(here ? 'replaced' : 'added', 'chats')
           } catch (error) {
             fail('chats', id, error)
@@ -932,14 +1172,14 @@ export function createBackup(store, { version = '0.0.0', edition = '', platform 
         }
       }
 
-      // A plugin's batches are rows of [chat, key, value] (plugin-storage.mjs): only those of chats this device has now,
-      // its own and the ones that just came, are kept. The rows of a chat that is nowhere (its card on neither side, 对话
+      // A plugin's batches are rows of [chat, key, value] (plugin-storage.mjs; '*' for what it keeps across chats): only
+      // that and those of chats this device has now, its own and the ones that just came, are kept. The rows of a chat that is nowhere (its card on neither side, 对话
       // not ticked) would count against the plugin's room for good, with no chat to delete to let go of them.
       if (batches.length) {
         const chatIds = new Set((await readdir(store.dirs.chats).catch(() => [])).filter(name => name.endsWith('.json')).map(name => name.slice(0, -5)))
         for (const { name, target, here, owner, batch } of batches) {
           try {
-            await writeJson(target, { owner, data: {}, batch: { ...batch, rows: batch.rows.filter(([chat]) => chatIds.has(chat)) } })
+            await writeJson(target, { owner, data: {}, batch: { ...batch, rows: batch.rows.filter(([chat]) => chat === '*' || chatIds.has(chat)) } })
             count(here ? 'replaced' : 'added', 'frameStorage')
           } catch (error) {
             fail('cards', `frame-storage/${name}`, error)
@@ -950,7 +1190,7 @@ export function createBackup(store, { version = '0.0.0', edition = '', platform 
       if (take('settings') || take('presets') || take('books') || take('providers')) {
         progress.step = 'settings'
         try {
-          await mergeSettings(zip, sorted, picked, replace, { bookIds, presetIds, placeFile, count })
+          await mergeSettings(zip, sorted, picked, replace, { bookIds, presetIds, placeFile, count, text })
         } catch (error) {
           fail('settings', 'settings.json', error)
         }
@@ -987,6 +1227,20 @@ export function createBackup(store, { version = '0.0.0', edition = '', platform 
         }
         tick()
       }
+      if (take('extensions') && extensions) {
+        progress.step = 'extensions'
+        const listed = sorted.root.get('extensions.json') ? await jsonOf(sorted.root.get('extensions.json')).catch(() => null) : null
+        for (const record of Array.isArray(listed?.list) ? listed.list : []) {
+          try {
+            const files = []
+            for (const [entry, name] of sorted.extensions.get(`${record?.id}/${record?.print}`) ?? []) files.push({ name, data: await zip.read(entry) })
+            const data = sorted.extensionData.get(record?.id)
+            count(await extensions.adopt({ record, files, data: data ? await jsonOf(data) : null }, { replace }), 'extensions')
+          } catch (error) {
+            fail('extensions', record?.name ?? 'extensions.json', error)
+          }
+        }
+      }
       progress.done = progress.total
       return report
     } finally {
@@ -996,8 +1250,85 @@ export function createBackup(store, { version = '0.0.0', edition = '', platform 
     }
   }
 
-  /** 正则, 正则集, 你的角色, 文风, 屏蔽词, 提示词库: item by item, by id. */
-  async function mergeLists(zip, sorted, replace, { count, fail, placeFile }) {
+  /** The plot guide's talk of a chat that is as it was: put back alone when it is not. */
+  const placeGuide = (id, entry, placeEach) => (entry ? placeEach([[entry, `${id}.json`]], at('guides')) : null)
+
+  /** A provider from a snapshot (no keys in it) with the key-carrying headers it has here, while its address is the same. */
+  function withOwnHeaders(provider, here) {
+    if (!isRecord(here?.headers) || originOf(here.baseURL) !== originOf(provider.baseURL)) return provider
+    const own = Object.fromEntries(Object.entries(here.headers).filter(([name]) => SECRET_NAME.test(name)))
+    return { ...provider, headers: { ...own, ...(isRecord(provider.headers) ? provider.headers : {}) } }
+  }
+
+  /**
+   * A card's words back as the snapshot has them: its lists, the JSON inside its picture (the picture as it is now), and
+   * last card.json, which says whether there is a picture by whether there is one.
+   */
+  async function placeCardText(card, files, textEntry, { jsonOf, placeEach }) {
+    await placeEach(files, at('cards', card.id))
+    const picture = await readFile(store.avatarPath(card.id)).catch(() => null)
+    const source = files.find(([, rel]) => rel === 'source.json')
+    // One without a picture then had its JSON beside it: a picture since carries that.
+    const raw = textEntry ? await jsonOf(textEntry) ?? (source ? await jsonOf(source[0]) : null) : null
+    let written = Boolean(picture)
+    if (textEntry && picture && !same(rawOfPicture(picture), raw)) {
+      let png = null
+      try {
+        png = raw ? writeCardPng(picture, raw) : withoutCard(picture)
+      } catch {
+        // A picture that is no PNG carries no words.
+        written = false
+      }
+      // Never a picture other than the one there.
+      if (png && pictureMark(png) === pictureMark(picture)) {
+        const temp = `${store.avatarPath(card.id)}.importing-${randomBytes(3).toString('hex')}`
+        await writeFile(temp, png)
+        await renameOver(temp, store.avatarPath(card.id))
+      }
+    }
+    // No picture to carry them (deleted since): beside the card, where a card imported from a JSON keeps its own.
+    if (raw && !written && !source) await writeJson(store.sourcePath(card.id), raw)
+    // None then, neither in a picture nor beside it.
+    if (textEntry && !raw) await rm(store.sourcePath(card.id), { force: true })
+    const next = { ...card, hasAvatar: Boolean(picture) }
+    if (next.coverArt && !(await exists(store.coverArtPath(card.id)))) delete next.coverArt
+    await writeJson(at('cards', card.id, 'card.json'), next)
+  }
+
+  /**
+   * The global scripts and plugins of a snapshot, and after them those that came since, whole (each script with its
+   * switch, a plugin with its record, pages and what the player lets it do). → { meta, scripts, pages }.
+   */
+  async function withLaterGlobals(meta, texts, pages) {
+    const [here, hereTexts, herePages] = await Promise.all(GLOBAL_SCRIPT_FILES.map(name => readJsonOr(at(name), {})))
+    const list = value => (Array.isArray(value) ? value : [])
+    const ids = new Set(list(meta.plugins).map(one => one?.id))
+    const keyOf = script => (script?.plugin ? `plugin ${script.plugin}` : `script ${script?.id || script?.name}`)
+    const scripts = [...list(texts?.scripts)]
+    const switches = [...meta.helperList]
+    const had = new Set(scripts.map(keyOf))
+    list(hereTexts?.scripts).forEach((script, i) => {
+      if (had.has(keyOf(script)) || (script?.plugin && ids.has(script.plugin))) return
+      scripts.push(script)
+      switches.push(list(here?.helperList)[i] ?? { name: script?.name ?? '', on: false })
+    })
+    const permissions = kind => ({ ...here?.scriptPermissions?.[kind], ...meta.scriptPermissions?.[kind] })
+    return {
+      scripts,
+      pages: { ...(isRecord(herePages) ? herePages : {}), ...(isRecord(pages) ? pages : {}) },
+      meta: {
+        ...here,
+        ...meta,
+        helperList: switches,
+        plugins: [...list(meta.plugins), ...list(here?.plugins).filter(one => !ids.has(one?.id))],
+        gonePlugins: list(here?.gonePlugins).filter(one => !ids.has(one?.id)),
+        scriptPermissions: { ...here?.scriptPermissions, ...meta.scriptPermissions, byScript: permissions('byScript'), byPlugin: permissions('byPlugin') },
+      },
+    }
+  }
+
+  /** 正则, 正则集, 你的角色, 文风, 屏蔽词, 提示词库: item by item, by id. `text`: the file's order and default too, what came since after. */
+  async function mergeLists(zip, sorted, replace, { count, fail, placeFile, text = false }) {
     const read = async name => {
       const entry = sorted.root.get(name)
       return entry ? readJsonEntry(zip, entry).catch(error => {
@@ -1007,6 +1338,12 @@ export function createBackup(store, { version = '0.0.0', edition = '', platform 
     }
     /** `incoming` merged into `local` by id: new ones added, ones here kept or replaced. */
     const byId = (local, incoming, kind) => {
+      if (text) {
+        const items = incoming.filter(isRecord)
+        count('replaced', kind, items.length)
+        const has = new Set(items.map(item => item.id))
+        return [...items, ...local.filter(item => (item?.id ? !has.has(item.id) : !items.some(one => same(one, item))))]
+      }
       const out = [...local]
       for (const item of incoming) {
         if (!isRecord(item)) continue
@@ -1038,7 +1375,7 @@ export function createBackup(store, { version = '0.0.0', edition = '', platform 
         }
         const items = byId(local.items, incoming.items, kind === 'persona' ? 'personas' : 'styles')
         const cards = replace ? { ...local.cards, ...incoming.cards } : { ...incoming.cards, ...local.cards }
-        return { defaultId: local.defaultId, items, cards }
+        return { defaultId: text ? incoming.defaultId : local.defaultId, items, cards }
       })
     }
     const legacy = sorted.root.get('persona.json')
@@ -1063,17 +1400,19 @@ export function createBackup(store, { version = '0.0.0', edition = '', platform 
   }
 
   /** 拖拽排序 and 分组 order, and which cards may call the model from scripts. */
-  async function mergeOrders(zip, sorted, replace) {
+  async function mergeOrders(zip, sorted, replace, text = false) {
+    // A snapshot's order first, and after it what is new since.
+    const together = (local, incoming) => (text ? [...incoming, ...local.filter(one => !incoming.includes(one))] : [...local, ...incoming.filter(one => !local.includes(one))])
     const read = async name => (sorted.root.get(name) ? readJsonEntry(zip, sorted.root.get(name)).catch(() => null) : null)
     const order = await read('card-order.json')
     if (Array.isArray(order?.ids)) {
       const local = await store.getCardOrder()
-      await store.saveCardOrder(local.length ? [...local, ...order.ids.filter(id => !local.includes(id))] : order.ids)
+      await store.saveCardOrder(together(local, order.ids))
     }
     const groups = await read('group-order.json')
     if (Array.isArray(groups?.names)) {
       const local = await store.getGroupOrder()
-      await store.saveGroupOrder([...local, ...groups.names.filter(name => !local.includes(name))])
+      await store.saveGroupOrder(together(local, groups.names))
     }
     const permissions = await read('script-permissions.json')
     if (isRecord(permissions)) {
@@ -1087,12 +1426,17 @@ export function createBackup(store, { version = '0.0.0', edition = '', platform 
    * The file's settings for the ticked kinds: on this device's defaults, or over what it has when replacing. Books
    * and presets this device does not have are let go of. The background picture comes with 外观.
    */
-  async function mergeSettings(zip, sorted, picked, replace, { bookIds, presetIds, placeFile, count }) {
+  async function mergeSettings(zip, sorted, picked, replace, { bookIds, presetIds, placeFile, count, text = false }) {
     const entry = sorted.root.get('settings.json')
     if (!entry) return
     const incoming = await readJsonEntry(zip, entry)
     if (!isRecord(incoming)) return
     const [current, base] = await Promise.all([store.getSettings(), defaults()])
+    // A snapshot's, and after them those of the cards that came since.
+    if (text && isRecord(incoming.cardPresets)) {
+      const later = Object.entries(current.cardPresets).filter(([cardId, presetId]) => !sorted.cards.has(cardId) && (isBuiltinPreset(presetId) || presetIds.has(presetId)))
+      incoming.cardPresets = { ...Object.fromEntries(later), ...incoming.cardPresets }
+    }
     const patch = {}
     for (const [key, value] of Object.entries(incoming)) {
       if (LOCAL_SETTINGS.has(key) || !(key in current) || !picked.has(settingsKind(key))) continue
@@ -1119,7 +1463,8 @@ export function createBackup(store, { version = '0.0.0', edition = '', platform 
       if (picture) {
         await placeFile(picture, at('ui', name))
         backdrop = name
-      } else backdrop = current.appearance?.backdrop ?? ''
+      } else if (text && (!name || (SEGMENT.test(name) && (await exists(at('ui', name)))))) backdrop = name ?? ''
+      else backdrop = current.appearance?.backdrop ?? ''
     }
     if (!Object.keys(patch).length) return
     await store.saveSettings(patch, backdrop === undefined ? {} : { backdrop })
@@ -1130,7 +1475,7 @@ export function createBackup(store, { version = '0.0.0', edition = '', platform 
     const picked = cleanInclude(include)
     if (picked.has('chats')) await visitChats(picked)
   }
-  return { survey, checkExport, exportTo, inspect, startImport, status }
+  return { survey, checkExport, exportTo, exportText, restoreText, inspect, startImport, status }
 }
 
 /** A name for the zip: CicaTavern-backup-20261118-2130.zip. */

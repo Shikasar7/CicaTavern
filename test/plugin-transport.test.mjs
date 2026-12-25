@@ -572,7 +572,7 @@ test('not on, not allowed, refused, or allowed and taken back: its hooks are not
   assert.ok(off && unasked)
 })
 
-test('the answer is this server\'s: not in what 多端同步 carries; uninstalled or updated to do more, forgotten', async t => {
+test('the answer is this server\'s: not in what 多端同步 carries; an update keeps it, whatever it can do more; uninstalled, forgotten', async t => {
   const { install, call, store, dataRoot } = await app(t, () => plain('好。'))
   const code = 'CicaTavern.transport.register({ beforeRequest() {} })'
   const one = await install('同步看看', code)
@@ -581,12 +581,12 @@ test('the answer is this server\'s: not in what 多端同步 carries; uninstalle
   assert.doesNotMatch(JSON.stringify(portable), /transport-grants|"transport":"allow"|transportGrant/)
   const kept = JSON.parse(await readFile(path.join(dataRoot, 'transport-grants.json'), 'utf8'))
   assert.equal(kept[one.id].decision, 'allow')
-  // A new version from a file that can do more (it calls the model now): off, and asked again.
+  // A new version from a file that can do more (it calls the model now): the answer stands.
   const file = { format: 'cicatavern-plugin', version: 1, name: '同步看看', scripts: [{ name: 'hooks', content: `${code}; generate({})` }] }
   const more = () => call('/api/plugins/import', 'POST', { filename: 'x.json', data: Buffer.from(JSON.stringify(file)).toString('base64'), replace: one.id })
   const replaced = await more()
   const grant = async () => (await call('/api/plugins/transport')).grants[one.id]
-  assert.equal(await grant(), undefined)
+  assert.equal(await grant(), 'allow')
   // 撤销 that replacement: the old version back, and what was said to it here.
   await call(`/api/plugins/${one.id}/undo`, 'POST', { backup: replaced.backup })
   assert.equal(await grant(), 'allow')
@@ -595,9 +595,12 @@ test('the answer is this server\'s: not in what 多端同步 carries; uninstalle
   await call(`/api/plugins/${one.id}/transport`, 'PUT', { decision: 'deny' })
   await call(`/api/plugins/${one.id}/undo`, 'POST', { backup: again.backup })
   assert.equal(await grant(), 'deny')
+  // Uninstalled and put in again: asked.
+  await call(`/api/plugins/${one.id}`, 'DELETE')
+  assert.deepEqual((await call('/api/plugins/transport')).grants, {})
 })
 
-test('多端同步 taking a plugin away, bringing it back, or making it able to do more: asked again; the same as it was: still allowed', async t => {
+test('多端同步 taking a plugin away or bringing it back: asked again; the same as it was, or able to do more: still allowed', async t => {
   const { install, call, store } = await app(t, () => plain('好。'))
   const one = await install('同步来的', 'CicaTavern.transport.register({ beforeRequest() {} })')
   const grant = async () => (await call('/api/plugins/transport')).grants[one.id]
@@ -608,8 +611,7 @@ test('多端同步 taking a plugin away, bringing it back, or making it able to 
   assert.equal(await grant(), 'allow', 'nothing changed')
   // Able to do more on the other device (it calls the model now).
   await plugins.takePortable({ ...same, plugins: same.plugins.map(plugin => ({ ...plugin, uses: [...plugin.uses, 'model'] })) })
-  assert.equal(await grant(), undefined)
-  assert.deepEqual((await call('/api/plugins/transport')).ask.map(plugin => plugin.name), ['同步来的'])
+  assert.equal(await grant(), 'allow')
   // Taken away, then brought back.
   await plugins.takePortable(same)
   await allow()
@@ -1000,4 +1002,15 @@ test('the preview runs no hook and names the plugins that will', async t => {
   const preview = await call(`/api/chats/${chat.id}/prompt`)
   assert.deepEqual(preview.transportPlugins, ['预览'])
   assert.doesNotMatch(preview.systemPrompt, /【钩子】/)
+})
+
+test('a gate introduced across chunks by transport stops the saved story', async t => {
+  const { call, chat, install, turn, asked } = await app(t, () => plain('抬头。\nGO', 'AL\n越界。'))
+  await call('/api/cards/' + chat.cardId + '/game', 'PUT', {level:'light'})
+  await install('标记', 'CicaTavern.transport.register({ beforeRequest() { return { streamReplaceRules: [["GOAL","【检定|灵巧|DC12】"]] } } })')
+  const { node, events, error } = await turn('看')
+  assert.ok(node, JSON.stringify(error))
+  assert.equal(node.raw,'抬头。\n【检定|灵巧|DC12】')
+  assert.equal(asked.length,1)
+  assert.equal(events.at(-1).type,'done')
 })

@@ -21,7 +21,7 @@ test('置顶, 收藏 and the dragged order are kept by the server, across a rest
   let server = await app.listen({ port: 0 })
   t.after(async () => {
     server.close()
-    await rm(root, { recursive: true, force: true })
+    await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
   })
   let base = `http://127.0.0.1:${server.address().port}`
   const headers = { 'content-type': 'application/json', 'x-agent-tavern': '1' }
@@ -86,7 +86,7 @@ test('the groups dragged into an order keep it, through a rename; a dissolved gr
   const server = await app.listen({ port: 0 })
   t.after(async () => {
     server.close()
-    await rm(root, { recursive: true, force: true })
+    await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
   })
   const base = `http://127.0.0.1:${server.address().port}`
   const send = async (method, url, body) => {

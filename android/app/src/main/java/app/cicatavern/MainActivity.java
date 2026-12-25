@@ -71,6 +71,7 @@ public class MainActivity extends Activity {
     private PermissionRequest pendingMicrophone;
     private ApkUpdate update;
     private ContentSignals contentSignals;
+    private ReadingStore reading;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -81,6 +82,7 @@ public class MainActivity extends Activity {
 
         update = ApkUpdate.attach(this, state -> main.post(() ->
             web.evaluateJavascript("window.dispatchEvent(new CustomEvent('cicatavern-apk', { detail: " + state + " }))", null)));
+        reading = new ReadingStore(getApplicationContext());
         newWebView();
         recordCrashes();
         contentSignals = ContentSignals.forPackage(getApplicationContext());
@@ -324,16 +326,16 @@ public class MainActivity extends Activity {
         web.loadDataWithBaseURL(null, html, "text/html", "utf-8", null);
     }
 
-    /** Back closes the top dialog or drawer; with none open, the app goes to the background (it keeps running). */
+    /** Back goes a level up in the top window or closes it, or a drawer; with none open, the app goes to the background (it keeps running). */
     @Override
     @SuppressWarnings("deprecation")
     public void onBackPressed() {
-        // The app's own dialogs sit above all; then a card script's window over the app (web/app.js agentTavernBack),
-        // whose own menus close before it does.
+        // The app's own dialogs sit above all; then a card script's window over the app, whose own menus close before it
+        // does (web/app.js agentTavernBack). A dialog while the page has not got that far: closed.
         String script = "(() => {"
+            + "if (typeof window.agentTavernBack === 'function' && window.agentTavernBack()) return 'closed';"
             + "const d = [...document.querySelectorAll('dialog[open]')].pop();"
             + "if (d) { d.close(); return 'closed' }"
-            + "if (typeof window.agentTavernBack === 'function' && window.agentTavernBack()) return 'closed';"
             + "if (document.querySelector('.stage.vn-full')) { document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); return 'closed' }"
             + "const app = document.querySelector('.app');"
             + "if (app && (app.classList.contains('show-left') || app.classList.contains('show-right'))) { app.classList.remove('show-left', 'show-right'); return 'closed' }"
@@ -650,6 +652,27 @@ public class MainActivity extends Activity {
             if (!allowed(key) || color == null || !color.matches("#[0-9a-fA-F]{6}")) return;
             int painted = Color.parseColor(color);
             main.post(() -> paintBars(painted));
+        }
+
+        /** The place in the story and the drafts, kept on this phone (ReadingStore). */
+        @JavascriptInterface
+        public String readingRead(String key, String name) {
+            return allowed(key) ? reading.read(name) : "";
+        }
+
+        @JavascriptInterface
+        public boolean readingWrite(String key, String name, String text) {
+            return allowed(key) && reading.write(name, text);
+        }
+
+        @JavascriptInterface
+        public int readingDrafts(String key) {
+            return allowed(key) ? reading.draftCount() : 0;
+        }
+
+        @JavascriptInterface
+        public boolean readingForget(String key) {
+            return allowed(key) && reading.forgetDrafts();
         }
 
         @JavascriptInterface

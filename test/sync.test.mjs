@@ -269,6 +269,14 @@ test('a deletion reaches the other side into its 同步回收站, comes back fro
   // Restored here: the next sync gives it back to A.
   assert.equal((await now(b, idOfA)).pushed, 1)
   assert.ok(await a.has('cards/c1/card.json'))
+  // Deleted again, and taken back over there: it is here once more, and in no bin (its old copy would go over it).
+  const { changeId } = await a.ok('/api/cards/c1', { method: 'DELETE' })
+  await now(b, idOfA)
+  assert.equal((await b.ok('/api/sync/trash')).length, 1)
+  await a.ok(`/api/trash/${changeId}/restore`, { method: 'POST', body: {} })
+  await now(b, idOfA)
+  assert.ok(await b.has('cards/c1/card.json'))
+  assert.equal((await b.ok('/api/sync/trash')).length, 0)
 
   // 撤销这次: a pull of a changed book, put back.
   await a.put('worldbooks/w1.json', { id: 'w1', name: 'Book v2', entries: [], importedAt: '2026-12-01T00:00:00.000Z' })

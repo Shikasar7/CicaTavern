@@ -31,7 +31,7 @@ CicaTavern 会弹出的报错：原文（中文和英文界面各一行）、什
 
 1. 弹窗里提到「端口 … 已被占用」的，见「端口 8790 被占用」一节。
 2. 第一次打开时 Windows 弹「Windows 已保护你的电脑」的，见对应一节。
-3. 服务的日志在 `%USERPROFILE%\.cicatavern\logs\server.log`。把日志或截图发到群里时，确认里面没有 API Key。
+3. 服务的日志在 `%USERPROFILE%\.cicatavern\logs\server.log`。把日志或截图发到群里时，确认里面没有 API Key，并且把手机链接里 `#k=` 后面那串遮住：开着手机访问时日志里会有，那是口令。
 4. 应用窗口用 Edge 或 Chrome 打开（没有地址栏）。两个都没装时会用默认浏览器打开 http://127.0.0.1:8790/ 。
 
 ## 端口 8790 被占用 {#err-port-in-use}
@@ -79,6 +79,19 @@ CicaTavern 会弹出的报错：原文（中文和英文界面各一行）、什
 2. 粘贴新的 API Key（只要密钥本身，不要带前后的空格或「Bearer」）。
 3. 点「从接口获取模型列表」：能列出模型就说明密钥和地址都对了。
 4. 中转站的密钥只能配它自己的地址；Kimi、智谱等国内站和国际站的密钥不通用。
+
+## 换了供应商的地址，要重新填 API Key {#err-provider-key-moved}
+
+- 也叫：改了 Base URL 之后 401、换地址后缺密钥、密钥不见了、换中转站、换域名、换端口
+- 原文：{0} 拒绝了请求：地址换了，原来保存的 API Key 没有带过去，要重新填。（{1}）
+- 原文：地址换了：原来保存的密钥（{0}）不会带到新地址，要重新填。不填就保存，原来的会删掉；改回原来的地址就照旧用它。
+- 原文：已保存。「{0}」换了地址，原来的 API Key 没有留下，要重新填
+- 英文：{0} rejected the request: the address changed, so the saved API key was not sent. Enter the key again. ({1})
+- 英文：The address changed: the saved key ({0}) won't go to the new one, so enter a key again. Saving without one deletes the saved key; put the old address back to keep using it.
+- 英文：Saved. "{0}" moved to another address: its saved API key was not kept, so enter it again
+- 出现在：在「模型供应商」里改了 Base URL，没有重新填 API Key，就点「从接口获取模型列表」或「保存」时
+- 原因：保存的密钥只发给它原来的地址。Base URL 的开头（http 还是 https）、域名或端口换了，就算换了地址，旧密钥不会发过去，免得密钥落到别人手里。只改域名后面的路径（比如加上 /v1）不算。
+- 解决：在「API Key」里粘贴新地址用的密钥再保存。还没保存的，把 Base URL 改回原来的，旧密钥就照旧能用；已经保存了的，旧密钥没有留底，要从供应商网站重新复制。不用密钥的本机服务不用管这条。
 
 ## 供应商返回 404 {#err-provider-404}
 
@@ -160,6 +173,25 @@ CicaTavern 会弹出的报错：原文（中文和英文界面各一行）、什
 - 原因：文件正被别的程序打开、被移走了，或者原来的文件夹换成了指到别处的链接；或者超过 30 天（旧版合计超过 500 MB 时，旧的先清掉）。
 - 解决：关掉占用文件的程序再撤一次。移走了的，把文件放回原处再撤。旧版已经清掉的没有办法。
 
+## 改动或删除撤不回来 {#err-changes-undo}
+
+- 也叫：撤销失败、还原失败、删不掉、文件被占用
+- 原文：这条改动记录已经清掉了，撤不回来了
+- 英文：This change record has been cleared, so it can't be undone
+- 原文：这一条已经撤销过了
+- 英文：This one has already been undone
+- 原文：有文件正被别的程序占用，没有动它。关掉占用的程序再试一次（{0}）
+- 英文：A file is in use by another program, so nothing was changed. Close that program and try again ({0})
+- 原文：这是最后一个，不能删
+- 英文：This is the last one, so it can't be deleted
+- 原文：玩家后来改过的，插件不能盖掉：conflicts 只能是 'ask' 或 'mine'
+- 英文：A plugin can't overwrite what the player changed since: conflicts must be 'ask' or 'mine'
+- 原文：「{0}」已经删掉了。它在回收站里的话，先还原，再撤销这次改动
+- 英文：“{0}” has been deleted. If it is in the recycle bin, restore it first, then undo this change
+- 出现在：设置 → 更多 → 改动和回收站，提示里的「撤销」，删除角色卡、预设、世界书时，插件撤销自己的改动时
+- 原因：第一、二条：记录只留 30 天，或者在别的窗口、别的设备上已经撤过、清掉了。第三条：有程序正开着这个文件（看图软件、压缩软件、杀毒软件），Windows 不让动它。第四条：至少要留一个你的角色和一个文风。第五条是给写插件的人看的。第六条：那次改的东西后来整个删掉了，没有地方可以改回去。
+- 解决：被占用的，关掉那个程序再点一次，删除和还原都不会做到一半，东西还在原处。最后一个不想要的话，直接改它的名字和内容。改过又删掉的，在「回收站」里还原以后，那条改动还能撤。见[改动和回收站](features.md#changes-bin)。
+
 ## 供应商服务出错或太忙 {#err-provider-server-error}
 
 - 也叫：500、502、503、504、529、Internal Server Error、Bad Gateway、overloaded、high demand、UNAVAILABLE、模型繁忙
@@ -207,8 +239,8 @@ CicaTavern 会弹出的报错：原文（中文和英文界面各一行）、什
 - 原文：供应商「{0}」还没有填 API Key
 - 英文：Provider "{0}" has no API key yet
 - 出现在：发出一轮对话时
-- 原因：选的模型属于一个没填 API Key 的供应商。本机或局域网里的模型服务（LM Studio、Ollama）不用密钥，别的都要。
-- 解决：在「管理模型供应商…」里给它粘贴 API Key。安卓版和电脑版的数据不通，手机上要再填一次。
+- 原因：选的模型属于一个没填 API Key 的供应商，或者改了它的 Base URL、没有重新填 Key（见[换了供应商的地址，要重新填 API Key](#err-provider-key-moved)）。本机或局域网里的模型服务（LM Studio、Ollama）不用密钥，别的都要。
+- 解决：在「管理模型供应商…」里给它粘贴 API Key。手机应用和电脑版各存各的 Key，手机上要再填一次（多端同步默认也不带 Key）。
 
 ## 保存供应商时提示填写不对 {#err-provider-form}
 
@@ -243,10 +275,12 @@ CicaTavern 会弹出的报错：原文（中文和英文界面各一行）、什
 - 也叫：模型不见了、模型没了、不可用
 - 原文：{0}（不可用）
 - 原文：供应商「{0}」已经删除，换一个模型再试
+- 原文：这个对话选的是电脑上登录的 ChatGPT 会员，这里不能用，换一个模型再试
 - 英文：{0} (unavailable)
 - 英文：Provider "{0}" has been deleted. Pick another model and try again
+- 英文：This chat uses the ChatGPT plan signed in on your computer, which can't be used here. Pick another model and try again
 - 出现在：顶栏模型选择、创作角色卡和对话修改的模型选择
-- 原因：这个对话（或这个窗口）记着的模型已经找不到了：供应商被删了，或者供应商的模型列表里删掉了这个模型。
+- 原因：这个对话（或这个窗口）记着的模型已经找不到了：供应商被删了，或者供应商的模型列表里删掉了这个模型。选的是「ChatGPT 会员」的模型时，是这台设备上没有登录：退出了登录，或者对话是同步到手机应用里的（手机应用不能登录）。
 - 解决：在顶栏的模型选择里换一个现在有的模型，或者选「默认」。
 
 ## Google 没有发令牌 {#err-google-token}
@@ -307,6 +341,145 @@ CicaTavern 会弹出的报错：原文（中文和英文界面各一行）、什
 
 还没写出文字就断开的，这一轮不保存，你写的话放回输入框，提示写的是同一句「连接被上游断开」。
 
+## ChatGPT 登录没成功 {#err-chatgpt-sign-in}
+
+- 也叫：ChatGPT 登录失败、登录不上、浏览器没反应、一直等待登录、access_denied、other_account、client_changed、换账号登录不了
+- 平台：Windows、Mac
+- 原文：你没有同意，所以没有登录。
+- 原文：等了太久没有登录，已经停下了。要登录就再点一次。
+- 原文：这次登录的是另一个 ChatGPT 账号，还没有换过去。要换成它，请再登录一次。
+- 原文：这次登录没有允许使用会员额度，原来的登录没有动。
+- 原文：连不上 OpenAI（{0}）。检查网络，以及「设置 → 连接 → 网络代理」里的代理是否在运行。
+- 原文：OpenAI 没有答应这次请求（{0}），过一会儿再试。
+- 原文：ChatGPT 没有完成登录（{0}），请再登录一次。
+- 原文：OpenAI 发来的登录信息核对不上（{0}），没有登录。请再试一次；还是这样的话，看看这台电脑的时间准不准。
+- 原文：登录成功了，但没能存到这台电脑上（{0}），请再登录一次。
+- 原文：登录没能开始（{0}），请再试一次。
+- 原文：这次登录已经停下了。
+- 原文：这次登录对不上，请回到 CicaTavern 重新登录。
+- 原文：没有登录。可以关掉这个页面，回到 CicaTavern。
+- 英文：You didn't agree, so you weren't signed in.
+- 英文：The sign-in took too long and was stopped. Click the button again to sign in.
+- 英文：You signed in with a different ChatGPT account. It hasn't been switched yet: sign in once more to switch to it.
+- 英文：This sign-in didn't allow CicaTavern to use your plan. Your earlier sign-in is unchanged.
+- 英文：Can't reach OpenAI ({0}). Check your network, and whether the proxy in "Settings → Connection → Network proxy" is running.
+- 英文：OpenAI didn't accept this request ({0}). Try again in a while.
+- 英文：ChatGPT didn't finish the sign-in ({0}). Sign in again.
+- 英文：The sign-in details OpenAI sent didn't check out ({0}), so you weren't signed in. Try again. If it keeps happening, check that this computer's clock is right.
+- 英文：The sign-in worked but couldn't be saved on this computer ({0}). Sign in again.
+- 英文：The sign-in couldn't start ({0}). Try again.
+- 英文：This sign-in was stopped.
+- 英文：This doesn't match the sign-in in progress. Go back to CicaTavern and sign in again.
+- 英文：You weren't signed in. You can close this page and go back to CicaTavern.
+- 出现在：点「Continue with ChatGPT」登录时，「模型供应商」的「ChatGPT 会员」那一页，或者登录完浏览器回到的页面
+- 原因：在浏览器里没点同意、超过十分钟没登录、登录的是另一个账号，或者电脑连不上 OpenAI。括号里是出错的代码。以前登录过的，这次没成功也不影响，原来的登录还能用。
+- 解决：多数情况再登录一次就行。换账号时头一次会停下来问一声，再登录一次才换过去。
+
+1. 连不上 OpenAI：浏览器打得开不代表 CicaTavern 也走了代理。看「设置 → 连接 → 网络代理」，下面那行「现在走 …」才是它实际走的路。
+2. 登录信息核对不上：看看电脑的日期、时间和时区准不准，改好再登录。
+3. 没能存到这台电脑上：看看磁盘满没满，数据文件夹能不能写入。
+4. 浏览器说「这次登录对不上」：多半是打开了上一次的登录页。关掉它，回到 CicaTavern 重新点登录。
+5. 登录要在运行 CicaTavern 的那台电脑的浏览器里完成，把登录地址发到手机上打开没有用。
+6. 点了登录，OpenAI 的页面一打开就报错：回到 CicaTavern 点「取消」，再登录一次，会重新登记。
+
+## ChatGPT 没登录、登录失效或没有额度权限 {#err-chatgpt-signed-out}
+
+- 也叫：ChatGPT 要重新登录、登录过期、没有额度权限、没有允许使用会员额度、没有取到模型、模型没有拿到
+- 平台：Windows、Mac、手机浏览器
+- 原文：还没登录 ChatGPT：到「模型供应商」的「ChatGPT 会员」里登录，或者换一个模型
+- 原文：还没登录 ChatGPT：到「模型供应商」的「ChatGPT 会员」里登录。
+- 原文：ChatGPT 的登录失效了：到「模型供应商」的「ChatGPT 会员」里重新登录，或者换一个模型
+- 原文：ChatGPT 的登录失效了：到「模型供应商」的「ChatGPT 会员」里重新登录。
+- 原文：登录失效了，要重新登录才能接着用。
+- 原文：OpenAI 没有接受这次登录：到「模型供应商」的「ChatGPT 会员」里重新登录。（{0}）
+- 原文：ChatGPT 登录了，但没有允许使用会员额度：到「模型供应商」的「ChatGPT 会员」里重新登录并同意，或者换一个模型
+- 原文：ChatGPT 登录了，但没有允许使用会员额度：到「模型供应商」的「ChatGPT 会员」里重新登录，并同意使用会员额度。
+- 原文：你登录了，但没有允许使用会员额度，所以还不能聊天。重新授权时把这一项勾上，或者改用 API Key。
+- 原文：还没有取到 ChatGPT 会员的模型：到「模型供应商」的「ChatGPT 会员」里点「重新获取」，或者换一个模型
+- 原文：OpenAI 没有列出这个账号能用的模型，过一会儿再试。
+- 英文：You're not signed in to ChatGPT: sign in under "ChatGPT plan" in "Model providers", or pick another model
+- 英文：You're not signed in to ChatGPT: sign in under "ChatGPT plan" in "Model providers".
+- 英文：Your ChatGPT sign-in has expired: sign in again under "ChatGPT plan" in "Model providers", or pick another model
+- 英文：Your ChatGPT sign-in has expired: sign in again under "ChatGPT plan" in "Model providers".
+- 英文：Your sign-in has expired. Sign in again to keep using it.
+- 英文：OpenAI didn't accept your sign-in: sign in again under "ChatGPT plan" in "Model providers". ({0})
+- 英文：You're signed in to ChatGPT, but didn't allow CicaTavern to use your plan: sign in again under "ChatGPT plan" in "Model providers" and allow it, or pick another model
+- 英文：You're signed in to ChatGPT, but didn't allow CicaTavern to use your plan: sign in again under "ChatGPT plan" in "Model providers" and allow it.
+- 英文：You're signed in, but you didn't allow CicaTavern to use your plan, so you can't chat yet. Allow it when you authorize again, or use an API key instead.
+- 英文：The ChatGPT plan's models haven't been fetched yet: open "ChatGPT plan" in "Model providers" and click "Fetch again", or pick another model
+- 英文：OpenAI listed no models this account can use. Try again in a while.
+- 出现在：对话用着「ChatGPT 会员」的模型发出一轮时，或者打开「模型供应商」的「ChatGPT 会员」时
+- 原因：退出过登录、很久没用登录过期了、在 ChatGPT 那边断开了 CicaTavern，或者登录时没有同意使用会员额度。后两句是登录好了，但模型列表没有取到。
+- 解决：在运行 CicaTavern 的电脑上打开「设置 → 模型 → 模型供应商」，点「ChatGPT 会员」重新登录，并同意使用会员额度。模型没取到就点「重新获取」。不想用了，在对话顶栏换一个模型，写好的剧情不受影响。
+
+## ChatGPT 用量到上限或被限流 {#err-chatgpt-usage}
+
+- 也叫：会员额度用完了、5 小时额度、每周上限、用量上限、subscription_sharing_usage_limit_exceeded、429
+- 平台：Windows、Mac、手机浏览器
+- 原文：ChatGPT 的用量到上限了，可能是会员额度，也可能是你给 CicaTavern 设的用量上限。到 {0} 查看和管理，或者先换个模型。
+- 原文：ChatGPT 现在请求太频繁，被限流了（429）。稍后再试，或者先换个模型。（{0}）
+- 英文：ChatGPT has reached a usage limit. It may be your plan's own limit, or one you set for CicaTavern. Check and manage it at {0}, or switch to another model for now.
+- 英文：ChatGPT is limiting requests: too many right now (429). Try again later, or switch to another model for now. ({0})
+- 出现在：用「ChatGPT 会员」的模型发出一轮对话、写卡或调用辅助模型时
+- 原因：会员额度用完了，或者用到了你在 ChatGPT 里给 CicaTavern 设的上限，CicaTavern 分不清是哪一种。「请求太频繁」是短时间里发得太多。
+- 解决：点「ChatGPT 会员」那一页的「管理用量 ↗」，看是哪一个上限、什么时候恢复。急着玩就在顶栏换一个别的供应商的模型。CicaTavern 不会自己改用别的供应商，免得你不知情花了别处的钱。
+
+## ChatGPT 账号、地区或内容不支持 {#err-chatgpt-refused}
+
+- 也叫：工作区不能用、企业账号、团队账号、地区限制、subscription_sharing_user_not_eligible、subscription_sharing_unsupported_capability、403
+- 平台：Windows、Mac、手机浏览器
+- 原文：这个 ChatGPT 账号或工作区不能在其他应用里使用会员额度。换一个账号登录，或者换个模型。
+- 原文：OpenAI 拒绝了请求，可能是你所在的地区不能用。（{0}）
+- 原文：这个请求里有 ChatGPT 会员额度不支持的内容。（{0}）
+- 英文：This ChatGPT account or workspace can't use its plan in other apps. Sign in with another account, or switch to another model.
+- 英文：OpenAI refused the request. It may not be available in your region. ({0})
+- 英文：This request has something in it that can't be used with a ChatGPT plan. ({0})
+- 出现在：用「ChatGPT 会员」的模型时
+- 原因：能不能在别的应用里用会员额度，由 OpenAI 按账号、工作区和地区定。「不支持的内容」指请求里带了会员额度不收的项目，括号里写着是哪一项。
+- 解决：账号或工作区不能用：换一个 ChatGPT 账号登录，或者用别的供应商。地区不能用：看代理走的是哪里。「不支持的内容」不用反复重试，换一个模型，再把「设置 → 更多 → 错误日志」发给开发者。
+
+## 现在不能用 ChatGPT 会员额度 {#err-chatgpt-not-allowed}
+
+- 也叫：chatgpt_not_allowed、手机上用不了会员额度、插件用不了 ChatGPT、自动补写被跳过、辅助模型用不了会员额度
+- 平台：Windows、Mac、手机浏览器
+- 原文：ChatGPT 会员额度现在只能在运行 CicaTavern 的电脑上用。要在这台设备上用，先在那台电脑上打开「模型供应商」的「ChatGPT 会员」，勾上「从我的其他设备打开时也能用」；或者换个模型。
+- 原文：自动做的小活现在不用 ChatGPT 会员额度。要用的话，在「模型供应商」的「ChatGPT 会员」里勾上「自动做的小活也用会员额度」；或者给辅助模型换个模型。
+- 原文：卡片、脚本和插件自己调用模型时，现在不能用 ChatGPT 会员额度。要用的话，在「模型供应商」的「ChatGPT 会员」里勾上「卡片、脚本和插件也能用」；或者换个模型。
+- 原文：只能在运行 CicaTavern 的电脑上操作
+- 英文：Your ChatGPT plan can only be used on the computer CicaTavern runs on for now. To use it on this device, open "ChatGPT plan" in "Model providers" on that computer and turn on "Use the plan from my other devices too". Or switch to another model.
+- 英文：Small automatic jobs don't use your ChatGPT plan right now. To let them, turn on "Use the plan for small automatic jobs too" under "ChatGPT plan" in "Model providers", or pick another helper model.
+- 英文：Cards, scripts and plugins can't use your ChatGPT plan for their own model calls right now. To let them, turn on "Let cards, scripts and plugins use the plan too" under "ChatGPT plan" in "Model providers", or switch to another model.
+- 英文：This can only be done on the computer CicaTavern runs on
+- 出现在：手机打开电脑上的酒馆时、应用自动做事时，或者卡片、脚本、插件调用模型时
+- 原因：会员额度默认只用在你自己在电脑上发起的事上。这三种情况各有一个开关，都关着。登录、退出和改开关，只能在运行 CicaTavern 的电脑上做。
+- 解决：到那台电脑上打开「设置 → 模型 → 模型供应商 → ChatGPT 会员」，勾上对应的开关，见「ChatGPT 会员额度的三个开关」。不想用会员额度，就给对话或辅助模型换一个别的供应商的模型。
+
+## 连不上 ChatGPT，或者写到一半断了 {#err-chatgpt-connection}
+
+- 也叫：ChatGPT 超时、ChatGPT 断线、ChatGPT 太忙、5xx、503、一直不回答、连接断开
+- 平台：Windows、Mac、手机浏览器
+- 原文：连不上 ChatGPT：检查网络，以及「设置 → 连接 → 网络代理」里的代理是否在运行。（{0}）
+- 原文：连上 ChatGPT 了，但等了 {0} 分钟一直没开始回答。稍后再试，或者调低「努力程度」。
+- 原文：ChatGPT 的回复写到中途，连接断开了。再试一次；总是这样就换个代理节点。
+- 原文：ChatGPT 写到中途，连着 {0} 分钟没有发来任何内容，应用断开了连接。可以再试一次。
+- 原文：ChatGPT 那边现在太忙或者出错了（{0}，是对方返回的，不是你的网络问题）。过几分钟再试，或者先换个模型。（{1}）
+- 原文：ChatGPT 写到中途报错了：{0}
+- 原文：ChatGPT 报错了：{0}
+- 原文：CicaTavern 正在关闭
+- 英文：Can't reach ChatGPT: check your network, and whether the proxy in "Settings → Connection → Network proxy" is running. ({0})
+- 英文：ChatGPT was reached but hadn't started answering after {0} minutes. Try again later, or lower the "Effort".
+- 英文：The connection closed partway through ChatGPT's reply. Try again, and if it keeps happening, switch proxy node.
+- 英文：ChatGPT stopped partway through its reply and sent nothing for {0} minutes, so the app closed the connection. You can try again.
+- 英文：ChatGPT is too busy or had an error ({0}: that's their answer, not your network). Try again in a few minutes, or switch to another model for now. ({1})
+- 英文：ChatGPT failed partway through its reply: {0}
+- 英文：ChatGPT returned an error: {0}
+- 英文：CicaTavern is closing
+- 出现在：用「ChatGPT 会员」的模型发出一轮，或者点「重新获取」时
+- 原因：「连不上」是网络或代理的问题；「太忙或者出错」是 OpenAI 那边的问题；写到中途断开，多半是代理或网络不稳。还没出字就断开的，会自动换一条连接再试一次；对方太忙时会自动再试两次，都不行才报错。
+- 解决：先看「设置 → 连接 → 网络代理」里「现在走 …」那一行对不对，再试一次。总是写到一半断，就换一个代理节点。对方太忙就过几分钟再试，或者先换个模型。
+
+写到中途断开的，写好的部分会留下，可以重新生成。断开以后重新连上的第一轮没有缓存，会慢一点、多用一些额度，见「ChatGPT 会员额度不能做什么」。
+
 ## Codex 画不了 {#err-codex}
 
 - 也叫：Codex 没登录、没装 Codex、Codex 画图失败、Codex 用量上限、codex login
@@ -328,6 +501,32 @@ CicaTavern 会弹出的报错：原文（中文和英文界面各一行）、什
 - 出现在：画图方式选了「Codex（本机）」时，设置里和画图时
 - 原因：这台电脑上没装 Codex CLI、没登录或登录过期了，或者 ChatGPT 账号的用量到了上限。
 - 解决：按「设置 → 配图与朗读 → 配图 → 画图方式」里 Codex 下面的「使用说明」装好、登录，再点「重新检查」。用量到上限就等额度恢复，或者先换别的画图方式。见「用 Codex 画图」。
+
+## 手机上本地画图连不上、画不出来 {#err-phone-drawing}
+
+- 也叫：本机生图用不了、Metheus 连不上、Nightmare 连不上、Kroma 连不上、令牌不对、8081 端口被占、画到一半断开
+- 平台：安卓
+- 原文：没连上画图的应用：先打开 Metheus 或 Nightmare Mobile，在它的设置里打开 API，再画。
+- 原文：没连上 Metheus：打开它，在它的设置里打开「本地图片 API」，留在后台别划掉，再画。
+- 原文：没连上 Nightmare Mobile：打开它，在它的设置里打开 API，再画。
+- 原文：{0} 没有回应：它在后台被系统冻住了。要是一退到后台就这样，在手机的「设置 → 应用」里找到它，在耗电管理里允许它在后台运行；要是画了几张才这样，多半是手机太热，放凉一会再画。
+- 原文：{0} 端口上是别的应用（比如 Local Dream），不是 Metheus：在 Metheus 的 API 设置里换一个端口，再把「Metheus 端口」改成一样的。
+- 原文：Nightmare 的令牌没填或者不对：在它设置里的 API 那一栏点「复制令牌」，粘贴到「配图与朗读 → 画图方式」里。
+- 原文：Metheus 没有交出图：可能被它自己的内容过滤拦下了，也可能画的时候出了错，打开它的界面能看到原因。
+- 原文：{0} 画到一半断开了：多半是内存不够，被系统关掉了。重新打开它，关掉别的大应用，或者换个小一点的模型再试。
+- 原文：{0} 一直在画别的图，等了几分钟还没轮到：等它画完再试。
+- 英文：No drawing app connected: open Metheus or Nightmare Mobile, turn on the API in its settings, then draw again.
+- 英文：Can't reach Metheus: open it, turn on Local picture API in its settings, leave it in the background (don't swipe it away), then draw again.
+- 英文：Can't reach Nightmare Mobile: open it, turn on the API in its settings, then draw again.
+- 英文：{0} isn't answering: the system has frozen it in the background. If that happens as soon as it leaves the screen, find it under Apps in the phone's settings and allow it to run in the background in its battery settings. If it happens after a few pictures, the phone is most likely too hot: let it cool down, then draw again.
+- 英文：Port {0} belongs to another app (Local Dream, for example), not Metheus: pick another port in Metheus's API settings, then set Metheus port to the same number.
+- 英文：The Nightmare token is missing or wrong: tap Copy token under API in its settings, and paste it in Pictures & voice → Image backend.
+- 英文：Metheus handed over no picture: its own content filter may have stopped it, or something went wrong while drawing. Open it to see why.
+- 英文：{0} disconnected partway: most likely the system closed it for lack of memory. Open it again, close other large apps, or try a smaller model.
+- 英文：{0} has been drawing something else for minutes: try again once it finishes.
+- 出现在：画图方式选了「本机生图（手机上的应用）」时，设置里和画图时
+- 原因：那个画图应用没打开、被系统关掉了、没打开它的 API，令牌或端口对不上，或者它自己没画成。
+- 解决：先打开那个应用，在它里面画一张，看它自己能不能出图；再确认它的 API 开着，回到「画图方式」点「重新检查」。一切到 CicaTavern 就连不上的，是系统把它冻住了：在手机的「设置 → 应用」里找到它，在耗电管理里允许它在后台运行。已经允许了、连着画几张才卡住的，是手机太热：温度降下来它会自己接着画，应用最多等两分钟；拔掉充电线、隔一会画一张会好很多。用应用分身或工作资料装的，要和 CicaTavern 装在同一个空间里。见「在手机上本地画图」。
 
 ## 代理地址格式不对 {#err-proxy-address}
 
@@ -521,6 +720,15 @@ CicaTavern 会弹出的报错：原文（中文和英文界面各一行）、什
 2. 整本小说，想照它做一张卡：把附上的这份去掉，回到创作角色卡的开始页，点「从小说开始」（最多 1000 万字），见[从小说开始做卡](features.md#forge-novel)。
 3. 整本小说，只想要一本世界书：打开世界书窗口（左栏「世界书」），点左上角「从小说抽取」，见[从小说抽取世界书](features.md#book-novel)。
 
+## 一次写的话太长 {#err-forge-text-long}
+
+- 也叫：设定太长发不出去、超过 3 万字、聊天框字数限制、对话修改字数限制
+- 原文：这段话有 {0} 字，一次最多 {1} 字。分几次发，或者存成 txt 用「附文件」附上
+- 英文：This is {0} characters long, and one message can have {1} at most. Send it in parts, or save it as a txt and add it with Attach file
+- 出现在：创作角色卡的聊想法、定方案、按意见重写；各处的「对话修改」
+- 原因：一次最多写 3 万字。超过时不会发送，也不会截掉一部分，写的字还在输入框里。
+- 解决：分几次发，或者存成 txt，用「附文件」附上（一份最多 6 万字）。没有「附文件」的地方只能分几次发。
+
 ## 附不上资料 {#err-reference}
 
 - 也叫：附文件失败、读对话失败、参考文件传不上
@@ -666,19 +874,53 @@ CicaTavern 会弹出的报错：原文（中文和英文界面各一行）、什
 
 聊想法、出方案、写卡、按意见改报错停下时，报错下面可以「换个模型…」选另一个模型，看过估出的花费再点「换这个模型重写」，只这一次用它，草稿的模型不变，见[创作用哪个模型、花多少](features.md#forge-model)。
 
+## 照世界书做卡时放不下或没整理出来 {#err-forge-book-reading}
+
+- 原文：世界书全文需要 72000 字，目前能放 60000 字。请改选智能阅读或减少附件。
+- 原文：智能阅读至少需要留出 16000 字，请先减少附件。
+- 原文：世界书整理结果为空，请重试。
+- 原文：世界书笔记太长，请减少附件后重试。
+- 英文：The lorebook needs 72000 characters but only 60000 fit. Use smart reading or remove attachments.
+- 英文：Smart reading needs room for 16000 characters. Remove some attachments first.
+- 英文：The model returned no lorebook notes. Try again.
+- 英文：Lorebook notes are too long. Remove some attachments and try again.
+- 出现在：创作角色卡 → 用已有的世界书
+- 原因：带给向导的资料有上限，一份最多 6 万字，连同附件一共最多 10 万字。书太长或附件太多就放不下。整理结果为空，是模型那次没有写出东西。
+- 解决：把阅读方式换成「智能阅读」，或者去掉几份附件。读到一半停下的，点「重试」会接着读，读过的不再读。
+
+## 阅读位置或草稿可能没存上 {#err-reading-place-storage}
+
+- 原文：本机读写失败，可能无法恢复阅读位置或草稿。
+- 英文：Device storage unavailable. Your reading position or draft may not be restored.
+- 出现在：手机应用里打开对话、切到后台时
+- 原因：应用没能在这台设备上读写阅读位置和没发出去的草稿，常见的是存储空间快满了。对话本身另外保存，不受影响。
+- 解决：清出一些空间后重新打开应用；没发出去的长段文字先复制出来。
+
+## 对话没能刷新，是否应该重发 {#err-chat-refresh-confirm}
+
+- 原文：对话内容没能刷新，请重新打开对话确认结果，不要重复发送。
+- 原文：Reopen the chat to check the result. Do not send again.
+- 原文：这一轮已保存，但页面没能刷新。请重新打开对话，不要重复发送。
+- 原文：This turn was saved, but the page could not refresh. Reopen the chat. Do not send again.
+- 出现在：发送、修改或打开对话后，页面无法显示最新内容。
+- 原因：页面收到的对话数据不能完整还原。看到“这一轮已保存”时，后台已经确认保存，只是页面没读到最新内容。其他刷新错误不一定能确认保存结果，直接重发可能会生成两次。
+- 解决：若提示已保存，点“重新打开对话”或从列表重新进入，不要再次发送。刷新之前不能从旧楼层继续发送。若结果还不确定，先保留草稿，重新打开同一段对话，核对最后一层和所在分支。若还在生成就等它结束。
+
 ## 恢复对话时文件不一致或还在写入 {#err-chat-restore-pending}
 
 - 原文：这段对话正在生成，请等生成结束再恢复。
-- 英文：Wait for the reply to finish before restoring this chat.
+- 原文：Wait for the reply to finish before restoring this chat.
 - 原文：另一进程可能仍在恢复对话，请关闭它后再打开。
-- 英文：Another process may still be restoring a chat. Close it before reopening the app.
+- 原文：Another process may still be restoring a chat. Close it before reopening the app.
 - 原文：对话在恢复期间有变动，请保留原文件并重新确认。
-- 英文：The chat changed during restore. Keep the original files and review the changes.
+- 原文：The chat changed during restore. Keep the original files and review the changes.
 - 原文：备份里的剧情向导记录与对话不符，未替换。
-- 英文：The guide in the backup does not match this chat. Nothing was replaced.
-- 出现在：导入备份，或导入中途强制关闭后重新打开应用时。
+- 原文：The guide in the backup does not match this chat. Nothing was replaced.
+- 原文：剧情向导记录不完整，请保留原文件后检查。
+- 原文：The guide record is incomplete. Keep the original file for review.
+- 出现在：打开或同步剧情向导、备份与换设备，或导入中途强制关闭后重新打开应用时。
 - 原因：对话仍在生成，备份中的剧情向导出错，或中断后本地文件已经变化，无法判断应该保留哪份图片和向导。
-- 解决：先等生成或其他窗口的恢复操作完成。若仍提示文件有变动，退出应用，先复制整个数据文件夹，再核对 chats、media、guides 和 backup-restore 中对应的文件。不要删除恢复记录，也不要在原件上反复覆盖。遇到向导不匹配，请从原设备重新导出完整备份。
+- 解决：先等生成或其他窗口的恢复操作完成。若仍提示文件有变动，退出应用，先复制整个数据文件夹，再核对 chats、media、guides 和 backup-restore 中对应的文件。不要删除恢复记录，也不要在原件上反复覆盖。遇到向导不匹配，请保留两端原件，先在原设备用新版核对相应对话的剧情向导，再重新导出完整备份。旧版同步时另存的副本可能还记着原对话的编号；新版按所在文件识别副本，不会在打开时批量改写。
 
 ## 无法导出完整的对话备份 {#err-chat-backup-export}
 
@@ -706,7 +948,9 @@ CicaTavern 会弹出的报错：原文（中文和英文界面各一行）、什
 
 - 也叫：上下文超长、context length exceeded、prompt is too long、maximum context、token 超了
 - 原文：（这段对话太长，超出了模型一次能读的上下文。点顶栏「压缩上下文」把前面的剧情压成存档，再接着写。）
+- 原文：这段对话太长，超出了模型一次能读的上下文。点顶栏「压缩上下文」把前面的剧情压成存档，再接着写。（{0}）
 - 英文：(This chat is longer than the model can read at once. Click "Compact context" in the top bar to compact the story so far into an archive, then continue.)
+- 英文：This chat is longer than the model can read at once. Click "Compact context" in the top bar to compact the story so far into an archive, then continue. ({0})
 - 出现在：发出一轮对话时，跟在供应商的报错后面
 - 原因：角色卡、世界书、预设和聊天记录加起来超过了这个模型一次能读的长度。
 - 解决：点报错旁的「压缩后重试」，或者顶栏的「压缩上下文」，把前面的剧情压成一份存档再接着写；也可以换一个上下文更长的模型。设置 → 模型 → 上下文压缩 里可以打开自动压缩。
@@ -779,18 +1023,18 @@ CicaTavern 会弹出的报错：原文（中文和英文界面各一行）、什
 - 英文：Change too large to undo
 - 出现在：聊天页 → 记忆 → 保存、最近修改与撤销
 - 原因：超过容量、回退的位置还有别的分支，或另一处已经改过这条记忆或剧情。单次改动太大时只保留修改记录，不保留可撤销的正文。
-- 解决：保存没成功时先复制草稿。满 300 条要先腾出位置；有冲突时重新打开记忆簿，核对最新内容。显示「无法撤销」不等于保存失败，想恢复时请对照原文手动修改。
+- 解决：保存没成功时先复制草稿。满 1000 条要先腾出位置（可以点「合并条目」）；有冲突时重新打开记忆簿，核对最新内容。显示「无法撤销」不等于保存失败，想恢复时请对照原文手动修改。
 
 ## 记忆簿超过导入或同步上限 {#err-memory-merge}
 
-- 原文：存档中的记忆超过 300 条，请先精简再导入
+- 原文：存档中的记忆超过 1000 条，请先精简再导入
 - 原文：合并后记忆簿会超出 {0} 条。两边都没改，精简记忆后再同步，或把两份对话都留下。
 - 原文：合并后记忆簿会超出 {0} 条。请先精简记忆再同步，或另存一份。
 - 英文：Archive has more than 300 memories. Reduce the number before importing.
 - 英文：Merging would put the memory book {0} over its limit. Both copies are unchanged. Trim the book and sync again, or keep both chats.
 - 英文：Merging would put the memory book {0} over its limit. Trim it before syncing, or save a separate copy.
 - 出现在：导入存档、多端同步 → 待你决定
-- 原因：单本记忆簿最多 300 条。两边各自没满，合并时也可能超出上限。
+- 原因：单本记忆簿最多 1000 条。两边各自没满，合并时也可能超出上限。
 - 解决：先备份，再在原设备精简后重新导出或同步。同步时也可以点「另存一份」，保留两份对话再分别整理。
 
 ## 整理记忆没成功 {#err-memory-tidy}
@@ -878,7 +1122,7 @@ CicaTavern 会弹出的报错：原文（中文和英文界面各一行）、什
 - 英文：The model only returned tool calls, and no plugin made a reply out of them
 - 出现在：开着会改写请求的插件，发出一轮对话时
 - 原因：插件给这一轮加了自己的工具，模型只回了工具调用、没写正文，而插件也没有把它变成回复。
-- 解决：重新生成一次；还是这样，到 设置 → 更多 → 插件 里先关掉这个插件，或者在它那一行改成不允许「改写请求和回复」，再告诉插件作者。
+- 解决：重新生成一次；还是这样，到 设置 → 更多 → 插件 里先关掉这个插件，或者点它的「权限…」，把改写请求改成「不允许」，再告诉插件作者。
 
 ## 错误日志里：插件的请求钩子跳过了 {#err-plugin-transport-skipped}
 
@@ -903,6 +1147,38 @@ CicaTavern 会弹出的报错：原文（中文和英文界面各一行）、什
 - 出现在：设置 → 更多 → 错误日志，开着会改写请求的插件时
 - 原因：插件改写请求或回复的那部分出错、太慢（每次 1.5 秒，一轮合计 3 秒，加载脚本也算在里面）、返回的东西不对，或者这个接口用不了插件给的工具；或者插件的替换规则把回复变得太长，这一条就按模型原文显示和保存。「断流补救之前的错误」是回复断掉、插件决定补救时，记下供应商原来的报错（插件本身只知道是哪一类问题）。
 - 解决：不用处理：这一次跳过这个插件，这一轮照常发出、照常保存。总是出现的话，把错误日志里的这几行发给插件作者；不想用它就在 设置 → 更多 → 插件 里关掉。
+
+## 错误日志里：脚本改写的请求没有用上 {#err-request-scripts}
+
+- 也叫：预设脚本改写失败、发送前改写请求没起作用、照原样发、CHAT_COMPLETION_SETTINGS_READY
+- 原文：改写请求超时，这一次跳过它
+- 原文：改写请求时出错：{0}
+- 原文：改过的请求格式不对，这一次照原样发
+- 原文：改过的请求格式不对或太长，这一次照原样发
+- 原文：这一次不能带工具，脚本把内容放进了工具里，所以照原样发
+- 英文：Took too long to change the request; skipped this time
+- 英文：Error while changing the request: {0}
+- 英文：The changed request has the wrong format; sent as it was this time
+- 英文：The changed request has the wrong format or is too long; sent as it was this time
+- 英文：Tools cannot be sent this time, and the script put content in a tool, so the request was sent as it was
+- 出现在：设置 → 更多 → 错误日志，用着会在发送前改请求的预设或角色卡脚本时
+- 原因：脚本太慢（每个最多 4 秒，合计 10 秒）、自己出错，或者改出来的请求没法发。最后一条是脚本把一部分内容挪进了工具，而这一轮带不了工具：用了反而会丢内容，所以整份不用。
+- 解决：不用处理：这一轮照常发出，只是没有用上脚本的改动。总是出现的话，把错误日志里的这几行发给写预设或卡的人；不想用它，到「酒馆助手脚本」的「脚本权限…」里把「发送前改写请求」改成不允许。
+
+## 插件用不了模型，或者改不了回复和记忆 {#err-plugin-calls}
+
+- 也叫：插件重写失败、插件不能加版本、插件调用模型失败、插件写不进记忆簿
+- 原文：这段对话用的不是供应商的模型，不能借给插件或卡片界面
+- 英文：This chat does not use a provider's model, so plugins and card interfaces cannot borrow it
+- 原文：插件不可用，请重新打开
+- 英文：The plugin is unavailable. Open it again.
+- 原文：这条回复上有剧情存档，不能加版本
+- 英文：This reply carries a story archive and cannot take another version
+- 原文：这条记忆是玩家改过、固定或限定的，插件不能动
+- 英文：The player edited, pinned or restricted this memory; a plugin cannot change it
+- 出现在：插件或卡片界面自己的提示里，它调用模型、给最新的回复加版本、写记忆簿时
+- 原因：第一条：这段对话没有选供应商的模型，或者选的那个供应商已经删掉了。第二条：这个插件刚被关掉、更新或卸载，它的页面还开着。第三条：最新的回复后面刚做过压缩，剧情存档记在这条回复上，换一版会和存档对不上。第四条：你自己改过、固定过或限定了谁知道的记忆，插件不能改也不能删。
+- 解决：第一条在对话顶栏选一个供应商的模型。第二条到 设置 → 更多 → 插件 看它是不是开着，再重新打开它的页面。第三条接着写一轮，再让插件改新的那条回复。第四条是有意这样的；想让插件管这一条，就在记忆簿里取消固定或限定，你改过的只能自己接着改。
 
 ## 模型没有返回正文、被审查拦下 {#err-no-text}
 
@@ -938,6 +1214,7 @@ CicaTavern 会弹出的报错：原文（中文和英文界面各一行）、什
 - 原文：⚠ 上游停在半句
 - 原文：⚠ 上游停住，等到超时
 - 原文：上游问题：{0} 写到中途停住，一直没有发来新内容，应用等到「超时」才断开（供应商的「高级」里可以调）。写好的部分留下了，可以继续生成或重新生成。
+- 原文：上游问题：{0} 写到中途停住，一直没有发来新内容，应用等了十分钟才断开。写好的部分留下了，可以继续生成或重新生成。
 - 原文：上游 {0} 写到中途，连着 {1}没有发来任何内容，应用按供应商「高级」里的「超时」断开了。停住的是上游，断开的是应用：可以继续生成，想多等就把「超时」调长。
 - 原文：上游写到中途停住，应用等到超时断开了，写好的部分留下了
 - 原文：上游问题：{0} 的内容审查在这里截住了回复（停止原因 {1}），不是应用停的。可以改写最近的输入或换个模型重新生成；直接继续生成，常常会停在同一个地方。
@@ -981,12 +1258,13 @@ CicaTavern 会弹出的报错：原文（中文和英文界面各一行）、什
 - 英文：⚠ Paused mid-search, unfinished
 - 出现在：回复下方的提示、错误日志里
 - 原因：模型写到了单次输出的上限，后半段没写出来。上限是供应商「高级」里填的「最大输出 token」，没填就看模型和接口自己的；预设的「最大回复长度」只告诉模型，不会截断。会思考的模型把一部分额度花在思考上，更容易碰到。联网搜索搜了太多次时也会中途停下。
-- 解决：平时会先自动接着写两次（设置 → 世界书与状态 → 回复写到输出上限时自动接着写）。还没写完就点回复下方的「继续生成」让模型从断开的地方接着写（或在输入框里输入 /continue）；常这样就调大上限：在这个供应商的「高级」里填「最大输出 token」（比如 32000）。标签的详细说明写着这次停在多少 token、上限从哪来。填大了还在同样的地方断，是模型或中转站自己压低了，换模型或把思考调低。
+- 解决：平时会先自动接着写两次（设置 → 世界书与状态 → 扫描与状态 → 回复写到输出上限时自动接着写）。还没写完就点回复下方的「继续生成」让模型从断开的地方接着写（或在输入框里输入 /continue）；常这样就调大上限：在这个供应商的「高级」里填「最大输出 token」（比如 32000）。标签的详细说明写着这次停在多少 token、上限从哪来。填大了还在同样的地方断，是模型或中转站自己压低了，换模型或把思考调低。
 
 ## 光是思考就用完了输出上限 {#err-thinking-cap}
 
 - 也叫：只有思考没有正文、没有返回正文 max_tokens、思考太长
 - 原文：{0} 的模型光是思考就用完了输出上限{1}，还没写到正文。在「模型供应商」这个供应商的「高级」里把「最大输出 token」填大（比如 32000），或者把思考调低、关掉
+- 原文：{0} 的模型光是思考就用完了输出上限，还没写到正文。把思考调低或关掉，再试一次
 - 英文：{0}'s model used up the output limit{1} on thinking alone and never got to the reply.
 - 出现在：聊天页的报错
 - 原因：思考也算在输出上限里，这一轮的思考把上限占满了，正文一个字都没写。
@@ -1008,14 +1286,14 @@ CicaTavern 会弹出的报错：原文（中文和英文界面各一行）、什
 
 - 也叫：continue 失败、接着写不了
 - 原文：没有可以继续生成的回复
-- 原文：开场白不能继续生成，可以直接修改它
+- 原文：开场白不能继续生成，发一句话接着玩就行
 - 原文：要继续生成的回复不存在
 - 英文：There is no reply to continue
-- 英文：An opening can't be continued; you can edit it instead
+- 英文：An opening can't be continued; just send a message to go on
 - 英文：The reply to continue doesn't exist
 - 出现在：点「继续生成」或输入 /continue 时
 - 原因：最新一条不是模型的回复（比如对话还只有开场白，或者最后一条是你说的话），或者那条回复已经删掉了。
-- 解决：开场白用「修改」直接改；最后一条是你的话时直接发送或重新生成。
+- 解决：对话还只有开场白时，直接发一句话；想改开场白，在「修改角色卡」里改，再开新对话；最后一条是你的话时直接发送或重新生成。
 
 ## 改消息时内容不能为空 {#err-edit-message}
 
@@ -1060,6 +1338,27 @@ CicaTavern 会弹出的报错：原文（中文和英文界面各一行）、什
 - 出现在：角色卡自带的网页界面（状态栏、开场页、面板）
 - 原因：卡的界面脚本请 CicaTavern 做了一件它不支持或不允许的事：用了这里没有的斜杠命令（这一步跳过，其余照常执行）、存的变量超过 20 万字、改世界书条目的某个字段、对话开始后还要换开场白，或者给了一个写错的网址。
 - 解决：这是卡的界面和 CicaTavern 的兼容问题，正文对话一般不受影响。开场白要在发出第一句之前换；其他的可以把报错发给卡作者或开发者。
+
+## 斜杠命令没执行，或者名字不能用 {#err-slash-command}
+
+- 也叫：命令用不了、命令没在运行、命令重名、登记命令失败、/命令没反应
+- 原文：/{0} 是「{1}」的命令，它现在没在运行。再发送一次，就当普通的话发出去
+- 英文：/{0} is a command of "{1}", which is not running now. Send it again to send it as plain text
+- 原文：「{0}」的 /{1} 出错了：{2}
+- 英文：/{1} of "{0}" failed: {2}
+- 原文：「{0}」的 /{1} 没做完：它所在的界面关掉或重新加载了
+- 英文：/{1} of "{0}" did not finish: the page it runs in was closed or loaded again
+- 原文：/{0} 是应用自带的命令，换一个名字
+- 英文：/{0} is one of the app's own commands. Use another name
+- 原文：/{0} 已经是「{1}」的命令了，换一个名字
+- 英文：/{0} is already a command of "{1}". Use another name
+- 原文：命令名不能是空的，不能有空格和 |，也不能用 / # : 开头：{0}
+- 英文：A command's name cannot be empty, hold spaces or |, or start with / # : — {0}
+- 原文：登记命令要写 name 和 run
+- 英文：Registering a command needs name and run
+- 出现在：输入框、快捷回复；错误日志
+- 原因：命令是角色卡或插件带的。前三条是你用它的时候：它的脚本还没加载好或者插件关着、它自己出错、执行到一半它的界面没了。后四条是它登记命令的时候名字不能用，和自带的重名，或者另一个插件先占了这个名字。
+- 解决：没在运行就等一两秒再试，或者去「设置 → 更多 → 插件」把它打开；打的字还在输入框里。它自己出错的，把冒号后面的话发给作者。两个插件抢同一个名字时，关掉先占着的那个，再重新打开对话。名字不能用的，要作者改名。
 
 ## 换不了头像 {#err-workshop-avatar}
 
@@ -1276,6 +1575,36 @@ CicaTavern 会弹出的报错：原文（中文和英文界面各一行）、什
 - 原因：没能从后台读到这张卡的场景列表，可能是网络中断或后台还没准备好。
 - 解决：确认能连上后台，点「重新读取」或重新打开「场景」。不用重新上传自选背景。
 
+## 这个模型看不了图片 {#err-model-no-pictures}
+
+- 也叫：发图报错、模型看不到图、不支持图片
+- 原文：{0} · {1} 看不了图片：换一个能看图的模型，或者去掉图片再发
+- 原文：订阅模型暂时看不了图片：换成供应商的模型，或者去掉图片再发
+- 原文：当前模型看不了图片：换一个模型，或者去掉图片再发。
+- 原文：前面有 {0} 张图没发给模型：它看不了图片，或者图片不在这台设备上
+- 英文：can't look at pictures: switch to a model that can, or remove the pictures and send again
+- 出现在：发带图片的消息时
+- 原因：这个对话用的模型只收文字（DeepSeek 的多数模型、部分国产模型），或者供应商不收图片。最后一条是之前的消息里有图，模型看不了，文字照常发了。
+- 解决：
+1. 顶栏换一个能看图的模型再发。话和图都放回输入框了，不用重选。
+2. 这个模型其实能看图：设置 → 模型 → 模型供应商，展开「哪些模型能看图」，把它改成「能看图」再保存。
+3. 没报错，但模型说没看到图，或者说的内容不对：多半是中转站没把图转过去，换一个供应商试试。
+
+## 发给模型的图片读不出来 {#err-chat-picture}
+
+- 也叫：HEIC 打不开、照片发不出去、图片还在处理
+- 原文：这台设备读不出「{0}」，换成 JPG 或 PNG 再试
+- 原文：有一张图片读不出来，请换一张
+- 原文：图片太大了，一张最多 {0} MB
+- 原文：一条消息最多带 {0} 张图片，多出来的 {1} 张没有加上
+- 原文：有一张图片已经不在这个对话里了，请重新选图
+- 原文：这张图片的文件不在这台设备上
+- 原文：图片还在处理，马上就好
+- 英文：This device can't read {0}. Try a JPG or PNG.
+- 出现在：点输入框左边的图片按钮选图、粘贴、拖放，或者发送时
+- 原因：图片要先在你的设备上打开、缩小再发。苹果的 HEIC 照片在 Windows 和多数安卓浏览器里打不开；文件坏了也一样。说文件不在这台设备上，是对话同步或复制过来时图片没跟着来。
+- 解决：把照片另存或导出成 JPG 再选；iPhone 可以在「设置 → 相机 → 格式」里选「兼容性最佳」，以后直接拍成 JPG。图片不在这台设备上的，再同步一次，或者重新选图。
+
 ## 上传的图片太大 {#err-image-too-large}
 
 - 原文：图片太大了（15 MB 以内）
@@ -1295,12 +1624,15 @@ CicaTavern 会弹出的报错：原文（中文和英文界面各一行）、什
 ## 表情和立绘不太像，或表情先不画 {#err-sprite-faces}
 
 - 原文：这种画图方式不能照着立绘改，表情是按长相重新画的，可能和立绘不太一样。
+- 原文：这种画图方式不能照着立绘改，动作是按长相重新画的，可能和立绘不太一样。
 - 原文：这种画图方式不能照着立绘改，这一套是按长相重新画的，可能和立绘不太一样。
 - 原文：选的画图方式不能照着立绘改表情（重画出来会像另一个人），表情先不画：可以换成能参考图片的画图方式，或者导入表情包。
 - 英文：This image backend can't edit the sprite, so the expression was drawn anew from the looks and may not quite match the sprite.
+- 英文：This image backend can't edit the sprite, so the pose was drawn anew from the looks and may differ a little from the sprite.
+- 英文：This way of drawing can't edit the sprite: this outfit was drawn anew from the looks and may differ a little.
 - 英文：The way of drawing picked can't edit expressions from the sprite (drawn anew they look like someone else), so expressions are left out: pick a way of drawing that takes a reference picture, or import an expression pack.
-- 出现在：视觉小说模式画立绘和表情时
-- 原因：选的画图方式不支持参考图片，只能按长相描述重画，所以画出来的表情和立绘可能像两个人。
+- 出现在：视觉小说模式画立绘和表情时；换装间里画衣服、表情和动作时
+- 原因：选的画图方式不支持参考图片，只能按长相描述重画，所以画出来的表情、动作或衣服和立绘可能像两个人。
 - 解决：换成能参考图片的画图方式（支持改图的 OpenAI 兼容接口、Gemini、带参考图的 NovelAI 等），或者自己导入表情包。
 
 ## 生图服务返回的东西不对 {#err-image-response}
@@ -1333,9 +1665,11 @@ CicaTavern 会弹出的报错：原文（中文和英文界面各一行）、什
 
 - 原文：朗读失败（{0}）
 - 原文：试听失败（{0}）
+- 原文：这段语音放不出来，朗读停了。可以重新合成再试
 - 原文：（这个供应商可能没有 /audio/speech 朗读接口，或者模型名不对）
 - 英文：Couldn't read aloud ({0})
 - 英文：Preview failed ({0})
+- 英文：This audio could not be played, so reading stopped. Synthesize it again to retry
 - 英文：(this provider may not have an /audio/speech endpoint, or the model name is wrong)
 - 出现在：点朗读、试听时
 - 原因：朗读服务回了错误但没说原因（括号里是状态码），或者选的供应商没有朗读接口。大多数中转站和国内模型服务没有 /audio/speech，阿里云百炼（通义千问）也没有。
@@ -1701,6 +2035,7 @@ CicaTavern 会弹出的报错：原文（中文和英文界面各一行）、什
 
 - 也叫：更新后功能用不了
 - 原文：错误日志要重启后台服务后才能用：关掉所有窗口等一分钟，再从桌面图标打开。
+- 原文：使用指南要重启后台服务后才能用：关掉所有窗口等一分钟，再从桌面图标打开。
 - 原文：屏蔽词要重启后台服务后才能用：关掉所有窗口等一分钟，再从桌面图标打开。
 - 原文：你的角色和文风要重启后台服务后才能用：关掉所有窗口等一分钟，再从桌面图标打开。
 - 原文：语音输入要重启后台服务后才能用：关掉所有窗口等一分钟，再从桌面图标打开。
@@ -2116,11 +2451,28 @@ CicaTavern 会弹出的报错：原文（中文和英文界面各一行）、什
 - 英文：Couldn't connect ({0})
 - 原文：现在连不上工坊
 - 英文：Can't reach the Workshop right now
-- 原文：下载失败：{0}
-- 英文：Download failed: {0}
-- 出现在：打开工坊、点「刷新」、安装或更新时
+- 出现在：打开工坊、点「刷新」时
 - 原因：GitHub 和国内镜像两处都没连上。冒号后面按地址写了各自的原因。
 - 解决：检查网络；连不上 GitHub 时一般国内镜像还能用，两处都不通的话在「设置 → 连接 → 网络代理」里设代理再点「刷新」。读到过一次之后，没网也能浏览上次的清单。见[工坊](features.md#workshop)。
+
+## 从工坊下载文件失败 {#err-workshop-download}
+
+- 也叫：工坊下载不了、装到一半失败、安装失败、指纹对不上、文件不存在
+- 原文：下载失败：连不上下载服务器
+- 英文：Download failed: couldn't connect to the download server
+- 原文：下载失败：该版本文件不存在
+- 英文：Download failed: the file for this version wasn't found
+- 原文：下载失败：文件校验没通过，指纹对不上
+- 英文：Download failed: the file checksum didn't match
+- 原文：下载失败：{0}
+- 英文：Download failed: {0}
+- 出现在：从工坊安装或更新时
+- 原因：「连不上」是这个源的几个下载地址都没连上，或者中途断了、超时了；「文件不存在」是几个地址都没有这个文件，可能刚发布还没传到，也可能已经撤下；「校验没通过」是下载到的内容和清单里写的不一样，常见是网络缓存给了旧文件，或者路上被改过。冒号后面是别的字时，是几个地址各自失败的原因。
+- 解决：
+
+1. 连不上：检查网络，要代理的话在「设置 → 连接 → 网络代理」里设，再装一次。
+2. 文件不存在：回到工坊点「刷新」再装；还是没有就过一阵再试，或者告诉作者。
+3. 校验没通过：过几分钟再装；一直这样就换个网络或代理。对不上的文件不会装进来，已装的不受影响。
 
 ## 工坊的清单签名或指纹对不上 {#err-workshop-signature}
 
@@ -2236,7 +2588,7 @@ CicaTavern 会弹出的报错：原文（中文和英文界面各一行）、什
 - 英文：The new version's scripts can do more
 - 出现在：工坊「已安装」里点「更新」或「退回」时，弹出「新版本能做的事变多了」
 - 原因：新版本的代码比你装的那一版多了能做的事（比如开始调用模型、连新的地址），或者你装的那一版没有脚本、新版本带了（列表里写「带了脚本（现在的版本没有）」）。从第三方源装的卡，新带的脚本装上后是关着的，要自己打开。
-- 解决：看一下多了什么，同意就「同意，更新」（之前允许过的「调用模型」「联网」会改回用到时再问）；不同意点「留在现在的版本」。
+- 解决：看一下多了什么，同意就「同意，更新」（你以前的选择都照旧，新多出来的「自己发送」「调用模型」第一次用到时再问）；不同意点「留在现在的版本」。
 
 ## 第三方登录的确认码不对 {#err-workshop-login-code}
 
@@ -2463,15 +2815,27 @@ CicaTavern 会弹出的报错：原文（中文和英文界面各一行）、什
 - 英文：This plugin needs CicaTavern {0} or later, and this is {1}. Update the app first
 - 原文：插件「{0}」没有声明「{1}」，没有读
 - 英文：The plugin “{0}” didn't declare “{1}”, so nothing was read
+- 原文：玩家在权限里关掉了插件「{0}」的「{1}」，没有执行
+- 英文：The player turned off “{1}” for the plugin “{0}” in its permissions; not done
+- 原文：插件「{0}」没有声明这一项
+- 英文：The plugin “{0}” did not declare this
+- 原文：这一项没有开关：自己发送、调用模型、改写请求在权限里选「允许」或「不允许」，远程代码应用管不到
+- 英文：This one has no switch: for sending, calling the model and rewriting requests choose “Allow” or “Don't allow” in its permissions; remote code is beyond the app's control
 - 原文：插件「{0}」一分钟内最多朗读 {1} 次
 - 英文：The plugin “{0}” can read aloud at most {1} times a minute
 - 原文：插件一次最多读 {0} 个字
 - 英文：A plugin can read at most {0} characters at a time
+- 原文：「{0}」往同一处加的菜单项超过了 {1} 个，多的没有加
+- 英文：{0} added more than {1} menu items in one place; the extra ones were left out
+- 原文：「{0}」在消息下面挂的内容超过了 {1} 条，先去掉一些
+- 英文：{0} has put notes under more than {1} messages; it needs to remove some first
+- 原文：「{0}」已经有 {1} 个对话框在等，这个没有弹
+- 英文：{0} already has {1} dialogs waiting; this one wasn't shown
 - 原文：没有允许插件「{0}」用这个朗读服务
 - 英文：The plugin “{0}” isn't allowed to use this voice service
 - 出现在：插件运行时（页面下方的提示、错误日志）；设置 → 更多 → 插件 → 从文件安装、从文件更新，替换后点「撤销」
 - 原因：插件只能做它清单上写明的事、连写明的地址；它试着做别的，应用会拦下并提示。选的文件不是插件格式时装不上。被工坊标为恶意的插件会被关掉。自己导入的全局脚本要是和插件或插件里的脚本重名，会自动改个名字导入（名字后面加编号），并提示改成了什么。「撤销」只管最近一次替换：之后又换过，或者备份文件被删了，就撤销不了。插件文件里写了最低应用版本（`requires.app`），比它旧的应用不装。
-- 解决：被拦下的事插件本来就不该做，一般不用管；经常出现说明插件有问题，可以告诉作者或卸载。标为恶意的插件建议卸载。插件太多时先卸载几个。撤销不了时，拿旧版的插件文件点「从文件更新…」换回去，设置照样留着。要更新版本的插件：到 设置 → 更多 → 更新 把应用更新到它写的版本，或者找作者要一个旧版应用能用的版本。
+- 解决：没有声明的事插件本来就不该做，一般不用管；经常出现说明插件有问题，可以告诉作者或卸载。写着「在权限里关掉了」的是你自己关的：到 设置 → 更多 → 插件 → 权限… 里打开那一项就行。标为恶意的插件建议卸载。插件太多时先卸载几个。撤销不了时，拿旧版的插件文件点「从文件更新…」换回去，设置照样留着。要更新版本的插件：到 设置 → 更多 → 更新 把应用更新到它写的版本，或者找作者要一个旧版应用能用的版本。
 ## 编辑地图时底图或地点放不进去 {#err-status-map}
 
 - 也叫：地图底图存不上、地图底图读不出来、地点太长
@@ -2670,14 +3034,12 @@ CicaTavern 会弹出的报错：原文（中文和英文界面各一行）、什
 - 原因：东西已经装好了，只是挂到卡上这一步没成功，多半是装的同时卡被删了或改了，或者后台刚好忙。
 - 解决：点提示里的「挂到卡上…」再选一次；提示关掉了就到 工坊 → 已安装，在它那一行点「挂到卡上…」。见[工坊](features.md#workshop)。
 
-## 插件悬浮窗无法打开或保存权限 {#err-plugin-overlay}
+## 插件悬浮窗无法打开 {#err-plugin-overlay}
 
 - 原文：没能打开插件悬浮窗，请重新打开插件后再试。
 - 英文：Could not open the overlay. Turn the plugin off and on again.
-- 原文：未能保存悬浮窗权限。请检查存储空间，重新确认前先关闭这个插件。
-- 英文：Could not save overlay permissions. Check your storage and disable this plugin until you can review it again.
-- 原因：页面未能读取、应用后台版本过旧或浏览器写入失败。
-- 解决：先停用插件。确认应用版本支持悬浮窗、存储空间足够再重新启用，打开「悬浮窗权限」确认选择。
+- 原因：页面未能读取，或者应用后台版本过旧。
+- 解决：在 设置 → 更多 → 插件 里把它关掉再打开。还不行就完全退出应用再启动，确认应用版本支持悬浮窗。
 
 ## 插件信任设置没保存 {#err-workshop-plugin-trust}
 
@@ -2751,3 +3113,62 @@ CicaTavern 会弹出的报错：原文（中文和英文界面各一行）、什
 - 出现在：检查或下载角色卡素材、查看共鸣画册时
 - 原因：作者的素材清单或文件不完整、网络中断，或当前卡没有相应插画。
 - 解决：先检查素材站是否可访问和本机剩余空间，再从卡片菜单重新检查素材。已下载的完整文件可以复用。仍提示清单无效时，请作者核对清单和文件。
+
+## 扩展装不上 {#err-extension-install}
+
+- 也叫：.cicaext 装不上、扩展安装失败、没能存下现在的样子、仍然安装
+- 原文：这不是扩展文件：里面没有 manifest.json，或者它不是扩展的
+- 英文：This is not an extension file: it has no manifest.json, or one that is not an extension's
+- 原文：这个文件不能装：里面有一个不能用的路径「{0}」
+- 英文：This file cannot be installed: it has a path that cannot be used, "{0}"
+- 原文：这个扩展解开后太大（最多 {0} MB、{1} 个文件）
+- 英文：This extension is too large once unpacked (at most {0} MB and {1} files)
+- 原文：「{0}」要 CicaTavern {1} 或更新的版本，这边是 {2}
+- 英文："{0}" needs CicaTavern {1} or newer; this is {2}
+- 原文：没能存下现在的样子：{0}
+- 英文：Could not save how things are now: {0}
+- 原文：{0}。仍然安装的话，以后就不能退回到装它之前。
+- 英文：{0}. If you install it anyway, you cannot go back to before it later.
+- 原文：「{0}」是扩展，这个版本的应用不能装扩展
+- 英文："{0}" is an extension, and this version of the app cannot install extensions
+- 原文：它没在这一版上测过，可能有些地方不对。
+- 英文：It has not been tested on this version, so something may be off.
+- 出现在：把 .cicaext 拖进窗口，或在 设置 → 更多 → 扩展 里安装、更新时
+- 原因：文件不是扩展、没传完整，或者要更新版本的应用；iPhone 版不能装扩展。「没能存下现在的样子」是装之前的快照没存成，多半是磁盘空间不够。
+- 解决：文件的问题找作者要一份完整的；要更新版本的先更新应用；快照没存成就腾出磁盘空间再装，也可以点「仍然安装」，但以后不能退回到装它之前。
+
+## 扩展没能启动或出错 {#err-extension-failed}
+
+- 也叫：扩展报错、扩展不起作用、上次带扩展启动没成功
+- 原文：扩展「{0}」没能启动：{1}
+- 英文：The extension "{0}" could not start: {1}
+- 原文：扩展「{0}」处理这条消息时出错，照原来的文字发了
+- 英文：The extension "{0}" failed on this message, so it was sent as you typed it
+- 原文：{0} 出错：{1}
+- 英文：Error at {0}: {1}
+- 原文：上次带扩展启动没成功，这次先没带。
+- 英文：The last start with extensions did not work, so they were left out this time.
+- 原文：页面好像被扩展弄坏了，设置点不到。
+- 英文：An extension seems to have broken the page: the settings cannot be reached.
+- 出现在：打开应用、发送消息时，或 设置 → 更多 → 扩展 里那个扩展的名字下面
+- 原因：扩展自己的代码出错，或者应用更新后它找的东西变了。应用和你的对话不受影响。
+- 解决：看作者有没有新版，有就把新文件拖进窗口更新；没有就先停用它。把 设置 → 更多 → 错误日志 导出来发给作者，里面标着是哪个扩展。页面打不开时关掉应用再打开，这次不带扩展。
+
+## 扩展没能全部退回 {#err-extension-back}
+
+- 也叫：退回失败、退回不完整、仍然退回
+- 原文：当时有 {0} 样没能存下，退回时不会动它们：{1}
+- 英文：{0} could not be saved then and will be left alone: {1}
+- 原文：{0} 样没能退回，还是现在的样子：{1}
+- 英文：{0} could not be put back and stay as they are now: {1}
+- 原文：{0} 段对话的角色卡已经不在了，没有放回来：{1}
+- 英文：{0} chats were not put back because their card is gone: {1}
+- 原文：这些供应商的地址变过或者删过，密钥要重新填：{0}
+- 英文：These providers had their address changed or were deleted, so enter their keys again: {0}
+- 原文：仍然退回（之后不能撤销）
+- 英文：Go back anyway (cannot be undone)
+- 原文：正在写回复，等它写完再退回
+- 英文：A reply is being written. Go back once it is done
+- 出现在：设置 → 更多 → 扩展 →「退回…」
+- 原因：装扩展时有的对话读不出来或太大，没存进快照；或者退回时那段对话正在写回复；或者磁盘满了，没能先存下现在的样子。
+- 解决：等回复写完、腾出磁盘空间，再点一次「退回…」。没退回的保持现在的样子，不会丢。供应商到 设置 → 模型 → 模型供应商 里重新填密钥。

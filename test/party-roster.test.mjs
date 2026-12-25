@@ -137,7 +137,7 @@ async function setup(t, replies = []) {
     const kept = await store.getChat(chat.id)
     return { reply: kept.nodes[nodeId], sent: kept.nodes[kept.nodes[nodeId].parent] }
   }
-  return { store, simbooks, rulebooks, card, chat, turn }
+  return { store, simbooks, rulebooks, card, chat, turn, engine }
 }
 
 test('the server stops it too: a turn that asks for a stranger in the party is taken without them, and letting someone go takes them out', async t => {
@@ -192,4 +192,29 @@ test('through the engine: a reply that takes a guest into the party is not follo
   const third = await turn({})
   assert.doesNotMatch(third.sent.prompt, /上一条回复写了/)
   assert.ok((await store.getChat(chat.id)).id)
+})
+
+test('a transfer is applied once across save failure, retry and regeneration', async t => {
+  const { store, simbooks, rulebooks, card, chat, turn, engine } = await setup(t)
+  await rulebooks.change(card.id, { start: { things: [{ name: '米', count: 2 }] } })
+  await simbooks.change(card.id, { ...SIM, catalog: [{ id: 'rice', name: '米', kind: 'crop', bag: true }] })
+  const before = await store.getChat(chat.id)
+  const move = { sim: { ops: [{ op: 'from_bag', name: '米', count: 1 }] } }
+  await engine.previewTurn(chat.id, { parentId: 'root', input: '看看店里' })
+  const save = t.mock.method(store, 'saveChat', async () => { throw Error('disk unavailable') })
+  await assert.rejects(turn(move))
+  save.mock.restore()
+  assert.deepEqual(await store.getChat(chat.id), before)
+  assert.equal(engine.isRunning(chat.id), false)
+  const { reply, sent } = await turn(move)
+  assert.deepEqual(sent.simSeen.things, { 米: 2 })
+  assert.deepEqual(sent.gameOps, [{ op: 'lose', name: '米', count: 1, via: 'sim' }])
+  assert.equal(reply.game.things.find(item => item.name === '米').count, 1)
+  const again = await turn({ userNodeId: sent.id })
+  assert.equal(again.sent.id, sent.id)
+  assert.deepEqual(again.reply.sim, reply.sim)
+  assert.deepEqual(again.reply.game, reply.game)
+  const back = await turn({ sim: { ops: [{ op: 'to_bag', itemId: 'rice', count: 1 }] } })
+  assert.deepEqual(back.sent.gameOps, [{ op: 'gain', name: '米', count: 1, via: 'sim' }])
+  assert.equal(back.reply.game.things.find(item => item.name === '米').count, 2)
 })

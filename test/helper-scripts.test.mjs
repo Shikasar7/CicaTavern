@@ -2,8 +2,8 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { normalizeCard } from '../server/cards.mjs'
 import { editRequest } from '../server/forge/edit.mjs'
-import { cleanHelperList, helperBlock, helperSummary } from '../server/helper-scripts.mjs'
-import { runsOnPage } from '../web/shared/th-api.js'
+import { cleanHelperList, helperBlock, helperSummary, registersCommands } from '../server/helper-scripts.mjs'
+import { mayRunOnPage, runsOnPage } from '../web/shared/th-api.js'
 
 const CDN = 'https://testingcf.jsdelivr.net/gh'
 const load = url => `import '${url}'`
@@ -17,7 +17,7 @@ const SCRIPTS = [
   { name: '小手机', content: load('https://cdn.example.com/phone.min.js'), info: '聊天用的小手机' },
   { name: '夏日事件', content: `eventOn(tavern_events.MESSAGE_RECEIVED, async () => { const book = await getWorldbook('x'); await replaceWorldbook('x', book) })\n${'// 说明\n'.repeat(300)}`, buttons: [{ name: '抽事件' }, { name: '藏起来', visible: false }] },
   { name: '测试用', enabled: false, content: load('http://localhost:5500/dist/index.js') },
-  { name: '楼层折叠', content: "$(() => { $('#chat .mes').hide(); loadPreset('简洁'); getTavernHelperVersion() })" },
+  { name: '楼层折叠', content: "$(() => { $('#chat .mes').hide(); installExtension('x'); rotateChatMessages(0, 1, 2) })" },
 ]
 
 test('helper scripts: each says what its absence comes to', () => {
@@ -47,7 +47,28 @@ test('helper scripts: each says what its absence comes to', () => {
   assert.equal(list[8].on, false)
   // What runs on the page but is not there: Tavern Helper functions the stand-in lacks, SillyTavern's own page.
   assert.deepEqual([events.missing, events.stPage], [[], false])
-  assert.deepEqual([list[9].missing, list[9].stPage], [['loadPreset', 'getTavernHelperVersion'], true])
+  assert.deepEqual([list[9].missing, list[9].stPage], [['installExtension', 'rotateChatMessages'], true])
+})
+
+test('helper scripts: one that follows the variables and registers a slash command runs on the server, and on the page for its command', () => {
+  const follows = 'eventOn(Mvu.events.VARIABLE_UPDATE_ENDED, vars => { vars.stat_data.x = 1 });'
+  const kinds = codes => helperSummary(codes.map((content, i) => ({ name: `s${i}`, content }))).map(item => [item.kind, runsOnPage(item)])
+  assert.deepEqual(kinds([follows,
+    `${follows} SillyTavern.getContext().SlashCommandParser.addCommandObject(SlashCommand.fromProps({ name: 'x', callback }))`,
+    `${follows} const { registerSlashCommand } = SillyTavern.getContext(); registerSlashCommand('x', () => '')`,
+    `${follows} SillyTavern.SlashCommandParser.addCommand('x', () => '')`,
+    `${follows} CicaTavern?.commands?.register({ name: 'x', run })`,
+    `${follows} const { commands } = CicaTavern; commands.register({ name: 'x', run })`,
+    `${follows} CicaTavern['commands'].register({ name: 'x', run })`,
+  ]), [['hooks', false], ...Array(6).fill(['hooks', true])])
+  // Only written about, or commands of another kind: as before.
+  assert.deepEqual(kinds([`// registerSlashCommand('x')\n${follows}`, `${follows} const commands = ['a']; console.log('CicaTavern.commands')`]), [['hooks', false], ['hooks', false]])
+  assert.equal(registersCommands('CicaTavern.commands.list()'), true)
+  assert.deepEqual(helperSummary([{ name: 'x', content: "registerSlashCommand('x', () => '')" }])[0].uses, ['commands'])
+  // A schema that registers one too; and a list kept from before, which still says 'hooks'.
+  const [schema] = helperSummary([{ name: 'z', content: "registerMvuSchema(z.object({})); registerSlashCommand('x', () => '')" }])
+  assert.deepEqual([schema.kind, runsOnPage(schema)], ['schema', true])
+  assert.deepEqual([runsOnPage({ kind: 'hooks' }), mayRunOnPage({ kind: 'hooks' }), mayRunOnPage({ kind: 'mvu' })], [false, true, false])
 })
 
 test('helper scripts: the list stays on the card, however it was imported, and only its shape is taken on trust', () => {
@@ -85,7 +106,7 @@ test('对话修改 hears of the scripts only when the request is about them', ()
   assert.match(named, /<helper_code name="夏日事件">\neventOn/)
   assert.match(named, /「小手机」：从网址加载（cdn\.example\.com），内容不在卡里；联网时在页面上运行；作者说明：聊天用的小手机/)
   assert.match(named, /「测试用」：作者关着/)
-  assert.match(helperBlock(helpers, '「楼层折叠」'), /「楼层折叠」：打开对话时在页面上运行，和同一张卡（或同一个预设）的其他页面脚本在同一个隔离框架里，会在页面上加界面；改 SillyTavern 自己页面（消息列表、菜单）的部分不起作用；这些函数这里没有：loadPreset、getTavernHelperVersion/)
+  assert.match(helperBlock(helpers, '「楼层折叠」'), /「楼层折叠」：打开对话时在页面上运行，和同一张卡（或同一个预设）的其他页面脚本在同一个隔离框架里，会在页面上加界面；改 SillyTavern 自己页面（消息列表、菜单）的部分不起作用；这些函数这里没有：installExtension、rotateChatMessages/)
   assert.match(named, /「MVU」：MVU 框架/)
   assert.doesNotMatch(named, /<helper_code name="小手机">/, 'nothing fetched, nothing to show')
   assert.doesNotMatch(named, /<helper_code name="MVU">/)

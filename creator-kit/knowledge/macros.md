@@ -2,10 +2,10 @@
 title: 宏
 summary: CicaTavern 认哪些 `{{宏}}`、在卡字段、世界书、预设、正则、开场白、玩家输入里各展开哪些，名字和变量从哪来
 since: 3.0.0
-checked: 3.2.0
+checked: 4.0.0
 help: [macros, chat-greeting-pick, book-variable-macros, preset-import, preset-prefix-turn, preset-post-mode, writing-persona, forge-player-name, game-heroes, risu-cards, card-check]
 sources: [server/macros.mjs, server/prompt.mjs, server/presets.mjs, web/shared/vars.js, server/chats.mjs, server/engine.mjs, web/render.js, server/worldbook.mjs, server/cards.mjs, server/turn-globals.mjs]
-fingerprint: 443421ec1fad
+fingerprint: 17ec0fcaf7c7
 ---
 
 # 宏
@@ -23,7 +23,7 @@ fingerprint: 443421ec1fad
 - 带变量宏的世界书条目自动算「动态设定」：不进固定前缀，每轮按当时的变量算一次再发。新规则下，含时间宏、`{{lastMessage}}` 一族（或引用的卡字段里含它们）的常驻条目也是，位置不变。
 - 老写法 `<user>`、`<bot>` 到处都换成名字；`<char>` **只有预设宏认**，别的地方原样留着。卡里一律写 `{{user}}`、`{{char}}`。
 - `{{char}}` 是卡名（`data.name`）；`{{user}}` 是这段对话里玩家的名字：给这张卡指定的「你的角色」的名字，没有就是卡里的 `data.extensions.cicatavern.user_name`，再没有就是默认「你的角色」的名字，都没有是「你」。
-- 宏的名字不分大小写。基本宏和显示宏里**大括号内不能有空格**（`{{ user }}` 原样留着；变量宏例外，`{{ getvar::… }}` 也认），预设宏里可以。
+- 宏的名字不分大小写。基本宏和显示宏里**大括号内不能有空格**（`{{ user }}` 原样留着；变量宏例外，`{{ getvar::… }}` 也认；新规则下的时间、最近消息和卡字段宏也例外，`{{ time }}` 也认），预设宏里可以。
 
 ## 三套展开分别在哪
 
@@ -64,7 +64,7 @@ fingerprint: 443421ec1fad
 | `{{weekday}}` | `星期二` | 新对话是 | 是 | 否 |
 | `{{isodate}}` | `2026-12-15`（本机日期；3.1.0 和更早的版本按 UTC 算，北京时间早上 8 点前是前一天） | 新对话是 | 是 | 否 |
 | `{{isotime}}` | `14:05`（本机时间） | 新对话是 | 是 | 否 |
-| `{{lastUserMessage}}` | 玩家这一轮的输入（已过「用户输入」的发送正则） | 新对话是 | 是 | 否 |
+| `{{lastUserMessage}}` | 玩家这一轮的输入（预设宏里已过「用户输入」的发送正则，基本宏里是没过正则的原文）；只发图片没写字时是空（4.0.0 起能发图） | 新对话是 | 是 | 否 |
 | `{{lastCharMessage}}` | 上一条回复（去掉思考、变量更新块这类记账内容后的文字） | 新对话是 | 是 | 否 |
 | `{{lastMessage}}` | 每轮条目里是玩家这一轮的输入；前缀条目里是空 | 新对话是 | 是 | 否 |
 | `{{description}}` `{{personality}}` `{{scenario}}` `{{mesExamples}}` | 卡的对应字段（字段里的 EJS 和宏先展开） | 新对话是 | 是 | 否 |
@@ -82,7 +82,7 @@ fingerprint: 443421ec1fad
 - 卡字段宏套卡字段宏不展开：描述里写 `{{description}}`（或别的卡字段宏），那一处原样留着，不会无限套下去。
 - 新规则下 `{{lastUserMessage}}`、`{{lastMessage}}` 是玩家这一轮的输入，`{{lastCharMessage}}` 是上一条回复的显示文字；开局建前缀时都是空。时间按这一轮发出时的本机时间。
 - 预设宏从左到右、先里后外：`{{setvar::上次::{{getvar::难度}}}}` 先读再写；同一条里写在后面的 `{{getvar}}` 读得到前面 `{{setvar}}` 刚写的。
-- 卡脚本用 `registerMacroLike` 注册的宏，作用于每轮发给模型的那条消息，不进固定前缀，也不改历史。后台运行的脚本两种写法都行；在页面上运行的脚本用声明的写法 `registerMacroLike({ name: '天气', text: '下雨' })` 或 `registerMacroLike({ name: '心情', replace: 'stat_data.心情' })`（按 `{{getvar}}` 的读法取变量）时，宏记在对话上，页面不开也展开，脚本关掉后清掉；用函数写法（`registerMacroLike(/正则/, 函数)`）的只在页面开着时、那个页面自己的 `substitudeMacros` 里生效（见 [./scripts.md](./scripts.md)、[../api/tavern-helper.md](../api/tavern-helper.md)）。
+- 卡脚本用 `registerMacroLike` 注册的宏，作用于每轮发给模型的那条消息，不进固定前缀，也不改历史。后台运行的脚本两种写法都行；在页面上运行的脚本用声明的写法 `registerMacroLike({ name: '天气', text: '下雨' })` 或 `registerMacroLike({ name: '心情', replace: 'stat_data.心情' })`（按 `{{getvar}}` 的读法取变量）时，宏记在对话上，页面不开也展开，脚本关掉后清掉；用函数写法（`registerMacroLike(/正则/, 函数)`）的只在页面开着时、那个页面自己的 `substitudeMacros` 里生效（见 [./scripts.md](./scripts.md)、[../api/tavern-helper.md](../api/tavern-helper.md)）。4.0.0 起，玩家能单独关掉插件「给模型加指示」这一项：关着时插件注册的宏不展开，`{{天气}}` 原样发出去，再打开就恢复。
 
 ## 变量宏
 
@@ -134,7 +134,7 @@ fingerprint: 443421ec1fad
   1. 在「你的角色」里给这张卡指定了某个角色（「指定它的卡」）：用那个角色的名字。
   2. 否则卡里写了 `data.extensions.cicatavern.user_name`（最多 24 字，创作向导的「你在这张卡里的名字」就写在这里）：用这个名字。这时如果默认角色的名字和它不同，默认角色的「角色设定」不发给模型，因为它写的是另一个人。
   3. 否则用默认「你的角色」的名字；名字空着是「你」。
-- 对话里换了「你的角色」（「用于当前对话」），`{{user}}` 从下一轮起换成新名字，固定前缀重建一次。
+- 对话里换了「你的角色」（「用于当前对话」），`{{user}}` 从下一轮起换成新名字，固定前缀重建一次。4.0.0 起，插件和脚本也能替玩家换，效果一样。
 - 已经写成文字的地方不跟着改：开场白在建对话时就把 `{{user}}` 换成了当时的名字。
 - 群像（几位主角轮流扮演）：`{{user}}` 仍是这段对话的玩家名，不随「切换」主角变；当前主角的名字在卡绑的变量里（比如 `群像.当前`），要写进提示词就用 `{{getvar::stat_data.群像.当前}}` 或 EJS 读。
 - 卡里一律写 `{{user}}`，别把作者自己的名字或某个固定名字写死；想让玩家用某个名字，写 `user_name`。
@@ -149,7 +149,7 @@ CicaTavern 把系统提示做成开局写好、之后不改的固定前缀，每
   `{{getvar}}`、`{{setvar}}` 不算：预设自己的变量开局后不变。
 - 世界书条目里有变量宏（读或写都算）或 EJS，就不进前缀，每轮重算再发。新规则的对话里，含时间宏、`{{lastMessage}}` 一族的常驻条目也一样，引用的卡字段（比如条目写 `{{scenario}}`，场景里有 `{{time}}`）或玩家的人设描述（`{{persona}}`）里含它们也算；关键词条目和 @深度 条目本来就每轮算，位置不变。只有 `{{random}}`、`{{roll}}` 的常驻条目**仍然进前缀**，只抽一次（位置是「聊天中 @深度」的除外：它不进前缀，每轮重抽）。
 - 作用于世界书的正则，替换内容里有 `{{random}}`、`{{roll}}` 的：常驻条目留在前缀里原样不动，每轮把抽到结果的那几行随消息发送。这是让常驻规则每轮掷一次骰的推荐做法，写法见 [./regex.md](./regex.md)。
-- 改了进前缀的东西，正在玩的对话要「应用到当前对话」（或换预设、换角色）重建前缀才用上。
+- 改了进前缀的东西，正在玩的对话要「应用到当前对话」（或换预设、换角色）重建前缀才用上。脚本改这个对话的世界书里进前缀的条目时，会自动重建；4.0.0 起，插件和脚本改它正在用的预设、角色卡、人设或世界书库里的书时，开着的那个对话也会自动重建。重建时，里面的 `{{random}}`、`{{time}}` 也跟着重算一次。
 
 ## 老写法 `<user>`、`<char>`、`<bot>`
 

@@ -2,10 +2,10 @@
 title: 正则
 summary: 卡自带正则每个字段在 CicaTavern 里的效果、运行顺序、深度、美化和隐藏变量块、上限、超时和检查会报的问题
 since: 3.0.0
-checked: 3.2.0
+checked: 4.0.0
 help: [macros, regex-window, regex-edit, regex-effect, regex-sets, regex-import-export, regex-st-compat, regex-talk, card-check, card-check-bricks, card-edit-export, card-ui-frames, err-regex-too-long, err-regex-invalid, err-chat-froze, card-ui-face-takeover]
 sources: [web/shared/regex.js, server/regex.mjs, server/regex-guard.mjs, server/regex-worker.mjs, server/engine.mjs, server/prompt.mjs, web/render.js, server/forge/check.mjs, server/workshop/checks.mjs, web/shared/th-api.js]
-fingerprint: 7372222cc380
+fingerprint: a8c16f9edf28
 ---
 
 # 正则
@@ -42,7 +42,7 @@ fingerprint: 7372222cc380
 | `substituteRegex` | `0` / `1` / `2` | 查找表达式里的宏：`0` 不换，`1` 换成原样的文字，`2` 换成转义过的文字（名字里有 `.`、`(` 这类符号时用 `2`） |
 | `runOnEdit` | `true` / `false` | 不用，原样保留，导出时带回去。改玩家消息时，用户输入的发送正则本来就会重跑 |
 
-不在表里的字段原样保留、应用不读。
+不在表里的字段应用不读：卡里的原样保留，导出时带回去；正则集导出时只有表里的字段。
 
 ## `placement`：作用于哪里
 
@@ -141,6 +141,8 @@ fingerprint: 7372222cc380
 
 - 替换结果里有 `<div>`、`<table>`、`<details>`、`<style>`、`<script>`、`<svg>`、`<iframe>` 这类标签的那一块，页面放进一个隔离的小窗里显示：样式照留，脚本能运行，但读不到 CicaTavern 的页面和数据（`#card-ui-frames`）。
 - 页面按行分：一行里出现块标签，就从这一整行起到标签配平为止算一块界面，前后的行仍是正文，照常按 Markdown 显示。所以**让标记单独占一行**，替换内容以块标签开头。
+- 替换里用 ` ```html ` 代码块包着界面也行。开头的 ` ```html ` 和结尾的 ` ``` ` 各自单独一行。4.0.0 起，界面自己的脚本里有三个反引号，一般也不会被切断；还会切断的是写在行首的（前面只有三个以内的空格也算），和紧跟在结束标签（如 `</div>`）后面的，以 `<!DOCTYPE html>` 或 `<html>` 开头的整页只有 `</html>` 后面的才算。更早的版本在第一个三反引号处就断开；要兼顾旧版，外面用四个反引号包。
+- 4.0.0 起，小窗里的界面可以用 `--cica-*` 变量跟着应用的主题换颜色和字体，比如 `color:var(--cica-ink, #222)`；旧版没有这些变量，要写备用值。变量表见 [../api/cicatavern.md](../api/cicatavern.md)。
 - 整套界面代码不必塞进每条替换：代码放进世界书的 `@frame-ui` 条目，替换里只放一个小壳。写法和图片怎么拿见 [../tutorial/03-卡片界面和状态栏.md](../tutorial/03-卡片界面和状态栏.md) 和 [./status-bar.md](./status-bar.md)。
 - MVU 状态栏的老做法：正则查找 `<StatusPlaceHolderImpl/>`、换成整页状态栏。只要有一条开着的正则的查找里写了 `StatusPlaceHolderImpl`，页面就在最新一条回复末尾自动补上这个占位，模型没写也行；正文里别处的占位挪到正文之后。
 - 美化正则改的是显示，旧回复也会按新正则重画；要旧回复保持原样，用 `maxDepth` 限定。
@@ -197,7 +199,7 @@ fingerprint: 7372222cc380
 | 正则集 | 挂到的那几张卡，排在卡自带的后面 | 独立的作品，可以投到工坊；没挂到卡上就不生效 |
 
 - 导出角色卡时可以勾「导出时带上挂在这张卡上的正则集」，正则集写进卡的 `regex_scripts`，排在卡自带的后面（`#card-edit-export`）。
-- 卡脚本用酒馆助手的 `replaceTavernRegexes`、`updateTavernRegexesWith` 开关或改正则时，只改这段对话，不改卡、不改设置；它加的正则排在最后（见 [../api/tavern-helper.md](../api/tavern-helper.md)、[./scripts.md](./scripts.md)）。
+- 卡脚本用酒馆助手的 `replaceTavernRegexes`、`updateTavernRegexesWith` 开关或改正则时，只改这段对话，不改卡、不改设置；它加的正则排在最后（见 [../api/tavern-helper.md](../api/tavern-helper.md)、[./scripts.md](./scripts.md)）。4.0.0 起要改卡或预设本身的正则，用 `replaceCharacter`、`replacePreset`，或者 `CicaTavern.characters.update`、`presets.update`，写在 `extensions.regex_scripts` 里，玩家能撤销。这个列表要写整份：先读出来再改，没列进去的正则会被删掉。
 - 内置的基础预设、视觉小说预设自带正则：一条让 2.1.0 及以前的回复里的行动选项不发给模型；开了「写前自查」时再加两条（更早的写前自查不发给模型、写前自查不显示）。这些不能改也不能关，玩家可以在下面加自己的。这两个预设存成的快照各带一份玩家自己加的正则，改快照的不影响原来的。
 - 一张卡要不要做成正则集：只这张卡用、离了卡没意义的（这张卡的标记、状态栏）放卡里；能给很多卡用的美化、换词做成正则集（[../tutorial/07-预设、正则集、世界书、文风.md](../tutorial/07-预设、正则集、世界书、文风.md)）。
 

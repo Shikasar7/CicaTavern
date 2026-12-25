@@ -335,6 +335,16 @@ const ownPrice = (value, plain) => {
  * 清洗并补全整本经营规则书 (`simBook`)。
  * 当用户只传 `{ level: 'on', archetype: 'pawn' }` 时，自动补齐该原型的完整可玩模板！
  */
+/** The most a card's own board may be long, as a plugin's page. */
+export const BOARD_MOST = 2000000
+/** A card's `board`: { replace: { title, html } }, its own page in the place of the app's board (web/sim-swap.js); the page alone may be written. Too long, or no page: null. */
+export function cleanBoard(raw) {
+  const given = raw?.replace
+  const html = typeof given === 'string' ? given : given?.html
+  if (typeof html !== 'string' || !html.trim() || html.length > BOARD_MOST) return null
+  return { replace: { title: clip(given.title, 30), html } }
+}
+
 export function cleanSimBook(raw) {
   if (!raw || typeof raw !== 'object') return { level: 'off', archetype: 'estate' }
   const level = raw.level === 'on' ? 'on' : 'off'
@@ -601,6 +611,9 @@ export function cleanSimBook(raw) {
     archetype,
     theme,
     words,
+    // Plugins may read this venue and not act on it (plans/81).
+    ...(raw.plugins === false ? { plugins: false } : {}),
+    ...(cleanBoard(raw.board) ? { board: cleanBoard(raw.board) } : {}),
     baseAp: Math.max(2, Math.min(5, Math.round(Number(raw.baseAp) || base.baseAp))),
     startFunds: Math.max(50, Math.min(5000, Math.round(Number(raw.startFunds) || base.startFunds))),
     ...(cleanBondTiers(raw.bondTiers) ? { bondTiers: cleanBondTiers(raw.bondTiers) } : {}),

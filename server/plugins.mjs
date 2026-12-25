@@ -12,22 +12,24 @@
 import path from 'node:path'
 import { mkdir, readFile, readdir, rm } from 'node:fs/promises'
 import { keptScripts } from './preset-scripts.mjs'
-import { cleanEntry } from '../web/shared/frame-permissions.js'
-import { globalPermissions, listOf, pluginPermissions, withGonePlugin, withPluginAnswers } from './global-scripts.mjs'
-import { ABILITIES, scanPieces } from './workshop/scan.mjs'
+import { cleanEntry, switchEntry } from '../web/shared/frame-permissions.js'
+import { asTheyRun, globalPermissions, listOf, pluginPermissionOf, pluginPermissions, withGonePlugin, withPluginAnswers } from './global-scripts.mjs'
+import { ABILITIES, reachesFurther, scanPieces, usesCommands } from './workshop/scan.mjs'
 import { contentPrint, MAX_FILE } from './workshop/format.mjs'
 import { msg } from './i18n.mjs'
 import { unpackedFileRefs, unpackedFileWords } from './file-refs.mjs'
 import { pluginBase, versionIn } from '../web/shared/file-kind.js'
 import { compareVersions, parseVersion } from './update/release.mjs'
 import { appVersion as packageVersion } from './edition.mjs'
-import { ABILITIES_SINCE, abilitiesSince } from '../web/shared/abilities.js'
+import { ABILITIES_SINCE, abilitiesSince, addedBy, switchable, upgradeDiff } from '../web/shared/abilities.js'
+import { EXTEND_SINCE } from '../web/shared/plugin-api.js'
 import { withPluginHeader } from '../web/shared/kit-links.js'
 import { httpError, newId, writeJson } from './store.mjs'
-import { decideTransport, forgetTransport, grantPrint, transportGrants } from './transport-grants.mjs'
+import { decideTransport, forgetTransport, grantPrint, olderPrint, transportGrants } from './transport-grants.mjs'
+import { carryVoice } from './plugin-voice.mjs'
 
 export const PLUGIN_FORMAT = 'cicatavern-plugin'
-export const PLUGIN_PAGES = Object.freeze(['panel', 'settings', 'overlay'])
+export const PLUGIN_PAGES = Object.freeze(['panel', 'settings', 'page', 'simBoard', 'overlay'])
 // A plugin file's limits, as cleanPluginFile keeps to them and the 创作者工具包's spec states them (workshop/fields.mjs).
 export const PLUGIN_LIMITS = Object.freeze({ name: 40, about: 1000, title: 30, page: 2_000_000, scripts: 20, scriptChars: 8_000_000 })
 const NAME_MAX = PLUGIN_LIMITS.name
@@ -39,12 +41,16 @@ export function pluginCapacity(json, bytes) {
   const length = text => typeof text === 'string' ? text.length : 0
   const panel = length(json.pages?.panel?.html)
   const settings = length(json.pages?.settings?.html)
+  const page = length(json.pages?.page?.html)
+  const simBoard = length(json.pages?.simBoard?.html)
   const overlay = length(json.pages?.overlay?.html)
   const scriptChars = scripts.reduce((n, script) => n + length(script?.content), 0)
   const extended = panel > 500_000 || settings > 500_000 || overlay > 500_000 || scripts.length > 10
   const rows = [
     [msg`右栏面板 pages.panel.html`, panel, PLUGIN_LIMITS.page],
     [msg`设置页 pages.settings.html`, settings, PLUGIN_LIMITS.page],
+    ...(page ? [[msg`整页 pages.page.html`, page, PLUGIN_LIMITS.page]] : []),
+    ...(simBoard ? [[msg`经营盘面 pages.simBoard.html`, simBoard, PLUGIN_LIMITS.page]] : []),
     ...(overlay ? [[msg`悬浮页 pages.overlay.html`, overlay, PLUGIN_LIMITS.page]] : []),
     [msg`独立脚本`, scripts.length, PLUGIN_LIMITS.scripts, msg`段`],
     [msg`脚本正文合计`, scriptChars, PLUGIN_LIMITS.scriptChars],
@@ -56,7 +62,7 @@ export function pluginCapacity(json, bytes) {
   if (extended) lines.push(msg`超过旧版容量，请用支持扩容的新版安装。`)
   // Past nine tenths of a limit: the page asks before it installs one that is (web/plugins.js), as it does for `extended`.
   const near = rows.some(([, used, limit]) => used > limit * 0.9)
-  return { panel, settings, overlay, scripts: scripts.length, scriptChars, bytes, extended, near, errors, text: lines.join('\n') }
+  return { panel, settings, page, simBoard, overlay, scripts: scripts.length, scriptChars, bytes, extended, near, errors, text: lines.join('\n') }
 }
 
 /**
@@ -105,11 +111,33 @@ export function requiresOf(json) {
 
 /** A read introduced after the original system capability: older 3.2.x can read a book but not the visible branch. */
 export const PLUGIN_MEMORY_VERSION = '3.2.2'
+// Its overlay and its other pages have each other's interfaces from here on (workshop/scan.mjs reachesFurther).
+const REACH_SINCE = '4.0.0'
 export const needsPluginMemory = plugin => [...(plugin.scripts ?? []).map(one => one.content), ...Object.values(plugin.pages ?? {}).map(one => one.html)]
   .some(code => /\bCicaTavern\s*(?:\?\.|\.)\s*memory\s*(?:\?\.|\.)\s*(?:lineage|turns)\b|\bmemoryLineage\b/.test(code))
 
 /** The newest of some versions ('' and unreadable ones passed over), or ''. */
 export const newestVersion = versions => versions.filter(version => parseVersion(version)).reduce((top, version) => (!top || compareVersions(version, top) > 0 ? version : top), '')
+
+/**
+ * A plugin file's `provides` (plans/80, optional): what it tells the others of or answers them, [{ type, about }]. An entry
+ * written wrong is passed over, with why in `problems`.
+ */
+export const PROVIDES = Object.freeze({ type: '^[A-Za-z][A-Za-z0-9._-]{0,39}$', most: 32, about: 200 })
+export function providesOf(json) {
+  const given = json?.provides
+  if (given === undefined || given === null) return { provides: [], problems: [] }
+  if (!Array.isArray(given)) return { provides: [], problems: [msg`provides 要写成 [{ "type": "contacts.list", "about": "……" }]，没有用上`] }
+  const provides = []
+  const problems = []
+  for (const one of given.slice(0, PROVIDES.most)) {
+    const type = isRecord(one) ? one.type : null
+    if (typeof type !== 'string' || !new RegExp(PROVIDES.type).test(type)) problems.push(msg`provides 里的 type 要用英文字母开头，只含字母、数字、点、横线和下划线，最多 40 个字符；这一项没有用上`)
+    else if (!provides.some(before => before.type === type)) provides.push({ type, about: line(one.about, PROVIDES.about) })
+  }
+  if (given.length > PROVIDES.most) problems.push(msg`provides 最多写 ${PROVIDES.most} 项，后面的没有用上`)
+  return { provides, problems }
+}
 
 /**
  * The oldest app a plugin works in, as far as can be told: the newest of what its file says (`requires.app`) and what
@@ -118,9 +146,13 @@ export const newestVersion = versions => versions.filter(version => parseVersion
  */
 export function pluginNeedsApp(plugin, uses = scanPlugin(plugin)?.uses ?? []) {
   const since = abilitiesSince(uses)
-  const abilities = needsPluginMemory(plugin) && (!since || compareVersions(since.version, PLUGIN_MEMORY_VERSION) < 0)
+  const named = needsPluginMemory(plugin) && (!since || compareVersions(since.version, PLUGIN_MEMORY_VERSION) < 0)
     ? { version: PLUGIN_MEMORY_VERSION, codes: ['pluginMemoryV1'] }
     : since && compareVersions(since.version, ABILITIES_SINCE) > 0 ? since : null
+  const further = reachesFurther(piecesOf(plugin))
+  const reached = further.length && (!named || compareVersions(named.version, REACH_SINCE) < 0) ? { version: REACH_SINCE, codes: further } : named
+  // CicaTavern.commands needs no ability, only the app that has it.
+  const abilities = usesCommands(piecesOf(plugin)) && (!reached || compareVersions(reached.version, EXTEND_SINCE) < 0) ? { version: EXTEND_SINCE, codes: ['commands'] } : reached
   const file = plugin?.requires?.app ?? ''
   return { app: newestVersion([file, abilities?.version ?? '']), file, abilities }
 }
@@ -140,7 +172,7 @@ const line = (value, max) => String(value ?? '').replace(/\s+/g, ' ').trim().sli
 const cleanName = value => line(value, NAME_MAX).replace(/[/\\\u0000]/g, '-')
 
 /**
- * A plugin file as it may be kept: { name, about, scripts, pages: { panel?: { title, html }, settings?: …, overlay?: … } }; null for
+ * A plugin file as it may be kept: { name, about, scripts, pages: { panel?: { title, html }, settings?: …, page?: …, simBoard?: …, overlay?: … } }; null for
  * a file that is not one (no scripts and no pages, or not this format).
  */
 export function cleanPluginFile(json) {
@@ -161,25 +193,39 @@ export function cleanPluginFile(json) {
   }
   if (!scripts.length && !Object.keys(pages).length) return null
   const { requires } = requiresOf(json)
-  return { name: cleanName(json.name), about: String(json.about ?? '').trim().slice(0, ABOUT_MAX), scripts, pages, ...(requires ? { requires } : {}) }
+  const { provides } = providesOf(json)
+  return { name: cleanName(json.name), about: String(json.about ?? '').trim().slice(0, ABOUT_MAX), scripts, pages, ...(requires ? { requires } : {}), ...(provides.length ? { provides } : {}) }
 }
+
+const piecesOf = plugin => [
+  ...(plugin?.scripts ?? []).map(script => ({ where: 'script', name: script.name, code: script.content })),
+  ...PLUGIN_PAGES.filter(which => plugin?.pages?.[which]).map(which => ({ where: 'page', name: which, code: plugin.pages[which].html ?? '' })),
+]
 
 /**
  * What a plugin's code can do, as scan.mjs reads a card's: its scripts and its pages, and the places it takes (a
- * panel, settings or overlay) by the pages it brings. → { count, server, page, uses, hosts, remote, sha256 } or null.
+ * panel, settings, whole page, venue board or overlay) by the pages it brings. → { count, server, page, uses, hosts, remote, sha256 } or null.
  */
 export function scanPlugin(plugin) {
-  const pieces = [
-    ...plugin.scripts.map(script => ({ where: 'script', name: script.name, code: script.content })),
-    ...PLUGIN_PAGES.filter(which => plugin.pages[which]).map(which => ({ where: 'page', name: which, code: plugin.pages[which].html })),
-  ]
+  const pieces = piecesOf(plugin)
   const found = scanPieces(pieces, { plugin: true })
   if (!found) return null
   const uses = new Set(found.uses)
   for (const which of PLUGIN_PAGES) if (plugin.pages[which]) uses.add(which)
+  if (plugin.provides?.length) uses.add('plugins')
   // Buttons set in the script's own settings (not by its code) are buttons too.
   if (plugin.scripts.some(script => script.button?.buttons?.some(button => button.visible !== false))) uses.add('buttons')
   return { ...found, uses: ABILITIES.filter(code => uses.has(code)) }
+}
+
+/**
+ * A plugin file's scan and what follows from it, worked out once for whoever puts it in, checks, publishes or lists it:
+ * { scripts (scanPlugin, or null), uses, hosts, needsApp (pluginNeedsApp) }.
+ */
+export function abilityPlan(plugin) {
+  const scripts = scanPlugin(plugin)
+  const uses = scripts?.uses ?? []
+  return { scripts, uses, hosts: scripts?.hosts ?? [], needsApp: pluginNeedsApp(plugin, uses) }
 }
 
 /** The plugin's record as kept in `meta.plugins`, only what this file writes. */
@@ -195,6 +241,8 @@ function cleanRecord(record) {
     on: record.on === true && !HELD.includes(record.held),
     ...(HELD.includes(record.held) ? { held: record.held, heldOn: record.heldOn === true || (record.on === true && record.heldOn === undefined) } : {}),
     uses: strings(record.uses).filter(code => ABILITIES.includes(code)),
+    // What its last update brought that the version before could not do (its 权限 marks them 新).
+    ...(strings(record.added).some(code => ABILITIES.includes(code)) ? { added: strings(record.added).filter(code => ABILITIES.includes(code)) } : {}),
     hosts: strings(record.hosts),
     pages: Object.fromEntries(PLUGIN_PAGES.filter(which => isRecord(record.pages?.[which])).map(which => [which, { title: String(record.pages[which].title ?? '') }])),
     from: record.from === 'workshop' ? 'workshop' : 'file',
@@ -210,6 +258,8 @@ function cleanRecord(record) {
     ...(releaseOf(record).release ? { release: releaseOf(record).release } : {}),
     // The oldest app its file says it works in (requiresOf), passed on with it.
     ...(requiresOf(record).requires ? { requires: requiresOf(record).requires } : {}),
+    // What it tells or answers the others (providesOf).
+    ...(providesOf(record).provides.length ? { provides: providesOf(record).provides } : {}),
   }
 }
 
@@ -264,12 +314,6 @@ export function keptScriptNames(scripts, old) {
   })
 }
 
-/** What a new version can do that the one kept could not: { uses, hosts }, as a workshop update counts it (moreThan). */
-export const moreOf = (found, old) => ({
-  uses: (found?.uses ?? []).filter(code => !old.uses.includes(code)),
-  hosts: (found?.hosts ?? []).filter(host => !(old.hosts ?? []).includes(host)),
-})
-
 /** `incoming` in the places of what `local` has apart from what stays here (`stays`), which keeps its place in the list. */
 export function weave(local, stays, incoming) {
   const rest = [...incoming]
@@ -284,18 +328,11 @@ export function weave(local, stays, incoming) {
 /** The plugins kept in the global scripts' list (store.getGlobalScripts), cleaned. */
 export const pluginsOf = meta => (Array.isArray(meta?.plugins) ? meta.plugins.map(cleanRecord).filter(Boolean) : [])
 
+/** The same as they run now: each without what the player turned off (shared/abilities.js pluginNow). What a call is checked by. */
+export const pluginsNow = meta => asTheyRun(meta, pluginsOf(meta))
+
 /** The owner key a plugin's frames ask and keep their answers as (app.js, card-scripts.js). */
 export const pluginOwner = id => `plugin:${id}`
-
-/**
- * What the plugin a global script belongs to may do: a Set of abilities, or null for one of the player's own scripts
- * (which may do what any global script may).
- */
-export function allowedOf(meta, pluginId) {
-  if (!pluginId) return null
-  const plugin = pluginsOf(meta).find(one => one.id === pluginId)
-  return new Set(plugin ? plugin.uses : [])
-}
 
 /**
  * The plugins from files a file called `name` may be a new version of, the first of these that finds any: the same
@@ -320,28 +357,31 @@ export function createPlugins(store, { onChanged = () => {}, appVersion = packag
   const pagesFile = path.join(store.dirs.root, 'plugin-pages.json')
   const readPages = () => readFile(pagesFile, 'utf8').then(JSON.parse).then(value => (isRecord(value) ? value : {}), () => ({}))
   const savePages = async pages => (Object.keys(pages).length ? writeJson(pagesFile, pages) : rm(pagesFile, { force: true }))
-  let queue = Promise.resolve()
-  /** One change at a time: (meta, scripts, pages) → result; what it leaves in them is saved. */
-  const change = edit => {
-    const next = queue.then(async () => {
-      const meta = await store.getGlobalScripts()
-      const scripts = await store.getGlobalScriptTexts()
-      const pages = await readPages()
-      const on = meta.helperList.map(item => item?.on === true)
-      const state = { meta, scripts, on, pages, plugins: pluginsOf(meta) }
-      const result = await edit(state)
-      // Each plugin's scripts follow its switch; a locked one's stay off.
-      const byId = new Map(state.plugins.map(plugin => [plugin.id, plugin]))
-      state.on = state.scripts.map((script, i) => (script.plugin ? byId.get(script.plugin)?.on === true && !byId.get(script.plugin)?.locked : state.on[i] === true))
-      await store.saveGlobalScriptTexts(state.scripts)
-      await savePages(state.pages)
-      await store.saveGlobalScripts({ ...state.meta, helperList: listOf(state.scripts, state.on), helperReadAt: new Date().toISOString(), plugins: state.plugins })
-      onChanged()
-      return result
-    })
+  // What an app before this one kept with the answers is read before any plugin here changes (transport-grants.mjs).
+  let queue = Promise.all([transportGrants(store), carryVoice(store)]).then(() => {}, () => {})
+  /** What reads global-scripts.json and writes it again, one at a time: between another's two, one of them would be lost. */
+  const inTurn = job => {
+    const next = queue.then(job)
     queue = next.catch(() => {})
     return next
   }
+  /** One change at a time: (meta, scripts, pages) → result; what it leaves in them is saved. */
+  const change = edit => inTurn(async () => {
+    const meta = await store.getGlobalScripts()
+    const scripts = await store.getGlobalScriptTexts()
+    const pages = await readPages()
+    const on = meta.helperList.map(item => item?.on === true)
+    const state = { meta, scripts, on, pages, plugins: pluginsOf(meta) }
+    const result = await edit(state)
+    // Each plugin's scripts follow its switch; a locked one's stay off.
+    const byId = new Map(state.plugins.map(plugin => [plugin.id, plugin]))
+    state.on = state.scripts.map((script, i) => (script.plugin ? byId.get(script.plugin)?.on === true && !byId.get(script.plugin)?.locked : state.on[i] === true))
+    await store.saveGlobalScriptTexts(state.scripts)
+    await savePages(state.pages)
+    await store.saveGlobalScripts({ ...state.meta, helperList: listOf(state.scripts, state.on), helperReadAt: new Date().toISOString(), plugins: state.plugins })
+    onChanged()
+    return result
+  })
   const find = (plugins, id) => {
     const plugin = plugins.find(one => one.id === id)
     if (!plugin) throw httpError(404, msg`没有这个插件`)
@@ -391,15 +431,14 @@ export function createPlugins(store, { onChanged = () => {}, appVersion = packag
   const backupsOf = async id => (await readdir(backupDir(id)).catch(() => [])).filter(name => /^[\dTZ-]+\.json$/.test(name)).sort()
   /**
    * The plugin as it stands in `state`, kept before it is replaced: a plugin file like any other (the player may read it
-   * in again by hand), with its record and answers beside (`backup`) for 撤销, and what this device said to its request
-   * hooks (transport-grants.mjs: kept apart from the answers, as 多端同步 does not carry it). → its name.
+   * in again by hand), with its record beside (`backup`) for 撤销. → its name.
    */
   async function keepBackup(state, plugin, put) {
     await mkdir(backupDir(plugin.id), { recursive: true })
     const last = (await backupsOf(plugin.id)).at(-1) ?? ''
     let name = ''
     for (let at = Date.now(); !name || name <= last; at++) name = `${new Date(at).toISOString().replace(/[:.]/g, '-')}.json`
-    await writeJson(path.join(backupDir(plugin.id), name), { ...fileFrom(plugin, state.scripts, state.pages), backup: { record: plugin, answers: pluginPermissions(state.meta)[plugin.id] ?? null, transport: (await transportGrants(store))[plugin.id] ?? null, put } })
+    await writeJson(path.join(backupDir(plugin.id), name), { ...fileFrom(plugin, state.scripts, state.pages), backup: { record: plugin, put } })
     for (const old of (await backupsOf(plugin.id)).slice(0, -BACKUPS_KEPT)) await rm(path.join(backupDir(plugin.id), old), { force: true })
     return name
   }
@@ -413,6 +452,7 @@ export function createPlugins(store, { onChanged = () => {}, appVersion = packag
       name: plugin.name,
       about: plugin.about,
       ...(plugin.requires ? { requires: { ...plugin.requires } } : {}),
+      ...(plugin.provides?.length ? { provides: plugin.provides.map(one => ({ ...one })) } : {}),
       scripts: scripts.filter(script => script.plugin === plugin.id).map(({ plugin: _id, keptAs: _kept, ...script }) => ({ ...script, name: String(script.name).slice(plugin.name.length + 1), enabled: true })),
       pages: Object.fromEntries(Object.entries(plugin.pages).map(([which, page]) => [which, { title: page.title, html: html[which] ?? '' }])),
     }
@@ -423,8 +463,9 @@ export function createPlugins(store, { onChanged = () => {}, appVersion = packag
    * → its record, with `backup` (undo) when `backup` was asked for. `from`: 'workshop' | 'file'; `unreviewed` for one
    * nobody reviewed. `rename`: a replacement takes the file's name (what it keeps stays: keptNameOf); else the old one's.
    */
-  // `off`: a replacement that can do more comes in switched off, and what the player let the old one do (自己发送、调用模型、
-  // 联网) is asked again; written so in one go, never on for a moment (the reviewer's 第 3 条, 2026-12-06).
+  // `off`: a replacement whose code is someone else's (采纳: http.mjs putAdopted) comes in switched off, written so in one
+  // go, never on for a moment (the reviewer's 第 3 条, 2026-12-06). An update never does, whatever it can do more: what
+  // the player answered stays said, and what is new has no answer yet.
   function put(json, { name = '', replace = null, from = 'file', unreviewed = true, off = false, rename = false, backup = false, fileVersion = '' } = {}) {
     const plugin = cleanPluginFile(json)
     if (!plugin) throw httpError(400, msg`这不是 CicaTavern 的插件文件`)
@@ -437,16 +478,17 @@ export function createPlugins(store, { onChanged = () => {}, appVersion = packag
       const keyName = old ? keptNameOf(old, state.scripts) : pluginName
       const was = { scripts: state.scripts, pages: state.pages, meta: state.meta }
       setContent(state, { id, name: pluginName, keyName, scripts: plugin.scripts, pages: plugin.pages })
-      const found = scanPlugin(plugin)
+      const plan = abilityPlan(plugin)
       const now = new Date().toISOString()
       const record = cleanRecord({
         id,
         name: pluginName,
         about: plugin.about,
-        // A new one comes in off; a new version keeps the player's switch (the workshop asks first when it can do more).
+        // A new one comes in off; a new version keeps the player's switch.
         on: old && !off ? old.on : false,
-        uses: found?.uses ?? [],
-        hosts: found?.hosts ?? [],
+        uses: plan.uses,
+        added: old ? upgradeDiff(old, plan).uses.added : [],
+        hosts: plan.hosts,
         pages: plugin.pages,
         from,
         unreviewed,
@@ -457,23 +499,20 @@ export function createPlugins(store, { onChanged = () => {}, appVersion = packag
         fileVersion,
         release: releaseOf(json).release,
         requires: plugin.requires,
+        provides: plugin.provides,
       })
       // Nothing is changed before what was there is kept.
-      const kept = old && backup ? await keepBackup(was, old, { at: now, off }) : ''
+      const kept = old && backup ? await keepBackup(was, old, { at: now }) : ''
       state.plugins = old ? state.plugins.map(one => (one.id === id ? record : one)) : [...state.plugins, record]
-      if (old && off) {
-        state.meta.scriptPermissions = withPluginAnswers(state.meta, old.id, null)
-        // And what this device said to its request hooks (transport-grants.mjs).
-        await forgetTransport(store, old.id)
-      }
       return kept ? { ...record, backup: kept } : record
     })
   }
 
   /**
-   * 撤销 a replacement: the plugin as `backup` kept it (its file, name, switch and answers). Refused once it has been
-   * replaced again, or the backup is gone. What the player said since stays said: a plugin they switched off, a
-   * permission they refused, one marked malicious meanwhile is not turned on again by it.
+   * 撤销 a replacement: the plugin as `backup` kept it (its file, name and switch). Refused once it has been replaced
+   * again, or the backup is gone. Its answers are as they stand now, and what the player said since stays said: a plugin
+   * they switched off, one marked malicious meanwhile is not turned on again by it. `put.off`: a backup from an app
+   * before this one, whose replacement switched the plugin off and forgot its answers; those are in it, to be put back.
    */
   function undo(id, backup) {
     return change(async state => {
@@ -493,7 +532,7 @@ export function createPlugins(store, { onChanged = () => {}, appVersion = packag
       state.meta.scriptPermissions = withPluginAnswers(state.meta, id, kept.put.off === true ? withRefusals(kept.answers ?? {}, said) : said)
       // Its request hooks' answer, forgotten by that replacement: back too when it was given to the plugin as it comes
       // back (when it was put in, what it may do); one refused since stays refused.
-      if (kept.put.off === true && kept.transport?.print === grantPrint(record)) {
+      if (kept.put.off === true && kept.transport && [grantPrint(record), olderPrint(record)].includes(kept.transport.print)) {
         const since = (await transportGrants(store))[id]?.decision
         await decideTransport(store, record, since === 'deny' ? 'deny' : kept.transport.decision)
       }
@@ -506,18 +545,24 @@ export function createPlugins(store, { onChanged = () => {}, appVersion = packag
     const out = cleanEntry(answers)
     for (const [kind, answer] of Object.entries(cleanEntry(said))) {
       if (answer === 'deny') out[kind] = 'deny'
+      else if (kind === 'off') out.off = [...new Set([...(out.off ?? []), ...answer])]
       else if (isRecord(answer)) out[kind] = { ...out[kind], ...Object.fromEntries(Object.entries(answer).filter(([, one]) => one === 'deny')) }
     }
     return out
   }
 
   return {
-    /** Every plugin: { id, name, about, on, uses, hosts, pages, from, unreviewed, locked?, scripts: [names] }. */
-    async list() {
+    /** For who else writes global-scripts.json (http.mjs: an answer, a plugin's model): `job` in turn with the changes here. It may call none of these. */
+    inTurn,
+    /**
+     * Every plugin as recorded: { id, name, about, on, uses, hosts, pages, from, unreviewed, locked?, scripts: [names] }.
+     * What the player turned off is in none of it: exports, 发布 and prints read this. `now`: as they run (pluginNow).
+     */
+    async list({ now = false } = {}) {
       await queue
       const meta = await store.getGlobalScripts()
       const scripts = await store.getGlobalScriptTexts()
-      return pluginsOf(meta).map(plugin => ({ ...plugin, scripts: scripts.filter(script => script.plugin === plugin.id).map(script => script.name) }))
+      return (now ? pluginsNow(meta) : pluginsOf(meta)).map(plugin => ({ ...plugin, scripts: scripts.filter(script => script.plugin === plugin.id).map(script => script.name) }))
     },
     async get(id) {
       return find(await this.list(), id)
@@ -530,8 +575,7 @@ export function createPlugins(store, { onChanged = () => {}, appVersion = packag
      * behind): `check` says which plugins from files it may be the new version of (matchesFor), nothing put in, each with
      * what the new one can do more; `replace` puts it in that one's place, its switch and settings kept, its name the
      * file's, the old one kept to go back to (`backup`). With both, that one is the match whatever it is called
-     * (从文件更新…). If the new one can do more, it is switched off to be looked at again (`turnedOff`). One from the
-     * workshop is updated there, not replaced from a file.
+     * (从文件更新…). One from the workshop is updated there, not replaced from a file.
      * @param fileName - the file's own name: its version, when the plugin's name has none.
      * @param published - plugin id → the 条目名 it was last published as from here (to tell it by the file's `release.id`).
      */
@@ -551,38 +595,45 @@ export function createPlugins(store, { onChanged = () => {}, appVersion = packag
       if (!plugin) throw httpError(400, msg`这不是 CicaTavern 的插件文件`)
       refuseTooOld(plugin.requires, appVersion)
       const { release } = releaseOf(json)
-      const problems = [...releaseOf(json).problems, ...requiresOf(json).problems]
+      const problems = [...releaseOf(json).problems, ...requiresOf(json).problems, ...providesOf(json).problems]
       const listed = await this.list()
-      const found = scanPlugin(plugin)
       const old = replace ? listed.find(one => one.id === replace) : null
       if (replace && (!old || old.from !== 'file')) throw httpError(409, msg`只能替换从文件装的插件；从工坊装的到工坊里更新`)
       if (check) {
+        const plan = abilityPlan(plugin)
         const matches = (old ? [{ plugin: old, by: 'picked' }] : matchesFor(listed, { name: name || plugin.name, release: release?.id ?? '', published }))
-          .map(({ plugin: one, by }) => ({ id: one.id, name: one.name, by, on: one.on, more: moreOf(found, one) }))
+          .map(({ plugin: one, by }) => ({ id: one.id, name: one.name, by, on: one.on, more: addedBy(upgradeDiff(one, plan)) }))
         const same = matches.find(one => one.by === 'name')
         return { ...(capacity ? { capacity: pluginCapacity(json, bytes) } : {}), name: name || plugin.name, ...(plugin.requires ? { requires: plugin.requires } : {}), same: same ? { id: same.id, name: same.name } : null, matches, ...(problems.length ? { problems } : {}) }
       }
       const fileVersion = versionIn(plugin.name) || versionIn(fileName)
       if (!old) return { ...(await put(json, { name, from: 'file', unreviewed: true, fileVersion })), ...(problems.length ? { problems } : {}) }
-      const more = moreOf(found, old)
-      const off = more.uses.length > 0 || more.hosts.length > 0
-      const saved = await put(json, { name, from: 'file', unreviewed: true, replace, off, rename: true, backup: true, fileVersion })
-      return { ...saved, was: old.name, ...(problems.length ? { problems } : {}), ...(off && old.on ? { turnedOff: true } : {}) }
+      const saved = await put(json, { name, from: 'file', unreviewed: true, replace, rename: true, backup: true, fileVersion })
+      return { ...saved, was: old.name, ...(problems.length ? { problems } : {}) }
     },
     /**
      * What the workshop found it may do, after it is put in (the source's list and the app's own reading, together),
-     * and whether it was reviewed. `resetGrants`: a new version that can do more is asked again what the player let
-     * it do (自己发送、调用模型、联网).
+     * and whether it was reviewed. `before`: what the version it took the place of could do ({ uses, hosts }), or null.
      */
-    setAbilities(id, { uses, hosts, unreviewed, resetGrants = false }) {
-      return change(async state => {
-        const plugin = find(state.plugins, id)
-        state.plugins = state.plugins.map(one => (one.id === id ? { ...one, uses: ABILITIES.filter(code => uses.includes(code)), hosts: [...hosts], from: 'workshop', unreviewed } : one))
-        if (resetGrants) {
-          state.meta.scriptPermissions = withPluginAnswers(state.meta, plugin.id, null)
-          await forgetTransport(store, plugin.id)
-        }
+    setAbilities(id, { uses, hosts, unreviewed, before = null }) {
+      return change(state => {
+        find(state.plugins, id)
+        const added = before ? upgradeDiff(before, { uses, hosts }).uses.added : []
+        state.plugins = state.plugins.map(one => (one.id === id ? { ...one, uses: ABILITIES.filter(code => uses.includes(code)), added, hosts: [...hosts], from: 'workshop', unreviewed } : one)).map(cleanRecord)
         return find(state.plugins, id)
+      })
+    },
+    /**
+     * One ability of a plugin's turned off by the player in its 权限, or on again. Kept with its answers, so it stays off
+     * through an update; its record says what the plugin declared, as before. → the plugin as it runs now.
+     */
+    setAbility(id, code, on) {
+      return change(state => {
+        const plugin = find(state.plugins, id)
+        if (!plugin.uses.includes(code)) throw httpError(400, msg`插件「${plugin.name}」没有声明这一项`)
+        if (!switchable(code)) throw httpError(400, msg`这一项没有开关：自己发送、调用模型、改写请求在权限里选「允许」或「不允许」，远程代码应用管不到`)
+        state.meta.scriptPermissions = withPluginAnswers(state.meta, id, switchEntry(pluginPermissionOf(state.meta, id), code, on))
+        return find(pluginsNow({ ...state.meta, plugins: state.plugins }), id)
       })
     },
     /** Its switch. A plugin marked malicious stays off unless the player turns it on knowingly. */
@@ -707,29 +758,49 @@ export function createPlugins(store, { onChanged = () => {}, appVersion = packag
       return change(async state => {
         const stays = id => Boolean(id) && (owned.plugin?.has(id) || state.plugins.some(one => one.id === id && one.from === 'workshop'))
         const incoming = (Array.isArray(doc?.plugins) ? doc.plugins : []).filter(one => isRecord(one) && !stays(one.id))
-        const records = incoming.map(one => cleanRecord({ ...one, from: 'file' })).filter(Boolean)
+        const byId = new Map(state.plugins.map(one => [one.id, one]))
+        const listed = new Set(incoming.map(one => one.id))
+        const texts = (Array.isArray(doc?.scripts) ? doc.scripts : []).filter(one => isRecord(one) && listed.has(one.plugin))
+        // An older app on another device drops the abilities it does not know from a record it passes on: read again from
+        // the code, unless the record here says the same.
+        const asCode = record => {
+          if (!record || JSON.stringify(byId.get(record.id)?.uses) === JSON.stringify(record.uses)) return record
+          const html = incoming.find(one => one.id === record.id)?.html
+          const pages = Object.fromEntries(Object.entries(record.pages).map(([which, page]) => [which, { ...page, html: String(html?.[which] ?? '') }]))
+          const found = abilityPlan({ ...record, scripts: texts.filter(one => one.plugin === record.id && typeof one.content === 'string'), pages })
+          return { ...record, uses: ABILITIES.filter(code => record.uses.includes(code) || found.uses.includes(code)) }
+        }
+        const records = incoming.map(one => asCode(cleanRecord({ ...one, from: 'file' }))).filter(Boolean)
         const ids = new Set(records.map(one => one.id))
         const scripts = (Array.isArray(doc?.scripts) ? doc.scripts : []).filter(one => isRecord(one) && (!one.plugin || ids.has(one.plugin)))
         const next = weave(state.scripts.map((script, i) => ({ ...script, on: state.on[i] })), script => stays(script.plugin), scripts)
         state.scripts = next.map(({ on: _on, ...script }) => script)
         state.on = next.map(script => script.on === true)
-        // What was said here to a plugin's request hooks (transport-grants.mjs) is not for one 多端同步 took away, brought
-        // back or made able to do more.
-        const before = new Map(state.plugins.map(one => [one.id, one]))
+        // What was said here to a plugin's request hooks (transport-grants.mjs) is not for one 多端同步 took away or brought
+        // back.
+        const before = byId
         state.plugins = weave(state.plugins, plugin => stays(plugin.id), records)
         const after = new Map(state.plugins.map(one => [one.id, one]))
         for (const id of new Set([...before.keys(), ...after.keys()])) {
           const was = before.get(id)
           const now = after.get(id)
-          if (!was || !now || now.uses.some(code => !was.uses.includes(code)) || now.installedAt !== was.installedAt) await forgetTransport(store, id)
+          if (!was || !now || now.installedAt !== was.installedAt) await forgetTransport(store, id)
         }
         const html = Object.fromEntries(incoming.filter(one => ids.has(one.id) && isRecord(one.html) && Object.keys(one.html).length).map(one => [one.id, one.html]))
         state.pages = { ...Object.fromEntries(Object.entries(state.pages).filter(([id]) => stays(id))), ...html }
         const answers = isRecord(doc?.answers) ? doc.answers : {}
+        const here = pluginPermissions(state.meta)
+        // What the player turned off here, where the answers come without that list (an older app wrote them again).
+        const withOff = (id, entry) => (isRecord(entry) && !Array.isArray(entry.off) && Array.isArray(here[id]?.off) ? { ...entry, off: here[id].off } : entry)
         state.meta.scriptPermissions = {
           ...(state.meta.scriptPermissions ?? {}),
           byScript: isRecord(answers.byScript) ? answers.byScript : {},
-          byPlugin: { ...(isRecord(answers.byPlugin) ? Object.fromEntries(Object.entries(answers.byPlugin).filter(([id]) => ids.has(id))) : {}), ...Object.fromEntries(Object.entries(pluginPermissions(state.meta)).filter(([id]) => stays(id))) },
+          byPlugin: {
+            // One with something off and no answers at all from there: the same.
+            ...Object.fromEntries(Object.entries(here).filter(([id, entry]) => ids.has(id) && Array.isArray(entry?.off)).map(([id, { off }]) => [id, { off }])),
+            ...(isRecord(answers.byPlugin) ? Object.fromEntries(Object.entries(answers.byPlugin).filter(([id]) => ids.has(id)).map(([id, entry]) => [id, withOff(id, entry)])) : {}),
+            ...Object.fromEntries(Object.entries(here).filter(([id]) => stays(id))),
+          },
         }
       })
     },

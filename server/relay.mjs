@@ -60,6 +60,49 @@ function thisMachine() {
   return list
 }
 
+// DNS over HTTPS, asked at fixed addresses: a proxy's fake-IP DNS does not answer these, and a forged answer fails TLS.
+const DOH = ['https://1.1.1.1/dns-query', 'https://223.5.5.5/resolve', 'https://1.12.12.12/resolve', 'https://8.8.8.8/resolve']
+const DOH_TYPES = { 1: 4, 28: 6 }
+
+/** One resolver's A (1) or AAAA (28) answer for host, as lookup() gives it; rejects when it has none. */
+function askDoh(base, host, type, signal) {
+  const url = new URL(base)
+  url.searchParams.set('name', host)
+  url.searchParams.set('type', String(type))
+  return new Promise((resolve, reject) => {
+    const req = https.get(url, { signal, agent: false, headers: { accept: 'application/dns-json' } }, res => {
+      let body = ''
+      res.setEncoding('utf8')
+      res.on('data', part => { body += part; if (body.length > 65536) req.destroy(new Error('answer too long')) })
+      res.on('end', () => {
+        try {
+          const found = (JSON.parse(body).Answer ?? []).filter(one => one?.type === type && isIP(String(one.data)) === DOH_TYPES[type])
+            .map(one => ({ address: String(one.data).toLowerCase(), family: DOH_TYPES[type] }))
+          found.length ? resolve(found) : reject(new Error('no answer'))
+        } catch (error) { reject(error) }
+      })
+    }).on('error', reject)
+    req.setTimeout(8000, () => req.destroy(new Error('timeout')))
+  })
+}
+
+/**
+ * Where a public name really leads, when this computer's DNS gave a fake-IP answer (a proxy in TUN mode):
+ * asked over HTTPS, only public addresses kept. Connecting there still goes through the TUN, as any connection does.
+ * @param ask - one resolver's answer (tests replace it).
+ * @returns [{ address, family }]; rejects when no resolver gives a public address.
+ */
+export async function publicLookup(host, { ask = askDoh } = {}) {
+  const mine = thisMachine()
+  const signal = AbortSignal.timeout(10000)
+  for (const type of [1, 28]) {
+    const found = await Promise.any(DOH.map(base => ask(base, host, type, signal))).catch(() => [])
+    const usable = found.filter(one => !inList(LOCAL, one.address) && !inList(FAKE, one.address) && !inList(mine, one.address))
+    if (usable.length) return usable
+  }
+  throw new Error('no public address for ' + host)
+}
+
 /** Connections to the addresses that were checked, never a second lookup that could answer otherwise. */
 const pinnedLookup = addresses => (_hostname, options, callback) => {
   if (typeof options === 'function') callback = options

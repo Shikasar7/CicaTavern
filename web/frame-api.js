@@ -1,0 +1,175 @@
+// CicaTavern.model, .chat and the writing half of .memory (plans/84), as the page answers them for a card's or a plugin's
+// frame: who may, how many calls at once, and what the page shows after. What they do is the server's
+// (server/plugin-api.mjs). A refusal says which it is in `code`.
+import { t } from '/i18n.js'
+import { pluginRunnable } from '/shared/plugin-state.js'
+import { LIBRARY_READS, LIBRARY_WRITES } from '/shared/th-api.js'
+
+const refuse = (code, message) => Object.assign(new Error(message), { code })
+// Calls to a model, for each owner on its own (a card, a preset's scripts, a plugin): so many at once, so many a minute.
+const AT_ONCE = 2
+const A_MINUTE = 10
+/** A changed thing as a frame is told of it: 'persona:<id>' → { kind, id, name }. */
+const itemOf = (key, label) => {
+  const [kind, id = ''] = String(key).split(':')
+  return { kind, id, name: label }
+}
+const WHAT = { 'chat.info': 'info', 'chat.messages': 'messages', 'model.list': 'models' }
+
+/**
+ * @param host - { api, el, toast, chat() (the open one), plugin(owner) → its record or null, mayCall(owner) → bool (asks the
+ *   player the first time), notAllowed(owner) → what to say when not, models() ([{ id, label, group }]), stream(chatId, body, signal, onDelta) → the done event,
+ *   writers(context) (whose code asks, kept with what it writes), busy() (a reply being written), reload(chatId, nodeId) (the open chat read again,
+ *   at another version of its latest reply),
+ *   callFrame(controller, frame) (the call ends with its frame), changed() (the plugins' records, read again),
+ *   undone(answer) (a change was taken back: the page's lists and the open chat follow), library(method, args, context)
+ *   (the player's presets, personas, cards, lorebooks: web/library-api.js) }
+ * @returns { answer(args, context), pick(plugin) → { label } or null, stopAll(owner?) }
+ */
+export function initFrameApi(host) {
+  const calls = new Map() // `${owner}\n${id}` → { owner, controller }
+  const times = new Map() // owner → when its calls of the last minute went
+  let picking = null
+
+  const chatOr = () => host.chat() ?? (() => { throw refuse('no-chat', t`没有打开的对话`) })()
+  const ask = async (chat, plugin, what, args, more = {}) => host.api(`/api/chats/${chat.id}/frame-api`, { method: 'POST', body: { what, args, ...(plugin ? { plugin: plugin.id } : {}), ...more } })
+
+  async function generate(args, { card: owner, frame, window: source }, plugin) {
+    const chat = chatOr()
+    // What cannot go anyway is not asked of the player.
+    if (!String(args.prompt ?? '').trim()) throw refuse('invalid', t`prompt 不能为空`)
+    if (!host.mayCall(owner)) throw refuse('not-allowed', host.notAllowed(owner))
+    if (host.chat()?.id !== chat.id) throw refuse('chat-changed', t`对话已切换`)
+    const id = String(args.id || '').slice(0, 100)
+    const key = `${owner}\n${id}`
+    if (!id || calls.has(key)) throw refuse('invalid', t`这个 id 正在用`)
+    if ([...calls.values()].filter(call => call.owner === owner).length >= AT_ONCE) throw refuse('busy', t`同时最多调用 ${AT_ONCE} 次模型，等一次写完再试`)
+    const recent = (times.get(owner) ?? []).filter(at => Date.now() - at < 60_000)
+    if (recent.length >= A_MINUTE) throw refuse('too-many', t`一分钟最多调用 ${A_MINUTE} 次模型`)
+    times.set(owner, [...recent, Date.now()])
+    const controller = new AbortController()
+    calls.set(key, { owner, controller })
+    host.callFrame(controller, frame)
+    let full = ''
+    // As a frame's generate: the notice stays while it runs, a click on it stops the calls.
+    host.toast(t`${host.nameOf(owner)}正在调用模型，点这条提示可以停止`, 600000)
+    try {
+      const { text, model, cut, usage } = await host.stream(chat.id, {
+        ...(plugin ? { plugin: plugin.id } : {}),
+        ask: { prompt: args.prompt, system: args.system, context: args.context, model: args.model, maxTokens: args.maxTokens },
+      }, controller.signal, delta => {
+        full += delta
+        if (args.stream === true) source?.postMessage({ agentTavernApiStream: { frame, id, text: full } }, '*')
+      })
+      return { text, model, cut, usage }
+    } catch (error) {
+      if (controller.signal.aborted) throw refuse('stopped', t`已停止`)
+      throw error.code ? error : refuse('failed', error.message)
+    } finally {
+      calls.delete(key)
+      if (!calls.size) host.toast(controller.signal.aborted ? t`已停止模型调用` : t`模型调用完成`, 2000)
+    }
+  }
+
+  /** The player gives a plugin a model of its own, or takes it back. → { label }, or null with none. */
+  function pick(plugin) {
+    picking?.close()
+    return new Promise(done => {
+      const models = host.models()
+      const groups = new Map()
+      for (const model of models) groups.set(model.group ?? '', [...(groups.get(model.group ?? '') ?? []), model])
+      const select = host.el('select', { 'aria-label': t`给插件用的模型` }, [
+        host.el('option', { value: '', text: t`不单独选` }),
+        ...[...groups].map(([group, list]) => host.el('optgroup', { label: group || t`模型` }, list.map(model => host.el('option', { value: model.id, text: model.label })))),
+      ])
+      const dialog = host.el('dialog', { class: 'dialog plugin-model', 'aria-label': t`给插件用的模型` })
+      let answer
+      const save = async () => {
+        const ref = select.value || null
+        try {
+          await host.api(`/api/plugins/${plugin.id}/model`, { method: 'PUT', body: { model: ref } })
+        } catch (error) {
+          return host.toast(error.message)
+        }
+        await host.changed()
+        answer = ref ? { label: models.find(model => model.id === ref)?.label ?? '' } : null
+        dialog.close()
+      }
+      dialog.append(host.el('form', { method: 'dialog', class: 'cp-form' }, [
+        host.el('h2', { text: t`插件「${plugin.name}」用哪个模型` }),
+        host.el('p', { class: 'hint', text: models.length ? t`只在这个插件要用自己的模型时才用，对话用的模型不变。插件只知道模型的名字，看不到供应商和密钥。` : t`还没有供应商的模型：先在「设置 → 模型」里添加。` }),
+        select,
+        host.el('div', { class: 'row end' }, [
+          host.el('button', { type: 'button', class: 'btn', text: t`取消`, onclick: () => dialog.close() }),
+          host.el('button', { type: 'button', class: 'btn primary', text: t`保存`, onclick: save }),
+        ]),
+      ]))
+      // Closed without saving: what it had stays.
+      dialog.addEventListener('close', () => { if (picking === dialog) picking = null; dialog.remove(); done(answer === undefined ? { kept: true } : answer) })
+      document.body.append(dialog)
+      picking = dialog
+      host.api(`/api/plugins/${plugin.id}/model`).then(({ model }) => { if (model && models.some(one => one.id === model)) select.value = model }).catch(() => {})
+      dialog.showModal()
+    })
+  }
+
+  async function answer({ method, args = {} }, context) {
+    const owner = context.card
+    const plugin = host.plugin(owner)
+    if (/^plugin:/.test(owner ?? '') && !pluginRunnable(plugin)) throw refuse('unavailable', t`插件不可用，请重新打开`)
+    if (method === 'model.generate') return generate(args, context, plugin)
+    if (method === 'model.stop') {
+      let stopped = 0
+      for (const [key, call] of calls) if (call.owner === owner && (!args.id || key === `${owner}\n${args.id}`)) { call.controller.abort(); stopped++ }
+      return stopped
+    }
+    if (method === 'model.pick') {
+      if (!plugin) throw refuse('failed', t`只有插件能用`)
+      if (!context.clicked) throw refuse('need-gesture', t`要玩家在插件里点一下才能打开`)
+      const chosen = await pick(plugin)
+      if (!chosen?.kept) return chosen
+      const chat = host.chat()
+      const own = chat ? (await ask(chat, plugin, 'models', {})).value.find(one => one.id === 'own') : null
+      return own?.ready ? { label: own.label } : null
+    }
+    // 改动记录 (server/changes.mjs): what this frame's own plugin, card or preset wrote, by the owner the page keeps for it.
+    if (method === 'changes.list') {
+      const list = await host.api(`/api/changes?owner=${encodeURIComponent(owner)}`)
+      return list.map(({ id, at, undone, items }) => ({ id, at, undone: Boolean(undone), items: items.map(({ key, op, label }) => ({ ...itemOf(key, label), op })) }))
+    }
+    if (method === 'changes.undo') {
+      const answered = await host.api(`/api/changes/${encodeURIComponent(String(args.id ?? ''))}/undo`, { method: 'POST', body: { owner, conflicts: args.conflicts ?? 'ask', chatId: host.chat()?.id ?? '' } })
+      await host.undone(answered)
+      return { changeId: answered.changeId, left: answered.left.map(({ key, label, part, why }) => ({ ...itemOf(key, label), part, why })) }
+    }
+    if (LIBRARY_READS.includes(method) || LIBRARY_WRITES.includes(method)) return host.library(method, Array.isArray(args) ? args : [], context)
+    const chat = chatOr()
+    if (WHAT[method]) return (await ask(chat, plugin, WHAT[method], args)).value
+    if (method === 'chat.addVersion' || method === 'chat.showVersion') {
+      if (host.busy()) throw refuse('busy', t`正在生成，稍后再试`)
+      const { value } = await ask(chat, plugin, method.slice('chat.'.length), args, { by: host.writers(context) })
+      await host.reload(chat.id, value.nodeId)
+      return value
+    }
+    if (['memory.add', 'memory.update', 'memory.remove'].includes(method)) {
+      if (!plugin) throw refuse('failed', t`只有插件能用`)
+      if (host.busy()) throw refuse('busy', t`正在生成，稍后再试`)
+      return (await ask(chat, plugin, 'memory', { ...args, op: method.slice('memory.'.length) })).value
+    }
+    throw refuse('invalid', 'Unknown method')
+  }
+
+  return {
+    answer: async (args, context) => {
+      try {
+        return await answer(args, context)
+      } catch (error) {
+        throw typeof error?.code === 'string' ? error : refuse('failed', error?.message ?? String(error))
+      }
+    },
+    pick,
+    /** The calls under way, for the page to end with the frame they came from. */
+    controllers: () => [...calls.values()].map(call => call.controller),
+    stopAll: () => { for (const { controller } of calls.values()) controller.abort() },
+  }
+}

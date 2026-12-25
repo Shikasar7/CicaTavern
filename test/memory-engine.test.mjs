@@ -375,3 +375,88 @@ test('story: real tidy, archive, manual changes, export, import and the next mod
   assert.doesNotMatch(lastText(fake.requests.at(-1)), /曾有旧钟/)
   assert.equal(fake.requests.length, 6)
 })
+
+const bookOf = count => ({ turns: 1, ver: 1, by: 'tidy', at: new Date().toISOString(), entries: Array.from({ length: count }, (_, i) => ({ id: `e${i + 1}`, kind: 'event', title: `事件${i + 1}`, keys: [], text: `第${i + 1}件事。`, from: 1, to: 1 })) })
+/** Merges the numbered entries of a request two by two. */
+const pairs = request => {
+  const asked = textOf(request.messages.at(-1).content)
+  if (!asked.includes('合并之后大约留')) return null
+  const own = asked.slice(0, asked.indexOf('怎么合并：'))
+  const rows = [...own.matchAll(/^#(\d+) \[事件\] (.+?) \|/gm)]
+  const merged = []
+  for (let i = 0; i + 1 < rows.length; i += 2) merged.push(`[事件] ${rows[i][2]}和${rows[i + 1][2]}\n@合并 #${rows[i][1]} #${rows[i + 1][1]}\n两件事。`)
+  return `<记忆条目>\n${merged.join('\n')}\n</记忆条目>`
+}
+
+test('合并条目: the book comes to about the number asked for, in as many passes as it takes, and can be undone', async t => {
+  const { store, engine, chat, turn, fake } = await setup(t, { answer: pairs })
+  const last = await turn('开始')
+  const saved = await store.getChat(chat.id)
+  saved.nodes[last.nodeId].memory = bookOf(120)
+  saved.nodes[last.nodeId].memory.entries[0].pinned = true
+  await store.saveChat(saved)
+  await assert.rejects(engine.condenseMemory(chat.id, 120), /少的数/)
+  await assert.rejects(engine.condenseMemory(chat.id, 1), /最少只能/)
+  const calls = fake.requests.length
+  const result = await engine.condenseMemory(chat.id, 40)
+  const book = memoryOf(activePath(await store.getChat(chat.id)))
+  assert.equal(book.entries.length, result.after)
+  assert.ok(result.before === 120 && result.after >= 32 && result.after <= 45, String(result.after))
+  assert.ok(fake.requests.length - calls >= 4, 'a second pass')
+  assert.ok(book.entries.some(e => e.id === 'e1' && e.pinned))
+  assert.equal(book.by, 'merge')
+  const after = await store.getChat(chat.id)
+  const view = memoryView(after)
+  const undo = view.history.find(row => row.actor === 'merge')
+  assert.equal(undo.available, true)
+  saveMemory(after, { nodeId: view.nodeId, baseRevision: view.baseRevision, ops: [{ type: 'undo', opId: undo.opId }] })
+  assert.equal(memoryView(after).entries.length, 120)
+})
+
+test('合并条目: a turn and an edit meanwhile are kept; stopped, nothing is written', async t => {
+  let during = null
+  const answer = async request => {
+    const text = pairs(request)
+    if (text) await during?.()
+    return text
+  }
+  const { store, engine, chat, turn } = await setup(t, { answer })
+  const last = await turn('开始')
+  const saved = await store.getChat(chat.id)
+  saved.nodes[last.nodeId].memory = bookOf(20)
+  await store.saveChat(saved)
+  during = async () => { during = null; engine.cancelTidy(chat.id) }
+  assert.equal(await engine.condenseMemory(chat.id, 10), null)
+  assert.equal(memoryOf(activePath(await store.getChat(chat.id))).entries.length, 20)
+  during = async () => {
+    during = null
+    await store.withChat(chat.id, async () => {
+      const fresh = await store.getChat(chat.id)
+      const view = memoryView(fresh)
+      saveMemory(fresh, { nodeId: view.nodeId, baseRevision: view.baseRevision, ops: [{ type: 'edit', id: 'e3', entry: { ...view.entries[2], text: '我改的' } }] })
+      await store.saveChat(fresh)
+    })
+    await turn('接着走')
+  }
+  await engine.condenseMemory(chat.id, 10)
+  const path = activePath(await store.getChat(chat.id))
+  const book = memoryOf(path)
+  assert.equal(book.nodeId, path.at(-1).id, 'on the reply the story stands at now')
+  assert.equal(book.entries.find(e => e.id === 'e3').text, '我改的')
+  assert.ok(book.entries.length <= 12)
+})
+
+test('边玩边整理 of a big book merges old entries it was shown by number', async t => {
+  const answer = request => (textOf(request.messages.at(-1).content).includes('<原文>') ? '<记忆条目>\n[事件] 合成一件\n@合并 #1 #2 #3\n三件其实是一件。\n</记忆条目>' : null)
+  const { store, engine, chat, turn, fake } = await setup(t, { memory: { enabled: true, tidy: { enabled: true, every: 5 } }, answer })
+  let last = await turn('开始')
+  const saved = await store.getChat(chat.id)
+  saved.nodes[last.nodeId].memory = bookOf(50)
+  await store.saveChat(saved)
+  last = await turn('接着走')
+  assert.equal(await engine.tidyMemory(chat.id, last.nodeId, { force: true }), true)
+  assert.match(textOf(fake.requests.at(-1).messages.at(-1).content), /@合并 #编号[\s\S]*#1 \[事件\] 事件21/)
+  const book = memoryOf(activePath(await store.getChat(chat.id)))
+  assert.equal(book.entries.length, 48)
+  assert.ok(!book.entries.some(e => ['e21', 'e22', 'e23'].includes(e.id)))
+})

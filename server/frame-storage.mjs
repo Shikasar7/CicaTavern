@@ -214,6 +214,20 @@ export function createFrameStorage(dir, { read = readFile, write = writeJson } =
         }
       })
     },
+    /**
+     * Its owner put in the bin (changes.mjs): `move` takes its file away in the owner's own turn; what is still on its
+     * way to it is dropped, as after `forget`.
+     */
+    putAway: (owner, move) => {
+      if (!usableOwner(owner)) return Promise.resolve()
+      gone.add(owner)
+      return inTurn(owner, move)
+    },
+    /** And back from it: `move` puts the file where it was. */
+    bringBack: (owner, move) => {
+      if (!usableOwner(owner)) return Promise.resolve()
+      return inTurn(owner, move).finally(() => gone.delete(owner))
+    },
     /** An owner key in use again (a global script imported under a name one deleted had): its saves are kept again. */
     again: owner => {
       gone.delete(owner)

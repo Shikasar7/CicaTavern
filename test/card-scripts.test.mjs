@@ -5,7 +5,7 @@ process.env.CARD_SCRIPTS_FIRE_MS = '400'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 
@@ -91,7 +91,7 @@ async function setup(t, { reasoning } = {}) {
     assert.match(text, /"type":"done"/)
     return get(`/api/chats/${chat.id}`)
   }
-  return { send, get, importCard, turn, sent }
+  return { send, get, importCard, turn, sent, app }
 }
 
 test('which scripts run on the server: they follow MVU events and leave SillyTavern\'s page alone', () => {
@@ -397,10 +397,33 @@ test('every enabled page script goes to the page to start with the chat, a butto
   assert.deepEqual(list.page.map(item => [item.name, item.remote, item.buttons.length]), [['悬浮面板', false, 0], ['远程', true, 0]])
   // Each with its id as Tavern Helper gave it (getScriptId() answers it in the card's scripts' window).
   assert.deepEqual(list.page.map(item => item.id), ['悬浮面板', '远程'])
-  // A card with only server scripts and no buttons: nothing for the page.
+  // A card with only server scripts and no buttons: the page asks (a list kept from before may hold one that is the
+  // page's by now, below), and there is nothing for it.
   const plain = await importCard('只有规则', [script('规则', RULES)])
-  assert.equal((await get('/api/cards')).find(item => item.id === plain.id)?.pageScripts, false)
+  assert.equal((await get('/api/cards')).find(item => item.id === plain.id)?.pageScripts, true)
   assert.deepEqual(await get(`/api/cards/${plain.id}/script-buttons`), { page: [], server: [] })
+})
+
+test('a script that follows the variables and registers a slash command: the variables on the server, the command on the page, a card imported before that too', async t => {
+  const { send, get, importCard, turn, app } = await setup(t)
+  const COMMAND = `${BROKEN.split('\n')[0]}\nSillyTavern.getContext().registerSlashCommand('roll', () => '4')\nSlashCommandParser.addCommandObject(SlashCommand.fromProps({ name: 'x', callback: () => '' }))\nCicaTavern.commands.register({ name: 'y', run: () => '' })`
+  const card = await importCard('命令卡', [script('命令', COMMAND), script('规则', RULES)])
+  const page = async () => (await get(`/api/cards/${card.id}/script-buttons`)).page.map(item => [item.name, item.onServer, item.buttons, item.events])
+  const played = async () => {
+    const { state } = (await turn(await (await send('/api/chats', { cardId: card.id })).json())).path.at(-1)
+    return [state.记数, state.坏]
+  }
+  assert.deepEqual([await page(), await played()], [[['命令', true, [], []]], [1, 1]])
+  // As the version before kept it: listed as the server's, in its list of what runs there.
+  const kept = await app.store.getCard(card.id)
+  await app.store.saveCard({ ...kept, helperList: kept.helperList.map(item => ({ ...item, kind: 'hooks', uses: ['events'] })) })
+  const file = path.join(app.store.dirs.cards, card.id, 'hook-scripts.json')
+  const saved = JSON.parse(await readFile(file, 'utf8'))
+  for (const helpers of [saved.helpers, undefined]) {
+    await writeFile(file, JSON.stringify({ ...saved, v: 2, helpers, scripts: [{ name: '命令', content: COMMAND }, { name: '规则', content: RULES }], buttons: { page: [], server: [] } }))
+    assert.equal((await get('/api/cards')).find(item => item.id === card.id).pageScripts, true)
+    assert.deepEqual([await page(), await played()], [[['命令', true, [], []]], [1, 1]])
+  }
 })
 
 test('two page scripts of one name both run: the second and on are named 名字#2…, the first keeps its name and what it saved', async t => {

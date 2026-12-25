@@ -10,7 +10,7 @@ import { PALETTE_KEYS } from '../../web/shared/appearance.js'
 import { LOOKS, NAME_PLACES, PALETTES } from '../../web/shared/look.js'
 import { FRAME_NUMBERS, PART_NUMBERS, THEME_FONTS, THEME_FORMAT, THEME_LIMITS, THEME_MOTIONS, UI_NUMBERS } from '../../web/shared/theme-pack.js'
 import { GENRE_ABOUT_MAX, GENRE_FORMAT, GENRE_NAME_MAX } from '../../web/shared/genre-packs.js'
-import { PLUGIN_LIMITS, PLUGIN_FORMAT, RELEASE } from '../plugins.mjs'
+import { PLUGIN_LIMITS, PLUGIN_FORMAT, PROVIDES, RELEASE } from '../plugins.mjs'
 import { LOOK_FORMAT, LOOK_PICTURE_MAX } from '../looks.mjs'
 import { PALETTE_FORMAT, PALETTE_PICTURE_MAX } from '../palettes.mjs'
 import { MOD_FIELDS, MOD_FORMAT, MOD_LIMITS, MOD_PARTS } from './mods.mjs'
@@ -18,6 +18,7 @@ import { FILES_LIST, ITEM_LIMITS } from './publish.mjs'
 import { PACK_FORMAT, PACK_MANIFEST, PARTS } from '../card-pack.mjs'
 import { abilityOf, abilityWords, REASONED, wordsOf } from '../../web/shared/abilities.js'
 import { createTag } from '../../web/shared/i18n.js'
+import { MOODS_MAX, MOOD_ID, MOOD_KINDS, MOOD_NAME_MAX, MOOD_TAGS_MAX } from '../../web/shared/closet.js'
 import { MAX_STYLES, MAX_STYLE_SAMPLES, STYLE_ID, STYLE_NAME_MAX, STYLE_NOTE_MAX, STYLE_VAR_MAX } from '../../web/shared/art-styles.js'
 import { MAX_FILE, MAX_PACK_FILE, MAX_PICTURE, MAX_PREVIEWS, OFFICIAL_MAX_PACK_FILE, RATINGS, TYPES, UPLOAD_MAX_PACK_FILE, ZONES } from './format.mjs'
 
@@ -37,6 +38,13 @@ const artStyle = obj('一种画风', {
   name: str('给玩家看的名字（换画风、立绘页的开关上显示）', { max: STYLE_NAME_MAX }),
   note: str('一句说明', { max: STYLE_NOTE_MAX }),
   samples: list('例图：界面图（images）的名字，换画风时和 CicaTavern.assetIndex().styles 里给出地址', str('界面图名'), { max: MAX_STYLE_SAMPLES }),
+})
+// 换装间 (plans/85): a 表情 or 动作 of a cast member's own, as closet.json has it (web/shared/closet.js).
+const mood = obj('一个表情或动作', {
+  id: str('编号：x 加 9 个小写字母，自己编，同一个人不重复；没有编号的这一项会被跳过', { pattern: MOOD_ID.source }),
+  name: str('名字，剧情里写【人名|名字】时用这张图；没有名字的这一项会被跳过', { max: MOOD_NAME_MAX }),
+  kind: str('face 只改脸，pose 连姿势一起改', { enum: [...MOOD_KINDS] }),
+  tags: str('画成什么样，英文 tag；可以不写', { max: MOOD_TAGS_MAX }),
 })
 const styleFields = {
   styleVar: str('选画风的变量路径，比如「设定.画风」：值写画风的 id 或名字，变了就整张卡换过去（应用按变量取图，不进提示词）', { max: STYLE_VAR_MAX }),
@@ -165,6 +173,11 @@ export const FIELDS = Object.freeze({
       card: str('卡的文件：card.png 或 card.json', { enum: ['card.png', 'card.json'] }),
       parts: list('带了哪些部分', str('部分', { enum: [...PARTS] })),
       sprites: obj('立绘和表情（parts 里有 sprites 时）；每张图的记录可以有 styles：{ 画风id: { file, live? } }，是同一张图的别的画风', {}),
+      closet: obj('换装间里的东西（4.0.0 起，parts 里有 sprites 时）：自己加的表情和动作，每套衣服自己的表情。更旧的应用跳过这一项，别的照装', {
+        moods: obj('人物 id → 这个人自己加的表情和动作', {}, { values: list('按显示的顺序', mood, { max: MOODS_MAX }) }),
+        own: obj('人物 id → { 编号: 图 }：穿平时衣服的图，记录和 expressions 里的一样', {}),
+        dressed: obj('人物 id → { 衣柜里这套的 id: { 表情: 图 } }：这套衣服的表情图；表情写 smile 这类英文名，或者上面的编号', {}),
+      }),
       scenes: list('场景图（parts 里有 scenes 时）', obj('一张场景图', {})),
       cgs: list('CG 分组（parts 里有 cgs 时）；一组可以有 styles：{ 画风id: [文件名…] }，是这组的别的画风', obj('一组 CG', {
         when: obj('出现条件（3.1.0 起）：满足时才把这组列给模型。写法同剧本出口的 needs', {
@@ -185,6 +198,8 @@ export const FIELDS = Object.freeze({
     notes: [
       '最方便的做法：在 CicaTavern 里把卡做好，用「导出角色卡 → 带上图片和设置」导出，再照这个清单改。',
       'files.json 列出包里每个文件；多一个、少一个或者指纹对不上，都装不上。',
+      '自己加的表情和动作：closet.moods.<人物id> 写 [{ id: "xabcdefghi", name: "坏笑", kind: "face", tags: "smirk" }]，图写在 closet.own.<人物id>.xabcdefghi，文件放在 sprites/。装到已有的卡上时，同一个人同名的算同一个，换成包里的图。衣柜里有、包里没有的那几套衣服会留着。',
+      '口型图（4.0.0 起）：立绘记录里写 live: { mouth: "文件名", mouthBox: [左, 上, 右, 下] }，文件放在 sprites/。mouthBox 是在原图上的比例（0 到 1），宽不超过 0.2、高不超过 0.1。口型图横排三格、每格一样宽，从左到右是微张、张开、圆唇；每格的宽高比和框在原图上的实际像素一致，总宽能被 3 整除，整张不超过 3072×1024。框的上面三分之一不会变，嘴要画在下面。格式不对时嘴不动，也不报错。',
       '几种画风：sprites.<人物id> 写 { file, styles: { aurora: { file } } }，outfits、expressions 里的每张图也一样；cgs 里一组写 { name, pictures: [...], styles: { aurora: [...] } }。某种画风没有的图，玩家看到的是默认画风那张。立绘页每人一个画风开关，聊天页 ⋯ 里有「换画风…」。',
       '只带别的画风的图（画风包）：立绘记录不写 file、只写 styles，CG 组不写 pictures、只写 styles，就只给卡里已有的那张图、那组 CG 补上这种画风；卡里没有的跳过。原卡没声明过 styles 的，应用在前面补一种「原来的画风」（id 是 default），就是卡原来的图；想自己给它起名，就把它写在 styles 的第一个，比如 [{ id: "ink", name: "水墨" }, { id: "aurora", name: "极光" }]。以后原卡更新时声明了自己的画风，就换成原卡写的。',
     ],
@@ -222,7 +237,7 @@ export const FIELDS = Object.freeze({
     title: '插件',
     since: WORKSHOP_SINCE,
     file: `plugin.json（最大 ${MAX_FILE / MB} MiB）`,
-    about: '在所有对话里运行的小程序：可以加按钮、右栏面板、自己的设置页和跨对话的悬浮页。装上后默认关着，玩家看过能做什么再打开。至少要有一段脚本或一个页面。',
+    about: '在所有对话里运行的小程序：可以加按钮、右栏面板、自己的设置页、占满应用的整页和跨对话的悬浮页。装上后默认关着，玩家看过能做什么再打开。至少要有一段脚本或一个页面。',
     root: obj('plugin.json', {
       $schema: str('这份文件的 schema 地址（可以不写）。应用导出、投稿和工具包 pack 时都会重写在最前面，装的时候不看'),
       $comment: str('给编程助手的一句话：这是 CicaTavern 插件，改之前先读工具包的 AGENTS.md（可以不写，导出和 pack 时重写，装的时候不看）'),
@@ -238,14 +253,20 @@ export const FIELDS = Object.freeze({
       requires: obj('最低要哪一版应用（可以不写）。和 release.version（作品版本）、version（格式版本）是三回事', {
         app: str('CicaTavern 的版本，比如 3.2.0：比它旧的应用不装这个插件，从工坊装时也照它挡。3.2.0 以前的应用不认得这个字段，从文件装挡不住，只有工坊能挡', { pattern: '^\\d{1,9}\\.\\d{1,9}\\.\\d{1,9}(-[0-9A-Za-z.-]{1,20})?$' }),
       }),
+      provides: list(`告诉别的插件、或能回应它们的事（可以不写，${abilityOf('plugins').since} 起）：CicaTavern.plugins 的 emit 和 handle 只能用这里写了的 type`, obj('一种', {
+        type: need(str('短名字，比如 contacts.list', { pattern: PROVIDES.type })),
+        about: str('给玩家看的一句话，比如「联系人」', { max: PROVIDES.about }),
+      }), { max: PROVIDES.most }),
       scripts: list('脚本（酒馆助手脚本的格式：name、content）', obj('一段脚本', { name: str('名字'), content: str('代码') }), { max: PLUGIN_LIMITS.scripts }),
       pages: obj('页面', {
         panel: obj('右栏的面板', { title: str('标题', { max: PLUGIN_LIMITS.title }), html: need(str('整页的 HTML（脚本写在里面）', { max: PLUGIN_LIMITS.page })) }),
+        page: obj(`整页，打开时占满应用（${abilityOf('page').since} 起）`, { title: str('标题', { max: PLUGIN_LIMITS.title }), html: need(str('整页的 HTML（脚本写在里面）', { max: PLUGIN_LIMITS.page })) }),
+        simBoard: obj(`模拟经营的盘面，代替应用自带的那块（${abilityOf('simBoard').since} 起）`, { title: str('标题', { max: PLUGIN_LIMITS.title }), html: need(str('整页的 HTML（脚本写在里面）', { max: PLUGIN_LIMITS.page })) }),
         overlay: obj(`悬浮页（跨对话保留，${abilityOf('overlay').since} 起）`, { title: str('标题', { max: PLUGIN_LIMITS.title }), html: need(str('整页的 HTML（脚本写在里面）', { max: PLUGIN_LIMITS.page })) }),
         settings: obj('设置页', { title: str('标题', { max: PLUGIN_LIMITS.title }), html: need(str('整页的 HTML', { max: PLUGIN_LIMITS.page })) }),
       }),
     }),
-    notes: ['用到某个能力从哪版起才有（api/tavern-helper.md「需要声明的能力」的「从哪版起」），就把 requires.app 写到那一版：check 发现用了新能力却没写（或写低了）会提醒。工坊取条目写的、插件文件写的、能力要的三者里最高的一个。', 'release 只用来认旧版和预填，不当作身份：替换前照样会问，权限照样重新问，投稿照样用作者钥匙签名。发布过的插件，在应用里「导出」会自动带上 id 和版本。', `页面各 ${PLUGIN_LIMITS.page}、独立脚本正文合计 ${PLUGIN_LIMITS.scriptChars}，按 UTF-16 单位计；脚本最多 ${PLUGIN_LIMITS.scripts} 段。超限整件拒绝。页面超过 500000 或脚本超过 10 段需支持 pluginCapacityV2 的应用。`, '带悬浮页的插件还需要 pluginOverlayV1。用到 memory.lineage、memory.turns 或 memoryLineage 的插件需要声明 requires.app 至少 3.2.2，工坊还要求 pluginMemoryV1。插件能调用的 CicaTavern.plugin、panel、settingsPage、overlay、navigation、ui、library 见 api/cicatavern.md；每种能力（发消息、联网……）都会写在插件的说明里给玩家看。',
+    notes: ['用到某个能力从哪版起才有（api/tavern-helper.md「需要声明的能力」的「从哪版起」），就把 requires.app 写到那一版：check 发现用了新能力却没写（或写低了）会提醒。工坊取条目写的、插件文件写的、能力要的三者里最高的一个。', 'release 只用来认旧版和预填，不当作身份：替换前照样会问，投稿照样用作者钥匙签名。发布过的插件，在应用里「导出」会自动带上 id 和版本。', `页面各 ${PLUGIN_LIMITS.page}、独立脚本正文合计 ${PLUGIN_LIMITS.scriptChars}，按 UTF-16 单位计；脚本最多 ${PLUGIN_LIMITS.scripts} 段。超限整件拒绝。页面超过 500000 或脚本超过 10 段需支持 pluginCapacityV2 的应用。`, '带悬浮页的插件还需要 pluginOverlayV1。用到 memory.lineage、memory.turns 或 memoryLineage 的插件需要声明 requires.app 至少 3.2.2，工坊还要求 pluginMemoryV1。插件能调用的 CicaTavern.plugin、panel、settingsPage、overlay、navigation、ui、library 见 api/cicatavern.md；每种能力（发消息、联网……）都会写在插件的说明里给玩家看。',
       '分批存储（CicaTavern.plugin.storage，按对话存大量数据）的用法、上限和失败时的 error.code（conflict、quota、unavailable、chat-gone、chat-changed、damaged、invalid、failed）见 api/cicatavern.md。分批数据只在本机：有意不随多端同步走；降级到没有这个接口的旧版时，这部分数据不会被读取，也不会被删除。'],
   },
   palette: {

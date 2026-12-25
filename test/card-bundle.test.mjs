@@ -9,7 +9,7 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { writeCardPng } from '../server/cards.mjs'
-import { openZip, surveyBundle } from '../server/card-bundle.mjs'
+import { MOOD_FIELD, charxFiles, moodPictures, openZip, surveyBundle } from '../server/card-bundle.mjs'
 import { cgList } from '../server/card-cgs.mjs'
 import { createApp } from '../server/http.mjs'
 import { buildTurnPrompt, cgFormat, dialogueFormat } from '../server/prompt.mjs'
@@ -323,4 +323,37 @@ test('the turn offers the card\'s CG, and the reply\'s 【CG|组名】 goes to t
   assert.equal(markSpeakers(reply), '她推开门。\n林芷：「你来了。」\n雷声炸响。')
   // A card's own 【系统|…】 is no mark of ours.
   assert.equal(splitLines('【系统|提示】你获得了物品。', { names: [] })[0].effects, undefined)
+})
+
+test('.charx: 表情 and 动作 of the player\'s own go under their names, and come back as their own, not as one of the eight', async t => {
+  const { call, upload } = await setup(t)
+  const view = { closet: { moods: { nian01: [{ id: 'xaaaaaaaaa', name: '坏笑', kind: 'face' }, { id: 'xbbbbbbbbb', name: '抱臂', kind: 'pose' }, { id: 'xccccccccc', name: 'Joy', kind: 'face' }, { id: 'xddddddddd', name: '没画', kind: 'face' }] }, own: { nian01: { xaaaaaaaaa: { file: 'a.png' }, xbbbbbbbbb: { file: 'b.png' }, xccccccccc: { file: 'c.png' } } } } }
+  const moods = await moodPictures(view, 'nian01', async file => (file === 'b.png' ? WEBP : PNG))
+  assert.deepEqual(moods.map(mood => [mood.name, mood.kind]), [['坏笑', 'face'], ['抱臂', 'pose'], ['Joy', 'face']])
+  assert.deepEqual(await moodPictures({ sprites: {} }, 'nian01', async () => PNG), [])
+  const written = { spec: 'chara_card_v3', spec_version: '3.0', data: { name: '念念', description: '', first_mes: '。', extensions: {} } }
+  const { files, counts } = charxFiles(written, { icon: PNG, faces: { neutral: PNG, happy: PNG }, moods })
+  assert.equal(counts.faces, 4, 'a name that is a label in use is left out: SillyTavern would keep one of the two')
+  const { assets } = JSON.parse(files[0].data.toString('utf8')).data
+  assert.deepEqual(assets.filter(asset => asset.type === 'emotion').map(asset => [asset.name, asset[MOOD_FIELD]]), [['neutral', undefined], ['joy', undefined], ['坏笑', 'face'], ['抱臂', 'pose']])
+  assert.deepEqual(charxFiles(written, { faces: { neutral: PNG } }).files.map(file => file.name), ['card.json', 'assets/emotion/neutral.png'], 'nothing else for a card with none')
+
+  const zip = zipOf(Object.fromEntries(files.map(file => [file.name, file.data])))
+  const sent = await upload(zip)
+  assert.equal(sent.body.kind, 'charx')
+  const card = (await call('/api/cards/import', { method: 'POST', body: { pack: sent.body.pack } })).body
+  assert.equal(card.arrived.sprites, 4)
+  const look = async () => {
+    const [entry] = (await call(`/api/cards/${card.id}/media`)).body.roster
+    const { expressions, closet } = (await call(`/api/cards/${card.id}/sprites`)).body
+    return { expressions: Object.keys(expressions[entry.id]), moods: closet.moods[entry.id], own: Object.keys(closet.own[entry.id]) }
+  }
+  const first = await look()
+  assert.deepEqual(first.expressions, ['happy'])
+  assert.deepEqual(first.moods.map(mood => [mood.name, mood.kind]), [['坏笑', 'face'], ['抱臂', 'pose']])
+  assert.equal(first.own.length, 2)
+  // Over the same card: the same moods, not a second pair.
+  const again = await upload(zip)
+  assert.equal((await call('/api/cards/import', { method: 'POST', body: { pack: again.body.pack, replace: card.id } })).body.arrived.sprites, 4)
+  assert.deepEqual(await look(), first)
 })

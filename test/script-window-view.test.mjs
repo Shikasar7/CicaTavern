@@ -135,6 +135,54 @@ test('a layer over the whole window that lets clicks through is something shown,
   })
 })
 
+test('a modal panel a script opens by itself stays in the small window; opened by a press, or over the whole window, it is full (drawn in a browser)', { skip, timeout: 120000 }, async () => {
+  await withPage('/script.html', async inPage => {
+    const result = await inPage(`
+      // As 我即浪潮's status panel, opened each time its chat opens.
+      const panel = style => {
+        const dialog = document.createElement('dialog')
+        dialog.style.cssText = style
+        dialog.textContent = '状态面板'
+        document.body.append(dialog)
+        dialog.showModal()
+        return dialog
+      }
+      const small = panel('width: min(560px, calc(100vw - 20px)); max-height: calc(100dvh - 20px)')
+      await until(() => last() !== '--')
+      await wait(900)
+      const byItself = [...views]
+      // The player presses the script's button while it is open.
+      postMessage({ agentTavernButton: '状态', args: [] }, '*')
+      await until(() => last() === 'VF')
+      const pressed = last()
+      small.remove()
+      await until(() => last() === '--')
+      // Opened by that press, a moment after it.
+      const next = panel('width: 300px')
+      await until(() => last() === 'VF')
+      const afterPress = last()
+      next.remove()
+      await until(() => last() === '--')
+      return { byItself, pressed, afterPress }
+    `)
+    assert.equal(result.byItself.at(-1), 'V-', 'seen')
+    assert.ok(!result.byItself.includes('VF'), `never full: ${result.byItself}`)
+    assert.equal(result.pressed, 'VF')
+    assert.equal(result.afterPress, 'VF')
+  })
+  await withPage('/script.html', async inPage => {
+    const whole = await inPage(`
+      const dialog = document.createElement('dialog')
+      dialog.style.cssText = 'box-sizing: border-box; width: 100vw; height: 100vh; max-width: none; max-height: none; margin: 0; background: #111'
+      document.body.append(dialog)
+      dialog.showModal()
+      await until(() => last() === 'VF')
+      return last()
+    `)
+    assert.equal(whole, 'VF', 'a game that fills the window with a dialog is a layer over all of it')
+  })
+})
+
 test('a layer of a fixed size that covered the small window only goes back once the window is full, and is not taken again (drawn in a browser)', { skip, timeout: 120000 }, async () => {
   await withPage('/script.html', async inPage => {
     const result = await inPage(`

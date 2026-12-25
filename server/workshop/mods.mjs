@@ -36,7 +36,8 @@ export const MOD_PARTS = Object.freeze(['roster', 'sprites', 'scenes', 'cgs', 's
 const PART_PATHS = {
   roster: ['roster'],
   // 卡的画风 (plans/37): a 画风包 mod brings its styles with its 立绘 or CG.
-  sprites: ['sprites', 'sprites.json', 'art-styles.json'],
+  // closet.json: the 表情 and 动作 of the player's own and each outfit's faces (plans/85), their pictures among the 立绘's.
+  sprites: ['sprites', 'sprites.json', 'closet.json', 'art-styles.json'],
   scenes: ['scenes', 'scenes.json'],
   cgs: ['cgs', 'cgs.json', 'art-styles.json'],
   stickers: ['stickers', 'stickers.json'],
@@ -350,6 +351,10 @@ export function createLayers({ store, dir, restorePack }) {
   // The cast as the mods left it, less each member's own settings (the player's to change).
   const castOf = card => JSON.stringify((Array.isArray(record(card.media).roster) ? card.media.roster : []).map(entry => Object.fromEntries(Object.entries(entry).filter(([key]) => !ENTRY_SETTINGS.includes(key)))))
 
+  // A state kept by an app from before closet.json does not list it with the sprites it belongs to: gone with them all the
+  // same, or it would name pictures that are no more. (There is no copy of one: there was none when the mods went on.)
+  const pathsIn = state => (state.paths.includes('sprites.json') && !state.paths.includes('closet.json') ? [...state.paths, 'closet.json'] : state.paths)
+
   const pathsOf = parts => [...new Set(parts.flatMap(part => PART_PATHS[part] ?? []))]
 
   return {
@@ -363,7 +368,7 @@ export function createLayers({ store, dir, restorePack }) {
       const state = await readState(cardId)
       if (!state?.after) return false
       if (state.media && state.afterRoster !== undefined && castOf(await store.getCard(cardId)) !== state.afterRoster) return true
-      const now = await tree(cardId, state.paths)
+      const now = await tree(cardId, pathsIn(state))
       const keys = new Set([...Object.keys(now), ...Object.keys(state.after)])
       return [...keys].some(key => now[key] !== state.after[key])
     },
@@ -372,7 +377,7 @@ export function createLayers({ store, dir, restorePack }) {
     async restore(cardId) {
       const state = await readState(cardId)
       if (!state) return
-      for (const rel of state.paths) {
+      for (const rel of pathsIn(state)) {
         await rm(path.join(cardDir(cardId), rel), { recursive: true, force: true })
         const kept = path.join(baseOf(cardId), 'files', rel)
         if (await stat(kept).catch(() => null)) await cp(kept, path.join(cardDir(cardId), rel), { recursive: true })

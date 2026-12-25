@@ -1,8 +1,8 @@
-<!-- 由 scripts/creator-kit.mjs build 按 CicaTavern 3.2.2 的代码生成（web/shared/th-api.js），不要手改：改应用代码再生成。 -->
+<!-- 由 scripts/creator-kit.mjs build 按 CicaTavern 4.0.0 的代码生成（web/shared/th-api.js），不要手改：改应用代码再生成。 -->
 
 # 酒馆助手兼容（Tavern Helper 4.x）
 
-适用：CicaTavern 3.0.0 起（插件要 3.0.0 起）。CicaTavern 有酒馆助手 4.8 的一部分函数。卡的脚本有两个地方运行：
+适用：CicaTavern 3.0.0 起，「备注」写着「4.0.0 起」的除外：更早的版本里没有这些函数，脚本调用到那一步会失败。CicaTavern 有酒馆助手 4.8 的一部分函数。卡的脚本有两个地方运行：
 
 - **页面**：卡片界面、卡脚本、插件的框架里（大部分脚本）；
 - **服务器**：跟着变量走的脚本（MVU 的变量规则等），在应用的沙盒里运行，没有页面。
@@ -21,25 +21,25 @@
 | `getCurrentAudio` | audio | 支持 | 支持 |  |
 | `getCharData` | character | 支持 | 支持 |  |
 | `getCharAvatarPath` | character | 支持 | 支持 |  |
-| `getChatHistoryBrief` | character | 不支持 | 不支持 |  |
-| `getChatHistoryDetail` | character | 不支持 | 不支持 |  |
+| `getChatHistoryBrief` | character | 支持 | 不支持 | 4.0.0 起 |
+| `getChatHistoryDetail` | character | 支持 | 不支持 | 4.0.0 起 |
 | `getCharacter` | character | 支持 | 支持 |  |
 | `getCharacterNames` | character | 支持 | 支持 |  |
 | `getCurrentCharacterName` | character | 支持 | 支持 |  |
-| `createCharacter` | character | 不支持 | 不支持 |  |
-| `createOrReplaceCharacter` | character | 不支持 | 不支持 |  |
-| `replaceCharacter` | character | 不支持 | 不支持 |  |
-| `updateCharacterWith` | character | 不支持 | 不支持 |  |
-| `deleteCharacter` | character | 不支持 | 不支持 |  |
+| `createCharacter` | character | 支持 | 不支持 | 4.0.0 起 |
+| `createOrReplaceCharacter` | character | 支持 | 不支持 | 4.0.0 起 |
+| `replaceCharacter` | character | 支持 | 不支持 | 4.0.0 起 |
+| `updateCharacterWith` | character | 支持 | 不支持 | 4.0.0 起 |
+| `deleteCharacter` | character | 支持 | 不支持 | 4.0.0 起 |
 | `getChatMessages` | chat_message | 支持 | 支持 |  |
 | `setChatMessages` | chat_message | 支持 | 支持 |  |
 | `setChatMessage` | chat_message | 支持 | 支持 |  |
 | `createChatMessages` | chat_message | 支持 | 支持 |  |
 | `deleteChatMessages` | chat_message | 支持 | 支持 |  |
 | `rotateChatMessages` | chat_message | 不支持 | 支持 |  |
-| `formatAsDisplayedMessage` | displayed_message | 不支持 | 支持 |  |
-| `retrieveDisplayedMessage` | displayed_message | 不支持 | 不支持 |  |
-| `refreshOneMessage` | displayed_message | 不支持 | 支持 |  |
+| `formatAsDisplayedMessage` | displayed_message | 支持 | 支持 | 页面 4.0.0 起 |
+| `retrieveDisplayedMessage` | displayed_message | 支持 | 不支持 | 4.0.0 起 |
+| `refreshOneMessage` | displayed_message | 支持 | 支持 | 页面 4.0.0 起 |
 | `eventOn` | event | 支持 | 支持 |  |
 | `eventOnce` | event | 支持 | 支持 |  |
 | `eventMakeFirst` | event | 支持 | 支持 |  |
@@ -51,9 +51,9 @@
 | `eventClearEvent` | event | 支持 | 支持 |  |
 | `eventClearListener` | event | 支持 | 支持 |  |
 | `eventClearAll` | event | 支持 | 支持 |  |
-| `isAdmin` | extension | 不支持 | 不支持 |  |
-| `getExtensionType` | extension | 不支持 | 不支持 |  |
-| `getExtensionInstallationInfo` | extension | 不支持 | 不支持 |  |
+| `isAdmin` | extension | 支持 | 支持 | 4.0.0 起 |
+| `getExtensionType` | extension | 支持 | 支持 | 4.0.0 起 |
+| `getExtensionInstallationInfo` | extension | 支持 | 支持 | 4.0.0 起 |
 | `installExtension` | extension | 不支持 | 不支持 |  |
 | `uninstallExtension` | extension | 不支持 | 不支持 |  |
 | `reinstallExtension` | extension | 不支持 | 不支持 |  |
@@ -64,23 +64,23 @@
 | `stopAllGeneration` | generate | 支持 | 支持 |  |
 | `initializeGlobal` | global | 支持 | 支持 |  |
 | `waitGlobalInitialized` | global | 支持 | 支持 |  |
-| `importRawCharacter` | import_raw | 不支持 | 不支持 |  |
-| `importRawChat` | import_raw | 不支持 | 不支持 |  |
-| `importRawPreset` | import_raw | 不支持 | 不支持 |  |
-| `importRawWorldbook` | import_raw | 不支持 | 不支持 |  |
+| `importRawCharacter` | import_raw | 支持 | 不支持 | 4.0.0 起 |
+| `importRawChat` | import_raw | 支持 | 不支持 | 4.0.0 起 |
+| `importRawPreset` | import_raw | 支持 | 不支持 | 4.0.0 起 |
+| `importRawWorldbook` | import_raw | 支持 | 不支持 | 4.0.0 起 |
 | `importRawTavernRegex` | import_raw | 不支持 | 不支持 |  |
 | `injectPrompts` | inject | 支持 | 支持 |  |
 | `uninjectPrompts` | inject | 支持 | 支持 |  |
-| `getLorebookSettings` | lorebook | 不支持 | 不支持 |  |
-| `setLorebookSettings` | lorebook | 不支持 | 不支持 |  |
+| `getLorebookSettings` | lorebook | 支持 | 不支持 | 4.0.0 起 |
+| `setLorebookSettings` | lorebook | 支持 | 不支持 | 4.0.0 起 |
 | `getCharLorebooks` | lorebook | 支持 | 支持 |  |
-| `setCurrentCharLorebooks` | lorebook | 不支持 | 不支持 |  |
+| `setCurrentCharLorebooks` | lorebook | 支持 | 不支持 | 4.0.0 起 |
 | `getLorebooks` | lorebook | 支持 | 支持 |  |
 | `createLorebook` | lorebook | 支持 | 支持 |  |
-| `deleteLorebook` | lorebook | 不支持 | 不支持 |  |
+| `deleteLorebook` | lorebook | 支持 | 不支持 | 4.0.0 起 |
 | `getChatLorebook` | lorebook | 支持 | 支持 |  |
-| `setChatLorebook` | lorebook | 不支持 | 不支持 |  |
-| `getOrCreateChatLorebook` | lorebook | 不支持 | 不支持 |  |
+| `setChatLorebook` | lorebook | 支持 | 支持 | 4.0.0 起 |
+| `getOrCreateChatLorebook` | lorebook | 支持 | 支持 | 4.0.0 起 |
 | `getLorebookEntries` | lorebook_entry | 支持 | 支持 |  |
 | `setLorebookEntries` | lorebook_entry | 支持 | 支持 |  |
 | `replaceLorebookEntries` | lorebook_entry | 支持 | 支持 |  |
@@ -97,22 +97,22 @@
 | `getCurrentPersonaName` | persona | 支持 | 支持 |  |
 | `getCurrentPersonaId` | persona | 支持 | 支持 |  |
 | `getPersonaAvatarPath` | persona | 支持 | 支持 |  |
-| `createPersona` | persona | 不支持 | 不支持 |  |
-| `createOrReplacePersona` | persona | 不支持 | 不支持 |  |
-| `replacePersona` | persona | 不支持 | 不支持 |  |
-| `updatePersonaWith` | persona | 不支持 | 不支持 |  |
-| `deletePersona` | persona | 不支持 | 不支持 |  |
+| `createPersona` | persona | 支持 | 不支持 | 4.0.0 起 |
+| `createOrReplacePersona` | persona | 支持 | 不支持 | 4.0.0 起 |
+| `replacePersona` | persona | 支持 | 不支持 | 4.0.0 起 |
+| `updatePersonaWith` | persona | 支持 | 不支持 | 4.0.0 起 |
+| `deletePersona` | persona | 支持 | 不支持 | 4.0.0 起 |
 | `getPresetNames` | preset | 支持 | 不支持 |  |
 | `getLoadedPresetName` | preset | 支持 | 不支持 |  |
-| `loadPreset` | preset | 不支持 | 不支持 |  |
+| `loadPreset` | preset | 支持 | 不支持 | 4.0.0 起 |
 | `getPreset` | preset | 支持 | 不支持 |  |
-| `createPreset` | preset | 不支持 | 不支持 |  |
-| `createOrReplacePreset` | preset | 不支持 | 不支持 |  |
+| `createPreset` | preset | 支持 | 不支持 | 4.0.0 起 |
+| `createOrReplacePreset` | preset | 支持 | 不支持 | 4.0.0 起 |
 | `replacePreset` | preset | 支持 | 不支持 |  |
 | `updatePresetWith` | preset | 支持 | 不支持 |  |
 | `setPreset` | preset | 支持 | 不支持 |  |
-| `deletePreset` | preset | 不支持 | 不支持 |  |
-| `renamePreset` | preset | 不支持 | 不支持 |  |
+| `deletePreset` | preset | 支持 | 不支持 | 4.0.0 起 |
+| `renamePreset` | preset | 支持 | 不支持 | 4.0.0 起 |
 | `getScriptId` | script | 支持 | 支持 |  |
 | `getScriptName` | script | 支持 | 支持 |  |
 | `getScriptInfo` | script | 支持 | 支持 |  |
@@ -122,8 +122,8 @@
 | `appendInexistentScriptButtons` | script | 支持 | 支持 |  |
 | `updateScriptButtonsWith` | script | 支持 | 支持 |  |
 | `getButtonEvent` | script | 支持 | 支持 |  |
-| `getAllEnabledScriptButtons` | script | 支持 | 不支持 |  |
-| `getScriptTrees` | script | 支持 | 不支持 |  |
+| `getAllEnabledScriptButtons` | script | 支持 | 支持 | 服务器 4.0.0 起 |
+| `getScriptTrees` | script | 支持 | 支持 | 服务器 4.0.0 起 |
 | `triggerSlash` | slash | 支持 | 支持 |  |
 | `triggerSlashWithResult` | slash | 支持 | 支持 |  |
 | `formatAsTavernRegexedString` | tavern_regex | 支持 | 支持 |  |
@@ -146,22 +146,22 @@
 | `deleteVariable` | variables | 支持 | 支持 |  |
 | `getAllVariables` | variables | 支持 | 支持 |  |
 | `registerVariableSchema` | variables | 支持 | 支持 |  |
-| `getTavernHelperVersion` | version | 不支持 | 支持 |  |
-| `getFrontendVersion` | version | 不支持 | 不支持 |  |
-| `getTavernVersion` | version | 不支持 | 不支持 |  |
+| `getTavernHelperVersion` | version | 支持 | 支持 | 页面 4.0.0 起 |
+| `getFrontendVersion` | version | 支持 | 支持 | 4.0.0 起 |
+| `getTavernVersion` | version | 支持 | 支持 | 4.0.0 起 |
 | `updateTavernHelper` | version | 不支持 | 不支持 |  |
 | `updateFrontendVersion` | version | 不支持 | 不支持 |  |
 | `getWorldbookNames` | worldbook | 支持 | 支持 |  |
 | `getGlobalWorldbookNames` | worldbook | 支持 | 支持 |  |
-| `rebindGlobalWorldbooks` | worldbook | 不支持 | 不支持 |  |
+| `rebindGlobalWorldbooks` | worldbook | 支持 | 不支持 | 4.0.0 起 |
 | `getCharWorldbookNames` | worldbook | 支持 | 支持 |  |
-| `rebindCharWorldbooks` | worldbook | 不支持 | 不支持 |  |
+| `rebindCharWorldbooks` | worldbook | 支持 | 不支持 | 4.0.0 起 |
 | `getChatWorldbookName` | worldbook | 支持 | 支持 |  |
-| `rebindChatWorldbook` | worldbook | 支持 | 不支持 |  |
-| `getOrCreateChatWorldbook` | worldbook | 不支持 | 不支持 |  |
+| `rebindChatWorldbook` | worldbook | 支持 | 支持 | 服务器 4.0.0 起 |
+| `getOrCreateChatWorldbook` | worldbook | 支持 | 支持 | 4.0.0 起 |
 | `createWorldbook` | worldbook | 支持 | 支持 |  |
 | `createOrReplaceWorldbook` | worldbook | 支持 | 支持 |  |
-| `deleteWorldbook` | worldbook | 不支持 | 不支持 |  |
+| `deleteWorldbook` | worldbook | 支持 | 不支持 | 4.0.0 起 |
 | `getWorldbook` | worldbook | 支持 | 支持 |  |
 | `replaceWorldbook` | worldbook | 支持 | 支持 |  |
 | `updateWorldbookWith` | worldbook | 支持 | 支持 |  |
@@ -170,35 +170,47 @@
 
 ## 需要声明的能力
 
-卡和插件的代码能做什么，应用都会读出来写给玩家看；插件只能做声明过的事。投稿时`send`、`model`、`net`、`transport`各要写一句理由（`scriptsWhy`）。「从哪版起」之前的应用不认得这项能力：插件用到了，就在插件文件里写 `requires.app`（见 spec/plugin.md）。
+卡和插件的代码能做什么，应用都会读出来写给玩家看；插件只能做声明过的事。投稿时`send`、`model`、`net`、`transport`、`request`各要写一句理由（`scriptsWhy`）。「从哪版起」之前的应用不认得这项能力：插件用到了，就在插件文件里写 `requires.app`（见 spec/plugin.md）。
 
-| 能力 | 说明 | 只限 | 在哪能用 | 第一次用时问玩家 | 投稿要写理由 | 更新新加了要重新问 | 从哪版起 |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| `vars` | 读写这段故事的状态数值（变量） |  | 页面、服务器 |  |  |  | 3.0.0 |
-| `messages` | 读和修改最近的几条消息 |  | 页面 |  |  |  | 3.0.0 |
-| `book` | 修改这段故事用的设定和正则（不影响别的对话） |  | 页面、服务器 |  |  |  | 3.0.0 |
-| `preset` | 改预设 | 只限卡 | 页面 | 是 |  |  | 3.0.0 |
-| `inject` | 给模型加额外的指示 |  | 页面、服务器 |  |  |  | 3.0.0 |
-| `audio` | 播放声音 |  | 页面、服务器 |  |  |  | 3.0.0 |
-| `buttons` | 添加快捷按钮 |  | 页面 |  |  |  | 3.0.0 |
-| `send` | 自己替玩家发送消息 |  | 页面 | 是 | 是 | 是 | 3.0.0 |
-| `model` | 自己调用模型，每次都计费 |  | 页面、服务器 | 是 | 是 | 是 | 3.0.0 |
-| `net` | 连接网络 |  | 页面 | 是 | 是 | 是 | 3.0.0 |
-| `transport` | 改写发给模型的请求和收到的回复（玩家在每台酒馆，就是运行它的电脑或手机上，第一次用时同意） | 只限插件 | 服务器 | 是 | 是 | 是 | 3.2.0 |
-| `system` | 读应用为这段故事记下的东西：上下文用量、剧情存档、记忆簿、视觉小说的状态，收它们变了的通知（只读） | 只限插件 | 页面、服务器 |  |  |  | 3.2.0 |
-| `remote` | 从网上加载代码运行（官方的工坊不收） |  | 页面 |  |  |  | 3.0.0 |
-| `panel` | 在右栏放一块面板 | 只限插件 | 页面 |  |  |  | 3.0.0 |
-| `settings` | 在设置里放自己的一页 | 只限插件 | 页面 |  |  |  | 3.0.0 |
-| `overlay` | 在宿主管理的浮窗里展示独立页面（仅 pages.overlay） | 只限插件 | 页面 |  |  |  | 3.2.1 |
-| `navigationRead` | 在悬浮页读取角色卡、头像和对话摘要，不含消息正文（需玩家另行授权） | 只限插件 | 页面 |  |  |  | 3.2.1 |
-| `navigationSwitch` | 在悬浮页按玩家操作切换卡片或对话（需玩家另行授权） | 只限插件 | 页面 |  |  |  | 3.2.1 |
-| `appUi` | 在悬浮页请求宿主显示提示、按钮选择框或打开指定功能页（需玩家另行授权） | 只限插件 | 页面 |  |  |  | 3.2.1 |
-| `libraryEdit` | 在悬浮页请求更改卡的收藏、置顶、分组或重命名对话（需玩家授权和宿主确认） | 只限插件 | 页面 |  |  |  | 3.2.1 |
+| 能力 | 说明 | 只限 | 在哪能用 | 第一次用时问玩家 | 投稿要写理由 | 从哪版起 |
+| --- | --- | --- | --- | --- | --- | --- |
+| `vars` | 读写这段故事的状态数值（变量） |  | 页面、服务器 |  |  | 3.0.0 |
+| `messages` | 读和修改最近的几条消息 |  | 页面 |  |  | 3.0.0 |
+| `book` | 修改这段故事用的设定和正则（不影响别的对话） |  | 页面、服务器 |  |  | 3.0.0 |
+| `preset` | 卡改预设（4.0.0 起不问玩家，改完给一条能撤销的提示） | 只限卡 | 页面 |  |  | 3.0.0 |
+| `inject` | 给模型加额外的指示 |  | 页面、服务器 |  |  | 3.0.0 |
+| `audio` | 播放声音 |  | 页面、服务器 |  |  | 3.0.0 |
+| `buttons` | 添加快捷按钮 |  | 页面 |  |  | 3.0.0 |
+| `send` | 自己替玩家发送消息 |  | 页面 | 是 | 是 | 3.0.0 |
+| `model` | 自己调用模型，每次都计费 |  | 页面、服务器 | 是 | 是 | 3.0.0 |
+| `net` | 连接网络 |  | 页面 | 是 | 是 | 3.0.0 |
+| `transport` | 改写发给模型的请求和收到的回复（玩家在每台酒馆，就是运行它的电脑或手机上，第一次用时同意） | 只限插件 | 服务器 | 是 | 是 | 3.2.0 |
+| `request` | 用 SillyTavern 的事件在发送前读到并改写请求（CHAT_COMPLETION_PROMPT_READY、GENERATE_AFTER_DATA、CHAT_COMPLETION_SETTINGS_READY；玩家第一次用时同意）。插件用 transport | 只限卡 | 页面 | 是 | 是 | 4.0.0 |
+| `system` | 读应用为这段故事记下的东西：上下文用量、剧情存档、记忆簿、视觉小说的状态，收它们变了的通知（只读） | 只限插件 | 页面、服务器 |  |  | 3.2.0 |
+| `remote` | 从网上加载代码运行（官方的工坊不收） |  | 页面 |  |  | 3.0.0 |
+| `panel` | 在右栏放一块面板 | 只限插件 | 页面 |  |  | 3.0.0 |
+| `settings` | 在设置里放自己的一页 | 只限插件 | 页面 |  |  | 3.0.0 |
+| `page` | 有自己的整页，打开时占满应用（pages.page） | 只限插件 | 页面 |  |  | 4.0.0 |
+| `simBoard` | 换掉模拟经营的盘面（pages.simBoard）；在上面操作另要 game | 只限插件 | 页面 |  |  | 4.0.0 |
+| `plugins` | 和别的插件互相发消息、要数据（CicaTavern.plugins，或文件里写了 provides） | 只限插件 | 页面 |  |  | 4.0.0 |
+| `game` | 操作这张卡的游戏和经营（CicaTavern.simAct、switchHero、openSlab、spar）；只读不用 | 只限插件 | 页面 |  |  | 4.0.0 |
+| `history` | 读这段对话的全部内容（CicaTavern.chat.messages）；最近几楼用 messages 就够 | 只限插件 | 页面 |  |  | 4.0.0 |
+| `memoryWrite` | 往记忆簿里加、改、删条目（CicaTavern.memory.add、update、remove）；玩家改过和固定的不能动 | 只限插件 | 页面 |  |  | 4.0.0 |
+| `presets` | 新建、修改、切换和删除预设（CicaTavern.presets，和酒馆助手的 createPreset、replacePreset 这类） | 只限插件 | 页面 |  |  | 4.0.0 |
+| `personas` | 新建、修改、切换和删除玩家的人设（CicaTavern.personas，和 createPersona、replacePersona 这类；读别的人设也算） | 只限插件 | 页面 |  |  | 4.0.0 |
+| `characters` | 新建、修改和删除角色卡，不删对话（CicaTavern.characters，和 createCharacter、updateCharacterWith 这类；读别的卡也算） | 只限插件 | 页面 |  |  | 4.0.0 |
+| `books` | 新建、修改和删除世界书，改哪些书在用（CicaTavern.books，和 deleteWorldbook、rebindGlobalWorldbooks 这类）；只改这段对话的用 book | 只限插件 | 页面 |  |  | 4.0.0 |
+| `overlay` | 在宿主管理的浮窗里展示独立页面（仅 pages.overlay） | 只限插件 | 页面 |  |  | 3.2.1 |
+| `navigationRead` | 读角色卡名字、头像和对话列表，不含消息正文（CicaTavern.navigation） | 只限插件 | 页面 |  |  | 3.2.1 |
+| `navigationSwitch` | 玩家点过插件后切换卡片或对话（CicaTavern.navigation.openCard、openChat） | 只限插件 | 页面 |  |  | 3.2.1 |
+| `appUi` | 在悬浮页显示应用的提示和选择框；玩家点过后打开应用的功能页（CicaTavern.ui.open） | 只限插件 | 页面 |  |  | 3.2.1 |
+| `libraryEdit` | 改卡的收藏、置顶、分组，或重命名对话；每次由应用问玩家（CicaTavern.library） | 只限插件 | 页面 |  |  | 3.2.1 |
 
 框架里的请求要什么能力：
 
 | 请求 | 能力 |
 | --- | --- |
+| `chatHistory` | `history` |
 | `state` | `vars` |
 | `chatVars` | `vars` |
 | `editMessage` | `messages` |
@@ -215,16 +227,21 @@
 | `send` | `send` |
 | `pluginPanel` | `panel` |
 | `pluginSettings` | `settings` |
+| `pluginPage` | `page` |
+| `pluginsList` | `plugins` |
+| `pluginsEmit` | `plugins` |
+| `pluginsHandle` | `plugins` |
+| `pluginsAsk` | `plugins` |
 | `pluginRead` | `system` |
 | `vnState` | `system` |
 | `voiceSpeak` | `audio` |
 | `voiceStop` | `audio` |
 | `reasoningTag` | 只有卡自己能用（插件不行） |
 | `macroLike` | `inject` |
-| `preset` | 只有卡自己能用（插件不行） |
-| `openSlab` | 只有卡自己能用（插件不行） |
-| `spar` | 只有卡自己能用（插件不行） |
-| `switchHero` | 只有卡自己能用（插件不行） |
+| `openSlab` | `game` |
+| `spar` | `game` |
+| `switchHero` | `game` |
+| `simAct` | `game` |
 
 斜杠命令（`triggerSlash`）要什么能力：
 
@@ -255,6 +272,9 @@
 | --- | --- |
 | `regex.replace` | `book` |
 | `book.replace` | `book` |
+| `book.create` | `book` |
+| `book.chat` | `book` |
+| `book.bind` | `book` |
 | `inject` | `inject` |
 | `uninject` | `inject` |
 | `generate` | `model` |
@@ -272,7 +292,7 @@
 | `tavern_events.EXTRAS_CONNECTED` | `extras_connected` | 否 |  |  |  |  |  |
 | `tavern_events.MESSAGE_SWIPED` | `message_swiped` | 是 | 换到另一条回复（重新生成、左右翻） | `(messageId)` | 服务器上：改变量 | 发 | 发 |
 | `tavern_events.MESSAGE_SENT` | `message_sent` | 是 | 玩家发出消息、这一轮开始之前 | `(messageId)` | 服务器上：改变量、加指示、改设定，这一轮就用上 | 发 | 发 |
-| `tavern_events.MESSAGE_RECEIVED` | `message_received` | 是 | 同 generation_ended | `(messageId, 'normal')` | 服务器上：改变量 | 发 | 发 |
+| `tavern_events.MESSAGE_RECEIVED` | `message_received` | 是 | 有新回复时才发；页面在 generation_ended 之后，服务器在它之前 | `(messageId, 'normal')` | 服务器上：改变量 | 发 | 发 |
 | `tavern_events.MESSAGE_EDITED` | `message_edited` | 是 | 玩家改了一条消息 | `(messageId)` | 服务器上：改变量 | 发 | 发 |
 | `tavern_events.MESSAGE_DELETED` | `message_deleted` | 是 | 删了一条消息 | `(messageId)` | 服务器上：改变量 | 发 | 发 |
 | `tavern_events.MESSAGE_UPDATED` | `message_updated` | 否 |  |  |  |  |  |
@@ -283,8 +303,8 @@
 | `tavern_events.MORE_MESSAGES_LOADED` | `more_messages_loaded` | 否 |  |  |  |  |  |
 | `tavern_events.IMPERSONATE_READY` | `impersonate_ready` | 否 |  |  |  |  |  |
 | `tavern_events.GENERATION_STARTED` | `generation_started` | 是 | 紧接着 message_sent | `('normal', {}, false)` | 同 message_sent | 发 | 发 |
-| `tavern_events.GENERATION_STOPPED` | `generation_stopped` | 否 |  |  |  |  |  |
-| `tavern_events.GENERATION_ENDED` | `generation_ended` | 是 | 回复写完、变量更新之后 | `(messageId)` | 服务器上：改变量 | 发 | 发 |
+| `tavern_events.GENERATION_STOPPED` | `generation_stopped` | 是 | 页面确认本轮已停止，在 generation_ended 之后；普通失败不发 | `()` | 不能 | 发 |  |
+| `tavern_events.GENERATION_ENDED` | `generation_ended` | 是 | 页面：本轮结束，失败或停止也发；参数是当前末条消息编号，不代表收到新回复。服务器：新回复的变量更新后 | `(messageId)` | 服务器上：改变量 | 发 | 发 |
 | `tavern_events.SD_PROMPT_PROCESSING` | `sd_prompt_processing` | 否 |  |  |  |  |  |
 | `tavern_events.EXTENSIONS_FIRST_LOAD` | `extensions_first_load` | 否 |  |  |  |  |  |
 | `tavern_events.EXTENSION_SETTINGS_LOADED` | `extension_settings_loaded` | 否 |  |  |  |  |  |
@@ -309,13 +329,13 @@
 | `tavern_events.FORCE_SET_BACKGROUND` | `force_set_background` | 否 |  |  |  |  |  |
 | `tavern_events.CHAT_DELETED` | `chat_deleted` | 否 |  |  |  |  |  |
 | `tavern_events.CHAT_CREATED` | `chat_created` | 否 |  |  |  |  |  |
-| `tavern_events.GENERATE_BEFORE_COMBINE_PROMPTS` | `generate_before_combine_prompts` | 否 | 不会触发：应用自己拼请求，不经过 SillyTavern 的这一步。插件要改发给模型的请求，用 transport 能力（CicaTavern.transport.register） |  |  |  |  |
-| `tavern_events.GENERATE_AFTER_COMBINE_PROMPTS` | `generate_after_combine_prompts` | 否 | 不会触发：应用自己拼请求，不经过 SillyTavern 的这一步。插件要改发给模型的请求，用 transport 能力（CicaTavern.transport.register） |  |  |  |  |
-| `tavern_events.GENERATE_AFTER_DATA` | `generate_after_data` | 否 | 不会触发：应用自己拼请求，不经过 SillyTavern 的这一步。插件要改发给模型的请求，用 transport 能力（CicaTavern.transport.register） |  |  |  |  |
+| `tavern_events.GENERATE_BEFORE_COMBINE_PROMPTS` | `generate_before_combine_prompts` | 否 | 不会触发：应用自己拼请求，不经过 SillyTavern 的这一步。卡和预设要改请求，听 chat_completion_settings_ready；插件用 transport 能力（CicaTavern.transport.register） |  |  |  |  |
+| `tavern_events.GENERATE_AFTER_COMBINE_PROMPTS` | `generate_after_combine_prompts` | 否 | 不会触发：应用自己拼请求，不经过 SillyTavern 的这一步。卡和预设要改请求，听 chat_completion_settings_ready；插件用 transport 能力（CicaTavern.transport.register） |  |  |  |  |
+| `tavern_events.GENERATE_AFTER_DATA` | `generate_after_data` | 是 | 紧接着 chat_completion_prompt_ready | `({ prompt }, false)` | 同上，prompt 就是那份消息 | 发 |  |
 | `tavern_events.WORLD_INFO_ACTIVATED` | `world_info_activated` | 是 | 这一轮的提示拼好以后、发给模型之前（重新生成用原来那份，不发；查看提示词不发）；报的是插件改写请求之前的 | `({ selected, included, carried })：各是 [{ book, uid, title }]，系统选中的、实际拼进去的、沿用之前发过的` | 不能 | 发 | 发 |
-| `tavern_events.TEXT_COMPLETION_SETTINGS_READY` | `text_completion_settings_ready` | 否 | 不会触发：应用自己拼请求，不经过 SillyTavern 的这一步。插件要改发给模型的请求，用 transport 能力（CicaTavern.transport.register） |  |  |  |  |
-| `tavern_events.CHAT_COMPLETION_SETTINGS_READY` | `chat_completion_settings_ready` | 否 | 不会触发：应用自己拼请求，不经过 SillyTavern 的这一步。插件要改发给模型的请求，用 transport 能力（CicaTavern.transport.register） |  |  |  |  |
-| `tavern_events.CHAT_COMPLETION_PROMPT_READY` | `chat_completion_prompt_ready` | 否 | 不会触发：应用自己拼请求，不经过 SillyTavern 的这一步。插件要改发给模型的请求，用 transport 能力（CicaTavern.transport.register） |  |  |  |  |
+| `tavern_events.TEXT_COMPLETION_SETTINGS_READY` | `text_completion_settings_ready` | 否 | 不会触发：应用自己拼请求，不经过 SillyTavern 的这一步。卡和预设要改请求，听 chat_completion_settings_ready；插件用 transport 能力（CicaTavern.transport.register） |  |  |  |  |
+| `tavern_events.CHAT_COMPLETION_SETTINGS_READY` | `chat_completion_settings_ready` | 是 | 紧接着 generate_after_data，发出之前的最后一步 | `({ messages, model, stream, max_tokens, chat_completion_source, type, … })` | 改 messages、tools、tool_choice、stream；别的参数由供应商设置决定，改了不用 | 发 |  |
+| `tavern_events.CHAT_COMPLETION_PROMPT_READY` | `chat_completion_prompt_ready` | 是 | 每次发给模型之前（正常发、重新生成、继续生成、自动续写），玩家允许过这张卡或这个预设改请求以后才发 | `({ chat, dryRun: false })` | 直接改 chat 里的消息：增、删、改都行，第一条 system 是整份系统提示 | 发 |  |
 | `tavern_events.CHARACTER_FIRST_MESSAGE_SELECTED` | `character_first_message_selected` | 否 |  |  |  |  |  |
 | `tavern_events.CHARACTER_DUPLICATED` | `character_duplicated` | 否 |  |  |  |  |  |
 | `tavern_events.CHARACTER_RENAMED` | `character_renamed` | 否 |  |  |  |  |  |

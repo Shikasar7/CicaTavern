@@ -28,7 +28,7 @@ const card = code => scanPieces([{ where: 'script', name: 'x', code }], { card: 
 
 test('system: a plugin\'s, listed and not asked, no reason to write; known to the scan, the frames and the sandbox', async () => {
   const row = ABILITY_TABLE.find(one => one.code === 'system')
-  assert.deepEqual({ ...row }, { code: 'system', asked: false, reason: false, reaskOnUpgrade: false, pluginOnly: true, cardOnly: false, page: true, server: true, since: '3.2.0', grant: null })
+  assert.deepEqual({ ...row }, { code: 'system', asked: false, reason: false, pluginOnly: true, cardOnly: false, page: true, server: true, since: '3.2.0', grant: null })
   assert.ok(!REASONED.includes('system'))
   assert.equal(abilityFor('system', 'card'), false)
   for (const code of ['CicaTavern.context.usage()', 'await CicaTavern.context.archive()', 'CicaTavern.memory.list({ kind: "person" })', 'CicaTavern?.memory?.recalled()', 'CicaTavern.vn.state()']) {
@@ -183,7 +183,7 @@ test('panel and settings inherit only palette colors, including an accent-only c
       const read = () => ${JSON.stringify(names)}.map(name => getComputedStyle(document.documentElement).getPropertyValue('--cica-' + name))
       const first = read()
       const report = () => parent.postMessage({themeTest:'${slot}', first, colors:read(), identify, private:getComputedStyle(document.documentElement).getPropertyValue('--cica-private')},'*')
-      addEventListener('message', e=>{if (e.data?.agentTavernPalette || e.data?.themeProbe) report()})
+      CicaTavern.ui.onThemeChange(report)
       report()
     </script>` }
   }
@@ -212,7 +212,6 @@ test('panel and settings inherit only palette colors, including an accent-only c
   await page.until("document.readyState === 'complete' && !!document.documentElement.dataset.edition")
   await page.clickWhen(`[...document.querySelectorAll('#card-list li')].find(li => li.textContent.includes('换色测试'))`)
   await page.until("document.querySelectorAll('.plugin-panel-body iframe').length === 2")
-  assert.equal(await page.evaluate("document.querySelectorAll('.plugin-panel-body iframe[data-plugin-palette]').length"),1)
   await page.click('#memory-book')
   await page.click('#memory-dialog[open] [data-memory-plugin]')
   await page.until("probed.panel && probed.settings", 5000)

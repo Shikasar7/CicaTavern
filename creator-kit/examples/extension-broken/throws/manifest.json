@@ -1,0 +1,10 @@
+{
+  "format": "cicatavern-extension",
+  "version": 1,
+  "id": "broken-throws",
+  "name": "写坏的扩展：一启动就出错",
+  "release": "1.0.0",
+  "about": "index.js 一启动就抛错。应用照常打开，只提示它没能启动。",
+  "main": "index.js",
+  "app": { "min": "4.0", "tested": "4.0" }
+}

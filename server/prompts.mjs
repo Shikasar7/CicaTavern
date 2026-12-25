@@ -62,7 +62,7 @@ export function createPromptLibrary(store) {
   /** Every picture already in the chats, oldest first so the newest wins a duplicate. */
   async function seed() {
     const entries = []
-    const cards = new Map((await store.listCards().catch(() => [])).map(card => [card.id, card.name]))
+    const cards = new Map((await store.listCardNames().catch(() => [])).map(card => [card.id, card.name]))
     const chats = await store.listChats().catch(() => [])
     const found = []
     for (const chat of chats) {

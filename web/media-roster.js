@@ -1,11 +1,12 @@
 // The full media settings form owns these fields; chat playback and quick controls do not.
 import { t } from '/i18n.js'
+import { WARDROBE_MAX } from '/shared/closet.js'
 import { cardSelf } from '/shared/vn.js'
 import { historyStrip, keptItems } from '/draw-choice.js'
 import { matchesTerms, searchBox, searchTerms } from '/books.js'
 
 // 常用服装 for a 衣柜: a name to call it by and the tags it is drawn with, to pick and change.
-const OUTFITS = [
+export const OUTFITS = [
   [t`校服`, 'white sailor shirt, navy pleated skirt, red neckerchief, black knee socks, loafers'],
   [t`西式校服`, 'navy blazer, white dress shirt, striped necktie, grey pleated skirt, black thighhighs'],
   [t`男生制服`, 'black gakuran, stand collar, black trousers'],
@@ -37,9 +38,8 @@ const OUTFITS = [
   [t`铠甲`, 'plate armor, gauntlets, cape'],
   [t`法袍`, 'wizard robe, long sleeves, ornate trim, pendant'],
 ]
-const WARDROBE_MAX = 7 // besides the usual outfit (server/roster.mjs)
 
-export function initRoster({ api, el, guard, toast, formCardId, getChat, viewPicture, pickDraw, refChanged, mendReference, padForReference }) {
+export function initRoster({ api, el, guard, toast, formCardId, getChat, viewPicture, pickDraw, refChanged, mendReference, padForReference, openRoom }) {
   const $ = id => document.getElementById(id)
   // ─── Cast (角色名册) ────────────────────────────────────────────────
   // Who can appear in this card's pictures: fixed looks, an optional reference
@@ -142,6 +142,9 @@ export function initRoster({ api, el, guard, toast, formCardId, getChat, viewPic
       outfit: get('outfit').value,
       wearPath: get('wearPath').value.trim(),
       wardrobe: [...box.querySelectorAll('.outfit-row')].map(row => ({ id: row.dataset.id, name: row.querySelector('[data-outfit="name"]').value, tags: row.querySelector('[data-outfit="tags"]').value, when: row.querySelector('[data-outfit="when"]').value })).filter(item => item.name.trim()),
+      // Every outfit this box has had: one saved without it here was taken out here, any other was put in elsewhere since
+      // (the 换装间 on a phone) and stays (server/roster.mjs keptBeside).
+      knownOutfits: (box.dataset.outfits ?? '').split(' ').filter(Boolean),
       lora: get('lora').value,
       loraTrigger: get('loraTrigger').value,
       loraStrength: Number(get('loraStrength').value || 0.8),
@@ -378,7 +381,9 @@ export function initRoster({ api, el, guard, toast, formCardId, getChat, viewPic
         const names = [...outfitList.querySelectorAll('[data-outfit="name"]')].map(input => input.value.trim())
         if (names.length >= WARDROBE_MAX) return toast(t`除平时外最多 ${WARDROBE_MAX} 套`)
         if (item.name && (names.includes(item.name) || item.name === t`平时`)) return false
-        const row = el('div', { class: `outfit-row${fresh ? ' fresh' : ''}`, 'data-id': item.id ?? newEntryId() }, [
+        const id = item.id ?? newEntryId()
+        node.dataset.outfits = `${node.dataset.outfits ?? ''} ${id}`.trim()
+        const row = el('div', { class: `outfit-row${fresh ? ' fresh' : ''}`, 'data-id': id }, [
           el('input', { 'data-outfit': 'name', value: item.name ?? '', maxlength: '20', placeholder: t`叫什么（校服）`, 'aria-label': t`这套的名字` }),
           el('input', { 'data-outfit': 'when', value: item.when ?? '', maxlength: '40', placeholder: t`什么时候穿（可空）`, 'aria-label': t`什么时候穿` }),
           el('button', { type: 'button', class: 'btn small ghost danger', text: '×', title: t`去掉这套`, 'aria-label': t`去掉这套`, onclick: () => { row.remove(); changed(); syncLine() } }),
@@ -403,6 +408,7 @@ export function initRoster({ api, el, guard, toast, formCardId, getChat, viewPic
           el('button', { type: 'button', class: 'btn small ghost', text: t`＋ 新增一套`, onclick: () => addOutfit()?.querySelector?.('input').focus() }),
         ]),
         outfitList,
+        el('button', { type: 'button', class: 'btn small ghost outfits-room', text: t`在换装间里看着图改，还能加表情和动作`, onclick: () => openRoom(entry.id) }),
         el('label', { class: 'outfit-path' }, [t`衣服跟着变量走（可空）`, el('input', { 'data-field': 'wearPath', value: entry.wearPath ?? '', maxlength: '120', spellcheck: 'false', placeholder: t`卡里记衣着的变量，例如 沈岚.衣着`, title: t`卡自己有记衣着的变量（状态栏里的「服装」）时填它的路径：变量一改，衣服就跟着换。写的是衣柜里的名字就用那一套，写别的就当一套临时的。自己换的保持到变量再改。` })]),
         el('p', { class: 'hint', text: t`有了别的衣服，画图时这一套的 tag 由程序原样拼进去，每张都一样；剧情里换了衣服，图跟着换，也可以在对话里自己换。一套都没有就照旧由模型写。` }),
       ])

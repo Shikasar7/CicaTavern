@@ -11,7 +11,10 @@ const FIELDS = { persona: ['name', 'title', 'description'], style: ['name', 'tex
 
 const picked = (kind, body) => Object.fromEntries(FIELDS[kind].filter(key => typeof body?.[key] === 'string').map(key => [key, body[key]]))
 
-export function createPickLists(store) {
+/**
+ * @param drop - async (key, options) → { changeId }: one taken out, into the bin (changes.mjs), key `persona:<id>` or `style:<id>`.
+ */
+export function createPickLists(store, { drop }) {
   /** A list as the page reads it: each item with the cards that picked it. */
   const view = list => ({ ...list, items: list.items.map(item => ({ ...item, cardIds: cardsOf(list, item.id) })) })
   const missing = kind => httpError(404, kind === 'persona' ? msg`没有这个角色` : msg`没有这个文风`)
@@ -54,14 +57,16 @@ export function createPickLists(store) {
         : { name: from.name ? msg`${from.name}（副本）` : msg`副本` }
       return add(kind, { ...from, ...said, ...picked(kind, body) })
     },
-    /** The default stays (another is made the default first); cards that picked this one use the default again. */
-    async remove(kind, id) {
-      const list = await store.updateList(kind, list => {
-        has(list, id, kind)
-        if (list.defaultId === id) throw httpError(400, msg`默认的不能删：先把另一个设为默认`)
-        return { ...list, items: list.items.filter(item => item.id !== id) }
-      })
-      return view(list)
+    /**
+     * The default stays (another is made the default first); cards that picked this one use the default again.
+     * → the list, with the deletion's `changeId`.
+     */
+    async remove(kind, id, options) {
+      const list = await store.getList(kind)
+      has(list, id, kind)
+      if (list.defaultId === id) throw httpError(400, msg`默认的不能删：先把另一个设为默认`)
+      const { changeId } = await drop(`${kind}:${id}`, options)
+      return { ...view(await store.getList(kind)), changeId }
     },
     /** The one new chats use on cards that picked none. */
     async setDefault(kind, id) {
@@ -75,7 +80,7 @@ export function createPickLists(store) {
      * kind, so ticking it here takes it off the one it had. → the list and the cards that changed.
      */
     async setCards(kind, id, ids) {
-      const known = new Set((await store.listCards()).map(card => card.id))
+      const known = new Set((await store.listCardNames()).map(card => card.id))
       const wanted = new Set((Array.isArray(ids) ? ids.map(String) : []).filter(cardId => known.has(cardId)))
       const changed = []
       const list = await store.updateList(kind, list => {
@@ -147,16 +152,6 @@ export function createPickLists(store) {
         }))
       }
       return out
-    },
-    /** A card deleted: what it picked goes with it (the items stay). */
-    async dropCard(cardId) {
-      for (const kind of Object.keys(KINDS)) {
-        await store.updateList(kind, list => {
-          const cards = { ...list.cards }
-          delete cards[cardId]
-          return { ...list, cards }
-        })
-      }
     },
     /** A new version of a card (imported as a card of its own) picks what the old one did, unless it picked already. */
     async inheritCard(fromId, toId) {

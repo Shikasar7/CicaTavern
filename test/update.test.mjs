@@ -1151,7 +1151,7 @@ test('switch-over back to an older folder: it stops forwarding, and its daily ch
 test('launch.mjs in a replaced folder hands over to the newer one, arguments and all', async t => {
   const base = await scratch(t)
   const a = path.join(base, 'old')
-  for (const rel of ['bin/launch.mjs', 'server/app-window.mjs', 'server/edition.mjs', 'server/store.mjs', 'server/perf.mjs', 'server/chat-form.mjs', 'web/shared/chat-delta.js', 'server/context.mjs', 'server/proxy.mjs', 'web/shared/basic.js', 'web/shared/appearance.js', 'web/shared/personas.js', 'server/update/install.mjs', 'server/update/zip.mjs']) {
+  for (const rel of ['bin/launch.mjs', 'server/app-window.mjs', 'server/edition.mjs', 'server/store.mjs', 'server/perf.mjs', 'server/chat-form.mjs', 'server/chat-pack.mjs', 'server/chat-change.mjs', 'server/chat-source.mjs', 'web/shared/chat-delta.js', 'server/context.mjs', 'server/proxy.mjs', 'web/shared/basic.js', 'web/shared/appearance.js', 'web/shared/personas.js', 'server/update/install.mjs', 'server/update/zip.mjs']) {
     await cp(path.join(REPO_ROOT, rel), path.join(a, rel))
   }
   const b = await makeInstall(path.join(base, 'new'), '1.1.0', {

@@ -1,7 +1,7 @@
 // Plain JSON-file storage under one data root. Every write goes through a
 // temp file + rename so a crash mid-write never leaves a half-written JSON.
 import { AsyncLocalStorage } from 'node:async_hooks'
-import { copyFile, mkdir, open, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { copyFile, lstat, mkdir, open, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { homedir } from 'node:os'
 import path from 'node:path'
@@ -12,6 +12,8 @@ import { cleanList, DEFAULT_ITEM, defaultOf } from '../web/shared/personas.js'
 import { cleanCompaction, cleanMemory, cleanToolPrompts } from './context.mjs'
 import { span } from './perf.mjs'
 import { unpackChat, isPacked } from './chat-form.mjs'
+import { packChat } from './chat-pack.mjs'
+import { createRecentChatText, readChatText } from './chat-source.mjs'
 
 /** @param dir - the edition's folder under the home directory (edition.mjs dataDir). */
 export function defaultDataRoot(dir = '.agent-tavern') {
@@ -108,10 +110,11 @@ function parseStored(text) {
  * ({ file, mended: true }, once per damaged state of the file) after the original was copied to <file>.bad-<time>:
  * the next save writes it clean. One that cannot be read at all throws its SyntaxError with `unreadable` set.
  */
-async function readJson(file, fallback, damaged) {
+async function readJson(file, fallback, damaged, source = null) {
   let text
   try {
-    text = await readFile(file, 'utf8')
+    text = source ? await readChatText(file, source) : await readFile(file, 'utf8')
+    if (source?.handoff?.hit) return source.handoff.value
   } catch (error) {
     if (error.code === 'ENOENT') return fallback
     throw error
@@ -120,10 +123,13 @@ async function readJson(file, fallback, damaged) {
   try {
     read = parseStored(text)
   } catch (error) {
+    source?.recent?.discard(file)
     error.unreadable = file
     throw error
   }
   if (read.mended) {
+    source?.recent?.discard(file)
+    if (source?.handoff) source.handoff.mended = true
     const key = `${file}\0${text.length}`
     if (!mendedFiles.has(key)) {
       mendedFiles.add(key)
@@ -139,9 +145,9 @@ const mendedFiles = new Set()
  * readJson for a list: a file that cannot be read is moved aside to <file>.bad-<time> (kept to recover by hand)
  * and left out, `damaged` told ({ file, movedTo }), so one broken chat or card does not stop the whole list.
  */
-async function readListed(file, damaged) {
+async function readListed(file, damaged, source = null) {
   try {
-    return await readJson(file, null, damaged)
+    return await readJson(file, null, damaged, source)
   } catch (error) {
     if (!error.unreadable) throw error
     const movedTo = `${file}.bad-${Date.now()}`
@@ -163,7 +169,8 @@ export async function readJsonFile(file, fallback) {
   try {
     text = await readFile(file, 'utf8')
   } catch (error) {
-    if (error.code === 'ENOENT') return fallback
+    // ENOTDIR: a file where its folder would be (Windows says ENOENT to that too).
+    if (error.code === 'ENOENT' || error.code === 'ENOTDIR') return fallback
     throw error
   }
   try {
@@ -192,8 +199,8 @@ export function lockFile(file, work) {
  * `still`: asked last, with everything ready and no other write to the file under way; false leaves the file as it
  * is (多端同步: the player saved it since). → whether it was written.
  */
-export function writeJson(file, value, { still = null, beforeReplace = null } = {}) {
-  const text = JSON.stringify(value, null, 1)
+export function writeJson(file, value, { still = null, afterRename = null, compact = false, verify = null } = {}) {
+  const text = JSON.stringify(value, null, compact ? 0 : 1)
   return lockFile(file, async () => {
     await mkdir(path.dirname(file), { recursive: true })
     // A name of its own: two writes in one millisecond once shared one and mixed their bytes.
@@ -208,19 +215,40 @@ export function writeJson(file, value, { still = null, beforeReplace = null } = 
       } finally {
         await handle.close()
       }
+      if (verify) await verify(tmp)
       if (still && !(await still())) {
         await rm(tmp, { force: true })
         return false
       }
-      // A restore swaps prepared attachments only after the full chat is on disk.
-      if (beforeReplace) await beforeReplace(tmp)
       await renameOver(tmp, file)
+      if (afterRename) await afterRename()
       return true
     } catch (error) {
       await rm(tmp, { force: true }).catch(() => {})
       throw error
     }
   })
+}
+
+// A killed writer never gets to its catch. A second instance may start while the first
+// is still writing (or suspended on a phone): age alone does not prove the file is idle.
+async function cleanChatTemps(dir) {
+  const cutoff = Date.now() - 24 * 60 * 60 * 1000
+  const names = await readdir(dir).catch(() => []) // cleanup is best effort
+  for (const name of names) {
+    const match = /^([a-zA-Z0-9_-]{1,64})\.json\.([1-9]\d{0,9})\.[a-f0-9]{12}\.tmp$/.exec(name)
+    if (!match) continue
+    const pid = Number(match[2])
+    if (pid === process.pid || pid > 0x7fffffff) continue
+    const file = path.join(dir, name)
+    const info = await lstat(file).catch(() => null)
+    if (!info?.isFile() || !(info.mtimeMs < cutoff)) continue
+    try {
+      process.kill(pid, 0) // probe only; alive (even a reused PID) or uncertain: leave it
+    } catch (error) {
+      if (error.code === 'ESRCH') await rm(file, { force: true }).catch(() => {})
+    }
+  }
 }
 
 // Windows refuses a rename onto a file someone is reading (EPERM, EACCES, EBUSY): tried again for a moment.
@@ -262,15 +290,17 @@ function createLocks() {
 // on phones, preserve directory order on ties and never parse many large
 // dossiers at once.
 const listStamp = info => [info.ino, info.size, info.mtimeMs, info.ctimeMs].join(':')
-async function listedStats(dir) {
-  let names
+async function jsonFiles(dir) {
   try {
-    names = (await readdir(dir)).filter(name => name.endsWith('.json'))
+    return (await readdir(dir)).filter(name => name.endsWith('.json')).map(name => path.join(dir, name))
   } catch (error) {
-    if (error.code === 'ENOENT') return new Map()
+    if (error.code === 'ENOENT') return []
     throw error
   }
-  const files = names.map(name => path.join(dir, name))
+}
+
+async function listedStats(dir) {
+  const files = await jsonFiles(dir)
   const found = new Map(files.map(file => [file, null]))
   let next = 0
   async function worker() {
@@ -284,17 +314,9 @@ async function listedStats(dir) {
 }
 
 async function listJson(dir, damaged) {
-  let names
-  try {
-    names = await readdir(dir)
-  } catch (error) {
-    if (error.code === 'ENOENT') return []
-    throw error
-  }
   const items = []
-  for (const name of names) {
-    if (!name.endsWith('.json')) continue
-    const value = await readListed(path.join(dir, name), damaged)
+  for (const file of await jsonFiles(dir)) {
+    const value = await readListed(file, damaged)
     if (value) items.push(value)
   }
   return items
@@ -406,7 +428,10 @@ const LIST_FILES = { persona: 'personas.json', style: 'styles.json' }
  * @param localProviders - () → providers this install's own backends add (server/http.mjs): listed with the saved
  *   ones for the model picker and turns, never saved, not on the providers page.
  */
-export function createStore(root = defaultDataRoot(), { subscription = true, lan = true, localProviders = () => [] } = {}) {
+/** What a list of names needs of a card (listCardSummaries keeps it, so asking again reads no card). */
+export const cardName = card => ({ id: card.id, name: card.name })
+
+export function createStore(root = defaultDataRoot(), { subscription = true, lan = true, localProviders = () => [], summarizeChat = null, chatForm = 1, reuseOpening = false, nativeChatReads = false } = {}) {
   const lockSettings = settings => {
     let locked = settings
     if (!subscription) locked = { ...locked, subscription: 'off', model: String(locked.model ?? '').includes('/') ? locked.model : '' }
@@ -423,8 +448,20 @@ export function createStore(root = defaultDataRoot(), { subscription = true, lan
   const cardFile = id => path.join(dirs.cards, checkId(id), 'card.json')
   const bookFile = id => path.join(dirs.books, `${checkId(id)}.json`)
   const chatFile = id => path.join(dirs.chats, `${checkId(id)}.json`)
-  // chatHeads: a chat file's summary, kept while the file stays as it was read (its time and size).
+  // chatHeads: a chat file's summary, kept while the file stays as it was read (same stamp for reads and saves).
   const headCache = new Map()
+  // One single-use weak hint for a large chat just parsed by the list.
+  // A small home chat is often selected first, then the player opens the story.
+  // Only the app's read-only projection may supply it; never lend it to a writer.
+  let opening = null
+  const recent = reuseOpening && !nativeChatReads ? createRecentChatText() : null
+  // Bulk projections should not push out the source reserved for the active chat.
+  const bulkSource = { native: nativeChatReads }
+  const activeSource = handoff => ({ native: nativeChatReads, handoff, recent })
+  const chatHead = (chat, summarize) => ({
+    summarize, cardId: chat.cardId, trial: Boolean(chat.trial), id: chat.id,
+    updatedAt: String(chat.updatedAt ?? ''), summary: summarize(chat),
+  })
   const bookNames = new Map()
   const presetFile = id => path.join(dirs.presets, `${checkId(id)}.json`)
   // A preset's Tavern Helper scripts (server/preset-scripts.mjs), beside it rather than in it: the list reads every preset.
@@ -456,9 +493,9 @@ export function createStore(root = defaultDataRoot(), { subscription = true, lan
   // A file only the store writes (settings, a card, a chat): mended if it can be. One that cannot be read is told
   // ({ file, message }: the error log names the file to move out of the data folder) and thrown as a message of
   // its own, not JSON.parse's.
-  const readData = async (file, fallback) => {
+  const readData = async (file, fallback, source = null) => {
     try {
-      return await readJson(file, fallback, damaged)
+      return await readJson(file, fallback, damaged, source)
     } catch (error) {
       if (!error.unreadable) throw error
       damaged({ file, message: error.message })
@@ -478,7 +515,46 @@ export function createStore(root = defaultDataRoot(), { subscription = true, lan
   // The card list's row of each card (listCardSummaries), by its folder: kept while card.json stays the same file
   // (identity, time, size), so opening the list does not read every card whole again (64 cards were 48 MB to read,
   // 0.3–2 s a list; user 2026-12-17: 新开 8791 加载列表有点慢).
-  const cardRows = new Map()
+  // One set for each `summarize` asked with (a function kept by its caller): the list, the gallery and the names side by side.
+  const cardRowsOf = new WeakMap()
+  // Those made of every card read for any of them (keepOfCards): the start reads each card once for the list, and the
+  // gallery's first look has what it needs.
+  const ofEveryCard = new Set([cardName])
+  // The same for the lists of world books and presets (listed).
+  const fileRowsOf = new WeakMap()
+  const rowsFor = (kept, summarize) => {
+    if (!kept.has(summarize)) kept.set(summarize, new Map())
+    return kept.get(summarize)
+  }
+  /** Each file of `dir` as `summarize` makes it (undefined: what it threw said by `failed`), read again only once it changed. */
+  async function listed(dir, summarize, failed = () => {}) {
+    const rows = rowsFor(fileRowsOf, summarize)
+    const files = await listedStats(dir)
+    const out = []
+    for (const [file, info] of files) {
+      if (!info) continue
+      const stamp = listStamp(info)
+      let row = rows.get(file)
+      if (row?.stamp !== stamp) {
+        const value = await readInList(file)
+        if (!value) {
+          rows.delete(file)
+          continue
+        }
+        row = { stamp, id: value.id, summary: null, error: null }
+        try {
+          row.summary = summarize(value)
+        } catch (error) {
+          row.error = error
+        }
+        rows.set(file, row)
+      }
+      if (row.error) failed(row.id, row.error)
+      else out.push({ ...row.summary })
+    }
+    for (const file of rows.keys()) if (!files.has(file)) rows.delete(file)
+    return out
+  }
   /** The settings a saved file means, cleaned as every read cleans them. */
   const settingsFrom = file => {
     const saved = { ...DEFAULT_SETTINGS, ...file }
@@ -515,8 +591,22 @@ export function createStore(root = defaultDataRoot(), { subscription = true, lan
         try { return await fn() } finally { restoring.delete(id) }
       })
     },
+    /**
+     * Run `fn` (its read … save of one thing) with no other such section on it meanwhile: `card:<id>`, `book:<id>`,
+     * `preset:<id>`, `persona:<id>`, `style:<id>`, or `picks` (what cards and new chats pick: server/changes.mjs).
+     */
+    withItem(key, fn) {
+      if (key === 'picks') return ['settings', 'list:persona', 'list:style', 'regex-sets'].reduceRight((inner, name) => () => locked(name, inner), fn)()
+      const list = /^(persona|style):/.exec(key)
+      return locked(list ? `list:${list[1]}` : `item:${key}`, fn)
+    },
+    /** Run `fn` with no other change being recorded or taken back meanwhile (server/changes.mjs). */
+    withChanges(fn) {
+      return locked('changes', fn)
+    },
     async init() {
       for (const dir of Object.values(dirs)) await mkdir(dir, { recursive: true })
+      await cleanChatTemps(dirs.chats)
     },
 
     async getSettings() {
@@ -670,6 +760,7 @@ export function createStore(root = defaultDataRoot(), { subscription = true, lan
      * card.json changed since; the summary given out is a copy, the caller may add to it.
      */
     async listCardSummaries(summarize) {
+      const cardRows = rowsFor(cardRowsOf, summarize)
       let names = []
       try {
         names = await readdir(dirs.cards)
@@ -692,26 +783,55 @@ export function createStore(root = defaultDataRoot(), { subscription = true, lan
         // Read after the look at the file: what is kept is never older than the stamp it is kept under.
         const stamp = `${info.ino}:${info.mtimeNs}:${info.size}`
         let row = cardRows.get(name)
-        if (row?.stamp !== stamp || row.summarize !== summarize) {
+        if (row?.stamp !== stamp) {
           const card = await readInList(file)
           if (!card) {
             cardRows.delete(name)
             continue
           }
-          let summary = null
-          let error = null
-          try {
-            summary = summarize(card)
-          } catch (caught) {
-            error = caught
+          for (const make of new Set([...ofEveryCard, summarize])) {
+            let summary = null
+            let error = null
+            try {
+              summary = make(card)
+            } catch (caught) {
+              error = caught
+            }
+            row = { stamp, id: card.id, importedAt: card.importedAt, direct: Boolean(card.direct), workshopPending: card.workshopPending === true, summary, error }
+            rowsFor(cardRowsOf, make).set(name, row)
           }
-          row = { stamp, summarize, id: card.id, importedAt: card.importedAt, direct: Boolean(card.direct), workshopPending: card.workshopPending === true, summary, error }
-          cardRows.set(name, row)
+          row = cardRows.get(name)
         }
         if (!row.direct) rows.push({ id: row.id, importedAt: row.importedAt, workshopPending: row.workshopPending, summary: row.summary && { ...row.summary }, error: row.error })
       }
       for (const name of cardRows.keys()) if (!seen.has(name)) cardRows.delete(name)
       return rows.sort((a, b) => b.importedAt.localeCompare(a.importedAt))
+    },
+    /** `summarize` made too of every card read from here on, for listCardSummaries(summarize) later. */
+    keepOfCards(summarize) {
+      ofEveryCard.add(summarize)
+    },
+    /** Every card's id and name, as listCards has them, no card read again that did not change. */
+    async listCardNames() {
+      return (await this.listCardSummaries(cardName)).map(row => row.summary)
+    },
+    /** `change(card)` on every card whose row (`summarize`, `wanted(row)`) says it is concerned, the others not read. → the cards saved. */
+    async changeCards(summarize, wanted, change) {
+      const saved = []
+      for (const { id, summary } of await this.listCardSummaries(summarize)) {
+        if (summary && !wanted(summary)) continue
+        await this.withItem(`card:${id}`, async () => {
+          const card = await this.getCard(id).catch(error => {
+            if (error.status !== 404) throw error
+          })
+          if (card && change(card) !== false) saved.push(await this.saveCard(card))
+        })
+      }
+      return saved
+    },
+    /** Whether a card is here: the same 404 as getCard, without reading it whole. */
+    async needCard(id) {
+      if (!(await stat(cardFile(id)).catch(() => null))?.isFile()) throw httpError(404, '角色卡不存在')
     },
     async getCard(id) {
       const card = await readData(cardFile(id), null)
@@ -743,6 +863,10 @@ export function createStore(root = defaultDataRoot(), { subscription = true, lan
     coverArtPath(id) {
       return path.join(dirs.cards, checkId(id), 'cover.jpg')
     },
+    /** Another file of the card's, by its name: game.json, its rule book (game.mjs); sim.json (sim.mjs). */
+    besidePath(id, name) {
+      return path.join(dirs.cards, checkId(id), name)
+    },
     async deleteCard(id) {
       // Not while the card is being written (多端同步): it would come back without its pictures.
       await lockFile(cardFile(id), () => rm(path.join(dirs.cards, checkId(id)), { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }))
@@ -752,6 +876,10 @@ export function createStore(root = defaultDataRoot(), { subscription = true, lan
 
     async listBooks() {
       return (await listJson(dirs.books, damaged)).sort((a, b) => a.name.localeCompare(b.name))
+    },
+    /** The books as `summarize` makes them, by name: one that did not change is not read again. */
+    async listBookSummaries(summarize) {
+      return (await listed(dirs.books, summarize)).sort((a, b) => a.name.localeCompare(b.name))
     },
     // Frames need the names of the whole library, not every book's entries.
     // Only names are retained; attached books still use the normal fresh read.
@@ -790,6 +918,10 @@ export function createStore(root = defaultDataRoot(), { subscription = true, lan
 
     async listPresets() {
       return (await listJson(dirs.presets, damaged)).sort((a, b) => b.importedAt.localeCompare(a.importedAt))
+    },
+    /** The presets the same way, the last imported first; `failed(id, error)` for one no summary can be made of. */
+    async listPresetSummaries(summarize, failed) {
+      return (await listed(dirs.presets, summarize, failed)).sort((a, b) => b.importedAt.localeCompare(a.importedAt))
     },
     async getPreset(id) {
       const preset = await readData(presetFile(id), null)
@@ -832,6 +964,8 @@ export function createStore(root = defaultDataRoot(), { subscription = true, lan
         plugins: Array.isArray(kept?.plugins) ? kept.plugins : [],
         // Plugins uninstalled lately (global-scripts.mjs gonePluginsOf): what they kept under their name goes.
         gonePlugins: Array.isArray(kept?.gonePlugins) ? kept.gonePlugins : [],
+        // The model the player chose for a plugin (plugin-api.mjs), by its id; none kept, none written.
+        ...(kept?.pluginModels && typeof kept.pluginModels === 'object' ? { pluginModels: kept.pluginModels } : {}),
       }
     },
     async saveGlobalScripts(meta) {
@@ -913,6 +1047,23 @@ export function createStore(root = defaultDataRoot(), { subscription = true, lan
         return next
       })
     },
+    /**
+     * What this device has learned of models besides their context: { 'provider/model': { refused?, listed? } }, whether
+     * one takes pictures (providers.mjs seesPictures). Not carried to other devices: each finds out for itself, and the
+     * player's own word for a model is with the provider.
+     */
+    async getModelTraits() {
+      const value = await readData(path.join(root, 'model-traits.json'), {})
+      return value !== null && typeof value === 'object' && !Array.isArray(value) ? value : {}
+    },
+    learnModelTraits(heard) {
+      return locked('model-traits', async () => {
+        const next = { ...(await this.getModelTraits()) }
+        for (const [ref, traits] of Object.entries(heard)) next[ref] = { ...next[ref], ...traits }
+        await writeJson(path.join(root, 'model-traits.json'), next)
+        return next
+      })
+    },
     /** 屏蔽词 for every chat (blockwords.mjs, which cleans them before they are saved). */
     async getBlockWords() {
       const value = await readData(path.join(root, 'blockwords.json'), {})
@@ -923,12 +1074,24 @@ export function createStore(root = defaultDataRoot(), { subscription = true, lan
       return words
     },
 
-    async listChats(cardId) {
-      const chats = await listJson(dirs.chats, damaged)
-      return chats
-        .map(chat => listedChat(chat))
-        .filter(chat => chat && (!cardId || chat.cardId === cardId))
-        .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+    // Project while visiting each file: rebuilding a small index must not
+    // retain every full chat. Only the writer still holding the chat lock
+    // may supply its just-committed tree, and only to a read-only projection.
+    async listChats(cardId, { project, committed } = {}) {
+      const current = project && committed ? chatFile(committed.id) : null
+      const rows = []
+      for (const file of await jsonFiles(dirs.chats)) {
+        let chat
+        if (file === current) {
+          const head = headCache.get(file)
+          const info = head && await stat(file).catch(() => null)
+          if (info && listStamp(info) === head.stamp && head.updatedAt === committed.updatedAt) chat = committed
+        }
+        chat ??= listedChat(await readListed(file, damaged, bulkSource))
+        if (!chat || (cardId && chat.cardId !== cardId)) continue
+        rows.push({ at: String(chat.updatedAt ?? ''), value: project ? project(chat) : chat })
+      }
+      return rows.sort((a, b) => b.at.localeCompare(a.at)).map(row => row.value)
     },
     /**
      * The chats of a card (all with no `cardId`), newest first, as `summarize(chat)` puts each, with its `trial`.
@@ -940,15 +1103,29 @@ export function createStore(root = defaultDataRoot(), { subscription = true, lan
       let read = 0
       const heads = []
       const present = await listedStats(dirs.chats)
+      let newest = null
+      if (reuseOpening && summarizeChat && summarize === summarizeChat) {
+        for (const [file, info] of present) {
+          if (!info || info.size < 1024 * 1024 || info.size > 40 * 1024 * 1024) continue
+          if (newest && newest.time >= info.mtimeMs) continue
+          const known = headCache.get(file)
+          if (!known || known.stamp !== listStamp(info)) newest = { file, time: info.mtimeMs }
+        }
+      }
       for (const [file, info] of present) {
         if (!info) continue
         let head = headCache.get(file)
         const stamp = listStamp(info)
         if (!head || head.stamp !== stamp || head.summarize !== summarize) {
-          const chat = listedChat(await readInList(file), true)
+          const capture = file === newest?.file ? {} : null
+          const raw = await readListed(file, damaged, capture ? activeSource(capture) : bulkSource)
+          const chat = listedChat(raw, true)
           read++
           if (!chat) continue
-          head = { stamp, summarize, cardId: chat.cardId, trial: Boolean(chat.trial), id: chat.id, updatedAt: String(chat.updatedAt ?? ''), summary: summarize(chat) }
+          head = { stamp, ...chatHead(chat, summarize) }
+          if (capture && !capture.mended && (capture.digest || capture.ticket) && raw === chat && !chat.trial) {
+            opening = { file, proof: capture, ref: new WeakRef(chat), at: Date.now() }
+          }
           headCache.set(file, head)
         }
         if (!cardId || head.cardId === cardId) heads.push(head)
@@ -958,10 +1135,18 @@ export function createStore(root = defaultDataRoot(), { subscription = true, lan
       return heads.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
     },
     async getChat(id, { preview = false } = {}) {
+      // Unlike an ordinary save, a restore switches the associated files too.
       if (restoring.has(id)) await locked(`chat:${id}`, () => {})
       const timing = span('chat.read')
       const file = chatFile(id)
-      const saved = await readData(file, null)
+      let handoff
+      if (opening && Date.now() - opening.at >= 3000) opening = null
+      if (preview && opening?.file === file) {
+        const value = opening.ref.deref()
+        if (value) handoff = { value, ...opening.proof }
+        opening = null
+      }
+      const saved = await readData(file, null, activeSource(handoff))
       let chat
       try {
         chat = unpackChat(saved, { preview })
@@ -971,24 +1156,45 @@ export function createStore(root = defaultDataRoot(), { subscription = true, lan
         damaged({ file, message: error.message })
         throw httpError(500, DAMAGED_FILE)
       }
-      timing({ nodes: chat ? Object.keys(chat.nodes ?? {}).length : 0 })
+      timing({ nodes: chat ? Object.keys(chat.nodes ?? {}).length : 0, ...(handoff?.hit ? { reused: true } : {}) })
       if (!chat) throw httpError(404, '对话不存在')
       return chat
     },
     /** `keepTime`: a change no one made to the story (housekeeping): the chat keeps its place in the lists. */
     async saveChat(chat, { keepTime = false, notify = true, beforeReplace = null } = {}) {
-      if (isPacked(chat) || chat.noticeEdited) throw httpError(409, '旧版改动过提示页，原对话只读。请先保留原文件再恢复。')
+      // Never persist an encoded shell as a domain chat, even during a restore.
+      if (isPacked(chat)) throw httpError(409, '不能把未解码的对话写入存档')
+      if (chat.noticeEdited) throw httpError(409, '旧版改动过提示页，原对话只读。请先保留原文件再恢复。')
       if (!keepTime || !chat.updatedAt) chat.updatedAt = new Date().toISOString()
       const timing = span('chat.write')
-      await writeJson(chatFile(chat.id), chat, { beforeReplace })
-      headCache.delete(chatFile(chat.id))
+      const file = chatFile(chat.id)
+      // Capture the summary synchronously, from the same revision writeJson serializes.
+      // A list projection must never prevent a save or make a successful save look failed.
+      let head
+      if (summarizeChat) {
+        try { head = chatHead(chat, summarizeChat) } catch { /* let the next list rebuild it */ }
+      }
+      const stored = chatForm === 2 ? packChat(chat) : chat
+      await writeJson(file, stored, { compact: true, verify: beforeReplace, afterRename: async () => {
+        // Still inside lockFile: another writer cannot pair this title with its own stat.
+        const info = head && await stat(file).catch(() => null)
+        if (opening?.file === file) opening = null
+        recent?.discard(file)
+        if (info) headCache.set(file, { ...head, stamp: listStamp(info) })
+        else headCache.delete(file)
+      } })
       timing()
       if (notify) changed({ kind: 'chat', id: chat.id, cardId: chat.cardId })
       return chat
     },
     async deleteChat(id) {
-      await rm(chatFile(id), { force: true })
-      headCache.delete(chatFile(id))
+      const file = chatFile(id)
+      await lockFile(file, async () => {
+        await rm(file, { force: true })
+        if (opening?.file === file) opening = null
+        recent?.discard(file)
+        headCache.delete(file)
+      })
       changed({ kind: 'chat', id, deleted: true })
     },
   }

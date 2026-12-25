@@ -824,6 +824,16 @@ export function transcript(rounds) {
     .join('\n\n')
 }
 
+/**
+ * What the user typed, in order: the talk, then what they said of the plan. The writers read it beside the plan, whose
+ * fields are short: a character's sheet told in the talk keeps the details the plan has no room for. '' when none.
+ */
+export function userSaid(rounds, planNotes = []) {
+  const talk = (rounds ?? []).flatMap(({ user }) => [...(user?.picks ?? []).filter(pick => pick.custom).map(pick => `${pick.title}：${pick.custom}`), user?.text])
+  const notes = (planNotes ?? []).flatMap(note => [...(note.notes ?? []).map(one => `关于「${one.section}」：${one.text}`), note.text])
+  return [...talk, ...notes].filter(text => text?.trim()).join('\n\n')
+}
+
 /** The plan, in the card's language (languages from forgeLanguages). */
 // Said last as well: weaker models (deepseek-v4.1-flash) answer 写出创作方案 with a Markdown write-up otherwise.
 const PLAN_FORMAT = '\n\n只输出一段 <plan> 包着的 JSON，字段照系统提示里的格式；不写 Markdown 文档、不写别的说明。'

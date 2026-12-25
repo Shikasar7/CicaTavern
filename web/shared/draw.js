@@ -103,8 +103,28 @@ export function currentImagePreset(media) {
   const all = (media.imagePresets ?? []).filter(fits)
   return all.find(preset => preset.id === media.imagePresetUsed) ?? all[0] ?? null
 }
-// A model that draws, by its name.
-export const IMAGE_MODEL = /image|imagine|dall|flux|sdxl|stable|seedream|gpt-image|kolors|wanx|cogview|midjourney|recraft|ideogram/i
+// A model that draws, by its name. Only a guess: it orders a list, it never hides a model (imageModelRows).
+export const IMAGE_MODEL = /image|imagine|dall|flux|sd-?xl|stable|seedream|kolors|wanx|cogview|midjourney|recraft|ideogram|nano-?banana|jimeng|即梦|hunyuan-?dit|hidream|krea|t2i|\bsd-?[1-9]|\bmj[-_]/i
+
+/**
+ * The models a 生图模型 box offers, as [id, kind] and each once: 'picked' (written in the provider's own model list),
+ * '' (a name that draws), 'usual' (`usual`, only when no name does), 'other' (the rest of what the provider lists: a
+ * relay may call a drawing model anything).
+ */
+export function imageModelRows({ picked = [], listed = [], usual = [] } = {}) {
+  const rows = new Map()
+  const add = (ids, kind) => { for (const id of ids) if (id && !rows.has(id)) rows.set(id, kind) }
+  const draws = id => IMAGE_MODEL.test(id)
+  add(picked.filter(draws), 'picked')
+  add(picked, 'picked')
+  add(listed.filter(draws), '')
+  if (![...picked, ...listed].some(draws)) add(usual, 'usual')
+  add(listed, 'other')
+  return [...rows]
+}
+
+/** The ids in a saved provider's model list: { id, label? } each (providers.mjs), or bare ids. */
+export const providerModelIds = provider => (Array.isArray(provider?.models) ? provider.models.map(m => (typeof m === 'string' ? m : m?.id)).filter(id => typeof id === 'string' && id) : [])
 // SD WebUI answers nobody until it runs: it counts as set up once its address was changed or it is the one in use.
 const SD_DEFAULT = 'http://127.0.0.1:7860'
 
@@ -112,7 +132,8 @@ const unique = list => [...new Set(list.filter(Boolean))]
 
 /**
  * Each 画图方式 as the picker offers it:
- *   { id, saved, ready, need, provider, providerId, model, models }
+ *   { id, saved, ready, need, provider, providerId, model, models, picked }
+ * `picked`: every model in the provider's own list.
  * `saved`: the one the settings use. `need` says what is missing when it is not
  * ready: 'provider' | 'token' | 'workflow' | 'address', or 'own' with `needText`.
  * `model`: its saved model, '' for the ones that draw with what they have loaded
@@ -131,24 +152,23 @@ export function hostOf(url) {
 
 export function drawChoices({ media = {}, providers = [], workflow = null, novelai = null, own = [] } = {}) {
   const find = id => (id ? providers.find(p => p.id === id && p.api !== 'anthropic-messages') : null) ?? null
-  // A provider's models are { id, label? } (providers.mjs); ids are what a request names.
-  const listed = provider => (Array.isArray(provider?.models) ? provider.models.map(m => (typeof m === 'string' ? m : m?.id)).filter(id => typeof id === 'string' && id) : [])
+  const listed = providerModelIds
   const drawing = list => list.filter(id => IMAGE_MODEL.test(id))
   const usual = DRAW_BACKENDS.map(id => {
     const saved = media.imageBackend === id
-    const method = (ready, need, extra) => ({ id, saved, ready, need: ready ? '' : need, provider: '', providerId: '', model: '', models: [], ...extra })
+    const method = (ready, need, extra) => ({ id, saved, ready, need: ready ? '' : need, provider: '', providerId: '', model: '', models: [], picked: [], ...extra })
     if (id === 'openai') {
       if (media.imageProvider === IMAGE_URL_PROVIDER) {
         const host = hostOf(media.imageUrl)
         return method(Boolean(host), 'provider', { provider: host, providerId: IMAGE_URL_PROVIDER, model: media.imageModel ?? '', models: unique([media.imageModel]) })
       }
       const provider = find(media.imageProvider)
-      const known = drawing(listed(provider)).length ? drawing(listed(provider)) : listed(provider)
-      return method(Boolean(provider), 'provider', { provider: provider?.name ?? '', providerId: provider?.id ?? '', model: media.imageModel ?? '', models: unique([media.imageModel, ...known]) })
+      const picked = listed(provider)
+      return method(Boolean(provider), 'provider', { provider: provider?.name ?? '', providerId: provider?.id ?? '', model: media.imageModel ?? '', models: unique([media.imageModel, ...drawing(picked), ...picked]), picked })
     }
     if (id === 'gemini') {
       const provider = find(media.geminiImageProvider)
-      return method(Boolean(provider), 'provider', { provider: provider?.name ?? '', providerId: provider?.id ?? '', model: media.geminiImageModel ?? '', models: unique([media.geminiImageModel, ...GEMINI_IMAGE_MODELS, ...drawing(listed(provider))]) })
+      return method(Boolean(provider), 'provider', { provider: provider?.name ?? '', providerId: provider?.id ?? '', model: media.geminiImageModel ?? '', models: unique([media.geminiImageModel, ...GEMINI_IMAGE_MODELS, ...drawing(listed(provider))]), picked: listed(provider) })
     }
     if (id === 'novelai') return method(novelai?.hasToken === true, 'token', { model: media.naiModel ?? '', models: unique([...NAI_MODEL_IDS, media.naiModel]) })
     // 简单模式 (a model picked from ComfyUI) draws without an imported workflow.

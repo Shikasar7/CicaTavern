@@ -6,6 +6,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
+import http from 'node:http'
 import { existsSync } from 'node:fs'
 import { readdir, readFile, writeFile } from 'node:fs/promises'
 import path from 'node:path'
@@ -43,10 +44,10 @@ test('the next version: the one its file or name says when it is above the last,
   const mine = await importPlugin(app, plugin('背包面板 0.40'))
   await exported(app, 'plugin', mine.id)
   let prep = await prepare(app, 'plugin', mine.id)
-  assert.deepEqual([prep.before.version, prep.nextVersion, prep.more], ['0.40.0', '0.40.1', { uses: [], hosts: [] }], 'the name says the same version: one more')
+  assert.deepEqual([prep.before.version, prep.nextVersion, prep.more], ['0.40.0', '0.40.1', { uses: [], hosts: [], code: false }], 'the name says the same version: one more')
   await importPlugin(app, plugin('背包面板 0.41', "fetch('https://bag.example/x')"), { replace: mine.id })
   prep = await prepare(app, 'plugin', mine.id)
-  assert.deepEqual([prep.nextVersion, prep.more], ['0.41.0', { uses: ['net'], hosts: ['bag.example'] }])
+  assert.deepEqual([prep.nextVersion, prep.more], ['0.41.0', { uses: ['net'], hosts: ['bag.example'], code: false }])
   // The file's name says it when the plugin's does not; a lower one is not taken.
   await importPlugin(app, plugin('背包面板'), { replace: mine.id, filename: '背包面板 v0.50.json' })
   assert.equal((await prepare(app, 'plugin', mine.id)).nextVersion, '0.50.0')
@@ -116,9 +117,9 @@ test('选文件更新: over the thing here, kept aside; another kind refused and
   assert.deepEqual([wrong.status, wrong.body.error], [400, '「卡.json」是角色卡，「背包面板」是插件：没有动'])
   assert.equal((await fromFile('writer.bag', '钥匙.json', { format: 'cicatavern-author-key', data: 'SECRET' })).status, 400)
   const check = (await fromFile('writer.bag', '新.json', plugin('行囊 0.42', "fetch('https://bag.example/x')"), { check: true })).body
-  assert.deepEqual(check, { type: 'plugin', here: { label: '背包面板 0.40' }, name: '行囊 0.42', more: { uses: ['net'], hosts: ['bag.example'] } })
+  assert.deepEqual(check, { type: 'plugin', here: { label: '背包面板 0.40' }, name: '行囊 0.42', more: { uses: ['net'], hosts: ['bag.example'], code: false } })
   assert.deepEqual((await app.ok('/api/plugins')).map(one => [one.name, one.on]), [['背包面板 0.40', true]], 'asked only')
-  // My own file, not someone else's code: it stays on unless it can do more.
+  // My own file, not someone else's code: it stays on.
   const done = (await fromFile('writer.bag', '新.json', plugin('行囊 0.42', 'let n = 1'))).body
   assert.deepEqual([done.localId, done.label, (await prepare(app, 'plugin', mine.id)).nextVersion], [mine.id, '行囊 0.42', '0.42.0'])
   assert.deepEqual((await app.ok('/api/plugins')).map(one => [one.name, one.on, one.published?.version]), [['行囊 0.42', true, '0.40.0']])
@@ -507,7 +508,7 @@ test('a plugin file\'s release (optional): the old copy told by its id whatever 
   assert.deepEqual(seen.matches.map(one => [one.id, one.by]), [[mine.id, 'release']])
   assert.equal((await app.ok('/api/plugins')).find(one => one.id === mine.id).name, '背包面板 0.40')
   const replaced = await importPlugin(app, next, { replace: mine.id })
-  assert.deepEqual([replaced.name, replaced.on, replaced.turnedOff], ['行囊 (2)', false, true], 'a known id does not let more through')
+  assert.deepEqual([replaced.name, replaced.on, replaced.added], ['行囊 (2)', true, ['net']], 'an update leaves its switch, and says what is new')
   const prep = await prepare(app, 'plugin', mine.id)
   assert.deepEqual([prep.nextVersion, prep.changes], ['0.41.0', '修了翻页'])
   // Its export: what it is now, above what is published.
@@ -526,4 +527,46 @@ test('a plugin file\'s release (optional): the old copy told by its id whatever 
   const codes = async json => (await checkItemFile({ type: 'plugin', name: 'plugin.json', data: Buffer.from(JSON.stringify(json)) })).findings.filter(one => one.code === 'plugin-release').map(one => one.level)
   assert.deepEqual(await codes(odd), ['warn', 'warn', 'warn'])
   assert.deepEqual(await codes(next), [])
+})
+
+test('while it goes up: how much, how fast and how long still by the button, and gone once it is in (in a browser)', { skip: noBackend || noBrowser, timeout: 240_000 }, async t => {
+  const backend = await realBackend(t)
+  // The backend behind a slow line: each piece is read a little at a time.
+  const line = http.createServer(async (req, res) => {
+    const parts = []
+    for await (const part of req) {
+      parts.push(part)
+      if (req.method === 'PUT') await new Promise(resolve => setTimeout(resolve, 60))
+    }
+    const { host, connection, ...headers } = req.headers
+    const answer = await fetch(new URL(req.url, backend.url), { method: req.method, headers, ...(parts.length ? { body: Buffer.concat(parts) } : {}) })
+    res.writeHead(answer.status, { 'content-type': answer.headers.get('content-type') ?? 'application/json' })
+    res.end(Buffer.from(await answer.arrayBuffer()))
+  })
+  await new Promise(resolve => line.listen(0, '127.0.0.1', resolve))
+  t.after(() => { line.closeAllConnections(); line.close() })
+  const app = await tavern(t, { backendUrl: `http://127.0.0.1:${line.address().port}/v1` })
+  await login(app, backend.env, 'author@example.test', 'writer')
+  const mine = await importPlugin(app, plugin('背包面板 0.40'))
+  await exported(app, 'plugin', mine.id)
+  await importPlugin(app, plugin('背包面板 0.41', 'let n = 0', `<main>${'面板'.repeat(900_000)}</main>`), { replace: mine.id })
+  const page = await openPage(`${app.root}/?mute`)
+  t.after(() => page.close())
+  await page.evaluate(`dispatchEvent(new CustomEvent('cicatavern:publish', { detail: { type: 'plugin', localId: ${JSON.stringify(mine.id)} } }))`)
+  await page.until(`${UPDATE}?.querySelector('.ws-submit')`)
+  await page.evaluate(typeIn('.ws-update-changes', '修了翻页'))
+  await page.clickWhen(`${UPDATE}.querySelector('.ws-pledge input')`)
+  await page.clickWhen(`${UPDATE}.querySelector('.ws-submit')`)
+  const LINE = `${UPDATE}.querySelector('.ws-uploading:not([hidden]) p')?.textContent`
+  await page.until(`/ MB \\/ .* MB · .*\\/s · 还要约/.test(${LINE} ?? '')`)
+  const shown = await page.evaluate(`({ line: ${LINE}, button: ${UPDATE}.querySelector('.ws-submit').textContent, share: Number(${UPDATE}.querySelector('.ws-uploading [role=progressbar]').getAttribute('aria-valuenow')) })`)
+  assert.equal(shown.button, `正在上传 ${shown.share}%`)
+  assert.ok(shown.share > 0 && shown.share < 100, JSON.stringify(shown))
+  if (process.env.SHOTS) {
+    await page.evaluate(`${UPDATE}.querySelector('.ws-submit').scrollIntoView({ block: 'center' })`)
+    await writeFile(path.join(process.env.SHOTS, 'uploading.png'), await page.screenshot())
+    console.log(shown)
+  }
+  await page.until(`${UPDATE}.textContent.includes('已经交上去了：writer.bag 0.41.0')`)
+  assert.equal(await page.evaluate(`${UPDATE}.querySelector('.ws-uploading').hidden`), true)
 })

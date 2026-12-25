@@ -1,12 +1,30 @@
 import { msg } from '../i18n.mjs'
-import { afterSearch, parseJson, readText, searchLog, sse, streamEnd } from './common.mjs'
+import { afterSearch, dataUrl, parseJson, pictureParts, readText, searchLog, sse, streamEnd } from './common.mjs'
 import { openaiUsage, thoughtTokens } from './openai-usage.mjs'
 
+const contentOf = message => (message.pictures
+  ? pictureParts(message, picture => ({ type: 'input_image', image_url: dataUrl(picture) }), text => ({ type: 'input_text', text }))
+  : message.content)
+
+/**
+ * Whether the system prompt goes as a developer message at the head of `input` instead of in `instructions`. From
+ * GPT-6.2 on, OpenAI puts `instructions` after `input`, where no cache reaches: the whole prompt at full price every
+ * turn (guides/prompt-caching). Only at OpenAI's own address: another service may not take the role, and some relays
+ * write their own prompt in where `instructions` is missing. Older models cache `instructions` as it is.
+ */
+export function systemInInput(provider, modelId) {
+  if (!/^https?:\/\/(?:[a-z]+\.)?api\.openai\.com(?:[:/]|$)/i.test(provider.baseURL ?? '')) return false
+  const [, major, minor = 0] = /(?:^|:)gpt-(\d+)(?:\.(\d+))?/i.exec(modelId) ?? []
+  return Number(major) > 6 || (Number(major) === 6 && Number(minor) >= 2)
+}
+
 export function responsesBody(provider, modelId, { system, messages, maxTokens, stream, search, common }) {
+  const said = Boolean(String(system ?? '').trim())
+  const first = said && systemInInput(provider, modelId)
   return {
     model: modelId,
-    ...(String(system ?? '').trim() ? { instructions: system } : {}),
-    input: messages.map(m => ({ role: m.role, content: m.content })),
+    ...(said && !first ? { instructions: system } : {}),
+    input: [...(first ? [{ role: 'developer', content: system }] : []), ...messages.map(m => ({ role: m.role, content: contentOf(m) }))],
     stream,
     store: false,
     ...(search === 'openai' ? { tools: [{ type: 'web_search' }] } : {}),

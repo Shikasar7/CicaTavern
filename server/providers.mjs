@@ -46,7 +46,7 @@ const TIMEOUT_MS = 10 * 60 * 1000
 // 超时 in a provider's 高级: how long a request may go without a byte, in seconds (0 = TIMEOUT_MS).
 export const TIMEOUT_RANGE = Object.freeze({ min: 10, max: 3600 })
 /** How long a request to `provider` waits without a byte arriving, in milliseconds. */
-const timeoutOf = provider => (provider?.timeout > 0 ? provider.timeout * 1000 : TIMEOUT_MS)
+export const timeoutOf = provider => (provider?.timeout > 0 ? provider.timeout * 1000 : TIMEOUT_MS)
 
 const isObject = value => Boolean(value) && typeof value === 'object' && !Array.isArray(value)
 
@@ -80,8 +80,14 @@ function hostSlug(baseURL) {
   }
 }
 
+// ChatGPT 会员 (server/chatgpt/plan.mjs): its provider's id, and its `api`. Kept from the player's own providers, or one named
+// so would stand in its place (store.mjs getProviders).
+const CHATGPT_PLAN = 'chatgpt-plan'
+/** Whether a model is used on the player's ChatGPT 会员. */
+export const isPlanRef = ref => String(ref ?? '').startsWith(`${CHATGPT_PLAN}/`)
+
 function uniqueId(base, taken) {
-  if (!taken.has(base)) return base
+  if (!taken.has(base) && base !== CHATGPT_PLAN) return base
   for (let n = 2; ; n++) if (!taken.has(`${base}-${n}`)) return `${base}-${n}`
 }
 
@@ -112,7 +118,9 @@ function cleanModels(list) {
     if (!id || id.length > 200 || seen.has(id)) continue
     seen.add(id)
     const label = isObject(item) ? String(item.label ?? '').trim().slice(0, 60) : ''
-    models.push({ id, ...(label && label !== id ? { label } : {}) })
+    // 能看图: what the player says of the model, over what its provider's list says or a refusal taught (seesPictures).
+    const pictures = isObject(item) && typeof item.pictures === 'boolean' ? { pictures: item.pictures } : {}
+    models.push({ id, ...(label && label !== id ? { label } : {}), ...pictures })
   }
   return models
 }
@@ -288,7 +296,6 @@ export function mergeDshProviders(saved, drafts) {
   return { list, added, updated }
 }
 
-/** Enough of a half-filled form to list the provider's models; the saved key fills a blank one. */
 export const PROVIDERS_FORMAT = 'agent-tavern-providers'
 
 /**
@@ -318,10 +325,21 @@ export function exportProviders(providers, defaultModel) {
 
 export const originOf = url => {
   try {
-    return new URL(String(url ?? '').trim()).origin
+    // Without the spaces a paste may leave in it, as cleanBaseUrl saves it.
+    return new URL(String(url ?? '').replace(/\s+/g, '')).origin
   } catch {
     return ''
   }
+}
+
+/**
+ * Whether `input` moves a saved provider to another address (protocol, host or port) without a key typed for it: the
+ * saved one was made for the old address, so it stays behind, and the player is told to enter it again. The same
+ * address on another path keeps it.
+ */
+export function leavesKey(input, previous) {
+  const typed = typeof input?.apiKey === 'string' && input.apiKey.trim()
+  return Boolean(previous?.apiKey) && !typed && originOf(input?.baseURL) !== originOf(previous.baseURL)
 }
 
 /**
@@ -346,7 +364,7 @@ export function importProviders(saved, archive) {
       const index = list.findIndex(p => p.id === input?.id)
       if (index >= 0) {
         const previous = list[index]
-        const moved = !(typeof input.apiKey === 'string' && input.apiKey.trim()) && Boolean(previous.apiKey) && originOf(input.baseURL) !== originOf(previous.baseURL)
+        const moved = leavesKey(input, previous)
         list[index] = normalizeProvider(moved ? { ...input, clearKey: true } : input, previous)
         updated.push(list[index].name)
         if (moved) keyless.push(list[index].name)
@@ -363,12 +381,17 @@ export function importProviders(saved, archive) {
   return { list, added, updated, failed, keyless, defaultModel }
 }
 
+/**
+ * Enough of a half-filled form to list the provider's models; the saved key fills a blank one, unless the form has
+ * another address in it (leavesKey).
+ */
 export function draftProvider(input, previous = null) {
   if (!isObject(input)) throw httpError(400, '供应商配置必须是对象')
   const api = String(input.api ?? previous?.api ?? '')
   if (!APIS[api]) throw httpError(400, '不支持的接口类型')
   const apiKeyEnv = String(input.apiKeyEnv ?? '').trim()
-  const apiKey = cleanKey(input.apiKey) || previous?.apiKey || ''
+  const moved = input.baseURL != null && leavesKey(input, previous)
+  const apiKey = cleanKey(input.apiKey) || (moved ? '' : previous?.apiKey) || ''
   return {
     id: previous?.id ?? 'draft',
     name: String(input.name ?? '').trim() || previous?.name || '供应商',
@@ -408,12 +431,13 @@ export function resolveRef(ref, providers) {
   const providerId = ref.slice(0, cut)
   const modelId = ref.slice(cut + 1)
   const provider = providers.find(p => p.id === providerId)
-  if (!provider) throw httpError(400, msg`供应商「${providerId}」已经删除，换一个模型再试`)
+  // One of the app's own that is not there now says why (ChatGPT 会员 signed out): it was not deleted.
+  if (!provider) throw ADDED_APIS.get(providerId)?.missing?.() ?? httpError(400, isPlanRef(ref) ? msg`这个对话选的是电脑上登录的 ChatGPT 会员，这里不能用，换一个模型再试` : msg`供应商「${providerId}」已经删除，换一个模型再试`)
   return { provider, modelId, ref }
 }
 
 /** Selector entries for every configured model. */
-export function providerChoices(providers) {
+export function providerChoices(providers, traits = {}) {
   return providers.flatMap(provider =>
     provider.models.map(model => ({
       id: providerRef(provider.id, model.id),
@@ -422,6 +446,9 @@ export function providerChoices(providers) {
       provider: provider.id,
       listed: true,
       search: webSearchKind(provider, model.id),
+      ...(provider.api === CHATGPT_PLAN ? { plan: true } : {}),
+      // 聊天发图: whether it can look at pictures, where that is known.
+      ...(seesPictures(provider, model.id, traits) === null ? {} : { pictures: seesPictures(provider, model.id, traits) }),
       // What its 思考 follows by default, for the chat's own pick (顶栏): the provider set to 关闭; a Claude model
       // on the Anthropic API going by 设置's 思考; one that thinks whatever it is told.
       ...(provider.thinking === 'off' && (provider.api === 'google-generative' || Object.keys(thinkingOff(provider, model.id)).length) ? { thinkingOff: true } : {}),
@@ -520,12 +547,15 @@ function anthropicUrl(base, suffix) {
   return /\/v1$/.test(base) ? joinUrl(base, suffix) : joinUrl(base, `/v1${suffix}`)
 }
 
-/** Trade a signed JWT for a token at Google's address (google-auth.mjs), through the provider's proxy. */
-async function postForm(url, form, { proxy = null, signal } = {}) {
-  const payload = Buffer.from(form, 'utf8')
-  const res = await send(url, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded', 'content-length': payload.length }, rawBody: payload, signal, proxy })
-  return { status: res.statusCode, text: await readText(res) }
+/** One request, its answer read whole whatever its status: { status, text }. `body` is sent as it is. */
+export async function fetchText(url, { method = 'GET', headers = {}, body, signal, proxy = null } = {}) {
+  const payload = body === undefined ? undefined : Buffer.from(body, 'utf8')
+  const res = await send(url, { method, headers: { ...headers, ...(payload ? { 'content-length': payload.length } : {}) }, rawBody: payload, signal, proxy })
+  return { status: res.statusCode, text: await readText(res, 4 * 1024 * 1024) }
 }
+
+/** Trade a signed JWT for a token at Google's address (google-auth.mjs), through the provider's proxy. */
+const postForm = (url, form, { proxy = null, signal } = {}) => fetchText(url, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: form, signal, proxy })
 
 /** What goes after `Bearer`: the key, or for a Google JSON credential (Agent Platform) an access token made from it. */
 async function bearerOf(provider, { proxy = null, signal } = {}) {
@@ -612,7 +642,7 @@ function sendPayload(lib, url, { method, headers, payload, signal, proxy, timeou
 }
 
 /** A stopped request; one stopped by its time running out (AbortSignal.timeout) says so, like a socket timeout. */
-function abortError(signal) {
+export function abortError(signal) {
   const timedOut = signal?.reason?.name === 'TimeoutError'
   const error = new Error(timedOut ? msg`请求超时` : 'aborted')
   error.name = 'AbortError'
@@ -670,7 +700,7 @@ export function memoryReasoning(provider, modelId, settings, choice, mode) {
     } else if (!on && (info || extra.thinking)) {
       extra.thinking = { type: 'disabled' }
     }
-  } else if (provider.api === 'google-generative') {
+  } else if (provider.api === 'google-generative' || provider.api === CHATGPT_PLAN) {
     next.thinking = on ? '' : 'off'
     if (extra.generationConfig?.thinkingConfig) {
       extra.generationConfig = { ...extra.generationConfig }
@@ -881,19 +911,58 @@ const PROTOCOL = {
   },
 }
 
-// Model backends this install adds beside the API types above, by their `api` (none in public trees):
-// fn(provider, modelId, request, { proxy }) → the same result complete() gives.
+// Model backends the app adds beside the API types above, by their `api`: fn(provider, modelId, request, { proxy, singleAttempt })
+// → the same result complete() gives. `pictures`: it can be sent pictures (seesPictures asks as for any provider). `missing`: () →
+// the error for a chat set to a model of a provider named as the api, while that provider is not there (resolveRef).
 const ADDED_APIS = new Map()
-export function addApi(api, fn) {
-  ADDED_APIS.set(api, fn)
+export function addApi(api, fn, { pictures = false, missing = null } = {}) {
+  ADDED_APIS.set(api, { fn, pictures, missing })
 }
 
 /** Whether replies come as a stream (传输方式, the provider's `stream`; on unless turned off). */
 export const streams = provider => provider?.stream !== false
 
 /**
+ * 聊天发图: whether a model can look at pictures: true, false, or null where nobody has said (then it is tried).
+ * The player's own word for it first, then a refusal seen before, then what the provider's model list says.
+ * @param traits - store.getModelTraits(): { 'provider/model': { refused?, listed? } }
+ */
+export function seesPictures(provider, modelId, traits = {}) {
+  // A backend the app adds is given text only, unless it said it takes pictures.
+  if (ADDED_APIS.get(provider?.api)?.pictures === false) return false
+  const own = provider?.models?.find(model => model.id === modelId)?.pictures
+  if (typeof own === 'boolean') return own
+  const known = traits[`${provider?.id}/${modelId}`]
+  if (known?.refused) return false
+  return typeof known?.listed === 'boolean' ? known.listed : null
+}
+
+// How services say a model takes no pictures at all. Not one that is too large, of a format they do not read, or kept
+// back by a content check: those are about the picture, and the model would be marked wrongly for good.
+const ABOUT_THE_PICTURE = String.raw`(?!\s*(?:formats?|types?|sizes?|files?|urls?|larger|over|above|bigger|with|from|of|that|exceed))`
+const PICTURES_REFUSED = [
+  /unknown variant [`'"]?(?:image|input_image)/i,
+  /(?:image_url|input_image|images?) (?:is|are) only supported by/i,
+  new RegExp(String.raw`(?:does(?:n't| not)|do(?:n't| not)|cannot|can't|not) (?:currently )?(?:support|accept|take|allow)s?\s+(?:any |the )?(?:images?|image_url|input_image|vision|pictures?|multi-?modal|visual)\b${ABOUT_THE_PICTURE}`, 'i'),
+  /\b(?:images?|vision|image_url|input_image|multi-?modal)[`'\"]?(?: inputs?| contents?)?(?: modality)?\s+(?:is|are) not (?:supported|allowed|accepted|enabled|available)\b(?! (?:format|type))/i,
+  /no endpoints found that support image/i,
+  /at most 0 images?/i,
+  /not a (?:multi-?modal|vision) model/i,
+  /only supports? text(?:[- ]only)? (?:inputs?|contents?|messages?|modalit)/i,
+  /不支持(?:输入|识别|发送|上传)?(?:图片|图像|视觉|多模态)(?!的?(?:格式|大小|类型|尺寸|链接))/,
+]
+
+/** Whether a failed request with pictures says that the model takes none. */
+export function picturesRefused(error) {
+  if (![400, 404, 415, 422, 501].includes(error?.providerStatus)) return false
+  const said = `${error.message ?? ''} ${String(error.body ?? '').slice(0, 20_000)}`
+  return PICTURES_REFUSED.some(pattern => pattern.test(said))
+}
+
+/**
  * Stream one completion.
- * @param request - { system, messages: [{ role: 'user'|'assistant', content, cache?, cacheHead? }], maxTokens?, signal, onDelta,
+ * @param request - { system, messages: [{ role: 'user'|'assistant', content, pictures?, cache?, cacheHead? }], maxTokens?, signal, onDelta,
+ *   (pictures: the player's, read: [{ type, data }], chat-pictures.mjs loadPictures)
  *   tools? (nativeTools only): [{ name, description, parameters }] }. With tools, a message may be { role: 'assistant',
  *   content, calls: [{ id, name, input, extra? }], thought? ({ key, text, by }), by?, blocks? }, and one after it { role:
  *   'tool', results: [{ id, text, ok }] }; the result has `calls` when the model made any, and `thought`. A model that takes
@@ -909,7 +978,7 @@ export async function complete(provider, modelId, original, { proxy = null, sing
   }
   const added = ADDED_APIS.get(provider.api)
   if (added) {
-    const result = withPrompt(await added(provider, modelId, original, { proxy }))
+    const result = withPrompt(await added.fn(provider, modelId, bounded ? { ...original, boundedOutput: true } : original, { proxy, singleAttempt }))
     return { ...result, truncated: TRUNCATED.test(String(result.stopReason ?? '')) }
   }
   const protocol = PROTOCOL[provider.api]
@@ -1317,9 +1386,9 @@ export async function fetchBytes(url, { headers = {}, signal, proxy = null } = {
   }
 }
 
-/** POST JSON to a URL (local services such as ComfyUI or the voice bridge). */
-export async function postJson(url, body, { signal, proxy = null, headers = {} } = {}) {
-  const res = await send(url, { method: 'POST', headers, body, signal, proxy })
+/** POST JSON to a URL (local services such as ComfyUI or the voice bridge). `timeout`: as send takes it. */
+export async function postJson(url, body, { signal, proxy = null, headers = {}, timeout } = {}) {
+  const res = await send(url, { method: 'POST', headers, body, signal, proxy, timeout })
   await failIfBad(res)
   return { contentType: String(res.headers['content-type'] ?? ''), buffer: await readBuffer(res) }
 }
@@ -1332,7 +1401,17 @@ export async function listRemoteModels(provider, options = {}) {
 // Where model lists say how long a model's context is (OpenRouter, Together; Groq; Gemini; Anthropic; LM Studio).
 const CONTEXT_FIELDS = ['context_length', 'context_window', 'inputTokenLimit', 'max_input_tokens', 'max_context_length']
 
-/** The provider's model list: { models: ids, contexts: { id: tokens } } for the models whose entry says. */
+/** Whether a model list's entry says the model takes pictures: OpenRouter's input modalities, Mistral's capabilities. */
+function listedPictures(item) {
+  const kinds = item?.architecture?.input_modalities ?? item?.input_modalities
+  if (Array.isArray(kinds) && kinds.length) return kinds.includes('image')
+  return typeof item?.capabilities?.vision === 'boolean' ? item.capabilities.vision : null
+}
+
+/**
+ * The provider's model list: { models: ids, contexts: { id: tokens }, pictures: { id: true or false } }, the last two for
+ * the models whose entry says.
+ */
 export async function listRemoteModelDetails(provider, { proxy = null, signal } = {}) {
   if (isVertex(provider)) return vertexModels(provider, { proxy, signal })
   const target = provider.api === 'anthropic-messages' ? anthropicUrl(provider.baseURL, '/models?limit=1000') : provider.api === 'google-generative' ? joinUrl(googleBase(provider), '/models?pageSize=1000') : joinUrl(provider.baseURL, '/models')
@@ -1345,12 +1424,15 @@ export async function listRemoteModelDetails(provider, { proxy = null, signal } 
     return typeof id === 'string' && id ? id.replace(/^models\//, '') : ''
   }
   const contexts = {}
+  const pictures = {}
   for (const item of list) {
     const id = idOf(item)
+    const sees = id ? listedPictures(item) : null
+    if (sees !== null) pictures[id] = sees
     const size = id && typeof item === 'object' ? Number([...CONTEXT_FIELDS.map(key => item[key]), item.top_provider?.context_length].find(value => Number(value) > 0)) : 0
     if (size >= 1_000 && size <= 100_000_000) contexts[id] = Math.floor(size)
   }
-  return { models: [...new Set(list.map(idOf).filter(Boolean))].sort((a, b) => a.localeCompare(b)), contexts }
+  return { models: [...new Set(list.map(idOf).filter(Boolean))].sort((a, b) => a.localeCompare(b)), contexts, pictures }
 }
 
 /**

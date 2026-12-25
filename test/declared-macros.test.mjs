@@ -123,3 +123,24 @@ unregisterMacroLike('不在')`)
   assert.deepEqual([...f.context.out], ['黄昏y', '{{天色}}'])
   assert.deepEqual(asked.filter(one => one.op === 'macroLike').map(one => ({ ...one.args })), [{ name: '天色', text: '黄昏', script: '' }, { name: '天色', remove: true, script: '' }, { name: '不在', remove: true, script: '' }], 'one kept from before the page opened is the server\'s to drop')
 })
+
+test('a plugin with 给模型加指示 off: neither its server script\'s macros nor its page script\'s are put in; on again both are', async t => {
+  const { send, get, importCard, turn } = await setup(t)
+  const card = await importCard('茶馆', [])
+  const file = { format: 'cicatavern-plugin', version: 1, name: '宏插件', about: '', pages: {}, scripts: [
+    script('服务端', "registerMacroLike({ name: '服务端宏', text: '服务端的字' })\neventOn(Mvu.events.VARIABLE_UPDATE_ENDED, () => {})"),
+    script('页面', "registerMacroLike({ name: '页面宏', text: '页面的字' })\n$(() => { $('body').append('<div>面板</div>') })"),
+  ] }
+  const { id, uses } = await (await send('/api/plugins/import', { filename: 'x.json', data: Buffer.from(JSON.stringify(file)).toString('base64') })).json()
+  assert.ok(uses.includes('inject'))
+  await send(`/api/plugins/${id}`, { on: true }, 'PUT')
+  const chat = await (await send('/api/chats', { cardId: card.id })).json()
+  assert.equal((await send(`/api/chats/${chat.id}/script-macros`, { owner: `plugin:${id}`, script: '宏插件/页面', name: '页面宏', text: '页面的字' })).status, 200)
+  const ask = async () => /看 (\S+) (\S+)/.exec(await turn(chat, '看 {{页面宏}} {{服务端宏}} 。')).slice(1)
+  assert.deepEqual(await ask(), ['页面的字', '服务端的字'])
+  await send(`/api/plugins/${id}/abilities`, { code: 'inject', on: false }, 'PUT')
+  assert.deepEqual((await get('/api/plugins'))[0].off, ['inject'])
+  assert.deepEqual(await ask(), ['{{页面宏}}', '{{服务端宏}}'])
+  await send(`/api/plugins/${id}/abilities`, { code: 'inject', on: true }, 'PUT')
+  assert.deepEqual(await ask(), ['页面的字', '服务端的字'])
+})

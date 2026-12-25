@@ -26,7 +26,7 @@ const sameContent = (a, b) => a.title === b.title && a.kind === b.kind && a.text
   isDeepStrictEqual(a.keys ?? [], b.keys ?? []) && isDeepStrictEqual(a.story, b.story)
 
 // Both callers construct a new snapshot. Only the owner of the chat lock installs it.
-export function applyMemoryOps(before, ops, { actor, turns = 0, model, locate, history = [] }) {
+export function applyMemoryOps(before, ops, { actor, turns = 0, model, locate, history = [], plugin = '' }) {
   const old = before?.entries ?? []
   const original = byId(old)
   let entries = [...old]
@@ -40,8 +40,11 @@ export function applyMemoryOps(before, ops, { actor, turns = 0, model, locate, h
   const at = new Date().toISOString()
   const ver = (before?.ver ?? 0) + 1
   const stamp = (value, previous) => stampMemory(value, [previous], opId, at)
-  if (actor !== 'edit') {
-    for (const notes of ops) entries = mergeEntries(entries, notes, { locate, blocked: before?.blocked ?? [], stats })
+  // A plugin's (plugin-api.mjs writeEntry) is one change, as the player's is, but not the player's own words.
+  if (actor !== 'edit' && actor !== 'plugin') {
+    // 合并条目 comes as the whole book it made of this one (condensed).
+    if (actor === 'merge') entries = ops(entries)
+    else for (const notes of ops) entries = mergeEntries(entries, notes, { locate, blocked: before?.blocked ?? [], stats })
     entries = entries.map(e => {
       const prev = original.get(e.id)
       if (prev === e || (prev && prev.from === e.from && prev.to === e.to && sameContent(prev, e))) return prev
@@ -62,7 +65,7 @@ export function applyMemoryOps(before, ops, { actor, turns = 0, model, locate, h
         // to clear) may change who knows a fact or take it off mute.
         const story = raw?.story === undefined ? base?.story : raw.story
         if (story != null && (typeof story !== 'object' || Array.isArray(story))) throw httpError(400, msg`记忆条目格式无效`)
-        const e = cleanEntry({ ...raw, story, id: base?.id, from: base?.from, to: base?.to, pinned: base?.pinned ?? raw?.pinned, edited: true })
+        const e = cleanEntry({ ...raw, story, id: base?.id, from: base?.from ?? (actor === 'plugin' ? raw.from : undefined), to: base?.to ?? (actor === 'plugin' ? raw.to : undefined), pinned: base?.pinned ?? (actor === 'edit' ? raw?.pinned : undefined), edited: actor === 'edit' })
         if (!e) throw httpError(400, msg`记忆条目格式无效`)
         // A legacy id is already owned by this entry. Re-keying it here would
         // turn a correction into a silent delete + addition during sync.
@@ -70,7 +73,7 @@ export function applyMemoryOps(before, ops, { actor, turns = 0, model, locate, h
         if (base && sameContent(e, base) && !!base.pinned === !!e.pinned) return { snapshot: before, log: null }
         if (raw.title !== e.title || raw.text !== e.text || (Array.isArray(raw.keys) && raw.keys.some(k =>
           String(k).trim().length > 100 || (String(k).trim() && titleKey(k) !== titleKey(e.title) && !e.keys.includes(String(k).trim()))))) stats.shortened = true
-        const next = stamp({ ...e, source: 'edit', correction: opId }, base)
+        const next = stamp({ ...e, source: actor, correction: opId }, base)
         if (base) replace(next)
         else entries.push(next)
         break
@@ -80,11 +83,20 @@ export function applyMemoryOps(before, ops, { actor, turns = 0, model, locate, h
         if (!!prev.pinned === !!op.pinned) return { snapshot: before, log: null }
         replace(stamp({ ...prev, pinned: !!op.pinned }, prev))
         break
-      case 'delete':
-        if (!prev) throw conflict()
-        entries.splice(entries.indexOf(prev), 1)
-        blocked.set(prev.id, stamp({ id: prev.id, title: prev.title }, prev))
+      // One entry (`id`), or the ones the player ticked (`ids`): one change either way, undone in one go.
+      case 'delete': {
+        const ids = new Set(Array.isArray(op.ids) ? op.ids : [op.id])
+        if (!ids.size || [...ids].some(id => !original.has(id))) throw conflict()
+        entries = entries.filter(e => !ids.has(e.id))
+        // Taken out by a plugin: only gone (removed, below), the title may be noted again.
+        if (actor === 'edit') {
+          for (const id of ids) {
+            const gone = original.get(id)
+            blocked.set(id, stamp({ id, title: gone.title }, gone))
+          }
+        }
         break
+      }
       case 'allow':
         if (!blocked.has(op.id)) throw conflict()
         removed.set(op.id, stamp({ id: op.id }, blocked.get(op.id)))
@@ -142,11 +154,61 @@ export function applyMemoryOps(before, ops, { actor, turns = 0, model, locate, h
     ver, lastOp: opId, blocked: [...blocked.values()], ...stats,
     ...(removed.size ? { removed: [...removed.values()] } : {}),
   }
-  return { snapshot, log: memoryRecord(opId, at, actor, changes, ver) }
+  const log = memoryRecord(opId, at, actor, changes, ver)
+  if (log && plugin) log.plugin = String(plugin).slice(0, 80)
+  return { snapshot, log }
 }
 
 export function installLog(node, log) {
   if (log) node.memoryLog = trimLog([...(node.memoryLog ?? []), log])
+}
+
+/**
+ * What a 合并条目 made of `base` (→ `done`), carried over to the book as it is now: the story may have gone on and the
+ * player edited while the model read. An entry changed or gone meanwhile is left as it is now.
+ */
+export function condensed(base, done) {
+  const before = byId(base)
+  const after = byId(done)
+  return entries => {
+    const now = byId(entries)
+    const same = id => now.has(id) && isDeepStrictEqual(now.get(id), before.get(id))
+    if (entries.length === base.length && base.every(e => same(e.id))) return done
+    const book = entries.flatMap(e => (!same(e.id) ? [e] : after.has(e.id) ? [after.get(e.id)] : []))
+    const titles = new Set(book.map(e => titleKey(e.title)))
+    return [...book, ...done.filter(e => !before.has(e.id) && !titles.has(titleKey(e.title)))]
+  }
+}
+
+// A snapshot is the whole book, so a long story tidied every few turns would keep a hundred of them. The latest ones
+// stay, and of the older ones by 边玩边整理 one every so many turns. Going back between two of them, the book is the one
+// before and the next tidy reads the turns after it again. Never dropped: what the player changed, a compaction's, a
+// 合并条目's, and one another branch still goes by.
+const SNAPSHOTS_WHOLE = 5
+const SNAPSHOT_TURNS = 50
+export function thinSnapshots(chat, path) {
+  const children = new Map()
+  for (const node of Object.values(chat.nodes)) if (node.parent) children.set(node.parent, (children.get(node.parent) ?? 0) + 1)
+  let whole = 0
+  let next = null
+  let shared = false
+  let dropped = 0
+  for (let i = path.length - 1; i >= 0; i--) {
+    const node = path[i]
+    if ((children.get(node.id) ?? 0) > 1) shared = true
+    const book = node.memory ?? node.compaction?.memory
+    if (!book) continue
+    const plain = node.memory?.by === 'tidy' && !node.compaction?.memory && !node.memoryLog?.some(record => record.actor !== 'tidy')
+    if (plain && !shared && whole >= SNAPSHOTS_WHOLE && next !== null && next - (book.turns ?? 0) < SNAPSHOT_TURNS) {
+      delete node.memory
+      dropped++
+      continue
+    }
+    whole++
+    next = book.turns ?? 0
+    shared = false
+  }
+  return dropped
 }
 
 export function historyOf(path) {

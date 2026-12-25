@@ -229,6 +229,8 @@ export function cleanRulebook(value) {
     // 擒技 (plans/29): what kind of one each of the skills of the kind `hold` is; and adult content said to be off.
     ...(Object.keys(skillHolds).length ? { skillHolds } : {}),
     ...(book.adult === false ? { adult: false } : {}),
+    // Plugins may read this game and not act on it (plans/81).
+    ...(book.plugins === false ? { plugins: false } : {}),
     // 护体、劲路、压制技 (plans/38): said on or off (else on where the card has 擒技 or 护体), the card's own 护体, what
     // its skills strike as, and its 压制技. Each kept only when there is something.
     ...(typeof book.guard === 'boolean' ? { guard: book.guard } : {}),

@@ -3,6 +3,7 @@ import { cleanCgKeys, cleanCgWhen } from '../web/shared/vn.js'
 import { cleanImageIndex } from '../web/shared/card-images.js'
 import { cleanMotion } from './card-cgs.mjs'
 import { cleanCardMedia } from './media.mjs'
+import { validMouthBox } from '../web/shared/sprite-live.js'
 
 // Only the PNG assigns meanings. A changing server manifest supplies bytes, never
 // game rules, character metadata, markup or native filesystem paths.
@@ -48,6 +49,9 @@ export function nativeIndex(card, pack, migration) {
     const main = file('sprites')(item?.file)
     if (!main) return
     const live = table(Object.fromEntries(['depth','mask','blink','half'].map(k => [k,item.live?.[k]])),file('sprites'))
+    // 口型图 goes with where the mouth is, or not at all.
+    const mouth = validMouthBox(item.live?.mouthBox) && file('sprites')(item.live.mouth)
+    if (mouth) Object.assign(live, { mouth, mouthBox: [...item.live.mouthBox] })
     return { file: main, source: 'upload', ...(Object.keys(live).length ? { live } : {}) }
   }
   const variant = item => {
@@ -128,8 +132,13 @@ export function nativeViews(store, cache) {
     function pick(old, next) {
       if (!next || !remote.original('sprites',old.file,next.file)) return old
       const result = { ...old, ...next }
-      if (old.live) result.live = mergeFiles(old.live,next.live,(file, replacement) =>
-        replacement && remote.original('sprites',file,replacement) ? replacement : file)
+      if (old.live) {
+        result.live = mergeFiles(old.live,next.live,(file, replacement, part) =>
+          part !== 'mouthBox' && replacement && remote.original('sprites',file,replacement) ? replacement : file)
+        // The box is of the 口型图 that was taken, the player's or the card's.
+        const box = result.live.mouth === next.live?.mouth ? next.live?.mouthBox : old.live.mouthBox
+        if (box) result.live.mouthBox = box
+      }
       if (old.styles) result.styles = mergeFiles(old.styles,next.styles,pick)
       return result
     }

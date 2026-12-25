@@ -166,3 +166,48 @@ test('图库: the 敌人图鉴\'s pictures are their own kind; exported in their
   assert.equal(book.foes.山匪.file, undefined)
   assert.deepEqual(book.foes.山匪.moves, ['劈砍'])
 })
+
+test('图库: 换装间\'s pictures say whose, in which outfit and which face; each deleted alone, in its style or whole', async t => {
+  const root = await mkdtemp(path.join(tmpdir(), 'tavern-gallery-closet-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const store = createStore(root)
+  await store.init()
+  const card = normalizeCard({ name: '雨宿', description: '', first_mes: '你好' })
+  card.media = { roster: [{ id: 'lx', name: '林雪', kind: 'girl', looks: 'short hair', wardrobe: [{ id: 'sleep1', name: '睡衣', tags: 'pajamas' }] }] }
+  await store.saveCard(card)
+  const { readdir, writeFile } = await import('node:fs/promises')
+  await writeFile(path.join(root, 'cards', card.id, 'art-styles.json'), JSON.stringify({ var: '', styles: [{ id: 'ink', name: '水墨' }, { id: 'aurora', name: '极光' }] }))
+  const media = createMedia(store, {})
+  const scenes = createScenes(store, { media })
+  const gallery = createGallery(store, { scenes, media })
+  await scenes.setSprite(card.id, 'lx', dataUrl)
+  const { moodId } = await scenes.addMood(card.id, 'lx', { name: '坏笑', kind: 'face', image: dataUrl })
+  await scenes.addMood(card.id, 'lx', { name: '没画的', kind: 'pose' })
+  await scenes.setOutfit(card.id, 'lx', 'sleep1', dataUrl)
+  await scenes.setDressed(card.id, 'lx', 'sleep1', 'smile', dataUrl)
+  await scenes.setDressed(card.id, 'lx', 'sleep1', moodId, dataUrl)
+  await scenes.setDressed(card.id, 'lx', 'sleep1', moodId, dataUrl, 'aurora')
+
+  const list = async () => (await gallery.list()).items
+  const items = await list()
+  const said = item => [item.name, item.style, item.face]
+  assert.deepEqual(items.map(said).sort(), [
+    ['林雪', 'ink', 'neutral'], ['林雪·坏笑', 'ink', moodId], ['林雪·睡衣', 'ink', 'outfit:sleep1'],
+    ['林雪·睡衣·坏笑', 'aurora', `dressed:sleep1:${moodId}`], ['林雪·睡衣·坏笑', 'ink', `dressed:sleep1:${moodId}`], ['林雪·睡衣·微笑', 'ink', 'dressed:sleep1:smile'],
+  ].sort())
+  assert.ok(items.every(item => item.kind === 'sprite' && item.who === '林雪' && item.entryId === 'lx' && item.at))
+  const names = listZip(Buffer.concat((await gallery.exportZip(items.map(item => item.id))).parts)).map(entry => entry.name)
+  assert.equal(names.filter(name => name.startsWith('雨宿/立绘/林雪·睡衣·坏笑')).length, 2)
+
+  // In another style: just that one; the card's own with the rest of its styles.
+  const find = (name, style = 'ink') => items.find(item => item.name === name && item.style === style).id
+  assert.deepEqual(await gallery.remove([find('林雪·睡衣·坏笑', 'aurora')]), { removed: 1, missing: 0 })
+  assert.equal((await list()).length, 5)
+  assert.deepEqual(await gallery.remove([find('林雪·睡衣·坏笑'), find('林雪·坏笑')]), { removed: 2, missing: 0 })
+  assert.deepEqual((await list()).map(item => item.name).sort(), ['林雪', '林雪·睡衣', '林雪·睡衣·微笑'])
+  assert.equal((await readdir(path.join(root, 'cards', card.id, 'sprites'))).length, 3, 'their files gone with them')
+  // The mood itself stays, to be drawn again; the outfit deleted leaves its faces, as the 立绘 leaves its own.
+  assert.deepEqual((await scenes.sprites(card.id)).closet.moods.lx.map(mood => mood.name), ['坏笑', '没画的'])
+  await gallery.remove([find('林雪·睡衣')])
+  assert.deepEqual((await list()).map(item => item.name).sort(), ['林雪', '林雪·睡衣·微笑'])
+})

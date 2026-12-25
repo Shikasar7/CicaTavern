@@ -1,0 +1,463 @@
+{
+  "parts": [
+    {
+      "id": "start",
+      "picture": { "file": "docs/screenshots/hero.webp", "alt": "CicaTavern" },
+      "title": "先玩起来",
+      "en": {"title": "Get playing"},
+      "chapters": [
+        {
+          "id": "install",
+          "title": "安装和第一次打开",
+          "summary": "四个平台怎么装，系统拦截怎么办，怎么卸载",
+          "en": {"title": "Install and first launch", "summary": "Installing on each platform, what to do when the system blocks it, and uninstalling"},
+          "features": [
+            "install-windows", "install-smartscreen", "install-windows-console", "install-mac", "install-android", "desktop-shortcut",
+            "system-port", "uninstall", "code-signing", "app-guide"
+          ]
+        },
+        {
+          "id": "model",
+          "title": "接上模型",
+          "summary": "选哪一家，Key 怎么填，连不上怎么查",
+          "en": {"title": "Connect a model", "summary": "Which provider to choose, how to enter the key, and what to check when it cannot connect"},
+          "features": [
+            "provider-add", "provider-templates", "provider-api-key", "provider-model-list", "provider-model-pictures", "model-default", "model-thinking",
+            "provider-api-type", "provider-network", "provider-max-tokens", "provider-advanced", "provider-stream", "provider-cache-ttl",
+            "provider-export", "provider-import", "provider-deepseek", "provider-openrouter", "provider-anthropic", "provider-openai",
+            "provider-chatgpt-plan", "chatgpt-plan-switches", "chatgpt-plan-limits", "chatgpt-plan-sign-out",
+            "provider-gemini", "provider-gemini-agent-platform", "provider-kimi", "provider-zhipu", "provider-qwen", "provider-siliconflow",
+            "provider-volcengine", "provider-grok", "provider-ollama", "provider-relay", "provider-claude-subscription",
+            "prompt-cache-providers", "proxy-settings", "proxy-status", "proxy-scope", "proxy-android"
+          ]
+        },
+        {
+          "id": "first-story",
+          "title": "开始第一段故事",
+          "summary": "去哪找卡，怎么开局；不用卡也能直接聊",
+          "en": {"title": "Start your first story", "summary": "Where to find cards and how to begin; you can also chat without a card"},
+          "features": [
+            "first-steps", "chat-new", "chat-direct", "chat-file-tools", "chat-app-help", "chat-greeting-pick", "settings-search", "ui-language"
+          ]
+        },
+        {
+          "id": "from-sillytavern",
+          "title": "从 SillyTavern 搬过来",
+          "summary": "卡、预设、聊天记录怎么带过来，哪些能用、哪些不能",
+          "en": {"title": "Moving from SillyTavern", "summary": "How to bring your cards, presets and chats over, and what works here and what does not"},
+          "features": [
+            "card-import", "card-import-zip", "risu-cards", "chat-export-sillytavern", "chat-import-sillytavern",
+            "writing-persona-import-export", "preset-import", "regex-st-compat", "book-st-compat", "macros"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "daily",
+      "picture": { "file": "docs/screenshots/play-read.webp", "alt": "文字模式，正文下面是卡自带的状态栏" },
+      "title": "每天怎么玩",
+      "en": {"title": "Day to day"},
+      "chapters": [
+        {
+          "id": "chat",
+          "title": "读、写、重来",
+          "summary": "重新生成、改字、回滚、选项、隐藏楼层，找旧内容",
+          "en": {"title": "Read, write, retry", "summary": "Regenerating, editing, rolling back, choices, hiding turns and finding old passages"},
+          "features": [
+            "chat-picture-links", "chat-list-manage", "chat-send", "chat-background-generation", "chat-stop", "chat-regenerate", "chat-continue",
+            "auto-continue", "chat-reply-versions", "chat-edit-message", "chat-copy-message", "chat-edit-resend", "chat-rollback",
+            "chat-floor-state", "chat-delete-message", "chat-hide-round", "chat-commands", "hide-floors", "quick-replies", "chat-story-export",
+            "chat-story-import", "chat-text-export", "chat-choices", "chat-choices-rewrite", "chat-show-reasoning", "chat-history-search",
+            "chat-history-rail", "chat-recent-window", "chat-web-search", "chat-pictures", "chat-switch-model", "chat-thinking", "chat-message-buttons",
+            "chat-reply-marks"
+          ]
+        },
+        {
+          "id": "writing",
+          "title": "你的角色、文风和预设",
+          "summary": "怎么写自己，怎么换文风，改了为什么没生效",
+          "en": {"title": "Your persona, styles and presets", "summary": "Describing yourself, changing the writing style, and why a change has no effect yet"},
+          "features": [
+            "chat-quick-switches", "chat-switch-preset", "writing-persona", "writing-style", "writing-style-builtin",
+            "writing-style-import-export", "writing-card-picks", "writing-use-in-chat", "writing-language", "writing-reply-length",
+            "preset-window", "preset-edit", "preset-prefix-turn", "preset-post-mode", "preset-choice-names", "preset-quick", "preset-basic",
+            "preset-basic-edit", "preset-basic-options", "preset-basic-style", "preset-jailbreak", "preset-vn", "preset-apply", "preset-export",
+            "preset-thinking", "preset-for-card", "preset-snapshot", "preset-talk", "tool-prompts", "blockwords", "blockwords-more"
+          ]
+        },
+        {
+          "id": "memory",
+          "title": "聊得久也不乱",
+          "summary": "压缩上下文、长期记忆、缓存，每轮花了多少",
+          "en": {"title": "Keeping long stories in order", "summary": "Compacting the context, long-term memory, caching, and what each turn costs"},
+          "features": [
+            "chat-switch-model-compact", "context-compact", "context-meter", "context-compact-settings", "context-compact-failed",
+            "context-recap", "context-memory", "context-memory-book", "context-memory-tidy", "usage-dashboard", "usage-last-turn", "prefix-view",
+            "prefix-rebuild", "prefix-cache"
+          ]
+        },
+        {
+          "id": "steer",
+          "title": "让故事往你要的方向走",
+          "summary": "剧情向导、剧本、支线和分支",
+          "en": {"title": "Steer the story", "summary": "The story guide, scripts, side plots and branches"},
+          "features": [
+            "chat-plot", "chat-plot-sides", "chat-plot-stray", "chat-plot-judge", "chat-plot-fork-back", "chat-plot-map", "card-plots",
+            "card-plot-volumes", "card-plot-conditions", "card-plot-guide", "chat-story-guide", "chat-branch-here", "chat-fork"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "modes",
+      "picture": { "file": "docs/screenshots/play-watch.webp", "alt": "视觉小说模式" },
+      "title": "换个玩法",
+      "en": {"title": "Other ways to play"},
+      "chapters": [
+        {
+          "id": "visual-novel",
+          "title": "视觉小说",
+          "summary": "怎么进、怎么操作，存档、HUD 和 CG 回廊",
+          "en": {"title": "Visual novel", "summary": "Getting in and getting around, saves, the HUD and the CG gallery"},
+          "features": [
+            "vn-mode", "vn-controls", "vn-step-picture", "vn-page", "vn-box", "vn-look", "vn-speaker", "vn-dialogue-marks", "vn-choices",
+            "vn-effects", "vn-reply-panels", "vn-hud", "vn-saves", "vn-cg-gallery", "cg-zoom", "vn-card-cg", "hold-cg", "chat-card-cg",
+            "cg-motion", "fight-cg", "vn-quick-settings", "vn-read-aloud", "vn-preset-offer", "vn-phone"
+          ]
+        },
+        {
+          "id": "stage",
+          "title": "给视觉小说备好画面",
+          "summary": "立绘、表情和场景，一键备齐，让立绘动起来",
+          "en": {"title": "Pictures for the visual novel", "summary": "Sprites, expressions and scenes, preparing them all at once, and making sprites move"},
+          "features": [
+            "vn-sprites", "vn-sprite-size", "vn-sprite-height", "vn-outfit-sprites", "vn-live-sprites", "vn-live-make", "vn-live-eyes-upload",
+            "vn-library-stay", "vn-cutout", "vn-expressions", "vn-expression-pack", "vn-scenes", "vn-scene-library", "vn-own-background",
+            "vn-prepare-all", "vn-draw-places", "vn-make"
+          ]
+        },
+        {
+          "id": "battle",
+          "title": "游戏规则和战斗",
+          "summary": "什么时候该开；检定、战斗、成长和收服",
+          "en": {"title": "Game rules and battles", "summary": "When to turn them on; checks, battles, growth and taming"},
+          "features": [
+            "game-rules", "game-resonance", "game-battle", "game-party", "game-strength", "game-growth", "game-practice", "game-gear",
+            "game-bond", "game-pace", "game-perks", "game-beyond", "game-follow", "game-skill-adds", "game-skill-free", "game-start-persona",
+            "game-foe-adds", "game-skill-cutin", "game-big-perks", "game-growth-page", "game-gear-list", "game-milestones", "game-forms",
+            "game-packs", "game-command", "game-types", "game-tame", "game-spoils", "game-conditions", "game-holds", "game-guard", "game-plight",
+            "game-heroes", "game-sanity", "game-bag", "game-teach", "game-talent-items", "game-money", "game-sound", "game-spar"
+          ]
+        },
+        {
+          "id": "sim",
+          "title": "模拟经营",
+          "summary": "排班、打烊、招人、外出，一直到结局",
+          "en": {"title": "Venue simulation", "summary": "Shifts, closing time, hiring and trips, all the way to an ending"},
+          "features": [
+            "sim-gameplay", "sim-house", "sim-deeds", "sim-forge", "sim-beasts", "sim-ledger", "sim-events", "sim-upgrade", "sim-keeper",
+            "sim-sides", "sim-grade", "sim-shadow", "sim-swap", "sim-staff", "sim-person", "sim-recruit", "sim-confess", "sim-endings", "sim-calendar",
+            "sim-edit", "sim-party"
+          ]
+        },
+        {
+          "id": "group-novel",
+          "title": "群聊和读小说",
+          "summary": "聊天气泡和表情包；导入一本小说来读",
+          "en": {"title": "Group chat and reading novels", "summary": "Chat bubbles and stickers; importing a novel to read"},
+          "features": [
+            "group-chat-view", "novel-vn", "stickers", "sticker-drawing"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "media",
+      "picture": { "file": "docs/screenshots/art-styles.webp", "alt": "同一张脸的两种画风" },
+      "title": "画面和声音",
+      "en": {"title": "Pictures and sound"},
+      "chapters": [
+        {
+          "id": "pictures",
+          "title": "配图",
+          "summary": "画图方式怎么选，第一张图怎么画出来",
+          "en": {"title": "Pictures", "summary": "Choosing a way to draw and getting the first picture"},
+          "features": [
+            "media-settings", "card-media-shortcuts", "draw-reply", "reply-pick-picture", "draw-prompt-dialog", "draw-redraw", "draw-place",
+            "draw-count", "draw-keep-cg", "media-auto", "image-presets", "draw-methods", "draw-size", "draw-codex", "draw-phone", "draw-openai", "draw-moss",
+            "draw-gemini", "draw-novelai", "draw-comfyui-workflow", "draw-comfyui-purpose", "draw-comfyui-simple", "draw-comfyui-negative",
+            "draw-sdwebui", "draw-pick-once", "draw-history", "draw-prompt-source", "draw-helper-model", "draw-prompt-style",
+            "draw-prompt-detail", "draw-prompt-rules", "draw-card-style", "draw-style-library", "draw-style-presets", "gallery",
+            "draw-prompt-library"
+          ]
+        },
+        {
+          "id": "roster",
+          "title": "角色长什么样",
+          "summary": "角色名册、人设图、衣柜和画风",
+          "en": {"title": "What characters look like", "summary": "The character roster, reference pictures, wardrobe and art style"},
+          "features": [
+            "roster", "roster-card-self", "roster-looks", "roster-wardrobe", "wear-variable", "wear-change", "card-art-styles",
+            "roster-ref-picture", "roster-draft", "roster-from-chat"
+          ]
+        },
+        {
+          "id": "voice",
+          "title": "朗读和语音输入",
+          "summary": "先用免费的；再给每个人配一个音色",
+          "en": {"title": "Read aloud and voice input", "summary": "Start with the free options, then give each character a voice"},
+          "features": [
+            "tts-read", "tts-click-line", "tts-card-voices", "tts-default-voice", "tts-cast-voices", "tts-sources", "tts-browser",
+            "tts-provider", "tts-fish", "tts-minimax", "tts-moss", "tts-qwen", "tts-gemini", "tts-bridge", "stt-dictation", "stt-sources",
+            "stt-provider", "stt-browser", "stt-whisper", "stt-phone"
+          ]
+        },
+        {
+          "id": "looks",
+          "title": "外观和阅读",
+          "summary": "主题、字体、界面大小，手机全屏",
+          "en": {"title": "Appearance and reading", "summary": "Themes, fonts, interface size, and full screen on a phone"},
+          "features": [
+            "theme", "phone-topbar-fullscreen", "topbar-pill-order", "list-split", "panes-fold", "panes-resize", "theme-palette", "theme-glass",
+            "theme-custom-colors", "theme-packs", "theme-maker", "theme-agent", "theme-my-palettes", "theme-talk", "theme-font", "theme-reveal",
+            "wait-hints", "theme-read-width", "theme-ui-size", "theme-backdrop", "talk-edit", "reading-reply-top", "reading-follow"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "cards",
+      "picture": { "file": "docs/screenshots/workshop.webp", "alt": "创意工坊的浏览页（作者和数字是演示数据）" },
+      "title": "卡和世界书",
+      "en": {"title": "Cards and lorebooks"},
+      "chapters": [
+        {
+          "id": "cards",
+          "title": "管理角色卡",
+          "summary": "整理、更新、素材包、导出；状态栏、变量和卡脚本",
+          "en": {"title": "Managing cards", "summary": "Sorting, updating, asset packs and exporting; status bars, variables and card scripts"},
+          "features": [
+            "card-asset-pack", "card-update-version", "card-search", "card-menu", "card-pin", "card-favorite", "card-reorder", "card-groups",
+            "card-archive", "card-delete", "card-delete-chats", "card-export", "card-export-charx", "card-export-pack", "card-avatar",
+            "card-info-panel", "mvu-variables", "mvu-status-panel", "mvu-status-bar", "mvu-fill-variables", "mvu-turn-issues", "card-ui-frames",
+            "card-ui-chat-page", "card-ui-face-takeover", "card-ui-sheet", "card-scripts-switch", "card-ui-permissions", "card-ui-relay",
+            "card-ui-generate", "card-ejs-template", "card-helper-scripts", "card-script-hooks", "card-script-buttons", "card-script-fullscreen",
+            "preset-helper-scripts", "global-helper-scripts", "card-edit-prefix"
+          ]
+        },
+        {
+          "id": "books",
+          "title": "世界书和正则",
+          "summary": "条目怎么触发、怎么挂到卡上；正则改显示还是改发送",
+          "en": {"title": "Lorebooks and regex", "summary": "How entries trigger and attach to cards; regex for display or for what is sent"},
+          "features": [
+            "regex-window", "regex-edit", "regex-effect", "regex-sets", "regex-bulk", "regex-import-export", "regex-talk", "book-scan-depth",
+            "book-recursion", "book-reinject", "book-state-refresh", "book-state-present", "book-dynamic-strip", "book-manager", "book-import",
+            "book-constant-keyword", "book-variable-macros", "book-entry-edit", "book-mount", "book-global", "book-settings", "book-bulk",
+            "book-own", "book-export", "book-search", "book-novel", "book-talk"
+          ]
+        },
+        {
+          "id": "create",
+          "title": "创作一张卡",
+          "summary": "从一个想法到能玩，也能从小说做卡",
+          "en": {"title": "Create a card", "summary": "From an idea to something playable, or from a novel"},
+          "features": [
+            "forge-status-skin", "forge-learn", "forge-start", "forge-plot", "forge-options", "forge-advanced", "forge-bricks",
+            "forge-bricks-story", "forge-scale", "forge-ideas", "forge-novel", "forge-crossbook", "forge-references", "forge-discuss",
+            "forge-sketch", "forge-plan", "forge-plan-edit", "forge-plan-variants", "forge-look", "forge-status-bar", "forge-var-templates",
+            "forge-stages-events", "forge-player-name", "forge-player-gender", "forge-write", "forge-polish", "forge-values-preview",
+            "forge-avatar", "forge-save", "forge-export-st", "forge-model", "forge-drafts", "forge-front", "forge-vn"
+          ]
+        },
+        {
+          "id": "edit",
+          "title": "修改和检查角色卡",
+          "summary": "对话修改、状态栏外观、开场页、试玩体检",
+          "en": {"title": "Edit and check a card", "summary": "Editing by conversation, status bar looks, opening pages and test play"},
+          "features": [
+            "card-edit", "card-edit-talk", "card-edit-access", "card-edit-status-bar", "status-map-edit", "status-bar-skin",
+            "status-bar-look-library", "status-bar-skin-pictures", "status-bar-tryout", "card-cover", "card-cover-art", "status-bar-art",
+            "status-bar-layout", "status-bar-phone", "status-bar-effect", "card-check", "card-trial", "card-trial-player", "card-trial-values",
+            "card-check-whole", "card-trial-fix", "card-check-bricks", "card-brick-add", "card-interview", "card-edit-references",
+            "card-newcomer", "card-edit-avatar", "card-edit-export"
+          ]
+        },
+        {
+          "id": "workshop",
+          "title": "创意工坊、插件和 mod",
+          "summary": "安装、更新、退回和授权；发布自己的作品",
+          "en": {"title": "Workshop, plugins and mods", "summary": "Installing, updating, going back and permissions; publishing your own work"},
+          "features": [
+            "workshop-publish", "workshop-publish-update", "workshop-credits", "workshop-proposals", "workshop-update-withdraw",
+            "workshop-account", "workshop", "workshop-installed", "workshop-dots", "workshop-adult", "workshop-report", "workshop-third-party",
+            "workshop-counts", "workshop-comments", "workshop-follow", "workshop-levels", "workshop-polls", "workshop-mods", "workshop-make-mod",
+            "workshop-mod-file", "plugin-overlay", "plugins", "plugins-transport", "plugins-make"
+          ]
+        },
+        {
+          "id": "extensions",
+          "title": "扩展",
+          "summary": "能改应用本身的小程序：装之前看什么，怎么停、怎么退回，页面打不开怎么办",
+          "en": {"title": "Extensions", "summary": "Small programs that change the app itself: what to look at first, switching off, going back, and what to do when the page will not open"},
+          "features": ["extensions", "extensions-safe", "extensions-make"]
+        }
+      ]
+    },
+    {
+      "id": "devices",
+      "picture": { "file": "docs/screenshots/phones.webp", "alt": "手机上的文字模式和视觉小说" },
+      "title": "设备和数据",
+      "en": {"title": "Devices and data"},
+      "chapters": [
+        {
+          "id": "devices",
+          "title": "手机和电脑一起用",
+          "summary": "手机访问、多端同步、备份搬家，三种怎么选",
+          "en": {"title": "Phone and computer together", "summary": "Phone access, sync, or moving once with a backup: how to choose"},
+          "features": [
+            "lan-access", "lan-home-screen", "lan-tailscale", "lan-troubleshoot", "chat-multi-device-sync", "lan-sync", "phone-background",
+            "chat-package", "data-backup-move", "lan-sync-workshop", "lan-sync-conflicts"
+          ]
+        },
+        {
+          "id": "data",
+          "title": "更新、数据和隐私",
+          "summary": "数据在哪，怎么更新和退回，会连哪些地方",
+          "en": {"title": "Updates, data and privacy", "summary": "Where your data is, how to update and go back, and what the app connects to"},
+          "features": [
+            "data-location", "update-check", "content-updates", "update-mirror", "update-windows", "update-fixed-folder", "update-rollback",
+            "update-clean-old", "update-android", "update-mac", "update-manual", "privacy-network", "error-log", "changes-bin", "storage-usage", "perf-log",
+            "stop-server"
+          ]
+        },
+        {
+          "id": "trouble",
+          "title": "出了问题",
+          "summary": "发不出去、写一半断了、卡面不对、变慢，按现象排查",
+          "en": {"title": "When something goes wrong", "summary": "Cannot send, cut off halfway, broken card pages, slow: find it by what you see"},
+          "features": []
+        }
+      ]
+    }
+  ],
+  "pictures": {
+    "provider-add": { "file": "docs/guide/img/provider-templates.webp", "alt": "「新供应商」：在「从模板开始」里选一家，地址和模型就填好了" },
+    "provider-model-list": { "file": "docs/guide/img/provider-form.webp", "alt": "填好的供应商；「从接口获取模型列表」在模型框的右上角" },
+    "model-default": { "file": "docs/guide/img/default-model.webp", "alt": "设置里的「默认模型」" },
+    "provider-gemini-agent-platform": { "file": "docs/guide/img/vertex.webp", "alt": "Gemini Agent Platform 的模板，和两种接口类型" },
+    "proxy-settings": { "file": "docs/guide/img/network.webp", "alt": "设置里的「网络代理」" },
+    "chat-direct": { "file": "docs/guide/img/direct.webp", "alt": "直连对话：不用角色卡，直接和模型聊" },
+    "chat-file-tools": { "file": "docs/guide/img/files.webp", "alt": "文件工具：改之前先看改动，同意了才写" },
+    "chat-app-help": { "file": "web/whatsnew/2.6.0-help.webp", "alt": "在直连对话里问 CicaTavern 怎么用" },
+    "settings-search": { "file": "docs/guide/img/settings-search.webp", "alt": "在设置里搜「代理」，点结果直接过去" },
+    "card-import": { "file": "docs/guide/img/first-open.webp", "alt": "第一次打开：左栏上面是「创意工坊」和「导入角色卡、世界书或预设」" },
+    "chat-continue": { "file": "web/whatsnew/2.5.0-continue.webp", "alt": "写到上限被截断后，点「继续生成」接着写" },
+    "auto-continue": { "file": "docs/guide/img/wait.webp", "alt": "写到输出上限时自动接着写" },
+    "chat-choices": { "file": "docs/guide/img/chat-reply.webp", "alt": "一条回复和下面的行动选项" },
+    "chat-message-buttons": { "file": "docs/guide/img/reply-buttons.webp", "alt": "回复下面的按钮和「⋯」菜单，右边是手机上的样子" },
+    "writing-persona": { "file": "docs/guide/img/persona.webp", "alt": "「你的角色」窗口" },
+    "writing-style-builtin": { "file": "web/whatsnew/2.4.0-styles.webp", "alt": "选文风时看说明和示例" },
+    "preset-post-mode": { "file": "docs/guide/img/preset-post.webp", "alt": "聊天记录之后的条目有三种发法" },
+    "preset-basic": { "file": "docs/guide/img/presets.webp", "alt": "预设窗口里的基础预设" },
+    "preset-basic-edit": { "file": "web/whatsnew/2.5.0-preset.webp", "alt": "基础预设的条目能改、能关、能加" },
+    "preset-snapshot": { "file": "docs/guide/img/preset-snapshot.webp", "alt": "预设快照，能给卡单独指定" },
+    "context-memory": { "file": "web/whatsnew/2.3.0-memory.webp", "alt": "长期记忆：提到旧事时想起记忆簿里的条目" },
+    "context-memory-book": { "file": "web/whatsnew/3.2.1-memory.webp", "alt": "记忆簿和条目的剧情标注" },
+    "prefix-cache": { "file": "docs/guide/img/cache.webp", "alt": "前缀固定、每轮只追加，长对话每轮都能命中缓存" },
+    "chat-plot": { "file": "docs/guide/img/plot.webp", "alt": "输入框上方的剧本条" },
+    "chat-plot-judge": { "file": "docs/guide/img/plot-judge.webp", "alt": "剧本条展开后的推进按钮和剧本设置" },
+    "chat-plot-map": { "file": "docs/guide/img/plot-map.webp", "alt": "路线图：主线、岔路、支线和结局" },
+    "card-plots": { "file": "docs/guide/img/plot-write.webp", "alt": "剧本编辑器" },
+    "chat-story-guide": { "file": "docs/guide/img/story-guide.webp", "alt": "剧情向导：和助手商量故事怎么走" },
+    "vn-mode": { "file": "docs/guide/img/play-watch.webp", "alt": "视觉小说模式：三位角色同时在台上" },
+    "vn-step-picture": { "file": "web/whatsnew/2.8.0-vn.webp", "alt": "念到画的那一句时，配图占满画面" },
+    "vn-page": { "file": "docs/guide/img/vn-page.webp", "alt": "看这一轮的全文、调整对话框和 HUD 翻页" },
+    "vn-look": { "file": "web/whatsnew/2.4.0-look.webp", "alt": "四种界面主题；3.2.0 起还有「琉璃」" },
+    "vn-choices": { "file": "docs/guide/img/vn-choices.webp", "alt": "轮到你时，选项列在画面右边" },
+    "vn-hud": { "file": "docs/guide/img/vn-hud.webp", "alt": "画面左上角的 HUD" },
+    "vn-saves": { "file": "web/whatsnew/1.8.5-saves.webp", "alt": "存档位、快速存档和自动存档" },
+    "vn-card-cg": { "file": "web/whatsnew/2.6.2-bundle.webp", "alt": "卡自带的 CG，也能跟着整合包导入" },
+    "hold-cg": { "file": "docs/guide/img/hold.webp", "alt": "缠斗时卡的 CG 在后面，边上是 QTE" },
+    "chat-card-cg": { "file": "docs/guide/img/card-cg.webp", "alt": "普通对话写到那一幕时，下面出这组 CG" },
+    "fight-cg": { "file": "docs/guide/img/fight-cg.webp", "alt": "打赢后放对方的战败立绘" },
+    "vn-phone": { "file": "docs/guide/img/phones.webp", "alt": "手机上的文字模式和视觉小说" },
+    "vn-sprites": { "file": "web/whatsnew/2.0.5-sprites.webp", "alt": "立绘按竖幅、白底画好，直接站进画面" },
+    "vn-sprite-size": { "file": "docs/guide/img/live.webp", "alt": "拖着看立绘的大小和高低；左边是立绘微动" },
+    "vn-live-sprites": { "file": "docs/guide/img/live-parts.webp", "alt": "立绘微动的每一样都能单独开关、调强弱" },
+    "vn-scene-library": { "file": "web/whatsnew/2.6.2-pictures.webp", "alt": "「场景」和「立绘」窗口能多选，成批重画或删除" },
+    "vn-draw-places": { "file": "docs/guide/img/draw-places.webp", "alt": "一键画地点：先列出来，勾了才画" },
+    "game-rules": { "file": "web/whatsnew/2.4.0-dice.webp", "alt": "掷骰检定和游戏菜单（图里还叫「行囊」）" },
+    "game-resonance": { "file": "web/whatsnew/3.2.2-battle.webp", "alt": "契约共鸣：魔宠的绝招由你决定什么时候放" },
+    "game-battle": { "file": "docs/guide/img/play-fight.webp", "alt": "三对三的回合制战斗，撞色界面" },
+    "game-party": { "file": "web/whatsnew/2.4.2-party.webp", "alt": "队伍战斗：同伴一起上场" },
+    "game-growth": { "file": "web/whatsnew/2.6.0-growth.webp", "alt": "成长：形态进化和三选一的天赋" },
+    "game-bond": { "file": "docs/guide/img/raise.webp", "alt": "随身册：同伴的详情、寄养和图鉴" },
+    "game-skill-cutin": { "file": "web/whatsnew/2.6.2-cutin.webp", "alt": "技能特写在四种界面里的样子" },
+    "game-forms": { "file": "docs/guide/img/tame.webp", "alt": "进化时列出属性和战力的变化" },
+    "game-packs": { "file": "docs/guide/img/genres.webp", "alt": "同一套规则，四种题材" },
+    "game-types": { "file": "web/whatsnew/2.6.0-battle.webp", "alt": "类型克制和技能的附加效果" },
+    "game-tame": { "file": "web/whatsnew/2.6.1-vnbattle.webp", "alt": "战斗里的信息牌和收服卡片" },
+    "game-holds": { "file": "docs/guide/img/play-qte.webp", "alt": "战斗里的一次 QTE，古风界面" },
+    "game-guard": { "file": "web/whatsnew/3.1.0-guard.webp", "alt": "护体打空就破防，这时可以压制" },
+    "game-heroes": { "file": "docs/guide/img/heroes.webp", "alt": "几位主角各有一份面板；右边是秘籍和两种钱" },
+    "game-spar": { "file": "docs/guide/img/spar.webp", "alt": "切磋和试招：打完不留伤" },
+    "sim-gameplay": { "file": "web/whatsnew/3.2.0-sim.webp", "alt": "模拟经营：盘面、打烊结算和人物档案" },
+    "sim-person": { "file": "docs/guide/img/sim.webp", "alt": "电脑上翻开伙计的一页，手机上是后院" },
+    "group-chat-view": { "file": "docs/guide/img/group.webp", "alt": "群聊显示：每个人的话带头像" },
+    "novel-vn": { "file": "docs/guide/img/novel-vn.webp", "alt": "把小说读成视觉小说" },
+    "stickers": { "file": "docs/guide/img/stickers.webp", "alt": "表情包，角色会在群聊里发" },
+    "media-settings": { "file": "docs/guide/img/media.webp", "alt": "「配图与朗读」窗口" },
+    "draw-count": { "file": "docs/guide/img/pics.webp", "alt": "一条回复画几张，各在画的那一句下面" },
+    "image-presets": { "file": "docs/guide/img/image-presets.webp", "alt": "生图方案连 ComfyUI 工作流一起记" },
+    "draw-methods": { "file": "docs/guide/img/draw-methods.webp", "alt": "「画图方式」：选一种，再选供应商和模型" },
+    "draw-comfyui-simple": { "file": "web/whatsnew/2.0.6-comfy.webp", "alt": "ComfyUI 简单模式：选个模型就能画" },
+    "draw-history": { "file": "web/whatsnew/2.4.3-history.webp", "alt": "换掉的旧图排在下面，点一张换回来" },
+    "draw-card-style": { "file": "web/whatsnew/2.2.0-cards.webp", "alt": "给这张卡单独设画风、写法和额外要求" },
+    "roster-wardrobe": { "file": "docs/guide/img/wardrobe.webp", "alt": "换装间：点一套衣服先看，满意了再穿上" },
+    "card-art-styles": { "file": "docs/guide/img/art-styles.webp", "alt": "同一张卡的两种画风，随时换着看" },
+    "tts-sources": { "file": "docs/guide/img/tts-sources.webp", "alt": "「朗读来源」：云端服务、浏览器和本机" },
+    "theme": { "file": "docs/guide/img/theme.webp", "alt": "「主题」窗口：配色、字体和字号" },
+    "phone-topbar-fullscreen": { "file": "docs/guide/img/topbar.webp", "alt": "手机顶栏两行、全屏，和点箭头拉下来" },
+    "theme-glass": { "file": "web/whatsnew/3.2.0-glass.webp", "alt": "琉璃主题的深色、浅色和视觉小说" },
+    "theme-maker": { "file": "web/whatsnew/3.2.0-themes.webp", "alt": "自己做一套主题" },
+    "theme-reveal": { "file": "web/whatsnew/2.4.2-words.webp", "alt": "右边是「出字效果」，选了就能看" },
+    "card-asset-pack": { "file": "web/whatsnew/3.2.2-assets.webp", "alt": "下载素材前先看大小和来源，能暂停" },
+    "card-menu": { "file": "docs/guide/img/card-menu.webp", "alt": "角色卡的「⋯」菜单" },
+    "mvu-turn-issues": { "file": "docs/guide/img/vars.webp", "alt": "变量没更新上时，回复下面有「修好」" },
+    "card-helper-scripts": { "file": "web/whatsnew/2.4.3-scripts.webp", "alt": "卡自带脚本的按钮和小窗" },
+    "preset-helper-scripts": { "file": "web/whatsnew/2.6.1-presetscripts.webp", "alt": "预设自带的脚本和它的面板" },
+    "global-helper-scripts": { "file": "docs/guide/img/scripts.webp", "alt": "全局脚本，和每个脚本的权限" },
+    "regex-window": { "file": "docs/guide/img/regex.webp", "alt": "「正则」窗口：左边是全局、预设、卡自带的和正则集" },
+    "book-manager": { "file": "docs/guide/img/books.webp", "alt": "「世界书」窗口，展开了一个常驻条目" },
+    "book-talk": { "file": "docs/guide/img/talk-edit.webp", "alt": "用对话改世界书，改动先给你看" },
+    "forge-start": { "file": "docs/guide/img/forge-start.webp", "alt": "创作角色卡：可以从资料开始" },
+    "forge-bricks": { "file": "web/whatsnew/2.4.0-forge.webp", "alt": "高级选项里的玩法积木" },
+    "forge-novel": { "file": "docs/guide/img/forge-novel.webp", "alt": "从小说开始：整本读完，写一份梗概" },
+    "forge-discuss": { "file": "docs/guide/img/forge-talk.webp", "alt": "聊想法：每个选项附一句试读" },
+    "forge-plan-edit": { "file": "web/whatsnew/2.5.0-forge.webp", "alt": "方案页能直接加、改、删" },
+    "forge-polish": { "file": "docs/guide/img/forge-polish.webp", "alt": "打磨：改文字、画头像" },
+    "forge-front": { "file": "web/whatsnew/2.5.0-front.webp", "alt": "门面：开场页和带立绘的状态栏" },
+    "card-edit": { "file": "docs/guide/img/card-edit.webp", "alt": "左边直接改，右边用对话改" },
+    "card-edit-access": { "file": "docs/guide/img/edit-access.webp", "alt": "决定向导能看、能改哪些部分" },
+    "card-edit-status-bar": { "file": "web/whatsnew/2.4.3-status.webp", "alt": "调整状态栏样式，或者说一句让它改" },
+    "status-bar-skin": { "file": "docs/guide/img/bar-picker.webp", "alt": "选状态栏样式先看大图" },
+    "status-bar-look-library": { "file": "docs/guide/img/bar-themes.webp", "alt": "内置的状态栏主题" },
+    "status-bar-art": { "file": "web/whatsnew/2.6.1-statusart.webp", "alt": "状态栏上的头像和地图" },
+    "status-bar-layout": { "file": "web/whatsnew/2.6.0-layout.webp", "alt": "状态栏和开场页的几种版式" },
+    "card-check": { "file": "web/whatsnew/2.4.0-check.webp", "alt": "检查这张卡：会出错的地方列在最上面" },
+    "card-trial": { "file": "web/whatsnew/2.4.0-trial.webp", "alt": "试玩体检的结果" },
+    "workshop-publish": { "file": "docs/guide/img/publish.webp", "alt": "五步发布自己的作品" },
+    "workshop": { "file": "docs/guide/img/workshop.webp", "alt": "创意工坊的列表和一个条目的详情" },
+    "workshop-installed": { "file": "web/whatsnew/3.2.1-downloads.webp", "alt": "下载列表：排队、下载中和已完成" },
+    "workshop-levels": { "file": "docs/guide/img/badges.webp", "alt": "徽章和通知" },
+    "plugin-overlay": { "file": "web/whatsnew/3.2.1-orbit.webp", "alt": "悬浮窗插件「对话轮盘」和它的授权" },
+    "plugins": { "file": "docs/guide/img/plugins.webp", "alt": "插件列表，和插件的面板、设置页" },
+    "lan-access": { "file": "docs/guide/img/access.webp", "alt": "设置里的「手机访问」：把同一 WiFi 的链接发到手机上打开（地址是示例）" },
+    "lan-sync": { "file": "docs/guide/img/sync.webp", "alt": "多端同步：输一次配对码，选同步什么" },
+    "data-backup-move": { "file": "web/whatsnew/2.6.2-backup.webp", "alt": "导出备份时选要带的，导入前先看里面有什么" },
+    "content-updates": { "file": "web/whatsnew/3.2.2-fixes.webp", "alt": "设置 → 更多 → 更新里的小修复" },
+    "privacy-network": { "file": "docs/guide/img/privacy.webp", "alt": "「隐私与网络」写着会连哪些地方" },
+    "storage-usage": { "file": "docs/guide/img/storage.webp", "alt": "使用空间：每张卡、每段对话占多少" }
+  }
+}

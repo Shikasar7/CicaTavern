@@ -30,8 +30,8 @@ async function tavern(t, edition, feed) {
     app.network.stop()
     server.closeAllConnections?.()
     server.close()
-    await rm(dataRoot, { recursive: true, force: true })
-    await rm(root, { recursive: true, force: true })
+    await rm(dataRoot, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
+    await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
   })
   const base = `http://127.0.0.1:${server.address().port}`
   const page = async () => (await fetch(`${base}/`)).text()

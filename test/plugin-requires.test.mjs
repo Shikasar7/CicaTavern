@@ -13,6 +13,7 @@ import { newKeyPair } from '../server/workshop/format.mjs'
 import { appFeatures, checkRequires } from '../server/workshop/format.mjs'
 import { buildSource, surveyPlugin } from '../scripts/workshop-source.mjs'
 import { ABILITY_TABLE } from '../web/shared/abilities.js'
+import { EXTEND_SINCE } from '../web/shared/plugin-api.js'
 
 const script = (name, content) => ({ type: 'script', enabled: true, name, id: name, content, info: '', button: { enabled: true, buttons: [] }, data: {} })
 const plain = "eventOn(tavern_events.MESSAGE_RECEIVED, () => { toastr.info('晴') })"
@@ -33,7 +34,8 @@ test('memory bridge: both version and capability required; an old host retains t
   const before = await fresh.importJson(old, '')
   await fresh.setOn(before.id, true)
   const upgraded = await fresh.importJson(modern, '', { replace: before.id })
-  assert.equal(upgraded.turnedOff, true)
+  assert.equal(upgraded.on, true)
+  assert.deepEqual(upgraded.added, ['messages', 'transport'])
   await fresh.undo(before.id, upgraded.backup)
   assert.deepEqual((await fresh.exportOf(before.id)).scripts, original.scripts)
   const bytes = Buffer.from(JSON.stringify({ ...modern, requires: { app:'3.2.0' } }))
@@ -49,6 +51,14 @@ test('memory bridge: both version and capability required; an old host retains t
   assert.ok(blocked('3.2.1', appFeatures()).some(row=>row.code === 'app'))
   assert.ok(blocked('3.2.2', missing).some(row=>row.code === 'unknown-feature'))
   assert.deepEqual(blocked('3.2.2', appFeatures()), [])
+})
+
+test('CicaTavern.commands needs the app that has it; SillyTavern\'s own way of registering does not', () => {
+  const needs = code => pluginNeedsApp(cleanPluginFile(pluginFile({}, [script('令', code)])))
+  assert.deepEqual(needs("CicaTavern.commands.register({ name: 'x', run() {} })"), { app: EXTEND_SINCE, file: '', abilities: { version: EXTEND_SINCE, codes: ['commands'] } })
+  assert.equal(needs("SillyTavern.registerSlashCommand('x', () => '')").app, '')
+  assert.equal(needs("SillyTavern.SlashCommandParser.addCommandObject(SillyTavern.SlashCommand.fromProps({ name: 'x', callback() {} })); console.log(CicaTavern.apiVersion)").app, '')
+  assert.equal(needs("CicaTavern.plugins.list(); CicaTavern.commands.list()").app, newestVersion(['4.0.0', EXTEND_SINCE]))
 })
 
 const TRANSPORT_SINCE = ABILITY_TABLE.find(row => row.code === 'transport').since

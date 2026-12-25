@@ -1,6 +1,8 @@
 // Looking back through a long chat: a round label on each of your messages,
 // a scrub rail beside the transcript, a "where am I" pill, and a panel to
 // search past rounds or jump straight to one by number.
+import { wordsOrPictures } from '/chat-pictures.js'
+import { historyList } from '/history-list.js'
 import { t } from '/i18n.js'
 import { pageZoom } from '/theme.js'
 
@@ -14,71 +16,8 @@ const RECENT = 10 // rounds spread out at a time
 const LEAD = 0.5 // of them above the top of the view, the rest below
 const REFLOW_MS = 400
 
-// Only the currently open chat needs anchors. Keep them by message id rather
-// than index: inserting a message cannot put a reply in a different round.
-// A distant jump adds a small reading range before the live tail, never
-// replacing the latest card, streaming reply or its controls.
-const RECENT_ROUNDS = 40
-export const MORE_ROUNDS = 20
-export function transcriptWindow() {
-  let saved
-  const reset = () => { saved = null }
-  function remember(chat, from, gap, tail) {
-    saved = { id: chat.id, first: chat.path[from]?.id, gap: chat.path[gap]?.id, tail: chat.path[tail]?.id }
-  }
-  function range(chat) {
-    const path = chat.path
-    const locate = id => id ? path.findIndex(node => node.id === id) : -1
-    let from = saved?.id === chat.id ? locate(saved.first) : -1
-    let gap = locate(saved?.gap)
-    let tail = locate(saved?.tail)
-    if (from < 0 || (saved?.gap && !(from < gap && gap < tail))) {
-      const starts = roundStarts(path)
-      from = starts.length > RECENT_ROUNDS + MORE_ROUNDS / 2 ? starts[starts.length - RECENT_ROUNDS] : 0
-      gap = tail = -1
-      remember(chat, from)
-    }
-    return { from, gap, tail, omitted: i => i < from || (i >= gap && i < tail) }
-  }
-  function reveal(chat, nodeId) {
-    const index = chat.path.findIndex(node => node.id === nodeId)
-    const current = range(chat)
-    if (index < 0 || !current.omitted(index)) return false
-    const starts = roundStarts(chat.path)
-    const before = starts.filter(at => at <= index).length
-    const start = Math.max(0, before - 3)
-    const from = start ? starts[start] : 0
-    const live = current.tail < 0 ? current.from : current.tail
-    const distance = starts.filter(at => at < live).length - start
-    if (distance > MORE_ROUNDS * 3) remember(chat, from, starts[start + MORE_ROUNDS], live)
-    else remember(chat, from)
-    return true
-  }
-  function expand(chat, where) {
-    const { from, gap, tail } = range(chat)
-    if (where === 'all') return remember(chat, 0)
-    const starts = roundStarts(chat.path)
-    if (where === 'earlier') {
-      const older = starts.filter(at => at < from)
-      remember(chat, older.length <= MORE_ROUNDS * 1.5 ? 0 : older[older.length - MORE_ROUNDS], gap, tail)
-    } else if (gap >= 0) {
-      const middle = starts.filter(at => at >= gap && at < tail)
-      if (middle.length <= MORE_ROUNDS * 1.5) remember(chat, from)
-      else if (where === 'next') remember(chat, from, middle[MORE_ROUNDS], tail)
-      else remember(chat, from, gap, middle[middle.length - MORE_ROUNDS])
-    }
-  }
-  return { range, reveal, expand, reset }
-}
-
-export function roundStarts(path) {
-  const starts = []
-  path.forEach((node, index) => { if (node.role === 'user' && node.id !== 'pending-user') starts.push(index) })
-  return starts
-}
-
-/** A reveal draws the round requested; the search index includes unloaded ranges. */
-export function initHistory({ el, getChat, settleScroll, unfold = () => {}, reveal = () => false, latest }) {
+// reveal draws the round requested; latest returns to the live tail.
+export function initHistory({ el, getChat, settleScroll, unfold = () => {}, reveal = () => false, latest = () => false }) {
   const box = $('transcript')
   const rail = $('rail')
   const track = rail.querySelector('.rail-track')
@@ -91,6 +30,7 @@ export function initHistory({ el, getChat, settleScroll, unfold = () => {}, reve
   const panel = $('history')
   const query = $('history-query')
   const list = $('history-list')
+  const results = historyList(list)
   const pages = $('history-pages')
   const count = $('history-count')
   const finePointer = matchMedia('(hover: hover) and (pointer: fine)')
@@ -127,15 +67,23 @@ export function initHistory({ el, getChat, settleScroll, unfold = () => {}, reve
   // for (thinking, the variables' update) left out. Read from the page instead, a long chat's every message was walked
   // at each drawing, and the rounds not drawn had nothing to search.
   const UNREAD = /<(think|thinking|reasoning|UpdateVariable|StatusPlaceHolderImpl)\b[^>]*>[\s\S]*?<\/\1\s*>/gi
-  const said = { chatId: null, texts: new Map() } // node id → { raw, text }
-  const textOf = (chatId, node) => {
-    if (said.chatId !== chatId) Object.assign(said, { chatId, texts: new Map() })
-    const raw = String(node.text ?? '')
-    const known = said.texts.get(node.id)
-    if (known?.raw === raw) return known.text
-    const text = flat(raw.replace(UNREAD, ' ').replace(/<[^>]*>/g, ' '))
-    said.texts.set(node.id, { raw, text })
-    return text
+  // Counting/positioning rounds doesn't require stripping markup from
+  // thousands of unseen messages. Normalize only for search, a row or a peek.
+  // A record contains text only: a hidden history panel cannot pin the state.
+  const said = new WeakMap()
+  function wordsOf(node) {
+    const raw = String((node.role === 'user' ? wordsOrPictures(node) : node.text) ?? '')
+    let words = said.get(node)
+    if (words?.raw !== raw) {
+      words = { raw, text: null }
+      said.set(node, words)
+    }
+    return words
+  }
+  function textOf(words) {
+    if (!words) return ''
+    if (words.text === null) words.text = flat(words.raw.replace(UNREAD, ' ').replace(/<[^>]*>/g, ' '))
+    return words.text
   }
 
   /** Round 0 is the opening; round n starts with your n-th message and holds the reply to it. */
@@ -144,17 +92,17 @@ export function initHistory({ el, getChat, settleScroll, unfold = () => {}, reve
     const rounds = []
     for (const [index, node] of (chat?.path ?? []).entries()) {
       const article = articles.get(node.id)
-      // Keep unloaded rounds in search, but not a reply temporarily hidden by
-      // regeneration or the empty opening of a direct chat.
-      if (!article && (!omitted(index) || (!node.text && node.role !== 'user'))) continue
+      // An offscreen player action can have no text. It still starts a round.
+      // The direct chat's empty greeting and temporarily replaced floors do not.
+      if (!article && (!omitted(index) || (node.role !== 'user' && !node.text))) continue
       const nodes = article ? [article] : []
       if (node.role === 'user') {
-        rounds.push({ n: 0, input: textOf(chat.id, node), reply: '', nodes, ids: [node.id], top: 0 })
+        rounds.push({ n: 0, input: wordsOf(node), reply: null, nodes, ids: [node.id], top: 0 })
       } else if (!rounds.length) {
-        rounds.push({ n: 0, input: '', reply: textOf(chat.id, node), nodes, ids: [node.id], top: 0, opening: node.compaction ? t`前情` : t`开场` })
+        rounds.push({ n: 0, input: null, reply: wordsOf(node), nodes, ids: [node.id], top: 0, opening: node.compaction ? t`前情` : t`开场` })
       } else {
         const round = rounds.at(-1)
-        round.reply = round.reply || textOf(chat.id, node)
+        if (!textOf(round.reply)) round.reply = wordsOf(node)
         round.nodes.push(...nodes)
         round.ids.push(node.id)
       }
@@ -395,8 +343,7 @@ export function initHistory({ el, getChat, settleScroll, unfold = () => {}, reve
     remeasure = setTimeout(() => {
       measuredAt = performance.now()
       layoutRail()
-      // Messages above a distant jump now have their real heights. There
-      // need not be another scroll event to update the reading indicator.
+      // The browser may finish laying out a long jump without another scroll event.
       state.current = readingRound()?.n ?? 0
       paintWhere()
     }, REMEASURE_MS)
@@ -453,7 +400,11 @@ export function initHistory({ el, getChat, settleScroll, unfold = () => {}, reve
       if (!round?.nodes.length) return
     }
     // Behind the bar of hidden rounds: opened first.
-    if (round.nodes[0].classList.contains('fold-away')) unfold(round.nodes[0])
+    if (round.nodes[0].classList.contains('fold-away')) {
+      unfold(round.nodes[0])
+      round = roundAt(n)
+      if (!round?.nodes.length) return
+    }
     measure()
     const target = Math.max(0, round.top - 12)
     const far = Math.abs(target - box.scrollTop) > box.clientHeight * LONG_JUMP
@@ -535,7 +486,7 @@ export function initHistory({ el, getChat, settleScroll, unfold = () => {}, reve
     bubble.hidden = false
     bubble.style.top = `${Math.min(Math.max((y - rect.top) / pageZoom(), 18), rect.height / pageZoom() - 18)}px`
     bubble.querySelector('b').textContent = label(round)
-    bubble.querySelector('span').textContent = round.n === 0 ? round.reply.slice(0, 80) : round.input.slice(0, 120)
+    bubble.querySelector('span').textContent = round.n === 0 ? textOf(round.reply).slice(0, 80) : textOf(round.input).slice(0, 120)
     const [image] = imagesOf(round)
     const picture = bubble.querySelector('img')
     picture.hidden = !image
@@ -637,6 +588,12 @@ export function initHistory({ el, getChat, settleScroll, unfold = () => {}, reve
   function close({ restoreFocus = false } = {}) {
     if (!isOpen()) return
     panel.hidden = true
+    // Neither the results nor the old rounds' articles should outlive the panel.
+    results.reset()
+    pages.replaceChildren()
+    state.shown = []
+    state.active = -1
+    query.removeAttribute('aria-activedescendant')
     $('history-open').setAttribute('aria-expanded', 'false')
     for (const tick of ticks.querySelectorAll('.hit')) tick.classList.remove('hit')
     paintWhere()
@@ -650,7 +607,7 @@ export function initHistory({ el, getChat, settleScroll, unfold = () => {}, reve
   }
 
   function matches(round, terms) {
-    const hay = (state.scope === 'input' ? round.input : `${round.input}\n${round.reply}`).toLowerCase()
+    const hay = (state.scope === 'input' ? textOf(round.input) : `${textOf(round.input)}\n${textOf(round.reply)}`).toLowerCase()
     return terms.every(term => hay.includes(term))
   }
 
@@ -701,34 +658,36 @@ export function initHistory({ el, getChat, settleScroll, unfold = () => {}, reve
     const hitSet = new Set(hits.map(r => r.n))
     for (const tick of ticks.children) tick.classList.toggle('hit', terms.length > 0 && hitSet.has(Number(tick.dataset.n)))
 
-    list.replaceChildren(
-      ...rows.map((row, index) => {
-        const { round } = row
-        const showInput = round.n !== 0
-        const replyHit = terms.length && !terms.every(term => round.input.toLowerCase().includes(term))
-        const images = imagesOf(round)
-        return el('li', {
-          class: `hrow${round.n === state.current ? ' here' : ''}${row.jump ? ' jump' : ''}${images.length ? ' has-thumb' : ''}`,
-          role: 'option',
-          id: `hrow-${index}`,
-          'data-index': index,
-          'aria-selected': 'false',
-        }, [
-          el('span', { class: `hrow-n${round.n === 0 ? ' word' : ''}`, text: round.n === 0 ? round.opening : String(round.n) }),
-          el('div', { class: 'hrow-text' }, [
-            row.jump ? el('p', { class: 'hrow-kicker', text: t`跳到第 ${round.n} 轮` }) : null,
-            showInput ? el('p', { class: 'hrow-in' }, marked(round.input || t`（空）`, terms)) : null,
-            el('p', { class: `hrow-out${replyHit || !showInput ? ' open' : ''}` }, marked(round.reply || t`（还没有回复）`, state.scope === 'all' ? terms : [], { around: replyHit ? 18 : 0 })),
-          ]),
-          images.length
-            ? el('span', { class: 'hrow-thumb', title: images.length > 1 ? t`这一轮配了 ${images.length} 张图` : t`这一轮配的图` }, [
-                el('img', { src: images[0].getAttribute('src'), alt: '', loading: 'lazy', decoding: 'async' }),
-                images.length > 1 ? el('b', { text: `${images.length}` }) : null,
-              ])
-            : null,
-        ])
-      }),
-    )
+    results.reset(rows.length, (index, tag) => {
+      const row = rows[index]
+      const { round } = row
+      const showInput = round.n !== 0
+      const input = textOf(round.input)
+      const replyHit = terms.length && !terms.every(term => input.toLowerCase().includes(term))
+      const images = imagesOf(round)
+      return el(tag, {
+        class: `hrow${round.n === state.current ? ' here' : ''}${row.jump ? ' jump' : ''}${images.length ? ' has-thumb' : ''}`,
+        role: 'option',
+        'aria-posinset': index + 1,
+        'aria-setsize': rows.length,
+        id: `hrow-${index}`,
+        'data-index': index,
+        'aria-selected': 'false',
+      }, [
+        el('span', { class: `hrow-n${round.n === 0 ? ' word' : ''}`, text: round.n === 0 ? round.opening : String(round.n) }),
+        el('div', { class: 'hrow-text' }, [
+          row.jump ? el('p', { class: 'hrow-kicker', text: t`跳到第 ${round.n} 轮` }) : null,
+          showInput ? el('p', { class: 'hrow-in' }, marked(input || t`（空）`, terms)) : null,
+          el('p', { class: `hrow-out${replyHit || !showInput ? ' open' : ''}` }, marked(textOf(round.reply) || t`（还没有回复）`, state.scope === 'all' ? terms : [], { around: replyHit ? 18 : 0 })),
+        ]),
+        images.length
+          ? el('span', { class: 'hrow-thumb', title: images.length > 1 ? t`这一轮配了 ${images.length} 张图` : t`这一轮配的图` }, [
+              el('img', { src: images[0].getAttribute('src'), alt: '', loading: 'lazy', decoding: 'async' }),
+              images.length > 1 ? el('b', { text: `${images.length}` }) : null,
+            ])
+          : null,
+      ])
+    })
     renderPages(terms.length > 0)
 
     let active = 0
@@ -760,27 +719,27 @@ export function initHistory({ el, getChat, settleScroll, unfold = () => {}, reve
   }
 
   function setActive(index, { center = false, top = false } = {}) {
-    const rows = list.children
-    if (state.active >= 0 && rows[state.active]) rows[state.active].setAttribute('aria-selected', 'false')
+    if (state.active >= 0) $('hrow-' + state.active)?.setAttribute('aria-selected', 'false')
     state.active = index
-    if (index < 0 || !rows[index]) { query.removeAttribute('aria-activedescendant'); return }
-    const row = rows[index]
+    const row = results.select(index)
+    if (!row) { query.removeAttribute('aria-activedescendant'); return }
     row.setAttribute('aria-selected', 'true')
     query.setAttribute('aria-activedescendant', row.id)
-    if (top) list.scrollTop = row.offsetTop - list.offsetTop - 4
-    else if (center) list.scrollTop = row.offsetTop - list.offsetTop - list.clientHeight / 2 + row.offsetHeight / 2
+    if (top) list.scrollTop = row.offsetTop - 4
+    else if (center) list.scrollTop = row.offsetTop - list.clientHeight / 2 + row.offsetHeight / 2
     else row.scrollIntoView({ block: 'nearest' })
+    results.paint()
   }
 
   function choose(index) {
     const row = state.shown[index]
     if (!row) return
     const terms = row.jump ? [] : state.terms
+    const hitSet = terms.length ? new Set(state.shown.filter(r => !r.jump).map(r => r.round.n)) : null
     close()
     jumpTo(row.round.n, { terms })
-    if (terms.length) {
+    if (hitSet) {
       // Keep the rail's search marks while the highlights last.
-      const hitSet = new Set(state.shown.filter(r => !r.jump).map(r => r.round.n))
       for (const tick of ticks.children) tick.classList.toggle('hit', hitSet.has(Number(tick.dataset.n)))
     }
   }
@@ -826,9 +785,7 @@ export function initHistory({ el, getChat, settleScroll, unfold = () => {}, reve
   $('history-open').addEventListener('click', toggle)
   $('where-open').addEventListener('click', open)
   $('where-latest').addEventListener('click', () => {
-    clearTimeout(landTimer)
-    box.removeEventListener('scrollend', pendingLand)
-    if (latest?.()) return
+    if (latest()) return
     const far = box.scrollHeight - box.scrollTop > box.clientHeight * LONG_JUMP
     box.scrollTo({ top: box.scrollHeight, behavior: far || reducedMotion.matches ? 'instant' : 'smooth' })
   })
@@ -853,12 +810,13 @@ export function initHistory({ el, getChat, settleScroll, unfold = () => {}, reve
   finePointer.addEventListener?.('change', () => layoutRail())
 
   /** After the transcript is redrawn. */
-  function refresh(omitted = () => false) {
+  function refresh({ omitted = () => false, position } = {}) {
     const chat = getChat()
     state.all = chat ? collect(chat, omitted) : []
     state.rounds = state.all.filter(round => round.nodes.length)
     $('history-open').hidden = !chat || state.all.length < 2
     tagRounds()
+    position?.()
     layoutRail()
     state.current = readingRound()?.n ?? 0
     paintRail()

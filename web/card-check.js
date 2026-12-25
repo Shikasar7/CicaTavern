@@ -73,7 +73,7 @@ function helperWords(script) {
     script.buttons.length ? t`它的按钮在输入框上方。` : '',
     script.stPage ? t`它要改 SillyTavern 自己页面上的东西（消息列表、菜单），这部分不起作用。` : '',
     script.uses?.includes('fnMacro') ? t`它用函数注册的宏只在页面开着时才展开；要在页面不开时也展开，改成 registerMacroLike({ name, text }) 或 { name, replace: '变量路径' }。` : '',
-    script.stRequest ? t`它要改 SillyTavern 组装和发出请求的方式（当前预设的设置、工具调用、拦截请求）。这里的请求由程序在后台组装发出，这部分不起作用；它因此每次都弹提示的话，关掉它不影响其余内容。` : '',
+    script.stRequest ? t`它会改 SillyTavern 组装和发出请求的方式。用事件改请求（CHAT_COMPLETION_SETTINGS_READY 这类）的，你在第一次发送时允许后就起作用；改当前预设的设置、让模型自动调用它的工具、拦截网络请求的，不起作用，因为请求由程序在后台发出。` : '',
     lacking,
   ].filter(Boolean).join('')
 }

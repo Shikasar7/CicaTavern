@@ -66,9 +66,10 @@ const WALL_HINT = {
   scene: t`跟着当前对话的场景图变，虚化后垫在后面。没有场景图时和素净一样。`,
   image: t`你自己的一张图，正文底下垫一层厚玻璃。`,
 }
-// 新主题 on this device (shared/appearance.js themeNews), and the word on its swatch, written by hand: no font is loaded for it.
+// 新主题 on this device (shared/appearance.js themeNews), and the word on its swatch and on the 指南 button (web/app.js), written
+// by hand: no font is loaded for it.
 const NEWS_KEY = 'cicatavern.themeNews'
-const NEW_INK = '<svg viewBox="0 0 46 26" aria-hidden="true"><path d="M3.6 9.2c1.5 2.7 1.7 6.2 1.2 10.1M4.9 14.6c1.7-4.3 6-6.3 7-2.9.7 2.5-.6 5.6 1 7.1M15.7 14.7c4.5.4 7.6-2.1 7.1-4.7-.5-2.7-4.9-2-6.2 1.7-1.4 4 .6 7.6 4 7.2 2.2-.2 3.7-1.6 4.8-3.2M28.2 8.8c-.8 3.9-1 9.7 1.5 9.9 2.3.2 3.7-3.8 4.3-7.2-.2 3.5.2 7 2.7 6.9 3.4-.1 5.7-6.4 5.2-12"/><path class="under" d="M7.5 23.9c9.8-2.4 21.7-2.9 33.6-1.6"/></svg>'
+export const NEW_INK = '<svg viewBox="0 0 46 26" aria-hidden="true"><path d="M3.6 9.2c1.5 2.7 1.7 6.2 1.2 10.1M4.9 14.6c1.7-4.3 6-6.3 7-2.9.7 2.5-.6 5.6 1 7.1M15.7 14.7c4.5.4 7.6-2.1 7.1-4.7-.5-2.7-4.9-2-6.2 1.7-1.4 4 .6 7.6 4 7.2 2.2-.2 3.7-1.6 4.8-3.2M28.2 8.8c-.8 3.9-1 9.7 1.5 9.9 2.3.2 3.7-3.8 4.3-7.2-.2 3.5.2 7 2.7 6.9 3.4-.1 5.7-6.4 5.2-12"/><path class="under" d="M7.5 23.9c9.8-2.4 21.7-2.9 33.6-1.6"/></svg>'
 const CACHE_KEY = 'appearance'
 const MAX_SIDE = 2560
 
@@ -84,9 +85,16 @@ export function currentMode() {
   return document.documentElement.dataset.theme || 'auto'
 }
 
-/** The browser bar takes the page colour (phones), or goes dark over the visual novel's scene; the phone app paints its bars the same ('barcolor', app.js). */
+/** What a 模拟经营 board that takes the whole screen is painted on (its --veil: the background itself fades in); '' without one. */
+function boardColor() {
+  const board = document.querySelector('.sim-board-wrap.full:not([hidden])')
+  const color = board ? getComputedStyle(board).getPropertyValue('--veil').trim() : ''
+  return /^#[\da-f]{6}$/i.test(color) ? color : ''
+}
+
+/** The browser bar takes the page colour (phones), goes dark over the visual novel's scene, or takes that of a board over the whole screen; the phone app paints its bars the same ('barcolor', app.js). */
 export function syncThemeColor() {
-  const color = document.querySelector('.stage.vn-on') ? '#0b0b0d' : getComputedStyle(document.documentElement).getPropertyValue('--bg').trim()
+  const color = document.querySelector('.stage.vn-on') ? '#0b0b0d' : boardColor() || getComputedStyle(document.documentElement).getPropertyValue('--bg').trim()
   if (!color) return
   document.querySelector('meta[name="theme-color"]')?.setAttribute('content', color)
   window.dispatchEvent(new CustomEvent('barcolor', { detail: color }))

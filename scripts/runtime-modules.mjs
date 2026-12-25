@@ -12,3 +12,6 @@ export const RUNTIME_MODULES = [
   '@jitl/quickjs-wasmfile-debug-sync',
   '@jitl/quickjs-wasmfile-debug-asyncify',
 ]
+
+// The distributions of runtime dependencies also contain compiler declarations.
+export const runtimeFile = file => !/\.d\.[cm]?ts(?:\.map)?$/i.test(file)

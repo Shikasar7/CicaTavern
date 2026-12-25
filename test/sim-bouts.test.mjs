@@ -2,6 +2,8 @@
 // person. The fight is fought first; the turn then settles the board by how it went, the same each time it is written.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import crypto from 'node:crypto'
+import { syncBuiltinESMExports } from 'node:module'
 import { createServer } from 'node:http'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -11,9 +13,9 @@ import { normalizeCard } from '../server/cards.mjs'
 import { createEngine } from '../server/engine.mjs'
 import { createRulebooks } from '../server/game.mjs'
 import { normalizeProvider } from '../server/providers.mjs'
-import { createSimbooks } from '../server/sim.mjs'
+import { createSimbooks, simInn } from '../server/sim.mjs'
 import { createStore } from '../server/store.mjs'
-import { encounterSetup, playedOut, sparDayOf } from '../web/shared/game/encounter.js'
+import { encounterSetup, fightResult, playedOut, sparDayOf } from '../web/shared/game/encounter.js'
 import { foeSheets } from '../web/shared/game/battle.js'
 import { cleanRulebook, sheetOf } from '../web/shared/game/sheet.js'
 import { bountyNow, boutGate, boutSpot, postBounty, sparBars } from '../web/shared/sim/bouts.js'
@@ -132,7 +134,7 @@ test('an option fought in person goes by the fight; left to the story, by a roll
 
 const textOf = content => (typeof content === 'string' ? content : content.map(part => part.text ?? '').join(''))
 
-test('through the engine: fought on the board, told in one turn, the same however often it is written; a stale one is refused', async t => {
+async function startRow(t, rules = GAME) {
   const root = await mkdtemp(path.join(tmpdir(), 'tavern-sim-bouts-'))
   t.after(() => rm(root, { recursive: true, force: true, maxRetries: 3 }))
   const store = createStore(root)
@@ -156,7 +158,7 @@ test('through the engine: fought on the board, told in one turn, the same howeve
   const simbooks = createSimbooks(store)
   const rulebooks = createRulebooks(store)
   await simbooks.change(card.id, RAW)
-  await rulebooks.change(card.id, GAME)
+  await rulebooks.change(card.id, rules)
   const engine = createEngine(store, { proxy: null }, null, { simbooks, rulebooks })
   const chat = await createChat(store, card.id)
   const run = async options => {
@@ -168,19 +170,47 @@ test('through the engine: fought on the board, told in one turn, the same howeve
   assert.equal(day.sim.pending?.id, 'row')
 
   /** As the page does it: the board's own fight, set up from the same story and played. */
-  const fight = async (tip, op, wanted) => {
+  const fight = async (tip, op, wanted, tame = '') => {
     const game = await rulebooks.read(card.id)
     const book = resolveSimBook(await simbooks.read(card.id), await store.getCard(card.id), tip.state, { gameBook: game })
     const gate = boutGate(simStateOf(book, tip.sim, tip.state, { seedBase: chat.id }), book, op)
     const path = activePath(await store.getChat(chat.id))
-    const setup = encounterSetup(sheetOf(game, tip.game, tip.state), game, gate, chat.id, `${tip.id}:${boutSpot(op)}`, { day: gate.spar ? sparDayOf(path) : null })
+    const sheet = sheetOf(game, tip.game, tip.state)
+    const inn = tame ? simInn(chat, tip, { simBook: book, card, path, gameBook: game, sheet }) : null
+    const setup = encounterSetup(sheet, game, gate, chat.id, `${tip.id}:${boutSpot(op)}`, { inn, day: gate.spar ? sparDayOf(path) : null })
     for (let attempt = 0; attempt < 40; attempt++) {
       const played = playedOut({ ...setup, ...(attempt ? { seed: `${setup.seed}:${attempt}` } : {}) })
-      if (!wanted || played.over === wanted) return { ...played, attempt }
+      if (wanted && played.over !== wanted) continue
+      if (!tame) return { ...played, attempt }
+      const report = { ...played, attempt, tame, house: true }
+      if (fightResult(setup, report).battle.tame?.ok) return report
     }
     throw new Error('never so')
   }
   const row = { op: 'bout', kind: 'event', eventId: 'row', option: 1 }
+  return { store, chat, requests, run, fight, day, row }
+}
+
+test('fought on the board: a real seat leads to one hire, including after regeneration', async t => {
+  // The fight and the taming roll use both the chat and the parent IDs.
+  let serial = 0
+  const ids = t.mock.method(crypto, 'randomUUID', () => (++serial).toString(16).padStart(16, '0') + '0000000000000000')
+  syncBuiltinESMExports()
+  t.after(() => { ids.mock.restore(); syncBuiltinESMExports() })
+  const { store, chat, day, row, fight, run } = await startRow(t, { ...GAME, tame: true })
+  const battle = await fight(day, row, 'won', '醉汉')
+  const reply = await run({ parentId: day.id, game: { settle: true, battle }, sim: { ops: [row] } })
+  const sent = (await store.getChat(chat.id)).nodes[reply.parent]
+  assert.equal(sent.battle.tame.housed, '醉汉')
+  assert.ok(reply.sim.staff['醉汉'])
+  assert.equal(Object.keys(reply.sim.staff).length, Object.keys(day.sim.staff).length + 1)
+  const again = await run({ userNodeId: sent.id })
+  assert.deepEqual(again.sim, reply.sim)
+  assert.deepEqual(again.game, reply.game)
+})
+
+test('through the engine: fought on the board, told in one turn, the same however often it is written; a stale one is refused', async t => {
+  const { store, chat, requests, run, fight, day, row } = await startRow(t)
   const report = await fight(day, row, 'won')
   const told = await run({ parentId: day.id, game: { settle: true, battle: report }, sim: { ops: [row] } })
   assert.equal(told.sim.pending, null)

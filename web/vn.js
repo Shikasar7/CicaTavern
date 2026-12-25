@@ -15,20 +15,23 @@ import { cutOut, spriteFrame, isFigure } from '/shared/cutout.js'
 import { baseStyle, groupByStyle, hasStyles, inStyle, styleFor, styleName, stylesOf, stylesOn, styledGroups } from '/shared/art-styles.js'
 import { picturesOnLines } from '/shared/draw.js'
 import { EXPRESSIONS, PACK_PICTURE, heroOf, lineEffects, packFaces, stageAt } from '/shared/stage.js'
+import { MOODS_MAX, MOOD_ID, MOOD_NAME_MAX, MOOD_TAGS_MAX, cleanMoodName, moodNamed, nearFace, picturesOf, pictureOf as pictureChosen, withMoods } from '/shared/closet.js'
 import { initVnSaves } from '/vn-saves.js'
 import { initVnHud, noteChips } from '/vn-hud.js'
 import { initVnPage } from '/vn-page.js'
 import { frameLender } from '/vn-frames.js'
 import { changeNotes } from '/shared/hud.js'
 import { glassScene, shrink, syncThemeColor, wantsGlassScene, zoomedQuery } from '/theme.js'
-import { cgMotion, currentLook, currentVnTheme, headIn, heroNow, hoverPlay, isVideoCg, letters, videoThumb, lookFields, lookHints, lookNames, namePlaces, paletteNames, palettesOf, setHero, setLook, slideSlab } from '/game-look.js'
+import { cgMotion, currentLook, currentVnTheme, headIn, heroNow, hoverPlay, isVideoCg, letters, videoThumb, lookFields, lookHints, lookNames, namePlaces, paletteNames, palettesOf, setHero, setLook, showHead, slideSlab } from '/game-look.js'
 import { VN_ID, builtinBase, isBuiltinPreset } from '/shared/basic.js'
 import { historyStrip, keptItems } from '/draw-choice.js'
 import { smaller } from '/look-pictures.js'
 import { zoomView } from '/zoom-view.js'
+import { wordsOrPictures } from '/chat-pictures.js'
 import { castOf } from '/shared/group.js'
 import { moodIn } from '/shared/stickers.js'
-import { LIVE_PARTS, cleanLiveParts, createTracks, liveOf, liveStrengths, pictureMode } from '/shared/sprite-live.js'
+import { mouthPlayer } from '/shared/lip-sync.js'
+import { LIVE_PARTS, cleanLiveParts, createTracks, liveOf, liveStrengths, liveUrls, pictureMode } from '/shared/sprite-live.js'
 import { createSpriteLive } from '/sprite-live.js'
 import { initLiveMaker } from '/live-maker.js'
 
@@ -185,7 +188,7 @@ async function asPng(file) {
  *   (latest: as the newest reply, with its status bar and choices).
  * @param deps.live - () → the open chat's job while a turn is written ({ kind, text, echo }), or null.
  * @param deps.statusFor - (chat, node) → the status bar element for the latest reply, or null.
- * @param deps.readBeat - (nodeId, text, done, speaker) reads one line aloud, in its speaker's voice; done() once it has been read.
+ * @param deps.readBeat - (nodeId, text, done, speaker, bindMouth) reads one line aloud, in its speaker's voice; done() once it has been read.
  * @param deps.fillQuick - (box, 'voice'|'image') fills the ▾ menu with the settings the transcript shares.
  * @param deps.mediaFlags - () → { read, image } as the transcript has them, or null before they load.
  * @param deps.openMedia - (section) opens 配图与朗读 there.
@@ -318,7 +321,7 @@ export function initVn(deps) {
   const fullButton = control(t`全屏`, t`全屏（F），Esc 退出`, () => toggleFullscreen())
   const cgControl = control('CG', t`CG 回廊：这条故事线上所有的配图（G）`, () => openGallery())
   const drawCgControl = control(t`画 CG`, t`给眼前这一幕画一张 CG，画好后在左上角点开`, () => drawMoment())
-  const wearControl = control(t`换衣服`, t`谁现在穿哪一套`, () => deps.openWear?.())
+  const wearControl = control(t`换装间`, t`谁现在穿哪一套：先看样子，再换上`, () => deps.openWear?.())
   cgRow.append(drawCgControl, wearControl)
   const hideControl = control(t`隐藏`, t`隐藏界面（H），点一下恢复`, () => root.classList.add('bare'))
   /** ✎ before a button's words in a box of its own: 琉璃 draws it as a line icon like the others. */
@@ -369,7 +372,9 @@ export function initVn(deps) {
   }, { capture: true })
   pencil(actControl)
   // Up top only what sets the mode up. The rest of it is behind 游戏 and 界面, the same on a phone.
-  const gameControls = [rulesControl, simControl, ...bagControls, optionsButton, actControl, memoryControl, guideControl, cgControl]
+  // The plugins' panels: the right column is away in here on a phone and in a narrow window, the top bar with its button too.
+  const pluginsControl = control(t`插件`, t`插件的面板`, () => deps.openPluginPanels?.())
+  const gameControls = [rulesControl, simControl, pluginsControl, ...bagControls, optionsButton, actControl, memoryControl, guideControl, cgControl]
   const lookControl = control(t`主题`, t`视觉小说、战斗和掷骰的样子`, () => togglePop('look'))
   const boxControl = control(t`对话框`, t`对话框的大小、字号，一次显示一句还是接着写`, () => togglePop('box'))
   const viewControls = [lookControl, boxControl, speedButton, statusButton, hudControl, hideControl, fullButton, exitControl]
@@ -689,6 +694,15 @@ export function initVn(deps) {
       if (kind === 'view' && narrow() && currentLook().look !== 'glass') buttons.unshift(pageControl)
       pop.setAttribute('aria-label', name)
       pop.replaceChildren(el('div', { class: 'vn-pop-head' }, [el('b', { text: name }), close]), el('div', { class: 'vn-more-grid' }, buttons.filter(b => !b.hidden).map(proxyOf)))
+      // What plugins and the card put by the input box, which is away in here: each one's under its name.
+      let grid = null
+      for (const entry of kind === 'game' ? deps.frameMenu?.() ?? [] : []) {
+        if (entry.header) pop.append(el('p', { class: 'vn-pop-from', text: entry.header }), grid = el('div', { class: 'vn-more-grid' }))
+        else grid.append(control(entry.label, entry.sub, () => {
+          closePop()
+          entry.onClick()
+        }))
+      }
     } else if (kind === 'box') {
       pop.setAttribute('aria-label', t`对话框`)
       pop.replaceChildren(el('div', { class: 'vn-pop-head' }, [el('b', { text: t`对话框` }), close]), el('div', { class: 'vn-pop-own' }, boxRows()))
@@ -1057,8 +1071,8 @@ export function initVn(deps) {
   function peekSlider({ name, hint, min, max, step, home, value, at = value, text, undo, set: apply }) {
     const slider = el('input', { type: 'range', min, max, step, value: value ?? at, 'aria-label': name })
     const shown = el('span', { class: 'vn-sound-level', text: text(value) })
-    // 还原 at the default only goes invisible: its column stays, so the slider never moves under the finger.
-    const reset = el('button', { type: 'button', class: `btn small ghost${value === home ? ' off' : ''}`, text: t`还原`, disabled: value === home, title: undo })
+    // 重置 at the default only goes invisible: its column stays, so the slider never moves under the finger.
+    const reset = el('button', { type: 'button', class: `btn small ghost${value === home ? ' off' : ''}`, text: t`重置`, disabled: value === home, title: undo })
     const set = (to, keep) => {
       shown.textContent = text(to)
       reset.disabled = to === home
@@ -1400,7 +1414,15 @@ export function initVn(deps) {
     state.skipping = on
     clearTimeout(state.skipTimer)
     fastButton.classList.toggle('on', on)
-    if (on) return skipOn()
+    if (on) {
+      // The voice of a line left behind stops; with nothing read ahead (Ctrl held on the newest line) it reads on.
+      if (state.reading && canSkip()) {
+        state.readId = null
+        setReading(false)
+        deps.stopReading?.()
+      }
+      return skipOn()
+    }
     drawFast()
     // Where it stopped is read like any other line, and 自动 goes on from there.
     readStep()
@@ -1466,11 +1488,12 @@ export function initVn(deps) {
 
   /**
    * Who can speak in a card's chats (web/shared/vn.js speakerNames), with 这张卡本身是谁 decided on the whole
-   * cast even when `roster` is only part of it.
+   * cast even when `roster` is only part of it; each with the 表情 and 动作 of their own (`moods`), as far as the card's
+   * closet has been read (takeSprites names them again once it has).
    */
   function namesFor(chat, cardId, roster = state.roster.get(cardId) ?? []) {
     const self = cardSelf({ self: state.self.get(cardId) ?? '', char: chat?.names?.char, roster: state.roster.get(cardId) ?? [] })
-    return joinTwins(speakerNames({ char: chat?.names?.char, user: chat?.names?.user, roster, self }), name => deps.sexIn?.(chat, name))
+    return withMoods(joinTwins(speakerNames({ char: chat?.names?.char, user: chat?.names?.user, roster, self }), name => deps.sexIn?.(chat, name)), cast.closets.get(cardId))
   }
 
   /**
@@ -1499,10 +1522,13 @@ export function initVn(deps) {
 
   /** Redraws from the chat as it is now: a new reply starts at its first line, the same one keeps its place. */
   function render(chat) {
+    // The 换装间 open over it (from an ordinary chat too): what they wear may have changed with it.
+    closetUi?.chatShown(chat)
     if (wantsGlassScene()) wallScene()
     const on = Boolean(chat) && isOn(chat.cardId)
     memoryControl.hidden = !deps.memoryOn()
     for (const b of [...bagControls, bagQuick]) b.hidden = !deps.rulesRunning()
+    pluginsControl.hidden = !deps.pluginPanels?.()
     // A book is read, not played: its chapters instead of the player's moves.
     const reading = Boolean(chat?.book)
     contentsControl.hidden = !reading
@@ -1969,7 +1995,12 @@ export function initVn(deps) {
       // 自动 waits for the voice, then moves on (one timer: a line read at once must not leave one behind).
       clearTimeout(state.autoTimer)
       if (state.auto && state.phase === 'shown') state.autoTimer = setTimeout(() => state.auto && cgView.hidden && advance(), 450)
-    }, step.speaker)
+    }, step.speaker, prefs.mouth !== false && prefs.live !== false && breathing.mode() === 'gl'
+      ? (speaker, audio, track) => {
+          if (state.readId !== id || !state.reading || !state.on) return null
+          return mouths.bind(speaker, audio, track)
+        }
+      : null)
   }
 
   function lineShown() {
@@ -2975,6 +3006,8 @@ export function initVn(deps) {
    *   further on (读小说, drawn ahead); without one it is wanted now (on screen, or asked for) and goes first.
    *   A job of several steps (立绘微动: read the picture, edit the eyes twice, paste, save) has run(signal, report) in
    *   place of url and body: it does them, report(text) saying which step it is at, and resolves to what done takes.
+   *   `byItself`: the page draws it without being asked just now; the server is told (ChatGPT 会员 may be kept from it).
+   *   `again`: what 重试 does in place of queueing it again (an outfit of the 换装间 brings its faces).
    * @returns whether it was queued (false: already there).
    */
   function enqueue(cardId, job) {
@@ -2988,6 +3021,7 @@ export function initVn(deps) {
     if (there && (!job.body?.backend || same(there))) {
       // Wanted now after all (on screen, asked for): it goes first.
       if (!job.spot && there.spot) there.spot = null
+      if (!job.byItself) there.byItself = false
       return false
     }
     if (art.error?.key === job.key) art.error = null
@@ -3000,6 +3034,20 @@ export function initVn(deps) {
     art.queue.set(cardId, [...queue, job])
     drawChip()
     return true
+  }
+
+  /** 重试 of one that failed. */
+  function drawAgain(cardId, job) {
+    art.failed.delete(job.key)
+    if (job.again) job.again()
+    else enqueue(cardId, { ...job, byItself: false })
+  }
+
+  /** Those waiting for a card are not drawn after all. */
+  function dropQueue(cardId) {
+    art.queue.set(cardId, [])
+    drawChip()
+    if (progress?.box.open) progress.render()
   }
 
   /** Where the book open is read: its chapter and how far into it (0–1); null when no book is read here. */
@@ -3040,7 +3088,9 @@ export function initVn(deps) {
 
   async function runJob(cardId, job) {
     const controller = new AbortController()
-    art.jobs.set(cardId, { ...job, controller, started: Date.now() })
+    // The player may ask for it while it waits (enqueue): `running` says so, not `job`.
+    const running = { ...job, controller, started: Date.now() }
+    art.jobs.set(cardId, running)
     drawChip()
     const tick = setInterval(drawChip, 1000)
     try {
@@ -3063,11 +3113,11 @@ export function initVn(deps) {
           method: 'POST',
           headers: { 'content-type': 'application/json', 'x-agent-tavern': '1' },
           // `now`: what is taken as its turn comes, not as it was queued (背景画成 changed while a dozen wait).
-          body: JSON.stringify({ ...job.body, ...job.now?.() }),
+          body: JSON.stringify({ ...job.body, ...job.now?.(), ...(running.byItself ? { auto: true } : {}) }),
           signal: controller.signal,
         })
         data = await res.json().catch(() => ({}))
-        if (!res.ok) throw new Error(data.error || t`请求失败（${res.status}）`)
+        if (!res.ok) throw Object.assign(new Error(data.error || t`请求失败（${res.status}）`), { code: data.code })
       }
       job.done(data)
       noteDone(cardId, job, true)
@@ -3077,6 +3127,8 @@ export function initVn(deps) {
       // Failed or cancelled (取消): not drawn again by itself; 画一张, 画立绘, 重试 and the library still can.
       // Stopped by leaving the mode: as if never asked.
       if (!art.jobs.get(cardId)?.dropped) art.failed.add(job.key)
+      // Kept from the ChatGPT plan by its switch: left out without a word; 场景 still offers it.
+      if (running.byItself && error.code === 'chatgpt_not_allowed') return
       if (!controller.signal.aborted) art.error = { cardId, key: job.key, label: job.label, message: error.message, job }
       if (!art.jobs.get(cardId)?.dropped) noteDone(cardId, job, false, controller.signal.aborted ? t`取消了` : error.message)
     } finally {
@@ -3090,6 +3142,7 @@ export function initVn(deps) {
         drawStage()
       }
       if (library?.open) renderLibrary()
+      closetUi?.refresh(cardId)
       const next = takeNext(cardId)
       if (next) runJob(cardId, next)
       else drawChip()
@@ -3122,10 +3175,7 @@ export function initVn(deps) {
     const failed = art.error
     if (failed && failed.cardId === cardId) {
       parts.push(el('span', { class: 'bad', text: t`「${failed.label}」没画成：${failed.message}` }))
-      parts.push(control(t`重试`, '', () => {
-        art.failed.delete(failed.key)
-        enqueue(cardId, failed.job)
-      }))
+      parts.push(control(t`重试`, '', () => drawAgain(cardId, failed.job)))
       parts.push(control(t`关掉`, '', () => {
         art.error = null
         drawChip()
@@ -3166,10 +3216,7 @@ export function initVn(deps) {
     if (job) parts.push(el('span', { class: 'vn-library-spin', 'aria-hidden': 'true' }), libraryClock, act(t`取消`, () => job.controller.abort()), act(t`看进度`, () => openProgress(cardId)))
     if (failed) {
       parts.push(el('span', { class: 'bad', text: t`「${failed.label}」没画成：${failed.message}` }))
-      parts.push(act(t`重试`, () => {
-        art.failed.delete(failed.key)
-        enqueue(cardId, failed.job)
-      }))
+      parts.push(act(t`重试`, () => drawAgain(cardId, failed.job)))
       parts.push(act(t`关掉`, () => {
         art.error = null
         drawChip()
@@ -3228,9 +3275,11 @@ export function initVn(deps) {
   const shownCgs = cardId => cardCgs.lists.get(cardId)?.filter(group => group.pictures?.length) ?? null
   const cgSrc = (cardId, picture) => `/api/cgs/${cardId}/${picture.file}`
   /** A card's CG changed outside this window (存为 CG under a picture). */
-  /** 换衣服 in this chat: whoever stands there may look different. */
+  /** 换衣服 in this chat: whoever stands there may look different, and someone drawn only in these clothes may step on. */
   function wearChanged(chatId) {
-    if (state.on && getChat()?.id === chatId) drawStage()
+    if (!state.on || getChat()?.id !== chatId) return
+    cast.none.clear()
+    drawStage()
   }
   function cgsChanged(cardId, groups, artStyles) {
     cardCgs.lists.set(cardId, groups)
@@ -3373,13 +3422,14 @@ export function initVn(deps) {
   function autoDraw(cardId, place) {
     if (art.failed.has(`scene:${place}`) || art.preparing.has(cardId)) return
     toldOnce('toldAuto', t`到了新地点，会自动画一张背景。不想自动画，可以在「场景」里改成「先问」或「不画」。`)
-    drawPlace(cardId, place)
+    drawPlace(cardId, place, {}, null, true)
   }
 
   /** Draws a place's background (or a scene again: extra.sceneId). `spot`: a book's chapter needs it further on. */
-  function drawPlace(cardId, place, extra = {}, spot = null) {
+  function drawPlace(cardId, place, extra = {}, spot = null, byItself = false) {
     return enqueue(cardId, {
       spot,
+      byItself,
       key: extra.sceneId ? `scene-again:${extra.sceneId}` : `scene:${place}`,
       label: place,
       url: `/api/cards/${cardId}/scenes/draw`,
@@ -3434,7 +3484,7 @@ export function initVn(deps) {
   // pictures: `${cardId}:${name}` → the picture last shown of them (and the player's), for 撞色's figure; hero: who it was.
   // pendingActor: the speaker's 演出效果 for the line just come ({ step, actor }), played by the drawing of the stage that
   // reaches that line (one drawn while pictures load may be overtaken by the next).
-  const cast = { lists: new Map(), faces: new Map(), outfits: new Map(), art: new Map(), styleSeen: new Map(), loading: new Map(), cuts: new Map(), frames: new Map(), lives: new Map(), why: new Map(), token: 0, missing: null, none: new Map(), pictures: new Map(), hero: null, pendingActor: null }
+  const cast = { lists: new Map(), faces: new Map(), outfits: new Map(), closets: new Map(), art: new Map(), styleSeen: new Map(), loading: new Map(), cuts: new Map(), frames: new Map(), lives: new Map(), why: new Map(), token: 0, missing: null, none: new Map(), pictures: new Map(), hero: null, pendingActor: null }
 
   // 立绘微动 made here (plans/33): the 「微动」 button and its dialog (web/live-maker.js), its runs in the pictures' queue.
   let liveMaker = null
@@ -3451,7 +3501,7 @@ export function initVn(deps) {
         parts: () => prefs.liveParts,
         cut: url => cutPicture(url),
         frameOf: src => cast.frames.get(src),
-        sprites: cardId => ({ sprites: cast.lists.get(cardId) ?? {}, expressions: cast.faces.get(cardId) ?? {}, outfits: cast.outfits.get(cardId) ?? {} }),
+        sprites: cardId => spritesView(cardId),
         saved: (cardId, view) => {
           takeSprites(cardId, view)
           if (library?.open) renderLibrary()
@@ -3469,7 +3519,70 @@ export function initVn(deps) {
     cast.lists.set(cardId, view?.sprites ?? {})
     cast.faces.set(cardId, view?.expressions ?? {})
     cast.outfits.set(cardId, view?.outfits ?? {})
+    // 自己加的表情和动作, and each outfit's own faces (plans/85, shared/closet.js).
+    const before = JSON.stringify(cast.closets.get(cardId)?.moods ?? {})
+    cast.closets.set(cardId, view?.closet ?? { moods: {}, own: {}, dressed: {} })
+    // One added, renamed or gone (or the closet just read): the marks of the reply on screen may mean another face now.
+    if (state.on && state.cardId === cardId && getChat()?.cardId === cardId && JSON.stringify(cast.closets.get(cardId).moods ?? {}) !== before) {
+      render(getChat())
+      drawStage()
+    }
   }
+  /** The 表情 and 动作 someone has of their own: [{ id, name, kind, tags }]. */
+  const moodsOf = (cardId, entryId) => cast.closets.get(cardId)?.moods?.[entryId] ?? []
+  /** A face as the player reads it: one of the app's eight, or the name of one of their own. */
+  const faceName = (cardId, entryId, key) => FACE_LABEL[key] ?? moodsOf(cardId, entryId).find(mood => mood.id === key)?.name ?? t`表情`
+  /** What the lists hold of a card, as GET /api/cards/:id/sprites gives it (shared/closet.js picturesOf reads it). */
+  const spritesView = cardId => ({ sprites: cast.lists.get(cardId) ?? {}, expressions: cast.faces.get(cardId) ?? {}, outfits: cast.outfits.get(cardId) ?? {}, closet: cast.closets.get(cardId) ?? { moods: {}, own: {}, dressed: {} } })
+
+  // ─── 换装间 (web/closet.js, plans/85): loaded when first opened ─────────
+  let closetUi = null
+  /** @param entryId - who to show first; `chat`: whose clothes 「穿上」 changes (none: the card's wardrobe only). */
+  const openCloset = guard(async ({ cardId = getChat()?.cardId, entryId = '', chat = getChat()?.cardId === cardId ? getChat() : null } = {}) => {
+    if (!cardId || cardId === 'direct') return
+    if (!closetUi) closetUi = (await import('/closet.js')).initCloset({
+      api, el, toast, guard, getChat,
+      load: spritesOf,
+      view: spritesView,
+      take: takeSprites,
+      rosterOf: id => state.roster.get(id) ?? [],
+      // The cast changed there (an outfit added, renamed or taken away): the stage, the library and 角色名册 follow.
+      takeRoster: (id, roster) => {
+        takeRoster(id, roster, state.self.get(id) ?? '')
+        deps.onRoster?.(id, roster)
+      },
+      changed: id => {
+        if (library?.open) renderLibrary()
+        if (getChat()?.cardId === id && state.on) {
+          // A new picture may bring someone onto the stage.
+          cast.none.clear()
+          drawStage()
+        }
+        deps.onSprites?.(id)
+      },
+      enqueue, dropQueue,
+      // A failure dealt with there (a picture put in its place, or 关掉) is not told by the corner chip any more.
+      settled: (id, key) => {
+        if (art.error?.cardId !== id || art.error.key !== key) return
+        art.error = null
+        drawChip()
+      },
+      jobOf: id => art.jobs.get(id) ?? null,
+      queue: ranked,
+      // The chip under the time box and the 场景 / 立绘 window say what is drawn; an ordinary chat has neither.
+      watching: id => (state.on && state.cardId === id) || Boolean(library?.open),
+      faceLabel: FACE_LABEL,
+      cutPicture, frameOf: src => cast.frames.get(src),
+      styleOf: styleNow, inStyle,
+      pickPicture, asPng,
+      live: liveMade,
+      pickDraw: deps.pickDraw,
+      openMedia: deps.openMedia,
+      onWear: deps.onWear,
+      viewPicture: deps.viewPicture,
+    })
+    await closetUi.open({ cardId, entryId, chat })
+  })
 
   async function spritesOf(cardId) {
     if (cast.lists.has(cardId)) return cast.lists.get(cardId)
@@ -3618,30 +3731,56 @@ export function initVn(deps) {
     return wornOn(here, roster, name => state.names.find(item => item.name === name || item.keys?.includes(name) || item.marks?.includes(name))?.id, seen, at < 0 || state.index >= Math.min(state.changeAt, state.steps.length - 1))
   }
 
-  /** Someone's picture with an expression: that 表情 when it has been drawn, else their 立绘. → object URL or null. */
+  /**
+   * The pictures that may show someone with an expression in what they wear now, best first: the one shared/closet.js
+   * pictureOf chooses, then what stands in for it when its background cannot be cut out (the nearest of the eight, the
+   * same clothes, the usual ones with that face). Not their 立绘: spriteFor has it, with the 人设图 and the card's picture.
+   */
+  function picturesFor(cardId, entry, expression) {
+    const has = picturesOf(spritesView(cardId), entry.id)
+    const faces = new Set([expression, nearFace(expression, has.moods) ?? 'neutral', 'neutral'])
+    const out = []
+    for (const outfit of new Set([wornNow(cardId).get(entry.id) ?? '', ''])) {
+      for (const face of faces) {
+        const found = pictureChosen(has, { outfit, face })
+        if (found && found.kind !== 'sprite' && !out.some(other => other.record === found.record)) out.push(found)
+      }
+    }
+    return out
+  }
+
+  /**
+   * Whether one of someone's own 表情 or 动作 shows as anything now, for stageAt's `shows`: in a picture of its own in what
+   * they wear, or as the nearest of the eight (坏笑 → smile). A line marked with one that does not goes by its words.
+   */
+  function facesShown(cardId) {
+    const worn = wornNow(cardId)
+    const view = spritesView(cardId)
+    return (name, face) => {
+      const id = state.names.find(entry => entry.name === name)?.id
+      const has = picturesOf(view, id)
+      return nearFace(face, has.moods) !== null || pictureChosen(has, { outfit: worn.get(id) ?? '', face })?.key === face
+    }
+  }
+
+  /** Someone's picture with an expression, in what they wear now (picturesFor), else their 立绘. → object URL or null. */
   async function actorPicture(cardId, entry, expression) {
     await spritesOf(cardId)
     // 卡的画风: each picture in the style this one shows in, where it has one.
     const style = styleNow(cardId, entry.id)
-    const base = entry.id ? inStyle(cast.lists.get(cardId)?.[entry.id], style) : null
-    // In other clothes: that outfit's 立绘 when there is one (it has no faces of its own), else the usual one.
-    const outfit = entry.id ? inStyle(cast.outfits.get(cardId)?.[entry.id]?.[wornNow(cardId).get(entry.id)], style) : null
-    if (outfit) {
-      const src = await cutPicture(`/api/sprites/${cardId}/${outfit.file}`)
-      if (src) return withLive(cardId, src, liveOf('outfit', outfit))
+    for (const choice of entry.id ? picturesFor(cardId, entry, expression) : []) {
+      const record = inStyle(choice.record, style)
+      const src = await cutPicture(`/api/sprites/${cardId}/${record.file}`)
+      if (src) return withLive(cardId, src, liveOf(choice.kind, record, inStyle(choice.base, style)))
     }
-    const face = expression !== 'neutral' && entry.id ? inStyle(cast.faces.get(cardId)?.[entry.id]?.[expression], style) : null
-    if (face) {
-      const src = await cutPicture(`/api/sprites/${cardId}/${face.file}`)
-      if (src) return withLive(cardId, src, liveOf('face', face, base))
-    }
+    const own = entry.id ? inStyle(cast.lists.get(cardId)?.[entry.id], style) : null
     const found = await spriteFor(cardId, entry, style)
-    return found ? withLive(cardId, found.src, found.kind === 'sprite' ? liveOf('sprite', base) : null) : null
+    return found ? withLive(cardId, found.src, found.kind === 'sprite' ? liveOf('sprite', own) : null) : null
   }
 
   /** A stage picture with the addresses of its 立绘微动 extra pictures noted (cast.lives), for setPicture. */
   function withLive(cardId, src, live) {
-    cast.lives.set(src, live ? Object.fromEntries(Object.entries(live).map(([kind, file]) => [kind, `/api/sprites/${cardId}/${file}`])) : null)
+    cast.lives.set(src, liveUrls(cardId, live))
     return src
   }
 
@@ -3660,6 +3799,7 @@ export function initVn(deps) {
   // name → { box, src, tracks, since }: the ones standing there now; tracks and since keep their breath going
   // through a change of picture (立绘微动).
   const onStage = new Map()
+  const mouths = mouthPlayer()
   const breathing = createSpriteLive({
     paused: () => !state.on || root.classList.contains('picturing'),
     setting: () => prefs.live,
@@ -3750,7 +3890,7 @@ export function initVn(deps) {
     const choice = stageOf(cardId)
     if (!cardId || step?.type !== 'line' || choice.off) return clearStage()
     const narrow = matchMedia(zoomedQuery(NARROW)).matches
-    const layout = stageAt(state.steps, state.index, { names: state.names, max: narrow ? 2 : 3, isActor, labels: faceLabels.get(state.key), auto: !choice.manual, fixed: choice.fixed ?? [] })
+    const layout = stageAt(state.steps, state.index, { names: state.names, max: narrow ? 2 : 3, isActor, shows: facesShown(cardId), labels: faceLabels.get(state.key), auto: !choice.manual, fixed: choice.fixed ?? [] })
     const player = state.names.find(entry => entry.player)
     const [members, playerSrc] = await Promise.all([
       Promise.all(layout.members.map(async member => {
@@ -3786,6 +3926,14 @@ export function initVn(deps) {
       let actor = onStage.get(member.name)
       if (!actor) {
         actor = { box: el('div', { class: 'vn-actor' }), src: '', tracks: breathing.tracks(), since: performance.now() }
+        const name = member.name
+        const entryId = member.entry.id
+        actor.tracks.mouth = () => {
+          if (prefs.mouth === false || !state.on || !state.reading || state.skipping || onStage.get(name) !== actor) return null
+          if (state.readId !== `${state.key}#${state.index}`) return null
+          // How wide it opens goes by the eight: for one of their own, the nearest of them.
+          return mouths.pose(name, stageOf(cardId).mouthStyles?.[entryId], nearFace(actor.box.dataset.expression, moodsOf(cardId, entryId)) ?? '')
+        }
         onStage.set(member.name, actor)
         actors.append(actor.box)
         // Laid out once where it starts, so it fades and rises in.
@@ -3971,7 +4119,9 @@ export function initVn(deps) {
       image.src = src
     }
     if (way !== 'gl') return asImage()
-    breathing.picture(src, urls, cast.frames.get(src), actor.tracks).then(canvas => {
+    // Motion clocks follow the actor, but an expression fading out must stop speaking.
+    const tracks = { ...actor.tracks, mouth: () => actor.src === src ? actor.tracks.mouth() : null }
+    breathing.picture(src, urls, cast.frames.get(src), tracks).then(canvas => {
       // Ready after the person left the stage: not put in the gone box, its WebGL context given back at once.
       if (!actor.box.isConnected) return canvas && takeOff(canvas)
       if (!canvas) return asImage()
@@ -4072,11 +4222,11 @@ export function initVn(deps) {
     })
   }
 
-  /** One 表情 of someone's 立绘, drawn from it (the queue takes them one at a time). */
+  /** One 表情 (or 动作) of someone's 立绘, drawn from it (the queue takes them one at a time). */
   function drawFace(cardId, entry, face, choice = {}) {
     enqueue(cardId, {
       key: `face:${entry.id}:${face}`,
-      label: t`${entry.name}·${FACE_LABEL[face]}`,
+      label: t`${entry.name}·${faceName(cardId, entry.id, face)}`,
       url: `/api/cards/${cardId}/sprites/${entry.id}/expressions/${face}/draw`,
       body: choice,
       done: data => takeSprites(cardId, data),
@@ -4090,7 +4240,11 @@ export function initVn(deps) {
       label: t`${entry.name}·${outfit.name}`,
       url: `/api/cards/${cardId}/sprites/${entry.id}/outfits/${outfit.id}/draw`,
       body: choice,
-      done: data => takeSprites(cardId, data),
+      done: data => {
+        takeSprites(cardId, data)
+        // The server had the helper write its tags on the way: read, or the next save of the cast here would wipe them.
+        if (!outfit.tags) loadRoster(cardId, true).then(() => deps.onRoster?.(cardId)).catch(() => {})
+      },
     })
   }
 
@@ -4314,8 +4468,13 @@ export function initVn(deps) {
   // ─── 画图进度: what is drawn, waits, was drawn and failed, for a card ──────
 
   // Kinds of picture by their key, for the list.
-  const KIND_WORDS = { scene: t`背景`, 'scene-again': t`背景`, turn: t`背景`, sprite: t`立绘`, face: t`表情`, outfit: t`衣服`, creation: t`建角页`, foe: t`敌人`, skill: t`技能图`, live: t`微动` }
-  const kindOf = key => KIND_WORDS[String(key).split(':')[0]] ?? ''
+  const KIND_WORDS = { scene: t`背景`, 'scene-again': t`背景`, turn: t`背景`, sprite: t`立绘`, face: t`表情`, dressed: t`表情`, outfit: t`衣服`, creation: t`建角页`, foe: t`敌人`, skill: t`技能图`, live: t`微动` }
+  const kindOf = (key, cardId) => {
+    const [kind, entryId, ...rest] = String(key).split(':')
+    // `face:<who>:<key>` and `dressed:<who>:<outfit>:<key>`: one of their own may be a 动作.
+    if ((kind === 'face' || kind === 'dressed') && moodsOf(cardId, entryId).find(mood => mood.id === rest.at(-1))?.kind === 'pose') return t`动作`
+    return KIND_WORDS[kind] ?? ''
+  }
   let progress = null
 
   /** The list, live while it is open (a second at a time); a book's CG (deps.bookPictures) in it too. */
@@ -4365,13 +4524,13 @@ export function initVn(deps) {
       body.replaceChildren(...[
         nothing ? el('p', { class: 'hint', text: t`现在没有在画的图。读小说时，目录里每一章的「画图」能提前画那一章要用的背景、立绘和 CG。` }) : null,
         ...section(t`正在画`, [
-          job ? row('busy', [spin(), tag(kindOf(job.key), job.spot?.chapter), el('b', { text: job.label }), job.step ? el('span', { class: 'hint', text: job.step }) : null, el('span', { class: 'hint vn-progress-clock', text: t`${seconds} 秒` }), act(t`取消`, () => job.controller.abort())]) : null,
+          job ? row('busy', [spin(), tag(kindOf(job.key, cardId), job.spot?.chapter), el('b', { text: job.label }), job.step ? el('span', { class: 'hint', text: job.step }) : null, el('span', { class: 'hint vn-progress-clock', text: t`${seconds} 秒` }), act(t`取消`, () => job.controller.abort())]) : null,
           ...of('drawing').map(item => row('busy', [spin(), tag('CG', item.chapter), el('b', { text: item.title }), item.cancel ? act(t`取消`, item.cancel) : null])),
         ].filter(Boolean)),
         ...section(t`排着（${waitingCount}）`, [
           ...waiting.map((item, i) => row('', [
             el('span', { class: 'vn-progress-n', text: String(i + 1) }),
-            tag(kindOf(item.key), item.spot?.chapter),
+            tag(kindOf(item.key, cardId), item.spot?.chapter),
             el('b', { text: item.label }),
             i ? act(t`先画`, () => first(item), { title: t`排到最前面` }) : null,
             act('×', () => drop(item), { title: t`不画这张`, 'aria-label': t`不画这张` }),
@@ -4380,13 +4539,12 @@ export function initVn(deps) {
         ]),
         ...section(t`没画成`, [
           ...failed.map(item => row('bad', [
-            tag(kindOf(item.key), item.job?.spot?.chapter),
+            tag(kindOf(item.key, cardId), item.job?.spot?.chapter),
             el('b', { text: item.label }),
             el('span', { class: 'hint', text: item.message }),
             act(t`重试`, () => {
-              art.failed.delete(item.key)
               art.done.set(cardId, (art.done.get(cardId) ?? []).filter(other => other !== item))
-              enqueue(cardId, { ...item.job, spot: null })
+              drawAgain(cardId, { ...item.job, spot: null })
               render()
             }),
           ])),
@@ -4394,14 +4552,10 @@ export function initVn(deps) {
         ]),
         ...section(t`画好了`, [
           ...of('done').map(item => row('ok', [tag('CG', item.chapter), el('b', { text: item.title })])),
-          ...drawn.map(item => row('ok', [tag(kindOf(item.key), item.job?.spot?.chapter), el('b', { text: item.label }), el('span', { class: 'hint', text: new Date(item.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) })])),
+          ...drawn.map(item => row('ok', [tag(kindOf(item.key, cardId), item.job?.spot?.chapter), el('b', { text: item.label }), el('span', { class: 'hint', text: new Date(item.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) })])),
         ]),
         el('div', { class: 'row end' }, [
-          waiting.length ? act(t`排着的都不画了`, () => {
-            art.queue.set(cardId, [])
-            drawChip()
-            render()
-          }) : null,
+          waiting.length ? act(t`排着的都不画了`, () => dropQueue(cardId)) : null,
           el('span', { class: 'grow' }),
           el('button', { type: 'button', class: 'btn primary', text: t`关闭`, onclick: () => box.close() }),
         ].filter(Boolean)),
@@ -4448,7 +4602,7 @@ export function initVn(deps) {
         if (!urgent && (!scenes.own.has(cardId) || scenes.own.get(cardId)?.scope === 'all')) continue
         if (matchScene(item.place, sceneList) || out.some(other => other.label === item.place)) continue
         if (!urgent && art.failed.has(`scene:${item.place}`)) continue
-        if (dry || drawPlace(cardId, item.place, {}, spot(item.n))) out.push({ kind: 'scene', label: item.place })
+        if (dry || drawPlace(cardId, item.place, {}, spot(item.n), !urgent)) out.push({ kind: 'scene', label: item.place })
         continue
       }
       const entry = names.find(other => other.name === item.name || other.keys?.includes(item.name))
@@ -5046,6 +5200,9 @@ export function initVn(deps) {
       el('p', { class: 'muted small', text: formatOn(chat)
         ? t`表情：按模型在每句对白前标的【名字|表情】换；没标的按引号前后的叙述换（笑了笑→微笑、红了脸→害羞……），认不出就保持上一个。下面每个人可以画一套表情，在立绘上只改脸。`
         : t`表情：每句按引号前后的叙述换（笑了笑→微笑、红了脸→害羞、皱眉→生气……），认不出就保持上一个。下面每个人可以画一套表情，在立绘上只改脸。` }),
+      el('p', { class: 'muted small', text: formatOn(chat)
+        ? t`不够用的话，点表情最后的「＋」给这个人加自己的表情或动作，比如坏笑、抱臂。有图以后，模型写对白时就能用它。`
+        : t`不够用的话，点表情最后的「＋」给这个人加自己的表情或动作，比如坏笑、抱臂。要模型写对白时用上它，得打开下面的「对白标注」。` }),
       artMode('newSprite', t`没有立绘的角色说话时：`),
       el('div', { class: 'row' }, [
         act(t`一键画人物`, () => preparePeople(cardId), { title: t`名单里还没有立绘的人画立绘，再给每个人画齐表情和衣柜里的衣服` }),
@@ -5090,6 +5247,12 @@ export function initVn(deps) {
         breathing.recheck()
       }),
       livePartsRows(),
+      // Only a card that came with 口型图 has mouths to move.
+      Object.values(list).some(record => [record, ...Object.values(stylesOf(record))].some(one => one?.live?.mouth)) ? toggleRow(t`说话时动嘴`, t`逐句朗读时，带口型图的立绘跟着语音张嘴闭嘴。立绘微动要开着；浏览器自带的语音不支持`, prefs.mouth !== false, on => {
+        prefs.mouth = on
+        remember(PREFS_KEY, prefs)
+        breathing.wake()
+      }) : null,
       toggleRow(t`用辅助模型判断表情`, t`每轮写完后，辅助模型逐句标一次表情，比看叙述准；每轮多一次小请求，发给主模型的内容不变`, Boolean(prefs.faceHelper), on => {
         prefs.faceHelper = on
         remember(PREFS_KEY, prefs)
@@ -5173,6 +5336,22 @@ export function initVn(deps) {
         el('span', { class: 'muted small', text: shown.people[member.id] ? t`单独换的` : t`跟着整张卡` }),
       ])
     }
+    const mouthSwitch = member => {
+      const style = stageOf(cardId).mouthStyles?.[member.id] ?? 'natural'
+      const row = el('div', { class: 'vn-style-switch', role: 'group', 'aria-label': t`${member.name}的口型幅度` }, [
+        el('span', { class: 'muted small', text: t`口型幅度` }),
+      ])
+      for (const [key, label] of [['subtle', t`收敛`], ['natural', t`自然`], ['expressive', t`舒展`]]) {
+        const button = el('button', { type: 'button', class: 'vn-style-option', 'aria-pressed': String(key === style) }, [label])
+        button.addEventListener('click', () => {
+          if (state.cardId !== cardId) return
+          setStage({ mouthStyles: { ...stageOf(cardId).mouthStyles, [member.id]: key } })
+          for (const item of row.querySelectorAll('button')) item.setAttribute('aria-pressed', String(item === button))
+        })
+        row.append(button)
+      }
+      return row
+    }
     const grid = el('div', { class: `vn-library-grid sprites${ticking ? ' picking' : ''}` }, members.map(member => {
       const entry = entryOf(member)
       const thumb = el('div', { class: 'vn-library-sprite' }, [el('span', { class: 'muted small', text: '…' })])
@@ -5228,11 +5407,12 @@ export function initVn(deps) {
         thumb,
         caption,
         styled ? styleSwitch(member) : null,
+        !ticking && (drawn ?? own)?.live?.mouth ? mouthSwitch(member) : null,
         el('div', { class: 'row' }, tools),
         slot ? null : oldRow(cardId, keptItems(cardId, kept[`sprite:${member.id}`]), t`旧立绘`, view => spriteTaken(cardId, view)),
         // The player too (名册's 主角): their faces show when they stand on the stage (常驻角色, 你说话时也上台).
         pack?.cardId === cardId && pack.memberId === member.id ? packView(cardId, entry, member) : faceRow(cardId, entry, member, Boolean(drawn || member.ref), kept, slot),
-        member.wardrobe?.length ? outfitRow(cardId, entry, member, Boolean(drawn || member.ref || member.looks), kept, slot) : null,
+        outfitRow(cardId, entry, member, Boolean(drawn || member.ref || member.looks), kept, slot),
       ])
     }))
     return [head, ticking?.bar(), grid].filter(Boolean)
@@ -5254,19 +5434,31 @@ export function initVn(deps) {
    */
   const mayDrop = (cardId, picture, slot, who, what) => slot || !hasStyles(cast.art.get(cardId)) || !Object.keys(stylesOf(picture)).length || confirm(t`删除${who}的「${what}」？别的画风的这张也一起删。`)
 
-  /** Someone's expressions: each drawn from their 立绘 (or uploaded), and 画一套 for the ones missing. */
+  /**
+   * Someone's expressions: each drawn from their 立绘 (or uploaded), and 画一套 for the ones missing. After the app's
+   * seven, the 表情 and 动作 of their own (plans/85), ＋ for another; those are drawn only when asked for by themselves.
+   */
   function faceRow(cardId, entry, member, canDraw, kept = {}, slot = '') {
     // 卡的画风: in another of the card's styles, that style's faces (uploaded, not drawn); one it has not shows the card's own.
-    const all = cast.faces.get(cardId)?.[member.id] ?? {}
+    const all = { ...cast.faces.get(cardId)?.[member.id], ...cast.closets.get(cardId)?.own?.[member.id] }
     const faces = slot ? Object.fromEntries(Object.entries(all).map(([name, face]) => [name, stylesOf(face)[slot]]).filter(([, face]) => face)) : all
     const stylePart = slot ? `?style=${encodeURIComponent(slot)}` : ''
     const names = EXPRESSIONS.filter(name => name !== 'neutral')
+    const moods = moodsOf(cardId, member.id)
     const queued = name => art.jobs.get(cardId)?.key === `face:${member.id}:${name}` || (art.queue.get(cardId) ?? []).some(job => job.key === `face:${member.id}:${name}`)
-    const cells = names.map(name => {
+    const cells = [...names, ...moods.map(mood => mood.id)].map(name => {
+      const mood = moods.find(item => item.id === name)
+      const label = faceName(cardId, member.id, name)
       const face = faces[name]
       const picture = el('div', { class: 'vn-face-pic' }, [el('span', { class: 'muted small', text: queued(name) ? '…' : '—' })])
       const showing = face ?? (slot ? all[name] : null)
-      if (showing) cutPicture(`/api/sprites/${cardId}/${showing.file}`).then(src => src && picture.replaceChildren(zoomable(el('img', { src, alt: '' }), t`${entry.name} · ${FACE_LABEL[name]}`)))
+      if (showing) cutPicture(`/api/sprites/${cardId}/${showing.file}`).then(src => {
+        if (!src) return
+        const image = el('img', { src, alt: '' })
+        // A 动作 is told by the whole figure.
+        if (mood?.kind !== 'pose') showHead(image, src)
+        picture.replaceChildren(zoomable(image, t`${entry.name} · ${label}`))
+      })
       const tools = el('div', { class: 'vn-face-tools' }, [
         slot ? null : act(face ? t`重画` : t`画`, () => drawFace(cardId, entry, name), { disabled: !canDraw || queued(name), title: canDraw ? '' : t`先画或上传立绘（或在名单里放人设图）` }),
         act(t`传`, async () => {
@@ -5274,36 +5466,198 @@ export function initVn(deps) {
           if (!file) return
           takeSprites(cardId, await api(`/api/cards/${cardId}/sprites/${member.id}/expressions/${name}`, { method: 'PUT', body: { image: await asPng(file), ...(slot ? { style: slot } : {}) } }))
           renderLibrary()
-        }, { title: t`上传这个表情`, disabled: Boolean(slot && !all[name]) }),
-        face && !slot ? liveMade().button({ cardId, entryId: member.id, kind: 'face', key: name, name: entry.name, label: FACE_LABEL[name] }, { small: true }) : null,
+        }, { title: mood?.kind === 'pose' ? t`上传这个动作` : t`上传这个表情`, disabled: Boolean(slot && !all[name]) }),
+        face && !slot ? liveMade().button({ cardId, entryId: member.id, kind: 'face', key: name, name: entry.name, label }, { small: true }) : null,
+        mood ? act(t`改`, () => moodForm(cardId, entry, member, { mood }), { title: t`改「${label}」的名字和样子，或者整个删掉` }) : null,
         face ? act('×', async () => {
-          if (!mayDrop(cardId, face, slot, entry.name, FACE_LABEL[name])) return
+          if (!mayDrop(cardId, face, slot, entry.name, label)) return
           takeSprites(cardId, await api(`/api/cards/${cardId}/sprites/${member.id}/expressions/${name}${stylePart}`, { method: 'DELETE' }))
           renderLibrary()
-        }, { title: t`删除这个表情`, danger: true }) : null,
+        }, { title: mood ? t`只删这张图，「${label}」还留着` : t`删除这个表情`, danger: true }) : null,
       ])
-      return el('div', { class: 'vn-face', 'data-art': artKeys(`face:${member.id}:${name}`, `live:${member.id}:face:${name}`) }, [picture, el('span', { class: 'small', text: FACE_LABEL[name] }), tools])
+      const pose = mood?.kind === 'pose'
+      return el('div', { class: `vn-face${pose ? ' pose' : ''}`, 'data-art': artKeys(`face:${member.id}:${name}`, `live:${member.id}:face:${name}`) }, [
+        picture,
+        el('span', { class: 'small' }, [label, pose ? el('span', { class: 'muted vn-face-kind', text: t`动作` }) : null]),
+        tools,
+      ])
     })
+    // In another of the card's styles there is nothing to draw, only pictures to put beside the card's own.
+    if (!slot) cells.push(el('button', { type: 'button', class: 'vn-face-add', disabled: moods.length >= MOODS_MAX, title: moods.length >= MOODS_MAX ? t`自己加的最多 ${MOODS_MAX} 个` : t`给${entry.name}加自己的表情或动作`, onclick: guard(() => moodForm(cardId, entry, member, { canDraw })) }, [el('b', { 'aria-hidden': 'true', text: '+' }), el('span', { text: t`加一个` })]))
     const missing = names.filter(name => !faces[name] && !queued(name))
+    const unmade = slot ? [] : moods.map(mood => mood.id).filter(id => !faces[id] && !queued(id))
     return el('div', { class: 'vn-faces' }, [
       el('div', { class: 'row vn-faces-head' }, [
-        el('span', { class: 'muted small', text: t`表情 ${names.length - names.filter(name => !faces[name]).length}/${names.length}` }),
+        el('span', { class: 'muted small', text: [t`表情 ${names.length - names.filter(name => !faces[name]).length}/${names.length}`, moods.length ? t`自己加的 ${moods.filter(mood => faces[mood.id]).length}/${moods.length}` : ''].filter(Boolean).join(' · ') }),
         slot ? null : el('span', { class: 'row' }, [
           act(t`导入表情包`, () => importPack(cardId, entry, member), { title: t`SillyTavern 的表情包：一个 zip，或者一组按情绪命名的图片（joy.png、anger.png……）` }),
           act(t`画一套表情`, () => {
             for (const name of missing) drawFace(cardId, entry, name)
             renderLibrary()
           }, { disabled: !canDraw || !missing.length, title: t`用现在的画图方式，在立绘上只改表情，缺的 ${missing.length} 个一个一个画` }),
+          unmade.length ? act(t`画自己加的 ${unmade.length} 个`, () => {
+            for (const id of unmade) drawFace(cardId, entry, id)
+            renderLibrary()
+          }, { disabled: !canDraw, title: canDraw ? t`用现在的画图方式，一个一个画：表情只改脸，动作连姿势一起改` : t`先画或上传立绘（或在名单里放人设图）` }) : null,
         ]),
       ]),
       el('div', { class: 'vn-face-grid' }, cells),
       // Each expression's old pictures, named, in one row.
-      oldRow(cardId, names.flatMap(name => keptItems(cardId, kept[`face:${member.id}:${name}`], FACE_LABEL[name])), t`旧表情`, view => spriteTaken(cardId, view)),
+      oldRow(cardId, [...names, ...moods.map(mood => mood.id)].flatMap(name => keptItems(cardId, kept[`face:${member.id}:${name}`], faceName(cardId, member.id, name))), t`旧表情`, view => spriteTaken(cardId, view)),
     ])
   }
 
-  /** Someone's other clothes (衣柜): a 立绘 of each, drawn from the usual one or uploaded. */
+  /**
+   * 自己加的表情和动作 (plans/85): one added to someone, or one of theirs changed. What it looks like is said in the
+   * player's own words and the helper writes the tags it is drawn by, which they can change; with neither, it is drawn
+   * by its name (the server writes the tags then). The picture comes after: drawn, or the player's own.
+   * @param options - { mood: the one to change; none: a new one, `canDraw`: there is a 立绘 or 人设图 to draw it from }.
+   */
+  function moodForm(cardId, entry, member, { mood = null, canDraw = false } = {}) {
+    const title = mood ? t`改「${mood.name}」` : t`给${entry.name}加表情或动作`
+    const box = el('dialog', { class: 'dialog vn-mood-form', 'aria-label': title })
+    const name = el('input', { type: 'text', value: mood?.name ?? '', maxlength: String(MOOD_NAME_MAX), placeholder: t`比如：坏笑、抱臂、拔剑`, 'aria-label': t`名字` })
+    const words = el('textarea', { rows: 2, maxlength: '1000', placeholder: t`比如：嘴角歪着笑，眯起一只眼` })
+    const tags = el('textarea', { rows: 2, maxlength: String(MOOD_TAGS_MAX), spellcheck: 'false', placeholder: 'smirk, one eye closed', text: mood?.tags ?? '' })
+    let kind = mood?.kind ?? 'face'
+    let picture = ''
+    // The words the tags stand for: changed since, the tags are written again as it is saved.
+    let written = ''
+    // Whether the tags came from these words: else they may tell only a change of them, and the helper is sent both.
+    let made = false
+    let busy = ''
+    tags.addEventListener('input', () => {
+      written = words.value.trim()
+      made = false
+    })
+    const seg = el('div', { class: 'seg', role: 'group', 'aria-label': t`表情还是动作` }, [['face', t`表情`, t`只改脸，姿势不动`], ['pose', t`动作`, t`姿势一起改`]].map(([value, text, hint]) => {
+      const b = el('button', { type: 'button', text, title: hint, 'aria-pressed': String(kind === value) })
+      b.addEventListener('click', () => {
+        kind = value
+        for (const other of seg.children) other.setAttribute('aria-pressed', String(other === b))
+        about.textContent = kindHint()
+      })
+      return b
+    }))
+    const kindHint = () => (kind === 'pose' ? t`动作：连姿势一起改，比如抱臂、拔剑。` : t`表情：只改脸，姿势和衣服不动，比如坏笑、翻白眼。`)
+    const about = el('p', { class: 'hint', text: kindHint() })
+    const writeButton = act(t`写成英文 tag`, () => writeTags())
+    const tagBox = el('details', { open: Boolean(mood?.tags) }, [el('summary', { text: t`英文 tag（画图时用的，可以自己改）` }), tags])
+    async function writeTags() {
+      const text = words.value.trim()
+      const called = cleanMoodName(name.value)
+      if (!text && !called) throw new Error(t`先写上名字，或者写几句想画成什么样`)
+      setBusy(t`辅助模型在写 tag…`)
+      const now = made ? '' : tags.value.trim()
+      try {
+        const answer = await api(`/api/cards/${cardId}/closet/words`, { method: 'POST', body: { entry: member.id, kind, name: called, text, ...(now ? { tags: now } : {}) } })
+        tags.value = answer.tags
+        written = text
+        made = true
+        tagBox.open = true
+      } catch (error) {
+        // 取消 while it was written: nobody waits for it any more.
+        if (!box.open) return
+        tagBox.open = true
+        throw new Error(t`没写成英文 tag：${error.message}。也可以自己写在「英文 tag」里`)
+      } finally {
+        setBusy('')
+      }
+    }
+    // 也加给: those of the cast who have none of this name and room for one.
+    const others = mood ? [] : (state.roster.get(cardId) ?? []).filter(other => other.id !== member.id && moodsOf(cardId, other.id).length < MOODS_MAX)
+      .map(other => ({ id: other.id, tick: el('input', { type: 'checkbox' }), name: other.name }))
+    const picked = el('div', { class: 'row' })
+    const buttons = el('div', { class: 'row end' })
+    function setPicked(image) {
+      picture = image
+      picked.replaceChildren(...(picture
+        ? [el('img', { class: 'vn-mood-picture', src: picture, alt: '' }), act(t`不用这张`, () => setPicked(''))]
+        : [
+            act(t`直接传一张图`, async () => {
+              const file = await pickPicture()
+              if (file) setPicked(await asPng(file))
+            }, { title: t`同一个人、背景是纯色的图` }),
+            el('span', { class: 'hint', text: t`有现成的图就不用画` }),
+          ]))
+      drawButtons()
+    }
+    function drawButtons() {
+      const off = Boolean(busy)
+      const drawable = !mood && !picture
+      buttons.replaceChildren(...[
+        mood ? act(t`删除`, remove, { danger: true, disabled: off, title: t`连同它的图一起删，每套衣服的也删` }) : null,
+        el('span', { class: 'muted small grow', role: 'status', text: busy }),
+        el('button', { type: 'button', class: 'btn', text: t`取消`, onclick: () => box.close() }),
+        el('button', { type: 'button', class: `btn${drawable && canDraw ? '' : ' primary'}`, text: mood ? t`保存` : drawable && canDraw ? t`只加上` : t`加上`, disabled: off, onclick: guard(() => save(false)) }),
+        drawable && canDraw ? el('button', { type: 'button', class: 'btn primary', text: t`加上并画一张`, disabled: off, title: t`用现在的画图方式画，用付费接口时会计费`, onclick: guard(() => save(true)) }) : null,
+      ].filter(Boolean))
+    }
+    function setBusy(text) {
+      busy = text
+      writeButton.disabled = Boolean(text)
+      drawButtons()
+    }
+    async function save(draw) {
+      const called = cleanMoodName(name.value)
+      if (!called) {
+        name.focus()
+        throw new Error(t`先起个名字`)
+      }
+      if (words.value.trim() && words.value.trim() !== written) await writeTags()
+      // 取消 (or Esc) while the helper wrote: nothing is added, and nothing drawn.
+      if (!box.open) return
+      setBusy(t`正在保存…`)
+      try {
+        const body = { name: called, kind, tags: tags.value.trim() }
+        if (mood) spriteTaken(cardId, await api(`/api/cards/${cardId}/closet/${member.id}/moods/${mood.id}`, { method: 'PUT', body }))
+        else {
+          const view = await api(`/api/cards/${cardId}/closet/${member.id}/moods`, { method: 'POST', body: { ...body, ...(picture ? { image: picture } : {}), to: others.filter(other => other.tick.checked).map(other => other.id) } })
+          spriteTaken(cardId, view)
+          if (draw && box.open) drawFace(cardId, entry, view.moodId)
+        }
+      } finally {
+        setBusy('')
+      }
+      box.close()
+      if (draw) renderLibrary()
+    }
+    async function remove() {
+      if (!confirm(t`删除${entry.name}的「${mood.name}」？它的图（每套衣服的也算）一起删。`)) return
+      spriteTaken(cardId, await api(`/api/cards/${cardId}/closet/${member.id}/moods/${mood.id}`, { method: 'DELETE' }))
+      box.close()
+    }
+    setPicked('')
+    box.addEventListener('close', () => box.remove())
+    box.append(
+      el('h2', { text: title }),
+      el('label', {}, [t`名字`, name]),
+      el('div', { class: 'row' }, [seg]),
+      about,
+      el('label', {}, [t`画成什么样（中文就行；不写就按名字画）`, words]),
+      el('div', { class: 'row' }, [writeButton]),
+      tagBox,
+      ...(mood
+        ? [el('p', { class: 'hint', text: t`改了样子以后，要重画图才会变。` })]
+        : [
+            picked,
+            others.length ? el('details', { class: 'vn-mood-to' }, [el('summary', { text: t`也加给别人` }), el('div', { class: 'vn-mood-others' }, others.map(other => el('label', {}, [other.tick, el('span', { text: other.name })])))]) : '',
+            el('p', { class: 'hint', text: t`有图以后，故事里才会用到。` }),
+          ]),
+      buttons,
+    )
+    document.body.append(box)
+    box.showModal()
+    if (!mood) name.focus()
+  }
+
+  /**
+   * Someone's other clothes (衣柜): a 立绘 of each, drawn from the usual one or uploaded, and the way to the 换装间, which
+   * is there for someone with only the usual clothes too.
+   */
   function outfitRow(cardId, entry, member, canDraw, kept = {}, slot = '') {
+    const closet = act(t`换装间`, () => openCloset({ cardId, entryId: member.id }), { title: t`看${entry.name}穿每一套的样子，加新的一套，换上` })
+    if (!member.wardrobe?.length) return el('div', { class: 'row vn-faces-none' }, [el('span', { class: 'muted small', text: t`衣服：只有平时这一套` }), closet])
     // 卡的画风: in another of the card's styles, that style's outfits (uploaded, not drawn); one it has not shows the card's own.
     const all = cast.outfits.get(cardId)?.[member.id] ?? {}
     const drawn = slot ? Object.fromEntries(Object.entries(all).map(([id, picture]) => [id, stylesOf(picture)[slot]]).filter(([, picture]) => picture)) : all
@@ -5314,9 +5668,10 @@ export function initVn(deps) {
       const picture = el('div', { class: 'vn-face-pic' }, [el('span', { class: 'muted small', text: queued(outfit.id) ? '…' : '—' })])
       const showing = has ?? (slot ? all[outfit.id] : null)
       if (showing) cutPicture(`/api/sprites/${cardId}/${showing.file}`).then(src => src && picture.replaceChildren(zoomable(el('img', { src, alt: '' }), t`${entry.name} · ${outfit.name}`)))
-      const ready = canDraw && Boolean(outfit.tags)
-      return el('div', { class: 'vn-face', 'data-art': artKeys(`outfit:${member.id}:${outfit.id}`, `live:${member.id}:outfit:${outfit.id}`) }, [picture, el('span', { class: 'small', text: outfit.name }), el('div', { class: 'vn-face-tools' }, [
-        slot ? null : act(has ? t`重画` : t`画`, () => drawOutfit(cardId, entry, outfit), { disabled: !ready || queued(outfit.id), title: !outfit.tags ? t`先在「角色名册」的衣柜里写上这套的英文 tag` : canDraw ? t`在平时的立绘上只换衣服` : t`先画或上传立绘（或在名单里放人设图）` }),
+      const faces = Object.keys(cast.closets.get(cardId)?.dressed?.[member.id]?.[outfit.id] ?? {}).length
+      return el('div', { class: 'vn-face', 'data-art': artKeys(`outfit:${member.id}:${outfit.id}`, `live:${member.id}:outfit:${outfit.id}`) }, [picture, el('span', { class: 'small' }, [outfit.name, faces ? el('span', { class: 'muted vn-face-kind', text: t`表情 ${faces}` }) : null]), el('div', { class: 'vn-face-tools' }, [
+        // With no tags yet the server has the helper write them from the name first.
+        slot ? null : act(has ? t`重画` : t`画`, () => drawOutfit(cardId, entry, outfit), { disabled: !canDraw || queued(outfit.id), title: !canDraw ? t`先画或上传立绘（或在名单里放人设图）` : outfit.tags ? t`在平时的立绘上只换衣服` : t`还没写这套的样子：辅助模型先按名字写好再画` }),
         act(t`传`, async () => {
           const file = await pickPicture()
           if (!file) return
@@ -5331,22 +5686,31 @@ export function initVn(deps) {
         }, { title: t`删除这一套的立绘`, danger: true }) : null,
       ])])
     })
-    const missing = slot ? [] : member.wardrobe.filter(outfit => outfit.tags && !drawn[outfit.id] && !queued(outfit.id))
+    const missing = slot ? [] : member.wardrobe.filter(outfit => !drawn[outfit.id] && !queued(outfit.id))
     return el('div', { class: 'vn-faces' }, [
       el('div', { class: 'row vn-faces-head' }, [
         el('span', { class: 'muted small', text: t`衣柜 ${member.wardrobe.filter(outfit => drawn[outfit.id]).length}/${member.wardrobe.length}` }),
-        slot ? null : act(t`画齐衣柜`, () => {
-          for (const outfit of missing) drawOutfit(cardId, entry, outfit)
-          renderLibrary()
-        }, { disabled: !canDraw || !missing.length, title: t`在平时的立绘上只换衣服，缺的 ${missing.length} 套一套一套画` }),
+        el('span', { class: 'row' }, [
+          closet,
+          slot ? null : act(t`画齐衣柜`, () => {
+            for (const outfit of missing) drawOutfit(cardId, entry, outfit)
+            renderLibrary()
+          }, { disabled: !canDraw || !missing.length, title: t`在平时的立绘上只换衣服，缺的 ${missing.length} 套一套一套画` }),
+        ]),
       ]),
       el('div', { class: 'vn-face-grid' }, cells),
-      oldRow(cardId, member.wardrobe.flatMap(outfit => keptItems(cardId, kept[`outfit:${member.id}:${outfit.id}`], outfit.name)), t`旧衣服`, view => spriteTaken(cardId, view)),
+      // Each outfit's old pictures, and those of its own faces after it.
+      oldRow(cardId, member.wardrobe.flatMap(outfit => [
+        ...keptItems(cardId, kept[`outfit:${member.id}:${outfit.id}`], outfit.name),
+        ...[...EXPRESSIONS, ...moodsOf(cardId, member.id).map(mood => mood.id)].flatMap(face => keptItems(cardId, kept[`dressed:${member.id}:${outfit.id}:${face}`], t`${outfit.name}·${faceName(cardId, member.id, face)}`)),
+      ]), t`旧衣服`, view => spriteTaken(cardId, view)),
     ])
   }
 
   // ─── 导入表情包: a SillyTavern expression pack, read in the page ──────────
-  // The pack being looked at before 导入: { cardId, memberId, packs, choice, load, replace, urls, busy }.
+  // The pack being looked at before 导入: { cardId, memberId, packs, choice, load, replace, urls, busy, own, shown }.
+  // own: pictures that fit none of the eight, by path → { on, name }: ticked, kept as a 表情 of the person's own (plans/85);
+  // shown: how many of those are on show (a pack may have hundreds).
   let pack = null
 
   /** Files from the player: pictures, or a zip of them. */
@@ -5381,14 +5745,37 @@ export function initVn(deps) {
         }
       } else if (PACK_PICTURE.test(file.name)) load.set(file.name, async () => file)
     }
-    const packs = packFaces([...load.keys()])
-    if (!packs.length) return toast(t`没认出表情：图片要按情绪命名，比如 joy.png、anger.png（SillyTavern 的表情包），或者 微笑.png、生气.png`, 7000)
+    const known = packFaces([...load.keys()])
+    // The folders with nothing by a name of the eight (坏笑.png, 抱臂.png) after them: all of it may still be kept as the person's own.
+    const inKnown = new Set(known.flatMap(item => [...Object.values(item.faces), ...item.unused]))
+    const packs = [...known, ...unknownPacks([...load.keys()].filter(file => !inKnown.has(file)))]
+    if (!packs.length) return toast(t`里面没有图片：要 PNG、JPG、WebP 或 GIF`, 7000)
     // A pack of several people: the folder named after this one, else the fullest.
     const keys = new Set([entry.name, ...(entry.keys ?? [])].map(normalizePlace).filter(Boolean))
-    const choice = Math.max(0, packs.findIndex(item => keys.has(normalizePlace(item.folder.split('/').pop()))))
+    const choice = Math.max(0, (known.length ? known : packs).findIndex(item => keys.has(normalizePlace(item.folder.split('/').pop()))))
     closePack()
-    pack = { cardId, memberId: member.id, packs, choice, load, replace: true, urls: new Map(), busy: '' }
+    pack = { cardId, memberId: member.id, packs, choice, load, replace: true, urls: new Map(), busy: '', own: new Map(), shown: PACK_OWN_SHOWN }
     renderLibrary()
+  }
+
+  const PACK_OWN_SHOWN = 24
+  /** The pictures of a pack with no name of the eight, by folder as packFaces gives them, the fullest folder first. */
+  function unknownPacks(files) {
+    const folders = new Map()
+    for (const file of files) {
+      if (/(^|\/)(__MACOSX|\.)/.test(file)) continue
+      const folder = file.includes('/') ? file.slice(0, file.lastIndexOf('/')) : ''
+      folders.set(folder, [...(folders.get(folder) ?? []), file])
+    }
+    return [...folders].map(([folder, unused]) => ({ folder, faces: {}, unused })).sort((a, b) => b.unused.length - a.unused.length)
+  }
+
+  /** What a pack's picture would be called as a 表情 of someone's own: its file's name without their own in front (沈念念_坏笑.png → 坏笑). */
+  function packOwnName(entry, path) {
+    const words = path.split('/').pop().replace(PACK_PICTURE, '').split(/[-_.\s]+/).filter(Boolean)
+    const keys = new Set([entry.name, ...(entry.keys ?? [])].map(normalizePlace).filter(Boolean))
+    if (words.length > 1 && keys.has(normalizePlace(words[0]))) words.shift()
+    return cleanMoodName(words.join(' '))
   }
 
   function closePack() {
@@ -5417,28 +5804,65 @@ export function initVn(deps) {
       ])
     })
     const taken = Object.keys(current.faces).filter(name => name !== 'neutral' || pack.replace)
-    const go = act(pack.busy || t`导入 ${taken.length} 张`, () => takePack(cardId, entry, member), { disabled: Boolean(pack.busy) || !taken.length })
+    const ownPicked = () => current.unused.filter(path => pack.own.get(path)?.on)
+    const go = act('', () => takePack(cardId, entry, member))
     go.classList.add('primary')
     pack.go = go
+    // Said in place as one is ticked: the list drawn again would lose where it was scrolled to and the name being typed.
+    const count = () => {
+      const n = taken.length + ownPicked().length
+      Object.assign(go, { textContent: pack.busy || t`导入 ${n} 张`, disabled: Boolean(pack.busy) || !n })
+    }
+    count()
     const folders = pack.packs.length > 1
       ? el('select', { 'aria-label': t`用包里哪个文件夹`, onchange: event => {
         pack.choice = Number(event.target.value)
         renderLibrary()
-      } }, pack.packs.map((item, i) => el('option', { value: String(i), selected: i === pack.choice, text: t`${item.folder || t`最外层`}（${Object.keys(item.faces).length} 个表情）` })))
+      } }, pack.packs.map((item, i) => el('option', { value: String(i), selected: i === pack.choice, text: Object.keys(item.faces).length ? t`${item.folder || t`最外层`}（${Object.keys(item.faces).length} 个表情）` : t`${item.folder || t`最外层`}（${item.unused.length} 张图）` })))
       : null
     const replace = el('input', { type: 'checkbox', checked: pack.replace })
     replace.addEventListener('change', () => {
       pack.replace = replace.checked
       renderLibrary()
     })
-    const unused = current.unused.map(file => file.split('/').pop())
+    // What fits none of the eight: ticked, kept as this one's own 表情 under the name written there.
+    const ownCells = current.unused.slice(0, pack.shown).map(path => {
+      const kept = pack.own.get(path) ?? { on: false, name: packOwnName(entry, path) }
+      pack.own.set(path, kept)
+      const file = path.split('/').pop()
+      const picture = el('span', { class: 'vn-face-pic' }, [el('span', { class: 'muted small', text: '…' })])
+      packUrl(path).then(src => picture.replaceChildren(src ? el('img', { src, alt: '' }) : el('span', { class: 'muted small', text: '—' })))
+      const tick = el('input', { type: 'checkbox', checked: kept.on, 'aria-label': t`留下「${file}」` })
+      const name = el('input', { type: 'text', value: kept.name, maxlength: String(MOOD_NAME_MAX), 'aria-label': t`「${file}」叫什么`, title: path })
+      const cell = el('div', { class: `vn-face vn-pack-own${kept.on ? '' : ' off'}` }, [el('label', { title: path }, [picture, tick]), name])
+      const set = on => {
+        kept.on = tick.checked = on
+        cell.classList.toggle('off', !on)
+        count()
+      }
+      tick.addEventListener('change', () => set(tick.checked))
+      name.addEventListener('input', () => {
+        kept.name = name.value
+        if (!kept.on) set(true)
+      })
+      return cell
+    })
+    const hidden = current.unused.length - ownCells.length
+    const matched = Object.keys(current.faces).length > 0
     return el('div', { class: 'vn-faces vn-pack' }, [
       el('div', { class: 'row vn-faces-head' }, [el('b', { class: 'small', text: t`从表情包导入` }), folders]),
-      el('div', { class: 'vn-face-grid' }, cells),
-      current.faces.neutral
-        ? el('label', { class: 'vn-pack-replace small' }, [replace, el('span', { text: t`包里的 neutral 当立绘（换掉现在的；表情和立绘出自同一套，换表情时才不跳）` })])
-        : el('p', { class: 'muted small', text: t`包里没有 neutral：平静时还用现在的立绘。` }),
-      unused.length ? el('p', { class: 'muted small', text: t`没对上的 ${unused.length} 张：${unused.slice(0, 6).join(t`、`)}${unused.length > 6 ? '…' : ''}` }) : null,
+      matched ? el('div', { class: 'vn-face-grid' }, cells) : null,
+      !matched
+        ? null
+        : current.faces.neutral
+          ? el('label', { class: 'vn-pack-replace small' }, [replace, el('span', { text: t`包里的 neutral 当立绘（换掉现在的；表情和立绘出自同一套，换表情时才不跳）` })])
+          : el('p', { class: 'muted small', text: t`包里没有 neutral：平静时还用现在的立绘。` }),
+      ownCells.length ? el('p', { class: 'muted small', text: matched ? t`没对上的 ${current.unused.length} 张：勾上的存成${entry.name}自己的表情，名字可以改。` : t`图片没有按情绪命名，对不上自带的表情：勾上的存成${entry.name}自己的表情，名字可以改。` }) : null,
+      ownCells.length ? el('div', { class: 'vn-face-grid' }, ownCells) : null,
+      hidden ? act(t`再看 ${Math.min(hidden, PACK_OWN_SHOWN)} 张`, () => {
+        pack.shown += PACK_OWN_SHOWN
+        renderLibrary()
+      }) : null,
       el('div', { class: 'row' }, [go, act(t`取消`, () => {
         closePack()
         renderLibrary()
@@ -5446,16 +5870,40 @@ export function initVn(deps) {
     ])
   }
 
-  /** 导入: the pack's pictures become this one's 立绘 and expressions, one at a time. */
+  /**
+   * The ticked pictures that fit none of the eight, as they are to be kept: [[the mood already of that name's id or '',
+   * path, name]]. Refused before anything is taken when one has no name, or one another has, or they are too many.
+   */
+  function ownJobs(cardId, member, current) {
+    const moods = moodsOf(cardId, member.id)
+    const jobs = current.unused.filter(path => pack.own.get(path)?.on).map(path => {
+      const name = cleanMoodName(pack.own.get(path).name)
+      if (!name) throw new Error(t`「${path.split('/').pop()}」还没起名字`)
+      if (Object.entries(FACE_LABEL).some(([key, label]) => name === label || name === key)) throw new Error(t`「${name}」是自带的表情，换个名字`)
+      return [moodNamed(moods, name)?.id ?? '', path, name]
+    })
+    const names = jobs.map(([, , name]) => name.replace(/\s+/g, '').toLowerCase())
+    const twice = jobs.find((_, i) => names.indexOf(names[i]) !== i)
+    if (twice) throw new Error(t`有两张都叫「${twice[2]}」，改一个`)
+    if (moods.length + jobs.filter(([id]) => !id).length > MOODS_MAX) throw new Error(t`自己加的表情和动作最多 ${MOODS_MAX} 个，少勾几张`)
+    return jobs
+  }
+
+  /** 导入: the pack's pictures become this one's 立绘 and expressions, one at a time, then those ticked their own. */
   async function takePack(cardId, entry, member) {
     const mine = pack
     const current = mine.packs[mine.choice]
-    const jobs = Object.entries(current.faces).filter(([name]) => name !== 'neutral' || mine.replace)
+    const own = ownJobs(cardId, member, current)
+    const jobs = [...Object.entries(current.faces).filter(([name]) => name !== 'neutral' || mine.replace), ...own]
     try {
-      for (const [i, [name, path]] of jobs.entries()) {
+      for (const [i, [name, path, called]] of jobs.entries()) {
         mine.busy = t`导入中 ${i + 1}/${jobs.length}`
         if (mine.go) Object.assign(mine.go, { textContent: mine.busy, disabled: true })
         const image = await asPng(await mine.load.get(path)())
+        if (called && !name) {
+          takeSprites(cardId, await api(`/api/cards/${cardId}/closet/${member.id}/moods`, { method: 'POST', body: { name: called, kind: 'face', image } }))
+          continue
+        }
         const url = name === 'neutral' ? `/api/cards/${cardId}/sprites/${member.id}` : `/api/cards/${cardId}/sprites/${member.id}/expressions/${name}`
         takeSprites(cardId, await api(url, { method: 'PUT', body: { image } }))
       }
@@ -5473,6 +5921,24 @@ export function initVn(deps) {
   const faceLabels = new Map()
   const labelling = new Set()
 
+  /**
+   * The 表情 and 动作 of their own the helper may give the speakers: { speaker: [{ id, name }] }, those with a picture in
+   * what each wears now (another would show their plain picture, worse than one of the eight).
+   */
+  async function moodsShown(cardId, speakers) {
+    await spritesOf(cardId)
+    const out = {}
+    // The chat left for another card's meanwhile: its names are not these.
+    for (const entry of state.cardId === cardId ? state.names : []) {
+      if (!speakers.has(entry.name) || !entry.moods?.length) continue
+      const has = picturesOf(spritesView(cardId), entry.id)
+      const outfit = wornNow(cardId).get(entry.id) ?? ''
+      const shown = entry.moods.filter(mood => pictureChosen(has, { outfit, face: mood.id })?.key === mood.id)
+      if (shown.length) out[entry.name] = shown.map(({ id, name }) => ({ id, name }))
+    }
+    return out
+  }
+
   /** The latest reply's lines labelled by the helper (when switched on), once; the stage redraws with them. */
   async function labelFaces() {
     const key = state.key
@@ -5480,12 +5946,18 @@ export function initVn(deps) {
     if (!prefs.faceHelper || choice.off || !state.on || state.streaming || !state.node || !key || faceLabels.has(key) || labelling.has(key)) return
     const stands = name => isActor(name) && (!choice.manual || (choice.fixed ?? []).includes(name))
     // Lines the model marked (【名字|表情】) already say.
-    const lines = state.steps.map(step => (step.type === 'line' && step.kind === 'dialogue' && step.speaker && !step.expression && stands(step.speaker) ? { speaker: step.speaker, text: step.plain } : null))
+    // (one of their own that shows as nothing in these clothes does not: stageAt passes it over too).
+    const shows = facesShown(state.cardId)
+    const says = step => step.expression && (!MOOD_ID.test(step.expression) || shows(step.speaker, step.expression))
+    const lines = state.steps.map(step => (step.type === 'line' && step.kind === 'dialogue' && step.speaker && !says(step) && stands(step.speaker) ? { speaker: step.speaker, text: step.plain } : null))
     if (!lines.some(Boolean)) return
     labelling.add(key)
     try {
-      const { labels } = await api('/api/vn/expressions', { method: 'POST', body: { lines } })
-      faceLabels.set(key, Array.isArray(labels) ? labels : [])
+      const moods = await moodsShown(state.cardId, new Set(lines.filter(Boolean).map(line => line.speaker)))
+      const { labels } = await api('/api/vn/expressions', { method: 'POST', body: { lines, auto: true, ...(Object.keys(moods).length ? { moods } : {}) } })
+      // One person's own given to another's line says nothing: that line goes by the narration, as an unlabelled one.
+      const theirs = (label, i) => !MOOD_ID.test(label ?? '') || moods[lines[i]?.speaker]?.some(mood => mood.id === label)
+      faceLabels.set(key, Array.isArray(labels) ? labels.map((label, i) => (theirs(label, i) ? label : null)) : [])
       if (faceLabels.size > 40) faceLabels.delete(faceLabels.keys().next().value)
       if (state.key === key) drawStage()
     } catch (error) {
@@ -5523,7 +5995,7 @@ export function initVn(deps) {
 
   /** A round in the 回看's list: its number and, when the player wrote it, what they did. */
   function roundLabel(round) {
-    const action = round.user && !round.user.auto ? round.user.text.trim() : ''
+    const action = round.user && !round.user.auto ? wordsOrPictures(round.user).trim() : ''
     return action ? `${roundName(round)} · ${action.length > LOG_ACTION ? `${action.slice(0, LOG_ACTION)}…` : action}` : roundName(round)
   }
 
@@ -5538,6 +6010,7 @@ export function initVn(deps) {
     const picked = fromChoices(chat, user, before)
     return el('div', { class: `vn-log-action ${picked ? 'picked' : 'written'}` }, [
       el('span', { class: 'vn-log-action-tag', text: picked ? t`${userName} · 选项` : t`${userName} · 自己写` }),
+      deps.pictureRow(chat, user),
       el('span', { class: 'vn-log-action-text', text: user.text }),
     ])
   }
@@ -5620,6 +6093,16 @@ export function initVn(deps) {
     }
   }
 
+  /** A round's ⋯ in the 回看, when plugins or the card put something in its messages' menu. */
+  function ownMenu(round) {
+    const nodes = [round.reply, round.user].filter(node => node && !round.live && !node.auto)
+    const entries = () => nodes.flatMap(node => deps.messageMenu?.(node) ?? [])
+    if (!entries().length) return null
+    const button = control('⋯', t`插件加的功能`, () => deps.openSheet(button, entries(), roundName(round)))
+    button.classList.add('vn-log-own')
+    return button
+  }
+
   /** The story by rounds, with a way to any of them. The latest are drawn at once, the others as they come near. */
   function openLog() {
     setAuto(false)
@@ -5628,7 +6111,7 @@ export function initVn(deps) {
     const chat = getChat()
     const userName = shownName(chat?.names?.user || '你') // i18n-ignore: the default player name
     const rounds = readingRounds(chat)
-    const sections = rounds.map(round => el('section', { class: 'vn-log-round' }, [el('div', { class: 'vn-log-divider' }, [el('span', { text: roundName(round) })])]))
+    const sections = rounds.map(round => el('section', { class: 'vn-log-round' }, [el('div', { class: 'vn-log-divider' }, [el('span', { text: roundName(round) }), ownMenu(round)])]))
     const fill = i => {
       const section = sections[i]
       if (!section || section.dataset.filled) return
@@ -5732,6 +6215,8 @@ export function initVn(deps) {
     if (event.key === 'Escape') {
       // A window over the mode closes by itself: what is under it stays.
       if (document.querySelector('dialog[open]')) return
+      // The commands listed over the input box take it themselves (slash-list.js).
+      if (target?.id === 'input' && document.querySelector('#slash-list:not([hidden])')) return
       if (page.isOpen()) return page.close()
       if (!pop.hidden) return closePop()
       if (!cgView.hidden) return leaveCg()
@@ -5965,11 +6450,15 @@ export function initVn(deps) {
     return {
       on,
       scene: on && now?.cardId === chat.cardId && now.place ? { place: String(now.place), drawn: Boolean(now.scene) } : null,
-      sprites: on ? [...onStage.entries()].map(([name, actor]) => ({ name, expression: actor.box.dataset.expression ?? '' })) : [],
+      // A 表情 or 动作 of their own by its name (its id means nothing outside the card).
+      sprites: on ? [...onStage.entries()].map(([name, actor]) => {
+        const face = actor.box.dataset.expression ?? ''
+        return { name, expression: MOOD_ID.test(face) ? faceName(state.cardId, state.names.find(entry => entry.name === name)?.id, face) : face }
+      }) : [],
       line: on ? Math.max(0, state.index) : 0,
       lines: on ? state.steps.length : 0,
     }
   }
 
-  return { stateOf, openArtProgress: openProgress, showSim, closeCompose: () => compose(false), chapterArt, artAuto: cardId => ({ scenes: prefs.newScene === 'auto' && scenes.own.get(cardId)?.scope !== 'all', sprites: prefs.newSprite === 'auto' }), enter: cardId => setOn(cardId, true), artIdle: cardId => !art.jobs.has(cardId) && !art.queue.get(cardId)?.length, cgsOf, cgsShown, artStyleChanged, cgSrc, render, streamed, isOn, turnFlags, marks, makeReady, prepareArt, picturesChanged, refreshEnd, compose: openCompose, drawFoe, drawSkill, pictureFor, loadPictures, fightFigures, castPicture, castFigure, livesOn, cgsChanged, wearChanged, closeTop, keepOut: article => frames.keepOut(article) }
+  return { openCloset, stateOf, openArtProgress: openProgress, showSim, closeCompose: () => compose(false), chapterArt, artAuto: cardId => ({ scenes: prefs.newScene === 'auto' && scenes.own.get(cardId)?.scope !== 'all', sprites: prefs.newSprite === 'auto' }), enter: cardId => setOn(cardId, true), artIdle: cardId => !art.jobs.has(cardId) && !art.queue.get(cardId)?.length, cgsOf, cgsShown, artStyleChanged, cgSrc, render, streamed, isOn, turnFlags, marks, makeReady, prepareArt, picturesChanged, refreshEnd, compose: openCompose, drawFoe, drawSkill, pictureFor, loadPictures, fightFigures, castPicture, castFigure, livesOn, cgsChanged, wearChanged, closeTop, keepOut: article => frames.keepOut(article) }
 }

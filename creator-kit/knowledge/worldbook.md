@@ -2,10 +2,10 @@
 title: 世界书条目怎么写才会被发出去
 summary: 关键词怎么匹配、扫描哪些文字、递归和重发、哪些 SillyTavern 设置不生效、检查会报什么、条目怎么设计
 since: 3.0.0
-checked: 3.2.0
+checked: 4.0.0
 help: [macros, book-constant-keyword, book-scan-depth, book-recursion, book-reinject, book-st-compat, book-entry-edit, book-settings, book-mount, book-global, book-own, book-bulk, book-variable-macros, card-check, card-ejs-template, mvu-variables, card-ui-frames]
 sources: [server/macros.mjs, server/worldbook.mjs, server/engine.mjs, server/prompt.mjs, server/forge/check.mjs, server/chats.mjs, server/store.mjs, server/template.mjs, web/books.js]
-fingerprint: 5542107b5d4f
+fingerprint: 6bb44c6ea692
 ---
 
 # 世界书条目怎么写才会被发出去
@@ -32,17 +32,17 @@ fingerprint: 5542107b5d4f
 | 初始变量 | 标题匹配 `initvar`、`初始变量`、`[init`（不分大小写），或内容开头有 `@@initial_variables` | 不发，开新对话时读成变量；条目关着也读 | 新对话 |
 | 卡片界面代码 | 标题以 `@frame-ui` 开头（不分大小写），内容不空 | 卡片界面载入的代码，关着也载入；条目要关着，模型才读不到 | |
 
-常驻条目的关键词不起作用。不是常驻、又没有关键词的条目永远不会自己发出去（除非别的条目的模板用 `getwi` / `activewi` 读它）。条目整体去了提示词的哪里，见 [./prompt-assembly.md](./prompt-assembly.md)。
+常驻条目的关键词不起作用。不是常驻、又没有关键词的条目永远不会自己发出去（除非别的条目的模板用 `getwi` / `activewi` 读它）。例外是脚本用 `createWorldbookEntries`、`replaceWorldbook` 这类函数新建的条目：没写 `strategy.type` 又没写关键词的，4.0.0 起算常驻，每轮都发（以前永远不触发）；只想存数据就写 `enabled: false`。`createLorebookEntries` 这类老函数照旧不算常驻。条目整体去了提示词的哪里，见 [./prompt-assembly.md](./prompt-assembly.md)。
 
 ## 哪些书会被用上
 
 一个对话用的书，按这个顺序合在一起（`server/chats.mjs` 的 `booksForCard`）：
 
 1. 卡里自带的世界书（`data.character_book`），这张卡的每个对话都用。
-2. 挂到这张卡上的导入世界书，和设成「全局」的世界书（同一本只算一次）。
-3. 卡脚本在这个对话里新建的书（一个对话最多 20 本），只这个对话用。
+2. 挂到这张卡上的导入世界书，和设成「全局」的世界书（同一本只算一次；4.0.0 起，脚本把卡自带的那本挂上或设成全局时存出来的同名副本，条目没改过的也只算一次）。同一本书既放在卡里、又另外导入或抽出来挂上的，多半会算两次：导入的条目多存了 SillyTavern 的字段，和卡里的不算一样。
+3. 卡脚本在这个对话里新建的书（一个对话最多 20 本），只这个对话用。4.0.0 起，酒馆助手的「对话世界书」（`getOrCreateChatWorldbook`、`getOrCreateChatLorebook`）新建的也是这种：对话已经绑了书就返回那一本，没有就新建一本绑上。
 
-卡脚本在对话里改条目时，改动记在对话上，不改书本身，卡的别的对话和导出都不受影响。
+卡脚本在对话里用 `replaceWorldbook` 这类函数改条目时，改动记在对话上，不改书本身，卡的别的对话和导出都不受影响。4.0.0 起要改书本身（卡自带的或独立的），用 `CicaTavern.books`，玩家能撤销，见 [../api/cicatavern.md](../api/cicatavern.md)。
 
 几本书的条目合在一起按「顺序」排，「顺序」相同时卡自带的书在前。
 
@@ -237,7 +237,7 @@ AI 回复按「去掉思考块、变量更新块、`<StatusPlaceHolderImpl/>`、
 | `template-syntax` | 会出错 | 条目的 EJS 模板读不出来 | 改模板，手动改 |
 | `initvar-title` | 可能有问题 | 标题像写给模型看的说明（「初始变量说明」这类），却因为标题里的字被当成初始变量，不发给模型 | 改掉标题里的「初始变量」「initvar」「[init」；确实是初始变量就忽略，或把标题写成 `[InitVar]…` |
 | `initvar-broken` | 会出错 | 初始变量条目读不出来，或最外层不是「名字: 值」 | 改成合法的 YAML / JSON 对象 |
-| `rules-no-initvar` | 会出错 | 写了变量规则，却没有初始变量条目 | 加一条初始变量条目 |
+| `rules-no-initvar` | 会出错 | 写了变量规则，却没有初始变量条目，也没有 Zod 变量规则 | 加一条初始变量条目 |
 | `entry-unreachable` | 可能有问题 | 不是常驻、没有关键词、没有装饰行，也没有别的条目用 `getwi` / `activewi` 按名字读它 | 加关键词；条目名 2 到 12 个字时建议直接用条目名 |
 | `macro-broken` | 可能有问题 | 内容里有写坏的 `{char}}`、`{{user}` | 补齐括号 |
 | `rule-path-missing` | 可能有问题 | 规则里要改的变量在初始变量里没有 | 对上变量名，或补进初始变量 |
@@ -253,7 +253,7 @@ AI 回复按「去掉思考块、变量更新块、`<StatusPlaceHolderImpl/>`、
 
 常驻条目每轮都占上下文，压缩也压不掉。只放每轮都要用的：
 
-- 回复格式和每轮规则（变量更新格式、状态栏块、写作禁忌）。这类放位置「作者注释后」（进前缀末尾的每轮规则一节，每轮有提醒）或「聊天中 @深度」的小深度，比放在「角色定义前」更容易被照做。
+- 回复格式和每轮规则（变量更新格式、状态栏块、写作禁忌）。这类放位置「作者注释后」（进前缀末尾的每轮规则一节，每轮有提醒）或「聊天中 @深度」的小深度，比放在「角色定义前」更容易被照做。4.0.0 起，应用在系统提示里写明：条目里讲背景的当设定资料用，提要求的（怎么写、要有哪些块、变量怎么更新）每轮都必须照做；以前只把它们说成设定资料，放在 @深度 的变量规则常被漏掉。以前开的对话要「应用到当前对话」才换上。
 - 世界的一段短摘要：时代、地点、最核心的设定，几百字以内。
 - 主角身边每轮都在场的人的要点（详细小传仍用关键词条目）。
 

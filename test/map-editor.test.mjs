@@ -327,6 +327,8 @@ test('on a phone: a finger drags a pin, a second finger puts it back; all of it 
   await page.evaluate("document.querySelector('#card-list .active .item-more') && true")
   await enter()
   await open()
+  // The window slides up on a phone: measured once it stands.
+  await page.until("document.querySelector('dialog.map-editor[open]').getAnimations({ subtree: true }).every(one => one.playState !== 'running')")
   await look('8-phone')
   const before = await pins()
   const touch = (type, points) => page.cdp('Input.dispatchTouchEvent', { type, touchPoints: points.map(([x, y], id) => ({ x, y, id })) })

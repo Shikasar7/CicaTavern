@@ -26,12 +26,18 @@ function remember(key, value) {
 
 export function initWhatsNew({ el }) {
   const badge = document.getElementById('whatsnew-open')
+  let reader
   let current = ''
   let notes = null
   let dialog = null
   let pages = []
   let shelf = []
   let at = 0
+
+  function markRead() {
+    remember(SEEN_KEY, current)
+    reader?.seen(current)
+  }
 
   async function load() {
     notes = notes ?? (await fetch('/whatsnew/notes.json').then(res => (res.ok ? res.json() : null)).catch(() => null))
@@ -43,15 +49,19 @@ export function initWhatsNew({ el }) {
    * once after an update.
    * @param returning - the player has cards already (not a first start).
    */
-  async function boot({ version, returning }) {
+  async function boot({ version, returning, recovered, device }) {
+    reader = device
     current = String(version ?? '')
     if (!current) return
     badge.textContent = `v${current}`
     badge.hidden = false
-    const seen = recall(SEEN_KEY, '')
+    const local = recall(SEEN_KEY, '')
+    const seen = recovered?.seen || local
+    if (!recovered?.seen && local) reader?.seen(local)
+    if (recovered?.abnormal) return
     if (seen && compareVersions(seen, current) >= 0) return
     const due = notesToShow(await load(), { current, seen, returning })
-    if (!due.length) return remember(SEEN_KEY, current)
+    if (!due.length) return markRead()
     badge.classList.add('unread')
     open(due)
   }
@@ -66,7 +76,7 @@ export function initWhatsNew({ el }) {
     if (!dialog) {
       dialog = el('dialog', { class: 'dialog whatsnew', 'aria-label': t`更新了什么` })
       dialog.addEventListener('close', () => {
-        remember(SEEN_KEY, current)
+        markRead()
         badge.classList.remove('unread')
       })
       dialog.addEventListener('keydown', event => {
@@ -83,7 +93,7 @@ export function initWhatsNew({ el }) {
   /** `list`'s pages from the first, a recap of an earlier series last. */
   function show(list) {
     pages = list
-      .flatMap(entry => (entry.items ?? []).map(item => ({ version: entry.version, date: entry.date ?? '', image: item.image ?? '', icon: item.icon ?? '', recap: item.recap ?? '', ...(item[lang] ?? item.zh ?? {}) })))
+      .flatMap(entry => (entry.items ?? []).filter(item => !item.not?.includes(document.documentElement.dataset.edition)).map(item => ({ version: entry.version, date: entry.date ?? '', image: item.image ?? '', icon: item.icon ?? '', recap: item.recap ?? '', ...(item[lang] ?? item.zh ?? {}) })))
       .sort((a, b) => Boolean(a.recap) - Boolean(b.recap))
     at = 0
     // The pictures load while the first page is read.

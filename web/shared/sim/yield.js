@@ -168,7 +168,7 @@ export function rollUnitStar(rand, skill, level = 1, peak = 0.05) {
 
 /**
  * Takes in what a place has ready (in place): each piece rolls its own make, by the place, the thing and the day alone,
- * and the whole batch may come out double. What grows again stands where it is; else the 单子 goes on.
+ * and the whole batch may come out double. A changed 单子 takes precedence over another free cut.
  * → { slotId, itemId, name, stars: [how many of each], count, good, tended, step (renown.js noteMade) }, or null.
  */
 export function harvestBatch(sim, book, slot, { seedBase = 'sim', bonuses = collectSimBonuses(sim, book) } = {}) {
@@ -184,7 +184,7 @@ export function harvestBatch(sim, book, slot, { seedBase = 'sim', bonuses = coll
   stars.forEach((n, i) => addStockItem(sim.stock, { itemId: item.id, name: item.name, star: i + 1, price: item.price, tags: item.tags }, n))
   const out = { slotId: slot.id, itemId: item.id, name: item.name, stars, count, good, ...(slot.tended ? { tended: true } : {}), step: noteMade(sim, item.id, count, book) }
   delete slot.tended
-  if (slot.cuts > 0) {
+  if (slot.cuts > 0 && (!slot.order || slot.order.itemId === item.id)) {
     const days = daysAt(slot, item, bonuses.growFlat, book)
     Object.assign(slot, { status: 'working', cuts: slot.cuts - 1, daysLeft: days, totalDays: days })
     delete slot.began

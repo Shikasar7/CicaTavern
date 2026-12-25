@@ -2,7 +2,7 @@
 // tidy's historical fallback chain. Resolve once against a single snapshot, never the plugin's inputs.
 import { createHash } from 'node:crypto'
 import { pluginPermissionOf } from './global-scripts.mjs'
-import { pluginsOf } from './plugins.mjs'
+import { pluginsNow } from './plugins.mjs'
 import { pluginRunnable } from '../web/shared/plugin-state.js'
 import { httpError } from './store.mjs'
 import { msg } from './i18n.mjs'
@@ -42,7 +42,7 @@ export async function checkedTidy(store, chat, { plugin, raw, config }) {
     throw httpError(400, msg`记忆整理只接受明确提供的资料，不读取额外对话`)
   }
   const meta = await store.getGlobalScripts()
-  if (!plugin || !canTidy(pluginsOf(meta).find(one => one.id === plugin)) || pluginPermissionOf(meta, plugin).generate !== 'allow') {
+  if (!plugin || !canTidy(pluginsNow(meta).find(one => one.id === plugin)) || pluginPermissionOf(meta, plugin).generate !== 'allow') {
     throw httpError(403, msg`只有已启用且获准调用模型的记忆插件可以整理`)
   }
   const [settings, providers] = await Promise.all([store.getSettings(), store.getProviders()])

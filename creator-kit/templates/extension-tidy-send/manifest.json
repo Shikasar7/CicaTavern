@@ -1,0 +1,10 @@
+{
+  "format": "cicatavern-extension",
+  "version": 1,
+  "id": "tidy-send",
+  "name": "发送前整理",
+  "release": "1.0.0",
+  "about": "发送前把英文引号换成中文引号，多余的空行收成一行。输入框旁边的菜单里可以临时关掉。",
+  "main": "index.js",
+  "app": { "min": "4.0", "tested": "4.0" }
+}

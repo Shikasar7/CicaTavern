@@ -13,7 +13,7 @@ import { normalizeCard } from '../server/cards.mjs'
 import { cleanMedia, createMedia, drawChoiceOf, withDrawChoice } from '../server/media.mjs'
 import { normalizeProvider } from '../server/providers.mjs'
 import { createStore } from '../server/store.mjs'
-import { choiceBody, drawChoices, startingChoice } from '../web/shared/draw.js'
+import { IMAGE_MODEL, choiceBody, drawChoices, imageModelRows, startingChoice } from '../web/shared/draw.js'
 
 const PNG = Buffer.from('89504e470d0a1a0a0000000d4948445200000001000000010806000000', 'hex')
 
@@ -28,7 +28,8 @@ test('what the picker offers: the methods set up, each with its models; the rest
   const choices = drawChoices({ media, providers, workflow: null, novelai: { hasToken: false } })
   const by = Object.fromEntries(choices.map(c => [c.id, c]))
   assert.deepEqual(choices.map(c => c.id), ['openai', 'gemini', 'novelai', 'comfy', 'sdwebui'])
-  assert.deepEqual([by.openai.saved, by.openai.ready, by.openai.provider, by.openai.models], [true, true, '图片站', ['gpt-image-1', 'grok-imagine-image']], 'drawing models only, when there are any')
+  assert.deepEqual([by.openai.saved, by.openai.ready, by.openai.provider, by.openai.models], [true, true, '图片站', ['gpt-image-1', 'grok-imagine-image', 'gpt-4o']], 'drawing models first, none left out')
+  assert.deepEqual(by.gemini.picked, ['gemini-3-flash-preview', 'gemini-3-pro-image-preview'])
   assert.deepEqual([by.gemini.ready, by.gemini.models], [true, ['gemini-nano-banana-3', 'gemini-nano-banana-2.1', 'gemini-3.1-flash-image', 'gemini-3.1-flash-lite-image', 'gemini-3-pro-image', 'gemini-2.5-flash-image', 'gemini-3-pro-image-preview']])
   assert.deepEqual([by.novelai.ready, by.novelai.need], [false, 'token'])
   assert.deepEqual([by.comfy.ready, by.comfy.need, by.comfy.models], [false, 'workflow', []])
@@ -50,6 +51,16 @@ test('what the picker offers: the methods set up, each with its models; the rest
   assert.deepEqual(choiceBody({ backend: 'comfy', model: 'anything' }, choices), { backend: 'comfy' }, 'ComfyUI draws with its workflow')
   assert.deepEqual(choiceBody({ backend: 'nope' }, choices), {})
   assert.deepEqual(startingChoice(drawChoices({ media: { imageBackend: 'novelai' }, providers, novelai: { hasToken: false } })).backend, 'novelai', 'the saved one even when it is not set up: the picker says so')
+})
+
+test('获取 leaves no model out: the provider’s own picks, then what a name says draws, then the rest', () => {
+  assert.deepEqual(imageModelRows({ picked: ['chat-a', 'my-painter', 'gpt-image-2'], listed: ['chat-a', 'chat-b', 'gpt-image-2', 'nano-banana-2'], usual: ['usual'] }), [
+    ['gpt-image-2', 'picked'], ['chat-a', 'picked'], ['my-painter', 'picked'], ['nano-banana-2', ''], ['chat-b', 'other'],
+  ])
+  assert.deepEqual(imageModelRows({ listed: ['chat-b'], usual: ['usual'] }), [['usual', 'usual'], ['chat-b', 'other']])
+  assert.deepEqual(imageModelRows(), [])
+  for (const id of ['gemini-nano-banana-3', 'jimeng-4.0', 'sd3.5-large', 'sd-xl', 'krea-2', 'wan2.5-t2i', 'hidream-i1', 'mj_fast', 'qwen-image', 'doubao-seedream-4']) assert.ok(IMAGE_MODEL.test(id), id)
+  for (const id of ['gpt-5', 'hunyuan-turbo', 'wan2.5-t2v', 'claude-opus-5-6', 'deepseek-v4-pro']) assert.ok(!IMAGE_MODEL.test(id), id)
 })
 
 test('a pick goes over the saved settings for one drawing only', () => {

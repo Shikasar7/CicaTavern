@@ -104,3 +104,12 @@ export function cleanHideKeep(value) {
 
 /** The number the panel opens on: this chat's last, else the last anywhere, else ten. */
 export const keepToOffer = (chatKeep, lastKeep) => cleanHideKeep(chatKeep) ?? cleanHideKeep(lastKeep) ?? 10
+
+/**
+ * `path` without its hidden rounds (隐藏这一轮): each reply marked `hidden` and the player's
+ * message before it. What the model reads; the chat keeps and shows them.
+ */
+export function withoutHidden(path) {
+  if (!path.some(node => node.hidden || node.deleted)) return path
+  return path.filter((node, index) => !node.hidden && !node.deleted && !(node.role === 'user' && path[index + 1]?.hidden))
+}

@@ -103,7 +103,7 @@ function writeList(text, sections) {
 }
 
 /** The settings rows (web/app.js sections) by title. */
-function settingsRows() {
+export function settingsRows() {
   const src = readFileSync(path.join(ROOT, 'web', 'app.js'), 'utf8')
   const start = src.indexOf('const sections = [')
   const end = src.indexOf('settingsMenu.mount(', start)

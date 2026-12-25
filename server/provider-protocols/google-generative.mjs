@@ -1,4 +1,4 @@
-import { ENOUGH, errorMessage, parseJson, readText, searchLog, sse, streamEnd } from './common.mjs'
+import { ENOUGH, errorMessage, parseJson, pictureParts, readText, searchLog, sse, streamEnd } from './common.mjs'
 
 // Gemini's thinking_level for each 努力程度 (Gemini 3; it has nothing above high).
 export const GEMINI_LEVELS = { low: 'low', medium: 'medium', high: 'high', xhigh: 'high', max: 'high' }
@@ -82,7 +82,9 @@ function geminiContents(messages, modelId) {
       add('model', [...(typeof m.content === 'string' && m.content ? [{ text: m.content }] : []), ...calls])
       continue
     }
-    add(role, [{ text: typeof m.content === 'string' ? m.content : JSON.stringify(m.content) }])
+    add(role, m.pictures
+      ? pictureParts(m, ({ type, data }) => ({ inlineData: { mimeType: type, data } }), text => ({ text }))
+      : [{ text: typeof m.content === 'string' ? m.content : JSON.stringify(m.content) }])
   }
   return contents
 }

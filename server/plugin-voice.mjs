@@ -6,7 +6,7 @@
 import path from 'node:path'
 import { readFile } from 'node:fs/promises'
 import { writeJson } from './store.mjs'
-import { grantPrint } from './transport-grants.mjs'
+import { carryPrints, grantPrint } from './transport-grants.mjs'
 
 export const VOICE_LIMITS = Object.freeze({ perMinute: 10, chars: 500 })
 // Where no money goes: the browser's own voices, a bridge on this computer or the local network.
@@ -26,12 +26,16 @@ function inTurn(store, job) {
   return run
 }
 
+/** The answers an app before this one gave a print to, given the new one (transport-grants.mjs carryPrints). */
+export const carryVoice = store => carryPrints(store, FILE, key => key.split(':')[0])
+
 /** Every answer kept: { ['<pluginId>:<service>']: { decision, print } }. */
 export async function voiceGrants(store) {
+  await carryVoice(store)
   return clean(await readFile(fileOf(store), 'utf8').then(JSON.parse, () => ({})))
 }
 
-/** A plugin's answer for a service, given to it as it is now: 'allow', 'deny', or null (to be asked; a free one: 'allow'). */
+/** A plugin's answer for a service, given to it as put in now: 'allow', 'deny', or null (to be asked; a free one: 'allow'). */
 export function voiceGrantOf(grants, plugin, service) {
   if (FREE_SERVICES.includes(service)) return 'allow'
   const kept = grants[keyOf(plugin?.id, service)]

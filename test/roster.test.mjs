@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { ROSTER_MAX, rosterBatches, rosterDraftRequest, mergeDrafts, chatMaterial, cleanFrame, cleanRoster, countTags, draftMaterial, flattenFrame, isFramePrompt, leadOf, naiCharacters, parseFrame, parseRosterChat, parseRosterDraft, rosterBrief, rosterChatRequest, withSomeone } from '../server/roster.mjs'
+import { ROSTER_MAX, rosterBatches, rosterDraftRequest, mergeDrafts, chatMaterial, cleanFrame, cleanRoster, countTags, draftMaterial, flattenFrame, freeOutfitName, isFramePrompt, leadOf, lookWordsRequest, naiCharacters, parseFrame, parseLookWords, parseRosterChat, parseRosterDraft, rosterBrief, rosterChatRequest, withSomeone } from '../server/roster.mjs'
 import { imagePromptRequest, naiRequest, referenceModel, withStyle } from '../server/media.mjs'
 
 const ROSTER = cleanRoster([
@@ -28,6 +28,60 @@ test('roster: entries cleaned, one player, names and aliases matched', () => {
   const brief = rosterBrief(ROSTER, '大师兄')
   assert.match(brief, /\[沈念念\] girl; usual outfit: white and pale blue wudang robe/)
   assert.match(brief, /\[大师兄\] the player character, boy/, 'the player is named as the chat names them')
+})
+
+test('roster: the outfit new chats start in is kept while there is that one', () => {
+  const wardrobe = [{ id: 'sleep1', name: '睡衣' }]
+  const [entry] = cleanRoster([{ name: '念念', wardrobe, wearStart: 'sleep1' }])
+  assert.equal(entry.wearStart, 'sleep1')
+  for (const raw of [{ wardrobe }, { wardrobe, wearStart: '' }, { wardrobe, wearStart: 'gone01' }, { wearStart: 'sleep1' }]) assert.equal('wearStart' in cleanRoster([{ name: '念念', ...raw }])[0], false)
+})
+
+test('roster: an outfit\'s former names are kept, the last five, never the one it has now', () => {
+  const was = ['睡衣', '一', '二', '【三】', '睡衣', '四', '', 3, '五', '丝绸睡衣']
+  assert.deepEqual(cleanRoster([{ name: '念念', wardrobe: [{ id: 'sleep1', name: '丝绸睡衣', was }] }])[0].wardrobe[0].was, ['二', '三', '睡衣', '四', '五'])
+  for (const none of [undefined, [], 'x', ['丝绸睡衣']]) assert.equal('was' in cleanRoster([{ name: '念念', wardrobe: [{ id: 'sleep1', name: '丝绸睡衣', was: none }] }])[0].wardrobe[0], false)
+  assert.equal(freeOutfitName('泳装', new Set()), '泳装')
+  assert.equal(freeOutfitName('泳装', new Set(['泳装', '泳装 2'])), '泳装 3')
+  const long = '长'.repeat(20)
+  assert.equal(freeOutfitName(long, new Set([long])), `${'长'.repeat(18)} 2`, 'still short enough to be a name')
+})
+
+test('an outfit, a 表情 or a 动作 in the player\'s words: asked for as its kind, the tags read out of whatever comes back', () => {
+  const asked = lookWordsRequest({ kind: 'pose', name: '抱臂', text: '抱着手臂瞪人' }, { kind: 'girl', looks: 'long black hair' }).messages[0].content
+  assert.match(asked, /a pose[\s\S]*long black hair[\s\S]*Name: 抱臂[\s\S]*抱着手臂瞪人[\s\S]*No clothes/)
+  assert.doesNotMatch(lookWordsRequest({ kind: 'face', name: '坏笑', tags: 'smirk' }).messages[0].content, /Character|What the player|smirk/)
+  assert.match(lookWordsRequest({ kind: 'outfit', name: '校服', text: '加一条红围巾', tags: 'sailor shirt' }).messages[0].content, /Its tags now: sailor shirt[\s\S]*加一条红围巾[\s\S]*keep the other tags/)
+  for (const [answer, tags] of [
+    ['smirk, raised eyebrow', 'smirk, raised eyebrow'],
+    ['Smirk, raised eyebrow, :d.', 'Smirk, raised eyebrow, :d'],
+    ['<think>smile, no</think>\nHere are the tags for 坏笑:\n\n```\nsmirk, raised eyebrow\n```\nHope this helps!', 'smirk, raised eyebrow'],
+    ['**Tags:** `red gown`, gloves.', 'red gown, gloves'],
+    ['Sure, here are the tags: red gown, gloves', 'red gown, gloves'],
+    ['1. red gown\n2. long gloves\n3. red gown', 'red gown, long gloves'],
+    ['{"tags": ["red gown", "gloves"]}', 'red gown, gloves'],
+    ['["red gown", "gloves"]', 'red gown, gloves'],
+    ['red gown，gloves，红色', 'red gown, gloves'],
+    ['red gown, gloves\n\nI kept it to the clothes, as you asked for in the task.', 'red gown, gloves'],
+    ['我不能写这个。', ''],
+    ['Sorry, I cannot help with that.', ''],
+    ['', ''],
+    // A pose is told in long ones; a word or two with a full stop is an answer when there is no other.
+    ['drawing sword, left hand gripping the scabbard at the waist, right hand on the hilt, body slightly turned, intense gaze', 'drawing sword, left hand gripping the scabbard at the waist, right hand on the hilt, body slightly turned, intense gaze'],
+    ['arms crossed, weight on one leg, chin slightly raised, looking at viewer with a cold stare', 'arms crossed, weight on one leg, chin slightly raised, looking at viewer with a cold stare'],
+    ['smirk, one eye closed.', 'smirk, one eye closed'],
+    ['crossed arms.', 'crossed arms'],
+    ['smirk, raised eyebrow\nHope this helps.', 'smirk, raised eyebrow'],
+    // A helper that will not, or talks beside the tags, in as many pieces as a list has: nobody's clothes.
+    ["I'm sorry, but I can't help with that request, as it violates my policy.", ''],
+    ['I’m sorry, but I can’t write tags for this, since it asks for revealing clothing.', ''],
+    ["I'm sorry, but I can't assist with creating sexualized content, even in tag form.", ''],
+    ["I can't write that one, but I'd be happy to describe a modest swimsuit instead, or a summer dress.", ''],
+    ["arms crossed, leaning on wall\nI've kept it to the pose only, without mentioning the face, hair or clothes.", 'arms crossed, leaning on wall'],
+    ['She looks at the camera with her arms held up over her head, which I think fits, and it is a very good pose for a girl like this one', ''],
+  ]) assert.equal(parseLookWords(answer), tags, answer)
+  assert.ok(parseLookWords(Array.from({ length: 90 }, (_, i) => `tag${i}`).join(', ')).split(', ').length <= 30)
+  assert.equal(parseLookWords('red gown, gloves', 10), 'red gown')
 })
 
 test('roster: a large cast with a picture for every form fits, the rest past the limit is left out', () => {

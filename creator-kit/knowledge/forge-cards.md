@@ -2,10 +2,10 @@
 title: 创作向导做的卡
 summary: 向导做的卡里有什么、哪些能手改、和草稿的关系，怎么接着改和投稿
 since: 3.0.0
-checked: 3.2.0
+checked: 4.0.0
 help: [forge-start, forge-advanced, forge-bricks, forge-bricks-story, forge-stages-events, forge-status-bar, forge-polish, forge-save, forge-export-st, forge-front, card-check, card-check-bricks, card-edit, card-edit-talk, card-export, card-update-version, workshop-publish, forge-novel]
 sources: [server/forge/write.mjs, server/forge/prompts.mjs, server/forge/configure.mjs, server/forge/bricks.mjs, server/forge/status.mjs, server/forge/creation.mjs, server/forge/st-export.mjs, server/forge/index.mjs, server/forge/check-model.mjs, server/workshop/checks.mjs, server/workshop/publish.mjs]
-fingerprint: f6997cfa096f
+fingerprint: 8bd111f1c659
 ---
 
 # 创作向导做的卡
@@ -21,7 +21,7 @@ fingerprint: f6997cfa096f
 - 拿卡：卡片「⋯」→「导出角色卡」→「JSON 文件」（或 PNG、「带上图片和设置…」）。改完导入，同名时选「更新这张卡」原地更新（对话、配图、名册都留着），选「另存为新卡」就是另一张卡，和草稿再无关系。
 - 导出的文件是给 SillyTavern 用的样子：开了开场页的卡，`first_mes` 是 `<CoverPage/>` 加一句说明，真正的开场白都在 `alternate_greetings` 里；列表变量的初始值末尾带一个 `$__META_EXTENSIBLE__$`。这些都别删：开场页导回来程序会还原，列表的标记 CicaTavern 读变量时自己略过。
 - 状态栏的样子在 `extensions.cicatavern.status_bar`，给 SillyTavern 的那份是 `cicatavern-status-bar` 正则里的一整页 HTML。**手改了 `status_bar`，SillyTavern 那份不会跟着变**：改完在「修改角色卡 → 状态栏」里调一下，程序会重写那份。
-- 投稿前跑「检查这张卡」，没有「会出错」才能发。向导的卡带状态栏、MVU、建角页或开场页时，工坊检查会多一条 `scripts-present`（info，审核时人会看代码），不用改。
+- 投稿前跑「检查这张卡」，没有「会出错」才能发。向导的卡带状态栏、MVU、建角页或开场页，或者你手加了自己画的经营盘面时，工坊检查会多一条 `scripts-present`（info，审核时人会看代码），不用改。
 - 作者名是「默认人设的名字 + CicaTavern」，名字还是默认的「你」时只写 `CicaTavern`；用了别人卡的原文时只写作者自己的名字。
 - 导到 SillyTavern：记录数值的卡要酒馆助手（MVU 和美化状态栏靠它），用了分阶段性格或条件事件的卡要「提示词模板」扩展（ST-Prompt-Template）。创作者备注里写着。
 - 分工：从一个模糊的念头聊成一整张卡，向导最省事；按结构精确改条目、写卡片界面、写插件，交给 agent。作者自己小改，用「修改角色卡」里的「对话修改」和「检查这张卡」，这些改的是卡，不是草稿。
@@ -35,7 +35,7 @@ fingerprint: f6997cfa096f
 
 另外 `tags` 是 `["CicaTavern"]`，`creator_notes` 里有一句「由 CicaTavern「创作角色卡」生成。」。英文卡（写作语言是英文）对应的是 `Made with CicaTavern's card creator.`。用了别人卡的原文时这两样都没有，`creator` 也只写作者的名字。
 
-认得出这一点有用：「检查这张卡」对向导的卡会多查几样（列表能不能加新项、事件只发生一次），导出时也只给向导的卡补列表的扩展标记。改 `creator` 时别把结尾的 `CicaTavern` 去掉，除非作者要。
+认得出这一点有用：「检查这张卡」对向导的卡会多查几样（列表能不能加新项、事件只发生一次），导出时也只给向导的卡补列表的扩展标记。没有那段 MVU 脚本的卡只靠 `creator` 认，改它时别把结尾的 `CicaTavern` 去掉，除非作者要。
 
 ## 卡的字段：向导写了什么
 
@@ -89,7 +89,7 @@ fingerprint: f6997cfa096f
 - 「深度 0」在卡里写成 `position: after_char` 加 `extensions.position: 4`、`extensions.depth: 0`、`role: 0`（系统）。
 - 每条都是 `use_regex: true`、`exclude_recursion: true`、`prevent_recursion: true`、`probability: 100`。
 - 顺序（`insertion_order`）从 10 起，每一类（同一个角色的几条算一组）占一段十个号；二次解释排在所有条目后面，倒着排，第一个核心角色的离末尾最近。
-- 从小说开始、穿书、以一张已有的卡为底做的卡，书（或原卡世界书）里其余的条目原样排在向导写的条目后面。
+- 从小说开始、用已有的世界书、穿书、以一张已有的卡为底做的卡，书（或原卡世界书）里其余的条目排在向导写的条目后面：「详细」原样带上，「精简」「标准」只带一部分、长的截短；穿书的每条前面多一行「【出自《书名》】」。
 
 条目正文是写给模型看的设定，YAML 风格，每条只装一类信息。各类写什么、写多长见 [卡的内容怎么写](./writing.md)。世界书本身怎么触发、怎么排见 [./worldbook.md](./worldbook.md)。
 
@@ -264,7 +264,7 @@ fingerprint: f6997cfa096f
 这些不在卡的 JSON 里，在应用的配图设置里：
 
 - 保存时，方案里写了外貌标签的角色建进「角色名册」（名字、别名、男女、长相、衣着、要换的几套衣服）；方案的画风写进卡的配图画风（卡已经设了画风的不改）。
-- PNG 和 JSON 都不带名册、立绘、场景图；要带用「带上图片和设置…」导出（`#card-export-pack`）。
+- PNG 和 JSON 都不带名册、立绘、场景图；要带用「带上图片和设置…」导出（`#card-export-pack`）。4.0.0 起，勾了立绘时，自己加的表情和动作、每套衣服的表情也一起带；旧版应用导入时跳过这些。
 - 在向导里「更新这张卡」时，名册里新的角色加进去，已有的人在配图里改过的长相、音色、LoRA 不覆盖。
 
 ## 哪些能手改，哪些别动
@@ -290,7 +290,8 @@ fingerprint: f6997cfa096f
 
 - 「保存为角色卡」第一次存出一张卡，之后按钮变成「更新这张卡」：原地更新，已有的对话都保留。
 - 更新时，卡上这些会换成草稿里的：名字、描述、性格、场景、开场白（含备选）、对话示例、系统提示、每轮都要遵守、创作者备注、作者、标签、自带世界书、正则、角色备注、状态栏、玩家名（`server/forge/index.mjs` 的 `WRITTEN`），还有开场页、只读变量、卡里的酒馆助手脚本（只剩向导写的 MVU）。头像也换成草稿的。战斗与成长的规则换成方案里的，玩出来的敌人图鉴留着；模拟经营也换成方案里的。
-- 留着不动的：配图设置和名册里已有的人、挂载的世界书、分组和归档、在别处另加的剧本、「关掉脚本」的开关、建角页选项的图；在「修改角色卡」里给状态栏穿的定制外观（草稿自己没有外观时）。
+- 留着不动的：配图设置和名册里已有的人、挂载的世界书、分组和归档、在别处另加的剧本、「关掉脚本」的开关、建角页选项的图、经营规则里手加、向导自己不写的项（数值表 `sim.tune`、`sim.plugins`、4.0.0 起的经营盘面 `sim.board`）；在「修改角色卡」里给状态栏穿的定制外观（草稿自己没有外观时）。
+- 手加的远程素材包（`asset_manifest_url`、`asset_pack`）不在草稿里，更新后就没了，要重新写进卡。
 - **所以在「修改角色卡」「对话修改」「检查这张卡」里改的，或者 agent 改完导回来的，都会被换回草稿的样子。** 包括「角色采访」写的对话示例（草稿里 `mes_example` 是空的）。
 - 保存后卡在别处改过（文字或头像），点「更新这张卡」会先问；取消就不更新，确定才覆盖，被换下的头像收进「旧图」。
 
@@ -302,14 +303,14 @@ fingerprint: f6997cfa096f
 
 ## agent 怎么拿到卡、改完怎么交回
 
-1. 作者导出：卡片「⋯」→「导出角色卡」→「JSON 文件」最好改（安卓只有这一项）；「PNG 图片」里也是同一份；要连图一起，用「带上图片和设置…」导出 zip（`#card-export`、`#card-export-pack`）。
+1. 作者导出：卡片「⋯」→「导出角色卡」→「JSON 文件」最好改；「PNG 图片」里也是同一份；要连图一起，用「带上图片和设置…」导出 zip（`#card-export`、`#card-export-pack`）。
 2. 读 JSON 时留意它已经是给 SillyTavern 的样子：
    - 开了开场页且没取消「导出到 SillyTavern 时带上开场页」的，`first_mes` 是 `<CoverPage/>` 和一句说明，开场白全在 `alternate_greetings`，正则多了 `cicatavern-cover` 两条。改开场白就改 `alternate_greetings`，`first_mes` 别动。
    - 列表变量多了 `$__META_EXTENSIBLE__$`，留着。
 3. 改完让作者导入：左栏「导入角色卡、世界书或预设」。名字和已有的卡相同时会问（`#card-update-version`）：
    - 「更新这张卡」：原地更新，对话、配图、名册、分组都留着，卡自带的世界书换成文件里的。开场页的卡会还原成原来的开场白。草稿还连着这张卡，所以上面那条「别再从向导更新」照样要说。
    - 「另存为新卡」：一张新卡，和草稿没有关系，向导更新的是旧的那张。
-   - 带战斗与成长规则的卡，重新导入时沿用应用里的旧规则；要试新规则，先删旧卡再导入（见 [AGENTS.md](../AGENTS.md) 的格式速查）。
+   - 带战斗与成长规则（`game`）或模拟经营（`sim`，包括 4.0.0 起的 `board.replace`）的卡，重新导入时不管选哪个，都沿用应用里的旧规则；要试新规则，先删旧卡再导入（见 [AGENTS.md](../AGENTS.md) 的格式速查）。例外是用「带上图片和设置…」导出、勾了「游戏规则设置」的 zip：导入后用的是包里 `cicatavern-pack.json` 的 `rules` 和 `sim`，要改就改那里，只改卡文件里的不起作用。
 4. 导入后打开「检查这张卡」，把「会出错」的修完；进行中的对话要在「修改角色卡」顶上点「应用到当前对话」，或者在「设置 → 更多」里重建当前对话的前缀，才用上新的固定前缀（`#card-edit-prefix`）。
 
 ## 投稿到工坊
@@ -317,7 +318,7 @@ fingerprint: f6997cfa096f
 照 [tutorial/10](../tutorial/10-投稿和更新.md) 投。向导的卡多出来的几处：
 
 - **检查**：投稿第一步跑的是「检查这张卡」的程序检查，有 error 不让发。向导刚做好的卡通常没有问题；agent 手改过的，常见的是 `template-syntax`（EJS 改坏）、`initvar-broken`（YAML 改坏）、`draw-missing`（随机事件的正则改坏）。
-- **工坊的文件检查**（和 `node tools/cica-workshop.mjs check` 同一套，见 [spec/checks.md](../spec/checks.md)）：带状态栏、MVU、建角页或开场页的卡有一条 `scripts-present`（info），写着「带脚本：几段」，审核时人会读代码。这些代码不发消息、不调模型、不联网，「脚本」一步不用写理由。MVU 从 jsdelivr 加载，按库名认，不算「从网上加载代码」。纯文本卡没有这一条。`worldbook-template` 只查单独投的世界书，卡里的 EJS 不报它。
+- **工坊的文件检查**（和 `node tools/cica-workshop.mjs check` 同一套，见 [spec/checks.md](../spec/checks.md)）：带状态栏、MVU、建角页或开场页的卡，和手加了经营盘面的卡（4.0.0 起），有一条 `scripts-present`（info），写着「带脚本：几段」，审核时人会读代码。向导写的这些代码不发消息、不调模型、不联网，「脚本」一步不用写理由。MVU 从 jsdelivr 加载，按库名认，不算「从网上加载代码」。纯文本卡没有这一条。`worldbook-template` 只查单独投的世界书，卡里的 EJS 不报它。
 - **模拟经营**：手改过 `sim.tune` 时先看检查结果。认不出的名字或写错格式的值会用默认值，超过范围的数会按最接近的上限或下限算。可用的名字和范围见 [经营数值表](../spec/sim-tune.md)。
 - **预览图**：一个作品最多放 12 张。可以一次选多张，再逐张裁切、调顺序。旧版只显示前 6 张，建议先放最能说明玩法的图。
 - **作者**：卡里的 `creator` 是「默认人设的名字 + CicaTavern」，名字取「设置 → 写作 → 你的角色」里默认人设的；工坊显示的作者是投稿的账号，两者不必一样。
@@ -330,7 +331,7 @@ fingerprint: f6997cfa096f
 
 | 交给向导 | 交给 agent |
 | --- | --- |
-| 从一句话、一本小说、几本书聊成整张卡 | 按结构精确改某几条、批量改名、合并拆分条目 |
+| 从一句话、一份写好的人设、一本小说、几本书聊成整张卡（人设可以整段贴，4.0.0 起一次最多 3 万字，以前只读前 4000 字） | 按结构精确改某几条、批量改名、合并拆分条目 |
 | 出三版方案挑、按意见改方案 | 写卡片界面（`@frame-ui`）、自己画的状态栏、卡脚本 |
 | 状态栏的变量、主题、开场页、立绘、动效（不用写代码） | 写插件、mod、文件包，跑工具包的 `check` 和 `pack` |
 | 套话检查、按意见重写某一段、画头像 | 在卡里加向导没有的玩法（自己的 MVU 结构、复杂的 EJS） |
@@ -350,7 +351,7 @@ fingerprint: f6997cfa096f
 - **重写积木规则时删了标签或占位符。** 检查认不出积木，`[RANDOM_EVENT_1]` 原样发给模型，或者自查块露给玩家。只改内容。
 - **手改 `status_bar` 加了一项。** CicaTavern 里显示了，SillyTavern 里那份没有；初始变量里没有这一项时还会报 `status-path-missing`。在「修改角色卡 → 状态栏」里加，并在初始变量和更新规则里加上这个变量。
 - **删了 MVU 脚本或列表的 `$__META_EXTENSIBLE__$`，觉得 CicaTavern 里没用。** 在 CicaTavern 里确实不用，导到 SillyTavern 变量就不更新、列表加不了新项。
-- **把 `creator` 改成别的。** 应用不再认它是向导做的卡，「检查这张卡」少查几样，导出也不再补列表标记。要改作者名，保留结尾的 `CicaTavern`，或者告诉作者这个影响。
+- **把 `creator` 改成别的。** 卡里没有向导那段 MVU 脚本时，应用就不再认它是向导做的卡，「检查这张卡」少查几样，导出也不再补列表标记（脚本还在就照样认得）。要改作者名，保留结尾的 `CicaTavern`，或者告诉作者这个影响。
 
 ## 在 SillyTavern 里
 

@@ -1,8 +1,8 @@
 // 多端同步 (plans/36): the data folder as items, each with a fingerprint, readable and writable whole.
 // An item is what one decision is about: a card with its folder, a chat with its pictures, a book, a preset, one list
 // file, the portable settings, the providers. Its description: the document (parsed JSON, merged part by part) and the
-// files beside it ({ rel: { hash, size } }, rel from the data folder with '/'). Hashes of files are kept by size and
-// time (sync/hash-cache.json), so a folder of pictures is read once.
+// files beside it ({ rel: { hash, size } }, rel from the data folder with '/'). Hashes of files are kept by file
+// identity, size and timestamps (sync/hash-cache.json), so an unchanged folder of pictures is read once.
 // Only a file that is not there (ENOENT) is absent. One that is there and cannot be read (damaged, held by another
 // program) makes its item `unreadable`: left out of the run on both sides, never taken as deleted.
 import { readdir, readFile, stat } from 'node:fs/promises'
@@ -110,6 +110,12 @@ export function oldPictures(chat) {
 }
 // <file>.bad-<time>: where the store moves a file it could not read.
 const MOVED_ASIDE = /^(.+)\.bad-(\d+)$/
+// A restore can preserve the size and mtime of a document, guide or picture.
+// Rebuild old cache entries that don't carry the complete stamp.
+const stamp = info => ({ s: info.size, m: info.mtimeMs, ino: info.ino, ctime: info.ctimeMs })
+const matches = (known, info) => known && known.s === info.size && known.m === info.mtimeMs &&
+  known.ino === info.ino && known.ctime === info.ctimeMs
+
 /** A file's stat, null only when it is not there. */
 async function statOrNone(file) {
   try {
@@ -172,7 +178,7 @@ export function createItems(store, { root: syncRoot, owned = async () => ({}), g
   const dataRoot = store.dirs.root
   const at = rel => path.join(dataRoot, ...rel.split('/'))
   const cacheFile = path.join(syncRoot, 'hash-cache.json')
-  // rel → { s: size, m: mtimeMs, h: hash } for files; rel → { s, m, d: { variant: docHash }, label, cardId, old, updatedAt } for documents.
+  // Files keep a stamp and a hash; documents also distinguish the history variants.
   let cache = null
   let cacheDirty = false
   let saveTimer = null
@@ -203,29 +209,28 @@ export function createItems(store, { root: syncRoot, owned = async () => ({}), g
     const { files } = await loadCache()
     const known = files.get(rel)
     const json = rel.endsWith('.json')
-    if (known && known.s === info.size && known.m === info.mtimeMs && (!json || known.j)) return { hash: known.h, size: info.size, mtime: info.mtimeMs }
+    if (matches(known, info) && (!json || known.j)) return { hash: known.h, size: info.size, mtime: info.mtimeMs }
     let hash
     try {
-      hash = await hashFile(at(rel))
-      // A list beside a document (the 存档, the 立绘, the guide's talk) is the app's JSON: one that does not parse was
-      // damaged, and must not go over the good one the other device has.
-      if (json) await readStrict(rel)
+      if (json) {
+        // Validate exactly the bytes that are being identified. A damaged
+        // companion must not replace the readable one on the other device.
+        const data = await readFile(at(rel))
+        const value = JSON.parse(data.toString('utf8'))
+        if (value === null || typeof value !== 'object') throw new Error('empty')
+        hash = sha(data)
+      } else hash = await hashFile(at(rel))
     } catch (error) {
       // Deleted since it was listed: not there. Held by another program: not known.
       if (error.code === 'ENOENT') return null
       throw unreadable(error)
     }
-    files.set(rel, { s: info.size, m: info.mtimeMs, h: hash, ...(json ? { j: 1 } : {}) })
+    files.set(rel, { ...stamp(info), h: hash, ...(json ? { j: 1 } : {}) })
     cacheDirty = true
     saveCache()
     return { hash, size: info.size, mtime: info.mtimeMs }
   }
 
-  async function readStrict(rel) {
-    const value = JSON.parse(await readFile(at(rel), 'utf8'))
-    if (value === null || typeof value !== 'object') throw new Error('empty')
-    return value
-  }
   /** A document, read as the store reads it: control characters a power cut left in it are mended, not a damaged file. */
   const readWritten = async rel => {
     const text = await readFile(at(rel), 'utf8')
@@ -259,7 +264,7 @@ export function createItems(store, { root: syncRoot, owned = async () => ({}), g
     if (!info?.isFile()) return null
     const { docs } = await loadCache()
     let known = docs.get(rel)
-    if (!known || known.s !== info.size || known.m !== info.mtimeMs) known = { s: info.size, m: info.mtimeMs, d: {} }
+    if (!matches(known, info)) known = { ...stamp(info), d: {} }
     // Each variant with its own old pictures: kept once for both, the one read first decided which files the other has.
     if (!known.d[variant] || !known.old?.[variant]) {
       let value

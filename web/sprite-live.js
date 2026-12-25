@@ -3,7 +3,7 @@
 // marks and shifts by depth after the pointer or the phone's tilt. One canvas a picture, standing in for its <img>;
 // one animation loop for all of them, running only while one can be seen. Pictures without extra pictures, or a
 // device that cannot (or should not), breathe as a whole in CSS instead (.vn-actor img.breathing); see liveMode.
-import { blinkWeights, bodyByEyes, bodyRows, createTracks, easePull, eyeBand, liveMode, liveStrengths, lookPull, sameShape, springTo } from '/shared/sprite-live.js'
+import { blinkWeights, bodyByEyes, bodyRows, createTracks, easePull, eyeBand, liveMode, liveStrengths, lookPull, mouthColumns, mouthFrame, sameShape, springTo } from '/shared/sprite-live.js'
 
 const VERTEX = `
 attribute vec2 a_pos;
@@ -45,6 +45,13 @@ uniform vec2 u_ptr;
 uniform vec4 u_band;
 uniform vec4 u_body;
 uniform vec4 u_band2;
+uniform sampler2D u_mouths;
+uniform vec4 u_mouthBox;
+uniform vec3 u_mouth;
+uniform vec4 u_lipBasis;
+uniform vec2 u_lipSize;
+uniform bool u_ink;
+uniform vec4 u_articulation;
 varying vec2 v_uv;
 
 // One eye's box, its edges feathered: where the half-shut and shut pictures replace the open eyes.
@@ -54,6 +61,44 @@ float eyeArea(vec4 band, vec2 src) {
   vec2 soft = size * vec2(0.12, 0.22);
   return smoothstep(band.x, band.x + soft.x, src.x) * (1.0 - smoothstep(band.z - soft.x, band.z, src.x))
     * smoothstep(band.y, band.y + soft.y, src.y) * (1.0 - smoothstep(band.w - soft.y, band.w, src.y));
+}
+
+// Fit each tile to the requested articulation around this drawing's own tilted lip line.
+// Only deform the inside of the patch: at the cheeks the original coordinates stay fixed.
+vec3 mouthOf(float tile, vec2 p, vec2 scale) {
+  vec2 d = p - u_lipBasis.xy;
+  d.y -= d.x * u_lipBasis.z;
+  float local = 1.0 - smoothstep(0.22, 0.46, length(d));
+  vec2 moved = d * (1.0 / scale - 1.0) * local;
+  moved.y += moved.x * u_lipBasis.z;
+  vec2 uv = clamp(p + moved, 0.005, 0.995);
+  return texture2D(u_mouths, vec2((tile + uv.x) / 3.0, uv.y)).rgb;
+}
+
+// Isolated premultiplied lips. The lip line is anchored above the moving lower jaw.
+// The last tile erases the old stroke only; neither its shadow nor the nose is warped.
+vec4 ink(float tile, vec2 p, vec2 scale) {
+  vec2 pivot = vec2(0.5, 0.405);
+  vec2 uv = clamp((p - pivot) / scale + pivot, 0.01, 0.99);
+  return texture2D(u_mouths, vec2((tile + uv.x) / 8.0, uv.y));
+}
+
+vec3 speaking(vec3 face, vec2 p, float said) {
+  vec4 skin = ink(7.0, p, vec2(1.0));
+  vec3 rest = face * (1.0 - skin.a) + skin.rgb;
+  float w = clamp(0.47 + u_lipSize.x * 0.51, 0.90, 1.16);
+  float h = u_lipSize.y;
+  vec4 detail = u_articulation;
+  float remaining = max(0.0, 1.0 - dot(detail, vec4(1.0)));
+  vec3 base = u_mouth * (remaining / max(said, 0.001));
+  vec4 lips = ink(0.0, p, vec2(w, 0.50 + h)) * base.x
+            + ink(1.0, p, vec2(w, 0.36 + h * 0.86)) * base.y
+            + ink(2.0, p, vec2(0.55 + 0.44 * w, 0.54 + 0.49 * h)) * base.z
+            + ink(3.0, p, vec2(w, 0.66 + h * 0.68)) * detail.x
+            + ink(4.0, p, vec2(w, 0.80 + h * 0.40)) * detail.y
+            + ink(5.0, p, vec2(w, 0.48 + h * 0.79)) * detail.z
+            + ink(6.0, p, vec2(w, 0.27 + h * 0.77)) * detail.w;
+  return rest * (1.0 - lips.a) + lips.rgb;
 }
 
 void main() {
@@ -125,6 +170,27 @@ void main() {
     vec3 shut = texture2D(u_blink, src).rgb * col.a;
     col.rgb = mix(col.rgb, halfShut, u_halfW * area);
     col.rgb = mix(col.rgb, shut, u_shut * area);
+  }
+  float said = u_mouth.x + u_mouth.y + u_mouth.z;
+  if (said > 0.001) {
+    // Speaking: a little open, open or rounded in place of the mouth as drawn.
+    vec2 p = (src - u_mouthBox.xy) / (u_mouthBox.zw - u_mouthBox.xy);
+    // The upper third of the box belongs to the philtrum. Keep this in unwarped
+    // patch coordinates for both layouts, even when the actor turns or opens wide.
+    float area = eyeArea(u_mouthBox, src) * smoothstep(0.33334, u_ink ? 0.345 : 0.383, p.y);
+    if (area > 0.0 && u_ink) {
+      vec3 face = col.rgb / max(col.a, 0.001);
+      col.rgb = mix(col.rgb, speaking(face, p, said) * col.a, area * said);
+    } else if (area > 0.0) {
+      float w = u_lipSize.x * u_lipBasis.w;
+      float h = u_lipSize.y;
+      // The small tile starts flatter than the open one. Bring them towards a common
+      // height through the cross-fade, instead of superimposing two different lip lines.
+      vec3 mouth = mouthOf(0.0, p, vec2(w, clamp(h * 1.92, 0.68, 1.33))) * u_mouth.x
+        + mouthOf(1.0, p, vec2(w, max(h, 0.49))) * u_mouth.y
+        + mouthOf(2.0, p, vec2(0.65 + 0.39 * w, 0.50 + 0.55 * h)) * u_mouth.z;
+      col.rgb = mix(col.rgb, col.rgb * (1.0 - said) + mouth * col.a, area);
+    }
   }
   gl_FragColor = col;
 }`
@@ -228,7 +294,7 @@ export function createSpriteLive({ paused = () => false, setting = () => true, c
    * @param frame - how the cut-out was made from the file: { width, height } the file scaled, { x, y, w, h } kept of it
    */
   function prepare(src, urls, frame) {
-    const key = `${src}|${urls.depth ?? ''}|${urls.blink ?? ''}|${urls.mask ?? ''}`
+    const key = JSON.stringify([src, urls.depth, urls.blink, urls.half, urls.mask, urls.mouth, urls.mouthBox, frame])
     if (prepared.has(key)) {
       const kept = prepared.get(key)
       prepared.delete(key)
@@ -252,7 +318,15 @@ export function createSpriteLive({ paused = () => false, setting = () => true, c
         return aligned(picture, frame, w, h, Math.max(1, Math.round(Math.max(2, height / 220) * h / height)))
       }
       const [depth, mask, blink, half] = await Promise.all([extra(urls.depth, true), extra(urls.mask, true), extra(urls.blink, false), extra(urls.half, false)])
-      if (!depth && !mask && !blink) {
+      // Local mouth tiles, not full-size pictures. A bad atlas must not disable blinking.
+      const box = mouthFrame(urls.mouthBox, frame)
+      const atlas = box && urls.mouth ? await loadImage(urls.mouth) : null
+      const columns = atlas && mouthColumns(atlas.naturalWidth, atlas.naturalHeight, urls.mouthBox, frame)
+      const mouth = columns ? {
+        atlas: columns === 8 ? inkAtScale(atlas, (box.x1 - box.x0) * frame.w, (box.y1 - box.y0) * frame.h) : atlas,
+        box, ink: columns === 8, basis: columns === 3 ? lipBasis(atlas) : null,
+      } : null
+      if (!depth && !mask && !blink && !mouth) {
         free(half)
         return null
       }
@@ -271,7 +345,7 @@ export function createSpriteLive({ paused = () => false, setting = () => true, c
       // The head turns about its middle: between the eyes when they were found, else the middle of its rows.
       const head = { x: band ? (band.x0 + band.x1) / 2 : body.headX, y: body.headY, r: body.headR }
       head.depth = depth ? meanDepth(depth, pixels, sw, sh, head) : 0.5
-      return { image, width, height, depth, mask, blink: band ? blink : null, half: band ? half : null, band, body, head, depthRef: depth ? meanDepth(depth, pixels, sw, sh) : 0.5, useG: mask ? hasGreen(mask) : 0 }
+      return { image, width, height, depth, mask, blink: band ? blink : null, half: band ? half : null, mouth, band, body, head, depthRef: depth ? meanDepth(depth, pixels, sw, sh) : 0.5, useG: mask ? hasGreen(mask) : 0 }
     })().catch(error => {
       console.warn('live sprite failed', error)
       return null
@@ -367,12 +441,20 @@ export function createSpriteLive({ paused = () => false, setting = () => true, c
     texture(gl, 2, layers.mask, false, [0, 0, 0, 255])
     texture(gl, 3, layers.blink, false, blank)
     texture(gl, 4, layers.half, false, blank)
+    texture(gl, 5, layers.mouth?.atlas, Boolean(layers.mouth?.ink), blank)
     const u = name => gl.getUniformLocation(program, name)
     gl.uniform1i(u('u_img'), 0)
     gl.uniform1i(u('u_depth'), 1)
     gl.uniform1i(u('u_mask'), 2)
     gl.uniform1i(u('u_blink'), 3)
     gl.uniform1i(u('u_half'), 4)
+    gl.uniform1i(u('u_mouths'), 5)
+    const lips = layers.mouth?.box
+    if (lips) {
+      gl.uniform4f(u('u_mouthBox'), lips.x0, lips.y0, lips.x1, lips.y1)
+      gl.uniform1i(u('u_ink'), layers.mouth.ink ? 1 : 0)
+      if (!layers.mouth.ink) gl.uniform4f(u('u_lipBasis'), ...layers.mouth.basis)
+    }
     gl.uniform1f(u('u_aspect'), layers.width / layers.height)
     gl.uniform1f(u('u_depthRef'), layers.depthRef)
     gl.uniform1f(u('u_useG'), layers.useG)
@@ -393,7 +475,8 @@ export function createSpriteLive({ paused = () => false, setting = () => true, c
       framed, box: null, posed: false, born: performance.now(), pull: 0, seen: { x: 0, y: 0 },
       uniforms: {
         breath: u('u_breath'), shoulders: u('u_shoulders'), lean: u('u_lean'), time: u('u_time'), shut: u('u_shut'), half: u('u_halfW'), ptr: u('u_ptr'),
-        head: u('u_head'), hair: u('u_hair'), sway: u('u_sway'),
+        head: u('u_head'), hair: u('u_hair'), sway: u('u_sway'), mouth: u('u_mouth'), lipSize: u('u_lipSize'),
+        articulation: u('u_articulation'),
       },
     }
   }
@@ -434,6 +517,12 @@ export function createSpriteLive({ paused = () => false, setting = () => true, c
     gl.uniform1f(uniforms.half, eyes.half)
     // In a box of their own the view shifts with the mouse only as far as it holds them (a phone's tilt always does).
     const shift = strength.depth * (item.framed && fine ? item.pull : 1)
+    const said = item.layers.mouth ? item.tracks.mouth?.(now) : null
+    gl.uniform3f(uniforms.mouth, said?.small ?? 0, said?.open ?? 0, said?.round ?? 0)
+    if (said) {
+      gl.uniform2f(uniforms.lipSize, said.width, said.height)
+      if (item.layers.mouth.ink) gl.uniform4f(uniforms.articulation, said.stretch, said.dental, said.parted, said.wide)
+    }
     gl.uniform2f(uniforms.ptr, pointer.x * shift, pointer.y * shift)
     gl.clearColor(0, 0, 0, 0)
     gl.clear(gl.COLOR_BUFFER_BIT)
@@ -571,6 +660,48 @@ function drawn(source, width, height) {
   const { data } = context.getImageData(0, 0, width, height)
   free(canvas)
   return data
+}
+
+// Supersampled transparent strokes alias at character scale if the GPU samples only
+// one texel. Downsample once, before upload, always keeping the eight tiles aligned.
+function inkAtScale(atlas, w, h) {
+  const width = Math.max(1, Math.round(w)) * 8
+  const height = Math.max(1, Math.round(h))
+  if (width >= atlas.naturalWidth || height >= atlas.naturalHeight) return atlas
+  const canvas = Object.assign(document.createElement('canvas'), { width, height })
+  const context = canvas.getContext('2d')
+  context.imageSmoothingQuality = 'high'
+  context.drawImage(atlas, 0, 0, width, height)
+  return canvas
+}
+
+// Estimate the tilt and anchor from the contrast *between* the flat and open tiles.
+// Shadows already present on both sides of the face cancel. Once per atlas, never per frame.
+function lipBasis(atlas) {
+  const w = 64, h = 48
+  const pixels = drawn(atlas, w * 3, h)
+  let sum = 0, sx = 0, sy = 0, xx = 0, xy = 0
+  for (let j = 10; j < h - 10; j++) {
+    for (let i = 12; i < w - 12; i++) {
+      const p = 4 * (j * w * 3 + i)
+      const q = p + 4 * w
+      const v = Math.max(0, pixels[p + 1] - pixels[q + 1] - 24) * pixels[q + 3] / 255
+      const x = (i + 0.5) / w
+      const y = (j + 0.5) / h
+      sum += v
+      sx += x * v
+      sy += y * v
+      xx += x * x * v
+      xy += x * y * v
+    }
+  }
+  if (sum < 250) return [0.5, 0.46, 0, 1]
+  const x = sx / sum
+  const y = sy / sum
+  const variance = Math.max(0.001, xx / sum - x * x)
+  const slope = (xy / sum - x * y) / variance
+  const widen = Math.min(1.12, Math.max(0.94, 1.3 - 3.3 * Math.sqrt(variance)))
+  return [Math.min(0.57, Math.max(0.43, x)), Math.min(0.53, Math.max(0.39, y - 0.045)), Math.min(0.65, Math.max(-0.65, slope)), widen]
 }
 
 /** Canvases done with: their memory given back now (a canvas of no size holds none). */

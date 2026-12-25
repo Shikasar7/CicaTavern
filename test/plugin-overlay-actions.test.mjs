@@ -63,7 +63,7 @@ function example(cardId, chatId, otherId, revision) {
   return { format: 'cicatavern-plugin', version: 1, name: 'Orbit check', pages: { overlay: { title: 'Checks', html } } }
 }
 
-test('overlay: basic preferences and theme, separate grants, gestures, host confirmations and version changes', { skip: !browserPath() }, async t => {
+test('overlay: basic preferences and theme, each ability turned off alone, gestures, host confirmations and version changes', { skip: !browserPath() }, async t => {
   const dataRoot = await mkdtemp(path.join(tmpdir(), 'cica-overlay-actions-'))
   const app = createApp({ dataRoot, proxy: 'off' })
   const server = await app.listen({ port: 0 })
@@ -107,11 +107,7 @@ test('overlay: basic preferences and theme, separate grants, gestures, host conf
   await page.cdp('Page.navigate', { url: root + '/' })
   await page.media([{ name: 'prefers-reduced-motion', value: 'reduce' }])
   const result = name => page.once('Object.hasOwn(window.outcomes, "' + name + '")', 'outcomes.' + name)
-  const open = async () => {
-    await page.click('.plugin-orb:not([hidden])')
-    await page.until("!!document.querySelector('.overlay-permissions[open]')")
-    assert.deepEqual(await page.evaluate("[...document.querySelectorAll('.overlay-permissions input')].map(i=>i.checked)"), [false, false, false, false])
-  }
+  const FOUR = ['navigationRead', 'navigationSwitch', 'appUi', 'libraryEdit']
   const press = async (i, name) => {
     // A visible iframe can still be missing from the browser's compositor
     // hit-test tree. Focus the exact fixture button, wait for both documents
@@ -134,8 +130,12 @@ test('overlay: basic preferences and theme, separate grants, gestures, host conf
     })
   }
   await page.until("document.querySelector('#chat-title')?.textContent === 'Original'")
-  await open()
-  await page.click('.overlay-approve')
+  for (const code of FOUR) await submit(`plugins/${plugin}/abilities`, { code, on: false }, 'PUT')
+  await page.until("!document.querySelector('.plugin-orb:not([hidden])') ? false : ![...document.querySelectorAll('dialog[open]')].length")
+  // The page has them off before it is opened.
+  await page.until(`fetch('/api/global-scripts').then(r => r.json()).then(v => v.plugins[0].off?.length === 4)`)
+  await new Promise(done => setTimeout(done, 500))
+  await page.click('.plugin-orb:not([hidden])')
   const denied = await result('ready')
   assert.equal(denied.revision, 1)
   assert.ok(denied.lang && denied.accent)
@@ -152,9 +152,15 @@ test('overlay: basic preferences and theme, separate grants, gestures, host conf
   await page.click('.overlay-close')
   await page.click('#open-settings')
   await page.clickWhen("[...document.querySelectorAll('[data-panel=more] button')].find(b => b.textContent.trim().startsWith('插件'))")
-  await page.clickWhen("[...document.querySelectorAll('.plugins-dialog[open] button')].find(b => b.textContent==='悬浮窗权限')")
-  await page.evaluate("document.querySelectorAll('.overlay-permissions input').forEach(i=>i.click()); delete outcomes.ready")
-  await page.click('.overlay-approve')
+  await page.clickWhen("[...document.querySelectorAll('.plugins-dialog[open] button')].find(b => b.textContent==='权限…')")
+  await page.until("!!document.querySelector('.plugin-permissions[open]')")
+  assert.deepEqual(await page.evaluate("[...document.querySelectorAll('.plugin-permissions .switch')].map(i=>i.checked)"), [true, false, false, false, false], 'the overlay itself, then the four')
+  for (let i = 1; i < 5; i++) {
+    const one = `document.querySelectorAll('.plugin-permissions .switch')[${i}]`
+    await page.evaluate(`${one}.click()`)
+    await page.until(`${one}.checked && !${one}.disabled`)
+  }
+  await page.evaluate("delete outcomes.ready")
   await page.evaluate("document.querySelectorAll('dialog[open]').forEach(d=>d.close())")
   await page.click('.plugin-orb')
   const allowed = await result('ready')
@@ -202,9 +208,9 @@ test('overlay: basic preferences and theme, separate grants, gestures, host conf
   assert.equal(await install(2, plugin), plugin)
   await page.evaluate('window.beforeReload = true; location.reload()')
   await page.until("!window.beforeReload && document.querySelector('#chat-title')?.textContent === 'New title'")
-  await open()
-  await page.click('.overlay-approve')
+  await page.click('.plugin-orb:not([hidden])')
   const upgraded = await result('ready')
   assert.equal(upgraded.revision, 2)
-  for (const key of ['switching', 'reading', 'edit', 'ui']) assert.equal(upgraded[key], 'NOT_ALLOWED', key)
+  assert.equal(upgraded.reading.chatId, chat.id, 'an update asks nothing')
+  for (const key of ['switching', 'edit', 'ui']) assert.equal(upgraded[key], 'NEED_GESTURE', key)
 })

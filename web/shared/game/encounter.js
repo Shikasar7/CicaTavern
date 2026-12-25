@@ -111,11 +111,12 @@ export function sparOf(sheet, day) {
 
 /**
  * Why a 切磋 cannot be asked for now (CicaTavern.spar, the page and the server alike), or '' when it can: 'card' (not
- * this chat's card's own page), 'rules' (the rules off, or short of fights), 'foe' (none of the bestiary, or a name
+ * this chat's card's own page), 'closed' (a plugin, and the card lets none act on its game), 'rules' (the rules off, or short of fights), 'foe' (none of the bestiary, or a name
  * that cannot stand in a mark), 'busy' (a reply being written, or a fight under way).
  */
-export function sparRefused(book, name, { ownCard = true, busy = false } = {}) {
+export function sparRefused(book, name, { ownCard = true, plugin = false, busy = false } = {}) {
   if (!ownCard) return 'card'
+  if (plugin && book?.plugins === false) return 'closed'
   if (!rulesOn(book) || !gateKinds(book).includes('battle')) return 'rules'
   if (!markableName(name) || !bestiaryName(book.foes, name)) return 'foe'
   return busy ? 'busy' : ''

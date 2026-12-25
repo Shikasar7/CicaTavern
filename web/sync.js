@@ -3,6 +3,7 @@
 // web/app.js loads this file when the window is first opened, so a server started before the file existed still
 // serves the page.
 import { t } from '/i18n.js'
+import { guideMark } from '/manual-links.js'
 
 const KIND_TEXT = () => ({
   cards: [t`角色卡`, t`卡和它的头像、立绘、场景图、CG、配乐、存档、卡界面的存储，还有创作中的卡。从工坊装的卡，工坊给它的限制一起带过去`],
@@ -116,7 +117,7 @@ export async function openSync(d) {
 function frame(title, children, back) {
   const { el } = deps
   dialog.replaceChildren(el('form', { method: 'dialog', class: 'sync-form' }, [
-    el('h2', { text: title }),
+    el('h2', {}, [title, guideMark('devices')]),
     ...children,
     el('div', { class: 'row between sync-foot' }, [
       el('span'),

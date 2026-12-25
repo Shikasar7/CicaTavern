@@ -1,15 +1,17 @@
 // Pictures and voice for replies: the 配图 / 朗读 buttons, the picture strip
 // under a reply, the reading bar above the input box and the settings window.
 // Nothing here changes what the model sees.
+import { mouthTrack } from '/shared/lip-sync.js'
 import { createCardMedia } from '/card-media.js'
 import { applyGain, levelGain, loudnessDb, readyVoiceSources, sourcesToAsk, speechChunks, wavBytes } from '/shared/speech.js'
 import { hasMarks, speakerNames, splitLines } from '/shared/vn.js'
 import { ACTION_ICONS, comboBox, countsAsEdit, createMenu, filledByBrowser, MENU_ICONS, whoLine } from '/menu.js'
 import { locale, t, zh } from '/i18n.js'
+import { withFix } from '/manual-links.js'
 import { watchModels } from '/model-catalog.js'
 import { FISH_MODELS, GEMINI_TTS_MODELS, isSpeechModel, MINIMAX_MODELS, MOSS_MODELS, OPENAI_TTS_MODELS, QWEN_TTS_MODELS, speaksByName, voiceListText } from '/shared/voice-models.js'
-import { NAI_MODELS, historyStrip } from '/draw-choice.js'
-import { GEMINI_IMAGE_MODELS, IMAGE_MODEL, IMAGE_URL_PROVIDER, STYLE_PRESETS, hostOf, findAnchor, currentImagePreset, imagePresetChange, imagePresetOf, stylePresetOf } from '/shared/draw.js'
+import { NAI_MODELS, historyStrip, imageModelOptions } from '/draw-choice.js'
+import { GEMINI_IMAGE_MODELS, IMAGE_MODEL, providerModelIds, IMAGE_URL_PROVIDER, STYLE_PRESETS, hostOf, findAnchor, currentImagePreset, imagePresetChange, imagePresetOf, stylePresetOf } from '/shared/draw.js'
 import { blackBars } from '/shared/cutout.js'
 import { zoomedQuery } from '/theme.js'
 
@@ -29,12 +31,13 @@ function voiceVolume() {
  * A voice's audio brought to the loudness every voice is played at (shared/speech.js), times a cast member's
  * 音量 (1 = as levelled), as an object URL: a WAV, or the audio as it came where it cannot be decoded here.
  */
-async function levelledUrl(blob, volume = 1) {
+async function levelledUrl(blob, volume = 1, onSamples = null) {
   try {
     if (typeof OfflineAudioContext === 'undefined') throw new Error('no Web Audio')
     const decoded = await new OfflineAudioContext(1, 1, 44100).decodeAudioData(await blob.arrayBuffer())
     const channels = Array.from({ length: decoded.numberOfChannels }, (_, i) => decoded.getChannelData(i))
     const gain = levelGain(loudnessDb(channels, decoded.sampleRate), volume)
+    onSamples?.(channels[0], decoded.sampleRate)
     return URL.createObjectURL(new Blob([wavBytes(channels.map(data => applyGain(data, gain)), decoded.sampleRate)], { type: 'audio/wav' }))
   } catch {
     return URL.createObjectURL(blob)
@@ -103,7 +106,7 @@ function presetLabel(settings, providers = [], own = []) {
     novelai: [String(settings.naiModel ?? '').replace(/^nai-diffusion-(\d)-(\d)-/, 'V$1.$2 ').replace(/^nai-diffusion-(\d)-/, 'V$1 ')],
     comfy: [settings.comfyMode === 'simple' ? settings.comfyModel : t`导入的工作流`, settings.comfyUrl],
     sdwebui: [settings.sdUrl],
-  }[backend] ?? [settings.localModels?.[backend]]
+  }[backend] ?? [ownOne?.models?.find(m => m.id === settings.localModels?.[backend])?.label ?? settings.localModels?.[backend]]
   return [IMAGE_BACKEND_TEXT[backend] ?? ownOne?.name ?? backend, ...model].filter(Boolean).join(' · ')
 }
 // The 画风预设 by id (web/shared/draw.js STYLE_PRESETS has their words).
@@ -235,8 +238,9 @@ function browserVoice(ref) {
  * @param deps - { api, el, toast, guard, getChat, getModels, openProviders, saveFile,
  *   pickDraw(options) (web/draw-choice.js: the 画图方式 and model for one picture) }
  */
+/** @param openCloset - ({ cardId, entryId }) opens 换装间 (web/vn.js); nothing given: the open chat's card. */
 /** @param onSpeak - ({ state: 'start' | 'end', nodeId }) as the app's own reading starts and ends (CicaTavern.voice.onSpeak, plans/56). */
-export function initMedia({ deferredEditor, popMenu, api, el, toast, guard, getChat, getModels, openProviders, saveFile, pickDraw, pickPicture = null, openGallery = null, onPictures = () => {}, onCgs = () => {}, getCards = null, onWear = () => {}, onSpeak = () => {} }) {
+export function initMedia({ deferredEditor, popMenu, api, el, toast, guard, getChat, getModels, openProviders, saveFile, pickDraw, pickPicture = null, openGallery = null, onPictures = () => {}, onCgs = () => {}, getCards = null, openCloset = () => {}, onSpeak = () => {} }) {
   const $ = id => document.getElementById(id)
   // The settings window (配图与朗读) as a menu of parts (web/menu.js).
   // The roster's saved fields have data keys instead of form names. Count only
@@ -344,7 +348,7 @@ export function initMedia({ deferredEditor, popMenu, api, el, toast, guard, getC
       { id: 'draw', icon: 'picture', label: job ? jobLabel(job) : t`配图`, sub: t`先写提示词，给你看过再画`, hint: DRAW_HINT, onClick: wait(() => writePrompt(node)) },
       { id: 'library', icon: 'library', label: t`提示词库`, sub: t`用以前画过或存下的提示词`, hint: t`用以前画过或存下的提示词给这段配图，可以先改再画`, onClick: wait(() => openLibrary({ node, chatId: getChat()?.id })) },
       { id: 'pick', icon: 'upload', label: t`选图`, sub: t`从图库选一张，或上传本地图片`, hint: t`从图库（画过的配图、背景、立绘、卡的 CG）选一张，或上传本地图片，当这段的配图`, onClick: wait(() => choosePicture(node)) },
-      hasWardrobe() ? { id: 'wear', icon: 'wear', label: t`换衣服…`, sub: t`谁现在穿哪一套，从这里起生效`, onClick: () => openWear() } : null,
+      hasWardrobe() ? { id: 'wear', icon: 'wear', label: t`换装间…`, sub: t`换衣服、表情和动作，能先看再穿`, onClick: () => openWear() } : null,
       { id: 'read', icon: reading ? 'stop' : 'voice', label: reading ? t`停止朗读` : t`朗读`, onClick: () => (reading ? player.stop() : readNode(node)) },
     ].filter(Boolean)
   }
@@ -485,11 +489,11 @@ export function initMedia({ deferredEditor, popMenu, api, el, toast, guard, getC
     ]
   }
 
-  function gallery(chat, node) {
+  function gallery({ id: chatId }, node) {
     const images = node.media?.images ?? []
     const job = state.jobs.get(node.id)
     const failure = state.failures.get(node.id)
-    const failed = failure?.chatId === chat.id ? failure : null
+    const failed = failure?.chatId === chatId && !failure.quiet ? failure : null
     if (!images.length && !job && !failed) return el('div', { class: 'reply-images', 'data-gallery': node.id, hidden: true })
     // 重画 in the works: its frame stands where the picture is.
     const inPlace = job?.replace && images.some(image => image.file === job.replace)
@@ -497,7 +501,7 @@ export function initMedia({ deferredEditor, popMenu, api, el, toast, guard, getC
       ...images.map(image => {
         if (inPlace && image.file === job.replace) return sized(pendingFigure(job, image.anchor), image)
         const fresh = state.fresh.delete(image.file)
-        const img = el('img', { src: `/api/media/${chat.id}/${image.file}`, alt: image.prompt, loading: fresh ? 'eager' : 'lazy', width: image.width, height: image.height, class: fresh ? 'fresh' : null, style: fresh ? `--ratio: ${ratioOf()}` : null, onclick: () => viewImage(chat, node, image) })
+        const img = el('img', { src: `/api/media/${chatId}/${image.file}`, alt: image.prompt, loading: fresh ? 'eager' : 'lazy', width: image.width, height: image.height, class: fresh ? 'fresh' : null, style: fresh ? `--ratio: ${ratioOf()}` : null, onclick: () => viewImage(chatId, image) })
         // A new picture develops out of the blurred frame it replaced.
         if (fresh) {
           // Timers, not animation frames: those pause while the window is in the background.
@@ -514,11 +518,14 @@ export function initMedia({ deferredEditor, popMenu, api, el, toast, guard, getC
             sizeBar(image),
             // Its buttons lie on it: 重画, and the rest behind ⋯.
             el('div', { class: 'reply-acts' }, [
-              image.prompt ? el('button', { type: 'button', class: 'reply-act', title: t`同一段提示词再画一张换掉这张，可以先选画图方式和模型；这张留在旧图里`, disabled: Boolean(job), onclick: () => redraw(node, image, chat.id) }, [actIcon('redo'), el('span', { text: t`重画` })]) : null,
-              el('button', { type: 'button', class: 'reply-act', title: t`更多`, 'aria-label': t`这张图：更多`, 'aria-haspopup': 'menu', 'aria-expanded': 'false', onclick: event => popMenu(event.currentTarget, pictureMenu(chat, node, image), { sheet: true }) }, [actIcon('more')]),
+              image.prompt ? el('button', { type: 'button', class: 'reply-act', title: t`同一段提示词再画一张换掉这张，可以先选画图方式和模型；这张留在旧图里`, disabled: Boolean(job), onclick: () => redraw(node, image, chatId) }, [actIcon('redo'), el('span', { text: t`重画` })]) : null,
+              el('button', { type: 'button', class: 'reply-act', title: t`更多`, 'aria-label': t`这张图：更多`, 'aria-haspopup': 'menu', 'aria-expanded': 'false', onclick: event => {
+                const current = getChat()
+                if (current?.id === chatId) popMenu(event.currentTarget, pictureMenu(current, node, image), { sheet: true })
+              } }, [actIcon('more')]),
             ]),
           ]),
-          open ? oldPictures(chat, node, image) : null,
+          open ? oldPictures(chatId, node, image) : null,
         ])
         if (!(image.width > 0) && !shapes.has(image.file)) {
           img.addEventListener('load', () => {
@@ -535,68 +542,15 @@ export function initMedia({ deferredEditor, popMenu, api, el, toast, guard, getC
 
   // ─── 衣柜: who wears what in this chat (server/wear.mjs) ─────────────────
 
-  /** Whether the open chat's card has somebody with more than the usual outfit. */
-  const hasWardrobe = () => Boolean(getCards?.().find(card => card.id === getChat()?.cardId)?.wardrobe)
+  /** Whether the open chat's card has a cast to dress: the 名册 as this page last read or saved it, else as the card list says. */
+  const hasWardrobe = () => {
+    const cardId = getChat()?.cardId
+    if (!cardId) return false
+    return state.cardId === cardId && Array.isArray(state.cardMedia?.roster) ? state.cardMedia.roster.length > 0 : Boolean(getCards?.().find(card => card.id === cardId)?.cast)
+  }
 
-  /** 换衣服: a choice per person, from the newest message on; an outfit of this chat's alone can go into the card's 衣柜. */
-  const openWear = guard(async () => {
-    const chat = getChat()
-    if (!chat) return
-    let { people } = await api(`/api/chats/${chat.id}/wear`)
-    const usualOr = outfit => (outfit.id === 'usual' ? t`平时` : outfit.name)
-    const picks = new Map()
-    const rows = el('div', { class: 'wear-rows' })
-    const drawRows = () => rows.replaceChildren(...people.map(person => {
-      const key = outfit => outfit.id || `:${outfit.name}`
-      const select = el('select', { 'aria-label': t`${person.name} 穿` }, person.outfits.map(outfit => el('option', { value: key(outfit), text: outfit.when ? t`${usualOr(outfit)}（${outfit.when}）` : usualOr(outfit), selected: key(outfit) === key(person.now) })))
-      const now = person.outfits.find(outfit => key(outfit) === key(person.now))
-      const note = el('div', { class: 'wear-note hint' })
-      const say = () => {
-        const outfit = person.outfits.find(item => key(item) === select.value)
-        note.replaceChildren(...[
-          el('span', { text: outfit.tags || (outfit.temp ? t`剧情里提到的，第一次画图时写出样子` : t`还没写衣着`) }),
-          outfit.temp && outfit.tags ? el('button', { type: 'button', class: 'btn small ghost', text: t`收进衣柜`, onclick: guard(async () => {
-            people = (await api(`/api/chats/${chat.id}/wear/keep`, { method: 'POST', body: { id: person.id, name: outfit.name } })).people
-            drawRows()
-            toast(t`「${outfit.name}」收进了 ${person.name} 的衣柜`)
-          }) }) : null,
-        ].filter(Boolean))
-      }
-      select.addEventListener('change', () => {
-        const outfit = person.outfits.find(item => key(item) === select.value)
-        if (key(outfit) === key(now)) picks.delete(person.id)
-        else picks.set(person.id, outfit.id ? { id: outfit.id } : { name: outfit.name })
-        say()
-      })
-      say()
-      return el('div', { class: 'wear-row' }, [el('b', { text: person.name }), select, note])
-    }))
-    drawRows()
-    const dialog = el('dialog', { class: 'dialog wear', 'aria-label': t`换衣服` }, [
-      el('form', { method: 'dialog' }, [
-        el('h3', { text: t`换衣服` }),
-        rows,
-        el('p', { class: 'hint', text: t`从最新这一条起生效：之后的配图和剧情都按这一套。剧情里写到换衣服时会自己改。衣柜在「配图与朗读 → 角色名册」里加。` }),
-        el('div', { class: 'row end' }, [
-          el('button', { type: 'button', class: 'btn', text: t`取消`, onclick: () => shut() }),
-          el('button', { type: 'button', class: 'btn primary', text: t`换上`, onclick: guard(async () => {
-            if (!picks.size) return shut()
-            await api(`/api/chats/${chat.id}/wear`, { method: 'PUT', body: { wear: Object.fromEntries(picks) } })
-            shut()
-            onWear(chat.id)
-            toast(t`换好了`)
-          }) }),
-        ]),
-      ]),
-    ])
-    const shut = () => {
-      dialog.close()
-      dialog.remove()
-    }
-    dialog.addEventListener('close', () => dialog.remove())
-    document.body.append(dialog)
-    dialog.showModal()
-  })
+  /** 换装间 (web/closet.js) for the open chat: who wears what from the newest message on, and everything about their clothes. */
+  const openWear = () => openCloset({})
 
   const canKeepCg = chat => Boolean(chat?.cardId) && chat.cardId !== 'direct'
 
@@ -692,16 +646,16 @@ export function initMedia({ deferredEditor, popMenu, api, el, toast, guard, getC
   }
 
   /** The old ones under a picture: one taken back takes its place (that one becomes an old one), × deletes one. */
-  function oldPictures(chat, node, image) {
-    return historyStrip(el, image.history.map(old => ({ ...old, src: `/api/media/${chat.id}/${old.file}` })), {
+  function oldPictures(chatId, node, image) {
+    return historyStrip(el, image.history.map(old => ({ ...old, src: `/api/media/${chatId}/${old.file}` })), {
       onPick: guard(async old => {
-        const view = await api(`/api/chats/${chat.id}/nodes/${node.id}/image/use`, { method: 'POST', body: { file: image.file, old: old.file } })
+        const view = await api(`/api/chats/${chatId}/nodes/${node.id}/image/use`, { method: 'POST', body: { file: image.file, old: old.file } })
         state.openOld.add(old.file)
         adopt(view, node.id)
         refreshNode(node.id)
       }),
       onRemove: guard(async old => {
-        adopt(await api(`/api/chats/${chat.id}/nodes/${node.id}/image?file=${encodeURIComponent(image.file)}&old=${encodeURIComponent(old.file)}`, { method: 'DELETE' }), node.id)
+        adopt(await api(`/api/chats/${chatId}/nodes/${node.id}/image?file=${encodeURIComponent(image.file)}&old=${encodeURIComponent(old.file)}`, { method: 'DELETE' }), node.id)
         refreshNode(node.id)
       }),
     })
@@ -754,7 +708,7 @@ export function initMedia({ deferredEditor, popMenu, api, el, toast, guard, getC
     return el('figure', { class: 'reply-image failed', role: 'alert' }, [
       el('div', { class: 'failed-art' }, [
         el('strong', { text: drawing ? t`没画出来` : t`画面提示词没写出来` }),
-        el('p', { text: failure.message }),
+        withFix(el('p', { text: failure.message }), failure.message),
         el('div', { class: 'failed-actions' }, [
           el('button', { type: 'button', class: 'btn small', text: t`重试`, onclick: () => retry(node, failure) }),
           drawing ? el('button', { type: 'button', class: 'btn small ghost', text: t`改提示词`, onclick: () => openImageDialog(node, failure.prompt, { chatId: failure.chatId, shots: failure.shots?.length > 1 ? failure.shots : null, note: t`没画出来：${failure.message}`, error: true, replace: failure.replace, anchor: failure.anchor }) }) : null,
@@ -774,7 +728,7 @@ export function initMedia({ deferredEditor, popMenu, api, el, toast, guard, getC
     const nodeOf = nodeId => getChat()?.path.find(n => n.id === nodeId)
     const jobs = [...state.jobs].filter(([, job]) => job.chatId === chatId)
       .map(([nodeId, job]) => ({ nodeId, drawing: job.stage === 'draw', started: job.started, backend: job.backend, cancel: () => job.controller.abort() }))
-    const failures = [...state.failures].filter(([nodeId, failure]) => failure.chatId === chatId && nodeOf(nodeId))
+    const failures = [...state.failures].filter(([nodeId, failure]) => failure.chatId === chatId && !failure.quiet && nodeOf(nodeId))
       .map(([nodeId, failure]) => ({
         nodeId,
         drawing: failure.stage === 'draw',
@@ -826,7 +780,7 @@ export function initMedia({ deferredEditor, popMenu, api, el, toast, guard, getC
       signal,
     })
     const data = await res.json().catch(() => ({}))
-    if (!res.ok) throw new Error(data.error || t`请求失败（${res.status}）`)
+    if (!res.ok) throw Object.assign(new Error(data.error || t`请求失败（${res.status}）`), { code: data.code })
     return data
   }
 
@@ -834,8 +788,10 @@ export function initMedia({ deferredEditor, popMenu, api, el, toast, guard, getC
    * Run one background step for a reply; the frame and button follow it. A
    * failure stays where the picture would have been, with its reason
    * (`prompt` is what a retry draws; `replace`, the picture it draws over).
+   * `quiet`: one the ChatGPT 会员 switch keeps from running is left out without a word, as the switch says; why it did not
+   * come is kept for who asks (pictureFailure: 画图进度 lists a chapter's CG).
    */
-  async function runJob(node, chatId, stage, work, { prompt = '', reveal = false, backend = '', replace = '', anchor = '', again = null, part = '' } = {}) {
+  async function runJob(node, chatId, stage, work, { prompt = '', reveal = false, backend = '', replace = '', anchor = '', again = null, part = '', quiet = false } = {}) {
     if (state.jobs.has(node.id)) return null
     const job = { stage, chatId, controller: new AbortController(), started: Date.now(), backend: backend || backendName(), replace, anchor, part }
     state.jobs.set(node.id, job)
@@ -846,7 +802,7 @@ export function initMedia({ deferredEditor, popMenu, api, el, toast, guard, getC
     try {
       return await work(job.controller.signal)
     } catch (error) {
-      if (error.name !== 'AbortError') state.failures.set(node.id, { stage, chatId, prompt, replace, anchor, again, message: error.message })
+      if (error.name !== 'AbortError') state.failures.set(node.id, { stage, chatId, prompt, replace, anchor, again, message: error.message, quiet: quiet && error.code === 'chatgpt_not_allowed' })
       return null
     } finally {
       state.jobs.delete(node.id)
@@ -857,14 +813,15 @@ export function initMedia({ deferredEditor, popMenu, api, el, toast, guard, getC
   /**
    * 配图: the helper writes the prompt in the background; when it is done the
    * dialog opens (after any dialog already open closes). `auto` draws at once.
-   * `moment`: the lines to picture, in place of the whole reply.
+   * `moment`: the lines to picture, in place of the whole reply. `byItself`: nobody asked for this one just now; the
+   * server is told (ChatGPT 会员 may be kept from such calls).
    */
-  async function writePrompt(node, { auto = false, moment = '', at = '' } = {}) {
+  async function writePrompt(node, { auto = false, moment = '', at = '', byItself = false } = {}) {
     const chat = getChat()
     if (!chat) return
     const chatId = chat.id
-    const body = moment ? { reply: moment, moment: true } : { reply: shownText(node) }
-    const data = await runJob(node, chatId, 'prompt', signal => postJson(`/api/chats/${chatId}/nodes/${node.id}/image-prompt`, body, signal), { reveal: !auto, again: moment ? { auto, moment, at } : null })
+    const body = { ...(moment ? { reply: moment, moment: true } : { reply: shownText(node) }), ...(byItself ? { auto: true } : {}) }
+    const data = await runJob(node, chatId, 'prompt', signal => postJson(`/api/chats/${chatId}/nodes/${node.id}/image-prompt`, body, signal), { reveal: !auto, again: moment ? { auto, moment, at } : null, quiet: byItself })
     if (!data) return
     // `at`: the line 画 CG was asked at. Else what the one who wrote the prompt copied.
     const anchor = at || data.anchor || ''
@@ -941,9 +898,9 @@ export function initMedia({ deferredEditor, popMenu, api, el, toast, guard, getC
   const editPrompt = (chatId, node, image) => openImageDialog(node, image.prompt, { chatId, note: t`这张图的提示词，改完点「画」：新画的换掉这张，这张留在旧图里。`, replace: image.file })
 
   /** 画 CG (the visual novel): the moment drawn at once, its picture joining the reply. False while that reply has one in the works. */
-  function drawMoment(node, moment, at = '') {
+  function drawMoment(node, moment, at = '', byItself = false) {
     if (state.jobs.has(node.id)) return false
-    writePrompt(node, { auto: true, moment, at })
+    writePrompt(node, { auto: true, moment, at, byItself })
     return true
   }
 
@@ -962,8 +919,8 @@ export function initMedia({ deferredEditor, popMenu, api, el, toast, guard, getC
     refreshNode(node.id)
   })
 
-  function viewImage(chat, node, image) {
-    viewPicture(`/api/media/${chat.id}/${image.file}`, image.prompt, `${image.backend ?? ''} · ${new Date(image.at).toLocaleString()}`)
+  function viewImage(chatId, image) {
+    viewPicture(`/api/media/${chatId}/${image.file}`, image.prompt, `${image.backend ?? ''} · ${new Date(image.at).toLocaleString()}`)
   }
 
   /**
@@ -1209,7 +1166,12 @@ export function initMedia({ deferredEditor, popMenu, api, el, toast, guard, getC
     mode: null, // 'audio' (from the server) or 'browser' for the current block
     controller: null,
     paused: false,
-    fetched: new Map(), // index → Promise<objectURL>
+    fetched: new Map(), // index → Promise<{ url, track }>; a prefetched clip never binds the stage
+    unbindMouth: null,
+    closeMouth() {
+      this.unbindMouth?.()
+      this.unbindMouth = null
+    },
     line: null, // the dialogue span being read on its own
     fresh: false, // skip the server's cached audio (after 重新合成)
     onDone: null, // called once the whole queue has been read (not when stopped or replaced)
@@ -1244,7 +1206,16 @@ export function initMedia({ deferredEditor, popMenu, api, el, toast, guard, getC
           signal: this.controller.signal,
         }).then(async res => {
           if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || t`朗读失败（${res.status}）`)
-          return levelledUrl(await res.blob(), chunk.gain ?? 1)
+          let track = null
+          const analyse = chunk.bindMouth ? (samples, rate) => {
+            try {
+              track = mouthTrack(samples, rate, { text: chunk.text })
+            } catch {
+              // A clip that cannot be analysed still plays with its usual gain.
+            }
+          } : null
+          const url = await levelledUrl(await res.blob(), chunk.gain ?? 1, analyse)
+          return { url, track }
         })
         promise.catch(() => {})
         this.fetched.set(i, promise)
@@ -1271,9 +1242,9 @@ export function initMedia({ deferredEditor, popMenu, api, el, toast, guard, getC
       if (spokenHere(this.queue[i])) return this.speakHere(i, signal)
       this.mode = 'audio'
       this.render(true)
-      let url
+      let clip
       try {
-        url = await this.fetchChunk(i)
+        clip = await this.fetchChunk(i)
       } catch (error) {
         // Given up for a newer reading (start, redo): that one is the player's now, so it is left playing.
         if (signal.aborted) return
@@ -1283,9 +1254,23 @@ export function initMedia({ deferredEditor, popMenu, api, el, toast, guard, getC
       if (signal.aborted || i !== this.index) return
       // Synthesise the next block while this one plays.
       if (i + 1 < this.queue.length && !spokenHere(this.queue[i + 1])) this.fetchChunk(i + 1)
-      this.audio = new Audio(url)
-      this.audio.volume = voiceVolume()
-      this.audio.onended = () => {
+      const { url, track } = clip
+      const audio = this.audio = new Audio(url)
+      const chunk = this.queue[i]
+      audio.volume = voiceVolume()
+      const current = () => !signal.aborted && this.audio === audio && this.index === i
+      audio.onplaying = () => {
+        if (current() && track && !this.unbindMouth) this.unbindMouth = chunk.bindMouth(chunk.speaker, audio, track)
+      }
+      audio.onerror = () => {
+        if (!current()) return
+        toast(t`这段语音放不出来，朗读停了。可以重新合成再试`)
+        this.stop()
+      }
+      audio.onended = () => {
+        if (!current()) return
+        this.closeMouth()
+        this.audio = null
         URL.revokeObjectURL(url)
         this.fetched.delete(i)
         if (signal.aborted) return
@@ -1293,10 +1278,9 @@ export function initMedia({ deferredEditor, popMenu, api, el, toast, guard, getC
         this.play()
       }
       this.render(false)
-      const audio = this.audio
       if (!this.paused) audio.play().catch(error => {
         // A play cut short because another reading took over is not this reading failing.
-        if (signal.aborted || this.audio !== audio) return
+        if (!current() || this.paused || error.name === 'AbortError') return
         toast(t`浏览器没让播放：${error.message}`)
         this.stop()
       })
@@ -1342,9 +1326,10 @@ export function initMedia({ deferredEditor, popMenu, api, el, toast, guard, getC
         speech?.cancel()
       }
       this.controller.abort()
+      this.closeMouth()
       this.audio?.pause()
       this.audio = null
-      for (const promise of this.fetched.values()) promise.then(url => URL.revokeObjectURL(url), () => {})
+      for (const promise of this.fetched.values()) promise.then(({ url }) => URL.revokeObjectURL(url), () => {})
       this.fetched.clear()
       this.controller = new AbortController()
       this.fresh = true
@@ -1365,7 +1350,12 @@ export function initMedia({ deferredEditor, popMenu, api, el, toast, guard, getC
       if (!this.audio) return
       this.paused = !this.paused
       if (this.paused) this.audio.pause()
-      else this.audio.play().catch(() => {})
+      else {
+        const audio = this.audio
+        audio.play().catch(error => {
+          if (this.audio === audio && !this.paused && error.name !== 'AbortError') this.stop()
+        })
+      }
       this.render(false)
     },
 
@@ -1381,13 +1371,14 @@ export function initMedia({ deferredEditor, popMenu, api, el, toast, guard, getC
       const stopped = this.onStop
       this.onStop = null
       this.controller?.abort()
+      this.closeMouth()
       this.audio?.pause()
       if (this.mode === 'browser') {
         this.utterance = null
         speech?.cancel()
       }
       this.mode = null
-      for (const promise of this.fetched.values()) promise.then(url => URL.revokeObjectURL(url), () => {})
+      for (const promise of this.fetched.values()) promise.then(({ url }) => URL.revokeObjectURL(url), () => {})
       this.fetched.clear()
       const was = this.nodeId
       this.line?.classList.remove('reading')
@@ -1566,7 +1557,7 @@ export function initMedia({ deferredEditor, popMenu, api, el, toast, guard, getC
    * has been read; a line with nothing to read is done at once.
    * @param speaker - who says it, as the text box's name plate has it.
    */
-  function readBeat(nodeId, text, done, speaker = null) {
+  function readBeat(nodeId, text, done, speaker = null, bindMouth = null) {
     const { narratorVoice } = state.cardMedia ?? {}
     const plain = String(text ?? '').replace(/<[^<>]*>/g, '')
     const voice = voiceOf(speaker)
@@ -1579,6 +1570,8 @@ export function initMedia({ deferredEditor, popMenu, api, el, toast, guard, getC
     // 自动 waits for it, and would otherwise wait on that line for good.
     player.start(nodeId, chunks.map(chunk => ({
       ...chunk,
+      speaker: chunk.kind === 'dialogue' ? speaker : null,
+      bindMouth: chunk.kind === 'dialogue' && speaker ? bindMouth : null,
       voice: chunk.kind === 'dialogue' ? voice : narratorVoice,
       gain: chunk.kind === 'dialogue' ? gain : 1,
       stable: chunk.kind === 'narration',
@@ -1623,7 +1616,7 @@ export function initMedia({ deferredEditor, popMenu, api, el, toast, guard, getC
     const node = getChat()?.path.find(n => n.id === nodeId)
     if (!node || !state.settings) return
     if (override ? override.read : state.settings.autoRead) readNode(node)
-    if (override ? override.image : state.settings.autoImage) writePrompt(node, { auto: true })
+    if (override ? override.image : state.settings.autoImage) writePrompt(node, { auto: true, byItself: true })
   }
 
   /** 新回复自动朗读 / 自动配图 as set, or null before the settings load. */
@@ -1638,8 +1631,14 @@ export function initMedia({ deferredEditor, popMenu, api, el, toast, guard, getC
    * @param options.panel - a fresh opening's menu is this panel alone: 'image' (配图) or 'voice' (朗读).
    * @param options.card - { id, name }: that card's settings, open or not (its ⋯ in the list).
    */
+  /** 换装间 out of the 角色名册: it saves each change itself, so a list typed in here and not saved yet would undo it later. */
+  const openRoom = entryId => {
+    if (settingsMenu.dirty) return toast(t`有改动还没保存：先点「保存」，再去换装间`)
+    const cardId = formCardId()
+    if (settingsMenu.close()) openCloset({ cardId, entryId })
+  }
   const settingsUi = deferredEditor('/media-roster.js', ({ initRoster }) => {
-    const roster = initRoster({ api, el, guard, toast, formCardId, getChat, viewPicture, pickDraw, refChanged, mendReference, padForReference })
+    const roster = initRoster({ api, el, guard, toast, formCardId, getChat, viewPicture, pickDraw, refChanged, mendReference, padForReference, openRoom })
     return { ...roster, openDeferred: showSettings }
   }, (_, options) => options?.card?.id)
   const openSettings = settingsUi.open
@@ -1731,10 +1730,14 @@ export function initMedia({ deferredEditor, popMenu, api, el, toast, guard, getC
     }
     provider.addEventListener('change', syncImageUrl)
     syncImageUrl()
+    // What 获取 listed, of the provider picked now; before it, the models written in that provider.
     let imageModels = []
-    const listImageModels = input => comboBox(el, { input, options: () => imageModels, empty: t`点「获取」列出模型，也可以直接填写` })
+    provider.addEventListener('change', () => { imageModels = [] })
+    const pickedIn = id => providerModelIds(imageProviders.find(p => p.id === id))
+    const listImageModels = input => comboBox(el, { input, options: () => imageModelOptions({ picked: pickedIn(provider.value), listed: imageModels }), empty: t`点「获取」列出模型，也可以直接填写` })
     const model = el('input', { name: 'imageModel', value: media.imageModel, placeholder: t`例如 grok-imagine-image-2.0`, spellcheck: 'false' })
     const modelPick = listImageModels(model)
+    const foundImages = n => t`认出 ${n} 个生图模型，其余的也列在后面`
     const fetchModels = el('button', { type: 'button', class: 'btn small', text: t`获取` })
     fetchModels.onclick = guard(async () => {
       if (!provider.value) throw new Error(t`先选供应商`)
@@ -1742,8 +1745,8 @@ export function initMedia({ deferredEditor, popMenu, api, el, toast, guard, getC
       if (byUrl && !imageUrl.value.trim()) throw new Error(t`先填接口地址`)
       const { models } = await api('/api/providers/models', { method: 'POST', body: byUrl ? { id: IMAGE_URL_PROVIDER, imageUrl: imageUrl.value, imageKey: imageKeyInput.value } : { id: provider.value } })
       const images = models.filter(id => IMAGE_MODEL.test(id))
-      imageModels = images.length ? images : models
-      toast(images.length ? t`找到 ${images.length} 个生图模型，在列表里选` : t`没认出生图模型，列出了全部 ${models.length} 个`)
+      imageModels = models
+      toast(images.length ? foundImages(images.length) : t`没认出生图模型，列出了全部 ${models.length} 个`)
       modelPick.open()
     })
     const size = el('select', { name: 'imageShape' }, SHAPES.map(([value, text]) => option(value, text, media.imageShape)))
@@ -2062,16 +2065,18 @@ export function initMedia({ deferredEditor, popMenu, api, el, toast, guard, getC
       option('', imageProviders.length ? t`选一个供应商` : t`先在「供应商」里添加`, geminiPick),
       ...[...googleProviders, ...imageProviders.filter(p => !isGoogle(p))].map(p => option(p.id, p.name, geminiPick)),
     ])
-    let geminiModels = GEMINI_IMAGE_MODELS
+    let geminiModels = null
+    geminiProvider.addEventListener('change', () => { geminiModels = null })
     const geminiModel = el('input', { name: 'geminiImageModel', value: media.geminiImageModel, spellcheck: 'false' })
-    const geminiImagePick = comboBox(el, { input: geminiModel, options: () => geminiModels })
+    const geminiImagePick = comboBox(el, { input: geminiModel, options: () => (geminiModels ? imageModelOptions({ picked: pickedIn(geminiProvider.value), listed: geminiModels, usual: GEMINI_IMAGE_MODELS }) : GEMINI_IMAGE_MODELS) })
     const fetchGemini = el('button', { type: 'button', class: 'btn small', text: t`获取` })
     fetchGemini.onclick = guard(async () => {
       if (!geminiProvider.value) throw new Error(t`先选供应商`)
       const { models } = await api('/api/providers/models', { method: 'POST', body: { id: geminiProvider.value } })
-      const images = models.filter(id => /image/i.test(id) && !/imagen/i.test(id))
-      geminiModels = images.length ? images : GEMINI_IMAGE_MODELS
-      toast(images.length ? t`找到 ${images.length} 个生图模型，在列表里选` : t`这个供应商没列出 Gemini 生图模型，列的是常用的`)
+      // Imagen is asked for another way than generateContent (server/media.mjs).
+      geminiModels = models.filter(id => !/imagen/i.test(id))
+      const images = geminiModels.filter(id => IMAGE_MODEL.test(id))
+      toast(images.length ? foundImages(images.length) : t`没认出生图模型，列出了全部 ${geminiModels.length} 个`)
       geminiImagePick.open()
     })
     const geminiBox = el('div', {}, [
@@ -2101,17 +2106,24 @@ export function initMedia({ deferredEditor, popMenu, api, el, toast, guard, getC
     // This install's own backends: the model to draw with, and what the server says about them.
     const ownParts = own => [
       own.models.length ? field(t`模型`, el('select', { name: `localModel:${own.id}` }, own.models.map(m => option(m.id, m.label, own.model)))) : null,
+      ...(own.fields ?? []).map(item => field(item.label, el('input', { name: `own:${own.id}:${item.name}`, value: item.value, spellcheck: 'false', ...(item.secret ? SECRET : {}), ...(item.number ? { inputmode: 'numeric', autocomplete: 'off' } : {}) }), item.hint)),
       own.ready ? null : el('p', { class: 'hint warn', text: own.need }),
       own.hint ? el('p', { class: 'hint', text: own.hint }) : null,
       own.guide ? ownGuide(own) : null,
     ].filter(Boolean)
     const ownBoxes = state.ownBackends.map(own => el('div', { 'data-own': own.id }, ownParts(own)))
-    /** How to set one up: open until it can draw, folded after. 重新检查 asks the server again, the rest of the form as it is. */
+    // Saved with the rest of the window: its fields say what is kept now.
+    for (const box of ownBoxes) box.addEventListener('own-saved', () => box.replaceChildren(...ownParts(ownBackend(box.dataset.own))))
+    /**
+     * How to set one up: open until it can draw, folded after. 重新检查 asks the server again, the rest of the form as it
+     * is; what is typed in its own fields is kept first, being what there is to check.
+     */
     function ownGuide(own) {
       const recheck = el('button', { type: 'button', class: 'btn small', text: t`重新检查`, onclick: guard(async () => {
         recheck.disabled = true
         try {
-          const view = await api('/api/media/settings')
+          const typed = ownFields(form, own)
+          const view = await api('/api/media/settings', typed ? { method: 'PUT', body: { own: { [own.id]: typed } } } : undefined)
           state.ownBackends = view.ownBackends ?? state.ownBackends
           const fresh = ownBackend(own.id)
           const box = ownBoxes.find(item => item.dataset.own === own.id)
@@ -2128,6 +2140,7 @@ export function initMedia({ deferredEditor, popMenu, api, el, toast, guard, getC
           el('code', { text: step.command }),
           el('button', { type: 'button', class: 'btn ghost small', text: t`复制`, onclick: () => copyCommand(step.command) }),
         ]) : null,
+        step.links ? el('div', { class: 'own-guide-foot' }, step.links.map(item => el('a', { href: item.url, target: '_blank', rel: 'noopener noreferrer', text: item.label }))) : null,
       ].filter(Boolean))))
       const link = own.guide.link ? el('a', { href: own.guide.link.url, target: '_blank', rel: 'noopener noreferrer', text: own.guide.link.label }) : null
       const body = [steps, el('div', { class: 'own-guide-foot' }, [recheck, link].filter(Boolean))]
@@ -2633,9 +2646,9 @@ export function initMedia({ deferredEditor, popMenu, api, el, toast, guard, getC
     }
     settingsMenu.mount({
       panels: [
-        { id: 'image', title: t`配图`, icon: MENU_ICONS.picture, aside: switchRow(autoImage, t`新回复自动配图`, t`每轮多一次辅助模型调用和一次生图`), rows: ['image', 'image-presets', 'prompt', 'style-library', openGallery ? 'gallery' : null, who(), 'card-style', 'roster'].filter(Boolean) },
-        { id: 'voice', title: t`朗读`, icon: MENU_ICONS.voice, aside: switchRow(autoRead, t`新回复自动朗读`), rows: ['voice', 'default-voice', who(), 'card-voice'] },
-        { id: 'stt', title: t`语音输入`, icon: MENU_ICONS.mic, rows: ['stt'] },
+        { id: 'image', title: t`配图`, guide: 'pictures', icon: MENU_ICONS.picture, aside: switchRow(autoImage, t`新回复自动配图`, t`每轮多一次辅助模型调用和一次生图`), rows: ['image', 'image-presets', 'prompt', 'style-library', openGallery ? 'gallery' : null, who(), 'card-style', 'roster'].filter(Boolean) },
+        { id: 'voice', title: t`朗读`, guide: 'voice', icon: MENU_ICONS.voice, aside: switchRow(autoRead, t`新回复自动朗读`), rows: ['voice', 'default-voice', who(), 'card-voice'] },
+        { id: 'stt', title: t`语音输入`, guide: 'voice', icon: MENU_ICONS.mic, rows: ['stt'] },
       ],
       sections,
       note: t`配图和朗读都是点了才做，不进模型的上下文，也不影响缓存。`,
@@ -2826,6 +2839,17 @@ export function initMedia({ deferredEditor, popMenu, api, el, toast, guard, getC
       await cardMedia.save(requestedCard, patch)
       toast(t`已保存`, 1500)
     })
+    // One of the cast changed: put into the cast as it is now, never into the one read when the card was opened. The 换装间,
+    // another tab or a phone may have given someone an outfit since, and a cast without it would delete its pictures.
+    let changing = Promise.resolve()
+    const saveMember = (entry, patch) => {
+      if (!requestedCard || requestedCard !== state.cardId) return
+      changing = changing.then(guard(async () => {
+        const { roster } = await api(`/api/cards/${requestedCard}/media`)
+        await cardMedia.save(requestedCard, { roster: roster.map(e => (e.id === entry.id ? { ...e, ...patch } : e)) })
+        toast(t`已保存`, 1500)
+      }))
+    }
     const card = state.cardMedia ?? {}
     const { sources } = choices
     const models = []
@@ -2857,7 +2881,7 @@ export function initMedia({ deferredEditor, popMenu, api, el, toast, guard, getC
             row(t`对白音色`, voicePickerFrom(choices, { name: 'voice', value: card.voice ?? '', empty: choices.dialogueDefault, form, fallback: media.defaultVoice, onChange: value => saveCard({ voice: value }) })),
             row(t`旁白音色`, voicePickerFrom(choices, { name: 'narratorVoice', value: card.narratorVoice ?? '', empty: t`不读旁白`, form, silent: true, onChange: value => saveCard({ narratorVoice: value }) })),
             row(t`名册外的人`, voicePickerFrom(choices, { name: 'otherVoice', value: card.otherVoice ?? '', empty: t`同对白音色`, form, fallback: dialogueVoice, onChange: value => saveCard({ otherVoice: value }), mute: t`不读` })),
-            ...castVoiceBlock(cast(), choices, form, () => openSettings('roster'), (entry, value) => saveCard({ roster: cast().map(e => (e.id === entry.id ? { ...e, voice: value } : e)) }), dialogueVoice, (entry, value) => saveCard({ roster: cast().map(e => (e.id === entry.id ? { ...e, volume: value } : e)) }), (entry, value) => saveCard({ roster: cast().map(e => (e.id === entry.id ? { ...e, tone: value } : e)) })),
+            ...castVoiceBlock(cast(), choices, form, () => openSettings('roster'), (entry, voice) => saveMember(entry, { voice }), dialogueVoice, (entry, volume) => saveMember(entry, { volume }), (entry, tone) => saveMember(entry, { tone })),
           ]
         : [el('p', { class: 'hint', text: t`选一张角色卡后，这里可以给它选音色。` })]),
       choices.service && !choices.external.ok ? el('p', { class: 'hint warn', text: t`${BRIDGE_NAME}连不上：${choices.external.error ?? ''}` }) : null,
@@ -3349,7 +3373,7 @@ export function initMedia({ deferredEditor, popMenu, api, el, toast, guard, getC
         field(t`供应商`, provider),
         field(t`模型`, comboBox(el, { input: el('input', { name: 'sttModel', value: media.sttModel, spellcheck: 'false', placeholder: t`留空自动选` }), options: () => STT_MODELS }).box),
       ]),
-      el('p', { class: 'hint', text: t`模型留空时按供应商选：硅基流动 FunAudioLLM/SenseVoiceSmall（免费），Groq whisper-large-v3-turbo，OpenAI gpt-4o-mini-transcribe，其余 whisper-1。只有对话接口的供应商（DeepSeek、Anthropic 等）转不了。` }),
+      el('p', { class: 'hint', text: t`模型留空时按供应商选：硅基流动 FunAudioLLM/SenseVoiceSmall（免费），Groq whisper-large-v3-turbo，OpenAI gpt-transcribe，其余 whisper-1。只有对话接口的供应商（DeepSeek、Anthropic 等）转不了。` }),
       providerWhere,
     ])
     const localBox = el('div', {}, [
@@ -3617,6 +3641,12 @@ export function initMedia({ deferredEditor, popMenu, api, el, toast, guard, getC
     return left
   }
 
+  /** An own backend's fields as the form has them ({ name: value }), or null when it has none. */
+  function ownFields(form, own) {
+    const names = (own.fields ?? []).map(item => item.name).filter(name => form.elements[`own:${own.id}:${name}`])
+    return names.length ? Object.fromEntries(names.map(name => [name, typedIn(form, `own:${own.id}:${name}`)])) : null
+  }
+
   const save = guard(async (form, cardId) => {
     const { readLoras, collectRoster } = settingsUi.current()
     const value = name => typedIn(form, name)
@@ -3679,6 +3709,7 @@ export function initMedia({ deferredEditor, popMenu, api, el, toast, guard, getC
         // 第三方中转 with no address yet: the saved one (and its key) left as they are.
         ...(value('naiWhere') !== 'relay' ? { naiUrl: '' } : value('naiUrl').trim() ? { naiUrl: value('naiUrl').trim() } : {}),
         ...(state.ownBackends.length ? { localModels: Object.fromEntries(state.ownBackends.filter(own => form.elements[`localModel:${own.id}`]).map(own => [own.id, value(`localModel:${own.id}`)])) } : {}),
+        own: Object.fromEntries(state.ownBackends.map(own => [own.id, ownFields(form, own)]).filter(([, fields]) => fields)),
         helperModel: value('helperModel'),
         promptStyle: value('promptStyle'),
         promptDetail: value('promptDetail'),
@@ -3707,6 +3738,9 @@ export function initMedia({ deferredEditor, popMenu, api, el, toast, guard, getC
     state.settings = media
     announceSettings()
     state.ownBackends = ownBackends ?? state.ownBackends
+    for (const own of state.ownBackends) {
+      if (own.fields?.length && !own.fields.some(item => wrong.has(`own:${own.id}:${item.name}`))) form.querySelector(`[data-own="${own.id}"]`)?.dispatchEvent(new CustomEvent('own-saved'))
+    }
     const keyHint = form.querySelector('.tts-key-hint')
     if (keyHint) voiceKeyText(keyHint, voiceKey)
     if (form.elements.ttsUrl && !wrong.has('ttsUrl')) form.elements.ttsUrl.value = media.ttsUrl

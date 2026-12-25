@@ -15,11 +15,12 @@ import { FIELDS, LIMITS, rowsOf, schemaOf, WORKSHOP_SINCE } from '../server/work
 import { CHECK_CODES } from '../server/workshop/checks.mjs'
 import { ABILITY_TABLE, REASONED } from '../web/shared/abilities.js'
 import { apiLines } from '../web/shared/api-lines.js'
+import { FRAME_EVENTS } from '../web/shared/frame-events.js'
 import { SCHEMA_BASE } from '../web/shared/kit-links.js'
 import { initTemplates, MEMORY_LIMIT, MESSAGE_CHARS, renderTemplate, TIME_LIMIT_MS } from '../server/template.mjs'
 import { indexPage as knowledgeIndex, readPages } from './creator-kit-kb.mjs'
 import { PRICE_SPAN, TUNE } from '../web/shared/sim/tune.js'
-import { EVENT_FIRES, FRAME_OP_NEEDS, IFRAME_EVENTS, MISSING, NOT_FIRED, MVU_EVENTS, SANDBOX_NEEDS, SLASH_INPUT, SLASH_NEEDS, SLASH_SENDS, TAVERN_EVENTS, TH_FUNCTIONS } from '../web/shared/th-api.js'
+import { EVENT_FIRES, FRAME_OP_NEEDS, IFRAME_EVENTS, MISSING, NEW_IN_4, NOT_FIRED, MVU_EVENTS, SANDBOX_NEEDS, SLASH_INPUT, SLASH_NEEDS, SLASH_SENDS, TAVERN_EVENTS, TH_FUNCTIONS } from '../web/shared/th-api.js'
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..')
 const MB = 1024 * 1024
@@ -30,7 +31,7 @@ export const ABILITY_WORDS = Object.freeze({
   vars: '读写这段故事的状态数值（变量）',
   messages: '读和修改最近的几条消息',
   book: '修改这段故事用的设定和正则（不影响别的对话）',
-  preset: '改预设',
+  preset: '卡改预设（4.0.0 起不问玩家，改完给一条能撤销的提示）',
   inject: '给模型加额外的指示',
   audio: '播放声音',
   buttons: '添加快捷按钮',
@@ -38,15 +39,26 @@ export const ABILITY_WORDS = Object.freeze({
   model: '自己调用模型，每次都计费',
   net: '连接网络',
   transport: '改写发给模型的请求和收到的回复（玩家在每台酒馆，就是运行它的电脑或手机上，第一次用时同意）',
+  request: '用 SillyTavern 的事件在发送前读到并改写请求（CHAT_COMPLETION_PROMPT_READY、GENERATE_AFTER_DATA、CHAT_COMPLETION_SETTINGS_READY；玩家第一次用时同意）。插件用 transport',
   system: '读应用为这段故事记下的东西：上下文用量、剧情存档、记忆簿、视觉小说的状态，收它们变了的通知（只读）',
   remote: '从网上加载代码运行（官方的工坊不收）',
   panel: '在右栏放一块面板',
   settings: '在设置里放自己的一页',
+  page: '有自己的整页，打开时占满应用（pages.page）',
+  simBoard: '换掉模拟经营的盘面（pages.simBoard）；在上面操作另要 game',
+  plugins: '和别的插件互相发消息、要数据（CicaTavern.plugins，或文件里写了 provides）',
+  game: '操作这张卡的游戏和经营（CicaTavern.simAct、switchHero、openSlab、spar）；只读不用',
+  history: '读这段对话的全部内容（CicaTavern.chat.messages）；最近几楼用 messages 就够',
+  memoryWrite: '往记忆簿里加、改、删条目（CicaTavern.memory.add、update、remove）；玩家改过和固定的不能动',
+  presets: '新建、修改、切换和删除预设（CicaTavern.presets，和酒馆助手的 createPreset、replacePreset 这类）',
+  personas: '新建、修改、切换和删除玩家的人设（CicaTavern.personas，和 createPersona、replacePersona 这类；读别的人设也算）',
+  characters: '新建、修改和删除角色卡，不删对话（CicaTavern.characters，和 createCharacter、updateCharacterWith 这类；读别的卡也算）',
+  books: '新建、修改和删除世界书，改哪些书在用（CicaTavern.books，和 deleteWorldbook、rebindGlobalWorldbooks 这类）；只改这段对话的用 book',
   overlay: '在宿主管理的浮窗里展示独立页面（仅 pages.overlay）',
-  navigationRead: '在悬浮页读取角色卡、头像和对话摘要，不含消息正文（需玩家另行授权）',
-  navigationSwitch: '在悬浮页按玩家操作切换卡片或对话（需玩家另行授权）',
-  appUi: '在悬浮页请求宿主显示提示、按钮选择框或打开指定功能页（需玩家另行授权）',
-  libraryEdit: '在悬浮页请求更改卡的收藏、置顶、分组或重命名对话（需玩家授权和宿主确认）',
+  navigationRead: '读角色卡名字、头像和对话列表，不含消息正文（CicaTavern.navigation）',
+  navigationSwitch: '玩家点过插件后切换卡片或对话（CicaTavern.navigation.openCard、openChat）',
+  appUi: '在悬浮页显示应用的提示和选择框；玩家点过后打开应用的功能页（CicaTavern.ui.open）',
+  libraryEdit: '改卡的收藏、置顶、分组，或重命名对话；每次由应用问玩家（CicaTavern.library）',
 })
 
 const yes = flag => (flag ? '是' : '')
@@ -59,18 +71,17 @@ export function abilityRows(table = ABILITY_TABLE) {
     [row.page ? '页面' : '', row.server ? '服务器' : ''].filter(Boolean).join('、'),
     yes(row.asked),
     yes(row.reason),
-    yes(row.reaskOnUpgrade),
     row.since,
   ])
 }
-export const ABILITY_HEAD = Object.freeze(['能力', '说明', '只限', '在哪能用', '第一次用时问玩家', '投稿要写理由', '更新新加了要重新问', '从哪版起'])
+export const ABILITY_HEAD = Object.freeze(['能力', '说明', '只限', '在哪能用', '第一次用时问玩家', '投稿要写理由', '从哪版起'])
 
 // Which codes each kind's check may give (the spec page lists them with how to fix).
 const CODES_OF = {
   card: ['file-too-big', 'card-unreadable', 'pack-manifest', 'card-check-error', 'remote-code', 'scripts-why-missing', 'scripts-present', 'prompt-code', 'schema-skipped', 'file-ref-unpacked'],
   cicapack: ['file-too-big', 'card-unreadable', 'pack-manifest', 'card-check-error', 'remote-code', 'scripts-present', 'kit-outdated', 'file-ref-unpacked'],
   mod: ['file-too-big', 'mod-unreadable', 'mod-for-mismatch', 'remote-code', 'scripts-why-missing', 'scripts-present', 'urls-inside', 'kit-outdated'],
-  plugin: ['file-too-big', 'plugin-unreadable', 'plugin-release', 'plugin-requires', 'remote-code', 'scripts-why-missing', 'plugin-code', 'kit-outdated', 'file-ref-unpacked'],
+  plugin: ['file-too-big', 'plugin-unreadable', 'plugin-release', 'plugin-requires', 'plugin-provides', 'remote-code', 'scripts-why-missing', 'plugin-code', 'kit-outdated', 'file-ref-unpacked'],
   palette: ['json-unreadable', 'palette-invalid', 'palette-contrast', 'palette-picture', 'kit-outdated'],
   theme: ['json-unreadable', 'theme-invalid', 'theme-contrast', 'theme-pictures', 'theme-unused', 'kit-outdated'],
   look: ['json-unreadable', 'look-invalid', 'look-trimmed', 'look-pictures', 'kit-outdated'],
@@ -216,14 +227,19 @@ function simTunePage(version) {
 function tavernHelperPage(version) {
   const missingPage = new Set(MISSING.page)
   const missingServer = new Set(MISSING.server)
-  const needOf = {}
-  // What a call needs a plugin to have declared, by the frame op it makes (FRAME_OP_NEEDS) where the name says it.
-  const rows = Object.entries(TH_FUNCTIONS).flatMap(([module, names]) => names.map(name => [`\`${name}\``, module, missingPage.has(name) ? '不支持' : '支持', missingServer.has(name) ? '不支持' : '支持', needOf[name] ?? '']))
+  // Where a function came in 4.0.0, when it is not in every app the page is for.
+  const newer = name => {
+    const [page, server] = [NEW_IN_4.page.includes(name), NEW_IN_4.server.includes(name)]
+    if (!page && !server) return ''
+    if (page && (server || missingServer.has(name))) return '4.0.0 起'
+    return `${page ? '页面' : '服务器'} 4.0.0 起`
+  }
+  const rows = Object.entries(TH_FUNCTIONS).flatMap(([module, names]) => names.map(name => [`\`${name}\``, module, missingPage.has(name) ? '不支持' : '支持', missingServer.has(name) ? '不支持' : '支持', newer(name)]))
   return [
     generated('web/shared/th-api.js', version),
     '# 酒馆助手兼容（Tavern Helper 4.x）',
     '',
-    `适用：CicaTavern ${WORKSHOP_SINCE} 起（插件要 3.0.0 起）。CicaTavern 有酒馆助手 4.8 的一部分函数。卡的脚本有两个地方运行：`,
+    `适用：CicaTavern ${WORKSHOP_SINCE} 起，「备注」写着「4.0.0 起」的除外：更早的版本里没有这些函数，脚本调用到那一步会失败。CicaTavern 有酒馆助手 4.8 的一部分函数。卡的脚本有两个地方运行：`,
     '',
     '- **页面**：卡片界面、卡脚本、插件的框架里（大部分脚本）；',
     '- **服务器**：跟着变量走的脚本（MVU 的变量规则等），在应用的沙盒里运行，没有页面。',
@@ -406,7 +422,8 @@ export function eventRows() {
 
 /**
  * The @api lines of web/compat.js → [{ name, signature, who, about, meta }] (web/shared/api-lines.js reads them: an
- * `@api-meta <name> {JSON}` line after one says { since, needs: [ability…] (any one will do), click, errors }; a `|` in
+ * `@api-meta <name> {JSON}` line after one says { since, needs: [ability…] (any one will do), click, errors, deprecated:
+ * { since, use } }; a `|` in
  * a signature is written &#124; there and put back, and the table's cell() writes it \\| again).
  */
 export async function cicaTavernApi(root = ROOT) {
@@ -419,10 +436,11 @@ export async function cicaTavernApi(root = ROOT) {
 
 /** The namespace an API is under ('' for CicaTavern's own top level). */
 const namespaceOf = name => (name.includes('.') ? name.split('.')[0] : '')
-const apiRow = one => [
+export const apiRow = one => [
   `\`${one.name}\``, `\`${one.signature}\``, one.who,
   (one.meta.needs ?? []).map(code => `\`${code}\``).join(one.name === 'memory.turns' ? ' 和 ' : ' 或 '),
-  one.meta.since ?? '', one.meta.click ?? '', one.meta.errors ?? '', one.about,
+  one.meta.since ?? '', one.meta.click ?? '', one.meta.errors ?? '',
+  one.meta.deprecated ? `**已弃用（${one.meta.deprecated.since} 起），改用 ${one.meta.deprecated.use}。** ${one.about}` : one.about,
 ]
 /** The API tables, a section a namespace, each with its anchor. */
 function apiSections(api) {
@@ -445,20 +463,22 @@ function overlayReference() {
     '',
     '仅在插件的 `pages.overlay.html` 里提供。插件写 `requires.app` 为 `' + version + '` 或更高；工坊还要求应用支持 `pluginOverlayV1`。可以只提供悬浮页，不写独立脚本。见[可运行示例](../tutorial/05-插件.md#overlay)。',
     '',
-    '浮球和展开动作由应用管理，只有玩家能打开。悬浮页不能联网，不注入消息正文、酒馆助手、普通框架 API 或下文的分批存储。读列表、切换、调用宿主界面、整理资料是四项独立授权；代码中直接写完整方法名，以便应用识别。页面关闭后不能继续读取；换卡或换对话后不要使用上一次请求留下的旧结果。',
+    '浮球和展开动作由应用管理，只有玩家能打开。悬浮页不能联网，不注入消息正文和酒馆助手；4.0.0 起有[一部分普通框架接口](#overlay-shared)，其余的用 `CicaTavern.plugin.post` 请自己的脚本去做。读列表、切换、调用宿主界面、整理资料是四项独立授权；代码中直接写完整方法名，以便应用识别。页面关闭后不能继续读取；换卡或换对话后不要使用上一次请求留下的旧结果。',
     '',
-    '所有 `on…(fn)` 同步返回取消监听函数；其余方法都返回 Promise。请处理玩家拒绝、关闭页面或目标已经删除等情况；不要在异常后自动重试切换。',
+    '所有 `on…(fn)` 同步返回取消监听函数，`has` 和 `apiVersion` 直接给出结果；其余方法都返回 Promise。请处理玩家拒绝、关闭页面或目标已经删除等情况；不要在异常后自动重试切换。',
     '',
     '<a id="navigation"></a>',
     table(['调用', '要声明的能力', '结果或用途'], [
+      ['CicaTavern.has(name)', 'overlay', '悬浮页里有没有某个接口，如 `\'navigation.cards\'`；规则同普通框架的 [`has`](#top)（4.0.0 起）'],
+      ['CicaTavern.apiVersion', 'overlay', '接口版本，整数（4.0.0 起）'],
       ['CicaTavern.overlay.close()', 'overlay', '关闭悬浮页'],
       ['CicaTavern.overlay.minimize()', 'overlay', '收起悬浮页'],
       ['CicaTavern.overlay.onOpen(fn)', 'overlay', '监听打开；返回取消函数'],
       ['CicaTavern.overlay.onClose(fn)', 'overlay', '监听关闭；返回取消函数'],
       ['CicaTavern.overlay.preferences.get()', 'overlay', '获取此插件在本机的悬浮页偏好'],
       ['CicaTavern.overlay.preferences.set(object)', 'overlay', '保存 JSON 对象，上限 16 KiB，适合记住排序和布局'],
-      ['CicaTavern.ui.theme()', 'overlay', '获取 `{ lang, colors }`'],
-      ['CicaTavern.ui.onThemeChange(fn)', 'overlay', '主题变化时通知 `fn({ lang, colors })`；返回取消函数'],
+      ['CicaTavern.ui.theme()', 'overlay', '应用的主题 `{ dark, lang, colors, fonts, radius }`，同普通框架的[主题](#theme)（3.2 只有 `lang` 和 6 个颜色）'],
+      ['CicaTavern.ui.onThemeChange(fn)', 'overlay', '主题变化时调用 `fn(theme)`；返回取消函数'],
       ['CicaTavern.navigation.cards()', 'navigationRead', '角色卡数组，每项有 `id`、`name`，还可能有 `favorite`、`pinned`、`group`'],
       ['CicaTavern.navigation.chats({ cardId } = {})', 'navigationRead', '对话摘要数组，不设条数上限；可指定角色卡'],
       ['CicaTavern.navigation.recent({ limit } = {})', 'navigationRead', '最近对话摘要数组，默认 64 条，最多 512 条'],
@@ -474,6 +494,18 @@ function overlayReference() {
       ['CicaTavern.library.renameChat(id, title)', 'libraryEdit', '经宿主确认后修改对话标题，不更改消息正文'],
     ].map(([call, code, note]) => ['`' + call + '`', '`' + code + '`', note])),
     '',
+    '<a id="overlay-shared"></a>',
+    '### 悬浮页里的普通框架接口（4.0.0 起）',
+    '',
+    '写法、结果和要声明的能力都和[普通框架接口](#top)相同：`plugin.post`、`plugin.onMessage`、`plugin.storage.*`、`plugins.list`、`plugins.emit`、`plugins.on`、`plugins.request`、`sheet`、`onSheet`、`sim`、`onSim`、`simAct`、`switchHero`、`openSlab`、`spar`、`events.on`、`events.kinds`（没有 `generation.stream`）、`panel.*`、`page.open`、`page.close`、`settingsPage.open`、`scriptWindow.open`、`scriptWindow.close`、`context.*`、`memory.*`、`vn.*`、`voice.*`。',
+    '',
+    '- 在 `overlay.onOpen` 之后才能调用，之前是 `OVERLAY_NOT_READY`；关着时收不到通知，打开后第一个事件的 `missed` 会说漏没漏。',
+    '- 打开面板、整页、设置页、脚本窗、随身册或试招时，悬浮页自己收起让开；没打开成就回来。没有那一页时 `error.code` 是 `NO_PAGE`。',
+    '- 没有 `plugins.handle`：悬浮页关着就答不了，放在脚本里回应。',
+    '- `ui.dialog` 写了 `input` 或对象形式的按钮时，按普通框架的格式返回对象。',
+    '',
+    '反过来，`navigation.*`、`library.*` 和 `ui.open` 从 4.0.0 起在脚本、面板、设置页和整页里也能用，见上面的表；权限和悬浮页共用一份。',
+    '',
     '主题、主题通知和偏好只需基础悬浮页能力。偏好不是聊天存档，也不是普通插件分批存储。整理操作需玩家手势和宿主确认，不能用插件自己的选择框代替；不支持删除卡片或对话。',
     '',
     '每条对话摘要为 `{ id, cardId, title, updatedAt, turns }`。名称或标题可能相同，请用编号切换，用 `textContent` 显示名称和标题。',
@@ -488,13 +520,55 @@ function cicaTavernPage(version, api) {
     '',
     `适用：CicaTavern ${WORKSHOP_SINCE} 起（插件的 plugin、panel、settingsPage 要 3.0.0 起；卡用的 frameUi、assetUrl、assetIndex 2.9.1 起就有）。卡片界面、卡脚本和插件的框架里有一个全局的 \`CicaTavern\`，是 CicaTavern 自己的功能（酒馆助手的函数见 [tavern-helper.md](tavern-helper.md)）。在 SillyTavern 里没有它：写成 \`window.CicaTavern?.sheet?.()\` 这样，两边都能用。`,
     '',
+    '要知道这个应用有没有某个接口，用 `CicaTavern.has?.(\'scriptWindow.open\')`（4.0.0 起；更旧的应用得到 `undefined`，当没有）。卡、插件、悬浮页和服务器沙盒里都有它和 `CicaTavern.apiVersion`，各说各处有的接口。弃用的接口会在「做什么」里标明从哪版起、改用什么，并至少再留一个小版本。',
+    '',
     '「谁能用」：卡 = 卡自己的框架（卡片界面、卡脚本）；插件 = 插件的框架；别处调用会失败。「要声明的能力」：插件没声明就被拦下（卡不用声明）。「从哪版起」：比它旧的应用里没有这个接口，插件用到了就写 `requires.app`。「要玩家刚点过」：只在玩家刚在这个框架里点过之后有效。',
     '',
-    '悬浮页不使用普通框架，另见[独立悬浮页接口](#overlay)。',
+    '悬浮页另有自己的接口，下面的只有一部分，见[独立悬浮页接口](#overlay)。',
     '',
     '## 普通框架接口',
     '',
     ...apiSections(api),
+    '<a id="theme"></a>',
+    '### 主题（`--cica-*` 变量和 `CicaTavern.ui`，4.0.0 起）',
+    '',
+    '每个框架里都有下面这些 CSS 变量，玩家换主题时当场跟着变，不用写代码。`CicaTavern.ui.theme()` 给出同一份，多了深浅（`dark`）和语言（`lang`）。应用旧时没有它们，写上备用值：`var(--cica-ink, #222)`。',
+    '',
+    table(['CSS 变量', '`ui.theme()` 里', '是什么'], [
+      ...Object.entries({ surface: '普通块的底色', raised: '浮起来的块的底色（卡片、弹层）', pane: '侧栏的底色', line: '边框', 'line-soft': '更淡的边框', ink: '正文颜色', muted: '次要文字', accent: '强调色（主按钮、选中）', 'accent-ink': '强调色上面的文字', 'accent-soft': '很淡的强调色，做底色用', lamp: '第二种强调色，偏暖', ok: '成功', warn: '提醒', bad: '出错、危险' })
+        .map(([name, what]) => [`\`--cica-${name}\``, `\`colors['--${name}']\``, what]),
+      ['`--cica-font`', '`fonts.ui`', '界面的字体'],
+      ['`--cica-font-story`', '`fonts.story`', '正文的字体，玩家在设置里选的那种'],
+      ['`--cica-radius-control`', '`radius.control`', '按钮、输入框的圆角，如 `10px`；有的外观是 `999px`（两头圆）'],
+      ['`--cica-radius-card`', '`radius.card`', '卡片的圆角，如 `16px`'],
+    ]),
+    '',
+    '```css',
+    '.card { background: var(--cica-raised, #fff); color: var(--cica-ink, #222); border: 1px solid var(--cica-line, #ccc); border-radius: var(--cica-radius-card, 16px); font-family: var(--cica-font, sans-serif); }',
+    '.card button { background: var(--cica-accent, #2b5869); color: var(--cica-accent-ink, #fff); border-radius: var(--cica-radius-control, 10px); }',
+    '```',
+    '',
+    '颜色都能直接写进 CSS，写法不固定（`rgb(…)`、`#rrggbb` 都可能），不要拿字符串去拼。判断深浅用 `(await CicaTavern.ui.theme()).dark`，不要用 `prefers-color-scheme`：它跟的是系统。卡的页面自己给 `--cica-*` 写了值时，用卡自己的；插件的页面里总是应用的。关了脚本的框架也有这些变量。独立悬浮页里两样都有。',
+    '',
+    '<a id="event-kinds"></a>',
+    '### 事件（`CicaTavern.events`，4.0.0 起）',
+    '',
+    '每个事件都有 `kind`、`seq`、`missed` 和 `chatId`，下表是另外带的。只给编号和楼层，不给内容：收到以后用 `getChatMessages(messageId)` 这类函数读。酒馆助手的 `eventOn(tavern_events.…)` 照常可用，两套互不影响。',
+    '',
+    table(['名字', '什么时候', '另外带什么'], Object.entries(FRAME_EVENTS).map(([name, { when, args }]) => [`\`${name}\``, when, args])),
+    '',
+    '```js',
+    "const stop = CicaTavern.events?.on(['message.added', 'message.edited', 'message.removed', 'chat.branch'], event => {",
+    '  // 漏过事件，或者整段换了：全部重读；否则只看这一楼',
+    "  if (event.missed || event.kind === 'chat.branch') rebuild()",
+    '  else update(event.messageId)',
+    '})',
+    '```',
+    '',
+    '换到别的对话时，卡和插件的框架都会重新载入，所以没有「换了对话」这种事件：脚本从头跑一遍就是。',
+    '',
+    '`seq` 是每个框架各自的编号，不要拿去和别的框架比。只订阅几种时，收到的 `seq` 中间有空是正常的，漏没漏看 `missed`。',
+    '',
     '### 使用记忆簿单独选择的整理模型（开发版 3.2.2 起）',
     '',
     '只有已启用、声明 system、messages 和 model 并获得调用授权的插件，在内置长期记忆关闭时可使用。先调用 CicaTavern.memory.lineage()，用 memoryModelLabel 告诉玩家所选整理模型及调用可能消耗 Token，确认后调用 generateRaw({memoryModel:true, memoryModelRef, max_chat_history:0, ordered_prompts:[{role:"system",content:"整理说明"},{role:"user",content:"已选择的资料"}]})。模型由玩家在记忆簿底部「整理用」选择；memoryModelRef 只能原样传回，不可自行指定模型。未选择、已移除、所选模型变化或未获授权时不会自动切换或重试。旧版须检测字段，不能直接调用，否则旧版可能按普通调用计费。没有 memoryModel 选项的普通调用不受影响。',

@@ -110,7 +110,7 @@ test('the turn reminder names the output format only while the options ask for o
 })
 
 test('no block of the options on: the rules and the reminder send the model after none; else word for word as before', () => {
-  const OLD = '- 除了「每轮回复都要遵守」一节要求的格式块，只写故事正文，不写解释、点评或任何元信息。\n- 每条玩家消息里'
+  const OLD = '- 除了「每轮回复都要遵守」一节和角色卡、世界书要求的格式块，只写故事正文，不写解释、点评或任何元信息。\n- 每条玩家消息里'
   const NEW = /- 只写故事正文。角色卡、世界书、预设或本轮消息要求写的内容块照写，没有要求的不用写。/
   const REMINDER = '本轮回复同样要遵守系统提示末尾「每轮回复都要遵守」一节的全部要求'
   const of = (make, key, options, edits = {}) => {

@@ -28,6 +28,7 @@ export function browserPath() {
 
 /**
  * A page of the browser to ask things of: { evaluate(expression), until, clickWhen, click, once, screenshot, media, cdp, close(), requests };
+ * `gpu`: for a page that draws with WebGL, which Chrome on a Mac has none of without its graphics card.
  * `width`/`height`: the window (a phone's, say). `network`: every request the page makes, from its first, kept in
  * `requests` ({ url, type }). `whatsNew`: let the app show this version's 更新了什么 at start; off, it counts as seen
  * before the page's first script runs (shown a moment after the start, it covered what a test opened and took its
@@ -42,7 +43,7 @@ export function browserPath() {
  * - `once(condition, read)`: `read` (an expression, its value as JSON) in the same go as `condition` holds (drawn again
  *   in between, what was waited for is empty for a moment).
  */
-export async function openPage(url, { width = 1200, height = 900, network = false, whatsNew = false } = {}) {
+export async function openPage(url, { width = 1200, height = 900, network = false, whatsNew = false, gpu = false } = {}) {
   const profile = await mkdtemp(path.join(tmpdir(), 'browser-page-'))
   // Downloads go to the profile's own folder from the browser's first moment: set over the debugging socket only, one
   // begun before that took hold, or cut off by the browser killed mid-way, was left in the user's 下载 as a <GUID>.tmp.
@@ -50,7 +51,9 @@ export async function openPage(url, { width = 1200, height = 900, network = fals
   await mkdir(path.join(profile, 'Default'), { recursive: true })
   await mkdir(downloads, { recursive: true })
   await writeFile(path.join(profile, 'Default', 'Preferences'), JSON.stringify({ download: { default_directory: downloads, prompt_for_download: false }, savefile: { default_directory: downloads } }))
-  const child = spawn(browserPath(), ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run', '--no-default-browser-check', '--disable-gpu', '--mute-audio', '--lang=zh-CN', '--accept-lang=zh-CN', `--window-size=${width},${height}`, 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] })
+  // MacAppCodeSignClone off: on a Mac each start of Chrome makes a copy of the whole app in the temporary folder, and
+  // one that is killed leaves it there (4,366 of them, 7 GB, on the build Mac by 2026-12-22).
+  const child = spawn(browserPath(), ['--headless=new', '--disable-features=MacAppCodeSignClone', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run', '--no-default-browser-check', ...(gpu && process.platform === 'darwin' ? [] : ['--disable-gpu']), '--mute-audio', '--lang=zh-CN', '--accept-lang=zh-CN', `--window-size=${width},${height}`, 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] })
   // Once only: a page closed by its test and again by t.after waited for an exit that had come already (killed, the
   // child's exitCode stays null: signalCode says it), so the test hung until its timeout.
   let closing = null

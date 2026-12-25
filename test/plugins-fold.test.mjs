@@ -48,7 +48,7 @@ test('插件: folded to the head by default, opened and folded again by a tap on
   const opened = JSON.parse(await page.until("(() => { const row = [...document.querySelectorAll('.plugins-dialog li.plugin')].find(one => one.textContent.includes('骰子')); const body = row.querySelector('.plugin-fold-body'); if (!row.classList.contains('open') || body.getBoundingClientRect().height < 60 || getComputedStyle(row.querySelector('.plugin-fold-inner')).visibility !== 'visible') return null; return JSON.stringify({ expanded: row.querySelector('.plugin-fold-toggle').getAttribute('aria-expanded'), about: row.querySelector('.plugin-about').textContent.slice(0, 6), last: [...row.querySelectorAll('.plugin-tools button')].at(-1).textContent, other: [...document.querySelectorAll('.plugins-dialog li.plugin')].find(one => one.textContent.includes('天气')).classList.contains('open') }) })()"))
   // 设置页 first where there is one (the user, 2026-12-16), the rest after it.
   const TOOLS = "[...document.querySelectorAll('.plugins-dialog li.plugin')].map(row => [...row.querySelectorAll('.plugin-tools button')].map(b => b.textContent))"
-  const rest = ['从文件更新…', '数据与容量', '权限…', '复制给 AI 的说明', '导出', '发布到工坊…', '卸载']
+  const rest = ['权限…', '从文件更新…', '数据与容量', '改动记录', '复制给 AI 的说明', '导出', '发布到工坊…', '卸载']
   assert.deepEqual(await page.evaluate(TOOLS), [rest, ['设置页', ...rest]])
   assert.deepEqual(opened, { expanded: 'true', about: '掷骰子，结果', last: '卸载', other: false })
   await page.clickWhen("[...document.querySelectorAll('li.plugin.open button')].find(b => b.textContent === '数据与容量')")

@@ -526,6 +526,11 @@ export function createPlotDraft(store, { engine, forgeCard = null, forgeModel = 
       await rm(fileOf(key), { force: true })
       return view(await load(key))
     },
+    /** Its card going to the bin (changes.mjs): the writing stops. → its file, which goes with the card. */
+    letGo(key) {
+      jobs.get(key)?.controller.abort()
+      return fileOf(key)
+    },
     busy: () => jobs.size > 0,
   }
 }

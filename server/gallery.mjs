@@ -12,6 +12,9 @@ import { unpackChat } from './chat-form.mjs'
 import { readArtStyles } from './art-styles.mjs'
 import { baseStyle, hasStyles, stylesOf, styleName } from '../web/shared/art-styles.js'
 
+/** The app's own expressions as an outfit's picture of one is named. */
+const faceNames = () => ({ smile: msg`微笑`, happy: msg`开心`, shy: msg`害羞`, angry: msg`生气`, sad: msg`难过`, surprised: msg`惊讶`, thinking: msg`思考` })
+
 // The card's CG may be a short video (动态 CG, card-cgs.mjs): listed, exported and deleted like a picture.
 const FILE = /^[\w-]{1,80}\.(png|jpg|jpeg|webp|mp4|webm)$/
 // At most this many in one export, and this many bytes (the pictures are held in memory until the zip is fetched).
@@ -22,6 +25,9 @@ const KINDS = ['reply', 'scene', 'sprite', 'cg', 'foe']
 /** A name for a folder or a file in the zip: no path separators or characters Windows refuses. */
 const safeName = (text, fallback) => String(text ?? '').replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').replace(/\s+/g, ' ').trim().slice(0, 60) || fallback
 
+// What of a card its pictures are named by: kept by the store, so opening 图库 does not read every card whole again.
+const castOf = card => ({ id: card.id, name: card.name, media: { roster: (card.media?.roster ?? []).map(({ id, name, wardrobe }) => ({ id, name, wardrobe })) } })
+
 /**
  * @param scenes - createScenes(): a card's 背景 (list) and 立绘 (sprites).
  * @param media - createMedia(): a chat's pictures (readImage).
@@ -29,6 +35,7 @@ const safeName = (text, fallback) => String(text ?? '').replace(/[\\/:*?"<>|\u00
  * @param rulebooks - createRulebooks() (game.mjs): the 敌人图鉴's pictures.
  */
 export function createGallery(store, { scenes, media, cgs = null, rulebooks = null }) {
+  store.keepOfCards(castOf)
   // chat file → { mtimeMs, size, chat: { id, cardId, title, updatedAt }, images: [{ file, prompt, at, backend }] }
   const chatCache = new Map()
 
@@ -73,10 +80,12 @@ export function createGallery(store, { scenes, media, cgs = null, rulebooks = nu
   /**
    * Every picture, newest first: { id, kind ('reply' 配图和 CG, 'scene' 背景, 'sprite' 立绘和表情, 'cg' 卡的 CG, 'foe' 敌人图鉴的立绘), cardId, cardName,
    * chatId, chatTitle, name, src, prompt, at }; a 立绘 or expression also says whose (entryId) and which face
-   * ('neutral' for the 立绘 itself), for the 立绘 list. `id` is what export takes.
+   * ('neutral' for the 立绘 itself), for the 立绘 list. 换装间 (plans/85): a 表情 or 动作 of the player's own has its
+   * mood's id for a face, its name in `faceName`; a face in an outfit also has `outfitId`, `outfit` and which one it is
+   * in `dressed`. `id` is what export takes.
    */
   async function list() {
-    const cards = await store.listCards().catch(() => [])
+    const cards = (await store.listCardSummaries(castOf).catch(() => [])).flatMap(row => (row.summary ? [row.summary] : []))
     const cardName = new Map(cards.map(card => [card.id, card.name]))
     const items = []
     for (const { chat, images } of await chatPictures()) {
@@ -135,6 +144,28 @@ export function createGallery(store, { scenes, media, cgs = null, rulebooks = nu
       for (const [entryId, faces] of Object.entries(cast.expressions ?? {})) {
         for (const [face, picture] of Object.entries(faces)) {
           sprite({ kind: 'sprite', cardId: card.id, cardName: card.name, chatId: '', chatTitle: '', name: `${names.get(entryId) ?? ''}·${face}`, entryId, who: names.get(entryId) ?? '', face }, picture)
+        }
+      }
+      // 换装间 (plans/85): the player's own 表情 and 动作, and each outfit's faces, by person, outfit and name.
+      const { moods = {}, own: ownFaces = {}, dressed = {} } = cast.closet ?? {}
+      const words = faceNames()
+      const moodName = (entryId, face) => (moods[entryId] ?? []).find(mood => mood.id === face)?.name ?? ''
+      for (const [entryId, faces] of Object.entries(ownFaces)) {
+        const who = names.get(entryId) ?? ''
+        for (const [face, picture] of Object.entries(faces)) {
+          const faceName = moodName(entryId, face)
+          sprite({ kind: 'sprite', cardId: card.id, cardName: card.name, chatId: '', chatTitle: '', name: `${who}·${faceName}`, entryId, who, face, faceName }, picture)
+        }
+      }
+      for (const [entryId, worn] of Object.entries(dressed)) {
+        const who = names.get(entryId) ?? ''
+        const wardrobe = card.media?.roster?.find(entry => entry.id === entryId)?.wardrobe ?? []
+        for (const [outfitId, faces] of Object.entries(worn)) {
+          const outfit = wardrobe.find(one => one.id === outfitId)?.name ?? ''
+          for (const [face, picture] of Object.entries(faces)) {
+            const faceName = words[face] ?? moodName(entryId, face)
+            sprite({ kind: 'sprite', cardId: card.id, cardName: card.name, chatId: '', chatTitle: '', name: `${who}·${outfit}·${faceName}`, entryId, who, face: `dressed:${outfitId}:${face}`, faceName, outfitId, outfit, dressed: face }, picture)
+          }
         }
       }
     }
@@ -226,6 +257,7 @@ export function createGallery(store, { scenes, media, cgs = null, rulebooks = nu
         // The foe stays in the bestiary, its looks and moves with it: only the picture goes.
         else if (item.kind === 'foe') await rulebooks.setFoePicture(item.cardId, item.name, null)
         // One in another of the card's styles: just that one (the card's own takes its other styles with it).
+        else if (item.dressed) await scenes.removeDressed(item.cardId, item.entryId, item.outfitId, item.dressed, item.style ?? '')
         else if (item.outfitId) await scenes.removeOutfit(item.cardId, item.entryId, item.outfitId, item.style ?? '')
         else if (item.face === 'neutral') await scenes.removeSprite(item.cardId, item.entryId, item.style ?? '')
         else await scenes.removeExpression(item.cardId, item.entryId, item.face, item.style ?? '')

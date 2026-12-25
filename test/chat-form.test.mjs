@@ -3,7 +3,7 @@
 // first form again. One of a form not known here, or one that does not add up, is refused and stays as it is.
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { readdir, writeFile } from 'node:fs/promises'
+import { readFile, readdir, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { isPacked, unpackChat } from '../server/chat-form.mjs'
 import { createBackup } from '../server/backup.mjs'
@@ -178,6 +178,7 @@ test('备份 takes it in the first form, and brings one in from a zip that has i
   for (let i = 0; i < 200 && !(await b.has('chats/h1.json')); i++) await new Promise(resolve => setTimeout(resolve, 25))
   const back = await b.read('chats/h1.json')
   assert.equal(isPacked(back), false)
+  assert.equal(await readFile(path.join(b.dataRoot, 'chats/h1.json'), 'utf8'), JSON.stringify(back))
   same(back.nodes, chat.nodes)
 })
 
@@ -255,4 +256,18 @@ test('backup preflight checks the guide against its chat and keeps unreadable ch
     changed = true
     await a.put('guides/h1.json', { chatId: 'h1', turns: [{}] })
   }), /变动/)
+})
+
+test('a guide changing only its embedded owner while exporting does not pass as an unchanged copy', async t => {
+  const a = await instance(t)
+  await a.put('chats/h1.json', story())
+  const guide = 'guides/h1.json'
+  await a.put(guide, { chatId: 'h1', turns: [] })
+  let changed = false
+  await assert.rejects(createBackup(a.app.store).exportTo(['chats'], async () => {
+    if (changed) return
+    changed = true
+    await a.put(guide, { chatId: 'other', turns: [] })
+  }), /变动/)
+  assert.equal((await a.read(guide)).chatId, 'other')
 })

@@ -298,20 +298,39 @@ export async function openZipFile(file, { maxDirectory = 256 * 1024 * 1024, stri
         return data
       },
       /** An entry streamed into the file `dest`, checked on the way: a wrong size or CRC throws at the end. */
-      copyTo: (entry, dest) => pump(entry, createWriteStream(dest)),
+      async copyTo(entry, dest, { hash = false, exclusive = false } = {}) {
+        const digest = hash ? createHash('sha256') : null
+        await pump(entry, () => createWriteStream(dest, { flags: exclusive ? 'wx' : 'w' }), digest)
+        return digest?.digest('hex')
+      },
       /** An entry's SHA-256 (hex), read as a stream, checked as copyTo checks: never whole in memory. */
       async hash(entry) {
         const digest = createHash('sha256')
-        await pump(entry, new Writable({ write(chunk, _, done) { digest.update(chunk); done() } }))
+        await pump(entry, () => new Writable({ write(chunk, _, done) { digest.update(chunk); done() } }))
         return digest.digest('hex')
       },
       close: () => handle.close(),
     }
 
+    // The archive alone owns the handle. Passing its fd to a ReadStream
+    // allows a failed destination to destroy it through pipeline, even with
+    // autoClose disabled on some embedded Nodes. Use independent offsets.
+    async function* chunks(start, length) {
+      for (let offset = 0; offset < length;) {
+        const data = await readAt(start + offset, Math.min(length - offset, 1024 * 1024))
+        if (!data.length) throw broken('truncated entry')
+        offset += data.length
+        yield data
+      }
+    }
+
     /** An entry's bytes through `writable`, inflated and counted on the way: a wrong size or CRC throws at the end. */
-    async function pump(entry, writable) {
+    async function pump(entry, output, digest) {
       check(entry)
       const start = await dataStart(entry)
+      // A bad header must not open a file. Attach the pipeline before an
+      // asynchronous open error (e.g. a duplicate output name) can fire.
+      const writable = output()
       let crc = 0
       let length = 0
       const counter = new Transform({
@@ -319,15 +338,16 @@ export async function openZipFile(file, { maxDirectory = 256 * 1024 * 1024, stri
           length += chunk.length
           if (length > entry.size) return done(broken(`${entry.name}: larger than it says`))
           crc = crcUpdate(crc, chunk)
+          digest?.update(chunk)
           done(null, chunk)
         },
       })
-      const source = entry.compressed
-        ? createReadStream(null, { fd: handle.fd, autoClose: false, start, end: start + entry.compressed - 1, highWaterMark: 1024 * 1024 })
-        : null
-      const steps = source ? [source, ...(entry.method === 8 ? [zlib.createInflateRaw()] : []), counter, writable] : null
-      if (steps) await pipeline(...steps)
-      else await new Promise((resolve, reject) => writable.on('error', reject).end(resolve))
+      if (entry.compressed) {
+        const inflate = entry.method === 8 ? [zlib.createInflateRaw()] : []
+        await pipeline(chunks(start, entry.compressed), ...inflate, counter, writable)
+      } else {
+        await new Promise((resolve, reject) => writable.on('error', reject).end(resolve))
+      }
       if (length !== entry.size || (crc >>> 0) !== entry.crc) throw broken(`${entry.name}: checksum`)
     }
   } catch (error) {

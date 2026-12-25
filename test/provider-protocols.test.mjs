@@ -3,7 +3,8 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
-import { complete, providerError } from '../server/providers.mjs'
+import { complete, providerError, resolveRef } from '../server/providers.mjs'
+import { responsesBody } from '../server/provider-protocols/openai-responses.mjs'
 
 const delta = (index, value) => ({ type: 'content_block_delta', index, delta: value })
 const start = (index, type, more = {}) => ({ type: 'content_block_start', index, content_block: { type, ...more } })
@@ -119,3 +120,34 @@ for (const [api, spec] of Object.entries(cases)) {
     assert.deepEqual(requests, [spec.path])
   })
 }
+
+test('a chat on ChatGPT 会员 synced to an app that has none of it: told so, not that something was deleted', () => {
+  assert.throws(() => resolveRef('chatgpt-plan/gpt-6.2-sol', []), /电脑上登录的 ChatGPT 会员/)
+  assert.throws(() => resolveRef('gone/m', []), /已经删除/)
+})
+
+test('openai-responses: the system prompt opens the input on OpenAI itself from GPT-6.2 on, and stays in instructions elsewhere', async t => {
+  const messages = [{ role: 'user', content: 'hi' }, { role: 'assistant', content: 'yes' }, { role: 'user', content: 'go on' }]
+  const body = (baseURL, model, system = 'the card') => responsesBody({ baseURL }, model, { system, messages, stream: true })
+  const official = 'https://api.openai.com/v1'
+  for (const [url, model] of [[official, 'gpt-6.2-sol'], [official, 'gpt-6.3-astra'], [official, 'gpt-6.10'], [official, 'gpt-7'], [official, 'ft:gpt-6.2-sol:me::1'], ['https://eu.api.openai.com/v1', 'gpt-6.2-astra']]) {
+    const sent = body(url, model)
+    assert.equal('instructions' in sent, false, model)
+    assert.deepEqual(sent.input, [{ role: 'developer', content: 'the card' }, ...messages], model)
+  }
+  for (const [url, model] of [
+    [official, 'gpt-6.1-sol'], [official, 'gpt-6-astra'], [official, 'gpt-6-2026-10-01'], [official, 'gpt-5.6-sol'], [official, 'gpt-4o'], [official, 'o3'], [official, 'chat-latest'],
+    ['https://relay.example/v1', 'gpt-6.2-sol'], ['https://api.openai.com.relay.example/v1', 'gpt-6.2-sol'], ['https://relay.example/api.openai.com/v1', 'gpt-6.2-sol'],
+    ['https://ark.cn-beijing.volces.com/api/plan/v3', 'doubao-seed-2.0-pro'],
+  ]) {
+    const sent = body(url, model)
+    assert.equal(sent.instructions, 'the card', url + ' ' + model)
+    assert.deepEqual(sent.input, messages, url + ' ' + model)
+  }
+  // Nothing to say: neither of them.
+  assert.equal('instructions' in body(official, 'gpt-6.2-sol', ' '), false)
+  assert.deepEqual(body(official, 'gpt-6.2-sol', ' ').input, messages)
+  // The start of the next turn's input is this turn's, word for word: that is what the cache goes by.
+  const later = responsesBody({ baseURL: official }, 'gpt-6.2-sol', { system: 'the card', messages: [...messages, { role: 'assistant', content: 'on' }, { role: 'user', content: 'more' }], stream: true })
+  assert.deepEqual(later.input.slice(0, 4), body(official, 'gpt-6.2-sol').input)
+})

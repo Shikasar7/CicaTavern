@@ -707,6 +707,8 @@ export function createSimbooks(store) {
     return clean.level === 'on' ? clean : null
   }
 
+  /** A book a card's file brings, as the file `arrive` would make of it. */
+  const asFile = incoming => Buffer.from(JSON.stringify(cleanSimBook(incoming), null, 2))
   async function arrive(cardId, incoming) {
     if (incoming && !(await readJsonFile(file(cardId), null))) {
       await writeJson(file(cardId), cleanSimBook(incoming))
@@ -720,5 +722,5 @@ export function createSimbooks(store) {
     return run
   }
 
-  return { read, change, inherit, portable, arrive, replace }
+  return { read, change, inherit, portable, arrive, asFile, replace }
 }

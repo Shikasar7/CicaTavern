@@ -1,0 +1,10 @@
+{
+  "format": "cicatavern-extension",
+  "version": 1,
+  "id": "broken-empties",
+  "name": "写坏的扩展：清空页面",
+  "release": "1.0.0",
+  "about": "启动后把整个页面清空。几秒后出现「不带扩展重新打开」，重开也不带扩展。",
+  "main": "index.js",
+  "app": { "min": "4.0", "tested": "4.0" }
+}

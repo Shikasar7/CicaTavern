@@ -17,7 +17,7 @@
 import { importOwnCard, normalizeCard, parseCardFile, simbookOf, unwrapWorkspace } from '../cards.mjs'
 import { cleanTune } from '../../web/shared/sim/tune.js'
 import { checkCard } from '../forge/check.mjs'
-import { cleanPluginFile, pluginNeedsApp, scanPlugin, pluginCapacity, releaseOf, requiresOf } from '../plugins.mjs'
+import { cleanPluginFile, abilityPlan, pluginCapacity, providesOf, releaseOf, requiresOf } from '../plugins.mjs'
 import { compareVersions } from '../update/release.mjs'
 import { helperScriptsOf } from '../schema.mjs'
 import { cleanPaletteFile } from '../palettes.mjs'
@@ -60,6 +60,7 @@ export const CHECK_CODES = Object.freeze({
   'plugin-unreadable': { level: 'error', fix: '插件文件要是 format 为 cicatavern-plugin 的 JSON，至少有一段脚本或一个页面。' },
   'plugin-release': { level: 'warn', fix: 'release 可以不写；要写就照 spec/plugin.md：id 是条目名（不带作者短名），version 写成 1.0.0 这样，changes 最多 600 字。写错的那一项会被忽略，不影响安装。' },
   'plugin-requires': { level: 'warn', fix: '在插件文件顶层写 "requires": { "app": "x.y.z" }：比它旧的应用（认得这个字段的）不装这个插件，工坊也照它挡住旧版应用。不写也能装，只是在旧版应用里用到新能力的地方会失败。' },
+  'plugin-provides': { level: 'warn', fix: 'provides 写成 [{ "type": "contacts.list", "about": "给玩家看的一句话" }]，最多 32 项。写错的那一项会被忽略，别的插件就问不到它。' },
   'plugin-code': { level: 'info', fix: '审核时会读全部脚本和页面，和写的理由对照。' },
   'json-unreadable': { level: 'error', fix: '这种作品的文件要是 UTF-8 的 JSON。' },
   'pack-runs-code': { level: 'error', fix: '预设、正则集、世界书、文风里不能带会运行的脚本或网页；要脚本的话做成卡或插件。' },
@@ -114,6 +115,7 @@ export function readPluginBytes(bytes, report) {
   if (report) {
     report.release = releaseOf(json)
     report.requiresProblems = requiresOf(json).problems
+    report.providesProblems = providesOf(json).problems
   }
   return plugin
 }
@@ -211,11 +213,13 @@ export async function checkItemFile({ type, name = '', data, item = null, max = 
     if (pluginRefs.length) add('file-ref-unpacked', unpackedFileWords(pluginRefs, '.json'), name)
     for (const problem of out.release?.problems ?? []) add('plugin-release', problem, name)
     for (const problem of out.requiresProblems ?? []) add('plugin-requires', problem, 'requires.app')
+    for (const problem of out.providesProblems ?? []) add('plugin-provides', problem, 'provides')
     if (out.plugin) {
-      out.scripts = scanPlugin(out.plugin)
+      const plan = abilityPlan(out.plugin)
+      out.scripts = plan.scripts
       codeChecks(out.scripts, name)
       // The oldest app it works in (plans/55 第二节): an ability newer than the file says.
-      out.requires = pluginNeedsApp(out.plugin, out.scripts?.uses ?? [])
+      out.requires = plan.needsApp
       const newer = out.requires.abilities
       if (newer && (!out.requires.file || compareVersions(out.requires.file, newer.version) < 0)) {
         const codes = newer.codes.join('、')

@@ -47,7 +47,7 @@ fs.open = async (file,...args) => {
 syncBuiltinESMExports()
 const { createStore } = await import('../../server/store.mjs')
 const { createBackup } = await import('../../server/backup.mjs')
-const store = createStore(root)
+const store = createStore(root,{chatForm:2})
 await store.init()
 const backup = createBackup(store)
 backup.startImport(join(root,'unit.zip'),{include:['chats'],conflict:'replace'})

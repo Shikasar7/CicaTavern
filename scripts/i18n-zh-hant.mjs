@@ -9,9 +9,12 @@
 //   texts  a whole text → its Traditional, for what a word cannot fix
 // {0}, {1}… stay as they are; only characters and words change, never meaning.
 //
+// The user guide (docs/guide, docs/help) in 繁體中文 is made when a package is staged (writeHantGuide), not kept here:
+// it is as long as the guide itself and changes with every line of it.
+//
 //   node scripts/i18n-zh-hant.mjs           write web/i18n/zh-hant.js and server/i18n/zh-hant.mjs
 //   node scripts/i18n-zh-hant.mjs --check   say whether they are what the code makes now (test/i18n.test.mjs runs it)
-import { readFileSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import * as OpenCC from 'opencc-js'
@@ -110,6 +113,30 @@ export async function staleHant(root = ROOT) {
     }
   }
   return { stale: Object.keys(files).filter(file => read(file) !== files[file]), unused }
+}
+
+// What stays as it is in the guide's Markdown: code (also what a model writes, file names), the name of a help section's
+// field, a link's target.
+const KEPT = /(^\s*(?:```|~~~)[^]*?^\s*(?:```|~~~).*$|`[^`\n]+`|^- (?:也叫|在哪|平台|版本|原文|英文|出现在|原因|解决)：|\]\([^)]*\)|\{#[^}]+\})/gm
+
+/** The guide and the help in 繁體中文: file → text. A name in 「」 and an error's text are what the interface has. */
+export function hantGuide(root = ROOT) {
+  const { hant } = hantConverter(JSON.parse(readFileSync(path.join(root, FIXES), 'utf8')))
+  const markdown = text => text.split(KEPT).map((part, at) => (at % 2 ? part : part.split(/(「[^「」\n]+」)/).map((piece, i) => (i % 2 ? `「${hant(piece.slice(1, -1))}」` : hant(piece))).join(''))).join('')
+  const read = (...parts) => readFileSync(path.join(root, 'docs', ...parts), 'utf8').replace(/\r\n/g, '\n')
+  const files = new Map([['docs/guide/zh-hant/contents.json', hant(read('guide', 'contents.json'))]])
+  for (const folder of ['guide', 'help']) {
+    for (const file of readdirSync(path.join(root, 'docs', folder)).filter(name => name.endsWith('.md') && name !== 'README.md')) files.set(`docs/${folder}/zh-hant/${file}`, markdown(read(folder, file)))
+  }
+  return files
+}
+
+/** Writes them into a package being staged. */
+export function writeHantGuide(out, root = ROOT) {
+  for (const [file, text] of hantGuide(root)) {
+    mkdirSync(path.dirname(path.join(out, file)), { recursive: true })
+    writeFileSync(path.join(out, file), text)
+  }
 }
 
 if (runAsCommand(import.meta.url)) {

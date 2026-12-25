@@ -83,6 +83,9 @@ test('a plugin from the official workshop: read first, in off and reviewed, more
   assert.deepEqual(plugin.uses, ['panel'])
   assert.equal((await call(`/api/plugins/${plugin.id}/pages/panel`)).body.html, PANEL)
   await call(`/api/plugins/${plugin.id}`, { method: 'PUT', body: { on: true } })
+  // What the player answers it and turns off in its 权限: kept through the update below, and no change of its file's.
+  await call('/api/global-scripts/permissions', { method: 'PUT', body: { plugin: plugin.id, kind: 'generate', decision: 'allow' } })
+  assert.deepEqual((await call(`/api/plugins/${plugin.id}/abilities`, { method: 'PUT', body: { code: 'panel', on: false } })).body.off, ['panel'])
 
   // A version that connects somewhere: asked first, nothing changed while asking; then in, still on, its hosts its own.
   const more = script('报天气', "eventOn(tavern_events.MESSAGE_RECEIVED, async () => { await fetch('https://api.weather.example/today') })")
@@ -95,7 +98,9 @@ test('a plugin from the official workshop: read first, in off and reviewed, more
   assert.deepEqual((await call('/api/plugins')).body[0].hosts, [])
   assert.equal((await call('/api/workshop/items/someone.weather/update', { method: 'POST', body: { confirmMore: true } })).status, 200)
   ;[plugin] = (await call('/api/plugins')).body
-  assert.deepEqual([plugin.on, plugin.uses, plugin.hosts], [true, ['net', 'panel'], ['api.weather.example']])
+  assert.deepEqual([plugin.on, plugin.uses, plugin.hosts], [true, ['net'], ['api.weather.example']])
+  assert.deepEqual([plugin.off, plugin.added], [['panel'], ['net']])
+  assert.deepEqual((await call('/api/global-scripts')).body.scriptPermissions.byPlugin[plugin.id], { generate: 'allow', off: ['panel'] })
   assert.equal((await call('/api/workshop/installed')).body.items.find(one => one.id === 'someone.weather').status, 'latest')
 
   // Marked malicious: off, and on again only knowingly.

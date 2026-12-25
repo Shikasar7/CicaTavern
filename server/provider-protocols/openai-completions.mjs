@@ -1,4 +1,4 @@
-import { ENOUGH, errorMessage, parseJson, readText, searchLog, sse, streamEnd } from './common.mjs'
+import { dataUrl, ENOUGH, errorMessage, parseJson, pictureParts, readText, searchLog, sse, streamEnd } from './common.mjs'
 import { openaiUsage, thoughtTokens } from './openai-usage.mjs'
 
 /** An assistant message for Chat Completions, with its calls and the thinking this pair gave with it. */
@@ -11,9 +11,12 @@ function openaiAssistant(message, pair, tools, thoughtBack) {
     ...(message.calls?.length ? { tool_calls: message.calls.map(({ id, name, input, extra }) => ({ ...(message.thought?.by === pair || message.by === pair ? extra : {}), id, type: 'function', function: { name, arguments: JSON.stringify(input) } })) } : {}),
   }
 }
+const contentOf = message => (message.pictures
+  ? pictureParts(message, picture => ({ type: 'image_url', image_url: { url: dataUrl(picture) } }), text => ({ type: 'text', text }))
+  : message.content)
 const openaiMessages = (messages, pair, tools, thoughtBack) => messages.flatMap(m => (m.role === 'tool'
   ? m.results.map(({ id, text }) => ({ role: 'tool', tool_call_id: id, content: text }))
-  : [m.role === 'assistant' && (tools || m.calls) ? openaiAssistant(m, pair, tools, thoughtBack) : { role: m.role, content: m.content }]))
+  : [m.role === 'assistant' && (tools || m.calls) ? openaiAssistant(m, pair, tools, thoughtBack) : { role: m.role, content: contentOf(m) }]))
 
 /** A request's tool choice ('auto' | 'none' | 'required' | { name }) as Chat Completions' tool_choice. */
 const toolChoiceOf = choice => (typeof choice === 'string' ? choice : choice?.name ? { type: 'function', function: { name: choice.name } } : undefined)

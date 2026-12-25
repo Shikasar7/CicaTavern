@@ -27,6 +27,7 @@ import { initTemplates } from '../server/template.mjs'
 import { TYPES } from '../server/workshop/format.mjs'
 import { REASONED } from '../web/shared/abilities.js'
 import { withPluginHeader } from '../web/shared/kit-links.js'
+import { EXTENSION_FORMAT, readPackage } from '../server/extension-format.mjs'
 import { runAsCommand } from './run-as-command.mjs'
 
 const TYPE_NAMES = { card: '角色卡', mod: 'mod', plugin: '插件', palette: '界面配色', theme: '主题', look: '状态栏外观', genre: '题材包', preset: '预设', regex: '正则集', worldbook: '世界书', style: '文风' }
@@ -69,6 +70,57 @@ async function filesOf(dir, base = dir) {
     else if (entry.isFile()) out.push({ path: path.relative(base, full).split(path.sep).join('/'), data: await readFile(full) })
   }
   return out.sort((a, b) => a.path.localeCompare(b.path))
+}
+
+// 扩展 (server/extensions.mjs): no work of the workshop's, so neither of its kinds nor looked through by its checks. Packed
+// and checked for its form alone.
+const EXTENSION_MANIFEST = 'manifest.json'
+// The author's own, not the extension's.
+const EXTENSION_LEFT = /^(README|AGENTS|CLAUDE|GEMINI)(\.\w+)?\.md$|(^|\/)node_modules\/|\.cicaext$/i
+
+/** Whether a folder, a .cicaext or its manifest.json is an extension's. */
+async function isExtension(target) {
+  if (/\.cicaext$/i.test(target)) return true
+  const info = await stat(target).catch(() => null)
+  const manifest = info?.isDirectory() ? path.join(target, EXTENSION_MANIFEST) : path.basename(target) === EXTENSION_MANIFEST ? target : ''
+  if (!manifest) return false
+  try {
+    return JSON.parse((await readFile(manifest, 'utf8')).replace(/^\uFEFF/, '')).format === EXTENSION_FORMAT
+  } catch {
+    return false
+  }
+}
+
+/** An extension's folder made into its .cicaext. → { name, data, notes } */
+export async function packExtension(dir) {
+  const all = await filesOf(dir)
+  const files = all.filter(file => !EXTENSION_LEFT.test(file.path))
+  const left = all.filter(file => EXTENSION_LEFT.test(file.path)).map(file => file.path)
+  const when = new Date()
+  const data = Buffer.concat(zipParts(files.map(file => ({ name: file.path, data: file.data, when, crc: crcOf(file.data) }))).parts)
+  return { name: `${path.basename(path.resolve(dir))}.cicaext`, data, notes: left.length ? [`没打进去（写给人看的说明等）：${left.slice(0, 12).join('、')}${left.length > 12 ? ' 等' : ''}`] : [] }
+}
+
+/** check for an extension: what the app would say when it is installed, and what its author most likely forgot. → the report as check gives it */
+export async function checkExtension(target) {
+  const info = await stat(target)
+  const folder = info.isDirectory() ? target : path.basename(target) === EXTENSION_MANIFEST ? path.dirname(target) : ''
+  const packed = folder ? await packExtension(folder) : { name: path.basename(target), data: await readFile(target), notes: [] }
+  const findings = []
+  const notes = [...packed.notes]
+  let extension = null
+  try {
+    const { manifest, files, print, bytes } = await readPackage(packed.data)
+    extension = { ...manifest, print, files: files.length, bytes }
+    const main = files.find(file => file.name === manifest.main).data.toString('utf8')
+    if (!/\bexport\b[^;]*\bactivate\b/.test(main)) findings.push({ code: 'extension-no-activate', level: 'warn', where: manifest.main, message: `${manifest.main} 里没看到导出的 activate`, fix: '写 export function activate(ctx) { … }；从别的文件转出来的话不用管。' })
+    if (!manifest.app.tested) findings.push({ code: 'extension-not-tested', level: 'warn', where: EXTENSION_MANIFEST, message: '没写 app.tested（在哪一版应用上测过）', fix: `写上 "tested": "${APP_VERSION.split('.').slice(0, 2).join('.')}"。应用出了更高的大版本后，会先停用没在上面测过的扩展。` })
+    if (!manifest.about) findings.push({ code: 'extension-no-about', level: 'warn', where: EXTENSION_MANIFEST, message: '没写 about（安装窗口里的说明）', fix: '写一两句它做什么、会改哪里。' })
+    notes.push(`${manifest.name}（${manifest.id}）${manifest.release}：${files.length} 个文件，${bytes} 字节`)
+  } catch (error) {
+    findings.push({ code: error.apiCode ?? 'not-extension', level: 'error', where: packed.name, message: error.message, fix: '照 tutorial/12-扩展.md 的「文件」一节改。' })
+  }
+  return { path: target, type: 'extension', extension, notes, findings, packed }
 }
 
 /** What a folder holds: a card (card.json or card.png) or a mod (mod.json). */
@@ -285,6 +337,17 @@ export async function check(target, { type = null, item = null } = {}) {
   return { path: target, type: kind, ...(capacity ? { capacity } : {}), notes, ...codeReport(checked, kind, item), findings: [...extra, ...findings] }
 }
 
+function printExtension(report) {
+  const lines = [`检查 ${report.path}（扩展）`, ...report.notes.map(note => `  · ${note}`)]
+  for (const found of report.findings) {
+    lines.push(`${found.level === 'error' ? '✗' : '!'} ${LEVEL_NAMES[found.level]} [${found.code}] ${found.message}（${found.where}）`, `    怎么改：${found.fix}`)
+  }
+  const { errors, warnings } = counts(report.findings)
+  lines.push(errors ? `结果：${errors} 个错误。改完再查。` : `结果：没有错误${warnings ? `，${warnings} 个注意` : ''}。`)
+  lines.push('这里只看格式，代码不查：扩展能做玩家能做的一切，写清楚它做什么，别让人猜。工坊不收扩展，把 .cicaext 直接发给用的人。')
+  console.log(lines.join('\n'))
+}
+
 /** new: a copy of a built-in template into a folder that is empty or not there. */
 export async function newFrom(which, dir) {
   const key = TEMPLATES[which] ? which : TEMPLATES[`${which}-basic`] ? `${which}-basic` : Object.keys(TEMPLATES).find(name => name === which || name.startsWith(`${which}`))
@@ -343,7 +406,7 @@ const USAGE = `CicaTavern 创作者工具包 ${APP_VERSION}
   node cica-workshop.mjs new <种类或样板> <文件夹>
   node cica-workshop.mjs schema <种类>
   node cica-workshop.mjs version
-种类：${TYPES.join('、')}`
+种类：${TYPES.join('、')}；扩展（extension）只能 new、check 和 pack`
 
 /** The command line. → the exit code: 0 done (no error found), 1 errors found, 2 could not run. */
 export async function main(args) {
@@ -368,6 +431,12 @@ export async function main(args) {
     }
     if (command === 'check') {
       if (!opts._[0]) throw new Error('要写检查哪个文件或文件夹')
+      if (!opts.type && (await isExtension(opts._[0]))) {
+        const { packed: _packed, ...report } = await checkExtension(opts._[0])
+        if (opts.json) console.log(JSON.stringify({ tool: 'cica-workshop', version: APP_VERSION, kitFormat: KIT_FORMAT, ...report, ...counts(report.findings) }, null, 1))
+        else printExtension(report)
+        return counts(report.findings).errors ? 1 : 0
+      }
       if (opts.type && !TYPES.includes(opts.type)) throw new Error(`不认识的种类：${opts.type}`)
       const report = await check(opts._[0], { type: opts.type ?? null, item: opts.item ? await readItem(opts.item) : null })
       if (opts.json) console.log(JSON.stringify(jsonReport(report), null, 1))
@@ -376,6 +445,19 @@ export async function main(args) {
     }
     if (command === 'pack') {
       if (!opts._[0]) throw new Error('要写打包哪个文件夹')
+      if (await isExtension(opts._[0])) {
+        const { packed, ...report } = await checkExtension(opts._[0])
+        const out = opts.out ?? path.join(path.dirname(path.resolve(opts._[0])), packed.name)
+        // One that would not install is not written.
+        const { errors, warnings } = counts(report.findings)
+        if (!errors) {
+          await writeFile(out, packed.data)
+          report.notes.unshift(`打包好了：${out}（${packed.data.length} 字节）。拖进 CicaTavern 的窗口就能装`)
+        }
+        if (opts.json) console.log(JSON.stringify({ tool: 'cica-workshop', version: APP_VERSION, kitFormat: KIT_FORMAT, ...report, errors, warnings, out: errors ? null : out }, null, 1))
+        else printExtension(report)
+        return errors ? 1 : 0
+      }
       const packed = await packFolder(opts._[0])
       const out = opts.out ?? path.join(path.dirname(path.resolve(opts._[0])), packed.name)
       await writeFile(out, packed.data)

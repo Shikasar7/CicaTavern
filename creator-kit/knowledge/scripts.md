@@ -2,10 +2,10 @@
 title: 卡里的酒馆助手脚本在 CicaTavern 里怎么跑
 summary: 卡、预设、全局的酒馆助手脚本放在哪、怎么被分到后台或页面运行、有哪些限制、怎么写才两边都能用
 since: 2.4.3
-checked: 3.2.0
+checked: 4.0.0
 help: [chat-show-reasoning, card-helper-scripts, card-script-hooks, card-script-buttons, card-script-fullscreen, preset-helper-scripts, global-helper-scripts, card-scripts-switch, card-ui-permissions, card-ui-generate, card-ui-chat-page, workshop-publish, preset-thinking, plugins-transport, card-ui-face-takeover, plugin-overlay, context-memory-book]
 sources: [server/card-scripts.mjs, server/helper-scripts.mjs, web/shared/th-api.js, web/card-scripts.js, web/compat.js, server/schema.mjs, server/preset-scripts.mjs, server/global-scripts.mjs, server/workshop/scan.mjs, web/card-check.js, server/transport.mjs, server/transport-turn.mjs, server/turn-commit.mjs, server/plugin-reads.mjs]
-fingerprint: 0d51b1b48f58
+fingerprint: 836309f0c698
 ---
 
 # 卡里的酒馆助手脚本在 CicaTavern 里怎么跑
@@ -20,7 +20,7 @@ fingerprint: 0d51b1b48f58
 - 脚本按钮从两处读：脚本设置 `button.buttons` 里的，和代码里 `replaceScriptButtons`、`appendInexistentScriptButtons` **写死的名字**。运行时算出来的名字、运行中改按钮都不起作用。每个脚本最多显示 6 个按钮，名字最多 40 个字。
 - 听按钮写 `eventOn(getButtonEvent('按钮名'), fn)`，或 `eventOnButton('按钮名', fn)`。监听最好在脚本**一加载就注册**：后台每处理完一个事件会重新看脚本在听什么，处理事件时加的监听从下一个事件起有效。3.1.0 和更早的版本里，后台的 `eventOnButton` 是空的，加载完之后才加的监听也收不到。
 - 从网址加载的脚本（不超过 1500 字、里面有 `.js` 地址的「加载器」）只在页面上跑，而且要玩家开着「设置 → 更多 → 隐私与网络」里的「加载酒馆助手脚本库」。**官方工坊不收从网上加载代码的卡**，常见库（jQuery、Vue、Zod、MVU 等）除外。
-- 投稿时代码会被扫一遍，列出它能做的事；「自己发送」「调用模型」「联网」「改写请求和回复」四项要各写一句理由（最多 300 字），不写投不了稿。
+- 投稿时代码会被扫一遍，列出它能做的事；「自己发送」「调用模型」「联网」「改写请求和回复」，和 4.0.0 起的「发送前改写请求」，这五项要各写一句理由（最多 300 字），不写投不了稿。
 - **插件**可以用 `CicaTavern.transport.register` 在发给模型之前改请求、在回复存下之前改回复、回复断掉时补救。这样的脚本只在服务器上插件自己的沙盒里跑，卡和预设里写一样的代码不运行，见「插件的请求钩子」。
 - 模型的原生思考在楼层的 `extra.reasoning` 里（玩家开着「显示模型的思考过程」时才有）。`SillyTavern.getContext().powerUserSettings.reasoning` 和 `getPresetManager('reasoning')` 只在页面上有，自定义的一对思考标签存进对话的预设（3.2.0 起），见「读模型的思考、推理格式」。
 - 能调用哪些酒馆助手函数、页面和后台各支持哪些，看 [../api/tavern-helper.md](../api/tavern-helper.md)（从代码生成）。CicaTavern 自己的 `CicaTavern` 对象看 [../api/cicatavern.md](../api/cicatavern.md)。
@@ -74,11 +74,11 @@ fingerprint: 0d51b1b48f58
 | 分类 | 怎么认出来 | 在 CicaTavern 里 |
 | --- | --- | --- |
 | MVU 框架 | 代码里有 `MagVarUpdate` 的地址，或者是带「重新处理变量」按钮的加载器 | 不跑，MVU 已内置（见 [./mvu.md](./mvu.md)） |
-| 变量规则 | 代码里有 `registerMvuSchema` | 规则读进后台，每轮检查变量；同时画页面、听事件的（整张卡就是一套程序）也在页面上跑 |
+| 变量规则 | 代码里有 `registerMvuSchema` | 规则读进后台，每轮检查变量；同时画页面、听事件的（整张卡就是一套程序）也在页面上跑；登记了斜杠命令的也是（4.0.0 起） |
 | 网上的变量规则 | 加载器，名字或地址里有 zod、schema、变量结构 | 读不到，范围和默认值不生效 |
 | 自动更新工具 | 加载器，地址里有「自动更新角色卡」「自动更新世界书」 | 不跑，出新版要重新导入 |
 | 设置小工具 | 加载器，地址里有「世界书强制」「自动开启角色卡局部正则」「删除角色卡时删除绑定」 | 不跑，这里用不上 |
-| 跟着变量的后台脚本 | 不是加载器；代码里有 `Mvu.events` 或 `mag_variable_`、`mag_command_parsed`、`mag_before_message_update`；**而且**不碰页面 | 后台沙箱里跑 |
+| 跟着变量的后台脚本 | 不是加载器；代码里有 `Mvu.events` 或 `mag_variable_`、`mag_command_parsed`、`mag_before_message_update`；**而且**不碰页面 | 后台沙箱里跑；又登记了斜杠命令的，4.0.0 起在页面上另跑一份，只管命令（见「自己的斜杠命令」） |
 | 其余 | 上面都不是 | 打开对话时在页面上跑 |
 
 「加载器」指：代码不超过 1500 字，里面有一个以 `.js` 或 `.mjs` 结尾的 http(s) 地址。加载器永远不进后台。
@@ -108,15 +108,15 @@ fingerprint: 0d51b1b48f58
 
 - `data` 是 MVU 的样子：`{ stat_data, display_data, delta_data, initialized_lorebooks }`，直接改它就改了这一楼的变量。
 - `COMMAND_PARSED` 里改命令列表（删掉、改写、加上）就改了这一轮实际执行的更新命令；没动的命令照原样执行。
-- SillyTavern 组装请求时才有的事件（`CHAT_COMPLETION_PROMPT_READY`、`GENERATE_AFTER_DATA`、`WORLDINFO_SCAN_DONE` 这类）不会发生：请求在后台拼好发出，靠它们改提示词的写法不起作用。插件要改发给模型的请求，用下面的请求钩子（`transport`）。每个事件会不会触发、什么时候、参数、页面和后台各发不发，见 [../api/tavern-helper.md](../api/tavern-helper.md) 的事件表。
+- SillyTavern 组装请求时的事件：4.0.0 起，卡、预设和全局的**页面脚本**能收到 `CHAT_COMPLETION_PROMPT_READY`、`GENERATE_AFTER_DATA`、`CHAT_COMPLETION_SETTINGS_READY`，玩家第一次发送时允许以后，就能改每次发出的请求；后台脚本收不到，更早的版本里也不会触发。`WORLDINFO_SCAN_DONE` 这类仍然不会发生。插件要改发给模型的请求，用下面的请求钩子（`transport`）。每个事件会不会触发、什么时候、参数、页面和后台各发不发，见 [../api/tavern-helper.md](../api/tavern-helper.md) 的事件表。
 
 ### 能做什么
 
-- 读写变量：`message`（只能写最新一楼）、`chat`（这个对话）、`global`（全局，和 `{{getglobalvar}}` 是同一份）、`script`（脚本自己的，按对话存）。`character`、`preset` 读出来是空的，写了也不存。
+- 读写变量：`message`（只能写最新一楼）、`chat`（这个对话）、`global`（全局，和 `{{getglobalvar}}` 是同一份）、`script`（脚本自己的，按对话存）。`character` 读到的是作者写在卡里的那份，`preset` 读出来是空的，这两种写了都不存。
 - `Mvu.getMvuData`、`Mvu.replaceMvuData`、`Mvu.getMvuVariable`、`Mvu.setMvuVariable`、`Mvu.parseMessage`。
 - 读最近 40 楼的正文，最新 6 楼带变量。`SillyTavern.chat`、`SillyTavern.getContext().chat` 和页面上一样按楼号放：`chat[id]` 就是第 `id` 楼，40 楼以前的位置是空的；删掉的楼不算楼号。`setChatMessages` 只会改最新一楼的 `data`；`createChatMessages` 会报错（「这里不能新建聊天消息」）。
-- 只对这个对话开关、改写世界书条目和正则（不改世界书本身）。
-- `injectPrompts` 注入提示词（在玩家发出消息、开始拼这一轮的那三个事件里注入的这一轮就用上，别的时候注入的从下一轮起），`registerMacroLike` 加自己的宏（两种写法都行，见下文「自己的宏」），`triggerSlash` 跑斜杠命令（`/send`、`/trigger` 这类要在页面上做的跳过，提示一句「在这里不运行」），`playAudio` 放背景音乐，`toastr` 的提示在这一轮写完后显示给玩家。
+- 只对这个对话开关、改写世界书条目和正则（不改世界书本身）。4.0.0 起也能新建只属于这个对话的世界书：`createWorldbook`，或者 `getOrCreateChatWorldbook`（已经绑了对话世界书就返回那一本，没有才新建）。`setChatLorebook` 把这个对话已经在用的一本绑成对话世界书，别的书会报错。以前 `createWorldbook` 在后台什么也不做，返回 `false`。
+- `injectPrompts` 注入提示词（在玩家发出消息、开始拼这一轮的那三个事件里注入的这一轮就用上，别的时候注入的从下一轮起；带 `{ once: true }` 的也一样，正在写回复时注入的留给下一轮，4.0.0 起），`registerMacroLike` 加自己的宏（两种写法都行，见下文「自己的宏」），`triggerSlash` 跑斜杠命令（`/send`、`/trigger` 这类要在页面上做的跳过，提示一句「在这里不运行」），`playAudio` 放背景音乐，`toastr` 的提示在这一轮写完后显示给玩家。
 - 全局有 `_`（lodash 的常用部分）、`z`（Zod 的常用部分）、`structuredClone`、`Intl` 这些。
 
 ### 限制
@@ -169,11 +169,17 @@ eventOn(getButtonEvent('重掷气运'), async () => {
 - 脚本往「SillyTavern 页面」上画的东西（悬浮面板、外置状态栏）放进右下角的小窗，不挡正文；视觉小说里在文字框上方。玩家可以「放大」「收起」、拖动、调大小，收起后屏幕边上留一条小标签。
 - 脚本画出铺满整个窗口、又能点的界面（全屏 Galgame、全屏菜单、SillyTavern 的弹窗）时，这个界面自动盖住整个应用；脚本关掉它就缩回小窗。悬浮球、贴边面板这类留在小窗里（`#card-script-fullscreen`）。按 Esc（安卓返回键）先交给脚本。
 - 一个脚本启动时出错，提示一次是哪个脚本（报错太长的截短），完整的报错连同第几行和调用栈记进「错误日志」；别的脚本照常。
-- 打包好的脚本要的 jQuery、lodash、Vue、VueRouter 总会先载好；Zod、YAML、jQuery UI、Font Awesome、Tailwind 在代码里看得出用到时载入。都从 jsDelivr 等公共 CDN 来，要开着「加载酒馆助手脚本库」。
+- 打包好的脚本要的 jQuery、lodash、Vue、VueRouter 总会先载好；Zod、YAML、jQuery UI、Font Awesome、Tailwind 在代码里看得出用到时载入。3.2.2 起，前六个随应用带着，不用联网；jQuery UI、Font Awesome、Tailwind 仍从公共 CDN 来（更早的版本全从 CDN 来）。都要开着「加载酒馆助手脚本库」。
 - 找 SillyTavern 聊天楼层（`#chat .mes .mes_text`）的脚本能找到一份排好的最近 100 楼原文，见 `#card-ui-chat-page`。
 - 3.2.0 起，开场白或显示正则画出的卡面本身没有脚本，卡自己的页面脚本又在找里面的特有标记时，脚本能在那一楼找到卡面的副本。比如卡面写 `<button data-inn-menu>菜单</button>`，脚本找 `[data-inn-menu]`。点击、输入和按键会传给副本，脚本改完的样子会显示回原处。预设、全局脚本和插件拿不到这份副本。见 `#card-ui-face-takeover`。
-- 用不了的：改 SillyTavern 自己的菜单、设置页、提示词管理页面；直接调用 SillyTavern 后台接口；注册模型工具（function calling）；拦截或改写发给模型的请求；切换、新建、删除预设，装扩展，新建或修改角色卡和用户角色。用到这些的那一步失败，其余照常。
-- 读和改**这个对话正在用的预设**可以（`getPreset`、`replacePreset`、`updatePresetWith`）。从工坊装的卡改预设，每次先问玩家。3.2.0 起 `getPreset()` 还给 `uses`（哪些条目是压缩要求、记忆要求），只读，改它要在预设窗口里。
+- 用不了的：改 SillyTavern 自己的菜单、设置页、提示词管理页面；直接调用 SillyTavern 后台接口；让模型自动调用脚本的工具（function calling）；拦截网络请求；装 SillyTavern 的扩展。用到这些的那一步失败，其余照常。`SillyTavern.getContext()` 里的 `registerFunctionTool`、`ToolManager` 4.0.0 起能登记工具，但应用不会自动交给模型，也不替你执行。3.x 里还不能切换、新建、删除预设，不能新建或修改角色卡和人设，不能删世界书、改世界书的绑定。
+- **4.0.0 起，玩家的预设、人设、角色卡、世界书都能新建、修改、删除**：酒馆助手的 `createPreset`、`loadPreset`、`createPersona`、`createCharacter`、`updateCharacterWith`、`rebindGlobalWorldbooks`、`importRawCharacter` 这些照原样写就行，参数和返回值一样；也可以用 `CicaTavern.presets`、`personas`、`characters`、`books`（按编号）。不问玩家，改完应用提示一条，玩家能撤销，删掉的在回收站里。常见的写法 `createWorldbook` → `createCharacter({ worldbook })` → `rebindGlobalWorldbooks` 能用：只属于这段对话的书，绑到卡上或设成全局时存进玩家的世界书库。要在旧版里也不出错，先看 `CicaTavern.has?.('presets.list')`，或者接住错误。
+- 和酒馆不一样的：`loadPreset` 只换当前对话的预设，立刻返回 `true`（没有这个名字是 `false`），真正换好之前 `getPreset` 会报错；`getPersona`、`getCharacter` 返回 Promise；`replacePreset` 没列进去的条目还留着；`deleteCharacter` 不删对话。上一条里新建、修改、删除的这些函数，写在后台脚本里（听 MVU 事件、不碰页面的那种）用不了，要放在页面脚本里；`createWorldbook` 除外。
+- 世界书函数 4.0.0 起有两处和以前不同，后台脚本里也一样。用 `createWorldbookEntries`、`replaceWorldbook` 新建的条目，没写 `strategy.type` 又没写关键词的算常驻，每轮都发给模型（以前永远不触发）；只想存数据就写 `enabled: false`。`createLorebookEntries` 这类老函数照旧。卡没有自带世界书时，`getCharWorldbookNames('current').primary` 是第一本挂着的（以前是 `null`，那本在 `additional` 里）。
+- 改请求的事件（`CHAT_COMPLETION_PROMPT_READY`、`GENERATE_AFTER_DATA`、`CHAT_COMPLETION_SETTINGS_READY`，4.0.0 起）排在插件的请求钩子之后，只管供应商模型写的故事。直接改收到的对象；最后只用 `messages`、`tools`、`tool_choice`、`stream`，别的参数改了不起作用。每个框架（同一张卡或同一个预设的脚本共用一个）最多 4 秒，全部合计 10 秒，超时或格式不对就照原样发，记进「错误日志」。这一轮不能带工具时，加了 `tools` 的改动整个不用，所以在事件里先看 `SillyTavern.getContext().ToolManager.isToolCallingSupported()`（`ToolManager` 不是全局变量），别把正文挪进工具里。只改这一次发出去的，不写回聊天记录。插件听这些事件没有用。
+- 页面上的 `GENERATION_ENDED` 4.0.0 起和 `GENERATION_STARTED` 成对：没写成、被停止时也发，参数是当前最后一楼的编号，不代表来了新回复；玩家点停止时，后面还有一个 `GENERATION_STOPPED`。要等新回复的，听 `MESSAGE_RECEIVED`。更早的版本只在收到回复时发。后台脚本不变：`GENERATION_ENDED` 仍然只在有新回复时收到，没有 `GENERATION_STOPPED`。
+- 4.0.0 起 `CicaTavern` 对象多了几组，卡、预设、全局脚本和插件都能用：`ui`（消息菜单、消息下的标注、输入框、对话框、提示、主题）、`events`（生成和楼层的变化）、`model.generate`（能选辅助模型）、`chat.addVersion`（给最新回复加一个版本，原来那版还在）。改正文优先用 `addVersion`，别用 `setChatMessage` 盖掉原文。插件还能用 `scriptWindow` 打开、收起自己的脚本窗。要兼顾旧版，先看 `CicaTavern.has?.('ui.menu.add')`。写法见 [../api/cicatavern.md](../api/cicatavern.md)。
+- 同步的 `getPreset` 只能读**这个对话正在用的预设**，别的用 `updatePresetWith(name, …)` 读和改。3.2.0 起 `getPreset()` 还给 `uses`（哪些条目是压缩要求、记忆要求），只读，改它要在预设窗口里。
 
 ### 按钮
 
@@ -195,6 +201,30 @@ eventOn(getButtonEvent('重掷气运'), async () => {
 设置类的东西（玩家选的选项）放 `localStorage` 或脚本变量；跟剧情走的东西放对话变量或 MVU 变量。卡、预设删掉时它们存的 `localStorage` 一起删。
 
 用浏览器数据库（IndexedDB，比如 Dexie）存的，由应用按卡保存。
+
+## 自己的斜杠命令
+
+4.0.0 起，卡、预设、插件的脚本登记的斜杠命令真的能用：玩家在输入框里打「/名字」，或者脚本用 `triggerSlash` 调，都交给登记它的那个脚本执行，返回的文字进管道。打 / 时会列出来，写着是哪张卡的。命令在页面上跑。一段脚本既有改变量的 MVU 监听、又登记命令（不碰页面），两边各跑一份：后台沙箱那份照常处理事件、改变量，页面那份只管命令。**两份不共用脚本里的变量**，命令要用的状态从对话变量里读。
+
+两边都能用的写法（SillyTavern 自己的接口）：
+
+```js
+const { SlashCommandParser, SlashCommand, SlashCommandArgument, SlashCommandNamedArgument, ARGUMENT_TYPE } = SillyTavern.getContext()
+SlashCommandParser.addCommandObject(SlashCommand.fromProps({
+  name: 'weather',
+  aliases: ['天气'],
+  callback: async (args, value) => `${value}：${args.day ?? '今天'}有雨`,   // 返回字符串，只交给 | 后面的命令
+  namedArgumentList: [SlashCommandNamedArgument.fromProps({ name: 'day', description: '哪一天', typeList: [ARGUMENT_TYPE.STRING] })],
+  unnamedArgumentList: [new SlashCommandArgument('地方', [ARGUMENT_TYPE.STRING])],
+  helpString: '查一个地方的天气',
+}))
+```
+
+- 返回的字玩家看不到：在回调里用 `toastr.info(…)` 说一声，或者写成 `/weather 京城 | /echo {{pipe}}`。
+- 旧的 `registerSlashCommand(name, callback, aliases, helpString)`、`executeSlashCommandsWithOptions(text)` 也有。`acceptsMultiple` 的参数是数组，`splitUnnamedArgument` 照拆，闭包是 `{ rawText, execute() }`。
+- 没有的：`_scope`、`_abortController` 这类内部参数，按参数补全候选值，`import` SillyTavern 自己的脚本文件。
+- 自带命令（`/send`、`/hide`、`/gen`……）的名字不能用，别人先登记的也不能用：不报错，写进控制台和错误日志。
+- 只给 CicaTavern 写时用 `CicaTavern.commands.register({ name, help, aliases, args, run })`，名字用不了会以 `error.code` 告诉你，见 [../api/cicatavern.md](../api/cicatavern.md)。
 
 ## 自己的宏：`registerMacroLike`
 
@@ -254,8 +284,8 @@ ensureReasoning()
 
 开场白、回复里由卡的正则换出来的 HTML，和世界书 `@frame-ui` 条目里的界面代码，也是会运行的代码。它们在回复里的隔离小窗里跑，不在「酒馆助手脚本」的列表里，但用的是同一套酒馆助手兼容层，存的 `localStorage` 和这张卡的页面脚本是同一份。写法见 [../tutorial/03-卡片界面和状态栏.md](../tutorial/03-卡片界面和状态栏.md) 和 [./status-bar.md](./status-bar.md)。
 
-- 第一次「自己发送输入框里的内容」「自己调用模型」「经 CicaTavern 连接的地址」时各问玩家一次，之后照玩家的选择（`#card-ui-permissions`）。在界面里点它的按钮发送算玩家自己发的，不用问。
-- 调用模型：用这个对话的模型，一次只跑一个，每分钟最多 10 次（整个应用合计，不是每张卡各 10 次），对话正在生成时不能调用（`#card-ui-generate`）。
+- 第一次「自己发送输入框里的内容」「自己调用模型」「经 CicaTavern 连接的地址」时各问玩家一次，之后照玩家的选择（`#card-ui-permissions`）。4.0.0 起，要改请求的（听「页面上的脚本」里那三个事件的）在下一次发送前也问一次。在界面里点它的按钮发送算玩家自己发的，不用问。
+- 调用模型：用这个对话的模型，一次只跑一个，每分钟最多 10 次（整个应用合计，不是每张卡各 10 次），对话正在生成时不能调用（`#card-ui-generate`）。这是 `generate`、`generateRaw` 的；4.0.0 起的 `CicaTavern.model.generate` 回复正在写时也能调，每张卡、每个插件各算各的：同时 2 次、每分钟 10 次。
 - 卡的页面脚本和卡片界面用的是同一份「卡片界面权限」；预设的脚本按预设另外问，全局脚本按脚本另外问。
 - 卡片界面发出的卡自己的事件（`eventEmit('打开背包')`），后台脚本和页面脚本听了的都会收到。
 
@@ -264,37 +294,39 @@ ensureReasoning()
 两件事要分开：
 
 1. **加载器脚本**：脚本本身只有一行 `import 'https://…/index.js'` 这样的。CicaTavern 不会预先去拉它，只知道名字、地址和作者说明，「检查这张卡」里写「从网址加载（主机名），内容不在卡里」。它只在页面上跑，要开着「加载酒馆助手脚本库」；关着时点它的按钮会提示先打开。
-2. **常见库**：jQuery、lodash、Vue、Zod 这些由应用按需从公共 CDN 载入，同一个开关管。
+2. **常见库**：jQuery、lodash、Vue、Zod 这些由应用按需载入（3.2.2 起随应用带着，见「页面上的脚本」），同一个开关管。
 
-投稿时，代码里用 `<script src>`、`import`、`import()`、`$.getScript` 加载的地址，除了常见库都算「从网上加载代码」，报 `remote-code`，官方工坊不收。不算的地址里要有这些名字之一：jquery、lodash、underscore、vue、vue-router、tailwind、fontawesome、bootstrap、gsap、animejs、chart.js、marked、katex、highlight、toastr、swiper、echarts、three.、pixi、howler、zod、yaml，MVU 的 `MagicalAstrogy/MagVarUpdate/` 和 `StageDog/tavern_resource/dist/util/mvu_zod`，或者是 `.css`。`$(…).load('https://…')`、`eval(await fetch(…))`、`new Function(await fetch(…))` 也算。
+投稿时，代码里用 `<script src>`、`import`、`import()`、`$.getScript` 加载的地址，除了常见库都算「从网上加载代码」，报 `remote-code`，官方工坊不收。不算的地址里要有这些名字之一：jquery、lodash、underscore、vue、vue-router、tailwind、fontawesome、bootstrap、gsap、animejs、chart.js、marked、katex、highlight、toastr、swiper、echarts、three.、pixi、howler、zod、yaml，MVU 的 `MagicalAstrogy/MagVarUpdate/` 和 `StageDog/tavern_resource/dist/util/mvu_zod`，或者是 `.css`。`$(…).load('https://…')`、`eval(await fetch(…))`、`new Function(await fetch(…))` 也算；3.2.2 起，把网上的网页取回来放进界面的（`fetch` 或 `$.get` 一个 `.html`，或者取回文字再写进 `innerHTML`）也算。
 
 从工坊装的卡，界面和页面脚本只能连应用自己、库的主机（`testingcf.jsdelivr.net`、`cdn.jsdelivr.net`、`cdn.tailwindcss.com`）和投稿时扫出来的主机，别的被浏览器拦下。自己导入的卡没有这层限制。
 
 ## 能力怎么被认出来
 
-投稿和「检查」时，应用把卡里所有会运行的代码（全部酒馆助手脚本，开着的关着的都算；带 HTML 的开场白；会换出 HTML 的正则；`@frame-ui` 条目）连在一起读，照字面找函数名，列出能做的事：
+投稿和「检查」时，应用把卡里所有会运行的代码（全部酒馆助手脚本，开着的关着的都算；带 HTML 的开场白；会换出 HTML 的正则；`@frame-ui` 条目；经营规则里卡自己的盘面 `board.replace`）连在一起读，照字面找函数名，列出能做的事：
 
 | 能力 | 列成 | 认什么 |
 | --- | --- | --- |
 | `vars` | 读写这段故事的状态数值 | `getVariables`、`replaceVariables`、`insertOrAssignVariables`、`Mvu.`、`/setvar` 等 |
-| `messages` | 读和修改最近的几条消息 | `getChatMessages`、`setChatMessages`、`createChatMessages`、`deleteChatMessages`、往输入框写字 |
-| `book` | 修改这段故事用的设定和正则 | `getWorldbook`、`replaceWorldbook`、`getLorebookEntries` 这一类，`replaceTavernRegexes` 等 |
-| `preset` | 会改预设 | `replacePreset`、`updatePresetWith`、`setPreset` 等 |
+| `messages` | 读和修改最近的几条消息 | `getChatMessages`、`setChatMessages`、`createChatMessages`、`deleteChatMessages`、`CicaTavern.chat.addVersion`、往输入框写字 |
+| `book` | 修改这段故事用的设定和正则 | `getWorldbook`、`replaceWorldbook`、`getLorebookEntries` 这一类，`getOrCreateChatWorldbook`，`replaceTavernRegexes` 等 |
+| `preset` | 会改预设（卡的） | `replacePreset`、`updatePresetWith`、`setPreset`、`createPreset`、`loadPreset` 等 |
+| `presets`、`personas`、`characters`、`books` | 新建、修改和删除玩家的预设、人设、角色卡、世界书（插件的） | `CicaTavern.presets` 这四组，和酒馆助手里做同样事的函数 |
 | `inject` | 给模型加额外的指示 | `injectPrompts`、`uninjectPrompts`、`registerMacroLike`、`unregisterMacroLike` |
 | `audio` | 播放声音 | `playAudio`、`new Audio`、`<audio` 等 |
 | `buttons` | 在输入框上方加按钮 | `replaceScriptButtons`、`getButtonEvent`、`eventOnButton` 等 |
-| `send` | 自己替你发送消息 | `SillyTavern.sendMessage`、`/send`、`/trigger`、点 `#send_but` 等 |
-| `model` | 自己调用模型（每次都计费） | `generate(`、`generateRaw(`、`/gen` |
+| `send` | 自己替你发送消息 | `SillyTavern.sendMessage`、`/send`、`/trigger`、点 `#send_but`、`CicaTavern.spar`（试招除外）等 |
+| `model` | 自己调用模型（每次都计费） | `generate(`、`generateRaw(`、`/gen`、`CicaTavern.model` |
 | `net` | 连接网络 | `fetch(`、`XMLHttpRequest`、`WebSocket`、`$.ajax` 等 |
 | `transport` | 改写发给模型的请求和收到的回复 | 插件脚本里调用 `CicaTavern.transport.register(`（只认完整名字，注释和字符串里的不算；卡和预设不算） |
+| `request` | 在发送前读到并改写发给模型的请求（卡和预设的，4.0.0 起） | `CHAT_COMPLETION_PROMPT_READY`、`GENERATE_AFTER_DATA`、`CHAT_COMPLETION_SETTINGS_READY`，写成小写的事件名也算 |
 | `remote` | 从网上加载代码运行 | 见上一节 |
 
 - **照字面找，注释和字符串也算**：注释里写了 `fetch(` 就多列「连接网络」，自己的函数叫 `generate` 就多列「调用模型」。用不到的别写。
 - 拼出来的函数名（`window['gen' + 'erate']`）认不出；写成 `TavernHelper['generate']` 的照样认。
 - 联网的主机按代码里写出的完整地址算，常见库的主机不算。
-- `send`、`model`、`net`、`transport` 四项在投稿的「脚本」一步要各写一句为什么需要，不写报 `scripts-why-missing`，投不了稿。新版本多了能力或主机，玩家更新前会被问一次。
-- 每项能力只限谁（`preset` 只算卡的，`transport`、`panel`、`settings` 只算插件的）、第一次用时问不问玩家、从哪版起，见 [../api/tavern-helper.md](../api/tavern-helper.md) 的「需要声明的能力」。插件用到比 3.0.0 新的能力（比如 3.2.0 起的 `transport`），插件文件里要写 `requires.app`，`check` 不写会提醒。
-- 3.2.1 起，插件写 `pages.overlay` 可以提供跨对话保留的悬浮窗，`requires.app` 至少写 `3.2.1`。只有悬浮页里的代码会被检查是否用到导航摘要、切换对话、调用应用界面和整理资料这四项能力。它们分开授权。悬浮页读不到消息正文，也不能用普通页面的酒馆助手接口。见 [悬浮页示例](../tutorial/05-插件.md#overlay)。
+- `send`、`model`、`net`、`transport` 和 4.0.0 起的 `request` 这五项，在投稿的「脚本」一步要各写一句为什么需要，不写报 `scripts-why-missing`，投不了稿。新版本多了能力或主机，玩家更新前会被问一次。
+- 上表没有列全：插件另有读存档和记忆 `system`、读整段对话 `history`、写记忆簿 `memoryWrite`、操作游戏和经营 `game`、和别的插件互通 `plugins`，以及各种页面的能力。每项能力只限谁（`preset` 只算卡的，`request` 只算卡和预设的，`presets` 等四项、`transport` 和这一条里列的只算插件的）、第一次用时问不问玩家、从哪版起，见 [../api/tavern-helper.md](../api/tavern-helper.md) 的「需要声明的能力」。插件用到比 3.0.0 新的能力（比如 3.2.0 起的 `transport`），插件文件里要写 `requires.app`，`check` 不写会提醒。
+- 3.2.1 起，插件写 `pages.overlay` 可以提供跨对话保留的悬浮窗，`requires.app` 至少写 `3.2.1`。导航摘要、切换对话、调用应用界面和整理资料是四项分开的能力。4.0.0 起，插件的脚本、面板、设置页和整页也能用它们（`requires.app` 写 `4.0.0`），以前只有悬浮页能用。悬浮页里没有消息正文，也没有酒馆助手的函数；4.0.0 起能用一部分普通框架接口，也能用 `CicaTavern.plugin.post` 和自己的脚本通信。见 [悬浮页示例](../tutorial/05-插件.md#overlay)。
 - 审核的人会读代码，和写的理由对照（`scripts-present`）。
 
 ## 插件的请求钩子
@@ -310,11 +342,11 @@ CicaTavern.transport.register({
 })
 ```
 
-- **玩家同意**：能力表里叫「改写发给模型的请求和收到的回复」（`transport`）。每台酒馆（运行它的那台电脑或手机，连到它的页面共用）第一次发送前问玩家一次，回答不随多端同步；插件关掉、卸载或改成不允许，下一轮就不调。新版本能做的事变多、重新安装、被多端同步删掉又带回来，都重新问。
-- **沙盒里有什么**：`register`、什么都不打印的 `console`，和 `ctx` 上两个只读函数：`ctx.getStorage(key)` 读插件 `localStorage` 的当前快照，`ctx.getChatStorage(key)` 读这段对话的分批存储，没有就是 `null`。每轮开始读一次。没有 Key、地址、请求头、网络、文件，不能 `import`，没有酒馆助手的函数。3.2.1 起，每个插件在每段对话里各用一个沙盒。两段对话同时生成时，各自用到这一轮结束。同一段对话的下一轮可能复用沙盒，也可能重新加载脚本。要保留的数据请写进存储。
-- **时限**：每个钩子每次 1500 毫秒，一轮所有插件合计 3000 毫秒，到点打断；脚本加载（跑一遍顶层代码）也算在这 3000 毫秒里，顶层只放 `register`。抛错、超时、返回的格式不对，这次跳过这个插件，用它之前那一份接着走，记进「错误日志」。返回值要能转成 JSON。
+- **玩家同意**：能力表里叫「改写发给模型的请求和收到的回复」（`transport`）。每台酒馆（运行它的那台电脑或手机，连到它的页面共用）第一次发送前问玩家一次，回答不随多端同步；插件关掉、卸载或改成不允许，下一轮就不调。更新插件不重新问；重新安装、被多端同步删掉又带回来才重新问。
+- **沙盒里有什么**：`register`、什么都不打印的 `console`、`CicaTavern.has` 和 `apiVersion`（4.0.0 起），和 `ctx` 上两个只读函数：`ctx.getStorage(key)` 读插件 `localStorage` 的当前快照，`ctx.getChatStorage(key)` 读这段对话的分批存储，没有就是 `null`。每轮开始读一次。没有 Key、地址、请求头、网络、文件，不能 `import`，没有酒馆助手的函数。3.2.1 起，每个插件在每段对话里各用一个沙盒。两段对话同时生成时，各自用到这一轮结束。同一段对话的下一轮可能复用沙盒，也可能重新加载脚本。要保留的数据请写进存储。
+- **时限**：每个钩子每次 1500 毫秒，一轮所有插件合计 3000 毫秒，到点打断；脚本加载（跑一遍顶层代码）也算在这 3000 毫秒里，顶层只放 `register`。抛错、超时、返回的格式不对，这次跳过这个插件，用它之前那一份接着走，记进「错误日志」。返回值要能转成 JSON。4.0.0 起，玩家在「设置 → 更多 → 插件」展开这个插件点「最近运行」，能看到上一轮每次调用用了多久、有没有起作用，也能复制给你。
 - **只管故事的每一轮**：发出、继续生成、自动续写、补救。压缩、长期记忆整理、插件自己的 `generate` 不经过。只适用于支持这个能力的接口（能发消息列表的那几种）。
-- **`beforeRequest(ctx)`**：拿到 `{ meta, system, messages, options }`（`meta` 有 `chatId`、`turnKind`、`attempt`、`providerApi`、`modelId`、`stream`、`hasExternalTools`、`isContinue`、`rescueContext`；`options` 有 `stream`、`maxTokens`、`thinkingOff`、`effort`）。返回 `{ system, messages, tools, toolChoice, options, streamReplaceRules, preserveTags }` 里要改的。`messages` 只能是合法角色，普通消息要有 `content`（字符串，或 `text` 片段加应用原来给的别的片段），`tool` 的结果要对应前面的调用，最长原来的 2 倍加 20 万字，不合格当没改。应用文件工具的结果插件看到的是占位，模型照样收到真的；原样留下的消息照应用原来的那条发（签名、调用 ID、缓存标记都在）。`options` 只认 `stream`、`thinkingOff`、`effort`。多个插件依次传。
+- **`beforeRequest(ctx)`**：拿到 `{ meta, system, messages, options }`（`meta` 有 `chatId`、`turnKind`、`attempt`、`providerApi`、`modelId`、`stream`、`hasExternalTools`、`isContinue`、`rescueContext`；`options` 有 `stream`、`maxTokens`、`thinkingOff`、`effort`）。返回 `{ system, messages, tools, toolChoice, options, streamReplaceRules, preserveTags }` 里要改的。`messages` 只能是合法角色，普通消息要有 `content`（字符串，或 `text` 片段加应用原来给的别的片段），`tool` 的结果要对应前面的调用，最长原来的 2 倍加 20 万字，不合格当没改。应用文件工具的结果插件看到的是占位，模型照样收到真的；原样留下的消息照应用原来的那条发（签名、调用 ID、缓存标记都在）。`options` 只认 `stream`、`thinkingOff`、`effort`。多个插件依次传。4.0.0 起，玩家发了图片的消息多一个 `pictures: [{ id }]`（`id` 只在这一次请求里有效，看不到图片内容）：用 `{ ...message, content }` 改文字，图跟着走；没写 `pictures` 的，应用尽量按位置或文字补回；要去掉图写 `pictures: []`；编一个 `id` 或放到不是 `user` 的消息上，这一次不算。
 - **只改这一次发出去的那一份**，不写回聊天记录。重新生成时钩子再跑，结果只由输入决定才稳定。改了 `system` 或历史，提示词缓存会用不上，更贵。
 - **`tools`**：这一轮有应用自带的工具（直连对话的文件工具、联网搜索、应用帮助）时不用；接口没有原生工具调用时也不用；模型拒绝时这一轮不带它们重发。模型只回了调用、没写正文时，不当空回复，把 `calls` 交给 `afterResponse`：有插件给了正文就照常存下，都没给就报「模型只返回了工具调用，插件没有给出正文」。
 - **`streamReplaceRules: [[from, to], …]`**：只做字面替换，最长的先，跨分片也换；`preserveTags` 里的标签（从 `<名字` 到对应的 `</名字`，嵌套的要先闭合；`<名字 … />` 只保护它自己）里面不换，规则也不跨过标签开头。最多 1000 条，`from` 128 字、`to` 1024 字、合计 20 万字，标签 50 个；空的 `from` 丢掉，重复的以后一条为准，超了截掉。替换后超过原文 4 倍或 100 万字的那条回复不替换。屏幕上的和存下的用同一套实现；供应商最后存的和流式发来的不同时，页面按存下的重新显示。直连对话里，文件工具的调用只从模型原文里认，替换出来的不算。
@@ -331,6 +363,7 @@ CicaTavern.transport.register({
 - **读**（能力 `system`，「读剧情存档和记忆簿」，装上时列给玩家看，不问）：`CicaTavern.context.usage()` 上下文用了多少（和顶栏同一个数）、`context.archive()` 最新一份剧情存档、`CicaTavern.memory.list({ kind, since })` 记忆簿条目（玩家关着长期记忆时是空数组）、`memory.recalled()` 最近一轮想起的标题、`CicaTavern.vn.state()` 视觉小说读到哪（只在页面上有）。都是 async、只读，读的是玩家当前这条分支；每次读服务器都再查插件开着、有 `system`。跟着变量的后台脚本里也有同名的 `context`、`memory` 四个函数。
 - **剧情标注**（3.2.1 起）：`memory.list()` 返回的条目可能有 `story`，也可能没有。插件能读到仅留档的记忆和限定知情人的记忆，不能把整个列表当作角色已知的事发给模型。字段见 [记忆簿接口](../api/cicatavern.md)。页面上 `memory.notifiesSwitch === true` 时，开关长期记忆也会触发 `memory.onChange`，收到后重新读取。
 - **收通知**：`context.onCompaction(fn)`、`memory.onChange(fn)`、`vn.onChange(fn)`，存好以后才发，一件事一次，只说变了（`{ chatId, nodeId, revision, eventId, kind }`），要内容自己再读。**不保证送达**：页面关着、休眠、切走时的不补发，回到这段对话时重读一遍，以读到的为准。后台脚本里是 `eventOn('compacted', fn)`、`eventOn('memoryChanged', fn)`，只发给有 `system` 的插件脚本，只听这两个、不碰页面的脚本也放在后台跑。
+- **4.0.0 起多了**：`CicaTavern.chat.messages`（分页读整段对话，能力 `history`）、`CicaTavern.chat.info`（`system`；这两个卡也能用，不用声明）、`CicaTavern.memory.add`、`update`、`remove`（写记忆簿，能力 `memoryWrite`；玩家改过、固定的条目不能动，写的玩家能撤销）。只在页面上有，插件文件里写 `requires.app` 为 `4.0.0`。
 - **世界书这一轮触发了哪些**：`tavern_events.WORLD_INFO_ACTIVATED`（`world_info_activated`），这一轮的提示拼好以后发一次，参数 `{ selected, included, carried }`，每条 `{ book, uid, title }`，不带正文；卡的脚本都收得到，插件要声明 `book`。重新生成和查看提示词不发；报的是插件改写请求之前的。
 - **朗读**：`CicaTavern.voice.speak(text, { voice })` 用玩家设好的音色读（`voice` 写名册里的人名），`voice.stop()` 停下，要能力 `audio`；每个插件每分钟 10 次、一次 500 字；玩家的音色是云端服务时第一次用会问玩家。`voice.onSpeak(fn)` 听应用自己的朗读开始、结束，要 `system`。
 
@@ -367,7 +400,7 @@ CicaTavern.transport.register({
 - **脚本放进文件夹**：3.1.0 和更早的版本里，卡里 `type: 'folder'` 里面的脚本不跑。要兼顾旧版，把脚本放在 `scripts` 最外层。
 - **只靠 `data` 给后台脚本的默认值**：3.1.0 和更早的版本里后台的从空开始。代码里也给一份：`getVariables({ type: 'script' }).难度 ?? '普通'`。
 - **改历史楼层的变量**：只有最新一楼的变量会保存，改旧楼层的不保存。
-- **靠 `CHAT_COMPLETION_PROMPT_READY` 之类改提示词**：这里不会触发。要给模型加指示用 `injectPrompts`，或者写进世界书。
+- **在后台脚本里靠 `CHAT_COMPLETION_PROMPT_READY` 之类改提示词**：后台收不到。4.0.0 起页面脚本里能用，但要玩家允许；把这部分单独写成一个不听 MVU 事件的脚本，免得被分到后台。更早的版本不会触发。只是给模型加指示，用 `injectPrompts` 或者写进世界书更稳。
 - **从 CDN `import` 自己的程序**：自己用时要开着「加载酒馆助手脚本库」，投稿报 `remote-code`。把打包好的代码放进 `content`。
 - **注释或变量名里带 `fetch(`、`generate(`**：投稿时多列「连接网络」「调用模型」，要多写理由，审核也会问。
 - **在请求钩子的脚本里调用酒馆助手的函数、`fetch`、`document`**：那里没有这些，脚本加载失败或钩子出错被跳过。钩子脚本只放钩子。

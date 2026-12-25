@@ -142,6 +142,8 @@ ${await page.evaluate("document.querySelector('.workshop-dialog')?.innerText.sli
   })
   assert.equal(seen.line, `/api/workshop/avatar/${mine}`, 'the author line: from this app')
   assert.deepEqual(seen.comment, { img: false, text: '路' }, 'the one that does not load: the first letter')
+  // Listed once it has come, which on a busy machine is after the picture is in the page.
+  await page.until(`performance.getEntriesByType('resource').some(entry => entry.name.endsWith('/api/workshop/avatar/${mine}'))`, 10000)
   // Nothing the page loaded came from the backend's address.
   const loaded = await page.evaluate('performance.getEntriesByType("resource").map(entry => entry.name)')
   assert.deepEqual(loaded.filter(name => name.startsWith(backend)), [])

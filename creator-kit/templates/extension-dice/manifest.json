@@ -1,0 +1,10 @@
+{
+  "format": "cicatavern-extension",
+  "version": 1,
+  "id": "table-dice",
+  "name": "桌上的骰子",
+  "release": "1.0.0",
+  "about": "输入框打 /掷 2d6+1，或从菜单里掷，结果写进输入框。默认掷什么在设置页里改。",
+  "main": "index.js",
+  "app": { "min": "4.0", "tested": "4.0" }
+}

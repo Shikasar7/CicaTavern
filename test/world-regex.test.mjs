@@ -161,4 +161,21 @@ test('through the app: the draw is new each turn, and a book the card makes reac
   assert.equal((await call('GET', `/api/chats/${started.id}/frame-info`)).books.bound, '开局创建')
   const refused = await fetch(`${base}/api/chats/${started.id}/worldbook`, { method: 'PUT', headers, body: JSON.stringify({ action: 'bind', name: '配套资料' }) })
   assert.equal(refused.status, 404)
+
+  // getOrCreateChatWorldbook: the one bound; none bound, a new one of the name asked, or Tavern Helper's own name for it.
+  const put = (id, body) => call('PUT', `/api/chats/${id}/worldbook`, body)
+  const books = async id => (await call('GET', `/api/chats/${id}/frame-info`)).books
+  assert.deepEqual([(await put(started.id, { action: 'chat', name: '剧情记录' })).name, (await books(started.id)).chat], ['开局创建', ['开局创建']], 'the bound one, nothing made')
+  await put(started.id, { action: 'bind', name: null })
+  assert.equal((await books(started.id)).bound, '', 'setChatLorebook(null)')
+  const own = await put(started.id, { action: 'chat', name: '剧情记录' })
+  assert.deepEqual([own.name, own.created, own.updatedAt], ['剧情记录', true, (await store.getChat(started.id)).updatedAt])
+  assert.deepEqual([(await books(started.id)).chat, (await books(started.id)).bound], [['开局创建', '剧情记录'], '剧情记录'])
+  assert.equal((await put(started.id, { action: 'chat', name: '' })).created, false)
+  await put(started.id, { action: 'replace', name: '剧情记录', entries: [{ name: '第一章', content: '钟楼失火', strategy: { type: 'constant' } }] })
+  assert.match((await store.getChat(started.id)).systemPrompt, /钟楼失火/)
+  const plain = await put(other.id, { action: 'chat', name: '' })
+  assert.match(plain.name, /^Chat_Book_[A-Za-z0-9_]+$/)
+  assert.deepEqual((await books(other.id)).chat, [plain.name], 'another chat has its own')
+  assert.doesNotMatch((await store.getChat(other.id)).systemPrompt, /钟楼失火/)
 })

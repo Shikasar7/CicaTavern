@@ -5,8 +5,10 @@
 import { entryText, entryTitle, isConstant, isInitvar } from './worldbook.mjs'
 import { UPDATE_BLOCK } from '../web/shared/vars.js'
 
+export { hasUpdateBlock } from '../web/shared/vars.js'
+
 const MVU = /_\.set\s*\(|UpdateVariable|JSONPatch/
-const BLOCK = /<UpdateVariable>[\s\S]*?<\/UpdateVariable>/i
+const BLOCK = /<(update(?:variable)?)>[\s\S]*?<\/\1>/i
 
 /**
  * Whether the chat asks for MVU update blocks: in the card's own fields, the books given (the card's, and those
@@ -20,11 +22,6 @@ export function usesMvu(card, books = [], preset = null) {
     ...(preset?.prompts ?? []).filter(p => p?.enabled !== false).map(p => p.content),
   ]
   return texts.some(text => MVU.test(String(text ?? '')))
-}
-
-/** Whether a reply already carries an update block (closed or not). */
-export function hasUpdateBlock(text) {
-  return /<UpdateVariable>/i.test(String(text ?? ''))
 }
 
 /** The update block in a model's answer, or ''. An answer that wrote only its body gets the tags. */

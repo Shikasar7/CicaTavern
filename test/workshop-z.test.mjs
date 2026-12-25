@@ -102,7 +102,7 @@ test('第十一次复核 Z2: the input box takes a plugin\'s text only with 改�
   // Since 第十三次复核: as all the box's writers, and only when they are all trusted.
   assert.match(app, /await runPlayerSlash\(text, by\)/)
   const compat = readFileSync(new URL('../web/compat.js', import.meta.url), 'utf8').replace(/\r\n/g, '\n')
-  assert.match(compat, /handlers\.input\(String\(args\.text \?\? ''\), context\)/)
+  assert.match(compat, /handlers\.input\(String\(args\.text \?\? ''\), context, args\.at\)/)
 })
 
 test('第十一次复核 Z4: the record comes with a stamp that only grows, and the page keeps the newest', async t => {

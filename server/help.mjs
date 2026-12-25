@@ -248,12 +248,15 @@ export function helpIndex(sections) {
   return { sections, byId, search, errors, find }
 }
 
-let loaded = null
+const loaded = new Map()
 
-/** The app's help docs (docs/help beside server/), indexed once; null when the package has none. */
-export async function appHelp(root = APP_ROOT) {
-  if (loaded?.root === root) return loaded.help
-  const folder = path.join(root, 'docs', 'help')
+/**
+ * The app's help docs (docs/help beside server/), indexed once; null when the package has none.
+ * @param own - a folder in docs/help that has them in another language (zh-hant: scripts/i18n-zh-hant.mjs).
+ */
+export async function appHelp(root = APP_ROOT, own = '') {
+  const folder = path.join(root, 'docs', 'help', own)
+  if (loaded.has(folder)) return loaded.get(folder)
   const sections = []
   for (const file of FILES) {
     const text = await readFile(path.join(folder, file), 'utf8').catch(() => null)
@@ -261,7 +264,7 @@ export async function appHelp(root = APP_ROOT) {
   }
   const overview = sections.filter(section => section.file === 'overview.md')
   const help = sections.length ? { ...helpIndex(sections), overview } : null
-  loaded = { root, help }
+  loaded.set(folder, help)
   return help
 }
 

@@ -521,7 +521,10 @@ test('the usage ledger: the first reply of a new install is counted once (the ba
   t.after(() => rm(root, { recursive: true, force: true }))
   const node = { id: 'n1', role: 'assistant', usage: { input: 10, output: 5 }, model: 'm', createdAt: new Date().toISOString() }
   const chat = { id: 'c1', title: '茶馆', cardId: 'k', nodes: { n1: node } }
-  const ledger = createLedger({ dirs: { root }, listChats: async () => [chat] })
+  const store = createStore(root)
+  await store.init()
+  await store.saveChat(chat)
+  const ledger = createLedger(store)
   await ledger.recordTurn(chat, node)
   const second = { ...node, id: 'n2' }
   await ledger.recordTurn({ ...chat, nodes: { n1: node, n2: second } }, second)

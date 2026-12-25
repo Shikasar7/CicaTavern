@@ -10,6 +10,7 @@ import { hostname } from 'node:os'
 import path from 'node:path'
 import { lockFile, writeJson } from '../store.mjs'
 import { msg } from '../i18n.mjs'
+import { guideFor } from '../guide-session.mjs'
 import { unpackChat } from '../chat-form.mjs'
 import { builtinBase, isBuiltinCopy } from '../../web/shared/basic.js'
 import { lanAddresses } from '../access.mjs'
@@ -297,6 +298,16 @@ export function createSync(store, { features = {}, isRunning = () => false, vers
     await rename(part, staged(hash))
     return { done: true }
   }
+  // New local JSON produced by a merge or a copy. Never rewrite a staged
+  // source under its original content hash: it may still be in use.
+  async function stageJson(value) {
+    const text = Buffer.from(JSON.stringify(value, null, 1))
+    const hash = sha(text)
+    const { done, offset } = await stagedSize(hash)
+    if (!done) await stageChunk(hash, offset, text.length, text.subarray(offset))
+    return hash
+  }
+
   /** A document that came in pieces (INLINE_DOC), read and gone from the staging folder. */
   async function unpack(hash) {
     if (!HASH.test(String(hash))) throw Object.assign(new Error('bad hash'), { status: 400 })
@@ -1192,10 +1203,7 @@ export function createSync(store, { features = {}, isRunning = () => false, vers
     const others = there ? await listOf((await (await fetchFiles(conn, key, { [rel]: there }, opts.kinds, mine))(there.hash, rel)).file) : []
     const before = Object.fromEntries(Object.entries(base ?? {}).filter(([part]) => part.startsWith('["v:saves"')).map(([part, hash]) => [JSON.parse(part)[1], hash]))
     const saves = mergeSaves({ base: before, mine: ours, theirs: others, offset: conn.offset, autos: AUTO_KEEP })
-    const text = Buffer.from(JSON.stringify({ saves }, null, 1))
-    const hash = createHash('sha256').update(text).digest('hex')
-    const { done, offset } = await stagedSize(hash)
-    if (!done) await stageChunk(hash, offset, text.length, text.subarray(offset))
+    const hash = await stageJson({ saves })
     const out = { [rel]: hash }
     for (const save of saves) {
       const picture = save.picture ? `${dir}${save.picture}` : ''
@@ -1364,6 +1372,14 @@ export function createSync(store, { features = {}, isRunning = () => false, vers
     }
     const source = await fetchFiles(conn, key, item.files, opts.kinds, null)
     const files = Object.fromEntries(Object.entries(item.files).map(([rel, info]) => [move(rel), info.hash]))
+    if (type === 'chat') {
+      const rel = `guides/${id}.json`
+      if (item.files[rel]) {
+        const { file } = await source(item.files[rel].hash)
+        const session = JSON.parse(await readFile(file, 'utf8'))
+        files[move(rel)] = await stageJson(guideFor(fresh, session))
+      }
+    }
     await noteOrigin(newKey, item.origin)
     const made = (await items.describe(newKey, opts)) ? { ok: true } : await busyWrite(() => applier.applyItem(batchOf(), newKey, { doc, files }, { source, opts, expect: null, label: doc?.name ?? doc?.title ?? '', note: 'copy' }))
     if (!made.ok) throw new Error(msg`另存失败`)

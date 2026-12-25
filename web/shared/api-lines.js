@@ -3,7 +3,11 @@
 //
 //   // @api <name> | <signature> | <who: 卡, 插件 or 都可以> | <what it does>
 //   // @api-meta <name> {"since": "3.0.0", "needs": ["panel"], "click": "要", "errors": "…"}
+// One on its way out has "deprecated": {"since": "4.1.0", "use": "what to write in its place"} there too, and stays for
+// at least one more minor version (docs/plugin-guide.md「接口版本和弃用」).
 // A `|` in a signature is written &#124; (the parts are split at ' | ') and put back here.
+
+import { EXTEND_SINCE } from './plugin-api.js'
 
 const unbar = text => String(text ?? '').replace(/&#124;/g, '|')
 
@@ -12,7 +16,9 @@ export function apiLines(text) {
   const metas = new Map()
   for (const match of String(text ?? '').matchAll(/^\s*\/\/ @api-meta (\S+) (\{.*\})\s*$/gm)) {
     try {
-      metas.set(match[1], JSON.parse(match[2]))
+      const meta = JSON.parse(match[2])
+      if (meta.since === 'EXTEND_SINCE') meta.since = EXTEND_SINCE
+      metas.set(match[1], meta)
     } catch (error) {
       throw new Error(`@api-meta ${match[1]}: ${error.message}`)
     }

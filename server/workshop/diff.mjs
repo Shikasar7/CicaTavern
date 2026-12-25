@@ -26,7 +26,7 @@ function pluginPieces(plugin) {
     pieces.set(`script:${n}:${name}`, { label: n > 1 ? msg`脚本「${name}」（第 ${n} 段）` : msg`脚本「${name}」`, text: String(one?.content ?? '') })
   }
   for (const [which, page] of Object.entries(plugin.pages ?? {})) {
-    pieces.set(`page:${which}`, { label: which === 'panel' ? msg`面板页面` : which === 'settings' ? msg`设置页面` : msg`页面「${which}」`, text: String(page?.html ?? '') })
+    pieces.set(`page:${which}`, { label: which === 'panel' ? msg`面板页面` : which === 'settings' ? msg`设置页面` : which === 'page' ? msg`整页` : which === 'simBoard' ? msg`经营盘面` : msg`页面「${which}」`, text: String(page?.html ?? '') })
   }
   const rest = {
     ...plugin,

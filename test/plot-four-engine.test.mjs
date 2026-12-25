@@ -11,7 +11,8 @@ import { activePath, chatView, createChat } from '../server/chats.mjs'
 import { createEngine } from '../server/engine.mjs'
 import { changePlot, refreshPlot } from '../server/plot.mjs'
 import { createPlotDraft } from '../server/plot-draft.mjs'
-import { normalizeProvider } from '../server/providers.mjs'
+import { currentOrigin } from '../server/origin.mjs'
+import { addApi, normalizeProvider } from '../server/providers.mjs'
 import { createStore } from '../server/store.mjs'
 
 const textOf = content => (typeof content === 'string' ? content : content.map(part => part.text ?? '').join(''))
@@ -100,6 +101,22 @@ test('辅助模型判断: no mark asked of the model; every few replies the help
   assert.deepEqual([kept.at, kept.judged, kept.wait], ['b', true, 0])
   assert.match(textOf(requests.at(-1).messages.at(-1).content), /当前这一幕：「初遇」[\s\S]*她笑了。[\s\S]*只回 JSON/)
   assert.equal(chatView(await fresh()).plot.judge.by, 'helper')
+})
+
+test('辅助模型判断 goes out as the app’s own doing, the turn before it as the player’s', async t => {
+  const { store, engine, chat, turn, act } = await setup(t)
+  const kinds = []
+  addApi('origin-probe', async () => {
+    kinds.push(currentOrigin().kind)
+    return { text: '她笑了。', usage: null, model: 'm', stopReason: 'stop' }
+  })
+  await store.saveProviders([{ id: 'probe', name: 'Probe', api: 'origin-probe', baseURL: '', models: [{ id: 'm' }] }])
+  await store.saveSettings({ model: 'probe/m', media: { helperModel: 'probe/m' } })
+  await act({ action: 'settings', judge: 'helper', every: 2 })
+  await turn('推门')
+  await turn('打招呼')
+  await engine.plotJudging(chat.id)
+  assert.deepEqual(kinds, ['user', 'user', 'background'])
 })
 
 test('the card’s plot changed: 换成新版 takes it, the progress where it fits; 不管 remembers the version left be', async t => {

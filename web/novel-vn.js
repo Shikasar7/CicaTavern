@@ -377,7 +377,7 @@ export function initNovelVn(deps) {
     if (!now.view?.cg || now.cgAsked.has(node.id) || node.media?.images?.length) return
     if (now.view.chapters[node.chapter]?.state !== 'done') return
     now.cgAsked.add(node.id)
-    queueCg(chat.book.cardId, node.chapter, now.view.chapters[node.chapter]?.title ?? '')
+    queueCg(chat.book.cardId, node.chapter, now.view.chapters[node.chapter]?.title ?? '', true)
   })
 
   // ─── CG, one at a time (画图进度 lists them) ─────────────────────────
@@ -387,11 +387,13 @@ export function initNovelVn(deps) {
   let cgRunning = false
   const wait = ms => new Promise(resolve => setTimeout(resolve, ms))
 
-  function queueCg(cardId, chapter, title) {
+  // byItself: drawn as the chapter opened, not asked for just now (told to the server).
+  function queueCg(cardId, chapter, title, byItself = false) {
     const there = cgs.find(item => item.cardId === cardId && item.chapter === chapter)
+    if (there && !byItself) there.byItself = false
     if (there && there.state !== 'failed') return false
     if (there) cgs.splice(cgs.indexOf(there), 1)
-    cgs.push({ cardId, chapter, title, state: 'waiting' })
+    cgs.push({ cardId, chapter, title, byItself, state: 'waiting' })
     runCgs()
     return true
   }
@@ -430,7 +432,7 @@ export function initNovelVn(deps) {
     // Dropped from the list while it waited.
     if (!cgs.includes(item)) return false
     item.state = 'drawing'
-    if (!deps.drawMoment({ id: nodeId }, cg.moment, cg.anchor)) throw new Error(t`这一章的图还在画`)
+    if (!deps.drawMoment({ id: nodeId }, cg.moment, cg.anchor, item.byItself)) throw new Error(t`这一章的图还在画`)
     await wait(500)
     for (let waited = 0; deps.pictureWork(chat.id).jobs.some(job => job.nodeId === nodeId) && waited < 1200; waited++) await wait(1000)
     const failure = deps.pictureFailure?.(nodeId)

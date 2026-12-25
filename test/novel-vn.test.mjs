@@ -191,7 +191,7 @@ async function tavern(t, answer) {
     }
     throw new Error('the tidying never ended')
   }
-  return { call, seen, settled }
+  return { call, seen, settled, app, base }
 }
 
 test('a novel is imported with no request, its chapters tidied as they open, its people in the cast, no turn written in it', async t => {
@@ -249,6 +249,12 @@ test('a novel is imported with no request, its chapters tidied as they open, its
   // Nothing is written in a book's chat.
   const tried = await call(`/api/chats/${chatId}/turn`, { method: 'POST', body: { parentId: chat.path.at(-1).id, input: '你好' } })
   assert.equal(tried.status, 409)
+  for (const op of ['regenerate', 'continue', 'turn']) {
+    const refused = await call('/api/chats/' + chatId + '/' + op, { method: 'POST', body: {} })
+    assert.equal(refused.status, 409)
+    assert.equal(refused.body.error, tried.body.error, 'no leaked running reservation')
+    assert.equal((await call('/api/chats/' + chatId)).body.running, false)
+  }
   // 重新整理 a chapter: asked again, its marks replaced.
   const before = seen.length
   await call(`/api/novel-vn/${cardId}/mark`, { method: 'POST', body: { from: 2, to: 2, again: true } })
@@ -297,4 +303,42 @@ test('提前画: a chapter says what it needs drawn; one not opened goes in the 
   assert.deepEqual(chat.path.filter(node => node.chapter != null).map(node => node.chapter), [0, 1, 2])
   assert.equal(chat.path.at(-1).id, placed.nodeId)
   assert.equal(chat.book.at, placed.nodeId)
+})
+
+test('overlapping book requests are HTTP conflicts even while the first read waits', async t => {
+  const { app, base, seen } = await tavern(t, () => 'unexpected')
+  const id = 'bookOverlap'
+  await app.store.saveChat({ id, cardId: 'demo', book: { cardId: 'demo' }, nodes: { root: { id: 'root', role: 'assistant', text: 'demo' } } })
+  const read = app.store.getChat.bind(app.store)
+  let release, started, waiting = true
+  const blocked = new Promise(resolve => { release = resolve })
+  const entered = new Promise(resolve => { started = resolve })
+  t.mock.method(app.store, 'getChat', async key => {
+    if (key === id && waiting) {
+      waiting = false
+      started()
+      await blocked
+    }
+    return read(key)
+  })
+  const post = op => fetch(base + '/api/chats/' + id + '/' + op, {
+    method: 'POST', body: '{}', headers: { 'content-type': 'application/json', 'x-agent-tavern': '1' },
+    signal: AbortSignal.timeout(10000),
+  })
+  const first = post('turn')
+  let others
+  try {
+    await Promise.race([entered, first])
+    assert.equal(app.engine.isRunning(id), true)
+    others = await Promise.all(['continue', 'regenerate', 'turn'].map(post))
+  } finally {
+    release()
+    await first
+  }
+  for (const response of [await first, ...others]) {
+    assert.equal(response.status, 409)
+    assert.match((await response.json()).error, /读小说/)
+  }
+  assert.equal(app.engine.isRunning(id), false)
+  assert.deepEqual(seen, [])
 })

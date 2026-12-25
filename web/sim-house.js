@@ -253,6 +253,13 @@ export function orderPanel(tools, slot, def, sim, book, seedBase) {
   }
   const flat = collectSimBonuses(sim, book).growFlat
   const room = grow ? plotsAt(slot, def, sim, book) : batchAt(slot, def, sim, book)
+  const nextCrop = grow && slot.status !== 'idle' && slot.order?.itemId !== slot.itemId
+    ? book.catalog.find(item => item.id === slot.order?.itemId) : null
+  const orderHint = nextCrop
+    ? t`收完这茬${slot.itemName}就改种${nextCrop.name}，按新单计费。`
+    : grow && slot.cuts > 0 && !(posted && mayUndo(sim, slot))
+      ? t`换单后收完这茬就改种，放弃余下的 ${slot.cuts} 茬。`
+      : slot.status === 'working' && !mayUndo(sim, slot) ? t`这一批已经做到一半，换单子从下一批起。` : t`派了人就照单子一直做，不花${apWord}。`
   out.push(
     el('div', { class: 'sim-mini-label', text: grow ? t`单子：${room} 格都种什么` : t`单子：一锅 ${room} 份，做什么` }),
     el('div', { class: 'sim-choice-grid' }, makeable(sim, book, def).map(item => {
@@ -269,7 +276,7 @@ export function orderPanel(tools, slot, def, sim, book, seedBase) {
         el('span', { class: 'sim-choice-meta', text: [item.from ? t`用${fromName(item, book)}（有 ${stuff}）` : item.regrow ? t`种一次收 ${item.regrow} 茬` : '', potFor(item, room) < room ? t`一锅只出一半` : ''].filter(Boolean).join(' · ') || (who.length ? who.join('/') : t`拿去做东西`) }),
       ])
     })),
-    el('p', { class: 'hint small', text: slot.status === 'working' && !mayUndo(sim, slot) ? t`这一批已经做到一半，换单子从下一批起。` : t`派了人就照单子一直做，不花${apWord}。` }),
+    el('p', { class: 'hint small', text: orderHint }),
   )
   // Only what this place would make once learnt: no dishes on the 药房's list.
   const shut = grow ? [] : recipesFor(sim, book).filter(one => fitsPlace(def, one.item))

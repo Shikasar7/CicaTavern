@@ -620,6 +620,8 @@ const CARD_SETTINGS = ['id', 'media', 'worldbookIds', 'hasAvatar', 'group', 'arc
   // The scripts switch and what the workshop said of them (plans/19 第八节 2): settings, not content.
   'scriptsOff', 'scriptsLock', 'workshopScripts', 'workshopPending', 'grantsEpoch']
 
+// Changed whenever cardPrint would give another print for the same card (card-prints.mjs keeps them across starts).
+export const CARD_PRINT_FORM = 1
 /** The fingerprint of a card's content as kept here: what the player edits in 修改角色卡, not its settings. */
 export function cardPrint(card) {
   const content = { ...card }

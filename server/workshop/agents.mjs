@@ -9,7 +9,8 @@ import { agentFor } from '../providers.mjs'
 
 /** How long a connection waits unused before it is closed (a server may close one sooner: see staleReuse). */
 export const IDLE_MS = 15_000
-const SIZES = { backend: 4, source: 6 }
+// `upload`: an upload's pieces (backend.mjs LANES), apart, so what else the workshop asks meanwhile waits for none of them.
+const SIZES = { backend: 4, source: 6, upload: 4 }
 const pools = new Map()
 
 /** The agent for a request to `url`: the proxy's when there is one, else this pool's kept connections. */

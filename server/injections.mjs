@@ -2,7 +2,8 @@
 // (`chat.scriptInjections`), as Tavern Helper keeps them to the chat file. Made by a script on the server
 // (card-scripts.mjs) or in a frame on the page (web/compat.js, through the chat's /injections route), read by the turn
 // (engine.mjs buildPrompt). The history is cached as sent, so an injection goes into the turn's own message, not back
-// among earlier messages: at depth 0 after the player's input, deeper ones before it. `once` ones go after the next turn.
+// among earlier messages: at depth 0 after the player's input, deeper ones before it. `once` ones go after the turn that
+// sent them: one made while a reply is being written was not in that turn, so it stays for the next.
 
 const MAX_PROMPTS = 50
 const MAX_CHARS = 60_000
@@ -14,6 +15,7 @@ const ROLES = new Set(['system', 'assistant', 'user'])
 const SOURCE = /^(plugin|card|preset|global):[^\s]{1,120}$/
 
 const isObject = value => value !== null && typeof value === 'object' && !Array.isArray(value)
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b)
 
 /** One prompt as a script wrote it, checked; null for one without an id. A `filter` function cannot be kept: the prompt counts as on. */
 function cleanPrompt(prompt, once, from) {
@@ -33,15 +35,22 @@ function cleanPrompt(prompt, once, from) {
 /**
  * `prompts` injected into `chat` (replacing those of the same id). → whether the chat changed: a script that injects
  * the same prompts again each time its chat opens changes nothing.
+ * @param options - `writing`: a reply is being written. The same `once` prompt as the one that turn sent is then one
+ *   more, for the next turn (`again` tells them apart in afterTurn).
  */
-export function injectPrompts(chat, prompts, { once = false, from = null } = {}) {
-  const added = (Array.isArray(prompts) ? prompts : [prompts]).map(prompt => cleanPrompt(prompt, once, from)).filter(Boolean)
-  if (!added.length) return false
+export function injectPrompts(chat, prompts, { once = false, from = null, writing = false } = {}) {
+  const asked = (Array.isArray(prompts) ? prompts : [prompts]).map(prompt => cleanPrompt(prompt, once, from)).filter(Boolean)
+  if (!asked.length) return false
+  const added = asked.map(prompt => {
+    const { again = 0, ...old } = (chat.scriptInjections ?? []).find(one => one.id === prompt.id) ?? {}
+    if (!prompt.once || !same(old, prompt)) return prompt
+    const times = again + (writing ? 1 : 0)
+    return times ? { ...prompt, again: times } : prompt
+  })
   const ids = new Set(added.map(prompt => prompt.id))
   const next = [...(chat.scriptInjections ?? []).filter(prompt => !ids.has(prompt.id)), ...added].slice(-MAX_PROMPTS)
   let total = 0
   const kept = next.filter(prompt => (total += prompt.content.length) <= MAX_CHARS)
-  const same = (a, b) => JSON.stringify(a) === JSON.stringify(b)
   const was = chat.scriptInjections ?? []
   // The same prompts again: they stay where they were.
   if (kept.length === was.length && kept.every(prompt => was.some(old => same(old, prompt)))) return false
@@ -85,10 +94,13 @@ export function dropInjections(chat, from) {
   return true
 }
 
-/** After a turn: its `once` injections go. → whether any went. */
-export function afterTurn(chat) {
+/** The `once` injections of `chat` as a turn is put together: what afterTurn takes out once it has its reply. */
+export const onceOf = chat => (chat.scriptInjections ?? []).filter(prompt => prompt.once).map(prompt => ({ ...prompt }))
+
+/** After a turn: the `once` injections it `sent` (onceOf) go; one made or changed since stays for the next. → whether any went. */
+export function afterTurn(chat, sent) {
   const before = chat.scriptInjections ?? []
-  const kept = before.filter(prompt => !prompt.once)
+  const kept = before.filter(prompt => !prompt.once || !sent.some(one => same(one, prompt)))
   if (kept.length === before.length) return false
   if (kept.length) chat.scriptInjections = kept
   else delete chat.scriptInjections

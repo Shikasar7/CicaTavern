@@ -263,6 +263,18 @@ test('the reviewer\'s 第 3 条 on 5233e11: commands in a closure and calls by a
   assert.deepEqual(found("const get = fetch; get('https://a.example/x')"), [])
 })
 
+test('CicaTavern\'s groups taken out of it are found, however it is reached', () => {
+  for (const code of ['const { presets, books } = CicaTavern', 'const { presets: P, books: { list } = {} } = window.CicaTavern', 'let {books,presets}=globalThis.CicaTavern', 'const { presets = null, books = {} } = (window?.CicaTavern || {})']) {
+    const uses = found(code)
+    assert.ok(uses.includes('presets'), code)
+    if (!code.includes('list')) assert.ok(uses.includes('books'), code)
+  }
+  assert.deepEqual(found('const { presets } = settings; const { books } = window.shop'), [])
+  const start = performance.now()
+  found('{ '.repeat(20_000) + 'presets = { ' + ' '.repeat(50_000) + '} = (' + ' '.repeat(50_000))
+  assert.ok(performance.now() - start < 2000)
+})
+
 test('the reviewer\'s 第 4 条 on 5233e11: a path, a URL, a regex or a style is no command and no write', () => {
   assert.deepEqual(found("img.src = '/audio/x.mp3'"), [])
   assert.deepEqual(found("const list = '/messages/list'"), [])

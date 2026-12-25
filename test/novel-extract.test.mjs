@@ -357,6 +357,61 @@ test('a book carries its 梗概 as an entry always there, and gives it back with
   assert.deepEqual(other.entries.map(entry => [entry.type, entry.name, entry.aliases, entry.parts]), [['设定', '青梧山', ['青梧'], 3], ['设定', '灵石', [], 1]])
 })
 
+async function waitDraft(call, id) {
+  for (let i = 0; i < 400; i++) {
+    const view = (await call(`/api/forge/${id}`)).body
+    if (!view.job) return view
+    await new Promise(resolve => setTimeout(resolve, 10))
+  }
+  throw new Error('the draft never settled')
+}
+
+test('世界书智能阅读按批保存，重试不重读，讨论按名字补原文，梗概模式不额外调用', async t => {
+  let interrupt = true
+  const { call, seen } = await tavern(t, json => {
+    if (!json.messages[0].content.includes('分批整理世界书')) return '好，我们来聊聊这张卡。'
+    const { part, notes } = JSON.parse(json.messages.at(-1).content)
+    if (part === 2 && interrupt) {
+      interrupt = false
+      return { status: 400, message: 'interrupted' }
+    }
+    return notes + '笔记' + part
+  })
+  const draftSettled = id => waitDraft(call, id)
+  const entries = Array.from({ length: 7 }, (_, i) => ({ comment: '人物：林小雨' + i, key: ['雨女' + i], content: '雨'.repeat(9500) + '秘密' + i }))
+  const big = (await call('/api/worldbooks/import', { method: 'POST', body: { filename: '长书.json', data: Buffer.from(JSON.stringify({ entries })).toString('base64') } })).body
+  const begin = reading => call('/api/forge', { method: 'POST', body: { text: '林小雨6', source: { bookId: big.id, reading } } })
+  assert.equal((await begin('full')).status, 400)
+  const from = seen.length
+  assert.deepEqual((await call(`/api/worldbooks/${big.id}/reading`)).body, { chars: 66631, batches: 2 }, 'said before anything is sent')
+  assert.equal((await call('/api/worldbooks/nope/reading')).status, 404)
+  const started = await begin('smart')
+  assert.ok(started.body.id, started.body.error)
+  const stopped = await draftSettled(started.body.id)
+  assert.ok(stopped.error)
+  assert.equal(stopped.source.reading.done, 1)
+  await call(`/api/forge/${started.body.id}/retry`, { method: 'POST', body: {} })
+  const smart = await draftSettled(started.body.id)
+  assert.equal(smart.error, null)
+  assert.equal(smart.source.reading.done, 2)
+  assert.equal(smart.source.reading.read, smart.source.reading.total)
+  assert.equal(seen.length - from, 4)
+  assert.match(JSON.stringify(seen[from].messages), /秘密0/)
+  assert.match(JSON.stringify(seen[from + 1].messages), /秘密6/)
+  assert.match(JSON.stringify(seen.at(-1).messages), /秘密6/)
+  assert.doesNotMatch(JSON.stringify(seen.at(-1).messages), /秘密0/)
+  assert.match(JSON.stringify(seen.at(-1).messages), /笔记1笔记2/)
+  assert.match(JSON.stringify(seen.at(-1).messages), /是这张卡的底本.*想怎么玩.*故事从哪里开始/, 'the guide is told what to ask of the book')
+  await call(`/api/forge/${smart.id}/say`, { method: 'POST', body: { text: '看雨女2' } })
+  await draftSettled(smart.id)
+  assert.match(JSON.stringify(seen.at(-1).messages), /秘密2/)
+  assert.equal(seen.length - from, 5)
+  await draftSettled((await begin('summary')).body.id)
+  assert.doesNotMatch(JSON.stringify(seen.at(-1).messages), /秘密6/)
+
+  assert.equal(seen.length - from, 6)
+})
+
 test('从小说开始: the novel read gets its 梗概 on asking, and a card begun from it reads the 梗概 and 名录, the entries kept beside the draft', async t => {
   const { call, seen, settled, app } = await tavern(t, json => {
     const system = json.messages[0].content
@@ -365,14 +420,7 @@ test('从小说开始: the novel read gets its 梗概 on asking, and a card begu
     if (system.includes('整理成角色扮演用的世界书')) return '[{"type": "人物", "name": "林小雨", "content": "只在雨夜出现的女孩。"}, {"type": "地点", "name": "便利店", "content": "街角那家。"}]'
     return '好，我们来聊聊这张卡。'
   })
-  const draftSettled = async id => {
-    for (let i = 0; i < 400; i++) {
-      const view = (await call(`/api/forge/${id}`)).body
-      if (!view.job) return view
-      await new Promise(resolve => setTimeout(resolve, 10))
-    }
-    throw new Error('the draft never settled')
-  }
+  const draftSettled = id => waitDraft(call, id)
   assert.equal((await call('/api/forge', { method: 'POST', body: { source: 'novel' } })).status, 404, 'no novel, no card from one')
   await call('/api/novel', { method: 'POST', body: { name: '雨宿.txt', text: NOVEL } })
   assert.equal((await call('/api/novel/digest', { method: 'POST' })).status, 409, 'nothing read, nothing to tell of')
@@ -424,12 +472,13 @@ test('从小说开始: the novel read gets its 梗概 on asking, and a card begu
   const saved = (await call('/api/novel/save', { method: 'POST', body: { name: '雨宿的世界' } })).body
   assert.equal(saved.entries, 3)
   const again = (await call('/api/forge', { method: 'POST', body: { text: '同一个世界的新故事', source: { bookId: saved.id } } })).body
-  assert.deepEqual({ ...again.source, tiers: undefined }, { from: 'book', name: '雨宿的世界', count: 2, bookId: saved.id, tier: 'full', tiers: undefined })
+  assert.deepEqual({ ...again.source, reading: undefined, tiers: undefined }, { from: 'book', name: '雨宿的世界', count: 2, bookId: saved.id, tier: 'full', reading: undefined, tiers: undefined })
   assert.equal(again.rounds[0].user.text, '同一个世界的新故事')
   await draftSettled(again.id)
-  assert.match(JSON.stringify(seen.at(-1).messages), /这是小说《雨宿的世界》整理出来的资料[^#]*# 梗概\\n## 主线\\n改过的。/)
+  assert.match(JSON.stringify(seen.at(-1).messages), /这是制卡依据的世界书.*## 主线\\n改过的。/)
   assert.equal((await call('/api/forge', { method: 'POST', body: { source: { bookId: 'nope' } } })).status, 404)
 
+  assert.equal(again.source.reading.method, 'full')
   // A draft dropped takes its book along.
   await call(`/api/forge/${draft.id}`, { method: 'DELETE' })
   await assert.rejects(stat(sourceFile))

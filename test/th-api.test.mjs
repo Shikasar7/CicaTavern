@@ -3,13 +3,16 @@
 // (server/card-scripts.mjs, through a card whose script lists what it finds).
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
 import vm from 'node:vm'
 import { createServer } from 'node:http'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { frameShim } from '../web/compat.js'
-import { MISSING, TH_FUNCTIONS, missingCalls } from '../web/shared/th-api.js'
+import { thEntry, withChatChanges, writeChatBook } from '../server/frames.mjs'
+import { normalizeBook } from '../server/worldbook.mjs'
+import { MISSING, NEW_IN_4, STANDS_FOR, TH_FUNCTIONS, missingCalls, olderLorebooks } from '../web/shared/th-api.js'
 
 const ALL = Object.values(TH_FUNCTIONS).flat()
 // A stub that says the function is not here (compat.js `unsupported`, card-scripts.mjs `refuse`).
@@ -60,6 +63,8 @@ test('a card frame lacks just what th-api says it lacks', () => {
   vm.runInContext(tag.replace(/^<script>/, '').replace(/<\\?\/script>$/, ''), context, { timeout: 5000 })
   const lacking = ALL.filter(name => typeof context[name] !== 'function' || STUB.test(String(context[name])))
   assert.deepEqual(lacking, [...MISSING.page])
+  // What the kit marks 「4.0.0 起」 is there.
+  for (const where of ['page', 'server']) assert.deepEqual(NEW_IN_4[where].filter(name => MISSING[where].includes(name) || !Object.values(TH_FUNCTIONS).flat().includes(name)), [], where)
 })
 
 test("a script's frame: its own variables as shipped, the chat's preset, SillyTavern's popup", async () => {
@@ -88,7 +93,7 @@ test("a script's frame: its own variables as shipped, the chat's preset, SillyTa
   assert.equal(vm.runInContext('SillyTavern.POPUP_RESULT.AFFIRMATIVE', context), 1)
   // replacePreset goes to the page, the one in use by name as 'in_use'.
   vm.runInContext("replacePreset('甲', getPreset('in_use'))", context)
-  assert.deepEqual(posted.filter(m => m.op === 'preset').map(m => m.args.name), ['in_use'])
+  assert.deepEqual(posted.filter(m => m.op === 'appApi').map(m => [m.args.method, m.args.args[0]]), [['replacePreset', 'in_use']])
 })
 
 test("a card's opening in a script's frame: its variables saved first, its message the next floor until the turn is sent, locks", async () => {
@@ -182,6 +187,11 @@ test('the server sandbox lacks just what th-api says it lacks', async t => {
     const primary = getCharLorebooks().primary
     variables.stat_data.uid = await createLorebookEntry(primary, { comment: '新', keys: ['雪'], content: '下雪了' })
     variables.stat_data.entries = (await getLorebookEntries(primary)).map(entry => entry.comment)
+    // The chat's own book: made and bound on the server too, and read by the chat at once.
+    const own = await getOrCreateChatWorldbook('current', '剧情记录')
+    await createWorldbookEntries(own, [{ name: '第一章', content: '钟楼失火', strategy: { type: 'constant' } }])
+    const made = await createWorldbook('另一本', [{ name: '甲', content: '乙' }])
+    variables.stat_data.own = [own, getChatWorldbookName('current'), getChatLorebook(), await getOrCreateChatLorebook('别的'), made, await createWorldbook('另一本'), (await getWorldbook('另一本')).length, getWorldbookNames()]
   })`
   const book = { name: '书', entries: [{ keys: ['雨'], content: '雨', comment: '旧' }] }
   const raw = { spec: 'chara_card_v2', data: { name: 'list', first_mes: '你好\n<initvar>\n回合: 0\n</initvar>', character_book: book, extensions: { tavern_helper: { scripts: [{ type: 'script', enabled: true, name: 'list', id: 'list', content: LIST }] } } } }
@@ -190,11 +200,67 @@ test('the server sandbox lacks just what th-api says it lacks', async t => {
   if (process.env.SHOW_LACKING) console.log('LACKING', chat.path[0].state.lacking.join(' '))
   assert.deepEqual(chat.path[0].state.lacking, [...MISSING.server])
   assert.deepEqual([chat.path[0].state.uid, chat.path[0].state.entries], [1, ['旧', '新']])
+  assert.deepEqual(chat.path[0].state.own, ['剧情记录', '剧情记录', '剧情记录', '剧情记录', true, false, 1, ['书', '剧情记录', '另一本']])
+  const saved = await app.store.getChat(chat.id)
+  assert.equal(saved.boundBook, '剧情记录')
+  assert.match(saved.systemPrompt, /钟楼失火/)
+})
+
+test('the chat\'s own worldbook in a card frame: made once, bound, written to, let go', async () => {
+  const { frame } = await import('./frame-vm.mjs')
+  const f = frame({ books: { own: '卡书', mounted: [], global: [], chat: [], bound: '' } }, { answer: (op, args) => (args.action === 'chat' ? { name: args.name || 'Chat_Book_x', created: true } : args.action === 'create' ? true : []) })
+  const asked = await f.run(`(async () => {
+    globalThis.out = [getChatWorldbookName('current'), getChatLorebook()]
+    out.push(await getOrCreateChatWorldbook('current', '剧情记录'), getChatWorldbookName('current'), getChatLorebook(), getWorldbookNames().includes('剧情记录'))
+    await setChatLorebook(null)
+    out.push(getChatLorebook(), await getOrCreateChatLorebook())
+    await rebindChatWorldbook('current', '卡书')
+    out.push(getChatLorebook(), await rebindChatWorldbook('current', '没有').catch(() => '绑不上'))
+  })()`)
+  await new Promise(resolve => setTimeout(resolve, 60))
+  assert.deepEqual(JSON.parse(JSON.stringify(f.context.out)), [null, null, '剧情记录', '剧情记录', '剧情记录', true, null, 'Chat_Book_x', '卡书', '绑不上'])
+  assert.deepEqual(JSON.parse(JSON.stringify(asked[0])), { op: 'worldbook', args: { action: 'chat', name: '剧情记录' } })
+})
+
+test('the older lorebook functions: a new entry that says no type goes by keywords, one of the book keeps its own; today\'s make one without keywords 常驻', async () => {
+  const kept = { id: 'b1', name: '书', entries: normalizeBook({ entries: [{ uid: 0, comment: '常驻的', content: '设定', constant: true }, { uid: 1, comment: '灯', key: ['灯'], content: '灯会' }] }, '书', { standalone: true }).entries }
+  const typesAfter = async work => {
+    const chat = {}
+    const list = () => withChatChanges([kept], chat)[0].entries.map(thEntry)
+    const world = {
+      getWorldbook: async () => list(),
+      replaceWorldbook: async (_, entries) => writeChatBook(chat, kept, JSON.parse(JSON.stringify(entries))).entries,
+      updateWorldbookWith: async (name, updater) => world.replaceWorldbook(name, await updater(list())),
+      createWorldbookEntries: async (name, added) => {
+        const worldbook = await world.replaceWorldbook(name, [...list(), ...added.map((one, i) => ({ ...one, uid: 10 + i }))])
+        return { worldbook, new_entries: worldbook.filter(one => one.uid >= 10) }
+      },
+    }
+    await work(olderLorebooks(world), world)
+    return Object.fromEntries(list().map(one => [one.name, one.strategy.type]))
+  }
+  const book = { 常驻的: 'constant', 灯: 'selective' }
+  assert.deepEqual(await typesAfter(old => old.createLorebookEntries('书', [{ comment: '存档', content: '1' }, { comment: '蓝灯', type: 'constant', content: '2' }])), { ...book, 存档: 'selective', 蓝灯: 'constant' })
+  assert.deepEqual(await typesAfter(old => old.createLorebookEntry('书', { comment: '存档', keys: [], content: '1' })), { ...book, 存档: 'selective' })
+  const without = ({ type: _type, ...one }) => one
+  assert.deepEqual(await typesAfter(async old => old.replaceLorebookEntries('书', [...(await old.getLorebookEntries('书')).map(without), { comment: '存档', content: '1' }])), { ...book, 存档: 'selective' })
+  assert.deepEqual(await typesAfter(old => old.updateLorebookEntriesWith('书', list => [...list.map(without), { uid: 7, comment: '存档', content: '1' }])), { ...book, 存档: 'selective' })
+  assert.deepEqual(await typesAfter((_, world) => world.createWorldbookEntries('书', [{ name: '新的', content: '1' }])), { ...book, 新的: 'constant' })
+})
+
+test('the versions stood in for are one, on the page and on the server', async () => {
+  const context = frameWindow()
+  const tag = frameShim({ names: { user: '你', char: 'x' }, frame: 'f1', vars: { latest: {} }, viewport: { height: 800, width: 1200 }, events: {}, messages: [], lastId: 0 })
+  vm.runInContext(tag.replace(/^<script>/, '').replace(/<\\?\/script>$/, ''), context, { timeout: 5000 })
+  assert.deepEqual([context.getTavernVersion(), context.getTavernHelperVersion(), context.getFrontendVersion()], [STANDS_FOR.tavern, STANDS_FOR.helper, STANDS_FOR.helper])
+  const server = await readFile(new URL('../server/card-scripts.mjs', import.meta.url), 'utf8')
+  assert.ok(server.includes(`g.getTavernHelperVersion = () => '${STANDS_FOR.helper}'`) && server.includes(`g.getTavernVersion = () => '${STANDS_FOR.tavern}'`))
 })
 
 test('a script\'s calls the stand-in lacks, by where it runs', () => {
-  const code = 'const v = getTavernHelperVersion(); await loadPreset("x"); getVariables({ type: "chat" }); TavernHelper.loadPreset("y")'
-  assert.deepEqual(missingCalls(code, 'page'), ['getTavernHelperVersion', 'loadPreset'])
+  const code = 'rotateChatMessages(1, 2, 3); await loadPreset("x"); getVariables({ type: "chat" }); TavernHelper.installExtension("y")'
+  assert.deepEqual(missingCalls(code, 'page'), ['rotateChatMessages', 'installExtension'])
+  assert.deepEqual(missingCalls(code, 'server'), ['loadPreset', 'installExtension'])
   assert.deepEqual(missingCalls('getVariables()', 'page'), [])
 })
 

@@ -102,8 +102,8 @@ function builtin({ id, name, options, edits, base = id }) {
   }
 }
 
-/** The scripts a built-in preset comes with, which the player cannot change. */
-const ownScripts = options => [CHOICES_HIDDEN, ...(options.selfCheck === 'on' ? SELF_CHECK_HIDDEN : [])]
+/** The scripts a built-in preset comes with, which the player cannot change: for the replies of 2.1.0 and before, then for 写前自查. */
+export const ownScripts = options => [CHOICES_HIDDEN, ...(options.selfCheck === 'on' ? SELF_CHECK_HIDDEN : [])]
 
 /**
  * The visual novel preset (视觉小说预设): the built-in preset with its own options,
@@ -517,7 +517,7 @@ export function basicParts(options) {
 }
 
 // prompt.mjs EVERY_TURN (that file imports this one).
-const EVERY_TURN_TITLE = '每轮回复都要遵守'
+export const EVERY_TURN_TITLE = '每轮回复都要遵守'
 
 // The blocks a built-in preset's options ask for, in a chat's frozen prompt.
 const OPTION_BLOCKS = /<(choices|time_box|self_check)>/
@@ -529,6 +529,14 @@ const OPTION_BLOCKS = /<(choices|time_box|self_check)>/
  */
 export const asksNoNotes = (preset, systemPrompt) =>
   Boolean(preset?.builtin) && !hasBasicFormat(preset.options) && !OPTION_BLOCKS.test(String(systemPrompt ?? ''))
+
+/**
+ * What the lore blocks of a turn's message are, for every kind of frozen prompt (narratorParts, prompt.mjs). Cards keep
+ * their output rules in the lore too, an MVU card's update rules at @深度 above all, and those are read in these
+ * blocks. Told that lore is for reference only, models left the update block out (measured with such a card: GPT-6.3
+ * Astra 8 replies of 12, GPT-6.2 Sol 6 of 6; with this line none of 10).
+ */
+export const LORE_NOTE = '- <世界书>、<动态设定>、<角色备注> 是角色卡和世界书的内容，不要原样复述：讲背景的当设定资料用；提要求的（怎么写、回复里要有哪些块、变量怎么更新）每轮都必须照做。'
 
 /**
  * The narrator's opening line and rules (prompt.mjs buildSystemPrompt), as the built-in presets have them. With none
@@ -546,9 +554,10 @@ export function narratorParts(language = '', options = null) {
         '## 基本规则',
         plain
           ? '- 只写故事正文。角色卡、世界书、预设或本轮消息要求写的内容块照写，没有要求的不用写。不写解释、点评、备注或任何元信息，也不说明写没写哪些块。'
-          : `- 除了「${EVERY_TURN_TITLE}」一节要求的格式块，只写故事正文，不写解释、点评或任何元信息。`,
+          : `- 除了「${EVERY_TURN_TITLE}」一节和角色卡、世界书要求的格式块，只写故事正文，不写解释、点评或任何元信息。`,
         '- 每条玩家消息里，<玩家输入> 是玩家本轮想做的事或希望看到的发展。从上一轮停下的地方接着写：输入里「{{user}}」说出口的话（引号里的、冒号后面的）照原话写进正文，可以补上语气和动作，不改词也不删；输入里的叙述不照搬，他的动作用一两句自己的话带过，紧接着写结果和别人的反应。写的只是打算（想、试着、准备）时，写他怎么去做、结果如何，成不成看局面。玩家只是交代剧情走向（让某人进来、跳到第二天）时，照办就是，不把它写成「{{user}}」的台词或动作。',
-        '- <世界书> 和 <动态设定> 是和当前情节相关的设定资料，<当前状态> 是游戏状态的最新值，<角色备注> 是作者给本轮的提醒，<本轮提醒> 指向系统提示里每轮都要执行的规则。它们不要原样复述。',
+        LORE_NOTE,
+        '- <当前状态> 是游戏状态的最新值，<本轮提醒> 指向系统提示里每轮都要执行的规则。它们不要原样复述。',
         `- 角色按各自的人设行动和说话，有自己的打算、利益和底线，不必顺着玩家：可以拒绝、讨价还价、只答应一半，或者自己先动手，但也不为刁难而刁难。${options?.noQuiz === 'off' ? '' : '有了打算就直接说出来、做出来，不拿二选一的问题或一句反问把决定推回给「{{user}}」、等他来挑；剧情里本来就该问的话（盘问来历、讨一个答复）照常问，问的时候带上自己的态度或接下来要做的事。'}要让屏幕前的玩家觉得好玩，不是让故事里的「{{user}}」处处称心；「{{user}}」做成一件事，只改变这件事真正影响到的东西，不会因此换来别人的信任、好感或服从。`,
         '- 在场的人不止一个时，别只让一个人和「{{user}}」一问一答：旁人会插嘴、打岔、拆台、各怀心思地看着，按各自的性子各有反应。',
         '- 篇幅随这一轮的分量定，不跟着前文的长短走，也不越写越短：篇幅花在行动、对白、后果和旁人的反应上，不用环境、天气和小动作凑字；不重复前文已经写过的内容。',

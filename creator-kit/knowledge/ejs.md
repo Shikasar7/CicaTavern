@@ -2,10 +2,10 @@
 title: EJS 模板（提示词模板）
 summary: 卡里 `<% %>` 模板在哪里、什么时候执行，变量写到哪，怎么写分阶段和只发生一次的事件
 since: 1.0.0
-checked: 3.2.0
+checked: 4.0.0
 help: [macros, card-ejs-template, book-dynamic-strip, forge-values-preview, forge-export-st, card-check]
 sources: [server/template.mjs, server/engine.mjs, server/chats.mjs, server/prompt.mjs, server/worldbook.mjs, server/forge/write.mjs, server/forge/check.mjs, server/workshop/checks.mjs]
-fingerprint: 441c03e1de99
+fingerprint: ad978bacf42b
 ---
 
 # EJS 模板（提示词模板）
@@ -13,7 +13,7 @@ fingerprint: 441c03e1de99
 ## 要点
 
 - CicaTavern **自带** EJS 模板，不用装扩展。写法照 SillyTavern 的「提示词模板」扩展（ST-Prompt-Template）：`<% %>` 里写 JavaScript，`<%= %>` 输出。能用的每个函数、装饰行和限制见 [../api/ejs.md](../api/ejs.md)（从代码生成，以它为准）。
-- **随数值变化的内容写进世界书条目**，别写进角色描述。世界书条目、角色备注（`depth_prompt`）、预设里每轮随消息发的部分**每轮**按当前变量渲染；角色描述、性格、场景、示例对话、系统提示词、历史后指令、人设描述和预设前面的部分只在**建固定前缀时渲染一次**（新对话、第一轮前换开场白、「应用到当前对话」、换预设），之后变量再变它们也不变。重建前缀时也按开场时的 MVU 数值算，不是当前的。
+- **随数值变化的内容写进世界书条目**，别写进角色描述。世界书条目、角色备注（`depth_prompt`）、预设里每轮随消息发的部分**每轮**按当前变量渲染；角色描述、性格、场景、示例对话、系统提示词、历史后指令、人设描述和预设前面的部分只在**建固定前缀时渲染一次**（新对话、第一轮前换开场白、「应用到当前对话」、换预设；脚本改了这个对话的世界书里进前缀的条目时也会；4.0.0 起，插件或脚本改了开着的对话正在用的预设、角色卡、人设或世界书库里的书时也会），之后变量再变它们也不变。重建前缀时也按开场时的 MVU 数值算，不是当前的。
 - 读 MVU 卡的数值：`getvar('stat_data.好感度', { defaults: 0 })`。**一定给 `defaults`**：对话刚开始、变量还没写进来时，没有默认值读到的是 `undefined`，比较全是假。
 - `setvar` 默认写**这一楼**的变量（对话状态）：跟着楼层走，切换回复、回到别的分支时读到的是那一楼的值；重新生成沿用这一轮已经发过的内容，写入原样重放，不会再写一次。`scope: 'local'`（这段对话）和 `scope: 'global'`（全局）写的不跟楼层，切换和重新生成**不会退回**。
 - 条目开头的 `@@if 条件` 决定整条发不发；`@@activate` 每轮都发，`@@dont_activate` 从不自己发。完整的装饰行表在 [../api/ejs.md](../api/ejs.md)。
@@ -43,6 +43,7 @@ fingerprint: 441c03e1de99
 - 一轮里的模板共用一个沙箱：前面 `define()` 的函数、`setvar` 写的值，后面的模板读得到；`let`、`const` 只在自己那一段里。所以「先定义、后使用」的工具函数，放进开头带 `@@preload` 的条目里（它每轮先运行，输出丢掉）。
 - 条目被 `@@if` 判成不发时，内容为空，这条不算这一轮发过。
 - 重新生成时不再渲染：沿用这一轮第一次发出的内容，模板写的变量原样重放。
+- 插件或卡片界面用 `CicaTavern.chat.addVersion`（4.0.0 起）给最新回复加的版本原样存下，里面的模板不执行，变量照原来那一版。
 - 开场白先跑模板，再跑变量宏：3.2.0 起新开的对话里，开场白的 `{{setvar}}`、`{{getvar}}` 这些在模板之后执行一次（见 [./macros.md](./macros.md)），模板 `setvar` 写的值 `{{getvar}}` 读得到。要兼容老版本，开场白里的变量还是用模板读写。
 - 正则的替换内容里的宏只读：`{{setvar}}` 这类写变量的宏在正则里不生效，要写变量用世界书条目或模板。
 

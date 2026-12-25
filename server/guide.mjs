@@ -4,6 +4,7 @@
 // changeGuide): small, and the turns need it.
 import path from 'node:path'
 import { rm } from 'node:fs/promises'
+import { guideFor } from './guide-session.mjs'
 import { activePath, booksForCard } from './chats.mjs'
 import { chatReference } from './forge/references.mjs'
 import { guidanceNote, guideSystem, planOf, talkLines } from './guide-text.mjs'
@@ -40,7 +41,8 @@ export function createGuide(store, { engine } = {}) {
 
   async function load(chatId) {
     const running = jobs.has(chatId)
-    const session = (await readJsonFile(fileOf(chatId), null)) ?? { chatId, model: 'chat', turns: [], job: null, error: null }
+    const stored = await readJsonFile(fileOf(chatId), null)
+    const session = stored === null ? { chatId, model: 'chat', turns: [], job: null, error: null } : guideFor(chatId, stored)
     // A job on disk that is not running here: the server stopped in the middle of it, or (it was running when asked)
     // it ended while the file was read, and its answer is saved by now.
     if (session.job && !jobs.has(chatId)) {
@@ -51,20 +53,15 @@ export function createGuide(store, { engine } = {}) {
     return session
   }
 
-  const save = session => writeJson(fileOf(session.chatId), { ...session, updatedAt: new Date().toISOString() })
+  const save = (id, session) => writeJson(fileOf(id), { ...session, updatedAt: new Date().toISOString() })
 
-  // Changes to one guide happen one at a time (an answer coming in, the player's next question, a note).
-  const queues = new Map()
-  function serial(id, fn) {
-    const next = (queues.get(id) ?? Promise.resolve()).then(fn)
-    queues.set(id, next.catch(() => {}))
-    return next
-  }
+  // A restore switches a chat and its guide together. Queue the entire
+  // read/change/save with it, not just the last write of an old session.
   const mutate = (id, fn) =>
-    serial(id, async () => {
+    store.withChat(id, async () => {
       const session = await load(id)
       await fn(session)
-      await save(session)
+      await save(id, session)
       return session
     })
 
@@ -151,13 +148,26 @@ export function createGuide(store, { engine } = {}) {
   }
 
   /** Starts writing the answer to the talk's last question in the background; the page polls the view. */
-  async function start(session, model = null) {
-    const chatId = session.chatId
-    const job = { controller: new AbortController(), partial: '', startedAt: new Date().toISOString() }
-    jobs.set(chatId, job)
-    session.job = { startedAt: job.startedAt }
-    session.error = null
-    await save(session)
+  async function start(chatId, prepare, model = null) {
+    idle(chatId)
+    const { session, job } = await store.withChat(chatId, async () => {
+      idle(chatId)
+      const session = await load(chatId)
+      prepare(session)
+      const job = { controller: new AbortController(), partial: '', startedAt: new Date().toISOString() }
+      jobs.set(chatId, job)
+      session.job = { startedAt: job.startedAt }
+      session.error = null
+      try {
+        await save(chatId, session)
+      } catch (error) {
+        jobs.delete(chatId)
+        throw error
+      }
+      return { session, job }
+    })
+    // Start outside withChat: never hold (or inherit) the chat lock while
+    // waiting on a model. Its result takes the queue again through mutate.
     ;(async () => {
       try {
         const story = storyTurns(activePath(await store.getChat(chatId)))
@@ -180,6 +190,7 @@ export function createGuide(store, { engine } = {}) {
         jobs.delete(chatId)
       }
     })()
+    return view(chatId, session)
   }
 
   const idle = chatId => {
@@ -194,31 +205,19 @@ export function createGuide(store, { engine } = {}) {
       if (!asked) throw httpError(400, msg`先写点什么`)
       if (asked.length > MAX_ASK) throw httpError(400, msg`一次最多 ${MAX_ASK} 字`)
       await store.getChat(chatId)
-      idle(chatId)
-      const session = await serial(chatId, async () => {
-        idle(chatId)
-        const session = await load(chatId)
+      return start(chatId, session => {
         if (session.turns.at(-1)?.user && !session.turns.at(-1).assistant) session.turns.pop()
         session.turns = [...session.turns, { user: { text: asked, at: new Date().toISOString() }, assistant: null }].slice(-MAX_TURNS)
-        await start(session)
-        return session
       })
-      return view(chatId, session)
     },
     /** The last question answered again (`model`: by another model this once). */
     async retry(chatId, { model = null } = {}) {
-      idle(chatId)
-      const session = await serial(chatId, async () => {
-        idle(chatId)
-        const session = await load(chatId)
+      return start(chatId, session => {
         const last = session.turns.findLast(turn => turn.user)
         if (!last) throw httpError(400, msg`还没有问过向导`)
         last.assistant = null
         session.turns = session.turns.filter(turn => !turn.user || turn === last || turn.assistant)
-        await start(session, model ? cleanGuideModel(model) : null)
-        return session
-      })
-      return view(chatId, session)
+      }, model ? cleanGuideModel(model) : null)
     },
     async stop(chatId) {
       jobs.get(chatId)?.controller.abort()
@@ -238,12 +237,12 @@ export function createGuide(store, { engine } = {}) {
     /** The talk gone (清空, or the chat deleted). */
     async clear(chatId) {
       jobs.get(chatId)?.controller.abort()
-      await serial(chatId, () => rm(fileOf(chatId), { force: true }))
+      await store.withChat(chatId, () => rm(fileOf(chatId), { force: true }))
       return view(chatId).catch(() => null)
     },
     async drop(chatId) {
       jobs.get(chatId)?.controller.abort()
-      await serial(chatId, () => rm(fileOf(chatId), { force: true }))
+      await store.withChat(chatId, () => rm(fileOf(chatId), { force: true }))
     },
     isRunning: id => jobs.has(id),
     busy: () => jobs.size > 0,

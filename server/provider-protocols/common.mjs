@@ -141,3 +141,15 @@ export function afterSearch(text, cut) {
  * that one was sent (a paused reply sent back again, or asked once more, is no context twice over).
  */
 export const addUsage = (a, b) => (a && b ? Object.fromEntries([...new Set([...Object.keys(a), ...Object.keys(b)])].map(key => [key, key === 'prompt' ? b[key] ?? a[key] : (a[key] ?? 0) + (b[key] ?? 0)])) : b ?? a)
+
+/**
+ * A message with pictures ({ content, pictures: [{ type, data }] }) as a list of parts: each picture, numbered when there
+ * are several, then the words (pictures read best ahead of what is said about them).
+ * @param picture, text - how this API writes one
+ */
+export const pictureParts = (message, picture, text) => [
+  ...message.pictures.flatMap((one, i) => [...(message.pictures.length > 1 ? [text(`图 ${i + 1}`)] : []), picture(one)]),
+  ...(message.content ? [text(message.content)] : []),
+]
+/** A picture as the OpenAI-style APIs take it. */
+export const dataUrl = ({ type, data }) => `data:${type};base64,${data}`

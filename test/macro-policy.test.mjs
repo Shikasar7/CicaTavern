@@ -121,6 +121,7 @@ test('a chat from before: as it was, the new macros left as written; an automati
   const before = await turn(chat.id, '来一壶茶')
   assert.match(before.last, /\{\{lastUserMessage\}\}——茶馆的规矩。/)
   assert.deepEqual(await get(`/api/chats/${chat.id}/macro-policy`), { policy: 1, current: MACRO_POLICY, usesNew: true })
+  assert.deepEqual((await get(`/api/chats/${chat.id}?frameInfo=1`)).frameInfo.macroRules, { policy: 1, current: MACRO_POLICY, usesNew: true })
   // The player's rebuild: the new rules from now on.
   assert.equal((await send(`/api/chats/${chat.id}/macro-policy`)).status, 200)
   const now = await app.store.getChat(chat.id)

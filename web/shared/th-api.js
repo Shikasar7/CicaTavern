@@ -48,8 +48,9 @@ export const EVENT_FIRES = Object.freeze({
   message_sent: { when: '玩家发出消息、这一轮开始之前', args: '(messageId)', change: '服务器上：改变量、加指示、改设定，这一轮就用上', page: true, server: true }, // i18n-ignore
   generation_started: { when: '紧接着 message_sent', args: "('normal', {}, false)", change: '同 message_sent', page: true, server: true }, // i18n-ignore
   GENERATION_AFTER_COMMANDS: { when: '紧接着 generation_started', args: "('normal', {}, false)", change: '同 message_sent', page: false, server: true }, // i18n-ignore
-  generation_ended: { when: '回复写完、变量更新之后', args: '(messageId)', change: '服务器上：改变量', page: true, server: true }, // i18n-ignore
-  message_received: { when: '同 generation_ended', args: "(messageId, 'normal')", change: '服务器上：改变量', page: true, server: true }, // i18n-ignore
+  generation_stopped: { when: '页面确认本轮已停止，在 generation_ended 之后；普通失败不发', args: '()', change: '', page: true, server: false }, // i18n-ignore
+  generation_ended: { when: '页面：本轮结束，失败或停止也发；参数是当前末条消息编号，不代表收到新回复。服务器：新回复的变量更新后', args: '(messageId)', change: '服务器上：改变量', page: true, server: true }, // i18n-ignore
+  message_received: { when: '有新回复时才发；页面在 generation_ended 之后，服务器在它之前', args: "(messageId, 'normal')", change: '服务器上：改变量', page: true, server: true }, // i18n-ignore
   character_message_rendered: { when: '回复显示出来之后', args: '(messageId)', change: '', page: true, server: false }, // i18n-ignore
   message_edited: { when: '玩家改了一条消息', args: '(messageId)', change: '服务器上：改变量', page: true, server: true }, // i18n-ignore
   message_swiped: { when: '换到另一条回复（重新生成、左右翻）', args: '(messageId)', change: '服务器上：改变量', page: true, server: true }, // i18n-ignore
@@ -60,6 +61,9 @@ export const EVENT_FIRES = Object.freeze({
   js_stream_token_received_fully: { when: '同上，给到目前为止的全文', args: '(text, id)', change: '', page: true, server: false }, // i18n-ignore
   js_generation_ended: { when: '框架自己的 generate 写完', args: '(text, id)', change: '', page: true, server: false }, // i18n-ignore
   world_info_activated: { when: '这一轮的提示拼好以后、发给模型之前（重新生成用原来那份，不发；查看提示词不发）；报的是插件改写请求之前的', args: '({ selected, included, carried })：各是 [{ book, uid, title }]，系统选中的、实际拼进去的、沿用之前发过的', change: '', page: true, server: true }, // i18n-ignore
+  chat_completion_prompt_ready: { when: '每次发给模型之前（正常发、重新生成、继续生成、自动续写），玩家允许过这张卡或这个预设改请求以后才发', args: '({ chat, dryRun: false })', change: '直接改 chat 里的消息：增、删、改都行，第一条 system 是整份系统提示', page: true, server: false }, // i18n-ignore
+  generate_after_data: { when: '紧接着 chat_completion_prompt_ready', args: '({ prompt }, false)', change: '同上，prompt 就是那份消息', page: true, server: false }, // i18n-ignore
+  chat_completion_settings_ready: { when: '紧接着 generate_after_data，发出之前的最后一步', args: '({ messages, model, stream, max_tokens, chat_completion_source, type, … })', change: '改 messages、tools、tool_choice、stream；别的参数由供应商设置决定，改了不用', page: true, server: false }, // i18n-ignore
   mag_variable_initiailized: { when: '对话开始，变量第一次建好', args: '(variables, 0)', change: '改变量', page: false, server: true }, // i18n-ignore
   mag_variable_update_started: { when: '回复写完，开始按回复更新变量', args: '(variables, false)', change: '改变量', page: false, server: true }, // i18n-ignore
   mag_command_parsed: { when: '读出回复里的变量命令之后', args: '(variables, commands, text)', change: '改变量、增删命令', page: false, server: true }, // i18n-ignore
@@ -67,21 +71,24 @@ export const EVENT_FIRES = Object.freeze({
   mag_before_message_update: { when: '变量更新完、存进这一楼之前', args: '({ variables, message_content })', change: '改变量', page: false, server: true }, // i18n-ignore
 })
 // Events that never fire, and what to use instead.
-const PROMPT_EVENT = '不会触发：应用自己拼请求，不经过 SillyTavern 的这一步。插件要改发给模型的请求，用 transport 能力（CicaTavern.transport.register）' // i18n-ignore
+const PROMPT_EVENT = '不会触发：应用自己拼请求，不经过 SillyTavern 的这一步。卡和预设要改请求，听 chat_completion_settings_ready；插件用 transport 能力（CicaTavern.transport.register）' // i18n-ignore
 export const NOT_FIRED = Object.freeze({
-  chat_completion_prompt_ready: PROMPT_EVENT,
   generate_before_combine_prompts: PROMPT_EVENT,
   generate_after_combine_prompts: PROMPT_EVENT,
-  generate_after_data: PROMPT_EVENT,
-  chat_completion_settings_ready: PROMPT_EVENT,
   text_completion_settings_ready: PROMPT_EVENT,
   stream_token_received: '不会触发：要看回复一段段出来，用框架自己的 generate 和 js_stream_token_received_incrementally', // i18n-ignore
 })
+
+/** The events the server's sandbox gives its scripts. */
+export const SERVER_HEARS = Object.freeze(Object.keys(EVENT_FIRES).filter(type => EVENT_FIRES[type].server))
 
 const HOST_EVENTS = new Set([...Object.values(TAVERN_EVENTS), ...Object.values(IFRAME_EVENTS), ...Object.values(MVU_EVENTS)])
 
 /** Whether an event name is one of SillyTavern's, Tavern Helper's or MVU's (a card's own is none of these). */
 export const isHostEvent = type => HOST_EVENTS.has(type)
+
+// The versions the stand-ins say they are (getTavernVersion, getTavernHelperVersion): scripts look for a newest enough one.
+export const STANDS_FOR = Object.freeze({ tavern: '1.13.5', helper: '4.8.0' })
 
 // Every script function of Tavern Helper 4.8, by its module (JS-Slash-Runner @types/function), and the event helpers.
 export const TH_FUNCTIONS = Object.freeze({
@@ -125,7 +132,8 @@ export const moduleOf = name => MODULE_OF.get(name) ?? ''
  * frame (web/compat.js) and the server's sandbox (server/card-scripts.mjs) alike. Both put it in as source text, so it
  * uses nothing from outside itself.
  * @param world - { getWorldbook, replaceWorldbook, updateWorldbookWith, createWorldbookEntries, deleteWorldbookEntries,
- *   createWorldbook, names(): the chat's book names, charBooks(): { primary, additional } } as each has them
+ *   createWorldbook, names(): the chat's book names, charBooks(): { primary, additional }, chatBook(): the chat's own or
+ *   null, bindChatBook(name or null), getOrCreateChatBook(name) } as each has them
  */
 export function olderLorebooks(world) {
   const isObject = value => value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -164,16 +172,28 @@ export function olderLorebooks(world) {
     if (Object.keys(position).length) out.position = position
     return out
   }
+  // A new entry that says no type goes by keywords, as these made it (today's functions make one without keywords 常驻).
+  const byKeys = entry => ({ ...entry, strategy: { ...entry.strategy, type: (entry.strategy && entry.strategy.type) || 'selective' } })
+  /** Entries written over `list`, the book's. */
+  const written = (entries, list) => {
+    const had = new Set(list.map(e => e.uid))
+    return (entries || []).map(l => {
+      const entry = fromLegacy(l)
+      return had.delete(entry.uid) ? entry : byKeys(entry)
+    })
+  }
   return {
     getLorebooks: () => world.names(),
     createLorebook: name => world.createWorldbook(name),
     getCharLorebooks: () => world.charBooks(),
     getCurrentCharPrimaryLorebook: () => world.charBooks().primary,
-    getChatLorebook: () => null,
+    getChatLorebook: () => world.chatBook(),
+    setChatLorebook: async name => void (await world.bindChatBook(name ?? null)),
+    getOrCreateChatLorebook: async name => world.getOrCreateChatBook(name),
     getLorebookEntries: async name => (await world.getWorldbook(name)).map(legacyOf),
-    replaceLorebookEntries: async (name, entries) => void (await world.replaceWorldbook(name, (entries || []).map(fromLegacy))),
+    replaceLorebookEntries: async (name, entries) => void (await world.replaceWorldbook(name, written(entries, await world.getWorldbook(name)))),
     updateLorebookEntriesWith: async (name, updater) => {
-      await world.updateWorldbookWith(name, async list => ((await updater(list.map(legacyOf))) || []).map(fromLegacy))
+      await world.updateWorldbookWith(name, async list => written(await updater(list.map(legacyOf)), list))
       return (await world.getWorldbook(name)).map(legacyOf)
     },
     setLorebookEntries: async (name, entries) => {
@@ -181,11 +201,11 @@ export function olderLorebooks(world) {
       await world.updateWorldbookWith(name, list => list.map(e => (changes.has(e.uid) ? deepMerge(e, changes.get(e.uid)) : e)))
     },
     createLorebookEntries: async (name, entries) => {
-      const { worldbook, new_entries } = await world.createWorldbookEntries(name, (entries || []).map(fromLegacy))
+      const { worldbook, new_entries } = await world.createWorldbookEntries(name, written(entries, []))
       return { entries: worldbook.map(legacyOf), new_uids: new_entries.map(e => e.uid) }
     },
     createLorebookEntry: async (name, entry) => {
-      const { new_entries } = await world.createWorldbookEntries(name, [fromLegacy(entry || {})])
+      const { new_entries } = await world.createWorldbookEntries(name, written([entry || {}], []))
       return new_entries[0]?.uid
     },
     deleteLorebookEntries: async (name, uids) => {
@@ -206,24 +226,36 @@ export function olderLorebooks(world) {
 const words = text => Object.freeze(text.trim().split(/\s+/))
 export const MISSING = Object.freeze({
   page: words(`
-    getChatHistoryBrief getChatHistoryDetail createCharacter createOrReplaceCharacter replaceCharacter updateCharacterWith deleteCharacter
-    rotateChatMessages formatAsDisplayedMessage retrieveDisplayedMessage refreshOneMessage
-    isAdmin getExtensionType getExtensionInstallationInfo installExtension uninstallExtension reinstallExtension updateExtension
+    rotateChatMessages
+    installExtension uninstallExtension reinstallExtension updateExtension
+    importRawTavernRegex
+    updateTavernHelper updateFrontendVersion`),
+  server: words(`
+    getChatHistoryBrief getChatHistoryDetail createCharacter createOrReplaceCharacter replaceCharacter updateCharacterWith deleteCharacter retrieveDisplayedMessage
+    installExtension uninstallExtension reinstallExtension updateExtension
     importRawCharacter importRawChat importRawPreset importRawWorldbook importRawTavernRegex
+    getLorebookSettings setLorebookSettings setCurrentCharLorebooks deleteLorebook
+    createPersona createOrReplacePersona replacePersona updatePersonaWith deletePersona
+    getPresetNames getLoadedPresetName loadPreset getPreset createPreset createOrReplacePreset replacePreset updatePresetWith setPreset deletePreset renamePreset
+    updateTavernHelper updateFrontendVersion
+    rebindGlobalWorldbooks rebindCharWorldbooks deleteWorldbook`),
+})
+
+/** Those 3.2.2 did not have yet, by where they came in 4.0.0: a card for older apps cannot count on them (the kit's table says so). */
+export const NEW_IN_4 = Object.freeze({
+  page: words(`
+    getChatHistoryBrief getChatHistoryDetail createCharacter createOrReplaceCharacter replaceCharacter updateCharacterWith deleteCharacter
+    formatAsDisplayedMessage retrieveDisplayedMessage refreshOneMessage
+    isAdmin getExtensionType getExtensionInstallationInfo
+    importRawCharacter importRawChat importRawPreset importRawWorldbook
     getLorebookSettings setLorebookSettings setCurrentCharLorebooks deleteLorebook setChatLorebook getOrCreateChatLorebook
     createPersona createOrReplacePersona replacePersona updatePersonaWith deletePersona
     loadPreset createPreset createOrReplacePreset deletePreset renamePreset
-    getTavernHelperVersion getFrontendVersion getTavernVersion updateTavernHelper updateFrontendVersion
+    getTavernHelperVersion getFrontendVersion getTavernVersion
     rebindGlobalWorldbooks rebindCharWorldbooks getOrCreateChatWorldbook deleteWorldbook`),
   server: words(`
-    getChatHistoryBrief getChatHistoryDetail createCharacter createOrReplaceCharacter replaceCharacter updateCharacterWith deleteCharacter retrieveDisplayedMessage
-    isAdmin getExtensionType getExtensionInstallationInfo installExtension uninstallExtension reinstallExtension updateExtension
-    importRawCharacter importRawChat importRawPreset importRawWorldbook importRawTavernRegex
-    getLorebookSettings setLorebookSettings setCurrentCharLorebooks deleteLorebook setChatLorebook getOrCreateChatLorebook
-    createPersona createOrReplacePersona replacePersona updatePersonaWith deletePersona
-    getPresetNames getLoadedPresetName loadPreset getPreset createPreset createOrReplacePreset replacePreset updatePresetWith setPreset deletePreset renamePreset
-    getAllEnabledScriptButtons getScriptTrees getFrontendVersion getTavernVersion updateTavernHelper updateFrontendVersion
-    rebindGlobalWorldbooks rebindCharWorldbooks rebindChatWorldbook getOrCreateChatWorldbook deleteWorldbook`),
+    isAdmin getExtensionType getExtensionInstallationInfo setChatLorebook getOrCreateChatLorebook
+    getAllEnabledScriptButtons getScriptTrees getFrontendVersion getTavernVersion rebindChatWorldbook getOrCreateChatWorldbook`),
 })
 
 /** The Tavern Helper functions `code` calls that do not work `where` ('page' or 'server'), each once. */
@@ -235,9 +267,17 @@ export function missingCalls(code, where) {
 /**
  * Whether the page runs a script, by what server/helper-scripts.mjs says of it: one of its own (kind 'custom'), and a
  * schema that is the card's whole program too (it draws on the page and follows the chat's events, as 魂穿古代当神豪's
- * does), its rules read on the server as well.
+ * does, or registers slash commands), its rules read on the server as well. One of the server's ('hooks') that registers
+ * slash commands is in both: here for its commands, deaf to every event the server gives it (SERVER_HEARS).
  */
-export const runsOnPage = item => item?.kind === 'custom' || (item?.kind === 'schema' && !item.remote && Boolean(item.uses?.includes('page') && item.uses.includes('events')))
+export const runsOnPage = item => item?.kind === 'custom' || (item?.kind === 'hooks' && Boolean(item.uses?.includes('commands'))) || (item?.kind === 'schema' && !item.remote && Boolean((item.uses?.includes('page') && item.uses.includes('events')) || item.uses?.includes('commands')))
+
+/**
+ * Whether the page has to ask for a list's scripts because of this one. The lists are kept from when each was read in, the
+ * scripts are read again when they run: one listed as the server's ('hooks') may be the page's too by now (it registers a slash
+ * command: since plans/86).
+ */
+export const mayRunOnPage = item => runsOnPage(item) || item?.kind === 'hooks'
 
 // ── What a plugin must have declared (plans/19 第八节 5) for each request its code makes, in one place: the page's
 // frames (web/app.js pluginGate, runFrameSlash), the server's sandbox (server/card-scripts.mjs hostCall) and the
@@ -245,18 +285,52 @@ export const runsOnPage = item => item?.kind === 'custom' || (item?.kind === 'sc
 // what the scan finds (test/plugin-needs-scan.test.mjs runs every function and command and compares).
 
 // A frame's requests (compat.js call/post `op`); one not here needs nothing (its own storage, a toast, reading the
-// chat). 'card': the card's own functions (its 随身册, 切磋, 群像, changing the preset), never a plugin's.
+// chat). 'card': the card's own (a thinking tag kept with its preset), never a plugin's. 'game' (plans/81): done on the open chat's game.
 export const FRAME_OP_NEEDS = Object.freeze({
+  chatHistory: 'history',
   state: 'vars', chatVars: 'vars', editMessage: 'messages', createMessages: 'messages', deleteMessages: 'messages', opening: 'messages',
   worldbook: 'book', regex: 'book', inject: 'inject', audio: 'audio', generate: 'model', fetch: 'net', fetchAllow: 'net', send: 'send',
-  pluginPanel: 'panel', pluginSettings: 'settings', pluginRead: 'system', vnState: 'system', voiceSpeak: 'audio', voiceStop: 'audio', reasoningTag: 'card', macroLike: 'inject', preset: 'card', openSlab: 'card', spar: 'card', switchHero: 'card',
+  pluginPanel: 'panel', pluginSettings: 'settings', pluginPage: 'page', pluginsList: 'plugins', pluginsEmit: 'plugins', pluginsHandle: 'plugins', pluginsAsk: 'plugins', pluginRead: 'system', vnState: 'system', voiceSpeak: 'audio', voiceStop: 'audio', reasoningTag: 'card', macroLike: 'inject', openSlab: 'game', spar: 'game', switchHero: 'game', simAct: 'game',
 })
+// What a plugin reaches across cards and chats (web/plugin-library.js), by its method: CicaTavern.navigation, .library and
+// .ui.open, in its overlay and in its other frames (their `pluginReach`).
+export const REACH_NEEDS = Object.freeze({
+  cards: 'navigationRead', chats: 'navigationRead', recent: 'navigationRead', current: 'navigationRead', avatar: 'navigationRead',
+  openCard: 'navigationSwitch', openChat: 'navigationSwitch', screen: 'appUi', updateCard: 'libraryEdit', renameChat: 'libraryEdit',
+})
+// The player's library (server/library-writes.mjs), by the name each call has there: CicaTavern's four groups and the Tavern
+// Helper functions that do the same, each with the ability it needs. Read, and written.
+const LIBRARY_CALLS = {
+  presets: ['list get', 'create update rename remove use', 'getPreset', 'createPreset createOrReplacePreset replacePreset deletePreset renamePreset loadPreset importRawPreset'],
+  personas: ['list get', 'create update remove use setDefault', 'getPersona', 'createPersona createOrReplacePersona replacePersona deletePersona'],
+  characters: ['list get', 'create update remove', 'getCharacter', 'createCharacter createOrReplaceCharacter replaceCharacter deleteCharacter importRawCharacter importRawChat'],
+  books: ['list get', 'create replace remove setGlobal setCard', '', 'deleteWorldbook rebindGlobalWorldbooks rebindCharWorldbooks importRawWorldbook'],
+}
+const libraryNames = (own, helper) => Object.entries(LIBRARY_CALLS).flatMap(([need, names]) => [
+  ...words(names[own]).map(name => [`${need}.${name}`, need]), ...words(names[helper]).filter(Boolean).map(name => [name, need]),
+])
+const LIBRARY_NEEDS = Object.fromEntries([...libraryNames(0, 2), ...libraryNames(1, 3)])
+export const LIBRARY_READS = Object.freeze(libraryNames(0, 2).map(([name]) => name))
+export const LIBRARY_WRITES = Object.freeze(libraryNames(1, 3).map(([name]) => name))
+// What the open chat itself goes by is read with no ability, as a frame is given it anyway.
+const OWN_READS = { getPreset: 'in_use', getPersona: 'current', getCharacter: 'current' }
+
+// CicaTavern.model, .chat and the writing half of .memory (web/frame-api.js), by their names; and the library's.
+export const API_NEEDS = Object.freeze({
+  ...LIBRARY_NEEDS,
+  'model.list': 'model', 'model.pick': 'model', 'model.generate': 'model', 'model.stop': 'model',
+  'chat.info': 'system', 'chat.messages': 'history', 'chat.addVersion': 'messages', 'chat.showVersion': 'messages',
+  'memory.add': 'memoryWrite', 'memory.update': 'memoryWrite', 'memory.remove': 'memoryWrite',
+})
+/** CicaTavern.changes needs no ability: a frame sees and takes back what its own owner wrote, nothing else (server/routes/changes.mjs). */
 /** What a frame's request needs: an ability, a list any one of which will do, or null. */
 export function frameNeed(op, args) {
   // The input box: what is in it goes out as the player's message (第十一次复核 Z2): 改消息 or 自己发送.
   if (op === 'input') return ['messages', 'send']
   // A script's own variables are its own; the chat's, the global and the rest are the story's.
   if (op === 'vars') return args && args.type === 'script' ? null : 'vars'
+  if (op === 'appApi') return (args && !(OWN_READS[args.method] && Array.isArray(args.args) && args.args[0] === OWN_READS[args.method]) && API_NEEDS[args.method]) || null
+  if (op === 'pluginReach') return (args && REACH_NEEDS[args.method]) || null
   return FRAME_OP_NEEDS[op] || null
 }
 
@@ -269,7 +343,7 @@ export const SLASH_SENDS = Object.freeze(['trigger', 'regenerate', 'continue'])
 export const SLASH_INPUT = Object.freeze(['send', 'sys', 'narrator', 'setinput'])
 
 // The server sandbox's requests (card-scripts.mjs `host(op)`); a note that plays audio needs 'audio'.
-export const SANDBOX_NEEDS = Object.freeze({ 'regex.replace': 'book', 'book.replace': 'book', inject: 'inject', uninject: 'inject', generate: 'model', read: 'system' })
+export const SANDBOX_NEEDS = Object.freeze({ 'regex.replace': 'book', 'book.replace': 'book', 'book.create': 'book', 'book.chat': 'book', 'book.bind': 'book', inject: 'inject', uninject: 'inject', generate: 'model', read: 'system' })
 export const sandboxNeed = (op, data) => (op === 'note' ? (data && data.audio && typeof data.audio === 'object' && !Array.isArray(data.audio) ? 'audio' : null) : SANDBOX_NEEDS[op] || null)
 
 // ── A script button's name (replaceScriptButtons, a script's settings) ──

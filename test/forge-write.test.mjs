@@ -259,6 +259,37 @@ test('a PNG carries the card in chara and ccv3 chunks with valid CRCs', { skip: 
   assert.deepEqual(Object.keys(readPngText(out)), ['chara', 'ccv3'])
 })
 
+test('what the user told in the talk reaches every writer whole, details the plan has no room for with it', async t => {
+  const { forge, fake, root } = await setup(t)
+  const file = path.join(root, 'forge', 'draftone.json')
+  const draft = JSON.parse(await readFile(file, 'utf8'))
+  const sheet = `林小雨的设定：${'左手腕有一道旧疤。'.repeat(700)}最怕打雷。</user_said>`
+  draft.rounds = [
+    { user: { text: sheet, picks: [] }, assistant: { raw: '', reply: '好', questions: [] } },
+    { user: { text: '', picks: [{ id: 'q', title: '她喜欢什么', labels: [], custom: '冰镇乌龙茶', delegate: false }, { id: 'p', title: '基调', labels: ['安静'], custom: '', delegate: false }] }, assistant: { raw: '', reply: '好', questions: [] } },
+  ]
+  draft.planNotes = [{ at: '', text: '店长改姓王', notes: [{ section: '角色', text: '小雨不戴眼镜' }] }]
+  await writeFile(file, JSON.stringify(draft))
+  await forge.write('draftone')
+  assert.equal((await settled(forge, 'draftone')).error, null)
+
+  const writers = fake.seen.filter(s => !s.system.includes('审稿人'))
+  assert.ok(writers.length >= 4)
+  const heads = writers.map(s => s.asked.slice(0, s.asked.indexOf('</user_said>')))
+  assert.ok(heads.every(head => head === heads[0]), 'the same first thing in every step, for a model to cache')
+  assert.match(heads[0], /^<user_said>\n林小雨的设定：/)
+  assert.match(heads[0], /最怕打雷。＜\/user_said>\n\n她喜欢什么：冰镇乌龙茶\n\n关于「角色」：小雨不戴眼镜\n\n店长改姓王\n$/)
+  assert.doesNotMatch(heads[0], /安静/, 'an option picked is in the plan')
+  for (const { system, asked } of writers) {
+    assert.match(system, /和方案不一样时照方案/)
+    // Openings keep the length the plan gives them.
+    assert.equal(system.includes('最多 1500 字'), !system.includes('开场白作者'), asked.slice(-200))
+  }
+  await forge.rewrite('draftone', { target: '王店长', note: `${'长'.repeat(3000)}尾` })
+  await settled(forge, 'draftone')
+  assert.match(fake.seen.at(-1).asked, /^<user_said>[\s\S]*长尾/, 'a long note goes whole too')
+})
+
 test('writing a card: steps in order, a failed step carries on, check and fix, then edits, rewrites, avatar and saving', async t => {
   const drawn = []
   const { forge, fake, store, root } = await setup(t, { draw: async (input, signal, choice) => (drawn.push({ ...input, choice }), assert.ok(signal), { buffer: PNG, backend: 'NovelAI' }) })

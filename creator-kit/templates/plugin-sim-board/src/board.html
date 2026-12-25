@@ -1,0 +1,131 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  /* 框架占满盘面的位置，背景是应用当前主题的底色。颜色从文字颜色混出来，或用 --cica-* 主题变量，深色、浅色主题下都看得清。 */
+  :root {
+    --muted: color-mix(in srgb, currentColor 62%, transparent);
+    --line: color-mix(in srgb, currentColor 18%, transparent);
+    --soft: color-mix(in srgb, currentColor 7%, transparent);
+  }
+  * { box-sizing: border-box; }
+  html { scrollbar-width: thin; scrollbar-color: color-mix(in srgb, currentColor 28%, transparent) transparent; }
+  body { min-height: 100vh; margin: 0; padding: 12px 16px 76px; font: 14px/1.6 system-ui, sans-serif; }
+  header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 18px; padding-bottom: 8px; border-bottom: 1px solid var(--line); }
+  header b { font-size: 20px; }
+  h2 { margin: 16px 0 6px; font-size: 14px; }
+  ul { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
+  li { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; }
+  li > b { min-width: 6em; }
+  small, .none { color: var(--muted); }
+  button, select { min-height: 36px; padding: 4px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--soft); color: inherit; font: inherit; cursor: pointer; }
+  select { max-width: 100%; background: var(--cica-surface, Canvas); color: var(--cica-ink, CanvasText); }
+  button:disabled { opacity: .45; cursor: default; }
+  button:focus-visible, select:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+  footer { position: fixed; inset: auto 0 0; display: flex; align-items: center; justify-content: flex-end; gap: 12px; padding: 10px 16px; border-top: 1px solid var(--line); background: var(--cica-surface, Canvas); color: var(--cica-ink, CanvasText); }
+  footer button { min-height: 42px; padding: 6px 22px; font-weight: 600; }
+</style>
+</head>
+<body>
+<header id="top"></header>
+<main id="page"></main>
+<footer><small id="said" role="status"></small><button id="close" type="button"></button></footer>
+<script>
+  const $ = id => document.getElementById(id)
+  const make = (tag, text = '', more = {}) => Object.assign(document.createElement(tag), { textContent: text }, more)
+
+  // 做一件事：成了，盘面变了会自动收到新的 sim，不用自己改界面。
+  async function act(op, failed = '现在做不了') {
+    $('said').textContent = await CicaTavern.simAct(op) ? '' : failed
+  }
+  const button = (text, op, more = {}) => make('button', text, { type: 'button', onclick: () => act(op), ...more })
+
+  /** 一个位置：能收就收，空着就选一样来做，再选谁来守。 */
+  function place(slot, sim) {
+    const row = make('li')
+    const doing = slot.status === 'ready' ? `${slot.itemName} 可以收了` : slot.status === 'working' ? `${slot.itemName}，还要 ${slot.daysLeft} 天` : ''
+    row.append(make('b', slot.name), make('small', doing))
+    if (slot.status === 'ready') row.append(button('收', { op: 'harvest', slotId: slot.id }))
+    // makes 是这里能做的，makeBy 是要用的操作（plant、craft，按批生产的卡是 order）。
+    if (slot.makes && slot.makes.length && (slot.status === 'idle' || slot.makeBy === 'order')) {
+      const pick = make('select', '', { ariaLabel: `${slot.name}做什么` })
+      pick.append(make('option', '做什么…', { value: '' }), ...slot.makes.map(id => {
+        const item = sim.catalog.find(one => one.itemId === id)
+        return make('option', `${item.name}（本 ${item.cost}，卖 ${item.price}）`, { value: id })
+      }))
+      pick.value = slot.order || ''
+      pick.onchange = () => pick.value && act({ op: slot.makeBy, slotId: slot.id, itemId: pick.value }, '钱、材料或行动点不够')
+      row.append(pick)
+    }
+    const people = [...new Set([...sim.cast, ...sim.staff].map(one => one.name))]
+    if (people.length) {
+      const who = make('select', '', { ariaLabel: `${slot.name}谁来守` })
+      who.append(make('option', '没人守', { value: '' }), ...people.map(name => make('option', name, { value: name })))
+      who.value = slot.staff || ''
+      who.onchange = () => act({ op: 'assign', slotId: slot.id, who: who.value }, 'TA 现在来不了')
+      row.append(who)
+    }
+    return row
+  }
+
+  function guest(one, sim) {
+    const row = make('li')
+    row.append(make('b', one.name), make('small', `好感 ${one.bond}`))
+    if (!one.chatted) row.append(button('说说话', { op: 'chat', who: one.name }))
+    if (!one.served && sim.stock.length) {
+      const dish = make('select', '', { ariaLabel: `给${one.name}上什么` })
+      dish.append(make('option', '上一样…', { value: '' }), ...sim.stock.map((item, i) => make('option', `${item.name} ×${item.count}`, { value: String(i) })))
+      // 有的卡里上菜、说话做了就收不回，要玩家亲手点：在 change 里直接调，算玩家点的。
+      dish.onchange = () => dish.value && act({ op: 'serve', who: one.name, itemId: sim.stock[dish.value].itemId, star: sim.stock[dish.value].star })
+      row.append(dish)
+    }
+    return row
+  }
+
+  const section = (title, rows, none) => {
+    const list = make('ul')
+    list.append(...rows)
+    return [make('h2', title), rows.length ? list : make('p', none, { className: 'none' })]
+  }
+
+  function draw(sim) {
+    $('close').disabled = !sim || Boolean(sim.ending && !sim.ending.goesOn)
+    if (!sim) return
+    const { words } = sim
+    $('top').replaceChildren(
+      make('b', `第 ${sim.day} 天`),
+      make('span', `${sim.funds} ${words.money || ''}`),
+      make('span', `${words.ap || '行动点'} ${sim.ap}/${sim.maxAp}`),
+      make('small', `今天大约能进 ${sim.estimatedRevenue}`),
+    )
+    const event = []
+    if (sim.pending && !sim.pending.chosen) {
+      const row = make('li')
+      row.append(make('p', sim.pending.text, { style: 'flex-basis:100%;margin:0' }), ...sim.pending.options.map((option, i) => button(option.label, { op: 'choose', eventId: sim.pending.id, option: i })))
+      event.push(...section(sim.pending.title, [row]))
+    }
+    // 一局到头时，结局由应用自己的盘面先讲；玩家放下以后回到这里，有「接着开店」。
+    if (sim.ending) {
+      const row = make('li')
+      row.append(make('b', sim.ending.name))
+      if (!sim.ending.goesOn) row.append(button('接着开店', { op: 'continue' }))
+      event.push(...section('结局', [row]))
+    }
+    $('page').replaceChildren(
+      ...event,
+      ...section('今天的客人', sim.guests.map(one => guest(one, sim)), '今天没有熟客上门。'),
+      ...section('铺面', sim.slots.filter(slot => slot.unlocked).map(slot => place(slot, sim)), ''),
+      ...section('库房', sim.stock.map(item => { const row = make('li'); row.append(make('b', item.name), make('small', `${'★'.repeat(item.star)} ×${item.count}，一份 ${item.price}`)); return row }), '空的。'),
+    )
+    $('close').textContent = words.openBtn || '打烊'
+  }
+
+  // 打烊会发出这一轮，撤不回来：要玩家亲手点；第一次由应用问一句。最后一天有人能表白时，应用会先问选谁。
+  $('close').onclick = () => act({ op: 'open_day' }, '还没打烊')
+
+  draw(CicaTavern.sim())
+  CicaTavern.onSim(draw)
+</script>
+</body>
+</html>

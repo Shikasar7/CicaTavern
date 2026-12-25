@@ -77,7 +77,7 @@ export function contentSource(config) {
         try {
           const bytes = await attempt(signal, config.downloadTimeout ?? 30000, child =>
             get(origin, ref.sha256 + '.zip', ref.bytes, proxy(), child))
-          unpack(bytes, ref)
+          unpack(bytes, ref, config.platform)
           return bytes
         } catch (error) {
           failure = error

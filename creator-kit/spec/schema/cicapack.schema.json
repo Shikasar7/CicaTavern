@@ -54,6 +54,58 @@
       "description": "立绘和表情（parts 里有 sprites 时）；每张图的记录可以有 styles：{ 画风id: { file, live? } }，是同一张图的别的画风",
       "type": "object"
     },
+    "closet": {
+      "description": "换装间里的东西（4.0.0 起，parts 里有 sprites 时）：自己加的表情和动作，每套衣服自己的表情。更旧的应用跳过这一项，别的照装",
+      "type": "object",
+      "properties": {
+        "moods": {
+          "description": "人物 id → 这个人自己加的表情和动作",
+          "type": "object",
+          "additionalProperties": {
+            "description": "按显示的顺序",
+            "type": "array",
+            "maxItems": 24,
+            "items": {
+              "description": "一个表情或动作",
+              "type": "object",
+              "properties": {
+                "id": {
+                  "description": "编号：x 加 9 个小写字母，自己编，同一个人不重复；没有编号的这一项会被跳过",
+                  "type": "string",
+                  "pattern": "^x[a-z]{9}$"
+                },
+                "name": {
+                  "description": "名字，剧情里写【人名|名字】时用这张图；没有名字的这一项会被跳过",
+                  "type": "string",
+                  "maxLength": 20
+                },
+                "kind": {
+                  "description": "face 只改脸，pose 连姿势一起改",
+                  "type": "string",
+                  "enum": [
+                    "face",
+                    "pose"
+                  ]
+                },
+                "tags": {
+                  "description": "画成什么样，英文 tag；可以不写",
+                  "type": "string",
+                  "maxLength": 400
+                }
+              }
+            }
+          }
+        },
+        "own": {
+          "description": "人物 id → { 编号: 图 }：穿平时衣服的图，记录和 expressions 里的一样",
+          "type": "object"
+        },
+        "dressed": {
+          "description": "人物 id → { 衣柜里这套的 id: { 表情: 图 } }：这套衣服的表情图；表情写 smile 这类英文名，或者上面的编号",
+          "type": "object"
+        }
+      }
+    },
     "scenes": {
       "description": "场景图（parts 里有 scenes 时）",
       "type": "array",

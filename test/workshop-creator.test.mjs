@@ -27,6 +27,7 @@ register(`data:text/javascript,${encodeURIComponent(`
     if (context.parentURL === ${JSON.stringify(workshop.href)} || context.parentURL === ${JSON.stringify(community.href)}) {
       if (specifier === '/i18n.js') return { shortCircuit: true, url: ${JSON.stringify(I18N)} }
       if (specifier === '/workshop-community.js') return { shortCircuit: true, url: ${JSON.stringify(community.href)} }
+      if (specifier === '/workshop-uninstall.js') return { shortCircuit: true, url: 'data:text/javascript,export const BINNED = []; export const initUninstall = () => () => {}' }
       if (specifier === '/workshop-downloads.js') return { shortCircuit: true, url: 'data:text/javascript,export const initDownloads = () => ({ activeOf: () => null, keep: () => () => {}, panel: () => null, closePanel: () => {}, watch: async () => {}, started: () => {}, look: async () => ({ downloads: [] }), toolbarButton: () => null })' }
       if (specifier === '/workshop-proposals.js') return { shortCircuit: true, url: 'data:text/javascript,export const initProposals = () => ({ readCount: async () => null, detailBlock: () => null, minePanel: async () => null })' }
       if (specifier === '/workshop-badges.js') return { shortCircuit: true, url: 'data:text/javascript,export const initBadges = () => ({}); export const isBadge = code => !String(code).startsWith(%22level:%22); export const badgeWords = (code, one) => ({ name: one?.name, about: one?.about })' }

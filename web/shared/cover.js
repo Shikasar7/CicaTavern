@@ -88,8 +88,9 @@ export function pickedOpening(greetings, rootText) {
   return best
 }
 
-// A variable that says how someone feels right now: its word picks the face (web/shared/stage.js faceOf). One kept
-// for the face itself (表情; 创作角色卡 gives the card one, off the bar) comes before a mood in the card's own words.
+// A variable that says how someone feels right now: its word picks the face (web/shared/closet.js faceFor: a 表情 or 动作
+// of their own by its name, else the nearest of the eight). One kept for the face itself (表情; 创作角色卡 gives the card
+// one, off the bar) comes before a mood in the card's own words.
 const FACE = /^(?:表情|神情|expression|face)$/i
 const MOOD = /心情|情绪|表情|神情|神色|mood|emotion|feeling/i
 
