@@ -6,6 +6,42 @@ import { reasoningSpans } from './basic.js'
 // regex.js's trial). The workshop's scan (server/workshop/scan.mjs) counts the same text as code: one list for both.
 export const HTML_LIKE = /<(!doctype|html|head|body|style|script|div|table|section|details|svg|canvas|link|iframe|form|button)\b/i
 
+/**
+ * A fenced block's source for a regular expression with the `i` flag, its marks in groups named with `name`. Closed by
+ * as many backticks as it opened with, as Markdown does: a page in ```` may well hold a ``` of its own.
+ * A web page in a fence often holds ``` in its own code too (a JS string that builds a block, an expression that reads
+ * one: 凡人修仙传 has 27 in its 2.7 MB, and was cut into 15 pieces). As in SillyTavern, only a fence that starts its line
+ * closes a page, or one right after the page's last tag (a model that wrote no line end): after </html> for a whole
+ * page, after any closing tag for a piece of one. A page closed by neither, and any other code, ends at the next fence.
+ * No lookbehind: an iPhone before iOS 16.4 cannot read one, and the whole module with it.
+ */
+export const fenceSource = (name = 'fence') => [
+  `(?<${name}A>\`{3,})(?<${name}LangA>[\\w-]*)[ \\t]*\\r?\\n(?=\\s*<(?:!doctype|html)\\b)(?<${name}BodyA>[\\s\\S]*?(?:\\n {0,3}|</html>\\s*))\\k<${name}A>(?!\`)`,
+  `(?<${name}B>\`{3,})(?<${name}LangB>html?)[ \\t]*\\r?\\n(?!\\s*<(?:!doctype|html)\\b)(?<${name}BodyB>[\\s\\S]*?(?:\\n {0,3}|</[\\w-]+>\\s*))\\k<${name}B>(?!\`)`,
+  `(?<${name}C>\`{3,})(?<${name}LangC>[\\w-]*)[^\\n]*\\n?(?<${name}BodyC>[\\s\\S]*?)\\k<${name}C>(?!\`)`,
+].join('|')
+const FENCES = new RegExp(fenceSource(), 'gi')
+
+/** The fenced blocks of `text`, in order: { index, end, lang, body }. */
+export function* fencedBlocks(text) {
+  for (const match of String(text ?? '').matchAll(FENCES)) {
+    const { fenceLangA, fenceLangB, fenceLangC, fenceBodyA, fenceBodyB, fenceBodyC } = match.groups
+    yield { index: match.index, end: match.index + match[0].length, lang: fenceLangA ?? fenceLangB ?? fenceLangC, body: fenceBodyA ?? fenceBodyB ?? fenceBodyC }
+  }
+}
+
+/** `text` without its pages in ```html blocks: the words around them. */
+export function withoutPages(text) {
+  let out = ''
+  let last = 0
+  for (const { index, end, lang } of fencedBlocks(text)) {
+    if (!/^html/i.test(lang)) continue
+    out += text.slice(last, index)
+    last = end
+  }
+  return out + text.slice(last)
+}
+
 export const PLACEMENT = Object.freeze({ USER_INPUT: 1, AI_OUTPUT: 2, WORLD_INFO: 5 })
 
 /** The scripts run over worldbook text: as SillyTavern reads it there (a prompt, not the message), only 仅格式提示词 ones. */

@@ -64,7 +64,7 @@ async function setup(t, content) {
     held.shift()()
     assert.match(await done, /"type":"done"/)
   }
-  return { app, card, chat, json, held, stored, turn }
+  return { app, card, chat, json, held, stored, turn, base }
 }
 
 test('chat variables a page saves while the reply is written stay, beside those a script set as the turn began', async t => {
@@ -139,4 +139,31 @@ test('a change over what is saved now: key by key, and item by item in the app\'
   applySide(now, changes)
   assert.deepEqual(now, { title: '新', regexChanges: { changed: { r1: { disabled: false }, r2: { disabled: true } }, added: [{ id: 'page', v: 1 }, { id: 'mine', v: 1 }] }, pluginVars: ['plugin:a', 'plugin:c', 'plugin:b'], nodes: {} })
   assert.equal(sideChanges(before, structuredClone(before)), null)
+})
+
+test('HTTP turn reads the chat at reservation and commit, not once more for its list', async t => {
+  const { base, held, chat } = await setup(t, '')
+  const headers = {'x-perf':'1','content-type':'application/json','x-agent-tavern':'1'}
+  const response = fetch(base+'/api/chats/'+chat.id+'/turn',{method:'POST',headers,body:JSON.stringify({parentId:'root',input:'hello'})})
+  await until(()=>held.length,'provider')
+  held.shift()()
+  const events = (await (await response).text()).split('\n').filter(s=>s.startsWith('data: ')).map(s=>JSON.parse(s.slice(6)))
+  const done = events.find(e=>e.type==='done')
+  assert.equal(done.perf.spans.find(s=>s.name==='chat.read').count,2)
+  const list = await fetch(base+'/api/chats',{headers})
+  const report = JSON.parse(decodeURIComponent(list.headers.get('x-perf-trace')))
+  assert.equal(report.spans.find(s=>s.name==='chat.list').read,0)
+  await list.json()
+})
+
+test('a busy story still reports its conflict inside the stream', async t => {
+  const { base, chat, turn } = await setup(t, '')
+  await turn(async () => {
+    const res = await fetch(base + '/api/chats/' + chat.id + '/turn', {
+      method: 'POST', body: '{}', headers: { 'content-type': 'application/json', 'x-agent-tavern': '1' },
+    })
+    assert.equal(res.status, 200)
+    assert.match(res.headers.get('content-type'), /text\/event-stream/)
+    assert.equal(JSON.parse((await res.text()).trim().slice(6)).status, 409)
+  })
 })

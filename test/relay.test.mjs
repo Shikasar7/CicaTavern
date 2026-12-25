@@ -389,3 +389,27 @@ test('the app gives up a frame\'s call when the page does', async t => {
   for (let i = 0; i < 50 && !api.seen.some(s => s.closed); i++) await new Promise(resolve => setTimeout(resolve, 20))
   assert.ok(api.seen.some(s => s.closed), 'the API\'s connection closed')
 })
+
+test('behind fake-IP DNS a media host is looked up again over HTTPS, and only public addresses are kept', async () => {
+  const { publicLookup } = await import('../server/relay.mjs')
+  const { checkedTarget } = await import('../server/asset-cache.mjs')
+  const answers = { 1: [{ address: '198.18.0.7', family: 4 }, { address: '192.168.1.2', family: 4 }, { address: '104.21.92.166', family: 4 }], 28: [] }
+  assert.deepEqual(await publicLookup('assets.example.com', { ask: async (_base, _host, type) => answers[type] }), [{ address: '104.21.92.166', family: 4 }])
+  // No A record left that may be used: AAAA is asked next.
+  const v6 = await publicLookup('v6.example.com', { ask: async (_base, _host, type) => type === 1 ? [{ address: '127.0.0.1', family: 4 }] : [{ address: '2606:4700::6810:5ca6', family: 6 }] })
+  assert.deepEqual(v6, [{ address: '2606:4700::6810:5ca6', family: 6 }])
+  // One resolver failing is enough for another to answer; all failing rejects.
+  let asked = 0
+  assert.equal((await publicLookup('a.example.com', { ask: async base => { asked++; if (!base.includes('223.5.5.5')) throw new Error('down'); return [{ address: '172.67.196.141', family: 4 }] } }))[0].address, '172.67.196.141')
+  assert.ok(asked >= 2)
+  await assert.rejects(publicLookup('none.example.com', { ask: async () => { throw new Error('down') } }))
+
+  const fake = Object.assign(new Error('fake-IP'), { unverified: true })
+  const target = await checkedTarget('https://assets.example.com/a.webp', { target: async () => { throw fake }, lookup: async () => [{ address: '104.21.92.166', family: 4 }] })
+  assert.deepEqual(target.addresses, [{ address: '104.21.92.166', family: 4 }])
+  assert.equal(target.local, false)
+  // Not looked up again: the player's own LAN address, or the lookup failing, keeps the first answer.
+  const lan = Object.assign(new Error('LAN'), { local: true })
+  await assert.rejects(checkedTarget('https://nas.example.com/a.webp', { target: async () => { throw lan }, lookup: async () => [{ address: '1.1.1.1', family: 4 }] }), error => error === lan)
+  await assert.rejects(checkedTarget('https://assets.example.com/a.webp', { target: async () => { throw fake }, lookup: async () => { throw new Error('down') } }), error => error === fake)
+})

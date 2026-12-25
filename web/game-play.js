@@ -164,7 +164,7 @@ export function opTags(ops, before = null, book = null) {
   return [...tags.values()].map(({ op, label, at }) => {
     const from = Number(before?.[op.op])
     if (words[op.op]) return { label: Number.isFinite(from) ? `${words[op.op]} ${signed(op.value - from)} → ${op.value}` : label, at }
-    if (at.length === 1) return { label, at }
+    if (at.length === 1) return { label: op.by ? `${label} · ${op.by}` : label, at }
     return { label: op.op === 'point' ? `${label} +${at.length}` : t`${label}（${at.length} 次）`, at }
   })
 }

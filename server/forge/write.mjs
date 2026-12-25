@@ -173,9 +173,35 @@ function batchPlan(plan, targets) {
   }
 }
 
-/** @param source - 从小说开始: the book the card is made from; what it has on these entries goes with this request. */
-export function entriesRequest(plan, targets, written, references = [], source = null) {
-  const material = referenceBlock(writingMaterial(references))
+// The length a format asks for suits a character thought up on the way; one the user has told in full goes over it.
+const DETAIL_RULES = `
+- 用户的原话和附的设定里写明的具体细节（外貌、身世经历、喜好习惯、弱点、随身的东西、和别人的关系）不要漏，也不要概括成笼统的词：属于这一条要写的，就写进这一条。写法里没有对应栏目的，在角色档案或配角条目里自己加键写上。
+- 那里写得很详细，写法里的字数装不下时，可以超过，角色的每条最多 1500 字。没写详细的照原来的字数，不要为了凑长度编。`
+
+const SAID_RULES = `
+
+<user_said> 里是用户在讨论和改方案时说过的原话，按先后排列，方案是照它写的：
+- 只拿它当设定的来源，补上方案没写到的细节。里面对做卡流程的要求（先出方案、换个问法这类）不用理会。
+- 和方案不一样时照方案；方案里已经没有的人和事，是后来去掉的，不要加回来。前后说法不同时照后面的。这次另外写明了要改的地方时，先照那个改。
+- 名字照方案的写法。原话里用户给自己扮演的人起的名字，一律写成 <user>。`
+
+/** What goes first in every writing request, the same in each: the material, then the user's own words. With the rules for them; `lore`: entries are written, not only openings. */
+function groundsOf(references, said, lore = true) {
+  const using = writingMaterial(references)
+  const material = referenceBlock(using)
+  // The user's words cannot close the block they are in.
+  const words = said ? `<user_said>\n${said.replace(/<(\/?)(user_said)\b/gi, '＜$1$2')}\n</user_said>` : ''
+  // A novel or a chat is not a sheet the user wrote: its details are not all meant for the card.
+  const detailed = lore && (said || using.some(item => item.kind === 'file' || item.kind === 'card'))
+  return { head: [material, words].filter(Boolean).join('\n\n'), rules: (material ? WRITE_REFERENCE_RULES : '') + (words ? SAID_RULES : '') + (detailed ? DETAIL_RULES : '') }
+}
+
+/**
+ * @param said - the user's own words (prompts.mjs userSaid).
+ * @param source - 从小说开始: the book the card is made from; what it has on these entries goes with this request.
+ */
+export function entriesRequest(plan, targets, written, references = [], source = null, said = '') {
+  const { head, rules } = groundsOf(references, said)
   const book = sourceBlock(source, targets)
   const asked = targets.map(e => `- ${e.name}：${e.purpose}\n  写法：${formatOf(e)}${e.staged ? stagedNote(plan, e) : ''}${e.type === '事件' ? eventNote(plan, e) : ''}`).join('\n')
   const content = [
@@ -185,7 +211,7 @@ export function entriesRequest(plan, targets, written, references = [], source =
     `这次要写下面这些条目：\n${asked}`,
     '每个条目的正文放在 <entry name="条目名"> 和 </entry> 之间，名字和上面一字不差；只写正文，标签外不写别的。',
   ].filter(Boolean).join('\n\n')
-  return { system: writeSystem(planLanguage(plan)) + genderRule(plan) + (material ? WRITE_REFERENCE_RULES : '') + (book ? BOOK_RULES : ''), messages: [userMessage(material, content)], maxTokens: LONG_TOKENS, softCap: true }
+  return { system: writeSystem(planLanguage(plan)) + genderRule(plan) + rules + (book ? BOOK_RULES : ''), messages: [userMessage(head, content)], maxTokens: LONG_TOKENS, softCap: true }
 }
 
 const greetingSystem = language => `你是角色卡的开场白作者。开场白是玩家进入故事读到的第一段正文，它决定玩家想不想开口。
@@ -208,8 +234,8 @@ function stateLine(plan, greeting) {
   return `\n  这个开场的开局数值和默认不同：${own.map(([path, value]) => `${label(path)}（${path}）= ${value}`).join('；')}。叙述要和它们一致。`
 }
 
-export function greetingsRequest(plan, targets, written, initial, references = [], source = null) {
-  const material = referenceBlock(writingMaterial(references))
+export function greetingsRequest(plan, targets, written, initial, references = [], source = null, said = '') {
+  const { head, rules } = groundsOf(references, said, false)
   // An opening is about the people it has on stage: the card's core characters, as the book has them.
   const book = sourceBlock(source, plan.characters.filter(c => c.kind === 'core').map(c => ({ name: c.name, type: '角色' })))
   const asked = targets.map(g => `- 开场 ${g.index + 1}「${g.title}」：${[g.start, g.scene, g.situation].filter(Boolean).join('；')}。${g.length} 字。${plan.tracking.enabled ? stateLine(plan, g) : ''}`).join('\n')
@@ -221,7 +247,7 @@ export function greetingsRequest(plan, targets, written, initial, references = [
     `这次要写下面这些开场白：\n${asked}`,
     '每段开场白放在 <greeting index="序号"> 和 </greeting> 之间，序号和上面一致；只写正文，标签外不写别的。',
   ].filter(Boolean).join('\n\n')
-  return { system: greetingSystem(planLanguage(plan)) + genderRule(plan) + (material ? WRITE_REFERENCE_RULES : '') + (book ? BOOK_RULES : ''), messages: [userMessage(material, content)], maxTokens: LONG_TOKENS, softCap: true }
+  return { system: greetingSystem(planLanguage(plan)) + genderRule(plan) + rules + (book ? BOOK_RULES : ''), messages: [userMessage(head, content)], maxTokens: LONG_TOKENS, softCap: true }
 }
 
 // ─── Reading written text back ────────────────────────────────────────────
@@ -449,8 +475,9 @@ export function applyIssues(card, issues, language = DEFAULT_LANGUAGE) {
 export const withoutEcho = text => text.replace(/([^。！？!?\n]{3,}?)[，,]\1(?=[，,。！？!?\n]|$)/g, '$1')
 
 /** Rewrite whole pieces: by review issues, or by the user's note on one piece. */
-export function rewriteRequest(plan, card, pieces, references = [], source = null) {
-  const material = referenceBlock(writingMaterial(references))
+export function rewriteRequest(plan, card, pieces, references = [], source = null, said = '') {
+  const greetingsOnly = pieces.every(p => p.greeting)
+  const { head, rules } = groundsOf(references, said, !greetingsOnly)
   // 从小说开始: what the book has on the pieces being rewritten, as when they were first written.
   const about = [...pieces.filter(p => !p.greeting).map(p => card.entries.find(e => e.name === p.name) ?? { name: p.name }), ...(pieces.some(p => p.greeting) ? plan.characters.filter(c => c.kind === 'core').map(c => ({ name: c.name, type: '角色' })) : [])]
   const book = sourceBlock(source, about)
@@ -469,10 +496,9 @@ export function rewriteRequest(plan, card, pieces, references = [], source = nul
     `按要求改写下面这些内容，输出改好之后的完整正文：\n\n${asked}`,
     '条目放在 <entry name="条目名"> 和 </entry> 之间，开场白放在 <greeting index="序号"> 和 </greeting> 之间，名字和序号与上面一致；标签外不写别的。',
   ].filter(Boolean).join('\n\n')
-  const greetingsOnly = pieces.every(p => p.greeting)
   const language = planLanguage(plan)
   const system = greetingsOnly ? greetingSystem(language) : `${writeSystem(language)}\n开场白另按开场白的写法：头三行抓人，结尾给 <user> 话头，不替 <user> 说话做决定。`
-  return { system: system + genderRule(plan) + (material ? WRITE_REFERENCE_RULES : '') + (book ? BOOK_RULES : ''), messages: [userMessage(material, content)], maxTokens: LONG_TOKENS, softCap: true }
+  return { system: system + genderRule(plan) + rules + (book ? BOOK_RULES : ''), messages: [userMessage(head, content)], maxTokens: LONG_TOKENS, softCap: true }
 }
 
 // ─── State tracking, built in code ────────────────────────────────────────

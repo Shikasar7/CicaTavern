@@ -10,11 +10,13 @@
 // with everything kept. The 声明, and the 18+ one line by line, are ticked there as ever.
 // The server builds the 投稿 (server/workshop/publish.mjs): the file, the 投稿单 and the author key's signature.
 import { t } from '/i18n.js'
+import { guideMark } from '/manual-links.js'
 import { PART_TEXT, sizeText } from '/card-pack.js'
+import { leftWords } from '/workshop-downloads.js'
 import { captureLookPair } from '/look-capture.js'
 import { moreLines, ZONE_NAMES } from '/workshop.js'
 import { compareReleases } from '/shared/whatsnew.js'
-import { ABILITIES, REASONED, abilityWords, wordsOf } from '/shared/abilities.js'
+import { ABILITIES, REASONED, abilityWords, declaredBy, wordsOf } from '/shared/abilities.js'
 import { pluginNoteForAi } from '/shared/kit-links.js'
 import { cropImage, drawCrop } from '/crop.js'
 import { fitPicture, MAX_PREVIEWS, openPictures } from '/workshop-pictures.js'
@@ -314,6 +316,7 @@ export function initPublish({ api, el, toast, guard, openAccount, saveUrl, login
     const title = type === 'mod' ? t`做成 mod：${prep.label}` : t`发布到工坊：${prep.label}`
     const head = () => el('header', { class: 'ws-head' }, [
       el('h2', { class: 'ws-title', text: title, 'data-phone': title }),
+      guideMark('workshop'),
       el('nav', { class: 'ws-tabs' }, steps.map((step, i) => el('span', { class: `ws-step${i === state.step ? ' active' : ''}${i < state.step ? ' done' : ''}`, text: step.title() }))),
       el('div', { class: 'ws-tools' }, [el('button', { type: 'button', class: 'btn small ghost ws-close', text: '×', title: t`关闭`, 'aria-label': t`关闭`, onclick: close })]),
     ])
@@ -408,7 +411,7 @@ export function initPublish({ api, el, toast, guard, openAccount, saveUrl, login
       const words = abilityWords({ t })
       const note = api('/api/plugins').then(list => {
         const plugin = list.find(one => one.id === localId) ?? { name: state.info.name ?? '' }
-        return pluginNoteForAi({ t }, { ...plugin, uses: prep.scripts?.uses ?? plugin.uses ?? [] }, appVersion(), Object.fromEntries(ABILITIES.map(code => [code, wordsOf(code, words).words])))
+        return pluginNoteForAi({ t }, { ...plugin, uses: prep.scripts?.uses ?? declaredBy(plugin) }, appVersion(), Object.fromEntries(ABILITIES.map(code => [code, wordsOf(code, words).words])))
       })
       await copyText(note)
       toast(t`已复制：粘贴给你的编程助手`)
@@ -770,20 +773,57 @@ export function initPublish({ api, el, toast, guard, openAccount, saveUrl, login
           toast(t`已导出「${made.name}」（${sizeText(made.size)}）`)
         }),
       })
+      // How far the upload is, by the button: a bar, how much of it, how fast and how long still, or that the network is
+      // what it waits for (the user, 2026-12-23: eleven minutes of 正在上传… alone).
+      const uploading = el('div', { class: 'ws-uploading', hidden: true })
+      const uploadMeter = () => {
+        const fill = el('span')
+        const bar = el('div', { class: 'ws-task-bar', role: 'progressbar', 'aria-label': t`正在上传…`, 'aria-valuemin': '0', 'aria-valuemax': '100' }, [fill])
+        const line = el('p', { class: 'muted small' })
+        uploading.replaceChildren(bar, line)
+        // The looks of the last SPAN_MS: the speed is over all of them, one look alone jumps about.
+        const SPAN_MS = 12_000
+        let looks = []
+        return {
+          /** What the server says of it now, or null while nothing goes up → the share gone up, 0 to 99. */
+          look(progress) {
+            uploading.hidden = !progress?.total
+            if (!progress?.total) return null
+            const { sent, total, retrying } = progress
+            const at = Date.now()
+            looks = [...looks.filter(one => at - one.at <= SPAN_MS), { at, sent }]
+            const seconds = (at - looks[0].at) / 1000
+            const rate = seconds >= 2 ? Math.max(0, sent - looks[0].sent) / seconds : 0
+            const share = Math.min(99, Math.floor((sent / total) * 100))
+            fill.style.width = `${share}%`
+            bar.setAttribute('aria-valuenow', String(share))
+            line.textContent = [
+              `${sizeText(sent)} / ${sizeText(total)}`,
+              rate > 0 ? `${sizeText(rate)}/s` : null,
+              leftWords(total - sent, rate) || null,
+              retrying ? t`网络断了一下，正在重传` : rate === 0 && seconds >= 10 && sent < total ? t`网络没有动静，再等一会儿会自动重传` : null,
+            ].filter(Boolean).join(' · ')
+            return share
+          },
+        }
+      }
       const idle = () => (state.queued ? t`换成这一版提交` : t`提交审核`)
       // `replaceKey`: the player chose to give the account this device's new key (asked below, once).
       const send = async (button, replaceKey = false) => {
         button.disabled = true
         button.textContent = t`正在上传…`
+        const meter = uploadMeter()
         // While it goes: what the server is doing (a big 文件包 is checked for a minute or more once all of it is there).
         let going = true
         const watch = setInterval(() => {
           api('/api/workshop/publish/stage').then(now => {
-            if (going) button.textContent = now?.stage === 'checking' ? t`服务器正在核对文件…` : now?.stage === 'swapping' ? t`正在换掉旧的那份…` : t`正在上传…`
+            if (!going) return
+            const share = meter.look(now?.stage === 'uploading' ? now.progress : null)
+            button.textContent = now?.stage === 'checking' ? t`服务器正在核对文件…` : now?.stage === 'swapping' ? t`正在换掉旧的那份…` : share === null ? t`正在上传…` : t`正在上传 ${share}%`
           }).catch(() => {})
         }, 1000)
         try {
-          const done = await api('/api/workshop/publish/submit', { method: 'POST', body: { ...request(), ...(replaceKey ? { replaceKey: true } : {}) } }).finally(() => { going = false; clearInterval(watch) })
+          const done = await api('/api/workshop/publish/submit', { method: 'POST', body: { ...request(), ...(replaceKey ? { replaceKey: true } : {}) } }).finally(() => { going = false; clearInterval(watch); meter.look(null) })
           // Kept on the page: what it said of the last one (waiting, passed) is past, and 提交 stays done when drawn again.
           state.done = done
           state.queued = null
@@ -850,6 +890,7 @@ export function initPublish({ api, el, toast, guard, openAccount, saveUrl, login
           el('p', { class: 'ws-send-where', text: t`投到：${where}。审核通过后才会上架。` }),
           el('label', { class: 'ws-field' }, [el('span', { text: t`联系方式（只有审核的人看得到，审完就删）` }), contact]),
           el('div', { class: 'row ws-actions' }, [submit]),
+          uploading,
           prep.loggedIn && prep.handle ? null : el('div', { class: 'row' }, [
             el('p', { class: 'hint', text: t`登录并设好作者短名后才能直接提交。` }),
             el('button', { type: 'button', class: 'btn small', text: prep.loggedIn ? t`去设作者短名` : t`登录`, onclick: signInOr }),

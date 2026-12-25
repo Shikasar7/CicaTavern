@@ -1,5 +1,6 @@
 // 游戏规则 (角色卡菜单): how far this card's rules go. Each change is kept at once and counts from the card's next turn.
 import { t } from '/i18n.js'
+import { guideMark } from '/manual-links.js'
 import { canResonate } from '/shared/game/resonance.js'
 import { ATTRIBUTES, ATTRIBUTE_POINTS, AVERAGE, MAX_FIELDED, MIN_ATTRIBUTE, TALENT, TEACH, WORD_KEYS, effectOf, skillsNamed, startSheet, teachGuess } from '/shared/game/sheet.js'
 import { ADD_LASTING, ADD_RANGES, ADD_SIZES, EXECUTE_BELOW, FOE_ADD_IDS, FOE_ADD_ROOM, MAX_ADDS, MAX_ALL_ADDS, MAX_LEVELS, MAX_SET_COST, SKILLS, SKILL_ADDS, SKILL_ADD_IDS, TUNE_RANGES, addFits, cleanFoeAdds, levelsFit, skillKindOf, tuneDefaults, tuneFieldsOf } from '/shared/game/battle.js'
@@ -1331,7 +1332,7 @@ export async function openGameRules(card, deps) {
     el('form', { method: 'dialog', class: 'cp-form gr-form' }, [
       el('div', { class: 'gr-top' }, [
         el('button', { class: 'btn small primary dialog-x', value: 'close', text: t`完成` }),
-        el('h2', { text: t`「${card.name}」的游戏规则` }),
+        el('h2', {}, [t`「${card.name}」的游戏规则`, guideMark('battle')]),
         el('p', { class: 'hint', text: t`打开后，成败、物品和数值由程序计算，模型只按结果写故事。只对这张卡生效，随时可以关掉，已有的对话不受影响。` }),
         // 模拟经营: the card's other game, set in a window of its own (the card list's ⋯ had it beside 游戏规则).
         openSim ? el('div', { class: 'gr-sim' }, [

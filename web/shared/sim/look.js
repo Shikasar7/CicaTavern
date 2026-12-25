@@ -93,3 +93,10 @@ export function cleanLayout(saved) {
   const split = Number(saved?.split)
   return { way: saved?.way === 'beside' ? 'beside' : 'stack', split: Number.isFinite(split) && split > 0 ? Math.min(SPLIT.most, Math.max(SPLIT.least, Math.round(split))) : SPLIT.usual }
 }
+
+/** Which board to show: the player's choice while it is there, else the first offered (the card's before a plugin's); null for the app's own. */
+export function boardShown(offered, chosen, failed = new Set()) {
+  const there = offered.filter(one => !failed.has(one.id))
+  if (chosen === 'own') return null
+  return there.find(one => one.id === chosen) ?? there[0] ?? null
+}

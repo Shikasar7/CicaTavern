@@ -15,6 +15,8 @@
   <link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials">
   <!-- The body font, from this device (fonts/notoserifsc.css): its common characters before the first layout. -->
   <link rel="preload" href="/fonts/notoserifsc-1.woff2" as="font" type="font/woff2" crossorigin>
+  <!-- Fetch only: the recovery panel and the language table still precede evaluation. -->
+  <link rel="modulepreload" href="/app.js">
   <link rel="stylesheet" href="/fonts/notoserifsc.css">
   <link rel="stylesheet" href="/style.css">
   <link rel="stylesheet" href="/look.css">
@@ -183,7 +185,7 @@
         <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 3v10m0 0-4-4m4 4 4-4M4 16h12" /></svg>
         <span class="wide-label">导入角色卡、世界书或预设</span>
         <span class="short-label">导入</span>
-        <input type="file" id="import-input" accept=".png,.json,.zip,.cicapack,.cicamod,.charx,.txt,.md,.epub,image/png,application/json,application/zip,text/plain,application/epub+zip" multiple hidden>
+        <input type="file" id="import-input" accept=".png,.json,.zip,.cicapack,.cicamod,.cicaext,.charx,.txt,.md,.epub,image/png,application/json,application/zip,text/plain,application/epub+zip" multiple hidden>
       </label>
       <button class="import forge-open" id="forge-open" type="button" title="和创作向导聊一聊，把一个模糊的想法慢慢聊成一张完整的角色卡">
         <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 16c3.5-.6 6.3-2.4 8.4-5.4L16 5l-1-1-5.6 3.6C6.4 9.7 4.6 12.5 4 16Z" /><path d="M8.5 11.5 4 16" /></svg>
@@ -217,6 +219,7 @@
         <button class="foot-btn" id="open-presets">预设</button>
         <button class="foot-btn" id="open-usage">用量</button>
         <button class="foot-btn" id="open-settings">设置</button>
+        <button class="foot-btn" id="open-manual">指南</button>
         <button class="foot-btn theme" id="toggle-theme">主题</button>
       </footer>
     </aside>
@@ -241,6 +244,8 @@
             <select class="pill think-select" id="chat-thinking" title="这个对话的回复思考多少。默认跟随设置和供应商；选了别的只管这个对话，下一轮起生效" hidden></select>
             <button class="pill" id="compact-chat" title="把前面的剧情压缩成一份存档，之后在新的上下文里接着写" hidden>压缩<span class="wide-only">上下文</span><span class="ctx-use" id="context-meter" hidden></span></button>
           </div>
+          <!-- The plugins' panels (web/plugins.js), where the right column they stand in is a drawer. -->
+          <button class="pill plugin-panels-open" id="plugin-panels-open" aria-controls="right" aria-expanded="false" hidden></button>
           <button class="btn ghost icon topbar-full" id="topbar-full" title="全屏：收起顶栏，正文多占一些地方；点上面的小箭头再拉出来" aria-label="全屏" aria-pressed="false">
             <svg class="enter" viewBox="0 0 20 20" aria-hidden="true"><path d="M4 8V4h4M16 8V4h-4M4 12v4h4M16 12v4h-4" /></svg>
             <svg class="leave" viewBox="0 0 20 20" aria-hidden="true"><path d="M8 4v4H4M12 4v4h4M8 16v-4H4M12 16v-4h4" /></svg>
@@ -325,6 +330,7 @@
         </div>
         <div class="ce-refs" id="direct-files" hidden></div>
         <div class="ce-ref-text" id="direct-file-text" hidden></div>
+        <div class="picture-tray" id="picture-tray" role="group" aria-label="这条消息的图片" hidden></div>
         <div class="quick-area" id="quick-area" hidden>
           <div class="quick-area-body" id="quick-area-body"><div class="quick-area-inner" id="quick-area-inner">
             <div class="qr-bar" id="qr-bar" role="toolbar" aria-label="快捷回复" hidden></div>
@@ -336,6 +342,9 @@
           <button type="button" class="quick-btn" id="quick-open" title="快捷开关：预设里钉住的条目" aria-label="快捷开关" hidden>
             <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 6h7m4 0h1M4 14h1m4 0h7" /><circle cx="13" cy="6" r="2" /><circle cx="7" cy="14" r="2" /></svg>
           </button>
+          <button type="button" class="quick-btn search-btn" id="frame-menu" title="插件加的功能" aria-label="插件加的功能" aria-haspopup="menu" aria-expanded="false" hidden>
+            <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M8 4.6a1.9 1.9 0 0 1 3.8 0V6H15a1.2 1.2 0 0 1 1.2 1.2v2.6h-1.4a1.9 1.9 0 0 0 0 3.8h1.4v1.7a1.2 1.2 0 0 1-1.2 1.2H5a1.2 1.2 0 0 1-1.2-1.2V7.2A1.2 1.2 0 0 1 5 6h3z" /></svg>
+          </button>
           <button type="button" class="quick-btn search-btn" id="search-toggle" title="联网搜索" aria-label="联网搜索" aria-pressed="false" hidden>
             <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="7" /><path d="M3 10h14M10 3c2.4 2.3 2.4 11.7 0 14M10 3c-2.4 2.3-2.4 11.7 0 14" /></svg>
           </button>
@@ -345,6 +354,10 @@
           <button type="button" class="quick-btn search-btn" id="tools-open" title="文件工具" aria-label="文件工具" aria-pressed="false" hidden>
             <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 5.5h5l1.6 2H17v8H3z" /><path d="M6.5 11.5h7" /></svg>
           </button>
+          <button type="button" class="quick-btn search-btn" id="picture-add" title="发图片给模型看" aria-label="发图片" hidden>
+            <svg viewBox="0 0 20 20" aria-hidden="true"><rect x="3" y="4" width="14" height="12" rx="2" /><circle cx="7.3" cy="8.2" r="1.3" /><path d="m3.6 14.6 4-3.8 2.7 2.4 2.6-2.8 3.6 3.6" /></svg>
+          </button>
+          <input type="file" id="picture-file" accept="image/*" multiple hidden>
           <textarea id="input" rows="1" placeholder="写下你的行动、对白，或希望看到的发展" disabled></textarea>
           <button type="button" class="quick-btn mic-btn" id="dictate" title="语音输入：说话转成文字，填进输入框（不会自动发送）" aria-label="语音输入" aria-pressed="false" hidden>
             <svg class="mic-icon" viewBox="0 0 20 20" aria-hidden="true"><rect x="7.4" y="2.8" width="5.2" height="9.2" rx="2.6" /><path d="M4.6 9.6a5.4 5.4 0 0 0 10.8 0M10 15v2.4" /></svg>
@@ -360,6 +373,7 @@
         <div class="composer-row">
           <button type="button" class="btn ghost small" id="direct-attach" title="附文本文件给模型读：txt、md、json 这类文件，或者一张卡、一本世界书。Word 和 PDF 先另存成 txt" hidden>附文件</button>
           <input type="file" id="direct-file" multiple hidden>
+          <span class="plan-note" id="plan-note" hidden></span>
           <span class="muted small" id="composer-hint">Enter 发送，Shift+Enter 换行</span>
           <button type="button" class="btn ghost small guide-open" id="guide-open" title="剧情向导：在幕后聊这段故事、出方案引导剧情，说的话不进故事" aria-expanded="false" hidden>
             <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="7.2" /><path d="M12.9 7.1 11.2 11.2 7.1 12.9 8.8 8.8Z" /></svg>剧情向导
@@ -609,7 +623,7 @@
     <div class="preset-layout">
       <nav class="preset-nav">
         <div class="preset-nav-head">
-          <h2>预设</h2>
+          <h2 data-guide="writing">预设</h2>
           <button type="button" class="btn small ghost" data-workshop="preset" title="到工坊里找别人分享的预设">从工坊找</button>
           <label class="btn small" title="导入 SillyTavern 的 Chat Completion 预设 JSON">导入
             <input type="file" id="preset-import" accept=".json,application/json" multiple hidden>
@@ -631,7 +645,7 @@
     <div class="preset-layout">
       <nav class="preset-nav">
         <div class="preset-nav-head">
-          <h2>世界书</h2>
+          <h2 data-guide="books">世界书</h2>
           <span class="row-actions">
             <button type="button" class="btn small" id="book-new" title="新建一本空的世界书">新建</button>
             <button type="button" class="btn small" id="book-novel" title="把一部小说或一份很长的设定分段读完，抽成一本世界书">从小说抽取</button>
@@ -657,7 +671,7 @@
     <div class="preset-layout">
       <nav class="preset-nav">
         <div class="preset-nav-head">
-          <h2>正则</h2>
+          <h2 data-guide="books">正则</h2>
           <span class="row-actions">
             <button type="button" class="btn small" id="regex-new" title="新建一个正则集：挂到哪些角色卡上，就只对那几张卡生效">新建</button>
             <button type="button" class="btn small ghost" data-workshop="regex" title="到工坊里找别人分享的正则集">从工坊找</button>
@@ -682,7 +696,7 @@
     <div class="preset-layout">
       <nav class="preset-nav">
         <div class="preset-nav-head">
-          <h2 id="persona-title">你的角色</h2>
+          <h2 id="persona-title">你的角色</h2><span data-guide="writing"></span>
           <span class="row-actions">
             <button type="button" class="btn small" id="persona-library" title="应用自带的长版文风，加入列表后可以自己改" hidden>内置文风</button>
             <button type="button" class="btn small" id="persona-new">新建</button>
@@ -710,7 +724,7 @@
     <div class="preset-layout">
       <nav class="preset-nav">
         <div class="preset-nav-head">
-          <h2>模型供应商</h2>
+          <h2 data-guide="model">模型供应商</h2>
           <span class="row">
             <button class="btn small ghost needs-dsh" type="button" id="provider-import-dsh" title="从 DSH 桌面版的配置导入地址、接口类型和模型（密钥不导入）">从 DSH 导入</button>
             <button class="btn small" type="button" id="provider-add">添加</button>
@@ -847,6 +861,18 @@
       </div>
       <p class="muted small" id="memory-meta"></p>
       <p class="small" id="memory-status" hidden></p>
+      <div id="memory-condense-box" class="memory-condense" hidden>
+        <label>合并到大约 <input type="number" id="memory-condense-target" inputmode="numeric" step="1"> 条</label>
+        <button class="btn small primary" type="button" id="memory-condense-go">开始合并</button>
+        <button class="btn small ghost" type="button" id="memory-condense-close">取消</button>
+        <p class="muted small" id="memory-condense-note"></p>
+      </div>
+      <div id="memory-pick-box" class="memory-condense" hidden>
+        <span id="memory-picked" class="memory-picked" role="status"></span>
+        <button class="btn small ghost" type="button" id="memory-pick-all"></button>
+        <button class="btn small danger" type="button" id="memory-pick-delete">删除所选</button>
+        <button class="btn small ghost" type="button" id="memory-pick-close">退出多选</button>
+      </div>
       <div id="memory-list" class="memory-list"></div>
       <div class="row end">
         <button class="btn ghost" type="button" id="memory-export" title="存成 SillyTavern 世界书（JSON），可以导入别的对话或 SillyTavern">导出成世界书</button>
@@ -854,6 +880,7 @@
           <select id="memory-model" aria-label="整理记忆簿用的模型" title="「现在整理」和边玩边整理用哪个模型：和「设置 → 长期记忆」里的是同一个"></select>
         </label>
         <button class="btn ghost" type="button" id="memory-tidy" title="现在就把上次记下之后的新剧情整理进记忆簿（一次模型调用）">现在整理</button>
+        <button class="btn ghost" type="button" id="memory-condense" title="把相关的、过时的旧条目合并起来，条目变少：可以填合并后留多少条">合并条目</button>
         <button class="btn primary" type="button" id="memory-add">新增条目</button>
         <button class="btn" value="cancel">关闭</button>
       </div>
@@ -1014,7 +1041,8 @@
     async function brokenModule() {
       const scripts = performance.getEntriesByType('resource').filter(entry => {
         const url = new URL(entry.name)
-        return url.origin === location.origin && /\.m?js$/.test(url.pathname) && entry.initiatorType === 'script'
+        return url.origin === location.origin && /\.m?js$/.test(url.pathname) &&
+          (entry.initiatorType === 'script' || (entry.initiatorType === 'link' && url.pathname === '/app.js'))
       })
       const bad = scripts.find(entry => entry.responseStatus >= 400)
       if (bad) return new URL(bad.name).pathname + ' · HTTP ' + bad.responseStatus

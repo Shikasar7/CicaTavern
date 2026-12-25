@@ -36,14 +36,24 @@ test('bundle selection keeps incremental files, requires approved sites and fall
   }
   assert.throws(()=>transferOptions({transfer:{...options,bundles:[unit,unit]}},manifestUrl))
   const hits=[]
-  const cache=createAssetCache(dir,async f=>{
-    if(!f.format)return Buffer.from(JSON.stringify(doc))
+  const seen=[]
+  const cache=createAssetCache(dir,async (f,session)=>{
+    if(!f.format) {
+      seen.push(cache.progress(card.id).phase)
+      session.step?.({phase:'reading',received:7})
+      seen.push(cache.progress(card.id).received)
+      return Buffer.from(JSON.stringify(doc))
+    }
     hits.push(f.url)
     if(f.format==='bin')return Buffer.alloc(blob.length)
     return media.find(b=>hash(b)===f.sha256)
   })
   const check=await cache.status(card,manifestUrl)
   assert.deepEqual(check.hosts,['primary.example','mirror.example'])
+  // The page can say what a check is doing, and how many downloads it really comes to.
+  assert.deepEqual(seen,['connecting',7])
+  assert.deepEqual(cache.progress(card.id),{})
+  assert.deepEqual([check.count,check.missing,check.requests],[2,2,1])
   doc.transfer.mirrors=[]
   await assert.rejects(cache.update(card,check.revision),{status:409})
   assert.equal(hits.length,0)

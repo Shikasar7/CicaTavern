@@ -21,7 +21,7 @@ import { existsSync } from 'node:fs'
 import path from 'node:path'
 import { parseCardFile } from '../server/cards.mjs'
 import { estimateTokens } from '../server/context.mjs'
-import { cleanPluginFile, newestVersion, pluginNeedsApp, scanPlugin, pluginCapacity, needsPluginMemory } from '../server/plugins.mjs'
+import { cleanPluginFile, abilityPlan, newestVersion, pluginCapacity, needsPluginMemory } from '../server/plugins.mjs'
 import { scanCard, scanPromptCode } from '../server/workshop/scan.mjs'
 import { cardFileOfPack, packCodeRaw } from '../server/workshop/publish.mjs'
 import { modAsCard, modOfZip, modSummary } from '../server/workshop/mods.mjs'
@@ -105,7 +105,7 @@ export function readPluginFile(bytes) {
 
 export function surveyPlugin(bytes) {
   const plugin = readPluginFile(bytes)
-  const scanned = scanPlugin(plugin)
+  const { scripts: scanned, needsApp } = abilityPlan(plugin)
   return {
     contains: {},
     tokens: { constant: 0, total: 0 },
@@ -116,7 +116,7 @@ export function surveyPlugin(bytes) {
     },
     scripts: scanned ? { ...scanned, why: {}, read: false } : null,
     // The oldest app it works in: its file's requires.app and what its abilities need (plans/55 第二节).
-    app: pluginNeedsApp(plugin, scanned?.uses ?? []).app,
+    app: needsApp.app,
   }
 }
 

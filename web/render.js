@@ -2,12 +2,13 @@
 // (status bars, beautified update blocks) in sandboxed iframes. The frames get
 // `allow-scripts` but never `allow-same-origin`, so card code runs in an
 // opaque origin: it cannot read this page, its storage, or call the local API.
-import { applyScripts, HTML_LIKE, PLACEMENT } from './shared/regex.js'
+import { applyScripts, fencedBlocks, fenceSource, HTML_LIKE, PLACEMENT } from './shared/regex.js'
 import { replaceVariableMacros, UPDATE_BLOCK } from './shared/vars.js'
 import { risuBlocks } from './shared/risu.js'
 import { CHOICES_BLOCK, REASONING, SELF_CHECK_BLOCK, TIME_BOX_BLOCK } from './shared/basic.js'
-import { frameKeys, frameShim, libraryTags, replaceViewportHeight } from './compat.js'
+import { frameKeys, frameLoaded, frameMade, frameShim, libraryTags, replaceViewportHeight } from './compat.js'
 import { mayUseIndexedDb } from './frame-idb.js'
+import { readTheme, themeSheet } from './frame-theme.js'
 
 const PLACEHOLDER = /<StatusPlaceHolderImpl\s*\/>/i
 // Written here, not imported from shared/plot.js: this file loads with the page, and a new file is only served once the
@@ -28,9 +29,6 @@ const HIDDEN = [
 ]
 // Reasoning tags (<thinking>, <思考>…) are not among them: app.js folds those (思考中… while one is still open).
 const OPEN_HIDDEN = /<(state|update(?:variable)?|time_box|choices)>(?![\s\S]*<\/\1>)[\s\S]*$/i
-// Closed by as many backticks as it opened with, as Markdown does: a page in ```` may well hold a ``` of its own (a JS
-// string), which would otherwise cut it short.
-const FENCE = /(`{3,})([\w-]*)[^\n]*\n?([\s\S]*?)\1(?!`)/g
 // A chunk with any of these is shown in a frame of its own, styles kept (regex.js's trial shows it the same way). The
 // list lives in shared/regex.js, where the workshop's scan reads it too.
 export { HTML_LIKE }
@@ -47,7 +45,7 @@ export function nameMacros(text, names) {
 // So may the model's thinking (「结尾输出 <choices>…」): taken for a choices block, the mention would hide the story up to
 // the real </choices>, and the thinking's closing tag with it (the story then folded away under 思考中…).
 // REASONING first: its back references count its own groups from the start.
-const GUARDED = new RegExp(`${REASONING.source}|(?<fence>\`{3,})[\\s\\S]*?\\k<fence>(?!\`)|<script\\b[\\s\\S]*?<\\/script>`, 'gi')
+const GUARDED = new RegExp(`${REASONING.source}|${fenceSource()}|<script\\b[\\s\\S]*?<\\/script>`, 'gi')
 
 /** A fenced block of nothing but the story's bookkeeping (a model that fenced its update block): no page's, so it goes. */
 function onlyHidden(fence) {
@@ -327,10 +325,9 @@ export function segments(text) {
   // Text not yet split: a code block inside a block still open (a card's <details> folding its update block) stays
   // inside it, as the folded block's code, the way SillyTavern's Markdown shows it.
   let pending = ''
-  for (const match of text.matchAll(FENCE)) {
-    const before = text.slice(last, match.index)
-    const [, , lang, body] = match
-    last = match.index + match[0].length
+  for (const { index, end, lang, body } of fencedBlocks(text)) {
+    const before = text.slice(last, index)
+    last = end
     const html = HTML_LIKE.test(body) || /^html?$/i.test(lang)
     if (!html && openBlocks(pending + before) > 0) {
       pending += `${before}<pre><code>${escaped(body.replace(/\n$/, ''))}</code></pre>`
@@ -376,41 +373,11 @@ const heights = new Map() // content → last measured height, so re-renders do 
 // readable without the frame being made anew. A frame with scripts runs a listener for it (frameDocument's hello);
 // one with them off is this page's origin and is changed from here.
 const inkRule = color => `html,body{color:${color}}`
-// Only a panel/settings document opting in to --cica-* gets this palette. Resolve the custom
-// properties through the browser's color parser, never copy CSS source, images, or theme settings.
-const paletteNames = ['surface', 'raised', 'pane', 'line', 'line-soft', 'ink', 'muted', 'accent', 'accent-ink', 'accent-soft', 'lamp', 'ok', 'warn', 'bad']
-let lastPalette
-function pluginPalette() {
-  const root = document.documentElement
-  const style = getComputedStyle(root)
-  // The root's style also changes on every viewport adjustment. Only resolve colors again if
-  // one of the inputs changed; the private source values never leave the host.
-  const key = JSON.stringify([style.colorScheme, style.color, ...paletteNames.map(name => style.getPropertyValue('--' + name))])
-  if (key === lastPalette?.key) return lastPalette.colors
-  const host = document.createElement('div')
-  host.hidden = true
-  const probes = paletteNames.map(name => {
-    const probe = document.createElement('span')
-    probe.style.cssText = `all:initial;color:var(--${name})`
-    host.append(probe)
-    return probe
-  })
-  root.append(host)
-  try {
-    const colors = {}
-    for (const [i, name] of paletteNames.entries()) {
-      const color = getComputedStyle(probes[i]).color
-      // Known numeric CSSOM serializations, including color-mix() resolved to a plain sRGB value.
-      if (/^(?:rgba?\(|color\((?:srgb|srgb-linear|display-p3) |okl(?:ab|ch)\(|l(?:ab|ch)\()[0-9.+eE,%/ -]+\)$/.test(color)) colors[name] = color
-    }
-    lastPalette = { key, colors }
-    return colors
-  } finally {
-    host.remove()
-  }
-}
-
-let paletteGiven
+// And the app's theme (frame-theme.js): the --cica-* variables in a <style data-at-theme>, and CicaTavern.ui.theme()
+// for a frame with scripts. Given and given again as the ink is.
+let themeGiven = null
+let themeNow = null
+const pageTheme = () => (themeNow = themeNow || readTheme())
 let inkGiven = ''
 let inkCheck = 0
 // The colour as last read, '' once anything that may change it changed: read for every frame made, straight after the
@@ -420,36 +387,39 @@ const pageInk = () => (inkNow = inkNow || getComputedStyle(document.documentElem
 function retellInk() {
   inkCheck = 0
   inkNow = ''
+  themeNow = null
   const color = pageInk()
-  // A custom palette can change its accent without changing the text color.
-  const panels = document.querySelectorAll('iframe[data-plugin-palette]:not([data-away])')
-  if (panels.length) {
-    const colors = pluginPalette()
-    if (colors !== paletteGiven) {
-      paletteGiven = colors
-      for (const frame of panels) frame.contentWindow?.postMessage({ agentTavernPalette: colors }, '*')
-    }
-  }
-  if (color === inkGiven) return
+  const theme = pageTheme()
+  if (color === inkGiven && theme === themeGiven) return
   inkGiven = color
-  for (const frame of document.querySelectorAll('iframe.card-frame')) {
-    if (frame.dataset.pluginPalette !== undefined) continue
-    if (frame.dataset.scriptsOff === undefined) {
-      frame.contentWindow?.postMessage({ agentTavernInk: color }, '*')
-      continue
-    }
-    try {
-      const tag = frame.contentDocument?.querySelector('style[data-at-ink]')
-      if (tag) tag.textContent = inkRule(color)
-    } catch { /* not there yet */ }
+  themeGiven = theme
+  for (const frame of document.querySelectorAll('iframe.card-frame')) retellTheme(frame)
+}
+function retellTheme(frame) {
+  const color = pageInk()
+  const theme = pageTheme()
+  if ('away' in frame.dataset) return
+  if (frame.dataset.scriptsOff === undefined) {
+    frame.contentWindow?.postMessage({ agentTavernInk: color, agentTavernTheme: theme }, '*')
+    return
   }
+  try {
+    const page = frame.contentDocument
+    const put = (mark, css) => {
+      const tag = page?.querySelector(`style[${mark}]`)
+      if (tag) tag.textContent = css
+    }
+    put('data-at-ink', inkRule(color))
+    put('data-at-theme', themeSheet(theme))
+  } catch { /* not there yet */ }
 }
 if (typeof document !== 'undefined' && typeof MutationObserver !== 'undefined') {
   const later = () => {
     inkNow = ''
+    themeNow = null
     if (!inkCheck) inkCheck = requestAnimationFrame(retellInk)
   }
-  new MutationObserver(later).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme', 'data-look-tone', 'data-style', 'data-t', 'class', 'style'] })
+  new MutationObserver(later).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme', 'data-look-tone', 'data-style', 'data-t', 'class', 'style', 'lang'] })
   // Palettes are <style>s of the page's own (theme.js styleTag).
   if (document.head) new MutationObserver(later).observe(document.head, { childList: true, subtree: true, characterData: true })
   matchMedia?.('(prefers-color-scheme: dark)').addEventListener?.('change', later)
@@ -842,8 +812,9 @@ function frameDocument(body, id, context, key = '') {
     // Nothing of the card's in the page itself: htmlFrame moves its nodes in once it has loaded (fillInert).
     body = ''
   }
-  if (context?.pluginPalette === true) context = { ...context, pluginPalette: pluginPalette() }
-  const color = context?.pluginPalette ? 'var(--cica-ink, #222)' : pageInk()
+  const color = pageInk()
+  const theme = pageTheme()
+  if (context) context = { ...context, theme }
   // Tavern Helper's frame name: TH-message--<floor>--<n>.
   // 卡片界面代码 (@frame-ui in the card's world book): loaded by address into a message frame of that card whose HTML
   // names it, after the libraries it uses and before the frame's own scripts. The browser keeps one copy for them all.
@@ -876,7 +847,7 @@ function frameDocument(body, id, context, key = '') {
   // status bars do) is still its own page: the frame loads again with no new hello, so close says hello for it (and the
   // goodbye, which open erased, is listened for again). A page it goes on to has none of this: still emptied.
   const hello = scriptsOff ? '' : `<script${scriptsOff ? ` nonce="${nonce}"` : ''}>(()=>{const p=parent,d=document,c=d.close,say=m=>p.postMessage(Object.assign({agentTavernFrame:${JSON.stringify(id)},agentTavernKey:${JSON.stringify(key)}},m),'*'),bye=()=>say({bye:1});say({hello:1});addEventListener('pagehide',bye,true);d.close=function(){const r=c.apply(this,arguments);say({hello:1});addEventListener('pagehide',bye,true);return r};addEventListener('message',e=>{const k=e.source===p&&e.data&&e.data.agentTavernInk;if(typeof k==='string'&&/^[#\\w(),.%\\s/-]{1,80}$/.test(k)){const s=d.querySelector('style[data-at-ink]');if(s)s.textContent='html,body{color:'+k+'}'}})})()<\/script>`
-  const head = `${guard}${hello}<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><base target="_blank"><style>html,body{margin:0;padding:0;background:transparent;font:14px/1.6 system-ui,"Microsoft YaHei",sans-serif;overflow:hidden}</style><style data-at-ink>${inkRule(color)}</style>${compat}`
+  const head = `${guard}${hello}<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><base target="_blank"><style>html,body{margin:0;padding:0;background:transparent;font:14px/1.6 system-ui,"Microsoft YaHei",sans-serif;overflow:hidden}</style>${context?.fullPage ? '<style>html{height:100%;overflow:auto}body{min-height:100%;overflow:visible}</style>' : ''}<style data-at-ink>${inkRule(color)}</style><style data-at-theme>${themeSheet(theme)}</style>${compat}`
   // A full document only when it opens with <html> (after a doctype or comments): one written inside a script's
   // string (a card's export that opens a window) is not where the stand-in goes.
   const opening = FULL_DOCUMENT.exec(body)
@@ -938,15 +909,14 @@ export function htmlFrame(body, context = null) {
   // <meta refresh>, a link that loads in it) has the same window but not the key: the bridge does not answer it.
   const key = randomKey()
   frameKeys.set(frame, key)
+  frameMade(frame)
   // Scripts off: nothing in it listens, so it is told nothing and asks for nothing (compat.js frameListens).
   if (off) frame.dataset.scriptsOff = ''
-  if (!off && context?.pluginPalette === true) {
-    frame.dataset.pluginPalette = ''
-    // A theme switch while the frame is loading can precede its message listener.
-    frame.addEventListener('load', () => {
-      if (!('away' in frame.dataset)) frame.contentWindow?.postMessage({ agentTavernPalette: pluginPalette() }, '*')
-    }, { once: true })
-  }
+  // A theme switched while the frame was loading came before anything in it listened.
+  const madeWith = { color: pageInk(), theme: pageTheme() }
+  frame.addEventListener('load', () => {
+    if (madeWith.color !== pageInk() || madeWith.theme !== pageTheme()) retellTheme(frame)
+  }, { once: true })
   frame.srcdoc = frameDocument(body, id, context, key)
   if (off) {
     inertSources.set(frame, body)
@@ -1249,7 +1219,10 @@ export function listenForFrameHeights(blocked = null) {
       return
     }
     // Loaded: the frames told of changes (compat.js broadcast*) are the ones that can hear.
-    frame.dataset.loaded = ''
+    if (!('loaded' in frame.dataset)) {
+      frame.dataset.loaded = ''
+      frameLoaded(frame)
+    }
     if (typeof event.data.text === 'string') return textAsked.get(id)?.(event.data.text)
     if (typeof event.data.blocked === 'string') return onBlocked?.({ card: frame.dataset.card, blocked: event.data.blocked, directive: String(event.data.directive ?? '') })
     const height = Math.min(Math.max(Number(event.data.height) || 0, 20), FRAME_MAX)

@@ -84,6 +84,38 @@ test('pathTo follows parents, even off the selected branch or past a fold, and s
   assert.deepEqual(pathTo(chat, 'a5000').map(n => n.id), ['a4999', 'u5000', 'a5000'])
 })
 
+test('many summaries share the view index, including deleted, folded and unselected replies', () => {
+  const chat = longChat(180, { cutAt: 10 })
+  const { nodes } = chat
+  for (let i = 5; i <= 180; i += 5) {
+    nodes['a' + i].compaction = { summary: 'selected ' + i, at: nodes['a' + i].createdAt }
+    nodes['b' + i].compaction = { summary: 'off path ' + i }
+  }
+  // A continuation folded *before* the archive is not a later write.
+  nodes.a170.compaction.at = nodes.u171.createdAt
+  nodes.a170.deleted = true
+  nodes.a165.compaction.at = nodes.u166.createdAt
+  nodes.extra = { ...nodes.u166, id: 'extra', createdAt: nodes.a166.createdAt, deleted: true }
+  nodes.a165.sel = 'u166'
+  let scans = 0
+  chat.nodes = new Proxy(nodes, { ownKeys(target) { scans++; return Reflect.ownKeys(target) } })
+  const view = chatView(chat)
+  const summaries = view.path.filter(node => node.compaction)
+  assert.equal(summaries.length, 34)
+  assert.equal(summaries.at(-1).id, 'a169')
+  assert.equal(summaries.at(-1).compaction.summary, 'selected 170')
+  assert.equal(summaries.at(-1).compaction.continued, false)
+  assert.equal(summaries.at(-2).compaction.continued, true, 'even a deleted child off the selected branch counts')
+  assert.deepEqual(summaries.filter(n => n.compaction.editable).map(n => n.id), ['a169'])
+  assert.ok(scans < 5, 'whole-tree scans should not scale with the number of compactions: ' + scans)
+  // A new view cannot reuse a pre-edit answer.
+  delete nodes.a170.compaction
+  nodes.u166.createdAt = undefined
+  const updated = chatView(chat).path.find(node => node.id === 'a165').compaction
+  assert.equal(updated.editable, true)
+  assert.equal(updated.continued, true)
+})
+
 test('a chat of 600 rounds is viewed in well under the time the walk node by node took', () => {
   const chat = longChat(600)
   const view = chatView(chat)

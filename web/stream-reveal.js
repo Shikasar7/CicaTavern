@@ -22,6 +22,17 @@ const FINISH_CAP_MS = 1000
 // At the end the finished reply is drawn once the last characters are this far into their animation (the rest of
 // it is too faint a change to wait for).
 const SETTLE_MS = 250
+// At 160 ms the default fade is already ~80% opaque. After a confirmed
+// save, the same prose can finish fading while the reader types again.
+const FADE_READABLE_MS = 160
+
+// Capture only these short-lived pieces, not the job, its chat or a selector
+// that might target the next render of a regenerated reply.
+function unwrapLater(pieces, ms) {
+  setTimeout(() => {
+    for (const piece of pieces) piece.replaceWith(...piece.childNodes)
+  }, ms)
+}
 // A device that cannot keep up (frames slower than SLOW_FRAME_MS for SLOW_FOR_MS) keeps the pace and drops the
 // animation for the rest of the reply: smooth before pretty.
 const SLOW_FRAME_MS = 34
@@ -77,7 +88,7 @@ export function createReveal({ target, html, source, scroller, following, mode, 
   }
 
   /** The characters shown since `marks` began, in `nodes` (the first starting at offset `base`), wrapped. */
-  function wrap(nodes, base) {
+  function wrap(nodes, base, carried = null) {
     if (!marks.length || !animationMs) return
     const now = performance.now()
     const from = marks[0].from
@@ -107,6 +118,7 @@ export function createReveal({ target, html, source, scroller, following, mode, 
           if (end <= at) continue
           const piece = document.createElement('span')
           piece.className = 'rv'
+          if (carried) carried.push(piece)
           piece.style.animationDelay = `${Math.round(marks[k].at - now)}ms`
           piece.textContent = value.slice(at, Math.min(end, value.length))
           parts.append(piece)
@@ -115,6 +127,19 @@ export function createReveal({ target, html, source, scroller, following, mode, 
         text.replaceWith(parts)
       }
     }
+  }
+
+  // Never copy streaming markup. Apply only the original animation times
+  // to an independently rendered, identical story in the accepted view.
+  function carryFadeTo(body) {
+    const story = body?.querySelector(':scope > .story:only-child')
+    if (!story || story.innerHTML !== drawnHtml) return
+    const now = performance.now()
+    marks = marks.filter(mark => now - mark.at < animationMs)
+    if (!marks.length) return
+    const carried = []
+    wrap([story], 0, carried)
+    unwrapLater(carried, animationMs)
   }
 
   /** The 打字机 caret, after the last character shown. */
@@ -259,7 +284,11 @@ export function createReveal({ target, html, source, scroller, following, mode, 
     const animating = youngest < animationMs
     // 写完再显示 has nothing more to draw until the reply ends (finish wakes it).
     const allShown = (mode === 'whole' && !pacer.ended && drawnShown === 0) || (pacer.shown >= pacer.source.length && pacer.shown === drawnShown)
-    if (finishing && allShown && pacer.ended && (youngest >= Math.min(animationMs, SETTLE_MS) || !element)) return finishing.resolve()
+    if (finishing && allShown && pacer.ended) {
+      if (!element || youngest >= Math.min(animationMs, SETTLE_MS)) return finishing.resolve()
+      if (finishing.carryFade && youngest >= FADE_READABLE_MS &&
+          !element.querySelector(':not(p):not(br):not(strong):not(em):not(.q):not(.rv)')) return finishing.resolve(carryFadeTo)
+    }
     if (!allShown || moving || animating || finishing) frame = requestAnimationFrame(tick)
     else {
       last = 0
@@ -290,12 +319,20 @@ export function createReveal({ target, html, source, scroller, following, mode, 
       drawnShown = -1
       wake()
     },
+    // Overlap the final characters with the save. In "whole" mode nothing
+    // should appear until the server confirms the reply. This is deliberately
+    // not finish(): the stream can still fail or be closed in the meantime.
+    written() {
+      if (mode === 'whole') return
+      pacer.end()
+      wake()
+    },
     /** Something else in the reply grew (its thinking): keep its end in sight. */
     nudge: wake,
     /** What is on the page so far, for drawing the reply again (switching back to this chat). */
     text: () => pacer.source.slice(0, pacer.shown),
     /** It is all there: show the rest (quickly) and settle. Resolves when done, or after a cap. */
-    finish() {
+    finish({ carryFade = false } = {}) {
       pacer.end()
       if (finishing) return finishing.promise
       let resolve
@@ -303,12 +340,13 @@ export function createReveal({ target, html, source, scroller, following, mode, 
       const timer = setTimeout(() => finishing && finishing.resolve(), FINISH_CAP_MS)
       finishing = {
         promise,
-        resolve() {
+        carryFade: carryFade && mode === 'fade',
+        resolve(resume) {
           clearTimeout(timer)
           stopped = true
           cancelAnimationFrame(frame)
           frame = 0
-          resolve()
+          resolve(resume)
         },
       }
       if (document.hidden) finishing.resolve()

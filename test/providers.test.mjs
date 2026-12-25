@@ -462,7 +462,7 @@ test('compaction and rollbacks: compacted with turns folded behind it, they come
 
 test('a provider\'s model list says how long each context is where it can', async t => {
   const { provider } = await setup(t, 'openai-completions')
-  assert.deepEqual(await listRemoteModelDetails(provider), { models: ['m-a', 'm-b'], contexts: { 'm-a': 64_000 } })
+  assert.deepEqual(await listRemoteModelDetails(provider), { models: ['m-a', 'm-b'], contexts: { 'm-a': 64_000 }, pictures: {} })
 })
 
 test('the start of a message that later requests repeat gets a breakpoint of its own, on Anthropic alone', async t => {

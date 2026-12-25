@@ -2,10 +2,10 @@
 title: 状态栏有几种、各怎么做
 summary: 应用照变量画的状态栏、卡自己的卡片界面、插件右栏面板各怎么做，怎么选，外观和配色，检查怎么报
 since: 3.0.0
-checked: 3.2.1
+checked: 4.0.0
 help: [mvu-status-bar, mvu-status-panel, card-edit-status-bar, status-bar-tryout, status-bar-skin, status-bar-look-library, status-bar-skin-pictures, status-bar-layout, status-bar-phone, status-bar-effect, status-bar-art, forge-status-bar, forge-status-skin, card-ui-frames, card-check-bricks, plugins-make, status-map-edit]
 sources: [web/shared/status.js, web/shared/status-map.js, web/app.js, web/render.js, web/card-art.js, server/forge/status.mjs, server/forge/check.mjs, server/forge/check-apply.mjs, server/cards.mjs, server/looks.mjs]
-fingerprint: 6bf617ca9991
+fingerprint: 7302ac6f376e
 ---
 
 # 状态栏有几种、各怎么做
@@ -26,11 +26,11 @@ fingerprint: 6bf617ca9991
 
 | | 应用画的状态栏 | 卡片界面 | 插件右栏面板 |
 | --- | --- | --- | --- |
-| 在哪 | 最新一条回复下面；右栏「状态」也能看 | 回复里，正则放在哪就在哪，可以每条都有 | 右栏「状态」下面，一个插件一块 |
+| 在哪 | 最新一条回复下面；右栏「状态」也能看 | 回复里，正则放在哪就在哪，可以每条都有 | 右栏「状态」下面，一个插件一块；手机上从顶栏的插件按钮拉出来（4.0.0 起） |
 | 跟着谁 | 这张卡 | 这张卡 | 装了插件的所有对话 |
 | 要写代码吗 | 不用 | HTML，多半还有 JavaScript | HTML 和 JavaScript |
 | 存在哪 | `data.extensions.cicatavern.status_bar` | 卡的正则（`data.extensions.regex_scripts`）和世界书里的 `@frame-ui` 条目 | 插件文件的 `pages.panel` |
-| 样子 | 应用的，换主题、配色、定制外观 | 完全自己定 | 完全自己定 |
+| 样子 | 应用的，换主题、配色、定制外观 | 完全自己定；想跟着应用的主题走，用 `--cica-*` 变量（4.0.0 起） | 同左 |
 | 按钮、交互 | 收起、分页、小手机 | 随便做 | 随便做 |
 | 检查 | 对不上变量会报 | 不查和变量对不对得上 | 不查 |
 | 到 SillyTavern | 带一份正则过去（要酒馆助手和 MVU） | 要酒馆助手，`CicaTavern` 对象没有 | 没有 |
@@ -40,6 +40,8 @@ fingerprint: 6bf617ca9991
 - 只显示数值：应用画的。
 - 地图、战斗、人物页、开局页这类要交互、要独特样子的：卡片界面。可以和应用画的状态栏一起用：数值交给应用画，界面只做它特有的部分。
 - 和哪张卡都没关系的工具（计数、记录、全局设置）：插件面板，见 [../tutorial/05-插件.md](../tutorial/05-插件.md)。
+- 只想在某条消息下面挂一个短标签或一句说明：卡的界面和插件都能用 `CicaTavern.ui.message.set`，由应用来画（4.0.0 起），见 [../api/cicatavern.md](../api/cicatavern.md)。
+- 模拟经营的盘面不是状态栏。要自己画整块盘面，用经营规则里的 `board.replace` 或插件的 `pages.simBoard`（4.0.0 起），见 [../tutorial/04a-模拟经营.md](../tutorial/04a-模拟经营.md)。
 
 ## 应用画的状态栏
 
@@ -89,7 +91,7 @@ fingerprint: 6bf617ca9991
 | `layout` | 版式：`card`（卡片式）、`rail`（侧栏式）、`scroll`（卷轴式）；不写是简洁的 |
 | `phone` | `true`：列表、表格、长文、数值表、地图、克制图、形态链和第二页起的各页，收成下面一排「小手机」图标 |
 | `effect` | 动效：`rain`、`snow`、`petals`、`embers`、`fireflies`、`stars`、`dust` |
-| `portrait`、`scene` | `true`：顶上放立绘、当前地点的场景图（图是应用里这张卡已有的；角色名册里另有「江离·男」这样的一套、变量说这个人是男的时，立绘和头像用那一套，名字和表情变量照旧是「江离」的） |
+| `portrait`、`scene` | `true`：顶上放立绘、当前地点的场景图（图是应用里这张卡已有的；角色名册里另有「江离·男」这样的一套、变量说这个人是男的时，立绘和头像用那一套，名字和表情变量照旧是「江离」的）。立绘跟着状态栏里「心情」「表情」这类项的值换表情；4.0.0 起，值里的词和玩家给这个人自己加的表情或动作同名时，用那一张。这里总是平时那套衣服，不跟着换装走 |
 | `map` | 有 `show: "map"` 的项时才留：`{ "places": [{ "name", "short", "zone", "x", "y", "locked", "aliases" }], "here": "记玩家在哪的变量路径", "scene": "画在哪张场景图上" }`，最多 40 个地点，`x`、`y` 是 0 到 100。地点在应用里用「编辑地图…」摆最省事（`#status-map-edit`）。`locked: true` 的地点在「编辑地图」里不会被挪动；`aliases` 是地点改名前的名字（最多 4 个），变量里还写着旧名字时照样认得；`scene` 是这张卡一张场景图的 id，写 `"none"` 是不用图 |
 
 最多 200 项。所有项都是 `hidden` 时，这份布局不算数，当没有状态栏。
@@ -163,12 +165,13 @@ fingerprint: 6bf617ca9991
 - **占位符式**（MVU 卡在 SillyTavern 里常见的写法）：正则查找 `<StatusPlaceHolderImpl/>`，换成一段读变量的界面。应用在最新一条回复末尾放占位符，**同时不画自己的状态栏**。界面里读数值：`getVariables({ type: 'message', message_id: 'latest' })`，数值在最上层，也在 `stat_data` 下面。要读界面所在那一楼的值，`message_id` 写 `getCurrentMessageId()`。
 - 标记式的卡、又没有 `status_bar`：用基础预设时应用还会按变量自动排一个，回复下面就有两块。不想要两块，改成占位符式，或在卡里排一个 `status_bar`、界面只做别的。
 - 界面代码只放一份用 `@frame-ui` 条目（2.9.1 起），见教程 03。
+- 颜色想和应用一致，CSS 里写 `var(--cica-ink, #222)`、`var(--cica-raised, #fff)` 这样的变量（4.0.0 起），玩家换主题时自己跟着变。后面的备用值要写：旧版应用和 SillyTavern 里没有这些变量。全部名字见 [../api/cicatavern.md](../api/cicatavern.md) 的「主题」。
 
 ## 插件的右栏面板
 
-插件文件里写 `pages.panel`（标题最多 30 字，整页 HTML 最多 2000000 字）。面板在右栏「状态」下面，有对话开着、插件开着时才出现，右栏窄的时候只有约 240 px 宽。读写卡的数值和卡片界面一样（`getVariables`、`Mvu`）。做法见 [../tutorial/05-插件.md](../tutorial/05-插件.md)，字段见 [../spec/plugin.md](../spec/plugin.md)。每张卡的数值叫法不同，插件要让玩家填名字，或者只读 `getVariables` 给的、自己判断。
+插件文件里写 `pages.panel`（标题最多 30 字，整页 HTML 最多 2000000 字）。面板在右栏「状态」下面，有对话开着、插件开着时才出现，右栏窄的时候只有约 240 px 宽。手机和窄窗口里右栏是收着的：4.0.0 起玩家点顶栏的插件按钮拉出面板，`CicaTavern.panel.open()` 只有在玩家刚点过这个插件时才会把它拉出来。面板里同样能用 `--cica-*` 变量。读写卡的数值和卡片界面一样（`getVariables`、`Mvu`）。做法见 [../tutorial/05-插件.md](../tutorial/05-插件.md)，字段见 [../spec/plugin.md](../spec/plugin.md)。每张卡的数值叫法不同，插件要让玩家填名字，或者只读 `getVariables` 给的、自己判断。
 
-手机应用从 3.2.1 起会在本机记住对同一份工坊插件文件的信任选择。回到前台看到安全记录还没读到的提示时，先等应用重新读取，再检查面板。插件文件换过后需要重新确认。
+手机应用从 3.2.1 起会在本机记住对同一份工坊插件文件的信任选择。回到前台看到安全记录还没读到的提示时，先等应用重新读取，再检查面板。插件文件换过后需要重新确认。这说的是信不信任插件写进对话的内容，和插件的开关是两回事：4.0.0 起更新插件不会把它关掉。
 
 ## 外观和配色
 

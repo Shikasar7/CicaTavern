@@ -14,6 +14,10 @@ const weightOf = entry => Number(entry.parts) || 1
 // What one request gets of the book, and of one entry of it.
 const MAX_BLOCK = 12_000
 const MAX_EACH = 4000
+// Of a worldbook read by 智能阅读 (book-reading.mjs), whose entries are the author's own and may be long: `roomy`.
+const ROOMY_BLOCK = 48_000
+const ROOMY_EACH = 16_000
+const eachOf = source => (source?.roomy ? ROOMY_EACH : MAX_EACH)
 // The world's own entries are about no one thing: they get what the book says of how the world works, and of what happened.
 const MOST_LORE = 8
 const MOST_EVENTS = 12
@@ -51,10 +55,10 @@ export function entriesFor(source, targets) {
   if (types.has('世界观') || types.has('扮演准则')) more.push(...entries.filter(entry => entry.type === '设定').sort((a, b) => weightOf(b) - weightOf(a)).slice(0, MOST_LORE))
   if (types.has('时间线') || types.has('世界观')) more.push(...entries.filter(entry => entry.type === '事件').slice(0, MOST_EVENTS))
   const out = []
-  let left = MAX_BLOCK
+  let left = source.roomy ? ROOMY_BLOCK : MAX_BLOCK
   for (const entry of [...picked, ...more]) {
     if (out.includes(entry)) continue
-    const size = Math.min(entry.content.length, MAX_EACH)
+    const size = Math.min(entry.content.length, eachOf(source))
     if (size > left) continue
     out.push(entry)
     left -= size
@@ -62,12 +66,13 @@ export function entriesFor(source, targets) {
   return out
 }
 
-/** The same as what the model reads: '' when the book has nothing on what is being written. */
+/** The same as what the model reads: '' when the book has nothing on what is being written, or goes along whole already. */
 export function sourceBlock(source, targets) {
+  if (source?.alreadyIncluded) return ''
   const found = entriesFor(source, targets)
   if (!found.length) return ''
   const safe = text => String(text).replace(/<(\/?)(book|entry)\b/gi, '＜$1$2')
-  return `<book name="${String(source.name ?? '').replace(/["<>]/g, ' ')}">\n${found.map(entry => `<entry type="${entry.type}" name="${entry.name.replace(/["<>]/g, ' ')}"${entry.book ? ` book="${String(entry.book).replace(/["<>]/g, ' ')}"` : ''}>\n${safe(entry.content.slice(0, MAX_EACH))}\n</entry>`).join('\n')}\n</book>`
+  return `<book name="${String(source.name ?? '').replace(/["<>]/g, ' ')}">\n${found.map(entry => `<entry type="${entry.type}" name="${entry.name.replace(/["<>]/g, ' ')}"${entry.book ? ` book="${String(entry.book).replace(/["<>]/g, ' ')}"` : ''}>\n${safe(entry.content.slice(0, eachOf(source)))}\n</entry>`).join('\n')}\n</book>`
 }
 
 /** What a writer is told of <book>. */

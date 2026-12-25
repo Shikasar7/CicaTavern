@@ -1,4 +1,4 @@
-<!-- 由 scripts/creator-kit.mjs build 按 CicaTavern 3.2.2 的代码生成（server/workshop/fields.mjs、checks.mjs），不要手改：改应用代码再生成。 -->
+<!-- 由 scripts/creator-kit.mjs build 按 CicaTavern 4.0.0 的代码生成（server/workshop/fields.mjs、checks.mjs），不要手改：改应用代码再生成。 -->
 
 # 文件包（带素材的卡）（cicapack）
 
@@ -21,6 +21,16 @@
 | parts | array |  |  | 带了哪些部分 |
 | parts[] | string |  | 之一：roster、sprites、scenes、cgs、stickers、cover、look、images、rules、foes、skills、regex、settings | 部分 |
 | sprites | object |  |  | 立绘和表情（parts 里有 sprites 时）；每张图的记录可以有 styles：{ 画风id: { file, live? } }，是同一张图的别的画风 |
+| closet | object |  |  | 换装间里的东西（4.0.0 起，parts 里有 sprites 时）：自己加的表情和动作，每套衣服自己的表情。更旧的应用跳过这一项，别的照装 |
+| closet.moods | object |  |  | 人物 id → 这个人自己加的表情和动作 |
+| closet.moods.* | array |  | 最多 24 项 | 按显示的顺序 |
+| closet.moods.*[] | object |  |  | 一个表情或动作 |
+| closet.moods.*[].id | string |  | 格式 `^x[a-z]{9}$` | 编号：x 加 9 个小写字母，自己编，同一个人不重复；没有编号的这一项会被跳过 |
+| closet.moods.*[].name | string |  | 最多 20 字 | 名字，剧情里写【人名\|名字】时用这张图；没有名字的这一项会被跳过 |
+| closet.moods.*[].kind | string |  | 之一：face、pose | face 只改脸，pose 连姿势一起改 |
+| closet.moods.*[].tags | string |  | 最多 400 字 | 画成什么样，英文 tag；可以不写 |
+| closet.own | object |  |  | 人物 id → { 编号: 图 }：穿平时衣服的图，记录和 expressions 里的一样 |
+| closet.dressed | object |  |  | 人物 id → { 衣柜里这套的 id: { 表情: 图 } }：这套衣服的表情图；表情写 smile 这类英文名，或者上面的编号 |
 | scenes | array |  |  | 场景图（parts 里有 scenes 时） |
 | scenes[] | object |  |  | 一张场景图 |
 | cgs | array |  |  | CG 分组（parts 里有 cgs 时）；一组可以有 styles：{ 画风id: [文件名…] }，是这组的别的画风 |
@@ -50,6 +60,8 @@
 
 - 最方便的做法：在 CicaTavern 里把卡做好，用「导出角色卡 → 带上图片和设置」导出，再照这个清单改。
 - files.json 列出包里每个文件；多一个、少一个或者指纹对不上，都装不上。
+- 自己加的表情和动作：closet.moods.<人物id> 写 [{ id: "xabcdefghi", name: "坏笑", kind: "face", tags: "smirk" }]，图写在 closet.own.<人物id>.xabcdefghi，文件放在 sprites/。装到已有的卡上时，同一个人同名的算同一个，换成包里的图。衣柜里有、包里没有的那几套衣服会留着。
+- 口型图（4.0.0 起）：立绘记录里写 live: { mouth: "文件名", mouthBox: [左, 上, 右, 下] }，文件放在 sprites/。mouthBox 是在原图上的比例（0 到 1），宽不超过 0.2、高不超过 0.1。口型图横排三格、每格一样宽，从左到右是微张、张开、圆唇；每格的宽高比和框在原图上的实际像素一致，总宽能被 3 整除，整张不超过 3072×1024。框的上面三分之一不会变，嘴要画在下面。格式不对时嘴不动，也不报错。
 - 几种画风：sprites.<人物id> 写 { file, styles: { aurora: { file } } }，outfits、expressions 里的每张图也一样；cgs 里一组写 { name, pictures: [...], styles: { aurora: [...] } }。某种画风没有的图，玩家看到的是默认画风那张。立绘页每人一个画风开关，聊天页 ⋯ 里有「换画风…」。
 - 只带别的画风的图（画风包）：立绘记录不写 file、只写 styles，CG 组不写 pictures、只写 styles，就只给卡里已有的那张图、那组 CG 补上这种画风；卡里没有的跳过。原卡没声明过 styles 的，应用在前面补一种「原来的画风」（id 是 default），就是卡原来的图；想自己给它起名，就把它写在 styles 的第一个，比如 [{ id: "ink", name: "水墨" }, { id: "aurora", name: "极光" }]。以后原卡更新时声明了自己的画风，就换成原卡写的。
 

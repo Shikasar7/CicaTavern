@@ -326,7 +326,8 @@ export const writingMaterial = references => (references ?? []).filter(item => !
 /** The rules that go with what is there. */
 export function referenceRules(references, contentRules, structureRules, novelRules = '') {
   const list = references ?? []
-  return `${list.some(item => !studying(item)) ? contentRules : ''}${list.some(item => item.kind === 'novel') ? novelRules : ''}${list.some(studying) ? structureRules : ''}`
+  const baseRules = list.some(item => item.base) ? novelRules === DISCUSS_NOVEL_RULES ? DISCUSS_BASE_RULES : novelRules === PLAN_NOVEL_RULES ? PLAN_BASE_RULES : '' : ''
+  return `${list.some(item => !studying(item)) ? contentRules : ''}${list.some(item => item.kind === 'novel') ? novelRules : ''}${baseRules}${list.some(studying) ? structureRules : ''}`
 }
 
 /** What the model reads of them; '' when there are none. */
@@ -380,6 +381,22 @@ export const PLAN_NOVEL_RULES = `
 资料里有一份「小说资料」（一部小说的梗概和名录），这张卡照这部小说做：
 - 方案里凡是书里有的人物、地点、势力，名字和名录里的一字不差：写卡时靠名字找它在书里的完整条目。
 - 核心角色只列这张卡真正围着转的几个。书里其余的人物和地点不用都列进方案。
+- 故事开始的那个时间点之后才发生的事，不写进开场和世界观。`
+
+/** 用已有的世界书: the worldbook itself (or notes of all of it) among the references, the card made from it. */
+export const DISCUSS_BASE_RULES = `
+
+资料里开头写着「这是制卡依据的世界书」的那份，是这张卡的底本：
+- 世界、人物、关系照它来，记进草图时照它写（by 写 "user"），不另起炉灶。
+- 第一轮先问清两件事，用户已经说了的不问，这两问代替上面「资料怎么用」那一问。一，想怎么玩：和里面的某个人物相处（选项里点出最要紧的两三个人）、自己当主角、在同一个世界里写新的人物和新故事。二，故事从哪里开始：它写了经过或时间线的，挑两三个时间点，每个附一句那时候的情形；没写的，给两三个开场的处境。
+- 人物、地点、势力的名字照它写，不改不译。它没有的不要说成它有的；你补的新人物在草图里 by 写 "assistant"。`
+
+/** The same, writing the plan. */
+export const PLAN_BASE_RULES = `
+
+资料里开头写着「这是制卡依据的世界书」的那份，是这张卡的底本：
+- 方案里凡是它有的人物、地点、势力，名字和它写的一字不差：写卡和保存时靠名字找它的完整条目。
+- 核心角色只列这张卡真正围着转的几个。其余的人物和地点不用都列进方案，保存时会照选的详细程度带上。
 - 故事开始的那个时间点之后才发生的事，不写进开场和世界观。`
 
 /** 穿书: several novels' 梗概 and 名录 among the references, while the guide talks it through (in place of the one-novel rules). */

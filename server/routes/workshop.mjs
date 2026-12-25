@@ -136,7 +136,7 @@ export function workshopCatalogRoutes({
     // The window opened: read again only when the last read is over an hour old; { refreshed } and, if so, the new list.
     ['POST', /^\/api\/workshop\/refresh-if-stale$/, async () => ((await workshop.refreshIfStale()) ? { refreshed: true, ...(await workshop.catalog()) } : { refreshed: false })],
     ['POST', /^\/api\/workshop\/refresh$/, async () => {
-      await workshop.refresh({ force: true })
+      await workshop.refresh({ force: true, manual: true })
       return workshop.catalog()
     }],
     ['GET', /^\/api\/workshop\/items\/([\w.-]+)$/, ([id]) => workshop.detail(id)],
@@ -160,6 +160,9 @@ export function workshopCatalogRoutes({
       return downloadList()
     }],
     ['POST', /^\/api\/workshop\/downloads\/([0-9a-f]{16})\/cancel$/, ([id]) => workshop.cancelDownload(id)],
+    // 批量卸载: what uses each of { ids }, then those the player kept ticked out in one go.
+    ['POST', /^\/api\/workshop\/installed\/check$/, (_, body) => workshop.checkRemoval(body?.ids)],
+    ['POST', /^\/api\/workshop\/installed\/remove$/, (_, body) => workshop.removeSeveral(body?.ids)],
     ['DELETE', /^\/api\/workshop\/installed\/([\w.-]+)$/, ([id], body) => workshop.remove(id, { keep: body?.keep === true, choice: body?.choice ?? null })],
     // A mod's 开 / 关 and its place among its card's (plans/19 第八节 3).
     ['POST', /^\/api\/workshop\/mods\/([\w.-]+)$/, ([id], body) => workshop.setMod(id, { ...(typeof body?.enabled === 'boolean' ? { enabled: body.enabled } : {}), move: Number(body?.move) || 0, choice: body?.choice ?? null, confirmMore: body?.confirmMore === true })],

@@ -1,14 +1,17 @@
 // 怎么玩: a first walk round the venue's board (web/sim-board.js), a lit part at a time: what the player is here to do,
 // what each part is for, how hours, days and turns go, when an order takes effect and what the writing model does with
-// it. Shown once on a device, at a venue's first story or the first time its board is opened; skipped with one tap and
-// had again from the board's 怎么玩.
+// it. Shown once for each card (kept on the device), at a venue's first story or the first time its board is opened on the
+// first day; skipped with one tap and had again from the board's 怎么玩.
 import { hasEndings } from '/shared/sim/endings.js'
 import { t } from '/i18n.js'
 import { houseOn } from '/sim-house.js'
 
-const SEEN_KEY = 'cicatavern.simTour'
-export const tourSeen = () => { try { return localStorage.getItem(SEEN_KEY) === '1' } catch { return true } }
-const noteSeen = () => { try { localStorage.setItem(SEEN_KEY, '1') } catch {} }
+/** Where a card's walk is noted as had. A card imported anew is another card: its player may be new to it. */
+export const tourKey = card => 'cicatavern.simTour.' + card
+export const tourSeen = card => { try { return localStorage.getItem(tourKey(card)) === '1' } catch { return true } }
+const noteSeen = card => { try { localStorage.setItem(tourKey(card), '1') } catch {} }
+/** Closed with this, the walk was cut short by the page and not by the player: it is had again next time. */
+export const TOUR_LATER = 'later'
 
 /**
  * The steps for a venue, in its own words. Each: { title, text: [paragraphs], at (a selector in the board, '' for none),
@@ -59,10 +62,10 @@ export function tourSteps({ book, preview, moneyShown }) {
 
 /**
  * @param options - { el, steps (tourSteps), board() → the board's element, opens(tab): the board opened (at the ledger's
- *   page `tab`, if any) before a step that points at it, theme, look, done() }
+ *   page `tab`, if any) before a step that points at it, theme, look, done(), card: whose walk it is }
  * @returns the dialog, or null when one is open already
  */
-export function openSimTour({ el, steps, board, opens, theme = '', look = '', done = () => {} }) {
+export function openSimTour({ el, steps, board, opens, theme = '', look = '', card: whose = '', done = () => {} }) {
   if (document.querySelector('.sim-tour')) return null
   let at = 0
   const light = el('div', { class: 'sim-tour-light', 'aria-hidden': 'true' })
@@ -126,7 +129,7 @@ export function openSimTour({ el, steps, board, opens, theme = '', look = '', do
   dialog.addEventListener('close', () => {
     clearInterval(settle)
     removeEventListener('resize', place)
-    noteSeen()
+    if (dialog.returnValue !== TOUR_LATER) noteSeen(whose)
     dialog.remove()
     done()
   })

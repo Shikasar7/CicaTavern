@@ -10,14 +10,15 @@ import { stylesInFile } from '../../web/shared/personas.js'
 import { PRESET_FORMAT } from '../presets.mjs'
 import { pullsPage } from '../../web/shared/frame-libraries.js'
 import { HTML_LIKE } from '../../web/shared/regex.js'
-import { registersTransport, scriptKind } from '../helper-scripts.mjs'
+import { registersCommands, registersTransport, scriptKind } from '../helper-scripts.mjs'
 import { SLASH_INPUT, SLASH_NEEDS, SLASH_SENDS } from '../../web/shared/th-api.js'
 import { ABILITIES, abilityFor } from '../../web/shared/abilities.js'
+import { cleanBoard } from '../../web/shared/sim/archetypes.js'
 
 // The abilities, what each is and in the order the page lists them: web/shared/abilities.js (plans/55).
 // Plugins can bring a panel, settings or an overlay; navigation is separate from showing an overlay. `transport`
 // (plans/53): a plugin's request hooks, changing what goes to the model and what comes back. Only a plugin's.
-export { ABILITIES, ASKED, REASONED, REASK_ON_UPGRADE } from '../../web/shared/abilities.js'
+export { ABILITIES, ASKED, REASONED } from '../../web/shared/abilities.js'
 
 // ─── Slash commands (STscript) ───
 // Read only where they run (the reviewer's 第 3、4 条 on 5233e11): the text handed to triggerSlash, triggerSlashWithResult,
@@ -144,25 +145,34 @@ function quotedThen(code, id, after) {
 }
 const INPUT_DOES = String.raw`${DOT}(?:val|text|html|attr|prop)\s*\(\s*[^)\s]|${DOT}value\s*=(?!=)`
 const INPUT_BY_ID = new RegExp(String.raw`${BY_ID('send_textarea')}${DOT}value\s*=(?!=)`)
-const writesInputBox = code => quotedThen(code, 'send_textarea', INPUT_DOES) || INPUT_BY_ID.test(code)
+// `ui.input.set` by any name of CicaTavern (`const { ui } = CicaTavern`).
+const INPUT_API = /\bui\s*(?:\?\.|\.)\s*input\s*(?:\?\.|\.)\s*set\b/
+const writesInputBox = code => INPUT_API.test(code) || quotedThen(code, 'send_textarea', INPUT_DOES) || INPUT_BY_ID.test(code)
 // SillyTavern's send button clicked, the same way (a style of it is not).
 const SEND_BY_ID = new RegExp(String.raw`${BY_ID('send_but')}${DOT}(?:click|dispatchEvent)\s*\(`)
 const clicksSend = code => quotedThen(code, 'send_but', String.raw`${DOT}(?:click|trigger|dispatchEvent)\s*\(`) || SEND_BY_ID.test(code)
 // A call by a name in brackets (TavernHelper['generate'](…)) read as the same call by its name.
 const BRACKET_NAME = /\[\s*(['"`])([A-Za-z_$][\w$]*)\1\s*\]/g
 
+// One of CicaTavern's groups by its name, taken out of it too (`const { presets, books = null } = window.CicaTavern`), or one of Tavern Helper's functions.
+const TAKEN = String.raw`(?:[^{}]|\{[^{}]{0,200}\}){0,300}`
+const librarySign = (group, helper) => new RegExp(String.raw`\bCicaTavern\s*(?:\?\.|\.)\s*${group}\b|\{${TAKEN}\b${group}\b${TAKEN}\}\s*=\s*(?:\(\s*)?(?:(?:window|globalThis|self|top|parent)\s*(?:\?\.|\.)\s*)*CicaTavern\b|${helper.source}`)
+
 // Functions by name. Every one whose request is checked when it runs (shared/th-api.js frameNeed, sandboxNeed) is here
 // under that ability (test/plugin-needs-scan.test.mjs runs them all and compares).
 const SIGNS = {
   vars: /\b(getVariables|replaceVariables|insertOrAssignVariables|insertVariables|updateVariablesWith|deleteVariable|getAllVariables|Mvu\s*\.|chatMetadata|(?:set|get|add|inc|dec|flush)(?:global)?var)\b/,
-  messages: /\bCicaTavern\s*(?:\?\.|\.)\s*memory\s*(?:\?\.|\.)\s*turns\b|\b(getChatMessages|setChatMessages?|deleteChatMessages|createChatMessages|rotateChatMessages|refreshOneMessage|formatAsDisplayedMessage|getLastMessageId)\b/,
-  book: /\b((?:get|set|create|replace|update|delete)Lorebook\w*|(?:get|create|createOrReplace|replace|update|delete)Worldbook\w*|getCharWorldbookNames|rebindCharWorldbooks|replaceTavernRegexes|updateTavernRegexesWith|getTavernRegexes|formatAsTavernRegexedString)\b/,
+  messages: /\bCicaTavern\s*(?:\?\.|\.)\s*chat\s*(?:\?\.|\.)\s*(?:addVersion|showVersion)\b|\bCicaTavern\s*(?:\?\.|\.)\s*memory\s*(?:\?\.|\.)\s*turns\b|\b(getChatMessages|setChatMessages?|deleteChatMessages|createChatMessages|rotateChatMessages|refreshOneMessage|formatAsDisplayedMessage|getLastMessageId)\b/,
+  book: /\b((?:get|set|create|replace|update|delete)Lorebook\w*|(?:get|create|createOrReplace|replace|update|delete)Worldbook\w*|getCharWorldbookNames|rebind(?:Char|Chat)Worldbooks?|setChatLorebook|getOrCreateChat(?:Lorebook|Worldbook)|replaceTavernRegexes|updateTavernRegexesWith|getTavernRegexes|formatAsTavernRegexedString)\b/,
   preset: /\b(loadPreset|createPreset|createOrReplacePreset|replacePreset|updatePresetWith|setPreset|deletePreset|renamePreset)\b/,
+  // SillyTavern's events around the request (server/page-request.mjs), by their constants or their names.
+  request: /\b(?:CHAT_COMPLETION_(?:PROMPT|SETTINGS)_READY|GENERATE_AFTER_DATA|chat_completion_(?:prompt|settings)_ready|generate_after_data)\b/,
   inject: /\b(injectPrompts|uninjectPrompts|setExtensionPrompt|(?:un)?registerMacroLike)\b/,
   audio: /\bnew\s+Audio\b|<audio\b|\bAudioContext\b|\bCicaTavern\s*(?:\?\.|\.)\s*voice\s*(?:\?\.|\.)\s*(?:speak|stop)\b|\b(playAudio|pauseAudio|replaceAudioList|appendAudioList|setAudioSettings|getAudioList|getAudioSettings|getCurrentAudio|audioPlay|audioImport|audioSelect|audioEnable)\b/,
   buttons: /\b(replaceScriptButtons|appendInexistentScriptButtons|getScriptButtons|getButtonEvent|eventOnButton|updateScriptButtonsWith)\b/,
-  send: /\bSillyTavern\s*\.\s*(sendMessage|generate)\b|\b(sendMessage|createChatMessages)\s*\([^)]*refresh/,
-  model: /\b(generate|generateRaw|generateText|SillyTavern\.generateQuietPrompt)\s*\(/,
+  // A 切磋 that is the story's sends a turn; 试招 does not.
+  send: /\bCicaTavern\s*(?:\?\.|\.)\s*spar\b(?!\s*(?:\?\.)?\([^)]*\bpractice\s*:\s*true)|\bSillyTavern\s*\.\s*(sendMessage|generate)\b|\b(sendMessage|createChatMessages)\s*\([^)]*refresh/,
+  model: /\bCicaTavern\s*(?:\?\.|\.)\s*model\b|\b(generate|generateRaw|generateText|SillyTavern\.generateQuietPrompt)\s*\(/,
   net: /\bfetch\s*\(|\bXMLHttpRequest\b|\bnew\s+WebSocket\b|\bnew\s+EventSource\b|\$\s*\.\s*(ajax|get|post|getJSON)\s*\(|\baxios\b|\bsendBeacon\b/,
   // Code fetched and run; code loaded by address is loadsRemoteCode's (the usual libraries there do not count).
   remote: /\$\([^)]*\)\s*\.\s*load\s*\(\s*['"`]https?:|\beval\s*\(\s*(await\s+)?\(?\s*(await\s+)?fetch\b|\bnew\s+Function\s*\(\s*(await\s+)?\(?\s*(await\s+)?fetch\b/,
@@ -170,19 +180,45 @@ const SIGNS = {
   // for them counts too.
   panel: /\bCicaTavern\s*\.\s*panel\b/,
   settings: /\bCicaTavern\s*\.\s*settingsPage\b/,
+  page: /\bCicaTavern\s*(?:\?\.|\.)\s*page\b/,
+  plugins: /\bCicaTavern\s*(?:\?\.|\.)\s*plugins\b/,
+  game: /\bCicaTavern\s*(?:\?\.|\.)\s*(?:simAct|switchHero|openSlab|spar)\b/,
   // What the app keeps of a story (plans/56): CicaTavern.context, .memory, .vn, and hearing the app read aloud.
-  system: /\bCicaTavern\s*(?:\?\.|\.)\s*(?:context|memory|vn)\b|\bCicaTavern\s*(?:\?\.|\.)\s*voice\s*(?:\?\.|\.)\s*onSpeak\b/,
+  system: /\bCicaTavern\s*(?:\?\.|\.)\s*(?:context|memory|vn)\b|\bCicaTavern\s*(?:\?\.|\.)\s*chat\s*(?:\?\.|\.)\s*info\b|\bCicaTavern\s*(?:\?\.|\.)\s*voice\s*(?:\?\.|\.)\s*onSpeak\b/,
+  history: /\bgetChatHistory(?:Brief|Detail)\b|\bCicaTavern\s*(?:\?\.|\.)\s*chat\s*(?:\?\.|\.)\s*messages\b/,
+  memoryWrite: /\bCicaTavern\s*(?:\?\.|\.)\s*memory\s*(?:\?\.|\.)\s*(?:add|update|remove)\b/,
+  // The player's library (server/library-writes.mjs): CicaTavern's four groups (librarySign); of Tavern Helper's functions the writes, and
+  // reading a persona or a card other than the chat's own.
+  presets: librarySign('presets', /\b(?:loadPreset|createPreset|createOrReplacePreset|replacePreset|updatePresetWith|setPreset|deletePreset|renamePreset|importRawPreset)\b/),
+  personas: librarySign('personas', /\b(?:createPersona|createOrReplacePersona|replacePersona|updatePersonaWith|deletePersona)\b|\bgetPersona\s*\(\s*(?!\)|(['"`])(?:current|user)?\1)/),
+  characters: librarySign('characters', /\b(?:createCharacter|createOrReplaceCharacter|replaceCharacter|updateCharacterWith|deleteCharacter|importRawCharacter|importRawChat)\b|\bgetCharacter\s*\(\s*(?!\)|(['"`])(?:current)?\1)/),
+  books: librarySign('books', /\b(?:deleteWorldbook|deleteLorebook|rebindGlobalWorldbooks|rebindCharWorldbooks|setCurrentCharLorebooks|setLorebookSettings|importRawWorldbook)\b/),
 }
 
-// Only the isolated overlay has these APIs. A mention in a different page
-// or a global script must not grant extra abilities to the overlay. Its
-// presence declares overlay itself (scanPlugin); preferences and theme are
-// included without navigation, app UI or edit access.
+// What a plugin reaches across cards and chats (web/plugin-library.js). Its overlay's presence declares overlay itself
+// (scanPlugin); preferences and theme are included without navigation, app UI or edit access.
 const OVERLAY_SIGNS = {
   navigationRead: /\bCicaTavern\s*(?:\?\.|\.)\s*navigation\s*(?:\?\.|\.)\s*(?:cards|chats|recent|current|avatar|onChange)\b/,
   navigationSwitch: /\bCicaTavern\s*(?:\?\.|\.)\s*navigation\s*(?:\?\.|\.)\s*(?:openChat|openCard)\b/,
   appUi: /\bCicaTavern\s*(?:\?\.|\.)\s*ui\s*(?:\?\.|\.)\s*(?:toast|dialog|open)\b/,
   libraryEdit: /\bCicaTavern\s*(?:\?\.|\.)\s*library\s*(?:\?\.|\.)\s*(?:updateCard|renameChat)\b/,
+}
+
+// A plugin's other pages and its scripts have the same since 4.0.0, but for the toast and the dialog, which need nothing
+// there.
+const REACH_SIGNS = { ...OVERLAY_SIGNS, appUi: /\bCicaTavern\s*(?:\?\.|\.)\s*ui\s*(?:\?\.|\.)\s*open\b/ }
+// What an overlay has since 4.0.0 as the other pages have it.
+const OVERLAY_NEWER = /\bCicaTavern\s*(?:\?\.|\.)\s*(?:plugins?|sheet|onSheet|sim|onSim|simAct|switchHero|openSlab|spar|events|panel|settingsPage|page|scriptWindow|context|memory|vn|voice|model|chat)\b/
+// New in 4.0.0 under an ability older apps know (the rest are found by theirs): the app they need.
+const NEWER_API = { model: /\bCicaTavern\s*(?:\?\.|\.)\s*model\b/, messages: /\bCicaTavern\s*(?:\?\.|\.)\s*chat\b/ }
+/** Whether a plugin's code uses CicaTavern.commands, which apps before EXTEND_SINCE do not have. SillyTavern's own way in needs none: older apps take it and do nothing. */
+export const usesCommands = pieces => pieces.some(piece => /\bCicaTavern\b/.test(piece.code) && registersCommands(String(piece.code).replace(/\b(?:addCommand\w*|registerSlashCommand)\b/g, '')))
+const inOverlay = piece => piece.where === 'page' && piece.name === 'overlay'
+/** The abilities a plugin's code uses in a way apps before 4.0.0 do not have: one of these outside its overlay, or its overlay asking what only the others could. */
+export function reachesFurther(pieces) {
+  const codes = Object.keys(REACH_SIGNS).filter(code => pieces.some(piece => !inOverlay(piece) && REACH_SIGNS[code].test(String(piece.code).replace(BRACKET_NAME, '.$2'))))
+  for (const [code, sign] of Object.entries(NEWER_API)) if (pieces.some(piece => sign.test(String(piece.code).replace(BRACKET_NAME, '.$2')))) codes.push(code)
+  return pieces.some(piece => inOverlay(piece) && OVERLAY_NEWER.test(String(piece.code).replace(BRACKET_NAME, '.$2'))) ? ['overlay', ...codes] : codes
 }
 
 // Code loaded by address (<script src>, import, $.getScript). The usual libraries and style sheets are not a card's own
@@ -460,6 +496,9 @@ export function codeOfCard(raw) {
   })
   pieces.push(...uniqueBy(codeOfRegex([...(Array.isArray(extensions.regex_scripts) ? extensions.regex_scripts : []), ...(Array.isArray(kept?.regexScripts) ? kept.regexScripts : [])])))
   pieces.push(...uniqueBy([...codeOfBook(data.character_book), ...codeOfBook(kept?.book)]))
+  // Its own board for the 模拟经营 (web/sim-swap.js).
+  const board = cleanBoard(extensions.cicatavern?.sim?.board)?.replace
+  if (board) pieces.push({ where: 'board', name: board.title, code: board.html })
   return pieces
 }
 
@@ -494,9 +533,10 @@ export function scanPieces(pieces, { card = false, plugin = false } = {}) {
   const plain = all.replace(BRACKET_NAME, '.$2')
   const overlay = plugin && pieces.find(piece => piece.where === 'page' && piece.name === 'overlay')
   const overlayCode = overlay ? overlay.code.replace(BRACKET_NAME, '.$2') : ''
+  const reached = plugin ? reachesFurther(pieces) : []
   const slashTexts = scriptTexts(plain)
   const signed = code => code === 'remote' ? pieces.some(piece => loadsRemoteCode(piece.code))
-    : OVERLAY_SIGNS[code] ? OVERLAY_SIGNS[code].test(overlayCode)
+    : OVERLAY_SIGNS[code] ? OVERLAY_SIGNS[code].test(overlayCode) || (plugin && reached.includes(code))
     : code === 'transport' ? pieces.some(piece => piece.where === 'script' && registersTransport(piece.code))
     : Boolean(SIGNS[code]?.test(plain)) || Boolean(SLASH_SIGNS[code] && slashTexts.some(text => SLASH_SIGNS[code].test(text))) || (code === 'send' && clicksSend(plain))
   const writesInput = (writesInputBox(plain) || slashTexts.some(text => INPUT_SLASH.test(text))) && !signed('send')
@@ -543,22 +583,5 @@ export function unionScripts(listed, found) {
     read: a.read === true,
   }
 }
-
-/**
- * What a newer version can do that the one confirmed could not: abilities and hosts added, and `code` when it brings
- * code where the one confirmed had none (code the scan names no ability of is still code). All empty and `code` false:
- * the update needs no new yes (plans/19 第八节 2.4).
- */
-export function moreThan(confirmed, next) {
-  const before = confirmed ?? { uses: [], hosts: [] }
-  return {
-    uses: (next?.uses ?? []).filter(code => !before.uses?.includes(code)),
-    hosts: (next?.hosts ?? []).filter(host => !before.hosts?.includes(host)),
-    code: !confirmed && Boolean(next),
-  }
-}
-
-/** Whether `more` (moreThan) asks for a new yes. */
-export const asksMore = more => Boolean(more.uses.length || more.hosts.length || more.code)
 
 export { LIBRARY_HOSTS }

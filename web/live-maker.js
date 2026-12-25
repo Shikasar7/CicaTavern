@@ -1,13 +1,15 @@
-// 立绘微动 made in the app (plans/33): the 「微动」 button of each 立绘, 表情 and outfit in the visual novel's 立绘 page,
-// and its dialog. What it makes is what scripts/sprite-live-assets.py makes for a card (plans/32): a depth map and a
-// mask of what sways, worked out from the cut-out's outline on this device (web/shared/live-make.js, in a worker), and
-// the eyes closed and half closed, the head and shoulders edited by the player's 画图方式 (server/media.mjs editEyes)
-// and only the eyes pasted back. A run is a job of the pictures' queue (web/vn.js enqueue's run), so it waits its turn,
-// shows its steps and can be cancelled; the dialog plays the result with the stage's own renderer.
+// 立绘微动 made in the app (plans/33): the 「微动」 button of each 立绘, 表情, 动作 and outfit in the visual novel's 立绘 page
+// and the 换装间, and its dialog. What it makes is what scripts/sprite-live-assets.py makes for a card (plans/32): a
+// depth map and a mask of what sways, worked out from the cut-out's outline on this device (web/shared/live-make.js, in
+// a worker), and the eyes closed and half closed, the head and shoulders edited by the player's 画图方式
+// (server/media.mjs editEyes) and only the eyes pasted back. A run is a job of the pictures' queue (web/vn.js enqueue's
+// run), so it waits its turn, shows its steps and can be cancelled; the dialog plays the result with the stage's own
+// renderer.
 import { t } from '/i18n.js'
 import { HEAD_SIDE, liveOp } from '/shared/live-make.js'
 import { cutOut } from '/shared/cutout.js'
-import { liveOf } from '/shared/sprite-live.js'
+import { picturesOf } from '/shared/closet.js'
+import { liveOf, liveUrls } from '/shared/sprite-live.js'
 import { createSpriteLive } from '/sprite-live.js'
 
 // The picture is read at most this high (a 立绘's file is usually 1280–1536).
@@ -24,7 +26,7 @@ const WHY_TEXT = {
   'too-big': t`变的地方太大，不像眼睛`,
   'too-small': t`变的地方太小，不像眼睛`,
 }
-const KIND_TEXT = { sprite: t`立绘`, face: t`表情`, outfit: t`衣服` }
+const KIND_TEXT = { sprite: t`立绘`, face: t`表情`, outfit: t`衣服`, dressed: t`表情` }
 // 眨眼 or not, as last chosen in the dialog (this device only).
 const STILL_KEY = 'cicatavern.liveStill'
 function readStill() {
@@ -99,6 +101,22 @@ async function decode(source) {
   } finally {
     setTimeout(() => URL.revokeObjectURL(url), 1000)
   }
+}
+
+/**
+ * Which picture a target is, out of the sprites view: { record, base } (shared/closet.js pictureOf's `base`: the picture
+ * whose depth and sway it borrows; null for one with an outline of its own: the 立绘, an outfit, a 动作).
+ * @param target - { entryId, kind, key }: 'sprite'; 'face' (key: one of the app's, or the id of one the player added);
+ *   'outfit' (key: its id); 'dressed' (key: `<outfit's id>:<face>`).
+ */
+export function targetPicture(view, { entryId, kind, key = '' }) {
+  const has = picturesOf(view, entryId)
+  if (kind === 'sprite') return { record: has.sprite, base: null }
+  if (kind === 'outfit') return { record: has.outfits[key] ?? null, base: null }
+  const [outfit, face] = kind === 'dressed' ? key.split(':') : ['', key]
+  const pose = has.moods.find(mood => mood.id === face)?.kind === 'pose'
+  const record = kind === 'dressed' ? has.dressed[outfit]?.[face] : has.faces[face] ?? has.own[face]
+  return { record: record ?? null, base: pose ? null : (kind === 'dressed' ? has.outfits[outfit] : has.sprite) ?? null }
 }
 
 const sizeOf = picture => ({ width: picture.naturalWidth ?? picture.width, height: picture.naturalHeight ?? picture.height })
@@ -280,15 +298,15 @@ export function initLiveMaker(deps) {
 
   /** What a record has: { depth, mask, blink, half } true/false (a 表情 counts what it borrows). */
   function has(target) {
-    const view = deps.sprites(target.cardId) ?? {}
-    const record = recordOf(view, target)
-    const base = target.kind === 'face' ? view.sprites?.[target.entryId] : null
+    const { record, base } = targetPicture(deps.sprites(target.cardId) ?? {}, target)
     const live = liveOf(target.kind, record, base) ?? {}
     const own = record?.live ?? {}
-    return { depth: Boolean(live.depth), mask: Boolean(live.mask), blink: Boolean(own.blink), half: Boolean(own.half), borrowed: target.kind === 'face' && !own.depth && Boolean(live.depth) }
+    return { depth: Boolean(live.depth), mask: Boolean(live.mask), blink: Boolean(own.blink), half: Boolean(own.half), borrowed: Boolean(base) && !own.depth && Boolean(live.depth) }
   }
 
-  const recordOf = (view, target) => (target.kind === 'sprite' ? view.sprites?.[target.entryId] : target.kind === 'face' ? view.expressions?.[target.entryId]?.[target.key] : view.outfits?.[target.entryId]?.[target.key]) ?? null
+  const recordOf = (view, target) => targetPicture(view, target).record
+  /** A 表情 only changes the face: it is made from the picture it was drawn on, in the usual clothes or in an outfit. A 动作 stands on its own. */
+  const isExpression = target => (target.kind === 'face' || target.kind === 'dressed') && picturesOf(deps.sprites(target.cardId) ?? {}, target.entryId).moods.find(mood => mood.id === target.key.split(':').pop())?.kind !== 'pose'
 
   /** The 「微动」 button: dots for what there is (depth, sway, blink). */
   function button(target, { small = false } = {}) {
@@ -360,7 +378,7 @@ export function initLiveMaker(deps) {
     const blinkSeg = el('div', { class: 'seg lm-blink-seg', role: 'group', 'aria-label': t`眨眼` })
     const blinkPart = el('div', { class: 'lm-blink-part' })
     const buttons = el('div', { class: 'row lm-actions' })
-    const isFace = target.kind === 'face'
+    const isFace = isExpression(target)
     let choice = {}
     let choiceLabel = ''
     let edits = null
@@ -376,7 +394,7 @@ export function initLiveMaker(deps) {
         el('div', { class: 'lm-side' }, [
           hasLine,
           isFace
-            ? el('p', { class: 'hint small', text: t`表情和立绘是同一个姿势，深度和摆动借立绘的；表情自己的眨眼下一版再做（笑眯眼、哭的眼睛不一样）。` })
+            ? el('p', { class: 'hint small', text: target.kind === 'dressed' ? t`这个表情和这一套的立绘是同一个姿势，深度和摆动借那张的；表情自己的眨眼下一版再做（笑眯眼、哭的眼睛不一样）。` : t`表情和立绘是同一个姿势，深度和摆动借立绘的；表情自己的眨眼下一版再做（笑眯眼、哭的眼睛不一样）。` })
             : el('div', { class: 'lm-eyes-wrap' }, [
               el('div', { class: 'lm-blink-row' }, [el('span', { class: 'small', text: t`眨眼` }), blinkSeg]),
               editNote,
@@ -402,10 +420,8 @@ export function initLiveMaker(deps) {
 
     // ─── What there is, played ─────────────────────────────────────
     async function drawStage() {
-      const view = deps.sprites(target.cardId) ?? {}
-      const record = recordOf(view, target)
+      const { record, base } = targetPicture(deps.sprites(target.cardId) ?? {}, target)
       if (!record) return stage.replaceChildren(el('p', { class: 'muted small', text: t`这张图不在了` }))
-      const base = target.kind === 'face' ? view.sprites?.[target.entryId] : null
       const live = liveOf(target.kind, record, base)
       const signature = JSON.stringify([record.file, live])
       if (signature === shownLive) return
@@ -415,7 +431,7 @@ export function initLiveMaker(deps) {
       const src = await deps.cut(`/api/sprites/${target.cardId}/${record.file}`)
       if (stale()) return
       if (!src) return stage.replaceChildren(el('p', { class: 'muted small', text: t`这张图抠不出人物，做不了微动` }))
-      const urls = live ? Object.fromEntries(Object.entries(live).map(([part, file]) => [part, `/api/sprites/${target.cardId}/${file}`])) : null
+      const urls = liveUrls(target.cardId, live)
       const live2 = urls ? await renderer().picture(src, urls, deps.frameOf(src)) : null
       if (stale()) {
         if (live2) player.release(live2)
@@ -608,7 +624,7 @@ export function initLiveMaker(deps) {
       const remove = el('button', { type: 'button', class: 'btn danger', text: t`删除微动`, disabled: !any || mine })
       remove.addEventListener('click', guard(async () => {
         if (!confirm(t`删除这张图的微动附加图（深度、摆动、闭眼、半闭眼）？立绘本身不受影响。`)) return
-        const view = await api(`/api/cards/${target.cardId}/sprites/${target.entryId}/live`, { method: 'PUT', body: { kind: target.kind, key: target.key, depth: null, blink: null, half: null, mask: null } })
+        const view = await api(`/api/cards/${target.cardId}/sprites/${target.entryId}/live`, { method: 'PUT', body: { kind: target.kind, key: target.key, depth: null, blink: null, half: null, mask: null, mouth: null } })
         deps.saved(target.cardId, view)
         shownLive = ''
         refresh()

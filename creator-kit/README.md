@@ -44,6 +44,7 @@
 | [09 题材包](tutorial/09-题材包.md) | 换掉游戏规则的叫法和设置，让别的题材读起来顺 |
 | [10 投稿和更新](tutorial/10-投稿和更新.md) | 在应用里发布、填信息；发新版本、撤回、申诉、换设备 |
 | [11 让你的 agent 来做](tutorial/11-让你的%20agent%20来做.md) | 把工具包交给编程助手，人只做三件事 |
+| [12 扩展](tutorial/12-扩展.md) | 直接在应用页面里运行、能改应用本身的代码；不上工坊，自己发给人 |
 
 ## 资料库
 
@@ -72,6 +73,8 @@
 | [templates/card-game-rules](templates/card-game-rules) | 带游戏规则的卡：检定、背包、战斗、两个开局技能、两种敌人 | 「导入角色卡、世界书或预设」选 `card.json` |
 | [templates/card-frame-ui](templates/card-frame-ui) | 带卡片界面的卡：界面代码只放一份（`@frame-ui`），用 `CicaTavern.assetUrl` 显示卡包里的一张图 | 先 `pack`，「导入角色卡、世界书或预设」选打出来的 `.cicapack` |
 | [templates/plugin-panel](templates/plugin-panel) | 一个插件：脚本加右栏面板，数这段对话聊了几回合 | 先 `pack`，设置 → 更多 → 插件 → 从文件安装… 选打出来的 `.json` |
+| [templates/plugin-library](templates/plugin-library) | 一个插件：点一下装好一张卡、一本世界书、一个人设、一个预设，能改，也能整套收回 | 先 `pack`，设置 → 更多 → 插件 → 从文件安装… 选打出来的 `.json` |
+| [templates/plugin-sim-board](templates/plugin-sim-board) | 一个插件：把模拟经营的盘面换成一页账本，能完整玩一天 | 先 `pack`，设置 → 更多 → 插件 → 从文件安装… 选打出来的 `.json`，开一张有模拟经营的卡 |
 | [templates/plugin-transport](templates/plugin-transport) | 一个插件：发给模型前给这一轮加一句要求，存下前去掉一个标签（请求钩子） | 先 `pack`，设置 → 更多 → 插件 → 从文件安装… 选打出来的 `.json` |
 | [templates/mod-basic](templates/mod-basic) | 给工坊里一张卡做的 mod：加一条设定、一个开场 | 先 `pack`，创意工坊 → 已安装 → 从文件装 mod… |
 | [templates/preset](templates/preset) | 预设：一段系统提示词 | 设置 → 写作 → 预设 →「导入」 |
@@ -82,8 +85,11 @@
 | [templates/theme](templates/theme) | 主题：界面加视觉小说，对话框带边框图 | 主题 → 我的主题 →「从文件读进来」 |
 | [templates/look](templates/look) | 状态栏外观：一套样式 | 定制外观 → 外观库 →「从文件读进来」 |
 | [templates/genre](templates/genre) | 题材包：改规则书的叫法 | 游戏规则… → 快速配置 → 题材包 →「从文件读进来…」 |
+| [templates/extension-bubbles](templates/extension-bubbles) | 扩展：换掉消息气泡 | 先 `pack`，把 `.cicaext` 拖进窗口 |
+| [templates/extension-tidy-send](templates/extension-tidy-send) | 扩展：发送前改文字，带菜单和自己的设置 | 先 `pack`，把 `.cicaext` 拖进窗口 |
+| [templates/extension-dice](templates/extension-dice) | 扩展：斜杠命令和设置页 | 先 `pack`，把 `.cicaext` 拖进窗口 |
 
-每个样板文件夹里都有一份 README，写着改哪里。
+每个样板文件夹里都有一份 README，写着改哪里。[examples/extension-broken](examples/extension-broken) 是三个故意写坏的扩展，用来看应用怎么自救。
 
 ## 检查、打包和格式
 

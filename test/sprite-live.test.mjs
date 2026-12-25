@@ -69,6 +69,16 @@ test('a 表情 borrows the 立绘\'s depth and mask but never its closed eyes; a
   assert.equal(liveOf('face', { file: 'smile.png' }, null), null)
 })
 
+test('an outfit\'s own 表情 borrows depth and sway from that outfit\'s picture; a 动作 borrows nothing', () => {
+  const coat = { file: 'coat.png', live: { depth: 'cd.png', mask: 'cm.png', blink: 'cb.png' } }
+  assert.deepEqual(liveOf('dressed', { file: 'coat-smile.png' }, coat), { depth: 'cd.png', mask: 'cm.png' })
+  assert.deepEqual(liveOf('dressed', { file: 'coat-smile.png', live: { depth: 'own.png' } }, coat), { depth: 'own.png', mask: 'cm.png' })
+  // One in an outfit is a 动作 too when pictureOf gives it no base.
+  assert.equal(liveOf('dressed', { file: 'coat-arms.png' }, null), null)
+  assert.equal(liveOf('pose', { file: 'arms.png' }, coat), null)
+  assert.deepEqual(liveOf('pose', { file: 'arms.png', live: { depth: 'ad.png', blink: 'ab.png' } }, coat), { depth: 'ad.png', blink: 'ab.png' })
+})
+
 test('extra pictures are used only in the 立绘\'s own shape', () => {
   assert.ok(sameShape(416, 640, 832, 1280))
   assert.ok(sameShape(512, 790, 832, 1280))
@@ -552,6 +562,34 @@ test('a pack carries the extra pictures to the card it is imported as', async t 
   for (const file of [...Object.values(view.sprites[girl.id].live), view.expressions[girl.id].smile.live.blink]) {
     assert.equal((await raw(`/api/sprites/${fresh.id}/${file}`)).status, 200)
   }
+})
+
+test('a mouth atlas travels with its box; rejecting a bad box or replacing the picture leaves no dangling file', async t => {
+  const { call, raw, id, girl, base } = await setup(t)
+  const sprite = `/api/cards/${id}/sprites/${girl.id}`
+  await call(sprite, { method: 'PUT', body: { image: url(PNG) } })
+  const mouthBox = [0.41, 0.25, 0.5, 0.29]
+  const put = body => call(sprite + '/live', { method: 'PUT', body })
+  const saved = await put({ mouth: url(PNG), mouthBox, depth: url(PNG) })
+  const live = saved.body.sprites[girl.id].live
+  assert.deepEqual(live.mouthBox, mouthBox)
+  assert.match(live.mouth, /^lv-mouth-\w+\.png$/)
+  assert.equal((await put({ mouth: url(PNG), mouthBox: [0, 0, 1, 1] })).status, 400)
+  assert.equal((await put({ half: url(PNG) })).body.sprites[girl.id].live.mouth, live.mouth)
+  const made = (await call(`/api/cards/${id}/pack`, { method: 'POST', body: { include: ['sprites'] } })).body
+  const zip = (await raw(made.path)).data
+  const sent = await fetch(base + '/api/card-packs', { method: 'POST', headers: { 'content-type': 'application/zip', 'x-agent-tavern': '1' }, body: zip }).then(res => res.json())
+  const fresh = (await call('/api/cards/import', { method: 'POST', body: { pack: sent.pack } })).body
+  const copied = (await call(`/api/cards/${fresh.id}/sprites`)).body.sprites[girl.id].live
+  assert.deepEqual(copied.mouthBox, mouthBox)
+  assert.ok((await raw(`/api/sprites/${fresh.id}/${copied.mouth}`)).data.equals(PNG))
+  const cleared = (await put({ mouth: null })).body.sprites[girl.id].live
+  assert.equal(cleared.mouthBox, undefined)
+  assert.equal(cleared.depth, live.depth)
+  assert.equal((await raw(`/api/sprites/${id}/${live.mouth}`)).status, 404)
+  const again = (await put({ mouth: url(PNG), mouthBox })).body.sprites[girl.id].live
+  await call(sprite, { method: 'PUT', body: { image: url(PNG) } })
+  assert.equal((await raw(`/api/sprites/${id}/${again.mouth}`)).status, 404)
 })
 
 test('a pack whose live names a file it does not hold, or a bad name, brings the picture without it', async t => {

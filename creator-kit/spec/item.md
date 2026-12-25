@@ -1,4 +1,4 @@
-<!-- 由 scripts/creator-kit.mjs build 按 CicaTavern 3.2.2 的代码生成（server/workshop/fields.mjs、checks.mjs），不要手改：改应用代码再生成。 -->
+<!-- 由 scripts/creator-kit.mjs build 按 CicaTavern 4.0.0 的代码生成（server/workshop/fields.mjs、checks.mjs），不要手改：改应用代码再生成。 -->
 
 # 投稿时填的信息（item）
 
@@ -34,7 +34,7 @@
 | credits[].name | string | 必填 | 最多 30 字 | 名字 |
 | credits[].role | string |  | 最多 30 字 | 做了什么，比如「牌堆扩充」 |
 | credits[].handle | string |  | 最多 32 字；格式 `^[a-z0-9][a-z0-9-]*$` | 他在工坊的作者短名（填了，名字能点到他的作者主页，他也能给这个作品提交更新，由作者确认后发布） |
-| scriptsWhy | object |  |  | 代码用到的能力各写一句为什么：send（自己发送）、model（调用模型）、net（联网）、transport（改写请求和回复，只限插件） |
+| scriptsWhy | object |  |  | 代码用到的能力各写一句为什么：send（自己发送）、model（调用模型）、net（联网）、transport（改写请求和回复，只限插件）、request（改写请求） |
 | scriptsWhy.* | string |  | 最多 300 字 | 理由 |
 | changes | string |  | 最多 600 字 | 这次改了什么（更新时） |
 

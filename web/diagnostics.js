@@ -29,10 +29,27 @@ async function copy(text, area) {
   }
 }
 
+const RELOADS = () => ({
+  coldStart: t`打开应用`, foreground: t`回到前台时页面不完整`, processEnded: t`页面进程被系统结束`,
+  navigationFailed: t`载入失败`, checkTimeout: t`页面没有回应`, incomplete: t`页面不完整`,
+})
+/** The iPhone's record as lines of the report: no names, no text, only times and reasons. */
+export function reloadLines(events, words = RELOADS()) {
+  const time = at => new Date(at * 1000).toLocaleString()
+  return (events ?? []).map(one => [
+    time(one.time), words[one.reason] ?? one.reason,
+    one.attempt ? t`第 ${one.attempt} 次重试` : '',
+    one.ready ? t`${Math.max(0, Math.round((one.ready - one.time) * 10) / 10)} 秒后可用` : t`没有确认可用`,
+    one.memoryWarning ? t`内存警告 ${time(one.memoryWarning)}` : '',
+  ].filter(Boolean).join(' · '))
+}
+
 /**
- * @param deps - { api, el, toast, saveFile(name, text, message), getChat() → the open chat or null }
+ * @param deps - { api, el, toast, saveFile(name, text, message), getChat() → the open chat or null,
+ *   device }: `device` is what a phone's app keeps (device-reading.js): the drafts, and on an iPhone when the page
+ *   had to be loaded again and why.
  */
-export function openDiagnostics({ api, el, toast, saveFile, getChat }) {
+export function openDiagnostics({ api, el, toast, saveFile, getChat, device = null }) {
   dialog = dialog ?? (document.body.appendChild(el('dialog', { class: 'dialog diagnostics', 'aria-label': t`错误日志` })))
   const chat = getChat()
   let text = ''
@@ -53,8 +70,10 @@ export function openDiagnostics({ api, el, toast, saveFile, getChat }) {
     for (const node of buttons) node.disabled = true
     try {
       const report = await api('/api/diagnostics/report', { method: 'POST', body: { page: pageInfo(), chatId: chat?.id ?? '', lastTurn: withTurn.checked } })
+      const own = await device?.record()
       if (mine !== loads) return
-      text = report.text
+      drafts.hidden = !own?.drafts
+      text = own?.events?.length ? `${report.text}\n\n${t`页面载入记录（只在这台手机上）`}\n${reloadLines(own.events).join('\n')}\n` : report.text
       area.value = text
       count.textContent = report.count ? t`记录了 ${report.count} 条错误` : t`还没有记录到错误`
       for (const node of buttons) node.disabled = false
@@ -67,6 +86,15 @@ export function openDiagnostics({ api, el, toast, saveFile, getChat }) {
     }
   }
   withTurn.addEventListener('change', load)
+  const drafts = el('p', { class: 'hint', hidden: true }, [
+    t`没发出的草稿存在这台手机上，7 天后自己删掉。`, ' ',
+    el('button', { type: 'button', class: 'btn ghost small', text: t`现在清除`, onclick: async () => {
+      if (!confirm(t`清除这台手机上所有没发出的草稿？清除后找不回来。`)) return
+      await device.forgetDrafts()
+      drafts.hidden = true
+      toast(t`草稿已清除`)
+    } }),
+  ])
 
   // The file's name says when, in local time as the report does: 2026-10-25 2103.
   const now = new Date()
@@ -77,6 +105,7 @@ export function openDiagnostics({ api, el, toast, saveFile, getChat }) {
     el('p', { class: 'hint', text: t`出了问题时，把下面这份日志发给开发者（QQ 群、GitHub 或私信），能更快找到原因。日志只存在这台设备上，应用不会自己发出去；下面就是要发的全部内容，可以先看一遍。里面有最近的错误和操作记录（改了哪些设置、点了哪些操作，不记内容），没有对话和角色卡的内容，密钥、令牌和电脑的用户名已经去掉。` }),
     el('label', { class: 'check-row' }, [withTurn, el('span', { text: chat ? t`附带当前对话的最后一轮（你的输入和模型的原始输出）：回复的格式、视觉小说里认错人这类问题用得上` : t`附带当前对话的最后一轮（先打开一个对话）` })]),
     area,
+    drafts,
     el('div', { class: 'row end diag-actions' }, [
       button(t`清空记录`, async () => {
         if (!confirm(t`清空这台设备上记录的错误和操作？清空后，之前的记录就导不出来了。`)) return

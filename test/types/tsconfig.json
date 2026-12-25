@@ -1,0 +1,8 @@
+{
+  "compilerOptions": {
+    "strict": true, "noEmit": true, "allowJs": true, "checkJs": false,
+    "target": "ES2022", "module": "ESNext", "moduleResolution": "Bundler",
+    "types": [], "lib": ["ES2022"], "paths": { "/*": ["../../web/*"] }
+  },
+  "files": ["boundary.ts", "../../server/turn-events.mjs"]
+}

@@ -3,7 +3,7 @@
 // chat variables, and the prompt a card lays out for generateRaw.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { bookByName, bookNames, entryFromTh, fieldChange, parseUpdates, rawRequest, setFrameVars, thEntry, withChatChanges, writeChatBook } from '../server/frames.mjs'
+import { bookByName, bindChatBook, chatBookFor, bookNames, entryFromTh, fieldChange, parseUpdates, rawRequest, setFrameVars, thEntry, withChatChanges, writeChatBook } from '../server/frames.mjs'
 import { normalizeBook } from '../server/worldbook.mjs'
 
 const book = () => ({
@@ -55,6 +55,15 @@ test('books by the names a card uses: its own, mounted, global', () => {
   const card = { id: 'c1', worldbookIds: ['b2'] }
   assert.deepEqual(bookNames(books, card, ['g1']), { own: '性斗学园', mounted: ['城市'], global: ['通用'], chat: [], bound: '' })
   assert.equal(bookNames(books, card, [], { boundBook: '城市' }).bound, '城市', 'the book a card bound to the chat (rebindChatWorldbook)')
+  assert.equal(bookNames(books, card, [], { boundBook: '拆下的书' }).bound, '', 'a book the chat no longer reads is not its chat book')
+  // getOrCreateChatWorldbook: a name another book has is refused, one this chat's card made is bound as it is.
+  const chat = { id: 'a-1' }
+  assert.throws(() => chatBookFor(chat, '城市', books), /换个名字/)
+  assert.equal(chat.boundBook, undefined)
+  assert.deepEqual(chatBookFor(chat, '', books), { name: 'Chat_Book_a_1', created: true })
+  assert.deepEqual(chatBookFor(chat, '别的', books), { name: 'Chat_Book_a_1', created: false })
+  assert.equal(bindChatBook(chat, null), true)
+  assert.deepEqual([chatBookFor(chat, 'Chat_Book_a_1', books).created, chat.boundBook, chat.chatBooks.length], [false, 'Chat_Book_a_1', 1])
   assert.equal(bookByName(books, '', card).id, 'card-c1')
   assert.equal(bookByName(books, '城市', card).id, 'b2')
   assert.equal(bookByName(books, '没有', card), null)

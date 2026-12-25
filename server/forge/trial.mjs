@@ -17,7 +17,7 @@ import { applyWrites, displayText } from '../state.mjs'
 import { httpError } from '../store.mjs'
 import { hasEjs, splitDecorators, templateSession } from '../template.mjs'
 import { greetingList } from '../../web/shared/card-edit.js'
-import { PLACEMENT } from '../../web/shared/regex.js'
+import { PLACEMENT, withoutPages } from '../../web/shared/regex.js'
 import { cleanPath, joinPath } from '../../web/shared/status.js'
 import { getPath, unwrap } from '../../web/shared/vars.js'
 import { booksForCard, chatScripts, createChat, pathTo, presetFor } from '../chats.mjs'
@@ -547,9 +547,9 @@ export function trialFindings(report, card) {
 }
 
 /**
- * @param deps - from createForge: { store, engine, load, save, serial, run, jobs, removeFile, cutNote, rulebooks }
+ * @param deps - from createForge: { store, engine, load, save, serial, run, jobs, cutNote, rulebooks }
  */
-export function createTrial({ store, engine, load, save, serial, run, jobs, removeFile, cutNote, rulebooks = null }) {
+export function createTrial({ store, engine, load, save, serial, run, jobs, cutNote, rulebooks = null }) {
   const idOf = trialSessionId
   // The chat each running trial plays in: stopping has to reach the turn under way as well.
   const playing = new Map()
@@ -640,7 +640,7 @@ export function createTrial({ store, engine, load, save, serial, run, jobs, remo
         told.push(`（${asked?.text ?? ''}）`)
       }
       // The page shows a reply without its marks.
-      const shown = applyScripts(node.display ?? displayText(node.text), scripts, { placement: PLACEMENT.AI_OUTPUT, target: 'display', depth: 0 }).replace(/```html[\s\S]*?```/g, '').replace(/<StatusPlaceHolderImpl\/>/g, '').trim()
+      const shown = withoutPages(applyScripts(node.display ?? displayText(node.text), scripts, { placement: PLACEMENT.AI_OUTPUT, target: 'display', depth: 0 })).replace(/<StatusPlaceHolderImpl\/>/g, '').trim()
       parts.push(shown)
       told.push(shown)
       problems.push(...roundChecks({ text: node.text, shown, node }, node.gate ? stopNeeds(needs) : needs))
@@ -827,11 +827,5 @@ export function createTrial({ store, engine, load, save, serial, run, jobs, remo
     },
 
     trialRunning: cardId => jobs.has(idOf(cardId)),
-
-    /** A deleted card's goes with it. */
-    async dropTrial(cardId) {
-      jobs.get(idOf(cardId))?.controller.abort()
-      await removeFile(idOf(cardId))
-    },
   }
 }

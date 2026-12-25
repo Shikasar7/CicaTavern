@@ -1,6 +1,6 @@
 import { msg } from '../i18n.mjs'
 import { estimateTokens } from '../context.mjs'
-import { ENOUGH, addUsage, afterSearch, parseJson, readText, searchLog, sse, streamEnd } from './common.mjs'
+import { ENOUGH, addUsage, afterSearch, parseJson, pictureParts, readText, searchLog, sse, streamEnd } from './common.mjs'
 
 export const ANTHROPIC_SMALL_MAX = 8192
 // At most this many searches in one reply (Anthropic's max_uses).
@@ -36,6 +36,8 @@ export function messagesBody(provider, modelId, { system, messages, maxTokens, t
     const end = { type: 'text', text: m.content.slice(m.cacheHead ?? 0), ...(mark ? { cache_control: cache } : {}) }
     return m.cacheHead ? [{ type: 'text', text: m.content.slice(0, m.cacheHead), cache_control: cache }, end] : [end]
   }
+  // Its pictures ahead of its words; the marks stay on the words, so the pictures are in what they cache.
+  const pictures = m => (m.pictures ? pictureParts({ ...m, content: '' }, ({ type, data }) => ({ type: 'image', source: { type: 'base64', media_type: type, data } }), text => ({ type: 'text', text })) : [])
   return {
     model: modelId,
     max_tokens: maxTokens || ANTHROPIC_SMALL_MAX,
@@ -45,7 +47,7 @@ export function messagesBody(provider, modelId, { system, messages, maxTokens, t
       const mark = i === last || m.cache
       if (m.calls) return { role: 'assistant', content: anthropicCalls(m) }
       if (m.role === 'tool') return { role: 'user', content: m.results.map(({ id, text, ok }, at) => ({ type: 'tool_result', tool_use_id: id, content: text, ...(ok === false ? { is_error: true } : {}), ...(marked && m.cache && at === m.results.length - 1 ? { cache_control: cache } : {}) })) }
-      return marked && !Array.isArray(m.content) && (mark || m.cacheHead) ? { role: m.role, content: blocks(m, mark) } : { role: m.role, content: m.content }
+      return marked && !Array.isArray(m.content) && (mark || m.cacheHead) ? { role: m.role, content: [...pictures(m), ...blocks(m, mark)] } : { role: m.role, content: m.pictures ? [...pictures(m), { type: 'text', text: m.content }] : m.content }
     }),
     stream,
     ...(search === 'anthropic' || tools ? { tools: [...(tools ?? []).map(({ name, description, parameters }) => ({ name, description, input_schema: parameters })), ...(search === 'anthropic' ? [{ type: 'web_search_20250305', name: 'web_search', max_uses: SEARCHES_PER_REPLY }] : [])] } : {}),

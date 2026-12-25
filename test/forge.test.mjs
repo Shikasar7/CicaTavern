@@ -313,6 +313,17 @@ test('a round or a plan that came out unreadable can be asked again of another m
   assert.equal((await store.getSettings()).model, writer)
 })
 
+test('a long message is read whole, and one past the limit is refused and not cut', async t => {
+  const { forge, fake } = await setup(t)
+  const long = `${'字'.repeat(29_000)}末尾`
+  const draft = await settled(forge, (await forge.create({ text: long })).id)
+  assert.equal(draft.rounds[0].user.text, long)
+  assert.match(fake.seen.at(-1).messages.at(-1).content, /字末尾/)
+  await assert.rejects(forge.create({ text: '字'.repeat(30_001) }), /30001 字，一次最多 30000 字/)
+  await assert.rejects(forge.say(draft.id, { text: '字'.repeat(30_001) }), /附文件/)
+  assert.equal((await forge.get(draft.id)).rounds.length, 1, 'nothing is added')
+})
+
 test('a call can be stopped; one cut off by a restart shows as such; no model, no talk', async t => {
   const { forge, store, slow, root, provider } = await setup(t)
   const draft = await forge.create({ text: '慢一点', model: `${slow.id}/slow` })

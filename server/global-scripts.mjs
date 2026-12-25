@@ -9,6 +9,7 @@
 import { cleanHelperList, helperSummary } from './helper-scripts.mjs'
 import { keptScripts } from './preset-scripts.mjs'
 import { cleanEntry } from '../web/shared/frame-permissions.js'
+import { pluginNow } from '../web/shared/abilities.js'
 
 // At most, all together: as a preset's (preset-scripts.mjs keptScripts cuts each file to its own room).
 const MAX_SCRIPTS = 40
@@ -100,6 +101,8 @@ export const globalPermissionOf = (meta, name) => cleanEntry(globalPermissions(m
  */
 export const pluginPermissions = meta => (meta?.scriptPermissions?.byPlugin && typeof meta.scriptPermissions.byPlugin === 'object' ? meta.scriptPermissions.byPlugin : {})
 export const pluginPermissionOf = (meta, id) => cleanEntry(pluginPermissions(meta)[String(id ?? '')])
+/** `plugins` (records) as they run now: each without what the player turned off (shared/abilities.js pluginNow). */
+export const asTheyRun = (meta, plugins) => plugins.map(plugin => pluginNow(plugin, pluginPermissionOf(meta, plugin.id).off))
 /** The permissions with the scripts' answers changed, the plugins' kept. */
 export const withScriptAnswers = (meta, byScript) => ({ ...(meta?.scriptPermissions ?? {}), byScript })
 /** The permissions with one plugin's answers changed (null: gone), the rest kept. */
@@ -108,9 +111,9 @@ export function withPluginAnswers(meta, id, entry) {
   return { ...(meta?.scriptPermissions ?? {}), byPlugin: entry ? { ...rest, [id]: entry } : rest }
 }
 
-/** The library as the page shows it: what each is, its switch, the permissions; no text. */
+/** The library as the page shows it: what each is, its switch, the permissions, the plugins as they run now; no text. */
 export function globalView(meta) {
-  return { helperList: meta.helperList, helperReadAt: meta.helperReadAt, scriptPermissions: meta.scriptPermissions, plugins: Array.isArray(meta.plugins) ? meta.plugins : [], gonePlugins: gonePluginsOf(meta) }
+  return { helperList: meta.helperList, helperReadAt: meta.helperReadAt, scriptPermissions: meta.scriptPermissions, plugins: asTheyRun(meta, Array.isArray(meta.plugins) ? meta.plugins : []), gonePlugins: gonePluginsOf(meta) }
 }
 
 /** How many uninstalled plugins are remembered (gonePlugins). */

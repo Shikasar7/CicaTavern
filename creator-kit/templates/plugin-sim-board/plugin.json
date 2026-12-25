@@ -1,0 +1,16 @@
+{
+  "$schema": "https://raw.githubusercontent.com/CicaTavern-Workshop/creator-kit/main/spec/schema/plugin.schema.json",
+  "format": "cicatavern-plugin",
+  "version": 1,
+  "name": "账本盘面",
+  "about": "把模拟经营的盘面换成一页账本：看钱和客人、派活、招待、拿主意、打烊都在这一页上。",
+  "requires": { "app": "4.0.0" },
+  "release": { "id": "zhangben-panmian", "version": "1.0.0", "changes": "" },
+  "scripts": [],
+  "pages": {
+    "simBoard": {
+      "title": "账本",
+      "html": "@file src/board.html"
+    }
+  }
+}

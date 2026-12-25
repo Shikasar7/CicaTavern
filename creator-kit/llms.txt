@@ -41,6 +41,7 @@
 - [tutorial/09-题材包.md](tutorial/09-题材包.md): genre.json 的 pack 字段（叫法、开局技能、档位、外观、谁上场、收服、类型克制）、从卡存成题材包、从规则窗口读进来和发布
 - [tutorial/10-投稿和更新.md](tutorial/10-投稿和更新.md): 在应用里发布的五步、审核；改和撤回：发新版本（一页的发布更新、选文件更新、审核中换新版、版本号变大、重新审核、已通过等发布、玩家自己点更新）、撤回（作者钥匙签名、下次更新清单生效、装过的照常能用）、申诉、换设备（先导出导入钥匙；不导入就发布会换下旧钥匙）
 - [tutorial/11-让你的 agent 来做.md](tutorial/11-让你的%20agent%20来做.md): 把工具包交给编程助手；开场话；人要做的三件事
+- [tutorial/12-扩展.md](tutorial/12-扩展.md): 扩展（.cicaext）：在应用页面里运行的代码，manifest.json、activate(ctx)、ctx 的全部接口、稳定元素名单、和 SillyTavern 扩展的对应；不上工坊
 
 ## 样板
 
@@ -49,6 +50,7 @@
 - [templates/card-game-rules/README.md](templates/card-game-rules/README.md): 带游戏规则的卡（card.json 里的 extensions.cicatavern.game）
 - [templates/card-frame-ui/README.md](templates/card-frame-ui/README.md): 带 @frame-ui 卡片界面和一张界面图的卡，界面代码用 @file 引 frame-ui.js，pack 打成 .cicapack
 - [templates/plugin-panel/README.md](templates/plugin-panel/README.md): 带右栏面板的插件，代码用 @file 引 src/，pack 打成一个 .json；旁边的 AGENTS.md 给编程助手
+- [templates/plugin-library/README.md](templates/plugin-library/README.md): 新建和修改预设、人设、角色卡、世界书的插件（CicaTavern.presets、personas、characters、books），记下 changeId 能整套收回；旁边的 AGENTS.md 给编程助手
 - [templates/plugin-transport/README.md](templates/plugin-transport/README.md): 改写请求和回复的插件（CicaTavern.transport.register），在服务器的沙盒里跑，写了 requires.app 3.2.0；旁边的 AGENTS.md 给编程助手
 - [templates/mod-basic/README.md](templates/mod-basic/README.md): 给工坊里一张卡做的 mod（mod.json），pack 打成 .cicamod，在应用里「从文件装 mod…」试
 - [templates/preset/README.md](templates/preset/README.md): 预设（SillyTavern 格式）

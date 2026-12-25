@@ -38,6 +38,8 @@ test('editions: capabilities by name, unknown names are the personal install', (
   )
   assert.equal(featuresOf('release').lan, true)
   assert.equal(featuresOf('android').lan, false)
+  // OpenAI sends the sign-in back to 127.0.0.1, from this computer's own browser.
+  assert.deepEqual(['personal', 'release', 'android'].map(e => featuresOf(e).chatgptLogin), [true, true, false])
   // The phone's Node 18 has no http.Agent proxyEnv, so it has no 网络代理 setting.
   assert.deepEqual(['personal', 'release', 'android'].map(e => featuresOf(e).proxy), [true, true, false])
   // Every edition is CicaTavern; this machine's own install keeps its data folder and port.

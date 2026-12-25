@@ -6,6 +6,7 @@
 // to, they close it, asking first when something typed is not saved. Everything stays
 // in one form, so one 保存 saves every part.
 import { t } from '/i18n.js'
+import { guideMark } from '/manual-links.js'
 
 // Line icons in the app's stroke style (style.css draws them).
 export const MENU_ICONS = {
@@ -22,6 +23,7 @@ export const MENU_ICONS = {
 // What can be done with a message (app.js renderNode) and with a picture under it (media.js), in the same stroke.
 const line = paths => `<svg viewBox="0 0 20 20" aria-hidden="true">${paths}</svg>`
 export const ACTION_ICONS = {
+  plugin: line('<path d="M8 4.6a1.9 1.9 0 0 1 3.8 0V6H15a1.2 1.2 0 0 1 1.2 1.2v2.6h-1.4a1.9 1.9 0 0 0 0 3.8h1.4v1.7a1.2 1.2 0 0 1-1.2 1.2H5a1.2 1.2 0 0 1-1.2-1.2V7.2A1.2 1.2 0 0 1 5 6h3z"/>'),
   redo: line('<path d="M15.6 8.2A6 6 0 1 0 16 11"/><path d="M16.2 4.4v4h-4"/>'),
   more: line('<path d="M4.6 10h.01M10 10h.01M15.4 10h.01" stroke-width="2.4"/>'),
   copy: line('<rect x="7" y="7" width="9.5" height="9.5" rx="2.2"/><path d="M13 7V5.2A1.7 1.7 0 0 0 11.3 3.5H5.2a1.7 1.7 0 0 0-1.7 1.7v6.1A1.7 1.7 0 0 0 5.2 13H7"/>'),
@@ -319,7 +321,8 @@ export function createMenu({ dialog, form, el, title: menuTitle, edits = countsA
 
   /**
    * Lay the window out (again). Keeps the page shown if it is still there.
-   * @param panels - [{ id, title, icon, aside, rows: (section id | Node)[] }]
+   * @param panels - [{ id, title, icon, aside, guide, rows: (section id | Node)[] }]; guide: the chapter of 使用指南 its pages have a ? to,
+   *   a section's own `guide` first.
    * @param sections - [{ id, title, crumb, tag, look: 'own' | 'shared', lead (the row the next ones hang on: it stands out), summary(), status() → [kind, text] | null,
    *   body: Node[] | pane: Element (a page), or action() (another window), hidden }]
    * @param footStart / footEnd - buttons at the start / before 保存 in the save row.
@@ -339,6 +342,7 @@ export function createMenu({ dialog, form, el, title: menuTitle, edits = countsA
         const section = sections.find(s => s.id === row)
         if (!section) return null
         // A page says where it sits: its panel, unless it says more itself.
+        section.guide = section.guide ?? panel.guide
         section.crumb = section.crumb ?? (section.tag ? `${panel.title} · ${section.tag}` : panel.title)
         const made = entry(section)
         entries.set(row, made)
@@ -395,7 +399,8 @@ export function createMenu({ dialog, form, el, title: menuTitle, edits = countsA
     const dirtyNote = el('span', { class: 'menu-dirty', hidden: true, text: t`有改动还没保存` })
     const saveButton = save ? el('button', { type: 'button', class: 'btn primary', text: save.text ?? t`保存`, onclick: save.onClick }) : null
     const closeButton = el('button', { type: 'button', class: 'btn', text: t`关闭`, onclick: () => up() })
-    const head = el('div', { class: 'menu-head' }, [back, el('div', { class: 'menu-titles' }, [crumb, title]), finder])
+    const mark = el('span', { class: 'menu-guide' })
+    const head = el('div', { class: 'menu-head' }, [back, el('div', { class: 'menu-titles' }, [crumb, title]), mark, finder])
     form.replaceChildren(
       head,
       body,
@@ -404,7 +409,7 @@ export function createMenu({ dialog, form, el, title: menuTitle, edits = countsA
         el('div', { class: 'row' }, [dirtyNote, ...footEnd, closeButton, saveButton]),
       ]),
     )
-    view = { home, homeTitle, head, panels: panelNodes, panes, back, crumb, title, body, found, finder, entries, dirtyNote, saveButton, closeButton }
+    view = { home, homeTitle, head, panels: panelNodes, panes, back, crumb, title, mark, body, found, finder, entries, dirtyNote, saveButton, closeButton }
     setDirty(dirty)
     show(sections.some(s => s.id === current && !s.action) ? current : null)
   }
@@ -458,6 +463,7 @@ export function createMenu({ dialog, form, el, title: menuTitle, edits = countsA
     view.crumb.hidden = !section?.crumb
     view.crumb.textContent = section?.crumb ?? ''
     view.title.textContent = section ? section.title : view.homeTitle
+    view.mark.replaceChildren(...(section?.guide ? [guideMark(section.guide)] : []))
     if (!section) refresh()
     view.body.scrollTop = 0
     // The row clicked (or the page left) is hidden now: focus stays in the window, so its next Esc is the

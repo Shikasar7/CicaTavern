@@ -3,7 +3,7 @@
 // novel's marks (【名字|表情】「台词」, web/shared/vn.js takeMarks) and, where a line has none, its guess at who says a
 // quote standing alone on its line (splitLines). The text itself is never changed. Pure functions, so Node can test
 // them; no \p{} or Intl.
-import { splitLines, takeMarks } from './vn.js'
+import { markFace, splitLines, takeMarks } from './vn.js'
 import { FACE_WORDS } from './stage.js'
 
 // A quote's closing mark, by its opening one.
@@ -65,8 +65,11 @@ function quoteAt(line, at) {
   return { words: line.slice(at + 1, shut), quote: line.slice(at, end), end, open: false }
 }
 
-/** The word shown by a bubble's name for its expression ('' for none or calm). */
-export const faceWord = face => (face && face !== 'neutral' ? FACE_WORDS[face] ?? '' : '')
+/**
+ * The word shown by a bubble's name for its expression ('' for none or calm).
+ * @param moods - the speaker's own 表情 and 动作 (closet.js): one of them goes by its name.
+ */
+export const faceWord = (face, moods = []) => (face && face !== 'neutral' ? FACE_WORDS[face] ?? (moods ?? []).find(mood => mood.id === face)?.name ?? '' : '')
 
 /**
  * A reply as the group chat shows it, in order:
@@ -75,9 +78,10 @@ export const faceWord = face => (face && face !== 'neutral' ? FACE_WORDS[face] ?
  *                                                               one line someone says: its words without their quote marks,
  *                                                               and as written (`quote`: marks and a voice tag after it in);
  *                                                               `open` while its quote is still being written, `cont` when the
- *                                                               one before was theirs too, with nothing told between
+ *                                                               one before was theirs too, with nothing told between;
+ *                                                               `face`: one of EXPRESSIONS, the id of one of their own, or null
  * Null when nobody says anything in it the way it can tell (it is shown as it always was).
- * @param names - speakerNames() of web/shared/vn.js.
+ * @param names - speakerNames() of web/shared/vn.js, with `moods` for those who have their own (closet.js withMoods).
  * @param options.partial - the reply is still coming in: its last row may stop halfway.
  */
 export function chatBeats(text, names = [], { partial = false } = {}) {
@@ -197,7 +201,7 @@ ${row.slice(0, end)}`
     const says = [...mark.says]
     if (lone && !says.length) {
       const at = line.search(OPENER)
-      if (at >= 0) says.push({ at, name: lone.name, face: lone.face })
+      if (at >= 0) says.push({ ...lone, at })
     }
     lone = null
     if (says.length) {
@@ -207,7 +211,8 @@ ${row.slice(0, end)}`
         const before = line.slice(from, one.at).replace(LEAD_TAIL, '')
         if (!EMPTY_PIECE.test(plain(before))) told.push(before)
         const quote = quoteAt(line, one.at)
-        say(castOf(one.name, names), one.face, quote, quote.open && last)
+        const who = castOf(one.name, names)
+        say(who, markFace(one, names.find(entry => entry.name === who.name)), quote, quote.open && last)
         carryOn(quote, i, last)
         from = quote.end
       }

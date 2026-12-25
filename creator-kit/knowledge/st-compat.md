@@ -2,10 +2,10 @@
 title: 同一张卡在 CicaTavern 和 SillyTavern 里的差别
 summary: 一张卡导到另一边时哪些照常、哪些要装扩展、哪些只有 CicaTavern 有，怎么写一张两边都能玩的卡
 since: 3.0.0
-checked: 3.2.0
+checked: 4.0.0
 help: [macros, chat-show-reasoning, card-export, card-export-charx, card-export-pack, card-edit-export, forge-export-st, card-import, card-import-zip, risu-cards, card-ejs-template, mvu-variables, mvu-status-bar, card-cover, card-ui-frames, regex-st-compat, book-st-compat, book-variable-macros, forge-player-name, writing-persona-import-export, game-heroes, faq-group-chat, chat-export-sillytavern, preset-post-mode, preset-thinking, sim-gameplay, preset-import]
 sources: [server/macros.mjs, server/cards.mjs, server/forge/st-export.mjs, server/forge/cover-frame.mjs, server/card-pack.mjs, web/shared/risu.js, server/prompt.mjs, server/presets.mjs, server/helper-scripts.mjs, web/shared/regex.js, web/compat.js, server/card-scripts.mjs, server/turn-commit.mjs, server/engine.mjs]
-fingerprint: 02a71ee70caf
+fingerprint: 2b5cd6931ad9
 ---
 
 # 同一张卡在 CicaTavern 和 SillyTavern 里的差别
@@ -16,7 +16,7 @@ fingerprint: 02a71ee70caf
 - 在 CicaTavern 里**不用装任何东西**的：EJS 模板、MVU 变量更新和变量规则、状态栏、酒馆助手的常用函数。同一张卡到 SillyTavern 里，要装「提示词模板」扩展（EJS）、酒馆助手（脚本、MVU、卡片界面），卡里还要带着 MVU 框架脚本。
 - **只有 CicaTavern 有的**：`CicaTavern` 对象（`assetUrl`、`sheet`、`frameUi`……）、`@frame-ui` 自动载入、游戏规则 `extensions.cicatavern.game`、模拟经营 `extensions.cicatavern.sim`、开场页、应用画的状态栏、剧本、角色名册和立绘场景 CG、群像。卡里用到的地方要写成 `window.CicaTavern?.xxx` 先判断，SillyTavern 里没有时退回去。
 - 导出的 PNG 里同时写两份：`chara`（V2 的拷贝）和 `ccv3`（V3）；导出的 JSON 是 V3（`chara_card_v3`）。导出时以原来导入的那份（PNG 或 JSON）为底，原文件里 CicaTavern 不认的字段（酒馆助手脚本、别的扩展）原样带回去。3.1.0 和更早的版本里，从 JSON 导入、没有图片的卡导出时不带这些，见「常见错误」。
-- 立绘、场景图、CG、界面图都不在 PNG 和 JSON 里。给 SillyTavern 带图用「.charx 文件」（主角的立绘和表情、场景、CG，SillyTavern 1.13 以上）；「带上图片和设置…」的压缩包 SillyTavern 只认里面的 `card.png`（或 `card.json`）。
+- 立绘、场景图、CG、界面图都不在 PNG 和 JSON 里。3.2.2 起，卡里可以写素材包的地址（`extensions.cicatavern.asset_manifest_url` 或 `asset_pack`），玩家导入后可以选择下载，SillyTavern 不认，写法见 [../spec/card.md](../spec/card.md)。给 SillyTavern 带图用「.charx 文件」（主角的立绘和表情、场景、CG，SillyTavern 1.13 以上）；「带上图片和设置…」的压缩包 SillyTavern 只认里面的 `card.png`（或 `card.json`）。
 - 宏：3.2.0 起新开的对话里，世界书条目认的宏和 SillyTavern 一样（`{{char}}`、`{{user}}`、随机和骰子、变量宏、时间日期、`{{lastMessage}}` 一族、卡字段宏）；开场白里变量宏开局执行一次，时间、最近消息、卡字段宏不认。之前开的对话和 3.1.0 及更早的版本，世界书里只认前三类和 `{{//}}`、`{{newline}}`、`{{trim}}`。
 - **带世界书的卡要写 `data.extensions.world`**，值是 `data.character_book.name`，一字不差。SillyTavern（1.18.0 实测）导入卡时问「要不要导入世界书」，点了「是」也只按这个名字挂：没写的话世界书进了列表、却没挂到卡上，条目一条不发，变量出不来，状态栏是空的。CicaTavern 不看这一项，所以在这里试玩测不出来。样板都写了；3.1.0 之后的 CicaTavern 导出时会补上。
 - 世界书的分组、粘性、冷却、延迟、单条扫描深度、向量化在 CicaTavern 里不用（字段保留，导出带回去）。靠这些做玩法的卡，在 CicaTavern 里行为会不同。
@@ -32,6 +32,10 @@ fingerprint: 02a71ee70caf
 | MVU 变量（`[InitVar]`、`<UpdateVariable>`） | 内置，不运行 MVU 脚本本身 | 装酒馆助手，卡里带 MVU 框架脚本 | 卡里带上 MVU 框架脚本：CicaTavern 认出来不跑，不冲突；见 [./mvu.md](./mvu.md) |
 | MVU 变量规则（Zod 脚本 `registerMvuSchema`） | 读进后台照规则检查，精简实现 | 酒馆助手 + MVU | 规则写在卡里的脚本里，不要放在网上（放网上的 CicaTavern 读不到） |
 | 卡的其他酒馆助手脚本 | 部分函数；跟着变量的在后台跑，其余在页面上跑 | 装酒馆助手 | 只用两边都支持的函数，不碰 SillyTavern 页面；见 [./scripts.md](./scripts.md) |
+| 脚本登记的斜杠命令（`SlashCommandParser.addCommandObject`、`registerSlashCommand`） | 能用（4.0.0 起），输入框和 `triggerSlash` 都能调；自带命令的名字不能用 | 照常 | 照 SillyTavern 的写法写；见 [./scripts.md](./scripts.md) |
+| 发送前改请求的事件（`CHAT_COMPLETION_PROMPT_READY`、`GENERATE_AFTER_DATA`、`CHAT_COMPLETION_SETTINGS_READY`） | 4.0.0 起，卡、预设、全局的页面脚本能用，玩家允许后才起作用；只认改 `messages`、`tools`、`tool_choice`、`stream`；更早的版本不触发 | 照常，不用玩家允许 | 玩家不允许时也要能玩；见 [./scripts.md](./scripts.md) |
+| 登记给模型用的工具（`SillyTavern.getContext()` 的 `registerFunctionTool`、`ToolManager`） | 4.0.0 起能登记，但不会自动交给模型，也不替你执行 | 照常 | 别靠它做核心功能 |
+| SillyTavern 的扩展 | 装不了。4.0.0 起的「扩展」是 CicaTavern 自己的格式（`.cicaext`），见 [../tutorial/12-扩展.md](../tutorial/12-扩展.md) | 照常 | 卡别依赖别的扩展的界面和函数 |
 | 应用画的状态栏（`extensions.cicatavern.status_bar`） | 应用照变量画 | 不认 | 要在 SillyTavern 里也有状态栏，另写一条正则换出 HTML 状态栏；见 [./status-bar.md](./status-bar.md) |
 | 卡片界面（正则换出的 HTML） | 小窗里运行，有酒馆助手兼容层 | 装酒馆助手，HTML 写成 ```` ```html ```` 整页 | 用 ```` ```html ```` 整页；见下面「卡片界面两边都能用」 |
 | `@frame-ui` 界面代码 | 写了 `@frame-ui` 的界面自动先载入 | 不会自动载入 | 小壳在 `CicaTavern.frameUi` 不为 true 时自己读条目运行 |
@@ -40,7 +44,7 @@ fingerprint: 02a71ee70caf
 | 模拟经营（`extensions.cicatavern.sim`） | 输入框上方的经营盘面，每轮把经营的事附在消息里 | 不认，整个不生效 | 卡的设定和变量要能脱离经营单独读通 |
 | 群像（几位主角轮流） | 游戏规则的功能，游戏菜单里切换 | 没有，只剩普通的变量 | 变量照常写；切换主角靠玩家在正文里说 |
 | 开场页（`extensions.cicatavern.cover`） | 显示在开场白上面 | 导出时变成第一条开场白 + 两条正则；装了酒馆助手才显示，没装是一行说明 | 默认带；卡要给没装酒馆助手的人，在开场页设置里去掉「导出到 SillyTavern 时带上开场页」 |
-| 立绘、场景、CG、界面图 | 存在卡旁边，按名字取 | 不在卡文件里 | 用 .charx 带立绘场景 CG；界面图只在卡包里；见 [../tutorial/02-带素材的卡（文件包）.md](../tutorial/02-带素材的卡（文件包）.md) |
+| 立绘、场景、CG、界面图 | 存在卡旁边，按名字取 | 不在卡文件里 | 用 .charx 带立绘场景 CG；界面图只在卡包和素材包里；见 [../tutorial/02-带素材的卡（文件包）.md](../tutorial/02-带素材的卡（文件包）.md) |
 | 显示正则（`markdownOnly`） | 照 SillyTavern 规则；换出的 HTML 会运行 | 照常 | 见 [./regex.md](./regex.md) |
 | 作用于斜杠命令、推理的正则 | 不运行（勾选导出时带回） | 照常 | 别靠它们做核心功能 |
 | 宏 | 世界书、开场白里只认一部分（见下） | 全认 | 世界书里只用 `{{char}}`、`{{user}}`、`{{random}}`、`{{roll}}`、变量宏；见 [./macros.md](./macros.md) |
@@ -48,10 +52,12 @@ fingerprint: 02a71ee70caf
 | 世界书 | 支持常用设置；分组、粘性、冷却、延迟不用 | 全支持 | 核心玩法别靠分组和粘性；见 [./worldbook.md](./worldbook.md) |
 | 玩家名 | 可以给卡另起（`user_name`） | 用玩家的人设名 | 卡里写 `{{user}}` 或 `<user>`，创作者备注写建议的名字 |
 | 剧本、只读变量（`plots`、`read_only`） | 有 | 不认 | 不影响卡的正文 |
+| 酒馆助手新建、修改预设、人设、角色卡、世界书的函数 | 4.0.0 起能用，每次改动玩家都能撤销；`loadPreset` 只换当前对话的预设，`getPersona` 返回 Promise，见 [./scripts.md](./scripts.md) | 能用 | 照酒馆助手写，读的时候都加 `await`；3.x 里没有，接住错误 |
+| 酒馆助手的对话世界书（`getOrCreateChatWorldbook`、`setChatLorebook`） | 4.0.0 起能用，新建的只属于这个对话，后台脚本里也有；`setChatLorebook` 只能绑这个对话已经在用的书；更早的版本里调用会报错 | 能用 | 照酒馆助手写，旧版里接住错误 |
 | 楼层的 `extra.reasoning`（模型的原生思考） | 玩家开着「显示模型的思考过程」才存；存了的话页面脚本、卡片界面、后台脚本都读得到，刚写完的那一楼也有；正文为空的回复不存楼 | 照常 | 先判断 `extra?.reasoning` 有没有，没有时有后备；见 [./scripts.md](./scripts.md) |
 | 推理格式（`powerUserSettings.reasoning`、`getPresetManager('reasoning')`） | 只在页面脚本和卡片界面里有；固定是自动认 `<think>` 这一类标签（折叠显示，但留在正文里，会随历史发回，除非预设正则删掉，所以 `add_to_prompts` 是 `true`）；自己起名的一对字面标签（`<名字>`、`</名字>`，名字用字母、数字、`_`、`-`）`savePreset` 存进对话正在用的预设（最多 3 个，应用自带的预设不存），之后写的回复按它折叠（3.2.0 起；以前存不进）；别的写法拒绝；别的 `getPresetManager(...)` 返回 `null` | 照常，能设任意标签 | 先看 `auto_parse`，开着就不设；`savePreset` 包 `try/catch` |
 | 预设的「同酒馆」条目（聊天记录之后的） | 用供应商的模型时按各自的角色单独成消息，挨着的同角色合成一条；「系统」条目只在 Anthropic 官方接口的较新 Claude 模型上、而且站在允许的位置（紧跟用户消息，后面是 AI 助手消息或结尾）时单独发，其他情况放进用户消息的 `<预设指令>` 里 | 按各自的角色发 | 别靠「系统」条目的位置做关键功能；见 [./prompt-assembly.md](./prompt-assembly.md) |
-| 预设的 `show_thoughts`、`reasoning_effort` | `show_thoughts` 只在导入后提示玩家打开「显示模型的思考过程」，不自动改；`reasoning_effort` 记成预设的努力程度（`auto` 和认不出的值不记），脚本 `getPreset('in_use').settings.reasoning_effort` 读到的就是它（没设是 `auto`），`request_thoughts` 是预设的 `show_thoughts` | 照常 | 见 [../tutorial/07-预设、正则集、世界书、文风.md](../tutorial/07-预设、正则集、世界书、文风.md) |
+| 预设的 `show_thoughts`、`reasoning_effort` | `show_thoughts` 只在导入后提示玩家打开「显示模型的思考过程」，不自动改；`reasoning_effort` 记成预设的努力程度（`auto` 和认不出的值不记），脚本 `getPreset('in_use').settings.reasoning_effort` 读到的就是它（没设是 `auto`），`request_thoughts` 是预设的 `show_thoughts`；4.0.0 起脚本用 `replacePreset` 这类函数也能改这两项 | 照常 | 见 [../tutorial/07-预设、正则集、世界书、文风.md](../tutorial/07-预设、正则集、世界书、文风.md) |
 | 预设依赖外部扩展 | 3.2.1 起，识别出已启用的请求改写、工具绑定或回复整理步骤时，预设列表会标「部分兼容」。导入不会执行这些外部步骤 | 取决于安装和启用的扩展 | 在预设顶部看缺哪些步骤。没有提示也要核对实际发出的内容和收到的回复 |
 | 多张卡一起群聊 | 没有，多角色写在一张卡里，用角色名册 | 有群聊 | 一张卡写多个角色两边都能用；`group_only_greetings` CicaTavern 不用 |
 
@@ -61,13 +67,13 @@ fingerprint: 02a71ee70caf
 | --- | --- | --- |
 | 「PNG 图片」 | 卡的头像，`chara`（V2 拷贝，`spec: 'chara_card_v2'`）和 `ccv3`（V3）两段数据 | 直接导入 |
 | 「JSON 文件」 | V3 JSON（`spec: 'chara_card_v3'`, `spec_version: '3.0'`） | 直接导入 |
-| 「.charx 文件」 | 卡、头像、主角的立绘和表情、场景图、卡的 CG | 1.13 以上直接导入：立绘表情进表情包（joy、anger 这类名字），场景进这张卡的背景 |
+| 「.charx 文件」 | 卡、头像、主角的立绘和表情（4.0.0 起包括自己加的表情和动作，按起的名字放）、场景图、卡的 CG | 1.13 以上直接导入：立绘表情进表情包（joy、anger 这类名字），场景进这张卡的背景 |
 | 「带上图片和设置…」 | `card.png`（没头像是 `card.json`）、`cicatavern-pack.json` 和各类图 | 解压，只导入 `card.png` / `card.json`；别的不认 |
 
 导出的卡里：
 
 - 包括在 CicaTavern 里改过的地方：设定、开场白、世界书、卡自己的正则、角色备注。
-- `extensions.cicatavern` 里写着 CicaTavern 自己的东西：`status_bar`、`cover`、`user_name`、`read_only`、`game`（游戏规则）、`sim`（模拟经营）、`plots`、`default_plot`。SillyTavern 不认，一般会原样保存，再导回 CicaTavern 时还在。
+- `extensions.cicatavern` 里写着 CicaTavern 自己的东西：`status_bar`、`cover`、`user_name`、`read_only`、`game`（游戏规则）、`sim`（模拟经营）、`plots`、`default_plot`，和素材包的 `asset_manifest_url`、`asset_pack`、`asset_bindings`（3.2.2 起）。SillyTavern 不认，一般会原样保存，再导回 CicaTavern 时还在。
 - 有开场页的卡（没关「导出到 SillyTavern 时带上开场页」）：第一条开场白换成开场页的标记，原来的开场依次排在后面（成了这条消息的其他版本），多两条正则：一条对模型隐藏开场页，一条只改显示、换出开场页的整页界面。开场页带文字、颜色和动效，不带场景图和立绘。再导回 CicaTavern 时自动复原。
 - 定制外观用到的图（「PNG 图片」「JSON 文件」导出时）直接写进卡里，合计最多 1.5 MB，超出的不带。
 - 不带：你的角色（玩家人设）、文风、挂着的正则集（「修改角色卡」的导出可以勾「导出时带上挂在这张卡上的正则集」）、立绘场景 CG、对话。
@@ -158,6 +164,7 @@ if (!(window.CicaTavern && window.CicaTavern.frameUi)) {
 ```
 ````
 
+- 整页里自己的脚本用到三个反引号时，4.0.0 起也能完整显示，条件是它们不在行首；更早的版本会在那里切断。要兼顾旧版，把它们拆开写。
 - 在 CicaTavern 里，`@frame-ui` 的代码在小壳的 HTML 出来**之前**运行；按上面这样在 SillyTavern 里补载时，代码在 HTML **之后**运行，`DOMContentLoaded` 已经过去了。界面代码里找元素要两种都接得住：
 
   ```js

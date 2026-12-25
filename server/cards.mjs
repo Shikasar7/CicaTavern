@@ -16,7 +16,7 @@ import { msg } from './i18n.mjs'
 import { cleanPlots } from '../web/shared/plot.js'
 import { usesMvu } from './mvu.mjs'
 import { cleanHelperList, helperSummary } from './helper-scripts.mjs'
-import { runsOnPage } from '../web/shared/th-api.js'
+import { mayRunOnPage } from '../web/shared/th-api.js'
 import { helperScriptsOf, schemaScript } from './schema.mjs'
 
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
@@ -119,6 +119,9 @@ function pictureChunks(png) {
   return kept
 }
 
+/** A PNG less the card in it; one with none, or no PNG, as it is. */
+export const withoutCard = png => (rawOfPicture(png) ? Buffer.concat([png.subarray(0, 8), ...pictureChunks(png), pngChunk('IEND', Buffer.alloc(0))]) : png)
+
 /** A PNG less all its text chunks (the card's and others'), for showing; anything else as it is. */
 export function pictureOnly(buffer) {
   if (buffer.length < 8 || !buffer.subarray(0, 8).equals(PNG_SIGNATURE)) return buffer
@@ -168,7 +171,7 @@ export function importOwnCard(json) {
   if (json?.format !== CARD_FORMAT) return null
   const card = json.card
   if (!card || typeof card !== 'object' || typeof card.name !== 'string' || !card.name.trim()) throw httpError(400, msg`角色卡文件不完整`)
-  const { media, game, sim, coverArt: _picked, ...rest } = card
+  const { media, game, sim, coverArt: _picked, fileName: _asked, ...rest } = card
   const avatar = typeof json.avatar === 'string' && json.avatar ? Buffer.from(json.avatar, 'base64') : null
   const coverArt = typeof json.coverArt === 'string' && json.coverArt ? Buffer.from(json.coverArt, 'base64') : null
   return { card: { ...rest, ...assetPack(card.assetPack), ...ownCardFields(card), id: newId(), worldbookIds: [], hasAvatar: Boolean(avatar), ...(coverArt ? { coverArt: Date.now() } : {}), importedAt: new Date().toISOString() }, avatar, coverArt, game, sim }
@@ -515,6 +518,19 @@ export function keptScriptSwitch(old) {
   return kept
 }
 
+/**
+ * `card`, read from a file, as the next version of `old`: its id, and what the player set on it (pictures, voices,
+ * mounted lorebooks, group, switches) stay. `avatar`, `coverArt`: whether the file brings pictures of its own.
+ */
+export function asNextVersion(card, old, { avatar = false, coverArt = false } = {}) {
+  // fileName: the name a script brought it in by (library-writes.mjs importRawCharacter), where it is another than its own.
+  Object.assign(card, { id: old.id, ...(old.fileName ? { fileName: old.fileName } : {}), media: old.media, worldbookIds: old.worldbookIds ?? [], hasAvatar: avatar || old.hasAvatar, group: old.group ?? '', archived: old.archived === true, pinned: old.pinned === true, favorite: old.favorite === true, ...keptScriptSwitch(old) })
+  // 开场页的图 stays, unless the file brings one of its own.
+  if (!coverArt && old.coverArt) card.coverArt = old.coverArt
+  else if (!coverArt) delete card.coverArt
+  return card
+}
+
 export function cardSummary(card) {
   return {
     id: card.id,
@@ -537,7 +553,7 @@ export function cardSummary(card) {
     regexScripts: Array.isArray(card.regexScripts) ? card.regexScripts.length : Number(card.regexScripts) || 0,
     helperScripts: card.helperScripts ?? 0,
     // Scripts the page runs while the card's chat is open, and 脚本按钮 above the input box (web/card-scripts.js).
-    pageScripts: Boolean(card.helperList?.some(item => item.on && (runsOnPage(item) || (item.kind === 'hooks' && item.buttons?.length)))),
+    pageScripts: Boolean(card.helperList?.some(item => item.on && mayRunOnPage(item))),
     hasSchema: Boolean(card.mvuSchema),
     // Replies end with an <UpdateVariable> block (the page offers 补写变量 when one does not).
     mvu: usesMvu(card, card.book ? [card.book] : []),
@@ -554,6 +570,8 @@ export function cardSummary(card) {
     favorite: card.favorite === true,
     // 衣柜 (wear.mjs): somebody in the cast has more than the usual outfit.
     wardrobe: Boolean(card.media?.roster?.some(entry => entry?.wardrobe?.length || entry?.wearPath)),
+    // 换装间 (plans/85) opens for any card with a cast, a wardrobe or none yet.
+    cast: Boolean(card.media?.roster?.length),
     // 读小说 (novel-vn.mjs): a book's card, read in its own chat rather than played.
     ...(card.novel ? { novel: true } : {}),
   }

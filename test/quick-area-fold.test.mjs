@@ -52,9 +52,14 @@ test('快捷按钮 fold and open with a handle, kept across a reload, the chat k
   assert.equal(await page.evaluate(CHEVRON), 'none', 'folded: points up')
 
   // Kept on this device: folded again after a reload.
-  await page.evaluate('setTimeout(() => location.reload(), 0)')
-  await page.until("document.readyState === 'complete' && document.documentElement.dataset.edition && document.querySelector('#quick-area:not([hidden]).folded') && document.querySelector('#transcript .msg')")
-  assert.equal(await page.evaluate(`document.querySelector('${toggle}').textContent.trim()`), '快捷按钮 · 3')
+  // The old document is already folded and ready. Never let it satisfy the
+  // post-reload check; read the new document's label in the same evaluation.
+  await page.evaluate('document.documentElement.dataset.beforeReload = "yes"; setTimeout(() => location.reload(), 0)')
+  const label = await page.once(
+    "!document.documentElement.dataset.beforeReload && document.readyState === 'complete' && document.documentElement.dataset.edition && document.querySelector('#quick-area:not([hidden]).folded .quick-area-toggle') && document.querySelector('#transcript .msg')",
+    `document.querySelector('${toggle}').textContent.trim()`,
+  )
+  assert.equal(label, '快捷按钮 · 3')
 
   // Opened again from the bottom: the buttons back, the chat at its bottom.
   await page.until(`(() => { const b = document.getElementById('transcript'); b.scrollTop = b.scrollHeight; return ${BOTTOM} })()`)
@@ -64,6 +69,23 @@ test('快捷按钮 fold and open with a handle, kept across a reload, the chat k
   assert.ok(await page.evaluate(BOTTOM), 'the chat stays at its bottom as the area opens')
   assert.equal(await page.evaluate(`document.querySelector('${toggle}').getAttribute('aria-expanded')`), 'true')
   if (process.env.SCREENSHOTS) await writeFile(path.join(process.env.SCREENSHOTS, 'quick-area-open.png'), await page.screenshot())
+  // What the app says at the bottom of a phone's page keeps off the input and 发送 (here: a turn that cannot be sent).
+  await page.evaluate("window.fetch = () => Promise.reject(new Error('断开了')); document.querySelector('.qr-btn').click()")
+  await page.until("!document.getElementById('toast').hidden")
+  await new Promise(resolve => setTimeout(resolve, 400))
+  const above = async () => {
+    const [said, input] = await page.evaluate("['toast', 'composer'].map(id => { const r = document.getElementById(id).getBoundingClientRect(); return [Math.round(r.top), Math.round(r.bottom)] })")
+    assert.ok(said[1] <= input[0] && said[1] > input[0] - 20, `the message ends at ${said[1]}, the input begins at ${input[0]}`)
+  }
+  await above()
+  // The input grows and the page gets shorter (the keyboard) while it shows.
+  await page.evaluate("(() => { const i = document.getElementById('input'); i.value = '写着\\n写着\\n写着\\n写着'; i.dispatchEvent(new Event('input', { bubbles: true })) })()")
+  await page.resize(390, 700)
+  await new Promise(resolve => setTimeout(resolve, 400))
+  assert.equal(await page.evaluate("document.getElementById('toast').hidden"), false)
+  await above()
+  await page.evaluate("(() => { const i = document.getElementById('input'); i.value = ''; i.dispatchEvent(new Event('input', { bubbles: true })) })()")
+  await page.resize(390, 844)
   await page.click(toggle)
   await page.until("document.querySelector('.quick-area-body').getBoundingClientRect().height < 0.5")
   if (process.env.SCREENSHOTS) await writeFile(path.join(process.env.SCREENSHOTS, 'quick-area-folded.png'), await page.screenshot())

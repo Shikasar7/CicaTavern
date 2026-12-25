@@ -14,6 +14,7 @@ const KIND_TEXT = () => ({
   providers: [t`供应商、配图和朗读设置`, t`供应商的地址、模型和参数，默认模型，配图和朗读的设置，ComfyUI 工作流。本机的 ComfyUI、SD、语音桥接地址不带`],
   keys: [t`密钥`, t`供应商的 API Key 和请求头里的密钥，朗读和 NovelAI 的密钥`],
   usage: [t`用量记录`, t`每轮用了多少 token、花了多少钱的记录`],
+  extensions: [t`扩展`, t`装着的扩展和它们自己的设置。导入后在哪台设备上都是停用的，要自己打开`],
 })
 
 /** 1.8 GB, 340 KB: a size as a person reads it. */
@@ -34,13 +35,14 @@ function countText(key, n) {
     presets: t`${n} 个`,
     providers: t`${n} 个供应商`,
     keys: t`${n} 个`,
+    extensions: t`${n} 个`,
   }[key] ?? ''
 }
 
 const KIND_NAME = () => ({
   cards: t`角色卡`, drafts: t`创作中的卡`, chats: t`对话`, books: t`世界书`, presets: t`预设`, providers: t`供应商`, keys: t`密钥文件`,
   regex: t`正则`, regexSets: t`正则集`, personas: t`你的角色`, styles: t`文风`, blockwords: t`屏蔽词`, prompts: t`提示词库条目`,
-  settings: t`项设置`, usage: t`条用量记录`, history: t`抽图历史`, lists: t`列表`,
+  settings: t`项设置`, usage: t`条用量记录`, history: t`抽图历史`, lists: t`列表`, extensions: t`个扩展`,
   frameStorage: t`份卡界面存档`, palettes: t`套配色`, themes: t`套主题`, looks: t`套状态栏外观`, genrePacks: t`个题材包`,
 })
 

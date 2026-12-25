@@ -1,11 +1,14 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { createServer } from 'node:http'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { createAssetCache } from '../server/asset-cache.mjs'
 import { createApp } from '../server/http.mjs'
+import { cleanMedia } from '../server/media.mjs'
+import { normalizeProvider } from '../server/providers.mjs'
 import { normalizeCard, sillyTavernCard } from '../server/cards.mjs'
 import { scanCard, loadsRemoteCode } from '../server/workshop/scan.mjs'
 import { checkItemFile } from '../server/workshop/checks.mjs'
@@ -235,7 +238,7 @@ test('PNG native views use installed media only, preserve overrides and stream C
   }
   const raw = remoteCard()
   const ct = raw.data.extensions.cicatavern
-  ct.asset_bindings = {version:1,roster:[{id:'keeper',name:'掌柜'}],sprites:{keeper:{file:'a.png', live:{depth:'b.png'}}},
+  ct.asset_bindings = {version:1,roster:[{id:'keeper',name:'掌柜'}],sprites:{keeper:{file:'a.png', live:{depth:'b.png',mouth:'b.png',mouthBox:[0.4,0.2,0.5,0.25]}}},
     images:{地图:'map.png'},scenes:[{id:'inn',name:'大堂',file:'inn.png'}],cgs:[{name:'结局',pictures:['end.mp4','end.png']}],
     skills:{劈砍:'a.png'}}
   const clip = Buffer.from('0000ftypisom')
@@ -253,7 +256,9 @@ test('PNG native views use installed media only, preserve overrides and stream C
   assert.equal((await json(path+'/cgs')).groups[0].pictures.length,1)
   const scene = (await json(path+'/scenes')).scenes[0]
   assert.equal(scene.name,'大堂')
-  assert.ok((await json(path+'/sprites')).sprites.keeper.live.depth)
+  const { live } = (await json(path+'/sprites')).sprites.keeper
+  assert.ok(live.depth)
+  assert.deepEqual([live.mouth,live.mouthBox],[live.depth,[0.4,0.2,0.5,0.25]])
   assert.ok((await json(path+'/game')).skillPictures.劈砍)
   const image = (await json(path+'/images')).images.地图
   const url = base+'/api/images/'+card.id+'/'+image
@@ -325,4 +330,59 @@ test('native ZIP migrated in place uses existing bytes, changes author images on
   assert.deepEqual(await readFile(path.join(dir,'player.png')),custom)
   await cache.update(card,(await cache.status(card,manifestUrl)).revision)
   assert.equal((await images(card.id)).door,replacement.sha256+'.png')
+})
+
+test('换装间 on a card with online pictures: every change answers with them, faces are drawn from them, and a copy takes them along', async t => {
+  const root = await temp(t)
+  const drawn = []
+  const fake = createServer(async (req, res) => {
+    let raw = ''
+    for await (const chunk of req) raw += chunk
+    drawn.push(JSON.parse(raw).image?.url ?? '')
+    res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ data: [{ b64_json: png.toString('base64') }] }))
+  })
+  await new Promise(resolve => fake.listen(0, '127.0.0.1', resolve))
+  const app = createApp({ dataRoot: root, proxy: 'off', edition: 'release' })
+  const server = await app.listen({ port: 0 })
+  t.after(() => { app.network.stop(); for (const one of [server, fake]) { one.closeAllConnections?.(); one.close() } })
+  const base = 'http://127.0.0.1:' + server.address().port
+  const call = async (url, method = 'GET', body) => {
+    const res = await fetch(base + url, { method, headers: { 'content-type': 'application/json', 'x-agent-tavern': '1' }, body: body && JSON.stringify(body) })
+    assert.equal(res.status, 200, await res.clone().text())
+    return res.json()
+  }
+  const provider = normalizeProvider({ name: '本机', api: 'openai-completions', baseURL: 'http://127.0.0.1:' + fake.address().port + '/v1', apiKey: 'sk-x', models: ['m'] })
+  await app.store.saveProviders([provider])
+  await app.store.saveSettings({ media: cleanMedia({ imageProvider: provider.id, imageModel: 'img' }) })
+  const obj = remoteCard()
+  obj.data.extensions.cicatavern.asset_bindings = { version: 1, roster: [{ id: 'nian01', name: '念念', looks: 'black hair', wardrobe: [{ id: 'sleep1', name: '睡衣', tags: 'pajamas' }] }],
+    sprites: { nian01: { file: 'a.png' } }, outfits: { nian01: { sleep1: { file: 'b.png', live: { depth: 'c.png' } } } } }
+  const bytes = Object.fromEntries(['a', 'b', 'c'].map(name => [name, Buffer.concat([png, Buffer.from(name)])]))
+  const files = Object.keys(bytes).map(name => file('sprites/' + name + '.png', 'png', bytes[name]))
+  const { id } = await call('/api/cards/import', 'POST', { filename: 'remote.json', data: Buffer.from(JSON.stringify(obj)).toString('base64') })
+  const card = await app.store.getCard(id)
+  const cache = createAssetCache(root, async f => (f.format ? bytes[f.name.split('/')[1][0]] : Buffer.from(JSON.stringify({ version: '1', files }))))
+  await cache.update(card, (await cache.status(card, manifestUrl)).revision)
+  const at = '/api/cards/' + id
+  const [usual, sleep] = [files[0].sha256 + '.png', files[1].sha256 + '.png']
+  const there = view => assert.deepEqual([view.sprites.nian01?.file, view.outfits.nian01?.sleep1?.file], [usual, sleep])
+  there(await call(at + '/sprites'))
+  there(await call(at + '/closet/nian01/outfits/sleep1', 'PUT', { name: '睡袍' }))
+  const { moodId, ...added } = await call(at + '/closet/nian01/moods', 'POST', { name: '坏笑', tags: 'smirk' })
+  there(added)
+  there(await call(at + '/closet/nian01/order', 'PUT', { moods: [moodId] }))
+  const dressed = await call(at + '/sprites/nian01/outfits/sleep1/expressions/smile/draw', 'POST', {})
+  there(dressed)
+  assert.ok(dressed.closet.dressed.nian01.sleep1.smile)
+  there(await call(at + '/sprites/nian01/expressions/' + moodId + '/draw', 'POST', {}))
+  const asUrl = name => 'data:image/png;base64,' + bytes[name].toString('base64')
+  assert.deepEqual(drawn, [asUrl('b'), asUrl('a')])
+  const copy = await call(at + '/closet/nian01/outfits', 'POST', { name: '睡袍 2', copyOf: 'sleep1' })
+  there(copy)
+  const copied = copy.outfits.nian01[copy.outfitId]
+  const read = async name => Buffer.from(await (await fetch(base + '/api/sprites/' + id + '/' + name)).arrayBuffer())
+  assert.deepEqual([await read(copied.file), await read(copied.live.depth)], [bytes.b, bytes.c])
+  // Never a name of the pack's in the card's own files.
+  const kept = await readFile(path.join(root, 'cards', id, 'sprites.json'), 'utf8')
+  assert.doesNotMatch(kept, new RegExp(files.map(f => f.sha256).join('|')))
 })

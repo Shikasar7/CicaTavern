@@ -123,7 +123,7 @@ export function contentStorage(config) {
     },
     async load(entry) {
       const ref = describe(entry)
-      return unpack(await readFile(path.join(dir, ref.sha256 + '.zip')), ref)
+      return unpack(await readFile(path.join(dir, ref.sha256 + '.zip')), ref, config.platform)
     },
     async collect(state) {
       const keep = new Set([state.current, state.previous, state.pending, state.trial].map(item => item?.sha256))

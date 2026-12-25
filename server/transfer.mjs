@@ -12,6 +12,7 @@ import { msg } from './i18n.mjs'
 import { DIRECT_CARD, isBuiltinPreset } from '../web/shared/basic.js'
 import { withoutOldImages } from './draw-history.mjs'
 import { isPacked } from './chat-form.mjs'
+import { chatPictureFiles } from './chat-pictures.mjs'
 
 export const PACKAGE_MAGIC = 'AGENT-TAVERN-CHAT 1\n'
 export const PACKAGE_FORMAT = 'agent-tavern-chat'
@@ -43,23 +44,12 @@ function cleanTree(nodes, now) {
 }
 
 const mediaDir = (store, chatId) => path.join(store.dirs.root, 'media', chatId)
-const picturesOf = chat => [...new Set(Object.values(chat.nodes ?? {}).flatMap(node => node.media?.images?.map(image => image.file) ?? []))].filter(file => FILE.test(file))
 
 /** The package for one chat, as a Buffer. Pictures missing on disk are left out. */
-export async function chatPackage(store, chatId) {
-  const chat = await store.getChat(chatId)
+export async function chatPackage(store, chatId, snapshot) {
+  const chat = snapshot ?? await store.getChat(chatId)
   const card = await store.getCard(chat.cardId).catch(() => null)
-  const blobs = []
-  const media = []
-  let offset = 0
-  for (const file of picturesOf(chat)) {
-    const buffer = await readFile(path.join(mediaDir(store, chat.id), file)).catch(() => null)
-    if (!buffer) continue
-    media.push({ file, offset, length: buffer.length })
-    blobs.push(buffer)
-    offset += buffer.length
-  }
-  const header = Buffer.from(JSON.stringify({
+  const main = {
     format: PACKAGE_FORMAT,
     version: 1,
     exportedAt: new Date().toISOString(),
@@ -67,8 +57,23 @@ export async function chatPackage(store, chatId) {
     presetName: chat.presetName ?? null,
     // The pictures in use only: their old ones (抽图历史) stay on this device.
     chat: { ...chat, tips: {}, nodes: withoutOldImages(chat.nodes) },
-    media,
-  }), 'utf8')
+  }
+  // importPackageFile posts this part (pictures follow separately) to the 40 MiB JSON route.
+  const json = JSON.stringify(main)
+  const bytes = Buffer.byteLength(json) + Buffer.byteLength(JSON.stringify({ cardId: 'x'.repeat(64), header: null })) - 4
+  const excess = bytes - 40 * 1024 * 1024
+  if (excess > 0) throw httpError(413, '对话展开后超过对话包导入上限 ' + excess + ' 字节，请保留原文件。')
+  const blobs = []
+  const media = []
+  let offset = 0
+  for (const file of chatPictureFiles(chat)) {
+    const buffer = await readFile(path.join(mediaDir(store, chat.id), file)).catch(() => null)
+    if (!buffer) continue
+    media.push({ file, offset, length: buffer.length })
+    blobs.push(buffer)
+    offset += buffer.length
+  }
+  const header = Buffer.from(json.slice(0, -1) + ',"media":' + JSON.stringify(media) + '}', 'utf8')
   return Buffer.concat([Buffer.from(`${PACKAGE_MAGIC}${header.length}\n`, 'utf8'), header, ...blobs])
 }
 
@@ -115,11 +120,11 @@ export async function importChatPackage(store, { header, cardId = '' }) {
   return { chat, card, missingPreset: !preset && source.presetName ? source.presetName : null }
 }
 
-/** One picture of an imported chat; only files its replies refer to are accepted. */
+/** One picture of an imported chat; only files its messages refer to are accepted. */
 export async function savePackagePicture(store, chatId, file, buffer) {
   if (!FILE.test(file)) throw httpError(400, msg`文件名不对`)
   const chat = await store.getChat(chatId)
-  if (!picturesOf(chat).includes(file)) throw httpError(400, msg`这个对话里没有这张图`)
+  if (!chatPictureFiles(chat).includes(file)) throw httpError(400, msg`这个对话里没有这张图`)
   await mkdir(mediaDir(store, chatId), { recursive: true })
   await writeFile(path.join(mediaDir(store, chatId), file), buffer)
   return { ok: true }

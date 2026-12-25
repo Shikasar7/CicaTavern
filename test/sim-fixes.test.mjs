@@ -467,7 +467,7 @@ test('story fight submits this tip’s venue actions and clears only on success'
   const settle = handler('guard(async (chat, tip, gate, ops, fight) =>', '\n\n/**', {
     guard: fn => fn, simQueueOf: () => ops, simRunning: () => true, sim: { cardId: 'a' }, markSimQueueSent: id => { cleared = id },
     vnUi: { marks: () => false }, rules: { play: { fightOutcome: () => null } }, generate: (_, body) => { sent = body; return ok },
-    keepFight() {}, fightSpot() {}, fightPicked: null,
+    keepFight() {}, fightSpot() {}, fightPicked: null, ui: { busy: new Set() }, readingDevice: null,
   })
   const fight = () => settle(chat, { id: 'tip' }, { choice: 'fight' }, [], { over: 'win' })
   await fight()

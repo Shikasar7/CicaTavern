@@ -638,7 +638,10 @@ export function openBag({ el, api, toast, chat: firstChat, tab: firstTab = 'self
       book = next
       onBook(next)
       if (dialog.open) render()
-    }).catch(() => {})
+    }).catch(error => {
+      // Kept from the ChatGPT plan by its switch: asked again once it may be.
+      if (error.code === 'chatgpt_not_allowed') unknown.forEach(thing => asked.delete(`${chat.cardId}:${thing.name}`))
+    })
   }
 
   dialog.addEventListener('close', () => {

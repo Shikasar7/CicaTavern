@@ -8,6 +8,7 @@ import { localFeed, prepare } from './content-feed.mjs'
 import { openContent } from '../server/update/content/client.mjs'
 import { contentStorage } from '../server/update/content/storage.mjs'
 import { chooseFeed, hash, readFeed, selectTarget, unpack } from '../server/update/content/format.mjs'
+import { tuned } from '../server/update/content/tune.mjs'
 import { zipEntries } from '../server/update/zip.mjs'
 
 const gap = value => ({ key: 'layout/memory.story.rowGapPx', value })
@@ -290,4 +291,45 @@ test('same service cannot be switched by stale pages; no requests before ready o
   await ctx.run('settings', { auto: false })
   await ctx.run('auto')
   assert.equal(ctx.feed.requests.length, 0)
+})
+
+const tune = (name, value) => ({ key: 'tune/' + name, value })
+test('parameters: schema 2 only with one, each of the values given, and only its own platform\'s', () => {
+  const one = prepare([tune('workshop.addressRefreshCooldownSec', 120), gap(12)])
+  assert.equal(one.content.schema, 2)
+  assert.deepEqual(unpack(one.bytes, reference(one.bytes), 'win32').content.tune, { 'workshop.addressRefreshCooldownSec': 120 })
+  const none = prepare([tune('workshop.addressRefreshCooldownSec', null)], one)
+  assert.deepEqual([none.content.schema, 'tune' in none.content], [1, false])
+  assert.deepEqual(none.bytes, make(12).bytes, 'the same package an app before 4.0.0 reads')
+  for (const bad of [tune('workshop.addressRefreshCooldownSec', 61), tune('workshop.addressRefreshCooldownSec', '60'), tune('workshop.retryChangedAddress', 1), tune('ios.pageRecheckDelayMs', 0), tune('workshop.address', 'https://a.example')]) assert.throws(() => prepare([bad]))
+  const phone = prepare([tune('ios.pageRecheckDelayMs', 1200)])
+  assert.equal(unpack(phone.bytes, reference(phone.bytes), 'ios').content.tune['ios.pageRecheckDelayMs'], 1200)
+  assert.throws(() => unpack(phone.bytes, reference(phone.bytes), 'win32'), /不适用于这个平台/)
+  const made = content => zipEntries([{ name: 'content.json', data: Buffer.from(JSON.stringify(content)), when: new Date(2000, 0, 1) }])
+  for (const content of [{ schema: 1, layout: {}, text: {}, images: [], tune: { 'workshop.retryChangedAddress': false } }, { schema: 2, layout: {}, text: {}, images: [] }, { schema: 2, layout: {}, text: {}, images: [], tune: {} }, { schema: 3, layout: {}, text: {}, images: [] }]) {
+    const zip = made(content)
+    assert.throws(() => unpack(zip, reference(zip)))
+  }
+})
+
+test('parameters take hold at the next whole start, go with a rollback, and one for another platform is not used', async t => {
+  const ctx = await setup(t, { platform: 'win32' })
+  const all = client => tuned(client.tune())
+  const usual = { 'workshop.addressRefreshCooldownSec': 60, 'workshop.retryChangedAddress': true, 'ios.pageRecheckDelayMs': 800, 'ios.retryOptionalResource': true }
+  let client = await ctx.start()
+  assert.deepEqual(all(client), usual)
+  ctx.feed.publish(prepare([tune('workshop.addressRefreshCooldownSec', 30)]), 1, '等待时间')
+  await ctx.run('check')
+  assert.deepEqual(all(client), usual, 'not before the app is started again')
+  client = await ctx.start()
+  assert.deepEqual(all(client), { ...usual, 'workshop.addressRefreshCooldownSec': 30 })
+  ctx.feed.publish(prepare([tune('ios.retryOptionalResource', false)]), 2, '别的平台')
+  await ctx.run('check')
+  assert.match(client.status().error, /不适用于这个平台/)
+  client = await ctx.start()
+  assert.deepEqual(all(client), { ...usual, 'workshop.addressRefreshCooldownSec': 30 }, 'the last good one stays')
+  await ctx.run('rollback')
+  assert.equal(all(client)['workshop.addressRefreshCooldownSec'], 30)
+  client = await ctx.start()
+  assert.deepEqual(all(client), usual)
 })

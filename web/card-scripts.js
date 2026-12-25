@@ -51,7 +51,7 @@ const RELOADS_WITHIN_MS = 10000
 // /api/chats/:id/th-preset): Tavern Helper answers those at once, not later.
 // A script that reads the card's data as SillyTavern keeps it (characters[…].data.extensions, getCharData().data…).
 const READS_EXTENSIONS = /\bextensions\b/
-const USES_PRESETS = /\b(?:getPreset|getLoadedPresetName|getPresetNames|replacePreset|updatePresetWith|setPreset|getTavernRegexes)\s*\(/
+const USES_PRESETS = /\b(?:getPreset|getLoadedPresetName|getPresetNames|replacePreset|updatePresetWith|setPreset|loadPreset|getTavernRegexes|formatAsDisplayedMessage|retrieveDisplayedMessage)\s*\(|\bchatCompletionSettings\b/
 // Or one whose code is not all here: it loads more from the web (a <script src>, import(), $.getScript), which may well
 // call them, and gets a promise where Tavern Helper answers at once (one card's workshop: `getTavernRegexes().find`).
 const LOADS_CODE = /createElement\(\s*['"`]script['"`]\s*\)|\bimport\s*\(|\bgetScript\s*\(/
@@ -65,8 +65,9 @@ const LOOKS_FOR_CHAT = /\.mes(?:_text)?\b|#chat\b/
  * @param deps - { api, el, toast, getChat: () => the open chat, frameContext(chat): the latest floor's frame
  *   context, ownerContext(owner): what a preset's script frame has of its own instead of the card's (its storage,
  *   the addresses it may reach), serverEvent(type, args, owner): a button's event to the scripts on the server of
- *   'card' or 'preset' (app.js), onPresetChanged(answer): a script changed the chat's preset (app.js),
- *   pluginOf(id): the plugin a global script belongs to ({ name, uses, hosts }), null for one gone }
+ *   'card' or 'preset' (app.js),
+ *   pluginOf(id): the plugin a global script belongs to ({ name, uses, hosts }), null for one gone,
+ *   toPluginFrames(id, message): to plugin `id`'s frames other than its scripts' windows (its panel, its settings page) }
  */
 /**
  * The buttons on the bar from the server's lists (buttonsOf, all owners together): the ones run there, then the page's.
@@ -93,7 +94,10 @@ export function barButtons(list, pluginOf) {
 /** How long the chips stay out when the player puts a window away, before they go in behind their tab. */
 const CHIPS_PEEK_MS = 1600
 
-export function initCardScripts({ api, el, toast, getChat, frameContext, ownerContext, serverEvent, onPresetChanged, pluginOf = () => null, logError = () => {} }) {
+/** The sizes a plugin may ask its own window to show at (CicaTavern.scriptWindow.open). */
+const WINDOW_SIZES = ['big', 'docked', 'full']
+
+export function initCardScripts({ api, el, toast, getChat, frameContext, ownerContext, serverEvent, pluginOf = () => null, toPluginFrames = () => {}, logError = () => {} }) {
   const bar = el('div', { class: 'script-bar', role: 'toolbar', 'aria-label': t`卡的脚本按钮`, hidden: true })
   // With the quick replies over the input box: they fold away together (app.js quick area).
   const home = document.querySelector('#quick-area-inner')
@@ -105,11 +109,11 @@ export function initCardScripts({ api, el, toast, getChat, frameContext, ownerCo
   const enlarge = el('button', {
     type: 'button',
     class: 'btn small ghost script-enlarge',
-    onclick: () => {
+    onclick: () => by('player', showing, () => {
       const entry = showing ? frames.get(showing) : null
       if (entry?.full) goFull(entry)
       else open('big')
-    },
+    }),
   })
   // Whether this script's layers over the whole window go full by themselves (on unless the player turned it off).
   const autoSwitch = el('button', { type: 'button', class: 'btn small ghost script-auto-full', onclick: () => toggleAutoFull() })
@@ -149,6 +153,22 @@ export function initCardScripts({ api, el, toast, getChat, frameContext, ownerCo
   const isFull = () => windowBox.classList.contains('full')
   /** How the window shows now: 'full', 'big', 'docked' or 'away'. */
   const modeNow = () => (!isOpen() ? 'away' : isFull() ? 'full' : isDocked() ? 'docked' : 'big')
+  // Who changes how the windows show, for a plugin's CicaTavern.scriptWindow.onChange: the player (收起, 缩小, Escape, a
+  // chip, 放大, a button of the bar), a plugin by its own scriptWindow calls, else the app (a script drew or cleared its
+  // window, another chat, a window made again). Said only of the window it was done to (`key`): another window that
+  // goes away or comes back with it hears 'app'.
+  let cause = null
+  function by(who, key, run) {
+    const was = cause
+    cause = { who, key }
+    try {
+      return run()
+    } finally {
+      cause = was
+    }
+  }
+  /** How window `key` shows now. */
+  const modeOf = key => (key && key === showing ? modeNow() : 'away')
   /**
    * Docked, the panel sits above the input box and the script buttons, wherever they are on this screen; in the visual
    * novel, above its text box (or the input box over it, while that is open).
@@ -435,11 +455,11 @@ export function initCardScripts({ api, el, toast, getChat, frameContext, ownerCo
       class: 'btn small script-chip',
       text: entry.label,
       title: t`打开「${entry.label}」`,
-      onclick: () => {
+      onclick: () => by('player', entry.frame.dataset.script, () => {
         setDismissed(entry, false)
         entry.declined = false
         showFrame(entry, wantsFull(entry) ? 'full' : 'docked')
-      },
+      }),
     })))
     // Not over the window while it is open: they come back when it is put away.
     chipList.prepend(...overlayChips.values())
@@ -501,15 +521,25 @@ export function initCardScripts({ api, el, toast, getChat, frameContext, ownerCo
     if (focusBefore?.isConnected) focusBefore.focus?.({ preventScroll: true })
     focusBefore = null
   }
-  /** Each frame told how it shows now, so a script's window measures itself again when it goes full (compat.js). */
+  /**
+   * Each frame told how it shows now, so a script's window measures itself again when it goes full (compat.js), and
+   * with whose doing it changed (CicaTavern.scriptWindow.onChange). A plugin's frames that are not a window (its panel,
+   * its settings page) are told of the plugin's own window (pluginWindowKey).
+   */
   function tellModes() {
-    const mode = modeNow()
     for (const entry of frames.values()) {
-      const now = entry.frame.dataset.script === showing ? mode : 'away'
+      const key = entry.frame.dataset.script
+      const now = modeOf(key)
+      if (entry.mode !== now) {
+        entry.mode = now
+        entry.modeBy = cause?.key === key ? cause.who : 'app'
+        if (now !== entry.asked) entry.asked = ''
+        if (entry.plugin && pluginWindowKey(entry.plugin) === key) toPluginFrames(entry.plugin, { agentTavernMode: now, by: entry.modeBy })
+      }
       if (entry.toldMode === now) continue
       if (!frameListens(entry.frame)) continue
       entry.toldMode = now
-      entry.frame.contentWindow?.postMessage({ agentTavernMode: now }, '*')
+      entry.frame.contentWindow?.postMessage({ agentTavernMode: now, by: entry.modeBy }, '*')
     }
   }
   /** Full when it has a layer over the whole window that the player did not shrink, and it goes full by itself. */
@@ -525,7 +555,7 @@ export function initCardScripts({ api, el, toast, getChat, frameContext, ownerCo
     if (wasFull) leaveFull()
     const was = showing
     showing = null
-    const waiting = next ? [...frames.values()].find(entry => entry.visible && !entry.dismissed && entry.frame.dataset.script !== was) : null
+    const waiting = next ? [...frames.values()].find(entry => entry.visible && !entry.dismissed && !entry.held && entry.frame.dataset.script !== was) : null
     if (waiting) showFrame(waiting, wantsFull(waiting) ? 'full' : 'docked')
     else {
       drawChips()
@@ -536,18 +566,24 @@ export function initCardScripts({ api, el, toast, getChat, frameContext, ownerCo
   function close() {
     const entry = showing ? frames.get(showing) : null
     if (entry) setDismissed(entry, true)
-    putAway()
+    by('player', showing, () => putAway())
     // Out for a moment, then in behind the tab: seen where it went.
     if (!entry || chips.hidden) return
+    peekChips()
+  }
+  /** The chips out for a moment, then in behind the tab. */
+  function peekChips() {
     setChipsOut(true)
     peekTimer = setTimeout(() => setChipsOut(false), CHIPS_PEEK_MS)
   }
   /** Full no more by the player's word: docked, and not full again by itself while that same layer stays. */
   function shrink() {
-    const entry = showing ? frames.get(showing) : null
-    if (!entry) return putAway()
-    entry.declined = true
-    showFrame(entry, 'docked')
+    by('player', showing, () => {
+      const entry = showing ? frames.get(showing) : null
+      if (!entry) return putAway()
+      entry.declined = true
+      showFrame(entry, 'docked')
+    })
   }
   function goFull(entry) {
     entry.declined = false
@@ -641,19 +677,22 @@ export function initCardScripts({ api, el, toast, getChat, frameContext, ownerCo
     }
     return codeSigns.get(script)
   }
-  /** What a window was made from: when this changes (a script edited, added, taken away), it is made again. */
-  const signOf = scripts => JSON.stringify(scripts.map(script => [script.key, script.id ?? '', codeSign(script)]))
+  /**
+   * What a window was made from: when this changes (a script edited, added, taken away), it is made again. So are the
+   * hosts of its plugin (联网 off or on again): its policy is set once, when it is made.
+   */
+  const signOf = scripts => JSON.stringify(scripts.map(script => [script.key, script.id ?? '', codeSign(script), script.plugin ? pluginOf(script.plugin)?.hosts ?? [] : 0]))
 
   /**
    * The bar for `chat` (null: none open). Another chat drops every window and starts its own; the same chat with its
    * preset or global scripts changed drops and starts again only the windows whose scripts changed.
-   * @param which - { card: the card has scripts for the page, cardName, preset: { id, name, sign } when the chat's preset
+   * @param which - { card: the card has scripts for the page, cardName, cardSign (changes when they may have), preset: { id, name, sign } when the chat's preset
    *   has (sign changes with its scripts and switches), else null; global: { sign } when the global scripts have }
    */
   async function show(chat, which = {}) {
     const preset = chat && which.preset ? which.preset : null
     const global = chat && which.global ? which.global : null
-    const owners = chat ? JSON.stringify([chat.cardId, which.card === true, preset?.id ?? '', preset?.sign ?? '', global?.sign ?? '']) : ''
+    const owners = chat ? JSON.stringify([chat.cardId, which.card === true, which.card ? which.cardSign ?? 0 : 0, preset?.id ?? '', preset?.sign ?? '', global?.sign ?? '']) : ''
     const otherChat = !chat || chat.id !== shown.chatId
     const fresh = otherChat || owners !== shown.owners
     if (otherChat) dropFrames()
@@ -663,7 +702,9 @@ export function initCardScripts({ api, el, toast, getChat, frameContext, ownerCo
       return
     }
     if (owners !== shown.owners || !shown.list) {
-      shown = { chatId: chat.id, owners, list: null, presets: null, cardName: which.cardName ?? '', cardExtensions: null }
+      // The same chat: its windows go on with the presets as they were till they are read again (startAll), and are told of
+      // a change meanwhile (refreshPresets).
+      shown = { chatId: chat.id, owners, list: null, presets: otherChat ? null : shown.presets, reread: true, cardName: which.cardName ?? '', cardExtensions: null }
       const none = { page: [], server: [] }
       const [own, presetList, globalList] = await Promise.all([
         which.card ? api(`/api/cards/${chat.cardId}/script-buttons`).catch(() => null) : none,
@@ -708,10 +749,11 @@ export function initCardScripts({ api, el, toast, getChat, frameContext, ownerCo
   async function startAll(chatId) {
     const run = ++starting
     await new Promise(resolve => setTimeout(resolve, START_AFTER_MS))
-    if (!shown.presets && shown.list?.page.some(script => mayUsePresets(String(script.content ?? ''), script.remote === true))) {
+    if ((!shown.presets || shown.reread) && shown.list?.page.some(script => mayUsePresets(String(script.content ?? ''), script.remote === true))) {
       const presets = await api(`/api/chats/${chatId}/th-preset`).catch(() => null)
       if (run !== starting) return
-      shown.presets = presets
+      shown.presets = presets ?? shown.presets
+      shown.reread = false
       // The windows kept running from before the chat's preset changed read the presets as they are now.
       if (presets) for (const entry of frames.values()) if (frameListens(entry.frame)) entry.frame.contentWindow?.postMessage({ agentTavernPresets: presets }, '*')
     }
@@ -775,7 +817,7 @@ export function initCardScripts({ api, el, toast, getChat, frameContext, ownerCo
     const listed = scripts.map(script => {
       const id = script.id && !ids.has(script.id) ? script.id : script.key
       ids.add(id)
-      return { key: script.key, id, name: script.name }
+      return { key: script.key, id, name: script.name, ...(script.onServer ? { onServer: true } : {}) }
     })
     // Their own variables: what each one's author shipped (its data), as it last saved them here.
     const vars = { ...context.vars, scripts: Object.fromEntries(scripts.map(script => [script.key, storedScriptVariables(script.key, script.data)])) }
@@ -795,8 +837,11 @@ export function initCardScripts({ api, el, toast, getChat, frameContext, ownerCo
     })
     body.append(frame)
     // full: it has a layer over the whole window; declined: the player shrank it while that layer stays; everFull: it
-    // has had one (its 自动全屏 switch shows).
-    const entry = { frame, ready, sign: signOf(scripts), mirror: JSON.stringify(mirrorAnchors), scripts: scripts.map(script => script.key), visible: false, full: false, declined: false, everFull: false, pressedAt: 0, backAs: '', madeAt: Date.now(), dismissed: isAway(group), label: labelOf(scripts), toldMode: '', failed: false }
+    // has had one (its 自动全屏 switch shows). For a plugin's (`plugin`: its id): held, its plugin put it away
+    // (scriptWindow.close) and it stays away till asked for or drawn anew; wanted, the size its plugin asked for before
+    // anything was drawn ({ size, at }); asked, the size it shows at by its plugin's asking, till it shows otherwise.
+    // mode, modeBy: how it shows, and whose doing that was (tellModes).
+    const entry = { frame, ready, sign: signOf(scripts), mirror: JSON.stringify(mirrorAnchors), scripts: scripts.map(script => script.key), visible: false, full: false, declined: false, everFull: false, pressedAt: 0, backAs: '', madeAt: Date.now(), dismissed: isAway(group), label: labelOf(scripts), toldMode: '', failed: false, plugin: first.plugin ?? null, held: false, wanted: null, asked: '', mode: 'away', modeBy: 'app' }
     frames.set(group, entry)
     return entry
   }
@@ -806,6 +851,7 @@ export function initCardScripts({ api, el, toast, getChat, frameContext, ownerCo
     const entry = windowOf(script.group)
     entry.pressedAt = Date.now()
     entry.declined = false
+    entry.held = false
     setDismissed(entry, false)
     await entry.ready
     // To that script's listeners only: another of the window may have a button of the same name.
@@ -815,9 +861,76 @@ export function initCardScripts({ api, el, toast, getChat, frameContext, ownerCo
     // button that draws nothing): it stays as it is, or comes back small, and goes big when more is drawn after the
     // press (the frame says so then, compat.js).
     if (!entry.visible) return
-    if (wantsFull(entry)) showFrame(entry, 'full')
-    else if (entry.scripts.length === 1) showFrame(entry, 'big')
-    else if (showing !== script.group || !isOpen()) showFrame(entry, 'docked')
+    by('player', script.group, () => {
+      if (wantsFull(entry)) showFrame(entry, 'full')
+      else if (entry.scripts.length === 1) showFrame(entry, 'big')
+      else if (showing !== script.group || !isOpen()) showFrame(entry, 'docked')
+    })
+  }
+
+  /**
+   * A plugin's own window (CicaTavern.scriptWindow): the one of the frame that asks when that is one of the plugin's
+   * scripts' windows, else the plugin's first script that runs on the page (its panel, its settings page ask for that).
+   */
+  function pluginWindowKey(pluginId, frameId = '') {
+    const own = frameId ? [...frames.values()].find(entry => entry.frame.dataset.frame === frameId) : null
+    if (own?.plugin === pluginId) return own.frame.dataset.script
+    const first = (shown.list?.page ?? []).find(script => script.plugin === pluginId && scriptsOf(script.group).length)
+    return first?.group ?? null
+  }
+
+  /**
+   * A plugin's frame asks about its own window (app.js, CicaTavern.scriptWindow): `open` at `size` ('big', 'docked',
+   * 'full'), `close`, or how it shows now (`mode`). `clicked`: the player just clicked in the frame that asks
+   * (compat.js installFrameBridge); a click in another of the plugin's frames counts as well (its panel's button that
+   * asks its script to open the window): one of them has the focus, and the click's activation reaches this page.
+   * → { ok, mode, reason? }; reason 'dismissed' (the player put it away and has not clicked in the plugin since),
+   * 'no-chat', 'no-script' (no script of the plugin's runs on the page).
+   * Rules (plans/75 第 2 节): what the player did in the plugin's own frames is the player's word, as a press of its button
+   * on the bar: a window the player put away comes back and is no longer kept away. Without that, a window the player
+   * put away stays away (its chip lights up a moment, for the player to see where it is); one not put away opens. The
+   * plugin putting it away is not the player's word: nothing is kept, the buttons and the plugin open it again.
+   */
+  async function pluginWindow(pluginId, { action = 'mode', size } = {}, { frame = '', clicked = false } = {}) {
+    const key = pluginWindowKey(pluginId, frame)
+    const focused = document.activeElement
+    const inPlugin = clicked || (navigator.userActivation?.isActive === true && focused?.tagName === 'IFRAME' && focused.dataset.card === `plugin:${pluginId}`)
+    if (action === 'mode') return { ok: true, mode: modeOf(key) }
+    if (action === 'close') {
+      const entry = key ? frames.get(key) : null
+      if (!entry) return { ok: true, mode: 'away' }
+      entry.wanted = null
+      if (entry.visible) entry.held = true
+      if (showing === key) by('plugin', key, () => putAway())
+      return { ok: true, mode: modeOf(key) }
+    }
+    if (!getChat()) return { ok: false, mode: 'away', reason: 'no-chat' }
+    if (!key) return { ok: false, mode: 'away', reason: 'no-script' }
+    let entry
+    try {
+      entry = windowOf(key)
+    } catch {
+      return { ok: false, mode: 'away', reason: 'no-script' }
+    }
+    if (entry.dismissed && !inPlugin) {
+      drawChips()
+      if (!chips.hidden && entry.visible) peekChips()
+      return { ok: false, mode: modeOf(key), reason: 'dismissed' }
+    }
+    const want = WINDOW_SIZES.includes(size) ? size : 'big'
+    if (inPlugin) setDismissed(entry, false)
+    entry.held = false
+    entry.declined = false
+    // Nothing drawn yet (a plugin that opens, then draws): it opens at that size when it draws, soon (as after a press).
+    entry.wanted = { size: want, at: Date.now() }
+    await entry.ready
+    if (frames.get(key) !== entry) return { ok: false, mode: modeOf(key), reason: 'no-script' }
+    if (entry.visible) {
+      entry.wanted = null
+      by('plugin', key, () => showFrame(entry, want))
+      entry.asked = want
+    }
+    return { ok: true, mode: modeOf(key) }
   }
 
   /** `mode`: 'full', 'big' or 'docked'. */
@@ -892,9 +1005,11 @@ export function initCardScripts({ api, el, toast, getChat, frameContext, ownerCo
    * window shows it full over the app for a layer over the whole window, big right after a press of its button, docked
    * otherwise; or is put away.
    */
-  function scriptView({ visible, full = false }, context = {}) {
+  function scriptView({ visible, full = false, again = false }, context = {}) {
     const entry = [...frames.values()].find(item => item.frame.dataset.frame === context.frame)
     if (!entry) return
+    // Said again as the window came back (compat.js): news only when it is not what the page has.
+    if (again && entry.visible === visible && entry.full === Boolean(visible && full)) return
     const wasFull = entry.full
     entry.visible = visible
     entry.full = Boolean(visible && full)
@@ -904,9 +1019,12 @@ export function initCardScripts({ api, el, toast, getChat, frameContext, ownerCo
     if (entry.full && !wasFull) {
       entry.declined = false
       entry.everFull = true
+      entry.held = false
       if (autoFull(entry)) setDismissed(entry, false)
     }
     if (!visible) {
+      // Drawn anew later, it shows as anything newly drawn does, though its plugin had put it away.
+      entry.held = false
       if (showing === name) putAway()
       else drawChips()
       return
@@ -920,14 +1038,22 @@ export function initCardScripts({ api, el, toast, getChat, frameContext, ownerCo
       if (showing !== name && isFull()) return drawChips()
       return showFrame(entry, 'full')
     }
-    // Full, and its layer is gone (it closed it): small again.
-    if (showing === name && isFull()) return showFrame(entry, 'docked')
+    // Full, and its layer is gone (it closed it): small again; not when its plugin asked for it full.
+    if (showing === name && isFull() && entry.asked !== 'full') return showFrame(entry, 'docked')
     if (showing === name) drawTools()
+    // Its plugin asked for it (scriptWindow.open) before it drew anything: at that size.
+    const wanted = entry.wanted && Date.now() - entry.wanted.at < PRESS_SHOWS_MS ? entry.wanted.size : ''
+    entry.wanted = null
+    if (wanted) {
+      by('plugin', name, () => showFrame(entry, wanted))
+      entry.asked = wanted
+      return
+    }
     const pressed = Date.now() - entry.pressedAt < PRESS_SHOWS_MS
-    if (pressed) return showFrame(entry, 'big')
+    if (pressed) return by('player', name, () => showFrame(entry, 'big'))
     // Back where it was, unless another took its place.
-    if (backAs && !entry.dismissed && (!showing || showing === name)) return showFrame(entry, backAs)
-    if (entry.dismissed) return drawChips()
+    if (backAs && !entry.dismissed && !entry.held && (!showing || showing === name)) return showFrame(entry, backAs)
+    if (entry.dismissed || entry.held) return drawChips()
     // The big or full window open on another script stays; this one waits for its button or that window to close.
     if (isOpen() && !isDocked() && showing !== name) return
     // Come back with the chat behind the one that was in front: it waits for that one to be put away.
@@ -969,25 +1095,6 @@ export function initCardScripts({ api, el, toast, getChat, frameContext, ownerCo
   }
 
   /**
-   * A script asked to change a preset (replacePreset and the rest, compat.js): saved, the chat's prefix built again
-   * when it is the one in use, and every script frame that reads presets told of it.
-   */
-  async function changePreset({ name, preset }) {
-    const chat = getChat()
-    if (!chat) throw new Error(t`没有打开的对话`)
-    const answer = await api(`/api/chats/${chat.id}/th-preset`, { method: 'PUT', body: { name, preset } })
-    if (answer?.info) {
-      shown.presets = answer.info
-      for (const entry of frames.values()) if (frameListens(entry.frame)) entry.frame.contentWindow?.postMessage({ agentTavernPresets: answer.info }, '*')
-    }
-    if (answer?.changed) onPresetChanged?.(answer, chat.id)
-    return { changed: Boolean(answer?.changed), info: answer?.info ?? null }
-  }
-
-  /** Whether a frame is one of the scripts' (its owner is then the preset or the card it was made for). */
-  const isScriptFrame = frameId => [...frames.values()].some(entry => entry.frame.dataset.frame === frameId)
-
-  /**
    * The chat's frame-info came (app.js loadFrameInfo) after its windows were made: one made without the card's markup
    * its scripts look for (plans/63) is made again with it.
    */
@@ -999,5 +1106,5 @@ export function initCardScripts({ api, el, toast, getChat, frameContext, ownerCo
     }
   }
 
-  return { show, setOverlayChip, scriptView, scriptKey, back, deliver, scriptError, reloadScripts, changePreset, refreshPresets, isScriptFrame, frameInfoChanged }
+  return { show, setOverlayChip, scriptView, scriptKey, back, deliver, scriptError, reloadScripts, refreshPresets, frameInfoChanged, pluginWindow }
 }

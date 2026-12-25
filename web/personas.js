@@ -8,6 +8,7 @@
 // next turn writes the cache once more. Files go out in SillyTavern's shapes
 // (web/shared/personas.js).
 import { styleLibrary } from '/basic-options.js'
+import { watchElsewhere } from '/edit-elsewhere.js'
 import { lang, t, zh } from '/i18n.js'
 import { cardsOf, DEFAULT_ITEM, pickFor, stPersonas, stStyles } from '/shared/personas.js'
 // For 设置 → 写作 (app.js), which loads this module when it opens.
@@ -44,7 +45,7 @@ const KINDS = {
  * @param onChatChanged - (chat view) after the open chat's prefix was built again.
  * @param onListChanged - (kind, list) after a list was saved.
  */
-export function initPersonas({ api, el, toast, guard, saveFile, getChat, getCardId, getCards, isGenerating, onChatChanged, onListChanged }) {
+export function initPersonas({ api, el, toast, guard, saveFile, getChat, getCardId, getCards, isGenerating, onChatChanged, onListChanged, onDeleted }) {
   const $ = id => document.getElementById(id)
   const dialog = $('persona-dialog')
   const layout = dialog.querySelector('.preset-layout')
@@ -152,7 +153,8 @@ export function initPersonas({ api, el, toast, guard, saveFile, getChat, getCard
       }) : null,
       el('button', { class: 'btn small', type: 'button', text: t`复制一份`, title: t`复制出一个一样的，改它不影响原来这个；新的先没有卡指定`, onclick: guard(copy) }),
       el('button', { class: 'btn small', type: 'button', text: t`导出`, title: exportTitle(), onclick: () => exportItems([item]) }),
-      el('button', { class: 'btn small danger', type: 'button', disabled: isDefault, text: t`删除`, title: isDefault ? t`默认的不能删：先把另一个设为默认` : '', onclick: guard(remove) }),
+      // Not asked about, so a double click must not take the one that comes in its place too.
+      el('button', { class: 'btn small danger', type: 'button', disabled: isDefault, text: t`删除`, title: isDefault ? t`默认的不能删：先把另一个设为默认` : '', onclick: guard(event => event.detail < 2 && remove()) }),
     ])
     return [
       el('header', { class: 'preset-head' }, [
@@ -188,8 +190,10 @@ export function initPersonas({ api, el, toast, guard, saveFile, getChat, getCard
   /** The item's own fields; each saves when it is left (and when the window closes). */
   function fieldsFor(item) {
     const inputs = {}
+    // What was written here alone: the rest may have been changed elsewhere since it was drawn.
+    const drawn = {}
     const save = () => {
-      const change = Object.fromEntries(Object.entries(inputs).map(([key, input]) => [key, input.value]))
+      const change = Object.fromEntries(Object.entries(inputs).filter(([key, input]) => input.value !== drawn[key]).map(([key, input]) => [key, (drawn[key] = input.value)]))
       saving = saving.catch(() => {}).then(() => saveFields(item.id, change))
       return saving
     }
@@ -199,6 +203,7 @@ export function initPersonas({ api, el, toast, guard, saveFile, getChat, getCard
       node.value = key === 'name' && state.kind === 'persona' && lang === 'en' && item.name === zh`你` ? '' : item[key]
       node.addEventListener('change', guard(save))
       inputs[key] = node
+      drawn[key] = node.value
       return node
     }
     pendingSave = save
@@ -219,7 +224,7 @@ export function initPersonas({ api, el, toast, guard, saveFile, getChat, getCard
 
   async function saveFields(id, change) {
     const before = list().items.find(item => item.id === id)
-    if (state.kind === 'persona' && !change.name.trim()) change.name = zh`你`
+    if (state.kind === 'persona' && change.name !== undefined && !change.name.trim()) change.name = zh`你`
     if (!before || Object.keys(change).every(key => change[key] === before[key])) return
     const { item, list: saved } = await api(`${kind().url}/${id}`, { method: 'PUT', body: change })
     lists[state.kind] = saved
@@ -345,14 +350,22 @@ export function initPersonas({ api, el, toast, guard, saveFile, getChat, getCard
     await saving
     const item = shown()
     const n = cardsOf(list(), item.id).length
-    const what = n ? t`指定它的 ${n} 张卡改用默认的。` : ''
-    if (!confirm(t`删除「${kind().label(item)}」？${what}正在用它的对话，下次重建固定前缀时改用卡指定的或默认的。`)) return
-    lists[state.kind] = await api(`${kind().url}/${item.id}`, { method: 'DELETE' })
+    const { changeId, ...left } = await api(`${kind().url}/${item.id}`, { method: 'DELETE' })
+    lists[state.kind] = left
     onListChanged?.(state.kind, list())
     state.stale.delete(item.id)
     select(list().defaultId)
     layout.classList.remove('show-main')
-    toast(t`已删除`)
+    // It can be taken back, so it is not asked about (web/changes.js).
+    const of = state.kind
+    onDeleted({
+      text: n ? t`已删除「${kind().label(item)}」，指定它的 ${n} 张卡改用默认的。正在用它的对话，下次重建固定前缀时才换` : t`已删除「${kind().label(item)}」。正在用它的对话，下次重建固定前缀时才换`,
+      changeId,
+      then: async () => {
+        lists[of] = await api(KINDS[of].url)
+        if (dialog.open && state.kind === of) select(item.id)
+      },
+    })
   }
 
   async function setDefault() {
@@ -459,6 +472,24 @@ export function initPersonas({ api, el, toast, guard, saveFile, getChat, getCard
     return true
   }
 
+  // ─── The item shown changed by a plugin, a script, an undo (edit-elsewhere.js) ───
+  const elsewhere = watchElsewhere({
+    el, dialog, settled: () => saving.catch(() => {}),
+    read: async () => (await load(state.kind)).items.find(item => item.id === state.selected) ?? null,
+    show() {
+      renderNav()
+      renderMain()
+    },
+    gone: () => select(list().defaultId),
+  })
+  async function changedElsewhere(personas, styles) {
+    const ids = state.kind === 'persona' ? personas : styles
+    if (!ids.length || !dialog.open) return
+    if (!state.library && ids.includes(state.selected)) return elsewhere.changed()
+    await load(state.kind)
+    renderNav()
+  }
+
   $('persona-new').addEventListener('click', guard(create))
   $('persona-library').addEventListener('click', guard(openLibrary))
   $('persona-export-all').addEventListener('click', () => exportItems(list().items))
@@ -473,5 +504,5 @@ export function initPersonas({ api, el, toast, guard, saveFile, getChat, getCard
   })
 
   // offerSwitch unguarded: its answer (switched or not) is what 设置 says after saving.
-  return { open: guard(open), offerSwitch, load }
+  return { open: guard(open), offerSwitch, load, changedElsewhere: guard(changedElsewhere) }
 }

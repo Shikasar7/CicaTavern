@@ -92,6 +92,7 @@ test('W1: the server keeps which plugin wrote a chat\'s regex, a message or its 
   const print = createHash('sha256').update(pluginFile).digest('hex')
   assert.equal(plugin.workshopPrint, print, 'the page trusts that file')
   assert.equal((await call('/api/global-scripts')).body.plugins[0].workshopPrint, print)
+  assert.equal((await call('/api/global-scripts')).body.plugins[0].workshopItem, 'someone.writer', 'and which item it is, for the other plugins')
   const card = (await call('/api/cards/import', { method: 'POST', body: { filename: 'x.png', data: writeCardPng(PNG, { spec: 'chara_card_v2', spec_version: '2.0', data: { name: '卡', description: 'x', first_mes: '你好。', extensions: {} } }).toString('base64') } })).body
   const chat = (await call('/api/chats', { method: 'POST', body: { cardId: card.id, greetingIndex: 0 } })).body
   const by = `plugin:${plugin.id}`

@@ -5,6 +5,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { once } from 'node:events'
+import { createHash } from 'node:crypto'
 import { createWriteStream } from 'node:fs'
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -41,7 +42,7 @@ async function start(t, prepare) {
   }
   const exported = async include => {
     const made = await call('/api/backup/export', { method: 'POST', body: { include } })
-    assert.equal(made.status, 200)
+    assert.equal(made.status, 200, JSON.stringify(made.body))
     assert.match(made.body.name, /^CicaTavern-backup-\d{8}-\d{4}\.zip$/)
     const res = await fetch(`${base}${made.body.path}`)
     assert.equal(res.status, 200)
@@ -88,7 +89,7 @@ async function filled(root) {
   await put(root, 'cards/card1/card.json.bak-options', 'old')
   await put(root, 'card-order.json', { ids: ['card1'] })
   await put(root, 'chats/chat1.json', {
-    id: 'chat1', cardId: 'card1', title: '第一夜', presetId: 'p1', bookIds: ['bk1', 'gone'], createdAt: '2026-11-01T00:00:00.000Z', updatedAt: '2026-11-02T00:00:00.000Z',
+    id: 'chat1', cardId: 'card1', title: '第一夜', presetId: 'p1', bookIds: ['bk1', 'gone', 'card-card1'], createdAt: '2026-11-01T00:00:00.000Z', updatedAt: '2026-11-02T00:00:00.000Z',
     nodes: { root: { id: 'root', parent: null, role: 'system' }, n1: { id: 'n1', parent: 'root', role: 'assistant', text: '雨', media: { images: [{ file: 'a.png', history: [{ file: 'old.png' }] }] } } },
   })
   await put(root, 'media/chat1/a.png', PNG)
@@ -200,7 +201,7 @@ test('a fresh device takes everything; references to what did not come are let g
   assert.deepEqual((await read(root, 'cards/card1/card.json')).worldbookIds, [])
   const chat = await read(root, 'chats/chat1.json')
   assert.equal(chat.presetId, null)
-  assert.deepEqual(chat.bookIds, [])
+  assert.deepEqual(chat.bookIds, ['card-card1'], "the card's own book is in the card")
   assert.equal(chat.updatedAt, '2026-11-02T00:00:00.000Z')
   const settings = await read(root, 'settings.json')
   assert.equal(settings.replyLength, 777)
@@ -233,7 +234,7 @@ test('keys stay behind unless ticked on import too, and books brought keep the c
   assert.ok(!(await has(to.dataRoot, 'voice-keys.json')))
   const chat = await read(to.dataRoot, 'chats/chat1.json')
   assert.equal(chat.presetId, 'p1')
-  assert.deepEqual(chat.bookIds, ['bk1'])
+  assert.deepEqual(chat.bookIds, ['bk1', 'card-card1'])
   assert.ok(await has(to.dataRoot, 'preset-scripts/p1.json'))
   // The global scripts go with the presets' (what they may do too: the player's own).
   assert.deepEqual((await read(to.dataRoot, 'global-scripts.json')).scriptPermissions, { generate: 'allow' })
@@ -378,15 +379,16 @@ test('a plugin\'s batches come back only for the chats that are there after the 
     // Its card is on neither side: the chat is left out, and its rows with it.
     await put(root, 'chats/orphan.json', CHAT('orphan', 'nocard'))
     const frames = createFrameStorage(path.join(root, 'frame-storage'))
-    // 'ghost': a chat that is not on the first device either. 'local1': one only the second device has.
-    for (const chat of ['chat1', 'orphan', 'ghost', 'local1']) await frames.plugin('p', chat, { op: 'write', entries: [['k', chat]] })
+    // 'ghost': a chat that is not on the first device either. 'local1': one only the second device has. '*': what the
+    // plugin keeps across chats (scope: 'plugin'), which goes wherever it does.
+    for (const chat of ['chat1', 'orphan', 'ghost', 'local1', '*']) await frames.plugin('p', chat, { op: 'write', entries: [['k', chat]] })
   })
   const zip = await from.exported(['cards', 'chats'])
   // The chats come in the same import as the batches: theirs are kept.
   const fresh = await start(t)
   const first = (await fresh.imported(zip, ['cards', 'chats'])).report
   assert.deepEqual(first.failed, [])
-  assert.deepEqual(await rowsOf(fresh.dataRoot), [['chat1', 'k', 'chat1']])
+  assert.deepEqual(await rowsOf(fresh.dataRoot), [['chat1', 'k', 'chat1'], ['*', 'k', '*']])
   assert.equal(first.added.frameStorage, 1)
   // 对话 not ticked: only the rows of chats the device has itself.
   const own = await start(t, async root => {
@@ -394,11 +396,11 @@ test('a plugin\'s batches come back only for the chats that are there after the 
     await put(root, 'chats/local1.json', CHAT('local1', 'card9'))
   })
   assert.deepEqual((await own.imported(zip, ['cards'])).report.failed, [])
-  assert.deepEqual(await rowsOf(own.dataRoot), [['local1', 'k', 'local1']])
+  assert.deepEqual(await rowsOf(own.dataRoot), [['local1', 'k', 'local1'], ['*', 'k', '*']])
   // Replacing: the plugin's batches here are replaced by the zip's, again only for chats that are there.
   await createFrameStorage(path.join(own.dataRoot, 'frame-storage')).plugin('p', 'local1', { op: 'write', entries: [['mine', '1']] })
   assert.deepEqual((await own.imported(zip, ['cards', 'chats'], 'replace')).report.failed, [])
-  assert.deepEqual((await rowsOf(own.dataRoot)).sort(), [['chat1', 'k', 'chat1'], ['local1', 'k', 'local1']])
+  assert.deepEqual((await rowsOf(own.dataRoot)).sort(), [['*', 'k', '*'], ['chat1', 'k', 'chat1'], ['local1', 'k', 'local1']])
 })
 
 // 插件文件的最低应用版本 (plans/55 第二节): a plugin's requires.app goes with the backup and comes back with it.
@@ -413,4 +415,52 @@ test('a plugin\'s requires.app goes with a backup and comes back', async t => {
   const [back] = (await to.call('/api/plugins')).body
   assert.deepEqual(back.requires, { app: '3.1.0' })
   assert.deepEqual((await to.call(`/api/plugins/${back.id}/file`)).body.requires, { app: '3.1.0' })
+})
+
+test('a failed multi-chunk extraction cannot close the ZIP handle borrowed by other entries', async t => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'zip-shared-reader-'))
+  t.after(() => rm(dir, { recursive: true, force: true, maxRetries: 5 }))
+  const parts = []
+  const out = createZipWriter(async part => parts.push(part))
+  await out.addBuffer('large.png', Buffer.alloc(3 * 1024 * 1024 + 17, 7))
+  await out.addBuffer('next.txt', Buffer.from('still available'))
+  const deflated = Buffer.from('雨落北门。'.repeat(90000))
+  await out.addBuffer('long.txt', deflated)
+  await out.finish()
+  const archive = path.join(dir, 'input.zip')
+  const exists = path.join(dir, 'exists.png')
+  await writeFile(archive, Buffer.concat(parts))
+  await writeFile(exists, 'keep')
+  const zip = await openZipFile(archive)
+  try {
+    await assert.rejects(zip.copyTo(zip.entries[0], exists, { exclusive: true }), { code: 'EEXIST' })
+    assert.equal(String(await zip.read(zip.entries[1])), 'still available')
+    const [, digest] = await Promise.all([
+      zip.copyTo(zip.entries[1], path.join(dir, 'next.txt')),
+      zip.hash(zip.entries[2]),
+    ])
+    assert.equal(digest, createHash('sha256').update(deflated).digest('hex'))
+    assert.equal(await readFile(path.join(dir, 'next.txt'), 'utf8'), 'still available')
+    assert.equal(await readFile(exists, 'utf8'), 'keep')
+  } finally {
+    await zip.close()
+  }
+})
+
+test('the pictures a player sent come back with the chat, whether or not old drawings are taken', async t => {
+  const pictures = [{ file: 'u-0123456789abcdef01234567.jpg', w: 8, h: 6, bytes: 5 }]
+  const from = await start(t, async root => {
+    await put(root, 'cards/k/card.json', CARD('k'))
+    await put(root, 'chats/c.json', { id: 'c', cardId: 'k', title: '一', systemPrompt: '', updatedAt: '2026-12-22T00:00:00.000Z', names: { user: '你', char: '白芷' }, nodes: { root: { id: 'root', role: 'assistant', text: '开场', createdAt: '1' }, u: { id: 'u', parent: 'root', role: 'user', text: '看', pictures, createdAt: '2' } } })
+    await put(root, `media/c/${pictures[0].file}`, PNG)
+  })
+  for (const include of [['cards', 'chats'], ['cards', 'chats', 'history']]) {
+    const zip = await from.exported(include)
+    const to = await start(t)
+    await to.imported(zip, include)
+    const opened = await to.call('/api/chats/c')
+    assert.equal(opened.status, 200, JSON.stringify(opened.body))
+    assert.deepEqual(opened.body.path.at(-1).pictures, [{ file: pictures[0].file, w: 8, h: 6 }])
+    assert.deepEqual(await readFile(path.join(to.dataRoot, 'media', 'c', pictures[0].file)), PNG)
+  }
 })

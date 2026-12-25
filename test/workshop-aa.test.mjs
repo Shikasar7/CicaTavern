@@ -141,7 +141,7 @@ test('第十二次复核 AA1–AA6: one entry for the input box (source of app.j
   assert.match(slash, /if \(staged !== null\) putDraft\(staged, \{ context, focus: false \}\)/)
   assert.match(slash, /if \(staged !== null\) putDraft\(staged, \{ context \}\)/)
   assert.match(slash, /case 'setinput':\s*putDraft\(text, \{ context \}\)/)
-  assert.match(app, /input: \(text, context\) => putDraft\(text, \{ context, focus: false \}\)/)
+  assert.match(app, /input: \(text, context, at\) => \{[^}]*\} = \$\('input'\)\n[^\n]*\n\s*putDraft\(text, \{ context, value: whole, focus: false \}\)/)
   assert.match(app, /if \(said\) putDraft\(said, \{ context, focus: false \}\)/)
   // A choice and 编辑重发 carry their floor's writers (AA3, AA4).
   assert.match(app, /onFill: text => pickChoice\(text, node\), onSend: text => sendChoice\(text, node\)/)

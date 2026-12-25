@@ -3,34 +3,73 @@
 // breathing, blinking, the slow lean. Pure: the page's renderer (web/sprite-live.js), the server and the tests share it.
 
 /** The extra pictures a 立绘 may have, each a file beside it (sprites/<file>). */
-export const LIVE_KINDS = ['depth', 'blink', 'half', 'mask']
+export const LIVE_KINDS = ['depth', 'blink', 'half', 'mask', 'mouth']
 const FILE = /^[\w-]{1,64}\.(png|jpg|webp)$/
 /** An extra picture is used only with the 立绘's own shape: width / height within this much of it. */
 export const LIVE_ASPECT_SLACK = 0.02
+
+/** The atlas coordinates refer to the original file, before the stage trims transparent edges. */
+export function validMouthBox(box) {
+  if (!Array.isArray(box) || box.length !== 4 || !box.every(Number.isFinite)) return false
+  const [x, y, right, bottom] = box
+  return x >= 0 && y >= 0 && right <= 1 && bottom <= 1 && right > x && bottom > y && right - x <= 0.200001 && bottom - y <= 0.100001
+}
+
+/** Three opaque patches, or seven isolated ink layers and one stationary skin repair.
+ * The original frame and its rectangle determine the tile aspect, including after scaling. */
+export function mouthColumns(w, h, box, frame) {
+  if (!validMouthBox(box) || !frame || !(w > 0 && h > 0) || w > 3072 || h > 1024) return 0
+  const width = (box[2] - box[0]) * frame.width
+  const height = (box[3] - box[1]) * frame.height
+  return [3, 8].find(n => w % n === 0 && sameShape(w / n, h, width, height)) ?? 0
+}
+
+/** Keep even the clipped part of a rectangle so a tile never stretches to fit. */
+export function mouthFrame(box, frame) {
+  if (!validMouthBox(box) || !frame) return null
+  const { x, y, w, h, width, height } = frame
+  if (![x, y, w, h, width, height].every(Number.isFinite) || Math.min(w, h, width, height) <= 0) return null
+  const [left, top, right, bottom] = box
+  const x0 = (left * width - x) / w
+  const y0 = (top * height - y) / h
+  const x1 = (right * width - x) / w
+  const y1 = (bottom * height - y) / h
+  return x0 >= 1 || y0 >= 1 || x1 <= 0 || y1 <= 0 ? null : { x0, y0, x1, y1 }
+}
 
 /** A 立绘 record's `live`, kept to known kinds with file names the app writes: { depth?, blink?, mask? }, or null. */
 export function cleanLive(value) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null
   const out = {}
   for (const kind of LIVE_KINDS) if (typeof value[kind] === 'string' && FILE.test(value[kind])) out[kind] = value[kind]
+  if (out.mouth && validMouthBox(value.mouthBox)) out.mouthBox = [...value.mouthBox]
+  else delete out.mouth
   return Object.keys(out).length ? out : null
 }
 
 /** Every file a record's `live` names (to copy into a pack, or delete with the picture). */
-export const liveFiles = record => Object.values(cleanLive(record?.live) ?? {})
+export const liveEntries = live => Object.entries(cleanLive(live) ?? {}).filter(([kind]) => kind !== 'mouthBox')
+export const liveFiles = record => liveEntries(record?.live).map(([, file]) => file)
+
+export function liveUrls(cardId, live) {
+  const urls = Object.fromEntries(liveEntries(live).map(([kind, file]) => [kind, `/api/sprites/${cardId}/${file}`]))
+  if (urls.mouth) urls.mouthBox = live.mouthBox
+  return Object.keys(urls).length ? urls : null
+}
 
 /**
  * The extra pictures for the picture on stage. A 表情 is the 立绘 with another face, the same pose: without a depth map
  * or mask of its own it borrows the 立绘's (the renderer still checks the shape matches); never its closed eyes, which
- * a smile or tears change. An outfit's clothes have another shape, so it borrows nothing.
- * @param kind - 'sprite' | 'face' | 'outfit'
+ * a smile or tears change. An outfit's own 表情 (dressed) borrows the same way from that outfit's picture. An outfit's
+ * clothes and a 动作 have another shape, so they borrow nothing.
+ * @param kind - 'sprite' | 'face' | 'outfit' | 'pose' | 'dressed', as shared/closet.js pictureOf says it
  * @param record - the picture's record ({ file, live? })
- * @param base - the person's 立绘 record, for a 表情
+ * @param base - what it may borrow from: the person's 立绘 record for a 表情, the outfit's for one of its own; null for a 动作
  * → { depth?, blink?, mask? } or null
  */
 export function liveOf(kind, record, base = null) {
   const own = cleanLive(record?.live) ?? {}
-  const borrowed = kind === 'face' ? cleanLive(base?.live) ?? {} : {}
+  const borrowed = kind === 'face' || kind === 'dressed' ? cleanLive(base?.live) ?? {} : {}
   const out = { ...own }
   for (const key of ['depth', 'mask']) if (!out[key] && borrowed[key]) out[key] = borrowed[key]
   return Object.keys(out).length ? out : null

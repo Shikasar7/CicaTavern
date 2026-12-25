@@ -5,7 +5,7 @@
 // withDrawChoice).
 import { t } from '/i18n.js'
 import { comboBox } from '/menu.js'
-import { IMAGE_MODEL, choiceBody, drawChoices, startingChoice } from '/shared/draw.js'
+import { choiceBody, drawChoices, imageModelRows, startingChoice } from '/shared/draw.js'
 
 export const NAI_MODELS = [
   ['nai-diffusion-5-full', t`V5 Full（能画成人内容）`],
@@ -15,6 +15,9 @@ export const NAI_MODELS = [
 ]
 const METHOD_TEXT = { openai: t`OpenAI 兼容图片接口（gpt-image 等）`, gemini: t`Gemini 原生生图`, novelai: 'NovelAI', comfy: 'ComfyUI', sdwebui: 'SD WebUI / Forge' }
 const NEED_TEXT = { provider: t`还没选供应商`, token: t`还没填令牌`, workflow: t`还没设置：导入工作流，或者在简单模式里选模型`, address: t`还没设地址` }
+const ROW_NOTE = { picked: t`供应商里选好的`, usual: t`常用的`, other: t`看名字分不清是不是生图模型` }
+/** What a 生图模型 box lists (web/menu.js comboBox options), each with where it comes from. */
+export const imageModelOptions = lists => imageModelRows(lists).map(([id, kind]) => [id, ROW_NOTE[kind] ?? ''])
 const naiName = id => NAI_MODELS.find(([value]) => value === id)?.[1] ?? id
 
 /** "NovelAI · V5 Full", "gpt-image-1": how a picked drawing is named while it runs. */
@@ -78,8 +81,7 @@ export function initDrawChoice({ api, el, guard, openSettings }) {
         const fetchAll = el('button', { type: 'button', class: 'btn small ghost', text: t`获取`, title: t`问供应商要它的模型列表` })
         fetchAll.onclick = guard(async () => {
           const { models } = await api('/api/providers/models', { method: 'POST', body: { id: method.providerId } })
-          const images = models.filter(id => IMAGE_MODEL.test(id))
-          listed = [...method.models, ...(images.length ? images : models)]
+          listed = imageModelOptions({ picked: method.picked, listed: models, usual: method.models })
           modelPick.open()
         })
         modelBox.replaceChildren(

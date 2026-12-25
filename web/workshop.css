@@ -67,7 +67,7 @@
 .workshop-dialog .ws-chip.bad { color: var(--bad); background: color-mix(in srgb, var(--bad) 14%, transparent); }
 .workshop-dialog .ws-chip.muted { color: var(--muted); background: color-mix(in srgb, var(--ink) 6%, transparent); }
 
-.workshop-dialog .ws-note { margin: 0 0 10px; padding: 8px 12px; border-radius: 10px; font-size: 13px; background: var(--accent-soft); color: var(--ink); }
+.workshop-dialog .ws-note { margin: 0 0 10px; padding: 8px 12px; border-radius: 10px; font-size: 13px; background: var(--accent-soft); color: var(--ink); white-space: pre-line; overflow-wrap: anywhere; }
 .workshop-dialog .ws-note.row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .workshop-dialog .ws-note.warn { background: color-mix(in srgb, var(--warn) 13%, transparent); }
 .workshop-dialog .ws-note.bad { background: color-mix(in srgb, var(--bad) 13%, transparent); }
@@ -132,7 +132,7 @@
 .workshop-dialog .ws-inst-note.warn { color: var(--warn); }
 .workshop-dialog .ws-inst { display: flex; gap: 12px; align-items: flex-start; padding: 10px 12px; border: 1px solid var(--line-soft); border-radius: 12px; background: var(--raised); }
 .workshop-dialog .ws-inst-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
-.workshop-dialog .ws-inst-note { margin: 2px 0 0; font-size: 13px; line-height: 1.5; }
+.workshop-dialog .ws-inst-note { margin: 2px 0 0; font-size: 13px; line-height: 1.5; white-space: pre-line; overflow-wrap: anywhere; }
 .workshop-dialog .ws-inst-note.bad { color: var(--bad); }
 .workshop-dialog .ws-inst-note.muted { color: var(--muted); }
 .workshop-dialog .ws-inst-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; max-width: 46%; }
@@ -410,7 +410,7 @@
 
 /* 通知: the toolbar's 小喇叭 (the user, 2026-12-08). Its count a small red dot; opened, a panel under it (a phone's: from
    the bottom, below). Unread ones bold with a dot; one about a 投稿 a link to its row. */
-.workshop-dialog :is(.ws-notices-open, .ws-downloads-open) { position: relative; }
+.workshop-dialog .ws-notices-open, .workshop-dialog .ws-downloads-open { position: relative; }
 .workshop-dialog .ws-bell-count, .workshop-dialog .ws-tools .ws-count-dot { top: -5px; right: -7px; }
 /* What is new, where it is dealt with: a red number on 已安装, 关注, 我的发布 and the 小喇叭 (workshop.js drawDots), and a red
    dot down to the row or card itself (.ws-here). */
@@ -420,7 +420,7 @@
 .workshop-dialog .ws-here { flex: none; display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--bad); }
 .workshop-dialog .ws-inst-filter .ws-here { margin-inline-end: 6px; vertical-align: 1px; }
 .workshop-dialog .ws-chip.ws-new { color: #fff; background: var(--bad); }
-.workshop-dialog :is(.ws-notices-pop, .ws-downloads-pop) { position: absolute; z-index: 30; width: min(360px, calc(100% - 16px)); max-height: 60vh; overflow-y: auto; padding: 12px 14px; border: 1px solid var(--line); border-radius: 14px; background: var(--raised); box-shadow: 0 12px 32px rgb(0 0 0 / .18); }
+.workshop-dialog .ws-notices-pop, .workshop-dialog .ws-downloads-pop { position: absolute; z-index: 30; width: min(360px, calc(100% - 16px)); max-height: 60vh; overflow-y: auto; padding: 12px 14px; border: 1px solid var(--line); border-radius: 14px; background: var(--raised); box-shadow: 0 12px 32px rgb(0 0 0 / .18); }
 .workshop-dialog .ws-notices-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
 .workshop-dialog .ws-notices-head h3 { margin: 0; font-size: 15px; }
 .workshop-dialog .ws-notices-pop .ws-notices li { align-items: baseline; gap: 8px; }
@@ -436,8 +436,8 @@
 .workshop-dialog .ws-notice-more { display: block; margin-top: 2px; }
 .workshop-dialog .ws-notice-go { flex: none; color: var(--faint); font-size: 17px; line-height: 1; }
 .workshop-dialog .ws-notice-link:hover .ws-notice-go, .workshop-dialog .ws-notice-link:focus-visible .ws-notice-go { color: var(--accent); }
-.workshop-dialog :is(.ws-notices-pop, .ws-downloads-pop):focus { outline: none; }
-.workshop-dialog :is(.ws-notices-backdrop, .ws-downloads-backdrop) { display: none; }
+.workshop-dialog .ws-notices-pop:focus, .workshop-dialog .ws-downloads-pop:focus { outline: none; }
+.workshop-dialog .ws-notices-backdrop, .workshop-dialog .ws-downloads-backdrop { display: none; }
 .workshop-dialog .ws-notice-link:hover .ws-notice-text, .workshop-dialog .ws-notice-link:focus-visible .ws-notice-text { color: var(--accent); text-decoration: underline; }
 
 /* 下载列表 (workshop-downloads.js): the toolbar's button, its panel (laid as 通知's), and an item under way in its own
@@ -459,6 +459,8 @@
 .workshop-dialog .ws-task-bar > span { display: block; width: 0; height: 100%; border-radius: inherit; background: var(--accent); transition: width .6s linear; }
 .workshop-dialog .ws-task-bar.unsure > span { width: 30%; animation: ws-task-run 1.3s ease-in-out infinite alternate; }
 .workshop-dialog .ws-task[data-state="waiting"] .ws-task-bar > span { display: none; }
+.workshop-dialog .ws-uploading { margin-top: 10px; max-width: 420px; }
+.workshop-dialog .ws-uploading > p { margin: 6px 0 0; font-variant-numeric: tabular-nums; }
 @keyframes ws-task-run { from { margin-left: 0; } to { margin-left: 70%; } }
 .workshop-dialog .ws-task-btn, .workshop-dialog .ws-task-chip { color: var(--ink); background: linear-gradient(color-mix(in srgb, var(--accent) 26%, transparent) 0 0) 0 0 / var(--share, 0%) 100% no-repeat, color-mix(in srgb, var(--accent) 10%, var(--raised)); border-color: transparent; font-variant-numeric: tabular-nums; transition: background-size .6s linear; }
 @media (prefers-reduced-motion: reduce) { .workshop-dialog .ws-task-bar.unsure > span { animation: none; width: 100%; opacity: .45; } }
@@ -743,9 +745,9 @@
   .workshop-dialog .ws-count-dot, .workshop-dialog .ws-tools .ws-count-dot { top: 4px; right: 4px; }
   .workshop-dialog .ws-tabs .ws-count-dot { top: 2px; right: 2px; min-width: 16px; height: 16px; font-size: 10.5px; box-shadow: none; }
   /* 通知 from the bottom on a phone, over a shade that closes it. */
-  .workshop-dialog :is(.ws-notices-backdrop, .ws-downloads-backdrop) { display: block; position: fixed; inset: 0; z-index: 29; background: rgb(0 0 0 / .45); animation: ws-shade-in .18s ease-out; }
+  .workshop-dialog .ws-notices-backdrop, .workshop-dialog .ws-downloads-backdrop { display: block; position: fixed; inset: 0; z-index: 29; background: rgb(0 0 0 / .45); animation: ws-shade-in .18s ease-out; }
   @keyframes ws-shade-in { from { opacity: 0; } }
-  .workshop-dialog :is(.ws-notices-pop, .ws-downloads-pop) { position: fixed; top: auto !important; right: 0 !important; bottom: 0; left: 0; width: auto; max-height: 70vh; padding: 16px 16px max(16px, env(safe-area-inset-bottom)); border-radius: 18px 18px 0 0; border-bottom: 0; }
+  .workshop-dialog .ws-notices-pop, .workshop-dialog .ws-downloads-pop { position: fixed; top: auto !important; right: 0 !important; bottom: 0; left: 0; width: auto; max-height: 70vh; padding: 16px 16px max(16px, env(safe-area-inset-bottom)); border-radius: 18px 18px 0 0; border-bottom: 0; }
   .workshop-dialog .ws-notices-pop .ws-notices li { padding: 10px 0; font-size: 14.5px; }
   /* 投过的作品's page: the kinds on a strip that scrolls sideways, the states wrapping, buttons big enough. */
   .workshop-dialog .ws-subs-kinds { flex-wrap: nowrap; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; margin: 0 -16px; padding: 0 16px; }
@@ -872,6 +874,31 @@
 .workshop-dialog .ws-fold-line.bad { color: var(--bad); }
 .workshop-dialog .ws-fold-head .ws-inst-switch { display: inline-flex; flex-direction: row; align-items: center; gap: 6px; margin: 0; padding: 0; }
 .workshop-dialog .ws-fold-head .switch { margin: 0; }
+/* 多选 (workshop.js pickRow, pickBar): a tick before each row, and the bar that stays in sight under the list. */
+.workshop-dialog label.ws-pick-row { flex-direction: row; flex-wrap: nowrap; align-items: center; gap: 12px; margin: 0; color: var(--ink); cursor: pointer; }
+.workshop-dialog label.ws-pick-row:has(input:checked) { border-color: var(--accent); }
+.workshop-dialog .ws-pick-row > input { flex: none; width: 18px; height: 18px; margin: 0; accent-color: var(--accent); }
+.workshop-dialog .ws-pick-row .ws-thumb.small { flex: none; width: 40px; border-radius: 8px; }
+.workshop-dialog .ws-pick-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.workshop-dialog .ws-pick-bar { position: sticky; bottom: -24px; z-index: 2; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 12px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--raised); }
+.workshop-dialog .ws-pick-count { flex: 1; min-width: 5em; font-size: 13px; color: var(--muted); }
+@media (max-width: 600px) {
+  .workshop-dialog .ws-pick-bar { bottom: -28px; padding-bottom: calc(10px + env(safe-area-inset-bottom)); }
+  .workshop-dialog .ws-pick-bar .btn, .ws-uninstall > .ws-actions .btn { min-height: 44px; }
+}
+/* 批量卸载 (workshop-uninstall.js). */
+.dialog.ws-uninstall { width: min(520px, 94vw); }
+.dialog.ws-uninstall[open] { display: flex; flex-direction: column; overflow: hidden; }
+.ws-uninstall-scroll { flex: 0 1 auto; min-height: 0; padding-right: 8px; overflow-y: auto; overscroll-behavior: contain; }
+.ws-uninstall-list { list-style: none; margin: 0 0 12px; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.dialog label.ws-uninstall-row { flex-direction: row; align-items: flex-start; gap: 12px; min-height: 44px; margin: 0; padding: 10px 12px; border: 1px solid var(--line-soft); border-radius: 10px; color: var(--ink); font-size: 13.5px; cursor: pointer; }
+.ws-uninstall-row > input { flex: none; width: 18px; height: 18px; margin: 1px 0 0; accent-color: var(--accent); }
+.ws-uninstall-row > span { min-width: 0; display: flex; flex-direction: column; gap: 2px; overflow-wrap: anywhere; }
+.ws-uninstall-name { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; }
+.ws-uninstall-note { font-size: 12.5px; line-height: 1.5; color: var(--muted); }
+.ws-uninstall-note.warn { color: var(--warn); }
+.ws-uninstall > :not(.ws-uninstall-scroll) { flex: none; }
+.dialog.ws-uninstall > .ws-actions { padding-top: 4px; }
 .workshop-dialog .ws-fold-chevron { display: grid; place-items: center; width: 24px; height: 24px; color: var(--muted); }
 .workshop-dialog .ws-fold-chevron svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; transition: transform .22s ease-out; }
 .workshop-dialog .ws-fold.open .ws-fold-chevron svg { transform: rotate(180deg); }
@@ -987,4 +1014,5 @@ dialog.ws-assets-dialog::backdrop { background: rgb(0 0 0 / .38); }
 dialog.ws-assets-dialog > small { color: var(--muted); overflow-wrap: anywhere; }
 dialog.ws-assets-dialog > h3 { font-size: 18px; margin: 6px 0 12px; }
 dialog.ws-assets-dialog > p { font-size: 14px; line-height: 1.65; overflow-wrap: anywhere; }
+dialog.ws-assets-dialog > p { white-space: pre-line; }
 dialog.ws-assets-dialog > footer { display: flex; justify-content: flex-end; gap: 10px; margin-top: 20px; }

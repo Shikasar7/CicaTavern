@@ -1,0 +1,10 @@
+{
+  "format": "cicatavern-extension",
+  "version": 1,
+  "id": "broken-loop",
+  "name": "写坏的扩展：死循环",
+  "release": "1.0.0",
+  "about": "启动时进死循环，页面卡死。关掉再开，这次不带扩展。",
+  "main": "index.js",
+  "app": { "min": "4.0", "tested": "4.0" }
+}

@@ -30,22 +30,23 @@ import { createZ } from './schema-z.mjs'
 import { createLodash } from './sandbox-lodash.mjs'
 import { browserBasics } from './sandbox-web.mjs'
 import { helperScriptsOf } from './schema.mjs'
-import { codeButtons, helperSummary, listedName } from './helper-scripts.mjs'
+import { codeButtons, helperSummary, listedName, runsOnServer } from './helper-scripts.mjs'
 import { presetPermissions, scriptsAsSwitched } from './preset-scripts.mjs'
 import { globalPermissionOf, gonePluginsOf, pluginPermissionOf } from './global-scripts.mjs'
-import { pluginsOf } from './plugins.mjs'
+import { pluginsNow, pluginsOf } from './plugins.mjs'
 import { msg, pageMsg } from './i18n.mjs'
 import { abilityWords, wordsOf } from '../web/shared/abilities.js'
 import { readOf } from './plugin-reads.mjs'
 import { cardRaw, rawOfPicture } from './cards.mjs'
 import { applyCommands, applyStateUpdates, readUpdates } from './state.mjs'
-import { bookByName, bookNames, chatBooks, thEntry, withChatChanges, writeChatBook } from './frames.mjs'
+import { bindChatBook, bookByName, bookNames, chatBookFor, chatBooks, createChatBook, thEntry, withChatChanges, writeChatBook } from './frames.mjs'
 import { injectPrompts, uninjectPrompts } from './injections.mjs'
 import { mergeChange } from './turn-side.mjs'
+import { API_VERSION, hasMember } from '../web/shared/plugin-api.js'
 import { writerOf } from '../web/shared/regex.js'
 import { applyDeclared, declaredKey } from './macros.mjs'
 import { replaceVariableMacros } from '../web/shared/vars.js'
-import { IFRAME_EVENTS, MVU_EVENTS, TAVERN_EVENTS, isHostEvent, mirrorAnchors, olderLorebooks, runsOnPage, sandboxNeed } from '../web/shared/th-api.js'
+import { IFRAME_EVENTS, MVU_EVENTS, TAVERN_EVENTS, isHostEvent, mayRunOnPage, mirrorAnchors, olderLorebooks, runsOnPage, sandboxNeed } from '../web/shared/th-api.js'
 
 export { MVU_EVENTS, TAVERN_EVENTS }
 
@@ -149,12 +150,13 @@ function hookScriptsFrom(scripts) {
 /**
  * A card's scripts for the page and the 脚本按钮 in a card's file's extensions: { page: [{ name, content, remote, buttons,
  * events }], server: [{ script, name }] }. Every enabled script that does not run here goes to the page, which starts
- * them all when the chat opens, as SillyTavern does (web/card-scripts.js).
+ * them all when the chat opens, as SillyTavern does (web/card-scripts.js); so does one that runs here and registers slash
+ * commands (`onServer`), for those alone.
  */
 // A script listed (helperSummary, kept from when it was read in) that may give the bar something: one run on the page, one
 // with buttons, or one whose code puts buttons up (read from its code since 2026-12-06: a list kept from before has not
 // those names, but has the use).
-const mayHaveButtons = item => runsOnPage(item) || Boolean(item.buttons?.length) || Boolean(item.uses?.includes('buttons'))
+const mayHaveButtons = item => mayRunOnPage(item) || Boolean(item.buttons?.length) || Boolean(item.uses?.includes('buttons'))
 
 function buttonsFrom(extensions) {
   return buttonsFromScripts(helperScriptsOf(extensions))
@@ -173,16 +175,16 @@ function buttonsFromScripts(scripts) {
     if (!info?.on) return
     // A plugin's say whose they are: the page shows them only when its plugin declared buttons, as with the page's below.
     if (info.kind === 'hooks') value.server.push(...info.buttons.map(name => ({ script: info.name, name, ...(script.plugin ? { plugin: String(script.plugin) } : {}) })))
-    else if (runsOnPage(info) && typeof script.content === 'string' && script.content.length <= MAX_PAGE_SOURCE) {
+    if (runsOnPage(info) && typeof script.content === 'string' && script.content.length <= MAX_PAGE_SOURCE) {
       // The names it listens for, as written in its code: a button hidden from the bar, an event a card's frame emits.
-      const events = [...new Set([...script.content.matchAll(LISTENED)].map(match => match[2]).filter(name => !isHostEvent(name)))]
+      const events = [...new Set([...script.content.matchAll(LISTENED)].map(match => match[2]).filter(name => info.kind !== 'hooks' && !isHostEvent(name)))]
       const data = shippedData(script)
       // Its id as Tavern Helper gave it (getScriptId() answers it; a script tags what it puts on the page with it).
       const id = typeof script.id === 'string' ? script.id.slice(0, 80) : ''
       // A plugin's (plugins.mjs) says so: the page holds it to what its plugin may do.
       const name = unique(info.name)
       const keptAs = uniqueKept(script.keptAs ? listedName(script.keptAs) : info.name)
-      value.page.push({ name, ...(keptAs !== name ? { keptAs } : {}), id, content: script.content, remote: info.remote === true, buttons: info.buttons, events, data, ...(script.plugin ? { plugin: String(script.plugin) } : {}) })
+      value.page.push({ name, ...(keptAs !== name ? { keptAs } : {}), id, content: script.content, remote: info.remote === true, buttons: info.kind === 'hooks' ? [] : info.buttons, events, data, ...(info.kind === 'hooks' ? { onServer: true } : {}), ...(script.plugin ? { plugin: String(script.plugin) } : {}) })
     }
   })
   return value
@@ -225,15 +227,17 @@ function sandboxSide() {
   // A call the server answers later (the model): a promise of its value.
   const hostLater = (op, data) => g.__hostAsync(op, JSON.stringify(data === undefined ? null : data)).then(text => {
     const answer = JSON.parse(text)
-    if (answer && answer.error) throw new Error(answer.error)
+    if (answer && answer.error) throw answer.code ? Object.assign(new Error(answer.error), { code: answer.code }) : new Error(answer.error)
     return answer ? answer.value : undefined
   })
   const host = (op, data) => {
     const answer = JSON.parse(g.__host(op, JSON.stringify(data === undefined ? null : data)))
-    if (answer && answer.error) throw new Error(answer.error)
+    if (answer && answer.error) throw answer.code ? Object.assign(new Error(answer.error), { code: answer.code }) : new Error(answer.error)
     return answer ? answer.value : undefined
   }
   const errors = []
+  // What a script let fail, for the error log; not what the player turned off (`not-allowed`).
+  const failed = error => { if (!(error && error.code === 'not-allowed')) errors.push(String(error && error.message || error).slice(0, 300)) }
   const say = (level, args) => {
     const text = args.map(a => (a instanceof Error ? a.message : typeof a === 'object' ? (() => { try { return JSON.stringify(a) } catch { return String(a) } })() : String(a))).join(' ')
     if (level === 'error') errors.push(text.slice(0, 300))
@@ -273,7 +277,7 @@ function sandboxSide() {
     try {
       if (typeof next.fn === 'function') next.fn(...next.args)
     } catch (error) {
-      errors.push(String(error && error.message || error).slice(0, 300))
+      failed(error)
     }
     return true
   }
@@ -284,9 +288,9 @@ function sandboxSide() {
     if (typeof what === 'function') {
       try {
         const result = what()
-        if (result && typeof result.catch === 'function') result.catch(error => errors.push(String(error && error.message || error).slice(0, 300)))
+        if (result && typeof result.catch === 'function') result.catch(failed)
       } catch (error) {
-        errors.push(String(error && error.message || error).slice(0, 300))
+        failed(error)
       }
       return inert
     }
@@ -303,7 +307,7 @@ function sandboxSide() {
   let cardVars = {}
   let storage = { local: {}, vars: {} }
   let names = { user: '', char: '' }
-  let books = { own: '', mounted: [], global: [], chat: [] }
+  let books = { own: '', mounted: [], global: [], chat: [], bound: '' }
   let chatId = ''
 
   const makeStorage = bucket => ({
@@ -490,7 +494,7 @@ function sandboxSide() {
         try {
           return String(macro.replace(context, ...found))
         } catch (error) {
-          errors.push(String(error && error.message || error).slice(0, 300))
+          failed(error)
           return found[0]
         }
       })
@@ -548,6 +552,8 @@ function sandboxSide() {
   // ── 读剧情存档和记忆簿 (plans/56 第二节): a plugin's (declared: system), read only, as the page's frames have them ──
   const read = (what, more) => Promise.resolve().then(() => host('read', { what, ...more }))
   g.CicaTavern = {
+    has: name => g.__hasMember(g.CicaTavern, name),
+    apiVersion: g.__apiVersion,
     context: { usage: () => read('usage'), archive: () => read('archive') },
     memory: {
       list: (options = {}) => read('memory', { kind: options && typeof options.kind === 'string' ? options.kind : null, since: options && Number.isInteger(options.since) ? options.since : null }),
@@ -559,8 +565,25 @@ function sandboxSide() {
   const book = name => host('book.get', { name: String(name ?? '') })
   g.getWorldbookNames = () => [books.own, ...books.mounted, ...books.global, ...books.chat].filter(Boolean)
   g.getGlobalWorldbookNames = () => books.global.slice()
-  g.getCharWorldbookNames = () => ({ primary: books.own || null, additional: books.mounted.slice() })
-  g.getChatWorldbookName = () => null
+  // The first one mounted is the card's main book where it brings none, as the page has it (compat.js charBooks).
+  g.getCharWorldbookNames = () => (books.own ? { primary: books.own, additional: books.mounted.slice() } : { primary: books.mounted[0] || null, additional: books.mounted.slice(1) })
+  // The chat's own book, as a card frame has it (compat.js).
+  const chatBook = () => books.bound || null
+  const bindChatBook = async name => {
+    const bound = host('book.bind', { name: name === null ? null : String(name ?? '') })
+    if (bound === null) throw new Error(`这个对话没有用名为「${name}」的世界书，绑不上：先在世界书里把它挂到这张卡上`)
+    books.bound = bound
+  }
+  const getOrCreateChatBook = async name => {
+    const made = host('book.chat', { name: typeof name === 'string' ? name : '' })
+    if (!made) throw new Error('这时没有对话，没有对话世界书')
+    if (made.created) books.chat.push(made.name)
+    books.bound = made.name
+    return made.name
+  }
+  g.getChatWorldbookName = () => chatBook()
+  g.rebindChatWorldbook = (_chat, name) => bindChatBook(name)
+  g.getOrCreateChatWorldbook = (_chat, name) => getOrCreateChatBook(name)
   g.getWorldbook = async name => {
     const entries = book(name)
     if (!entries) throw new Error(`没有名为「${name}」的世界书`)
@@ -590,10 +613,18 @@ function sandboxSide() {
     await g.replaceWorldbook(name, kept)
     return { worldbook: kept, deleted_entries: entries.filter(e => test(e)) }
   }
-  g.createWorldbook = async () => false
-  g.createOrReplaceWorldbook = async (name, entries) => {
-    await g.replaceWorldbook(name, entries)
+  // A new book is this chat's, as from a card frame. false: the chat has one of that name.
+  g.createWorldbook = async (name, entries) => {
+    const wanted = String(name ?? '').replace(/\s+/g, ' ').trim().slice(0, 100)
+    if (!host('book.create', { name: wanted })) return false
+    if (!books.chat.includes(wanted)) books.chat.push(wanted)
+    if (Array.isArray(entries) && entries.length) await g.replaceWorldbook(wanted, entries)
     return true
+  }
+  g.createOrReplaceWorldbook = async (name, entries) => {
+    const created = await g.createWorldbook(name, entries)
+    if (!created) await g.replaceWorldbook(name, entries || [])
+    return created
   }
   // The older lorebook names for the same books (web/shared/th-api.js).
   Object.assign(g, g.__olderLorebooks({
@@ -605,6 +636,9 @@ function sandboxSide() {
     createWorldbook: g.createWorldbook,
     names: g.getWorldbookNames,
     charBooks: g.getCharWorldbookNames,
+    chatBook,
+    bindChatBook,
+    getOrCreateChatBook,
   }))
 
   // ── Who is playing: read-only, as a card frame has them (compat.js) ──
@@ -728,7 +762,15 @@ function sandboxSide() {
   g.replaceScriptInfo = () => {}
   g.getIframeName = () => `TH-script--${g.__scriptName || ''}`
   g.reloadIframe = () => {}
-  g.getTavernHelperVersion = () => '4.0.0'
+  // The versions stood in for (web/shared/th-api.js STANDS_FOR), and what there is none of here.
+  g.getTavernHelperVersion = () => '4.8.0'
+  g.getFrontendVersion = g.getTavernHelperVersion
+  g.getTavernVersion = () => '1.13.5'
+  g.isAdmin = () => false
+  g.getExtensionType = () => null
+  g.getExtensionInstallationInfo = async () => null
+  g.getAllEnabledScriptButtons = () => ({})
+  g.getScriptTrees = () => []
   g.initializeGlobal = (name, value) => {
     g[name] = value
   }
@@ -806,6 +848,21 @@ function sandboxSide() {
     }),
     substituteParams: g.substitudeMacros,
   }
+  // Slash commands are the page's (web/slash-commands.js), which runs this script too for them (`onServer` in
+  // buttonsFromScripts): here registering one does nothing, so what the script does with the variables still runs.
+  const nothing = () => {}
+  const props = class { static fromProps(given) { return Object.assign(new this(), given) } }
+  const commandParts = {
+    SlashCommandParser: { commands: {}, addCommand: nothing, addCommandObject: nothing, addCommandObjectUnsafe: nothing },
+    SlashCommand: props, SlashCommandArgument: props, SlashCommandNamedArgument: props, SlashCommandEnumValue: props,
+    ARGUMENT_TYPE: { STRING: 'string', NUMBER: 'number', RANGE: 'range', BOOLEAN: 'bool', VARIABLE_NAME: 'varname', CLOSURE: 'closure', SUBCOMMAND: 'subcommand', LIST: 'list', DICTIONARY: 'dictionary' },
+    registerSlashCommand: nothing,
+  }
+  const contextOnly = g.SillyTavern.getContext
+  g.SillyTavern.getContext = () => ({ ...contextOnly(), ...commandParts })
+  Object.assign(g.SillyTavern, commandParts)
+  for (const name of Object.keys(commandParts)) g[name] = commandParts[name]
+  g.CicaTavern.commands = { register: async () => nothing, list: async () => [] }
   g.TavernHelper = new Proxy({}, { get: (_t, name) => g[name] })
 
   /**
@@ -837,7 +894,7 @@ function sandboxSide() {
         try {
           await fn(...args)
         } catch (error) {
-          errors.push(String(error && error.message || error).slice(0, 300))
+          failed(error)
         }
       }
     })().then(() => {
@@ -851,7 +908,7 @@ function sandboxSide() {
 }
 
 // Exported for the test that runs it (plugin-needs-scan): what each function asks of the server.
-export const PRELUDE = `;(${browserBasics})(); globalThis.__olderLorebooks = (${olderLorebooks}); globalThis.__events = ${JSON.stringify({ tavern: TAVERN_EVENTS, iframe: IFRAME_EVENTS, mvu: MVU_EVENTS })}; globalThis._ = (${createLodash})(); globalThis.lodash = globalThis._; globalThis.z = (${createZ})(); (${sandboxSide})()`
+export const PRELUDE = `;(${browserBasics})(); globalThis.__olderLorebooks = (${olderLorebooks}); globalThis.__apiVersion = ${API_VERSION}; globalThis.__hasMember = (${hasMember}); globalThis.__events = ${JSON.stringify({ tavern: TAVERN_EVENTS, iframe: IFRAME_EVENTS, mvu: MVU_EVENTS })}; globalThis._ = (${createLodash})(); globalThis.lodash = globalThis._; globalThis.z = (${createZ})(); (${sandboxSide})()`
 
 // The page's slash command runner, as it is (it has no imports).
 const STSCRIPT = readFileSync(new URL('../web/stscript.js', import.meta.url), 'utf8')
@@ -972,7 +1029,7 @@ function createCardScripts(store) {
       const saved = await readSaved(card.id)
       if (saved?.v === LIST_VERSION && Array.isArray(saved.scripts) && (saved.sign === sign || (saved.imported && !sign))) return saved.scripts
       // As imported: from the whole scripts kept with the list, where they were (an older list has only those that ran).
-      const imported = () => (Array.isArray(saved?.helpers) ? hookScriptsOf({ tavern_helper: { scripts: saved.helpers } }) : saved?.scripts ?? [])
+      const imported = () => (Array.isArray(saved?.helpers) ? hookScriptsOf({ tavern_helper: { scripts: saved.helpers } }) : (saved?.scripts ?? []).filter(script => runsOnServer(script.content)))
       if (!info) {
         if (!saved) return []
         const scripts = imported()
@@ -1127,13 +1184,15 @@ function createCardScripts(store) {
 
   // What each call a script makes here needs of a plugin's list (plugins.mjs) is sandboxNeed (shared/th-api.js, which
   // the workshop's scan reads too): a plugin's script may do only what its plugin declared; what else it tries fails,
-  // and the error log says which plugin and what.
+  // and the error log says which plugin and what. What the player turned off fails too, and is said nowhere: they know.
+  const refused = (text, code) => Object.assign(new Error(text), { hostCode: code })
   function mayDo(box, script, need) {
     if (!script.allowed || script.allowed.has(need)) return
+    if (script.off.has(need)) throw refused(msg`玩家在权限里关掉了插件「${script.plugin}」的「${abilityName(need)}」，没有执行`, 'not-allowed')
     const text = msg`插件「${script.plugin}」没有声明「${abilityName(need)}」，脚本「${script.name}」这样做被拦下了`
     if (box.active) box.active.notes.push({ script: script.name, level: 'warning', text })
     report(logName(box.owner, script.name), text)
-    throw new Error(text)
+    throw refused(text, 'undeclared')
   }
 
   /** What a script asks of the server while an event runs (`box.active`: the chat it is about). */
@@ -1148,7 +1207,7 @@ function createCardScripts(store) {
       return readOf(String(data?.what ?? ''), active.reads.path, { ...active.reads, kind: data?.kind ?? null, since: Number.isInteger(data?.since) ? data.since : null })
     }
     if (op === 'note') {
-      if (active) active.notes.push({ script: script.name, level: String(data?.level ?? 'info'), text: String(data?.text ?? ''), ...(isObject(data?.audio) ? { audio: data.audio } : {}) })
+      if (active) active.notes.push({ script: script.name, level: String(data?.level ?? 'info'), text: String(data?.text ?? ''), ...(isObject(data?.audio) ? { audio: data.audio, ...(script.pluginId ? { plugin: script.pluginId } : {}) } : {}) })
       return null
     }
     if (op === 'parse') return applyStateUpdates(isObject(data?.state) ? data.state : {}, String(data?.text ?? '')).state
@@ -1166,9 +1225,28 @@ function createCardScripts(store) {
       if (!active) return null
       // Whose: the plugin a script came with, else the sandbox's owner (card, preset, global).
       const from = script.pluginId ? `plugin:${script.pluginId}` : `${box.owner.kind}:${box.owner.id}`
-      if (op === 'inject') injectPrompts(active.chat, data?.prompts, { once: data?.once === true, from })
+      if (op === 'inject') injectPrompts(active.chat, data?.prompts, { once: data?.once === true, from, writing: active.settling })
       else uninjectPrompts(active.chat, data?.ids)
       return null
+    }
+    if (op === 'book.create' || op === 'book.chat' || op === 'book.bind') {
+      if (!active?.books) return null
+      const { chat, card, books, bookList } = active
+      let answer
+      if (op === 'book.create') answer = createChatBook(chat, data?.name, books.base)
+      else if (op === 'book.chat') answer = chatBookFor(chat, data?.name, books.base)
+      else {
+        const base = data?.name === null ? null : bookByName(books.base, data?.name, card)
+        if (data?.name !== null && !base) return null
+        bindChatBook(chat, base)
+        answer = base?.name ?? ''
+      }
+      // The scripts after this one, and what it does next, have the new book too.
+      const known = new Set(books.base.map(book => book.id))
+      books.base.push(...chatBooks(chat).filter(book => !known.has(book.id)))
+      Object.assign(bookList, { chat: chatBooks(chat).map(book => book.name), bound: chat.boundBook ?? '' })
+      active.changed = true
+      return answer
     }
     if (op === 'book.get' || op === 'book.replace') {
       if (!active?.books) return null
@@ -1229,6 +1307,9 @@ function createCardScripts(store) {
   /** What a sandbox was opened from: another text or other shipped variables, and it is opened again. */
   const signOf = s => `${s.name}:${s.key ?? ''}:${s.keptAs ?? ''}:${s.content.length}:${hash(s.content)}:${s.data ? hash(JSON.stringify(s.data)) : ''}`
 
+  /** A call's failure as the sandbox hears it: its words, and which it is when a plugin may not do it (`error.code`). */
+  const failed = error => ({ error: String(error?.message ?? error).slice(0, 300), ...(typeof error?.hostCode === 'string' ? { code: error.hostCode } : {}) })
+
   function open(owner, scripts, sign) {
     const runtime = sandboxEngine().newRuntime()
     runtime.setMemoryLimit(MEMORY_LIMIT)
@@ -1239,7 +1320,7 @@ function createCardScripts(store) {
     for (const source of scripts) {
       const vm = runtime.newContext()
       // A plugin's script: what its plugin may do (a Set), and the plugin's name; null for any other.
-      const script = { name: source.name, key: source.key ?? source.name, keptAs: source.keptAs ?? source.name, data: source.data ?? {}, vm, broken: false, listens: new Set(), allowed: Array.isArray(source.allowed) ? new Set(source.allowed) : null, plugin: source.pluginName ?? null, pluginId: source.plugin ? String(source.plugin) : null }
+      const script = { name: source.name, key: source.key ?? source.name, keptAs: source.keptAs ?? source.name, data: source.data ?? {}, vm, broken: false, listens: new Set(), allowed: Array.isArray(source.allowed) ? new Set(source.allowed) : null, off: new Set(source.off ?? []), plugin: source.pluginName ?? null, pluginId: source.plugin ? String(source.plugin) : null }
       box.scripts.push(script)
       try {
         const fn = vm.newFunction('__host', (opHandle, dataHandle) => {
@@ -1247,7 +1328,7 @@ function createCardScripts(store) {
           try {
             answer = { value: hostCall(box, script, vm.getString(opHandle), JSON.parse(vm.getString(dataHandle) || 'null')) }
           } catch (error) {
-            answer = { error: String(error?.message ?? error).slice(0, 300) }
+            answer = failed(error)
           }
           return vm.newString(JSON.stringify(answer ?? null))
         })
@@ -1259,7 +1340,7 @@ function createCardScripts(store) {
           const data = JSON.parse(vm.getString(dataHandle) || 'null')
           const job = Promise.resolve()
             .then(() => hostLaterCall(box, script, op, data))
-            .then(value => ({ value }), error => ({ error: String(error?.message ?? error).slice(0, 300) }))
+            .then(value => ({ value }), failed)
             .then(answer => {
               // The sandbox may have gone meanwhile (closed, or the script cut off).
               if (!deferred.alive) return
@@ -1379,15 +1460,15 @@ function createCardScripts(store) {
     const meta = await store.getGlobalScripts()
     if (!meta.helperList.some(item => item.on && wanted(item))) return null
     const sign = `${await store.globalScriptsSign()}|${meta.helperList.map(item => (item.on ? 1 : 0)).join('')}`
-    const plugins = pluginsOf(meta)
-    const pluginSign = JSON.stringify(plugins.map(plugin => [plugin.id, plugin.name, plugin.uses]))
+    const plugins = pluginsNow(meta)
+    const pluginSign = JSON.stringify(plugins.map(plugin => [plugin.id, plugin.name, plugin.uses, plugin.off]))
     if (globalRead?.sign !== `${sign}|${pluginSign}`) {
       const scripts = scriptsAsSwitched(meta, await store.getGlobalScriptTexts())
       const byId = new Map(plugins.map(plugin => [plugin.id, plugin]))
       // A plugin's scripts carry what it may do (and a plugin since gone, nothing).
-      const ofPlugin = script => (script.plugin ? { allowed: byId.get(script.plugin)?.uses ?? [], pluginName: byId.get(script.plugin)?.name ?? script.plugin } : {})
+      const ofPlugin = script => (script.plugin ? { allowed: byId.get(script.plugin)?.uses ?? [], off: byId.get(script.plugin)?.off ?? [], pluginName: byId.get(script.plugin)?.name ?? script.plugin } : {})
       const buttons = buttonsFromScripts(scripts)
-      // A plugin that did not declare buttons shows none.
+      // A plugin that did not declare buttons, or has them turned off, shows none.
       buttons.server = buttons.server.filter(button => {
         const script = scripts.find(one => one.name === button.script)
         return !script?.plugin || byId.get(script.plugin)?.uses.includes('buttons')
@@ -1405,7 +1486,7 @@ function createCardScripts(store) {
       close(key)
       return null
     }
-    const sign = found.hooks.map(s => `${signOf(s)}:${s.allowed ? s.allowed.join(',') : '*'}`).join('|')
+    const sign = found.hooks.map(s => `${signOf(s)}:${s.allowed ? `${s.allowed.join(',')}-${(s.off ?? []).join(',')}` : '*'}`).join('|')
     let box = sandboxes.get(key)
     if (box && box.sign !== sign) {
       close(key)
@@ -1505,7 +1586,7 @@ function createCardScripts(store) {
     const writers = new Set()
     // 读剧情存档和记忆簿 (plans/56): what a plugin with `system` reads here, of the floors as this event has them.
     const reads = listening.some(script => script.allowed?.has('system')) ? { path: ctx.path ?? [], ref: chat.model || settings.model, settings, learned: await store.getModelContext().catch(() => ({})) } : null
-    box.active = { card, chat, books, regexes, prints, writers, reads, notes: ctx.notes ?? [], prefix: false, changed: false, signal: ctx.signal ?? new AbortController().signal }
+    box.active = { card, chat, books, regexes, prints, writers, reads, notes: ctx.notes ?? [], settling: ctx.settling === true, prefix: false, changed: false, signal: ctx.signal ?? new AbortController().signal }
     // A preset's scripts keep theirs apart from the card's of the same name.
     const storeKey = name => `${box.owner.prefix}${name}`
     // A plugin's script keeps its under its plugin's id, never under its name alone: a script of the player's named so
@@ -1539,7 +1620,8 @@ function createCardScripts(store) {
     const lastId = messages.at(-1)?.message_id ?? 0
     const names = chat.names ?? { user: '', char: '' }
     const cardVars = await variablesOf(card)
-    const bookList = books ? bookNames(books.all, card, settings.globalBookIds ?? [], chat) : { own: '', mounted: [], global: [], chat: [] }
+    const bookList = books ? bookNames(books.all, card, settings.globalBookIds ?? [], chat) : { own: '', mounted: [], global: [], chat: [], bound: '' }
+    box.active.bookList = bookList
     try {
       for (const script of listening) {
         const { vm } = script
@@ -1554,13 +1636,16 @@ function createCardScripts(store) {
           const out = evalJson(vm, '__result')
           // What it listens for now: a listener put on while an event ran (after a button, say) hears the next ones.
           script.listens = new Set(out.listens)
-          // A plugin that did not declare 改变量 changes none: what it changed is dropped, and the log says so.
+          // A plugin that did not declare 改变量 changes none: what it changed is dropped, and the log says so. Nor does one
+          // with it turned off: dropped, and said nowhere.
           const same = (a, b) => JSON.stringify(a) === JSON.stringify(b)
           const varsHeld = script.allowed && !script.allowed.has('vars') && !(same(out.args, args) && same(out.current, current) && same(out.chatVars, chatVars) && same(out.globalVars, globalVars))
           if (varsHeld) {
-            const text = msg`插件「${script.plugin}」没有声明「${abilityName('vars')}」，脚本「${script.name}」改的变量没有保存`
-            box.active.notes.push({ script: script.name, level: 'warning', text })
-            report(logName(box.owner, script.name), text)
+            if (!script.off.has('vars')) {
+              const text = msg`插件「${script.plugin}」没有声明「${abilityName('vars')}」，脚本「${script.name}」改的变量没有保存`
+              box.active.notes.push({ script: script.name, level: 'warning', text })
+              report(logName(box.owner, script.name), text)
+            }
           } else {
             // A plugin that changed them: kept on the chat (专门复核 W1; its pages are held until the player trusts it).
             const wrote = !(same(out.args, args) && same(out.current, current) && same(out.chatVars, chatVars) && same(out.globalVars, globalVars))
@@ -1719,7 +1804,8 @@ function createCardScripts(store) {
       let prefix = false
       const read = readUpdates(before, text)
       const floors = [...path, { role: 'assistant', text, state: read.state, ...(reasoning ? { reasoning } : {}) }]
-      const ctx = { card, chat, path: floors, text, notes, onPrefix: () => (prefix = true) }
+      // settling: the turn's prompt has gone out already, so what they inject now is for the next (injections.mjs).
+      const ctx = { card, chat, path: floors, text, notes, settling: received, onPrefix: () => (prefix = true) }
       let current = mvuData(read.state)
       const step = async (type, args, currentAt) => {
         const fired = await fireAll(boxes, type, args, { ...ctx, current, currentAt })
@@ -1767,7 +1853,9 @@ function createCardScripts(store) {
         const live = await pageScriptKeys(card, context.chat)
         const vars = context.variables ?? {}
         const read = path => replaceVariableMacros(`{{getvar::${path}}}`, vars.state ?? {}, { local: vars.local ?? null, global: vars.global ?? null })
-        out = applyDeclared(out, declared.filter(macro => live.has(declaredKey(macro))), read)
+        // Those of a plugin whose 给模型加指示 is off wait on the chat till it is on again.
+        const held = new Set(pluginsNow(await store.getGlobalScripts()).filter(plugin => plugin.off?.includes('inject')).map(plugin => `plugin:${plugin.id}`))
+        out = applyDeclared(out, declared.filter(macro => live.has(declaredKey(macro)) && !held.has(macro.owner)), read)
       }
       return out
     },
@@ -1826,7 +1914,7 @@ function createCardScripts(store) {
     const run = box.queue.then(() => {
       let out = text
       for (const script of box.scripts) {
-        if (script.broken) continue
+        if (script.broken || script.off.has('inject')) continue
         const { vm } = script
         try {
           if (!evalJson(vm, '__macroCount()')) continue

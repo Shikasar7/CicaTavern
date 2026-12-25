@@ -1,39 +1,41 @@
-import { gameTurn as computeGameTurn, movedByVenue, turnStops } from './game-turn.mjs'
+import { turnWritesOf } from './gameplay-record.mjs'
+import { createGameplay } from './gameplay.mjs'
 // One RP turn through a model provider's API (model `<provider>/<model>`, see
 // providers.mjs). The history is rebuilt from the chat tree on every turn
 // (apiMessages), byte-identical to what was sent before, so the provider's
 // prefix cache hits.
 // Other model references go to an optional backend passed in as `subscription`
 // (this machine's own install: server/subscription/); without one they are refused.
-import { activePath, booksForCard, chatPicks, childrenOf, compactBlock, editCompaction, editMessage as editChatMessage, mountedInitWrites, pathTo, playerOf, presetFor, scriptsOf } from './chats.mjs'
+import { emitTurn } from './turn-events.mjs'
+import { activePath, booksForCard, chatPicks, childIndex, childrenOf, compactBlock, editCompaction, editMessage as editChatMessage, mountedInitWrites, pathTo, playerOf, presetFor, scriptsOf } from './chats.mjs'
 import { PRESET_EFFORTS, cleanReasoningTags, hasPrefixRules, renderPresetTailParts } from './presets.mjs'
 import { asksChoices, asksNoNotes, asksSelfCheck, choicesInstruction, continueLead, choicesRequest, extractChoices, lengthRule, replyScripts, withChoices } from './basic.mjs'
 import { DIRECT_CARD, VN_ID, BASIC_ID, openReasoning, builtinBase, builtinOptions, choicesOf, isBuiltinCopy, otherChoices } from '../web/shared/basic.js'
 import { cleanReferences, referenceBlock } from './forge/references.mjs'
+import { activePictures, joinedPictures, loadPictures, pictureMessage, picturesHere, picturesOn, sentPictures, takePictures } from './chat-pictures.mjs'
 import { appHelp, helpSystem, lookupLabel, lookupLine, lookupMark, lookupOf, MAX_LOOKUPS, retrieve, runLookup } from './help.mjs'
 import { ASK_TOKENS, callGate, callId, callKey, callMarks, keptStep, MAX_STEPS, nativeCall, nativeResult, resultBlock, SAME_CALL, toolCall, withSteps } from './tools/calls.mjs'
 import { GUIDE_BLOCK, guideBlock } from './guide-text.mjs'
-import { WEAR_BLOCK, wearBlock } from './wear.mjs'
+import { WEAR_BLOCK, wearBlock, wearOn } from './wear.mjs'
+import { readCloset } from './closet.mjs'
+import { sendableMoods } from '../web/shared/closet.js'
+import { OWN_MOODS_LINE } from '../web/shared/stage.js'
+import { saidSex } from '../web/shared/vn.js'
 import { applyMark, applySet, PLOT_BLOCK, plotBlock, progressOn, sceneOf } from '../web/shared/plot.js'
 import { isNewEnding, noteEnding } from './plot-endings.mjs'
 import { judgeRequest, readJudge } from './plot.mjs'
-import { chatMaterial } from './roster.mjs'
+import { chatMaterial, nameFor } from './roster.mjs'
 import { buildTurnPrompt, chatTemplates, drawnEntries, everyTurnReminder, openingBlock, placeDeep, renderEntry, replaceMacros, takeDeep, templateText, webSearchNote } from './prompt.mjs'
 import { applyStateUpdates, applyWrites, displayText, keepReadOnly, stateWrites, withoutOpenEnd, writeLabels } from './state.mjs'
-import { cutAtGate } from '../web/shared/game/marks.js'
 import { cgList, readCgs, usedCgs } from './card-cgs.mjs'
 import { sendableStickers } from './stickers.mjs'
-
-import { keptSheet, pausesOn, rulesOn, startSheet } from '../web/shared/game/sheet.js'
+import { rulesOn, startSheet } from '../web/shared/game/sheet.js'
 import { startPickSheet, rebased } from '../web/shared/game/start.js'
-
-import { foesRequest, gamePrompt, startRequest, parseFoes, parseStart, parseSuggestion, parseThings, suggestRequest, thingsRequest } from './game.mjs'
-import { parseSimSuggestion, simBout, simCardText, simInn, simPartyBar, simPeople, simPrompt, simTurn, suggestSimRequest } from './sim.mjs'
+import { foesRequest, startRequest, parseFoes, parseStart, parseSuggestion, parseThings, suggestRequest, thingsRequest } from './game.mjs'
+import { parseSimSuggestion, simCardText, suggestSimRequest } from './sim.mjs'
 import { SIM_BATCHES, readSimBatch, simBatchRequest, withSeasons } from './sim-write.mjs'
-import { simOn } from '../web/shared/sim/archetypes.js'
-
 import { variablePaths } from '../web/shared/game/bindings.js'
-import { httpError } from './store.mjs'
+import { httpError, readJsonFile } from './store.mjs'
 import { deepConstantEntries, depthOf, dynamicEntries, initialState, inPrefix, isConstant, isInitvar, isPreprocessing, triggeredEntries } from './worldbook.mjs'
 import { depthWindow, PLACEMENT } from '../web/shared/regex.js'
 import { applyScripts } from './regex-guard.mjs'
@@ -45,13 +47,16 @@ import { macroJournal } from './turn-globals.mjs'
 import { createTurnCommitter } from './turn-commit.mjs'
 import { accumulatedDynamic, compactThreshold, dynamicMemory, planDynamic, stripDynamicText } from './dynamic.mjs'
 import { backNote, castNames, leftNote, presentState, returnedState } from './present.mjs'
-import { chatReasoning, memoryReasoning, complete, CONTEXT_FULL, isProviderRef, nativeTools, providerError, refLabel, resolveRef, streams, unreadReply, webSearchKind } from './providers.mjs'
+import { chatReasoning, memoryReasoning, complete, CONTEXT_FULL, isProviderRef, nativeTools, picturesRefused, providerError, refLabel, resolveRef, seesPictures, streams, unreadReply, webSearchKind } from './providers.mjs'
 import { canonicalModel } from './models.mjs'
+import { currentOrigin, runWithOrigin } from './origin.mjs'
 import { completeWhole, goesRound, joinContinued, joinedStream } from './whole.mjs'
 import { createReplacer, replaceAll } from './stream-replace.mjs'
 import { checkedTidy, isMemoryRequest } from './plugin-memory-model.mjs'
+import { MODEL_MAX_TOKENS, MODEL_USES, modelPlaces, pluginModels, refusal } from './plugin-api.mjs'
 import { lineageOf } from './plugin-reads.mjs'
 import { turnHooks } from './transport-turn.mjs'
+import { throughPage } from './page-request.mjs'
 import { sideChanges } from './turn-side.mjs'
 import { directSummaryInstruction, extractSummary, keptArchive, looksLikeArchive, MIN_TURNS, recapBlock, recentExchanges, storyPath, storyTurns, summaryInstruction, turnsSinceCompaction, withoutHidden } from './recap.mjs'
 import { contextUsed, limitFromError, thresholdFor, toolNote, windowOf, withToolNote } from './context.mjs'
@@ -60,7 +65,7 @@ import { promptParts } from './prompt-parts.mjs'
 /** An instruction asked inside the story with the player's 附加提示词 after it ({{user}} / {{char}} named). */
 const withNote = (text, note, names) => (note ? `${text}\n\n${replaceMacros(note, names)}` : text)
 import { msg } from './i18n.mjs'
-import { moderationIn, moderationOf, surelyAtGate, upstreamCut } from './reply-end.mjs'
+import { moderationIn, moderationOf, upstreamCut } from './reply-end.mjs'
 import { extractUpdate, fillInstruction, fillRequest, fixInstruction, fixRequest, hasUpdateBlock, updateBlocks, usesMvu, withoutUpdateBlocks } from './mvu.mjs'
 import { issueLines, stateDiff, turnVarIssues } from './turn-vars.mjs'
 import { cardRaw } from './cards.mjs'
@@ -68,12 +73,12 @@ import { keepToSchema, schemaScript } from './schema.mjs'
 import { rawRequest } from './frames.mjs'
 import { blockRequest, blockSent } from './blockwords.mjs'
 import { blockText } from '../web/shared/blockwords.js'
-import { applyMemoryOps, revision, installLog } from './memory-write.mjs'
+import { applyMemoryOps, condensed, revision, installLog, thinSnapshots } from './memory-write.mjs'
 import { retainEditedBook } from './memory-snapshot.mjs'
-import { recallKey, memoryOf, memoryOnlyInstruction, memoryRequest, memoryText, parseEntries, placeEntries, recallEntries, recalledSince, TIDY_FIRST_MAX, tidyInContext, tidyRequest, turnTexts } from './memory.mjs'
+import { bookFor, condensePlan, condenseRequest, mergeEntries, mergesWithin, recallKey, memoryOf, memoryOnlyInstruction, memoryRequest, memoryText, parseEntries, placeEntries, recallEntries, recalledSince, TIDY_FIRST_MAX, tidyInContext, tidyRequest, turnTexts } from './memory.mjs'
 import { span } from './perf.mjs'
 import { cardScriptsFor } from './card-scripts.mjs'
-import { turnInjections } from './injections.mjs'
+import { onceOf, turnInjections } from './injections.mjs'
 
 // The preset's per-turn block in a turn's message (buildTurnPrompt).
 const PRESET_BLOCK = /\n*<预设指令>\n[\s\S]*?\n<\/预设指令>/
@@ -125,7 +130,7 @@ function quietWatch(emit) {
   let timer = null
   const settle = () => {
     if (begun) longest = Math.max(longest, Date.now() - last)
-    if (told) emit({ type: 'quiet', seconds: 0 })
+    if (told) emitTurn(emit, { type: 'quiet', seconds: 0 })
     told = 0
   }
   return {
@@ -135,7 +140,7 @@ function quietWatch(emit) {
         const now = Date.now()
         if (now - last < QUIET_MS || now - told < QUIET_EVERY_MS) return
         told = now
-        emit({ type: 'quiet', seconds: Math.round((now - last) / 1000), begun })
+        emitTurn(emit, { type: 'quiet', seconds: Math.round((now - last) / 1000), begun })
       }, 500)
     },
     came() {
@@ -158,6 +163,52 @@ function quietWatch(emit) {
   }
 }
 
+/**
+ * 自己加的表情和动作 (plans/85) the turn's format may offer, by the names its marks use: { 名字: [words] }, those with a
+ * picture in what each one wears at the end of `path` (web/shared/closet.js sendableMoods). {} without a closet.json, or
+ * with one that cannot be read: it is only an offer, and never stops a turn.
+ * Someone the card draws both ways (江离 and 江离·男) is told of once, under the bare name the story uses, with the moods of
+ * the way the chat's variables say they are: whose pictures the page shows for that name (web/shared/vn.js joinTwins).
+ * @param options.player - the player's own too, under the chat's player name; the group chat's format leaves the player
+ *   out of its names and 表情包, and so out of these.
+ */
+async function moodsTold(dirs, card, chat, path, { player = true } = {}) {
+  const roster = (card.media?.roster ?? []).filter(entry => entry && (player || !entry.player))
+  if (!roster.length) return {}
+  try {
+    const closet = await readCloset(dirs, card.id, roster)
+    if (!Object.keys(closet.moods).length) return {}
+    const outfits = (await readJsonFile(`${dirs.cards}/${card.id}/sprites.json`, null).catch(() => null))?.outfits ?? {}
+    const byId = sendableMoods(closet, roster, wearOn(chat, path, roster), outfits)
+    const state = path.findLast(node => node.state)?.state
+    const named = name => roster.find(entry => !entry.player && entry.name === name)
+    // 男 and 女 whatever is said now, and whatever else the variables call one: the other way someone is drawn, not a
+    // person. Another name with a · in it (安娜·李 beside 安娜) is someone else's.
+    const twins = new Set()
+    const shown = new Map()
+    for (const entry of roster) {
+      if (entry.player || !entry.name) continue
+      const sex = saidSex(card.cover?.choices, state, entry.name)
+      for (const way of new Set(['男', '女', sex].filter(Boolean))) { // i18n-ignore: the names a card's cast has
+        const twin = named(`${entry.name}·${way}`)
+        if (!twin) continue
+        twins.add(twin.id)
+        if (way === sex) shown.set(entry.id, twin.id)
+      }
+    }
+    const told = {}
+    for (const entry of roster) {
+      if (twins.has(entry.id)) continue
+      const words = byId[shown.get(entry.id) ?? entry.id]
+      const name = words ? String(nameFor(entry, chat.names?.user) ?? '').trim() : ''
+      if (name) told[name] = [...new Set([...(told[name] ?? []), ...words])]
+    }
+    return told
+  } catch {
+    return {}
+  }
+}
+
 /** World book items ({ book, uid, title }) each once, in their order. */
 const uniqueItems = items => items.filter((item, i) => items.findIndex(other => other.book === item.book && other.uid === item.uid) === i)
 
@@ -173,6 +224,9 @@ const DISPLAY_TEXTS = 64
 const DISPLAY_TEXT_CHARS = 256 * 1024
 const DISPLAY_TOTAL_CHARS = 1024 * 1024
 const DISPLAY_TIME_MS = 3000
+// One HTTP read may serve several floors. Each line still opens its own
+// template session; do not pool writes, errors or a VM across floors.
+export const DISPLAY_BATCH = Object.freeze({ count: 16, each: DISPLAY_TEXT_CHARS, total: DISPLAY_TOTAL_CHARS })
 // Rounds of entries activated by entries activated in the round before (activewi).
 const ACTIVATION_ROUNDS = 3
 
@@ -315,9 +369,9 @@ export function turnMessages(target, prepared, system = true) {
 
 function messagesOfTurn(api, prepared, asSystem) {
   const tail = api ? tailMessagesOf(prepared.presetTail) : []
-  if (!tail.length) return [{ role: 'user', content: prepared.prompt }]
+  if (!tail.length) return [{ role: 'user', content: prepared.prompt, ...joinedPictures(prepared) }]
   const own = api === 'anthropic-messages'
-  const sent = [{ role: 'user', content: prepared.prompt.replace(PRESET_BLOCK, '') }]
+  const sent = [{ role: 'user', content: prepared.prompt.replace(PRESET_BLOCK, ''), ...joinedPictures(prepared) }]
   for (const message of tail) {
     const role = message.role === 'assistant' ? 'assistant' : message.role === 'system' && asSystem ? 'system' : 'user'
     const content = message.role === 'system' && !asSystem ? `<预设指令>\n${message.content}\n</预设指令>` : message.content
@@ -401,15 +455,18 @@ export function turnRequest(target, { history = [], sending, asSystem = false, p
   return joinTurn(history, turn)
 }
 
-// A message of text only ({ role, content, tail?, cache? }): one with a tool call, a tool's result or parts is never joined.
-const plainMessage = message => typeof message.content === 'string' && (message.role === 'user' || message.role === 'assistant') && Object.keys(message).every(key => ['role', 'content', 'tail', 'cache'].includes(key))
+/** A provider's answer for the error log, without the pictures some services quote back in it. */
+const withoutData = text => String(text).replace(/[A-Za-z0-9+/]{400,}={0,2}/g, '…')
+
+// A message of text and the player's pictures ({ role, content, pictures?, tail?, cache? }): one with a tool call, a tool's result or parts is never joined.
+const plainMessage = message => typeof message.content === 'string' && (message.role === 'user' || message.role === 'assistant') && Object.keys(message).every(key => ['role', 'content', 'pictures', 'tail', 'cache'].includes(key))
 
 /** Two plain messages of one side in a row as one (DeepSeek's reasoner and strict chat templates refuse them), marks kept. */
 function oneSideEach(messages) {
   return messages.reduce((kept, message) => {
     const last = kept.at(-1)
     if (last && last.role === message.role && plainMessage(last) && plainMessage(message)) {
-      kept[kept.length - 1] = { ...last, content: `${last.content}\n\n${message.content}`, ...(message.cache ? { cache: true } : {}) }
+      kept[kept.length - 1] = { ...last, content: `${last.content}\n\n${message.content}`, ...joinedPictures(last, message), ...(message.cache ? { cache: true } : {}) }
     } else kept.push(message)
     return kept
   }, [])
@@ -424,7 +481,7 @@ export function joinTurn(history, turn) {
   const last = history.at(-1)
   const first = turn[0]
   if (last?.role !== 'user' || first?.role !== 'user' || typeof last.content !== 'string' || typeof first.content !== 'string') return [...history, ...turn]
-  return [...history.slice(0, -1), { ...first, ...(last.cache ? { cache: true } : {}), content: `${last.content}\n\n${first.content}` }, ...turn.slice(1)]
+  return [...history.slice(0, -1), { ...first, ...(last.cache ? { cache: true } : {}), content: `${last.content}\n\n${first.content}`, ...joinedPictures(last, first) }, ...turn.slice(1)]
 }
 
 /**
@@ -482,10 +539,12 @@ const helpOn = chat => chat.cardId === DIRECT_CARD && chat.appHelp !== false
  * @param tools - createTools() (tools/index.mjs): what a 直连对话 may use of files; null in tests without.
  */
 /**
+ * @param mayUse - async (model ref) → whether who is behind the work now (origin.mjs) may use that model: ChatGPT 会员 has
+ *   switches for it. Another model that will do is asked then, and what the app does by itself is left out, not failed.
  * @param onNotice - (chat, kind, nodeId?) once something a plugin with `system` reads has been saved (plans/56 第三节):
  *   compaction, compactionStarted, compactionFailed, compactionEdited, memory.
  */
-export function createEngine(store, isolation, ledger = null, { readGroups = id => readCgs(store.dirs, id), subscription = null, rulebooks = null, simbooks = null, app = { version: '', platform: '' }, tools = null, onSaveWarning = null, transport = null, onNotice = () => {} } = {}) {
+export function createEngine(store, isolation, ledger = null, { readGroups = id => readCgs(store.dirs, id), subscription = null, rulebooks = null, simbooks = null, app = { version: '', platform: '' }, tools = null, onSaveWarning = null, transport = null, onNotice = () => {}, mayUse = async () => true } = {}) {
   const notice = (chat, kind, nodeId) => {
     try {
       onNotice(chat, kind, nodeId)
@@ -497,11 +556,12 @@ export function createEngine(store, isolation, ledger = null, { readGroups = id 
   // The card's own scripts that follow its variables (card-scripts.mjs): around each reply's update. Those the player
   // has let call the model (Tavern Helper generate) get it here.
   const cardScripts = cardScriptsFor(store)
+  const gameplay = createGameplay({ store, rulebooks, simbooks, ownPreset, keptToSchema })
   const commitTurn = createTurnCommitter({
-    store, rulebooks, simbooks, cardScripts, subscription, ledger, onSaveWarning,
-    turnStops, ownPreset, asksUpdate, evaluateReply, keptToSchema, varIssuesOf, queuePlotJudge,
+    store, gameplay, cardScripts, subscription, ledger, onSaveWarning,
+    asksUpdate, evaluateReply, keptToSchema, varIssuesOf, queuePlotJudge,
   })
-  cardScripts.useModel((chat, request, signal) => generateFor(chat, { ...request, borrow: false }, signal))
+  cardScripts.useModel((chat, request, signal) => runWithOrigin({ kind: 'scripts' }, () => generateFor(chat, { ...request, borrow: false }, signal)))
   // Cards whose schema was looked for in their picture again this run (cardWithSchema).
   const schemaReread = new Set()
 
@@ -615,7 +675,7 @@ export function createEngine(store, isolation, ledger = null, { readGroups = id 
     }
   }
 
-  async function buildPrompt(chat, parent, input, { forceFull = false, marks = false, rules = null, sim = null, startWrites = [] }, templates) {
+  async function buildPrompt(chat, parent, input, { forceFull = false, marks = false, play = {}, startWrites = [] }, templates) {
     const [settings, card, preset, globalScripts, regexSets] = await Promise.all([store.getSettings(), store.getCard(chat.cardId), presetFor(store, chat.presetId), store.getRegex(), store.getRegexSets()])
     const { persona } = await chatPicks(store, chat, card)
     const books = await booksForCard(store, card, settings, chat)
@@ -630,10 +690,7 @@ export function createEngine(store, isolation, ledger = null, { readGroups = id 
     // it when it is the first after it, or every turn since was hidden.
     const start = Math.max(0, path.findLastIndex(node => node.compaction))
     const opens = !withoutHidden(path.slice(start + 1)).some(node => node.role === 'user')
-    // 缠斗 (plans/29): the built-in preset set to 克制 tells them without adult content, as a card that says so does.
-    const restrained = rules && preset?.builtin && preset.options.intimacy === 'restrained'
-    const game = rules ? gamePrompt(restrained ? { ...rules, plain: true } : rules, withoutHidden(path.slice(start + 1))) : null
-    const simBlock = sim ? simPrompt(sim, withoutHidden(path.slice(start + 1))) : ''
+    const contribution = gameplay.prompt(play, { preset, path, start })
     // Continuing from a compaction point opens a new session that has seen only
     // the frozen prefix: everything the history used to carry is sent again.
     const newSession = Boolean(path[start].compaction) && opens
@@ -645,7 +702,7 @@ export function createEngine(store, isolation, ledger = null, { readGroups = id 
     const mounted = mountedInitWrites(books, applyWrites(parent.state ?? {}, startWrites), names)
     if (mounted.length) startWrites = [...startWrites, ...mounted]
     // What the rules settle this turn is already so: the card's own lists show it. So is what the card's scripts set as it began.
-    const state = applyWrites(parent.state ?? {}, [...startWrites, ...(rules?.writes ?? []), ...(sim?.writes ?? [])])
+    const state = applyWrites(parent.state ?? {}, [...startWrites, ...contribution.writes])
     const templateErrors = []
     const story = storyPath(path)
     // The turn's sandbox, opened by the first template: getwi reads these books;
@@ -696,8 +753,7 @@ export function createEngine(store, isolation, ledger = null, { readGroups = id 
     // A book may look further back or less far than the setting (世界书 → 扫描深度).
     const windows = new Map()
     // Who is at the venue this turn (模拟经营) is named by its block, not by the story yet: their entries come as if they were.
-    const atVenue = simPeople(sim).join('\n')
-    const spoken = [said, injections.scan, atVenue].filter(Boolean).join('\n')
+    const spoken = [said, injections.scan, contribution.present].filter(Boolean).join('\n')
     const scanFor = book => {
       const depth = book.scanDepth || settings.scanDepth
       if (!windows.has(depth)) windows.set(depth, scanWindow(withoutHidden(story), depth, spoken))
@@ -789,7 +845,7 @@ export function createEngine(store, isolation, ledger = null, { readGroups = id 
     // 只发在场角色的变量: a long state goes without the groups of characters not around; the turn one of them shows up,
     // their group goes on its own. What was left out and not sent since rides on the turn's node (stateLeft).
     const cast = settings.statePresent === false || cardShowsState ? null : castNames({ roster: card.media?.roster, books, player: [names.user, persona?.name] })
-    const around = cast ? scanWindow(withoutHidden(story), settings.scanDepth, atVenue ? `${said}\n${atVenue}` : said) : ''
+    const around = cast ? scanWindow(withoutHidden(story), settings.scanDepth, contribution.present ? `${said}\n${contribution.present}` : said) : ''
     const leftBefore = seen.findLast(node => Array.isArray(node.stateLeft))?.stateLeft ?? []
     let stateText = ''
     let stateLeft
@@ -848,17 +904,18 @@ export function createEngine(store, isolation, ledger = null, { readGroups = id 
       plot: plotText,
       guide: playing ? '' : guideBlock(chat.guide?.active, path),
       wear: wearBlock(chat, path, card.media?.roster),
-      reminder: [preset?.builtin ? continueLead(chat, names.user, preset.options) : '', everyTurnReminder(chat.systemPrompt, books, { presetRules: hasPrefixRules(preset), mvu: usesMvu(card, books, preset), choices: asksChoices(chat), selfCheck: asksSelfCheck(chat), noNotes: asksNoNotes(preset, chat.systemPrompt), scripts, atDepth }), game?.reminder].filter(Boolean).join(''),
+      reminder: [preset?.builtin ? continueLead(chat, names.user, preset.options) : '', everyTurnReminder(chat.systemPrompt, books, { presetRules: hasPrefixRules(preset), mvu: usesMvu(card, books, preset), choices: asksChoices(chat), selfCheck: asksSelfCheck(chat), noNotes: asksNoNotes(preset, chat.systemPrompt), scripts, atDepth }), contribution.reminder].filter(Boolean).join(''),
       marks,
       // 群聊显示 (plans/27): the chat draws who says what as bubbles; the names are the cast's (not the player).
       // 表情包 (server/stickers.mjs): the moods each one has a picture for, offered by name.
       group: chat.group?.on ? { names: (card.media?.roster ?? []).filter(entry => entry && !entry.player).map(entry => String(entry.name ?? '').trim()), stickers: await sendableStickers(store.dirs, card) } : null,
+      // Only with one of the two formats asked for: the marks are where they go.
+      moods: chat.group?.on || marks === true ? await moodsTold(store.dirs, card, chat, path, { player: !chat.group?.on }) : {},
       // A CG the story has shown on this branch is not offered again: each moment is drawn once. One with a 出现条件 or
       // 关键词 (shared/vn.js cgList) only while the story is there: the variables now, the plot's scenes walked (paused or
       // ended, it was walked all the same), the last two rounds and the player's words.
       cgs: marks ? cgList(await readGroups(chat.cardId), usedCgs(path.filter(node => node.role === 'assistant').map(node => node.raw ?? node.text)), { state, plot: chat.plot?.copy?.id ?? '', walked: plotWalked(chat, seen), text: scanWindow(withoutHidden(story), CG_KEY_DEPTH, said) }) : [],
-      game: game?.text,
-      sim: simBlock,
+      ...contribution.blocks,
       injected: { before: injections.before.map(item => ({ ...item, text: resolve(item.text) })), after: injections.after.map(item => ({ ...item, text: resolve(item.text) })) },
     })
     // The card's scripts' own macros (registerMacroLike), over the whole message.
@@ -908,20 +965,26 @@ export function createEngine(store, isolation, ledger = null, { readGroups = id 
     }
   }
 
+  async function templateInputs(chat) {
+    const [settings, card, preset, globalScripts, regexSets] = await Promise.all([store.getSettings(), store.getCard(chat.cardId), presetFor(store, chat.presetId), store.getRegex(), store.getRegexSets()])
+    const books = await booksForCard(store, card, settings, chat)
+    return {
+      names: chat.names, card, preset, books, scripts: scriptsOf(card, preset, globalScripts, regexSets, chat.regexChanges),
+      local: chat.frameVars ?? {}, global: settings.globalVars ?? {},
+    }
+  }
+
   /**
    * A template sandbox for chat `chat` at `nodeId`: the card's books, the chat's
    * names and variables, the messages up to and including that node.
    * @param state - the chat state templates see there.
    * @param extra - more messages after the node ([{ role, text }]).
    */
-  async function nodeTemplates(chat, nodeId, state, { extra = [], runType = 'generate', context = {} } = {}) {
-    const [settings, card, preset, globalScripts, regexSets] = await Promise.all([store.getSettings(), store.getCard(chat.cardId), presetFor(store, chat.presetId), store.getRegex(), store.getRegexSets()])
-    const books = await booksForCard(store, card, settings, chat)
+  async function nodeTemplates(chat, nodeId, state, { extra = [], runType = 'generate', context = {}, inputs = null } = {}) {
+    const shared = inputs ?? await templateInputs(chat)
     const story = storyPath(pathTo(chat, nodeId)).filter(node => !node.deleted)
     return chatTemplates({
-      names: chat.names, card, preset, books, scripts: scriptsOf(card, preset, globalScripts, regexSets, chat.regexChanges), state,
-      local: chat.frameVars ?? {},
-      global: settings.globalVars ?? {},
+      ...shared, state,
       messages: [...story.map(node => ({ role: node.role, text: node.text ?? '' })), ...extra],
       runType,
       context: { ...context, message_id: story.length - 1 + extra.length },
@@ -951,21 +1014,22 @@ export function createEngine(store, isolation, ledger = null, { readGroups = id 
    * @returns { texts, errors? }: a text that fails comes back without its EJS,
    *   and `errors` lists [{ index, error }].
    */
-  async function renderAtNode(chat, nodeId, texts, { runType = 'render' } = {}) {
+  async function renderAtNode(chat, nodeId, texts, { runType = 'render', batch = null } = {}) {
     const node = chat.nodes[nodeId]
     if (!node) throw httpError(404, msg`节点不存在`)
     if (!texts.some(hasEjs)) return { texts: [...texts] }
     const state = node.role === 'assistant' ? node.state ?? {} : applyWrites(chat.nodes[node.parent]?.state ?? {}, node.templateWrites)
-    const path = activePath(chat)
-    const siblings = node.parent ? Object.values(chat.nodes).filter(n => n.parent === node.parent).sort((a, b) => a.createdAt.localeCompare(b.createdAt)) : [node]
+    const index = batch?.index ?? childIndex(chat)
+    const last = batch ? batch.last : activePath(chat, index).at(-1)?.id
+    const siblings = node.parent ? index.get(node.parent) : [node]
     const context = {
       swipe_id: Math.max(0, siblings.findIndex(n => n.id === node.id)),
-      is_last: path.at(-1)?.id === node.id,
+      is_last: last === node.id,
       is_user: node.role === 'user',
       is_system: false,
       name: node.role === 'user' ? chat.names.user : chat.names.char,
     }
-    const session = await nodeTemplates(chat, nodeId, state, { runType, context })
+    const session = await nodeTemplates(chat, nodeId, state, { runType, context, inputs: batch?.inputs })
     const started = Date.now()
     try {
       const errors = []
@@ -992,11 +1056,31 @@ export function createEngine(store, isolation, ledger = null, { readGroups = id 
    * 楼层渲染: HTML a card's display regex produced for one message, its EJS
    * rendered at that message (renderAtNode). Capped in count and size.
    */
-  async function renderForDisplay(chatId, { nodeId, texts } = {}) {
+  async function renderForDisplay(chatId, { nodeId, texts, batch } = {}) {
+    if (batch !== undefined) {
+      if (!Array.isArray(batch) || !batch.length || batch.some(one => typeof one?.nodeId !== 'string')) throw httpError(400, msg`texts 要是字符串列表`)
+      texts = batch.map(one => one.text)
+    }
+    const limit = batch ? DISPLAY_BATCH.count : DISPLAY_TEXTS
     if (!Array.isArray(texts) || texts.some(text => typeof text !== 'string')) throw httpError(400, msg`texts 要是字符串列表`)
-    if (texts.length > DISPLAY_TEXTS) throw httpError(400, msg`一次最多渲染 ${DISPLAY_TEXTS} 段`)
+    if (texts.length > limit) throw httpError(400, msg`一次最多渲染 ${limit} 段`)
     if (texts.some(text => text.length > DISPLAY_TEXT_CHARS) || texts.reduce((sum, text) => sum + text.length, 0) > DISPLAY_TOTAL_CHARS) throw httpError(400, msg`要渲染的内容太长`)
-    return renderAtNode(await store.getChat(chatId), String(nodeId ?? ''), texts)
+    const chat = await store.getChat(chatId)
+    if (!batch) return renderAtNode(chat, String(nodeId ?? ''), texts)
+    const index = childIndex(chat)
+    const shared = { index, last: activePath(chat, index).at(-1)?.id, inputs: await templateInputs(chat) }
+    const results = []
+    for (const one of batch) {
+      // A branch may have changed while this page was opening. Isolate a
+      // missing floor without using another floor's context or re-running it.
+      if (!Object.hasOwn(chat.nodes, one.nodeId)) {
+        results.push(null)
+        continue
+      }
+      if (results.length) await new Promise(resolve => setImmediate(resolve))
+      results.push(await renderAtNode(chat, one.nodeId, [one.text], { batch: shared }))
+    }
+    return { results }
   }
 
   /** A chat's own model wins over the global default. */
@@ -1035,8 +1119,10 @@ export function createEngine(store, isolation, ledger = null, { readGroups = id 
   /**
    * @param steps - 'keep': what each reply did with tools stays beside it (stepsOf), for withSteps to write out.
    * @param lead - false: without the preset's messages ahead of the history (withLead), for 分项大小 to count apart.
+   * @param said - with `newest`: { text, pictures }, what the player wrote and sent (聊天发图). Its pictures go first, the
+   *   history has what is left of the most a request takes; the result's `pictures` are this turn's.
    */
-  async function historyFor(chat, parent, { stripAll = false, newest = null, steps: how = 'text', lead = true } = {}) {
+  async function historyFor(chat, parent, { stripAll = false, newest = null, said = null, steps: how = 'text', lead = true } = {}) {
     const [card, preset, globalScripts, regexSets] = await Promise.all([store.getCard(chat.cardId).catch(() => null), presetFor(store, chat.presetId), store.getRegex(), store.getRegexSets()])
     const scripts = scriptsOf(card, preset, globalScripts, regexSets, chat.regexChanges)
     const macros = text => replaceMacros(text, chat.names)
@@ -1057,6 +1143,8 @@ export function createEngine(store, isolation, ledger = null, { readGroups = id 
     // old ones does so here too. Replies deeper than the window never change again, so the
     // newest of them carries a cache breakpoint: the next turn reads up to there.
     const window = depthWindow(scripts, { placement: PLACEMENT.AI_OUTPUT, target: 'prompt' })
+    const turnFiles = activePictures(said).map(picture => picture.file)
+    const pictured = sentPictures(turns, turnFiles.length)
     const messages = turns.map((node, index) => {
       if (node.role === 'user') {
         let prompt = node.prompt ?? node.text
@@ -1065,12 +1153,12 @@ export function createEngine(store, isolation, ledger = null, { readGroups = id 
         if (!chat.webSearch && prompt.endsWith(SEARCH_NOTE())) prompt = prompt.slice(0, -SEARCH_NOTE().length)
         // Its 聊天中 @深度 blocks went where they were for that turn only: this turn's own go in at their depth.
         prompt = takeDeep(prompt).text
-        const content = index < stripBefore ? stripDynamicText(prompt) : prompt
+        const { content, ...pictures } = pictureMessage(chat.id, index < stripBefore ? stripDynamicText(prompt) : prompt, node, pictured.get(node.id) ?? [])
         // A player's line with nothing in it (an imported chat's empty one between a hidden round and the reply after
         // it, a SillyTavern message that was a picture only): a stand-in, as for an empty reply below. Anthropic's and
         // Gemini's own APIs refuse an empty message, and leaving it out would put two replies together and move the
         // depth and cache marks, which count these messages one for one with the turns (the release check on 3e21182).
-        return { role: 'user', content: content.trim() ? content : '……' }
+        return { role: 'user', content: content.trim() ? content : '……', ...pictures }
       }
       const reply = applyScripts(node.text, replyScripts(scripts, chat, node), { placement: PLACEMENT.AI_OUTPUT, target: 'prompt', depth: turns.length - index, macros })
       // 直连对话: what it did with tools before this reply goes ahead of it (at the end, so nothing here counts them).
@@ -1099,7 +1187,11 @@ export function createEngine(store, isolation, ledger = null, { readGroups = id 
     let nearLore = false
     for (const message of messages) {
       if (message.role !== 'user') continue
-      const kept = message.content.replace(NEAR_LORE, '').replace(GUIDE_BLOCK, '').replace(PLOT_BLOCK, '').replace(WEAR_BLOCK, '')
+      const near = message.content.replace(NEAR_LORE, '').replace(GUIDE_BLOCK, '').replace(PLOT_BLOCK, '')
+      // With what they wore goes what they could use in it (自己加的表情和动作). Only then: where nobody has a wardrobe the
+      // list hardly changes, and taking it out would cost the cache of a message left as it is.
+      const bare = near.replace(WEAR_BLOCK, '')
+      const kept = bare === near ? near : bare.replace(OWN_MOODS_LINE, '')
       if (kept === message.content) continue
       message.content = kept
       nearLore = true
@@ -1107,9 +1199,12 @@ export function createEngine(store, isolation, ledger = null, { readGroups = id 
     // This turn's 聊天中 @深度 blocks, out of its message and in at their depth: the messages from the first one changed
     // read differently next turn (the same depth is two messages further on), so the history's cache mark goes before it.
     let newestText = newest
+    let newestPictures = []
     let moved = Infinity
     if (newest !== null) {
-      const { text, deep } = takeDeep(newest)
+      const { text: written, deep } = takeDeep(newest)
+      const { content: text, pictures = [] } = pictureMessage(chat.id, written, said, turnFiles)
+      newestPictures = pictures
       const placed = placeDeep([...messages, { role: 'user', content: text }], deep)
       messages.splice(0, messages.length, ...placed.messages.slice(0, -1))
       newestText = placed.messages.at(-1).content
@@ -1122,7 +1217,7 @@ export function createEngine(store, isolation, ledger = null, { readGroups = id 
     // what they do without it, so it stays: without it a depth window rewrites the history's cache every turn.
     if (Number.isFinite(settled) && settled >= 0) messages[settled].cache = true
     const whole = lead ? withLead(chat, messages) : messages
-    return { messages: how === 'keep' ? whole : withSteps(whole), newest: newestText }
+    return { messages: how === 'keep' ? whole : withSteps(whole), newest: newestText, pictures: newestPictures }
   }
 
   /**
@@ -1157,6 +1252,8 @@ export function createEngine(store, isolation, ledger = null, { readGroups = id 
   async function summarizeInParts(target, chat, history, signal, carry = '', depth = 0, options = {}) {
     const { maxChars = Infinity, system = chat.systemPrompt, onPart = () => {}, extra = '', note = '', ask = null, names = chat.names } = options
     const instruction = { role: 'user', content: chat.cardId === DIRECT_CARD ? directSummaryInstruction(note, ask) : summaryInstruction(names, extra, note, ask) }
+    // Nothing after the archive sees them again.
+    if (history.some(message => message.pictures?.length)) instruction.content += '\n\n对话里的图片以后看不到了：图里后面还用得上的内容，用文字写进存档。'
     const lead = carry
       ? [
           { role: 'user', content: `<前情提要>\n下面是这段故事更早部分的剧情存档，之后是接着发生的原文。写存档时把这份前情一并写进去。\n<剧情存档>\n${carry}\n</剧情存档>\n</前情提要>` },
@@ -1177,7 +1274,7 @@ export function createEngine(store, isolation, ledger = null, { readGroups = id 
     let cut = Math.floor(history.length / 2)
     while (cut < history.length && history[cut].role !== 'user') cut++
     if (cut >= history.length) cut = history.length - 2
-    const plain = history.map(({ role, content }) => ({ role, content }))
+    const plain = history.map(({ role, content, pictures }) => ({ role, content, ...(pictures ? { pictures } : {}) }))
     const older = await summarizeInParts(target, chat, plain.slice(0, cut), signal, carry, depth + 1, options)
     const archive = extractSummary(older.reply)
     // Not an archive (a preset's asks may be why): said as such, for compactChat to try once more without them.
@@ -1186,6 +1283,17 @@ export function createEngine(store, isolation, ledger = null, { readGroups = id 
     const tokens = addTokens(older.tokens, newer.tokens)
     // Every part's reply, oldest first: each may carry the 记忆条目 of its part.
     return { ...newer, tokens, replies: [...(older.replies ?? [older.reply]), ...(newer.replies ?? [newer.reply])] }
+  }
+
+  /** What a turn with pictures says when its model takes none; the page can offer to change the model. */
+  const blindModel = target => Object.assign(httpError(400, msg`${target.provider.name} · ${target.modelId} 看不了图片：换一个能看图的模型，或者去掉图片再发`), { picturesRefused: true })
+
+  /** Throws unless the model of `chat` may take pictures. */
+  async function pictureTarget(chat) {
+    const settings = await store.getSettings()
+    const target = await targetFor(modelFor(chat, settings), settings)
+    if (!target.api) throw Object.assign(httpError(400, msg`订阅模型暂时看不了图片：换成供应商的模型，或者去掉图片再发`), { picturesRefused: true })
+    if (seesPictures(target.provider, target.modelId, await store.getModelTraits()) === false) throw blindModel(target)
   }
 
   /**
@@ -1199,13 +1307,19 @@ export function createEngine(store, isolation, ledger = null, { readGroups = id 
     // `whole`: a made answer (a plot) is asked on till it is whole when it runs into the output limit.
     // A plugin's beforeRequest (transport-turn.mjs): `hookOptions` { stream?, thinkingOff?, effort? } for this request
     // (the provider's own tests of what it takes still apply), `replace` its rules for the reply (stream-replace.mjs).
-    const { chatThinking, memoryThinking, presetEffort, whole, singleAttempt = false, hookOptions = {}, replace = null, ...asked } = request
+    const { chatThinking, memoryThinking, presetEffort, whole, singleAttempt = false, hookOptions = {}, replace = null, ownPictures = false, ...asked } = request
     const ownThinking = hookOptions.thinkingOff === true ? 'off' : hookOptions.effort ?? chatThinking
     const reasoned = memoryThinking
       ? memoryReasoning(target.provider, target.modelId, { thinking, effort }, ownThinking, memoryThinking)
       : chatReasoning(target.provider, { thinking, effort: PRESET_EFFORTS.includes(presetEffort) ? presetEffort : effort }, ownThinking)
     const provider = typeof hookOptions.stream === 'boolean' ? { ...reasoned.provider, stream: hookOptions.stream } : reasoned.provider
     const asks = reasoned.reasoning
+    // 聊天发图: the pictures read, last of all. A model that takes none gets a line in their place, but never for those
+    // of the turn being sent (`ownPictures`): the player asked about them, so the turn stops and says so.
+    const pictured = asked.messages?.some(message => message.pictures?.length)
+    const sees = pictured && seesPictures(target.provider, target.modelId, await store.getModelTraits()) !== false
+    if (pictured && ownPictures && !sees) throw blindModel(target)
+    let loaded = await loadPictures(store, asked.messages, { sees })
     // 显示思考过程: a story turn's native thinking (request.onReasoning) goes to the page and stays with the reply.
     const onReasoning = showReasoning ? request.onReasoning : undefined
     let result
@@ -1239,7 +1353,14 @@ export function createEngine(store, isolation, ledger = null, { readGroups = id 
       asked.onRestart?.()
     } : asked.onRestart
     try {
-      result = await (whole ? completeWhole : complete)(provider, target.modelId, { ...blockRequest(asked, words), onRestart, reasoning: asks, signal, onDelta, onReasoning }, { proxy: isolation.proxy, singleAttempt })
+      const send = messages => (whole ? completeWhole : complete)(provider, target.modelId, { ...blockRequest({ ...asked, messages }, words), onRestart, reasoning: asks, signal, onDelta, onReasoning }, { proxy: isolation.proxy, singleAttempt })
+      result = await send(loaded.messages).catch(async error => {
+        if (!loaded.sent || begun || signal.aborted || !picturesRefused(error)) throw error
+        await store.learnModelTraits({ [`${target.provider.id}/${target.modelId}`]: { refused: new Date().toISOString() } }).catch(() => {})
+        if (ownPictures) throw Object.assign(blindModel(target), { detail: withoutData(error.body || error.message) })
+        loaded = await loadPictures(store, asked.messages, { sees: false })
+        return send(loaded.messages)
+      })
       if (replace) {
         const tail = replacer?.flush() ?? ''
         if (tail && onText) onText(tail)
@@ -1266,6 +1387,7 @@ export function createEngine(store, isolation, ledger = null, { readGroups = id 
       const limit = contextFull ? limitFromError(error.message) : 0
       if (limit) await store.learnModelContext({ [`${target.provider.id}/${target.modelId}`]: limit }).catch(() => {})
       const text = String(error.message ?? '')
+      if (loaded.sent && error.body) error.body = withoutData(error.body)
       // The model's content check first (moderationOf, the same test as for a reply): never a network error or a rescue's.
       const word = moderationIn(text)
       const blocked = word ? filteredReply(target.provider.name, word) : null
@@ -1281,14 +1403,15 @@ export function createEngine(store, isolation, ledger = null, { readGroups = id 
       const filtered = filteredReply(target.provider.name, reason)
       // An empty reply: one a plugin may rescue (onInterrupted 'empty'), not the model's content check, not the output limit.
       const kind = filtered ? { filtered: true } : result.truncated ? { capped: true, ...(memoryThinking && (result.reasoned || result.reasoning || u.thinking) ? { thoughtOnly: true } : {}) } : { empty: true, stopReason: result.stopReason ?? null }
-      const said = filtered ?? unreadReply(target.provider, result) ?? (result.truncated ? msg`${target.provider.name} 的模型光是思考就用完了输出上限${result.cap ? msg`（${result.cap} token）` : ''}，还没写到正文。在「模型供应商」这个供应商的「高级」里把「最大输出 token」填大（比如 32000），或者把思考调低、关掉` : null) ?? msg`${target.provider.name} 没有返回正文${reason ? msg`（${reason}）` : ''}`
+      const said = filtered ?? unreadReply(target.provider, result) ?? (result.truncated ? target.provider.local ? msg`${target.provider.name} 的模型光是思考就用完了输出上限，还没写到正文。把思考调低或关掉，再试一次` : msg`${target.provider.name} 的模型光是思考就用完了输出上限${result.cap ? msg`（${result.cap} token）` : ''}，还没写到正文。在「模型供应商」这个供应商的「高级」里把「最大输出 token」填大（比如 32000），或者把思考调低、关掉` : null) ?? msg`${target.provider.name} 没有返回正文${reason ? msg`（${reason}）` : ''}`
       // `tokens`: what it cost all the same (the turn counts them, a rescue or not).
       throw Object.assign(httpError(502, said), { detail: JSON.stringify({ stopReason: result.stopReason ?? null, model: result.model ?? target.modelId, usage: result.usage ?? null }) }, kind, result.usage ? { tokens } : {})
     }
     // Cut off: at the output limit, or (联网 on Anthropic) still paused mid-search after being carried on a few times.
     const cut = result.truncated ? true : result.stopReason === 'pause_turn' ? 'paused' : null
+    // picturesLeft: how many pictures of the history did not go, the model taking none or the file not here.
     // searchDropped: Gemini's functions took the place of its Google Search this time (providers.mjs), kept for the 详情.
-    const api = { provider: target.provider.id, model: result.model ?? target.modelId, ...(cut ? { truncated: cut } : {}), ...(cut === true && result.cap ? { cap: result.cap } : {}), ...(result.searchDropped ? { searchDropped: true } : {}) }
+    const api = { provider: target.provider.id, model: result.model ?? target.modelId, ...(cut ? { truncated: cut } : {}), ...(cut === true && result.cap ? { cap: result.cap } : {}), ...(result.searchDropped ? { searchDropped: true } : {}), ...(loaded.left ? { picturesLeft: loaded.left } : {}) }
     const reasoning = onReasoning ? String(result.reasoning ?? '').trim() : ''
     return { reply: result.text, ...(result.raw !== undefined ? { raw: result.raw } : {}), model: target.model, tokens, sdk: null, api, end: { stop: result.stopReason ?? null, ended: result.ended !== false }, search: result.search ?? null, ...(reasoning ? { reasoning } : {}), ...(result.calls ? { calls: result.calls } : {}), ...(result.thought ? { thought: result.thought } : {}), ...(request.tools && Array.isArray(result.content) ? { blocks: result.content } : {}) }
   }
@@ -1306,9 +1429,11 @@ export function createEngine(store, isolation, ledger = null, { readGroups = id 
 
   /**
    * Where the cap a reply ran into came from, for the page to say what to change: 'provider' (最大输出 token), 'model'
-   * (less than was asked for: what the model takes), or 'default' (nothing set; a preset's length is no cap).
+   * (less than was asked for: what the model takes; or a provider of the app's own, which has no 高级), or 'default'
+   * (nothing set; a preset's length is no cap).
    */
   const capFrom = (cap, provider, api) => {
+    if (provider.local) return 'model'
     const asked = provider.maxTokens || cap.maxTokens || 0
     if (asked && api.cap && api.cap < asked) return 'model'
     return provider.maxTokens ? 'provider' : 'default'
@@ -1324,8 +1449,11 @@ export function createEngine(store, isolation, ledger = null, { readGroups = id 
    * @param options.keepCut - a provider's reply stopped partway (by the player, or by a failure) is saved as far as it
    *   went, marked (api.truncated 'stopped' or 'broken'), and the result's `cut` says why. Without it such a turn fails whole.
    */
-  /** @param files - 直连对话: what came with the message, as read for the page (forge/references.mjs). */
-  async function runTurn(chatId, { parentId, input, userNodeId, continueId = null, marks = false, game = null, sim: simPayload = null, files: attached = [], by = null }, emit, { keepCut = false } = {}) {
+  /**
+   * @param files - 直连对话: what came with the message, as read for the page (forge/references.mjs).
+   * @param pictures - 聊天发图: the pictures with it, [{ data } | { file }] (chat-pictures.mjs).
+   */
+  async function runTurn(chatId, { parentId, input, userNodeId, continueId = null, marks = false, game = null, sim: simPayload = null, files: attached = [], pictures: attachedPictures = [], by = null }, emit, { keepCut = false, onRead = null, askPage = null } = {}) {
     if (running.has(chatId)) throw httpError(409, msg`这个对话正在生成`)
     const abortController = new AbortController()
     running.set(chatId, abortController)
@@ -1333,11 +1461,13 @@ export function createEngine(store, isolation, ledger = null, { readGroups = id 
     let resumedInPlace = null
     try {
       let chat = await store.getChat(chatId)
+      // Reserved first. HTTP may reject a read-only chat before opening the stream.
+      onRead?.(chat)
       const files = chat.cardId === DIRECT_CARD ? cleanReferences(attached) : []
       const continued = continueId ? chat.nodes[continueId] : null
       if (continueId) {
         if (!continued || continued.role !== 'assistant' || continued.deleted) throw httpError(404, msg`要继续生成的回复不存在`)
-        if (chat.nodes[continued.parent]?.role !== 'user') throw httpError(400, msg`开场白不能继续生成，可以直接修改它`)
+        if (chat.nodes[continued.parent]?.role !== 'user') throw httpError(400, msg`开场白不能继续生成，发一句话接着玩就行`)
         userNodeId = continued.parent
       }
       const userNode = userNodeId ? chat.nodes[userNodeId] : null
@@ -1345,25 +1475,15 @@ export function createEngine(store, isolation, ledger = null, { readGroups = id 
       if (userNode?.deleted) throw httpError(400, msg`这条消息已经删除，不能从它重新生成`)
       let parent = chat.nodes[userNode ? userNode.parent : parentId]
       if (!parent || parent.role !== 'assistant') throw httpError(400, msg`只能在一条叙述之后继续`)
-      const simBookAhead = !userNode && chat.cardId !== DIRECT_CARD ? await simbooks?.read(chat.cardId).catch(() => null) : null
-      const cardAhead = !userNode && simOn(simBookAhead) ? await store.getCard(chat.cardId).catch(() => null) : null
-      // With 游戏规则 on too, the venue's money is the variable the rules call money (sim.mjs resolvedSimBook).
-      const gameBookAhead = cardAhead ? await rulebooks?.read(chat.cardId).catch(() => null) : null
-      const venue = cardAhead ? { simBook: simBookAhead, card: cardAhead, path: pathTo(chat, parent.id), gameBook: gameBookAhead } : null
-      // 收服进店: a fight asks whom the venue has a place for, before it is settled.
-      // 动手 (shared/sim/bouts.js): a fight fought over something on the venue's board, settled in the turn that tells of it.
-      const bout = venue && game?.settle === true ? simBout(chat, parent, simPayload, venue) : null
-      if (bout === false) throw httpError(409, msg`盘面上这件事已经变了，刷新一下再看`)
-      const ruled = userNode ? null : await gameTurn(chat, parent, input, game, {
-        path: venue?.path,
-        innFor: venue ? sheet => simInn(chat, parent, { ...venue, sheet }) : null,
-        bout,
-        partyBar: venue ? simPartyBar(chat, parent, venue) : null,
-      })
-      const sim = venue ? simTurn(chat, parent, ruled?.input ?? input, simPayload, { ...venue, sheet: ruled?.sheet ?? null, battle: ruled?.battle ?? null }) : null
-      const rules = ruled && sim?.gameOps.length ? movedByVenue(ruled, gameBookAhead, parent, sim.gameOps) : ruled
-      const text = userNode ? userNode.text : sim?.input ?? rules?.input ?? String(input ?? '').trim()
-      if (!text) throw httpError(400, msg`输入不能为空`)
+      // 聊天发图. A model that cannot look at this turn's pictures is told of now, before a compaction is paid for; the
+      // files are written now too, so a full disk is not found out after the reply.
+      const pictures = userNode ? activePictures(userNode) : attachedPictures
+      const ownPictures = Array.isArray(pictures) && pictures.length > 0
+      if (ownPictures) await pictureTarget(chat)
+      if (userNode && !(await picturesHere(store, chatId, pictures.map(picture => picture.file)))) throw httpError(409, msg`这条消息的图片不在这台设备上，没法重新生成`)
+      const taken = userNode ? [] : await takePictures(store, chat, attachedPictures)
+      const play = await gameplay.plan({ chat, parent, userNode, input, game, simPayload, pictures: taken.length > 0 })
+      const { text } = play
       // 自动压缩: a new turn on a story past the threshold starts from its archive.
       if (!userNode) {
         const compacted = await compactBeforeTurn(chat, parent, abortController, emit)
@@ -1388,12 +1508,13 @@ export function createEngine(store, isolation, ledger = null, { readGroups = id 
         startNotes = started.notes
         startSide = sideChanges(before, chat)
       }
+      const onceSent = onceOf(chat)
       // Regenerating reuses the recorded prompt verbatim, so the fork's prefix
       // (and its worldbook injections) matches the original attempt exactly.
       const preparing = span('prompt')
       let prepared = userNode
         ? { settings: await store.getSettings(), prompt: userNode.prompt, injected: userNode.injected, injectedTitles: userNode.injectedTitles, templateWrites: userNode.templateWrites ?? [], ...(userNode.presetTail ? { presetTail: userNode.presetTail } : {}), ...(userNode.prefill ? { prefill: userNode.prefill } : {}) }
-        : await preparePrompt(chat, parent, text, { marks, rules, sim, files, startWrites })
+        : await preparePrompt(chat, parent, text, { marks, play, files, startWrites })
       preparing()
       const target = await targetFor(modelFor(chat, prepared.settings), prepared.settings)
       if (continued && !target.api) throw httpError(400, msg`订阅模型不能继续生成：换一个供应商的模型再试`)
@@ -1406,7 +1527,7 @@ export function createEngine(store, isolation, ledger = null, { readGroups = id 
       const newSession = Boolean(parent.compaction)
       // The turn's prompt again with the full variable list, the piled-up copies gone.
       const reprepare = async () => {
-        const full = await preparePrompt(chat, parent, text, { forceFull: true, marks, rules, sim, files })
+        const full = await preparePrompt(chat, parent, text, { forceFull: true, marks, play, files })
         full.dynamicState = { ...full.dynamicState, compacted: true }
         return full
       }
@@ -1430,7 +1551,7 @@ export function createEngine(store, isolation, ledger = null, { readGroups = id 
       // The preset's own thinking tags: the page folds the reply being written by them, as it will the reply kept.
       const startTags = cleanReasoningTags((await presetFor(store, chat.presetId).catch(() => null))?.reasoningTags)
       if (startTags.length) runningTags.set(chatId, startTags)
-      emit({
+      emitTurn(emit, {
         type: 'start',
         fork,
         ...(startTags.length ? { reasoningTags: startTags } : {}),
@@ -1445,7 +1566,7 @@ export function createEngine(store, isolation, ledger = null, { readGroups = id 
         trimmed,
         compacted,
         // What the rules settled for this turn: the page shows it while the reply is written.
-        ...(rules ? { sheet: keptSheet(rules.sheet) } : {}),
+        ...gameplay.live(play),
       })
       // The same to the server's sandbox (scripts that may read the books: card-scripts.mjs scriptHears). Its listeners
       // change nothing of this turn: it is under way.
@@ -1469,7 +1590,7 @@ export function createEngine(store, isolation, ledger = null, { readGroups = id 
           waiting()
         }
         shown += delta
-        emit({ type: 'delta', text: delta })
+        emitTurn(emit, { type: 'delta', text: delta })
       }
       // The relay lost the system prompt, seen only at the end: the page drops what it showed, and the answer comes again.
       const onRestart = () => {
@@ -1477,25 +1598,23 @@ export function createEngine(store, isolation, ledger = null, { readGroups = id 
         thought = ''
         lookedTo = 0
         reached = null
-        emit({ type: 'restart' })
+        emitTurn(emit, { type: 'restart' })
       }
       // The model's own thinking as it comes (显示思考过程 on): shown above the reply, never sent back to the model.
       const onReasoning = delta => {
         thought += delta
-        emit({ type: 'reasoning', text: delta })
+        emitTurn(emit, { type: 'reasoning', text: delta })
       }
       // A busy provider (Vertex AI's 429) asked again after a wait: the page says so meanwhile.
       const onRetry = info => {
         quiet.waits(info.wait)
-        emit({ type: 'retrying', provider: target.provider?.name, ...info })
+        emitTurn(emit, { type: 'retrying', provider: target.provider?.name, ...info })
       }
       // While upstream is waited for (a streaming provider): how long it has sent nothing.
       const quiet = quietWatch(emit)
       const streamed = Boolean(target.api) && streams(target.provider)
       // 游戏规则: the stops that end this turn's reply (looked at again as it is kept). Past one, the rest is not waited for.
-      const ahead = target.api ? await rulebooks?.read(chat.cardId).catch(() => null) : null
-      const turnOf = userNode ?? rules
-      const stopsAhead = rulesOn(ahead) && pausesOn(ahead, ownPreset(chat)) && !turnOf?.battle ? turnStops(ahead, turnOf) : []
+      const stopsAhead = target.api ? await gameplay.stopsAhead(chat, userNode, play) : []
       let lookedTo = 0
       let reached = null
       const enough = () => {
@@ -1503,7 +1622,7 @@ export function createEngine(store, isolation, ledger = null, { readGroups = id 
         const end = shown.lastIndexOf('】') + 1
         if (end <= lookedTo) return false
         lookedTo = end
-        reached = surelyAtGate(continued ? joinContinued(continued.text, shown) : shown, stopsAhead)
+        reached = gameplay.liveGate(continued ? joinContinued(continued.text, shown) : shown, stopsAhead)
         return Boolean(reached)
       }
       let outcome
@@ -1516,8 +1635,8 @@ export function createEngine(store, isolation, ledger = null, { readGroups = id 
       if (target.api) {
         const building = span('prompt.history')
         // 聊天中 @深度: this turn's blocks at their depth (historyFor), the message itself as it goes now (`sending`).
-        const { messages: history, newest: turnText } = await historyFor(chat, parent, { stripAll: Boolean(compacted || userNode?.dynamic?.compacted), newest: prepared.prompt, steps: 'keep' })
-        const sending = { ...prepared, prompt: turnText }
+        const { messages: history, newest: turnText, pictures: turnPictures } = await historyFor(chat, parent, { stripAll: Boolean(compacted || userNode?.dynamic?.compacted), newest: prepared.prompt, said: { text, pictures: userNode ? picturesOn(userNode) : taken }, steps: 'keep' })
+        const sending = { ...prepared, prompt: turnText, pictures: turnPictures }
         building()
         const cap = await replyCap(chat, target.provider)
         // The preset's own 努力程度 (generateApi), for this turn's story requests.
@@ -1538,10 +1657,7 @@ export function createEngine(store, isolation, ledger = null, { readGroups = id 
           // turn only (`tail`); the newest result gets a cache mark, so each lookup reads the one before from the cache.
           const helping = helpOn(chat) && !continued
           // 游戏规则: a reply that has come to its mark stops there; what comes after it is not wanted.
-          const stopsAtMark = async text => {
-            const book = await rulebooks?.read(chat.cardId).catch(() => null)
-            return rulesOn(book) && pausesOn(book, ownPreset(chat)) && !userNode?.battle && Boolean(cutAtGate(text, turnStops(book, { spar: (userNode ?? rules)?.spar })).gate)
-          }
+          const stopsAtMark = text => gameplay.stopsAtMark(chat, userNode, play, text)
           // Files (tools/index.mjs), in a 直连对话 the player gave folders.
           toolset = chat.cardId === DIRECT_CARD && !continued ? await tools?.forTurn(chatId) ?? null : null
           // The API's own tool calling where it has it; else, or once a model refuses it, calls as text.
@@ -1555,12 +1671,8 @@ export function createEngine(store, isolation, ledger = null, { readGroups = id 
           // The request's parent, not the currently selected tip: on regeneration the old answer may still
           // be selected, and must not be recalled. Only build the chain if a system-capable hook asks.
           let lineage
-          const hooked = transport ? turnHooks((transportTurn = await transport.forTurn({ chatId }).catch(() => null)), {
+          const hookBase = {
             chatId,
-            memoryLineage: () => lineage ??= {
-              ...lineageOf(pathTo(chat, parent.id), settingsNow),
-              carried: Boolean((userNode ?? prepared).recalledTitles?.length),
-            },
             providerApi: target.provider.api,
             modelId: target.modelId,
             stream: streamed,
@@ -1569,18 +1681,56 @@ export function createEngine(store, isolation, ledger = null, { readGroups = id 
             nativeTools: nativeTools(target.provider, target.modelId),
             thinkingOff: chat.thinking === 'off' || target.provider.thinking === 'off',
             effort: PRESET_EFFORTS.includes(chat.thinking) ? chat.thinking : PRESET_EFFORTS.includes(presetEffort) ? presetEffort : settingsNow.effort ?? null,
+          }
+          const hooked = transport ? turnHooks((transportTurn = await transport.forTurn({ chatId, round: pathTo(chat, parent.id).filter(node => node.role === 'user' && !node.deleted).length + 1 }).catch(() => null)), {
+            ...hookBase,
+            memoryLineage: () => lineage ??= {
+              ...lineageOf(pathTo(chat, parent.id), settingsNow),
+              carried: Boolean((userNode ?? prepared).recalledTitles?.length),
+            },
           }, { onNote: (plugin, text) => transport.note(plugin, text) }) : null
           // Tools a plugin gave this turn (no app tools beside them), and whether the model refused them.
           let pluginTools = false
           let noPluginTools = false
           let userIndex = -1
-          const viaHooks = (request, how) => {
-            if (!hooked) return request
-            const { request: sent, replace, options, pluginTools: own } = hooked.before(request, { ...how, userIndex })
+          // The scripts on the page that listen for SillyTavern's events around the request (page-request.mjs), after the
+          // plugins: what they made of it, noted with the turn.
+          const pageDid = { by: [], system: false, history: false }
+          // 停止 pressed while they are waited for: no more waiting.
+          const stopped = askPage ? new Promise(resolve => abortController.signal.addEventListener('abort', () => resolve(null), { once: true })) : null
+          const viaPage = async (request, { isContinue = false } = {}) => {
+            if (!askPage || chat.cardId === DIRECT_CARD) return request
+            const { tools, toolChoice, toolsFromPlugin, hookOptions, replace, ...plain } = request
+            const done = await throughPage(request, {
+              ask: (...asked) => Promise.race([askPage(...asked), stopped]),
+              base: { ...hookBase, stream: hookOptions?.stream ?? streamed },
+              how: { userIndex },
+              type: isContinue ? 'continue' : userNode ? 'regenerate' : 'normal',
+              canUseTools: hookBase.nativeTools && !hookBase.hasExternalTools && !tools?.length && !noPluginTools,
+              onNote: (name, text) => transport?.note(name, text),
+            })
+            if (!done) return request
+            pageDid.by = [...new Set([...pageDid.by, ...done.record.by])]
+            pageDid.system ||= done.record.system
+            pageDid.history ||= done.record.history
+            if (done.pluginTools) pluginTools = true
+            const options = { ...hookOptions, ...done.options }
+            return {
+              ...plain, ...done.request,
+              ...(done.pluginTools ? { toolsFromPlugin: true } : tools ? { tools, ...(toolChoice ? { toolChoice } : {}), ...(toolsFromPlugin ? { toolsFromPlugin } : {}) } : {}),
+              ...(replace ? { replace } : {}), ...(Object.keys(options).length ? { hookOptions: options } : {}),
+            }
+          }
+          const viaHooks = async (asked, how) => viaPage(viaPlugins(asked, how), how)
+          const viaPlugins = (asked, how) => {
+            // This turn's own pictures are among those that go (a plugin may take them out): see generateApi.
+            const withOwn = request => (turnPictures.some(picture => request.messages.some(message => message.pictures?.includes(picture))) ? { ...request, ownPictures: true } : request)
+            if (!hooked) return withOwn(asked)
+            const { request: sent, replace, options, pluginTools: own } = hooked.before(asked, { ...how, userIndex })
             if (own && !noPluginTools) pluginTools = true
             const { tools: given, toolChoice, ...rest } = sent
             const keep = own && !noPluginTools ? { tools: given, toolsFromPlugin: true, ...(toolChoice ? { toolChoice } : {}) } : given && !own ? { tools: given } : {}
-            return { ...rest, ...keep, ...(replace ? { replace } : {}), ...(Object.keys(options).length ? { hookOptions: options } : {}) }
+            return { ...withOwn(rest), ...keep, ...(replace ? { replace } : {}), ...(Object.keys(options).length ? { hookOptions: options } : {}) }
           }
           // What a reply asks for before it can be an answer: { calls } of tools, { lookup } the help; null for an answer.
           // Read from the model's own words (`raw`), never from what a plugin's rules made of them: a plugin does not get
@@ -1650,7 +1800,7 @@ export function createEngine(store, isolation, ledger = null, { readGroups = id 
             const asNative = native
             if (streamed) quiet.start()
             const asking = { system: system(), messages: request(asSystem, [...more, ...steps.flatMap(step => (step.render ? step.render(asNative) : [step]))]), ...cap, ...(native ? { tools: toolset.defs } : {}), webSearch, onRestart: restarted, onRetry, onReasoning, onData: () => quiet.came(), ...(stopsAhead.length ? { enough } : {}), chatThinking: chat.thinking, presetEffort }
-            return generateApi(target, viaHooks(asking, { turnKind: continued ? 'continue' : 'story', isContinue: Boolean(continued) }), abortController.signal, gate ? delta => gate.push(delta) : written).finally(() => quiet.stop()).then(result => {
+            return viaHooks(asking, { turnKind: continued ? 'continue' : 'story', isContinue: Boolean(continued) }).then(request => generateApi(target, request, abortController.signal, gate ? delta => gate.push(delta) : written)).finally(() => quiet.stop()).then(result => {
               gate?.end(Boolean(requestOf(result)))
               if (!front) return result
               // Shorter than the tag: what was held goes on as it is.
@@ -1713,7 +1863,7 @@ export function createEngine(store, isolation, ledger = null, { readGroups = id 
               }
               const spent = (usage?.input ?? 0) + (usage?.cacheRead ?? 0) + (usage?.cacheWrite ?? 0)
               if (spent > askAt) {
-                emit({ type: 'tool_wait' })
+                emitTurn(emit, { type: 'tool_wait' })
                 if (!(await toolset.goOn(spent, { signal: abortController.signal }))) {
                   if (abortController.signal.aborted) throw httpError(499, msg`已停止生成`)
                   stopHere(msg`（用量比较大，按你的意思先停在这里。）`)
@@ -1733,15 +1883,15 @@ export function createEngine(store, isolation, ledger = null, { readGroups = id 
                 let done
                 if (toolSteps.length >= MAX_STEPS) done = { text: '工具次数用完了，没有执行', ok: false, past: true }
                 else {
-                  emit({ type: 'tool', step: number, name: call.name, args: call.args, said: call.said })
+                  emitTurn(emit, { type: 'tool', step: number, name: call.name, args: call.args, said: call.said })
                   done = times.get(key) > SAME_CALL
                     ? { text: `出错：同样的调用已经做过 ${SAME_CALL} 次了，没有再做。换个办法，或者告诉用户做不到`, ok: false }
-                    : await toolset.step(call, { signal: abortController.signal, onWait: () => emit({ type: 'tool_wait' }) })
+                    : await toolset.step(call, { signal: abortController.signal, onWait: () => emitTurn(emit, { type: 'tool_wait' }) })
                 }
                 const kept = keptStep({ call, result: done.text, ok: done.ok, summary: done.summary, ms: Date.now() - begun, native: item ? { id: item.id, extra: item.extra, thought: index === 0 ? outcome.thought : null, by: pair, reply } : null })
                 if (!done.past) {
                   toolSteps.push(kept)
-                  emit({ type: 'tool_done', step: number, ok: done.ok, summary: done.summary ?? null })
+                  emitTurn(emit, { type: 'tool_done', step: number, ok: done.ok, summary: done.summary ?? null })
                 }
                 const left = Math.max(0, MAX_STEPS - toolSteps.length)
                 entries.push({ call, id: kept.id, item, ok: done.ok, text: nativeResult(done.text, { left }), block: resultBlock(call.name, done.text, { left, note: call.more ? '你在调用后面写的没有用上。' : '' }) })
@@ -1775,7 +1925,7 @@ export function createEngine(store, isolation, ledger = null, { readGroups = id 
             if (lookups.length >= MAX_LOOKUPS) throw httpError(502, msg`助手查了 ${MAX_LOOKUPS} 次资料还没有回答：可以重新生成，或者换个问法`)
             const label = lookupLabel(request)
             lookups.push(label)
-            emit({ type: 'lookup', ...label, step: lookups.length })
+            emitTurn(emit, { type: 'lookup', ...label, step: lookups.length })
             const found = await runLookup(request, { help: await appHelp() })
             const left = MAX_LOOKUPS - lookups.length
             for (const step of steps) delete step.cache
@@ -1802,7 +1952,7 @@ export function createEngine(store, isolation, ledger = null, { readGroups = id 
           for (let round = 1; autoContinue && round <= AUTO_ROUNDS && outcome.api?.truncated === true && !outcome.calls && !toolset; round++) {
             const sofar = continued && !outcome.joined ? joinContinued(continued.text, outcome.reply) : outcome.reply
             if (sofar.length > AUTO_MOST || goesRound(sofar) || (await stopsAtMark(sofar))) break
-            emit({ type: 'continuing', round })
+            emitTurn(emit, { type: 'continuing', round })
             let joined = joinedStream(sofar)
             const onMore = delta => {
               const text = joined.push(delta)
@@ -1819,7 +1969,7 @@ export function createEngine(store, isolation, ledger = null, { readGroups = id 
             let next
             if (streamed) quiet.start()
             try {
-              next = await generateApi(target, viaHooks({ system: system(), messages, ...cap, onRestart: restarted, onRetry, onReasoning, onData: () => quiet.came(), ...(stopsAhead.length ? { enough } : {}), chatThinking: chat.thinking, presetEffort }, { turnKind: 'continue', isContinue: true }), abortController.signal, onMore).finally(() => quiet.stop())
+              next = await generateApi(target, await viaHooks({ system: system(), messages, ...cap, onRestart: restarted, onRetry, onReasoning, onData: () => quiet.came(), ...(stopsAhead.length ? { enough } : {}), chatThinking: chat.thinking, presetEffort }, { turnKind: 'continue', isContinue: true }), abortController.signal, onMore).finally(() => quiet.stop())
             } catch (error) {
               if (abortController.signal.aborted) {
                 // Stopped: the part before is kept with what came since, and paid for.
@@ -1882,7 +2032,7 @@ export function createEngine(store, isolation, ledger = null, { readGroups = id 
             // side's messages in a row joined), the reply so far and the words to write on after the turn.
             const messages = request(asSystem, [{ role: 'assistant', content: sofar.trimEnd(), tail: true }, { role: 'user', content: nudge || CONTINUE_NUDGE, tail: true }], { going: true })
             if (streamed) quiet.start()
-            const next = await generateApi(target, viaHooks({ system: system(), messages, ...cap, onRestart: restarted, onRetry, onReasoning, onData: () => quiet.came(), ...(stopsAhead.length ? { enough } : {}), chatThinking: chat.thinking, presetEffort }, { turnKind: 'continue', isContinue: true }), abortController.signal, onMore).finally(() => quiet.stop())
+            const next = await generateApi(target, await viaHooks({ system: system(), messages, ...cap, onRestart: restarted, onRetry, onReasoning, onData: () => quiet.came(), ...(stopsAhead.length ? { enough } : {}), chatThinking: chat.thinking, presetEffort }, { turnKind: 'continue', isContinue: true }), abortController.signal, onMore).finally(() => quiet.stop())
             const tail = joined.end()
             if (tail) onText(tail)
             // What the reply before cost is in the turn's usage already (the rescue loop).
@@ -1918,7 +2068,7 @@ export function createEngine(store, isolation, ledger = null, { readGroups = id 
             if (!decision) break
             // The provider's own words for what went wrong: in the error log only (the plugin was told its kind).
             if (failure) transport.note(decision.plugin, msg`断流补救之前的错误：${String(failure.message ?? '').slice(0, 500)}`)
-            emit({ type: 'rescuing', plugin: decision.plugin, round: decision.round })
+            emitTurn(emit, { type: 'rescuing', plugin: decision.plugin, round: decision.round })
             const earlier = failure ? null : outcome
             const sofar = continued && !earlier?.joined ? joinContinued(continued.text, partial) : partial
             failure = null
@@ -1951,6 +2101,9 @@ export function createEngine(store, isolation, ledger = null, { readGroups = id 
             const summary = hooked.summary()
             if (summary) outcome = { ...outcome, api: { ...outcome.api, transport: summary } }
           }
+          // The same for a tool a script on the page added: nothing here reads its calls.
+          if (!hooked && pluginTools && !toolset && outcome.calls?.length && !outcome.reply.trim()) throw Object.assign(httpError(502, msg`模型只返回了工具调用，没有给出正文`), { detail: JSON.stringify({ calls: outcome.calls.map(call => call.name).slice(0, 20) }) })
+          if (pageDid.by.length) outcome = { ...outcome, api: { ...outcome.api, pageRequest: { by: pageDid.by, ...(pageDid.system ? { system: true } : {}), ...(pageDid.history ? { history: true } : {}) } } }
           if (outcome.api?.truncated === true) outcome = { ...outcome, api: { ...outcome.api, capFrom: capFrom(cap, target.provider, outcome.api) } }
           if (usage) outcome = { ...outcome, tokens: { ...(outcome.stopped ? usage : addUsage(usage, outcome.tokens)), ...(toolSteps.length && outcome.tokens ? { prompt: outcome.tokens.prompt ?? (outcome.tokens.input ?? 0) + (outcome.tokens.cacheRead ?? 0) + (outcome.tokens.cacheWrite ?? 0) } : {}) } }
           if (lookups.length) outcome = { ...outcome, lookups }
@@ -1972,14 +2125,14 @@ export function createEngine(store, isolation, ledger = null, { readGroups = id 
         // The turn's message as the session will hold it: the 屏蔽词 applied (the system prompt in beforeTurn).
         // A 预填 has no place of its own there: after the turn's message, as text.
         const sent = blockSent(prepared.prefill ? `${prepared.prompt}\n\n${prepared.prefill}` : prepared.prompt, await store.getBlockWords())
-        outcome = await subscription.generate(sent, run, { onText, onRate: info => emit({ type: 'rate_limit', info }) })
+        outcome = await subscription.generate(sent, run, { onText, onRate: info => emitTurn(emit, { type: 'rate_limit', info }) })
         if (!outcome.sdk) throw httpError(502, msg`模型没有返回正文`)
       }
       writing()
       // Not read past its stop: the story's wrapper is closed for it.
       if (reached?.wrapper && !cut) outcome = { ...outcome, reply: `${outcome.reply.trimEnd()}\n</${reached.wrapper}>` }
       // What is left is this app's own work: the reply kept, its variables worked out.
-      emit({ type: 'written' })
+      emitTurn(emit, { type: 'written' })
       if (!outcome.reply.trim()) throw httpError(502, msg`模型没有返回正文`)
       const written = continued && !outcome.joined ? joinContinued(continued.text, outcome.reply) : outcome.reply
 
@@ -1990,7 +2143,7 @@ export function createEngine(store, isolation, ledger = null, { readGroups = id 
       // 声明式的脚本宏 (plans/58 第 1.5 节): those of a page script no longer on are dropped with the turn.
       const liveScripts = Array.isArray(chat.scriptMacros) && chat.scriptMacros.length ? await store.getCard(chat.cardId).then(card => cardScripts.pageScriptKeys(card, chat)).catch(() => null) : null
       return await commitTurn(
-        { chatId, parent, userNode, prepared, text, files, rules, sim, by, startSide, startNotes },
+        { chatId, parent, userNode, prepared, text, files, pictures: taken, play, by, startSide, startNotes, onceSent },
         { written, outcome, cut, target, toolSteps, toolset, trimmed, started, firstToken, fork, quiet, reasoningTags, liveScripts },
       )
     } catch (error) {
@@ -2012,7 +2165,10 @@ export function createEngine(store, isolation, ledger = null, { readGroups = id 
   async function compactionTarget(chat, tip, settings) {
     if (tip.api && isProviderRef(tip.model)) {
       const providers = await store.getProviders()
-      if (providers.some(p => p.id === tip.model.slice(0, tip.model.indexOf('/')))) return targetFor(tip.model, settings)
+      const own = modelFor(chat, settings)
+      // One that may not be used from here (ChatGPT 会员, on another device) gives way to the chat's model, picked since.
+      const kept = !(await mayUse(tip.model)) && isProviderRef(own) && (await mayUse(own))
+      if (!kept && providers.some(p => p.id === tip.model.slice(0, tip.model.indexOf('/')))) return targetFor(tip.model, settings)
     }
     if (tip.sdk && subscription && settings.subscription !== 'off') return subscription.target(tip.model || modelFor(chat, settings))
     const current = await targetFor(modelFor(chat, settings), settings)
@@ -2267,12 +2423,14 @@ export function createEngine(store, isolation, ledger = null, { readGroups = id 
       const behind = Boolean(snapshot) && unread.length > TIDY_FIRST_MAX
       const turns = behind ? unread.slice(0, TIDY_FIRST_MAX) : unread.slice(-TIDY_FIRST_MAX)
       if (!turns.length) return false
+      const chosen = tidyTarget(chat, node, settings)
+      if (!force && !(await mayUse(await chosen.then(({ target }) => target.model, () => '')))) return false
       const readTo = behind ? turns.at(-1).turn : total
       started = true
       tidyErrors.delete(chatId)
       onStart()
-      const entries = snapshot?.entries ?? []
-      const { target, inContext } = await tidyTarget(chat, node, settings)
+      const entries = bookFor(snapshot?.entries ?? [], turns, snapshot?.ver ?? 0)
+      const { target, inContext } = await chosen
       const note = toolNote(settings, 'memory')
       const names = await taskNames(chat, path)
       // 预设的记忆要求 (plans/57): the chat's preset's entries given to it, with the variables as they are now.
@@ -2304,9 +2462,10 @@ export function createEngine(store, isolation, ledger = null, { readGroups = id 
             childrenOf(fresh, nodeId).length || revision(freshPath) !== base) return false
 
         const place = placeEntries(turnTexts(freshPath), { from: turns[0].turn, to: turns.at(-1).turn })
-        const merged = applyMemoryOps(snapshot, [notes], { actor: 'tidy', turns: readTo, model: result.model, locate: place })
+        const merged = applyMemoryOps(snapshot, [{ ...notes, refs: entries.refs }], { actor: 'tidy', turns: readTo, model: result.model, locate: place })
         reply.memory = { ...merged.snapshot, ...(ask ? { ask: askRecord(ask, askDropped) } : {}) }
         installLog(reply, merged.log)
+        thinSnapshots(fresh, freshPath)
         const saved = await store.saveChat(fresh)
         notice(saved, 'memory', nodeId)
         return true
@@ -2314,6 +2473,101 @@ export function createEngine(store, isolation, ledger = null, { readGroups = id 
     } catch (error) {
       if (!controller.signal.aborted && started) tidyErrors.set(chatId, friendlyError(error.message, subscription))
       return false
+    } finally {
+      tidying.delete(chatId)
+    }
+  }
+
+  /**
+   * 合并条目: the book brought to about `target` entries, asked for by the player. Lots of it are read by the model on
+   * their own, a few at a time, and again while there are still too many; what the player pinned or edited stays. It is
+   * written in one go at the end (stopped or failed, the book is as it was), to the reply the story stands at by then.
+   * @returns { before, after, failed } — `failed`: lots left as they were; null when it was stopped.
+   */
+  async function condenseMemory(chatId, target, { onStart = () => {} } = {}) {
+    if (tidying.has(chatId)) throw httpError(409, msg`正在整理记忆`)
+    const controller = new AbortController()
+    const { signal } = controller
+    const job = { controller, nodeId: null, progress: { done: 0, total: 0 } }
+    tidying.set(chatId, job)
+    try {
+      const settings = await store.getSettings()
+      if (!settings.memory.enabled) throw httpError(409, msg`长期记忆没开`)
+      const chat = await store.getChat(chatId)
+      const path = activePath(chat)
+      const node = path.at(-1)
+      const base = memoryOf(path)?.entries ?? []
+      const first = condensePlan(base, target)
+      if (!Number.isInteger(target) || target < 1 || target >= base.length) throw httpError(400, msg`要填比现在的 ${base.length} 条少的数`)
+      if (target < first.least) throw httpError(400, msg`最少只能合并到 ${first.least} 条：固定的、你改过的和限定知情人的条目不会动`)
+      const { target: model } = await tidyTarget(chat, node, settings)
+      const note = toolNote(settings, 'memory')
+      const names = await taskNames(chat, path)
+      tidyErrors.delete(chatId)
+      let entries = base
+      let failed = 0
+      let used = null
+      let error = null
+      onStart()
+      for (let pass = 0; pass < 3 && entries.length > target; pass++) {
+        const { lots } = condensePlan(entries, target)
+        job.progress = { done: 0, total: lots.length, pass }
+        failed = 0
+        const answers = []
+        const waiting = [...lots.entries()]
+        const work = async () => {
+          for (let next; (next = waiting.shift()) && !signal.aborted;) {
+            const [index, lot] = next
+            const begun = Date.now()
+            try {
+              const { system, user } = condenseRequest(names, lot.entries, lot.keep)
+              const result = await generateApi(model, withToolNote({ system, messages: [{ role: 'user', content: user }] }, replaceMacros(note, names)), signal, () => {})
+              await ledger?.recordTurn(chat, sideRecord(result, begun)).catch(() => {})
+              used = result.model
+              const notes = parseEntries(result.reply)
+              if (!notes) throw httpError(502, msg`${model.provider.name} · ${model.modelId} 没有写出记忆条目，换一个模型再试`)
+              answers[index] = { refs: lot.entries.map(entry => entry.id), entries: mergesWithin(notes.entries, lot) }
+            } catch (one) {
+              if (signal.aborted) return
+              error ??= one
+              failed++
+            }
+            job.progress.done++
+          }
+        }
+        await Promise.all([work(), work(), work()])
+        if (signal.aborted) return null
+        const before = entries.length
+        for (const notes of answers) if (notes) entries = mergeEntries(entries, notes)
+        if (entries.length === before) break
+      }
+      if (entries.length === base.length) throw error ?? httpError(502, msg`${model.provider.name} · ${model.modelId} 没有合并出条目，换一个模型再试`)
+      // A turn under way ends first: its reply is where the book goes.
+      for (;;) {
+        while (running.has(chatId) && !signal.aborted) await new Promise(resolve => setTimeout(resolve, 300))
+        if (signal.aborted) return null
+        const written = await store.withChat(chatId, async () => {
+          if (running.has(chatId)) return null
+          const fresh = await store.getChat(chatId)
+          const freshPath = activePath(fresh)
+          const tip = freshPath.at(-1)
+          // On another branch, or gone back, by now: not that story's book.
+          if (!freshPath.some(one => one.id === node.id) || tip.role !== 'assistant' || tip.pendingBody || childrenOf(fresh, tip.id).length) {
+            throw httpError(409, msg`整理期间换了分支或回退了，这次合并没有写入`)
+          }
+          const current = memoryOf(freshPath)
+          const { snapshot, log } = applyMemoryOps(current, condensed(base, entries), { actor: 'merge', model: used })
+          tip.memory = snapshot
+          installLog(tip, log)
+          const saved = await store.saveChat(fresh)
+          notice(saved, 'memory', tip.id)
+          return { before: current?.entries.length ?? 0, after: snapshot.entries.length, failed }
+        })
+        if (written) return written
+      }
+    } catch (error) {
+      if (signal.aborted) return null
+      throw error.status ? error : httpError(502, friendlyError(error.message, subscription))
     } finally {
       tidying.delete(chatId)
     }
@@ -2337,18 +2591,40 @@ export function createEngine(store, isolation, ledger = null, { readGroups = id 
     const byUsage = Boolean(used) && used >= threshold
     const byTurns = trigger !== 'usage' && turnsSinceCompaction(pathTo(chat, parent.id)) >= every
     if (!byUsage && !byTurns) return null
-    emit({ type: 'compacting', used, threshold, reason: byUsage ? 'usage' : 'turns', ...(byTurns ? { every } : {}) })
+    emitTurn(emit, { type: 'compacting', used, threshold, reason: byUsage ? 'usage' : 'turns', ...(byTurns ? { every } : {}) })
     try {
       const compacted = await compactAt(chat, parent, abortController)
       const info = compacted.nodes[parent.id].compaction
-      emit({ type: 'compacted', turns: info.turns, chars: info.summary.length })
+      emitTurn(emit, { type: 'compacted', turns: info.turns, chars: info.summary.length })
       return compacted
     } catch (error) {
       if (abortController.signal.aborted) throw error
-      emit({ type: 'compact_failed', message: error.status ? error.message : friendlyError(error.message, subscription) })
+      emitTurn(emit, { type: 'compact_failed', message: error.status ? error.message : friendlyError(error.message, subscription) })
       return null
     }
   }
+
+  /**
+   * The model askInContext asks about reply `node`: the one that wrote it, else the chat's. One that may not be used now
+   * (mayUse) comes last, to say so itself; for what the app does by itself it is null, and the helper's turn.
+   */
+  async function contextRef(chat, node, settings) {
+    const providers = await store.getProviders()
+    const usable = ref => isProviderRef(ref) && providers.some(p => p.id === ref.slice(0, ref.indexOf('/')))
+    const refs = [node.api ? node.model : null, modelFor(chat, settings)].filter(usable)
+    for (const ref of refs) if (await mayUse(ref)) return ref
+    return currentOrigin().kind === 'background' ? null : refs[0] ?? null
+  }
+
+  /** The model that writes what a reply lacks when the conversation cannot be borrowed (补写变量, 重写选项). */
+  const fillHelper = settings => [settings.media?.helperModel, settings.model].find(ref => isProviderRef(ref))
+
+  /** Whether 自动补写 may ask the model it would ask about reply `node`. With no model but one kept from it: no. */
+  const mayFillUnasked = (chat, node) => runWithOrigin({ kind: 'background' }, async () => {
+    const settings = await store.getSettings()
+    const ref = (await contextRef(chat, node, settings)) ?? fillHelper(settings)
+    return ref ? mayUse(ref) : (await mayUse(node.model)) && mayUse(modelFor(chat, settings))
+  })
 
   /**
    * A side question asked at the end of the conversation (an image prompt):
@@ -2359,14 +2635,13 @@ export function createEngine(store, isolation, ledger = null, { readGroups = id 
    * (a subscription session cannot be borrowed for this).
    * @returns { text, model, usage } or null when no provider model can answer.
    */
-  async function askInContext(chatId, nodeId, instruction, { maxTokens, boundedOutput = false, signal, onText = () => {} } = {}) {
+  async function askInContext(chatId, nodeId, instruction, { maxTokens, boundedOutput = false, signal, onText = () => {}, use = null } = {}) {
     const chat = await store.getChat(chatId)
     const node = chat.nodes[nodeId]
     if (!node || node.role !== 'assistant') throw httpError(404, msg`这条叙述不存在`)
     const settings = await store.getSettings()
-    const providers = await store.getProviders()
-    const usable = ref => isProviderRef(ref) && providers.some(p => p.id === ref.slice(0, ref.indexOf('/')))
-    const ref = node.api && usable(node.model) ? node.model : usable(modelFor(chat, settings)) ? modelFor(chat, settings) : null
+    // `use`: the model picked for this call (hostGenerate), else the conversation's own.
+    const ref = use ?? await contextRef(chat, node, settings)
     if (!ref) return null
     const target = await targetFor(ref, settings)
     const history = await apiMessages(chat, node)
@@ -2379,7 +2654,7 @@ export function createEngine(store, isolation, ledger = null, { readGroups = id 
     const result = await generateApi(target, { system: chat.systemPrompt, messages: [...history, { role: 'user', content: instruction }], maxTokens, boundedOutput }, signal ?? new AbortController().signal, onText)
     const record = { createdAt: new Date().toISOString(), model: result.model, usage: result.tokens, timing: { totalMs: Date.now() - started, firstTokenMs: null, forked: false, api: true } }
     await ledger?.recordTurn(chat, record).catch(() => {})
-    return { text: result.reply, model: result.model, usage: result.tokens, history: history.length }
+    return { text: result.reply, model: result.model, usage: result.tokens, history: history.length, cut: Boolean(result.api?.truncated) }
   }
 
   /**
@@ -2392,7 +2667,43 @@ export function createEngine(store, isolation, ledger = null, { readGroups = id 
    */
   async function frameGenerate(chatId, { raw = false, config = {}, plugin = null }, signal, onText) {
     if (running.has(chatId)) throw httpError(409, msg`正在生成，先停止`)
-    return generateFor(await store.getChat(chatId), { raw, config, plugin, borrow: true }, signal, onText)
+    const chat = await store.getChat(chatId)
+    return runWithOrigin({ kind: 'scripts' }, () => generateFor(chat, { raw, config, plugin, borrow: true }, signal, onText))
+  }
+
+  /**
+   * CicaTavern.model.generate (plans/84): one call by the model asked for, of the three places the player filled
+   * (plugin-api.mjs modelPlaces). One that is empty is refused, never swapped for another: a plugin that asked for the
+   * cheap one must not run up the dear one's bill. With the story (`context: 'chat'`), what the next turn would send up
+   * to the last whole reply; else only the words given. May run beside a turn: it reads the chat as saved, writes nothing.
+   * @returns { text, model, cut, usage: { input, output } }
+   */
+  async function hostGenerate(chatId, { prompt, system = '', context = 'chat', model = 'chat', maxTokens = 8192, plugin = null }, signal, onText) {
+    const said = String(prompt ?? '').trim()
+    if (!said) throw refusal(400, msg`prompt 不能为空`, 'invalid')
+    if (!['chat', 'none'].includes(context)) throw refusal(400, msg`context 只能是 chat 或 none`, 'invalid')
+    if (!MODEL_USES.includes(model)) throw refusal(400, msg`model 只能是 chat、helper 或 own`, 'invalid')
+    if (!Number.isInteger(maxTokens) || maxTokens < 1 || maxTokens > MODEL_MAX_TOKENS) throw refusal(400, msg`maxTokens 要是 1 到 ${MODEL_MAX_TOKENS} 的整数`, 'invalid')
+    const chat = await store.getChat(chatId)
+    const [settings, providers, meta] = await Promise.all([store.getSettings(), store.getProviders(), store.getGlobalScripts()])
+    const place = modelPlaces(chat, { settings, providers, own: plugin ? pluginModels(meta)[plugin] ?? null : null })[model]
+    if (!place) throw refusal(409, model === 'chat' ? msg`这段对话用的不是供应商的模型，不能借给插件或卡片界面` : model === 'helper' ? msg`还没有选辅助模型：在「设置 → 配图与朗读」里选一个` : msg`还没有给这个插件选模型`, 'no-model')
+    return runWithOrigin({ kind: 'scripts' }, async () => {
+      const extra = String(system ?? '').trim()
+      let answer
+      if (context === 'chat') {
+        const node = activePath(chat).findLast(one => one.role === 'assistant' && !one.pendingBody)
+        if (!node) throw refusal(409, msg`这段对话还没有内容`, 'no-reply')
+        answer = await askInContext(chatId, node.id, extra ? `${extra}\n\n${said}` : said, { maxTokens, boundedOutput: true, signal, onText, use: place.ref })
+      } else {
+        const started = Date.now()
+        const result = await generateApi(await targetFor(place.ref, settings), { system: extra, messages: [{ role: 'user', content: said }], maxTokens, boundedOutput: true }, signal, onText)
+        await ledger?.recordTurn(chat, sideRecord(result, started)).catch(() => {})
+        answer = { text: result.reply, usage: result.tokens, cut: Boolean(result.api?.truncated) }
+      }
+      const text = blockText(answer.text, await store.getBlockWords(), { target: 'display' })
+      return { text, model: place.label, cut: answer.cut, usage: { input: Number(answer.usage?.prompt ?? (answer.usage?.input ?? 0) + (answer.usage?.cacheRead ?? 0) + (answer.usage?.cacheWrite ?? 0)) || 0, output: Number(answer.usage?.output) || 0 } }
+    })
   }
 
   /**
@@ -2419,6 +2730,8 @@ export function createEngine(store, isolation, ledger = null, { readGroups = id 
         result = await generateApi(target, { ...request, maxTokens: memoryMaxTokens, memoryThinking, chatThinking, singleAttempt: true }, signal, onText)
       } catch (error) {
         if (signal?.aborted) throw httpError(409, msg`已停止整理，未重试`)
+        // The app's own words, naming the switch to turn on (ChatGPT 会员).
+        if (error.code === 'chatgpt_not_allowed') throw error
         if (error.thoughtOnly) throw httpError(502, msg`整理模型思考耗尽输出上限，未写出正文。请关闭思考或提高输出上限，未重试`)
         if (error.capped) throw httpError(502, msg`整理结果截断，未重试。请提高输出上限或缩小轮次范围`)
         if (error.empty) throw httpError(502, msg`整理模型返回空回复，没有返回正文，未重试`)
@@ -2636,13 +2949,13 @@ export function createEngine(store, isolation, ledger = null, { readGroups = id 
       // As the turn worked it out: from the reply it continued (the player's message sits in between),
       // with what that turn's templates wrote.
       const turn = chat.nodes[node.parent]
-      const before = applyWrites(chat.nodes[turn?.parent]?.state ?? {}, [...(turn?.templateWrites ?? []), ...(turn?.gameWrites ?? []), ...(turn?.simWrites ?? [])])
+      const before = applyWrites(chat.nodes[turn?.parent]?.state ?? {}, turnWritesOf(turn))
       const lines = fixing ? issueLines(node.varIssues) : []
       const started = Date.now()
       let answer = await askInContext(chatId, nodeId, fixing ? fixInstruction({ lines, state: before }) : fillInstruction(), { maxTokens: FILL_MAX_TOKENS, signal: abortController.signal })
       if (!answer) {
         // A subscription session cannot be borrowed: the helper model gets what it needs to work it out.
-        const ref = [settings.media?.helperModel, settings.model].find(r => isProviderRef(r))
+        const ref = fillHelper(settings)
         if (!ref) throw httpError(400, fixing ? msg`修好变量要用供应商的模型（这条回复不是供应商模型写的，借不了它的上下文）：在顶栏选一个供应商的模型，或在「配图与朗读」里选一个辅助模型` : msg`补写变量要用供应商的模型（这条回复不是供应商模型写的，借不了它的上下文）：在顶栏选一个供应商的模型，或在「配图与朗读」里选一个辅助模型`)
         const target = await targetFor(ref, settings)
         // The rules as the turn read them: with the chat's and the app's variables (a rule naming {{getglobalvar::难度}}).
@@ -2749,7 +3062,7 @@ export function createEngine(store, isolation, ledger = null, { readGroups = id 
       if (!answer) {
         // A subscription session cannot be borrowed: the helper model reads the last turns.
         const settings = await store.getSettings()
-        const ref = [settings.media?.helperModel, settings.model].find(r => isProviderRef(r))
+        const ref = fillHelper(settings)
         if (!ref) throw httpError(400, msg`重写选项要用供应商的模型（这条回复不是供应商模型写的，借不了它的上下文）：在顶栏选一个供应商的模型，或在「配图与朗读」里选一个辅助模型`)
         const target = await targetFor(ref, settings)
         const story = withoutHidden(storyPath(activePath(chat))).slice(-6).map(item => ({ role: item.role, text: String(item.role === 'user' ? item.text : item.display ?? item.text ?? '') }))
@@ -2776,20 +3089,6 @@ export function createEngine(store, isolation, ledger = null, { readGroups = id 
     } finally {
       running.delete(chatId)
     }
-  }
-
-  /** The exact user message a turn would send, without calling the model. */
-  /**
-   * What the 游戏规则 bring to a new turn, or null with them off. A roll is made here: for the choice the
-   * player sent (`game.check`), or for the reply this turn settles (`game.settle`), which needs no words
-   * from the player: the turn's input is then the roll in a line. A fight taken from the choices settles
-   * the same way (`game.choice`), with the choice as the player's words.
-   */
-  async function gameTurn(chat, parent, input, game, { path, innFor = null, bout = null, partyBar = null }) {
-    const book = await rulebooks?.read(chat.cardId).catch(() => null)
-    // Reuse the venue path when available. Other cards only need it with game rules enabled.
-    if (rulesOn(book)) path ??= pathTo(chat, parent.id)
-    return computeGameTurn({ book, path, builtin: ownPreset(chat), chat, parent, input, game, innFor, bout, partyBar })
   }
 
   /** Which model sideCall would use: its ref (undefined: none of them is a provider's). */
@@ -2825,7 +3124,7 @@ export function createEngine(store, isolation, ledger = null, { readGroups = id 
   const plotJudges = new Map()
 
   function queuePlotJudge(chatId, nodeId) {
-    const judged = judgePlot(chatId, nodeId)
+    const judged = runWithOrigin({ kind: 'background' }, () => judgePlot(chatId, nodeId))
     plotJudges.set(chatId, judged)
     judged.catch(() => {}).finally(() => plotJudges.get(chatId) === judged && plotJudges.delete(chatId))
   }
@@ -2972,10 +3271,11 @@ export function createEngine(store, isolation, ledger = null, { readGroups = id 
     const tip = [...activePath(chat)].reverse().find(node => node.role === 'assistant')
     const messages = tip ? await apiMessages(chat, tip, { lead: false }) : []
     const sent = text => blockSent(String(text ?? ''), words)
+    const sizes = new Map(Object.values(chat.nodes).flatMap(node => picturesOn(node)).map(picture => [picture.file, picture]))
     return promptParts({
       system: sent(chat.systemPrompt),
       lead: (chat.presetLead ?? []).map(message => sent(message.content)),
-      messages: messages.map(message => ({ role: message.role, content: typeof message.content === 'string' ? sent(message.content) : message.content })),
+      messages: messages.map(message => ({ role: message.role, content: typeof message.content === 'string' ? sent(message.content) : message.content, pictures: message.pictures?.map(({ file }) => sizes.get(file) ?? {}) })),
     })
   }
 
@@ -3003,23 +3303,20 @@ export function createEngine(store, isolation, ledger = null, { readGroups = id 
     const path = activePath(chat)
     const reply = path[path.indexOf(node) + 1]
     const sent = reply?.sentAs !== undefined ? reply.sentAs : await sendingTo(modelFor(chat, settings), settings, node)
-    return turnShown({ prompt: node.prompt ?? '', presetTail: node.presetTail, prefill: node.prefill ?? '' }, sent, sent?.api ? await lastSent(chat, chat.nodes[node.parent]) : null)
+    const { content, pictures = [] } = pictureMessage(chat.id, node.prompt ?? '', node, activePictures(node).map(picture => picture.file))
+    const shown = turnShown({ prompt: content, presetTail: node.presetTail, prefill: node.prefill ?? '' }, sent, sent?.api ? await lastSent(chat, chat.nodes[node.parent]) : null)
+    return pictures.length ? `${msg`【图片 ${pictures.length} 张：在这条消息的文字前面发送】`}\n${shown}` : shown
   }
 
   async function previewTurn(chatId, { parentId, input, marks = false }) {
     const chat = await store.getChat(chatId)
     const parent = chat.nodes[parentId]
     if (!parent || parent.role !== 'assistant') throw httpError(400, msg`只能在一条叙述之后继续`)
-    const path = pathTo(chat, parent.id)
-    const rules = await gameTurn(chat, parent, input, null, { path })
-    const simBook = chat.cardId !== DIRECT_CARD ? await simbooks?.read(chat.cardId).catch(() => null) : null
-    const simCard = simOn(simBook) ? await store.getCard(chat.cardId).catch(() => null) : null
-    const simGame = simCard ? await rulebooks?.read(chat.cardId).catch(() => null) : null
-    const sim = simTurn(chat, parent, rules?.input ?? input, null, { simBook, card: simCard, path, gameBook: simGame, sheet: rules?.sheet ?? null })
-    let prepared = await preparePrompt(chat, parent, String(input ?? ''), { marks, rules, sim })
+    const play = await gameplay.preview(chat, parent, input)
+    let prepared = await preparePrompt(chat, parent, String(input ?? ''), { marks, play })
     const api = isProviderRef(modelFor(chat, prepared.settings))
     const inPlace = subscription?.inPlace(chat, parent) ?? false
-    if (prepared.shouldCompact && (api || inPlace)) prepared = await preparePrompt(chat, parent, String(input ?? ''), { forceFull: true, marks, rules, sim })
+    if (prepared.shouldCompact && (api || inPlace)) prepared = await preparePrompt(chat, parent, String(input ?? ''), { forceFull: true, marks, play })
     const sent = api ? await sendingTo(modelFor(chat, prepared.settings), prepared.settings, prepared) : null
     const shown = turnShown(prepared, sent, sent ? await lastSent(chat, parent) : null)
     return { prompt: blockSent(shown, await store.getBlockWords()), injected: prepared.injectedTitles, templateErrors: prepared.templateErrors }
@@ -3057,10 +3354,12 @@ export function createEngine(store, isolation, ledger = null, { readGroups = id 
     sideCall,
     sideModel,
     frameGenerate,
+    hostGenerate,
     fillUpdate,
     fixUpdate,
     undoFix,
     missesUpdate,
+    mayFillUnasked,
     keptToSchema,
     cardScripts,
     cardWithSchema,
@@ -3088,6 +3387,8 @@ export function createEngine(store, isolation, ledger = null, { readGroups = id 
     /** The thinking tags of the turn under way (its start's), or []. */
     runningTags: chatId => (running.has(chatId) ? runningTags.get(chatId) ?? [] : []),
     tidyMemory,
+    condenseMemory,
+    condenseProgress: chatId => tidying.get(chatId)?.progress ?? null,
     // 边玩边整理 under way, its last failure, and stopping it.
     isTidying: chatId => tidying.has(chatId),
     tidyError: chatId => tidyErrors.get(chatId) ?? null,

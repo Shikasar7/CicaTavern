@@ -4,6 +4,7 @@ import { t, zh } from '/i18n.js'
 import { LAYOUT_ICONS, createSimLayout } from '/sim-layout.js'
 import { PHONE, SHEET, WIDE, createStage } from '/sim-stage.js'
 import { crisp, crispOf } from '/crisp.js'
+import { syncThemeColor } from '/theme.js'
 import { nextUp, offerTitle, openAlmanac } from '/sim-almanac.js'
 import { gearText, gradeWord, charmNote, openPersonPage } from '/sim-person.js'
 import { clueOf, linkFor, mysteryOf, mysteryState } from '/shared/sim/mystery.js'
@@ -11,11 +12,13 @@ import { cluesPage } from '/sim-clues.js'
 import { createWait } from '/sim-wait.js'
 import { createServe } from '/sim-serve.js'
 import { createGather } from '/sim-gather.js'
+import { createBoardSwap } from '/sim-swap.js'
 import { forgePanel, needRow } from '/sim-forge.js'
 import { openTrek, trekButton } from '/sim-trek.js'
 import { trekDoor } from '/shared/sim/trek.js'
 import { tasteLine, tierNames, vipCard } from '/sim-tastes.js'
 import { feastsOn } from '/shared/sim/feasts.js'
+import { batchOn, knows, makeable } from '/shared/sim/yield.js'
 import { goesDown, knowsTaste, tastesOn, unknownOf, vipNow } from '/shared/sim/tastes.js'
 import { aimsWaiting, dishesWaiting, feastCard, ledgerPage } from '/sim-ledger.js'
 import { doorSign, sceneTabs, sceneWords } from '/sim-places.js'
@@ -486,7 +489,10 @@ export function outcomeSlip({ el, result, book, picture = '', faceOf = null }) {
   ].filter(Boolean))
 }
 
-function opChipLabel(op, book) {
+/** An operation on its chip; one a plugin queued (CicaTavern.simAct) says whose. */
+const opChipLabel = (op, book) => (op.by ? `${opLabel(op, book)} · ${op.by}` : opLabel(op, book))
+
+function opLabel(op, book) {
   const slotName = id => book?.slots?.find(s => s.id === id)?.name || id
   const itemName = id => book?.catalog?.find(i => i.id === id)?.name || id
   const own = houseOpLabel(op, book)
@@ -602,12 +608,21 @@ export function createBoardPreview() {
   }
 }
 
-// What a card's page may not do for the player (CicaTavern.simAct): what cannot be taken back, and what ends the day or a game.
+// What a page of a card's or a plugin's does only on the player's own press (CicaTavern.simAct, plans/81): what cannot be
+// taken back, and what ends the day or a game.
 const PLAYER_ONLY = new Set(['confess', 'draw', 'buy_token', 'open_day', 'continue', 'dismiss', 'job', 'rescue'])
 
-/** Whether an operation asked for by the card's page can be done on the board as it is, after those queued. */
+/**
+ * Whether an operation takes the player's own press. A plugin's: whatever has told or cost something for good as well; a
+ * card's own page has queued those by itself since 3.2.0.
+ */
+export const takesPress = (op, book, plugin) => PLAYER_ONLY.has(op.op) || (plugin && staysDone(op, book))
+/** An operation in words, for a question about it. */
+export const wordsOfOp = (op, book) => opLabel(op, book)
+
+/** Whether an operation asked for by a page can be done on the board as it is, after those queued. */
 export function mayAct(chat, rawBook, queued, op, sources) {
-  if (!op || typeof op !== 'object' || PLAYER_ONLY.has(op.op)) return false
+  if (!op || typeof op !== 'object') return false
   const before = previewSimFor(chat, rawBook, queued, sources)
   if (!before.applied) return false
   const after = previewSimFor(chat, rawBook, [...queued, op], sources)
@@ -662,10 +677,15 @@ export function frameSimView(preview, book, seedBase = 'sim') {
     })(),
     guests: (preview.guests ?? []).map(guest => ({ name: guest.name, faction: factionById(book, guest.faction)?.name ?? '', bond: bondOf(preview, guest.name) ?? 0, served: Boolean(guest.served), chatted: Boolean(guest.chatted) })),
     factions: (book.factions ?? []).map(faction => ({ id: faction.id, name: faction.name, rep: repOf(preview, book, faction.id), tier: repTierOf(repOf(preview, book, faction.id), book).name })),
+    // 表白: whom it can be said to now ({ op: 'confess', eventId: id }).
+    hearts: preview.ending ? [] : availableHearts(preview, book).map(event => ({ id: event.id, who: event.who })),
     lastEvent: preview.eventResult ? { title: eventTitle(preview.eventResult), label: optionLabel(preview.eventResult, preview.eventResult.option, preview.eventResult.label) ?? '', tier: preview.eventResult.tier, ok: preview.eventResult.ok, ignored: Boolean(preview.eventResult.ignored), day: preview.eventResult.day } : null,
+    // What can be made here, once for all places; each place names its own (`makes`), and the operation that does it (`makeBy`).
+    catalog: (book.catalog ?? []).filter(item => knows(preview, item)).map(item => ({ itemId: item.id, name: item.name, kind: item.kind === 'product' ? 'product' : 'crop', cost: moneyShown(book, costFor(preview, book, item)), price: moneyShown(book, item.price), days: item.days ?? 0, from: item.from ?? '' })),
     slots: preview.slots.map(s => {
       const def = book.slots.find(x => x.id === s.id)
-      return { id: s.id, name: def?.name || s.id, kind: def?.kind || 'service', unlocked: s.unlocked, level: s.level, status: s.status, itemName: s.itemName, daysLeft: s.daysLeft, staff: s.staff }
+      const makes = s.unlocked && (def?.kind === 'grow' || def?.kind === 'craft')
+      return { id: s.id, name: def?.name || s.id, kind: def?.kind || 'service', unlocked: s.unlocked, level: s.level, status: s.status, itemName: s.itemName, daysLeft: s.daysLeft, staff: s.staff, ...(makes ? { makes: makeable(preview, book, def).map(item => item.id), makeBy: batchOn(book) ? 'order' : def.kind === 'grow' ? 'plant' : 'craft', order: s.order?.itemId ?? '' } : {}), ...(Array.isArray(s.menu) ? { menu: [...s.menu] } : {}) }
     }),
     stock: preview.stock.map(st => ({ itemId: st.itemId, name: st.name, star: st.star, count: st.count, price: moneyShown(book, st.price), tags: [...(st.tags ?? [])] })),
     // 伙计: everyone who works at the venue (`cast` is the card's own partners among them), and the 招贤帖 in hand.
@@ -1221,7 +1241,8 @@ export function dishBond(sim, book, who, item, liked) {
   return t`好感 +${bondStep(sim, book, who, guestWarmth(sim, book, 'serve', liked, item))}`
 }
 
-export function createSimBoard({ el, page = null, home = () => null, boutFor = () => null, fighterOf = () => null, toast, job = () => null, onStop = () => {}, rollScene = async () => {}, sound, getContext, setOps, onOpenDay, onOpenSettings, faceFor: castFace, pictureFor = () => '', endingsSeen = async () => ({}), portraitFor = async () => null, livesOn = () => false, momentCg = () => null, playCg = async () => {} }) {
+/** @param boards - → the boards a card or a plugin offers in the place of this one (sim-swap.js). */
+export function createSimBoard({ el, page = null, boards = () => [], home = () => null, boutFor = () => null, fighterOf = () => null, toast, job = () => null, onStop = () => {}, rollScene = async () => {}, sound, getContext, setOps, onOpenDay, onOpenSettings, faceFor: castFace, pictureFor = () => '', endingsSeen = async () => ({}), portraitFor = async () => null, livesOn = () => false, momentCg = () => null, playCg = async () => {} }) {
   let expanded = false
   let openSide = '' // 来客: the side whose page is open
   let albumOpen = ''
@@ -1271,6 +1292,15 @@ export function createSimBoard({ el, page = null, home = () => null, boutFor = (
   const eventWho = {}
 
   const root = el('section', { id: 'sim-board-wrap', class: 'sim-board-wrap', hidden: true })
+  // Over the whole screen it runs up to the browser's or the phone app's own bar, which takes its colour (theme.js). Asked
+  // only as that changes: the colour reads the page's style.
+  let barLook = ''
+  new MutationObserver(() => {
+    const look = !root.hidden && root.classList.contains('full') ? root.dataset.look : ''
+    if (look === barLook) return
+    barLook = look
+    syncThemeColor()
+  }).observe(root, { attributeFilter: ['class', 'hidden', 'data-look'] })
   const stage = createStage(el, () => {
     ledgerChosen = null
     if (expanded && root.isConnected) refresh()
@@ -1306,6 +1336,12 @@ const countGoods = stock => stock.reduce((sum, item) => (forSale(item) ? sum + i
     onClose: () => { const then = served?.after; if (served) served.after = null; then?.(); refresh() },
   })
   const layout = createSimLayout({ el, page: page ?? document.createElement('div'), root, home, onChange: () => { if (root.isConnected || layout.beside()) refresh() } })
+  const swap = createBoardSwap({
+    el, toast, offered: boards,
+    place: () => { const chat = getContext()?.chat; return { card: chat?.cardId ?? '', chat: chat?.id ?? '' } },
+    onChange: () => refresh(),
+  })
+  let swapped = false
   // Beside the story the board stands open by itself, and shutting it is the story taking the page.
   let wasBeside = false
   const openBoard = () => {
@@ -1395,14 +1431,15 @@ const countGoods = stock => stock.reduce((sum, item) => (forSale(item) ? sum + i
     }
   }
 
+  /** → whether it was queued. */
   function pushOp(op, sfx = 'tap') {
     const ctx = getContext()
-    if (!ctx) return
+    if (!ctx) return false
     // What is done while a turn is written would belong to no day.
-    if (ctx.generating) return toast(t`这一轮还在写，写完再安排`)
+    if (ctx.generating) return Boolean(toast(t`这一轮还在写，写完再安排`))
     const tried = ops => applySimOps(ctx.base, ctx.book, ops, { seedBase: ctx.chat.id, reveal: false, game: ctx.view })
     let nextOps = [...ctx.ops, op]
-    if (nextOps.length > MOST_OPS) return toast(t`这一轮安排得太多了，先打烊或者发出去`)
+    if (nextOps.length > MOST_OPS) return Boolean(toast(t`这一轮安排得太多了，先打烊或者发出去`))
     let check = tried(nextOps)
     // A 单子 or a 菜单 changed twice is one change: the first is left out where nothing done since hung on it.
     if (op.op === 'order' || op.op === 'menu') {
@@ -1413,15 +1450,16 @@ const countGoods = stock => stock.reduce((sum, item) => (forSale(item) ? sum + i
     if (check.dropped.length > ctx.applied.dropped.length) {
       toast(t`当前资金、存货或行动点不足，无法执行该操作`)
       playSfx('qteFail')
-      return
+      return false
     }
     playSfx(sfx)
     const had = countGoods(ctx.preview.stock)
     setOps(tidy(ctx, nextOps))
     sayCloser(ctx, check.sim)
     const taken = check.harvests.slice(ctx.applied.harvests.length)
-    if (taken.length && houseOn(ctx.book) && expanded) gather.play(taken, { before: had, after: had + taken.reduce((sum, one) => sum + one.count, 0) })
+    if (taken.length && houseOn(ctx.book) && expanded && !swapped) gather.play(taken, { before: had, after: had + taken.reduce((sum, one) => sum + one.count, 0) })
     if (op.op === 'draw') openDrawModal({ el, sound: sound?.(), hires: check.hires.slice(ctx.applied.hires.length), book: ctx.book, preview: check.sim, faceFor })
+    return true
   }
 
   /** Takes an operation back, unless a draw or what paid for one would not stand without it. */
@@ -3167,11 +3205,8 @@ const countGoods = stock => stock.reduce((sum, item) => (forSale(item) ? sum + i
         shadowOpen(preview, book) && (heatOf(preview) || shadowOf(preview).runs.length || shadowOf(preview).held.length) ? el('button', { type: 'button', class: `sim-eye-btn${heatOf(preview) >= HEAT_AT.search ? ' hot' : ''}`, title: `${heatName(book)} ${heatOf(preview)}`, 'aria-label': `${heatName(book)} ${heatOf(preview)}`, onclick: () => { activeTab = 'shadow'; ledgerChosen = true; selectedSlotId = ''; billOpen = queueOpen = deedsOpen = false; playSfx('tap'); refresh() } }, [el('span', { class: 'sim-eye', html: eyeSvg(heatOf(preview)) }), el('b', { text: String(heatOf(preview)) })]) : null,
         el('button', { type: 'button', class: 'sim-fame', title: `${standing(book, gradeOf(preview))} · ${fameWord} Lv.${preview.fameLevel} (${preview.fame})`, onclick: () => goPage('relics') }, [el('b', { text: String(preview.fameLevel) }), el('small', { text: fameWord })]),
         el('button', { type: 'button', class: 'sim-fold sim-how', title: t`从头看一遍怎么玩`, 'aria-label': t`怎么玩`, text: short ? '?' : t`怎么玩`, onclick: () => { playSfx('tap'); startTour() } }),
-        ...(phone.matches ? [] : [
-        layout.fits() && !layout.whole() ? layoutButton() : null,
-        el('button', { type: 'button', class: 'sim-fold sim-icon', title: layout.whole() ? t`退出全屏` : t`经营全屏，收起对话`, 'aria-label': layout.whole() ? t`退出全屏` : t`经营全屏，收起对话`, html: LAYOUT_ICONS[layout.whole() ? 'less' : 'full'], onclick: () => { playSfx('tap'); layout.setFocus(layout.whole() ? '' : 'game') } }),
-      ]),
-      layout.whole() ? null : el('button', { type: 'button', class: 'sim-fold', 'aria-label': t`收起盘面`, text: short ? t`收起` : t`收起盘面`, onclick: () => { playSfx('tap'); shutBoard() } }),
+        swap.offers() ? el('button', { type: 'button', class: 'sim-fold sim-change', title: t`换成卡或插件的盘面`, text: t`换盘面`, onclick: swap.ask }) : null,
+        ...windowButtons(short),
       ].filter(Boolean)),
     ]
 
@@ -3302,17 +3337,22 @@ const countGoods = stock => stock.reduce((sum, item) => (forSale(item) ? sum + i
   /** 打烊: where guests are served one by one, they are, at once; the turn goes off all the same. */
   function closeDay() { submitDay(null) }
 
+  /** → whether the day was closed and sent. */
   function submitDay(heartId) {
     const ctx = getContext()
-    if (!ctx?.preview || ctx.generating) return
+    if (!ctx?.preview || ctx.generating) return false
     const { book, chat, ops } = ctx
     const closing = { op: 'open_day', ...(heartId ? { heartId } : {}) }
     const local = applySimOps(ctx.base, book, [...ops, closing], { seedBase: chat.id, reveal: false, game: ctx.view })
-    if (local.finalists?.length && heartId === null) return openHearts(local.finalists)
+    if (local.finalists?.length && heartId === null) {
+      openHearts(local.finalists)
+      return false
+    }
     if (heartId && !local.finalists?.some(one => one.id === heartId)) {
       eventOpen = ''
       refresh()
-      return toast(t`情缘条件已变化，请重新确认。`)
+      toast(t`情缘条件已变化，请重新确认。`)
+      return false
     }
     eventOpen = ''
     playSfx('qteGood')
@@ -3331,6 +3371,28 @@ const countGoods = stock => stock.reduce((sum, item) => (forSale(item) ? sum + i
       }
     }
     onOpenDay(closing)
+    return true
+  }
+
+  /** The last chance to say it, asked in a window of its own: a page of a plugin's may be over the board. → an id, '' for no one, null to go back */
+  function askHeart(people) {
+    const { theme, look } = lookedAt(getContext().book)
+    return new Promise(resolve => {
+      const box = el('dialog', { class: `dialog sim-report-dialog sim-ask-heart ${theme}`, 'data-look': look, 'aria-label': t`最后的心意` })
+      const pick = value => () => { resolve(value); box.close() }
+      box.append(
+        el('h3', { text: t`最后的心意` }),
+        heartWarning(),
+        el('div', { class: 'sim-ask-hearts' }, [
+          ...people.map(one => el('button', { type: 'button', class: 'btn', text: t`向${one.who}表白并进入结局`, onclick: pick(one.id) })),
+          el('button', { type: 'button', class: 'btn', text: t`不表白，独自进入结局`, onclick: pick('') }),
+          el('button', { type: 'button', class: 'btn ghost', text: t`返回经营`, onclick: pick(null) }),
+        ]),
+      )
+      box.addEventListener('close', () => { resolve(null); box.remove() })
+      document.body.append(box)
+      box.showModal()
+    })
   }
   /** The turn did not go off, or was stopped: the day shown has not been. */
   function callOff() {
@@ -3382,6 +3444,7 @@ const countGoods = stock => stock.reduce((sum, item) => (forSale(item) ? sum + i
     const ctx = getContext()
     if (!ctx || !ctx.preview) {
       root.hidden = true
+      swap.drop()
       root.replaceChildren()
       layout.clear()
       return
@@ -3396,8 +3459,13 @@ const countGoods = stock => stock.reduce((sum, item) => (forSale(item) ? sum + i
     const { chat, book, preview, ops } = ctx
     const theme = SIM_THEMES.includes(book.theme) ? book.theme : 'ink'
     const time = ctx.time === 'night' ? 'night' : 'day'
-    root.className = `sim-board-wrap sim-look sim-theme-${theme}${expanded ? ' open' : ''}`
     const ended = atEnding(preview)
+    // The card's board or a plugin's, in the place of this one. What the player went to see from the app's own line (an
+    // event, whom to say it to, how it ended) is still shown here, and it is theirs again when that is put away.
+    const other = swap.pick()
+    const told = !ctx.generating && (ended ? endingShut !== `${preview.ending.id}:${preview.ending.day}` : Boolean(eventOpen) && (eventOpen === ':heart' || boardEvent(preview, book)?.id === eventOpen))
+    swapped = expanded && Boolean(other) && !told
+    root.className = `sim-board-wrap sim-look sim-theme-${theme}${expanded ? ' open' : ''}${swapped ? ' swapped' : ''}`
     // At an ending the day after is already counted: the season is still that of the last day.
     const inSeason = ended ? seasonOfDay(preview.ending.day, book) : preview.season
     Object.assign(root.dataset, { look: lookOf(theme, inSeason, time), time })
@@ -3453,7 +3521,7 @@ const countGoods = stock => stock.reduce((sum, item) => (forSale(item) ? sum + i
     if (away) return
 
     const thin = !expanded && slim
-    const children = expanded ? [stage.node] : [thin ? renderSlim(ctx, { season, ended }) : renderStrip(ctx, { scene, season, est, ended })]
+    const children = swapped ? [swap.node] : expanded ? [stage.node] : [thin ? renderSlim(ctx, { season, ended }) : renderStrip(ctx, { scene, season, est, ended })]
     if (!expanded && !thin) {
       // One line more at most: what waits for the player, else what came of yesterday's event.
       const waiting = ended ? renderEnding(preview, book, false) : renderEventCard(preview, book, false)
@@ -3463,20 +3531,22 @@ const countGoods = stock => stock.reduce((sum, item) => (forSale(item) ? sum + i
 
     // What is arranged for this turn: a bar under the board, or behind a button where the board is the whole screen.
     if (!ops.length) arranged = false
-    else if (expanded && !full) children.push(renderQueue(ctx))
+    else if (expanded && (!full || swapped)) children.push(renderQueue(ctx))
     else if (!expanded && !thin) children.push(...renderArranged(ctx))
 
     // What was scrolled stays where it was, unless another page was opened. The stage itself stays in place (sim-stage.js).
     const tabs = root.querySelector('.sim-tabs')
     const tabLeft = tabs?.scrollLeft ?? 0, tabTop = tabs?.scrollTop ?? 0
     const top = drawnTab === activeTab ? root.querySelector('.sim-side-body')?.scrollTop ?? 0 : 0
-    if (root.firstChild === children[0]) {
-      while (root.childNodes.length > 1) root.lastChild.remove()
-      root.append(...children.slice(1))
-    } else {
-      root.replaceChildren(...children)
-    }
-    if (expanded) {
+    // The other board stays in the page while it is out of sight: taken out, its page would start over.
+    if (!other) swap.drop()
+    const stays = swap.node.parentNode === root && other ? swap.node : null
+    for (const child of [...root.childNodes]) if (child !== stays && child !== children[0]) child.remove()
+    if (children[0].parentNode !== root) root.prepend(children[0])
+    children[0].after(...children.slice(1))
+    if (swapped) drawSwap(ctx, other)
+    else swap.rest()
+    if (expanded && !swapped) {
       ledgerOpen = ledgerChosen ?? root.clientWidth >= WIDE
       drawStage(ctx, { scene, season, inSeason, est, latestReport, lastResult, ended })
       const nav = root.querySelector('.sim-tabs')
@@ -3486,21 +3556,48 @@ const countGoods = stock => stock.reduce((sum, item) => (forSale(item) ? sum + i
       }
       const body = top ? root.querySelector('.sim-side-body') : null
       if (body) body.scrollTop = top
-      // The first time a board is opened on this device.
-      if (!tourSeen() && !ctx.generating && !ended) setTimeout(startTour, 350)
+      // The first time this card's board is opened, on the venue's first day.
+      if (ctx.preview.day === 1 && !tourSeen(ctx.chat?.cardId) && !ctx.generating && !ended) setTimeout(startTour, 350)
     }
     drawnTab = activeTab
     // The curtain, while a turn is written.
     if (expanded && ctx.generating) {
       // In the stage, which stays in place while the board is drawn anew: the lantern swings on.
-      if (wait.node.parentNode !== stage.node) stage.node.append(wait.node)
+      const over = swapped ? swap.node : stage.node
+      if (wait.node.parentNode !== over) over.append(wait.node)
       // With the story in sight beside it, a slip at the foot: the board can be looked over meanwhile.
-      wait.node.classList.toggle('slip', beside && !full)
+      wait.node.classList.toggle('slip', swapped || (beside && !full))
       wait.start()
     } else {
       wait.stop()
       wait.node.remove()
     }
+  }
+
+  /** The other board: whose it is and the ways out of it, the app's own; under that its page. */
+  function drawSwap(ctx, option) {
+    const { book, preview } = ctx
+    const short = root.classList.contains('full') || root.classList.contains('beside')
+    const event = ctx.generating || atEnding(preview) ? null : boardEvent(preview, book)
+    swap.head.replaceChildren(...[
+      el('span', { class: 'sim-swap-name' }, [el('b', { text: option.name }), option.by && option.by !== option.name ? el('small', { text: option.by }) : null].filter(Boolean)),
+      event && !preview.pending.chosen ? el('button', { type: 'button', class: 'sim-fold sim-swap-event', title: eventTitle(event), text: short ? t`有件事` : t`有件事等你拿主意`, onclick: () => { heartPick = ''; eventOpen = event.id; playSfx('tap'); refresh() } }) : null,
+      swap.offers() > 1 ? el('button', { type: 'button', class: 'sim-fold', text: t`换盘面`, onclick: swap.ask }) : null,
+      el('button', { type: 'button', class: 'sim-fold', text: t`用自带盘面`, onclick: () => { playSfx('tap'); swap.own() } }),
+      ...windowButtons(short),
+    ].filter(Boolean))
+    swap.show(option, layout.beside() || layout.whole() ? 'page' : 'home')
+  }
+
+  /** Beside or under the story, the whole window, and put away. */
+  function windowButtons(short) {
+    return [
+      ...(phone.matches ? [] : [
+        layout.fits() && !layout.whole() ? layoutButton() : null,
+        el('button', { type: 'button', class: 'sim-fold sim-icon', title: layout.whole() ? t`退出全屏` : t`经营全屏，收起对话`, 'aria-label': layout.whole() ? t`退出全屏` : t`经营全屏，收起对话`, html: layout.whole() ? LAYOUT_ICONS.less : LAYOUT_ICONS.full, onclick: () => { playSfx('tap'); layout.setFocus(layout.whole() ? '' : 'game') } }),
+      ]),
+      layout.whole() ? null : el('button', { type: 'button', class: 'sim-fold', 'aria-label': t`收起盘面`, text: short ? t`收起` : t`收起盘面`, onclick: () => { playSfx('tap'); shutBoard() } }),
+    ]
   }
 
   /** 怎么玩 (sim-tour.js), from its first step. `before`: what the page does first to have the board in sight. */
@@ -3509,7 +3606,7 @@ const countGoods = stock => stock.reduce((sum, item) => (forSale(item) ? sum + i
     if (!ctx?.preview || document.querySelector('dialog[open]')) return
     const { theme, look } = lookedAt(ctx.book)
     openSimTour({
-      el, theme, look,
+      el, theme, look, card: ctx.chat?.cardId,
       steps: tourSteps({ book: ctx.book, preview: ctx.preview, moneyShown }),
       board: () => root,
       opens: tab => {
@@ -3528,9 +3625,9 @@ const countGoods = stock => stock.reduce((sum, item) => (forSale(item) ? sum + i
   return {
     root,
     refresh,
-    /** A venue's story opened before its first turn: the walk round it, unless this device has had it. */
+    /** A venue's story opened before its first turn: the walk round it, unless it was had for this card. */
     welcome(options) {
-      if (!tourSeen()) startTour(options)
+      if (!tourSeen(getContext()?.chat?.cardId) && !swap.pick()) startTour(options)
     },
     reset() {
       expanded = ledgerOpen = billOpen = queueOpen = deedsOpen = false
@@ -3543,17 +3640,32 @@ const countGoods = stock => stock.reduce((sum, item) => (forSale(item) ? sum + i
         served = null
         serve.shut()
       }
+      swap.drop()
       root.hidden = true
       layout.clear()
     },
+    /** Put back into a page drawn anew: a page of another board's starts over there. */
+    moved: () => swap.drop(),
     /** No venue on this page: the board goes, and what it did to the page's layout. */
     hide() {
+      swap.drop()
       root.hidden = true
       layout.clear()
     },
     toggle() {
       if (expanded) shutBoard()
       else openBoard()
+    },
+    /** What the player pressed on a page of a card's or a plugin's (CicaTavern.simAct), done as from the board. → whether it was */
+    async act(op) {
+      if (op.op !== 'open_day') return pushOp(op, op.op === 'dismiss' ? 'tap' : 'qteGood')
+      const ctx = getContext()
+      if (!ctx?.preview || ctx.generating) return false
+      if (typeof op.heartId === 'string') return submitDay(op.heartId)
+      const last = applySimOps(ctx.base, ctx.book, [...ctx.ops, { op: 'open_day' }], { seedBase: ctx.chat.id, reveal: false, game: ctx.view }).finalists
+      const heart = last?.length ? await askHeart(last) : null
+      if (last?.length && (heart === null || getContext()?.chat.id !== ctx.chat.id)) return false
+      return submitDay(heart)
     },
     open: openBoard,
     fold() {

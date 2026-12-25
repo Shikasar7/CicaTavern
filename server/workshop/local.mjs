@@ -7,15 +7,17 @@
 //   style     → 文风
 //   plugin    → 插件 (plugins.mjs): its scripts among the global scripts, switched off
 // Removing one is the player's own 删除 from 已安装 or 撤销这次安装, never something a source asks for.
+import path from 'node:path'
 import { normalizeBook } from '../worldbook.mjs'
 import { importOwnPreset, normalizePreset } from '../presets.mjs'
 import { unwrapWorkspace } from '../cards.mjs'
-import { cardScriptsFor } from '../card-scripts.mjs'
 import { scriptsInFile } from '../../web/shared/regex.js'
 import { stylesInFile } from '../../web/shared/personas.js'
 import { httpError } from '../store.mjs'
 import { msg } from '../i18n.mjs'
-import { cardPrint, contentPrint } from './format.mjs'
+import { contentPrint } from './format.mjs'
+import { createCardPrints } from './card-prints.mjs'
+import { createInUse } from './in-use.mjs'
 
 // What the app adds to a kept thing beside its content.
 const META = ['id', 'name', 'importedAt', 'updatedAt', 'createdAt', 'cardIds', 'helperSaved']
@@ -33,9 +35,11 @@ function parseJson(bytes) {
  * @param importCard - http.mjs importCard({ filename, data (base64), replace? }) → the card's summary.
  * @param importBook - (json, name) → the book kept.
  * @param importPreset - (json, name) → the preset kept.
- * @param removeCard / removeBook / removePreset - what 删除 does in their own windows.
+ * @param removeCard / removeBook / removePreset - what 删除 does in their own windows: into the bin (changes.mjs), or,
+ *   with { bin: false }, gone at once (an install that did not finish).
  */
 export function createLocal({ store, regex, picks, palettes = null, themes = null, looks = null, genrePacks = null, plugins = null, importCard, importPack, packCardJson, restorePack = null, importBook, importPreset, removeCard, removeBook, removePreset }) {
+  const cardPrints = createCardPrints({ store, file: path.join(store.dirs.root, 'workshop', 'card-prints.json') })
   const ways = {
     card: {
       async put(bytes, { name, fileName, replace, sha256 = '' }) {
@@ -48,9 +52,9 @@ export function createLocal({ store, regex, picks, palettes = null, themes = nul
         return { localId: saved.id, label: saved.name ?? name }
       },
       async print(id) {
-        return cardPrint(await store.getCard(id))
+        return cardPrints.print(id)
       },
-      remove: id => removeCard(id),
+      remove: (id, options) => removeCard(id, options),
     },
     worldbook: {
       async put(bytes, { name, replace }) {
@@ -68,7 +72,7 @@ export function createLocal({ store, regex, picks, palettes = null, themes = nul
       async print(id) {
         return contentPrint(omit(await store.getBook(id), META))
       },
-      remove: id => removeBook(id),
+      remove: (id, options) => removeBook(id, options),
     },
     preset: {
       async put(bytes, { name, replace }) {
@@ -86,7 +90,7 @@ export function createLocal({ store, regex, picks, palettes = null, themes = nul
       async print(id) {
         return contentPrint(omit(await store.getPreset(id), META))
       },
-      remove: id => removePreset(id),
+      remove: (id, options) => removePreset(id, options),
     },
     regex: {
       async put(bytes, { name, replace }) {
@@ -189,7 +193,7 @@ export function createLocal({ store, regex, picks, palettes = null, themes = nul
         if (!item) throw httpError(404, msg`没有这个文风`)
         return contentPrint({ text: item.text })
       },
-      remove: id => picks.remove('style', id),
+      remove: (id, options) => picks.remove('style', id, options),
     },
   }
 
@@ -205,17 +209,22 @@ export function createLocal({ store, regex, picks, palettes = null, themes = nul
         throw error
       }
     },
-    remove: (type, id) => ways[type].remove(id),
+    /** The cards here that are as their file was, and the prints worked out, kept (card-prints.mjs). */
+    unchangedCards: () => cardPrints.unchanged(),
+    keepPrints: () => cardPrints.keep(),
+    remove: (type, id, options) => ways[type].remove(id, options),
+    /** What uses each of these things now (in-use.mjs). */
+    inUse: createInUse({ store, plugins }),
     /** The card inside a 文件包, as SillyTavern JSON (to read its code before it is installed). */
     packCardJson: bytes => packCardJson(bytes),
     /** A card pack's parts (a mod's pictures) put on a card already here: card-pack.mjs restore. */
     restorePack: (cardId, pack, options) => restorePack(cardId, pack, options),
     /**
-     * After a card from the workshop is put in: what its code may do (the frames' allowed hosts), its scripts switch
-     * (off for a source that is not the official one; an update keeps the player's), and its asked-for answers reset
-     * when a new version can do more (plans/19 第八节 2.4).
+     * After a card from the workshop is put in: what its code may do (the frames' allowed hosts) and its scripts switch
+     * (off for a source that is not the official one; an update keeps the player's). What the player answered it stays
+     * said: what a new version brings has no answer yet, and is asked when it is first used.
      */
-    async cardScripts(id, { scripts, official, update = false, resetGrants = false }) {
+    async cardScripts(id, { scripts, official, update = false }) {
       const card = await store.getCard(id)
       const hadCode = Boolean(card.workshopScripts) && card.workshopScripts.code !== false
       // A card from a source not the official one is held to the addresses its listing names whatever the scan found
@@ -229,19 +238,15 @@ export function createLocal({ store, regex, picks, palettes = null, themes = nul
       // switch was never about code).
       if (!update) card.scriptsOff = !official
       else if (!official && scripts && !hadCode) card.scriptsOff = true
-      if (resetGrants) {
-        // The page clears its own answers when it sees the new count (app.js resetWorkshopGrants); the server's here.
-        card.grantsEpoch = (Number(card.grantsEpoch) || 0) + 1
-        await cardScriptsFor(store).permit(id, { model: false })
-      }
       await store.saveCard(card)
     },
     /**
      * After a plugin from the workshop is put in: what it may do (the union of the source's list and the app's reading),
-     * whether it was reviewed (an official source's 脚本已读), and its asked-for answers reset when it can do more.
+     * whether it was reviewed (an official source's 脚本已读), and what is new in it since `before`, the version it took
+     * the place of ({ uses, hosts }; null for one put in as new).
      */
-    pluginScripts(id, { scripts, reviewed, resetGrants = false }) {
-      return plugins.setAbilities(id, { uses: scripts?.uses ?? [], hosts: scripts?.hosts ?? [], unreviewed: !reviewed, resetGrants })
+    pluginScripts(id, { scripts, reviewed, before = null }) {
+      return plugins.setAbilities(id, { uses: scripts?.uses ?? [], hosts: scripts?.hosts ?? [], unreviewed: !reviewed, before })
     },
     /** A malicious 下架 of a plugin: off and held off (plugins.mjs lock). */
     lockPlugin: (id, reason) => plugins.lock(id, reason),

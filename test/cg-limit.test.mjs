@@ -13,7 +13,7 @@ test('一张卡能收 400 组 CG，再多的跳过', async () => {
   const root = await mkdtemp(path.join(tmpdir(), 'cg-limit-'))
   try {
     assert.equal(MAX_GROUPS, 400)
-    const cgs = createCardCgs({ dirs: { cards: root }, getCard: async () => ({}) })
+    const cgs = createCardCgs({ dirs: { cards: root }, needCard: async () => {}, getCard: async () => ({}) })
     const groups = n => Array.from({ length: n }, (_, i) => ({ name: `组${i + 1}`, pictures: [PNG] }))
     const first = await cgs.bring('card1', groups(250))
     assert.equal(first.groups, 250)

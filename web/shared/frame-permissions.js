@@ -15,14 +15,20 @@ const OLD_RELAY = 'agent-tavern:frame-relay'
 const OLD_LOCAL = 'agent-tavern:frame-relay-local'
 
 const DECISIONS = new Set(['allow', 'deny'])
-const PER_ADDRESS = new Set(['relay', 'local'])
+// Kept one per address; `play` (a plugin doing on a card's game what cannot be taken back, plans/81) one per card's id.
+const PER_ADDRESS = new Set(['relay', 'local', 'play'])
 // The answers kept one per card (or preset), as the abilities table names them (abilities.js `grant`): send, generate (an
 // ability's `model`), preset (a card from the workshop changing the chat's preset, 专门复核 W2: '' asks each time, allow
 // is 「这张卡以后都允许」). Nothing else is kept.
 const ONE_ANSWER = new Set(GRANT_KINDS.filter(kind => !PER_ADDRESS.has(kind)))
+// A plugin's abilities the player turned off (abilities.js pluginNow). Kept with its answers, not in its record: an older
+// app drops what it does not know of a record, and passes the answers on as they are. An empty list is kept too: it
+// says the player turned everything back on, which none at all (an older app rewrote the answers) does not.
+const CODE = /^\w{1,40}$/
+const OFF_MOST = 64
 const isObject = value => Boolean(value) && typeof value === 'object' && !Array.isArray(value)
 
-/** One card's (or preset's) answers, only what this file writes: { send, generate, relay: { [origin]: decision }, local: { … } }. */
+/** One card's (or preset's, or plugin's) answers, only what this file writes: { send, generate, relay: { [origin]: decision }, local: { … }, off: [ability] }. */
 export function cleanEntry(entry) {
   if (!isObject(entry)) return {}
   const kept = {}
@@ -32,7 +38,14 @@ export function cleanEntry(entry) {
     const origins = Object.fromEntries(Object.entries(entry[kind]).filter(([origin, decision]) => origin.length <= 300 && DECISIONS.has(decision)).slice(0, 200))
     if (Object.keys(origins).length) kept[kind] = origins
   }
+  if (Array.isArray(entry.off)) kept.off = [...new Set(entry.off.filter(code => typeof code === 'string' && CODE.test(code)))].slice(0, OFF_MOST)
   return kept
+}
+
+/** `entry` with one ability of a plugin's turned off, or on again. */
+export function switchEntry(entry, code, on) {
+  const { off = [], ...rest } = cleanEntry(entry)
+  return cleanEntry({ ...rest, off: on ? off.filter(one => one !== code) : [...off, code] })
 }
 
 /** Only what this file writes: { [cardId]: entry }. */
@@ -165,7 +178,7 @@ export function createFramePermissions(storage) {
     /** Everything kept for a card, for the panel: { send, generate, relay, local }. */
     of(cardId) {
       const entry = load()[cardId] ?? {}
-      return { send: entry.send, generate: entry.generate, preset: entry.preset, relay: { ...entry.relay }, local: { ...entry.local } }
+      return { send: entry.send, generate: entry.generate, request: entry.request, preset: entry.preset, relay: { ...entry.relay }, local: { ...entry.local } }
     },
   }
 }

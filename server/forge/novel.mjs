@@ -423,7 +423,7 @@ export function cardSource(card, state = null) {
 export const cardMaterial = source => novelMaterial(source).replace(/^.*?一共记了/, `这是一份「小说资料」，整理自角色卡《${source.name}》，不是它的全文。新卡照它的世界另做一张，是它的衍生；原卡不改。里面一共记了`)
 
 /** A stored worldbook as the entries of a book: one made by 从小说抽取 gets its kinds and its 梗概 back from its comments. */
-export function bookSource(book) {
+export function bookSource(book, complete = false) {
   let digest = ''
   const entries = []
   for (const entry of book.entries ?? []) {
@@ -432,15 +432,15 @@ export function bookSource(book) {
     const comment = String(entry.comment ?? '').trim()
     const [, kind, rest] = /^([^：:]{1,6})[：:]\s*(.+)$/.exec(comment) ?? []
     if (kind === DIGEST_MARK) {
-      digest = content.slice(0, MAX_DIGEST)
+      digest = complete ? [digest, content].filter(Boolean).join('\n') : content.slice(0, MAX_DIGEST)
       continue
     }
     const keys = (entry.keys ?? []).map(key => clip(key, MAX_NAME)).filter(Boolean)
-    const name = clip(NOVEL_TYPES.includes(kind) ? rest : comment || keys[0], MAX_NAME)
+    const name = clip(NOVEL_TYPES.includes(kind) ? rest : comment || keys[0] || (complete ? '未命名条目' + (entries.length + 1) : ''), MAX_NAME)
     if (!name) continue
     entries.push({ type: NOVEL_TYPES.includes(kind) ? kind : '设定', name, aliases: keys.filter(key => key !== name).slice(0, 8), content, parts: entry.constant ? 3 : 1 })
   }
-  return { name: book.name, digest, entries: entries.slice(0, MAX_ENTRIES) }
+  return { name: book.name, digest, entries: complete ? entries : entries.slice(0, MAX_ENTRIES) }
 }
 
 /** A note as the entry the page lists: what was put together, or its parts one after another. */

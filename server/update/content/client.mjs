@@ -232,6 +232,8 @@ export async function openContent(config) {
   }
   return {
     status,
+    /** The parameters of this run (tune.mjs): what the 小修复 loaded at its start sets, nothing else till the next. */
+    tune: () => ({ ...(snapshot.content.tune ?? {}) }),
     snapshot: () => ({
       bootId, key: config.baseId + ':' + (running?.sha256 ?? 'builtin'),
       gap: snapshot.content.layout['memory.story.rowGapPx'],

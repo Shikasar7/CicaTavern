@@ -73,6 +73,24 @@ test('money for three plots sows three; none at all, and it says so', () => {
   assert.deepEqual([at(broke, 'garden').status, at(broke, 'garden').stalled, broke.funds], ['idle', 'funds', 3])
 })
 
+test('换单后收完当前这茬草药就改种青菜，单收和全收都不续种旧单', () => {
+  const book = cleanSimBook({ ...RAW, catalog: [...RAW.catalog, { id: 'herbs', name: '草药', kind: 'crop', tier: 'cheap', days: 2, regrow: 3 }] })
+  const slotId = 'garden'
+  const next = { op: 'order', slotId, itemId: 'greens' }
+  const day = { op: 'open_day' }
+  const start = run(fresh(book), [{ op: 'assign', slotId, who: '甲' }, { op: 'order', slotId, itemId: 'herbs' }, day], book).sim
+  for (const op of ['harvest', 'harvest_all']) {
+    const ordered = run(start, [next], book).sim
+    assert.equal(at(ordered, slotId).itemId, 'herbs')
+    assert.equal(at(ordered, slotId).order.itemId, 'greens')
+    const ready = run(ordered, [day], book).sim
+    const got = run(ready, [{ op, slotId }], book)
+    assert.equal(got.harvests[0].itemId, 'herbs')
+    assert.equal(at(got.sim, slotId).itemId, 'greens')
+    assert.equal(ready.funds - got.sim.funds, 24)
+  }
+})
+
 test('three crops of one sowing, two pieces a plot, then sown again by themselves', () => {
   let sim = run(fresh(), [{ op: 'assign', slotId: 'garden', who: '甲' }, { op: 'order', slotId: 'garden', itemId: 'greens' }]).sim
   const spent = []

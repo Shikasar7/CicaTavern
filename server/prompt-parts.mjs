@@ -38,7 +38,7 @@ export function splitBlocks(text) {
 /**
  * The parts of a request, biggest first: [{ key, label, chars, tokens, count }]; `count` is how many messages have
  * that part. `label` is a key for the page to word (system, lead, replies, other) or a block's tag.
- * @param system - the fixed prefix; lead - the preset's messages before the history; messages - [{ role, content }].
+ * @param system - the fixed prefix; lead - the preset's messages before the history; messages - [{ role, content, pictures? }] (pictures: [{ w, h }], 聊天发图).
  */
 export function promptParts({ system = '', lead = [], messages = [] } = {}) {
   const parts = new Map()
@@ -54,6 +54,13 @@ export function promptParts({ system = '', lead = [], messages = [] } = {}) {
   add('system', system)
   for (const text of lead) add('lead', text)
   for (const message of messages) {
+    for (const { w = 0, h = 0 } of message.pictures ?? []) {
+      const part = parts.get('pictures') ?? { key: 'pictures', tag: null, chars: 0, tokens: 0, count: 0 }
+      // As Anthropic counts one; the others count their own ways, mostly less.
+      part.tokens += Math.ceil((w * h) / 750)
+      part.count++
+      parts.set('pictures', part)
+    }
     const content = typeof message.content === 'string' ? message.content : JSON.stringify(message.content ?? '')
     if (message.role === 'assistant') {
       add('replies', content)

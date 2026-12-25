@@ -51,6 +51,27 @@ export function readBlocks(text, tags) {
   return { reply: reply.slice(0, 2000), blocks }
 }
 
+/**
+ * Where the piece an answer stops in the middle of begins, or -1 when every block (and the reply) is closed. An API
+ * that says "stop" at a relay's own limit, or a stream that breaks off, is told by this alone. A removal has no text
+ * to be half of.
+ */
+export function openAt(text, tags) {
+  const source = String(text ?? '')
+  const names = tags.join('|')
+  const last = [...source.matchAll(new RegExp(`<(${names})\\b([^>]*)>([\\s\\S]*?)(?:</\\1\\s*>|(?=<(?:${names})\\b|</?reply>)|$)`, 'gi'))].at(-1)
+  const end = last ? last.index + last[0].length : 0
+  // The opening tag itself cut off.
+  const half = new RegExp(`<(?:${names})\\b[^>]*$`, 'i').exec(source.slice(end))
+  if (half) return end + half.index
+  if (last) {
+    const [whole, tag, attrs] = last
+    const closed = end < source.length || new RegExp(`</(?:${names})\\s*>\\s*$`, 'i').test(whole) || /\/\s*$/.test(attrs) || /^remove_/i.test(tag)
+    return closed ? -1 : last.index
+  }
+  return /<reply>/i.test(source) && !/<\/reply\s*>/i.test(source) ? source.length : -1
+}
+
 // A reply that says it changed something, and one that says there was nothing to change.
 const CLAIMS = /已经?(把|将|给|为|改|加|添|新增|删|写|补|调整|替换|更新|设置|做)|我(把|将|给|为)|改(成|为|好|了)|加(了|上|入)|添加|新增|新建|写(了|入|进)|补(充|上)|调整(了|为)|删(除|掉|了)|替换|更新(了|为)|\b(added|changed|updated|rewrote|removed|replaced|created)\b/i
 const DECLINES = /不需要|无需|不用改|没有改|没改|无法|做不到|不能改|不建议|不必|\b(no changes?|not needed|cannot|can't)\b/i
@@ -78,12 +99,15 @@ export function missingNote(read) {
 请重新回答：先写 <reply>，再按要求的格式把每一处改动的完整内容写在对应的标签里，标签外不写别的。确实不需要改的话，只写 <reply> 说明原因。`
 }
 
+// A long ask was answered already: what it was about is enough of it.
+const MAX_ASKED = 4000
+
 /** Earlier turns as the next request tells them: what was asked, what was answered, what the user took. */
 export function historyLines(turns, max = 6) {
   return turns
     .filter(turn => turn.assistant)
     .slice(-max)
-    .map(turn => `- 用户：${turn.user.text}\n  你：${turn.assistant.reply || '（只给了改动）'}${outcomeText(turn)}`)
+    .map(turn => `- 用户：${turn.user.text.length > MAX_ASKED ? `${turn.user.text.slice(0, MAX_ASKED)}…` : turn.user.text}\n  你：${turn.assistant.reply || '（只给了改动）'}${outcomeText(turn)}`)
 }
 
 function outcomeText(turn) {

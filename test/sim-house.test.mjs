@@ -147,6 +147,7 @@ register(`data:text/javascript,${encodeURIComponent(`
   export function resolve(id, context, next) {
     if (!id.startsWith('/') || (!context.parentURL?.startsWith(${JSON.stringify(webRoot.href + 'sim-')}) && context.parentURL !== ${JSON.stringify(webRoot.href + 'crisp.js')})) return next(id, context)
     if (id === '/i18n.js') return { shortCircuit: true, url: 'data:text/javascript,export const t=String.raw,zh=t,lang="zh",locale="zh-CN"' }
+    if (id === '/theme.js') return { shortCircuit: true, url: 'data:text/javascript,export const syncThemeColor=()=>{}' }
     return { shortCircuit: true, url: new URL(id.slice(1), ${JSON.stringify(webRoot.href)}).href }
   }
 `)}`)

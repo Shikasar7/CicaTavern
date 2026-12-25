@@ -12,6 +12,7 @@ import { t } from '/i18n.js'
 import { VN_ID, isBuiltinPreset } from '/shared/basic.js'
 import { applyScripts, effectFlags, effectOf, isRegexFile, PLACEMENT, regexFromString, scriptsInFile, stScripts } from '/shared/regex.js'
 import { HTML_LIKE, regexTrust } from '/render.js'
+import { countedApi } from '/edit-elsewhere.js'
 
 /**
  * 从工坊装的正则集、预设或插件: whether what it builds runs its scripts (render.js regexTrust; 第五次复核 Q2). Trusted
@@ -196,7 +197,8 @@ export function regexChangeParts(el, { untried = t`这个对话还没有回复�
  * @param onChanged - ({ global?, sets?, card?: { id, scripts }, preset?: { id, scripts } }) after scripts were saved.
  * @param openTalk - talk-dialog.js: 对话修改 on a place's scripts.
  */
-export function initRegex({ api, el, toast, guard, saveFile, context, getCards, onChanged, openTalk }) {
+export function initRegex({ api: ask, el, toast, guard, saveFile, context, getCards, onChanged, openTalk }) {
+  const { api, settled } = countedApi(ask)
   const $ = id => document.getElementById(id)
   const dialog = $('regex-dialog')
   const state = {
@@ -948,6 +950,8 @@ export function initRegex({ api, el, toast, guard, saveFile, context, getCards, 
       const holder = more.firstChild
       if (!holder.firstChild) holder.append(editor(place, id, draft, stored, row))
     }
+    // What is written in its editor and not saved, as a script; null for nothing (editor).
+    row.written = () => null
     row.refresh = () => {
       const script = stored()
       if (!script) return
@@ -1050,6 +1054,7 @@ export function initRegex({ api, el, toast, guard, saveFile, context, getCards, 
     const saveButton = el('button', { type: 'button', class: 'btn primary small', text: draft ? t`添加` : t`保存`, disabled: !editable })
     // 保存 waits for a valid pattern and, on an existing script, for a change.
     const unchanged = () => !draft && JSON.stringify(current()) === JSON.stringify(stored())
+    row.written = () => (draft || unchanged() ? null : current())
     const changed = () => {
       runTest()
       saveButton.disabled = !editable || !current().findRegex || !regexFromString(current().findRegex) || unchanged()
@@ -1071,6 +1076,7 @@ export function initRegex({ api, el, toast, guard, saveFile, context, getCards, 
       }
       const before = stored()
       await save(into, into.scripts.map(s => (s.id === id ? next : s)), [before, next])
+      row.querySelector('.elsewhere')?.remove()
       row.refresh()
       renderNav()
       changed()
@@ -1282,5 +1288,61 @@ export function initRegex({ api, el, toast, guard, saveFile, context, getCards, 
     dialog.querySelector('.preset-layout').classList.toggle('show-main', Boolean(wanted && placeOf(wanted)))
   }
 
-  return { open, importScripts }
+  /**
+   * A plugin, a script or an undo changed the card or the preset here, or which cards the sets are for (`keys`:
+   * app.js libraryChanged): shown as they are now. Every save writes a place's whole list, so an old one kept here would
+   * take the others' changes away. What is written in an editor and not saved stays written.
+   */
+  let looking = 0
+  async function changedElsewhere(keys) {
+    const about = () => [state.card && `card:${state.card.id}`, state.preset && `preset:${state.preset.id}`, 'picks'].some(key => keys.includes(key))
+    if (!dialog.open || !about()) return
+    const turn = ++looking
+    await settled()
+    const { card, preset } = state
+    const listOf = url => api(url).then(one => one.regexScriptList ?? [], error => {
+      if (error.status !== 404) throw error
+      return []
+    })
+    const [all, ofCard, ofPreset] = await Promise.all([api('/api/regex'), card && listOf(`/api/cards/${card.id}`), preset && !preset.builtin && listOf(`/api/presets/${preset.id}`)])
+    if (turn !== looking || !dialog.open || state.card !== card || state.preset !== preset) return
+    const print = () => JSON.stringify([shown().scripts, shown().set?.cardIds])
+    const scriptsNow = () => new Map(shown().scripts.map(script => [script.id, JSON.stringify(script)]))
+    const before = print()
+    const had = scriptsNow()
+    const written = new Map([...rows].map(([id, row]) => [id, row.written()]).filter(([, script]) => script))
+    state.global = all.scripts
+    state.sets = all.sets ?? []
+    if (ofCard) card.scripts = ofCard
+    if (ofPreset) preset.scripts = ofPreset
+    if (!placeOf(state.selected)) return select('global')
+    renderNav()
+    if (print() === before) return
+    const now = scriptsNow()
+    // Said in the editor it is about.
+    const notes = new Map()
+    for (const id of [...rows.keys()]) {
+      if (id === 'draft' || now.get(id) === had.get(id)) continue
+      const own = written.get(id)
+      if (own && now.has(id)) {
+        notes.set(id, t`刚才别处改了它（插件或脚本）。你写的还在，点「保存」就以你写的为准。`)
+        continue
+      }
+      rows.delete(id)
+      if (!own || state.draft) continue
+      state.draft = { ...own, id: newId() }
+      notes.set('draft', t`它刚才在别处被删掉了（插件或脚本）。你写的留成了一条新的，点「添加」才会存。`)
+    }
+    for (const id of [...state.open, ...state.picked]) if (!now.has(id)) [state.open, state.picked].forEach(set => set.delete(id))
+    const at = document.activeElement
+    redraw()
+    for (const [id, text] of notes) {
+      const form = rows.get(id)?.querySelector('.regex-form')
+      form?.querySelector('.elsewhere')?.remove()
+      form?.prepend(el('p', { class: 'elsewhere', role: 'status', text }))
+    }
+    if (dialog.contains(at)) at.focus({ preventScroll: true })
+  }
+
+  return { open, importScripts, changedElsewhere: guard(changedElsewhere) }
 }

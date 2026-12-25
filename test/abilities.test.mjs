@@ -5,11 +5,11 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { createTag } from '../web/shared/i18n.js'
 import {
-  ABILITIES, ABILITY_TABLE, ASKED, GRANT_KINDS, REASK_ON_UPGRADE, REASONED, abilitiesSince, abilityFor, abilityWords,
-  compareAppVersions, knownAbilities, wordsOf,
+  ABILITIES, ABILITY_TABLE, ASKED, CHOSEN, GRANT_KINDS, REASONED, abilitiesSince, abilityFor, abilityWords,
+  addedBy, compareAppVersions, declaredBy, knownAbilities, pluginNow, switchable, upgradeDiff, wordsOf,
 } from '../web/shared/abilities.js'
 import * as scan from '../server/workshop/scan.mjs'
-import { cleanEntry, decideEntry } from '../web/shared/frame-permissions.js'
+import { cleanEntry, decideEntry, switchEntry } from '../web/shared/frame-permissions.js'
 import { ABILITY_HEAD, ABILITY_WORDS, abilityRows, specFiles } from '../scripts/creator-kit-spec.mjs'
 import { FIELDS } from '../server/workshop/fields.mjs'
 import { cleanItem } from '../server/workshop/format.mjs'
@@ -23,24 +23,23 @@ test('the table: every row has each field, a code once, a version, and at most o
   assert.equal(new Set(ABILITIES).size, ABILITIES.length)
   for (const row of ABILITY_TABLE) {
     assert.match(row.code, /^\w+$/)
-    for (const key of ['asked', 'reason', 'reaskOnUpgrade', 'pluginOnly', 'cardOnly', 'page', 'server']) assert.equal(typeof row[key], 'boolean', `${row.code}.${key}`)
+    for (const key of ['asked', 'reason', 'pluginOnly', 'cardOnly', 'page', 'server']) assert.equal(typeof row[key], 'boolean', `${row.code}.${key}`)
     assert.match(row.since, /^\d+\.\d+\.\d+$/, row.code)
     assert.ok(!(row.pluginOnly && row.cardOnly), row.code)
     assert.ok(row.page || row.server, `${row.code} runs somewhere`)
     assert.ok(Object.isFrozen(row))
   }
-  // What it was before the table: the same codes in the same order, and the same answers to ask again.
-  assert.deepEqual([...ABILITIES], ['vars', 'messages', 'book', 'preset', 'inject', 'audio', 'buttons', 'send', 'model', 'net', 'transport', 'system', 'remote', 'panel', 'settings', 'overlay', 'navigationRead', 'navigationSwitch', 'appUi', 'libraryEdit'])
-  assert.deepEqual([...REASONED], ['send', 'model', 'net', 'transport'])
-  assert.deepEqual([...REASK_ON_UPGRADE], ['send', 'model', 'net', 'transport'])
-  assert.ok(ASKED.includes('transport') && ASKED.includes('preset'))
+  // What it was before the table: the same codes in the same order.
+  assert.deepEqual([...ABILITIES], ['vars', 'messages', 'book', 'preset', 'inject', 'audio', 'buttons', 'send', 'model', 'net', 'transport', 'request', 'system', 'remote', 'panel', 'settings', 'page', 'simBoard', 'plugins', 'game', 'history', 'memoryWrite', 'presets', 'personas', 'characters', 'books', 'overlay', 'navigationRead', 'navigationSwitch', 'appUi', 'libraryEdit'])
+  assert.deepEqual([...REASONED], ['send', 'model', 'net', 'transport', 'request'])
+  // Changing a preset is told, with 撤销, not asked (plans/86).
+  assert.ok(ASKED.includes('transport') && !ASKED.includes('preset'))
 })
 
 test('every ability is known to the scan, its words, the sandbox, the frames and the kit', async () => {
   // The scan's lists are the table's.
   assert.equal(scan.ABILITIES, ABILITIES)
   assert.equal(scan.REASONED, REASONED)
-  assert.equal(scan.REASK_ON_UPGRADE, REASK_ON_UPGRADE)
   // Words for each, page and server alike; and the kit's.
   const words = abilityWords({ t: ZH })
   for (const code of ABILITIES) {
@@ -67,11 +66,12 @@ test('the pages and the server read the table, not a list of their own', async (
     assert.doesNotMatch(text, /transport: (?:t|msg)`/, `${file} names an ability's words itself`)
     assert.doesNotMatch(text, /\['send', 'model', 'net'/, `${file} lists abilities itself`)
   }
-  assert.match(await read('server/http.mjs'), /'\/shared\/abilities\.js'/, 'the page can load the table')
+  const { STATIC } = await import('../server/static-files.mjs')
+  assert.deepEqual(STATIC['/shared/abilities.js'], ['shared/abilities.js', 'text/javascript; charset=utf-8'], 'the page can load the table')
 })
 
 test('the frame keeps an answer only for what the table names', () => {
-  assert.deepEqual([...GRANT_KINDS].sort(), ['generate', 'preset', 'relay', 'send'])
+  assert.deepEqual([...GRANT_KINDS].sort(), ['generate', 'play', 'preset', 'relay', 'request', 'send'])
   assert.deepEqual(cleanEntry({ send: 'allow', generate: 'deny', preset: 'allow', transport: 'allow', net: 'allow', relay: { 'https://a.example': 'allow' } }), { send: 'allow', generate: 'deny', preset: 'allow', relay: { 'https://a.example': 'allow' } })
   assert.deepEqual(decideEntry({}, 'transport', 'allow'), {})
   assert.deepEqual(decideEntry({}, 'send', 'allow'), { send: 'allow' })
@@ -80,13 +80,15 @@ test('the frame keeps an answer only for what the table names', () => {
 test('only a card has a card-only ability, only a plugin a plugin-only one', () => {
   assert.equal(abilityFor('preset', 'card'), true)
   assert.equal(abilityFor('preset', 'plugin'), false)
+  assert.deepEqual(['card', 'preset', 'plugin'].map(kind => abilityFor('request', kind)), [true, true, false], 'a preset changes requests too; a plugin has transport')
+  assert.deepEqual(scan.scanPieces([{ where: 'script', name: 'p', code: 'eventOn(tavern_events.CHAT_COMPLETION_SETTINGS_READY, f)' }]).uses, ['request'])
   assert.equal(abilityFor('transport', 'plugin'), true)
   assert.equal(abilityFor('transport', 'card'), false)
   assert.equal(abilityFor('panel', 'card'), false)
   assert.equal(abilityFor('vars', 'preset'), true)
   assert.equal(abilityFor('nothing', 'card'), false)
   const panel = [{ where: 'script', name: 'p', code: 'CicaTavern.panel.open(); loadPreset("x")' }]
-  assert.deepEqual(scan.scanPieces(panel, { plugin: true }).uses, ['panel'])
+  assert.deepEqual(scan.scanPieces(panel, { plugin: true }).uses, ['panel', 'presets'])
   assert.deepEqual(scan.scanPieces(panel, { card: true }).uses, ['preset'])
 })
 
@@ -95,14 +97,51 @@ test('isolated overlay abilities are plugin page only and do not enter the norma
   assert.deepEqual(abilitiesSince(['panel', ...codes]), { version: '3.2.1', codes })
   for (const code of codes) {
     const row = ABILITY_TABLE.find(row => row.code === code)
-    assert.deepEqual(row, { code, asked: false, reason: false, reaskOnUpgrade: false, pluginOnly: true, cardOnly: false, page: true, server: false, since: '3.2.1', grant: null })
+    assert.deepEqual(row, { code, asked: false, reason: false, pluginOnly: true, cardOnly: false, page: true, server: false, since: '3.2.1', grant: null })
     for (const kind of ['card', 'preset', 'plugin']) assert.equal(abilityFor(code, kind), kind === 'plugin')
     assert.deepEqual(decideEntry({}, code, 'allow'), {})
   }
 })
 
+test('a plugin\'s switches: each ability has one but the three answered three ways and what nothing can hold back; what is off is kept with its answers', () => {
+  assert.deepEqual([...CHOSEN], ['send', 'model', 'transport'])
+  assert.deepEqual(ABILITIES.filter(code => abilityFor(code, 'plugin') && !switchable(code)), ['send', 'model', 'transport', 'remote'])
+  assert.equal(switchable('preset'), false, 'a card\'s own')
+  assert.deepEqual(switchEntry({ send: 'allow' }, 'history', false), { send: 'allow', off: ['history'] })
+  assert.deepEqual(switchEntry({ off: ['history', 'net'] }, 'history', false), { off: ['history', 'net'] })
+  // All on again is said too: an entry an older app wrote has no list at all.
+  assert.deepEqual(switchEntry({ off: ['history'] }, 'history', true), { off: [] })
+  // Another answer given later keeps it; an ability a later version brings is kept as it is written.
+  assert.deepEqual(decideEntry({ off: ['net', 'aLaterOne'] }, 'send', 'allow'), { send: 'allow', off: ['net', 'aLaterOne'] })
+  assert.deepEqual(cleanEntry({ off: ['net', 'net', 1, 'a b', '<x>'] }), { off: ['net'] })
+  assert.deepEqual(cleanEntry({ off: 'net' }), {})
+})
+
+test('a plugin as it runs: without what is off, its hosts and pages with it; the record itself as it was', () => {
+  const record = { id: 'p', uses: ['vars', 'send', 'net', 'panel', 'settings'], hosts: ['a.example'], pages: { panel: { title: '' }, settings: { title: '设置' } } }
+  const before = JSON.stringify(record)
+  assert.equal(pluginNow(record, undefined), record)
+  assert.equal(pluginNow(record, ['history', 'send', 'remote']), record, 'not declared, or answered elsewhere')
+  const now = pluginNow(record, ['net', 'panel', 'history'])
+  assert.deepEqual(now, { id: 'p', uses: ['vars', 'send', 'settings'], hosts: [], offHosts: ['a.example'], pages: { settings: { title: '设置' } }, off: ['net', 'panel'] })
+  assert.deepEqual(declaredBy(now), record.uses)
+  assert.deepEqual(pluginNow({ uses: ['vars'] }, ['vars']), { uses: [], off: ['vars'] })
+  assert.equal(JSON.stringify(record), before)
+})
+
+test('what a new version can do more, in one place', () => {
+  const old = { uses: ['vars', 'net'], hosts: ['a.example'] }
+  assert.deepEqual(upgradeDiff(old, { uses: ['vars', 'model'], hosts: ['b.example'] }), { uses: { added: ['model'], removed: ['net'] }, hosts: { added: ['b.example'], removed: ['a.example'] }, code: false, more: true })
+  assert.equal(upgradeDiff(old, old).more, false)
+  assert.equal(upgradeDiff(old, null).more, false)
+  // Code where there was none is more, even code the scan finds nothing in.
+  assert.deepEqual(addedBy(upgradeDiff(null, { uses: [], hosts: [] })), { uses: [], hosts: [], code: true })
+  assert.equal(upgradeDiff(null, { uses: [], hosts: [] }).more, true)
+  assert.equal(upgradeDiff(null, null).more, false)
+})
+
 test('an ability added to a table is known to what reads it', () => {
-  const fake = { code: 'fakeAbility', asked: true, reason: true, reaskOnUpgrade: true, pluginOnly: true, cardOnly: false, page: true, server: false, since: '9.9.0', grant: null }
+  const fake = { code: 'fakeAbility', asked: true, reason: true, pluginOnly: true, cardOnly: false, page: true, server: false, since: '9.9.0', grant: null }
   const table = [...ABILITY_TABLE, fake]
   assert.deepEqual(knownAbilities(['fakeAbility', 'vars', 'nope'], table), ['vars', 'fakeAbility'])
   assert.equal(abilityFor('fakeAbility', 'plugin', table), true)
@@ -111,7 +150,7 @@ test('an ability added to a table is known to what reads it', () => {
   // The kit's table gets a row (named by its code until the kit has words for it).
   const rows = abilityRows(table)
   assert.equal(rows.length, ABILITY_TABLE.length + 1)
-  assert.deepEqual(rows.at(-1), ['`fakeAbility`', 'fakeAbility', '只限插件', '页面', '是', '是', '是', '9.9.0'])
+  assert.deepEqual(rows.at(-1), ['`fakeAbility`', 'fakeAbility', '只限插件', '页面', '是', '是', '9.9.0'])
   assert.equal(rows[0].length, ABILITY_HEAD.length)
   // Words: its code until it has some.
   assert.deepEqual(wordsOf('fakeAbility', abilityWords({ t: ZH })), { words: 'fakeAbility', short: 'fakeAbility', tag: null })

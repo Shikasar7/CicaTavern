@@ -54,20 +54,24 @@ export function cleanTags(value) {
  * Apply `patch` to a stored card in place: any of CARD_FIELDS (strings),
  * `greetings` (the whole list; blank alternates are dropped) and `tags`.
  * Returns the keys that changed and whether a chat's prefix would now come out
- * different. A blank name is refused (the caller says so).
+ * different. A blank name is refused (the caller says so). What is handed back as
+ * it was stays so, however long. `cut` false: a new text or list of openings is
+ * taken whole too (a script's, server/th-character.mjs).
  */
-export function editCard(card, patch = {}) {
+export function editCard(card, patch = {}, { cut = true } = {}) {
   const changed = []
-  for (const { key, max = MAX_TEXT } of CARD_FIELDS) {
-    if (typeof patch[key] !== 'string') continue
+  for (const { key, max: most = MAX_TEXT } of CARD_FIELDS) {
+    const max = cut ? most : Infinity
+    if (typeof patch[key] !== 'string' || patch[key] === card[key]) continue
     const value = key === 'name' || key === 'creator' ? patch[key].replace(/\s+/g, ' ').trim().slice(0, max) : patch[key].slice(0, max)
     if (key === 'name' && !value) throw Object.assign(new Error('blank name'), { blankName: true })
     if (value === (card[key] ?? '')) continue
     card[key] = value
     changed.push(key)
   }
-  if (Array.isArray(patch.greetings)) {
-    const [first = '', ...rest] = patch.greetings.slice(0, MAX_GREETINGS).map(text => (typeof text === 'string' ? text.slice(0, MAX_TEXT) : ''))
+  const same = (a, b) => JSON.stringify(a) === JSON.stringify(b)
+  if (Array.isArray(patch.greetings) && !same(patch.greetings, greetingList(card))) {
+    const [first = '', ...rest] = patch.greetings.slice(0, cut ? MAX_GREETINGS : undefined).map(text => (typeof text === 'string' ? text.slice(0, cut ? MAX_TEXT : undefined) : ''))
     const alternates = rest.filter(text => text.trim())
     if (first !== (card.firstMes ?? '') || JSON.stringify(alternates) !== JSON.stringify(card.alternateGreetings ?? [])) {
       card.firstMes = first
@@ -83,7 +87,7 @@ export function editCard(card, patch = {}) {
       changed.push('cover')
     }
   }
-  if (patch.tags !== undefined) {
+  if (patch.tags !== undefined && !same(patch.tags, card.tags ?? [])) {
     const tags = cleanTags(patch.tags)
     if (JSON.stringify(tags) !== JSON.stringify(card.tags ?? [])) {
       card.tags = tags

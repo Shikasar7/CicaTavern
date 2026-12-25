@@ -315,7 +315,7 @@ test('a 正则集 from the workshop is used by no card', async t => {
   assert.equal(sets[0].workshopPrint, sha256(pack.bytes))
 })
 
-test('专门复核 W2: a card from the workshop changes only the preset its chat uses; the player\'s own card any by name, as before', async t => {
+test('a card from the workshop changes any preset by name, as the player\'s own card does (plans/86): each change can be taken back', async t => {
   const server = await host(t, source([CARD('1.0.0')]))
   const { ready, call } = await tavern(t, [server.base])
   await ready()
@@ -328,7 +328,7 @@ test('专门复核 W2: a card from the workshop changes only the preset its chat
   const workshopCard = (await call('/api/cards')).body.find(card => card.workshop)
   const chat = (await call('/api/chats', { method: 'POST', body: { cardId: workshopCard.id } })).body
   const inUse = (await call(`/api/chats/${chat.id}/th-preset`)).body.inUse
-  assert.equal((await call(`/api/chats/${chat.id}/th-preset`, { method: 'PUT', body: { name: '别的', preset: inUse } })).status, 403)
+  assert.equal((await call(`/api/chats/${chat.id}/th-preset`, { method: 'PUT', body: { name: '别的', preset: inUse } })).status, 200)
   assert.equal((await call(`/api/chats/${chat.id}/th-preset`, { method: 'PUT', body: { name: 'in_use', preset: inUse } })).status, 200)
   assert.equal((await call(`/api/chats/${chat.id}/th-preset`, { method: 'PUT', body: { name: '在用的', preset: inUse } })).status, 200, 'its own preset by its name')
   // The player's own card: as before.
@@ -488,6 +488,19 @@ test('更新 keeps the card and its chats; 本地改过 asks first; 回到上一
   await call('/api/workshop/installed/someone.yanhuiguan', { method: 'DELETE', body: {} })
   assert.deepEqual((await call('/api/cards')).body.map(c => c.id), [card.id])
   assert.equal((await call('/api/workshop/installed')).body.items.length, 0)
+  // Into the bin, marked as the workshop's; back from it, it is the player's own: nothing in 已安装.
+  const [bin] = (await call('/api/trash')).body
+  assert.deepEqual([bin.items[0].key, bin.items[0].workshop], [`card:${asNew.installed.localId}`, true])
+  await call(`/api/trash/${bin.id}/restore`, { method: 'POST', body: {} })
+  assert.ok((await call('/api/cards')).body.some(c => c.id === asNew.installed.localId))
+  assert.equal((await call('/api/workshop/installed')).body.items.length, 0)
+  // Deleted from its own menu, 已安装 still has it: the bin does not say it will be the player's own, and it is not.
+  const [{ localId }] = (await call('/api/workshop/items/someone.yanhuiguan/install', { method: 'POST', body: {} })).body.installed
+  await call(`/api/cards/${localId}`, { method: 'DELETE' })
+  const [own] = (await call('/api/trash')).body
+  assert.deepEqual([own.items[0].key, own.items[0].workshop], [`card:${localId}`, undefined])
+  await call(`/api/trash/${own.id}/restore`, { method: 'POST', body: {} })
+  assert.equal((await call('/api/workshop/installed')).body.items[0].status, 'latest')
 })
 
 test('下架: a common reason only marks what is installed; a malicious one also warns once. Nothing of the player\'s is removed', async t => {
@@ -703,7 +716,8 @@ const scriptedCard = (version, code, { read = true, extra = {} } = {}) => ({
 })
 
 test('the code of a card is read for what it can do: abilities, hosts, remote code, the same print for the same code', async () => {
-  const { scanCard, moreThan, unionScripts } = await import('../server/workshop/scan.mjs')
+  const { scanCard, unionScripts } = await import('../server/workshop/scan.mjs')
+  const { addedBy, upgradeDiff } = await import('../web/shared/abilities.js')
   const raw = code => ({ data: { name: 'x', first_mes: '你好', extensions: { tavern_helper: { scripts: [{ name: 'a', content: code }] } } } })
   assert.equal(scanCard({ data: { name: 'x', first_mes: '你好', extensions: {} } }), null)
   const one = scanCard(raw(`const v = getVariables(); await generate({ user_input: 'x' }); fetch('https://api.example.com/v1')`))
@@ -722,8 +736,8 @@ test('the code of a card is read for what it can do: abilities, hosts, remote co
   assert.deepEqual(union.uses, ['vars', 'send', 'model', 'net'])
   assert.deepEqual(union.hosts, ['a.com', 'api.example.com'])
   assert.equal(union.read, true)
-  assert.deepEqual(moreThan({ uses: ['vars'], hosts: [] }, one), { uses: ['model', 'net'], hosts: ['api.example.com'], code: false })
-  assert.deepEqual(moreThan(one, one), { uses: [], hosts: [], code: false })
+  assert.deepEqual(addedBy(upgradeDiff({ uses: ['vars'], hosts: [] }, one)), { uses: ['model', 'net'], hosts: ['api.example.com'], code: false })
+  assert.deepEqual(addedBy(upgradeDiff(one, one)), { uses: [], hosts: [], code: false })
 })
 
 test('a read card with code installs: its hosts kept for its frames, scripts on; remote code is not installed', async t => {
@@ -747,7 +761,7 @@ test('a read card with code installs: its hosts kept for its frames, scripts on;
   assert.equal(ownSummary.scriptsOff, false)
 })
 
-test('an update whose code can do more asks first; without a yes it stays, with one the asked-for answers reset', async t => {
+test('an update whose code can do more asks first; without a yes it stays, with one what the player answered before stays', async t => {
   const v1 = scriptedCard('1.0.0', 'getVariables()')
   const v2 = scriptedCard('1.1.0', `getVariables(); await generate({ user_input: 'x' }); fetch('https://new.example.com')`)
   const server = await host(t, source([v1]))
@@ -766,9 +780,9 @@ test('an update whose code can do more asks first; without a yes it stays, with 
   const done = await call('/api/workshop/items/someone.machine-city/update', { method: 'POST', body: { confirmMore: true } })
   assert.equal(done.body.installed.version, '1.1.0')
   const after = (await call('/api/cards')).body.find(c => c.id === card.id)
-  assert.equal(after.grantsEpoch, 1)
+  assert.equal(after.grantsEpoch, 0, 'no browser forgets its answers')
   assert.deepEqual(after.workshopHosts, ['new.example.com'])
-  assert.equal((await call(`/api/cards/${card.id}/script-permissions`)).body.model, false, 'the server-side yes to the model is asked again')
+  assert.equal((await call(`/api/cards/${card.id}/script-permissions`)).body.model, true)
   void app
 })
 

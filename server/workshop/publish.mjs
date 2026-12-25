@@ -9,7 +9,7 @@ import path from 'node:path'
 import { mkdir } from 'node:fs/promises'
 import { readJsonFile, writeJson, httpError } from '../store.mjs'
 import { msg, pageMsg } from '../i18n.mjs'
-import { abilityWords, wordsOf } from '../../web/shared/abilities.js'
+import { abilityWords, addedBy, upgradeDiff, wordsOf } from '../../web/shared/abilities.js'
 import { appVersion } from '../edition.mjs'
 import { zipParts, crcOf } from '../update/zip.mjs'
 import { inflateRawSync } from 'node:zlib'
@@ -20,7 +20,7 @@ import { scanCard } from './scan.mjs'
 import { baseName, parseCardFile } from '../cards.mjs'
 import { cleanScripts } from '../regex.mjs'
 import { PACK_MANIFEST } from '../card-pack.mjs'
-import { cleanPluginFile, scanPlugin, pluginCapacity, moreOf } from '../plugins.mjs'
+import { abilityPlan, cleanPluginFile, pluginCapacity } from '../plugins.mjs'
 import { pluginBase, versionIn } from '../../web/shared/file-kind.js'
 import { checkItemFile } from './checks.mjs'
 import { zipProblem, zipSource } from './zip-source.mjs'
@@ -363,7 +363,7 @@ export function createPublisher({ root, author, backend, fileOf, checkOf, labelO
       nextVersion: before ? [hint?.version, versionIn(label)].find(version => parseVersion(version) && compareVersions(version, before.version) > 0) ?? bump(before.version) : '1.0.0',
       // 改了什么 as the file says it, when it is this new version's (said of one already out, it is an old story).
       changes: before && hint?.changes && (hint.version ? compareVersions(hint.version, before.version) > 0 : hint.changes !== before.info?.changes) ? hint.changes : '',
-      more: was && scripts ? moreOf(scripts, { uses: was.uses ?? [], hosts: was.hosts ?? [] }) : null,
+      more: was && scripts ? addedBy(upgradeDiff(was, scripts)) : null,
       // Not published from here before: published records it may be the next version of (othersOf).
       relink,
       same,
@@ -387,7 +387,7 @@ export function createPublisher({ root, author, backend, fileOf, checkOf, labelO
   function codeOf(type, file) {
     if (type === 'plugin') {
       const plugin = file.plugin ? cleanPluginFile(file.plugin) : null
-      return plugin ? scanPlugin(plugin) : null
+      return plugin ? abilityPlan(plugin).scripts : null
     }
     return (type === 'card' || type === 'mod') && file.raw ? scanCard(file.raw) : null
   }
@@ -544,13 +544,19 @@ export function createPublisher({ root, author, backend, fileOf, checkOf, labelO
     const waiting = await queuedOf(itemId).catch(() => null)
     if (waiting) mayReplace(waiting, request, me)
     const uploads = {}
+    // How far all of it is, for the page: the files gone up before this one and what of this one has.
+    const total = built.files.reduce((sum, file) => sum + file.data.length, 0)
+    let before = 0
     try {
       for (const file of built.files) {
         stage = 'uploading'
-        uploads[file.name] = await backend.upload(file.name, file.data, createHash('sha256').update(file.data).digest('hex'), { onStage: now => { stage = now } })
+        progress = { sent: before, total, retrying: 0 }
+        uploads[file.name] = await backend.upload(file.name, file.data, createHash('sha256').update(file.data).digest('hex'), { onStage: now => { stage = now }, onProgress: now => { progress = { sent: before + now.sent, total, retrying: now.retrying } } })
+        before += file.data.length
       }
     } finally {
       stage = null
+      progress = null
     }
     const handIn = () => backend.submit(built.form, built.signature, uploads, str(request.contact, 300) || undefined)
     // Handed in first as it is: the backend looks at all of it (the signature, the files) before it says one is waiting,
@@ -664,8 +670,10 @@ export function createPublisher({ root, author, backend, fileOf, checkOf, labelO
   // What a 提交 is doing now, for the page to say (web/workshop-publish.js): 'uploading', 'checking' (the backend puts a
   // file together and checks it; a big one takes a minute or more), or null.
   let stage = null
+  // While 'uploading': { sent, total, retrying }, in bytes over all its files.
+  let progress = null
   /** What the items of `type` here were published as: local id → its 条目名 (no author before it). */
   const slugs = async type => new Map(Object.values((await readPublished()).items).filter(one => one.type === type).map(one => [one.localId, one.itemId.split('.').slice(1).join('.')]))
 
-  return { recordOf, recordFor, slugs, notSame, prepare, build, submit, exportFile, withdraw, markListed, relink, published: publishedHere, stage: () => ({ stage }) }
+  return { recordOf, recordFor, slugs, notSame, prepare, build, submit, exportFile, withdraw, markListed, relink, published: publishedHere, stage: () => ({ stage, ...(stage === 'uploading' && progress ? { progress } : {}) }) }
 }

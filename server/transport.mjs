@@ -12,10 +12,12 @@
 import { createHash } from 'node:crypto'
 import { shouldInterruptAfterDeadline } from 'quickjs-emscripten'
 import { sandboxEngine } from './template.mjs'
-import { pluginsOf } from './plugins.mjs'
+import { pluginsNow } from './plugins.mjs'
 import { registersTransport } from './helper-scripts.mjs'
 import { grantOf, transportGrants } from './transport-grants.mjs'
 import { pluginRunnable } from '../web/shared/plugin-state.js'
+import { API_VERSION, hasMember } from '../web/shared/plugin-api.js'
+import { createRunTimes, laps } from './transport-times.mjs'
 import { msg } from './i18n.mjs'
 
 export const HOOK_MS = 1500
@@ -28,12 +30,14 @@ const DEFAULT_PRIORITY = 100
 // The most sandboxes kept between turns (a plugin's in one chat each); those of turns still going are over it.
 export const KEPT_BOXES = 16
 
-// What each sandbox has before the plugin's own code: register, and the call the server makes.
-const PRELUDE = `
+// What each sandbox has before the plugin's own code: register, and the call the server makes. Exported for the test
+// that runs it (plugin-api-contract).
+export const PRELUDE = `
 globalThis.__hooks = [];
 const __noop = () => {};
 globalThis.console = { log: __noop, info: __noop, warn: __noop, error: __noop, debug: __noop };
-globalThis.CicaTavern = Object.freeze({ transport: Object.freeze({ register(hooks) {
+const __hasMember = (${hasMember});
+globalThis.CicaTavern = Object.freeze({ has: name => __hasMember(CicaTavern, name), apiVersion: ${API_VERSION}, transport: Object.freeze({ register(hooks) {
   if (!hooks || typeof hooks !== 'object') throw new TypeError('CicaTavern.transport.register 要传一个对象');
   const one = { priority: typeof hooks.priority === 'number' && isFinite(hooks.priority) ? hooks.priority : ${DEFAULT_PRIORITY} };
   for (const name of ${JSON.stringify(HOOKS)}) if (typeof hooks[name] === 'function') one[name] = hooks[name];
@@ -88,6 +92,8 @@ export function createTransport(store, { frameStorage = null, onProblem = () => 
   const boxes = new Map()
   // Every sandbox not disposed yet, kept or retired.
   const living = new Set()
+  // How long each plugin's last turn took (最近运行).
+  const times = createRunTimes({ hookMs: HOOK_MS, turnMs: TURN_MS })
 
   function dispose(box) {
     living.delete(box)
@@ -128,13 +134,14 @@ export function createTransport(store, { frameStorage = null, onProblem = () => 
    * leaves the sandbox `short`, to be opened again next turn.
    */
   function open(plugin, scripts, sign, budget) {
+    const lap = laps()
     const runtime = sandboxEngine().newRuntime()
     runtime.setMemoryLimit(MEMORY_LIMIT)
     runtime.setMaxStackSize(1024 * 1024)
     runtime.setModuleLoader(name => {
       throw new Error(msg`请求钩子的脚本不能引用别的模块（${name}）`)
     })
-    const box = { plugin: plugin.id, sign, runtime, vms: [], entries: [], short: false, refs: 0, retired: false }
+    const box = { plugin: plugin.id, sign, runtime, vms: [], entries: [], short: false, load: { ms: 0, scripts: scripts.length, failed: 0 }, refs: 0, retired: false }
     living.add(box)
     for (const script of scripts) {
       const left = TURN_MS - budget.spent
@@ -176,22 +183,25 @@ export function createTransport(store, { frameStorage = null, onProblem = () => 
         listed.forEach((one, index) => box.entries.push({ vm, access, index, priority: one.priority, has: new Set(one.has), script: script.name }))
       } catch (error) {
         if (Date.now() >= deadline) box.short = true
+        else box.load.failed += 1
         onProblem(plugin.name, msg`脚本「${script.name}」没有加载上：${error.message}`)
       } finally {
         budget.spent += Date.now() - started
       }
     }
+    box.load.ms = lap()
+    box.load.short = box.short
     return box
   }
 
   /**
    * The plugins whose hooks run in a turn of `chatId` now, each with its sandbox, held for the turn (refs; forTurn lets
-   * them go): [{ plugin, box }]. `budget`: the turn's time (open). A sandbox is one chat's: what a script keeps in its
+   * them go): [{ plugin, box, fresh: opened now }]. `budget`: the turn's time (open). A sandbox is one chat's: what a script keeps in its
    * own variables is not carried into another chat, and is there again when the chat's next turn comes (unless trimmed).
    */
   async function active(chatId, budget) {
     const meta = await store.getGlobalScripts()
-    const plugins = pluginsOf(meta).filter(plugin => pluginRunnable(plugin) && plugin.uses.includes('transport'))
+    const plugins = pluginsNow(meta).filter(plugin => pluginRunnable(plugin) && plugin.uses.includes('transport'))
     if (!plugins.length) {
       for (const key of [...boxes.keys()]) retire(key)
       return []
@@ -211,12 +221,13 @@ export function createTransport(store, { frameStorage = null, onProblem = () => 
       const key = `${plugin.id}|${chatId}`
       let box = boxes.get(key)
       if (box?.short) retire(key)
-      if (!boxes.has(key)) box = open(plugin, scripts, sign, budget)
+      const fresh = !boxes.has(key)
+      if (fresh) box = open(plugin, scripts, sign, budget)
       // The most lately used last (trim).
       boxes.delete(key)
       boxes.set(key, box)
       box.refs += 1
-      out.push({ plugin, box })
+      out.push({ plugin, box, fresh })
     }
     for (const [key, box] of [...boxes]) if (!here.has(box.plugin)) retire(key)
     trim()
@@ -246,9 +257,9 @@ export function createTransport(store, { frameStorage = null, onProblem = () => 
 
   /**
    * One turn's hooks (engine.mjs runTurn), or null when no plugin's run. Its calls go by priority (the smaller first;
-   * equal ones as installed), and all of them share TURN_MS.
+   * equal ones as installed), and all of them share TURN_MS. `round`: which turn of the story it is, for 最近运行.
    */
-  async function forTurn({ chatId }) {
+  async function forTurn({ chatId, round = null }) {
     // All of the turn's time: loading a sandbox (open), then every call.
     const budget = { spent: 0 }
     const list = await active(chatId, budget)
@@ -260,7 +271,14 @@ export function createTransport(store, { frameStorage = null, onProblem = () => 
       letGo(list)
     }
     const storage = new Map()
-    for (const { plugin } of list) storage.set(plugin.id, await storageOf(plugin, chatId).catch(() => null))
+    const runs = new Map()
+    for (const { plugin, box, fresh } of list) {
+      const run = times.begin(plugin.id, { round, budget, plugins: list.length, load: fresh ? box.load : null })
+      runs.set(plugin.id, run)
+      const lap = laps()
+      storage.set(plugin.id, await storageOf(plugin, chatId).catch(() => null))
+      run.read(lap(), storage.get(plugin.id))
+    }
     const order = list.flatMap(({ plugin, box }, at) => box.entries.map((entry, n) => ({ plugin, box, entry, at, n })))
       .sort((a, b) => a.entry.priority - b.entry.priority || a.at - b.at || a.n - b.n)
     const notes = []
@@ -269,15 +287,18 @@ export function createTransport(store, { frameStorage = null, onProblem = () => 
       onProblem(plugin.name, text)
     }
 
-    /** One hook called: { value } or null (passed over: thrown, cut off, out of time). */
+    /** One hook called: { value, row } (`row`: its line in 最近运行) or null (passed over: thrown, cut off, out of time). */
     function call({ plugin, box, entry }, name, input, failed = () => {}) {
       const left = TURN_MS - budget.spent
+      const row = runs.get(plugin.id).call(name, Math.max(0, Math.min(HOOK_MS, left)))
       if (left <= 0) {
+        row.status = 'spent'
         failed('timeout')
         note(plugin, msg`这一轮插件钩子合计超过 ${TURN_MS} 毫秒，「${name}」没有调用`)
         return null
       }
       if (!storage.get(plugin.id)) {
+        row.status = 'unread'
         failed('failed')
         note(plugin, msg`读取插件数据失败，本轮未调用它的请求钩子`)
         return null
@@ -285,12 +306,14 @@ export function createTransport(store, { frameStorage = null, onProblem = () => 
       const { vm, index } = entry
       const { runtime } = box
       if (released || !living.has(box)) {
+        row.status = 'over'
         failed('failed')
         note(plugin, msg`「${name}」没有调用：这一轮已经结束了`)
         return null
       }
       const started = Date.now()
       const deadline = started + Math.min(HOOK_MS, left)
+      const lap = laps()
       try {
         const kept = storage.get(plugin.id)
         entry.access.rows = kept.chat
@@ -299,6 +322,7 @@ export function createTransport(store, { frameStorage = null, onProblem = () => 
           vm.setProp(vm.global, key, handle)
           handle.dispose()
         }
+        row.in = lap()
         runtime.setInterruptHandler(shouldInterruptAfterDeadline(deadline))
         evaluate(vm, `globalThis.__storage = JSON.parse(__storageText); __call(${index}, ${JSON.stringify(name)})`).dispose()
         let answer
@@ -311,12 +335,16 @@ export function createTransport(store, { frameStorage = null, onProblem = () => 
           if (Date.now() > deadline) throw new Error('interrupted')
         }
         if (typeof answer !== 'string') throw new Error(msg`没有返回（在等一件这里不会发生的事）`)
+        row.run = lap()
         const parsed = JSON.parse(answer)
+        row.out = lap()
         if (parsed.error) throw new Error(parsed.error)
-        return { value: parsed.value }
+        return { value: parsed.value, row }
       } catch (error) {
         const late = Date.now() >= deadline || /interrupted/i.test(String(error?.message))
-        failed(late ? 'timeout' : 'failed')
+        row.run ??= lap()
+        row.status = late ? 'timeout' : 'failed'
+        failed(row.status)
         note(plugin, late ? msg`「${name}」超过 ${Math.min(HOOK_MS, left)} 毫秒，被打断了，这一次跳过它` : msg`「${name}」出错了，这一次跳过它：${String(error?.message ?? error).slice(0, 300)}`)
         return null
       } finally {
@@ -346,7 +374,10 @@ export function createTransport(store, { frameStorage = null, onProblem = () => 
         for (const one of having(name)) {
           const answer = call(one, name, inputOf(current, one.plugin), status => onFailure(one.plugin, status))
           if (!answer) continue
+          const lap = laps()
           const next = check(answer.value, current, one.plugin)
+          answer.row.out += lap()
+          answer.row.status = next === null ? 'refused' : next === current ? 'same' : 'changed'
           if (next === null) {
             onFailure(one.plugin, 'failed')
             note(one.plugin, msg`「${name}」返回的东西格式不对，这一次跳过它`)
@@ -363,6 +394,7 @@ export function createTransport(store, { frameStorage = null, onProblem = () => 
           const answer = call(one, name, input)
           if (!answer) continue
           const value = check(answer.value, one.plugin)
+          answer.row.status = value === null ? 'refused' : value ? 'changed' : 'same'
           if (value === null) {
             note(one.plugin, msg`「${name}」返回的东西格式不对，这一次跳过它`)
             continue
@@ -377,6 +409,8 @@ export function createTransport(store, { frameStorage = null, onProblem = () => 
   return {
     forTurn,
     note: (plugin, text) => onProblem(plugin, text),
+    /** 最近运行: how the plugin's hooks did in the last turn they ran in (transport-times.mjs), or null. */
+    lastRun: pluginId => times.of(pluginId),
     /** How many sandboxes: kept for turns to come, and not disposed yet (kept, or retired and held by a turn going on). */
     sandboxes: () => ({ kept: boxes.size, alive: living.size }),
     /** The server going: every sandbox disposed, held or not. */

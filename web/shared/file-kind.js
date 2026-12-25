@@ -27,6 +27,7 @@ const FORMATS = {
   'cicatavern-card-pack': 'part',
   'cicatavern-pack-files': 'part',
   'cicatavern-mod': 'part',
+  'cicatavern-extension': 'extension',
 }
 
 /** What is imported by 导入 or by dropping it on the window (a .cicamod, a zip and the like go by their names before). */
@@ -84,7 +85,7 @@ export function fileKind(json) {
 /** What each kind is called. `t`: the page's (web/i18n.js). */
 export const kindNames = ({ t }) => ({
   card: t`角色卡`, preset: t`预设`, story: t`剧情存档`, plugin: t`插件`, palette: t`界面配色`, theme: t`主题`, look: t`状态栏外观`, genre: t`题材包`, regex: t`正则`,
-  worldbook: t`世界书`, style: t`文风`, mod: t`mod`, 'author-key': t`作者钥匙`, providers: t`供应商文件`, 'plugin-storage': t`插件数据`, submission: t`投稿文件`,
+  worldbook: t`世界书`, style: t`文风`, mod: t`mod`, 'author-key': t`作者钥匙`, providers: t`供应商文件`, 'plugin-storage': t`插件数据`, submission: t`投稿文件`, extension: t`扩展`,
   backup: t`备份`, plot: t`剧本`, chat: t`对话包`, scripts: t`酒馆助手脚本`, personas: t`角色备份`, 'quick-replies': t`快速回复`,
 })
 
@@ -102,6 +103,7 @@ export function notHere({ t, kind, name }) {
     plot: () => t`「${name}」是剧本，没有导入：在角色卡的「⋯」→「剧本」里导入`,
     chat: () => t`「${name}」是对话包里的一部分，没有导入：选整个 .tavernchat 文件`,
     part: () => t`「${name}」是文件包里的一部分，没有导入：选整个 .cicapack 或 .cicamod 文件`,
+    extension: () => t`「${name}」是扩展里的 manifest.json，没有导入：选整个 .cicaext 文件`,
     scripts: () => t`「${name}」是酒馆助手脚本，没有导入：到 设置 → 写作 → 酒馆助手脚本 里导入`,
     personas: () => t`「${name}」是 SillyTavern 的角色备份，没有导入：到 设置 → 写作 → 你的角色 里导入`,
     'quick-replies': () => t`「${name}」是 SillyTavern 的快速回复，没有导入：应用不读这种文件`,

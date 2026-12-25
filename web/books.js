@@ -8,6 +8,7 @@
 // is applied again (the bar the preset window shows too); keyword entries and
 // templated ones are read every turn.
 import { t } from '/i18n.js'
+import { countedApi, watchElsewhere } from '/edit-elsewhere.js'
 import { NOVEL_TYPES, novelDigest, novelFile, novelPick, novelTiers, novelTop, readModelContext, readModelPicker, rememberReadModel } from '/novel-read.js'
 
 // SillyTavern positions; 2–4 all go to the end of the context here (server/worldbook.mjs isLate).
@@ -79,9 +80,11 @@ function noteOf(e) {
 /**
  * @param deps - { …, openTalk(options) (talk-dialog.js: 对话修改 on the book shown) }
  */
-export function initBooks({ api, el, toast, guard, saveFile, getChat, getCards, getScanDepth, isGenerating, onChatChanged, onChanged, openTalk }) {
+export function initBooks({ api, el, toast, guard, saveFile, getChat, getCards, getScanDepth, isGenerating, onChatChanged, onChanged, openTalk, onDeleted }) {
   const $ = id => document.getElementById(id)
   const dialog = $('book-dialog')
+  const saves = countedApi(api)
+  api = saves.api
   const state = {
     card: null, // the card the settings page is for; null from the card list's 世界书
     books: [], // nav: [{ id, name, own, counts }]; a card's own book is card-<card id>, as chats know it
@@ -259,7 +262,8 @@ export function initBooks({ api, el, toast, guard, saveFile, getChat, getCards, 
           talkButton(),
           el('button', { class: 'btn small', type: 'button', text: t`导出`, title: t`存成 SillyTavern 的世界书 JSON：可以在 SillyTavern 里导入，也可以搬到另一台设备`, onclick: guard(exportBook) }),
           el('button', { class: 'btn small', type: 'button', text: t`复制一份`, title: t`复制出一本一样的，改它不影响原来这本；新的一本先不挂到卡上`, onclick: guard(copyBook) }),
-          el('button', { class: 'btn small danger', type: 'button', text: t`删除`, onclick: guard(removeBook) }),
+          // Not asked about, so a double click must not take the one that comes in its place too.
+          el('button', { class: 'btn small danger', type: 'button', text: t`删除`, onclick: guard(event => event.detail < 2 && removeBook()) }),
         ]),
       ]),
       staleInChat(detail.id) ? el('div', { class: 'preset-apply' }, [
@@ -1137,17 +1141,21 @@ export function initBooks({ api, el, toast, guard, saveFile, getChat, getCards, 
 
   async function removeBook() {
     const { id, name } = state.detail
-    const users = usedBy(id)
-    const question = users.length
-      ? t`删除世界书「${name}」？\n\n挂着它的 ${users.length} 张卡会一起摘下：${users.map(c => c.name).join(t`、`)}。进行中的对话里，它的常驻条目要重建前缀后才去掉。`
-      : t`删除世界书「${name}」？`
-    if (!confirm(question)) return
-    const { detached } = await api(`/api/worldbooks/${id}`, { method: 'DELETE' })
+    const { detached, changeId } = await api(`/api/worldbooks/${id}`, { method: 'DELETE' })
     state.mounted.delete(id)
     await onChanged?.({ mounts: [id] })
     await refreshBooks()
     await select(state.books[0]?.id ?? null)
-    toast(detached.length ? t`已删除「${name}」，并从 ${detached.length} 张卡上摘下` : t`已删除「${name}」`)
+    // It can be taken back, so it is not asked about (web/changes.js).
+    onDeleted({
+      text: detached.length ? t`已删除「${name}」，并从 ${detached.length} 张卡上摘下。进行中的对话里，它的常驻条目要重建前缀后才去掉` : t`已删除「${name}」`, changeId,
+      then: async () => {
+        await onChanged?.({ mounts: [id] })
+        if (!dialog.open) return
+        await refreshBooks()
+        await select(id)
+      },
+    })
   }
 
   async function newBook() {
@@ -1174,6 +1182,30 @@ export function initBooks({ api, el, toast, guard, saveFile, getChat, getCards, 
     toast(t`已重建固定前缀，下一轮生效`)
   }
 
+  // ─── The book shown changed by a plugin, a script, an undo (edit-elsewhere.js) ───
+  const seen = book => JSON.stringify([book.name, book.description ?? '', book.scanDepth ?? null, book.entries])
+  const elsewhere = watchElsewhere({
+    el, dialog, settled: saves.settled,
+    read: () => api(urlOf(state.selected)).catch(error => {
+      if (error.status !== 404) throw error
+      return null
+    }),
+    same: fresh => seen(fresh) === seen(state.detail),
+    show(fresh) {
+      state.detail = fresh
+      const nav = navOf(fresh.id)
+      if (nav) nav.counts = countEntries(fresh.entries)
+      renderNav()
+      redraw()
+    },
+    gone: () => select(state.books[0]?.id ?? null),
+  })
+  async function changedElsewhere(ids) {
+    if (!ids.length || !dialog.open) return
+    await refreshBooks()
+    if (state.detail && ids.includes(state.selected)) await elsewhere.changed()
+  }
+
   $('book-new').addEventListener('click', guard(newBook))
   // A page from before this button (the server not restarted, the page cached) has none.
   $('book-novel')?.addEventListener('click', guard(openNovel))
@@ -1198,5 +1230,5 @@ export function initBooks({ api, el, toast, guard, saveFile, getChat, getCards, 
     toast(t`已导入世界书「${last.name}」${last.entries} 条`)
   }))
 
-  return { open: guard(open) }
+  return { open: guard(open), changedElsewhere: guard(changedElsewhere) }
 }

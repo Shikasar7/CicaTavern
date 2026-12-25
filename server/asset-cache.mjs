@@ -1,12 +1,14 @@
 import https from 'node:https'
-import { receive, transferFiles, transferOptions } from '../web/shared/asset-transfer.js'
+import { pipeline } from 'node:stream'
+import { createGunzip } from 'node:zlib'
+import { receive, transferFiles, transferOptions, transferPlan } from '../web/shared/asset-transfer.js'
 import { isUtf8 } from 'node:buffer'
 import { localMedia, localPath } from './asset-migration.mjs'
 import path from 'node:path'
 import { randomUUID, createHash } from 'node:crypto'
 import { mkdir, stat, readFile, writeFile, rename, rm, readdir } from 'node:fs/promises'
 import { formats, assetPack, limits } from './asset-manifest.mjs'
-import { relayTarget } from './relay.mjs'
+import { publicLookup, relayTarget } from './relay.mjs'
 import { httpError, writeJson } from './store.mjs'
 import { msg } from './i18n.mjs'
 
@@ -14,16 +16,26 @@ const hash = bytes => createHash('sha256').update(bytes).digest('hex')
 const filename = f => f.sha256 + '.' + f.format
 const bad = () => httpError(422, msg`素材内容与清单不符，已停止下载。请联系作者检查文件。`)
 
+/**
+ * The checked public addresses of a media host. Behind a proxy's fake-IP DNS (Clash / Mihomo TUN) the name is looked up
+ * again over HTTPS: the download still goes only to a public address, and the player is not asked about it.
+ */
+export const checkedTarget = (url, { target = relayTarget, lookup = publicLookup } = {}) => target(url).catch(async error => {
+  if (!error?.unverified) throw error
+  const addresses = await lookup(new URL(url).hostname).catch(() => { throw error })
+  return { url: new URL(url), addresses, local: false }
+})
+
 async function download(file, session) {
   const timeout = AbortSignal.timeout(file.format ? 300000 : 30000)
   const signal = session?.signal ? AbortSignal.any([session.signal, timeout]) : timeout
   const origin = new URL(file.url).origin
-  if (session && !session.targets.has(origin)) session.targets.set(origin, relayTarget(file.url))
-  const { addresses } = await (session?.targets.get(origin) ?? relayTarget(file.url))
+  if (session?.targets && !session.targets.has(origin)) session.targets.set(origin, checkedTarget(file.url))
+  const { addresses } = await (session?.targets?.get(origin) ?? checkedTarget(file.url))
   const url = new URL(file.url)
   // Direct TLS to a checked public address. No redirects, cookies, proxy or user headers.
   const response = await new Promise((resolve, reject) => {
-    https.get(url, { signal, headers: session?.prefix?.length ? { Range: 'bytes=' + session.prefix.length + '-' } : {},
+    https.get(url, { signal, headers: !file.format ? { 'Accept-Encoding': 'gzip' } : session?.prefix?.length ? { Range: 'bytes=' + session.prefix.length + '-' } : {},
       agent: session?.agent ?? false, family: addresses[0].family, lookup: (_host, opts, done) => {
       const first = addresses[0]
       if (opts.all) done(null, [first])
@@ -40,12 +52,16 @@ async function download(file, session) {
     response.destroy()
     throw httpError(502, msg`素材下载失败，请检查网络后重试。`)
   }
+  // The manifest: hashes three times over, a quarter of the size when packed. The limit is on what it unpacks to.
+  const body = response.headers['content-encoding'] === 'gzip' ? pipeline(response, createGunzip(), () => {}) : response
   const parts = []
   let length = 0
-  for await (const part of response) {
+  session?.step?.({ phase: 'reading', received: 0 })
+  for await (const part of body) {
     length += part.length
     if (length > file.size) throw bad()
     parts.push(part)
+    session?.step?.({ phase: 'reading', received: length })
   }
   return Buffer.concat(parts)
 }
@@ -67,6 +83,8 @@ function matches(bytes, file) {
 
 export function createAssetCache(root, get = download) {
   const active = new Map()
+  // How far a check of the author's manifest is, per card: the page asks for it while it waits.
+  const checks = new Map()
   function folder(id) {
     if (!/^[\w-]+$/.test(id)) throw bad()
     return path.join(root, 'asset-cache', id)
@@ -162,10 +180,18 @@ export function createAssetCache(root, get = download) {
   }
   const revisionOf = (source, pack) => hash(JSON.stringify([source.manifestUrl, pack]))
   async function status(card, checkUrl, video = false) {
+    if (!checkUrl) return look(card, checkUrl, video)
+    const step = at => checks.set(card.id, at)
+    step({ phase: 'connecting' })
+    try { return await look(card, checkUrl, video, step) }
+    finally { checks.delete(card.id) }
+  }
+  async function look(card, checkUrl, video, step = () => {}) {
     const source = manifest(card)
     if (source.manifestUrl && !checkUrl) return { manifestUrl: source.manifestUrl }
     if (checkUrl && source.manifestUrl !== checkUrl) throw httpError(409, msg`素材清单已改变，请重新确认。`)
-    const pack = await resolve(source, video)
+    const pack = await resolve(source, video, { step })
+    step({ phase: 'local' })
     const revision = revisionOf(source, pack)
     const prior = source.manifestUrl ? await installed(card) : null
     const previous = migrations.get(prior)
@@ -180,7 +206,9 @@ export function createAssetCache(root, get = download) {
       known.add(filename(f))
       if (!migration?.sources[f.sha256] && !await cached(folder(card.id), f)) missing.push(f)
     }
-    return { version: pack.version, revision, changed, reused, count: pack.files.length, missing: missing.length,
+    return { version: pack.version, revision, changed, reused, count: known.size, missing: missing.length,
+      // What is really fetched: many small files travel as one (transfer.bundles).
+      requests: transferPlan(missing, pack.transfer).length,
       hosts: [...new Set([...pack.files.map(f => new URL(f.url).host), ...(pack.transfer?.mirrors ?? []).map(m => new URL(m).host)])], bytes: missing.reduce((n, f) => n + f.size, 0) }
   }
   async function update(card, revision, video = false, { signal, onProgress = () => {} } = {}) {
@@ -292,5 +320,11 @@ export function createAssetCache(root, get = download) {
     if ((await stat(file).catch(() => null))?.size !== f.size) return null
     return { file, size: f.size, type: formats.get(f.format) }
   }
-  return { status, update, index, read, installed, nativeFile, migration: pack => migrations.get(pack), progress: id => active.get(id) ?? {} }
+  /** The folder of a card going to the bin (changes.mjs), which goes with it; not while it is being filled. */
+  function letGo(id) {
+    if (active.has(id)) throw httpError(409, msg`正在下载素材，请稍后再试。`)
+    snapshots.delete(path.join(folder(id), 'installed.json'))
+    return folder(id)
+  }
+  return { letGo, status, update, index, read, installed, nativeFile, migration: pack => migrations.get(pack), progress: id => checks.get(id) ?? active.get(id) ?? {} }
 }

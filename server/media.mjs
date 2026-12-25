@@ -22,7 +22,7 @@ import { inflateRawSync } from 'node:zlib'
 import path from 'node:path'
 import { DIRECT_HOSTS, complete, fetchBytes, geminiSafety, googleRequest, isProviderRef, postJson, providerError, providerRequest, refLabel, resolveRef, unreadReply, withCode } from './providers.mjs'
 import { placeDraftRequest, parsePlaceDraft, placesInBooks } from './places.mjs'
-import { chatMaterial, cleanFrame, cleanLora, cleanRoster, cleanStrength, countTags, draftMaterial, mergeDrafts, rosterBatches, flattenFrame, frameFormat, isFramePrompt, isRosterId, leadOf, naiCharacters, parseFrame, parseRosterChat, parseRosterDraft, parseWardrobeDraft, rosterBrief, rosterChatRequest, rosterDraftRequest, withSomeone, wardrobeDraftRequest } from './roster.mjs'
+import { chatMaterial, cleanFrame, cleanLora, cleanRoster, cleanStrength, countTags, draftMaterial, mergeDrafts, rosterBatches, flattenFrame, frameFormat, isFramePrompt, isRosterId, keptBeside, leadOf, lookWordsRequest, naiCharacters, parseFrame, parseLookWords, parseRosterChat, parseRosterDraft, parseWardrobeDraft, rosterBrief, rosterChatRequest, rosterDraftRequest, withSomeone, wardrobeDraftRequest } from './roster.mjs'
 import { httpError, newId } from './store.mjs'
 import { imageKind } from './appearance.mjs'
 import { blockRequest } from './blockwords.mjs'
@@ -32,7 +32,8 @@ import { KEYED, cleanVoiceKey, cleanVoiceList, createVoices } from './voice/inde
 import { DEFAULT_LISTEN, cleanListen, createListen, readAudio } from './voice/listen.mjs'
 import { msg } from './i18n.mjs'
 import { HISTORY_DEFAULT, cleanKeep, madeAt } from './draw-history.mjs'
-import { EXPRESSION_LOOK, expressionRequest, parseExpressionLabels } from '../web/shared/stage.js'
+import { EXPRESSION_LOOK, MOOD_ID, expressionRequest, parseExpressionLabels } from '../web/shared/stage.js'
+import { MOODS_MAX, MOOD_TAGS_MAX, cleanMoodName } from '../web/shared/closet.js'
 import { GEMINI_IMAGE_MODELS, IMAGE_PRESET_KEYS, IMAGE_URL_PROVIDER, MAX_ANCHOR, drawsWithWorkflow, imagePresetOf, liveGeminiImageModel } from '../web/shared/draw.js'
 import { dress, keepClothes, pathToNode, takeClothes, wearOn } from './wear.mjs'
 import { DECOR_SLOTS } from '../web/shared/status.js'
@@ -1443,6 +1444,8 @@ const SPRITE_SCENE = 'solo, upper body, cowboy shot, looking at viewer, standing
 // on the white, and a workflow at CFG 1 has no negative prompt to stop them.
 // The framing first: read in order, it went unheeded at the end (whole figures, small on the stage).
 const SPRITE_SCENE_NATURAL = `A half-body character sprite framed from the mid-thighs up, the legs cut off by the bottom edge and the feet out of frame, ${SPRITE_SCENE.replace(', standing', '')}, isolated on a flat, clean, pure white background with nothing else on it`
+// A 动作 of the player's own (plans/85) says itself how they hold themselves and where they look: the rest of the framing.
+const POSED = scene => scene.replace(', looking at viewer', '').replace(', standing', '')
 // One of the cast drawn whole (a 形态: a creature, a beast's stage): nothing cut off by the edges.
 const WHOLE_SCENE = 'solo, full body, simple background, white background, full color'
 const WHOLE_SCENE_NATURAL = `The whole figure in frame from head to feet or tail, nothing cut off by the edges, ${WHOLE_SCENE}, isolated on a flat, clean, pure white background with nothing else on it`
@@ -1640,8 +1643,12 @@ const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
  * @param features - the edition's capabilities (edition.mjs); without the
  *   xiaoya bridge assumed, no voice service is configured by default.
  * @param ownBackends - this install's own image backends, beside IMAGE_BACKENDS:
- *   { id, status() → { id, name, ready, need, hint, models: [{ id, label }], model },
- *   draw({ prompt, shape, references: [Buffer], model, signal }) → { buffer, label, note } }.
+ *   { id, status({ model: the one saved }) → { id, name, ready, need, hint, models: [{ id, label }], model, fields, guide },
+ *   draw({ prompt, negative, shape, size, references: [Buffer], model, signal }) → { buffer, label, note },
+ *   save(name, value) }. `pictures: false`: it cannot draw from one, and gets no references. `literal`: it takes the
+ *   words as written, as SD WebUI does, so the card's 画风 goes in first and `negative` has all there is to keep out.
+ *   `fields` ([{ name, label, hint, value, secret, number }]): settings of its own, which it keeps itself (save), apart
+ *   from the media settings: what is this device's alone, or a key.
  * @param history - createDrawHistory() (抽图历史): a reference picture drawn or
  *   uploaded again keeps the one before, and an avatar drawn is kept until taken.
  */
@@ -1675,10 +1682,13 @@ export function createMedia(store, { proxy = null, askInContext = null, novelai 
   async function ownBackendViews() {
     const media = await settings()
     return Promise.all(ownBackends.map(async own => {
-      const view = await own.status()
+      const view = await own.status({ model: media.localModels?.[own.id] ?? '' })
       return { ...view, model: media.localModels?.[own.id] || view.model }
     }))
   }
+
+  /** One setting of an own backend's (its status fields), kept by it. */
+  const saveOwn = (id, name, value) => ownBackends.find(own => own.id === id)?.save?.(name, value)
 
   const voices = createVoices({ root: store.dirs.root, settings, providers: () => store.getProviders(), proxy: proxyNow, features, urls: voiceUrls })
   const listen = createListen({ providers: () => store.getProviders(), proxy: proxyNow })
@@ -2702,7 +2712,10 @@ export function createMedia(store, { proxy = null, askInContext = null, novelai 
   /** Save the form; pictures of members no longer on the roster go too. */
   async function saveCardMedia(cardId, body) {
     const card = await store.getCard(cardId)
-    card.media = cleanCardMedia(body, card.media)
+    // What the 换装间 keeps on someone, which a form that sends its list back says nothing of, stays (roster.mjs keptBeside).
+    const before = new Map((card.media?.roster ?? []).filter(entry => entry?.id).map(entry => [entry.id, entry]))
+    const sent = Array.isArray(body?.roster) ? { ...body, roster: body.roster.map(entry => keptBeside(entry, before.get(entry?.id))) } : body
+    card.media = cleanCardMedia(sent, card.media)
     await store.saveCard(card)
     const keep = new Set(card.media.roster.map(entry => `${entry.id}.png`))
     let files = []
@@ -2715,9 +2728,9 @@ export function createMedia(store, { proxy = null, askInContext = null, novelai 
     // Their old pictures, 立绘 and expressions too.
     const ids = new Set(card.media.roster.map(entry => entry.id))
     await history?.drop(cardId, slot => {
-      const [, member, outfit] = /^(?:roster|sprite|face|outfit):([\w-]+)(?::([\w-]+))?/.exec(slot) ?? []
+      const [, kind, member, outfit] = /^(roster|sprite|face|outfit|dressed):([\w-]+)(?::([\w-]+))?/.exec(slot) ?? []
       if (!member) return false
-      return !ids.has(member) || (slot.startsWith('outfit:') && !card.media.roster.find(entry => entry.id === member)?.wardrobe?.some(item => item.id === outfit))
+      return !ids.has(member) || ((kind === 'outfit' || kind === 'dressed') && !card.media.roster.find(entry => entry.id === member)?.wardrobe?.some(item => item.id === outfit))
     })
     return cardMediaView(cardId)
   }
@@ -2793,6 +2806,35 @@ export function createMedia(store, { proxy = null, askInContext = null, novelai 
       throw httpError(502, providerError(provider, error))
     }
     return { found: parseWardrobeDraft(result.text, roster), model: `${provider.name} · ${modelId}` }
+  }
+
+  /**
+   * 换装间 (plans/85): an outfit, a 表情 or a 动作 in the player's own words written as English tags by the helper model;
+   * not saved. With nothing but a name, from the name.
+   * @param look - { entry (whose: a cast member's id), kind: 'outfit' | 'face' | 'pose', name, text }.
+   * @param options.unset - what to say when there is no helper model to ask (a picture is being drawn: scenes.mjs).
+   * → { tags, model }
+   */
+  async function lookWords(cardId, { entry: entryId = '', kind, name = '', text = '', tags: now = '' } = {}, signal, { unset = '' } = {}) {
+    if (!['outfit', 'face', 'pose'].includes(kind)) throw httpError(400, msg`没有这种图`)
+    const look = { kind, name: String(name ?? '').replace(/\s+/g, ' ').trim().slice(0, 40), text: String(text ?? '').trim().slice(0, 1000), tags: String(now ?? '').replace(/\s+/g, ' ').trim().slice(0, MOOD_TAGS_MAX) }
+    if (!look.name && !look.text) throw httpError(400, msg`先写上名字，或者写几句想画成什么样`)
+    const { roster } = cleanCardMedia((await store.getCard(cardId)).media)
+    const entry = roster.find(item => item.id === entryId)
+    if (entryId && !entry) throw httpError(404, msg`名单里没有这个角色`)
+    const { provider, modelId } = await helperTarget({ model: '' }, await settings()).catch(error => {
+      throw unset && error.status === 400 ? httpError(400, unset) : error
+    })
+    let result
+    try {
+      result = await complete(provider, modelId, withToolNote({ ...lookWordsRequest(look, entry), signal }, await helperNote()), { proxy: proxyNow() })
+    } catch (error) {
+      if (error.status) throw error
+      throw httpError(502, providerError(provider, error))
+    }
+    const tags = parseLookWords(result.text, MOOD_TAGS_MAX)
+    if (!tags) throw httpError(502, unreadReply(provider, result) ?? msg`${provider.name} · ${modelId} 没有写出英文 tag${result.stopReason ? msg`（${result.stopReason}）` : ''}，可以再试一次，或者自己写`)
+    return { tags, model: `${provider.name} · ${modelId}` }
   }
 
   /**
@@ -2926,8 +2968,9 @@ export function createMedia(store, { proxy = null, askInContext = null, novelai 
     const flat = media.exactPrompt ? text : cast ? flattenFrame(cast, media.promptStyle) : frame ? frame.scene : text
     const own = ownBackends.find(item => item.id === media.imageBackend)
     if (own) {
-      const pictures = scenery || references === 'none' ? [] : await castPictures(cardId, cast, { avatar: references === 'all' })
-      const { buffer, label, note = '' } = await own.draw({ prompt: flat, shape: media.imageShape, references: pictures, model: media.localModels?.[own.id] ?? '', signal })
+      const pictures = own.pictures === false || scenery || references === 'none' ? [] : await castPictures(cardId, cast, { avatar: references === 'all' })
+      const words = own.literal ? await literalWords(flat, cardId, { scenery, negative }) : { prompt: flat, negative }
+      const { buffer, label, note = '' } = await own.draw({ ...words, shape: media.imageShape, size: imageSize('comfy', media.imageShape, media), references: pictures, model: media.localModels?.[own.id] ?? '', signal })
       return { buffer, note, backend: label }
     }
     if (media.imageBackend === 'comfy') {
@@ -2945,6 +2988,15 @@ export function createMedia(store, { proxy = null, askInContext = null, novelai 
     if (media.imageBackend === 'sdwebui') return { buffer: await sdwebuiImage(media, flat, cardId, signal, cast, { scenery }), note: '', backend: 'SD WebUI' }
     const { buffer, note } = await openaiImage(media, flat, cardId, signal, cast)
     return { buffer, note, backend: media.imageReference && !note ? media.imageEditModel || media.imageModel : media.imageModel }
+  }
+
+  /** For an own backend that takes the words as written: the card's 画风 first, and all there is to keep out. */
+  async function literalWords(prompt, cardId, { scenery, negative }) {
+    const cardMedia = cardId ? await looksOf(cleanCardMedia((await store.getCard(cardId)).media)) : DEFAULT_CARD_MEDIA
+    return {
+      prompt: styleFirst(prompt, scenery ? sceneryStyle(cardMedia.style) : cardMedia.style),
+      negative: [cardMedia.styleNegative, scenery ? SCENERY_NEGATIVE : '', negative].filter(Boolean).join(', '),
+    }
   }
 
   /**
@@ -3089,9 +3141,14 @@ export function createMedia(store, { proxy = null, askInContext = null, novelai 
    * member's reference picture, goes along as the picture to keep, and only the
    * face is to change. SD WebUI and a ComfyUI workflow without a reference
    * picture draw it anew from the looks. → { buffer, backend, note }
+   * @param expression - one of the app's, or a mood of the player's own ({ name, kind, tags }, plans/85): a 'face' is
+   *   drawn as the app's are, a 'pose' changes the pose along with the face.
+   * @param outfit - in this outfit of the 衣柜 ({ name, tags }) instead of the usual one; `base` is that outfit's picture.
    */
-  async function drawExpression(cardId, entryId, expression, base, signal, choice = {}) {
-    const look = EXPRESSION_LOOK[expression]
+  async function drawExpression(cardId, entryId, expression, base, signal, choice = {}, outfit = null) {
+    const mood = expression && typeof expression === 'object' ? expression : null
+    const pose = mood?.kind === 'pose'
+    const look = mood ? { tags: mood.tags, words: mood.tags } : EXPRESSION_LOOK[expression]
     if (!look) throw httpError(404, msg`没有这种表情`)
     const { roster, style } = await looksOf(cleanCardMedia((await store.getCard(cardId)).media))
     const entry = roster.find(item => item.id === entryId)
@@ -3103,18 +3160,25 @@ export function createMedia(store, { proxy = null, askInContext = null, novelai 
     // Drawn anew (no editing from the 立绘): as the 立绘 was, its outfit and framing, the face changed.
     // Asked to edit a picture it never got, Krea 2 drew close-ups in outfits of its own.
     const fresh = !(await drawsFromPicture(media))
+    const framing = pose ? (entry.whole ? WHOLE_SCENE : POSED(SPRITE_SCENE)) : SPRITE_SCENE
+    const framingNatural = pose ? (entry.whole ? WHOLE_SCENE_NATURAL : POSED(SPRITE_SCENE_NATURAL)) : SPRITE_SCENE_NATURAL
     const edit = tags
-      ? `${SPRITE_SCENE}, same character, same outfit, same pose`
+      ? `${framing}, same character, same outfit${pose ? '' : ', same pose'}`
       : fresh
-        ? SPRITE_SCENE_NATURAL
-        : `Edit the reference picture of ${entry.name}: keep the same character, face, hair, outfit, pose, framing, art style and the plain white background; change only the facial expression, to ${look.words}`
+        ? framingNatural
+        : pose
+          ? `Edit the reference picture of ${entry.name}: keep the same character, face, hair, outfit, framing, art style and the plain white background; change the pose and the facial expression, to: ${look.words}`
+          : `Edit the reference picture of ${entry.name}: keep the same character, face, hair, outfit, pose, framing, art style and the plain white background; change only the facial expression, to ${look.words}`
     const scene = [style, edit].filter(Boolean).join(', ')
     const lead = { ...entry, picture }
-    const action = tags ? [spriteOutfit(entry.outfit), look.tags].filter(Boolean).join(', ') : fresh ? [spriteOutfit(entry.outfit), `with ${look.words}`].filter(Boolean).join(', ') : `with ${look.words}`
+    const clothes = spriteOutfit(outfit ? outfit.tags : entry.outfit)
+    const shown = pose ? look.words : `with ${look.words}`
+    // An edit is told the clothes only where they are not the ones the cast list says: the picture has them already.
+    const action = tags ? [clothes, look.tags].filter(Boolean).join(', ') : fresh ? [clothes, shown].filter(Boolean).join(', ') : [outfit && clothes ? `wearing ${clothes}` : '', shown].filter(Boolean).join(', ')
     const cast = { scene, characters: [{ entry: lead, action, position: '' }], solo: lead, lead }
     const plain = { ...media, comfyPurpose: 'sprite', imageShape: 'portrait', imageReference: true, geminiReference: true, naiReference: true, naiNegative: [media.naiNegative, SPRITE_NEGATIVE].filter(Boolean).join(', '), sdNegative: [media.sdNegative, SPRITE_NEGATIVE].filter(Boolean).join(', ') }
     const result = await render(plain, cardId, cast, cast, '', signal, { references: 'cast', negative: SPRITE_NEGATIVE })
-    const note = fresh ? msg`这种画图方式不能照着立绘改，表情是按长相重新画的，可能和立绘不太一样。` : ''
+    const note = !fresh ? '' : pose ? msg`这种画图方式不能照着立绘改，动作是按长相重新画的，可能和立绘不太一样。` : msg`这种画图方式不能照着立绘改，表情是按长相重新画的，可能和立绘不太一样。`
     return { ...result, note: [result.note, note].filter(Boolean).join(' ') }
   }
 
@@ -3153,12 +3217,23 @@ export function createMedia(store, { proxy = null, askInContext = null, novelai 
 
   /**
    * Whether the 画图方式 set up can draw from a picture (a 表情 edited from the 立绘):
-   * not SD WebUI, nor a ComfyUI workflow without a %reference% (the simple mode has none).
+   * not SD WebUI, nor an own backend that takes none, nor a ComfyUI workflow without a %reference% (the simple mode has none).
    */
   async function drawsFromPicture(media) {
-    if (media.imageBackend === 'sdwebui') return false
+    if (media.imageBackend === 'sdwebui' || ownBackends.find(own => own.id === media.imageBackend)?.pictures === false) return false
     if (media.imageBackend !== 'comfy') return true
     return Boolean(describeWorkflow(await drawingWorkflow({ ...media, comfyPurpose: 'sprite' }).catch(() => null))?.placeholders.includes('reference'))
+  }
+
+  /**
+   * Whether a picture to draw from is really sent, so that it shows what the words leave out: drawsFromPicture less the
+   * models that get none (openaiImage, naiImage): an images API's with no edits, a NovelAI one picked for this drawing
+   * that takes no reference.
+   */
+  async function sendsPicture(media) {
+    if (media.imageBackend === 'novelai' && media.naiModelPicked && !/^nai-diffusion-4-5-/.test(media.naiModel)) return false
+    if (media.imageBackend === 'openai' && !editsImages(media.imageEditModel || media.imageModel)) return false
+    return drawsFromPicture(media)
   }
 
   /**
@@ -3221,22 +3296,30 @@ export function createMedia(store, { proxy = null, askInContext = null, novelai 
 
   /**
    * 用辅助模型判断表情: the helper labels each spoken line of a reply with its
-   * speaker's expression. `lines`: { speaker, text } or null per step.
-   * → { labels: expression or null per step }
+   * speaker's expression. `lines`: { speaker, text } or null per step;
+   * `moods`: { speaker: [{ id, name }] }, those of their own (plans/85) they have a picture for.
+   * → { labels: expression, a mood's id or null per step }
    */
-  async function labelExpressions(lines, signal) {
+  async function labelExpressions(lines, signal, moods = null) {
     const list = (Array.isArray(lines) ? lines : []).slice(0, 400).map(line => (line && typeof line.text === 'string' && typeof line.speaker === 'string' ? { speaker: line.speaker, text: line.text } : null))
     if (!list.some(Boolean)) return { labels: list.map(() => null) }
+    const speakers = new Set(list.filter(Boolean).map(line => line.speaker))
+    const own = {}
+    for (const [speaker, given] of Object.entries(moods && typeof moods === 'object' ? moods : {})) {
+      if (!speakers.has(speaker) || !Array.isArray(given)) continue
+      const named = given.map(mood => ({ id: String(mood?.id ?? ''), name: cleanMoodName(mood?.name) })).filter(mood => MOOD_ID.test(mood.id) && mood.name).slice(0, MOODS_MAX)
+      if (named.length) own[speaker] = named
+    }
     const media = await settings()
     const { provider, modelId } = await helperTarget({ model: '' }, media)
     let result
     try {
-      result = await complete(provider, modelId, withToolNote({ ...expressionRequest(list), signal }, await helperNote()), { proxy: proxyNow() })
+      result = await complete(provider, modelId, withToolNote({ ...expressionRequest(list, own), signal }, await helperNote()), { proxy: proxyNow() })
     } catch (error) {
       if (error.status) throw error
       throw httpError(502, providerError(provider, error))
     }
-    return { labels: parseExpressionLabels(result.text, list.length) }
+    return { labels: parseExpressionLabels(result.text, list.length, own) }
   }
 
   /**
@@ -3473,5 +3556,5 @@ export function createMedia(store, { proxy = null, askInContext = null, novelai 
     return listen.transcribe({ media, audio: readAudio(audio, type), names: Array.isArray(names) ? names : [] }, signal)
   }
 
-  return { drawOutfit, draftWardrobe, cardMediaOf: card => cleanCardMedia(card?.media), drawDecor, drawOptionPicture, drawFoe, drawSkill, defaults, settings, cleanSettings, ownBackends: ownBackendViews, naiStatus, setNaiToken, setNaiUrl, naiCheck, imageKeyStatus, setImageKey, urlProvider, cardMediaView, saveCardMedia, inheritCardMedia, draftRoster, draftRosterFromChat, draftPlaces, drawPortrait, drawCardArt, drawAvatar, drawScenery, drawBackdrop, drawSprite, drawExpression, drawSticker, drawsFromPicture, editsPicture, editEyes, settingsFor, labelExpressions, readRosterRef, saveRosterRef, removeRosterRef, writeImagePrompt, generateImage, putImage, readImage, removeImage, removeChatMedia, copyChatMedia, loras, voices: voices.list, personaList: voices.personaList, ttsKeyStatus: voices.ttsKeyStatus, setTtsKey: voices.setTtsKey, voiceKeys: voices.keyStatus, setVoiceKey: voices.setKey, speak, previewVoice, accountVoices, speechModels, transcribe, loadWorkflow, saveWorkflow, describeWorkflow, purposeWorkflows, comfyModels, tagWorkflow, useWorkflowTag, stampPresets, pruneWorkflows }
+  return { drawOutfit, draftWardrobe, lookWords, sendsPicture, cardMediaOf: card => cleanCardMedia(card?.media), drawDecor, drawOptionPicture, drawFoe, drawSkill, defaults, settings, cleanSettings, ownBackends: ownBackendViews, saveOwn, naiStatus, setNaiToken, setNaiUrl, naiCheck, imageKeyStatus, setImageKey, urlProvider, cardMediaView, saveCardMedia, inheritCardMedia, draftRoster, draftRosterFromChat, draftPlaces, drawPortrait, drawCardArt, drawAvatar, drawScenery, drawBackdrop, drawSprite, drawExpression, drawSticker, drawsFromPicture, editsPicture, editEyes, settingsFor, labelExpressions, readRosterRef, saveRosterRef, removeRosterRef, writeImagePrompt, generateImage, putImage, readImage, removeImage, removeChatMedia, copyChatMedia, loras, voices: voices.list, personaList: voices.personaList, ttsKeyStatus: voices.ttsKeyStatus, setTtsKey: voices.setTtsKey, voiceKeys: voices.keyStatus, setVoiceKey: voices.setKey, speak, previewVoice, accountVoices, speechModels, transcribe, loadWorkflow, saveWorkflow, describeWorkflow, purposeWorkflows, comfyModels, tagWorkflow, useWorkflowTag, stampPresets, pruneWorkflows }
 }

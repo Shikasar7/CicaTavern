@@ -5,6 +5,10 @@
 
 /** The expressions a 立绘 can have; neutral is the 立绘 itself. */
 export const EXPRESSIONS = ['neutral', 'smile', 'happy', 'shy', 'angry', 'sad', 'surprised', 'thinking']
+/** The id of a 表情 or 动作 a player added (web/shared/closet.js): where one of EXPRESSIONS goes, one of these may too. */
+export const MOOD_ID = /^x[a-z]{9}$/
+/** Whether a step or a label says a face: one of EXPRESSIONS, or the id of someone's own. */
+const isFace = value => typeof value === 'string' && (EXPRESSIONS.includes(value) || MOOD_ID.test(value))
 
 /**
  * How each expression is drawn (server/media.mjs drawExpression): tags for
@@ -103,13 +107,15 @@ export const EFFECT_WORDS = {
  * asks it while its 立绘舞台 is on, without effects and with the cast's names. One text for both.
  * @param effects - also offer 【效果|震屏】 and the like.
  * @param names - the names the marks should use (at most NAMED_MOST); none, no list.
+ * @param moods - 自己加的表情和动作 (ownMoodsText): { 名字: [words] }; none, no word of them.
  */
-export function dialogueFormatText({ effects = true, names = [] } = {}) {
+export function dialogueFormatText({ effects = true, names = [], moods = {} } = {}) {
   const faces = Object.values(FACE_WORDS).join('、') // i18n-ignore: words for the model
   const listed = names.filter(Boolean).slice(0, NAMED_MOST)
   return [
     '<对白格式>', // i18n-ignore: words for the model
     `本轮的对白按视觉小说格式写：每句台词单独起一行，开头标上说话人和表情，写成【名字|表情】「台词」，例如【名字|微笑】「……」。表情从 ${faces} 中选一个。动作、神态和叙述照常写在台词前后的行里，不放进标记。`, // i18n-ignore: words for the model
+    ownMoodsText(moods),
     listed.length ? `名字照这份名单写：${listed.join('、')}；名单外的人物用故事里的称呼。` : '', // i18n-ignore: words for the model
     effects ? `需要画面效果时，在那一句前面单独一行写【效果|震屏】，可选 ${Object.values(EFFECT_WORDS).map(words => words[0]).join('、')}；只在冲击、雷电、受惊、害怕这类时候用，不要每段都加。其余格式要求不变。` : '其余格式要求不变。', // i18n-ignore: words for the model
     '</对白格式>', // i18n-ignore: words for the model
@@ -117,6 +123,21 @@ export function dialogueFormatText({ effects = true, names = [] } = {}) {
 }
 // The most names the format lists (a large cast: the rest go by what the story calls them).
 const NAMED_MOST = 24
+
+/**
+ * 自己加的表情和动作 (plans/85): who may use which words of their own where the mark's expression goes, for this format
+ * and the group chat's (server/prompt.mjs groupFormat); '' when nobody has any. Copied word for word: only the very
+ * name finds the picture (closet.js moodNamed). A 动作 is said to go there too, as the format keeps the others out.
+ * @param moods - { 名字: [words] }, the names as the marks write them (server/engine.mjs moodsTold).
+ */
+export function ownMoodsText(moods) {
+  const own = Object.entries(moods ?? {}).filter(([name, words]) => name && words?.length).slice(0, NAMED_MOST)
+  if (!own.length) return ''
+  const list = own.map(([name, words]) => `${name}：${words.join('、')}`).join('；') // i18n-ignore: words for the model
+  return `除了上面的表情，下面的人物还可以用自己的，别人不能用：${list}。这些词照抄，每句只写一个，是动作的也写在表情的位置，例如【${own[0][0]}|${own[0][1][0]}】「……」。` // i18n-ignore: words for the model
+}
+/** ownMoodsText's line in a message sent before (server/engine.mjs historyFor): what they could use then, in the clothes of then. */
+export const OWN_MOODS_LINE = /\n除了上面的表情，下面的人物还可以用自己的，别人不能用：[^\n]*/g // i18n-ignore: words for the model
 export const EFFECT_KINDS = ['效果', '演出', '特效', 'effect', 'fx'] // i18n-ignore: words the model writes
 // 【CG|组名】: one of the card's CG groups (server/card-cgs.mjs), shown full screen from the line after it.
 export const CG_KINDS = ['cg', '插图', '事件图'] // i18n-ignore: words the model writes
@@ -164,17 +185,20 @@ const QUIET = 12
  * longest makes room), keeps the expression their lines last showed, and steps
  * off when the narration has them leave, after a long silence, or when the
  * place changes.
- * @param steps - the reply's steps (web/vn.js stepsOf): { type, kind, speaker, plain, where }.
+ * @param steps - the reply's steps (web/vn.js stepsOf): { type, kind, speaker, plain, where, expression }.
  * @param options.names - speakerNames(): name, keys (aliases), player.
  * @param options.max - how many may stand at once.
  * @param options.isActor - (name) → whether this one can stand there (not the player, has a picture).
  * @param options.labels - an expression per step from the helper model (用辅助模型判断表情), used before the narration's.
  * @param options.auto - false: nobody steps on by speaking; only `fixed` stand there.
+ * @param options.shows - (name, mood id) → whether there is a picture for a 表情 or 动作 of their own, in what they wear: a
+ *   mark of one there is none for gives way to what the helper's label or the narration says.
  * @param options.fixed - 常驻: names that stand there from the first line and stay, whatever happens; who is left
  *   over when there are more than `max` steps on when they speak, in another one's place.
  * @returns {{ members: { name: string, expression: string }[], speaker: string|null, effects: object }}
+ *   `expression`: one of EXPRESSIONS, or the id of a 表情 or 动作 of their own (closet.js), kept till their lines show another.
  */
-export function stageAt(steps, index, { names = [], max = 3, isActor = () => true, labels = null, auto = true, fixed = [] } = {}) {
+export function stageAt(steps, index, { names = [], max = 3, isActor = () => true, labels = null, auto = true, fixed = [], shows = () => true } = {}) {
   const held = fixed.filter(isActor)
   const stays = name => held.includes(name)
   let members = held.slice(0, max).map(name => ({ name, expression: 'neutral', last: -1 }))
@@ -211,7 +235,9 @@ export function stageAt(steps, index, { names = [], max = 3, isActor = () => tru
     member.last = i
     // The line's own mark (【名字|微笑】) first, then the helper's label, then the narration.
     const labelled = labels?.[i]
-    const expression = EXPRESSIONS.includes(step.expression) ? step.expression : EXPRESSIONS.includes(labelled) ? labelled : guessExpression(plain)
+    const usable = face => isFace(face) && (!MOOD_ID.test(face) || shows(step.speaker, face))
+    // (With none of them, one there is no picture for is still not the face before it: they stand as in the plain 立绘.)
+    const expression = usable(step.expression) ? step.expression : usable(labelled) ? labelled : guessExpression(plain) ?? (isFace(step.expression) ? step.expression : null)
     if (expression) member.expression = expression
   }
   const step = steps?.[last]
@@ -255,8 +281,13 @@ export function heroOf(steps, index, { names = [], foes = [], pictured = () => t
 /**
  * The helper's request: the reply's spoken lines, numbered by step, each to be
  * given the speaker's expression. `lines` has a { speaker, text } or null per step.
+ * @param moods - 自己加的表情和动作 of the speakers: { speaker: [{ id, name }] }, offered by id with the name beside it,
+ *   those of the ones who speak here only.
  */
-export function expressionRequest(lines) {
+export function expressionRequest(lines, moods = null) {
+  const own = Object.entries(moodLists(moods))
+    .filter(([speaker]) => lines.some(line => line?.speaker === speaker))
+    .map(([speaker, list]) => `${speaker.slice(0, 20)}: ${list.map(mood => `${mood.id} (${String(mood.name ?? '').replace(/\s+/g, ' ').slice(0, 24)})`).join(', ')}`)
   const numbered = lines
     .map((line, i) => (line ? `${i}. ${String(line.speaker).slice(0, 20)}: ${String(line.text).replace(/\s+/g, ' ').slice(0, 240)}` : null))
     .filter(Boolean)
@@ -269,6 +300,7 @@ export function expressionRequest(lines) {
         numbered.join('\n'),
         '',
         `For each numbered line, the speaker's facial expression while saying it, one of: ${EXPRESSIONS.join(', ')}.`,
+        ...(own.length ? ['Some speakers also have expressions or poses of their own. When one of these fits a line of theirs better, use its code (the letters before the brackets) instead:', ...own] : []),
         'Reply with one line per numbered line, exactly like "3: smile", nothing else.',
       ].join('\n'),
     }],
@@ -276,13 +308,19 @@ export function expressionRequest(lines) {
   }
 }
 
-/** The helper's answer → an expression (or null) per step, `count` long. */
-export function parseExpressionLabels(text, count) {
+/** `moods` as { speaker: [{ id, name }] }, only what is one: it comes with a page's request. */
+const moodLists = moods => Object.fromEntries(Object.entries(moods && typeof moods === 'object' ? moods : {})
+  .map(([speaker, list]) => [speaker, (Array.isArray(list) ? list : []).filter(mood => MOOD_ID.test(mood?.id ?? ''))])
+  .filter(([, list]) => list.length))
+
+/** The helper's answer → an expression (one of EXPRESSIONS, or an id in `moods`; else null) per step, `count` long. */
+export function parseExpressionLabels(text, count, moods = null) {
   const labels = new Array(count).fill(null)
+  const own = new Set(Object.values(moodLists(moods)).flat().map(mood => mood.id))
   for (const match of String(text ?? '').matchAll(/^\s*(\d+)\s*[:.：)-]\s*([a-z]+)/gim)) {
     const index = Number(match[1])
     const name = match[2].toLowerCase()
-    if (index < count && EXPRESSIONS.includes(name)) labels[index] = name
+    if (index < count && (EXPRESSIONS.includes(name) || own.has(name))) labels[index] = name
   }
   return labels
 }

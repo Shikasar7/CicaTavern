@@ -28,7 +28,28 @@ export async function openGallery({ api, el, toast, guard, download, viewPicture
   dialog = dialog ?? document.body.appendChild(el('dialog', { class: 'dialog wide gallery', 'aria-label': t`图库` }))
   // 选图 takes a picture for a reply: the card's video CG (动态 CG) is not one, so it is not offered there.
   const usable = list => (pick ? list.filter(item => !isVideoCg(item.src)) : list)
-  let items = usable((await api('/api/gallery')).items)
+  // The first look reads every chat for its pictures: said in the window when that takes a moment. Closed meanwhile: left.
+  let waiting = true
+  let left = false
+  dialog.addEventListener('close', () => { left = waiting }, { once: true })
+  const slow = setTimeout(() => {
+    if (dialog.open) return
+    dialog.replaceChildren(el('form', { method: 'dialog' }, [
+      el('h2', { text: t`图库` }),
+      el('p', { class: 'muted', role: 'status', text: t`正在读取…` }),
+      el('div', { class: 'row between' }, [el('span'), el('button', { class: 'btn', value: 'cancel', text: t`关闭` })]),
+    ]))
+    dialog.showModal()
+  }, 150)
+  const answer = await api('/api/gallery').catch(error => {
+    if (dialog.open) dialog.close()
+    throw error
+  }).finally(() => {
+    clearTimeout(slow)
+    waiting = false
+  })
+  if (left) return null
+  let items = usable(answer.items)
   const picked = new Set()
   const filter = { card: items.some(item => item.cardId === cardId) ? cardId : '', kind: '', query: '' }
   let shown = PAGE
@@ -100,6 +121,17 @@ export async function openGallery({ api, el, toast, guard, download, viewPicture
     return el('div', { class: 'gallery-cell' }, [box, zoom])
   }
 
+  /**
+   * One person's pictures in the order of their list: the 立绘, the app's expressions, those of the player's own, then
+   * each outfit with its faces after it. What nothing tells apart stays newest first.
+   */
+  function inOrder(list) {
+    const outfits = [...new Set(list.map(item => item.outfitId).filter(Boolean))]
+    const at = face => (FACES.includes(face) ? FACES.indexOf(face) : FACES.length)
+    const place = item => (item.outfitId ? [1 + outfits.indexOf(item.outfitId), item.dressed ? 1 + at(item.dressed) : 0] : [0, at(item.face)])
+    return list.map(item => [place(item), item]).sort(([a], [b]) => a[0] - b[0] || a[1] - b[1]).map(([, item]) => item)
+  }
+
   /** The 立绘 and expressions by character: [{ key, cardName, who, items }], by card, then name. */
   function spriteGroups(list) {
     const groups = new Map()
@@ -109,8 +141,7 @@ export async function openGallery({ api, el, toast, guard, download, viewPicture
       if (!groups.has(key)) groups.set(key, { key, cardName: item.cardName || t`（已删除的卡）`, who: item.who || item.name || t`（不在名册里了）`, items: [] })
       groups.get(key).items.push(item)
     }
-    const at = face => (FACES.includes(face) ? FACES.indexOf(face) : FACES.length)
-    for (const group of groups.values()) group.items.sort((a, b) => at(a.face) - at(b.face))
+    for (const group of groups.values()) group.items = inOrder(group.items)
     return [...groups.values()].sort((a, b) => a.cardName.localeCompare(b.cardName, 'zh-CN') || a.who.localeCompare(b.who, 'zh-CN'))
   }
 
@@ -156,7 +187,7 @@ export async function openGallery({ api, el, toast, guard, download, viewPicture
           el('span', { class: 'muted small', text: t`${group.items.length} 张` }),
           el('span', { class: 'gallery-sprite-tools' }, [pickAll, save]),
         ]),
-        el('div', { class: 'gallery-grid' }, group.items.map(item => tile(item, list, faces[item.face] ?? item.outfit ?? item.name))),
+        el('div', { class: 'gallery-grid' }, group.items.map(item => tile(item, list, item.dressed ? `${item.outfit} · ${item.faceName}` : faces[item.face] ?? item.outfit ?? item.faceName ?? item.name))),
       ])
       details.addEventListener('toggle', () => {
         if (details.open) opened.add(group.key)

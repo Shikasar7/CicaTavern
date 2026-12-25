@@ -94,7 +94,7 @@ export function createCardCgs(store) {
   const locks = new Map()
 
   async function read(cardId) {
-    await store.getCard(cardId)
+    await store.needCard(cardId)
     return readCgs(store.dirs, cardId)
   }
 

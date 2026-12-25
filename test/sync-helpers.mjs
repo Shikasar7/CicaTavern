@@ -7,10 +7,10 @@ import { createApp } from '../server/http.mjs'
 export const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=', 'base64')
 const json = value => JSON.stringify(value, null, 1)
 
-export async function instance(t, { prepare, discoveryPort = 0, extra = {}, workshop } = {}) {
+export async function instance(t, { prepare, edition = 'release', discoveryPort = 0, extra = {}, workshop } = {}) {
   const dataRoot = await mkdtemp(path.join(tmpdir(), 'sync-'))
   await prepare?.(dataRoot)
-  const app = createApp({ dataRoot, proxy: 'off', edition: 'release', sync: { timers: false, discoveryPort, discoveryTargets: ['127.0.0.1'], port: 0, ...extra }, ...(workshop ? { workshop } : {}) })
+  const app = createApp({ dataRoot, proxy: 'off', edition, sync: { timers: false, discoveryPort, discoveryTargets: ['127.0.0.1'], port: 0, ...extra }, ...(workshop ? { workshop } : {}) })
   const server = await app.listen({ port: 0 })
   t.after(async () => {
     await app.sync.stop()
@@ -43,7 +43,7 @@ export async function instance(t, { prepare, discoveryPort = 0, extra = {}, work
   }
   const read = async rel => JSON.parse(await readFile(file(rel), 'utf8'))
   const has = async rel => Boolean(await readFile(file(rel)).catch(() => null))
-  return { app, dataRoot, call, ok, put, read, has, file }
+  return { app, base, dataRoot, call, ok, put, read, has, file }
 }
 
 /** A (listening) and B paired. → { a, b, peerOfB (A's id as B knows it), peerOfA } */

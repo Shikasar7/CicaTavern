@@ -1,9 +1,10 @@
 // 衣柜 and who wears what. A cast member's outfits are the usual one (roster.mjs `outfit`) and those in `wardrobe`
-// ({ id, name, tags, when }): the English tags are what a picture is drawn with, word for word, the name what people and
-// the story's model read. Who wears what is never kept on its own: it follows from the story's path, the marks
+// ({ id, name, tags, when, was? }): the English tags are what a picture is drawn with, word for word, the name what people
+// and the story's model read; `was`, the names it had before, is what the marks written then still say. Who wears what is never kept on its own: it follows from the story's path, the marks
 // 【换装|名字|套名】 in the replies (web/shared/vn.js WEAR_MARK) and the player's own changes (node.wear) in order, so a
 // branch, a rewrite or an edit has its own. An outfit nobody listed (a mark's 泳装) is the chat's alone (chat.wardrobe),
-// its tags written once by whoever writes the first picture prompt with it.
+// its tags written once by whoever writes the first picture prompt with it. A new chat may start someone in another outfit
+// than the usual one (the entry's `wearStart`): its opening is given the same change a player would make (startWear).
 import { anchorKey } from '../web/shared/draw.js'
 import { outfitSaid, wearMarks, wearValue } from '../web/shared/vn.js'
 import { findEntry, nameFor } from './roster.mjs'
@@ -20,19 +21,22 @@ const same = (a, b) => anchorKey(a) === anchorKey(b) && anchorKey(a) !== ''
 export const hasWardrobe = entry => Boolean(entry?.wardrobe?.length || entry?.wearPath)
 export const anyWardrobe = roster => (roster ?? []).some(hasWardrobe)
 
-/** An entry's outfits: the usual one first, then the wardrobe, then the chat's own. */
+/** The wardrobe's outfit that once went by this name, or undefined. */
+const formerly = (outfits, name) => outfits?.find(item => item.was?.some(old => same(old, name)))
+
+/** An entry's outfits: the usual one first, then the wardrobe, then the chat's own (but one kept in the wardrobe and renamed there since). */
 export function outfitsOf(entry, chat = null) {
   return [
     { id: USUAL, name: USUAL_NAME, tags: entry.outfit ?? '', when: '' },
     ...(entry.wardrobe ?? []),
-    ...(chat?.wardrobe?.[entry.id] ?? []).map(item => ({ id: '', name: item.name, tags: item.tags ?? '', when: '', temp: true })),
+    ...(chat?.wardrobe?.[entry.id] ?? []).filter(item => !formerly(entry.wardrobe, item.name)).map(item => ({ id: '', name: item.name, tags: item.tags ?? '', when: '', temp: true })),
   ]
 }
 
-/** The outfit an entry has by its id, else by its name; one of a name alone (not listed yet) as it is written. */
+/** The outfit an entry has by its id, else by its name, else by one it had before; one of a name alone (not listed yet) as it is written. */
 function outfitBy(entry, chat, { id = '', name = '' }) {
   const list = outfitsOf(entry, chat)
-  return list.find(item => id && item.id === id) ?? list.find(item => same(item.name, name)) ?? (name ? { id: '', name, tags: '', when: '', temp: true } : list[0])
+  return list.find(item => id && item.id === id) ?? list.find(item => same(item.name, name)) ?? formerly(list, name) ?? (name ? { id: '', name, tags: '', when: '', temp: true } : list[0])
 }
 
 /**
@@ -145,11 +149,14 @@ export function keepClothes(chat, roster, worn, clothes) {
   return kept
 }
 
-/** For 换衣服: everyone with a wardrobe, what they can wear and what they wear now. */
-export function wearView(chat, path, roster) {
+/**
+ * For 换衣服: everyone with a wardrobe, what they can wear and what they wear now.
+ * @param options.all - the whole cast (换装间): those with nothing but the usual outfit too.
+ */
+export function wearView(chat, path, roster, { all = false } = {}) {
   const worn = wearOn(chat, path, roster)
-  return (roster ?? []).filter(entry => worn.has(entry.id)).map(entry => {
-    const now = worn.get(entry.id)
+  return (roster ?? []).filter(entry => all || worn.has(entry.id)).map(entry => {
+    const now = worn.get(entry.id) ?? outfitsOf(entry, chat)[0]
     const outfits = outfitsOf(entry, chat)
     // One the story marked and nobody has described: there to be seen, and to go back to.
     if (!outfits.some(item => item.id === now.id && item.name === now.name)) outfits.push(now)
@@ -161,6 +168,21 @@ export function wearView(chat, path, roster) {
       outfits: outfits.map(({ id, name, tags, when, temp }) => ({ id, name, tags, when, ...(temp ? { temp: true } : {}) })),
     }
   })
+}
+
+/**
+ * 新对话默认穿 (plans/85): what a new chat's opening puts people in, as a node's `wear`: { entry id: { id, name } }, only
+ * those who start in something other than the usual. An opening that dresses someone itself (【换装|…】) is left to.
+ * → null when there is nobody.
+ */
+export function startWear(roster, text = '', userName = '') {
+  const said = new Set(wearMarks(String(text ?? '')).map(mark => findEntry(roster ?? [], mark.name, userName)?.id))
+  const wear = {}
+  for (const entry of roster ?? []) {
+    const outfit = entry?.wearStart && !said.has(entry.id) ? entry.wardrobe?.find(item => item.id === entry.wearStart) : null
+    if (outfit) wear[entry.id] = { id: outfit.id, name: outfit.name }
+  }
+  return Object.keys(wear).length ? wear : null
 }
 
 /** The player's own change, on the newest message: { entry id: { id } | { name } }. → the node, or null when nothing was named. */

@@ -7,7 +7,7 @@ import assert from 'node:assert/strict'
 import { readFile, readdir } from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { ABILITY_WORDS, cicaTavernApi, EJS_DECORATORS, EJS_INTERNAL, EJS_WORDS, ejsGlobals, schemas, specFiles } from '../scripts/creator-kit-spec.mjs'
+import { ABILITY_WORDS, apiRow, cicaTavernApi, EJS_DECORATORS, EJS_INTERNAL, EJS_WORDS, ejsGlobals, schemas, specFiles } from '../scripts/creator-kit-spec.mjs'
 import { CHECK_CODES, checkItemFile } from '../server/workshop/checks.mjs'
 import { FIELDS } from '../server/workshop/fields.mjs'
 import { ABILITIES } from '../server/workshop/scan.mjs'
@@ -125,9 +125,15 @@ test('each @api has its @api-meta: since, the abilities it needs, a click, what 
     assert.match(one.meta.since ?? '', /^\d+\.\d+\.\d+$/, `${one.name}: since`)
     assert.ok(compareVersions(one.meta.since, '3.2.0') <= 0 || compareVersions(one.meta.since, version) <= 0, `${one.name}: since no later than the next version`)
     for (const code of one.meta.needs ?? []) assert.ok(ABILITIES.includes(code), `${one.name}: needs ${code}`)
-    for (const key of Object.keys(one.meta)) assert.ok(['since', 'needs', 'click', 'errors'].includes(key), `${one.name}: ${key}`)
+    for (const key of Object.keys(one.meta)) assert.ok(['since', 'needs', 'click', 'errors', 'deprecated'].includes(key), `${one.name}: ${key}`)
+    if (one.meta.deprecated !== undefined) {
+      assert.deepEqual(Object.keys(one.meta.deprecated).sort(), ['since', 'use'], `${one.name}: deprecated`)
+      assert.ok(/^\d+\.\d+\.\d+$/.test(one.meta.deprecated.since) && compareVersions(one.meta.deprecated.since, version) <= 0, `${one.name}: deprecated.since`)
+      assert.ok(one.meta.deprecated.use.trim(), `${one.name}: what to use in its place`)
+    }
     assert.ok(!one.signature.includes('&#124;'), `${one.name}: &#124; put back`)
   }
+  assert.match(apiRow({ name: 'x', signature: 'x', who: '卡', about: '旧的', meta: { since: '3.0.0', deprecated: { since: '4.0.0', use: '`y`' } } }).at(-1), /^\*\*已弃用（4\.0\.0 起），改用 `y`。\*\* 旧的$/)
   // A plugin's panel and settings page say what they need, as the frame checks it (shared/th-api.js FRAME_OP_NEEDS).
   for (const one of api.filter(one => /^(panel|settingsPage)\./.test(one.name))) assert.deepEqual(one.meta.needs, [one.name.startsWith('panel') ? FRAME_OP_NEEDS.pluginPanel : FRAME_OP_NEEDS.pluginSettings], one.name)
   const page = (await specFiles())['api/cicatavern.md']
@@ -180,9 +186,13 @@ test('the events table says of each event whether it fires, when, with what, and
   for (const name of Object.keys(NOT_FIRED)) assert.ok(names.includes(name) && !EVENT_FIRES[name], name)
   // What fires, page or server, is in the table as firing; what the app never fires is said so.
   const row = name => page.split('\n').find(line => line.includes(`| \`${name}\` |`))
+  assert.match(row('generation_ended'), /失败.*停止.*\| 发 \| 发 \|$/)
+  assert.match(row('generation_stopped'), /\| 是 \|.*generation_ended.*`\(\)`.*\| 发 \|  \|$/)
+  assert.doesNotMatch(row('message_received'), /同 generation_ended/)
   assert.match(row('message_received'), /\| 是 \|.*\| 发 \| 发 \|$/)
   assert.match(row('character_message_rendered'), /\| 是 \|.*\| 发 \|  \|$/)
-  assert.match(row('chat_completion_prompt_ready'), /\| 否 \| 不会触发：.*transport/)
+  assert.match(row('chat_completion_settings_ready'), /\| 是 \|.*tool_choice.*\| 发 \|  \|$/)
+  assert.match(row('text_completion_settings_ready'), /\| 否 \| 不会触发：.*transport/)
   assert.match(row('app_ready'), /\| 否 \|/)
   // The events the page and the server send are all in the table (web/app.js broadcastEvent, compat.js eventEmit,
   // server/card-scripts.mjs and http.mjs).

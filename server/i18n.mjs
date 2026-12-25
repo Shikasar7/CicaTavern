@@ -16,6 +16,9 @@ const context = new AsyncLocalStorage()
 // language of the page that asked last.
 let recent = 'zh'
 
+/** A Chinese text of the page or the server in the other languages, where that is a text and no function of its parts. */
+export const translationsOf = text => [serverEnglish, webEnglish, serverHant, webHant].map(words => words[text]).filter(said => typeof said === 'string')
+
 /** The language a request's page shows. */
 export const requestLanguage = (setting, req) => pickLanguage(setting, acceptedLanguages(req?.headers?.['accept-language']))
 

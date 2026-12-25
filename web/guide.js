@@ -3,6 +3,7 @@
 // the panel reads it again while one is being written. The plan is the chat's (chat.guide, its view from
 // server/guide-text.mjs guideView): taking, changing and ending it answer with the chat.
 import { t } from '/i18n.js'
+import { withFix } from '/manual-links.js'
 import { watchModels } from '/model-catalog.js'
 import { markdownHtml } from '/render.js'
 
@@ -341,7 +342,7 @@ export function initGuide({ api, el, guard, toast, getChat, setChat, getModels, 
     }
     if (view.error) {
       items.push(el('div', { class: 'guide-error' }, [
-        el('span', { text: view.error.message }),
+        withFix(el('span', { text: view.error.message }), view.error.message),
         el('button', { type: 'button', class: 'btn small', text: t`重试`, onclick: guard(retry) }),
       ]))
     }

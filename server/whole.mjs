@@ -81,10 +81,11 @@ const addUsage = (a, b) => (a && b ? Object.fromEntries([...new Set([...Object.k
 /**
  * complete(), and an answer cut off at the output limit asked on till it is whole (three times at most). One whose
  * thinking took the whole limit is asked once more, with less thinking and more room.
+ * @param isCut - whether a result is not whole (what its reader can tell: a tag left open, whatever the API said).
  * @param onMore - called before each further request, with its number.
  * @returns complete()'s result, the text joined, the usage of all of them; `more`, how many more it took.
  */
-export async function completeWhole(provider, modelId, request, options, { rounds = ROUNDS, onMore = () => {} } = {}) {
+export async function completeWhole(provider, modelId, request, options, { rounds = ROUNDS, onMore = () => {}, isCut = result => result.truncated } = {}) {
   let result = await complete(provider, modelId, request, options)
   let more = 0
   let asked = request
@@ -94,7 +95,7 @@ export async function completeWhole(provider, modelId, request, options, { round
     const again = await complete(provider, modelId, asked, options)
     result = { ...again, usage: addUsage(result.usage, again.usage) }
   }
-  for (let round = 0; round < rounds && result.truncated && result.text.trim() && !goesRound(result.text) && !request.signal?.aborted; round++) {
+  for (let round = 0; round < rounds && result.text.trim() && isCut(result) && !goesRound(result.text) && !request.signal?.aborted; round++) {
     onMore(++more)
     const so = result.text
     const messages = [...asked.messages, { role: 'assistant', content: so.trimEnd(), tail: true }, { role: 'user', content: WRITE_ON, tail: true }]

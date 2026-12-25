@@ -7,7 +7,7 @@ import { t } from '/i18n.js'
 import { sameName } from '/shared/status.js'
 import { mapScene } from '/shared/status-map.js'
 import { formIndex } from '/status.js'
-import { faceOf } from '/shared/stage.js'
+import { faceFor, picturesOf, pictureOf as pickPicture, withMoods } from '/shared/closet.js'
 import { joinTwins, latestPlace, matchScene, sceneTime, speakerNames } from '/shared/vn.js'
 import { moodIn } from '/shared/stickers.js'
 import { moodPath } from '/shared/cover.js'
@@ -23,7 +23,8 @@ const namesOf = entry => [entry.name, ...String(entry.aliases ?? '').split(/[,�
  *   chat's variables say someone drawn both ways is (江离 / 江离·男) }
  */
 export function initCardArt({ api, onLoaded, sexIn }) {
-  // cardId → { data: { roster, sprites, expressions, scenes } or null, asking, stale }
+  // cardId → { data: { roster, sprites, expressions, closet, scenes } or null, asking, stale, twice }; twice: changed
+  // again while it was asked (again).
   const kept = new Map()
 
   async function load(cardId) {
@@ -37,7 +38,7 @@ export function initCardArt({ api, onLoaded, sexIn }) {
     ])
     // 定制外观的图: { '--pic-…': address }, what web/status.js wear() fills the look's variables with.
     const lookPictures = Object.fromEntries((look?.pictures ?? []).map(item => [item.token, item.url]))
-    return { roster: media?.roster ?? [], self: media?.cardSelf ?? '', sprites: drawn?.sprites ?? {}, expressions: drawn?.expressions ?? {}, scenes: places?.scenes ?? [], lookPictures, stickers: stickers?.packs ?? {} }
+    return { roster: media?.roster ?? [], self: media?.cardSelf ?? '', sprites: drawn?.sprites ?? {}, expressions: drawn?.expressions ?? {}, closet: drawn?.closet ?? {}, scenes: places?.scenes ?? [], lookPictures, stickers: stickers?.packs ?? {} }
   }
 
   /**
@@ -55,6 +56,10 @@ export function initCardArt({ api, onLoaded, sexIn }) {
         const changed = JSON.stringify(data) !== JSON.stringify(slot.data)
         slot.data = data
         if (changed) onLoaded(cardId)
+        if (slot.twice) {
+          slot.twice = false
+          of(cardId)
+        }
       })
     }
     return slot.data
@@ -65,10 +70,26 @@ export function initCardArt({ api, onLoaded, sexIn }) {
     for (const slot of kept.values()) slot.stale = true
   }
 
-  /** One character's picture, the face asked for first: { src, zoom (a whole figure) } or null. */
+  /** A card's pictures changed with the chat in sight: asked again now, and the chat drawn again if they are others. */
+  function again(cardId) {
+    const slot = kept.get(cardId)
+    // Never asked for: nothing on the page shows them.
+    if (!slot) return
+    slot.stale = true
+    slot.twice = slot.asking
+    of(cardId)
+  }
+
+  // The file of someone's picture with a face, always in the usual clothes (what is drawn here does not follow 换衣服).
+  const fileOf = (data, entryId, face = 'neutral') => pickPicture(picturesOf(data, entryId), { face })?.record.file ?? ''
+
+  /**
+   * One character's picture, the face asked for first (one of the eight, or the id of a 表情 or 动作 of their own):
+   * { src, zoom (a whole figure) } or null.
+   */
   function pictureOf(card, data, entry, face) {
     if (entry) {
-      const file = (face && face !== 'neutral' && data.expressions[entry.id]?.[face]?.file) || data.sprites[entry.id]?.file
+      const file = fileOf(data, entry.id, face ?? 'neutral')
       if (file) return { src: `/api/sprites/${card.id}/${file}`, zoom: true }
       if (entry.ref) return { src: `/api/cards/${card.id}/roster/${entry.id}/ref`, zoom: false }
     }
@@ -178,7 +199,9 @@ export function initCardArt({ api, onLoaded, sexIn }) {
     if (!spec.portrait && !spec.scene) return more
     const lead = spec.portrait ? leadOf(data, spec) : null
     const mood = lead ? unwrap(getPath(node?.state ?? {}, moodPath(spec, lead.name))) : ''
-    const portrait = spec.portrait ? pictureOf(card, data, drawnAs(data, chat, lead), typeof mood === 'string' ? faceOf(mood) : null) : null
+    const shown = drawnAs(data, chat, lead)
+    // The card's word for how they feel may name a 表情 or 动作 the player gave them.
+    const portrait = spec.portrait ? pictureOf(card, data, shown, typeof mood === 'string' ? faceFor(mood, data.closet.moods?.[shown?.id]) : null) : null
     const scene = spec.scene ? sceneAt(card, data, chat, node) : null
     if (!portrait && !scene) return more
     return { ...more, portrait: portrait?.src ?? '', zoom: portrait?.zoom === true, scene: scene?.src ?? '', name: portrait ? lead?.name ?? card.name ?? '' : '', place: scene?.place ?? '' }
@@ -209,17 +232,17 @@ export function initCardArt({ api, onLoaded, sexIn }) {
   }
 
   /**
-   * 群聊显示 (plans/27): who the card's cast are (speakerNames of web/shared/vn.js) and each one's picture to take a face
-   * from ({ src, crop }: crop, a 立绘 or 人设图 the head is found in; else the card's picture, shown whole). Null while
-   * the card's pictures are being asked for.
+   * 群聊显示 (plans/27): who the card's cast are (speakerNames of web/shared/vn.js, each with the 表情 and 动作 of their
+   * own) and each one's picture to take a face from ({ src, crop }: crop, a 立绘 or 人设图 the head is found in; else the
+   * card's picture, shown whole). Null while the card's pictures are being asked for.
    */
   function cast(card, chat) {
     const data = card?.id ? of(card.id) : null
     if (!data) return null
-    const names = joinTwins(speakerNames({ char: chat?.names?.char || card.name || '', user: chat?.names?.user ?? '', roster: data.roster, self: data.self }), name => sexIn?.(chat, name))
+    const names = withMoods(joinTwins(speakerNames({ char: chat?.names?.char || card.name || '', user: chat?.names?.user ?? '', roster: data.roster, self: data.self }), name => sexIn?.(chat, name)), data.closet)
     const picture = (id, name) => {
       const entry = id ? data.roster.find(one => one.id === id) : null
-      const file = entry ? data.sprites[entry.id]?.file : ''
+      const file = entry ? fileOf(data, entry.id) : ''
       if (file) return { src: `/api/sprites/${card.id}/${file}`, crop: true }
       if (entry?.ref) return { src: `/api/cards/${card.id}/roster/${entry.id}/ref`, crop: true }
       // The card's own character (a card of many often has them all in its picture: theirs alone).
@@ -233,10 +256,11 @@ export function initCardArt({ api, onLoaded, sexIn }) {
       return found?.file ? { src: `/api/stickers/${card.id}/${found.file}`, mood: found.mood } : { src: '', mood: found?.mood ?? mood }
     }
     // What the chat's messages are drawn from here: when it changes (a sticker put in), they are drawn again.
-    // The cast's names and faces too: a 立绘 drawn or a name changed shows in the bubbles already there.
-    const stamp = JSON.stringify([Object.entries(data.stickers).map(([id, pack]) => [id, pack.items.map(item => item.file ?? '')]), names.map(entry => [entry.id ?? '', entry.name, picture(entry.id, entry.name)?.src ?? ''])])
+    // The cast's names and faces too: a 立绘 drawn or a name changed shows in the bubbles already there. So does a 表情 or
+    // 动作 of their own added, renamed or taken away: the word by a bubble's name.
+    const stamp = JSON.stringify([Object.entries(data.stickers).map(([id, pack]) => [id, pack.items.map(item => item.file ?? '')]), names.map(entry => [entry.id ?? '', entry.name, picture(entry.id, entry.name)?.src ?? '', ...(entry.moods ? [entry.moods.map(mood => [mood.id, mood.name])] : [])])])
     return { names, picture, sticker, stamp }
   }
 
-  return { barArt, cast, coverArt, faces, forget }
+  return { again, barArt, cast, coverArt, faces, forget }
 }

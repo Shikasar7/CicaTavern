@@ -1,9 +1,13 @@
+import { encodeAnswer } from './chat-view.mjs'
+import { LOCAL_LIBS, STATIC } from './static-files.mjs'
+import { sendStaticCode } from './static-code.mjs'
 // Local HTTP API + static web UI. Loopback is open. LAN mode (settings or
 // --listen lan) also accepts this machine's own addresses, still rejecting any
 // other Host so a DNS-rebinding page cannot drive the API. A phone must present
 // the access token. Mutating requests must carry X-Agent-Tavern (a custom
 // header forces a CORS preflight we never approve).
-import { createHash, createHmac, randomBytes } from 'node:crypto'
+import { emitTurn } from './turn-events.mjs'
+import { createHash, createHmac, randomBytes, randomUUID } from 'node:crypto'
 import { createServer } from 'node:http'
 import { createReadStream, createWriteStream, existsSync } from 'node:fs'
 import { copyFile, mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
@@ -12,7 +16,7 @@ import { homedir } from 'node:os'
 import path from 'node:path'
 import YAML from 'yaml'
 import { fileURLToPath } from 'node:url'
-import { backfillEntryPositions, cardSummary, keptScriptSwitch, cleanGroup, directCard, exportCard, greetingsOf, importOwnCard, normalizeCard, orderCards, organizeCard, parseCardFile, previousVersion, pictureOnly, rawOfPicture, rulebookOf, sillyTavernCard, simbookOf, unwrapWorkspace, writeCardPng, cardRaw, keepCardSource } from './cards.mjs'
+import { asNextVersion, backfillEntryPositions, cardSummary, cleanGroup, directCard, exportCard, greetingsOf, importOwnCard, normalizeCard, orderCards, organizeCard, parseCardFile, previousVersion, pictureOnly, rawOfPicture, rulebookOf, sillyTavernCard, simbookOf, unwrapWorkspace, writeCardPng, cardRaw, keepCardSource } from './cards.mjs'
 import { memoryWorldFile } from './memory.mjs'
 import { chatRegexes, scriptsOf, notePluginWrite, onPluginWriters, useWorkshopPlugins, useWorkshopRegex, workshopWriter, chatSummary, chatView as viewOfChat, childrenOf, createChat, deleteMessage, selectNode, activePath, rebuildPrompt, restoreFolded, rollbackTo, hideRound, memoryView, saveMemory, dropCompaction, exportStory, importStory, importSillyTavern, exportSillyTavern, forkChat, switchOpening, booksForCard, presetFor, playerOf, chatPicks, newChatPicks, switchPicks } from './chats.mjs'
 import { onSchemaProblem } from './schema.mjs'
@@ -22,11 +26,14 @@ import { unpackedFileRefs, unpackedFileWords } from './file-refs.mjs'
 import { compareVersions } from './update/release.mjs'
 import { cleanHideKeep } from '../web/shared/hide-floors.js'
 import { syncRoutes } from './routes/sync.mjs'
+import { changeRoutes } from './routes/changes.mjs'
+import { PLAYER, createChanges, keyParts } from './changes.mjs'
+import { createLibraryWrites } from './library-writes.mjs'
 import { createSync } from './sync/index.mjs'
 import { TAVERN_EVENTS } from '../web/shared/th-api.js'
-import { bookByName, bookNames, chatBooks, createChatBook, fieldChange, parseUpdates, setFrameVars, thEntry, withChatChanges, writeChatBook } from './frames.mjs'
+import { bindChatBook, bookByName, bookNames, chatBookFor, chatBooks, createChatBook, fieldChange, parseUpdates, setFrameVars, thEntry, withChatChanges, writeChatBook } from './frames.mjs'
 import { cleanReasoningTags, editPreset, exportPreset, importOwnPreset, normalizePreset, presetCompatibility, presetDetail, presetSummary, REASONING_TAGS_MAX, snapshotName, snapshotPreset } from './presets.mjs'
-import { applyThPreset, presetPermissions, presetScriptsOf, scriptsAsSwitched, thPreset, withPresetScripts } from './preset-scripts.mjs'
+import { presetPermissions, presetScriptsOf, builtinToRead, scriptsAsSwitched, thPresetWhole, withPresetScripts } from './preset-scripts.mjs'
 import { addScripts, globalPermissionOf, globalPermissions, globalView, listOf, pluginPermissionOf, scriptsOfFile, gonePluginsOf, withPluginAnswers, withScriptAnswers } from './global-scripts.mjs'
 import { decideEntry } from '../web/shared/frame-permissions.js'
 import { BASIC_ID, VN_ID, basicDetail, builtinCopy, builtinCopyRecord, builtinDetail, builtinPreset, editBuiltin, editBuiltinCopy, isCopyRecord, ownTexts } from './basic.mjs'
@@ -37,25 +44,31 @@ import { artStyleView, changeArtStyle, createArtStyles } from './art-styles.mjs'
 import { librariesUsed } from '../web/shared/frame-libraries.js'
 import { appVersion, featuresOf } from './edition.mjs'
 import { createProxy, proxyOverride } from './proxy.mjs'
-import { createEngine } from './engine.mjs'
+import { createEngine, DISPLAY_BATCH } from './engine.mjs'
 import { waitsForRest } from './reply-end.mjs'
 import { createRulebooks } from './game.mjs'
 import { createSimbooks } from './sim.mjs'
 import { createMusic } from './music.mjs'
-import { APIS, CHAT_THINKING, draftProvider, exportProviders, importProviders, isProviderRef, listRemoteModelDetails, mergeDshProviders, normalizeProvider, providersFromDsh, providerChoices, providerError, publicProvider, refLabel } from './providers.mjs'
+import { historyOf } from './memory-write.mjs'
+import { APIS, resolveRef, CHAT_THINKING, addApi, draftProvider, exportProviders, fetchText, importProviders, isPlanRef, isProviderRef, leavesKey, listRemoteModelDetails, mergeDshProviders, normalizeProvider, providersFromDsh, providerChoices, providerError, publicProvider, refLabel } from './providers.mjs'
 import { initTemplates, templateSyntaxError } from './template.mjs'
 import { canonicalModel } from './models.mjs'
 import { createLedger } from './usage.mjs'
 import { cleanCardMedia, createMedia, drawChoiceOf } from './media.mjs'
 import { crcOf, zipParts } from './update/zip.mjs'
 import { createCodexDrawing } from './codex-drawing.mjs'
+import { createPhoneDrawing } from './phone-drawing.mjs'
+import { createChatgptLogin, OPENAI } from './chatgpt/login.mjs'
+import { createChatgptPlan } from './chatgpt/plan.mjs'
+import { currentOrigin, runWithOrigin } from './origin.mjs'
 import { createAppearance, imageKind } from './appearance.mjs'
 import { createPalettes } from './palettes.mjs'
 import { createThemes } from './themes.mjs'
 import { createThemeLink } from './theme-link.mjs'
 import { themeGuide } from './theme-guide.mjs'
 import { createLooks } from './looks.mjs'
-import { createPlugins, pluginsOf } from './plugins.mjs'
+import { manualChapter, manualContents, manualError, manualPicture, manualSection, searchManual } from './manual.mjs'
+import { createPlugins, pluginsNow, pluginsOf } from './plugins.mjs'
 import { pluginRunnable } from '../web/shared/plugin-state.js'
 import { fileKind } from '../web/shared/file-kind.js'
 import { createGenrePacks, genreRoutes } from './genre-packs.mjs'
@@ -68,6 +81,7 @@ import { mergePlaces } from './places.mjs'
 import { createCardCgs } from './card-cgs.mjs'
 import { createCardImages } from './card-images.mjs'
 import { createAvatarThumbs } from './avatar-thumb.mjs'
+import { chatPictureFiles, setPictureOff } from './chat-pictures.mjs'
 import { createDrawHistory, dropImage, dropOldImage, madeAt, oldImageFiles, pickImage, redrawImage } from './draw-history.mjs'
 import { createSaves } from './saves.mjs'
 import { KEYED as VOICE_KEYED } from './voice/index.mjs'
@@ -79,7 +93,7 @@ import { createStickers, decodeSticker } from './stickers.mjs'
 import { MAX_PACK, PACK_MANIFEST, createCardPacks } from './card-pack.mjs'
 import { BACKUP_MANIFEST, backupName, createBackup } from './backup.mjs'
 import { recoverChatRestores } from './chat-restore.mjs'
-import { charxFiles, createBundles, openZip, readCharx, surveyBundle, zipKind } from './card-bundle.mjs'
+import { charxFiles, createBundles, moodPictures, openZip, readCharx, surveyBundle, zipKind } from './card-bundle.mjs'
 import { createLookPictures, decodePicture } from './look-pictures.mjs'
 import { creationOf, withOptionPicture } from './forge/creation.mjs'
 import { createForge } from './forge/index.mjs'
@@ -109,6 +123,7 @@ import { chatPackage, importChatPackage, reattachChat, savePackagePicture } from
 import { createStore, defaultDataRoot, httpError, newId, PRIVACY_NOTICE, readJsonFile, writeJson } from './store.mjs'
 import { contextInfo } from './context.mjs'
 import { canTidy, memorySelection } from './plugin-memory-model.mjs'
+import { addVersion, chatInfo, chatMessages, modelList, modelPlaces, pluginModels, refusal, versionToShow, withPluginModel, writeEntry } from './plugin-api.mjs'
 import { readOf, readTurns } from './plugin-reads.mjs'
 import { DECLARED_MAX, MACRO_POLICY, declaredKey, declaredMacro, macroPolicyOf, usesNewMacros } from './macros.mjs'
 import { createVoiceCounter, decideVoice, forgetVoice, VOICE_LIMITS, voiceGrantOf, voiceGrants } from './plugin-voice.mjs'
@@ -117,6 +132,7 @@ import { currentLanguage, localize, msg, pageIn, pageMsg, requestLanguage, withL
 // An ability as the player reads it (web/shared/abilities.js).
 const abilityName = code => wordsOf(code, abilityWords({ t: pageMsg })).short
 import { openContent } from './update/content/client.mjs'
+import { tuned } from './update/content/tune.mjs'
 import { createUpdater } from './update/index.mjs'
 import { createWorkshop, defaultAdult, defaultSources } from './workshop/index.mjs'
 import { createLocal } from './workshop/local.mjs'
@@ -141,11 +157,14 @@ import { cardPrint } from './workshop/format.mjs'
 import { createShortcut, fixedFor } from './update/install.mjs'
 import { AT_DEPTH, depthOf, isDynamic, isInitvar, normalizeBook, standaloneBook, worldFile } from './worldbook.mjs'
 import { worldbookRoutes } from './routes/worldbooks.mjs'
+import { createExtensions } from './extensions.mjs'
+import { extensionRoutes } from './routes/extensions.mjs'
 import { replaceMacros } from './prompt.mjs'
 import { accessCookie, hostAllowed, isLoopback, lanAddresses, loginPage, signedIn, tokensEqual } from './access.mjs'
 import { createDiagnostics } from './diagnostics.mjs'
-import { createFrameStorage } from './frame-storage.mjs'
+import { createFrameStorage, frameStorageName } from './frame-storage.mjs'
 import { createTransport } from './transport.mjs'
+import { createPageAsks } from './page-request.mjs'
 import { decideTransport, grantOf, grantsNow, transportGrants } from './transport-grants.mjs'
 import { avatarKind, createAvatarCache } from './workshop/avatars.mjs'
 import { bindRoster, nativeViews } from './native-assets.mjs'
@@ -167,289 +186,7 @@ const subscriptionBackend = existsSync(path.join(path.dirname(fileURLToPath(impo
 // /api/personas and /api/styles: the kind of list (web/shared/personas.js KINDS).
 const KIND_OF = { personas: 'persona', styles: 'style' }
 
-const LOCAL_LIBS = ['jquery.min.js', 'lodash.min.js', 'vue.global.prod.js', 'vue-router.global.prod.js', 'zod.js', 'yaml.js', 'NOTICES.txt'].map(name => '/frame-libs/' + name)
-const STATIC = {
-  ...Object.fromEntries(LOCAL_LIBS.map(url => [url, [url.slice(1), url.endsWith('.js') ? 'text/javascript; charset=utf-8' : 'text/plain; charset=utf-8']])),
-  '/': ['index.html', 'text/html; charset=utf-8'],
-  '/cards-view.js': ['cards-view.js', 'text/javascript; charset=utf-8'],
-  '/navigation.js': ['navigation.js', 'text/javascript; charset=utf-8'],
-  '/plugin-overlays.js': ['plugin-overlays.js', 'text/javascript; charset=utf-8'],
-  '/shared/card-sorting.js': ['shared/card-sorting.js', 'text/javascript; charset=utf-8'],
-  '/app.js': ['app.js', 'text/javascript; charset=utf-8'],
-  '/style.css': ['style.css', 'text/css; charset=utf-8'],
-  '/resonance.css': ['resonance.css', 'text/css; charset=utf-8'],
-  '/look.css': ['look.css', 'text/css; charset=utf-8'],
-  '/theme-pack.css': ['theme-pack.css', 'text/css; charset=utf-8'],
-  '/theme-preview.html': ['theme-preview.html', 'text/html; charset=utf-8'],
-  '/theme-preview.js': ['theme-preview.js', 'text/javascript; charset=utf-8'],
-  '/theme-maker.js': ['theme-maker.js', 'text/javascript; charset=utf-8'],
-  '/shared/theme-pack.js': ['shared/theme-pack.js', 'text/javascript; charset=utf-8'],
-  '/workshop.css': ['workshop.css', 'text/css; charset=utf-8'],
-  '/fonts/mashanzheng.woff2': ['fonts/mashanzheng.woff2', 'font/woff2'],
-  '/fonts/zcool.woff2': ['fonts/zcool.woff2', 'font/woff2'],
-  '/fonts/kuaile.woff2': ['fonts/kuaile.woff2', 'font/woff2'],
-  '/fonts/nunito.woff2': ['fonts/nunito.woff2', 'font/woff2'],
-  '/fonts/pinyon.woff2': ['fonts/pinyon.woff2', 'font/woff2'],
-  // The body font (思源宋体), on this device: fonts/notoserifsc.css says which file holds which characters.
-  '/fonts/notoserifsc.css': ['fonts/notoserifsc.css', 'text/css; charset=utf-8'],
-  '/fonts/notoserifsc-1.woff2': ['fonts/notoserifsc-1.woff2', 'font/woff2'],
-  '/fonts/notoserifsc-2.woff2': ['fonts/notoserifsc-2.woff2', 'font/woff2'],
-  '/fonts/notoserifsc-3.woff2': ['fonts/notoserifsc-3.woff2', 'font/woff2'],
-  '/render.js': ['render.js', 'text/javascript; charset=utf-8'],
-  '/compat.js': ['compat.js', 'text/javascript; charset=utf-8'],
-  '/frame-idb.js': ['frame-idb.js', 'text/javascript; charset=utf-8'],
-  '/stscript.js': ['stscript.js', 'text/javascript; charset=utf-8'],
-  '/usage.js': ['usage.js', 'text/javascript; charset=utf-8'],
-  '/presets.js': ['presets.js', 'text/javascript; charset=utf-8'],
-  '/providers.js': ['providers.js', 'text/javascript; charset=utf-8'],
-  '/media.js': ['media.js', 'text/javascript; charset=utf-8'],
-  '/history.js': ['history.js', 'text/javascript; charset=utf-8'],
-  '/menu.js': ['menu.js', 'text/javascript; charset=utf-8'],
-  '/select-sheet.js': ['select-sheet.js', 'text/javascript; charset=utf-8'],
-  '/forge-watch.js': ['forge-watch.js', 'text/javascript; charset=utf-8'],
-  '/card-media.js': ['card-media.js', 'text/javascript; charset=utf-8'],
-  '/media-roster.js': ['media-roster.js', 'text/javascript; charset=utf-8'],
-  '/model-catalog.js': ['model-catalog.js', 'text/javascript; charset=utf-8'],
-  '/forge.js': ['forge.js', 'text/javascript; charset=utf-8'],
-  '/content-update.js': ['content-update.js', 'text/javascript; charset=utf-8'],
-  '/update.js': ['update.js', 'text/javascript; charset=utf-8'],
-  '/workshop.js': ['workshop.js', 'text/javascript; charset=utf-8'],
-  '/workshop-publish.js': ['workshop-publish.js', 'text/javascript; charset=utf-8'],
-  '/crop.js': ['crop.js', 'text/javascript; charset=utf-8'],
-  '/workshop-community.js': ['workshop-community.js', 'text/javascript; charset=utf-8'],
-  '/workshop-proposals.js': ['workshop-proposals.js', 'text/javascript; charset=utf-8'],
-  '/workshop-pictures.js': ['workshop-pictures.js', 'text/javascript; charset=utf-8'],
-  '/workshop-downloads.js': ['workshop-downloads.js', 'text/javascript; charset=utf-8'],
-  '/workshop-badges.js': ['workshop-badges.js', 'text/javascript; charset=utf-8'],
-  '/look-capture.js': ['look-capture.js', 'text/javascript; charset=utf-8'],
-  '/plugins.js': ['plugins.js', 'text/javascript; charset=utf-8'],
-  '/privacy.js': ['privacy.js', 'text/javascript; charset=utf-8'],
-  '/status.js': ['status.js', 'text/javascript; charset=utf-8'],
-  '/map-editor.js': ['map-editor.js', 'text/javascript; charset=utf-8'],
-  '/cover.js': ['cover.js', 'text/javascript; charset=utf-8'],
-  '/card-art.js': ['card-art.js', 'text/javascript; charset=utf-8'],
-  '/group-chat.js': ['group-chat.js', 'text/javascript; charset=utf-8'],
-  '/stickers.js': ['stickers.js', 'text/javascript; charset=utf-8'],
-  '/shared/chat-delta.js': ['shared/chat-delta.js', 'text/javascript; charset=utf-8'],
-  '/shared/cover.js': ['shared/cover.js', 'text/javascript; charset=utf-8'],
-  '/shared/file-kind.js': ['shared/file-kind.js', 'text/javascript; charset=utf-8'],
-  '/basic-options.js': ['basic-options.js', 'text/javascript; charset=utf-8'],
-  '/i18n.js': ['i18n.js', 'text/javascript; charset=utf-8'],
-  '/i18n/en.js': ['i18n/en.js', 'text/javascript; charset=utf-8'],
-  '/i18n/zh-hant.js': ['i18n/zh-hant.js', 'text/javascript; charset=utf-8'],
-  '/shared/i18n.js': ['shared/i18n.js', 'text/javascript; charset=utf-8'],
-  '/shared/look.js': ['shared/look.js', 'text/javascript; charset=utf-8'],
-  '/shared/stickers.js': ['shared/stickers.js', 'text/javascript; charset=utf-8'],
-  '/shared/group.js': ['shared/group.js', 'text/javascript; charset=utf-8'],
-  '/shared/speech.js': ['shared/speech.js', 'text/javascript; charset=utf-8'],
-  '/shared/vars.js': ['shared/vars.js', 'text/javascript; charset=utf-8'],
-  '/shared/regex.js': ['shared/regex.js', 'text/javascript; charset=utf-8'],
-  '/shared/risu.js': ['shared/risu.js', 'text/javascript; charset=utf-8'],
-  '/shared/personas.js': ['shared/personas.js', 'text/javascript; charset=utf-8'],
-  '/personas.js': ['personas.js', 'text/javascript; charset=utf-8'],
-  '/shared/basic.js': ['shared/basic.js', 'text/javascript; charset=utf-8'],
-  '/shared/hide-floors.js': ['shared/hide-floors.js', 'text/javascript; charset=utf-8'],
-  '/hide-floors.js': ['hide-floors.js', 'text/javascript; charset=utf-8'],
-  '/shared/status.js': ['shared/status.js', 'text/javascript; charset=utf-8'],
-  '/shared/status-map.js': ['shared/status-map.js', 'text/javascript; charset=utf-8'],
-  '/shared/crossbook.js': ['shared/crossbook.js', 'text/javascript; charset=utf-8'],
-  '/shared/appearance.js': ['shared/appearance.js', 'text/javascript; charset=utf-8'],
-  '/shared/genre-packs.js': ['shared/genre-packs.js', 'text/javascript; charset=utf-8'],
-  '/theme.js': ['theme.js', 'text/javascript; charset=utf-8'],
-  '/regex.js': ['regex.js', 'text/javascript; charset=utf-8'],
-  '/books.js': ['books.js', 'text/javascript; charset=utf-8'],
-  '/novel-read.js': ['novel-read.js', 'text/javascript; charset=utf-8'],
-  '/novel-vn.js': ['novel-vn.js', 'text/javascript; charset=utf-8'],
-  '/shared/epub.js': ['shared/epub.js', 'text/javascript; charset=utf-8'],
-  '/card-edit.js': ['card-edit.js', 'text/javascript; charset=utf-8'],
-  '/card-check.js': ['card-check.js', 'text/javascript; charset=utf-8'],
-  '/trial.js': ['trial.js', 'text/javascript; charset=utf-8'],
-  '/talk.js': ['talk.js', 'text/javascript; charset=utf-8'],
-  '/talk-dialog.js': ['talk-dialog.js', 'text/javascript; charset=utf-8'],
-  '/shared/card-edit.js': ['shared/card-edit.js', 'text/javascript; charset=utf-8'],
-  '/draw-choice.js': ['draw-choice.js', 'text/javascript; charset=utf-8'],
-  '/card-permissions.js': ['card-permissions.js', 'text/javascript; charset=utf-8'],
-  '/shared/frame-permissions.js': ['shared/frame-permissions.js', 'text/javascript; charset=utf-8'],
-  '/shared/frame-assets.js': ['shared/frame-assets.js', 'text/javascript; charset=utf-8'],
-  '/shared/asset-transfer.js': ['shared/asset-transfer.js', 'text/javascript; charset=utf-8'],
-  '/shared/card-images.js': ['shared/card-images.js', 'text/javascript; charset=utf-8'],
-  '/shared/frame-libraries.js': ['shared/frame-libraries.js', 'text/javascript; charset=utf-8'],
-  '/shared/draw.js': ['shared/draw.js', 'text/javascript; charset=utf-8'],
-  '/vn.js': ['vn.js', 'text/javascript; charset=utf-8'],
-  '/shared/vn.js': ['shared/vn.js', 'text/javascript; charset=utf-8'],
-  '/shared/art-styles.js': ['shared/art-styles.js', 'text/javascript; charset=utf-8'],
-  '/stream-reveal.js': ['stream-reveal.js', 'text/javascript; charset=utf-8'],
-  '/card-scripts.js': ['card-scripts.js', 'text/javascript; charset=utf-8'],
-  '/shared/th-api.js': ['shared/th-api.js', 'text/javascript; charset=utf-8'],
-  '/shared/reveal.js': ['shared/reveal.js', 'text/javascript; charset=utf-8'],
-  '/shared/stage.js': ['shared/stage.js', 'text/javascript; charset=utf-8'],
-  '/shared/zip.js': ['shared/zip.js', 'text/javascript; charset=utf-8'],
-  '/shared/plugin-state.js': ['shared/plugin-state.js', 'text/javascript; charset=utf-8'],
-  '/shared/abilities.js': ['shared/abilities.js', 'text/javascript; charset=utf-8'],
-  '/shared/kit-links.js': ['shared/kit-links.js', 'text/javascript; charset=utf-8'],
-  '/shared/api-lines.js': ['shared/api-lines.js', 'text/javascript; charset=utf-8'],
-  '/shared/plugin-notices.js': ['shared/plugin-notices.js', 'text/javascript; charset=utf-8'],
-  '/shared/hud.js': ['shared/hud.js', 'text/javascript; charset=utf-8'],
-  '/shared/game/dice.js': ['shared/game/dice.js', 'text/javascript; charset=utf-8'],
-  '/shared/game/marks.js': ['shared/game/marks.js', 'text/javascript; charset=utf-8'],
-  '/shared/game/plight.js': ['shared/game/plight.js', 'text/javascript; charset=utf-8'],
-  '/shared/game/guard.js': ['shared/game/guard.js', 'text/javascript; charset=utf-8'],
-  '/shared/game/heroes.js': ['shared/game/heroes.js', 'text/javascript; charset=utf-8'],
-  '/shared/game/sheet.js': ['shared/game/sheet.js', 'text/javascript; charset=utf-8'],
-  '/shared/game/bindings.js': ['shared/game/bindings.js', 'text/javascript; charset=utf-8'],
-  '/game-bag.js': ['game-bag.js', 'text/javascript; charset=utf-8'],
-  '/game-battle.js': ['game-battle.js', 'text/javascript; charset=utf-8'],
-  '/game-dice.js': ['game-dice.js', 'text/javascript; charset=utf-8'],
-  '/game-look.js': ['game-look.js', 'text/javascript; charset=utf-8'],
-  '/look-ink.js': ['look-ink.js', 'text/javascript; charset=utf-8'],
-  '/game-sound.js': ['game-sound.js', 'text/javascript; charset=utf-8'],
-  '/shared/game/sound.js': ['shared/game/sound.js', 'text/javascript; charset=utf-8'],
-  '/shared/game/sfx.js': ['shared/game/sfx.js', 'text/javascript; charset=utf-8'],
-  '/shared/game/resonance.js': ['shared/game/resonance.js', 'text/javascript; charset=utf-8'],
-  '/shared/game/battle.js': ['shared/game/battle.js', 'text/javascript; charset=utf-8'],
-  '/shared/game/resonance-round.js': ['shared/game/resonance-round.js', 'text/javascript; charset=utf-8'],
-  '/shared/game/encounter.js': ['shared/game/encounter.js', 'text/javascript; charset=utf-8'],
-  '/shared/game/rank.js': ['shared/game/rank.js', 'text/javascript; charset=utf-8'],
-  '/shared/game/start.js': ['shared/game/start.js', 'text/javascript; charset=utf-8'],
-  '/shared/game/achievements.js': ['shared/game/achievements.js', 'text/javascript; charset=utf-8'],
-  '/shared/game/growth.js': ['shared/game/growth.js', 'text/javascript; charset=utf-8'],
-  '/shared/game/raise.js': ['shared/game/raise.js', 'text/javascript; charset=utf-8'],
-  '/shared/game/sheet-view.js': ['shared/game/sheet-view.js', 'text/javascript; charset=utf-8'],
-  '/game-growth.js': ['game-growth.js', 'text/javascript; charset=utf-8'],
-  '/game-qte.js': ['game-qte.js', 'text/javascript; charset=utf-8'],
-  '/game-hold-rules.js': ['game-hold-rules.js', 'text/javascript; charset=utf-8'],
-  '/game-raise.js': ['game-raise.js', 'text/javascript; charset=utf-8'],
-  '/game-resonance.js': ['game-resonance.js', 'text/javascript; charset=utf-8'],
-  '/game-slab.js': ['game-slab.js', 'text/javascript; charset=utf-8'],
-  '/game-rules.js': ['game-rules.js', 'text/javascript; charset=utf-8'],
-  '/sim-edit.js': ['sim-edit.js', 'text/javascript; charset=utf-8'],
-  '/sim-board.js': ['sim-board.js', 'text/javascript; charset=utf-8'],
-  '/sim-stage.js': ['sim-stage.js', 'text/javascript; charset=utf-8'],
-  '/sim-almanac.js': ['sim-almanac.js', 'text/javascript; charset=utf-8'],
-  '/sim-person.js': ['sim-person.js', 'text/javascript; charset=utf-8'],
-  '/sim-tour.js': ['sim-tour.js', 'text/javascript; charset=utf-8'],
-  '/shared/sim/archetypes.js': ['shared/sim/archetypes.js', 'text/javascript; charset=utf-8'],
-  '/shared/sim/deeds.js': ['shared/sim/deeds.js', 'text/javascript; charset=utf-8'],
-  '/shared/sim/next.js': ['shared/sim/next.js', 'text/javascript; charset=utf-8'],
-  '/shared/sim/patrons.js': ['shared/sim/patrons.js', 'text/javascript; charset=utf-8'],
-  '/shared/sim/stock.js': ['shared/sim/stock.js', 'text/javascript; charset=utf-8'],
-  '/shared/sim/yield.js': ['shared/sim/yield.js', 'text/javascript; charset=utf-8'],
-  '/shared/sim/bouts.js': ['shared/sim/bouts.js', 'text/javascript; charset=utf-8'],
-  '/shared/sim/calendar.js': ['shared/sim/calendar.js', 'text/javascript; charset=utf-8'],
-  '/shared/sim/crew.js': ['shared/sim/crew.js', 'text/javascript; charset=utf-8'],
-  '/shared/sim/sides.js': ['shared/sim/sides.js', 'text/javascript; charset=utf-8'],
-  '/shared/sim/shadow.js': ['shared/sim/shadow.js', 'text/javascript; charset=utf-8'],
-  '/sim-shadow.js': ['sim-shadow.js', 'text/javascript; charset=utf-8'],
-  '/shared/sim/renown.js': ['shared/sim/renown.js', 'text/javascript; charset=utf-8'],
-  '/shared/sim/mystery.js': ['shared/sim/mystery.js', 'text/javascript; charset=utf-8'],
-  '/sim-layout.js': ['sim-layout.js', 'text/javascript; charset=utf-8'],
-  '/sim-beasts.js': ['sim-beasts.js', 'text/javascript; charset=utf-8'],
-  '/sim-places.js': ['sim-places.js', 'text/javascript; charset=utf-8'],
-  '/sim-trek.js': ['sim-trek.js', 'text/javascript; charset=utf-8'],
-  '/sim-ledger.js': ['sim-ledger.js', 'text/javascript; charset=utf-8'],
-  '/sim-tastes.js': ['sim-tastes.js', 'text/javascript; charset=utf-8'],
-  '/sim-forge.js': ['sim-forge.js', 'text/javascript; charset=utf-8'],
-  '/sim-house.js': ['sim-house.js', 'text/javascript; charset=utf-8'],
-  '/sim-serve.js': ['sim-serve.js', 'text/javascript; charset=utf-8'],
-  '/sim-gather.js': ['sim-gather.js', 'text/javascript; charset=utf-8'],
-  '/shared/sim/beasts.js': ['shared/sim/beasts.js', 'text/javascript; charset=utf-8'],
-  '/shared/sim/places.js': ['shared/sim/places.js', 'text/javascript; charset=utf-8'],
-  '/shared/sim/trek.js': ['shared/sim/trek.js', 'text/javascript; charset=utf-8'],
-  '/shared/sim/ledger.js': ['shared/sim/ledger.js', 'text/javascript; charset=utf-8'],
-  '/shared/sim/feasts.js': ['shared/sim/feasts.js', 'text/javascript; charset=utf-8'],
-  '/shared/sim/tastes.js': ['shared/sim/tastes.js', 'text/javascript; charset=utf-8'],
-  '/shared/sim/stuff.js': ['shared/sim/stuff.js', 'text/javascript; charset=utf-8'],
-  '/shared/sim/forge.js': ['shared/sim/forge.js', 'text/javascript; charset=utf-8'],
-  '/shared/sim/serve.js': ['shared/sim/serve.js', 'text/javascript; charset=utf-8'],
-  '/sim-wait.js': ['sim-wait.js', 'text/javascript; charset=utf-8'],
-  '/sim-clues.js': ['sim-clues.js', 'text/javascript; charset=utf-8'],
-  '/shared/sim/rise.js': ['shared/sim/rise.js', 'text/javascript; charset=utf-8'],
-  '/shared/sim/dossier.js': ['shared/sim/dossier.js', 'text/javascript; charset=utf-8'],
-  '/sim-dossier.js': ['sim-dossier.js', 'text/javascript; charset=utf-8'],
-  '/shared/sim/gear.js': ['shared/sim/gear.js', 'text/javascript; charset=utf-8'],
-  '/shared/sim/house.js': ['shared/sim/house.js', 'text/javascript; charset=utf-8'],
-  '/shared/sim/look.js': ['shared/sim/look.js', 'text/javascript; charset=utf-8'],
-  '/sim-art/bistro-day.webp': ['sim-art/bistro-day.webp', 'image/webp'],
-  '/sim-art/bistro-night.webp': ['sim-art/bistro-night.webp', 'image/webp'],
-  '/sim-art/bistro-tall-day.webp': ['sim-art/bistro-tall-day.webp', 'image/webp'],
-  '/sim-art/bistro-tall-night.webp': ['sim-art/bistro-tall-night.webp', 'image/webp'],
-  '/sim-art/coin.webp': ['sim-art/coin.webp', 'image/webp'],
-  '/sim-art/estate-day.webp': ['sim-art/estate-day.webp', 'image/webp'],
-  '/sim-art/estate-night.webp': ['sim-art/estate-night.webp', 'image/webp'],
-  '/sim-art/estate-tall-day.webp': ['sim-art/estate-tall-day.webp', 'image/webp'],
-  '/sim-art/estate-tall-night.webp': ['sim-art/estate-tall-night.webp', 'image/webp'],
-  '/sim-art/farm-day.webp': ['sim-art/farm-day.webp', 'image/webp'],
-  '/sim-art/farm-night.webp': ['sim-art/farm-night.webp', 'image/webp'],
-  '/sim-art/farm-tall-day.webp': ['sim-art/farm-tall-day.webp', 'image/webp'],
-  '/sim-art/farm-tall-night.webp': ['sim-art/farm-tall-night.webp', 'image/webp'],
-  '/sim-art/gate.webp': ['sim-art/gate.webp', 'image/webp'],
-  '/sim-art/lantern.webp': ['sim-art/lantern.webp', 'image/webp'],
-  '/sim-art/pawn-day.webp': ['sim-art/pawn-day.webp', 'image/webp'],
-  '/sim-art/pawn-night.webp': ['sim-art/pawn-night.webp', 'image/webp'],
-  '/sim-art/pawn-tall-day.webp': ['sim-art/pawn-tall-day.webp', 'image/webp'],
-  '/sim-art/pawn-tall-night.webp': ['sim-art/pawn-tall-night.webp', 'image/webp'],
-  '/shared/sim/staff.js': ['shared/sim/staff.js', 'text/javascript; charset=utf-8'],
-  '/shared/sim/effects.js': ['shared/sim/effects.js', 'text/javascript; charset=utf-8'],
-  '/shared/sim/engine.js': ['shared/sim/engine.js', 'text/javascript; charset=utf-8'],
-  '/shared/sim/endings.js': ['shared/sim/endings.js', 'text/javascript; charset=utf-8'],
-  '/shared/sim/trial.js': ['shared/sim/trial.js', 'text/javascript; charset=utf-8'],
-  '/shared/sim/events.js': ['shared/sim/events.js', 'text/javascript; charset=utf-8'],
-  '/shared/sim/factions.js': ['shared/sim/factions.js', 'text/javascript; charset=utf-8'],
-  '/shared/sim/tune.js': ['shared/sim/tune.js', 'text/javascript; charset=utf-8'],
-  '/settings-search.js': ['settings-search.js', 'text/javascript; charset=utf-8'],
-  '/game-play.js': ['game-play.js', 'text/javascript; charset=utf-8'],
-  '/vn-saves.js': ['vn-saves.js', 'text/javascript; charset=utf-8'],
-  '/vn-hud.js': ['vn-hud.js', 'text/javascript; charset=utf-8'],
-  '/vn-page.js': ['vn-page.js', 'text/javascript; charset=utf-8'],
-  '/vn-frames.js': ['vn-frames.js', 'text/javascript; charset=utf-8'],
-  '/zoom-view.js': ['zoom-view.js', 'text/javascript; charset=utf-8'],
-  '/sprite-live.js': ['sprite-live.js', 'text/javascript; charset=utf-8'],
-  '/crisp.js': ['crisp.js', 'text/javascript; charset=utf-8'],
-  '/shared/crisp.js': ['shared/crisp.js', 'text/javascript; charset=utf-8'],
-  '/shared/sprite-live.js': ['shared/sprite-live.js', 'text/javascript; charset=utf-8'],
-  '/shared/live-make.js': ['shared/live-make.js', 'text/javascript; charset=utf-8'],
-  '/live-maker.js': ['live-maker.js', 'text/javascript; charset=utf-8'],
-  '/live-make-worker.js': ['live-make-worker.js', 'text/javascript; charset=utf-8'],
-  '/shared/cutout.js': ['shared/cutout.js', 'text/javascript; charset=utf-8'],
-  '/shared/voice-models.js': ['shared/voice-models.js', 'text/javascript; charset=utf-8'],
-  '/whatsnew.js': ['whatsnew.js', 'text/javascript; charset=utf-8'],
-  '/shared/whatsnew.js': ['shared/whatsnew.js', 'text/javascript; charset=utf-8'],
-  '/diagnostics.js': ['diagnostics.js', 'text/javascript; charset=utf-8'],
-  '/perf-panel.js': ['perf-panel.js', 'text/javascript; charset=utf-8'],
-  '/regex-vet.js': ['regex-vet.js', 'text/javascript; charset=utf-8'],
-  '/blockwords.js': ['blockwords.js', 'text/javascript; charset=utf-8'],
-  '/global-scripts.js': ['global-scripts.js', 'text/javascript; charset=utf-8'],
-  // SillyTavern's script.js as a card's script imports it from beside "SillyTavern's page": what such scripts read of it.
-  '/script.js': ['st-script.js', 'text/javascript; charset=utf-8'],
-  '/tool-prompts.js': ['tool-prompts.js', 'text/javascript; charset=utf-8'],
-  '/quick-replies.js': ['quick-replies.js', 'text/javascript; charset=utf-8'],
-  '/guide.js': ['guide.js', 'text/javascript; charset=utf-8'],
-  '/plot.js': ['plot.js', 'text/javascript; charset=utf-8'],
-  '/plot-map.js': ['plot-map.js', 'text/javascript; charset=utf-8'],
-  '/plot-edit.js': ['plot-edit.js', 'text/javascript; charset=utf-8'],
-  '/tools.js': ['tools.js', 'text/javascript; charset=utf-8'],
-  '/plot-draft.js': ['plot-draft.js', 'text/javascript; charset=utf-8'],
-  '/shared/plot.js': ['shared/plot.js', 'text/javascript; charset=utf-8'],
-  '/shared/plot-map.js': ['shared/plot-map.js', 'text/javascript; charset=utf-8'],
-  '/shared/plot-import.js': ['shared/plot-import.js', 'text/javascript; charset=utf-8'],
-  '/sort-rows.js': ['sort-rows.js', 'text/javascript; charset=utf-8'],
-  '/resize-grips.js': ['resize-grips.js', 'text/javascript; charset=utf-8'],
-  '/gallery.js': ['gallery.js', 'text/javascript; charset=utf-8'],
-  '/art-style.js': ['art-style.js', 'text/javascript; charset=utf-8'],
-  '/storage.js': ['storage.js', 'text/javascript; charset=utf-8'],
-  '/card-pack.js': ['card-pack.js', 'text/javascript; charset=utf-8'],
-  '/backup.js': ['backup.js', 'text/javascript; charset=utf-8'],
-  '/sync.js': ['sync.js', 'text/javascript; charset=utf-8'],
-  '/look-pictures.js': ['look-pictures.js', 'text/javascript; charset=utf-8'],
-  '/shared/blockwords.js': ['shared/blockwords.js', 'text/javascript; charset=utf-8'],
-  '/dictation.js': ['dictation.js', 'text/javascript; charset=utf-8'],
-  '/icon.png': ['icon.png', 'image/png'],
-  '/favicon.ico': ['icon.ico', 'image/x-icon'],
-  // A phone's home screen (Safari「添加到主屏幕」, Android「安装应用」): see /manifest.webmanifest.
-  '/apple-touch-icon.png': ['apple-touch-icon.png', 'image/png'],
-  '/icon-192.png': ['icon-192.png', 'image/png'],
-  '/icon-512.png': ['icon-512.png', 'image/png'],
-}
+
 // Fetched by a phone without the access cookie (the icon is read before anyone logs in).
 // /script.js too: a card's frame (no cookie of its own) imports it, and it holds nothing of the player's.
 const OPEN_FILES = new Set([...LOCAL_LIBS, '/icon.png', '/favicon.ico', '/apple-touch-icon.png', '/icon-192.png', '/icon-512.png', '/manifest.webmanifest', '/script.js'])
@@ -465,7 +202,7 @@ const TEXT_EXPORT_TYPES = new Set(['text/plain', 'text/markdown', 'application/o
 // carries the card twice, as V2 "chara" and V3 "ccv3", as SillyTavern writes it): these take a file up to about 110 MB.
 // A card's CG comes the same way: a video CG (动态 CG) is up to 100 MB (card-cgs.mjs), about 134 MB as base64.
 const MAX_UPLOAD = 150 * 1024 * 1024
-const UPLOADS = /^\/api\/(?:cards\/(?:import|inspect)|worldbooks\/import|presets\/import|presets\/[\w-]+\/helper-scripts|cards\/[\w-]+\/cgs\/[\w-]+\/pictures)$/
+const UPLOADS = /^\/api\/(?:extensions(?:\/inspect)?|cards\/(?:import|inspect)|worldbooks\/import|presets\/import|presets\/[\w-]+\/helper-scripts|cards\/[\w-]+\/cgs\/[\w-]+\/pictures)$/
 
 /** `<provider>/<model>` stays as it is; subscription aliases become catalog ids. */
 const modelRef = ref => (isProviderRef(ref) ? ref : canonicalModel(ref))
@@ -503,7 +240,7 @@ async function readBody(req, max = MAX_BODY) {
 
 // Requests that change nothing worth retracing, or come too often to read (a card frame's own
 // writes, previews, checks, read-aloud): left out of the operations log. Turns are logged by streamTurn.
-const UNLOGGED = /^\/api\/(diagnostics|presence|theme-link\/|theme-agent|tts|frame-fetch|ejs\/check|mvu\/parse|vn\/expressions|cards\/inspect|providers\/models|media\/(voices\/|transcribe|novelai\/check|comfy\/models|draws-from-picture)|chats\/[\w-]+\/(turn|regenerate|continue|preview|display-render|frame-vars|stop)$)/
+const UNLOGGED = /^\/api\/(diagnostics|manual\/|presence|theme-link\/|theme-agent|tts|frame-fetch|ejs\/check|mvu\/parse|vn\/expressions|cards\/inspect|providers\/models|media\/(voices\/|transcribe|novelai\/check|comfy\/models|draws-from-picture)|chats\/[\w-]+\/(turn|regenerate|continue|preview|display-render|frame-vars|stop)$)/
 // Settings whose short values are worth seeing (which model, which proxy mode), not only that they changed.
 const VALUES_SHOWN = /^\/api\/(settings|media\/settings|update\/settings)$/
 
@@ -560,6 +297,12 @@ function sendPiece(req, res, found) {
   }
   res.writeHead(206, { ...headers, 'content-range': `bytes ${start}-${end}/${size}`, 'content-length': end - start + 1 })
   return send(start, end)
+}
+
+function sendChatAnswer(mode, res, value) {
+  const body = mode === '2' ? encodeAnswer(value) : value
+  if (body !== value) res.setHeader(SHARED_STATES_HEADER, '2')
+  return sendJson(res, 200, mode === '1' ? shareStates(value) : body)
 }
 
 function sendJson(res, status, value) {
@@ -688,17 +431,26 @@ function readCardUpload(body, packed = null) {
  * @param update - tests replace parts of the updater (server/update/index.mjs:
  *   root, feed, check, spawnSwitch...).
  * @param toolGuard - tests: where the file tools may go (tools/paths.mjs createGuard), instead of this computer's.
+ * @param chatgpt - tests: { endpoints } in place of OpenAI's addresses (server/chatgpt/login.mjs OPENAI).
  * @param workshop - tests: { sources } in place of the official 工坊 source (server/workshop/index.mjs).
  */
-export function createApp({ dataRoot, proxy, onShutdown, boot = null, idleExitMs = 0, edition = 'personal', accessToken = null, update = {}, contentUpdates = null, toolGuard = null, workshop: workshopOptions = {}, sync: syncOptions = {} } = {}) {
+export function createApp({ dataRoot, chatForm = 1, compressViews = true, compressStatic, proxy, onShutdown, boot = null, idleExitMs = 0, edition = 'personal', accessToken = null, update = {}, contentUpdates = null, toolGuard = null, workshop: workshopOptions = {}, sync: syncOptions = {}, chatgpt: chatgptOptions = {} } = {}) {
   const features = { ...featuresOf(edition), direct: true }
+  const viewMode = req => {
+    const requested = req.headers[SHARED_STATES_HEADER]
+    return requested === '2' && !compressViews ? undefined : requested
+  }
   // Which server process answers: a page waiting out a restart (设置 → 更多 → 更新) reloads when it changes.
   const instance = randomBytes(6).toString('hex')
   // A tree without the subscription backend (CicaTavern, the phone) has no subscription whatever the edition says.
   if (!subscriptionBackend) features.subscription = false
   // This install's own model backends (beside the subscription, in its folder): their providers join the saved ones.
   let localBackends = []
-  const store = createStore(dataRoot ?? defaultDataRoot(features.dataDir), { subscription: features.subscription, lan: features.lan, localProviders: () => localBackends.flatMap(backend => backend.providers()) })
+  const desktopChats = ['personal', 'desktop', 'release'].includes(edition) && ['win32', 'darwin', 'linux'].includes(process.platform)
+  const store = createStore(dataRoot ?? defaultDataRoot(features.dataDir), {
+    chatForm, summarizeChat: chatSummary, reuseOpening: typeof WeakRef === 'function', nativeChatReads: desktopChats,
+    subscription: features.subscription, lan: features.lan, localProviders: () => localBackends.flatMap(backend => backend.providers()),
+  })
   if (features.subscription && subscriptionBackend?.createLocalBackends) localBackends = subscriptionBackend.createLocalBackends({ store })
   // 设置 → 更多 → 错误日志.
   const diagnostics = createDiagnostics(store.dirs.root, store, { version: VERSION, edition: features.edition, appName: features.appName })
@@ -730,6 +482,8 @@ export function createApp({ dataRoot, proxy, onShutdown, boot = null, idleExitMs
     },
   }
   const ledger = createLedger(store)
+  const chatgpt = features.chatgptLogin ? createChatgpt() : null
+  if (chatgpt) localBackends = [...localBackends, chatgpt.plan]
   const subscription = features.subscription
     ? subscriptionBackend.createSubscription({
         store,
@@ -755,13 +509,20 @@ export function createApp({ dataRoot, proxy, onShutdown, boot = null, idleExitMs
     readGroups: async id => (await views.cgs(id)).groups,
     subscription, rulebooks, simbooks, app: { version: VERSION, platform }, tools, transport,
     onNotice: (chat, kind, nodeId) => notice(chat, kind, nodeId),
+    // A provider of the player's own that was given the plan's id before there was one is not the plan.
+    mayUse: async ref => !isPlanRef(ref) || !chatgpt || chatgpt.plan.admits() || (await store.getProviders()).some(p => p.id === chatgpt.plan.api && !p.local),
     onSaveWarning: ({ code, stage, turnId, reason }) => diagnostics.note({
       level: 'warn', what: msg`回复已保存，但全局变量未保存`, detail: `${code} · ${stage} · ${turnId} · ${reason}`,
     }),
   })
+  // 剧情向导 (plans/21): the guide's own talk beside each chat.
+  const guide = createGuide(store, { engine })
+  // A sync or backup restore replaces both files. A guide answer would
+  // otherwise finish in a different conversation after the swap.
+  const chatBusy = id => engine.isRunning(id) || guide.isRunning(id)
   // 多端同步 (server/sync/, plans/36): its own port when this device lets others connect; started with the server.
   const sync = createSync(store, {
-    features, isRunning: chatId => engine.isRunning(chatId), version: VERSION,
+    features, isRunning: chatBusy, version: VERSION,
     // What the workshop put in (below) keeps its limits on the other device, or stays here.
     workshop: { owned: () => workshop.localIds(), originOf: id => workshop.originOf(id), noteCard: (id, origin) => workshop.noteCard(id, origin), checkCards: () => workshop.checkCards() },
     globals: { read: owned => plugins.portable(owned), write: (doc, owned) => plugins.takePortable(doc, owned) },
@@ -769,7 +530,11 @@ export function createApp({ dataRoot, proxy, onShutdown, boot = null, idleExitMs
     ...syncOptions,
   })
   // Image backends of this computer's own, offered beside the usual ones: Codex where the user has it (codex-drawing.mjs).
-  const ownBackends = features.codexDrawing ? [createCodexDrawing({ store, proxy: () => isolation.proxy })] : []
+  // On the phone, the drawing apps beside this one (phone-drawing.mjs).
+  const ownBackends = [
+    ...(features.codexDrawing ? [createCodexDrawing({ store, proxy: () => isolation.proxy })] : []),
+    ...(features.phoneDrawing ? [createPhoneDrawing({ store })] : []),
+  ]
   // 抽图历史: the pictures a card's places had before they were drawn again (draw-history.mjs).
   const avatarThumbs = createAvatarThumbs(store)
   const drawHistory = createDrawHistory(store, { keep: async () => (await media.settings()).drawHistory })
@@ -786,9 +551,12 @@ export function createApp({ dataRoot, proxy, onShutdown, boot = null, idleExitMs
   // What the workshop put in (created below; asked only when a request comes): copies of its regex keep the mark.
   // Before a 正则集 goes, what the workshop's regex does is noted (第九次复核 X8: one deleted still counts).
   const regex = createRegex(store, { workshopPrints: () => workshop.localIds(), beforeDelete: () => workshopRegexNow().catch(() => null) })
-  const picks = createPickLists(store)
+  const picks = createPickLists(store, { drop: (key, options) => toBin(key, options) })
   const blockWords = createBlockWords(store)
-  const scenes = createScenes(store, { media, history: drawHistory })
+  const scenes = createScenes(store, {
+    media, history: drawHistory, overlay: remoteMedia.sprites,
+    remoteFile: async (cardId, file) => assetCache.nativeFile(await remoteMedia.metadata(cardId), 'sprites', file),
+  })
   // 表情包 (plans/27): each cast member's stickers, kept with the card.
   const stickers = createStickers(store, { media, scenes })
   const cardCgs = createCardCgs(store)
@@ -826,12 +594,29 @@ export function createApp({ dataRoot, proxy, onShutdown, boot = null, idleExitMs
   // chat-gone; anything else, a save that failed too: failed), which the answer gives as `code` beside the words (the
   // server's last catch, below) and the page passes on to the plugin (web/compat.js): the words change with the language.
   const storageError = (status, message, storageCode) => Object.assign(httpError(status, message), { storageCode })
+  /** A plugin as it runs now (shared/abilities.js pluginNow), or undefined. */
+  const pluginHere = async id => pluginsNow(await store.getGlobalScripts()).find(one => one.id === id)
+  /** Throws unless `plugin` declared `need` (`undeclared`, said in `undeclared`'s words where given) and the player has it on (`not-allowed`). */
+  const holdTo = (plugin, need, undeclared = msg`插件「${plugin.name}」没有声明「${abilityName(need)}」，没有执行`) => {
+    if (plugin.uses.includes(need)) return
+    if (plugin.off?.includes(need)) throw refusal(403, msg`玩家在权限里关掉了插件「${plugin.name}」的「${abilityName(need)}」，没有执行`, 'not-allowed')
+    throw refusal(403, undeclared, 'undeclared')
+  }
+  /** The plugin that asks, on and with `need` declared (CicaTavern.model, .chat, .memory: plugin-api.mjs). */
+  const apiPlugin = async (id, need) => {
+    const plugin = await pluginHere(id)
+    if (!pluginRunnable(plugin)) throw refusal(403, msg`插件当前不可用`, 'unavailable')
+    holdTo(plugin, need)
+    return plugin
+  }
   const pluginStorage = async (id, body, admin) => {
     try {
       const chat = admin ? null : body?.chat
       if (admin && !['usage', 'grant', 'export', 'clear'].includes(body?.op)) throw storageError(400, 'Invalid operation', 'invalid')
       if (!admin && (typeof chat !== 'string' || !/^[\w-]{1,64}$/.test(chat))) throw storageError(400, 'Invalid chat', 'invalid')
-      return await frameStorage.plugin(id, chat, body, { admin, verify: async () => {
+      if (body?.scope !== undefined && !['chat', 'plugin'].includes(body.scope)) throw storageError(400, 'Invalid scope', 'invalid')
+      // What a plugin keeps for all chats is under no chat's id (`*`, which none can have).
+      return await frameStorage.plugin(id, body?.scope === 'plugin' && !admin ? '*' : chat, body, { admin, verify: async () => {
         const plugin = pluginsOf(await store.getGlobalScripts()).find(one => one.id === id)
         if (!plugin) throw storageError(404, msg`插件不存在`, 'unavailable')
         if (!admin) {
@@ -856,6 +641,8 @@ export function createApp({ dataRoot, proxy, onShutdown, boot = null, idleExitMs
     const done = await removePlugin(id)
     // What this server's player said to its reading aloud on a cloud service (plugin-voice.mjs).
     await forgetVoice(store, id).catch(() => {})
+    const models = await store.getGlobalScripts().catch(() => null)
+    if (models && pluginModels(models)[id]) await store.saveGlobalScripts({ ...models, pluginModels: withPluginModel(models, id, null) }).catch(() => {})
     const forgot = [`plugin:${id}`]
     const meta = await store.getGlobalScripts().catch(() => null)
     // Its first name, when it was renamed since (plugins.mjs keptNameOf): what it kept by name is under that one.
@@ -940,7 +727,11 @@ export function createApp({ dataRoot, proxy, onShutdown, boot = null, idleExitMs
   let packUpload = null
   // 备份与换设备 (backup.mjs): the export ticked (fetched from GET /api/backup/exports/:token, written as it is sent),
   // and the zip sent to be imported, kept in a file of its own until it is imported or let go of. One of each.
-  const backup = createBackup(store, { chatBusy: id => engine.isRunning(id) || guide.isRunning(id), version: VERSION, edition: features.edition, platform: features.edition === 'android' ? 'android' : process.platform, storeOptions: { subscription: features.subscription, lan: features.lan } })
+  // 扩展 (extensions.mjs, plans/86): code from a local file that runs in the page. Where the edition has it.
+  const extensions = features.extensions ? createExtensions(store, {
+    backup: () => backup, version: VERSION, platform: features.edition, busy: () => writing() || backup.status().state === 'running', returning: keys => changes.bringBack(keys), restored: dataRestored,
+  }) : null
+  const backup = createBackup(store, { extensions, chatBusy, version: VERSION, edition: features.edition, platform: features.edition === 'android' ? 'android' : process.platform, storeOptions: { subscription: features.subscription, lan: features.lan } })
   const backupUploads = path.join(store.dirs.root, 'backup-upload')
   let backupExport = null
   let backupUpload = null
@@ -951,6 +742,18 @@ export function createApp({ dataRoot, proxy, onShutdown, boot = null, idleExitMs
     const file = backupUpload?.file
     backupUpload = null
     if (file) await rm(file, { force: true }).catch(() => {})
+  }
+  /** Everything on disk may be another by now (备份 read in, an extension's 退回): nothing kept in memory from before is used, and the open pages read again. */
+  async function dataRestored({ chats = [] } = {}) {
+    // A card, preset or plugin deleted and back again keeps what its frames save (frameStorage.again).
+    const cards = await store.listCardNames().catch(() => [])
+    for (const { id } of cards) frameStorage.again(id)
+    for (const { id } of await store.listPresets().catch(() => [])) frameStorage.again(`preset:${id}`)
+    for (const { id } of (await store.getGlobalScripts().catch(() => null))?.plugins ?? []) frameStorage.again(`plugin:${id}`)
+    store.notify({ kind: 'card' })
+    for (const { id, cardId } of chats) store.notify({ kind: 'chat', id, cardId })
+    prompts.forget()
+    uiLanguage = null
   }
   const keepFor = (slot, clear) => {
     const timer = setTimeout(clear, TEXT_EXPORT_KEPT_MS)
@@ -991,6 +794,22 @@ export function createApp({ dataRoot, proxy, onShutdown, boot = null, idleExitMs
     return result.handled
   }
 
+  // The preset's regex as a chat's scripts were shown it, that chat's own changes on top, since the preset's were last
+  // changed: written back with the preset they are no change to it, or a switch made for one chat would go into the
+  // preset. Chat id → { base, lists }.
+  const regexShown = new Map()
+  const shownRegex = chatId => regexShown.get(chatId)?.lists ?? []
+  function noteShown(chatId, preset, list) {
+    const base = JSON.stringify([preset.id, preset.regexScripts])
+    const known = regexShown.get(chatId)
+    const lists = known?.base === base ? known.lists : []
+    regexShown.delete(chatId)
+    regexShown.set(chatId, { base, lists: [...lists.filter(one => JSON.stringify(one) !== JSON.stringify(list)), list].slice(-6) })
+    if (regexShown.size > 20) regexShown.delete(regexShown.keys().next().value)
+  }
+  // A built-in preset, as scripts call it.
+  const stockName = chat => (chat.presetId === VN_ID ? '视觉小说预设' : '基础预设')
+  const presetName = ({ id, name, importedAt }) => ({ id, name: String(name ?? ''), importedAt: importedAt ?? '' })
   /**
    * The presets as a chat's scripts see them (Tavern Helper's preset functions): the one in use whole, the others by
    * name; and the chat's regex as getTavernRegexes hands them over, at once ({ global, preset, character }).
@@ -998,10 +817,12 @@ export function createApp({ dataRoot, proxy, onShutdown, boot = null, idleExitMs
   async function thPresetInfo(chat) {
     const [list, regexes] = await Promise.all([store.listPresets(), chatRegexes(store, chat)])
     const own = list.find(p => p.id === chat.presetId)
-    const loaded = own ? own.name : chat.presetId === VN_ID ? '视觉小说预设' : '基础预设'
+    const loaded = own ? own.name : stockName(chat)
     const regex = Object.fromEntries(['global', 'preset', 'character'].map(type => [type, regexes.get({ type })]))
-    const inUse = thPreset(own ?? { prompts: [] })
-    inUse.extensions = { regex_scripts: regex.preset }
+    const preset = await presetFor(store, chat.presetId ?? BASIC_ID) ?? await presetFor(store, BASIC_ID)
+    const inUse = preset.builtin ? thPresetWhole(builtinToRead(preset, (await store.getSettings()).language)) : thPresetWhole(preset, await store.getPresetScripts(preset.id))
+    inUse.extensions.regex_scripts = regex.preset
+    if (own) noteShown(chat.id, own, regex.preset)
     return { names: list.map(p => p.name), loaded, inUse, editable: Boolean(own), regexes: regex }
   }
 
@@ -1030,8 +851,45 @@ export function createApp({ dataRoot, proxy, onShutdown, boot = null, idleExitMs
     history: drawHistory,
     lookPictures,
   })
-  // 剧情向导 (plans/21): the guide's own talk beside each chat.
-  const guide = createGuide(store, { engine })
+  /** Of these things (changes.mjs keys), those 工坊 → 已安装 holds. */
+  async function fromWorkshop(keys) {
+    const ids = await workshop.localIds().catch(() => ({}))
+    return keys.filter(key => {
+      const { type, id } = keyParts(key)
+      return ids[type === 'book' ? 'worldbook' : type]?.has(id)
+    })
+  }
+  // 改动和回收站 (changes.mjs): what plugins and scripts change, and every 删除 of a card, a preset, a lorebook, a persona.
+  const changes = createChanges(store, {
+    frames: frameStorage,
+    async before(key) {
+      const { type, id } = keyParts(key)
+      if (type === 'card') {
+        downloads.forget(id)
+        assetCache.letGo(id)
+        novelVn.forget(id)
+      }
+      // What a preset from the workshop's regex does is kept before it goes, so a script cannot take it in as a chat's own
+      // after (第十次复核 Y4, as a 正则集's: regex.mjs beforeDelete).
+      if (type === 'preset') await workshopRegexNow().catch(() => null)
+      return (await fromWorkshop([key])).length ? { workshop: true } : {}
+    },
+    beside(key) {
+      const { type, id } = keyParts(key)
+      if (!['card', 'preset', 'book'].includes(type)) return {}
+      const owner = type === 'card' ? id : type === 'preset' ? key : ''
+      return {
+        files: [...forge.letGo(type, id), ...(type === 'card' ? [plotDraft.letGo(`card-${id}`), assetCache.letGo(id)] : [])],
+        ...(owner ? { owner, storage: path.join(store.dirs.root, 'frame-storage', frameStorageName(owner)) } : {}),
+      }
+    },
+    async after(key, { deleted, raw, at }) {
+      const { type, id } = keyParts(key)
+      if (type === 'preset') engine.cardScripts.forgetPreset(id)
+      if (raw !== undefined) await cardScriptsFor(store).remember(id, raw)
+      tellPages({ kind: 'library', key, at, ...(deleted ? { deleted: true } : {}) })
+    },
+  })
   const plotDraft = createPlotDraft(store, { engine, forgeCard: id => forge.plotCard(id), forgeModel: id => forge.cardModel(id) })
   // Something a model is writing for the player: the server does not quit or restart under it.
   // 读小说 (novel-vn.mjs): a novel read a chapter at a time in the visual novel mode.
@@ -1057,6 +915,8 @@ export function createApp({ dataRoot, proxy, onShutdown, boot = null, idleExitMs
   const privacyVersion = contentUpdates?.channel === 'stable' ? PRIVACY_NOTICE + 1 : PRIVACY_NOTICE
   let content = null
   let contentError = null
+  // The parameters of this run (server/update/content/tune.mjs): a 小修复's, else the app's own.
+  const tune = () => tuned(content?.tune())
   let closingContent
   const closeContent = () => (closingContent ??= content?.close())
   async function startContent() {
@@ -1219,13 +1079,62 @@ export function createApp({ dataRoot, proxy, onShutdown, boot = null, idleExitMs
   /** 边玩边整理 for a chat view: under way, or why the last one failed. */
   function tidyState(id) {
     const error = engine.tidyError(id)
-    return { ...(engine.isTidying(id) ? { tidying: true } : {}), ...(error ? { memoryError: error } : {}) }
+    const progress = engine.condenseProgress(id)
+    return { ...(engine.isTidying(id) ? { tidying: true } : {}), ...(progress ? { condensing: progress } : {}), ...(error ? { memoryError: error } : {}) }
   }
 
   /** The 记忆簿 window's view: the book, the 长期记忆 settings, a tidy under way. */
   async function memoryReply(id, chat) {
     const settings = await store.getSettings()
     return { ...memoryView(chat), settings: settings.memory, ...tidyState(id) }
+  }
+
+  /**
+   * ChatGPT 会员 (server/chatgpt/): the player's own sign-in, and its models as one more of the app's own backends. Nothing
+   * goes out here. `listing`: the model list being read, right after a sign-in too, so the page is told of both at once.
+   */
+  function createChatgpt() {
+    const endpoints = chatgptOptions.endpoints ?? OPENAI
+    const text = (url, options) => fetchText(url, { ...options, proxy: isolation.proxy })
+    const login = createChatgptLogin({ file: path.join(store.dirs.root, 'chatgpt-login.json'), endpoints, fetchText: text })
+    const plan = createChatgptPlan({
+      file: path.join(store.dirs.root, 'chatgpt-plan.json'), login, endpoints, fetchText: text,
+      proxy: () => isolation.proxy, origin: currentOrigin, learnContext: heard => store.learnModelContext(heard),
+    })
+    const missing = () => {
+      const { state } = login.view()
+      return httpError(400, state === 'ready' ? msg`还没有取到 ChatGPT 会员的模型：到「模型供应商」的「ChatGPT 会员」里点「重新获取」，或者换一个模型`
+        : state === 'expired' ? msg`ChatGPT 的登录失效了：到「模型供应商」的「ChatGPT 会员」里重新登录，或者换一个模型`
+          : state === 'no-plan' ? msg`ChatGPT 登录了，但没有允许使用会员额度：到「模型供应商」的「ChatGPT 会员」里重新登录并同意，或者换一个模型`
+            : msg`还没登录 ChatGPT：到「模型供应商」的「ChatGPT 会员」里登录，或者换一个模型`)
+    }
+    addApi(plan.api, plan.complete, { pictures: true, missing })
+    const self = { login, plan, listing: null, failed: '' }
+    self.list = () => (self.listing ??= plan.refreshModels().then(() => { self.failed = '' }, error => {
+      self.failed = error.message
+      throw error
+    }).finally(() => { self.listing = null }))
+    login.onChange(() => {
+      self.failed = ''
+      if (login.view().state === 'ready') self.list().catch(() => {})
+    })
+    return self
+  }
+
+  /** What the page shows of it. Another device is told neither the account nor what went wrong with a sign-in it cannot make. */
+  async function chatgptView() {
+    await chatgpt.listing?.catch(() => {})
+    const { state, email = '', error = null } = chatgpt.login.view()
+    const local = !currentOrigin().remote
+    const trouble = error ?? (state === 'ready' && chatgpt.failed ? { code: 'models', message: chatgpt.failed } : null)
+    return { available: true, local, state, ...(local ? { email, error: trouble } : {}), models: chatgpt.plan.providers()[0]?.models ?? [], ...chatgpt.plan.settings() }
+  }
+
+  /** Signing in and out, the list and the switches: only on the computer CicaTavern runs on. */
+  const chatgptHere = work => async (...args) => {
+    if (currentOrigin().remote) throw httpError(403, msg`只能在运行 CicaTavern 的电脑上操作`)
+    const more = await work(...args)
+    return { ...(await chatgptView()), ...more }
   }
 
   /** 换画风: the chat's styles at its newest message, for those of its cast with a 立绘 (art-styles.mjs artStyleView). */
@@ -1235,19 +1144,36 @@ export function createApp({ dataRoot, proxy, onShutdown, boot = null, idleExitMs
     return artStyleView(activePath(chat), art, media.cardMediaOf(card).roster, { listed, userName: chat.names?.user ?? '' })
   }
 
-  /** Stream one generation as server-sent events. */
+  // The first open used to parse the entire chat again merely to offer
+  // a macro upgrade. Reuse the exact chat, card and books of that open.
+  async function macroRulesOf(chat, loaded) {
+    const policy = macroPolicyOf(chat)
+    if (policy >= MACRO_POLICY) return { policy, current: MACRO_POLICY, usesNew: false }
+    const card = loaded?.card ?? await store.getCard(chat.cardId).catch(() => null)
+    const books = loaded?.books ?? (card ? await booksForCard(store, card, null, chat) : [])
+    const [preset, globalScripts, regexSets] = await Promise.all([
+      presetFor(store, chat.presetId).catch(() => null), store.getRegex(), store.getRegexSets(),
+    ])
+    // The author's note and regex replacements can also refer to the newer macros.
+    const usesNew = books.some(book => book.entries.some(entry => usesNewMacros(entry.content))) || (preset?.prompts ?? []).some(p => usesNewMacros(p.content))
+      || usesNewMacros(card?.postHistoryInstructions) || scriptsOf(card, preset, globalScripts, regexSets, chat.regexChanges).some(script => !script.disabled && usesNewMacros(script.replaceString))
+    return { policy, current: MACRO_POLICY, usesNew }
+  }
+
   /**
    * What a chat's card frames read (compat.js): its books' names, its variables, the persona, the key its pictures
    * open with (avatarKey) and which pictures the card has (CicaTavern.assetUrl, web/shared/frame-assets.js).
    */
   async function frameInfoOf(chat) {
     const [card, settings] = await Promise.all([store.getCard(chat.cardId), store.getSettings()])
-    const [books, { persona }, assets, ui, library, cardVars, mirrorAnchors] = await Promise.all([booksForCard(store, card, settings), chatPicks(store, chat, card), cardAssets(card), frameUiOf(card), store.listBookNames().catch(() => []), engine.cardScripts.variablesOf(card), engine.cardScripts.anchorsOf(card).catch(() => [])])
+    const [books, { persona }, assets, ui, library, cardVars, mirrorAnchors, personas, presets] = await Promise.all([booksForCard(store, card, settings), chatPicks(store, chat, card), cardAssets(card), frameUiOf(card), store.listBookNames().catch(() => []), engine.cardScripts.variablesOf(card), engine.cardScripts.anchorsOf(card).catch(() => []), store.getPersonas(), store.listPresetSummaries(presetName)])
     // 卡片界面代码: which version (its address changes with it, so frames keep it cached) and the libraries it uses.
     const frameUi = ui ? { v: ui.v, libs: ui.libs } : null
     // The library's books by name too (library): Tavern Helper reads any imported book by name, used by the chat or not.
     // mirrorAnchors: the card's own markup its scripts look for (plans/63, compat.js frameMirror).
-    return { books: { ...bookNames(books, card, settings.globalBookIds ?? [], chat), library }, vars: chat.frameVars ?? {}, globalVars: settings.globalVars ?? {}, ...(Object.keys(cardVars).length ? { cardVars } : {}), persona: { description: playerOf(card, persona, chat.names.user).description ?? '' }, avatarKey: avatarKey(chat.cardId), assets, frameUi, ...(card.alternateGreetings?.length && activePath(chat).length === 1 ? { openingTexts: greetingsOf(card) } : {}), ...(mirrorAnchors.length ? { mirrorAnchors } : {}) }
+    // Optional: failure of this hint must not block loading the conversation.
+    const macroRules = !card.direct && !chat.noticeEdited ? await macroRulesOf(chat, { card, books }).catch(() => null) : null
+    return { ...(macroRules ? { macroRules } : {}), books: { ...bookNames(books, card, settings.globalBookIds ?? [], chat), library }, vars: chat.frameVars ?? {}, globalVars: settings.globalVars ?? {}, ...(Object.keys(cardVars).length ? { cardVars } : {}), persona: { description: playerOf(card, persona, chat.names.user).description ?? '' }, personas: { current: persona.id, description: persona.description ?? '', items: personas.items.map(({ id, name }) => ({ id, name })) }, presets: { names: presets.map(one => one.name), loaded: presets.find(one => one.id === chat.presetId)?.name ?? stockName(chat) }, avatarKey: avatarKey(chat.cardId), assets, frameUi, ...(card.alternateGreetings?.length && activePath(chat).length === 1 ? { openingTexts: greetingsOf(card) } : {}), ...(mirrorAnchors.length ? { mirrorAnchors } : {}) }
   }
 
   /**
@@ -1277,20 +1203,32 @@ export function createApp({ dataRoot, proxy, onShutdown, boot = null, idleExitMs
       artStyles.read(card.id).catch(() => null),
     ])
     const cached = await assetCache.index(card)
-    const index = assetIndexOf({ roster: card.media?.roster ?? [], sprites: drawn.sprites, expressions: drawn.expressions, outfits: drawn.outfits, scenes: places.scenes ?? [], groups: cgs.groups ?? [], images, game, art })
+    const index = assetIndexOf({ roster: card.media?.roster ?? [], sprites: drawn.sprites, expressions: drawn.expressions, outfits: drawn.outfits, closet: drawn.closet, scenes: places.scenes ?? [], groups: cgs.groups ?? [], images, game, art })
     return cached.length ? { ...index, cached } : index
   }
 
-  async function streamTurn(res, chatId, args, { shared = false } = {}) {
-    res.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8', 'cache-control': 'no-store', 'x-accel-buffering': 'no' })
+  // SillyTavern's request events, to the scripts on the page that sent the turn (page-request.mjs).
+  const pageAsks = createPageAsks({ newId: () => randomUUID() })
+
+  async function streamTurn(res, chatId, args, { shared = false, pageScripts = false } = {}) {
+    const book = httpError(409, msg`这是读小说的对话，不能在这里写；想接着这个故事玩，可以照这部小说做一张卡`)
+    const begin = chat => {
+      if (isBookChat(chat)) throw book
+      res.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8', 'cache-control': 'no-store', 'x-accel-buffering': 'no' })
+    }
     const send = event => {
       // Other pages showing this chat say it is being written (and show the turn once it is saved).
       if (event.type === 'start') tellPages({ kind: 'chat', id: chatId, running: true })
+      if (event.type === 'done' && shared === '2') {
+        const encoded = encodeAnswer(event)
+        if (encoded !== event) event = { ...encoded, sharedStates: 2 }
+      }
       res.write(`data: ${JSON.stringify(event)}\n\n`)
     }
     const what = `${args.continueId ? msg`继续生成` : args.userNodeId ? msg`重新生成` : msg`生成回复`} · ${chatId}`
     try {
-      const turn = await engine.runTurn(chatId, args, send, { keepCut: true })
+      const askPage = pageScripts ? pageAsks.forStream({ chatId, tell: asked => emitTurn(send, { type: 'page_request', id: asked.id, request: asked.request, canUseTools: asked.canUseTools }), onClose: gone => res.once('close', gone) }) : null
+      const turn = await engine.runTurn(chatId, args, send, { keepCut: true, onRead: begin, askPage })
       const { nodeId, cut, warnings } = turn
       // A reply that stopped partway stays as it is: nothing more is asked of a provider that just went, or of one told to stop.
       // An incomplete settings save is not a failed generation: the reply is whole and saved, so what follows a
@@ -1301,16 +1239,23 @@ export function createApp({ dataRoot, proxy, onShutdown, boot = null, idleExitMs
       const viewing = span('chat.view')
       const view = chatView(chat)
       viewing({ messages: view.path.length })
-      send({ type: 'done', nodeId, chat: shared ? shareStates(view) : view, ...(warnings?.length ? { warnings } : {}), ...(cut ? { cut: { stopped: cut.stopped, message: said } } : {}), ...(trace() ? { perf: traceReport() } : {}) })
+      emitTurn(send, { type: 'done', nodeId, chat: shared === '1' ? shareStates(view) : view, ...(warnings?.length ? { warnings } : {}), ...(cut ? { cut: { stopped: cut.stopped, message: said } } : {}), ...(trace() ? { perf: traceReport() } : {}) })
       await noteTurn(what, chat, chat.nodes[nodeId]).catch(() => {})
       if (cut) return res.end()
       // 边玩边整理 (长期记忆), on its own once the turn is in: the pages hear when it starts and when it ends.
       let tidyStarted = false
-      engine
-        .tidyMemory(chatId, nodeId, { onStart: () => { tidyStarted = true; tellPages({ kind: 'chat', id: chatId }) } })
+      runWithOrigin({ kind: 'background' }, () => engine
+        .tidyMemory(chatId, nodeId, { onStart: () => { tidyStarted = true; tellPages({ kind: 'chat', id: chatId }) } }))
         .then(() => { if (tidyStarted) tellPages({ kind: 'chat', id: chatId }) })
     } catch (error) {
-      send({ type: 'error', status: error.status ?? 500, message: localize(error.message), ...(error.contextFull ? { contextFull: true } : {}) })
+      // Another request can hold the reservation before it has identified a book.
+      // Only this pre-stream conflict needs a fallback read. Normal turns still read twice.
+      if (error === book || (!res.headersSent && error.status === 409 && isBookChat(await store.getChat(chatId).catch(() => null)))) {
+        return sendJson(res, 409, { error: book.message })
+      }
+      // Busy or missing chat: keep the existing SSE error contract.
+      if (!res.headersSent) begin(null)
+      emitTurn(send, { type: 'error', status: error.status ?? 500, message: localize(error.message), ...(error.contextFull ? { contextFull: true } : {}), ...(error.picturesRefused ? { picturesRefused: true } : {}) })
       // Stopped by the player (499) is no error. One without a status is this app's own mistake: its stack too.
       // In the log before the stream ends.
       if (error.status !== 499) {
@@ -1327,10 +1272,10 @@ export function createApp({ dataRoot, proxy, onShutdown, boot = null, idleExitMs
     const settings = await store.getSettings()
     // A story that stops midway is written on first (the block comes with the rest of it); so is one still cut at the
     // output limit with no update block in it, which may not have got to its end.
-    if (settings.autoFillUpdate === false || waitsForRest(node?.api?.truncated) || (node?.api?.truncated === true && !node.updateUnread) || !(await engine.missesUpdate(chat, node))) return chat
-    send({ type: 'filling' })
+    if (settings.autoFillUpdate === false || waitsForRest(node?.api?.truncated) || (node?.api?.truncated === true && !node.updateUnread) || !(await engine.missesUpdate(chat, node)) || !(await engine.mayFillUnasked(chat, node))) return chat
+    emitTurn(send, { type: 'filling' })
     try {
-      return await engine.fillUpdate(chatId, nodeId)
+      return await runWithOrigin({ kind: 'background' }, () => engine.fillUpdate(chatId, nodeId))
     } catch (error) {
       if (error.status !== 499) await diagnostics.note({ level: 'warn', what, detail: msg`自动补写变量没成功：${localize(error.message)}` }).catch(() => {})
       return store.getChat(chatId)
@@ -1344,10 +1289,10 @@ export function createApp({ dataRoot, proxy, onShutdown, boot = null, idleExitMs
   async function autoChoices(chatId, chat, nodeId, send, what) {
     const node = chat.nodes[nodeId]
     const settings = await store.getSettings()
-    if (settings.autoFillChoices === false || node?.api?.truncated || !engine.missesChoices(chat, node)) return chat
-    send({ type: 'choosing' })
+    if (settings.autoFillChoices === false || node?.api?.truncated || !engine.missesChoices(chat, node) || !(await engine.mayFillUnasked(chat, node))) return chat
+    emitTurn(send, { type: 'choosing' })
     try {
-      return await engine.rewriteChoices(chatId, nodeId, { auto: true })
+      return await runWithOrigin({ kind: 'background' }, () => engine.rewriteChoices(chatId, nodeId, { auto: true }))
     } catch (error) {
       if (error.status !== 499) await diagnostics.note({ level: 'warn', what, detail: msg`自动补写选项没成功：${localize(error.message)}` }).catch(() => {})
       return store.getChat(chatId)
@@ -1376,6 +1321,8 @@ export function createApp({ dataRoot, proxy, onShutdown, boot = null, idleExitMs
       ].filter(Boolean)
       await diagnostics.note({ what, detail: msg`插件请求钩子（${(hooks.plugins ?? []).join('、')}）：${parts.join('；') || msg`没有改动`}` })
     }
+    const scripts = node.api?.pageRequest
+    if (scripts) await diagnostics.note({ what, detail: [msg`卡或预设的脚本改了请求：${scripts.by.join('、')}`, scripts.system || scripts.history ? msg`系统提示或历史被改过，提示词缓存会失效` : ''].filter(Boolean).join('；') })
     if (node.api?.truncated === 'stopped') await diagnostics.note({ what, detail: msg`已停止，写好的部分留下了` })
     else if (node.api?.truncated === 'broken') await diagnostics.note({ level: 'warn', what, detail: msg`回复写到中途断了，写好的部分留下了` })
     else if (node.api?.truncated === 'timeout') await diagnostics.note({ level: 'warn', what, detail: msg`上游写到中途停住，应用等到超时断开了，写好的部分留下了` })
@@ -1432,7 +1379,7 @@ export function createApp({ dataRoot, proxy, onShutdown, boot = null, idleExitMs
    * A card frame reads or writes one of its chat's books (Tavern Helper getWorldbook / replaceWorldbook,
    * /setentryfield) or makes one (createWorldbook). Writes are the chat's own changes; one reaching the
    * frozen prefix rebuilds it.
-   * @param body - { action: 'get' | 'replace' | 'field' | 'create', name, entries?, uid?, field?, value? }
+   * @param body - { action: 'get' | 'replace' | 'field' | 'create' | 'bind' | 'chat', name, entries?, uid?, field?, value? }
    */
   async function frameBook(chatId, body) {
     const chat = await store.getChat(chatId)
@@ -1444,6 +1391,21 @@ export function createApp({ dataRoot, proxy, onShutdown, boot = null, idleExitMs
       if (created) await store.saveChat(chat)
       return { created, updatedAt: chat.updatedAt }
     }
+    // getOrCreateChatWorldbook: the chat's own book, made and bound when it has none. Reading which it is may be done
+    // while a reply is written; making one may not, as above.
+    if (body.action === 'chat') {
+      const trial = chatBookFor(structuredClone(chat), body.name, books)
+      if (trial.created && engine.isRunning(chatId)) throw httpError(409, msg`正在生成，先停止`)
+      const before = chat.boundBook
+      const { name, created } = chatBookFor(chat, body.name, books)
+      if (created || chat.boundBook !== before) await store.saveChat(chat)
+      return { name, created, updatedAt: chat.updatedAt }
+    }
+    // setChatLorebook(null): the chat has no book of its own any more (one the card made stays, and is still read).
+    if (body.action === 'bind' && body.name === null) {
+      if (bindChatBook(chat, null)) await store.saveChat(chat)
+      return { bound: '', updatedAt: chat.updatedAt }
+    }
     // A book of the library the chat does not use is read by name too, as Tavern Helper reads any imported book (诡秘之主
     // reads its companion books so); it stays out of the prompt, and what the card writes to it is this chat's.
     const wanted = String(body.name ?? '').trim()
@@ -1453,10 +1415,7 @@ export function createApp({ dataRoot, proxy, onShutdown, boot = null, idleExitMs
     // SillyTavern a chat book that is also the character's is read once, so nothing in the prompt changes; the name
     // is kept for getChatWorldbookName, so the card finds it bound when it looks again (诡秘之主 binds at each start).
     if (body.action === 'bind') {
-      if (chat.boundBook !== base.name) {
-        chat.boundBook = base.name
-        await store.saveChat(chat)
-      }
+      if (bindChatBook(chat, base)) await store.saveChat(chat)
       return { bound: base.name, updatedAt: chat.updatedAt }
     }
     const [current] = withChatChanges([base], chat)
@@ -1508,6 +1467,9 @@ export function createApp({ dataRoot, proxy, onShutdown, boot = null, idleExitMs
     card.coverArt = Date.now()
   }
 
+  /** Every card as the list shows it (cardSummary), from what the store keeps: enough to find one by its name, group or books. */
+  const cardRows = async () => (await store.listCardSummaries(cardSummary)).flatMap(row => (row.summary ? [row.summary] : []))
+
   // `replace`: update that card in place (its chats, picture and voice settings, cast and
   // linked worldbooks stay). Otherwise a new card, which still takes over the settings and
   // reference pictures of an older version of itself, so deleting that one loses nothing.
@@ -1529,11 +1491,8 @@ export function createApp({ dataRoot, proxy, onShutdown, boot = null, idleExitMs
     }
     if (typeof body.replace === 'string' && body.replace) {
       const old = await store.getCard(body.replace)
-      Object.assign(card, { id: old.id, media: old.media, worldbookIds: old.worldbookIds ?? [], hasAvatar: Boolean(avatar) || old.hasAvatar, group: old.group ?? '', archived: old.archived === true, pinned: old.pinned === true, favorite: old.favorite === true, ...keptScriptSwitch(old) })
-      // 开场页的图 stays, unless the file brings one of its own.
+      asNextVersion(card, old, { avatar: Boolean(avatar), coverArt: Boolean(coverArt) })
       if (coverArt) await writeCoverArt(card, coverArt)
-      else if (old.coverArt) card.coverArt = old.coverArt
-      else delete card.coverArt
       // A new version from a file without a picture keeps the old picture, with the new version's card data in it:
       // exports take what the app does not keep (character_version, Tavern Helper scripts…) from there.
       let picture = avatar
@@ -1560,7 +1519,7 @@ export function createApp({ dataRoot, proxy, onShutdown, boot = null, idleExitMs
     // held until then, listed or not (the reviewer's low on b030a1e).
     if (workshop) Object.assign(card, { workshopScripts: { uses: [], hosts: [], sha256: '', code: false }, workshopPending: true })
     // A new version of a card goes into the same group as the old one.
-    const previous = previousVersion(await store.listCards(), card)
+    const previous = previousVersion(await cardRows(), card)
     if (previous?.group) card.group = previous.group
     delete card.coverArt
     stamp(card)
@@ -1650,42 +1609,209 @@ export function createApp({ dataRoot, proxy, onShutdown, boot = null, idleExitMs
     return packUpload.pack
   }
 
-  /** 删除 a card (its chats stay), as the card's ⋯ menu does; 工坊's 删除 too. */
-  async function removeCard(id) {
-    novelVn.forget(id)
-    downloads.forget(id)
-    await assetCache.update({ id }, 'clear')
-    await store.deleteCard(id)
-    await forge.dropTalk('card', id)
-    await forge.dropTalk('book', `card-${id}`)
-    await forge.dropTalk('regex', `card-${id}`)
-    await plotDraft.clear(`card-${id}`).catch(() => {})
-    await forge.dropCheck(id)
-    await forge.dropTrial(id)
-    // 正则集 attached to it stay, for the other cards or later; so do the personas and styles it picked.
-    await regex.dropCard(id)
-    await picks.dropCard(id)
-    await store.updateSettings(current => (id in current.cardPresets ? { cardPresets: Object.fromEntries(Object.entries(current.cardPresets).filter(([card]) => card !== id)) } : {}))
-    // What its frames kept (frame-storage.mjs).
-    await frameStorage.forget(id).catch(() => {})
-    return { ok: true }
+  /**
+   * 删除, the player's own and 工坊's: into the bin (设置 → 更多 → 改动和回收站), with its files, off the cards that mount
+   * it and out of what picks it. `bin: false`: gone at once. → { changeId, value }
+   */
+  async function toBin(key, { by = PLAYER, bin = true } = {}) {
+    const { changeId, value } = await changes.run({ by, what: 'delete' }, op => op.remove(key))
+    if (!bin && changeId) await changes.purge(changeId)
+    return { changeId, value }
+  }
+  /** 删除 a card: its chats stay, without a list to show them, and are there again when it comes back. */
+  async function removeCard(id, options) {
+    return { ok: true, changeId: (await toBin(`card:${id}`, options)).changeId }
+  }
+  /** 删除 a worldbook: the cards it was attached to let go of it too, and the global list (chats already skip a missing book). */
+  async function removeBook(id, options) {
+    const { changeId, value } = await toBin(`book:${id}`, options)
+    return { ok: true, detached: value.cards, changeId }
+  }
+  /** 删除 a preset: the cards whose new chats used it go back to the default. */
+  async function removePreset(id, options) {
+    return { ok: true, changeId: (await toBin(`preset:${id}`, options)).changeId }
   }
 
-  /** 删除 a worldbook: the cards it was attached to let go of it too, and the global list (chats already skip a missing book). */
-  async function removeBook(id) {
-    await store.deleteBook(id)
-    await forge.dropTalk('book', id)
-    const { globalBookIds } = await store.getSettings()
-    if (globalBookIds.includes(id)) await store.updateSettings(current => ({ globalBookIds: current.globalBookIds.filter(x => x !== id) }))
-    const detached = []
-    for (const card of await store.listCards()) {
-      if (!(card.worldbookIds ?? []).includes(id)) continue
-      card.worldbookIds = card.worldbookIds.filter(x => x !== id)
-      await store.saveCard(card)
-      detached.push(card.name)
-    }
-    return { ok: true, detached }
+  /** Whose frame it is, by the owner the page keeps for it (web/compat.js): a card's id, `preset:<id>`, `global:<name>`, `plugin:<id>`. */
+  async function writerOfFrame(owner) {
+    const [, kind, id] = /^(preset|global|plugin):(.*)$/s.exec(owner) ?? [null, 'card', owner]
+    const name = kind === 'global' ? id
+      : kind === 'plugin' ? (await plugins.get(id).catch(() => null))?.name
+      : (await (kind === 'preset' ? store.getPreset(id) : store.getCard(id)).catch(() => null))?.name
+    return { kind, id, name: name ?? '' }
   }
+
+  /**
+   * Changes taken back (`work`), then the chats that go by them: the open one (`chatId`) and those the changes were made
+   * in have their fixed prefix built again, or the story would go on with what was just undone. Not while one of them is
+   * being written to. `only`: the keys taken back, where that is not all of the records. → what `work` answered, with the
+   * open chat as it is then.
+   */
+  async function aroundChats({ records, chatId, only = null }, work) {
+    const about = only ?? records.flatMap(record => record.items.map(item => item.key))
+    const busy = () => Object.assign(httpError(409, msg`正在生成，先停止`), { apiCode: 'busy' })
+    // What went over to something else with them, newest first: it goes back as well.
+    const went = new Map()
+    for (const record of records) {
+      if (record.undone) continue
+      for (const [id, followed] of Object.entries(await changes.noted(record.id))) went.set(id, [...went.get(id) ?? [], only ? goneWith(followed, only) : followed])
+    }
+    const goBack = (chat, id) => (went.get(id) ?? []).map(followed => backWith(chat, followed)).some(Boolean)
+    // The library's id of each lorebook of the chat's own that went there: its next going says so again.
+    const movedOf = id => Object.fromEntries((went.get(id) ?? []).flatMap(followed => followed.books ?? []).map(([was, now, to]) => [(was ?? now).id, to]))
+    const asked = [...new Set([chatId, ...records.flatMap(record => record.chats), ...went.keys()])].filter(id => /^[\w-]{1,64}$/.test(id))
+    const here = []
+    for (const id of asked) {
+      if (!(await stat(path.join(store.dirs.chats, `${id}.json`)).catch(() => null))) continue
+      // One being written to that has nothing to do with it is left alone.
+      if (!engine.isRunning(id)) {
+        here.push(id)
+        continue
+      }
+      const chat = await store.getChat(id)
+      if (await goesBy(chat, about) || goBack(chat, id)) throw busy()
+    }
+    const locked = here.sort().reduceRight((inner, id) => () => store.withChat(id, inner), async () => {
+      if (here.some(id => engine.isRunning(id))) throw busy()
+      const personas = await store.getPersonas()
+      const done = await work()
+      const touched = [...(done.change?.items ?? []).map(item => item.key), ...done.restored.map(item => item.key)]
+      let open = null
+      for (const id of here) {
+        const also = went.has(id) ? chat => {
+          goBack(chat, id)
+          return { moved: movedOf(id) }
+        } : null
+        const noted = followed => done.changeId && changes.note(done.changeId, { [id]: followed })
+        const after = await followChange(id, touched, { also, personas, noted }).catch(error => {
+          diagnostics.record({ source: 'process', what: msg`撤销之后重建对话的前缀`, message: error.message, stack: error.stack }).catch(() => {})
+        })
+        if (after?.chat && id === chatId) open = chatView(after.chat)
+      }
+      return { ...done, ...(open ? { chat: open } : {}) }
+    })
+    return locked()
+  }
+
+  /**
+   * Whether any of these things (changes.mjs keys) is in what a chat's fixed prefix is built from. `planned`: its card and
+   * the global lorebooks as they are about to be ({ card, globalBookIds }, library-writes.mjs), instead of as they are.
+   */
+  async function goesBy(chat, keys, planned = null) {
+    const card = planned?.card ?? await store.getCard(chat.cardId).catch(() => null)
+    if (!card || isBookChat(chat) || chat.noticeEdited) return false
+    const had = new Set(chat.bookIds ?? [])
+    const books = new Set((await booksForCard(store, card, planned && { ...await store.getSettings(), globalBookIds: planned.globalBookIds }, chat)).map(book => book.id))
+    return keys.some(key => {
+      const { type, id } = keyParts(key)
+      if (type === 'preset') return chat.presetId === id
+      if (type === 'card') return chat.cardId === id
+      if (type === 'persona') return chat.personaId === id
+      if (type === 'style') return chat.styleId === id
+      if (type === 'book') return had.has(id) || books.has(id)
+      return books.size !== had.size || [...books].some(one => !had.has(one))
+    })
+  }
+
+  // What of a chat itself may go over to something else with a change, each kept with the change as [before, after]:
+  // the preset and persona it uses, the player's name in it, its chat lorebook; the lorebooks a script made in it
+  // (`books`: [before, after, the library's id of the one it became]); and the variables a lorebook started in it (`state`).
+  const GOES_WITH = { presetId: chat => chat.presetId ?? null, personaId: chat => chat.personaId ?? null, user: chat => chat.names?.user ?? '', boundBook: chat => chat.boundBook ?? '' }
+  /** Of `followed`, what went as these things (changes.mjs keys) did. */
+  function goneWith({ presetId, personaId, user, books = [], boundBook, state }, keys) {
+    const has = (type, id) => keys.includes(`${type}:${id}`)
+    const own = books.filter(([was, now, to]) => has('book', to) || has('book', (was ?? now).id))
+    return {
+      ...(presetId && has('preset', presetId[0]) ? { presetId } : {}),
+      ...(personaId && has('persona', personaId[0]) ? { personaId, user } : {}),
+      ...(own.length ? { books: own, boundBook, state } : {}),
+    }
+  }
+  /** `followed` undone in `chat`, each part where the chat is still as it left it. → whether anything is another now. */
+  function backWith(chat, followed) {
+    const print = () => JSON.stringify([Object.values(GOES_WITH).map(read => read(chat)), chatBooks(chat).map(book => book.id), chat.nodes.root.state ?? null])
+    const before = print()
+    const back = (key, put) => {
+      const [was, now] = followed[key] ?? []
+      if (followed[key] && GOES_WITH[key](chat) === now) put(was)
+    }
+    back('presetId', was => (chat.presetId = was))
+    back('user', was => (chat.names = { ...chat.names, user: was }))
+    back('personaId', was => (chat.personaId = was))
+    // What the chat wrote to a lorebook since (bookOverlay) goes where the lorebook goes: both have the entries it was made of.
+    const carry = (from, to) => {
+      if (to && chat.bookOverlay?.[from]) chat.bookOverlay = { ...chat.bookOverlay, [to]: chat.bookOverlay[from] }
+    }
+    for (const [was, now, to] of followed.books ?? []) {
+      const { id } = was ?? now
+      const others = chatBooks(chat).filter(book => book.id !== id)
+      const gone = others.length === chatBooks(chat).length
+      if (was && gone) {
+        chat.chatBooks = [...others, was]
+        carry(to, id)
+      } else if (!was && !gone) {
+        chat.chatBooks = others
+        carry(id, to)
+      }
+    }
+    back('boundBook', was => (was ? (chat.boundBook = was) : delete chat.boundBook))
+    // Variables no turn has changed: where the story has, they are the story's.
+    const started = JSON.stringify(followed.state?.[1] ?? null)
+    const nodes = Object.values(chat.nodes).filter(node => Object.keys(node.state ?? {}).length)
+    if (followed.state && nodes.every(node => JSON.stringify(node.state) === started)) for (const node of nodes) node.state = {}
+    return print() !== before
+  }
+
+  /**
+   * A chat's prefix built again after things it goes by changed. `also`: async (chat), a change to the chat itself first
+   * (→ { moved }: the library's id of each lorebook of its own that went there). `personas`: the list before the change:
+   * a chat whose player has its persona's name gets the new one. `noted`: async (followed), before the chat is saved:
+   * what of it went over to something else (GOES_WITH, `books`, `state`), if anything.
+   * → null when none of it is its own, or { chat: as saved, null when it came out the same }.
+   */
+  async function followChange(id, keys, { also = null, personas = null, noted = async () => {} } = {}) {
+    const chat = await store.getChat(id)
+    const print = () => JSON.stringify([chat.systemPrompt, chat.presetLead ?? null, chat.names, chat.nodes.root.state ?? null, chat.presetId, chat.presetName, chat.personaId, chat.styleId, chat.bookIds, chat.boundBook ?? '', chatBooks(chat).map(book => book.id)])
+    const before = print()
+    const was = Object.fromEntries(Object.entries(GOES_WITH).map(([key, read]) => [key, read(chat)]))
+    const had = chatBooks(chat).map(book => withChatChanges([book], chat)[0])
+    const stateless = !Object.keys(chat.nodes.root.state ?? {}).length
+    const { moved = {} } = await also?.(chat) ?? {}
+    if (print() === before && !(await goesBy(chat, keys))) return null
+    // Not where the player goes by another name here: the card's own for them, or one the chat had before.
+    const nameIn = list => list?.items.find(item => item.id === chat.personaId)?.name
+    const name = nameIn(await store.getPersonas())
+    if (name && nameIn(personas) === chat.names?.user && was.personaId === (chat.personaId ?? null)) chat.names = { ...chat.names, user: name }
+    await rebuildPrompt(store, chat)
+    const followed = {}
+    for (const [key, read] of Object.entries(GOES_WITH)) if (read(chat) !== was[key]) followed[key] = [was[key], read(chat)]
+    // The player's name follows an edit of the persona by itself.
+    if (!followed.personaId) delete followed.user
+    const now = chatBooks(chat)
+    const books = [...had.filter(book => !now.some(one => one.id === book.id)).map(book => [book, null, moved[book.id]]), ...now.filter(book => !had.some(one => one.id === book.id)).map(book => [null, book, moved[book.id]])]
+    if (books.length) followed.books = books
+    if (stateless && Object.keys(chat.nodes.root.state ?? {}).length) followed.state = [null, chat.nodes.root.state]
+    if (Object.keys(followed).length) await noted(followed)
+    return { chat: print() === before ? null : await store.saveChat(chat) }
+  }
+
+  /** Who asks, by a frame's owner; a plugin only with the ability it needs (null: none), declared and on. */
+  async function askingWriter(owner, need) {
+    if (typeof owner !== 'string' || !owner) throw refusal(400, msg`没有说是谁在操作`, 'invalid')
+    const who = await writerOfFrame(owner)
+    if (who.kind === 'plugin' && need) await apiPlugin(who.id, need)
+    return who
+  }
+  // What frames read and write of the presets, personas, cards and lorebooks (library-writes.mjs).
+  const library = createLibraryWrites({
+    store, changes, goesBy, followChange, chatView,
+    isRunning: id => engine.isRunning(id),
+    writer: askingWriter,
+    readCard: file => readCardUpload(file),
+    ruleFiles: ({ game, sim }) => ({ ...(game ? { 'game.json': rulebooks.asFile(game) } : {}), ...(sim ? { 'sim.json': simbooks.asFile(sim) } : {}) }),
+    importChat: async (cardId, file) => (await importSillyTavern(store, cardId, file)).chat,
+    failed: error => void diagnostics.record({ source: 'process', what: msg`脚本改了东西之后重建对话的前缀`, message: error.message, stack: error.stack }).catch(() => {}),
+  })
 
   /**
    * 预设快照: the preset as it is now, kept as a new preset of the player's own under `wanted` (snapshotName). A
@@ -1713,27 +1839,11 @@ export function createApp({ dataRoot, proxy, onShutdown, boot = null, idleExitMs
     return store.savePreset(copy)
   }
 
-  async function removePreset(id) {
-    // What a preset from the workshop's regex does is kept before it goes, so a script cannot take it in as a chat's own
-    // after (第十次复核 Y4, as a 正则集's: regex.mjs beforeDelete).
-    await workshopRegexNow().catch(() => null)
-    await store.deletePreset(id)
-    engine.cardScripts.forgetPreset(id)
-    await frameStorage.forget(`preset:${id}`).catch(() => {})
-    await forge.dropTalk('preset', id)
-    await forge.dropTalk('regex', `preset-${id}`)
-    const settings = await store.getSettings()
-    if (settings.presetId === id) await store.saveSettings({ presetId: '' })
-    // The cards whose new chats used it go back to the default.
-    if (Object.values(settings.cardPresets).includes(id)) await store.updateSettings(current => ({ cardPresets: Object.fromEntries(Object.entries(current.cardPresets).filter(([, preset]) => preset !== id)) }))
-    return { ok: true }
-  }
-
   // The global scripts' view with each plugin from the workshop's file print: what it writes into a chat is held as the
   // workshop's until the player trusts that file (专门复核 W1, the page's regexTrust under plugin:<id>).
   const withPluginPrints = async view => {
     const ids = await workshop.localIds().catch(() => ({}))
-    return { ...view, plugins: view.plugins.map(plugin => (ids.plugin?.has(plugin.id) ? { ...plugin, workshopPrint: ids.plugin.get(plugin.id) } : plugin)) }
+    return { ...view, plugins: view.plugins.map(plugin => (ids.plugin?.has(plugin.id) ? { ...plugin, workshopPrint: ids.plugin.get(plugin.id), workshopItem: ids.items?.get(`plugin|${plugin.id}`) ?? '' } : plugin)) }
   }
   // The plugins from the workshop and their files: only what they write into a chat is held (第九次复核 X3).
   useWorkshopPlugins(async () => (await workshop.localIds()).plugin ?? new Map())
@@ -1769,6 +1879,7 @@ export function createApp({ dataRoot, proxy, onShutdown, boot = null, idleExitMs
     // 成人源 (plans/19 第十四节): its key is the app's; where it is, the backend says once the player confirmed being an adult.
     adult: workshopOptions.adult ?? defaultAdult(),
     adultAddresses: () => workshopBackend.adultSource(),
+    tune: workshopOptions.tune ?? tune,
     adultOffered: workshopOptions.adultOffered ?? true,
     // 深渊区 at all (format.mjs ABYSS_OPEN); a test may open it.
     abyssAvailable: workshopOptions.abyssOpen ?? ABYSS_OPEN,
@@ -2012,12 +2123,12 @@ export function createApp({ dataRoot, proxy, onShutdown, boot = null, idleExitMs
   const proposals = createProposals({ root: store.dirs.root, backend: workshopBackend, fileOf: publishFileOf, listedFile: id => workshop.listedFile(id), tryFile: tryProposalFile, putLocal: putAdopted, publisher, existsOf: publishExists, backupOf: keptBefore })
   /**
    * 选文件更新 (file-updates.mjs): a file put in as the player's own, as its own window or 导入 puts it, over `replace` when
-   * there is one. Their own file, not someone else's code: a plugin is switched off only when it can do more.
+   * there is one. Their own file, not someone else's code: a plugin keeps its switch.
    */
   async function putFile(type, file, replace) {
     if (type === 'plugin') {
       const saved = await pluginImport({ ...file, replace })
-      return { localId: saved.id, label: saved.name, turnedOff: saved.turnedOff === true }
+      return { localId: saved.id, label: saved.name }
     }
     if (type === 'card') {
       const saved = await takeCard({ ...file, ...(replace ? { replace } : {}) })
@@ -2141,8 +2252,6 @@ export function createApp({ dataRoot, proxy, onShutdown, boot = null, idleExitMs
   async function pluginImport(body) {
     const { filename, buffer } = decodeUpload(body)
     const saved = await plugins.importJson(buffer.toString('utf8'), undefined, { fileName: filename, capacity: body?.capacity === true, check: body?.check === true, replace: typeof body?.replace === 'string' && body.replace ? body.replace : null, published: await publisher.slugs('plugin').catch(() => new Map()) })
-    // Switched off by what it can do more: what the old one injected goes, as when the player switches it off.
-    if (saved.turnedOff) await sweepInjections(saved.id)
     return saved.id ? (await withPublished([saved]))[0] : saved
   }
   /** Each plugin with what it was last published as from here: `published` { itemId, version } (its 发布更新…). */
@@ -2157,9 +2266,10 @@ export function createApp({ dataRoot, proxy, onShutdown, boot = null, idleExitMs
     ...genreRoutes(genrePacks),
     // ─── 插件 (plugins.mjs): global scripts with a list of what they may do ───
     ['GET', /^\/api\/plugins$/, async () => {
-      const list = await plugins.list()
+      // As each runs now: `uses` without what the player turned off, which is in `off`.
+      const list = await plugins.list({ now: true })
       const grants = grantsNow(await transportGrants(store), list)
-      // transportGrant: what was said here to its request hooks as it is now (transport-grants.mjs; not synced).
+      // transportGrant: what was said here to its request hooks (transport-grants.mjs; not synced).
       return (await withPublished((await withPluginPrints({ plugins: list })).plugins)).map(plugin => ({ ...plugin, transportGrant: grants[plugin.id] ?? null }))
     }],
     // 插件请求钩子 (plans/53): the plugins on that change requests and replies and have not been answered on this device
@@ -2176,6 +2286,18 @@ export function createApp({ dataRoot, proxy, onShutdown, boot = null, idleExitMs
       await decideTransport(store, decision ? plugin : plugin.id, decision)
       return { grants: grantsNow(await transportGrants(store), await plugins.list()) }
     }],
+    // 权限: one ability of it off, or on again ({ code, on }). What it asks for then is refused (`not-allowed`) till it is on.
+    ['PUT', /^\/api\/plugins\/([\w-]+)\/abilities$/, async ([id], body) => {
+      const now = await plugins.setAbility(id, String(body?.code ?? ''), body?.on === true)
+      // What it injected into chats goes, as when the plugin is switched off.
+      if (now.off?.includes('inject')) await sweepInjections(id)
+      return now
+    }],
+    // 最近运行 (transport-times.mjs): how long its request hooks took in the last turn they ran in, since the server started.
+    ['GET', /^\/api\/plugins\/([\w-]+)\/last-run$/, async ([id]) => {
+      await plugins.get(id)
+      return { run: transport.lastRun(id), app: VERSION, platform }
+    }],
     // 从文件安装: a plugin file the player has ({ filename, data }); it comes in switched off, marked 未审核.
     // check: which plugins from files it may be a new version of (asked first: replace one, or another copy); replace: that
     // one's id, taken as the match with check (从文件更新…). undo: what a replacement put away comes back (its `backup`).
@@ -2190,10 +2312,10 @@ export function createApp({ dataRoot, proxy, onShutdown, boot = null, idleExitMs
     // the player's voice uses)? Declared `audio`; at most VOICE_LIMITS a time and a minute, counted here; a cloud
     // service asked about once (→ { ask: true }: the page asks, then PUT …/voice-grant). → { ok: true } and counted.
     ['POST', /^\/api\/plugins\/([\w-]+)\/voice$/, async ([id], body) => {
-      const plugin = pluginsOf(await store.getGlobalScripts()).find(one => one.id === id)
+      const plugin = await pluginHere(id)
       if (!plugin) throw httpError(404, msg`插件不存在`)
       if (!pluginRunnable(plugin)) throw httpError(403, msg`插件当前不可用`)
-      if (!plugin.uses.includes('audio')) throw httpError(403, msg`插件「${plugin.name}」没有声明「${abilityName('audio')}」，没有读`)
+      holdTo(plugin, 'audio', msg`插件「${plugin.name}」没有声明「${abilityName('audio')}」，没有读`)
       const text = typeof body?.text === 'string' ? body.text.trim() : ''
       if (!text) throw httpError(400, msg`没有要读的字`)
       if ([...text].length > VOICE_LIMITS.chars) throw httpError(400, msg`插件一次最多读 ${VOICE_LIMITS.chars} 个字`)
@@ -2216,17 +2338,17 @@ export function createApp({ dataRoot, proxy, onShutdown, boot = null, idleExitMs
     // 读剧情存档和记忆簿 (plans/56 第二节): a plugin's frame reads what the app keeps of the open chat. Checked again
     // here each time: the plugin on, with `system`; the chat's active path (plugin-reads.mjs).
     ['POST', /^\/api\/plugins\/([\w-]+)\/read$/, async ([id], body) => {
-      const plugin = pluginsOf(await store.getGlobalScripts()).find(one => one.id === id)
+      const plugin = await pluginHere(id)
       if (!plugin) throw httpError(404, msg`插件不存在`)
       if (!pluginRunnable(plugin)) throw httpError(403, msg`插件当前不可用`)
-      if (!plugin.uses.includes('system')) throw httpError(403, msg`插件「${plugin.name}」没有声明「${abilityName('system')}」，没有读`)
+      holdTo(plugin, 'system', msg`插件「${plugin.name}」没有声明「${abilityName('system')}」，没有读`)
       const chatId = String(body?.chat ?? '')
       if (!/^[\w-]{1,64}$/.test(chatId)) throw httpError(400, 'Invalid chat')
       const chat = await store.getChat(chatId)
       const settings = await store.getSettings()
       const what = String(body?.what ?? '')
       if (what === 'turns') {
-        if (!plugin.uses.includes('messages')) throw httpError(403, msg`读取问答还需要插件声明读取消息的能力`)
+        holdTo(plugin, 'messages', msg`读取问答还需要插件声明读取消息的能力`)
         return { value: readTurns(activePath(chat), body) }
       }
       if (what === 'lineage') {
@@ -2250,12 +2372,65 @@ export function createApp({ dataRoot, proxy, onShutdown, boot = null, idleExitMs
       const learned = what === 'usage' ? await store.getModelContext() : {}
       return { value: readOf(what, activePath(chat), { ref: chat.model || settings.model, settings, learned, kind: body?.kind ?? null, since: Number.isInteger(body?.since) ? body.since : null }) }
     }],
+    ['GET', /^\/api\/plugins\/([\w-]+)\/model$/, async ([id]) => ({ model: pluginModels(await store.getGlobalScripts())[id] ?? null })],
+    // The model the player chose for a plugin ({ model: 'provider/model' or null }): CicaTavern.model's 'own'.
+    ['PUT', /^\/api\/plugins\/([\w-]+)\/model$/, ([id], body) => plugins.inTurn(async () => {
+      const meta = await store.getGlobalScripts()
+      const plugin = pluginsOf(meta).find(one => one.id === id)
+      if (!plugin) throw httpError(404, msg`插件不存在`)
+      const ref = typeof body?.model === 'string' && body.model ? body.model : null
+      if (ref) resolveRef(ref, await store.getProviders())
+      await store.saveGlobalScripts({ ...meta, pluginModels: withPluginModel(meta, id, ref) })
+      tellPages({ kind: 'global-scripts' })
+      return { model: ref }
+    })],
+    // CicaTavern.model.list, .chat and the writing half of .memory (plans/84, plugin-api.mjs), for a card's page
+    // (`plugin` null) or a plugin's. Held here again to what the plugin declared.
+    ['POST', /^\/api\/chats\/([\w-]+)\/frame-api$/, async ([id], body) => {
+      const need = { models: 'model', info: 'system', messages: 'history', addVersion: 'messages', showVersion: 'messages', memory: 'memoryWrite' }[body?.what]
+      if (!need) throw refusal(400, 'Unknown request', 'invalid')
+      const plugin = typeof body.plugin === 'string' ? await apiPlugin(body.plugin, need) : null
+      const args = body.args && typeof body.args === 'object' ? body.args : {}
+      if (['models', 'info', 'messages'].includes(body.what)) {
+        const chat = await store.getChat(id)
+        if (body.what === 'messages') return { value: chatMessages(chat, { ...(args.from === undefined ? {} : { from: args.from }), ...(args.limit === undefined ? {} : { limit: args.limit }) }) }
+        const [settings, providers, meta] = await Promise.all([store.getSettings(), store.getProviders(), store.getGlobalScripts()])
+        const places = modelPlaces(chat, { settings, providers, own: plugin ? pluginModels(meta)[plugin.id] ?? null : null })
+        if (body.what === 'models') return { value: modelList(places, { plugin: Boolean(plugin) }) }
+        const card = await store.getCard(chat.cardId).catch(() => null)
+        return { value: chatInfo(chat, { card, picks: await chatPicks(store, chat, card), preset: await presetFor(store, chat.presetId).catch(() => null), model: places.chat }) }
+      }
+      if (body.what === 'memory' && !plugin) throw refusal(403, msg`只有插件能用`, 'failed')
+      return store.withChat(id, async () => {
+        if (engine.isRunning(id)) throw refusal(409, msg`正在生成，稍后再试`, 'busy')
+        const chat = await store.getChat(id)
+        if (body.what === 'memory') {
+          if (!(await store.getSettings()).memory.enabled) throw refusal(409, msg`长期记忆没开`, 'off')
+          const { entry, same } = writeEntry(chat, args, { plugin: plugin.name, history: historyOf(activePath(chat)) })
+          if (!same) notice(await store.saveChat(chat), 'memory')
+          return { value: entry }
+        }
+        // A new version is new words in the chat: whose code wrote them is kept with them (专门复核 W1).
+        const made = body.what === 'addVersion' ? addVersion(chat, args.text, { nodeId: typeof args.nodeId === 'string' ? args.nodeId : undefined }) : null
+        const nodeId = made?.nodeId ?? versionToShow(chat, args.nodeId)
+        if (!made) selectNode(chat, nodeId)
+        const by = made ? await writersOf(body.by) : null
+        if (by) notePluginWrite(chat, by, nodeId)
+        await afterMessages(chat, TAVERN_EVENTS.MESSAGE_SWIPED, nodeId)
+        notice(await store.saveChat(chat), 'reload')
+        return { value: { nodeId, ...(made ? { versions: made.versions } : {}) } }
+      })
+    }],
     ['POST', /^\/api\/plugins\/([\w-]+)\/storage-manage$/, ([id], body) => pluginStorage(id, body, true)],
     // Its switch ({ on, knowingly }: one marked malicious goes on only knowingly).
     ['PUT', /^\/api\/plugins\/([\w-]+)$/, ([id], body) => plugins.setOn(id, body?.on === true, { knowingly: body?.knowingly === true })],
     ['DELETE', /^\/api\/plugins\/([\w-]+)$/, ([id]) => plugins.remove(id)],
     // One of its pages (its panel, its settings page) as HTML, for the page to put in a frame of the plugin's own.
-    ['GET', /^\/api\/plugins\/([\w-]+)\/pages\/(panel|settings|overlay)$/, async ([id, which]) => ({ html: await plugins.page(id, which) })],
+    ['GET', /^\/api\/plugins\/([\w-]+)\/pages\/(panel|settings|page|simBoard|overlay)$/, async ([id, which]) => {
+      const plugin = await pluginHere(id)
+      if (plugin?.off?.includes(which)) holdTo(plugin, which)
+      return { html: await plugins.page(id, which) }
+    }],
     ['GET', /^\/api\/plugins\/([\w-]+)\/file$/, async ([id]) => {
       const record = await publisher.recordOf('plugin', id).catch(() => null)
       return plugins.exportOf(id, record ? { slug: record.itemId.split('.').slice(1).join('.'), version: record.version } : null)
@@ -2279,7 +2454,7 @@ export function createApp({ dataRoot, proxy, onShutdown, boot = null, idleExitMs
       saveHiddenSubmissions: kept => writeJson(hiddenSubmissionsFile, kept),
     }),
     ['GET', /^\/api\/health$/, () => health()],
-    ['GET', /^\/api\/status$/, () => ({
+    ['GET', /^\/api\/status$/, async () => ({
       rateLimit: engine.rateLimit(),
       lastInit: engine.lastInit(),
       dataRoot: store.dirs.root,
@@ -2289,9 +2464,12 @@ export function createApp({ dataRoot, proxy, onShutdown, boot = null, idleExitMs
       claudeExecutable: subscription ? subscription.executable() : null,
       launcher: hasLauncher(),
       privacyNoticeVersion: privacyVersion,
+      displayBatch: DISPLAY_BATCH,
       version: VERSION,
       edition: features.edition,
       features,
+      // Whether the page loads anything for 扩展 at all (web/extensions.js).
+      ...(extensions ? { extensions: await extensions.installed() } : {}),
     })],
     ['GET', /^\/api\/auth$/, async () => (!subscription || (await store.getSettings()).subscription === 'off' ? { disabled: true } : subscription.authStatus())],
     // Subscription models (where there is a subscription and it is on), then every provider's models.
@@ -2310,14 +2488,18 @@ export function createApp({ dataRoot, proxy, onShutdown, boot = null, idleExitMs
       // Each with its context window and when 自动压缩 would compact there (context.mjs).
       const choices = [
         ...(useSubscription ? subscription.choices().map(m => ({ ...m, group: msg`Claude 订阅`, subscription: true })) : []),
-        ...providerChoices(await store.getProviders()),
+        // `plan` is for the line that says the plan is in use: not where it may not be.
+        ...providerChoices(await store.getProviders(), await store.getModelTraits()).map(({ plan, ...choice }) => (plan && chatgpt.plan.admits() ? { ...choice, plan } : choice)),
       ].map(choice => ({ ...choice, context: contextInfo(choice.id, { settings, learned }) }))
       // 设置 → 模型's 思考 and 努力程度: what a chat's 思考 follows until it picks its own.
       return { choices, defaultModel: modelRef(settings.model), accountError, subscription: useSubscription, reasoning: { thinking: settings.thinking, effort: settings.effort } }
     }],
     ['GET', /^\/api\/usage$/, async (_, __, url) => {
       const days = Math.min(Math.max(Number(url.searchParams.get('days')) || 7, 1), 90)
-      const [summary, providers] = await Promise.all([ledger.summary({ days, chats: (await store.listChats()).map(chatSummary) }), store.getProviders()])
+      const [summary, providers] = await Promise.all([
+        store.chatHeads(null, chatSummary).then(heads => ledger.summary({ days, chats: heads.map(head => head.summary) })),
+        store.getProviders(),
+      ])
       for (const row of summary.byModel) row.label = refLabel(row.model, providers) ?? row.label
       return summary
     }],
@@ -2338,10 +2520,12 @@ export function createApp({ dataRoot, proxy, onShutdown, boot = null, idleExitMs
       const providers = await store.getProviders()
       const index = providers.findIndex(p => p.id === id && !p.local)
       if (index < 0) throw httpError(404, msg`供应商不存在`)
-      const provider = normalizeProvider(body, providers[index])
+      // Another address and no key typed: the saved one is not sent there (`keyless`: the page says to enter it again).
+      const keyless = leavesKey(body, providers[index]) && !body.clearKey
+      const provider = normalizeProvider(keyless ? { ...body, clearKey: true } : body, providers[index])
       providers[index] = provider
       await store.saveProviders(providers)
-      return publicProvider(provider)
+      return { ...publicProvider(provider), ...(keyless ? { keyless } : {}) }
     }],
     ['DELETE', /^\/api\/providers\/([\w-]+)$/, async ([id]) => {
       const providers = await store.getProviders()
@@ -2357,7 +2541,7 @@ export function createApp({ dataRoot, proxy, onShutdown, boot = null, idleExitMs
       return exportProviders(providers.filter(p => !p.local), settings.model)
     }],
     ['POST', /^\/api\/providers\/import$/, async (_, body) => {
-      const { list, added, updated, failed, keyless, defaultModel } = importProviders(await store.getProviders(), body.archive)
+      const { list, added, updated, failed, keyless, defaultModel } = importProviders((await store.getProviders()).filter(p => !p.local), body.archive)
       await store.saveProviders(list)
       // Take the file's default model unless this side already uses one of its providers.
       const settings = await store.getSettings()
@@ -2365,6 +2549,15 @@ export function createApp({ dataRoot, proxy, onShutdown, boot = null, idleExitMs
       if (defaultModel && !current) await store.saveSettings({ model: defaultModel })
       return { added, updated, failed, keyless, defaultModel: current ? '' : defaultModel }
     }],
+    // ChatGPT 会员 (server/chatgpt/): no such addresses where the edition has none of it. The sign-in address stays out of every log.
+    ...(chatgpt ? [
+      ['GET', /^\/api\/chatgpt$/, () => chatgptView()],
+      ['POST', /^\/api\/chatgpt\/login$/, chatgptHere(async () => ({ url: (await chatgpt.login.begin()).url }))],
+      ['POST', /^\/api\/chatgpt\/cancel$/, chatgptHere(async () => { await chatgpt.login.cancel() })],
+      ['POST', /^\/api\/chatgpt\/logout$/, chatgptHere(async () => ({ revoked: (await chatgpt.login.signOut()).revoked }))],
+      ['POST', /^\/api\/chatgpt\/models$/, chatgptHere(async () => { await chatgpt.list() })],
+      ['PUT', /^\/api\/chatgpt$/, chatgptHere(async (_, body) => { await chatgpt.plan.change(body ?? {}) })],
+    ] : []),
     // DSH's providers (address, protocol, models; keys stay in DSH) from a profile's cordis.patch.yml.
     ['POST', /^\/api\/providers\/import-dsh$/, async (_, body) => {
       if (!features.dshImport) throw httpError(404, msg`没有这个接口`)
@@ -2384,18 +2577,24 @@ export function createApp({ dataRoot, proxy, onShutdown, boot = null, idleExitMs
     // The provider's own model list (GET /models): a connection check that calls no model.
     ['POST', /^\/api\/providers\/models$/, async (_, body) => {
       // 配图's 手动填地址: the address and key in the form (or the ones saved), no provider.
+      const saved = body.id === IMAGE_URL_PROVIDER ? null : (await store.getProviders()).find(p => p.id === body.id) ?? null
       const draft = body.id === IMAGE_URL_PROVIDER
         ? await media.urlProvider({ imageUrl: typeof body.imageUrl === 'string' ? body.imageUrl : (await media.settings()).imageUrl }, typeof body.imageKey === 'string' ? body.imageKey.trim() : '')
-        : draftProvider(body, (await store.getProviders()).find(p => p.id === body.id) ?? null)
+        : draftProvider(body, saved)
       let listed
       try {
         listed = await listRemoteModelDetails(draft, { proxy: isolation.proxy, signal: AbortSignal.timeout(20000) })
       } catch (error) {
+        // Turned away for want of the key that stayed with the old address: not a wrong key, one to enter again.
+        if ([401, 403].includes(error?.providerStatus) && saved?.apiKey && !draft.apiKey && !publicProvider(draft).envKeySet) throw httpError(502, msg`${draft.name} 拒绝了请求：地址换了，原来保存的 API Key 没有带过去，要重新填。（${String(error.message).slice(0, 160)}）`)
         throw httpError(502, providerError(draft, error))
       }
       // What the list says of context windows (自动压缩), by this provider's model where it is saved already.
       const heard = Object.fromEntries(Object.entries(listed.contexts).map(([id, size]) => [body.id ? `${body.id}/${id}` : id, size]))
       if (Object.keys(heard).length && body.id !== IMAGE_URL_PROVIDER) await store.learnModelContext(heard).catch(() => {})
+      // Which of them take pictures (聊天发图), of a provider already saved.
+      const sees = Object.fromEntries(Object.entries(listed.pictures ?? {}).map(([id, listed]) => [`${body.id}/${id}`, { listed }]))
+      if (Object.keys(sees).length && body.id && body.id !== IMAGE_URL_PROVIDER) await store.learnModelTraits(sees).catch(() => {})
       return { models: listed.models }
     }],
     ['GET', /^\/api\/settings$/, async () => {
@@ -2496,12 +2695,26 @@ export function createApp({ dataRoot, proxy, onShutdown, boot = null, idleExitMs
       : scenes.setSprite(id, entryId, body?.image, 'upload', styleAsked(body)))],
     ['DELETE', /^\/api\/cards\/([\w-]+)\/sprites\/([\w-]+)$/, ([id, entryId], _, url) => scenes.removeSprite(id, entryId, styleAsked(url))],
     // 立绘微动 (plans/31): a 立绘's, 表情's or outfit's depth map, shut and half-shut eyes and mask; null clears one.
-    ['PUT', /^\/api\/cards\/([\w-]+)\/sprites\/([\w-]+)\/live$/, ([id, entryId], body) => scenes.setLive(id, entryId, { kind: body?.kind, key: String(body?.key ?? ''), file: body?.file, style: styleAsked(body), depth: body?.depth, blink: body?.blink, half: body?.half, mask: body?.mask })],
+    ['PUT', /^\/api\/cards\/([\w-]+)\/sprites\/([\w-]+)\/live$/, ([id, entryId], body) => scenes.setLive(id, entryId, { kind: body?.kind, key: String(body?.key ?? ''), file: body?.file, style: styleAsked(body), depth: body?.depth, blink: body?.blink, half: body?.half, mask: body?.mask, mouth: body?.mouth, mouthBox: body?.mouthBox })],
     // 表情差分: the 立绘 with another face, uploaded or (a slow call below) drawn.
     ['PUT', /^\/api\/cards\/([\w-]+)\/sprites\/([\w-]+)\/expressions\/(\w+)$/, ([id, entryId, expression], body) => scenes.setExpression(id, entryId, expression, body?.image, styleAsked(body))],
     ['PUT', /^\/api\/cards\/([\w-]+)\/sprites\/([\w-]+)\/outfits\/([\w-]+)$/, async ([id, entryId, outfitId], body) => scenes.setOutfit(id, entryId, outfitId, body?.image, styleAsked(body))],
     ['DELETE', /^\/api\/cards\/([\w-]+)\/sprites\/([\w-]+)\/outfits\/([\w-]+)$/, ([id, entryId, outfitId], _, url) => scenes.removeOutfit(id, entryId, outfitId, styleAsked(url))],
     ['DELETE', /^\/api\/cards\/([\w-]+)\/sprites\/([\w-]+)\/expressions\/(\w+)$/, ([id, entryId, expression], _, url) => scenes.removeExpression(id, entryId, expression, styleAsked(url))],
+    // An outfit's own face (plans/85, closet.json); `:face` one of the app's, or a mood's id, as above.
+    ['PUT', /^\/api\/cards\/([\w-]+)\/sprites\/([\w-]+)\/outfits\/([\w-]+)\/expressions\/(\w+)$/, async ([id, entryId, outfitId, face], body) => scenes.setDressed(id, entryId, outfitId, face, body?.image, styleAsked(body))],
+    ['DELETE', /^\/api\/cards\/([\w-]+)\/sprites\/([\w-]+)\/outfits\/([\w-]+)\/expressions\/(\w+)$/, ([id, entryId, outfitId, face], _, url) => scenes.removeDressed(id, entryId, outfitId, face, styleAsked(url))],
+    // 换装间 (plans/85): the 表情 and 动作 of a cast member's own, and their 衣柜 one outfit at a time.
+    ['POST', /^\/api\/cards\/([\w-]+)\/closet\/([\w-]+)\/moods$/, ([id, entryId], body) => scenes.addMood(id, entryId, body ?? {})],
+    ['PUT', /^\/api\/cards\/([\w-]+)\/closet\/([\w-]+)\/moods\/(\w+)$/, ([id, entryId, moodId], body) => scenes.changeMood(id, entryId, moodId, body ?? {})],
+    ['DELETE', /^\/api\/cards\/([\w-]+)\/closet\/([\w-]+)\/moods\/(\w+)$/, ([id, entryId, moodId]) => scenes.removeMood(id, entryId, moodId)],
+    ['PUT', /^\/api\/cards\/([\w-]+)\/closet\/([\w-]+)\/order$/, ([id, entryId], body) => scenes.orderCloset(id, entryId, body ?? {})],
+    ['POST', /^\/api\/cards\/([\w-]+)\/closet\/([\w-]+)\/outfits$/, ([id, entryId], body) => scenes.addOutfit(id, entryId, body ?? {})],
+    ['PUT', /^\/api\/cards\/([\w-]+)\/closet\/([\w-]+)\/outfits\/([\w-]+)$/, ([id, entryId, outfitId], body) => scenes.changeOutfit(id, entryId, outfitId, body ?? {})],
+    ['DELETE', /^\/api\/cards\/([\w-]+)\/closet\/([\w-]+)\/outfits\/([\w-]+)$/, ([id, entryId, outfitId]) => scenes.deleteOutfit(id, entryId, outfitId)],
+    ['PUT', /^\/api\/cards\/([\w-]+)\/closet\/([\w-]+)\/start$/, ([id, entryId], body) => scenes.setStart(id, entryId, String(body?.outfit ?? ''))],
+    // The player's own words for an outfit, a 表情 or a 动作 as English tags, by the helper model; not saved.
+    ['POST', /^\/api\/cards\/([\w-]+)\/closet\/words$/, ([id], body) => media.lookWords(id, body ?? {}, AbortSignal.timeout(180000))],
     // 抽图历史 (draw-history.mjs): a card's old pictures by place (the pictures are
     // GET …/history/:file). One taken back takes the place of the one there now,
     // which is kept instead; the card's own picture is taken back by the page
@@ -2567,12 +2780,13 @@ export function createApp({ dataRoot, proxy, onShutdown, boot = null, idleExitMs
     // 辅助模型配置: a proposal the rule window shows; taking it is a PUT like any other.
     ['POST', /^\/api\/cards\/([\w-]+)\/game\/suggest$/, ([id], body) => engine.suggestRules(id, typeof body?.chatId === 'string' ? body.chatId : '')],
     // 按角色定开局: a chat's player read from who they are, rolled again, or back to the card's own opening.
-    ['POST', /^\/api\/chats\/([\w-]+)\/game\/start$/, async ([id], body) => chatView(await engine.setStart(id, String(body?.action ?? '')))],
-    // 敌人图鉴 (game.mjs): what the helper says of foes, and a picture of one by hand; drawing one is a slow call below.
+    ['POST', /^\/api\/chats\/([\w-]+)\/game\/start$/, async ([id], body) => chatView(await asAsked(body?.auto !== true, () => engine.setStart(id, String(body?.action ?? ''))))],
+    // 敌人图鉴 (game.mjs): what the helper says of foes (the page asks as they are met, nobody clicked), and a picture of
+    // one by hand; drawing one is a slow call below.
     ['POST', /^\/api\/chats\/([\w-]+)\/game\/foes$/, async ([id], body) => {
       const names = (Array.isArray(body?.names) ? body.names : []).filter(name => typeof name === 'string' && name.trim()).map(name => name.trim().slice(0, 40)).slice(0, 8)
       const { cardId } = await store.getChat(id)
-      return names.length ? rulebooks.learnFoes(cardId, await engine.describeFoes(id, names)) : rulebooks.read(cardId)
+      return names.length ? rulebooks.learnFoes(cardId, await asAsked(false, () => engine.describeFoes(id, names))) : rulebooks.read(cardId)
     }],
     ['PUT', /^\/api\/cards\/([\w-]+)\/foes\/image$/, ([id], body) => {
       const match = /^data:image\/(?:png|jpeg|webp);base64,([A-Za-z0-9+/=]+)$/.exec(String(body?.image ?? ''))
@@ -2591,14 +2805,14 @@ export function createApp({ dataRoot, proxy, onShutdown, boot = null, idleExitMs
     ['POST', /^\/api\/cards\/([\w-]+)\/music$/, ([id], body) => music.add(id, body ?? {})],
     ['PUT', /^\/api\/cards\/([\w-]+)\/music\/([\w-]+)$/, ([id, trackId], body) => music.update(id, trackId, body ?? {})],
     ['DELETE', /^\/api\/cards\/([\w-]+)\/music\/([\w-]+)$/, ([id, trackId]) => music.remove(id, trackId)],
-    // What the story's things do, asked once and kept in the rule book; what the player set stays.
+    // What the story's things do, asked once by the page as the bag opens and kept in the rule book; what the player set stays.
     ['POST', /^\/api\/chats\/([\w-]+)\/game\/things$/, async ([id], body) => {
       const things = (Array.isArray(body?.things) ? body.things : []).slice(0, 40)
         .filter(thing => typeof thing?.name === 'string' && thing.name.trim())
         .map(thing => ({ name: thing.name.trim().slice(0, 40), note: String(thing.note ?? '').slice(0, 120) }))
       const { cardId } = await store.getChat(id)
       const { tame } = await rulebooks.read(cardId)
-      const sorted = things.length ? await engine.sortThings(id, things, { tame: tame === true }) : {}
+      const sorted = things.length ? await asAsked(false, () => engine.sortThings(id, things, { tame: tame === true })) : {}
       return rulebooks.change(cardId, { items: { ...sorted, ...(await rulebooks.read(cardId)).items } })
     }],
     // 存档 (saves.mjs): a card's save slots for the visual novel mode.
@@ -2644,8 +2858,8 @@ export function createApp({ dataRoot, proxy, onShutdown, boot = null, idleExitMs
     }],
     // Scripts copied or moved from one place to another, or into a new set (`to` empty).
     ['POST', /^\/api\/regex\/transfer$/, (_, body) => regex.transfer(body ?? {})],
-    ['PUT', /^\/api\/cards\/([\w-]+)\/regex$/, ([id], body) => regex.saveCardScripts(id, pageScripts(body?.scripts))],
-    ['PUT', /^\/api\/presets\/([\w-]+)\/regex$/, ([id], body) => regex.savePresetScripts(id, pageScripts(body?.scripts))],
+    ['PUT', /^\/api\/cards\/([\w-]+)\/regex$/, ([id], body) => store.withItem(`card:${id}`, () => regex.saveCardScripts(id, pageScripts(body?.scripts)))],
+    ['PUT', /^\/api\/presets\/([\w-]+)\/regex$/, ([id], body) => store.withItem(`preset:${id}`, () => regex.savePresetScripts(id, pageScripts(body?.scripts)))],
     // 你的角色 and 文风 (personas.mjs): the lists, an item at a time, and which cards pick which.
     ['GET', /^\/api\/(personas|styles)$/, ([kinds]) => picks.list(KIND_OF[kinds])],
     ['POST', /^\/api\/(personas|styles)$/, ([kinds], body) => picks.create(KIND_OF[kinds], body ?? {})],
@@ -2759,6 +2973,10 @@ export function createApp({ dataRoot, proxy, onShutdown, boot = null, idleExitMs
         if (typeof body[`${id}Key`] === 'string' && body[`${id}Key`].trim()) await put(`${id}Key`, () => media.setVoiceKey(id, body[`${id}Key`]))
         else if (body[`${id}ClearKey`] === true) await media.setVoiceKey(id, '')
       }
+      // An own backend's settings ({ id: { name: value } }), kept by it: named own:<id>:<name> on the page.
+      for (const [id, values] of Object.entries(body.own ?? {})) {
+        for (const [name, value] of Object.entries(values ?? {})) await put(`own:${id}:${name}`, () => media.saveOwn(id, name, value))
+      }
       // 手动填地址: the key goes with the address saved now (image-keys.json).
       if (typeof body.imageKey === 'string' && body.imageKey.trim()) {
         if (!wrong('imageUrl')) await put('imageKey', () => media.setImageKey(next.imageUrl, body.imageKey))
@@ -2810,11 +3028,11 @@ export function createApp({ dataRoot, proxy, onShutdown, boot = null, idleExitMs
       return view
     }],
     ['POST', /^\/api\/cards\/([\w-]+)\/wardrobe\/draft$/, ([id], body) => media.draftWardrobe(id, body?.cast, AbortSignal.timeout(180000))],
-    // 换衣服: who wears what at the newest message, and the player's own change there (wear.mjs).
-    ['GET', /^\/api\/chats\/([\w-]+)\/wear$/, async ([id]) => {
+    // 换衣服: who wears what at the newest message, and the player's own change there (wear.mjs). ?all=1: the whole cast.
+    ['GET', /^\/api\/chats\/([\w-]+)\/wear$/, async ([id], _, url) => {
       const chat = await store.getChat(id)
       const card = await store.getCard(chat.cardId)
-      return { people: wearView(chat, activePath(chat), media.cardMediaOf(card).roster) }
+      return { people: wearView(chat, activePath(chat), media.cardMediaOf(card).roster, { all: url.searchParams.get('all') === '1' }) }
     }],
     ['PUT', /^\/api\/chats\/([\w-]+)\/wear$/, ([id], body) => store.withChat(id, async () => {
       const chat = await store.getChat(id)
@@ -2952,6 +3170,8 @@ export function createApp({ dataRoot, proxy, onShutdown, boot = null, idleExitMs
     // Creating a card by talking it through (forge/): the model calls run in the
     // background; the page polls GET /api/forge/:id while one is going.
     ['GET', /^\/api\/forge$/, () => forge.list()],
+    // 用已有的世界书: how many requests reading this one takes before the talk begins, said where it is picked.
+    ['GET', /^\/api\/worldbooks\/([\w-]+)\/reading$/, ([id]) => forge.readingCost(id)],
     ['POST', /^\/api\/forge$/, (_, body) => forge.create(body ?? {})],
     ['POST', /^\/api\/forge\/ideas$/, (_, body) => forge.ideas(body ?? {})],
     // 穿书: what the books picked come to at each detail, before there is a draft (forge/crossbook.mjs).
@@ -3045,7 +3265,7 @@ export function createApp({ dataRoot, proxy, onShutdown, boot = null, idleExitMs
     // 拖拽排序: `{ ids }`, every card in the new order; the ones left out (deleted since) drop away.
     ['PUT', /^\/api\/cards\/order$/, async (_, body) => {
       if (!Array.isArray(body?.ids)) throw httpError(400, msg`要怎么排？`)
-      const known = new Set((await store.listCards()).map(card => card.id))
+      const known = new Set((await store.listCardNames()).map(card => card.id))
       return { ids: await store.saveCardOrder(body.ids.filter(id => known.has(id))) }
     }],
     // 拖动分组: `{ names }`, the groups in the new order.
@@ -3057,7 +3277,7 @@ export function createApp({ dataRoot, proxy, onShutdown, boot = null, idleExitMs
     // Which card a file would update: the newest one with the same name apart from its version.
     ['POST', /^\/api\/cards\/inspect$/, async (_, body) => {
       const { card } = readCardUpload(body, uploadedPack(body)?.card)
-      const previous = previousVersion(await store.listCards(), card)
+      const previous = previousVersion(await cardRows(), card)
       return { name: card.name, previous: previous ? { id: previous.id, name: previous.name } : null }
     }],
     // `replace`: update that card in place (its chats, picture and voice settings, cast and
@@ -3078,6 +3298,19 @@ export function createApp({ dataRoot, proxy, onShutdown, boot = null, idleExitMs
     // 备份与换设备: what there is to take, by kind; the export of what was ticked (a link to fetch); an import's progress.
     // 多端同步 (server/sync/, web/sync.js): this device, the partners and what waits; pairing; a sync now; deciding.
     ...syncRoutes(sync),
+    ...changeRoutes({ changes, around: aroundChats, writer: writerOfFrame, fromWorkshop }),
+    // What a frame reads and writes of the library (library-writes.mjs has every `what`): { owner, what, args: [its
+    // arguments in order], chatId (the open chat) }. → { value, changeId, change?, chat? }; a read's as ?query, args in JSON.
+    ['POST', /^\/api\/library-writes$/, (_, body) => library.write(body ?? {}, { shownRegex: shownRegex(body?.chatId) })],
+    ['GET', /^\/api\/library-reads$/, (_, __, url) => {
+      const { args, ...asked } = Object.fromEntries(url.searchParams)
+      try {
+        return library.read({ ...asked, args: args ? JSON.parse(args) : [] })
+      } catch {
+        throw refusal(400, msg`参数不是 JSON`, 'invalid')
+      }
+    }],
+    ...(extensions ? extensionRoutes(extensions) : []),
     ['GET', /^\/api\/backup$/, () => backup.survey()],
     ['POST', /^\/api\/backup\/export$/, async (_, body) => {
       const token = randomBytes(12).toString('hex')
@@ -3095,9 +3328,7 @@ export function createApp({ dataRoot, proxy, onShutdown, boot = null, idleExitMs
       const { file } = backupUpload
       return backup.startImport(file, { include: body?.include, conflict: body?.conflict === 'replace' ? 'replace' : 'keep' }, {
         done: async () => {
-          store.notify({ kind: 'card' })
-          prompts.forget()
-          uiLanguage = null
+          await dataRestored()
           if (backupUpload?.file === file) await dropBackupUpload()
         },
       })
@@ -3136,6 +3367,8 @@ export function createApp({ dataRoot, proxy, onShutdown, boot = null, idleExitMs
       if (sprite) faces.neutral = (await scenes.readSprite(id, sprite.file))?.data
       for (const [expression, face] of Object.entries(own ? kept?.expressions?.[own.id] ?? {} : {})) faces[expression] = (await scenes.readSprite(id, face.file))?.data
       for (const key of Object.keys(faces)) if (!faces[key]) delete faces[key]
+      // Those the player added go along under their own names (plans/85).
+      const moods = own ? await moodPictures(kept, own.id, async file => (await scenes.readSprite(id, file))?.data) : []
       const backgrounds = []
       for (const scene of (await scenes.list(id)).scenes) {
         const data = scene.file ? (await scenes.readPicture(id, scene.file))?.data : null
@@ -3150,7 +3383,7 @@ export function createApp({ dataRoot, proxy, onShutdown, boot = null, idleExitMs
           if (data) cgs.push({ group: group.name, data })
         }
       }
-      const { files, counts } = charxFiles(written, { icon: picture, faces, backgrounds, cgs })
+      const { files, counts } = charxFiles(written, { icon: picture, faces, moods, backgrounds, cgs })
       const when = new Date()
       const entries = files.map(file => ({ ...file, when, crc: crcOf(file.data) }))
       const { parts, size } = zipParts(entries)
@@ -3208,7 +3441,7 @@ export function createApp({ dataRoot, proxy, onShutdown, boot = null, idleExitMs
       const drafts = await forge.list().catch(() => [])
       return { ...cardEditView(card), fromForge: drafts.some(draft => draft.savedCardId === id), regexSets: attachedSummary(await store.getRegexSets(), id) }
     }],
-    ['PUT', /^\/api\/cards\/([\w-]+)\/edit$/, async ([id], body) => {
+    ['PUT', /^\/api\/cards\/([\w-]+)\/edit$/, ([id], body) => store.withItem(`card:${id}`, async () => {
       const card = await store.getCard(id)
       let result
       try {
@@ -3218,10 +3451,10 @@ export function createApp({ dataRoot, proxy, onShutdown, boot = null, idleExitMs
       }
       if (result.changed.length) await store.saveCard(card)
       return { ...cardEditView(card), changed: result.changed, prefix: result.prefix }
-    }],
+    })],
     // A new picture (PNG; the page converts others): the card goes into it as SillyTavern
     // keeps it, over what the old picture carried, so an export still has all of it.
-    ['PUT', /^\/api\/cards\/([\w-]+)\/avatar$/, async ([id], body) => {
+    ['PUT', /^\/api\/cards\/([\w-]+)\/avatar$/, ([id], body) => store.withItem(`card:${id}`, async () => {
       const match = PNG_IMAGE.exec(String(body?.image ?? ''))
       if (!match) throw httpError(400, msg`头像要转成 PNG 再保存`)
       const png = Buffer.from(match[1], 'base64')
@@ -3237,10 +3470,10 @@ export function createApp({ dataRoot, proxy, onShutdown, boot = null, idleExitMs
       // The picture carries the card now: the JSON kept for want of one is no longer read.
       await keepCardSource(store, id, null, { picture: true })
       return cardEditView(card)
-    }],
+    })],
     // 修改角色卡 → 开场页 → 背景图: a picture of the player's own (JPEG; the page converts others and makes it smaller),
     // shown behind the cover instead of the scene the chat is at. DELETE goes back to that.
-    ['PUT', /^\/api\/cards\/([\w-]+)\/cover-art$/, async ([id], body) => {
+    ['PUT', /^\/api\/cards\/([\w-]+)\/cover-art$/, ([id], body) => store.withItem(`card:${id}`, async () => {
       const match = JPEG_IMAGE.exec(String(body?.image ?? ''))
       if (!match) throw httpError(400, msg`开场页的图要转成 JPEG 再保存`)
       const jpeg = Buffer.from(match[1], 'base64')
@@ -3249,14 +3482,14 @@ export function createApp({ dataRoot, proxy, onShutdown, boot = null, idleExitMs
       await writeCoverArt(card, jpeg)
       await store.saveCard(card)
       return cardEditView(card)
-    }],
-    ['DELETE', /^\/api\/cards\/([\w-]+)\/cover-art$/, async ([id]) => {
+    })],
+    ['DELETE', /^\/api\/cards\/([\w-]+)\/cover-art$/, ([id]) => store.withItem(`card:${id}`, async () => {
       const card = await store.getCard(id)
       await rm(store.coverArtPath(id), { force: true })
       delete card.coverArt
       await store.saveCard(card)
       return cardEditView(card)
-    }],
+    })],
     // 修改角色卡 → 生成头像: drawn with the 画图方式 and model picked for it, kept in 抽图历史 (its
     // file is `history`); the page shows it, and taking it is PUT /api/cards/:id/avatar like an upload.
     ['POST', /^\/api\/cards\/([\w-]+)\/avatar\/draw$/, ([id], body) => media.drawAvatar(id, AbortSignal.timeout(600000), drawChoiceOf(body))],
@@ -3359,14 +3592,14 @@ export function createApp({ dataRoot, proxy, onShutdown, boot = null, idleExitMs
       return { session: done.session, applied: done.applied ?? 0, prefix: done.prefix, [kind === 'theme' ? 'settings' : kind]: await views[kind](), ...holder }
     }],
     // Groups, the archive, 置顶 and 收藏: where a card sits in the list. Nothing else about it changes.
-    ['PUT', /^\/api\/cards\/([\w-]+)\/organize$/, async ([id], body) => {
+    ['PUT', /^\/api\/cards\/([\w-]+)\/organize$/, ([id], body) => store.withItem(`card:${id}`, async () => {
       const card = organizeCard(await store.getCard(id), { group: body?.group, archived: body?.archived, pinned: body?.pinned, favorite: body?.favorite })
       await store.saveCard(card)
       return cardSummary(card)
-    }],
+    })],
     // 脚本 (the card's ⋯, plans/19 第八节 2): off, none of the card's code runs (its scripts here and on the page, its
     // HTML is shown as text); on again. A card the workshop marked malicious goes on only with `confirm`.
-    ['PUT', /^\/api\/cards\/([\w-]+)\/scripts$/, async ([id], body) => {
+    ['PUT', /^\/api\/cards\/([\w-]+)\/scripts$/, ([id], body) => store.withItem(`card:${id}`, async () => {
       const card = await store.getCard(id)
       const on = body?.on === true
       if (on && card.scriptsLock && body?.confirm !== true) throw httpError(409, msg`这张卡被工坊标为恶意内容，确定要打开脚本吗`)
@@ -3374,19 +3607,17 @@ export function createApp({ dataRoot, proxy, onShutdown, boot = null, idleExitMs
       if (on) delete card.scriptsLock
       await store.saveCard(card)
       return cardSummary(card)
-    }],
+    })],
     // Rename a group, or dissolve it (`to` empty): its cards move with it.
     ['POST', /^\/api\/cards\/groups$/, async (_, body) => {
       const from = cleanGroup(body?.from)
       const to = cleanGroup(body?.to)
       if (!from) throw httpError(400, msg`要改哪个分组？`)
-      let moved = 0
-      for (const card of await store.listCards()) {
-        if ((card.group ?? '') !== from) continue
+      const inIt = card => (card.group ?? '') === from
+      const { length: moved } = await store.changeCards(cardSummary, inIt, card => {
+        if (!inIt(card)) return false
         card.group = to
-        await store.saveCard(card)
-        moved++
-      }
+      })
       // Renamed, the group keeps its place (merged into another, the higher of the two); dissolved, it leaves the order.
       const order = await store.getGroupOrder()
       if (order.includes(from)) await store.saveGroupOrder(order.map(name => (name === from ? to : name)))
@@ -3394,7 +3625,7 @@ export function createApp({ dataRoot, proxy, onShutdown, boot = null, idleExitMs
     }],
     ...worldbookRoutes({ store, bookView, ownBookCopy, decodeUpload, importBookJson, removeBook }),
 
-    ['GET', /^\/api\/presets$/, async () => (await store.listPresets()).flatMap(preset => summaryOrNone(presetSummary, preset, 'preset', leftOut))],
+    ['GET', /^\/api\/presets$/, async () => store.listPresetSummaries(presetSummary, (id, error) => summaryOrNone(() => { throw error }, { id }, 'preset', leftOut))],
     ['POST', /^\/api\/presets\/import$/, async (_, body) => {
       const { filename, buffer } = decodeUpload(body)
       let json
@@ -3411,7 +3642,7 @@ export function createApp({ dataRoot, proxy, onShutdown, boot = null, idleExitMs
       return exportPreset(preset, preset.helperSaved ? await store.getPresetScripts(preset.id) : [])
     }],
     // 读入脚本: a preset imported before its scripts were kept gets them from its file again (its entries stay as edited here).
-    ['POST', /^\/api\/presets\/([\w-]+)\/helper-scripts$/, async ([id], body) => {
+    ['POST', /^\/api\/presets\/([\w-]+)\/helper-scripts$/, ([id], body) => store.withItem(`preset:${id}`, async () => {
       const preset = await store.getPreset(id)
       const { buffer } = decodeUpload(body)
       let json
@@ -3430,16 +3661,16 @@ export function createApp({ dataRoot, proxy, onShutdown, boot = null, idleExitMs
       await store.savePresetScripts(preset.id, scripts)
       engine.cardScripts.forgetPreset(preset.id)
       return presetDetail(await store.savePreset(preset))
-    }],
+    })],
     // What the player lets a preset's scripts do (asked once per preset, web/app.js): { send, generate, relay, local }.
     ['GET', /^\/api\/presets\/([\w-]+)\/script-permissions$/, async ([id]) => presetPermissions(await store.getPreset(id))],
     // One answer kept ({ kind, decision: 'allow' | 'deny' | null, origin }), as frame-permissions.js keeps a card's.
-    ['PUT', /^\/api\/presets\/([\w-]+)\/script-permissions$/, async ([id], body) => {
+    ['PUT', /^\/api\/presets\/([\w-]+)\/script-permissions$/, ([id], body) => store.withItem(`preset:${id}`, async () => {
       const preset = await store.getPreset(id)
       preset.scriptPermissions = decideEntry(presetPermissions(preset), String(body?.kind ?? ''), body?.decision ?? null, typeof body?.origin === 'string' ? body.origin : undefined)
       await store.savePreset(preset)
       return preset.scriptPermissions
-    }],
+    })],
     // 脚本按钮 of a preset's scripts (card-scripts.mjs presetButtonsOf): the page starts them beside the card's.
     ['GET', /^\/api\/presets\/([\w-]+)\/script-buttons$/, async ([id]) => engine.cardScripts.presetButtonsOf((await store.getPreset(id)).id)],
 
@@ -3527,7 +3758,7 @@ export function createApp({ dataRoot, proxy, onShutdown, boot = null, idleExitMs
       return { name: script.name, content: script.content, info: script.info ?? '' }
     }],
     // One script's answer ({ script, kind, decision, origin }): each global script is asked and allowed on its own.
-    ['PUT', /^\/api\/global-scripts\/permissions$/, async (_, body) => {
+    ['PUT', /^\/api\/global-scripts\/permissions$/, (_, body) => plugins.inTurn(async () => {
       const meta = await store.getGlobalScripts()
       const decide = old => decideEntry(old, String(body?.kind ?? ''), body?.decision ?? null, typeof body?.origin === 'string' ? body.origin : undefined)
       // A plugin's ({ plugin: id }) kept by its id, apart from a script of its name (the reviewer's 6 on 51e5c05).
@@ -3546,7 +3777,7 @@ export function createApp({ dataRoot, proxy, onShutdown, boot = null, idleExitMs
       await store.saveGlobalScripts(meta)
       tellPages({ kind: 'global-scripts' })
       return byScript[name]
-    }],
+    })],
     ['GET', /^\/api\/global-scripts\/script-buttons$/, async () => engine.cardScripts.globalButtonsOf()],
     // The built-in preset: its options live in the settings (PUT /api/settings { basic }).
     ['GET', /^\/api\/presets\/basic$/, async () => basicDetail(await store.getSettings())],
@@ -3569,7 +3800,7 @@ export function createApp({ dataRoot, proxy, onShutdown, boot = null, idleExitMs
       if (isCopyRecord(preset)) return builtinDetail(builtinCopy(preset), (await store.getSettings()).language)
       return { ...presetDetail(preset), ...(ids.preset?.has(id) ? { workshop: true, workshopPrint: ids.preset.get(id), ...(ids.thirdParty?.has(`preset|${id}`) ? { workshopUnreviewed: true } : {}) } : {}) }
     }],
-    ['PUT', /^\/api\/presets\/([\w-]+)$/, async ([id], body) => {
+    ['PUT', /^\/api\/presets\/([\w-]+)$/, ([id], body) => store.withItem(`preset:${id}`, async () => {
       const preset = await store.getPreset(id)
       // 改名: never the name another preset has (the built-in ones' too), so no two read the same in a list.
       const renamed = typeof body?.name === 'string' ? body.name.trim().slice(0, 80) : ''
@@ -3580,11 +3811,11 @@ export function createApp({ dataRoot, proxy, onShutdown, boot = null, idleExitMs
       if (!isCopyRecord(preset)) return presetDetail(await store.savePreset(editPreset(preset, body)))
       const { language } = await store.getSettings()
       return builtinDetail(builtinCopy(await store.savePreset(editBuiltinCopy(preset, body ?? {}, language))), language)
-    }],
+    })],
     ['DELETE', /^\/api\/presets\/([\w-]+)$/, ([id]) => removePreset(id)],
     // 自定义思考标签 (plans/58 第 2.2 节): a script's getPresetManager('reasoning').savePreset with a pair of its own,
     // kept on the preset (at most 3; a built-in one keeps none). → { reasoningTags }.
-    ['POST', /^\/api\/presets\/([\w-]+)\/reasoning-tags$/, async ([id], body) => {
+    ['POST', /^\/api\/presets\/([\w-]+)\/reasoning-tags$/, ([id], body) => store.withItem(`preset:${id}`, async () => {
       const name = String(body?.name ?? '')
       if (!/^[A-Za-z0-9_-]{1,40}$/.test(name)) throw httpError(400, msg`思考标签只能是 <名字> 和 </名字>，名字由字母、数字、下划线和连字符组成，最多 40 个字`)
       const preset = id === BASIC_ID || id === VN_ID ? null : await store.getPreset(id)
@@ -3595,7 +3826,7 @@ export function createApp({ dataRoot, proxy, onShutdown, boot = null, idleExitMs
         await store.savePreset(editPreset(preset, { reasoningTags: [...kept, name] }))
       }
       return { reasoningTags: cleanReasoningTags((await store.getPreset(id)).reasoningTags) }
-    }],
+    })],
 
     // A 试玩体检's chat is the window's, and goes when it ends, or here when the app did not live through it.
     ['GET', /^\/api\/chats$/, async (_, __, url) => {
@@ -3777,6 +4008,11 @@ export function createApp({ dataRoot, proxy, onShutdown, boot = null, idleExitMs
       if (!wrote && error) throw httpError(502, error)
       return { ...(await memoryReply(id, await store.getChat(id))), wrote }
     }],
+    // 合并条目: the book brought to about `target` entries (engine.condenseMemory), as many model calls as it takes.
+    ['POST', /^\/api\/chats\/([\w-]+)\/memory\/condense$/, async ([id], body) => {
+      const result = await engine.condenseMemory(id, body.target, { onStart: () => tellPages({ kind: 'chat', id }) })
+      return { ...(await memoryReply(id, await store.getChat(id))), condensed: result }
+    }],
     ['POST', /^\/api\/chats\/([\w-]+)\/memory\/cancel$/, async ([id]) => ({ cancelled: engine.cancelTidy(id) })],
     ['GET', /^\/api\/chats\/([\w-]+)\/memory\/worldbook$/, async ([id]) => {
       const chat = await store.getChat(id)
@@ -3808,6 +4044,13 @@ export function createApp({ dataRoot, proxy, onShutdown, boot = null, idleExitMs
     })],
     // 直连对话: what came with a message, for 编辑重发 to send it again.
     ['GET', /^\/api\/chats\/([\w-]+)\/messages\/([\w-]+)\/files$/, async ([id, nodeId]) => ({ files: (await store.getChat(id)).nodes[nodeId]?.files ?? [] })],
+    // 聊天发图: 以后不发给模型, and back.
+    ['PUT', /^\/api\/chats\/([\w-]+)\/messages\/([\w-]+)\/pictures\/([\w-]+\.\w+)$/, ([id, nodeId, file], body) => store.withChat(id, async () => {
+      if (engine.isRunning(id)) throw httpError(409, msg`正在生成，先停止`)
+      const chat = await store.getChat(id)
+      setPictureOff(chat, nodeId, file, body?.off === true)
+      return chatView(await store.saveChat(chat))
+    })],
     // Rewrite one message (shown and sent from now on); see engine.editMessage.
     ['PUT', /^\/api\/chats\/([\w-]+)\/messages\/([\w-]+)$/, async ([id, nodeId], body) => {
       const { chat, ...outcome } = await engine.editMessage(id, nodeId, body.text)
@@ -3825,8 +4068,7 @@ export function createApp({ dataRoot, proxy, onShutdown, boot = null, idleExitMs
     ['POST', /^\/api\/chats\/([\w-]+)\/fork$/, async ([id], body) => {
       const source = await store.getChat(id)
       const chat = forkChat(source, String(body.nodeId))
-      const files = [...Object.values(chat.nodes).flatMap(node => node.media?.images?.map(image => image.file) ?? []), ...oldImageFiles(chat)]
-      await media.copyChatMedia(source.id, chat.id, files)
+      await media.copyChatMedia(source.id, chat.id, [...chatPictureFiles(chat), ...oldImageFiles(chat)])
       return chatView(await store.saveChat(chat))
     }],
     ['POST', /^\/api\/chats\/([\w-]+)\/restore$/, ([id]) => store.withChat(id, async () => {
@@ -3975,7 +4217,7 @@ export function createApp({ dataRoot, proxy, onShutdown, boot = null, idleExitMs
     // A card frame's injectPrompts / uninjectPrompts (compat.js): kept on the chat for its next turns (injections.mjs).
     ['POST', /^\/api\/chats\/([\w-]+)\/injections$/, ([id], body) => store.withChat(id, async () => {
       const chat = await store.getChat(id)
-      const changed = Array.isArray(body?.uninject) ? uninjectPrompts(chat, body.uninject) : injectPrompts(chat, body?.prompts, { once: body?.once === true, from: typeof body?.from === 'string' ? body.from : null })
+      const changed = Array.isArray(body?.uninject) ? uninjectPrompts(chat, body.uninject) : injectPrompts(chat, body?.prompts, { once: body?.once === true, from: typeof body?.from === 'string' ? body.from : null, writing: engine.isRunning(id) })
       if (changed) await store.saveChat(chat)
       return { injections: chat.scriptInjections ?? [] }
     })],
@@ -4000,49 +4242,27 @@ export function createApp({ dataRoot, proxy, onShutdown, boot = null, idleExitMs
     })],
     // Tavern Helper's preset functions (getPreset, getLoadedPresetName, getPresetNames) read what this returns once,
     // when a script's frame is made: { names, loaded, inUse (Tavern Helper's shape), editable }.
+    // What the page's scripts made of the request a turn under way asked them about (page-request.mjs).
+    ['POST', /^\/api\/chats\/([\w-]+)\/page-request$/, async ([id], body) => ({ taken: pageAsks.answer(id, String(body?.id ?? ''), body?.answer) })],
     ['GET', /^\/api\/chats\/([\w-]+)\/th-preset$/, async ([id]) => thPresetInfo(await store.getChat(id))],
     // replacePreset / setPreset / updatePresetWith: { name ('in_use' or a preset's name), preset (Tavern Helper's
     // shape) } put into that imported preset; the chat's fixed prefix is built again when it is the one in use.
-    // → { changed, rebuilt, info, chat? }
-    ['PUT', /^\/api\/chats\/([\w-]+)\/th-preset$/, ([id], body) => store.withChat(id, async () => {
-      if (engine.isRunning(id)) throw httpError(409, msg`正在生成，先停止`)
-      const chat = await store.getChat(id)
-      const name = typeof body?.name === 'string' ? body.name : 'in_use'
-      // Not a built-in preset's 快照: it has no entries of SillyTavern's kind to change.
-      const list = (await store.listPresets()).filter(p => !isCopyRecord(p))
-      const target = name === 'in_use' ? list.find(p => p.id === chat.presetId) : list.find(p => p.name === name)
-      if (!target) throw httpError(400, name === 'in_use' ? msg`这个对话用的是应用自带的预设，脚本不能改它` : msg`没有叫「${name}」的预设`)
-      // A card from the workshop changes only the preset its chat uses (专门复核 W2; the page asks the player first).
-      if (target.id !== chat.presetId && (await workshop.localIds()).card?.has(chat.cardId)) throw httpError(403, msg`从工坊装的卡只能改这个对话正在用的预设`)
-      let changed
-      try {
-        changed = applyThPreset(target, body?.preset)
-      } catch (error) {
-        throw httpError(400, error.message)
-      }
-      if (!changed) return { changed: false, info: await thPresetInfo(chat) }
-      await store.savePreset(target)
-      if (target.id !== chat.presetId) return { changed: true, info: await thPresetInfo(chat) }
-      const before = chat.systemPrompt
-      await rebuildPrompt(store, chat, chat.presetId)
-      const view = chatView(await store.saveChat(chat))
-      return { changed: true, rebuilt: chat.systemPrompt !== before, info: await thPresetInfo(chat), chat: view }
-    })],
+    // `by`: whose frame asks (its owner), as the change is recorded (changes.mjs). → { changed, rebuilt, info, chat?, change? }
+    ['PUT', /^\/api\/chats\/([\w-]+)\/th-preset$/, async ([id], body) => {
+      const { cardId, systemPrompt } = await store.getChat(id)
+      const { changeId, change, chat } = await library.write({
+        owner: typeof body?.by === 'string' && body.by ? body.by : cardId, what: 'replacePreset', chatId: id,
+        args: [typeof body?.name === 'string' ? body.name : 'in_use', body?.preset],
+      }, { shownRegex: shownRegex(id) })
+      const now = await store.getChat(id)
+      const inUse = change?.items.some(item => item.key === `preset:${now.presetId}`)
+      return { changed: Boolean(changeId), ...(inUse ? { rebuilt: now.systemPrompt !== systemPrompt, chat: chat ?? chatView(now) } : {}), info: await thPresetInfo(now), ...(change ? { change } : {}) }
+    }],
     // 宏统一 (plans/58 第 1.6 节): which macro rules a chat is on, and whether its books or preset use what only the new
     // know (the page offers to rebuild it on them). POST: the player's 「用新规则重建」: on the new rules, the prefix
     // rebuilt, the next turn's <动态设定> sent whole. An automatic rebuild never does this.
     ['GET', /^\/api\/chats\/([\w-]+)\/macro-policy$/, async ([id]) => {
-      const chat = await store.getChat(id)
-      const policy = macroPolicyOf(chat)
-      if (policy >= MACRO_POLICY) return { policy, current: MACRO_POLICY, usesNew: false }
-      const card = await store.getCard(chat.cardId).catch(() => null)
-      const books = card ? await booksForCard(store, card, null, chat) : []
-      const preset = await presetFor(store, chat.presetId).catch(() => null)
-      // The 作者注释 and the replacements of the regex this chat runs take them too (plans/58 第 1.1 节).
-      const [globalScripts, regexSets] = await Promise.all([store.getRegex(), store.getRegexSets()])
-      const usesNew = books.some(book => book.entries.some(entry => usesNewMacros(entry.content))) || (preset?.prompts ?? []).some(p => usesNewMacros(p.content))
-        || usesNewMacros(card?.postHistoryInstructions) || scriptsOf(card, preset, globalScripts, regexSets, chat.regexChanges).some(script => !script.disabled && usesNewMacros(script.replaceString))
-      return { policy, current: MACRO_POLICY, usesNew }
+      return macroRulesOf(await store.getChat(id))
     }],
     ['POST', /^\/api\/chats\/([\w-]+)\/macro-policy$/, ([id]) => store.withChat(id, async () => {
       if (engine.isRunning(id)) throw httpError(409, msg`正在生成，先停止`)
@@ -4115,6 +4335,9 @@ export function createApp({ dataRoot, proxy, onShutdown, boot = null, idleExitMs
   ]
 
   let access = { mode: 'local', port: 8791, host: '127.0.0.1' }
+
+  /** Work a page's request starts: the player's own asking, or the page's by itself (`auto` in the body, where it does both). */
+  const asAsked = (asked, work) => runWithOrigin(asked ? {} : { kind: 'background' }, work)
 
   function bound() {
     return access
@@ -4198,8 +4421,16 @@ export function createApp({ dataRoot, proxy, onShutdown, boot = null, idleExitMs
   async function handle(req, res) {
     uiLanguage ??= (await store.getSettings()).uiLanguage
     // 性能记录: a page recording asks for each request's timings (x-perf); others are not timed.
-    return traced(req.headers['x-perf'] === '1', () => withLanguage(requestLanguage(uiLanguage, req), () => serve(req, res)))
+    // Whose request it is (origin.mjs): this computer's (opened by its own LAN address too: both ends are the same), or another device's.
+    const remote = !isLoopback(req.socket.remoteAddress) && req.socket.remoteAddress !== req.socket.localAddress
+    return traced(req.headers['x-perf'] === '1', () => withLanguage(requestLanguage(uiLanguage, req), () => runWithOrigin({ kind: 'user', remote }, () => serve(req, res))))
   }
+
+  // Compression saves airtime on Wi-Fi. On a loopback connection (including
+  // a phone's embedded server) the extra CPU costs more than sending the bytes.
+  const staticCode = (req, res, body, type, cors = false) => sendStaticCode(req, res, body, type, {
+    cors, compress: compressStatic ?? !isLoopback(req.socket.remoteAddress),
+  })
 
   async function serve(req, res) {
     const url = requestUrl(req)
@@ -4222,10 +4453,23 @@ export function createApp({ dataRoot, proxy, onShutdown, boot = null, idleExitMs
     if (!presence.size) armIdle()
     if (req.method === 'GET' && url.pathname === '/api/presence') return holdPresence(req, res)
 
+    // An extension's files (extensions.mjs): a version's address never changes what it gives, so it is kept for good.
+    const extensionFile = extensions && /^\/extensions\/([a-z0-9-]+)\/([0-9a-f]{16})\/(.+)$/.exec(url.pathname)
+    if (req.method === 'GET' && extensionFile) {
+      let rel = ''
+      try { rel = decodeURIComponent(extensionFile[3]) } catch { /* no file has such a name */ }
+      const found = await extensions.file(extensionFile[1], extensionFile[2], rel)
+      if (!found) {
+        res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' })
+        return res.end()
+      }
+      res.writeHead(200, { 'content-type': found.type, 'content-length': found.body.length, 'cache-control': 'max-age=31536000, immutable' })
+      return res.end(found.body)
+    }
+
     // The page's subscription parts come with the subscription backend.
     if (req.method === 'GET' && url.pathname === '/subscription.js' && subscription) {
-      res.writeHead(200, { 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'no-cache' })
-      return res.end(await readFile(subscription.pageFile))
+      return staticCode(req, res, await readFile(subscription.pageFile), 'text/javascript; charset=utf-8')
     }
     if (req.method === 'GET' && STATIC[url.pathname]) {
       const [file, type] = STATIC[url.pathname]
@@ -4238,10 +4482,11 @@ export function createApp({ dataRoot, proxy, onShutdown, boot = null, idleExitMs
           body = body.replace('</head>', marker + '</head>')
         }
       }
-      // The fonts (several MB) kept a month: they do not change between versions, and the page asked for them anew on
-      // every open. The rest is asked again each time, so an update shows at once.
-      // /script.js is a module a card's sandboxed frame (an opaque origin) imports: it may.
-      res.writeHead(200, { 'content-type': type, 'cache-control': type.startsWith('font/') ? 'max-age=2592000' : 'no-cache', ...(url.pathname === '/script.js' ? { 'access-control-allow-origin': '*' } : {}) })
+      // /script.js is also imported by the sandboxed card frame (opaque origin).
+      if (type.startsWith('text/javascript') || type.startsWith('text/css')) {
+        return staticCode(req, res, body, type, url.pathname === '/script.js')
+      }
+      res.writeHead(200, { 'content-type': type, 'cache-control': type.startsWith('font/') ? 'max-age=2592000' : 'no-cache' })
       return res.end(body)
     }
     // The card as a SillyTavern PNG, in-app edits included (修改角色卡 → 导出 PNG).
@@ -4258,6 +4503,18 @@ export function createApp({ dataRoot, proxy, onShutdown, boot = null, idleExitMs
         // A card without a picture is not a failure (the error log keeps out what is merely absent).
         if (!error.status) res.logFailures = false
         return sendJson(res, error.status ?? 404, { error: error.status ? error.message : msg`没有头像` })
+      }
+    }
+    // A deleted card's picture, in the bin's list (changes.mjs).
+    const binPicture = /^\/api\/trash\/([\w-]+)\/picture$/.exec(url.pathname)
+    if (req.method === 'GET' && binPicture) {
+      try {
+        const data = pictureOnly(await readFile(await changes.pictureFile(binPicture[1])))
+        res.writeHead(200, { 'content-type': 'image/png', 'cache-control': 'max-age=31536000, immutable' })
+        return res.end(data)
+      } catch {
+        res.logFailures = false
+        return sendJson(res, 404, { error: msg`没有头像` })
       }
     }
     // 开场页的图: its address changes with the picture (?v=), so it can stay cached.
@@ -4466,6 +4723,23 @@ export function createApp({ dataRoot, proxy, onShutdown, boot = null, idleExitMs
         return sendJson(res, 404, { error: msg`没有这个文件` })
       }
     }
+    // 使用指南 (manual.mjs, web/manual.js).
+    if (req.method === 'GET' && url.pathname === '/api/manual') return sendJson(res, 200, await manualContents())
+    if (req.method === 'GET' && url.pathname === '/api/manual/search') return sendJson(res, 200, await searchManual(url.searchParams.get('q') ?? ''))
+    if (req.method === 'POST' && url.pathname === '/api/manual/error') return sendJson(res, 200, (await manualError(String((await readBody(req, 8192)).message ?? '').slice(0, 2000))) ?? {})
+    const manualPart = /^\/api\/manual\/(chapter|section)$/.exec(url.pathname)
+    if (req.method === 'GET' && manualPart) {
+      const found = await (manualPart[1] === 'chapter' ? manualChapter : manualSection)(url.searchParams.get('id') ?? '')
+      return found ? sendJson(res, 200, found) : sendJson(res, 404, { error: msg`使用指南里没有这一节` })
+    }
+    const guidePicture = /^\/guide\/img\/([\w-]+\.webp)$/.exec(url.pathname)
+    if (req.method === 'GET' && guidePicture) {
+      const data = await manualPicture(guidePicture[1]).catch(() => null)
+      if (!data) return sendJson(res, 404, { error: msg`没有这张图` })
+      // Taken again under the same name when the window it shows changes.
+      res.writeHead(200, { 'content-type': 'image/webp', 'cache-control': 'no-cache' })
+      return res.end(data)
+    }
     const savePicture = /^\/api\/saves\/([\w-]+)\/([\w.-]+)$/.exec(url.pathname)
     if (req.method === 'GET' && savePicture) {
       const found = await saves.readPicture(savePicture[1], savePicture[2])
@@ -4595,7 +4869,7 @@ export function createApp({ dataRoot, proxy, onShutdown, boot = null, idleExitMs
           if (packUpload?.token === token) packUpload = null
         })
       }
-      const cards = await store.listCards()
+      const cards = await cardRows()
       const previousOf = card => {
         const previous = previousVersion(cards, card)
         return previous ? { id: previous.id, name: previous.name } : null
@@ -4668,7 +4942,15 @@ export function createApp({ dataRoot, proxy, onShutdown, boot = null, idleExitMs
       res.writeHead(200, { 'content-type': 'application/zip', 'content-length': packExport.size, 'cache-control': 'no-store', 'content-disposition': 'attachment' })
       for (const part of packExport.parts) {
         if (res.destroyed) return
-        if (!res.write(part)) await new Promise(resolve => res.once('drain', resolve).once('close', resolve))
+        // Sprite packs can have many large layers. Forget the other listener after each drain.
+        if (!res.write(part)) await new Promise(resolve => {
+          const done = () => {
+            res.off('drain', done)
+            res.off('close', done)
+            resolve()
+          }
+          res.once('drain', done).once('close', done)
+        })
       }
       return res.end()
     }
@@ -4698,7 +4980,7 @@ export function createApp({ dataRoot, proxy, onShutdown, boot = null, idleExitMs
     const packaged = /^\/api\/chats\/([\w-]+)\/package$/.exec(url.pathname)
     if (req.method === 'GET' && packaged) {
       const chat = await store.getChat(packaged[1])
-      const data = await chatPackage(store, chat.id)
+      const data = await chatPackage(store, chat.id, chat)
       const name = `${chat.title.replace(/[\\/:*?"<>|]+/g, ' ').trim() || chat.id}.tavernchat`
       res.writeHead(200, { 'content-type': 'application/octet-stream', 'content-length': data.length, 'content-disposition': `attachment; filename="chat.tavernchat"; filename*=UTF-8''${encodeURIComponent(name)}` })
       return res.end(data)
@@ -4888,7 +5170,7 @@ export function createApp({ dataRoot, proxy, onShutdown, boot = null, idleExitMs
     if (req.method === 'POST' && sceneDraw) {
       const body = await readBody(req)
       const text = name => (typeof body[name] === 'string' ? body[name] : '')
-      return sendJson(res, 200, await scenes.draw(sceneDraw[1], { place: text('place'), aliases: Array.isArray(body.aliases) ? body.aliases : [], sceneId: text('sceneId'), prompt: text('prompt'), rewrite: body.rewrite === true, passage: text('passage'), choice: drawChoiceOf(body), shape: text('shape') === 'portrait' ? 'portrait' : 'landscape' }, cancelOnClose()))
+      return sendJson(res, 200, await asAsked(body.auto !== true, () => scenes.draw(sceneDraw[1], { place: text('place'), aliases: Array.isArray(body.aliases) ? body.aliases : [], sceneId: text('sceneId'), prompt: text('prompt'), rewrite: body.rewrite === true, passage: text('passage'), choice: drawChoiceOf(body), shape: text('shape') === 'portrait' ? 'portrait' : 'landscape' }, cancelOnClose())))
     }
     // 备齐门面图 → 建角页的图: one option's picture drawn and handed back; the page makes it small and puts it on the form.
     const optionDraw = /^\/api\/cards\/([\w-]+)\/creation\/draw$/.exec(url.pathname)
@@ -4936,12 +5218,17 @@ export function createApp({ dataRoot, proxy, onShutdown, boot = null, idleExitMs
     // 用辅助模型判断表情 (视觉小说): the helper labels a reply's lines.
     if (req.method === 'POST' && url.pathname === '/api/vn/expressions') {
       const body = await readBody(req)
-      return sendJson(res, 200, await media.labelExpressions(body.lines, cancelOnClose()))
+      return sendJson(res, 200, await asAsked(false, () => media.labelExpressions(body.lines, cancelOnClose(), body.moods)))
     }
     const outfitDraw = /^\/api\/cards\/([\w-]+)\/sprites\/([\w-]+)\/outfits\/([\w-]+)\/draw$/.exec(url.pathname)
     if (req.method === 'POST' && outfitDraw) {
       const body = await readBody(req)
       return sendJson(res, 200, await scenes.drawOutfit(outfitDraw[1], outfitDraw[2], outfitDraw[3], cancelOnClose(), drawChoiceOf(body)))
+    }
+    const dressedDraw = /^\/api\/cards\/([\w-]+)\/sprites\/([\w-]+)\/outfits\/([\w-]+)\/expressions\/(\w+)\/draw$/.exec(url.pathname)
+    if (req.method === 'POST' && dressedDraw) {
+      const body = await readBody(req)
+      return sendJson(res, 200, await scenes.drawDressed(dressedDraw[1], dressedDraw[2], dressedDraw[3], dressedDraw[4], cancelOnClose(), drawChoiceOf(body)))
     }
     // 立绘微动 (plans/33): a 立绘's head and shoulders with the eyes closed or half closed, for the page to paste back.
     const eyesEdit = /^\/api\/cards\/([\w-]+)\/sprites\/([\w-]+)\/live\/eyes$/.exec(url.pathname)
@@ -4965,7 +5252,7 @@ export function createApp({ dataRoot, proxy, onShutdown, boot = null, idleExitMs
       if (kind === 'image-prompt') {
         const reply = typeof body.reply === 'string' && body.reply.trim() ? body.reply : node.display ?? node.text
         const input = node.parent ? chat.nodes[node.parent]?.text ?? '' : ''
-        return sendJson(res, 200, await media.writeImagePrompt(chat, node, { reply, input, moment: body.moment === true }, signal))
+        return sendJson(res, 200, await asAsked(body.auto !== true, () => media.writeImagePrompt(chat, node, { reply, input, moment: body.moment === true }, signal)))
       }
       const image = await media.generateImage(chat, nodeId, body.prompt, signal, { ...drawChoiceOf(body), anchor: typeof body.anchor === 'string' ? body.anchor : node.media?.images?.find(image => image.file === body.replace)?.anchor ?? '' })
       // 重画 (`replace`): in that picture's place, which becomes one of its old ones (抽图历史);
@@ -4988,7 +5275,7 @@ export function createApp({ dataRoot, proxy, onShutdown, boot = null, idleExitMs
         await media.removeImage(chatId, gone.file).catch(() => {})
         await prompts.forgetPicture(chatId, gone.file).catch(() => {})
       }
-      return sendJson(res, 200, { image, chat: { ...chatView(saved), running: engine.isRunning(chatId) } })
+      return sendChatAnswer(viewMode(req), res, { image, chat: { ...chatView(saved), running: engine.isRunning(chatId) } })
     }
 
     // 直连对话's tools (tools/index.mjs). Folders are added, and the switch turned on, only from this computer: a phone
@@ -5043,7 +5330,7 @@ export function createApp({ dataRoot, proxy, onShutdown, boot = null, idleExitMs
               return store.saveChat(fresh)
             })
           }
-          return sendJson(res, 200, { ...result, tools: await tools.view(chatId, { local }), ...(chat ? { chat: { ...chatView(chat), running: false } } : {}) })
+          return sendChatAnswer(viewMode(req), res, { ...result, tools: await tools.view(chatId, { local }), ...(chat ? { chat: { ...chatView(chat), running: false } } : {}) })
         }
       } else {
         if (req.method === 'GET' && !part) return view()
@@ -5169,10 +5456,18 @@ export function createApp({ dataRoot, proxy, onShutdown, boot = null, idleExitMs
       // cancelOnClose does: the request has been read to its end by now, so its own 'close' is long past.
       const signal = cancelOnClose()
       try {
+        // CicaTavern.model.generate: its answer says more than the words.
+        if (body.ask && typeof body.ask === 'object') {
+          const plugin = typeof body.plugin === 'string' ? await apiPlugin(body.plugin, 'model') : null
+          const { prompt, system, context, model, maxTokens } = body.ask
+          const answer = await engine.hostGenerate(framed[1], { prompt, system, context, model, maxTokens, plugin: plugin?.id ?? null }, signal, delta => send({ type: 'delta', text: delta }))
+          send({ type: 'done', ...answer })
+          return res.end()
+        }
         const text = await engine.frameGenerate(framed[1], { plugin: typeof body.plugin === 'string' ? body.plugin : null, raw: body.raw === true, config: body.config ?? {} }, signal, delta => send({ type: 'delta', text: delta }))
         send({ type: 'done', text })
       } catch (error) {
-        send({ type: 'error', status: error.status ?? 500, message: localize(error.message) })
+        send({ type: 'error', status: error.status ?? 500, message: localize(error.message), ...(error.apiCode ? { code: error.apiCode } : {}) })
       }
       return res.end()
     }
@@ -5203,12 +5498,10 @@ export function createApp({ dataRoot, proxy, onShutdown, boot = null, idleExitMs
     const turn = /^\/api\/chats\/([\w-]+)\/(turn|regenerate|continue)$/.exec(url.pathname)
     if (req.method === 'POST' && turn) {
       const body = await readBody(req)
-      // 读小说: a book's chat is read, not written in.
-      if (isBookChat(await store.getChat(turn[1]).catch(() => null))) return sendJson(res, 409, { error: msg`这是读小说的对话，不能在这里写；想接着这个故事玩，可以照这部小说做一张卡` })
       const args = turn[2] === 'turn'
-        ? { parentId: String(body.parentId), input: body.input, marks: turnMarks(body.marks), game: body.game ?? null, sim: body.sim ?? null, files: body.files, by: await turnWriters(body.by) }
+        ? { parentId: String(body.parentId), input: body.input, marks: turnMarks(body.marks), game: body.game ?? null, sim: body.sim ?? null, files: body.files, pictures: body.pictures, by: await turnWriters(body.by) }
         : turn[2] === 'continue' ? { continueId: String(body.nodeId) } : { userNodeId: String(body.userNodeId) }
-      return streamTurn(res, turn[1], args, { shared: req.headers[SHARED_STATES_HEADER] === '1' })
+      return streamTurn(res, turn[1], args, { shared: viewMode(req), pageScripts: body.pageScripts === true })
     }
 
     for (const [method, pattern, handler] of routes) {
@@ -5218,7 +5511,7 @@ export function createApp({ dataRoot, proxy, onShutdown, boot = null, idleExitMs
       const body = method === 'GET' ? {} : await readBody(req, UPLOADS.test(url.pathname) ? MAX_UPLOAD : MAX_BODY)
       const value = await handler(match.slice(1), body, url)
       // A chat view's states each once, for a page that puts them back (web/shared/vars.js unshareStates).
-      return sendJson(res, 200, req.headers[SHARED_STATES_HEADER] === '1' ? shareStates(value) : value)
+      return sendChatAnswer(viewMode(req), res, value)
     }
     res.logFailures = false
     sendJson(res, 404, { error: msg`没有这个接口` })
@@ -5226,6 +5519,8 @@ export function createApp({ dataRoot, proxy, onShutdown, boot = null, idleExitMs
 
   return {
     store,
+    // 改动和回收站 (changes.mjs).
+    changes,
     engine,
     diagnostics,
     isolation,
@@ -5244,6 +5539,8 @@ export function createApp({ dataRoot, proxy, onShutdown, boot = null, idleExitMs
     async listen({ port = 8791, listen, host: bindHost } = {}) {
       await store.init()
       await recoverChatRestores(store)
+      await changes.recover().catch(error => diagnostics.record({ source: 'process', what: msg`改动和回收站`, message: error.message, stack: error.stack }).catch(() => {}))
+      await extensions?.settle().catch(error => diagnostics.record({ source: 'process', what: msg`整理扩展`, message: error.message }).catch(() => {}))
       await store.getCard(DIRECT_CARD).catch(() => store.saveCard(directCard()))
       await backfillEntryPositions(store)
       if (subscription) await subscription.prepareStorage()
@@ -5265,7 +5562,12 @@ export function createApp({ dataRoot, proxy, onShutdown, boot = null, idleExitMs
             // Not an answer a route chose (httpError): where in this app it went wrong.
             if (!error.status) res.errorStack = error.stack
             if (error.detail) res.errorDetail = error.detail
-            sendJson(res, error.status ?? 500, { error: error.message, ...(error.syncFailure ? { syncFailure: error.syncFailure } : {}), ...(error.contextFull ? { contextFull: true } : {}), ...(error.needsChoice ? { needsChoice: true, ...(error.modsOnly ? { modsOnly: true } : {}) } : {}), ...(error.needsConfirm ? { needsConfirm: true, more: error.more } : {}), ...(error.blocks ? { blocks: error.blocks } : {}), ...(error.needsAdult ? { needsAdult: true } : {}), ...(error.needsAbyss ? { needsAbyss: true } : {}), ...(error.cancelled ? { cancelled: true } : {}), ...(error.withdrawn ? { withdrawn: error.withdrawn } : {}), ...(error.storageCode ? { code: error.storageCode } : {}), ...(error.memoryConflict ? { code: 'memory-conflict' } : {}) })
+            // ChatGPT 会员's switch for this is off (plan.mjs): as the player set it, so no error for the log.
+            const notAllowed = error.code === 'chatgpt_not_allowed'
+            // So is an ability of a plugin's the player turned off (holdTo), and a question for the player: which of two
+            // texts to keep.
+            if (notAllowed || error.apiCode === 'not-allowed' || error.conflicts) res.logFailures = false
+            sendJson(res, error.status ?? 500, { error: error.message, ...(error.syncFailure ? { syncFailure: error.syncFailure } : {}), ...(error.contextFull ? { contextFull: true } : {}), ...(error.needsChoice ? { needsChoice: true, ...(error.modsOnly ? { modsOnly: true } : {}) } : {}), ...(error.needsConfirm ? { needsConfirm: true, more: error.more } : {}), ...(error.blocks ? { blocks: error.blocks } : {}), ...(error.needsAdult ? { needsAdult: true } : {}), ...(error.needsAbyss ? { needsAbyss: true } : {}), ...(error.cancelled ? { cancelled: true } : {}), ...(error.withdrawn ? { withdrawn: error.withdrawn } : {}), ...(error.storageCode ?? error.apiCode ? { code: error.storageCode ?? error.apiCode } : {}), ...(error.conflicts ? { conflicts: error.conflicts } : {}), ...(error.memoryConflict ? { code: 'memory-conflict' } : {}), ...(notAllowed ? { code: error.code } : {}) })
           })
           // Answering the error failed too: that request goes, the server stays.
           .catch(() => res.destroy())
@@ -5290,11 +5592,18 @@ export function createApp({ dataRoot, proxy, onShutdown, boot = null, idleExitMs
       access.port = server.address().port
       await sync.start(access.port)
       server.on('close', () => sync.stop().catch(() => {}))
+      if (chatgpt) {
+        server.on('close', () => {
+          chatgpt.login.close()
+          chatgpt.plan.close()
+        })
+      }
       // Where a run begins, in the operations log: what came after happened in this version and mode.
       diagnostics.note({ what: msg`后台服务启动`, detail: `${VERSION} · ${features.edition} · ${mode === 'lan' ? msg`手机访问开` : msg`只限本机`}` }).catch(() => {})
       // Every card read once now, in the background, so the page's first card list does not wait for it (store.mjs
       // listCardSummaries keeps them; user 2026-12-17: 新开 8791 加载列表有点慢).
       store.listCardSummaries(cardSummary).catch(() => {})
+      changes.prune().catch(() => {})
       // Covers a launch whose window never connects.
       armIdle()
       return server

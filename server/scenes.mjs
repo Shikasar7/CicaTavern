@@ -11,6 +11,9 @@
 // shown from their reference picture, with no 立绘 of their own. The other clothes
 // of a 衣柜 too, under outfits: { entryId: { outfitId: {…} } }. One picture is
 // drawn at a time per card, scene, sprite, expression or outfit.
+// 换装间 (plans/85): the 表情 and 动作 a player added (moods), their pictures and each outfit's faces are in
+// cards/<id>/closet.json (closet.mjs), never in sprites.json, which an app before 4.0.0 writes again without what it
+// does not know; the pictures are in the same sprites/ folder, <entryId>-<moodId>-… and <entryId>-<outfitId>-<face>-….
 // 自选背景: one picture the player picked for the card (from 图库 or their own file), shown in every place or only
 // where no background has been drawn yet. cards/<id>/backdrop.json says which ({ file, scope, position, source, at }); the
 // picture is a copy beside the scenes' (scenes/own-<6 hex>.<ext>), so the one it was picked from may go.
@@ -18,12 +21,16 @@ import { randomBytes } from 'node:crypto'
 import { copyFile, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { normalizePlace, placeKeys } from '../web/shared/vn.js'
-import { EXPRESSIONS } from '../web/shared/stage.js'
-import { LIVE_KINDS, cleanLive, liveFiles } from '../web/shared/sprite-live.js'
+import { EXPRESSIONS, FACE_WORDS } from '../web/shared/stage.js'
+import { MOODS_MAX, MOOD_ID, MOOD_TAGS_MAX, WARDROBE_MAX, cleanCloset, cleanMoodName, closetPictures, moodNamed, newMoodId } from '../web/shared/closet.js'
+import { LIVE_KINDS, cleanLive, liveEntries, liveFiles, validMouthBox } from '../web/shared/sprite-live.js'
 import { baseStyle, stylesOf } from '../web/shared/art-styles.js'
 import { pictureFiles, readArtStyles, spriteFiles } from './art-styles.mjs'
 import { imageKind } from './appearance.mjs'
 import { booksForCard } from './chats.mjs'
+import { closetFile, keptPicture, rawCloset, writeCloset } from './closet.mjs'
+import { cleanOutfitName } from './roster.mjs'
+import { USUAL, USUAL_NAME } from './wear.mjs'
 import { entryText } from './worldbook.mjs'
 import { httpError, newId, readJsonFile, writeJson } from './store.mjs'
 import { msg } from './i18n.mjs'
@@ -83,8 +90,11 @@ export function placeLore(books, place) {
  * @param media - createMedia(): drawScenery draws a background.
  * @param history - createDrawHistory() (抽图历史): a picture drawn or uploaded
  *   over another keeps that one there; without it, it is deleted.
+ * @param overlay - a sprites view's reader → the same with the pictures of the card's asset pack in it (native-assets.mjs
+ *   nativeViews): what every change answers, and what is drawn from or copied, as the page has them.
+ * @param remoteFile - (cardId, file) → { file: its path } of a picture in that pack, or null.
  */
-export function createScenes(store, { media, history = null }) {
+export function createScenes(store, { media, history = null, overlay = read => read, remoteFile = async () => null }) {
   const listFile = cardId => path.join(store.dirs.cards, cardId, 'scenes.json')
   const dir = cardId => path.join(store.dirs.cards, cardId, 'scenes')
   const spriteFile = cardId => path.join(store.dirs.cards, cardId, 'sprites.json')
@@ -94,7 +104,7 @@ export function createScenes(store, { media, history = null }) {
   const drawing = new Map()
 
   async function read(cardId) {
-    await store.getCard(cardId)
+    await store.needCard(cardId)
     const value = await readJsonFile(listFile(cardId), null)
     return Array.isArray(value?.scenes) ? value.scenes : []
   }
@@ -122,6 +132,15 @@ export function createScenes(store, { media, history = null }) {
 
   const dropFile = async (cardId, file, folder = dir(cardId)) => {
     if (file && FILE.test(file)) await rm(path.join(folder, file), { force: true })
+  }
+
+  /** A 立绘, 表情 or outfit picture's bytes, the card's own or its asset pack's; null when it is not there. */
+  async function pictureBytes(cardId, file) {
+    if (!FILE.test(file ?? '')) return null
+    const own = await readFile(path.join(spriteDir(cardId), file)).catch(() => null)
+    if (own) return own
+    const found = await remoteFile(cardId, file)
+    return found ? readFile(found.file).catch(() => null) : null
   }
 
   /**
@@ -182,7 +201,7 @@ export function createScenes(store, { media, history = null }) {
   function setOwn(cardId, { buffer = null, image = '', scope, position, source = 'upload' } = {}) {
     const picture = buffer ?? (image ? decode(image) : null)
     return queued(cardId, async () => {
-      await store.getCard(cardId)
+      await store.needCard(cardId)
       const before = await readOwn(cardId)
       if (!picture && !before) throw httpError(400, msg`先选一张图当背景`)
       const file = picture ? await writeImage(cardId, 'own', picture) : before.file
@@ -202,7 +221,7 @@ export function createScenes(store, { media, history = null }) {
   /** 取消自选: the picture goes; the places show their own backgrounds again. */
   function clearOwn(cardId) {
     return queued(cardId, async () => {
-      await store.getCard(cardId)
+      await store.needCard(cardId)
       const before = await readOwn(cardId)
       await rm(ownFile(cardId), { force: true })
       if (before) await dropFile(cardId, before.file)
@@ -322,25 +341,24 @@ export function createScenes(store, { media, history = null }) {
   // ─── 立绘: one picture per cast member ───────────────────────────────
 
   /**
-   * sprites.json for members still on the roster: { sprites: { entryId: { file,
-   * backend, source, updatedAt } }, expressions: { entryId: { smile: { … } } } }.
+   * What sprites.json and closet.json have of members still on the roster: { sprites: { entryId: { file, backend,
+   * source, updatedAt } }, expressions: { entryId: { smile: { … } } }, outfits, moods, own, dressed (web/shared/closet.js) },
+   * and `cast`, that roster.
    */
-  async function readSpriteFile(cardId) {
+  async function readPictures(cardId, { whole = false } = {}) {
+    const [value, closet] = await Promise.all([readJsonFile(spriteFile(cardId), null), rawCloset(store.dirs, cardId)])
+    // No 立绘 yet: nothing to ask of the card (图库 looks at every card's), but where the cast itself is wanted (`whole`).
+    if (!value && !closet && !whole) {
+      await store.needCard(cardId)
+      return { sprites: {}, expressions: {}, outfits: {}, moods: {}, own: {}, dressed: {}, cast: [] }
+    }
     const card = await store.getCard(cardId)
-    const ids = new Set((card.media?.roster ?? []).map(entry => entry.id))
+    const cast = card.media?.roster ?? []
+    const ids = new Set(cast.map(entry => entry.id))
     const picture = value => FILE.test(value?.file ?? '')
     // 立绘微动's extra pictures (plans/31): only file names the app would write. 卡的画风 (plans/37): the same picture
     // in the card's other styles, each kept the same way.
-    const one = record => {
-      const { live: _live, styles: _styles, ...rest } = record
-      const live = cleanLive(record.live)
-      return live ? { ...rest, live } : rest
-    }
-    const kept = record => {
-      const styles = Object.fromEntries(Object.entries(stylesOf(record)).filter(([, value]) => picture(value)).map(([id, value]) => [id, one(value)]))
-      return { ...one(record), ...(Object.keys(styles).length ? { styles } : {}) }
-    }
-    const value = await readJsonFile(spriteFile(cardId), null)
+    const kept = keptPicture
     const sprites = Object.fromEntries(Object.entries(value?.sprites ?? {}).filter(([id, sprite]) => ids.has(id) && picture(sprite)).map(([id, sprite]) => [id, kept(sprite)]))
     const expressions = {}
     for (const [id, faces] of Object.entries(value?.expressions ?? {})) {
@@ -350,32 +368,46 @@ export function createScenes(store, { media, history = null }) {
     }
     // One per outfit of the 衣柜 (roster.mjs wardrobe), as long as it is in there.
     const outfits = {}
-    for (const entry of card.media?.roster ?? []) {
+    for (const entry of cast) {
       const own = Object.fromEntries((entry.wardrobe ?? []).map(item => [item.id, value?.outfits?.[entry.id]?.[item.id]]).filter(([, drawn]) => picture(drawn)).map(([id, drawn]) => [id, kept(drawn)]))
       if (Object.keys(own).length) outfits[entry.id] = own
     }
-    return { sprites, expressions, outfits }
+    return { sprites, expressions, outfits, ...cleanCloset(closet, cast, kept), cast }
   }
 
-  const readSprites = async cardId => (await readSpriteFile(cardId)).sprites
-
-  // The change under way per card (changeSprites): { all: the records, gone: the files let go of }.
+  // The change under way per card (changeSprites): { all: the records, gone: the files let go of, closet: write
+  // closet.json whether or not fn changed it }.
   const changing = new Map()
 
   /**
-   * fn({ sprites, expressions, outfits }) changes them in place, alone for this card; the file is saved after, then the
-   * files let go of (dropPicture) deleted, but for one another record still shows: a pack may give two records one
-   * file. Nothing is deleted when fn fails.
+   * fn({ sprites, expressions, outfits, moods, own, dressed, cast }) changes them in place (not `cast`), alone for this
+   * card; sprites.json is saved after, closet.json only when it changed, then the files let go of (dropPicture) deleted,
+   * but for one another record of either file still shows: a pack may give two records one file. Nothing is deleted when
+   * fn or a write fails, and closet.json is put back as it was when sprites.json could not follow it.
+   * @param options.closetOnly - nothing of sprites.json changes (a mood, a picture of one, an outfit's face): it is not written.
    */
-  function changeSprites(cardId, fn) {
+  function changeSprites(cardId, fn, { closetOnly = false } = {}) {
     const key = `${cardId}:sprites`
     const run = (locks.get(key) ?? Promise.resolve()).then(async () => {
-      const all = await readSpriteFile(cardId)
+      const before = await rawCloset(store.dirs, cardId)
+      const all = await readPictures(cardId, { whole: true })
+      const closetNow = () => ({ moods: all.moods, own: all.own, dressed: all.dressed })
+      const was = JSON.stringify(closetNow())
       const gone = new Set()
-      changing.set(cardId, { all, gone })
+      const state = { all, gone, closet: false }
+      changing.set(cardId, state)
       try {
         const result = await fn(all)
-        await writeJson(spriteFile(cardId), all)
+        const closetChanged = state.closet || JSON.stringify(closetNow()) !== was
+        if (closetChanged) await writeCloset(store.dirs, cardId, closetNow())
+        if (!closetOnly) {
+          try {
+            await writeJson(spriteFile(cardId), { sprites: all.sprites, expressions: all.expressions, outfits: all.outfits })
+          } catch (error) {
+            if (closetChanged) await (before ? writeJson(closetFile(store.dirs, cardId), before) : rm(closetFile(store.dirs, cardId), { force: true })).catch(() => {})
+            throw error
+          }
+        }
         const used = new Set(spriteFiles(all))
         for (const file of gone) if (!used.has(file)) await dropFile(cardId, file, spriteDir(cardId))
         return result
@@ -387,9 +419,19 @@ export function createScenes(store, { media, history = null }) {
     return run
   }
 
-  /** The pictures of outfits taken out of the 衣柜 (or whose wearer left the 名册) go with them, once the card's cast is saved. */
+  /**
+   * The pictures of outfits taken out of the 衣柜 (or whose wearer left the 名册) go with them, once the card's cast is
+   * saved; so do those outfits' faces, and the moods of someone who left.
+   */
   function dropGoneOutfits(cardId) {
-    return changeSprites(cardId, async ({ outfits }) => {
+    return changeSprites(cardId, async all => {
+      const { outfits } = all
+      const kept = await rawCloset(store.dirs, cardId)
+      if (kept) {
+        const shown = new Set(closetPictures(all).flatMap(pictureFiles))
+        for (const picture of closetPictures(kept)) if (!shown.has(picture?.file)) dropPicture(cardId, picture)
+        changing.get(cardId).closet = Object.keys(kept.moods ?? {}).some(id => !all.moods[id]) || closetPictures(kept).length !== closetPictures(all).length
+      }
       const had = (await readJsonFile(spriteFile(cardId), null))?.outfits ?? {}
       for (const [entryId, own] of Object.entries(had)) {
         for (const [outfitId, picture] of Object.entries(own ?? {})) {
@@ -462,21 +504,26 @@ export function createScenes(store, { media, history = null }) {
 
   /**
    * 立绘微动 (plans/31): set or clear a picture's extra pictures. kind 'sprite' (the 立绘), 'face' (key: the
-   * expression) or 'outfit' (key: the outfit id); each of depth / blink / half / mask a data URL to set, null to clear,
+   * expression, or a mood's id), 'outfit' (key: the outfit id) or 'dressed' (key: <outfit id>:<face>); each of depth / blink / half / mask a data URL to set, null to clear,
    * missing to keep. `file`, when given, is the picture they were made from: one replaced meanwhile (a new upload, the
    * 人设图 taken) gets none of them (409). → the sprites view.
    */
   async function setLive(cardId, entryId, { kind = 'sprite', key = '', file, style: asked = '', ...given } = {}) {
     await memberOf(cardId, entryId)
     const style = await styleSlot(cardId, typeof asked === 'string' ? asked : '')
-    if (kind === 'face') expressionName(key)
+    const [outfitId, dressedFace = ''] = kind === 'dressed' ? key.split(':') : ['']
+    if (kind === 'face') await faceOf(cardId, entryId, key)
     else if (kind === 'outfit') await outfitOf(cardId, entryId, key)
-    else if (kind !== 'sprite') throw httpError(400, msg`没有这种图`)
+    else if (kind === 'dressed') {
+      await outfitOf(cardId, entryId, outfitId)
+      await faceOf(cardId, entryId, dressedFace)
+    } else if (kind !== 'sprite') throw httpError(400, msg`没有这种图`)
     const buffers = {}
+    if (given.mouth && !validMouthBox(given.mouthBox)) throw httpError(400, msg`口型图的位置不正确`)
     for (const part of LIVE_KINDS) if (given[part]) buffers[part] = decode(given[part])
     await changeSprites(cardId, async all => {
-      const holder = kind === 'sprite' ? all.sprites : kind === 'face' ? all.expressions[entryId] : all.outfits[entryId]
-      const slot = kind === 'sprite' ? entryId : key
+      const holder = kind === 'sprite' ? all.sprites : kind === 'face' ? facesIn(all, key)[entryId] : kind === 'dressed' ? all.dressed[entryId]?.[outfitId] : all.outfits[entryId]
+      const slot = kind === 'sprite' ? entryId : kind === 'dressed' ? dressedFace : key
       const picture = style ? stylesOf(holder?.[slot])[style] : holder?.[slot]
       if (!picture) throw httpError(404, msg`先要有这张立绘`)
       if (typeof file === 'string' && file && picture.file !== file) throw httpError(409, msg`做微动的时候这张图换掉了，做好的没存：再做一次`)
@@ -485,19 +532,25 @@ export function createScenes(store, { media, history = null }) {
         if (given[part] === undefined) continue
         if (live[part]) changing.get(cardId).gone.add(live[part])
         delete live[part]
+        if (part === 'mouth') {
+          if (buffers.mouth) live.mouthBox = given.mouthBox
+          else delete live.mouthBox
+        }
         if (buffers[part]) live[part] = await writeImage(cardId, `lv-${part}`, buffers[part], spriteDir(cardId))
       }
       if (Object.keys(live).length) picture.live = live
       else delete picture.live
-    })
+    }, { closetOnly: kind === 'dressed' || (kind === 'face' && MOOD_ID.test(key)) })
     return spriteView(cardId)
   }
 
   // With the card's styles (plans/37): the page shows a 画风 switch when it has more than one.
-  const spriteView = async cardId => {
-    const art = await readArtStyles(store.dirs, cardId)
-    return { ...(await readSpriteFile(cardId)), drawing: drawing.get(cardId) ?? null, ...(art.styles.length ? { artStyles: art } : {}) }
+  const localView = async cardId => {
+    const [art, { sprites, expressions, outfits, moods, own, dressed }] = await Promise.all([readArtStyles(store.dirs, cardId), readPictures(cardId)])
+    return { sprites, expressions, outfits, closet: { moods, own, dressed }, drawing: drawing.get(cardId) ?? null, ...(art.styles.length ? { artStyles: art } : {}) }
   }
+  // As the page has it: with the pictures of the card's asset pack, which are in none of its own files.
+  const spriteView = overlay(localView)
 
   async function memberOf(cardId, entryId) {
     if (!ENTRY.test(String(entryId))) throw httpError(404, msg`名单里没有这个角色`)
@@ -508,7 +561,10 @@ export function createScenes(store, { media, history = null }) {
 
   async function putSprite(cardId, entryId, buffer, extra, style = '') {
     const file = await writeImage(cardId, entryId, buffer, spriteDir(cardId))
-    await changeSprites(cardId, ({ sprites }) => placePicture(cardId, sprites, entryId, `sprite:${entryId}`, file, extra, style))
+    await changeSprites(cardId, async ({ sprites, cast }) => {
+      await placeStill(cardId, file, cast.some(entry => entry.id === entryId), msg`名单里没有这个角色`)
+      await placePicture(cardId, sprites, entryId, `sprite:${entryId}`, file, extra, style)
+    })
     return spriteView(cardId)
   }
 
@@ -544,47 +600,158 @@ export function createScenes(store, { media, history = null }) {
 
   // ─── 表情差分: the same 立绘 with another face ──────────────────────────
 
-  function expressionName(expression) {
-    if (!EXPRESSIONS.includes(expression) || expression === 'neutral') throw httpError(404, msg`没有这种表情`)
-    return expression
+  const moodIn = (all, entryId, id) => all.moods[entryId]?.find(item => item.id === id) ?? null
+  /** Where someone's faces are kept by their key: the app's own in sprites.json, a mood's in closet.json. */
+  const facesIn = (all, key) => (MOOD_ID.test(key) ? all.own : all.expressions)
+
+  /** What a face key means for someone: null for one of the app's, their mood for a mood's id; anything else is refused. */
+  async function faceOf(cardId, entryId, key) {
+    if (EXPRESSIONS.includes(key) && key !== 'neutral') return null
+    const mood = MOOD_ID.test(key) ? moodIn(await readPictures(cardId), entryId, key) : null
+    if (!mood) throw httpError(404, msg`没有这种表情`)
+    return mood
+  }
+
+  /** A picture's file is written before its place is (inside changeSprites): gone again when the place went while it was drawn. */
+  async function placeStill(cardId, file, there, what) {
+    if (there) return
+    await dropFile(cardId, file, spriteDir(cardId))
+    throw httpError(404, what)
   }
 
   async function putExpression(cardId, entryId, expression, buffer, extra, style = '') {
+    const ofMood = MOOD_ID.test(expression)
     const file = await writeImage(cardId, `${entryId}-${expression}`, buffer, spriteDir(cardId))
-    await changeSprites(cardId, async ({ expressions }) => {
+    await changeSprites(cardId, async all => {
+      await placeStill(cardId, file, all.cast.some(entry => entry.id === entryId), msg`名单里没有这个角色`)
+      if (ofMood) await placeStill(cardId, file, moodIn(all, entryId, expression), msg`没有这种表情`)
+      const expressions = facesIn(all, expression)
       const own = { ...expressions[entryId] }
       await placePicture(cardId, own, expression, `face:${entryId}:${expression}`, file, extra, style)
       expressions[entryId] = own
-    })
+    }, { closetOnly: ofMood })
     return spriteView(cardId)
   }
 
-  /** The 立绘 (else the reference picture) with only the face changed (media.drawExpression). */
+  /**
+   * A mood with the tags to draw it by: its own, else written from its name by the helper model (media.lookWords) and
+   * kept, so the next picture is drawn the same way and the player can see and change them.
+   */
+  async function withMoodTags(cardId, entryId, mood, signal) {
+    if (mood.tags) return mood
+    const { tags } = await media.lookWords(cardId, { entry: entryId, kind: mood.kind, name: mood.name }, signal, { unset: msg`「${mood.name}」还没写画成什么样：自己写上，或者在「配图与朗读」里选一个辅助模型，让它按名字写` })
+    await changeSprites(cardId, async all => {
+      const kept = moodIn(all, entryId, mood.id)
+      if (kept && !kept.tags) kept.tags = tags
+    }, { closetOnly: true })
+    return { ...mood, tags }
+  }
+
+  /** The 立绘 (else the reference picture) with only the face changed (media.drawExpression); for a 动作, the pose too. */
   async function drawExpression(cardId, entryId, expression, signal, choice = {}) {
     const entry = await memberOf(cardId, entryId)
-    expressionName(expression)
-    return alone(cardId, msg`${entry.name}的表情`, async () => {
-      const base = (await readSprites(cardId))[entryId]
-      const buffer = base ? await readFile(path.join(spriteDir(cardId), base.file)).catch(() => null) : null
-      const picture = await media.drawExpression(cardId, entryId, expression, buffer, signal, choice)
+    const mood = await faceOf(cardId, entryId, expression)
+    return alone(cardId, mood ? msg`${entry.name}的「${mood.name}」` : msg`${entry.name}的表情`, async () => {
+      const buffer = await pictureBytes(cardId, (await spriteView(cardId)).sprites[entryId]?.file)
+      // Nothing to draw it from: said before the helper is asked for its tags.
+      if (mood && !buffer) await media.readRosterRef(cardId, entryId).catch(() => {
+        throw httpError(400, msg`先给${entry.name}画或上传立绘，再画表情`)
+      })
+      const picture = await media.drawExpression(cardId, entryId, mood ? await withMoodTags(cardId, entryId, mood, signal) : expression, buffer, signal, choice)
       return { ...(await putExpression(cardId, entryId, expression, picture.buffer, { backend: picture.backend, source: 'drawn' })), ...(picture.note ? { note: picture.note } : {}) }
     })
   }
 
   async function setExpression(cardId, entryId, expression, image, style = '') {
     await memberOf(cardId, entryId)
-    return putExpression(cardId, entryId, expressionName(expression), decode(image), { backend: '', source: 'upload' }, await styleSlot(cardId, style))
+    await faceOf(cardId, entryId, expression)
+    return putExpression(cardId, entryId, expression, decode(image), { backend: '', source: 'upload' }, await styleSlot(cardId, style))
   }
 
   async function removeExpression(cardId, entryId, expression, style = '') {
-    expressionName(expression)
+    await faceOf(cardId, entryId, expression)
     const slot = await styleSlot(cardId, style)
-    await changeSprites(cardId, async ({ expressions }) => {
+    await changeSprites(cardId, async all => {
+      const expressions = facesIn(all, expression)
       if (slot) return unplacePicture(cardId, expressions[entryId], expression, slot)
       dropPicture(cardId, expressions[entryId]?.[expression])
       if (expressions[entryId]) delete expressions[entryId][expression]
       if (expressions[entryId] && !Object.keys(expressions[entryId]).length) delete expressions[entryId]
-    })
+    }, { closetOnly: MOOD_ID.test(expression) })
+    return spriteView(cardId)
+  }
+
+  // ─── 自己加的表情和动作 (plans/85): what a face key may also be ───────────
+
+  /** A mood's name, refused when there is none, or when the person has a word like it already (their own, or one of the app's eight). */
+  function moodName(value, list, except = '') {
+    const name = cleanMoodName(value)
+    if (!name) throw httpError(400, msg`先起个名字`)
+    if (Object.values(FACE_WORDS).includes(name)) throw httpError(400, msg`「${name}」是自带的表情，直接换它的图就行`)
+    const taken = moodNamed(list, name)
+    if (taken && taken.id !== except) throw httpError(400, msg`已经有「${name}」了`)
+    return name
+  }
+  const moodTags = value => (typeof value === 'string' ? value.trim().slice(0, MOOD_TAGS_MAX) : '')
+
+  /**
+   * A 表情 or 动作 added to a cast member, with a picture from the page or none yet.
+   * @param mood.to - the same given to these cast members too, each with an id of its own and no picture; those who
+   *   have one of that name, or no room, are passed over.
+   * → { moodId, …the sprites view }
+   */
+  async function addMood(cardId, entryId, { name, kind, tags, image, to } = {}) {
+    await memberOf(cardId, entryId)
+    const buffer = image ? decode(image) : null
+    const file = buffer ? await writeImage(cardId, `${entryId}-new`, buffer, spriteDir(cardId)) : ''
+    const id = newMoodId()
+    try {
+      await changeSprites(cardId, async ({ moods, own, cast }) => {
+        const list = moods[entryId] ?? []
+        const mood = { id, name: moodName(name, list), kind: kind === 'pose' ? 'pose' : 'face', tags: moodTags(tags) }
+        if (list.length >= MOODS_MAX) throw httpError(400, msg`自己加的表情和动作最多 ${MOODS_MAX} 个，先删掉一些`)
+        moods[entryId] = [...list, mood]
+        if (file) own[entryId] = { ...own[entryId], [id]: { file, updatedAt: new Date().toISOString(), backend: '', source: 'upload' } }
+        for (const other of new Set(Array.isArray(to) ? to : [])) {
+          const theirs = moods[other] ?? []
+          if (other === entryId || !cast.some(entry => entry.id === other) || theirs.length >= MOODS_MAX || moodNamed(theirs, mood.name)) continue
+          moods[other] = [...theirs, { ...mood, id: newMoodId() }]
+        }
+      }, { closetOnly: true })
+    } catch (error) {
+      if (file) await dropFile(cardId, file, spriteDir(cardId))
+      throw error
+    }
+    return { moodId: id, ...(await spriteView(cardId)) }
+  }
+
+  /** Its name, whether it is a 表情 or a 动作, or its tags changed; its pictures stay. */
+  async function changeMood(cardId, entryId, moodId, { name, kind, tags } = {}) {
+    await memberOf(cardId, entryId)
+    await changeSprites(cardId, async all => {
+      const mood = moodIn(all, entryId, moodId)
+      if (!mood) throw httpError(404, msg`没有这种表情`)
+      if (name !== undefined) mood.name = moodName(name, all.moods[entryId], moodId)
+      if (kind !== undefined) mood.kind = kind === 'pose' ? 'pose' : 'face'
+      if (tags !== undefined) mood.tags = moodTags(tags)
+    }, { closetOnly: true })
+    return spriteView(cardId)
+  }
+
+  /** A mood taken away with its pictures: in the usual clothes, in each outfit, in the card's other styles, and the old ones kept. */
+  async function removeMood(cardId, entryId, moodId) {
+    await memberOf(cardId, entryId)
+    await changeSprites(cardId, async all => {
+      if (!moodIn(all, entryId, moodId)) throw httpError(404, msg`没有这种表情`)
+      all.moods[entryId] = all.moods[entryId].filter(mood => mood.id !== moodId)
+      if (!all.moods[entryId].length) delete all.moods[entryId]
+      for (const faces of [all.own[entryId], ...Object.values(all.dressed[entryId] ?? {})]) {
+        if (!faces?.[moodId]) continue
+        dropPicture(cardId, faces[moodId])
+        delete faces[moodId]
+      }
+    }, { closetOnly: true })
+    await history?.drop(cardId, slot => slot === `face:${entryId}:${moodId}` || (slot.startsWith(`dressed:${entryId}:`) && slot.endsWith(`:${moodId}`)))
     return spriteView(cardId)
   }
 
@@ -599,7 +766,8 @@ export function createScenes(store, { media, history = null }) {
 
   async function putOutfit(cardId, entryId, outfitId, buffer, extra, style = '') {
     const file = await writeImage(cardId, `${entryId}-${outfitId}`, buffer, spriteDir(cardId))
-    await changeSprites(cardId, async ({ outfits }) => {
+    await changeSprites(cardId, async ({ outfits, cast }) => {
+      await placeStill(cardId, file, cast.find(entry => entry.id === entryId)?.wardrobe?.some(item => item.id === outfitId), msg`没有这套衣服`)
       const own = { ...outfits[entryId] }
       await placePicture(cardId, own, outfitId, `outfit:${entryId}:${outfitId}`, file, extra, style)
       outfits[entryId] = own
@@ -607,14 +775,20 @@ export function createScenes(store, { media, history = null }) {
     return spriteView(cardId)
   }
 
+  /** An outfit with the tags to draw it by, written from its name and kept when it has none (withMoodTags, for the 名册). */
+  async function withOutfitTags(cardId, entryId, outfit, signal) {
+    if (outfit.tags) return outfit
+    const { tags } = await media.lookWords(cardId, { entry: entryId, kind: 'outfit', name: outfit.name }, signal, { unset: msg`「${outfit.name}」还没写衣服的样子：自己写上英文 tag，或者在「配图与朗读」里选一个辅助模型，让它按名字写` })
+    await changeWardrobe(cardId, entryId, list => list.map(item => (item.id === outfit.id && !item.tags ? { ...item, tags } : item)))
+    return { ...outfit, tags }
+  }
+
   /** The 立绘 (else the reference picture) with only the clothes changed (media.drawOutfit). */
   async function drawOutfit(cardId, entryId, outfitId, signal, choice = {}) {
     const { entry, outfit } = await outfitOf(cardId, entryId, outfitId)
-    if (!outfit.tags) throw httpError(400, msg`先给「${outfit.name}」写上衣服的英文 tag`)
     return alone(cardId, msg`${entry.name}的${outfit.name}`, async () => {
-      const base = (await readSprites(cardId))[entryId]
-      const buffer = base ? await readFile(path.join(spriteDir(cardId), base.file)).catch(() => null) : null
-      const picture = await media.drawOutfit(cardId, entryId, outfit, buffer, signal, choice)
+      const buffer = await pictureBytes(cardId, (await spriteView(cardId)).sprites[entryId]?.file)
+      const picture = await media.drawOutfit(cardId, entryId, await withOutfitTags(cardId, entryId, outfit, signal), buffer, signal, choice)
       return { ...(await putOutfit(cardId, entryId, outfitId, picture.buffer, { backend: picture.backend, source: 'drawn' })), ...(picture.note ? { note: picture.note } : {}) }
     })
   }
@@ -634,13 +808,204 @@ export function createScenes(store, { media, history = null }) {
     return spriteView(cardId)
   }
 
+  // Each outfit's own faces (plans/85, closet.json `dressed`): the outfit's picture with another face, or in another pose.
+
+  async function putDressed(cardId, entryId, outfitId, face, buffer, extra, style = '') {
+    const file = await writeImage(cardId, `${entryId}-${outfitId}-${face}`, buffer, spriteDir(cardId))
+    await changeSprites(cardId, async all => {
+      const worn = all.cast.find(entry => entry.id === entryId)?.wardrobe?.some(item => item.id === outfitId)
+      await placeStill(cardId, file, worn, msg`没有这套衣服`)
+      if (MOOD_ID.test(face)) await placeStill(cardId, file, moodIn(all, entryId, face), msg`没有这种表情`)
+      const faces = { ...all.dressed[entryId]?.[outfitId] }
+      await placePicture(cardId, faces, face, `dressed:${entryId}:${outfitId}:${face}`, file, extra, style)
+      all.dressed[entryId] = { ...all.dressed[entryId], [outfitId]: faces }
+    }, { closetOnly: true })
+    return spriteView(cardId)
+  }
+
+  /** An outfit's picture with only the face (for a 动作, the pose too) changed (media.drawExpression). */
+  async function drawDressed(cardId, entryId, outfitId, face, signal, choice = {}) {
+    const { entry, outfit } = await outfitOf(cardId, entryId, outfitId)
+    const mood = await faceOf(cardId, entryId, face)
+    return alone(cardId, mood ? msg`${entry.name}的${outfit.name}「${mood.name}」` : msg`${entry.name}的${outfit.name}的表情`, async () => {
+      const buffer = await pictureBytes(cardId, (await spriteView(cardId)).outfits[entryId]?.[outfitId]?.file)
+      if (!buffer) throw httpError(400, msg`先画「${outfit.name}」这一套的立绘，再画它的表情`)
+      // An uploaded picture shows its clothes itself: with no tags of its own they are only made up (from the name) for
+      // a way of drawing that does not get to see it.
+      const seen = Boolean(outfit.tags) || (await media.sendsPicture(await media.settingsFor(choice)))
+      const clothes = seen ? outfit : await withOutfitTags(cardId, entryId, outfit, signal)
+      const look = mood ? await withMoodTags(cardId, entryId, mood, signal) : face
+      const picture = await media.drawExpression(cardId, entryId, look, buffer, signal, choice, clothes)
+      return { ...(await putDressed(cardId, entryId, outfitId, face, picture.buffer, { backend: picture.backend, source: 'drawn' })), ...(picture.note ? { note: picture.note } : {}) }
+    })
+  }
+
+  async function setDressed(cardId, entryId, outfitId, face, image, style = '') {
+    await outfitOf(cardId, entryId, outfitId)
+    await faceOf(cardId, entryId, face)
+    return putDressed(cardId, entryId, outfitId, face, decode(image), { backend: '', source: 'upload' }, await styleSlot(cardId, style))
+  }
+
+  async function removeDressed(cardId, entryId, outfitId, face, style = '') {
+    await outfitOf(cardId, entryId, outfitId)
+    await faceOf(cardId, entryId, face)
+    const slot = await styleSlot(cardId, style)
+    await changeSprites(cardId, async ({ dressed }) => {
+      const faces = dressed[entryId]?.[outfitId]
+      if (!faces?.[face]) return
+      if (slot) return unplacePicture(cardId, faces, face, slot)
+      dropPicture(cardId, faces[face])
+      delete faces[face]
+    }, { closetOnly: true })
+    return spriteView(cardId)
+  }
+
+  // ─── 换装间: the 衣柜 itself, one outfit at a time (the 角色名册 form saves the whole cast) ─────────
+
+  /** fn(their outfits, them) → the outfits, or what else of their 名册 entry changes ({ … }); saved with the card, one change at a time. */
+  function changeWardrobe(cardId, entryId, fn) {
+    const key = `${cardId}:cast`
+    const run = (locks.get(key) ?? Promise.resolve()).then(async () => {
+      const card = await store.getCard(cardId)
+      const roster = card.media?.roster ?? []
+      const entry = roster.find(item => item.id === entryId)
+      if (!entry) throw httpError(404, msg`名单里没有这个角色`)
+      const next = fn(entry.wardrobe ?? [], entry)
+      return media.saveCardMedia(cardId, { ...card.media, roster: roster.map(item => (item === entry ? { ...item, ...(Array.isArray(next) ? { wardrobe: next } : next) } : item)) })
+    })
+    locks.set(key, run.catch(() => {}))
+    return run
+  }
+
+  /** The cast as GET /api/cards/:id/media gives it, and the sprites view: what a change of the 衣柜 answers. */
+  const wardrobeView = async cardId => ({ roster: (await media.cardMediaView(cardId)).roster, ...(await spriteView(cardId)) })
+
+  function outfitName(value, list, except = '') {
+    const name = cleanOutfitName(value)
+    if (!name) throw httpError(400, msg`先起个名字`)
+    if (name === USUAL_NAME || list.some(item => item.name === name && item.id !== except)) throw httpError(400, msg`已经有「${name}」了`)
+    return name
+  }
+
+  /**
+   * A picture's record copied for another place, every file of it (its 微动, its other styles) under a name of its own:
+   * an app before 4.0.0 deletes a file sprites.json lets go of without knowing closet.json names it too. Null when its
+   * own file is not there.
+   */
+  async function copyPicture(cardId, stem, record) {
+    const copied = async (from, name) => {
+      const buffer = await pictureBytes(cardId, from)
+      if (!buffer) return ''
+      const file = `${name}-${randomBytes(3).toString('hex')}${path.extname(from)}`
+      await mkdir(spriteDir(cardId), { recursive: true })
+      return writeFile(path.join(spriteDir(cardId), file), buffer).then(() => file, () => '')
+    }
+    const one = async picture => {
+      const file = await copied(picture.file, stem)
+      if (!file) return null
+      const live = {}
+      for (const [part, from] of liveEntries(picture.live)) live[part] = await copied(from, `lv-${part}`)
+      if (live.mouth) live.mouthBox = picture.live.mouthBox
+      const kept = cleanLive(live)
+      return { file, updatedAt: picture.updatedAt ?? '', backend: picture.backend ?? '', source: picture.source ?? '', ...(kept ? { live: kept } : {}) }
+    }
+    const out = record ? await one(record) : null
+    if (!out) return null
+    const styles = {}
+    for (const [id, styled] of Object.entries(stylesOf(record))) {
+      const made = await one(styled)
+      if (made) styles[id] = made
+    }
+    return Object.keys(styles).length ? { ...out, styles } : out
+  }
+
+  /**
+   * An outfit added to someone's 衣柜, with a picture from the page or none yet.
+   * @param outfit.copyOf - another of theirs (or 'usual') to start from: its tags, when and picture where none are given.
+   *   Not its faces: once the copy is changed and drawn again they would still show the clothes it was copied from.
+   * → { outfitId, roster, …the sprites view }
+   */
+  async function addOutfit(cardId, entryId, { name, when = '', tags = '', image = '', copyOf = '' } = {}) {
+    const entry = await memberOf(cardId, entryId)
+    const buffer = image ? decode(image) : null
+    const from = !copyOf ? null : copyOf === USUAL ? { tags: entry.outfit ?? '', when: '' } : (await outfitOf(cardId, entryId, copyOf)).outfit
+    const outfitId = randomBytes(5).toString('hex')
+    const add = list => {
+      if (list.length >= WARDROBE_MAX) throw httpError(400, msg`${entry.name} 的衣柜满了（除平时外最多 ${WARDROBE_MAX} 套）`)
+      return [...list, { id: outfitId, name: outfitName(name, list), tags: tags || from?.tags || '', when: when || from?.when || '' }]
+    }
+    // Refused before anything is written.
+    add(entry.wardrobe ?? [])
+    const all = from && !buffer ? await spriteView(cardId) : null
+    const picture = buffer
+      ? { file: await writeImage(cardId, `${entryId}-${outfitId}`, buffer, spriteDir(cardId)), updatedAt: new Date().toISOString(), backend: '', source: 'upload' }
+      : all ? await copyPicture(cardId, `${entryId}-${outfitId}`, copyOf === USUAL ? all.sprites[entryId] : all.outfits[entryId]?.[copyOf]) : null
+    try {
+      await changeWardrobe(cardId, entryId, add)
+    } catch (error) {
+      for (const file of pictureFiles(picture)) await dropFile(cardId, file, spriteDir(cardId))
+      throw error
+    }
+    if (picture) await changeSprites(cardId, async ({ outfits }) => {
+      outfits[entryId] = { ...outfits[entryId], [outfitId]: picture }
+    })
+    return { outfitId, ...(await wardrobeView(cardId)) }
+  }
+
+  /** An outfit's name, when it is worn or its tags changed; of the usual one ('usual') only the tags, the 名册's `outfit`. */
+  async function changeOutfit(cardId, entryId, outfitId, { name, when, tags } = {}) {
+    if (outfitId !== USUAL) await outfitOf(cardId, entryId, outfitId)
+    await changeWardrobe(cardId, entryId, (list, entry) => {
+      if (outfitId === USUAL) return { outfit: typeof tags === 'string' ? tags : entry.outfit ?? '' }
+      return list.map(item => (item.id !== outfitId ? item : {
+        ...item,
+        ...(name !== undefined ? { name: outfitName(name, list, outfitId) } : {}),
+        ...(typeof when === 'string' ? { when } : {}),
+        ...(typeof tags === 'string' ? { tags } : {}),
+      }))
+    })
+    return wardrobeView(cardId)
+  }
+
+  /** An outfit taken out of the 衣柜, its pictures and its faces' with it. */
+  async function deleteOutfit(cardId, entryId, outfitId) {
+    await outfitOf(cardId, entryId, outfitId)
+    await changeWardrobe(cardId, entryId, list => list.filter(item => item.id !== outfitId))
+    await dropGoneOutfits(cardId)
+    return wardrobeView(cardId)
+  }
+
+  /** Someone's moods and outfits put in another order (lists of ids); those not named keep theirs after the named ones. */
+  async function orderCloset(cardId, entryId, { moods: moodIds, outfits: outfitIds } = {}) {
+    await memberOf(cardId, entryId)
+    const ordered = (list, ids) => {
+      const at = item => (ids.includes(item.id) ? ids.indexOf(item.id) : ids.length)
+      return [...list].sort((a, b) => at(a) - at(b))
+    }
+    if (Array.isArray(moodIds)) {
+      await changeSprites(cardId, async ({ moods }) => {
+        if (moods[entryId]) moods[entryId] = ordered(moods[entryId], moodIds)
+      }, { closetOnly: true })
+    }
+    if (Array.isArray(outfitIds)) await changeWardrobe(cardId, entryId, list => ordered(list, outfitIds))
+    return wardrobeView(cardId)
+  }
+
+  /** 新对话默认穿: the outfit new chats start someone in ('usual': the usual one, nothing kept). Chats there are stay as they are. */
+  async function setStart(cardId, entryId, outfitId) {
+    const usual = !outfitId || outfitId === USUAL
+    if (!usual) await outfitOf(cardId, entryId, outfitId)
+    await changeWardrobe(cardId, entryId, () => ({ wearStart: usual ? '' : outfitId }))
+    return wardrobeView(cardId)
+  }
+
   /**
    * 抽图历史: a kept picture (history.take: `entry` says what it was drawn with)
    * back in its place, the one there now kept instead. → the sprites view for a
    * 立绘 or expression, the scenes view for a scene.
    */
   async function restore(cardId, slot, buffer, entry = {}) {
-    const [kind, id, expression] = String(slot).split(':')
+    const [kind, id, expression, face] = String(slot).split(':')
     const extra = { backend: entry.backend ?? '', source: entry.source || 'drawn', ...(entry.at ? { updatedAt: entry.at } : {}) }
     if (kind === 'sprite') {
       await memberOf(cardId, id)
@@ -648,7 +1013,13 @@ export function createScenes(store, { media, history = null }) {
     }
     if (kind === 'face') {
       await memberOf(cardId, id)
-      return putExpression(cardId, id, expressionName(expression), buffer, extra)
+      await faceOf(cardId, id, expression)
+      return putExpression(cardId, id, expression, buffer, extra)
+    }
+    if (kind === 'dressed') {
+      await outfitOf(cardId, id, expression)
+      await faceOf(cardId, id, face)
+      return putDressed(cardId, id, expression, face, buffer, extra)
     }
     if (kind === 'outfit') {
       await outfitOf(cardId, id, expression)
@@ -695,15 +1066,21 @@ export function createScenes(store, { media, history = null }) {
     }
     // Roster entries keep their ids in the new version (inheritCardMedia), so the sprites still belong.
     const sprites = (await readJsonFile(spriteFile(fromId), null).catch(() => null)) ?? {}
-    if (Object.keys(sprites.sprites ?? {}).length || Object.keys(sprites.expressions ?? {}).length || Object.keys(sprites.outfits ?? {}).length) {
-      await copy(spriteDir(fromId), spriteDir(toId), sprites, all => writeJson(spriteFile(toId), { sprites: all.sprites ?? {}, expressions: all.expressions ?? {}, outfits: all.outfits ?? {} }))
+    // The moods and each outfit's faces belong as well (closet.json, its pictures in the sprites' folder).
+    const closet = await rawCloset(store.dirs, fromId).catch(() => null)
+    if (closet) await writeCloset(store.dirs, toId, closet)
+    const drawn = Boolean(Object.keys(sprites.sprites ?? {}).length || Object.keys(sprites.expressions ?? {}).length || Object.keys(sprites.outfits ?? {}).length)
+    if (drawn || closetPictures(closet).length) {
+      await copy(spriteDir(fromId), spriteDir(toId), sprites, all => drawn && writeJson(spriteFile(toId), { sprites: all.sprites ?? {}, expressions: all.expressions ?? {}, outfits: all.outfits ?? {} }))
     }
   }
 
   return {
     list: view, draw, add, update, setImage, remove, readPicture, inherit, setOwn, clearOwn,
-    sprites: spriteView, drawSprite, setSprite, removeSprite, readSprite, drawExpression, setExpression, removeExpression,
+    sprites: localView, drawSprite, setSprite, removeSprite, readSprite, drawExpression, setExpression, removeExpression,
     drawOutfit, setOutfit, removeOutfit, dropGoneOutfits, setLive,
+    drawDressed, setDressed, removeDressed, addMood, changeMood, removeMood,
+    addOutfit, changeOutfit, deleteOutfit, orderCloset, setStart,
     restore,
   }
 }

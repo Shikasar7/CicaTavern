@@ -3,12 +3,14 @@ import { generateKeyPairSync } from 'node:crypto'
 import { createServer } from 'node:http'
 import { once } from 'node:events'
 import { signLatest } from '../server/update/release.mjs'
+import { TUNES } from '../server/update/content/tune.mjs'
 import { emptyContent, hash, identifier, pack, readFeed, validateContent, MAX_PACKAGE } from '../server/update/content/format.mjs'
 
 const files = new Map([
   ['layout/memory.story.rowGapPx', ['layout', 'memory.story.rowGapPx']],
   ...['zh-Hans', 'zh-Hant', 'en'].map(lang => ['text/' + lang + '/help.patch.nextBoot', ['text', lang, 'help.patch.nextBoot']]),
   ['images/help.patch.preview', ['images']],
+  ...TUNES.map(name => ['tune/' + name, ['tune', name]]),
 ])
 
 // The input is a list, not a directory walk. null explicitly retires a previous override.
@@ -37,12 +39,15 @@ export function prepare(changes, previous = null) {
       if (png?.length > MAX_PACKAGE) return { route: 'full', reason: '配图超过小修复上限' }
       content.images = png ? [{ id: 'help.patch.preview', type: 'image/png', bytes: png.length, sha256: hash(png) }] : []
     } else {
-      const part = label ? (content.text[id] ??= {}) : content.layout
+      const part = kind === 'tune' ? (content.tune ??= {}) : label ? (content.text[id] ??= {}) : content.layout
       if (value === null) delete part[label ?? id]
       else part[label ?? id] = value
       if (label && !Object.keys(part).length) delete content.text[id]
     }
   }
+  // With a parameter it is schema 2; the last one taken out, schema 1 again.
+  if (content.tune && !Object.keys(content.tune).length) delete content.tune
+  content.schema = content.tune ? 2 : 1
   validateContent(content)
   if (full.length) return { route: 'full', reason: '包含程序改动，整体转正式包', full }
   let bytes

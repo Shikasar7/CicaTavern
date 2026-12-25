@@ -2,6 +2,7 @@
 // Anthropic Messages, Gemini's own). Keys are sent to the
 // server once and never come back; the form only shows their last characters.
 import { t } from '/i18n.js'
+import { CHATGPT, CHATGPT_TAGS, initChatgpt } from '/chatgpt.js'
 
 const PLACEHOLDER = {
   'openai-completions': 'https://api.deepseek.com/v1',
@@ -167,6 +168,16 @@ function parseModels(text) {
 
 const formatModels = models => models.map(m => (m.label ? `${m.id} = ${m.label}` : m.id)).join('\n')
 
+const originOf = url => {
+  try {
+    return new URL(String(url ?? '').replace(/\s+/g, '')).origin
+  } catch {
+    return ''
+  }
+}
+/** Whether an address (whole enough to be one) is another than `saved`: protocol, host or port (server/providers.mjs leavesKey). */
+const movedTo = (url, saved) => Boolean(originOf(url)) && originOf(url) !== originOf(saved)
+
 function parseJsonField(text, label) {
   const value = String(text ?? '').trim()
   if (!value) return null
@@ -184,13 +195,23 @@ function parseJsonField(text, label) {
  * @param deps - { api, el, toast, guard, saveFile, onChanged() } — onChanged reloads the model lists.
  */
 // How a list tag looks: something to fix, something switched off (style.css .tag.warn / .off).
-const TAG_LOOK = { [t`缺密钥`]: 'warn', [t`已关闭`]: 'off' }
+const TAG_LOOK = { [t`缺密钥`]: 'warn', [t`已关闭`]: 'off', ...CHATGPT_TAGS }
 
-export function initProviders({ api, el, toast, guard, saveFile, onChanged }) {
+export function initProviders({ api, el, toast, guard, saveFile, onChanged, getChoices }) {
   const $ = id => document.getElementById(id)
   // locked: no subscription backend on this server (CicaTavern, the phone app): no subscription entry.
   // page: the subscription's parts of the page (/subscription.js), loaded where there is one.
   const state = { list: [], apis: {}, subscription: 'on', locked: false, page: null, selected: null, remote: null, filter: '' }
+  const chatgpt = initChatgpt({
+    api, el, toast, guard, onChanged,
+    dialog: $('provider-dialog'),
+    // The form of another provider is left alone: something may be typed in it.
+    redraw() {
+      renderNav()
+      if (state.selected === CHATGPT) renderMain()
+    },
+    useKey: () => select('new'),
+  })
 
   async function load() {
     const data = await api('/api/providers')
@@ -200,6 +221,7 @@ export function initProviders({ api, el, toast, guard, saveFile, onChanged }) {
     state.locked = data.subscriptionLocked === true
     if (!state.locked && !state.page) state.page = await import('/subscription.js').catch(() => null)
     if (!state.page) state.locked = true
+    await chatgpt.load()
   }
 
   async function open(selectId) {
@@ -207,10 +229,11 @@ export function initProviders({ api, el, toast, guard, saveFile, onChanged }) {
     const fallback = state.locked ? state.list[0]?.id ?? 'new' : 'subscription'
     state.selected = selectId ?? state.selected ?? state.list[0]?.id ?? fallback
     if (state.selected === 'subscription' && state.locked) state.selected = fallback
-    if (state.selected !== 'subscription' && state.selected !== 'new' && !state.list.some(p => p.id === state.selected)) state.selected = fallback
+    if (state.selected !== 'subscription' && state.selected !== 'new' && !(state.selected === CHATGPT && chatgpt.shown()) && !state.list.some(p => p.id === state.selected)) state.selected = fallback
     state.remote = null
     render()
     if (!$('provider-dialog').open) $('provider-dialog').showModal()
+    chatgpt.opened()
   }
 
   function select(id) {
@@ -226,13 +249,22 @@ export function initProviders({ api, el, toast, guard, saveFile, onChanged }) {
   }
 
   function renderNav() {
+    const plan = chatgpt.shown() ? chatgpt.nav() : null
+    // The keyboard opens a row too, and stays on it as the list is drawn again.
+    const press = event => {
+      if (event.key !== 'Enter' && event.key !== ' ') return
+      event.preventDefault()
+      event.currentTarget.click()
+      $('provider-list').querySelector('.active')?.focus()
+    }
     const item = (id, title, tag, sub) =>
-      el('li', { class: state.selected === id ? 'active' : '', onclick: () => select(id) }, [
+      el('li', { class: state.selected === id ? 'active' : '', tabindex: 0, 'aria-current': state.selected === id ? 'true' : null, onkeydown: press, onclick: () => select(id) }, [
         el('div', { class: 'item-title' }, [el('span', { text: title }), tag ? el('span', { class: `tag ${TAG_LOOK[tag] ?? ''}`, text: tag }) : null]),
         sub ? el('div', { class: 'muted small', text: sub }) : null,
       ])
     $('provider-list').replaceChildren(...[
       state.locked ? null : item('subscription', state.page.NAV.title, state.subscription === 'off' ? t`已关闭` : '', state.page.NAV.sub),
+      plan ? item(CHATGPT, plan.title, plan.tag, plan.sub) : null,
       ...state.list.map(p => item(p.id, p.name, p.hasKey || p.envKeySet ? '' : t`缺密钥`, t`${state.apis[p.api] ?? p.api} · ${p.models.length} 个模型`)),
       state.selected === 'new' ? item('new', t`新供应商`, t`未保存`, '') : null,
     ].filter(Boolean))
@@ -241,6 +273,7 @@ export function initProviders({ api, el, toast, guard, saveFile, onChanged }) {
   function renderMain() {
     const main = $('provider-main')
     if (state.selected === 'subscription') return main.replaceChildren(state.page.subscriptionPane({ state, el, api, guard, toast, render, onChanged }))
+    if (state.selected === CHATGPT) return main.replaceChildren(chatgpt.pane())
     const provider = state.selected === 'new' ? null : state.list.find(p => p.id === state.selected)
     main.replaceChildren(providerForm(provider))
   }
@@ -299,6 +332,7 @@ export function initProviders({ api, el, toast, guard, saveFile, onChanged }) {
       const login = json?.type === 'authorized_user' && json.refresh_token
       if (!account && !login) throw new Error(t`这不是 Google 的 JSON 凭据：要服务账号的 JSON 密钥，或者 gcloud auth application-default login 生成的 application_default_credentials.json`)
       apiKey.value = JSON.stringify(json)
+      syncKey()
       const done = isNew ? t`添加` : t`保存`
       // gcloud's login file names no project (unless a quota project was set): it goes in the address by hand.
       const at = baseURL.value.indexOf('PROJECT_ID')
@@ -310,14 +344,21 @@ export function initProviders({ api, el, toast, guard, saveFile, onChanged }) {
         toast(account ? t`已读入服务账号 ${json.client_email}，点「${done}」后生效` : t`已读入 gcloud 登录凭据，点「${done}」后生效`)
       }
     }))
-    const syncVertex = () => {
-      const vertex = /aiplatform\.googleapis\.com/i.test(baseURL.value)
-      keyFileRow.hidden = !vertex
-      if (!p.hasKey) apiKey.placeholder = vertex ? t`粘贴 API Key 或 JSON 凭据，或点下面选文件` : t`粘贴 API Key`
-    }
-    baseURL.addEventListener('input', syncVertex)
-    syncVertex()
     const clearKey = el('input', { type: 'checkbox', name: 'clearKey' })
+    const clearRow = p.hasKey ? el('label', { class: 'check-row' }, [clearKey, el('span', { text: t`清除已保存的密钥` })]) : null
+    // Another address typed: the saved key does not go there (server/providers.mjs leavesKey), said before saving.
+    const keyMoved = el('span', { class: 'hint warn', role: 'status', hidden: true, text: t`地址换了：原来保存的密钥（${p.keyHint}）不会带到新地址，要重新填。不填就保存，原来的会删掉；改回原来的地址就照旧用它。` })
+    const syncKey = () => {
+      const vertex = /aiplatform\.googleapis\.com/i.test(baseURL.value)
+      const moved = p.hasKey && movedTo(baseURL.value, p.baseURL)
+      keyFileRow.hidden = !vertex
+      apiKey.placeholder = p.hasKey && !moved ? keyNote : vertex ? t`粘贴 API Key 或 JSON 凭据，或点下面选文件` : t`粘贴 API Key`
+      keyMoved.hidden = !moved || Boolean(apiKey.value.trim())
+      if (clearRow) clearRow.hidden = moved
+    }
+    baseURL.addEventListener('input', syncKey)
+    apiKey.addEventListener('input', syncKey)
+    syncKey()
     // Where to sign up and make a key, for the service the address belongs to.
     const keyLinks = el('p', { class: 'hint key-links' })
     const syncLinks = () => {
@@ -343,6 +384,32 @@ export function initProviders({ api, el, toast, guard, saveFile, onChanged }) {
     models.value = formatModels(p.models)
     const remoteBox = el('div', { class: 'remote-models' })
     const fetchButton = el('button', { type: 'button', class: 'btn small', text: t`从接口获取模型列表` })
+    // 能看图 (聊天发图): the player's own word for a model, over what its list says or a refusal taught (server/providers.mjs seesPictures).
+    const sees = new Map((p.models ?? []).filter(model => typeof model.pictures === 'boolean').map(model => [model.id, model.pictures]))
+    const seesList = el('div', { class: 'model-sees-list' })
+    const seesBox = el('details', { class: 'model-sees' }, [el('summary', { text: t`哪些模型能看图` }), seesList])
+    const modelsNow = () => parseModels(models.value).map(model => (sees.has(model.id) ? { ...model, pictures: sees.get(model.id) } : model))
+    const known = id => (provider?.models?.some(model => model.id === id && typeof model.pictures === 'boolean') ? null : getChoices().find(one => one.id === `${provider?.id}/${id}`)?.pictures ?? null)
+    const renderSees = () => {
+      if (!seesBox.open) return
+      const list = parseModels(models.value)
+      seesList.replaceChildren(
+        el('p', { class: 'hint', text: t`「自动」按供应商列表里写的来，没写就在第一次发图时试一次，被拒绝了就记住。记错了在这里改。` }),
+        ...list.map(({ id, label }) => {
+          const auto = known(id)
+          const pick = el('select', { 'aria-label': t`${label || id} 能不能看图` }, [
+            el('option', { value: '', text: auto === null ? t`自动` : auto ? t`自动（能看图）` : t`自动（看不了图）`, selected: !sees.has(id) }),
+            el('option', { value: 'yes', text: t`能看图`, selected: sees.get(id) === true }),
+            el('option', { value: 'no', text: t`看不了图`, selected: sees.get(id) === false }),
+          ])
+          pick.addEventListener('change', () => (pick.value ? sees.set(id, pick.value === 'yes') : sees.delete(id)))
+          return el('label', { class: 'model-sees-row' }, [el('span', { text: label || id }), pick])
+        }),
+        ...(list.length ? [] : [el('p', { class: 'muted small', text: t`先在上面填模型。` })]),
+      )
+    }
+    seesBox.addEventListener('toggle', renderSees)
+    models.addEventListener('input', renderSees)
     const maxTokens = el('input', { name: 'maxTokens', type: 'number', min: 0, max: 1000000, step: 256, value: p.maxTokens || '', placeholder: t`自动` })
     const temperature = el('input', { name: 'temperature', type: 'number', min: 0, max: 2, step: 0.05, value: p.temperature ?? '', placeholder: t`服务默认` })
     const topP = el('input', { name: 'topP', type: 'number', min: 0, max: 1, step: 0.05, value: p.topP ?? '', placeholder: t`服务默认` })
@@ -383,7 +450,7 @@ export function initProviders({ api, el, toast, guard, saveFile, onChanged }) {
       clearKey: clearKey.checked,
       apiKeyEnv: keyEnv.value.trim(),
       proxy: proxy.value,
-      models: parseModels(models.value),
+      models: modelsNow(),
       maxTokens: Number(maxTokens.value) || 0,
       timeout: Number(timeout.value) || 0,
       temperature: temperature.value === '' ? null : Number(temperature.value),
@@ -397,39 +464,59 @@ export function initProviders({ api, el, toast, guard, saveFile, onChanged }) {
       headers: parseJsonField(headers.value, t`额外请求头`) ?? {},
     })
 
+    // The list is drawn again only when what it lists changes: a pick marks its chip where it is, so the list stays scrolled.
+    let syncRemote = () => {}
     const renderRemote = () => {
+      syncRemote = () => {}
       if (!state.remote) return remoteBox.replaceChildren()
-      const chosen = new Set(parseModels(models.value).map(m => m.id))
-      const query = state.filter.toLowerCase()
-      const shown = state.remote.filter(id => !query || id.toLowerCase().includes(query))
       const filter = el('input', { type: 'search', placeholder: t`在 ${state.remote.length} 个模型里筛选`, value: state.filter })
+      const chips = el('div', { class: 'remote-chips' })
+      const count = el('span', { class: 'muted small' })
+      const more = el('p', { class: 'muted small', text: t`只显示前 300 个，筛选一下能看到其余的。` })
+      const chosen = () => new Set(parseModels(models.value).map(m => m.id))
+      const matching = () => {
+        const query = state.filter.trim().toLowerCase()
+        return state.remote.filter(id => !query || id.toLowerCase().includes(query))
+      }
+      /** Put `ids` into the 模型 box or take them out; the lines already there keep their order and names. */
+      const put = (ids, on) => {
+        const list = parseModels(models.value)
+        const has = new Set(list.map(m => m.id))
+        const gone = new Set(ids)
+        models.value = formatModels(on ? [...list, ...ids.filter(id => !has.has(id)).map(id => ({ id }))] : list.filter(m => !gone.has(m.id)))
+        syncRemote()
+        renderSees()
+      }
+      const all = el('button', { type: 'button', class: 'btn small ghost', text: t`全选`, title: t`加入筛选出来的全部模型`, onclick: () => put(matching(), true) })
+      const none = el('button', { type: 'button', class: 'btn small ghost', text: t`全不选`, title: t`移出筛选出来的全部模型，手动填的不动`, onclick: () => put(matching(), false) })
+      syncRemote = () => {
+        const has = chosen()
+        for (const chip of chips.children) {
+          const on = has.has(chip.textContent)
+          chip.classList.toggle('on', on)
+          chip.setAttribute('aria-pressed', String(on))
+        }
+        const ids = matching()
+        const n = ids.filter(id => has.has(id)).length
+        count.textContent = t`已选 ${n} / ${ids.length}`
+        all.disabled = n === ids.length
+        none.disabled = !n
+      }
+      const renderChips = () => {
+        const ids = matching()
+        chips.replaceChildren(...ids.slice(0, 300).map(id => el('button', { type: 'button', class: 'chip', text: id, onclick: () => put([id], !chosen().has(id)) })))
+        chips.scrollTop = 0
+        more.hidden = ids.length <= 300
+        syncRemote()
+      }
       filter.addEventListener('input', () => {
         state.filter = filter.value
-        const at = filter.selectionStart
-        renderRemote()
-        const next = remoteBox.querySelector('input[type="search"]')
-        next.focus()
-        next.setSelectionRange(at, at)
+        renderChips()
       })
-      remoteBox.replaceChildren(...[
-        filter,
-        el('div', { class: 'remote-chips' }, shown.slice(0, 300).map(id =>
-          el('button', {
-            type: 'button',
-            class: chosen.has(id) ? 'chip on' : 'chip',
-            'aria-pressed': String(chosen.has(id)),
-            text: id,
-            onclick: () => {
-              const list = parseModels(models.value)
-              models.value = formatModels(chosen.has(id) ? list.filter(m => m.id !== id) : [...list, { id }])
-              renderRemote()
-            },
-          }),
-        )),
-        shown.length > 300 ? el('p', { class: 'muted small', text: t`只显示前 300 个，筛选一下能看到其余的。` }) : null,
-      ].filter(Boolean))
+      remoteBox.replaceChildren(filter, el('div', { class: 'remote-tools' }, [count, all, none]), chips, more)
+      renderChips()
     }
-    models.addEventListener('input', renderRemote)
+    models.addEventListener('input', () => syncRemote())
     fetchButton.addEventListener('click', guard(async () => {
       fetchButton.disabled = true
       fetchButton.textContent = t`获取中…`
@@ -455,7 +542,7 @@ export function initProviders({ api, el, toast, guard, saveFile, onChanged }) {
       apiSelect.dispatchEvent(new Event('change'))
       baseURL.value = template.baseURL
       syncLinks()
-      syncVertex()
+      syncKey()
       keyEnv.value = template.apiKeyEnv
       proxy.value = template.proxy
       cacheTtl.value = template.cacheTtl ?? '5m'
@@ -464,6 +551,7 @@ export function initProviders({ api, el, toast, guard, saveFile, onChanged }) {
       extraBody.value = ''
       state.remote = null
       renderRemote()
+      renderSees()
       for (const other of templateChips.children) {
         other.classList.toggle('on', other === chip)
         other.setAttribute('aria-pressed', String(other === chip))
@@ -499,7 +587,8 @@ export function initProviders({ api, el, toast, guard, saveFile, onChanged }) {
       state.selected = saved.id
       render()
       await onChanged()
-      toast(isNew ? t`已添加，模型选择里出现了「${saved.name}」这一组` : t`已保存`)
+      if (saved.keyless) toast(t`已保存。「${saved.name}」换了地址，原来的 API Key 没有留下，要重新填`, 9000)
+      else toast(isNew ? t`已添加，模型选择里出现了「${saved.name}」这一组` : t`已保存`)
     }))
 
     form.append(
@@ -507,17 +596,18 @@ export function initProviders({ api, el, toast, guard, saveFile, onChanged }) {
       el('div', { class: 'grid' }, [field(t`名称`, name), field(t`接口类型`, apiSelect)]),
       el('label', {}, ['Base URL', baseURL, urlHint]),
       el('div', { class: 'grid' }, [
-        field('API Key', apiKey),
+        el('label', {}, ['API Key', apiKey, keyMoved]),
         field(t`或者读取环境变量`, keyEnv, p.apiKeyEnv && !p.envKeySet ? t`酒馆的进程里没有这个变量` : ''),
       ]),
       keyFileRow,
       keyLinks,
-      ...(p.hasKey ? [el('label', { class: 'check-row' }, [clearKey, el('span', { text: t`清除已保存的密钥` })])] : []),
+      ...(clearRow ? [clearRow] : []),
       field(t`网络`, proxy),
       cacheField,
       el('div', { class: 'models-head' }, [el('span', { text: t`模型（每行一个 ID，要换显示名写成「ID = 显示名」）` }), fetchButton]),
       models,
       remoteBox,
+      seesBox,
       el('details', { class: 'provider-advanced', open: Boolean(p.maxTokens || p.timeout || [p.temperature, p.topP, p.frequencyPenalty, p.presencePenalty].some(value => value != null) || p.extraBody || p.thinking || p.stream === false || Object.keys(p.headers ?? {}).length) }, [
         el('summary', { text: t`高级` }),
         el('div', { class: 'grid' }, [field(t`最大输出 token`, maxTokens), field(t`温度`, temperature), field('top-p', topP), ...penalties]),

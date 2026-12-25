@@ -9,12 +9,12 @@ import { readFileSync } from 'node:fs'
 
 // Just enough page for htmlFrame to build a frame: its document is a string.
 globalThis.location ??= { origin: 'http://127.0.0.1:8791' }
-globalThis.getComputedStyle ??= () => ({ getPropertyValue: () => '' })
+globalThis.getComputedStyle ??= () => ({ colorScheme: 'light', color: '', getPropertyValue: () => '' })
 globalThis.document ??= {
-  documentElement: {},
+  documentElement: { append: () => {} },
   createElement: () => {
     const attributes = {}
-    return { dataset: {}, style: {}, setAttribute: (name, value) => (attributes[name] = value), getAttribute: name => attributes[name] ?? null, removeAttribute: name => delete attributes[name], addEventListener: () => {}, isConnected: true }
+    return { dataset: {}, style: {}, setAttribute: (name, value) => (attributes[name] = value), getAttribute: name => attributes[name] ?? null, removeAttribute: name => delete attributes[name], addEventListener: () => {}, append: () => {}, remove: () => {}, isConnected: true }
   },
 }
 const { htmlFrame } = await import('../web/render.js')

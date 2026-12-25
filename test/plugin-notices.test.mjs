@@ -195,11 +195,11 @@ test('a plugin\'s server script hears memoryChanged with system, and reads there
 test('every /shared/ file the page imports is served', async () => {
   const { readdir, readFile } = await import('node:fs/promises')
   const web = new URL('../web/', import.meta.url)
-  const routes = await readFile(new URL('../server/http.mjs', import.meta.url), 'utf8')
+  const { STATIC: routes } = await import('../server/static-files.mjs')
   const missing = []
   for (const name of (await readdir(web)).filter(file => file.endsWith('.js'))) {
     const text = await readFile(new URL(name, web), 'utf8')
-    for (const m of text.matchAll(/^import [^'"]*from '(\/shared\/[\w/-]+\.js)'/gm)) if (!routes.includes(`'${m[1]}':`)) missing.push(`${name}: ${m[1]}`)
+    for (const m of text.matchAll(/^import [^'"]*from '(\/shared\/[\w/-]+\.js)'/gm)) if (routes[m[1]]?.[0] !== m[1].slice(1)) missing.push(`${name}: ${m[1]}`)
   }
   assert.deepEqual([...new Set(missing)], [])
 })

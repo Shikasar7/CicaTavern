@@ -128,7 +128,7 @@ test('a new version under a new name: found without its version, what it can do 
   assert.deepEqual((await upload(pluginOf('背包面板 0.40'), { check: true })).body.matches.map(one => [one.id, one.by]), [[first.id, 'name']])
   const replaced = (await upload(next, { replace: first.id })).body
   const found = (await ok('/api/plugins')).find(one => one.id === first.id)
-  assert.deepEqual(check.matches[0].more, { uses: found.uses, hosts: found.hosts }, 'what was listed is what the scan found')
+  assert.deepEqual(check.matches[0].more, { uses: found.uses, hosts: found.hosts, code: false }, 'what was listed is what the scan found')
   assert.deepEqual([replaced.name, replaced.was, replaced.on], ['背包面板 0.41', '背包面板 0.40', false])
   // Picked (从文件更新…): that one, whatever it is called.
   assert.deepEqual((await upload(pluginOf('完全不同'), { check: true, replace: other.id })).body.matches.map(one => [one.id, one.by]), [[other.id, 'picked']])
@@ -158,7 +158,7 @@ test('replaced and renamed: the frames\' storage, the batches, the switch, the p
   const before = await kept()
   assert.deepEqual(before, { local: { 设置: '深色' }, batch: [['格子1', '铁剑']], generate: 'allow' })
   const replaced = (await upload(pluginOf('计数器 0.41', [counting(10)], { settings: { title: '', html: '<p>新设置</p>' } }), { replace: plugin.id })).body
-  assert.deepEqual([replaced.name, replaced.on, replaced.turnedOff ?? false], ['计数器 0.41', true, false])
+  assert.deepEqual([replaced.name, replaced.on], ['计数器 0.41', true])
   assert.deepEqual(await kept(), before)
   assert.equal((await turn(chat)).path.at(-1).state.计数, 11, 'what its script had counted on the chat is still there')
   assert.deepEqual((await ok('/api/global-scripts')).helperList.map(one => one.name), ['计数器 0.41/计数'])
@@ -176,9 +176,9 @@ test('replaced and renamed: the frames\' storage, the batches, the switch, the p
   const copy = JSON.parse(await readFile(path.join(root, 'plugin-backups', plugin.id, again.backup), 'utf8'))
   assert.equal((await upload(copy, { check: true })).body.name, '计数器 0.41')
 
-  // One that can do more: off, asked again. 撤销: as it was before that.
+  // One that can do more: as it was on, what was answered kept. 撤销: the code before it.
   const more = (await upload(pluginOf('行囊 2.0', [scriptOf('计数', "fetch('https://bag.example/x')")]), { replace: plugin.id })).body
-  assert.deepEqual([more.name, more.on, more.turnedOff, await generate()], ['行囊 2.0', false, true, undefined])
+  assert.deepEqual([more.name, more.on, more.added, await generate()], ['行囊 2.0', true, ['net'], 'allow'])
   assert.equal((await call(`/api/plugins/${plugin.id}/undo`, 'POST', { backup: again.backup })).status, 409, 'only the last replacement')
   const back = await ok(`/api/plugins/${plugin.id}/undo`, 'POST', { backup: more.backup })
   assert.deepEqual([back.name, back.on], ['行囊', true])

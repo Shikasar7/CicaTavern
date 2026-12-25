@@ -3,7 +3,7 @@
 // the machine.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp, readFile, rm, stat } from 'node:fs/promises'
+import { mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises'
 import http from 'node:http'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
@@ -382,4 +382,27 @@ test('第二次复核 R6: whether the card takes mods is read from its own sourc
   const put = await call('/api/workshop/items/fan.more/install', { method: 'POST', body: {} })
   assert.equal(put.status, 400, JSON.stringify(put.body))
   assert.match(put.body.error, /mod/)
+})
+
+test('a mod with pictures put on before closet.json: 覆盖 takes the player\'s own 表情 with the pictures, not the pictures alone', async t => {
+  const pack = { parts: ['roster', 'sprites'], roster: [{ id: 'xiaoman01', name: '苏小满', kind: 'girl' }], sprites: { xiaoman01: { file: 'xiaoman.png' } } }
+  const served = await host(t, source([CARD(), await MOD('fan.more', { pack }, {}, { 'sprites/xiaoman.png': PNG })]))
+  const { call, dataRoot } = await tavern(t, served.base)
+  const cardId = (await call('/api/workshop/items/fan.more/install', { method: 'POST', body: {} })).body.installed.find(one => one.type === 'card').localId
+  // As an app before 4.0.0 kept it.
+  const folders = await readdir(dataRoot, { recursive: true })
+  const stateFile = path.join(dataRoot, folders.find(file => file.endsWith(path.join('base', cardId, 'state.json'))))
+  const state = JSON.parse(await readFile(stateFile, 'utf8'))
+  assert.ok(state.paths.includes('closet.json'))
+  await writeFile(stateFile, JSON.stringify({ ...state, paths: state.paths.filter(file => file !== 'closet.json') }))
+  // A mood without a picture is a change too: asked first.
+  await call(`/api/cards/${cardId}/closet/xiaoman01/moods`, { method: 'POST', body: { name: '抱臂' } })
+  assert.equal((await call('/api/workshop/mods/fan.more', { method: 'POST', body: { enabled: false } })).status, 409)
+  await call(`/api/cards/${cardId}/closet/xiaoman01/moods`, { method: 'POST', body: { name: '坏笑', image: `data:image/png;base64,${PNG.toString('base64')}` } })
+  assert.equal((await call('/api/workshop/mods/fan.more', { method: 'POST', body: { enabled: false, choice: 'overwrite' } })).status, 200)
+  const folder = path.join(dataRoot, 'cards', cardId)
+  assert.equal(await stat(path.join(folder, 'closet.json')).catch(() => null), null)
+  assert.equal((await call('/api/workshop/mods/fan.more', { method: 'POST', body: { enabled: true, choice: 'overwrite' } })).status, 200)
+  assert.deepEqual((await call(`/api/cards/${cardId}/sprites`)).body.closet, { moods: {}, own: {}, dressed: {} })
+  assert.ok(JSON.parse(await readFile(stateFile, 'utf8')).paths.includes('closet.json'), 'listed from now on')
 })

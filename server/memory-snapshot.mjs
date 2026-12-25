@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto'
 import { mergeModelStory } from './memory-story.mjs'
 
 // A limit on an active book, whether produced locally or by combining two copies.
-export const MAX_ENTRIES = 300
+export const MAX_ENTRIES = 1000
 
 /** Latest book on this path. Logical versions outrank clocks; old books only have at. */
 export function memoryOf(path) {
@@ -84,11 +84,12 @@ export function supersedes(item, other) {
 
 const bytes = value => Buffer.byteLength(JSON.stringify(value))
 
-/** The 256 KiB limit covers the complete undo record, not only its old body. */
+/** The limit covers the complete undo record, not only its old body: 256 KiB, most of the log's own for a 合并条目 and for many entries deleted at once (undone as the last thing done). */
 export function memoryRecord(opId, at, actor, changes, ver = 0) {
   if (!changes.length) return null
   const record = { opId, at, actor, ver, count: changes.length, changes }
-  if (bytes(record) > 256 * 1024) {
+  const many = actor === 'merge' || (actor === 'edit' && changes.length > 1)
+  if (bytes(record) > (many ? 1000 : 256) * 1024) {
     delete record.changes
     record.ids = changes.map(change => change.id)
   }

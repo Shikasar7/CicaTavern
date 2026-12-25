@@ -6,7 +6,7 @@
 
 - 也叫：酒馆、Cica 酒馆、CT、cicatavern
 
-CicaTavern 是 Agent 式的 SillyTavern 角色卡酒馆：导入 SillyTavern 的角色卡、世界书和预设，用**你自己的模型 API**（DeepSeek、OpenRouter、Anthropic、OpenAI、Gemini、Kimi、智谱、通义、火山方舟、本机 Ollama 等）跑剧情。特点：提示词按缓存设计，长对话便宜、出字快；兼容酒馆的角色卡、世界书、预设、正则、MVU 变量和卡片里的状态栏界面；自带一键配图和朗读；能把剧情变成视觉小说；每个角色的长相和音色固定；有创作向导帮你写角色卡。界面有简体中文和英文，数据全部存在你自己的设备上。
+CicaTavern 是 Agent 式的 SillyTavern 角色卡酒馆：导入 SillyTavern 的角色卡、世界书和预设，用**你自己的模型 API**（DeepSeek、OpenRouter、Anthropic、OpenAI、Gemini、Kimi、智谱、通义、火山方舟、本机 Ollama 等）跑剧情；4.0.0 起，电脑上也可以用 ChatGPT 会员登录，不用 API Key。特点：提示词按缓存设计，长对话便宜、出字快；兼容酒馆的角色卡、世界书、预设、正则、MVU 变量和卡片里的状态栏界面；自带一键配图和朗读；能把剧情变成视觉小说；每个角色的长相和音色固定；有创作向导帮你写角色卡。界面有简体中文和英文，数据全部存在你自己的设备上。
 
 ## 支持哪些平台 {#overview-platforms}
 
@@ -16,13 +16,13 @@ CicaTavern 是 Agent 式的 SillyTavern 角色卡酒馆：导入 SillyTavern 的
 - **Mac（测试版）**：dmg 安装包，分 Apple 芯片（arm64）和 Intel（x64）两种，要求 macOS 13.5 以上，已签名并经过 Apple 公证。
 - **安卓**：apk 安装包，要求 Android 10 以上的 64 位手机，在手机上独立运行，不用开电脑。
 - **iPhone 和 iPad（测试版）**：通过 TestFlight 安装，要求 iOS 16 以上，在设备上独立运行，不用开电脑。
-- **手机浏览器**：电脑上开着 CicaTavern 时，在「设置 → 连接 → 手机访问」打开局域网访问，手机（包括 iPhone）用浏览器打开带口令的链接就能玩，用的是电脑上的模型和数据。iPhone 没有单独的应用。
+- **手机浏览器**：电脑上开着 CicaTavern 时，在「设置 → 连接 → 手机访问」打开局域网访问，手机（包括 iPhone）用浏览器打开带口令的链接就能玩，用的是电脑上的模型和数据。
 
 ## 最新版本和下载 {#overview-download}
 
 - 也叫：下载地址、安装包、最新版、更新、国内下载、镜像
 
-最新版本是 **3.2.2**（2026-12-21）。下载：
+最新版本是 **4.0.0**（2026-12-25）。下载：
 
 - GitHub 发布页：https://github.com/Shikasar7/CicaTavern/releases/latest
 - 国内镜像（同样的文件）：https://cnb.cool/cicatavern/CicaTavern/-/releases
@@ -37,7 +37,7 @@ CicaTavern 是 Agent 式的 SillyTavern 角色卡酒馆：导入 SillyTavern 的
 - **Windows**：`%USERPROFILE%\.cicatavern\`；**Mac**：用户主目录下的 `.cicatavern` 文件夹。角色卡、世界书、预设、对话、配图和供应商设置（含 API Key，明文）都在里面，换电脑时整个文件夹拷过去即可；电脑和安卓之间用「设置 → 更多 → 备份与换设备」。更新、回到上一版都不会动它。
 - **安卓**：存在应用自己的空间里，卸载应用时一起删除。
 
-手机和电脑的数据互不相通，要搬对话用「导出存档」再在另一边导入。因为 API Key 是明文存的，不要把这个文件夹或里面的文件发给别人。
+手机和电脑各存各的数据。想让两边保持一致，在「设置 → 更多 → 多端同步」里配对一次（见 [多端同步](features.md#lan-sync)）；只搬一段对话，用「导出存档」再在另一边导入。因为 API Key 是明文存的，不要把这个文件夹或里面的文件发给别人。
 
 ## 收费和隐私 {#overview-cost-privacy}
 

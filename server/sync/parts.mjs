@@ -7,6 +7,7 @@
 // holds: markers never conflict, the order is the primary side's with what only the other side has after it.
 // A file of the item (a picture, a script) is a part too: its key ['f:<rel>'], its value the file's hash.
 import { createHash } from 'node:crypto'
+import { picturesOn } from '../chat-pictures.mjs'
 import { MAX_ENTRIES, memoryOf, trimLog, memoryRecord, stampMemory, supersedes, keepRestrictions } from '../memory-snapshot.mjs'
 
 const order = (a, b) => a === b ? 0 : a > b ? 1 : -1
@@ -81,6 +82,16 @@ const KINDS = {
   },
   card: { deep: ['book', 'book.entries'], skip: [], settle: CARD_LIMITS },
   settings: { deep: [], skip: [], settle: { pluginWriters: joinWriters } },
+  // What changes.mjs records and takes back. byId: only a list whose elements name themselves goes by element; any other
+  // (openings, a list of plain values) is one part, for an element changed twice could not be told from two.
+  // sets: the lists of strings whose members come and go on their own.
+  'preset-change': { deep: ['preset', 'preset.prompts', 'preset.params', 'preset.regexScripts', 'preset.edits', 'scripts'], skip: [], byId: true, sets: ['preset.quick'] },
+  'card-change': {
+    deep: ['card', 'card.book', 'card.book.entries', 'card.regexScripts', 'card.worldbookIds', 'card.tags', 'card.plots', 'raw', 'raw.data', 'raw.data.extensions'],
+    skip: [], byId: true, sets: ['card.worldbookIds', 'card.tags'],
+  },
+  'item-change': { deep: ['entries'], skip: [], byId: true, sets: [] },
+  picks: { deep: ['cardPresets', 'personaCards', 'styleCards'], skip: [], byId: true, sets: ['globalBookIds', 'regexCards'] },
 }
 const kindOf = kind => KINDS[kind] ?? { deep: [], skip: [] }
 
@@ -100,12 +111,23 @@ const elementId = (item, key) => (key ? String(item[key]) : `@${partHash(item)}`
 /**
  * The parts of `doc`: Map(partKey → value). partKey is the JSON of the path's segments: 'k:<field>', 'e:<id>' (an array
  * element), 's:<text>' (a member of a list of strings), '#' (the marker of the container the path names), 'f:<rel>'.
+ * `whole`: a Set of paths (as partKeys) kept as one part, not opened.
  */
-export function partsOf(doc, kind, files = {}) {
+export function partsOf(doc, kind, files = {}, whole = null) {
   const spec = kindOf(kind)
   const out = new Map()
   const deep = new Set(spec.deep)
   const walk = (value, path, names, top) => {
+    if (whole?.has(JSON.stringify(path))) return out.set(JSON.stringify(path), value)
+    if (Array.isArray(value) && spec.byId) {
+      const isSet = spec.sets.includes(names.join('.'))
+      const key = isSet ? null : idKeyOf(value)
+      if (isSet ? !value.every(item => typeof item === 'string') || new Set(value).size !== value.length : !key && value.length) return out.set(JSON.stringify(path), value)
+      const ids = isSet ? value : value.map(item => elementId(item, key))
+      out.set(JSON.stringify([...path, '#']), { t: isSet ? 's' : 'a', order: [...ids] })
+      value.forEach((item, i) => out.set(JSON.stringify([...path, `${isSet ? 's' : 'e'}:${ids[i]}`]), item))
+      return
+    }
     if (Array.isArray(value)) {
       // A list of strings is a set only when no string repeats (the greetings of a card may, and keep their order).
       if (value.every(item => typeof item === 'string') && new Set(value).size === value.length) {
@@ -305,6 +327,116 @@ export function rebuild(parts) {
   return { doc: root.items.size || root.order.length || parts.has('["#"]') ? build(root) : null, files }
 }
 
+// ─── One change, and taking it back (server/changes.mjs) ────────────────
+
+/** The container a part is in, as its marker's key. */
+const markerOf = key => JSON.stringify([...JSON.parse(key).slice(0, -1), '#'])
+const sameOrder = (a, b) => a.length === b.length && a.every((id, i) => id === b[i])
+const only = (order, has) => order.filter(id => has.has(id))
+
+/**
+ * What `after` changed of `before` (documents of `kind`): `{ parts: { key: [hash before, hash after] }, before: { key:
+ * value }, orders: { key: { t, before, after } }, whole: [key] }`, a missing part's hash null and its value left out.
+ * `orders` has each container a changed part is in, and each whose order changed. A list that came, went or changed its
+ * way of naming elements is one part (`whole`). null when nothing changed.
+ */
+export function changeOf(before, after, kind) {
+  const whole = new Set()
+  let a
+  let b
+  for (;;) {
+    a = partsOf(before, kind, {}, whole)
+    b = partsOf(after, kind, {}, whole)
+    const odd = [...new Set([...a.keys(), ...b.keys()])].filter(key => key !== '["#"]' && isMarker(key) && a.get(key)?.t !== b.get(key)?.t)
+    if (!odd.length) break
+    // The outermost first: what is inside it goes with it.
+    whole.add(JSON.stringify(JSON.parse(odd.sort((x, y) => x.length - y.length)[0]).slice(0, -1)))
+  }
+  const change = { parts: {}, before: {}, orders: {}, whole: [...whole] }
+  const orderOf = key => (change.orders[key] ??= { t: (a.get(key) ?? b.get(key)).t, before: [...(a.get(key)?.order ?? [])], after: [...(b.get(key)?.order ?? [])] })
+  for (const key of new Set([...a.keys(), ...b.keys()])) {
+    if (isMarker(key)) {
+      if (!sameOrder(a.get(key)?.order ?? [], b.get(key)?.order ?? [])) orderOf(key)
+      continue
+    }
+    const [was, is] = [a.get(key), b.get(key)].map(value => (value === undefined ? null : partHash(value)))
+    if (was === is) continue
+    change.parts[key] = [was, is]
+    if (was !== null) change.before[key] = a.get(key)
+    if (JSON.parse(key).length) orderOf(markerOf(key))
+  }
+  return Object.keys(change.parts).length || Object.keys(change.orders).length ? change : null
+}
+
+/**
+ * `now` with a change (changeOf) taken back, whatever else was changed since staying: a three-way merge with what the
+ * change left as the base. `pick`: what a part changed again since takes: 'mine' as it is now, 'before' as it was.
+ * → { doc, conflicts: [{ key, now, before }] (parts changed again since, both values; a changed order's are its lists),
+ *   lost: [key] (what it was in is gone, so there is nowhere to put it back) }
+ */
+export function takeBack(now, change, kind, { pick = 'mine' } = {}) {
+  const parts = partsOf(now, kind, {}, new Set(change.whole))
+  const start = new Map([...parts].filter(([key]) => isMarker(key)))
+  const conflicts = []
+  const lost = []
+  for (const [key, [was, left]] of Object.entries(change.parts)) {
+    const value = parts.get(key)
+    const is = value === undefined ? null : partHash(value)
+    if (is === was) continue
+    // Its list or record is not there any more, or cannot be told apart now.
+    if (JSON.parse(key).length && !start.has(markerOf(key))) {
+      lost.push(key)
+      continue
+    }
+    if (is !== left) {
+      conflicts.push({ key, now: value, before: change.before[key] })
+      if (pick !== 'before') continue
+    }
+    if (was === null) parts.delete(key)
+    else parts.set(key, change.before[key])
+  }
+  for (const [key, order] of Object.entries(change.orders)) {
+    const marker = start.get(key)
+    if (!marker) continue
+    // As keys: the element itself, or, opened, its own marker.
+    const inside = id => `${key.slice(0, -4)}${JSON.stringify(`${{ a: 'e', s: 's', o: 'k' }[marker.t]}:${id}`)}`
+    const has = new Set([...order.before, ...marker.order].filter(id => parts.has(`${inside(id)}]`) || parts.has(`${inside(id)},"#"]`)))
+    const settled = settleOrder({ ...order, now: marker.order }, has)
+    if (settled.conflict && marker.t !== 'o') {
+      conflicts.push({ key, now: marker.order, before: order.before })
+      parts.set(key, { t: marker.t, order: pick === 'before' ? settled.back : settled.kept })
+    } else parts.set(key, { t: marker.t, order: settled.conflict ? settled.kept : settled.order })
+  }
+  return { doc: rebuild(parts).doc, conflicts, lost }
+}
+
+/** `order` with each of `more` not in it put after what comes before it in `from`. */
+function putIn(order, more, from) {
+  const out = [...order]
+  const placed = new Set(out)
+  for (const id of only(from, new Set(more))) {
+    if (placed.has(id)) continue
+    const at = from.indexOf(id)
+    const before = from.slice(0, at).reverse().find(one => placed.has(one))
+    const after = before === undefined ? from.slice(at + 1).find(one => placed.has(one)) : undefined
+    out.splice(before !== undefined ? out.indexOf(before) + 1 : after !== undefined ? out.indexOf(after) : out.length, 0, id)
+    placed.add(id)
+  }
+  return out
+}
+
+/** The order of a container once a change to it is taken back; `has`, the ids in it then. */
+function settleOrder({ before, after, now }, has) {
+  // The order of those the change left alone, as it was and as it made it; and the player's own moves since.
+  const both = new Set(before.filter(id => after.includes(id)))
+  const moved = !sameOrder(only(before, both), only(after, both))
+  const still = new Set(after.filter(id => now.includes(id)))
+  const movedSince = !sameOrder(only(after, still), only(now, still))
+  const kept = putIn(only(now, has), before.filter(id => has.has(id)), before)
+  const back = putIn(only(before, has), now.filter(id => has.has(id)), now)
+  return { order: moved ? back : kept, kept, back, conflict: moved && movedSince }
+}
+
 /**
  * A card's 存档 (saves.mjs) from both sides as one: every save either side made; one deleted or replaced on one side
  * (`base`: { id: hash } at the last sync) goes unless the other changed it; a slot both saved into keeps the newer, and
@@ -404,7 +536,7 @@ export function mergeChat({ base, mine, theirs, primary }) {
     if (kept === undefined || other === undefined) continue
     if (kept.role === other.role && kept.parent === other.parent && (kept.text ?? '') === (other.text ?? '')) {
       const joinedNode = joinNode(kept, other)
-      // Two legal 300-entry books can have different additions. Do not make
+      // Two legal full books can have different additions. Do not make
       // a chat which cannot be exported and brought back in. Neither side
       // may be written until the player trims the book or saves both copies.
       const count = memoryOf([joinedNode])?.entries?.length ?? 0
@@ -448,7 +580,7 @@ export function mergeChat({ base, mine, theirs, primary }) {
   // Every picture the messages show (and keep as old ones) has its file, from whichever side has it: drawn again on one
   // side while the other changed the text, the old picture is an old one there and in use here.
   for (const node of Object.values(nodes)) {
-    for (const image of (node?.media?.images ?? []).flatMap(one => [one, ...(one?.history ?? [])])) {
+    for (const image of [...(node?.media?.images ?? []).flatMap(one => [one, ...(one?.history ?? [])]), ...picturesOn(node)]) {
       const rel = `media/${doc.id}/${image?.file}`
       const hash = (primary === 'mine' ? mine : theirs).files?.[rel] ?? mine.files?.[rel] ?? theirs.files?.[rel]
       if (files[rel] === undefined && hash !== undefined) files[rel] = hash

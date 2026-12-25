@@ -5,6 +5,7 @@
 // (server/forge/index.mjs) and runs the model in the background; the talk polls
 // it while a job runs. The window around it belongs to whoever made it.
 import { t } from '/i18n.js'
+import { withFix } from '/manual-links.js'
 import { catalog, fillToolModels, loadCatalog, modelPart, watchModels } from '/model-catalog.js'
 import { decodeTextFile, diffLines, foldSame } from '/shared/card-edit.js'
 
@@ -151,9 +152,9 @@ export function createTalk({ api, el, guard, openProviders }, spec) {
     const waiting = proposal()
     const key = waiting ? `${session.turns.length}:${waiting.assistant.at}` : ''
     if (key !== state.pickedFor) {
-      // A new proposal starts with everything ticked that can go in.
+      // A new proposal starts with everything ticked that can go in, but a change it stops in the middle of.
       state.pickedFor = key
-      state.picked = new Set(waiting?.assistant.changes.filter(c => spec.canTake?.(c) !== false).map(c => c.id) ?? [])
+      state.picked = new Set(waiting?.assistant.changes.filter(c => spec.canTake?.(c) !== false && !halfOf(waiting).includes(c.id)).map(c => c.id) ?? [])
       state.folded = new Set(waiting && waiting.assistant.changes.length > 4 ? waiting.assistant.changes.map(c => c.id) : [])
     }
     renderModels()
@@ -168,6 +169,9 @@ export function createTalk({ api, el, guard, openProviders }, spec) {
     const last = state.session?.turns.at(-1)
     return last?.assistant?.changes.length && !last.outcome ? last : null
   }
+
+  /** The changes (ids) an answer stops in the middle of. */
+  const halfOf = turn => turn?.assistant?.cut?.changes ?? []
 
   function schedule() {
     clearTimeout(state.poll)
@@ -232,7 +236,7 @@ export function createTalk({ api, el, guard, openProviders }, spec) {
       ]),
       turn.assistant ? answerBlock(turn, last) : null,
       job ? busyBlock() : null,
-      error ? el('div', { class: 'forge-error' }, [el('p', { text: error.message }), el('div', { class: 'row' }, [el('button', { type: 'button', class: 'btn small', text: t`重试`, onclick: () => retry() })]), modelPart(() => otherModel(turn, error))]) : null,
+      error ? el('div', { class: 'forge-error' }, [withFix(el('p', { text: error.message }), error.message), el('div', { class: 'row' }, [el('button', { type: 'button', class: 'btn small', text: t`重试`, onclick: () => retry() })]), modelPart(() => otherModel(turn, error))]) : null,
       last && turn.assistant && !turn.outcome && !job && !error ? modelPart(() => otherModel(turn, null)) : null,
     ])
   }
@@ -269,7 +273,7 @@ export function createTalk({ api, el, guard, openProviders }, spec) {
 
   function fillBusy(job) {
     if (!view.busyLine?.isConnected) return
-    view.busyLine.textContent = spec.busy(job)
+    view.busyLine.textContent = job.more ? t`没写完就停了，正在从断开的地方接着写（第 ${job.more} 次，已写 ${job.chars.toLocaleString()} 字）…` : spec.busy(job)
     view.busyText.replaceChildren(...String(job.partial ?? '').split(/\n+/).filter(Boolean).map(p => el('p', { text: p })))
   }
 
@@ -289,8 +293,8 @@ export function createTalk({ api, el, guard, openProviders }, spec) {
     return el('div', { class: 'forge-say' }, [
       reply ? el('div', { class: 'forge-voice' }, reply.split(/\n+/).filter(Boolean).map(p => el('p', { text: p }))) : null,
       el('div', { class: 'forge-by', text: model }),
-      changes.length ? el('div', { class: `ce-changes${waiting ? '' : ' done'}` }, changes.map(change => changeBlock(change, { waiting, applied: applied.has(change.id) }))) : null,
-      !changes.length ? missedNote(turn, last) : null,
+      changes.length ? el('div', { class: `ce-changes${waiting ? '' : ' done'}` }, changes.map(change => changeBlock(change, { waiting, applied: applied.has(change.id), half: halfOf(turn).includes(change.id) }))) : null,
+      turn.assistant.cut ? cutNote(turn, last) : !changes.length ? missedNote(turn, last) : null,
       waiting
         ? el('div', { class: 'forge-actions ce-decide' }, [
             el('button', { type: 'button', class: 'btn ghost small', text: t`放弃`, onclick: () => discard() }),
@@ -303,6 +307,20 @@ export function createTalk({ api, el, guard, openProviders }, spec) {
               undo ? el('button', { type: 'button', class: 'btn ghost small', text: t`撤销这次修改`, title: t`改回采用之前的样子`, onclick: () => undoApplied() }) : null,
             ])
           : null,
+    ])
+  }
+
+  /** An answer that is not whole (the server asked it on and it still stopped): what that means for what is shown. */
+  function cutNote(turn, last) {
+    const { changes, more } = turn.assistant.cut
+    const text = [
+      more ? t`这次没写完：模型或中转站中途停了，自动接着写了 ${more} 次还是没写完。` : t`这次没写完：模型或中转站中途停了。`,
+      changes.length ? t`标着「没写完」的那一处只有前半截，没有替你勾上：采用它，原来的整条会换成这半截。` : t`后面可能还有改动没写出来。`,
+      last && !turn.outcome ? t`可以一次只改一条，或者换个单次能写更长的模型。` : '',
+    ].join('')
+    return el('div', { class: 'ce-outcome-row' }, [
+      el('p', { class: 'ce-outcome warn', text }),
+      last && !turn.outcome && !turn.assistant.changes.length ? el('button', { type: 'button', class: 'btn ghost small', text: t`再问一次`, disabled: Boolean(state.session.job), onclick: () => askAgain(turn) }) : null,
     ])
   }
 
@@ -327,7 +345,7 @@ export function createTalk({ api, el, guard, openProviders }, spec) {
     ])
   }
 
-  function changeBlock(change, { waiting, applied }) {
+  function changeBlock(change, { waiting, applied, half }) {
     const [where, cls, tip] = spec.changeWhere(change)
     const open = !state.folded.has(change.id)
     const title = spec.changeTitle(change)
@@ -340,6 +358,7 @@ export function createTalk({ api, el, guard, openProviders }, spec) {
         ? el('input', { type: 'checkbox', checked: state.picked.has(change.id), disabled: spec.canTake?.(change) === false, 'aria-label': t`采用「${title}」`, onchange: event => { event.target.checked ? state.picked.add(change.id) : state.picked.delete(change.id); pickedCount() } })
         : el('span', { class: `ce-mark${applied ? ' on' : ''}`, text: applied ? '✓' : '–' }),
       el('button', { type: 'button', class: 'ce-change-title', 'aria-expanded': String(open), onclick: toggle, text: title }),
+      half ? el('span', { class: 'strategy key', title: t`只写出了前半截`, text: t`没写完` }) : null,
       where ? el('span', { class: `strategy ${cls}`, title: tip, text: where }) : null,
     ])
     if (!open) return el('div', { class: 'ce-change folded' }, [head])

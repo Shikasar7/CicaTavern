@@ -6,6 +6,7 @@
 // and the looks are filled in from here, so a face stays the same picture
 // after picture and several people in one frame do not swap features.
 import { randomBytes } from 'node:crypto'
+import { WARDROBE_MAX } from '../web/shared/closet.js'
 import { httpError } from './store.mjs'
 import { msg } from './i18n.mjs'
 
@@ -47,22 +48,79 @@ export function cleanVolume(value) {
 }
 
 // 衣柜 (wear.mjs): what they can wear besides the usual outfit.
-export const WARDROBE_MAX = 7
+export { WARDROBE_MAX }
 
-/** A cast member's other outfits: { id, name, tags, when }, each with a name of its own (平时 is the usual one's). */
+/** An outfit's name as the marks and the lists can carry it (【换装|名字|套名】). */
+export const cleanOutfitName = value => text(value, 20).replace(/[【】|｜；;、，,（）()\n]/g, '').trim()
+
+// How many of an outfit's former names are kept (`was`).
+const FORMER_MAX = 5
+
+/** An outfit's name when it is free, else with the next number that is (泳装 → 泳装 2), still short enough to be one. */
+export function freeOutfitName(name, taken) {
+  for (let n = 2, next = name; ; n++) {
+    if (!taken.has(next)) return next
+    next = `${name.slice(0, 20 - ` ${n}`.length).trim()} ${n}`
+  }
+}
+
+/**
+ * Outfits about to take the place of `before` (the same ones by id): a name that changed is kept in `was`, for the marks
+ * the story already has (【换装|念念|睡衣】) and the chats that name it. A form that sends the list back does not send it.
+ */
+export function withFormerNames(wardrobe, before) {
+  return wardrobe.map(item => {
+    const old = item?.id ? (before ?? []).find(one => one.id === item.id) : null
+    return old ? { ...item, was: [...(old.was ?? []), ...(Array.isArray(item.was) ? item.was : []), old.name] } : item
+  })
+}
+
+/**
+ * A cast member as a page sends them back, with what its form says nothing of kept from `before`, the saved one: 新对话
+ * 默认穿 (set in the 换装间), outfits' former names, and the outfits put in since the form was read, on another device or in
+ * another tab: `knownOutfits`, the ids the form has had, tells those from the ones taken out in it.
+ */
+export function keptBeside(entry, before) {
+  if (!entry || typeof entry !== 'object' || !before) return entry
+  const sent = (Array.isArray(entry.wardrobe) ? entry.wardrobe : []).filter(item => item && typeof item === 'object')
+  const known = Array.isArray(entry.knownOutfits) ? new Set([...entry.knownOutfits, ...sent.map(item => item.id)]) : null
+  const names = new Set(sent.map(item => cleanOutfitName(item.name)))
+  const since = known ? (before.wardrobe ?? []).filter(item => !known.has(item.id)).map(item => {
+    const name = freeOutfitName(item.name, names)
+    names.add(name)
+    return { ...item, name }
+  }) : []
+  return {
+    ...entry,
+    wardrobe: withFormerNames([...sent, ...since], before.wardrobe),
+    ...(entry.wearStart === undefined && before.wearStart ? { wearStart: before.wearStart } : {}),
+  }
+}
+
+/** The names an outfit had before, newest last, without the one it has now. */
+function cleanFormer(input, name) {
+  const names = (Array.isArray(input) ? input : []).map(cleanOutfitName).filter(one => one && one !== name)
+  return names.filter((one, i) => names.lastIndexOf(one) === i).slice(-FORMER_MAX)
+}
+
+/**
+ * A cast member's other outfits: { id, name, tags, when, was? }, each with a name of its own (平时 is the usual one's).
+ * `was`: the names it had before (withFormerNames), which the story's older marks still say.
+ */
 function cleanWardrobe(input) {
   const out = []
   const ids = new Set(['usual'])
   const names = new Set(['平时'])
   for (const raw of Array.isArray(input) ? input : []) {
     if (out.length >= WARDROBE_MAX) break
-    const name = text(raw?.name, 20).replace(/[【】|｜；;、，,（）()\n]/g, '').trim()
+    const name = cleanOutfitName(raw?.name)
     if (!name || names.has(name)) continue
     let id = typeof raw.id === 'string' && ID.test(raw.id) ? raw.id : ''
     if (!id || ids.has(id)) id = randomBytes(5).toString('hex')
     ids.add(id)
     names.add(name)
-    out.push({ id, name, tags: text(raw.tags, 400), when: text(raw.when, 40).replace(/[（）()\n]/g, ' ').trim() })
+    const was = cleanFormer(raw.was, name)
+    out.push({ id, name, tags: text(raw.tags, 400), when: text(raw.when, 40).replace(/[（）()\n]/g, ' ').trim(), ...(was.length ? { was } : {}) })
   }
   return out
 }
@@ -83,6 +141,7 @@ export function cleanRoster(input) {
     if (!id || ids.has(id)) id = randomBytes(5).toString('hex')
     ids.add(id)
     player ||= isPlayer
+    const wardrobe = cleanWardrobe(raw.wardrobe)
     out.push({
       id,
       name: name || '主角',
@@ -91,7 +150,9 @@ export function cleanRoster(input) {
       player: isPlayer,
       looks: text(raw.looks, 600),
       outfit: text(raw.outfit, 400),
-      ...(cleanWardrobe(raw.wardrobe).length ? { wardrobe: cleanWardrobe(raw.wardrobe) } : {}),
+      ...(wardrobe.length ? { wardrobe } : {}),
+      // 新对话默认穿 (plans/85): the outfit a new chat starts them in (wear.mjs startWear), while there is that one.
+      ...(wardrobe.some(item => item.id === raw.wearStart) ? { wearStart: raw.wearStart } : {}),
       // A variable of the card's own that says what they wear (wear.mjs).
       ...(text(raw.wearPath, 120) ? { wearPath: text(raw.wearPath, 120).replace(/[<>\n「」]/g, '') } : {}),
       lora: cleanLora(raw.lora),
@@ -697,6 +758,87 @@ export function parseWardrobeDraft(answer, roster) {
     if (wardrobe.length) found.push({ id: entry.id, name: entry.name, wardrobe })
   }
   return found
+}
+
+// 换装间 (plans/85): what the helper is told to write for each kind, from the player's own words.
+const LOOK_WORDS = {
+  outfit: ['an outfit', '5-15 tags for the garments with their colours, materials and the accessories worn. Clothes only: no hair, face, body, pose, held things or background'],
+  face: ['a facial expression', '3-8 tags for the expression alone: eyes, brows, mouth, blush, tears, where they look. No clothes, hair, body, hands or background'],
+  pose: ['a pose', '4-12 tags for what the body does: the stance, arms and hands, what is held, where they look, then the expression that goes with it. No clothes, hair, background or camera framing'],
+}
+
+/**
+ * An outfit, a 表情 or a 动作 in the player's words (Chinese will do) → the helper's request for its English tags.
+ * @param look - { kind: 'outfit' | 'face' | 'pose', name, text, tags }; `text` may be empty: from the name alone. `tags`:
+ *   the ones it has, when `text` may tell only a change of them (加一条红围巾).
+ * @param entry - who it is for: their kind and looks, so the tags fit them.
+ */
+export function lookWordsRequest({ kind, name = '', text: said = '', tags = '' }, entry = null) {
+  const [what, wanted] = LOOK_WORDS[kind]
+  return {
+    system: 'You write English booru tags for an anime image generator. You reply with the tags only, comma-separated, on one line.',
+    messages: [{
+      role: 'user',
+      content: [
+        `TASK: write ${what} as English booru tags.`,
+        entry ? `Character: ${entry.kind}${entry.looks ? `, ${entry.looks.slice(0, 300)}` : ''} (already drawn, do not repeat their looks)` : '',
+        name ? `Name: ${name}` : '',
+        said && tags ? `Its tags now: ${tags}` : '',
+        said ? `What the player says of it: ${said}` : '',
+        said && tags ? 'If the player only names a change or an addition, keep the other tags as they are and apply it; if they describe the whole of it, write the tags anew from what they say.' : '',
+        `Write ${wanted}.`,
+        'Reply with the tags on one line, nothing else.',
+      ].filter(Boolean).join('\n'),
+    }],
+    maxTokens: 4096, boundedOutput: true,
+  }
+}
+
+// CJK letters and full-width signs: a piece with these is talk, or a tag left untranslated.
+const NOT_ENGLISH = /[\u3000-\u30ff\u3400-\u9fff\uac00-\ud7af\uff01-\uffef]/
+const TAG_LABEL = /^[^:：]{0,60}?(?:tags?|prompt|标签|提示词)[^,，:：]{0,20}[:：]\s*/i
+
+/** Its answer as plain comma-separated English tags, whatever stands around them (a fence, a list, a sentence before or after); '' for none. */
+export function parseLookWords(answer, max = 400) {
+  const value = String(answer ?? '').replace(/<think>[\s\S]*?<\/think>/gi, '').replace(/```\w*/g, '\n').trim()
+  // As JSON after all: {"tags": "…"}, {"tags": ["…"]}, ["…"].
+  const json = /"tags"\s*:\s*("(?:[^"\\]|\\.)*"|\[[^\]]*\])/.exec(value)?.[1] ?? /^\[\s*"[^\]]*\]/m.exec(value)?.[0]
+  const lines = (json ? [json.replace(/[[\]"]/g, ' ')] : value.split(/\r?\n/))
+    .map(line => line.trim().replace(LIST_MARK, '').replace(/[*`"“”]/g, '').replace(/，/g, ',').trim())
+    .map(line => ({ line: line.replace(TAG_LABEL, ''), said: TAG_LABEL.test(line) }))
+  const pieces = line => line.split(',').map(piece => piece.trim().replace(/\.$/, '').trim()).filter(Boolean)
+  const lengths = line => pieces(line).map(piece => piece.split(/\s+/).length)
+  const asks = line => /[:：!?！？。]$/.test(line)
+  // Somebody speaking (I'm sorry, but I can't help with that request, …), however it is cut into pieces: never a tag.
+  const talks = line => /\bI(?:['’](?:m|ve|ll|d))?\s|\b(?:[Ss]orry|[Cc]annot|[Cc]an['’]t|[Ww]on['’]t)\b/.test(line)
+  // A sentence says so: a colon or a mark at its end, long pieces, or a full stop after one or two pieces (unless the
+  // line says it is the tags).
+  const isTags = ({ line, said }) => {
+    const long = lengths(line)
+    if (!long.length || asks(line) || talks(line)) return false
+    return Math.max(...long) <= 6 && (said || long.length > 2 || !/\.$/.test(line))
+  }
+  // Taken when no line is that: a list with some long ones in it, as a pose is told (left hand gripping the scabbard at
+  // the waist).
+  const isLoose = ({ line, said }) => {
+    const long = lengths(line)
+    return long.length > 2 && !asks(line) && !talks(line) && (said || !/\.$/.test(line)) && Math.max(...long) <= 12 && long.filter(words => words <= 6).length * 2 >= long.length
+  }
+  // And when there is not even one of those: a word or two with a full stop (crossed arms.), as talk after the tags has.
+  const isShort = ({ line }) => {
+    const long = lengths(line)
+    return long.length > 0 && long.length <= 2 && !asks(line) && !talks(line) && Math.max(...long) <= 3
+  }
+  const read = wanted => {
+    const out = []
+    for (const piece of lines.filter(wanted).flatMap(({ line }) => pieces(line))) {
+      if (NOT_ENGLISH.test(piece) || !/[a-z0-9]/i.test(piece) || out.some(have => have.toLowerCase() === piece.toLowerCase())) continue
+      if (out.length >= 30 || [...out, piece].join(', ').length > max) break
+      out.push(piece)
+    }
+    return out.join(', ')
+  }
+  return read(isTags) || read(isLoose) || read(isShort)
 }
 
 /** The helper's JSON (possibly fenced or with chatter around it) → roster entries. */

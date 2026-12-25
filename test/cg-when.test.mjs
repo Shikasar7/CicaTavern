@@ -62,7 +62,7 @@ test('清单：条件不满足的不列，关键词碰到的排最前，没碰�
 test('卡包带来的条件存下；图片包不带就留着原来的；卡包写空就去掉', async () => {
   const root = await mkdtemp(path.join(tmpdir(), 'cg-when-'))
   try {
-    const cgs = createCardCgs({ dirs: { cards: root }, getCard: async () => ({}) })
+    const cgs = createCardCgs({ dirs: { cards: root }, needCard: async () => {}, getCard: async () => ({}) })
     await cgs.bring('c', [{ name: '画舫春夜', when: { seen: 'r1', junk: 1 }, keys: ['画舫'], pictures: [PNG] }])
     let [one] = await cgs.read('c')
     assert.deepEqual(one.when, { seen: 'r1' })

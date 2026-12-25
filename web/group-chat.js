@@ -81,7 +81,7 @@ function faceHtml(beat, cast, escapeHtml) {
  */
 export function bubbleHtml(beat, body, cast, escapeHtml) {
   if (beat.kind === 'sticker') return stickerHtml(beat, cast, escapeHtml)
-  const word = faceWord(beat.face)
+  const word = faceWord(beat.face, cast.names.find(entry => entry.name === beat.name)?.moods)
   const name = beat.cont ? '' : `<span class="say-name"${word ? ` data-face="${escapeHtml(word)}"` : ''}>${escapeHtml(beat.name)}</span>`
   const kind = `say${beat.cont ? ' cont' : ''}${beat.player ? ' me' : ''}${beat.open ? ' open' : ''}`
   // The line's quote marks stay in its text (read aloud and copied as a line) but not in sight.

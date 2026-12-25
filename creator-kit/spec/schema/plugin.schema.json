@@ -65,6 +65,30 @@
         }
       }
     },
+    "provides": {
+      "description": "告诉别的插件、或能回应它们的事（可以不写，4.0.0 起）：CicaTavern.plugins 的 emit 和 handle 只能用这里写了的 type",
+      "type": "array",
+      "maxItems": 32,
+      "items": {
+        "description": "一种",
+        "type": "object",
+        "properties": {
+          "type": {
+            "description": "短名字，比如 contacts.list",
+            "type": "string",
+            "pattern": "^[A-Za-z][A-Za-z0-9._-]{0,39}$"
+          },
+          "about": {
+            "description": "给玩家看的一句话，比如「联系人」",
+            "type": "string",
+            "maxLength": 200
+          }
+        },
+        "required": [
+          "type"
+        ]
+      }
+    },
     "scripts": {
       "description": "脚本（酒馆助手脚本的格式：name、content）",
       "type": "array",
@@ -90,6 +114,44 @@
       "properties": {
         "panel": {
           "description": "右栏的面板",
+          "type": "object",
+          "properties": {
+            "title": {
+              "description": "标题",
+              "type": "string",
+              "maxLength": 30
+            },
+            "html": {
+              "description": "整页的 HTML（脚本写在里面）",
+              "type": "string",
+              "maxLength": 2000000
+            }
+          },
+          "required": [
+            "html"
+          ]
+        },
+        "page": {
+          "description": "整页，打开时占满应用（4.0.0 起）",
+          "type": "object",
+          "properties": {
+            "title": {
+              "description": "标题",
+              "type": "string",
+              "maxLength": 30
+            },
+            "html": {
+              "description": "整页的 HTML（脚本写在里面）",
+              "type": "string",
+              "maxLength": 2000000
+            }
+          },
+          "required": [
+            "html"
+          ]
+        },
+        "simBoard": {
+          "description": "模拟经营的盘面，代替应用自带的那块（4.0.0 起）",
           "type": "object",
           "properties": {
             "title": {

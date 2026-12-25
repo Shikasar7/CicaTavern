@@ -279,6 +279,8 @@ test('sidebar, book actions and long references fit in three languages and both 
         }
         let removed=false
         d.querySelector('.ce-refs').append(...referenceChips(el,[{kind:'chat', name:'long'.repeat(400), chars:38000, rounds:69, total:69}],{open(){},drop(){removed=true}}))
+        // It slides up on a phone: measured once it stands.
+        await Promise.all(d.getAnimations().map(one=>one.finished))
         const off=d.querySelector('.ce-ref-off')
         const r=off.getBoundingClientRect()
         const visible = document.elementFromPoint(r.left+r.width/2,r.top+r.height/2)===off

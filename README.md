@@ -8,7 +8,7 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0-3f8392?labelColor=0b323c" alt="许可证 AGPL-3.0"></a>
 </p>
 
-<p align="center"><b><a href="https://cicatavern.com">官网</a></b> · <b><a href="https://github.com/Shikasar7/CicaTavern/releases/latest">下载</a></b> · <a href="https://cnb.cool/cicatavern/CicaTavern/-/releases">国内镜像</a> · <a href="#快速开始">快速开始</a> · <a href="docs/guide.md">使用说明</a> · <a href="docs/help/README.md">帮助</a> · <a href="CHANGELOG.md">更新日志</a></p>
+<p align="center"><b><a href="https://cicatavern.com">官网</a></b> · <b><a href="https://github.com/Shikasar7/CicaTavern/releases/latest">下载</a></b> · <a href="https://cnb.cool/cicatavern/CicaTavern/-/releases">国内镜像</a> · <a href="#快速开始">快速开始</a> · <a href="docs/guide.md">使用指南</a> · <a href="CHANGELOG.md">更新日志</a></p>
 
 <details>
 <summary><b>English</b> · click to read this page in English</summary>
@@ -21,7 +21,7 @@ It works with the SillyTavern character cards, world books and presets you alrea
 
 **Website: <https://cicatavern.com/en/>**
 
-<p align="center"><b><a href="https://cicatavern.com/en/">Website</a></b> · <b><a href="https://github.com/Shikasar7/CicaTavern/releases/latest">Download</a></b> · <a href="docs/guide.en.md">User guide</a> · <a href="docs/help/README.md">Help (Chinese)</a> · <a href="CHANGELOG.md">Changelog (Chinese)</a></p>
+<p align="center"><b><a href="https://cicatavern.com/en/">Website</a></b> · <b><a href="https://github.com/Shikasar7/CicaTavern/releases/latest">Download</a></b> · <a href="docs/guide.en.md">User guide</a> · <a href="CHANGELOG.md">Changelog (Chinese)</a></p>
 
 | | |
 | --- | --- |
@@ -97,6 +97,11 @@ Illustrate a scene with one click. Draw sprites, expressions, outfits, scenes an
 - **Plots**: write an outline or have the guide write it; a map shows the act you are in and the branches you missed.
 - **Novels**: import a book and play it chapter by chapter as a visual novel, drawn as you read.
 - **Group chats**: several characters at one table, stickers included.
+- **Pictures in chat**: show a character a photo or a screenshot, up to 4 a message, with a model that can read images.
+- **Plugins**: buttons, panels, full pages and floating windows, even a new board for your shop. What one can do is listed before you install it.
+- **Extensions**: code that runs in the app's own page and can change the whole interface. It can read your chats and keys, so install only ones you trust. Not on iPhone and iPad.
+- **Dressing room**: see an outfit on a character before they wear it, and add outfits, expressions and poses of your own.
+- **Recycle bin and undo**: deleted cards, presets, world books, personas and styles stay for 30 days. Changes plugins and scripts make to cards, presets, world books and personas can be undone.
 - **Looks**: a dozen status bar themes; fights and dice in an ink-painting, retro console or bold look.
 - **Guided card creator**: not sure what you want? It asks, round by round, then writes the world book, greetings and status bar. The exported PNG works in SillyTavern too.
 
@@ -112,7 +117,7 @@ Cards, presets, styles, world books, regex sets, plugins and mods, installed in 
 
 <img src="docs/screenshots/phones.webp" alt="Text mode and the visual novel on a phone" width="380" align="right">
 
-- **Device sync**: pair computers, Macs and Android phones on one local network once, and cards, chats and settings stay the same on all of them. What changed on both sides asks you, and can be undone. It is encrypted and passes through no server.
+- **Device sync**: pair computers, Macs, Android phones, iPhones and iPads on one local network once, and cards, chats and settings stay the same on all of them. What changed on both sides asks you, and can be undone. It is encrypted and passes through no server.
 - **On the phone alone**: install the Android app, or the iPhone and iPad [beta](https://testflight.apple.com/join/wsT7kT4b).
 - **The phone as a screen**: with the computer on, scan a code and play in the phone's browser.
 - The interface is laid out for phone screens, in English, Simplified and Traditional Chinese.
@@ -132,14 +137,14 @@ Cards, presets, styles, world books, regex sets, plugins and mods, installed in 
 2. Top left, import a SillyTavern card, or open the Workshop and install one.
 3. Start a new chat.
 
-If Windows says "Windows protected your PC" the first time, click **More info → Run anyway**. Updates, proxies, pictures, read-aloud, privacy and more are in the **[user guide](docs/guide.en.md)**.
+If Windows says "Windows protected your PC" the first time, click **More info → Run anyway**. How to use each feature and what to do about errors is in the **[user guide](docs/guide.en.md)**: 26 chapters, by what you want to do. It is in the app too, under **Guide** at the bottom of the left panel.
 
 ### What it connects to
 
 | | |
 | --- | --- |
-| **Models** | DeepSeek, OpenRouter, Anthropic, OpenAI, Gemini, Vertex AI, a local Ollama, and anything OpenAI- or Anthropic-compatible |
-| **Pictures** | OpenAI-compatible services, Gemini, NovelAI, ComfyUI, SD WebUI |
+| **Models** | DeepSeek, OpenRouter, Anthropic, OpenAI, Gemini, Vertex AI, a local Ollama, and anything OpenAI- or Anthropic-compatible; on a computer you can also sign in with a ChatGPT plan |
+| **Pictures** | OpenAI-compatible services, Gemini, NovelAI, ComfyUI, SD WebUI; on Android also Metheus or Nightmare Mobile on the same phone |
 | **Voices** | Cloud voices, the browser's own, local speech models |
 
 ## Making content / letting an AI make it
@@ -280,7 +285,7 @@ This project is not affiliated with Anthropic, OpenAI, Google or any other model
 
 <img src="docs/screenshots/phones.webp" alt="手机上的文字模式和视觉小说" width="380" align="right">
 
-- **多端同步**：同一个局域网里的电脑、Mac 和安卓手机配对一次，角色卡、对话和设置自动保持一致。两边都改过的会问你，能撤销、能找回。内容加密，不经过任何服务器。
+- **多端同步**：同一个局域网里的电脑、Mac、安卓手机、iPhone 和 iPad 配对一次，角色卡、对话和设置自动保持一致。两边都改过的会问你，能撤销、能找回。内容加密，不经过任何服务器。
 - **手机独立玩**：装安卓版，或者用 iPhone、iPad 的[测试版](https://testflight.apple.com/join/wsT7kT4b)，不用开电脑。
 - **手机当屏幕**：电脑开着时，手机浏览器扫码打开就能玩。
 - 界面专门适配了手机屏幕，有简体中文、繁体中文和英文。
@@ -290,6 +295,11 @@ This project is not affiliated with Anthropic, OpenAI, Google or any other model
 <details>
 <summary><b>还有这些</b></summary>
 
+- **发图片**：把照片、截图发给角色看，一条消息最多 4 张（要用能看图的模型）
+- **插件**：加按钮、面板、整页和悬浮窗，还能换掉经营的盘面；能做什么装之前就列出来，要紧的事先问你
+- **扩展**：直接在应用页面里运行，能换整个界面；它能读你的聊天和密钥，只装信得过的人写的（iPhone 和 iPad 上没有）
+- **换装间**：给角色换衣服，先看再穿；衣服、表情和动作都能自己加
+- **回收站和撤销**：删掉的角色卡、预设、世界书、人设和文风留 30 天；插件和脚本对卡、预设、世界书和人设的改动，也能撤回
 - **写作**：行动选项、分支和重写、剧情向导、多种文风、去人机感、屏蔽词、快捷回复、隐藏楼层
 - **兼容**：MVU 和 MVU Zod、EJS 模板、正则、酒馆助手脚本、RisuAI 卡，SillyTavern 对话记录导入导出
 - **修改角色卡**：对着卡说怎么改，逐处比对再采用；「检查这张卡」帮你找毛病
@@ -297,7 +307,7 @@ This project is not affiliated with Anthropic, OpenAI, Google or any other model
 - **直连对话**：不用角色卡，直接和模型聊，能联网搜索、读写你指定的文件夹
 - **备份**：打包换设备，看每张卡占多少空间，应用内更新和退回上一版
 
-每一项怎么用，见[帮助](docs/help/README.md)。
+每一项怎么用，见[功能详解](docs/guide/reference/README.md)。
 
 </details>
 
@@ -319,14 +329,14 @@ GitHub 下载慢的话，用[国内镜像](https://cnb.cool/cicatavern/CicaTaver
 > [!NOTE]
 > Windows 第一次打开时可能提示「Windows 已保护你的电脑」，点「更多信息 → 仍要运行」。
 
-更新、代理、配图、朗读、隐私等完整说明见 **[使用说明](docs/guide.md)**，遇到问题先查 **[帮助](docs/help/README.md)**。
+每个功能怎么用、报错怎么办，看 **[使用指南](docs/guide.md)**：26 章，按你想做的事来分。应用里也有，点左栏最下面的「指南」。
 
 ### 能接什么
 
 | | |
 | --- | --- |
-| **模型** | DeepSeek、OpenRouter、Anthropic、OpenAI、Gemini、Vertex AI、本机 Ollama，以及任何 OpenAI 或 Anthropic 兼容接口 |
-| **画图** | OpenAI 兼容接口、Gemini、NovelAI、ComfyUI、SD WebUI |
+| **模型** | DeepSeek、OpenRouter、Anthropic、OpenAI、Gemini、Vertex AI、本机 Ollama，以及任何 OpenAI 或 Anthropic 兼容接口；电脑上还能登录 ChatGPT 会员，用会员额度聊 |
+| **画图** | OpenAI 兼容接口、Gemini、NovelAI、ComfyUI、SD WebUI；安卓上还能用手机里的 Metheus 或 Nightmare Mobile |
 | **朗读** | 云端音色、浏览器自带音色、本机语音模型 |
 
 ## 做内容 / 交给 AI 做

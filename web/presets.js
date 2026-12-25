@@ -7,6 +7,7 @@ import { BASIC_ID, VN_ID, builtinKey } from '/shared/basic.js'
 import { buttonLabels, runsOnPage } from '/shared/th-api.js'
 import { workshopTrustRow } from '/regex.js'
 import { basicField, fieldsOf, ownEntryName } from '/basic-options.js'
+import { countedApi, watchElsewhere } from '/edit-elsewhere.js'
 
 // The built-in preset is '' in this list (the default setting); chats name it BASIC_ID. The visual novel
 // preset is VN_ID in both.
@@ -51,7 +52,7 @@ export function scriptWhere(item) {
   if (item.buttons?.length) parts.push(t`按钮：${buttonLabels(item.buttons).join(t`、`)}`)
   if (item.uses?.includes('model')) parts.push(t`自己调用模型要你允许`)
   if (item.stPage) parts.push(t`改 SillyTavern 自己页面（消息列表、菜单）的部分不起作用`)
-  if (item.stRequest) parts.push(t`改 SillyTavern 组装和发出请求的部分（当前预设的设置、工具调用、拦截请求）不起作用：这里的请求由程序在后台发。它因此每次都弹提示的话，可以关掉它，预设的提示词照常用`)
+  if (item.stRequest) parts.push(t`用事件改请求的部分，第一次发送时允许后起作用；改当前预设的设置、自动调用工具、拦截网络请求的部分不起作用。不想要它的话可以关掉，预设的提示词照常用`)
   if (item.missing?.length) parts.push(t`这些函数这里没有：${item.missing.join(t`、`)}`)
   return parts.join(t`；`)
 }
@@ -81,7 +82,7 @@ const PLACEMENT = {
  * @param deps - { …, openTalk(options) (talk-dialog.js: 对话修改 on the preset shown), openScriptPermissions(preset)
  *   (card-permissions.js: what the preset's scripts may do) }
  */
-export function initPresets({ api, el, toast, guard, saveFile, getChat, getCard, isGenerating, onChatChanged, onPresetEdited, onBasicChanged, onSettingsSaved, openTalk, openScriptPermissions }) {
+export function initPresets({ api, el, toast, guard, saveFile, getChat, getCard, isGenerating, onChatChanged, onPresetEdited, onBasicChanged, onSettingsSaved, openTalk, openScriptPermissions, onDeleted }) {
   // 拖动调整顺序 (web/sort-rows.js): a grip on each row that moves; ↑ 上移 / ↓ 下移 stay for the keyboard and a phone.
   const grip = () => el('span', { class: 'drag-handle', title: t`拖动调整顺序`, 'aria-hidden': 'true', text: '⋮⋮' })
   function sortable(list, rows, onMove) {
@@ -105,6 +106,8 @@ export function initPresets({ api, el, toast, guard, saveFile, getChat, getCard,
   }
 
   const $ = id => document.getElementById(id)
+  const saves = countedApi(api)
+  api = saves.api
   const state = {
     list: [],
     defaultId: '',
@@ -296,7 +299,8 @@ export function initPresets({ api, el, toast, guard, saveFile, getChat, getCard,
       }) : null,
       detail.builtin ? null : el('button', { class: 'btn small', type: 'button', text: t`对话修改`, title: t`说说想怎么改，或者问问某一条在做什么：向导把要改的条目整条写出来，勾上的才会改进预设`, onclick: () => talkAbout() }),
       stock ? null : el('button', { class: 'btn small', type: 'button', text: t`导出`, title: t`连同在这里做的修改存成文件，用来搬到另一台设备（手机版）`, onclick: guard(exportPreset) }),
-      stock ? null : el('button', { class: 'btn small danger', type: 'button', text: t`删除`, onclick: guard(remove) }),
+      // Not asked about, so a double click must not take the one that comes in its place too.
+      stock ? null : el('button', { class: 'btn small danger', type: 'button', text: t`删除`, onclick: guard(event => event.detail < 2 && remove()) }),
       detail.builtin ? el('button', { class: 'btn small', type: 'button', text: t`恢复默认`, title: t`选项、改过的文字、自己加的条目和正则都回到应用自带的样子`, onclick: guard(resetBasic) }) : null,
     ])
     const applyBar = stale ? el('div', { class: 'preset-apply' }, [
@@ -1227,13 +1231,49 @@ export function initPresets({ api, el, toast, guard, saveFile, getChat, getCard,
   }
 
   async function remove() {
-    if (!confirm(t`删除预设「${state.detail.name}」？用它的对话会改用基础预设（下次应用时）。`)) return
-    await api(`/api/presets/${state.selected}`, { method: 'DELETE' })
-    onPresetEdited?.(state.selected)
+    const { selected: id, detail: { name } } = state
+    const { changeId } = await api(`/api/presets/${id}`, { method: 'DELETE' })
+    onPresetEdited?.(id)
+    await relist()
+    await select('')
+    // It can be taken back, so it is not asked about (web/changes.js).
+    onDeleted({
+      text: t`已删除预设「${name}」。用它的对话前缀还是原来的，它的正则和脚本停了`, changeId,
+      then: async () => {
+        if (!$('preset-dialog').open) return
+        await relist()
+        await select(id)
+      },
+    })
+  }
+  /** The list and the default for new chats, read again: a deletion, or one taken back, may change both. */
+  async function relist() {
     const [list, settings] = await Promise.all([api('/api/presets'), api('/api/settings')])
     state.list = list
     state.defaultId = settings.presetId || ''
-    await select('')
+  }
+
+  // ─── The preset shown changed by a plugin, a script, an undo (edit-elsewhere.js) ───
+  const elsewhere = watchElsewhere({
+    el, dialog: $('preset-dialog'), settled: saves.settled,
+    read: () => api(`/api/presets/${state.selected || BASIC_ID}`).catch(error => {
+      if (error.status !== 404) throw error
+      return null
+    }),
+    show(detail) {
+      const boxes = () => [$('prompt-list'), $('preset-main'), document.querySelector('#preset-main .basic-body')]
+      const at = boxes().map(box => box?.scrollTop ?? 0)
+      state.detail = detail
+      renderMain()
+      boxes().forEach((box, i) => { if (box) box.scrollTop = at[i] })
+    },
+    gone: () => select(''),
+  })
+  async function changedElsewhere(ids) {
+    if (!ids.length || !$('preset-dialog').open) return
+    await relist()
+    renderNav()
+    if (ids.includes(state.selected)) await elsewhere.changed()
   }
 
   $('preset-import').addEventListener('change', guard(async event => {
@@ -1258,5 +1298,5 @@ export function initPresets({ api, el, toast, guard, saveFile, getChat, getCard,
     else toast(t`已导入预设「${last.name}」`)
   }))
 
-  return { open: guard(open) }
+  return { open: guard(open), changedElsewhere: guard(changedElsewhere) }
 }

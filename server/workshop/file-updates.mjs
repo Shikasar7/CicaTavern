@@ -78,6 +78,6 @@ export function createFileUpdates({ root, publisher, existsOf, labelOf, backupOf
       ? await replaceLocal({ type, record, file, stamp, keep: KEPT, dir: path.join(root, 'workshop', 'update-backups', itemId), backupOf, put, publisher })
       : await put(type, file, null)
     if (!here) await publisher.relink({ type, localId: done.localId, itemId })
-    return { type, localId: done.localId, label: done.label, ...(done.turnedOff ? { turnedOff: true } : {}), ...(seen.problems ? { problems: seen.problems } : {}), version: type === 'plugin' ? '' : versionIn(seen.name) || versionIn(filename) }
+    return { type, localId: done.localId, label: done.label, ...(seen.problems ? { problems: seen.problems } : {}), version: type === 'plugin' ? '' : versionIn(seen.name) || versionIn(filename) }
   }
 }

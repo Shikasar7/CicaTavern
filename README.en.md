@@ -10,7 +10,7 @@ It works with the SillyTavern character cards, world books and presets you alrea
 
 **Website: <https://cicatavern.com/en/>**
 
-<p align="center"><b><a href="https://cicatavern.com/en/">Website</a></b> · <b><a href="https://github.com/Shikasar7/CicaTavern/releases/latest">Download</a></b> · <a href="docs/guide.en.md">User guide</a> · <a href="docs/help/README.md">Help (Chinese)</a> · <a href="CHANGELOG.md">Changelog (Chinese)</a></p>
+<p align="center"><b><a href="https://cicatavern.com/en/">Website</a></b> · <b><a href="https://github.com/Shikasar7/CicaTavern/releases/latest">Download</a></b> · <a href="docs/guide.en.md">User guide</a> · <a href="CHANGELOG.md">Changelog (Chinese)</a></p>
 
 | | |
 | --- | --- |
@@ -86,6 +86,11 @@ Illustrate a scene with one click. Draw sprites, expressions, outfits, scenes an
 - **Plots**: write an outline or have the guide write it; a map shows the act you are in and the branches you missed.
 - **Novels**: import a book and play it chapter by chapter as a visual novel, drawn as you read.
 - **Group chats**: several characters at one table, stickers included.
+- **Pictures in chat**: show a character a photo or a screenshot, up to 4 a message, with a model that can read images.
+- **Plugins**: buttons, panels, full pages and floating windows, even a new board for your shop. What one can do is listed before you install it.
+- **Extensions**: code that runs in the app's own page and can change the whole interface. It can read your chats and keys, so install only ones you trust. Not on iPhone and iPad.
+- **Dressing room**: see an outfit on a character before they wear it, and add outfits, expressions and poses of your own.
+- **Recycle bin and undo**: deleted cards, presets, world books, personas and styles stay for 30 days. Changes plugins and scripts make to cards, presets, world books and personas can be undone.
 - **Looks**: a dozen status bar themes; fights and dice in an ink-painting, retro console or bold look.
 - **Guided card creator**: not sure what you want? It asks, round by round, then writes the world book, greetings and status bar. The exported PNG works in SillyTavern too.
 
@@ -101,7 +106,7 @@ Cards, presets, styles, world books, regex sets, plugins and mods, installed in 
 
 <img src="docs/screenshots/phones.webp" alt="Text mode and the visual novel on a phone" width="380" align="right">
 
-- **Device sync**: pair computers, Macs and Android phones on one local network once, and cards, chats and settings stay the same on all of them. What changed on both sides asks you, and can be undone. It is encrypted and passes through no server.
+- **Device sync**: pair computers, Macs, Android phones, iPhones and iPads on one local network once, and cards, chats and settings stay the same on all of them. What changed on both sides asks you, and can be undone. It is encrypted and passes through no server.
 - **On the phone alone**: install the Android app, or the iPhone and iPad [beta](https://testflight.apple.com/join/wsT7kT4b).
 - **The phone as a screen**: with the computer on, scan a code and play in the phone's browser.
 - The interface is laid out for phone screens, in English, Simplified and Traditional Chinese.
@@ -121,14 +126,14 @@ Cards, presets, styles, world books, regex sets, plugins and mods, installed in 
 2. Top left, import a SillyTavern card, or open the Workshop and install one.
 3. Start a new chat.
 
-If Windows says "Windows protected your PC" the first time, click **More info → Run anyway**. Updates, proxies, pictures, read-aloud, privacy and more are in the **[user guide](docs/guide.en.md)**.
+If Windows says "Windows protected your PC" the first time, click **More info → Run anyway**. How to use each feature and what to do about errors is in the **[user guide](docs/guide.en.md)**: 26 chapters, by what you want to do. It is in the app too, under **Guide** at the bottom of the left panel.
 
 ### What it connects to
 
 | | |
 | --- | --- |
-| **Models** | DeepSeek, OpenRouter, Anthropic, OpenAI, Gemini, Vertex AI, a local Ollama, and anything OpenAI- or Anthropic-compatible |
-| **Pictures** | OpenAI-compatible services, Gemini, NovelAI, ComfyUI, SD WebUI |
+| **Models** | DeepSeek, OpenRouter, Anthropic, OpenAI, Gemini, Vertex AI, a local Ollama, and anything OpenAI- or Anthropic-compatible; on a computer you can also sign in with a ChatGPT plan |
+| **Pictures** | OpenAI-compatible services, Gemini, NovelAI, ComfyUI, SD WebUI; on Android also Metheus or Nightmare Mobile on the same phone |
 | **Voices** | Cloud voices, the browser's own, local speech models |
 
 ## Making content / letting an AI make it

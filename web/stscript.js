@@ -10,10 +10,11 @@
 // would not have either.
 // No imports: tested under node (test/stscript.test.mjs).
 
-/** A closure: commands run when called, in a scope of their own under the one it was written in. */
-class Closure {
-  constructor(commands) {
+/** A closure: commands run when called, in a scope of their own under the one it was written in. `source`: its text, for a command run elsewhere. */
+export class Closure {
+  constructor(commands, source = '') {
     this.commands = commands
+    this.source = source
   }
 }
 
@@ -34,17 +35,55 @@ class Break {
 
 // ─── Parsing ────────────────────────────────────────────────────────────
 
-/** Where a command line ends: `|` before the next command (`| /…`), or the end. A `|` in plain text stays in it. */
-const SEPARATOR = /^\|\s*(?=\/)/
+/** Where a command line ends: `|` before the next command (`| /…`; `||` hands it no result), or the end. A `|` in plain text stays in it. */
+const SEPARATOR = /^\|\|?\s*(?=\/)/
 
 /**
- * The commands in a script: [{ name, named: { key: text | Closure }, unnamed: text | Closure | null }].
+ * The commands in a script: [{ name, named: { key: text | Closure }, unnamed: text | Closure | null, given, raw, apart }].
+ * `named` has its keys in lower case, as the commands here read them; `given` is them as written, in order, each time one
+ * is ([[key, value], …]), and `raw` the unnamed text with its quotes: for a registered command (web/slash-commands.js).
+ * `apart`: after `||`, the result before it is not this one's argument.
  * Lenient where SillyTavern is strict: a `|` not followed by a command is part of the text (`/setinput A|B`),
  * and text before the first command is left out.
+ * @param argsOf - (command name) → the names of the arguments it says it takes: one not in plain letters (`名字=小雪`)
+ *   is an argument only of a command that says so.
  */
-export function parseScript(text) {
-  const parser = { src: String(text ?? ''), at: 0 }
+export function parseScript(text, argsOf = () => []) {
+  const parser = { src: String(text ?? ''), at: 0, end: 0, apart: false, argsOf }
   return parseCommands(parser, false)
+}
+
+/** From `{:` to its `:}`. */
+function readClosure(p) {
+  p.at += 2
+  const start = p.at
+  const commands = parseCommands(p, true)
+  p.apart = false
+  return new Closure(commands, p.src.slice(start, p.src.startsWith(':}', p.at - 2) ? p.at - 2 : p.at).trim())
+}
+
+/** The name of the argument at hand (`key=`), or ''; one in other letters where the command says it takes it. */
+function argName(p, command) {
+  const rest = p.src.slice(p.at)
+  const plain = /^([A-Za-z_][\w-]*)=/.exec(rest)
+  if (plain) return plain[1]
+  const other = /^([^\s=|"'{}[\]]+)=/.exec(rest)?.[1]
+  return other && p.argsOf(command.name).includes(other) ? other : ''
+}
+
+function readNamed(p, command, inClosure, { late = false } = {}) {
+  for (;;) {
+    skipSpace(p)
+    const name = argName(p, command)
+    if (!name) return
+    p.at += name.length + 1
+    const value = readValue(p, inClosure)
+    const key = name.toLowerCase()
+    // After a closure: only one not written before it.
+    if (late && command.named[key] !== undefined) continue
+    command.named[key] = value
+    command.given.push([name, value])
+  }
 }
 
 function parseCommands(p, inClosure) {
@@ -65,20 +104,14 @@ function parseCommands(p, inClosure) {
     }
     const name = /^[^\s|]+/.exec(p.src.slice(p.at))?.[0] ?? ''
     p.at += name.length
-    const command = { name: name.replace(/:}$/, '').toLowerCase(), named: {}, unnamed: null }
+    const command = { name: name.replace(/:}$/, '').toLowerCase(), named: {}, unnamed: null, given: [], raw: '', apart: p.apart }
+    p.apart = false
     if (name.endsWith(':}')) p.at -= 2
     // Named arguments, then the rest is the unnamed one.
-    for (;;) {
-      skipSpace(p)
-      const arg = /^([A-Za-z_][\w-]*)=/.exec(p.src.slice(p.at))
-      if (!arg) break
-      p.at += arg[0].length
-      command.named[arg[1].toLowerCase()] = readValue(p, inClosure)
-    }
-    skipSpace(p)
+    readNamed(p, command, inClosure)
+    const from = p.at
     if (p.src.startsWith('{:', p.at)) {
-      p.at += 2
-      command.unnamed = new Closure(parseCommands(p, true))
+      command.unnamed = readClosure(p)
       trailingNamed(p, command, inClosure)
     } else if (p.src[p.at] === '"') {
       const quoted = readQuoted(p)
@@ -88,26 +121,19 @@ function parseCommands(p, inClosure) {
       // Words, then perhaps a closure (`/times 3 {: … :}`, `/let name {: … :}`): the words are its lead.
       const text = readText(p, inClosure, true)
       if (p.src.startsWith('{:', p.at)) {
-        p.at += 2
         command.lead = text
-        command.unnamed = new Closure(parseCommands(p, true))
+        command.unnamed = readClosure(p)
         trailingNamed(p, command, inClosure)
       } else command.unnamed = text === '' ? null : text
     }
+    command.raw = p.src.slice(from, p.end).trim()
     commands.push(command)
   }
 }
 
 /** After a closure, named arguments cards often write there (`{: … :} else={: … :}`); the rest up to the separator is dropped. */
 function trailingNamed(p, command, inClosure) {
-  for (;;) {
-    skipSpace(p)
-    const arg = /^([A-Za-z_][\w-]*)=/.exec(p.src.slice(p.at))
-    if (!arg) break
-    p.at += arg[0].length
-    const value = readValue(p, inClosure)
-    command.named[arg[1].toLowerCase()] = command.named[arg[1].toLowerCase()] ?? (value)
-  }
+  readNamed(p, command, inClosure, { late: true })
   readText(p, inClosure)
 }
 
@@ -119,10 +145,7 @@ function skipSpace(p) {
 function readValue(p, inClosure) {
   const c = p.src[p.at]
   if (c === '"') return readQuoted(p)
-  if (p.src.startsWith('{:', p.at)) {
-    p.at += 2
-    return new Closure(parseCommands(p, true))
-  }
+  if (p.src.startsWith('{:', p.at)) return readClosure(p)
   if (c === '[' || c === '{') return readBalanced(p)
   const start = p.at
   while (p.at < p.src.length && !/\s/.test(p.src[p.at]) && !SEPARATOR.test(p.src.slice(p.at)) && !(inClosure && p.src.startsWith(':}', p.at))) p.at++
@@ -167,16 +190,21 @@ function readBalanced(p) {
 
 /**
  * The unnamed text, up to the separator (or the closure's end); `\|` is a `|`, a nested closure is kept whole,
- * or, with `toClosure`, ends the text (left at its `{:`).
+ * or, with `toClosure`, ends the text (left at its `{:`). `p.end`: where the text ended, before a separator.
  */
 function readText(p, inClosure, toClosure = false) {
   let out = ''
   let depth = 0
   while (p.at < p.src.length) {
     const rest = p.src.slice(p.at, p.at + 2)
+    p.end = p.at
     if (depth === 0 && SEPARATOR.test(p.src.slice(p.at, p.at + 64))) {
       p.at++
-      break
+      if (p.src[p.at] === '|') {
+        p.apart = true
+        p.at++
+      }
+      return out.trim()
     }
     if (depth === 0 && inClosure && rest === ':}') break
     if (depth === 0 && toClosure && rest === '{:') break
@@ -189,7 +217,35 @@ function readText(p, inClosure, toClosure = false) {
     else if (rest === ':}' && depth > 0) depth--
     out += p.src[p.at++]
   }
+  p.end = p.at
   return out.trim()
+}
+
+/**
+ * The unnamed text in words, as SillyTavern gives it to a command that asks for them (splitUnnamedArgument): one in quotes
+ * whole and without them, `\"` and `\|` the character; with `count`, that many and then all the rest as one more.
+ */
+export function splitWords(raw, count = 0) {
+  const words = []
+  const p = { src: String(raw ?? ''), at: 0, end: 0 }
+  for (;;) {
+    skipSpace(p)
+    if (p.at >= p.src.length) return words
+    if (count > 0 && words.length === count) {
+      const rest = p.src.slice(p.at).trim()
+      return [...words, rest.startsWith('"') && rest.indexOf('"', 1) === rest.length - 1 ? rest.slice(1, -1) : rest.replace(/\\([|\\"])/g, '$1')]
+    }
+    if (p.src[p.at] === '"') {
+      words.push(readQuoted(p))
+      continue
+    }
+    let word = ''
+    while (p.at < p.src.length && !/\s/.test(p.src[p.at])) {
+      if (p.src[p.at] === '\\' && /[|\\"]/.test(p.src[p.at + 1] ?? '')) p.at++
+      word += p.src[p.at++]
+    }
+    words.push(word)
+  }
 }
 
 // ─── Running ────────────────────────────────────────────────────────────
@@ -238,8 +294,8 @@ const RULES = {
 const truthy = value => !['', '0', 'false', 'off', 'null', 'undefined'].includes(asText(value).trim().toLowerCase())
 
 // Commands that only arrange SillyTavern's own window (background, theme, layout, its quick-reply bar…): nothing
-// to do here, and nothing wrong in asking.
-const COSMETIC = new Set([
+// to do here, and nothing wrong in asking. A card or a plugin may register one of these names for itself.
+export const COSMETIC = new Set([
   'bg', 'lockbg', 'unlockbg', 'autobg', 'theme', 'movingui', 'css-var', 'bubble', 'flat', 'single', 'panels',
   'resetpanels', 'vn', 'closechat', 'forcesave', 'beep', 'hideme', 'expression-set', 'expression-last',
   'tempchat', 'scroll', 'chat-render', 'chat-reload', 'instruct-on', 'instruct-off', 'tokenizer', 'stop-strings',
@@ -252,11 +308,15 @@ const COSMETIC = new Set([
  * - `macro(name)`: `{{user}}`, `{{char}}`, `{{lastMessage}}`… (undefined: the macro stays as written).
  * - `unknown(name)`: a command neither knows (skipped).
  * - `toast(text)`, `sleep(ms)`.
+ * - `registered(name)`: a command a card, a plugin or an extension registered (web/slash-commands.js), as { args, split,
+ *   count, quotes }, else null; `call(name, { given, unnamed })` runs it, its result the pipe. `given`: its named arguments
+ *   as written, [[key, text | Closure], …]; `unnamed`: text, a Closure, or a list of both (its words, with `split`).
+ * - `stopped()`: true ends the script before its next command (another chat was opened: nothing is written into that one).
  */
 export async function runScript(text, host, { pipe = '' } = {}) {
   const run = { host, steps: 0 }
   try {
-    const result = await runBlock(run, parseScript(text), { vars: new Map(), parent: null }, pipe)
+    const result = await runBlock(run, parseScript(text, name => host.registered?.(name)?.args ?? []), { vars: new Map(), parent: null }, pipe)
     return asText(result)
   } catch (signal) {
     if (signal instanceof Abort) return ''
@@ -272,7 +332,7 @@ async function runBlock(run, commands, scope, pipe) {
   let first = true
   for (const command of commands) {
     if (++run.steps > MAX_STEPS) throw new Error('STscript: too many steps')
-    pipe = await runCommand(run, command, scope, pipe, first)
+    pipe = await runCommand(run, command, scope, pipe, first || command.apart)
     first = false
   }
   return pipe
@@ -365,9 +425,35 @@ async function test(run, named, scope) {
   return (RULES[rule] ?? RULES.eq)(left, right)
 }
 
+/** A registered command: its arguments as its writer reads them, each macro filled once. */
+async function runRegistered(run, command, shape, scope, pipe, first) {
+  const { host } = run
+  const fill = value => (value instanceof Closure ? value : substitute(run, value, scope, pipe))
+  const given = []
+  for (const [key, value] of command.given) given.push([key, await fill(value)])
+  let unnamed
+  // None written: the previous command's result is it.
+  if (command.unnamed === null) {
+    const piped = first ? '' : asText(pipe)
+    unnamed = shape.split ? [piped] : piped
+  } else if (command.unnamed instanceof Closure) {
+    // The words before it, each its own where the command asks for words.
+    const lead = []
+    for (const word of shape.split ? splitWords(command.lead) : command.lead ? [command.lead] : []) lead.push(await fill(word))
+    unnamed = lead.length || shape.split ? [...lead, command.unnamed] : command.unnamed
+  } else if (shape.split) {
+    unnamed = []
+    for (const word of splitWords(command.raw, shape.count)) unnamed.push(await fill(word))
+  } else unnamed = await fill(shape.quotes ? command.raw : command.unnamed)
+  return asText(await host.call(command.name, { given, unnamed }))
+}
+
 async function runCommand(run, command, scope, pipe, first) {
   const { host } = run
   const { name } = command
+  if (host.stopped?.()) throw new Abort()
+  const shape = host.registered?.(name)
+  if (shape) return runRegistered(run, command, shape, scope, pipe, first)
   // Arguments: macros filled (closures run later, their own macros then).
   const named = {}
   for (const [key, value] of Object.entries(command.named)) named[key] = value instanceof Closure ? value : await substitute(run, value, scope, pipe)

@@ -1,3 +1,4 @@
+import { packGameplay } from './gameplay-pack.mjs'
 // 导出角色卡 → 带上图片和设置: a card with what the app keeps beside it, as one zip to move it to another device
 // or hand to someone else, and that zip read back onto a card.
 //   card.png | card.json   the card as SillyTavern reads it (the same file 导出角色卡 gives): unzipped, it imports there
@@ -12,6 +13,9 @@
 // 卡的画风 (plans/37): with 立绘, CG or 界面图 go the card's styles (`styles`, `styleVar`); a 立绘's, 表情's or outfit's
 // record has the same picture in another style under `styles: { id: { file, live? } }`, a CG group `styles: { id: [files] }`.
 // A record with no file of its own (a 画风包 mod) only adds its styles to the picture the card has.
+// 换装间 (plans/85): with 立绘 go the 表情 and 动作 of the player's own and each outfit's faces (`closet`, as closet.json
+// has them: web/shared/closet.js), their pictures under sprites/ with the rest. An app before 4.0.0 passes the key over:
+// it brings in everything else of the pack, and an outfit shows its one picture as it always did there.
 // 游戏规则设置 (the rule book) is a part too: ticked, it is in the card file as always and in the manifest, so an
 // import over a card that has rules of its own takes the pack's; not ticked, the card file goes without it.
 // Which of these go is the player's pick (PARTS). 正则集 attached to the card go as sets and are attached again;
@@ -27,7 +31,9 @@ import { imageKind } from './appearance.mjs'
 import { cleanCardMedia } from './media.mjs'
 import { cleanScripts, marked } from './regex.mjs'
 import { withoutMarks } from '../web/shared/regex.js'
-import { isRosterId } from './roster.mjs'
+import { freeOutfitName, isRosterId, withFormerNames } from './roster.mjs'
+import { rawCloset, readCloset, writeCloset } from './closet.mjs'
+import { MOODS_MAX, MOOD_ID, cleanMoods, closetPictures, isFaceKey, moodNamed, newMoodId } from '../web/shared/closet.js'
 import { MAX_SKILL_PICTURES } from '../web/shared/game/sheet.js'
 import { MAX_CG_VIDEO_BYTES, cgKind, groupStyles, readCgs } from './card-cgs.mjs'
 import { STYLE_ID, stylesOf } from '../web/shared/art-styles.js'
@@ -40,7 +46,7 @@ import { httpError, readJsonFile, writeJson } from './store.mjs'
 import { msg } from './i18n.mjs'
 import { crcOf, zipParts } from './update/zip.mjs'
 import { EXPRESSIONS } from '../web/shared/stage.js'
-import { cleanLive } from '../web/shared/sprite-live.js'
+import { liveEntries } from '../web/shared/sprite-live.js'
 import { zipData, zipEntries } from '../web/shared/zip.js'
 import { isDiskFile, zipProblem, zipSource } from './workshop/zip-source.mjs'
 
@@ -78,7 +84,7 @@ const sizeOf = file => stat(file).then(info => (info.isFile() ? info.size : 0), 
 function stylesBeside(manifest, parts) {
   const out = new Set()
   const faces = [manifest.expressions, manifest.outfits].flatMap(all => Object.values(record(all)).flatMap(own => Object.values(record(own))))
-  for (const picture of parts.has('sprites') ? [...Object.values(record(manifest.sprites)), ...faces] : []) {
+  for (const picture of parts.has('sprites') ? [...Object.values(record(manifest.sprites)), ...faces, ...closetPictures(record(manifest.closet))] : []) {
     for (const [id, styled] of Object.entries(stylesOf(picture))) if (styled.file !== picture.file) out.add(id)
   }
   for (const group of parts.has('cgs') && Array.isArray(manifest.cgs) ? manifest.cgs : []) {
@@ -90,6 +96,53 @@ function stylesBeside(manifest, parts) {
 /** A set's scripts whatever their ids: two sets with the same scripts are the same set. */
 // What the scripts do, not where they came from: the same set from an earlier version of the card is attached, not doubled.
 const scriptsKey = scripts => JSON.stringify(withoutMarks(cleanScripts(scripts)).map(({ id: _id, ...script }) => script))
+
+/**
+ * A pack's cast member put over the one the card has: its outfits first, then those only the card has (made in 换装间
+ * since, or left out by a newer version), as people and scenes the pack does not have stay. One of the player's own that
+ * only shares a name with one of the pack's stays as well, under the next free name: its id, and with it its pictures and
+ * the chats that wear it, is its own. The 新对话默认穿 the player picked stays too, unless the pack says one.
+ */
+function overMember(packed, before) {
+  const theirs = withFormerNames(packed.wardrobe ?? [], before?.wardrobe)
+  const mine = (before?.wardrobe ?? []).filter(item => !theirs.some(one => one.id === item.id))
+  const names = new Set([...theirs, ...mine].map(item => item.name))
+  const wardrobe = [...theirs, ...mine.map(item => {
+    if (!theirs.some(one => one.name === item.name)) return item
+    const name = freeOutfitName(item.name, names)
+    names.add(name)
+    return { ...item, name }
+  })]
+  const wearStart = packed.wearStart ?? before?.wearStart
+  return { ...packed, ...(wardrobe.length ? { wardrobe } : {}), ...(wearStart ? { wearStart } : {}) }
+}
+
+/**
+ * A pack's moods for one person put into the card's: one of a name the card has is that one (its id stays, so the
+ * pictures and the chats that name it still belong), another is added, under a new id when its own is taken.
+ * @returns {{ moods: object[], idOf: (packedId: string) => string }} idOf: '' for one there was no room for.
+ */
+function mergeMoods(mine, packed) {
+  const moods = [...mine]
+  const ids = new Map()
+  for (const mood of packed) {
+    const same = moodNamed(moods, mood.name)
+    if (same) {
+      moods[moods.indexOf(same)] = { ...mood, id: same.id, tags: mood.tags || same.tags }
+      ids.set(mood.id, same.id)
+      continue
+    }
+    if (moods.length >= MOODS_MAX) {
+      ids.set(mood.id, '')
+      continue
+    }
+    const id = moods.some(item => item.id === mood.id) ? newMoodId() : mood.id
+    moods.push({ ...mood, id })
+    ids.set(mood.id, id)
+  }
+  // One the pack only has a picture for (a 画风包 for a mood the card has) goes by the card's own id.
+  return { moods, idOf: id => ids.get(id) ?? (mine.some(item => item.id === id) ? id : '') }
+}
 
 /** The parts asked for that exist as parts, sprites with their roster. */
 export function cleanParts(include) {
@@ -107,6 +160,7 @@ export function cleanParts(include) {
  * @param images - createCardImages(): the card's 界面图.
  */
 export function createCardPacks(store, { rulebooks, simbooks = null, regex, look = null, cgs = null, images = null, artStyles = null }) {
+  const gameplayBooks = packGameplay(rulebooks, simbooks, record)
   const cardDir = cardId => path.dirname(store.avatarPath(cardId))
   const at = (cardId, ...parts) => path.join(cardDir(cardId), ...parts)
 
@@ -145,11 +199,12 @@ export function createCardPacks(store, { rulebooks, simbooks = null, regex, look
       spriteCount++
       const { live: _live, styles: _styles, ...rest } = value
       const live = {}
-      for (const [kind, name] of Object.entries(cleanLive(value.live) ?? {})) {
+      for (const [kind, name] of liveEntries(value.live)) {
         const extra = await picture(`sprites/${name}`, at(cardId, 'sprites', name))
         if (!extra) continue
         spriteFiles.push(extra)
         live[kind] = name
+        if (kind === 'mouth') live.mouthBox = value.live.mouthBox
       }
       return Object.keys(live).length ? { ...rest, live } : rest
     }
@@ -185,7 +240,28 @@ export function createCardPacks(store, { rulebooks, simbooks = null, regex, look
       }
       if (Object.keys(own).length) outfits[entry.id] = own
     }
-    if (spriteFiles.length) found.sprites = { count: spriteCount, files: spriteFiles, sprites, expressions, outfits }
+    // 换装间: the moods, drawn or not, and the pictures of theirs and of each outfit's faces.
+    const closet = await readCloset(store.dirs, cardId, media.roster)
+    const takeFaces = async faces => {
+      const own = {}
+      for (const [key, face] of Object.entries(faces ?? {})) {
+        const taken = await take(face)
+        if (taken) own[key] = taken
+      }
+      return Object.keys(own).length ? own : null
+    }
+    const own = {}
+    const dressed = {}
+    for (const { id } of media.roster) {
+      const faces = await takeFaces(closet.own[id])
+      if (faces) own[id] = faces
+      for (const [outfitId, worn] of Object.entries(closet.dressed[id] ?? {})) {
+        const kept = await takeFaces(worn)
+        if (kept) dressed[id] = { ...dressed[id], [outfitId]: kept }
+      }
+    }
+    const has = [closet.moods, dressed].some(table => Object.keys(table).length)
+    if (spriteFiles.length || has) found.sprites = { count: spriteCount, files: spriteFiles, sprites, expressions, outfits, ...(has ? { closet: { moods: closet.moods, own, dressed } } : {}) }
 
     const listed = (await readJsonFile(at(cardId, 'scenes.json'), null))?.scenes
     const scenes = []
@@ -261,12 +337,8 @@ export function createCardPacks(store, { rulebooks, simbooks = null, regex, look
     }
     if (imageFiles.length) found.images = { count: imageFiles.length, files: imageFiles, images: named }
 
-    // The book as it travels (no pictures); null for a card that never had one.
-    const rules = await rulebooks.portable(cardId).catch(() => null)
-    // 模拟经营 is rules too: ticked with them, or by itself on a card that has only that.
-    const sim = await simbooks?.portable(cardId).catch(() => null)
+    const { rules, sim } = await gameplayBooks.portable(cardId)
     if (rules || sim) found.rules = { count: 1, files: [], rules, sim }
-
     const book = rules ? await rulebooks.read(cardId).catch(() => null) : null
     const foes = {}
     const foeFiles = []
@@ -336,15 +408,14 @@ export function createCardPacks(store, { rulebooks, simbooks = null, regex, look
       card: cardFile.name,
       parts: picked,
       ...(cast ? { roster: cast, refs: found.roster.refs } : {}),
-      ...(has('sprites') ? { sprites: found.sprites.sprites, expressions: found.sprites.expressions, ...(Object.keys(found.sprites.outfits).length ? { outfits: found.sprites.outfits } : {}) } : {}),
+      ...(has('sprites') ? { sprites: found.sprites.sprites, expressions: found.sprites.expressions, ...(Object.keys(found.sprites.outfits).length ? { outfits: found.sprites.outfits } : {}), ...(found.sprites.closet ? { closet: found.sprites.closet } : {}) } : {}),
       ...(has('scenes') ? { scenes: found.scenes.scenes } : {}),
       ...(has('cgs') ? { cgs: found.cgs.groups } : {}),
       ...(has('stickers') ? { stickers: found.stickers.packs } : {}),
       ...(has('cover') ? { cover: true } : {}),
       ...(has('look') ? { look: found.look.pictures } : {}),
       ...(has('images') ? { images: found.images.images } : {}),
-      ...(has('rules') && found.rules.rules ? { rules: found.rules.rules } : {}),
-      ...(has('rules') && found.rules.sim ? { sim: found.rules.sim } : {}),
+      ...(has('rules') ? gameplayBooks.fields(found.rules) : {}),
       ...(has('foes') ? { foes: found.foes.foes } : {}),
       ...(has('skills') ? { skills: found.skills.skills } : {}),
       ...(has('regex') ? { regexSets: found.regex.sets } : {}),
@@ -459,7 +530,7 @@ export function createCardPacks(store, { rulebooks, simbooks = null, regex, look
       // Without the settings part, a pack's cast says nothing of LoRAs and voices, whatever its file holds.
       const packed = cleanCardMedia({ roster: manifest.roster }).roster.map(entry => (parts.has('settings') ? entry : { ...entry, ...Object.fromEntries(ENTRY_SETTINGS.map(key => [key, before.roster.find(old => old.id === entry.id)?.[key] ?? (key === 'loraStrength' ? 0.8 : '')])) }))
       const taken = new Set(packed.flatMap(entry => [entry.id, entry.name]))
-      roster = [...packed, ...before.roster.filter(entry => !taken.has(entry.id) && !taken.has(entry.name))]
+      roster = [...packed.map(entry => overMember(entry, before.roster.find(old => old.id === entry.id))), ...before.roster.filter(entry => !taken.has(entry.id) && !taken.has(entry.name))]
       arrived.roster = packed.length
     }
     if (arrived.roster || Object.keys(settings).length) {
@@ -482,12 +553,14 @@ export function createCardPacks(store, { rulebooks, simbooks = null, regex, look
       const sprites = { ...record(kept.sprites) }
       const expressions = { ...record(kept.expressions) }
       const outfits = { ...record(kept.outfits) }
+      const closetWas = record(await rawCloset(store.dirs, cardId))
+      const closet = { moods: { ...record(closetWas.moods) }, own: { ...record(closetWas.own) }, dressed: { ...record(closetWas.dressed) } }
       // How many records show each file (by its name in small letters: Windows and Mac tell no others apart). A pack
       // names its files as it likes: one of a name another record shows (a 画风包 with the card's own file names) is
       // saved under a new one, never over that record's picture.
       const uses = new Map()
       const hold = (names, by) => names.forEach(name => uses.set(name.toLowerCase(), (uses.get(name.toLowerCase()) ?? 0) + by))
-      hold(filesInUse({ sprites, expressions, outfits }), 1)
+      hold(filesInUse({ sprites, expressions, outfits, ...closet }), 1)
       const save = async (name, data) => {
         const free = uses.get(name.toLowerCase()) > 0 ? name.replace(/^(.{1,50}).*(\.\w+)$/, (_, stem, ext) => `${stem}-${randomBytes(4).toString('hex')}${ext}`) : name
         await put('sprites', free, data)
@@ -504,10 +577,11 @@ export function createCardPacks(store, { rulebooks, simbooks = null, regex, look
         arrived.sprites++
         // 立绘微动 (plans/31): the extra pictures that came, checked like the picture.
         const live = {}
-        for (const [kind, name] of Object.entries(cleanLive(value.live) ?? {})) {
+        for (const [kind, name] of liveEntries(value.live)) {
           const extra = await image(`sprites/${name}`, MAX_PICTURE)
           if (!extra) continue
           live[kind] = await save(name, extra)
+          if (kind === 'mouth') live.mouthBox = value.live.mouthBox
         }
         return { file: saved, updatedAt: clip(value.updatedAt, 40), backend: clip(value.backend, 40), source: clip(value.source, 20), ...(value.looks ? { looks: clip(value.looks, 2000) } : {}), ...(value.outfit ? { outfit: clip(value.outfit, 2000) } : {}), ...(Object.keys(live).length ? { live } : {}) }
       }
@@ -550,6 +624,29 @@ export function createCardPacks(store, { rulebooks, simbooks = null, regex, look
         if (Object.keys(own).length) outfits[entry.id] = own
       }
       if (arrived.sprites) await writeJson(at(cardId, 'sprites.json'), { sprites, expressions, ...(Object.keys(outfits).length ? { outfits } : {}) })
+
+      // 换装间 (plans/85): the pack's moods and faces put into the card's; a pack without any leaves it alone.
+      const packed = record(manifest.closet)
+      for (const entry of cleanCardMedia(card.media).roster) {
+        const { moods, idOf } = mergeMoods(cleanMoods(closet.moods[entry.id]), cleanMoods(record(packed.moods)[entry.id]))
+        const takeFaces = async (faces, before, keyOf) => {
+          const own = { ...record(before) }
+          for (const [name, face] of Object.entries(record(faces))) {
+            const key = keyOf(name)
+            const saved = key ? await take(face, own[key]) : null
+            if (saved) own[key] = saved
+          }
+          return Object.keys(own).length ? own : null
+        }
+        if (moods.length) closet.moods[entry.id] = moods
+        const own = await takeFaces(record(packed.own)[entry.id], closet.own[entry.id], idOf)
+        if (own) closet.own[entry.id] = own
+        for (const { id } of entry.wardrobe ?? []) {
+          const worn = await takeFaces(record(record(packed.dressed)[entry.id])[id], record(closet.dressed[entry.id])[id], key => (MOOD_ID.test(key) ? idOf(key) : isFaceKey(key) ? key : ''))
+          if (worn) closet.dressed[entry.id] = { ...record(closet.dressed[entry.id]), [id]: worn }
+        }
+      }
+      if (manifest.closet) await writeCloset(store.dirs, cardId, closet)
     }
 
     if (parts.has('scenes') && Array.isArray(manifest.scenes)) {
@@ -650,22 +747,7 @@ export function createCardPacks(store, { rulebooks, simbooks = null, regex, look
       arrived.images = await images.replace(cardId, entries)
     }
 
-    if (parts.has('rules') && manifest.rules && typeof manifest.rules === 'object' && !Array.isArray(manifest.rules)) {
-      // Over the rules the card has (a new card got them from its file already; one updated in place kept its own).
-      // A foe the card has a picture of keeps it.
-      await rulebooks.change(cardId, current => {
-        const { foes: packed, ...rest } = manifest.rules
-        const foes = Object.fromEntries(Object.entries(record(packed)).map(([name, foe]) => [name, { ...record(foe), ...(current.foes[name]?.file ? { file: current.foes[name].file } : {}) }]))
-        return { ...rest, foes: { ...current.foes, ...foes } }
-      })
-      arrived.rules = true
-    }
-
-    // The 模拟经营 likewise: a new version of a card brings its venue as its author has it now.
-    if (parts.has('rules') && simbooks && manifest.sim && typeof manifest.sim === 'object' && !Array.isArray(manifest.sim)) {
-      await simbooks.replace(cardId, manifest.sim)
-      arrived.rules = true
-    }
+    if (parts.has('rules') && await gameplayBooks.apply(cardId, manifest)) arrived.rules = true
 
     if (parts.has('foes')) {
       // Only the foes the card's rule book knows: the book came with the card file.

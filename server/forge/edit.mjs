@@ -263,6 +263,8 @@ function stateValue(body) {
 // ─── Reading the answer ───────────────────────────────────────────────────
 
 const TAGS = ['field', 'greeting', 'entry', 'new_entry', 'remove_entry', 'chat_state']
+/** Every block a card's answer may hold: its own, its regex's and the layout. */
+export const EDIT_TAGS = [...TAGS, 'regex', 'new_regex', 'remove_regex', 'status_bar']
 
 /**
  * An answer → { reply, changes }. A change is

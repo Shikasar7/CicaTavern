@@ -4,7 +4,8 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
-import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises'
+import { syncBuiltinESMExports } from 'node:module'
+import fs, { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { normalizeCard } from '../server/cards.mjs'
@@ -93,15 +94,33 @@ test('a venue’s ending whose turn could not be saved is not in the 图鉴; sen
   const here = await setup(t)
   const from = await lastDay(here)
   const before = await here.fresh()
+  // Observe successful atomic replacements, not just the contents (two writes
+  // of the same album leave identical JSON). Only count this temporary store.
+  const writes = []
+  const album = path.join(here.store.dirs.cards, here.card.id, 'sim-endings.json')
+  const story = path.join(here.store.dirs.chats, here.chat.id + '.json')
+  const rename = fs.rename
+  const spy = t.mock.method(fs, 'rename', async (src, dst) => {
+    const result = await rename(src, dst)
+    if (dst === album) writes.push('album')
+    if (dst === story) writes.push('chat')
+    return result
+  })
+  syncBuiltinESMExports()
+  t.after(() => { spy.mock.restore(); syncBuiltinESMExports() })
   here.disk.fails = newReply
   await assert.rejects(here.run({ parentId: from.id, ...CLOSE }), /ENOSPC/)
   assert.equal(here.disk.hits, 1)
+  assert.deepEqual(writes, [])
   assert.deepEqual(await here.fresh(), before)
   assert.deepEqual(await here.kept('sim-endings.json'), {})
   here.disk.fails = null
   const last = await here.run({ parentId: from.id, ...CLOSE })
   assert.deepEqual([last.sim.ending.id, last.sim.ending.bond.id, last.sim.ending.first], ['kept', 'pair', true])
   assert.deepEqual(Object.keys(await here.kept('sim-endings.json')).sort(), ['bond:苏绾', 'kept', 'pair'])
+  assert.deepEqual(writes, ['chat', 'album'])
+  await here.run({ userNodeId: last.parent })
+  assert.deepEqual(writes, ['chat', 'album', 'chat'])
 })
 
 test('another ending reached after the failure: the 图鉴 has that one alone', async t => {

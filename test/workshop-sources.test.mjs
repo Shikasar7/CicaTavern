@@ -2,7 +2,7 @@
 // backend for where the 成人源 is and the numbers. Keys are made here for each run; nothing leaves the machine.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import http from 'node:http'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
@@ -69,16 +69,17 @@ async function tavern(t, workshop) {
 }
 
 /** The official source, the 成人源 (its address only from the backend) and a backend that says where and counts. */
-async function world(t, { adultOpen = true } = {}) {
+async function world(t, { adultOpen = true, addressReply, tune } = {}) {
   const normal = await host(t, buildSource({ items: [CARD('someone.yanhuiguan', '雁回关', '15')], privateKeyPem: OFFICIAL_KEYS.privateKeyPem }))
   const adultHost = await host(t, buildSource({ items: [CARD('someone.night', '夜宴', '18')], privateKeyPem: ADULT_KEYS.privateKeyPem, ratings: ['18'], id: 'adult', name: '成人源' }))
   const backend = await host(t, null, {
-    'GET /v1/adult-source': () => (adultOpen ? { addresses: [{ name: 'adult', base: adultHost.base }] } : null),
+    'GET /v1/adult-source': () => addressReply ? addressReply(adultHost) : (adultOpen ? { addresses: [{ name: 'adult', base: adultHost.base }] } : null),
     'POST /v1/installs': () => ({ ok: true }),
     'GET /v1/stats': url => ({ at: '2026-12-04', items: url.searchParams.get('source') === 'adult' ? { 'someone.night': { installs: 3, likes: 1 } } : { 'someone.yanhuiguan': { installs: 41, likes: 7 } } }),
   })
   const app = await tavern(t, {
     sources: [{ ...OFFICIAL, keys: [OFFICIAL_KEYS.publicKey], addresses: [{ name: 'a', base: normal.base }] }],
+    ...(tune ? { tune } : {}),
     adult: { ...OFFICIAL_ADULT, keys: [ADULT_KEYS.publicKey] },
     backend: [`${backend.base}/v1`],
   })
@@ -649,4 +650,170 @@ test("the reviewer's 9 on 51e5c05: a card the workshop put in is marked as its o
   const installed = (await call('/api/workshop/installed')).body.items.find(item => item.id === 'someone.yanhuiguan')
   assert.equal((await app.store.getCard(installed.localId)).workshopPending, undefined)
   assert.equal((await call('/api/cards')).body.find(card => card.id === installed.localId).workshopHeld, undefined)
+})
+
+// All listings and files below are generated from the blank, local card fixture above.
+async function missingSource(t, options = {}) {
+  let reply = host => ({ addresses: [{ base: host.base }] })
+  const lab = await world(t, { addressReply: host => reply(host), ...options })
+  const { call, dataRoot, backend } = lab
+  const prefs = path.join(dataRoot, 'workshop', 'sources.json')
+  const read = async () => JSON.parse(await readFile(prefs, 'utf8'))
+  await call('/api/workshop/settings', { method: 'PUT', body: { adult: true, adultConfirmed: true } })
+  await lab.refresh()
+  const empty = async () => writeFile(prefs, JSON.stringify({ ...await read(), adultAddresses: [] }))
+  await empty()
+  backend.hits.length = 0
+  return { ...lab, read, empty, setReply: fn => { reply = fn },
+    count: () => backend.hits.filter(hit => hit.path === '/v1/adult-source').length,
+    action: op => call('/api/workshop/items/someone.night/' + op, { method: 'POST', body: {} }) }
+}
+
+test('empty adult addresses: browse offline, repair on install and update only on a cache miss', async t => {
+  const lab = await missingSource(t)
+  await lab.call('/api/workshop/items/someone.night')
+  assert.equal(lab.count(), 0)
+  const installed = await lab.action('install')
+  assert.equal(installed.status, 200, installed.body.error)
+  assert.equal(lab.count(), 1)
+  assert.equal((await lab.read()).adultAddresses[0].base, lab.adultHost.base)
+  const newer = CARD('someone.night', '合成样本', '18')
+  Object.assign(newer.meta, { version: '1.1.0', fileName: 'someone.night-1.1.0.png' })
+  lab.adultHost.files = buildSource({ items: [newer], serial: 2, privateKeyPem: ADULT_KEYS.privateKeyPem, ratings: ['18'], id: 'adult', name: '成人源' })
+  await lab.refresh()
+  await lab.empty()
+  const updated = await lab.action('update')
+  assert.equal(updated.status, 200, updated.body.error)
+  assert.equal(lab.count(), 2)
+})
+
+test('manual repair keeps preferences and validated listing on failure; never reopens a disabled source', async t => {
+  const lab = await missingSource(t)
+  lab.setReply(() => ({ addresses: [null, { base: 'bad' }] }))
+  assert.match((await lab.refresh()).error, /没取到成人源地址/)
+  assert.equal(lab.count(), 1)
+  assert.equal((await lab.read()).adult, true)
+  assert.match((await lab.action('install')).body.error, /没取到成人源地址/)
+  assert.equal(lab.count(), 2)
+  lab.setReply(host => ({ addresses: [{ base: host.base }, { base: host.base }] }))
+  await lab.refresh()
+  assert.equal((await lab.read()).adultAddresses.length, 1)
+  await lab.refresh()
+  assert.equal(lab.count(), 3)
+  await lab.call('/api/workshop/settings', { method: 'PUT', body: { adult: false } })
+  await lab.refresh()
+  assert.equal(lab.count(), 3)
+  assert.equal((await lab.read()).adult, false)
+})
+
+for (const [problem, expected] of [['missing', /该版本文件不存在/], ['wrong', /文件校验没通过/], ['offline', /连不上下载服务器/]]) {
+  test('adult file error without address retry: ' + problem, async t => {
+    const lab = await missingSource(t)
+    const host = await hostForFile()
+    async function hostForFile() {
+      const server = http.createServer((req, res) => {
+        if (problem === 'offline') return req.socket.destroy()
+        res.writeHead(problem === 'missing' ? 404 : 200)
+        res.end('fixture')
+      })
+      await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+      t.after(() => server.close())
+      return 'http://127.0.0.1:' + server.address().port
+    }
+    lab.setReply(source => ({ addresses: [{ base: source.base, files: host }] }))
+    const failed = await lab.action('install')
+    assert.equal(failed.status, 502)
+    assert.match(failed.body.error, expected)
+    assert.equal(lab.count(), 1)
+    assert.equal((await lab.read()).adultAddresses[0].files, host)
+  })
+}
+
+/** A port nothing listens on any more. */
+async function gone() {
+  const server = http.createServer()
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+  const base = 'http://127.0.0.1:' + server.address().port
+  await new Promise(resolve => server.close(resolve))
+  return base
+}
+
+test('the 成人源 moved: a download nobody answers asks once where it is and takes it from there; a refresh finds its listing', async t => {
+  const lab = await missingSource(t)
+  const away = async files => writeFile(path.join(lab.dataRoot, 'workshop', 'sources.json'), JSON.stringify({ ...await lab.read(), adultAddresses: [files ? { base: lab.adultHost.base, files: await gone() } : { base: await gone() }] }))
+  await away(true)
+  const installed = await lab.action('install')
+  assert.equal(installed.status, 200, installed.body.error)
+  assert.equal(lab.count(), 1)
+  assert.deepEqual((await lab.read()).adultAddresses.map(one => one.base), [lab.adultHost.base])
+  // Where it was: asked, and the file not fetched again.
+  const old = await gone()
+  await writeFile(path.join(lab.dataRoot, 'workshop', 'sources.json'), JSON.stringify({ ...await lab.read(), adultAddresses: [{ base: old }] }))
+  lab.setReply(() => ({ addresses: [{ base: old }] }))
+  assert.match((await lab.refresh()).error ?? '', /^$|连不上/)
+  assert.equal(lab.count(), 2)
+  assert.equal((await lab.read()).adultAddresses[0].base, old)
+  lab.setReply(host => ({ addresses: [{ base: host.base }] }))
+  await lab.refresh()
+  assert.equal(lab.count(), 3)
+  assert.equal((await lab.read()).adultAddresses[0].base, lab.adultHost.base)
+  const source = (await lab.call('/api/workshop/catalog')).body.sources.find(one => one.id === 'adult')
+  assert.ok(!source.error, source.error)
+})
+
+test('the parameters of a 小修复: retryChangedAddress off asks nothing; asks at one time are one; after a failed ask the same 全部更新 waits out the cooldown, the player\'s next try does not', async t => {
+  const set = { 'workshop.addressRefreshCooldownSec': 60, 'workshop.retryChangedAddress': false }
+  const lab = await missingSource(t, { tune: () => set })
+  const put = async list => writeFile(path.join(lab.dataRoot, 'workshop', 'sources.json'), JSON.stringify({ ...await lab.read(), adultAddresses: list }))
+  await put([{ base: lab.adultHost.base, files: await gone() }])
+  assert.match((await lab.action('install')).body.error, /连不上下载服务器/)
+  assert.equal(lab.count(), 0)
+  await lab.empty()
+  lab.setReply(async host => {
+    await new Promise(done => setTimeout(done, 100))
+    return { addresses: [{ base: host.base }] }
+  })
+  await Promise.all([lab.refresh(), lab.refresh(), lab.action('install')])
+  assert.equal(lab.count(), 1)
+  const both = version => ['someone.night', 'someone.dusk'].map(id => {
+    const item = CARD(id, id + version, '18')
+    Object.assign(item.meta, { version, fileName: `${id}-${version}.png` })
+    return item
+  })
+  const serve = (version, serial) => { lab.adultHost.files = buildSource({ items: both(version), serial, privateKeyPem: ADULT_KEYS.privateKeyPem, ratings: ['18'], id: 'adult', name: '成人源' }) }
+  serve('1.1.0', 2)
+  await lab.refresh()
+  assert.equal((await lab.action('update')).status, 200)
+  assert.equal((await lab.call('/api/workshop/items/someone.dusk/install', { method: 'POST', body: {} })).status, 200)
+  serve('1.2.0', 3)
+  await lab.refresh()
+  await lab.empty()
+  lab.backend.hits.length = 0
+  lab.setReply(() => null)
+  const all = () => lab.call('/api/workshop/update-all', { method: 'POST', body: {} })
+  assert.equal((await all()).body.updated?.length, 0)
+  assert.equal(lab.count(), 1, 'the second of the two did not ask again')
+  await all()
+  assert.equal(lab.count(), 2, 'pressed again, it did')
+})
+
+test('a late address cannot reopen a source disabled during repair', async t => {
+  const lab = await missingSource(t)
+  let notify, release
+  const started = new Promise(resolve => { notify = resolve })
+  const gate = new Promise(resolve => { release = resolve })
+  lab.setReply(async host => {
+    notify()
+    await gate
+    return { addresses: [{ base: host.base }] }
+  })
+  const pending = lab.refresh()
+  await started
+  await lab.call('/api/workshop/settings', { method: 'PUT', body: { adult: false } })
+  release()
+  await pending
+  const prefs = await lab.read()
+  assert.equal(prefs.adult, false)
+  assert.deepEqual(prefs.adultAddresses, [])
+  assert.equal(lab.count(), 1)
 })

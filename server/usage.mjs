@@ -50,11 +50,11 @@ export function createLedger(store) {
   const file = path.join(store.dirs.root, 'usage.jsonl')
   // The ledger file is created once, from existing chats; concurrent callers share that.
   let ready = null
-  // The replies that creating it found (node ids): the first reply of a new install is saved before it is recorded,
+  // Replies found during creation, by chat and node: the first reply is saved before it is recorded,
   // so the backfill has it already, and recordTurn leaves it there (it was counted twice).
   let backfilled = null
   // A backfill that failed (one unreadable chat) is tried again next time, not kept as the answer for good.
-  const ensure = () => (ready ??= access(file).catch(() => backfill()).catch(error => {
+  const ensure = committed => (ready ??= access(file).catch(() => backfill(committed)).catch(error => {
     ready = null
     throw error
   }))
@@ -72,19 +72,23 @@ export function createLedger(store) {
   }
 
   /** First run: rebuild turn records from the chats already on disk. */
-  async function backfill() {
-    const lines = []
-    const found = new Set()
-    for (const chat of await store.listChats()) {
+  async function backfill(committed) {
+    const found = new Map()
+    const project = chat => {
+      const turns = []
+      const ids = new Set()
       for (const node of Object.values(chat.nodes)) {
         if (node.role !== 'assistant' || !node.usage) continue
-        lines.push(turnRecord(chat, node))
-        found.add(node.id)
+        turns.push(turnRecord(chat, node))
+        if (node.id) ids.add(node.id)
       }
+      if (ids.size) found.set(chat.id, ids)
+      return turns
     }
-    backfilled = found
+    const lines = (await store.listChats(null, { project, committed })).flat()
     lines.sort((a, b) => a.at - b.at)
     await appendFile(file, lines.map(l => `${JSON.stringify(l)}\n`).join(''), 'utf8')
+    backfilled = found
   }
 
   function turnRecord(chat, node) {
@@ -109,9 +113,10 @@ export function createLedger(store) {
 
   return {
     file,
-    async recordTurn(chat, node) {
-      await ensure()
-      if (backfilled?.delete(node.id)) return
+    async recordTurn(chat, node, { committed = false } = {}) {
+      // Side calls, helper models and drafts do not own a saved snapshot.
+      await ensure(committed ? chat : null)
+      if (node.id && backfilled?.get(chat.id)?.delete(node.id)) return
       await appendFile(file, `${JSON.stringify(turnRecord(chat, node))}\n`, 'utf8')
     },
     async recordRate(info) {

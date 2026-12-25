@@ -66,17 +66,17 @@ test('memory: two offline additions to one reply survive real sync, then another
 
 test('memory: a full book rejects the next item, and concurrent writes cannot replace the book', async t => {
   const a = await instance(t)
-  await seed(a, 299)
+  await seed(a, 999)
   const before = await read(a)
   assert.equal((await add(a, 'last', before)).status, 200)
   assert.equal((await add(a, 'stale', before)).status, 409)
   const over = await add(a, 'over')
   assert.equal(over.status, 409)
   assert.match(over.body.error, /已满/)
-  assert.equal((await read(a)).entries.length, 300)
+  assert.equal((await read(a)).entries.length, 1000)
   assert.equal((await titles(a)).at(-1), 'last')
   const stored = (await a.read('chats/h.json')).nodes.n1.memory
-  assert.equal(stored.entries.length, 300)
+  assert.equal(stored.entries.length, 1000)
   assert.equal(stored.entries.at(-1).title, 'last')
 })
 
@@ -120,8 +120,8 @@ test('memory: cancelling a 3.2.0 archive keeps its later in-place edits and leav
   }
 })
 
-test('memory: 299 common notes plus two independent additions cannot make an unimportable archive', async t => {
-  const { a, b, post, sync } = await pair(t, 299)
+test('memory: 999 common notes plus two independent additions cannot make an unimportable archive', async t => {
+  const { a, b, post, sync } = await pair(t, 999)
   assert.equal((await add(a, 'pc')).status, 200)
   assert.equal((await add(b, 'phone')).status, 200)
   const done = await sync()

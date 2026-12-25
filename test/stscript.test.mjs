@@ -1,7 +1,7 @@
 // STscript (web/stscript.js): what card interfaces send through triggerSlash.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { parseScript, runScript } from '../web/stscript.js'
+import { Closure, parseScript, runScript, splitWords } from '../web/stscript.js'
 
 /** A host that keeps chat and global variables, and notes what it was asked for. */
 function host(known = {}) {
@@ -104,6 +104,80 @@ test('stscript: what the host knows goes to it; SillyTavern-only window commands
   assert.equal(out, 'done')
   assert.deepEqual(h.calls.map(c => [c[0], c[1]]), [['sys', '开局'], ['cut', '0'], ['trigger', '']])
   assert.deepEqual(h.skipped, ['qr-set'], '/bg is a window command, /qr-set unknown: neither stops the script')
+})
+
+/** The host with commands registered (web/slash-commands.js): name → { shape?, run(asked) }. */
+function withRegistered(own, known) {
+  const h = host(known)
+  h.asked = []
+  h.registered = name => (own[name] ? { args: [], split: false, count: 0, quotes: false, ...own[name].shape } : null)
+  h.call = async (name, asked) => {
+    h.asked.push([name, asked.given, asked.unnamed])
+    return own[name].run?.(asked)
+  }
+  return h
+}
+
+test('stscript: a registered command gets its arguments as written, once each, and its answer is the pipe', async () => {
+  const h = withRegistered({ own: { run: ({ given, unnamed }) => `${given.length}:${unnamed}` }, count: { run: () => 7 }, none: {} })
+  assert.equal(await runScript('/pass 前 | /own maxCount=3 maxCount=4 Name="小 雪" 你好 {{pipe}} | /echo {{pipe}}', h), '3:你好 前')
+  assert.deepEqual(h.asked, [['own', [['maxCount', '3'], ['maxCount', '4'], ['Name', '小 雪']], '你好 前']])
+  assert.deepEqual(h.toasts, ['3:你好 前'])
+  assert.equal(await runScript('/count | /add {{pipe}} 1', h), '8', 'a number is the pipe too')
+  assert.equal(await runScript('/pass 前 | /none | /own', h), '0:', 'nothing answered is an empty pipe')
+  // Its own unnamed argument, or the pipe where it has none; each macro is filled once.
+  h.vars.set('n', 1)
+  h.asked.length = 0
+  await runScript('/own {{incvar::n}} "{{getvar::n}}"', h)
+  assert.deepEqual([h.asked[0][2], h.vars.get('n')], ['2 "2"', 2])
+})
+
+test('stscript: a registered command gets a closure as its text, an argument in Chinese where it says so, and words where it wants them', async () => {
+  const h = withRegistered({ own: { shape: { args: ['名字'] } }, words: { shape: { split: true } }, two: { shape: { split: true, count: 2 } }, raw: { shape: { quotes: true } } })
+  await runScript('/own 名字=小雪 数量=3 then={: /echo {{pipe}} | /pass 1 :} {: /send 好 | /trigger :}', h)
+  const [, given, unnamed] = h.asked[0]
+  assert.deepEqual(given, [['名字', '小雪']], 'one it does not say it takes stays in the words, and those after it')
+  assert.ok(Array.isArray(unnamed) && unnamed[0].startsWith('数量=3 then=') && unnamed[1] instanceof Closure)
+  await runScript('/own then={: /echo {{pipe}} | /pass 1 :} {: /send 好 | /trigger :}', h)
+  assert.equal(h.asked[1][1][0][1].source, '/echo {{pipe}} | /pass 1')
+  assert.equal(h.asked[1][2].source, '/send 好 | /trigger')
+  await runScript('/words 甲 "乙 丙" 丁\\"戊 | /two 甲 乙  丙 丁 | /raw "甲 乙" 丙', h)
+  assert.deepEqual(h.asked.slice(2).map(one => one[2]), [['甲', '乙 丙', '丁"戊'], ['甲', '乙', '丙 丁'], '"甲 乙" 丙'])
+  await runScript('/words 甲 "乙 丙" {: /pass 1 :}', h)
+  assert.deepEqual(h.asked[5][2].map(one => one.source ?? one), ['甲', '乙 丙', '/pass 1'], 'the words before a closure too')
+  assert.deepEqual(parseScript('/echo 名字=小雪')[0].unnamed, '名字=小雪')
+  assert.deepEqual([splitWords(''), splitWords('  a  b '), splitWords('"未完')], [[], ['a', 'b'], ['未完']])
+  // As SillyTavern counts: that many words, then the rest; with nothing written, one empty text.
+  assert.deepEqual([splitWords('x this is a value', 1), splitWords('x "a value"', 1), splitWords('x', 1)], [['x', 'this is a value'], ['x', 'a value'], ['x']])
+  h.asked.length = 0
+  await runScript('/words | /pass 前 | /two', h)
+  assert.deepEqual(h.asked.map(one => one[2]), [[''], ['前']])
+})
+
+test('stscript: after || a command is not given the result before it', async () => {
+  const h = withRegistered({ own: { run: ({ unnamed }) => `<${unnamed}>` } })
+  assert.equal(await runScript('/own 京城 || /own', h), '<>')
+  assert.equal(await runScript('/own 京城||/own {{pipe}} | /own', h), '<<<京城>>>', '{{pipe}} still has it, and the next | hands on again')
+  await runScript('/setvar key=a 1 || /pass', h)
+  assert.equal(h.vars.get('a'), 1)
+  assert.equal(await runScript('/own then={: /own 甲 || /# 注释 :} 乙 | /own', h), '<<乙>>')
+  assert.equal(await runScript('/own 甲 || /# 注释 | /own', h), '<>', 'a comment between them is no command')
+  assert.equal(await runScript('/pass A||B', h), 'A||B', 'not before a command, it is text')
+})
+
+test('stscript: a registered name goes before a window command that does nothing, inside a closure too', async () => {
+  const h = withRegistered({ theme: { run: ({ unnamed }) => `换成${unnamed}` } })
+  assert.equal(await runScript('/theme 深色', h), '换成深色')
+  assert.equal(await runScript('/times 2 {: /theme {{timesIndex}} :}', h), '换成1')
+  assert.equal(await runScript('/bg 雨夜', h), '')
+})
+
+test('stscript: another chat opened ends the script before its next command', async () => {
+  let open = true
+  const h = host({ gen: () => { open = false; return '写好了' }, sendas: () => '' })
+  h.stopped = () => !open
+  assert.equal(await runScript('/gen 写一段 | /setvar key=out | /sendas name=甲 {{pipe}}', h), '')
+  assert.deepEqual([h.calls.map(call => call[0]), h.vars.size], [['gen'], 0])
 })
 
 test('stscript: math, random, text', async () => {

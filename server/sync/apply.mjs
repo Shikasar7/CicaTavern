@@ -667,11 +667,19 @@ export function createApplier(store, items, { root: syncRoot, isBusy = () => fal
     return into
   }
 
-  /** The 同步回收站: what syncs deleted here and is still kept: [{ batch, at, peer, key, kind, label }]. */
+  /**
+   * The 同步回收站: what syncs deleted here and is still kept: [{ batch, at, peer, key, kind, label }]. Not what is here
+   * again (the partner took its deletion back): put back from here, the old copy would lie over what it is now.
+   */
   async function trash() {
     const out = []
+    const gone = new Map()
+    const isGone = async key => {
+      if (!gone.has(key)) gone.set(key, !(await items.describe(key, ALL).catch(() => null)))
+      return gone.get(key)
+    }
     for (const batch of await batches()) {
-      for (const entry of batch.items) if (entry.deleted && entry.existed && !(batch.restored ?? []).includes(entry.key)) out.push({ batch: batch.id, at: batch.at, peer: batch.peer, key: entry.key, kind: entry.kind, label: entry.label })
+      for (const entry of batch.items) if (entry.deleted && entry.existed && !(batch.restored ?? []).includes(entry.key) && await isGone(entry.key)) out.push({ batch: batch.id, at: batch.at, peer: batch.peer, key: entry.key, kind: entry.kind, label: entry.label })
     }
     return out
   }

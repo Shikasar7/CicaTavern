@@ -79,8 +79,8 @@ test('the dot for updates leads to 已安装 on 有更新; rows folded; versions
 
   // Folded, one line each saying the versions in the accent.
   // While the list is drawn anew there is none of them for a moment, and every one of none is folded.
-  await page.until("(bodies => bodies.length > 0 && bodies.every(body => body.getBoundingClientRect().height < 0.5))([...document.querySelectorAll('.workshop-dialog .ws-installed > li > .ws-fold .ws-fold-body')])")
-  const rows = JSON.parse(await page.evaluate(ROWS))
+  // Read in the same go as they are there.
+  const rows = JSON.parse(await page.once("(bodies => bodies.length > 0 && bodies.every(body => body.getBoundingClientRect().height < 0.5))([...document.querySelectorAll('.workshop-dialog .ws-installed > li > .ws-fold .ws-fold-body')])", ROWS))
   assert.deepEqual(rows.map(row => [row.name, row.open, row.expanded, row.line, row.tone, row.height]), [
     ['雁回关', false, 'false', '有更新 1.0.0 → 1.1.0', 'accent', 0],
     ['北境设定集', false, 'false', '有更新 1.0.0 → 1.1.0', 'accent', 0],
@@ -131,4 +131,26 @@ test('the dot for updates leads to 已安装 on 有更新; rows folded; versions
   await page.click('.workshop-dialog [data-tab="installed"]')
   // The list as it was is there until it is drawn anew.
   assert.equal(await page.until("document.querySelectorAll('.workshop-dialog .ws-installed > li > .ws-fold').length === 4 && !document.querySelector('.workshop-dialog .ws-just')"), true)
+})
+
+// The user, 2026-12-23: with many cards the workshop's buttons felt stuck. A tab opens with what is known; the answer
+// behind it is drawn when it says something new.
+test('a tab opens at once, before 已安装 is read again (in a browser)', { skip: !browserPath() && 'no Chrome or Edge here' }, async t => {
+  const { root, call } = await world(t)
+  const page = await openPage(`${root}/?mute`, { width: 390, height: 844 })
+  t.after(() => page.close())
+  await page.until("document.getElementById('workshop-open').classList.contains('has-dot')")
+  await page.click('#workshop-open')
+  await page.until("document.querySelector('.workshop-dialog .ws-installed') && !document.querySelector('.workshop-dialog .ws-refresh').disabled")
+  await page.click('.workshop-dialog [data-tab="browse"]')
+  await page.until("document.querySelector('.workshop-dialog .ws-grid')")
+  await page.evaluate("(() => { const real = window.fetch; window.fetch = (url, ...rest) => String(url).endsWith('/api/workshop/installed') ? new Promise(done => { window.letGo = () => done(real(url, ...rest)) }) : real(url, ...rest) })()")
+  await page.click('.workshop-dialog [data-tab="installed"]')
+  const held = "(() => { const tab = document.querySelector('.workshop-dialog .ws-tabs .active')?.dataset.tab; const rows = document.querySelectorAll('.workshop-dialog .ws-installed > li').length; return tab === 'installed' && rows && window.letGo ? rows : null })()"
+  // 有更新, where the button's dot led: two of them.
+  assert.equal(await page.until(held), 2)
+  // Deleted elsewhere meanwhile: gone once the answer is in.
+  await call('/api/workshop/installed/someone.yanhuiguan', 'DELETE')
+  await page.evaluate('window.letGo()')
+  assert.equal(await page.until("document.querySelectorAll('.workshop-dialog .ws-installed > li').length === 1"), true)
 })

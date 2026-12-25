@@ -5,8 +5,8 @@ import assert from 'node:assert/strict'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
-import { cleanRoster, flattenFrame, frameFormat, parseFrame, parseWardrobeDraft, rosterBrief, withSomeone } from '../server/roster.mjs'
-import { WEAR_BLOCK, changeWear, dress, hasWardrobe, keepClothes, outfitsOf, pathToNode, takeClothes, wearBlock, wearOn, wearView } from '../server/wear.mjs'
+import { WARDROBE_MAX, cleanRoster, flattenFrame, frameFormat, parseFrame, parseWardrobeDraft, rosterBrief, withSomeone } from '../server/roster.mjs'
+import { WEAR_BLOCK, changeWear, dress, hasWardrobe, keepClothes, outfitsOf, pathToNode, startWear, takeClothes, wearBlock, wearOn, wearView } from '../server/wear.mjs'
 import { hasMarks, markSpeakers, outfitSaid, wearValue, splitLines, takeMarks, wearMarks, withoutMarks, wornOn } from '../web/shared/vn.js'
 import { buildTurnPrompt } from '../server/prompt.mjs'
 import { cardSummary, normalizeCard } from '../server/cards.mjs'
@@ -35,8 +35,8 @@ const pathOf = chat => pathToNode(chat, Object.keys(chat.nodes).at(-1))
 const worn = (chat, options) => Object.fromEntries([...wearOn(chat, pathOf(chat), ROSTER, options)].map(([id, outfit]) => [id, outfit.name]))
 
 test('an entry keeps its other outfits, each with a name of its own; old ones have none', () => {
-  const [entry] = cleanRoster([{ name: '沈岚', outfit: 'grey cardigan', wardrobe: [{ name: '睡衣', tags: 'blue pajamas' }, { name: '睡衣' }, { name: '平时' }, { name: '' }, null, { name: '礼【服】|', when: '宴会（晚上）' }, ...Array.from({ length: 12 }, (_, i) => ({ name: `第${i}套` }))] }])
-  assert.equal(entry.wardrobe.length, 7)
+  const [entry] = cleanRoster([{ name: '沈岚', outfit: 'grey cardigan', wardrobe: [{ name: '睡衣', tags: 'blue pajamas' }, { name: '睡衣' }, { name: '平时' }, { name: '' }, null, { name: '礼【服】|', when: '宴会（晚上）' }, ...Array.from({ length: WARDROBE_MAX }, (_, i) => ({ name: `第${i}套` }))] }])
+  assert.equal(entry.wardrobe.length, WARDROBE_MAX)
   assert.deepEqual(entry.wardrobe.slice(0, 2).map(item => [item.name, item.tags, item.when]), [['睡衣', 'blue pajamas', ''], ['礼服', '', '宴会 晚上']])
   assert.ok(entry.wardrobe.every(item => /^[a-z0-9]{6,16}$/.test(item.id)))
   assert.deepEqual(cleanRoster([entry])[0].wardrobe, entry.wardrobe, 'kept as it is, ids and all')
@@ -144,6 +144,28 @@ test('换衣服: the choices, and the player\'s change on the newest message', (
   assert.equal(worn(chat).aaaaaa, '平时')
 })
 
+test('换装间: the whole cast, those with only the usual outfit too', () => {
+  const chat = chatOf('走', '【换装|沈岚|泳装】')
+  const view = wearView(chat, pathOf(chat), ROSTER, { all: true })
+  assert.deepEqual(view.map(person => [person.name, person.now, person.outfits.map(item => item.name)]), [
+    ['沈岚', { id: '', name: '泳装' }, ['平时', '睡衣', '礼服', '泳装']],
+    ['老周', { id: 'usual', name: '平时' }, ['平时']],
+    ['阿青', { id: 'usual', name: '平时' }, ['平时', '西装']],
+  ])
+  assert.deepEqual(view[1].outfits, [{ id: 'usual', name: '平时', tags: 'work clothes', when: '' }])
+  assert.deepEqual(wearView(chat, pathOf(chat), [ROSTER[1]], { all: true }).length, 1)
+  assert.deepEqual(wearView(chat, pathOf(chat), [ROSTER[1]]), [])
+})
+
+test('新对话默认穿: what an opening puts people in, but for those it dresses itself', () => {
+  const roster = cleanRoster(ROSTER.map(entry => ({ ...entry, wearStart: entry.wardrobe?.[0]?.id })))
+  assert.deepEqual(startWear(roster, '开场', '阿青'), { aaaaaa: { id: 'bbbbbb', name: '睡衣' }, dddddd: { id: ROSTER[2].wardrobe[0].id, name: '西装' } })
+  assert.deepEqual(Object.keys(startWear(roster, '【换装|阿青|平时】走。', '阿青')), ['aaaaaa'])
+  assert.equal(startWear(roster, '【换装|岚姐|礼服】【换装|阿青|平时】走。', '阿青'), null)
+  assert.equal(startWear(ROSTER, '开场'), null)
+  assert.equal(startWear(undefined), null)
+})
+
 test('the stage: the same clothes as the pictures, line by line in the reply on screen', () => {
   const idOf = name => ({ 沈岚: 'aaaaaa', 岚姐: 'aaaaaa', 阿青: 'dddddd' })[name]
   const chat = chatOf('走', '她进去了。\n【换装|岚姐|睡衣】\n她出来了。')
@@ -157,6 +179,28 @@ test('the stage: the same clothes as the pictures, line by line in the reply on 
   const mine = chatOf('走', { text: '嗯。', wear: { dddddd: { id: ROSTER[2].wardrobe[0].id, name: '西装' } } })
   assert.deepEqual([...wornOn(pathOf(mine), ROSTER, idOf, [])], [['dddddd', ROSTER[2].wardrobe[0].id]])
   assert.deepEqual([...wornOn(pathOf(mine), ROSTER.map(({ wardrobe, ...entry }) => entry), idOf)], [])
+})
+
+test('an outfit renamed since: the marks, the chats and the variables that say its old name still mean it, on the server and on the stage', () => {
+  const renamed = cleanRoster(ROSTER.map(entry => (entry.id === 'aaaaaa' ? { ...entry, wardrobe: [{ ...entry.wardrobe[0], name: '丝绸睡衣', was: ['睡衣'] }, entry.wardrobe[1]] } : entry)))
+  const idOf = name => ({ 沈岚: 'aaaaaa' })[name]
+  const both = (chat, roster = renamed) => [wearOn(chat, pathOf(chat), roster).get('aaaaaa'), wornOn(pathOf(chat), roster, idOf).get('aaaaaa')]
+  const marked = chatOf('走', '【换装|沈岚|睡衣】\n她出来了。')
+  const [now, page] = both(marked)
+  assert.deepEqual([now.id, now.name, now.tags, page], ['bbbbbb', '丝绸睡衣', 'blue pajamas', 'bbbbbb'])
+  assert.deepEqual(both(chatOf('走', { text: '嗯。', wear: { aaaaaa: { id: '', name: '睡衣' } } })).map(item => item.id ?? item), ['bbbbbb', 'bbbbbb'])
+  // Kept from this chat (收进衣柜), then renamed: the chat's own of that name is the same one, not a second.
+  marked.wardrobe = { aaaaaa: [{ name: '睡衣', tags: 'as the story had it' }] }
+  assert.equal(both(marked)[0].id, 'bbbbbb')
+  assert.deepEqual(wearView(marked, pathOf(marked), renamed)[0].outfits.map(item => item.name), ['平时', '丝绸睡衣', '礼服'])
+  // A new one that takes the old name has it.
+  const taken = renamed.map(entry => (entry.id === 'aaaaaa' ? { ...entry, wardrobe: [...entry.wardrobe, { id: 'eeeeee', name: '睡衣', tags: 'pink pajamas', when: '' }] } : entry))
+  assert.deepEqual([both(marked, taken)[0].id, both(marked, taken)[1]], ['eeeeee', 'eeeeee'])
+  // What a variable says.
+  const outfits = renamed[0].wardrobe
+  assert.equal(outfitSaid(outfits, '睡衣').id, 'bbbbbb')
+  assert.equal(outfitSaid([...outfits, { id: 'eeeeee', name: '睡衣' }], '睡衣').id, 'eeeeee')
+  assert.doesNotMatch(wearBlock(marked, pathOf(marked), renamed), /、睡衣|— 睡衣/, 'the story is told the name it has now')
 })
 
 test('衣服跟着变量走: a change of the card\'s own variable changes the clothes; the player\'s own change stays until the next', () => {

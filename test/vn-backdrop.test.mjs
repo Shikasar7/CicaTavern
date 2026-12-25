@@ -196,7 +196,7 @@ test('a queued chapter background is skipped if all was picked while it waited',
   const art = { jobs: new Map() }
   const scenes = { own: new Map([['a', { scope: 'all' }]]) }
   const runJob = new Function('art', 'scenes', 'fetch', `
-    const getChat = () => null, drawChip = getChat, takeNext = getChat, noteDone = getChat, library = null, justDrawn = new Set()
+    const getChat = () => null, drawChip = getChat, takeNext = getChat, noteDone = getChat, library = null, closetUi = null, justDrawn = new Set()
     ${run}
     return runJob
   `)(art, scenes, async url => { sent.push(url); return { ok: true, json: async () => ({}) } })

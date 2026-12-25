@@ -6,17 +6,35 @@
 // app.js loads this file when there is a plugin with a panel, or when the window is first opened.
 import { t } from '/i18n.js'
 import { htmlFrame } from '/render.js'
-import { forgetScriptVariables } from '/compat.js'
+import { forgetScriptVariables, tellFrames } from '/compat.js'
 import { pluginRunnable } from '/shared/plugin-state.js'
 import { workshopTrustRow } from '/regex.js'
 import { dropFile, moreLines } from '/workshop.js'
 import { fileKind, IMPORTED_HERE, kindNames, notHere } from '/shared/file-kind.js'
-import { ABILITIES, abilityWords, wordsOf } from '/shared/abilities.js'
+import { ABILITIES, abilityWords, declaredBy, wordsOf } from '/shared/abilities.js'
+import { initPluginPermissions } from '/plugin-permissions.js'
 import { pluginNoteForAi } from '/shared/kit-links.js'
+import { runFold } from '/plugin-times.js'
 
 const ICON_CLOSE = '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="m5 5 10 10M15 5 5 15"/></svg>'
 // The panels the player folded, by plugin id, on this device.
 const FOLDED_KEY = 'agentTavernPluginPanelsFolded'
+const ICON_BACK = '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="m12 5-5 5 5 5"/></svg>'
+// The plugins whose page the player closed last, by id, on this device: only a click opens it again.
+const LEFT_KEY = 'agentTavernPluginPagesLeft'
+const idsKept = key => {
+  try {
+    const kept = JSON.parse(localStorage.getItem(key) || '[]')
+    return Array.isArray(kept) ? kept.filter(id => typeof id === 'string') : []
+  } catch {
+    return []
+  }
+}
+const keepIds = (key, ids) => {
+  try {
+    localStorage.setItem(key, JSON.stringify([...ids].slice(-100)))
+  } catch {}
+}
 
 /** What a plugin may do, as the window lists it (shared/abilities.js): { code: words }. */
 export const PLUGIN_USES = () => {
@@ -52,12 +70,14 @@ const base64Of = file => new Promise((resolve, reject) => {
 /**
  * @param deps - { api, el, toast, guard, getPlugins() (the list as the global scripts' view has it), getChat(),
  *   frameContext(owner): what a frame of the plugin's has, onChanged(view): the global scripts changed (app.js),
- *   openPermissions(plugin), openWorkshop(), publish(id), saveFile(name, text, message), copyText(text), appVersion() }
+ *   drawer: { open(), close(), shown() }: the right column as a drawer of the panels alone (false: it is no drawer),
+ *   permissions, cardName, pickModel, onRelayChange: for its 权限 (plugin-permissions.js), openWorkshop(), publish(id), saveFile(name, text, message), copyText(text), appVersion() }
  */
-export function initPlugins({ api, el, toast, guard, overlayAccess, getPlugins, getChat, frameContext, onChanged, openPermissions, openWorkshop, publish, saveFile, forgetData = async () => {}, copyText = text => navigator.clipboard.writeText(String(text)), appVersion = () => '' }) {
+export function initPlugins({ api, el, toast, guard, getPlugins, getChat, frameContext, drawer, onChanged, permissions, cardName, pickModel, onRelayChange, openChanges = () => {}, openWorkshop, publish, saveFile, forgetData = async () => {}, copyText = text => navigator.clipboard.writeText(String(text)), appVersion = () => '' }) {
   // Its frames' owner: its id (the reviewer's 6 on 51e5c05), never its name.
   const ownerOf = plugin => `plugin:${plugin.id}`
   const changed = async () => onChanged(await api('/api/global-scripts'))
+  const openPermissions = initPluginPermissions({ api, el, guard, permissions, cardName, pickModel, onRelayChange, changed })
 
   // ─── the window ───────────────────────────────────────────────────────
   let dialog = null
@@ -108,8 +128,7 @@ export function initPlugins({ api, el, toast, guard, overlayAccess, getPlugins, 
     await renderList()
     const renamed = replace && saved.was !== saved.name
     let line = !replace ? t`装上了插件「${saved.name}」：先关着，看过它能做什么再打开`
-      : saved.turnedOff ? (renamed ? t`「${saved.was}」换成了「${saved.name}」，设置和数据都留着；新版能做的事变多了，先关着，看过再打开` : t`已替换「${saved.name}」，设置和数据都留着；新版能做的事变多了，先关着，看过再打开`)
-        : renamed ? t`「${saved.was}」换成了「${saved.name}」，设置、开关和数据都留着` : t`已替换「${saved.name}」，设置、开关和数据都留着`
+      : renamed ? t`「${saved.was}」换成了「${saved.name}」，设置、开关和数据都留着` : t`已替换「${saved.name}」，设置、开关和数据都留着`
     const actions = replace ? [
       ...(saved.backup ? [{ text: t`撤销`, run: guard(() => undoReplace(saved)) }] : []),
       ...(saved.published ? [{ text: t`发布更新…`, run: () => { dialog?.close(); publish(saved.id) } }] : []),
@@ -146,7 +165,7 @@ export function initPlugins({ api, el, toast, guard, overlayAccess, getPlugins, 
       const kept = one => {
         const more = moreLines(one.more)
         return [
-          el('span', { text: more.length ? t`设置和存的数据都留着。新版能做的事多了下面几样，换上后先关着，允许过的权限也会重新问：` : one.on ? t`设置、权限和存的数据都留着，照旧开着。` : t`设置、权限和存的数据都留着，照旧关着。` }),
+          el('span', { text: more.length ? one.on ? t`设置、权限和存的数据都留着，照旧开着。新版能做的事多了这些，不要的可以在「权限…」里关掉：` : t`设置、权限和存的数据都留着，照旧关着。新版能做的事多了这些，不要的可以在「权限…」里关掉：` : one.on ? t`设置、权限和存的数据都留着，照旧开着。` : t`设置、权限和存的数据都留着，照旧关着。` }),
           more.length ? el('ul', { class: 'ask-replace-more' }, more.map(text => el('li', { text }))) : null,
         ].filter(Boolean)
       }
@@ -291,7 +310,8 @@ export function initPlugins({ api, el, toast, guard, overlayAccess, getPlugins, 
       el('span', { class: 'chip quiet', text: plugin.from === 'workshop' ? t`来自工坊` : t`来自文件` }),
       plugin.published ? el('span', { class: 'chip quiet', title: plugin.published.itemId, text: t`投过 ${plugin.published.version}` }) : null,
     ].filter(Boolean)
-    const may = (plugin.uses ?? []).filter(code => code !== 'remote')
+    const may = declaredBy(plugin).filter(code => code !== 'remote')
+    const off = plugin.off ?? []
     const open = openRows.has(plugin.id)
     const bodyId = `plugin-fold-${plugin.id}`
     const toggle = el('button', { type: 'button', class: 'plugin-fold-toggle', 'aria-expanded': open ? 'true' : 'false', 'aria-controls': bodyId }, [el('span', { class: 'pscript-name', text: plugin.name }), ...badges])
@@ -315,28 +335,26 @@ export function initPlugins({ api, el, toast, guard, overlayAccess, getPlugins, 
       plugin.workshopPrint ? workshopTrustRow(el, `plugin:${plugin.id}`, plugin.workshopPrint, undefined, { plugin: true, unreviewed: plugin.unreviewed === true, name: plugin.name }) : null,
       el('div', { class: 'plugin-uses' }, [
         el('span', { class: 'small', text: t`能做的事：` }),
-        may.length ? el('ul', {}, may.map(code => el('li', { text: uses[code] ?? code }))) : el('span', { class: 'small', text: t`只读对话、显示提示，不改任何东西` }),
+        may.length ? el('ul', {}, may.map(code => el('li', off.includes(code) ? { class: 'off', text: t`${uses[code] ?? code}（你关掉了）` } : { text: uses[code] ?? code }))) : el('span', { class: 'small', text: t`只读对话、显示提示，不改任何东西` }),
+        plugin.provides?.length ? el('p', { class: 'small', text: t`给别的插件用：${plugin.provides.map(one => one.about || one.type).join(t`、`)}` }) : null,
         plugin.hosts?.length ? el('p', { class: 'small', text: t`会连接：${plugin.hosts.join(t`、`)}` }) : null,
+        ['history', 'net'].every(code => may.includes(code) && !off.includes(code)) ? el('p', { class: 'small', text: t`它能读整段对话，也能联网：对话内容可能发到上面列出的地址。` }) : null,
         // 第九次复核 X6: what it tells the model, or the settings it changes, may lead the model to write a page with a script.
-        may.includes('inject') || may.includes('book') ? el('p', { class: 'small', text: t`它能给模型加指示或改设定：模型可能照着写出带脚本的界面，这是已知限制。` }) : null,
-        // 插件请求钩子 (plans/53): answered on this device only; the next turn goes by the new answer.
-        may.includes('transport') ? el('p', { class: 'small row' }, [
-          el('span', { text: plugin.transportGrant === 'allow' ? t`改写请求和回复：这台酒馆上允许了` : plugin.transportGrant === 'deny' ? t`改写请求和回复：这台酒馆上没有允许` : t`改写请求和回复：还没问过（下次发送时问）` }),
-          el('button', { type: 'button', class: 'btn small ghost', text: plugin.transportGrant === 'allow' ? t`不允许` : t`允许`, onclick: guard(async () => {
-            await api(`/api/plugins/${plugin.id}/transport`, { method: 'PUT', body: { decision: plugin.transportGrant === 'allow' ? 'deny' : 'allow' } })
-            await renderList()
-          }) }),
-        ]) : null,
+        ['inject', 'book'].some(code => may.includes(code) && !off.includes(code)) ? el('p', { class: 'small', text: t`它能给模型加指示或改设定：模型可能照着写出带脚本的界面，这是已知限制。` }) : null,
       ].filter(Boolean)),
       el('div', { class: 'row plugin-tools' }, [
-        plugin.pages?.overlay ? el('button', { type: 'button', class: 'btn small', text: t`悬浮窗权限`, disabled: !pluginRunnable(plugin), onclick: () => overlayAccess?.(plugin.id) }) : null,
+        plugin.pages?.page ? el('button', { type: 'button', class: 'btn small primary', text: t`打开页面`, disabled: !pluginRunnable(plugin), title: pluginRunnable(plugin) ? '' : t`打开插件后才能用`, onclick: guard(() => openWhole(plugin.id)) }) : null,
         plugin.pages?.settings ? el('button', { type: 'button', class: 'btn small', text: t`设置页`, disabled: !pluginRunnable(plugin), title: pluginRunnable(plugin) ? '' : t`打开插件后才能用`, onclick: guard(() => openPage(plugin.id)) }) : null,
+        el('button', { type: 'button', class: 'btn small', text: t`权限…`, title: t`它写明要做的每件事，不要的可以单独关掉`, onclick: guard(async () => {
+          await openPermissions(plugin)
+          await renderList()
+        }) }),
         plugin.from === 'file' ? el('button', { type: 'button', class: 'btn small ghost', text: t`从文件更新…`, title: t`用一个新版的插件文件换掉这一个，设置和数据都留着。也可以把文件拖到这一行上`, onclick: () => pickFile(plugin) }) : null,
         el('button', { type: 'button', class: 'btn small ghost', text: t`数据与容量`, onclick: guard(() => manageStorage(plugin)) }),
-        el('button', { type: 'button', class: 'btn small ghost', text: t`权限…`, title: t`这个插件能不能自己发送、调用模型、经 CicaTavern 联网：第一次用到时问一次，在这里改`, onclick: () => openPermissions(plugin) }),
+        el('button', { type: 'button', class: 'btn small ghost', text: t`改动记录`, title: t`它改过的预设、角色卡、世界书和人设，能一条条撤，也能全部撤`, onclick: () => openChanges(plugin) }),
         // For the author's agent (plans/55 第四节): what it is and where the kit is; nothing of the player's.
         el('button', { type: 'button', class: 'btn small ghost', text: t`复制给 AI 的说明`, title: t`复制一小段说明（插件名、应用版本、能力、最低版本、创作者工具包的地址），粘贴给你的编程助手。不含你的对话、Key 和数据`, onclick: guard(async () => {
-          await copyText(pluginNoteForAi({ t }, plugin, appVersion(), uses))
+          await copyText(pluginNoteForAi({ t }, { ...plugin, uses: declaredBy(plugin) }, appVersion(), uses))
           toast(t`已复制：粘贴给你的编程助手`)
         }) }),
         el('button', { type: 'button', class: 'btn small ghost', text: t`导出`, onclick: guard(async () => {
@@ -346,6 +364,7 @@ export function initPlugins({ api, el, toast, guard, overlayAccess, getPlugins, 
         plugin.from === 'file' ? el('button', { type: 'button', class: 'btn small ghost', text: plugin.published ? t`发布更新…` : t`发布到工坊…`, onclick: () => { dialog.close(); publish(plugin.id) } }) : null,
         el('button', { type: 'button', class: 'btn small ghost', text: t`卸载`, onclick: guard(() => uninstall(plugin)) }),
       ].filter(Boolean)),
+      may.includes('transport') ? runFold(plugin, { api, el, toast, guard, copyText }) : null,
     ].filter(Boolean))])
     fold.inert = !open
     item.append(head, fold)
@@ -393,11 +412,11 @@ export function initPlugins({ api, el, toast, guard, overlayAccess, getPlugins, 
     return htmlKept.get(key)
   }
   /** A frame of the plugin's own, its page in it, held to what it declared. */
-  function frameOf(plugin, html) {
+  function frameOf(plugin, html, more = {}) {
     // Its storage under plugin:<id> (from its record, not its name: a global script of the same name keeps its own).
     // Its own state, not the open card's: a card with 脚本 off or held by the workshop does not stop a plugin (the
     // reviewer's 1 on the release-p0 merge). Off or locked, it runs nothing.
-    const frame = htmlFrame(html, { ...frameContext(ownerOf(plugin)), plugin: true, pluginPalette: html.includes('--cica-'), hosts: plugin.hosts ?? [], scriptsOff: !pluginRunnable(plugin) })
+    const frame = htmlFrame(html, { ...frameContext(ownerOf(plugin)), ...more, plugin: true, hosts: plugin.hosts ?? [], scriptsOff: !pluginRunnable(plugin) })
     frame.classList.add('plugin-frame')
     // Made at once, not when it comes near the screen: a folded panel's code keeps running as a script's does.
     frame.removeAttribute('loading')
@@ -441,20 +460,123 @@ export function initPlugins({ api, el, toast, guard, overlayAccess, getPlugins, 
     if (!pageDialog.open) pageDialog.showModal()
   }
 
-  // ─── the panels in the right column ───────────────────────────────────
-  const folded = new Set((() => {
-    try {
-      const kept = JSON.parse(localStorage.getItem(FOLDED_KEY) || '[]')
-      return Array.isArray(kept) ? kept.filter(id => typeof id === 'string') : []
-    } catch {
-      return []
-    }
-  })())
-  const keepFolded = () => {
-    try {
-      localStorage.setItem(FOLDED_KEY, JSON.stringify([...folded].slice(-100)))
-    } catch {}
+  /** Its board for the 模拟经营 (web/sim-swap.js), as a frame. */
+  async function boardFrame(id) {
+    const find = () => getPlugins().find(one => one.id === id)
+    const html = await pageHtml(find(), 'simBoard')
+    const plugin = find()
+    return plugin?.pages?.simBoard && pluginRunnable(plugin) ? frameOf(plugin, html, { fullPage: true }) : null
   }
+
+  // ─── its page over the whole app ──────────────────────────────────────
+  // id → { box, body, sign, by }: closed, the page is only put away, as it was left; made again, as a panel is, for
+  // another chat, a new version, or what it may do changed; gone with the plugin. A <dialog>: over whatever it was
+  // opened from (which is there again when it closes), and the first thing Escape and a phone's back key close.
+  const wholes = new Map()
+  const left = new Set(idsKept(LEFT_KEY))
+  function setLeft(id, on) {
+    if (left.has(id) === on) return
+    if (on) left.add(id)
+    else left.delete(id)
+    keepIds(LEFT_KEY, left)
+  }
+  const wholeSign = plugin => JSON.stringify([getChat()?.id ?? '', plugin.updatedAt ?? plugin.installedAt, plugin.uses, plugin.hosts])
+  const hasWhole = plugin => Boolean(plugin?.pages?.page) && pluginRunnable(plugin)
+  const tellWhole = (id, open, by) => tellFrames('page.change', { chatId: getChat()?.id ?? null, open, by }, `plugin:${id}`)
+  /** The page for `plugin` as it is now, its frame still to be put in (fillWhole). */
+  function makeWhole(plugin) {
+    const { id } = plugin
+    let whole = wholes.get(id)
+    if (!whole) {
+      const box = el('dialog', { class: 'dialog plugin-whole' })
+      whole = { box, body: el('div', { class: 'plugin-whole-body' }), sign: '', by: '' }
+      wholes.set(id, whole)
+      box.addEventListener('close', () => {
+        if (box.open) return
+        const by = whole.by || 'player'
+        whole.by = ''
+        if (by === 'player') setLeft(id, true)
+        tellWhole(id, false, by)
+      })
+      document.body.append(box)
+    }
+    const title = plugin.pages.page.title || plugin.name
+    whole.box.setAttribute('aria-label', title)
+    whole.box.replaceChildren(...[
+      el('header', { class: 'plugin-whole-head' }, [
+        el('button', { type: 'button', class: 'btn ghost icon', 'aria-label': t`返回`, title: t`返回`, html: ICON_BACK, onclick: () => whole.box.close() }),
+        el('h2', { text: title }),
+        title === plugin.name ? null : el('span', { class: 'plugin-whole-by', text: t`插件「${plugin.name}」` }),
+      ].filter(Boolean)),
+      whole.body,
+    ])
+    whole.body.replaceChildren()
+    whole.sign = wholeSign(plugin)
+    return whole
+  }
+  // Only while it is open: a frame that starts in a closed dialog reads a window of no size.
+  const fillWhole = (whole, plugin, html) => whole.body.replaceChildren(frameOf(plugin, html, { fullPage: true }))
+  /**
+   * The page shown. `clicked`: the player just clicked in one of the plugin's frames, or on ours that opens it. Without
+   * that it stays closed when the player closed it last ('dismissed'), or while a dialog of the app's is open ('busy').
+   */
+  async function openWhole(id, { by = 'player', clicked = true } = {}) {
+    const find = () => getPlugins().find(one => one.id === id)
+    const asked = find()
+    if (!asked?.pages?.page) throw new Error(t`这个插件没有整页`)
+    const html = await pageHtml(asked, 'page')
+    const plugin = find()
+    if (!hasWhole(plugin)) throw new Error(t`「${asked.name}」关着：打开后才能用它的页面`)
+    let whole = wholes.get(id)
+    if (whole?.box.open) return { ok: true }
+    if (!clicked && left.has(id)) return { ok: false, reason: 'dismissed' }
+    if (!clicked && document.querySelector('dialog[open]')) return { ok: false, reason: 'busy' }
+    if (whole?.sign !== wholeSign(plugin)) whole = makeWhole(plugin)
+    if (clicked) setLeft(id, false)
+    whole.box.showModal()
+    if (!whole.body.firstChild) fillWhole(whole, plugin, html)
+    whole.body.querySelector('iframe')?.focus()
+    tellWhole(id, true, by)
+    return { ok: true }
+  }
+  /** → whether it was open. */
+  function closeWhole(id, by) {
+    const whole = wholes.get(id)
+    if (!whole?.box.open) return false
+    whole.by = by
+    whole.box.close()
+    return true
+  }
+  /** Its page or its settings page goes from over the chat it is opening. → false: the player keeps what is not saved there. */
+  function leave(id) {
+    closeWhole(id, 'plugin')
+    if (!pageDialog?.open || pageDialog.querySelector('.plugin-page-body iframe')?.dataset.card !== 'plugin:' + id) return true
+    if (!mayClosePage()) return false
+    unsaved = false
+    for (const box of [pageDialog, dialog, document.getElementById('settings-dialog')]) if (box?.open) box.close()
+    return true
+  }
+  /** After the open chat or the plugins changed: a page open is made again as it stays open; one put away, when next opened. */
+  async function refreshWholes() {
+    for (const [id, whole] of wholes) {
+      const plugin = getPlugins().find(one => one.id === id)
+      if (!hasWhole(plugin)) {
+        closeWhole(id, 'app')
+        whole.box.remove()
+        wholes.delete(id)
+      } else if (whole.sign !== wholeSign(plugin)) {
+        // Nothing of the chat left goes on running behind the one now open.
+        whole.body.replaceChildren()
+        whole.sign = ''
+        if (!whole.box.open) continue
+        const html = await pageHtml(plugin, 'page').catch(() => '')
+        if (wholes.get(id) === whole && !whole.sign && whole.box.open) fillWhole(makeWhole(plugin), plugin, html)
+      }
+    }
+  }
+
+  // ─── the panels in the right column ───────────────────────────────────
+  const folded = new Set(idsKept(FOLDED_KEY))
   // id → { section, body, head, title (set by the plugin), sign }
   const panels = new Map()
   const area = () => {
@@ -469,11 +591,32 @@ export function initPlugins({ api, el, toast, guard, overlayAccess, getPlugins, 
     }
     return box
   }
-  function setFolded(id, on) {
+  // Where the right column is a drawer (a phone, a narrow window) its panels have a button of their own in the top bar,
+  // and one in the visual novel's menu: the panel's title, or how many there are.
+  function showEntry() {
+    const button = document.getElementById('plugin-panels-open')
+    if (!button) return
+    const [first] = panels.values()
+    button.hidden = !first
+    if (!first) return
+    button.textContent = panels.size === 1 ? first.title.textContent : t`插件 ${panels.size}`
+    button.title = t`插件的面板：${[...panels.values()].map(panel => panel.title.textContent).join(' · ')}`
+    button.onclick = openDrawer
+  }
+  /** The panels opened by the player; the only one there is not left folded. */
+  function openDrawer() {
+    if (!panels.size || !drawer?.open()) return false
+    const [[id]] = panels
+    if (panels.size === 1 && folded.has(id)) setFolded(id, false, 'player')
+    return true
+  }
+  function setFolded(id, on, by = null) {
     const panel = panels.get(id)
+    // The plugin's own frames hear a change (CicaTavern.events panel.change), not the panel being drawn as it was left.
+    if (panel && by && folded.has(id) !== on) tellFrames('panel.change', { chatId: panel.chatId, open: !on, by }, `plugin:${id}`)
     if (on) folded.add(id)
     else folded.delete(id)
-    keepFolded()
+    keepIds(FOLDED_KEY, folded)
     if (!panel) return
     panel.body.hidden = on
     panel.fold.textContent = on ? t`展开` : t`收起`
@@ -483,6 +626,7 @@ export function initPlugins({ api, el, toast, guard, overlayAccess, getPlugins, 
   let drawing = 0
   /** The panels for `chat`: one for each plugin on that has one; none without a chat. */
   async function refresh(chat) {
+    refreshWholes()
     const run = ++drawing
     const wanted = chat ? getPlugins().filter(plugin => pluginRunnable(plugin) && plugin.pages?.panel) : []
     for (const [id, panel] of panels) {
@@ -498,30 +642,44 @@ export function initPlugins({ api, el, toast, guard, overlayAccess, getPlugins, 
       if (run !== drawing) return
       panels.get(plugin.id)?.section.remove()
       const title = el('span', { text: plugin.pages.panel.title || plugin.name, title: t`插件「${plugin.name}」的面板` })
-      const fold = el('button', { type: 'button', class: 'btn small ghost', onclick: () => setFolded(plugin.id, !folded.has(plugin.id)) })
+      const fold = el('button', { type: 'button', class: 'btn small ghost', onclick: () => setFolded(plugin.id, !folded.has(plugin.id), 'player') })
       const body = el('div', { class: 'plugin-panel-body' }, [frameOf(plugin, html)])
       const section = el('section', { class: 'panel plugin-panel', 'data-plugin': plugin.id }, [
         el('div', { class: 'panel-head' }, [title, el('span', { class: 'panel-tools' }, [fold])]),
         body,
       ])
       area().append(section)
-      panels.set(plugin.id, { section, body, fold, title, sign })
+      panels.set(plugin.id, { section, body, fold, title, sign, chatId: chat.id })
       setFolded(plugin.id, folded.has(plugin.id))
     }
     document.getElementById('plugin-panels')?.toggleAttribute('hidden', !panels.size)
+    // None left to show: a drawer of nothing but panels would be empty.
+    if (!panels.size && document.querySelector('#right[data-panels-only]') && drawer?.shown()) drawer.close()
+    showEntry()
   }
 
-  /** CicaTavern.panel from one of the plugin's frames: open (unfolded), close (folded), or its title. */
-  function panel(id, action, text) {
+  /**
+   * CicaTavern.panel from one of the plugin's frames: open (unfolded), close (folded), or its title. Where the right
+   * column is a drawer it comes out for a plugin the player just clicked in, and goes when the last one open closes.
+   */
+  function panel(id, action, text, clicked = false) {
     const shown = panels.get(id)
     if (!shown) return false
     if (action === 'open') {
-      setFolded(id, false)
+      closeWhole(id, 'plugin')
+      setFolded(id, false, 'plugin')
+      // The whole column is out already: it stays as it is.
+      if (clicked && !drawer?.shown()) drawer?.open()
       shown.section.scrollIntoView({ block: 'nearest' })
-    } else if (action === 'close') setFolded(id, true)
-    else if (action === 'title') shown.title.textContent = String(text ?? '').slice(0, 30) || (getPlugins().find(one => one.id === id)?.name ?? '')
+    } else if (action === 'close') {
+      setFolded(id, true, 'plugin')
+      if (document.querySelector('#right[data-panels-only]') && drawer?.shown() && [...panels.keys()].every(one => folded.has(one))) drawer.close()
+    } else if (action === 'title') {
+      shown.title.textContent = String(text ?? '').slice(0, 30) || (getPlugins().find(one => one.id === id)?.name ?? '')
+      showEntry()
+    }
     return true
   }
 
-  return { open, refresh, panel, takeFile, setAside, setDirty, openPage: guard(openPage) }
+  return { open, refresh, panel, openDrawer, hasPanels: () => panels.size > 0, takeFile, setAside, setDirty, openPage: guard(openPage), openWhole, closeWhole, leave, boardFrame }
 }

@@ -11,6 +11,7 @@ import { createApp } from '../server/http.mjs'
 import { normalizeBook } from '../server/worldbook.mjs'
 import { normalizePreset } from '../server/presets.mjs'
 import { applyBookChanges, bookEditRequest, bookTooLong, pickRequest, readBookEdit, readPicked } from '../server/forge/book-edit.mjs'
+import { openAt } from '../server/forge/blocks.mjs'
 import { applyPresetChanges, presetEditRequest, readPickedPrompts, readPresetEdit } from '../server/forge/preset-edit.mjs'
 
 const BOOK = {
@@ -150,7 +151,7 @@ test('a book entry made constant after it was edited elsewhere keeps the edit', 
 const BOOK_ANSWER = '<reply>加了船夫。</reply>\n<new_entry name="老周" keys="老周, 船夫" mode="keyword">码头的船夫。</new_entry>\n<entry uid="0">旧城只在雨夜和雪夜开门。</entry>'
 const PRESET_ANSWER = '<reply>文风改了。</reply>\n<prompt id="style">长句。</prompt>'
 
-async function fakeModel() {
+async function fakeModel(answers = null) {
   const seen = []
   const server = createServer(async (req, res) => {
     const chunks = []
@@ -158,7 +159,7 @@ async function fakeModel() {
     const body = JSON.parse(Buffer.concat(chunks).toString('utf8'))
     seen.push(body)
     const system = body.messages[0]?.content ?? ''
-    const content = /只回答 <read>/.test(system) ? '<read>3, 5</read>' : /预设编辑/.test(system) ? PRESET_ANSWER : BOOK_ANSWER
+    const content = answers ? answers[Math.min(seen.length, answers.length) - 1] : /只回答 <read>/.test(system) ? '<read>3, 5</read>' : /预设编辑/.test(system) ? PRESET_ANSWER : BOOK_ANSWER
     res.writeHead(200, { 'content-type': 'application/json' })
     res.end(JSON.stringify({ choices: [{ message: { content }, finish_reason: 'stop' }], usage: { prompt_tokens: 100, completion_tokens: 40 } }))
   })
@@ -166,9 +167,9 @@ async function fakeModel() {
   return { base: `http://127.0.0.1:${server.address().port}`, seen, close: () => server.close() }
 }
 
-async function tavern(t) {
+async function tavern(t, answers = null) {
   const dataRoot = await mkdtemp(path.join(tmpdir(), 'tavern-talk-'))
-  const model = await fakeModel()
+  const model = await fakeModel(answers)
   const app = createApp({ dataRoot, proxy: 'off', edition: 'release' })
   const server = await app.listen({ port: 0 })
   t.after(async () => {
@@ -268,4 +269,42 @@ test('a preset by talking; the built-in one is changed by its options instead', 
   assert.equal((await call('/api/talk/preset/basic')).status, 400)
   await call(`/api/presets/${preset.id}`, { method: 'DELETE' })
   assert.equal((await call(url)).status, 404)
+})
+
+test('where an answer stops with a tag open', () => {
+  const tags = ['prompt', 'new_prompt', 'remove_prompt']
+  const at = text => openAt(text, tags)
+  const first = '<reply>好。</reply><prompt id="a">一</prompt>'
+  assert.equal(at(`${first}<prompt id="b">二`), first.length)
+  assert.equal(at(`${first}<new_prompt name="`), first.length, 'cut off in the opening tag')
+  assert.equal(at('<reply>写到一'), '<reply>写到一'.length)
+  for (const whole of [
+    '<reply>好。</reply><prompt id="a">一</prompt>',
+    '<reply>好。</reply><prompt id="a">一<prompt id="b">二</prompt>',
+    '<reply>好。</reply><new_prompt name="a">一</prompt>',
+    '<reply>好。</reply><remove_prompt id="a">',
+    '<reply>好。</reply><remove_prompt id="a"/>',
+    '<reply>好。</reply>',
+    '没有标签的回答',
+  ]) assert.equal(at(whole), -1, whole)
+})
+
+test('an answer that says it is over halfway through a prompt is written on', async t => {
+  const { app, ask, model } = await tavern(t, ['<reply>文风改了。</reply>\n<prompt id="style">长句，', '多用从句。</prompt>'])
+  const preset = normalizePreset(PRESET, '叙事预设')
+  await app.store.savePreset(preset)
+  const { assistant } = (await ask(`/api/talk/preset/${preset.id}`, { text: '文风改成长句' })).turns[0]
+  assert.equal(model.seen.length, 2)
+  assert.equal(assistant.changes[0].after, '长句，多用从句。')
+  assert.equal(assistant.cut, undefined)
+})
+
+test('one never finished says so, and which change is only half there', async t => {
+  const { app, ask, model } = await tavern(t, ['<reply>都改了。</reply>\n<prompt id="main">你是{{char}}。</prompt>\n<prompt id="style">长句，', '多用从句，', '写景要细，', '对白要少，'])
+  const preset = normalizePreset(PRESET, '叙事预设')
+  await app.store.savePreset(preset)
+  const { assistant } = (await ask(`/api/talk/preset/${preset.id}`, { text: '都改一改' })).turns[0]
+  assert.equal(model.seen.length, 4)
+  assert.deepEqual(assistant.changes.map(change => change.id), ['prompt:main', 'prompt:style'])
+  assert.deepEqual(assistant.cut, { changes: ['prompt:style'], more: 3 })
 })

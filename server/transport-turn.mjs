@@ -23,14 +23,16 @@ export const HIDDEN_RESULT = '（应用工具的结果，插件看不到）'
 
 /**
  * A message as a hook sees it: role, content, and a call's calls or a tool's results; none of the app's own marks
- * (cache marks, a model's signatures and ids for its calls, thinking blocks), which `restore` puts back.
+ * (cache marks, a model's signatures and ids for its calls, thinking blocks), which `restore` puts back. The player's
+ * pictures are there by an id of this request alone (`idOf`), never what is in them or where they are kept.
  */
-function shown(message) {
+function shown(message, idOf) {
   if (message.role === 'tool') return { role: 'tool', results: (message.results ?? []).map(({ id, ok }) => ({ id, text: HIDDEN_RESULT, ...(ok === false ? { ok } : {}) })) }
   return {
     role: message.role,
     content: message.toolResult ? HIDDEN_RESULT : message.content ?? '',
     ...(message.calls?.length ? { calls: message.calls.map(({ id, name, input }) => ({ id, name, input: input ?? {} })) } : {}),
+    ...(message.pictures?.length ? { pictures: message.pictures.map(picture => ({ id: idOf(picture) })) } : {}),
   }
 }
 
@@ -38,8 +40,9 @@ function shown(message) {
  * The messages to send for those a hook gave back: one it left as it was is the app's own again, whole (its marks,
  * signatures, blocks); a changed one is the hook's, with a call it kept as it was given its own signature back and a
  * hidden tool result its text. A hook cannot make these up: checkMessages takes none of them.
+ * @param pictures - id → the picture (shown)
  */
-function restore(given, originals, views) {
+function restore(given, originals, views, pictures) {
   const keys = views.map(view => JSON.stringify(view))
   const calls = new Map()
   const results = new Map()
@@ -49,12 +52,13 @@ function restore(given, originals, views) {
   }
   const same = (a, b) => JSON.stringify(a ?? {}) === JSON.stringify(b ?? {})
   let from = 0
-  return given.map(message => {
-    const at = keys.indexOf(JSON.stringify(message), from)
+  return given.map(answer => {
+    const at = keys.indexOf(JSON.stringify(answer), from)
     if (at >= 0) {
       from = at + 1
       return originals[at]
     }
+    const message = answer.pictures ? { ...answer, pictures: answer.pictures.map(({ id }) => pictures.get(id)) } : answer
     if (message.role === 'tool') return { role: 'tool', results: message.results.map(result => (result.text === HIDDEN_RESULT && results.has(result.id) ? results.get(result.id) : result)) }
     if (!message.calls) return message
     return { ...message, calls: message.calls.map(call => {
@@ -62,6 +66,37 @@ function restore(given, originals, views) {
       return own && own.name === call.name && same(own.input, call.input) ? own : call
     }) }
   })
+}
+
+const picturesIn = messages => messages.flatMap(message => message.pictures ?? [])
+
+/**
+ * The player's pictures (聊天发图) in the messages a hook gave back. One that says nothing of them (no `pictures`) has
+ * those it had: by its place when the messages are as many and of the same roles, else by its words. Those of the message
+ * being sent (`own`: their ids) go with the player's last message when the hook put the messages together anew and
+ * nothing else has them, unless that says `[]`; others with no message left are out. Each picture goes once.
+ * @param before - the messages the hook was given
+ */
+function keepPictures(messages, before, own) {
+  if (!picturesIn(before).length) return messages.map(({ pictures, ...message }) => message)
+  const used = new Set()
+  const take = pictures => pictures.filter(({ id }) => !used.has(id) && used.add(id))
+  const out = messages.map(message => (message.pictures ? { ...message, pictures: take(message.pictures) } : message))
+  const sameShape = out.length === before.length && out.every((message, i) => message.role === before[i].role)
+  let from = 0
+  out.forEach((message, i) => {
+    if (message.pictures) return
+    const at = sameShape ? i : before.findIndex((one, k) => k >= from && one.role === message.role && JSON.stringify(one.content) === JSON.stringify(message.content))
+    if (at < 0) return
+    from = at + 1
+    if (before[at].pictures) out[i] = { ...message, pictures: take(before[at].pictures) }
+  })
+  const last = out.findLastIndex(message => message.role === 'user')
+  if (!sameShape && last >= 0 && !(messages[last].pictures && !messages[last].pictures.length)) {
+    const left = take(picturesIn(before).filter(({ id }) => own.has(id)))
+    if (left.length) out[last] = { ...out[last], pictures: [...(out[last].pictures ?? []), ...left] }
+  }
+  return out.map(({ pictures, ...message }) => (pictures?.length ? { ...message, pictures } : message))
 }
 
 /**
@@ -72,11 +107,13 @@ const contentOk = (content, parts) => typeof content === 'string' || (Array.isAr
 
 /**
  * Messages a hook gave back, as they may go out, or null: not one of the shapes taken, or too long. A message has its
- * content (an assistant's with calls may have none); a tool's results answer calls made before them.
+ * content (an assistant's with calls may have none); a tool's results answer calls made before them. `pictures` are the
+ * player's, by the ids the hook was given, on a message of the player; `[]` stays, for keepPictures.
  */
 export function checkMessages(value, original) {
   if (!Array.isArray(value) || !value.length || value.length > MAX_MESSAGES) return null
   const parts = new Set(original.flatMap(m => (Array.isArray(m.content) ? m.content.filter(part => part?.type !== 'text').map(part => JSON.stringify(part)) : [])))
+  const pictures = new Set(picturesIn(original).map(({ id }) => id))
   const called = new Set()
   const out = []
   for (const m of value) {
@@ -89,19 +126,24 @@ export function checkMessages(value, original) {
     const hasCalls = m.calls !== undefined && !(Array.isArray(m.calls) && !m.calls.length)
     if (hasCalls && !(m.role === 'assistant' && Array.isArray(m.calls) && m.calls.every(call => isRecord(call) && typeof call.id === 'string' && typeof call.name === 'string' && isRecord(call.input ?? {})))) return null
     if (m.content === undefined ? !hasCalls : !contentOk(m.content, parts)) return null
+    if (m.pictures !== undefined && !(Array.isArray(m.pictures) && m.pictures.every(picture => m.role === 'user' && pictures.has(picture?.id)))) return null
     if (hasCalls) for (const call of m.calls) called.add(call.id)
-    out.push({ role: m.role, content: m.content ?? '', ...(hasCalls ? { calls: m.calls.map(({ id, name, input }) => ({ id, name, input: input ?? {} })) } : {}) })
+    out.push({ role: m.role, content: m.content ?? '', ...(hasCalls ? { calls: m.calls.map(({ id, name, input }) => ({ id, name, input: input ?? {} })) } : {}), ...(m.pictures ? { pictures: m.pictures.map(({ id }) => ({ id })) } : {}) })
   }
   return sizeOf(out) <= sizeOf(original) * 2 + 200_000 ? out : null
 }
 
-/** Tools a hook gave: [{ name, description, parameters }], or null for a list not taken. */
-function checkTools(value) {
+/**
+ * Tools a hook gave: [{ name, description, parameters }], or null for a list not taken. `room`: how long all of them may
+ * be, for a script of the page's, which may put what it takes out of the messages there: whole, or not taken.
+ */
+function checkTools(value, room = 0) {
   if (!Array.isArray(value) || value.length > MAX_TOOLS) return null
+  if (room && JSON.stringify(value).length > room) return null
   const out = []
   for (const tool of value) {
     if (!isRecord(tool) || !TOOL_NAME.test(String(tool.name ?? '')) || (tool.parameters !== undefined && !isRecord(tool.parameters))) return null
-    out.push({ name: tool.name, description: String(tool.description ?? '').slice(0, 2000), parameters: tool.parameters ?? { type: 'object', properties: {} } })
+    out.push({ name: tool.name, description: room ? String(tool.description ?? '') : String(tool.description ?? '').slice(0, 2000), parameters: tool.parameters ?? { type: 'object', properties: {} } })
   }
   return out
 }
@@ -137,7 +179,8 @@ function addedText(previous, changed) {
 
 /**
  * The hooks of one turn, or null when none run (transport.forTurn gave none).
- * @param base - { chatId, providerApi, modelId, stream, hasExternalTools, nativeTools, thinkingOff, effort }
+ * @param base - { chatId, providerApi, modelId, stream, hasExternalTools, nativeTools, thinkingOff, effort }; `wholeTools`:
+ *   the page's scripts (page-request.mjs), whose tools are taken whole
  * @param onNote - (pluginName or '', text): the error log.
  */
 export function turnHooks(hooks, base, { onNote = () => {} } = {}) {
@@ -167,7 +210,13 @@ export function turnHooks(hooks, base, { onNote = () => {} } = {}) {
      */
     before(request, { turnKind = 'story', isContinue = false, userIndex = -1 } = {}) {
       if (!hooks.has('beforeRequest')) return { request, replace: null, options: {} }
-      const original = request.messages.map(shown)
+      const pictures = new Map()
+      const original = request.messages.map(message => shown(message, picture => {
+        const id = `p${pictures.size + 1}`
+        pictures.set(id, picture)
+        return id
+      }))
+      const own = new Set((original[userIndex]?.pictures ?? []).map(({ id }) => id))
       const start = { system: String(request.system ?? ''), messages: original, tools: [], toolChoice: undefined, options: {}, rules: [], tags: [] }
       const options = { stream: base.stream, maxTokens: request.maxTokens ?? null, thinkingOff: base.thinkingOff, effort: base.effort }
       const memory = new Map()
@@ -196,10 +245,10 @@ export function turnHooks(hooks, base, { onNote = () => {} } = {}) {
         if (value.messages !== undefined) {
           const messages = checkMessages(value.messages, original)
           if (!messages) return null
-          next.messages = messages
+          next.messages = keepPictures(messages, current.messages, own)
         }
         if (value.tools !== undefined) {
-          const tools = checkTools(value.tools)
+          const tools = checkTools(value.tools, base.wholeTools ? sizeOf(original) * 2 + start.system.length * 2 + 200_000 : 0)
           if (!tools) return null
           if (base.hasExternalTools || !base.nativeTools) note(plugin.name, base.hasExternalTools ? msg`这一轮有应用自带的工具，插件给的工具没有用上` : msg`这个接口不支持模型自己的工具调用，插件给的工具没有用上`)
           else next.tools = [...next.tools.filter(tool => !tools.some(one => one.name === tool.name)), ...tools]
@@ -228,6 +277,8 @@ export function turnHooks(hooks, base, { onNote = () => {} } = {}) {
           if (insertion) report(plugin, 'included', value.memoryCount, insertion)
           else report(plugin, 'failed')
         }
+        const lost = picturesIn(current.messages).length - picturesIn(next.messages).length
+        if (lost > 0) note(plugin.name, msg`改过消息以后，有 ${lost} 张图片这一次没有发出去`)
         return next
       }, report)
       // A retry replaces the previous attempt. A continuation is not a fresh story request.
@@ -255,7 +306,7 @@ export function turnHooks(hooks, base, { onNote = () => {} } = {}) {
           ...(systemChanged ? { system: end.system } : {}),
           // Unchanged, the messages go as they were, with the app's cache marks.
           // Changed, those the hook left alone go as they were all the same (restore).
-          ...(historyChanged ? { messages: restore(end.messages, request.messages, original) } : {}),
+          ...(historyChanged ? { messages: restore(end.messages, request.messages, original, pictures) } : {}),
           ...(tools ? { tools, ...(end.toolChoice ? { toolChoice: end.toolChoice } : {}) } : {}),
         },
         replace: set?.rules.length ? set : null,

@@ -16,6 +16,7 @@ import { estimateTokens } from './context.mjs'
 import { msg } from './i18n.mjs'
 import { estimateCost } from './models.mjs'
 import { complete, isProviderRef, providerError, refLabel, resolveRef } from './providers.mjs'
+import { currentOrigin, runWithOrigin } from './origin.mjs'
 import { cleanRoster, ROSTER_MAX, cleanTone } from './roster.mjs'
 import { httpError, newId, readJsonFile, writeJson } from './store.mjs'
 import { normalizeCard } from './cards.mjs'
@@ -506,7 +507,8 @@ export function createNovelVn(store, { media, ledger = null, proxyNow = () => nu
     }
     await saveBook(card.id, book)
     const chat = await newChat(card.id, book)
-    await open(card.id, 0)
+    // The import window said what tidying comes to: the player has asked for these.
+    await open(card.id, 0, { asked: true })
     return { cardId: card.id, chatId: chat.id }
   }
 
@@ -539,11 +541,11 @@ export function createNovelVn(store, { media, ledger = null, proxyNow = () => nu
    * 打开第 i 章: the chapters up to it put into the chat in order (each a round: its title, its text), the book's place
    * set to it, and it and the ones after it marked (as many as 提前 says).
    */
-  function open(cardId, i) {
-    return oneOpen(cardId, () => openNow(cardId, i))
+  function open(cardId, i, { asked = false } = {}) {
+    return oneOpen(cardId, () => openNow(cardId, i, asked))
   }
 
-  async function openNow(cardId, i) {
+  async function openNow(cardId, i, asked) {
     let book = await loadBook(cardId)
     const at = Math.max(0, Math.min(book.chapters.length - 1, Math.round(Number(i)) || 0))
     const chat = await chatOf(cardId, book)
@@ -609,7 +611,8 @@ export function createNovelVn(store, { media, ledger = null, proxyNow = () => nu
     }
     if (book.marking !== 'off') {
       const ahead = Array.from({ length: 1 + (book.ahead ?? AHEAD) }, (_, k) => at + k).filter(n => n < book.chapters.length && !book.marks[n]?.ok)
-      enqueue(cardId, ahead, { first: true })
+      // The chapter opened is the player's asking; the ones after it the app's own doing as the reading goes on (origin.mjs).
+      enqueue(cardId, ahead, { first: true, unasked: n => !asked && n > at })
     }
     return view(cardId)
   }
@@ -662,16 +665,21 @@ export function createNovelVn(store, { media, ledger = null, proxyNow = () => nu
 
   // ─── Marking ───────────────────────────────────────────────────────
 
-  /** Chapters to mark, in this order; `first`: ahead of the ones already waiting (the one being opened). */
-  function enqueue(cardId, chapters, { first = false, width = 1, again = false } = {}) {
+  /** Chapters to mark, in this order; `first`: ahead of the ones already waiting (the one being opened); `unasked`: n → nobody asked for that one. */
+  function enqueue(cardId, chapters, { first = false, width = 1, again = false, unasked = () => false } = {}) {
     let job = jobs.get(cardId)
     if (!job) {
-      job = { queue: [], running: new Set(), controller: new AbortController(), width: 1, retry: null, again: new Set() }
+      job = { queue: [], running: new Set(), controller: new AbortController(), width: 1, retry: null, again: new Set(), origins: new Map() }
       jobs.set(cardId, job)
     }
     // 重新整理: marked anew though they have marks; theirs stay until the new ones are in.
     if (again) for (const n of chapters) job.again.add(n)
     const fresh = chapters.filter(n => !job.queue.includes(n) && !job.running.has(n))
+    // Each chapter goes out as who asked for it, not as the one before it in the queue; the player's own asking stands.
+    for (const n of chapters) {
+      const origin = unasked(n) ? { ...currentOrigin(), kind: 'background' } : currentOrigin()
+      if (fresh.includes(n) || origin.kind === 'user') job.origins.set(n, origin)
+    }
     job.queue = first ? [...fresh, ...job.queue] : [...job.queue, ...fresh]
     job.width = Math.max(job.width, width)
     pump(cardId)
@@ -683,7 +691,7 @@ export function createNovelVn(store, { media, ledger = null, proxyNow = () => nu
     while (job.running.size < job.width && job.queue.length && !job.controller.signal.aborted) {
       const n = job.queue.shift()
       job.running.add(n)
-      markChapter(cardId, n, job).finally(() => {
+      runWithOrigin(job.origins.get(n), () => markChapter(cardId, n, job)).finally(() => {
         job.running.delete(n)
         // A job stopped (停下) while this was asked: a newer one may have its place, and it is that one's to run.
         if (jobs.get(cardId) !== job) return

@@ -5,7 +5,7 @@ import { t } from '/i18n.js'
 
 export const PART_TEXT = () => ({
   roster: [t`角色名册和人设图`, t`名册里的角色、长相和衣着的描述，和各自的人设图`],
-  sprites: [t`立绘和表情`, t`每个角色的立绘和表情图。它们跟着名册里的角色走，所以名册会一起带上`],
+  sprites: [t`立绘和表情`, t`每个角色的立绘、表情和动作，衣柜里每套衣服的图。它们跟着名册里的角色走，所以名册会一起带上`],
   scenes: [t`场景图`, t`各个地点的场景图：视觉小说的背景、状态栏顶上和开场页用的`],
   cgs: [t`卡的 CG`, t`视觉小说里按剧情全屏放的 CG，一组一幕`],
   stickers: [t`表情包`, t`群聊显示里每个角色自己的表情包。它们跟着名册里的角色走，所以名册会一起带上`],
@@ -63,7 +63,7 @@ export async function openCardPack({ api, el, toast, guard, download }, card) {
       settle()
     } })
     boxes.set(part.key, box)
-    const amount = part.key === 'roster' ? t`${part.count} 个角色` : part.key === 'regex' ? t`${part.count} 个` : part.key === 'settings' || part.key === 'rules' ? '' : t`${part.count} 张`
+    const amount = part.key === 'roster' ? t`${part.count} 个角色` : part.key === 'regex' ? t`${part.count} 个` : part.key === 'settings' || part.key === 'rules' || !part.count ? '' : t`${part.count} 张`
     return el('label', { class: 'card-pack-row' }, [
       box,
       el('span', { class: 'card-pack-name' }, [el('b', { text: label }), el('small', { class: 'hint', text: hint })]),

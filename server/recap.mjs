@@ -5,6 +5,10 @@
 // compaction still fork from the old session.
 import { replaceMacros } from './prompt.mjs'
 import { assembleTask } from './task-asks.mjs'
+import { pictureNote } from './chat-pictures.mjs'
+import { withoutHidden } from '../web/shared/hide-floors.js'
+
+export { withoutHidden }
 
 /** `format` of an exported story archive (see chats.mjs exportStory). */
 export const STORY_FORMAT = 'agent-tavern-story'
@@ -116,15 +120,6 @@ export function storyPath(path) {
   return [{ id: 'opening', role: 'assistant', text: '' }, ...recent.map(({ role, text }) => ({ role, text })), ...path]
 }
 
-/**
- * `path` without its hidden rounds (隐藏这一轮): each reply marked `hidden` and the player's
- * message before it. What the model reads; the chat keeps and shows them.
- */
-export function withoutHidden(path) {
-  if (!path.some(node => node.hidden || node.deleted)) return path
-  return path.filter((node, index) => !node.hidden && !node.deleted && !(node.role === 'user' && path[index + 1]?.hidden))
-}
-
 /** User turns the story on `path` has had, counting those before an import. */
 export function storyTurns(path) {
   const before = path[0]?.compaction?.imported ? Number(path[0].compaction.turns) || 0 : 0
@@ -150,7 +145,8 @@ export function recentExchanges(path, names, transform = ({ text }) => text, tur
   if (tail[0]?.role === 'assistant') tail.shift()
   return tail
     .map((node, index) => {
-      const text = String(transform({ role: node.role, text: node.text, depth: tail.length - 1 - index, node }) ?? '').trim()
+      const said = String(transform({ role: node.role, text: node.text, depth: tail.length - 1 - index, node }) ?? '').trim()
+      const text = [pictureNote(node), said].filter(Boolean).join('\n')
       return text ? `【${node.role === 'user' ? names.user : names.char}】\n${text}` : ''
     })
     .filter(Boolean)

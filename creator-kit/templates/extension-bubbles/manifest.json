@@ -1,0 +1,11 @@
+{
+  "format": "cicatavern-extension",
+  "version": 1,
+  "id": "note-bubbles",
+  "name": "便签气泡",
+  "release": "1.0.0",
+  "about": "把每条消息画成一张便签，右上角写第几楼和字数。",
+  "main": "index.js",
+  "style": "style.css",
+  "app": { "min": "4.0", "tested": "4.0" }
+}

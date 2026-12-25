@@ -34,14 +34,14 @@ test('开始之前 in short lines; the workshop\'s first page without the instal
   )
   assert.deepEqual(notice.lines, [
     '模型、画图和朗读：只连你自己添加的服务，内容只发给你填的那家。',
-    '检查更新：每天最多一次，问 GitHub 或国内镜像 cnb.cool，只发版本号。',
+    '检查更新：最多 6 小时一次，问 GitHub 或国内镜像 cnb.cool，只发版本号。',
     '酒馆助手脚本库：有些卡片界面要从 jsDelivr 等公共 CDN 加载组件。',
     '创意工坊：打开并同意后才连。登录、评论、投稿会连工坊的服务器。',
     '卡片里的网页内容可能从作者写的网址加载图片或字体。',
     '不收集使用数据，数据只存在你的设备上。',
     '本应用无任何商业推广，模型推荐用各家官方渠道。',
   ])
-  assert.deepEqual(notice.boxes, ['每天检查一次更新', '加载酒馆助手脚本库'])
+  assert.deepEqual(notice.boxes, ['自动检查更新', '加载酒馆助手脚本库'])
   assert.ok(notice.hint)
   await clickWhen("[...document.querySelectorAll('dialog.privacy-notice button')].find(b => b.textContent === '好的，开始用')")
   await until("!document.querySelector('dialog.privacy-notice')")

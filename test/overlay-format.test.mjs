@@ -5,7 +5,7 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { createStore } from '../server/store.mjs'
-import { cleanPluginFile, createPlugins, PLUGIN_FORMAT, PLUGIN_LIMITS, pluginCapacity, scanPlugin } from '../server/plugins.mjs'
+import { cleanPluginFile, createPlugins, PLUGIN_FORMAT, PLUGIN_LIMITS, pluginCapacity, pluginNeedsApp, scanPlugin } from '../server/plugins.mjs'
 import { checkItemFile } from '../server/workshop/checks.mjs'
 import { appFeatures, checkRequires, newKeyPair } from '../server/workshop/format.mjs'
 import { scanPieces } from '../server/workshop/scan.mjs'
@@ -38,7 +38,7 @@ test('overlay: plugin-only, read and switch independently detected, no scripts n
   assert.throws(() => cleanPluginFile(file('a'.repeat(limit + 1))), /pages\.overlay\.html/)
 })
 
-test('overlay: host UI and library editing are separate and cannot be requested by an unrelated page', async () => {
+test('overlay: host UI and library editing are separate; its other pages and scripts ask for them too, which needs 4.0.0', async () => {
   assert.deepEqual(uses('CicaTavern.ui.theme(); CicaTavern.ui.onThemeChange(fn); CicaTavern.overlay.preferences.get(); CicaTavern.overlay.preferences.set({})'), ['overlay'])
   for (const method of ['toast', 'dialog', 'open']) {
     assert.deepEqual(uses(`CicaTavern?.ui?.${method}()`), ['overlay', 'appUi'])
@@ -50,7 +50,10 @@ test('overlay: host UI and library editing are separate and cannot be requested 
   const unsafeElsewhere = file('<p>hello</p>')
   unsafeElsewhere.pages.settings = { html: all }
   unsafeElsewhere.scripts = [{ name: 'overlay', content: all }]
-  assert.deepEqual(scanPlugin(cleanPluginFile(unsafeElsewhere)).uses, ['settings', 'overlay'])
+  assert.deepEqual(scanPlugin(cleanPluginFile(unsafeElsewhere)).uses, ['settings', 'overlay', 'navigationRead', 'navigationSwitch', 'libraryEdit'], 'a dialog needs nothing there')
+  assert.deepEqual(pluginNeedsApp(cleanPluginFile(unsafeElsewhere)), { app: '4.0.0', file: version, abilities: { version: '4.0.0', codes: ['navigationRead', 'navigationSwitch', 'libraryEdit'] } })
+  assert.deepEqual(pluginNeedsApp(cleanPluginFile(file('CicaTavern.events.on("*", fn)'))).abilities, { version: '4.0.0', codes: ['overlay'] })
+  assert.equal(pluginNeedsApp(cleanPluginFile(file(all))).app, version)
   const report = await checkItemFile({ type: 'plugin', name: 'plugin.json', data: Buffer.from(JSON.stringify(file(all))) })
   assert.deepEqual(report.scripts.uses, ['overlay', 'navigationRead', 'navigationSwitch', 'appUi', 'libraryEdit'])
   assert.equal(report.requires.app, version)
@@ -75,8 +78,8 @@ test('overlay: intact through install, export, update, undo, portable copy and u
   assert.deepEqual((await plugins.exportOf(id)).pages, first.pages)
   await plugins.setOn(id, true)
   const next = await plugins.importJson(file(), '', { replace: id })
-  assert.equal(next.turnedOff, true, 'new navigation powers require another opt-in')
-  assert.equal(next.on, false)
+  assert.equal(next.on, true, 'an update leaves its switch')
+  assert.deepEqual(next.added, uses(html).filter(code => code !== 'overlay'), 'and what is new is marked')
   assert.deepEqual(next.uses, uses(html))
   assert.equal(await plugins.page(id, 'overlay'), html)
   assert.deepEqual((await plugins.fileOf(id)).pages, file().pages)
@@ -89,8 +92,8 @@ test('overlay: intact through install, export, update, undo, portable copy and u
   await plugins.setOn(id, true)
   const edited = await plugins.importJson(file('CicaTavern.ui.open(); CicaTavern.library.renameChat()'), '', { replace: id })
   assert.deepEqual(edited.uses, ['overlay', 'appUi', 'libraryEdit'])
-  assert.equal(edited.turnedOff, true)
-  assert.equal(edited.on, false)
+  assert.equal(edited.on, true)
+  assert.deepEqual(edited.added, ['appUi', 'libraryEdit'])
   await plugins.remove(id)
   assert.equal(await plugins.page(id, 'overlay'), '')
 })

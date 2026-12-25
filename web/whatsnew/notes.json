@@ -2354,6 +2354,111 @@
           }
         }
       ]
+    },
+    {
+      "version": "4.0.0",
+      "date": "2026-12",
+      "items": [
+        {
+          "image": "4.0.0-guide.webp",
+          "zh": {
+            "title": "应用里有使用指南了",
+            "text": "点左栏最下面的「指南」打开。功能按你想做的事分章，能直接搜。碰到报错，把提示整段粘进去搜，或者点提示旁边的「怎么解决」。不联网、没接模型也能看。\n第一次打开应用时，聊天页会写着三步：接上模型、找一张角色卡、开始第一段故事。"
+          },
+          "en": {
+            "title": "A user guide inside the app",
+            "text": "Open Guide at the bottom of the left pane. Chapters follow what you want to do, and you can search them. For an error, paste the whole message into the search box, or tap How to fix it beside the message. It works offline and without a model.\nThe first time you open the app, the chat page shows three steps: connect a model, find a character card and start your first story."
+          }
+        },
+        {
+          "image": "4.0.0-pictures.webp",
+          "zh": {
+            "title": "聊天里可以发图片",
+            "text": "点输入框左边的图片按钮，或者把图片粘贴、拖进输入框。一条消息最多 4 张。\n接着聊的时候，模型看得到最近的 4 张，看不到的会标出来。点开图可以选「以后不发给模型」。要用能看图的模型，看不了图的会提醒你。"
+          },
+          "en": {
+            "title": "Send pictures in chat",
+            "text": "Use the picture button to the left of the input box, or paste or drop pictures into it. A message can carry up to 4.\nAs the chat goes on, the model sees the latest 4, and the ones it no longer sees are marked. Open a picture and choose Stop sending it to keep it from the model. You need a model that can read images, and the app tells you when yours cannot."
+          }
+        },
+        {
+          "image": "4.0.0-closet.webp",
+          "zh": {
+            "title": "换装间：像换皮肤一样给角色换衣服",
+            "text": "点最新回复的「⋯」→「换装间…」。点一套衣服，大图马上换上，这时只是看；点「穿上」才对这段对话生效。\n每人除平时外最多 30 套，用中文写样子就能画，也可以直接传图。表情和动作也能自己加，比如坏笑、抱臂。每套衣服都可以补上自己的表情，换了衣服，表情照样会变。"
+          },
+          "en": {
+            "title": "A dressing room for your characters",
+            "text": "On the latest reply, open “⋯” → “Dressing room…”. Click an outfit to see it on the character at once; nothing changes in the story until you press “Wear”.\nEach character can have up to 30 outfits besides the usual one. Describe one in your own words and have it drawn, or upload a picture. You can also add expressions and poses of your own, such as a smirk or crossed arms, and give every outfit its own expressions."
+          }
+        },
+        {
+          "image": "4.0.0-undo.webp",
+          "zh": {
+            "title": "删错了能找回来，改动撤得回",
+            "text": "删掉的角色卡、预设、世界书、人设和文风会放进回收站，留 30 天，还原后立绘和存档都在。删的时候不再先问一遍，提示上就有「撤销」。\n插件和脚本改过什么也会记下来，可以单独撤，也可以全部撤。你后来又改过的地方，会把两份都给你看，由你选。\n在「设置 → 更多 → 改动和回收站」。"
+          },
+          "en": {
+            "title": "Bring back what you deleted, undo what was changed",
+            "text": "Deleted cards, presets, lorebooks, personas and styles go to the recycle bin for 30 days, and come back with their pictures and saves. The app no longer asks before deleting; the message afterwards has an Undo button.\nWhat plugins and scripts change is recorded too, and you can undo one change or all of them. Where you have edited since, you see both versions and choose.\nIt's under Settings → More → Changes and recycle bin."
+          }
+        },
+        {
+          "image": "4.0.0-chatgpt.webp",
+          "zh": {
+            "title": "有 ChatGPT 会员，登录就能聊",
+            "text": "在电脑上打开「模型供应商」→「ChatGPT 会员」，用 OpenAI 官方的登录。不用 API Key，用的是你的会员额度。\n自动做的小活默认不用它，要用自己打开。手机应用里不能登录，也不能用它画图。"
+          },
+          "en": {
+            "title": "Have a ChatGPT plan? Sign in and chat",
+            "text": "On a computer, open “Model providers” → “ChatGPT plan” and sign in with OpenAI's own page. There's no API key; it uses your plan.\nThe small jobs the app does by itself don't use it unless you turn that on. You can't sign in from the phone apps, and it can't draw pictures."
+          }
+        },
+        {
+          "image": "4.0.0-plugins.webp",
+          "zh": {
+            "title": "插件和卡能做的更多，盘面也能换",
+            "text": "有的卡带自己画的经营盘面，有的插件给所有卡换一块。装了、开着才看得到「换盘面」，随时能换回自带的。\n插件可以有自己的整页，也能在消息菜单和消息下面加东西，应用会写明是哪个插件加的。手机上，插件的面板在顶栏有了入口。\n插件还能替你安排店里的事。打烊、招人、表白这类撤不回来的事，要你亲手点才算数。"
+          },
+          "en": {
+            "title": "More from plugins and cards, and a board you can swap",
+            "text": "Some cards bring their own venue board, and some plugins replace the board for every card. Change board appears when you have one turned on, and you can always go back to the built-in board.\nPlugins can have a full page of their own and add items to a message's menu or below a message. The app says which plugin added them. On phones, plugin panels now open from the top bar.\nPlugins can also arrange work in your venue. Things that cannot be undone, such as closing for the day, hiring or confessing, only count when you press them yourself."
+          }
+        },
+        {
+          "image": "4.0.0-extensions.webp",
+          "zh": {
+            "title": "可以装扩展了，插件也更好管",
+            "text": "扩展直接在应用的页面里运行，能换整个界面，也能在发送前处理你写的话。它能读你的所有聊天和 API 密钥，只装你信得过的人写的。每次安装前会存一份快照，弄坏了能退回，打不开时会先不带扩展启动。iPhone 和 iPad 上没有扩展。\n插件的每项权限都能单独关，更新插件不会再把它关掉。角色卡和插件还能带自己的斜杠命令，在输入框里打 / 就会列出来。"
+          },
+          "en": {
+            "title": "Extensions, and plugins that are easier to manage",
+            "text": "An extension runs in the app's own page. It can change the whole interface or work on what you write before it is sent. It can also read all your chats and API keys, so only install ones from people you trust. A snapshot is saved before each install so you can go back, and if the app can't start with an extension, it starts without it. Extensions aren't available on iPhone and iPad.\nYou can turn off each of a plugin's permissions, and updating a plugin no longer turns it off. Cards and plugins can also bring their own slash commands: type / in the input box to see them."
+          }
+        },
+        {
+          "icon": "⚡",
+          "zh": {
+            "title": "长对话更轻，还有这些",
+            "text": "记忆簿能记 1000 条，以前是 300 条。说同一件事的旧条目可以合并，也能一次删很多条，都能撤销。\n变量很多的长对话，安卓手机和电脑上打开的等待大约短了三分之一，iPhone 上短一成左右。回复写完后能更快接着玩，连着聊时占用的内存也少了。短对话差别不大。\n用现有世界书做卡时会先读完整本，书太长就分批读，页面会先写明要多调用几次模型。\n视觉小说里逐句朗读，说话的人会跟着语音张嘴。卡带了口型图才有，可以关。\niPhone 和 iPad 上，插件在发送前的整理快了很多。"
+          },
+          "en": {
+            "title": "Lighter long chats, and more",
+            "text": "The memory book now holds 1,000 entries, up from 300. Old entries about the same thing can be merged, and you can delete many at once. Both can be undone.\nLong chats with many variables open about a third faster on Android and computers and about a tenth faster on iPhone. You can carry on sooner after a reply finishes, and they use less memory as you keep playing. Short chats feel much the same.\nWhen you make a card from an existing lorebook, the whole book is read first. Very long books are read in batches, and the page tells you how many extra model calls that takes.\nIn the visual novel, whoever is speaking moves their mouth with the voice if the card has mouth pictures. You can turn this off.\nOn iPhone and iPad, the work plugins do before a message is sent is much faster."
+          }
+        },
+        {
+          "icon": "🔧",
+          "zh": {
+            "title": "修好的",
+            "text": "对话修改写到一半停了，会自动接着写完。还是没写完会告诉你，只有前半截的那一处默认不勾。\n手机上应用被系统关掉后再打开，会回到原来那一行，没发出的草稿还在。\n开着代理的 TUN 模式时，单张 PNG 的卡也能下载配套素材了。\n经营里改换茬安排，等这一茬收完才换，不再从头重长。\n手机上拉出侧栏时，插件和卡的小窗不再盖住按钮；打开、关上大窗口时不再闪一下。\n安卓上按返回，先回到上一页，不再直接关掉整个窗口。"
+          },
+          "en": {
+            "title": "Fixed",
+            "text": "An edit made by chatting that stops halfway now carries on by itself. If it still cannot finish, the app says so and leaves the half-written change unticked.\nOn a phone, if the system closed the app while you were away, you return to the same line with your unsent draft.\nSingle-PNG cards can download their media while a proxy runs in TUN mode.\nIn venues, a changed crop order starts after the current harvest instead of growing the last crop again.\nOn phones, small windows from plugins and cards no longer cover the buttons in an open side pane, and large windows no longer flicker as they open and close.\nOn Android, Back goes to the previous page first instead of closing the whole window."
+          }
+        }
+      ]
     }
   ]
 }

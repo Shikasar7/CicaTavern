@@ -3,6 +3,7 @@
 // Shared with the server (server/scenes.mjs matches places) and the tests, so
 // it keeps to what the phone app's Node has: no \p{…}, Intl or normalize().
 import { FOLD_TAG, reasoningRegex, timeBoxOf } from './basic.js'
+import { faceFor } from './closet.js'
 import { CG_KINDS, EFFECT_KINDS, faceOf, markEffects } from './stage.js'
 import { getPath } from './vars.js'
 import { OPS, varHolds } from './plot.js'
@@ -160,6 +161,33 @@ export function joinTwins(names, sexOf) {
     if (twin?.id) one.id = twin.id
   }
   return names
+}
+
+/** A variable's value, an old MVU one kept as [value, "description"] too. */
+export const plainValue = value => (Array.isArray(value) && value.length === 2 && typeof value[1] === 'string' ? value[0] : value)
+
+/**
+ * What a chat's variables say someone is (性别: 男 or 女), for a person a card draws both ways (joinTwins); '' when they
+ * do not. A 开局选择 on the card's cover that is about them (`who`) says where: 「故人.性别」 for 江离; else a 性别 kept
+ * under their name.
+ * @param choices - the card's cover.choices, or none.
+ */
+export function saidSex(choices, state, name) {
+  const choice = name ? choices?.find(one => one.who === name) : null
+  const said = choice ? plainValue(getPath(state, choice.path)) : ''
+  return typeof said === 'string' && said ? said.trim() : sexUnder(state, name)
+}
+
+function sexUnder(state, name, depth = 0) {
+  if (!state || typeof state !== 'object' || depth > 3) return ''
+  const own = state[name]
+  const said = own && typeof own === 'object' ? own.性别 ?? own.gender ?? own.sex : '' // i18n-ignore: a variable's name in a card
+  if (typeof said === 'string' && said) return said.trim()
+  for (const value of Object.values(state)) {
+    const found = value && typeof value === 'object' && !Array.isArray(value) ? sexUnder(value, name, depth + 1) : ''
+    if (found) return found
+  }
+  return ''
 }
 
 /**
@@ -613,12 +641,12 @@ export function wearValue(state, path) {
   return /^(?:无|没有|未知|暂无|none|null|undefined|n\/a|[-—.…]+)$/i.test(text) ? '' : text.slice(0, 60)
 }
 
-/** Which of the outfits (by name) a variable's words mean: that name, else the last of those said in it; null for none of them. */
+/** Which of the outfits (by name) a variable's words mean: that name, else one it had before (`was`), else the last of those said in it; null for none of them. */
 export function outfitSaid(outfits, words) {
   const plain = text => String(text ?? '').replace(/\s+/g, '').toLowerCase()
   const said = plain(words)
   if (!said) return null
-  const same = outfits.find(item => plain(item.name) === said)
+  const same = outfits.find(item => plain(item.name) === said) ?? outfits.find(item => item.was?.some(old => plain(old) === said))
   if (same) return same
   const within = outfits.filter(item => plain(item.name).length > 1 && said.includes(plain(item.name)))
   return within.sort((a, b) => said.lastIndexOf(plain(b.name)) - said.lastIndexOf(plain(a.name)) || plain(b.name).length - plain(a.name).length)[0] ?? null
@@ -628,7 +656,7 @@ export function outfitSaid(outfits, words) {
  * Which of the 衣柜 each cast member has on, for the 立绘 on the stage: Map(entry id → outfit id), of those in something
  * other than the usual one that the 衣柜 lists (server/wear.mjs wearOn says the same of the pictures).
  * @param path - the chat's nodes up to and with the reply on screen.
- * @param roster - the card's cast ({ id, wardrobe }).
+ * @param roster - the card's cast ({ id, wardrobe: [{ id, name, was? }] }).
  * @param idOf - a name as written → the entry's id.
  * @param seen - of the last reply, the marks read so far: [{ name, outfit }]; null for all of them.
  * @param read - whether the last reply has been read to where its variables change (wearPath).
@@ -643,7 +671,11 @@ export function wornOn(path, roster, idOf, seen = null, read = true) {
   const put = (id, outfit) => {
     const entry = people.find(item => item.id === id)
     if (!entry) return
-    const found = entry.wardrobe.find(item => (outfit.id ? item.id === outfit.id : plain(item.name) === plain(outfit.name)))
+    const named = plain(outfit.name)
+    const found = outfit.id
+      ? entry.wardrobe.find(item => item.id === outfit.id)
+      // Renamed since: the marks written before still say its old name.
+      : entry.wardrobe.find(item => plain(item.name) === named) ?? entry.wardrobe.find(item => item.was?.some(old => plain(old) === named))
     if (found) on.set(id, found.id)
     else on.delete(id)
   }
@@ -699,28 +731,37 @@ function takeEffects(text) {
 
 /**
  * One line's marks taken out: the line as read, who says the quote starting
- * at each place in it ({ at, name, face }), and the effects asked for. A mark
- * alone on the line comes as `lone` ({ name, face }), the line kept as it is:
+ * at each place in it ({ at, name, face, word }), and the effects asked for. A mark
+ * alone on the line comes as `lone` ({ name, face, word }), the line kept as it is:
  * it names the next line's speaker when that line opens with a quote.
+ * `face` is what the word means for anyone; `word`, as written, may be one of the
+ * speaker's own (markFace, once it is known who that is).
  */
 export function takeMarks(row, { partial = false } = {}) {
   const { text: rest, effects } = takeEffects(String(row ?? ''))
   const lone = LONE_MARK.exec(rest)
   // (On the last row of a reply coming in, its quote is still to come.)
-  if (lone && !isEffectKind(lone[1])) return { text: partial ? '' : rest, says: [], lone: { name: lone[1], face: faceOf(lone[2]) }, effects }
+  if (lone && !isEffectKind(lone[1])) return { text: partial ? '' : rest, says: [], lone: { name: lone[1], face: faceOf(lone[2]), word: lone[2] }, effects }
   const says = []
   let text = ''
   let last = 0
   for (const match of rest.matchAll(SAY_MARK)) {
     if (isEffectKind(match[1])) continue
     text += rest.slice(last, match.index)
-    says.push({ at: text.length, name: match[1], face: faceOf(match[2]) })
+    says.push({ at: text.length, name: match[1], face: faceOf(match[2]), word: match[2] })
     last = match.index + match[0].length
   }
   text += rest.slice(last)
   if (partial) text = text.replace(OPEN_MARK, '')
   return { text, says, lone: null, effects }
 }
+
+/**
+ * The face a mark of takeMarks gives its speaker: a 表情 or 动作 of their own by its very name (its id, closet.js), else
+ * the nearest of the app's.
+ * @param who - the speaker's entry of `names`, with `moods` when they have any (closet.js withMoods); or none.
+ */
+export const markFace = (mark, who) => (who?.moods?.length ? faceFor(mark.word, who.moods) : mark.face)
 
 /**
  * Text with the marks for the chat: a speaker's mark becomes `wrap(name)`
@@ -775,9 +816,10 @@ function castName(name, names) {
  * come as kind 'option', `plain` their text. A header line (日期 · 时辰 · 地点),
  * at the top or where the story moves on halfway, comes as kind 'scene' with
  * `where` ({ time, place, weather }); a rule between scenes (---) goes.
- * @param names - speakerNames().
+ * A marked line has `expression`, how its speaker looks: one of stage.js EXPRESSIONS, or the id of one of their own.
+ * @param names - speakerNames(), with `moods` for those who have their own (closet.js withMoods).
  * @param partial - the reply is still coming in (its last line may be cut short).
- * @returns {{ kind: 'narration'|'dialogue'|'option'|'scene', text: string, plain: string, speaker: string|null, where?: object }[]}
+ * @returns {{ kind: 'narration'|'dialogue'|'option'|'scene', text: string, plain: string, speaker: string|null, expression?: string, where?: object }[]}
  */
 export function splitLines(text, { names = [], max = 90, partial = false } = {}) {
   const source = withOptionsOnly(withoutFolds(text).replace(/<(script|style)\b[\s\S]*?<\/\1>/gi, ''))
@@ -891,7 +933,7 @@ export function splitLines(text, { names = [], max = 90, partial = false } = {})
         if (mark) {
           mark.used = true
           speaker = castName(mark.name, names)
-          face = mark.face
+          face = markFace(mark, names.find(entry => entry.name === speaker))
         } else {
           const pronoun = pronounNear(beat.before, beat.after)
           speaker = guessSpeaker(beat.before, beat.after, names) ?? label ?? (pronoun ? byPronoun(pronoun, names, recent) : null) ?? rowSpeaker
@@ -1259,7 +1301,7 @@ function atHeader(line, index) {
  * needs a date or time beside the place. → { time, place, weather } or null.
  */
 // 【玛丽|思考】「三年前的事了。」: someone speaking. The bar is no separator here, and what she says of years no date.
-const SPOKEN = /^【[^【】|｜]{1,24}[|｜][^【】|｜]{0,12}】\s*\S/
+const SPOKEN = /^【[^【】|｜]{1,24}[|｜][^【】|｜]{0,24}】\s*\S/
 
 export function headerPlace(text) {
   // The first three lines with something in them, and no more read: a long reply was read whole for three lines.

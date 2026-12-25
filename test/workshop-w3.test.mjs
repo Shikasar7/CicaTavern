@@ -2,8 +2,9 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { exportCard } from '../server/cards.mjs'
 import { scanPlugin } from '../server/plugins.mjs'
+import { upgradeDiff } from '../web/shared/abilities.js'
 import { exportPreset } from '../server/presets.mjs'
-import { asksMore, moreThan, scanCard, scanPromptCode, unionScripts } from '../server/workshop/scan.mjs'
+import { scanCard, scanPromptCode, unionScripts } from '../server/workshop/scan.mjs'
 
 const card = data => ({ spec: 'chara_card_v3', data: { name: 'Card', ...data } })
 const preset = content => ({ prompts: [{ identifier: 'main', content }] })
@@ -107,9 +108,9 @@ test('W2: preset changes are a card-only ability and count as more on updates', 
     const after = scanCard(scripted(content))
     assert.ok(after.uses.includes('preset'), api)
     assert.ok(!scanPlugin({ scripts: [{ name: 'Helper', content }], pages: {} }).uses.includes('preset'), api)
-    const more = moreThan(before, unionScripts(before, after))
-    assert.deepEqual(more.uses, ['preset'], api)
-    assert.ok(asksMore(more), api)
+    const more = upgradeDiff(before, unionScripts(before, after))
+    assert.deepEqual(more.uses.added, ['preset'], api)
+    assert.ok(more.more, api)
   }
   assert.equal(scanCard(card({ description: 'replacePreset("in_use")' })), null)
 })

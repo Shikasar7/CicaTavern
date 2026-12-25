@@ -132,6 +132,7 @@ test('at nothing the player goes mad, and comes to', () => {
 
 test('a line of dialogue is no date, however many years it talks of', () => {
   const box = '<time_box>1925年10月19日 周一 傍晚6:24｜图书馆｜大雨</time_box>'
+  assert.equal(headerPlace('【玛丽|leaning on the wall】「三年前的事了。」'), null, 'one of the player\'s own, longer words')
   const spoken = '【玛丽|思考】「这是他的字。可《运河年鉴》三年前就从目录里撤掉了。」'
   assert.deepEqual([...new Set(timesIn(`${box}\n${spoken}`))], ['1925年10月19日 周一 傍晚6:24'])
   assert.equal(storyDay([{ text: `${box}\n${spoken}` }, { text: `${box}\n【管理员|平静】「我在这座图书馆干了二十六年。」` }]).day, 1)

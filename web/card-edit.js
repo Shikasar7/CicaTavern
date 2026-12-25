@@ -29,6 +29,7 @@ import { coverPage } from '/cover.js'
 import { statusBar } from '/status.js'
 import { createTalk } from '/talk.js'
 import { historyStrip, keptItems, pngOf } from '/draw-choice.js'
+import { watchElsewhere } from '/edit-elsewhere.js'
 
 const ICON_CLOSE = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>'
 
@@ -159,6 +160,7 @@ export function initCardEdit({ api, el, toast, guard, saveFile, saveDownload = n
   // ─── Data ─────────────────────────────────────────────────────────────
   /** A card view from the server; fromForge is only worked out when the window opens. */
   function absorb(card) {
+    state.elsewhere = null
     // regexSets (the 正则集 attached) come with the window's own read, as fromForge does.
     state.card = { ...card, fromForge: card.fromForge ?? state.card?.fromForge ?? false, regexSets: card.regexSets ?? state.card?.regexSets ?? [] }
     view.sub.textContent = state.card.name
@@ -324,7 +326,14 @@ export function initCardEdit({ api, el, toast, guard, saveFile, saveDownload = n
   function greetingsSection(card) {
     const list = card.greetings.length ? card.greetings : ['']
     const areas = []
-    const saveAll = () => save({ greetings: areas.map(area => area.value) }, { redraw: true })
+    // They are saved together: one not written in goes as it is now, where something else changed them meanwhile.
+    const saveAll = () => {
+      const now = state.elsewhere?.greetings ?? list
+      const written = i => areas[i] && areas[i].value !== (list[i] ?? '')
+      const greetings = now.map((text, i) => (i < list.length && written(i) ? areas[i].value : text))
+      areas.forEach((area, i) => { if ((i >= list.length || i >= now.length) && written(i)) greetings.push(area.value) })
+      save({ greetings }, { redraw: true })
+    }
     const blocks = list.map((text, i) => {
       const area = el('textarea', { class: 'ce-text', rows: String(Math.min(14, Math.max(4, text.split('\n').length + 1))), spellcheck: 'false', 'aria-label': t`开场白 ${i + 1}` })
       area.value = text
@@ -936,6 +945,33 @@ export function initCardEdit({ api, el, toast, guard, saveFile, saveDownload = n
     renderMain()
     loadStatus()
   })
+  // A plugin, a script, an undo changed the card meanwhile (edit-elsewhere.js).
+  const seen = ({ fromForge: _forge, regexSets: _sets, changed: _changed, prefix: _prefix, ...card }) => JSON.stringify(card)
+  const elsewhere = watchElsewhere({
+    el, dialog, settled: () => state.saving,
+    read: () => api(`/api/cards/${state.card.id}/edit`).catch(error => {
+      if (error.status !== 404) throw error
+      return null
+    }),
+    same(fresh) {
+      if (seen(fresh) !== seen(state.card)) return false
+      // Its picture is not in what is read.
+      state.avatarAt = Date.now()
+      renderPicture()
+      return true
+    },
+    kept: fresh => { state.elsewhere = fresh },
+    show(fresh) {
+      absorb(fresh)
+      state.avatarAt = Date.now()
+      renderMain()
+      loadStatus()
+    },
+    gone() {
+      dialog.close()
+      toast(t`这张卡刚才在别处被删掉了，「修改角色卡」关上了`, 6000)
+    },
+  })
   $('book-dialog')?.addEventListener('close', readAgain)
   $('card-check-dialog')?.addEventListener('close', readAgain)
   dialog.addEventListener('close', () => talk.stop())
@@ -996,6 +1032,9 @@ export function initCardEdit({ api, el, toast, guard, saveFile, saveDownload = n
           state.opening = false
         }
       }
+    }),
+    changedElsewhere: guard(async ids => {
+      if (dialog.open && state.card && !state.opening && ids.includes(state.card.id)) await elsewhere.changed()
     }),
     /**
      * The card was replaced from a file (导入角色卡 → 更新这张卡): a window still on it holds the old card, and saving

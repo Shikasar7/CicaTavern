@@ -4,7 +4,7 @@
 // or passed over.
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { access, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import zlib from 'node:zlib'
@@ -12,6 +12,7 @@ import { PACK_MANIFEST, cleanParts } from '../server/card-pack.mjs'
 import { readPngText, writeCardPng } from '../server/cards.mjs'
 import { createApp } from '../server/http.mjs'
 import { crcOf, zipEntries as writeZip } from '../server/update/zip.mjs'
+import { MOOD_ID, WARDROBE_MAX } from '../web/shared/closet.js'
 import { zipData, zipEntries } from '../web/shared/zip.js'
 
 // A one-pixel PNG, a tiny JPEG's first bytes with filler, a WebP header: enough for the app's picture checks.
@@ -40,7 +41,7 @@ async function setup(t) {
     return { status: res.status, body: await res.json() }
   }
   const download = async pathname => Buffer.from(await (await fetch(`${base}${pathname}`)).arrayBuffer())
-  return { app, call, upload, download }
+  return { app, call, upload, download, dataRoot }
 }
 
 /** A card with everything a pack can take: cast with a reference picture, sprite, expression, scene, cover, foe picture, skill picture, a 正则集, settings. */
@@ -295,4 +296,225 @@ test('表情包 go with their cast: each member\'s pack and its pictures, onto t
   assert.equal(view.packs[girl.id].items.length, 15)
   const arrived = view.packs[girl.id].items.find(item => item.mood === '开心')
   assert.ok(arrived.file)
+})
+
+// ─── 换装间 (plans/85) ──────────────────────────────────────────────────
+
+/** A picture of its own, told apart by its last bytes. */
+const pic = n => Buffer.concat([PNG.subarray(0, 33), Buffer.from([n & 255, n >> 8])])
+const picUrl = n => url(pic(n), 'png')
+/** The number of a picture kept for a card. */
+const numberIn = async (download, cardId, file) => (await download(`/api/sprites/${cardId}/${file}`)).subarray(33).readUInt16LE(0)
+const ok = async (answer, status = 200) => {
+  const got = await answer
+  assert.equal(got.status, status, JSON.stringify(got.body))
+  return got.body
+}
+
+/** A card with a full closet: a 表情 and a 动作 with pictures, one with none yet, faces in an outfit; 微动 and another style on some. */
+async function closetCard({ call, dataRoot }, name = '雨宿') {
+  const card = await ok(call('/api/cards/import', { method: 'POST', body: { filename: `${name}.png`, data: writeCardPng(PNG, { ...CARD, data: { ...CARD.data, name } }).toString('base64') } }))
+  const at = `/api/cards/${card.id}`
+  const roster = [{ id: 'girl01', name: '林小雨', kind: 'girl', wardrobe: [{ id: 'night1', name: '夜行衣', tags: 'black bodysuit', when: '夜里' }] }]
+  await ok(call(`${at}/media`, { method: 'PUT', body: { roster } }))
+  await writeFile(path.join(dataRoot, 'cards', card.id, 'art-styles.json'), JSON.stringify({ var: '', styles: [{ id: 'ink', name: '水墨' }, { id: 'aurora', name: '极光' }] }))
+  const put = (where, body) => ok(call(`${at}/${where}`, { method: 'PUT', body }))
+  await put('sprites/girl01', { image: picUrl(1) })
+  await put('sprites/girl01/outfits/night1', { image: picUrl(2) })
+  const smirk = (await ok(call(`${at}/closet/girl01/moods`, { method: 'POST', body: { name: '坏笑', kind: 'face', tags: 'smirk', image: picUrl(3) } }))).moodId
+  const arms = (await ok(call(`${at}/closet/girl01/moods`, { method: 'POST', body: { name: '抱臂', kind: 'pose', tags: 'crossed arms', image: picUrl(4) } }))).moodId
+  const sword = (await ok(call(`${at}/closet/girl01/moods`, { method: 'POST', body: { name: '拔剑', kind: 'pose' } }))).moodId
+  await put('sprites/girl01/outfits/night1/expressions/smile', { image: picUrl(5) })
+  await put(`sprites/girl01/outfits/night1/expressions/${smirk}`, { image: picUrl(6) })
+  await put(`sprites/girl01/expressions/${smirk}`, { image: picUrl(7), style: 'aurora' })
+  await put('sprites/girl01/live', { kind: 'dressed', key: 'night1:smile', depth: picUrl(8) })
+  return { id: card.id, at, smirk, arms, sword }
+}
+
+const packOf = async ({ call, download }, id, include = ['sprites']) => download((await ok(call(`/api/cards/${id}/pack`, { method: 'POST', body: { include } }))).path)
+const importPack = async ({ call, upload }, zip, replace = '') => ok(call('/api/cards/import', { method: 'POST', body: { pack: (await ok(upload(zip))).pack, ...(replace ? { replace } : {}) } }))
+/** A pack with its manifest changed: fn(manifest) in place, and more files put in. */
+async function repacked(zip, fn, more = []) {
+  const files = []
+  for (const name of namesIn(zip)) {
+    let data = await fileIn(zip, name)
+    if (name === PACK_MANIFEST) {
+      const manifest = JSON.parse(data.toString('utf8'))
+      fn(manifest)
+      data = Buffer.from(JSON.stringify(manifest))
+    }
+    files.push({ name, data })
+  }
+  return writeZip([...files, ...more].map(file => ({ ...file, when: new Date(), crc: crcOf(file.data) })))
+}
+
+test('换装间 goes with the 立绘: moods, their pictures, each outfit\'s faces, 微动 and styles, the same on the imported card', async t => {
+  const ctx = await setup(t)
+  const { call } = ctx
+  const { id, smirk, arms, sword } = await closetCard(ctx)
+  const part = (await ok(call(`/api/cards/${id}/pack`))).parts.find(item => item.key === 'sprites')
+  assert.equal(part.count, 7, 'every picture counted, the other style\'s too, the 微动 one with its picture')
+  const zip = await packOf(ctx, id)
+  assert.equal(namesIn(zip).filter(name => name.startsWith('sprites/')).length, 8)
+  const manifest = JSON.parse((await fileIn(zip, PACK_MANIFEST)).toString('utf8'))
+  assert.deepEqual(manifest.closet.moods.girl01.map(mood => [mood.id, mood.name, mood.kind, mood.tags]), [[smirk, '坏笑', 'face', 'smirk'], [arms, '抱臂', 'pose', 'crossed arms'], [sword, '拔剑', 'pose', '']])
+  assert.equal(JSON.stringify([manifest.sprites, manifest.expressions, manifest.outfits]).includes(smirk), false, 'nothing of it where an older app would read')
+
+  // On another device: here the new card would take the older one's closet over anyway (scenes.inherit).
+  const there = await setup(t)
+  const { download: fetched } = there
+  const fresh = await importPack(there, zip)
+  assert.equal(fresh.arrived.sprites, 7)
+  const has = await ok(there.call(`/api/cards/${fresh.id}/sprites`))
+  assert.deepEqual(has.closet.moods, (await ok(call(`/api/cards/${id}/sprites`))).closet.moods)
+  const { own, dressed } = has.closet
+  assert.deepEqual(Object.keys(own.girl01).sort(), [smirk, arms].sort())
+  assert.equal(await numberIn(fetched, fresh.id, own.girl01[smirk].file), 3)
+  assert.equal(await numberIn(fetched, fresh.id, own.girl01[smirk].styles.aurora.file), 7)
+  assert.equal(await numberIn(fetched, fresh.id, own.girl01[arms].file), 4)
+  assert.equal(await numberIn(fetched, fresh.id, dressed.girl01.night1.smile.file), 5)
+  assert.equal(await numberIn(fetched, fresh.id, dressed.girl01.night1.smile.live.depth), 8)
+  assert.equal(await numberIn(fetched, fresh.id, dressed.girl01.night1[smirk].file), 6)
+  assert.equal(await numberIn(fetched, fresh.id, has.outfits.girl01.night1.file), 2)
+  // Out again: the same closet.
+  const again = JSON.parse((await fileIn(await packOf(there, fresh.id), PACK_MANIFEST)).toString('utf8'))
+  assert.deepEqual(again.closet, manifest.closet)
+})
+
+test('a card with none of it packs as before; moods nobody has drawn still go', async t => {
+  const ctx = await setup(t)
+  const { call } = ctx
+  const { id } = await dressedCard(ctx)
+  assert.equal('closet' in JSON.parse((await fileIn(await packOf(ctx, id), PACK_MANIFEST)).toString('utf8')), false)
+  const card = await ok(call('/api/cards/import', { method: 'POST', body: { filename: '空.png', data: writeCardPng(PNG, { ...CARD, data: { ...CARD.data, name: '空' } }).toString('base64') } }))
+  await ok(call(`/api/cards/${card.id}/media`, { method: 'PUT', body: { roster: [{ id: 'girl01', name: '林小雨' }] } }))
+  await ok(call(`/api/cards/${card.id}/closet/girl01/moods`, { method: 'POST', body: { name: '抱臂', kind: 'pose' } }))
+  const there = await setup(t)
+  const fresh = await importPack(there, await packOf(ctx, card.id))
+  assert.equal((await ok(there.call(`/api/cards/${fresh.id}/sprites`))).closet.moods.girl01[0].name, '抱臂')
+})
+
+test('a pack over a card with a closet of its own: the same name is the same mood, a taken id gets a new one, no other picture is written over', async t => {
+  const ctx = await setup(t)
+  const { call, download, dataRoot } = ctx
+  const { id, smirk, arms } = await closetCard(ctx)
+  const zip = await packOf(ctx, id)
+  const mine = await closetCard(ctx, '另一张')
+  const put = (where, body) => ok(call(`${mine.at}/${where}`, { method: 'PUT', body }))
+  await put(`sprites/girl01/expressions/${mine.smirk}`, { image: picUrl(33) })
+  // 抱臂 renamed here, and the pack's 抱臂 given its id: another mood now. What the card has that the pack has not: a
+  // mood, an outfit made here with a face in it, and the outfit new chats start in.
+  await ok(call(`${mine.at}/closet/girl01/moods/${mine.arms}`, { method: 'PUT', body: { name: '叉腰' } }))
+  const sulk = (await ok(call(`${mine.at}/closet/girl01/moods`, { method: 'POST', body: { name: '赌气', kind: 'face', image: picUrl(40) } }))).moodId
+  const { outfitId } = await ok(call(`${mine.at}/closet/girl01/outfits`, { method: 'POST', body: { name: '嫁衣', image: picUrl(41) } }))
+  await put(`sprites/girl01/outfits/${outfitId}/expressions/smile`, { image: picUrl(42) })
+  await put('closet/girl01/start', { outfit: outfitId })
+  const before = await ok(call(`${mine.at}/sprites`))
+  const sulkFile = before.closet.own.girl01[sulk].file
+  // The pack names its 立绘 and its 坏笑 as the files two other records of the card show, one in each letter case.
+  const taken = { [`sprites/${sulkFile}`]: 0 }
+  const clash = await repacked(zip, manifest => {
+    manifest.closet = JSON.parse(JSON.stringify(manifest.closet).replaceAll(arms, mine.arms))
+    manifest.sprites.girl01 = { file: sulkFile }
+    manifest.closet.own.girl01[smirk] = { ...manifest.closet.own.girl01[smirk], file: before.closet.dressed.girl01[outfitId].smile.file.toUpperCase().replace('.PNG', '.png') }
+  }, [{ name: Object.keys(taken)[0], data: pic(50) }, { name: `sprites/${before.closet.dressed.girl01[outfitId].smile.file.toUpperCase().replace('.PNG', '.png')}`, data: pic(51) }])
+
+  await importPack(ctx, clash, mine.id)
+  const after = await ok(call(`${mine.at}/sprites`))
+  const { moods, own, dressed } = after.closet
+  assert.deepEqual(moods.girl01.map(mood => mood.name), ['坏笑', '叉腰', '拔剑', '赌气', '抱臂'])
+  const idOf = name => moods.girl01.find(mood => mood.name === name).id
+  assert.equal(idOf('坏笑'), mine.smirk)
+  assert.equal(idOf('叉腰'), mine.arms)
+  assert.match(idOf('抱臂'), MOOD_ID)
+  assert.equal(new Set(moods.girl01.map(mood => mood.id)).size, 5)
+  const number = file => numberIn(download, mine.id, file)
+  assert.equal(await number(own.girl01[mine.smirk].file), 51, 'the pack\'s picture, under the card\'s id')
+  assert.equal(await number(dressed.girl01.night1[mine.smirk].file), 6)
+  assert.equal(await number(own.girl01[idOf('抱臂')].file), 4)
+  assert.equal(await number(own.girl01[mine.arms].file), 4, 'the card\'s own, its picture untouched')
+  assert.equal(await number(after.sprites.girl01.file), 50)
+  assert.equal(own.girl01[sulk].file, sulkFile)
+  assert.equal(await number(sulkFile), 40)
+  assert.equal(await number(after.outfits.girl01[outfitId].file), 41)
+  assert.equal(await number(dressed.girl01[outfitId].smile.file), 42)
+  const entry = (await ok(call(`${mine.at}/media`))).roster[0]
+  assert.deepEqual(entry.wardrobe.map(item => item.name), ['夜行衣', '嫁衣'])
+  assert.equal(entry.wearStart, outfitId)
+
+  // A second time: nothing doubled.
+  await importPack(ctx, clash, mine.id)
+  assert.deepEqual((await ok(call(`${mine.at}/sprites`))).closet.moods.girl01.map(mood => mood.id), moods.girl01.map(mood => mood.id))
+
+  // A pack from before there was any of this leaves the closet as it was, to the byte.
+  const file = path.join(dataRoot, 'cards', mine.id, 'closet.json')
+  const kept = await readFile(file, 'utf8')
+  await importPack(ctx, await repacked(zip, manifest => delete manifest.closet), mine.id)
+  assert.equal(await readFile(file, 'utf8'), kept)
+})
+
+test('a closet in a pack that is not as it should be: what cannot be used is passed over, and a card with none gets none', async t => {
+  const ctx = await setup(t)
+  const { call } = ctx
+  const { id } = await dressedCard(ctx)
+  const girl = (await ok(call(`/api/cards/${id}/media`))).roster[0].id
+  const zip = await repacked(await packOf(ctx, id), manifest => {
+    const [picture] = Object.values(manifest.sprites)
+    manifest.closet = {
+      moods: { [girl]: [{ id: 'xaaaaaaaaa', name: '坏笑' }, { id: '../../evil', name: '坏' }, { id: 'xbbbbbbbbb', name: '' }, null], ghost1: [{ id: 'xccccccccc', name: '没这个人' }] },
+      own: { [girl]: { xaaaaaaaaa: { file: '../../../evil.png' }, xzzzzzzzzz: picture, smile: picture }, ghost1: { xccccccccc: picture } },
+      dressed: { [girl]: { nosuch: { smile: picture } }, ghost1: 'no' },
+    }
+  })
+  const there = await setup(t)
+  for (const closet of ['nonsense', {}, { moods: 3, own: null, dressed: [] }]) {
+    const none = await importPack(there, await repacked(await packOf(ctx, id), manifest => { manifest.closet = closet }))
+    assert.equal(none.arrived.sprites, 2)
+    await assert.rejects(access(path.join(there.dataRoot, 'cards', none.id, 'closet.json')))
+  }
+  const fresh = await importPack(there, zip)
+  const { closet } = await ok(there.call(`/api/cards/${fresh.id}/sprites`))
+  assert.deepEqual(closet, { moods: { [girl]: [{ id: 'xaaaaaaaaa', name: '坏笑', kind: 'face', tags: '' }] }, own: {}, dressed: {} })
+})
+
+test('over a card whose 衣柜 is full, the pack\'s outfits come first', async t => {
+  const ctx = await setup(t)
+  const { call } = ctx
+  const { id } = await closetCard(ctx)
+  const zip = await packOf(ctx, id)
+  const mine = await closetCard(ctx, '另一张')
+  const wardrobe = Array.from({ length: WARDROBE_MAX }, (_, i) => ({ id: `made${i}`, name: `第${i}套`, tags: 'dress' }))
+  await ok(call(`${mine.at}/media`, { method: 'PUT', body: { roster: [{ id: 'girl01', name: '林小雨', wardrobe }] } }))
+  await importPack(ctx, zip, mine.id)
+  const names = (await ok(call(`${mine.at}/media`))).roster[0].wardrobe.map(item => item.name)
+  assert.equal(names.length, WARDROBE_MAX)
+  assert.deepEqual(names.slice(0, 2), ['夜行衣', '第0套'])
+})
+
+test('a pack\'s outfit of a name the player gave one of their own: theirs stays, pictures, faces and all, under the next free name', async t => {
+  const ctx = await setup(t)
+  const { call, download, dataRoot } = ctx
+  const author = await closetCard(ctx)
+  const swim = (await ok(call(`${author.at}/closet/girl01/outfits`, { method: 'POST', body: { name: '泳装', image: picUrl(60) } }))).outfitId
+  await ok(call(`${author.at}/closet/girl01/outfits/night1`, { method: 'PUT', body: { name: '黑衣' } }))
+  const zip = await packOf(ctx, author.id)
+  const mine = await closetCard(ctx, '另一张')
+  const own = (await ok(call(`${mine.at}/closet/girl01/outfits`, { method: 'POST', body: { name: '泳装', image: picUrl(61) } }))).outfitId
+  await ok(call(`${mine.at}/sprites/girl01/outfits/${own}/expressions/smile`, { method: 'PUT', body: { image: picUrl(62) } }))
+  await ok(call(`${mine.at}/closet/girl01/start`, { method: 'PUT', body: { outfit: own } }))
+  // Twice: no second copy.
+  for (let i = 0; i < 2; i++) {
+    await importPack(ctx, zip, mine.id)
+    // The next change of the cast lets go of the pictures of what is gone.
+    const { roster } = await ok(call(`${mine.at}/media`))
+    await ok(call(`${mine.at}/media`, { method: 'PUT', body: { roster } }))
+    assert.deepEqual(roster[0].wardrobe.map(item => [item.id, item.name]), [['night1', '黑衣'], [swim, '泳装'], [own, '泳装 2']])
+    assert.equal(roster[0].wearStart, own)
+    assert.deepEqual(roster[0].wardrobe[0].was, ['夜行衣'], 'one the author renamed is still found by the old name')
+    const view = await ok(call(`${mine.at}/sprites`))
+    assert.equal(await numberIn(download, mine.id, view.outfits.girl01[own].file), 61)
+    assert.equal(await numberIn(download, mine.id, view.outfits.girl01[swim].file), 60)
+    assert.equal(await numberIn(download, mine.id, view.closet.dressed.girl01[own].smile.file), 62)
+    await access(path.join(dataRoot, 'cards', mine.id, 'sprites', view.outfits.girl01[own].file))
+  }
 })

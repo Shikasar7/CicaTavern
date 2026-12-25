@@ -782,10 +782,12 @@ export function createRulebooks(store) {
     return book ? travelling(book) : null
   }
 
+  /** A book a card's file brings, as the file `arrive` would make of it. */
+  const asFile = book => Buffer.from(JSON.stringify(travelling(book), null, 2))
   /** The book a card's file brought. One the card has already stays: those are the player's settings. */
   async function arrive(cardId, book) {
     if (book && !await readJsonFile(file(cardId), null)) await writeJson(file(cardId), travelling(book))
   }
 
-  return { read, change, inherit, portable, arrive, learnFoes, setFoePicture, readFoePicture, foePictures, setSkillPicture, readSkillPicture, removeFoe }
+  return { read, change, inherit, portable, arrive, asFile, learnFoes, setFoePicture, readFoePicture, foePictures, setSkillPicture, readSkillPicture, removeFoe }
 }

@@ -135,7 +135,7 @@
       }
     },
     "scriptsWhy": {
-      "description": "代码用到的能力各写一句为什么：send（自己发送）、model（调用模型）、net（联网）、transport（改写请求和回复，只限插件）",
+      "description": "代码用到的能力各写一句为什么：send（自己发送）、model（调用模型）、net（联网）、transport（改写请求和回复，只限插件）、request（改写请求）",
       "type": "object",
       "additionalProperties": {
         "description": "理由",

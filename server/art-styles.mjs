@@ -5,6 +5,7 @@
 import path from 'node:path'
 import { rm } from 'node:fs/promises'
 import { WHOLE, cleanArtStyles, hasStyles, isOwnStyle, mergeArtStyles, styleFor, stylesOf, stylesOn } from '../web/shared/art-styles.js'
+import { closetPictures } from '../web/shared/closet.js'
 import { liveFiles } from '../web/shared/sprite-live.js'
 import { readJsonFile, writeJson } from './store.mjs'
 import { nameFor } from './roster.mjs'
@@ -26,8 +27,8 @@ export async function readArtStyles(dirs, cardId) {
 /** Every file of a 立绘's, 表情's or outfit's record: its own, its 立绘微动 pictures, and those of its other styles. */
 export const pictureFiles = picture => [picture?.file, ...liveFiles(picture), ...Object.values(stylesOf(picture)).flatMap(styled => [styled.file, ...liveFiles(styled)])].filter(file => typeof file === 'string' && file)
 
-/** Every file sprites.json names, once for each record that names it. */
-export const spriteFiles = ({ sprites, expressions, outfits } = {}) => [...Object.values(sprites ?? {}), ...[...Object.values(expressions ?? {}), ...Object.values(outfits ?? {})].flatMap(own => Object.values(own ?? {}))].flatMap(pictureFiles)
+/** Every file sprites.json names, and closet.json (`own`, `dressed`: plans/85) where given, once for each record that names it. */
+export const spriteFiles = ({ sprites, expressions, outfits, own, dressed } = {}) => [...Object.values(sprites ?? {}), ...[...Object.values(expressions ?? {}), ...Object.values(outfits ?? {})].flatMap(faces => Object.values(faces ?? {})), ...closetPictures({ own, dressed })].flatMap(pictureFiles)
 
 export function createArtStyles(store) {
   const file = cardId => path.join(store.dirs.cards, cardId, ART_STYLES_FILE)

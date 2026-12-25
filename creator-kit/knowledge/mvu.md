@@ -2,10 +2,10 @@
 title: MVU 变量
 summary: 记数值的卡在 CicaTavern 里怎么运作：初始变量、每轮更新、存在哪、变量规则、补写和修好
 since: 3.0.0
-checked: 3.2.0
+checked: 4.0.0
 help: [mvu-variables, mvu-status-panel, mvu-fill-variables, mvu-turn-issues, card-helper-scripts, card-script-hooks, forge-var-templates, book-state-refresh, book-state-present, book-variable-macros, card-newcomer, chat-edit-message, card-check]
 sources: [server/mvu.mjs, server/state.mjs, server/turn-vars.mjs, server/schema.mjs, server/schema-z.mjs, web/shared/vars.js, server/worldbook.mjs, server/chats.mjs, server/engine.mjs, server/forge/check.mjs, server/turn-commit.mjs, server/turn-side.mjs]
-fingerprint: bc34f88d52e9
+fingerprint: aa1dcbbf0aa2
 ---
 
 # MVU 变量
@@ -91,7 +91,7 @@ fingerprint: bc34f88d52e9
 
 ### `<UpdateVariable>` 块
 
-- 标签也可以写成 `<update>`。结尾标签写错（比如 `<state>…</UpdateVariable>`）、回复被截断没写完的块，也能读到写完了的部分。
+- 标签也可以写成 `<update>`（4.0.0 以前，数值照样更新，但会误报漏写、多补一次）。结尾标签写错（比如 `<state>…</UpdateVariable>`）、回复被截断没写完的块，也能读到写完了的部分。
 - 一条回复里可以有几个块，按顺序都算。
 - 块在显示时藏起来，不进摘要和配图用的正文。
 - 块里可以先写分析（比如 `<Analysis>…</Analysis>`），不影响读。
@@ -166,7 +166,7 @@ MVU 卡说的「变量」是楼层变量。几处要知道：
 - 故事变量在 MVU 的 `stat_data` 下面，也直接在最上层，是同一份：卡片界面和脚本里 `v.stat_data.好感度` 和 `v.好感度` 都能读；EJS 里 `getvar('好感度')` 和 `getvar('stat_data.好感度')` 一样。
 - **宏要写 `stat_data.`**：`{{getvar::stat_data.林小雨.好感度}}`、`{{get_message_variable::stat_data.林小雨}}`、`{{format_message_variable::stat_data}}`（整份写成缩进的 YAML 样子）。`{{getvar::林小雨.好感度}}` 先找对话变量，找不到再按这个路径从 `stat_data` 那一层往下找，不带 `stat_data.` 前缀就找不到，写出来是空的。宏的细节见 [./macros.md](./macros.md)。
 - 酒馆助手的 `display_data` 和 `stat_data` 一样，`delta_data` 是空的。
-- 重新生成、切换回复版本：每个版本从它上一楼的变量算起，切回哪个版本变量就是哪个版本的。对话变量和全局变量不跟楼层，不会退回（见 [./ejs.md](./ejs.md)）。
+- 重新生成、切换回复版本：每个版本从它上一楼的变量算起，切回哪个版本变量就是哪个版本的。例外是插件或卡片界面用 `CicaTavern.chat.addVersion`（4.0.0 起）加的版本：变量照原来那一版，正文里的更新块不再算。对话变量和全局变量不跟楼层，不会退回（见 [./ejs.md](./ejs.md)）。
 - 3.2.1 起，后台脚本在发送时改了对话变量，页面又在等待回复时保存了别的字段，回复写完后会保留两边的修改。两边都改了同一个值时用脚本的结果。变量里的数组按一个值处理，别让两边同时往同一个数组里追加。
 - 在「修改」里改回复原文、删掉里面的更新块，**不会退回已经算好的变量**；要改数值用右栏「状态」的「编辑」。
 
@@ -193,6 +193,7 @@ MVU 卡说的「变量」是楼层变量。几处要知道：
 规则写在一条**常驻**世界书条目里，告诉模型三件事：块的格式、每个变量什么时候怎么变、没有变化时写什么。
 
 - 标题里带「变量」「mvu」「UpdateVariable」之类，或内容里有 `UpdateVariable`、`JSONPatch`：「补写变量」「修好」交给辅助模型时，只带这种常驻条目当规则（最多 24000 字），标题和内容都不像的不带。
+- 位置放「作者注释后」（`position` 是 3，要写在卡文件里，应用的条目编辑里没有这一项），或「聊天中 @深度」的小深度。放在 @深度 的，4.0.0 以前模型常当成参考资料，漏写更新块；4.0.0 起应用写明这类要求每轮都要照做，每轮也提醒写更新块。以前开的对话要「应用到当前对话」才换上。要兼顾旧版，放「作者注释后」。
 - 每个变量写清楚：范围、什么事加多少减多少、换成什么词。「好感度：0~100。真心相待、记得她说过的话 +1~3；敷衍、失约 -2~5」比「随剧情变化」好用得多。
 - 写明「这一轮没有变化就写 `[]`」，模型就不会为了凑数乱改。
 - 路径要和初始变量**一字不差**。规则里出现、初始变量里没有的路径，「检查这张卡」会报 `rule-path-missing`。
@@ -287,7 +288,7 @@ $(() => { registerMvuSchema(Schema); });
 
 ### 补写变量
 
-- 卡被认成 MVU 卡（见「要点」最后几条）、最新一条回复没有能读的 `<UpdateVariable>` 块时，回复下方标「⚠ 这轮没写变量更新」，旁边有「补写变量」。
+- 卡被认成 MVU 卡（见「要点」最后几条）、最新一条回复没有能读的 `<UpdateVariable>`（或 `<update>`）块时，回复下方标「⚠ 这轮没写变量更新」，旁边有「补写变量」。
 - 默认会自动补一次（「设置 → 世界书与状态」里的「模型漏写变量更新时自动补写」）。回复被上游断在半句时先不补。
 - 回复是供应商的模型写的，或者这段对话现在选的是供应商的模型：把这个对话原样发给它，加一句「你上一条回复漏写了结尾的变量更新块……只输出这一个块」，几乎全中缓存。
 - 都不是的话：交给辅助模型，带上卡的规则条目（见上面「变量更新规则条目」）、本轮之前的变量（最多 16000 字）和这段剧情（最多 12000 字）。卡里没有像规则的条目时，只告诉它按 JSONPatch 写。

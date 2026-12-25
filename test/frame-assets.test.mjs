@@ -32,6 +32,8 @@ function check({ assetUrl, assetIndex }) {
   assert.equal(assetUrl({ sprite: '青禾', expression: '微笑' }), at('sprites/card1/r1-smile-bbbbbb.png'), 'an expression in its Chinese word')
   assert.equal(assetUrl({ sprite: '青禾', expression: 'joy' }), at('sprites/card1/r1-aaaaaa.png'), 'joy is 开心, not drawn: the 立绘')
   assert.equal(assetUrl({ sprite: '青禾', expression: 'smile', outfit: '夜行衣' }), at('sprites/card1/r1-w1-dddddd.png'), 'an outfit first, as the visual novel shows it')
+  const renamed = frameAssets(assetIndexOf({ roster: [{ id: 'r1', name: '青禾', wardrobe: [{ id: 'w1', name: '夜行服', was: ['夜行衣'] }] }], sprites: { r1: { file: 'r1-aaaaaa.png' } }, outfits: { r1: { w1: { file: 'r1-w1-dddddd.png' } } } }), WHERE, { normalize: normalizePlace, match: matchScene, faces: FACE_NAMES })
+  assert.match(renamed.assetUrl({ sprite: '青禾', outfit: '夜行衣' }), /r1-w1-dddddd/, 'renamed since: by its old name too')
   assert.equal(assetUrl({ sprite: '青禾', outfit: '嫁衣' }), at('sprites/card1/r1-aaaaaa.png'), 'an outfit not drawn: the 立绘')
   assert.equal(assetUrl({ sprite: '陆衡' }), '', 'someone with no picture')
   assert.equal(assetUrl({ sprite: '无名氏' }), '')
@@ -71,6 +73,55 @@ test('the frame\'s copy needs nothing from the page: built from its own text, it
   const shim = frameShim({ frame: 'f1', messageId: 0, cardId: 'card1', assets: { ...INDEX, key: 'k' } })
   assert.ok(shim.includes('function normalizePlace') && shim.includes('function matchScene'), 'the frame gets the matching it uses')
   assert.equal((shim.match(/<\/script/gi) ?? []).length, 1, 'nothing in it ends the tag early')
+})
+
+// 换装间 (plans/85): moods of the player's own and an outfit's faces, in the card's own style and another.
+const CLOSET = assetIndexOf({
+  roster: [{ id: 'r1', name: '沈青禾', wardrobe: [{ id: 'w1', name: '夜行衣' }, { id: 'w2', name: '嫁衣' }] }, { id: 'r2', name: '陆衡' }],
+  sprites: { r1: { file: 'base.png' }, r2: { file: 'lu.png' } },
+  expressions: { r1: { smile: { file: 'smile.png' }, sad: { file: 'sad.png' } } },
+  outfits: { r1: { w1: { file: 'w1.png' }, w2: { file: 'w2.png' } } },
+  closet: {
+    moods: { r1: [{ id: 'xaaaaaaaaa', name: '坏笑', kind: 'face', tags: '' }, { id: 'xbbbbbbbbb', name: '抱臂', kind: 'pose', tags: '' }, { id: 'xccccccccc', name: '拔剑', kind: 'pose', tags: '' }] },
+    own: { r1: { xaaaaaaaaa: { file: 'smirk.png', styles: { aurora: { file: 'smirk-aurora.png' } } } } },
+    dressed: { r1: { w1: { smile: { file: 'w1-smile.png' }, xbbbbbbbbb: { file: 'w1-arms.png', styles: { aurora: { file: 'w1-arms-aurora.png' } } } } } },
+  },
+  art: { var: '', styles: [{ id: 'ink', name: '水墨' }, { id: 'aurora', name: '极光' }] },
+})
+
+test('a 表情 or 动作 of the player\'s own is asked for by its name, and an outfit shows its own faces', () => {
+  // eslint-disable-next-line no-new-func
+  const inFrame = new Function(`return ${FRAME_ASSETS_SOURCE}`)()
+  for (const make of [index => frameAssets(index, WHERE, { normalize: normalizePlace, match: matchScene, faces: FACE_NAMES }), index => inFrame(index, WHERE)]) {
+    const { assetUrl, assetIndex } = make(CLOSET)
+    const sprite = (expression, outfit) => assetUrl({ sprite: '沈青禾', expression, ...(outfit ? { outfit } : {}) }).split('/').pop().split('?')[0]
+    assert.equal(sprite('坏笑'), 'smirk.png')
+    assert.equal(sprite(' 坏 笑'), 'smirk.png', 'spaces aside')
+    assert.equal(sprite('xaaaaaaaaa'), 'smirk.png', 'by its id')
+    assert.equal(sprite('抱臂'), 'base.png', 'only drawn in the outfit')
+    assert.equal(sprite('拔剑'), 'base.png', 'not drawn at all')
+    assert.equal(sprite('微笑'), 'smile.png')
+    assert.equal(sprite('抱臂', '夜行衣'), 'w1-arms.png')
+    assert.equal(sprite('微笑', '夜行衣'), 'w1-smile.png')
+    assert.equal(sprite('坏笑', '夜行衣'), 'w1-smile.png', 'the nearest face that outfit has, as on the stage')
+    assert.equal(sprite('难过', '夜行衣'), 'w1.png', 'never back to the usual clothes')
+    assert.equal(sprite('微笑', '嫁衣'), 'w2.png')
+    assert.equal(assetUrl({ sprite: '陆衡', expression: '坏笑' }), at('sprites/card1/lu.png'), 'someone else\'s')
+    const [shen, lu] = assetIndex().characters
+    assert.deepEqual(shen.moods, [{ id: 'xaaaaaaaaa', name: '坏笑', kind: 'face', url: at('sprites/card1/smirk.png') }])
+    assert.deepEqual(Object.keys(shen.expressions), ['smile', 'sad'], 'the app\'s own, as before')
+    assert.deepEqual(shen.outfits, [
+      { id: 'w1', name: '夜行衣', url: at('sprites/card1/w1.png'), expressions: { smile: at('sprites/card1/w1-smile.png') }, moods: [{ id: 'xbbbbbbbbb', name: '抱臂', kind: 'pose', url: at('sprites/card1/w1-arms.png') }] },
+      { id: 'w2', name: '嫁衣', url: at('sprites/card1/w2.png') },
+    ])
+    assert.equal('moods' in lu, false)
+  }
+  const aurora = frameAssets(CLOSET, { ...WHERE, style: { base: 'aurora' } }, { normalize: normalizePlace, match: matchScene, faces: FACE_NAMES })
+  assert.equal(aurora.assetUrl({ sprite: '沈青禾', expression: '坏笑' }), at('sprites/card1/smirk-aurora.png'))
+  assert.equal(aurora.assetUrl({ sprite: '沈青禾', expression: '抱臂', outfit: '夜行衣' }), at('sprites/card1/w1-arms-aurora.png'))
+  assert.equal(aurora.assetUrl({ sprite: '沈青禾', expression: '微笑', outfit: '夜行衣' }), at('sprites/card1/w1-smile.png'), 'none in this style: the card\'s own')
+  // A card with none of it is told of as before.
+  assert.deepEqual(assetIndexOf({ roster: [{ id: 'r1', name: '沈青禾' }], sprites: { r1: { file: 'a.png' } }, closet: { moods: {}, own: {}, dressed: {} } }).characters, [{ id: 'r1', name: '沈青禾', aliases: [], sprite: 'a.png' }])
 })
 
 test('a card frame opens its own card\'s 立绘, 场景 and CG with its key, without a cookie, and nothing else with it', async t => {

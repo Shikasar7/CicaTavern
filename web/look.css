@@ -35,7 +35,7 @@ html[data-look="plain"][data-look-tone="light"] .battle-float.heal { color: var(
 html[data-look="plain"][data-look-tone="light"] .fx-name { color: var(--bone); text-shadow: 0 0 16px #fff, 0 0 30px #fff, 0 0 44px #fff; }
 html[data-look="plain"] .foe-plate { padding: 7px 14px 8px; border: 1px solid rgb(var(--gold-c) / .28); border-radius: 10px; background: rgb(var(--night-c) / .72); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); box-shadow: 0 10px 26px rgb(0 0 0 / .2); transition: border-color .2s; }
 html[data-look="plain"] .battle-foe:hover:not(:disabled) .foe-plate, html[data-look="plain"] .battle-foe.aimed .foe-plate { border-color: var(--gold); }
-html[data-look="plain"] :is(.foe-name, .foe-tag) { text-shadow: none; }
+html[data-look="plain"] .foe-name, html[data-look="plain"] .foe-tag { text-shadow: none; }
 html[data-look="plain"] .foe-tag:empty { display: none; }
 html[data-look="plain"] .battle-bar.foe { height: 4px; border-radius: 2px; }
 html[data-look="plain"][data-look-tone="light"] .battle-line:not(:empty) { width: fit-content; margin: 0 auto; padding: 0 16px; background: rgb(var(--night-c) / .86); text-shadow: none; }
@@ -191,10 +191,10 @@ html[data-look="ink"] .battle-flash { background: #fff8e8; }
 /* A skill's name written down the page, then one stroke of ink and a shine through the foe; drops fly off it. */
 html[data-look="ink"] .fx-name { left: auto !important; right: 8%; top: 34px !important; color: var(--ink); writing-mode: vertical-rl; font: 400 clamp(68px, 15vh, 138px)/1 var(--look-brush); letter-spacing: .02em; text-shadow: 0 0 18px var(--paper), 0 0 30px var(--paper); transform: none; animation: ink-write calc(var(--fx, .6s) * 2.6) cubic-bezier(.4, 0, .2, 1) both; }
 @keyframes ink-write { 0% { clip-path: inset(0 -40px 100% -40px); opacity: 1; } 50% { clip-path: inset(0 -40px -10% -40px); opacity: 1; } 84% { opacity: 1; } 100% { clip-path: inset(0 -40px -10% -40px); opacity: 0; } }
-html[data-look="ink"] :is(.fx-slash, .fx-cut, .fx-flurry, .fx-strike)::before, html[data-look="ink"] .fx-flurry::after { left: -560px; top: -52px; width: 1120px; height: 104px; border-radius: 0; background: var(--ink-stroke, none) center / 100% 100% no-repeat; box-shadow: none; animation: ink-slash calc(var(--fx, .6s) * 1.5) cubic-bezier(.18, .8, .2, 1) both; }
+html[data-look="ink"] .fx-slash::before, html[data-look="ink"] .fx-cut::before, html[data-look="ink"] .fx-flurry::before, html[data-look="ink"] .fx-strike::before, html[data-look="ink"] .fx-flurry::after { left: -560px; top: -52px; width: 1120px; height: 104px; border-radius: 0; background: var(--ink-stroke, none) center / 100% 100% no-repeat; box-shadow: none; animation: ink-slash calc(var(--fx, .6s) * 1.5) cubic-bezier(.18, .8, .2, 1) both; }
 html[data-look="ink"] .fx-flurry::after { animation-delay: calc(var(--fx, .6s) * .22); }
 @keyframes ink-slash { 0% { opacity: 1; clip-path: inset(0 100% 0 0); transform: rotate(var(--turn, -23deg)); } 26% { clip-path: inset(0 0 0 0); } 72% { opacity: 1; transform: rotate(var(--turn, -23deg)); } 100% { opacity: 0; clip-path: inset(0 0 0 0); transform: rotate(var(--turn, -23deg)); } }
-html[data-look="ink"] :is(.fx-strike, .fx-burst, .fx-down)::after { border-color: var(--ink); }
+html[data-look="ink"] .fx-strike::after, html[data-look="ink"] .fx-burst::after, html[data-look="ink"] .fx-down::after { border-color: var(--ink); }
 html[data-look="ink"] .fx-burst::before { background: radial-gradient(circle, var(--ink) 0, rgb(29 27 25 / .6) 34%, transparent 62%); filter: url(#ink-rough); }
 html[data-look="ink"] .fx-claw i { left: -320px; top: -22px; width: 640px; height: 44px; border-radius: 0; background: var(--ink-stroke, none) center / 100% 100% no-repeat; box-shadow: none; }
 html[data-look="ink"] .ink-drop { position: absolute; left: 0; top: 0; width: var(--s); height: calc(var(--s) * .86); border-radius: 48% 52% 55% 45%; background: var(--ink); filter: url(#ink-rough-fine); animation: ink-drop .42s cubic-bezier(.1, .7, .3, 1) both; }
@@ -295,7 +295,7 @@ html[data-look="ink"] .roll-hint { color: var(--bone-soft); }
   html[data-look="ink"] .battle-end-seal { width: 40px; height: 40px; right: -36px; font-size: 26px; }
   html[data-look="ink"] .battle-tally { min-height: 54px; }
   html[data-look="ink"] .battle-tally.gain b { font-size: 42px; }
-  html[data-look="ink"] :is(.battle-end-actions, .battle-tame, .tame-lures) { grid-column: 1; }
+  html[data-look="ink"] .battle-end-actions, html[data-look="ink"] .battle-tame, html[data-look="ink"] .tame-lures { grid-column: 1; }
   html[data-look="ink"] .tame-name { font-size: 22px; }
   html[data-look="ink"] .roll-stage { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 18px; }
   html[data-look="ink"] .roll-dial-box { grid-column: 1 / -1; grid-row: 1; justify-self: center; width: min(86vw, 46vh); }
@@ -499,7 +499,7 @@ html[data-look="console"] .battle-hurt { box-shadow: inset 0 0 150px 22px rgb(25
 html[data-look="console"] .battle-hurt.on { animation: console-glow .6s ease-out; }
 @keyframes console-glow { from { opacity: 1; } to { opacity: 0; } }
 html[data-look="console"] .battle.quake { animation: console-shake .32s steps(6); }
-html[data-look="console"] :is(.fx-slash, .fx-cut, .fx-flurry, .fx-strike)::before, html[data-look="console"] .fx-flurry::after { left: -130px; top: -3px; width: 260px; height: 6px; border-radius: 0; background: #fff; box-shadow: 0 0 0 2px var(--win-deep); animation: console-cut .36s steps(5) both; }
+html[data-look="console"] .fx-slash::before, html[data-look="console"] .fx-cut::before, html[data-look="console"] .fx-flurry::before, html[data-look="console"] .fx-strike::before, html[data-look="console"] .fx-flurry::after { left: -130px; top: -3px; width: 260px; height: 6px; border-radius: 0; background: #fff; box-shadow: 0 0 0 2px var(--win-deep); animation: console-cut .36s steps(5) both; }
 @keyframes console-cut { 0% { opacity: 1; transform: rotate(var(--turn, -58deg)) scaleX(0); } 55% { opacity: 1; transform: rotate(var(--turn, -58deg)); } 100% { opacity: 0; transform: rotate(var(--turn, -58deg)); } }
 html[data-look="console"] .fx-claw i { left: -110px; top: -3px; width: 220px; height: 6px; border-radius: 0; background: #fff; box-shadow: 0 0 0 2px var(--hurt); }
 html[data-look="console"] .fx-name { color: #fff; font: 700 clamp(26px, 5vw, 44px)/1 var(--ui); letter-spacing: 0; text-shadow: 3px 3px 0 var(--win-deep), -2px -2px 0 var(--win-deep); }
@@ -733,7 +733,7 @@ html[data-look="bold"] .battle.dashing .battle-hero { z-index: 2; transition: tr
 html[data-look="bold"] .battle-hero.ow { animation: bold-ow .5s var(--out); }
 @keyframes bold-ow { 16% { translate: -16px 8px; filter: brightness(1.8) drop-shadow(13px 9px 0 var(--look-hot)); } }
 html[data-look="bold"] .battle.ended .battle-hero { --at-x: .72; --at-y: .05; --zoom: 1.35; --head-most: .44; --hr: 3deg; }
-html[data-look="bold"] .battle.frozen :is(.look-fields, .battle-foes, .battle-hero) { filter: saturate(.25) brightness(.5); transition: filter .1s; }
+html[data-look="bold"] .battle.frozen .look-fields, html[data-look="bold"] .battle.frozen .battle-foes, html[data-look="bold"] .battle.frozen .battle-hero { filter: saturate(.25) brightness(.5); transition: filter .1s; }
 html[data-look="bold"] .battle.bold-invert { animation: bold-invert .1s steps(2) 1; }
 @keyframes bold-invert { 0%, 100% { filter: invert(1) hue-rotate(180deg); } }
 html[data-look="bold"] .battle.quake { animation: bold-shake .4s var(--out); }
@@ -815,8 +815,8 @@ html[data-look="bold"] .battle.giving .battle-member:not(:disabled):hover, html[
 html[data-look="bold"] .battle:has(.battle-party) .battle-hero { opacity: 0; transition: transform .85s var(--out), opacity .2s; }
 html[data-look="bold"] .battle:has(.battle-party):is(.dashing, .ended) .battle-hero { opacity: 1; }
 /* A fight's scene shows nearly as it is: none of the field and dots (the win keeps them), only as much wash as 场景滤镜 says. Without a scene they stay, or there is nothing to look at. */
-html[data-look="bold"] .battle.scene :is(.look-red, .look-dots) { transition: clip-path .9s var(--out), opacity .6s; }
-html[data-look="bold"] .battle.scene:not(.ended) :is(.look-red, .look-dots) { opacity: 0; }
+html[data-look="bold"] .battle.scene .look-red, html[data-look="bold"] .battle.scene .look-dots { transition: clip-path .9s var(--out), opacity .6s; }
+html[data-look="bold"] .battle.scene:not(.ended) .look-red, html[data-look="bold"] .battle.scene:not(.ended) .look-dots { opacity: 0; }
 html[data-look="bold"] .battle-panel.choose { padding: 8px; animation: bold-enter .6s var(--out) .28s both; }
 html[data-look="bold"] .battle-panel.target { min-width: 0; min-height: 0; padding: 10px 12px; text-align: left; }
 html[data-look="bold"] .battle-actions { position: relative; grid-auto-flow: row; grid-auto-columns: auto; justify-content: stretch; }
@@ -836,7 +836,7 @@ html[data-look="bold"] .battle-cost { color: var(--gold); }
 html[data-look="bold"] .battle-hint { color: var(--gold); font-weight: 800; letter-spacing: 0; text-align: left; }
 html[data-look="bold"] .battle-back { color: var(--bone); font: 800 14px/1.5 var(--ui); letter-spacing: 0; text-align: left; }
 /* A blow lands: lines burst from it, splinters fly, the number stands over it and slowly settles. */
-html[data-look="bold"] :is(.fx-slash, .fx-cut, .fx-flurry, .fx-strike)::before, html[data-look="bold"] :is(.fx-flurry, .fx-strike, .fx-burst)::after, html[data-look="bold"] .fx-burst::before { content: none; }
+html[data-look="bold"] .fx-slash::before, html[data-look="bold"] .fx-cut::before, html[data-look="bold"] .fx-flurry::before, html[data-look="bold"] .fx-strike::before, html[data-look="bold"] .fx-flurry::after, html[data-look="bold"] .fx-strike::after, html[data-look="bold"] .fx-burst::after, html[data-look="bold"] .fx-burst::before { content: none; }
 .bold-burst, .bold-shard { display: none; }
 html[data-look="bold"] .bold-burst { display: block; position: absolute; left: -750px; top: -750px; width: 1500px; height: 1500px; border-radius: 50%; opacity: 1; background: repeating-conic-gradient(from 3deg, rgb(255 255 255 / .85) 0 .9deg, transparent .9deg 11deg); -webkit-mask: radial-gradient(circle, transparent 14%, #000 20%, transparent 64%); mask: radial-gradient(circle, transparent 14%, #000 20%, transparent 64%); animation: bold-burst .6s var(--out) both; }
 @keyframes bold-burst { from { transform: scale(.2); opacity: 1; } to { transform: scale(1.25) rotate(8deg); opacity: 0; } }
@@ -885,7 +885,7 @@ html[data-look="bold"] .fx-name { display: none; }
 .look-sweep-word .look-letter { display: inline-block; margin-right: 4px; padding: 0 .1em; background: var(--gold); color: var(--paper); transform: rotate(var(--r)); animation: bold-letter .55s var(--out) both; animation-delay: calc(var(--i) * 55ms); }
 .look-sweep-word .look-letter:nth-child(even) { background: var(--look-hot); color: #fff; }
 /* How it ended: the figure on the right, the word cut out, the tally in a window. */
-html[data-look="bold"] .battle.ended :is(.battle-top, .battle-field, .battle-bottom) { visibility: hidden; }
+html[data-look="bold"] .battle.ended .battle-top, html[data-look="bold"] .battle.ended .battle-field, html[data-look="bold"] .battle.ended .battle-bottom { visibility: hidden; }
 html[data-look="bold"] .battle-end { z-index: 3; justify-content: flex-start; padding: 26px 44px; background: none; animation: none; }
 html[data-look="bold"] .battle-end-card { max-width: 560px; align-items: flex-start; text-align: left; }
 html[data-look="bold"] .battle-end-card h2 { margin: 0 0 20px 4px; padding: 0; border: 0; writing-mode: horizontal-tb; font-size: 120px; text-shadow: none; animation: none; }
@@ -1059,7 +1059,7 @@ html[data-look="bold"] .roll-hint { position: absolute; left: 44px; bottom: 30px
   html[data-look="bold"] .roll-dial-box { width: 58vh; }
 }
 @media (prefers-reduced-motion: reduce) {
-  html[data-look="bold"] :is(.vn-actors, .vn-box, .vn-menu, .battle-self, .battle-panel, .battle-foe, .battle-tally, .battle-ledger) { animation: none; }
+  html[data-look="bold"] .vn-actors, html[data-look="bold"] .vn-box, html[data-look="bold"] .vn-menu, html[data-look="bold"] .battle-self, html[data-look="bold"] .battle-panel, html[data-look="bold"] .battle-foe, html[data-look="bold"] .battle-tally, html[data-look="bold"] .battle-ledger { animation: none; }
   html[data-look="bold"] :is(.foe-face.drawn img, .look-letter) { animation: none; }
   html[data-look="bold"] .roll-tier { display: block; position: absolute; left: 44px; top: 40%; color: var(--gold); font: 400 64px var(--look-display); clip-path: none; }
   .look-rays { animation: none; }
@@ -1189,7 +1189,7 @@ html[data-look="ink"] .qte-panel { border: 0; border-radius: 2px; background: va
 html[data-look="ink"] .qte-panel::before { content: ""; position: absolute; left: 0; right: 0; top: -7px; height: 7px; background: var(--bamboo); border-radius: 2px 2px 0 0; }
 html[data-look="ink"] .qte-name { font: 400 30px/1.1 var(--look-brush); color: var(--ink); }
 html[data-look="ink"] .qte-layer { border-radius: 2px; background: var(--cinnabar); color: #f2e8d3; font: 15px/1.3 var(--look-kai); transform: rotate(-3deg); }
-html[data-look="ink"] :is(.qte-say, .qte-how, .qte-kind, .qte-odds) { color: var(--bone-soft); font-family: var(--look-kai); }
+html[data-look="ink"] .qte-say, html[data-look="ink"] .qte-how, html[data-look="ink"] .qte-kind, html[data-look="ink"] .qte-odds { color: var(--bone-soft); font-family: var(--look-kai); }
 html[data-look="ink"] .qte-say { color: var(--bone); font-size: 15px; }
 html[data-look="ink"] .qte-line { color: var(--cinnabar); font: 400 22px/1.3 var(--look-brush); }
 html[data-look="ink"] .qte-time { background: linear-gradient(90deg, #1d1b19, #5a544a); }
@@ -1208,7 +1208,7 @@ html[data-look="ink"] .qte-point.hit { background: var(--cinnabar); color: #f2e8
 html[data-look="ink"] .qte-choice { border: 0; border-left: 3px solid #1d1b19; border-radius: 0; background: rgb(255 250 240 / .55); color: var(--ink); font: 16px/1.6 var(--look-kai); }
 html[data-look="ink"] .qte-choice:hover, html[data-look="ink"] .qte-choice.chosen { border-left-color: var(--cinnabar); background: rgb(179 54 42 / .1); }
 html[data-look="ink"] .qte-choice kbd { border-radius: 2px; background: #1d1b19; color: #f2e8d3; }
-html[data-look="ink"] :is(.qte-give, .qte-auto) { border-color: rgb(90 84 74 / .4); color: var(--bone-soft); font-family: var(--look-kai); }
+html[data-look="ink"] .qte-give, html[data-look="ink"] .qte-auto { border-color: rgb(90 84 74 / .4); color: var(--bone-soft); font-family: var(--look-kai); }
 html[data-look="ink"] .qte-give { color: var(--cinnabar); border-color: rgb(179 54 42 / .5); }
 html[data-look="ink"] .qte-placeholder { color: var(--ink); background: repeating-linear-gradient(180deg, transparent 0 34px, rgb(90 84 74 / .08) 34px 35px), radial-gradient(70% 60% at 50% 35%, rgb(179 54 42 / .1), transparent); }
 html[data-look="ink"] .qte-placeholder b { font: 400 44px/1.2 var(--look-brush); color: #1d1b19; letter-spacing: .08em; }
@@ -1397,7 +1397,7 @@ html[data-look="glass"] .vn-quickbar .vn-fast.idle { opacity: .82; }
 /* 名字: a column of its own, the buttons at the foot; or over the box, on the picture. */
 html[data-look="glass"][data-look-name="side"] .vn-box:has(> .vn-name:not([hidden])) { grid-template: "name text" minmax(0, 1fr) "name end" auto "name ops" auto / minmax(72px, 130px) minmax(0, 1fr); padding: 24px 40px 12px; }
 html[data-look="glass"][data-look-name="side"] .vn-name { align-self: start; font-size: 19px; line-height: calc(37px * var(--story-scale) * var(--story-leading)); }
-html[data-look="glass"][data-look-name="side"] .vn-box:has(> .vn-name:not([hidden])) :is(.vn-text, .vn-end) { margin-left: 0; padding-left: 28px; }
+html[data-look="glass"][data-look-name="side"] .vn-box:has(> .vn-name:not([hidden])) .vn-text, html[data-look="glass"][data-look-name="side"] .vn-box:has(> .vn-name:not([hidden])) .vn-end { margin-left: 0; padding-left: 28px; }
 html[data-look="glass"][data-look-name="side"] .vn-box:has(> .vn-name:not([hidden])) .vn-text { align-self: stretch; border-left: 1px solid var(--v-hair); }
 html[data-look="glass"][data-look-name="side"] .vn-box:has(> .vn-name:not([hidden])) .vn-quickbar { justify-content: flex-end; margin-top: 8px; }
 html[data-look="glass"][data-look-name="out"] .vn-name { grid-area: auto; position: absolute; left: 40px; bottom: calc(100% + 6px); max-width: 60%; font-size: 23px; letter-spacing: 2px; overflow: visible; padding: 0 4px; text-shadow: 0 0 2px rgb(0 0 0 / .85), 0 0 5px rgb(0 0 0 / .8), 0 0 12px rgb(0 0 0 / .7), 0 1px 24px rgb(0 0 0 / .6); }
@@ -1446,7 +1446,7 @@ html[data-look="glass"] .vn-menu-list { gap: 10px; }
 html[data-look="glass"] .vn-choice { gap: 4px 14px; min-height: 48px; padding: 10px 20px; border-radius: 24px; color: var(--ink); font-size: 15.5px; }
 html[data-look="glass"] .vn-choice-n { width: 12px; height: auto; border-radius: 0; background: none; color: var(--muted); font: 500 13px var(--ui); }
 html[data-look="glass"] .vn-choice:is(:hover, :active):not(:disabled), html[data-look="glass"] .vn-choice:focus-visible { background: var(--v-hot); color: var(--v-hot-ink); text-shadow: none; transform: none; box-shadow: var(--v-shadow-sm); outline: none; }
-html[data-look="glass"] .vn-choice:is(:hover:not(:disabled), :active:not(:disabled), :focus-visible) :is(.vn-choice-n, .choice-risk) { color: var(--v-hot-muted); }
+html[data-look="glass"] .vn-choice:is(:hover:not(:disabled), :active:not(:disabled), :focus-visible) .vn-choice-n, html[data-look="glass"] .vn-choice:is(:hover:not(:disabled), :active:not(:disabled), :focus-visible) .choice-risk { color: var(--v-hot-muted); }
 html[data-look="glass"] .vn-choice-edit { width: 44px; border: 0; border-radius: 24px; background: rgb(var(--v-rgb) / max(var(--v-thick), var(--v-solid))); color: var(--muted); }
 html[data-look="glass"] .vn-choice-edit { font-size: 0; }
 html[data-look="glass"] .vn-choice-edit::before, html[data-look="glass"] .vn-pencil { content: ""; display: inline-block; width: 16px; height: 16px; background: currentColor; -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none' stroke='%23000' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 16l.8-3.6L13.2 4a1.7 1.7 0 0 1 2.4 2.4L7.4 14.9ZM11.8 5.5l2.5 2.5'/%3E%3C/svg%3E") center / contain no-repeat; mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none' stroke='%23000' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 16l.8-3.6L13.2 4a1.7 1.7 0 0 1 2.4 2.4L7.4 14.9ZM11.8 5.5l2.5 2.5'/%3E%3C/svg%3E") center / contain no-repeat; }
@@ -1459,7 +1459,7 @@ html[data-look="glass"] .vn-menu-foot .vn-btn { min-height: 44px; padding: 4px 1
 /* What opens over the picture, and over the glass on it: a solid sheet. */
 html[data-look="glass"] .vn-log-body b[data-who="cast"] { color: hsl(var(--who) 62% 78%); }
 html[data-look="glass"] .vn-log-divider { background: rgb(var(--v-rgb)); }
-html[data-look="glass"] :is(.vn-pop, .vn-log, .vn-panel) { border: 0; border-radius: 22px; background: rgb(var(--v-rgb)); box-shadow: var(--v-rim), var(--v-shadow); }
+html[data-look="glass"] .vn-pop, html[data-look="glass"] .vn-log, html[data-look="glass"] .vn-panel { border: 0; border-radius: 22px; background: rgb(var(--v-rgb)); box-shadow: var(--v-rim), var(--v-shadow); }
 html[data-look="glass"] .vn-pop .seg button[aria-pressed="true"], html[data-look="glass"] .vn-log .seg button[aria-pressed="true"] { background: var(--v-fill-2); color: #fff; }
 html[data-look="glass"] .vn-look-card { border-radius: 16px; border-color: transparent; background: var(--v-fill); }
 html[data-look="glass"] .vn-look-card[aria-pressed="true"] { background: var(--v-hot); color: var(--v-hot-ink); }
@@ -1499,7 +1499,7 @@ html[data-look="glass"] .stage.vn-on.vn-compose .composer .composer-box { -webki
   html[data-look="glass"] .vn-menu-list { gap: 6px; }
   html[data-look="glass"] .vn-choice, html[data-look="glass"] .vn-menu.brief .vn-choice { min-height: 44px; padding: 8px 18px; border-radius: 22px; }
   html[data-look="glass"][data-look-name="side"] .vn-box:has(> .vn-name:not([hidden])) { grid-template-columns: minmax(44px, 72px) minmax(0, 1fr); padding: 16px 18px 4px; }
-  html[data-look="glass"][data-look-name="side"] .vn-box:has(> .vn-name:not([hidden])) :is(.vn-text, .vn-end) { padding-left: 16px; }
+  html[data-look="glass"][data-look-name="side"] .vn-box:has(> .vn-name:not([hidden])) .vn-text, html[data-look="glass"][data-look-name="side"] .vn-box:has(> .vn-name:not([hidden])) .vn-end { padding-left: 16px; }
   html[data-look="glass"][data-look-name="side"] .vn-box:has(> .vn-name:not([hidden])) .vn-quickbar { margin-top: 0; }
   html[data-look="glass"][data-look-name="out"] .vn-name { left: 22px; font-size: 20px; }
 }
@@ -1527,7 +1527,7 @@ html[data-look="glass"] .stage.vn-on.vn-compose .composer .composer-box { -webki
   html[data-look="glass"] .vn-cg-row .vn-btn { padding: 3px 10px; font-size: 11px; }
   html[data-look="glass"] .vn .vn-actors, html[data-look="glass"] .vn.choosing .vn-actors[data-count="1"] { --stage-x: 0%; }
   html[data-look="glass"][data-look-name="side"] .vn-box:has(> .vn-name:not([hidden])) { grid-template-columns: minmax(44px, 72px) minmax(0, 1fr); padding: 14px 18px 2px; }
-  html[data-look="glass"][data-look-name="side"] .vn-box:has(> .vn-name:not([hidden])) :is(.vn-text, .vn-end) { padding-left: 16px; }
+  html[data-look="glass"][data-look-name="side"] .vn-box:has(> .vn-name:not([hidden])) .vn-text, html[data-look="glass"][data-look-name="side"] .vn-box:has(> .vn-name:not([hidden])) .vn-end { padding-left: 16px; }
   html[data-look="glass"][data-look-name="side"] .vn-box:has(> .vn-name:not([hidden])) .vn-quickbar { margin: 0 14px 0 0; }
   html[data-look="glass"][data-look-name="side"] .vn-box:has(> .vn-name:not([hidden])) .vn-next { right: 12px; }
   html[data-look="glass"][data-look-name="out"] .vn-name { left: 22px; font-size: 19px; }
@@ -1536,7 +1536,7 @@ html[data-look="glass"] .stage.vn-on.vn-compose .composer .composer-box { -webki
 }
 
 /* The fight: nothing in front of the scene but the panes: what you have, what you can do, a plate under each foe. */
-html[data-look="glass"] :is(.battle, .roll-layer) { font-family: var(--ui); }
+html[data-look="glass"] .battle, html[data-look="glass"] .roll-layer { font-family: var(--ui); }
 /* More small words and numbers in its panes: they never get as clear as the visual novel's. */
 html[data-look="glass"] .battle { --v-a: max(calc(.84 - .74 * var(--v-clear)), .5, var(--v-solid)); }
 html[data-look="glass"] .battle::after { background: linear-gradient(rgb(var(--shade-c) / .42), transparent 16%), linear-gradient(0deg, rgb(var(--shade-c) / .62), transparent 34%); }
@@ -1549,7 +1549,7 @@ html[data-look="glass"] .battle-round { padding: 7px 18px; border-radius: 999px;
 html[data-look="glass"] .battle-round::after { content: none; }
 html[data-look="glass"] .battle-order:empty { display: none; }
 html[data-look="glass"] .foe-face:not(.drawn) { background: radial-gradient(circle at 50% 40%, rgb(70 71 78 / .9), rgb(var(--v-rgb) / .9)); outline-color: rgb(255 255 255 / .08); }
-html[data-look="glass"] :is(.member-life, .member-energy) { font-family: var(--ui); }
+html[data-look="glass"] .member-life, html[data-look="glass"] .member-energy { font-family: var(--ui); }
 html[data-look="glass"] .battle-order { margin: 0; padding: 7px 12px; border-radius: 999px; }
 html[data-look="glass"] .order-chip.foe { background: rgb(200 84 70 / .7); }
 html[data-look="glass"] .battle-top-button { min-height: 38px; padding: 6px 16px; border-radius: 999px; background: rgb(var(--v-rgb) / var(--v-a)); box-shadow: var(--v-rim); color: var(--bone); font: 13px/1.6 var(--ui); letter-spacing: 0; text-shadow: none; }
@@ -1560,8 +1560,8 @@ html[data-look="glass"] .foe-rank, html[data-look="glass"] .foe-type { border: 0
 html[data-look="glass"] .foe-tag { text-shadow: none; letter-spacing: 0; color: var(--bone-soft); }
 html[data-look="glass"] .foe-tag:empty { display: none; }
 html[data-look="glass"] .battle-foe:is(:hover:not(:disabled), .aimed) .foe-plate { background: var(--v-hot); color: var(--v-hot-ink); }
-html[data-look="glass"] .battle-foe:is(:hover:not(:disabled), .aimed) .foe-plate :is(.foe-name, .foe-tag) { color: var(--v-hot-ink); }
-html[data-look="glass"] .battle-foe:is(:hover:not(:disabled), .aimed) .foe-plate :is(.foe-rank, .foe-type) { background: rgb(0 0 0 / .09); color: var(--v-hot-ink); }
+html[data-look="glass"] .battle-foe:is(:hover:not(:disabled), .aimed) .foe-plate .foe-name, html[data-look="glass"] .battle-foe:is(:hover:not(:disabled), .aimed) .foe-plate .foe-tag { color: var(--v-hot-ink); }
+html[data-look="glass"] .battle-foe:is(:hover:not(:disabled), .aimed) .foe-plate .foe-rank, html[data-look="glass"] .battle-foe:is(:hover:not(:disabled), .aimed) .foe-plate .foe-type { background: rgb(0 0 0 / .09); color: var(--v-hot-ink); }
 html[data-look="glass"] .battle-foe:is(:hover:not(:disabled), .aimed) .foe-plate .battle-bar { background: rgb(0 0 0 / .16); }
 html[data-look="glass"] .battle-bar { height: 4px; border-radius: 4px; background: var(--v-fill-2); }
 html[data-look="glass"] .battle-bar i { border-radius: 4px; }
@@ -1577,7 +1577,7 @@ html[data-look="glass"] .self-tag { color: var(--bone); letter-spacing: 0; text-
 html[data-look="glass"] .battle-party { gap: 2px; padding: 8px; border-radius: 24px; }
 html[data-look="glass"] .battle-member { border-left: 0; border-radius: 16px; }
 html[data-look="glass"] .battle-member.acting { background: var(--v-fill-2); }
-html[data-look="glass"] :is(.member-name, .member-word, .member-tag, .battle-who) { letter-spacing: 0; }
+html[data-look="glass"] .member-name, html[data-look="glass"] .member-word, html[data-look="glass"] .member-tag, html[data-look="glass"] .battle-who { letter-spacing: 0; }
 html[data-look="glass"] .member-word { color: var(--bone-soft); }
 html[data-look="glass"] .battle-panel:is(.choose, .target) { border-radius: 26px; }
 html[data-look="glass"] .battle-panel.choose { padding: 6px; }
@@ -1585,7 +1585,7 @@ html[data-look="glass"] .battle-panel.target { min-height: 0; padding: 14px 22px
 html[data-look="glass"] .battle-panel.target .battle-back { align-self: center; padding: 0 18px; }
 html[data-look="glass"] .battle-panel:is(.skill, .item) { padding: 12px 14px 8px; border-radius: 26px; background: rgb(var(--v-rgb) / max(.9, var(--v-solid))); }
 html[data-look="glass"] .battle-who { padding: 4px 14px 0; color: var(--bone); }
-html[data-look="glass"] :is(.battle-hint, .battle-back) { font-family: var(--ui); font-size: 14px; letter-spacing: 0; }
+html[data-look="glass"] .battle-hint, html[data-look="glass"] .battle-back { font-family: var(--ui); font-size: 14px; letter-spacing: 0; }
 html[data-look="glass"] .battle-back { border-radius: 999px; color: var(--bone-soft); }
 html[data-look="glass"] .battle-back:hover { background: var(--v-fill); color: var(--bone); }
 html[data-look="glass"] .battle-actions .battle-action, html[data-look="glass"] .battle-actions .battle-action:last-child { border: 0; border-radius: 20px; }
@@ -1659,8 +1659,8 @@ html[data-look="glass"] .qte-choice:is(:hover, .chosen) { background: var(--v-ho
 html[data-look="glass"] .qte-choice kbd { background: var(--v-fill-2); color: inherit; }
 html[data-look="glass"] .qte-choice:is(:hover, .chosen) kbd { background: rgb(0 0 0 / .1); }
 html[data-look="glass"] .qte-line { font-family: var(--ui); }
-html[data-look="glass"] :is(.qte-give, .qte-auto) { padding: 7px 16px; border: 0; border-radius: 999px; background: var(--v-fill); }
-html[data-look="glass"] :is(.qte-give, .qte-auto):hover { background: var(--v-hot); color: var(--v-hot-ink); }
+html[data-look="glass"] .qte-give, html[data-look="glass"] .qte-auto { padding: 7px 16px; border: 0; border-radius: 999px; background: var(--v-fill); }
+html[data-look="glass"] .qte-give:hover, html[data-look="glass"] .qte-auto:hover { background: var(--v-hot); color: var(--v-hot-ink); }
 html[data-look="glass"] .qte-give, html[data-look="glass"] .qte.lost .qte-line { color: var(--cinnabar); }
 html[data-look="glass"] .qte.won .qte-panel { box-shadow: 0 0 0 2px #fff, var(--v-shadow); }
 html[data-look="glass"] .qte.lost .qte-panel { box-shadow: 0 0 0 2px var(--cinnabar), var(--v-shadow); }
@@ -1677,11 +1677,11 @@ html[data-look="glass"] .tame-card { border: 0; border-radius: 22px; background:
 html[data-look="glass"] .tame-card:is(:hover:not(:disabled), :focus-visible) { background: var(--v-hot); color: var(--v-hot-ink); transform: none; box-shadow: none; outline: none; }
 html[data-look="glass"] .tame-face { border: 0; background-color: var(--v-fill-2); color: inherit; }
 html[data-look="glass"] .tame-name { font-family: var(--serif); font-weight: 600; }
-html[data-look="glass"] :is(.tame-rank, .tame-type) { border: 0; border-radius: 999px; background: var(--v-fill-2); color: inherit; }
+html[data-look="glass"] .tame-rank, html[data-look="glass"] .tame-type { border: 0; border-radius: 999px; background: var(--v-fill-2); color: inherit; }
 html[data-look="glass"] .tame-meter { background: var(--v-fill-2); }
 html[data-look="glass"] .tame-go { border: 0; background: var(--v-fill-2); color: inherit; font-weight: 600; }
 html[data-look="glass"] .tame-card:is(:hover:not(:disabled), :focus-visible) :is(.tame-odds, .tame-odds b) { color: var(--v-hot-muted); }
-html[data-look="glass"] .tame-card:is(:hover:not(:disabled), :focus-visible) :is(.tame-rank, .tame-type, .tame-meter, .tame-go) { background: rgb(0 0 0 / .1); color: inherit; }
+html[data-look="glass"] .tame-card:is(:hover:not(:disabled), :focus-visible) .tame-rank, html[data-look="glass"] .tame-card:is(:hover:not(:disabled), :focus-visible) .tame-type, html[data-look="glass"] .tame-card:is(:hover:not(:disabled), :focus-visible) .tame-meter, html[data-look="glass"] .tame-card:is(:hover:not(:disabled), :focus-visible) .tame-go { background: rgb(0 0 0 / .1); color: inherit; }
 html[data-look="glass"] .tame-card:is(:hover:not(:disabled), :focus-visible) .tame-meter i { background: var(--v-hot-ink); }
 html[data-look="glass"] .tame-stamp { border: 0; border-radius: 999px; padding: 4px 14px; background: var(--v-fill-2); font-size: 14px; letter-spacing: 0; transform: none; animation: none; }
 html[data-look="glass"] .tame-lure { border: 0; border-radius: 999px; background: var(--v-fill); color: var(--bone); }

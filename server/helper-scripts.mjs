@@ -25,7 +25,11 @@ const HOOKS = /\bMvu\.events\b|\bmag_(?:variable_|command_parsed|before_message_
 // SillyTavern's own page: what no sandbox on the server has. Reading its chat (SillyTavern.chat, getContext().chat) is not this.
 const HOST_PAGE = /\b(?:parent|top)\.document\b|\bwindow\.(?:parent|top)\b(?!\s*\.\s*(?:SillyTavern|TavernHelper|Mvu)\b)|\bdocument\s*\.\s*(?:querySelector|getElementBy|getElementsBy|createElement|body|head|documentElement|addEventListener)|\.showModal\s*\(|\$\(\s*['"`]|\bjQuery\s*\(\s*['"`]/
 
-/** Whether a script runs in the server's sandbox: it follows MVU's events and leaves SillyTavern's page alone, or registers request hooks. */
+/**
+ * Whether a script runs in the server's sandbox: it follows MVU's events and leaves SillyTavern's page alone, or registers
+ * request hooks. One that registers a slash command too also runs on the page, where the input box is, for that alone
+ * (shared/th-api.js runsOnPage).
+ */
 export function runsOnServer(code) {
   const text = String(code ?? '')
   return (HOOKS.test(text) && !HOST_PAGE.test(text)) || registersTransport(text)
@@ -129,6 +133,15 @@ export function registersTransport(code) {
   if (!/transport/.test(text)) return false
   return TRANSPORT_CALL.test(codeOnly(text.replace(BRACKET_WORD, '.$2')))
 }
+// Slash commands (web/slash-commands.js), by every way in: CicaTavern.commands, SillyTavern's SlashCommandParser and its
+// older registerSlashCommand. Read as the hooks above are: not where they are only written about.
+const COMMANDS = /\bCicaTavern\s*(?:\?\.|\.)\s*commands\b|\{[^{}]*\bcommands\b[^{}]*\}\s*=\s*(?:window\s*\.\s*)?CicaTavern\b|\baddCommandObject(?:Unsafe)?\s*(?:\?\.\s*)?\(|\bSlashCommandParser\s*(?:\?\.|\.)\s*addCommand\s*\(|\bregisterSlashCommand\s*(?:\?\.\s*)?\(/
+/** Whether code registers slash commands. */
+export function registersCommands(code) {
+  const text = String(code ?? '').slice(0, MAX_READ)
+  if (!/addCommand|registerSlashCommand|\bcommands\b/.test(text)) return false
+  return COMMANDS.test(codeOnly(text.replace(BRACKET_WORD, '.$2')))
+}
 // SillyTavern's own page, by the parts of it a script reaches for (its message list, its menus and panels): a card
 // frame has its own page instead, with only the input box standing in for SillyTavern's.
 const ST_PAGE = /['"`](?:#chat\b|\.mes(?:_text|_block)?\b|#sheld\b|#form_sheld|#send_form|#leftSendForm|#rightSendForm|#extensionsMenu|#extensions_settings2?\b|#top-settings-holder|#top-bar|#movingDivs|#options\b|#character_popup|#WorldInfo|#rm_[a-z_]+|#left-nav-panel|#right-nav-panel)/
@@ -139,11 +152,12 @@ const ST_REQUEST = /\bchatCompletionSettings\b|\bregisterFunctionTool\b|\bToolMa
 const USES = [
   ['buttons', /replaceScriptButtons|appendInexistentScriptButtons|getButtonEvent/],
   ['events', /\beventOn\b|\btavern_events\b/],
-  ['book', /getWorldbook|replaceWorldbook|updateWorldbookWith|createWorldbook/],
+  ['book', /getWorldbook|replaceWorldbook|updateWorldbookWith|createWorldbook|getOrCreateChat(?:Lorebook|Worldbook)/],
   ['model', /\bgenerate(?:Raw)?\(/],
   ['vars', /insertOrAssignVariables|updateVariablesWith|replaceVariables/],
   ['messages', /setChatMessages?\b|createChatMessages|deleteChatMessages/],
   ['page', /\$\(\s*['"`]|\bcreateApp\b|\bdocument\.|\bparent\.document\b/],
+  ['commands', { test: registersCommands }],
   // registerMacroLike with a function (plans/58 第 1.5 节): a script on the page puts it in only while the page is open.
   ['fnMacro', /\bregisterMacroLike\s*\(\s*(?:\/|new\s+RegExp\b)/],
 ]
@@ -398,7 +412,7 @@ export function cleanHelperList(list) {
   }))
 }
 
-const USE_WORDS = { buttons: '脚本按钮', events: '跟着对话事件自动运行', book: '读写世界书', model: '自己调用模型', vars: '改变量', messages: '改聊天消息', page: '在页面上加界面', fnMacro: '用函数注册宏（这种宏只在页面开着时才展开）' }
+const USE_WORDS = { buttons: '脚本按钮', events: '跟着对话事件自动运行', book: '读写世界书', model: '自己调用模型', vars: '改变量', messages: '改聊天消息', page: '在页面上加界面', commands: '登记斜杠命令', fnMacro: '用函数注册宏（这种宏只在页面开着时才展开）' }
 const KIND_WORDS = {
   mvu: 'MVU 框架，这个应用已内置',
   schema: '变量规则，这个应用已读进来照着用',
@@ -414,7 +428,7 @@ function scriptLine(item) {
   const what = !item.on ? '作者关着，没在用'
     : item.kind === 'schema' && runsOnPage(item) ? `${KIND_WORDS.schema}；它也是这张卡的程序，${KIND_WORDS.custom}${item.stPage ? '；改 SillyTavern 自己页面（消息列表、菜单）的部分不起作用' : ''}`
     : item.kind !== 'custom' && item.kind !== 'hooks' ? KIND_WORDS[item.kind]
-    : item.kind === 'hooks' ? `${KIND_WORDS.hooks}${item.uses.includes('model') ? '（自己调用模型要玩家允许）' : ''}`
+    : item.kind === 'hooks' ? `${KIND_WORDS.hooks}${item.uses.includes('model') ? '（自己调用模型要玩家允许）' : ''}${runsOnPage(item) ? '；它登记的斜杠命令在页面上运行' : ''}`
     : item.remote ? `从网址加载（${item.hosts.join('、')}），内容不在卡里；联网时在页面上运行`
     : `${KIND_WORDS.custom}${item.uses.length ? `，会${item.uses.map(use => USE_WORDS[use]).join('、')}` : ''}${item.stPage ? '；改 SillyTavern 自己页面（消息列表、菜单）的部分不起作用' : ''}`
   const lacking = item.missing?.length ? `；这些函数这里没有：${item.missing.join('、')}` : ''

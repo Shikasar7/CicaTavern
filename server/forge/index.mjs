@@ -36,17 +36,18 @@ import { estimateTokens, toolNote, withToolNote } from '../context.mjs'
 import { estimateCost } from '../models.mjs'
 import { httpError, newId } from '../store.mjs'
 import { renderTemplate } from '../template.mjs'
-import { chosenUserGender, chosenUserName, cleanCardOptions, cleanGreetingCount, discussRequest, editBrief, editPlanList, editTracking, editUserGender, editUserName, emptyBrief, englishCard, forgeLanguages, ideaSeeds, ideasRequest, outlineRequest, partialReply, planLanguage, planRequest, readDiscussion, readIdeas, readOutlines, readPlan, reviseRequest, withCardOptions } from './prompts.mjs'
+import { chosenUserGender, chosenUserName, cleanCardOptions, cleanGreetingCount, discussRequest, editBrief, editPlanList, editTracking, editUserGender, editUserName, emptyBrief, englishCard, forgeLanguages, ideaSeeds, ideasRequest, outlineRequest, partialReply, planLanguage, planRequest, readDiscussion, readIdeas, readOutlines, readPlan, reviseRequest, userSaid, withCardOptions } from './prompts.mjs'
 import { brickCost } from './bricks.mjs'
 import { alignCard, applyIssues, cardJson, entriesRequest, greetingsRequest, initialState, lintCard, matchWritten, newCard, previewDynamics, readIssues, readTagged, redescribe, retrack, reviewRequest, rewriteRequest, stepDone, userTagged, writeSteps } from './write.mjs'
-import { STATUS_TARGET, applyChanges, editRequest, ensureBook, readEdit } from './edit.mjs'
+import { EDIT_TAGS, STATUS_TARGET, applyChanges, editRequest, ensureBook, readEdit } from './edit.mjs'
 import { cleanAccess } from '../../web/shared/card-edit.js'
-import { claimsChanges, missingNote } from './blocks.mjs'
+import { claimsChanges, missingNote, openAt } from './blocks.mjs'
+import { moderationOf } from '../reply-end.mjs'
 import { applyBookChanges, bookEditRequest, bookTooLong, pickRequest, readBookEdit, readPicked } from './book-edit.mjs'
 import { applyPresetChanges, presetEditRequest, presetPickRequest, presetTooLong, readPickedPrompts, readPresetEdit } from './preset-edit.mjs'
 import { applyRegexChanges, readRegexEdit, regexEditRequest, tryChanges } from './regex-edit.mjs'
 import { cleanThemeContext, readThemeEdit, themeApplier, themeEditRequest } from './theme-edit.mjs'
-import { createCheck, helpersOf } from './check-session.mjs'
+import { checkSessionId, createCheck, helpersOf } from './check-session.mjs'
 import { keepOptionPictures } from './creation.mjs'
 import { SKIN_OUTPUT, cleanBase, cleanProblems, cleanStyle, cleanWish, readSkin, skinRequest } from './skin.mjs'
 import { statusSpecOf, withStatusCopy } from './status.mjs'
@@ -60,6 +61,7 @@ import { applyStatusChange } from './check-apply.mjs'
 import { drawsOwnBar, startingState } from './check.mjs'
 import { createTrial, trialSessionId } from './trial.mjs'
 import { bookSource, cardMaterial, cardSource, createNovel, novelMaterial } from './novel.mjs'
+import { prepareReading, readBatches, readingCost, withExcerpts } from './book-reading.mjs'
 import { cutSource } from './source.mjs'
 import { TIERS, TIER_RULES, cleanTier, crossbookMaterial, loadBooks, mergedSource, needsShorter, readShorter, shorterRequest, sourceSummary, tierStats } from './crossbook.mjs'
 import { cleanScripts } from '../regex.mjs'
@@ -74,7 +76,8 @@ const MAX_EDIT_TURNS = 30
 // 剧本 (after 动笔, before 打磨与头像): the card's 剧本 written and adjusted here, saved with the card; it can be skipped.
 const STAGES = ['discuss', 'plan', 'look', 'write', 'plot', 'polish']
 const MAX_ROUNDS = 40
-const MAX_TEXT = 4000
+// What the player types in one go: a character's whole sheet fits. Past it the text is refused, never cut (saidText).
+const MAX_TEXT = 30000
 const MAX_PIECE = 20000
 const IMAGE = /^data:image\/(png|jpeg|webp);base64,([A-Za-z0-9+/=\s]+)$/
 const MAX_IMAGE = 15 * 1024 * 1024
@@ -91,6 +94,13 @@ const optionsOf = draft => {
   return draft.source?.from === 'crossbook' ? cleanCardOptions({ ...options, crossbook: draft.source.books.map(book => book.name) }) : options
 }
 /** What a save writes from a draft, to tell the page the draft changed after it (试玩体检 plays the saved card). */
+/** The player's own words, whole: too long is said so, since a cut would lose the end of them without a word. */
+function saidText(value) {
+  const text = clip(value, Infinity)
+  if (text.length > MAX_TEXT) throw httpError(400, msg`这段话有 ${text.length} 字，一次最多 ${MAX_TEXT} 字。分几次发，或者存成 txt 用「附文件」附上`)
+  return text
+}
+
 const savedStamp = draft => createHash('sha1').update(JSON.stringify([draft.plan, draft.card.entries, draft.card.greetings, draft.card.description, draft.card.creatorNotes, draft.card.avatar?.at ?? null])).digest('hex').slice(0, 16)
 // What of the saved card a save writes over from the draft (配图, worldbooks, group stay): changed here since the
 // last save means it was edited elsewhere (修改角色卡, 检查这张卡), and saving again would undo that. The picture
@@ -153,7 +163,16 @@ export function createForge(store, { proxyNow = () => null, ledger = null, engin
     if (!draft.source) return null
     const loaded = await loadSource(draft.id)
     // 从小说开始: `tier`, how much of the book's entries go into the card when it is saved (精简 / 标准 / 详细).
-    if (draft.source.from !== 'crossbook') return loaded && { ...cutSource(loaded, draft.source.until), tier: cleanSourceTier(draft.source.tier) }
+    if (draft.source.from !== 'crossbook') {
+      const { method, id } = draft.source.reading ?? {}
+      return loaded && {
+        ...cutSource(loaded, draft.source.until),
+        tier: cleanSourceTier(draft.source.tier),
+        // 全文阅读: the whole book goes with every request as material; its entries are only for saving.
+        alreadyIncluded: method === 'full' && (draft.references ?? []).some(ref => ref.id === id),
+        roomy: method === 'smart',
+      }
+    }
     if (!loaded?.books) return null
     const books = loaded.books.map((book, i) => ({ ...book, tier: cleanTier(draft.source.books[i]?.tier) }))
     return { ...mergedSource({ books }), books }
@@ -180,6 +199,8 @@ export function createForge(store, { proxyNow = () => null, ledger = null, engin
       if (error.code === 'ENOENT') throw httpError(404, msg`这张草稿不存在了`)
       throw error
     }
+    // That is what happened: read again, its end is there now.
+    if (draft.job && runningBefore && !jobs.has(id)) return load(id)
     // A job recorded on disk but not running here: the server stopped in the middle of it.
     if (draft.job && !runningBefore && !jobs.has(id)) {
       draft.error = { kind: draft.job.kind, message: msg`上次还没写完服务就停了，再试一次。` }
@@ -380,7 +401,7 @@ export function createForge(store, { proxyNow = () => null, ledger = null, engin
           }
         : null,
       writing: stepsView(draft, job),
-      job: job ? { kind: job.kind, step: job.step, startedAt: job.startedAt, partial: job.kind === 'discuss' ? partialReply(job.partial) : '', chars: job.partial.length, ...(job.more ? { more: job.more } : {}) } : null,
+      job: job ? { kind: job.kind, step: job.step, startedAt: job.startedAt, partial: job.kind === 'discuss' && !(draft.source?.reading?.done < draft.source?.reading?.batches) ? partialReply(job.partial) : '', chars: job.partial.length, ...(job.more ? { more: job.more } : {}) } : null,
       error: draft.error ?? null,
       // 模拟经营's parts: why the last one asked for is not there (the plan is, all the same).
       simError: draft.simError ?? null,
@@ -462,7 +483,7 @@ export function createForge(store, { proxyNow = () => null, ledger = null, engin
         if (id !== job.step && !same) job.sizes = []
         job.step = id
       },
-      async call(asked, group = 'forge') {
+      async call(asked, group = 'forge', { isCut } = {}) {
         const request = withToolNote(asked, toolNote(settings, group))
         chosen ??= await target(draft)
         const used = chosen
@@ -475,7 +496,7 @@ export function createForge(store, { proxyNow = () => null, ledger = null, engin
         try {
           // A soft cap gives way to a bigger one the player set. Cut off at the limit, the answer is asked on till it is whole.
           const room = request.softCap && used.provider.maxTokens > request.maxTokens ? { maxTokens: used.provider.maxTokens } : {}
-          result = await completeWhole(used.provider, used.modelId, { ...request, ...room, signal: job.controller.signal, onDelta: delta => (job.partial += delta), onRestart: () => (job.partial = '') }, { proxy: proxyNow() }, { onMore: n => (job.more = n) })
+          result = await completeWhole(used.provider, used.modelId, { ...request, ...room, signal: job.controller.signal, onDelta: delta => (job.partial += delta), onRestart: () => (job.partial = '') }, { proxy: proxyNow() }, { onMore: n => (job.more = n), ...(isCut ? { isCut } : {}) })
         } catch (error) {
           if (job.controller.signal.aborted || error.status) throw error
           // The provider's own status and words go along: 从小说抽取 waits out a busy one, not a wrong key.
@@ -622,7 +643,7 @@ export function createForge(store, { proxyNow = () => null, ledger = null, engin
     if (share < 4000) throw httpError(400, msg`附的资料太多了，放不下这几本书的梗概和名录：先去掉一些资料`)
     for (const book of books) kept = withReference(kept, novelReference(book.name, crossbookMaterial(book, share)))
     const names = books.map(book => `《${book.name}》`).join('')
-    const idea = clip(text, MAX_TEXT) || msg`我想做一张穿书卡，在${names}这几本书的世界之间穿越`
+    const idea = saidText(text) || msg`我想做一张穿书卡，在${names}这几本书的世界之间穿越`
     const now = new Date().toISOString()
     const draft = { id: newId(), createdAt: now, updatedAt: now, stage: 'discuss', model: clip(model, 200), cardType: '', options: cleanCardOptions(options, cardType), greetingCount: 0, front: {}, rounds: [{ user: { text: idea, picks: [], at: now }, assistant: null }], brief: emptyBrief(), references: kept, plan: null, card: null, job: null, error: null }
     draft.source = sourceSummary(books)
@@ -659,9 +680,19 @@ export function createForge(store, { proxyNow = () => null, ledger = null, engin
     })
   }
 
+  /** A draft's material for the guide: a worldbook read by 智能阅读 with what this round is about (its batches read first, given `ctx`). */
+  async function guideRefs(draft, question = '', ctx = null) {
+    const reading = draft.source?.reading
+    if (reading?.method !== 'smart' || !draft.references.some(ref => ref.id === reading.id)) return draft.references
+    const book = await loadSource(draft.id)
+    if (!book) throw httpError(404, msg`找不到这本世界书`)
+    if (ctx && reading.done < reading.batches) draft = await readBatches(ctx, draft, book)
+    return withExcerpts(draft, book, question)
+  }
+
   async function discussWork(ctx, draft) {
     const persona = await store.getPersona()
-    const result = await ctx.call(discussRequest(draft.rounds, draft.brief, ctx.languages, { userName: persona.name, options: optionsOf(draft), references: draft.references }))
+    const result = await ctx.call(discussRequest(draft.rounds, draft.brief, ctx.languages, { userName: persona.name, options: optionsOf(draft), references: await guideRefs(draft, '', ctx) }))
     await ctx.update(fresh => {
       const read = readDiscussion(result.text, fresh.brief)
       if (!read.reply && !read.questions.length) throw new Error(msg`${ctx.label} 这次没有回出能读的内容${cutNote(result)}，再试一次，或者换个模型`)
@@ -796,7 +827,7 @@ export function createForge(store, { proxyNow = () => null, ledger = null, engin
       const question = questions.find(q => q.id === pick?.id)
       if (!question || out.some(p => p.id === question.id)) continue
       const labels = (Array.isArray(pick.labels) ? pick.labels : []).filter(label => question.options.some(o => o.label === label))
-      const custom = clip(pick.custom, 400)
+      const custom = saidText(pick.custom)
       const delegate = pick.delegate === true
       if (!labels.length && !custom && !delegate) continue
       out.push({ id: question.id, title: question.title, labels: question.kind === 'multi' ? labels : labels.slice(0, 1), custom, delegate })
@@ -821,23 +852,24 @@ export function createForge(store, { proxyNow = () => null, ledger = null, engin
         })
         return
       }
+      const said = userSaid(loaded.rounds, loaded.planNotes)
       ctx.step(step.id)
       const attempt = (tries.get(step.id) ?? 0) + 1
       tries.set(step.id, attempt)
       if (attempt > STEP_TRIES) throw new Error(msg`「${step.label}」写了 ${STEP_TRIES} 次都没按格式写全，再试一次，或者换个模型`)
       // 从小说开始: what the book has on the things this step writes of goes with the step's request.
       const source = from && (step.names || step.greetings || step.id === 'fix') ? await sourceFor(loaded) : null
-      if (step.names) await writeEntries(ctx, plan, card, step, references, source)
-      else if (step.greetings) await writeGreetings(ctx, plan, card, references, source)
+      if (step.names) await writeEntries(ctx, plan, card, step, references, source, said)
+      else if (step.greetings) await writeGreetings(ctx, plan, card, references, source, said)
       else if (step.id === 'review') await review(ctx, plan, card)
-      else if (step.id === 'fix') await fix(ctx, plan, card, references, source)
+      else if (step.id === 'fix') await fix(ctx, plan, card, references, source, said)
     }
   }
 
-  async function writeEntries(ctx, plan, card, step, references, source = null) {
+  async function writeEntries(ctx, plan, card, step, references, source = null, said = '') {
     const targets = card.entries.filter(e => step.names.includes(e.name) && !e.content)
     const written = card.entries.filter(e => e.content && e.type !== '状态')
-    const result = await ctx.call(entriesRequest(plan, targets, written, references, source))
+    const result = await ctx.call(entriesRequest(plan, targets, written, references, source, said))
     const found = matchWritten(readTagged(result.text, 'entry'), targets.map(t => t.name))
     if (!found.size) throw new Error(msg`${ctx.label} 没有按格式写出「${step.label}」${cutNote(result)}，再试一次，或者换个模型`)
     await ctx.update(fresh => {
@@ -845,11 +877,11 @@ export function createForge(store, { proxyNow = () => null, ledger = null, engin
     })
   }
 
-  async function writeGreetings(ctx, plan, card, references, source = null) {
+  async function writeGreetings(ctx, plan, card, references, source = null, said = '') {
     const targets = plan.greetings.map((g, index) => ({ ...g, index })).filter(g => !card.greetings[g.index]?.text)
     const written = card.entries.filter(e => e.content && (e.type === '世界观' || (e.type === '角色' && !e.rephrase && e.part !== 'catalog')))
     const initial = plan.tracking.enabled ? YAML.stringify(initialState(plan)).trim() : ''
-    const result = await ctx.call(greetingsRequest(plan, targets, written, initial, references, source))
+    const result = await ctx.call(greetingsRequest(plan, targets, written, initial, references, source, said))
     const blocks = readTagged(result.text, 'greeting', 'index')
     const lone = targets.length === 1 && blocks.size === 1 ? [...blocks.values()][0] : null
     const found = targets.map(g => [g.index, blocks.get(String(g.index + 1)) ?? lone]).filter(([, text]) => text)
@@ -902,9 +934,9 @@ export function createForge(store, { proxyNow = () => null, ledger = null, engin
     return applied
   }
 
-  async function fix(ctx, plan, card, references, source = null) {
+  async function fix(ctx, plan, card, references, source = null, said = '') {
     const pieces = piecesOf(card, card.pending).slice(0, FIX_PIECES)
-    const result = pieces.length ? await ctx.call(rewriteRequest(plan, card, pieces, references, source)) : null
+    const result = pieces.length ? await ctx.call(rewriteRequest(plan, card, pieces, references, source, said)) : null
     await ctx.update(fresh => {
       if (result) applyPieces(fresh.card, pieces, result.text, plan)
       fresh.card.pending = {}
@@ -962,7 +994,7 @@ export function createForge(store, { proxyNow = () => null, ledger = null, engin
     draft.lastRewrite = { target, note }
     await run(draft, 'rewrite', async ctx => {
       ctx.step(target)
-      const result = await ctx.call(rewriteRequest(draft.plan, draft.card, pieces, draft.references, await sourceFor(draft)))
+      const result = await ctx.call(rewriteRequest(draft.plan, draft.card, pieces, draft.references, await sourceFor(draft), userSaid(draft.rounds, draft.planNotes)))
       await ctx.update(fresh => {
         if (!applyPieces(fresh.card, pieces, result.text, fresh.plan)) throw new Error(msg`${ctx.label} 没有按格式写出改好的内容${cutNote(result)}，再试一次`)
         fresh.card.checks = lintCard(fresh.card, fresh.plan.verbatim)
@@ -1059,6 +1091,7 @@ export function createForge(store, { proxyNow = () => null, ledger = null, engin
         return editRequest(card, { ...asked, state: layout ? startingState(card, { helpers: asked.helpers?.scripts ?? null }) : {} })
       },
       read: readEdit,
+      tags: EDIT_TAGS,
       // What the user lets the talk read and change, and the open chat's latest reply to try a changed regex on.
       context: value => {
         const sample = typeof value?.sample === 'string' && value.sample.trim() ? value.sample.slice(-20000) : ''
@@ -1102,6 +1135,7 @@ export function createForge(store, { proxyNow = () => null, ledger = null, engin
       readPick: readPicked,
       request: bookEditRequest,
       read: readBookEdit,
+      tags: ['entry', 'new_entry', 'remove_entry', 'book'],
       apply: applyBookChanges,
       undo: true,
     },
@@ -1122,6 +1156,7 @@ export function createForge(store, { proxyNow = () => null, ledger = null, engin
       readPick: readPickedPrompts,
       request: presetEditRequest,
       read: readPresetEdit,
+      tags: ['prompt', 'new_prompt', 'remove_prompt'],
       apply: applyPresetChanges,
       undo: true,
     },
@@ -1180,6 +1215,7 @@ export function createForge(store, { proxyNow = () => null, ledger = null, engin
       },
       request: regexEditRequest,
       read: readRegexEdit,
+      tags: ['regex', 'new_regex', 'remove_regex'],
       finish: tryChanges,
       apply: applyRegexChanges,
       undo: true,
@@ -1203,6 +1239,7 @@ export function createForge(store, { proxyNow = () => null, ledger = null, engin
       context: cleanThemeContext,
       request: themeEditRequest,
       read: readThemeEdit,
+      tags: ['palette', 'backdrop'],
       apply: themeApplier({
         drawBackdrop: (prompt, signal) => {
           if (!drawBackdrop) throw httpError(400, msg`这里不能画背景图`)
@@ -1254,10 +1291,10 @@ export function createForge(store, { proxyNow = () => null, ledger = null, engin
       model: session.model,
       turns: session.turns.map(turn => ({
         user: { text: turn.user.text, target: turn.user.target, at: turn.user.at },
-        assistant: turn.assistant ? { reply: turn.assistant.reply, changes: turn.assistant.changes, model: turn.assistant.model, at: turn.assistant.at, missed: turn.assistant.missed } : null,
+        assistant: turn.assistant ? { reply: turn.assistant.reply, changes: turn.assistant.changes, model: turn.assistant.model, at: turn.assistant.at, missed: turn.assistant.missed, cut: turn.assistant.cut } : null,
         outcome: turn.outcome ?? null,
       })),
-      job: job ? { kind: job.kind, step: job.step, startedAt: job.startedAt, partial: partialReply(job.partial), chars: job.partial.length } : null,
+      job: job ? { kind: job.kind, step: job.step, startedAt: job.startedAt, partial: partialReply(job.partial), chars: job.partial.length, ...(job.more ? { more: job.more } : {}) } : null,
       error: session.error ?? null,
       references: (session.references ?? []).map(referenceView),
       // The last proposal taken in can be taken back while it is the latest turn.
@@ -1281,17 +1318,26 @@ export function createForge(store, { proxyNow = () => null, ledger = null, engin
     ctx.step('edit')
     const { request, shown } = spec.request(loaded.subject, { ...asked, helpers: loaded.helpers })
     const readAnswer = answer => spec.read(answer.text, loaded.subject, { shown, target: turn.user.target, own: loaded.own === true, context: asked.context, references })
-    let result = await ctx.call(request)
+    // One that stops with a tag open is written on, whatever the API said of its end; not one the content check kept back.
+    const isCut = answer => answer.truncated || (!moderationOf(answer.stopReason) && openAt(answer.text, spec.tags) >= 0)
+    let result = await ctx.call(request, 'forge', { isCut })
     let read = readAnswer(result)
     if (!read.reply && !read.changes.length) throw new Error(msg`${ctx.label} 这次没有回出能读的内容${cutNote(result)}，再试一次，或者换个模型`)
     // It said it changed things and wrote out nothing that can be taken (or pieces it may not change): asked once more.
     if (claimsChanges(read)) {
       ctx.step('again')
-      const again = await ctx.call({ ...request, messages: [...request.messages, { role: 'assistant', content: result.text }, { role: 'user', content: missingNote(read) }] })
+      const again = await ctx.call({ ...request, messages: [...request.messages, { role: 'assistant', content: result.text }, { role: 'user', content: missingNote(read) }] }, 'forge', { isCut })
       const reread = readAnswer(again)
       if (reread.changes.length) [result, read] = [again, reread]
     }
     const missed = claimsChanges(read)
+    // Still not whole: said with the answer, and which changes it stops in the middle of (what reads otherwise without them).
+    const stops = openAt(result.text, spec.tags)
+    let cut = null
+    if (result.truncated || stops >= 0) {
+      const whole = stops < 0 ? null : new Map(readAnswer({ text: result.text.slice(0, stops) }).changes.map(change => [change.id, JSON.stringify(change)]))
+      cut = { changes: whole ? read.changes.filter(change => whole.get(change.id) !== JSON.stringify(change)).map(change => change.id) : [], more: result.more ?? 0 }
+    }
     if (spec.finish) {
       ctx.step('check')
       read.changes = await spec.finish(read.changes, asked.context, ctx.signal, loaded.subject)
@@ -1299,7 +1345,7 @@ export function createForge(store, { proxyNow = () => null, ledger = null, engin
       ctx.signal?.throwIfAborted()
     }
     await ctx.update(fresh => {
-      fresh.turns.at(-1).assistant = { raw: result.text, reply: read.reply, changes: read.changes, model: ctx.label, at: new Date().toISOString(), ...(missed ? { missed: { dropped: read.dropped ?? [] } } : {}) }
+      fresh.turns.at(-1).assistant = { raw: result.text, reply: read.reply, changes: read.changes, model: ctx.label, at: new Date().toISOString(), ...(missed ? { missed: { dropped: read.dropped ?? [] } } : {}), ...(cut ? { cut } : {}) }
     })
   }
 
@@ -1308,8 +1354,8 @@ export function createForge(store, { proxyNow = () => null, ledger = null, engin
   return {
     ...novel,
     // 角色卡自检: a session of its own beside the card's 对话修改 one.
-    ...createCheck({ store, load, save, serial, run, jobs, removeFile: id => rm(fileOf(id), { force: true }), cutNote, lookPrompt, trialReport: async cardId => (await load(trialSessionId(cardId)).catch(() => null))?.report ?? null }),
-    ...createTrial({ store, engine, load, save, serial, run, jobs, removeFile: id => rm(fileOf(id), { force: true }), cutNote, rulebooks }),
+    ...createCheck({ store, load, save, serial, run, jobs, cutNote, lookPrompt, trialReport: async cardId => (await load(trialSessionId(cardId)).catch(() => null))?.report ?? null }),
+    ...createTrial({ store, engine, load, save, serial, run, jobs, cutNote, rulebooks }),
 
     busy: () => jobs.size > 0,
 
@@ -1324,7 +1370,7 @@ export function createForge(store, { proxyNow = () => null, ledger = null, engin
      */
     async talkAsk(kind, id, { text, target, context } = {}) {
       const spec = subjectOf(kind)
-      const asked = clip(text, MAX_TEXT)
+      const asked = saidText(text)
       if (!asked) throw httpError(400, msg`先写下想怎么改`)
       const key = talkId(kind, id)
       // Read after anything queued on the session (a proposal going in) is saved, and nothing else starts until the job does.
@@ -1466,10 +1512,21 @@ export function createForge(store, { proxyNow = () => null, ledger = null, engin
       return { stopped: Boolean(job) }
     },
 
-    /** A deleted card's, book's or preset's session goes with it. */
+    /** A deleted 正则集's session goes with it. */
     async dropTalk(kind, id) {
       jobs.get(talkId(kind, id))?.controller.abort()
       await rm(fileOf(talkId(kind, id)), { force: true })
+    },
+    /**
+     * A card, book or preset going to the bin (changes.mjs): what is being written for it stops. → the files of its
+     * sessions, which go with it.
+     */
+    letGo(kind, id) {
+      const ids = kind === 'card' ? [talkId('card', id), talkId('book', `card-${id}`), talkId('regex', `card-${id}`), checkSessionId(id), trialSessionId(id)]
+        : kind === 'preset' ? [talkId('preset', id), talkId('regex', `preset-${id}`)]
+        : [talkId(kind, id)]
+      for (const one of ids) jobs.get(one)?.controller.abort()
+      return ids.map(fileOf)
     },
 
     async list() {
@@ -1511,6 +1568,13 @@ export function createForge(store, { proxyNow = () => null, ledger = null, engin
       return { plots: saved.plots, defaultPlot: saved.defaultPlot, greetings: (saved.card.greetings ?? []).map(greeting => greeting.text ?? '') }
     },
 
+    /** What 智能阅读 of a worldbook kept here comes to: { chars, batches } (a batch is a request before the talk begins). */
+    async readingCost(bookId) {
+      const stored = await store.getBook(bookId).catch(() => null)
+      if (!stored) throw httpError(404, msg`找不到这本世界书`)
+      return readingCost(bookSource(stored, true))
+    },
+
     /** The model picked for a card being made ('': the default one). */
     async cardModel(id) {
       return (await requireCard(id)).model ?? ''
@@ -1535,7 +1599,7 @@ export function createForge(store, { proxyNow = () => null, ledger = null, engin
       else if (source?.bookId) {
         const stored = await store.getBook(String(source.bookId)).catch(() => null)
         if (!stored) throw httpError(404, msg`找不到这本世界书`)
-        book = { from: 'book', bookId: stored.id, ...bookSource(stored) }
+        book = { from: 'book', bookId: stored.id, ...bookSource(stored, true) }
         if (!book.entries.length) throw httpError(400, msg`这本世界书里没有能用的条目`)
       }
       // 以一张已有的卡为底: one of the cards here, its world and people the new one's to go by; that card is not touched.
@@ -1545,8 +1609,10 @@ export function createForge(store, { proxyNow = () => null, ledger = null, engin
         book = { from: 'card', cardId: base.id, ...cardSource(base, (() => { try { return startingState(base) } catch { return null } })()) }
         if (!book.entries.length && !book.digest.trim()) throw httpError(400, msg`这张卡里没有能用的设定`)
       }
-      if (book) kept = withReference(kept, novelReference(book.name, book.from === 'card' ? cardMaterial(book) : novelMaterial(book)))
-      const idea = clip(text, MAX_TEXT) || (book?.from === 'card' ? msg`我想以《${book.name}》这张卡为底，做一张新的卡` : book ? msg`我想照《${book.name}》做一张卡` : kept.length ? msg`我附了一些资料，想用它们做一张卡` : '')
+      const prepared = book?.from === 'book' ? prepareReading(book, source.reading, kept) : null
+      if (prepared) kept = withReference(kept, prepared.ref)
+      else if (book) kept = withReference(kept, novelReference(book.name, book.from === 'card' ? cardMaterial(book) : novelMaterial(book)))
+      const idea = saidText(text) || (book?.from === 'card' ? msg`我想以《${book.name}》这张卡为底，做一张新的卡` : book ? msg`我想照《${book.name}》做一张卡` : kept.length ? msg`我附了一些资料，想用它们做一张卡` : '')
       if (!idea) throw httpError(400, msg`先说说你想要一张什么样的卡，一句话也行`)
       const now = new Date().toISOString()
       // `front`: a draft begun from now on has its 门面 (cover, pictures, phone) on till turned off; one from before has none.
@@ -1555,7 +1621,7 @@ export function createForge(store, { proxyNow = () => null, ledger = null, engin
       // take the book only as far as one of them (`until`, set from the plan page).
       const placed = book?.stretches?.length && book.entries.some(entry => entry.first) ? { stretches: book.stretches.map(title => clip(title, 60)) } : {}
       // `tiers`: what each detail (精简 / 标准 / 详细) puts into the card, for the plan and polish pages.
-      if (book) draft.source = { from: book.from, name: book.name, count: book.entries.length, ...(book.bookId ? { bookId: book.bookId } : {}), ...(book.cardId ? { cardId: book.cardId } : {}), ...placed, tier: 'full', tiers: tierStats(book) }
+      if (book) draft.source = { from: book.from, name: book.name, count: book.entries.length, ...(prepared ? { bookId: book.bookId, reading: prepared.reading } : {}), ...(book.cardId ? { cardId: book.cardId } : {}), ...placed, tier: 'full', tiers: tierStats(book) }
       await save(draft)
       if (book) await writeFile(sourceFile(draft.id), JSON.stringify({ name: book.name, digest: book.digest, entries: book.entries }), 'utf8')
       await run(draft, 'discuss', ctx => discussWork(ctx, draft))
@@ -1628,7 +1694,7 @@ export function createForge(store, { proxyNow = () => null, ledger = null, engin
       const last = draft.rounds.at(-1)
       if (!last?.assistant) throw httpError(409, msg`上一轮还没有回复，等它写完，或者点「重试」`)
       if (draft.rounds.length >= MAX_ROUNDS) throw httpError(400, msg`已经聊了很多轮了，先出方案吧`)
-      const user = { text: clip(text, MAX_TEXT), picks: cleanPicks(picks, last.assistant.questions), at: new Date().toISOString() }
+      const user = { text: saidText(text), picks: cleanPicks(picks, last.assistant.questions), at: new Date().toISOString() }
       if (!user.text && !user.picks.length) throw httpError(400, msg`先选一个，或者说说你的想法`)
       draft.rounds.push({ user, assistant: null })
       draft.stage = 'discuss'
@@ -1813,7 +1879,7 @@ export function createForge(store, { proxyNow = () => null, ledger = null, engin
       if (!draft.rounds.some(r => r.assistant)) throw httpError(409, msg`先聊一轮再出方案`)
       // The last answer may still be waiting for a reply: plan from what was said.
       const rounds = draft.rounds.filter(r => r.assistant || r === draft.rounds.at(-1))
-      const options = { options: optionsOf(draft), greetings: draft.greetingCount, references: draft.references }
+      const options = { options: optionsOf(draft), greetings: draft.greetingCount, references: await guideRefs(draft) }
       const names = { userName: chosenUserName(draft.brief) }
       draft.planPending = null
       if (option !== undefined) {
@@ -1862,13 +1928,13 @@ export function createForge(store, { proxyNow = () => null, ledger = null, engin
     async revise(id, { text, notes } = {}, { other = '' } = {}) {
       const draft = await load(id)
       if (!draft.plan) throw httpError(409, msg`还没有方案`)
-      const cleanNotes = (Array.isArray(notes) ? notes : []).map(n => ({ section: clip(n?.section, 40), text: clip(n?.text, 1000) })).filter(n => n.section && n.text)
-      const general = clip(text, MAX_TEXT)
+      const cleanNotes = (Array.isArray(notes) ? notes : []).map(n => ({ section: clip(n?.section, 40), text: saidText(n?.text) })).filter(n => n.section && n.text)
+      const general = saidText(text)
       if (!general && !cleanNotes.length) throw httpError(400, msg`先写下想怎么改`)
       draft.planNotes = [...(draft.planNotes ?? []), { at: new Date().toISOString(), text: general, notes: cleanNotes }].slice(-20)
       draft.planPending = { text: general, notes: cleanNotes }
       const names = { userName: draft.plan.user_role.name ?? '', said: [general, ...cleanNotes.map(n => n.text)].join('\n') }
-      await run(draft, 'plan', ctx => planWork(ctx, reviseRequest(draft.rounds.filter(r => r.assistant), draft.plan, { text: general, notes: cleanNotes }, { options: optionsOf(draft), references: draft.references }), planLanguage(draft.plan), names), { other })
+      await run(draft, 'plan', async ctx => planWork(ctx, reviseRequest(draft.rounds.filter(r => r.assistant), draft.plan, { text: general, notes: cleanNotes }, { options: optionsOf(draft), references: await guideRefs(draft, [general, cleanNotes]) }), planLanguage(draft.plan), names), { other })
       return view(draft)
     },
 
@@ -1912,7 +1978,7 @@ export function createForge(store, { proxyNow = () => null, ledger = null, engin
 
     async rewrite(id, { target, note } = {}) {
       const draft = await requireCard(id)
-      const asked = clip(note, 1000)
+      const asked = saidText(note)
       if (!asked) throw httpError(400, msg`先写下想怎么改`)
       return startRewrite(draft, clip(target, 60), asked)
     },

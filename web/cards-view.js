@@ -2,6 +2,14 @@
 import { t } from '/i18n.js'
 import { DIRECT_CARD } from '/shared/basic.js'
 
+/** --card-row (style.css): how high a row is inside its padding, from the first one, which the list opens on. */
+function measureRow(list) {
+  const row = list.querySelector('li[data-id]')
+  if (!row?.offsetHeight) return
+  const { paddingTop, paddingBottom } = getComputedStyle(row)
+  list.style.setProperty('--card-row', `${row.offsetHeight - parseFloat(paddingTop) - parseFloat(paddingBottom)}px`)
+}
+
 export function renderCardList(list, { rows, count }, {
   activeId, workshopCards, workshopSame, empty, cardQuery, searching, favoritesOnly,
   el, avatarFor, cardSortLabel, selectCard, openCardMenu, openGroupMenu, toggleGroup,
@@ -75,7 +83,11 @@ export function renderCardList(list, { rows, count }, {
     if (item.kind === 'group') return groupHead(item.archive ? t`已归档` : item.name, item.cards, item.folded, item)
     return cardItem(item.card, item.section, item.nested)
   })
+  // Rows out of view are not laid out: their height is told from one that was, or the list would jump under the reader.
+  const drawn = Boolean(list.querySelector('li[data-id]'))
+  if (drawn) measureRow(list)
   list.replaceChildren(...items)
+  if (!drawn) requestAnimationFrame(() => setTimeout(() => measureRow(list)))
   if (row) {
     const replacement = items.find(item => row.dataset.id ? item.dataset.id === row.dataset.id
       : row.dataset.group ? item.dataset.group === row.dataset.group : item.classList.contains('archive'))

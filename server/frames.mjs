@@ -61,21 +61,28 @@ const deepMerge = (base, change) => {
  * A Tavern Helper entry (whole or partial) back to this app's entry: over `base`
  * when the card changed one it read, keeping what this app keeps beside the
  * fields Tavern Helper has (group, depth…); read the way an imported book is.
+ * One handed back as it was read is `base` itself: not all of it can be told in
+ * Tavern Helper's terms (whether its secondary keys and its probability count).
  */
 export function entryFromTh(change, base = null, uid = '0') {
-  const th = deepMerge(base ? thEntry(base) : thEntry({ uid, comment: '', content: '', keys: [], secondaryKeys: [], selectiveLogic: 0, constant: false, enabled: true, order: 100, position: 0, probability: 100 }), change)
+  const was = base && thEntry(base)
+  const same = key => Boolean(was) && JSON.stringify(key(was)) === JSON.stringify(key(th))
+  const th = deepMerge(was ?? thEntry({ uid, comment: '', content: '', keys: [], secondaryKeys: [], selectiveLogic: 0, constant: false, enabled: true, order: 100, position: 0, probability: 100 }), change)
+  if (same(({ uid: _uid, ...entry }) => entry)) return base
   const raw = {
     uid: String(th.uid ?? uid),
     comment: String(th.name ?? ''),
     key: (th.strategy?.keys ?? []).map(keyText),
     keysecondary: (th.strategy?.keys_secondary?.keys ?? []).map(keyText),
+    selective: same(entry => entry.strategy?.keys_secondary) ? base.selective : true,
     selectiveLogic: Math.max(0, LOGICS.indexOf(th.strategy?.keys_secondary?.logic)),
-    constant: th.strategy?.type === 'constant',
+    // A new entry with neither a type nor keywords is always there, as Tavern Helper makes it: by keywords it never would be.
+    constant: th.strategy?.type === 'constant' || (!base && !change?.strategy?.type && !change?.strategy?.keys?.length),
     disable: th.enabled === false,
     order: Number(th.position?.order ?? 100),
     position: Math.max(0, POSITIONS.indexOf(th.position?.type)),
     probability: Number(th.probability ?? 100),
-    useProbability: Number(th.probability ?? 100) < 100,
+    useProbability: same(entry => entry.probability) ? base.useProbability : Number(th.probability ?? 100) < 100,
     content: String(th.content ?? ''),
     caseSensitive: base?.caseSensitive ?? false,
     matchWholeWords: base?.wholeWords ?? false,
@@ -90,7 +97,11 @@ export function entryFromTh(change, base = null, uid = '0') {
     delay: th.effect?.delay ?? null,
   }
   const [entry] = normalizeBook({ entries: [raw] }, 'x', { standalone: true }).entries
-  return base?.extra ? { ...entry, extra: { ...base.extra, ...entry.extra } } : entry
+  if (!base?.extra) return entry
+  const extra = { ...base.extra, ...entry.extra }
+  // 'same_as_global' is no number: the one it had goes.
+  if (!Number.isFinite(th.strategy?.scan_depth)) delete extra.scanDepth
+  return { ...entry, extra }
 }
 
 /** The books a card made in this chat. Each is empty as stored: its entries are the chat's changes to it, as with any other book. */
@@ -108,6 +119,38 @@ export function createChatBook(chat, name, books) {
   if (chatBooks(chat).length >= CHAT_BOOKS_MAX) throw httpError(400, msg`这个对话的卡新建的世界书太多了（最多 ${CHAT_BOOKS_MAX} 本）`)
   chat.chatBooks = [...chatBooks(chat), { ...book, id: `chat-${book.id}` }]
   return true
+}
+
+/** The name of the chat's own worldbook (Tavern Helper getChatWorldbookName): the one bound to it, while the chat still reads it; '' for none. */
+export const boundBookOf = (chat, books) => (chat?.boundBook && [...books, ...chatBooks(chat)].some(b => b.name === chat.boundBook) ? chat.boundBook : '')
+
+/**
+ * Tavern Helper's rebindChatWorldbook / setChatLorebook: one of the books the chat reads becomes its chat book, or none
+ * (`base` null). Nothing in the prompt changes: a book bound twice is read once there, and it is read here already.
+ * @returns whether that changed anything.
+ */
+export function bindChatBook(chat, base) {
+  const name = base?.name ?? ''
+  if ((chat.boundBook ?? '') === name) return false
+  if (name) chat.boundBook = name
+  else delete chat.boundBook
+  return true
+}
+
+/**
+ * Tavern Helper's getOrCreateChatWorldbook: the book bound to this chat, or a new one made for it and bound.
+ * @param name - what a new one is called; as Tavern Helper, "Chat_Book_<the chat>" without. One the card made in this
+ *   chat before is bound as it is; another book's name is refused, as there.
+ * @returns { name, created }
+ */
+export function chatBookFor(chat, name, books) {
+  const bound = boundBookOf(chat, books)
+  if (bound) return { name: bound, created: false }
+  const wanted = emptyBook(typeof name === 'string' && name.trim() ? name : `Chat Book ${chat.id}`.replace(/[^a-z0-9]/gi, '_').replace(/_{2,}/g, '_').slice(0, 64)).name
+  const created = createChatBook(chat, wanted, [...books, ...chatBooks(chat)])
+  if (!created && !chatBooks(chat).some(b => b.name === wanted)) throw httpError(409, msg`已经有一本叫「${wanted}」的世界书了，给对话世界书换个名字`)
+  bindChatBook(chat, { name: wanted })
+  return { name: wanted, created }
 }
 
 /** The books with this chat's own changes (what its card's HTML wrote) on top. */
@@ -131,7 +174,7 @@ export function withChatChanges(books, chat) {
 export function bookNames(books, card, globalIds = [], chat = null) {
   const own = books.find(b => b.id === `card-${card.id}`)
   const named = ids => books.filter(b => ids.includes(b.id)).map(b => b.name)
-  return { own: own?.name ?? '', mounted: named(card.worldbookIds ?? []), global: named(globalIds), chat: chatBooks(chat).map(b => b.name), bound: chat?.boundBook ?? '' }
+  return { own: own?.name ?? '', mounted: named(card.worldbookIds ?? []), global: named(globalIds), chat: chatBooks(chat).map(b => b.name), bound: boundBookOf(chat, books) }
 }
 
 /** The book a card means by `name` ('' = its own); its own, then mounted, then global. */
@@ -142,6 +185,21 @@ export function bookByName(books, name, card) {
   return books.find(b => b.name === wanted) ?? null
 }
 
+/** Tavern Helper entries (whole or partial) as this app's, each over the one of its uid in `current`; one without a uid gets the next free one. */
+export function entriesFromTh(entries, current = []) {
+  if (!Array.isArray(entries)) throw httpError(400, msg`世界书条目要是列表`)
+  if (entries.length > 2000) throw httpError(400, msg`条目太多`)
+  const before = new Map(current.map(e => [e.uid, e]))
+  let next = current.reduce((max, e) => Math.max(max, Number(e.uid) || 0), -1) + 1
+  const seen = new Set()
+  return entries.filter(isObject).map(change => {
+    let uid = change.uid !== undefined && change.uid !== null ? String(change.uid) : String(next++)
+    while (seen.has(uid)) uid = String(next++)
+    seen.add(uid)
+    return entryFromTh({ ...change, uid: Number(uid) }, before.get(uid) ?? null, uid)
+  })
+}
+
 /**
  * A card replaced a book's entries (Tavern Helper replaceWorldbook): stored as
  * this chat's changes against the book. `prefix`: an entry in the frozen prefix
@@ -149,18 +207,9 @@ export function bookByName(books, name, card) {
  * @param base - the book as saved (without this chat's changes).
  */
 export function writeChatBook(chat, base, entries) {
-  if (!Array.isArray(entries)) throw httpError(400, msg`世界书条目要是列表`)
-  if (entries.length > 2000) throw httpError(400, msg`条目太多`)
   const [current] = withChatChanges([base], chat)
-  const before = new Map(current.entries.map(e => [e.uid, e]))
-  let next = current.entries.reduce((max, e) => Math.max(max, Number(e.uid) || 0), -1) + 1
-  const seen = new Set()
-  const written = entries.filter(isObject).map(change => {
-    let uid = change.uid !== undefined && change.uid !== null ? String(change.uid) : String(next++)
-    if (seen.has(uid)) uid = String(next++)
-    seen.add(uid)
-    return entryFromTh({ ...change, uid: Number(uid) }, before.get(uid) ?? null, uid)
-  })
+  const written = entriesFromTh(entries, current.entries)
+  const seen = new Set(written.map(entry => entry.uid))
   const saved = new Map(base.entries.map(e => [e.uid, e]))
   const changes = {}
   // Changed as the card sees an entry; one it only read back stays the book's own.

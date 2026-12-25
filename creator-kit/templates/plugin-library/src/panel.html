@@ -1,0 +1,174 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  /* 颜色用应用给的 --cica- 变量，深色、浅色主题下都看得清。 */
+  body { margin: 0; padding: 10px 12px; font: 13px/1.6 var(--cica-font, system-ui, sans-serif); }
+  p { margin: 0 0 8px; }
+  ul { margin: 0 0 10px; padding: 0; list-style: none; }
+  li { display: flex; gap: 8px; padding: 6px 0; border-bottom: 1px solid var(--cica-line, #8883); }
+  li span { flex: none; width: 4em; color: var(--cica-muted, #888); }
+  li b { font-weight: 500; overflow-wrap: anywhere; }
+  .row { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; }
+  input { flex: 1 1 8em; min-width: 0; }
+  input, button { box-sizing: border-box; min-height: 36px; padding: 4px 12px; font: inherit; color: inherit; background: var(--cica-raised, #8881); border: 1px solid var(--cica-line, #8883); border-radius: 8px; }
+  button { cursor: pointer; }
+  button:disabled { opacity: .5; cursor: default; }
+  .main { background: var(--cica-accent, #a5631f); color: var(--cica-surface, #fff); border-color: transparent; }
+  #said { color: var(--cica-muted, #888); }
+</style>
+</head>
+<body>
+<p id="intro">一套故事：一张角色卡、一本世界书、一个人设、一个预设。</p>
+<ul id="made" hidden></ul>
+<div class="row">
+  <button id="install" class="main" type="button">装上这一套</button>
+  <button id="use" type="button">这段对话用上</button>
+  <button id="takeBack" type="button">整套收回</button>
+</div>
+<form id="rename" class="row" hidden>
+  <input id="shop" maxlength="20" aria-label="店名" placeholder="给书店换个名字">
+  <button type="submit">改店名</button>
+</form>
+<p id="said" role="status"></p>
+<script>
+  const { presets, personas, characters, books, changes } = CicaTavern
+  const $ = id => document.getElementById(id)
+
+  // ── 这一套故事的内容。照它做自己的，改这里就行 ──
+  const story = shop => ({
+    card: {
+      name: '林雨',
+      description: `「${shop}」的店主，二十七岁，话不多。书店只在下雨的晚上开门。`,
+      first_messages: [`雨敲着玻璃，「${shop}」的灯还亮着。林雨从书堆后抬起头：“门没锁，进来吧。”`],
+    },
+    entries: [
+      { name: '书店', content: `「${shop}」在巷子最里面，只有下雨的晚上才开门，天亮就关。`, strategy: { type: 'constant' } },
+      { name: '借书的规矩', content: '借走的书要在下一场雨之前还回来，不然书里的故事会少一页。', strategy: { type: 'selective', keys: ['借书', '还书'] } },
+    ],
+  })
+  const PERSONA = { name: '沈舟', title: '雨夜书店', description: '一个常在雨夜散步的人，总忘了带伞。' }
+  const STYLE = { id: 'yuye-style', name: '雨夜文风', enabled: true, role: 'system', position: { type: 'relative' }, content: '多写声音和光，句子短，不替玩家说话。' }
+
+  // ── 记下做过什么：东西的 id，和每次改动的 changeId（收回时用） ──
+  const KEY = 'made'
+  let made = JSON.parse(localStorage.getItem(KEY) || 'null')
+  const keep = value => {
+    made = value
+    if (made) localStorage.setItem(KEY, JSON.stringify(made))
+    else localStorage.removeItem(KEY)
+    draw()
+  }
+
+  /** 名字被占了就加个数字。预设和世界书不能重名，角色卡和人设可以。 */
+  async function named(create, name) {
+    for (let n = 1; ; n++) {
+      try {
+        return await create(n > 1 ? `${name} ${n}` : name)
+      } catch (error) {
+        if (error.code !== 'taken') throw error
+      }
+    }
+  }
+
+  async function install() {
+    const shop = '雨夜书店'
+    const { card, entries } = story(shop)
+    const got = { shop, undo: [] }
+    // 做好一样记一样：中途失败，做好的那几样也能收回。
+    const done = (kind, answer) => {
+      got[kind] = { id: answer.id, name: answer.name }
+      got.undo.push(answer.changeId)
+      keep(got)
+    }
+    done('book', await named(name => books.create(name, entries), shop))
+    // worldbook 写世界书的名字，卡建好时就挂上了。
+    done('card', await characters.create({ ...card, worldbook: got.book.name }))
+    done('persona', await personas.create(PERSONA))
+    // 预设从这段对话正在用的那个抄一份，再加一条文风。
+    const now = (await presets.list()).find(one => one.inUse) || { id: 'basic' }
+    const { id, name, ...base } = await presets.get(now.id)
+    done('preset', await named(title => presets.create(title, { ...base, prompts: [STYLE, ...base.prompts] }), `${shop}（${name}）`))
+    return '装好了。角色卡在左边的列表里，点开就能开始。'
+  }
+
+  async function use() {
+    // 换用不算改动，changes 撤不了：先记下原来用的，收回时换回去。
+    const before = { preset: (await presets.list()).find(one => one.inUse).id, persona: (await personas.list()).find(one => one.current).id }
+    if (before.preset !== made.preset.id) keep({ ...made, before })
+    // 只换这段对话的，别的对话不变。
+    await presets.use(made.preset.id)
+    await personas.use(made.persona.id)
+    return '这段对话用上了它的预设和人设。'
+  }
+
+  async function rename(shop) {
+    const { card, entries } = story(shop)
+    const undo = []
+    undo.push((await characters.update(made.card.id, card)).changeId)
+    // 读出现在的条目，只改店名那一条：玩家自己加的条目不动。
+    const book = await books.get(made.book.id)
+    const next = book.entries.map(one => (one.name === '书店' ? { ...one, content: entries[0].content } : one))
+    undo.push((await books.replace(made.book.id, next)).changeId)
+    keep({ ...made, shop, undo: [...made.undo, ...undo.filter(Boolean)] })
+    return `店名改成了「${shop}」。`
+  }
+
+  async function takeBack() {
+    let left = 0
+    const { before } = made
+    if (before && (await presets.list()).some(one => one.inUse && one.id === made.preset.id)) await presets.use(before.preset)
+    if (before && (await personas.list()).some(one => one.current && one.id === made.persona.id)) await personas.use(before.persona)
+    // 从最后一次改起。同一样东西接连改的几次会并成一条，编号可能重复，也可能已经撤销过。
+    for (const id of [...new Set(made.undo)].reverse()) {
+      try {
+        // 'mine'：玩家自己后来改过的地方留着，不覆盖。
+        left += (await changes.undo(id, { conflicts: 'mine' })).left.length
+      } catch (error) {
+        if (error.code !== 'gone') throw error
+      }
+    }
+    keep(null)
+    return left ? `收回了，有 ${left} 处你后来改过，留着没动。` : '收回了，都在回收站里。'
+  }
+
+  function draw() {
+    $('intro').hidden = Boolean(made)
+    $('made').hidden = !made
+    $('install').hidden = Boolean(made)
+    $('rename').hidden = !(made && made.card && made.book)
+    $('use').hidden = !(made && made.preset && made.persona)
+    $('takeBack').hidden = !made
+    const rows = made ? [['角色卡', made.card], ['世界书', made.book], ['人设', made.persona], ['预设', made.preset]] : []
+    $('made').replaceChildren(...rows.filter(row => row[1]).map(([kind, one]) => {
+      const row = document.createElement('li')
+      row.append(Object.assign(document.createElement('span'), { textContent: kind }), Object.assign(document.createElement('b'), { textContent: one.name }))
+      return row
+    }))
+  }
+
+  /** 做一件事，期间按钮点不了；没做成就说为什么。error.message 是给玩家看的中文。 */
+  const doing = work => async event => {
+    event.preventDefault()
+    const buttons = [...document.querySelectorAll('button')]
+    for (const one of buttons) one.disabled = true
+    $('said').textContent = '正在做…'
+    try {
+      $('said').textContent = await work()
+    } catch (error) {
+      $('said').textContent = error.code === 'busy' ? '回复正在写，等它写完再点一次。' : error.message
+    }
+    for (const one of buttons) one.disabled = false
+  }
+  $('install').onclick = doing(install)
+  $('use').onclick = doing(use)
+  $('takeBack').onclick = doing(takeBack)
+  $('rename').onsubmit = doing(async () => {
+    const shop = $('shop').value.trim()
+    return shop ? rename(shop) : '先写一个店名。'
+  })
+  draw()
+</script>
+</body>
+</html>

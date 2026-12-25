@@ -1,8 +1,10 @@
+import { archiveBoards, boardFields, projectRecord, readBoards, storyText, turnWritesOf } from './gameplay-record.mjs'
 // A chat is a tree of turns. Each assistant node remembers the Agent SDK
 // session + message uuid it ended on, so any node can be continued (resume) or
 // branched from (fork at that uuid) without replaying anything.
 import { greetingsOf } from './cards.mjs'
 import { guideView } from './guide-text.mjs'
+import { picturesOn } from './chat-pictures.mjs'
 import { chatPlot, plotView } from './plot.mjs'
 import { cleanPlot, fitProgress, progressOn, sceneOf, SPOILERS, cleanPace, TIGHTNESS } from '../web/shared/plot.js'
 import { buildChatPrompt, chatTemplates, fixedWorldBooks, replaceMacros, templateText } from './prompt.mjs'
@@ -19,17 +21,20 @@ import { BASIC_ID, VN_ID, asksChoices, basicPreset, builtinCopy, isCopyRecord, v
 import { readSillyTavernChat, writeSillyTavernChat } from './st-chat.mjs'
 import { markSpeakers } from '../web/shared/vn.js'
 import { hasAnyVariableMacros, hasVariableMacros, objectVariables, replaceVariableMacros, writeVariableMacros } from '../web/shared/vars.js'
-import { gateOf, withoutGameMarks } from '../web/shared/game/marks.js'
-import { sheetOnPath } from '../web/shared/game/sheet.js'
-import { simOnPath, withoutSimMarks } from '../web/shared/sim/engine.js'
+import { gateOf } from '../web/shared/game/marks.js'
 import { chatScriptList, regexChanges, regexTarget, thRegex, withRegexChanges, writerOf } from '../web/shared/regex.js'
 import { applyScripts } from './regex-guard.mjs'
 import { cardPick, DEFAULT_ITEM, defaultOf, itemOf, pickFor } from '../web/shared/personas.js'
 import { chatBooks, withChatChanges } from './frames.mjs'
+import { startWear } from './wear.mjs'
 import { cardScriptsFor } from './card-scripts.mjs'
 import { canUndoMemory, retainEditedBook } from './memory-snapshot.mjs'
 import { revision, storyRevision, writeMemory, historyOf } from './memory-write.mjs'
-import { cleanEntry, MAX_ENTRIES, memoryOf, snapshotOf } from './memory.mjs'
+import { cleanEntry, condensePlan, MAX_ENTRIES, memoryOf, snapshotOf } from './memory.mjs'
+
+// The card's own lorebook in the library too, as it is in SillyTavern (made global, or mounted beside it: library-writes.mjs
+// bookIds): read once.
+const readOnce = (books, own) => (own ? books.filter((book, i) => !i || book.name.trim() !== own.name.trim() || JSON.stringify(book.entries) !== JSON.stringify(own.entries)) : books)
 
 /**
  * A chat's books: the card's own, the imported ones it has mounted, then the
@@ -49,7 +54,7 @@ export async function booksForCard(store, card, settings = null, chat = null) {
     }
   }
   if (!chat) return books
-  const used = withChatChanges([...books, ...chatBooks(chat)], chat)
+  const used = withChatChanges([...readOnce(books, card.book), ...chatBooks(chat)], chat)
   // 宏统一 (plans/58 第 1.3 节): on the new rules an entry whose text changes each turn (its time, the last messages,
   // directly or by a field of the card it names) is worked out each turn, where it stands (worldbook.mjs isDynamic).
   if (macroPolicyOf(chat) < MACRO_POLICY) return used
@@ -78,7 +83,7 @@ export async function mountChange(store, chat, card) {
   const now = new Set(books.map(book => book.id))
   const before = new Set(chat.bookIds)
   const frozen = book => constantEntries([book]).length + lateEntries([book], { atDepth: chat.loreAtDepth === true }).length
-  const added = books.filter(book => !before.has(book.id) && frozen(book) > 0).map(book => ({ id: book.id, name: book.name, entries: frozen(book) }))
+  const added = readOnce(books, card.book).filter(book => !before.has(book.id) && frozen(book) > 0).map(book => ({ id: book.id, name: book.name, entries: frozen(book) }))
   const removed = []
   for (const id of before) {
     if (now.has(id) || id.startsWith('card-')) continue
@@ -359,9 +364,10 @@ export async function createChat(store, cardId, greetingIndex = 0, { plotId = ''
   if (plotId && !plot) throw httpError(404, msg`这个剧本不在了`)
   // Made before the chat, so a broken one is refused with nothing saved.
   const playing = plot ? chatPlot(plot, { spoiler: plot.source === 'imported' ? 'blind' : 'all' }) : null
-  return startChat(store, cardId, ({ card, state, open }) => {
+  return startChat(store, cardId, ({ card, names, state, open }) => {
     const greetings = greetingsOf(card)
-    return open(state, greetings[Math.min(Math.max(0, greetingIndex), greetings.length - 1)] ?? '')
+    const opened = open(state, greetings[Math.min(Math.max(0, greetingIndex), greetings.length - 1)] ?? '')
+    return { ...opened, wear: startWear(card.media?.roster, opened.text, names.user) }
   }, { initialize: true, plot: playing })
 }
 
@@ -552,6 +558,13 @@ export async function switchOpening(store, chat, index, text) {
   const opened = openWith(ctx, initialState(books, initvarText(chat.names)), own ? text.replace(/\r\n/g, '\n') : greetings[index])
   if (keptGlobals.length) chat.nodes.root.openingKept = keptGlobals
   else delete chat.nodes.root.openingKept
+  // 新对话默认穿: what the last opening left to it, unless the player has changed their clothes since.
+  const roster = card.media?.roster
+  if (JSON.stringify(chat.nodes.root.wear ?? null) === JSON.stringify(startWear(roster, chat.nodes.root.text, chat.names?.user))) {
+    const wear = startWear(roster, opened.text, chat.names?.user)
+    if (wear) chat.nodes.root.wear = wear
+    else delete chat.nodes.root.wear
+  }
   Object.assign(chat.nodes.root, { text: opened.text, display: displayText(opened.text), state: opened.state })
   // The card's scripts set the new opening's variables up as they did the first's (VARIABLE_INITIALIZED).
   chat.nodes.root.state = await cardScriptsFor(store).initialized(card, chat, chat.nodes.root.state)
@@ -570,7 +583,7 @@ export { greetingState }
 
 /**
  * A new chat for `cardId` whose root is what `makeRoot({ card, names, state, open })`
- * returns: { text, state, compaction?, title?, local?, global?, errors? }. `state` is
+ * returns: { text, state, compaction?, title?, local?, global?, errors?, wear? }. `state` is
  * the card's initial one; `open(state, greeting)` makes an opening (openWith).
  * The frozen prefix's templates render once here, with the opening's state;
  * what they and the opening write is kept.
@@ -660,10 +673,11 @@ async function startChat(store, cardId, makeRoot, { userName = '', initialize = 
         state: root.state,
         ...(errors.length ? { templateErrors: errors } : {}),
         ...(root.compaction ? { compaction: root.compaction } : {}),
-        ...(root.game ? { game: root.game } : {}),
-        ...(root.sim ? { sim: root.sim } : {}),
+        ...boardFields(root),
         // 剧本: where an imported story was on its plot.
         ...(root.plot ? { plot: root.plot } : {}),
+        // 新对话默认穿 (wear.mjs startWear).
+        ...(root.wear ? { wear: root.wear } : {}),
         sel: null,
         sdk: null,
         createdAt: now,
@@ -715,9 +729,7 @@ export function exportStory(chat, nodeId) {
     // Oldest first; the last one is the reply the story continues from.
     recent: tail.map(node => ({ role: node.role, text: node.text })),
     state: tip.state ?? {},
-    ...(sheetOnPath(path) ? { game: sheetOnPath(path) } : {}),
-    // 模拟经营: the venue as it stood there (day, money, stock), so the story goes on from that day.
-    ...(simOnPath(path) ? { sim: simOnPath(path) } : {}),
+    ...archiveBoards(path),
     // 长期记忆: the 记忆簿 in force there (its turns numbered as this story's are).
     ...(memoryOf(path)?.entries.length ? { memory: memoryOf(path).entries } : {}),
     // 剧本: the chat's copy, its settings, and where the story was on it.
@@ -758,9 +770,7 @@ export function readStory(archive) {
     summary,
     recent,
     state: isPlainObject(archive.state) ? archive.state : {},
-    game: isPlainObject(archive.game) && Array.isArray(archive.game.things) && Array.isArray(archive.game.quests) ? archive.game : null,
-    // Read as it is: a damaged one is mended when the board reads it (web/shared/sim/engine.js simStateOf).
-    sim: isPlainObject(archive.sim) ? archive.sim : null,
+    ...readBoards(archive, isPlainObject),
     turns: Math.max(0, Number(archive.turns) || 0),
     model: typeof archive.model === 'string' ? archive.model : null,
     title: typeof archive.title === 'string' ? archive.title.replace(/(（导入）| \(imported\))$/, '').slice(0, 60) : '',
@@ -781,8 +791,7 @@ export async function importStory(store, cardId, archive) {
   return startChat(store, cardId, ({ card, state }) => ({
     text: story.recent.at(-1).text,
     state: mergeState(state, story.state),
-    ...(story.game ? { game: story.game } : {}),
-    ...(story.sim ? { sim: story.sim } : {}),
+    ...boardFields(story),
     title: msg`${story.title || card.name}（导入）`,
     compaction: {
       summary: story.summary,
@@ -960,7 +969,7 @@ export function childIndex(chat) {
     if (kids) kids.push(node)
     else index.set(node.parent, [node])
   }
-  for (const kids of index.values()) kids.sort(byCreated)
+  for (const kids of index.values()) if (kids.length > 1) kids.sort(byCreated)
   return index
 }
 
@@ -968,7 +977,7 @@ export function childIndex(chat) {
 function nextOf(index, node) {
   const kids = index.get(node.id) ?? []
   // A book's chapter put in ahead for its pictures (novel-vn.mjs placeAhead) is taken only when chosen (opened).
-  return kids.find(kid => kid.id === node.sel) ?? kids.filter(kid => !kid.ahead).at(-1) ?? null
+  return kids.find(kid => kid.id === node.sel) ?? kids.findLast(kid => !kid.ahead) ?? null
 }
 
 /**
@@ -1071,8 +1080,9 @@ export function deleteMessage(chat, id, deleted = true) {
   chat.stateDirty = true
 }
 
-/** A turn went on: deleted messages can no longer come back, and their words go. */
+/** A turn went on: deleted messages can no longer come back, and their words go. → the picture files they had (chat-pictures.mjs removeUnusedPictures). */
 export function forgetDeleted(chat) {
+  const files = []
   for (const node of Object.values(chat.nodes)) {
     if (!node.deleted || node.forgotten) continue
     node.forgotten = true
@@ -1080,7 +1090,10 @@ export function forgetDeleted(chat) {
     node.display = ''
     if (node.role === 'user') node.prompt = ''
     delete node.files
+    files.push(...picturesOn(node).map(picture => picture.file))
+    delete node.pictures
   }
+  return files
 }
 
 /** Undo a rollback: show the folded turns again. */
@@ -1116,24 +1129,24 @@ export function selectNode(chat, id) {
  * model wrote yet; 'start' fewer than MIN_TURNS turns and never compacted; 'recent' compacted
  * fewer than that ago; 'folded' fewer than that left in sight in front of a rollback.
  */
-export function compactBlock(chat, path) {
+export function compactBlock(chat, path, index) {
   const tip = path.at(-1)
   if (tip?.role !== 'assistant' || (!tip.sdk && !tip.api && !tip.imported)) return 'none'
   if (turnsSinceCompaction(path) >= MIN_TURNS) return ''
-  if (childrenOf(chat, tip.id).length) return 'folded'
+  if ((index ? index.get(tip.id) : childrenOf(chat, tip.id))?.length) return 'folded'
   return path.some(node => node.compaction) ? 'recent' : 'start'
 }
 
 /** Turns written from a compaction point after it was made (turns folded behind a rollback came before). */
-const continuedAfter = (chat, node) => childrenOf(chat, node.id).filter(child => !node.compaction?.at || !child.createdAt || child.createdAt > node.compaction.at)
+const continuedAfter = (node, children) => children.some(child => !node.compaction?.at || !child.createdAt || child.createdAt > node.compaction.at)
 
-/** Whether the story on screen goes on from this archive: the model reads the newest one on the path, not those before. */
-const archiveInForce = (chat, node) => activePath(chat).findLast(other => other.compaction)?.id === node.id
+/** The model reads only the last archive on the selected path, even when its reply is deleted. */
+const archiveInForce = path => path.findLast(node => node.compaction)?.id
 
-function compactionView(chat, node) {
+function compactionView(node, archiveId, index) {
   const { summary, turns, model, usage, at, imported, kept, asks } = node.compaction
   // asks: the preset's 压缩要求 / 记忆要求 it was written by (plans/57; `dropped`: tried, set aside).
-  return { memorySkipped: node.compaction.memorySkipped, memoryFull: node.compaction.memory?.skipped, summary, chars: summary.length, turns, model, usage, at, imported, kept, ...(asks ? { asks } : {}), editable: archiveInForce(chat, node), continued: continuedAfter(chat, node).length > 0 }
+  return { memorySkipped: node.compaction.memorySkipped, memoryFull: node.compaction.memory?.skipped, summary, chars: summary.length, turns, model, usage, at, imported, kept, ...(asks ? { asks } : {}), editable: archiveId === node.id, continued: continuedAfter(node, index.get(node.id) ?? []) }
 }
 
 /**
@@ -1168,7 +1181,7 @@ export function editCompaction(chat, id, summary) {
   const after = String(summary ?? '').replace(/\r\n/g, '\n').trim()
   if (!after) throw httpError(400, msg`摘要不能为空`)
   const node = compactedNode(chat, id)
-  if (!archiveInForce(chat, node)) throw httpError(409, msg`后面又压缩过，模型现在读的是最后那份存档，改这份不起作用`)
+  if (archiveInForce(activePath(chat)) !== node.id) throw httpError(409, msg`后面又压缩过，模型现在读的是最后那份存档，改这份不起作用`)
   const before = node.compaction.summary
   const sessions = new Set()
   if (after === before) return { before, after, sessions, unchanged: true }
@@ -1196,7 +1209,7 @@ export function editCompaction(chat, id, summary) {
 
 export function dropCompaction(chat, id) {
   const node = compactedNode(chat, id)
-  if (continuedAfter(chat, node).length) throw httpError(409, msg`压缩之后已经接着写了，不能再撤销这次压缩`)
+  if (continuedAfter(node, childrenOf(chat, node.id))) throw httpError(409, msg`压缩之后已经接着写了，不能再撤销这次压缩`)
   if (node.compaction.imported) throw httpError(400, msg`这是导入的存档，没有原来的上下文可接，不能撤销`)
   const kept = retainEditedBook(node)
   delete node.compaction
@@ -1214,9 +1227,10 @@ export function dropCompaction(chat, id) {
  */
 export function editMessage(chat, id, text, { sentInput = input => input } = {}) {
   const next = String(text ?? '').replace(/\r\n/g, '\n').trim()
-  if (!next) throw httpError(400, msg`内容不能为空；整轮不要了可以用「回滚到这里」`)
   const path = activePath(chat)
   const index = path.findIndex(n => n.id === id)
+  // A message with a picture may have no words.
+  if (!next && !picturesOn(path[index]).length) throw httpError(400, msg`内容不能为空；整轮不要了可以用「回滚到这里」`)
   if (index < 0) throw httpError(404, msg`这条消息不在当前对话里`)
   const node = path[index]
   if (node.id === 'root' || node.compaction) throw httpError(400, msg`开场和剧情存档不能在这里改；存档用「查看 / 修改」`)
@@ -1227,8 +1241,7 @@ export function editMessage(chat, id, text, { sentInput = input => input } = {})
   let promptMissed = false
   if (node.role === 'assistant') {
     // 模拟经营's marks go the same way: a reply settled with the venue on carries its board.
-    const shown = node.game ? withoutGameMarks(next) : next
-    node.display = displayText(node.sim ? withoutSimMarks(shown) : shown, node.reasoningTags ?? [])
+    node.display = displayText(storyText(next, node.game, node.sim), node.reasoningTags ?? [])
     // The stop written out of the reply is no stop.
     if (node.gate && !gateOf(next)) delete node.gate
     delete node.historyTrim
@@ -1260,6 +1273,8 @@ function swapInput(prompt, before, next) {
     end = start < 0 ? -1 : prompt.indexOf(INPUT_CLOSE, start + INPUT_OPEN.length)
   }
   if (end < 0) {
+    // Sent as pictures alone, with no words around them.
+    if (!before && !prompt) return next
     const at = before ? prompt.indexOf(before) : -1
     return at < 0 ? null : prompt.slice(0, at) + next + prompt.slice(at + before.length)
   }
@@ -1271,7 +1286,12 @@ function swapInput(prompt, before, next) {
 export function chatView(chat) {
   const index = childIndex(chat)
   const active = activePath(chat, index)
+  // A long game can have hundreds of summaries. All belong to this exact snapshot.
+  const archiveId = archiveInForce(active)
   const path = active.filter(node => !node.deleted).map(node => {
+    // Keep the public slots in order. Spreading a record mid-literal makes every
+    // following property dynamic, even on thousands of floors with no game.
+    const { game, sim, gate, check, battle, gameOps, simOps, auto } = projectRecord(node)
     const siblings = node.parent ? (index.get(node.parent) ?? []).filter(kid => !kid.deleted) : [node]
     return {
       id: node.id,
@@ -1281,15 +1301,8 @@ export function chatView(chat) {
       text: node.role === 'user' ? node.text : node.display,
       raw: node.text,
       // A player's message: the variables before it, with what its turn's templates wrote.
-      state: node.role === 'assistant' ? node.state ?? {} : applyWrites(chat.nodes[node.parent]?.state ?? {}, [...(node.templateWrites ?? []), ...(node.gameWrites ?? []), ...(node.simWrites ?? [])]),
-      game: node.game ?? undefined,
-      sim: node.sim ?? undefined,
-      gate: node.gate ?? undefined,
-      check: node.check ?? undefined,
-      battle: node.battle ?? undefined,
-      gameOps: node.gameOps ?? undefined,
-      simOps: node.simOps ?? undefined,
-      auto: node.auto ?? undefined,
+      state: node.role === 'assistant' ? node.state ?? {} : applyWrites(chat.nodes[node.parent]?.state ?? {}, turnWritesOf(node)),
+      game, sim, gate, check, battle, gameOps, simOps, auto,
       templateErrors: node.templateErrors?.length ? node.templateErrors : undefined,
       historyTrim: node.historyTrim ?? undefined,
       edited: node.edited ?? undefined,
@@ -1308,6 +1321,8 @@ export function chatView(chat) {
       // The output cap it ran into and where that came from; how many times it was written on by itself.
       cap: node.api?.truncated === true && node.api.capFrom ? { tokens: node.api.cap ?? 0, from: node.api.capFrom } : undefined,
       more: node.api?.more || undefined,
+      // 聊天发图: how many pictures of the history the model did not get.
+      picturesLeft: node.api?.picturesLeft || undefined,
       // 插件请求钩子 (plans/53): who changed this turn's request or reply, a rescue's kind and round (transport-turn.mjs summary).
       transport: node.api?.transport || undefined,
       rescued: node.api?.rescued || undefined,
@@ -1334,8 +1349,8 @@ export function chatView(chat) {
       varFix: node.varFix ? { at: node.varFix.at, changed: node.varFix.changed ?? [], count: node.varFix.count ?? 0, undo: Boolean(node.varFix.before) && node.varFix.text === node.text } : undefined,
       // What the card's own scripts said with this reply (their toastr, card-scripts.mjs).
       scriptNotes: node.scriptNotes?.length ? node.scriptNotes : undefined,
-      ...(node.globalWriteFailed === true ? { globalWriteFailed: true } : {}),
-      compaction: node.compaction ? compactionView(chat, node) : undefined,
+      globalWriteFailed: node.globalWriteFailed === true ? true : undefined,
+      compaction: node.compaction ? compactionView(node, archiveId, index) : undefined,
       media: node.media?.images?.length ? node.media : undefined,
       // 换衣服: the player's own change here (wear.mjs), for the 立绘 on the stage.
       wear: node.wear ?? undefined,
@@ -1350,6 +1365,8 @@ export function chatView(chat) {
       hidden: node.hidden || undefined,
       // 直连对话: the files that came with the message (what is in them went to the model).
       files: node.files?.length ? node.files.map(({ name, kind, chars }) => ({ name, kind, chars })) : undefined,
+      // 聊天发图: the pictures the player sent with it (chat-pictures.mjs).
+      pictures: picturesOn(node).length ? picturesOn(node).map(({ file, w, h, off }) => ({ file, w, h, ...(off ? { off } : {}) })) : undefined,
       // 长期记忆: the 记忆簿 entries the turn brought back (on the player's message).
       recalled: node.recalledTitles?.length ? node.recalledTitles : undefined,
       // The plugins that wrote or changed this message (plugin:<id>): its pages are theirs until trusted (专门复核 W1).
@@ -1366,12 +1383,12 @@ export function chatView(chat) {
     let last = null
     for (const node of active) {
       if (node.role === 'assistant' && shown.has(node.id)) last = shown.get(node.id)
-      else if (node.compaction && last) last.compaction = compactionView(chat, node)
+      else if (node.compaction && last) last.compaction = compactionView(node, archiveId, index)
     }
   }
   const lastAssistant = active.findLast(n => n.role === 'assistant')
   const tip = active.at(-1)
-  const blocked = compactBlock(chat, active)
+  const blocked = compactBlock(chat, active, index)
   const sinceCompaction = turnsSinceCompaction(active)
   return {
     id: chat.id,
@@ -1450,14 +1467,17 @@ export function memoryView(chat) {
     folded: !!childrenOf(chat, path.at(-1).id).length,
     blocked: snapshot?.blocked ?? [],
     skipped: snapshot?.skipped ?? 0,
+    max: MAX_ENTRIES,
+    // How few 合并条目 can come to: pinned, edited and set-aside ones stay as they are.
+    least: condensePlan(snapshot?.entries ?? [], 0).least,
     shortened: snapshot?.shortened,
-    history: historyOf(path).reverse().map(({ opId, changes, count, actor }) => {
+    history: historyOf(path).reverse().map(({ opId, changes, count, actor, plugin }) => {
       const change = changes?.[0]
       const prev = change?.before
       const current = snapshot?.entries.find(e => e.id === change?.id)
       const action = !current ? 'delete' : !prev ? 'add' : !!prev.pinned !== !!current.pinned ? (current.pinned ? 'pin' : 'unpin') : 'edit'
       return {
-        opId, count, actor, action, oversized: !changes,
+        opId, count, actor, action, oversized: !changes, ...(plugin ? { plugin } : {}),
         title: prev?.title ?? change?.block?.title ?? current?.title,
         available: canUndoMemory(snapshot, { opId, changes }),
       }
@@ -1505,7 +1525,7 @@ function importedMemory(raw) {
     ids.add(entry.id)
     entries.push({ ...entry, source: 'import' })
   }
-  if (entries.length > MAX_ENTRIES) throw httpError(400, msg`存档中的记忆超过 300 条，请先精简再导入`)
+  if (entries.length > MAX_ENTRIES) throw httpError(400, msg`存档中的记忆超过 ${MAX_ENTRIES} 条，请先精简再导入`)
   return entries
 }
 
@@ -1519,6 +1539,11 @@ export function chatSummary(chat) {
     updatedAt: chat.updatedAt,
     turns,
     preview: (last?.role === 'user' ? last.text : markSpeakers(last?.display ?? '')).slice(0, 80),
+    // What it is on, for who asks before one of them goes (server/workshop/in-use.mjs).
+    presetId: chat.presetId ?? null,
+    personaId: chat.personaId ?? null,
+    styleId: chat.styleId ?? null,
+    bookIds: Array.isArray(chat.bookIds) ? chat.bookIds : [],
     // 剧本: the one it plays (the card's 剧本 window says which chats are on which).
     ...(chat.plot?.copy ? { plot: { id: chat.plot.copy.id, name: chat.plot.copy.name } } : {}),
   }

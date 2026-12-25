@@ -18,7 +18,18 @@ import { msg } from '../i18n.mjs'
  */
 export const BACKEND = Object.freeze(['https://api.cicatavern.com/v1'])
 export const CHUNK = 4 * 1024 * 1024
+/** How often one piece of an upload is sent before the upload is given up: over a minute of a lost connection. */
+const PIECE_TRIES = 8
+/**
+ * How many pieces go up at once. One after another, an upload never had more than one connection's speed: 11 minutes for
+ * a 文件包 on 2026-12-23, ~0.25 MB/s, where four together made ~0.9 MB/s on the same line.
+ */
+const LANES = 4
 const TIMEOUT_MS = 30_000
+/** Silence on a piece's connection before it counts as lost: four share the line, and a proxy may hold what was sent. */
+const PIECE_TIMEOUT_MS = 60_000
+/** A piece is written this much at a time, so how far it is can be said. */
+const SLICE = 256 * 1024
 /**
  * How long the backend may take to put a finished upload together and check it (POST …/done: read back, SHA-256, R2):
  * 30 s, and 30 s more for each 100 MB, 10 minutes at most (the first 480 MiB on the live backend, 2026-12-08: 86 s, where
@@ -177,25 +188,42 @@ function backendError(status, body, { method, route } = {}) {
   return Object.assign(httpError(status >= 500 ? 502 : status, words), { code, retryAfter: body?.retryAfter, backend: true })
 }
 
+function writeSlices(req, body, onSent) {
+  let at = 0
+  const next = () => {
+    if (at >= body.length) return req.end()
+    const end = Math.min(at + SLICE, body.length)
+    req.write(body.subarray(at, end), error => {
+      if (error || req.destroyed) return
+      at = end
+      onSent(at)
+      next()
+    })
+  }
+  next()
+}
+
 // The backend's connections are kept open between calls (agents.mjs): one handshake for a page's several calls.
-function send(url, { method, headers, body, proxy, timeout = TIMEOUT_MS }, retried = false) {
+// `onSent(bytes)`: how much of the body has left so far (an upload's piece), its connections being a pool of their own.
+function send(url, { method, headers, body, proxy, timeout = TIMEOUT_MS, onSent = null }, retried = false) {
   return new Promise((resolve, reject) => {
     const target = new URL(url)
     const lib = target.protocol === 'https:' ? https : http
     let answered = false
-    const req = lib.request(target, { method, headers, agent: keptAgent(target, proxy, 'backend'), timeout }, res => {
+    const req = lib.request(target, { method, headers, agent: keptAgent(target, proxy, onSent ? 'upload' : 'backend'), timeout }, res => {
       answered = true
       const chunks = []
       res.on('data', chunk => chunks.push(chunk))
       res.on('end', () => resolve({ status: res.statusCode, bytes: Buffer.concat(chunks), type: res.headers['content-type'] ?? '' }))
       res.on('error', reject)
     })
-    req.on('timeout', () => req.destroy(new Error(msg`网络超时`)))
+    req.on('timeout', () => req.destroy(Object.assign(new Error(msg`网络超时`), { timedOut: true })))
     req.on('error', error => {
       // A kept connection the server had just closed: once more on a new one (never a POST: it might have gone through).
-      if (!answered && !retried && staleReuse(req, error, method)) resolve(send(url, { method, headers, body, proxy, timeout }, true))
+      if (!answered && !retried && staleReuse(req, error, method)) resolve(send(url, { method, headers, body, proxy, timeout, onSent }, true))
       else reject(error)
     })
+    if (body && onSent) return writeSlices(req, body, onSent)
     if (body) req.write(body)
     req.end()
   })
@@ -210,6 +238,7 @@ export function createBackend({ root, addresses = () => BACKEND, proxy = () => n
   // How long a finished upload's check may take (doneTimeout), and the pause before asking again (tests make them short).
   const waitDone = timing.done ?? doneTimeout
   const pause = timing.pause ?? 3000
+  const waitPiece = timing.piece ?? PIECE_TIMEOUT_MS
   const sessionFile = path.join(root, 'workshop', 'session.json')
   let last = null // the address that answered last
   const userAgent = `CicaTavern/${version} (${platform})`
@@ -219,7 +248,7 @@ export function createBackend({ root, addresses = () => BACKEND, proxy = () => n
 
   /** One call, each address in turn from the last good one; a network failure moves on, an answer does not. */
   // `binary`: the answer's bytes and type (an avatar), not JSON.
-  async function call(method, route, { body, raw = null, auth = true, type = 'application/json', binary = false, timeout = TIMEOUT_MS } = {}) {
+  async function call(method, route, { body, raw = null, auth = true, type = 'application/json', binary = false, timeout = TIMEOUT_MS, onSent = null } = {}) {
     const list = (await addresses()).filter(usableBackend)
     if (!list.length) throw httpError(503, msg`工坊后端还没有开放`)
     const order = last && list.includes(last) ? [last, ...list.filter(url => url !== last)] : list
@@ -232,11 +261,13 @@ export function createBackend({ root, addresses = () => BACKEND, proxy = () => n
       headers['content-length'] = String(payload.length)
     }
     const failures = []
+    let timedOut = false
     for (const base of order) {
       let res
       try {
-        res = await send(`${base.replace(/\/+$/, '')}${route}`, { method, headers, body: payload, proxy: proxy(), timeout })
+        res = await send(`${base.replace(/\/+$/, '')}${route}`, { method, headers, body: payload, proxy: proxy(), timeout, onSent })
       } catch (error) {
+        timedOut ||= error?.timedOut === true
         failures.push(`${new URL(base).host}：${String(error?.code ?? error?.message ?? error).slice(0, 80)}`)
         continue
       }
@@ -253,7 +284,7 @@ export function createBackend({ root, addresses = () => BACKEND, proxy = () => n
       if (json === null) throw httpError(502, msg`工坊后端的回复读不懂`)
       return json
     }
-    throw Object.assign(httpError(502, msg`连不上工坊后端：${failures.join('；')}`), { code: 'network' })
+    throw Object.assign(httpError(502, msg`连不上工坊后端：${failures.join('；')}`), { code: 'network', timedOut })
   }
 
   /** A login's answer kept: { token, identity }. */
@@ -328,18 +359,64 @@ export function createBackend({ root, addresses = () => BACKEND, proxy = () => n
     },
     registerKey: publicKey => call('POST', '/keys', { body: { publicKey } }),
     /**
-     * A file to the backend in 4 MB pieces → its upload id once it is whole and its hash holds. `onStage('checking')`:
+     * A file to the backend in 4 MB pieces → its upload id once it is whole and its hash holds. A piece whose connection
+     * broke is sent again (the backend puts it over the first): a big 文件包 is sixty of them over many minutes, and one
+     * break in a proxy is no reason to start over. LANES of them go at once; one timing out (not merely cut off) means
+     * the line is too slow for so many, and there is one fewer from then on. `onProgress({ sent, retrying })`: the bytes
+     * gone up so far, and how many pieces wait to be sent again. `onStage('checking')`:
      * the pieces are all there and the backend is putting them together (a big 文件包 takes it a minute or more).
      * That wait is the file's own (doneTimeout); a connection lost or timed out meanwhile is no failure: …/done is asked
      * again, which answers at once when it is done and 409 while it still checks; asked so until the time is up.
      */
-    async upload(name, bytes, sha256, { onStage = () => {} } = {}) {
+    async upload(name, bytes, sha256, { onStage = () => {}, onProgress = () => {} } = {}) {
       const started = await call('POST', '/uploads', { body: { name, size: bytes.length, sha256 } })
       const size = started.chunkSize || CHUNK
-      for (let n = 0; n * size < bytes.length || (n === 0 && bytes.length === 0); n++) {
-        await call('PUT', `/uploads/${encodeURIComponent(started.upload)}/${n}`, { raw: bytes.subarray(n * size, (n + 1) * size) })
-        if (!bytes.length) break
+      const left = Array.from({ length: Math.max(1, Math.ceil(bytes.length / size)) }, (_, n) => ({ n, tries: 0, sent: 0 }))
+      let lanes = LANES
+      let active = 0
+      let narrowed = 0
+      let sent = 0
+      let retrying = 0
+      let failed = false
+      const gone = (piece, now) => {
+        sent += now - piece.sent
+        piece.sent = now
+        if (!failed) onProgress({ sent, retrying })
       }
+      const lane = async () => {
+        active++
+        try {
+          // One lane too many ends here; another one is always left to take what it gave back.
+          while (!failed && left.length && active <= lanes) {
+            const piece = left.shift()
+            const raw = bytes.subarray(piece.n * size, (piece.n + 1) * size)
+            const at = Date.now()
+            try {
+              await call('PUT', `/uploads/${encodeURIComponent(started.upload)}/${piece.n}`, { raw, timeout: waitPiece, onSent: now => gone(piece, now) })
+              gone(piece, raw.length)
+            } catch (error) {
+              if (failed) return
+              if (++piece.tries >= PIECE_TRIES || !(error.code === 'network' || error.status === 502)) {
+                failed = true
+                throw error
+              }
+              // Those that timed out together count once.
+              if (error.timedOut && lanes > 1 && at >= narrowed) {
+                lanes--
+                narrowed = Date.now()
+              }
+              retrying++
+              gone(piece, 0)
+              await new Promise(resolve => setTimeout(resolve, pause * Math.min(piece.tries, 5)))
+              retrying--
+              left.unshift(piece)
+            }
+          }
+        } finally {
+          active--
+        }
+      }
+      await Promise.all(Array.from({ length: Math.min(LANES, left.length) }, lane))
       onStage('checking')
       const route = `/uploads/${encodeURIComponent(started.upload)}/done`
       const until = Date.now() + waitDone(bytes.length)

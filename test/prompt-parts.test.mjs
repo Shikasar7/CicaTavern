@@ -51,3 +51,8 @@ test('nothing sent yet: the prefix alone', () => {
   assert.deepEqual(info.parts.map(part => part.key), ['system'])
   assert.equal(info.turns, 0)
 })
+
+test('聊天发图: the pictures that go are a part of their own, counted by their size', () => {
+  const info = promptParts({ messages: [{ role: 'user', content: '<玩家输入>\n看\n</玩家输入>', pictures: [{ w: 1500, h: 1000 }, { w: 750, h: 750 }] }] })
+  assert.deepEqual(info.parts[0], { key: 'pictures', tag: null, chars: 0, tokens: 2750, count: 2 })
+})

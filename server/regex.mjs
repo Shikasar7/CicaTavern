@@ -229,7 +229,7 @@ export function createRegex(store, { workshopPrints = async () => ({}), beforeDe
     },
     /** The cards that use a set, ticked at once: `ids` is all of them (cards that exist). → the set and the cards that changed. */
     async setCards(id, ids) {
-      const known = new Set((await store.listCards()).map(card => card.id))
+      const known = new Set((await store.listCardNames()).map(card => card.id))
       const wanted = [...new Set(Array.isArray(ids) ? ids.map(String) : [])].filter(cardId => known.has(cardId))
       let changed = []
       const set = await saveSet(id, set => {
@@ -258,16 +258,6 @@ export function createRegex(store, { workshopPrints = async () => ({}), beforeDe
         return sets.filter(s => s.id !== id)
       })
       return { ok: true, cardIds: gone.cardIds }
-    },
-    /** A card deleted: the sets let go of it (they stay, for the other cards or later). → the ids of those sets. */
-    async dropCard(cardId) {
-      const left = []
-      await store.updateRegexSets(sets => sets.map(set => {
-        if (!set.cardIds.includes(cardId)) return set
-        left.push(set.id)
-        return { ...set, cardIds: set.cardIds.filter(id => id !== cardId) }
-      }))
-      return left
     },
     /** The sets attached to a card, in their order. */
     async setsOf(cardId) {

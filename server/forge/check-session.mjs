@@ -24,6 +24,7 @@ import { SKIN_OUTPUT, cleanBase, cleanProblems, cleanStyle, cleanWish, readSkin,
 import { reportOutdated, trialFindings } from './trial.mjs'
 
 const PREFIX = 'edit-check-'
+export const checkSessionId = cardId => `${PREFIX}${cardId}`
 
 /** The scripts in a card's file (cards.mjs cardRaw), read only for a card that has any; null when neither its picture nor a file kept is it. */
 export async function helpersOf(store, card) {
@@ -44,11 +45,11 @@ function answersOf(numbers, asked) {
 }
 
 /**
- * @param deps - from createForge: { store, load, save, serial, run, jobs, removeFile(id), cutNote(result),
+ * @param deps - from createForge: { store, load, save, serial, run, jobs, cutNote(result),
  *   trialReport(cardId): the card's last 试玩体检 report, or null }
  */
-export function createCheck({ store, load, save, serial, run, jobs, removeFile, cutNote, trialReport = async () => null, lookPrompt = async () => ({ pictures: [], drawn: [] }) }) {
-  const idOf = cardId => `${PREFIX}${cardId}`
+export function createCheck({ store, load, save, serial, run, jobs, cutNote, trialReport = async () => null, lookPrompt = async () => ({ pictures: [], drawn: [] }) }) {
+  const idOf = checkSessionId
 
   /** The last trial's report and its problems still open. */
   async function trialOf(card, session) {
@@ -538,12 +539,6 @@ export function createCheck({ store, load, save, serial, run, jobs, removeFile, 
         await save(session)
         return { view: await view(copy, session), card: copy, prefix: undone.some(item => item.prefix) }
       })
-    },
-
-    /** A deleted card's goes with it. */
-    async dropCheck(cardId) {
-      jobs.get(idOf(cardId))?.controller.abort()
-      await removeFile(idOf(cardId))
     },
   }
 }

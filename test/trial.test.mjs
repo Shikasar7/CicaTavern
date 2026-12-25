@@ -195,7 +195,6 @@ async function setup(t, { fail = null, rulebooks = null, gated = false } = {}) {
     },
     save: async session => sessions.set(session.id, session),
     serial: (_, fn) => fn(),
-    removeFile: async id => sessions.delete(id),
   })
   return { store, trial, engine, said, done }
 }
@@ -221,13 +220,6 @@ test('a run that fails halfway still takes its chat with it, and says why', asyn
   await done
   assert.equal(view.error.message, '模型挂了')
   assert.deepEqual(await store.listChats('card1'), [])
-})
-
-test('a deleted card takes its report along', async t => {
-  const { trial } = await setup(t)
-  await trial.trialUpdate('card1', { rounds: 3 })
-  await trial.dropTrial('card1')
-  assert.equal((await trial.trialGet('card1')).report, null)
 })
 
 test('a reply that stops on a roll or a fight is not held to what comes after the mark', () => {
