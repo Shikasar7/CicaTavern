@@ -48,7 +48,7 @@ test('a chat whose card is gone goes on under another card; one whose card is th
   const res = await post(made.id, again.id)
   assert.deepEqual([res.status, await res.json()], [200, { id: made.id, cardId: again.id, cardName: '白芷' }])
   const after = await store.getChat(made.id)
-  assert.deepEqual(after, { ...before, cardId: again.id, bookIds: before.bookIds.map(id => id.replace(old.id, again.id)) }, 'nothing else changed, its time included')
+  assert.deepEqual(after, { ...before, cardId: again.id, bookIds: before.bookIds.map(id => id.replace(old.id, again.id)), loreStamp: Object.fromEntries(Object.entries(before.loreStamp).map(([key, hash]) => [key.replace(old.id, again.id), hash])) }, 'nothing else changed, its time included')
   assert.equal(await mountChange(store, after, again), null, "the card's own book is not told as newly mounted")
   assert.equal((await usage()).cards.some(card => card.gone), false)
   assert.equal((await post(made.id, other.id)).status, 409, 'not moved on from a card that has it')

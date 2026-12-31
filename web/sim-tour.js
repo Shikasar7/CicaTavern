@@ -1,3 +1,4 @@
+// @ts-check
 // 怎么玩: a first walk round the venue's board (web/sim-board.js), a lit part at a time: what the player is here to do,
 // what each part is for, how hours, days and turns go, when an order takes effect and what the writing model does with
 // it. Shown once for each card (kept on the device), at a venue's first story or the first time its board is opened on the

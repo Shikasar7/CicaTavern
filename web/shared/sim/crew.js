@@ -1,3 +1,4 @@
+// @ts-check
 // 店里的人 (docs/2026-12-15_模拟经营重设计 第 3 节): who works at the venue. Two kinds together: the partners the card
 // names (`book.cast`), and those who came to work since (`sim.staff`: 招募, 入伙, 收服). What each can do is on the
 // board (`sim.staff[name]`: star, level, stats); how they are today (energy, rest, bond) is in `sim.cast[name]`, the
@@ -271,7 +272,7 @@ export function postScore(sim, book, kind) {
     if (!hands.length) continue
     if ((book?.slots ?? []).find(def => def.id === slot.id)?.kind !== kind) continue
     const worth = hands.reduce((sum, name, i) => sum + statOf(sim, book, name, POST_STAT[kind]) * [1, 0.25, 0.15][i], 0)
-    best = Math.max(best, Math.round(worth) + 2 * ((slot.level || 1) - 1) + (slot.path === 'ears' ? 4 : 0) + (hands.length > 1 ? rapportAt(sim, book, slot).level : 0))
+    best = Math.max(best, Math.round(worth) + 2 * ((slot.level || 1) - 1) + (slot.path === 'ears' ? 4 : 0) + (hands.length > 1 ? /** @type {{ level: number }} */ (rapportAt(sim, book, slot)).level : 0))
   }
   // 活物 (beasts.js) that keep an eye on the door: as good as five points each, with nobody there too.
   return best + (kind === 'guard' ? 5 * beastHelp(sim, book, 'guard') : 0)

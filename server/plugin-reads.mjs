@@ -22,12 +22,12 @@ export function usageOf(path, { ref = '', settings = {}, learned = {} } = {}) {
   return { used, window: window.tokens, threshold: thresholdFor(window.tokens, settings.compaction), auto: cleanCompaction(settings.compaction).auto !== false, source: window.source }
 }
 
-/** The latest story archive on the path: { summary, turns, at, model, kept }, or null. */
+/** The latest story archive on the path: { summary, turns, at, model, kept, by } (`by`: the plugin that wrote it, by name), or null. */
 export function archiveOf(path) {
   const node = path.findLast(one => one.compaction)
   if (!node) return null
-  const { summary = '', turns = 0, at = null, model = null, kept = null } = node.compaction
-  return { summary: String(summary), turns: Number(turns) || 0, at, model: model ?? null, kept: Number.isInteger(kept) ? kept : null }
+  const { summary = '', turns = 0, at = null, model = null, kept = null, by = null } = node.compaction
+  return { summary: String(summary), turns: Number(turns) || 0, at, model: model ?? null, kept: Number.isInteger(kept) ? kept : null, by: by?.name ?? null }
 }
 
 /**

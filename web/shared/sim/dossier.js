@@ -1,3 +1,4 @@
+// @ts-check
 // 档案 and 礼物: what a card tells of each of its people, a piece at a time as they warm to the keeper (`book.dossiers`),
 // and the presents it sells for giving (`book.gifts`). Pure, shared by the page and the server.
 import { inCrew, goneFrom, personOf } from './crew.js'

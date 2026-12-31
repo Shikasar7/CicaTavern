@@ -1,11 +1,12 @@
+// @ts-check
 // The local app API only. The peer protocol and the LAN listener stay in sync/.
 export function syncRoutes(sync) {
   return [
     ['GET', /^\/api\/sync$/, () => sync.view()],
     ['PUT', /^\/api\/sync\/device$/, (_, body) => sync.setDevice({ name: body?.name, serve: typeof body?.serve === 'boolean' ? body.serve : undefined })],
     ['POST', /^\/api\/sync\/pairing$/, () => sync.openPairing()],
-    ['DELETE', /^\/api\/sync\/pairing$/, () => {
-      sync.closePairing()
+    ['DELETE', /^\/api\/sync\/pairing$/, async () => {
+      await sync.closePairing()
       return { ok: true }
     }],
     ['POST', /^\/api\/sync\/find$/, () => sync.find()],
@@ -18,6 +19,10 @@ export function syncRoutes(sync) {
     ['POST', /^\/api\/sync\/peers\/([\w-]+)\/resolve-all$/, ([id], body) => sync.resolveAll(id, body?.how === 'merge' ? 'merge' : 'newer')],
     ['POST', /^\/api\/sync\/peers\/([\w-]+)\/deletes$/, ([id], body) => sync.confirmDeletes(id, body?.apply === true)],
     ['POST', /^\/api\/sync\/peers\/([\w-]+)\/same$/, ([id], body) => sync.decideSame(id, { local: String(body?.local ?? ''), remote: String(body?.remote ?? ''), link: body?.link === true })],
+    ['POST', /^\/api\/sync\/seen$/, (_, body) => {
+      sync.seen(body?.visible === true).catch(() => {})
+      return { ok: true }
+    }],
     ['POST', /^\/api\/sync\/chat-opened$/, (_, body) => sync.chatOpened(String(body?.chatId ?? ''))],
     ['GET', /^\/api\/sync\/history$/, () => sync.history()],
     ['POST', /^\/api\/sync\/history\/([\w-]+)\/undo$/, ([id]) => sync.undo(id)],

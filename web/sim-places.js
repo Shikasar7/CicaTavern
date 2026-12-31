@@ -1,3 +1,4 @@
+// @ts-check
 // 场景 on the 模拟经营 board (web/shared/sim/places.js): the tabs between a venue's pictures, with what waits on each, the
 // signs on them that are no place (the wall of notices, the shop, who trades today, the road out), and the few words a
 // picture opens with. `tools`: { el }.
@@ -22,6 +23,10 @@ const pressed = { id: '', at: 0 }
 /**
  * The row of tabs. `at`: the one shown; `extra(id)`: what else there is to see there today ('' for nothing); `go(id)`;
  * `ask(deed)`: one that is not open yet was pressed. → node
+ * @param tools
+ * @param sim
+ * @param book
+ * @param {{ at: string, extra?: (id: string) => string, go: (id: string) => void, ask: (deed: any) => void }} on
  */
 export function sceneTabs({ el }, sim, book, { at, extra = () => '', go, ask }) {
   const money = book.words?.money || t`金币`

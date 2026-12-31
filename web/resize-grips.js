@@ -1,3 +1,4 @@
+// @ts-check
 // Edges and corners a floating panel is resized by (剧情向导, a card script's docked panel): pressed and dragged, the
 // edge follows the pointer. The panel says what a new size does (its own way of keeping it, and of placing itself).
 

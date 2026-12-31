@@ -52,7 +52,7 @@ test('插件: folded to the head by default, opened and folded again by a tap on
   assert.deepEqual(await page.evaluate(TOOLS), [rest, ['设置页', ...rest]])
   assert.deepEqual(opened, { expanded: 'true', about: '掷骰子，结果', last: '卸载', other: false })
   await page.clickWhen("[...document.querySelectorAll('li.plugin.open button')].find(b => b.textContent === '数据与容量')")
-  await page.until("document.querySelector('.plugin-replace[open]')?.textContent.includes('500000')")
+  await page.until("document.querySelector('.plugin-replace[open]')?.textContent.includes('5000000')")
   await page.clickWhen("[...document.querySelectorAll('.plugin-replace[open] button')].find(b => b.textContent === '关闭')")
   if (process.env.SCREENSHOTS) await writeFile(path.join(process.env.SCREENSHOTS, 'plugins-open.png'), await page.screenshot())
   // The chevron folds it again.
@@ -110,7 +110,7 @@ test('从文件安装: a small plugin goes straight in, a large one is asked abo
   await page.clickWhen("[...document.querySelectorAll('li.plugin.open button')].find(b => b.textContent === '数据与容量')")
   await page.until("document.querySelector('.plugin-replace[open]')?.textContent.includes('分批数据文件坏了')")
   await page.clickWhen("[...document.querySelectorAll('.plugin-replace[open] button')].find(b => b.textContent === '清空分批数据')")
-  await page.until("document.querySelector('.plugin-replace[open]')?.textContent.includes('500000')")
+  await page.until("document.querySelector('.plugin-replace[open]')?.textContent.includes('5000000')")
   assert.match((await asked()).at(-1), /坏文件会改名/)
   assert.deepEqual((await readdir(dir)).map(name => name.replace(/\d+$/, '')), [file + '.damaged-'])
 })

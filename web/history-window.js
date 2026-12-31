@@ -1,3 +1,4 @@
+// @ts-check
 // A transcript has a live tail and, after a distant jump, an earlier reading
 // range. Keep only the IDs at their boundaries, never a previous path.
 const RECENT = 40

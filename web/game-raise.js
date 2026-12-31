@@ -1,3 +1,4 @@
+// @ts-check
 // 养成 on the page (shared/game/raise.js): one creature's card in the 队伍 window, what is shown when one is caught and
 // when one evolves, and how much more it is worth than before.
 import { t } from '/i18n.js'

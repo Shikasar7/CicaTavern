@@ -1,3 +1,4 @@
+// @ts-check
 // The lodash a card's scripts find as `_` in a sandbox (card-scripts.mjs): Tavern Helper preloads lodash into every
 // script, and scripts use a few dozen of its functions. createLodash is put into the sandbox as its source text
 // (`(${createLodash})()`), so it uses nothing from outside itself. A function not here throws, as a missing one would.
@@ -195,6 +196,7 @@ export function createLodash() {
       for (const path of paths.flat()) unset(out, path)
       return out
     },
+    /** @param {any} object @param {(value: any, key: string) => any} [fn] */
     pickBy: (object, fn = value => Boolean(value)) => Object.fromEntries(Object.entries(object ?? {}).filter(([key, value]) => fn(value, key))),
     omitBy: (object, fn) => Object.fromEntries(Object.entries(object ?? {}).filter(([key, value]) => !fn(value, key))),
     mapValues: (object, fn) => Object.fromEntries(Object.entries(object ?? {}).map(([key, value]) => [key, iteratee(fn)(value, key)])),

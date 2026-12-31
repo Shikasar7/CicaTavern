@@ -1,3 +1,4 @@
+// @ts-check
 // Follow server-side jobs even if the player never opens the creator on this page.
 import { t } from '/i18n.js'
 

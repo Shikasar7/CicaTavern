@@ -1,3 +1,4 @@
+// @ts-check
 // One ticket per navigation, including the default chat read after selecting a
 // card. Only the current ticket may commit. The app owns I/O and the visible view.
 export function createNavigation({ onPending, onRetry, mismatch }) {

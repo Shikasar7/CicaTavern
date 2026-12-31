@@ -39,16 +39,16 @@ Check these in order. The first three are the most common:
 
 1. On the computer, open **Settings → More → Device sync** and tick “Let other devices connect to sync”. If a Windows firewall prompt appears, allow "Private networks".
 2. On the computer, click “Add a device…”. A 6-digit pairing code appears and is valid for 5 minutes.
-3. In the app on the phone, open the same page and click “Add a device…”, then “Search the local network”. Click “Choose” on the computer's line, enter the pairing code, and click “Pair”.
+3. In the app on the phone, open the same page and tap “Connect to another device”. Once it finds the computer, enter the pairing code and tap “Pair”.
 
 If the phone can't find the computer, type in the address shown on the computer's page, such as `192.168.1.20:8797`. Its port is not the one phone access uses.
 
-> **iPhone and iPad:** skip the search. Enter the address and pairing code shown on the computer. When the system asks whether the app may access the local network, allow it.
+> **iPhone and iPad:** the first time, the system asks whether the app may use the local network. Tap Allow.
 
 Once paired, the two sync by themselves whenever both are open. Two things to know:
 
 - Providers and keys are not synced by default, so you need to [connect a model](model.md) on the phone yourself. To bring them along, tick them under “What to sync…” on both devices.
-- Phones can't sync with each other directly. Sync each of them with the same computer.
+- You don't need a computer: phones and tablets can sync with each other directly (since 4.0.1). On one, tap “Let another device connect”; on the other, tap “Connect to another device” and enter the pairing code. They sync only while the app is open on both.
 
 ## Move once
 
@@ -56,7 +56,7 @@ Once paired, the two sync by themselves whenever both are open. Two things to kn
 2. Copy the zip to the new device. On the same page there, click “Import from a backup…” and choose it.
 3. Look over what is inside and click “Import”. When it finishes, click “Reload the page”.
 
-Importing merges. It doesn't erase what is on the new device. Where both have the same thing, you choose which to keep. “Keys” is not ticked by default, and the safest way is to enter your key again on the new device. If you did tick it, delete the zip once you are done.
+Importing merges. It doesn't erase what is on the new device. Where both have the same thing, you choose which to keep. “Keys” is not ticked by default, and the safest way is to enter your key again on the new device. If you do take the keys along, set a passphrase: they are encrypted, and importing them asks for it. Without one, delete the zip once you are done. If you forget the passphrase, only the keys are lost.
 
 To move a single chat, click “⇩” on its row and choose “Chat package (.tavernchat)”. On the other device, use “Import archive”. That device needs to have the card first.
 

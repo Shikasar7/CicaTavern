@@ -1,3 +1,4 @@
+// @ts-check
 // 模拟经营的结局图鉴 (docs/2026-12-15_模拟经营重设计 第 6.3 节): the endings a card's venue has come to, on this device.
 // Kept beside the card (cards/<id>/sim-endings.json) like the plots' (plot-endings.mjs), so it goes over from one story
 // to the next, into a backup and to another device, and is no part of a card exported to someone else.

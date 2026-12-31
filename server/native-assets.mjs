@@ -1,9 +1,12 @@
+// @ts-check
 import { createHash } from 'node:crypto'
 import { cleanCgKeys, cleanCgWhen } from '../web/shared/vn.js'
 import { cleanImageIndex } from '../web/shared/card-images.js'
 import { cleanMotion } from './card-cgs.mjs'
 import { cleanCardMedia } from './media.mjs'
 import { validMouthBox } from '../web/shared/sprite-live.js'
+
+/** @import { Card, CardMedia } from '../types/card.d.ts' */
 
 // Only the PNG assigns meanings. A changing server manifest supplies bytes, never
 // game rules, character metadata, markup or native filesystem paths.
@@ -14,15 +17,17 @@ const aliases = x => list(x).map(s => text(s)).filter(Boolean).slice(0, 12)
 const table = (items, map) => Object.fromEntries(entries(items).map(([k,v]) => [k,map(v)]).filter(([,v]) => v))
 const id = value => 'remote' + createHash('sha256').update(value).digest('hex').slice(0, 20)
 
+/** @param {Card} card */
 export function bindRoster(card) {
   const b = card.assetBindings
   if (!b || !Array.isArray(b.roster)) return
+  /** @type {CardMedia} */
   const own = cleanCardMedia(card.media)
-  const incoming = cleanCardMedia({ roster: b.roster }).roster.map(person => ({
+  const incoming = /** @type {CardMedia} */ (cleanCardMedia({ roster: b.roster })).roster.map(person => ({
     ...person, voice: '', lora: '', loraTrigger: '', loraStrength: 0.8,
   }))
   const added = incoming.filter(p => !own.roster.some(o => o.name === p.name || o.id === p.id))
-  if (added.length) card.media = cleanCardMedia({ roster: [...own.roster, ...added] }, own)
+  if (added.length) card.media = cleanCardMedia({ roster: [...own.roster, ...added] }, /** @type {any} */ (own))
 }
 
 export function nativeIndex(card, pack, migration) {

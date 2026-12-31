@@ -204,6 +204,27 @@ test('三步开始: a step is ticked by what there is, and a direct chat with a 
   assert.equal((await ok(`/api/chats/${chats[0].id}`)).path.some(node => node.role === 'user'), false)
 })
 
+test('三步开始 is not seen before the last chat at a start; with no chat it comes once that is known', { skip: !browserPath() && 'no browser' }, async t => {
+  const { app, base } = await instance(t)
+  await app.store.saveSettings({ privacyNotice: 1 })
+  const page = await openPage('about:blank', { width: 393, height: 851 })
+  t.after(() => page.close())
+  // Everything the empty page or the title said, from the page's first moment.
+  await page.cdp('Page.addScriptToEvaluateOnNewDocument', { source: `window.seen = []; new MutationObserver(() => {
+    const shown = node => node && node.getClientRects().length ? node.textContent.trim().slice(0, 12) : ''
+    for (const words of [shown(document.querySelector('#transcript .start')), shown(document.querySelector('#transcript #empty')), shown(document.querySelector('#chat-title'))]) if (words && seen.at(-1) !== words) seen.push(words)
+  }).observe(document, { childList: true, subtree: true, characterData: true, attributes: true })` })
+  await page.cdp('Page.navigate', { url: base + '/?mute' })
+  await page.until(`document.querySelectorAll('.start li').length === 3`)
+
+  const send = (url, body) => fetch(base + url, { method: 'POST', headers: { 'content-type': 'application/json', 'x-agent-tavern': '1' }, body: JSON.stringify(body) }).then(res => res.json())
+  const card = await send('/api/cards/import', { filename: 'x.json', data: Buffer.from(JSON.stringify({ spec: 'chara_card_v2', data: { name: '灯塔', first_mes: '灯亮着。' } })).toString('base64') })
+  const chat = await send('/api/chats', { cardId: card.id })
+  await page.cdp('Page.navigate', { url: base + '/?mute&again' })
+  await page.until(`location.search.includes('again') && document.querySelector('.msg')?.textContent.includes('灯亮着')`)
+  assert.deepEqual(await page.evaluate('seen'), [chat.title.slice(0, 12)])
+})
+
 test('an error is known by its own words, in every language; other messages are not taken for one', async () => {
   const id = async message => (await manualError(message))?.id ?? null
   assert.equal(await id('「林雪 · 12-22」：示例 拒绝了请求：API Key 无效或没有权限。（示例）'), 'err-provider-key-rejected')

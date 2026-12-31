@@ -1,3 +1,4 @@
+// @ts-check
 // 阵营的好处和为难 (docs/2026-12-15_模拟经营重设计 第 14 节). A side a card writes may give the venue one thing while it
 // is friendly and another while it is sworn, and make trouble while it is hostile: one of the few below, each the same
 // size everywhere. One at the bottom comes for a reckoning (`feud`, an event of the rules'), and a hostile one can be

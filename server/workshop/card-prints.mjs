@@ -1,3 +1,4 @@
+// @ts-check
 // A card's fingerprint (format.mjs cardPrint) kept while its file stays as it was read. 已安装 asks it of every card from
 // the workshop each time it is opened, and 「和工坊里审核过的版本相同」 looks at every card here: reading and hashing
 // them all anew took seconds on a phone with many cards, and every other button waited behind it.
@@ -17,6 +18,7 @@ export function createCardPrints({ store, file }) {
 
   /** What is known of a card: { stamp, print, file (its own file's SHA-256), was (its print when imported), direct }. */
   const look = id => stat(cardFile(id)).catch(() => null)
+  /** @param {string} id @param {import('node:fs').Stats | null | Promise<import('node:fs').Stats | null>} [seen] */
   async function factsOf(id, seen = look(id)) {
     const cards = await load()
     // The stamp before the reading: a card saved meanwhile has another one, and is read again the next time.

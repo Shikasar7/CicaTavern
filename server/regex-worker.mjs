@@ -1,3 +1,4 @@
+// @ts-check
 // Matches for regex-guard.mjs, one request at a time: a card's pattern that
 // backtracks without end only ever stops this thread, which regex-guard ends
 // and starts again. `signal[0]` says a reply is waiting, `signal[1]` that the

@@ -1,3 +1,4 @@
+// @ts-check
 // The full media settings form owns these fields; chat playback and quick controls do not.
 import { t } from '/i18n.js'
 import { WARDROBE_MAX } from '/shared/closet.js'
@@ -149,8 +150,6 @@ export function initRoster({ api, el, guard, toast, formCardId, getChat, viewPic
       loraTrigger: get('loraTrigger').value,
       loraStrength: Number(get('loraStrength').value || 0.8),
       ref: box.dataset.ref === '1',
-      // A 形态 from 创作角色卡: drawn whole (no field for it here; it stays as it was).
-      ...(box.dataset.whole === '1' ? { whole: true } : {}),
     }
   }
 
@@ -192,7 +191,7 @@ export function initRoster({ api, el, guard, toast, formCardId, getChat, viewPic
         const current = readEntry(node)
         viewPicture(img.src, t`${current.name}：${current.looks}${current.outfit ? t`；${current.outfit}` : ''}`, t`人设图`)
       }
-      const node = el('details', { class: 'roster-entry', 'data-id': entry.id, 'data-ref': entry.ref ? '1' : '', 'data-voice': entry.voice ?? '', 'data-volume': entry.volume ?? 100, 'data-tone': entry.tone ?? '', 'data-flag': flag, 'data-whole': entry.whole ? '1' : '' })
+      const node = el('details', { class: 'roster-entry', 'data-id': entry.id, 'data-ref': entry.ref ? '1' : '', 'data-voice': entry.voice ?? '', 'data-volume': entry.volume ?? 100, 'data-tone': entry.tone ?? '', 'data-flag': flag })
       node.open = open
       // The line it shows closed: a face, the name and the names it goes by, what is set.
       const face = el('span', { class: 'roster-face', 'aria-hidden': 'true' })

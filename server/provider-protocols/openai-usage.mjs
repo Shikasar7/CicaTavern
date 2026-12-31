@@ -1,3 +1,4 @@
+// @ts-check
 // `input` counts uncached prompt tokens only, as in the SDK usage. `thinking`: the part of `output` the model
 // spent thinking (not sent back next turn, so not context): given by OpenAI-style APIs, worked out for Anthropic.
 

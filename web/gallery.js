@@ -1,3 +1,4 @@
+// @ts-check
 // 图库 (角色卡 list → 图库): every picture of every card and chat (server/gallery.mjs), to look through, pick and
 // export as a zip, or delete. Also the picker for a reply's picture (选图, web/media.js): one picture, or one of the player's
 // own files. web/app.js loads this file when the window is first opened, so a server started before the file
@@ -19,10 +20,12 @@ let dialog = null
 /**
  * @param deps - { api, el, toast, guard, download(path, name, mime), viewPicture(src, caption, meta, options): the image
  *   viewer (web/media.js), for a picture's 看大图 }
- * @param options.cardId - the card to show at first ('' = all).
- * @param options.pick - 选图: one picture is picked, or a file of the player's own uploaded; resolves to
+ * @param {{ cardId?: string, pick?: boolean | { title?: string, hint?: string, src?: boolean } }} [options]
+ *   cardId: the card to show at first ('' = all).
+ *   pick: 选图: one picture is picked, or a file of the player's own uploaded; resolves to
  *   { gallery: its id } or { image: a data URL } once the window closes, or null when nothing was chosen.
- *   `{ title, hint }` in place of true: picked for something else than a reply (自选背景, web/vn.js), under these words.
+ *   `{ title, hint }` in place of true: picked for something else than a reply (自选背景, web/vn.js), under these words;
+ *   `src` in it: the picked one's address comes along ({ gallery, src }), for a page that cuts it itself (我的头像).
  */
 export async function openGallery({ api, el, toast, guard, download, viewPicture = null }, { cardId = '', pick = false } = {}) {
   dialog = dialog ?? document.body.appendChild(el('dialog', { class: 'dialog wide gallery', 'aria-label': t`图库` }))
@@ -294,7 +297,8 @@ export async function openGallery({ api, el, toast, guard, download, viewPicture
   let chosen = null
   const use = el('button', { type: 'button', class: 'btn primary', text: t`用这张`, disabled: true, onclick: () => {
     if (!picked.size) return
-    chosen = { gallery: [...picked][0] }
+    const id = [...picked][0]
+    chosen = { gallery: id, .../** @type {{ src?: boolean }} */ (pick).src ? { src: items.find(item => item.id === id)?.src } : {} }
     dialog.close()
   } })
   const upload = el('button', { type: 'button', class: 'btn', text: t`上传本地图片…`, onclick: guard(async () => {
@@ -313,7 +317,7 @@ export async function openGallery({ api, el, toast, guard, download, viewPicture
 
   dialog.replaceChildren(el('form', { method: 'dialog' }, [
     el('div', { class: 'library-head' }, pick
-      ? [el('h2', { text: pick.title || t`选一张配图` }), el('p', { class: 'muted small', text: pick.hint || t`从画过、传过的图里选一张当这段的配图（每轮的配图、背景、立绘、卡的 CG、敌人图鉴的立绘），也可以上传本地图片。点一张选中，再点「用这张」。` })]
+      ? [el('h2', { text: /** @type {{ title?: string }} */ (pick).title || t`选一张配图` }), el('p', { class: 'muted small', text: /** @type {{ hint?: string }} */ (pick).hint || t`从画过、传过的图里选一张当这段的配图（每轮的配图、背景、立绘、卡的 CG、敌人图鉴的立绘），也可以上传本地图片。点一张选中，再点「用这张」。` })]
       : [el('h2', { text: t`图库` }), el('p', { class: 'muted small', text: t`所有卡和对话里画过、传过的图：每轮的配图和 CG、背景、立绘和表情、卡的 CG、敌人图鉴的立绘。点图选中，选好后导出成一个压缩包（按卡和种类分好文件夹），或者删掉。` })]),
     el('div', { class: 'library-tools gallery-tools' }, [cardPick, query, el('div', { class: 'seg', role: 'group', 'aria-label': t`种类` }, kindButtons), el('span', { class: 'row gallery-fold' }, [openAll, closeAll])]),
     grid,

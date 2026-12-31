@@ -1,3 +1,4 @@
+// @ts-check
 // 对话修改's talk, for 修改角色卡 (card-edit.js) and for a worldbook or a preset
 // (talk-dialog.js): the thread of requests and the model's proposals, each
 // change shown as before and after with a box to tick, the box the next request
@@ -18,6 +19,7 @@ const MANAGE_PROVIDERS = '__manage__'
 export const REFERENCE_FILES = '.txt,.md,.markdown,.json,.jsonl,.yaml,.yml,.csv,.tsv,.log,.html,.htm,.xml,.ini,.srt,.ass,.png,text/*,image/png'
 const MAX_FILE = 16 * 1024 * 1024
 const PNG_START = [0x89, 0x50, 0x4e, 0x47]
+/** @type {[number, () => string][]} */
 const CHAT_SPANS = [[20, () => t`最近 20 轮`], [50, () => t`最近 50 轮`], [100, () => t`最近 100 轮`], [0, () => t`全部`]]
 
 const base64Of = file => new Promise((resolve, reject) => {

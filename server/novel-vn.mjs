@@ -9,8 +9,16 @@
 // so a long book costs only what is read; a stretch of them can be marked ahead of time, a few at once.
 //
 // cards/<id>/novel/book.json is the book (its chapters as places in text.txt, what each chapter's marks came to),
-// cards/<id>/novel/text.txt the text: both go with the card (backups, deleting it).
-import { mkdir, readFile, writeFile } from 'node:fs/promises'
+// cards/<id>/novel/text.txt the text, cards/<id>/novel/place.json the paragraph being read: they go with the card
+// (backups, deleting it; 多端同步 leaves the paragraph out).
+//
+// It is read in the page as a visual novel or as plain text (普通阅读, web/novel-reader.js), at the same chapter. Plain
+// reading asks nothing of a model; a chapter is marked when something that needs it is asked for (朗读 in each speaker's
+// voice, going into the visual novel).
+//
+// In the chat a chapter is one round, at most once, the chapters in the book's order; the ones never opened are not in
+// it (putIn is the only place that changes this). chat.book.at is the chapter being read, always on the chat's path.
+import { mkdir, readFile, stat, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { estimateTokens } from './context.mjs'
 import { msg } from './i18n.mjs'
@@ -18,6 +26,7 @@ import { estimateCost } from './models.mjs'
 import { complete, isProviderRef, providerError, refLabel, resolveRef } from './providers.mjs'
 import { currentOrigin, runWithOrigin } from './origin.mjs'
 import { cleanRoster, ROSTER_MAX, cleanTone } from './roster.mjs'
+import { forStoriesOnly } from './story-session.mjs'
 import { httpError, newId, readJsonFile, writeJson } from './store.mjs'
 import { normalizeCard } from './cards.mjs'
 import { startBookChat } from './chats.mjs'
@@ -49,6 +58,9 @@ const MAX_KNOWN = 120
 const MAX_PLACES = 60
 const FACES = ['平静', '微笑', '开心', '害羞', '生气', '难过', '惊讶', '思考']
 export const TAG = '小说'
+// 搜正文: the most places listed; how much of a paragraph's beginning it is known by (its number moves as marks go in).
+const MAX_HITS = 50
+const WORDS = 24
 
 // 1,234,567: toLocaleString reads no locale on the phone's Node (no ICU).
 const grouped = n => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ',')
@@ -341,6 +353,29 @@ export function withCast(roster, found) {
   return { roster: cleanRoster(out), added }
 }
 
+/**
+ * Chapter n put into a book's chat as a round (its title, its text), in the book's order: after the latest chapter in
+ * before it, with the first one in after it hung from it. The chapters between need not be in.
+ * @param nodes - chapter → its reply's id, for the ones in. `ahead`: off the path when nothing comes after it (chats.mjs nextOf).
+ */
+export function putIn(chat, nodes, n, { title, text, ahead = false }) {
+  const there = Object.entries(nodes).map(([at, id]) => ({ at: Number(at), node: chat.nodes[id] })).filter(item => item.node).sort((a, b) => a.at - b.at)
+  const tip = there.filter(item => item.at < n).at(-1)?.node ?? chat.nodes.root
+  const after = chat.nodes[there.find(item => item.at > n)?.node.parent]
+  const createdAt = new Date().toISOString()
+  const user = { id: newId(), parent: tip.id, role: 'user', text: title, prompt: title, injected: [], injectedTitles: [], templateErrors: [], sel: null, createdAt, imported: true, ...(ahead && !after ? { ahead: true } : {}) }
+  const reply = { id: newId(), parent: user.id, role: 'assistant', text, display: displayText(text), state: tip.state ?? {}, stateChanges: [], sdk: null, model: null, sel: null, createdAt, imported: true, chapter: n }
+  chat.nodes[user.id] = user
+  chat.nodes[reply.id] = reply
+  user.sel = reply.id
+  if (!ahead || after) tip.sel = user.id
+  if (after) {
+    after.parent = reply.id
+    reply.sel = after.id
+  }
+  return reply
+}
+
 // ─── The books ─────────────────────────────────────────────────────
 
 /** @param deps - { media (server/media.mjs), ledger, proxyNow } */
@@ -348,6 +383,7 @@ export function createNovelVn(store, { media, ledger = null, proxyNow = () => nu
   const dirOf = cardId => path.join(store.dirs.cards, cardId, 'novel')
   const bookFile = cardId => path.join(dirOf(cardId), 'book.json')
   const textFile = cardId => path.join(dirOf(cardId), 'text.txt')
+  const placeFile = cardId => path.join(dirOf(cardId), 'place.json')
   const texts = new Map()
   // Changes to a book wait for the one before.
   const queues = new Map()
@@ -442,7 +478,8 @@ export function createNovelVn(store, { media, ledger = null, proxyNow = () => nu
   async function modelRef(book) {
     const settings = await store.getSettings()
     const helper = (await media.settings()).helperModel
-    return [book?.model, helper, settings.model].find(ref => ref && isProviderRef(ref)) ?? ''
+    const providers = await store.getProviders()
+    return [book?.model, helper, settings.model].find(ref => ref && isProviderRef(ref) && !forStoriesOnly(ref, providers)) ?? ''
   }
 
   async function estimateView(ref, chapters) {
@@ -472,13 +509,13 @@ export function createNovelVn(store, { media, ledger = null, proxyNow = () => nu
 
   /** The book's own card: no prompts of its own (nothing is written in it), its tag and a note of what it is. */
   function bookCard(name, chapters) {
-    const card = normalizeCard({ name, creator_notes: msg`从小说导入，共 ${chapters} 章。在视觉小说模式里按章节读：目录在右下角。` })
+    const card = normalizeCard({ name, creator_notes: msg`从小说导入，共 ${chapters} 章，按章节读：目录在底部，视觉小说模式里在右下角。` })
     card.tags = [TAG]
     card.novel = true
     return card
   }
 
-  /** 导入小说: the card, the book beside it and the chat to read in, its first chapter open (and marked, unless marking is off). */
+  /** 导入小说: the card, the book beside it and the chat to read in, its first chapter open (and marked, unless marking is off or it is read as plain text: `reading`). */
   async function create(body = {}) {
     const { whole, chapters } = chaptersOf(body)
     const name = clip(String(body.name ?? '').replace(/\.(txt|md|text|epub)$/i, ''), 60) || msg`小说`
@@ -499,6 +536,8 @@ export function createNovelVn(store, { media, ledger = null, proxyNow = () => nu
       ahead: AHEAD,
       parallel: PARALLEL,
       cg: body.cg !== false,
+      // The visual novel tidies as it is read: the import window said what that takes, or the page asks on the way into it.
+      ...(body.reading === true ? {} : { vnAsked: true }),
       at: 0,
       nodes: {},
       marks: {},
@@ -508,7 +547,7 @@ export function createNovelVn(store, { media, ledger = null, proxyNow = () => nu
     await saveBook(card.id, book)
     const chat = await newChat(card.id, book)
     // The import window said what tidying comes to: the player has asked for these.
-    await open(card.id, 0, { asked: true })
+    await open(card.id, 0, { asked: true, mark: body.reading !== true })
     return { cardId: card.id, chatId: chat.id }
   }
 
@@ -523,12 +562,6 @@ export function createNovelVn(store, { media, ledger = null, proxyNow = () => nu
     return chat
   }
 
-  /** The chat the book is read in, made again when it was deleted. */
-  async function chatOf(cardId, book) {
-    const chat = book.chatId ? await store.getChat(book.chatId).catch(() => null) : null
-    return chat ?? newChat(cardId, book)
-  }
-
   /** The chapter's text as the chat keeps it: marked when its marks are in. */
   async function shownChapter(cardId, book, i) {
     const chapter = book.chapters[i]
@@ -538,129 +571,162 @@ export function createNovelVn(store, { media, ledger = null, proxyNow = () => nu
   }
 
   /**
-   * 打开第 i 章: the chapters up to it put into the chat in order (each a round: its title, its text), the book's place
-   * set to it, and it and the ones after it marked (as many as 提前 says).
+   * Chapter `at` in the book's chat, put in its place when it is not there (putIn); the chat made anew when it was deleted.
+   * `opened`: it is the chapter being read now, on the chat's path; else (提前画) it waits off it until it is opened.
+   * @returns { book, node }
    */
-  function open(cardId, i, { asked = false } = {}) {
-    return oneOpen(cardId, () => openNow(cardId, i, asked))
-  }
-
-  async function openNow(cardId, i, asked) {
+  async function withChapter(cardId, at, opened, plain = null) {
+    const put = async (book, made = false) => {
+      if (!book.chatId) return null
+      const text = await shownChapter(cardId, book, at)
+      return store.withChat(book.chatId, async () => {
+        // Deleted: made anew. One that cannot be read just now is not given up for an empty one.
+        const chat = await store.getChat(book.chatId).catch(error => {
+          if (made || error.status !== 404) throw error
+          return null
+        })
+        if (!chat) return null
+        const there = chat.nodes[book.nodes[at]]
+        const node = there ?? putIn(chat, book.nodes, at, { title: book.chapters[at].title, text, ahead: !opened })
+        if (opened) {
+          for (let walk = node; walk.parent; walk = chat.nodes[walk.parent]) {
+            const parent = chat.nodes[walk.parent]
+            delete walk.ahead
+            delete parent.cut
+            parent.sel = walk.id
+          }
+          // Taken out of the chat before (删除这一条), it or its title: opened, it is read again.
+          delete node.deleted
+          delete chat.nodes[node.parent]?.deleted
+          chat.book = { ...chat.book, cardId, at: node.id }
+        }
+        if (opened || !there) await store.saveChat(chat)
+        return { node, added: !there }
+      })
+    }
     let book = await loadBook(cardId)
-    const at = Math.max(0, Math.min(book.chapters.length - 1, Math.round(Number(i)) || 0))
-    const chat = await chatOf(cardId, book)
-    book = await loadBook(cardId)
-    const missing = []
-    for (let n = 0; n <= at; n++) if (!book.nodes[n] || !chat.nodes[book.nodes[n]]) missing.push(n)
-    if (missing.length) {
-      const shown = {}
-      for (const n of missing) shown[n] = await shownChapter(cardId, book, n)
-      const unmarked = missing.filter(n => !book.marks[n]?.ok)
-      const placed = await store.withChat(chat.id, async () => {
-        const fresh = await store.getChat(chat.id)
-        const nodes = {}
-        // The round goes after the latest chapter already in: chapters come in in the book's order.
-        let tip = fresh.nodes.root
-        for (const [n, id] of Object.entries(book.nodes).sort((a, b) => a[0] - b[0])) if (Number(n) < at && fresh.nodes[id]) tip = fresh.nodes[id]
-        const now = new Date().toISOString()
-        for (const n of missing) {
-          const title = book.chapters[n].title
-          const user = { id: newId(), parent: tip.id, role: 'user', text: title, prompt: title, injected: [], injectedTitles: [], templateErrors: [], sel: null, createdAt: now, imported: true }
-          const reply = { id: newId(), parent: user.id, role: 'assistant', text: shown[n], display: displayText(shown[n]), state: tip.state ?? {}, stateChanges: [], sdk: null, model: null, sel: null, createdAt: now, imported: true, chapter: n }
-          fresh.nodes[user.id] = user
-          fresh.nodes[reply.id] = reply
-          tip.sel = user.id
-          user.sel = reply.id
-          tip = reply
-          nodes[n] = reply.id
-        }
-        fresh.book = { ...fresh.book, cardId, at: nodes[at] ?? book.nodes[at] }
-        // On the path: a chapter put in ahead for its pictures (placeAhead) sits off it until it is opened.
-        let walk = fresh.nodes[nodes[at] ?? book.nodes[at]]
-        while (walk?.parent) {
-          delete walk.ahead
-          fresh.nodes[walk.parent].sel = walk.id
-          walk = fresh.nodes[walk.parent]
-        }
-        fresh.updatedAt = now
-        await store.saveChat(fresh)
-        return nodes
-      })
+    let done = await put(book)
+    if (!done) {
+      await newChat(cardId, book)
+      book = await loadBook(cardId)
+      done = await put(book, true)
+    }
+    const unmarked = !book.marks[at]?.ok
+    if (opened || done.added) {
       book = await change(cardId, fresh => {
-        Object.assign(fresh.nodes, placed)
-        fresh.at = at
+        fresh.nodes[at] = done.node.id
+        if (opened) fresh.at = at
+        if (plain) fresh.plain = true
+        else if (plain === false) delete fresh.plain
       })
-      // A chapter whose marks came in while it was being put in (its text read before them): its marked text now.
-      for (const n of unmarked) if (book.marks[n]?.ok) await refreshShown(cardId, book, n)
-    } else {
-      await store.withChat(chat.id, async () => {
-        const fresh = await store.getChat(chat.id)
-        // On the path the chapters were put in (a reply's 版本 switched elsewhere would hide the later ones).
-        const node = fresh.nodes[book.nodes[at]]
-        let walk = node
-        while (walk?.parent) {
-          delete walk.ahead
-          fresh.nodes[walk.parent].sel = walk.id
-          walk = fresh.nodes[walk.parent]
-        }
-        fresh.book = { ...fresh.book, cardId, at: node.id }
-        fresh.updatedAt = new Date().toISOString()
-        await store.saveChat(fresh)
-      })
-      book = await change(cardId, fresh => void (fresh.at = at))
     }
-    if (book.marking !== 'off') {
-      const ahead = Array.from({ length: 1 + (book.ahead ?? AHEAD) }, (_, k) => at + k).filter(n => n < book.chapters.length && !book.marks[n]?.ok)
-      // The chapter opened is the player's asking; the ones after it the app's own doing as the reading goes on (origin.mjs).
-      enqueue(cardId, ahead, { first: true, unasked: n => !asked && n > at })
-    }
-    return view(cardId)
+    // Its marks came in while it was being put in (its text read before them): its marked text now.
+    if (done.added && unmarked && book.marks[at]?.ok) await refreshShown(cardId, book, at)
+    return { book, node: done.node }
   }
 
   /**
-   * 提前画: chapter i in the chat (with those before it not in yet) for its CG to be drawn on, without moving the reading
-   * there: a branch off the latest chapter in, off the chat's path until it is opened (openNow puts it on).
+   * 打开第 i 章: the chapter in the chat and the book's place set to it, and it and the ones after it marked (as many as
+   * 提前 says). `mark` false: opened only (普通阅读 reads the words as they are, nothing is asked of a model). `plain`: what
+   * the book was last read as, for the visual novel to know a chapter it finds untidied (null: as it was).
+   */
+  function open(cardId, i, { asked = false, mark = true, plain = !mark } = {}) {
+    return oneOpen(cardId, async () => {
+      const { chapters } = await loadBook(cardId)
+      const at = Math.max(0, Math.min(chapters.length - 1, Math.round(Number(i)) || 0))
+      const { book } = await withChapter(cardId, at, true, plain)
+      if (mark && book.marking !== 'off') {
+        const ahead = Array.from({ length: 1 + (book.ahead ?? AHEAD) }, (_, k) => at + k).filter(n => n < book.chapters.length && !book.marks[n]?.ok)
+        // The chapter opened is the player's asking; the ones after it the app's own doing as the reading goes on (origin.mjs).
+        enqueue(cardId, ahead, { first: true, unasked: n => !asked && n > at })
+      }
+      return mark ? view(cardId) : reading(cardId)
+    })
+  }
+
+  /**
+   * 提前画: chapter i in the chat for its CG to be drawn on, without moving the reading there.
    * @returns { nodeId, drawn } — drawn: it has a picture already.
    */
   function placeAhead(cardId, i) {
     return oneOpen(cardId, async () => {
-      let book = await loadBook(cardId)
       const at = Math.round(Number(i))
-      if (!book.chapters[at]) throw httpError(404, msg`没有这一章`)
-      const chat = await chatOf(cardId, book)
-      book = await loadBook(cardId)
-      const there = book.nodes[at] && chat.nodes[book.nodes[at]]
-      if (there) return { nodeId: there.id, drawn: Boolean(there.media?.images?.length) }
-      const missing = []
-      for (let n = 0; n <= at; n++) if (!book.nodes[n] || !chat.nodes[book.nodes[n]]) missing.push(n)
-      const shown = {}
-      for (const n of missing) shown[n] = await shownChapter(cardId, book, n)
-      const placed = await store.withChat(chat.id, async () => {
-        const fresh = await store.getChat(chat.id)
-        const nodes = {}
-        let tip = fresh.nodes.root
-        for (const [n, id] of Object.entries(book.nodes).sort((a, b) => a[0] - b[0])) if (Number(n) < missing[0] && fresh.nodes[id]) tip = fresh.nodes[id]
-        const now = new Date().toISOString()
-        missing.forEach((n, k) => {
-          const title = book.chapters[n].title
-          // `ahead`: off the path (chats.mjs nextOf) until it is opened.
-          const user = { id: newId(), parent: tip.id, role: 'user', text: title, prompt: title, injected: [], injectedTitles: [], templateErrors: [], sel: null, createdAt: now, imported: true, ...(k === 0 ? { ahead: true } : {}) }
-          const reply = { id: newId(), parent: user.id, role: 'assistant', text: shown[n], display: displayText(shown[n]), state: tip.state ?? {}, stateChanges: [], sdk: null, model: null, sel: null, createdAt: now, imported: true, chapter: n }
-          fresh.nodes[user.id] = user
-          fresh.nodes[reply.id] = reply
-          // The chapter in before them keeps its place on the path; the ones put in here follow each other.
-          if (k > 0) tip.sel = user.id
-          user.sel = reply.id
-          tip = reply
-          nodes[n] = reply.id
-        })
-        fresh.updatedAt = now
-        await store.saveChat(fresh)
-        return nodes
-      })
-      book = await change(cardId, fresh => void Object.assign(fresh.nodes, placed))
-      return { nodeId: book.nodes[at], drawn: false }
+      if (!(await loadBook(cardId)).chapters[at]) throw httpError(404, msg`没有这一章`)
+      const { node } = await withChapter(cardId, at, false)
+      return { nodeId: node.id, drawn: Boolean(node.media?.images?.length) }
     })
+  }
+
+  // ─── 普通阅读 (web/novel-reader.js) ──────────────────────────────────
+
+  /** What the reader's bar shows: the chapter being read, the ones beside it, and the paragraph it was left at. Small: asked for at each chapter. */
+  async function reading(cardId) {
+    const book = await loadBook(cardId)
+    const at = book.at ?? 0
+    const place = await readJsonFile(placeFile(cardId)).catch(() => null)
+    const titled = n => (book.chapters[n] ? { chapter: n, title: book.chapters[n].title } : null)
+    return {
+      reading: {
+        cardId, chatId: book.chatId ?? '', nodeId: book.nodes[at] ?? '', name: book.name, at, total: book.chapters.length, title: book.chapters[at].title,
+        before: titled(at - 1), next: titled(at + 1),
+        place: place?.chapter === at ? { line: place.line, words: place.words } : null,
+      },
+    }
+  }
+
+  /** The paragraph the reading is at. A file of its own: the book's (marks and all) is too big to write each time the page stops scrolling. */
+  async function keepPlace(cardId, body = {}) {
+    // The card may have gone since: nothing is written where it was.
+    if (!(await stat(bookFile(cardId)).catch(() => null))) throw httpError(404, msg`这本小说不在了`)
+    const whole = value => Math.max(0, Math.round(Number(value)) || 0)
+    await writeJson(placeFile(cardId), { chapter: whole(body.chapter), line: whole(body.line), words: clip(body.words, WORDS) })
+    return { ok: true }
+  }
+
+  /** 搜正文: where `q` is said in the book, in its order, a paragraph once: { hits: [{ chapter, title, line, words, before, hit, after }], more }. */
+  async function search(cardId, q) {
+    const book = await loadBook(cardId)
+    const text = await textOf(cardId)
+    const asked = clip(q, 60)
+    const hits = []
+    if (!asked) return { hits, more: false }
+    const pattern = new RegExp(asked.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/ /g, '[^\\S\\n]+'), 'gi')
+    let chapter = 0
+    for (let found = pattern.exec(text); found; found = pattern.exec(text)) {
+      while (chapter < book.chapters.length && book.chapters[chapter].to <= found.index) chapter++
+      const here = book.chapters[chapter]
+      if (!here) break
+      const start = text.lastIndexOf('\n', found.index) + 1
+      const stop = text.indexOf('\n', found.index + found[0].length)
+      const end = stop < 0 ? text.length : stop
+      pattern.lastIndex = Math.max(end, found.index + 1)
+      if (found.index < here.from) continue
+      const line = paragraphsOf(text.slice(here.from, start), here.title).length
+      const words = text.slice(Math.max(start, here.from), end).trim()
+      // The chapter's own heading: its title is found in the list.
+      if (!line && !paragraphsOf(text.slice(here.from, end), here.title).length) continue
+      if (hits.length >= MAX_HITS) return { hits, more: true }
+      hits.push({
+        chapter, title: here.title, line, words: clip(words, WORDS),
+        before: `${found.index - start > 10 ? '…' : ''}${text.slice(Math.max(start, found.index - 8), found.index).trimStart()}`, hit: found[0], after: text.slice(found.index + found[0].length, Math.min(end, found.index + found[0].length + 40)),
+      })
+    }
+    return { hits, more: false }
+  }
+
+  /**
+   * 朗读 pressed on chapter n: whether it could be read in each speaker's own voice once marked, and what that comes to.
+   * `offer` false: read it as it is (marked already, tidying off, no voice to give them or no model to mark it with).
+   */
+  async function aloud(cardId, n) {
+    const book = await loadBook(cardId)
+    const at = Math.round(Number(n))
+    if (!book.chapters[at]) throw httpError(404, msg`没有这一章`)
+    const choice = book.aloud ?? 'ask'
+    if (choice === 'plain' || book.marks[at]?.ok || book.marking === 'off') return { offer: false, choice }
+    const ref = await modelRef(book)
+    if (!ref || !(await voicesNow()).length) return { offer: false, choice }
+    return { offer: true, choice, estimate: await estimateView(ref, [{ tokens: estimateTokens(await chapterText(cardId, book, at)) }]) }
   }
 
   // ─── Marking ───────────────────────────────────────────────────────
@@ -781,6 +847,17 @@ export function createNovelVn(store, { media, ledger = null, proxyNow = () => nu
     await refreshShown(cardId, book, n)
   }
 
+  /**
+   * A chapter the reader has changed words in (修改), as its marks come in: the marks go into the reader's own text while
+   * its paragraphs still number the same; else it stays as it is.
+   */
+  function markedEdit(own, book, n, marked) {
+    const lines = paragraphsOf(own)
+    const { places = [] } = book.marks[n]?.marks ?? {}
+    const same = !/【[^】|]*\|/.test(own) && lines.length === marked.split('\n\n').length - places.length
+    return same ? markedText(lines, book.marks[n].marks) : own
+  }
+
   /** Chapter n's text in the chat as its marks have it, when the chapter is in the chat. */
   async function refreshShown(cardId, book, n) {
     const nodeId = book.nodes[n]
@@ -790,8 +867,10 @@ export function createNovelVn(store, { media, ledger = null, proxyNow = () => nu
       const chat = await store.getChat(book.chatId).catch(() => null)
       const node = chat?.nodes[nodeId]
       if (!node) return
-      node.text = text
-      node.display = displayText(text)
+      const shown = node.edited ? markedEdit(node.text, book, n, text) : text
+      if (shown === node.text) return
+      node.text = shown
+      node.display = displayText(shown)
       chat.updatedAt = new Date().toISOString()
       await store.saveChat(chat)
     })
@@ -849,6 +928,9 @@ export function createNovelVn(store, { media, ledger = null, proxyNow = () => nu
         ahead: book.ahead ?? AHEAD,
         parallel: book.parallel ?? PARALLEL,
         cg: book.cg !== false,
+        aloud: book.aloud ?? 'ask',
+        plain: book.plain === true,
+        vnAsked: book.vnAsked === true,
         castAt: book.castAt ?? 0,
         chapters: book.chapters.map((chapter, i) => ({
           title: chapter.title,
@@ -871,7 +953,7 @@ export function createNovelVn(store, { media, ledger = null, proxyNow = () => nu
     create,
     view,
     open,
-    /** 设置: the model, 整理 (auto/off), how many ahead and at once, CG. */
+    /** 设置: the model, 整理 (auto/off), how many ahead and at once, CG, 朗读. */
     async update(cardId, body = {}) {
       await change(cardId, book => {
         if (typeof body.model === 'string') book.model = body.model.trim().slice(0, 200)
@@ -879,6 +961,9 @@ export function createNovelVn(store, { media, ledger = null, proxyNow = () => nu
         if (body.ahead !== undefined) book.ahead = Math.max(0, Math.min(MAX_AHEAD, Math.round(Number(body.ahead)) || 0))
         if (body.parallel !== undefined) book.parallel = Math.max(1, Math.min(MAX_PARALLEL, Math.round(Number(body.parallel)) || PARALLEL))
         if (typeof body.cg === 'boolean') book.cg = body.cg
+        if (body.vnAsked === true) book.vnAsked = true
+        // 普通阅读's 朗读 on a chapter not marked: ask, read it as it is, or mark it first.
+        if (['ask', 'plain', 'cast'].includes(body.aloud)) book.aloud = body.aloud
       })
       return view(cardId)
     },
@@ -925,6 +1010,10 @@ ${momentOf(paragraphs, cg.n)}`, anchor: line.slice(0, 40) } }
       return { chapter: at, marked: true, title: book.chapters[at].title, lines, places, speakers, cg: Boolean(marks.cg) && book.cg !== false }
     },
     place: (cardId, n) => placeAhead(cardId, n),
+    reading,
+    keepPlace,
+    search,
+    aloud,
     /** 停下: what is being asked is let go; chapters marked stay. */
     async stop(cardId) {
       const job = jobs.get(cardId)

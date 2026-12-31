@@ -1,7 +1,7 @@
 // 立绘 cut-out (web/shared/cutout.js): the plain background goes, the figure and what is inside it stay.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { cutOut, isFigure, spriteFrame, blackBars } from '../web/shared/cutout.js'
+import { cutOut, endsAtThigh, headShare, isFigure, blackBars } from '../web/shared/cutout.js'
 
 /** A width × height picture filled by paint(x, y) → [r, g, b]. */
 function picture(width, height, paint) {
@@ -133,21 +133,36 @@ test('specks and splashes painted on the white go; the figure and a sword held a
   assert.equal(alphaAt(image, 60, 50), 255, 'the sword')
 })
 
-test('a whole figure, head to feet, keeps head to mid-thigh; one from the thighs up stays as it is', () => {
+test('how big a figure\'s head is beside it: a whole figure\'s about an eighth, one from the thighs up a fifth', () => {
   // A head (round, `head` wide) on a body `body` wide, standing on the bottom edge of a 100 × 200 picture.
   const figure = (head, body) => picture(100, 200, (x, y) => {
     if (y < 10) return WHITE
     if (y < 10 + head) return Math.abs(x - 50) < head / 2 ? ROBE : WHITE
     return Math.abs(x - 50) < body / 2 ? ROBE : WHITE
   })
-  // Head to feet: a head 22 high and wide on a 190-high figure (an eighth of it).
-  const whole = figure(22, 50)
-  const cut = cutOut(whole)
-  assert.deepEqual(spriteFrame(whole, cut.box), { ...cut.box, height: Math.round(cut.box.height * 0.58) })
-  // Thighs up: the head 40 wide, a fifth of the figure, though the figure is as tall and narrow.
-  const half = figure(40, 50)
-  const kept = cutOut(half)
-  assert.deepEqual(spriteFrame(half, kept.box), kept.box)
+  const share = image => headShare(image, cutOut(image).box)
+  // Head to feet: a head 22 high and wide on a 190-high figure.
+  const whole = share(figure(22, 50))
+  assert.ok(whole > 0.1 && whole < 0.125, String(whole))
+  assert.equal(endsAtThigh(whole), true)
+  // Thighs up: the head 40 wide, though the figure is as tall and narrow.
+  const half = share(figure(40, 50))
+  assert.ok(half > 0.19 && half < 0.22, String(half))
+  assert.equal(endsAtThigh(half), false)
+  assert.equal(headShare(figure(22, 50), { x: 0, y: 0, width: 0, height: 0 }), 0)
+})
+
+test('who stands from the thighs up: as asked, else by the head, someone\'s whole figures all as their usual one', () => {
+  // The heads of one card's whole figures (2026-12-30), one from the thighs up at the end.
+  const heads = [0.1146, 0.1389, 0.1451, 0.1471, 0.2]
+  assert.deepEqual(heads.map(head => endsAtThigh(head)), [true, true, false, false, false], 'each by itself, as before')
+  assert.deepEqual(heads.map(head => endsAtThigh(head, { usual: 0.1146 })), [true, true, true, true, false])
+  assert.deepEqual(heads.map(head => endsAtThigh(head, { usual: 0.1471 })), [false, false, false, false, false])
+  // The usual one from the thighs up says nothing of a whole figure.
+  assert.deepEqual(heads.map(head => endsAtThigh(head, { usual: 0.2 })), [true, true, false, false, false])
+  assert.deepEqual(heads.map(head => endsAtThigh(head, { whole: true, usual: 0.1146 })), [false, false, false, false, false])
+  assert.deepEqual(heads.map(head => endsAtThigh(head, { whole: false, usual: 0.1471 })), [true, true, true, true, false])
+  assert.equal(endsAtThigh(0, { whole: false }), false, 'no head, no figure')
 })
 
 test("the background's own white closed in by the figure goes; a blouse in a white of its own stays unless gaps are asked", () => {

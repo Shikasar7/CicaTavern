@@ -1,9 +1,12 @@
+// @ts-check
 // Prompts a card's scripts inject (Tavern Helper injectPrompts / uninjectPrompts), kept on the chat they were made in
 // (`chat.scriptInjections`), as Tavern Helper keeps them to the chat file. Made by a script on the server
 // (card-scripts.mjs) or in a frame on the page (web/compat.js, through the chat's /injections route), read by the turn
 // (engine.mjs buildPrompt). The history is cached as sent, so an injection goes into the turn's own message, not back
 // among earlier messages: at depth 0 after the player's input, deeper ones before it. `once` ones go after the turn that
 // sent them: one made while a reply is being written was not in that turn, so it stays for the next.
+
+/** @import { ScriptInjection } from '../types/chat.d.ts' */
 
 const MAX_PROMPTS = 50
 const MAX_CHARS = 60_000
@@ -35,11 +38,13 @@ function cleanPrompt(prompt, once, from) {
 /**
  * `prompts` injected into `chat` (replacing those of the same id). → whether the chat changed: a script that injects
  * the same prompts again each time its chat opens changes nothing.
- * @param options - `writing`: a reply is being written. The same `once` prompt as the one that turn sent is then one
+ * @param {{ scriptInjections?: ScriptInjection[] }} chat
+ * @param {unknown} prompts - one or a list, as the script wrote them.
+ * @param {{ once?: boolean, from?: string | null, writing?: boolean }} [options] - `writing`: a reply is being written. The same `once` prompt as the one that turn sent is then one
  *   more, for the next turn (`again` tells them apart in afterTurn).
  */
 export function injectPrompts(chat, prompts, { once = false, from = null, writing = false } = {}) {
-  const asked = (Array.isArray(prompts) ? prompts : [prompts]).map(prompt => cleanPrompt(prompt, once, from)).filter(Boolean)
+  const asked = /** @type {ScriptInjection[]} */ ((Array.isArray(prompts) ? prompts : [prompts]).map(prompt => cleanPrompt(prompt, once, from)).filter(Boolean))
   if (!asked.length) return false
   const added = asked.map(prompt => {
     const { again = 0, ...old } = (chat.scriptInjections ?? []).find(one => one.id === prompt.id) ?? {}

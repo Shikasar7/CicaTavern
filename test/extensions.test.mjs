@@ -15,7 +15,9 @@ import { createExtensions } from '../server/extensions.mjs'
 import { createApp } from '../server/http.mjs'
 import { zipEntries } from '../server/update/zip.mjs'
 
-const manifest = more => ({ format: 'cicatavern-extension', version: 1, id: 'big-bubbles', name: '大气泡', release: '1.0.0', about: '换掉消息气泡', main: 'index.js', style: 'style.css', app: { min: '4.0', tested: '4.0' }, ...more })
+// The app's own version, major and minor: an extension tried on this one.
+const NOW = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8')).version.split('.').slice(0, 2).join('.')
+const manifest = more => ({ format: 'cicatavern-extension', version: 1, id: 'big-bubbles', name: '大气泡', release: '1.0.0', about: '换掉消息气泡', main: 'index.js', style: 'style.css', app: { min: '4.0', tested: NOW }, ...more })
 const pack = (more = {}, files = {}) => zipEntries(Object.entries({ 'manifest.json': JSON.stringify(manifest(more)), 'index.js': 'export function activate() {}', 'style.css': '.msg{}', ...files }).filter(([, text]) => text !== null).map(([name, text]) => ({ name, data: Buffer.from(text) }))).toString('base64')
 const CHAT = (text, updatedAt = '2026-11-03T00:00:00.000Z') => ({ id: 't1', title: '夜', cardId: 'c1', createdAt: updatedAt, updatedAt, bookIds: [], nodes: { root: { id: 'root', parent: null, role: 'system' }, n1: { id: 'n1', parent: 'root', role: 'assistant', text } } })
 
@@ -210,7 +212,7 @@ test('tried on this major version but not on this one: told, and it runs', async
   const tested = async (version, app) => (await at(version).inspect({ data: pack({ app }) })).tested
   assert.deepEqual([await tested('4.0.3', { tested: '4.0' }), await tested('4.1.2', { tested: '4.0' }), await tested('4.1.2', { tested: '4.1' }), await tested('4.1.2', { tested: '4' }), await tested('4.1.2', { tested: '5.0' })], [true, false, true, true, true])
   const later = at('4.1.2')
-  assert.equal((await later.install({ data: pack(), device: 'pc', snapshot: false })).items[0].tested, false)
+  assert.equal((await later.install({ data: pack({ app: { tested: '4.0' } }), device: 'pc', snapshot: false })).items[0].tested, false)
   const begun = await later.start({ device: 'pc' })
   assert.deepEqual([begun.load.length, begun.outdated], [1, []])
 })

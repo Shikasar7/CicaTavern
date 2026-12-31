@@ -1,3 +1,4 @@
+// @ts-check
 // 改动和回收站 (server/changes.mjs): the lists, taking one back, everything of one source, and the bin.
 // What took part in it is the caller's (http.mjs): the open chat's prefix, whether a reply is being written.
 import { msg } from '../i18n.mjs'

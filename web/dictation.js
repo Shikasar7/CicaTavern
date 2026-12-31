@@ -1,3 +1,4 @@
+// @ts-check
 // 语音输入: the microphone button beside the input box. app.js loads this file
 // on the first press, so a server started before it existed still serves the
 // page. What is said goes into the box at the cursor and is never sent by
@@ -12,6 +13,8 @@
 // Where the page may not use the microphone (a phone on the LAN over plain
 // http), the phone's own recorder is asked for a recording instead.
 import { locale, t } from '/i18n.js'
+
+/** @import { MediaSettings } from '../types/settings.d.ts' */
 
 export const MAX_SECONDS = 180
 // The loudest 50 ms below this: nothing was heard. Whisper writes a made-up line for silence.
@@ -154,6 +157,8 @@ const base64 = blob => new Promise((resolve, reject) => {
 /**
  * A recording → { text, by } from the server. `media`: the settings form's
  * values (试一试), else the saved ones; `names`: how the chat spells its people.
+ * @param {Blob} blob
+ * @param {{ names?: string[], media?: Partial<MediaSettings> | null, signal?: AbortSignal }} [options]
  */
 export async function transcribe(blob, { names = [], media, signal } = {}) {
   const res = await fetch('/api/media/transcribe', {
@@ -171,6 +176,7 @@ export async function transcribe(blob, { names = [], media, signal } = {}) {
  * One take from the microphone: start() asks for it and records; stop() →
  * the recording (a Blob), cancel() drops it. onTick(seconds, level) about ten
  * times a second; at MAX_SECONDS it stops by itself (onLimit).
+ * @param {{ onTick?: (seconds: number, level: number) => void, onLimit?: () => void }} [on]
  */
 export function microphoneTake({ onTick = () => {}, onLimit = () => {} } = {}) {
   let stream = null
@@ -224,6 +230,7 @@ export function microphoneTake({ onTick = () => {}, onLimit = () => {} } = {}) {
 /**
  * The browser's own recognition: what it hears as it hears it (onText), the
  * whole of it when it ends → finished(text); a failure → finished('', message).
+ * @param {{ language?: string, onText?: (text: string) => void, finished: (text: string, failure: string) => void }} take
  */
 export function browserTake({ language = '', onText = () => {}, finished }) {
   const recognition = new Recognition()

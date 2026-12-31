@@ -329,19 +329,34 @@ test('only an authorized memory plugin controls output and thinking for explicit
   assert.equal(asked.at(-1).max_tokens, 1)
   assert.deepEqual(asked.at(-1).thinking, { type:'enabled' })
   await run({ memoryThinking:'inherit' })
-  assert.equal(asked.at(-1).max_tokens, 8192)
+  assert.equal(asked.at(-1).max_tokens, 32000)
   assert.deepEqual(asked.at(-1).thinking, { type:'enabled' })
   for (const raw of [true,false]) {
     await run({ maxTokens: 90000 },'普通',null,raw)
-    assert.equal(asked.at(-1).max_tokens,8192)
+    assert.equal(asked.at(-1).max_tokens,32000)
     assert.deepEqual(asked.at(-1).thinking, { type:'enabled' })
+    // The player's own limit on the provider holds for it, more or less.
+    for (const maxTokens of [50000, 3000]) {
+      await store.saveProviders([{ ...configured, maxTokens }])
+      await run({},'普通',null,raw)
+      assert.equal(asked.at(-1).max_tokens,maxTokens)
+    }
+    await store.saveProviders([configured])
   }
+  // No limit of its own: the player's larger one is used here too.
+  await store.saveProviders([{ ...configured, maxTokens: 50000 }])
+  await run({ memoryThinking:'off' })
+  assert.equal(asked.at(-1).max_tokens, 50000)
+  await store.saveProviders([configured])
   for (const [content, pattern] of [['空', /空回复/],['思考',/思考耗尽/],['截断',/截断/],['拒绝',/调用失败/]]) {
     const before = asked.length
     const result = await run(big, content)
     assert.equal(result.status,502)
     assert.match(result.message,pattern)
     assert.equal(asked.length, before+1)
+    // With the default limit too: only a refusal of that limit is asked again.
+    assert.equal((await run({ memoryThinking:'off' }, content)).status, 502)
+    assert.equal(asked.length, before+2)
   }
   await store.saveProviders([{ ...configured, maxTokens: 1200, extraBody: { ...configured.extraBody, max_tokens:1600 } }])
   await run(big)
@@ -375,7 +390,7 @@ test('memory thinking: local protocol detection only, no invented fields for an 
   assert.equal(decide({ ...unknown,api:'google-generative' }).provider.thinking,'off')
 })
 
-test('explicit memory model: selected by player, never inherited by a story, raw call or another plugin, never retried', async t => {
+test('explicit memory model: selected by player, never inherited by a story, raw call or another plugin, no other model tried', async t => {
   const { install, turn, chat, store, stream, call, asked } = await app(t, () => plain('剧情回复。'))
   const recorder = await provider(t, request => request.model === 'notes'
     ? plain('只写记忆。')
@@ -429,6 +444,11 @@ test('explicit memory model: selected by player, never inherited by a story, raw
   const blocked = await run({ memoryModelRef: missing.memoryModelRef })
   assert.equal(blocked.status, 502)
   assert.doesNotMatch(blocked.message, /service-private-detail|内部供应商名称/)
+  // The limit refused: the same model once more with a smaller one, whoever set it. A small one is sent once.
+  assert.deepEqual(recorder.asked.slice(1).map(row => [row.model, row.max_tokens]), [['offline', 32000], ['offline', 8192]])
+  assert.equal((await run({ memoryModelRef: missing.memoryModelRef, memoryMaxTokens: 65536 })).status, 502)
+  assert.deepEqual(recorder.asked.slice(3).map(row => row.max_tokens), [65536, 32000, 8192])
+  assert.equal((await run({ memoryModelRef: missing.memoryModelRef, memoryMaxTokens: 4000 })).status, 502)
   await select(second.id + '/missing')
   assert.equal((await lineage()).memoryModelLabel, '')
   assert.equal((await run()).status, 400)
@@ -436,7 +456,7 @@ test('explicit memory model: selected by player, never inherited by a story, raw
   await store.saveProviders(first)
   assert.equal((await lineage()).memoryModelLabel, '')
   assert.equal((await run()).status, 400)
-  assert.deepEqual(recorder.asked.map(row => row.model), ['notes', 'offline'])
+  assert.deepEqual(recorder.asked.map(row => row.model), ['notes', ...Array(6).fill('offline')])
   assert.deepEqual(asked.map(row => row.model), ['m1', 'm1'])
 })
 

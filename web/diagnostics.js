@@ -1,9 +1,12 @@
+// @ts-check
 // 错误日志 (设置 → 更多 → 错误日志, or 错误日志 on an error's toast): the report
 // server/diagnostics.mjs writes, shown whole before it goes anywhere, to copy or
 // save and send to the developer by hand. The open chat's last turn only when
 // ticked. web/app.js loads this file when the window is first opened, so a
 // server started before the file existed still serves the page.
 import { t } from '/i18n.js'
+import { waysOfFrames } from '/render.js'
+import { frameWorld } from '/frame-world.js'
 
 let dialog = null
 
@@ -14,6 +17,9 @@ function pageInfo() {
     userAgent: navigator.userAgent,
     screen: `${screen.width}×${screen.height} @${Math.round(devicePixelRatio * 100) / 100}x · ${innerWidth}×${innerHeight}`,
     standalone: standalone || Boolean(window.AgentTavernAndroid),
+    // How the cards' frames on the page are loaded, and why (frame-world.js): { world, need, broke } each; and whether
+    // the way for those that need it is on here ('' yes, 'untried', else why not).
+    frames: { why: frameWorld.why, ways: waysOfFrames().slice(0, 200) },
   }
 }
 
@@ -47,7 +53,7 @@ export function reloadLines(events, words = RELOADS()) {
 /**
  * @param deps - { api, el, toast, saveFile(name, text, message), getChat() → the open chat or null,
  *   device }: `device` is what a phone's app keeps (device-reading.js): the drafts, and on an iPhone when the page
- *   had to be loaded again and why.
+ *   had to be loaded again and why. In a browser, the drafts.
  */
 export function openDiagnostics({ api, el, toast, saveFile, getChat, device = null }) {
   dialog = dialog ?? (document.body.appendChild(el('dialog', { class: 'dialog diagnostics', 'aria-label': t`错误日志` })))
@@ -87,14 +93,20 @@ export function openDiagnostics({ api, el, toast, saveFile, getChat, device = nu
   }
   withTurn.addEventListener('change', load)
   const drafts = el('p', { class: 'hint', hidden: true }, [
-    t`没发出的草稿存在这台手机上，7 天后自己删掉。`, ' ',
+    device?.keepsPlace ? t`没发出的草稿存在这台手机上，7 天后自己删掉。` : t`没发出的草稿存在这个浏览器里，7 天后自己删掉。`, ' ',
     el('button', { type: 'button', class: 'btn ghost small', text: t`现在清除`, onclick: async () => {
-      if (!confirm(t`清除这台手机上所有没发出的草稿？清除后找不回来。`)) return
+      if (!confirm(device.keepsPlace ? t`清除这台手机上所有没发出的草稿？清除后找不回来。` : t`清除这个浏览器里所有没发出的草稿？清除后找不回来。`)) return
       await device.forgetDrafts()
       drafts.hidden = true
       toast(t`草稿已清除`)
     } }),
   ])
+
+  // A way back for a card that goes wrong as its frames are loaded since 4.1 (plans/92): here, not among the settings.
+  const apart = el('input', { type: 'checkbox', checked: frameWorld.apart, onchange: () => {
+    frameWorld.setApart(apart.checked)
+    toast(t`重新打开应用后生效，在浏览器里刷新页面就行`)
+  } })
 
   // The file's name says when, in local time as the report does: 2026-10-25 2103.
   const now = new Date()
@@ -106,6 +118,7 @@ export function openDiagnostics({ api, el, toast, saveFile, getChat, device = nu
     el('label', { class: 'check-row' }, [withTurn, el('span', { text: chat ? t`附带当前对话的最后一轮（你的输入和模型的原始输出）：回复的格式、视觉小说里认错人这类问题用得上` : t`附带当前对话的最后一轮（先打开一个对话）` })]),
     area,
     drafts,
+    el('label', { class: 'check-row' }, [apart, el('span', { text: t`卡片界面都用旧的方式载入：4.0.1 以前能用的卡，现在界面打不开或者点了没反应时试试` })]),
     el('div', { class: 'row end diag-actions' }, [
       button(t`清空记录`, async () => {
         if (!confirm(t`清空这台设备上记录的错误和操作？清空后，之前的记录就导不出来了。`)) return

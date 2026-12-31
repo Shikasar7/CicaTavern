@@ -1,3 +1,4 @@
+// @ts-check
 // Same transport rules in the phone/desktop server and the bundled ST extension.
 // The manifest owns the primary origin. Mirrors only receive public hash paths.
 const MB = 1024 ** 2
@@ -99,6 +100,7 @@ function routes(mirrors) {
 
 // Adaptive window for small requests. Keep big buffers bounded independently,
 // so one large video cannot serialize every icon in a pack.
+/** @param {any[]} files @param {any} options @param {{ progress?: (received: number) => void, [way: string]: any }} ways */
 export async function transferFiles(files, options, { signal, fetchFile, verify, store, partial, progress = () => {}, retry = true }) {
   const choose = routes(options?.mirrors ?? [])
   const tasks = transferPlan(files, options)

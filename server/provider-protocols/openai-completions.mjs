@@ -1,3 +1,4 @@
+// @ts-check
 import { dataUrl, ENOUGH, errorMessage, parseJson, pictureParts, readText, searchLog, sse, streamEnd } from './common.mjs'
 import { openaiUsage, thoughtTokens } from './openai-usage.mjs'
 
@@ -21,7 +22,7 @@ const openaiMessages = (messages, pair, tools, thoughtBack) => messages.flatMap(
 /** A request's tool choice ('auto' | 'none' | 'required' | { name }) as Chat Completions' tool_choice. */
 const toolChoiceOf = choice => (typeof choice === 'string' ? choice : choice?.name ? { type: 'function', function: { name: choice.name } } : undefined)
 
-export function completionsBody(provider, modelId, { system, messages, tools, toolChoice, maxTokens, stream, common, pair, thoughtBack, vertexSafety, routerSafety }) {
+export function completionsBody(provider, modelId, { system, messages, tools, toolChoice, maxTokens, completionTokens = false, stream, common, pair, thoughtBack, vertexSafety, routerSafety }) {
   return {
     // Vertex AI's OpenAI-compatible address wants google/<model>: a provider switched back from the native type keeps bare IDs.
     model: vertexSafety && !modelId.includes('/') ? `google/${modelId}` : modelId,
@@ -31,7 +32,7 @@ export function completionsBody(provider, modelId, { system, messages, tools, to
     stream,
     // Only beside a stream: some services refuse stream_options in a request that asks for none.
     ...(stream ? { stream_options: { include_usage: true } } : {}),
-    ...(maxTokens ? { max_tokens: maxTokens } : {}),
+    ...(maxTokens ? { [completionTokens ? 'max_completion_tokens' : 'max_tokens']: maxTokens } : {}),
     ...common,
     ...(routerSafety ? { safety_settings: routerSafety } : {}),
     ...(provider.extraBody ?? {}),

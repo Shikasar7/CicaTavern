@@ -1,3 +1,4 @@
+// @ts-check
 // Only the card chooses the manifest location. Remote files must share its origin.
 import { httpError } from './store.mjs'
 import { msg } from './i18n.mjs'

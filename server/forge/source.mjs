@@ -1,3 +1,4 @@
+// @ts-check
 // 从小说开始 (plans/18): the book a card is made from ({ name, digest, entries: [{ type, name, aliases, content,
 // parts }] }, kept beside the draft), while the card is written and when it is saved.
 //

@@ -28,7 +28,8 @@ const SECONDS = 41
 
 // playwright-core installed somewhere: PW_CORE names its index.mjs, otherwise the package as Node finds it.
 const PW = process.env.PW_CORE
-const CHROME = process.env.PW_CHROME ?? path.join(os.homedir(), 'AppData/Local/ms-playwright/chromium-1217/chrome-win64/chrome.exe')
+const { windowsTestShell } = await import('./browser-page.mjs')
+const CHROME = windowsTestShell() || (process.env.PW_CHROME ?? path.join(os.homedir(), 'AppData/Local/ms-playwright/chromium-1217/chrome-win64/chrome.exe'))
 const { chromium } = await import(PW ? pathToFileURL(PW).href : 'playwright-core')
 const browser = await chromium.launch({ executablePath: CHROME })
 const page = await browser.newPage()

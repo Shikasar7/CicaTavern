@@ -1,3 +1,4 @@
+// @ts-check
 // 玩法积木: abilities a card can have, picked in 创作角色卡's 高级选项. The code writes the works (the rule
 // entries, the regex, the formats); the model only fills in what is the card's own (what to check, who may turn
 // up, the ladder). Nothing here reaches the model unless the brick is picked.
@@ -70,9 +71,9 @@ const JUDGE_LUCK = {
 }
 const JUDGE_PLAN = (root, dice = '') => `方案里多写一个 judge 字段：{"measure": "比的是什么，两三个字", "when": "什么时候要判定，一句话", "ranks": ["等级名，从低到高"], "rank_path": "tracking 里记 <user> 等级的变量 path", "gaps": [{"gap": 0, "result": "差这么多时是什么结果"}], "known": [{"name": "要紧的人或事", "rank": "它的等级"}], "dice": true}。ranks 3 到 12 个。gaps 从 0 写起，3 到 5 条，最后一条是这么多及以上。known 的等级要在 ranks 里。${JUDGE_LUCK[dice]}tracking.enabled 为 true，<user> 的等级是一个 string 变量，path 用「${root}.比的东西」，show 用 badge，check 写怎么升降。`
 
-/** What the planner is told of the bricks picked. */
+/** What the planner is told of the bricks picked. @param {string[]} [bricks] @param {{ root?: string, battle?: boolean, dice?: string }} [options] */
 export function brickPlanLines(bricks = [], { root, battle = false, dice = '' } = {}) {
-  return [
+  return /** @type {string[]} */ ([
     bricks.includes('books') && BOOKS_PLAN(root),
     bricks.includes('selfcheck') && SELFCHECK_PLAN(battle),
     bricks.includes('events') && EVENTS_PLAN,
@@ -82,7 +83,7 @@ export function brickPlanLines(bricks = [], { root, battle = false, dice = '' } 
     bricks.includes('relations') && RELATIONS_PLAN,
     bricks.includes('routes') && ROUTES_PLAN,
     bricks.includes('creation') && creationPlan(root),
-  ].filter(Boolean)
+  ].filter(Boolean))
 }
 
 // ─── What the plan keeps ──────────────────────────────────────────────────
@@ -205,7 +206,7 @@ export const WORLD_TOKEN = '[WORLD_MOVE]'
 /** The entries the bricks in a plan call for. They are built in code, as the state entries are. */
 export function brickEntries(plan, english) {
   const words = ENTRY_WORDS[english ? 'en' : 'zh']
-  return [
+  return /** @type {{ name: string, type: string, part: string, purpose: string, keywords?: string[] }[]} */ ([
     plan.selfcheck?.length ? { name: words.selfcheck, type: '状态', part: 'selfcheck', purpose: words.selfcheckPurpose } : null,
     plan.random_events?.groups.length ? { name: words.events, type: '状态', part: 'events', purpose: words.eventsPurpose } : null,
     judgeReady(plan.judge) ? { name: words.judge, type: '状态', part: 'judge', purpose: words.judgePurpose(plan.judge.measure) } : null,
@@ -214,7 +215,7 @@ export function brickEntries(plan, english) {
     relationsReady(plan.relations) ? { name: words.relations, type: '状态', part: 'relations', purpose: words.relationsPurpose } : null,
     routesReady(plan.routes) ? { name: words.routes, type: '状态', part: 'routes', purpose: words.routesPurpose } : null,
     creationReady(plan) ? creationEntry(plan, english) : null,
-  ].filter(Boolean)
+  ].filter(Boolean))
 }
 
 const judgeReady = judge => Boolean(judge) && judge.ranks.length >= 2 && judge.gaps.length >= 1

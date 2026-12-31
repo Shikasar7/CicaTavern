@@ -1,3 +1,4 @@
+// @ts-check
 // Only for the allowlisted application's JS and CSS. The caller authenticates
 // and reads the current bytes first; do not use this for boot HTML, user assets,
 // a dynamic frame, API JSON or an event stream.

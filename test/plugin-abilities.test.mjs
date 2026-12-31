@@ -325,12 +325,14 @@ test('on the page: 联网 turned off and on while its script window runs: the wi
   t.after(() => page.close())
   await page.clickWhen("[...document.querySelectorAll('#card-list li')].find(li => li.textContent.includes('茶馆'))")
   const window_ = name => `document.querySelector('iframe[data-script][data-card="plugin:${ids[name]}"]')`
-  await page.until(`${window_('甲')}?.srcdoc.includes('https://a.invalid ') && ${window_('乙')}?.srcdoc.includes('https://b.invalid ')`)
+  // A frame's page as it was made (render.js framePage).
+  await page.evaluate("import('/render.js').then(({ framePage }) => { window.pageOf = frame => frame && framePage(frame) })")
+  await page.until(`pageOf(${window_('甲')})?.includes('https://a.invalid ') && pageOf(${window_('乙')})?.includes('https://b.invalid ')`)
   await page.evaluate(`window.other = ${window_('乙')}; true`)
   await ok(`/api/plugins/${ids.甲}/abilities`, 'PUT', { code: 'net', on: false })
-  await page.until(`${window_('甲')} && !${window_('甲')}.srcdoc.includes('https://a.invalid ')`)
+  await page.until(`${window_('甲')} && !pageOf(${window_('甲')}).includes('https://a.invalid ')`)
   await ok(`/api/plugins/${ids.甲}/abilities`, 'PUT', { code: 'net', on: true })
-  await page.until(`${window_('甲')}?.srcdoc.includes('https://a.invalid ')`)
+  await page.until(`pageOf(${window_('甲')})?.includes('https://a.invalid ')`)
   assert.equal(await page.evaluate(`window.other === ${window_('乙')} && window.other.isConnected`), true)
 })
 

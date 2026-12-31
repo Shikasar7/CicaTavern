@@ -8,7 +8,7 @@
 //       <folder>/workshop-private.pem (stays with you; keep it out of any repository)
 //   node scripts/workshop-source.mjs build <input> <output> --key <private.pem> --id <official | adult | yours> [--serial N] [--days 14] [--ratings 18] [--hashed-names]
 //       --id: the source's id; a 文件包 or mod may weigh 500 MB in the official and adult ones, 100 MB in any other
-//       <input>: the items' files (*.png cards, *.cicapack cards with pictures, *.json packs, *.cicamod mods), an items.json describing them
+//       <input>: the items' files (*.png cards, *.cicapack cards with pictures, *.json packs, *.cicamod mods, *.cicaext extensions), an items.json describing them
 //       ({ "<file name>": { id, type, name, version, rating, summary, tags, … } }: plans/19 第五节),
 //       optionally authors.json (作者表: { "<handle>": { name, publicKey, privateKey? } }), revoked.json (下架表), thumbs/ (pictures named in items.json) and older/ (files of
 //       versions kept for rolling back, listed under an item's "older": [{ version, file }]).
@@ -27,6 +27,9 @@ import { cardFileOfPack, packCodeRaw } from '../server/workshop/publish.mjs'
 import { modAsCard, modOfZip, modSummary } from '../server/workshop/mods.mjs'
 import { authorSigned, defaultZone, FORMAT, FORMAT_VERSION, isOfficial, keyPrint, maxFileOf, newKeyPair, scriptSigns, sha256, signHeader, VALID_DAYS, zoneMatchesRating } from '../server/workshop/format.mjs'
 import { cleanThemeFile } from '../server/themes.mjs'
+import { readPackageSync, whole } from '../server/extension-format.mjs'
+import { EXTENSION_SINCE } from '../server/workshop/extension-checks.mjs'
+import { scanExtension } from '../server/workshop/extension-scan.mjs'
 import { themeSwatch } from '../web/shared/theme-pack.js'
 import { msg } from '../server/i18n.mjs'
 import { runAsCommand } from './run-as-command.mjs'
@@ -120,6 +123,22 @@ export function surveyPlugin(bytes) {
   }
 }
 
+/** What an extension's manifest says it is, uses and connects to (plans/90): never what the 投稿 says of it. */
+export function surveyExtension(bytes) {
+  const { manifest, files, print } = readPackageSync(bytes)
+  const scan = scanExtension({ manifest, files })
+  return {
+    contains: {},
+    tokens: { constant: 0, total: 0 },
+    features: {},
+    manifest,
+    // How much of its own code there is to read; whether a person has is the reviewer's to say (meta.scripts.read).
+    scripts: { count: Math.max(1, scan.files), server: 0, page: Math.max(1, scan.files), uses: [], hosts: [], remote: scan.remote.length > 0, sha256: sha256(Buffer.from(print)), why: {}, read: false },
+    extension: { extension: { id: manifest.id, tested: manifest.app.tested, source: manifest.source }, access: manifest.access ?? {}, hosts: manifest.hosts },
+    app: newestVersion([whole(manifest.app.min), EXTENSION_SINCE]),
+  }
+}
+
 /** What a mod (.cicamod) changes and what its code can do, read from its mod.json (第八节 3). */
 function surveyMod(bytes) {
   const mod = modOfZip(bytes)
@@ -159,11 +178,12 @@ export function buildSource({ items, revoked = [], privateKeyPem, serial = 1, id
     return `${file.slice(0, at)}-${sha256(bytes).slice(0, 12)}${file.slice(at)}`
   }
   const listed = []
+  const extensionIds = new Map()
   for (const { meta, bytes, thumb, older = [], previews = [] } of items) {
     const zone = meta.zone === undefined ? defaultZone(meta.rating) : meta.zone
     if (!zoneMatchesRating(zone, meta.rating)) throw new Error(msg`条目 ${meta.id} 的分区与分级不匹配`)
     const type = meta.type ?? (/\.png$/i.test(meta.fileName) ? 'card' : 'worldbook')
-    const fileName = meta.fileName ?? `${meta.id}-${meta.version}.${type === 'card' ? 'png' : type === 'mod' ? 'cicamod' : 'json'}`
+    const fileName = meta.fileName ?? `${meta.id}-${meta.version}.${type === 'card' ? 'png' : type === 'mod' ? 'cicamod' : type === 'extension' ? 'cicaext' : 'json'}`
     // No more than the app takes from a source like this one (500 MB for a 文件包 or mod from an official source).
     for (const one of [{ name: fileName, bytes }, ...older.map(old => ({ name: old.name, bytes: old.bytes }))]) {
       if (one.bytes.length > maxFileOf(one.name, isOfficial(id))) throw new Error(`${one.name} 太大了（${Math.round(one.bytes.length / 1048576)} MB），应用不会从这个源下载它`)
@@ -173,7 +193,15 @@ export function buildSource({ items, revoked = [], privateKeyPem, serial = 1, id
     const survey = type === 'card' ? surveyCard(cardFile?.data ?? bytes, cardFile?.name ?? meta.fileName, cardFile ? bytes : null)
       : type === 'mod' ? surveyMod(bytes)
       : type === 'plugin' ? surveyPlugin(bytes)
+      : type === 'extension' ? surveyExtension(bytes)
       : surveyPack(type, bytes)
+    if (type === 'extension') {
+      // One manifest id, one item: two would take each other's place on a player's device.
+      const { id: extensionId, release } = survey.manifest
+      if (extensionIds.has(extensionId)) throw new Error(`扩展编号「${extensionId}」同时属于 ${extensionIds.get(extensionId)} 和 ${meta.id}：一个编号只能属于一个条目`)
+      extensionIds.set(extensionId, meta.id)
+      if (release !== meta.version) throw new Error(`${meta.id} 的版本是 ${meta.version}，文件里 manifest.json 的 release 是 ${release}：两个要一样`)
+    }
     out.set(`files/${tag}/${fileName}`, bytes)
     const file = { tag, name: fileName, size: bytes.length, sha256: sha256(bytes) }
     const thumbPath = thumb ? named(`thumbs/${thumb.name}`, thumb.bytes) : ''
@@ -207,6 +235,7 @@ export function buildSource({ items, revoked = [], privateKeyPem, serial = 1, id
       contains: survey.contains,
       ...(survey.swatch ? { swatch: survey.swatch } : {}),
       ...(survey.theme ? { theme: survey.theme } : {}),
+      ...(survey.extension ?? {}),
       tokens: survey.tokens,
       // The newest of what the author listed and what the file needs: a lower one never covers a higher (plans/55).
       requires: {
@@ -313,7 +342,7 @@ async function main(args) {
     const privateKeyPem = await readFile(path.resolve(option('key')), 'utf8')
     const metaAll = JSON.parse(await readFile(path.join(input, 'items.json'), 'utf8'))
     const items = []
-    for (const fileName of (await readdir(input)).filter(name => /\.(png|json|cicapack|cicamod)$/i.test(name) && !['items.json', 'revoked.json', 'authors.json', 'state.json'].includes(name))) {
+    for (const fileName of (await readdir(input)).filter(name => /\.(png|json|cicapack|cicamod|cicaext)$/i.test(name) && !['items.json', 'revoked.json', 'authors.json', 'state.json'].includes(name))) {
       const meta = metaAll[fileName]
       if (!meta) {
         console.warn(`跳过 ${fileName}：items.json 里没有它`)

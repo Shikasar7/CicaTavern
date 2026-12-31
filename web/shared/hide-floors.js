@@ -1,3 +1,4 @@
+// @ts-check
 // 隐藏楼层: which rounds a range of floors touches, as /hide, /unhide, /hideold and the 隐藏楼层 panel (web/hide-floors.js)
 // take them. A floor is a message's place in the chat as the page shows it (0 the opening, the player's line and the
 // reply each one), SillyTavern's numbering. What is hidden is a round: the reply and the player's line before it

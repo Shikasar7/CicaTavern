@@ -88,7 +88,7 @@ test('the source can be read, only the app\'s own, and only server and web', asy
   assert.match(await look({ list: '' }), /^server\/（\d+ 个文件）\nweb\/（\d+ 个文件）$/)
   assert.match(await look({ search: 'DIRECT_CARD = ', in: 'web' }), /web\/shared\/basic\.js:\d+: export const DIRECT_CARD = 'direct'/)
   const read = await look({ read: 'server/help.mjs', from: 1, to: 2 })
-  assert.match(read, /^server\/help\.mjs 第 1–2 行（共 \d+ 行）\n1: \/\/ 应用帮助/)
+  assert.match(read, /^server\/help\.mjs 第 1–2 行（共 \d+ 行）\n1: \/\/ @ts-check\r?\n2: \/\/ 应用帮助/)
   assert.equal((await look({ read: 'server/help.mjs', from: 1, to: 999 })).split('\n').length, 201, 'at most 200 lines')
   for (const where of ['package.json', '../package.json', 'server/../package.json', 'C:/Windows/win.ini', '/etc/passwd', 'web/fonts/zcool.woff2', 'web/icon.png']) {
     assert.match(await look({ read: where }), /^出错：没有「/, where)

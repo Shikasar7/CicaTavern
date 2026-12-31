@@ -228,8 +228,8 @@ test('each refusal of plugin storage says which it is in `code`; a damaged batch
   assert.deepEqual(await ask({ chat: 'nochat', op: 'read' }), [404, 'chat-gone'])
   assert.deepEqual(await ask({ chat, op: 'read' }, '/api/plugins/nosuch/storage'), [404, 'unavailable'])
   assert.deepEqual(await ask({ op: 'forgetChat' }, root + '/storage-manage'), [400, 'invalid'])
-  for (let i = 0; i < 7; i++) assert.deepEqual(await write([[`big${i}`, 'x'.repeat(63_000)]]), [200, undefined])
-  assert.deepEqual(await write([['big7', 'x'.repeat(63_000)]]), [409, 'quota'])
+  for (let i = 0; i < 79; i++) assert.deepEqual(await write([[`big${i}`, 'x'.repeat(63_000)]]), [200, undefined])
+  assert.deepEqual(await write([['big79', 'x'.repeat(63_000)]]), [409, 'quota'])
   // The words in the page's language, the code the same.
   const english = await fetch(base + root + '/storage', { method: 'POST', headers: { 'content-type': 'application/json', 'x-agent-tavern': '1', 'accept-language': 'en-US,en' }, body: JSON.stringify({ chat: 'nochat', op: 'read' }) })
   assert.deepEqual(await english.json(), { error: 'Chat not found', code: 'chat-gone' })

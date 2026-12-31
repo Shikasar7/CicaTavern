@@ -1,3 +1,4 @@
+// @ts-check
 // The app's theme as the code in a frame gets it (plans/75 第 4.1 节): CicaTavern.ui.theme() and the --cica-* variables, in
 // the page's frames (web/render.js, web/compat.js) and a plugin's overlay (web/plugin-overlays.js) alike. Colours as
 // numbers, the two fonts, the corners, and whether it is dark; never the CSS they come from, a picture or a setting.

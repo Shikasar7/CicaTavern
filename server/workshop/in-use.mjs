@@ -1,3 +1,4 @@
+// @ts-check
 // 批量卸载 (工坊 → 已安装, plans/86): what uses each thing about to go, so the window can say it and leave those without a
 // tick. The files say it: a chat keeps which preset, 文风 and lorebooks it began with, a card its lorebooks, a 正则集 its
 // cards, the settings the defaults. Read once for all of them.
@@ -8,18 +9,18 @@ import { pluginRunnable } from '../../web/shared/plugin-state.js'
 const NOTHING = Object.freeze({ chats: 0, cards: [], global: false, default: false })
 
 /**
- * @param store - as store.mjs makes it.
- * @param plugins - as plugins.mjs makes it, or null.
+ * @param {{ store: import('../store.mjs').Store, plugins?: { list: () => Promise<any[]> } | null }} options - `store` as store.mjs makes it,
+ *   `plugins` as plugins.mjs makes it, or null.
  * @returns (things: [{ type, localId }]) → [{ chats: how many chats of the player's are on it, cards: the names of the
  *   cards it is on, global: it is at work in every chat (a 全局 lorebook, a plugin that is on, the 主题 worn), default:
  *   new chats take it }], in the same order. A kind that is only copied from when it is used (界面配色, 状态栏外观, 题材包)
- *   is used by nothing.
+ *   is used by nothing, nor is an extension: it runs by device, which only its own window says.
  */
 export function createInUse({ store, plugins = null }) {
   return async function inUse(things) {
     const types = new Set(things.map(one => one.type))
     const any = (...wanted) => wanted.some(type => types.has(type))
-    const [heads, cards, settings, sets, styles, running] = await Promise.all([
+    const [heads, rows, settings, sets, styles, running] = await Promise.all([
       any('card', 'preset', 'worldbook', 'regex', 'style') ? store.chatHeads(null, chatSummary) : [],
       any('card', 'preset', 'worldbook', 'regex', 'style') ? store.listCardSummaries(cardSummary) : [],
       store.getSettings(),
@@ -27,6 +28,8 @@ export function createInUse({ store, plugins = null }) {
       any('style') ? store.getList('style') : { cards: {}, defaultId: '' },
       any('plugin') && plugins ? plugins.list() : [],
     ])
+    // One card that cannot be read (its row says why, with no summary) is left out, and the rest are answered for.
+    const cards = /** @type {{ id: string, summary: import('../../types/card.d.ts').CardSummary }[]} */ (rows.filter(row => row.summary))
     // 试聊 chats are not the player's stories.
     const chats = heads.filter(head => !head.trial).map(head => head.summary)
     const names = new Map(cards.map(({ id, summary }) => [id, summary.name]))

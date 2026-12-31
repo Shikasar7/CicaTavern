@@ -1,3 +1,4 @@
+// @ts-check
 // 角色卡自检: taking a finding in. Its changes go through the code 对话修改 uses (edit.mjs, book-edit.mjs,
 // regex-edit.mjs); what is added here is a person's own edit of a change before it goes in, a change gone out of date,
 // and taking any of them back: each one remembers the pieces of the card it touched, so they can be undone one by one.

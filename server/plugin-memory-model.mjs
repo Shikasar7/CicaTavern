@@ -1,3 +1,4 @@
+// @ts-check
 // A memory plugin may opt into the user's *one* tidy selection. This is separate from the built-in
 // tidy's historical fallback chain. Resolve once against a single snapshot, never the plugin's inputs.
 import { createHash } from 'node:crypto'
@@ -16,7 +17,7 @@ export function memorySelection(chat, settings, providers) {
   const at = ref.indexOf('/')
   const provider = providers.find(item => item.id === ref.slice(0, at))
   const model = provider?.models?.find(item => item.id === ref.slice(at + 1))
-  if (!model) return null
+  if (!model || provider.storyOnly) return null
   // Display only the model label; never include the provider name, address, options or private headers.
   const name = String(model.label || model.id).trim()
   const label = !name || /[:@?#\\]|[\r\n]/.test(name) ? msg`已指定的模型` : name.slice(0, 80)
@@ -31,8 +32,9 @@ export const isMemoryRequest = config => config.memoryModel === true || config.m
 
 export async function checkedTidy(store, chat, { plugin, raw, config }) {
   const prompts = config.ordered_prompts
-  const { memoryMaxTokens = 8192, memoryThinking = 'off' } = config
-  if (!Number.isInteger(memoryMaxTokens) || memoryMaxTokens < 1 || memoryMaxTokens > 65536) {
+  // No limit given: the same as any plugin's call (engine.mjs, pluginCap).
+  const { memoryMaxTokens, memoryThinking = 'off' } = config
+  if (memoryMaxTokens !== undefined && (!Number.isInteger(memoryMaxTokens) || memoryMaxTokens < 1 || memoryMaxTokens > 65536)) {
     throw httpError(400, msg`记忆整理输出上限必须是 1 至 65536 的整数`)
   }
   if (!['on', 'off', 'inherit'].includes(memoryThinking)) throw httpError(400, msg`请选择记忆整理的思考方式`)
@@ -54,6 +56,7 @@ export async function checkedTidy(store, chat, { plugin, raw, config }) {
     const provider = at > 0 && providers.find(p => p.id === ref.slice(0, at))
     const modelId = provider && ref.slice(at + 1)
     if (!provider?.models?.some(m => m.id === modelId)) throw httpError(400, msg`当前对话模型不可用，请重新选择对话模型`)
+    if (provider.storyOnly) throw httpError(400, msg`当前对话的模型只写对话正文，请在记忆簿底部选择“整理用”的模型`)
     return { target: { api: true, provider, modelId, model: ref }, memoryMaxTokens, memoryThinking, chatThinking: chat.thinking }
   }
   const selection = memorySelection(chat, settings, providers)

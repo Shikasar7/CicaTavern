@@ -1,3 +1,4 @@
+// @ts-check
 // 擒技 in the rules window (plans/29): a foe's in the 敌人图鉴, the kind of one a skill of the player's is, and the
 // words both share with the fight. Kept apart from game-rules.js, which only places what is made here.
 import { t } from '/i18n.js'
@@ -90,7 +91,7 @@ export function holdsEditor({ el, name, foe, plain = false, guarded = false, put
   }
   box.replaceChildren(
     ...holds.map(card),
-    holds.length < 2 ? el('button', { type: 'button', class: 'btn small', text: t`加一个擒技`, onclick: () => keep([...holds, { name: '', kind: 'charm' }]) }) : null,
+    ...(holds.length < 2 ? [el('button', { type: 'button', class: 'btn small', text: t`加一个擒技`, onclick: () => keep([...holds, { name: '', kind: 'charm' }]) })] : []),
   )
   return box
 }

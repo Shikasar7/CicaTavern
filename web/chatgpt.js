@@ -1,3 +1,4 @@
+// @ts-check
 // ChatGPT 会员 (server/chatgpt): its entry in the provider window, where the player signs in with their own ChatGPT
 // account and says what may use the plan, the notice after the first sign-in, and the line by the composer.
 import { t } from '/i18n.js'
@@ -26,9 +27,15 @@ const SWITCHES = {
 const usageLink = (el, text = t`管理用量 ↗`) => el('a', { href: USAGE, target: '_blank', rel: 'noopener noreferrer', text })
 
 /** The line by the composer while the chat's model runs on the plan. */
-export function showPlanNote(box, el, on) {
-  box.hidden = !on
-  if (on && !box.firstChild) box.append(el('span', { class: 'chatgpt-mark', html: MARK }), el('span', { class: 'plan-note-text', text: t`正在用 ChatGPT 会员额度` }), '·', usageLink(el, t`管理用量`))
+export function showPlanNote(box, el, model) {
+  const kind = model?.plan === true ? 'plan' : model?.note ? model.id : ''
+  box.hidden = !kind
+  if (!kind || box.dataset.kind === kind) return
+  box.dataset.kind = kind
+  box.title = kind === 'plan' ? '' : model.noteMore ?? ''
+  // One of this install's own says what it is itself.
+  if (kind !== 'plan') return box.replaceChildren(el('span', { class: 'plan-note-text', text: model.note }))
+  box.replaceChildren(el('span', { class: 'chatgpt-mark', html: MARK }), el('span', { class: 'plan-note-text', text: t`正在用 ChatGPT 会员额度` }), '·', usageLink(el, t`管理用量`))
 }
 
 /**

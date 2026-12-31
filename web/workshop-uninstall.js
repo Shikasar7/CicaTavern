@@ -1,3 +1,4 @@
+// @ts-check
 // 批量卸载 (工坊 → 已安装 → 多选, plans/86): the picked ones in one window, each with what uses it. What a chat, a card or
 // the app is on starts without a tick; the player may tick it all the same. One request takes them out, and what could
 // not go is said with why.
@@ -36,6 +37,7 @@ function besides({ type, adopted, missing, modified, mods }) {
     modified && !BINNED.includes(type) ? t`在本机改过，改动一起没了` : '',
     mods.length ? t`装在它上面的 mod 一起去掉：${mods.join(t`、`)}` : '',
     type === 'plugin' ? t`它存的数据一起删掉` : '',
+    type === 'extension' ? t`下次启动应用之前，还能在 设置 → 更多 → 扩展 里撤销` : '',
   ].filter(Boolean)
 }
 

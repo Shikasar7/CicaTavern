@@ -1,3 +1,4 @@
+// @ts-check
 import { ENOUGH, errorMessage, parseJson, pictureParts, readText, searchLog, sse, streamEnd } from './common.mjs'
 
 // Gemini's thinking_level for each 努力程度 (Gemini 3; it has nothing above high).

@@ -1,5 +1,5 @@
 // Entry for the Android app's embedded Node (nodejs-mobile, see android/).
-//   node bin/android.mjs --data <dir> --port <port> --token <hex> --log <file> --error-file <file>
+//   node bin/android.mjs --data <dir> --port <port> --token <hex> --log <file> --error-file <file> --networks <file>
 // Provider models only, loopback only; every request needs the token, which
 // the app hands to its WebView as a cookie.
 //
@@ -67,6 +67,7 @@ try {
 if (createApp) {
   try {
     const { runtimeContent } = await import('../server/update/content/runtime.mjs')
+    const { networksFrom } = await import('../server/sync/channel.mjs')
     const edition = option('edition') === 'ios' ? 'ios' : 'android'
     const app = createApp({
       contentUpdates: await runtimeContent({
@@ -76,6 +77,8 @@ if (createApp) {
       // No proxy unless 设置 → 网络代理 names one: phones usually route through a VPN-style proxy app.
       edition,
       accessToken: option('token'),
+      // Node may not list them here: the app does (LocalNetworks.java).
+      sync: option('networks') ? { networks: () => networksFrom(option('networks')) } : {},
     })
     // Errors caught above (the app carries on) also go to 设置 → 更多 → 错误日志.
     app.diagnostics.watchProcess()

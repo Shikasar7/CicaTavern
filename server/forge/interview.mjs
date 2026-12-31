@@ -1,3 +1,4 @@
+// @ts-check
 // 角色采访 (检查这张卡 → 角色采访): a model puts the card's character into a few kinds of moment and writes each as
 // a short example exchange, for the card's 对话示例. A card that says who someone is still leaves a model guessing how
 // they talk; a few lines of them talking settle it. What comes of it is a suggestion in 检查这张卡's list (the
@@ -59,7 +60,7 @@ const interviewSystem = english => `你替一张已经写好的角色卡写「�
 </example>
 </examples>`
 
-/** The request for a card's examples. `scenes`: which moments; `wish`: what the user wants of them. */
+/** The request for a card's examples. `scenes`: which moments; `wish`: what the user wants of them. @param {import('../../types/card.d.ts').Card} card @param {{ scenes?: unknown, wish?: string, state?: Record<string, any> }} [options] */
 export function interviewRequest(card, { scenes, wish = '', state = {} } = {}) {
   const asked = cleanScenes(scenes)
   const kept = String(card.mesExample ?? '').trim()

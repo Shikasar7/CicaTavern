@@ -222,6 +222,89 @@ test('only manual sort allows moves; desktop export, keyboard and the touch shee
   assert.deepEqual(await app.store.getCardOrder(), saved)
 })
 
+test('the groups are dragged into an order whatever the cards go by: with a mouse and with a finger, kept, their cards still by name', { skip: !browserPath() }, async t => {
+  const { cards, page, choose, order } = await setup(t)
+  for (const [name, group] of [['A10', '甲'], ['A2', '甲'], ['B', '乙']]) {
+    await page.evaluate(`fetch('/api/cards/${cards[name].id}/organize', { method: 'PUT', headers: { 'content-type': 'application/json', 'x-agent-tavern': '1' }, body: JSON.stringify({ group: '${group}' }) }).then(res => { if (!res.ok) throw new Error(res.status) })`)
+  }
+  await page.evaluate('location.reload()')
+  const groups = () => page.evaluate("[...document.querySelectorAll('#card-list li.group-head[data-group]')].map(n => n.dataset.group)")
+  await page.until("document.querySelectorAll('#card-list li.group-head[data-group]').length === 2")
+  await choose('按名字')
+  const [first, second] = await groups()
+  const names = first === '甲' ? ['A2', 'A10'] : ['B']
+  assert.deepEqual((await order()).slice(1, 1 + names.length), names)
+
+  // A mouse: the second group let go above the first.
+  await page.evaluate(`(() => {
+    const [to, from] = document.querySelectorAll('#card-list li.group-head[data-group]')
+    const dataTransfer = new DataTransfer(), at = (node, type, y) => node.dispatchEvent(new DragEvent(type, { dataTransfer, bubbles: true, cancelable: true, clientY: y }))
+    const box = from.getBoundingClientRect(), top = to.getBoundingClientRect().top - 4
+    at(from, 'dragstart', box.top + 5)
+    at(to, 'dragover', top)
+    at(to, 'drop', top)
+    at(from, 'dragend', top)
+  })()`)
+  await page.until(`document.querySelector('#card-list li.group-head[data-group]').dataset.group === ${JSON.stringify(second)} && !document.querySelector('#card-list.sorting')`, 5000)
+  await page.until(`fetch('/api/cards/group-order').then(res => res.json()).then(({ names }) => names.join() === ${JSON.stringify([second, first].join())})`, 5000)
+
+  // A finger: held, then moved back; the cards stay by name, and a card held does not come along.
+  await page.cdp('Emulation.setTouchEmulationEnabled', { enabled: true })
+  const slide = async (selector, dy) => {
+    const at = await page.evaluate(`(() => { const box = ${selector}.getBoundingClientRect(); return { x: box.left + 40, y: box.top + box.height / 2 } })()`)
+    await page.cdp('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [at] })
+    await new Promise(resolve => setTimeout(resolve, 600))
+    const sorting = await page.evaluate("Boolean(document.querySelector('#card-list.sorting'))")
+    for (const part of [.3, .6, 1]) await page.cdp('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: at.x, y: at.y + dy * part }] })
+    await page.cdp('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+    return sorting
+  }
+  assert.equal(await slide("document.querySelectorAll('#card-list li.group-head[data-group]')[0]", 260), true)
+  await page.until(`document.querySelector('#card-list li.group-head[data-group]').dataset.group === ${JSON.stringify(first)} && !document.querySelector('#card-list.sorting')`, 5000)
+  assert.equal(await slide("document.querySelector('#card-list li.nested[data-id]')", 60), false)
+  assert.deepEqual((await order()).slice(1, 1 + names.length), names)
+})
+
+test('with only the favourites shown, or a search, the groups are dragged still: those not shown keep their places', { skip: !browserPath() }, async t => {
+  const { cards, page } = await setup(t)
+  const send = (method, url, body) => page.evaluate(`fetch(${JSON.stringify(url)}, { method: '${method}', headers: { 'content-type': 'application/json', 'x-agent-tavern': '1' }, body: ${JSON.stringify(JSON.stringify(body))} }).then(res => { if (!res.ok) throw new Error(res.status) })`)
+  // 甲 [乙] 丙 丁: 乙 has no favourite.
+  for (const [name, group, favorite] of [['A10', '甲', true], ['A2', '乙', false], ['B', '丙', true], ['Empty', '丁', true]]) await send('PUT', `/api/cards/${cards[name].id}/organize`, { group, favorite })
+  await send('PUT', '/api/cards/group-order', { names: ['甲', '乙', '丙', '丁'] })
+  await page.evaluate("localStorage.setItem('cicatavern.favoritesOnly', '1'); location.reload()")
+  const shown = "[...document.querySelectorAll('#card-list li.group-head[data-group]')].map(n => n.dataset.group).join('')"
+  const kept = names => page.until(`!document.querySelector('#card-list.sorting') && fetch('/api/cards/group-order').then(res => res.json()).then(order => order.names.join('') === '${names}')`, 8000)
+  await page.until(`${shown} === '甲丙丁'`)
+
+  // A finger: 甲 held and moved past 丙.
+  await page.cdp('Emulation.setTouchEmulationEnabled', { enabled: true })
+  const at = await page.evaluate(`(() => { const [a, , c] = [...document.querySelectorAll('#card-list li.group-head[data-group]')].map(n => n.getBoundingClientRect()), y = a.top + a.height / 2; return { x: a.left + 40, y, to: y + (c.top - a.top) / 2 + 8 } })()`)
+  await page.cdp('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: at.x, y: at.y }] })
+  await page.until("document.querySelector('#card-list.sorting')", 3000)
+  for (const part of [.4, .8, 1]) await page.cdp('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: at.x, y: at.y + (at.to - at.y) * part }] })
+  await page.cdp('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+  await kept('丙乙甲丁')
+  assert.equal(await page.evaluate(shown), '丙甲丁')
+
+  // Found by a search, with a mouse: 甲 above 乙, 丙 and 丁 not shown.
+  await page.cdp('Emulation.setTouchEmulationEnabled', { enabled: false })
+  await page.click('.fav-filter')
+  await page.until(`${shown} === '丙乙甲丁'`)
+  await page.evaluate("(() => { const box = document.querySelector('.card-search-row input'); box.value = 'A'; box.dispatchEvent(new Event('input', { bubbles: true })) })()")
+  await page.until(`${shown} === '乙甲'`)
+  await page.evaluate(`(() => {
+    const [to, from] = document.querySelectorAll('#card-list li.group-head[data-group]')
+    const dataTransfer = new DataTransfer(), top = to.getBoundingClientRect().top - 4
+    const at = (node, type, y) => node.dispatchEvent(new DragEvent(type, { dataTransfer, bubbles: true, cancelable: true, clientY: y }))
+    if (!from.draggable) throw new Error('not to be dragged')
+    at(from, 'dragstart', from.getBoundingClientRect().top + 5)
+    at(to, 'dragover', top)
+    at(to, 'drop', top)
+    at(from, 'dragend', top)
+  })()`)
+  await kept('丙甲乙丁')
+})
+
 test('sidebar, book actions and long references fit in three languages and both themes', { skip: !browserPath() }, async t => {
   const { page } = await setup(t)
   for (const lang of ['zh', 'zh-Hant', 'en']) {

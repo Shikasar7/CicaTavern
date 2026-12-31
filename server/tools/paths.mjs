@@ -1,3 +1,4 @@
+// @ts-check
 // Where 直连对话's file tools may go (plans/24 四): the folders the player added to the chat and nothing else. Every path
 // the model writes is checked here twice: as text (what it must not say), then as the real place on disk it comes to
 // (links, junctions and short names followed), against the folder and against the places nothing may touch.
@@ -45,8 +46,8 @@ export function pathParts(value) {
 }
 
 /**
- * @param options - { dataRoot, appRoot, workspace, home, env, platform }: this install's own places; `workspace` is the one
- *   folder under dataRoot the tools may use.
+ * @param {{ dataRoot?: string, appRoot?: string, workspace?: string | null, home?: string, env?: NodeJS.ProcessEnv, platform?: NodeJS.Platform }} [options] -
+ *   this install's own places; `workspace` is the one folder under dataRoot the tools may use.
  */
 export function createGuard({ dataRoot, appRoot, workspace = null, home = os.homedir(), env = process.env, platform = process.platform } = {}) {
   const api = platform === 'win32' ? path.win32 : path.posix

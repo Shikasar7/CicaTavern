@@ -82,6 +82,10 @@ const KINDS = {
   },
   card: { deep: ['book', 'book.entries'], skip: [], settle: CARD_LIMITS },
   settings: { deep: [], skip: [], settle: { pluginWriters: joinWriters } },
+  // What a card's or a plugin's frames keep (frame-storage.mjs), by the keys they gave it.
+  frame: { deep: ['data'], skip: [] },
+  // What a plugin stores in batches (plugin-data.mjs), a row a key.
+  rows: { deep: ['rows'], skip: [] },
   // What changes.mjs records and takes back. byId: only a list whose elements name themselves goes by element; any other
   // (openings, a list of plain values) is one part, for an element changed twice could not be told from two.
   // sets: the lists of strings whose members come and go on their own.
@@ -321,7 +325,10 @@ export function rebuild(parts) {
     const out = {}
     const names = [...node.order.filter(name => node.items.has(`k:${name}`))]
     for (const segment of node.items.keys()) if (!names.includes(segment.slice(2))) names.push(segment.slice(2))
-    for (const name of names) out[name] = valueOf(node.items.get(`k:${name}`))
+    for (const name of names) {
+      // A key named __proto__ (a frame may keep one): assigned, it would be no key of its own.
+      Object.defineProperty(out, name, { value: valueOf(node.items.get(`k:${name}`)), enumerable: true, configurable: true, writable: true })
+    }
     return out
   }
   return { doc: root.items.size || root.order.length || parts.has('["#"]') ? build(root) : null, files }
@@ -522,6 +529,8 @@ export function mergeChat({ base, mine, theirs, primary }) {
   const { parts, conflicts } = mergeParts({ base, mine: m, theirs: t, kind: 'chat', primary })
   const [first, second] = primary === 'mine' ? [m, t] : [t, m]
   const joined = []
+  const beside = {}
+  const besideId = (segment, version) => sha(`${segment}|${partHash({ ...version, sel: undefined })}`).slice(0, 16)
   let forked = 0
   for (const key of conflicts) {
     const path = JSON.parse(key)
@@ -546,9 +555,10 @@ export function mergeChat({ base, mine, theirs, primary }) {
       continue
     }
     if (path[1] === 'k:root' || !['user', 'assistant'].includes(other.role)) continue
-    const id = sha(`${path[1]}|${partHash({ ...other, sel: undefined })}`).slice(0, 16)
+    const id = besideId(path[1], other)
     if (first.has(JSON.stringify(['k:nodes', `k:${id}`])) || second.has(JSON.stringify(['k:nodes', `k:${id}`]))) continue
-    parts.set(JSON.stringify(['k:nodes', `k:${id}`]), { ...other, id, sel: null })
+    beside[id] = { ...other, id, sel: null }
+    parts.set(JSON.stringify(['k:nodes', `k:${id}`]), beside[id])
     const marker = parts.get('["k:nodes","#"]')
     if (marker) marker.order.push(id)
     forked++
@@ -577,6 +587,20 @@ export function mergeChat({ base, mine, theirs, primary }) {
       }
     }
   }
+  // A version one merge put beside a message and another, on a third device, put in its place: there twice. The one
+  // beside goes, unless it was played on.
+  const doubled = new Map()
+  const parents = new Set(Object.values(nodes).map(node => node.parent))
+  for (const [id, node] of Object.entries(nodes)) {
+    if (!['user', 'assistant'].includes(node.role)) continue
+    const twin = besideId(`k:${id}`, node)
+    if (!nodes[twin] || parents.has(twin)) continue
+    delete nodes[twin]
+    doubled.set(twin, id)
+  }
+  const [mineNodes, theirNodes] = [mine, theirs].map(version => version.doc?.nodes ?? {})
+  const over = carryBooks(nodes, base, primary === 'mine' ? mineNodes : { ...mineNodes, ...beside }, primary === 'mine' ? { ...theirNodes, ...beside } : theirNodes)
+  if (over) return { memoryOverflow: over }
   // Every picture the messages show (and keep as old ones) has its file, from whichever side has it: drawn again on one
   // side while the other changed the text, the old picture is an old one there and in use here.
   for (const node of Object.values(nodes)) {
@@ -590,7 +614,7 @@ export function mergeChat({ base, mine, theirs, primary }) {
   const selOf = (version, id) => version.doc?.nodes?.[id]?.sel
   const [p, s] = primary === 'mine' ? [mine, theirs] : [theirs, mine]
   for (const [id, node] of Object.entries(nodes)) {
-    const pick = [selOf(p, id), selOf(s, id)].find(child => child && nodes[child])
+    const pick = [selOf(p, id), selOf(s, id)].map(child => doubled.get(child) ?? child).find(child => child && nodes[child])
     node.sel = pick ?? null
   }
   for (const key of ['updatedAt']) {
@@ -686,4 +710,39 @@ function joinMemory(out, left, right) {
   }
   if (log.size) out.memoryLog = trimLog([...log.values()].sort((x, y) =>
     (x.ver ?? 0) - (y.ver ?? 0) || order(x.at ?? '', y.at ?? '') || Number(x.actor === 'sync') - Number(y.actor === 'sync') || order(x.opId, y.opId)))
+}
+
+/**
+ * One side changed the book on an earlier message while the other went on and wrote one further down: the latest on the
+ * path is what is read, so the change goes into that one too. Only what a side did change since the base, book by book
+ * and entry by entry: an old one joined into a much later book would pass for a change made beside it (stampMemory keeps
+ * few predecessors), and one deleted there would come back.
+ * `mine`, `theirs`: each side's nodes. → 0, or how many entries over the limit a book would be.
+ */
+function carryBooks(nodes, base, mine, theirs) {
+  const stamp = base?.[MEMORY_PART]
+  for (const [from, to] of [[mine, theirs], [theirs, mine]]) {
+    if (stamp && memoryStamp({ nodes: from }) === stamp) continue
+    const own = id => (from[id] ? memoryOf([from[id]]) : null)
+    for (const id of Object.keys(nodes)) {
+      if (!to[id] || own(id) || !memoryOf([nodes[id]])) continue
+      let at = nodes[id].parent
+      while (at && !own(at)) at = nodes[at]?.parent
+      const was = at && base?.[JSON.stringify(['k:nodes', `k:${at}`])]
+      if (!was || was === partHash({ ...from[at], sel: undefined })) continue
+      // What the other side has there, or had: its book may be thinned out by now, the log of its operations stays.
+      const there = memoryItems((to[at] && memoryOf([to[at]])) ?? {})
+      const known = new Set()
+      for (let node = to[at]; node; node = to[node.parent]) for (const { opId } of node.memoryLog ?? []) known.add(opId)
+      const changed = own(at)
+      for (const field of memoryFields) changed[field] = (changed[field] ?? []).filter(item => !known.has(item.lastOp) && canonical(item) !== canonical(there.get(item.id)?.item))
+      if (!memoryFields.some(field => changed[field].length)) continue
+      const node = { ...nodes[id] }
+      joinMemory(node, node, { memory: changed })
+      const count = memoryOf([node]).entries.length
+      if (count > MAX_ENTRIES) return count - MAX_ENTRIES
+      nodes[id] = node
+    }
+  }
+  return 0
 }

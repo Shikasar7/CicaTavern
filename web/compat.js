@@ -8,13 +8,17 @@
 // filling or sending the input, toasts, and saving global variables / storage.
 // Calling the model, editing messages or reaching the real page is not offered.
 
-import { IFRAME_EVENTS, MVU_EVENTS, SERVER_HEARS, TAVERN_EVENTS, olderLorebooks } from './shared/th-api.js'
+import { IFRAME_EVENTS, MVU_EVENTS, SERVER_HEARS, STANDS_FOR, TAVERN_EVENTS, olderLorebooks } from './shared/th-api.js'
 import { frameData, frameIdb } from './frame-idb.js'
+import { audioChannels } from './shared/card-audio.js'
 import { FACE_NAMES, frameAssets } from './shared/frame-assets.js'
 import { librariesUsed } from './shared/frame-libraries.js'
+import { reachHost, reachHostHtml } from './shared/host-window.js'
+import { frameKin, KIN_PRELUDE } from './frame-world.js'
 import { API_VERSION, hasMember } from './shared/plugin-api.js'
 import { FRAME_EVENT_KINDS } from './shared/frame-events.js'
 import { themeVars } from './frame-theme.js'
+import { frameRegexSource } from './shared/regex.js'
 import { FOLD_TAG, matchScene, normalizePlace, partOfDay, placeKeys, timedPlace } from './shared/vn.js'
 
 const STORAGE_KEY = 'agent-tavern:frame-storage'
@@ -483,12 +487,68 @@ export function floorsWithState(chat, floors, near) {
  */
 export function frameShim(ctx, { indexedDb = false } = {}) {
   // `<` escaped so a `</script>` inside the story text cannot end the tag.
-  // foldTag: the tags a reply's thinking is taken from (shared/basic.js FOLD_TAG), for SillyTavern's reasoning settings.
-  const json = JSON.stringify({ ...ctx, foldTag: FOLD_TAG, events: { tavern: TAVERN_EVENTS, iframe: IFRAME_EVENTS, mvu: MVU_EVENTS, server: SERVER_HEARS }, eventKinds: FRAME_EVENT_KINDS }).replace(/</g, '\\u003c')
-  // IndexedDB's stand-in for every page that runs code of its own (shared/frame-libraries.js mayUseIndexedDb).
   // Read with JSON.parse, not as an object literal: a key named __proto__ (a card may store one) would set the prototype
   // there and be lost (the reviewer's L1 on 153d2cf).
-  return `<script>(${shimMain.toString()})(JSON.parse(${JSON.stringify(json)}), ${frameFetch.toString()}, ${olderLorebooks.toString()}, ${indexedDb ? frameIdb.toString() : 'null'}, ${FRAME_ASSETS_SOURCE}, ${ctx.mirrorAnchors?.length ? frameMirror.toString() : 'null'}, ${API_VERSION}, ${hasMember.toString()}, ${themeVars.toString()})<\/script>`
+  const told = `JSON.parse(${JSON.stringify(frameContext(ctx).replace(/</g, '\\u003c'))})`
+  return `<script>${frameCode({ indexedDb, mirror: Boolean(ctx.mirrorAnchors?.length), regex: Boolean(ctx.regexes), audio: Boolean(ctx.audio) }).replace(TOLD, () => told)}<\/script>`
+}
+
+// Tavern Helper answers these at once, and a script goes on with the answer (`formatAsTavernRegexedString(…).replace(…)`,
+// `getTavernRegexes().find(…)`): a promise in its place is an error it may well swallow. So a frame whose code asks has
+// the chat's regexes and the audio lists itself, as they are when it is made and as they change (tellRegexes, tellAudio).
+const ASKS_REGEX = /\b(?:getTavernRegexes|formatAsTavernRegexedString|formatAsDisplayedMessage|retrieveDisplayedMessage)\b/
+const ASKS_AUDIO = /\b(?:getAudioList|getAudioSettings|getCurrentAudio)\b/
+// Or one whose code is not all here: a message's page gets the regexes then only while they are small (a card's may hold
+// whole pages, megabytes, and a chat has many frames); a script's window, of which there are few, always.
+const LOADS_CODE = /<script\b[^>]*\bsrc\s*=|createElement\(\s*\\?['"`]script\\?['"`]\s*\)|\bimport\s*\(|\bimport\s*\\?['"]https?:|\bgetScript\s*\(|\.load\s*\(/
+const REGEX_CHARS_UNASKED = 20_000
+const regexSizes = new WeakMap()
+const sizeOfRegexes = regexes => {
+  if (!regexSizes.has(regexes)) regexSizes.set(regexes, JSON.stringify(regexes).length)
+  return regexSizes.get(regexes)
+}
+let regexesNow = () => null
+/** Where the chat's regexes come from (app.js): () → { global, preset, character } (shared/regex.js scriptsByScope), or null. */
+export function useFrameRegexes(provider) {
+  regexesNow = provider
+}
+
+/** What a frame with this code is made with besides its context: { regexes, audio }, each only when it may ask for it. */
+export function frameHolds(code, context) {
+  const text = String(code ?? '')
+  const loads = Boolean(context?.frameUi) || LOADS_CODE.test(text)
+  const out = {}
+  if (ASKS_REGEX.test(text) || loads) {
+    const regexes = regexesNow()
+    if (regexes && (ASKS_REGEX.test(text) || context?.scriptFrame || sizeOfRegexes(regexes) <= REGEX_CHARS_UNASKED)) out.regexes = regexes
+  }
+  if (ASKS_AUDIO.test(text) || loads) out.audio = audioSnapshot()
+  return out
+}
+
+/** What the stand-in is told (`ctx`), as JSON. */
+export function frameContext(ctx) {
+  // foldTag: the tags a reply's thinking is taken from (shared/basic.js FOLD_TAG), for SillyTavern's reasoning settings.
+  return JSON.stringify({ ...ctx, foldTag: FOLD_TAG, standsFor: STANDS_FOR, events: { tavern: TAVERN_EVENTS, iframe: IFRAME_EVENTS, mvu: MVU_EVENTS, server: SERVER_HEARS }, eventKinds: FRAME_EVENT_KINDS })
+}
+
+// Where frameCode says what it is told: given there by the page it is started in (frame-world.js become).
+const TOLD = '__cicaTold()'
+const frameCodes = new Map()
+/**
+ * The stand-in as code (frameShim), called as it is read: in a function of its own, the browser would read it twice. One text for all frames alike, which the browser reads once where
+ * it is given apart from their pages (frame-world.js become). `indexedDb`: IndexedDB's own with it, for every page that runs
+ * code of its own (shared/frame-libraries.js mayUseIndexedDb); `mirror`: a card's face copied for its scripts (plans/63);
+ * `regex`, `audio`: what answers at once in a frame that holds them (frameHolds); `world`: and the pages it makes readied
+ * (frame-world.js).
+ */
+export function frameCode({ indexedDb = false, mirror = false, regex = false, audio = false, world = false } = {}) {
+  const which = `${indexedDb}/${mirror}/${regex}/${audio}/${world}`
+  if (!frameCodes.has(which)) {
+    const kin = world && indexedDb ? `[${frameKin.toString()}, ${JSON.stringify(KIN_PRELUDE).replace(/</g, '\\u003c')}]` : 'null'
+    frameCodes.set(which, `(${shimMain.toString()})(${TOLD}, ${frameFetch.toString()}, ${olderLorebooks.toString()}, ${indexedDb ? frameIdb.toString() : 'null'}, ${FRAME_ASSETS_SOURCE}, ${mirror ? frameMirror.toString() : 'null'}, ${API_VERSION}, ${hasMember.toString()}, ${themeVars.toString()}, ${reachHost.toString()}, ${reachHostHtml.toString()}, ${regex ? frameRegexSource() : 'null'}, ${audio ? audioChannels.toString() : 'null'}, ${kin})`)
+  }
+  return frameCodes.get(which)
 }
 
 // CicaTavern.assetUrl / assetIndex inside a frame (shared/frame-assets.js): finding a picture by name, with the place
@@ -1050,13 +1110,34 @@ export function frameMirror({ ctx, post, call, host, side, floorText }) {
 }
 
 /* Runs inside the frame. Self-contained: it is serialised with toString(). `makeFetch` is frameFetch, `makeMirror` frameMirror. */
-function shimMain(ctx, makeFetch, olderLorebooks, indexedDb, makeAssets, makeMirror, interfaceVersion, hasMember, themeVars) {
+function shimMain(ctx, makeFetch, olderLorebooks, indexedDb, makeAssets, makeMirror, interfaceVersion, hasMember, themeVars, reachHost, reachHtml, regexEngine, makeAudio, kinOf) {
+  const reachHostHtml = html => reachHtml(html, reachHost)
   const host = window.parent
   // A floor's extra as SillyTavern keeps it: the model's own thinking before a reply (显示思考过程) in `reasoning`, which
   // a preset's script reads to take the story back out when the model wrote all of it as thinking.
   const extraOf = m => (typeof m.reasoning === 'string' && m.reasoning ? { reasoning: m.reasoning } : {})
+  // A floor's other versions: the opening of a chat nobody has played yet has the card's other openings as its swipes, the
+  // one it is on told by its text (the first where none is the same).
+  const swipesOf = m => {
+    if (m.message_id !== 0 || !(ctx.openings > 1)) return { swipe_id: 0, swipes: [m.message] }
+    const texts = ctx.openingTexts || []
+    const swipe_id = Math.max(0, Array.from({ length: ctx.openings }, (_x, i) => i > 0 && Boolean(texts[i]) && texts[i] === m.message).indexOf(true))
+    return { swipe_id, swipes: Array.from({ length: ctx.openings }, (_x, i) => (i === swipe_id ? m.message : texts[i] ?? '')) }
+  }
   // A floor of SillyTavern.chat.
-  const stChatMessage = m => ({ name: m.name, is_user: m.role === 'user', is_system: Boolean(m.hidden), mes: m.message, extra: extraOf(m) })
+  const stChatMessage = m => withVariables({ name: m.name, is_user: m.role === 'user', is_system: Boolean(m.hidden), mes: m.message, extra: extraOf(m), ...(m.role === 'user' ? {} : swipesOf(m)) }, m.message_id)
+  // And the floor's variables on it, by swipe (`chat[i].variables[swipe_id]`), as MVU keeps them there: what getVariables gives
+  // of that floor, read when asked for, so one just written is there; written, they go where replaceVariables puts them.
+  // Not listed: a card that copies the whole chat does not copy every floor's state with it.
+  const withVariables = (floor, id) => {
+    const swipe = floor.swipe_id ?? 0
+    const put = value => isObject(value) && write({ type: 'message', message_id: id }, clone(value))
+    return Object.defineProperty(floor, 'variables', {
+      configurable: true,
+      get: () => Object.defineProperty([], swipe, { configurable: true, enumerable: true, get: () => clone(messageVars.get(id) ?? {}), set: put }),
+      set: all => put(all && all[swipe]),
+    })
+  }
   // A page that writes itself anew (document.open, or document.write once loaded: a card that fetches its page and writes
   // it in) keeps this window and all this puts on it, but the browser takes every listener off: the page's answers were
   // no longer heard, and each call waited for ever. So the listeners put on the window here, while this script runs, are
@@ -1298,7 +1379,7 @@ function shimMain(ctx, makeFetch, olderLorebooks, indexedDb, makeAssets, makeMir
           }
         }
         scriptList.forEach((script, i) => {
-          const own = String(codes[i] ?? '')
+          const own = reachHost(codes[i])
           let code = own
           if (scriptList.length > 1) {
             // On its first line, so that its lines keep their numbers.
@@ -1338,6 +1419,8 @@ function shimMain(ctx, makeFetch, olderLorebooks, indexedDb, makeAssets, makeMir
     // (the line put before it is on its first line, so its lines keep their numbers).
     const failed = (text, message, line = 0, stack = '') => {
       const script = scriptOf(text)
+      // The page's own address says nothing, and is long where it is the code that loaded it (frame-world.js).
+      if (/^data:/.test(location.href)) stack = String(stack || '').split(location.href.replace(/#.*$/, '')).join('page')
       if (script) post('scriptError', { script: script.name, message: String(message || '').slice(0, 2000), line: Number(line) || 0, stack: String(stack || '').slice(0, 2000) })
     }
     window.addEventListener('error', event => {
@@ -1539,6 +1622,36 @@ function shimMain(ctx, makeFetch, olderLorebooks, indexedDb, makeAssets, makeMir
       args: (Array.isArray(args) ? args : []).map(one => ({ name: String((one && one.name) ?? ''), about: String((one && one.about) ?? '') })),
     }, ({ args: given, text, chatId, by }) => run({ args: given, text, chatId, by }))
     return () => commandOff(id)
+  }
+  // CicaTavern.compaction (web/plugin-compaction.js keeps who writes the story archive, and asks for it here).
+  let compactWriter = null
+  const compactRuns = new Map() // run → its AbortController
+  const compactProvide = async write => {
+    if (typeof write !== 'function') throw Object.assign(new Error('compaction.provide 要传一个函数'), { code: 'invalid' }) // i18n-ignore: for the frame's own code
+    await call('compactSet', {})
+    const own = compactWriter = { write }
+    return () => {
+      // One put in its place since stays.
+      if (compactWriter !== own) return
+      compactWriter = null
+      call('compactSet', { off: true }).catch(() => {})
+    }
+  }
+  const compactAsked = ({ run, cancel, task }) => {
+    if (cancel) return compactRuns.get(run)?.abort()
+    const own = compactWriter
+    if (!own) return post('compactAnswer', { run, none: true })
+    const stop = new AbortController()
+    compactRuns.set(run, stop)
+    Promise.resolve().then(() => own.write({ ...task, signal: stop.signal })).then(value => {
+      if (value === null || value === undefined) return post('compactAnswer', { run, none: true })
+      const given = typeof value === 'string' ? { summary: value } : value
+      if (typeof given.summary !== 'string') throw new Error('compaction.provide 的函数要返回存档的文字，或 { summary, memory }') // i18n-ignore: as above
+      post('compactAnswer', { run, summary: given.summary, memory: given.memory && typeof given.memory === 'object' ? clone(given.memory) : null })
+    }).catch(error => {
+      console.error(error)
+      post('compactAnswer', { run, error: String((error && error.message) || error), code: error && typeof error.code === 'string' ? error.code : '' })
+    }).finally(() => compactRuns.delete(run))
   }
   // CicaTavern.model, .chat, .memory.add… (web/frame-api.js): `modelStreams` those that hear their text as it comes.
   const modelStreams = new Map()
@@ -1744,6 +1857,8 @@ function shimMain(ctx, makeFetch, olderLorebooks, indexedDb, makeAssets, makeMir
     if (ctx.plugin && data && data.agentTavernPlugins && typeof data.agentTavernPlugins === 'object') othersSaid(data.agentTavernPlugins)
     // A command this frame registered was typed, or run by a script (CicaTavern.commands).
     if (data && data.agentTavernCommand && typeof data.agentTavernCommand === 'object') commandRun(data.agentTavernCommand)
+    // The story archive asked of this frame, or no longer (CicaTavern.compaction).
+    if (data && data.agentTavernCompact && typeof data.agentTavernCompact === 'object') compactAsked(data.agentTavernCompact)
     // The chat's variables as saved now (another frame, or /setvar from STscript): this frame reads and writes over them.
     if (data && data.agentTavernChatVars && typeof data.agentTavernChatVars === 'object') {
       chatExtras = clone(data.agentTavernChatVars.vars || {})
@@ -1786,6 +1901,9 @@ function shimMain(ctx, makeFetch, olderLorebooks, indexedDb, makeAssets, makeMir
     if (data && Array.isArray(data.agentTavernRelay)) relayedFetch.allow(data.agentTavernRelay)
     // The presets as they are now (a script changed the one in use, or the chat switched): getPreset reads these.
     if (data && data.agentTavernPresets && typeof data.agentTavernPresets === 'object') presetInfo = data.agentTavernPresets
+    // The chat's regexes and the audio lists as they are now, for a frame made with them (frameHolds).
+    if (data && data.agentTavernRegexes && regexes) regexes = data.agentTavernRegexes
+    if (data && data.agentTavernAudio && audio) for (const kind of Object.keys(data.agentTavernAudio)) Object.assign(audio.channels[kind], data.agentTavernAudio[kind])
     // What there is by name now (app.js tellFramesNames): a preset, a persona, a card or a lorebook was made, renamed or
     // deleted, or the chat goes by another.
     if (data && data.agentTavernNames && typeof data.agentTavernNames === 'object') {
@@ -1813,6 +1931,64 @@ function shimMain(ctx, makeFetch, olderLorebooks, indexedDb, makeAssets, makeMir
     console.warn(`[酒馆] ${name} 在这里不可用`) // i18n-ignore: for the card's scripts, inside its frame
     return Promise.reject(new Error(`酒馆不支持 ${name}`)) // i18n-ignore: for the card's scripts, inside its frame
   }
+
+  // ── What only a page from a secure address is given ──
+  // A frame loaded as one world with its pages (ctx.world, frame-world.js) is not one, on whatever address the app is:
+  // the browser then leaves these out. An id is made here; copying (right after the player clicks in the frame, as the
+  // browser has it) and crypto.subtle are done by the app's page where that has them (ctx.secure), a key staying there, one
+  // that stands for it here. Elsewhere (a phone on the LAN) a card finds them missing, as before.
+  const keysHere = new WeakMap()
+  const keyFrom = ({ id, type, extractable, algorithm, usages }) => {
+    const key = { type, extractable, algorithm, usages }
+    keysHere.set(key, id)
+    return key
+  }
+  const forPage = (value, deep = true) => {
+    if (keysHere.has(value)) return { agentTavernSecretKey: keysHere.get(value) }
+    return deep && isObject(value) && Object.getPrototypeOf(value) === Object.prototype ? Object.fromEntries(Object.entries(value).map(([name, one]) => [name, forPage(one, false)])) : value
+  }
+  const subtle = Object.fromEntries(['digest', 'generateKey', 'importKey', 'exportKey', 'sign', 'verify', 'encrypt', 'decrypt', 'deriveBits', 'deriveKey', 'wrapKey', 'unwrapKey'].map(name => [name, async (...args) => {
+    const { value, key, pair } = await call('subtle', { name, args: args.map(one => forPage(one)) })
+    return key ? keyFrom(key) : pair ? { publicKey: keyFrom(pair.publicKey), privateKey: keyFrom(pair.privateKey) } : value
+  }]))
+  // The rest a frame here has and may not use: there, and refused as ever, so that a card that tries goes its other way
+  // (`caches.open(…).catch`) instead of not finding the name. What none of this can stand for keeps the frame as it was
+  // (shared/frame-world.js worldNeed).
+  const refuse = (message, name = 'NotAllowedError') => async () => {
+    throw name === 'TypeError' ? new TypeError(message) : new DOMException(message, name)
+  }
+  const noCopy = refuse('The Clipboard API has been blocked because of a permissions policy applied to the current document.')
+  const clipboard = {
+    writeText: text => call('copy', { text: String(text) }).then(() => {}, error => {
+      throw new DOMException(error.message, 'NotAllowedError')
+    }),
+    write: noCopy, readText: noCopy, read: noCopy,
+  }
+  const noStorage = refuse('The operation is not supported in this context.', 'TypeError')
+  const refusedNames = {
+    clipboard,
+    storage: { estimate: noStorage, persist: noStorage, persisted: noStorage, getDirectory: refuse('Storage directory access is denied because the context is sandboxed.', 'SecurityError') },
+    mediaDevices: { getUserMedia: refuse('Invalid security origin', 'SecurityError'), getDisplayMedia: refuse('Access is denied.'), enumerateDevices: async () => [], addEventListener() {}, removeEventListener() {} },
+    wakeLock: { request: refuse('Access to Screen Wake Lock features is disallowed by permissions policy') },
+  }
+  const denied = message => () => {
+    throw new DOMException(message, 'SecurityError')
+  }
+  const secureStandIns = win => {
+    const { crypto, navigator } = win
+    const put = (on, name, value) => Object.defineProperty(on, name, { value, configurable: true, writable: true })
+    if (crypto && !crypto.randomUUID) {
+      put(crypto, 'randomUUID', () => '10000000-1000-4000-8000-100000000000'.replace(/[018]/g, c => (Number(c) ^ (crypto.getRandomValues(new Uint8Array(1))[0] & (15 >> (Number(c) / 4)))).toString(16)))
+    }
+    if (!ctx.secure) return
+    if (crypto && !crypto.subtle) put(crypto, 'subtle', subtle)
+    for (const [name, value] of Object.entries(refusedNames)) if (!(name in navigator)) put(navigator, name, value)
+    const deny = (on, name, message) => name in on || Object.defineProperty(on, name, { get: denied(message), configurable: true })
+    deny(navigator, 'serviceWorker', 'Service worker is disabled because the context is sandboxed.')
+    deny(win, 'caches', 'Cache storage is disabled because the context is sandboxed.')
+    put(win, 'isSecureContext', true)
+  }
+  if (ctx.world) secureStandIns(window)
 
   // ── Storage: opaque-origin frames throw on localStorage / cookies ──
   let ownStorage = null
@@ -1934,6 +2110,10 @@ function shimMain(ctx, makeFetch, olderLorebooks, indexedDb, makeAssets, makeMir
   // The presets as a script frame got them (web/card-scripts.js, GET /api/chats/:id/th-preset): { names, loaded,
   // inUse, editable }. Only the one the chat uses is read whole; changes go to the app, which saves them.
   var presetInfo = ctx.presets || null
+  // The chat's regexes ({ global, preset, character }, as saved) and the audio channels, in a frame whose code may ask
+  // for them (frameHolds): null in any other, which asks the page and gets a promise.
+  var regexes = (regexEngine && ctx.regexes) || null
+  var audio = makeAudio && ctx.audio ? { lists: makeAudio(), channels: ctx.audio } : null
   // Their names alone are in every frame.
   const presetsKnown = () => presetInfo || ctx.presetNames || { names: [], loaded: '' }
   const saysInUse = name => name === undefined || name === null || name === 'in_use'
@@ -1956,6 +2136,13 @@ function shimMain(ctx, makeFetch, olderLorebooks, indexedDb, makeAssets, makeMir
   const library = async (method, ...args) => call('appApi', { method, args: args.map(sent) })
   // By its name while another is on its way in: 'in_use' will be that one then.
   const presetAt = name => (saysInUse(name) || (!switching && isInUse(name)) ? 'in_use' : String(name))
+  // It as SillyTavern's preset file (server/http.mjs thPresetInfo): the entries' texts and the scripts are in `inUse`.
+  const stInUse = () => {
+    const { st, inUse } = clone({ st: presetInfo.st, inUse: presetInfo.inUse })
+    st.prompts.forEach((prompt, i) => prompt.marker || (prompt.content = inUse.prompts[i].content))
+    if (st.extensions.tavern_helper === null) st.extensions.tavern_helper = inUse.extensions.tavern_helper
+    return st
+  }
   // The one in use as this frame has it: the page tells it each change before the call that made it is answered.
   const presetNow = async name => {
     await switching
@@ -2223,9 +2410,8 @@ function shimMain(ctx, makeFetch, olderLorebooks, indexedDb, makeAssets, makeMir
       .filter(m => !option.role || option.role === 'all' || m.role === option.role)
       .map(m => {
         const out = messageOf(m)
-        // The opening of a chat nobody has played yet has the card's other openings as its swipes (setChatMessage below).
-        const swipes = m.message_id === 0 && ctx.openings > 1 ? Array.from({ length: ctx.openings }, (_x, i) => (i === 0 ? m.message : ctx.openingTexts?.[i] ?? '')) : [m.message]
-        if (option.include_swipes || option.include_swipe) Object.assign(out, { swipe_id: 0, swipes, swipes_data: swipes.map(() => out.data), swipes_info: swipes.map(() => ({})) })
+        const { swipe_id, swipes } = swipesOf(m)
+        if (option.include_swipes || option.include_swipe) Object.assign(out, { swipe_id, swipes, swipes_data: swipes.map(() => out.data), swipes_info: swipes.map(() => ({})) })
         return out
       })
   }
@@ -2368,7 +2554,10 @@ function shimMain(ctx, makeFetch, olderLorebooks, indexedDb, makeAssets, makeMir
       if (item.swipe_id >= ctx.openings) throw new Error(`没有第 ${item.swipe_id} 个开场白，或者对话已经开始`) // i18n-ignore: for the card's scripts, inside its frame
       return call('opening', { index: item.swipe_id })
     }
-    if (isObject(item.data)) write({ type: 'message', message_id: id }, clone(item.data))
+    // A reply with only its thinking gets its text first: its variables are worked out from that, and the script's own go over them.
+    const floor = (ctx.messages || []).find(m => m.message_id === id)
+    const textFirst = id > 0 && typeof item.message === 'string' && Boolean(item.message.trim()) && Boolean(floor) && floor.role !== 'user' && !String(floor.message || '').trim()
+    if (isObject(item.data) && !textFirst) write({ type: 'message', message_id: id }, clone(item.data))
     if (typeof item.message === 'string') {
       // The opening of a chat nobody has played yet: it becomes the opening, its variables from its update blocks
       // (a card's start page that has the model write the opening and sets it as floor 0).
@@ -2378,6 +2567,7 @@ function shimMain(ctx, makeFetch, olderLorebooks, indexedDb, makeAssets, makeMir
       if (item.message === (ctx.messages || []).find(m => m.message_id === id)?.message) return
       if (id !== ctx.messageId && id !== ctx.lastId) throw new Error('只能改这个界面所在的楼层或最新一楼') // i18n-ignore: for the card's scripts, inside its frame
       await call('editMessage', { messageId: id, text: item.message })
+      if (isObject(item.data) && textFirst) write({ type: 'message', message_id: id }, clone(item.data))
     }
   }
 
@@ -2385,7 +2575,8 @@ function shimMain(ctx, makeFetch, olderLorebooks, indexedDb, makeAssets, makeMir
   const ofThisCard = name => name === undefined || name === null || name === '' || name === 'current' || name === ctx.names.char
   // The cards by name and id, the chat's first; the personas, the one this chat is played as first, by the name it has here.
   const cardList = () => [{ id: ctx.cardId, name: ctx.names.char }, ...(ctx.characters || []).filter(card => card.id !== ctx.cardId)]
-  const cardAt = name => (ofThisCard(name) || name === ctx.cardId || name === `${ctx.names.char}.png` ? 'current' : String(name))
+  // A number is SillyTavern.characterId (cardNumber): its place in `characters`, where the chat's card is the first.
+  const cardAt = name => (ofThisCard(name) || name === ctx.cardId || name === `${ctx.names.char}.png` || String(name) === '0' || (/^\d+$/.test(String(name)) && characters[name] === characters[0]) ? 'current' : String(name))
   const readCard = async name => {
     // With no chat open there is none: its name, as ever.
     const card = await library('getCharacter', name).catch(error => {
@@ -2406,24 +2597,16 @@ function shimMain(ctx, makeFetch, olderLorebooks, indexedDb, makeAssets, makeMir
     if (name === 'user' && !others.some(item => item.id === name || item.name === name)) return 'current'
     return name === undefined || name === null || name === '' || name === 'current' || name === called || name === id ? 'current' : String(name)
   }
-  const shownRegex = (text, source, depth) => {
-    const lists = (presetInfo && presetInfo.regexes) || {}
-    for (const one of [...(lists.global || []), ...(lists.preset || []), ...(lists.character || [])]) {
-      if (!one || one.enabled === false || !(one.source && one.source[source]) || !(one.destination && one.destination.display)) continue
-      if (typeof one.min_depth === 'number' && depth < one.min_depth) continue
-      if (typeof one.max_depth === 'number' && depth > one.max_depth) continue
-      let regex = helper.builtin.parseRegexFromString(one.find_regex)
-      try {
-        regex = regex || new RegExp(one.find_regex)
-      } catch {}
-      if (regex) text = text.replace(regex, String(one.replace_string || '').replace(/\{\{match\}\}/gi, '$$&'))
-    }
-    return text
+  /** `text` through the chat's regexes, by the engine the replies go through (shared/regex.js); as it is in a frame without them. */
+  const regexed = (text, source, destination, depth) => {
+    if (!regexes) return text
+    const { applyScripts, regexTarget } = regexEngine
+    return applyScripts(text, [...regexes.global, ...regexes.preset, ...regexes.character], { ...regexTarget(source, destination), depth: Number.isInteger(depth) ? depth : undefined, macros: substitudeMacros })
   }
   const displayedHtml = (text, { message_id = 'last' } = {}) => {
     const at = messageIdOf(message_id)
     const message = (ctx.messages || []).find(m => m.message_id === at)
-    const shown = shownRegex(substitudeMacros(String(text ?? '')), message && message.role === 'user' ? 'user_input' : 'ai_output', ctx.lastId - at)
+    const shown = regexed(substitudeMacros(String(text ?? '')), message && message.role === 'user' ? 'user_input' : 'ai_output', 'display', ctx.lastId - at)
     return shown.split(/\n{2,}/).map(part => (/^\s*(?:<|```)/.test(part) ? part : `<p>${part
       .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
       .replace(/(^|[^*])\*([^*\n]+?)\*/g, '$1<em>$2</em>')
@@ -2497,6 +2680,7 @@ function shimMain(ctx, makeFetch, olderLorebooks, indexedDb, makeAssets, makeMir
 
   // ── Model calls ──
   let generations = 0
+  const generating = new Set() // the ids of those this frame has running
   const generate = async (config = {}, raw = false) => {
     if (config.custom_api && (config.custom_api.apiurl || config.custom_api.proxy_preset || config.custom_api.key)) throw new Error('酒馆不支持 custom_api：只用你在酒馆里选的模型') // i18n-ignore: for the card's scripts, inside its frame
     if (config.tools || config.json_schema || config.image) throw new Error('酒馆的 generate 不支持 tools、json_schema 和图片') // i18n-ignore: for the card's scripts, inside its frame
@@ -2505,6 +2689,7 @@ function shimMain(ctx, makeFetch, olderLorebooks, indexedDb, makeAssets, makeMir
     eventEmit('js_generation_started', id).catch(() => {})
     if (switching) await switching
     const strings = value => (isObject(value) ? Object.fromEntries(Object.entries(value).filter(([, v]) => typeof v === 'string')) : {})
+    generating.add(id)
     return call('generate', {
       id,
       raw,
@@ -2519,7 +2704,25 @@ function shimMain(ctx, makeFetch, olderLorebooks, indexedDb, makeAssets, makeMir
         ordered_prompts: raw && Array.isArray(config.ordered_prompts) ? config.ordered_prompts.map(p => (typeof p === 'string' ? p : { role: String(p?.role ?? 'system'), content: String(p?.content ?? '') })) : null,
         overrides: strings(config.overrides),
       },
-    })
+    }).finally(() => generating.delete(id))
+  }
+
+  // ── Audio (shared/card-audio.js): the page plays; this frame keeps the lists too where its code asks what is in them ──
+  const audioRead = (action, type) => {
+    if (!audio) return call('audio', { action, type })
+    const channel = audio.channels[audio.lists.kindOf(type)]
+    const { playing, time, duration, at } = channel.now
+    const seconds = time + (playing ? (Date.now() - at) / 1000 : 0)
+    return audio.lists.run(channel, { action }, '', { playing, progress: duration ? Math.min(100, Math.round((seconds / duration) * 100)) : 0 }).value
+  }
+  const audioCall = (action, type, given = {}) => {
+    post('audio', { action, type, ...given })
+    if (!audio) return
+    const channel = audio.channels[audio.lists.kindOf(type)]
+    const { does } = audio.lists.run(channel, { action, ...given })
+    // Till the page says how it goes (tellAudio).
+    if (does === 'play') channel.now = { playing: true, time: 0, duration: 0, at: Date.now() }
+    else if (does === 'pause' || (does === 'settings' && !channel.settings.enabled)) channel.now = { ...channel.now, playing: false }
   }
 
   // ── Direct API calls: straight out first, the page as a way round (frameFetch) ──
@@ -2614,15 +2817,15 @@ function shimMain(ctx, makeFetch, olderLorebooks, indexedDb, makeAssets, makeMir
     },
     setChatMessage: (values, messageId, option = {}) =>
       setMessage({ ...(typeof values === 'string' ? { message: values } : values || {}), message_id: messageId, ...(Number.isInteger(option?.swipe_id) ? { swipe_id: option.swipe_id } : {}) }),
-    // The player's messages (a creation screen's sheet, a fight log) go into the input box, for the card's
-    // /trigger to send as the turn; messages from the character are added to the chat as they are.
+    // The player's messages (a creation screen's sheet, a fight log) wait for the card's /trigger to send them as the
+    // turn, whatever the card then does with the input box; messages from the character are added to the chat as they are.
     createChatMessages: async messages => {
       const list = (Array.isArray(messages) ? messages : []).filter(m => m && typeof m.message === 'string')
       if (!list.length) return
       await flushState()
       if (list.every(m => m.role === 'user')) {
         const text = list.map(m => m.message).join('\n\n')
-        await call('input', { text })
+        await call('input', { text, at: 'turn' })
         waitForTurn(text)
         return
       }
@@ -2631,15 +2834,15 @@ function shimMain(ctx, makeFetch, olderLorebooks, indexedDb, makeAssets, makeMir
     // Only the last messages, folded away as 回滚 does (they can be brought back).
     deleteChatMessages: async ids => call('deleteMessages', { ids: (Array.isArray(ids) ? ids : [ids]).map(id => messageIdOf(id)) }),
 
-    // ── Audio: the page's player for card scripts (cardAudio below). What it reports comes back as promises (await them) ──
-    playAudio: (type, audio) => post('audio', { action: 'play', type, audio }),
-    pauseAudio: type => post('audio', { action: 'pause', type }),
-    replaceAudioList: (type, list) => post('audio', { action: 'replace', type, list }),
-    appendAudioList: (type, list) => post('audio', { action: 'append', type, list }),
-    setAudioSettings: (type, settings) => post('audio', { action: 'settings', type, settings }),
-    getAudioList: type => call('audio', { action: 'list', type }),
-    getAudioSettings: type => call('audio', { action: 'getSettings', type }),
-    getCurrentAudio: type => call('audio', { action: 'current', type }),
+    // ── Audio: the page's player for card scripts (cardAudio below); what is in it is answered at once (audioCall) ──
+    playAudio: (type, track) => audioCall('play', type, { audio: track }),
+    pauseAudio: type => audioCall('pause', type),
+    replaceAudioList: (type, list) => audioCall('replace', type, { list }),
+    appendAudioList: (type, list) => audioCall('append', type, { list }),
+    setAudioSettings: (type, settings) => audioCall('settings', type, { settings }),
+    getAudioList: type => audioRead('list', type),
+    getAudioSettings: type => audioRead('getSettings', type),
+    getCurrentAudio: type => audioRead('current', type),
 
     // ── A script's own macros: in this frame's substitudeMacros (the page's messages and prompts are the server's) ──
     // The declared form (plans/58 第 1.5 节), registerMacroLike({ name, text }) or ({ name, replace: '变量路径' }): {{name}}
@@ -2679,12 +2882,13 @@ function shimMain(ctx, makeFetch, olderLorebooks, indexedDb, makeAssets, makeMir
       }
     },
 
-    // ── Regex, changed for this chat only (web/shared/regex.js). Through the page, so these answer as promises (await them) ──
-    // A script's frame has the chat's regex already (with the presets): the list at once, as in Tavern Helper. Any
-    // other frame asks the page (a promise of it).
+    // ── Regex, changed for this chat only (web/shared/regex.js) ──
+    // The list and a text through it at once, as in Tavern Helper, in every frame whose code asks for them (frameHolds). One
+    // that got here some other way asks the page (a promise). A change goes through the page (await it).
     getTavernRegexes: (option = { type: 'character' }) => {
       const type = ['global', 'preset'].includes(option && option.type) ? option.type : 'character'
-      return presetInfo && presetInfo.regexes ? clone(presetInfo.regexes[type] || []) : call('regex', { action: 'get', option })
+      if (presetInfo && presetInfo.regexes) return clone(presetInfo.regexes[type] || [])
+      return regexes ? clone(regexes[type].map(regexEngine.thRegex)) : call('regex', { action: 'get', option })
     },
     replaceTavernRegexes: async (regexes, option = { type: 'character' }) => {
       await call('regex', { action: 'replace', list: Array.isArray(regexes) ? regexes : [], option })
@@ -2700,7 +2904,7 @@ function shimMain(ctx, makeFetch, olderLorebooks, indexedDb, makeAssets, makeMir
       return call('regex', { action: 'get', option })
     },
     isCharacterTavernRegexesEnabled: () => true,
-    formatAsTavernRegexedString: (text, source, destination, option = {}) => call('regex', { action: 'format', text: String(text ?? ''), source, destination, depth: option && option.depth }),
+    formatAsTavernRegexedString: (text, source, destination, option = {}) => regexes ? regexed(String(text ?? ''), source, destination, option && option.depth) : call('regex', { action: 'format', text: String(text ?? ''), source, destination, depth: option && option.depth }),
 
     // ── Prompts for the next turns, kept on this chat (server/injections.mjs); a `filter` cannot be kept: such a prompt counts as on ──
     injectPrompts: (prompts, options = {}) => {
@@ -2756,13 +2960,20 @@ function shimMain(ctx, makeFetch, olderLorebooks, indexedDb, makeAssets, makeMir
     // ── Model calls the card asks for (the user allows each card once) ──
     generate: config => generate(config, false),
     generateRaw: config => generate(config, true),
-    stopGenerationById: id => call('stopGenerate', { id: String(id) }).then(() => true, () => false),
-    stopAllGeneration: () => call('stopGenerate', {}).then(() => true, () => false),
+    // Answered at once: whether this frame has such a call running (another frame's is stopped too, and said to be none).
+    stopGenerationById: id => {
+      call('stopGenerate', { id: String(id) }).catch(() => {})
+      return generating.has(String(id))
+    },
+    stopAllGeneration: () => {
+      call('stopGenerate', {}).catch(() => {})
+      return true
+    },
 
     // ── What this stands in for, and what there is none of here (web/shared/th-api.js STANDS_FOR) ──
-    getTavernHelperVersion: () => '4.8.0',
-    getFrontendVersion: () => '4.8.0',
-    getTavernVersion: () => '1.13.5',
+    getTavernHelperVersion: () => ctx.standsFor.helper,
+    getFrontendVersion: () => ctx.standsFor.helper,
+    getTavernVersion: () => ctx.standsFor.tavern,
     isAdmin: () => false,
     getExtensionType: () => null,
     getExtensionInstallationInfo: async () => null,
@@ -2808,6 +3019,15 @@ function shimMain(ctx, makeFetch, olderLorebooks, indexedDb, makeAssets, makeMir
     // With the card's extensions for a script window whose code reads them (card-scripts.js cardData).
     getCharData: () => ({ name: ctx.names.char, avatar: ctx.card?.avatar || '', data: { ...(ctx.cardData || {}), name: ctx.names.char } }),
     getPersonaNames: () => personaList().map(item => item.name),
+    // The proxies SillyTavern keeps for its own sources: there is no such list here.
+    getProxyPresetNames: () => [],
+    // The models an address has, asked as the card's own request to it (relayedFetch: the same permission and way round).
+    getModelList: async ({ apiurl, key } = {}) => {
+      const base = String(apiurl ?? '').trim().replace(/\/+$/, '').replace(/\/chat\/completions$/, '')
+      const answer = await window.fetch(`${base}/models`, { headers: key ? { Authorization: `Bearer ${key}` } : {} })
+      const { data } = await answer.json()
+      return [...new Set((Array.isArray(data) ? data : []).map(model => String((model && (model.id ?? model.name)) ?? '').trim()).filter(Boolean))].sort()
+    },
     getPersonaIds: () => personaList().map(item => item.id),
     getCurrentPersonaName: () => ctx.names.user,
     getCurrentPersonaId: () => personaList()[0].id,
@@ -2883,8 +3103,8 @@ function shimMain(ctx, makeFetch, olderLorebooks, indexedDb, makeAssets, makeMir
   for (const m of ctx.messages || []) chat[m.message_id] = stChatMessage(m)
 
   // The player's message a card added (createChatMessages): SillyTavern puts it at the end of the chat, a floor of its
-  // own with the latest floor's variables; here it waits in the input box until the card's /trigger sends it as the
-  // turn. Till the chat has it, this frame reads it as that floor: a card's opening checks its message is there, and
+  // own with the latest floor's variables; here the page keeps it (app.js waitingSaid) until the card's /trigger sends it
+  // as the turn. Till the chat has it, this frame reads it as that floor: a card's opening checks its message is there, and
   // has taken the variables, before it asks for the reply (魂穿古代当神豪). { id, text, before: the last floor without it }
   let waiting = null
   function waitForTurn(text) {
@@ -2899,7 +3119,7 @@ function shimMain(ctx, makeFetch, olderLorebooks, indexedDb, makeAssets, makeMir
     const inherited = messageVars.get(before) ?? mvuShape(ctx.vars.latest)
     ctx.messages = [...(ctx.messages || []).filter(m => m.message_id < id), { message_id: id, name, role: 'user', message: text, state: clone(inherited.stat_data ?? {}) }]
     messageVars.set(id, clone(inherited))
-    chat[id] = { name, is_user: true, is_system: false, mes: text }
+    chat[id] = stChatMessage(ctx.messages.at(-1))
     ctx.lastId = id
   }
   function dropWaiting() {
@@ -2914,9 +3134,8 @@ function shimMain(ctx, makeFetch, olderLorebooks, indexedDb, makeAssets, makeMir
   window.addEventListener('message', event => {
     if (event.source !== host || !waiting) return
     const data = event.data
-    // Another text in the input box (the player's own, or another card's): the message is no longer waiting there.
-    // Emptied, it was sent: the chat shows it as its own floor soon.
-    if (data && typeof data.agentTavernInput === 'string' && data.agentTavernInput && data.agentTavernInput !== waiting.text) dropWaiting()
+    // The player changed the words in the input box: theirs go instead (app.js waitingSaid).
+    if (data && data.agentTavernUnsaid) dropWaiting()
     if (data && data.agentTavernChat && typeof data.agentTavernChat === 'object') {
       // Sent: the chat has its floor now. Not yet (another write to the latest floor): it is still the floor after.
       if (ctx.lastId >= waiting.id) waiting = null
@@ -2927,9 +3146,24 @@ function shimMain(ctx, makeFetch, olderLorebooks, indexedDb, makeAssets, makeMir
       }
     }
   })
-  // Cards read `characters[characterId]`; characterId is this card's id here, not an index, so the card sits under both.
+  // Cards read `characters[characterId]`: its place in the list, as in SillyTavern (some check it is a number). Under the
+  // card's id too, which characterId was before 4.1.
   const characters = [helper.getCharData()]
   if (ctx.cardId) characters[ctx.cardId] = characters[0]
+  // What a card kept by that id (a chat's record under it, from before) goes on by it, or it would not be found again. A
+  // script of the player's own, a preset's or a plugin's keeps every card's things in one place: a number of each card's own,
+  // not one 0 for them all.
+  const cardNumber = () => {
+    if (!ctx.cardId) return undefined
+    // (Each script's variables without the key they are under, which the app made of that id.)
+    const kept = JSON.stringify([ctx.storage, { ...ctx.vars, scripts: Object.values(ctx.vars?.scripts || {}) }])
+    // Not in an address (the card's picture), nor as the app writes it (card:…, card-…).
+    for (let at = kept.indexOf(ctx.cardId); at >= 0; at = kept.indexOf(ctx.cardId, at + 1)) if (!/(?:\/|%2F|card[:-])$/i.test(kept.slice(Math.max(0, at - 5), at))) return ctx.cardId
+    if (!ctx.owner) return '0'
+    const own = String(parseInt(ctx.cardId.replace(/[^0-9a-f]/gi, '').slice(0, 13) || '1', 16))
+    characters[own] = characters[0]
+    return own
+  }
   // SillyTavern's callGenericPopup as scripts use it to ask the player: text (or HTML, or an element), and for INPUT a
   // field; resolves with POPUP_RESULT, or the text typed (false when cancelled), as SillyTavern's does.
   const POPUP_TYPE = { TEXT: 1, CONFIRM: 2, INPUT: 3, DISPLAY: 4, CROP: 5 }
@@ -3025,6 +3259,123 @@ function shimMain(ctx, makeFetch, olderLorebooks, indexedDb, makeAssets, makeMir
       const found = reasoningPresets.find(item => item.name === name)
       if (found) Object.assign(reasoningSettings, found)
     },
+  }
+  // SillyTavern's preset manager of its chat completion presets (preset-manager.js, 1.18), over the same presets as the Tavern
+  // Helper functions above; the shapes are SillyTavern's (server/st-library.mjs). There all of it is at hand, so reading is at
+  // once; here that holds for the preset in use, in a script's window. Any other comes a moment later: a promise, which
+  // says so when it is read as the preset itself.
+  const later = (promise, name) => {
+    const early = () => {
+      throw new Error(`预设「${name}」的内容要等一下才读得到：前面加 await（在这里只有对话正在用的预设能马上读）`) // i18n-ignore: for the script's author
+    }
+    return new Proxy(promise, {
+      get: (target, key) => (['then', 'catch', 'finally'].includes(key) ? target[key].bind(target) : typeof key === 'symbol' || key === 'constructor' ? target[key] : early()),
+      set: early, has: early, ownKeys: early, deleteProperty: early, defineProperty: early,
+    })
+  }
+  const notDone = (name, instead) => () => {
+    throw new Error(`CicaTavern 没有 ${name}：${instead}`) // i18n-ignore: for the script's author
+  }
+  const frozen = value => {
+    if (value && typeof value === 'object') Object.values(Object.freeze(value)).forEach(frozen)
+    return value
+  }
+  const presetNames = () => {
+    const { names, loaded } = presetsKnown()
+    return loaded && !names.includes(loaded) ? [...names, loaded] : [...names]
+  }
+  const presetContent = name => {
+    const inUse = name === presetsKnown().loaded
+    return inUse && !switching && presetInfo && presetInfo.st ? stInUse() : later((async () => {
+      await switching
+      return library('getCompletionPresetByName', name === presetsKnown().loaded ? 'in_use' : name)
+    })(), name)
+  }
+  const presetManager = {
+    apiId: 'openai',
+    isKeyedApi: () => false,
+    isAdvancedFormatting: () => false,
+    getAllPresets: presetNames,
+    // SillyTavern's value of a preset is its place in the list; here its name, which stays right when the list changes.
+    findPreset: name => (presetNames().includes(name) ? name : undefined),
+    getSelectedPreset: () => presetsKnown().loaded,
+    getSelectedPresetName: () => presetsKnown().loaded,
+    selectPreset: value => {
+      const names = presetNames()
+      const name = names.includes(value) ? value : names[value]
+      if (name === undefined || !helper.loadPreset(name)) throw new Error(`没有叫「${value}」的预设`) // i18n-ignore: for the script's author
+    },
+    getCompletionPresetByName: name => {
+      if (presetNames().includes(name)) return presetContent(name)
+      console.error(`Preset ${name} not found`)
+      return undefined
+    },
+    // What is set now is the preset itself here: there is nothing beside it that is not saved.
+    getPresetSettings: () => presetContent(presetsKnown().loaded),
+    getPresetList: api => {
+      if (api === 'reasoning') return { ...reasoningManager.getPresetList(), settings: reasoningSettings }
+      if (api !== undefined && api !== 'openai') return { presets: [], preset_names: {}, settings: {} }
+      const names = presetNames()
+      const presets = []
+      names.forEach((name, i) => Object.defineProperty(presets, i, { enumerable: true, configurable: true, get: () => presetContent(name) }))
+      return {
+        presets,
+        preset_names: Object.fromEntries(names.map((name, i) => [name, i])),
+        // To read: a change to SillyTavern's live settings would be kept nowhere here, so there is none (savePreset keeps one).
+        get settings() {
+          const now = presetContent(presetsKnown().loaded)
+          return typeof now.then === 'function' ? now : frozen(now)
+        },
+      }
+    },
+    savePreset: async (name, settings, { skipUpdate = false } = {}) => {
+      const preset = settings === undefined || settings === null ? await presetContent(presetsKnown().loaded) : await settings
+      await library('savePreset', String(name === undefined || name === null ? '' : name), preset, { select: !skipUpdate })
+    },
+    renamePreset: async wanted => {
+      await switching
+      if (!(await library('renamePreset', presetsKnown().loaded, wanted))) throw new Error(`预设「${presetsKnown().loaded}」没有改名：应用自带的不能改，或者已经有叫「${wanted}」的`) // i18n-ignore: for the script's author
+    },
+    deletePreset: async name => {
+      await switching
+      return library('deletePreset', name ? String(name) : presetsKnown().loaded)
+    },
+    readPresetExtensionField: ({ name, path } = {}) => {
+      const at = name || presetsKnown().loaded
+      if (!presetNames().includes(at)) return null
+      const pick = ({ extensions = {} }) => {
+        const value = path ? getPath(extensions, path) : extensions
+        return value === undefined ? null : value
+      }
+      const preset = presetContent(at)
+      return typeof preset.then === 'function' ? later(preset.then(pick), at) : pick(preset)
+    },
+    writePresetExtensionField: async ({ name, path, value } = {}) => {
+      await switching
+      const at = name || presetsKnown().loaded
+      const preset = clone(await library('getCompletionPresetByName', at === presetsKnown().loaded ? 'in_use' : at))
+      if (path) setPath(preset, ['extensions', ...toPath(path)], value)
+      else preset.extensions = value
+      await library('savePreset', at, preset)
+    },
+    updatePreset: notDone('updatePreset', '这里没有「改了还没存」的预设设置；要改就用 getCompletionPresetByName 读、改好以后 savePreset(名字, 内容)'), // i18n-ignore: for the script's author
+    savePresetAs: notDone('savePresetAs', '用 savePreset(新名字)'), // i18n-ignore: for the script's author
+    getDefaultPreset: notDone('getDefaultPreset', '应用自带的预设不会被改，不用恢复'), // i18n-ignore: for the script's author
+    updateList: notDone('updateList', 'savePreset 存好以后，列表自己会更新'), // i18n-ignore: for the script's author
+  }
+  // SillyTavern's drop-down, which a script reaches only to click it. Not listed, so looking through the manager's own does not throw.
+  Object.defineProperty(presetManager, 'select', { get: notDone('getPresetManager().select', '没有 SillyTavern 的预设下拉框；列表用 getAllPresets()，切换用 selectPreset(名字)') }) // i18n-ignore: for the script's author
+  // ── A card's extensions, by SillyTavern's names. characterId: 0 is the chat's card (`characters`); a card's id does too.
+  const UNSET = '__@@UNSET@@__'
+  const writeExtensionField = async (characterId, key, value) => {
+    const at = characterId === undefined || characterId === null || characterId === '' ? '' : cardAt(characterId)
+    if (!at) throw new Error('writeExtensionField 要说是哪张卡：写 SillyTavern.characterId') // i18n-ignore: for the script's author
+    await library('writeExtensionField', at, String(key), value === UNSET ? null : value, value === UNSET)
+    if (at !== 'current') return
+    // What the script reads next of its own card is what it wrote.
+    const { [key]: _was, ...others } = (characters[0].data && characters[0].data.extensions) || {}
+    characters[0].data.extensions = value === UNSET ? others : { ...others, [key]: clone(value) }
+    ctx.cardData = { ...ctx.cardData, extensions: characters[0].data.extensions }
   }
   // ── A turn's request through this window's listeners, before it goes (SillyTavern's own order), each changing what it is
   // given in place as there. What comes back is held to the app's own rules (server/page-request.mjs).
@@ -3222,11 +3573,42 @@ function shimMain(ctx, makeFetch, olderLorebooks, indexedDb, makeAssets, makeMir
     },
   }
   const registerSlashCommand = (name, callback, aliases, helpString) => SlashCommandParser.addCommand(name, callback, aliases, helpString)
+  const EXTENSION_SETTINGS = '__extension_settings'
+  const extensionSettings = {}
+  try {
+    Object.assign(extensionSettings, JSON.parse(localStorage.getItem(EXTENSION_SETTINGS) || '{}'))
+  } catch {}
+  let savedSettings = JSON.stringify(extensionSettings)
+  // The template plugin's as they are now (EjsTemplate.setFeatures); not among what is kept.
+  Object.defineProperty(extensionSettings, 'EjsTemplate', {
+    enumerable: true,
+    get: () => ejsFeatures,
+    set: features => EjsTemplate.setFeatures(features),
+  })
+  const saveExtensionSettings = () => {
+    const { EjsTemplate: _own, ...kept } = extensionSettings
+    const text = JSON.stringify(kept)
+    if (text === savedSettings) return
+    try {
+      localStorage.setItem(EXTENSION_SETTINGS, text)
+      savedSettings = text
+    } catch (error) {
+      console.error(error)
+    }
+  }
   const SillyTavern = {
     name1: ctx.names.user,
     name2: ctx.names.char,
     chatId: ctx.chatId,
-    characterId: ctx.cardId,
+    // Worked out when first asked for.
+    get characterId() {
+      const value = cardNumber()
+      Object.defineProperty(this, 'characterId', { value, enumerable: true, configurable: true, writable: true })
+      return value
+    },
+    set characterId(value) {
+      Object.defineProperty(this, 'characterId', { value, enumerable: true, configurable: true, writable: true })
+    },
     characters,
     chat,
     chatMetadata: {},
@@ -3254,11 +3636,27 @@ function shimMain(ctx, makeFetch, olderLorebooks, indexedDb, makeAssets, makeMir
     getRequestHeaders: () => ({ 'Content-Type': 'application/json' }),
     selectCharacterById: async () => {},
     reloadCurrentChat: async () => {},
-    saveSettingsDebounced: () => {},
-    saveSettings: async () => {},
-    powerUserSettings: { reasoning: reasoningSettings },
-    // Only the reasoning one: the others (the APIs' presets) are the app's own here.
-    getPresetManager: apiId => (apiId === 'reasoning' ? reasoningManager : null),
+    // What SillyTavern keeps of its extensions: whether EJS templates are on, as cards ask before they start; and what a
+    // script puts there of its own, kept with the card once it saves.
+    extensionSettings,
+    saveSettingsDebounced: saveExtensionSettings,
+    saveSettings: async () => saveExtensionSettings(),
+    powerUserSettings: Object.defineProperties({ reasoning: reasoningSettings }, Object.fromEntries(['personas', 'persona_descriptions'].map(key => [key, { get: () => undefined, set: notDone(`powerUserSettings.${key}`, '人设用 createPersona、updatePersonaWith、deletePersona 改') }]))), // i18n-ignore: for the script's author
+    // The presets this app has are SillyTavern's chat completion ones (mainApi). For another kind (kobold, instruct…) null, as
+    // there for a name it does not know.
+    getPresetManager: (apiId = '') => (apiId === 'reasoning' ? reasoningManager : !apiId || apiId === 'openai' ? presetManager : null),
+    // The lorebooks as SillyTavern's files, { entries: { uid: entry } }. Each call a copy of its own; one of a name there is
+    // none of is empty, as SillyTavern's server answers. Saving waits till it is saved (SillyTavern's waits a second first).
+    getWorldInfoNames: bookNames,
+    loadWorldInfo: async name => (name ? (await library('loadWorldInfo', String(name))) || { entries: {} } : undefined),
+    saveWorldInfo: async (name, data) => {
+      if (name && data) await library('saveWorldInfo', String(name), data)
+    },
+    reloadWorldInfoEditor: () => {},
+    updateWorldInfoList: async () => {},
+    writeExtensionField,
+    writeExtensionFieldBulk: async () => notDone('writeExtensionFieldBulk', '一张一张用 writeExtensionField 写')(), // i18n-ignore: for the script's author
+    constants: { unset: UNSET },
     extensionPrompts,
     setExtensionPrompt,
     ARGUMENT_TYPE,
@@ -3270,9 +3668,17 @@ function shimMain(ctx, makeFetch, olderLorebooks, indexedDb, makeAssets, makeMir
     registerSlashCommand,
     executeSlashCommandsWithOptions: runSlash,
     executeSlashCommands: text => runSlash(text),
-    // A card's page that changed SillyTavern.chat[i].mes in place, then saves the chat: the floors it changed.
-    saveChat: () => saveChatFrom(chat.map(m => (m ? m.mes : undefined))),
+    // A card's page that changed SillyTavern.chat[i].mes in place, then saves the chat: the floors it changed. The opening
+    // put on another of its swipes is switched to that one, its variables with it, not written over with its text.
+    saveChat: async () => {
+      const first = (ctx.messages || []).find(m => m.message_id === 0)
+      const to = chat[0] && chat[0].swipe_id
+      if (first && ctx.openings > 1 && Number.isInteger(to) && to !== swipesOf(first).swipe_id) return void (await helper.setChatMessages([{ message_id: 0, swipe_id: to }]))
+      await saveChatFrom(chat.map(m => (m ? m.mes : undefined)))
+    },
   }
+  // Not listed: a script that copies the whole of getContext() goes on.
+  Object.defineProperty(SillyTavern, 'createCharacterData', { get: notDone('createCharacterData', '新建角色卡用 createCharacter(名字, { description, first_messages… })') }) // i18n-ignore: for the script's author
   SillyTavern.getContext = () => SillyTavern
   // SillyTavern's isGenerating as a card's script imports it from SillyTavern's page (`import { isGenerating } from
   // './script.js'`, the app's /script.js): it runs in this frame and asks this, the page's word as it last came.
@@ -3300,6 +3706,8 @@ function shimMain(ctx, makeFetch, olderLorebooks, indexedDb, makeAssets, makeMir
   // here, by message), parent.SillyTavern with a copy of the chat (saveChat sends back what changed). What this frame
   // calls on its window (frame.contentWindow.refresh()) goes to it by message with the chat as it is then; its
   // contentDocument and ResizeObserver are stand-ins that follow the height it tells.
+  // Only where the browser cannot load the frame as one world with its pages (ctx.world, frame-world.js): there they
+  // are one origin as in SillyTavern, and need none of this.
   const NESTED_GETTERS = /^(?:chat|messages|(?:get|read)[A-Z_]\w*)$/
   const nestedPages = new Map()
   const nestedOf = new WeakMap()
@@ -3399,6 +3807,7 @@ function shimMain(ctx, makeFetch, olderLorebooks, indexedDb, makeAssets, makeMir
     const page = new Proxy({}, {
       get: (_, key) => {
         if (key === 'SillyTavern') return tavern
+        if (key === 'parent' || key === 'top') return page
         if (key === 'postMessage') return (...args) => real.postMessage(...args)
         try {
           const value = real[key]
@@ -3411,6 +3820,9 @@ function shimMain(ctx, makeFetch, olderLorebooks, indexedDb, makeAssets, makeMir
     try {
       window.parent = page
     } catch {}
+    // window.top as this page's code reaches for it (shared/host-window.js). Read this way as this very code may go through there too.
+    const top = Reflect.get(window, 'top')
+    Object.defineProperty(window, '__cicaHost', { value: from => (from === window || from === top ? page : from) })
     addEventListener('message', event => {
       if (event.source !== real || !event.data) return
       const data = event.data
@@ -3460,7 +3872,7 @@ function shimMain(ctx, makeFetch, olderLorebooks, indexedDb, makeAssets, makeMir
   const srcdocOf = FrameProto && Object.getOwnPropertyDescriptor(FrameProto, 'srcdoc')
   const windowOf = FrameProto && Object.getOwnPropertyDescriptor(FrameProto, 'contentWindow')
   const documentOf = FrameProto && Object.getOwnPropertyDescriptor(FrameProto, 'contentDocument')
-  if (srcdocOf && windowOf && documentOf) {
+  if (!ctx.world && srcdocOf && windowOf && documentOf) {
     Object.defineProperty(FrameProto, 'srcdoc', {
       configurable: true,
       enumerable: true,
@@ -3477,7 +3889,7 @@ function shimMain(ctx, makeFetch, olderLorebooks, indexedDb, makeAssets, makeMir
         for (const [old, page] of nestedPages) if (!page.frame.isConnected) nestedPages.delete(old)
         nestedOf.set(this, id)
         nestedPages.set(id, { frame: this, html: String(html ?? ''), height: before?.height ?? 0, width: before?.width ?? 0, watchers: new Set() })
-        srcdocOf.set.call(this, withPrelude(html, nestedPrelude(id, this)))
+        srcdocOf.set.call(this, withPrelude(reachHostHtml(html), nestedPrelude(id, this)))
       },
     })
     // A page made as a file of its own (a Blob's address given to src) is such a page too: the same goes ahead of it.
@@ -3742,7 +4154,7 @@ function shimMain(ctx, makeFetch, olderLorebooks, indexedDb, makeAssets, makeMir
   // @api-meta model.list {"since": "4.0.0", "needs": ["model"], "errors": "看 error.code：undeclared、unavailable、no-chat"}
   // @api model.pick | CicaTavern.model.pick() → Promise<{ label } 或 null> | 插件 | 请玩家给这个插件单独选一个模型（应用弹出选择框），以后用 model: 'own' 调它；不选是 null。玩家也能在插件的「权限」里改
   // @api-meta model.pick {"since": "4.0.0", "needs": ["model"], "click": "玩家刚点过这个插件", "errors": "看 error.code：need-gesture（没有刚点过）、undeclared、unavailable"}
-  // @api model.generate | CicaTavern.model.generate({ prompt, system?, context?, model?, maxTokens?, onText?, id? }) → Promise<{ text, model, cut, usage }> | 都可以 | 调一次模型，内容不进对话。context 是 'chat'（默认，带角色卡、世界书和剧情）或 'none'（只发 system 和 prompt）；model 是 model.list 里的 id，默认 'chat'；maxTokens 默认 8192，最多 32768。onText(目前为止的全文) 边写边调用。cut 为 true 是写到上限被截断；usage 是 { input, output }。回复正在写时也能调。每个插件（或卡）同时 2 次、每分钟 10 次，各算各的
+  // @api model.generate | CicaTavern.model.generate({ prompt, system?, context?, model?, maxTokens?, onText?, id? }) → Promise<{ text, model, cut, usage }> | 都可以 | 调一次模型，内容不进对话。context 是 'chat'（默认，带角色卡、世界书和剧情）或 'none'（只发 system 和 prompt）；model 是 model.list 里的 id，默认 'chat'；maxTokens 不写是 32000（玩家在供应商里填的「最大输出 token」更大就按玩家的，更小也按玩家的），最多 65536。思考也算在里面。4.0.x 默认 8192，最多 32768。onText(目前为止的全文) 边写边调用。cut 为 true 是写到上限被截断；usage 是 { input, output }。回复正在写时也能调。每个插件（或卡）同时 2 次、每分钟 10 次，各算各的
   // @api-meta model.generate {"since": "4.0.0", "needs": ["model"], "errors": "看 error.code：no-model（选的那个没有，不会改用别的）、not-allowed（玩家没允许）、busy、too-many、stopped、invalid、chat-changed、failed"}
   // @api model.stop | CicaTavern.model.stop(id?) → Promise<number> | 都可以 | 停下自己用 model.generate 发出的调用，写 id 只停那一个；返回停了几个
   // @api-meta model.stop {"since": "4.0.0", "needs": ["model"], "errors": "没有在写的返回 0"}
@@ -3750,8 +4162,8 @@ function shimMain(ctx, makeFetch, olderLorebooks, indexedDb, makeAssets, makeMir
   // @api-meta chat.info {"since": "4.0.0", "needs": ["system"], "errors": "看 error.code：no-chat、undeclared、unavailable"}
   // @api chat.messages | CicaTavern.chat.messages({ from?, limit? }?) → Promise<{ total, from, next, messages }> | 都可以 | 读当前分支的整段对话，一次最多 100 楼（合计约 30 万字）；from 是从第几楼读起，负数从末尾数；next 是下一页的 from，读完是 null。每楼 { messageId, nodeId, role, text, hidden, version, versions }
   // @api-meta chat.messages {"since": "4.0.0", "needs": ["history"], "errors": "看 error.code：invalid、no-chat、undeclared、unavailable"}
-  // @api chat.addVersion | CicaTavern.chat.addVersion(text, { nodeId }?) → Promise<{ nodeId, versions }> | 都可以 | 给最新的回复加一个版本并翻到它：变量和游戏照原来那版，原来那版还在，玩家左右翻就能换回。写 nodeId（开始时最新回复的）就只在它还是最新一楼、还显示着时才加
-  // @api-meta chat.addVersion {"since": "4.0.0", "needs": ["messages"], "errors": "看 error.code：changed（最新的回复换了）、busy（正在生成）、no-reply、folded、archived、subscription（Claude 订阅写的，改用 setChatMessages）、invalid"}
+  // @api chat.addVersion | CicaTavern.chat.addVersion(text, { nodeId }?) → Promise<{ nodeId, versions }> | 都可以 | 给最新的回复加一个版本并翻到它：变量和游戏照原来那版，原来那版还在，玩家左右翻就能换回。写 nodeId（开始时最新回复的）就只在它还是最新一楼、还显示着时才加。4.0.1 起，最新一楼只有思考、没有正文时，放进去的就是这一轮的正文，变量和游戏按它算
+  // @api-meta chat.addVersion {"since": "4.0.0", "needs": ["messages"], "errors": "看 error.code：changed（最新的回复换了）、busy（正在生成）、no-reply、folded、archived、subscription（这条回复不支持加版本，改用 setChatMessages）、invalid"}
   // @api chat.showVersion | CicaTavern.chat.showVersion(nodeId) → Promise<{ nodeId }> | 都可以 | 最新的回复翻到它的另一个版本，nodeId 是那一版的
   // @api-meta chat.showVersion {"since": "4.0.0", "needs": ["messages"], "errors": "同 chat.addVersion"}
   // @api memory.add | CicaTavern.memory.add({ kind, title, text, keys? }) → Promise<条目> | 插件 | 往记忆簿加一条，kind 是 'person'、'event'、'thing' 或 'promise'；标题最多 40 字，正文最多 600 字。玩家在记忆簿里能看到、能撤销
@@ -3840,7 +4252,7 @@ function shimMain(ctx, makeFetch, olderLorebooks, indexedDb, makeAssets, makeMir
   // @api-meta panel.setTitle {"since": "3.0.0", "needs": ["panel"], "errors": "同 panel.open；超过 30 个字截掉"}
   // @api context.usage | CicaTavern.context.usage() → Promise<{ used, window, threshold, auto, source }> | 插件 | 这段对话上下文用了多少：和顶栏「8.6万/100万」同一个数（上一轮实际算的，不算思考；刚压缩完是 0），window 是模型上限，threshold 是到多少自动压缩，auto 是开没开自动压缩，source 是上限从哪来（set 玩家设的、learned、table、guess）
   // @api-meta context.usage {"since": "3.2.0", "needs": ["system"], "errors": "没声明 system、插件关着、对话切走了：Promise 以 Error 拒绝"}
-  // @api context.archive | CicaTavern.context.archive() → Promise<{ summary, turns, at, model, kept } 或 null> | 插件 | 当前分支上最新一份剧情存档：summary 正文，turns 压缩到第几轮，at 时间，model 写它的模型，kept 是不用模型、只留原文时留的轮数；没有存档是 null
+  // @api context.archive | CicaTavern.context.archive() → Promise<{ summary, turns, at, model, kept, by } 或 null> | 插件 | 当前分支上最新一份剧情存档：summary 正文，turns 压缩到第几轮，at 时间，model 写它的模型，kept 是不用模型、只留原文时留的轮数，by 是写它的插件的名字（4.0.1 起；应用写的是 null，插件写的 model 是 null）；没有存档是 null
   // @api-meta context.archive {"since": "3.2.0", "needs": ["system"], "errors": "同 context.usage"}
   // @api memory.list | CicaTavern.memory.list({ kind?, since? }?) → Promise<条目[]> | 插件 | 当前分支在用的记忆簿条目 { id, kind, title, keys, text, from, to, pinned, story? }，旧版或未标注时可无 story；可选标注含 when（时间）、people（涉及人物数组）、knownBy（知情人数组，空数组表示待核实）、basis（fact/rumor/guess）、state（open/done/cancelled/past）、muted（仅留档）。读取包含受限条目，勿当作角色已知。from、to 是整数轮次；kind 只要一类（person、event、thing、promise），since 只要到这一轮还有效的；玩家关着长期记忆时是空数组
   // @api-meta memory.list {"since": "3.2.0", "needs": ["system"], "errors": "同 context.usage"}
@@ -3854,6 +4266,10 @@ function shimMain(ctx, makeFetch, olderLorebooks, indexedDb, makeAssets, makeMir
   // @api-meta vn.state {"since": "3.2.0", "needs": ["system"], "errors": "同 context.usage"}
   // @api context.onCompaction | CicaTavern.context.onCompaction(fn) → stop() | 插件 | 剧情存档有变化时调用 fn({ chatId, nodeId, revision, eventId, kind })：kind 是 compactionStarted（开始压缩）、compaction（压缩完、存好了）、compactionFailed、compactionEdited（玩家改了存档）、compactionDropped（撤销了存档）、reload（切了分支、回退或同步了，状态要重读）。只说变了，不带内容：要内容调 context.archive()。只发保存成功之后的，页面关着、切走时的不补发：回来时自己重读一遍
   // @api-meta context.onCompaction {"since": "3.2.0", "needs": ["system"], "errors": "不会失败；没声明 system 时收不到"}
+  // @api compaction.provide | CicaTavern.compaction.provide(fn) → Promise<remove()> | 插件 | 登记：压缩时由你来写剧情存档，写不成由应用写。fn(task) 返回存档的文字（模型的原话就行，标签由应用去掉），或 { summary, memory }；返回 null 这次不接，由应用写；抛错时玩家看到原因，存档不动。自动压缩也先问你，最多等 180 秒，没写成就由应用写。task：by 是谁发起的（'player'、'plugin'，自动压缩是 'auto'），names，direct（true 是直连对话），opening 开场，turns 上次压缩以后的每一轮 [{ turn, user, reply }]（不含隐藏、删除的和思考），archive 之前的存档 { summary, turns } 或 null（新的要把它也写进去），instruction 应用自己会发给模型的完整说明，memory 声明了 memoryWrite、这次会写记忆时是 { entries }（交回的 memory 写 { entries: [{ kind, title, text, keys }], removed: ['标题'] }），signal 玩家停下时触发。剧情存档至少 200 字，最多 6 万字。登记随框架，每次加载登记一次；同一个插件再登记，用新的
+  // @api-meta compaction.provide {"since": "SINCE_4_0_1", "needs": ["compact"], "errors": "看 error.code：undeclared、not-allowed（玩家关了这一项）、invalid（没传函数）"}
+  // @api compaction.run | CicaTavern.compaction.run() → Promise<{ turns, chars, by }> | 插件 | 现在就把打开的对话压缩一次：自己登记过 provide 就由自己写，没有就由应用写（花玩家的钱，还要声明 model，第一次用时问玩家）。turns 是压缩到第几轮，chars 是存档字数，by 是写它的插件的名字，应用写的是 null
+  // @api-meta compaction.run {"since": "SINCE_4_0_1", "needs": ["compact"], "errors": "看 error.code：busy、no-chat、too-few（没有够压缩的剧情）、undeclared、not-allowed、stopped（玩家停了）、changed（写的时候剧情变了）、chat-changed、too-short、too-long、failed"}
   // @api memory.onChange | CicaTavern.memory.onChange(fn) → stop() | 插件 | 记忆簿有变化时调用 fn（同上，kind 是 memory 或 reload）：压缩顺带写了记忆、边玩边整理、玩家改了记忆簿。要内容调 memory.list()；不补发。仅页面的可选标志 CicaTavern.memory.notifiesSwitch === true 表示开关变化也会通知，无需轮询；旧版可无此标志
   // @api-meta memory.onChange {"since": "3.2.0", "needs": ["system"], "errors": "不会失败；没声明 system 时收不到"}
   // @api vn.onChange | CicaTavern.vn.onChange(fn) → stop() | 插件 | 视觉小说换了地点、人或读到下一句时调用 fn（kind 是 vn 或 reload）；要内容调 vn.state()
@@ -4072,6 +4488,11 @@ function shimMain(ctx, makeFetch, olderLorebooks, indexedDb, makeAssets, makeMir
       archive: () => call('pluginRead', { chat: ctx.chatId, what: 'archive' }),
       onCompaction: listener => listenTo(noticeListeners.context, listener),
     },
+    // Writing the story archive in the app's place (web/plugin-compaction.js; declared: compact).
+    compaction: {
+      provide: compactProvide,
+      run: () => call('compactRun', {}),
+    },
     memory: {
       get notifiesSwitch() { return true },
       list: (options = {}) => call('pluginRead', { chat: ctx.chatId, what: 'memory', kind: options && typeof options.kind === 'string' ? options.kind : null, since: options && Number.isInteger(options.since) ? options.since : null }),
@@ -4235,8 +4656,7 @@ function shimMain(ctx, makeFetch, olderLorebooks, indexedDb, makeAssets, makeMir
     if (stub) {
       stub.id = 'chat'
       stub.dataset.agentTavernStub = ''
-      // The frame does not scroll (its page is the window's size): what is put here does, a status bar taller than
-      // the docked window too.
+      // What is put here scrolls in it, a status bar taller than the docked window too (letStubScroll: by touch on an iPhone).
       // What is put in it takes the clicks, not the chat itself: a script's own page beside it is not under it (发版前审查 11).
       stub.style.cssText = 'position: fixed; inset: 0; overflow: auto; overscroll-behavior: contain; pointer-events: none'
       const message = document.createElement('div')
@@ -4308,6 +4728,45 @@ function shimMain(ctx, makeFetch, olderLorebooks, indexedDb, makeAssets, makeMir
       }
       if (makeMirror && ctx.mirrorAnchors) mirror = makeMirror({ ctx, post, call, host, side: 'script', floorText })
     }
+    // SillyTavern's page has a bar over its chat and the input box under it, and a layer laid over the chat (a stage the
+    // story is played on) leaves both free: a script measures them (#top-bar, #form_sheld), or leaves room for their usual
+    // height. Two boxes stand where they are in this window: along its top and bottom, or, with the window full for such a
+    // layer, where the app's input box shows through it (`agentTavernInputBox`, web/card-scripts.js). Nothing shows of them;
+    // what a script puts in one does, and takes the clicks. Only for a script that looks for them.
+    const BAR_TOP = 42
+    const BAR_BOTTOM = 68
+    let inputBox = null
+    /** Where the room between them is: { top, bottom } in this window. */
+    const between = height => ({ top: BAR_TOP, bottom: inputBox ? inputBox.top : height - BAR_BOTTOM })
+    const bars = (ctx.stubBars ? [['top-bar', 'top-settings-holder'], ['form_sheld', 'send_form']] : []).map(([id, inner]) => {
+      const bar = document.createElement('div')
+      bar.id = id
+      const inside = document.createElement('div')
+      inside.id = inner
+      for (const node of [bar, inside]) node.setAttribute(OWN, '')
+      bar.append(inside)
+      return bar
+    })
+    const placeBars = () => {
+      if (!bars.length || !document.body) return
+      const [top, form] = bars
+      // Over a script's own word: one lays SillyTavern's input box anew with its styles, and measures it then.
+      const set = (node, style) => {
+        for (const [name, value] of Object.entries({ display: 'block', 'box-sizing': 'border-box', margin: '0', padding: '0', border: '0', background: 'none', transform: 'none', 'min-height': '0', 'max-height': 'none', 'min-width': '0', 'max-width': 'none', 'pointer-events': 'none', ...style })) node.style.setProperty(name, value, 'important')
+      }
+      set(top, { position: 'fixed', 'z-index': '1', left: '0', right: '0', top: '0', bottom: 'auto', width: 'auto', height: `${BAR_TOP}px` })
+      set(form, { position: 'fixed', 'z-index': '1', ...(inputBox ? { left: `${inputBox.left}px`, top: `${inputBox.top}px`, right: 'auto', bottom: 'auto', width: `${inputBox.width}px`, height: `${inputBox.height}px` } : { left: '0', right: '0', top: 'auto', bottom: '0', width: 'auto', height: `${BAR_BOTTOM}px` }) })
+      for (const bar of bars) set(bar.firstElementChild, { position: 'static', width: 'auto', height: '100%' })
+      for (const bar of bars) if (!bar.isConnected) document.body.append(bar)
+    }
+    if (bars.length) {
+      const clicks = document.createElement('style')
+      clicks.setAttribute(OWN, '')
+      clicks.textContent = `[${OWN}] > :not([${OWN}]) { pointer-events: auto }`
+      document.head.append(clicks)
+      placeBars()
+      document.addEventListener('readystatechange', placeBars)
+    }
     /** Something a script put in the stand-in chat (only the empty message there counts for nothing). */
     const stubUsed = () => {
       const ours = node => Boolean(mirror?.mine(node)) || node.hasAttribute(OWN) || Boolean(node.closest('[data-agent-tavern-text]')) || Boolean(node.closest('[hidden][' + OWN + ']'))
@@ -4341,6 +4800,7 @@ function shimMain(ctx, makeFetch, olderLorebooks, indexedDb, makeAssets, makeMir
     } catch {}
     const rootOf = item => item.shadowRoot || roots.get(item) || null
     const placed = () => [...(document.body?.children ?? []), ...[...document.documentElement.children].filter(item => item !== document.head && item !== document.body)]
+      .flatMap(item => (bars.includes(item) ? [...item.querySelectorAll('*')].filter(node => !node.hasAttribute(OWN) && node.parentElement.hasAttribute(OWN)) : [item]))
       .filter(item => item !== stub && !SKIPPED.test(item.tagName))
     // A box of display: contents has none of its own, and is never "visible" itself: what is in it is looked at (a
     // card's phone and its button in one, one card's #fc-phone-root on <html>, were taken for nothing drawn).
@@ -4369,6 +4829,27 @@ function shimMain(ctx, makeFetch, olderLorebooks, indexedDb, makeAssets, makeMir
       const budget = { n: 3000 }
       return placed().some(item => drawsSomething(item, budget))
     }
+    /** Something drawn at the top level in the page's own flow: positioned boxes are over the stand-in chat, this is under it. */
+    const flowsUnderStub = () => {
+      const stack = placed()
+      let budget = 3000
+      while (stack.length && budget-- > 0) {
+        const node = stack.pop()
+        if (SKIPPED.test(node.tagName) || !drawn(node) || getComputedStyle(node).position !== 'static') continue
+        const box = node.getBoundingClientRect()
+        const own = MEDIA.test(node.tagName) || [...node.childNodes].some(child => child.nodeType === 3 && child.data.trim()) || getComputedStyle(node).backgroundImage !== 'none' || !/^(transparent|rgba\([^)]*,\s*0\))$/.test(getComputedStyle(node).backgroundColor)
+        if (own && box.width > 0 && box.height > 0) return true
+        stack.push(...children(node))
+      }
+      return false
+    }
+    // Safari on iPhone does not scroll by touch a box with pointer-events: none, whatever is in it takes: the stand-in
+    // chat takes them while what is in it is taller than the window, unless a script's own page lies under it.
+    const letStubScroll = () => {
+      if (!stub) return
+      const takes = stub.scrollHeight > stub.clientHeight + 1 && !flowsUnderStub() ? 'auto' : 'none'
+      if (stub.style.pointerEvents !== takes) stub.style.pointerEvents = takes
+    }
     const isModal = item => {
       try {
         return item.matches(':modal')
@@ -4383,11 +4864,25 @@ function shimMain(ctx, makeFetch, olderLorebooks, indexedDb, makeAssets, makeMir
      */
     const covers = item => {
       const box = item.getBoundingClientRect()
+      // Cut to a shape, it is only where that is (a phone's frame over the whole page, cut to its button).
+      if (getComputedStyle(item).clipPath !== 'none' && !fillsItsBox(item, box)) return ''
       const width = document.documentElement.clientWidth || innerWidth
       const height = document.documentElement.clientHeight || innerHeight
       const w = Math.min(box.right, width) - Math.max(box.left, 0)
-      const h = Math.min(box.bottom, height) - Math.max(box.top, 0)
-      return w >= width - Math.max(8, width * 0.02) && h >= height - Math.max(8, height * 0.02)
+      const [top, bottom] = [Math.max(box.top, 0), Math.min(box.bottom, height)]
+      const slack = Math.max(8, height * 0.02)
+      if (w < width - Math.max(8, width * 0.02)) return ''
+      if (bottom - top >= height - slack) return 'all'
+      // Or all the room between SillyTavern's bar and its input box, for a script that looks for them.
+      if (!bars.length) return ''
+      const room = between(height)
+      return top <= room.top + slack && bottom >= room.bottom - slack ? 'stage' : ''
+    }
+    /** Whether `item`, cut by a clip-path, is still there at its box's corners and middle. */
+    function fillsItsBox(item, box) {
+      const root = item.getRootNode()
+      const at = (from, to, part) => Math.max(from + (to - from) * part, 1)
+      return [0.04, 0.5, 0.96].every(x => [0.08, 0.5, 0.92].every(y => root.elementsFromPoint(Math.min(at(box.left, box.right, x), innerWidth - 2), Math.min(at(box.top, box.bottom, y), innerHeight - 2)).includes(item)))
     }
     // A layer laid over the page that the player can click (pointer-events: none is a frame for floating things that
     // lets the page under it be used, as SillyTavern's page stays usable under a galgame's host until it opens).
@@ -4417,12 +4912,12 @@ function shimMain(ctx, makeFetch, olderLorebooks, indexedDb, makeAssets, makeMir
     // Layers that covered the small window but not the big one (a fixed size): not taken for a full one again.
     const misfits = new WeakSet()
     /** The layer that covers the window, the nearest the top of the page first; null when none does. */
-    function coverOf() {
+    function coverOf(only = '') {
       const queue = placed().map(item => [item, 0])
       for (let n = 0; queue.length && n < 800; n++) {
         const [item, depth] = queue.shift()
         if (SKIPPED.test(item.tagName) || !drawn(item)) continue
-        if ((isModal(item) && !byItself(item)) || (!misfits.has(item) && layer(item) && covers(item))) return item
+        if ((isModal(item) && !byItself(item)) || (!misfits.has(item) && layer(item) && (only ? covers(item) === only : covers(item)))) return item
         if (depth < 6) queue.push(...children(item).map(child => [child, depth + 1]))
       }
       return null
@@ -4437,6 +4932,8 @@ function shimMain(ctx, makeFetch, olderLorebooks, indexedDb, makeAssets, makeMir
     let fullSince = 0
     let fitted = false
     let fullFor = null
+    // The layer it is full for leaves the input box free ('stage'), or is over everything.
+    let stage = false
     let maybe = null
     let lost = 0
     const settle = ms => setTimeout(() => check(), ms)
@@ -4445,10 +4942,14 @@ function shimMain(ctx, makeFetch, olderLorebooks, indexedDb, makeAssets, makeMir
         const there = fullFor.isConnected && drawn(fullFor)
         if (there && isModal(fullFor)) {
           lost = 0
+          stage = false
           return true
         }
         if (there && takesClicks(fullFor)) {
-          if (covers(fullFor)) {
+          const how = covers(fullFor)
+          if (how) {
+            // Over a stage, a layer over everything (a menu of its own) takes the input box's place too.
+            stage = how === 'stage' && !coverOf('all')
             if (mode === 'full') fitted = true
             lost = 0
             return true
@@ -4489,6 +4990,7 @@ function shimMain(ctx, makeFetch, olderLorebooks, indexedDb, makeAssets, makeMir
         return false
       }
       fullFor = found
+      stage = !isModal(found) && covers(found) === 'stage'
       fitted = mode === 'full'
       maybe = null
       return true
@@ -4501,14 +5003,15 @@ function shimMain(ctx, makeFetch, olderLorebooks, indexedDb, makeAssets, makeMir
     const check = (idle = false) => {
       const full = fullNow()
       const visible = full || shown()
+      letStubScroll()
       let grew = false
       if (press && Date.now() - press.at > 5000) press = null
       if (press && visible && drawnCount() > press.count) {
         grew = true
         press = null
       }
-      const now = `${visible}/${full}`
-      if (now !== told || grew) post('scriptView', { visible, full, ...(again && !grew ? { again: true } : {}) })
+      const now = `${visible}/${full}${full && stage ? '/stage' : ''}`
+      if (now !== told || grew) post('scriptView', { visible, full, ...(full && stage ? { stage: true } : {}), ...(again && !grew ? { again: true } : {}) })
       again = false
       // Changes that keep coming (an animation by styles) with nothing new to tell are looked at less and less often.
       // Not the look taken every second with nothing changed: the next change after it is looked at at once.
@@ -4582,6 +5085,13 @@ function shimMain(ctx, makeFetch, olderLorebooks, indexedDb, makeAssets, makeMir
     }, true)
     window.addEventListener('message', event => {
       if (event.source !== host || !event.data) return
+      if (event.data.agentTavernInputBox !== undefined) {
+        const box = event.data.agentTavernInputBox
+        inputBox = box && ['left', 'top', 'width', 'height'].every(name => Number.isFinite(box[name])) ? box : null
+        placeBars()
+        // As SillyTavern's page changing its size: what measures the bars does so again.
+        window.dispatchEvent(new Event('resize'))
+      }
       if (typeof event.data.agentTavernMode === 'string') {
         const was = mode
         mode = event.data.agentTavernMode
@@ -4704,7 +5214,7 @@ function shimMain(ctx, makeFetch, olderLorebooks, indexedDb, makeAssets, makeMir
           return result
         }
       }
-      if (key === 'parent' || key === 'window' || key === 'self') return fakeParent
+      if (key === 'parent' || key === 'top' || key === 'window' || key === 'self') return fakeParent
       if (key === '$' || key === 'jQuery') return hostQuery
       // A message's frame grows with what is in it: SillyTavern's window is the page's. A script's frame is a window of
       // its own (web/card-scripts.js), small while docked: what it draws by "SillyTavern's window" has to fit there. So is
@@ -4712,18 +5222,86 @@ function shimMain(ctx, makeFetch, olderLorebooks, indexedDb, makeAssets, makeMir
       if (key === 'innerHeight') return ctx.scriptFrame || ctx.fullPage ? window.innerHeight : ctx.viewport.height
       if (key === 'innerWidth') return ctx.scriptFrame || ctx.fullPage ? window.innerWidth : ctx.viewport.width
       const value = Reflect.get(target, key)
-      return typeof value === 'function' ? value.bind(target) : value
+      // The browser's own functions want the window they are of. A class goes as it is: bound, it lost what is on it
+      // (`parent.URL.createObjectURL`), and was not the same class as here.
+      return typeof value === 'function' && !Object.prototype.hasOwnProperty.call(value, 'prototype') ? value.bind(target) : value
     },
     // What a card keeps on "SillyTavern's window" (`parent.__its_slot__ = …`, read back as the sign it mounted) is
     // kept on this frame's window, where it reads it from; only the names above stay ours.
     set: (target, key, value) => {
-      if (!['document', 'postMessage', 'dispatchEvent', 'parent', 'window', 'self', '$', 'jQuery', 'innerHeight', 'innerWidth'].includes(key)) Reflect.set(target, key, value)
+      if (!['document', 'postMessage', 'dispatchEvent', 'parent', 'top', 'window', 'self', '$', 'jQuery', 'innerHeight', 'innerWidth'].includes(key)) Reflect.set(target, key, value)
       return true
     },
   })
   try {
     window.parent = fakeParent
   } catch {}
+  // `window.top` cannot be given another value as `parent` is: code that reaches for it comes in with the window it starts
+  // from passed through this (shared/host-window.js). The page's HTML has been through it (render.js); below, what comes
+  // in later: a script made by code (jQuery's load and html() make theirs so), a page written in, a file made here.
+  const realTop = window.top
+  Object.defineProperty(window, '__cicaHost', { value: from => (from === window || from === realTop ? fakeParent : from) })
+  const PROGRAM = /^\s*(?:module|(?:text|application)\/(?:x-)?(?:java|ecma)script)?\s*(?:;|$)/i
+  const passTop = win => {
+    if (typeof win.HTMLScriptElement === 'function') {
+      const script = win.HTMLScriptElement.prototype
+      const codeOf = (element, text) => (PROGRAM.test(element.type || '') ? reachHost(text ?? '') : text)
+      for (const [name, from] of [['text', script], ['textContent', win.Node.prototype], ['innerHTML', win.Element.prototype], ['innerText', win.HTMLElement.prototype]]) {
+        const own = Object.getOwnPropertyDescriptor(from, name)
+        if (!own || !own.set) continue
+        Object.defineProperty(script, name, {
+          configurable: true,
+          enumerable: true,
+          get() {
+            return own.get.call(this)
+          },
+          set(value) {
+            own.set.call(this, codeOf(this, value))
+          },
+        })
+      }
+      for (const name of ['append', 'appendChild']) {
+        const add = script[name]
+        Object.defineProperty(script, name, {
+          configurable: true,
+          writable: true,
+          value(...nodes) {
+            for (const node of nodes) if (node && node.nodeType === 3) node.data = codeOf(this, node.data)
+            return add.apply(this, nodes.map(node => (typeof node === 'string' ? codeOf(this, node) : node)))
+          },
+        })
+      }
+    }
+    if (typeof win.Range === 'function' && win.Range.prototype.createContextualFragment) {
+      const make = win.Range.prototype.createContextualFragment
+      win.Range.prototype.createContextualFragment = function (html) {
+        return make.call(this, reachHostHtml(html))
+      }
+    }
+    if (typeof win.Blob === 'function') {
+      win.Blob = new Proxy(win.Blob, {
+        construct(made, [parts, options, ...rest], target) {
+          const type = String((options && options.type) || '')
+          const through = /html/i.test(type) ? reachHostHtml : type && PROGRAM.test(type) ? reachHost : null
+          const list = through && Array.isArray(parts) ? parts.map(part => (typeof part === 'string' ? through(part) : part)) : parts
+          return Reflect.construct(made, list === undefined ? [] : [list, options, ...rest], target)
+        },
+      })
+    }
+  }
+  /** The same for what is written into a document. */
+  const passWrites = ({ Document, document }) => {
+    if (typeof Document !== 'function' || !(document instanceof Document)) return
+    for (const name of ['write', 'writeln']) {
+      const write = document[name]
+      document[name] = function (...parts) {
+        return write.call(this, reachHostHtml(parts.join('')))
+      }
+    }
+  }
+  passTop(window)
+  passWrites(window)
+  if (kinOf) kinOf[0]({ outer: window, host: () => fakeParent, reachHtml: reachHostHtml, passTop, passWrites, prelude: kinOf[1], given: ['localStorage', 'sessionStorage', 'indexedDB'], secure: secureStandIns, broke: () => post('worldBroke', {}) })
   // A message's frame of a card whose scripts look for its markup: what of it they look for goes to the card's scripts'
   // window as a copy, and comes back as they change it (plans/63, frameMirror).
   if (makeMirror && ctx.mirrorAnchors && !ctx.scriptFrame && !ctx.owner && !ctx.plugin) makeMirror({ ctx, post, call, host, side: 'message' })
@@ -4813,7 +5391,7 @@ export function installFrameBridge(handlers) {
   // What the frames may ask the page for, each answered with its result (handlers in web/app.js).
   // What a refusal of plugin.storage is, for the plugin's code (error.code); the words beside it are the player's.
   const STORAGE_CODES = ['conflict', 'quota', 'unavailable', 'chat-gone', 'chat-changed', 'damaged', 'invalid', 'failed']
-  const ANSWERED = ['chatHistory', 'appApi', 'pluginReach', 'pluginsList', 'pluginsEmit', 'pluginsHandle', 'pluginsAsk', 'pluginsAnswer', 'pluginPage', 'uiMenu', 'uiMessage', 'uiDialog', 'uiScroll', 'commandSet', 'commandsList', 'commandAnswer', 'state', 'chatVars', 'mvuParse', 'editMessage', 'createMessages', 'deleteMessages', 'worldbook', 'generate', 'stopGenerate', 'ejs', 'fetch', 'fetchCancel', 'fetchAllow', 'inject', 'regex', 'audio', 'preset', 'openSlab', 'spar', 'switchHero', 'simAct', 'pluginPost', 'pluginStorage', 'pluginPanel', 'pluginSettings', 'pluginWindow', 'help', 'pluginRead', 'vnState', 'voiceSpeak', 'voiceStop', 'reasoningTag', 'macroLike']
+  const ANSWERED = ['chatHistory', 'appApi', 'pluginReach', 'pluginsList', 'pluginsEmit', 'pluginsHandle', 'pluginsAsk', 'pluginsAnswer', 'pluginPage', 'uiMenu', 'uiMessage', 'uiDialog', 'uiScroll', 'commandSet', 'commandsList', 'commandAnswer', 'compactSet', 'compactAnswer', 'compactRun', 'state', 'chatVars', 'mvuParse', 'editMessage', 'createMessages', 'deleteMessages', 'worldbook', 'generate', 'stopGenerate', 'ejs', 'fetch', 'fetchCancel', 'fetchAllow', 'inject', 'regex', 'audio', 'preset', 'openSlab', 'spar', 'switchHero', 'simAct', 'pluginPost', 'pluginStorage', 'pluginPanel', 'pluginSettings', 'pluginWindow', 'help', 'pluginRead', 'vnState', 'voiceSpeak', 'voiceStop', 'reasoningTag', 'macroLike']
   // A plugin's overlay asks by its own channel (web/plugin-overlays.js), held to what its plugin declared as a frame is.
   askHere = async (op, args, context) => {
     if (!ANSWERED.includes(op)) throw new Error('NOT_ALLOWED')
@@ -4900,7 +5478,7 @@ export function installFrameBridge(handlers) {
       } else if (data.op === 'slash') reply(true, await handlers.slash(String(args.command ?? ''), context))
       else if (data.op === 'opening') reply(true, await handlers.opening(Number(args.index), typeof args.text === 'string' ? args.text : undefined, context))
       else if (data.op === 'scriptEvent') await handlers.scriptEvent({ type: String(args.type ?? ''), args: Array.isArray(args.args) ? args.args : [] }, context)
-      else if (data.op === 'scriptView') handlers.scriptView?.({ visible: args.visible === true, full: args.full === true, again: args.again === true }, context)
+      else if (data.op === 'scriptView') handlers.scriptView?.({ visible: args.visible === true, full: args.full === true, stage: args.stage === true, again: args.again === true }, context)
       else if (data.op === 'requestEars') handlers.requestEars?.(args.on === true, frame)
       else if (data.op === 'requestAnswer') handlers.requestAnswer?.({ id: String(args.id ?? ''), request: args.request ?? null, errors: (Array.isArray(args.errors) ? args.errors : []).slice(0, 10).map(String), ignored: (Array.isArray(args.ignored) ? args.ignored : []).slice(0, 20).map(key => String(key).slice(0, 60)) }, frame)
       else if (data.op === 'scriptKey') handlers.scriptKey?.({ key: String(args.key ?? ''), handled: args.handled === true }, context)
@@ -4913,6 +5491,13 @@ export function installFrameBridge(handlers) {
         const type = String(args.type ?? '')
         if (type && frame.dataset.card && !isBrowserEvent(type)) passOn(frame, { agentTavernParentEvent: { type, detail: args.detail ?? null } }, frame.dataset.card)
       }
+      else if (data.op === 'copy') {
+        // For a frame the browser gives no clipboard (compat.js secureStandIns): only right after the player clicked in it.
+        if (!context.clicked) throw new Error('Write permission denied.')
+        await navigator.clipboard.writeText(String(args.text ?? ''))
+        reply(true)
+      } else if (data.op === 'worldBroke') worldBroke(frame)
+      else if (data.op === 'subtle') reply(true, await frameSubtle(frame, args))
       else if (data.op === 'eventStream') args.on === true ? streamHearers.add(frame) : streamHearers.delete(frame)
       else if (data.op === 'audio' && !data.id) handlers.audio?.(args, context)
       else if (ANSWERED.includes(data.op)) reply(true, await handlers[data.op](args, context))
@@ -4961,6 +5546,30 @@ export function installFrameBridge(handlers) {
       reply(false, error?.message ?? error, code)
     }
   })
+}
+
+const SUBTLE = ['digest', 'generateKey', 'importKey', 'exportKey', 'sign', 'verify', 'encrypt', 'decrypt', 'deriveBits', 'deriveKey', 'wrapKey', 'unwrapKey']
+// The keys made for a frame: they stay here, the frame has their numbers.
+const frameSecretKeys = new WeakMap()
+/** crypto.subtle for a frame that has none (compat.js secureStandIns): the browser's own, a key told by its number. */
+async function frameSubtle(frame, { name, args }) {
+  if (!SUBTLE.includes(name) || !Array.isArray(args)) throw new Error('NOT_ALLOWED')
+  if (!frameSecretKeys.has(frame)) frameSecretKeys.set(frame, new Map())
+  const keys = frameSecretKeys.get(frame)
+  const own = (value, deep = true) => {
+    if (!value || typeof value !== 'object') return value
+    if (Number.isInteger(value.agentTavernSecretKey)) return keys.get(value.agentTavernSecretKey)
+    return deep && Object.getPrototypeOf(value) === Object.prototype ? Object.fromEntries(Object.entries(value).map(([key, one]) => [key, own(one, false)])) : value
+  }
+  const told = key => {
+    const id = keys.size + 1
+    keys.set(id, key)
+    return { id, type: key.type, extractable: key.extractable, algorithm: key.algorithm, usages: [...key.usages] }
+  }
+  const value = await crypto.subtle[name](...args.map(one => own(one)))
+  if (value instanceof CryptoKey) return { key: told(value) }
+  if (value?.privateKey instanceof CryptoKey) return { pair: { publicKey: told(value.publicKey), privateKey: told(value.privateKey) } }
+  return { value }
 }
 
 /**
@@ -5012,6 +5621,10 @@ function scriptsOfFrame(frame) {
 // that went elsewhere.
 const loadedFrames = () => document.querySelectorAll('iframe.card-frame[data-loaded]:not([data-scripts-off]):not([data-away]):not([data-leaving])')
 
+// What to do with a frame whose inner page stayed out of its reach (render.js loadsApart).
+let worldBroke = () => {}
+export const setWorldBroke = run => { worldBroke = run }
+
 /**
  * Each frame's key (render.js htmlFrame puts it in the frame's own page): a request without it is not the frame's page,
  * even from the frame's window (a page it navigated to).
@@ -5026,14 +5639,14 @@ export const frameListens = frame => Boolean(frame?.isConnected) && !('scriptsOf
 // frames reach it through the bridge; scripts on the server through their notes (app.js). Only web and data addresses.
 // `by`: whose doing it is (an owner key), a track put in a list and what is playing: a plugin's stops with it (stopAudioOf).
 const AUDIO_TYPES = ['bgm', 'ambient']
-const AUDIO_MODES = ['repeat_one', 'repeat_all', 'shuffle', 'play_one_and_stop']
+const audioLists = audioChannels()
 const players = new Map()
 
 function audioPlayer(type) {
-  const kind = AUDIO_TYPES.includes(type) ? type : 'bgm'
+  const kind = audioLists.kindOf(type)
   if (!players.has(kind)) {
     const audio = typeof Audio === 'undefined' ? null : new Audio()
-    const player = { audio, list: [], index: -1, by: '', settings: { enabled: true, mode: 'repeat_all', muted: false, volume: 100 } }
+    const player = { audio, by: '', ...audioLists.channel() }
     audio?.addEventListener('ended', () => {
       const { mode } = player.settings
       if (mode === 'play_one_and_stop' || !player.list.length) return
@@ -5041,13 +5654,51 @@ function audioPlayer(type) {
       else if (mode === 'shuffle') goOn(player, Math.floor(Math.random() * player.list.length))
       else goOn(player, (player.index + 1) % player.list.length)
     })
+    for (const event of ['playing', 'pause', 'ended', 'durationchange']) audio?.addEventListener(event, () => tellAudio(false))
     players.set(kind, player)
   }
   return players.get(kind)
 }
 
-const audioUrl = url => (typeof url === 'string' && /^(https?:|data:audio\/)/i.test(url.trim()) ? url.trim() : '')
-const titled = item => ({ url: audioUrl(item?.url), title: String(item?.title || decodeURIComponent(String(item?.url ?? '').split(/[?#]/)[0].split('/').pop() || '')) })
+/** Both channels as a frame keeps them (shimMain audioRead): the lists (left out unless `whole`), and how what plays was going `at` that time. */
+function audioSnapshot(whole = true) {
+  return Object.fromEntries(AUDIO_TYPES.map(kind => {
+    const { list, index, settings, audio } = players.get(kind) ?? audioLists.channel()
+    const now = { playing: Boolean(audio && !audio.paused), time: audio?.currentTime || 0, duration: Number.isFinite(audio?.duration) ? audio.duration : 0, at: Date.now() }
+    return [kind, { ...(whole ? { list: list.map(({ url, title }) => ({ url, title })), settings: { ...settings } } : {}), index, now }]
+  }))
+}
+let audioTold = null
+let audioWhole = false
+/**
+ * Every frame that keeps the audio lists hears what they are now, once for all that changed in this turn of the page. The
+ * lists themselves only when they may have changed (`whole`): a track may be a whole file (data:audio/…).
+ */
+function tellAudio(whole = true) {
+  if (typeof document === 'undefined') return
+  audioWhole = audioWhole || whole
+  audioTold = audioTold ?? Promise.resolve().then(() => {
+    const agentTavernAudio = audioSnapshot(audioWhole)
+    audioTold = null
+    audioWhole = false
+    for (const frame of loadedFrames()) if ('audio' in frame.dataset) frame.contentWindow?.postMessage({ agentTavernAudio }, '*')
+  })
+}
+
+/** And every one that keeps the chat's regexes, after they changed (app.js). */
+export function tellRegexes() {
+  const frames = [...loadedFrames()].filter(frame => 'regexes' in frame.dataset)
+  const agentTavernRegexes = frames.length ? regexesNow() : null
+  if (agentTavernRegexes) for (const frame of frames) frame.contentWindow?.postMessage({ agentTavernRegexes }, '*')
+}
+
+/** What a frame was made with (`held`, frameHolds), once it has loaded: what changed while nothing in it listened. */
+export function retellHeld(frame, held) {
+  if (!frameListens(frame)) return
+  if (held.audio) frame.contentWindow?.postMessage({ agentTavernAudio: audioSnapshot() }, '*')
+  const agentTavernRegexes = held.regexes ? regexesNow() : null
+  if (agentTavernRegexes && agentTavernRegexes !== held.regexes) frame.contentWindow?.postMessage({ agentTavernRegexes }, '*')
+}
 
 function playIndex(player, index) {
   const item = player.list[index]
@@ -5080,57 +5731,24 @@ export function stopAudioOf(gone) {
     if (next && player.index < 0 && !audio.paused && player.settings.mode !== 'play_one_and_stop') goOn(player, player.list.indexOf(next))
     else audio.pause()
   }
+  tellAudio()
 }
 
 /** One of Tavern Helper's audio calls: { action, type, audio?, list?, settings? } → what it returns. `by`: whose call it is. */
-export function cardAudio({ action, type, audio, list, settings } = {}, by = '') {
+export function cardAudio({ action, type, ...given } = {}, by = '') {
   const player = audioPlayer(type)
-  const items = value => (Array.isArray(value) ? value : []).map(titled).filter(item => item.url).map(item => ({ ...item, by }))
-  switch (action) {
-    case 'play': {
-      const item = titled(audio)
-      if (!item.url) return null
-      let at = player.list.findIndex(known => known.url === item.url)
-      if (at < 0) at = player.list.push({ ...item, by }) - 1
-      player.by = by
-      playIndex(player, at)
-      return null
-    }
-    case 'pause':
-      player.audio?.pause()
-      return null
-    case 'replace':
-      player.list = items(list)
-      player.index = -1
-      return null
-    case 'append':
-      for (const item of items(list)) if (!player.list.some(known => known.url === item.url || known.title === item.title)) player.list.push(item)
-      return null
-    case 'settings': {
-      const next = settings && typeof settings === 'object' ? settings : {}
-      if (typeof next.enabled === 'boolean') player.settings.enabled = next.enabled
-      if (AUDIO_MODES.includes(next.mode)) player.settings.mode = next.mode
-      if (typeof next.muted === 'boolean') player.settings.muted = next.muted
-      if (Number.isFinite(next.volume)) player.settings.volume = Math.max(0, Math.min(100, next.volume))
-      if (player.audio) {
-        player.audio.muted = player.settings.muted
-        player.audio.volume = player.settings.volume / 100
-        if (!player.settings.enabled) player.audio.pause()
-      }
-      return null
-    }
-    case 'list':
-      return player.list.map(({ url, title }) => ({ url, title }))
-    case 'getSettings':
-      return { ...player.settings }
-    case 'current': {
-      const item = player.list[player.index]
-      const audioNow = player.audio
-      return { src: item?.url ?? '', title: item?.title ?? '', playing: Boolean(audioNow && !audioNow.paused), progress: audioNow?.duration ? Math.round((audioNow.currentTime / audioNow.duration) * 100) : 0 }
-    }
-    default:
-      return null
+  const { audio } = player
+  const { value, does } = audioLists.run(player, { action, ...given }, by, { playing: Boolean(audio && !audio.paused), progress: audio?.duration ? Math.round((audio.currentTime / audio.duration) * 100) : 0 })
+  if (does === 'play') player.by = by
+  if (does === 'play') playIndex(player, player.index)
+  else if (does === 'pause') audio?.pause()
+  else if (does === 'settings' && audio) {
+    audio.muted = player.settings.muted
+    audio.volume = player.settings.volume / 100
+    if (!player.settings.enabled) audio.pause()
   }
+  if (!['list', 'getSettings', 'current'].includes(action)) tellAudio()
+  return value
 }
 
 /**
@@ -5293,7 +5911,10 @@ export function broadcastRelay(origins, owner = null) {
   for (const frame of loadedFrames()) if (!owner || frame.dataset.card === owner) frame.contentWindow?.postMessage({ agentTavernRelay: origins }, '*')
 }
 
-/** Tell every card frame what the input box now holds, so `#send_textarea.value` reads true. */
-export function broadcastInput(text) {
-  for (const frame of loadedFrames()) frame.contentWindow?.postMessage({ agentTavernInput: String(text) }, '*')
+/**
+ * Tell every card frame what the input box now holds, so `#send_textarea.value` reads true. `unsaid`: the player changed
+ * the message a card had waiting there, so it is not the next floor any more (compat.js dropWaiting).
+ */
+export function broadcastInput(text, unsaid = false) {
+  for (const frame of loadedFrames()) frame.contentWindow?.postMessage({ agentTavernInput: String(text), ...(unsaid ? { agentTavernUnsaid: true } : {}) }, '*')
 }

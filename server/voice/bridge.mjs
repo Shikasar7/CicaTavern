@@ -1,3 +1,4 @@
+// @ts-check
 // An external voice service speaking the xiaoya bridge's protocol: POST
 // /api/tts {text, voice} → audio, GET /api/persona/list → its voices. That is
 // the xiaoya bridge on this machine's own install, or another Agent Tavern
@@ -11,8 +12,8 @@ import { httpError } from '../store.mjs'
 import { msg } from '../i18n.mjs'
 
 /**
- * @param root - the data folder (tts-key.json).
- * @param features - the edition's capabilities: whether the xiaoya bridge is assumed.
+ * @param {{ root: string, features?: { xiaoya?: boolean } | null }} options - `root`: the data folder (tts-key.json);
+ *   `features`: the edition's capabilities: whether the xiaoya bridge is assumed.
  */
 export function createBridge({ root, features = null }) {
   // A tavern in LAN mode wants its access key: kept in its own file like the

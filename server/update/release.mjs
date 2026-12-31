@@ -1,3 +1,4 @@
+// @ts-check
 // The latest release on GitHub, in the shape the updater uses. Pure functions:
 // the network is in index.mjs.
 import { createPrivateKey, createPublicKey, sign, verify } from 'node:crypto'
@@ -37,6 +38,8 @@ export function compareVersions(a, b) {
  * Which package an asset is: 'zip' (Windows), 'apk' (Android), 'mac' (the
  * CicaTavern.app disk image or zip for this Mac's processor: -mac-arm64 or
  * -mac-x64) or null.
+ * @param {string} name
+ * @param {string} [arch]
  */
 export function assetKind(name, arch = process.arch) {
   if (/-win-x64\.zip$/i.test(name)) return 'zip'
@@ -88,6 +91,8 @@ function isLoopbackUrl(url) {
 /**
  * Only the repository's own release downloads (which GitHub then redirects to
  * its asset host) and the mirror's; a local feed in tests may serve its own.
+ * @param {string} href
+ * @param {{ repo?: string, feed?: string, mirror?: string | null }} [options] - `mirror` null: not the mirror's.
  */
 export function trustedDownload(href, { repo = REPO, feed = FEED, mirror = MIRROR } = {}) {
   let url

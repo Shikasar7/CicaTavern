@@ -1,3 +1,4 @@
+// @ts-check
 // 抽图历史: the pictures a place had before it was drawn or uploaded again,
 // kept so the player can take one back or delete it. A card's places keep
 // theirs in cards/<id>/history.json (by place, newest first), the pictures in
@@ -103,7 +104,7 @@ export function createDrawHistory(store, { keep }) {
    * as before. Never fails the change it is part of: a picture that cannot be
    * kept is deleted. → the entry, or null.
    */
-  async function push(cardId, slot, { from = '', buffer = null, at = '', backend = '', source = '', prompt = '' } = {}) {
+  async function push(cardId, slot, /** @type {{ from?: string, buffer?: Buffer | null, at?: string, backend?: string, source?: string, prompt?: string }} */ { from = '', buffer = null, at = '', backend = '', source = '', prompt = '' } = {}) {
     const n = SLOT.test(slot) ? await keep() : 0
     const ext = from ? path.extname(from).slice(1).toLowerCase().replace('jpeg', 'jpg') : buffer ? imageKind(buffer) : ''
     if (n <= 0 || !TYPES[ext]) {
@@ -114,7 +115,7 @@ export function createDrawHistory(store, { keep }) {
     try {
       await mkdir(dir(cardId), { recursive: true })
       if (from) await rename(from, path.join(dir(cardId), file))
-      else await writeFile(path.join(dir(cardId), file), buffer)
+      else await writeFile(path.join(dir(cardId), file), /** @type {Buffer} */ (buffer))
     } catch {
       if (from) await rm(from, { force: true }).catch(() => {})
       return null

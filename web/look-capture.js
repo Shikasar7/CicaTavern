@@ -1,3 +1,4 @@
+// @ts-check
 // 状态栏外观的预览图 (plans/19 第八节 4.2): a look from 外观库 drawn on a sample bar off screen, at a phone's width and a
 // computer's, and made into pictures — the same for every look, so a preview cannot show what the look does not.
 // The bar is copied into an SVG picture with the page's styles and colours written into it (a picture drawn from

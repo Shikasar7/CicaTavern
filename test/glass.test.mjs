@@ -155,10 +155,20 @@ test('琉璃 in the app: put on, tuned, the visual novel with it; picked once, t
   await page.until(`${root}.dataset.glassWall === 'plain' && document.querySelector('.glass-wall[data-wall="scene"][aria-pressed="true"]')`)
   // Another setting of the look is no pick: back on another style, the look goes back too.
   await page.evaluate(`document.querySelector('.theme-dialog input[aria-label="技能特写"]').click()`)
-  await page.clickWhen(button('灯下'))
+  // 琉璃 is a theme beside 默认, not one of its colours: those and the player's own are not offered under it.
+  assert.deepEqual(await page.evaluate(`[${button('樱粉')}, ${button('细调颜色')}].map(Boolean)`), [false, false])
+  await page.clickWhen(button('默认'))
   await page.until(`!${root}.dataset.style && ${root}.dataset.look === 'plain' && !${root}.hasAttribute('data-glass-wall')`)
-  await page.until(`document.querySelector('.theme-style[aria-pressed="true"]')?.textContent.includes('灯下')`)
+  await page.until(`${button('灯下')}?.getAttribute('aria-pressed') === 'true'`)
   assert.deepEqual(await page.evaluate(news), [false, false, false], 'worn once: no longer new')
+  // 默认 comes back in the colours it had.
+  assert.equal(await page.evaluate(`Boolean(${button('默认')}.getAttribute('aria-pressed') === 'true' && ${button('樱粉')})`), true)
+  await page.clickWhen(button('樱粉'))
+  await page.until(`${root}.dataset.style === 'sakura'`)
+  await page.clickWhen(button('琉璃'))
+  await page.until(`${root}.dataset.style === 'glass' && document.querySelector('.glass-walls')`)
+  await page.clickWhen(button('默认'))
+  await page.until(`${root}.dataset.style === 'sakura' && ${button('樱粉')}?.getAttribute('aria-pressed') === 'true'`)
   // Picked: it stays, and 琉璃's rows say so and offer the change.
   await page.evaluate(`(() => { const s = document.querySelector('.theme-dialog select[aria-label="视觉小说、战斗和掷骰的样子"]'); s.value = 'ink'; s.dispatchEvent(new Event('change')) })()`)
   await page.clickWhen(button('琉璃'))

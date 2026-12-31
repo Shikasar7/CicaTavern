@@ -11,6 +11,7 @@ import vm from 'node:vm'
 import { createApp } from '../server/http.mjs'
 import { PRELUDE as SCRIPTS } from '../server/card-scripts.mjs'
 import { PRELUDE as TRANSPORT } from '../server/transport.mjs'
+import { PRELUDE as BACKGROUND } from '../server/background.mjs'
 import { PLUGIN_FORMAT } from '../server/plugins.mjs'
 import { apiLines } from '../web/shared/api-lines.js'
 import { FRAME_EVENT_KINDS } from '../web/shared/frame-events.js'
@@ -168,6 +169,9 @@ const PLUGIN = {
   'panel.close': ["CicaTavern.panel.close().then(() => 'done')", value => assert.equal(value, 'done')],
   'panel.open': ["CicaTavern.panel.open().then(() => 'done')", value => assert.equal(value, 'done')],
   'panel.setTitle': ["CicaTavern.panel.setTitle('长'.repeat(40)).then(() => 'done')", value => assert.equal(value, 'done')],
+  // Asked, written, refused and stopped for real in plugin-compaction-page.test.mjs; here there is nothing to compact yet.
+  'compaction.provide': ["Promise.all([CicaTavern.compaction.provide(() => null).then(remove => typeof remove), CicaTavern.compaction.provide().catch(error => error.code)])", value => assert.deepEqual(value, ['function', 'invalid'])],
+  'compaction.run': ['CicaTavern.compaction.run().catch(error => error.code)', value => assert.ok(['too-few', 'busy'].includes(value), value)],
   'context.usage': ['CicaTavern.context.usage()', value => {
     assert.deepEqual(keys(value), ['auto', 'source', 'threshold', 'used', 'window'])
     assert.equal(value.used, 0)
@@ -331,13 +335,14 @@ test('the server\'s sandboxes: the same has and apiVersion, of what each of them
   for (const [prelude, members, others] of [
     [SCRIPTS, RELEASED.scripts, ['panel.open', 'transport.register', 'scriptWindow.open', 'events.on', 'ui.theme']],
     [TRANSPORT, RELEASED.transport, ['context.usage', 'panel.open']],
+    [BACKGROUND, ['background.register', 'plugin.storage.write', 'plugin.post', 'chat.addVersion', 'context.archive', 'memory.recalled', 'memory.remove', 'model.generate'], ['panel.open', 'transport.register', 'model.stop', 'plugin.onMessage']],
   ]) {
     assert.equal(run(prelude, 'CicaTavern.apiVersion'), API_VERSION)
     const has = names => run(prelude, `${JSON.stringify(names)}.map(name => CicaTavern.has(name))`)
     assert.ok(has(['has', 'apiVersion', ...members]).every(Boolean))
     assert.ok(!has([...others, 'constructor', '']).some(Boolean))
   }
-  assert.equal(run(TRANSPORT, 'Object.isFrozen(CicaTavern)'), true)
+  for (const prelude of [TRANSPORT, BACKGROUND]) assert.equal(run(prelude, 'Object.isFrozen(CicaTavern)'), true)
 })
 
 test('every member called for real from a card\'s page and from a plugin\'s', { skip, timeout: 90000 }, async t => {
@@ -370,7 +375,7 @@ const needsClick = refused(/^NEED_GESTURE$/)
 const OVERLAY = {
   has: [`${JSON.stringify([...RELEASED.overlay, 'has', 'apiVersion', 'panel.open', 'context.usage', 'plugins.handle', 'constructor'])}.map(name => CicaTavern.has(name))`, value => assert.deepEqual(value, [...RELEASED.overlay.map(() => true), true, true, true, true, false, false])],
   // Every member it has has its entry here.
-  '(members)': [`(() => { const walk = (at, path) => Object.entries(at).flatMap(([key, value]) => value && typeof value === 'object' && !Array.isArray(value) ? walk(value, path + key + '.') : [path + key]); return walk(CicaTavern, '') })()`, value => assert.deepEqual([...value].sort(), [...keys(OVERLAY).filter(name => name !== '(members)'), 'overlay.minimize'].sort())],
+  '(members)': [`(() => { const walk = (at, path) => Object.entries(at).flatMap(([key, value]) => value && typeof value === 'object' && !Array.isArray(value) ? walk(value, path + key + '.') : [path + key]); return walk(CicaTavern, '') })()`, value => assert.deepEqual([...value].sort(), [...keys(OVERLAY).filter(name => !name.startsWith('(')), 'overlay.minimize'].sort())],
   apiVersion: ['CicaTavern.apiVersion', value => assert.equal(value, API_VERSION)],
   'overlay.onOpen': ['new Promise(done => CicaTavern.overlay.onOpen(() => done(1)))', value => assert.equal(value, 1)],
   'overlay.onClose': ["CicaTavern.overlay.onClose(() => parent.postMessage({ contract: 'overlay', name: 'closed', value: 1 }, '*'))", isStop],
@@ -416,6 +421,7 @@ const OVERLAY = {
   'settingsPage.open': ['CicaTavern.settingsPage.open()', refused(/^NO_PAGE$/)],
   'scriptWindow.open': ['CicaTavern.scriptWindow.open()', value => assert.equal(value.ok, false)],
   'scriptWindow.close': ['CicaTavern.scriptWindow.close()', value => assert.equal(typeof value.ok, 'boolean')],
+  '(a regular expression for a keyword)': ["CicaTavern.books.create('正则书', [{ name: '一', content: '二', strategy: { type: 'selective', keys: [/foo/i] } }]).then(made => CicaTavern.books.get(made.id)).then(book => book.entries[0].strategy.keys.map(String))", value => assert.deepEqual(value, ['/foo/i'])],
   // Ends every call still waiting, its own among them.
   'overlay.close': ["CicaTavern.overlay.close().then(() => 'gone', () => 'gone')", value => assert.equal(value, 'gone')],
 }

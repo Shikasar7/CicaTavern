@@ -1,3 +1,4 @@
+// @ts-check
 // 你的角色 and 文风 (设置 → 写作): the player's personas and writing styles, each
 // a list with one default, and each card free to pick one of each for its new
 // chats. A chat keeps what it started with (chats.mjs): its own pick, else its
@@ -16,10 +17,28 @@ const TEXT_MAX = 100_000
 const text = (value, max = TEXT_MAX) => (typeof value === 'string' ? value : '').slice(0, max)
 const isRecord = value => Boolean(value) && typeof value === 'object' && !Array.isArray(value)
 
-/** A persona as the list keeps it: `name` is the player's name in the story ({{user}}), `title` a note in the list. */
+/** 我的头像: a picture's file (server/avatars.mjs), as a persona or a chat names it. */
+export const AVATAR_FILE = /^avatar-[a-f0-9]{16}\.(jpg|png|webp)$/
+/** A chat's own choice of no picture, where its persona has one. */
+export const NO_AVATAR = 'none'
+/** What a chat may keep as its own: a file, NO_AVATAR, or '' (its persona's). */
+export const cleanAvatar = value => (value === NO_AVATAR || AVATAR_FILE.test(String(value ?? '')) ? String(value) : '')
+
+/**
+ * A persona as the list keeps it: `name` is the player's name in the story ({{user}}), `title` a note in the list,
+ * `avatar` the player's picture beside their messages, never told to the model: '' once taken off, none in an item that
+ * never had one or was saved by a version that knows nothing of it (keepAvatars).
+ */
 export function cleanPersona(item) {
-  return { id: text(item?.id, 64), name: text(item?.name, NAME_MAX).trim() || '你', title: text(item?.title, NAME_MAX).trim(), description: text(item?.description) } // i18n-ignore: the default name is for the model
+  const avatar = item?.avatar === '' || AVATAR_FILE.test(String(item?.avatar ?? '')) ? { avatar: item.avatar } : {}
+  return { id: text(item?.id, 64), name: text(item?.name, NAME_MAX).trim() || '你', title: text(item?.title, NAME_MAX).trim(), description: text(item?.description), ...avatar } // i18n-ignore: the default name is for the model
 }
+
+/** Personas from another device or a file, those that say nothing of a picture (4.0.0 drops it when it saves one) with the one they have here. */
+export const keepAvatars = (items, here) => items.map(item => {
+  const avatar = item?.avatar === undefined ? here.find(one => one.id === item?.id)?.avatar : ''
+  return avatar ? { ...item, avatar } : item
+})
 
 /** A style as the list keeps it: `name` is only for the list, `text` goes into the prefix as 文风与写作要求. */
 export function cleanStyle(item) {
@@ -105,7 +124,7 @@ export function personasInFile(json) {
   const list = Array.isArray(json) ? json : [json]
   // A character card has a name and a description too: not a persona.
   const persona = item => isRecord(item) && typeof item.name === 'string' && typeof item.description === 'string' && !('first_mes' in item) && !('spec' in item)
-  return list.filter(persona).map(cleanPersona)
+  return list.filter(persona).map(({ name, title, description }) => cleanPersona({ name, title, description }))
 }
 
 /**

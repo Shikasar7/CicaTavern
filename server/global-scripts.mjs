@@ -1,3 +1,4 @@
+// @ts-check
 // 全局脚本: Tavern Helper scripts the player imports on their own (Tavern Helper's 全局脚本库: a script, or a folder
 // of them, exported from Tavern Helper as JSON). They run in every chat as a preset's do (preset-scripts.mjs,
 // card-scripts.mjs): on the server when they follow the variables, else on the page in a frame of their own; before
@@ -111,9 +112,9 @@ export function withPluginAnswers(meta, id, entry) {
   return { ...(meta?.scriptPermissions ?? {}), byPlugin: entry ? { ...rest, [id]: entry } : rest }
 }
 
-/** The library as the page shows it: what each is, its switch, the permissions, the plugins as they run now; no text. */
+/** The library as the page shows it: what each is, its switch, the permissions, the plugins as they run now, who writes the story archive (none: not said); no text. */
 export function globalView(meta) {
-  return { helperList: meta.helperList, helperReadAt: meta.helperReadAt, scriptPermissions: meta.scriptPermissions, plugins: asTheyRun(meta, Array.isArray(meta.plugins) ? meta.plugins : []), gonePlugins: gonePluginsOf(meta) }
+  return { helperList: meta.helperList, helperReadAt: meta.helperReadAt, scriptPermissions: meta.scriptPermissions, plugins: asTheyRun(meta, Array.isArray(meta.plugins) ? meta.plugins : []), gonePlugins: gonePluginsOf(meta), ...(typeof meta.compactor === 'string' ? { compactor: meta.compactor } : {}) }
 }
 
 /** How many uninstalled plugins are remembered (gonePlugins). */

@@ -1,3 +1,4 @@
+// @ts-check
 // Pure data operations, shared between the file and a single HTTP answer.
 // Values come from JSON. Never assign a user-chosen key through an inherited setter.
 export const record = value => value !== null && typeof value === 'object' && !Array.isArray(value)

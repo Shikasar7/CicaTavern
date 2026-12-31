@@ -98,7 +98,7 @@ export function cutPicture(url) {
       const result = cutOut(image, { gaps: true })
       if (!result.ok) return null
       context.putImageData(image, 0, 0)
-      // The whole figure: no spriteFrame here, which keeps a whole 立绘 of the visual novel from the thighs up.
+      // The whole figure: never from the thighs up, as a 立绘 of the visual novel may stand.
       const { x, y, width, height } = result.box
       const out = Object.assign(document.createElement('canvas'), { width, height })
       out.getContext('2d').drawImage(canvas, x, y, width, height, 0, 0, width, height)

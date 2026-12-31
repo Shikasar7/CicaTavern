@@ -1,3 +1,4 @@
+// @ts-check
 // What cards' and plugins' frames keep in their localStorage (web/compat.js makeStorage), kept here in the data folder:
 // one file per owner (a card's id, `preset:<id>`, `global:<plugin name>`), each written whole to a file of its own and
 // renamed over (store.mjs writeJson), one change after another. The reviewer's 第 5 条 on 1328aa4, the design session's
@@ -5,11 +6,11 @@
 // included), so one card filling it was seen by every other frame. Here the only limit is each owner's own
 // (FRAME_OWNER_CHARS, as the page checks it at the moment of the write), and nothing one owner does is told to another.
 // Keys are any string (__proto__, constructor too: the reviewer's 第 11 条 on 9473618): kept in Maps, written as JSON.
-import { createHash } from 'node:crypto'
-import { mkdir, readdir, readFile, rename, rm } from 'node:fs/promises'
+import { createHash, randomUUID } from 'node:crypto'
+import { mkdir, readdir, readFile, rename, rm, stat, utimes } from 'node:fs/promises'
 import path from 'node:path'
 import { writeJson } from './store.mjs'
-import { checkedStorage, operate, usage } from './plugin-storage.mjs'
+import { checkedStorage, operate, touched, usage } from './plugin-storage.mjs'
 import { msg } from './i18n.mjs'
 
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms))
@@ -67,6 +68,16 @@ export function createFrameStorage(dir, { read = readFile, write = writeJson } =
       throw Object.assign(new Error(msg`插件的分批数据文件坏了，没有改动它。可以在插件的「数据与容量」里清空分批数据（坏文件会改名留在原处）`), { status: 503, storageCode: 'damaged', damaged: true })
     }
   }
+  /** Batches with `at` for every chat they have rows of: one of an app before 4.0.1, as old as its file. */
+  async function withTimes(owner, batch) {
+    const at = Object.fromEntries(Object.entries(batch.at ?? {}).filter(([, times]) => Array.isArray(times) && times.length === 2 && times.every(Number.isFinite)))
+    const missing = new Set(batch.rows.map(([chat]) => chat).concat(batch.expanded ? ['*'] : []).filter(chat => !at[chat]))
+    if (missing.size) {
+      const { mtimeMs } = await stat(batchFile(owner))
+      for (const chat of missing) at[chat] = [0, Math.round(mtimeMs)]
+    }
+    return { ...batch, at }
+  }
   // For the ordinary store (change, takeOver): batches that cannot be read are left out of the sum, so a damaged batch
   // file does not stop a plugin's localStorage. Nothing gets past the limit by it: its own limit stays, and batch writes
   // are refused while the file is damaged (plugin).
@@ -121,7 +132,7 @@ export function createFrameStorage(dir, { read = readFile, write = writeJson } =
       })
     },
     // Same owner queue and atomic rename as legacy writes. A failed batch never changes either store.
-    async plugin(id, chat, request, { admin = false, verify } = {}) {
+    async plugin(id, chat, request, /** @type {{ admin?: boolean, verify?: () => unknown }} */ { admin = false, verify } = {}) {
       const owner = `plugin:${id}`
       if (!/^[\w-]{1,100}$/.test(id)) throw Object.assign(new Error('Invalid plugin'), { status: 400, storageCode: 'invalid' })
       return inTurn(owner, async () => {
@@ -139,14 +150,51 @@ export function createFrameStorage(dir, { read = readFile, write = writeJson } =
           // Kept aside, not deleted: what can still be made out of it is the player's to look at. No batches from here
           // on, and no grant (what it was cannot be read): as a plugin that never kept any.
           await rename(batchFile(owner), path.join(dir, `${asideOf(owner)}${Date.now()}`))
-          return usage(checkedStorage(), storageChars(data), FRAME_OWNER_CHARS)
+          return usage(checkedStorage(), storageChars(data))
         }
-        const { next, result } = operate(batch ?? checkedStorage(), storageChars(data), FRAME_OWNER_CHARS, chat, request, admin)
+        const { next, result } = operate(batch ? await withTimes(owner, batch) : checkedStorage(), storageChars(data), chat, request, admin)
         if (next) await write(batchFile(owner), { owner, data: {}, batch: next })
         if (admin && request.op === 'export') return { ...result, localStorage: Object.fromEntries(data) }
         return result
       })
     },
+    /**
+     * 多端同步 (plugin-data.mjs): where a plugin's two files are, and what they hold as of now: `batches` null when it has
+     * none. Not in the owner's queue, so they can be asked for in a turn of it (`check` below).
+     */
+    filesOf: owner => ({ local: fileOf(owner), batch: batchFile(owner) }),
+    batches: async owner => {
+      const batch = await readBatch(owner)
+      return batch ? withTimes(owner, batch) : null
+    },
+    local: readOwn,
+    /**
+     * One chat's rows ('*': those for all chats) as they came from another device, { key: value }, in place of the ones
+     * here, changed at `when` (0: now). Over the plugin's limit too: it can then read and delete, and nothing is lost.
+     * `check`: asked last, with no save of the plugin's under way; false writes nothing. → whether it was written.
+     */
+    takeRows: (owner, chat, { rows, expanded }, { when = 0, check }) => inTurn(owner, async () => {
+      if (gone.has(owner) || !(await check())) return false
+      const kept = await readBatch(owner)
+      const batch = kept ? await withTimes(owner, kept) : checkedStorage()
+      const now = Date.now()
+      const next = checkedStorage({
+        expanded: expanded ?? batch.expanded, revision: randomUUID(),
+        rows: [...batch.rows.filter(([id]) => id !== chat), ...Object.entries(rows).map(([key, value]) => [chat, key, value])],
+        at: touched(batch.at, [chat], now, when > 0 ? Math.min(when, now) : now),
+      })
+      await mkdir(dir, { recursive: true })
+      await write(batchFile(owner), { owner, data: {}, batch: next })
+      return true
+    }),
+    /** The same of its localStorage, whole. The file has the time of the change, as `at` above. */
+    takeLocal: (owner, data, { when = 0, check }) => inTurn(owner, async () => {
+      if (gone.has(owner) || !(await check())) return false
+      const time = Math.min(when, Date.now()) / 1000
+      await mkdir(dir, { recursive: true })
+      await write(fileOf(owner), { owner, data: Object.fromEntries(mapOf(data)) }, { verify: time > 0 ? tmp => utimes(tmp, time, time) : null })
+      return true
+    }),
     /** One owner's map as kept → { data, room } (the page reads it when a frame of that owner is made). */
     one: async owner => (usableOwner(owner) ? answer(await inTurn(owner, () => readOwn(owner))) : { data: {}, room: 0 }),
     /**
@@ -166,7 +214,7 @@ export function createFrameStorage(dir, { read = readFile, write = writeJson } =
           else data.set(String(key), String(value))
         }
         const chars = storageChars(data)
-        if (chars > FRAME_OWNER_CHARS || (batch && usage(batch, chars, FRAME_OWNER_CHARS).readOnly && chars > storageChars(before))) return { ...answer(before), refused: true }
+        if (chars > FRAME_OWNER_CHARS || (batch && usage(batch, chars).readOnly && chars > storageChars(before))) return { ...answer(before), refused: true }
         await save(owner, data)
         return { room: FRAME_OWNER_CHARS - storageChars(data) }
       })
@@ -185,7 +233,7 @@ export function createFrameStorage(dir, { read = readFile, write = writeJson } =
         await inTurn(owner, async () => {
           if (gone.has(owner)) return
           const [data, batch] = await Promise.all([readOwn(owner), batchIfReadable(owner)])
-          const ceiling = batch ? Math.min(FRAME_OWNER_CHARS, usage(batch, 0, FRAME_OWNER_CHARS).remaining) : FRAME_OWNER_CHARS
+          const ceiling = batch ? Math.min(FRAME_OWNER_CHARS, usage(batch, 0).remaining) : FRAME_OWNER_CHARS
           const out = new Map()
           for (const [key, value] of mapOf(sent)) {
             if (data.has(key)) continue
@@ -228,6 +276,8 @@ export function createFrameStorage(dir, { read = readFile, write = writeJson } =
       if (!usableOwner(owner)) return Promise.resolve()
       return inTurn(owner, move).finally(() => gone.delete(owner))
     },
+    /** `work` between two saves of an owner's: one read before it would be written over what it puts there (多端同步). */
+    turn: inTurn,
     /** An owner key in use again (a global script imported under a name one deleted had): its saves are kept again. */
     again: owner => {
       gone.delete(owner)

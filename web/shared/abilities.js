@@ -1,3 +1,4 @@
+// @ts-check
 // What a card's or plugin's code may do (plans/55 第一节): one table, read by the workshop's scan (server/workshop/scan.mjs),
 // the plugin sandbox's refusals (server/card-scripts.mjs), the frame's answers (frame-permissions.js), the plugin window
 // and the workshop's pages (web/plugins.js, web/workshop.js, web/workshop-publish.js), the review script and the creator
@@ -15,7 +16,7 @@
 // Words, as the player reads them, are abilityWords({ t }): the page gives its t, the server pageMsg (server/i18n.mjs).
 // The kit's longer words for creators are in scripts/creator-kit-spec.mjs (ABILITY_WORDS), one for each code here.
 
-import { EXTEND_SINCE } from './plugin-api.js'
+import { EXTEND_SINCE, SINCE_4_0_1 } from './plugin-api.js'
 
 const OVERLAY_SINCE = '3.2.1'
 
@@ -23,7 +24,7 @@ const OVERLAY_SINCE = '3.2.1'
 // `transport` (plans/53) has no app out yet: its `since` is the next version, set to the real one when it is released.
 export const ABILITY_TABLE = Object.freeze([
   { code: 'vars', asked: false, reason: false, pluginOnly: false, cardOnly: false, page: true, server: true, since: '3.0.0', grant: null },
-  { code: 'messages', asked: false, reason: false, pluginOnly: false, cardOnly: false, page: true, server: false, since: '3.0.0', grant: null },
+  { code: 'messages', asked: false, reason: false, pluginOnly: false, cardOnly: false, page: true, server: true, since: '3.0.0', grant: null },
   { code: 'book', asked: false, reason: false, pluginOnly: false, cardOnly: false, page: true, server: true, since: '3.0.0', grant: null },
   { code: 'preset', asked: false, reason: false, pluginOnly: false, cardOnly: true, page: true, server: false, since: '3.0.0', grant: 'preset' },
   { code: 'inject', asked: false, reason: false, pluginOnly: false, cardOnly: false, page: true, server: true, since: '3.0.0', grant: null },
@@ -31,13 +32,20 @@ export const ABILITY_TABLE = Object.freeze([
   { code: 'buttons', asked: false, reason: false, pluginOnly: false, cardOnly: false, page: true, server: false, since: '3.0.0', grant: null },
   { code: 'send', asked: true, reason: true, pluginOnly: false, cardOnly: false, page: true, server: false, since: '3.0.0', grant: 'send' },
   { code: 'model', asked: true, reason: true, pluginOnly: false, cardOnly: false, page: true, server: true, since: '3.0.0', grant: 'generate' },
-  { code: 'net', asked: true, reason: true, pluginOnly: false, cardOnly: false, page: true, server: false, since: '3.0.0', grant: 'relay' },
+  { code: 'net', asked: true, reason: true, pluginOnly: false, cardOnly: false, page: true, server: true, since: '3.0.0', grant: 'relay' },
   { code: 'transport', asked: true, reason: true, pluginOnly: true, cardOnly: false, page: false, server: true, since: '3.2.0', grant: null },
   // A card's, a preset's or a global script's own way to change the request: SillyTavern's events around it (server/page-request.mjs).
   { code: 'request', asked: true, reason: true, pluginOnly: false, cardOnly: true, inPresets: true, page: true, server: false, since: '4.0.0', grant: 'request' },
   // `system` (plans/56): what the app keeps of a story beyond its messages, read only: the context used, the story
   // archive, the 记忆簿, the visual novel's state; and the notices that one of them changed. Listed on install, not asked.
   { code: 'system', asked: false, reason: false, pluginOnly: true, cardOnly: false, page: true, server: true, since: '3.2.0', grant: null },
+  // Plans/91: which memories a turn brings back (CicaTavern.memory.provideRecall, server/transport.mjs). Not `transport`: it
+  // cannot send a request again, and how many characters go is the player's.
+  { code: 'recall', asked: false, reason: false, pluginOnly: true, cardOnly: false, page: false, server: true, since: SINCE_4_0_1, grant: null },
+  // Plans/91: tasks that run with no page open (CicaTavern.background.register, server/background.mjs).
+  { code: 'background', asked: false, reason: false, pluginOnly: true, cardOnly: false, page: false, server: true, since: SINCE_4_0_1, grant: null },
+  // Plans/91: writes the story archive in the app's place (CicaTavern.compaction, web/plugin-compaction.js).
+  { code: 'compact', asked: false, reason: false, pluginOnly: true, cardOnly: false, page: true, server: false, since: SINCE_4_0_1, grant: null },
   { code: 'remote', asked: false, reason: false, pluginOnly: false, cardOnly: false, page: true, server: false, since: '3.0.0', grant: null },
   { code: 'panel', asked: false, reason: false, pluginOnly: true, cardOnly: false, page: true, server: false, since: '3.0.0', grant: null },
   { code: 'settings', asked: false, reason: false, pluginOnly: true, cardOnly: false, page: true, server: false, since: '3.0.0', grant: null },
@@ -50,8 +58,8 @@ export const ABILITY_TABLE = Object.freeze([
   { code: 'game', asked: false, reason: false, pluginOnly: true, cardOnly: false, page: true, server: false, since: '4.0.0', grant: 'play' },
   // Plans/84: the open chat whole (CicaTavern.chat.messages; the last floors are `messages`), and entries of the 记忆簿,
   // which the player sees and undoes there.
-  { code: 'history', asked: false, reason: false, pluginOnly: true, cardOnly: false, page: true, server: false, since: '4.0.0', grant: null },
-  { code: 'memoryWrite', asked: false, reason: false, pluginOnly: true, cardOnly: false, page: true, server: false, since: '4.0.0', grant: null },
+  { code: 'history', asked: false, reason: false, pluginOnly: true, cardOnly: false, page: true, server: true, since: '4.0.0', grant: null },
+  { code: 'memoryWrite', asked: false, reason: false, pluginOnly: true, cardOnly: false, page: true, server: true, since: '4.0.0', grant: null },
   // Plans/86: the player's own things, written by a plugin (CicaTavern.presets, .personas, .characters, .books and the Tavern
   // Helper functions that do the same). Listed on install, not asked: each write is in 改动和回收站, to be taken back.
   // `preset` above is a card's, not asked either since then (`grant` keeps an earlier 不允许); `book` is the open chat's lorebooks only, `books` the library's.
@@ -156,7 +164,7 @@ export function abilitiesSince(codes, table = ABILITY_TABLE) {
   let version = ''
   let which = []
   for (const code of knownAbilities(codes, table)) {
-    const since = abilityOf(code, table).since
+    const since = /** @type {typeof ABILITY_TABLE[number]} */ (abilityOf(code, table)).since
     const order = version ? compareAppVersions(since, version) : 1
     if (order > 0) {
       version = since
@@ -186,6 +194,9 @@ export const abilityWords = ({ t }) => ({
   transport: { words: t`改写发给模型的请求和收到的回复`, short: t`改写请求和回复`, tag: t`改写请求` },
   request: { words: t`在发送前读到并改写发给模型的请求`, short: t`改写请求`, tag: t`改写请求` },
   system: { words: t`读剧情存档和记忆簿`, short: t`读存档和记忆` },
+  recall: { words: t`读这段对话和记忆簿，决定每轮想起哪些`, short: t`挑记忆` },
+  background: { words: t`页面关着时也自己运行（每几轮，或空闲时）`, short: t`后台任务`, tag: t`后台运行` },
+  compact: { words: t`代替应用写剧情存档（会读到要压缩的剧情）`, short: t`写剧情存档` },
   remote: { words: t`从网上加载代码运行`, short: t`远程代码`, tag: t`远程代码` },
   panel: { words: t`在右栏放一块面板`, short: t`右栏面板` },
   settings: { words: t`在 设置 → 更多 → 插件 里放自己的设置页`, short: t`设置页` },

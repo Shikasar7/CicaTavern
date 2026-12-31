@@ -1,3 +1,4 @@
+// @ts-check
 // 剧情向导 (plans/21): a panel beside the story to talk it over with an assistant, and the bar above the input box of
 // the plan the story follows. The server keeps the talk (server/guide.mjs) and writes each answer in the background:
 // the panel reads it again while one is being written. The plan is the chat's (chat.guide, its view from
@@ -27,10 +28,10 @@ const ICON_COMPASS = '<svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10
  * @param deps - { api, el, guard, toast, getChat, setChat, getModels, openProviders, branchFrom(id, label): the next turn sent
  *   from an earlier reply (回到岔路口 on the route map), plotActions: { use, write, fromChat, manage, edit, count }: the
  *   剧本 tab's ways in, for a chat on a plot or not }
- * @returns { open({ tab }), sync(chat) }: sync after each drawing of the chat (its bar, the panel following another
+ * @returns {{ open: (where?: { tab?: string | null, fork?: boolean }) => Promise<void>, sync: (chat: any) => void }} sync after each drawing of the chat (its bar, the panel following another
  *   chat). A chat on a 剧本 has a second tab in the panel, its route map (web/plot-map.js).
  */
-export function initGuide({ api, el, guard, toast, getChat, setChat, getModels, openProviders, branchFrom = () => {}, plotActions = null }) {
+export function initGuide({ api, el, guard, toast, getChat, setChat, getModels, openProviders, branchFrom = /** @type {(id: string, label: string) => void} */ (() => {}), plotActions = null }) {
   const bar = document.getElementById('guide-bar')
   const state = { chatId: null, view: null, poll: null, editing: false, strength: {}, drawn: '', tab: 'talk', mapKey: '' }
 
@@ -249,6 +250,7 @@ export function initGuide({ api, el, guard, toast, getChat, setChat, getModels, 
     )
   }
 
+  /** @param {{ tab?: string | null, fork?: boolean }} [where] */
   async function open({ tab = null, fork = false } = {}) {
     const chat = getChat()
     if (!chat) return
@@ -294,7 +296,7 @@ export function initGuide({ api, el, guard, toast, getChat, setChat, getModels, 
 
   function renderModels() {
     const picked = state.view?.model ?? 'chat'
-    const named = (getModels?.() ?? []).filter(m => m.id.includes('/'))
+    const named = (getModels?.() ?? []).filter(m => m.id.includes('/') && !m.storyOnly)
     const gone = picked !== 'chat' && picked !== 'helper' && !named.some(m => m.id === picked)
     model.replaceChildren(...[
       el('option', { value: 'chat', text: t`对话模型：带着整段剧情看，更准`, selected: picked === 'chat' }),

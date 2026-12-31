@@ -1,3 +1,4 @@
+// @ts-check
 // 卡的画风 (plans/37): a card with its pictures in a few styles (水墨丹青, 极光旧梦 …), the player choosing one.
 // The card says which styles it has and the variable that picks one (cards/<id>/art-styles.json, from its pack's
 // `styles` and `styleVar`). The first style is the card's own: its pictures are where they have always been. Another

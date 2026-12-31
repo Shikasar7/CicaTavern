@@ -1,3 +1,4 @@
+// @ts-check
 // 四季的席面 (creator-kit/tutorial/04a-模拟经营.md): a card that writes `feasts` has a table to lay on a day of each season: what is to
 // be on it is made known as the season begins, and put by piece by piece, where it keeps. On its day all of it there is a
 // feast to remember, most of it a good evening, less of it nothing lost. `sim.feasts`: { [id]: { laid: [{ itemId, name, star, count }

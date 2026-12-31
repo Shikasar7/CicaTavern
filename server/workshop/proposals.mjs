@@ -1,3 +1,4 @@
+// @ts-check
 // 共同更新 in the app (plans/19 第五节): a contributor hands in a new version of an item whose 贡献者 names them; its
 // author reads what it changes, tries it here (as anything unreviewed from someone else), adopts it by publishing it
 // as their own (the publish page, filled in) or declines it. The author's key signs, as always; nothing here publishes.
@@ -54,6 +55,7 @@ export function createProposals({ root, backend, fileOf, listedFile, tryFile, pu
   /**
    * 提交更新: a thing here (`localId`) or a file (`file: { name, data (base64) }`) as the new version of `itemId`.
    * Checked as publishing checks the file itself (code from the web refused, the size), uploaded under my login.
+   * @param {{ itemId: unknown, localId?: unknown, file?: { name?: unknown, data?: unknown } | null, version: unknown, note: unknown, pledge?: unknown }} body
    */
   async function submit({ itemId, localId = '', file = null, version, note, pledge = null }) {
     await loggedIn()

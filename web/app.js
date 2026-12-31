@@ -1,40 +1,42 @@
 import { decodeAnswer, recoverAnswer } from '/shared/chat-view.js'
 import { gameplayViews, frameBoards, turnActions } from '/gameplay-view.js'
 // Agent Tavern web UI. Plain DOM, no build step.
-import { chatText, markdownHtml, pictureHtml, regexTrust, takePictures, blockShown, displayOf, fillFrameSlots, frameSlot, frameText, htmlFrame, listenForFrameHeights, perf, perfHeaders, perfReport, slotText, readableText, nameMacros, segments, streamingText, useBlockWords, usesStatusPlaceholder, withoutOwnStatus, useGameMarks } from '/render.js'
+import { markdownHtml, pictureHtml, regexTrust, takePictures, blockShown, displayOf, fillFrameSlots, frameSlot, frameText, htmlFrame, listenForFrameHeights, perf, perfHeaders, slotText, readableText, nameMacros, segments, streamingText, useBlockWords, usesStatusPlaceholder, withoutOwnStatus, useGameMarks } from '/render.js'
 import { choiceList, statusBar, timeBox } from '/status.js'
 import { cardRows, orderedGroups, recentStamp } from '/shared/card-sorting.js'
 import { renderCardList } from '/cards-view.js'
 import { createNavigation, createViewOrder } from '/navigation.js'
 import { BASIC_ID, DIRECT_CARD, VN_ID, builtinBase, builtinKey, builtinOptions, cleanBuiltinOptions, isBuiltinCopy, choiceLetter, choicesByName, choicesOf, isBuiltinPreset, otherChoices, firstFrameFloor, quietMentions, timeBoxOf, foldReasoning, openReasoning, reasoningRegex, reasoningSpans } from '/shared/basic.js'
 import { autoStatusSpec, withNewcomers } from '/shared/status.js'
-import { SHARED_STATES_HEADER, getPath, hasUpdateBlock, splitPath, unshareStates, writablePath } from '/shared/vars.js'
+import { SHARED_STATES_HEADER, unshareStates } from '/shared/vars.js'
 import { pluginRunnable } from '/shared/plugin-state.js'
 import { ABILITIES, ABILITY_TABLE, abilityWords, wordsOf } from '/shared/abilities.js'
 import { apiLines } from '/shared/api-lines.js'
 import { API_VERSION } from '/shared/plugin-api.js'
 import { createChatEvents } from '/shared/frame-events.js'
+import { frameWorld } from '/frame-world.js'
 import { KIT } from '/shared/kit-links.js'
 import { cleanNotice, hearsNotice } from '/shared/plugin-notices.js'
 import { fileKind, IMPORTED_HERE, notHere } from '/shared/file-kind.js'
 import { basicField, fieldsOf } from '/basic-options.js'
-import { askPage, notePress, takePress, setExtensionsHear, setOverlaysHear, setWritingNow, tellFrames, tellNotice, tellStream, broadcastEventWhere, allowLibraries, broadcastBusy, broadcastChat, broadcastChatVars, broadcastEvent, broadcastInput, cardAudio, broadcastNames, broadcastRelay, broadcastSheet, broadcastSim, broadcastState, stopAudioOf, floorsWithState, forgetScriptVariables, frameListens, frameStorageRoom, installFrameBridge, moveOldFrameStorage, storedFrameStorage, storedVariables, pressedFor } from '/compat.js'
+import { askPage, notePress, takePress, setExtensionsHear, setOverlaysHear, setWritingNow, tellFrames, tellRegexes, useFrameRegexes, tellNotice, tellStream, broadcastEventWhere, allowLibraries, broadcastBusy, broadcastChat, broadcastChatVars, broadcastEvent, broadcastInput, cardAudio, broadcastNames, broadcastRelay, broadcastSheet, broadcastSim, broadcastState, stopAudioOf, floorsWithState, forgetScriptVariables, frameListens, frameStorageRoom, installFrameBridge, moveOldFrameStorage, storedFrameStorage, storedVariables, pressedFor } from '/compat.js'
 import { forgetFrameData } from '/frame-idb.js'
 import { initFrameUi } from '/frame-ui.js'
+import { askBackground } from '/plugin-background.js'
 import { initInterop } from '/plugin-interop.js'
 import { initSlashCommands } from '/slash-commands.js'
+import { initPluginCompaction } from '/plugin-compaction.js'
 import { initSlashList } from '/slash-list.js'
 import { TYPED_COMMANDS } from '/shared/slash-names.js'
 import { API_NEEDS, LIBRARY_WRITES, SLASH_NEEDS, TAVERN_EVENTS, frameNeed, mayRunOnPage } from '/shared/th-api.js'
 import { floorsIn, floorsOf, hiddenRuns, roundsOf } from '/shared/hide-floors.js'
-import { renderUsage } from '/usage.js'
 import { initPresets, presetCompatibilityNote } from '/presets.js'
 import { initProviders } from '/providers.js'
 import { showPlanNote } from '/chatgpt.js'
 import { initMedia } from '/media.js'
 import { initHistory } from '/history.js'
 import { roundsToAdd, transcriptWindow } from '/history-window.js'
-import { ACTION_ICONS, createMenu, MENU_ICONS, whoLine } from '/menu.js'
+import { ACTION_ICONS, createMenu } from '/menu.js'
 import { initForgeWatch } from '/forge-watch.js'
 import { initUpdate } from '/update.js'
 import { initWorkshop } from '/workshop.js'
@@ -44,7 +46,6 @@ import { NEW_INK, currentReading, initTheme, pageZoom, zoomedQuery } from '/them
 import { createReveal } from '/stream-reveal.js'
 import { turnFrames } from '/turn-stream.js'
 import { createDisplayQueue } from '/display-queue.js'
-import { byGroup, findSettings, markPlace, markWords, markedParts, pageItems, snippetOf } from '/settings-search.js'
 import { initRegex, rebuildTrustMarks, unreviewedTrustQuestion } from '/regex.js'
 import { countText, initBooks, matchesTerms, searchBox, searchTerms } from '/books.js'
 import { initTalkDialog } from '/talk-dialog.js'
@@ -52,29 +53,40 @@ import { REFERENCE_FILES, referenceBody, referenceChips } from '/talk.js'
 import { initDrawChoice } from '/draw-choice.js'
 import { initCardPermissions } from '/card-permissions.js'
 import { createRequestScripts } from '/request-scripts.js'
+import { initAvatars } from '/avatar.js'
 import { initFrameApi } from '/frame-api.js'
 import { cleanEntry, createFramePermissions, decideEntry, entryDecision } from '/shared/frame-permissions.js'
-import { currentLook, hoverPlay, isVideoCg, playCg, videoThumb } from '/game-look.js'
+import { hoverPlay, isVideoCg, playCg, videoThumb } from '/game-look.js'
 import { initVn } from '/vn.js'
+import { chapterWindow, initNovelReader } from '/novel-reader.js'
 import { initNovelVn } from '/novel-vn.js'
-import { initCardArt } from '/card-art.js'
 import { bubbleAt, bubbleHtml, bubblesIn, paintFaces, readingBubbles, withBubbles } from '/group-chat.js'
-import { coverPage } from '/cover.js'
-import { crisp } from '/crisp.js'
 import { initChatPictures, turnPictures } from '/chat-pictures.js'
-import { pickedOpening } from '/shared/cover.js'
 import { itemPictureOf } from '/shared/card-images.js'
-import { faceNames, sceneNames } from '/shared/sim/look.js'
+import { faceNames } from '/shared/sim/look.js'
 import { seasonOfDay } from '/shared/sim/effects.js'
-import { FIGHT_GROUP, FOLD_TAG, MOMENT_GROUP, backdropFor, fightCgsFor, heldGroup, holdCgFor, markSpeakers, matchScene, momentGroup, plainValue, saidSex } from '/shared/vn.js'
+import { FIGHT_GROUP, FOLD_TAG, MOMENT_GROUP, backdropFor, fightCgsFor, heldGroup, holdCgFor, markSpeakers, matchScene, momentGroup, saidSex } from '/shared/vn.js'
 import { stylesOn } from '/shared/art-styles.js'
-import { PLACEMENT, chatScriptList, depthWindow, scriptsInFile } from '/shared/regex.js'
+import { PLACEMENT, chatScriptList, depthWindow, scriptsByScope, scriptsInFile } from '/shared/regex.js'
 import { lang, locale, t, zh } from '/i18n.js'
 import { catalog, loadCatalog, watchModels } from '/model-catalog.js'
 import { pickLanguage } from '/shared/i18n.js'
-import { MANUAL_PLACE, settingsPlace } from '/shared/manual.js'
+import { MANUAL_PLACE } from '/shared/manual.js'
 import { startSteps } from '/start.js'
 import { connectManual, fixLink, guideMark } from '/manual-links.js'
+import { createPillOrder } from '/pill-order.js'
+import { createListSplit } from '/list-split.js'
+import { createUsageWindow } from '/usage-window.js'
+import { createQuickRepliesBar } from '/quick-replies-bar.js'
+import { createCardDrag } from '/card-drag.js'
+import { createMemoryBook } from '/memory-book.js'
+import { createOpeningCover } from '/opening-cover.js'
+import { createRewrites } from '/rewrites.js'
+import { createPanes } from '/panes.js'
+import { createStoryFiles } from '/story-files.js'
+import { createSettingsLayout } from '/settings-layout.js'
+import { createCompaction } from '/compaction.js'
+import { createSidePane } from '/side-pane.js'
 
 const $ = id => document.getElementById(id)
 const EMPTY = $('empty')
@@ -135,11 +147,13 @@ const ui = {
   get defaultModel() { return catalog.defaultModel },
   get reasoning() { return catalog.reasoning },
   usageDays: 7,
+  // null: not narrowed by it. 用途 is remembered on this device (USAGE_KIND_KEY).
+  usageOnly: { kind: null, model: null, card: null, chat: null },
   rateLimit: null,
 }
 
 // ─── Models ─────────────────────────────────────────────────────────────
-const labelOf = id => ui.models.find(m => id && (m.id === id || String(id).startsWith(`${m.id}-`)))?.label ?? id ?? '—'
+const labelOf = id => (ui.models.find(m => id && m.id === id) ?? ui.models.find(m => id && String(id).startsWith(`${m.id}-`)))?.label ?? id ?? '—'
 const MANAGE_PROVIDERS = '__providers'
 // How far under the top of the transcript a reply starts, read from its first line.
 const REPLY_MARGIN = 8
@@ -263,228 +277,7 @@ function initBar() {
   initPillOrder(row)
 }
 
-// ─── The top bar's pills in the player's order ───
-// Right-click the row (a long press on a phone) and the pills can be dragged; 完成, Esc or a click elsewhere keeps the
-// order (this device's). Alt + ← / → moves the pill in focus. Pills the page shows later take their place in it too.
-const PILL_ORDER_KEY = 'cicatavern.pillOrder'
-const LONG_PRESS = 500
-
-function initPillOrder(row) {
-  const defaults = [...row.children].map(pill => pill.id)
-  const pills = () => [...row.children].filter(pill => pill.id && pill.id !== 'pill-order-done')
-  const save = () => {
-    try {
-      localStorage.setItem(PILL_ORDER_KEY, JSON.stringify(pills().map(pill => pill.id)))
-    } catch {
-      // Not remembered: this visit only.
-    }
-  }
-  const arrange = ids => {
-    const rank = id => (ids.includes(id) ? ids.indexOf(id) : ids.length + defaults.indexOf(id))
-    for (const pill of pills().sort((a, b) => rank(a.id) - rank(b.id))) row.appendChild(pill)
-  }
-  try {
-    const saved = JSON.parse(localStorage.getItem(PILL_ORDER_KEY))
-    if (Array.isArray(saved)) arrange(saved.filter(id => typeof id === 'string'))
-  } catch {
-    // The order as the page has it.
-  }
-
-  let ordering = false
-  let dragged = null
-  // The pill held: where in it the finger took it (dx), the pointer holding it.
-  let grab = null
-  let swallowClick = false
-  const done = el('button', { type: 'button', class: 'pill pill-order-done', id: 'pill-order-done', text: t`完成`, title: t`保存这个顺序` })
-  const shown = () => pills().filter(pill => !pill.hidden && pill.getClientRects().length)
-  const pillAt = x => shown().find(pill => {
-    const box = pill.getBoundingClientRect()
-    return x >= box.left && x <= box.right
-  })
-  const inRow = (x, y) => shown().some(pill => {
-    const box = pill.getBoundingClientRect()
-    return y >= box.top - 6 && y <= box.bottom + 6 && x >= box.left - 6 && x <= box.right + 6
-  })
-  // Where a pill sits, without the moves drawn over it (the held one's, the others' sliding): its layout box on screen.
-  const home = pill => pill.offsetParent.getBoundingClientRect().left + pill.offsetLeft - (row.scrollWidth > row.clientWidth ? row.scrollLeft : 0)
-  const leave = () => {
-    if (!ordering) return
-    drop()
-    ordering = false
-    row.classList.remove('ordering')
-    document.querySelector('.topbar').classList.remove('pills-ordering')
-    done.remove()
-    save()
-  }
-  const enter = ({ quiet = false } = {}) => {
-    if (ordering) return
-    ordering = true
-    row.classList.add('ordering')
-    document.querySelector('.topbar').classList.add('pills-ordering')
-    // Beside the row, not in it: on a phone the row scrolls, and the end of it may be out of sight.
-    row.after(done)
-    told()
-    if (!quiet) toast(t`拖动按钮调整顺序，点「完成」保存；也可以选中一个按 Alt + ← / →`, 5000)
-  }
-  done.addEventListener('click', leave)
-
-  // ─── Dragging: the pill held goes with the finger; the others slide out of its way ───
-  const follow = x => {
-    dragged.style.transform = `translateX(${Math.round(x - grab.dx - home(dragged))}px)`
-  }
-  function take(pill, event) {
-    dragged = pill
-    grab = { dx: event.clientX - pill.getBoundingClientRect().left, pointerId: event.pointerId }
-    pill.classList.add('dragging')
-    try {
-      bar.setPointerCapture(event.pointerId)
-    } catch {
-      // A pointer already gone: the drag ends with the next up.
-    }
-    follow(event.clientX)
-  }
-  function moveTo(x) {
-    // A phone's row scrolls: held near its edge, it scrolls on, so a pill out of sight can be reached.
-    const box = row.getBoundingClientRect()
-    if (row.scrollWidth > row.clientWidth) {
-      if (x < box.left + 36) row.scrollLeft -= 10
-      else if (x > box.right - 36) row.scrollLeft += 10
-    }
-    const others = shown().filter(pill => pill !== dragged)
-    // Its middle against theirs, where they sit (not where they are sliding).
-    const middle = x - grab.dx + dragged.offsetWidth / 2
-    const before = others.find(pill => middle < home(pill) + pill.offsetWidth / 2) ?? null
-    const list = shown()
-    const next = list[list.indexOf(dragged) + 1] ?? null
-    if (before !== next) {
-      const from = new Map(others.map(pill => [pill, home(pill)]))
-      row.insertBefore(dragged, before ?? others.at(-1)?.nextSibling ?? null)
-      for (const pill of others) {
-        const by = from.get(pill) - home(pill)
-        if (by) pill.animate?.([{ transform: `translateX(${by}px)` }, { transform: 'none' }], { duration: 160, easing: 'ease-out' })
-      }
-    }
-    follow(x)
-  }
-  function drop() {
-    if (!dragged) return
-    const pill = dragged
-    const by = pill.style.transform
-    pill.style.transform = ''
-    pill.classList.remove('dragging')
-    if (by) pill.animate?.([{ transform: by }, { transform: 'none' }], { duration: 140, easing: 'ease-out' })
-    dragged = null
-    grab = null
-  }
-
-  row.addEventListener('contextmenu', event => {
-    event.preventDefault()
-    if (!ordering) enter()
-  })
-  // A long press on a phone (iOS has no contextmenu for it): the pill under the finger is taken at once, and moved
-  // without lifting it; the tap it ends in opens nothing.
-  let press = null
-  row.addEventListener('pointerdown', event => {
-    if (ordering || event.pointerType === 'mouse') return
-    const start = { x: event.clientX, y: event.clientY }
-    const pill = event.target.closest?.('.topbar-pills > [id]')
-    clearTimeout(press?.timer)
-    press = {
-      start,
-      timer: setTimeout(() => {
-        press = null
-        swallowClick = true
-        enter({ quiet: true })
-        if (pill && pill !== done) {
-          take(pill, event)
-          navigator.vibrate?.(15)
-        }
-      }, LONG_PRESS),
-    }
-  })
-  const cancelPress = event => {
-    if (!press) return
-    if (event.type === 'pointermove' && Math.hypot(event.clientX - press.start.x, event.clientY - press.start.y) < 10) return
-    clearTimeout(press.timer)
-    press = null
-  }
-  for (const type of ['pointermove', 'pointerup', 'pointercancel']) row.addEventListener(type, cancelPress)
-  // While a pill is held the row does not scroll under the finger (it scrolls by itself near its edges).
-  row.addEventListener('touchmove', event => {
-    if (dragged && event.cancelable) event.preventDefault()
-  }, { passive: false })
-  row.addEventListener('click', event => {
-    if (!swallowClick) return
-    swallowClick = false
-    event.preventDefault()
-    event.stopPropagation()
-  }, true)
-
-  // While ordering the pills take no pointer (CSS), so the press lands on the bar: it is found by where it is.
-  const bar = document.querySelector('.topbar')
-  bar.addEventListener('pointerdown', event => {
-    if (!ordering || dragged) return
-    if (event.target.closest('#pill-order-done')) return
-    const pill = inRow(event.clientX, event.clientY) ? pillAt(event.clientX) : null
-    if (!pill) return
-    event.preventDefault()
-    take(pill, event)
-  })
-  bar.addEventListener('pointermove', event => {
-    if (!ordering || !dragged || event.pointerId !== grab.pointerId) return
-    moveTo(event.clientX)
-  })
-  const release = event => {
-    if (grab && event.pointerId !== grab.pointerId) return
-    drop()
-  }
-  bar.addEventListener('pointerup', release)
-  bar.addEventListener('pointercancel', release)
-  // The held pill's own pointer (a long press's) lands on it, not on the bar: let go there too.
-  row.addEventListener('pointerup', release)
-  row.addEventListener('pointercancel', release)
-  // A press outside the row, or Esc, ends it; so does leaving the chat.
-  document.addEventListener('pointerdown', event => {
-    if (ordering && !dragged && !inRow(event.clientX, event.clientY) && !event.target.closest?.('#pill-order-done')) leave()
-  }, true)
-
-  // Told once on each device that the row can be put in order: a while after the first chat with it is open.
-  const TOLD_KEY = 'cicatavern.pillOrderTold'
-  function told() {
-    try {
-      localStorage.setItem(TOLD_KEY, '1')
-    } catch {
-      // Told again next time.
-    }
-  }
-  setTimeout(function tell() {
-    try {
-      if (localStorage.getItem(TOLD_KEY)) return
-    } catch {
-      return
-    }
-    if (!shown().length) return void setTimeout(tell, 30_000)
-    told()
-    const how = matchMedia('(pointer: coarse)').matches ? t`长按` : t`右键`
-    toast(t`顶栏的这排按钮可以调顺序：${how}其中一个，拖到想要的位置。`, 9000, { action: { text: t`现在排`, run: () => enter() } })
-  }, 20_000)
-  document.addEventListener('keydown', event => {
-    if (ordering && event.key === 'Escape') leave()
-  })
-  row.addEventListener('keydown', event => {
-    if (!event.altKey || (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight')) return
-    const pill = event.target.closest('.topbar-pills > [id]')
-    if (!pill || pill === done) return
-    event.preventDefault()
-    const list = shown()
-    const at = list.indexOf(pill)
-    const next = list[at + (event.key === 'ArrowLeft' ? -1 : 1)]
-    if (!next) return
-    row.insertBefore(pill, event.key === 'ArrowLeft' ? next : next.nextSibling)
-    pill.focus()
-    save()
-  })
-}
+const { initPillOrder } = createPillOrder({ el, toast })
 
 /**
  * The chat's own 思考 beside its model: 默认 follows the provider (思考: 关闭) and 设置 → 模型, and says what that comes
@@ -552,18 +345,7 @@ const changeChatModel = guard(async () => {
   toast(t`这个对话改用 ${labelOf(view.model || ui.defaultModel)}。缓存按模型区分，下一轮会重新写入一次缓存。`)
 })
 
-// ─── Usage dashboard ────────────────────────────────────────────────────
-const loadUsage = guard(async () => {
-  const [data, status] = await Promise.all([api(`/api/usage?days=${ui.usageDays}`), api('/api/status').catch(() => null)])
-  if (status?.rateLimit) ui.rateLimit = status.rateLimit
-  renderUsage($('usage-body'), data, ui.rateLimit, labelOf, { subscription: ui.features?.subscription !== false })
-})
-
-function openUsage() {
-  for (const b of $('usage-range').querySelectorAll('button')) b.setAttribute('aria-pressed', String(Number(b.dataset.days) === ui.usageDays))
-  $('usage-dialog').showModal()
-  loadUsage()
-}
+const { openUsage, loadUsage } = createUsageWindow({ ui, guard, api, $, labelOf })
 
 // ─── API ────────────────────────────────────────────────────────────────
 const viewOrder = createViewOrder()
@@ -761,6 +543,12 @@ function toast(message, ms = 4000, { log = false, action = null, actions = actio
       onclick: event => { event.stopPropagation(); hide(); openErrorLog() },
     }))
   }
+  box.append(el('button', {
+    type: 'button', class: 'toast-close', 'aria-label': t`关闭`,
+    html: '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="m5 5 10 10M15 5 5 15"/></svg>',
+    // The message itself can stop a model call. Closing only dismisses the notice.
+    onclick: event => { event.stopPropagation(); hide() },
+  }))
   box.hidden = false
   const host = toastHost()
   if (box.parentElement !== host) host.append(box)
@@ -824,25 +612,6 @@ const openErrorLog = guard(async () => {
     throw Object.assign(new Error(t`错误日志要重启后台服务后才能用：关掉所有窗口等一分钟，再从桌面图标打开。`), { status: 404 })
   })
   openDiagnostics({ api, el, toast, saveFile, getChat: () => ui.chat, device: readingDevice })
-})
-
-/** 设置 → 更多 → 使用空间 (web/storage.js, loaded when first opened): what each card and chat takes on disk. */
-const openStorage = guard(async () => {
-  const { openStorage: open } = await import('/storage.js').catch(() => {
-    throw Object.assign(new Error(t`使用空间要重启后台服务后才能用：关掉所有窗口等一分钟，再从桌面图标打开。`), { status: 404 })
-  })
-  await open({ api, el, guard, toast, openChat: async (cardId, chatId) => {
-    if (ui.cardId !== cardId) await selectCard(cardId, { chatId })
-    else await openChat(chatId)
-  } })
-})
-
-/** 设置 → 更多 → 性能记录 (web/perf-panel.js, loaded when first opened; the timing itself is render.js perf). */
-const openPerfLog = guard(async () => {
-  const { openPerf } = await import('/perf-panel.js').catch(() => {
-    throw Object.assign(new Error(t`性能记录要重启后台服务后才能用：关掉所有窗口等一分钟，再从桌面图标打开。`), { status: 404 })
-  })
-  openPerf({ el, toast, perf, perfReport, saveFile, about: () => ({ version: ui.appVersion ?? '', edition: document.documentElement.dataset.edition ?? '', zoom: pageZoom(), messages: ui.chat?.path.length ?? 0 }) })
 })
 
 /** 屏蔽词 for what the page shows (render.js), with their matcher once there are any. */
@@ -974,12 +743,6 @@ const cardPackModule = () => import('/card-pack.js').catch(() => {
 /** The window to tick what goes with a card ({ id, name }) and take the zip. */
 const openCardPack = guard(async card => (await cardPackModule()).openCardPack({ api, el, toast, guard, download: downloadPath }, card))
 
-const backupModule = () => import('/backup.js').catch(() => {
-  throw Object.assign(new Error(t`备份与换设备要重启后台服务后才能用：关掉所有窗口等一分钟，再从桌面图标打开。`), { status: 404 })
-})
-/** 设置 → 更多 → 备份与换设备 (web/backup.js). An old phone app that cannot save a file can still import. */
-const openBackup = guard(async () => (await backupModule()).openBackup({ api, el, toast, guard, download: downloadPath, canSave: document.documentElement.dataset.edition !== 'android' || Boolean(android?.saveDownload) }))
-
 const syncModule = () => import('/sync.js').catch(() => {
   throw Object.assign(new Error(t`多端同步要重启后台服务后才能用：关掉所有窗口等一分钟，再从桌面图标打开。`), { status: 404 })
 })
@@ -1021,6 +784,36 @@ async function askAssistant(question) {
 
 /** 设置 → 更多 → 多端同步 (web/sync.js, server/sync/). */
 const openSync = guard(async () => (await syncModule()).openSync({ api, el, toast, guard, copyText, onPeers: takeSyncPeers, version: ui.appVersion, cards: async () => ui.cards?.length ? ui.cards : api('/api/cards') }))
+// The phone locking stops a sync halfway: its screen stays on while one runs, from either side (a short one ends first).
+const syncsOn = new Set()
+let screenTimer = null
+let screenLooks = 0
+function screenForSync(which, on) {
+  if (!android?.keepScreen) return
+  if (on) syncsOn.add(which)
+  else syncsOn.delete(which)
+  if (syncsOn.size && !screenTimer) {
+    screenTimer = setInterval(() => {
+      android.keepScreen(true)
+      // The news that one ended may have been missed: asked now and then, or the screen would stay on for good.
+      if (++screenLooks % 10 === 0) api('/api/sync').then(screenAsSynced, () => {})
+    }, 3000)
+  } else if (!syncsOn.size && screenTimer) {
+    clearInterval(screenTimer)
+    screenTimer = null
+    android.keepScreen(false)
+  }
+}
+/** The screen as the server says it stands with every device (a view of /api/sync). */
+function screenAsSynced(view) {
+  const on = new Set(view.peers.flatMap(peer => [...(peer.syncing ? [peer.id] : []), ...(peer.calling ? [`from ${peer.id}`] : [])]))
+  for (const which of [...syncsOn]) if (!on.has(which)) screenForSync(which, false)
+  for (const which of on) screenForSync(which, true)
+}
+// The phone app out of sight or back: what was changed goes out now, or the other devices are asked (server/sync seen).
+document.addEventListener('visibilitychange', () => {
+  if (android) api('/api/sync/seen', { method: 'POST', body: { visible: !document.hidden } }).catch(() => {})
+})
 // 多端同步's count of what waits for a decision here (the row's summary, a toast when it grows).
 let syncWaiting = 0
 function noteSync(event) {
@@ -1029,6 +822,8 @@ function noteSync(event) {
     syncPaired = event.autoOpen
   } else if (['paired', 'unpaired', 'peer-options'].includes(event.what)) refreshSyncPeers()
   window.dispatchEvent(new CustomEvent('cicatavern-sync', { detail: event }))
+  if (['start', 'progress', 'done'].includes(event.what)) screenForSync(event.peer, event.what !== 'done')
+  if (event.what === 'calling') screenForSync(`from ${event.peer}`, event.on)
   // A sync that brought something: the open chat's plugins read again (plans/56 第三节 reload).
   if (event.what === 'done' && ui.chat && (event.summary?.pulled || event.summary?.merged)) noticeFrames({ chatId: ui.chat.id, nodeId: null, revision: null, eventId: `sync-${Date.now()}`, kind: 'reload' })
   // Settings from another device: the colours and the background picture show at once, and this page's next save of a
@@ -1063,6 +858,7 @@ function refreshSyncPeers(first = false) {
   api('/api/sync').then(view => {
     if (epoch !== syncEpoch) return
     takeSyncPeers(view)
+    screenAsSynced(view)
     syncWaiting = view.pending ?? 0
     if (first && syncWaiting) setTimeout(() => {
       if (syncWaiting && !document.querySelector('dialog.sync')?.open) toast(t`多端同步：有 ${syncWaiting} 处两边不一样，等你决定`, 8000, { action: { text: t`去处理`, run: () => openSync() } })
@@ -1339,133 +1135,6 @@ function plotMarks(chat) {
   }
   return marks
 }
-
-/** 设置 → 写作 → 快捷回复, and the ⚙ at the end of their row (web/quick-replies.js, loaded when first opened). */
-const openQuickReplies = guard(async () => {
-  const { openQuickReplies: open } = await import('/quick-replies.js').catch(() => {
-    throw Object.assign(new Error(t`快捷回复要重启后台服务后才能用：关掉所有窗口等一分钟，再从桌面图标打开。`), { status: 404 })
-  })
-  await open({ api, el, toast, guard, onSaved: settings => { ui.settings = settings; settingsMenu?.refresh(); renderQuickReplies() } })
-})
-
-/**
- * 快捷回复: the player's buttons over the input box, in every chat. A command runs here (runPlayerSlash); other words
- * go as the player's message, or into the box to edit (`fill`).
- */
-function renderQuickReplies() {
-  const bar = $('qr-bar')
-  const set = ui.settings?.quickReplies
-  bar.hidden = !ui.chat || !set?.show || !set.items.length
-  if (bar.hidden) return bar.replaceChildren()
-  const key = JSON.stringify(set.items)
-  if (bar.dataset.key !== key) {
-    bar.dataset.key = key
-    bar.replaceChildren(
-      ...set.items.map(item => el('button', { type: 'button', class: 'qr-btn', text: item.label, title: item.text, onclick: () => quickReply(item) })),
-      el('button', { type: 'button', class: 'qr-btn qr-edit-open', title: t`编辑快捷回复`, 'aria-label': t`编辑快捷回复`, text: '⚙', onclick: openQuickReplies }),
-    )
-  }
-  for (const button of bar.querySelectorAll('.qr-btn:not(.qr-edit-open)')) button.disabled = ui.generating
-}
-
-/**
- * The buttons over the input box (快捷回复 and the card's or plugins' script buttons) fold away together behind one small
- * handle at their right end (the player's ask, 2026-12-08). Folded or not is kept on this device; open by default. The
- * chat read to its bottom stays at its bottom while they fold or open.
- */
-const QUICK_FOLD_KEY = 'agentTavernQuickFolded'
-const quickArea = (() => {
-  const area = $('quick-area')
-  const inner = $('quick-area-inner')
-  let folded = false
-  try { folded = localStorage.getItem(QUICK_FOLD_KEY) === '1' } catch {}
-  const count = el('span', { class: 'quick-area-count' })
-  const toggle = el('button', { type: 'button', class: 'quick-area-toggle', 'aria-controls': 'quick-area-body' }, [
-    count,
-    el('span', { class: 'quick-area-chevron', 'aria-hidden': 'true', html: '<svg viewBox="0 0 20 20"><path d="M6 12l4-4 4 4" /></svg>' }),
-  ])
-  area.append(toggle)
-  const buttons = () => [...inner.querySelectorAll('.qr-bar:not([hidden]) button, .script-bar:not([hidden]) button')].filter(button => !button.classList.contains('qr-edit-open'))
-  function draw() {
-    const shown = [...inner.children].some(bar => !bar.hidden)
-    area.hidden = !shown
-    area.classList.toggle('folded', folded)
-    const label = folded ? t`展开快捷按钮` : t`收起快捷按钮`
-    toggle.setAttribute('aria-expanded', folded ? 'false' : 'true')
-    toggle.setAttribute('aria-label', label)
-    toggle.title = label
-    count.textContent = folded ? t`快捷按钮 · ${buttons().length}` : ''
-    $('quick-area-body').inert = folded
-  }
-  toggle.addEventListener('click', () => {
-    const box = $('transcript')
-    const stay = atBottom(box)
-    folded = !folded
-    try { localStorage.setItem(QUICK_FOLD_KEY, folded ? '1' : '0') } catch {}
-    draw()
-    // While the area changes height, the list above shrinks or grows: kept at its bottom when it was there.
-    if (!stay) return
-    const until = performance.now() + 400
-    const hold = () => {
-      box.scrollTop = box.scrollHeight
-      if (performance.now() < until) requestAnimationFrame(hold)
-    }
-    hold()
-  })
-  // The bars are filled by whoever has buttons for them (renderQuickReplies, card-scripts.js): followed as they change.
-  new MutationObserver(draw).observe(inner, { subtree: true, childList: true, attributes: true, attributeFilter: ['hidden'] })
-  draw()
-  return { draw }
-})()
-
-// 快捷回复 that ask with /input how many floors to keep and pass it to /hideold (「隐藏旧楼层」 as the defaults had it
-// before, kept in a player's settings, or one of their own): the 隐藏楼层 window instead, on the number used last.
-const ASKS_HIDEOLD = /^\/input\b[^|]*\|\s*\/hideold\s+\{\{pipe\}\}\s*$/i
-
-const quickReply = guard(async item => {
-  if (!ui.chat || ui.generating) return
-  if (ASKS_HIDEOLD.test(item.text.trim())) return openHideFloors()
-  if (item.text.startsWith('/')) return runPlayerSlash(item.text)
-  // The whole box becomes the player's own 快捷回复: who wrote there before goes with what they wrote (第十四次复核 F4).
-  draftWriters.clear()
-  if (item.fill) return setDraft(item.text)
-  setDraft(item.text, false)
-  await send()
-})
-
-/** 设置 → 酒馆助手脚本: the global scripts (web/global-scripts.js, loaded when first opened). */
-const openGlobalScripts = guard(async () => {
-  const { openGlobalScripts: open } = await import('/global-scripts.js').catch(() => {
-    throw Object.assign(new Error(t`酒馆助手脚本要重启后台服务后才能用：关掉所有窗口等一分钟，再从桌面图标打开。`), { status: 404 })
-  })
-  await open({
-    api, el, toast, guard,
-    onChanged: view => {
-      globalScriptsChanged(view)
-      settingsMenu?.refresh()
-    },
-    openPermissions: name => cardPermissions.open({ id: `${GLOBAL_OWNER}:${name}`, name, preset: true, global: true }),
-    forgetData: forgetFrameData,
-  })
-})
-
-/** 设置 → 屏蔽词 (web/blockwords.js, loaded when first opened). */
-const openBlockWords = guard(async () => {
-  const { openBlockWords: open } = await import('/blockwords.js').catch(() => {
-    throw Object.assign(new Error(t`屏蔽词要重启后台服务后才能用：关掉所有窗口等一分钟，再从桌面图标打开。`), { status: 404 })
-  })
-  await open({
-    api, el, toast, guard,
-    getChat: () => ui.chat,
-    subscription: Boolean(ui.features.subscription),
-    onChanged: async words => {
-      await showBlockWords(words)
-      settingsMenu?.refresh()
-      if (ui.chat) renderChat()
-      renderChats()
-    },
-  })
-})
 
 // ─── Rendering helpers ──────────────────────────────────────────────────
 // 工坊的内容 (plans/19-工坊代码审查 第二次复核 R3–R5, the player's choice 2026-12-05): a picture by its address in a story
@@ -1887,7 +1556,12 @@ const liveHtml = (chat, text, tags = liveTags(chat)) => (chat?.cardId === DIRECT
  */
 function groupFor(chat) {
   if (!chat?.group || chat.cardId === DIRECT_CARD) return null
-  return cardArt.cast(ui.cards.find(card => card.id === chat.cardId), chat)
+  const cast = cardArt.cast(ui.cards.find(card => card.id === chat.cardId), chat)
+  // The player's own lines: their 立绘 in the 角色名册 first, then 我的头像.
+  const own = cast && avatars.of(chat)
+  if (!own) return cast
+  const isPlayer = name => cast.names.find(entry => entry.name === name)?.player
+  return { ...cast, stamp: cast.stamp + own, picture: (id, name) => cast.picture(id, name) ?? (isPlayer(name) ? { src: own, crop: false } : null) }
 }
 
 function renderStory(text, options) {
@@ -2265,8 +1939,12 @@ function renderDirect() {
 /**
  * With no chat to show: 三步开始 (web/start.js) until there is a model, a card and a chat with one, then a word on what to
  * do. Whoever has a 直连对话 open and a model to answer it needs no steps.
+ * While the page starts, blank: until the cards and chats are read (ui.placed) nobody knows whether there is one to open,
+ * and the steps flashed before the last chat at every start (a player, 2026-12-25).
  */
 function showEmpty() {
+  if (!ui.placed && !ui.chat) return $('transcript').replaceChildren()
+  EMPTY.hidden = false
   const direct = canDirect()
   const steps = ui.chat && ui.models.length ? null : startSteps(el, { // Not read yet: no step is asked for that may be done.
     model: !catalog.revision || ui.models.length > 0, card: ui.cards.length > 0, chat: lastActivity.size > 0 }, {
@@ -2499,6 +2177,7 @@ async function showCard(id, byHand, held, intent, restoring = false) {
 function commitSelection(intent, { card, chats, view = null, info, game }) {
   const cardId = card?.id ?? ui.cardId
   if (!navigation.accept(intent, cardId, view, info)) return
+  ui.placed = true
   if (card) {
     ui.cardId = card.id
     ui.cardDetails.set(card.id, card)
@@ -2701,234 +2380,7 @@ const organizeCard = guard(async (card, change, done) => {
   if (done) toast(done)
 })
 
-// ─── 拖拽排序: cards and groups dragged up or down the list ──────────────
-// A card moves within its part of the list (置顶, ungrouped, a group, the archive); a group, its title with its cards,
-// among the groups. The others slide out of the way as it goes. While searching or showing only favorites, the cards
-// shown swap places among themselves and the hidden ones stay where they were; the groups stay put.
-// A mouse drags the browser's way, so a card let go over a folder outside the window is saved there as a file, as
-// 导出角色卡 would (Chrome and Edge); in the list it leaves a faint place where it will land. A finger holds still a
-// moment first, so a quick swipe still scrolls the list; the card then lifts and follows it.
-// The orders are the server's (PUT /api/cards/order, /api/cards/group-order), the same on every device.
-function initCardDrag(list) {
-  const SLIDE = 200 // ms: the others making room, the dropped one settling (style.css .card-list.sorting)
-  let sort = null // { units: [[li…]…], boxes, from, to, size, follow, y0, scroll0, y, dy, scroller }
-  let settling = false
-  let hold = null // a finger down, not yet held long enough: { x, y, timer }
-  const filtering = () => searchTerms(cardQuery).length > 0 || favoritesOnly
-  const kindOf = li => (li?.matches('li[data-id]') ? 'card' : li?.matches('li.group-head[data-group]') && !filtering() ? 'group' : null)
-  const handle = target => (target.closest('button') ? null : target.closest('li[data-id], li.group-head[data-group]'))
-
-  /** What moves together: a card alone, among its part's cards; a group with its cards, among the groups. */
-  function unitsFor(li) {
-    const cards = [...list.querySelectorAll('li[data-id]')]
-    if (kindOf(li) === 'card') return cards.filter(n => n.dataset.section === li.dataset.section).map(n => [n])
-    return [...list.querySelectorAll('li.group-head[data-group]')].map(head => [head, ...cards.filter(n => n.dataset.section === `group:${head.dataset.group}`)])
-  }
-  const lis = () => sort.units.flat()
-
-  function begin(li, y, follow) {
-    const units = unitsFor(li)
-    const from = units.findIndex(unit => unit[0] === li)
-    if (from < 0) return
-    // Where each sits in the list's own coordinates (scrolling moves them all alike).
-    const scroll = list.scrollTop
-    const zoom = pageZoom()
-    const boxes = units.map(unit => ({ top: unit[0].getBoundingClientRect().top / zoom + scroll, bottom: unit.at(-1).getBoundingClientRect().bottom / zoom + scroll }))
-    const own = boxes[from]
-    const gap = boxes[from + 1] ? boxes[from + 1].top - own.bottom : boxes[from - 1] ? own.top - boxes[from - 1].bottom : 0
-    sort = { units, boxes, from, to: from, size: own.bottom - own.top + gap, follow, y0: y, scroll0: scroll, y, dy: 0 }
-    list.classList.add('sorting')
-    for (const n of units[from]) n.classList.add(follow ? 'lifted' : 'held')
-    // Near the list's top or bottom edge, it scrolls along.
-    sort.scroller = setInterval(() => {
-      const box = list.getBoundingClientRect()
-      const step = sort.y < box.top + 36 ? -9 : sort.y > box.bottom - 36 ? 9 : 0
-      if (!step) return
-      list.scrollTop += step
-      place(sort.y)
-    }, 16)
-  }
-
-  /** Where it would land: by its middle as it follows the finger, by the pointer as the browser drags it. */
-  function place(y) {
-    sort.y = y
-    const { boxes, from, follow } = sort
-    const scroll = list.scrollTop
-    const zoom = pageZoom()
-    sort.dy = (y - sort.y0) / zoom + scroll - sort.scroll0
-    const at = follow ? (boxes[from].top + boxes[from].bottom) / 2 + sort.dy : y / zoom + scroll
-    target(boxes.filter((box, i) => i !== from && (box.top + box.bottom) / 2 < at).length)
-  }
-
-  // s: the drag in hand (finish passes its own: `sort` is already cleared there).
-  const slot = (to, s = sort) => {
-    const { boxes, from } = s
-    return to > from ? boxes[to].bottom - boxes[from].bottom : to < from ? boxes[to].top - boxes[from].top : 0
-  }
-  function target(to) {
-    const { units, from, size } = sort
-    sort.to = to
-    units.forEach((unit, i) => {
-      const shift = i === from ? (sort.follow ? sort.dy : slot(to)) : i > from && i <= to ? -size : i < from && i >= to ? size : 0
-      for (const n of unit) n.style.transform = shift ? `translateY(${shift}px)` : ''
-    })
-  }
-
-  function finish(commit) {
-    const s = sort
-    sort = null
-    clearInterval(s.scroller)
-    const own = s.units[s.from]
-    const moved = commit && s.to !== s.from
-    const order = s.units.filter((_, i) => i !== s.from)
-    order.splice(s.to, 0, own)
-    if (moved) {
-      // Into its place for real: the others already show where they end up; it settles from where it is.
-      const all = s.units.flat()
-      for (const n of all) {
-        n.style.transition = 'none'
-        n.style.transform = ''
-      }
-      const after = order[s.to - 1]?.at(-1)
-      if (after) after.after(...own)
-      else order[1][0].before(...own)
-      const from = s.follow ? s.dy - slot(s.to, s) : 0
-      for (const n of own) n.style.transform = from ? `translateY(${from}px)` : ''
-      void list.offsetHeight
-      for (const n of all) n.style.transition = ''
-    }
-    for (const n of own) n.classList.remove('lifted', 'held')
-    for (const n of s.units.flat()) n.style.transform = ''
-    settling = true
-    setTimeout(() => {
-      settling = false
-      list.classList.remove('sorting')
-      if (!moved || cardSort !== 'manual') {
-        if (redrawAfterDrag) renderCards()
-        return
-      }
-      if (own[0].matches('li[data-id]')) saveCardOrder(s.units.map(unit => unit[0].dataset.id), order.map(unit => unit[0].dataset.id))
-      else saveGroupOrder(order.map(unit => unit[0].dataset.group))
-    }, SLIDE)
-  }
-
-  // The mouse: the browser's drag and drop.
-  list.addEventListener('dragstart', event => {
-    const li = event.target.closest?.('li[draggable="true"]')
-    const kind = kindOf(li)
-    if (!kind || sort || settling) return event.preventDefault()
-    const transfer = event.dataTransfer
-    transfer.effectAllowed = kind === 'card' ? 'copyMove' : 'move'
-    transfer.setData('application/x-cicatavern', kind)
-    const card = kind === 'card' && ui.cards.find(c => c.id === li.dataset.id)
-    if (card) {
-      // Let go over a folder: the file 导出角色卡 saves (PNG with its picture, else SillyTavern's JSON).
-      const name = card.name.replace(/[\\/:*?"<>|\s]+/g, ' ').trim() || 'card'
-      transfer.setData('DownloadURL', card.hasAvatar ? `image/png:${name}.png:${location.origin}/api/cards/${card.id}/png` : `application/json:${name}.json:${location.origin}/api/cards/${card.id}/sillytavern`)
-    }
-    // What the pointer carries: the card (or the group's title) raised off the list.
-    const box = li.getBoundingClientRect()
-    const ghost = el('ul', { class: 'card-list drag-ghost' }, li.cloneNode(true))
-    ghost.firstChild.classList.remove('active', 'held')
-    ghost.firstChild.style.width = `${box.width / pageZoom()}px`
-    document.body.append(ghost)
-    transfer.setDragImage(ghost, event.clientX - box.left + 10, event.clientY - box.top + 10)
-    setTimeout(() => ghost.remove())
-    if (cardSort === 'manual') begin(li, event.clientY, false)
-    else transfer.effectAllowed = 'copy'
-  })
-  list.addEventListener('dragover', event => {
-    if (!sort || sort.follow) return
-    event.preventDefault()
-    event.dataTransfer.dropEffect = 'move'
-    place(event.clientY)
-  })
-  // Over the rest of the window, or out of it, it would not land in the list: its place goes back.
-  const home = () => { if (sort && !sort.follow && sort.to !== sort.from) target(sort.from) }
-  document.addEventListener('dragover', event => { if (!list.contains(event.target)) home() })
-  document.addEventListener('dragleave', event => { if (!event.relatedTarget) home() })
-  list.addEventListener('drop', event => {
-    if (!sort || sort.follow) return
-    event.preventDefault()
-    place(event.clientY)
-    finish(true)
-  })
-  list.addEventListener('dragend', () => {
-    if (sort && !sort.follow) finish(false)
-  })
-
-  // A finger: hold, then drag.
-  const letGo = () => {
-    clearTimeout(hold?.timer)
-    hold = null
-  }
-  list.addEventListener('touchstart', event => {
-    letGo()
-    if (event.touches.length !== 1 || sort || settling) return
-    const li = handle(event.target)
-    if (cardSort !== 'manual' || !kindOf(li)) return
-    const { clientX: x, clientY: y } = event.touches[0]
-    hold = { x, y, timer: setTimeout(() => {
-      hold = null
-      navigator.vibrate?.(10)
-      if (cardSort === 'manual' && list.contains(li)) begin(li, y, true)
-    }, 380) }
-  }, { passive: true })
-  list.addEventListener('touchmove', event => {
-    const touch = event.touches[0]
-    if (hold && Math.hypot(touch.clientX - hold.x, touch.clientY - hold.y) > 8) letGo()
-    if (!sort?.follow) return
-    // Already scrolling (the finger moved just as the hold ended): the list scrolls, nothing moves.
-    if (!event.cancelable) return finish(false)
-    event.preventDefault()
-    place(touch.clientY)
-  }, { passive: false })
-  list.addEventListener('touchend', event => {
-    letGo()
-    if (!sort?.follow) return
-    // The tap that ends it does not open the card or fold the group.
-    event.preventDefault()
-    finish(true)
-  })
-  list.addEventListener('touchcancel', () => {
-    letGo()
-    if (sort?.follow) finish(false)
-  })
-  // A long press would open the WebView's own menu or pick the text.
-  list.addEventListener('contextmenu', event => {
-    if (sort || hold) event.preventDefault()
-  })
-}
-
-// before: the dragged part's ids as they were (the cards shown); after: as dropped. They take the
-// same places among all the cards, so the ones not shown keep theirs.
-const saveCardOrder = guard(async (before, after) => {
-  const places = new Set(before)
-  const queue = [...after]
-  const byId = new Map(ui.cards.map(card => [card.id, card]))
-  ui.cards = ui.cards.map(card => (places.has(card.id) ? byId.get(queue.shift()) : card))
-  renderCards()
-  try {
-    await api('/api/cards/order', { method: 'PUT', body: { ids: ui.cards.map(card => card.id) } })
-  } catch (error) {
-    await refreshCards()
-    throw error
-  }
-})
-
-/** 拖动分组: the groups shown, in their new order; the ones not shown (all their cards pinned or archived) keep their places. */
-const saveGroupOrder = guard(async shown => {
-  const moved = new Set(shown)
-  const queue = [...shown]
-  ui.groupOrder = cardGroups().map(name => (moved.has(name) ? queue.shift() : name))
-  renderCards()
-  try {
-    await api('/api/cards/group-order', { method: 'PUT', body: { names: ui.groupOrder } })
-  } catch (error) {
-    await refreshCards()
-    throw error
-  }
-})
+const { initCardDrag } = createCardDrag({ cardSort: () => cardSort, redrawAfterDrag: () => redrawAfterDrag, renderCards, ui, el, guard, api, refreshCards, cardGroups })
 
 function askGroupName(title, initial = '') {
   const name = prompt(title, initial)?.replace(/\s+/g, ' ').trim()
@@ -3458,12 +2910,54 @@ function offerMacroRules(chat) {
   }).catch(() => {})
 }
 
+// 世界书改了还没应用: the open chat's prefix has other constant entries than its books now. Said over the chat for as long as
+// it is so (asked once, as the change was made, a 取消 was the last anybody heard of it), or till the player puts it away:
+// for this run of the page, and as long as it is the same entries.
+const LORE_AFTER_MS = 1200
+let loreWaits = 0
+let loreAsked = 0
+const lorePutAway = new Map() // chat id → what was behind then
+let loreSaid = ''
+async function sayLoreBehind() {
+  const chat = ui.chat
+  const box = $('lore-behind')
+  if (!chat || chat.book || chat.noticeEdited || chat.cardId === DIRECT_CARD) {
+    loreAsked++
+    box.hidden = true
+    return
+  }
+  if (box.dataset.chat !== chat.id) box.hidden = true
+  const turn = ++loreAsked
+  const { behind } = await api(`/api/chats/${chat.id}/lore-behind`).catch(() => ({ behind: null }))
+  if (turn !== loreAsked || ui.chat?.id !== chat.id) return
+  loreSaid = JSON.stringify(behind)
+  box.dataset.chat = chat.id
+  box.hidden = !behind || lorePutAway.get(chat.id) === loreSaid
+  if (box.hidden) return
+  const titles = [...behind.added, ...behind.changed, ...behind.gone]
+  const named = titles.filter(Boolean).slice(0, 3).map(title => t`「${title}」`).join(t`、`)
+  $('lore-behind-text').textContent = named
+    ? t`世界书改过了，这段对话还在用改动前的：${named}${titles.length > 3 ? t` 等 ${titles.length} 条` : ''}。应用后下一轮会重写一次缓存。`
+    : t`世界书改过了，这段对话还在用改动前的（${titles.length} 条）。应用后下一轮会重写一次缓存。`
+}
+$('lore-behind-apply').addEventListener('click', guard(async () => {
+  const chatId = $('lore-behind').dataset.chat
+  if (ui.chat?.id !== chatId) return
+  setChat(await api(`/api/chats/${chatId}/preset`, { method: 'POST', body: {} }))
+  toast(t`已重建固定前缀，下一轮生效`)
+}))
+$('lore-behind-close').addEventListener('click', () => {
+  lorePutAway.set($('lore-behind').dataset.chat, loreSaid)
+  $('lore-behind').hidden = true
+})
+
 // The fast path still commits synchronously. Only a conflicting snapshot waits
 // for a read-back; each caller keeps its own post-save work and redraw policy.
 function publishView(view, apply, select = false) {
   const result = viewOrder.publish(view, () => ui.chat, id => api('/api/chats/' + id), fresh => {
     apply(fresh)
     lookAtChat()
+    tellFramesRegexes()
   }, select)
   return result?.then ? result.catch(error => { reportError('action', error); return null }) : result
 }
@@ -3483,7 +2977,7 @@ function displayChat(chat) {
   }
   if (switched || !chat) {
     chatWindow.reset()
-    if (readingDevice) ui.readFrom = null
+    if (readingDevice?.keepsPlace) ui.readFrom = null
   }
   carryDisplayRenders(ui.chat, chat)
   if (switched && chat.noticeEdited) toast(t`旧版改动过提示页，原对话只读。请先保留原文件再恢复。`)
@@ -3499,6 +2993,13 @@ function displayChat(chat) {
     if (switched) offerMacroRules(chat)
     if (switched) offerGonePreset(chat)
   }
+  // Once an opened chat is drawn (the server reads the card for it, megabytes for some), and at once while it is said,
+  // till it is no longer so; booksChanged for the rest.
+  if (switched || !chat) {
+    $('lore-behind').hidden = true
+    clearTimeout(loreWaits)
+    loreWaits = setTimeout(sayLoreBehind, LORE_AFTER_MS)
+  } else if (!$('lore-behind').hidden) sayLoreBehind()
   // A chat opened some other way (a new one, an import): its frames' book names and global variables follow.
   if (chat && ui.frameInfo?.chatId !== chat.id) {
     loadFrameInfo(chat.id).then(() => {
@@ -3528,7 +3029,7 @@ function displayChat(chat) {
   if (switched) broadcastEvent(TAVERN_EVENTS.CHAT_CHANGED, chat.id)
   if (switched || !chat) extensionsUi?.chatOpened(chat)
   tellFramesChat(chat, switched)
-  if (switched && readingDevice) requestAnimationFrame(readingDevice.savePlace)
+  if (switched && readingDevice?.keepsPlace) requestAnimationFrame(readingDevice.savePlace)
   lookAtChat()
 }
 
@@ -3576,6 +3077,22 @@ function publishMessage(view, type, nodeId, after) {
     displayChat(fresh)
     if (fresh !== view && !fresh.path.some(node => node.id === nodeId)) return
     messageEvent(type, nodeId)
+    after?.()
+  })
+}
+
+/**
+ * A message rewritten, shown and told. The text of a reply that had only its thinking (the server's `edit.settled`) is a
+ * reply come in, under an id of its own: MESSAGE_RECEIVED, and no MESSAGE_EDITED on top of it.
+ */
+function publishEdit(view, nodeId, after) {
+  if (!view.edit?.settled) return publishMessage(view, TAVERN_EVENTS.MESSAGE_EDITED, nodeId, after)
+  return publishView(view, fresh => {
+    displayChat(fresh)
+    const at = fresh.path.findIndex(node => node.id === view.edit.nodeId)
+    if (at < 0) return
+    tellReceived(at)
+    showScriptNotes(fresh.path[at].scriptNotes)
     after?.()
   })
 }
@@ -3770,13 +3287,17 @@ async function loadExtensions() {
     },
     version: ui.appVersion ?? '', edition: document.documentElement.dataset.edition ?? '',
     manage: guard(async () => (await loadExtensionsWindow()).open()),
+    goBack: async id => (await loadExtensionsWindow()).back(id),
   })
   setExtensionsHear(extensionsUi)
   return extensionsUi
 }
 async function loadExtensionsWindow() {
   const host = await loadExtensions()
-  extensionsWindow = extensionsWindow ?? (await import('/extensions-window.js')).initExtensionsWindow({ api, el, toast, guard, host, openManual })
+  extensionsWindow = extensionsWindow ?? (await import('/extensions-window.js')).initExtensionsWindow({
+    api, el, toast, guard, host, openManual,
+    openWorkshop: () => workshopUi.open({ type: 'extension' }), openItem: id => workshopUi.openItem(id), changed: () => workshopUi.installedElsewhere(),
+  })
   return extensionsWindow
 }
 
@@ -3795,7 +3316,7 @@ async function loadPlugins() {
     // `storageOwner`: plugin:<id>, from the plugin's record (plugins.js), never its name.
     frameContext: (owner, storageOwner = owner) => ({ ...(ui.chat ? frameContextNow(ui.chat, ui.chat.path.at(-1)) : emptyFrameContext()), ...namesFor(owner), owner, storageOwner, storage: storedFrameStorage(storageOwner), storageRoom: frameStorageRoom(storageOwner), relay: scriptPermissions.allowedOrigins(owner) }),
     onChanged: view => globalScriptsChanged(view),
-    permissions: scriptPermissions, cardName, pickModel: pickPluginModel,
+    permissions: scriptPermissions, cardName, pickModel: pickPluginModel, askGenerate,
     onRelayChange: owner => broadcastRelay(scriptPermissions.allowedOrigins(owner), owner),
     openChanges: plugin => openChanges({ by: `plugin:${plugin.id}`, name: plugin.name }),
     openWorkshop: () => workshopUi.open({ type: 'plugin' }),
@@ -3821,7 +3342,7 @@ function emptyFrameContext() {
     app: ui.appVersion ?? '', messageId: 0, nodeId: '', lastId: 0, chatId: '', cardId: '', names: { user: '', char: '' }, generating: false,
     card: { avatar: '' }, persona: { description: '' }, assets: null, sheet: null, frameUi: null, books: { own: '', mounted: [], global: [] },
     vars: { message: {}, latest: {}, global: {}, chat: {} }, messages: [], storage: {}, scriptsOff: false, hosts: null,
-    appOrigin: location.origin, relay: [], openings: 0, input: $('input').value, viewport: { width: innerWidth, height: innerHeight },
+    appOrigin: location.origin, relay: [], openings: 0, input: boxForCards(), viewport: { width: innerWidth, height: innerHeight },
   }
 }
 
@@ -3968,6 +3489,7 @@ async function libraryChanged(keys, { told = false } = {}) {
   for (const id of ids('card')) ui.cardDetails.delete(id)
   if (ids('preset').length && !told) await cardScriptsUi?.refreshPresets?.()
   if (keys.includes('picks')) ui.settings = await api('/api/settings')
+  if ((ids('persona').length || keys.includes('picks')) && await avatars.load() && ui.chat) renderChat()
   if (ids('book').length || ids('card').includes(ui.cardId) || keys.includes('picks')) await booksChanged({ mounts: ids('book') })
   if (personas && ui.personas) for (const [kind, url] of [['persona', '/api/personas'], ['style', '/api/styles']]) {
     if (ids(kind).length || keys.includes('picks')) personasChanged(kind, await api(url))
@@ -4162,6 +3684,29 @@ function scriptsFor(chat, { drop = null } = {}) {
   // on a chat's text (正则限时 below) is left out of what this page draws.
   const shown = slowRegex.size ? scripts.filter(script => !slowRegex.has(script.findRegex)) : scripts
   return card?.statusBar ? withoutOwnStatus(shown) : shown
+}
+
+// The open chat's regexes as its frames keep them (compat.js frameHolds): made anew only when one of these changed.
+let frameRegexes = { of: [], lists: null }
+let regexesTold = null
+function chatRegexesForFrames() {
+  const chat = ui.chat
+  if (!chat) return null
+  const own = [ui.globalRegex, ui.presetDetails.get(chat.presetId)?.regexScriptList, ui.cardDetails.get(chat.cardId)?.regexScriptList, ui.regexSets, chat.cardId, JSON.stringify(chat.regexChanges ?? null), slowRegex.size]
+  if (!frameRegexes.lists || own.some((one, i) => one !== frameRegexes.of[i])) {
+    const [global, preset, card, sets, cardId] = own
+    const lists = scriptsByScope({ global, preset, card, sets, cardId, changes: chat.regexChanges ?? null })
+    frameRegexes = { of: own, lists: Object.fromEntries(Object.entries(lists).map(([scope, scripts]) => [scope, scripts.filter(script => !slowRegex.has(script.findRegex))])) }
+  }
+  return frameRegexes.lists
+}
+useFrameRegexes(chatRegexesForFrames)
+/** After anything the lists come from may have changed: the frames that keep them hear it. */
+function tellFramesRegexes() {
+  const lists = chatRegexesForFrames()
+  if (!lists || lists === regexesTold) return
+  regexesTold = lists
+  tellRegexes()
 }
 
 // ─── 正则限时: a chat whose opening held the page ─────────────────────
@@ -5490,6 +5035,7 @@ async function loadPresetDetail(presetId, intent = null) {
     ui.presetDetails.set(presetId, detail)
     // What its scripts may do, as the server keeps it now (another device may have answered).
     if (detail.scriptPermissions) presetAnswers.set(presetId, cleanEntry(detail.scriptPermissions))
+    tellFramesRegexes()
   } catch (error) {
     if (!intent || intent.current()) ui.presetDetails.set(presetId, { regexScriptList: [], ...(error.status === 404 ? { gone: true } : {}) })
   }
@@ -5510,6 +5056,7 @@ async function loadCardDetail(cardId, intent = null) {
   try {
     const card = await api(`/api/cards/${cardId}`)
     if (!intent || intent.current()) ui.cardDetails.set(cardId, card)
+    tellFramesRegexes()
   } catch {
     if (!intent || intent.current()) ui.cardDetails.set(cardId, { regexScriptList: [] }) // card deleted: show plain text
   }
@@ -5519,8 +5066,8 @@ async function loadCardDetail(cardId, intent = null) {
  * 显示思考过程: the model's own thinking before a reply, folded above it. Open while the model is
  * still thinking (`thinking`); its text as plain text, kept apart from the story and never sent back.
  */
-function reasoningFold(text, { thinking = false } = {}) {
-  return el('div', { class: 'story msg-reasoning' }, el('details', { class: 'fold', open: thinking }, [
+function reasoningFold(text, { thinking = false, open = thinking } = {}) {
+  return el('div', { class: 'story msg-reasoning' }, el('details', { class: 'fold', open }, [
     el('summary', { text: thinking ? t`思考中…` : t`思考过程` }),
     el('div', { class: 'reasoning-text', text }),
   ]))
@@ -5616,7 +5163,7 @@ function drawChat() {
   busyChanged()
   $('edit-state').disabled = !chat || ui.generating || Boolean(chat.noticeEdited)
   const heading = $('chat-title')
-  heading.textContent = chat ? chat.title : canDirect() ? t`直连对话` : ui.cardId ? t`点「新对话」开始` : t`选择一张角色卡开始`
+  heading.textContent = chat ? chat.title : !ui.placed ? '' : canDirect() ? t`直连对话` : ui.cardId ? t`点「新对话」开始` : t`选择一张角色卡开始`
   heading.classList.toggle('renamable', Boolean(chat))
   heading.title = chat ? t`点击重命名` : ''
   renderModelSelect()
@@ -5659,6 +5206,7 @@ function drawChat() {
   if (!chat) {
     showEmpty()
     historyUi.refresh()
+    novelReaderUi.render(null)
     vnUi.render(null)
     return
   }
@@ -5672,7 +5220,9 @@ function drawChat() {
   const cutAt = job?.after ? chat.path.findIndex(node => node.id === job.after) : -1
   const cut = cutAt >= 0 ? new Set(chat.path.slice(cutAt + 1).map(node => node.id)) : null
   const blank = node => (chat.cardId === DIRECT_CARD && node.id === 'root' && !node.compaction) || node.id === continuing || Boolean(cut?.has(node.id))
-  const range = chatWindow.range(chat)
+  // 读小说: the chapter being read, alone.
+  const chapterOnly = Boolean(chat.book?.at)
+  const range = chapterOnly ? chapterWindow(chat) : chatWindow.range(chat)
   const nodes = drawMessages(chat, lastAssistant, blank, range)
   if (chat.folded > 0) {
     nodes.push(
@@ -5683,11 +5233,13 @@ function drawChat() {
     )
   }
   // Reading a finished reply from its start: drawn again, it stays there, or where the reader has got to.
+  // 普通阅读: a chapter newly come to is shown from its start, or where it was left (web/novel-reader.js).
+  if (chapterOnly && novelReaderUi.isOn(chat) && !(ui.readFrom?.chatId === chat.id && chat.path.slice(-2).some(node => node.id === ui.readFrom.nodeId))) ui.readFrom = novelReaderUi.placeFor(chat)
   const reading = ui.readFrom?.chatId === chat.id ? ui.readFrom : null
   const back = reading?.moved || (ui.busy.has(chat.id) && !follow.on) ? rememberPlace() : null
   const drawnAt = perf.start('dom', { messages: nodes.length })
   // Drawn from a later round (a long chat, plans/66): the bar that brings the earlier ones, in place of the 开场页.
-  const cover = range.first ? null : coverFor(chat)
+  const cover = range.first || chapterOnly ? null : coverFor(chat)
   for (const article of nodes) vnUi.keepOut(article)
   placeChildren(box, [...(range.first ? [earlierBar(range.first)] : cover ? [cover] : []), ...nodes, ...liveNodes(chat)])
   frameUi.sync()
@@ -5710,12 +5262,13 @@ function drawChat() {
       else {
         if (!reading) follow.on = true
         const atCover = cover && chat.path.length === 1
-        settleScroll(() => (reading ? showReplyStart(reading.nodeId) : (box.scrollTop = atCover ? 0 : box.scrollHeight)))
+        settleScroll(() => (reading ? reading.place ? reading.place() : showReplyStart(reading.nodeId) : (box.scrollTop = atCover ? 0 : box.scrollHeight)))
       }
       historyTiming = perf.start('history')
     },
   })
   historyTiming()
+  novelReaderUi.render(chat)
   const vnTiming = perf.start('vn')
   vnUi.render(chat)
   vnTiming()
@@ -5765,6 +5318,7 @@ function drawingKey(chat, scripts) {
     trustMarksText,
     // 群聊显示: on or off, and (on) whether the cast is known yet; until it is, replies show as they always did.
     chat.group ? (groupFor(chat)?.stamp ?? 'waiting') : '',
+    avatars.of(chat),
   ])
 }
 
@@ -6231,7 +5785,7 @@ function showTail(article, job) {
 function upstreamEnd(node) {
   const known = ui.models.find(m => m.id === node.model)
   const model = known?.group ? `${known.group} · ${known.label}` : labelOf(node.model)
-  if (node.truncated === 'timeout') return { chip: t`⚠ 上游停住，等到超时`, why: known?.plan ? t`上游问题：${model} 写到中途停住，一直没有发来新内容，应用等了十分钟才断开。写好的部分留下了，可以继续生成或重新生成。` : t`上游问题：${model} 写到中途停住，一直没有发来新内容，应用等到「超时」才断开（供应商的「高级」里可以调）。写好的部分留下了，可以继续生成或重新生成。` }
+  if (node.truncated === 'timeout') return { chip: t`⚠ 上游停住，等到超时`, why: known?.plan || known?.storyOnly ? t`上游问题：${model} 写到中途停住，一直没有发来新内容，应用等了十分钟才断开。写好的部分留下了，可以继续生成或重新生成。` : t`上游问题：${model} 写到中途停住，一直没有发来新内容，应用等到「超时」才断开（供应商的「高级」里可以调）。写好的部分留下了，可以继续生成或重新生成。` }
   if (node.truncated === 'filtered') return { chip: t`⚠ 上游审查，没写完`, why: t`上游问题：${model} 的内容审查在这里截住了回复（停止原因 ${node.stop}），不是应用停的。可以改写最近的输入或换个模型重新生成；直接继续生成，常常会停在同一个地方。` }
   if (node.truncated === 'dropped') {
     return {
@@ -6288,6 +5842,7 @@ function followServerTurn(view, tags = view.runningTags, notice = null) {
     const fresh = await api(`/api/chats/${view.id}`).catch(() => null)
     if (fresh?.running) return setTimeout(poll, 2000)
     ui.busy.delete(view.id)
+    if (fresh) readingDevice?.arrived(fresh)
     try {
       if (ui.chat?.id === view.id && fresh) setChat(fresh)
       else renderChats()
@@ -6331,6 +5886,11 @@ function noteChange(change) {
     libraryTimer = setTimeout(applyLibrary, 300)
     return
   }
+  // An extension named malicious, or from where was closed since: what runs here is stopped at once.
+  if (change.kind === 'extensions') {
+    extensionsUi?.follow()
+    return
+  }
   // The global scripts switched, imported, taken out or allowed somewhere else: this page's frames and buttons follow.
   if (change.kind === 'global-scripts') {
     api('/api/global-scripts').then(globalScriptsChanged).catch(() => {})
@@ -6372,8 +5932,12 @@ function applyLibrary() {
 function noteAllChanged() {
   // What changed meanwhile may be who wrote too (第十一次复核 Z4).
   reloadWriters()
+  // One named malicious while this page was away: stopped now.
+  extensionsUi?.follow()
   noteChange({ kind: 'card' })
   if (ui.chat) noteChange({ kind: 'chat', id: ui.chat.id })
+  // The personas come over with a sync too.
+  avatars.load().then(changed => { if (changed && ui.chat && !ui.generating) renderChat() })
 }
 
 async function applyChanges() {
@@ -6406,15 +5970,37 @@ async function applyChanges() {
     const back = rememberPlace()
     const sameTip = view.path.at(-1)?.id === chat.path.at(-1)?.id
     followServerTurn(view)
+    // A turn put back in as the app came back (plans/91): its words, back in the box as it went, have been sent.
+    if (!view.running) readingDevice?.arrived(view)
     setChat(view)
     if (sameTip) back()
   } catch {}
 }
 
-/** A small portrait before the speaker's name: the card's avatar for the character, your initial for you. */
+// 我的头像 (web/avatar.js): the persona's, or this chat's own.
+const avatars = initAvatars({
+  api, el, toast, guard,
+  getChat: () => ui.chat,
+  pickPicture: cardId => pickFromGallery({ cardId, words: { title: t`选一张图做头像`, hint: t`从画过、传过的图里选一张，下一步裁切。立绘会自动对准脸。`, src: true } }),
+  // As toggleGroupChat: with the time it was saved at, the server's news of it finds nothing new.
+  chatChanged: (id, view) => {
+    if (ui.chat?.id !== id) return
+    ui.chat = { ...ui.chat, avatar: view.avatar, updatedAt: view.updatedAt }
+    viewOrder.touch()
+  },
+  listChanged: list => {
+    if (ui.personas) personasChanged('persona', list)
+    personasUi?.listSaved(list)
+  },
+  redraw: () => { if (ui.chat) renderChat() },
+})
+
+// Beside a one-character name with no picture (the default 你): there is one to set.
+const PERSON_ICON = '<svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="7" r="3.2"/><path d="M4 17c.6-3.4 3-5 6-5s5.4 1.6 6 5"/></svg>'
+
+/** A small portrait before the speaker's name: the card's avatar for the character, your picture or initial for you. */
 function speakerFace(chat, role) {
-  // A one-character name (the default 你) would just be repeated.
-  if (role === 'user') return [...(chat.names.user ?? '')].length > 1 ? el('span', { class: 'face user', 'aria-hidden': 'true', text: [...chat.names.user][0] }) : null
+  if (role === 'user') return avatars.messageFace(chat)
   const card = ui.cards.find(c => c.id === chat.cardId)
   if (card?.hasAvatar) return el('img', { class: 'face', src: avatarThumb(card), alt: '', decoding: 'async' })
   return el('span', { class: 'face', 'aria-hidden': 'true', text: (chat.names.char || '?').slice(0, 1) })
@@ -6586,16 +6172,27 @@ function speakerName(chat, node) {
   return node.role === 'user' ? (chat.names.user === zh`你` ? t`你` : chat.names.user) : chat.names.char
 }
 
+/** What to do about an output limit that came from there ('provider', 'model', 'default'), or '' when it is not known. */
+const capAdvice = from => from === 'provider' ? t`这个上限是供应商「高级」里填的「最大输出 token」，可以填大一点。`
+  : from === 'model' ? t`这是模型或中转站自己的上限，调大没有用：换一个单次能写更多的模型，或者把思考调低、正文写短些。`
+    : from === 'default' ? t`没有填过上限，用的是默认值。在「模型供应商」这个供应商的「高级」里可以填「最大输出 token」（比如 64000）。`
+      : ''
+
+/** What 「⚠ 只有思考，没有正文」 says (chats.mjs awaitsBody): how it came to that, and what can be done. `due`: its turn is
+ * still to be settled, with nothing after it, folded or not (chats.mjs bodyDue). */
+const thoughtOnlyTitle = (node, due) => [
+  node.thoughtOnly === 'cap' ? t`模型光是思考就用完了单次输出的上限，正文一个字都没写。` + capAdvice(node.cap?.from) : t`模型这次只写了思考，正文是空的。`,
+  due ? t`正文有时会混在思考里：点「从思考里取正文」，留下要的部分保存，变量会按它算好。也可以重新生成，或者不管它，直接接着写。`
+    : t`正文有时会混在思考里：点「修改」，留下要的部分保存。后面已经接着写了，变量不会按它重算。`,
+].join('\n')
+
 /** What 「⚠ 写到输出上限，被截断」 says: where the reply stopped, whose limit that was, and what to do. */
 function capTitle(node) {
   const { tokens = 0, from = '' } = node.cap ?? {}
   const told = [
     tokens ? t`模型写到了单次输出的上限（${fmt(tokens)} token，思考也算在里面），回复后半段没写出来，常见的是变量更新、行动选项这些放在最后的块。` : t`模型写到了单次输出的上限（思考也算在里面），回复后半段没写出来，常见的是变量更新、行动选项这些放在最后的块。`,
     node.more ? t`程序已经自动接着写了 ${node.more} 次，还是没写完。` : '',
-    from === 'provider' ? t`这个上限是供应商「高级」里填的「最大输出 token」，可以填大一点。`
-      : from === 'model' ? t`这是模型或中转站自己的上限，调大没有用：换一个单次能写更多的模型，或者把思考调低、正文写短些。`
-        : from === 'default' ? t`没有填过上限，用的是默认值。在「模型供应商」这个供应商的「高级」里可以填「最大输出 token」（比如 32000）。`
-          : t`上限取预设的「最大回复长度」；供应商「高级」里填了「最大输出 token」时以那个为准。`,
+    capAdvice(from) || t`上限取预设的「最大回复长度」；供应商「高级」里填了「最大输出 token」时以那个为准。`,
     t`先点「继续生成」让它从断开的地方接着写完；调大上限还在同样的地方断，就是模型或中转站自己压低了。`,
   ]
   return told.filter(Boolean).join('\n')
@@ -6634,15 +6231,21 @@ function renderNode(chat, node, isLastAssistant, depth = 0, pass = null, index =
   if (isUser && node.injected?.length) facts.push({ text: t`世界书 ${node.injected.length} 条`, detail: [t`本轮注入的世界书`, ...node.injected].join('\n') })
   if (!isUser && node.globalWriteFailed) say(t`全局变量未保存`, saveWarningText(), { warn: true })
   const endedBy = isUser ? null : upstreamEnd(node)
-  if (endedBy) say(endedBy.chip, endedBy.why, { act: onward, warn: true })
+  if (node.thoughtOnly) say(t`⚠ 只有思考，没有正文`, thoughtOnlyTitle(node, latest && !chat.folded), { act: { label: t`从思考里取正文`, attrs: busyOff(), onClick: () => editThis(article()) }, warn: true })
+  else if (endedBy) say(endedBy.chip, endedBy.why, { act: onward, warn: true })
   else if (!isUser && node.truncated === 'stopped') say(t`已停止，没写完`, t`你在这里停止了生成，写好的部分留下了。想要完整的一版可以重新生成。`, { act: onward })
+  else if (!isUser && node.closed) say(t`⚠ 应用中途关掉了，没写完`, t`这条回复写到一半，应用被关掉了（在后台被系统停掉、退出了，或者设备断电），写好的部分留下了。可以点「继续生成」接着写，也可以重新生成。`, { act: onward, warn: true })
   else if (!isUser && node.truncated === 'broken') say(t`⚠ 上游中断，没写完`, t`回复写到中途被上游断开了（连接被对方服务器、代理或网络切断，或者对方返回了错误），写好的部分留下了。可以重新生成。具体原因在 设置 → 更多 → 错误日志。`, { act: onward, warn: true })
   else if (!isUser && node.truncated === 'paused') say(t`⚠ 联网搜索中途停了，没写完`, t`联网搜索时模型中途暂停了（搜了很多次的时候会这样），这条回复没写完。可以重新生成。`, { act: onward, warn: true })
   else if (!isUser && node.truncated) say(t`⚠ 写到输出上限，被截断`, capTitle(node), { act: onward, warn: true })
   else if (!isUser && node.more) facts.push({ text: t`自动续写 ${node.more} 次`, detail: t`模型写到了单次输出的上限，程序从断开的地方自动接着写了 ${node.more} 次，拼成了这一条。常这样的话，在「模型供应商」这个供应商的「高级」里把「最大输出 token」填大，一次写完更省。不想自动接着写，在「设置 → 世界书与状态」里关。` })
-  // A reply stopped at a roll has its update and choices still to come, in the turn that settles it.
-  const closed = latest && node.id !== 'root' && !node.compaction && !node.gate && !chat.book
-  if (closed && missingUpdate(chat, node)) {
+  if (node.fromThought) facts.push({ text: t`正文取自思考`, detail: t`模型把正文写进了思考里，应用按思考的结束标签把后面的部分取出来当正文。不合适的话，点「修改」或者重新生成。` })
+  // A reply stopped at a roll has its update and choices still to come, in the turn that settles it; one with only its
+  // thinking, with its text.
+  const closed = latest && node.id !== 'root' && !node.compaction && !node.gate && !chat.book && !node.thoughtOnly
+  // Broken off before its end: its update and choices were still to come, and 继续生成 writes them.
+  const unfinished = Boolean(node.closed || node.truncated)
+  if (closed && missingUpdate(chat, node) && !(unfinished && onward)) {
     const filling = ui.busy.get(chat.id)?.kind === 'fill'
     say(node.updateUnread ? t`⚠ 变量更新读不出来` : t`⚠ 这轮没写变量更新`, node.updateUnread ? t`这一轮模型写了变量更新块，但格式坏得一条也读不出来，状态没跟着剧情变。「补写变量」让模型重写这一块，正文不动。` : t`这张卡每轮结尾要写 <UpdateVariable> 变量更新块，这一轮模型没写，状态不会跟着剧情变。「补写变量」让模型只补这一块，正文不动。`, {
       warn: true,
@@ -6670,10 +6273,11 @@ function renderNode(chat, node, isLastAssistant, depth = 0, pass = null, index =
     })
   }
   const rewrite = closed && chat.asksChoices ? choicesRewrite(chat, node, raw, choices) : null
-  if (rewrite?.missing) say(t`⚠ 这轮没写选项`, t`模型这一轮没有在结尾写行动选项。「补写选项」让模型只写这四项，正文不动。`, { warn: true, act: rewrite })
+  if (rewrite?.missing && !(unfinished && onward)) say(t`⚠ 这轮没写选项`, t`模型这一轮没有在结尾写行动选项。「补写选项」让模型只写这四项，正文不动。`, { warn: true, act: rewrite })
   if (node.templateErrors?.length) say(t`⚠ ${node.templateErrors.length} 条 EJS 模板出错`, node.templateErrors.join('\n'), { warn: true })
   // 长期记忆: the 记忆簿 entries this round's message brought back (a line of their own, below); the tidy after the latest reply.
   const recalled = !isUser ? chat.path[at - 1]?.recalled : null
+  const recalledBy = chat.path[at - 1]?.recalledBy ?? []
   if (latest && chat.tidying) say(t`整理记忆中…`, '', { act: { label: t`停止整理`, onClick: () => cancelTidy() } })
   else if (latest && chat.memoryFull) say(t`记忆簿已满，这次有 ${chat.memoryFull} 条没记`, '', { warn: true })
   else if (latest && chat.memoryError) say(t`⚠ 整理记忆没成功`, chat.memoryError, { warn: true, act: { label: t`查看`, onClick: () => openMemory() } })
@@ -6719,18 +6323,19 @@ function renderNode(chat, node, isLastAssistant, depth = 0, pass = null, index =
   })
   const branchHere = () => branchFrom(node.id, t`从「${node.text.slice(0, 16)}…」之后分支`)
   const entries = {
-    resend: isUser && !node.auto && !pending && { icon: 'resend', label: t`编辑重发`, sub: t`改了再发一次，作为这一轮的新版本`, busy: true, onClick: resendThis },
+    // A book's chapters are read: what goes on from a message, or keeps it from the model, has nothing to do there.
+    resend: isUser && !node.auto && !pending && !chat.book && { icon: 'resend', label: t`编辑重发`, sub: t`改了再发一次，作为这一轮的新版本`, busy: true, onClick: resendThis },
     edit: own && { icon: 'edit', label: t`修改`, sub: t`直接改原文，不重新生成`, busy: true, onClick: () => editThis(article()) },
     // `now`: in the tap, as 复制…'s entries (iOS 26 refuses a clipboard write once the sheet has slid away).
     copy: !pending && { icon: 'copy', label: t`复制`, now: true, onClick: () => { const button = article()?.querySelector('.act.copy'); if (button) copyMessage(button, node, choices) } },
     copyPart: !isUser && { icon: 'copy', label: t`复制…`, sub: t`全部，或只要正文、状态、选项`, onClick: () => { const box = article(); if (box) copyMenu(box.querySelector('.msg-more') ?? box, box, node, choices) } },
-    onward: again && { icon: 'onward', label: t`继续生成`, sub: t`从停下的地方接着写，成为新的一版`, hint: t`从这条回复停下的地方接着写（写到上限被截断、你停止了、或中途断开时用）。写完是这条回复的新版本，原来那版在 ‹ › 里还能翻到`, busy: true, onClick: () => continueReply(node.id) },
+    onward: again && !node.thoughtOnly && { icon: 'onward', label: t`继续生成`, sub: t`从停下的地方接着写，成为新的一版`, hint: t`从这条回复停下的地方接着写（写到上限被截断、你停止了、或中途断开时用）。写完是这条回复的新版本，原来那版在 ‹ › 里还能翻到`, busy: true, onClick: () => continueReply(node.id) },
     branch: !isUser && !isLastAssistant && !pending && { icon: 'branch', label: t`从这里分支`, sub: t`就在这段对话里另写一条线`, busy: true, onClick: branchHere },
-    fork: !isUser && (node.id !== 'root' || node.compaction) && { icon: 'fork', label: t`分支到新对话`, sub: t`带上到这里的剧情开一个新对话`, hint: t`开一个新对话，只带上到这一条为止的剧情（之后的对话和其他版本都不带），原对话不变`, busy: true, onClick: () => forkChat(node.id) },
+    fork: !isUser && !chat.book && (node.id !== 'root' || node.compaction) && { icon: 'fork', label: t`分支到新对话`, sub: t`带上到这里的剧情开一个新对话`, hint: t`开一个新对话，只带上到这一条为止的剧情（之后的对话和其他版本都不带），原对话不变`, busy: true, onClick: () => forkChat(node.id) },
     back: !isUser && !isLastAssistant && !pending && { icon: 'back', label: t`回滚到这里`, sub: t`收起之后的对话，随时能恢复`, hint: t`收起之后的对话，状态也回到这一轮；随时可以恢复`, busy: true, onClick: () => rollbackTo(node.id) },
     checkVars: latest && closed && !issues.length && hasUpdate(chat, node) && { icon: 'facts', label: t`核对这轮变量`, sub: t`变量和剧情对不上时，让模型重写这一轮的变量更新`, hint: t`让模型对照这条回复的剧情，重写这一轮的变量更新：漏了的补上，写错的改掉。正文不动，修完能撤销`, busy: true, onClick: () => fixVars(node.id) },
     floor: !isUser && !isLastAssistant && !pending && Object.keys(node.state ?? {}).length > 0 && { icon: 'facts', label: t`这一轮的状态`, sub: t`看这条回复写完时的变量，只看不改`, onClick: () => currentFloor(showFloorState) },
-    hide: hideable && {
+    hide: hideable && !chat.book && {
       icon: node.hidden ? 'show' : 'hide',
       label: node.hidden ? t`取消隐藏` : t`隐藏这一轮`,
       sub: node.hidden ? t`这一轮重新发给模型` : t`留在对话里，不再发给模型`,
@@ -6739,7 +6344,7 @@ function renderNode(chat, node, isLastAssistant, depth = 0, pass = null, index =
       onClick: () => hideRound(node.id, !node.hidden),
     },
     // 隐藏楼层 on everything before this round (its player's line and reply stay): the window, to see it first.
-    hideBefore: !pending && roundStart >= 2 && {
+    hideBefore: !pending && !chat.book && roundStart >= 2 && {
       icon: 'hide',
       label: t`隐藏这之前的…`,
       sub: t`开场白之后到这一轮之前，都不再发给模型`,
@@ -6749,8 +6354,8 @@ function renderNode(chat, node, isLastAssistant, depth = 0, pass = null, index =
         return openHideFloors({ mode: 'keep', keep: view.path.length - first })
       }),
     },
-    export: latest && (node.id !== 'root' || node.compaction) && { icon: 'save', label: t`导出存档`, sub: t`存成文件，以后或换新版卡接着写`, hint: t`把剧情存档、最近几轮原文和变量存成文件，可以在新对话或新版本的角色卡里接着写`, busy: true, onClick: () => exportStory(node) },
-    remove: own && { icon: 'remove', label: t`删除这一条`, sub: t`模型之后不再看到它，变量不回退`, danger: true, busy: true, onClick: () => deleteMessage(node.id) },
+    export: latest && !chat.book && (node.id !== 'root' || node.compaction) && { icon: 'save', label: t`导出存档`, sub: t`存成文件，以后或换新版卡接着写`, hint: t`把剧情存档、最近几轮原文和变量存成文件，可以在新对话或新版本的角色卡里接着写`, busy: true, onClick: () => exportStory(node) },
+    remove: own && !chat.book && { icon: 'remove', label: t`删除这一条`, sub: t`模型之后不再看到它，变量不回退`, danger: true, busy: true, onClick: () => deleteMessage(node.id) },
   }
   // What plugins and the card put in this menu (web/frame-ui.js), and what a press tells them.
   const role = isUser ? 'user' : 'assistant'
@@ -6808,7 +6413,7 @@ function renderNode(chat, node, isLastAssistant, depth = 0, pass = null, index =
             ? t`从剧情存档接着写：「${imported.title || imported.card || t`导入的故事`}」前 ${node.compaction.turns} 轮 → ${fmt(node.compaction.chars)} 字存档，上面是存档里的最后一轮。`
             : node.compaction.kept
               ? t`已压缩上下文：只保留了最近两轮原文，之前的 ${node.compaction.kept} 轮没有写进存档（模型读不下全文）。可以在存档里补写要记住的内容。`
-              : t`已压缩上下文：前 ${node.compaction.turns} 轮 → ${fmt(node.compaction.chars)} 字剧情存档，之后在新的上下文里接着写。` + asksLine(node.compaction.asks) + (node.compaction.memorySkipped ? t`这个位置后面还有别的分支，这次没写记忆` : ''),
+              : t`已压缩上下文：前 ${node.compaction.turns} 轮 → ${fmt(node.compaction.chars)} 字剧情存档，之后在新的上下文里接着写。` + (node.compaction.by ? t`由插件「${node.compaction.by}」写的。` : '') + asksLine(node.compaction.asks) + (node.compaction.memorySkipped ? t`这个位置后面还有别的分支，这次没写记忆` : ''),
         }),
         el('button', { type: 'button', class: 'btn small', text: node.compaction.editable ? t`查看 / 修改` : t`查看`, onclick: () => openRecap(node) }),
       ])
@@ -6818,17 +6423,20 @@ function renderNode(chat, node, isLastAssistant, depth = 0, pass = null, index =
   if (!isUser && group && node.id !== 'root' && !node.auto && (shown.match(/[「“『]/g)?.length ?? 0) >= 2 && !bubblesIn(shown, group)) {
     facts.push({ text: t`台词没画成气泡`, detail: t`这条回复没按群聊格式给台词标上说话人（【名字|表情】「台词」），也猜不出是谁说的，所以按普通正文显示。重新生成一般就好了。` })
   }
+  const face = speakerFace(chat, node.role)
   const drawn = el('article', { class: `msg ${isUser ? 'user' : 'assistant'}${isLastAssistant ? ' latest' : ''}${node.hidden ? ' hidden-round' : ''}${group ? ' grouped' : ''}`, 'data-id': node.id }, [
     el('div', { class: 'msg-head' }, [
       // 群聊显示: a reply is everyone's, each line with its own face.
-      group && !isUser ? null : speakerFace(chat, node.role),
-      group && !isUser ? null : el('span', { class: 'name', text: name }),
+      group && !isUser ? null : face,
+      // With no face to press (the default 你 and no picture), the name opens 我的头像.
+      group && !isUser ? null : isUser && !face ? el('button', { type: 'button', class: 'name', title: t`设我的头像`, onclick: () => avatars.open({ chat: ui.chat }) }, [el('span', { class: 'face-blank', 'aria-hidden': 'true', html: PERSON_ICON }), name]) : el('span', { class: 'name', text: name }),
       node.id === 'root' ? el('span', { text: imported ? t`剧情存档` : t`开场` }) : null,
       // Seen without hovering (the round's buttons show only then): this round is not sent.
       node.hidden && !isUser ? el('span', { class: 'chip hidden-tag', title: t`这一轮（你的输入和这条回复）不发给模型，只留在对话里`, text: t`已隐藏` }) : null,
     ]),
     time ? timeBox(el, time) : null,
-    !isUser && node.reasoning && ui.settings?.showReasoning ? reasoningFold(node.reasoning) : null,
+    // With no text it is all there is of the reply: shown whatever the switch says.
+    !isUser && node.reasoning && (ui.settings?.showReasoning || node.thoughtOnly) ? reasoningFold(node.reasoning, { open: Boolean(node.thoughtOnly) }) : null,
     !isUser && node.steps?.length ? stepList(node.steps, { run: node.fileRun, undone: node.fileUndone }) : null,
     chatPictures.row(chat, node),
     node.files ? el('div', { class: 'msg-files', text: t`附文件：${node.files.map(file => file.name).join(t`、`)}` }) : null,
@@ -6849,7 +6457,7 @@ function renderNode(chat, node, isLastAssistant, depth = 0, pass = null, index =
     isLastAssistant && !isUser && pendingGate(chat) ? gateCard(chat) : null,
     fixRows(fixes),
     pending ? null : messageBar(buildTools, drawing.lazy && depth > EAGER_FRAMES),
-    recalled?.length ? recallLine(node.id, recalled) : null,
+    recalled?.length ? recallLine(node.id, recalled, recalledBy) : null,
     !isUser && node.search ? searchSources(node.search) : null,
     !isUser && node.lookups?.length ? lookupList(node.lookups) : null,
     recap,
@@ -6878,14 +6486,18 @@ function replyPage(chat, node) {
 const recallShown = new Map()
 const RECALL_ENTRANCE_S = 2.5
 
-/** 想起 under a reply: the 记忆簿 entries its round brought back, surfacing one by one the first time; a click opens the book. */
-function recallLine(nodeId, titles) {
+/**
+ * 想起 under a reply: the 记忆簿 entries its round brought back, surfacing one by one the first time; a click opens the book.
+ * @param by - the plugins that chose them, by name; [] the app did
+ */
+function recallLine(nodeId, titles, by) {
   if (!recallShown.has(nodeId)) recallShown.set(nodeId, performance.now())
   const elapsed = (performance.now() - recallShown.get(nodeId)) / 1000
   const surfacing = elapsed < RECALL_ENTRANCE_S
-  return el('button', { type: 'button', class: `recall-line${surfacing ? ' surfacing' : ''}`, style: surfacing ? `--t: ${(-elapsed).toFixed(2)}s` : undefined, title: t`长期记忆：这一轮从记忆簿里想起了这些，附在发给模型的消息里。点开记忆簿`, onclick: () => openMemory() }, [
+  return el('button', { type: 'button', class: `recall-line${surfacing ? ' surfacing' : ''}`, style: surfacing ? `--t: ${(-elapsed).toFixed(2)}s` : undefined, title: by.length ? t`这一轮想起的这些是插件挑的，附在发给模型的消息里。点开记忆簿` : t`长期记忆：这一轮从记忆簿里想起了这些，附在发给模型的消息里。点开记忆簿`, onclick: () => openMemory() }, [
     el('span', { class: 'recall-mark', 'aria-hidden': 'true', text: '✦' }),
     el('span', { class: 'recall-label', text: t`想起` }),
+    by.length ? el('span', { class: 'recall-by', text: t`由「${by.join(t`、`)}」挑选` }) : null,
     ...titles.map((title, i) => el('span', { class: 'recall-item', style: `--i: ${i}`, text: title })),
   ])
 }
@@ -7096,24 +6708,6 @@ function statusFor(chat, node) {
   return bar
 }
 
-// ─── 开场页 ──────────────────────────────────────────────────────────────
-// A card creator card's cover (web/cover.js), above the opening. Kept as drawn while what it shows stays the same:
-// the page is drawn again at every change, and the cover's letters should come in once.
-
-// What a card's bar and cover show of the app's pictures (web/card-art.js); a change in them draws the chat again
-// (the latest reply and the cover: the messages before show none of them).
-const cardArt = initCardArt({
-  api,
-  sexIn: (chat, name) => sexIn(chat, name),
-  onLoaded: cardId => {
-    if (ui.chat?.cardId !== cardId) return
-    renderChat()
-    renderSide()
-  },
-})
-// Pictures are drawn and changed in windows (角色名册, 修改角色卡, 创作角色卡, 视觉小说的立绘和场景, a picture's own window):
-// one of those closing may have changed them. Any other window closing has not.
-const PICTURE_WINDOWS = /^(?:media|card-edit|forge|library|image|image-view|card-check)(?:-dialog)?$/
 document.addEventListener('close', event => {
   const id = event.target?.id ?? ''
   const pictures = !id || PICTURE_WINDOWS.test(id) || event.target.closest?.('#vn')
@@ -7132,127 +6726,6 @@ window.addEventListener('cardmotion', () => {
   renderChat()
   renderSide()
 })
-
-const coverDrawn = { key: '', page: null, picks: new Map(), folds: new Map(), choices: new Map() }
-
-/** 开局选择 as the chat's variables have them: one for each of the cover's, '' where none is written yet. */
-const coverValues = (chat, choices) => choices.map(choice => {
-  const value = plainValue(getPath(chat.state, choice.path))
-  return typeof value === 'string' ? value.trim() : ''
-})
-
-/**
- * 开局选择 written into the chat's variables before the story starts (`wanted`: index → option), kept for it so that
- * another opening picked after, whose <initvar> starts the variables again, has them too.
- */
-const chooseOnCover = guard(async (chat, wanted) => {
-  const choices = ui.cardDetails.get(chat.cardId)?.cover?.choices ?? []
-  const kept = { ...coverDrawn.choices.get(chat.id), ...wanted }
-  coverDrawn.choices.set(chat.id, kept)
-  const now = ui.chat?.id === chat.id ? ui.chat : chat
-  const state = structuredClone(now.state ?? {})
-  let changed = false
-  for (const [index, option] of Object.entries(kept)) {
-    const choice = choices[index]
-    const keys = choice ? splitPath(choice.path) : []
-    if (!keys.length || !writablePath(keys) || coverValues({ state }, [choice])[0] === option) continue
-    let at = state
-    for (const key of keys.slice(0, -1)) at = at[key] = at[key] && typeof at[key] === 'object' && !Array.isArray(at[key]) ? at[key] : {}
-    at[keys.at(-1)] = option
-    changed = true
-  }
-  if (!changed) return
-  const view = await api(`/api/chats/${chat.id}/state`, { method: 'PUT', body: { state } })
-  if (stillOpen(chat.id)) setChat(view)
-})
-const coverWatch = globalThis.IntersectionObserver ? new IntersectionObserver(entries => {
-  for (const entry of entries) entry.target.classList.toggle('offstage', !entry.isIntersecting)
-}) : null
-
-/** 掌柜的样子 for the cover: whom the player may be at the card's venue, with their faces, and the one picked so far. */
-function keeperChoice(chat) {
-  const keepers = simRunning() && sim.cardId === chat.cardId ? sim.book?.keepers ?? [] : []
-  if (keepers.length < 2) return { keepers: [], picked: '' }
-  const picture = itemShown(chat)
-  const figure = cardArt.faces(ui.cardDetails.get(chat.cardId), chat)
-  const queued = simQueueOf(chat).findLast(op => op.op === 'look')?.id
-  return {
-    keepers: keepers.map(({ id, name, who }) => ({ id, name, portrait: figure?.(who, [who])?.src ?? '', face: picture(`头像·${who}`) || picture(`face·${who}`) || '', moving: (vnUi.livesOn() && picture(`头像·${who}·动`)) || '' })), // i18n-ignore: names of a card's pictures
-    picked: queued ?? chat.path.findLast(node => node.sim)?.sim.look ?? '',
-  }
-}
-
-/** The cover above a chat's opening, or null (the card has none, or the chat no longer starts at its opening). */
-function coverFor(chat) {
-  const card = ui.cardDetails.get(chat.cardId)
-  const root = chat.path[0]
-  if (!card?.cover || chat.cardId === DIRECT_CARD || root?.id !== 'root' || root.compaction) return null
-  const openings = card.greetingTexts ?? []
-  const canPick = chat.path.length === 1 && !ui.generating
-  const gallery = card.cover.layout === 'gallery'
-  const picture = itemShown(chat)
-  // 画屏式: a venue's own picture stands behind the name, where the card has one.
-  const venue = gallery && !card.coverArt && !card.remoteCover ? sceneNames('spring', 'day').map(one => picture(one.name)).find(Boolean) : ''
-  const art = venue ? { ...cardArt.coverArt(card, chat), backdrop: venue, soft: false, portrait: '' } : cardArt.coverArt(card, chat)
-  const doorPicture = title => [`开场·${title}`, `opening·${title}`].map(picture).find(Boolean) ?? '' // i18n-ignore: names of a card's pictures
-  const palette = card.statusBar?.palette ?? null
-  const skin = card.statusBar?.skin ?? null
-  const self = keeperChoice(chat)
-  const choices = card.cover.choices ?? []
-  // A 开局选择 of someone drawn both ways: each option's face (头像·江离·男; the first, the card's own, may be 头像·江离),
-  // the moving one where the player lets pictures move. Looked up as named, not as the chat's variables would turn them.
-  const asNamed = name => itemPictureOf(ui.frameInfo?.chatId === chat.id ? ui.frameInfo.assets?.images : null, chat.cardId, name)
-  const lives = vnUi.livesOn()
-  const choicePictures = choices.map(choice => (choice.who ? choice.options.map((option, i) => {
-    const name = [`头像·${choice.who}·${option}`, ...(i === 0 ? [`头像·${choice.who}`] : [])].find(one => asNamed(one)) // i18n-ignore: names of a card's pictures
-    return name ? { src: asNamed(name), moving: (lives && asNamed(`${name}·动`)) || '' } : null // i18n-ignore: names of a card's pictures
-  }) : []))
-  const key = JSON.stringify([chat.id, self.keepers, choicePictures, card.name, card.creator, card.tags, card.cover, palette, skin?.css ?? '', art, gallery ? (card.cover.openings ?? []).map(one => doorPicture(one.title)) : 0, document.documentElement.dataset.cardMotion ?? '', openings.length, canPick, document.documentElement.lang])
-  if (coverDrawn.key !== key) {
-    coverDrawn.page?.node && coverWatch?.unobserve(coverDrawn.page.node)
-    coverDrawn.key = key
-    coverDrawn.page = coverPage(el, {
-      name: card.name,
-      // What kind of story it is, over the name; a card with no tags says who made it.
-      by: (card.tags ?? []).slice(0, 3).join(' · ') || card.creator,
-      cover: card.cover,
-      palette,
-      skin,
-      art,
-      look: 'spring-day',
-      keepers: self.keepers,
-      keeper: self.picked,
-      small: image => crisp(image, image.src),
-      // Kept with the first turn's other orders; the board and its pages show it at once.
-      values: coverValues(chat, choices),
-      choicePictures,
-      onChoose: (index, option) => chooseOnCover(chat, { [index]: option }),
-      onKeeper: id => {
-        setSimQueue(chat, [...simQueueOf(chat).filter(op => op.op !== 'look'), { op: 'look', id }])
-        coverDrawn.page?.markKeeper(id)
-      },
-      doorPicture,
-      openings,
-      canPick,
-      foldable: true,
-      onFold: folded => coverDrawn.folds.set(chat.id, folded),
-      onPick: guard(async index => {
-        const view = await api(`/api/chats/${chat.id}/opening`, { method: 'POST', body: { index } })
-        coverDrawn.picks.set(chat.id, index)
-        if (stillOpen(chat.id)) setChat(view)
-        // The new opening's variables start again: what was chosen on the cover goes back in.
-        if (coverDrawn.choices.has(chat.id) && stillOpen(chat.id)) await chooseOnCover(view, {})
-      }),
-    })
-    coverWatch?.observe(coverDrawn.page.node)
-  }
-  coverDrawn.page.markKeeper(self.picked)
-  coverDrawn.page.markChoices(coverValues(chat, choices))
-  coverDrawn.page.mark(coverDrawn.picks.get(chat.id) ?? pickedOpening(openings, root.raw ?? root.text))
-  // Once the story has begun the cover is one line at the top, till it is opened by hand (and as it was left after).
-  coverDrawn.page.fold(coverDrawn.folds.get(chat.id) ?? chat.path.length > 1)
-  return coverDrawn.page.node
-}
 
 // ─── Editing a message in place ─────────────────────────────────────────
 
@@ -7282,7 +6755,8 @@ function openEditor(chat, node, article) {
   const body = article.querySelector('.msg-body')
   const tools = article.querySelector('.msg-tools')
   const area = el('textarea', { class: 'edit-text', spellcheck: 'false', 'aria-label': t`消息原文` })
-  area.value = original
+  // A reply with only its thinking: its text is picked out of that.
+  area.value = node.thoughtOnly ? node.reasoning ?? '' : original
   const fit = () => {
     area.style.height = 'auto'
     area.style.height = `${Math.min(area.scrollHeight + 2, (innerHeight / pageZoom()) * 0.62)}px`
@@ -7330,11 +6804,13 @@ function openEditor(chat, node, article) {
       const view = await api(`/api/chats/${chat.id}/messages/${node.id}`, { method: 'PUT', body: { text } })
       if (navigation.pending || !stillOpen(chat.id)) return
       const outcome = view.edit ?? {}
-      await publishMessage(view, TAVERN_EVENTS.MESSAGE_EDITED, node.id, () => {
+      await publishEdit(view, node.id, () => {
         back()
-        $('transcript').querySelector(`[data-id="${node.id}"]`)?.classList.add('swap')
+        $('transcript').querySelector(`[data-id="${outcome.nodeId ?? node.id}"]`)?.classList.add('swap')
         toast(
-          outcome.behindCompaction
+          outcome.settled
+            ? t`正文放进来了，变量按这一轮重新算过`
+            : outcome.behindCompaction
             ? t`已修改。这条在剧情存档之前，模型现在读的是存档，所以只改了显示`
             : outcome.missed && subscriptionPage
               ? subscriptionPage.EDIT_MISSED
@@ -7353,7 +6829,7 @@ function openEditor(chat, node, article) {
     blocks,
     area,
     el('div', { class: 'edit-foot' }, [
-      el('span', { class: 'edit-note', text: node.role === 'user' ? t`改的是你这条输入；模型之后看到的也是改过的。` : t`这是发给模型的原文，隐藏的状态块也在里面。删掉的内容之后不会再进上下文，已经算好的变量不变。` }),
+      el('span', { class: 'edit-note', text: node.thoughtOnly ? t`这是模型的思考。删掉不要的部分，剩下的保存成这一轮的正文。` : node.role === 'user' ? t`改的是你这条输入；模型之后看到的也是改过的。` : t`这是发给模型的原文，隐藏的状态块也在里面。删掉的内容之后不会再进上下文，已经算好的变量不变。` }),
       count,
       el('span', { class: 'edit-actions' }, [
         el('button', { type: 'button', class: 'btn small ghost', text: t`取消`, onclick: close }),
@@ -7427,7 +6903,7 @@ function frameContextFor(chat, node) {
     // 游戏规则: the player's sheet as the 游戏菜单 shows it, for the card's pages to show (CicaTavern.sheet()); null with the rules off.
     ...frameBoards(frameSheetFor(chat), frameSimFor(chat)),
     // The card's 卡片界面代码 (@frame-ui), by address, for a frame whose HTML asks for it (render.js frameDocument).
-    frameUi: info?.frameUi ? { src: `${location.origin}/api/cards/${chat.cardId}/frame-ui.js?fk=${info.avatarKey ?? ''}&v=${info.frameUi.v}`, libs: info.frameUi.libs ?? [] } : null,
+    frameUi: info?.frameUi ? { src: `${location.origin}/api/cards/${chat.cardId}/frame-ui.js?fk=${info.avatarKey ?? ''}&v=${info.frameUi.v}`, libs: info.frameUi.libs ?? [], need: info.frameUi.need ?? 'none' } : null,
     books: info?.books ?? { own: '', mounted: [], global: [] },
     ...namesFor(chat.cardId),
     // 回复里的卡面由卡脚本接管 (plans/63): the card's own markup its scripts look for; a frame with some sends a copy to the
@@ -7466,7 +6942,7 @@ function frameContextFor(chat, node) {
     // A chat still on its opening can switch to another of the card's (a welcome page's swipe).
     openings: last === 0 ? card?.greetings ?? 0 : 0,
     openingTexts: last === 0 ? info?.openingTexts : undefined,
-    input: $('input').value,
+    input: boxForCards(),
     viewport: { width: innerWidth, height: innerHeight },
   }
 }
@@ -7508,18 +6984,42 @@ function setDraft(text, focus = true, how = {}) {
  *   a writer of what it put there.
  * @param how.by - writers that come with the text (plugin:<id>): a choice from a floor a plugin wrote, a message it wrote.
  * @param how.value - the whole box after (a choice added on a line of its own), when it is not just `text`.
+ * @param how.turn - the player's message a card added to the chat (createChatMessages, /send): kept in waitingSaid.
+ * @param how.keep - that message goes on waiting (frameSend's own steps), whatever is put in the box.
  */
-function putDraft(text, { context = null, by = [], value = null, focus = true } = {}) {
+function putDraft(text, { context = null, by = [], value = null, focus = true, turn = false, keep = false } = {}) {
   if (context) writersNeed(context, null, ['messages', 'send'])
   const input = $('input')
+  // A card empties SillyTavern's input box once its message is in the chat: here that message is what the box shows.
+  if (context && !turn && !(value ?? text) && saidInBox()) return
+  if (turn) waitingSaid = { chatId: ui.chat?.id, text: String(text) }
+  const unsaid = !context && !keep && unsay()
   input.value = value ?? text
   fitInput()
-  broadcastInput(input.value)
+  broadcastInput(boxForCards(), unsaid)
   if (focus) input.focus()
   // A new writer never clears an older one (AA2); each is kept once, however often it writes (R3).
   if (String(text).trim()) for (const one of [...by, ...workshopWritersOf(context)]) draftWriters.add(one)
   renderDraftWriters()
   readingDevice?.edited()
+}
+
+/**
+ * The player's message a card added (createChatMessages, /send), till the card's /trigger or the player sends it: in
+ * SillyTavern it is a floor of its own, and what the card does with the input box after does nothing to it. The box shows
+ * it, so the player sees what is to be sent and may change it: their words then go instead. { chatId, text }
+ */
+let waitingSaid = null
+const saidNow = () => (waitingSaid && waitingSaid.chatId === ui.chat?.id ? waitingSaid : null)
+/** Whether what the box shows is that message, not words of the box's own. */
+const saidInBox = () => Boolean(saidNow()) && $('input').value === waitingSaid.text
+/** What the box holds, as the cards read it. */
+const boxForCards = () => (saidInBox() ? '' : $('input').value)
+/** The player's own words are in the box now: no message of a card's waits any more. → whether one did. */
+function unsay() {
+  const did = Boolean(saidNow())
+  if (did) waitingSaid = null
+  return did
 }
 
 let lastFrameSend = 0
@@ -7534,7 +7034,7 @@ let lastFrameSend = 0
 async function frameSend(context = {}) {
   if (!ui.chat || ui.generating) throw new Error(t`正在生成，稍后再试`)
   const draft = $('input').value.trim()
-  if (draft.startsWith('/')) {
+  if (draft.startsWith('/') && !saidInBox()) {
     // A command in the box runs only when everyone who wrote into the box is trusted, and then as all of theirs too
     // (第十三次复核 R1): never as the frame that sends it alone.
     const writers = draftWritersNow()
@@ -7543,7 +7043,7 @@ async function frameSend(context = {}) {
       sayDraftHeld(held)
       throw new Error(t`输入框里的命令是插件放进来的，没有执行`)
     }
-    setDraft('', false)
+    putDraft('', { focus: false, keep: true })
     draftWriters.clear()
     renderDraftWriters()
     await runFrameSlash(draft, writers.length ? { ...context, writers } : context)
@@ -7552,10 +7052,14 @@ async function frameSend(context = {}) {
   frameMaySend(context)
   // A plugin's: the player's message it sends is marked as its (第十次复核 Y3), as what it writes otherwise is.
   nextSendBy = workshopWritersOf(context)
+  // The message a card added is what goes; words the cards put in the box since are back in it after.
+  const own = saidNow() && !saidInBox() ? { text: $('input').value, by: draftWritersNow() } : null
+  if (own) putDraft(waitingSaid.text, { focus: false, keep: true })
   try {
     await send()
   } finally {
     nextSendBy = null
+    if (own && !$('input').value) putDraft(own.text, { by: own.by, focus: false, keep: true })
   }
 }
 // Who sends the next message when not the player (frameSend): read once, at the start of send.
@@ -7722,7 +7226,7 @@ async function runFrameSlash(command, context = {}) {
           return ''
         case 'trigger':
           // Put in the box as the frame's (its abilities asked, its name kept), before /trigger may be refused (AA1).
-          if (staged !== null) putDraft(staged, { context, focus: false })
+          if (staged !== null) putDraft(staged, { context, focus: false, turn: true })
           staged = null
           await frameSend(context)
           return ''
@@ -7854,7 +7358,7 @@ async function runFrameSlash(command, context = {}) {
   })
   if (stopped()) return ''
   // `/send` without `/trigger` adds a message in SillyTavern; here it waits in the input box, as the frame's (AA1).
-  if (staged !== null) putDraft(staged, { context })
+  if (staged !== null) putDraft(staged, { context, turn: true })
   return output
 }
 
@@ -8290,10 +7794,16 @@ function permitted(cardId, kind, question, origin) {
   return yes
 }
 
+const pluginGenerates = plugin => t`插件「${plugin.name}」想自己调用模型，每次都按一次对话计费。\n\n允许这个插件这样做吗？（它在服务器上运行的部分也照这个来）`
+/** That question asked for a plugin's background tasks, unless it was answered. → once the answer is kept: a run looks at it. */
+async function askGenerate(id) {
+  const [owner, plugin] = [`plugin:${id}`, pluginById(id)]
+  if (plugin && !scriptPermissions.decision(owner, 'generate')) await scriptPermissions.decide(owner, 'generate', confirm(pluginGenerates(plugin) + PLUGIN_PERMISSION_NOTE) ? 'allow' : 'deny')
+}
 /** Whether a frame's owner may call the model by itself (generate, CicaTavern.model): one answer for both, asked once. */
 function mayGenerate(cardId) {
   const plugin = pluginOfOwner(cardId)
-  if (plugin) return permitted(cardId, 'generate', t`插件「${pluginOfOwner(cardId).name}」想自己调用模型，每次都按一次对话计费。\n\n允许这个插件这样做吗？（它在服务器上运行的部分也照这个来）`)
+  if (plugin) return permitted(cardId, 'generate', pluginGenerates(plugin))
   if (isGlobalOwner(cardId)) return permitted(cardId, 'generate', t`全局脚本「${globalScriptOf(cardId)}」想自己调用模型，每次都按一次对话计费。\n\n允许这个脚本这样做吗？（它在服务器上运行的部分也照这个来）`)
   if (presetOwnerId(cardId)) return permitted(cardId, 'generate', t`预设「${presetNameOf(cardId)}」的酒馆助手脚本想自己调用模型，每次都按一次对话计费。\n\n允许这个预设的脚本这样做吗？（预设里在服务器上运行的脚本也照这个来）`)
   return permitted(cardId, 'generate', t`「${cardName(cardId)}」的卡片界面想自己调用模型（比如生成角色信息），每次都按一次对话计费。\n\n允许这张卡这样做吗？`)
@@ -8553,25 +8063,47 @@ const frameApi = initFrameApi({
     const plugin = pluginOfOwner(owner)
     return plugin ? t`插件「${plugin.name}」` : t`卡片界面`
   },
-  models: () => ui.models.filter(model => model.id.includes('/')),
+  models: () => ui.models.filter(model => model.id.includes('/') && !model.storyOnly),
   stream: (chatId, body, signal, onDelta) => streamFrameGeneration(chatId, body, signal, onDelta, true),
   callFrame: (controller, frame) => callFrames.set(controller, frame),
   writers: writersBody,
   busy: () => ui.generating,
-  reload: async (chatId, nodeId) => {
+  // `settled`: the version is the text of a reply that had only its thinking, told as one put in by an edit is.
+  reload: async (chatId, nodeId, settled = false) => {
     const view = await api(`/api/chats/${chatId}`)
-    if (stillOpen(chatId)) await publishMessage(view, TAVERN_EVENTS.MESSAGE_SWIPED, nodeId)
+    if (!stillOpen(chatId)) return
+    if (settled) await publishEdit(Object.assign(view, { edit: { settled, nodeId } }), nodeId)
+    else await publishMessage(view, TAVERN_EVENTS.MESSAGE_SWIPED, nodeId)
   },
   changed: async () => globalScriptsChanged(await api('/api/global-scripts')),
+  rewriting: owner => pluginCompaction.rewriting(owner),
   library: answerLibrary,
   undone: async answer => {
     if (answer.chat && stillOpen(answer.chat.id)) setChat(answer.chat)
     await libraryChanged([...(answer.change?.items ?? []), ...answer.restored].map(item => item.key))
   },
 })
+// CicaTavern.compaction: the plugins that write the story archive in the app's place.
+const pluginCompaction = initPluginCompaction({
+  api, plugins: pluginsList, needs: pluginNeeds, mayCall: mayGenerate, notAllowed: notGenerating,
+  chat: () => ui.chat,
+  busy: () => ui.generating,
+  tooFew: chat => compactBlockText()[chat.compactBlock] ?? compactBlockText().recent,
+  stopCalls: (owner, quiet) => frameApi.stopAll(owner, quiet),
+  chosen: () => ui.globalScripts?.compactor ?? null,
+  compact: async options => {
+    try {
+      return archiveShown(await compactOnce(options))
+    } catch (error) {
+      toast(compactFailed(error), 9000)
+      throw error.code ? error : Object.assign(error, { code: compactStopped(error) ? 'stopped' : error.status === 409 ? 'changed' : 'failed' })
+    }
+  },
+})
 const frameHandlers = {
   ...frameUi.handlers,
   ...slashCommands.handlers,
+  ...pluginCompaction.handlers,
   // A card frame's own event (compat.js eventEmit, a status bar's 重随): to the card's scripts on the server when
   // they listen for it. What they make of the latest floor's variables is saved, and the frames follow it.
   async scriptEvent({ type, args }, context = {}) {
@@ -8747,7 +8279,7 @@ const frameHandlers = {
     if (ui.generating) throw new Error(t`正在生成，稍后再试`)
     const chatId = ui.chat.id
     const view = await api(`/api/chats/${chatId}/messages/${node.id}`, { method: 'PUT', body: { text: String(text ?? ''), by: writersBody(context) } })
-    if (stillOpen(chatId)) await publishMessage(view, TAVERN_EVENTS.MESSAGE_EDITED, node.id)
+    if (stillOpen(chatId)) await publishEdit(view, node.id)
   },
   // The character's messages are added to the end of the latest reply (a subscription session can only carry on
   // from replies it wrote); the player's go into the input box for the card's /trigger.
@@ -8764,7 +8296,8 @@ const frameHandlers = {
       const chatId = ui.chat.id
       const view = await api(`/api/chats/${chatId}/messages/${tip.id}`, { method: 'PUT', body: { text: `${(tip.raw ?? tip.text ?? '').trimEnd()}\n\n${told}`, by: writersBody(context) } })
       if (!stillOpen(chatId)) return
-      await publishView(view, fresh => {
+      if (view.edit?.settled) await publishEdit(view, tip.id)
+      else await publishView(view, fresh => {
         ui.chat = fresh
         redrawMessage(tip.id)
         renderSide()
@@ -8772,7 +8305,7 @@ const frameHandlers = {
       })
       if (!stillOpen(chatId)) return
     }
-    if (said) putDraft(said, { context, focus: false })
+    if (said) putDraft(said, { context, focus: false, turn: true })
   },
   // Only the last floors, folded away as 回滚 does (「恢复」 brings them back).
   async deleteMessages({ ids }) {
@@ -9177,980 +8710,16 @@ const restoreFolded = guard(async () => {
   toast(t`已恢复`)
 })
 
-// ─── 长期记忆（Beta）: the 记忆簿 (server/memory.mjs) ────────────────────────
-
-const MEMORY_KINDS = () => ({ person: t`人物`, event: t`事件`, thing: t`物品与地点`, promise: t`约定与伏笔` })
-// `picked`: the ids ticked while 多选 is on, or null.
-const memoryUi = { view: null, editing: null, picked: null, request: 0 }
-
-// A dialog close event is queued: a new open may already be fetching by the
-// time the previous close fires. Check visibility on receipt instead.
-function currentMemory(request, opening = false) {
-  return memoryUi.request === request && ui.chat?.id === memoryUi.chatId && (opening || $('memory-dialog').open)
-}
-
-function memoryFilters() {
-  const search = el('input', { type: 'search', placeholder: t`搜索标题、关键词或正文`, oninput: renderMemory })
-  const kind = el('select', { onchange: renderMemory }, Object.entries({ '': t`全部类别`, ...MEMORY_KINDS() }).map(([value, text]) => el('option', { value, text })))
-  const pin = el('input', { type: 'checkbox', onchange: renderMemory })
-  const pick = el('button', { type: 'button', class: 'btn small ghost', text: t`多选`, title: t`勾选多条，一次删除`, onclick: () => pickMemory(memoryUi.picked ? null : new Set()) })
-  Object.assign(memoryUi, { search, kind, pin, pick })
-  return el('div', { id: 'memory-filters', class: 'row' }, [search, kind, el('label', { class: 'check-row' }, [pin, t`只看固定`]), pick])
-}
-
-// ── 多选: entries ticked, across what the filters show one after another, and deleted in one go ──
-
-/** Turns 多选 on with these ids ticked, or off (null). */
-function pickMemory(picked) {
-  memoryUi.picked = picked
-  $('memory-condense-box').hidden = true
-  renderMemory()
-}
-
-/** The entries the search and the filters leave, in the book's order. */
-function shownMemory() {
-  const query = memoryUi.search.value.trim().toLowerCase()
-  return memoryUi.view.entries.filter(entry => entry.id === memoryUi.editing ||
-    ((!memoryUi.kind.value || memoryUi.kind.value === entry.kind) && (!memoryUi.pin.checked || entry.pinned) &&
-      [entry.title, entry.text, ...entry.keys, memoryStorySummary(entry.story), ...(entry.story?.people ?? [])].some(v => v.toLowerCase().includes(query))))
-}
-
-/** The line above the list while 多选 is on. Ticking a box redraws only this, not a thousand entries. */
-function renderPickBar() {
-  const { picked, view } = memoryUi
-  const bar = $('memory-pick-box')
-  bar.hidden = !picked
-  memoryUi.pick.setAttribute('aria-pressed', String(Boolean(picked)))
-  memoryUi.pick.disabled = !picked && (!view.entries.length || view.folded || !!memoryUi.editing)
-  if (!picked) return
-  const shown = shownMemory()
-  const visible = shown.filter(entry => picked.has(entry.id)).length
-  const all = shown.length > 0 && visible === shown.length
-  $('memory-picked').textContent = picked.size > visible
-    ? t`已选 ${picked.size} 条，其中 ${picked.size - visible} 条不在下面的筛选结果里`
-    : t`已选 ${picked.size} 条`
-  $('memory-pick-all').textContent = all ? t`取消全选` : t`全选下面 ${shown.length} 条`
-  $('memory-pick-all').disabled = !shown.length
-  $('memory-pick-delete').disabled = !picked.size || view.folded
-}
-
-function pickAllMemory() {
-  const shown = shownMemory()
-  const { picked } = memoryUi
-  const all = shown.every(entry => picked.has(entry.id))
-  for (const { id } of shown) all ? picked.delete(id) : picked.add(id)
-  for (const box of $('memory-list').querySelectorAll('.memory-pick')) box.checked = !all
-  renderPickBar()
-}
-
-async function deletePickedMemory() {
-  const entries = memoryUi.view.entries.filter(entry => memoryUi.picked?.has(entry.id))
-  if (!entries.length) return
-  const pinned = entries.filter(entry => entry.pinned).length
-  const edited = entries.filter(entry => entry.edited).length
-  const kept = [pinned && t`${pinned} 条是固定的`, edited && t`${edited} 条是你改过的`].filter(Boolean).join(t`，`)
-  if (!confirm([t`从当前分支删除选中的 ${entries.length} 条？`, kept && t`其中${kept}。`, t`同名记忆不再自动记回。原文、剧情存档和其他分支不变。`].filter(Boolean).join('\n'))) return
-  await saveMemoryEntries({ type: 'delete', ids: entries.map(entry => entry.id) }, view => toast(view.history[0]?.available ? t`已删除 ${entries.length} 条，可以在「最近修改与撤销」里撤回` : t`已删除 ${entries.length} 条`))
-}
-
-function memoryHistory(view) {
-  const button = (text, op) => el('button', { type: 'button', class: 'btn small ghost', text, disabled: view.folded, onclick: () => {
-    if (op.type !== 'undo' || confirm(t`撤销这次修改？只影响当前分支的记忆簿。`)) saveMemoryEntries(op)
-  } })
-  return el('details', {}, [
-    el('summary', { text: t`最近修改与撤销 · 不再自动记录 ${view.blocked.length} 条` }),
-    ...view.blocked.map(e => el('div', { class: 'row' }, [e.title, button(t`允许再次记录`, { type: 'allow', id: e.id })])),
-    ...view.history.filter(r => r.oversized).map(() => el('p', { text: t`改动太大，无法撤销` })),
-    ...view.history.filter(r => r.available).map(r => el('div', { class: 'row' }, [
-      r.actor === 'sync' ? t`同步冲突` : r.actor === 'plugin' ? (r.plugin ? t`插件「${r.plugin}」` : t`插件`) : r.actor === 'merge' ? t`合并条目` : r.actor !== 'edit' ? t`自动整理` :
-        ({ add: t`新增条目`, delete: t`删除`, pin: t`固定`, unpin: t`取消固定` })[r.action] ?? t`修改`, r.title, button(t`撤销这次修改（${r.count} 条）`, { type: 'undo', opId: r.opId }),
-    ])),
-  ])
-}
-
-/**
- * The topbar's 记忆 pill: how many entries the open chat's book has, and a tidy under way. With 长期记忆 off it is
- * there too, dashed: its window is where it can be turned on.
- */
-function renderMemoryPill() {
-  const pill = $('memory-book')
-  const chat = ui.chat
-  pill.hidden = !chat
-  if (pill.hidden) return
-  const on = Boolean(ui.settings?.memory?.enabled)
-  pill.classList.toggle('unset', !on)
-  pill.classList.toggle('busy', on && Boolean(chat.tidying))
-  $('memory-count').hidden = !on || !chat.memoryEntries
-  $('memory-count').textContent = String(chat.memoryEntries ?? '')
-  pill.title = !on ? t`长期记忆（Beta）没开：点开可以打开` : chat.tidying ? t`长期记忆（Beta）：正在整理记忆簿` : t`长期记忆（Beta）：记忆簿里有 ${chat.memoryEntries ?? 0} 条`
-}
-
-/** 打开长期记忆 in the 记忆簿 window: the same setting as 设置 → 模型 → 长期记忆, its other options kept. */
-const switchMemory = guard(async () => {
-  const box = $('memory-on')
-  const enabled = box.checked
-  try {
-    ui.settings = await api('/api/settings', { method: 'PUT', body: { memory: { ...(ui.settings?.memory ?? {}), enabled } } })
-  } catch (error) {
-    box.checked = !enabled
-    throw error
-  }
-  // An open settings window shows it too, so that saving it does not put the old value back.
-  const form = $('settings-form')
-  if (form?.memoryOn) {
-    form.memoryOn.checked = enabled
-    form.memoryOn.onchange?.()
-  }
-  if (memoryUi.view) memoryUi.view = { ...memoryUi.view, settings: ui.settings.memory }
-  renderMemory()
-  renderMemoryPill()
-  toast(enabled ? t`已打开长期记忆：压缩上下文时会记下记忆簿，之后提到时想起来` : t`已关闭长期记忆：记忆簿留着，不再记下，也不再附上`)
+const {
+  SUGGEST_COMPACT, askSwitch, runCompaction, dialogAnswer, contextMeter, toldHeavy, tokensText, compactBlockText, asksLine,
+  openRecap, archiveShown, compactOnce, compactFailed, compactStopped, remindCompaction, toldPicturesLeft, compactThenSend,
+  windowSource, contextUsed, compactNow, saveRecap, dropRecap,
+} = createCompaction({
+  $, pluginById, pluginCompaction, ui, toast, guard, chatPictures: () => chatPictures, send: (...args) => send(...args), renderChat,
+  renderChats, api, fmt, setChat, el, hideToast, labelOf, subscriptionPage: () => subscriptionPage,
 })
 
-const openMemory = guard(async () => {
-  if (!ui.chat) return
-  const request = ++memoryUi.request
-  memoryUi.chatId = ui.chat.id
-  const view = await api(`/api/chats/${ui.chat.id}/memory`)
-  if (!currentMemory(request, true)) return
-  Object.assign(memoryUi, { view, editing: null, editor: null, picked: null, busy: false })
-  $('memory-filters')?.remove()
-  $('memory-meta').after(memoryFilters())
-  // The plugin opens its own dialog; closing it brings the player back here, with any draft intact.
-  for (const button of $('memory-form').querySelectorAll('[data-memory-plugin]')) button.remove()
-  for (const plugin of pluginsList()) {
-    if (!pluginRunnable(plugin) || !plugin.pages?.settings || !['system', 'transport', 'messages'].every(need => plugin.uses?.includes(need))) continue
-    const button = el('button', { type: 'button', class: 'btn small', text: plugin.name, onclick: guard(async () => (await loadPlugins()).openPage(plugin.id)) })
-    button.dataset.memoryPlugin = plugin.id
-    $('memory-settings').after(button)
-  }
-  $('memory-condense-box').hidden = true
-  renderMemory()
-  if (!$('memory-dialog').open) $('memory-dialog').showModal()
-  if (view.condensing) watchCondense(request)
-})
-
-const memoryTurns = entry => (entry.from === undefined ? '' : entry.to > entry.from ? t`第 ${entry.from}–${entry.to} 轮` : t`第 ${entry.from} 轮`)
-
-function renderMemory() {
-  const view = memoryUi.view
-  const by = { compaction: t`压缩时`, tidy: t`边玩边整理`, edit: t`手动`, import: t`导入的存档`, plugin: t`插件`, merge: t`合并条目后` }
-  const meta = []
-  const on = Boolean(ui.settings?.memory?.enabled ?? view.settings?.enabled)
-  $('memory-on').checked = on
-  if (!on) meta.push(hasTidyPlugin() ? t`内置长期记忆已关。下方“整理用”仍可为记忆插件指定模型，插件不会自动换用其他模型` : t`长期记忆没开：勾上面的「打开长期记忆」后，压缩上下文时会记下记忆簿，之后提到时想起来`)
-  if (!view.entries.length) meta.push(t`还没有条目`)
-  if (view.turns) meta.push(t`${by[view.by] ?? ''}记到第 ${view.turns} 轮`)
-  // 预设的记忆要求 (plans/57): the last note was written by it, or it was set aside.
-  if (view.ask) meta.push(view.ask.dropped ? t`预设「${view.ask.presetName}」的记忆要求上次没用上` : t`用了预设「${view.ask.presetName}」的记忆要求`)
-  meta.push(view.compactedTurns ? t`最近一次压缩到第 ${view.compactedTurns} 轮：那之前的条目，提到时会想起来` : t`还没压缩过：原文都在上下文里，条目先只记不发`)
-  meta.unshift(`${view.entries.length} / ${view.max}`)
-  if (view.folded) meta.unshift(t`请先恢复后面的回合，或接着写一轮再改记忆`)
-  if (view.shortened && view.by !== 'edit') meta.unshift(t`有条目过长，未自动写入，请核对`)
-  if (view.skipped) meta.unshift(t`记忆簿已满，这次有 ${view.skipped} 条没记`)
-  else if (view.entries.length >= view.max * 0.9) meta.unshift(t`快满了，可以点「合并条目」腾出位置`)
-  $('memory-meta').textContent = meta.join(' · ')
-  $('memory-add').disabled = !!memoryUi.editing || !!memoryUi.picked || view.folded
-  const status = $('memory-status')
-  status.hidden = !view.tidying && !view.memoryError
-  status.className = `small${view.memoryError && !view.tidying ? ' warn' : ''}`
-  status.textContent = view.condensing ? condensingText(view.condensing) : view.tidying ? t`正在整理记忆…` : view.memoryError ? t`上次整理没成功：${view.memoryError}` : ''
-  $('memory-tidy').disabled = Boolean(view.tidying) || !on || view.folded || !!memoryUi.editing || !!memoryUi.picked
-  if (view.tidying) status.append(' ', el('button', { type: 'button', class: 'btn small ghost', text: t`停止整理`, onclick: () => cancelTidy() }))
-  $('memory-condense').disabled = $('memory-tidy').disabled || view.entries.length < 2 || view.least >= view.entries.length
-  if ($('memory-condense').disabled) $('memory-condense-box').hidden = true
-  $('memory-model').replaceChildren(...memoryModelOptions(ui.settings?.memory?.tidy?.model ?? view.settings?.tidy?.model ?? 'helper'))
-  const hasPlugin = hasTidyPlugin()
-  $('memory-model').disabled = !on && !hasPlugin
-  $('memory-model').title = hasPlugin ? t`选择记忆整理模型。插件只使用所选模型，不会自动换用其他模型。` : t`「现在整理」和边玩边整理用哪个模型：和「设置 → 长期记忆」里的是同一个`
-  $('memory-export').disabled = !view.entries.length
-  // Gone meanwhile (a tidy, another window): no longer ticked.
-  if (memoryUi.picked) memoryUi.picked = new Set(view.entries.filter(entry => memoryUi.picked.has(entry.id)).map(entry => entry.id))
-  renderPickBar()
-  const shown = shownMemory()
-  const kinds = MEMORY_KINDS()
-  const groups = Object.keys(kinds).map(kind => {
-    const entries = shown.filter(entry => entry.kind === kind)
-    const adding = memoryUi.editing === 'new' && kind === 'person' ? [memoryEditor({ id: 'new', kind: 'person', title: '', keys: [], text: '' })] : []
-    if (!entries.length && !adding.length) return null
-    return el('section', { class: 'memory-group' }, [el('h3', { text: `${kinds[kind]} · ${entries.length}` }), ...adding, ...entries.map(memoryCard)])
-  })
-  const empty = !groups.some(Boolean) && view.entries.length ? el('p', { text: t`没有符合条件的记忆` }) : !view.entries.length && memoryUi.editing !== 'new' ? el('p', { class: 'muted small', text: t`压缩上下文之后，这里会列出模型记下的人物、事件、物品与地点、约定与伏笔。也可以自己新增。` }) : null
-  $('memory-list').replaceChildren(...[!memoryUi.editing && !memoryUi.picked && memoryHistory(view), empty, ...groups].filter(Boolean))
-}
-
-const storyBasis = () => ({ fact: t`事实`, rumor: t`传闻`, guess: t`推测` })
-const storyState = () => ({ open: t`待办`, done: t`已履行`, cancelled: t`已取消`, past: t`过往` })
-
-function memoryStorySummary(story) {
-  if (!story) return ''
-  const audience = story.knownBy?.length ? t`仅 ${story.knownBy.join(', ')} 知情` : story.knownBy ? t`知情人待核实` : ''
-  return [story.when, storyBasis()[story.basis], storyState()[story.state], audience, story.muted && t`仅留档`].filter(Boolean).join(' · ')
-}
-
-function memoryField(label, control, wide = false) {
-  return el('label', { class: wide ? 'memory-field wide-field' : 'memory-field' }, [label, control])
-}
-
-function memoryStoryEditor(story = {}) {
-  const flag = (label, control) => el('label', { class: 'check-row' }, [control, label])
-  const input = (value = '') => el('input', { value })
-  const select = (options, selected) => el('select', {}, Object.entries({ '': '—', ...options }).map(([value, text]) => el('option', { value, text, selected: value === selected })))
-  const when = input(story.when)
-  const people = input(story.people?.join(', '))
-  const known = input(story.knownBy?.join(', '))
-  const basis = select(storyBasis(), story.basis)
-  const state = select(storyState(), story.state)
-  const muted = el('input', { type: 'checkbox', checked: story.muted })
-  const clear = el('input', { type: 'checkbox', onchange: () => { known.disabled = clear.checked } })
-  const names = box => box.value.split(/[,，、]/).map(x => x.trim()).filter(Boolean)
-  const node = el('details', { class: 'memory-story' }, [
-    el('summary', { text: t`剧情标注` }),
-    el('div', { class: 'memory-story-grid' }, [
-      memoryField(t`剧情时间`, when, true), memoryField(t`依据`, basis), memoryField(t`进度`, state),
-      memoryField(t`涉及人物（用逗号隔开）`, people, true),
-      memoryField(t`仅谁知情（用逗号隔开）`, known, true),
-    ]),
-    el('div', { class: 'memory-story-flags' }, [
-      story.knownBy ? flag(t`解除知情限制`, clear) : null,
-      flag(t`仅留档`, muted),
-    ]),
-    el('p', { class: 'small muted', text: t`限定知情人或仅留档的条目不会自动发给模型。标注不隐藏原文或剧情存档。` }),
-  ])
-  function read() {
-    const data = {}
-    const involved = names(people)
-    const audience = clear.checked ? [] : names(known)
-    if (when.value.trim().length > 40 || involved.length > 12 || audience.length > 12 ||
-        [...involved, ...audience].some(n => n.length > 32) || /[〔〕<>]/.test(when.value + people.value + known.value)) {
-      node.open = true
-      throw new Error(t`时间最多 40 字，人物每栏最多 12 人，每人最多 32 字。请去掉尖括号和六角括号。`)
-    }
-    if (when.value.trim()) data.when = when.value.trim()
-    if (involved.length) data.people = involved
-    if (!clear.checked && (story.knownBy || audience.length)) data.knownBy = audience
-    if (basis.value) data.basis = basis.value
-    if (state.value) data.state = state.value
-    if (muted.checked) data.muted = true
-    return Object.keys(data).length ? data : null
-  }
-  return { node, read }
-}
-
-function memoryCard(entry) {
-  const summary = memoryStorySummary(entry.story)
-  if (memoryUi.editing === entry.id) return memoryEditor(entry)
-  const small = (text, title, onclick, extra = {}) => el('button', { type: 'button', class: 'btn small ghost', text, title, onclick, disabled: !!memoryUi.editing || memoryUi.view.folded, ...extra })
-  const picked = memoryUi.picked
-  const box = picked && el('input', { type: 'checkbox', class: 'memory-pick', checked: picked.has(entry.id), onchange: () => {
-    if (box.checked) memoryUi.picked.add(entry.id)
-    else memoryUi.picked.delete(entry.id)
-    renderPickBar()
-  } })
-  return el('article', { class: `memory-entry${entry.pinned ? ' pinned' : ''}` }, [
-    el('div', { class: 'memory-head' }, [
-      picked ? el('label', { class: 'check-row' }, [box, el('strong', { text: entry.title })]) : el('strong', { text: entry.title }),
-      !entry.edited && entry.source ? el('span', { class: 'muted small', text: ({ tidy: t`边玩边整理`, compaction: t`压缩时`, import: t`导入的存档`, plugin: t`插件写的`, merge: t`合并来的` })[entry.source] ?? '' }) : null,
-      entry.pinned ? el('span', { class: 'chip', text: t`固定` }) : null,
-      entry.edited ? el('span', { class: 'chip quiet', title: t`你改过或新增的条目：之后模型整理时不会覆盖它`, text: t`你改过` }) : null,
-      el('span', { class: 'spacer' }),
-      entry.from !== undefined ? small(memoryTurns(entry), t`跳到这一轮的原文`, () => jumpToTurn(entry.sourceId), { disabled: !entry.sourceId }) : null,
-      picked ? null : el('div', { class: 'memory-actions' }, [
-        small(entry.pinned ? t`取消固定` : t`固定`, t`固定优先想起，仍受字数和知情限制；未手改的内容可随剧情更新`, () => saveMemoryEntries({ type: 'pin', id: entry.id, pinned: !entry.pinned })),
-        small(t`修改`, '', () => editMemory(entry.id)),
-        small(t`删除`, '', () => { if (confirm(t`从当前分支删除「${entry.title}」？同名记忆不再自动记回。原文、剧情存档和其他分支不变。`)) saveMemoryEntries({ type: 'delete', id: entry.id }) }),
-      ]),
-    ]),
-    // {{user}} and {{char}} as the names; the entry keeps them, so an edit shows what is stored.
-    el('p', { class: 'memory-text', text: entry.text.replace(/\{\{user\}\}/gi, ui.chat?.names.user ?? '{{user}}').replace(/\{\{char\}\}/gi, ui.chat?.names.char ?? '{{char}}') }),
-    summary ? el('div', { class: 'memory-label small', text: summary }) : null,
-    entry.keys.length ? el('div', { class: 'chips' }, entry.keys.map(key => el('span', { class: 'chip quiet', text: key }))) : null,
-  ])
-}
-
-function editMemory(id) {
-  memoryUi.editing = id
-  renderMemory()
-  memoryUi.editor?.scrollIntoView({ block: 'start' })
-}
-
-function memoryEditor(entry) {
-  if (memoryUi.editor) return memoryUi.editor
-  const kinds = MEMORY_KINDS()
-  const kind = el('select', {}, Object.entries(kinds).map(([value, label]) => el('option', { value, text: label })))
-  kind.value = entry.kind
-  const title = el('input', { value: entry.title, maxlength: '40', placeholder: t`标题，比如人名或一件事的名字` })
-  const keys = el('input', { value: entry.keys.join(', '), placeholder: t`关键词，用逗号隔开：人名、别名、称呼、地名、物品名` })
-  const text = el('textarea', { rows: '4', maxlength: '600', placeholder: t`具体的事实：发生了什么、说过的话、约定、物品去向…` })
-  text.value = entry.text
-  const annotations = memoryStoryEditor(entry.story)
-  const save = () => {
-    let story
-    try { story = annotations.read() } catch (error) { return showMemoryFailure(error.message) }
-    const changed = { ...entry, story, kind: kind.value, title: title.value.trim(), keys: keys.value.split(/[,，、;；]/).map(key => key.trim()).filter(Boolean), text: text.value.trim(), edited: true }
-    if (!changed.title || !changed.text) return showMemoryFailure(t`标题和正文都要写`)
-    saveMemoryEntries({ type: entry.id === 'new' ? 'add' : 'edit', id: entry.id, entry: changed })
-  }
-  return memoryUi.editor = el('article', { class: 'memory-entry editing' }, [
-    el('div', { class: 'memory-edit-title' }, [memoryField(t`类型`, kind), memoryField(t`标题`, title)]),
-    memoryField(t`关键词`, keys),
-    memoryField(t`内容`, text),
-    annotations.node,
-    el('div', { class: 'row end' }, [
-      el('button', { type: 'button', class: 'btn small ghost', text: t`取消`, onclick: () => { if (!memoryUi.busy) { memoryUi.editor = null; memoryUi.editing = null; renderMemory() } } }),
-      el('button', { type: 'button', class: 'btn small primary', text: t`保存`, onclick: save }),
-    ]),
-  ])
-}
-
-function showMemoryFailure(message) {
-  const status = $('memory-status')
-  status.hidden = false
-  status.className = 'small warn'
-  status.textContent = message
-}
-
-// A second reader changed some other item. Re-apply only a single independent
-// edit to a fresh version, never the whole old book or a different story.
-function independentNote(before, after, op) {
-  if (!before.storyRevision || before.storyRevision !== after.storyRevision || before.nodeId !== after.nodeId ||
-      before.baseRevision === after.baseRevision || after.folded) return false
-  if (op.type === 'add') {
-    const key = title => title.replace(/\s+/g, '').toLowerCase()
-    const same = e => key(e.title) === key(op.entry.title)
-    return ![before, after].some(view => view.entries.some(same) || view.blocked.some(same))
-  }
-  if (!['edit', 'pin', 'delete'].includes(op.type)) return false
-  const find = (view, id) => view.entries.find(e => e.id === id)
-  return (op.ids ?? [op.id]).every(id => {
-    const old = find(before, id)
-    return !!old && JSON.stringify(old) === JSON.stringify(find(after, id))
-  })
-}
-
-async function saveNote(chatId, before, op, request) {
-  const path = `/api/chats/${chatId}/memory`
-  const put = ({ nodeId, baseRevision }) => api(path, { method: 'PUT', body: { nodeId, baseRevision, ops: [op] } })
-  try {
-    return await put(before)
-  } catch (error) {
-    if (error.code !== 'memory-conflict' || !currentMemory(request) || !['add', 'edit', 'pin', 'delete'].includes(op.type)) throw error
-    const latest = await api(path).catch(() => null)
-    if (!latest || !currentMemory(request) || !independentNote(before, latest, op)) throw error
-    return put(latest)
-  }
-}
-
-const saveMemoryEntries = guard(async (op, done) => {
-  if (memoryUi.busy || ui.chat?.id !== memoryUi.chatId) return
-  const request = ++memoryUi.request
-  memoryUi.busy = true
-  try {
-    const view = await saveNote(memoryUi.chatId, memoryUi.view, op, request)
-    if (!currentMemory(request)) return
-    Object.assign(memoryUi, { view, editing: null, editor: null, picked: null })
-    if (view.shortened) toast(t`部分内容过长或重复，已精简，请核对`)
-    ui.chat.memoryEntries = view.entries.length
-    ui.chat.memoryFull = view.skipped
-    renderMemory()
-    renderMemoryPill()
-    done?.(view)
-  } catch (error) {
-    if (currentMemory(request)) showMemoryFailure(error.message)
-  } finally {
-    if (currentMemory(request)) memoryUi.busy = false
-  }
-})
-
-/** 记忆簿 → 第 N 轮: the window closes on the player message of that turn. */
-function jumpToTurn(nodeId) {
-  // Opened from the visual novel's own 记忆: the text it would show is behind the picture.
-  if (vnUi.isOn(ui.chat?.cardId)) return toast(t`退出视觉小说模式后才能跳到这一轮的原文`)
-  if (!showMessage(nodeId, () => $('memory-dialog').close())) toast(t`这一轮不在当前显示的对话里`)
-}
-/** The transcript at a message, which lights up a moment. → false when it is not there. `first`: what to do before. */
-function showMessage(nodeId, first = () => {}) {
-  if (nodeId) ensureShown(nodeId)
-  const locate = () => nodeId && $('transcript').querySelector(`.msg[data-id="${CSS.escape(nodeId)}"]`)
-  let article = locate()
-  if (article?.classList.contains('fold-away')) {
-    unfold(article)
-    article = locate()
-  }
-  if (!article) return false
-  first()
-  // Once the window has given the focus back (that scrolls to where it was), in one go: usually far up the story.
-  requestAnimationFrame(() => {
-    if (!article.isConnected) return
-    settleScroll(() => $('transcript').scrollTo({ top: Math.max(0, article.offsetTop - 12), behavior: 'instant' }))
-    article.classList.remove('found')
-    void article.offsetWidth
-    article.classList.add('found')
-  })
-  return true
-}
-
-const tidyMemoryNow = guard(async () => {
-  if (memoryUi.busy) return
-  const request = ++memoryUi.request
-  memoryUi.view = { ...memoryUi.view, tidying: true, memoryError: null }
-  renderMemory()
-  try {
-    const view = await api(`/api/chats/${ui.chat.id}/memory/tidy`, { method: 'POST', body: {} })
-    if (!currentMemory(request) || memoryUi.editing) return
-    memoryUi.view = view
-    toast(view.wrote ? t`记忆簿已更新` : t`本次没有更新记忆，请检查剧情或记忆是否有变化`)
-  } finally {
-    const latest = currentMemory(request) && await api(`/api/chats/${memoryUi.chatId}/memory`).catch(() => null)
-    if (!latest && currentMemory(request)) {
-      memoryUi.view.tidying = false
-      renderMemory()
-    }
-    if (latest && currentMemory(request)) {
-      if (memoryUi.editing) memoryUi.view.tidying = false
-      else memoryUi.view = latest
-      ui.chat.memoryEntries = memoryUi.view.entries.length
-      ui.chat.memoryFull = memoryUi.view.skipped
-      renderMemory()
-      renderMemoryPill()
-    }
-  }
-})
-
-// ── 合并条目: the book brought to about as many entries as the player says (engine.condenseMemory) ──
-
-const condensingText = ({ done, total, pass }) => (pass ? t`正在合并条目，第 ${pass + 1} 遍：${done} / ${total}` : t`正在合并条目：${done} / ${total}`)
-
-/** How far it is, asked for every so often while it runs (also for a window opened meanwhile). */
-async function watchCondense(request) {
-  while (currentMemory(request)) {
-    await new Promise(resolve => setTimeout(resolve, 1500))
-    if (!currentMemory(request)) return
-    const view = await api(`/api/chats/${memoryUi.chatId}/memory`).catch(() => null)
-    if (!view || !currentMemory(request)) continue
-    if (memoryUi.editing) return
-    memoryUi.view = view
-    renderMemory()
-    if (!view.condensing) return
-  }
-}
-
-function openCondense() {
-  const { entries, least } = memoryUi.view
-  const box = $('memory-condense-target')
-  box.min = String(least)
-  box.max = String(entries.length - 1)
-  box.value = String(Math.min(entries.length - 1, Math.max(least, Math.round(entries.length / 2))))
-  $('memory-condense-box').hidden = false
-  noteCondense()
-  box.focus()
-  box.select()
-}
-
-/** What the number typed comes to: how many calls, or why it cannot be. */
-function noteCondense() {
-  const { entries, least } = memoryUi.view
-  const target = Number($('memory-condense-target').value)
-  const ok = Number.isInteger(target) && target >= least && target < entries.length
-  $('memory-condense-go').disabled = !ok
-  const kinds = Object.keys(MEMORY_KINDS()).map(kind => entries.filter(entry => entry.kind === kind).length)
-  const calls = kinds.reduce((sum, count) => sum + Math.ceil(count / 50), 0)
-  $('memory-condense-note').textContent = ok
-    ? t`现在 ${entries.length} 条。大约调用模型 ${calls} 次，一遍不够会再来一两遍；用下面「整理用」的模型。固定的、你改过的和限定知情人的条目不动。合并后可以在「最近修改与撤销」里撤销。`
-    : t`可以填 ${least} 到 ${entries.length - 1}：固定的、你改过的和限定知情人的条目不会动`
-}
-
-const condenseMemoryNow = guard(async () => {
-  if (memoryUi.busy || memoryUi.editing) return
-  const target = Number($('memory-condense-target').value)
-  const chatId = memoryUi.chatId
-  const request = ++memoryUi.request
-  $('memory-condense-box').hidden = true
-  memoryUi.view = { ...memoryUi.view, tidying: true, memoryError: null }
-  renderMemory()
-  watchCondense(request)
-  let view = null
-  try {
-    view = await api(`/api/chats/${chatId}/memory/condense`, { method: 'POST', body: { target } })
-    const { before, after, failed } = view.condensed ?? {}
-    if (view.condensed) toast(failed ? t`记忆簿从 ${before} 条合并到 ${after} 条；有 ${failed} 批没成功，那些条目没动` : t`记忆簿从 ${before} 条合并到 ${after} 条`)
-  } finally {
-    view = view ?? await api(`/api/chats/${chatId}/memory`).catch(() => null)
-    if (view && ui.chat?.id === chatId) {
-      ui.chat.memoryEntries = view.entries.length
-      renderMemoryPill()
-    }
-    if (currentMemory(request)) {
-      if (view && !memoryUi.editing) memoryUi.view = view
-      else memoryUi.view.tidying = false
-      renderMemory()
-    }
-  }
-})
-
-const cancelTidy = guard(async () => {
-  const id = ui.chat.id
-  await api(`/api/chats/${id}/memory/cancel`, { method: 'POST', body: {} })
-  if (ui.chat?.id !== id) return
-  toast(t`已停止整理`)
-})
-
-const exportMemory = guard(async () => {
-  const request = memoryUi.request
-  const book = await api(`/api/chats/${ui.chat.id}/memory/worldbook`)
-  if (!currentMemory(request)) return
-  if (Object.values(book.entries).some(e => e.disable) && !confirm(t`导出文件包含限定知情人或仅留档的正文。这些条目在世界书里默认禁用，仍要导出吗？`)) return
-  saveFile(`${book.name}.json`, JSON.stringify(book, null, 2), t`已导出记忆簿：可以在世界书里导入，或导入 SillyTavern`)
-})
-
-// ─── Context compaction (server/recap.mjs) ──────────────────────────────
-
-/** Switching models with at least this many new turns offers to compact first. */
-const SUGGEST_COMPACT = 6
-
-/** The value of the button pressed in a small dialog; Esc or any other close is `none`. */
-function dialogAnswer(dialog, none) {
-  dialog.showModal()
-  // Buttons answer on click (a hidden window may hold back the `close` event).
-  return new Promise(resolve => {
-    const onClick = event => {
-      const button = event.target.closest('button[value]')
-      if (button) done(button.value)
-    }
-    const onClose = () => done(none)
-    function done(value) {
-      dialog.removeEventListener('click', onClick)
-      dialog.removeEventListener('close', onClose)
-      if (dialog.open) dialog.close()
-      resolve(value)
-    }
-    dialog.addEventListener('click', onClick)
-    dialog.addEventListener('close', onClose)
-  })
-}
-
-function askSwitch(turns) {
-  const dialog = $('switch-dialog')
-  $('switch-text').textContent =
-    t`缓存按模型区分，换模型后下一轮要把整段历史重新写一遍缓存。先把前面的剧情（上次压缩后新增 ${turns} 轮）压缩成存档，新模型只需读存档和最近两轮原文。` +
-    t`存档由现在这个模型来写，它的缓存还在，大约花一轮的额度。`
-  return dialogAnswer(dialog, 'cancel')
-}
-
-/** An MVU card's reply that came without its <UpdateVariable> block. */
-function missingUpdate(chat, node) {
-  const card = ui.cards.find(c => c.id === chat.cardId)
-  return Boolean(card?.mvu) && (Boolean(node.updateUnread) || !hasUpdateBlock(node.raw ?? node.text))
-}
-
-/** Whether a reply of an MVU card has an update block that could be read (what 核对这轮变量 rewrites). */
-function hasUpdate(chat, node) {
-  const card = ui.cards.find(c => c.id === chat.cardId)
-  return Boolean(card?.mvu) && !node.updateUnread && hasUpdateBlock(node.raw ?? node.text)
-}
-
-// The type names of the card's variable rules (server/schema-z.mjs 「要是 number」), as a player reads them.
-const RULE_TYPES = () => ({ number: t`数字`, string: t`文字`, boolean: t`是或否`, object: t`一组变量`, array: t`列表` })
-const ruleWords = why => String(why ?? '').replace(/要是 (number|string|boolean|object|array)\b/g, (_, type) => t`要是${RULE_TYPES()[type]}`)
-
-/** One thing wrong with a reply's variables (server/turn-vars.mjs), as a line under it. */
-function varIssueLine(item) {
-  const path = item.path ?? ''
-  if (item.kind === 'unread') return item.text ? t`有一条更新格式写错了，读不出来：${item.text}` : t`有一条更新格式写错了，读不出来`
-  if (item.kind === 'idle') {
-    if (item.why === 'missing') return t`「${path}」本来就没有，删不了`
-    if (item.why === 'notNumber') return t`「${path}」原来不是数字，加减不了`
-    if (item.why === 'noFrom') return t`「${path}」要搬的那一项不存在`
-    return t`「${path}」这条没改动任何变量`
-  }
-  if (item.kind === 'unknown') return item.near ? t`卡里没有「${path}」，应该是「${item.near}」` : t`卡里没有「${path}」这个变量，这条没记上`
-  // The rules name the variable before their reason (「金钱: 要是 number」): said once is enough.
-  if (item.kind === 'rule') return path ? t`「${path}」不符合卡的规则：${ruleWords(String(item.why ?? '').replace(`${path}: `, ''))}` : item.earlier ? t`这一轮之前的变量就不符合卡的规则，规则整轮没生效：${ruleWords(item.why)}` : t`这轮的变量不符合卡的规则，规则整轮没生效：${ruleWords(item.why)}`
-  return ''
-}
-
-/** 修好这轮变量 / 核对这轮变量: the model writes the latest reply's update block again; it takes the old one's place. */
-async function fixVars(nodeId) {
-  const chatId = ui.chat?.id
-  if (!chatId || ui.generating || ui.busy.has(chatId)) return
-  ui.busy.set(chatId, { kind: 'fixVars' })
-  renderChat()
-  renderChats()
-  toast(t`正在重写这一轮的变量更新……`, 120000)
-  try {
-    const view = await api(`/api/chats/${chatId}/nodes/${nodeId}/fix-update`, { method: 'POST', body: {} })
-    ui.busy.delete(chatId)
-    if (ui.chat?.id === chatId) setChat(view)
-    const node = view.path.at(-1)
-    const left = node.varIssues?.length ?? 0
-    const count = node.varFix?.count ?? 0
-    toast(left ? t`改过了，还有 ${left} 处没更新上，可以再点一次「修好」或「撤销」` : count ? t`已修好这轮变量，${count} 项变了` : t`已重写这轮的变量更新，变量没有变化`, 6000)
-  } catch (error) {
-    toast(error.status === 499 ? t`已停止修复，什么都没改` : error.message, 8000)
-  } finally {
-    ui.busy.delete(chatId)
-    if (ui.chat?.id === chatId) renderChat()
-    renderChats()
-  }
-}
-
-/** 撤销修复: the latest reply's update block and variables as they were before 修好. */
-async function undoFix(nodeId) {
-  const chatId = ui.chat?.id
-  if (!chatId || ui.generating || ui.busy.has(chatId)) return
-  try {
-    const view = await api(`/api/chats/${chatId}/nodes/${nodeId}/undo-fix`, { method: 'POST', body: {} })
-    if (ui.chat?.id === chatId) setChat(view)
-    toast(t`已撤销修复，变量换回了修之前的样子`, 4000)
-  } catch (error) {
-    toast(error.message, 8000)
-  }
-}
-
-/**
- * 重写选项 on the latest reply of a chat whose preset asks for <choices>: 换一组 when it has them, 补写 (with a
- * warning) when it has none; a card's own options (🩶探索选项🩶…) are its format, left alone.
- */
-function choicesRewrite(chat, node, raw, choices) {
-  const own = choicesOf(raw).length > 0
-  if (!own && choices.length) return null
-  const rewriting = ui.busy.get(chat.id)?.kind === 'choices'
-  return {
-    missing: !own,
-    label: rewriting ? t`重写中…` : own ? t`换一组选项` : t`补写选项`,
-    hint: t`只重写这一轮结尾的四个行动选项，正文不动。用写这条回复的模型，读的是和下一轮一样的上下文（命中缓存）`,
-    attrs: busyOff(),
-    onClick: () => rewriteChoices(node.id),
-  }
-}
-
-/** The options with 换一组选项 at their foot. */
-function withRewrite(list, rewrite) {
-  if (rewrite && !rewrite.missing) {
-    list.append(el('button', { type: 'button', class: 'choices-again', title: rewrite.hint, ...rewrite.attrs, onclick: rewrite.onClick }, [el('span', { class: 'act-icon', html: ACTION_ICONS.redo }), el('span', { text: rewrite.label })]))
-  }
-  return list
-}
-
-/** 重写选项: the model writes the latest reply's four choices again; they replace its own (or are added). */
-async function rewriteChoices(nodeId) {
-  const chatId = ui.chat?.id
-  if (!chatId || ui.generating) return
-  ui.busy.set(chatId, { kind: 'choices' })
-  renderChat()
-  renderChats()
-  toast(t`正在重写选项……`, 120000)
-  try {
-    const view = await api(`/api/chats/${chatId}/nodes/${nodeId}/rewrite-choices`, { method: 'POST', body: {} })
-    ui.busy.delete(chatId)
-    if (ui.chat?.id === chatId) setChat(view)
-    toast(t`已换上新的选项`, 4000)
-  } catch (error) {
-    toast(error.status === 499 ? t`已停止重写，选项没有变` : error.message, 8000)
-  } finally {
-    ui.busy.delete(chatId)
-    if (ui.chat?.id === chatId) renderChat()
-    renderChats()
-  }
-}
-
-/** 补写变量: the model writes the latest reply's missing update block; it is appended and the state follows. */
-async function fillUpdate(nodeId) {
-  const chatId = ui.chat?.id
-  if (!chatId || ui.generating) return
-  ui.busy.set(chatId, { kind: 'fill' })
-  renderChat()
-  renderChats()
-  toast(t`正在补写变量更新……`, 120000)
-  try {
-    const view = await api(`/api/chats/${chatId}/nodes/${nodeId}/fill-update`, { method: 'POST', body: {} })
-    ui.busy.delete(chatId)
-    if (ui.chat?.id === chatId) setChat(view)
-    const changes = view.path.at(-1).stateChanges?.length ?? 0
-    toast(changes ? t`已补写变量更新，${changes} 项变了` : t`已补写变量更新（模型认为这一轮没有变量变化）`, 6000)
-  } catch (error) {
-    toast(error.status === 499 ? t`已停止补写，什么都没改` : error.message, 8000)
-  } finally {
-    ui.busy.delete(chatId)
-    if (ui.chat?.id === chatId) renderChat()
-    renderChats()
-  }
-}
-
-/** Token counts as the page says them: 8.6万 / 86K. */
-const tokensText = n => new Intl.NumberFormat(document.documentElement.lang || undefined, { notation: 'compact', maximumFractionDigits: 1 }).format(n)
-
-/** What a reply's turn held in the model's context, thinking left out (server/context.mjs contextUsed). */
-function contextUsed(usage) {
-  if (!usage) return 0
-  const write = Number(usage.cacheWrite) || (Number(usage.cacheWrite5m) || 0) + (Number(usage.cacheWrite1h) || 0)
-  const prompt = usage.prompt != null ? Number(usage.prompt) || 0 : (Number(usage.input) || 0) + (Number(usage.cacheRead) || 0) + write
-  return prompt + Math.max(0, (Number(usage.output) || 0) - (Number(usage.thinking) || 0))
-}
-
-const windowSource = () => ({ set: t`你填的`, learned: t`供应商给的`, table: t`按官方文档`, guess: t`不认识这个模型，按 12.8 万估计` })
-
-/** Why 压缩 is greyed out (chats.mjs compactBlock). */
-const compactBlockText = () => ({
-  none: t`还没有剧情可以压缩：聊满 2 轮之后才能压缩`,
-  start: t`这段对话还不到 2 轮，不用压缩`,
-  recent: t`上次压缩之后还不到 2 轮新剧情，不用压缩`,
-  folded: t`回滚后这里只剩不到 2 轮：先点对话底部的「恢复」放回后面的回合，再压缩`,
-  session: t`回滚收起的回合还在后面：先点「恢复」，或从这里接着写一轮再压缩`,
-})
-
-/** The 压缩 pill's meter: the last turn's context against the chat model's window and threshold (/api/models). */
-function contextMeter(chat) {
-  const tip = chat.path.at(-1)
-  const info = ui.models.find(m => m.id === (chat.model || ui.defaultModel))?.context
-  if (!info || tip?.role !== 'assistant') return null
-  if (tip.compaction) return { text: t`已压缩`, near: false, title: t`下一轮从剧情存档和最近两轮原文开始。` }
-  const auto = ui.settings?.compaction?.auto !== false
-  const limits = t`这个模型上限 ${tokensText(info.window)}（${windowSource()[info.source] ?? ''}），用到 ${tokensText(info.threshold)} 时${auto ? t`自动压缩` : t`提醒压缩`}。`
-  // Nothing sent yet: the first turn's count comes with its reply.
-  if (tip.id === 'root') return { text: `0/${tokensText(info.window)}`, near: false, title: t`还没有发过：第一轮之后显示实际用了多少（开头就会带上角色卡、预设和常驻世界书）。${limits}` }
-  const used = contextUsed(tip.usage)
-  // The fixed prefix (card, constant worldbook entries, preset) stays through compaction: when it is half the
-  // threshold or more, compacting cannot bring the chat down for long, and the meter says why.
-  const prefix = chat.systemPromptTokens ?? 0
-  const heavy = prefix >= info.threshold * 0.5
-  const fixed = prefix ? t`其中固定前缀（角色卡、常驻世界书、预设）约 ${tokensText(prefix)}，压缩压不掉它。` : ''
-  const advice = heavy ? t`这张卡的固定前缀很大，压缩后也会很快再满：可以把大段的常驻世界书条目改成按关键词触发，或者在「上下文压缩」里把百分比调高。` : ''
-  // A reply with no count (imported from SillyTavern): the window only.
-  if (!used) return { text: `—/${tokensText(info.window)}`, near: false, heavy, title: [t`这条回复没有用量记录，发下一轮之后显示。${limits}`, fixed, advice].filter(Boolean).join('\n') }
-  return {
-    text: `${tokensText(used)}/${tokensText(info.window)}`,
-    near: used >= info.threshold,
-    heavy,
-    title: [t`上下文已用 ${tokensText(used)} token（上一轮实际计算的，不算思考），${limits}`, fixed, advice].filter(Boolean).join('\n'),
-  }
-}
-
-// Chats already told their fixed prefix is most of the threshold: once each in this page.
-const toldHeavy = new Set()
-// 聊天发图: chats where it was said that the model got none of the earlier pictures; once each.
-const toldPicturesLeft = new Set()
-
-// Reminders already given (自动压缩 off): once per chat and reply.
-const reminded = new Set()
-
-/** 自动压缩 off: past the threshold, say so once, with the button. */
-function remindCompaction(chat) {
-  if (ui.settings?.compaction?.auto !== false || !chat.compactable) return
-  const meter = contextMeter(chat)
-  const key = `${chat.id}/${chat.path.at(-1)?.id}`
-  if (!meter?.near || reminded.has(key)) return
-  reminded.add(key)
-  toast(t`上下文快满了（${meter.text}），建议压缩成剧情存档再接着写。`, 15000, { action: { text: t`压缩`, run: () => compactNow() } })
-}
-
-/** 压缩后重试: the turn was too long for the model; its words are back in the input box. */
-const compactThenSend = guard(async chatId => {
-  if (ui.chat?.id !== chatId || ui.generating) return
-  if ((await runCompaction()) && ($('input').value.trim() || chatPictures.count())) await send()
-})
-
-/**
- * Ask the model that wrote the story for an archive (or `options.model`, or none: keepRecent).
- * A story read in parts shows which part it is at. A failure offers the ways on (compactFallback).
- * → the chat compacted (its view), or false.
- */
-async function runCompaction(options = {}) {
-  const chatId = ui.chat.id
-  const title = ui.chat.title
-  ui.busy.set(chatId, { kind: 'compact' })
-  renderChat()
-  renderChats()
-  toast(options.keepRecent ? t`正在保留最近两轮……` : t`正在写剧情存档，长对话大约要半分钟到一分钟……`, 180000)
-  let shown = 1
-  const progress = setInterval(async () => {
-    const { parts } = await api(`/api/chats/${chatId}/compact`).catch(() => ({ parts: 0 }))
-    if (parts > shown && ui.busy.get(chatId)?.kind === 'compact') {
-      shown = parts
-      toast(t`正在写剧情存档：故事太长，分段读，第 ${parts} 段……`, 180000)
-    }
-  }, 2500)
-  try {
-    const view = await api(`/api/chats/${chatId}/compact`, { method: 'POST', body: options })
-    ui.busy.delete(chatId)
-    // Not always the last message: with the latest reply deleted it shows on the one before (chats.mjs chatView).
-    const info = view.path.findLast(node => node.compaction).compaction
-    const done = info.kept
-      ? t`已压缩：只保留了最近两轮原文${info.chars > 200 ? t`和之前的存档` : ''}。可以在「查看 / 修改」里补写要记住的内容。`
-      : t`已压缩：前 ${info.turns} 轮 → ${fmt(info.chars)} 字剧情存档。下一轮在新的上下文里接着写。`
-    if (ui.chat?.id === chatId) {
-      setChat(view)
-      toast(done, 7000)
-    } else {
-      toast(t`「${title}」${done}`, 7000)
-    }
-    return view
-  } catch (error) {
-    if (error.status === 499) toast(t`已停止压缩，什么都没改`, 6000)
-    // Refused for a reason it names (too few turns, a rollback): nothing else to try.
-    else if (error.status === 400 || error.status === 409 || ui.chat?.id !== chatId) toast(error.message, 9000)
-    else {
-      ui.busy.delete(chatId)
-      return compactFallback(error, options)
-    }
-    return false
-  } finally {
-    clearInterval(progress)
-    ui.busy.delete(chatId)
-    if (ui.chat?.id === chatId) renderChat()
-    renderChats()
-  }
-}
-
-/**
- * A compaction that failed: try again, have another model write it (longer windows first),
- * or keep only the last turns. However long the story, there is always a way on.
- */
-async function compactFallback(error, tried) {
-  const dialog = $('compact-fail-dialog')
-  const models = ui.models
-    .filter(m => !m.subscription && m.context)
-    .sort((a, b) => b.context.window - a.context.window)
-  // The one that just failed is not the first offered.
-  const failed = tried.model || ui.chat.path.at(-1).model
-  const offered = models.find(m => m.id !== failed)?.id
-  $('compact-fail-text').textContent = error.message
-  $('compact-fail-model').replaceChildren(
-    ...models.map(m => el('option', { value: m.id, text: t`${m.group} · ${m.label}（${tokensText(m.context.window)}）`, selected: m.id === offered })),
-  )
-  $('compact-fail-other').hidden = !models.length
-  // The 正在写剧情存档 note would stay up behind the window.
-  hideToast()
-  dialog.showModal()
-  const choice = await new Promise(resolve => {
-    const onClick = event => {
-      const button = event.target.closest('button[value]')
-      if (button) done(button.value)
-    }
-    const onClose = () => done('cancel')
-    function done(value) {
-      dialog.removeEventListener('click', onClick)
-      dialog.removeEventListener('close', onClose)
-      if (dialog.open) dialog.close()
-      resolve(value)
-    }
-    dialog.addEventListener('click', onClick)
-    dialog.addEventListener('close', onClose)
-  })
-  if (choice === 'retry') return runCompaction(tried)
-  // Asked for all the same (compactNow): so is the way on.
-  const again = tried.again ? { again: true } : {}
-  if (choice === 'model') return runCompaction({ model: $('compact-fail-model').value, ...again })
-  if (choice === 'keep') return runCompaction({ keepRecent: true, ...again })
-  return false
-}
-
-/**
- * 压缩: the model that wrote the last turn writes the archive (its cache read), unless another
- * is picked in the window (any provider's model; the server falls back the same way, compactionTarget).
- */
-const compactNow = guard(async () => {
-  let again = false
-  if (!ui.chat.compactable) {
-    const path = ui.chat.path
-    const tip = path.at(-1)
-    const since = path.slice(path.findLastIndex(node => node.compaction) + 1).filter(node => node.role === 'user').length
-    // Too few turns to be worth it, by the usual measure; the player may know better (a model with a shorter
-    // context next, a compaction that only kept the last turns): asked, not refused.
-    if (tip?.compaction && ui.chat.compactBlock === 'recent' && !tip.compaction.imported) {
-      if (!confirm(t`这里刚压缩过（${tip.compaction.kept ? t`只保留了最近两轮原文` : t`${fmt(tip.compaction.chars ?? tip.compaction.summary?.length ?? 0)} 字的存档`}），之后还没有新剧情。\n\n重新写这份存档吗？可以换一个模型来写；新的写好之前，旧的不动。`)) return
-      again = true
-    } else if (since >= 1 && (ui.chat.compactBlock === 'recent' || ui.chat.compactBlock === 'start')) {
-      const why = ui.chat.compactBlock === 'recent' ? t`上次压缩之后只有 ${since} 轮新剧情，平时不用压缩。` : t`这段对话只有 ${since} 轮，平时不用压缩。`
-      if (!confirm(`${why}\n\n${t`还是要现在压缩吗？比如接下来要换一个上下文更短的模型。`}`)) return
-      again = true
-    } else {
-      toast(compactBlockText()[ui.chat.compactBlock] ?? t`上次压缩之后还不到 2 轮新剧情，不用压缩`, 5000)
-      return
-    }
-  }
-  const own = ui.chat.path.at(-1).model || ''
-  const select = $('compact-model')
-  const others = ui.models.filter(m => !m.subscription && m.id !== own)
-  const withWindow = m => (m.context ? t`${m.group} · ${m.label}（${tokensText(m.context.window)}）` : `${m.group} · ${m.label}`)
-  select.replaceChildren(
-    el('option', { value: '', text: own ? t`${labelOf(own)}（写最后一轮的模型，能读缓存）` : t`写这段剧情的模型（默认）` }),
-    ...others.map(m => el('option', { value: m.id, text: withWindow(m) })),
-  )
-  const note = () => {
-    $('compact-model-note').textContent = select.value
-      ? t`换了模型读不了这段剧情的缓存，这一次会比平时的一轮贵一些。`
-      : t`会调用一次模型写存档，大约花一轮的额度。`
-  }
-  select.onchange = note
-  note()
-  const dialog = $('compact-dialog')
-  dialog.showModal()
-  const choice = await new Promise(resolve => {
-    const onClick = event => {
-      const button = event.target.closest('button[value]')
-      if (button) done(button.value)
-    }
-    const onClose = () => done('cancel')
-    function done(value) {
-      dialog.removeEventListener('click', onClick)
-      dialog.removeEventListener('close', onClose)
-      if (dialog.open) dialog.close()
-      resolve(value)
-    }
-    dialog.addEventListener('click', onClick)
-    dialog.addEventListener('close', onClose)
-  })
-  if (choice === 'compact') await runCompaction({ ...(select.value ? { model: select.value } : {}), ...(again ? { again: true } : {}) })
-})
-
-/**
- * 预设的压缩要求、记忆要求 (plans/57): which a compaction was written by, said where its archive is shown; one that
- * was set aside (what came by it was no archive) is said so.
- */
-function asksLine(asks) {
-  if (!asks) return ''
-  const said = []
-  if (asks.compact) said.push(asks.compact.dropped ? t`预设「${asks.compact.presetName}」的压缩要求这次没用上：照它写出来的不像剧情存档，换回系统说明重写了。` : t`这次用了预设「${asks.compact.presetName}」的压缩要求（${asks.compact.replace ? t`替换` : t`追加`}）。`)
-  if (asks.memory) said.push(asks.memory.dropped ? t`预设「${asks.memory.presetName}」的记忆要求这次没用上。` : t`记忆条目用了预设「${asks.memory.presetName}」的记忆要求。`)
-  return said.join('')
-}
-
-function openRecap(node) {
-  const info = node.compaction
-  ui.recapNode = node.id
-  $('recap-text').value = info.summary
-  $('recap-text').readOnly = !info.editable
-  $('recap-save').hidden = !info.editable
-  $('recap-drop').hidden = !info.editable || info.continued || Boolean(info.imported)
-  const source = info.imported
-    ? t`从「${info.imported.title || info.imported.card || t`剧情存档`}」导入，${info.model ? t`${labelOf(info.model)} 写的，` : ''}`
-    : t`${labelOf(info.model)} 写的，`
-  $('recap-meta').textContent =
-    t`${source}覆盖前 ${info.turns} 轮，${fmt(info.chars)} 字。` + asksLine(info.asks) +
-    (!info.editable
-      ? t`后面又压缩过，模型现在读的是最后那份存档，所以这份只能查看。`
-      : info.continued
-        ? t`可以直接修改，从下一轮起模型读改过的版本；已经写出来的回复不变。改完的第一轮要重新写一次缓存，会贵一点。`
-        : t`还没接着写，可以直接修改，下一轮会带上改过的版本。`)
-  $('recap-dialog').showModal()
-}
-
-const saveRecap = guard(async () => {
-  const view = await api(`/api/chats/${ui.chat.id}/compaction`, { method: 'PUT', body: { nodeId: ui.recapNode, summary: $('recap-text').value } })
-  const info = view.path.find(node => node.id === ui.recapNode)?.compaction
-  setChat(view)
-  $('recap-dialog').close()
-  if (view.edit?.missed && subscriptionPage) return toast(subscriptionPage.ARCHIVE_MISSED, 8000)
-  toast(!view.edit?.unchanged && info?.continued ? t`存档已保存，从下一轮起模型读改过的版本` : t`存档已保存`)
-})
-
-const dropRecap = guard(async () => {
-  if (!confirm(t`撤销这次压缩？下一轮会照常接着原来的上下文写。`)) return
-  setChat(await api(`/api/chats/${ui.chat.id}/compaction?nodeId=${encodeURIComponent(ui.recapNode)}`, { method: 'DELETE' }))
-  $('recap-dialog').close()
-  toast(ui.chat.keptMemory ? t`压缩后改过记忆，这次只撤销了剧情存档，记忆保留现在的样子` : t`已撤销压缩`)
-})
+const { missingUpdate, fillUpdate, varIssueLine, fixVars, undoFix, choicesRewrite, hasUpdate, withRewrite, rewriteChoices } = createRewrites({ ui, renderChat, renderChats, toast, api, setChat, busyOff, el })
 
 // ─── Story archive: export / import (server/chats.mjs exportStory) ──────
 
@@ -10174,6 +8743,8 @@ const android = (() => {
         openBatterySettings: native.openBatterySettings ? () => native.openBatterySettings(key) : null,
         batteryFree: native.batteryFree ? () => native.batteryFree(key) : null,
         keepAwake: native.keepAwake ? on => native.keepAwake(key, on) : null,
+        // The screen kept on while devices sync. null in an app from before it.
+        keepScreen: native.keepScreen ? on => native.keepScreen(key, on) : null,
         installUpdate: (url, sha256) => native.installUpdate(key, url, sha256),
         cancelUpdate: () => native.cancelUpdate(key),
         updateState: () => native.updateState(key),
@@ -10256,7 +8827,10 @@ function savedToDownloads(started) {
   toast(started ? t`正在保存到「下载」文件夹…` : t`保存失败`, 4000)
 }
 
-/** Save a text file (JSON unless `type` says otherwise), then toast `message` (one toast, so the Android note is not overwritten). */
+/**
+ * Save a text file (JSON unless `type` says otherwise), then toast `message` (one toast, so the Android note is not overwritten).
+ * → in the Mac app, 'saved', 'cancelled' or 'failed' once its panel is done with; elsewhere nothing: it is not known.
+ */
 async function saveFile(name, text, message = '', type = 'application/json') {
   const filename = name.replace(/[\\/:*?"<>|]+/g, ' ').trim()
   // The Android WebView ignores <a download>; the app saves to Downloads itself.
@@ -10278,13 +8852,15 @@ async function saveFile(name, text, message = '', type = 'application/json') {
   link.remove()
   setTimeout(() => URL.revokeObjectURL(url), 30000)
   // CicaTavern.app (launcher/mac) asks where to save in its own panel and says afterwards how it went:
-  // nothing is said to be saved before it is, and nothing when the panel was cancelled.
+  // nothing is said to be saved before it is, and nothing when the panel was cancelled. Waited for, so that of several
+  // files each has its own panel and its own answer: the app does not say which file an answer is of.
   if (window.cicatavernNative?.saves) {
-    addEventListener('cicatavern-save', event => {
-      if (event.detail?.state === 'saved') toast(message || t`已保存`, 9000)
-      else if (event.detail?.state === 'failed') toast(t`保存失败`, 9000)
-    }, { once: true })
-    return
+    return new Promise(resolve => addEventListener('cicatavern-save', event => {
+      const state = event.detail?.state
+      if (state === 'saved') toast(message || t`已保存`, 9000)
+      else if (state === 'failed') toast(t`保存失败`, 9000)
+      resolve(state)
+    }, { once: true }))
   }
   if (message) toast(message, 9000)
 }
@@ -10295,272 +8871,11 @@ async function downloadStory(nodeId, chatId = ui.chat.id) {
     t`已导出：前 ${archive.turns} 轮的剧情存档、最近 ${archive.recent.filter(m => m.role === 'user').length} 轮原文和变量。在角色卡下点「导入存档」就能接着写。`)
 }
 
-// ─── 导出对话: the ⇩ on a chat's row ────────────────────────────────────
-// The 对话包 (every branch and picture, to import on another device), or the branch on screen as a text file to read
-// or keep: .txt, or .md for a notes app.
-const STORY_ONLY_KEY = 'cicatavern.textExportStoryOnly'
-function textStoryOnly() {
-  try {
-    return localStorage.getItem(STORY_ONLY_KEY) !== '0'
-  } catch {
-    return true
-  }
-}
-
-/** What a chat's row does, in one menu (its ⋯). */
-function chatMenu(anchor, chat) {
-  const exports = !(document.documentElement.dataset.edition === 'android' && !android?.saveDownload)
-  popMenu(anchor, [
-    exports ? { label: t`导出对话`, onClick: () => chatExportMenu(anchor, chat) } : null,
-    { label: t`重命名`, onClick: () => renameChat(chat) },
-    '-',
-    { label: t`删除对话`, danger: true, onClick: () => deleteChat(chat) },
-  ].filter(Boolean))
-}
-
-function chatExportMenu(anchor, chat) {
-  const storyOnly = textStoryOnly()
-  popMenu(anchor, [
-    { header: t`导出对话` },
-    { label: t`对话包（.tavernchat）`, hint: t`打包整段对话（每一轮、每个分支和配图），在另一台设备上用「导入存档」导入`, onClick: () => downloadPackage(chat) },
-    { label: t`SillyTavern 对话记录（.jsonl）`, hint: t`屏幕上这一支对话，回复的其他版本和变量一起带上，在 SillyTavern 里用「管理聊天文件 → 导入聊天」导入就能接着玩`, onClick: () => exportSillyTavernChat(chat) },
-    { label: t`文本（.txt）`, hint: t`屏幕上这一支对话，从开场到最新一条，每条写在说话人名字下面`, onClick: () => exportChatText(chat.id, 'txt') },
-    { label: t`Markdown（.md）`, hint: t`同文本，带标题和分隔线，适合放进笔记软件`, onClick: () => exportChatText(chat.id, 'md') },
-    '-',
-    {
-      label: t`仅正文`,
-      checked: storyOnly,
-      hint: t`文本和 Markdown 去掉时间地点、状态栏、行动选项和角色卡画的面板，和「复制 → 仅正文」一样`,
-      onClick: () => {
-        try {
-          localStorage.setItem(STORY_ONLY_KEY, storyOnly ? '0' : '1')
-        } catch {}
-        chatExportMenu(anchor, chat)
-        openMenu?.querySelector('[role="menuitemcheckbox"]')?.focus()
-      },
-    },
-  ])
-}
-
-function downloadPackage(chat) {
-  const path = `/api/chats/${chat.id}/package`
-  // The phone app saves it itself, under the name the server gives it.
-  if (android?.saveDownload) return savedToDownloads(android.saveDownload(path, fileName(`${chat.title || chat.id}.tavernchat`), 'application/octet-stream'))
-  const link = el('a', { href: path, download: '' })
-  document.body.append(link)
-  link.click()
-  link.remove()
-}
-
-/** What the text says at a compaction point: before the opening of a chat continued from a story archive, else after the reply. */
-function compactionNote(node) {
-  const done = node.compaction
-  if (!done) return null
-  if (done.imported) return { before: t`从剧情存档「${done.imported.title || done.imported.card || t`导入的故事`}」接着写：存档之前的 ${done.turns} 轮不在这个对话里` }
-  return { after: done.kept ? t`这里压缩了上下文` : t`这里压缩了上下文：前 ${done.turns} 轮写成了剧情存档` }
-}
-
-/**
- * Each message's parts as 复制 sorts them (messageParts), for 导出文本. Every reply is read as the latest one would be,
- * so its options and status come apart from its story; the messages are drawn off screen, a batch at a time, with
- * their card frames left as slots (their text read from their HTML) and the 楼层渲染 they need waited for.
- */
-async function exportParts(chat) {
-  const nodes = chat.path.filter(node => !node.hidden && node.id !== 'pending-user')
-  const depth = new Map(chat.path.map((node, i) => [node.id, chat.path.length - 1 - i]))
-  const displays = () => {
-    const pass = drawingPass(chat)
-    return nodes.map(node => replyDisplay(chat, node, node.role !== 'user', depth.get(node.id), pass))
-  }
-  displays()
-  while (displayAsked.size) await Promise.all([...displayAsked])
-  const shown = displays()
-  const rolls = node => [
-    node.check ? rules.play?.rollLine(node.check) ?? node.text : null,
-    node.battle ? rules.play?.battleLine(node.battle, rules.book) ?? node.text : null,
-  ].filter(Boolean).map(text => ({ kind: 'status', text: async () => text }))
-  const out = new Map()
-  const sheet = document.body.appendChild(el('div', { class: 'export-sheet', 'aria-hidden': 'true' }))
-  try {
-    for (let at = 0; at < nodes.length; at += 100) {
-      const batch = nodes.slice(at, at + 100).map((node, i) => {
-        const display = shown[at + i]
-        const reply = node.role !== 'user'
-        const article = el('article', { class: 'msg' }, [
-          reply && display.time ? timeBox(el, display.time) : null,
-          node.auto ? null : messageBody(display.shown, null, { lazy: true, group: reply ? groupFor(chat) : null }),
-          reply && !display.cardStatus ? statusFor(chat, node) : null,
-        ])
-        return { node, display, article }
-      })
-      sheet.replaceChildren(...batch.map(item => item.article))
-      // 视觉小说格式: the speaker before a line is drawn by CSS, out of the text: here it is written in.
-      if (currentLook().speakers) for (const speaker of sheet.querySelectorAll('.speaker[data-name]')) speaker.textContent = t`${speaker.dataset.name}：`
-      for (const { node, display, article } of batch) {
-        // 直连对话: the reply's own Markdown, not what it draws.
-        const own = node.auto ? [] : chat.cardId === DIRECT_CARD ? [{ kind: 'story', text: async () => display.shown }] : messageParts(article, node, display.choices)
-        const parts = [...own, ...rolls(node)]
-        out.set(node.id, await Promise.all(parts.map(async part => ({ kind: part.kind, text: await part.text() }))))
-      }
-    }
-  } finally {
-    sheet.remove()
-  }
-  return out
-}
-
-/** 导出 SillyTavern 对话记录: the branch on screen as SillyTavern's .jsonl (server/chats.mjs exportSillyTavern). */
-const exportSillyTavernChat = guard(async chat => {
-  const { text, filename } = await api(`/api/chats/${chat.id}/sillytavern`)
-  // octet-stream: Android's Downloads would put .txt after a text file's .jsonl.
-  await saveFile(filename, text, t`已导出「${fileName(filename)}」。在 SillyTavern 里打开同一张角色卡，用「管理聊天文件 → 导入聊天」选这个文件。`, 'application/octet-stream')
-})
-
-/** 导出文本: the branch on screen, from the opening to the latest reply, as a .txt or .md file. */
-const exportChatText = guard(async (chatId, format) => {
-  const chat = ui.chat?.id === chatId ? ui.chat : await api(`/api/chats/${chatId}`)
-  await Promise.all([loadRules(chat), loadCardDetail(chat.cardId), loadPresetDetail(chat.presetId)])
-  const parts = await exportParts(chat)
-  const text = chatText(chat.path, {
-    format,
-    storyOnly: textStoryOnly(),
-    title: chat.title,
-    date: t`导出于 ${new Date().toLocaleString(locale)}`,
-    nameOf: node => speakerName(chat, node),
-    partsOf: node => parts.get(node.id),
-    notesOf: compactionNote,
-    marks: { name: name => t`【${name}】`, note: text => t`（${text}）`.trim() },
-  })
-  const name = `${chat.title || chat.id}.${format}`
-  await saveFile(name, text, t`已导出「${fileName(name)}」`, format === 'md' ? 'text/markdown' : 'text/plain')
-})
-
-/**
- * Export from the latest reply. The summary must cover the story: with two or
- * more turns since the last compaction, compact first (one model call).
- */
-const exportStory = guard(async node => {
-  const chat = ui.chat
-  if (!node.compaction && chat.compactable) {
-    const ask =
-      t`导出前要先把剧情压缩成存档（上次压缩后新增 ${chat.compactable} 轮）。\n\n` +
-      t`会调用一次模型写存档（${labelOf(node.model || chat.model || ui.defaultModel)}，大约花一轮的额度），之后的对话也会接着这份存档写。继续？`
-    if (!confirm(ask)) return
-    // From the chat compacted, whichever is open by then.
-    const compacted = await runCompaction()
-    if (!compacted) return
-    return downloadStory(compacted.path.findLast(n => n.compaction).id, chat.id)
-  }
-  const index = chat.path.findIndex(n => n.id === node.id)
-  if (!chat.path.slice(0, index + 1).some(n => n.compaction)) throw new Error(t`剧情还不到 2 轮，先多写几轮再导出`)
-  await downloadStory(node.id)
-})
-
-const exportRecap = guard(async () => {
-  await downloadStory(ui.recapNode)
-})
-
-/** Start a chat for the selected card from an archive. Returns a line for the import toast. */
-async function importStory(archive) {
-  if (!ui.cardId) throw new Error(t`先在左边选一张角色卡，存档会导入成它的新对话`)
-  const card = ui.cards.find(c => c.id === ui.cardId)
-  if (archive.card && card && archive.card !== card.name && !confirm(t`这份存档来自「${archive.card}」，要导入到「${card.name}」下接着写吗？`)) {
-    return null
-  }
-  await openCreatedChat(() => api('/api/chats/import', { method: 'POST', body: { cardId: ui.cardId, archive } }))
-  return t`剧情存档「${archive.title || archive.card}」（${archive.turns} 轮）`
-}
-
-const PACKAGE_MAGIC = 'AGENT-TAVERN-CHAT 1\n'
-
-/**
- * A whole chat from another device (server/transfer.mjs): the header creates the
- * chat under the card of the same name, then each picture is uploaded on its own.
- */
-async function importPackageFile(file) {
-  const head = await file.slice(0, 64).text()
-  if (!head.startsWith(PACKAGE_MAGIC)) throw new Error(t`「${file.name}」不是酒馆的对话包`)
-  const line = head.slice(PACKAGE_MAGIC.length, head.indexOf('\n', PACKAGE_MAGIC.length))
-  const start = new TextEncoder().encode(`${PACKAGE_MAGIC}${line}\n`).length
-  const end = start + Number(line)
-  const header = JSON.parse(await file.slice(start, end).text())
-  const { media = [], ...rest } = header
-  const result = await api('/api/chats/import-package', { method: 'POST', body: { cardId: ui.cardId, header: rest } })
-  let failed = 0
-  for (const [index, picture] of media.entries()) {
-    toast(t`「${result.chat.title}」：上传配图 ${index + 1}/${media.length}`, 2000)
-    const res = await fetch(`/api/chats/${result.chat.id}/media/${picture.file}`, {
-      method: 'PUT',
-      headers: { 'x-agent-tavern': '1', 'content-type': 'application/octet-stream' },
-      body: file.slice(end + picture.offset, end + picture.offset + picture.length),
-    }).catch(() => null)
-    if (!res?.ok) failed++
-  }
-  return { ...result, pictures: media.length, failed }
-}
-
-async function importPackages(files) {
-  const before = navigation.version
-  const done = []
-  for (const file of files) {
-    try {
-      done.push(await importPackageFile(file))
-    } catch (error) {
-      toast(error.message, 8000)
-    }
-  }
-  if (!done.length) return
-  const last = done.at(-1)
-  if (before === navigation.version) await selectCard(last.cardId, { chatId: last.chat.id })
-  const notes = done.map(d => t`「${d.chat.title}」→ ${d.cardName}${d.pictures ? t`，配图 ${d.pictures - d.failed}/${d.pictures}` : ''}${d.missingPreset ? t`，没有预设「${d.missingPreset}」，先导入它再到预设里选上` : ''}`)
-  toast(t`已导入 ${done.length} 段对话：${notes.join(t`；`)}`, 10000)
-}
-
-// Past this many characters an imported chat is worth compacting before it continues.
-const LONG_IMPORT = 60000
-
-/** A card name without its version (沈念念-青峰签到系统-v1.6 → 沈念念-青峰签到系统). */
-const unversioned = name => String(name ?? '').trim().replace(/[\s_-]*v?\d+(?:\.\d+)*$/i, '').trim()
-
-/**
- * A SillyTavern chat file (.jsonl) as a new chat under the selected card: every
- * turn comes in; a long one is offered a compaction before it continues, and a
- * last line with no reply goes back into the input box.
- */
-const importSillyTavernFile = guard(async file => {
-  if (!ui.cardId) throw new Error(t`先在左边选一张角色卡，对话会导入到它下面`)
-  const text = await file.text()
-  // Who the chat was with: the header's name, or (newer SillyTavern writes "unused" there) the first reply's.
-  const head = text.split('\n', 8).map(line => {
-    try {
-      return JSON.parse(line)
-    } catch {
-      return null
-    }
-  })
-  let character = String(head[0]?.character_name ?? '')
-  if (!character || character === 'unused') character = String(head.find(row => typeof row?.mes === 'string' && !row.is_user && !row.is_system)?.name ?? '')
-  const card = ui.cards.find(c => c.id === ui.cardId)
-  if (character && card && unversioned(character) !== unversioned(card.name) && !confirm(t`这段对话是和「${character}」的，要导入到「${card.name}」下吗？`)) return
-  toast(t`正在导入「${file.name}」……`, 60000)
-  const view = await openCreatedChat(() => api('/api/chats/import-sillytavern', { method: 'POST', body: { cardId: ui.cardId, filename: file.name, text } }))
-  if (!view) return
-  const { turns, chars, pendingInput } = view.imported
-  if (pendingInput) fillInput(pendingInput)
-  toast(t`已导入「${file.name}」：${turns} 轮、${fmt(chars)} 字${pendingInput ? t`；最后一句还没有回复，放回了输入框` : ''}。`, 7000)
-  if (chars > LONG_IMPORT && view.compactable) {
-    const ask =
-      t`这段对话有 ${turns} 轮、约 ${fmt(chars)} 字。接着写时，每一轮都会把它整个发给模型，又慢又费额度。\n\n` +
-      t`先压缩成剧情存档吗？会用 ${labelOf(ui.chat.model || ui.defaultModel)} 把全文读一遍（太长的分几段读），之后每轮只发存档和最近两轮。原文都留着，随时可以往上翻看。`
-    if (confirm(ask)) await runCompaction()
-  }
-})
-
-const importStoryFile = guard(async file => {
-  const json = await jsonOf(file)
-  if (json?.format !== STORY_FORMAT) throw new Error(t`这不是酒馆导出的剧情存档`)
-  const line = await importStory(json)
-  toast(line === null ? t`存档没有导入` : t`已导入${line}。下一轮在新的上下文里接着写。`, 6000)
+const { chatMenu, chatExportMenu, importSillyTavernFile, importStory, importPackages, exportStory, importStoryFile, exportRecap } = createStoryFiles({
+  android, popMenu, renameChat, deleteChat, openMenu: () => openMenu, savedToDownloads, fileName, el, drawingPass, replyDisplay,
+  displayAsked, rules, messageBody, groupFor, statusFor, messageParts, guard, api, saveFile, ui, loadRules, loadCardDetail,
+  loadPresetDetail, speakerName, pluginById, pluginCompaction, labelOf, runCompaction, downloadStory, openCreatedChat, toast,
+  navigation, selectCard, fillInput, fmt, stillOpen, jsonOf, STORY_FORMAT,
 })
 
 function tipId() {
@@ -10656,10 +8971,16 @@ async function generate(endpoint, body, echoUserText, outcome = null, options = 
   if (nodeId && nodeId !== chat.replyTip && !chat.path.some(node => node.id === nodeId)) return false
   // 插件请求钩子: a plugin that changes requests and replies is asked about on each device, before its first turn there.
   if (!(await askTransport()) || ui.chat?.id !== chat.id) return false
+  // 后台任务: a plugin's that may call a model once the reply is in, with nobody here to ask.
+  await askBackground({ api, plugins: pluginsList(), answered: id => scriptPermissions.decision(`plugin:${id}`, 'generate'), ask: askGenerate })
+  if (ui.chat?.id !== chat.id) return false
   // A script of the card's or the preset's that would change the request: asked about the same way, before the first turn.
   const pageScripts = await requestScripts.ask()
   if (ui.chat?.id !== chat.id) return false
   if (pageScripts) body = { ...body, pageScripts: true }
+  // A new turn may be compacted before (自动压缩): who writes the archive then.
+  const compactor = endpoint === 'turn' ? pluginCompaction.preferred() : ''
+  if (compactor) body = { ...body, compactor }
   const recorded = perf.begin('reply', chat.title)
   const notice = generationNotice()
   try {
@@ -10812,6 +9133,23 @@ async function writeTurn(chat, endpoint, body, echoUserText, outcome, { prefix =
         job.note = t`上下文快满了，先压缩成剧情存档……`
         const note = live()?.querySelector('.live-note')
         if (note) note.textContent = job.note
+      } else if (event.type === 'compact_request') {
+        // By a plugin here (turnCompactor); the server waits. Another chat on screen: its frames are of that one.
+        if (!viewing()) api(`/api/chats/${chatId}/page-request`, { method: 'POST', body: { id: event.id, answer: {} } }).catch(() => {})
+        else {
+          const [before, writing] = [job.note, t`插件「${pluginById(event.plugin)?.name ?? ''}」正在写剧情存档……`]
+          const show = text => {
+            job.note = text
+            const note = live()?.querySelector('.live-note')
+            if (note) note.textContent = text
+          }
+          show(writing)
+          pluginCompaction.answer(chatId, event).then(given => { if (!given && job.note === writing) show(before) })
+        }
+      } else if (event.type === 'compact_plugin_failed') {
+        // Waited for no longer (too late, most often): what it still asks of a model is for nothing.
+        pluginCompaction.cancel(chatId)
+        if (viewing()) toast(t`插件「${event.name}」这次没写成剧情存档，改由应用写：${event.message}`, 9000, { log: true })
       } else if (event.type === 'quiet') {
         job.quiet = event.seconds ? { seconds: event.seconds, at: Date.now(), begun: event.begun } : null
         showTail(live(), job)
@@ -10849,7 +9187,7 @@ async function writeTurn(chat, endpoint, body, echoUserText, outcome, { prefix =
         const note = live()?.querySelector('.live-note')
         if (note) note.textContent = job.note
       } else if (event.type === 'compacted') {
-        if (viewing()) toast(t`上下文到了阈值，已自动压缩：前 ${event.turns} 轮 → ${fmt(event.chars)} 字剧情存档，这一轮从存档接着写。`, 7000)
+        if (viewing()) toast(t`上下文到了阈值，已自动压缩：前 ${event.turns} 轮 → ${fmt(event.chars)} 字剧情存档，这一轮从存档接着写。` + (event.by ? t`由插件「${event.by}」写的。` : ''), 7000)
       } else if (event.type === 'compact_failed') {
         if (viewing()) toast(t`自动压缩没成功，这一轮照常发出：${event.message}`, 9000, { log: true })
       } else if (event.type === 'done') {
@@ -10869,6 +9207,8 @@ async function writeTurn(chat, endpoint, body, echoUserText, outcome, { prefix =
       globalWriteFailed = error.warnings?.some(w => w.code === 'GLOBAL_WRITE_FAILED' && w.turnId === finishedNode) ?? false
     } else dropped = !error.status
   }
+  // Over, stopped or cut off while a plugin wrote the archive for it: nobody waits for that any more.
+  pluginCompaction.cancel(chatId, false)
   clearInterval(ticking)
   frames()
   perf.mark('turn.streamed')
@@ -10923,7 +9263,7 @@ async function writeTurn(chat, endpoint, body, echoUserText, outcome, { prefix =
     const kept = finished.path.find(node => node.id === finishedNode)
     if (kept && globalWriteFailed) kept.globalWriteFailed = true
     const upstream = kept ? upstreamEnd(kept) : null
-    const brokeOff = cutShort?.message ? t`这一轮没写完，写好的部分留下了。${cutShort.message}` : upstream ? (viewing() && !vnUi.isOn(finished.cardId) ? t`上游没写完这条回复，原因写在它的末尾` : upstream.why) : ''
+    const brokeOff = kept?.thoughtOnly ? t`模型只写了思考，没写正文` : cutShort?.message ? t`这一轮没写完，写好的部分留下了。${cutShort.message}` : upstream ? (viewing() && !vnUi.isOn(finished.cardId) ? t`上游没写完这条回复，原因写在它的末尾` : upstream.why) : ''
     if (viewing()) {
       // A conflicting write can require one last GET. Do not submit from
       // the old tip in the meantime. displayChat unlocks the accepted view.
@@ -10947,7 +9287,8 @@ async function writeTurn(chat, endpoint, body, echoUserText, outcome, { prefix =
           toldPicturesLeft.add(chatId)
           toast(t`前面有 ${kept.picturesLeft} 张图没发给模型：它看不了图片，或者图片不在这台设备上`, 8000)
         }
-        if (brokeOff) toast(brokeOff, 12000, { log: true })
+        // The visual novel has no line to show for one with only its thinking: what can be done about it is in the chat.
+        if (brokeOff) toast(brokeOff, 12000, kept?.thoughtOnly ? { action: vnUi.isOn(finished.cardId) ? { text: t`看这一楼`, run: () => vnUi.exit(finished.cardId) } : null } : { log: true })
         // What the card's own scripts said this turn (their toastr), as a frame's toasts show.
         showScriptNotes(finished.path?.find(node => node.id === finishedNode)?.scriptNotes)
       })
@@ -11026,6 +9367,7 @@ const send = guard(async () => {
   const draftText = input.value
   const draftChat = ui.chat?.id
   readingDevice?.flush()
+  waitingSaid = null
   draftWriters.clear()
   renderDraftWriters()
   const keepWriters = () => {
@@ -11119,6 +9461,8 @@ const send = guard(async () => {
   }
 })
 
+const { renderQuickReplies, openQuickReplies } = createQuickRepliesBar({ guard, api, el, toast, ui, settingsMenu: () => settingsMenu, $, atBottom, openHideFloors, runPlayerSlash, draftWriters, setDraft, send })
+
 /** What a turn already came to, for the wait while it is written again. */
 function outcomeOf(node) {
   if (!rules.play || !node) return null
@@ -11153,243 +9497,18 @@ function continueLatest() {
 }
 
 const stop = guard(async () => {
-  if (ui.chat) await api(`/api/chats/${ui.chat.id}/stop`, { method: 'POST', body: {} })
+  if (!ui.chat) return
+  // A plugin writing the archive of a compaction by itself: nothing is under way on the server. In a turn that waits for
+  // it the turn is stopped, and the plugin as the turn ends: told first, the server would have the app write it.
+  if (ui.busy.get(ui.chat.id)?.kind === 'compact' && pluginCompaction.cancel(ui.chat.id)) return
+  await api(`/api/chats/${ui.chat.id}/stop`, { method: 'POST', body: {} })
 })
 
-// ─── The line between the card list and the chat list ───────────────────
-const LIST_HEIGHT_KEY = 'cicatavern.cardListHeight'
-const LIST_MIN = { cards: 56, chats: 96 }
+createListSplit({ $ })
 
-/** Dragged, or with the arrow keys; kept on this device. Double-clicked, back to what the page does on its own. */
-function bindListSplit() {
-  const split = $('list-split')
-  if (!split) return
-  const pane = split.closest('.pane')
-  const cards = $('card-list')
-  const chats = $('chat-list')
-  const put = height => pane.style.setProperty('--card-list-h', `${Math.round(height)}px`)
-  const keep = height => {
-    try {
-      if (height) localStorage.setItem(LIST_HEIGHT_KEY, String(Math.round(height)))
-      else localStorage.removeItem(LIST_HEIGHT_KEY)
-    } catch {
-      // Private windows may refuse: it lasts until the page is closed.
-    }
-  }
-  /** The two lists' heights now, and the most the first may have. */
-  const room = () => {
-    const zoom = pageZoom()
-    const now = cards.getBoundingClientRect().height / zoom
-    return { now, most: Math.max(LIST_MIN.cards, now + chats.getBoundingClientRect().height / zoom - LIST_MIN.chats) }
-  }
-  const fit = (height, most) => Math.min(most, Math.max(LIST_MIN.cards, height))
-  try {
-    const saved = Number(localStorage.getItem(LIST_HEIGHT_KEY))
-    if (saved > 0) put(saved)
-  } catch {
-    // As above.
-  }
-  split.addEventListener('pointerdown', event => {
-    if (event.button) return
-    event.preventDefault()
-    split.setPointerCapture(event.pointerId)
-    split.classList.add('dragging')
-    const { now, most } = room()
-    const zoom = pageZoom()
-    const startY = event.clientY
-    let height = 0
-    let frame = 0
-    const move = moved => {
-      height = fit(now + (moved.clientY - startY) / zoom, most)
-      frame = frame || requestAnimationFrame(() => {
-        frame = 0
-        put(height)
-      })
-    }
-    const end = () => {
-      cancelAnimationFrame(frame)
-      split.removeEventListener('pointermove', move)
-      split.removeEventListener('pointerup', end)
-      split.removeEventListener('pointercancel', end)
-      split.classList.remove('dragging')
-      if (!height) return
-      put(height)
-      keep(height)
-    }
-    split.addEventListener('pointermove', move)
-    split.addEventListener('pointerup', end)
-    split.addEventListener('pointercancel', end)
-  })
-  split.addEventListener('keydown', event => {
-    const step = { ArrowUp: -32, ArrowDown: 32 }[event.key]
-    if (!step) return
-    event.preventDefault()
-    const { now, most } = room()
-    const height = fit(now + step, most)
-    put(height)
-    keep(height)
-  })
-  split.addEventListener('dblclick', () => {
-    pane.style.removeProperty('--card-list-h')
-    keep(0)
-  })
-}
-bindListSplit()
-
-// ─── Right pane ─────────────────────────────────────────────────────────
-// 状态 in the right pane shows the variables as they are, or (状态栏) laid out as a status bar: the card's own bar
-// with its look, pictures and motion, else one laid out from the variables. Which, is kept on this device.
-const SIDE_STATE = 'sideState'
-const sideAsBar = () => {
-  try {
-    return localStorage.getItem(SIDE_STATE) === 'bar'
-  } catch {
-    return false
-  }
-}
-// 回复下面不再重复显示状态栏: with the bar in the right pane, the one under each reply is put away (style.css, by
-// data-bar-side on the page). Only where the pane is there to see it: open beside the story, or a drawer a tap away.
-const SIDE_ONLY = 'sideBarOnly'
-const sideOnly = () => {
-  try {
-    return localStorage.getItem(SIDE_ONLY) === '1'
-  } catch {
-    return false
-  }
-}
-
-/** The latest state as a bar for the right pane, or null when there is nothing to lay out. */
-function sideBar(chat) {
-  const node = [...chat.path].reverse().find(n => n.role === 'assistant')
-  if (!node) return null
-  const shown = { ...node, state: chat.state ?? node.state ?? {} }
-  const laid = statusSpecFor(chat, shown) ?? autoStatusSpec(shown.state)
-  if (!laid) return null
-  // No 动效 here: the bar under the reply has it, and two layers at once are twice the work for nothing more to see.
-  const { effect: _, ...spec } = laid
-  const card = ui.cardDetails.get(chat.cardId)
-  const art = card?.id ? cardArt.barArt(card, spec, chat, node, rules.cardId === chat.cardId ? rules.book : null) : null
-  return statusBar(el, spec, shown.state, { previous: previousState(chat, node), art: ownArt(chat, node, art), collapsible: false, seen: `side:${chat.id}:${node.id}` })
-}
-
-/**
- * 这一轮的状态: an earlier reply's variables as they were when it was written (each reply keeps its own), read only.
- * Laid out as the bar the side pane shows, with this round's changes; 变量 shows them as they are.
- */
-function showFloorState(chat, node) {
-  const state = node.state ?? {}
-  const laid = statusSpecFor(chat, node) ?? autoStatusSpec(state)
-  const { effect: _, ...spec } = laid ?? {}
-  const card = ui.cardDetails.get(chat.cardId)
-  const art = laid && card?.id ? cardArt.barArt(card, spec, chat, node, rules.cardId === chat.cardId ? rules.book : null) : null
-  const bar = laid ? statusBar(el, spec, state, { previous: previousState(chat, node), art: ownArt(chat, node, art), collapsible: false, seen: `floor:${chat.id}:${node.id}` }) : null
-  const raw = el('pre', { class: 'state floor-state-raw', text: JSON.stringify(state, null, 2) })
-  const round = chat.path.slice(0, chat.path.findIndex(n => n.id === node.id) + 1).filter(n => n.role === 'user').length
-  const box = el('dialog', { class: 'dialog floor-state' })
-  const close = () => box.close()
-  box.addEventListener('close', () => box.remove())
-  let asBar = Boolean(bar)
-  const view = el('div', { class: 'floor-state-view' })
-  const mode = el('button', { type: 'button', class: 'btn small', hidden: !bar })
-  const show = () => {
-    view.replaceChildren(asBar ? bar : raw)
-    mode.textContent = asBar ? t`变量` : t`状态栏`
-  }
-  mode.onclick = () => {
-    asBar = !asBar
-    show()
-  }
-  show()
-  box.append(
-    el('h2', { text: round ? t`第 ${round} 轮的状态` : t`开场时的状态` }),
-    el('p', { class: 'hint', text: t`这条回复写完时的变量，只看不改。要从这里接着玩，用这条回复下面的「回滚到这里」或「从这里分支」。` }),
-    view,
-    el('div', { class: 'row end' }, [mode, el('button', { type: 'button', class: 'btn small', text: t`关闭`, onclick: close })]),
-  )
-  document.body.append(box)
-  box.showModal()
-}
-
-function renderSide() {
-  const chat = ui.chat
-  const state = chat?.state ?? {}
-  const has = Boolean(chat) && Object.keys(state).length > 0
-  const raw = chat ? (has ? JSON.stringify(state, null, 2) : t`（这张卡没有状态变量）`) : '—'
-  if ($('state-view').textContent !== raw) $('state-view').textContent = raw
-  $('state-editor').hidden = true
-  const asBar = has && sideAsBar()
-  const bar = asBar ? sideBar(chat) : null
-  $('state-bar').replaceChildren(...(asBar ? [bar ?? el('p', { class: 'hint', text: t`这些变量排不成状态栏，点「变量」看原样。` })] : []))
-  $('state-bar').hidden = !asBar
-  $('state-view').hidden = asBar
-  // Only a bar the app draws goes (a card's own page under a reply stays): there is one in the pane to stand for it.
-  $('state-only').hidden = !bar
-  $('state-only-check').checked = sideOnly()
-  document.documentElement.toggleAttribute('data-bar-side', Boolean(bar) && sideOnly())
-  const mode = $('state-mode')
-  mode.hidden = !has
-  mode.textContent = asBar ? t`变量` : t`状态栏`
-  mode.title = asBar ? t`换回变量原样` : t`排成状态栏来看：卡自己的状态栏带着它的外观，别的卡按变量排一个`
-  const last = chat ? [...chat.path].reverse().find(n => n.role === 'assistant' && n.usage) : null
-  const dl = $('usage')
-  if (!last) {
-    dl.replaceChildren(el('dt', { text: '—' }))
-    return
-  }
-  const u = last.usage
-  const prompt = u.input + u.cacheRead + u.cacheWrite
-  const hit = prompt ? Math.round((u.cacheRead / prompt) * 100) : 0
-  const rows = [
-    [t`缓存命中`, el('span', { class: `hit ${hit >= 80 ? 'good' : 'mid'}`, text: `${hit}%` })],
-    [t`缓存读取`, fmt(u.cacheRead)],
-    [t`缓存写入`, fmt(u.cacheWrite)],
-    [t`未缓存输入`, fmt(u.input)],
-    [t`输出`, fmt(u.output)],
-    [t`首字`, last.timing?.firstTokenMs ? t`${(last.timing.firstTokenMs / 1000).toFixed(1)} 秒` : '—'],
-    [t`总耗时`, last.timing ? t`${(last.timing.totalMs / 1000).toFixed(1)} 秒` : '—'],
-    [t`方式`, last.timing?.api ? t`API（按对话记录重发）` : last.timing?.forked ? t`分支（fork）` : t`续接（resume）`],
-    [t`模型`, last.model ? labelOf(last.model) : '—'],
-  ]
-  // A relay that moves the same model to another upstream answers with another name, and that
-  // upstream has none of the cache: say so, or a cache miss looks like the tavern's fault.
-  if (last.served) {
-    const provider = ref => String(ref ?? '').split('/')[0]
-    const before = chat.path.slice(0, chat.path.indexOf(last)).reverse().find(n => n.role === 'assistant' && n.served && provider(n.model) === provider(last.model))
-    const switched = before && before.served !== last.served
-    rows.push([t`返回的模型`, el('span', { class: switched ? 'hit mid' : '', text: last.served })])
-    if (switched && hit < 80) {
-      rows.push([t`提示`, t`供应商这轮换了上游（${before.served} → ${last.served}），缓存在新上游上没有，这不是酒馆的历史变了。中转一直这样的话，可以在供应商设置里换一个分组 / 线路，或问问中转方。`])
-    }
-  }
-  dl.replaceChildren(...rows.flatMap(([k, v]) => [el('dt', { text: k }), el('dd', {}, typeof v === 'string' ? document.createTextNode(v) : v)]))
-}
-
-/** The subscription's quota line in the top bar (hidden without one). */
-function renderQuota(info) {
-  if (subscriptionPage) subscriptionPage.renderQuota($('quota'), info)
-  else $('quota').hidden = true
-}
-
-function editState() {
-  if (navigation.pending) return
-  $('state-input').value = JSON.stringify(ui.chat?.state ?? {}, null, 2)
-  $('state-view').hidden = true
-  $('state-bar').hidden = true
-  $('state-only').hidden = true
-  $('state-editor').hidden = false
-}
-
-const saveState = guard(async () => {
-  let state
-  try {
-    state = JSON.parse($('state-input').value || '{}')
-  } catch {
-    throw new Error(t`状态不是合法的 JSON`)
-  }
-  const view = await api(`/api/chats/${ui.chat.id}/state`, { method: 'PUT', body: { state } })
-  setChat(view)
-  if (view.lost?.length) toast(t`已保存。这张卡的变量规则里没有 ${view.lost.join(t`、`)}，下一条回复后会被去掉`, 9000)
-  else toast(t`已保存，下一轮会把完整状态发给模型`)
+const { renderSide, showFloorState, renderQuota, editState, SIDE_STATE, sideAsBar, SIDE_ONLY, saveState } = createSidePane({
+  statusSpecFor, ui, cardArt: () => cardArt, rules, el, previousState, ownArt, $, fmt, labelOf,
+  subscriptionPage: () => subscriptionPage, navigation, guard, api, setChat, toast,
 })
 
 // ─── Settings ───────────────────────────────────────────────────────────
@@ -11494,6 +9613,7 @@ async function loadPersonas() {
     onChatChanged: chat => setChat(chat),
     onListChanged: personasChanged,
     onDeleted: said => sayDeleted(said),
+    avatars,
   }) ?? null
   return personasUi
 }
@@ -11512,7 +9632,10 @@ function personasChanged(kind, list) {
   const key = kind === 'persona' ? 'personas' : 'styles'
   const before = ui[key]
   ui[key] = list
-  if (kind === 'persona') ui.persona = personas.defaultOf(list)
+  if (kind === 'persona') {
+    ui.persona = personas.defaultOf(list)
+    avatars.setList(list)
+  }
   if (!$('settings-dialog').open) return
   const form = $('settings-form')
   const unsaved = {}
@@ -11609,40 +9732,6 @@ function openBookEntries(id) {
 // The settings window as a menu (web/menu.js). Its pages are in index.html;
 // they are taken out of the form once, then placed by every layout.
 let settingsMenu = null
-let settingsPages = null
-// The rows as last laid out, for a path in 使用指南: [{ panel, title, section }].
-let settingsRows = []
-
-/** 设置 → 连接 → 网络代理, as 使用指南 writes it: the settings opened there, what the path names on that page marked. */
-async function goSetting(path) {
-  const dialog = $('settings-dialog')
-  // Open already (the guide was opened from there): what is typed in it stays. Under another window, it comes to the top.
-  if (!dialog.open) await openSettings()
-  else if ([...document.querySelectorAll('dialog[open]')].some(other => other !== dialog)) {
-    dialog.close()
-    dialog.showModal()
-  }
-  if (!dialog.open) return
-  const place = settingsPlace(path, settingsRows, name => t(name))
-  const { section } = place?.row ?? {}
-  if (!section || (typeof section.hidden === 'function' ? section.hidden() : section.hidden)) return toast(t`这台设备上现在没有这一项：${path}`)
-  const words = t(place.rest[0] ?? '')
-  if (section.action) {
-    section.action()
-    if (words) markWords(words)
-    return
-  }
-  settingsMenu.show(section.id, 'forward')
-  const found = words && pageItems(section.pane).find(item => !item.hint && item.title.startsWith(words))
-  if (found) markPlace(found.node)
-}
-
-/** 你的角色 / 文风 in the settings menu: the default, how many, and how many cards picked one. */
-function listSummary(kind, list) {
-  if (!list) return t`重启后台服务后才能用`
-  const picked = Object.keys(list.cards).length
-  return [t`默认：${pickLabel(kind, personas.defaultOf(list))}`, t`共 ${list.items.length} 个`, picked ? t`${picked} 张卡指定了` : t`可以给每张卡指定`].join(' · ')
-}
 
 /**
  * 上下文压缩 in the settings: the saved numbers, and the window of the open chat's model (else the
@@ -11666,6 +9755,37 @@ function fillCompaction(form) {
       // What compaction cannot shrink, for the chat open now.
       (ui.chat?.systemPromptTokens ? t`这个对话的固定前缀（角色卡、常驻世界书、预设）约 ${tokensText(ui.chat.systemPromptTokens)}，压缩压不掉它。` : '')
     : t`还没选模型`
+  fillCompactWriter()
+}
+
+/** 谁来写剧情存档: only with a plugin here that can. One picked and not running stays shown, said so: the app writes meanwhile. */
+function fillCompactWriter() {
+  const able = pluginsList().filter(plugin => plugin.uses?.includes('compact'))
+  const chosen = ui.globalScripts?.compactor ?? null
+  // Made here, not hidden: what is not there is not found by the search of the settings either.
+  if (!able.length) return $('compact-writer').replaceChildren()
+  const select = el('select', { name: 'compactWriter' }, [
+    el('option', { value: 'any', text: t`由插件写（几个里用最后装的）` }),
+    el('option', { value: 'app', text: t`应用自己` }),
+    ...able.map(plugin => el('option', { value: `plugin:${plugin.id}`, text: pluginRunnable(plugin) ? t`插件「${plugin.name}」` : t`插件「${plugin.name}」（没开着，先由应用写）` })),
+    ...(chosen && !able.some(plugin => plugin.id === chosen) ? [el('option', { value: `plugin:${chosen}`, text: t`之前选的插件不在了，由应用写` })] : []),
+  ])
+  select.value = compactWriterSaved()
+  $('compact-writer').replaceChildren(
+    el('label', {}, [t`谁来写剧情存档`, select]),
+    el('p', { class: 'hint', text: t`自动压缩和「压缩上下文」窗口里默认的那个都照这里。插件没写成时，自动压缩改由应用写，这一轮照常发出；手动压缩会告诉你，由你决定。` }),
+  )
+}
+/** 谁来写剧情存档 as kept, as the select has it. */
+const compactWriterSaved = () => {
+  const chosen = ui.globalScripts?.compactor ?? null
+  return chosen === null ? 'any' : chosen ? `plugin:${chosen}` : 'app'
+}
+async function saveCompactWriter(form) {
+  const value = form.compactWriter?.value
+  if (!value || value === compactWriterSaved()) return
+  const { id } = await api('/api/compactor', { method: 'PUT', body: { id: value === 'any' ? null : value === 'app' ? '' : value.slice('plugin:'.length) } })
+  ui.globalScripts = { ...ui.globalScripts, compactor: id }
 }
 
 /** 长期记忆（Beta） in the settings: the saved switches; the tidy's options only count with it on. */
@@ -11677,8 +9797,12 @@ function fillMemory(form) {
   form.memoryEvery.value = saved.tidy?.every ?? 10
   form.memoryModel.replaceChildren(...memoryModelOptions(saved.tidy?.model ?? 'helper'))
   form.memoryBudget.value = saved.budget ?? 1500
+  // A plugin that picks the memories goes by the same number, with 长期记忆 off too.
+  const picked = pluginsList().some(p => pluginRunnable(p) && p.uses?.includes('recall'))
+  $('memory-recall-hint').hidden = !picked
   const sync = () => {
-    form.memoryTidy.disabled = form.memoryBudget.disabled = !form.memoryOn.checked
+    form.memoryTidy.disabled = !form.memoryOn.checked
+    form.memoryBudget.disabled = !form.memoryOn.checked && !picked
     form.memoryEvery.disabled = !form.memoryOn.checked || !form.memoryTidy.checked
     form.memoryModel.disabled = form.memoryEvery.disabled && !hasTidyPlugin()
   }
@@ -11696,7 +9820,7 @@ function hasTidyPlugin() {
 
 function memoryModelOptions(selected) {
   const plugin = hasTidyPlugin()
-  const named = ui.models.filter(m => m.id.includes('/'))
+  const named = ui.models.filter(m => m.id.includes('/') && !m.storyOnly)
   const gone = selected !== 'helper' && selected !== 'chat' && !named.some(m => m.id === selected)
   return [
     el('option', { value: 'helper', text: plugin ? t`辅助模型（插件需要先指定辅助模型）` : t`辅助模型：只看最近这几轮，省钱`, selected: selected === 'helper' }),
@@ -11737,340 +9861,6 @@ function compactionOf(form, num) {
   return { auto: form.compactAuto.checked, percent: num('compactPercent') || 70, windows, trigger: form.compactTrigger.value, every: Math.min(200, Math.max(10, num('compactEvery') || 30)) }
 }
 
-/** Other words for what is behind a row of the settings, for the search. */
-const settingWords = () => ({
-  providers: t`API 密钥 接口 中转`,
-  persona: t`玩家 人设 名字`,
-  blockwords: t`敏感词 替换`,
-  errors: t`日志 诊断`,
-  network: t`proxy 翻墙`,
-  access: t`局域网 Tailscale 手机`,
-  memory: t`记忆簿`,
-  manual: t`帮助 教程 说明书`,
-})
-
-/** What sits in the windows the settings open, which are not drawn until then. */
-function windowItems(card) {
-  const basic = fieldsOf(BASIC_ID)
-  const preset = (fields, id, name) => fields.map(field => ({
-    title: field.label,
-    group: t`写作`,
-    place: t`预设 · ${name}`,
-    text: `${field.hint} ${field.values.map(([, label]) => label).join(' ')}`,
-    go: () => {
-      presetsUi.open(id)
-      markWords(field.label)
-    },
-  }))
-  const media = (title, section, text) => ({ title, group: t`配图与朗读`, place: '', text, go: () => mediaUi.openSettings(section) })
-  return [
-    ...preset(basic, '', t`基础预设`),
-    ...preset(fieldsOf(VN_ID), VN_ID, t`视觉小说预设`),
-    media(t`画图方式`, 'image', t`NovelAI ComfyUI SD WebUI Gemini 出图 生图 中转 接口地址`),
-    media(t`配图提示词`, 'prompt', t`辅助模型 提示词`),
-    media(t`我的画风`, 'style-library', t`画师串 画风 默认画风 所有卡`),
-    { title: t`图库`, group: t`配图与朗读`, place: '', text: t`所有图片 CG 立绘 背景 配图 批量导出 打包下载`, go: () => openGallery() },
-    media(t`朗读来源`, 'voice', t`TTS 音色 Fish MiniMax 配音`),
-    ...(card ? [media(t`这张卡的画风`, 'card-style', t`画风 LoRA`), media(t`角色名册`, 'roster', t`立绘 人设图`), media(t`这张卡的音色`, 'card-voice', t`对白音色 旁白音色`)] : []),
-    ...(card ? [{ title: t`游戏规则`, group: card.name, place: '', text: t`检定 骰子 战斗 难度 频率 属性 技能 敌人 图鉴`, go: () => openCardRules(card) }] : []),
-    { title: t`主题`, group: t`左下角`, place: '', text: t`配色 深色 浅色 字体 字号 界面大小 背景图`, go: () => $('toggle-theme').click() },
-    { title: t`用量`, group: t`左下角`, place: '', text: t`花费 token 费用`, go: () => openUsage() },
-  ]
-}
-
-/** All the search goes through: the menu's rows, what is on their pages, what is in the windows they open. */
-function settingsItems(sections, panels, card) {
-  const words = settingWords()
-  const items = []
-  for (const section of sections) {
-    if (typeof section.hidden === 'function' ? section.hidden() : section.hidden) continue
-    const group = panels.find(panel => panel.rows.includes(section.id))?.title ?? ''
-    const open = () => (section.action ? section.action() : settingsMenu.show(section.id, 'forward'))
-    items.push({ title: section.title, group, place: '', text: `${section.summary?.() ?? ''} ${words[section.id] ?? ''}`, go: open })
-    if (!section.pane) continue
-    for (const { title, text, node, hint } of pageItems(section.pane)) {
-      items.push({ title: hint ? section.title : title, group, place: hint ? '' : section.title, text, go: () => {
-        open()
-        markPlace(node)
-      } })
-    }
-  }
-  return [...items, ...windowItems(card)]
-}
-
-/** The menu: 模型, 写作, 世界书与状态, 连接, 更多, each row with what it is set to now. */
-function layOutSettings({ form, card, providers, presets }) {
-  settingsPages = settingsPages ?? (Object.fromEntries([...form.querySelectorAll('[data-section]')].map(page => [page.dataset.section, page])))
-  const value = name => form.elements[name]?.value ?? ''
-  const modelName = id => {
-    const model = ui.models.find(m => m.id === id)
-    return model ? `${model.subscription ? '' : `${model.group} · `}${model.label}` : ''
-  }
-  const STRIP = { rare: t`动态设定少清`, often: t`动态设定勤清`, off: t`动态设定不清` }
-  const RECURSION = { keyword: t`递归开`, all: t`递归开（含常驻）`, off: t`递归关` }
-  const noChat = () => (ui.chat ? '' : t`先打开一个对话`)
-  const sections = [
-    {
-      id: 'model', title: t`默认模型`, pane: settingsPages.model,
-      summary: () => [modelName(value('model')) || t`还没选`, value('thinking') === 'off' ? t`不思考` : t`自适应思考`, t`努力 ${value('effort')}`].join(' · '),
-      status: () => (value('model') ? null : ['warn', t`没选模型`]),
-    },
-    {
-      id: 'providers', title: t`模型供应商`, look: 'shared', action: () => providersUi.open(),
-      summary: () => (providers.length ? t`${providers.length} 个：${providers.slice(0, 3).map(p => p.name).join(t`、`)}${providers.length > 3 ? '…' : ''}` : t`还没添加：接入 DeepSeek、OpenRouter、Anthropic 等`),
-      status: () => (providers.length ? null : ['warn', t`先添加一个`]),
-    },
-    {
-      id: 'persona', title: t`你的角色`, action: () => openPersonas('persona'),
-      summary: () => listSummary('persona', ui.personas),
-    },
-    {
-      id: 'styles', title: t`文风`, action: () => openPersonas('style'),
-      summary: () => listSummary('style', ui.styles),
-    },
-    {
-      id: 'style', title: t`语言与字数`, pane: settingsPages.style,
-      summary: () => [value('language').trim() || t`简体中文`, Number(value('replyLength')) > 0 ? t`每轮约 ${value('replyLength')} 字` : t`字数不限`].join(' · '),
-    },
-    // Like 挂载的世界书: the row hides without a card, its page stays mounted (#card-picks is filled by id).
-    {
-      id: 'picks', title: t`这张卡用的角色和文风`, pane: settingsPages.picks, crumb: card ? t`写作 · ${card.name}` : undefined, hidden: () => !card,
-      summary: () => {
-        if (!card || !form.pickPersona || !ui.personas) return ''
-        const named = (kind, list, id) => (id ? pickLabel(kind, personas.itemOf(list, id) ?? personas.defaultOf(list)) : t`默认`)
-        return t`角色：${named('persona', ui.personas, value('pickPersona'))} · 文风：${named('style', ui.styles, value('pickStyle'))}`
-      },
-    },
-    {
-      id: 'presets', title: t`预设`, look: 'shared', action: () => presetsUi.open(),
-      summary: () => {
-        const preferred = presets.find(p => p.id === ui.settings?.presetId)
-        return presets.length ? t`${presets.length} 个 · 新对话默认：${preferred?.name ?? t`基础预设`}` : t`新对话默认：基础预设 · 也可以导入 SillyTavern 的预设`
-      },
-    },
-    {
-      id: 'regex', title: t`正则`, look: 'shared', action: () => regexUi.open(),
-      summary: () => [
-        ui.globalRegex.length ? t`全局 ${ui.globalRegex.length} 条` : t`导入或新建全局正则`,
-        ui.regexSets.length ? t`正则集 ${ui.regexSets.length} 个` : t`可以建正则集挂到指定的卡上`,
-        t`卡和预设自带的也在这里开关`,
-      ].join(' · '),
-    },
-    {
-      id: 'helper-scripts', title: t`酒馆助手脚本`, look: 'shared', tag: t`所有对话`, action: () => openGlobalScripts(),
-      summary: () => {
-        const list = ui.globalScripts?.helperList ?? []
-        return list.length ? t`全局脚本 ${list.length} 个，开着 ${list.filter(item => item.on).length} 个` : t`导入酒馆助手导出的全局脚本，所有对话都运行`
-      },
-    },
-    {
-      id: 'tool-prompts', title: t`内置功能的附加提示词`, look: 'shared', tag: t`所有对话`, action: () => openToolPrompts(),
-      summary: () => {
-        const names = { memory: t`压缩与记忆`, check: t`检查这张卡`, forge: t`创作向导`, helper: t`其他辅助` }
-        const set = Object.entries(ui.settings?.toolPrompts ?? {}).filter(([, text]) => text.trim()).map(([group]) => names[group])
-        return set.length ? t`写了：${set.join(t`、`)}` : t`压缩、长期记忆、检查这张卡、创作向导用的提示词里加你自己的要求（比如破限）`
-      },
-    },
-    {
-      id: 'quick-replies', title: t`快捷回复`, look: 'shared', tag: t`所有对话`, action: () => openQuickReplies(),
-      summary: () => {
-        const set = ui.settings?.quickReplies
-        if (!set?.items.length) return t`输入框上方的一排按钮：常用的话、隐藏旧楼层这类命令，一点就做`
-        return `${set.show ? t`显示中` : t`没显示`} · ${set.items.slice(0, 4).map(item => item.label).join(t`、`)}${set.items.length > 4 ? '…' : ''}`
-      },
-    },
-    {
-      id: 'blockwords', title: t`屏蔽词`, look: 'shared', tag: t`所有对话`, action: () => openBlockWords(),
-      summary: () => {
-        const on = ui.blockWords.filter(word => !word.disabled)
-        if (!ui.blockWords.length) return t`把某些词去掉、遮住或换成别的词：发给模型的和显示出来的都管`
-        const count = t`${ui.blockWords.length} 个，开着 ${on.length} 个`
-        return on.length ? `${count} · ${on.slice(0, 4).map(word => word.word).join(t`、`)}${on.length > 4 ? '…' : ''}` : count
-      },
-    },
-    {
-      id: 'scan', title: t`扫描与状态`, look: 'shared', tag: t`所有对话`, pane: settingsPages.scan,
-      summary: () => t`扫描最近 ${value('scanDepth')} 条 · 隔 ${value('reinjectAfter')} 轮再注入 · 每 ${value('stateRefreshEvery')} 轮重发状态 · ${STRIP[value('dynamicStrip')] ?? ''}` + ` · ${RECURSION[value('worldRecursion')] ?? ''}`,
-    },
-    {
-      id: 'compaction', title: t`上下文压缩`, look: 'shared', tag: t`所有对话`, pane: settingsPages.compaction,
-      summary: () => (form.compactAuto.checked ? t`上下文用到 ${value('compactPercent')}% 时自动压缩` : t`上下文用到 ${value('compactPercent')}% 时提醒`),
-    },
-    {
-      id: 'memory', title: t`长期记忆（Beta）`, look: 'shared', tag: t`所有对话`, pane: settingsPages.memory,
-      summary: () => (!form.memoryOn.checked ? t`关：压缩后丢掉的细节，提到时想不起来` : form.memoryTidy.checked ? t`开 · 压缩时记下，每 ${value('memoryEvery')} 轮再整理一次` : t`开 · 压缩时记下记忆簿`),
-    },
-    // The 世界书 window, as beside the card list's heading: every imported book, whatever card is picked.
-    {
-      id: 'manage-books', title: t`管理世界书`, look: 'shared', action: () => openBookManager(),
-      summary: () => (ui.books.length ? t`导入的 ${ui.books.length} 本：改名、导出、挂到哪些卡上，成批编辑条目` : t`还没导入：在这里导入 SillyTavern 的世界书，或新建一本`),
-    },
-    // Without a card the row hides but the page stays mounted: a page left out of
-    // the layout leaves the document, and openSettings fills #book-options by id.
-    {
-      id: 'books', title: t`挂载的世界书`, pane: settingsPages.books, crumb: card ? t`世界书与状态 · ${card.name}` : undefined, hidden: () => !card,
-      summary: () => {
-        if (!card) return ''
-        // Counted again after edits in the entries window.
-        const entries = (ui.cards.find(c => c.id === card.id) ?? card).bookEntries
-        const own = entries ? t`卡里自带 ${entries} 条` : t`卡里没带世界书`
-        // The global ones count on their own, mounted or not.
-        const globals = ui.books.filter(b => b.global).length
-        const names = [...form.querySelectorAll('input[name="book"]:checked')].map(input => ui.books.find(b => b.id === input.value && !b.global)?.name).filter(Boolean)
-        const mounted = !ui.books.length ? t`还没导入独立世界书` : names.length ? t`挂了 ${names.length} 本：${names.join(t`、`)}` : t`没挂独立世界书`
-        return [own, mounted, globals ? t`全局 ${globals} 本` : ''].filter(Boolean).join(' · ')
-      },
-    },
-    {
-      id: 'network', title: t`网络代理`, pane: settingsPages.network, hidden: () => document.documentElement.dataset.featureProxy === 'false',
-      summary: () => {
-        const mode = value('proxyMode')
-        if (mode === 'none') return t`不用代理（国内服务直连）`
-        if (mode === 'manual') return t`走 ${value('proxyUrl').trim() || t`（还没填地址）`}`
-        return ui.network?.mode === 'system' && ui.network.effective ? t`跟随系统代理：${ui.network.effective}` : t`跟随系统代理`
-      },
-      status: () => (ui.network?.locked ? ['', t`启动参数指定`] : value('proxyMode') === 'system' && ui.network?.mode === 'system' && !ui.network.effective ? ['warn', t`系统代理没开`] : null),
-    },
-    {
-      id: 'access', title: t`手机访问`, look: 'shared', pane: settingsPages.access, hidden: () => document.documentElement.dataset.featureLan === 'false',
-      summary: () => {
-        if (value('listen') !== 'lan') return t`仅这台电脑`
-        return ui.access?.running === 'lan' ? t`同一 WiFi 或 Tailscale · ${ui.access.links?.length ?? 0} 个链接` : t`同一 WiFi 或 Tailscale（重启服务后生效）`
-      },
-    },
-    {
-      id: 'media-image', title: t`配图`, action: () => mediaUi.openSettings(null, { panel: 'image' }),
-      summary: () => t`画图方式和提示词，每张卡的画风、LoRA 和角色名册`,
-    },
-    {
-      id: 'media-voice', title: t`朗读`, action: () => mediaUi.openSettings(null, { panel: 'voice' }),
-      summary: () => t`朗读来源和默认对白音色，每张卡的音色`,
-    },
-    {
-      id: 'dictation', title: t`语音输入`, action: () => mediaUi.openSettings('stt'),
-      summary: () => t`点输入框旁的麦克风说话，转成文字填进输入框：录音交给谁转写`,
-    },
-    {
-      id: 'update', title: t`更新`, look: 'shared', pane: settingsPages.update, hidden: () => !updateUi.enabled(),
-      summary: () => updateUi.summary(),
-      status: () => updateUi.status(),
-    },
-    {
-      id: 'reading', title: t`阅读`, look: 'shared', pane: settingsPages.reading,
-      summary: () => (form.replyToTop.checked ? t`回复写完后回到它的开头` : t`回复写完后停在末尾`),
-    },
-    {
-      id: 'background', title: t`后台运行`, look: 'shared', pane: settingsPages.background, hidden: () => !onPhone(),
-      summary: () => t`切到后台时回复被掐断，看这里`,
-    },
-    {
-      id: 'interface', title: t`界面语言`, look: 'shared', pane: settingsPages.interface,
-      summary: () => `${form.uiLanguage.selectedOptions[0]?.text ?? ''} · ${OTHER_LANGUAGE_NAME}`,
-    },
-    {
-      id: 'privacy', title: t`隐私与网络`, look: 'shared', pane: settingsPages.privacy,
-      summary: () => t`不用配置也会连：${[form.cdnLibraries.checked && t`酒馆助手脚本库`, ui.workshopSettings?.agreed && form.workshopCheckAtStart.checked && t`工坊的下架检查`].filter(Boolean).join(t`、`) || t`都关了`}`,
-    },
-    // 创意工坊 (the player's choice, 2026-12-06): a group of its own, between 连接 and 更多.
-    {
-      id: 'workshop-open', title: t`打开创意工坊`, look: 'shared', action: () => { $('settings-dialog').close(); workshopUi.open() },
-      summary: () => t`浏览、安装、发布别人分享的角色卡、插件和内容包`,
-    },
-    {
-      id: 'workshop', title: t`工坊的开关`, look: 'shared', pane: settingsPages.workshop,
-      summary: () => [form.workshopShow15.checked ? t`显示 15+` : t`不显示 15+`, form.workshopReport.checked ? t`匿名报装的次数` : null, form.workshopCheckAtStart.checked ? t`启动时查下架` : null].filter(Boolean).join(t`、`),
-    },
-    {
-      id: 'manual', title: t`使用指南`, look: 'shared', action: () => settingsMenu.close() && openManual(),
-      summary: () => t`每个功能怎么用、报错怎么办，不联网也能搜`,
-    },
-    {
-      // 插件 (web/plugins.js): what is installed, its switch, what it may do, its settings page.
-      id: 'plugins', title: t`插件`, look: 'shared', action: guard(async () => (await loadPlugins()).open()),
-      summary: () => {
-        const list = pluginsList()
-        return list.length ? t`装了 ${list.length} 个，开着 ${list.filter(plugin => plugin.on).length} 个` : t`别人写的小程序：在所有对话里运行，能加按钮、右栏面板和自己的设置页`
-      },
-    },
-    {
-      // 扩展 (web/extensions-window.js): code that runs in the app's own page; not in every edition (server/edition.mjs).
-      id: 'extensions', title: t`扩展`, look: 'shared', hidden: () => !ui.features?.extensions, action: guard(async () => (await loadExtensionsWindow()).open()),
-      summary: () => t`直接在应用页面里运行，能换界面、接管发送，只从本地文件安装`,
-    }, {
-      id: 'changes', title: t`改动和回收站`, look: 'shared', action: () => openChanges(),
-      summary: () => t`插件和脚本改过什么，能撤销；删掉的角色卡、预设、世界书和人设留 30 天，能还原`,
-    },
-    {
-      id: 'sync', title: t`多端同步`, look: 'shared', action: () => openSync(),
-      summary: () => (syncWaiting ? t`有 ${syncWaiting} 处两边不一样，等你决定` : t`同一个局域网里的电脑、Mac、手机自动保持一致，可以勾选同步什么`),
-    },
-    {
-      id: 'backup', title: t`备份与换设备`, look: 'shared', action: () => openBackup(),
-      summary: () => t`把角色卡、对话、配图和设置打包成一个文件，换设备时导入。可以只勾一部分`,
-    },
-    {
-      id: 'storage', title: t`使用空间`, look: 'shared', action: () => openStorage(),
-      summary: () => t`每张卡、每段对话各占多少地方，配图、立绘、存档分开算`,
-    },
-    {
-      id: 'errors', title: t`错误日志`, look: 'shared', action: () => openErrorLog(),
-      summary: () => t`出了问题时导出来发给开发者：版本、设置概要和最近的出错记录`,
-    },
-    {
-      id: 'perf', title: t`性能记录`, look: 'shared', action: () => openPerfLog(),
-      summary: () => (perf.on ? t`正在记录：切换角色卡、打开对话、回复各花了多久` : t`对话很长后变卡时，记下切换角色卡、打开对话、回复各花了多久，导出来发给开发者`),
-    },
-    {
-      id: 'shortcut', title: t`桌面快捷方式`, look: 'shared', action: () => makeShortcut(), hidden: () => !ui.launcher,
-      summary: () => t`在桌面放一个 CicaTavern 图标，指向这个文件夹里的 CicaTavern.exe`,
-    },
-    {
-      id: 'start-menu', title: t`开始菜单快捷方式`, look: 'shared', action: () => makeShortcut(true), hidden: () => !ui.launcher,
-      summary: () => t`放进 Windows 的开始菜单，在开始菜单里能看到，搜「CicaTavern」也能找到`,
-    },
-    {
-      id: 'show-prompt', title: t`查看当前对话的提示词`, look: 'shared',
-      action: () => (ui.chat ? showPrompt() : toast(t`先打开一个对话`)),
-      summary: () => noChat() || t`固定前缀和最近一轮发出去的内容`,
-    },
-    {
-      id: 'rebuild-prompt', title: t`重建当前对话的前缀`, look: 'shared',
-      action: () => (!ui.chat ? toast(t`先打开一个对话`) : ui.generating ? toast(t`正在生成，先停止`) : rebuildPrompt()),
-      summary: () => noChat() || t`按现在的卡、设置和预设重写固定前缀，下一轮多写一次缓存`,
-    },
-    {
-      id: 'stop-server', title: t`退出应用并停止后台服务`, look: 'shared', action: () => stopServer(), hidden: () => document.documentElement.dataset.edition === 'android',
-      summary: () => t`电脑和手机上的页面都会断开，下次从桌面图标打开`,
-    },
-  ].filter(Boolean)
-  const cardRow = card
-    ? whoLine(el, { cardId: card.hasAvatar ? card.id : '', name: card.name, note: t`这张卡挂的` })
-    : el('p', { class: 'menu-who none', text: t`选一张角色卡后，可以给它挂独立世界书。` })
-  const cardPicksRow = card
-    ? whoLine(el, { cardId: card.hasAvatar ? card.id : '', name: card.name, note: t`这张卡指定的` })
-    : el('p', { class: 'menu-who none', text: t`选一张角色卡后，可以给它指定你的角色和文风。` })
-  const panels = [
-    { id: 'model', title: t`模型`, icon: MENU_ICONS.model, rows: ['model', 'providers', 'compaction', 'memory'] },
-    { id: 'write', title: t`写作`, icon: MENU_ICONS.write, rows: ['persona', 'styles', 'style', 'presets', 'regex', 'helper-scripts', 'blockwords', 'quick-replies', 'tool-prompts', cardPicksRow, 'picks'] },
-    { id: 'media', title: t`配图与朗读`, icon: MENU_ICONS.picture, rows: ['media-image', 'media-voice', 'dictation'] },
-    { id: 'books', title: t`世界书与状态`, icon: MENU_ICONS.book, rows: ['scan', 'manage-books', cardRow, 'books'] },
-    { id: 'link', title: t`连接`, icon: MENU_ICONS.link, rows: ['network', 'access'] },
-    { id: 'workshop', title: t`创意工坊`, icon: MENU_ICONS.workshop, rows: ['workshop-open', 'workshop'] },
-    { id: 'more', title: t`更多`, icon: MENU_ICONS.tools, rows: ['manual', 'plugins', 'extensions', 'changes', 'sync', 'backup', 'storage', 'reading', 'background', 'interface', 'update', 'privacy', 'errors', 'perf', 'shortcut', 'start-menu', 'show-prompt', 'rebuild-prompt', 'stop-server'] },
-  ]
-  // The ? on a page of its own; the rows that open another window have it there.
-  const chapters = { model: 'model', network: 'model', style: 'writing', picks: 'writing', compaction: 'memory', memory: 'memory', scan: 'books', books: 'books', access: 'devices', background: 'devices', reading: 'looks', interface: 'looks', update: 'data', privacy: 'data' }
-  for (const section of sections) section.guide = chapters[section.id]
-  settingsRows = panels.flatMap(panel => panel.rows.flatMap(id => sections.filter(section => section.id === id).map(section => ({ panel: panel.title, title: section.title, section }))))
-  settingsMenu.mount({
-    panels,
-    search: { find: query => byGroup(findSettings(settingsItems(sections, panels, card), query)), snippet: snippetOf, parts: markedParts },
-    sections,
-    note: t`你的角色、文风和写作语言写进对话开局时的固定前缀，只对之后新开的对话生效（已有的对话在各自的窗口里点「用于当前对话」换）；模型、思考、字数和世界书扫描随时生效。`,
-    save: { text: t`保存`, onClick: () => saveSettings() },
-  })
-}
-
 const saveSettings = guard(async () => {
   const form = $('settings-form')
   const num = name => Number(form[name].value) || 0
@@ -12106,6 +9896,7 @@ const saveSettings = guard(async () => {
     ui.workshopSettings?.agreed
       ? api('/api/workshop/settings', { method: 'PUT', body: { checkAtStart: form.workshopCheckAtStart.checked, show15: form.workshopShow15.checked, report: form.workshopReport.checked } }).then(saved => { ui.workshopSettings = saved })
       : null,
+    saveCompactWriter(form),
   ])
   fillProxy(form, ui.settings.proxy, await api('/api/network').catch(() => null))
   allowLibraries(ui.settings.cdnLibraries !== false)
@@ -12126,6 +9917,7 @@ const saveSettings = guard(async () => {
       await refreshCards()
       mountsDrawn = ids
       applied = (await offerMountRebuild(saved.prefixChange)) || applied
+      sayLoreBehind()
     }
   }
   const access = await api('/api/access').catch(() => null)
@@ -12269,13 +10061,6 @@ async function offerMountRebuild(change) {
   return true
 }
 
-const rebuildPrompt = guard(async () => {
-  if (!ui.chat) return
-  if (!confirm(t`按现在的角色卡、设置和预设重新生成这个对话的固定前缀？历史不变；下一轮会重新写入一次缓存（大卡约占一轮的额度）。`)) return
-  setChat(await api(`/api/chats/${ui.chat.id}/preset`, { method: 'POST', body: {} }))
-  toast(t`已重建固定前缀，下一轮生效`)
-})
-
 // Tells the server a page is open. The desktop launcher's server exits about a
 // minute after the last of these closes.
 let presence = null
@@ -12326,6 +10111,8 @@ function holdPresence() {
     })()
     if (change?.type === 'changed') noteChange(change)
     if (change?.type === 'notice') noticeFrames(change.notice)
+    // CicaTavern.plugin.post of a background task, to its plugin's frames here.
+    if (change?.type === 'plugin' && change.chatId === ui.chat?.id) frameHandlers.pluginPost({ data: change.data }, { card: `plugin:${change.plugin}` })
     if (change?.type === 'sync') {
       noteSync(change)
     }
@@ -12341,90 +10128,6 @@ function holdPresence() {
     if (event.persisted) connect()
   })
   connect()
-}
-
-// CicaTavern.exe makes the shortcut itself (IShellLink); the server only asks it to.
-const makeShortcut = guard(async (startMenu = false) => {
-  const { file } = await api('/api/shortcut', { method: 'POST', body: { startMenu: startMenu === true } })
-  toast(t`已创建：${file}`, 6000)
-})
-
-const stopServer = guard(async () => {
-  if (ui.generating) throw new Error(t`正在生成，先停止`)
-  if (!confirm(t`退出应用并停止后台服务？这个窗口和手机上的页面都会断开，下次从桌面图标打开。`)) return
-  await api('/api/shutdown', { method: 'POST', body: {} })
-  presence?.close()
-  $('settings-dialog').close()
-  // The app goes: the Mac app when asked, an app window by itself. A browser tab may refuse, and a Mac app updated
-  // in place keeps its older shell, which can't close, so those two keep the words.
-  const native = window.cicatavernNative
-  if (native?.quit) window.webkit?.messageHandlers?.quit?.postMessage(true)
-  else if (!native) window.close()
-  toast(t`服务已停止，可以关掉这个窗口了`)
-})
-
-const showPrompt = guard(async () => {
-  const data = await api(`/api/chats/${ui.chat.id}/prompt`)
-  $('prompt-system').textContent = data.systemPrompt
-  $('prompt-chars').textContent = fmt(data.systemPrompt.length)
-  $('prompt-turn').textContent = data.lastTurnPrompt || t`（还没有发送过）`
-  // 插件请求钩子 (plans/53): not run here; what will change the request as it goes out is named.
-  const hooks = data.transportPlugins ?? []
-  const scripts = requestScripts.names()
-  $('prompt-transport').hidden = !hooks.length && !scripts.length
-  $('prompt-transport').textContent = hooks.length ? t`插件「${hooks.join(t`」「`)}」会在发送时改写这份请求，这里显示的是改写之前的样子。` : scripts.length ? t`${scripts.join(t`、`)}的脚本会在发送时改写这份请求，这里显示的是改写之前的样子。` : ''
-  showPromptParts(data.parts)
-  $('prompt-dialog').showModal()
-})
-
-// 上下文分项: the blocks of the players' messages by what they hold (prompt.mjs buildTurnPrompt); others by their tag.
-const PART_NAMES = {
-  system: () => t`固定前缀（角色卡、预设、常驻世界书）`,
-  lead: () => t`预设里排在聊天记录前面的消息`,
-  replies: () => t`AI 回复`,
-  other: () => t`消息里标签以外的文字`,
-  pictures: () => t`你发的图片`,
-}
-const BLOCK_NAMES = {
-  开场: () => t`开场白`,
-  前情提要: () => t`剧情存档和最近原文`,
-  世界书: () => t`关键词触发的世界书`,
-  '世界书·紧挨回复': () => t`紧挨回复的世界书`, // i18n-ignore (the tag as prompt.mjs NEAR_TAG writes it)
-  动态设定: () => t`动态条目`,
-  当前状态: () => t`状态快照`,
-  往事: () => t`长期记忆`,
-  角色备注: () => t`角色备注`,
-  玩家输入: () => t`你的输入`,
-  预设指令: () => t`预设里排在聊天记录后面的条目`,
-  本轮提醒: () => t`本轮提醒`,
-  卡脚本提示: () => t`卡脚本注入的提示`,
-}
-
-/** What the next turn carries, part by part (engine.promptBreakdown), biggest first, beside the last turn's real count. */
-function showPromptParts(info) {
-  const box = $('prompt-parts-box')
-  box.hidden = !info?.parts?.length
-  if (box.hidden) return
-  const most = Math.max(1, ...info.parts.map(part => part.tokens))
-  $('prompt-parts').replaceChildren(...info.parts.map(part => {
-    const name = part.tag ? (BLOCK_NAMES[part.tag] ? `${BLOCK_NAMES[part.tag]()} <${part.tag}>` : `<${part.tag}>`) : PART_NAMES[part.key]?.() ?? part.key
-    const times = part.key === 'system' ? '' : part.key === 'replies' ? t`${part.count} 条` : part.key === 'lead' ? t`${part.count} 条` : part.key === 'pictures' ? t`${part.count} 张图` : t`${part.count} 轮里有`
-    const share = Math.round((part.tokens / Math.max(1, info.tokens)) * 100)
-    return el('div', { class: 'prompt-part' }, [
-      el('div', { class: 'prompt-part-head' }, [
-        el('span', { class: 'prompt-part-name', text: name }),
-        el('span', { class: 'prompt-part-size', text: [t`约 ${tokensText(part.tokens)} token`, part.key === 'pictures' ? '' : t`${fmt(part.chars)} 字`, times, `${share}%`].filter(Boolean).join(' · ') }),
-      ]),
-      el('div', { class: 'prompt-part-bar' }, [el('span', { style: `width:${Math.max(1, Math.round((part.tokens / most) * 100))}%` })]),
-    ])
-  }))
-  const last = [...(ui.chat?.path ?? [])].reverse().find(node => node.role === 'assistant' && node.usage)
-  const used = last ? contextUsed(last.usage) : 0
-  $('prompt-parts-note').textContent = [
-    t`下一轮发送时带着的（还没算它自己的新消息），按对话记录估算：约 ${tokensText(info.tokens)} token，${info.turns} 轮。`,
-    used ? t`上一轮供应商实际算的是 ${tokensText(used)} token。` : '',
-    t`token 按字数估算，和供应商的算法会有出入；大的那几项就是上下文花在哪里。`,
-  ].filter(Boolean).join('')
 }
 
 // ─── Presets ────────────────────────────────────────────────────────────
@@ -12448,6 +10151,11 @@ const cardPermissions = initCardPermissions({
 const vnHooks = { picturesChanged: () => {} }
 const mediaUi = initMedia({
   // CicaTavern.voice.onSpeak (plans/56): the app's own reading started or ended; plugins with `system` hear it.
+  // 普通阅读: a chapter's speakers may be told apart first, asked before it costs anything.
+  beforeRead: node => novelReaderUi.beforeReading(node),
+  // 读完接着读: the next chapter, when the listener asked for it.
+  afterRead: node => novelReaderUi.readOn(node),
+  readStopped: node => novelReaderUi.readingStopped(node),
   onSpeak: ({ state, nodeId }) => ui.chat && noticeFrames({ chatId: ui.chat.id, nodeId: null, revision: null, eventId: `speak-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`, kind: state === 'start' ? 'speakStart' : 'speakEnd' }),
   deferredEditor,
   popMenu,
@@ -12472,7 +10180,9 @@ const mediaUi = initMedia({
   onCgs: (cardId, groups, artStyles) => vnHooks.cgsChanged?.(cardId, groups, artStyles),
 })
 
-const historyUi = initHistory({ el, getChat: () => ui.chat, settleScroll, unfold, reveal: ensureShown, latest: backToLatest })
+const historyUi = initHistory({ el, getChat: () => ui.chat, settleScroll, unfold, reveal: ensureShown, latest: backToLatest,
+  // A book is looked through by its chapters.
+  instead: () => Boolean(ui.chat?.book?.at) && (novelVnUi.openBook(), true) })
 const vnUi = initVn({
   api, el, toast, guard, renderStory, perf,
   // 聊天发图: what a message was sent with, in the 回看.
@@ -12617,6 +10327,7 @@ const vnUi = initVn({
   // 读档: the save's chat as the server left it (that reply on screen).
   showChat: view => navigate(view.cardId, view.id, intent => prepareSelection(intent, {}, view)),
   readBeat: (nodeId, text, done, speaker, bindMouth) => mediaUi.readBeat(nodeId, text, done, speaker, bindMouth),
+  readAhead: (beats, options) => mediaUi.readAhead(beats, options),
   fillQuick: (box, kind) => mediaUi.fillQuick(box, kind),
   stopReading: () => mediaUi.stopReading(),
   toggleReading: () => mediaUi.toggleReading(),
@@ -12650,15 +10361,33 @@ const vnUi = initVn({
   viewPicture: (src, caption, meta, options) => mediaUi.viewPicture(src, caption, meta, options),
   // 读小说 (web/novel-vn.js): the book's 目录, the chapter after this one, a chapter just opened (its CG).
   openBook: () => novelVnUi.openBook(),
+  modeChanged: () => ui.chat?.book && renderChat(),
+  beforeBook: chat => novelVnUi.beforeVn(chat),
+  editNode: id => {
+    const node = ui.chat?.path.find(one => one.id === id)
+    const box = node && document.querySelector(`.msg[data-id="${CSS.escape(id)}"]`)
+    if (box) openEditor(ui.chat, node, box)
+  },
   bookNext: (chat, node) => novelVnUi.bookNext(chat, node),
   bookOpened: (chat, node) => novelVnUi.bookOpened(chat, node),
   // 画图进度: a book's CG with the backgrounds and 立绘.
   bookPictures: cardId => novelVnUi.bookPictures(cardId),
 })
+
+const { cardArt, coverFor, PICTURE_WINDOWS } = createOpeningCover({ api, sexIn, ui, renderChat, renderSide, guard, stillOpen, setChat, simRunning, sim, itemShown, simQueueOf, vnUi, el, setSimQueue })
+
+const {
+  memoryUi, openMemory, renderMemoryPill, renderMemory, cancelTidy, showMessage, editMemory, tidyMemoryNow, openCondense,
+  noteCondense, condenseMemoryNow, pickAllMemory, deletePickedMemory, pickMemory, switchMemory, exportMemory,
+} = createMemoryBook({
+  ui, $, el, toast, guard, api, pluginsList, loadPlugins, hasTidyPlugin, memoryModelOptions, vnUi, ensureShown, unfold, settleScroll,
+  saveFile,
+})
+
 vnHooks.picturesChanged = vnUi.picturesChanged
 vnHooks.cgsChanged = vnUi.cgsChanged
 
-// 读小说 (web/novel-vn.js, server/novel-vn.mjs): a novel imported as a card and a chat, read a chapter at a time in the visual novel.
+// 读小说 (web/novel-vn.js, server/novel-vn.mjs): a novel imported as a card and a chat, read a chapter at a time.
 const novelVnUi = initNovelVn({
   api, el, toast, guard,
   getChat: () => ui.chat,
@@ -12670,21 +10399,46 @@ const novelVnUi = initNovelVn({
   chapterArt: (cardId, need, options) => vnUi.chapterArt(cardId, need, options),
   artAuto: cardId => vnUi.artAuto(cardId),
   openArtProgress: cardId => vnUi.openArtProgress(cardId),
-  // The book's chat in the visual novel: its card chosen, the chat open (read again when it is open already).
-  async showBook(cardId, chatId) {
-    if (ui.cardId !== cardId) {
-      await refreshCards()
-      await selectCard(cardId, { chatId })
-    } else await openChat(chatId)
-    if (ui.chat?.id !== chatId || navigation.pending) return
-    if (!vnUi.isOn(cardId)) vnUi.enter(cardId)
+  isVn: cardId => vnUi.isOn(cardId),
+  readAt: (chapter, spot) => novelReaderUi.openAt(chapter, spot),
+  showBook,
+  castChanged: bookCastChanged,
+})
+
+/** A book's chat: its card chosen, the chat open (read again when it is open already). `vn`: into the visual novel with it. */
+async function showBook(cardId, chatId, { vn = false } = {}) {
+  if (ui.cardId !== cardId) {
+    await refreshCards()
+    await selectCard(cardId, { chatId })
+  } else await openChat(chatId)
+  if (ui.chat?.id !== chatId || navigation.pending) return
+  if (vn && !vnUi.isOn(cardId)) vnUi.enter(cardId)
+}
+
+/** New people in a book's 角色名册: the visual novel's cast (names, 立绘) and the 配图 settings follow. */
+async function bookCastChanged(cardId) {
+  if (ui.cardId === cardId) await mediaUi.setCard(cardId)
+  const media = await api(`/api/cards/${cardId}/media`).catch(() => null)
+  if (media) document.dispatchEvent(new CustomEvent('cicatavern:card-media', { detail: { cardId, media } }))
+}
+
+// 普通阅读 (web/novel-reader.js): the same book with the visual novel off, a chapter on a page and a bar to turn them.
+const novelReaderUi = initNovelReader({
+  api, el, toast, guard,
+  getChat: () => ui.chat,
+  isVn: cardId => vnUi.isOn(cardId),
+  showBook,
+  openContents: () => novelVnUi.openBook(),
+  scrollTo: place => {
+    ui.readFrom = place
+    settleScroll(place.place)
   },
-  // New people in the 角色名册: the visual novel's cast (names, 立绘) and the 配图 settings follow.
-  async castChanged(cardId) {
-    if (ui.cardId === cardId) await mediaUi.setCard(cardId)
-    const media = await api(`/api/cards/${cardId}/media`).catch(() => null)
-    if (media) document.dispatchEvent(new CustomEvent('cicatavern:card-media', { detail: { cardId, media } }))
-  },
+  touched: () => Boolean(ui.readFrom?.moved),
+  readNode: node => mediaUi.askRead(node),
+  stopReading: () => mediaUi.stopReading(),
+  tookBook: book => novelVnUi.took(book),
+  castChanged: bookCastChanged,
+  zoom: pageZoom,
 })
 
 /**
@@ -12725,6 +10479,7 @@ function regexChanged({ global, sets, card, preset }) {
     const fixed = detail?.builtin ? detail.regexScriptList.slice(0, detail.ownRegex ?? 0) : []
     if (detail) Object.assign(detail, { regexScriptList: [...fixed, ...saved.scripts], regexScripts: fixed.length + saved.scripts.length })
   }
+  tellFramesRegexes()
   if (ui.chat) renderChat()
 }
 
@@ -12817,6 +10572,7 @@ const workshopUi = initWorkshop({
   publish: publishUi,
   openBin: () => openChanges({ bin: true }),
   sayDeleted: said => sayDeleted(said),
+  extensions: loadExtensionsWindow,
   // 选文件更新 put a new version over a card: its picture is read again, an open 修改角色卡 of the old one shut.
   onReplaced: (type, id) => {
     if (type !== 'card') return
@@ -12830,12 +10586,13 @@ const workshopUi = initWorkshop({
   async localLists({ all = false } = {}) {
     // Asked before the start's first read of the cards (发布 tapped at once, a slow device): read here, or no card is offered.
     if (!ui.cardsRead) await refreshCards().catch(() => {})
-    const [presets, books, regexSets, styles, themes] = await Promise.all([
+    const [presets, books, regexSets, styles, themes, extended] = await Promise.all([
       api('/api/presets').catch(() => []),
       api('/api/worldbooks').catch(() => []),
       api('/api/regex').then(r => r.sets ?? []).catch(() => []),
       api('/api/styles').then(r => r.items ?? []).catch(() => []),
       api('/api/themes').catch(() => []),
+      ui.features?.extensions ? api('/api/workshop/publish/extensions').catch(() => []) : [],
     ])
     const fromWorkshop = all ? new Set() : new Set([...ui.workshopCards.keys(), ...ui.workshopSame.keys()])
     return {
@@ -12845,6 +10602,7 @@ const workshopUi = initWorkshop({
       worldbook: books.map(b => ({ id: b.id, name: b.name })),
       regex: regexSets.map(s => ({ id: s.id, name: s.name })),
       theme: themes.map(one => ({ id: one.id, name: one.name })),
+      extension: extended,
       style: styles.filter(s => (s.text ?? '').trim()).map(s => ({ id: s.id, name: s.name || t`文风` })),
     }
   },
@@ -12863,6 +10621,8 @@ const workshopUi = initWorkshop({
     if ($('book-dialog').open && types.includes('worldbook')) openBookManager()
     if ($('regex-dialog').open && types.includes('regex')) regexUi.open()
     if ($('persona-dialog').open && types.includes('style')) openPersonas('style')
+    // Updated or taken out there: what runs here follows, and the extensions' window if it is open.
+    if (types.includes('extension')) await loadExtensionsWindow().then(async window => { await window.follow(); await window.read() }).catch(() => {})
     // A plugin switched or trusted in 已安装 (or installed): its scripts, buttons and panel follow, and its window if open.
     if (types.includes('plugin')) {
       await api('/api/global-scripts').then(globalScriptsChanged).catch(() => {})
@@ -12983,6 +10743,15 @@ const presetsUi = initPresets({
   },
 })
 
+const { goSetting, layOutSettings } = createSettingsLayout({
+  guard, api, el, toast, ui, selectCard, openChat, saveFile, downloadPath, android, globalScriptsChanged,
+  settingsMenu: () => settingsMenu, cardPermissions, GLOBAL_OWNER, showBlockWords, renderChat, renderChats, $, openSettings,
+  pickLabel, personas: () => personas, presetsUi, mediaUi, openGallery, openCardRules, openUsage, providersUi, openPersonas, regexUi,
+  openToolPrompts, openQuickReplies, openBookManager, updateUi, onPhone, OTHER_LANGUAGE_NAME, workshopUi, openManual, loadPlugins,
+  pluginsList, loadExtensionsWindow, openChanges, openSync, syncWaiting: () => syncWaiting, openErrorLog, saveSettings, setChat,
+  presence: () => presence, fmt, requestScripts, tokensText, contextUsed,
+})
+
 const booksUi = initBooks({
   api, el, toast, guard, saveFile,
   openTalk: talkUi.open,
@@ -12998,6 +10767,7 @@ const booksUi = initBooks({
 async function booksChanged({ mounts = [] } = {}) {
   const ticked = new Set(tickedBooks())
   ;[ui.books] = await Promise.all([api('/api/worldbooks'), refreshCards()])
+  sayLoreBehind()
   if (!$('settings-dialog').open) return
   const card = ui.cards.find(c => c.id === ui.cardId)
   // A book whose cards were ticked in its own page, or that a script put on this card or took off, is ticked here as the
@@ -13111,7 +10881,7 @@ const searchKindOf = chat => (chat ? ui.models.find(m => m.id === (chat.model ||
 function renderSearchButton() {
   renderHelpButton()
   chatPictures.render()
-  showPlanNote($('plan-note'), el, Boolean(ui.chat || canDirect()) && blindModel()?.model.plan === true)
+  showPlanNote($('plan-note'), el, ui.chat || canDirect() ? blindModel()?.model : null)
   const button = $('search-toggle')
   const chat = ui.chat
   button.hidden = !chat
@@ -13466,147 +11236,7 @@ function fitInput() {
   input.style.height = `${Math.min(input.scrollHeight, (window.innerHeight / pageZoom()) * 0.4)}px`
 }
 
-function closeDrawers() {
-  // On a desktop neither drawer is open. Avoid asking for computed styles
-  // just after inserting the whole conversation and the variables panel.
-  const app = $('app')
-  if (!app.classList.contains('show-left') && !app.classList.contains('show-right')) return
-  app.classList.remove('show-left', 'show-right')
-  showPanes()
-}
-
-/**
- * The side panes. Where a pane has a column of its own it folds away and stays folded on this device (index.html
- * reads that before the first paint); where it is a drawer it opens over the page. style.css decides which at
- * each width, so it is read from there: a drawer is position: fixed.
- */
-const PANES = ['left', 'right']
-const isDrawer = side => getComputedStyle($(side)).position === 'fixed'
-const paneFolded = side => document.documentElement.hasAttribute(`data-fold-${side}`)
-
-function showPanes() {
-  const app = document.querySelector('.app')
-  $('plugin-panels-open').setAttribute('aria-expanded', String(isDrawer('right') && app.classList.contains('show-right') && $('right').hasAttribute('data-panels-only')))
-  for (const side of PANES) $(`toggle-${side}`).setAttribute('aria-expanded', String(isDrawer(side) ? app.classList.contains(`show-${side}`) : !paneFolded(side)))
-}
-
-/** A drawer that is away takes another shape at once: it comes in from the edge of the new one. */
-function pose(side, change) {
-  const pane = $(side)
-  pane.style.transition = 'none'
-  change()
-  void pane.offsetWidth
-  pane.style.transition = ''
-}
-
-/**
- * The plugins' panels where the right column is a drawer: the same column with nothing but them in it (a sheet from the
- * bottom on a phone, style.css), so their frames stay where they are and are not loaded again.
- */
-function openPanelsDrawer() {
-  if (!isDrawer('right')) return false
-  const app = $('app')
-  const only = $('right').hasAttribute('data-panels-only')
-  if (!only || !app.classList.contains('show-right')) {
-    app.classList.remove('show-left', 'show-right')
-    pose('right', () => $('right').setAttribute('data-panels-only', ''))
-    app.classList.add('show-right')
-  }
-  showPanes()
-  return true
-}
-
-function togglePane(side) {
-  const app = document.querySelector('.app')
-  if (isDrawer(side)) {
-    if (!app.classList.contains(`show-${side}`) && side === 'right') pose('right', () => $('right').removeAttribute('data-panels-only'))
-    app.classList.toggle(`show-${side}`)
-  } else {
-    const folded = !paneFolded(side)
-    document.documentElement.toggleAttribute(`data-fold-${side}`, folded)
-    try {
-      localStorage.setItem(`fold-${side}`, folded ? '1' : '0')
-    } catch {
-      // Private windows: for this page only.
-    }
-  }
-  // The arrow that had the keyboard is going away with its pane.
-  if ($(side).contains(document.activeElement)) $(`toggle-${side}`).focus({ preventScroll: true })
-  showPanes()
-}
-
-/**
- * 拖动调宽度: a strip on the inner edge of each docked side pane. Dragged, the pane follows (between its limits, and
- * leaving the story at least STAGE_MIN wide); the width is kept on this device (index.html sets it before the first
- * paint). A double click, or Home, gives the usual width back; the arrow keys move it a step. Drawers have none.
- */
-const PANE_LIMITS = { left: [200, 480], right: [240, 640] }
-const STAGE_MIN = 420
-const paneSet = side => `--${side}-set`
-
-function setPaneWidth(side, width) {
-  const root = document.documentElement
-  if (width == null) root.style.removeProperty(paneSet(side))
-  else root.style.setProperty(paneSet(side), `${Math.round(width)}px`)
-  try {
-    if (width == null) localStorage.removeItem(`pane-width-${side}`)
-    else localStorage.setItem(`pane-width-${side}`, String(Math.round(width)))
-  } catch {
-    // Private windows: for this page only.
-  }
-}
-
-function initPaneResize() {
-  const app = $('app')
-  for (const side of PANES) {
-    const pane = $(side)
-    const strip = el('div', { class: `pane-resize ${side}`, role: 'separator', tabindex: '0', 'aria-orientation': 'vertical', 'aria-label': side === 'left' ? t`拖动调整左栏宽度` : t`拖动调整右栏宽度`, title: t`拖动调整宽度，双击恢复默认` })
-    // CSS pixels per screen pixel (the page may be zoomed), and how wide the pane may be with the story still readable.
-    const scale = () => strip.getBoundingClientRect().width / strip.offsetWidth || 1
-    const bounds = () => {
-      const [min, max] = PANE_LIMITS[side]
-      const other = PANES.find(item => item !== side)
-      const otherWidth = paneFolded(other) || isDrawer(other) ? 0 : $(other).offsetWidth
-      return [min, Math.max(min, Math.min(max, app.offsetWidth - otherWidth - STAGE_MIN))]
-    }
-    const clamp = width => {
-      const [min, max] = bounds()
-      return Math.min(max, Math.max(min, width))
-    }
-    strip.addEventListener('pointerdown', event => {
-      if (event.button !== 0) return
-      event.preventDefault()
-      strip.setPointerCapture(event.pointerId)
-      const startX = event.clientX
-      const startWidth = pane.offsetWidth
-      const ratio = scale()
-      strip.classList.add('dragging')
-      document.body.classList.add('pane-resizing')
-      const move = moved => {
-        const delta = (moved.clientX - startX) / ratio
-        setPaneWidth(side, clamp(startWidth + (side === 'left' ? delta : -delta)))
-      }
-      const end = () => {
-        strip.classList.remove('dragging')
-        document.body.classList.remove('pane-resizing')
-        strip.removeEventListener('pointermove', move)
-      }
-      strip.addEventListener('pointermove', move)
-      strip.addEventListener('pointerup', end, { once: true })
-      strip.addEventListener('pointercancel', end, { once: true })
-    })
-    strip.addEventListener('dblclick', () => setPaneWidth(side, null))
-    strip.addEventListener('keydown', event => {
-      const step = event.shiftKey ? 48 : 16
-      const grow = { ArrowRight: side === 'left' ? step : -step, ArrowLeft: side === 'left' ? -step : step }[event.key]
-      if (event.key === 'Home') setPaneWidth(side, null)
-      else if (grow) setPaneWidth(side, clamp(pane.offsetWidth + grow))
-      else return
-      event.preventDefault()
-    })
-    app.append(strip)
-  }
-}
+const { closeDrawers, openPanelsDrawer, isDrawer, PANES, togglePane, initPaneResize, showPanes } = createPanes({ $, el })
 
 // ─── Boot ───────────────────────────────────────────────────────────────
 /** The subscription's sign-in banner (hidden without one). */
@@ -13727,13 +11357,15 @@ function bind() {
       fetch('/api/diagnostics/page', { method: 'POST', headers: { 'content-type': 'application/json', 'x-agent-tavern': '1' }, body: JSON.stringify({ kind: t`卡的界面`, message: text }) }).catch(() => {})
     },
     toast: (_level, text) => toast(text),
-    // `at`: 'end' or 'cursor' for CicaTavern.ui.input.set; else the whole box. → what the box holds then.
+    // `at`: 'end' or 'cursor' for CicaTavern.ui.input.set; 'turn' for the player's message a card adds (waitingSaid); else
+    // the whole box. → what the box holds then.
     input: (text, context, at) => {
-      const { value, selectionStart: from, selectionEnd: to } = $('input')
+      const { selectionStart: from, selectionEnd: to } = $('input')
+      const value = boxForCards()
       const whole = at === 'end' ? value + text : at === 'cursor' ? value.slice(0, from) + text + value.slice(to) : null
-      putDraft(text, { context, value: whole, focus: false })
+      putDraft(text, { context, value: whole, focus: false, turn: at === 'turn' })
       if (at === 'cursor') $('input').setSelectionRange(from + text.length, from + text.length)
-      return $('input').value
+      return boxForCards()
     },
     slash: runFrameSlash,
     send: frameSend,
@@ -13801,7 +11433,8 @@ function bind() {
   $('input').addEventListener('input', () => {
     fitInput()
     markPicked()
-    broadcastInput($('input').value)
+    const unsaid = unsay()
+    broadcastInput($('input').value, unsaid)
   })
   // A phone's keyboard has no Shift+Enter: there its Enter key starts a new line and the send button
   // sends. Ctrl+Enter sends everywhere (a tablet with a keyboard).
@@ -14021,12 +11654,14 @@ async function boot() {
   ])
   const status = await statusRead
   if (status?.edition) document.documentElement.dataset.edition = status.edition
-  // A phone's app keeps the place in the story and what was typed: the page can go at any moment.
-  const keeper = android?.shelf || (status?.edition === 'ios' && window.webkit?.messageHandlers?.reading)
+  frameWorld.about({ version: status?.version ?? '', android: Boolean(android) || status?.edition === 'android' })
+  // A phone's app keeps the place in the story and what was typed: the page can go at any moment. A browser keeps what was typed.
+  const { browserShelf, deviceReading, phoneShelf } = await import('/device-reading.js')
+  const app = android?.shelf || (status?.edition === 'ios' && window.webkit?.messageHandlers?.reading)
+  const keeper = app || browserShelf(() => localStorage)
   if (keeper) {
-    const { deviceReading, phoneShelf } = await import('/device-reading.js')
     readingDevice = deviceReading(keeper.postMessage ? keeper : phoneShelf(keeper), {
-      chat: () => ui.chat, box: $('transcript'), input: $('input'), writers: draftWritersNow,
+      place: Boolean(app), chat: () => ui.chat, box: $('transcript'), input: $('input'), writers: draftWritersNow,
       setWriters: list => {
         draftWriters.clear()
         for (const author of list) draftWriters.add(author)
@@ -14101,7 +11736,7 @@ async function boot() {
   // device from the start, without waiting for the check above (which may go online).
   const [, , books] = await Promise.all([loadTrustMarks(), frameStorageRead, api('/api/worldbooks').catch(() => [])])
   ui.books = books
-  const [chats] = await Promise.all([api('/api/chats').catch(() => []), refreshCards()])
+  const [chats] = await Promise.all([api('/api/chats').catch(() => []), refreshCards(), avatars.load()])
   updateActivity(chats)
   if (cardSort === 'recent') renderCards()
   // Start where the story last went on (selectCard opens that card's latest chat); archived cards wait until
@@ -14119,18 +11754,27 @@ async function boot() {
       if (ui.chat?.id === place.chat) readingDevice.restorePlace(place)
     }
     if (!ui.chat && !navigation.pending) {
+      ui.placed = true
       renderChat()
       if (isDrawer('left') && !$('app').classList.contains('show-left')) togglePane('left')
     }
   } else if (first && !navigation.version) await selectCard(first, { held: takeHeldOpening() })
-  else renderChat()
+  else {
+    ui.placed = true
+    renderChat()
+  }
   sayTurnStopped()
   // After an update: what is new, once (someone with cards already has updated; a new player has not).
   ui.appVersion = status?.version ?? ''
   whatsNewUi.boot({ version: status?.version, returning: ui.cards.length > 0, recovered, device: readingDevice })
 }
 
-const booted = boot()
+const booted = boot().finally(() => {
+  // Stopped on the way, or the chat to open could not be: the empty page after all.
+  if (ui.placed) return
+  ui.placed = true
+  if (!ui.chat && !navigation.pending) renderChat()
+})
 const updateSettled = booted.then(() => updateUi.ready()).catch(() => {})
 // 扩展 last, once the app runs without them: nothing is asked for where none is installed.
 booted.then(async () => {

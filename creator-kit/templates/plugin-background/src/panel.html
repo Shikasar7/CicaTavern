@@ -1,0 +1,61 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  /* 小窗的背景是透明的，文字是应用当前主题的正文颜色：不写背景和文字颜色，深色、浅色主题下都看得清。 */
+  body { margin: 0; padding: 8px 10px; font: 13px/1.6 system-ui, sans-serif; }
+  ol { margin: 0; padding: 0; list-style: none; }
+  li + li { margin-top: 8px; padding-top: 8px; border-top: 1px solid color-mix(in srgb, currentColor 18%, transparent); }
+  .hint { margin: 0; color: color-mix(in srgb, currentColor 60%, transparent); }
+</style>
+</head>
+<body>
+<p id="empty" class="hint">每 5 轮记一笔，还没有记过。</p>
+<ol id="notes"></ol>
+<script>
+  // 这条分支上有哪些楼：别的分支上记的那几笔不显示，切回去就又有了。
+  async function floors() {
+    const ids = new Set()
+    for (let from = 0; from !== null;) {
+      const page = await CicaTavern.chat.messages({ from })
+      for (const one of page.messages) ids.add(one.nodeId)
+      from = page.next
+    }
+    return ids
+  }
+
+  async function draw() {
+    const here = await floors()
+    // 一次最多读回 100 条，next 不是 null 就接着读。
+    const entries = []
+    for (let after = ''; after !== null;) {
+      const page = await CicaTavern.plugin.storage.read({ prefix: 'note:', after })
+      entries.push(...page.entries)
+      after = page.next
+    }
+    const notes = entries.filter(([key]) => here.has(key.slice('note:'.length))).map(([, value]) => JSON.parse(value)).sort((a, b) => b.turn - a.turn)
+    document.getElementById('empty').hidden = notes.length > 0
+    document.getElementById('notes').replaceChildren(...notes.map(note => {
+      const row = document.createElement('li')
+      const turn = document.createElement('p')
+      turn.className = 'hint'
+      turn.textContent = `到第 ${note.turn} 轮`
+      row.append(turn, note.text)
+      return row
+    }))
+  }
+  const show = () => draw().catch(error => {
+    // 玩家在「权限…」里关掉了「读整段对话」：少一块内容，不反复试。
+    if (error.code !== 'not-allowed') console.error(error)
+  })
+
+  show()
+  CicaTavern.plugin.onMessage(message => {
+    if (message && message.type === 'noted') show()
+  })
+  // 手机切走的那段时间收不到消息：回来时自己读一遍。
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) show() })
+</script>
+</body>
+</html>

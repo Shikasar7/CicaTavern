@@ -1,3 +1,4 @@
+// @ts-check
 // The app window: Edge or Chrome with --app (no tabs, no address bar), as the
 // desktop launcher (bin/launch.mjs) and `start.mjs --open` open it. Only when
 // neither is installed does the page open in the default browser.
@@ -15,7 +16,7 @@ const CHROMIUM = [
 /** A browser that can show an app window, or null. */
 export function appBrowser(env = process.env) {
   if (process.platform !== 'win32') return null
-  const roots = [env['ProgramFiles(x86)'], env.ProgramFiles, env.LOCALAPPDATA].filter(Boolean)
+  const roots = /** @type {string[]} */ ([env['ProgramFiles(x86)'], env.ProgramFiles, env.LOCALAPPDATA].filter(Boolean))
   for (const rel of CHROMIUM) {
     for (const root of roots) {
       const file = path.join(root, rel)

@@ -1,3 +1,4 @@
+// @ts-check
 // 设置 → 更多 → 使用空间 (server/storage.mjs): how much room the data folder takes, by card (its own pictures and
 // music) and by chat (the chat and its 配图), biggest first, then what belongs to no card. Only shows: deleting goes
 // where each thing is (the chat list, 图库). One thing is done here: the chats of a deleted card, which no list shows,

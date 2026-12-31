@@ -1,3 +1,4 @@
+// @ts-check
 // 表情包 (plans/27): each cast member's own stickers for the group chat, a picture per mood (server/stickers.mjs). Opened
 // from a card's menu, from a face in the group chat, or from a sticker a reply sent that has no picture yet (straight at
 // that mood). Pictures are uploaded, drawn from the member's 立绘 with the 生图方案 picked (一键画, queued and drawn one

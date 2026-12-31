@@ -1,4 +1,6 @@
+// @ts-check
 // 界面主题: how the visual novel, the fights and the rolls look. What is pure about it is here, for the tests; the page's part is web/game-look.js.
+import { endsAtThigh, headShare, TO_THIGH } from './cutout.js'
 
 export const LOOKS = ['plain', 'ink', 'console', 'bold', 'glass']
 export const PALETTES = { plain: [], ink: ['ink', 'qing'], console: ['blue', 'teal', 'plum'], bold: ['gold', 'ice', 'night'], glass: [] }
@@ -84,7 +86,7 @@ function skinPatches({ data, width }, top, end, dark) {
     const patch = { top: y, left: x, right: x, cells: 0, rows: new Map() }
     const waiting = [start]
     while (waiting.length) {
-      const at = waiting.pop()
+      const at = /** @type {number} */ (waiting.pop())
       const [cx, cy] = [at % width, Math.floor(at / width)]
       patch.cells++
       patch.left = Math.min(patch.left, cx)
@@ -154,9 +156,22 @@ function pickFace(patches, box) {
  * → { x, y (its middle), side (how big it is) }: x as a share of the width, y and side of the height. null with nothing solid in it.
  */
 export function faceOf(image) {
-  const { data, width, height } = image
   const box = figureBox(image)
   if (!box) return null
+  const tall = box.bottom - box.top + 1
+  const whole = endsAtThigh(headShare(image, { x: box.left, y: box.top, width: box.right - box.left + 1, height: tall }), { whole: false })
+  if (!whole) return headWithin(image, box)
+  // What a head is looked for by are the shares of a figure from the thighs up: that part of a whole one, where bare
+  // hands and legs are not taken for a face.
+  const upper = { ...image, height: box.top + Math.round(tall * TO_THIGH) }
+  const head = headWithin(upper, figureBox(upper) ?? box)
+  const share = upper.height / image.height
+  return { x: head.x, y: head.y * share, side: head.side * share }
+}
+
+/** faceOf, of a figure from the thighs up; `box`: figureBox's. */
+function headWithin(image, box) {
+  const { data, width, height } = image
   const tall = box.bottom - box.top + 1
   const end = Math.min(height, box.top + Math.ceil(tall * FACE_REACH))
   const face = pickFace(skinPatches(image, box.top, end, false), box) ?? pickFace(skinPatches(image, box.top, end, true), box)

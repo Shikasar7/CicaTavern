@@ -1,3 +1,4 @@
+// @ts-check
 // What SillyTavern needs that older cards were made without. Only on the way out: the card kept here stays as it is, and
 // a card made elsewhere keeps its lists as its author left them.
 import YAML from 'yaml'
@@ -48,7 +49,8 @@ const growingOpening = text => String(text ?? '').replace(INIT_BLOCK, (_, state)
 
 /**
  * Whether 创作角色卡 made it: its MVU helper, or the name it signs with when the card has no picture to read that from.
- * @param helpers - the scripts in the card's file, when they were read.
+ * @param {import('../../types/card.d.ts').Card} card
+ * @param {unknown} [helpers] - the scripts in the card's file, when they were read.
  */
 export function madeHere(card, helpers = null) {
   return (Array.isArray(helpers) && helpers.some(script => script?.id === MVU_HELPER_ID)) || String(card.creator ?? '').endsWith('CicaTavern')
@@ -70,7 +72,8 @@ export function withLookPictures(card) {
 
 /**
  * A card as SillyTavern should get it.
- * @param raw - the JSON the card came from (rawOfPicture), or null.
+ * @param {import('../../types/card.d.ts').Card} card
+ * @param {import('../../types/card.d.ts').FileJson | null} [raw] - the JSON the card came from (rawOfPicture), or null.
  */
 export function forSillyTavern(card, raw = null) {
   return withLookPictures(stCard(card, raw))

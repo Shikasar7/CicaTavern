@@ -1,3 +1,4 @@
+// @ts-check
 // Zip files for the Windows package: written by scripts/stage-release.mjs,
 // read back by the in-app updater (server/update/install.mjs).
 // Written here rather than by a tool: Windows' tar.exe stores names in the
@@ -10,6 +11,8 @@ import { mkdir, readFile, stat, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 // zlib.crc32 is Node 20.15+; read at call time so the phone's Node 18 can still load this module.
 import zlib from 'node:zlib'
+
+/** @typedef {typeof zlib & { crc32: (data: Uint8Array) => number }} NewerZlib */
 
 const LOCAL = 0x04034b50
 const CENTRAL = 0x02014b50
@@ -33,7 +36,7 @@ export async function zipFolder(dir) {
     const deflated = zlib.deflateRawSync(data, { level: 9 })
     const stored = deflated.length >= data.length
     const body = stored ? data : deflated
-    const crc = zlib.crc32(data)
+    const crc = /** @type {NewerZlib} */ (zlib).crc32(data)
     const { time, date } = dosTime((await stat(file)).mtime)
     const fields = (header, extra) => {
       header.writeUInt16LE(0x0800, extra + 2) // UTF-8 names
@@ -78,7 +81,7 @@ export function zipEntries(files) {
 }
 
 /** A file's CRC-32, with or without zlib.crc32. */
-export const crcOf = data => (typeof zlib.crc32 === 'function' ? zlib.crc32(data) : crc32(data))
+export const crcOf = data => (typeof /** @type {Partial<NewerZlib>} */ (zlib).crc32 === 'function' ? /** @type {NewerZlib} */ (zlib).crc32(data) : crc32(data))
 
 /**
  * The same zip in pieces to write one after another (the files' own bytes among them, not copied): { parts, size }.
@@ -212,7 +215,7 @@ function entryData(buffer, entry) {
       throw broken(`${entry.name} 解不开`)
     }
   } else throw broken(`${entry.name} 用了不支持的压缩方式 ${entry.method}`)
-  if (data.length !== entry.size || zlib.crc32(data) >>> 0 !== entry.crc >>> 0) throw broken(`${entry.name} 校验不对`)
+  if (data.length !== entry.size || /** @type {NewerZlib} */ (zlib).crc32(data) >>> 0 !== entry.crc >>> 0) throw broken(`${entry.name} 校验不对`)
   return data
 }
 
@@ -220,7 +223,9 @@ function entryData(buffer, entry) {
  * Unpack a zip whose files all sit in one top folder into `dest` (that
  * folder's contents, not the folder itself). Returns the top folder's name
  * and the number of files.
- * @param top - when given, the top folder must have this name.
+ * @param {Buffer} buffer
+ * @param {string} dest
+ * @param {{ top?: string }} [options] - `top`: when given, the top folder must have this name.
  */
 export async function extractZip(buffer, dest, { top } = {}) {
   const entries = listZip(buffer)

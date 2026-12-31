@@ -1,3 +1,4 @@
+// @ts-check
 // 更新了什么: after an update, a few pages on what is new — a picture, a title,
 // a few lines each — from web/whatsnew/notes.json, written with each release
 // (pictures beside it, named after their version). Shown once per version;
@@ -60,7 +61,7 @@ export function initWhatsNew({ el }) {
     if (!recovered?.seen && local) reader?.seen(local)
     if (recovered?.abnormal) return
     if (seen && compareVersions(seen, current) >= 0) return
-    const due = notesToShow(await load(), { current, seen, returning })
+    const due = notesToShow(await load(), /** @type {Parameters<typeof notesToShow>[1] & { current: string }} */ ({ current, seen, returning }))
     if (!due.length) return markRead()
     badge.classList.add('unread')
     open(due)
@@ -94,7 +95,7 @@ export function initWhatsNew({ el }) {
   function show(list) {
     pages = list
       .flatMap(entry => (entry.items ?? []).filter(item => !item.not?.includes(document.documentElement.dataset.edition)).map(item => ({ version: entry.version, date: entry.date ?? '', image: item.image ?? '', icon: item.icon ?? '', recap: item.recap ?? '', ...(item[lang] ?? item.zh ?? {}) })))
-      .sort((a, b) => Boolean(a.recap) - Boolean(b.recap))
+      .sort((a, b) => Number(Boolean(a.recap)) - Number(Boolean(b.recap)))
     at = 0
     // The pictures load while the first page is read.
     for (const page of pages) if (page.image) new Image().src = `/whatsnew/${page.image}`

@@ -1,3 +1,4 @@
+// @ts-check
 // 自己加的表情和动作, and each outfit's own faces (plans/85). A 立绘 has eight expressions of the app's (stage.js
 // EXPRESSIONS); a player adds more of their own to a cast member: a 表情 (only the face changes) or a 动作 (the pose
 // too). They are kept beside the 立绘, in cards/<id>/closet.json (server/closet.mjs), never in sprites.json: an app

@@ -2,10 +2,10 @@
 title: 同一张卡在 CicaTavern 和 SillyTavern 里的差别
 summary: 一张卡导到另一边时哪些照常、哪些要装扩展、哪些只有 CicaTavern 有，怎么写一张两边都能玩的卡
 since: 3.0.0
-checked: 4.0.0
+checked: 4.0.1
 help: [macros, chat-show-reasoning, card-export, card-export-charx, card-export-pack, card-edit-export, forge-export-st, card-import, card-import-zip, risu-cards, card-ejs-template, mvu-variables, mvu-status-bar, card-cover, card-ui-frames, regex-st-compat, book-st-compat, book-variable-macros, forge-player-name, writing-persona-import-export, game-heroes, faq-group-chat, chat-export-sillytavern, preset-post-mode, preset-thinking, sim-gameplay, preset-import]
-sources: [server/macros.mjs, server/cards.mjs, server/forge/st-export.mjs, server/forge/cover-frame.mjs, server/card-pack.mjs, web/shared/risu.js, server/prompt.mjs, server/presets.mjs, server/helper-scripts.mjs, web/shared/regex.js, web/compat.js, server/card-scripts.mjs, server/turn-commit.mjs, server/engine.mjs]
-fingerprint: 2b5cd6931ad9
+sources: [server/st-library.mjs, server/library-writes.mjs, server/macros.mjs, server/cards.mjs, server/forge/st-export.mjs, server/forge/cover-frame.mjs, server/card-pack.mjs, web/shared/risu.js, server/prompt.mjs, server/presets.mjs, server/helper-scripts.mjs, web/shared/regex.js, web/compat.js, server/card-scripts.mjs, server/turn-commit.mjs, server/engine.mjs]
+fingerprint: c2c8af7cc006
 ---
 
 # 同一张卡在 CicaTavern 和 SillyTavern 里的差别
@@ -53,13 +53,77 @@ fingerprint: 2b5cd6931ad9
 | 玩家名 | 可以给卡另起（`user_name`） | 用玩家的人设名 | 卡里写 `{{user}}` 或 `<user>`，创作者备注写建议的名字 |
 | 剧本、只读变量（`plots`、`read_only`） | 有 | 不认 | 不影响卡的正文 |
 | 酒馆助手新建、修改预设、人设、角色卡、世界书的函数 | 4.0.0 起能用，每次改动玩家都能撤销；`loadPreset` 只换当前对话的预设，`getPersona` 返回 Promise，见 [./scripts.md](./scripts.md) | 能用 | 照酒馆助手写，读的时候都加 `await`；3.x 里没有，接住错误 |
-| 酒馆助手的对话世界书（`getOrCreateChatWorldbook`、`setChatLorebook`） | 4.0.0 起能用，新建的只属于这个对话，后台脚本里也有；`setChatLorebook` 只能绑这个对话已经在用的书；更早的版本里调用会报错 | 能用 | 照酒馆助手写，旧版里接住错误 |
-| 楼层的 `extra.reasoning`（模型的原生思考） | 玩家开着「显示模型的思考过程」才存；存了的话页面脚本、卡片界面、后台脚本都读得到，刚写完的那一楼也有；正文为空的回复不存楼 | 照常 | 先判断 `extra?.reasoning` 有没有，没有时有后备；见 [./scripts.md](./scripts.md) |
-| 推理格式（`powerUserSettings.reasoning`、`getPresetManager('reasoning')`） | 只在页面脚本和卡片界面里有；固定是自动认 `<think>` 这一类标签（折叠显示，但留在正文里，会随历史发回，除非预设正则删掉，所以 `add_to_prompts` 是 `true`）；自己起名的一对字面标签（`<名字>`、`</名字>`，名字用字母、数字、`_`、`-`）`savePreset` 存进对话正在用的预设（最多 3 个，应用自带的预设不存），之后写的回复按它折叠（3.2.0 起；以前存不进）；别的写法拒绝；别的 `getPresetManager(...)` 返回 `null` | 照常，能设任意标签 | 先看 `auto_parse`，开着就不设；`savePreset` 包 `try/catch` |
+| SillyTavern 自己的预设管理器（`getPresetManager()`）、`loadWorldInfo`、`saveWorldInfo`、`getWorldInfoNames`、`writeExtensionField` | 4.0.1 起能用，在页面脚本和卡片界面里；每次改动玩家都能撤销。以前 `getPresetManager()` 返回 `null`，另外几个没有 | 照常 | 读预设前面加 `await`；见下面「用 SillyTavern 自己的接口改预设、世界书、卡」 |
+| 酒馆助手的对话世界书（`getOrCreateChatWorldbook`、`setChatLorebook`） | 4.0.0 起能用，新建的只属于这个对话，后台脚本里也有；`setChatLorebook` 只能绑这个对话已经在用的书；更早的版本里调用会报错。玩家把对话导出成 SillyTavern 对话记录时，4.0.1 起旁边多存一个这本书的文件 | 能用 | 照酒馆助手写，旧版里接住错误 |
+| 楼层的 `extra.reasoning`（模型的原生思考） | 4.0.1 起收到就存（以前要玩家开着「显示模型的思考过程」），页面脚本、卡片界面、后台脚本都读得到，刚写完的那一楼也有；只有思考、正文为空的也存一楼，页面脚本能用 `setChatMessages` 把正文放进去，变量按它算 | 照常 | 先判断 `extra?.reasoning` 有没有，没有时有后备；见 [./scripts.md](./scripts.md) |
+| 推理格式（`powerUserSettings.reasoning`、`getPresetManager('reasoning')`） | 只在页面脚本和卡片界面里有；固定是自动认 `<think>` 这一类标签（折叠显示，但留在正文里，会随历史发回，除非预设正则删掉，所以 `add_to_prompts` 是 `true`）；自己起名的一对字面标签（`<名字>`、`</名字>`，名字用字母、数字、`_`、`-`）`savePreset` 存进对话正在用的预设（最多 3 个，应用自带的预设不存），之后写的回复按它折叠（3.2.0 起；以前存不进）；别的写法拒绝 | 照常，能设任意标签 | 先看 `auto_parse`，开着就不设；`savePreset` 包 `try/catch` |
 | 预设的「同酒馆」条目（聊天记录之后的） | 用供应商的模型时按各自的角色单独成消息，挨着的同角色合成一条；「系统」条目只在 Anthropic 官方接口的较新 Claude 模型上、而且站在允许的位置（紧跟用户消息，后面是 AI 助手消息或结尾）时单独发，其他情况放进用户消息的 `<预设指令>` 里 | 按各自的角色发 | 别靠「系统」条目的位置做关键功能；见 [./prompt-assembly.md](./prompt-assembly.md) |
 | 预设的 `show_thoughts`、`reasoning_effort` | `show_thoughts` 只在导入后提示玩家打开「显示模型的思考过程」，不自动改；`reasoning_effort` 记成预设的努力程度（`auto` 和认不出的值不记），脚本 `getPreset('in_use').settings.reasoning_effort` 读到的就是它（没设是 `auto`），`request_thoughts` 是预设的 `show_thoughts`；4.0.0 起脚本用 `replacePreset` 这类函数也能改这两项 | 照常 | 见 [../tutorial/07-预设、正则集、世界书、文风.md](../tutorial/07-预设、正则集、世界书、文风.md) |
 | 预设依赖外部扩展 | 3.2.1 起，识别出已启用的请求改写、工具绑定或回复整理步骤时，预设列表会标「部分兼容」。导入不会执行这些外部步骤 | 取决于安装和启用的扩展 | 在预设顶部看缺哪些步骤。没有提示也要核对实际发出的内容和收到的回复 |
 | 多张卡一起群聊 | 没有，多角色写在一张卡里，用角色名册 | 有群聊 | 一张卡写多个角色两边都能用；`group_only_greetings` CicaTavern 不用 |
+
+## 用 SillyTavern 自己的接口改预设、世界书、卡
+
+4.0.1 起，`SillyTavern.getContext()`（和 `SillyTavern` 是同一个对象）上有这几样，数据的样子就是 SillyTavern 的文件，参数和返回值照 SillyTavern 1.18 的源码（`preset-manager.js`、`world-info.js`、`extensions.js`）。只在页面脚本和卡片界面里有，后台脚本里没有。卡和预设的脚本不用声明什么；插件要声明 `presets`、`books`、`characters`，工坊的检查会从代码里认出来。每次改动记在「改动和回收站」，玩家能撤销。
+
+```js
+const st = SillyTavern.getContext()
+const manager = st.getPresetManager('openai')
+if (manager) { // 4.0.1 以前的 CicaTavern 是 null：改用酒馆助手的 updatePresetWith
+  const name = manager.getSelectedPresetName()
+  const preset = structuredClone(await manager.getCompletionPresetByName(name)) // 两边都能写 await
+  preset.prompts.find(prompt => prompt.name === '文风').content = '多写景，少议论。'
+  await manager.savePreset(name, preset)
+}
+
+const world = await st.loadWorldInfo('江湖')
+world.entries[0].content = '渡口在城南。'
+await st.saveWorldInfo('江湖', world, true)
+
+await st.writeExtensionField(st.characterId, 'my_tool', { on: true })
+```
+
+### 预设：`getPresetManager()`
+
+`getPresetManager()`、`getPresetManager('openai')` 是同一个，管这里的全部预设。`'reasoning'` 见 [./scripts.md](./scripts.md)。别的（`'kobold'`、`'textgenerationwebui'`、`'instruct'`、`'context'`…）返回 `null`：这里没有那些预设。
+
+| 函数 | SillyTavern | CicaTavern |
+| --- | --- | --- |
+| `getAllPresets()`、`getSelectedPresetName()` | 马上返回名字 | 一样。对话用着应用自带的预设时，名字是「基础预设」或「视觉小说预设」 |
+| `findPreset(name)`、`getSelectedPreset()` | 返回下拉框里的值（一个数），没有是 `undefined` | 返回名字。只拿来交给 `selectPreset` 就两边都对 |
+| `selectPreset(value)` | 整个酒馆换预设，不返回什么 | 只换当前对话的，过一会儿才换好。收 `findPreset` 的值、名字、`preset_names` 里的数；没有这个预设时报错 |
+| `getCompletionPresetByName(name)` | 马上返回内容，没有是 `undefined` | 脚本窗里，对话正在用的那个马上返回；别的预设，和卡片界面里的全部，要 `await`。没等就去读里面的东西会报错，说明要加 `await`，不会给空的 |
+| `getPresetList()` | `{ presets, preset_names, settings }` | 一样，`presets` 里每一项同上。`settings` 是正在用的预设的内容，只读：在 SillyTavern 里改它再 `savePreset(name)` 的写法，换成读、改、`savePreset(name, 内容)` |
+| `savePreset(name, settings, { skipUpdate })` | 写成文件，然后切到它；`skipUpdate: true` 不切 | 一样。没有这个名字就新建，有就改那一个。不给 `settings` 就存正在用的那个的内容。应用自带的两个不能改，报错 |
+| `renamePreset(newName)` | 改正在用的那个 | 一样。改不了时报错 |
+| `deletePreset(name)` | 不给名字删正在用的，返回成没成功 | 一样。删掉的在回收站 |
+| `readPresetExtensionField({ name, path })`、`writePresetExtensionField({ name, path, value })` | 读写预设 `extensions` 里的一项 | 一样。读别的预设要 `await` |
+| `updatePreset()`、`savePresetAs()`、`getDefaultPreset()`、`updateList()`、`select` | 有 | 没有，调用时报错，说明改用什么 |
+
+存预设时：
+
+- `prompts` 里每一项要有 `identifier`；顺序和开关看 `prompt_order` 里 `character_id` 是 `100001` 的那组。`prompts` 里有、顺序里没有的条目留着，是关的。两处都去掉的条目就没有了（酒馆助手的 `replacePreset` 会留着）。
+- 应用用得到的字段：`prompts`、`prompt_order`、`temperature`、`top_p`、`openai_max_context`、`openai_max_tokens`、`wi_format`、`scenario_format`、`personality_format`、`new_example_chat_prompt`、`show_thoughts`、`reasoning_effort`、`extensions`。别的（`assistant_prefill`、`impersonation_prompt`、各家模型名…）不存，再读就没有。
+- 没写的字段留着原来的。预设没设温度、长度时，读到的内容里就没有这几项。
+- 玩家在 CicaTavern 里给这个预设设的快捷开关、注入方式、思考标签不在这个格式里，存的时候不动它们。
+- 条目的用途（哪些是压缩要求、记忆要求）是多出来的一项 `uses`，SillyTavern 没有：没写就留着原来的，写了就换成你写的。
+
+### 世界书
+
+- `getWorldInfoNames()`：全部世界书的名字。
+- `loadWorldInfo(name)`：`{ entries: { 编号: 条目 } }`，条目用 SillyTavern 的字段（`key`、`keysecondary`、`comment`、`content`、`constant`、`disable`、`order`、`position`…）。名字不存在时是空的 `{ entries: {} }`，和 SillyTavern 一样；没给名字是 `undefined`。每次给的是新的一份：在 SillyTavern 里改了不存也会留在缓存里，这里不会。
+- `saveWorldInfo(name, data, immediately)`：整本换成 `data.entries`，没有这本就新建。SillyTavern 不写第三个参数时约一秒后才存，这里总是存好了才返回。缺名字或缺内容时什么都不做，也不报错，两边一样。
+- 名字对得上几本时，先是脚本在这段对话里新建的，再是卡自带的，再是世界书库里的。改卡自带的，改的是卡，每段对话都变。脚本在这段对话里新建的那种只改这段对话，不进「改动和回收站」，和 `replaceWorldbook` 一样。
+- 和酒馆助手的 `replaceWorldbook` 不同：那个只改这段对话读到的内容，这里改的是书本身。`replaceWorldbook` 改过的条目，这段对话里仍以那次改的为准；`loadWorldInfo` 读不到那些改动。两种别混着用。
+- `updateWorldInfoList()`、`reloadWorldInfoEditor()` 能调用，什么都不做：名单和窗口自己会更新。
+
+### 卡的扩展字段
+
+`writeExtensionField(characterId, key, value)` 写卡的 `data.extensions[key]`，整个换掉。`characterId` 写 `SillyTavern.characterId`：4.0.1 起它和 SillyTavern 一样，拿来当 `characters` 的下标：`characters[characterId]` 就是正在用的卡。卡自己的界面和脚本里是 `'0'`；预设、全局脚本和插件里每张卡各有一个不变的数。4.0.0 和更早的版本里它是卡的编号，直接写编号仍然认；以前按那个编号存过东西的卡，在那段对话里读到的还是编号。认卡别只靠它，SillyTavern 里它会随卡的增减变。值写 `getContext().constants.unset` 是去掉这一项。写完马上能从 `characters[characterId].data.extensions` 读到。`regex_scripts` 是卡的正则，`world` 是挂的世界书的名字，这两样写了就生效。SillyTavern 找不到卡时只在控制台说一声，这里报错。
+
+### 不支持的
+
+`writeExtensionFieldBulk`、`createCharacterData`，和改 `powerUserSettings.personas` 再保存：用到时报错，说明改用什么。新建卡用 `createCharacter`，人设用 `createPersona`、`updatePersonaWith`。`saveSettings()`、`saveSettingsDebounced()` 仍然什么都不做。直接请求 `/api/presets/save`、`/api/worldinfo/edit` 这类后台地址不行。
 
 ## 导出：PNG、JSON、charx、卡包
 
@@ -80,7 +144,7 @@ fingerprint: 2b5cd6931ad9
 
 **以原文件为底**：导出时先读出导入时的那份数据（在卡图里；没有图片的卡存在卡旁边），再把 CicaTavern 记着的字段盖上去。原文件里的酒馆助手脚本、别的扩展、`group_only_greetings` 这类 CicaTavern 不用的字段都原样留着。从 JSON 导入的卡，之后配上头像，也会把原来那份写进图里。例外是在 3.1.0 和更早的版本里从 JSON 导入、一直没有图片的卡：那时没留原文件，导出时酒馆助手脚本还在，别的扩展字段和 `group_only_greetings` 没有，把原来的 JSON 再导入一次、选「更新这张卡」就补上了。
 
-对话也能搬：对话列表里 ⇩ →「SillyTavern 对话记录（.jsonl）」，每条回复带当时的 MVU 变量（`#chat-export-sillytavern`）。
+对话也能搬：对话列表里 ⇩ →「SillyTavern 对话记录（.jsonl）」，每条回复带当时的 MVU 变量和思考（`#chat-export-sillytavern`）。脚本给这段对话单独建的世界书，4.0.1 起另存成旁边的 .json：在 SillyTavern 里先导入世界书、不改文件名，再导入聊天，就绑在这段对话上；有几本时只绑上一本。反过来导入 SillyTavern 的对话记录，4.0.1 起楼层的 `extra.reasoning` 也带进来。
 
 ## 导入：SillyTavern 卡和 RisuAI 卡
 
@@ -175,6 +239,25 @@ if (!(window.CicaTavern && window.CicaTavern.frameUi)) {
 - 工具包样板 [../templates/card-frame-ui](../templates/card-frame-ui) 的小壳是一个 `<div>`，只在 CicaTavern 里显示，要两边用照上面改。
 - 这段补载用的是酒馆助手 4.x 的 `getCharWorldbookNames`、`getWorldbook`，发布前在 SillyTavern 里试一次。
 
+### 界面里再开页面
+
+SillyTavern 里，界面和它自己开的 `<iframe>` 同源：里面的 `parent.开始()`、外面的 `frame.contentWindow.setState(…)`、`contentDocument`、共用的对象都能用。CicaTavern 4.0.1 起也这样，照原样写就行；更早的版本里各层互相隔开，里面只读得到聊天（`SillyTavern.chat`、名字、`saveChat`）和外面挂在 `frame.__host` 上的函数，叫一次返回一个 Promise；外面碰不到里面。
+
+- 应用看界面的代码决定：自己往 `<iframe>` 里放页面（`srcdoc`、`text/html` 的 Blob 地址、`contentDocument.write`），代码里又有 `parent`、`frameElement`、`contentWindow`、`contentDocument` 的，里外互通；别的界面和以前一样。
+- 代码从网址加载（`<script src>`、`import`、`fetch` 整页）时应用看不到，按旧办法载入，里外不通。要互通就把开页面的那段写在卡里。
+- 用到 `AudioWorklet`、WebGPU（`navigator.gpu`）、`VideoEncoder` 这类编解码接口的界面不会互通：互通的界面里没有这几样。
+- 里面的页面别写 `sandbox` 属性。写了又没有 `allow-same-origin` 的，和在 SillyTavern 里一样是隔开的。
+- Firefox 和安卓手机上 Chrome 以外的浏览器里还没有互通（安卓应用和安卓上的 Chrome 有）。要在那里也能用，里外用 `postMessage` 说话，每个平台、每一版都行。
+- 里外互通的界面和应用在同一个进程里：界面里的死循环、很长的同步计算会让整个应用停住。重活切成小段。
+- 应用有没有让它互通、为什么没有，写在「错误日志」的开头。
+
+### 楼层变量和开局消息
+
+4.0.1 起这两种 SillyTavern 里的写法照样能用：
+
+- `SillyTavern.chat[i].variables[swipe_id]` 有这一楼的变量（`stat_data` 等）。一楼的变量只给当前这一版，除第 0 楼外 `swipe_id` 总是 0。
+- 开局页把消息放好（往 `#send_textarea` 写，或 `createChatMessages` 加一条玩家消息）、再点发送或 `triggerSlash('/trigger')`：中间清空了输入框，消息也不会丢。
+
 ## MVU 和状态栏
 
 - CicaTavern 内置 MVU：`[InitVar]` 初始变量、`<UpdateVariable>` 里的 JSONPatch、旧版 `_.set()`、变量规则都照常，**不运行 MVU 脚本本身**。SillyTavern 里这些全靠酒馆助手加 MVU 框架脚本。
@@ -215,6 +298,8 @@ if (!(window.CicaTavern && window.CicaTavern.frameUi)) {
 - **在 3.1.0 和更早的版本里，没头像的 JSON 卡改完再导出**：导出的文件没有酒馆助手脚本和别的扩展字段，事后配头像也补不回来。更新应用后把原来的 JSON 再导入一次、选「更新这张卡」，再导出就全了。
 - **以为卡包（zip、.cicapack）能直接拖进 SillyTavern**：那边要解压后导入里面的 `card.png`，立绘场景另用 .charx 带。
 - **Risu 卡导到 SillyTavern 后 `{{#if}}` 不算了**：CicaTavern 会算，换个应用就不一定。两边都要用的条件改成 EJS 或世界书关键词。
+- **拿 `getPresetManager()` 是不是 `null` 判断「这里是 CicaTavern」**：4.0.1 起不是 `null` 了，走的就是 SillyTavern 那条路，上面写的都能用。要认应用本身，看有没有 `window.CicaTavern`。
+- **读别的预设没写 `await`**：在 SillyTavern 里没事，这里报「要等一下才读得到」。加上 `await`，两边都对。
 - **把 MVU 框架脚本删了**：CicaTavern 里照常，SillyTavern 里变量不更新。留着它。
 
 ## 在 SillyTavern 里

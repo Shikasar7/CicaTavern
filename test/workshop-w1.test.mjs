@@ -14,7 +14,7 @@ import { writeCardPng } from '../server/cards.mjs'
 import { newKeyPair, OFFICIAL } from '../server/workshop/format.mjs'
 import { PLUGIN_FORMAT } from '../server/plugins.mjs'
 import { buildSource } from '../scripts/workshop-source.mjs'
-import { cleanRegexChanges, contentOf, regexChanges, thRegex, withRegexChanges } from '../web/shared/regex.js'
+import { cleanRegexChanges, contentOf, regexChanges, scriptFromTh, thRegex, withRegexChanges } from '../web/shared/regex.js'
 
 const th = (id, find, replace, extra = {}) => ({ id, script_name: id, find_regex: find, replace_string: replace, trim_strings: [], source: { ai_output: true }, destination: { display: true, prompt: false }, enabled: true, ...extra })
 const own = { id: 'bar', scriptName: 'bar', findRegex: '/x/', replaceString: '<div>bar</div>', trimStrings: [], placement: [2], disabled: false, markdownOnly: true, promptOnly: false, substituteRegex: 0, minDepth: null, maxDepth: null }
@@ -265,4 +265,11 @@ test('phone: plugin status page, trust, cold start at a different port, transien
     listening.closeAllConnections?.()
     listening.close()
   }
+})
+
+test('run_on_edit written through Tavern Helper is kept; a regex written back unchanged gains nothing', () => {
+  const [plain] = [scriptFromTh({ id: 'a', script_name: '一', find_regex: '/x/g', replace_string: 'y' })]
+  assert.equal(scriptFromTh({ ...thRegex(plain), run_on_edit: true }, plain).runOnEdit, true)
+  assert.equal(scriptFromTh({ ...thRegex(plain), run_on_edit: false }, { ...plain, runOnEdit: true }).runOnEdit, false)
+  assert.deepEqual(scriptFromTh(thRegex(plain), plain), plain)
 })

@@ -1,3 +1,4 @@
+// @ts-check
 // What the app asks of a model for its own tasks (a story archive, the 记忆簿's entries), put together in one place
 // (plans/57 第一节): the system's words of the task (what to write) → the preset's asks (its entries given to the task:
 // presets.mjs `uses`) → later, the plugins' asks → the player's 附加提示词 (context.mjs toolNote) → the output format,
@@ -6,6 +7,10 @@
 import { replaceMacros } from './prompt.mjs'
 import { replaceVariableMacros } from '../web/shared/vars.js'
 
+/** @import { StateTree } from '../types/chat.d.ts' */
+/** @import { KeptPreset, Preset, PresetPrompt } from '../types/card.d.ts' */
+/** @typedef {NonNullable<ReturnType<typeof presetAsk>>} PresetAsk */
+
 /** The most of a preset's asks for one task, in characters; past it, cut. */
 export const PRESET_ASKS_MAX = 8000
 
@@ -13,11 +18,14 @@ export const PRESET_ASKS_MAX = 8000
  * A preset's asks for a task (`kind`: 'compact' or 'memory'): its entries given to it, on, with something in them, in
  * their order, with their macros put in (`state`, `vars`: the variables at that moment; `names`) → { text, ids,
  * presetId, presetName, replace, truncated }, or null for none (a built-in preset has none).
+ * @param {Preset | KeptPreset | null | undefined} preset
+ * @param {'compact' | 'memory'} kind
+ * @param {{ names?: { user: string, char: string }, state?: StateTree, vars?: { local: any, global: any } }} [options]
  */
 export function presetAsk(preset, kind, { names = { user: '', char: '' }, state = {}, vars = { local: {}, global: {} } } = {}) {
   if (!preset || preset.builtin || !Array.isArray(preset.prompts)) return null
   const ids = Array.isArray(preset.uses?.[kind]) ? preset.uses[kind] : []
-  const entries = ids.map(id => preset.prompts.find(p => p.id === id)).filter(p => p && p.enabled !== false && !p.marker && String(p.content ?? '').trim())
+  const entries = /** @type {PresetPrompt[]} */ (ids.map(id => preset.prompts.find(p => p.id === id)).filter(p => p && p.enabled !== false && !p.marker && String(p.content ?? '').trim()))
   const rendered = entries.map(p => ({ id: p.id, text: replaceMacros(replaceVariableMacros(String(p.content), state, vars), names).trim() })).filter(one => one.text)
   if (!rendered.length) return null
   let text = rendered.map(one => one.text).join('\n\n')
@@ -33,6 +41,7 @@ export const presetBlock = ask => `<预设的附加要求>\n${ask.text}\n</预�
  * The task's words put together: `what` (the system's, or the preset's in its place) → the preset's asks → `plugins`'
  * (each a block, plans/60) → `note` (the player's) → `format` (never replaced). Parts joined by `joiner`, empty ones
  * left out: with nothing but `what` and `format`, the same text as before there were asks.
+ * @param {{ what?: string, ask?: Pick<PresetAsk, 'text' | 'presetName' | 'replace'> | null, plugins?: string[], note?: string, format?: string, joiner?: string }} options
  */
 export function assembleTask({ what = '', ask = null, plugins = [], note = '', format = '', joiner = '\n' }) {
   const parts = [ask?.replace ? ask.text : what]

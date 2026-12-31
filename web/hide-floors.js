@@ -1,3 +1,4 @@
+// @ts-check
 // 隐藏楼层: one window for hiding many rounds at once (the 快捷回复 「隐藏旧楼层」, `/hideold` typed alone, a message's
 // ⋯ → 隐藏这之前的). Three ways: 只留最近 N 层 (the number this chat used last, else the last used anywhere), a span of
 // floors, or every hidden round back. A strip of the chat's floors shows what goes, dragged to change it; the number
@@ -192,7 +193,7 @@ export function openHideFloors({ el, chat, lastKeep, mode = 'keep', keep, span, 
     })
     // In words: what goes (or comes back), what stays, what is left alone and why.
     const count = rounds.replies.length
-    const spanText = ({ floors: [a, b] }) => t`#${a}–#${b}（第 ${Math.max(roundOf(a), 1)}–${roundOf(b)} 轮）`
+    const spanText = (/** @type {{ floors: number[] }} */ { floors: [a, b] }) => t`#${a}–#${b}（第 ${Math.max(roundOf(a), 1)}–${roundOf(b)} 轮）`
     const where = rounds.floors ? spanText(rounds) : ''
     const sentences = []
     if (state.mode === 'show') sentences.push(count ? t`取消隐藏 ${count} 轮：${where}，之后照常发给模型。` : t`没有隐藏着的回合。`)

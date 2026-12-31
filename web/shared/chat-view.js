@@ -1,3 +1,4 @@
+// @ts-check
 import { applyChange, broken, record } from './chat-delta.js'
 
 const fields = new Set(['state','sim','game'])

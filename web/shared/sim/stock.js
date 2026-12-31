@@ -1,3 +1,4 @@
+// @ts-check
 // 库房: how the venue's store is kept. A pile is one thing of one make (and, where goods are sold by the guest, of one
 // age: patrons.js), so what comes in joins the pile it is the same as. Pure, shared by the page and the server.
 // Runs on old WebViews too: no ??=, no \p{}.

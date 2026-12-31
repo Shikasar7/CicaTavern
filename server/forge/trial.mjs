@@ -2,6 +2,7 @@
 // the round is over. One model plays the card as a chat always does, another call stands in for the player, and every
 // round is looked over by the program: what a reply should carry, what reached the variables, what showed that should
 // not. One last call reads the story for what only a reader sees. The window says about how much before anything is sent.
+import { workModel } from '../story-session.mjs'
 import { waitsForRest } from '../reply-end.mjs'
 import { createHash } from 'node:crypto'
 import YAML from 'yaml'
@@ -570,7 +571,7 @@ export function createTrial({ store, engine, load, save, serial, run, jobs, cutN
     const rounds = cleanRounds(session.rounds)
     const books = await booksForCard(store, card, await store.getSettings())
     const { input, output } = estimateRun(card, books, rounds)
-    const ref = session.model || (await store.getSettings()).model || ''
+    const ref = session.model || await workModel(store)
     const ready = isProviderRef(ref)
     return {
       cardId: card.id,
@@ -713,7 +714,9 @@ export function createTrial({ store, engine, load, save, serial, run, jobs, cutN
         const fresh = await store.getChat(chat.id)
         fresh.trial = true
         fresh.title = msg`试玩体检：${card.name}`
-        if (session.model) fresh.model = session.model
+        // The model the window names plays it (workModel: not always the chats' default).
+        const model = session.model || (await workModel(store))
+        if (model) fresh.model = model
         await store.saveChat(fresh)
       })
       const played = await store.getChat(chat.id)

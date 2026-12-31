@@ -1,9 +1,18 @@
+// @ts-check
 // Private part of a plugin's frame-storage snapshot. Never included in the localStorage bridge.
 // Rows are [chatId, key, value] tuples; no user key is treated as a property path.
+// `at`: chatId → [began, changed] in ms, for 多端同步 (plugin-data.mjs): since when the plugin keeps something for that chat
+// here, and when it last changed. It stays when the plugin deletes the last row, and goes with the chat, or with the file:
+// a chat without it was never written here, which is not the same as emptied. A file from before 4.0.1 has none
+// (frame-storage.mjs withTimes).
 import { randomUUID } from 'node:crypto'
 import { httpError } from './store.mjs'
 import { msg } from './i18n.mjs'
 
+// What one plugin keeps in all, its localStorage (which has a limit of its own, frame-storage.mjs) and its batches
+// together: as it comes, and once the player gave it more room.
+export const PLUGIN_CHARS = 5_000_000
+export const PLUGIN_CHARS_EXPANDED = 10_000_000
 const BATCH = 64_000
 const COUNT = 100
 const validKey = key => typeof key === 'string' && key.length > 0 && key.length <= 128
@@ -23,27 +32,37 @@ export function checkedStorage(value) {
   return value
 }
 
-export function usage(state, local, base) {
+export function usage(state, local) {
   const batch = state.rows.length ? size(state.rows) : 0
-  const limit = state.expanded ? 5_000_000 : base
+  const limit = state.expanded ? PLUGIN_CHARS_EXPANDED : PLUGIN_CHARS
   const used = local + batch
   return { revision: state.revision, expanded: state.expanded, local, batch, used, limit, remaining: Math.max(0, limit - used), readOnly: used > limit }
 }
 
+/** `at` with these chats changed now. */
+export const touched = (at, chats, now = Date.now(), changed = now) => ({ ...at, ...Object.fromEntries([...chats].map(chat => [chat, [at?.[chat]?.[0] ?? now, changed]])) })
+
 // Only the host supplies admin. No operation in a frame can choose a different plugin/chat or grant space.
-export function operate(state, local, base, chat, request, admin) {
-  const info = usage(state, local, base)
+export function operate(state, local, chat, request, admin) {
+  const info = usage(state, local)
   const { op, revision, entries, keys, after = '', prefix = '' } = request ?? {}
   if (revision !== undefined && revision !== info.revision) throw coded(409, msg`插件数据已变，请重新读取后再试`, 'conflict')
   if (op === 'usage') return { result: info }
   let rows = state.rows
   let expanded = state.expanded
+  let at = state.at ?? {}
   if (admin) {
     if (op === 'export') return { result: { ...info, rows } }
-    if (op === 'clear') rows = []
-    else if (op === 'grant' && typeof request.expanded === 'boolean') expanded = request.expanded
-    else if (op === 'forgetChat') rows = rows.filter(([id]) => id !== chat)
-    else throw invalid()
+    if (op === 'clear') {
+      at = touched(at, new Set(rows.map(([id]) => id)))
+      rows = []
+    } else if (op === 'grant' && typeof request.expanded === 'boolean') {
+      expanded = request.expanded
+      at = touched(at, ['*'])
+    } else if (op === 'forgetChat') {
+      rows = rows.filter(([id]) => id !== chat)
+      at = Object.fromEntries(Object.entries(at).filter(([id]) => id !== chat))
+    } else throw invalid()
   } else {
     if (!chat) throw invalid()
     if (op === 'read') {
@@ -58,7 +77,7 @@ export function operate(state, local, base, chat, request, admin) {
         if (chars > BATCH || page.length === COUNT) break
         page.push(pair)
       }
-      return { result: { revision: info.revision, entries: page, next: list.length > page.length ? page.at(-1)[0] : null } }
+      return { result: { revision: info.revision, entries: page, next: list.length > page.length ? /** @type {string[]} */ (page.at(-1))[0] : null } }
     }
     if (op === 'write') {
       if (!Array.isArray(entries) || !entries.length || entries.length > COUNT || size(entries) > BATCH ||
@@ -72,10 +91,11 @@ export function operate(state, local, base, chat, request, admin) {
       const remove = new Set(keys)
       rows = rows.filter(([id, key]) => id !== chat || !remove.has(key))
     } else throw invalid()
+    at = touched(at, [chat])
   }
-  if (op === 'forgetChat' && rows.length === state.rows.length) return { result: info }
-  const next = { expanded, rows, revision: randomUUID() }
-  const result = usage(next, local, base)
+  if (op === 'forgetChat' && rows.length === state.rows.length && !state.at?.[chat]) return { result: info }
+  const next = { expanded, rows, revision: randomUUID(), at }
+  const result = usage(next, local)
   if (op === 'write' && (info.readOnly || result.readOnly)) throw coded(409, msg`插件存储已超限：需要 ${result.used}，上限 ${result.limit}。请先删除数据或在插件管理里扩容`, 'quota')
   return { next, result }
 }

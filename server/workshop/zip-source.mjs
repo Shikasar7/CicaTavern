@@ -1,3 +1,4 @@
+// @ts-check
 // 工坊: a 文件包 or a mod read where it is. One the workshop downloaded stays on disk (a DiskFile, up to 500 MB from
 // the official sources): it is never read whole into memory, only the entries asked for, and its files' fingerprints
 // are taken as streams (backup-zip.mjs openZipFile). One in memory (the author's own, a submission, a test) is read as

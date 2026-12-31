@@ -1,3 +1,4 @@
+// @ts-check
 // 只发在场角色的变量 (设置 → 世界书与状态 → 扫描与状态). A card with a large cast keeps a group of variables for
 // each of them, and <当前状态> sent whole is mostly people who are nowhere near the scene. When the state is long,
 // the groups of characters not around are left out of it and named in a line; the turn one of them shows up, their
@@ -6,6 +7,11 @@
 // A group is a character's when the card says so: its name is in the cast (配图's 角色名册; their 别称 are names they
 // go by), or is a keyword of a worldbook entry sent on keywords (that entry's keywords are then the names). What the card does not
 // name (the world's own values, the player's, a bag, a book of rows) is never left out.
+
+/** @import { StateTree } from '../types/chat.d.ts' */
+/** @import { RosterEntry } from '../types/card.d.ts' */
+/** @import { BookEntries } from '../types/worldbook.d.ts' */
+/** @typedef {ReturnType<typeof castNames>} Cast */
 
 /** Shorter than this as it would be sent, a state goes whole. */
 export const PRESENT_MIN = 2000
@@ -20,8 +26,10 @@ const lower = text => String(text ?? '').trim().toLowerCase()
 /**
  * Who a card's state can be about: { groups: Map of a name → the words that say they are around, own: the keys the
  * player's own values go under (nothing in there is anyone else's) }.
- * @param roster - the card's cast (card.media.roster). @param books - the books the chat reads.
- * @param player - names the player goes by.
+ * @param {object} [options]
+ * @param {RosterEntry[]} [options.roster] - the card's cast (card.media.roster).
+ * @param {(BookEntries | null | undefined)[]} [options.books] - the books the chat reads.
+ * @param {(string | null | undefined)[]} [options.player] - names the player goes by.
  */
 export function castNames({ roster = [], books = [], player = [] } = {}) {
   const groups = new Map()
@@ -80,7 +88,12 @@ const aroundIn = (groups, text) => {
 /**
  * The state as a turn sends it whole: { state, left }, `left` the characters not around whose groups were taken out.
  * Short, with no cast to go by, or with nothing said to look in, it goes as it is.
- * @param cast - castNames'. @param text - what was said lately (the window the worldbook is scanned in).
+ * @param {StateTree | null | undefined} state
+ * @param {object} [options]
+ * @param {Cast | null} [options.cast] - castNames'.
+ * @param {string} [options.text] - what was said lately (the window the worldbook is scanned in).
+ * @param {number} [options.min]
+ * @returns {{ state: StateTree | null | undefined, left: string[] }}
  */
 export function presentState(state, { cast, text, min = PRESENT_MIN } = {}) {
   if (!isPlain(state) || !cast?.groups.size || !lower(text) || JSON.stringify(state, null, 1).length < min) return { state, left: [] }
@@ -90,7 +103,8 @@ export function presentState(state, { cast, text, min = PRESENT_MIN } = {}) {
 
 /**
  * The groups of characters left out last time who are around now: { state: only those groups, back: their names }.
- * @param left - the names left out and not sent since.
+ * @param {StateTree | null | undefined} state
+ * @param {{ cast?: Cast | null, text?: string, left?: string[] }} [options] - `left`: the names left out and not sent since.
  */
 export function returnedState(state, { cast, text, left = [] } = {}) {
   if (!isPlain(state) || !cast?.groups.size || !left.length || !lower(text)) return { state: {}, back: [] }

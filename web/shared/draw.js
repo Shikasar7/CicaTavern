@@ -1,7 +1,26 @@
+// @ts-check
 // 这一张怎么画 (web/draw-choice.js): which 画图方式 are set up and what models each
 // offers, from the saved picture settings (/api/media/settings) and the
 // providers (/api/providers). A choice holds for one drawing; the server puts it
 // over the saved settings without saving it (server/media.mjs withDrawChoice).
+
+/** @import { DrawSettings, ImagePlan, ImagePreset, MediaView } from '../../types/settings.d.ts' */
+/**
+ * What the picker needs of a provider, saved or as the page has it.
+ * @typedef {{ id: string, name: string, api?: string, models?: unknown }} DrawProvider
+ */
+/**
+ * An own backend of this install as the server describes it (/api/media/settings `ownBackends`).
+ * @typedef {{ id: string, ready?: boolean, need?: string, name?: string, hint?: string, model?: string, models?: { id: string, label?: string }[] }} OwnBackend
+ */
+/**
+ * One 画图方式 as the picker offers it (drawChoices). `simple`: ComfyUI's 简单模式 alone; `picked`: not for an own
+ * backend; from `needText` on, for those alone.
+ * @typedef {{
+ *   id: string, saved: boolean, ready: boolean, need: string, provider: string, providerId: string, model: string, models: string[],
+ *   picked?: string[], simple?: boolean, needText?: string, name?: string, hint?: string, labels?: Record<string, string>,
+ * }} DrawMethod
+ */
 
 // 配图放在画的那一句下面: a picture's anchor is a few words of the reply, copied by whoever wrote its prompt (server/media.mjs
 // takeAnchor); the page puts the picture under the paragraph that has them (web/media.js placePictures). Compared without
@@ -9,10 +28,10 @@
 const ANCHOR_LEAST = 6
 export const MAX_ANCHOR = 120
 
-/** The letters, digits and characters of a text: what a copied sentence keeps. (By ranges: the Android build has no Unicode classes.) */
+/** The letters, digits and characters of a text: what a copied sentence keeps. (By ranges: the Android build has no Unicode classes.) @param {unknown} text */
 export const anchorKey = text => String(text ?? '').toLowerCase().replace(/[\s\u0000-\u002f\u003a-\u0040\u005b-\u0060\u007b-\u00bf\u2000-\u206f\u2500-\u25ff\u2e00-\u2e7f\u3000-\u303f\ufe30-\ufe4f\uff00-\uff0f\uff1a-\uff20\uff3b-\uff40\uff5b-\uff65]/g, '')
 
-/** Which of `texts` (a reply's paragraphs) an anchor is from: its index, or -1. */
+/** Which of `texts` (a reply's paragraphs) an anchor is from: its index, or -1. @param {readonly string[]} texts @param {unknown} anchor */
 export function findAnchor(texts, anchor) {
   const key = anchorKey(anchor)
   if (key.length < ANCHOR_LEAST) return -1
@@ -29,9 +48,12 @@ export function findAnchor(texts, anchor) {
 /**
  * Where pictures with an anchor are shown as a reply is read line by line (视觉小说): Map(index in `texts` → picture).
  * A second one on the same line waits for the next. Those whose words are not found, and those left over at the end, are in none.
- * @param texts - the lines; '' for what is no line.
+ * @template {{ anchor?: string | null }} Picture
+ * @param {readonly Picture[] | null | undefined} images
+ * @param {readonly string[]} texts - the lines; '' for what is no line.
  */
 export function picturesOnLines(images, texts) {
+  /** @type {Map<number, Picture>} */
   const at = new Map()
   for (const image of images ?? []) {
     let index = image?.anchor ? findAnchor(texts, image.anchor) : -1
@@ -49,8 +71,9 @@ export const NAI_MODEL_IDS = Object.freeze(['nai-diffusion-5-full', 'nai-diffusi
 // gemini-2.5-flash-image is turned off 2027-03-15 (aistudio.google.com/docs/deprecations).
 export const GEMINI_IMAGE_MODELS = Object.freeze(['gemini-nano-banana-3', 'gemini-nano-banana-2.1', 'gemini-3.1-flash-image', 'gemini-3.1-flash-lite-image', 'gemini-3-pro-image', 'gemini-2.5-flash-image'])
 // Turned off on 2026-06-25, each with the stable model Google names in its place.
+/** @type {Readonly<Record<string, string>>} */
 export const GEMINI_IMAGE_GONE = Object.freeze({ 'gemini-3-pro-image-preview': 'gemini-3-pro-image', 'gemini-3.1-flash-image-preview': 'gemini-3.1-flash-image' })
-/** A Gemini image model as it can still be asked for: a turned-off one becomes the one in its place. */
+/** A Gemini image model as it can still be asked for: a turned-off one becomes the one in its place. @param {string} model */
 export const liveGeminiImageModel = model => GEMINI_IMAGE_GONE[model] ?? model
 
 // 生图方案 (设置 → 配图与朗读 → 配图 → 生图方案, server/media.mjs cleanImagePresets): what one saved way of drawing
@@ -60,44 +83,49 @@ export const liveGeminiImageModel = model => GEMINI_IMAGE_GONE[model] ?? model
 // 配图 → 图片接口 → 供应商 「手动填地址和 Key」: the address in imageUrl instead of a saved provider (server/media.mjs urlProvider).
 export const IMAGE_URL_PROVIDER = '@url'
 
+/** @type {readonly (keyof DrawSettings)[]} */
 export const IMAGE_PRESET_KEYS = Object.freeze([
   'imageBackend', 'imageProvider', 'imageUrl', 'imageModel', 'imageEditModel', 'imageShape', 'imageSizeMode', 'imageSizes', 'imageReference', 'promptStyle', 'promptDetail',
   'comfyUrl', 'comfyMode', 'comfyTemplate', 'comfyModel', 'comfyClip', 'comfyClip2', 'comfyClipType', 'comfyVae', 'comfySteps', 'comfyCfg', 'comfyNegative', 'comfySampler', 'comfyScheduler',
   'comfyWorkflowTag',
   'geminiImageProvider', 'geminiImageModel', 'geminiReference',
   'sdUrl', 'sdSteps', 'sdCfg', 'sdSampler', 'sdNegative',
-  'naiModel', 'naiQuality', 'naiReference', 'naiRefFidelity', 'naiRefStyle', 'naiV5Empty', 'naiNegative',
+  'naiModel', 'naiQuality', 'naiReference', 'naiRefFidelity', 'naiRefStrength', 'naiRefStyle', 'naiV5Empty', 'naiNegative',
   'localModels',
 ])
 
-/** Whether `media` draws with the imported ComfyUI workflow (not 简单模式, not another backend). */
+/** Whether `media` draws with the imported ComfyUI workflow (not 简单模式, not another backend). @param {Partial<DrawSettings>} media */
 export const drawsWithWorkflow = media => media.imageBackend === 'comfy' && media.comfyMode === 'workflow'
 
 /**
  * The image settings of `media` that a 生图方案 keeps. The workflow's tag only where the workflow draws: a plan for
  * NovelAI does not stop matching when another workflow is imported, nor take the workflow back when switched to.
+ * @param {Partial<MediaView>} media
+ * @returns {ImagePlan}
  */
 export function imagePresetOf(media) {
-  const settings = Object.fromEntries(IMAGE_PRESET_KEYS.map(key => [key, key === 'comfyWorkflowTag' && !drawsWithWorkflow(media) ? '' : media[key]]))
+  const settings = /** @type {ImagePlan} */ (/** @type {unknown} */ (Object.fromEntries(IMAGE_PRESET_KEYS.map(key => [key, key === 'comfyWorkflowTag' && !drawsWithWorkflow(media) ? '' : media[key]]))))
   // A plan for NovelAI also names where it draws: NovelAI's own ('') or a relay's address (the key stays where it
   // is, kept by address). media.naiUrl comes with the settings the page reads (/api/media/settings).
   if (media.imageBackend === 'novelai' && typeof media.naiUrl === 'string') settings.naiUrl = media.naiUrl
   return settings
 }
 
-/** What switching to `preset` sends to /api/media/settings: its settings, and which one it was. */
+/** What switching to `preset` sends to /api/media/settings: its settings, and which one it was. @param {ImagePreset} preset */
 export const imagePresetChange = preset => ({ ...preset.settings, imagePresetUsed: preset.id })
 
 /**
  * The saved 生图方案 that the settings `media` draw with now, or null (changed since, or none saved). Of two that
  * read the same, the one switched to last.
+ * @param {Partial<MediaView>} media
+ * @returns {ImagePreset | null}
  */
 export function currentImagePreset(media) {
-  const same = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null)
+  const same = (/** @type {unknown} */ a, /** @type {unknown} */ b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null)
   const now = imagePresetOf(media)
   // localModels: only the keys a plan holds (an own backend added later is not a change). naiUrl: a plan that
   // names none (saved before plans did, or not for NovelAI) fits any.
-  const fits = preset =>
+  const fits = (/** @type {ImagePreset} */ preset) =>
     IMAGE_PRESET_KEYS.every(key => (key === 'localModels' ? Object.entries(preset.settings.localModels ?? {}).every(([id, model]) => now.localModels?.[id] === model) : same(preset.settings[key], now[key]))) &&
     (preset.settings.naiUrl === undefined || preset.settings.naiUrl === now.naiUrl)
   const all = (media.imagePresets ?? []).filter(fits)
@@ -110,11 +138,13 @@ export const IMAGE_MODEL = /image|imagine|dall|flux|sd-?xl|stable|seedream|kolor
  * The models a 生图模型 box offers, as [id, kind] and each once: 'picked' (written in the provider's own model list),
  * '' (a name that draws), 'usual' (`usual`, only when no name does), 'other' (the rest of what the provider lists: a
  * relay may call a drawing model anything).
+ * @param {{ picked?: readonly string[], listed?: readonly string[], usual?: readonly string[] }} [lists]
+ * @returns {[id: string, kind: 'picked' | '' | 'usual' | 'other'][]}
  */
 export function imageModelRows({ picked = [], listed = [], usual = [] } = {}) {
   const rows = new Map()
-  const add = (ids, kind) => { for (const id of ids) if (id && !rows.has(id)) rows.set(id, kind) }
-  const draws = id => IMAGE_MODEL.test(id)
+  const add = (/** @type {readonly string[]} */ ids, /** @type {'picked' | '' | 'usual' | 'other'} */ kind) => { for (const id of ids) if (id && !rows.has(id)) rows.set(id, kind) }
+  const draws = (/** @type {string} */ id) => IMAGE_MODEL.test(id)
   add(picked.filter(draws), 'picked')
   add(picked, 'picked')
   add(listed.filter(draws), '')
@@ -123,12 +153,22 @@ export function imageModelRows({ picked = [], listed = [], usual = [] } = {}) {
   return [...rows]
 }
 
-/** The ids in a saved provider's model list: { id, label? } each (providers.mjs), or bare ids. */
+/** The ids in a saved provider's model list: { id, label? } each (providers.mjs), or bare ids. @param {{ models?: unknown } | null | undefined} provider @returns {string[]} */
 export const providerModelIds = provider => (Array.isArray(provider?.models) ? provider.models.map(m => (typeof m === 'string' ? m : m?.id)).filter(id => typeof id === 'string' && id) : [])
 // SD WebUI answers nobody until it runs: it counts as set up once its address was changed or it is the one in use.
 const SD_DEFAULT = 'http://127.0.0.1:7860'
 
-const unique = list => [...new Set(list.filter(Boolean))]
+/** @param {(string | undefined)[]} list */
+const unique = list => /** @type {string[]} */ ([...new Set(list.filter(Boolean))])
+
+/** The host of an address, '' for none or one that is not an address. @param {string | null | undefined} url */
+export function hostOf(url) {
+  try {
+    return url ? new URL(url).hostname : ''
+  } catch {
+    return ''
+  }
+}
 
 /**
  * Each 画图方式 as the picker offers it:
@@ -140,22 +180,21 @@ const unique = list => [...new Set(list.filter(Boolean))]
  * (ComfyUI, SD WebUI), which offer no `models`. `own`: this install's own
  * backends as the server describes them (/api/media/settings ownBackends), which
  * come with their `name`, `hint` and model `labels`.
+ * @param {object} [from]
+ * @param {Partial<MediaView>} [from.media]
+ * @param {readonly DrawProvider[]} [from.providers]
+ * @param {unknown} [from.workflow] - the imported ComfyUI workflow, described; null: none
+ * @param {{ hasToken?: boolean } | null} [from.novelai]
+ * @param {readonly OwnBackend[]} [from.own]
+ * @returns {DrawMethod[]}
  */
-/** The host of an address, '' for none or one that is not an address. */
-export function hostOf(url) {
-  try {
-    return url ? new URL(url).hostname : ''
-  } catch {
-    return ''
-  }
-}
-
 export function drawChoices({ media = {}, providers = [], workflow = null, novelai = null, own = [] } = {}) {
-  const find = id => (id ? providers.find(p => p.id === id && p.api !== 'anthropic-messages') : null) ?? null
+  const find = (/** @type {string | undefined} */ id) => (id ? providers.find(p => p.id === id && p.api !== 'anthropic-messages') : null) ?? null
   const listed = providerModelIds
-  const drawing = list => list.filter(id => IMAGE_MODEL.test(id))
+  const drawing = (/** @type {string[]} */ list) => list.filter(id => IMAGE_MODEL.test(id))
   const usual = DRAW_BACKENDS.map(id => {
     const saved = media.imageBackend === id
+    /** @type {(ready: boolean, need: string, extra?: Partial<DrawMethod>) => DrawMethod} */
     const method = (ready, need, extra) => ({ id, saved, ready, need: ready ? '' : need, provider: '', providerId: '', model: '', models: [], picked: [], ...extra })
     if (id === 'openai') {
       if (media.imageProvider === IMAGE_URL_PROVIDER) {
@@ -199,7 +238,7 @@ export function drawChoices({ media = {}, providers = [], workflow = null, novel
   return [...usual, ...owned]
 }
 
-/** Where the picker starts: the saved 画图方式, else the first one set up. */
+/** Where the picker starts: the saved 画图方式, else the first one set up. @param {readonly DrawMethod[]} choices */
 export function startingChoice(choices) {
   const method = choices.find(c => c.saved) ?? choices.find(c => c.ready) ?? choices[0]
   return { backend: method?.id ?? '', model: method?.model ?? '' }
@@ -208,12 +247,15 @@ export function startingChoice(choices) {
 /**
  * A draw request's body for a choice: only what differs from the settings, so
  * {} draws as they say. A model is sent for the methods that offer models.
+ * @param {{ backend?: string, model?: string } | null | undefined} choice
+ * @param {readonly DrawMethod[]} choices
+ * @returns {{ backend?: string, model?: string }}
  */
 export function choiceBody(choice, choices) {
   const method = choices.find(c => c.id === choice?.backend)
   if (!method) return {}
   const body = method.saved ? {} : { backend: method.id }
-  const model = method.models.length ? String(choice.model ?? '').trim() : ''
+  const model = method.models.length ? String(/** @type {{ model?: string }} */ (choice).model ?? '').trim() : ''
   if (model && model !== method.model) body.model = model
   return body
 }
@@ -280,7 +322,7 @@ export const STYLE_PRESETS = Object.freeze([
   },
 ])
 
-/** The preset a 画风 text was filled from (either wording), or null for the card's own words. */
+/** The preset a 画风 text was filled from (either wording), or null for the card's own words. @param {unknown} style */
 export function stylePresetOf(style) {
   const text = String(style ?? '').trim()
   return text ? STYLE_PRESETS.find(preset => preset.tags === text || preset.natural === text) ?? null : null

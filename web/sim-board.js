@@ -883,7 +883,8 @@ export function openSimReportModal({ el, sound, report, book, onPrepareNext, onC
       el('div', { class: 'sim-report-sub', text: t`今日营业净收入` }),
       totalNum,
     ]),
-    outcome,
+    // Nothing where the day had no event: append() writes a null out as the word.
+    ...(outcome ? [outcome] : []),
     stepsBox,
     extras,
     hooksBox,

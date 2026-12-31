@@ -1,7 +1,7 @@
 // Read-only recall from synthetic snapshots. No provider, storage or application state.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { RECALL_MAX, bigrams, memoryText, recallEntries, recallKey } from '../server/memory-recall.mjs'
+import { RECALL_MAX, bigrams, fitRecall, memoryText, recallEntries, recallKey } from '../server/memory-recall.mjs'
 
 const entry = (id, extra) => ({ id, kind: 'event', title: '往事' + id, text: '地点是旧码头。', keys: ['渡口'], from: 1, ...extra })
 const pick = (entries, extra) => recallEntries({ entries }, { compactedTurns: 10, ...extra })
@@ -125,4 +125,60 @@ test('an empty or too-short focus never needs the 300 unmatched note bodies', ()
     get text() { throw new Error('unnecessary body scan') },
   }))
   for (const focusText of ['', '灯塔']) assert.deepEqual(pick(book, { scanText: '火车', focusText }), [])
+})
+
+// ─── A plugin's own list (plans/91) ─────────────────────────────────────────
+
+const fitted = (entries, picks, options) => fitRecall(entries, picks, { compactedTurns: 10, ...options })
+const idsOf = ({ items }) => items.map(item => item.id ?? item.title)
+
+test('a plugin\'s list: in its order, each once, ids not in the book left out, no limit of eight', () => {
+  const book = Array.from({ length: 12 }, (_, i) => entry('e' + i, { text: `第${i}件事。` }))
+  assert.deepEqual(idsOf(fitted(book, ['e3', 'gone', 'e1', 'e3', null, 7, {}])), ['e3', 'e1'])
+  assert.equal(fitted(book, book.map(one => one.id)).items.length, 12)
+  assert.deepEqual(fitted(book, []), { items: [], folded: true })
+  const twin = { ...book[0], id: 'twin' }
+  assert.deepEqual(idsOf(fitted([...book, twin], ['e0', 'twin'])), ['e0'], 'the same line is not sent twice')
+})
+
+test('a plugin\'s list: one that does not fit is passed over, whole, and the next ones are tried', () => {
+  const long = entry('long', { text: '长'.repeat(400) })
+  const short = entry('short')
+  const { items } = fitted([long, short], ['long', 'short'], { budget: 300 })
+  assert.deepEqual(items, [short])
+  assert.ok(memoryText(items).length <= 300)
+  const exact = memoryText([long, short]).length
+  assert.equal(fitted([long, short], ['long', 'short'], { budget: exact }).items.length, 2)
+  assert.equal(fitted([long, short], ['long', 'short'], { budget: exact - 1 }).items.length, 1)
+})
+
+test('a plugin\'s list: 仅留档 never goes; 知情人 only with viewers who all know', () => {
+  const muted = entry('muted', { story: { muted: true, knownBy: ['青禾'] } })
+  const secret = entry('secret', { text: '钥匙在塔顶。', story: { knownBy: ['青禾', '沈砚'] } })
+  const picks = ['muted', 'secret']
+  assert.deepEqual(idsOf(fitted([muted, secret], picks)), [], 'nobody said to be speaking')
+  assert.deepEqual(idsOf(fitted([muted, secret], picks, { viewers: ['沈砚'] })), ['secret'])
+  assert.deepEqual(idsOf(fitted([muted, secret], picks, { viewers: ['沈砚', '阿澈'] })), [])
+  const { items } = fitted([secret], ['secret'], { viewers: ['沈砚'] })
+  assert.match(memoryText(items, ['沈砚']), /钥匙在塔顶。/)
+})
+
+test('a plugin\'s own words: a title on one line, 40 characters of it; none without words; an entry handed back is that entry', () => {
+  const book = [entry('a')]
+  const { items, folded } = fitted(book, [{ title: '归还\n之约', text: ' 三天后还钥匙。 ' }, { title: '长'.repeat(50), text: '有' }, { title: '空', text: ' ' }, { title: ' ', text: '没有标题' }, { ...book[0] }])
+  assert.deepEqual(items.map(item => item.title), ['归还 之约', '长'.repeat(40), '往事a'])
+  assert.deepEqual(items.map(item => item.own === true), [true, true, false])
+  assert.equal(folded, false)
+  const text = memoryText(items, [], { folded })
+  assert.match(text, /^以下是更早剧情里和这一轮有关的记忆。用来保持前后一致，不要复述，也不要提到这份记录。\n【归还 之约】三天后还钥匙。\n/)
+  assert.doesNotMatch(text, /已经收起/)
+})
+
+test('the opening line says the story is folded away only when all of it is', () => {
+  const old = entry('old')
+  const fresh = entry('fresh', { from: 11, text: '刚说好的事。' })
+  assert.equal(fitted([old, fresh], ['old']).folded, true)
+  assert.equal(memoryText([old], [], { folded: true }), memoryText([old]), 'word for word as the app\'s own')
+  assert.equal(fitted([old, fresh], ['old', 'fresh']).folded, false)
+  assert.equal(fitted([old], ['old'], { compactedTurns: 0 }).folded, false, 'nothing compacted yet')
 })

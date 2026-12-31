@@ -1,3 +1,4 @@
+// @ts-check
 // 设置 → 更多 → 更新 (server/update/): the version in use, a newer one with its
 // release notes, and on Windows 下载更新 → 重启并更新, 回到上一版 and the old
 // version folders (清理旧版本 after an update, or by itself). The phone app downloads the APK itself, checks it and opens
@@ -104,7 +105,7 @@ export function initUpdate({ api, el, toast, guard, android = null, onChange = (
     } catch {
       // An older state format: start from idle.
     }
-    window.addEventListener('cicatavern-apk', event => {
+    window.addEventListener('cicatavern-apk', (/** @type {CustomEvent} */ event) => {
       apkState = event.detail ?? { step: 'idle' }
       render()
     })

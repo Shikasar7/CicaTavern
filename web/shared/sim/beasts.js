@@ -1,3 +1,4 @@
+// @ts-check
 // 活物 (creator-kit/tutorial/04a-模拟经营.md): what lives with the house beside its people. A card that writes `beasts` may have
 // some come to stay: each is fed once a day, petted, grows up step by step (its 形态) and lends a paw about the house.
 // One that lives `with` someone needs no 栏; the others each take one (a place of the `pen` kind, one for each of its levels).

@@ -1,3 +1,4 @@
+// @ts-check
 import { msg } from '../i18n.mjs'
 import { afterSearch, dataUrl, parseJson, pictureParts, readText, searchLog, sse, streamEnd } from './common.mjs'
 import { openaiUsage, thoughtTokens } from './openai-usage.mjs'

@@ -1,3 +1,4 @@
+// @ts-check
 // A card's page with scripts in it lives once. The visual novel shows a reply's pages again over the transcript (the panel
 // of a line that is a page, 状态, 全文): a second frame of the same page would run its scripts a second time, beside the
 // first: its variables changed twice, its messages sent twice, its sounds over each other. So the transcript's own frame
@@ -21,9 +22,10 @@ function moveTo(parent, node, ref) {
 const FRAMES = 'iframe.card-frame'
 
 /**
- * @param deps.transcript - the element the replies are in, each `.msg[data-id]`.
- * @param deps.taken - (ours, original) told of each one changed for the transcript's.
- * @param deps.stray - (root) told when the transcript drew a page of its reply that `root` does not have (its trust was
+ * @param {object} deps
+ * @param {HTMLElement} deps.transcript - the element the replies are in, each `.msg[data-id]`.
+ * @param {(ours: HTMLElement, original: HTMLElement) => void} [deps.taken] - (ours, original) told of each one changed for the transcript's.
+ * @param {(root: HTMLElement) => void} [deps.stray] - (root) told when the transcript drew a page of its reply that `root` does not have (its trust was
  *   changed, its text edited): what is there is out of date.
  */
 export function frameLender({ transcript, taken = () => {}, stray = () => {} }) {
@@ -78,14 +80,14 @@ export function frameLender({ transcript, taken = () => {}, stray = () => {} }) 
     for (const [frame, marks] of loans) {
       if (marks[0].isConnected) continue
       const root = [...shown.keys()].find(one => one.contains(frame))
-      const fresh = root && [...(homeOf(shown.get(root))?.querySelectorAll(FRAMES) ?? [])].find(one => one.dataset.key === frame.dataset.key && !loans.has(one))
+      const fresh = root && [.../** @type {NodeListOf<HTMLElement> | never[]} */ (homeOf(shown.get(root))?.querySelectorAll(FRAMES) ?? [])].find(one => one.dataset.key === frame.dataset.key && !loans.has(one))
       if (!fresh) continue
       marks[0] = markFor(frame)
       fresh.replaceWith(marks[0])
     }
     for (const [root, nodeId] of shown) {
       lend(root, nodeId)
-      const left = [...(homeOf(nodeId)?.querySelectorAll(FRAMES) ?? [])].map(frame => frame.dataset.key)
+      const left = [.../** @type {NodeListOf<HTMLElement> | never[]} */ (homeOf(nodeId)?.querySelectorAll(FRAMES) ?? [])].map(frame => frame.dataset.key)
       const had = told.get(root) ?? []
       told.set(root, left)
       if (left.some(key => !had.includes(key))) stray(root)

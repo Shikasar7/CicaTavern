@@ -1,3 +1,4 @@
+// @ts-check
 // The built-in preset's options as the page shows them (预设窗口 and the quick
 // switches beside the input). Values and defaults: shared/basic.js.
 import { t, zh } from '/i18n.js'

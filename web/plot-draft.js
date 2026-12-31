@@ -1,3 +1,4 @@
+// @ts-check
 // 让向导写剧本、改剧本 (plans/22 十二·3): the guide writes a card's plot (an idea → an outline → each scene filled in,
 // or an outline pasted and split into scenes), rewrites a plot as the player asks (the changes listed, taken one by
 // one), and writes the scene a story went into when it left its plot (就这样走). The guide works in the background

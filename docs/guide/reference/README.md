@@ -177,11 +177,12 @@
 怎么写自己，怎么换文风，改了为什么没生效。
 
 <details>
-<summary>31 个功能</summary>
+<summary>32 个功能</summary>
 
 - [快捷开关](writing.md#chat-quick-switches)
 - [给这个对话换预设](writing.md#chat-switch-preset)
 - [你的角色（玩家人设）](writing.md#writing-persona)
+- [我的头像](writing.md#my-avatar)
 - [文风](writing.md#writing-style)
 - [内置文风](writing.md#writing-style-builtin)
 - [文风的导入导出](writing.md#writing-style-import-export)
@@ -411,10 +412,11 @@
 聊天气泡和表情包；导入一本小说来读。
 
 <details>
-<summary>4 个功能</summary>
+<summary>5 个功能</summary>
 
 - [群聊显示](group-novel.md#group-chat-view)
-- [读小说：在视觉小说模式里按章节读](group-novel.md#novel-vn)
+- [读小说：导入一部小说，按章节读](group-novel.md#novel-vn)
+- [读小说：普通阅读、目录和翻章](group-novel.md#novel-reading)
 - [表情包](group-novel.md#stickers)
 - [一键画表情包](group-novel.md#sticker-drawing)
 
@@ -562,7 +564,7 @@
 整理、更新、素材包、导出；状态栏、变量和卡脚本。
 
 <details>
-<summary>37 个功能</summary>
+<summary>38 个功能</summary>
 
 - [下载和更新角色卡素材包](cards.md#card-asset-pack)
 - [更新角色卡的新版本](cards.md#card-update-version)
@@ -586,6 +588,7 @@
 - [补写变量](cards.md#mvu-fill-variables)
 - [这轮变量没更新上](cards.md#mvu-turn-issues)
 - [卡片界面（回复里的网页界面）](cards.md#card-ui-frames)
+- [界面里套着页面的卡](cards.md#card-ui-inner-pages)
 - [从页面上读聊天楼层](cards.md#card-ui-chat-page)
 - [卡脚本接管回复里的卡面](cards.md#card-ui-face-takeover)
 - [卡片界面读角色表](cards.md#card-ui-sheet)
@@ -762,9 +765,10 @@
 能改应用本身的小程序：装之前看什么，怎么停、怎么退回，页面打不开怎么办。
 
 <details>
-<summary>3 个功能</summary>
+<summary>4 个功能</summary>
 
 - [扩展](extensions.md#extensions)
+- [被标为恶意的扩展](extensions.md#extensions-malicious)
 - [扩展的安全模式](extensions.md#extensions-safe)
 - [写扩展](extensions.md#extensions-make)
 
@@ -779,7 +783,7 @@
 手机访问、多端同步、备份搬家，三种怎么选。
 
 <details>
-<summary>11 个功能</summary>
+<summary>12 个功能</summary>
 
 - [手机访问（手机打开电脑上的酒馆）](devices.md#lan-access)
 - [添加到主屏幕](devices.md#lan-home-screen)
@@ -790,6 +794,7 @@
 - [手机切到后台时回复被掐断](devices.md#phone-background)
 - [对话包：整段对话搬到另一台设备](devices.md#chat-package)
 - [备份和换设备](devices.md#data-backup-move)
+- [给备份里的密钥加口令](devices.md#data-backup-passphrase)
 - [多端同步和创意工坊](devices.md#lan-sync-workshop)
 - [多端同步时两边都改过、删除和撤销](devices.md#lan-sync-conflicts)
 

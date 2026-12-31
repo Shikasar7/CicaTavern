@@ -1,20 +1,23 @@
 // 多端同步 (plans/36): an item written into the data folder, and what it replaced kept to be put back.
 // Every sync is a batch (sync/history/<id>/): before an item here is changed or deleted, the files it loses are copied
 // into the batch; 撤销这次 puts them back (after copying what is there now into a new batch, so an undo can be undone
-// too). What was deleted is the 同步回收站: the deleted entries of the batches, kept 30 days.
+// too). What was deleted is the 同步回收站: the deleted entries of the batches, kept 30 days; and what gave way without the
+// player being asked (GAVE_WAY).
 // An item is made ready beside its place first; whether it is still as the sync saw it is asked again right before it
 // is put there, with no other write to the file under way (store.mjs lockFile), so what the player saved meanwhile is
 // never written over (the next run sees it). One item is written by one sync at a time.
-import { constants, copyFile, mkdir, open, readdir, readFile, rm, rmdir, stat } from 'node:fs/promises'
+import { constants, copyFile, mkdir, open, readdir, readFile, rm, rmdir, stat, utimes } from 'node:fs/promises'
 import { createHash, randomBytes } from 'node:crypto'
 import path from 'node:path'
 import { lockFile, renameOver, writeJson } from '../store.mjs'
 import { msg } from '../i18n.mjs'
-import { originOf } from '../providers.mjs'
+import { withOwnSecrets } from '../providers.mjs'
 import { HISTORY_MAX } from '../draw-history.mjs'
 import { BACKDROP_FILE } from '../../web/shared/appearance.js'
+import { keepAvatars } from '../../web/shared/personas.js'
 import { weave } from '../plugins.mjs'
-import { isVirtual, KINDS, LOCAL_SETTINGS, oldPictures, parseKey, REGEX_SETS, safeRel } from './items.mjs'
+import { isPluginData } from '../plugin-data.mjs'
+import { frameOf, isVirtual, KINDS, LOCAL_SETTINGS, oldPictures, parseKey, REGEX_SETS, safeRel } from './items.mjs'
 import { joinWriters } from './parts.mjs'
 
 const KEEP_DAYS = 7
@@ -22,6 +25,10 @@ const KEEP_DELETED_DAYS = 30
 const KEEP_BATCHES = 20
 const KEEP_BYTES = 1024 ** 3
 const DAY = 24 * 60 * 60 * 1000
+// An entry's note: changed on both devices, and the newer taken whole with no question (index.mjs quiet). The one it took
+// the place of here is kept as long as a deletion; of one item the last three: a card may write at every turn.
+export const GAVE_WAY = 'merge-lost'
+const KEEP_GAVE_WAY = 3
 const ALL = { kinds: new Set(KINDS) }
 // Changed here since it was looked at: left as it is.
 const STALE = Symbol('stale')
@@ -60,6 +67,7 @@ export const newBatchId = () => `${new Date().toISOString().replace(/[-:]/g, '')
 
 /** What an item made of parts of files is when the other device has none of it. */
 const EMPTY = { providers: { providers: [] }, [REGEX_SETS]: { sets: [] }, globals: { scripts: [], plugins: [], answers: {} } }
+const emptyOf = key => EMPTY[key] ?? (isPluginData(key) ? { rows: {}, data: {} } : undefined)
 
 /**
  * @param store - createStore()
@@ -67,8 +75,12 @@ const EMPTY = { providers: { providers: [] }, [REGEX_SETS]: { sets: [] }, global
  * @param options.root - <data>/sync; isBusy(key): an item that must not be written now (a chat generating).
  * @param options.owned, options.globals - as createItems; globals.write(doc, owned) puts the global scripts in.
  * @param options.onSettings() - the settings were written (the pages read them again).
+ * @param options.onOwner(owner) - a card or a preset was put here: what its frames keep is saved again, deleted here
+ *   before or not (frame-storage.mjs again).
+ * @param options.frameTurn(owner, work) - work between two saves of an owner's frames (frame-storage.mjs turn).
+ * @param options.pluginData - as createItems.
  */
-export function createApplier(store, items, { root: syncRoot, isBusy = () => false, owned = async () => ({}), globals = null, onSettings = () => {} } = {}) {
+export function createApplier(store, items, { root: syncRoot, isBusy = () => false, owned = async () => ({}), globals = null, onSettings = () => {}, onOwner = () => {}, frameTurn = (_, work) => work(), pluginData = null } = {}) {
   const historyRoot = path.join(syncRoot, 'history')
   const at = items.at
 
@@ -252,14 +264,17 @@ export function createApplier(store, items, { root: syncRoot, isBusy = () => fal
     return { ...incoming, nodes }
   }
 
-  /** `still()`: whether the document is as the sync saw it, asked last; if not, nothing is written and STALE is thrown. */
-  async function writeDoc(key, doc, opts, still = async () => true) {
+  /**
+   * `still()`: whether the document is as the sync saw it, asked last; if not, nothing is written and STALE is thrown.
+   * `when`: when it was changed, on whichever device; only what is decided by its time without a question needs it.
+   */
+  async function writeDoc(key, doc, opts, still = async () => true, when = 0) {
     const { type, id } = parseKey(key)
     const sure = async () => {
       if (!(await still())) throw STALE
     }
-    const put = async (rel, value) => {
-      if (!(await writeJson(at(rel), value, { still }))) throw STALE
+    const put = async (rel, value, verify = null) => {
+      if (!(await writeJson(at(rel), value, { still, verify }))) throw STALE
     }
     if (key === REGEX_SETS) {
       // The workshop's sets stay this device's, where they stand in the list.
@@ -269,6 +284,10 @@ export function createApplier(store, items, { root: syncRoot, isBusy = () => fal
         await sure()
         return weave(sets, stays, (Array.isArray(doc?.sets) ? doc.sets : []).filter(set => !stays(set)))
       })
+      return
+    }
+    if (isPluginData(key)) {
+      if (!(await pluginData.write(key, doc, { still, when }))) throw STALE
       return
     }
     switch (type) {
@@ -297,15 +316,7 @@ export function createApplier(store, items, { root: syncRoot, isBusy = () => fal
         const current = (await store.getProviders()).filter(p => !p.local)
         const keys = opts.kinds.has('keys')
         const incoming = (Array.isArray(doc?.providers) ? doc.providers : []).filter(p => p && typeof p.id === 'string')
-        const merged = incoming.map(provider => {
-          const mine = current.find(p => p.id === provider.id)
-          if (keys || !mine) return provider
-          // Moved to another address there: this device's key was for the old one, and is not sent to the new (as
-          // importProviders does); it is asked for again.
-          if (originOf(provider.baseURL) !== originOf(mine.baseURL)) return provider
-          const secret = Object.fromEntries(Object.entries(mine.headers ?? {}).filter(([name]) => items.SECRET_NAME.test(name)))
-          return { ...provider, apiKey: mine.apiKey ?? '', headers: { ...(provider.headers ?? {}), ...secret } }
-        })
+        const merged = keys ? incoming : incoming.map(provider => withOwnSecrets(provider, current.find(p => p.id === provider.id)))
         // Providers on this machine's own address never travelled: they stay.
         const local = current.filter(p => !incoming.some(one => one.id === p.id) && (() => {
           try {
@@ -338,9 +349,15 @@ export function createApplier(store, items, { root: syncRoot, isBusy = () => fal
         await put(`presets/${id}.json`, { ...doc, id })
         return
       case 'file':
-      case 'frame':
-        await put(type === 'file' ? id : `frame-storage/${id}`, doc)
+        // A device still on 4.0.0 sends its personas without 我的头像: they keep the one they have here.
+        await put(id, id === 'personas.json' && Array.isArray(doc?.items) ? { ...doc, items: keepAvatars(doc.items, (await store.getList('persona')).items) } : doc)
         return
+      case 'frame': {
+        // With its own time: with that of its arrival, an older one passed on would be the newer on the next device.
+        const time = Math.min(when, Date.now()) / 1000
+        await frameTurn(doc.owner, () => put(`frame-storage/${id}`, doc, time > 0 ? tmp => utimes(tmp, time, time) : null))
+        return
+      }
       default:
     }
   }
@@ -350,6 +367,9 @@ export function createApplier(store, items, { root: syncRoot, isBusy = () => fal
     if (name === '') return { backdrop: '' }
     if (!BACKDROP_FILE.test(String(name ?? ''))) return {}
     return (await stat(at(`ui/${name}`)).catch(() => null)) ? { backdrop: name } : {}
+  }
+  const tellOwner = key => {
+    if (frameOf(key)) onOwner(parseKey(key).type === 'card' ? parseKey(key).id : key)
   }
   /** Whether a file an item no longer has may go: not the background picture still worn here. */
   const mayDrop = async (type, rel) => type !== 'settings' || `ui/${(await store.getSettings()).appearance?.backdrop}` !== rel
@@ -369,11 +389,12 @@ export function createApplier(store, items, { root: syncRoot, isBusy = () => fal
   /**
    * Write one item: `incoming` { doc, files: { rel: hash } } or null to delete it. `source(hash, rel)` is where a file
    * with that hash is: { file, staged } (a staged one is used up). `expect`: the fingerprint this side had when the
-   * sync was planned (null: none), else the item is left as it is ({ stale: true }). → { ok, fp } | { stale } | { busy }
+   * sync was planned (null: none), else the item is left as it is ({ stale: true }). `when`: writeDoc. → { ok, fp } |
+   * { stale } | { busy }
    */
   const applyItem = (batch, key, incoming, options) => inTurn(key, () => applyNow(batch, key, incoming, options))
 
-  async function applyNow(batch, key, incoming, { source, opts, expect, label = '', note = '' }) {
+  async function applyNow(batch, key, incoming, { source, opts, expect, label = '', note = '', when = 0 }) {
     if (isBusy(key)) return { busy: true }
     const current = await items.describe(key, opts)
     if ((current?.fp ?? null) !== expect) return { stale: true, fp: current?.fp ?? null }
@@ -382,7 +403,7 @@ export function createApplier(store, items, { root: syncRoot, isBusy = () => fal
     const virtual = isVirtual(key)
     if (incoming) {
       for (const rel of Object.keys(incoming.files ?? {})) if (!relBelongs(key, rel)) throw Object.assign(new Error(`bad file ${rel}`), { status: 400 })
-      if (incoming.doc === null && ['card', 'chat', 'book', 'preset', 'file', 'frame', 'settings', 'providers', 'globals'].includes(type)) throw Object.assign(new Error('no document'), { status: 400 })
+      if (incoming.doc === null && ['card', 'chat', 'book', 'preset', 'file', 'frame', 'settings', 'providers', 'globals', 'pdata', 'plocal'].includes(type)) throw Object.assign(new Error('no document'), { status: 400 })
       const names = Object.keys(incoming.files ?? {})
       if (ONE_CASE && new Set(names.map(rel => rel.toLowerCase())).size !== names.length) throw Object.assign(new Error(msg`有两个文件的名字只差大小写，这台设备放不下两个`), { status: 409 })
     }
@@ -460,7 +481,7 @@ export function createApplier(store, items, { root: syncRoot, isBusy = () => fal
         await renameOver(one.tmp, one.file)
       })
       const still = async () => !isBusy(key) && (await items.docHashNow(key, opts)) === (current?.docHash ?? null)
-      if (incoming ? hasDoc : virtual) await writeDoc(key, incoming ? doc : EMPTY[key], opts, still)
+      if (incoming ? hasDoc : virtual) await writeDoc(key, incoming ? doc : emptyOf(key), opts, still, when)
       else if (type === 'card') {
         await lockFile(at(current.docRel), async () => {
           if (!(await still())) throw STALE
@@ -498,7 +519,8 @@ export function createApplier(store, items, { root: syncRoot, isBusy = () => fal
     }
 
     if (!incoming) {
-      if (virtual) entry.deleted = false
+      // Of the others parts are this device's own: they are emptied, not deleted.
+      if (virtual) entry.deleted = isPluginData(key)
       else if (type === 'chat') {
         await store.deleteChat(id)
         await rm(at(`media/${id}`), { recursive: true, force: true })
@@ -519,6 +541,7 @@ export function createApplier(store, items, { root: syncRoot, isBusy = () => fal
       await dropEmptyDirs(rel, '.')
     }
     if (!hasDoc && (type === 'draft' || type === 'look')) store.notify({ kind: 'card' })
+    if (!current) tellOwner(key)
     // The staging folder keeps only what is still on its way.
     for (const file of spent) await rm(file, { force: true }).catch(() => {})
     const after = await items.describe(key, opts)
@@ -606,6 +629,8 @@ export function createApplier(store, items, { root: syncRoot, isBusy = () => fal
   /** → 'done' | 'busy' | 'changed' (`onlyAsLeft`: not as the sync left it any more: the player played on, or deleted it). */
   async function restoreNow(from, entry, into, { onlyAsLeft = false } = {}) {
     if (isBusy(entry.key)) return 'busy'
+    // Its plugin uninstalled since, or its chat deleted: nowhere to put it.
+    if (isPluginData(entry.key) && !(await pluginData?.canTake(entry.key))) return 'changed'
     const asSynced = { kinds: new Set(entry.kinds ?? KINDS) }
     if (onlyAsLeft && entry.fp !== undefined) {
       // One that cannot be read has no changes of the player's to lose.
@@ -626,9 +651,11 @@ export function createApplier(store, items, { root: syncRoot, isBusy = () => fal
     into.items.push(saved)
     await noteEntry(into, saved)
     for (const rel of back) await writeFileAt(rel, keptFile(from, rel))
+    // Chosen now: with the time it was written (a copy keeps that on Windows) it would give way to the newer again.
+    if (type === 'frame') for (const rel of back) await utimes(at(rel), new Date(), new Date()).catch(() => {})
     if (entry.doc) {
       const { doc } = JSON.parse(await readFile(keptDoc(from, entry.doc), 'utf8'))
-      const value = doc ?? EMPTY[entry.key]
+      const value = doc ?? emptyOf(entry.key)
       if (value) await writeDoc(entry.key, value, { kinds: new Set(entry.docKinds) })
     }
     for (const rel of out) {
@@ -639,6 +666,7 @@ export function createApplier(store, items, { root: syncRoot, isBusy = () => fal
     if (type === 'card') store.notify({ kind: 'card', id, deleted: !entry.existed })
     if (type === 'chat') store.notify({ kind: 'chat', id, deleted: !entry.existed })
     if (type === 'draft' || type === 'look') store.notify({ kind: 'card' })
+    if (entry.existed) tellOwner(entry.key)
     saved.fp = await items.describe(entry.key, asSynced).then(item => item?.fp ?? null, () => undefined)
     await noteEntry(into, saved)
     return 'done'
@@ -646,7 +674,8 @@ export function createApplier(store, items, { root: syncRoot, isBusy = () => fal
 
   /**
    * 撤销这次: every entry of the batch back as it was, newest first, but what was changed or deleted here since: putting
-   * an old version over that would lose it without a word. `keys`: just these, whatever they are by now (the 同步回收站).
+   * an old version over that would lose it without a word. `keys`: just these, whatever they are by now (the 同步回收站),
+   * and with a card or a preset what its frames kept, where there is none now.
    * → the batch the undo made, its notes saying what was left: [{ key, busy } | { key, changed }].
    */
   async function undo(id, { keys = null } = {}) {
@@ -654,7 +683,11 @@ export function createApplier(store, items, { root: syncRoot, isBusy = () => fal
     if (!batch) throw Object.assign(new Error('no such batch'), { status: 404 })
     const into = begin({ what: keys ? 'restore' : 'undo', of: id, peer: batch.peer })
     const restored = new Set(batch.restored ?? [])
-    const entries = [...batch.items].reverse().filter(entry => (keys ? keys.includes(entry.key) : !restored.has(entry.key)))
+    const wanted = new Set(keys ?? [])
+    for (const frame of (keys ?? []).map(frameOf).filter(Boolean)) {
+      if (batch.items.some(entry => entry.key === frame && isDeleted(entry)) && (await isGone(frame))) wanted.add(frame)
+    }
+    const entries = [...batch.items].reverse().filter(entry => (keys ? wanted.has(entry.key) : !restored.has(entry.key)))
     for (const entry of entries) {
       const how = await restoreEntry(batch, entry, into, { onlyAsLeft: !keys })
       if (how === 'done') restored.add(entry.key)
@@ -667,25 +700,44 @@ export function createApplier(store, items, { root: syncRoot, isBusy = () => fal
     return into
   }
 
+  const isDeleted = entry => entry.deleted && entry.existed
+  const isGone = async key => !(await items.describe(key, ALL).catch(() => null))
+  /** Which entries are the 同步回收站's; asked of every one, the newest batch first. */
+  function binOf() {
+    const gaveWay = new Map()
+    return entry => {
+      if (entry.note !== GAVE_WAY || !entry.existed) return isDeleted(entry)
+      gaveWay.set(entry.key, (gaveWay.get(entry.key) ?? 0) + 1)
+      return gaveWay.get(entry.key) <= KEEP_GAVE_WAY
+    }
+  }
+
   /**
    * The 同步回收站: what syncs deleted here and is still kept: [{ batch, at, peer, key, kind, label }]. Not what is here
-   * again (the partner took its deletion back): put back from here, the old copy would lie over what it is now.
+   * again (the partner took its deletion back): put back from here, the old copy would lie over what it is now. And what
+   * gave way to a newer one (`replaced: true`), which is here. What a card's or a preset's frames kept comes back with it
+   * (undo): no row of its own. Nor has what a plugin kept while the plugin, or the chat, is not here. While they are, it has
+   * one whatever the plugin has written since it was emptied: that is something else, not the old rows back.
    */
   async function trash() {
     const out = []
     const gone = new Map()
-    const isGone = async key => {
-      if (!gone.has(key)) gone.set(key, !(await items.describe(key, ALL).catch(() => null)))
+    const goneNow = async key => {
+      if (!gone.has(key)) gone.set(key, await isGone(key))
       return gone.get(key)
     }
+    const bin = binOf()
     for (const batch of await batches()) {
-      for (const entry of batch.items) if (entry.deleted && entry.existed && !(batch.restored ?? []).includes(entry.key) && await isGone(entry.key)) out.push({ batch: batch.id, at: batch.at, peer: batch.peer, key: entry.key, kind: entry.kind, label: entry.label })
+      const rows = []
+      for (const entry of batch.items.filter(bin)) if ((!isPluginData(entry.key) || (await pluginData?.canTake(entry.key))) && !(batch.restored ?? []).includes(entry.key) && (!entry.deleted || isPluginData(entry.key) || (await goneNow(entry.key)))) rows.push(entry)
+      const along = new Set(rows.filter(isDeleted).map(entry => frameOf(entry.key)))
+      for (const entry of rows) if (!entry.deleted || !along.has(entry.key)) out.push({ batch: batch.id, at: batch.at, peer: batch.peer, key: entry.key, kind: entry.kind, label: entry.label, ...(entry.deleted ? {} : { replaced: true }) })
     }
     return out
   }
 
   /**
-   * Old batches go: after 7 days, beyond the newest 20, and the oldest past 1 GB. What they deleted is the 同步回收站: it
+   * Old batches go: after 7 days, beyond the newest 20, and the oldest past 1 GB. What the 同步回收站 has of them (binOf)
    * stays its 30 days whatever the rest takes, and does not count against it.
    */
   async function prune(now = Date.now()) {
@@ -697,22 +749,22 @@ export function createApplier(store, items, { root: syncRoot, isBusy = () => fal
     }
     let kept = 0
     let bytes = 0
+    const bin = binOf()
     for (const batch of await batches()) {
       const age = now - Date.parse(batch.at)
-      const bin = entry => entry.deleted && entry.existed
-      const rest = batch.items.filter(entry => !bin(entry))
-      const binned = batch.items.filter(bin)
+      const binned = new Set(batch.items.filter(bin))
+      const rest = batch.items.filter(entry => !binned.has(entry))
       const size = rest.reduce((sum, entry) => sum + (entry.bytes ?? 0), 0)
       const dropRest = rest.length > 0 && (age > KEEP_DAYS * DAY || ++kept > KEEP_BATCHES || (bytes + size > KEEP_BYTES && bytes > 0))
       if (!dropRest) bytes += size
       const dropBin = age > KEEP_DELETED_DAYS * DAY
-      if ((dropRest || !rest.length) && (dropBin || !binned.length)) {
+      if ((dropRest || !rest.length) && (dropBin || !binned.size)) {
         await rm(batchDir(batch.id), { recursive: true, force: true, maxRetries: 3 })
         continue
       }
       if (!dropRest || !rest.length) continue
       for (const entry of rest) await dropKept(batch, entry)
-      batch.items = binned
+      batch.items = [...binned]
       await saveBatch(batch)
     }
   }

@@ -1,3 +1,4 @@
+// @ts-check
 // How each worldbook entry of a created card is set up: always sent or only
 // when its keywords come up, where it goes in the context, and in what order.
 // Worked out from the plan by rules, never by the model, so the same plan
@@ -84,7 +85,7 @@ export function configureEntries(input) {
       const words = new Set([...String(entry.owner || entry.name).split(SPLIT), ...entry.keywords].filter(Boolean))
       const joins = group && [...words].some(word => group.has(word))
       if (group && !joins) order = nextBlock(order)
-      group = joins ? new Set([...group, ...words]) : words
+      group = joins ? new Set([.../** @type {Set<string>} */ (group), ...words]) : words
       entry.order = order++
     }
     if (group) order = nextBlock(order)

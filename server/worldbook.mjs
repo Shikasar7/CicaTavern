@@ -1,3 +1,4 @@
+// @ts-check
 // Worldbook normalization and keyword activation. Accepts both the card-embedded
 // `character_book` shape and SillyTavern's standalone world file shape.
 import { mergedInitvar, readInitvar } from './initial-vars.mjs'
@@ -7,13 +8,18 @@ import { hasAnyVariableMacros } from '../web/shared/vars.js'
 import { msg } from './i18n.mjs'
 import { guardedTest } from './regex-guard.mjs'
 
+/** @import { FileJson } from '../types/card.d.ts' */
+/** @import { BookEntries, BookPatch, EntryChange, EntryExtra, FoundEntry, RecursionMode, WorldBook, WorldEntry } from '../types/worldbook.d.ts' */
+
 // SillyTavern selectiveLogic values.
 const AND_ANY = 0
 const NOT_ALL = 1
 const NOT_ANY = 2
 const AND_ALL = 3
 
+/** @param {unknown} value */
 const str = value => (typeof value === 'string' ? value : '')
+/** @param {unknown} value @returns {string[]} */
 const list = value =>
   (Array.isArray(value) ? value : typeof value === 'string' ? value.split(',') : [])
     .map(item => String(item).trim())
@@ -27,10 +33,11 @@ export { EXTENSIBLE_MARK, withoutGrowMarks } from './initial-vars.mjs'
 // (depth, group, sticky…) as `extra`, so its export gives SillyTavern them back.
 const READ = new Set(['uid', 'id', 'comment', 'name', 'keys', 'key', 'secondary_keys', 'keysecondary', 'selective', 'selectiveLogic', 'content', 'constant', 'enabled', 'disable', 'insertion_order', 'order', 'position', 'case_sensitive', 'caseSensitive', 'matchWholeWords', 'probability', 'useProbability', 'extensions'])
 const READ_EXT = new Set(['position', 'selectiveLogic', 'probability', 'useProbability', 'case_sensitive', 'match_whole_words'])
-const camel = key => key.replace(/_([a-z])/g, (_, c) => c.toUpperCase())
+const camel = (/** @type {string} */ key) => key.replace(/_([a-z])/g, (_, c) => c.toUpperCase())
 
-/** What SillyTavern keeps of an entry and this app does not read, in world-file names. */
+/** What SillyTavern keeps of an entry and this app does not read, in world-file names. @param {FileJson} raw - the entry as a file has it. */
 export function extraOf(raw) {
+  /** @type {EntryExtra} */
   const extra = {}
   for (const [key, value] of Object.entries(raw)) if (!READ.has(key)) extra[key] = value
   // character_book keeps SillyTavern's fields under extensions, in snake case.
@@ -46,9 +53,12 @@ export function extraOf(raw) {
  * SillyTavern's recursion switches of an entry (world file, or a card's extensions), kept in `extra` even for a book
  * that keeps nothing else: excludeRecursion (not found through other entries), preventRecursion (its text finds no
  * others), delayUntilRecursion (found only through other entries; a number: from that level of them on).
+ * @param {FileJson} raw
+ * @param {number} position
  */
 function recursionOf(raw, position) {
   const ext = raw.extensions && typeof raw.extensions === 'object' ? raw.extensions : {}
+  /** @type {EntryExtra} */
   const out = {}
   if ((raw.excludeRecursion ?? ext.exclude_recursion) === true) out.excludeRecursion = true
   if ((raw.preventRecursion ?? ext.prevent_recursion) === true) out.preventRecursion = true
@@ -74,6 +84,7 @@ export const MAX_DEPTH = 9999
  * elsewhere (a constant one in the frozen prefix, a keyword one with the turn's message: 随这一轮). A keyword entry
  * set 紧挨着回复 before there was @深度 is @深度 0. One at a depth is sent again each turn, there, and taken out of the
  * older messages (engine.mjs placeDeepLore), as SillyTavern does.
+ * @param {Pick<WorldEntry, 'position' | 'constant' | 'extra'> | null | undefined} entry
  */
 export function depthOf(entry) {
   if (!entry) return null
@@ -84,13 +95,14 @@ export function depthOf(entry) {
   return !entry.constant && entry.extra?.cicaSend === 'near' ? 0 : null
 }
 
-/** An entry's recursion switches, as recursionOf keeps them: { exclude, prevent, delay } (delay 0: not delayed). */
+/** An entry's recursion switches, as recursionOf keeps them: { exclude, prevent, delay } (delay 0: not delayed). @param {Pick<WorldEntry, 'extra'>} entry */
 export function recursionFlags(entry) {
   const extra = entry.extra ?? {}
   const delay = extra.delayUntilRecursion
-  return { exclude: extra.excludeRecursion === true, prevent: extra.preventRecursion === true, delay: delay === true ? 1 : Number.isFinite(delay) && delay >= 1 ? delay : 0 }
+  return { exclude: extra.excludeRecursion === true, prevent: extra.preventRecursion === true, delay: delay === true ? 1 : Number.isFinite(delay) && /** @type {number} */ (delay) >= 1 ? /** @type {number} */ (delay) : 0 }
 }
 
+/** @param {FileJson} raw @param {number} index @returns {WorldEntry} */
 function normalizeEntry(raw, index, { keep = false } = {}) {
   const ext = raw.extensions && typeof raw.extensions === 'object' ? raw.extensions : {}
   const comment = str(raw.comment || raw.name).trim()
@@ -121,9 +133,13 @@ function normalizeEntry(raw, index, { keep = false } = {}) {
 }
 
 /**
- * @param standalone - an imported world file (not a card's own book): it keeps
+ * @param {any} input - a file's JSON: a world file, or a card's character_book.
+ * @param {string} [fallbackName]
+ * @param {object} [options]
+ * @param {boolean} [options.standalone] - an imported world file (not a card's own book): it keeps
  *   each entry's SillyTavern fields (`extras`), and the description and scan
  *   depth this app's own export writes.
+ * @returns {WorldBook}
  */
 export function normalizeBook(input, fallbackName = '世界书', { standalone = false } = {}) {
   if (!input || typeof input !== 'object') throw httpError(400, msg`世界书格式无效`)
@@ -136,7 +152,7 @@ export function normalizeBook(input, fallbackName = '世界书', { standalone = 
   const book = {
     id: newId(),
     name: str(input.name).trim() || fallbackName,
-    entries: rawEntries.filter(e => e && typeof e === 'object').map((raw, index) => normalizeEntry(raw, index, { keep: standalone })),
+    entries: rawEntries.filter((/** @type {unknown} */ e) => e && typeof e === 'object').map((/** @type {FileJson} */ raw, /** @type {number} */ index) => normalizeEntry(raw, index, { keep: standalone })),
     importedAt: new Date().toISOString(),
   }
   if (!standalone) return book
@@ -150,6 +166,9 @@ export function normalizeBook(input, fallbackName = '世界书', { standalone = 
  * edited here, each over the SillyTavern fields its card's file has for it
  * (`raw`, the character_book there: depth, group, sticky…), so the book plays
  * and exports as the card's did. Entries made here have none.
+ * @param {WorldBook} book
+ * @param {any} [raw]
+ * @returns {WorldBook}
  */
 export function standaloneBook(book, raw = null, { name = '' } = {}) {
   const rawEntries = raw && typeof raw === 'object' ? (Array.isArray(raw.entries) ? raw.entries : Object.values(raw.entries ?? {})) : []
@@ -168,14 +187,15 @@ export function standaloneBook(book, raw = null, { name = '' } = {}) {
   }
 }
 
-/** A new empty book (世界书 → 新建, or the target of entries moved out of another). */
+/** A new empty book (世界书 → 新建, or the target of entries moved out of another). @param {unknown} name @returns {WorldBook} */
 export function emptyBook(name) {
   return { id: newId(), name: cleanBookName(name) || msg`新世界书`, entries: [], importedAt: new Date().toISOString(), extras: true }
 }
 
+/** @param {unknown} value */
 const cleanBookName = value => (typeof value === 'string' ? value.replace(/\s+/g, ' ').trim().slice(0, 100) : '')
 
-/** How many recent messages a book's keywords are looked for in; null follows the setting. */
+/** How many recent messages a book's keywords are looked for in; null follows the setting. @param {unknown} value */
 export function scanDepthOf(value) {
   if (value === null || value === undefined || value === '') return null
   const depth = Math.trunc(Number(value))
@@ -186,6 +206,8 @@ export function scanDepthOf(value) {
  * An imported book's own fields: `{ name, description, scanDepth }`. None of
  * them is in a chat's prefix: the name and description are for the player, and
  * the scan depth decides which keyword entries a turn sends.
+ * @param {WorldBook} book
+ * @param {{ name?: unknown, description?: unknown, scanDepth?: unknown }} [change] - one left out stays.
  */
 export function editBookInfo(book, change = {}) {
   if (change.name !== undefined) {
@@ -198,7 +220,7 @@ export function editBookInfo(book, change = {}) {
   return book
 }
 
-/** Entry text with any EJS removed (used when a template cannot be rendered). */
+/** Entry text with any EJS removed (used when a template cannot be rendered). @param {Pick<WorldEntry, 'content'>} entry @returns {string} */
 export function entryText(entry) {
   return stripTemplates(splitDecorators(entry.content).body).trim()
 }
@@ -207,17 +229,19 @@ export function entryText(entry) {
  * Entries that hold initial variables rather than prompt text: an `[initvar]`-style
  * title (also ST-Prompt-Template's `[InitialVariables]`) or `@@initial_variables`.
  * Entries imported before the decorator was read are checked again here.
+ * @param {Pick<WorldEntry, 'initvar' | 'content'>} entry
  */
 export function isInitvar(entry) {
   return Boolean(entry.initvar) || decoratorsOf(entry.content).has('@@initial_variables')
 }
 
 /** ST-Prompt-Template's own initial-variable entries (its `initial` scope), not MVU's [InitVar]. */
-const pluginInitvar = entry => /\[InitialVariables\]/i.test(entry.comment) || decoratorsOf(entry.content).has('@@initial_variables')
+const pluginInitvar = (/** @type {WorldEntry} */ entry) => /\[InitialVariables\]/i.test(entry.comment) || decoratorsOf(entry.content).has('@@initial_variables')
 
 /**
  * Initial state from `[initvar]`-style entries (JSON or YAML).
- * @param render - entry => its text to parse; by default its EJS is taken out
+ * @param {BookEntries[]} books
+ * @param {(entry: WorldEntry) => string} [render] - entry => its text to parse; by default its EJS is taken out
  *   (chats.mjs renders it once when a chat starts, as ST-Prompt-Template does).
  */
 export function initialState(books, render = entryText) {
@@ -225,12 +249,16 @@ export function initialState(books, render = entryText) {
   return readInitvar(books.flatMap(book => book.entries.filter(isInitvar)), render)
 }
 
-/** The same variables with MVU's marks left in, for what a card lets grow. */
+/** The same variables with MVU's marks left in, for what a card lets grow. @param {BookEntries[]} books @param {(entry: WorldEntry) => string} [render] */
 export function markedInitialState(books, render = entryText) {
   return mergedInitvar(books.flatMap(book => book.entries.filter(isInitvar)), render)
 }
 
-/** The values ST-Prompt-Template keeps as `initial` variables: from [InitialVariables] / @@initial_variables entries only. */
+/**
+ * The values ST-Prompt-Template keeps as `initial` variables: from [InitialVariables] / `@@initial_variables` entries only.
+ * @param {BookEntries[]} books
+ * @param {(entry: WorldEntry) => string} [render]
+ */
 export function templateInitialVariables(books, render = entryText) {
   return readInitvar(books.flatMap(book => book.entries.filter(pluginInitvar)), render)
 }
@@ -240,23 +268,26 @@ export function templateInitialVariables(books, render = entryText) {
  * among them) cannot live in the frozen prefix; it is rendered with the current state every turn.
  * So is one made constant by `@@activate` and one rendered before matching
  * (`preprocessed`): decorator features stay out of the prefix.
+ * @param {WorldEntry} entry
  */
 export function isDynamic(entry) {
   // perTurn: a chat on the new macro rules marks an entry with a macro that changes each turn (chats.mjs booksForCard).
   return entry.perTurn === true || changesWithState(entry)
 }
-const changesWithState = entry => Boolean(entry.preprocessed) || hasTemplate(entry.content) || hasAnyVariableMacros(entry.content) || decoratorsOf(entry.content).has('@@activate')
+const changesWithState = (/** @type {WorldEntry} */ entry) => Boolean(entry.preprocessed) || hasTemplate(entry.content) || hasAnyVariableMacros(entry.content) || decoratorsOf(entry.content).has('@@activate')
 
 /**
  * A constant @深度 entry out of the prefix only for a macro that changes each turn ({{time}}…, perTurn): worked out each
  * turn and still placed at its depth (plans/58: when it is worked out and where it goes are apart). One with templates
  * or variable macros goes with the dynamic ones, as before.
+ * @param {WorldEntry} e
  */
 const perTurnDeep = e => e.perTurn === true && e.position === AT_DEPTH && !changesWithState(e)
 
 /**
  * Sent every turn regardless of keywords: constant, or `@@activate`. `@@dont_activate`
  * keeps an entry out of every turn (getwi can still read it; activewi with `force` sends it).
+ * @param {Pick<WorldEntry, 'content' | 'constant'>} entry
  */
 export function isConstant(entry) {
   const decorators = decoratorsOf(entry.content)
@@ -265,12 +296,13 @@ export function isConstant(entry) {
 }
 
 /** Never sent as an entry of its own: initial variables, and entries that only run before each turn (`@@only_preload`). */
-const special = entry => isInitvar(entry) || decoratorsOf(entry.content).has('@@only_preload')
+const special = (/** @type {WorldEntry} */ entry) => isInitvar(entry) || decoratorsOf(entry.content).has('@@only_preload')
 
 /**
  * Entries run first in each turn's template sandbox, their output dropped, so
  * their define()s exist for the rest (ST-Prompt-Template's preload, which here
  * happens every turn): `@@preload` on an enabled entry, `@@only_preload` on any.
+ * @param {BookEntries[]} books
  */
 export function preloadEntries(books) {
   return sortEntries(books.flatMap(book => book.entries.filter(entry => {
@@ -280,7 +312,7 @@ export function preloadEntries(books) {
   })))
 }
 
-/** Entries whose content and keywords are rendered before keyword matching (`@@preprocessing` / a [Preprocessing] title). */
+/** Entries whose content and keywords are rendered before keyword matching (`@@preprocessing` / a [Preprocessing] title). @param {WorldEntry} entry */
 export function isPreprocessing(entry) {
   return entry.enabled && !special(entry) && (/\[Preprocessing\]/i.test(entry.comment) || decoratorsOf(entry.content).has('@@preprocessing'))
 }
@@ -289,25 +321,27 @@ export function isPreprocessing(entry) {
  * SillyTavern positions 2–4 (author's note top/bottom, @depth) put an entry
  * near the end of the context, usually rules the model must apply every turn
  * (MVU's 变量输出格式 / 变量更新规则 sit at @D0).
- * @param atDepth - whether @depth (4) entries go at their depth each turn (a chat whose prefix was built since there
+ * @param {Pick<WorldEntry, 'position'>} entry
+ * @param {object} [options]
+ * @param {boolean} [options.atDepth] - whether `@depth` (4) entries go at their depth each turn (a chat whose prefix was built since there
  *   was @深度: chat.loreAtDepth), so not into the prefix.
  */
 export function isLate(entry, { atDepth = true } = {}) {
   return entry.position >= 2 && entry.position <= (atDepth ? 3 : 4)
 }
 
-/** Constant entries sent each turn at their depth (a chat with loreAtDepth): the static ones placed at @深度. */
+/** Constant entries sent each turn at their depth (a chat with loreAtDepth): the static ones placed at @深度. @param {BookEntries[]} books */
 export function deepConstantEntries(books) {
   return sortEntries(books.flatMap(book => book.entries.filter(e => (inPrefix(e) || (constantText(e) && perTurnDeep(e))) && e.position === AT_DEPTH)))
 }
 
 /** Sent each turn as an entry of its own when constant: not initial variables or preload-only. */
-const constantText = e => e.enabled && isConstant(e) && !special(e)
+const constantText = (/** @type {WorldEntry} */ e) => e.enabled && isConstant(e) && !special(e)
 
 /** Static constant entries: rendered into a chat's frozen prefix when it starts. */
-export const inPrefix = e => e.enabled && isConstant(e) && !special(e) && !isDynamic(e)
+export const inPrefix = (/** @type {WorldEntry} */ e) => e.enabled && isConstant(e) && !special(e) && !isDynamic(e)
 
-/** Constant entries that never change: they go into the cached prefix. */
+/** Constant entries that never change: they go into the cached prefix. @param {BookEntries[]} books */
 export function constantEntries(books) {
   return sortEntries(books.flatMap(book => book.entries.filter(e => inPrefix(e) && !isLate(e, { atDepth: false }))))
 }
@@ -318,11 +352,13 @@ export function constantEntries(books) {
  * one-line reminder naming them: re-sending their full text every turn would
  * pile up in the history, and the history cannot be edited without losing the
  * cache for everything after the edit.
+ * @param {BookEntries[]} books
  */
 export function lateEntries(books, { atDepth = true } = {}) {
   return sortEntries(books.flatMap(book => book.entries.filter(e => inPrefix(e) && isLate(e, { atDepth }))))
 }
 
+/** @param {Pick<WorldEntry, 'comment' | 'content'>} entry */
 export function entryTitle(entry) {
   return entry.comment || entryText(entry).replace(/\s+/g, ' ').slice(0, 16)
 }
@@ -330,15 +366,18 @@ export function entryTitle(entry) {
 /**
  * Constant entries rendered fresh each turn, at the tail. `atDepth` (chat.loreAtDepth): a @深度 one only out of the
  * prefix for its per-turn macros goes at its depth instead (deepConstantEntries).
+ * @param {BookEntries[]} books
  */
 export function dynamicEntries(books, { atDepth = false } = {}) {
   return sortEntries(books.flatMap(book => book.entries.filter(e => constantText(e) && isDynamic(e) && !(atDepth && perTurnDeep(e)))))
 }
 
+/** @param {WorldEntry[]} entries */
 function sortEntries(entries) {
   return [...entries].sort((a, b) => a.order - b.order)
 }
 
+/** @param {string} key @param {WorldEntry} entry @returns {(text: string) => boolean} */
 function keyMatcher(key, entry) {
   const regex = /^\/(.+)\/([a-z]*)$/s.exec(key)
   if (regex) {
@@ -361,6 +400,7 @@ function keyMatcher(key, entry) {
   return text => (entry.caseSensitive ? text : text.toLowerCase()).includes(needle)
 }
 
+/** @param {WorldEntry} entry @param {string} text */
 function entryMatches(entry, text) {
   if (entry.keys.length === 0) return false
   if (!entry.keys.some(key => keyMatcher(key, entry)(text))) return false
@@ -376,7 +416,7 @@ function entryMatches(entry, text) {
 
 // 递归触发 (设置 → 世界书与状态 → 扫描与状态): 'off'; 'keyword', the text of entries found by keyword finds more;
 // 'all', the always-on entries' text too, as SillyTavern does.
-export const RECURSION_MODES = Object.freeze(['off', 'keyword', 'all'])
+export const RECURSION_MODES = Object.freeze(/** @type {RecursionMode[]} */ (['off', 'keyword', 'all']))
 // Levels of entries found through entries, at most: a book of entries naming each other stops here.
 export const MAX_RECURSION = 5
 // What recursion may add in a turn, at most: nearer levels first, a smaller 顺序 first within one. The rest waits
@@ -385,17 +425,21 @@ export const RECURSION_BUDGET = Object.freeze({ entries: 10, chars: 8000 })
 
 /**
  * Keyword-triggered entries for this turn.
- * @param books - active books.
- * @param scanText - recent story text plus the player's input, or a function
+ * @template {BookEntries & { id: string }} Book
+ * @param {Book[]} books - active books.
+ * @param {string | ((book: Book) => string)} scanText - recent story text plus the player's input, or a function
  *   giving it for a book (a book may scan its own number of messages).
- * @param recentlyInjected - `${bookId}:${uid}` refs still visible in recent turns.
- * @param options.recursion - RECURSION_MODES: whether what was found finds more, level by level, as SillyTavern's
+ * @param {{ has: (ref: string) => boolean }} recentlyInjected - `${bookId}:${uid}` refs still visible in recent turns.
+ * @param {object} [options]
+ * @param {RecursionMode} [options.recursion] - RECURSION_MODES: whether what was found finds more, level by level, as SillyTavern's
  *   recursive scan, by each entry's switches (recursionFlags). An entry still visible in recent turns is not sent
  *   again, and its text finds nothing new: what it found came with it.
  */
 export function triggeredEntries(books, scanText, recentlyInjected, { recursion = 'off' } = {}) {
+  /** @type {FoundEntry[]} */
   const hits = []
   const looked = new Set()
+  /** @type {{ book: Book, entry: WorldEntry, ref: string, flags: ReturnType<typeof recursionFlags> }[]} */
   const candidates = []
   for (const book of books) {
     for (const entry of book.entries) {
@@ -406,10 +450,12 @@ export function triggeredEntries(books, scanText, recentlyInjected, { recursion 
     }
   }
   // What recursion has added so far this turn (RECURSION_BUDGET).
+  /** @type {{ entries: number, chars: number, full?: boolean }} */
   const spent = { entries: 0, chars: 0 }
   const byOrder = [...candidates].sort((a, b) => a.entry.order - b.entry.order)
   // Those of `candidates` the text matches at this level, once each; the ones sent, as found.
-  const find = (level, textOf) => {
+  const find = (/** @type {number} */ level, /** @type {(book: Book) => string} */ textOf) => {
+    /** @type {typeof candidates} */
     const found = []
     for (const item of level ? byOrder : candidates) {
       if (looked.has(item.ref)) continue
@@ -454,8 +500,12 @@ export function triggeredEntries(books, scanText, recentlyInjected, { recursion 
 /**
  * Enabled entries whose keywords `text` matches, constant ones too, as
  * ST-Prompt-Template's activateWorldInfoByKeywords selects them: [{ book, entry }].
+ * @template {BookEntries} Book
+ * @param {Book[]} books
+ * @param {string} text
  */
 export function keywordEntries(books, text) {
+  /** @type {{ book: Book, entry: WorldEntry }[]} */
   const found = []
   for (const book of books) {
     for (const entry of book.entries) {
@@ -466,17 +516,18 @@ export function keywordEntries(books, text) {
   return found
 }
 
-/** "27 entries, 26 in use, 19 of them constant", as the settings show a book. */
+/** "27 entries, 26 in use, 19 of them constant", as the settings show a book. @param {BookEntries} book */
 export function bookCounts(book) {
   const enabled = book.entries.filter(e => e.enabled !== false)
   return { entries: book.entries.length, enabled: enabled.length, constant: enabled.filter(e => e.constant).length }
 }
 
 // What of an entry the frozen prefix holds: its text, title and place, and whether it is in at all.
+/** @type {(keyof WorldEntry)[]} */
 const PREFIX_FIELDS = ['enabled', 'constant', 'content', 'comment', 'order', 'position']
 const MAX_ENTRIES = 2000
 
-/** An entry's fields as the page edits them; anything else in `change` is left alone. */
+/** An entry's fields as the page edits them; anything else in `change` is left alone. @param {WorldEntry} entry @param {EntryChange} change */
 function editEntry(entry, change) {
   if (typeof change.enabled === 'boolean') entry.enabled = change.enabled
   if (typeof change.constant === 'boolean') entry.constant = change.constant
@@ -491,6 +542,7 @@ function editEntry(entry, change) {
     if (Number.isFinite(order)) entry.order = Math.min(99999, Math.max(-99999, order))
   }
   // 递归: SillyTavern's switches, kept in extra (recursionOf) where its export finds them.
+  /** @type {FileJson} */
   const switches = { excludeRecursion: change.excludeRecursion, preventRecursion: change.preventRecursion, delayUntilRecursion: change.delayUntilRecursion }
   if (change.position !== undefined) {
     const position = Math.trunc(Number(change.position))
@@ -526,11 +578,14 @@ function editEntry(entry, change) {
  * Returns whether a chat's frozen prefix would now come out different, so the
  * page can say an open chat keeps the old text until it is applied again;
  * keyword entries and templated ones are read every turn.
+ * @template {BookEntries} Book
+ * @param {Book} book
+ * @param {BookPatch} [patch]
  */
 export function editBook(book, patch = {}) {
   let prefix = false
   let added = null
-  const touches = (before, after) => (inPrefix(before) || inPrefix(after)) && PREFIX_FIELDS.some(key => before[key] !== after[key])
+  const touches = (/** @type {WorldEntry} */ before, /** @type {WorldEntry} */ after) => (inPrefix(before) || inPrefix(after)) && PREFIX_FIELDS.some(key => before[key] !== after[key])
   for (const change of Array.isArray(patch.entries) ? patch.entries : []) {
     const entry = book.entries.find(e => e.uid === String(change?.uid))
     if (!entry) continue
@@ -558,9 +613,9 @@ export function editBook(book, patch = {}) {
   // prefix may change.
   if (Array.isArray(patch.arrange)) {
     const before = constantEntries([book]).map(e => e.uid).join('\n')
-    const at = new Map(patch.arrange.map((uid, index) => [String(uid), index]))
-    const rank = e => (at.has(e.uid) ? at.get(e.uid) : at.size)
-    book.entries = book.entries.map((e, index) => [e, index]).sort(([a, i], [b, j]) => rank(a) - rank(b) || i - j).map(([e]) => e)
+    const at = new Map(patch.arrange.map((uid, index) => /** @type {const} */ ([String(uid), index])))
+    const rank = (/** @type {WorldEntry} */ e) => (at.has(e.uid) ? /** @type {number} */ (at.get(e.uid)) : at.size)
+    book.entries = book.entries.map((e, index) => /** @type {const} */ ([e, index])).sort(([a, i], [b, j]) => rank(a) - rank(b) || i - j).map(([e]) => e)
     if (constantEntries([book]).map(e => e.uid).join('\n') !== before) prefix = true
   }
   return { book, prefix, added }
@@ -570,11 +625,14 @@ export function editBook(book, patch = {}) {
  * Copies of entries into a book (移动/复制到): each keeps its number unless the
  * book has it already, and all it carries (its SillyTavern fields too).
  * `prefix`: a constant entry arrived, so chats using the book start differently.
+ * @param {BookEntries} book
+ * @param {WorldEntry[]} entries
  */
 export function addEntries(book, entries) {
   if (book.entries.length + entries.length > MAX_ENTRIES) throw httpError(400, msg`条目太多（最多 ${MAX_ENTRIES} 条）`)
   const taken = new Set(book.entries.map(e => e.uid))
   let next = book.entries.reduce((max, e) => Math.max(max, Number(e.uid) || 0), -1) + 1
+  /** @type {string[]} */
   const added = []
   let prefix = false
   for (const entry of entries) {
@@ -599,14 +657,16 @@ const WORLD_DEFAULTS = { addMemo: true, depth: 4, group: '', groupOverride: fals
  * this app keeps them, over the fields they came with. Books imported before
  * those were kept have only what this app reads. The description and scan
  * depth go along for this app to read back; SillyTavern leaves them alone.
+ * @param {BookEntries & Pick<WorldBook, 'name' | 'description' | 'scanDepth'>} book
  */
 export function worldFile(book) {
   const numbered = book.entries.map(e => e.uid).filter(uid => /^\d+$/.test(uid)).map(Number)
   let next = Math.max(-1, ...numbered) + 1
+  /** @type {Record<number, FileJson>} */
   const entries = {}
   book.entries.forEach((entry, index) => {
-    // SillyTavern numbers its entries; one named otherwise gets the next number.
-    const uid = /^\d+$/.test(entry.uid) ? Number(entry.uid) : next++
+    // SillyTavern numbers its entries; one named otherwise, or as another before it, gets the next number.
+    const uid = /^\d+$/.test(entry.uid) && !(Number(entry.uid) in entries) ? Number(entry.uid) : next++
     const extra = entry.extra ?? {}
     entries[uid] = {
       ...WORLD_DEFAULTS,

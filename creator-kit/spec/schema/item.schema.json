@@ -143,6 +143,11 @@
         "maxLength": 300
       }
     },
+    "accessNote": {
+      "description": "扩展才有：给审核的人的说明，比如检查工具标出来的地方为什么要那样写。只有审核时看得到",
+      "type": "string",
+      "maxLength": 600
+    },
     "changes": {
       "description": "这次改了什么（更新时）",
       "type": "string",

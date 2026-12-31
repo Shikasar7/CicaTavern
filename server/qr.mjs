@@ -1,3 +1,4 @@
+// @ts-check
 // QR codes for the phone links (设置 → 手机访问): byte mode at error correction level M, drawn as an SVG.
 // The links are short, so versions 1 to 15 (up to 412 bytes) are all there is here.
 
@@ -221,7 +222,7 @@ function penalty(cells) {
   return score + (Math.ceil(Math.abs(dark * 20 - total * 10) / total) - 1) * 10
 }
 
-/** The modules of a code for `text`, rows of 0 and 1; null when it is too long for one. */
+/** The modules of a code for `text`, rows of 0 and 1; null when it is too long for one. @returns {number[][] | null} */
 export function qrMatrix(text) {
   const bytes = [...Buffer.from(String(text), 'utf8')]
   const version = versionFor(bytes)

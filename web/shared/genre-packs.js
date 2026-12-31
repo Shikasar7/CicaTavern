@@ -1,3 +1,4 @@
+// @ts-check
 import { SKILLS } from './game/battle.js'
 import { GROWTH_LEVELS, cleanForms, cleanGrowth } from './game/growth.js'
 import { LEVELS, cleanRulebook, cleanTypes } from './game/sheet.js'

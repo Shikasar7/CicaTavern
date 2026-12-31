@@ -1,3 +1,4 @@
+// @ts-check
 // CicaTavern.events (plans/76 第一批): what the page tells every card's and plugin's frame as it happens, by kind, each
 // with a number of its own frame's (web/compat.js tellFrames). Apart from SillyTavern's events (th-api.js), which stay
 // as cards know them: these say what those cannot (how a turn ended, a branch changed, the app gone to the background).

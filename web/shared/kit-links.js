@@ -1,3 +1,4 @@
+// @ts-check
 // Where the creator kit is (plans/55 第四节; plans/46 第 4 节): the public repository and its mirror in mainland China, and
 // the raw files on each. A plugin file the app or the kit writes says so at its top ($schema, $comment), the frames'
 // CicaTavern.help() and 「复制给 AI 的说明」 too, so an author's agent finds the kit from the file. Only here: written into
@@ -33,7 +34,7 @@ export function withPluginHeader(file) {
  * this app's version, what it may do, the app it asks for, where the kit is. Nothing of the player's (no chats, keys or
  * data).
  * @param t - the page's t
- * @param plugin - { name, uses, requires }
+ * @param {{ name: string, uses?: string[], requires?: { app?: string } | null }} plugin - { name, uses, requires }
  * @param words - ability code → what the player reads for it
  */
 export function pluginNoteForAi({ t }, { name, uses = [], requires = null }, appVersion, words = {}) {

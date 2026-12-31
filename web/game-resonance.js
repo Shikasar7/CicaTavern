@@ -1,3 +1,4 @@
+// @ts-check
 import { t } from '/i18n.js'
 import { loadCutIn } from '/game-look.js'
 import { lessonBlock, resonanceFor } from '/shared/game/resonance.js'

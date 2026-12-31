@@ -1,3 +1,4 @@
+// @ts-check
 // 下载列表 (the user, 2026-12-19: 「最好有一个下载列表 能看到下载中的内容、进度、状态。像浏览器一样」): every install and update
 // asked for since the app started, as the server keeps them (/api/workshop/downloads), so leaving the page, closing the
 // workshop or loading the app again loses none: a button in the toolbar with how many are under way, its panel, and
@@ -38,6 +39,8 @@ export function taskLine(task, { size, rate = 0 }) {
     if (task.state === 'failed') return t`素材下载失败：${task.error}`
   }
   if (task.state === 'waiting') return t`排队中，等前一个完成`
+  // An extension's: what may be gone back to is saved first, which takes a while with many chats.
+  if (task.state === 'working' && task.snapshot) return `${t`正在存下现在的样子`}…${task.snapshot.total ? ` ${task.snapshot.done} / ${task.snapshot.total}` : ''}`
   if (task.state === 'working') return task.kind === 'install' ? t`正在核对和安装…` : t`正在核对和更新…`
   if (task.state === 'failed') return t`没装上：${task.error}`
   if (task.state === 'cancelled') return t`已取消`
@@ -63,7 +66,7 @@ export function taskLine(task, { size, rate = 0 }) {
  * @param onTurn - (ended: the tasks that ended since the last look, began: whether one began): the pages drawn again.
  * @param onShare - ({ active, share }) at each look, for the workshop's own button outside.
  */
-export function initDownloads({ api, el, toast, guard, icon, size, dialog, itemOf, picture, openItem, retry, onTurn = () => {}, onShare = () => {} }) {
+export function initDownloads({ api, el, toast, guard, icon, size, dialog, itemOf, picture, openItem, retry, onTurn = /** @type {(ended: any[]) => void} */ (() => {}), onShare = /** @type {(now: { active: number, share: number | null, words: string }) => void} */ (() => {}) }) {
   let answer = { downloads: [], tasks: [] }
   let read = 0
   let reading = null

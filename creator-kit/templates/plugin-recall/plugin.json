@@ -1,0 +1,20 @@
+{
+  "$schema": "https://raw.githubusercontent.com/CicaTavern-Workshop/creator-kit/main/spec/schema/plugin.schema.json",
+  "format": "cicatavern-plugin",
+  "version": 1,
+  "name": "记着约定",
+  "about": "这一轮提到了还没兑现的约定，就让模型先想起它，别的照应用挑的来。约定写在记忆簿里，标着「待办」。",
+  "release": { "id": "jizhe-yueding", "version": "1.0.0", "changes": "" },
+  "requires": { "app": "4.0.1" },
+  "scripts": [
+    {
+      "type": "script",
+      "id": "keep-promises",
+      "name": "挑记忆",
+      "enabled": true,
+      "content": "@file src/recall.js",
+      "info": "provideRecall：这一轮提到的待办约定排在最前面。",
+      "data": {}
+    }
+  ]
+}

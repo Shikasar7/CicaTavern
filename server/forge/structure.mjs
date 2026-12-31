@@ -1,3 +1,4 @@
+// @ts-check
 // 从已有卡学结构: what a card is built from, read by the program: how big it is, what it keeps track of, which of the
 // wizard's bricks it uses. Nothing here carries the card's writing. Its names, characters and story stay out, so a
 // model given this can learn how the card works without being able to copy it.
@@ -53,7 +54,7 @@ function bricksOf(card, { counts, blocks, scripts, entries, greetings }) {
 }
 
 /**
- * @returns { title, author, notes, entries: { total, always, keyword }, greetings, regex, values, format, scale, bricks, blocks }
+ * → { title, author, notes, entries: { total, always, keyword }, greetings, regex, values, format, scale, bricks, blocks }
  *   `author` and `notes` are for the player, to see whose it is and what they asked; they never go to the model.
  */
 export function cardStructure(card) {

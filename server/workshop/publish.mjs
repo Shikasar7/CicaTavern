@@ -23,6 +23,8 @@ import { PACK_MANIFEST } from '../card-pack.mjs'
 import { abilityPlan, cleanPluginFile, pluginCapacity } from '../plugins.mjs'
 import { pluginBase, versionIn } from '../../web/shared/file-kind.js'
 import { checkItemFile } from './checks.mjs'
+import { checkExtensionFile } from './extension-checks.mjs'
+import { cleanAccess, cleanHosts, moreAccess } from '../../web/shared/extension-access.js'
 import { zipProblem, zipSource } from './zip-source.mjs'
 
 export const SUBMISSION_FORMAT = 'cicatavern-submission'
@@ -32,7 +34,7 @@ export const ADULT_PLEDGE = '2026-12-7'
 export { MAX_PACK_FILE }
 export const FILES_LIST = 'files.json'
 // What the 发布 page's form may hold (itemOf keeps to it; the 创作者工具包's spec/item.md states it: workshop/fields.mjs).
-export const ITEM_LIMITS = Object.freeze({ slug: 48, name: 80, summary: 200, description: 2000, tags: 8, tagLength: 20, ratingWhy: 6, ratingWhyLength: 20, source: 80, scriptsWhy: 300, changes: 600, credits: CREDITS.most, creditName: CREDITS.name, creditRole: CREDITS.role })
+export const ITEM_LIMITS = Object.freeze({ slug: 48, name: 80, summary: 200, description: 2000, tags: 8, tagLength: 20, ratingWhy: 6, ratingWhyLength: 20, source: 80, scriptsWhy: 300, accessNote: 600, changes: 600, credits: CREDITS.most, creditName: CREDITS.name, creditRole: CREDITS.role })
 
 /**
  * 贡献者 as the page wrote them → the item's, or thrown in words on the first wrong one. A row left empty is no one; a
@@ -224,12 +226,13 @@ export async function cardFileOfPackFile(input) {
  * @param checkOf - (cardId) → the program's 检查这张卡 findings (no model).
  */
 /**
+ * @param extensionItem - (manifest id) → the official item that id belongs to, or null.
  * @param listing - (itemId) → { version, scripts? } as an official source kept here lists it now, or null.
  * @param hintOf - (type, localId) → { version?, changes? } what the file it came from says of the version it is, or null.
  * @param existsOf - (type, localId) → whether that item is still on this device. A record whose item is gone (deleted,
  *   imported again under a new id) is an orphan: the item that takes its place may take its record over (relink).
  */
-export function createPublisher({ root, author, backend, fileOf, checkOf, labelOf, existsOf = async () => true, cachedPictures = async () => null, listedInfo = async () => null, listing = async () => null, hintOf = async () => null, now = () => Date.now(), abyssOpen = ABYSS_OPEN }) {
+export function createPublisher({ root, author, backend, fileOf, checkOf, labelOf, existsOf = async () => true, cachedPictures = async () => null, listedInfo = async () => null, listing = async () => null, hintOf = async () => null, extensionItem = async () => null, now = () => Date.now(), abyssOpen = ABYSS_OPEN }) {
   const publishedFile = path.join(root, 'workshop', 'published.json')
   // The thumbnail and previews a 投稿 or 投稿文件 went with, kept by item (workshop/pictures/<id>.json, data URLs): the
   // next version starts with them (the user, 2026-12-08: a new version without its pictures chosen again had none).
@@ -332,6 +335,20 @@ export function createPublisher({ root, author, backend, fileOf, checkOf, labelO
   }
 
   /** What the wizard starts from: what was published of this before (its id, the next version), the checks, the code. */
+  /**
+   * The 简介 and 详细介绍 the item has online ({ summary, description }), where they are not what its author last filled in
+   * here: put right by a review, or handed in from another device. null when they are the same, or the last version sent
+   * from here is not online yet (what is listed is older than what was filled in then).
+   */
+  async function onlineIntro(before, online) {
+    if (!before.info || !online?.version || compareVersions(online.version, before.version) < 0) return null
+    const listed = await listedInfo(before.itemId).catch(() => null)
+    if (!listed?.summary) return null
+    const words = value => String(value ?? '').replace(/\r\n?/g, '\n').trim()
+    const intro = { summary: words(listed.summary), description: words(listed.description) }
+    return intro.summary === words(before.info.summary) && intro.description === words(before.info.description) ? null : intro
+  }
+
   async function prepare({ type, localId }) {
     if (!TYPES.includes(type)) throw httpError(400, msg`不认识的类型`)
     const before = await recordOf(type, localId)
@@ -349,6 +366,8 @@ export function createPublisher({ root, author, backend, fileOf, checkOf, labelO
     const status = await backend.status()
     const key = await author.status()
     const online = before ? await listing(before.itemId).catch(() => null) : null
+    const extension = type === 'extension' ? await prepareExtension({ file, localId, before, handle: status.identity?.handle ?? '' }) : null
+    if (extension) findings.push(...extension.findings)
     const hint = await hintOf(type, localId).catch(() => null)
     // What the code can do now that the last version could not: by what was kept of it, else as it is listed.
     const was = before ? before.scripts ?? online?.scripts ?? null : null
@@ -356,11 +375,11 @@ export function createPublisher({ root, author, backend, fileOf, checkOf, labelO
       type,
       localId,
       label,
-      before: before ? { itemId: before.itemId, version: before.version, name: before.name, info: before.info ?? null, parts: Array.isArray(before.parts) ? before.parts : null, online: online?.version ?? null } : null,
+      before: before ? { itemId: before.itemId, version: before.version, name: before.name, info: before.info ?? null, parts: Array.isArray(before.parts) ? before.parts : null, online: online?.version ?? null, intro: await onlineIntro(before, online) } : null,
       // Its thumbnail and previews to start the new version with (沿用上一版), to change or take away.
       lastPictures: before ? await lastPictures(before.itemId) : null,
       // The file's own word, or the one in its name, when it is above the last; else the last one's and one more.
-      nextVersion: before ? [hint?.version, versionIn(label)].find(version => parseVersion(version) && compareVersions(version, before.version) > 0) ?? bump(before.version) : '1.0.0',
+      nextVersion: extension ? extension.release : before ? [hint?.version, versionIn(label)].find(version => parseVersion(version) && compareVersions(version, before.version) > 0) ?? bump(before.version) : '1.0.0',
       // 改了什么 as the file says it, when it is this new version's (said of one already out, it is an old story).
       changes: before && hint?.changes && (hint.version ? compareVersions(hint.version, before.version) > 0 : hint.changes !== before.info?.changes) ? hint.changes : '',
       more: was && scripts ? addedBy(upgradeDiff(was, scripts)) : null,
@@ -377,9 +396,45 @@ export function createPublisher({ root, author, backend, fileOf, checkOf, labelO
       warnings: findings.filter(item => item.level === 'warn').map(item => ({ title: item.title, why: item.why })),
       scripts,
       ...(capacity ? { capacity } : {}),
+      ...(extension ? { extension: extension.view } : {}),
       size: file.data.length,
       // 做成 mod: the card it is for, and every change it found (the page lets the author leave some out).
       ...(draft ? { mod: { for: draft.record, changes: draft.changes, notes: draft.notes } } : {}),
+    }
+  }
+
+  /**
+   * An extension, for the window: what its author says it uses, what the program found that is not said (with where), and
+   * what stops it. What is said can be put right in the window (build writes it into the file); the rest is the file's.
+   */
+  async function prepareExtension({ file, localId, before, handle }) {
+    const { findings, extension: manifest, scan } = await checkExtensionFile({ name: file.name, data: file.data, item: { version: '' } })
+    if (!manifest) return { findings: findings.map(one => ({ level: 'error', title: one.message, why: one.fix })), release: '', view: null }
+    const said = ['extension-access', 'extension-access-local', 'extension-use-unsaid', 'extension-host-unsaid', 'extension-unseen', 'extension-code']
+    const out = findings.filter(one => !said.includes(one.code) && one.level !== 'info').map(one => ({ level: one.level, title: one.message, why: one.fix }))
+    const { release } = manifest
+    if (!parseVersion(release)) out.push({ level: 'error', title: msg`manifest.json 的 release 是「${release}」`, why: msg`要写成 1.0.0 这样，作品的版本就是它` })
+    else if (before && compareVersions(release, before.version) <= 0) out.push({ level: 'error', title: msg`manifest.json 的 release 是 ${release}，上次发布的是 ${before.version}`, why: msg`把 release 改大，再选一次文件` })
+    const owner = await extensionItem(localId)
+    if (owner && (before ? owner !== before.itemId : !handle || !owner.startsWith(`${handle}.`))) out.push({ level: 'error', title: msg`扩展编号「${localId}」已经是工坊里另一个作品的`, why: msg`在 manifest.json 里换一个 id：一个编号只能属于一个作品` })
+    // What was written in the window for the last version and not put into the file since.
+    const last = before?.info ?? {}
+    const access = cleanAccess({ ...(cleanAccess(last.access) ?? {}), ...(manifest.access ?? {}) }) ?? {}
+    const hosts = manifest.hosts.length ? manifest.hosts : manifest.access ? [] : cleanHosts(last.hosts)
+    const places = list => list.slice(0, 20).map(({ file: name, line }) => `${name}:${line}`)
+    const now = { access: manifest.access === null ? access : manifest.access, hosts }
+    return {
+      findings: out,
+      release,
+      view: {
+        id: manifest.id, access: now.access, hosts, reasons: access, tested: manifest.app.tested, source: manifest.source, lines: scan.lines, files: scan.files,
+        found: {
+          ...Object.fromEntries(Object.entries(scan.uses).filter(([, list]) => list.length).map(([code, list]) => [code, places(list)])),
+          ...(scan.uses.net.length + scan.built.length + scan.hosts.some(one => !one.link) ? { net: places([...scan.uses.net, ...scan.built, ...scan.hosts.filter(one => !one.link)]) } : {}),
+        },
+        foundHosts: [...new Set(scan.hosts.filter(one => !one.link).map(one => one.host))].map(host => ({ host, where: places(scan.hosts.filter(one => one.host === host)) })),
+        more: before ? moreAccess({ access: cleanAccess(last.access) ?? {}, hosts: cleanHosts(last.hosts) }, now) : null,
+      },
     }
   }
 
@@ -440,6 +495,8 @@ export function createPublisher({ root, author, backend, fileOf, checkOf, labelO
       // A card says whether others may make mods for it; a mod which card (from the card itself, not the page) and versions.
       ...(type === 'card' ? { mods: info.mods !== false } : {}),
       ...(type === 'mod' ? { for: { id: forCard.id, version: modRange(info.forVersion) } } : {}),
+      // An extension: a word to the review. What it uses is in its file alone.
+      ...(type === 'extension' && str(info.accessNote, L.accessNote) ? { accessNote: str(info.accessNote, L.accessNote) } : {}),
     }
   }
 
@@ -456,14 +513,18 @@ export function createPublisher({ root, author, backend, fileOf, checkOf, labelO
    */
   async function build({ type, localId, info = {}, parts = [], leave = [], thumb, previews = [], pledge = {}, handle, exportOnly = false, proposal = null }) {
     const before = await recordOf(type, localId)
-    const main = await fileOf(type, localId, { parts, leave: Array.isArray(leave) ? leave.map(String).slice(0, 5000) : [] })
+    const listed = type === 'extension' ? { access: cleanAccess(info.access) ?? {}, hosts: cleanHosts(info.hosts) } : null
+    const main = await fileOf(type, localId, { parts, leave: Array.isArray(leave) ? leave.map(String).slice(0, 5000) : [], ...(listed ? { listing: listed } : {}) })
     if (type === 'mod' && main.draft.empty) throw httpError(400, msg`这个 mod 是空的：和装的那一版比，没有留下任何改动`)
-    const item = itemOf(info, handle, type, main.draft?.record)
+    // An extension's version is its file's to say.
+    const item = itemOf(type === 'extension' ? { ...info, version: main.release } : info, handle, type, main.draft?.record)
     if (before && before.itemId !== item.id) throw httpError(400, msg`这个已经以「${before.itemId}」发布过，新版本要用同一个条目编号`)
     if (before && compareVersions(item.version, before.version) <= 0) throw httpError(400, msg`版本号要比上次发布的 ${before.version} 大`)
     // That id published from here as something else: taken over only by 接上 (relink), never by publishing over it.
     const taken = before ? null : (await readPublished()).items[item.id]
     if (taken) throw httpError(409, msg`「${item.id}」已经发布过「${taken.name}」：先接上它的发布记录再发新版本，或者换个条目名`)
+    const owner = type === 'extension' ? await extensionItem(localId) : null
+    if (owner && owner !== item.id) throw httpError(409, msg`扩展编号「${localId}」已经是工坊里另一个作品的：在 manifest.json 里换一个 id`)
     if (type === 'card') {
       const errors = (await checkOf(localId)).filter(found => found.level === 'error')
       if (errors.length) throw httpError(400, msg`「检查这张卡」还有 ${errors.length} 个错误，先修好再发布`)

@@ -1,3 +1,4 @@
+// @ts-check
 // 宏统一 (plans/58 第一节): one reading of SillyTavern's macros for a chat on the new rules (chat.macroPolicy, MACRO_POLICY):
 // the time and date, the last messages, the card's fields, {{noop}}, {{original}}, wherever a text is made for the model
 // (world book entries, constant ones, the 作者注释, a regex's replacement). Read only: what writes a variable is left as
@@ -108,7 +109,7 @@ export const declaredKey = macro => `${macro.owner}\u0000${macro.script}`
  * `text` with each declared macro's {{name}} (any case) put in: its text, or the variable at its path as {{getvar}}
  * reads it (`read(path)`).
  */
-export function applyDeclared(text, macros, read = () => '') {
+export function applyDeclared(text, macros, /** @type {(path: string) => unknown} */ read = () => '') {
   let out = String(text ?? '')
   for (const macro of macros ?? []) {
     if (!out.includes('{{')) break

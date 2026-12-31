@@ -1,3 +1,4 @@
+// @ts-check
 // 活物 on the 模拟经营 board (web/shared/sim/beasts.js): a card for each that lives here, with what it is fed, how far it has
 // come, what it does about the house, and the next form it can grow into. web/sim-board.js puts them on the crew's page and
 // on the page of whoever one lives with.

@@ -1,3 +1,4 @@
+// @ts-check
 // Only the application shell can provide network state. Do not infer it from
 // addresses, the SSID or browser claims. A stale mobile signal is not permission.
 import path from 'node:path'

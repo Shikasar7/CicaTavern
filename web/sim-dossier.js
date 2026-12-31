@@ -1,3 +1,4 @@
+// @ts-check
 // 档案: one person told a piece at a time, on their page (sim-person.js): who they are, what others say of them, what
 // they have been through, the 信物 they gave. A piece opens as their 好感 comes to it, and is marked until it is read.
 // Here too: the shelf of presents, each with the 好感 it would really bring (web/shared/sim/dossier.js).

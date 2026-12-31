@@ -1,3 +1,4 @@
+// @ts-check
 // SillyTavern chats (.jsonl): a header line (the player's and the character's
 // names, the chat's metadata), then one line per message. Read here into
 // messages that alternate player and reply; chats.mjs importSillyTavern turns
@@ -5,8 +6,9 @@
 // message carries (MVU keeps them under stat_data, one set per swipe) are that
 // version's state. A round hidden there (/hide: the player's line and the reply
 // both is_system) comes in hidden; other hidden and system messages were never
-// sent to the model, so they stay out; so does the reasoning SillyTavern keeps
-// beside a reply. The chat's own variables (chat_metadata.variables) come too.
+// sent to the model, so they stay out. The reasoning SillyTavern keeps beside a
+// reply (extra.reasoning, one per swipe in swipe_info) comes with its version.
+// The chat's own variables (chat_metadata.variables) come too.
 // writeSillyTavernChat is the other way: chats.mjs exportSillyTavern's messages
 // as a file SillyTavern imports, that reads back here as the same chat.
 import { httpError } from './store.mjs'
@@ -40,9 +42,15 @@ function variablesOf(message, index, selected) {
   return Object.keys(value).length ? value : null
 }
 
+/** The model's own thinking beside one version of a reply, or ''. */
+function reasoningOf(message, index, selected) {
+  const kept = index === selected ? message.extra?.reasoning ?? message.swipe_info?.[index]?.extra?.reasoning : message.swipe_info?.[index]?.extra?.reasoning
+  return typeof kept === 'string' ? kept.trim() : ''
+}
+
 /**
  * The text of a SillyTavern chat file → { userName, characterName, messages }.
- * Each message is { role: 'user'|'assistant', selected, versions: [{ text, state, at }] };
+ * Each message is { role: 'user'|'assistant', selected, versions: [{ text, state, at, reasoning? }] };
  * roles alternate (two in a row become one), the first may be either.
  */
 export function readSillyTavernChat(text) {
@@ -72,12 +80,16 @@ export function readSillyTavernChat(text) {
     const swipes = role === 'assistant' && Array.isArray(row.swipes) && row.swipes.length > 1 ? row.swipes.map(swipe => String(swipe ?? '')) : [row.mes]
     const selected = swipes.length > 1 ? Math.min(Math.max(0, Math.trunc(Number(row.swipe_id)) || 0), swipes.length - 1) : 0
     const at = dateOf(row.send_date)
-    const versions = swipes.map((swipe, i) => ({
-      // The chosen swipe is what the message shows (an edit may have changed only mes).
-      text: i === selected ? row.mes : swipe,
-      state: variablesOf(row, i, selected),
-      at: dateOf(row.swipe_info?.[i]?.send_date) ?? at,
-    }))
+    const versions = swipes.map((swipe, i) => {
+      const reasoning = role === 'assistant' ? reasoningOf(row, i, selected) : ''
+      return {
+        // The chosen swipe is what the message shows (an edit may have changed only mes).
+        text: i === selected ? row.mes : swipe,
+        state: variablesOf(row, i, selected),
+        at: dateOf(row.swipe_info?.[i]?.send_date) ?? at,
+        ...(reasoning ? { reasoning } : {}),
+      }
+    })
     let last = messages.at(-1)
     // A hidden round and a line that is not hidden never become one turn (the release check on 7dbcef5: [player, hidden]
     // [reply, hidden][another reply, not hidden], a group chat's or one with lines deleted, made the hidden round seen and
@@ -93,7 +105,10 @@ export function readSillyTavernChat(text) {
       if (role === 'user') {
         before.text = `${before.text}\n\n${versions[0].text}`
         if (!both) delete last.hidden
-      } else messages[messages.length - 1] = { role, selected, versions: versions.map(version => ({ ...version, text: `${before.text}\n\n${version.text}`, state: version.state ?? before.state })), ...(both ? { hidden: true } : {}) }
+      } else messages[messages.length - 1] = { role, selected, versions: versions.map(version => {
+        const reasoning = [before.reasoning, version.reasoning].filter(Boolean).join('\n\n')
+        return { ...version, text: `${before.text}\n\n${version.text}`, state: version.state ?? before.state, ...(reasoning ? { reasoning } : {}) }
+      }), ...(both ? { hidden: true } : {}) }
       continue
     }
     messages.push({ role, selected, versions, ...(hidden ? { hidden: true } : {}) })
@@ -124,9 +139,10 @@ const isoOf = (value, fallback) => {
  * `messages`: { role, selected, hidden?, versions: [{ text, state, at, reasoning?, model? }] }; a player's line has one version.
  * A reply's versions are its swipes; each version's variables go beside it as MVU keeps them
  * ({ stat_data, initialized_lorebooks } per swipe: the books listed are not set up again from their [InitVar]).
- * A hidden round is is_system, as SillyTavern's /hide leaves it. `chatVars`: the chat's own variables.
+ * A hidden round is is_system, as SillyTavern's /hide leaves it. `chatVars`: the chat's own variables. `world`: the name of
+ * the lorebook bound to the chat, for SillyTavern to read it once it has one of that name.
  */
-export function writeSillyTavernChat({ userName, characterName, createdAt, chatVars = {}, books = [], messages }) {
+export function writeSillyTavernChat({ userName, characterName, createdAt, chatVars = {}, books = [], world = '', messages }) {
   const now = new Date().toISOString()
   const initialized = Object.fromEntries([...new Set(books.filter(Boolean))].map(name => [name, []]))
   const mvu = state => (isPlainObject(state) && Object.keys(state).length ? { stat_data: state, initialized_lorebooks: initialized } : {})
@@ -134,7 +150,7 @@ export function writeSillyTavernChat({ userName, characterName, createdAt, chatV
     user_name: userName,
     character_name: characterName,
     create_date: humanizedDate(isoOf(createdAt, now)),
-    chat_metadata: isPlainObject(chatVars) && Object.keys(chatVars).length ? { variables: chatVars } : {},
+    chat_metadata: { ...(isPlainObject(chatVars) && Object.keys(chatVars).length ? { variables: chatVars } : {}), ...(world ? { world_info: world } : {}) },
   }
   const lines = messages.map(message => {
     const chosen = message.versions[message.selected] ?? message.versions[0]

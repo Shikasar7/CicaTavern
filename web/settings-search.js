@@ -1,3 +1,4 @@
+// @ts-check
 // 设置里的搜索: what the settings hold, found by a word. The window (web/app.js) says what there is; this reads the words off
 // its pages, ranks what matches, and marks the place once the player is taken there.
 
@@ -102,7 +103,7 @@ export function markPlace(node) {
 /** The same in a window just opened over the settings, by the words it shows: it may take a moment to draw. */
 export function markWords(words, tries = WAIT_TRIES) {
   const windows = [...document.querySelectorAll('dialog[open]')].filter(item => item.id !== 'settings-dialog')
-  const found = windows.flatMap(item => [...item.querySelectorAll(PLACES)]).find(node => node.offsetParent && spaced(node.textContent ?? '').startsWith(words))
+  const found = windows.flatMap(item => [.../** @type {NodeListOf<HTMLElement>} */ (item.querySelectorAll(PLACES))]).find(node => node.offsetParent && spaced(node.textContent ?? '').startsWith(words))
   if (found) return markPlace(found.closest(WHOLE) ?? found)
   if (tries) setTimeout(() => markWords(words, tries - 1), WAIT_MS)
 }

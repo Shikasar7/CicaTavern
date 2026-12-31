@@ -196,6 +196,71 @@ async function reading(t, { prefs = {}, hud = null, level = 'off', width = 1280,
   return { page, call, card, chat, key, write, line, firstLine, round, root }
 }
 
+for (const [weather, kind, key] of [['雷阵雨', 'storm', 'rain'], ['小雪', 'snow', 'snow'], ['薄雾', 'fog', 'fog'], ['多云', 'cloudy', 'cloudy']]) {
+  test(`演出细节: ${weather} can be hidden independently, immediately and across the master switch`, { skip: NO_BROWSER, timeout: 120000 }, async t => {
+    const story = STORY.replace('雨后', weather).replace('她接过信，', '她接过信，想起了小时候，')
+    const legacyOff = kind === 'fog'
+    const { page, firstLine, round } = await reading(t, { story, prefs: legacyOff ? { effects: false } : {} })
+    if (kind === 'storm') await page.resize(390, 844)
+    await round()
+    await firstLine()
+    const stage = 'document.querySelector("#vn")'
+    const current = () => page.evaluate(`[${stage}.dataset.weather, ${stage}.classList.contains('memory')]`)
+    const animation = () => page.evaluate(`getComputedStyle(document.querySelector('.vn-tint'), '::after').animationName`)
+    const master = '.vn-library[open] .vn-pop-switch:has(+ .vn-effects) input'
+    const part = name => `.vn-library[open] .vn-effects [data-effect="${name}"]`
+    assert.deepEqual(await current(), legacyOff ? ['', false] : [kind, true])
+    await page.clickWhen(`[...document.querySelectorAll('button')].find(b => (b.title || b.getAttribute('aria-label') || '').startsWith('配图设置：'))`)
+    await page.clickWhen(`[...document.querySelectorAll('.vn-pop-page')].find(b => b.textContent.includes('角色说话时显示的立绘'))`)
+    await page.click('.vn-library[open] .vn-effects summary')
+    await page.until(`document.querySelector('.vn-effects[open]')`)
+    assert.equal(await page.evaluate(`document.querySelectorAll('.vn-effects input:checked').length`), 9)
+    assert.ok(await page.evaluate(`[...document.querySelectorAll('.vn-effects fieldset')].every(f => f.scrollWidth <= f.clientWidth + 1)`))
+    if (legacyOff) await page.click(master)
+    assert.deepEqual(await current(), [kind, true])
+    if (key === 'rain' || key === 'snow') {
+      assert.equal(await animation(), 'vn-' + key)
+      await page.media([{ name: 'prefers-reduced-motion', value: 'reduce' }])
+      assert.equal(await animation(), 'none')
+      await page.media([])
+    }
+    await page.click(part(key))
+    assert.deepEqual(await current(), ['', true])
+    assert.equal(await animation(), 'none')
+    assert.ok((await page.evaluate(`document.querySelector('.vn-sign').textContent`)).includes(weather))
+    await page.click(master)
+    assert.deepEqual(await current(), ['', false])
+    assert.equal(await page.evaluate(`document.querySelectorAll('.vn-effects input:disabled').length`), 9)
+    await page.click(master)
+    assert.deepEqual(await current(), ['', true])
+    await page.click(part('memory'))
+    await page.click(part(key))
+    assert.deepEqual(await current(), [kind, false])
+    assert.deepEqual(await page.evaluate(`JSON.parse(localStorage.getItem('cicatavern.vnPrefs')).effectParts`), { [key]: true, memory: false })
+  })
+}
+
+test('演出细节: a screen effect and a sprite action on the same line can be switched off separately', { skip: NO_BROWSER, timeout: 120000 }, async t => {
+  const story = STORY.replace('【江离|微笑】“这字迹', '【效果|闪白|跳动】\n【江离|微笑】“这字迹')
+    .replace('【江离|生气】“写信', '【效果|震屏|发抖】\n【江离|生气】“写信')
+  const { page, firstLine, round, key, line } = await reading(t, { story, prefs: { effectParts: { flash: false, tremble: false } } })
+  await round()
+  await firstLine()
+  await page.media([])
+  // Record the animation starts rather than trying to catch short-lived classes on a slow machine.
+  await page.evaluate(`window.__effects = []; document.addEventListener('animationstart', e => {
+    if (/^vn-(jump|tremble|shake|flash)$/.test(e.animationName)) __effects.push(e.animationName)
+  })`)
+  await key('ArrowRight')
+  await key('ArrowRight')
+  assert.match(await line(), /字迹/)
+  await page.until(`__effects.includes('vn-jump')`)
+  await key('ArrowRight')
+  assert.match(await line(), /写信/)
+  await page.until(`__effects.includes('vn-shake')`)
+  assert.deepEqual(await page.evaluate('[...new Set(__effects)]'), ['vn-jump', 'vn-shake'])
+})
+
 const LINES = 8 // of STORY, the card's page among them
 
 test('接着写 reads a line at a time all the same: voices, faces, saves and the way back are those of 一句', { skip: NO_BROWSER, timeout: 300000 }, async t => {

@@ -1,3 +1,4 @@
+// @ts-check
 // 游戏菜单 (游戏规则, called 行囊 before 2.7.0): the player's side of the sheet: who they are, what they carry, what they are after. Nothing here
 // changes the story at once. What is done goes into the turn's operations, shown by the input box, and is settled
 // with the next turn (app.js), so a rollback or a branch takes it back like everything else.
@@ -21,7 +22,7 @@ const asked = new Set()
  *   operations, addOp (op), fill (text), onBook (book), onMusic () (the tracks changed), onClose (), itemPicture (an
  *   item's name → the card's 界面图 of that very name, or '') }
  */
-export function openBag({ el, api, toast, chat: firstChat, tab: firstTab = 'self', book: firstBook, play, sound, queue, addOp, fill, onBook, onMusic, onClose, onChat = null, faceFor = null, slab = null, itemPicture = () => '', partyBar = () => null, venue = '', localScenes = null, present = null }) {
+export function openBag({ el, api, toast, chat: firstChat, tab: firstTab = 'self', book: firstBook, play, sound, queue, addOp, fill, onBook, onMusic, onClose, onChat = null, faceFor = null, slab = null, itemPicture = /** @type {(name: string) => string} */ (() => ''), partyBar = () => null, venue = '', localScenes = null, present = null }) {
   let book = firstBook
   let chat = firstChat
   let tab = firstTab

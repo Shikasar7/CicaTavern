@@ -1,3 +1,4 @@
+// @ts-check
 // The two groups flank frame-storage in http.mjs. Keep their dispatch positions;
 // streamed downloads and the one-use export token belong to the app, not this module.
 import { msg } from '../i18n.mjs'
@@ -114,7 +115,7 @@ export function workshopCommunityRoutes({ workshop, workshopBackend, workshopOpt
 }
 
 export function workshopCatalogRoutes({
-  assetJobs, phoneTrust,
+  assetJobs, phoneTrust, extensionWorks,
   workshop, workshopBackend, workshopCatalog, accountView, registerKeyIfIn, authorKey,
   publisher, rememberExport, submissionsOfBackend, withListing, readHiddenSubmissions, saveHiddenSubmissions, proposals, fromFile,
 }) {
@@ -141,10 +142,10 @@ export function workshopCatalogRoutes({
     }],
     ['GET', /^\/api\/workshop\/items\/([\w.-]+)$/, ([id]) => workshop.detail(id)],
     ['GET', /^\/api\/workshop\/items\/([\w.-]+)\/preview$/, ([id]) => workshop.preview(id)],
-    ['POST', /^\/api\/workshop\/items\/([\w.-]+)\/install$/, ([id], body) => workshop.install(id, { withDeps: body?.withDeps !== false, choice: body?.choice ?? null, ticket: typeof body?.ticket === 'string' ? body.ticket.slice(0, 40) : '' })],
+    ['POST', /^\/api\/workshop\/items\/([\w.-]+)\/install$/, ([id], body) => workshop.install(id, { withDeps: body?.withDeps !== false, choice: body?.choice ?? null, ticket: typeof body?.ticket === 'string' ? body.ticket.slice(0, 40) : '', device: typeof body?.device === 'string' ? body.device : '', snapshot: body?.snapshot !== false, replaceOther: body?.replaceOther === true })],
     // `choice` when it was changed here: 'overwrite' or 'new' (不更新 sends nothing).
-    ['POST', /^\/api\/workshop\/items\/([\w.-]+)\/update$/, ([id], body) => workshop.update(id, { choice: body?.choice ?? null, confirmMore: body?.confirmMore === true, ticket: typeof body?.ticket === 'string' ? body.ticket.slice(0, 40) : '' })],
-    ['POST', /^\/api\/workshop\/items\/([\w.-]+)\/rollback$/, ([id], body) => workshop.update(id, { choice: body?.choice ?? null, confirmMore: body?.confirmMore === true, back: true, ticket: typeof body?.ticket === 'string' ? body.ticket.slice(0, 40) : '' })],
+    ['POST', /^\/api\/workshop\/items\/([\w.-]+)\/update$/, ([id], body) => workshop.update(id, { choice: body?.choice ?? null, confirmMore: body?.confirmMore === true, ticket: typeof body?.ticket === 'string' ? body.ticket.slice(0, 40) : '', snapshot: body?.snapshot !== false })],
+    ['POST', /^\/api\/workshop\/items\/([\w.-]+)\/rollback$/, ([id], body) => workshop.update(id, { choice: body?.choice ?? null, confirmMore: body?.confirmMore === true, back: true, ticket: typeof body?.ticket === 'string' ? body.ticket.slice(0, 40) : '', snapshot: body?.snapshot !== false })],
     ['GET', /^\/api\/workshop\/installed$/, () => workshop.installed()],
     ['POST', /^\/api\/workshop\/update-all$/, (_, body) => workshop.updateAll({ except: Array.isArray(body?.except) ? body.except.map(String) : [] })],
     ['POST', /^\/api\/workshop\/undo$/, () => workshop.undo()],
@@ -208,6 +209,9 @@ export function workshopCatalogRoutes({
       await authorKey.importKey(body?.text, body?.passphrase)
       return registerKeyIfIn()
     }],
+    // 扩展 that can be published; one picked as a file (`data`, base64), or the one installed under `id` after all.
+    ['GET', /^\/api\/workshop\/publish\/extensions$/, () => extensionWorks.list()],
+    ['POST', /^\/api\/workshop\/publish\/extension$/, (_, body) => (typeof body?.data === 'string' ? extensionWorks.pick(Buffer.from(body.data, 'base64')) : extensionWorks.useInstalled(String(body?.id ?? '')))],
     ['POST', /^\/api\/workshop\/publish\/prepare$/, (_, body) => publisher.prepare({ type: String(body?.type ?? ''), localId: String(body?.localId ?? '') })],
     ['POST', /^\/api\/workshop\/publish\/submit$/, (_, body) => publisher.submit(body ?? {})],
     // 接上: a record whose item is gone made this item's (its next 发布 is that work's next version); `move` takes one

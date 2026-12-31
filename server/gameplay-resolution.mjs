@@ -1,3 +1,4 @@
+// @ts-check
 import { pathTo } from './chats.mjs'
 import { applyWrites } from './state.mjs'
 import { newSimEndings, noteSimEndings } from './sim-endings.mjs'
@@ -9,6 +10,8 @@ import { settledPartyBar, settledSim } from './sim.mjs'
 import { simOn } from '../web/shared/sim/archetypes.js'
 import { fullBonds } from '../web/shared/sim/factions.js'
 import { boardFields, storyText } from './gameplay-record.mjs'
+
+/** @import { VariableWrite } from '../types/chat.d.ts' */
 
 // Lock-time adapter. The caller has re-read the chat. Only note() writes outside it.
 /**
@@ -32,7 +35,7 @@ export function createResolution({ store, rulebooks, simbooks, ownPreset, keptTo
 
   async function settle({ scope: { book, ruled }, fresh, parent, userNode, replyText, turnCard, kept }) {
     // 群像 (plans/30): a reply that turned to another of the heroes moves their variables, before the sheet reads them.
-    const heroed = ruled ? heroMarkWrites(book, pathTo(fresh, parent.id), userNode, replyText, kept.state) : []
+    const heroed = /** @type {VariableWrite[]} */ (ruled ? heroMarkWrites(book, pathTo(fresh, parent.id), userNode, replyText, kept.state) : [])
     if (heroed.length) {
       kept = await keptToSchema(fresh, applyWrites(kept.state, heroed), turnCard, { before: parent.state })
     }
@@ -40,10 +43,10 @@ export function createResolution({ store, rulebooks, simbooks, ownPreset, keptTo
     const simActive = simOn(simBookNow)
     // 入队: on a card with a venue the reply's marks bring in only whom the venue has, as the board stands after this turn.
     const partyBar = ruled && simActive ? settledPartyBar(simBookNow, pathTo(fresh, parent.id), userNode, replyText, kept.state, { card: turnCard, chatId: fresh.id, gameBook: book }) : null
-    const sheet = ruled ? settledSheet(book, pathTo(fresh, parent.id), userNode, replyText, kept.state, { bar: partyBar }) : null
+    const sheet = ruled ? settledSheet(book, pathTo(fresh, parent.id), userNode, replyText, kept.state, /** @type {any} */ ({ bar: partyBar })) : null
     // 形态 come to this turn (from the menu, or by the reply's own mark) are in the card's variables too, whether
     // or not the reply remembered to put them there; so are 处境 and 印记 the reply settled (worn off, a story's mark).
-    const formed = sheet ? [...formWrites(book, kept.state, sheetOf(book, sheetOnPath(pathTo(fresh, parent.id)), parent.state), sheet), ...marksWrites(book, kept.state, sheet)] : []
+    const formed = /** @type {VariableWrite[]} */ (sheet ? [...formWrites(book, kept.state, sheetOf(book, sheetOnPath(pathTo(fresh, parent.id)), parent.state), sheet), ...marksWrites(book, kept.state, sheet)] : [])
     if (formed.length) {
       kept = await keptToSchema(fresh, applyWrites(kept.state, formed), turnCard, { before: parent.state })
     }

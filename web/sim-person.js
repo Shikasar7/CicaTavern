@@ -1,3 +1,4 @@
+// @ts-check
 // 人物页: one person of the venue on a page of their own. Their whole picture on the left; on the right what they are like
 // and everything that can be done with them: points to place, what they carry (web/shared/sim/gear.js), where they work,
 // talk, gifts, a day to meet; below, the pictures of theirs the player has come to see. '' is the keeper.
@@ -264,7 +265,7 @@ export function openPersonPage({ el, icon, name: opened, context, tools, view = 
         ...things.filter(item => item.id !== on[choosing]).map(item => {
           const bearer = bearerOf(preview, item.id)
           const was = asMade(preview, gearById(book, on[choosing]))
-          const change = SIM_STATS.map(id => [id, (item.stats[id] ?? 0) - (was?.stats[id] ?? 0)]).filter(([, n]) => n).map(([id, n]) => `${tools.statLabel(book, id)} ${n > 0 ? '+' : '−'}${Math.abs(n)}`).join(' ')
+          const change = SIM_STATS.map(id => /** @type {[string, number]} */ ([id, (item.stats[id] ?? 0) - (was?.stats[id] ?? 0)])).filter(([, n]) => n).map(([id, n]) => `${tools.statLabel(book, id)} ${n > 0 ? '+' : '−'}${Math.abs(n)}`).join(' ')
           return el('button', { type: 'button', class: `sim-thing grade-${item.grade}`, onclick: () => { const slot = choosing; choosing = ''; push({ op: 'wear', who: name, slot, gear: item.id }) } }, [
             tools.goodOf(item.plain ?? item.name),
             el('span', {}, [el('b', { text: item.name }), el('small', { text: [gradeWord(item), gearText(item, book, tools.statLabel), charmNote(item)].filter(Boolean).join(' · ') }), item.note ? el('small', { class: 'muted', text: item.note }) : null].filter(Boolean)),

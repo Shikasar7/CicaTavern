@@ -1,5 +1,6 @@
 // 发布到工坊 (plans/19 第七节 1): a card (its ⋯) or a content pack (工坊 → 我的发布) handed in for review, in five steps:
 //   检查     the program's 检查这张卡 (free, no model): an error stops here
+//   用到什么  (an extension) what it uses and why, and where it connects: from its manifest.json, put right here
 //   脚本     what the card's code can do; each of 自己发送 / 调用模型 / 联网 needs a line of why
 //   信息     name, summary, tags, 分级 and 分区 (required, no defaults), source and license, version and what changed, pictures,
 //            and for a card what goes along (立绘、场景图… make it a 文件包)
@@ -21,7 +22,7 @@ import { pluginNoteForAi } from '/shared/kit-links.js'
 import { cropImage, drawCrop } from '/crop.js'
 import { fitPicture, MAX_PREVIEWS, openPictures } from '/workshop-pictures.js'
 
-const TYPE_NAMES = () => ({ card: t`角色卡`, preset: t`预设`, style: t`文风`, worldbook: t`世界书`, regex: t`正则集`, mod: t`mod`, palette: t`界面配色`, theme: t`主题`, look: t`状态栏外观`, genre: t`题材包`, plugin: t`插件` })
+const TYPE_NAMES = () => ({ card: t`角色卡`, preset: t`预设`, style: t`文风`, worldbook: t`世界书`, regex: t`正则集`, mod: t`mod`, palette: t`界面配色`, theme: t`主题`, look: t`状态栏外观`, genre: t`题材包`, plugin: t`插件`, extension: t`扩展` })
 // The parts of a card a mod may bring (server/workshop/mods.mjs MOD_PARTS).
 const MOD_PARTS = ['roster', 'sprites', 'scenes', 'cgs', 'stickers', 'rules', 'foes', 'skills']
 const FIELD_NAMES = () => ({ description: t`描述`, personality: t`性格`, scenario: t`场景`, systemPrompt: t`系统提示`, postHistory: t`历史后指令`, depthPrompt: t`角色备注`, firstMes: t`第一条开场` })
@@ -125,6 +126,8 @@ export function initPublish({ api, el, toast, guard, openAccount, saveUrl, login
       return
     }
     if (dialog !== box || !box.open) return
+    // 扩展: the words for what one uses, loaded for one only.
+    const uses = prep.extension ? await Promise.all([import('/shared/extension-access.js'), import('/extension-uses.js')]).then(([access, page]) => ({ ...access, ...page })) : null
     // A card's 素材 (a mod's pictures and rules). Not read (`failed`: why): said, to read again, never taken for none.
     let parts = { parts: [] }
     const readParts = async () => {
@@ -142,8 +145,9 @@ export function initPublish({ api, el, toast, guard, openAccount, saveUrl, login
         slug: prep.before ? prep.before.itemId.split('.').slice(1).join('.') : '',
         // A mod is named by its author: the card's own name would read as the card.
         name: before.name ?? (type === 'mod' ? '' : prep.label ?? ''),
-        summary: before.summary ?? '',
-        description: before.description ?? '',
+        // The words the item has online, where a review (or another device) changed them since they were filled in here (introNote).
+        summary: prep.before?.intro?.summary ?? before.summary ?? '',
+        description: prep.before?.intro?.description ?? before.description ?? '',
         version: prep.nextVersion,
         // A new version: the last one's 分级 and 分区 picked, to change (深渊区 only while it is open).
         rating: RATINGS_SHOWN.includes(before.rating) ? before.rating : '',
@@ -160,6 +164,8 @@ export function initPublish({ api, el, toast, guard, openAccount, saveUrl, login
         conflicts: before.conflicts ?? [],
         // A card: others may make mods for it. A mod: the versions of its card it is for.
         mods: before.mods ?? true,
+        // An extension: { code: why } and addresses, as its manifest.json has them; what is changed here goes into the file.
+        ...(prep.extension ? { access: { ...prep.extension.access }, hosts: [...prep.extension.hosts], accessNote: before.accessNote ?? '' } : {}),
         forVersion: before.forVersion ?? (prep.mod ? `>=${prep.mod.for.version}` : ''),
       },
       parts: [],
@@ -220,6 +226,18 @@ export function initPublish({ api, el, toast, guard, openAccount, saveUrl, login
       redraw()
       readQueued()
     })
+    // Which introduction is in: the one online, or the one filled in here last. What is changed in one is kept with it.
+    const intros = prep.before?.intro ? { online: prep.before.intro, mine: { summary: before.summary ?? '', description: before.description ?? '' } } : null
+    let introFrom = 'online'
+    const introNote = () => intros && el('div', { class: 'ws-note row ws-intro-note' }, [
+      el('span', { text: introFrom === 'online' ? t`简介和详细介绍用的是线上的，和你上次在这里填的不一样（可能是审核时改过）。` : t`简介和详细介绍用的是你上次在这里填的，和线上的不一样。` }),
+      el('button', { type: 'button', class: 'btn small', text: introFrom === 'online' ? t`换回我上次填的` : t`改用线上的`, onclick: () => {
+        intros[introFrom] = { summary: state.info.summary, description: state.info.description }
+        introFrom = introFrom === 'online' ? 'mine' : 'online'
+        Object.assign(state.info, intros[introFrom])
+        redraw()
+      } }),
+    ])
     const signInOr = () => (prep.loggedIn ? (close(), openAccount()) : signIn())
     // 接上 (the user, 2026-12-10): published from here before under an item since gone (deleted, imported again), this
     // one takes its record over; the page opens again as that work's next version (its form, its pictures, version +1).
@@ -310,8 +328,21 @@ export function initPublish({ api, el, toast, guard, openAccount, saveUrl, login
     }
     // What the steps ask for that is not there: its name, or null. With all of it, 发布更新 is one page.
     const missingOf = info => (!info.name.trim() ? t`名字` : !info.summary.trim() ? t`一句话简介` : !/^[a-z0-9][a-z0-9-]{0,47}$/.test(info.slug) ? t`条目名` : !info.rating ? t`分级` : !info.zone ? t`分区` : !info.terms.source?.trim() ? t`来源` : ['repost', 'remix', 'credit'].some(key => typeof info.terms[key] !== 'boolean') ? t`许可` : null)
-    const canUpdate = type !== 'mod' && Boolean(prep.before) && !missingOf(state.info)
-    const steps = [type === 'mod' ? modStep : checkStep, scriptsStep, infoStep, pledgeStep, sendStep].filter(step => step !== scriptsStep || prep.scripts)
+    /** What is not right about what an extension says it uses, in words, or null. */
+    const accessProblem = () => {
+      if (!prep.extension) return null
+      const { access, hosts } = state.info
+      const words = uses.accessWords({ t })
+      const codes = uses.ACCESS.filter(code => access[code] !== undefined)
+      if (!codes.length) return t`至少勾一项它会用到什么`
+      const silent = codes.find(code => !access[code].trim())
+      if (silent) return t`「${words[silent]}」要写一句为什么需要`
+      if (access.net !== undefined && !hosts.length) return t`勾了联网，要写连接哪些地址`
+      if (hosts.length && access.net === undefined) return t`写了要连接的地址，「联网」也要勾上`
+      return null
+    }
+    const canUpdate = type !== 'mod' && Boolean(prep.before) && !missingOf(state.info) && !(prep.extension && accessProblem())
+    const steps = [type === 'mod' ? modStep : checkStep, scriptsStep, accessStep, infoStep, pledgeStep, sendStep].filter(step => (step !== scriptsStep || prep.scripts) && (step !== accessStep || prep.extension))
 
     const title = type === 'mod' ? t`做成 mod：${prep.label}` : t`发布到工坊：${prep.label}`
     const head = () => el('header', { class: 'ws-head' }, [
@@ -344,8 +375,8 @@ export function initPublish({ api, el, toast, guard, openAccount, saveUrl, login
         prep.capacity ? el('pre', { class: 'hint', style: 'white-space:pre-wrap', text: prep.capacity.text }) : null,
         prep.errors.length
           ? el('div', { class: 'ws-block' }, [el('h3', { class: 'bad', text: t`有 ${prep.errors.length} 个错误，修好才能发布` }), el('ul', { class: 'ws-blocks' }, prep.errors.map(item => el('li', { text: item.why ? t`${item.title}：${item.why}` : item.title })))])
-          : el('p', { class: 'ws-note', text: type === 'card' ? t`「检查这张卡」没有发现错误。` : prep.capacity ? t`已检查插件容量。` : t`内容包不用检查。` }),
-        prep.warnings.length ? el('div', { class: 'ws-block' }, [el('h3', { text: t`提醒（可以继续）` }), el('ul', {}, prep.warnings.map(item => el('li', { text: item.title })))]) : null,
+          : el('p', { class: 'ws-note', text: type === 'card' ? t`「检查这张卡」没有发现错误。` : prep.capacity ? t`已检查插件容量。` : prep.extension ? t`程序没发现不能收的地方。代码由人来读：自己写的 ${prep.extension.lines} 行，审核时会全部读完，所以比别的种类慢。` : t`内容包不用检查。` }),
+        prep.warnings.length ? el('div', { class: 'ws-block' }, [el('h3', { text: t`提醒（可以继续）` }), el('ul', {}, prep.warnings.map(item => el('li', { text: prep.extension && item.why ? t`${item.title}。${item.why}` : item.title })))]) : null,
         el('div', { class: 'ws-block' }, [
           el('h3', { text: t`作者` }),
           prep.loggedIn
@@ -427,6 +458,65 @@ export function initPublish({ api, el, toast, guard, openAccount, saveUrl, login
         ...asked.map(whyField),
         type === 'plugin' ? aiNoteButton() : null,
         nav({ next: !prep.scripts.remote, ok: () => asked.every(code => (state.info.scriptsWhy[code] ?? '').trim()) || (toast(t`每一项都写一句理由`), false) }),
+      ]
+    }
+
+    // ── 用到什么 (扩展) ──
+    /** The places the program found something at, a few of them. */
+    const placesText = places => (places.length > 4 ? t`${places.slice(0, 4).join(t`、`)} 等 ${places.length} 处` : places.join(t`、`))
+    /** What it uses, each to tick with why; found in the code and not said is lit, with where. → the block, drawn in place. */
+    function accessBlock() {
+      const { info } = state
+      const { found, foundHosts, reasons } = prep.extension
+      const words = uses.accessWords({ t })
+      const block = el('div', { class: 'ws-block ws-form ws-access' })
+      const hosts = el('textarea', { rows: 2, class: 'ws-access-hosts', placeholder: 'example.com', 'aria-label': t`连接哪些地址`, oninput: event => { info.hosts = [...new Set(event.target.value.split(/[\s,，、]+/).map(uses.hostOf).filter(Boolean))] }, onchange: () => draw() })
+      const row = code => {
+        const on = info.access[code] !== undefined
+        const places = found[code] ?? []
+        const why = el('input', { type: 'text', maxlength: 300, value: info.access[code] ?? '', placeholder: t`一句话写为什么需要，玩家装之前会看到`, 'aria-label': t`${words[code]}：为什么需要`, oninput: event => { info.access[code] = event.target.value } })
+        return el('div', { class: 'ws-access-row', 'data-access': code }, [
+          el('label', { class: 'check-row' }, [el('input', { type: 'checkbox', checked: on, onchange: event => {
+            if (event.target.checked) info.access[code] = reasons[code] ?? ''
+            else delete info.access[code]
+            draw()
+            block.querySelector(`[data-access="${code}"] input[type=${event.target.checked ? 'text' : 'checkbox'}]`)?.focus()
+          } }), words[code]]),
+          on ? why : null,
+          !on && places.length ? el('p', { class: 'ws-inst-note warn', text: t`代码里用到了：${placesText(places)}。补上，或者在下面说明` }) : null,
+        ].filter(Boolean))
+      }
+      function draw() {
+        hosts.value = info.hosts.join('\n')
+        const missed = foundHosts.filter(one => !uses.hostListed(one.host, info.hosts))
+        block.replaceChildren(...[
+          ...uses.ACCESS.map(row),
+          info.access.net !== undefined || info.hosts.length || missed.length ? el('div', { class: 'ws-field' }, [el('span', { text: t`连接哪些地址（一行一个）` }), hosts]) : null,
+          ...missed.map(one => el('p', { class: 'ws-inst-note warn' }, [
+            t`代码里有 ${one.host}：${placesText(one.where)} `,
+            el('button', { type: 'button', class: 'btn small', text: t`加上`, onclick: () => {
+              info.hosts = [...info.hosts, one.host].sort()
+              info.access.net = info.access.net ?? reasons.net ?? ''
+              draw()
+            } }),
+          ])),
+        ].filter(Boolean))
+      }
+      draw()
+      return block
+    }
+    function accessStep() {
+      const note = el('textarea', { rows: 3, maxlength: 600, placeholder: t`比如：index.js 第 40 行的 eval 只算玩家自己写的公式`, oninput: event => { state.info.accessNote = event.target.value } })
+      note.value = state.info.accessNote
+      return [
+        el('h2', { text: t`它会用到什么` }),
+        el('p', { text: t`照实勾选，各写一句为什么。玩家装之前看得到，审核时会对着代码核实。这里改的会写进投稿文件的 manifest.json。` }),
+        accessBlock(),
+        el('div', { class: 'ws-block ws-form' }, [el('label', { class: 'ws-field' }, [
+          el('span', { text: t`给审核的人的说明（可以不填）` }), note,
+          el('span', { class: 'hint', text: t`标出来的地方为什么要那样写、源码对应哪个提交，写在这里。只有审核的人看得到。` }),
+        ])]),
+        nav({ ok: () => { const wrong = accessProblem(); if (wrong) toast(wrong); return !wrong } }),
       ]
     }
 
@@ -523,10 +613,11 @@ export function initPublish({ api, el, toast, guard, openAccount, saveUrl, login
           field(t`条目名`, slugInput, prep.before ? t`发布过的不能改` : t`小写字母、数字和连字符；编号会是「${state.handle || t`作者短名`}.条目名」，定了不改`),
           slugBox,
           field(t`名字`, text('name', { maxlength: 80 })),
+          introNote(),
           field(t`一句话简介`, text('summary', { maxlength: 200 })),
           field(t`详细介绍`, description),
           field(t`标签`, el('input', { type: 'text', value: info.tags.join(' '), oninput: event => { info.tags = event.target.value.split(/[\s,，、]+/).filter(Boolean).slice(0, 8) } }), t`用空格隔开，最多 8 个`),
-          field(t`版本`, text('version', { maxlength: 40 })),
+          field(t`版本`, text('version', { maxlength: 40, disabled: Boolean(prep.extension) }), prep.extension ? t`就是 manifest.json 里的 release` : undefined),
           prep.before ? field(t`这次改了什么`, changes) : null,
         ]),
         el('div', { class: 'ws-block ws-form' }, [
@@ -956,6 +1047,8 @@ export function initPublish({ api, el, toast, guard, openAccount, saveUrl, login
         if (prep.scripts?.remote) return say(t`有从网上加载代码的脚本：官方的工坊不收。把代码放进卡里，或者投到第三方源。`)
         const missing = missingOf(info)
         if (missing) return say(t`还没填好：${missing}。点「改一改…」补上`, page.querySelector('.ws-update-edit'))
+        const wrong = accessProblem()
+        if (wrong) return say(wrong, page.querySelector('.ws-access'))
         if (!/^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/.test(info.version)) return say(t`版本号要写成 1.0.0 这样`, version)
         if (compareReleases(info.version, last) <= 0) return say(t`版本号要比上一版 ${last} 大`, version)
         const why = asked.find(code => !(info.scriptsWhy[code] ?? '').trim())
@@ -980,19 +1073,19 @@ export function initPublish({ api, el, toast, guard, openAccount, saveUrl, login
         stateLine.replaceChildren(...(note ? [note] : []))
         if (!sending.submit.disabled) sending.submit.textContent = sending.idle()
       }
-      const version = el('input', { type: 'text', class: 'ws-update-version', value: info.version, maxlength: 40, autocomplete: 'off', oninput: event => { info.version = event.target.value.trim(); toVersion.textContent = info.version || '…' } })
+      const version = el('input', { type: 'text', class: 'ws-update-version', value: info.version, maxlength: 40, autocomplete: 'off', disabled: Boolean(prep.extension), oninput: event => { info.version = event.target.value.trim(); toVersion.textContent = info.version || '…' } })
       const changes = el('textarea', { class: 'ws-update-changes', rows: 3, maxlength: 600, placeholder: t`比如：修了翻页，加了搜索`, oninput: event => { info.changes = event.target.value } })
       changes.value = info.changes
 
       // 4. what wants a look, only when there is something.
-      const more = prep.more ? moreLines(prep.more) : []
+      const more = prep.more ? moreLines(prep.more) : prep.extension?.more ? uses.moreUses(prep.extension.more) : []
       const unexplained = asked.filter(code => !(before.scriptsWhy?.[code] ?? '').trim())
       const look = prep.errors.length || prep.warnings.length || more.length || unexplained.length || prep.scripts?.remote || prep.capacity?.near
         ? el('div', { class: 'ws-block ws-form ws-update-look' }, [
           el('h3', { text: t`要看一眼的` }),
           prep.errors.length ? el('div', { class: 'ws-update-errors', tabindex: -1 }, [el('p', { class: 'bad', text: t`有 ${prep.errors.length} 个错误，修好才能发布` }), el('ul', {}, prep.errors.map(item => el('li', { text: item.why ? t`${item.title}：${item.why}` : item.title })))]) : null,
           prep.scripts?.remote ? el('p', { class: 'bad', text: t`有从网上加载代码的脚本：官方的工坊不收。把代码放进卡里，或者投到第三方源。` }) : null,
-          more.length ? el('div', { class: 'ws-update-more' }, [el('p', { text: t`和上一版比，能做的事多了：` }), el('ul', {}, more.map(text => el('li', { text })))]) : null,
+          more.length ? el('div', { class: 'ws-update-more' }, [el('p', { text: prep.extension ? t`和上一版比，多用到这些：` : t`和上一版比，能做的事多了：` }), el('ul', {}, more.map(text => el('li', { text })))]) : null,
           ...(unexplained.length ? [el('p', { text: t`下面这几项要写一句为什么需要，玩家装之前会看到：` }), ...unexplained.map(whyField)] : []),
           prep.warnings.length ? el('details', {}, [el('summary', { text: t`${prep.warnings.length} 条提醒（可以照样发布）` }), el('ul', {}, prep.warnings.map(item => el('li', { text: item.title })))]) : null,
           prep.capacity?.near ? el('pre', { class: 'hint', style: 'white-space:pre-wrap', text: prep.capacity.text }) : null,
@@ -1042,12 +1135,14 @@ export function initPublish({ api, el, toast, guard, openAccount, saveUrl, login
         ]),
         stateLine,
         el('div', { class: 'ws-block ws-form' }, [
-          el('label', { class: 'ws-field' }, [el('span', { text: t`版本号` }), version, el('span', { class: 'hint', text: t`要比上一版 ${last} 大` })]),
+          el('label', { class: 'ws-field' }, [el('span', { text: t`版本号` }), version, el('span', { class: 'hint', text: prep.extension ? t`就是 manifest.json 里的 release` : t`要比上一版 ${last} 大` })]),
           el('label', { class: 'ws-field' }, [el('span', { text: t`这次改了什么` }), changes]),
         ]),
         look,
+        prep.extension ? el('details', { class: 'ws-update-access', open: Object.keys(prep.extension.found).some(code => info.access[code] === undefined) }, [el('summary', { text: t`它会用到什么` }), accessBlock()]) : null,
         partsBlock(),
         picturesBlock({ onChange: drawHead }).block,
+        introNote(),
         el('div', { class: 'ws-block ws-update-kept' }, [
           el('div', {}, [el('h3', { text: t`其他照上一版` }), el('p', { class: 'ws-update-summary', text: summary })]),
           el('button', { type: 'button', class: 'btn small ws-update-edit', text: t`改一改…`, title: t`打开完整的步骤：介绍、分级、许可都能改，这里填的不会丢`, onclick: () => go(steps.indexOf(infoStep)) }),
@@ -1073,6 +1168,7 @@ export function initPublish({ api, el, toast, guard, openAccount, saveUrl, login
     checkStep.title = () => t`检查`
     modStep.title = () => t`改动`
     scriptsStep.title = () => t`脚本`
+    accessStep.title = () => t`用到什么`
     infoStep.title = () => t`信息`
     pledgeStep.title = () => t`声明`
     sendStep.title = () => t`提交`

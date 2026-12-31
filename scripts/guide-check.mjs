@@ -68,13 +68,13 @@ export function contentsProblems(contents, featureIds) {
   return problems
 }
 
-/** The settings menu (web/app.js): category title → the titles of its rows. */
+/** The settings menu (web/settings-layout.js): category title → the titles of its rows. */
 export function settingsMenu(root = ROOT) {
-  const src = read(path.join(root, 'web', 'app.js'))
+  const src = read(path.join(root, 'web', 'settings-layout.js'))
   // The rows come first, then the categories, some under the same id: a row keeps its own title.
   const titles = new Map(settingsRows().reverse().map(row => [row.id, row.title]))
   const start = src.indexOf('const panels = [', src.indexOf('function layOutSettings('))
-  const panels = src.slice(start, src.indexOf('settingsMenu.mount(', start))
+  const panels = src.slice(start, src.indexOf('settingsMenu().mount(', start))
   return new Map([...panels.matchAll(/\{ id: '[\w-]+', title: t`([^`$]+)`,.*?rows: \[([^\]]*)\]/g)]
     .map(([, title, rows]) => [title, [...rows.matchAll(/'([\w-]+)'/g)].map(row => titles.get(row[1])).filter(Boolean)]))
 }

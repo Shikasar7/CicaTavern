@@ -1,3 +1,4 @@
+// @ts-check
 // 使用空间 (设置 → 更多): how much of the disk the data folder takes, and whose it is: each card (its own files, the
 // pictures and music it keeps) with each of its chats (the chat file and its 配图), then what belongs to no card.
 // Only sizes are read (stat), never the files, but for the chat list's summaries (store.chatHeads, cached).

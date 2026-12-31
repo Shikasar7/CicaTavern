@@ -1,3 +1,4 @@
+// @ts-check
 // 外观库 (plans/19 第八节 4.2): 状态栏外观 kept apart from any card — a 定制外观's name, its styles, the theme it is worn
 // over, its three colours when it is worn over none, and the decorations drawn for it (底纹、角花、分隔纹、徽记). Not the
 // card's own pictures it may name (scenes, 立绘, the avatar): on another card those show the look's fallback, as the
@@ -31,7 +32,7 @@ function pictureOf(dataUrl, max = MAX_PICTURE) {
   const match = /^data:image\/(?:png|jpeg|webp);base64,([A-Za-z0-9+/=]+)$/.exec(String(dataUrl ?? ''))
   const buffer = match ? Buffer.from(match[1], 'base64') : null
   const kind = buffer ? imageKind(buffer) : ''
-  return kind && buffer.length <= max ? { buffer, kind } : null
+  return kind && /** @type {Buffer} */ (buffer).length <= max ? /** @type {{ buffer: Buffer, kind: string }} */ ({ buffer, kind }) : null
 }
 const dataUrl = buffer => `data:${TYPES[imageKind(buffer)]};base64,${buffer.toString('base64')}`
 

@@ -2,10 +2,10 @@
 title: 世界书条目怎么写才会被发出去
 summary: 关键词怎么匹配、扫描哪些文字、递归和重发、哪些 SillyTavern 设置不生效、检查会报什么、条目怎么设计
 since: 3.0.0
-checked: 4.0.0
+checked: 4.0.1
 help: [macros, book-constant-keyword, book-scan-depth, book-recursion, book-reinject, book-st-compat, book-entry-edit, book-settings, book-mount, book-global, book-own, book-bulk, book-variable-macros, card-check, card-ejs-template, mvu-variables, card-ui-frames]
 sources: [server/macros.mjs, server/worldbook.mjs, server/engine.mjs, server/prompt.mjs, server/forge/check.mjs, server/chats.mjs, server/store.mjs, server/template.mjs, web/books.js]
-fingerprint: 6bb44c6ea692
+fingerprint: b5beb60ac006
 ---
 
 # 世界书条目怎么写才会被发出去
@@ -42,7 +42,9 @@ fingerprint: 6bb44c6ea692
 2. 挂到这张卡上的导入世界书，和设成「全局」的世界书（同一本只算一次；4.0.0 起，脚本把卡自带的那本挂上或设成全局时存出来的同名副本，条目没改过的也只算一次）。同一本书既放在卡里、又另外导入或抽出来挂上的，多半会算两次：导入的条目多存了 SillyTavern 的字段，和卡里的不算一样。
 3. 卡脚本在这个对话里新建的书（一个对话最多 20 本），只这个对话用。4.0.0 起，酒馆助手的「对话世界书」（`getOrCreateChatWorldbook`、`getOrCreateChatLorebook`）新建的也是这种：对话已经绑了书就返回那一本，没有就新建一本绑上。
 
-卡脚本在对话里用 `replaceWorldbook` 这类函数改条目时，改动记在对话上，不改书本身，卡的别的对话和导出都不受影响。4.0.0 起要改书本身（卡自带的或独立的），用 `CicaTavern.books`，玩家能撤销，见 [../api/cicatavern.md](../api/cicatavern.md)。
+卡脚本在对话里用 `replaceWorldbook` 这类函数改条目时，改动记在对话上，不改书本身，卡的别的对话和导出都不受影响。4.0.0 起要改书本身（卡自带的或独立的），用 `CicaTavern.books`，玩家能撤销，见 [../api/cicatavern.md](../api/cicatavern.md)。4.0.1 起，SillyTavern 自己的 `loadWorldInfo`、`saveWorldInfo` 也能用，改的同样是书本身（这个对话里新建的书只改这个对话），见 [./st-compat.md](./st-compat.md)。
+
+玩家把对话导出成 SillyTavern 对话记录时，4.0.1 起，脚本在这个对话里新建的书也各存一个世界书文件，放在旁边（没有条目的不存）。脚本在这个对话里改过的卡自带的书、挂着的书，改动不带过去。
 
 几本书的条目合在一起按「顺序」排，「顺序」相同时卡自带的书在前。
 

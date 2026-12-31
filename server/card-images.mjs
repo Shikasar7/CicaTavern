@@ -1,3 +1,4 @@
+// @ts-check
 // 界面图 (plans/31): a card's pictures by name for its own interface (an item's icon in its 市集, a banner of its
 // 本命剑). cards/<id>/images.json is { images: { name: file } }; the pictures are cards/<id>/images/img-<12 hex>.<ext>,
 // never renamed (a new picture is a new file), so they are served cached for good like the skills' pictures.
@@ -12,25 +13,32 @@ import { httpError, readJsonFile, writeJson } from './store.mjs'
 import { msg } from './i18n.mjs'
 import { IMAGE_FILE, MAX_CARD_IMAGES, MAX_IMAGE_BYTES, cleanImageIndex, cleanImageName } from '../web/shared/card-images.js'
 
+/** @typedef {ReturnType<typeof import('./store.mjs').createStore>} Store */
+/** A picture brought in: its bytes, or how to read them when it is their turn. @typedef {{ name?: unknown, data?: unknown, read?: () => Promise<Buffer | null> }} NewImage */
+
+/** @type {Record<string, string>} */
 const TYPES = { jpg: 'image/jpeg', png: 'image/png', webp: 'image/webp' }
 
-/** images.json read as it is in the folder, without the card: { name: file }. */
+/** images.json read as it is in the folder, without the card: { name: file }. @param {{ cards: string }} dirs @param {string} cardId @returns {Promise<Record<string, string>>} */
 export async function readCardImages(dirs, cardId) {
   const value = await readJsonFile(path.join(dirs.cards, cardId, 'images.json'), null).catch(() => null)
-  return cleanImageIndex(value?.images)
+  return /** @type {Record<string, string>} */ (cleanImageIndex(value?.images))
 }
 
+/** @param {Store} store */
 export function createCardImages(store) {
-  const listFile = cardId => path.join(store.dirs.cards, cardId, 'images.json')
-  const dir = cardId => path.join(store.dirs.cards, cardId, 'images')
+  const listFile = (/** @type {string} */ cardId) => path.join(store.dirs.cards, cardId, 'images.json')
+  const dir = (/** @type {string} */ cardId) => path.join(store.dirs.cards, cardId, 'images')
+  /** @type {Map<string, Promise<unknown>>} */
   const locks = new Map()
+  /** One change to a card's pictures after another. @template T @param {string} cardId @param {() => Promise<T>} fn @returns {Promise<T>} */
   const alone = (cardId, fn) => {
     const run = (locks.get(cardId) ?? Promise.resolve()).then(fn)
     locks.set(cardId, run.catch(() => {}))
     return run
   }
 
-  /** { name: file } of a card's pictures. */
+  /** { name: file } of a card's pictures. @param {string} cardId */
   async function list(cardId) {
     await store.getCard(cardId)
     return readCardImages(store.dirs, cardId)
@@ -40,9 +48,12 @@ export function createCardImages(store) {
    * A whole set in place of the one the card has: [{ name, data }] → how many were kept. A picture that is no PNG,
    * JPG or WebP, too big, or nameless is passed over; of two with one name, the first; past MAX_CARD_IMAGES, none.
    * The older set's files go.
+   * @param {string} cardId
+   * @param {NewImage[]} entries
    */
   function replace(cardId, entries) {
     return alone(cardId, async () => {
+      /** @type {Record<string, string>} */
       const images = {}
       let count = 0
       await mkdir(dir(cardId), { recursive: true })
@@ -71,12 +82,16 @@ export function createCardImages(store) {
   /**
    * One picture put in under `name` (PUT /api/cards/:id/images): { name, image: data URL } → the index. A picture
    * already of that name is replaced (its old file goes); a new name past MAX_CARD_IMAGES is refused.
+   * @param {string} cardId
+   * @param {unknown} name
+   * @param {unknown} image
    */
   function put(cardId, name, image) {
     const clean = cleanImageName(name)
     if (!clean) throw httpError(400, msg`界面图要有名字`)
     const match = /^data:image\/(?:png|jpeg|webp);base64,([A-Za-z0-9+/=]+)$/.exec(String(image ?? ''))
-    const data = match ? Buffer.from(match[1], 'base64') : null
+    // null: no kind either, refused below.
+    const data = /** @type {Buffer} */ (match ? Buffer.from(match[1], 'base64') : null)
     const kind = data ? imageKind(data) : ''
     if (!TYPES[kind]) throw httpError(400, msg`界面图要是 PNG、JPG 或 WebP`)
     if (data.length > MAX_IMAGE_BYTES) throw httpError(400, msg`图片太大了（12 MB 以内）`)
@@ -95,7 +110,7 @@ export function createCardImages(store) {
     })
   }
 
-  /** One picture taken away by name (DELETE /api/cards/:id/images/:name) → the index. */
+  /** One picture taken away by name (DELETE /api/cards/:id/images/:name) → the index. @param {string} cardId @param {unknown} name */
   function remove(cardId, name) {
     const clean = cleanImageName(name)
     return alone(cardId, async () => {
@@ -110,17 +125,17 @@ export function createCardImages(store) {
     })
   }
 
-  /** One picture's bytes and type, or null. */
+  /** One picture's bytes and type, or null. @param {string} cardId @param {string} file */
   async function readPicture(cardId, file) {
     if (!IMAGE_FILE.test(file)) return null
     try {
-      return { data: await readFile(path.join(dir(cardId), file)), type: TYPES[file.split('.').pop()] }
+      return { data: await readFile(path.join(dir(cardId), file)), type: TYPES[/** @type {string} */ (file.split('.').pop())] }
     } catch {
       return null
     }
   }
 
-  /** A newer version of a card takes the older one's pictures (until a pack of its own brings a set). */
+  /** A newer version of a card takes the older one's pictures (until a pack of its own brings a set). @param {string} fromId @param {string} toId */
   async function inherit(fromId, toId) {
     const images = await readCardImages(store.dirs, fromId)
     if (!Object.keys(images).length) return

@@ -1,3 +1,4 @@
+// @ts-check
 // The pictures a card's status bar and 开场页 show (web/status.js artBlock, web/cover.js). They are the app's own, the
 // ones 配图与朗读 and 视觉小说 already keep for the card: each character's 立绘 and 表情 (or 人设图), the 场景 by
 // place, the card's picture, and the one picked for the cover in 修改角色卡. Nothing is drawn here; a card with none

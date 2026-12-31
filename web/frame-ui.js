@@ -1,3 +1,4 @@
+// @ts-check
 // What a card's or a plugin's code puts on the app's own page (CicaTavern.ui.menu, ui.message, ui.dialog: plans/80):
 // entries in a message's ⋯ and by the input box, a line under a message, a dialog. The code says where and what in words;
 // the app draws it, says whose it is, and tells the code when it is pressed. Nothing of it is kept: it goes with the
@@ -18,11 +19,12 @@ const clip = (value, most) => {
 const oneLine = (value, most) => clip(String(value ?? '').replace(/\s+/g, ' '), most)
 
 /**
- * @param options.nameOf - an owner (a card's id, plugin:<id>…) as the player knows it.
- * @param options.orderOf - where an owner stands among the others (the plugins as they are listed).
- * @param options.steady - run(what): the transcript read at its bottom stays there while `what` changes its height.
- * @param options.pages - the plugins' whole pages, by the input box ahead of what their code put there: [{ owner, label, open }].
- * @param options.onMenu - after what is by the input box changed.
+ * @param options -
+ *   nameOf: an owner (a card's id, plugin:<id>…) as the player knows it.
+ *   orderOf: where an owner stands among the others (the plugins as they are listed).
+ *   steady: run(what): the transcript read at its bottom stays there while `what` changes its height.
+ *   pages: the plugins' whole pages, by the input box ahead of what their code put there: [{ owner, label, open }].
+ *   onMenu: after what is by the input box changed.
  */
 export function initFrameUi({ el, getChat, transcript, nameOf, orderOf, steady, pages, onMenu, showMessage }) {
   // `${owner}|${place}/${id}` → { by, where, key, label, hint, role }
@@ -190,6 +192,7 @@ export function initFrameUi({ el, getChat, transcript, nameOf, orderOf, steady, 
     const { spec, by } = one
     const field = spec.input ? el(spec.input.long ? 'textarea' : 'input', { class: 'frame-ask-input', placeholder: spec.input.placeholder, 'aria-label': spec.input.placeholder || spec.title || t`填写`, ...(spec.input.long ? { rows: 5 } : { type: 'text' }) }) : null
     if (field) field.value = spec.input.value
+    /** @type {{ closed?: boolean, button?: number, text?: string }} */
     let said = { closed: true }
     const pick = button => {
       said = { button, ...(field ? { text: field.value } : {}) }

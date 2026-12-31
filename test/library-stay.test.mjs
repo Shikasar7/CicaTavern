@@ -123,7 +123,7 @@ for (const [label, size] of [['a computer', { width: 1200, height: 900 }], ['a p
     await openLibrary(page)
     // Scrolled to the last but one, its 画立绘 pressed.
     const before = await page.evaluate(`(async () => {
-      const grid = document.querySelector('.vn-library .vn-library-grid');
+      const grid = document.querySelector('.vn-library'); // the window scrolls, not the list in it
       ${figureOf('冯十一')}.scrollIntoView({ block: 'center' })
       await new Promise(resolve => setTimeout(resolve, 200))
       return { grid: grid.scrollTop, top: ${figureOf('冯十一')}.getBoundingClientRect().top }
@@ -131,12 +131,10 @@ for (const [label, size] of [['a computer', { width: 1200, height: 900 }], ['a p
     assert.ok(before.grid > 500, `scrolled well down the list (${before.grid})`)
     await page.clickWhen(`[...${figureOf('冯十一')}.querySelectorAll('button')].find(b => b.textContent === '画立绘')`)
     // (林一, who speaks in the opening, may be drawn by itself first: 没有立绘的角色说话时 自动画.)
-    const after = await page.once(`${figureOf('冯十一')}?.classList.contains('vn-just-drawn')`, `({ drawn: ${figureOf('冯十一')}.querySelector('figcaption b')?.textContent, grid: document.querySelector('.vn-library .vn-library-grid').scrollTop, top: ${figureOf('冯十一')}.getBoundingClientRect().top, label: ${figureOf('冯十一')}.textContent.includes('画的立绘') })`)
+    const after = await page.once(`${figureOf('冯十一')}?.classList.contains('vn-just-drawn')`, `({ drawn: ${figureOf('冯十一')}.querySelector('figcaption b')?.textContent, grid: document.querySelector('.vn-library').scrollTop, top: ${figureOf('冯十一')}.getBoundingClientRect().top, label: ${figureOf('冯十一')}.textContent.includes('画的立绘') })`)
     assert.equal(after.drawn, '冯十一', 'the one drawn lights up')
     assert.ok(after.label, 'shown as drawn')
-    assert.ok(Math.abs(after.grid - before.grid) < 40, `the list stays scrolled (${before.grid} → ${after.grid})`)
-    // Still in sight (the 正在画 line above it gone, it may move up a little; never back to the top).
-    assert.ok(after.top > -50 && after.top < size.height, `still in sight (${before.top} → ${after.top})`)
+    assert.ok(Math.abs(after.top - before.top) < 40, `where it was on the screen (${before.top} → ${after.top})`)
     // The light goes off by itself.
     await page.until(`!document.querySelector('.vn-library .vn-just-drawn')`, 8000)
 
@@ -144,17 +142,17 @@ for (const [label, size] of [['a computer', { width: 1200, height: 900 }], ['a p
     const grid = await page.evaluate(`(async () => {
       ${figureOf('冯十一')}.querySelector('.vn-faces').scrollIntoView({ block: 'center' })
       await new Promise(resolve => setTimeout(resolve, 200))
-      return document.querySelector('.vn-library .vn-library-grid').scrollTop
+      return [...${figureOf('冯十一')}.querySelectorAll('.vn-face')].find(c => c.textContent.includes('害羞')).getBoundingClientRect().top
     })()`)
     await page.clickWhen(`[...${figureOf('冯十一')}.querySelectorAll('.vn-face')].find(c => c.textContent.includes('害羞'))?.querySelector('button')`)
-    const face = await page.once(`document.querySelector('.vn-library .vn-face.vn-just-drawn')`, `({ text: document.querySelector('.vn-library .vn-just-drawn').textContent, grid: document.querySelector('.vn-library .vn-library-grid').scrollTop })`)
+    const face = await page.once(`document.querySelector('.vn-library .vn-face.vn-just-drawn')`, `({ text: document.querySelector('.vn-library .vn-just-drawn').textContent, grid: document.querySelector('.vn-library .vn-just-drawn').getBoundingClientRect().top })`)
     assert.match(face.text, /害羞/)
-    assert.ok(Math.abs(face.grid - grid) < 40, `the list stays scrolled (${grid} → ${face.grid})`)
+    assert.ok(Math.abs(face.grid - grid) < 40, `where it was on the screen (${grid} → ${face.grid})`)
     // Another tab and back: from its top, as before.
     await page.clickWhen(`[...document.querySelectorAll('.vn-library-tabs button')].find(b => b.textContent === '场景')`)
     await page.until(`document.querySelector('.vn-library h2')?.textContent === '场景'`)
     await page.clickWhen(`[...document.querySelectorAll('.vn-library-tabs button')].find(b => b.textContent === '立绘')`)
-    assert.equal(await page.once(`document.querySelector('.vn-library h2')?.textContent === '立绘' && document.querySelector('.vn-library .vn-library-grid')`, `document.querySelector('.vn-library .vn-library-grid').scrollTop`), 0)
+    assert.equal(await page.once(`document.querySelector('.vn-library h2')?.textContent === '立绘' && document.querySelector('.vn-library .vn-library-grid')`, `document.querySelector('.vn-library').scrollTop`), 0)
   })
 }
 

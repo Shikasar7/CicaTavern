@@ -1,3 +1,4 @@
+// @ts-check
 // 地契 (creator-kit/tutorial/04a-模拟经营.md): a card that writes `deeds` has its debt in pieces, each a part of the house
 // bought back for good: more plots, more seats, a place that was not to be had, a kind of guest. `sim.deeds`: the ids of
 // those bought. `sim.debt` goes on being what is owed in all, always what those left cost, so every ending that asks

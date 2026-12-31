@@ -154,8 +154,9 @@ test('a failed current read keeps the previous chat together and offers a retry'
   await check('A10')
 })
 
-test('pending navigation preserves the draft, then only the committed chat receives the turn', { skip: !browserPath() }, async t => {
+test('pending navigation preserves the draft; it stays with its own chat, and only the committed chat receives the turn', { skip: !browserPath() }, async t => {
   const { page, pick, ready, delay, check, cards } = await setup(t)
+  const type = text => page.evaluate(`{ const input = document.querySelector('#input'); input.value = ${JSON.stringify(text)}; input.dispatchEvent(new Event('input')) }`)
   const target = cards.A2.chats[1]
   await page.evaluate(`{
     const request = window.fetch
@@ -167,8 +168,8 @@ test('pending navigation preserves the draft, then only the committed chat recei
       }
       return request(url, options)
     }
-    document.querySelector('#input').value = 'draft'
   }`)
+  await type('draft')
   const finish = await delay(detail(target), () => pick('A2'))
   const submit = () => page.evaluate("document.querySelector('#composer').requestSubmit()")
   await submit()
@@ -176,7 +177,10 @@ test('pending navigation preserves the draft, then only the committed chat recei
   await finish()
   await ready('A2-1')
   await check('A2')
-  assert.deepEqual(await page.evaluate("[document.querySelector('#send').disabled, document.querySelector('#transcript').inert, document.querySelector('#input').value]"), [false, false, 'draft'])
+  assert.deepEqual(await page.evaluate("[document.querySelector('#send').disabled, document.querySelector('#transcript').inert, document.querySelector('#input').value]"), [false, false, ''])
+  // Kept by the browser under the chat it was typed in (web/device-reading.js, test/turn-keep-page.test.mjs goes back to one).
+  assert.deepEqual(await page.evaluate("Object.keys(localStorage).filter(name => name.startsWith('cicatavern.device.draft-')).map(name => [name.endsWith('"+target+"'), localStorage.getItem(name).includes('draft')])"), [[false, true]])
+  await type('draft two')
   const tip = await page.evaluate(`fetch('/api/chats/${target}').then(r => r.json()).then(chat => chat.replyTip ?? chat.path.at(-1).id)`)
   await submit()
   await page.until('turns.length')
@@ -184,7 +188,7 @@ test('pending navigation preserves the draft, then only the committed chat recei
   assert.equal(turns.length, 1)
   assert.equal(turns[0][0], '/api/chats/' + target + '/turn')
   assert.equal(turns[0][1].parentId, tip)
-  assert.equal(turns[0][1].input, 'draft')
+  assert.equal(turns[0][1].input, 'draft two')
 })
 
 test('phone drawer: a late sync cannot navigate or close the drawer the reader reopened', { skip: !browserPath() }, async t => {
@@ -750,6 +754,9 @@ test('chat wheel: optional overlay, touch across cards, same card, cancel, edge 
       assert.ok(Date.now()<end, 'overlay has no hit-test target')
     }
     await touch('touchStart',{...at,x:at.x+140})
+    await touch('touchMove',{...at,x:at.x+x})
+    // Held still before it lifts: a finger that leaves while moving starts a fling, and the next tap only stops that.
+    await new Promise(done => setTimeout(done, 200))
     await touch('touchMove',{...at,x:at.x+x})
     await touch('touchEnd')
   }

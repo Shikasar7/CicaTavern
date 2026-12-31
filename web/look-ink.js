@@ -1,3 +1,4 @@
+// @ts-check
 // 古风's brush work, drawn here so that no pictures ship: strokes, a circle in one breath, the wash a painting fades into the paper by,
 // paper grain, and ink dropped on wet paper for a fight opening. Loaded only by that look (web/game-look.js).
 

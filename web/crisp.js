@@ -1,3 +1,4 @@
+// @ts-check
 // Small pictures of large ones, drawn well. A browser draws a 1248×1920 picture 220 pixels wide from a few of its
 // pixels: hair and folds break into steps. Here the picture is halved until it is near the size shown, once, and that
 // copy shown instead (kept for the next time the board is drawn). Still pictures only: a moving one would stop.

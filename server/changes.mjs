@@ -789,7 +789,8 @@ export function createChanges(store, { dir = path.join(store.dirs.root, 'changes
     const mains = kind.files(own).map(relOf)
     if (target === own) {
       for (const rel of item.moved.filter(one => !mains.includes(one))) await overwrite(binned(record.id, rel), at(rel))
-      if (item.owner) await frames.bringBack(item.owner, () => overwrite(binned(record.id, item.storage), at(item.storage)))
+      // One there already: 多端同步 brought it while the thing was in the bin, written to since on the other device.
+      if (item.owner) await frames.bringBack(item.owner, async () => (await exists(at(item.storage))) || overwrite(binned(record.id, item.storage), at(item.storage)))
     }
     const to = kind.files(target)
     for (let i = mains.length - 1; i >= 0; i--) {

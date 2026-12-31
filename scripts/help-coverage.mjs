@@ -102,12 +102,13 @@ function writeList(text, sections) {
   return `${text.slice(0, start + LIST_START.length)}\n${featureList(sections)}\n${text.slice(end)}`
 }
 
-/** The settings rows (web/app.js sections) by title. */
+/** The settings rows (web/settings-layout.js sections) by title. */
 export function settingsRows() {
-  const src = readFileSync(path.join(ROOT, 'web', 'app.js'), 'utf8')
+  const src = readFileSync(path.join(ROOT, 'web', 'settings-layout.js'), 'utf8')
   const start = src.indexOf('const sections = [')
-  const end = src.indexOf('settingsMenu.mount(', start)
-  if (start < 0 || end < 0) return []
+  const end = src.indexOf('settingsMenu().mount(', start)
+  // None found would check nothing and say all is well.
+  if (start < 0 || end < 0) throw new Error('web/settings-layout.js: the settings rows are not where they were (const sections = [ … settingsMenu().mount()')
   return [...src.slice(start, end).matchAll(/id: '([\w-]+)', title: t`([^`$]+)`/g)].map(m => ({ id: m[1], title: m[2] }))
 }
 

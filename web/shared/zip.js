@@ -1,3 +1,4 @@
+// @ts-check
 // A zip read in the page (导入表情包, web/vn.js): its files and their bytes.
 // Pure but for inflating, which the caller passes (DecompressionStream in the
 // page, zlib in the tests). No zip64 and no encryption: an expression pack has

@@ -6,6 +6,7 @@
 
 | 版本 | 日期 | 主要内容 | 看 |
 | --- | --- | --- | --- |
+| **4.0.1** | 2026-12-31 | 工坊里有「扩展」了；读小说可以不开视觉小说了；手机、平板之间直接同步 | [公告](https://github.com/Shikasar7/CicaTavern/releases/tag/v4.0.1) · [图文](updates-4.0.md#v4-0-1) · [摘要](versions.md#v4-0-1) |
 | **4.0.0** | 2026-12-25 | 应用里有使用指南了；聊天里可以发图片；换装间：像换皮肤一样给角色换衣服 | [公告](https://github.com/Shikasar7/CicaTavern/releases/tag/v4.0.0) · [图文](updates-4.0.md#v4-0-0) · [摘要](versions.md#v4-0-0) |
 | **3.2.2** | 2026-12-21 | 一张 PNG，素材按需下；宠物养成卡，新增和魔宠共鸣的玩法规则；热更新，等下次启动生效 | [公告](https://github.com/Shikasar7/CicaTavern/releases/tag/v3.2.2) · [图文](updates-3.2.md#v3-2-2) · [摘要](versions.md#v3-2-2) |
 | **3.2.1** | 2026-12-20 | 记忆簿能记下谁知道这件事；工坊下载排到哪了，随时能看；插件可以有自己的悬浮窗 | [公告](https://github.com/Shikasar7/CicaTavern/releases/tag/v3.2.1) · [图文](updates-3.2.md#v3-2-1) · [摘要](versions.md#v3-2-1) |

@@ -1,3 +1,4 @@
+// @ts-check
 // What the player said to a plugin changing the requests to the model and the replies (the ability `transport`,
 // plans/53 第 2.1 节): 'allow' or 'deny' by the plugin's id. Kept in a file of its own in this server's data folder,
 // which 多端同步 does not carry (server/sync/items.mjs lists what it does), unlike a plugin's other answers

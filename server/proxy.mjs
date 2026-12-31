@@ -1,3 +1,4 @@
+// @ts-check
 // The proxy for the app's outgoing requests: providers set to follow it,
 // NovelAI, and the Claude Code subprocess. Chosen in 设置 → 网络代理:
 //   'none'    no proxy
@@ -11,14 +12,21 @@
 // or AGENT_TAVERN_PROXY given at start wins over the setting.
 import { execFile } from 'node:child_process'
 
+/** @import { ProxySetting } from '../types/settings.d.ts' */
+
 const URL_FORM = /^https?:\/\/[^\s/]+\/?$/i
 const SYSTEM_REFRESH_MS = 60_000
 
+/** @param {string} message */
 function badRequest(message) {
   return Object.assign(new Error(message), { status: 400 })
 }
 
-/** A saved setting: null (edition default), 'none', 'system' or a URL; anything else is refused. */
+/**
+ * A saved setting: null (edition default), 'none', 'system' or a URL; anything else is refused.
+ * @param {unknown} value
+ * @returns {ProxySetting}
+ */
 export function cleanProxySetting(value) {
   if (value === null || value === undefined || value === '') return null
   const text = String(value).trim()
@@ -28,7 +36,7 @@ export function cleanProxySetting(value) {
   throw badRequest('代理地址要写成 http://127.0.0.1:7890 这样（只支持 HTTP 代理）')
 }
 
-/** --proxy / AGENT_TAVERN_PROXY: undefined when not given; 'off' and the like mean none. */
+/** --proxy / AGENT_TAVERN_PROXY: undefined when not given; 'off' and the like mean none. @param {unknown} value */
 export function proxyOverride(value) {
   if (value === undefined || value === null) return undefined
   const text = String(value).trim()
@@ -39,12 +47,15 @@ export function proxyOverride(value) {
 /**
  * Windows' ProxyServer value as an http:// URL: "127.0.0.1:7890", or per
  * protocol "http=h:p;https=h:p;socks=h:p" (https, then http). Null for SOCKS only.
+ * @param {unknown} server
+ * @returns {string | null}
  */
 export function parseWindowsProxy(server) {
   const text = String(server ?? '').trim()
   if (!text) return null
   let hostPort = text
   if (text.includes('=')) {
+    /** @type {Record<string, string>} */
     const parts = {}
     for (const part of text.split(';')) {
       const [key, value] = part.split('=').map(s => s?.trim())
@@ -57,7 +68,7 @@ export function parseWindowsProxy(server) {
   return URL_FORM.test(url) ? url.replace(/\/+$/, '') : null
 }
 
-/** The proxy in HKCU's Internet settings when it is switched on, else null. */
+/** The proxy in HKCU's Internet settings when it is switched on, else null. @returns {Promise<string | null>} */
 function readWindowsProxy() {
   if (process.platform !== 'win32') return Promise.resolve(null)
   return new Promise(resolve => {
@@ -110,6 +121,7 @@ function readSystemProxy() {
   return process.platform === 'darwin' ? readMacProxy() : readWindowsProxy()
 }
 
+/** @param {NodeJS.ProcessEnv} env */
 function envProxy(env) {
   for (const key of ['HTTPS_PROXY', 'https_proxy', 'HTTP_PROXY', 'http_proxy']) {
     const value = String(env[key] ?? '').trim()
@@ -119,20 +131,26 @@ function envProxy(env) {
 }
 
 /**
- * @param override - from proxyOverride(); fixes the proxy whatever the setting says.
- * @param defaultMode - the edition's default when nothing is saved.
- * @param readSystem - tests replace the Windows (macOS) lookup.
- * @param systemName - what describe() calls that lookup's source: 'windows' or 'macos'.
+ * @param {object} [options]
+ * @param {ProxySetting} [options.override] - from proxyOverride(); fixes the proxy whatever the setting says.
+ * @param {string} [options.defaultMode] - the edition's default when nothing is saved.
+ * @param {NodeJS.ProcessEnv} [options.env]
+ * @param {() => Promise<string | null>} [options.readSystem] - tests replace the Windows (macOS) lookup.
+ * @param {'windows' | 'macos'} [options.systemName] - what describe() calls that lookup's source.
  */
 export function createProxy({ override, defaultMode = 'none', env = process.env, readSystem = readSystemProxy, systemName = process.platform === 'darwin' ? 'macos' : 'windows' } = {}) {
   let mode = override ?? defaultMode
   // Usable before the first apply() when the mode is a plain URL.
+  /** @type {string | null} */
   let current = mode === 'none' || mode === 'system' ? null : mode
+  /** @type {'windows' | 'macos' | 'env' | null} */
   let source = null // 'windows' | 'macos' | 'env' for the system mode
+  /** @type {NodeJS.Timeout | null} */
   let timer = null
   // Which apply() is the latest: a system lookup still running when the setting changes is not used.
   let generation = 0
 
+  /** @returns {Promise<{ url: string | null, from: 'windows' | 'macos' | 'env' | null }>} */
   async function resolveSystem() {
     const system = await readSystem()
     if (system) return { url: system, from: systemName }
@@ -140,11 +158,11 @@ export function createProxy({ override, defaultMode = 'none', env = process.env,
     return fromEnv ? { url: fromEnv, from: 'env' } : { url: null, from: null }
   }
 
-  /** Apply a saved setting (ignored while an override is in force). */
+  /** Apply a saved setting (ignored while an override is in force). @param {unknown} setting */
   async function apply(setting) {
     mode = override ?? cleanProxySetting(setting) ?? defaultMode
     const mine = ++generation
-    clearInterval(timer)
+    clearInterval(/** @type {NodeJS.Timeout} */ (timer))
     timer = null
     if (mode === 'system') {
       const found = await resolveSystem()
@@ -163,6 +181,7 @@ export function createProxy({ override, defaultMode = 'none', env = process.env,
     return describe()
   }
 
+  /** What 网络代理 shows: `effective`, the proxy in use now (null: none); `locked`, a start option decides. */
   function describe() {
     return { mode, effective: current, source, locked: override !== undefined }
   }
@@ -172,6 +191,6 @@ export function createProxy({ override, defaultMode = 'none', env = process.env,
     describe,
     /** The proxy URL for the next request, or null. */
     current: () => current,
-    stop: () => clearInterval(timer),
+    stop: () => clearInterval(/** @type {NodeJS.Timeout} */ (timer)),
   }
 }

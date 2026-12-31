@@ -1,3 +1,4 @@
+// @ts-check
 // 按角色定开局 (plans/27): how strong the player is at the start of a chat, from who they are. A model reads the
 // player's own description and the card once and says how strong they are (a 强度档), what stands out and what is weak,
 // and what they can do; the rules roll the numbers from that with the chat's own dice, so 再掷一次 needs no model.
@@ -91,7 +92,7 @@ export function rollAttributes(pick, seed) {
     if (!open.length) break
     const total = open.reduce((sum, id) => sum + weightOf(id), 0)
     let at = random() * total
-    const id = open.find(one => (at -= weightOf(one)) < 0) ?? open.at(-1)
+    const id = /** @type {string} */ (open.find(one => (at -= weightOf(one)) < 0) ?? open.at(-1))
     attributes[id]++
   }
   return attributes
@@ -116,13 +117,13 @@ export function startPickSheet(book, pick, { seed = '', tries = 0 } = {}) {
   const kinds = Object.fromEntries(pick.skills.filter(skill => !clean.skills[skill.name]).map(skill => [skill.name, skill.kind]))
   const adds = Object.fromEntries(pick.skills.filter(skill => skill.adds?.length && !clean.skills[skill.name]).map(skill => [skill.name, skill.adds]))
   const own = Object.keys(kinds).length ? { kinds, ...(Object.keys(adds).length ? { adds } : {}) } : null
-  return startSheet(book, {
+  return startSheet(book, /** @type {any} */ ({
     level: pickLevel(pick, clean.ranks),
     attributes: rollAttributes(pick, `${seed}:${tries}`),
     skills,
     ...(own ? { own } : {}),
     startPick: { ...pick, tries },
-  })
+  }))
 }
 
 /**

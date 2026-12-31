@@ -1,3 +1,4 @@
+// @ts-check
 // 群像 (plans/30): a story with more than one 主角. The player plays one of them at a time (`sheet.hero`, their name);
 // each of the others is kept whole beside them (`sheet.heroes`: { name: their sheet }), or, met up with, travels in the
 // party as one of it (`hero: true`: what a fight needs on them, the rest in `self`). The card keeps each one's
@@ -129,8 +130,8 @@ export function withWrites(state, writes) {
       if (at[key] === null || typeof at[key] !== 'object') at[key] = {}
       at = at[key]
     }
-    if (write.op === 'remove') delete at[keys.at(-1)]
-    else at[keys.at(-1)] = structuredClone(write.value)
+    if (write.op === 'remove') delete at[/** @type {string} */ (keys.at(-1))]
+    else at[/** @type {string} */ (keys.at(-1))] = structuredClone(write.value)
   }
   return next
 }

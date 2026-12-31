@@ -1,3 +1,4 @@
+// @ts-check
 // The speech models each 朗读来源 offers to pick from, and what a model of its own may be called: one list for the
 // page (web/media.js) and the server (server/voice/, server/media.mjs). The lists are only offers: a newer model is
 // typed by hand. From the services' own documents, 2026-12-16 (MOSS 2.0 Pro preview: platform.moss.cn/en/docs/models,

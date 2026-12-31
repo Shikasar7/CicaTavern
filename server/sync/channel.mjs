@@ -1,3 +1,4 @@
+// @ts-check
 // 多端同步 (plans/36): how two devices talk. A port of its own (only /sync/v1/…, no pages, no cookie), found on the
 // local network by a UDP broadcast, opened with a pairing code once: an X25519 exchange, then the code proved digit by
 // digit (digitSeal), giving a key only the two have. Every request after that is sealed with it (AES-256-GCM), carries
@@ -5,7 +6,9 @@
 import { createCipheriv, createDecipheriv, createHmac, createPublicKey, diffieHellman, generateKeyPairSync, hkdfSync, randomBytes, timingSafeEqual } from 'node:crypto'
 import { createServer, Agent, request } from 'node:http'
 import { createSocket } from 'node:dgram'
+import { readFileSync } from 'node:fs'
 import { networkInterfaces } from 'node:os'
+import { addressKind } from '../access.mjs'
 import { msg } from '../i18n.mjs'
 
 export const PROTO = 2
@@ -110,6 +113,65 @@ export function broadcastTargets() {
   return [...out]
 }
 
+// Links a sweep has no business on: the carrier's, a VPN's.
+const NOT_LOCAL = /^(pdp_ip|rmnet|ccmni|wwan|seth_|tun|tap|ppp|utun|ipsec|wg)/i
+/**
+ * The IPv4 networks this device is on: [{ address, netmask }]. Where they cannot be listed (Android does not let Node):
+ * the address something sent to the local network would leave from (nothing is sent). One of 10.… may as well be the
+ * carrier's or a VPN's and is left out. `guess: false`: a list that was read and has none is taken at its word.
+ */
+export async function localNetworks(interfaces = networkInterfaces, { guess = true } = {}) {
+  try {
+    const out = []
+    for (const [adapter, list] of Object.entries(interfaces())) {
+      for (const info of list ?? []) {
+        if (info.internal || !(info.family === 'IPv4' || /** @type {unknown} */ (info.family) === 4) || !isPrivateAddress(info.address)) continue
+        if (!NOT_LOCAL.test(adapter) && !['virtual', 'tailscale'].includes(addressKind(adapter, info.address))) out.push({ address: info.address, netmask: info.netmask })
+      }
+    }
+    if (out.length || !guess) return out
+  } catch {}
+  const address = await new Promise(resolve => {
+    const socket = createSocket({ type: 'udp4' })
+    const done = value => {
+      try {
+        socket.close()
+      } catch {}
+      resolve(value)
+    }
+    socket.once('error', () => done(''))
+    try {
+      socket.connect(DISCOVERY_PORT, '192.168.0.1', () => done(socket.address().address))
+    } catch {
+      done('')
+    }
+  })
+  return /^(192\.168|172\.(1[6-9]|2\d|3[01]))\./.test(address) ? [{ address, netmask: '255.255.255.0' }] : []
+}
+
+/**
+ * The same from the list the phone app keeps in a file (LocalNetworks.java), in the form os.networkInterfaces() gives. The
+ * hotspot is ap0 on many phones, which on a Mac is none of its networks.
+ */
+export const networksFrom = file => localNetworks(() => Object.fromEntries(Object.entries(JSON.parse(readFileSync(file, 'utf8'))).map(([adapter, list]) => [adapter.replace(/^(ap|bridge)(?=\d)/, 'hotspot'), list])), { guess: false })
+
+/** Every other address of these networks, the 254 around this device in a bigger one: asked one by one (discover). */
+export function sweepOf(networks) {
+  const out = new Set()
+  const own = new Set(networks.map(one => one.address))
+  for (const { address, netmask } of networks) {
+    const ip = address.split('.').map(Number)
+    const last = Number(String(netmask ?? '').split('.')[3]) || 0
+    const first = ip[3] & last
+    const end = first | (~last & 255)
+    for (let host = first + 1; host < end; host++) {
+      const one = [...ip.slice(0, 3), host].join('.')
+      if (!own.has(one)) out.add(one)
+    }
+  }
+  return [...out]
+}
+
 // ─── The listening side ─────────────────────────────────────────────
 
 const readBody = (req, limit) => new Promise((resolve, reject) => {
@@ -154,7 +216,7 @@ export function createSyncServer(hooks, { beat = BEAT_MS, clock = Date.now } = {
     const address = req.socket.remoteAddress
     if (!isPrivateAddress(address)) return req.socket.destroy()
     try {
-      const url = new URL(req.url, 'http://sync')
+      const url = new URL(/** @type {string} */ (req.url), 'http://sync')
       if (req.method === 'GET' && url.pathname === '/sync/v1/hello') return plain(res, 200, await hooks.hello())
       const step = /^\/sync\/v1\/pair\/(start|seal|open|finish)$/.exec(url.pathname)?.[1]
       if (req.method === 'POST' && step) {
@@ -225,13 +287,23 @@ export function startResponder(info, { port = DISCOVERY_PORT } = {}) {
   return { close }
 }
 
-/** Who answers on the local network within `wait` ms: [{ deviceId, name, host, port, proto, pairing }]. */
-export function discover({ port = DISCOVERY_PORT, wait = 1500, targets = broadcastTargets() } = {}) {
+// Of a sweep, how many at once and how long between: the phone's socket and the Wi-Fi take only so many.
+const SWEEP_STEP = 32
+const SWEEP_PAUSE = 20
+/**
+ * Who answers on the local network within `wait` ms: [{ deviceId, name, host, port, proto, pairing, phone }]. `sweep`:
+ * addresses asked one by one besides `targets`: an iPhone may neither send nor hear a broadcast, and any version answers.
+ * `until`: the one device looked for; done as soon as it answers.
+ */
+export function discover({ port = DISCOVERY_PORT, wait = 1500, targets = broadcastTargets(), sweep = [], until = null } = {}) {
   return new Promise(resolve => {
     const found = new Map()
     const socket = createSocket({ type: 'udp4' })
     let repeat, deadline
+    let over = false
     const done = () => {
+      if (over) return
+      over = true
       clearTimeout(repeat)
       clearTimeout(deadline)
       try {
@@ -244,23 +316,34 @@ export function discover({ port = DISCOVERY_PORT, wait = 1500, targets = broadca
       try {
         const info = JSON.parse(message.toString('utf8'))
         if (info.app !== 'cicatavern-sync' || typeof info.deviceId !== 'string' || !Number.isInteger(info.port)) return
-        found.set(info.deviceId, { deviceId: info.deviceId, name: String(info.name ?? ''), host: from.address, port: info.port, proto: info.proto, pairing: Boolean(info.pairing) })
+        found.set(info.deviceId, { deviceId: info.deviceId, name: String(info.name ?? ''), host: from.address, port: info.port, proto: info.proto, pairing: Boolean(info.pairing), ...(info.phone === true ? { phone: true } : {}) })
+        if (info.deviceId === until) done()
       } catch {}
     })
     socket.bind(0, () => {
       try {
         socket.setBroadcast(true)
       } catch {}
-      for (const target of targets) socket.send(ASK, port, target, () => {})
-      // Asked twice: one packet of a broadcast is easily lost.
-      repeat = setTimeout(() => {
-        for (const target of targets) {
+      const all = [...targets, ...sweep]
+      const ask = from => {
+        for (const target of all.slice(from, from + SWEEP_STEP)) {
           try {
             socket.send(ASK, port, target, () => {})
           } catch {}
         }
-      }, 300)
-      deadline = setTimeout(done, wait)
+        if (from + SWEEP_STEP < all.length) setTimeout(() => { if (!over) ask(from + SWEEP_STEP) }, SWEEP_PAUSE)
+      }
+      ask(0)
+      // Asked twice: one packet of a broadcast is easily lost, and the first to an address may wait for who has it.
+      const every = sweep.length ? 700 : 300
+      const askAgain = () => {
+        ask(0)
+        // Only for one that is looked for: on for as long as it is waited for.
+        if (until && sweep.length) repeat = setTimeout(askAgain, 2 * every)
+      }
+      repeat = setTimeout(askAgain, every)
+      // On a busy device an answer may be there already, not read yet.
+      deadline = setTimeout(() => setImmediate(done), wait)
     })
   })
 }
@@ -271,13 +354,19 @@ export function discover({ port = DISCOVERY_PORT, wait = 1500, targets = broadca
 const agent = new Agent({ keepAlive: true, maxSockets: 4 })
 const hostPart = host => (String(host).includes(':') && !String(host).startsWith('[') ? `[${host}]` : String(host))
 
-/** A request to a device's sync port → { status, body (Buffer) }. */
+/**
+ * A request to a device's sync port → { status, body (Buffer) }.
+ * @param {{ host: string, port: number }} address
+ * @param {string} pathname
+ * @param {{ method?: string, body?: Buffer | null, headers?: Record<string, string>, timeout?: number }} [options]
+ * @returns {Promise<{ status: number, body: Buffer }>}
+ */
 export function send({ host, port }, pathname, { method = 'GET', body = null, headers = {}, timeout = 30000 } = {}) {
   return new Promise((resolve, reject) => {
     const req = request({ host: String(host).replace(/^\[|\]$/g, ''), port, path: pathname, method, agent, headers: { ...headers, ...(body ? { 'content-length': body.length } : {}) }, timeout }, res => {
       const chunks = []
       res.on('data', chunk => chunks.push(chunk))
-      res.on('end', () => resolve({ status: res.statusCode, body: Buffer.concat(chunks) }))
+      res.on('end', () => resolve({ status: /** @type {number} */ (res.statusCode), body: Buffer.concat(chunks) }))
       res.on('error', reject)
     })
     req.on('timeout', () => req.destroy(Object.assign(new Error('timeout'), { code: 'ETIMEDOUT' })))

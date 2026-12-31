@@ -195,9 +195,10 @@ test('the events table says of each event whether it fires, when, with what, and
   assert.match(row('text_completion_settings_ready'), /\| 否 \| 不会触发：.*transport/)
   assert.match(row('app_ready'), /\| 否 \|/)
   // The events the page and the server send are all in the table (web/app.js broadcastEvent, compat.js eventEmit,
-  // server/card-scripts.mjs and http.mjs).
+  // server/card-scripts.mjs, http.mjs and its routes).
   const sent = new Set()
-  for (const file of ['web/app.js', 'web/compat.js', 'server/card-scripts.mjs', 'server/http.mjs']) {
+  const routes = (await readdir(path.join(ROOT, 'server', 'routes'))).map(name => `server/routes/${name}`)
+  for (const file of ['web/app.js', 'web/compat.js', 'server/card-scripts.mjs', 'server/http.mjs', ...routes]) {
     const text = await readFile(path.join(ROOT, file), 'utf8')
     for (const m of text.matchAll(/(TAVERN_EVENTS|MVU_EVENTS)\.([A-Z_]+)/g)) sent.add((m[1] === 'MVU_EVENTS' ? MVU_EVENTS : TAVERN_EVENTS)[m[2]])
     for (const m of text.matchAll(/eventEmit\('([a-z_]+)'/g)) sent.add(m[1])

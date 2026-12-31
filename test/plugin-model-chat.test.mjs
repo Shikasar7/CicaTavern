@@ -116,7 +116,7 @@ test('a rewrite by the model the player picked, as a version beside the old one'
   const helped = await run("said.value = await CicaTavern.model.generate({ prompt: '重写', system: '你是编辑', model: 'helper', onText: text => said.seen.push(text) }); await new Promise(done => setTimeout(done, 50)); return said.value")
   assert.deepEqual(helped.value, { text: '她推开门。', model: '小模型', cut: false, usage: { input: 30, output: 5 } })
   assert.deepEqual([helped.seen[0], helped.seen.at(-1)], ['她推开', '她推开门。'], 'the whole text so far each time')
-  assert.equal(asked.at(-1).model, 'small')
+  assert.deepEqual([asked.at(-1).model, asked.at(-1).max], ['small', 32000], 'none asked for: room for a model that thinks')
   assert.ok(asked.at(-1).words.some(text => text.includes('她慢慢地推开了门')) && asked.at(-1).words.at(-1).endsWith('你是编辑\n\n重写'))
   // Only the words given, cut at the limit.
   const bare = await run("return CicaTavern.model.generate({ prompt: '截断', context: 'none', maxTokens: 100 })")
@@ -188,6 +188,90 @@ const story = () => ({ id: 'c', cardId: 'k', names: { user: '你', char: '她' }
   u: { id: 'u', parent: 'root', role: 'user', text: '问', sel: 'a' },
   a: { id: 'a', parent: 'u', role: 'assistant', text: '答', sel: null, state: { x: 1 }, usage: { output: 3 }, media: { images: [{ file: 'a.png' }] }, api: { model: 'm', truncated: true } },
 } })
+
+test('the model picked for a plugin stays when its choice is opened before the list is there, without it in the list, or cannot be read', { skip: browserPath() ? false : 'no Chrome or Edge on this machine' }, async t => {
+  const { app, provider, pluginId, page, run, frame, send } = await start(t)
+  const third = `${provider.id}/third`
+  const url = `/api/plugins/${pluginId}/model`
+  const kept = async () => (await app.store.getGlobalScripts()).pluginModels?.[pluginId] ?? null
+  await send(url, { model: third }, 'PUT')
+  // The page's requests: /api/models held or failing, the plugin's model slow or failing; what is written is counted.
+  await page.evaluate(`window.puts = 0; window.how = {}; const real = window.fetch; window.fetch = async (to, options) => {
+    if (to === '/api/models' && how.list) { if (how.list === 'fail') throw new Error('x'); await how.list }
+    if (to === ${JSON.stringify(url)}) {
+      if (options?.method === 'PUT') puts++
+      else if (how.model === 'fail') throw new Error('x')
+      else if (how.model) await new Promise(done => setTimeout(done, how.model))
+    }
+    return real(to, options)
+  }; 0`)
+  // The list as it is before the page has read it.
+  const emptied = async how => {
+    await page.evaluate(`window.emptied = false; import('/model-catalog.js').then(async one => { await one.loadCatalog(async () => ({ choices: [] }), true); ${how}; emptied = true }); 0`)
+    await page.until('emptied', 5000)
+  }
+  const hold = "how.list = new Promise(done => { window.release = done })"
+  const at = JSON.parse(await page.evaluate(`(() => { const box = ${frame}.getBoundingClientRect(); return JSON.stringify([box.left + 20, box.top + 18]) })()`))
+  const ask = async () => {
+    for (const type of ['mousePressed', 'mouseReleased']) await page.cdp('Input.dispatchMouseEvent', { type, x: at[0], y: at[1], button: 'left', clickCount: 1 })
+    return run('return CicaTavern.model.pick()', { wait: false })
+  }
+  const open = async () => {
+    const asked = await ask()
+    await page.until("!!document.querySelector('dialog.plugin-model[open] select')", 5000)
+    return asked
+  }
+  const shown = async () => JSON.parse(await page.evaluate("(() => { const select = document.querySelector('dialog.plugin-model select'); return JSON.stringify([select.value, select.selectedOptions[0]?.text]) })()"))
+  const save = () => page.click('dialog.plugin-model .btn.primary')
+
+  // Not read yet, and slow to say which was picked: shown all the same; saved unchanged, nothing is written.
+  await emptied(`${hold}; how.model = 300`)
+  let picking = await open()
+  assert.equal((await shown())[0], third)
+  await save()
+  assert.deepEqual((await picking.done()).value, { label: '第三个' })
+  assert.deepEqual([await kept(), await page.evaluate('puts')], [third, 0])
+
+  // The list comes while it is open: its name is there, and what the player chose meanwhile stays chosen.
+  picking = await open()
+  await page.evaluate('release(); how = {}; 0')
+  await page.until("document.querySelector('dialog.plugin-model select').options.length === 4", 5000)
+  assert.deepEqual(await shown(), [third, '第三个'])
+  await page.click('dialog.plugin-model .btn:not(.primary)')
+  await picking.done()
+  await emptied(hold)
+  picking = await open()
+  await page.evaluate("document.querySelector('dialog.plugin-model select').value = ''; release(); how = {}; 0")
+  await page.until("document.querySelector('dialog.plugin-model select').options.length === 4", 5000)
+  assert.equal((await shown())[0], '')
+  // Taken back by the player: that is written.
+  await save()
+  assert.equal((await picking.done()).value, null)
+  assert.deepEqual([await kept(), await page.evaluate('puts')], [null, 1])
+
+  // One no longer in the list, and a list that cannot be read: said so, and kept.
+  await send(url, { model: third }, 'PUT')
+  await app.store.saveProviders([{ ...provider, models: provider.models.filter(one => one.id !== 'third') }])
+  await emptied('0')
+  picking = await open()
+  await page.until("document.querySelector('dialog.plugin-model select').options.length === 4", 5000)
+  assert.deepEqual(await shown(), [third, `${third}（不可用）`])
+  await save()
+  await picking.done()
+  await emptied("how.list = 'fail'")
+  picking = await open()
+  await page.until("document.querySelector('dialog.plugin-model select').selectedOptions[0]?.text.includes('不可用')", 5000)
+  await save()
+  await picking.done()
+  assert.deepEqual([await kept(), await page.evaluate('puts')], [third, 1])
+
+  // Which one it has cannot be read: not opened, said so.
+  await page.evaluate("how = { model: 'fail' }; 0")
+  picking = await ask()
+  await picking.done()
+  assert.equal(await page.evaluate("!document.querySelector('dialog.plugin-model') && document.body.textContent.includes('没读到这个插件现在用的模型')"), true)
+  assert.equal(await kept(), third)
+})
 
 test('addVersion: what is refused, and what the new one has', () => {
   const chat = story()

@@ -1,3 +1,4 @@
+// @ts-check
 // The part of Zod that MVU variable schemas use, written for this app so a release carries no copy of Zod.
 // server/schema.mjs puts createZ's source into the sandbox a card's schema runs in, so it refers to nothing
 // outside itself. test/schema-z.test.mjs holds it to Zod 4's results. What a schema asks for that is not here
@@ -10,6 +11,7 @@ export function createZ() {
   const made = value => (typeof value === 'function' ? value() : Array.isArray(value) ? [...value] : isObject(value) ? { ...value } : value)
   const withValue = (values, extra) => (values ? new Set([...values, extra]) : undefined)
   const failure = issues => {
+    /** @type {Error & { issues?: any[] }} */
     const error = new Error(issues.map(item => `${item.path.join('.') || '（根）'}: ${item.message}`).join('; '))
     error.issues = issues
     return error
@@ -22,6 +24,7 @@ export function createZ() {
   // optin and optout say what a field does when its key is absent, as Zod's do: 'optional' (nothing needed),
   // 'defaulted' (it supplies a value), or undefined (the key is required). `values`: all it can be, when that is known.
   class Schema {
+    /** @param {(value: any) => { value: any, issues: any[] }} read @param {{ optin?: string, optout?: string, values?: Set<any> }} [field] */
     constructor(read, { optin, optout, values } = {}) {
       this.read = read
       this.optin = optin
@@ -185,6 +188,7 @@ export function createZ() {
 
   function oneOf(list, name) {
     const values = new Set(list)
+    /** @type {Schema & { options?: any[] }} */
     const schema = new Schema(value => (values.has(value) ? result(value) : bad(value, `要是 ${name}`)), { values })
     schema.options = [...values]
     return schema

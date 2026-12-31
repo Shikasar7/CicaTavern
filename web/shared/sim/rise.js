@@ -1,3 +1,4 @@
+// @ts-check
 // 升星: anyone of the house can be brought up to the top star, whatever they came as, and on from there by 突破. It
 // takes 星辉 (`sim.dust`; a card calls it what it likes, `words.dust`), a rare thing: one at an auction, one for a
 // season's big 考核, some from events (`dust`); and that they know the keeper well. Undoing someone's 心结 (their 信物
@@ -47,7 +48,7 @@ export function riseOf(sim, book, who) {
   const record = inCrew(sim, book, who) ? sim.staff?.[who] : null
   if (atDoor(record)) {
     const needs = peakNeeds(sim, book, who)
-    return { to: 'peak', cost: 1, needs, have: sim.core ?? 0, closeAt: 100, close: needs.find(item => item.id === 'bond').done, able: needs.every(item => item.done) && !goneFrom(sim, who) }
+    return { to: 'peak', cost: 1, needs, have: sim.core ?? 0, closeAt: 100, close: /** @type {typeof needs[number]} */ (needs.find(item => item.id === 'bond')).done, able: needs.every(item => item.done) && !goneFrom(sim, who) }
   }
   const cost = dustFor(record)
   if (!cost) return null

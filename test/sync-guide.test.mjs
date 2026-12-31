@@ -87,14 +87,14 @@ test('a guide with no embedded ID is saved only under the chat that opened it', 
   assert.deepEqual(corrected.turns, [{ note: 'mine' }])
 })
 
-test('a malformed local guide stops export; a guide edit during streaming stops this snapshot', async t => {
+test('a malformed local guide stays out of an export, its chat goes; a guide edit during streaming stops this snapshot', async t => {
   const a = await instance(t)
   await a.put('cards/c1/card.json', card('c1', 'Lin'))
   await a.put('chats/base.json', chat('base', 'c1', nodes('first', 'second')))
   const rel = 'guides/base.json'
   const backup = createBackup(a.app.store)
   await a.put(rel, { chatId: 'base', incomplete: true })
-  await assert.rejects(backup.checkExport(['chats']), /向导记录不完整/)
+  assert.deepEqual((await backup.checkExport(['chats'])).left, [{ kind: 'guides', id: 'base', title: String((await a.read('chats/base.json')).title ?? ''), reason: 'unreadable' }])
   await a.put(rel, { chatId: 'base', turns: [] })
   let written = false
   await assert.rejects(backup.exportTo(['chats'], async () => {

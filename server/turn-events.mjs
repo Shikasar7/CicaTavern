@@ -18,7 +18,9 @@
  *   | {type:'rate_limit',info:unknown}
  *   | {type:'written'}
  *   | {type:'compacting',used:number,threshold:number,reason:'usage'|'turns',every?:number}
- *   | {type:'compacted',turns:number,chars:number}
+ *   | {type:'compact_request',id:string,nodeId:string,plugin:string}
+ *   | {type:'compact_plugin_failed',name:string,message:string}
+ *   | {type:'compacted',turns:number,chars:number,by?:string}
  *   | {type:'compact_failed',message:string}
  *   | {type:'page_request',id:string,request:unknown,canUseTools:boolean}
  *   | {type:'filling'}

@@ -3,6 +3,8 @@
 // for a story turn's requests to a provider (engine.mjs). Only a plugin's (a card's or a preset's same code is not one:
 // helper-scripts.mjs kindOf), only one that is on, declares `transport` and that the player allowed on this device
 // (transport-grants.mjs): checked again at each turn, so one switched off, refused or uninstalled is not called the next.
+// 插件挑记忆 (plans/91): CicaTavern.memory.provideRecall(fn, { priority? }) is one more hook here, for every model, before the
+// turn's message is put together (transport-turn.mjs pickRecall). It needs `recall` and no word of the player's.
 //
 // What a hook gets is a copy: the turn's system prompt and messages, a few of its options, and the plugin's own settings
 // to read (getStorage: its localStorage as kept, frame-storage.mjs; getChatStorage: its batches for this chat). Never a
@@ -13,7 +15,7 @@ import { createHash } from 'node:crypto'
 import { shouldInterruptAfterDeadline } from 'quickjs-emscripten'
 import { sandboxEngine } from './template.mjs'
 import { pluginsNow } from './plugins.mjs'
-import { registersTransport } from './helper-scripts.mjs'
+import { registersRecall, registersTransport } from './helper-scripts.mjs'
 import { grantOf, transportGrants } from './transport-grants.mjs'
 import { pluginRunnable } from '../web/shared/plugin-state.js'
 import { API_VERSION, hasMember } from '../web/shared/plugin-api.js'
@@ -23,6 +25,8 @@ import { msg } from './i18n.mjs'
 export const HOOK_MS = 1500
 export const TURN_MS = 3000
 export const HOOKS = Object.freeze(['beforeRequest', 'afterResponse', 'onInterrupted'])
+// The hook with a register of its own, and a permission of its own.
+const RECALL = 'provideRecall'
 const MEMORY_LIMIT = 64 * 1024 * 1024
 // The most a rescue's rescueContext may be, as JSON in UTF-8 bytes.
 export const RESCUE_CONTEXT_BYTES = 16 * 1024
@@ -37,19 +41,29 @@ globalThis.__hooks = [];
 const __noop = () => {};
 globalThis.console = { log: __noop, info: __noop, warn: __noop, error: __noop, debug: __noop };
 const __hasMember = (${hasMember});
+const __priority = value => typeof value === 'number' && isFinite(value) ? value : ${DEFAULT_PRIORITY};
 globalThis.CicaTavern = Object.freeze({ has: name => __hasMember(CicaTavern, name), apiVersion: ${API_VERSION}, transport: Object.freeze({ register(hooks) {
   if (!hooks || typeof hooks !== 'object') throw new TypeError('CicaTavern.transport.register 要传一个对象');
-  const one = { priority: typeof hooks.priority === 'number' && isFinite(hooks.priority) ? hooks.priority : ${DEFAULT_PRIORITY} };
+  const one = { priority: __priority(hooks.priority) };
   for (const name of ${JSON.stringify(HOOKS)}) if (typeof hooks[name] === 'function') one[name] = hooks[name];
   __hooks.push(one);
+} }), memory: Object.freeze({ provideRecall(fn, options) {
+  if (typeof fn !== 'function') throw new TypeError('CicaTavern.memory.provideRecall 要传一个函数');
+  __hooks.push({ priority: __priority(options && options.priority), ${RECALL}: fn });
 } }) });
-globalThis.__listed = () => JSON.stringify(__hooks.map(one => ({ priority: one.priority, has: ${JSON.stringify(HOOKS)}.filter(name => one[name]) })));
+globalThis.__listed = () => JSON.stringify(__hooks.map(one => ({ priority: one.priority, has: ${JSON.stringify([...HOOKS, RECALL])}.filter(name => one[name]) })));
 globalThis.__storage = {};
 const __own = (map, key) => Object.prototype.hasOwnProperty.call(map, String(key)) ? map[String(key)] : null;
+const __ofTurn = (what, arg) => JSON.parse(__readTurn(what, arg));
 globalThis.__call = (index, name) => {
   const ctx = JSON.parse(globalThis.__input);
   ctx.getStorage = key => __own(__storage, key);
   ctx.getChatStorage = key => __readBatch(String(key));
+  if (name === '${RECALL}') {
+    ctx.getEntries = () => __ofTurn('entries');
+    ctx.getMessages = (limit = 20) => __ofTurn('messages', Number(limit));
+    ctx.getLineage = () => __ofTurn('lineage');
+  }
   globalThis.__answer = undefined;
   Promise.resolve().then(() => __hooks[index][name](ctx)).then(
     value => { globalThis.__answer = JSON.stringify({ value: value === undefined ? null : value }); },
@@ -158,7 +172,7 @@ export function createTransport(store, { frameStorage = null, onProblem = () => 
         runtime.setInterruptHandler(shouldInterruptAfterDeadline(deadline))
         // A hook that reads only the switch of a disabled plugin shouldn't copy or parse megabytes
         // in QuickJS. Keep one read-only accessor in this VM. It has a snapshot only during a call.
-        const access = { rows: null }
+        const access = { rows: null, turn: null }
         const fn = vm.newFunction('__readBatch', key => {
           if (!access.rows || !key || vm.typeof(key) !== 'string') return vm.null
           const value = access.rows.get(vm.getString(key))
@@ -166,6 +180,13 @@ export function createTransport(store, { frameStorage = null, onProblem = () => 
         })
         vm.setProp(vm.global, '__readBatch', fn)
         fn.dispose()
+        // What a hook may ask of the turn itself (`reads` of chain), as JSON; the same way.
+        const ofTurn = vm.newFunction('__readTurn', (what, arg) => {
+          const read = access.turn && vm.typeof(what) === 'string' && Object.hasOwn(access.turn, vm.getString(what)) ? access.turn[vm.getString(what)] : null
+          return read ? vm.newString(JSON.stringify(read(arg && vm.dump(arg)) ?? null)) : vm.newString('null')
+        })
+        vm.setProp(vm.global, '__readTurn', ofTurn)
+        ofTurn.dispose()
         evaluate(vm, PRELUDE).dispose()
         const loaded = evaluate(vm, script.content, { file: `${script.name}.mjs`, type: 'module' })
         runJobs(vm, runtime)
@@ -196,12 +217,12 @@ export function createTransport(store, { frameStorage = null, onProblem = () => 
 
   /**
    * The plugins whose hooks run in a turn of `chatId` now, each with its sandbox, held for the turn (refs; forTurn lets
-   * them go): [{ plugin, box, fresh: opened now }]. `budget`: the turn's time (open). A sandbox is one chat's: what a script keeps in its
+   * them go): [{ plugin, may: { request, recall }, box, fresh: opened now }]; only the scripts of what it may do are loaded. `budget`: the turn's time (open). A sandbox is one chat's: what a script keeps in its
    * own variables is not carried into another chat, and is there again when the chat's next turn comes (unless trimmed).
    */
   async function active(chatId, budget) {
     const meta = await store.getGlobalScripts()
-    const plugins = pluginsNow(meta).filter(plugin => pluginRunnable(plugin) && plugin.uses.includes('transport'))
+    const plugins = pluginsNow(meta).filter(plugin => pluginRunnable(plugin) && (plugin.uses.includes('transport') || plugin.uses.includes('recall')))
     if (!plugins.length) {
       for (const key of [...boxes.keys()]) retire(key)
       return []
@@ -211,8 +232,9 @@ export function createTransport(store, { frameStorage = null, onProblem = () => 
     const out = []
     const here = new Set()
     for (const plugin of plugins) {
-      if (grantOf(grants, plugin) !== 'allow') continue
-      const scripts = texts.filter(script => script.plugin === plugin.id && typeof script.content === 'string' && registersTransport(script.content))
+      const may = { request: plugin.uses.includes('transport') && grantOf(grants, plugin) === 'allow', recall: plugin.uses.includes('recall') }
+      if (!may.request && !may.recall) continue
+      const scripts = texts.filter(script => script.plugin === plugin.id && typeof script.content === 'string' && ((may.request && registersTransport(script.content)) || (may.recall && registersRecall(script.content))))
       if (!scripts.length) continue
       here.add(plugin.id)
       const sign = scripts.map(script => `${script.name}:${hash(script.content)}`).join('|')
@@ -227,7 +249,7 @@ export function createTransport(store, { frameStorage = null, onProblem = () => 
       boxes.delete(key)
       boxes.set(key, box)
       box.refs += 1
-      out.push({ plugin, box, fresh })
+      out.push({ plugin, may, box, fresh })
     }
     for (const [key, box] of [...boxes]) if (!here.has(box.plugin)) retire(key)
     trim()
@@ -279,7 +301,7 @@ export function createTransport(store, { frameStorage = null, onProblem = () => 
       storage.set(plugin.id, await storageOf(plugin, chatId).catch(() => null))
       run.read(lap(), storage.get(plugin.id))
     }
-    const order = list.flatMap(({ plugin, box }, at) => box.entries.map((entry, n) => ({ plugin, box, entry, at, n })))
+    const order = list.flatMap(({ plugin, may, box }, at) => box.entries.map((entry, n) => ({ plugin, may, box, entry, at, n })))
       .sort((a, b) => a.entry.priority - b.entry.priority || a.at - b.at || a.n - b.n)
     const notes = []
     const note = (plugin, text) => {
@@ -288,7 +310,7 @@ export function createTransport(store, { frameStorage = null, onProblem = () => 
     }
 
     /** One hook called: { value, row } (`row`: its line in 最近运行) or null (passed over: thrown, cut off, out of time). */
-    function call({ plugin, box, entry }, name, input, failed = () => {}) {
+    function call({ plugin, box, entry }, name, input, failed = () => {}, reads = null) {
       const left = TURN_MS - budget.spent
       const row = runs.get(plugin.id).call(name, Math.max(0, Math.min(HOOK_MS, left)))
       if (left <= 0) {
@@ -317,6 +339,7 @@ export function createTransport(store, { frameStorage = null, onProblem = () => 
       try {
         const kept = storage.get(plugin.id)
         entry.access.rows = kept.chat
+        entry.access.turn = reads
         for (const [key, value] of [['__input', JSON.stringify(input)], ['__storageText', JSON.stringify(kept.local)]]) {
           const handle = vm.newString(value)
           vm.setProp(vm.global, key, handle)
@@ -349,30 +372,32 @@ export function createTransport(store, { frameStorage = null, onProblem = () => 
         return null
       } finally {
         entry.access.rows = null
+        entry.access.turn = null
         budget.spent += Date.now() - started
       }
     }
 
-    const having = name => order.filter(one => one.entry.has.has(name))
+    const having = name => order.filter(one => one.entry.has.has(name) && (name === RECALL ? one.may.recall : one.may.request))
     return {
       /**
        * The turn is over (its reply kept, failed or stopped): its sandboxes are let go of. engine.mjs calls it however the
        * turn ends; more than once is once.
        */
       release,
-      /** The plugins taking part, by name. */
-      names: [...new Set(order.map(one => one.plugin.name))],
+      /** The plugins with request hooks, by name. */
+      names: [...new Set(order.filter(one => one.may.request && !one.entry.has.has(RECALL)).map(one => one.plugin.name))],
       has: name => having(name).length > 0,
       notes,
       /**
        * beforeRequest along the chain: each gets what the one before made of it. `check(value, current)` → the next
        * current, or null (the answer not taken). → the last current, with `by` (the plugins whose answers were taken).
+       * `reads`: { name: arg => value } the hook may ask for while it runs (provideRecall's, transport-turn.mjs).
        */
-      chain(name, start, inputOf, check, onFailure = () => {}) {
+      chain(name, start, inputOf, check, onFailure = () => {}, reads = null) {
         let current = start
         const by = []
         for (const one of having(name)) {
-          const answer = call(one, name, inputOf(current, one.plugin), status => onFailure(one.plugin, status))
+          const answer = call(one, name, inputOf(current, one.plugin), status => onFailure(one.plugin, status), reads)
           if (!answer) continue
           const lap = laps()
           const next = check(answer.value, current, one.plugin)
@@ -408,6 +433,8 @@ export function createTransport(store, { frameStorage = null, onProblem = () => 
 
   return {
     forTurn,
+    /** Whether a plugin that is on picks the memories: a turn then opens its sandboxes before its prompt is made. */
+    recalls: async () => pluginsNow(await store.getGlobalScripts()).some(plugin => pluginRunnable(plugin) && plugin.uses.includes('recall')),
     note: (plugin, text) => onProblem(plugin, text),
     /** 最近运行: how the plugin's hooks did in the last turn they ran in (transport-times.mjs), or null. */
     lastRun: pluginId => times.of(pluginId),

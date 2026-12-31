@@ -1,3 +1,4 @@
+// @ts-check
 // Zips of any size, written as they go and read from a file (备份与换设备, backup.mjs): a whole data folder runs to
 // gigabytes, so neither side ever holds the zip in memory. Written: each file read (or, past STREAM_AT, streamed
 // twice, once for its CRC), its header, its bytes; the central directory at the end. Zip64 where a size, an offset
@@ -11,6 +12,8 @@ import { pipeline } from 'node:stream/promises'
 import zlib from 'node:zlib'
 import { crcOf } from './update/zip.mjs'
 import { nameOf } from '../web/shared/zip.js'
+
+/** zlib as Node 20.15 and later have it. @typedef {typeof zlib & { crc32?: (data: Uint8Array, value?: number) => number }} NewerZlib */
 
 const LOCAL = 0x04034b50
 const CENTRAL = 0x02014b50
@@ -36,7 +39,7 @@ function dosTime(when) {
 /** A CRC-32 carried on chunk by chunk (crcOf over one buffer, continued). */
 let table = null
 function crcUpdate(crc, bytes) {
-  if (typeof zlib.crc32 === 'function') return zlib.crc32(bytes, crc)
+  if (typeof /** @type {NewerZlib} */ (zlib).crc32 === 'function') return /** @type {NewerZlib} */ (zlib).crc32(bytes, crc)
   table ??= Int32Array.from({ length: 256 }, (_, n) => {
     let c = n
     for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1
@@ -286,6 +289,7 @@ export async function openZipFile(file, { maxDirectory = 256 * 1024 * 1024, stri
         check(entry)
         if (entry.size > most) throw broken(`${entry.name}: too large`)
         const body = await readAt(await dataStart(entry), entry.compressed)
+        /** @type {Buffer} */
         let data = body
         if (entry.method === 8) {
           try {
@@ -344,7 +348,8 @@ export async function openZipFile(file, { maxDirectory = 256 * 1024 * 1024, stri
       })
       if (entry.compressed) {
         const inflate = entry.method === 8 ? [zlib.createInflateRaw()] : []
-        await pipeline(chunks(start, entry.compressed), ...inflate, counter, writable)
+        // Node takes any number of stages after an iterable; its types only a fixed number.
+        await /** @type {(...stages: any[]) => Promise<void>} */ (pipeline)(chunks(start, entry.compressed), ...inflate, counter, writable)
       } else {
         await new Promise((resolve, reject) => writable.on('error', reject).end(resolve))
       }

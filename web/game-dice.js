@@ -1,3 +1,4 @@
+// @ts-check
 // 骰子: a twenty-sided die turning in the air inside a ring of the numbers, coming to rest on the roll it was given. Whether the
 // roll is good is game-play.js's to say; this only draws it. Everything goes by the clock, so a window out of sight loses nothing.
 
@@ -70,7 +71,7 @@ function restingOn(number) {
 }
 
 /** A face's corners on the page → the canvas turned so that a number written at the origin lies on the face. */
-function liftOnto(context, [a, b, c], scale) {
+function liftOnto(context, /** @type {number[][]} */ [a, b, c], scale) {
   // On a flat face with its middle at the origin and its first corner straight up, the corners are at these places.
   const [fx, fy] = [-Math.sqrt(3) / 2, 1.5]
   const [gx, gy] = [Math.sqrt(3) / 2, 1.5]
@@ -91,7 +92,7 @@ function paintDie(context, x, y, scale, lying, roll, lit, look) {
     return [x + px * scale * depth, y - py * scale * depth]
   })
   const faces = FACES.map(face => ({ face, turned: apply(lying, face.normal) }))
-  const outline = ({ corners: [a, b, c] }) => {
+  const outline = (/** @type {{ corners: number[] }} */ { corners: [a, b, c] }) => {
     context.beginPath()
     context.moveTo(...corners[a])
     context.lineTo(...corners[b])

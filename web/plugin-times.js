@@ -1,3 +1,4 @@
+// @ts-check
 // 最近运行 in a plugin's fold (设置 → 更多 → 插件; plans/74 第 6 节): how long its request hooks took the last time they
 // ran, stage by stage, and what came of each (server/transport-times.mjs keeps it, in memory only). Read when it is
 // opened; copied as the same lines, with the versions, for its author.
@@ -5,7 +6,7 @@ import { t, locale } from '/i18n.js'
 
 const round = ms => (ms < 1 ? '<1' : String(Math.round(ms)))
 
-const hookName = hook => ({ beforeRequest: t`发出请求前`, afterResponse: t`回复写完后`, onInterrupted: t`回复断开时` })[hook] ?? hook
+const hookName = hook => ({ provideRecall: t`挑记忆`, beforeRequest: t`发出请求前`, afterResponse: t`回复写完后`, onInterrupted: t`回复断开时` })[hook] ?? hook
 
 const outcome = row => ({
   same: t`没有改动`,
@@ -55,7 +56,7 @@ export function runFold(plugin, { api, el, toast, guard, copyText }) {
     body.replaceChildren(...[
       run
         ? el('dl', {}, runLines(run).flatMap(([label, text]) => [el('dt', { text: label }), el('dd', { text })]))
-        : el('p', { class: 'hint', text: t`应用这次启动以后，它还没有改写过请求。发一轮消息再来看。` }),
+        : el('p', { class: 'hint', text: t`应用这次启动以后，它还没有运行过。发一轮消息再来看。` }),
       el('p', { class: 'hint', text: t`只记最近一轮，关掉应用就没了，不会上传。` }),
       el('div', { class: 'row' }, [
         el('button', { type: 'button', class: 'btn small ghost', text: t`刷新`, onclick: guard(load) }),

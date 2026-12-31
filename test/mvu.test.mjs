@@ -219,6 +219,13 @@ test('a turn renders a card\'s EJS controllers with its own book and this input;
   assert.match(written.path[0].text, /^院子里很热。/)
   assert.equal(written.path[0].state.世界.当前场景, '院子')
   assert.equal((await send(`/api/chats/${chat.id}/opening`, { text: '  ' })).status, 400)
+  // What the variables of the opening before broke of the card's rules goes with it.
+  await app.store.withChat(chat.id, async () => {
+    const kept = await app.store.getChat(chat.id)
+    kept.nodes.root.schemaProblem = '好感度：太大'
+    await app.store.saveChat(kept)
+  })
+  assert.equal((await post(`/api/chats/${chat.id}/opening`, { index: 0 })).path[0].schemaProblem, undefined)
   const { switchOpening } = await import('../server/chats.mjs')
   const played = { ...chat, nodes: { root: chat.path[0], turn: { id: 'turn', parent: 'root', role: 'user', text: '你好' } } }
   await assert.rejects(switchOpening({ getCard: async () => ({}) }, played, 1), /已经开始/)

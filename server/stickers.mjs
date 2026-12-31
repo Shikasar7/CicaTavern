@@ -1,3 +1,4 @@
+// @ts-check
 // 表情包 (plans/27): each cast member's own stickers, kept with the card. cards/<id>/stickers.json holds
 // { packs: { 名册 id: { style, extra, items: [{ id, mood, file, … }] } } } (web/shared/stickers.js cleanPack), the pictures
 // in cards/<id>/stickers/. Keyed by the 名册's ids, so a rename keeps them; a pack whose owner left the 名册 is kept
@@ -9,6 +10,10 @@ import { ITEMS_MAX, MOODS, MOOD_MAX, cleanPack, sendable } from '../web/shared/s
 import { imageKind } from './appearance.mjs'
 import { httpError, readJsonFile, writeJson } from './store.mjs'
 import { msg } from './i18n.mjs'
+
+/** @typedef {ReturnType<typeof import('./store.mjs').createStore>} Store */
+/** @typedef {Pick<ReturnType<typeof import('./media.mjs').createMedia>, 'drawSticker'>} Media */
+/** @typedef {Pick<ReturnType<typeof import('./scenes.mjs').createScenes>, 'sprites' | 'readSprite'>} Scenes */
 
 const MAX_BYTES = 8 * 1024 * 1024
 const FILE = /^[\w-]{1,64}\.(png|jpg|webp|gif)$/
@@ -35,8 +40,10 @@ export async function sendableStickers(dirs, card) {
 }
 
 /**
- * @param deps.media - createMedia(): drawSticker draws one (plans/27 一键画表情包).
- * @param deps.scenes - createScenes(): the 立绘 a sticker is drawn from.
+ * @param {Store} store
+ * @param {object} [deps]
+ * @param {Media | null} [deps.media] - createMedia(): drawSticker draws one (plans/27 一键画表情包).
+ * @param {Scenes | null} [deps.scenes] - createScenes(): the 立绘 a sticker is drawn from.
  */
 export function createStickers(store, { media = null, scenes = null } = {}) {
   const dirs = store.dirs
@@ -51,11 +58,12 @@ export function createStickers(store, { media = null, scenes = null } = {}) {
   const tookFor = backend => took.get(backend ?? '') ?? 90 * 1000
   let gapMs = 0 // NovelAI: a pause between pictures
 
-  /** fn(packs) changes them in place, alone for this card; saved after. */
+  /** fn(packs) changes them in place, alone for this card; null means the target is gone and nothing should be written. */
   function change(cardId, fn) {
     const run = (locks.get(cardId) ?? Promise.resolve()).then(async () => {
       const packs = await readStickers(dirs, cardId)
       const result = await fn(packs)
+      if (result === null) return null
       await writeJson(listFile(dirs, cardId), { packs })
       return result
     })
@@ -68,12 +76,14 @@ export function createStickers(store, { media = null, scenes = null } = {}) {
     const ids = new Set((card.media?.roster ?? []).map(entry => entry.id))
     const packs = await readStickers(dirs, cardId)
     // A picture left queued or being drawn when the app stopped: it failed.
-    const stale = Object.entries(packs).flatMap(([entryId, pack]) => pack.items.filter(item => (item.state === 'queued' || item.state === 'drawing') && !pending.has(keyOf(cardId, entryId, item.id))).map(item => [entryId, item.id]))
+    const unfinished = item => item.state === 'queued' || item.state === 'drawing'
+    const stale = Object.entries(packs).flatMap(([entryId, pack]) => pack.items.filter(item => unfinished(item) && !pending.has(keyOf(cardId, entryId, item.id))).map(item => [entryId, item.id]))
     if (stale.length) {
       await change(cardId, fresh => {
         for (const [entryId, itemId] of stale) {
           const item = fresh[entryId]?.items.find(one => one.id === itemId)
-          if (item && !pending.has(keyOf(cardId, entryId, itemId))) Object.assign(item, { state: 'failed', error: msg`应用重启了，这张没画完` })
+          // Still so? It may have been finished since it was read above.
+          if (item && unfinished(item) && !pending.has(keyOf(cardId, entryId, itemId))) Object.assign(item, { state: 'failed', error: msg`应用重启了，这张没画完` })
         }
       })
       return view(cardId)
@@ -220,7 +230,7 @@ export function createStickers(store, { media = null, scenes = null } = {}) {
   /** The 立绘 a member's stickers are drawn from (null: their 人设图, which media.drawSticker reads itself). */
   async function baseOf(cardId, entryId) {
     const file = scenes ? (await scenes.sprites(cardId).catch(() => null))?.sprites?.[entryId]?.file : ''
-    return file ? (await scenes.readSprite(cardId, file))?.data ?? null : null
+    return file ? (await /** @type {Scenes} */ (scenes).readSprite(cardId, file))?.data ?? null : null
   }
 
   const hasRef = (cardId, entryId) => readFile(path.join(dirs.cards, cardId, 'roster', `${entryId}.png`)).then(() => true, () => false)
@@ -302,14 +312,21 @@ export function createStickers(store, { media = null, scenes = null } = {}) {
   }
 
   async function drawOne({ cardId, entryId, itemId, choice }) {
-    const pack = (await readStickers(dirs, cardId).catch(() => ({})))[entryId]
-    const item = pack?.items.find(one => one.id === itemId)
-    if (!item || item.state !== 'queued') return
-    await setState(cardId, entryId, itemId, { state: 'drawing' })
-    const started = Date.now()
     try {
+      // Register the change as soon as work() takes the job off the queue. An immediate stop()
+      // must see it drawing, even if reading this card takes longer than clearing the rest.
+      const drawing = await change(cardId, packs => {
+        const pack = packs[entryId]
+        const item = pack?.items.find(one => one.id === itemId)
+        if (!item || item.state !== 'queued') return null
+        item.state = 'drawing'
+        return { item, pack }
+      })
+      if (!drawing) return
+      const { item, pack } = drawing
+      const started = Date.now()
       const look = MOODS.find(one => one.mood === item.mood) ?? { mood: item.mood }
-      const picture = await media.drawSticker(cardId, entryId, look, { style: pack.style, extra: pack.extra }, await baseOf(cardId, entryId), null, choice)
+      const picture = await /** @type {Media} */ (media).drawSticker(cardId, entryId, look, { style: pack.style, extra: pack.extra }, await baseOf(cardId, entryId), null, choice)
       took.set(choice?.backend ?? '', Date.now() - started)
       gapMs = /novel/i.test(picture.backend ?? '') ? NAI_GAP_MS : 0
       await setPicture(cardId, entryId, itemId, picture.buffer, { source: 'drawn', backend: String(picture.backend ?? '').slice(0, 40) })

@@ -123,6 +123,7 @@ async function fakeBackends(t) {
       if (req.headers.authorization !== `Bearer ${NAI_TOKEN}`) return send(401, { statusCode: 401, message: 'Invalid accessToken.' })
       if (json.model === 'nai-diffusion-9-full') return send(400, { statusCode: 400, message: 'Invalid model' })
       if (json.input.includes('broke') && json.parameters.director_reference_images) return send(402, { statusCode: 402, message: 'Not enough Anlas. Required: 5, Available: 0' })
+      if (json.input.includes('few') && json.model.startsWith('nai-diffusion-5-')) return send(402, { statusCode: 402, message: 'Not enough Anlas.' })
       if (json.model.startsWith('nai-diffusion-5-') && nai.usage?.percent === 0 && !nai.anlas) return send(402, { statusCode: 402, message: 'Not enough Anlas.' })
       return send(200, zipOf('image_0.png', PNG, 8), 'application/x-zip-compressed')
     }
@@ -154,7 +155,7 @@ async function setup(t) {
   await store.saveProviders([provider])
   await store.saveSettings({ media: cleanMedia({ helperModel: `${provider.id}/helper`, imageProvider: provider.id, imageModel: 'grok-imagine-image-2.0', comfyUrl: fake.base, ttsUrl: fake.base }) })
   const chat = await createChat(store, card.id)
-  return { fake, store, chat, card, media: createMedia(store, { novelai: { imageUrl: fake.base } }), provider }
+  return { fake, store, chat, card, media: createMedia(store, { novelai: { imageUrl: fake.base }, naiRetry: 20 }), provider }
 }
 
 test('media helpers: settings validation, prompt request, prompt cleanup, workflow placeholders', () => {
@@ -400,7 +401,7 @@ test('NovelAI: token kept server-side, V4-style body, zip unpacked, errors expla
   assert.deepEqual(await media.setNaiToken(''), { hasToken: false, tokenHint: '', url: '', keyed: [] })
 })
 
-test('cast: drafted from the card, cast-format prompt, per-character NovelAI prompts, the lead\'s reference on V4.5', async t => {
+test('cast: drafted from the card, cast-format prompt, per-character NovelAI prompts, the lead\'s reference', async t => {
   const { fake, store, chat, card, media } = await setup(t)
   await store.saveCard({ ...(await store.getCard(card.id)), media: cleanCardMedia({ lora: 'linxue.safetensors', loraTrigger: 'linxue' }) })
   const draft = await media.draftRoster(card.id)
@@ -438,25 +439,71 @@ test('cast: drafted from the card, cast-format prompt, per-character NovelAI pro
   const userName = chat.names.user
   const two = await media.generateImage(chat, 'root', `场景: office, night\n[林雪] saluting | left\n[${userName}] nodding | right`)
   let sent = fake.seen.findLast(r => r.url === '/ai/generate-image').json
-  // Her and the player: her picture goes along (V4.5 takes it).
-  assert.equal(sent.model, 'nai-diffusion-4-5-full')
+  // Her and the player: her picture goes along.
+  assert.equal(sent.model, 'nai-diffusion-5-full')
   assert.equal(sent.input, '1girl, 1boy, office, night, very aesthetic, masterpiece, no text')
   assert.deepEqual(sent.parameters.v4_prompt.caption.char_captions.map(c => c.char_caption), ['girl, short black hair, blue eyes, saluting', 'boy, short brown hair, nodding'])
   assert.deepEqual(sent.parameters.director_reference_images, [PNG.toString('base64')])
-  assert.equal(two.backend, 'NovelAI · nai-diffusion-4-5-full · 人设图：林雪')
+  assert.equal(two.backend, 'NovelAI · nai-diffusion-5-full · 人设图：林雪')
 
   const one = await media.generateImage(chat, 'root', '场景: office\n[林雪] saluting')
   sent = fake.seen.findLast(r => r.url === '/ai/generate-image').json
-  assert.equal(sent.model, 'nai-diffusion-4-5-full')
+  assert.equal(sent.model, 'nai-diffusion-5-full')
   assert.deepEqual(sent.parameters.director_reference_images, [PNG.toString('base64')])
-  assert.equal(one.backend, 'NovelAI · nai-diffusion-4-5-full · 人设图：林雪')
+  assert.equal(sent.parameters.director_reference_descriptions[0].caption.base_caption, 'character', 'a frame says itself what she wears')
+  assert.equal(one.backend, 'NovelAI · nai-diffusion-5-full · 人设图：林雪')
 
-  // A model picked for one picture is used as picked: V5 draws without the reference, a V4.5 keeps it.
+  // Another strength; and its canvas and words by the model that draws: V5's allowance gone, V4.5's.
+  await store.saveSettings({ media: cleanMedia({ naiRefStrength: '2.5' }, (await store.getSettings()).media) })
+  fake.nai.usage = { percent: 0, purchasedPercent: 0, isNegative: false, timeUntilNextPercent: 7200 }
+  const fallen = await media.generateImage(chat, 'root', '场景: office\n[林雪] saluting')
+  sent = fake.seen.findLast(r => r.url === '/ai/generate-image').json
+  assert.deepEqual([sent.model, sent.parameters.director_reference_strength_values, sent.parameters.director_reference_secondary_strength_values], ['nai-diffusion-4-5-full', [1], [0.2]])
+  assert.match(fallen.note, /^V5 额度用完了，2 小时后回 1%，这张改用 V4.5 画。$/)
+  // No Anlas either: without her picture, still by V4.5, asked twice in all.
+  let before = fake.seen.filter(r => r.url === '/ai/generate-image').length
+  const poor = await media.generateImage(chat, 'root', '场景: broke\n[林雪] saluting')
+  assert.equal(fake.seen.filter(r => r.url === '/ai/generate-image').length - before, 2)
+  assert.equal(poor.backend, 'NovelAI · nai-diffusion-4-5-full')
+  assert.match(poor.note, /^V5 额度用完了.*改用 V4.5 画。 NovelAI 的 Anlas 不够.*这张没带「林雪」的人设图/)
+  // What was asked for, in order: which model, with her picture or without.
+  const tried = async (scene, percent) => {
+    before = fake.seen.filter(r => r.url === '/ai/generate-image').length
+    fake.nai.usage = percent === null ? null : { percent, purchasedPercent: 0, isNegative: false, timeUntilNextPercent: 7200 }
+    const { note = '' } = await media.generateImage(chat, 'root', `场景: ${scene}\n[林雪] saluting`)
+    return [fake.seen.filter(r => r.url === '/ai/generate-image').slice(before).map(({ json }) => `${json.model.includes('-5-full') && !json.model.includes('4-5') ? 'V5' : 'V4.5'}${json.parameters.director_reference_images ? '+' : ''}`).join(' '), note]
+  }
+  // Too few Anlas for V5 past its allowance, enough for her picture: V4.5 with it.
+  await store.saveSettings({ media: cleanMedia({ naiV5Empty: 'anlas' }, (await store.getSettings()).media) })
+  assert.deepEqual(await tried('few', 0), ['V5+ V4.5+', 'V5 额度用完、Anlas 也不够，这张改用 V4.5 画。'])
+  assert.deepEqual((await tried('broke', 0))[0], 'V5+ V4.5+ V4.5')
+  await store.saveSettings({ media: cleanMedia({ naiV5Empty: 'v45' }, (await store.getSettings()).media) })
+  // The allowance has some left: only her picture is too much. Not known: V5 is asked again without it.
+  assert.deepEqual((await tried('broke', 53))[0], 'V5+ V5')
+  const [asked2, said] = await tried('broke', null)
+  assert.equal(asked2, 'V5+ V4.5+ V5')
+  assert.match(said, /^NovelAI 的 Anlas 不够/)
+  fake.nai.usage = null
+  assert.deepEqual([cleanMedia({ naiRefStrength: 9 }).naiRefStrength, cleanMedia({ naiRefStrength: 'x' }).naiRefStrength, cleanMedia({ naiRefStrength: 0 }).naiRefStrength], [5, 1, 0])
+
+  // A model picked for one picture is used as picked: V5 and V4.5 take the reference, an older one draws without it.
   const picked = await media.generateImage(chat, 'root', '场景: office\n[林雪] saluting', undefined, { model: 'nai-diffusion-5-curated' })
   sent = fake.seen.findLast(r => r.url === '/ai/generate-image').json
   assert.equal(sent.model, 'nai-diffusion-5-curated')
-  assert.equal(sent.parameters.director_reference_images, undefined)
-  assert.equal(picked.backend, 'NovelAI · nai-diffusion-5-curated')
+  assert.equal(sent.parameters.director_reference_images.length, 1)
+  assert.deepEqual(sent.parameters.director_reference_strength_values, [2.5])
+  assert.equal(picked.backend, 'NovelAI · nai-diffusion-5-curated · 人设图：林雪')
+  await media.generateImage(chat, 'root', '[林雪] saluting', undefined, { model: 'nai-diffusion-4-full' })
+  sent = fake.seen.findLast(r => r.url === '/ai/generate-image').json
+  assert.deepEqual([sent.model, sent.parameters.director_reference_images], ['nai-diffusion-4-full', undefined])
+  // From the picture itself: a face or a sticker in the clothes it shows, another outfit in others.
+  const last = () => fake.seen.findLast(r => r.url === '/ai/generate-image').json.parameters.director_reference_descriptions[0].caption.base_caption
+  await media.drawExpression(card.id, linxue.id, 'smile', null)
+  assert.equal(last(), 'character_mainoutfit')
+  await media.drawSticker(card.id, linxue.id, { mood: '开心' })
+  assert.equal(last(), 'character_mainoutfit')
+  await media.drawOutfit(card.id, linxue.id, { name: '校服', tags: 'school uniform' }, null)
+  assert.equal(last(), 'character')
   await media.generateImage(chat, 'root', '[林雪] saluting', undefined, { model: 'nai-diffusion-4-5-curated' })
   sent = fake.seen.findLast(r => r.url === '/ai/generate-image').json
   assert.equal(sent.model, 'nai-diffusion-4-5-curated')

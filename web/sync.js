@@ -1,5 +1,7 @@
+// @ts-check
 // 设置 → 更多 → 多端同步 (server/sync/, plans/36): this device's name and whether others may connect to it, the devices
 // paired with it, what waits for a decision (更新替换 / 合并 / 另存一份), and the 同步记录 with 撤销 and the 同步回收站.
+// On a phone (plans/89) 「让别的设备连过来」 shows a pairing code at once and 「连到另一台」 looks for the other device by itself.
 // web/app.js loads this file when the window is first opened, so a server started before the file existed still
 // serves the page.
 import { t } from '/i18n.js'
@@ -10,7 +12,7 @@ const KIND_TEXT = () => ({
   chats: [t`对话`, t`每一轮、每个分支和配图，剧情向导的聊天`],
   books: [t`世界书`, t`独立的世界书`],
   presets: [t`预设和脚本`, t`预设、预设带的脚本、全局的酒馆助手脚本和插件。从工坊装的预设和插件不同步，在每台设备上各装一次`],
-  lists: [t`正则、人设、文风等`, t`全局正则和正则集、你的角色、文风、屏蔽词、提示词库、外观库、题材包。从工坊装的正则集不同步，在每台设备上各装一次`],
+  lists: [t`正则、人设、文风等`, t`全局正则和正则集、你的角色和头像、文风、屏蔽词、提示词库、外观库、题材包。从工坊装的正则集不同步，在每台设备上各装一次`],
   settings: [t`界面和对话设置`, t`外观、语言、快捷回复、上下文与压缩、长期记忆等。网络代理和手机访问是每台设备自己的，不同步`],
   providers: [t`供应商（不含密钥）`, t`地址、模型和参数，默认模型，配图和朗读设置。本机地址的供应商不同步`],
   keys: [t`密钥`, t`API Key 和其他密钥。两边都勾上才会传`],
@@ -26,7 +28,13 @@ let codeVoid = null
 let codeTimer
 let addSession = 0
 let homeRequest = 0
+// A report from the other device can redraw the list while a local edit is being saved.
+const savingAuto = new Map()
+let autoRevision = 0
 let lastIssue = null
+let onPhone = false
+let leaveCode = null // a phone's pairing code is on screen: takes it back
+let codesAsked = 0
 
 // A closed vocabulary, never the raw exception, request body, host, device name or pairing code.
 function issue(message, detail, since) {
@@ -79,13 +87,14 @@ function itemName(entry) {
   if (key === 'settings') return t`设置`
   if (key === 'providers') return t`供应商列表`
   if (key === 'globals') return t`全局脚本和插件`
+  if (key.startsWith('frame:')) return entry.label ? t`「${entry.label}」界面存的内容` : t`界面存的内容`
+  if (/^(pdata|plocal):/.test(key)) return entry.label ? t`插件存的数据「${entry.label}」` : t`插件存的数据`
   if (key.startsWith('file:')) return t`${kind}「${key.slice(5).replace(/\.json$/, '')}」`
   return entry.label ? t`${kind}「${entry.label}」` : kind
 }
 
 /**
  * @param d - { api, el, toast, guard, cards(): [{ id, name }] }
- * @param options.peer - open on this device's decisions (a toast's 去处理).
  */
 export async function openSync(d) {
   deps = d
@@ -100,6 +109,11 @@ export async function openSync(d) {
     if (dialog?.open && current === 'add' && event.detail?.what === 'pair-failed') codeVoid?.()
     // Used: the new device is in the list.
     if (dialog?.open && current === 'add' && event.detail?.what === 'paired') home().catch(() => {})
+    if (dialog?.open && current === 'home' && event.detail?.what === 'progress' && onPhone) {
+      const status = dialog.querySelector(`[data-peer="${event.detail.peer}"] .sync-status`)
+      if (status) status.textContent = progressText(event.detail)
+    }
+    if (dialog?.open && current === 'home' && onPhone && ['start', 'calling'].includes(event.detail?.what)) home().catch(() => {})
     if (dialog?.open && current === 'home' && ['done', 'paired', 'unpaired', 'resolved', 'report', 'pair-failed'].includes(event.detail?.what)) home().catch(() => {})
   }
   window.addEventListener('cicatavern-sync', refresh)
@@ -110,6 +124,8 @@ export async function openSync(d) {
     current = null
     codeVoid = null
     lastIssue = null
+    leaveCode?.()
+    leaveCode = null
     unlisten?.()
   }, { once: true })
 }
@@ -129,11 +145,17 @@ function frame(title, children, back) {
 async function home() {
   const { api, el, guard, toast } = deps
   current = 'home'
+  leaveCode = null
   clearTimeout(codeTimer)
   const request = ++homeRequest
+  const revision = autoRevision
   const view = await api('/api/sync')
   if (request !== homeRequest || current !== 'home') return
+  // The answer predates a completed edit. Keep the new switch value and ask for the current list.
+  if (revision !== autoRevision) return home()
   const { device } = view
+  onPhone = device.phone === true
+  const twoWays = onPhone && device.canServe
   const name = el('input', { type: 'text', class: 'sync-name', value: device.name, maxlength: 40, 'aria-label': t`本机名字` })
   name.onchange = guard(async () => {
     await api('/api/sync/device', { method: 'PUT', body: { name: name.value } })
@@ -150,7 +172,7 @@ async function home() {
 
   const own = el('section', { class: 'sync-section' }, [
     el('label', { class: 'sync-line' }, [el('span', { class: 'sync-label', text: t`本机名字` }), name]),
-    device.canServe ? el('label', { class: 'sync-line sync-switch' }, [
+    twoWays ? null : device.canServe ? el('label', { class: 'sync-line sync-switch' }, [
       serve,
       el('span', { class: 'card-pack-name' }, [
         el('b', { text: t`让别的设备连过来同步` }),
@@ -159,16 +181,20 @@ async function home() {
           : t`手机和另一台电脑要和这台同步，就打开它。只有配对过的设备能连，内容加密传输` }),
       ]),
     ]) : el('p', { class: 'hint', text: t`手机只能主动连电脑：先在电脑的 CicaTavern 里打开「让别的设备连过来同步」，再在这里添加设备。` }),
-    el('div', { class: 'backup-actions' }, [
+    el('div', { class: 'backup-actions' }, twoWays ? [
+      el('button', { type: 'button', class: 'btn primary', text: t`让别的设备连过来`, onclick: guard(() => showCode()) }),
+      el('button', { type: 'button', class: 'btn primary', text: t`连到另一台`, onclick: guard(() => connectTo()) }),
+    ] : [
       el('button', { type: 'button', class: 'btn primary', text: t`添加设备…`, onclick: guard(() => addDevice()) }),
     ]),
+    twoWays ? el('p', { class: 'hint', text: t`两台都开着 CicaTavern 时才会同步：手机、平板之间可以直接连，也可以连电脑。` }) : null,
   ])
 
   const peers = view.peers.map(peer => peerBlock(peer, view))
   frame(t`多端同步`, [
     issuePanel(lastIssue),
     view.trouble ? el('p', { class: 'hint warn', text: view.trouble }) : null,
-    el('p', { class: 'muted small', text: t`同一个局域网里的电脑、Mac 和安卓手机，配对一次以后自动保持一致：角色卡、对话、世界书、预设和设置。两边都改过的东西会停下来问你。` }),
+    el('p', { class: 'muted small', text: t`同一个局域网里的电脑、手机和平板，配对一次以后自动保持一致：角色卡、对话、世界书、预设和设置。对话、卡这些两边都改过时会问你；卡和插件的界面自己存的内容不问，用较新的，换下来的在同步回收站里留 30 天。` }),
     own,
     el('h3', { class: 'sync-h', text: view.peers.length ? t`已配对的设备` : t`还没有配对的设备` }),
     ...peers,
@@ -182,21 +208,30 @@ async function home() {
   ])
 }
 
+const progressText = ({ at, total }) => t`正在同步：第 ${at} 项，共 ${total} 项`
+
 function peerBlock(peer, view) {
   const { api, el, guard, toast } = deps
-  const status = peer.syncing ? t`正在同步…` : peer.lastError === 'unpaired' ? t`对方已经取消了配对：删掉这台，再重新配对` : peer.lastError ? t`上次没同步成功：${peer.lastError}` : ago(peer.lastSync)
-  const now = el('button', { type: 'button', class: 'btn primary small', text: t`立即同步`, disabled: peer.syncing, onclick: guard(async () => {
+  const moving = peer.syncing || peer.calling
+  const status = moving ? (onPhone && peer.progress ? progressText(peer.progress) : t`正在同步…`) : peer.lastError === 'unpaired' ? t`对方已经取消了配对：删掉这台，再重新配对` : peer.lastError ? t`上次没同步成功：${peer.lastError}` : peer.away ? t`那台没开着，下次一起开着时再同步` : ago(peer.lastSync)
+  const now = el('button', { type: 'button', class: 'btn primary small', text: t`立即同步`, disabled: moving, onclick: guard(async () => {
     now.disabled = true
     now.textContent = t`正在同步…`
     try {
       const done = await api(`/api/sync/peers/${peer.id}/now`, { method: 'POST' })
       if (!done.errors?.length && lastIssue?.peer === peer.id) lastIssue = null
       toast(summaryText(done, peer.name), 6000)
+    } catch (error) {
+      // The other phone is simply not open: its line says so.
+      const seen = await api('/api/sync').catch(() => null)
+      if (!seen?.peers.find(one => one.id === peer.id)?.away) throw error
     } finally {
       await home()
     }
   }) })
-  const auto = el('input', { type: 'checkbox', checked: peer.auto, onchange: guard(async () => {
+  // Keep the disabled checkbox itself across redraws until its write succeeds or fails.
+  const auto = savingAuto.get(peer.id) ?? el('input', { type: 'checkbox', checked: peer.auto, onchange: guard(async () => {
+    savingAuto.set(peer.id, auto)
     auto.disabled = true
     try {
       const view = await api(`/api/sync/peers/${peer.id}`, { method: 'PUT', body: { auto: auto.checked } })
@@ -205,6 +240,8 @@ function peerBlock(peer, view) {
       auto.checked = !auto.checked
       throw error
     } finally {
+      savingAuto.delete(peer.id)
+      autoRevision++
       auto.disabled = false
     }
   }) })
@@ -216,11 +253,12 @@ function peerBlock(peer, view) {
   }) })
   const kinds = peer.include.map(kind => KIND_SHORT()[kind]).filter(Boolean).join(t`、`)
   const problems = peer.lastError ? [] : peer.problems ?? []
-  const block = el('section', { class: 'sync-peer' }, [
+  const block = el('section', { class: 'sync-peer', 'data-peer': peer.id }, [
     el('div', { class: 'sync-peer-head' }, [
       el('b', { text: peer.name }),
       el('span', { class: `sync-status${peer.lastError ? ' bad' : ''}`, text: status }),
     ]),
+    onPhone && moving && !peer.lastSync ? el('p', { class: 'hint', text: t`第一次同步要传的多，可能要几分钟。两台都别关，也别切到别的应用。` }) : null,
     // What the last sync left out, an automatic one too: nobody saw its toast.
     problems.length ? el('details', { class: 'sync-problems' }, [
       el('summary', { class: 'hint warn', text: t`上次有 ${problems.length} 项没同步成功，下次再试` }),
@@ -452,9 +490,217 @@ async function kindsView(peer) {
   settle()
 }
 
+/**
+ * This device's pairing code on screen, counting down. `lead` says what to do with it, `gone` what to do once it has run
+ * out, `again()` gets a new one.
+ */
+function codePanel(pairing, { lead, gone, addresses, active, again }) {
+  const { el, guard } = deps
+  const left = el('span', { class: 'hint' })
+  let dead = false
+  const tick = () => {
+    if (dead || !active()) return
+    const seconds = Math.max(0, Math.round((new Date(pairing.expiresAt).getTime() - Date.now()) / 1000))
+    left.textContent = seconds ? t`${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')} 后失效` : gone
+    if (seconds && current === 'add') codeTimer = setTimeout(tick, 1000)
+  }
+  tick()
+  codeVoid = () => {
+    dead = true
+    clearTimeout(codeTimer)
+    box.replaceChildren(
+      el('p', { text: t`有设备输错了配对码，或者配到一半断了。为了安全，这个码已经作废。` }),
+      el('button', { type: 'button', class: 'btn primary', text: t`换一个新的配对码`, onclick: guard(() => again()) }),
+    )
+  }
+  const box = el('div', { class: 'sync-code-box' }, [
+    el('p', { text: lead }),
+    el('p', { class: 'sync-code', text: pairing.code.replace(/(\d{3})(\d{3})/, '$1 $2') }),
+    left,
+    addresses.length ? el('p', { class: 'hint', text: t`那边找不到这台的话，手动填地址：${addresses.join(t`、`)}` }) : null,
+  ])
+  return box
+}
+
+/** Pair with the device at `address` ("host:port") by the code it shows, then the first sync. `here()`: this page is still the one open. */
+async function pairTo(address, pin, { here, showIssue, paired }) {
+  const { api, toast } = deps
+  const [, h, p] = /^\[?([^\]]+?)\]?:(\d+)$/.exec(address.trim()) ?? []
+  if (!h) return showIssue(issue(t`地址要写成 192.168.1.20:8797 这样`, { stage: 'input', reason: 'address' }, performance.now()))
+  const made = await api('/api/sync/pair', { method: 'POST', body: { host: h, port: Number(p), code: pin.replace(/\s/g, '') } })
+  if (!here()) return
+  toast(t`已和「${made.name}」配对，开始第一次同步`, 5000)
+  paired()
+  const since = performance.now()
+  const done = await api(`/api/sync/peers/${made.id}/now`, { method: 'POST' }).catch(() => null)
+  if (!here()) return
+  if (!done || done.errors?.length) {
+    lastIssue = { ...issue(t`已配对，但首次同步没有完成。请在设备列表点「立即同步」，不用重新配对。`, {stage:'first-sync', reason:'incomplete'}, since), peer: made.id }
+    toast(lastIssue.message, 8000)
+  } else {
+    lastIssue = null
+    toast(summaryText(done, made.name), 8000)
+  }
+  if (current === 'home' || current === 'add') await home()
+}
+
+/** 让别的设备连过来, on a phone: the pairing code at once. The phone listens as long as this page shows it, and then on if one paired. */
+async function showCode() {
+  const { api } = deps
+  current = 'add'
+  clearTimeout(codeTimer)
+  const session = ++addSession
+  const asked = ++codesAsked
+  const active = () => session === addSession && current === 'add' && dialog.open
+  const takeBack = () => api('/api/sync/pairing', { method: 'DELETE' }).catch(() => {})
+  codeVoid = null
+  let pairing
+  try {
+    pairing = await api('/api/sync/pairing', { method: 'POST' })
+  } catch (error) {
+    // The list is still what is on screen.
+    if (active() && !leaveCode) current = 'home'
+    throw error
+  }
+  // Gone from the page meanwhile; pressed twice, the code is the second one's.
+  if (!active()) return asked === codesAsked ? takeBack() : undefined
+  leaveCode = takeBack
+  const { device } = await api('/api/sync')
+  if (!active()) return
+  frame(t`让别的设备连过来`, [
+    codePanel(pairing, {
+      lead: t`在另一台上打开 设置 → 更多 → 多端同步，点「连到另一台」（电脑上是「添加设备…」），输入这个配对码：`,
+      gone: t`已失效，返回再点一次「让别的设备连过来」`,
+      addresses: device.addresses, active, again: showCode,
+    }),
+    deps.el('p', { class: 'hint', text: t`两台要连同一个 Wi-Fi，或者一台开热点给另一台连。配好之前别离开这一页。` }),
+  ], async () => {
+    addSession++
+    clearTimeout(codeTimer)
+    await takeBack()
+    await home()
+  })
+}
+
+/** 连到另一台, on a phone: looks at once; one found is asked its code, several are chosen from, none opens the address by hand. */
+async function connectTo() {
+  const { api, el, guard } = deps
+  current = 'add'
+  clearTimeout(codeTimer)
+  codeVoid = null
+  leaveCode?.()
+  leaveCode = null
+  const session = ++addSession
+  const here = () => session === addSession && dialog.open
+  const active = () => here() && current === 'add'
+  let finding = 0
+  const status = el('p', { class: 'sync-find', role: 'status' })
+  const found = el('div', { class: 'sync-found' })
+  const feedback = el('div', { hidden: true })
+  const showIssue = problem => {
+    if (!active()) return
+    feedback.hidden = !problem
+    feedback.replaceChildren(...(problem ? [issuePanel(problem)] : []))
+  }
+  const host = el('input', { type: 'text', placeholder: '192.168.1.20:8797', class: 'sync-address', 'aria-label': t`地址`, oninput: () => { pinRow.hidden = false } })
+  // The code is asked right under the device found, or under the address typed in.
+  const manual = el('details', { class: 'sync-more', ontoggle: () => (manual.open ? manual.after(pinRow) : manual.before(pinRow)) }, [
+    el('summary', { text: t`手动填地址` }),
+    el('p', { class: 'hint', text: t`填另一台显示配对码时写着的地址，再填配对码。` }),
+    el('div', { class: 'sync-pair-row' }, [host]),
+  ])
+  const code = el('input', { type: 'text', inputmode: 'numeric', autocomplete: 'off', maxlength: 7, placeholder: t`配对码`, class: 'sync-pin', 'aria-label': t`配对码`, onkeydown: event => {
+    if (event.key !== 'Enter') return
+    event.preventDefault()
+    pairButton.click()
+  } })
+  const choose = one => {
+    host.value = `${one.host}:${one.port}`
+    pinRow.hidden = false
+    status.textContent = one.pairing
+      ? t`找到「${one.name}」，输入它显示的 6 位配对码：`
+      : t`找到「${one.name}」。在它上面点「让别的设备连过来」（电脑上是「添加设备…」），把显示的 6 位配对码填在这里：`
+  }
+  const search = el('button', { type: 'button', class: 'btn', text: t`再找一次`, onclick: guard(async () => {
+    const since = performance.now()
+    const request = ++finding
+    showIssue(null)
+    found.replaceChildren()
+    host.value = ''
+    pinRow.hidden = true
+    manual.open = false
+    search.disabled = true
+    status.textContent = t`正在找…`
+    try {
+      const list = await api('/api/sync/find', { method: 'POST' })
+      // Typed in by hand meanwhile: left alone.
+      if (!active() || request !== finding) return
+      if (host.value) return void (status.textContent = '')
+      const fresh = list.filter(one => !one.paired)
+      const waiting = fresh.filter(one => one.pairing)
+      const offered = waiting.length ? waiting : fresh
+      if (offered.length === 1) return choose(offered[0])
+      status.textContent = offered.length ? t`找到 ${offered.length} 台，选要连的那台：` : ''
+      found.replaceChildren(...offered.map(one => el('div', { class: 'sync-found-row' }, [
+        el('span', { class: 'card-pack-name' }, [el('b', { text: one.name }), el('small', { class: 'hint', text: one.host })]),
+        el('button', { type: 'button', class: 'btn small primary', text: t`选这台`, onclick: () => {
+          choose(one)
+          code.focus()
+        } }),
+      ])))
+      if (offered.length) return
+      manual.open = true
+      pinRow.hidden = false
+      const known = list.map(one => t`「${one.name}」`).join(t`、`)
+      showIssue(issue(known
+        ? t`只找到配对过的${known}。要连别的设备，先在那台上点「让别的设备连过来」（电脑上是「添加设备…」），再找一次。`
+        : t`没找到。先在那台上点「让别的设备连过来」（电脑上要勾上「让别的设备连过来同步」），两台连同一个 Wi-Fi，再找一次。还是找不到，就手动填地址。`, { stage: 'discovery', reason: 'no-results' }, since))
+    } catch {
+      if (!active() || request !== finding) return
+      status.textContent = ''
+      manual.open = true
+      pinRow.hidden = false
+      showIssue(issue(t`局域网搜索没有完成，请手动填写那台显示的地址。`, { stage: 'discovery' }, since))
+    } finally {
+      if (request === finding) search.disabled = false
+    }
+  }) })
+  const pairButton = el('button', { type: 'button', class: 'btn primary', text: t`配对`, onclick: guard(async () => {
+    const since = performance.now()
+    showIssue(null)
+    finding++
+    // A search it cuts short.
+    if (search.disabled) status.textContent = ''
+    pairButton.disabled = true
+    search.disabled = true
+    try {
+      await pairTo(host.value, code.value, { here, showIssue, paired: () => { code.value = '' } })
+    } catch (error) {
+      if (error.syncFailure?.stage === 'confirm' || error.syncFailure?.reason === 'used') code.value = ''
+      showIssue(issue(error.message || t`配对没有完成，请检查同步地址。`, error.syncFailure, since))
+    } finally {
+      search.disabled = false
+      pairButton.disabled = false
+    }
+  }) })
+  const pinRow = el('div', { class: 'sync-pair-row', hidden: true }, [code, pairButton])
+  frame(t`连到另一台`, [
+    status,
+    found,
+    pinRow,
+    manual,
+    feedback,
+    el('div', { class: 'backup-actions' }, [search]),
+  ], async () => {
+    addSession++
+    await home()
+  })
+  search.click()
+}
+
 /** 添加设备: this device's pairing code (when others may connect), the devices found, or an address typed in. */
 async function addDevice() {
-  const { api, el, guard, toast } = deps
+  const { api, el, guard } = deps
   current = 'add'
   clearTimeout(codeTimer)
   let finding = 0
@@ -467,29 +713,11 @@ async function addDevice() {
   if (view.device.serve) {
     const pairing = await api('/api/sync/pairing', { method: 'POST' })
     if (!active()) return
-    const left = el('span', { class: 'hint' })
-    let dead = false
-    const tick = () => {
-      if (dead || !active()) return
-      const seconds = Math.max(0, Math.round((new Date(pairing.expiresAt).getTime() - Date.now()) / 1000))
-      left.textContent = seconds ? t`${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')} 后失效` : t`已失效，返回再点一次「添加设备」`
-      if (seconds && current === 'add') codeTimer = setTimeout(tick, 1000)
-    }
-    tick()
-    codeVoid = () => {
-      dead = true
-      clearTimeout(codeTimer)
-      codeBox.replaceChildren(
-        el('p', { text: t`有设备输错了配对码，或者配到一半断了。为了安全，这个码已经作废。` }),
-        el('button', { type: 'button', class: 'btn primary', text: t`换一个新的配对码`, onclick: guard(() => addDevice()) }),
-      )
-    }
-    codeBox = el('div', { class: 'sync-code-box' }, [
-      el('p', { text: t`在另一台设备上打开 设置 → 更多 → 多端同步 → 添加设备，选「${view.device.name}」，输入这个配对码：` }),
-      el('p', { class: 'sync-code', text: pairing.code.replace(/(\d{3})(\d{3})/, '$1 $2') }),
-      left,
-      view.device.addresses.length ? el('p', { class: 'hint', text: t`那边找不到这台的话，手动填地址：${view.device.addresses.join(t`、`)}` }) : null,
-    ])
+    codeBox = codePanel(pairing, {
+      lead: t`在另一台设备上打开 设置 → 更多 → 多端同步，点「添加设备…」（手机上是「连到另一台」），选「${view.device.name}」，输入这个配对码：`,
+      gone: t`已失效，返回再点一次「添加设备」`,
+      addresses: view.device.addresses, active, again: addDevice,
+    })
   }
   const feedback = el('div', { hidden: true })
   const showIssue = problem => {
@@ -500,25 +728,6 @@ async function addDevice() {
   const found = el('div', { class: 'sync-found' })
   const host = el('input', { type: 'text', placeholder: '192.168.1.20:8797', class: 'sync-address', 'aria-label': t`地址` })
   const code = el('input', { type: 'text', inputmode: 'numeric', maxlength: 7, placeholder: t`配对码`, class: 'sync-pin', 'aria-label': t`配对码` })
-  const pairTo = async (address, pin) => {
-    const [, h, p] = /^\[?([^\]]+?)\]?:(\d+)$/.exec(address.trim()) ?? []
-    if (!h) return showIssue(issue(t`地址要写成 192.168.1.20:8797 这样`, { stage: 'input', reason: 'address' }, performance.now()))
-    const made = await api('/api/sync/pair', { method: 'POST', body: { host: h, port: Number(p), code: pin.replace(/\s/g, '') } })
-    if (!dialog.open || session !== addSession) return
-    toast(t`已和「${made.name}」配对，开始第一次同步`, 5000)
-    code.value = ''
-    const since = performance.now()
-    const done = await api(`/api/sync/peers/${made.id}/now`, { method: 'POST' }).catch(() => null)
-    if (!dialog.open || session !== addSession) return
-    if (!done || done.errors?.length) {
-      lastIssue = { ...issue(t`已配对，但首次同步没有完成。请在设备列表点「立即同步」，不用重新配对。`, {stage:'first-sync', reason:'incomplete'}, since), peer: made.id }
-      toast(lastIssue.message, 8000)
-    } else {
-      lastIssue = null
-      toast(summaryText(done, made.name), 8000)
-    }
-    if (current === 'home' || active()) await home()
-  }
   // Whether this page has searched the network yet: its button says 再找一次 only then.
   let searched = false
   const search = el('button', { type: 'button', class: 'btn', text: t`在局域网里找`, onclick: guard(async () => {
@@ -533,7 +742,7 @@ async function addDevice() {
       if (!active() || request !== finding) return
       if (!list.length) showIssue(issue(t`没找到。两台要连同一个 Wi-Fi，那边开着 CicaTavern 和「让别的设备连过来同步」；路由器隔离了设备时，手动填地址。`, {stage:'discovery', reason:'no-results'}, since))
       found.replaceChildren(...list.map(one => el('div', { class: 'sync-found-row' }, [
-        el('span', { class: 'card-pack-name' }, [el('b', { text: one.name }), el('small', { class: 'hint', text: one.paired ? t`已配对` : one.pairing ? t`正在等配对` : t`没在等配对：先在它上面点「添加设备」` })]),
+        el('span', { class: 'card-pack-name' }, [el('b', { text: one.name }), el('small', { class: 'hint', text: one.paired ? t`已配对` : one.pairing ? t`正在等配对` : t`没在等配对：先在它上面点「添加设备…」（手机上是「让别的设备连过来」）` })]),
         one.paired ? null : el('button', { type: 'button', class: 'btn small primary', text: t`选这台`, onclick: () => {
           host.value = `${one.host}:${one.port}`
           code.focus()
@@ -557,7 +766,7 @@ async function addDevice() {
     pairButton.disabled = true
     search.disabled = true
     try {
-      await pairTo(host.value, code.value)
+      await pairTo(host.value, code.value, { here: () => dialog.open && session === addSession, showIssue, paired: () => { code.value = '' } })
     } catch (error) {
       if (error.syncFailure?.stage === 'confirm' || error.syncFailure?.reason === 'used') code.value = ''
       showIssue(issue(error.message || t`配对没有完成，请检查同步地址。`, error.syncFailure, since))
@@ -571,7 +780,7 @@ async function addDevice() {
   frame(t`添加设备`, [
     codeBox,
     el('h3', { class: 'sync-h', text: view.device.serve ? t`或者，连别的设备` : t`连电脑` }),
-    el('p', { class: 'hint', text: t`在要连的那台上点「添加设备」，它会显示配对码。` }),
+    el('p', { class: 'hint', text: t`在要连的那台上点「添加设备…」（手机上是「让别的设备连过来」），它会显示配对码。` }),
     el('div', { class: 'backup-actions' }, [search]),
     found,
     el('div', { class: 'sync-pair-row' }, [host, code, pairButton]),
@@ -610,7 +819,7 @@ async function fillHistory(box) {
     ])
   })
   const bin = trash.map(item => el('div', { class: 'sync-history-row' }, [
-    el('span', { class: 'card-pack-name' }, [el('b', { text: itemName(item) }), el('small', { class: 'hint', text: t`${when(item.at)} 同步时删除${item.peer ? t`（「${item.peer.name}」那边删的）` : ''}` })]),
+    el('span', { class: 'card-pack-name' }, [el('b', { text: itemName(item) }), el('small', { class: 'hint', text: item.replaced ? t`换下来的旧数据 · ${when(item.at)} 两边都改过，留了较新的` : t`${when(item.at)} 同步时删除${item.peer ? t`（「${item.peer.name}」那边删的）` : ''}` })]),
     el('button', { type: 'button', class: 'btn small', text: t`恢复`, onclick: guard(async () => {
       await api('/api/sync/trash/restore', { method: 'POST', body: { batch: item.batch, key: item.key } })
       toast(t`已恢复，下次同步会带到另一边`, 4000)
@@ -621,7 +830,7 @@ async function fillHistory(box) {
     el('h4', { text: t`同步记录` }),
     ...(rows.length ? rows : [el('p', { class: 'hint', text: t`还没有同步改过这台设备上的东西。` })]),
     el('h4', { text: t`同步回收站` }),
-    el('p', { class: 'hint', text: t`因为同步删掉的东西留 30 天。` }),
+    el('p', { class: 'hint', text: t`因为同步删掉的，和两边都改过时换下来的，留 30 天。` }),
     ...(bin.length ? bin : [el('p', { class: 'hint', text: t`空的。` })]),
   )
 }

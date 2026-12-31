@@ -1,3 +1,4 @@
+// @ts-check
 // Continuous lip motion for VN. Analyse the existing PCM once per clip. Mouth atlases are
 // reference poses, not an animation strip: the jaw and lip width move between them.
 const HZ = 100
@@ -32,6 +33,7 @@ function band(samples, rate, center, q, count) {
 }
 
 // A centred triangular window. The voice envelope, spread and rounding have different inertia.
+/** @param {Float32Array} values @param {number} radius @param {Float32Array | null} [brief] @param {number} [slow] */
 function soften(values, radius, brief = null, slow = radius) {
   const average = (i, span) => {
     let sum = 0

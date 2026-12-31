@@ -1,3 +1,4 @@
+// @ts-check
 // The history panel owns search and numbering. This view only mounts the rows
 // near the viewport and the keyboard selection. The latter stays in the DOM
 // even when scrolled away, for the combobox's aria-activedescendant.

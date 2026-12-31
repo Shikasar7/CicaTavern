@@ -138,11 +138,13 @@ test('第十二次复核 AA1–AA6: one entry for the input box (source of app.j
   const end = app.indexOf('async function hideFloors(', start)
   assert.ok(start >= 0 && end > start, 'check the boundaries of runFrameSlash before inspecting its handlers')
   const slash = app.slice(start, end)
-  assert.match(slash, /if \(staged !== null\) putDraft\(staged, \{ context, focus: false \}\)/)
-  assert.match(slash, /if \(staged !== null\) putDraft\(staged, \{ context \}\)/)
+  assert.match(slash, /if \(staged !== null\) putDraft\(staged, \{ context, focus: false, turn: true \}\)/)
+  assert.match(slash, /if \(staged !== null\) putDraft\(staged, \{ context, turn: true \}\)/)
   assert.match(slash, /case 'setinput':\s*putDraft\(text, \{ context \}\)/)
-  assert.match(app, /input: \(text, context, at\) => \{[^}]*\} = \$\('input'\)\n[^\n]*\n\s*putDraft\(text, \{ context, value: whole, focus: false \}\)/)
-  assert.match(app, /if \(said\) putDraft\(said, \{ context, focus: false \}\)/)
+  assert.match(app, /input: \(text, context, at\) => \{[^}]*\} = \$\('input'\)\n[^\n]*\n[^\n]*\n\s*putDraft\(text, \{ context, value: whole, focus: false, turn: at === 'turn' \}\)/)
+  assert.match(app, /if \(said\) putDraft\(said, \{ context, focus: false, turn: true \}\)/)
+  // What a card had put in the box while its message waited goes back in it with its writers.
+  assert.match(app, /putDraft\(own\.text, \{ by: own\.by, focus: false, keep: true \}\)/)
   // A choice and 编辑重发 carry their floor's writers (AA3, AA4).
   assert.match(app, /onFill: text => pickChoice\(text, node\), onSend: text => sendChoice\(text, node\)/)
   assert.match(app, /putDraft\(node\.text, \{ by: floorWriters\(node\), focus: false \}\)/)

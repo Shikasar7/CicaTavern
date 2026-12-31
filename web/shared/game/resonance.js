@@ -1,3 +1,4 @@
+// @ts-check
 // Rulebook and save side of contract resonance. The fight receives no dialogue or variable paths.
 import { getPath, unwrap } from '../vars.js'
 import { bondOf, formAt } from './growth.js'

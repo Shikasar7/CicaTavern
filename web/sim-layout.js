@@ -1,3 +1,4 @@
+// @ts-check
 // Where the 模拟经营 board stands: over the input box, under the story (上下, as it always was), or beside the story in a column
 // of its own (并列), where neither covers the other. Either half can have all the room: the board the whole window, the story the
 // whole page; the half put away leaves one button at the edge that brings it back. Kept on this device.

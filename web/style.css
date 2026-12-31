@@ -436,6 +436,8 @@ select.pill { appearance: none; padding-right: 28px; background-image: linear-gr
 .pane-toggle .drawer-icon { display: none; }
 
 .banner { margin: 0 24px 8px; padding: 10px 14px; border-radius: 12px; background: color-mix(in srgb, var(--warn) 10%, var(--surface)); border: 1px solid color-mix(in srgb, var(--warn) 40%, transparent); }
+.lore-behind:not([hidden]) { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.lore-behind p { flex: 1 1 16rem; margin: 0; }
 .banner code { background: var(--bg); padding: 1px 6px; border-radius: 5px; user-select: all; font-family: var(--mono); }
 
 /* ─── Transcript: a book page ────────────────────────────────────── */
@@ -491,6 +493,39 @@ select.pill { appearance: none; padding-right: 28px; background-image: linear-gr
   box-shadow: 0 0 0 1px var(--line-soft), 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent);
 }
 .face.user { width: 22px; height: 22px; font-size: 11px; box-shadow: 0 0 0 1px var(--line-soft); }
+/* 我的头像 (web/avatar.js): a picture is as large as the character's; the press opens its window. */
+.msg-head .face.user.pic { width: 34px; height: 34px; }
+.face.pic { object-position: center; }
+.face-button, .msg-head button.name { flex: none; padding: 0; border: 0; background: none; cursor: pointer; }
+.face-button { position: relative; display: grid; border-radius: 50%; }
+/* A finger finds the small letter too. */
+.face-button::after { content: ''; position: absolute; inset: max(-11px, calc((100% - 44px) / 2)); }
+.face-button:hover .face, .face-button:focus-visible .face { box-shadow: 0 0 0 2px var(--accent); }
+.msg-head button.name { display: inline-flex; align-items: center; gap: 6px; min-height: 24px; }
+.msg-head button.name:hover { color: var(--ink); }
+.face-blank { width: 22px; height: 22px; display: grid; place-items: center; border: 1px dashed var(--line); border-radius: 50%; color: var(--faint); }
+.face-blank svg { width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; }
+.dialog.avatar-dialog { width: min(440px, calc(100vw / var(--page-zoom) - 24px)); }
+.avatar-form { display: grid; gap: 14px; }
+.avatar-form h2, .avatar-form p { margin: 0; }
+.avatar-top { display: flex; align-items: center; gap: 16px; }
+.avatar-ways { display: grid; gap: 8px; min-width: 0; }
+.avatar-ways .row { flex-wrap: wrap; gap: 8px; }
+.face.avatar-big { width: 84px; height: 84px; font-size: 32px; }
+.face.avatar-mid { width: 56px; height: 56px; font-size: 22px; box-shadow: 0 0 0 1px var(--line-soft); }
+.avatar-recent { display: grid; gap: 8px; justify-items: start; }
+.avatar-recent:empty { display: none; }
+.avatar-recent > .btn, .avatar-scopes > .btn { margin-left: -10px; }
+.avatar-row { display: flex; flex-wrap: wrap; gap: 10px; }
+.avatar-pick { padding: 3px; border: 2px solid transparent; border-radius: 50%; background: none; cursor: pointer; }
+.avatar-pick .face { width: 40px; height: 40px; box-shadow: 0 0 0 1px var(--line-soft); }
+.avatar-pick[aria-pressed="true"] { border-color: var(--accent); }
+.avatar-scopes { display: grid; gap: 10px; justify-items: start; margin: 0; padding: 12px 0 0; border: 0; border-top: 1px solid var(--line-soft); }
+.avatar-form .avatar-scope { display: flex; flex-direction: row; align-items: flex-start; gap: 9px; margin: 0; cursor: pointer; }
+.avatar-scope input { margin: 4px 0 0; }
+.avatar-scope .small { display: block; }
+.persona-face { display: flex; align-items: center; gap: 14px; }
+.persona-face > div { display: grid; gap: 5px; justify-items: start; }
 .msg.streaming .face { animation: face-glow 1.6s ease-in-out infinite; }
 @keyframes face-glow { 50% { box-shadow: 0 0 0 1px var(--line-soft), 0 0 0 4px color-mix(in srgb, var(--accent) 45%, transparent); } }
 .msg-head .name { font: 600 13px var(--serif); color: var(--muted); letter-spacing: .06em; }
@@ -3828,9 +3863,10 @@ button.frame-note-text:hover { color: var(--ink); }
 .recall-line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 6px 0 0; padding: 0 8px; border: 0; background: none; font: 12px var(--ui); color: var(--faint); cursor: pointer; text-align: left; }
 .recall-line:hover .recall-label, .recall-line:focus-visible .recall-label { color: var(--accent); }
 .recall-mark { color: var(--accent); font-size: 11px; line-height: 1; }
+.recall-by { min-width: 0; overflow-wrap: anywhere; font-size: 11.5px; }
 .recall-item { padding: 1px 9px; border-radius: 999px; color: var(--muted); background: var(--accent-soft) no-repeat; border: 1px solid color-mix(in srgb, var(--accent) 22%, transparent); }
 .recall-line.surfacing .recall-mark { animation: recall-spark 1.4s ease-out var(--t, 0s) both; }
-.recall-line.surfacing .recall-label { animation: recall-rise .5s ease-out calc(var(--t, 0s) + .1s) both; }
+.recall-line.surfacing .recall-label, .recall-line.surfacing .recall-by { animation: recall-rise .5s ease-out calc(var(--t, 0s) + .1s) both; }
 .recall-line.surfacing .recall-item {
   background-image: linear-gradient(100deg, transparent 30%, color-mix(in srgb, var(--accent) 30%, transparent) 50%, transparent 70%);
   background-size: 250% 100%;
@@ -3996,6 +4032,8 @@ button.frame-note-text:hover { color: var(--ink); }
 .script-layer.full .script-window-head { display: none; }
 .script-layer.full .script-window-body { flex: 1; height: auto; min-height: 0; }
 .script-layer.full .script-window-body iframe.script-frame { border-radius: 0; background: transparent; }
+/* With the app's input box showing through it (card-scripts.js placeStage): nothing else of the app beside the box. */
+.script-layer.full.stage { background: var(--bg); }
 .script-full-bar { display: none; }
 /* 6px inside the layer, whose border already clears the notch (not the notch's height again). */
 .script-layer.full .script-full-bar { position: absolute; top: 6px; left: 50%; z-index: 2; display: flex; gap: 4px; padding: 3px; border-radius: 999px; transform: translateX(-50%); background: color-mix(in srgb, var(--raised) 75%, transparent); box-shadow: 0 2px 10px rgba(0, 0, 0, .22); animation: script-bar-quiet .4s ease 3s forwards; }
@@ -4316,9 +4354,16 @@ button.msg-picture { cursor: zoom-in; }
 
 .toast {
   position: fixed; inset: auto auto 28px 50%; margin: 0; border: 0; overflow: visible; transform: translateX(-50%); background: var(--ink); color: var(--bg);
-  padding: 10px 16px; border-radius: 12px; width: max-content; max-width: min(640px, calc(calc(100vw / var(--page-zoom)) - 32px)); z-index: 20; box-shadow: var(--shadow-3);
-  font-size: 13px; white-space: pre-line; transition: opacity .2s ease, transform .3s var(--ease);
+  padding: 10px 48px 10px 16px; min-height: 40px; border-radius: 12px; width: max-content; max-width: min(640px, calc(calc(100vw / var(--page-zoom)) - 32px)); z-index: 20; box-shadow: var(--shadow-3);
+  font-size: 13px; white-space: pre-line; overflow-wrap: anywhere; transition: opacity .2s ease, transform .3s var(--ease);
 }
+.toast-close {
+  position: absolute; right: 2px; top: 50%; transform: translateY(-50%); width: 40px; height: 40px;
+  display: grid; place-items: center; border: 0; padding: 0; background: none; color: inherit; opacity: .8; cursor: pointer;
+}
+.toast-close svg { width: 20px; height: 20px; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; }
+.toast-close:hover, .toast-close:focus-visible { opacity: 1; }
+.toast-close:focus-visible { outline-color: currentColor; outline-offset: -4px; }
 @starting-style { .toast { opacity: 0; transform: translate(-50%, 10px); } }
 .toast-link { border: 0; background: none; padding: 0 0 0 4px; color: inherit; font: inherit; font-weight: 600; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
 
@@ -4527,6 +4572,16 @@ button.msg-picture { cursor: zoom-in; }
 .plugin-run dt { color: var(--muted); }
 .plugin-run dd { margin: 0; font-variant-numeric: tabular-nums; }
 .plugin-run .hint { margin: 6px 0; }
+.plugin-tasks { margin-top: 8px; font-size: 13px; }
+.plugin-tasks > summary { width: fit-content; color: var(--muted); cursor: pointer; }
+.plugin-tasks .hint { margin: 6px 0; }
+.plugin-task-list { list-style: none; margin: 6px 0; padding: 0; }
+.plugin-task-list > li { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 8px 0; }
+.plugin-task-list > li + li { border-top: 1px solid var(--line-soft); }
+.plugin-task-list .btn { flex: none; }
+.plugin-task-text { display: grid; gap: 2px; min-width: 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.plugin-task-text .hint { margin: 0; }
+.plugin-tasks-body > .hint.bad { white-space: pre-wrap; overflow-wrap: anywhere; }
 .plugin-tools { flex-wrap: wrap; gap: 6px; margin-top: 8px; }
 /* Folded to its head by default (2026-12-08): [switch][name, badges][chevron]; the rest opens under it, full width. */
 .plugin-list > li.plugin.plugin-fold { padding: 0; }
@@ -4792,6 +4847,9 @@ button.msg-picture { cursor: zoom-in; }
   .wide-only { display: none; }
   .topbar-title { min-width: 60px; }
   .topbar .pill { max-width: 120px; min-width: 0; flex-shrink: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .topbar-pills > button.pill { display: block; line-height: 28px; }
+  .topbar-pills > :is(#memory-book, #chat-plot, #chat-group) { flex-shrink: 0; }
+  .topbar-pills > :is(#chat-preset, #compact-chat) { min-width: 64px; }
   .topbar #chat-model { min-width: 72px; }
   .topbar #chat-thinking { flex-shrink: 1; min-width: 64px; max-width: 120px; }
   .vn-switch-label { display: none; }
@@ -4804,6 +4862,9 @@ button.msg-picture { cursor: zoom-in; }
   .quota { display: none; }
   .topbar-title { min-width: 60px; }
   .topbar .pill { max-width: 120px; min-width: 0; flex-shrink: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .topbar-pills > button.pill { display: block; line-height: 28px; }
+  .topbar-pills > :is(#memory-book, #chat-plot, #chat-group) { flex-shrink: 0; }
+  .topbar-pills > :is(#chat-preset, #compact-chat) { min-width: 64px; }
   .topbar #chat-model { min-width: 72px; }
   .topbar #chat-thinking { flex-shrink: 1; min-width: 64px; max-width: 120px; }
   .vn-switch-label { display: none; }
@@ -5081,6 +5142,10 @@ button.chip.on { background: var(--accent); border-color: var(--accent); color: 
 }
 .player-btn:hover:not(:disabled) { background: var(--accent-soft); color: var(--accent); }
 .player-btn:disabled { opacity: .4; cursor: default; }
+/* 读完接着读 (web/novel-reader.js): beside the player's own buttons, quiet until it is set. */
+select.player-more { flex: none; width: auto; max-width: 9.5em; height: 26px; margin: 0; padding: 0 4px; border: 0; border-radius: 999px; background: transparent; color: var(--muted); font: 12px/1 var(--ui); cursor: pointer; }
+select.player-more[hidden] { display: none; }
+select.player-more:hover, select.player-more:not([data-now="0"]) { color: var(--accent); }
 @media (max-width: 760px) { .player { right: 12px; max-width: calc(100% - 24px); } }
 .dialog .hint.warn { color: var(--warn); }
 /* A setting the server did not take (web/media.js pointOut): why, under its box, till it is changed. */
@@ -5438,6 +5503,15 @@ button.chip.on { background: var(--accent); border-color: var(--accent); color: 
 .seg button { border: 0; background: transparent; padding: 4px 12px; border-radius: 8px; cursor: pointer; font-size: 12px; color: var(--muted); transition: background .2s, color .2s, box-shadow .2s; }
 .seg button:hover { color: var(--ink); }
 .seg button[aria-pressed="true"] { background: var(--raised); color: var(--ink); box-shadow: var(--shadow-1); }
+.usage-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 14px; }
+.usage-filters:empty { display: none; }
+.dialog .usage-filters select { flex: 1 1 0; width: 0; min-width: 150px; max-width: 240px; font-size: 13px; text-overflow: ellipsis; }
+.dialog .usage-filters select.on { border-color: color-mix(in srgb, var(--accent) 45%, transparent); background: var(--accent-soft); }
+@media (max-width: 780px) {
+  .usage-filters { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .dialog .usage-filters select { width: 100%; min-width: 0; max-width: none; min-height: 44px; }
+  .usage-filters .btn { justify-self: start; min-height: 36px; padding-inline: 14px; }
+}
 .tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 10px; margin-bottom: 14px; }
 .tile { border: 1px solid var(--line-soft); border-radius: 14px; padding: 12px 14px; background: var(--surface); }
 .tile-label { font-size: 12px; color: var(--muted); }
@@ -5470,6 +5544,7 @@ button.chip.on { background: var(--accent); border-color: var(--accent); color: 
 .usage-table th:first-child, .usage-table td:first-child { text-align: left; white-space: normal; }
 .usage-table th { color: var(--muted); font-weight: 500; }
 .usage-note { font-size: 11px; color: var(--faint); margin-top: 8px; }
+details.turn-table { overflow-x: auto; }
 details.turn-table summary { font-size: 12px; color: var(--muted); cursor: pointer; margin: 4px 0; }
 @media (max-width: 780px) { .usage-tables { grid-template-columns: minmax(0, 1fr); } }
 
@@ -5684,7 +5759,10 @@ details.turn-table summary { font-size: 12px; color: var(--muted); cursor: point
 /* 卡的画风 in the visual novel's library and 图库: which style a picture is in, and the switch under someone. */
 .vn-style-tag { display: inline-block; width: fit-content; justify-self: start; align-self: flex-start; padding: 0 6px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); font-size: 11px; line-height: 1.7; white-space: nowrap; }
 .vn-style-switch { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 4px; margin: 2px 0 4px; }
-.vn-style-option { padding: 1px 8px; border: 1px solid var(--line); border-radius: 999px; background: transparent; color: var(--muted); font-size: 12px; cursor: pointer; min-height: 28px; }
+.vn-style-option { padding: 1px 8px; white-space: nowrap; border: 1px solid var(--line); border-radius: 999px; background: transparent; color: var(--muted); font-size: 12px; cursor: pointer; min-height: 28px; }
+@media (pointer: coarse) { .vn-style-option { min-height: 40px; padding: 1px 14px; } }
+.vn-framing-all { flex-wrap: wrap; row-gap: 4px; padding-right: 64px; }
+.vn-framing-all > p { flex: 1 1 100%; margin: 0 0 8px; }
 .vn-style-option[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
 .vn-cg-style { margin-top: 6px; padding-top: 6px; border-top: 1px dashed var(--line-soft); }
 .vn-cg-style-head { gap: 8px; align-items: center; }
@@ -6322,6 +6400,7 @@ details.turn-table summary { font-size: 12px; color: var(--muted); cursor: point
 .backup-progress { width: 100%; height: 8px; margin: 6px 0 4px; accent-color: var(--accent); }
 .backup-conflict { margin: 8px 0 4px; padding: 8px 10px; border-radius: 10px; background: var(--line-soft); }
 .backup-conflict[hidden], .backup-keys[hidden] { display: none; }
+.backup-keys label { margin: 8px 0 4px; font-size: 13px; }
 .backup-conflict p { margin: 0 0 4px; }
 .backup-report { margin: 8px 0; padding-left: 18px; line-height: 1.7; }
 .dialog details.hint p { white-space: pre-line; }
@@ -6363,6 +6442,9 @@ details.turn-table summary { font-size: 12px; color: var(--muted); cursor: point
 .sync-code-box p { margin: 0 0 6px; }
 .sync-code { font-size: 34px; font-weight: 600; letter-spacing: 0.12em; font-variant-numeric: tabular-nums; color: var(--ink); }
 .sync-pair-row { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0 6px; }
+.sync-pair-row[hidden] { display: none; }
+.sync-find { margin: 10px 0 4px; overflow-wrap: anywhere; }
+.sync-find:empty { display: none; }
 .sync-address { flex: 2 1 180px; min-width: 0; }
 .sync-pin { flex: 1 1 100px; min-width: 0; letter-spacing: 0.1em; }
 .sync-cards { display: flex; flex-wrap: wrap; gap: 4px 14px; max-height: 200px; overflow: auto; margin: 4px 0 8px 28px; }
@@ -7101,6 +7183,9 @@ details.turn-table summary { font-size: 12px; color: var(--muted); cursor: point
 /* 配色: the styles, 对话修改 and 细调颜色 (twelve pickers for the mode shown). */
 .theme-colors { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 10px; }
 .theme-colors .theme-styles { grid-template-columns: repeat(auto-fill, minmax(72px, 1fr)); }
+.theme-colors .theme-styles:not(.theme-kinds) { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+.theme-colors .theme-kinds { grid-template-columns: repeat(2, minmax(0, 150px)); }
+.theme-kinds .theme-swatch { height: 42px; }
 .theme-color-tools { gap: 6px; flex-wrap: wrap; }
 .theme-tuner { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border: 1px solid var(--line-soft); border-radius: 12px; background: var(--surface); }
 .theme-tuner .hint { margin: 0; }
@@ -7284,16 +7369,17 @@ details.turn-table summary { font-size: 12px; color: var(--muted); cursor: point
 .vn-tint::after { content: ""; position: absolute; inset: 0; }
 .vn[data-weather="rain"] .vn-tint::after, .vn[data-weather="storm"] .vn-tint::after {
   background-image: repeating-linear-gradient(105deg, transparent 0 14px, rgb(220 230 255 / .18) 14px 15px, transparent 15px 34px);
-  background-size: 120px 120px; animation: vn-rain .5s linear infinite;
+  background-size: 120px 120px; animation: vn-rain 2s linear infinite;
 }
 .vn[data-weather="snow"] .vn-tint::after {
   background-image: radial-gradient(circle, rgb(255 255 255 / .8) 0 1.6px, transparent 2.2px), radial-gradient(circle, rgb(255 255 255 / .55) 0 1.1px, transparent 1.6px);
-  background-size: 90px 90px, 60px 60px; animation: vn-snow 7s linear infinite;
+  background-size: 90px 90px, 60px 60px; animation: vn-snow 21s linear infinite;
 }
 .vn[data-weather="fog"] .vn-tint::after { background: linear-gradient(to top, rgb(230 235 240 / .45), transparent 70%); }
-@keyframes vn-rain { to { background-position: -30px 120px; } }
-@keyframes vn-snow { to { background-position: 30px 90px, -20px 60px; } }
-@media (prefers-reduced-motion: reduce) { .vn-tint::after { animation: none; } }
+/* Whole tiles both ways, or the rain and the snow jump as they start over. */
+@keyframes vn-rain { to { background-position: -120px 480px; } }
+@keyframes vn-snow { to { background-position: 90px 270px, -60px 180px; } }
+@media (prefers-reduced-motion: reduce) { .vn[data-weather] .vn-tint::after { animation: none; } }
 
 /* The one speaking stands behind the text box, cut out (web/shared/cutout.js), outlined in some looks; narration has nobody. */
 .vn {
@@ -8198,9 +8284,10 @@ label.cast-voice, .dialog label.cast-voice { display: grid; grid-template-column
 .vn-library img.zoomable { cursor: zoom-in; }
 .vn-library-sprite { position: relative; width: 100%; aspect-ratio: 3 / 4; display: grid; place-items: center; background: repeating-conic-gradient(var(--pane) 0 25%, var(--surface) 0 50%) 0 0 / 18px 18px; }
 .vn-library-item .vn-library-sprite img { position: absolute; inset: 6px; width: calc(100% - 12px); height: calc(100% - 12px); aspect-ratio: auto; background: none; object-fit: contain; filter: drop-shadow(1px 0 0 #fff) drop-shadow(-1px 0 0 #fff) drop-shadow(0 1px 0 #fff) drop-shadow(0 -1px 0 #fff); }
-.vn-library-grid.sprites { grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); }
 .vn-library-mode { gap: 10px; }
 .vn-library-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px; max-height: calc(58vh / var(--page-zoom)); overflow-y: auto; padding: 2px; }
+/* The window itself scrolls: a list that scrolled inside it as well caught the finger. */
+.vn-library-grid.sprites { grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); max-height: none; overflow: visible; }
 .vn-library-item { margin: 0; border: 1px solid var(--line-soft); border-radius: 12px; overflow: hidden; background: var(--surface); display: flex; flex-direction: column; }
 .vn-library-item.current { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft); }
 /* A picture just finished (web/vn.js flashDrawn): its place in the library lights up twice (an outline over the
@@ -8379,6 +8466,12 @@ label.cast-voice, .dialog label.cast-voice { display: grid; grid-template-column
 /* 立绘 window: each one's expressions under it (表情差分). */
 /* Its switches as rows (a dialog's labels otherwise stack). */
 .dialog .vn-library-head label.vn-pop-switch { flex-direction: row; align-items: center; justify-content: space-between; margin: 0; color: var(--ink); font-size: 13px; }
+.dialog .vn-library-head details.vn-effects { margin: 0 0 4px; font-size: 13px; }
+.vn-effects summary { cursor: pointer; color: var(--muted); padding: 5px 0; }
+.vn-effects fieldset { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 164px), 1fr)); gap: 0 22px; margin: 8px 0 0; padding: 4px 12px 8px; border: 1px solid var(--line-soft); border-radius: 12px; min-width: 0; }
+.vn-effects legend { padding: 0 5px; color: var(--muted); }
+.vn-effects .vn-pop-switch { min-height: 44px; }
+.vn-effects fieldset:disabled .vn-pop-switch { opacity: .55; cursor: default; }
 /* 微动细节 under the 立绘微动 switch: a row a motion (name and hint, switch, strength, its percent). */
 .dialog .vn-library-head details.vn-live-parts { margin: 0 0 4px; font-size: 13px; }
 .vn-live-parts summary { cursor: pointer; color: var(--muted); padding: 2px 0; }
@@ -8945,6 +9038,15 @@ label.cast-voice, .dialog label.cast-voice { display: grid; grid-template-column
 .novel-vn-dialog h2 { margin: 0 0 10px; }
 .novel-vn-body { display: flex; flex-direction: column; gap: 4px; min-height: 0; overflow-y: auto; font-size: 13.5px; line-height: 1.7; }
 .novel-vn-body > p { margin: 0 0 6px; }
+.novel-vn-body > label.btn { align-self: flex-start; }
+/* In sight however long the settings are. */
+.novel-vn-body > .row.end { position: sticky; bottom: 0; z-index: 1; flex: none; margin: 0; padding: 10px 0 2px; background: var(--raised); }
+.novel-vn-how { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr)); gap: 8px; margin: 2px 0 8px; }
+.dialog .novel-vn-how label { display: flex; flex-direction: row; align-items: flex-start; gap: 9px; margin: 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; color: var(--ink); cursor: pointer; }
+.dialog .novel-vn-how label:has(input:checked) { border-color: var(--accent); background: var(--accent-soft); }
+.novel-vn-how input { flex: none; margin: 4px 0 0; }
+.novel-vn-how b, .novel-vn-how small { display: block; }
+.novel-vn-how small { color: var(--muted); font-size: 12px; line-height: 1.6; }
 .dialog .novel-vn-row { flex-direction: row; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 0 8px; font-size: 13px; color: var(--muted); }
 .dialog .novel-vn-row > span:first-child { flex: none; min-width: 5em; }
 .dialog .novel-vn-row input[type="text"], .dialog .novel-vn-row select { flex: 1; min-width: 0; }
@@ -8952,8 +9054,18 @@ label.cast-voice, .dialog label.cast-voice { display: grid; grid-template-column
 .dialog .novel-vn-row.check > span { min-width: 0; flex: 1; }
 .novel-vn-peek { margin: 0 0 8px; padding: 8px 12px 8px 30px; border: 1px solid var(--line-soft); border-radius: 10px; font-size: 13px; }
 .novel-vn-peek li { display: flex; justify-content: space-between; gap: 12px; }
-.novel-vn-chapters { list-style: none; margin: 0 0 8px; padding: 0; max-height: calc(48 * var(--dvh) / var(--page-zoom)); overflow-y: auto; border: 1px solid var(--line-soft); border-radius: 10px; }
-.novel-vn-chapter { display: flex; align-items: center; gap: 8px; padding: 2px 8px 2px 2px; border-bottom: 1px solid var(--line-soft); font-size: 13px; }
+.novel-list { display: flex; flex-direction: column; gap: 8px; min-height: 0; margin: 0 0 8px; }
+.novel-list-head { display: flex; align-items: center; gap: 8px; }
+.novel-list-head .novel-find { flex: 1; min-width: 0; margin: 0; }
+.novel-list-head .novel-here { flex: none; }
+/* Rows all of one height (--row): web/novel-list.js draws only the ones in sight and reckons the rest by it. */
+.novel-vn-chapters { --row: 42px; list-style: none; margin: 0; padding: 0; height: calc(46 * var(--dvh) / var(--page-zoom)); overflow-y: auto; overscroll-behavior: contain; border: 1px solid var(--line-soft); border-radius: 10px; }
+@media (pointer: coarse) { .novel-vn-chapters { --row: 48px; } }
+.novel-row { box-sizing: border-box; height: var(--row); }
+.novel-note { display: flex; align-items: center; padding: 0 12px; border-bottom: 1px solid var(--line-soft); }
+.novel-vn-chapter.novel-hit .novel-vn-title { color: var(--ink); }
+.novel-hit mark { color: var(--accent); background: none; font-weight: 600; }
+.novel-vn-chapter { display: flex; align-items: center; gap: 8px; padding: 0 8px 0 2px; border-bottom: 1px solid var(--line-soft); font-size: 13px; }
 .novel-vn-chapter:last-child { border-bottom: 0; }
 .novel-vn-chapter .btn.small { flex: none; }
 /* 一键画地点 / 一键备齐 (web/vn.js pickPlaces): the story's places to tick and rename. */
@@ -9023,7 +9135,7 @@ label.cast-voice, .dialog label.cast-voice { display: grid; grid-template-column
 .vn-progress-kind { flex: none; padding: 1px 7px; border-radius: 999px; background: var(--raised); color: var(--muted); font-size: 11px; }
 .vn-progress-n { flex: none; min-width: 1.4em; color: var(--muted); font-variant-numeric: tabular-nums; text-align: right; }
 .novel-vn-chapter.current { background: var(--accent-soft); }
-.novel-vn-open { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 8px; padding: 6px 8px; border: 0; background: none; color: var(--ink); font: inherit; text-align: start; cursor: pointer; border-radius: 8px; }
+.novel-vn-open { flex: 1; min-width: 0; height: 100%; display: flex; align-items: center; gap: 8px; padding: 0 8px; border: 0; background: none; color: var(--ink); font: inherit; text-align: start; cursor: pointer; border-radius: 8px; }
 .novel-vn-open:hover { background: color-mix(in srgb, var(--ink) 6%, transparent); }
 .novel-vn-chapter:not(.read) .novel-vn-title { color: var(--muted); }
 .novel-vn-n { flex: none; min-width: 2.2em; color: var(--faint); font-variant-numeric: tabular-nums; }
@@ -9036,6 +9148,47 @@ label.cast-voice, .dialog label.cast-voice { display: grid; grid-template-column
 .novel-vn-people ul { margin: 0; padding-left: 18px; font-size: 13px; }
 .novel-vn-people li b { margin-right: 8px; }
 .novel-vn-status { display: flex; align-items: center; gap: 8px; }
+
+/* 普通阅读 (web/novel-reader.js): a book with the visual novel off. The chapter stands alone, its title over it; the bar
+   that turns the chapters takes the place, and the look, of the box to write in. */
+.stage.book-reading .composer > :not(#book-bar):not(#player), .stage.book-reading #whereabouts { display: none; }
+/* What is picked for writing (the preset, the model) says nothing of a book: of that row a phone keeps 全屏, beside the title. */
+.stage.book-reading .topbar .vn-switch { margin-left: auto; }
+:root .stage.book-reading .topbar .topbar-row, :root .stage.book-reading .topbar .topbar-row .topbar-pills { display: none; }
+@media (max-width: 560px) {
+  :root .stage.book-reading .topbar .topbar-row:not([hidden]) { display: flex; flex: none; order: 0; margin: 0; padding: 0; overflow: visible; background: none; box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none; }
+}
+.stage:not(.book-reading) .book-bar, .book-bar[hidden] { display: none; }
+.composer-box.book-bar { align-items: center; gap: 2px; padding: 6px 8px; -webkit-user-select: none; user-select: none; }
+.book-btn { flex: none; display: inline-flex; align-items: center; justify-content: center; gap: 5px; min-width: 38px; height: 38px; padding: 0 10px; border: 0; border-radius: 12px; background: none; color: var(--muted); font: 13px var(--ui); cursor: pointer; white-space: nowrap; transition: background-color .15s, color .15s; }
+.book-btn:hover:not(:disabled), .book-where:hover { background: color-mix(in srgb, var(--ink) 6%, transparent); color: var(--ink); }
+.book-btn:disabled { color: var(--faint); opacity: .55; cursor: default; }
+.book-btn.on { color: var(--accent); background: var(--accent-soft); }
+.book-btn.busy .book-icon { animation: caret-blink 1.1s ease-in-out infinite; }
+.book-icon { display: grid; }
+.book-btn svg { width: 19px; height: 19px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.book-next { flex-direction: row-reverse; }
+.book-where { flex: 1; min-width: 0; display: flex; align-items: baseline; justify-content: center; gap: 10px; height: 38px; line-height: 38px; padding: 0 8px; border: 0; border-radius: 12px; background: none; color: var(--muted); font: 13px/38px var(--ui); cursor: pointer; }
+.book-where b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink); font-weight: 500; }
+.book-where span { flex: none; color: var(--faint); font-size: 12px; font-variant-numeric: tabular-nums; }
+.stage.book-reading .msg-head, .stage.book-reading .msg.user .msg-tools { display: none; }
+:root .stage.book-reading .msg.user:not(.editing):not(.grouped) { margin-bottom: 26px; padding: 14px 0 0; border: 0; }
+:root .stage.book-reading .msg.user:not(.editing):not(.grouped) .msg-body {
+  width: auto; max-width: none; margin: 0; padding: 0; border-radius: 0; background: none; text-align: center;
+  font: 600 calc(21px * var(--story-scale))/1.5 var(--story-font); color: var(--ink);
+}
+.stage.book-reading .msg.user .msg-body p { margin: 0; text-indent: 0; }
+@media (max-width: 640px) {
+  /* 重新整理 on a row says it is tidied: the title has the room. */
+  .novel-vn-chapter > .hint, .novel-vn-chapter > .novel-vn-state.done { display: none; }
+  /* A thumb's reach: the arrows alone, the title between them on two lines. */
+  .book-btn { min-width: 44px; height: 44px; padding: 0 8px; }
+  .book-label { display: none; }
+  .book-btn svg { width: 21px; height: 21px; }
+  .book-where { flex-direction: column; align-items: center; justify-content: center; gap: 0; height: 44px; line-height: 1.35; }
+  .book-where b { max-width: 100%; line-height: 1.4; }
+  .book-where span { font-size: 11px; line-height: 1.3; }
+}
 @media (max-width: 780px), (max-width: 1024px) and (hover: none), (max-width: 1024px) and (any-pointer: coarse) {
   .pane-actions .novel-vn-start { grid-column: span 2; padding-block: 8px; }
 }
@@ -10156,11 +10309,11 @@ button.sim-place:hover, button.sim-thing:hover { filter: brightness(1.04); }
 .sim-slip.on { background: var(--seal); box-shadow: none; color: #fff; }
 .sim-slip.shut { background: none; box-shadow: inset 0 0 0 1px var(--line); color: var(--muted); cursor: default; }
 .sim-slip small { flex: none; font: 400 12px/1.4 var(--ui); }
-.sim-scroll { min-height: 260px; padding: 18px 22px 24px; border-radius: 4px; background: linear-gradient(180deg, color-mix(in srgb, var(--gold) 7%, var(--surface)), var(--surface) 90px); box-shadow: inset 0 0 0 1px var(--line), inset 0 3px 0 color-mix(in srgb, var(--seal) 45%, var(--surface)); animation: sim-unroll .32s cubic-bezier(.2, .8, .2, 1); }
+.sim-scroll { min-height: 260px; padding: 18px 22px 24px; border-radius: 4px; background: linear-gradient(180deg, color-mix(in srgb, var(--gold) 7%, var(--surface)), var(--surface) 90px); box-shadow: inset 0 0 0 1px var(--line), inset 0 3px 0 color-mix(in srgb, var(--seal) 45%, var(--surface)); animation: sim-unfurl .32s cubic-bezier(.2, .8, .2, 1); }
 .sim-scroll h4 { margin: 0 0 12px; font: 400 26px/1.25 var(--sim-brush); }
 .sim-scroll.tale p { margin: 0 0 .7em; font: 400 15.5px/1.95 var(--serif); text-indent: 2em; text-align: justify; }
 .sim-scroll.tale p:last-child { margin-bottom: 0; }
-@keyframes sim-unroll { from { opacity: 0; clip-path: inset(0 0 60% 0); } to { clip-path: inset(0); } }
+@keyframes sim-unfurl { from { opacity: 0; clip-path: inset(0 0 60% 0); } to { clip-path: inset(0); } }
 .sim-facts { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 10px 18px; margin: 0; font: 400 15px/1.75 var(--serif); }
 .sim-facts dt { color: var(--muted); }
 .sim-facts dd { margin: 0; }
@@ -12085,6 +12238,16 @@ button.sim-rep-row[aria-expanded='true'] .sim-rep-name { font-weight: 700; }
 .extension-warning .row { margin-top: 10px; }
 .extension-note { color: var(--warn); font-size: 13px; overflow-wrap: anywhere; }
 .extension-empty { margin: 18px 0; color: var(--muted); }
+.ws-access-row { padding: 4px 0; }
+.ws-access-row > input[type=text] { width: 100%; }
+.ws-update-access > summary { cursor: pointer; margin: 0 0 8px; font-weight: 600; }
+.extension-from { font-weight: 600; font-size: 13.5px; }
+.extension-dialog h3 { margin: 12px 0 6px; font-size: 14px; }
+.extension-uses { margin: 0 0 10px; padding-left: 18px; font-size: 13.5px; overflow-wrap: anywhere; }
+.extension-uses li { margin: 3px 0; }
+.extension-uses .strong > span:first-child { font-weight: 600; color: var(--warn); }
+.extension-locked ul { margin: 0; padding-left: 18px; }
+.extension-locked li { margin: 6px 0; }
 .extension-report { margin: 0; padding-left: 18px; }
 .extension-back section { padding: 12px 0; border-top: 1px solid var(--line-soft); }
 .extension-back section h3 { margin: 0 0 6px; font-size: 14px; }

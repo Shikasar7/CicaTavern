@@ -1,9 +1,11 @@
+// @ts-check
 // 设置 → 更多 → 扩展: what is installed, its switch on this device, its own settings, updating, going back to before it,
-// deleting; and the window that reads a .cicaext file (dropped on the window, or picked) and installs it. What runs
-// them is web/extensions.js.
+// deleting; and the window that installs one, read from a .cicaext file (dropped on the window, or picked) or from the
+// workshop (web/workshop.js). What runs them is web/extensions.js.
 import { t } from '/i18n.js'
 import { sizeText } from '/backup.js'
 import { sayNextTime } from '/extensions.js'
+import { usesList } from '/extension-uses.js'
 
 const ICON_CLOSE = '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="m5 5 10 10M15 5 5 15"/></svg>'
 
@@ -16,9 +18,10 @@ const base64Of = file => new Promise((resolve, reject) => {
 const whenText = at => new Date(at).toLocaleString([], { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })
 
 /**
- * @param deps - { api, el, toast, guard, host (initExtensions()), openManual(place), busy(): whether a reply is being written here }
+ * @param deps - { api, el, toast, guard, host (initExtensions()), openManual(place), openWorkshop(), openItem(id): the workshop,
+ *   a page of it; changed(): after one was installed, deleted or brought back here, for the workshop's lists; busy(): whether a reply is being written here }
  */
-export function initExtensionsWindow({ api, el, toast, guard, host, openManual }) {
+export function initExtensionsWindow({ api, el, toast, guard, host, openManual, openWorkshop = () => {}, openItem = /** @type {(id: string) => unknown} */ (() => {}), changed = () => {} }) {
   let dialog = null
   let body = null
   let updating = null // the id 更新… was pressed on
@@ -76,11 +79,14 @@ export function initExtensionsWindow({ api, el, toast, guard, host, openManual }
 
   // ─── Installing ─────────────────────────────────────────────────────
 
-  /** A .cicaext read in: what it is, what it can do, one button. `target`: the installed one it is to update. */
-  async function installFile(file, target = null) {
-    const data = await base64Of(file)
-    const found = await api('/api/extensions/inspect', { method: 'POST', body: { data } })
-    if (target && found.id !== target) throw Object.assign(new Error(t`「${file.name}」是另一个扩展「${found.name}」，不是它的新版本`), { status: 400 })
+  /**
+   * The window that installs one: what it is, where from, what it uses, what it can do, one button.
+   * @param found - { id, name, about, release, app, tested (tried on this version), access, hosts, facts: [text], here: the one
+   *   installed ({ release, same }) or null, notes: [text] }
+   * @param reviewed - from the workshop, where a person has read its code; else a file.
+   * @param install - ({ snapshot }) → does it: → the list as it is after ({ items }), or null when the player stopped it.
+   */
+  function openInstall(found, { reviewed = false, install: put }) {
     const { box, lock, close } = makeDialog(found.name, 'extension-install')
     const line = el('p', { class: 'hint', role: 'status' })
     const { here } = found
@@ -90,7 +96,7 @@ export function initExtensionsWindow({ api, el, toast, guard, host, openManual }
       lock(true)
       let made
       try {
-        made = await withProgress(line, () => api('/api/extensions', { method: 'POST', body: { data, device: host.device, snapshot } }))
+        made = await withProgress(line, () => put({ snapshot }))
       } catch (error) {
         lock(false)
         if (error.code !== 'snapshot-failed') throw error
@@ -98,13 +104,14 @@ export function initExtensionsWindow({ api, el, toast, guard, host, openManual }
         anyway.hidden = false
         return
       }
+      if (!made) return lock(false)
       close()
       // In at once, unless this page was opened without them.
-      if (!host.leftOut()) await host.start(made.items.find(item => item.id === made.item))
+      if (!host.leftOut()) await host.start(made.items.find(item => item.id === found.id))
       if (dialog?.open) await render(made)
       if (host.leftOut()) toast(t`装好了「${found.name}」，这次页面没带扩展，下次打开时启用`)
       else if (made.stopped) toast(t`装好了「${found.name}」，下次带上扩展时运行`)
-      else if (host.running(found.id)) toast(made.updated ? t`「${found.name}」更新到 ${found.release} 了` : t`装好了「${found.name}」，已经启用`, 6000, { action: { text: t`管理扩展`, run: () => open() } })
+      else if (host.running(found.id)) toast(here ? t`「${found.name}」更新到 ${found.release} 了` : t`装好了「${found.name}」，已经启用`, 6000, { action: { text: t`管理扩展`, run: () => open() } })
     }
     go.addEventListener('click', guard(() => install(true)))
     anyway.addEventListener('click', guard(() => install(false)))
@@ -113,10 +120,13 @@ export function initExtensionsWindow({ api, el, toast, guard, host, openManual }
       found.about ? el('p', { class: 'extension-about', text: found.about }) : null,
       el('p', { class: 'hint', text: [
         here ? (here.same ? t`版本 ${found.release}，和现在装的一样` : t`版本 ${here.release} → ${found.release}`) : t`版本 ${found.release}`,
-        t`${found.files} 个文件，${sizeText(found.bytes)}`,
+        ...found.facts,
         found.app.tested ? t`作者在 CicaTavern ${found.app.tested} 上测过` : t`作者没写在哪一版上测过`,
       ].join(t`；`) }),
+      el('p', { class: 'extension-from', text: reviewed ? t`来自工坊，代码有人读过` : t`本地文件，没经过工坊审核` }),
       found.tested ? null : el('p', { class: 'extension-note', text: t`它没在这一版上测过，可能有些地方不对。` }),
+      ...found.notes.map(text => el('p', { class: 'extension-note', text })),
+      ...(found.access ? [el('h3', { text: reviewed ? t`它会用到什么` : t`它会用到什么（作者自己写的）` }), usesList(el, found)] : []),
       el('div', { class: 'extension-warning' }, [
         el('p', { text: t`它能做你在这个应用里能做的一切，包括读你的所有聊天、用掉和拿走你的 API 密钥。只装你信得过的人写的。` }),
       ]),
@@ -125,6 +135,42 @@ export function initExtensionsWindow({ api, el, toast, guard, host, openManual }
       el('div', { class: 'row end' }, [el('button', { type: 'button', class: 'btn small', text: t`取消`, onclick: close }), anyway, go]),
     ].filter(Boolean))
     box.showModal()
+  }
+
+  /** A .cicaext read in. `target`: the installed one it is to update. */
+  async function installFile(file, target = null) {
+    const data = await base64Of(file)
+    const found = await api('/api/extensions/inspect', { method: 'POST', body: { data } })
+    if (target && found.id !== target) throw Object.assign(new Error(t`「${file.name}」是另一个扩展「${found.name}」，不是它的新版本`), { status: 400 })
+    openInstall({
+      ...found, facts: [t`${found.files} 个文件，${sizeText(found.bytes)}`],
+      notes: found.here?.workshop && !found.here.same ? [t`现在装的这一份来自工坊。换成这个文件以后，它不再跟着工坊更新。`] : [],
+    }, {
+      async install({ snapshot }) {
+        const made = await api('/api/extensions', { method: 'POST', body: { data, device: host.device, snapshot } })
+        changed()
+        return made
+      },
+    })
+  }
+
+  /**
+   * One of the workshop's. `item`: its page's; `replaces`: the one of its id here from elsewhere ({ name, release,
+   * workshop }), or undefined; `also`: what comes in with it, in words; `put`: ({ device, snapshot }) → the workshop
+   * installs it, null when stopped.
+   */
+  function installItem({ item, replaces, also = [], size }, put) {
+    openInstall({
+      id: item.extension.id, name: item.name, about: item.summary, release: item.version, app: { tested: item.extension.tested }, tested: true,
+      access: item.access, hosts: item.hosts, facts: [size], here: null,
+      notes: [
+        ...(replaces ? [replaces.workshop ? t`会替换你装的「${replaces.name}」${replaces.release}，它们的编号相同。设置保留。` : t`会替换你从文件装的「${replaces.name}」${replaces.release}，设置保留。`] : []),
+        ...also,
+      ],
+    }, {
+      reviewed: true,
+      install: async ({ snapshot }) => (await put({ device: host.device, snapshot }) ? api(`/api/extensions${query}`) : null),
+    })
   }
 
   // ─── Going back ─────────────────────────────────────────────────────
@@ -185,12 +231,14 @@ export function initExtensionsWindow({ api, el, toast, guard, host, openManual }
   /** One deleted since the server started, back with all it kept, 退回 too. */
   const bringBack = guard(async id => {
     const view = await api(`/api/extensions/${id}/undo`, { method: 'POST', body: { device: host.device } })
+    changed()
     if (!host.leftOut()) await host.start(view.items.find(one => one.id === id))
     if (dialog?.open) await render()
   })
 
-  function row(item, stopped) {
-    const box = el('input', { type: 'checkbox', class: 'switch', checked: item.on, 'aria-label': item.name })
+  /** One's switch on this device, here or in the workshop's 已安装. `stopped`: a start without any still waits for the player. */
+  function switchOf(item, { stopped = null, after = render } = {}) {
+    const box = el('input', { type: 'checkbox', class: 'switch', checked: item.on, disabled: Boolean(item.locked), 'aria-label': item.name })
     box.addEventListener('change', guard(async () => {
       const on = box.checked
       let view
@@ -203,33 +251,46 @@ export function initExtensionsWindow({ api, el, toast, guard, host, openManual }
       if (!on) {
         const ran = host.stop(item.id)
         toast(ran ? t`已停用「${item.name}」。刷新页面就彻底干净了` : t`已停用「${item.name}」`, 8000, ran ? { action: { text: t`刷新页面`, run: () => location.reload() } } : {})
-      } else if (host.leftOut() || stopped) toast(t`已启用「${item.name}」，下次带上扩展时运行`)
+      } else if (host.leftOut() || (stopped ?? view.stopped)) toast(t`已启用「${item.name}」，下次带上扩展时运行`)
       else {
         await host.start(view.items.find(one => one.id === item.id))
         if (host.running(item.id)) toast(t`已启用「${item.name}」`)
       }
-      await render()
+      await after()
     }))
+    return box
+  }
+  /** Deleted, said with a way back. */
+  function sayDeleted(id, name) {
+    toast(t`删掉了扩展「${name}」`, 8000, { action: { text: t`撤销`, run: () => bringBack(id) } })
+  }
+
+  function row(item, stopped) {
     const wrong = host.errorOf(item.id)
     const tool = (text, run, more = {}) => el('button', { type: 'button', class: 'btn small ghost', text, onclick: guard(run), ...more })
     return el('li', { class: `plugin extension${item.on ? ' on' : ''}` }, [
       el('label', { class: 'extension-head' }, [
-        box,
+        switchOf(item, { stopped }),
         el('span', { class: 'pscript-name', text: item.name }),
         el('span', { class: 'chip quiet', text: item.release }),
+        item.locked ? el('span', { class: 'chip warn', text: t`被标为恶意` }) : null,
         item.tested ? null : el('span', { class: 'chip warn', title: item.app.tested ? t`作者在 CicaTavern ${item.app.tested} 上测过` : t`作者没写在哪一版上测过`, text: t`没在这一版测过` }),
       ].filter(Boolean)),
       item.about ? el('p', { class: 'hint plugin-about', text: item.about }) : null,
+      item.locked ? el('p', { class: 'extension-note', text: `${t`工坊把它标为恶意，已在每台设备上停用，不能再打开。`}${item.locked.note ? t`原因：${item.locked.note}。` : ''}${t`它可能已经读到你的密钥，建议到供应商网站换掉。`}` }) : null,
+      item.held ? el('p', { class: 'extension-note', text: item.held === 'abyss' ? t`深渊区关着，它先不运行。` : t`成人内容关着，它先不运行。` }) : null,
       wrong ? el('p', { class: 'extension-note', text: t`${whenText(wrong.at)} 出错：${wrong.message}` }) : null,
       el('div', { class: 'row plugin-tools' }, [
         host.hasSettings(item.id) ? el('button', { type: 'button', class: 'btn small', text: t`设置页`, onclick: guard(() => host.openSettings(item.id)) }) : null,
         tool(t`更新…`, () => pick(item.id), { title: t`选这个扩展的新版本文件。更新前会先存下现在的样子` }),
         item.before || item.undo ? tool(t`退回…`, () => openBack(item), { title: t`把对话、卡和设置退回到装它或更新它之前` }) : null,
+        item.workshop ? tool(t`工坊`, () => { dialog.close(); return openItem(item.workshop.item) }, { title: t`从工坊装的：看它的详情页` }) : null,
         tool(t`删除`, async () => {
           await api(`/api/extensions/${item.id}${query}`, { method: 'DELETE' })
           host.stop(item.id)
+          changed()
           await render()
-          toast(t`删掉了扩展「${item.name}」`, 8000, { action: { text: t`撤销`, run: () => bringBack(item.id) } })
+          sayDeleted(item.id, item.name)
         }),
       ].filter(Boolean)),
     ].filter(Boolean))
@@ -278,6 +339,7 @@ export function initExtensionsWindow({ api, el, toast, guard, host, openManual }
         el('p', { class: 'hint', text: t`扩展直接在应用的页面里运行，能换界面、改消息的样子、接管发送，插件做不到的它都能做，也没有插件那样的隔离：它能读你的所有聊天和密钥。只装你信得过的人写的。` }),
         el('div', { class: 'row' }, [
           el('button', { type: 'button', class: 'btn small primary', text: t`从文件安装…`, title: t`扩展文件的后缀是 .cicaext，也可以直接拖进窗口`, onclick: () => pick() }),
+          el('button', { type: 'button', class: 'btn small', text: t`到工坊里找`, title: t`工坊里的扩展都有人读过代码`, onclick: () => { dialog.close(); openWorkshop() } }),
           el('button', { type: 'button', class: 'btn small ghost', text: t`使用说明`, onclick: () => { dialog.close(); openManual({ chapter: 'extensions' }) } }),
           picker,
         ]),
@@ -288,5 +350,20 @@ export function initExtensionsWindow({ api, el, toast, guard, host, openManual }
     if (!dialog.open) dialog.showModal()
   }
 
-  return { open, installFile }
+  return {
+    open, installFile, installItem, switchOf, sayDeleted,
+    /** One's 退回 window, from what is there now. */
+    async back(id) {
+      const item = (await api(`/api/extensions${query}`)).items.find(one => one.id === id)
+      if (item?.before || item?.undo) openBack(item)
+      else toast(t`没有可以退回的记录`)
+    },
+    /** The list as it is on this device; the window's own drawn again when it is open. */
+    async read() {
+      const view = await api(`/api/extensions${query}`)
+      if (dialog?.open) await render(view)
+      return view
+    },
+    follow: () => host.follow(),
+  }
 }

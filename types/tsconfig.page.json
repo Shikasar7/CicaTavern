@@ -1,0 +1,6 @@
+{
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": { "strict": false, "lib": ["ES2020", "DOM", "DOM.Iterable"] },
+  "include": ["../web/**/*.js", "../server/*/page.js", "runtime-page.d.ts", "page-globals.d.ts", "boundary.ts"],
+  "exclude": ["../web/i18n/**", "../web/frame-libs/**", "../web/**/vendor/**"]
+}

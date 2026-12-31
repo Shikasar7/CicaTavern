@@ -36,7 +36,8 @@ test('new, check and pack: the examples, and what an author gets wrong', async t
   for (const folder of [...Object.values(SAMPLES), ...Object.values(BROKEN)]) {
     const out = path.join(dir, `${path.basename(folder)}.cicaext`)
     const { code, report } = await run('pack', path.join(ROOT, 'creator-kit', folder), '--out', out)
-    assert.deepEqual([code, report.findings, report.out], [0, [], out], folder)
+    // The broken ones are for nobody's workshop: they say nothing of what they use, which is told and no more.
+    assert.deepEqual([code, report.findings.map(found => [found.code, found.level]), report.out], [0, Object.values(BROKEN).includes(folder) ? [['extension-access-local', 'warn']] : [], out], folder)
     const { manifest, files } = await readPackage(await readFile(out))
     assert.equal(manifest.id, report.extension.id)
     assert.ok(!files.some(one => /\.md$/.test(one.name)), 'what is written for people stays out')
@@ -53,6 +54,20 @@ test('new, check and pack: the examples, and what an author gets wrong', async t
   done = await run('pack', mine, '--out', path.join(dir, 'never.cicaext'))
   assert.deepEqual([done.code, done.report.out, done.report.findings[0].level], [1, null, 'error'])
   await assert.rejects(readFile(path.join(dir, 'never.cicaext')), 'one that would not install is not written')
+  // Code from the web: the workshop takes none, but a file for one's own use may be made of it. Where things are, for the author.
+  await writeFile(path.join(mine, 'manifest.json'), JSON.stringify(manifest))
+  await writeFile(path.join(mine, 'index.js'), "import 'https://a.example/x.js'\nexport function activate(ctx) {\n  ctx.chat()\n}")
+  done = await run('pack', mine, '--out', path.join(dir, 'own.cicaext'))
+  assert.deepEqual([done.code, done.report.out, done.report.findings.map(found => found.code)], [1, path.join(dir, 'own.cicaext'), ['extension-remote-code', 'extension-use-unsaid', 'extension-host-unsaid']])
+  assert.deepEqual(done.report.extension.found.access.chats.map(({ file, line }) => [file, line]), [['index.js', 3]])
+  assert.deepEqual(done.report.extension.found.code.map(({ file, line }) => [file, line]), [['index.js', 1]])
+  // With its 投稿信息, what the workshop asks for is an error.
+  await writeFile(path.join(mine, 'manifest.json'), JSON.stringify({ ...manifest, access: undefined }))
+  await writeFile(path.join(mine, 'index.js'), 'export function activate() {}')
+  await writeFile(path.join(dir, 'item.json'), JSON.stringify({ version: '1.0.0' }))
+  assert.deepEqual((await run('check', mine)).code, 0)
+  done = await run('check', mine, '--item', path.join(dir, 'item.json'))
+  assert.deepEqual([done.code, done.report.findings.map(found => found.code)], [1, ['extension-access', 'extension-code']])
 })
 
 test('a bare manifest.json dropped on the window is told apart', () => {

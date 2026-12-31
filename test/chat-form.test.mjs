@@ -3,7 +3,7 @@
 // first form again. One of a form not known here, or one that does not add up, is refused and stays as it is.
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { readFile, readdir, writeFile } from 'node:fs/promises'
+import { readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { isPacked, unpackChat } from '../server/chat-form.mjs'
 import { createBackup } from '../server/backup.mjs'
@@ -231,24 +231,26 @@ test('a backup planned before a conversion never streams the notice or mixes rev
   const broken = packChat(chat)
   broken.packed.fields = []
   await a.put('chats/h1.json', broken)
-  await assert.rejects(backup.checkExport(['chats']), { status:409 })
-  await backup.checkExport(['cards'])
+  assert.deepEqual((await backup.checkExport(['chats'])).left, [{ kind:'chats', id:'h1', title:'', reason:'unreadable' }])
+  assert.deepEqual((await backup.checkExport(['cards'])).left, [])
   same(await a.read('chats/h1.json'), broken)
 })
 
-test('backup preflight checks the guide against its chat and keeps unreadable chats in the survey', async t => {
+test('backup preflight leaves out an unreadable chat or a guide that is not its chat\'s, says so, and keeps them in the survey', async t => {
   const a = await instance(t)
   const prepare = include => a.call('/api/backup/export', { method: 'POST', body: { include } })
   await a.put('chats/h1.json', '{')
   const { kinds } = await a.ok('/api/backup')
   assert.equal(kinds.find(kind => kind.key === 'chats').count, 1)
-  assert.equal((await prepare(['chats'])).status, 409)
-  assert.equal((await prepare(['cards'])).status, 200)
+  assert.deepEqual((await prepare(['chats'])).body.left, [{ kind: 'chats', id: 'h1', title: '', reason: 'unreadable' }])
+  assert.deepEqual((await prepare(['cards'])).body.left, [])
   await a.put('chats/h1.json', story())
   await a.put('guides/h1.json', { chatId: 'other', turns: [] })
-  assert.equal((await prepare(['chats'])).status, 409)
+  assert.deepEqual((await prepare(['chats'])).body.left, [{ kind: 'guides', id: 'h1', title: '北门', reason: 'unreadable' }])
   await a.put('guides/h1.json', { chatId: 'h1', turns: [] })
-  assert.equal((await prepare(['chats'])).status, 200)
+  const ready = await prepare(['chats'])
+  assert.equal(ready.status, 200)
+  assert.deepEqual(ready.body.left, [])
   const backup = createBackup(a.app.store)
   let changed = false
   await assert.rejects(backup.exportTo(['chats'], async () => {
@@ -256,6 +258,80 @@ test('backup preflight checks the guide against its chat and keeps unreadable ch
     changed = true
     await a.put('guides/h1.json', { chatId: 'h1', turns: [{}] })
   }), /变动/)
+  // Even a guide already omitted at preflight must not silently change into an intentional absence.
+  await a.put('guides/h1.json', '{')
+  const known = await backup.checkExport(['chats'])
+  assert.equal(known.left[0].kind, 'guides')
+  const same = await backup.exportTo(['chats'], () => {}, { expected: known })
+  assert.deepEqual(same.left, known.left)
+  await rm(a.file('guides/h1.json'))
+  await assert.rejects(backup.exportTo(['chats'], () => assert.fail('must stop before writing'), { expected: known }), { status: 409 })
+})
+
+test('a chat past what an import reads stays out of a full backup with its pictures; the rest goes and it is said', async t => {
+  const a = await instance(t)
+  await a.put('cards/c1/card.json', card('c1', 'Lin'))
+  await a.put('chats/small.json', story('small', 3))
+  const big = story('big', 1)
+  big.nodes.a1.text = big.nodes.a1.display = '长'.repeat(23 * 1024 * 1024)
+  await a.put('chats/big.json', big)
+  await a.put('media/big/p.png', PNG)
+  const backup = createBackup(a.app.store)
+  const { left } = await backup.checkExport(['cards', 'chats'])
+  assert.equal(left.length, 1)
+  assert.deepEqual({ ...left[0], excess: left[0].excess > 0 }, { kind: 'chats', id: 'big', title: '北门', reason: 'large', excess: true })
+  const parts = []
+  const done = await backup.exportTo(['cards', 'chats'], async chunk => { parts.push(Buffer.from(chunk)) })
+  assert.equal(done.left.length, 1)
+  const file = path.join(a.dataRoot, 'left.zip')
+  await writeFile(file, Buffer.concat(parts))
+  const zip = await openZipFile(file)
+  try {
+    const names = zip.entries.map(e => e.name)
+    assert.ok(names.includes('data/chats/small.json'))
+    assert.ok(!names.some(name => name.includes('/big')))
+    const manifest = JSON.parse(await zip.read(zip.entries.find(e => e.name === 'cicatavern-backup.json')))
+    assert.deepEqual(manifest.items.chats.map(c => c.id), ['small'])
+    assert.equal(manifest.left[0].id, 'big')
+  } finally { await zip.close() }
+  assert.equal(await a.has('chats/big.json'), true)
+})
+
+test('a chat that stops being one to take between the check and the download stops it, told to the page; one already told of does not', async t => {
+  const a = await instance(t)
+  await a.put('cards/c1/card.json', card('c1', 'Lin'))
+  await a.put('chats/h1.json', story('h1'))
+  await a.put('chats/h2.json', story('h2'))
+  const prepare = async () => (await a.ok('/api/backup/export', { method: 'POST', body: { include: ['cards', 'chats'] } }))
+  const get = path => fetch(a.base + path, { headers: { 'x-agent-tavern': '1' } })
+  const stateOf = made => a.ok(made.path.replace('/exports/', '/export/'))
+  const whole = await prepare()
+  assert.deepEqual(await stateOf(whole), { state: 'waiting', error: '' })
+  assert.equal((await get(whole.path)).status, 200)
+  for (const spoil of [() => a.put('chats/h2.json', '{'), () => rm(a.file('chats/h2.json')), () => rm(a.file('guides/h2.json'))]) {
+    await a.put('chats/h2.json', story('h2'))
+    await a.put('guides/h2.json', { chatId: 'h2', turns: [] })
+    const made = await prepare()
+    assert.deepEqual(made.left, [])
+    await spoil()
+    const refused = await get(made.path)
+    assert.equal(refused.status, 409)
+    assert.match((await refused.json()).error, /重新导出/)
+    const { state, error } = await stateOf(made)
+    assert.equal(state, 'failed')
+    assert.match(error, /重新导出/)
+  }
+  // Known of when it was asked for: the rest goes, and the other device is told too.
+  await a.put('chats/h2.json', '{')
+  const made = await prepare()
+  assert.equal(made.left[0].id, 'h2')
+  const zip = Buffer.from(await (await get(made.path)).arrayBuffer())
+  assert.equal((await stateOf(made)).state, 'done')
+  const file = path.join(a.dataRoot, 'told.zip')
+  await writeFile(file, zip)
+  const found = await createBackup(a.app.store).inspect(file)
+  assert.deepEqual(found.left, [{ kind: 'chats', id: 'h2', title: '', reason: 'unreadable' }])
+  assert.equal(found.kinds.find(kind => kind.key === 'chats').count, 1)
 })
 
 test('a guide changing only its embedded owner while exporting does not pass as an unchanged copy', async t => {

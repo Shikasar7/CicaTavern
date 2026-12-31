@@ -1,3 +1,4 @@
+// @ts-check
 // 出字效果 (主题 → 出字效果): how far a reply being written is shown, frame by frame.
 // The pacing half, with no page in it (web/stream-reveal.js draws). A relay sends a reply in lumps with gaps
 // between them, a fast model in a stream of crumbs; either way the reader sees it come at an even pace:
@@ -40,7 +41,9 @@ function tagAt(s, i) {
 /**
  * One step on from i: { next, cost } (cost: how much of the pace it takes, 0 for markup), or null when what
  * comes next is a mark still being written (wait for the rest of it).
- * @param folds - a RegExp for the tags whose insides are folded away (shared/vn.js FOLD_TAG), or null.
+ * @param {string} s
+ * @param {number} i
+ * @param {RegExp | null} [folds] - a RegExp for the tags whose insides are folded away (shared/vn.js FOLD_TAG), or null.
  */
 export function stepAt(s, i, folds = null) {
   const ch = s.charAt(i)

@@ -121,7 +121,7 @@ test('the reads: of the path given, as the top bar counts and the 记忆簿 keep
   assert.equal(usageOf(branch, { ref: 'p/m', settings, learned: { 'p/m': 100_000 } }).used, 2100, 'the branch\'s own reply')
   assert.equal(usageOf(pathOf(chat, ['root', 'u1', 'a1']), { ref: 'p/m', settings }).used, 0, 'right after a compaction: 0')
   assert.equal(usageOf([chat.nodes.root], { ref: 'p/m', settings }).used, 0)
-  assert.deepEqual(archiveOf(main), { summary: '第一份存档', turns: 1, at: '2026-12-18T00:00:00.000Z', model: 'p/m', kept: null })
+  assert.deepEqual(archiveOf(main), { summary: '第一份存档', turns: 1, at: '2026-12-18T00:00:00.000Z', model: 'p/m', kept: null, by: null })
   assert.equal(archiveOf(pathOf(chat, ['root', 'u1'])), null)
   // The 记忆簿 in force follows the branch: the main one's newer snapshot, the branch's the archive's.
   assert.deepEqual(memoryListOf(main).map(entry => entry.id), ['e1', 'e2'])

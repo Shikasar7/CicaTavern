@@ -46,7 +46,7 @@ function fixture() {
     TAVERN_EVENTS:{MESSAGE_EDITED:'edited'},
     displayChat:chat=>{ui.chat=chat;calls.push(['display', chat.state.n])},
     broadcastEvent:(type,at)=>calls.push([type,at,ui.chat.state.n]),
-    framesHeardState:nothing, lookAtChat:nothing, gameStateChanged:nothing, renderSide:nothing,
+    framesHeardState:nothing, lookAtChat:nothing, tellFramesRegexes:nothing, gameStateChanged:nothing, renderSide:nothing,
     reportError:(_,error)=>{ throw error }, vnUi:{isOn:()=>false},
     redrawMessage:id=>calls.push(['redraw',id]),
     broadcastState:(state,writer)=>calls.push(['state',state.n,writer]),

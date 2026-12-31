@@ -1,3 +1,4 @@
+// @ts-check
 // 对话修改 for the page's colours (主题 → 对话修改): the user names a mood or a
 // look (水墨, 赛博朋克, 「强调色换成红的」), the model writes a palette for light
 // and one for dark — the twelve colours a style sets (web/shared/appearance.js) —
@@ -6,6 +7,9 @@
 // preview it; the ones kept become the custom style.
 import { PALETTE_KEYS, cleanColor, cleanCustom, cleanPalette, paletteIssues } from '../../web/shared/appearance.js'
 import { historyLines, readBlocks } from './blocks.mjs'
+
+/** @import { CustomPalette } from '../../types/settings.d.ts' */
+/** What the talk is about: the custom style as it is saved, and the picture's file. @typedef {{ custom?: any, backdrop?: string }} ThemeSubject */
 
 const MODES = ['light', 'dark']
 
@@ -43,7 +47,11 @@ ${PALETTE_KEYS.map(key => `${key}: #rrggbb`).join('\n')}
 </palette>
 <backdrop>English prompt for the picture</backdrop>`
 
-/** The request: the colours on screen (`context.palette`) and what the user wants. */
+/**
+ * The request: the colours on screen (`context.palette`) and what the user wants.
+ * @param {ThemeSubject} subject
+ * @param {{ text?: string, turns?: { user: { text: string }, assistant?: any, outcome?: any }[], reply?: string, context?: { palette: CustomPalette } | null }} [options]
+ */
 export function themeEditRequest(subject, { text, turns = [], reply = '简体中文', context = null } = {}) {
   const current = context?.palette ?? cleanCustom(subject.custom)
   const history = historyLines(turns)
@@ -62,6 +70,9 @@ export function themeEditRequest(subject, { text, turns = [], reply = '简体中
  *   { id: 'backdrop', kind: 'backdrop', prompt }
  * A colour the answer leaves out keeps the one on screen; `base` is both
  * palettes on screen, for the mode not taken.
+ * @param {unknown} text
+ * @param {ThemeSubject} subject
+ * @param {{ context?: { palette: CustomPalette } | null }} [options]
  */
 export function readThemeEdit(text, subject, { context = null } = {}) {
   const { reply, blocks } = readBlocks(text, ['palette', 'backdrop'])

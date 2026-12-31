@@ -1,14 +1,21 @@
+// @ts-check
 import { bytes, candidate, savesSpace } from './chat-change.mjs'
 import { CORE_FIELDS } from './chat-form.mjs'
 
+/** @import { Prior } from './chat-change.mjs' */
+
 // Only chatView's public projection. No file IDs, disk-only fields, or previous
 // requests are needed to decode this answer.
+/** @param {any} view chats.mjs chatView's answer */
 function encodeView(view) {
+  /** @type {any[]} */
   const refs = []
+  /** @type {Map<string, Prior>} */
   const last = new Map()
   let latest = -1, savings = 0
-  const path = view.path.map((node, i) => {
+  const path = view.path.map((/** @type {any} */ node, /** @type {number} */ i) => {
     let out = node
+    /** @param {string} key @param {any[]} ref @param {number} saved */
     function use(key, ref, saved) {
       if (out === node) out = { ...node }
       out[key] = null
@@ -23,7 +30,7 @@ function encodeView(view) {
       const next = base
         ? candidate(base, value, c => [i, key, base.index, key, c])
         : { value, size: bytes(value), depth: 0 }
-      if (next.encoded) use(key, next.encoded, next.saved)
+      if (next.encoded) use(key, next.encoded, /** @type {number} */ (next.saved))
       next.index = i
       last.set(key, next)
     }
@@ -44,8 +51,10 @@ function encodeView(view) {
   return useful ? { $cicaView: 2, value, refs, count: refs.length } : view
 }
 
+/** @param {any} v */
 const isView = v => typeof v?.id === 'string' && Array.isArray(v.path) && Object.hasOwn(v, 'replyTip') && Object.hasOwn(v, 'systemPromptChars')
 
+/** What the page is sent, a chat in it made smaller where that pays (web/shared/chat-delta.js reads it). @param {any} answer */
 export function encodeAnswer(answer) {
   try {
     if (isView(answer)) return encodeView(answer)
@@ -56,7 +65,7 @@ export function encodeAnswer(answer) {
   } catch (error) {
     // A completed turn must not be reported as a failed write because its
     // optional projection could not be compressed.
-    console.warn('Chat response sent whole:', error.name)
+    console.warn('Chat response sent whole:', /** @type {Error} */ (error).name)
   }
   return answer
 }

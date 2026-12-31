@@ -862,19 +862,35 @@ export function createScenes(store, { media, history = null, overlay = read => r
 
   // ─── 换装间: the 衣柜 itself, one outfit at a time (the 角色名册 form saves the whole cast) ─────────
 
-  /** fn(their outfits, them) → the outfits, or what else of their 名册 entry changes ({ … }); saved with the card, one change at a time. */
-  function changeWardrobe(cardId, entryId, fn) {
+  /** fn(the 名册) → the 名册, saved with the card, one change at a time. */
+  function changeCast(cardId, fn) {
     const key = `${cardId}:cast`
     const run = (locks.get(key) ?? Promise.resolve()).then(async () => {
       const card = await store.getCard(cardId)
-      const roster = card.media?.roster ?? []
-      const entry = roster.find(item => item.id === entryId)
-      if (!entry) throw httpError(404, msg`名单里没有这个角色`)
-      const next = fn(entry.wardrobe ?? [], entry)
-      return media.saveCardMedia(cardId, { ...card.media, roster: roster.map(item => (item === entry ? { ...item, ...(Array.isArray(next) ? { wardrobe: next } : next) } : item)) })
+      return media.saveCardMedia(cardId, { ...card.media, roster: fn(card.media?.roster ?? []) })
     })
     locks.set(key, run.catch(() => {}))
     return run
+  }
+
+  /** fn(their outfits, them) → the outfits, or what else of their 名册 entry changes ({ … }). */
+  function changeWardrobe(cardId, entryId, fn) {
+    return changeCast(cardId, roster => {
+      const entry = roster.find(item => item.id === entryId)
+      if (!entry) throw httpError(404, msg`名单里没有这个角色`)
+      const next = fn(entry.wardrobe ?? [], entry)
+      return roster.map(item => (item === entry ? { ...item, ...(Array.isArray(next) ? { wardrobe: next } : next) } : item))
+    })
+  }
+
+  /**
+   * 取景 of some of the cast at once: how much of them is drawn from now on, and stands on the stage.
+   * @param whole - true the whole figure, false from the thighs up, null as each picture is
+   */
+  async function setFraming(cardId, entryIds, whole) {
+    const ids = new Set(Array.isArray(entryIds) ? entryIds : [])
+    const { roster } = await changeCast(cardId, cast => cast.map(entry => (ids.has(entry.id) ? { ...entry, whole: typeof whole === 'boolean' ? whole : null } : entry)))
+    return { roster }
   }
 
   /** The cast as GET /api/cards/:id/media gives it, and the sprites view: what a change of the 衣柜 answers. */
@@ -1080,7 +1096,7 @@ export function createScenes(store, { media, history = null, overlay = read => r
     sprites: localView, drawSprite, setSprite, removeSprite, readSprite, drawExpression, setExpression, removeExpression,
     drawOutfit, setOutfit, removeOutfit, dropGoneOutfits, setLive,
     drawDressed, setDressed, removeDressed, addMood, changeMood, removeMood,
-    addOutfit, changeOutfit, deleteOutfit, orderCloset, setStart,
+    addOutfit, changeOutfit, deleteOutfit, orderCloset, setStart, setFraming,
     restore,
   }
 }

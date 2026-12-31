@@ -101,6 +101,21 @@ test('no skin to go by: the head is taken from the outline', () => {
   assert.ok(face.y - face.side / 2 >= 0.09, 'from where the figure starts')
 })
 
+test('a whole figure: its face, not its hands or legs, at the same place and size as in its part from the thighs up', () => {
+  // The face small and in shadow of the hair, the hands and bare legs far bigger.
+  const draw = height => paint(200, height, (x, y) => {
+    const off = Math.abs(x - 100)
+    if (y < 10) return null
+    if (y < 56) return off > 24 ? null : y > 28 && y < 44 && off < 12 ? SKIN : HAIR
+    if (y > 150 && y < 190 && off < 30) return SKIN
+    if (y > 250) return off < 40 ? SKIN : null
+    return off < 60 ? CLOTH : null
+  })
+  const [whole, upper] = [faceOf(draw(410)), faceOf(draw(242))]
+  assert.ok(whole.y * 410 < 60, `the head: ${whole.y * 410}`)
+  assert.ok(Math.abs(whole.y * 410 - upper.y * 242) < 2 && Math.abs(whole.side * 410 - upper.side * 242) < 2 && Math.abs(whole.x - upper.x) < 0.01)
+})
+
 test('a picture with nothing in it has no face', () => {
   assert.equal(faceOf(paint(20, 20, () => null)), null)
 })

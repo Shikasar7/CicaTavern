@@ -1,3 +1,4 @@
+// @ts-check
 // 编辑地图 (修改角色卡 → 状态栏 → 地图, web/card-check.js): the places of a status bar's map in a window of their own.
 // Everything is a draft here: 应用 gives the map back to the bar being edited, which is saved with the card; 取消
 // changes nothing, an uploaded picture included (it goes to the card's 场景 only at 应用). Where pins stand and what
@@ -159,6 +160,7 @@ export function editMap(el, { map, api, cardId, scenes: found, path, label = '',
     function pictureNode() {
       const src = picture()
       if (shown.src !== src) {
+        /** @type {{ src: string, node: HTMLImageElement | null, failed: boolean }} */
         const mine = (shown = { src, node: null, failed: false })
         ratio = PLAIN_RATIO
         const known = then => {
@@ -356,7 +358,7 @@ export function editMap(el, { map, api, cardId, scenes: found, path, label = '',
         ])),
       ]))
       const scroll = list.querySelector('.me-items')?.scrollTop ?? 0
-      const typing = document.activeElement?.classList.contains('me-find') ? document.activeElement.selectionStart : null
+      const typing = document.activeElement?.classList.contains('me-find') ? /** @type {HTMLInputElement} */ (document.activeElement).selectionStart : null
       const find = draft.places.length >= FIND_AT ? el('input', { type: 'search', class: 'me-find', value: finding, placeholder: t`找地点`, 'aria-label': t`找地点`, oninput: () => {
         finding = find.value
         drawList()
@@ -474,7 +476,7 @@ export function editMap(el, { map, api, cardId, scenes: found, path, label = '',
       event.preventDefault()
       const index = [...pins.values()].indexOf(pin)
       // What is being typed beside the map is taken in first (its change comes as it loses focus, and draws the pins anew).
-      document.activeElement?.blur?.()
+      ;/** @type {HTMLElement | null} */ (document.activeElement)?.blur?.()
       const place = draft.places[index]
       picked = place.name
       render()

@@ -30,7 +30,7 @@ test('the table: every row has each field, a code once, a version, and at most o
     assert.ok(Object.isFrozen(row))
   }
   // What it was before the table: the same codes in the same order.
-  assert.deepEqual([...ABILITIES], ['vars', 'messages', 'book', 'preset', 'inject', 'audio', 'buttons', 'send', 'model', 'net', 'transport', 'request', 'system', 'remote', 'panel', 'settings', 'page', 'simBoard', 'plugins', 'game', 'history', 'memoryWrite', 'presets', 'personas', 'characters', 'books', 'overlay', 'navigationRead', 'navigationSwitch', 'appUi', 'libraryEdit'])
+  assert.deepEqual([...ABILITIES], ['vars', 'messages', 'book', 'preset', 'inject', 'audio', 'buttons', 'send', 'model', 'net', 'transport', 'request', 'system', 'recall', 'background', 'compact', 'remote', 'panel', 'settings', 'page', 'simBoard', 'plugins', 'game', 'history', 'memoryWrite', 'presets', 'personas', 'characters', 'books', 'overlay', 'navigationRead', 'navigationSwitch', 'appUi', 'libraryEdit'])
   assert.deepEqual([...REASONED], ['send', 'model', 'net', 'transport', 'request'])
   // Changing a preset is told, with 撤销, not asked (plans/86).
   assert.ok(ASKED.includes('transport') && !ASKED.includes('preset'))

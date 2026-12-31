@@ -1,3 +1,4 @@
+// @ts-check
 import { createHash } from 'node:crypto'
 import path from 'node:path'
 import { lstat, readdir, readFile } from 'node:fs/promises'

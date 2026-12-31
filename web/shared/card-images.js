@@ -1,3 +1,4 @@
+// @ts-check
 // 界面图 (plans/31): pictures a card brings for its own interface, each by a name of the card's choosing (an item's
 // icon in its 市集 and 行囊, a banner such as 本命剑·凡铁). They come in a card pack (server/card-pack.mjs: images/
 // and the manifest's `images`), are kept as cards/<id>/images.json and cards/<id>/images/ (server/card-images.mjs),

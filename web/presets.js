@@ -43,6 +43,8 @@ export function scriptWhere(item) {
   const parts = []
   if (item.kind === 'hooks') parts.push(t`跟着变量更新，在服务器的沙盒里运行（手机上也一样）`)
   else if (item.kind === 'transport') parts.push(item.plugin ? t`插件的请求钩子：在服务器的沙盒里运行，要你在这台设备上允许` : t`插件的请求钩子：只有插件里的才运行，这里不运行`)
+  else if (item.kind === 'recall') parts.push(item.plugin ? t`替应用挑每轮想起哪些记忆：在服务器的沙盒里运行` : t`替应用挑每轮想起哪些记忆：只有插件里的才运行，这里不运行`)
+  else if (item.kind === 'background') parts.push(item.plugin ? t`插件的后台任务：在服务器的沙盒里运行，页面关着也会` : t`插件的后台任务：只有插件里的才运行，这里不运行`)
   else if (item.kind === 'custom' && item.remote) parts.push(t`从网址加载（${item.hosts.join(t`、`)}），打开「加载酒馆助手脚本库」后在页面上运行`)
   else if (runsOnPage(item)) parts.push(item.kind === 'schema' ? t`变量规则，也是整套程序：打开对话时在页面上运行` : t`打开对话时在页面上运行`)
   else if (item.kind === 'mvu') parts.push(t`MVU 框架，这个应用已内置，不用运行`)

@@ -2,10 +2,10 @@
 title: 正则
 summary: 卡自带正则每个字段在 CicaTavern 里的效果、运行顺序、深度、美化和隐藏变量块、上限、超时和检查会报的问题
 since: 3.0.0
-checked: 4.0.0
+checked: 4.0.1
 help: [macros, regex-window, regex-edit, regex-effect, regex-sets, regex-import-export, regex-st-compat, regex-talk, card-check, card-check-bricks, card-edit-export, card-ui-frames, err-regex-too-long, err-regex-invalid, err-chat-froze, card-ui-face-takeover]
 sources: [web/shared/regex.js, server/regex.mjs, server/regex-guard.mjs, server/regex-worker.mjs, server/engine.mjs, server/prompt.mjs, web/render.js, server/forge/check.mjs, server/workshop/checks.mjs, web/shared/th-api.js]
-fingerprint: a8c16f9edf28
+fingerprint: a421913edd12
 ---
 
 # 正则
@@ -199,7 +199,7 @@ fingerprint: a8c16f9edf28
 | 正则集 | 挂到的那几张卡，排在卡自带的后面 | 独立的作品，可以投到工坊；没挂到卡上就不生效 |
 
 - 导出角色卡时可以勾「导出时带上挂在这张卡上的正则集」，正则集写进卡的 `regex_scripts`，排在卡自带的后面（`#card-edit-export`）。
-- 卡脚本用酒馆助手的 `replaceTavernRegexes`、`updateTavernRegexesWith` 开关或改正则时，只改这段对话，不改卡、不改设置；它加的正则排在最后（见 [../api/tavern-helper.md](../api/tavern-helper.md)、[./scripts.md](./scripts.md)）。4.0.0 起要改卡或预设本身的正则，用 `replaceCharacter`、`replacePreset`，或者 `CicaTavern.characters.update`、`presets.update`，写在 `extensions.regex_scripts` 里，玩家能撤销。这个列表要写整份：先读出来再改，没列进去的正则会被删掉。
+- 卡脚本用酒馆助手的 `replaceTavernRegexes`、`updateTavernRegexesWith` 开关或改正则时，只改这段对话，不改卡、不改设置；它加的正则排在最后（见 [../api/tavern-helper.md](../api/tavern-helper.md)、[./scripts.md](./scripts.md)）。4.0.0 起要改卡或预设本身的正则，用 `replaceCharacter`、`replacePreset`，或者 `CicaTavern.characters.update`、`presets.update`，写在 `extensions.regex_scripts` 里，玩家能撤销。4.0.1 起，页面脚本和卡片界面也能用 SillyTavern 自己的写法：卡用 `writeExtensionField(characterId, 'regex_scripts', 列表)`，预设用 `getPresetManager().savePreset`（见 [./st-compat.md](./st-compat.md)）。哪种写法，这个列表都要写整份：先读出来再改，没列进去的正则会被删掉。
 - 内置的基础预设、视觉小说预设自带正则：一条让 2.1.0 及以前的回复里的行动选项不发给模型；开了「写前自查」时再加两条（更早的写前自查不发给模型、写前自查不显示）。这些不能改也不能关，玩家可以在下面加自己的。这两个预设存成的快照各带一份玩家自己加的正则，改快照的不影响原来的。
 - 一张卡要不要做成正则集：只这张卡用、离了卡没意义的（这张卡的标记、状态栏）放卡里；能给很多卡用的美化、换词做成正则集（[../tutorial/07-预设、正则集、世界书、文风.md](../tutorial/07-预设、正则集、世界书、文风.md)）。
 

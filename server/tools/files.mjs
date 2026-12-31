@@ -1,3 +1,4 @@
+// @ts-check
 // 直连对话's file tools (plans/24 四): list, search, read, write, edit, move, delete, in the folders the player added to the
 // chat. Each tool is prepared first: what it would do and whether the player must be asked, then run. What a file was is
 // kept before it is changed (history.mjs). Text for the model stays Chinese.
@@ -98,13 +99,16 @@ export function createFileTools({ guard, history }) {
   }
   const size = bytes => (bytes < 1024 ? `${bytes} B` : bytes < 1024 * 1024 ? `${Math.round(bytes / 1024)} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`)
 
-  /** Every file under `place`, no links followed; { real, rel } in order, until the walk has gone far enough. */
+  /**
+   * Every file under `place`, no links followed; { real, rel } in order, until the walk has gone far enough.
+   * @returns {AsyncGenerator<{ real: string, rel: string, dir?: boolean, stopped?: undefined } | { stopped: true }>}
+   */
   async function* walk(place, signal) {
     const until = Date.now() + WALK_MS
     let visited = 0
     const queue = [{ real: place.real, rel: '' }]
     while (queue.length) {
-      const dir = queue.shift()
+      const dir = /** @type {{ real: string, rel: string }} */ (queue.shift())
       for (const entry of (await readdir(dir.real, { withFileTypes: true }).catch(() => [])).sort((a, b) => a.name.localeCompare(b.name, 'zh'))) {
         if (signal?.aborted) return
         if (++visited > WALK_ENTRIES || Date.now() > until) {

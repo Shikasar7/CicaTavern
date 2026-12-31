@@ -1,3 +1,4 @@
+// @ts-check
 // A WebSocket client over Node's own http and https: 设置 → 网络代理 holds for it as for any other request (agentFor), and
 // there is no need for the global WebSocket, which takes no proxy of ours and is not in every Node the app runs on.
 import crypto from 'node:crypto'

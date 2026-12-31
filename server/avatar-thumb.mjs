@@ -1,81 +1,34 @@
+// @ts-check
 // 左栏和发言人的小头像 (GET /api/cards/:id/avatar?thumb=1): a card's avatar.png is the whole card file, its lorebook and
 // scripts inside (tens of MB for some), and the list drew it 38 pixels wide. This makes a small copy once, kept outside
 // the card's folder (thumbs/, which neither a backup nor 多端同步 takes) and made again when the picture changes.
 import { access, mkdir, readFile, rename, stat, writeFile } from 'node:fs/promises'
-import { promisify } from 'node:util'
-import { deflate, inflate } from 'node:zlib'
 import path from 'node:path'
-import { pictureOnly, pngChunk, readPngText } from './cards.mjs'
-
-const inflated = promisify(inflate)
-const deflated = promisify(deflate)
+import { pictureOnly, readPngText } from './cards.mjs'
+import { breather, pngHead, pngRows, writePng } from './png-pixels.mjs'
 
 /** The shorter side of a small copy: the list's 38 px, on a phone with three pixels to one. */
 const SIDE = 128
-/** A picture larger than this (as bytes undone) is not worth the memory: sent as it is, less the card's text. */
-const MAX_RAW = 96 * 1024 * 1024
-/** How long the work may keep the server to itself before others get their turn. */
-const SLICE_MS = 8
-const CHANNELS = { 0: 1, 2: 3, 3: 1, 4: 2, 6: 4 }
 const KEY = 'avatar-thumb'
 /** On iOS, how long a request waits for the app's shell to make its copy (plans/65): about 25 ms a picture there. */
 const SHELL_WAIT_MS = 1500
 const SHELL_POLL_MS = 25
 
-const breath = () => new Promise(resolve => setImmediate(resolve))
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms))
 
 /** What tells one avatar file from the next: its time and size. */
 export const avatarVersion = info => `${Math.round(info.mtimeMs).toString(36)}-${info.size.toString(36)}`
-
-function headOf(png) {
-  const head = { data: [], palette: null, alpha: null }
-  for (let offset = 8; offset + 12 <= png.length;) {
-    const length = png.readUInt32BE(offset)
-    const type = png.toString('latin1', offset + 4, offset + 8)
-    const body = png.subarray(offset + 8, offset + 8 + length)
-    offset += 12 + length
-    if (type === 'IHDR') Object.assign(head, { width: body.readUInt32BE(0), height: body.readUInt32BE(4), depth: body[8], color: body[9], interlaced: body[12] !== 0 })
-    else if (type === 'PLTE') head.palette = body
-    else if (type === 'tRNS') head.alpha = body
-    else if (type === 'IDAT') head.data.push(body)
-    else if (type === 'IEND') break
-  }
-  return head
-}
-
-/** Undo a row's filter in place (PNG 9.2); `before` is the row above, undone. */
-function unfilter(kind, row, before, step) {
-  if (kind === 1) for (let i = step; i < row.length; i++) row[i] += row[i - step]
-  else if (kind === 2) for (let i = 0; i < row.length; i++) row[i] += before[i]
-  else if (kind === 3) for (let i = 0; i < row.length; i++) row[i] += ((i < step ? 0 : row[i - step]) + before[i]) >> 1
-  else if (kind === 4) for (let i = 0; i < row.length; i++) row[i] += paeth(i < step ? 0 : row[i - step], before[i], i < step ? 0 : before[i - step])
-  else if (kind !== 0) throw new Error('bad PNG filter')
-}
-
-function paeth(a, b, c) {
-  const pa = Math.abs(b - c)
-  const pb = Math.abs(a - c)
-  const pc = Math.abs(a + b - c - c)
-  return pa <= pb && pa <= pc ? a : pb <= pc ? b : c
-}
 
 /**
  * A PNG made smaller, its shorter side `side` pixels, each the average of those it stands for; null when it is small
  * already or of a kind not read here (interlaced, under 8 bits, a see-through colour).
  */
 export async function shrinkPng(png, { side = SIDE, mark = '' } = {}) {
-  const { width, height, depth, color, interlaced, palette, alpha, data } = headOf(png)
-  const channels = CHANNELS[color]
-  if (!width || !height || !channels || interlaced || (depth !== 8 && depth !== 16) || Math.min(width, height) <= side) return null
-  if (color === 3 ? !palette : alpha) return null
-  const bytes = depth / 8
-  const step = channels * bytes
-  const stride = width * step
-  const size = (stride + 1) * height
-  if (size > MAX_RAW) return null
-  const raw = await inflated(Buffer.concat(data), { maxOutputLength: size + 1024 })
-  if (raw.length < size) return null
+  const head = pngHead(png)
+  const { width, height } = head
+  if (!width || !height || Math.min(width, height) <= side) return null
+  const next = await pngRows(head)
+  if (!next) return null
 
   const scale = side / Math.min(width, height)
   const w = Math.round(width * scale)
@@ -95,74 +48,27 @@ export async function shrinkPng(png, { side = SIDE, mark = '' } = {}) {
     }
     sums.fill(0)
   }
-  let before = new Uint8Array(stride)
+  const row = new Uint8Array(width * 4)
   let target = 0
-  let since = performance.now()
+  const breathe = breather()
   for (let y = 0; y < height; y++) {
-    const start = y * (stride + 1)
-    const row = raw.subarray(start + 1, start + 1 + stride)
-    unfilter(raw[start], row, before, step)
-    before = row
+    next(row)
     const to = Math.floor(y * h / height)
     if (to !== target) flush(target)
     target = to
-    for (let x = 0, i = 0; x < width; x++, i += step) {
-      let r = row[i]
-      let g = r
-      let b = r
-      let a = 255
-      if (color === 3) {
-        a = alpha && r < alpha.length ? alpha[r] : 255
-        const p = r * 3
-        r = palette[p]
-        g = palette[p + 1]
-        b = palette[p + 2]
-      } else if (channels > 2) {
-        g = row[i + bytes]
-        b = row[i + 2 * bytes]
-        if (channels === 4) a = row[i + 3 * bytes]
-      } else if (channels === 2) a = row[i + bytes]
+    for (let x = 0, i = 0; x < width; x++, i += 4) {
+      const a = row[i + 3]
       const s = place[x]
-      sums[s] += r * a
-      sums[s + 1] += g * a
-      sums[s + 2] += b * a
+      sums[s] += row[i] * a
+      sums[s + 1] += row[i + 1] * a
+      sums[s + 2] += row[i + 2] * a
       sums[s + 3] += a
       sums[s + 4]++
     }
-    if (performance.now() - since > SLICE_MS) {
-      await breath()
-      since = performance.now()
-    }
+    await breathe()
   }
   flush(target)
-  return written(out, w, h, opaque, mark)
-}
-
-async function written(rgba, width, height, opaque, mark) {
-  const step = opaque ? 3 : 4
-  const stride = width * step
-  const raw = Buffer.alloc((stride + 1) * height)
-  let before = new Uint8Array(stride)
-  for (let y = 0; y < height; y++) {
-    const row = new Uint8Array(stride)
-    for (let x = 0; x < width; x++) for (let c = 0; c < step; c++) row[x * step + c] = rgba[(y * width + x) * 4 + c]
-    const start = y * (stride + 1)
-    raw[start] = 4
-    for (let i = 0; i < stride; i++) raw[start + 1 + i] = row[i] - paeth(i < step ? 0 : row[i - step], before[i], i < step ? 0 : before[i - step])
-    before = row
-  }
-  const head = Buffer.alloc(13)
-  head.writeUInt32BE(width, 0)
-  head.writeUInt32BE(height, 4)
-  head[8] = 8
-  head[9] = opaque ? 2 : 6
-  return Buffer.concat([
-    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
-    pngChunk('IHDR', head),
-    ...(mark ? [pngChunk('tEXt', Buffer.from(`${KEY}\0${mark}`, 'latin1'))] : []),
-    pngChunk('IDAT', await deflated(raw, { level: 9 })),
-    pngChunk('IEND', Buffer.alloc(0)),
-  ])
+  return writePng(out, w, h, { opaque, text: mark ? { [KEY]: mark } : {} })
 }
 
 /**
@@ -173,8 +79,9 @@ async function written(rgba, width, height, opaque, mark) {
  *   version, then takes the file away. Without the shell, the picture as it is, less the card's text.
  * @param shellWaitMs - how long one request waits for the shell.
  */
-export function createAvatarThumbs(store, { slow = typeof WebAssembly === 'undefined', shellWaitMs = SHELL_WAIT_MS } = {}) {
+export function createAvatarThumbs(store, { slow = typeof globalThis.WebAssembly === 'undefined', shellWaitMs = SHELL_WAIT_MS } = {}) {
   const making = new Map()
+  /** @type {Promise<unknown>} */
   let last = Promise.resolve()
   // The shell: not waited for again in this run once it let a wait pass without making anything at all.
   let shellGone = false

@@ -1,0 +1,132 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/CicaTavern-Workshop/creator-kit/main/spec/schema/extension.schema.json",
+  "title": "CicaTavern 扩展",
+  "description": "manifest.json",
+  "type": "object",
+  "properties": {
+    "format": {
+      "description": "写 cicatavern-extension",
+      "type": "string",
+      "const": "cicatavern-extension"
+    },
+    "version": {
+      "description": "格式版本，写 1",
+      "type": "integer",
+      "const": 1
+    },
+    "id": {
+      "description": "更新、存的设置都靠它认，定了别改。工坊里一个 id 只属于一个条目",
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]{1,63}$"
+    },
+    "name": {
+      "description": "名字",
+      "type": "string",
+      "maxLength": 60
+    },
+    "about": {
+      "description": "安装窗口里的说明：做什么、会改哪里",
+      "type": "string",
+      "maxLength": 2000
+    },
+    "release": {
+      "description": "你的版本号，写成 1.0.0 这样；投稿时和条目的版本要一样",
+      "type": "string",
+      "maxLength": 30
+    },
+    "main": {
+      "description": "入口，标准的 ES 模块，不写是 index.js",
+      "type": "string"
+    },
+    "style": {
+      "description": "一张样式表，启用时加上，停用时拿掉",
+      "type": "string"
+    },
+    "app": {
+      "description": "应用的版本",
+      "type": "object",
+      "properties": {
+        "min": {
+          "description": "最低要哪一版",
+          "type": "string"
+        },
+        "tested": {
+          "description": "在哪一版上测过",
+          "type": "string"
+        }
+      }
+    },
+    "access": {
+      "description": "用到什么，各写一句为什么。玩家装之前看得到，审核时对着代码核实",
+      "type": "object",
+      "properties": {
+        "keys": {
+          "description": "用到你的 API 密钥",
+          "type": "string",
+          "maxLength": 300
+        },
+        "net": {
+          "description": "联网，连接下面这些地址",
+          "type": "string",
+          "maxLength": 300
+        },
+        "data": {
+          "description": "导出或恢复整机数据",
+          "type": "string",
+          "maxLength": 300
+        },
+        "look": {
+          "description": "改界面和消息的样子",
+          "type": "string",
+          "maxLength": 300
+        },
+        "chats": {
+          "description": "读你的聊天和角色卡",
+          "type": "string",
+          "maxLength": 300
+        },
+        "edit": {
+          "description": "改聊天、卡、世界书或预设",
+          "type": "string",
+          "maxLength": 300
+        },
+        "send": {
+          "description": "改你发出去的话，或替你发送",
+          "type": "string",
+          "maxLength": 300
+        },
+        "model": {
+          "description": "调用模型，会花你的额度",
+          "type": "string",
+          "maxLength": 300
+        },
+        "settings": {
+          "description": "改应用的设置",
+          "type": "string",
+          "maxLength": 300
+        }
+      }
+    },
+    "hosts": {
+      "description": "连接哪些地址，写成 example.com 这样，*.example.com 表示它下面的所有名字。写了 access.net 就要写它",
+      "type": "array",
+      "maxItems": 50,
+      "items": {
+        "description": "地址",
+        "type": "string"
+      }
+    },
+    "source": {
+      "description": "源代码在哪，https 开头",
+      "type": "string",
+      "maxLength": 300
+    }
+  },
+  "required": [
+    "format",
+    "version",
+    "id",
+    "name"
+  ]
+}

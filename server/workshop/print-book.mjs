@@ -1,3 +1,4 @@
+// @ts-check
 // The record of file prints known to be malicious (the reviewer's 第 2 条 on 5233e11, then 第 2 条 on 838d06d): only added
 // to, kept through an uninstall and a cache cleared. Written whole to a file of its own and renamed over (store.mjs
 // writeJson), the version before kept beside it; read from that one when the file does not read; every change one after

@@ -20,7 +20,7 @@ function example(cardId, chatId, otherId, revision) {
       try { return await task() } catch (error) { return error.message }
     }
     const card = ${JSON.stringify(cardId)}, chat = ${JSON.stringify(chatId)}, other = ${JSON.stringify(otherId)}
-    const patch = { favorite: true, pinned: true, group: 'Reading' }
+    const patch = { favorite: true, pinned: true, group: 'Reading together every evening, just us' }
     CicaTavern.ui.onThemeChange(theme => report('theme', theme.lang))
     CicaTavern.overlay.onOpen(async () => {
       const theme = await CicaTavern.ui.theme()
@@ -187,7 +187,7 @@ test('overlay: basic preferences and theme, each ability turned off alone, gestu
     await press(0, 'edit')
     assert.equal(await result('edit'), allow)
     const card = await app.store.getCard(id)
-    assert.deepEqual([!!card.favorite, !!card.pinned, card.group || ''], [allow, allow, allow ? 'Reading' : ''])
+    assert.deepEqual([!!card.favorite, !!card.pinned, card.group || ''], [allow, allow, allow ? 'Reading together every evening' : ''])
     await press(1, 'rename')
     assert.equal(await result('rename'), allow)
     assert.equal((await app.store.getChat(chat.id)).title, allow ? 'New title' : 'Original')
@@ -195,7 +195,7 @@ test('overlay: basic preferences and theme, each ability turned off alone, gestu
   assert.equal(await page.evaluate("confirmations.length"), 4)
   await press(6, 'card')
   const row = await result('card')
-  assert.deepEqual([row.favorite, row.pinned, row.group], [true, true, 'Reading'])
+  assert.deepEqual([row.favorite, row.pinned, row.group], [true, true, 'Reading together every evening'])
   for (const [i, screen] of ['#preset-dialog', '#book-dialog', '.gallery', '#memory-dialog', '.plugins-dialog'].entries()) {
     await press(i + 7, 'screen')
     await page.until(`!!document.querySelector('${screen}[open]') && !document.querySelector('.plugin-overlay[open]')`)

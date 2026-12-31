@@ -1,3 +1,4 @@
+// @ts-check
 // 立绘微动 made in the app (plans/33): the extra pictures of a 立绘 (plans/32) worked out from its cut-out, in plain
 // arrays, so a Web Worker (web/live-make-worker.js), the page and the tests run the same code. Ported from
 // scripts/sprite-live-assets.py without its libraries: the depth swelled from the outline, what sways (far from the
@@ -667,7 +668,7 @@ function parts(set, width, height) {
     if (!set[start] || seen[start]) continue
     seen[start] = 1
     stack.push(start)
-    const part = { x0: width, y0: height, x1: 0, y1: 0, n: 0, cx: 0, cy: 0, pixels: [] }
+    const part = { x0: width, y0: height, x1: 0, y1: 0, n: 0, cx: 0, cy: 0, pixels: /** @type {number[]} */ ([]) }
     while (stack.length) {
       const i = stack.pop()
       const x = i % width
@@ -725,6 +726,7 @@ function grow(set, width, height, radius) {
  * @param alpha - the figure's alpha over the crop (a byte a pixel), so only changes on the figure count
  * → { ok: true, image: RGBA (the crop with the eyes pasted), soft: Float32Array (where pasted, 0–1), eyes: [boxes] }
  *   or { ok: false, why: 'unchanged' | 'too-much' | 'one-eye' | 'not-eyes' | 'too-big' | 'too-small' }
+ * @returns {{ ok: true, image: Uint8ClampedArray, soft: Float32Array, eyes: { x0: number, y0: number, x1: number, y1: number }[] } | { ok: false, why: string }}
  */
 export function pasteEyes(base, aligned, alpha, side) {
   const n = side * side

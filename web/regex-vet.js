@@ -1,3 +1,4 @@
+// @ts-check
 // 正则限时 (web/app.js vetDisplay): a chat's display regex run off the page, in a worker, so that one which never
 // finishes on this chat's text can be found and left out, instead of holding the whole page (a phone's app view has
 // one thread for the page and every card frame). Before each script on each message it says which one it starts:

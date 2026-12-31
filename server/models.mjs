@@ -1,3 +1,4 @@
+// @ts-check
 // Claude model catalog: current model versions with per-model request rules
 // (thinking, effort) and the API list prices used for an "API-equivalent"
 // cost estimate.
@@ -6,10 +7,23 @@
 // Sonnet 5.5 0.05x, the rest 0.1x).
 // The estimate only helps compare; providers bill by their own prices.
 
+/** @import { CallTokens } from '../types/usage.d.ts' */
+/** @import { Effort } from '../types/settings.d.ts' */
+
 const M = 1_000_000
 
 // thinking: 'optional' → can be turned off; 'always' → thinking cannot be
 // disabled (send adaptive, steer with effort); 'budget' → no adaptive / effort.
+/**
+ * One model. The prices are in USD per million tokens; without `cacheRead` it is a tenth of `input`. `long`: the
+ * prices once the prompt is over `above` tokens. `effort`: the ones it takes. `extraCredits`: on a subscription, it
+ * is paid for beside the plan.
+ * @typedef {{
+ *   id: string, label: string, family: 'sonnet' | 'opus' | 'haiku' | 'fable', input: number, output: number, cacheRead?: number,
+ *   long?: { above: number, input: number, output: number }, thinking: 'optional' | 'always' | 'budget', effort: Effort[], extraCredits?: true,
+ * }} CatalogModel
+ */
+/** @type {CatalogModel[]} */
 const CATALOG = [
   { id: 'claude-sonnet-5-5', label: 'Sonnet 5.5', family: 'sonnet', input: 2, output: 10, cacheRead: 0.1, thinking: 'optional', effort: ['low', 'medium', 'high', 'xhigh', 'max'] },
   { id: 'claude-opus-5-5', label: 'Opus 5.5', family: 'opus', input: 4, output: 20, cacheRead: 0.2, thinking: 'always', effort: ['low', 'medium', 'high', 'xhigh', 'max'] },
@@ -27,9 +41,10 @@ const CATALOG = [
   { id: 'claude-sonnet-4-6', label: 'Sonnet 4.6', family: 'sonnet', input: 3, output: 15, thinking: 'optional', effort: ['low', 'medium', 'high', 'max'] },
 ]
 
+/** @type {Record<string, string>} */
 const ALIASES = { default: 'claude-sonnet-5-5', sonnet: 'claude-sonnet-5-5', opus: 'claude-opus-5-5', haiku: 'claude-haiku-4-5' }
 
-/** Normalise dated / suffixed ids (claude-haiku-4-5-20251001, …[1m]) to a catalog id. */
+/** Normalise dated / suffixed ids (claude-haiku-4-5-20251001, …[1m]) to a catalog id. @param {string | null | undefined} id */
 export function canonicalModel(id) {
   const text = String(id ?? '').replace(/\[.*\]$/, '').trim()
   if (ALIASES[text]) return ALIASES[text]
@@ -39,6 +54,7 @@ export function canonicalModel(id) {
   return dated ? dated.id : text
 }
 
+/** The catalog's entry for a model, or null for one it does not have. @param {string | null | undefined} id */
 export function modelInfo(id) {
   return CATALOG.find(m => m.id === canonicalModel(id)) ?? null
 }
@@ -46,6 +62,9 @@ export function modelInfo(id) {
 /**
  * API-equivalent cost of one turn. Cache writes are priced by TTL (5 min 1.25×,
  * 1 h 2× input); cache reads at the model's listed rate or 0.1× input.
+ * @param {string | null | undefined} model
+ * @param {CallTokens | null | undefined} usage
+ * @returns {number | null} null: no price known, or no usage
  */
 export function estimateCost(model, usage) {
   const found = modelInfo(model)

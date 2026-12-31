@@ -1,3 +1,4 @@
+// @ts-check
 // 剧本 of a card (plans/22): the list (new, copy, import, export, default, delete) and the editor of one: an outline of
 // its 幕 on the left, the one picked on the right, a check of its shape and its route map. Saved whole to the card
 // (PUT /api/cards/:id/plots); chats already on a plot keep their own copy, which the same editor changes while playing
@@ -88,7 +89,7 @@ function blankPlot() {
  * 创作角色卡 instead of `cardId` (its plots kept with the draft, saved with the card; no chats on it yet). `fromChat`: the
  * id of the card's chat open now, whose model the guide writes with.
  */
-export async function openPlots({ api, el, guard, toast, cardId, cardName, onSaved = () => {}, forge = '', fromChat = '' }, { open = null, chat = null, setChat = () => {}, write = false } = {}) {
+export async function openPlots({ api, el, guard, toast, cardId, cardName, onSaved = /** @type {(plots: any) => void} */ (() => {}), forge = '', fromChat = '' }, { open = null, chat = null, setChat = /** @type {(chat: any) => void} */ (() => {}), write = false } = {}) {
   const plotsUrl = forge ? `/api/forge/${forge}/plots` : `/api/cards/${cardId}/plots`
   const draftKey = forge ? `forge-${forge}` : `card-${cardId}`
   const [loaded, detail, chats] = await Promise.all([

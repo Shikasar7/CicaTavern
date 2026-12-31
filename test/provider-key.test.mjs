@@ -82,6 +82,21 @@ test('saving a provider at another address drops its key and says so; the same a
   assert.deepEqual([cleared.hasKey, cleared.keyless], [false, undefined], 'cleared by the player, who knows')
 })
 
+test('the provider file with a passphrase: locked on the way out; a wrong one changes nothing, none brings no key', async t => {
+  const [from, to] = [await tavern(t), await tavern(t)]
+  await from.call('POST', '/api/providers', { name: 'Relay', api: 'openai-completions', baseURL: 'https://one.example/v1', models: [{ id: 'm1' }], apiKey: KEY })
+  const plain = (await from.call('POST', '/api/providers/export', {})).body.archive
+  assert.deepEqual([plain.providers[0].apiKey, plain.sealed], [KEY, undefined])
+  const { archive } = (await from.call('POST', '/api/providers/export', { passphrase: '雨夜-42' })).body
+  assert.ok(archive.sealed && !JSON.stringify(archive).includes(KEY))
+  const send = passphrase => to.call('POST', '/api/providers/import', { archive, passphrase })
+  const saved = async () => (await to.app.store.getProviders()).filter(p => !p.local).map(p => p.apiKey)
+  const wrong = await send('不是这个')
+  assert.deepEqual([wrong.status, wrong.body.code, await saved()], [400, 'passphrase', []])
+  assert.deepEqual([(await send('')).body.added, await saved()], [['Relay'], ['']])
+  assert.deepEqual([(await send('雨夜-42 ')).body.updated, await saved()], [['Relay'], [KEY]])
+})
+
 test('listing models at another address: the saved key is not sent there, and a refusal says to enter it again', async t => {
   const { call } = await tavern(t)
   const [one, two] = [await modelServer(t), await modelServer(t)]

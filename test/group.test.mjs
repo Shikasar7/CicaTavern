@@ -256,7 +256,11 @@ test('一键画: drawn one at a time from the 名册 picture, missing or all but
   const happy = view.packs.lx.items.find(item => item.mood === '开心')
   await stickers.updateItem(card.id, 'lx', happy.id, { locked: true })
   await stickers.draw(card.id, 'lx', 'all')
-  await settle()
+  // Looked at all the while: one finished at that very moment is not taken for one the app stopped in.
+  for (let view = null; !view || view.waiting;) {
+    view = await stickers.view(card.id)
+    assert.deepEqual(view.packs.lx.items.filter(item => item.error), [])
+  }
   assert.equal(asked.length, 14)
   assert.ok(!asked.some(([, mood]) => mood === '开心'))
   // 停下: the one being drawn finishes, the rest go back to waiting for nothing.
@@ -266,6 +270,8 @@ test('一键画: drawn one at a time from the 名册 picture, missing or all but
   await stickers.draw(card.id, 'lx', 'all')
   const stopped = await stickers.stop(card.id, 'lx')
   assert.equal(stopped.packs.lx.items.filter(item => item.state === 'queued').length, 0)
+  assert.equal(stopped.packs.lx.items.filter(item => item.state === 'drawing').length, 1)
+  assert.equal(stopped.waiting, 1)
   open()
   release = null
   await settle()

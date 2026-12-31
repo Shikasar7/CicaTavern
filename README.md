@@ -95,11 +95,11 @@ Illustrate a scene with one click. Draw sprites, expressions, outfits, scenes an
 ### More to play
 
 - **Plots**: write an outline or have the guide write it; a map shows the act you are in and the branches you missed.
-- **Novels**: import a book and play it chapter by chapter as a visual novel, drawn as you read.
+- **Novels**: import a book and play it chapter by chapter as a visual novel, drawn as you read, or just read it a chapter a page.
 - **Group chats**: several characters at one table, stickers included.
 - **Pictures in chat**: show a character a photo or a screenshot, up to 4 a message, with a model that can read images.
 - **Plugins**: buttons, panels, full pages and floating windows, even a new board for your shop. What one can do is listed before you install it.
-- **Extensions**: code that runs in the app's own page and can change the whole interface. It can read your chats and keys, so install only ones you trust. Not on iPhone and iPad.
+- **Extensions**: code that runs in the app's own page and can change the whole interface. It can read your chats and keys: every version in the Workshop has had its code read by a person, and from elsewhere install only ones you trust. Not on iPhone and iPad.
 - **Dressing room**: see an outfit on a character before they wear it, and add outfits, expressions and poses of your own.
 - **Recycle bin and undo**: deleted cards, presets, world books, personas and styles stay for 30 days. Changes plugins and scripts make to cards, presets, world books and personas can be undone.
 - **Looks**: a dozen status bar themes; fights and dice in an ink-painting, retro console or bold look.
@@ -109,7 +109,7 @@ Illustrate a scene with one click. Draw sprites, expressions, outfits, scenes an
 
 ### Workshop
 
-Cards, presets, styles, world books, regex sets, plugins and mods, installed in one go inside the app, updated when there is a new version and rolled back when you change your mind. No account is needed to browse or install. Publish your own there and earn creator levels and badges.
+Cards, presets, styles, world books, regex sets, plugins, mods and extensions, installed in one go inside the app, updated when there is a new version and rolled back when you change your mind. No account is needed to browse or install. Publish your own there and earn creator levels and badges.
 
 <p align="center"><img src="docs/screenshots/workshop.webp" alt="Browsing the Workshop (the authors and numbers are made up for the demo)" width="880"></p>
 
@@ -117,7 +117,7 @@ Cards, presets, styles, world books, regex sets, plugins and mods, installed in 
 
 <img src="docs/screenshots/phones.webp" alt="Text mode and the visual novel on a phone" width="380" align="right">
 
-- **Device sync**: pair computers, Macs, Android phones, iPhones and iPads on one local network once, and cards, chats and settings stay the same on all of them. What changed on both sides asks you, and can be undone. It is encrypted and passes through no server.
+- **Device sync**: pair computers, Macs, Android phones, iPhones and iPads on one local network once, and cards, chats and settings stay the same on all of them; phones and tablets can also sync with each other directly, no computer needed. What changed on both sides asks you, and can be undone. It is encrypted and passes through no server.
 - **On the phone alone**: install the Android app, or the iPhone and iPad [beta](https://testflight.apple.com/join/wsT7kT4b).
 - **The phone as a screen**: with the computer on, scan a code and play in the phone's browser.
 - The interface is laid out for phone screens, in English, Simplified and Traditional Chinese.
@@ -261,7 +261,7 @@ This project is not affiliated with Anthropic, OpenAI, Google or any other model
 <table>
 <tr>
 <td width="50%"><img src="web/whatsnew/2.7.0-plot.webp" alt="剧本模式"><br><b>剧本</b>：写好大纲，或者让向导写。走到哪一幕、错过哪条支线，路线图上都看得到。</td>
-<td width="50%"><img src="web/whatsnew/2.9.0-novel.webp" alt="读小说"><br><b>读小说</b>：导入一本小说，按章节放成视觉小说，人物和场景边读边画。</td>
+<td width="50%"><img src="web/whatsnew/2.9.0-novel.webp" alt="读小说"><br><b>读小说</b>：导入一本小说，按章节放成视觉小说，人物和场景边读边画；也能不开视觉小说，一屏一章地读。</td>
 </tr>
 <tr>
 <td><img src="web/whatsnew/2.9.0-group.webp" alt="群聊"><br><b>群聊</b>：几个角色坐一桌，各说各的，还会发表情包。</td>
@@ -277,7 +277,7 @@ This project is not affiliated with Anthropic, OpenAI, Google or any other model
 
 ### 创意工坊
 
-角色卡、预设、文风、世界书、正则集、插件和 mod，在应用里一键安装，有新版就更新，不合适能退回去。浏览和安装不用登录。自己做的直接发上去，发作品升创作者等级、拿徽章。
+角色卡、预设、文风、世界书、正则集、插件、mod 和扩展，在应用里一键安装，有新版就更新，不合适能退回去。浏览和安装不用登录。自己做的直接发上去，发作品升创作者等级、拿徽章。
 
 <p align="center"><img src="docs/screenshots/workshop.webp" alt="创意工坊的浏览页（作者和数字是演示数据）" width="880"></p>
 
@@ -285,7 +285,7 @@ This project is not affiliated with Anthropic, OpenAI, Google or any other model
 
 <img src="docs/screenshots/phones.webp" alt="手机上的文字模式和视觉小说" width="380" align="right">
 
-- **多端同步**：同一个局域网里的电脑、Mac、安卓手机、iPhone 和 iPad 配对一次，角色卡、对话和设置自动保持一致。两边都改过的会问你，能撤销、能找回。内容加密，不经过任何服务器。
+- **多端同步**：同一个局域网里的电脑、Mac、安卓手机、iPhone 和 iPad 配对一次，角色卡、对话和设置自动保持一致；手机、平板之间也能直接同步，不用电脑。两边都改过的会问你，能撤销、能找回。内容加密，不经过任何服务器。
 - **手机独立玩**：装安卓版，或者用 iPhone、iPad 的[测试版](https://testflight.apple.com/join/wsT7kT4b)，不用开电脑。
 - **手机当屏幕**：电脑开着时，手机浏览器扫码打开就能玩。
 - 界面专门适配了手机屏幕，有简体中文、繁体中文和英文。
@@ -297,7 +297,7 @@ This project is not affiliated with Anthropic, OpenAI, Google or any other model
 
 - **发图片**：把照片、截图发给角色看，一条消息最多 4 张（要用能看图的模型）
 - **插件**：加按钮、面板、整页和悬浮窗，还能换掉经营的盘面；能做什么装之前就列出来，要紧的事先问你
-- **扩展**：直接在应用页面里运行，能换整个界面；它能读你的聊天和密钥，只装信得过的人写的（iPhone 和 iPad 上没有）
+- **扩展**：直接在应用页面里运行，能换整个界面；它能读你的聊天和密钥，工坊里的每一版都有人读过代码，别处来的只装信得过的人写的（iPhone 和 iPad 上没有）
 - **换装间**：给角色换衣服，先看再穿；衣服、表情和动作都能自己加
 - **回收站和撤销**：删掉的角色卡、预设、世界书、人设和文风留 30 天；插件和脚本对卡、预设、世界书和人设的改动，也能撤回
 - **写作**：行动选项、分支和重写、剧情向导、多种文风、去人机感、屏蔽词、快捷回复、隐藏楼层

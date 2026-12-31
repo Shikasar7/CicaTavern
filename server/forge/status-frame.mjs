@@ -1,3 +1,4 @@
+// @ts-check
 // The SillyTavern copy of a bar that wears 定制外观. A look's rules are written for the bar this app draws
 // (web/status.js: its elements, class names and data marks), so the copy cannot be the small renderer the plain
 // bars get (status.mjs BAR_SCRIPT): the page's own drawing code goes into the frame as it is, with the styles

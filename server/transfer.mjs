@@ -1,3 +1,4 @@
+// @ts-check
 // Moving a whole chat — every turn, branch and picture — to another device.
 // A package is one file: a magic line, the header's byte length on its own line,
 // the header JSON, then the pictures back to back (header.media gives each one's
@@ -14,6 +15,10 @@ import { withoutOldImages } from './draw-history.mjs'
 import { isPacked } from './chat-form.mjs'
 import { chatPictureFiles } from './chat-pictures.mjs'
 
+/** @import { Chat, StoryNode } from '../types/chat.d.ts' */
+/** @import { Card } from '../types/card.d.ts' */
+/** @typedef {ReturnType<typeof import('./store.mjs').createStore>} Store */
+
 export const PACKAGE_MAGIC = 'AGENT-TAVERN-CHAT 1\n'
 export const PACKAGE_FORMAT = 'agent-tavern-chat'
 const FILE = /^[\w-]{1,64}\.(png|jpg|jpeg|webp)$/
@@ -22,9 +27,13 @@ const NODE_ID = /^[\w-]{1,64}$/
 /**
  * A package's nodes as a tree this app can walk, or null: each id its own key, the root without a parent,
  * every other parent there, and every node reaching the root (a loop kept the chat list from ever loading).
+ * @param {unknown} nodes
+ * @param {string} now - for a node that does not say when it was made.
+ * @returns {Record<string, StoryNode> | null}
  */
 function cleanTree(nodes, now) {
   if (!nodes || typeof nodes !== 'object' || Array.isArray(nodes)) return null
+  /** @type {Record<string, any>} */
   const tree = {}
   for (const [id, node] of Object.entries(nodes)) {
     if (!NODE_ID.test(id) || !node || typeof node !== 'object' || Array.isArray(node) || (node.id ?? id) !== id) return null
@@ -43,9 +52,9 @@ function cleanTree(nodes, now) {
   return tree
 }
 
-const mediaDir = (store, chatId) => path.join(store.dirs.root, 'media', chatId)
+const mediaDir = (/** @type {Store} */ store, /** @type {string} */ chatId) => path.join(store.dirs.root, 'media', chatId)
 
-/** The package for one chat, as a Buffer. Pictures missing on disk are left out. */
+/** The package for one chat, as a Buffer. Pictures missing on disk are left out. @param {Store} store @param {string} chatId @param {Chat} [snapshot] - the chat as the caller has it; absent: read here. */
 export async function chatPackage(store, chatId, snapshot) {
   const chat = snapshot ?? await store.getChat(chatId)
   const card = await store.getCard(chat.cardId).catch(() => null)
@@ -77,11 +86,19 @@ export async function chatPackage(store, chatId, snapshot) {
   return Buffer.concat([Buffer.from(`${PACKAGE_MAGIC}${header.length}\n`, 'utf8'), header, ...blobs])
 }
 
+/** chats.mjs loreStamp with its books by the ids `as` gives them. @param {Record<string, string>} stamp @param {(id: string) => string} as */
+const stampAs = (stamp, as) => Object.fromEntries(Object.entries(stamp).map(([key, hash]) => {
+  const at = key.lastIndexOf('/')
+  return [`${as(key.slice(0, at))}${key.slice(at)}`, hash]
+}))
+
 /**
  * Create the chat from a package header. The card is the one with the same
  * name, else `cardId`; the preset the same id or name, else none (reported);
  * the model is kept only when it names a provider this device has.
- * @returns { chat, card, missingPreset }
+ * @param {Store} store
+ * @param {{ header: any, cardId?: string }} given - header: as the file has it, unchecked.
+ * @returns {Promise<{ chat: Chat, card: Card, missingPreset: string | null }>}
  */
 export async function importChatPackage(store, { header, cardId = '' }) {
   const source = header?.chat
@@ -103,9 +120,13 @@ export async function importChatPackage(store, { header, cardId = '' }) {
   // Not the regex changes its card's script made in that chat: a package from someone else could rewrite the player's own
   // regex or take a workshop copy's mark off that way, and nobody expects regex in a chat package (第八次复核 V1). The
   // card's script makes them again as it runs here.
-  const { regexChanges: _dropped, ...rest } = structuredClone(source)
+  const { regexChanges: _dropped, bookIds, loreStamp, ...rest } = structuredClone(source)
+  // Which books its prefix was built of (chats.mjs loreBehind): only where they are the same ones, by their ids here.
+  const own = (/** @type {string} */ id) => (id === `card-${source.cardId}` ? `card-${card.id}` : id)
+  const known = Array.isArray(bookIds) && (await Promise.all(bookIds.map(id => String(id).startsWith('card-') || store.getBook(id).then(() => true, () => false)))).every(Boolean)
   const chat = {
     ...rest,
+    ...(known ? { bookIds: bookIds.map(own), ...(loreStamp ? { loreStamp: stampAs(loreStamp, own) } : {}) } : {}),
     nodes,
     id: newId(),
     cardId: card.id,
@@ -120,7 +141,7 @@ export async function importChatPackage(store, { header, cardId = '' }) {
   return { chat, card, missingPreset: !preset && source.presetName ? source.presetName : null }
 }
 
-/** One picture of an imported chat; only files its messages refer to are accepted. */
+/** One picture of an imported chat; only files its messages refer to are accepted. @param {Store} store @param {string} chatId @param {string} file @param {Buffer} buffer */
 export async function savePackagePicture(store, chatId, file, buffer) {
   if (!FILE.test(file)) throw httpError(400, msg`文件名不对`)
   const chat = await store.getChat(chatId)
@@ -134,6 +155,9 @@ export async function savePackagePicture(store, chatId, file, buffer) {
  * 接到另一张卡: a chat whose card was deleted goes on under `cardId` (the same card brought in again has an id of its
  * own). The chat stays as it is, its frozen prefix included; only one whose card is gone, so nothing moves a chat off a
  * card that still has it (a card whose file is damaged is still there). → { id, cardId, cardName }
+ * @param {Store} store
+ * @param {string} chatId
+ * @param {string} cardId
  */
 export async function reattachChat(store, chatId, cardId) {
   const chat = await store.getChat(chatId)
@@ -146,7 +170,9 @@ export async function reattachChat(store, chatId, cardId) {
   const card = await store.getCard(cardId)
   if (card.direct || card.id === DIRECT_CARD) throw httpError(400, msg`请选一张角色卡`)
   // The book its old card carried is this card's now: not told as one just mounted (chats.mjs mountChange).
-  if (Array.isArray(chat.bookIds)) chat.bookIds = chat.bookIds.map(id => (id === `card-${chat.cardId}` ? `card-${card.id}` : id))
+  const own = (/** @type {string} */ id) => (id === `card-${chat.cardId}` ? `card-${card.id}` : id)
+  if (Array.isArray(chat.bookIds)) chat.bookIds = chat.bookIds.map(own)
+  if (chat.loreStamp) chat.loreStamp = stampAs(chat.loreStamp, own)
   chat.cardId = card.id
   await store.saveChat(chat, { keepTime: true })
   return { id: chat.id, cardId: card.id, cardName: card.name }

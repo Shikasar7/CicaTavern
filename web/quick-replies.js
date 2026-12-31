@@ -1,3 +1,4 @@
+// @ts-check
 // 快捷回复 (设置 → 写作 → 快捷回复, the ⚙ at the end of the row over the input box): buttons the player makes, as
 // SillyTavern's Quick Reply. Each has a label and what it does: a line starting with a command (`/hide 1-20`) runs
 // as STscript in this chat, other words are sent as the player's message, or (`fill`) put in the input box to edit.

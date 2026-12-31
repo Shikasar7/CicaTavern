@@ -1,3 +1,4 @@
+// @ts-check
 // 店景 (the board as a picture of the venue): where each place's sign hangs on it, and which picture goes with the
 // season and the time of day. A card brings its own as 界面图 (shared/card-images.js): 店景·春夜, 店景·春, 店景·夜 or
 // just 店景 (an upright one for a phone with ·竖 after it: 店景·春夜·竖), people's faces as 头像·<名字>, goods by their own

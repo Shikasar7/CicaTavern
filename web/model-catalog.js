@@ -1,3 +1,4 @@
+// @ts-check
 // One snapshot for the chat and its stacked editors. An ordinary open can share a
 // pending read; after a write, a read started before it must never win the race.
 import { t } from '/i18n.js'
@@ -26,13 +27,14 @@ export function loadCatalog(api, fresh = false) {
   return request
 }
 
+/** @param {{ choices?: any[], defaultModel?: string, reasoning?: any }} data */
 function publish({ choices = [], defaultModel = '', reasoning }) {
   // A different ID can have the same label. Changes to search and reasoning
   // also affect the chat controls, even with exactly the same names.
   const key = JSON.stringify([defaultModel, choices, reasoning])
   if (fingerprint === key) return
   fingerprint = key
-  catalog = { choices, defaultModel, reasoning, revision: catalog.revision + 1, named: choices.filter(m => m.id.includes('/')) }
+  catalog = { choices, defaultModel, reasoning, revision: catalog.revision + 1, named: choices.filter(m => m.id.includes('/') && !m.storyOnly) }
   for (const node of document.querySelectorAll('[data-model-picker]')) {
     if (node.isConnected) node.dispatchEvent(new Event('catalogchange'))
   }

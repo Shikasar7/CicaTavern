@@ -1,3 +1,4 @@
+// @ts-check
 // 经营纪要 of a venue that makes by the batch and sells by the guest (web/shared/sim/yield.js, patrons.js, deeds.js): what the
 // model is told of such a day, and how such a house goes about its work. Facts the program has reckoned, in words; never
 // the guests one by one. server/sim.mjs puts them where they go.

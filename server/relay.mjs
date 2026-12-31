@@ -30,7 +30,8 @@ const MAX_REDIRECTS = 5
 const APP_PORTS = ['personal', 'release'].map(name => featuresOf(name).port)
 
 // This computer, the local network, and addresses no public API answers on (IPv4-mapped IPv6 included:
-// BlockList checks ::ffff:a.b.c.d against the IPv4 ranges). 198.18.0.0/15 is left out: proxies' fake-IP DNS uses it.
+// BlockList checks ::ffff:a.b.c.d against the IPv4 ranges; the IPv4 inside other kinds: `wrapped`).
+// 198.18.0.0/15 is left out: proxies' fake-IP DNS uses it.
 const LOCAL = new BlockList()
 for (const [net, prefix] of [['0.0.0.0', 8], ['10.0.0.0', 8], ['100.64.0.0', 10], ['127.0.0.0', 8], ['169.254.0.0', 16], ['172.16.0.0', 12], ['192.168.0.0', 16], ['224.0.0.0', 3]]) LOCAL.addSubnet(net, prefix, 'ipv4')
 for (const [net, prefix] of [['::', 96], ['fc00::', 7], ['fe80::', 10], ['fec0::', 10], ['ff00::', 8]]) LOCAL.addSubnet(net, prefix, 'ipv6')
@@ -40,9 +41,24 @@ const FAKE = new BlockList()
 FAKE.addSubnet('198.18.0.0', 15, 'ipv4')
 
 const family = ip => (isIP(ip) === 6 ? 'ipv6' : 'ipv4')
+
+/**
+ * The IPv4 address an IPv6 one leads to through a translator (NAT64 64:ff9b::/96, 6to4 2002::/16), or null: BlockList
+ * does not look inside those. On an IPv6-only network (an iPhone's) every public IPv4 host is a 64:ff9b:: one, so
+ * what is inside counts, not the range.
+ */
+function wrapped(ip) {
+  if (isIP(ip) !== 6) return null
+  const [head, tail] = new URL(`http://[${ip.split('%')[0]}]/`).hostname.slice(1, -1).split('::').map(side => side.split(':').filter(Boolean).map(part => parseInt(part, 16)))
+  const parts = tail ? [...head, ...Array(8 - head.length - tail.length).fill(0), ...tail] : head
+  const at = parts[0] === 0x2002 ? 1 : parts[0] === 0x64 && parts[1] === 0xff9b && !parts.slice(2, 6).some(Boolean) ? 6 : 0
+  return at ? [parts[at] >> 8, parts[at] & 255, parts[at + 1] >> 8, parts[at + 1] & 255].join('.') : null
+}
+
 const inList = (list, ip) => {
   try {
-    return list.check(ip, family(ip))
+    const inside = wrapped(ip)
+    return list.check(ip, family(ip)) || (inside !== null && list.check(inside, 'ipv4'))
   } catch {
     // Not an address BlockList reads (a scoped IPv6 one): kept to this computer's side.
     return true
@@ -141,7 +157,7 @@ export async function relayTarget(raw, { ownPort = 0, local = false, proxy = nul
       addresses = (await resolve(host)).map(entry => ({ address: String(entry.address).toLowerCase(), family: entry.family }))
       if (!addresses.length) throw new Error(`getaddrinfo ENOTFOUND ${host}`)
     } catch (error) {
-      if (!proxy) throw httpError(502, withCode(msg`替卡片界面连接 ${url.host} 没有连上：${error.message}`, error))
+      if (!proxy) throw Object.assign(httpError(502, withCode(msg`替卡片界面连接 ${url.host} 没有连上：${error.message}`, error)), { cause: error })
       if (!local) throw unchecked()
       return { url, addresses: null, local: false }
     }
@@ -156,6 +172,83 @@ export async function relayTarget(raw, { ownPort = 0, local = false, proxy = nul
   return { url, addresses, local: isLocal }
 }
 
+/** The method of a request to pass on, one of METHODS. */
+export function relayMethod(value) {
+  const method = String(value ?? 'GET').toUpperCase()
+  if (!METHODS.has(method)) throw httpError(400, msg`不支持的请求方法：${method}`)
+  return method
+}
+
+/**
+ * One request made for code of a card or a plugin, and the redirects after it, followed as a page's fetch follows
+ * them: for a frame (relayRequest) and for a background task (background-fetch.mjs). Nothing of this app's own is
+ * sent; `authorization` does not go on to another host.
+ * @param target - where it goes, checked: { url, addresses, local } (relayTarget).
+ * @param ask - { method, headers: [[name, value]], payload: Buffer or null }
+ * @param follows - whether a redirect to this URL is followed; one that is not comes back as it came.
+ * @param check - the URL of a redirect → its target, checked as the first was.
+ * @param failed - what to throw for a hop that did not answer: (error, its URL); an aborted one's name is AbortError.
+ * @param dial - the lookup a pinned connection uses (tests replace it).
+ * @returns { upstream: the answer, its body unread, headers: those to pass back, url: where it came from, redirected }
+ */
+export async function relaySend(target, ask, { proxy = null, signal, follows, check, failed, dial = pinnedLookup }) {
+  const headers = {}
+  for (const pair of Array.isArray(ask.headers) ? ask.headers : []) {
+    if (!Array.isArray(pair) || typeof pair[0] !== 'string' || DROPPED.test(pair[0].trim())) continue
+    headers[pair[0].trim().toLowerCase()] = String(pair[1] ?? '')
+  }
+  // Passed on as it comes: a compressed body would have to be undone twice.
+  headers['accept-encoding'] = 'identity'
+  let { payload } = ask
+  if (payload) headers['content-length'] = String(payload.length)
+
+  const send = (hop, verb) => {
+    // The checked addresses, connected to directly: always for this computer and the local network (a proxy
+    // cannot reach them), and without a proxy. Through a proxy, the proxy looks the name up itself (a censored
+    // name's local answer may be false), so a name that changes its answer between the two lookups is the proxy's.
+    const pinned = hop.addresses && (hop.local || !proxy) ? { agent: false, lookup: dial(hop.addresses) } : { agent: agentFor(hop.url, proxy) }
+    return new Promise((resolve, reject) => {
+      if (signal?.aborted) return reject(Object.assign(new Error('aborted'), { name: 'AbortError' }))
+      const lib = hop.url.protocol === 'https:' ? https : http
+      const req = lib.request(hop.url, { method: verb, headers, ...pinned, timeout: TIMEOUT_MS })
+      signal?.addEventListener('abort', () => req.destroy(Object.assign(new Error('aborted'), { name: 'AbortError' })), { once: true })
+      req.on('response', resolve)
+      req.on('timeout', () => req.destroy(new Error(msg`请求超时`)))
+      req.on('error', reject)
+      req.end(payload ?? undefined)
+    }).catch(error => { throw failed(error, hop.url) })
+  }
+
+  let hop = target
+  let verb = ask.method
+  let hops = 0
+  let upstream = await send(hop, verb)
+  for (; REDIRECTS.has(upstream.statusCode) && upstream.headers.location && hops < MAX_REDIRECTS; hops++) {
+    let next
+    try {
+      next = new URL(upstream.headers.location, hop.url)
+    } catch {
+      break
+    }
+    if (!/^https?:$/.test(next.protocol) || !follows(next)) break
+    upstream.resume()
+    if (upstream.statusCode === 303 ? verb !== 'HEAD' : upstream.statusCode <= 302 && verb === 'POST') {
+      verb = 'GET'
+      payload = null
+      for (const name of ['content-length', 'content-type']) delete headers[name]
+    }
+    if (next.hostname !== hop.url.hostname) delete headers.authorization
+    hop = await check(next)
+    upstream = await send(hop, verb)
+  }
+
+  const passed = []
+  for (let i = 0; i < upstream.rawHeaders.length; i += 2) {
+    if (!DROPPED_BACK.test(upstream.rawHeaders[i])) passed.push([upstream.rawHeaders[i].toLowerCase(), upstream.rawHeaders[i + 1]])
+  }
+  return { upstream, headers: passed, url: hop.url, redirected: hops > 0 }
+}
+
 /**
  * Makes one request for a card frame and answers with what came back. Nothing of the
  * API's acts on this app's own answer: its status (x-relay-status, x-relay-status-text
@@ -168,74 +261,25 @@ export async function relayTarget(raw, { ownPort = 0, local = false, proxy = nul
  * @param resolve - the name lookup (tests replace it).
  */
 export async function relayRequest(input, res, { proxy = null, ownPort = 0, signal, resolve } = {}) {
-  const target = await relayTarget(input?.url, { ownPort, local: input?.local === true, proxy, ...(resolve ? { resolve } : {}) })
-  const { url } = target
-  const method = String(input?.method ?? 'GET').toUpperCase()
-  if (!METHODS.has(method)) throw httpError(400, msg`不支持的请求方法：${method}`)
-  const headers = {}
-  for (const pair of Array.isArray(input?.headers) ? input.headers : []) {
-    if (!Array.isArray(pair) || typeof pair[0] !== 'string' || DROPPED.test(pair[0].trim())) continue
-    headers[pair[0].trim().toLowerCase()] = String(pair[1] ?? '')
-  }
-  // Passed on as it comes: a compressed body would have to be undone twice.
-  headers['accept-encoding'] = 'identity'
-  let payload = typeof input?.body === 'string' && input.body ? Buffer.from(input.body, 'base64') : null
+  const check = url => relayTarget(url, { ownPort, local: input?.local === true, proxy, ...(resolve ? { resolve } : {}) })
+  const target = await check(input?.url)
+  const method = relayMethod(input?.method)
+  const payload = typeof input?.body === 'string' && input.body ? Buffer.from(input.body, 'base64') : null
   if (payload && payload.length > BODY_MAX) throw httpError(413, msg`要转发的内容太大`)
-  if (payload) headers['content-length'] = String(payload.length)
-
-  const send = (hop, verb) => {
-    // The checked addresses, connected to directly: always for this computer and the local network (a proxy
-    // cannot reach them), and without a proxy. Through a proxy, the proxy looks the name up itself (a censored
-    // name's local answer may be false), so a name that changes its answer between the two lookups is the proxy's.
-    const pinned = hop.addresses && (hop.local || !proxy) ? { agent: false, lookup: pinnedLookup(hop.addresses) } : { agent: agentFor(hop.url, proxy) }
-    return new Promise((resolve, reject) => {
-      if (signal?.aborted) return reject(Object.assign(new Error('aborted'), { name: 'AbortError' }))
-      const lib = hop.url.protocol === 'https:' ? https : http
-      const req = lib.request(hop.url, { method: verb, headers, ...pinned, timeout: TIMEOUT_MS })
-      signal?.addEventListener('abort', () => req.destroy(Object.assign(new Error('aborted'), { name: 'AbortError' })), { once: true })
-      req.on('response', resolve)
-      req.on('timeout', () => req.destroy(new Error(msg`请求超时`)))
-      req.on('error', reject)
-      req.end(payload ?? undefined)
-    }).catch(error => {
-      if (error.name === 'AbortError') throw httpError(499, msg`已取消`)
-      throw httpError(502, withCode(msg`替卡片界面连接 ${hop.url.host} 没有连上：${error.message}`, error))
-    })
-  }
-
-  // Redirects followed as a page's fetch follows them, within the host the player allowed (http to https, another
-  // port), each hop checked and pinned as the first; one to another host goes back to the card as it came.
-  let hop = target
-  let verb = method
-  let upstream = await send(hop, verb)
-  for (let hops = 0; REDIRECTS.has(upstream.statusCode) && upstream.headers.location && hops < MAX_REDIRECTS; hops++) {
-    let next
-    try {
-      next = new URL(upstream.headers.location, hop.url)
-    } catch {
-      break
-    }
-    if (next.hostname !== url.hostname || !/^https?:$/.test(next.protocol)) break
-    upstream.resume()
-    if (upstream.statusCode === 303 ? verb !== 'HEAD' : upstream.statusCode <= 302 && verb === 'POST') {
-      verb = 'GET'
-      payload = null
-      for (const name of ['content-length', 'content-type']) delete headers[name]
-    }
-    hop = await relayTarget(next.href, { ownPort, local: input?.local === true, proxy, ...(resolve ? { resolve } : {}) })
-    upstream = await send(hop, verb)
-  }
-
-  const passed = []
-  for (let i = 0; i < upstream.rawHeaders.length; i += 2) {
-    if (!DROPPED_BACK.test(upstream.rawHeaders[i])) passed.push([upstream.rawHeaders[i].toLowerCase(), upstream.rawHeaders[i + 1]])
-  }
+  const { upstream, headers } = await relaySend(target, { method, headers: input?.headers, payload }, {
+    proxy,
+    signal,
+    // Within the host the player allowed (http to https, another port); one to another host goes back to the card as it came.
+    follows: next => next.hostname === target.url.hostname,
+    check,
+    failed: (error, url) => error.name === 'AbortError' ? httpError(499, msg`已取消`) : httpError(502, withCode(msg`替卡片界面连接 ${url.host} 没有连上：${error.message}`, error)),
+  })
   const encoding = upstream.headers['content-encoding']
   res.writeHead(200, {
     'x-relay': '1',
     'x-relay-status': String(upstream.statusCode ?? 502),
     'x-relay-status-text': encodeURIComponent(upstream.statusMessage ?? ''),
-    'x-relay-headers': encodeURIComponent(JSON.stringify(passed)),
+    'x-relay-headers': encodeURIComponent(JSON.stringify(headers)),
     'cache-control': 'no-store',
     // A body compressed although identity was asked for: the browser undoes it.
     ...(encoding ? { 'content-encoding': encoding } : {}),

@@ -10,9 +10,10 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { frameShim } from '../web/compat.js'
+import { frame } from './frame-vm.mjs'
 import { thEntry, withChatChanges, writeChatBook } from '../server/frames.mjs'
 import { normalizeBook } from '../server/worldbook.mjs'
-import { MISSING, NEW_IN_4, STANDS_FOR, TH_FUNCTIONS, missingCalls, olderLorebooks } from '../web/shared/th-api.js'
+import { MISSING, NEW_IN_4, NEW_IN_401, STANDS_FOR, TH_FUNCTIONS, missingCalls, olderLorebooks } from '../web/shared/th-api.js'
 
 const ALL = Object.values(TH_FUNCTIONS).flat()
 // A stub that says the function is not here (compat.js `unsupported`, card-scripts.mjs `refuse`).
@@ -65,6 +66,7 @@ test('a card frame lacks just what th-api says it lacks', () => {
   assert.deepEqual(lacking, [...MISSING.page])
   // What the kit marks 「4.0.0 起」 is there.
   for (const where of ['page', 'server']) assert.deepEqual(NEW_IN_4[where].filter(name => MISSING[where].includes(name) || !Object.values(TH_FUNCTIONS).flat().includes(name)), [], where)
+  for (const where of ['page', 'server']) assert.deepEqual(NEW_IN_401[where].filter(name => MISSING[where].includes(name) || !Object.values(TH_FUNCTIONS).flat().includes(name)), [], where)
 })
 
 test("a script's frame: its own variables as shipped, the chat's preset, SillyTavern's popup", async () => {
@@ -126,7 +128,7 @@ test("a card's opening in a script's frame: its variables saved first, its messa
     await createChatMessages([{ role: 'user', message: '开局资料' }])
   })()`, context)
   assert.deepEqual(posted.filter(m => m.agentTavernCall).map(m => m.op), ['state', 'input'], 'the state saved before the message goes')
-  assert.deepEqual(JSON.parse(JSON.stringify(posted.find(m => m.op === 'input').args)), { text: '开局资料' })
+  assert.deepEqual(JSON.parse(JSON.stringify(posted.find(m => m.op === 'input').args)), { text: '开局资料', at: 'turn' })
   assert.equal(read('getLastMessageId()'), 1)
   assert.deepEqual(read('getChatMessages(1).map(m => [m.role, m.message])'), [['user', '开局资料']])
   assert.equal(read("getVariables({ type: 'message', message_id: 1 }).stat_data.开局"), '已确认', 'the floor before\'s variables, its own write included')
@@ -141,10 +143,12 @@ test("a card's opening in a script's frame: its variables saved first, its messa
   tell({ agentTavernChat: { lastId: 1, messages: [{ message_id: 1, name: '你', role: 'user', message: '开局资料', state: { 开局: '已确认' } }], latest: { 开局: '已确认' } } })
   assert.deepEqual(read('[getLastMessageId(), getChatMessages(1)[0].message]'), [1, '开局资料'])
 
-  // Another text in the input box: a message waiting there is no longer the next floor.
+  // Another text a card put in the input box: the message waits all the same. The player's own: theirs goes instead.
   await vm.runInContext("createChatMessages([{ role: 'user', message: '第二句' }])", context)
   assert.equal(read('getLastMessageId()'), 2)
-  tell({ agentTavernInput: '玩家自己改了' })
+  tell({ agentTavernInput: '卡放进来的' })
+  assert.equal(read('getLastMessageId()'), 2)
+  tell({ agentTavernInput: '玩家自己改了', agentTavernUnsaid: true })
   assert.equal(read('getLastMessageId()'), 1)
 
   // navigator.locks, refused in such a frame, works within it.
@@ -255,6 +259,27 @@ test('the versions stood in for are one, on the page and on the server', async (
   assert.deepEqual([context.getTavernVersion(), context.getTavernHelperVersion(), context.getFrontendVersion()], [STANDS_FOR.tavern, STANDS_FOR.helper, STANDS_FOR.helper])
   const server = await readFile(new URL('../server/card-scripts.mjs', import.meta.url), 'utf8')
   assert.ok(server.includes(`g.getTavernHelperVersion = () => '${STANDS_FOR.helper}'`) && server.includes(`g.getTavernVersion = () => '${STANDS_FOR.tavern}'`))
+})
+
+test('SillyTavern.chat: an unplayed opening has the card\'s others as its swipes; put on another and saved, it is switched to', async () => {
+  const run = message => {
+    const tag = frameShim({ names: { user: '你', char: 'x' }, frame: 'f3', vars: { latest: {} }, viewport: { height: 800, width: 1200 }, events: {}, messageId: 0, lastId: 0, openings: 3, openingTexts: ['甲', '乙', '丙'],
+      messages: [{ message_id: 0, name: 'x', role: 'assistant', message }] })
+    const context = frameWindow()
+    const asked = []
+    context.parent = { postMessage: data => { if (data.op === 'opening' || data.op === 'editMessage') asked.push([data.op, data.args]) } }
+    vm.runInContext(tag.replace(/^<script>/, '').replace(/<\\?\/script>$/, ''), context, { timeout: 5000 })
+    return { chat: context.SillyTavern.chat, save: context.SillyTavern.saveChat, asked }
+  }
+  const { chat, save, asked } = run('甲（换过名字）')
+  assert.deepEqual([chat[0].swipe_id, [...chat[0].swipes]], [0, ['甲（换过名字）', '乙', '丙']])
+  save()
+  assert.equal(asked.length, 0, 'nothing changed, nothing asked')
+  Object.assign(chat[0], { swipe_id: 2, mes: chat[0].swipes[2] })
+  save()
+  await new Promise(resolve => setTimeout(resolve, 20))
+  assert.deepEqual(JSON.parse(JSON.stringify(asked)), [['opening', { index: 2 }]])
+  assert.deepEqual([run('丙').chat[0].swipe_id, [...run('丙').chat[0].swipes]], [2, ['甲', '乙', '丙']])
 })
 
 test('a script\'s calls the stand-in lacks, by where it runs', () => {
@@ -469,5 +494,80 @@ test('推理格式: SillyTavern’s reasoning settings say what the app does (<t
   await assert.rejects(run("await SillyTavern.getPresetManager('reasoning').savePreset('d', { prefix: '<梦>', suffix: '</梦>' })"), /不支持这种推理格式 <梦>…<\/梦>/)
   await assert.rejects(run("await SillyTavern.getPresetManager('reasoning').savePreset('m', { prefix: '<think>', suffix: '</thinking>' })"), /不支持/)
   assert.equal(read('SillyTavern.powerUserSettings.reasoning.prefix'), '<thinking>')
-  assert.equal(read("SillyTavern.getPresetManager('openai')"), null, 'the other managers: not here')
+  for (const api of ['kobold', 'textgenerationwebui', 'instruct', 'context', '没有的']) assert.equal(read(`SillyTavern.getPresetManager('${api}')`), null, api)
+})
+
+/** What a frame asked of the library, as plain values: [the method, ...its arguments]. */
+const calls = asked => JSON.parse(JSON.stringify(asked.filter(({ op }) => op === 'appApi').map(({ args }) => [args.method, ...args.args])))
+
+test('SillyTavern\'s preset manager: the preset in use at once in a script\'s window, another awaited; what is not done says so', async () => {
+  // As server/http.mjs thPresetInfo hands it over: the texts and the scripts once, in `inUse`.
+  const st = {
+    temperature: 0.8, prompts: [{ identifier: 'main', name: '主提示', role: 'system', marker: false }, { identifier: 'chatHistory', name: 'Chat History', marker: true }],
+    prompt_order: [{ character_id: 100001, order: [{ identifier: 'main', enabled: true }, { identifier: 'chatHistory', enabled: true }] }], extensions: { mine: { a: 1 }, regex_scripts: [], tavern_helper: null },
+  }
+  const presets = {
+    names: ['细写', '另一份'], loaded: '细写', editable: true, st,
+    inUse: { settings: {}, prompts: [{ id: 'main', content: '你是叙述者。' }, { id: 'chat_history' }], extensions: { regex_scripts: [], tavern_helper: { scripts: [], variables: { 数: 1 } } } },
+  }
+  const other = { ...st, prompts: [{ identifier: 'main', content: '别的' }], extensions: { mine: { b: 2 } } }
+  const f = frame({ presets, cardId: 'c1' }, { answer: (op, { method, args: [name] = [] }) => (method === 'getCompletionPresetByName' ? (name === 'in_use' ? { ...st, prompts: [{ identifier: 'main', content: '你是叙述者。' }] } : other) : method === 'renamePreset' ? false : true) })
+  const read = code => JSON.parse(f.eval(`JSON.stringify(${code})`))
+  f.eval('var pm = SillyTavern.getContext().getPresetManager(); var said = code => { try { return code() } catch (error) { return error.message } }')
+  assert.equal(f.eval("SillyTavern.getPresetManager('openai') === pm && SillyTavern.getPresetManager('') === pm"), true)
+  assert.deepEqual(read('[pm.getAllPresets(), pm.getSelectedPresetName(), pm.findPreset("另一份"), pm.findPreset("没有"), pm.getPresetList().preset_names]'), [['细写', '另一份'], '细写', '另一份', null, { 细写: 0, 另一份: 1 }])
+  const now = { ...st, prompts: [{ ...st.prompts[0], content: '你是叙述者。' }, st.prompts[1]], extensions: { ...st.extensions, tavern_helper: presets.inUse.extensions.tavern_helper } }
+  assert.deepEqual(read('[pm.getCompletionPresetByName("细写"), pm.getPresetList().presets[0], pm.getPresetList().settings, pm.getPresetSettings("x")]'), [now, now, now, now])
+  assert.deepEqual(read('[pm.readPresetExtensionField({ path: "mine.a" }), pm.readPresetExtensionField({ path: "没有" }), pm.getCompletionPresetByName("没有") ?? "undefined"]'), [1, null, 'undefined'])
+  // The live settings of SillyTavern are not here: a change to them is not let through as if it were kept.
+  assert.match(f.eval("said(() => { 'use strict'; pm.getPresetList().settings.prompts[0].content = 'x' })"), /read only/)
+  // Another preset: awaited it is read; taken for the preset itself, it says what to do.
+  assert.deepEqual(JSON.parse(await f.eval('(async () => JSON.stringify([await pm.getCompletionPresetByName("另一份"), await pm.readPresetExtensionField({ name: "另一份", path: "mine.b" }), (await pm.getPresetList().presets[1]).prompts.length]))()')), [other, 2, 1])
+  for (const code of ['pm.getCompletionPresetByName("另一份").prompts', '({ ...pm.getCompletionPresetByName("另一份") })', 'JSON.stringify(pm.getCompletionPresetByName("另一份"))', '"prompts" in pm.getPresetList().presets[1]', 'pm.getCompletionPresetByName("另一份").prompts = []']) assert.match(f.eval(`said(() => ${code})`), /「另一份」.*await/, code)
+
+  const asked = async code => calls(await f.run(code))
+  assert.deepEqual(await asked('pm.savePreset("细写", { prompts: [] })'), [['savePreset', '细写', { prompts: [] }, { select: true }]])
+  assert.deepEqual(await asked('pm.savePreset("副本", undefined, { skipUpdate: true })'), [['savePreset', '副本', now, { select: false }]], 'without settings: what is set now')
+  assert.deepEqual(await asked('pm.savePreset("副本", pm.getCompletionPresetByName("另一份"))'), [['getCompletionPresetByName', '另一份'], ['savePreset', '副本', other, { select: true }]])
+  const [, [, name, written]] = await asked('pm.writePresetExtensionField({ path: "mine.c.d", value: 5 })')
+  assert.deepEqual([name, written.extensions.mine], ['细写', { a: 1, c: { d: 5 } }])
+  assert.deepEqual(await asked('pm.deletePreset()'), [['deletePreset', '细写']])
+  assert.match(await f.eval('pm.renamePreset("另一份").catch(error => error.message)'), /没有改名/)
+  for (const value of ["'另一份'", '1', "'1'"]) {
+    const g = frame({ presets, cardId: 'c1' })
+    assert.deepEqual(calls(await g.run(`SillyTavern.getPresetManager().selectPreset(${value})`)), [['loadPreset', '另一份']], value)
+  }
+  assert.match(f.eval('said(() => pm.selectPreset("没有"))'), /没有叫「没有」的预设/)
+
+  // Every function of SillyTavern's is there (preset-manager.js, 1.18); one not done throws, in words.
+  for (const own of ['getAllPresets', 'findPreset', 'getSelectedPreset', 'getSelectedPresetName', 'selectPreset', 'updatePreset', 'savePresetAs', 'savePreset', 'renamePreset', 'getPresetList', 'isKeyedApi', 'isAdvancedFormatting', 'updateList', 'getPresetSettings', 'getCompletionPresetByName', 'deletePreset', 'getDefaultPreset', 'readPresetExtensionField', 'writePresetExtensionField']) assert.equal(f.eval(`typeof pm.${own}`), 'function', own)
+  for (const code of ['pm.updatePreset()', 'pm.savePresetAs()', 'pm.getDefaultPreset("x")', 'pm.updateList("x", {})', 'pm.select', 'SillyTavern.createCharacterData', 'SillyTavern.powerUserSettings.personas = {}']) assert.match(f.eval(`said(() => ${code})`), /^CicaTavern 没有 /, code)
+  assert.equal(f.eval('Object.keys({ ...SillyTavern }).length > 20 && SillyTavern.powerUserSettings.personas === undefined'), true, 'looking through it all still works')
+})
+
+test('SillyTavern\'s preset manager in a frame with no presets of its own: every read is awaited', async () => {
+  const f = frame({ cardId: 'c1', presetNames: { names: ['细写'], loaded: '基础预设' } }, { answer: () => ({ prompts: [], extensions: {} }) })
+  f.eval('var pm = SillyTavern.getPresetManager()')
+  assert.deepEqual(JSON.parse(f.eval('JSON.stringify([pm.getAllPresets(), pm.getSelectedPresetName()])')), [['细写', '基础预设'], '基础预设'])
+  // Taken out with the names, as scripts do: only the one read needs the wait.
+  assert.equal(f.eval('var { presets, preset_names, settings } = pm.getPresetList(); preset_names["细写"]'), 0)
+  assert.deepEqual(calls(await f.run('settings.then(() => pm.getCompletionPresetByName("细写"))')).map(([, ...args]) => args), [['细写']])
+})
+
+test('SillyTavern\'s lorebook files and a card\'s extension fields', async () => {
+  const f = frame({ cardId: 'c1', cardData: { extensions: { had: 1 } }, books: { own: '卡书', library: ['江湖', '卡书'] } }, { answer: (op, { method, args: [name] = [] }) => (method === 'loadWorldInfo' && name === '江湖' ? { name, entries: { 0: { uid: 0, content: '灯' } } } : null) })
+  f.eval('var st = SillyTavern.getContext()')
+  assert.deepEqual(JSON.parse(f.eval('JSON.stringify(st.getWorldInfoNames())')), ['卡书', '江湖'])
+  const told = async code => JSON.parse(await f.eval(`(async () => JSON.stringify((await ${code}) ?? 'undefined'))()`))
+  assert.deepEqual([await told('st.loadWorldInfo("江湖")'), await told('st.loadWorldInfo("没有的")'), await told('st.loadWorldInfo("")')], [{ name: '江湖', entries: { 0: { uid: 0, content: '灯' } } }, { entries: {} }, 'undefined'])
+  assert.deepEqual(calls(await f.run('st.saveWorldInfo("江湖", { entries: {} }, true)')), [['saveWorldInfo', '江湖', { entries: {} }]])
+  assert.deepEqual([await f.run('st.saveWorldInfo("江湖")'), await f.run('st.saveWorldInfo("", {})'), await told('st.updateWorldInfoList()'), f.eval('st.reloadWorldInfoEditor("江湖")')], [[], [], 'undefined', undefined])
+
+  assert.deepEqual(calls(await f.run('st.writeExtensionField(st.characterId, "tool", { 开: true })')), [['writeExtensionField', 'current', 'tool', { 开: true }, false]])
+  assert.deepEqual(JSON.parse(f.eval('JSON.stringify([st.characters[st.characterId].data.extensions, st.characters[0].data.extensions, getCharData().data.extensions])')), Array(3).fill({ had: 1, tool: { 开: true } }), 'read back at once')
+  assert.deepEqual(calls(await f.run('st.writeExtensionField(0, "had", st.constants.unset)')).map(([, ...args]) => args), [['current', 'had', null, true]])
+  assert.equal(f.eval('"had" in st.characters[0].data.extensions'), false)
+  assert.deepEqual(calls(await f.run('st.writeExtensionField("c2", "x", 1)')).map(([, ...args]) => args), [['c2', 'x', 1, false]])
+  assert.match(await f.eval('st.writeExtensionField(undefined, "x", 1).catch(error => error.message)'), /哪张卡/)
+  assert.match(await f.eval('st.writeExtensionFieldBulk([], "x", 1).catch(error => error.message)'), /^CicaTavern 没有 writeExtensionFieldBulk/)
 })

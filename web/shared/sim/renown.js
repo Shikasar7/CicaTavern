@@ -1,3 +1,4 @@
+// @ts-check
 // 招牌菜和店的品级 (docs/2026-12-15_模拟经营重设计 第 19.5、19.7 节). A thing made often enough is made well and sells
 // dearer, and one of them may hang as the house's own; and the house as a whole climbs five steps, each with what it
 // asks and what it gives: the rules' own, or a card's (`grades` written with `asks` and `gives`: the chapters of its game).

@@ -1,4 +1,6 @@
 # Manual check of the selected ref. No tag, release writes, signing or upload.
+# Run it in the public repository: a private one's runners have 2 cores and 8 GB (measured 2026-12-25; a public one's 4
+# and 16), where a browser test of 5 seconds takes 90 and some cannot pass at all.
 name: Windows preflight
 on: workflow_dispatch
 
@@ -7,9 +9,14 @@ permissions:
 
 jobs:
   test:
+    name: test ${{ matrix.part }}/6
     runs-on: windows-latest
     # A hung browser test or install fails the run instead of holding a runner for six hours.
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4, 5, 6]
     steps:
       - uses: actions/checkout@v7
         with:
@@ -21,4 +28,13 @@ jobs:
         shell: bash
         run: |
           npm ci
-          node test/windows-ci.mjs
+          node test/windows-ci.mjs --part ${{ matrix.part }}/6 --times "times-${{ matrix.part }}.json"
+      - name: Keep how long each file took
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: times-${{ matrix.part }}
+          path: times-*.json
+          if-no-files-found: ignore
+          retention-days: 14
+          overwrite: true

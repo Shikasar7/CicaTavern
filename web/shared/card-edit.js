@@ -1,3 +1,4 @@
+// @ts-check
 // 修改角色卡: the fields of an imported card the page edits, shared by the
 // server (which applies an edit to the stored card, server/http.mjs, and the
 // assistant's proposals, server/forge/edit.mjs) and the page (web/card-edit.js,

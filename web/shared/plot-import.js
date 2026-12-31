@@ -1,11 +1,16 @@
+// @ts-check
 // 导入 Twine / Ink 的结构 (plans/22 十三·2): a story written in Twine (Twee 3, or the HTML Twine 2 publishes) or Ink
 // taken as a plot: each passage or knot a scene, its links the ways on, one with none an ending. Only the shape and the
 // words: no code of theirs is run. Shared by the page (剧本 → 导入…) and the tests. No \p{} here (old WebViews).
 import { cleanPlot, MAX_EXITS, MAX_SCENES, MAX_VOLUMES } from './plot.js'
 
+/** @import { Plot } from '../../types/plot.d.ts' */
+/** @typedef {{ to: string, label: string }} Link */
+/** `text`: as its tool writes it, markup and all. @typedef {{ name: string, text: string, links: Link[] }} Passage */
+
 const WHAT = 400
 
-/** Story text as plain words: markup, code and macros out, spaces folded. */
+/** Story text as plain words: markup, code and macros out, spaces folded. @param {string} text */
 function plainOf(text) {
   return String(text ?? '')
     .replace(/<<[\s\S]*?>>/g, ' ') // SugarCube / Harlowe-ish macros
@@ -19,24 +24,29 @@ function plainOf(text) {
     .trim()
 }
 
-const clip = (text, max) => (text.length > max ? `${text.slice(0, max - 1)}…` : text)
+const clip = (/** @type {string} */ text, /** @type {number} */ max) => (text.length > max ? `${text.slice(0, max - 1)}…` : text)
 
 /**
  * A plot from passages: [{ name, text, links: [{ to, label }] }], the first (or `start`) where it begins. Passages
  * the start never reaches are left out; the rest cut to the plot's limits.
+ * @param {Passage[]} passages
+ * @param {{ name?: string, start?: string }} [options]
+ * @returns {Plot | null}
  */
 export function plotFromPassages(passages, { name = '', start = '' } = {}) {
+  /** @type {Map<string, Passage>} */
   const byName = new Map()
   for (const passage of passages) if (passage.name && !byName.has(passage.name)) byName.set(passage.name, passage)
   const first = byName.has(start) ? start : passages[0]?.name
   if (!first) return null
   // From the start, in the order the links are written: what can be reached, as much as a plot holds. Past one
   // volume's worth it is cut into volumes in that order (卷: MAX_SCENES each).
+  /** @type {Passage[]} */
   const order = []
   const seen = new Set([first])
   const queue = [first]
   while (queue.length && order.length < MAX_SCENES * MAX_VOLUMES) {
-    const passage = byName.get(queue.shift())
+    const passage = /** @type {Passage} */ (byName.get(/** @type {string} */ (queue.shift())))
     order.push(passage)
     for (const link of passage.links) {
       if (byName.has(link.to) && !seen.has(link.to)) {
@@ -45,9 +55,10 @@ export function plotFromPassages(passages, { name = '', start = '' } = {}) {
       }
     }
   }
-  const ids = new Map(order.map((passage, index) => [passage.name, `s${index + 1}`]))
+  const ids = new Map(order.map((passage, index) => /** @type {const} */ ([passage.name, `s${index + 1}`])))
   const volumes = order.length > MAX_SCENES ? Array.from({ length: Math.ceil(order.length / MAX_SCENES) }, (_, index) => ({ id: `v${index + 1}`, name: `第 ${index + 1} 卷`, summary: '' })) : [] // i18n-ignore: the volume's name, as the model reads it
   const scenes = order.map((passage, index) => {
+    /** @type {Link[]} */
     const links = []
     for (const link of passage.links) if (ids.has(link.to) && !links.some(item => item.to === link.to)) links.push(link)
     const exits = links.slice(0, MAX_EXITS).map(link => ({ to: ids.get(link.to), when: link.label && link.label !== link.to ? clip(link.label, 120) : '', hint: link.label && link.label !== link.to ? clip(link.label, 40) : '' }))
@@ -64,8 +75,9 @@ export function plotFromPassages(passages, { name = '', start = '' } = {}) {
   return cleanPlot({ name: clip(String(name || order[0].name), 40), scenes, start: 's1', source: 'imported', ...(volumes.length ? { volumes } : {}) })
 }
 
-/** [[文字->目标]], [[目标<-文字]], [[文字|目标]], [[目标]] in a Twine passage. */
+/** [[文字->目标]], [[目标<-文字]], [[文字|目标]], [[目标]] in a Twine passage. @param {string} text */
 function twineLinks(text) {
+  /** @type {Link[]} */
   const links = []
   for (const match of String(text).matchAll(/\[\[([\s\S]*?)\]\]/g)) {
     const inner = match[1].replace(/\]\[.*$/, '').trim()
@@ -82,9 +94,10 @@ function twineLinks(text) {
 
 const SPECIAL = new Set(['StoryTitle', 'StoryData', 'StoryInit', 'StoryCaption', 'StoryMenu', 'StoryBanner', 'StoryAuthor', 'StorySubtitle', 'PassageReady', 'PassageDone', 'PassageHeader', 'PassageFooter'])
 
-/** Twee 3: `:: Name [tags] {metadata}` then the passage. */
+/** Twee 3: `:: Name [tags] {metadata}` then the passage. @param {string} text */
 export function fromTwee(text) {
   const source = String(text ?? '').replace(/\r\n?/g, '\n')
+  /** @type {Passage[]} */
   const passages = []
   let title = ''
   let start = ''
@@ -107,13 +120,14 @@ export function fromTwee(text) {
   return passages.length ? plotFromPassages(passages, { name: title, start }) : null
 }
 
-const unescape = text => String(text).replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#0?39;/g, "'").replace(/&amp;/g, '&')
+const unescape = (/** @type {string} */ text) => String(text).replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#0?39;/g, "'").replace(/&amp;/g, '&')
 
-/** The HTML Twine 2 publishes (or its archive): <tw-storydata startnode> and its <tw-passagedata>. */
+/** The HTML Twine 2 publishes (or its archive): <tw-storydata startnode> and its <tw-passagedata>. @param {string} text */
 export function fromTwineHtml(text) {
   const source = String(text ?? '')
   const story = source.match(/<tw-storydata\b([^>]*)>/i)?.[1] ?? ''
-  const attr = (attrs, key) => unescape(attrs.match(new RegExp(`\\b${key}="([^"]*)"`, 'i'))?.[1] ?? '')
+  const attr = (/** @type {string} */ attrs, /** @type {string} */ key) => unescape(attrs.match(new RegExp(`\\b${key}="([^"]*)"`, 'i'))?.[1] ?? '')
+  /** @type {Passage[]} */
   const passages = []
   let start = ''
   const startPid = attr(story, 'startnode')
@@ -132,10 +146,13 @@ export function fromTwineHtml(text) {
  * Ink: `=== knot ===` and `= stitch` are scenes (a stitch by `knot.stitch`), `* [选项] -> 目标`, `+ 选项 -> 目标` and a
  * lone `-> 目标` the ways on; `-> END` / `-> DONE` (or nothing) ends the story there. Text before the first knot is
  * the start.
+ * @param {string} text
  */
 export function fromInk(text) {
   const source = String(text ?? '').replace(/\r\n?/g, '\n').replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '')
+  /** @type {(Passage & { knot: string })[]} */
   const passages = []
+  /** @type {Passage & { knot: string }} */
   let current = { name: '', knot: '', text: '', links: [] }
   const close = () => {
     if (current.name || current.text.trim() || current.links.length) passages.push(current)
@@ -176,7 +193,7 @@ export function fromInk(text) {
   return plotFromPassages(passages)
 }
 
-/** A file picked under 导入…: a plot of ours (.json), Twee, Twine's HTML or Ink, by its name and what is in it. */
+/** A file picked under 导入…: a plot of ours (.json), Twee, Twine's HTML or Ink, by its name and what is in it. @param {string | null | undefined} name @param {string} text */
 export function plotFromFile(name, text) {
   const lower = String(name ?? '').toLowerCase()
   if (/\.(twee|tw)$/.test(lower) || /^::\s*\S/m.test(text) && !lower.endsWith('.ink')) return fromTwee(text)

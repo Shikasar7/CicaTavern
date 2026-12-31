@@ -1,3 +1,4 @@
+// @ts-check
 // 性能记录 (设置 → 更多 → 性能记录): how long the server spent on a request the page asked to have timed
 // (its x-perf header): reading and writing the chat, building its view and the prompt, waiting for the model.
 // Off, nothing is kept: a request without the header runs outside any trace, and span() is one lookup.

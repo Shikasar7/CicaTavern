@@ -116,6 +116,9 @@ test('pictures go in as files and are named; the page gets each once, and its ow
   // The page's own: with the version it stands on, or not at all.
   const json = { ...again.draft, name: '我改的', pictures: { frame: true } }
   assert.equal((await call(`/api/theme-link/${link.id}`, { method: 'PUT', body: { rev: again.rev - 1, json } })).body.late, true)
+  // No theme at all, from the page or the agent: refused in words, not an error of the server's.
+  assert.equal((await call(`/api/theme-link/${link.id}`, { method: 'PUT', body: { rev: again.rev } })).status, 400)
+  assert.equal((await agent('/draft', { method: 'PATCH', body: Buffer.from('null') })).status, 400)
   assert.equal((await call(`/api/theme-link/${link.id}`, { method: 'PUT', body: { rev: again.rev, json } })).body.rev, again.rev + 1)
   const theme = (await agent('/draft')).body.theme
   assert.deepEqual([theme.name, theme.vn.box.frame.size], ['我改的', 30])

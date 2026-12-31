@@ -1,3 +1,4 @@
+// @ts-check
 // 3.2 projections. A frame must never receive the internal book or mutable queue.
 export function frameBoards(sheet, sim) {
   return { sheet, sim }

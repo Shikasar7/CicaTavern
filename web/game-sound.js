@@ -1,3 +1,4 @@
+// @ts-check
 // 游戏规则的声音. What happens in a fight is recorded sounds laid over each other (web/sounds/, CC0; the recipes are
 // web/shared/game/sfx.js); what is not recorded yet, and the weather, is made here and now with Web Audio. Every
 // recipe takes a context and where to play, so the same code plays in the page and renders to a file for listening.
@@ -366,7 +367,7 @@ export function createSound() {
 
   function start() {
     if (!ctx) {
-      const Context = window.AudioContext ?? window.webkitAudioContext
+      const Context = window.AudioContext ?? /** @type {Window & { webkitAudioContext?: typeof AudioContext }} */ (window).webkitAudioContext
       if (!Context) return false
       ctx = new Context()
       for (const layer of LAYERS) {

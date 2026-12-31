@@ -275,8 +275,23 @@ export function createDiagnostics(root, store, { version, edition, appName }) {
   }
 
   /**
+   * How the cards' frames on the page are loaded (web/frame-world.js), or '' with none: as one world with the pages
+   * they make, or as ever, and why; and why the first is off here, when one needs it.
+   */
+  function framesLine({ why = '', ways = [] } = {}) {
+    const list = Array.isArray(ways) ? ways : []
+    if (!list.length) return ''
+    const NEEDS = { none: msg`自己不开页面`, apart: msg`开的页面不用互通`, secure: msg`用到了只有旧方式才有的浏览器功能`, reaches: msg`需要互通` }
+    const OFF = { chosen: msg`在错误日志里选了旧方式`, platform: msg`这个平台还没试过`, silent: msg`试的时候浏览器没有回应`, failed: msg`这个浏览器不支持`, unguarded: msg`应用页面不许被嵌套的设置没有生效`, broke: msg`试过没能连通，已经退回` }
+    const world = list.filter(one => one?.world).length
+    const rest = Object.entries(NEEDS).map(([need, words]) => [words, list.filter(one => !one?.world && one?.need === need).length]).filter(([, count]) => count).map(([words, count]) => `${words} ${count}`)
+    const off = list.some(one => !one?.world && one?.need === 'reaches') ? OFF[why] ?? '' : ''
+    return msg`卡片界面 ${list.length} 个：里外互通 ${world} 个，照旧 ${list.length - world} 个${rest.length ? `（${rest.join(msg`，`)}）` : ''}${off ? msg`。没有互通是因为：${off}` : ''}`
+  }
+
+  /**
    * The text to send: the setup, the latest errors and, when asked, the open chat's last turn.
-   * @param page - what the page knows: { userAgent, screen, standalone, language }.
+   * @param page - what the page knows: { userAgent, screen, standalone, language, frames }.
    * @param chatId - the open chat; `lastTurn` adds its last input and reply.
    */
   async function report({ page = {}, chatId = '', lastTurn = false } = {}) {
@@ -291,6 +306,7 @@ export function createDiagnostics(root, store, { version, edition, appName }) {
       '',
       msg`版本 ${version}（${edition}） · ${type()} ${release()} ${process.arch} · Node ${process.version}`,
       ...(page.userAgent ? [msg`页面：${short(page.userAgent)} · 屏幕 ${short(page.screen)}${page.standalone ? msg` · 应用窗口` : ''}`] : []),
+      ...(framesLine(page.frames) ? [framesLine(page.frames)] : []),
       msg`界面语言 ${settings.uiLanguage} · 模型 ${label(settings.model)} · 辅助模型 ${label(settings.media?.helperModel)}`,
       msg`代理 ${proxy} · 手机访问 ${settings.listen === 'lan' ? msg`开` : msg`关`} · 卡 ${cards} 张 · 对话 ${chats} 个 · 预设 ${presets} 个 · 世界书 ${books} 本`,
     ]

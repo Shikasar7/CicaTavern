@@ -1,3 +1,4 @@
+// @ts-check
 // A chat file in its second form (4.0 writes it; 3.2.1 only reads it, so that going back from 4.0 keeps the story).
 // A reply keeps the variables, the venue's board and the sheet whole as they stood there: most of a long chat's file is
 // the same thing again. In the second form such a field is the change from the nearest floor above that has it.
@@ -16,21 +17,30 @@
 // Optional packed.context preserves the original interpretation if an older app edited the notice.
 import { applyChange, broken, record } from '../web/shared/chat-delta.js'
 
+/** @import { Chat } from '../types/chat.d.ts' */
+
 export const CHAT_FORM = 2
 export const CORE_FIELDS = Object.freeze(['state', 'sim', 'game'])
 export const NOTICE = '这段对话是用更新的 CicaTavern 存的，请更新后再打开。'
 const CONTEXT = ['id', 'cardId', 'names', 'presetId', 'bookIds', 'personaId', 'styleId']
+/** @param {any} chat @returns {Record<string, any>} */
 export const chatContext = chat => Object.fromEntries(CONTEXT.filter(k => Object.hasOwn(chat, k) && chat[k] !== undefined).map(k => [k, chat[k]]))
+/** @param {any} chat */
 export const isPacked = chat => record(chat) && Object.hasOwn(chat, 'storedAs')
 
-/** Parents first without recursion; the actual output map keeps the input's key order. */
+/**
+ * Parents first without recursion; the actual output map keeps the input's key order.
+ * @param {any} nodes a chat file's, not checked yet
+ */
 export function ancestorOrder(nodes) {
   if (!record(nodes) || !Object.hasOwn(nodes, 'root') || nodes.root?.parent !== null) throw broken()
   const done = new Set()
+  /** @type {string[]} */
   const order = []
   for (const id of Object.keys(nodes)) {
     if (done.has(id)) continue
     let at = id
+    /** @type {string[]} */
     const chain = []
     while (!done.has(at)) {
       if (typeof at !== 'string' || !Object.hasOwn(nodes, at) || nodes[at]?.id !== at) throw broken()
@@ -40,11 +50,12 @@ export function ancestorOrder(nodes) {
       at = nodes[at].parent
     }
     if (at !== 'root' && chain.includes(at)) throw broken()
-    while (chain.length) order.push(chain.pop())
+    while (chain.length) order.push(/** @type {string} */ (chain.pop()))
   }
   return order
 }
 
+/** @param {any} file */
 function noticeChanged(file) {
   const root = file.nodes?.root
   return !record(file.nodes) || Object.keys(file.nodes).length !== 1 || !record(root) ||
@@ -53,7 +64,11 @@ function noticeChanged(file) {
     Object.keys(root).some(k => !['id','parent','role','text','display','state','sel','createdAt'].includes(k))
 }
 
-/** Only a read-only preview may ignore an older app's edits to the placeholder. */
+/**
+ * Only a read-only preview may ignore an older app's edits to the placeholder.
+ * @param {any} file as it was parsed, in either form; null: there was none
+ * @returns {Chat} `file` itself in the first form (so null for null, whatever the type says)
+ */
 export function unpackChat(file, { preview = false } = {}) {
   if (!isPacked(file)) return file
   if (file.storedAs !== CHAT_FORM) throw Object.assign(new Error('chat file: a newer form'), { code: 'CHAT_NEWER' })

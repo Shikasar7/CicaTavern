@@ -9,7 +9,7 @@ import { normalizeCard } from '../server/cards.mjs'
 import { activePath, createChat } from '../server/chats.mjs'
 import { emitTurn } from '../server/turn-events.mjs'
 
-const types = [...new Set(readFileSync(new URL('./types/turn-shapes.txt', import.meta.url), 'utf8')
+const types = [...new Set(readFileSync(new URL('./fixtures/turn-shapes.txt', import.meta.url), 'utf8')
   .trim().split(/\r?\n/).map(line => line.split(' ')[0]))].sort()
 const start = {
   type: 'start', api: 'fixture', fork: false, newSession: false, trimmed: null, compacted: null,
@@ -17,6 +17,7 @@ const start = {
 }
 const phases = [
   { type: 'compacting', reason: 'turns', every: 10, used: 50, threshold: 50 },
+  { type: 'compact_request', id: 'q1', nodeId: 'root', plugin: 'none' },
   { type: 'compacted', turns: 10, chars: 234 },
   start,
   { type: 'quiet', seconds: 12, begun: true },
@@ -40,6 +41,7 @@ const phases = [
 ]
 const failure = [
   { type: 'compacting', reason: 'usage', used: 123, threshold: 110 },
+  { type: 'compact_plugin_failed', name: 'fixture', message: 'fixture' },
   { type: 'compact_failed', message: 'fixture' },
   start,
   { type: 'delta', text: 'uncommitted' },
@@ -51,7 +53,7 @@ const end = ['generation_ended', 'message_received', 'character_message_rendered
 const kinds = list => list.map(e => e.type)
 
 test('the browser wire fixtures cover every recorded story event', () => {
-  assert.equal(types.length, 22)
+  assert.equal(types.length, 24)
   assert.deepEqual([...new Set([...kinds(phases), ...kinds(failure), ...kinds(prepare), 'done', 'error'])].sort(), types)
 })
 

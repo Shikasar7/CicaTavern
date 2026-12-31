@@ -1,3 +1,4 @@
+// @ts-check
 // The 模拟经营 board's stage: the venue as a picture (shared/sim/look.js says which), its signs hung on it, what drifts
 // through the air in each season, and the layers over it. Kept while the board is drawn anew at every click, so the
 // picture fades from one to the next and the air does not start over. sim-board.js says what goes in each layer.

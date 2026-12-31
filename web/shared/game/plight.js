@@ -1,3 +1,4 @@
+// @ts-check
 // 处境 and 印记 (plans/29): what a 缠斗 lost leaves on the player. A 处境 is a condition (异常) that comes in 层: it
 // weighs on an attribute as any condition does, wears off in days, and makes the 擒技 of the foe that left it land
 // more often; a 解药 or the story ends it, beating that foe takes a 层 off. A 印记 does not wear off: each fight lost to

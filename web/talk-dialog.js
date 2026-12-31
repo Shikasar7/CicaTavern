@@ -1,3 +1,4 @@
+// @ts-check
 // 世界书 / 预设 → 对话修改: the talk (talk.js) in a window of its own, over the
 // worldbook or preset window it was opened from. That window says what is being
 // changed and how its changes read (books.js, presets.js) and takes in what was
@@ -9,7 +10,7 @@ const ICON_CLOSE = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12
 
 /** @param deps - { api, el, guard, openProviders } */
 export function initTalkDialog({ api, el, guard, openProviders }) {
-  const dialog = document.getElementById('talk-dialog')
+  const dialog = /** @type {HTMLDialogElement} */ (document.getElementById('talk-dialog'))
   const view = {}
   // What open() was given: the session's url, the window's words, the change words, onApplied, onUndone.
   let subject = null

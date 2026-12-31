@@ -1,3 +1,4 @@
+// @ts-check
 // 工坊的评论和社区 (plans/19 第十三节, M5): the comments under an item, author pages and 关注, the 管理 tab for
 // moderators, polls from the source's notices, and 把这次错误发给作者. Everything goes through the app's server to the
 // workshop backend (server/workshop/backend.mjs); reading needs no login, writing does.
@@ -109,7 +110,7 @@ export const RULES = () => [
 /**
  * @param requireLogin - (action) → the action now when logged in, else the login over the page and then it (workshop.js).
  */
-export function initCommunity({ api, el, toast, guard, go, render, tile, requireLogin = async action => action(), emptyState = ({ title, text }) => el('p', { class: 'ws-empty', text: [title, text].filter(Boolean).join(' ') }), onFollowSeen = () => {}, onComments = () => {}, editBadges = () => {} }) {
+export function initCommunity({ api, el, toast, guard, go, render, tile, requireLogin = async action => action(), emptyState = /** @type {(options: { icon?: string, title: string, text?: string, actions?: Node[] }) => HTMLElement} */ (({ title, text }) => el('p', { class: 'ws-empty', text: [title, text].filter(Boolean).join(' ') })), onFollowSeen = () => {}, onComments = /** @type {(itemId: string) => void} */ (() => {}), editBadges = () => {} }) {
   const medals = initBadges({ el, toast, guard })
   let account = null
   // Authors' profiles, read once (forget clears them).

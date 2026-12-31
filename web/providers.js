@@ -1,3 +1,4 @@
+// @ts-check
 // Model providers: external APIs (OpenAI-compatible, OpenAI Responses,
 // Anthropic Messages, Gemini's own). Keys are sent to the
 // server once and never come back; the form only shows their last characters.
@@ -219,7 +220,7 @@ export function initProviders({ api, el, toast, guard, saveFile, onChanged, getC
     state.apis = data.apis
     state.subscription = data.subscription
     state.locked = data.subscriptionLocked === true
-    if (!state.locked && !state.page) state.page = await import('/subscription.js').catch(() => null)
+    if (!state.locked && !state.page) state.page = await import(/** @type {string} */ ('/subscription.js')).catch(() => null)
     if (!state.page) state.locked = true
     await chatgpt.load()
   }
@@ -232,7 +233,7 @@ export function initProviders({ api, el, toast, guard, saveFile, onChanged, getC
     if (state.selected !== 'subscription' && state.selected !== 'new' && !(state.selected === CHATGPT && chatgpt.shown()) && !state.list.some(p => p.id === state.selected)) state.selected = fallback
     state.remote = null
     render()
-    if (!$('provider-dialog').open) $('provider-dialog').showModal()
+    if (!/** @type {HTMLDialogElement} */ ($('provider-dialog')).open) /** @type {HTMLDialogElement} */ ($('provider-dialog')).showModal()
     chatgpt.opened()
   }
 
@@ -255,7 +256,8 @@ export function initProviders({ api, el, toast, guard, saveFile, onChanged, getC
       if (event.key !== 'Enter' && event.key !== ' ') return
       event.preventDefault()
       event.currentTarget.click()
-      $('provider-list').querySelector('.active')?.focus()
+      const active = /** @type {HTMLElement | null} */ ($('provider-list').querySelector('.active'))
+      active?.focus()
     }
     const item = (id, title, tag, sub) =>
       el('li', { class: state.selected === id ? 'active' : '', tabindex: 0, 'aria-current': state.selected === id ? 'true' : null, onkeydown: press, onclick: () => select(id) }, [
@@ -645,12 +647,33 @@ export function initProviders({ api, el, toast, guard, saveFile, onChanged, getC
     toast(t`${parts.join(t`，`) || t`没有变化`}。DSH 的密钥不在配置文件里，标着「缺密钥」的逐个粘贴 API Key。`, 9000)
   }
 
-  // Moving providers to another device (the phone app): a file with the keys in it.
+  // Moving providers to another device (the phone app): a file with the keys in it, locked where a passphrase is given
+  // (server/sealed.mjs).
   async function exportAll() {
-    if (!confirm(t`导出的文件里有明文 API Key。只在自己的设备之间传，导入后删掉，不要发给别人。继续吗？`)) return
-    const { archive, skipped } = await api('/api/providers/export', { method: 'POST', body: {} })
-    const note = skipped.length ? t`跳过了指向本机的：${skipped.join(t`、`)}。` : ''
-    saveFile(t`供应商-含密钥-${archive.exportedAt.slice(0, 10)}.json`, JSON.stringify(archive, null, 2), t`导出了 ${archive.providers.length} 个供应商。${note}`)
+    const typed = prompt(t`给文件里的 API Key 设一个口令，导入时要用。留空就不加密，拿到文件的人能直接用你的 Key。`)
+    if (typed === null) return
+    const passphrase = typed.trim()
+    const { archive, skipped } = await api('/api/providers/export', { method: 'POST', body: passphrase ? { passphrase } : {} })
+    const note = (skipped.length ? t`跳过了指向本机的：${skipped.join(t`、`)}。` : '') + (passphrase ? t`API Key 加了口令，导入时要输。` : '')
+    const day = archive.exportedAt.slice(0, 10)
+    saveFile(passphrase ? t`供应商-密钥已加密-${day}.json` : t`供应商-含密钥-${day}.json`, JSON.stringify(archive, null, 2), t`导出了 ${archive.providers.length} 个供应商。${note}`)
+  }
+
+  /** The file's keys locked: asked for the passphrase till it is right, left empty (no keys) or given up (null). */
+  async function sendLocked(archive) {
+    let question = t`这个文件里的 API Key 加了口令。输导出时设的口令；留空就不带 Key 导入。`
+    for (;;) {
+      const typed = prompt(question)
+      if (typed === null) return null
+      const passphrase = typed.trim()
+      try {
+        return { report: await api('/api/providers/import', { method: 'POST', body: { archive, passphrase } }), opened: Boolean(passphrase) }
+      } catch (error) {
+        if (!passphrase || !['passphrase', 'newer', 'broken'].includes(error.code)) throw error
+        // Made by a later app, or broken: no passphrase opens it here.
+        question = error.code === 'passphrase' ? t`${error.message}。可以再输一次；留空就不带 Key 导入。` : t`${error.message}。留空就不带 Key 导入。`
+      }
+    }
   }
 
   async function importFile(file) {
@@ -660,7 +683,9 @@ export function initProviders({ api, el, toast, guard, saveFile, onChanged, getC
     } catch {
       throw new Error(t`这个文件不是 JSON`)
     }
-    const report = await api('/api/providers/import', { method: 'POST', body: { archive } })
+    const locked = archive?.sealed ? await sendLocked(archive) : null
+    if (archive?.sealed && !locked) return
+    const report = locked ? locked.report : await api('/api/providers/import', { method: 'POST', body: { archive } })
     await load()
     const firstNew = state.list.find(p => report.added.includes(p.name))
     select(firstNew?.id ?? state.list[0]?.id ?? state.selected)
@@ -671,7 +696,9 @@ export function initProviders({ api, el, toast, guard, saveFile, onChanged, getC
     if (report.defaultModel) parts.push(t`默认模型设为 ${report.defaultModel}`)
     if (report.failed.length) parts.push(t`没导入：${report.failed.join(t`；`)}`)
     if (report.keyless?.length) parts.push(t`${report.keyless.join(t`、`)} 换了地址，原来的 API Key 没有留下，要重新填`)
-    toast(t`${parts.join(t`，`) || t`没有变化`}。导入完可以删掉这个文件，里面有明文密钥。`, 9000)
+    const done = parts.join(t`，`) || t`没有变化`
+    if (!locked) toast(t`${done}。导入完可以删掉这个文件，里面有明文密钥。`, 9000)
+    else toast(locked.opened ? t`${done}。` : t`${done}。文件里的 Key 没有带进来：想起口令了可以再导入一次，或者自己填。`, 9000)
   }
 
   return {

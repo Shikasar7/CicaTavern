@@ -1,3 +1,4 @@
+// @ts-check
 // 存档 (视觉小说模式): save slots per card, as in a game. A save is a spot in a
 // chat — the reply (node) and the line in it — with where and when, the line
 // itself and a small picture of the stage. Eighteen slots (three pages of six),

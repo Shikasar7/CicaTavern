@@ -1,3 +1,4 @@
+// @ts-check
 // 内置功能的附加提示词 (设置 → 写作): the player's own words for the app's model calls outside the story,
 // a text per group (server/context.mjs toolNote): 压缩与长期记忆, 检查这张卡, 创作向导与对话修改, 其他辅助.
 // Each can take entries picked from a preset (a 破限, say), copied in as text: the preset itself is not

@@ -61,6 +61,10 @@ export function createArtStyles(store) {
  * For 换画风…: the card's styles, the one the whole card shows at the newest message and each cast member's.
  * → { var, styles, base, people: [{ id, name, player?, style, own (one of their own) }] }, of the cast members `listed`
  * (those with a 立绘).
+ * @param {any[]} path
+ * @param {any} art
+ * @param {any[]} roster
+ * @param {{ listed?: Set<string> | null, userName?: string }} [more]
  */
 export function artStyleView(path, art, roster, { listed = null, userName = '' } = {}) {
   const shown = stylesOn(path, art)

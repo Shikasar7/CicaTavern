@@ -393,6 +393,30 @@ CicaTavern 会弹出的报错：原文（中文和英文界面各一行）、什
 
 还没写出文字就断开的，这一轮不保存，你写的话放回输入框，提示写的是同一句「连接被上游断开」。
 
+<a id="err-reply-app-closed"></a>
+
+## 应用中途关掉了，回复没写完
+
+- 也叫：闪退、被系统杀掉、后台被清掉、断电、死机、写到一半退出了、回复没了、turns
+- 平台：Windows、Mac、安卓
+- 版本：4.0.1 起
+- 原文：⚠ 应用中途关掉了，没写完
+- 原文：这条回复写到一半，应用被关掉了（在后台被系统停掉、退出了，或者设备断电），写好的部分留下了。可以点「继续生成」接着写，也可以重新生成。
+- 英文：⚠ The app was closed, not finished
+- 英文：CicaTavern was closed while this reply was being written (stopped by the system in the background, quit, or the device lost power). What was written has been kept. Use "Continue" to write on from it, or regenerate.
+- 原文：应用上次关掉时，「{0}」有一条回复写到一半，没能放回对话里。写好的部分存在这个文件里，可以自己打开来看：{1}
+- 英文：When the app last closed, a reply in “{0}” was half written and could not be put back into the chat. What was written is in this file, which you can open yourself: {1}
+- 原文：应用上次关掉时，「{0}」有一条回复写到一半，写好的部分已经放回对话里
+- 英文：When the app last closed, a reply in “{0}” was half written. What was written has been put back into the chat
+- 出现在：再次打开应用后，那条回复的下方；设置 → 更多 → 错误日志
+- 原因：回复写到一半，应用自己没了：手机在后台把它停掉、从最近任务里划掉、电脑上直接退出或者断电。
+- 解决：写好的部分已经放回对话里，最多少最后一秒左右的字。变量、骰子和经营按写好的部分算过一次，不会重来。想要后面的，点「继续生成」；不满意就「重新生成」。已经发给供应商的照常计费，这一条没有用量数字。
+
+- 还没写出文字应用就没了的，这一轮不保存。你打的话还在输入框里（见「[错误日志](data.md#error-log)」里说的草稿）。
+- 错误日志里写着「没能放回对话里」的，是放回去的时候应用又被关掉了一次，或者那段对话已经不在原来的位置（在别处接着玩过、退回过）。写好的部分在日志说的那个文件里，用记事本（Mac 上用「文本编辑」）就能打开，复制要用的就行；路径开头的 ~ 是你的用户文件夹，在 Windows 上换成 %USERPROFILE% 就能粘贴到资源管理器里打开，Mac 上在访达里按 ⌘⇧G，原样粘贴就行。手机上这个文件在应用自己的目录里，自己打不开。文件一直留着，不要了可以自己删；删掉那段对话时一起删。
+- 直连对话里用着文件工具的那一轮不会这样留下。
+- 总是在后台被停掉，见「[手机切到后台时回复被掐断](devices.md#phone-background)」。
+
 <a id="err-chatgpt-sign-in"></a>
 
 ## ChatGPT 登录没成功
@@ -580,7 +604,7 @@ CicaTavern 会弹出的报错：原文（中文和英文界面各一行）、什
 - 原文：{0} 没有回应：它在后台被系统冻住了。要是一退到后台就这样，在手机的「设置 → 应用」里找到它，在耗电管理里允许它在后台运行；要是画了几张才这样，多半是手机太热，放凉一会再画。
 - 原文：{0} 端口上是别的应用（比如 Local Dream），不是 Metheus：在 Metheus 的 API 设置里换一个端口，再把「Metheus 端口」改成一样的。
 - 原文：Nightmare 的令牌没填或者不对：在它设置里的 API 那一栏点「复制令牌」，粘贴到「配图与朗读 → 画图方式」里。
-- 原文：Metheus 没有交出图：可能被它自己的内容过滤拦下了，也可能画的时候出了错，打开它的界面能看到原因。
+- 原文：Metheus 没有交出图：可能被它自己的内容过滤拦下了（成年人可以在它的设置里打开「显示成人内容」），也可能画的时候出了错，打开它的界面能看到原因。
 - 原文：{0} 画到一半断开了：多半是内存不够，被系统关掉了。重新打开它，关掉别的大应用，或者换个小一点的模型再试。
 - 原文：{0} 一直在画别的图，等了几分钟还没轮到：等它画完再试。
 - 英文：No drawing app connected: open Metheus or Nightmare Mobile, turn on the API in its settings, then draw again.
@@ -589,7 +613,7 @@ CicaTavern 会弹出的报错：原文（中文和英文界面各一行）、什
 - 英文：{0} isn't answering: the system has frozen it in the background. If that happens as soon as it leaves the screen, find it under Apps in the phone's settings and allow it to run in the background in its battery settings. If it happens after a few pictures, the phone is most likely too hot: let it cool down, then draw again.
 - 英文：Port {0} belongs to another app (Local Dream, for example), not Metheus: pick another port in Metheus's API settings, then set Metheus port to the same number.
 - 英文：The Nightmare token is missing or wrong: tap Copy token under API in its settings, and paste it in Pictures & voice → Image backend.
-- 英文：Metheus handed over no picture: its own content filter may have stopped it, or something went wrong while drawing. Open it to see why.
+- 英文：Metheus handed over no picture: its own content filter may have stopped it (adults can turn on Adult content in its settings), or something went wrong while drawing. Open it to see why.
 - 英文：{0} disconnected partway: most likely the system closed it for lack of memory. Open it again, close other large apps, or try a smaller model.
 - 英文：{0} has been drawing something else for minutes: try again once it finishes.
 - 出现在：画图方式选了「本机生图（手机上的应用）」时，设置里和画图时
@@ -774,6 +798,21 @@ CicaTavern 会弹出的报错：原文（中文和英文界面各一行）、什
 - 出现在：打开对话后十秒内，卡、预设或全局的酒馆助手脚本在页面上启动时
 - 原因：这个脚本一启动就报错了，{1} 是它自己报的错。常见的是它要用的东西这里没有（SillyTavern 自己的页面、扩展、改预设的函数），或者从网上加载的部分没下载下来。写法错了也会这样，例如 `$(async function () {…})();` 末尾多了一对括号：它要做的事照常会做，只是报一次错，在 SillyTavern 里也一样。同一张卡的其他脚本不受影响，照常运行。一个窗口只提示一次，提示里的报错太长会截短（iPhone 上报错里常带着整段代码）；每条完整的报错连同行号都记在「设置 → 更多 → 错误日志」里，点提示上的「错误日志」也能打开。
 - 解决：多数时候不影响玩，可以不管。要发给卡的作者或开发者，从错误日志里复制。想知道它在这里缺什么，打开「检查这张卡」，最上面的「酒馆助手脚本」逐个写着；从网上加载的脚本，确认「设置 → 更多 → 隐私与网络」里开着「加载酒馆助手脚本库」、网络能连上。不想要它时，可以在「检查这张卡」里看它是做什么的，再决定换一张卡或用「用对话重做」。
+
+<a id="err-script-st-save"></a>
+
+## 脚本按 SillyTavern 的格式存预设或世界书，没有存
+
+- 也叫：savePreset 出错、saveWorldInfo 出错、预设的内容不对、世界书的内容不对
+- 原文：预设的内容不对：要有 prompts（条目列表）和 prompt_order（顺序和开关）
+- 原文：预设里有条目没有 identifier（编号），存进去就找不到它了
+- 原文：世界书的内容不对：要有 entries
+- 英文：Not a valid preset: it needs prompts (the list of entries) and prompt_order (their order and which are on)
+- 英文：An entry in the preset has no identifier, so it could not be found again once saved
+- 英文：Not a valid lorebook: it needs entries
+- 出现在：为 SillyTavern 写的卡、预设或全局脚本和插件，用 SillyTavern 自己的接口存预设、世界书时（提示、错误日志，或者脚本自己的界面里）
+- 原因：脚本交过来的内容缺东西。什么都没有改，原来的预设和世界书还在。
+- 解决：照提示改脚本，或者告诉写脚本的人。写法见创作者工具包的 knowledge/st-compat.md。
 
 <a id="err-script-macro"></a>
 
@@ -1022,7 +1061,7 @@ CicaTavern 会弹出的报错：原文（中文和英文界面各一行）、什
 
 - 原文：本机读写失败，可能无法恢复阅读位置或草稿。
 - 英文：Device storage unavailable. Your reading position or draft may not be restored.
-- 出现在：手机应用里打开对话、切到后台时
+- 出现在：打开对话、输入文字、切到后台时
 - 原因：应用没能在这台设备上读写阅读位置和没发出去的草稿，常见的是存储空间快满了。对话本身另外保存，不受影响。
 - 解决：清出一些空间后重新打开应用；没发出去的长段文字先复制出来。
 
@@ -1062,15 +1101,21 @@ CicaTavern 会弹出的报错：原文（中文和英文界面各一行）、什
 
 - 原文：对话「{0}」展开后超过备份导入上限 64 MiB，超出 {1} 字节。请保留原文件，未导出备份。
 - 英文：Chat “{0}” exceeds the 64 MiB backup import limit by {1} bytes when expanded. Keep the original file. No backup was exported.
-- 原文：对话 {0} 无法完整读取，请保留原文件，未导出备份。
-- 英文：Chat {0} could not be read in full. Keep the original file. No backup was exported.
+- 原文：这几段没放进备份：{0}。原文件还在这台设备上，没有改动。
+- 英文：Not in the backup: {0}. The originals are still on this device, unchanged.
+- 原文：这个备份里少了这几段，导出时没放进去：{0}。请先保留原设备上的数据。
+- 英文：Left out of this backup when it was exported: {0}. Keep the data on the original device for now.
+- 原文：备份里缺少剧情向导记录，这 {0} 段对话、配图和向导都保留了本机的版本
+- 英文：The backup was missing plot guide records. Kept {0} local chats with their pictures and guides.
+- 原文：备份没有导出：{0}
+- 英文：The backup was not exported: {0}
 - 原文：对话在备份时有变动，请重新导出。
 - 英文：A chat changed during backup. Export again.
 - 原文：配图或剧情向导在备份时有变动，请重新导出。
 - 英文：An image or guide changed during backup. Export again.
-- 出现在：导出备份时，或下载中断后查看诊断记录时。
-- 原因：单段对话展开后超过导入上限，文件读不全，或导出过程中对话及附件有变动。
-- 解决：保留原设备上的数据，不要卸载应用。等生成和编辑结束再试。如果提示超限或无法读取，可以取消勾选「对话和配图」先备份其他内容。这样导出的文件不含对话。
+- 出现在：导出备份时；从备份导入时（少了哪几段）；下载中断后查看诊断记录时。
+- 原因：有一段对话展开后超过导入上限 64 MiB，或对话、剧情向导记录读不全。导出过程中对话、配图或向导有变动也会停止导出。
+- 解决：从 4.0.1 起，太大或读不出来的那段对话（连同它的配图）不放进备份，其余照常导出，开始下载时会列出是哪几段，在新设备上导入时也会再列一次；原文件留在原来的设备上，没有改动，换机时先别清掉那台。读不出来的那段先别删，可以到「设置 → 更多 → 错误日志」里看看，或者来群里问。导出途中有变动时，等生成和编辑结束再导出一次。以前的版本遇到这种对话会整份导不出来，只能取消勾选「对话和配图」先备份别的。备份跳过了某段对话的向导，而本机有这份向导时，会保留本机的整段对话和配图。要换成原设备上的版本，请先在原设备确认这段对话的剧情向导能打开，再重新导出。
 
 <a id="err-chat-notice-edited"></a>
 
@@ -1104,6 +1149,25 @@ CicaTavern 会弹出的报错：原文（中文和英文界面各一行）、什
 - 出现在：压缩上下文时
 - 原因：写存档的模型连分段读都读不下（多半是角色卡和世界书的常驻部分本身就很长）。
 - 解决：在弹出的「压缩没有成功」窗口里选一个上下文更大的模型，点「用它压缩」；实在压不了就点「只保留最近两轮」（不调用模型），之后在存档的「查看 / 修改」里补几句要记住的剧情。
+
+<a id="err-compaction-plugin"></a>
+
+## 插件写的剧情存档没有写入
+
+- 也叫：插件压缩失败、存档太短、存档太长、剧情变了
+- 原文：插件写存档时剧情变了，这次没有写入
+- 原文：插件写的剧情存档太短：只有 {0} 字，至少要 {1} 字
+- 原文：插件写的剧情存档太长：有 {0} 字，最多 {1} 字
+- 原文：插件「{0}」这次没写成剧情存档，改由应用写：{1}
+- 原文：等了 {0} 秒还没写完
+- 英文：The story changed while the plugin wrote the archive, so it wasn't saved
+- 英文：The story archive the plugin wrote is too short: {0} characters, at least {1} are needed
+- 英文：The story archive the plugin wrote is too long: {0} characters, at most {1} are allowed
+- 英文：The plugin “{0}” couldn't write the story archive this time, so the app writes it: {1}
+- 英文：it wasn't done after {0} seconds
+- 出现在：由插件写剧情存档时（4.0.1 起）
+- 原因：插件写的时候，剧情在另一个窗口或设备上被改过、又写了新的一轮，写出来的已经不对应现在的剧情；或者插件的模型没有写成（常见的是只回了一句拒绝的话），或者写得过长。对话没有动，原来的存档也还在。
+- 解决：再点一次「压缩上下文」；还不行就在「写存档的模型」里换一个模型，让应用自己来写，并把这个提示告诉插件作者。提示写着「改由应用写」的是自动压缩：应用已经接着写了，这一轮照常发出，不用再做什么；老是这样，就在「设置 → 模型 → 上下文压缩」的「谁来写剧情存档」里选「应用自己」。
 
 <a id="err-compaction-edit"></a>
 
@@ -1369,7 +1433,7 @@ CicaTavern 会弹出的报错：原文（中文和英文界面各一行）、什
 - 英文：{0}'s model declined this request ({1}). Try again, rephrase the last input, or use another model.
 - 出现在：发出一轮对话时
 - 原因：模型回了空内容。括号里写着 PROHIBITED_CONTENT、SAFETY、content_filter 的，是供应商自己的内容审查拦下了；refusal 是模型自己拒绝回答（Claude 会这样说），不是 CicaTavern 的问题，在 CicaTavern 里关不掉；RECITATION 是模型觉得和受版权保护的文字太像。请求里能放宽的审核应用都已经开到最宽（Gemini 的各类安全过滤和 Agent Platform 的破限检测都是关的）；剩下的是供应商服务器那边的检查，比如 Gemini 的 PROHIBITED_CONTENT，谁都关不掉。
-- 解决：重试一次；不行就换个模型，或者回滚最近几轮、改掉可能触发审查的内容。Gemini 的 PROHIBITED_CONTENT 换密钥、换中转都一样。
+- 解决：重试一次；不行就换个模型，或者回滚最近几轮、改掉可能触发审查的内容。Gemini 的 PROHIBITED_CONTENT 换密钥、换中转都一样。模型写了思考、只是没写正文的，那一轮会留着，见「光是思考就用完了输出上限，或者只有思考没有正文」。
 
 <a id="err-help-lookups"></a>
 
@@ -1438,19 +1502,23 @@ CicaTavern 会弹出的报错：原文（中文和英文界面各一行）、什
 - 英文：⚠ Paused mid-search, unfinished
 - 出现在：回复下方的提示、错误日志里
 - 原因：模型写到了单次输出的上限，后半段没写出来。上限是供应商「高级」里填的「最大输出 token」，没填就看模型和接口自己的；预设的「最大回复长度」只告诉模型，不会截断。会思考的模型把一部分额度花在思考上，更容易碰到。联网搜索搜了太多次时也会中途停下。
-- 解决：平时会先自动接着写两次（设置 → 世界书与状态 → 扫描与状态 → 回复写到输出上限时自动接着写）。还没写完就点回复下方的「继续生成」让模型从断开的地方接着写（或在输入框里输入 /continue）；常这样就调大上限：在这个供应商的「高级」里填「最大输出 token」（比如 32000）。标签的详细说明写着这次停在多少 token、上限从哪来。填大了还在同样的地方断，是模型或中转站自己压低了，换模型或把思考调低。
+- 解决：平时会先自动接着写两次（设置 → 世界书与状态 → 扫描与状态 → 回复写到输出上限时自动接着写）。还没写完就点回复下方的「继续生成」让模型从断开的地方接着写（或在输入框里输入 /continue）；常这样就调大上限：在这个供应商的「高级」里填「最大输出 token」（比如 64000）。标签的详细说明写着这次停在多少 token、上限从哪来。填大了还在同样的地方断，是模型或中转站自己压低了，换模型或把思考调低。
 
 <a id="err-thinking-cap"></a>
 
-## 光是思考就用完了输出上限
+## 光是思考就用完了输出上限，或者只有思考没有正文
 
-- 也叫：只有思考没有正文、没有返回正文 max_tokens、思考太长
-- 原文：{0} 的模型光是思考就用完了输出上限{1}，还没写到正文。在「模型供应商」这个供应商的「高级」里把「最大输出 token」填大（比如 32000），或者把思考调低、关掉
+- 也叫：只有思考没有正文、没有返回正文 max_tokens、思考太长、正文写进思考里了、从思考里取正文
+- 原文：⚠ 只有思考，没有正文
+- 原文：模型只写了思考，没写正文
+- 英文：⚠ Thinking only, no reply text
+- 英文：The model only wrote its thinking, no reply text
+- 原文：{0} 的模型光是思考就用完了输出上限{1}，还没写到正文。在「模型供应商」这个供应商的「高级」里把「最大输出 token」填大（比如 64000），或者把思考调低、关掉
 - 原文：{0} 的模型光是思考就用完了输出上限，还没写到正文。把思考调低或关掉，再试一次
 - 英文：{0}'s model used up the output limit{1} on thinking alone and never got to the reply.
-- 出现在：聊天页的报错
-- 原因：思考也算在输出上限里，这一轮的思考把上限占满了，正文一个字都没写。
-- 解决：在这个供应商的「高级」里把「最大输出 token」填大（比如 32000），或者在顶栏、设置里把思考调低，或在供应商的「高级」里把「思考」关掉。
+- 出现在：聊天页，回复下方的提示；错误日志里
+- 原因：思考也算在输出上限里，这一轮的思考把上限占满了，正文一个字都没写。没到上限的，是模型或中转站把正文当成思考发来了，或者模型想完就停了。
+- 解决：这一轮留着，思考展开在上面（4.0.1 起；以前整轮不存）。正文混在思考里的，点「从思考里取正文」，删掉不要的，保存剩下的，变量会按它算好；思考里没有正文的，点「重新生成」，不管它接着写也可以。常这样的话，在这个供应商的「高级」里把「最大输出 token」填大（比如 64000），或者在顶栏、设置里把思考调低，或在供应商的「高级」里把「思考」关掉。
 
 <a id="err-forge-plan-cut"></a>
 
@@ -1735,15 +1803,17 @@ CicaTavern 会弹出的报错：原文（中文和英文界面各一行）、什
 - 原文：NovelAI 不认这个令牌：在 NovelAI 网页重新生成持久令牌，再到「配图与朗读」里粘贴。（{0}）
 - 原文：NovelAI 要求付费：订阅没生效，或者这张超出了 Opus 的免费范围而 Anlas 不够。（{0}）
 - 原文：NovelAI 一个账号同时只画一张，上一张还没画完，稍等再画。
+- 原文：NovelAI 读不了一起发去的人设图或立绘：把那张图重新上传一次（会存成 PNG）再画。（{0}）
 - 原文：（已过期）
 - 英文：The NovelAI token doesn't look right: copy it from "Settings → Account → Get Persistent API Token" on the NovelAI website (it starts with pst-)
 - 英文：NovelAI didn't accept this token: generate a new persistent token on the NovelAI website and paste it in "Pictures & voice". ({0})
 - 英文：NovelAI asks for payment: your subscription isn't active, or this picture is outside Opus's free range and you don't have enough Anlas. ({0})
 - 英文：NovelAI draws only one picture at a time per account, and the last one isn't done yet. Wait a moment and try again.
+- 英文：NovelAI couldn't read the reference image or sprite sent along: upload that picture again (it is saved as a PNG), then draw. ({0})
 - 英文：(expired)
 - 出现在：保存 NovelAI 令牌、用 NovelAI 画图、看账户状态时
-- 原因：令牌要用「持久令牌」（pst- 开头），不是登录密码；令牌重新生成过之后旧的就失效；订阅过期（账户状态后面显示「（已过期）」）或 Anlas 不够时 NovelAI 不给画。
-- 解决：在 NovelAI 网页「设置 → Account → Get Persistent API Token」复制令牌，粘贴到「画图方式」里的 NovelAI。付费问题去 NovelAI 续订或买 Anlas。令牌和密钥一样，不要发到群里。
+- 原因：令牌要用「持久令牌」（pst- 开头），不是登录密码；令牌重新生成过之后旧的就失效；订阅过期（账户状态后面显示「（已过期）」）或 Anlas 不够时 NovelAI 不给画。照立绘或人设图画时，应用会先把 PNG 图调成 NovelAI 收的尺寸；WebP 和 JPG（有的角色包自带）调不了，NovelAI 可能不收。
+- 解决：在 NovelAI 网页「设置 → Account → Get Persistent API Token」复制令牌，粘贴到「画图方式」里的 NovelAI。付费问题去 NovelAI 续订或买 Anlas。说读不了人设图或立绘时，把那张图存下来，在原处重新上传一次。令牌和密钥一样，不要发到群里。
 
 <a id="err-novelai-relay"></a>
 
@@ -1843,14 +1913,16 @@ CicaTavern 会弹出的报错：原文（中文和英文界面各一行）、什
 - 原文：人设图太大（最多 15MB）
 - 原文：场景图太大（最多 12MB）
 - 原文：背景图太大（最多 12MB）
+- 原文：头像太大（最多 1MB）
 - 原文：技能图太大（最多 12MB）
 - 英文：Image is too large (15 MB max)
 - 英文：The reference image is too large (15MB max)
 - 英文：The scene picture is too large (12 MB at most)
 - 英文：The background picture is too large (12 MB at most)
+- 英文：The picture is too large (1 MB at most)
 - 英文：The skill picture is too large (12 MB at most)
-- 出现在：换角色卡头像、上传人设图、场景图、主题背景图、技能图（游戏规则 → 技能特写）时
-- 原因：图片文件超过了上限：头像和人设图 15 MB，场景图、背景图和技能图 12 MB。
+- 出现在：换角色卡头像、设「我的头像」、上传人设图、场景图、主题背景图、技能图（游戏规则 → 技能特写）时
+- 原因：图片文件超过了上限：角色卡头像和人设图 15 MB，「我的头像」裁好以后 1 MB，场景图、背景图和技能图 12 MB。
 - 解决：用看图软件把图片缩小或另存为 JPG 再上传。
 
 <a id="err-sprite-faces"></a>
@@ -2495,6 +2567,16 @@ CicaTavern 会弹出的报错：原文（中文和英文界面各一行）、什
 - 原因：上传的压缩包只在后台留十分钟，或者中间又导入了另一个压缩包。
 - 解决：重新点「导入角色卡」选一次这个 zip。
 
+<a id="err-sync-provider-version"></a>
+
+## 供应商同步需要两台设备都更新
+
+- 原文：为保留各自的密钥，已暂停同步供应商。请把两台设备都更新后再同步。
+- 英文：Provider sync is paused to keep each device’s own keys. Update both devices and sync again.
+- 出现在：设置 → 更多 → 多端同步
+- 原因：两边都选了供应商，但至少一台没选密钥。旧版无法区分某些自定义请求头或额外请求参数里存的密钥，继续同步可能传走或覆盖这些值。
+- 解决：把两台设备都更新到 4.0.1 或更新的版本，再点「立即同步」。不用勾选密钥。其他类别仍可同步。
+
 <a id="err-sync-memory-version"></a>
 
 ## 记忆簿需要新版同步
@@ -2517,10 +2599,10 @@ CicaTavern 会弹出的报错：原文（中文和英文界面各一行）、什
 - 英文：A different service replied. Enter the sync port, not the web app port.
 - 原文：对方返回了非预期的 HTTP 状态。请核对同步地址和端口。
 - 英文：Unexpected HTTP status. Check the sync address and port.
-- 原文：对方正在处理另一台设备的配对。请稍后重新打开「添加设备」。
-- 英文：The other device is pairing with another device. Reopen Add device later.
-- 原文：开始配对时连接中断。请在对方重新打开「添加设备」。
-- 英文：Connection interrupted while starting pairing. Reopen Add device on the other device.
+- 原文：对方正在处理另一台设备的配对。请稍后再在那边取一个新的配对码。
+- 英文：The other device is pairing with another device. Get a new pairing code there later.
+- 原文：开始配对时连接中断。请在那边取一个新的配对码再试。
+- 英文：Connection interrupted while starting pairing. Get a new pairing code on the other device and try again.
 - 原文：已配对，但首次同步没有完成。请在设备列表点「立即同步」，不用重新配对。
 - 英文：Paired, but the first sync did not finish. Choose Sync now in the device list. No need to pair again.
 - 原文：局域网搜索没有完成，请手动填写电脑上的同步地址。
@@ -2531,30 +2613,42 @@ CicaTavern 会弹出的报错：原文（中文和英文界面各一行）、什
 - 英文：Can't reach this address: check it, and that “Let other devices connect to sync” is on over there
 - 原文：连不上「{0}」：两台要在同一个局域网，而且那边开着 CicaTavern
 - 英文：Can't reach “{0}”: both must be on the same local network, with CicaTavern open over there
+- 原文：没找到。先在那台上点「让别的设备连过来」（电脑上要勾上「让别的设备连过来同步」），两台连同一个 Wi-Fi，再找一次。还是找不到，就手动填地址。
+- 英文：Nothing found. Press “Let another device connect” on the other device first (on a computer, turn on “Let other devices connect to sync”), put both on the same Wi-Fi and search again. If that fails, enter the address by hand.
 - 原文：地址不对，要写成 192.168.1.20:8797 这样
 - 英文：The address is wrong: write it like 192.168.1.20:8797
-- 出现在：设置 → 更多 → 多端同步：配对、立即同步时
-- 原因：两台不在同一个 WiFi（或路由器开了「AP 隔离」「访客网络」，设备之间互相看不到），那边没开 CicaTavern 或没打开「让别的设备连过来同步」，电脑的防火墙挡住了，或者地址填错了。
+- 原文：请允许 CicaTavern 访问本地网络后重试，并检查 Wi-Fi、另一台上写着的同步地址和端口。
+- 英文：Allow Local Network access for CicaTavern and try again. Check Wi-Fi and the sync address and port shown on the other device.
+- 原文：在这个地址没有找到原来那台设备。请检查同步地址、那边是不是开着 CicaTavern，以及本地网络权限。
+- 英文：The paired device was not found at this address. Check its sync address, that CicaTavern is open there, and Local Network access.
+- 原文：iPhone、iPad 第一次会问能不能访问本地网络，点「允许」。点过「不允许」的话，到系统设置 → 隐私与安全性 → 本地网络里打开 CicaTavern。
+- 英文：The first time, iPhone and iPad ask whether CicaTavern may use the local network: tap Allow. If you tapped Don't Allow, turn on CicaTavern in Settings → Privacy & Security → Local Network.
+- 原文：同步时请保持应用在前台。如曾拒绝访问，请在系统设置 → 隐私与安全性 → 本地网络中开启 CicaTavern。
+- 英文：Keep the app in the foreground while syncing. If you denied access, turn on CicaTavern in Settings → Privacy & Security → Local Network.
+- 出现在：设置 → 更多 → 多端同步：配对、更改地址、立即同步时
+- 原因：两台不在同一个 WiFi（或路由器开了「AP 隔离」「访客网络」，设备之间互相看不到），那边没开 CicaTavern 或没打开「让别的设备连过来同步」，电脑的防火墙挡住了，或者地址填错了。两台手机之间：另一台锁屏了，或者应用没开着。
 - 解决：
 
 1. 两台连同一个 WiFi，那台电脑开着 CicaTavern，「让别的设备连过来同步」是打开的。
 2. Windows 防火墙：第一次打开时弹出的提示要选「专用网络」允许；点错了的话到「Windows 安全中心 → 防火墙和网络保护 → 允许应用通过防火墙」里给 CicaTavern（node.exe）勾上专用网络。Mac 在「系统设置 → 网络 → 防火墙」里允许。
 3. 「在局域网里找」找不到时，把那台电脑同步页上写的地址照抄进来，形如 192.168.1.20:8797。注意这不是浏览器打开酒馆的端口。
-4. 如果已经配对，首次同步没有完成，在设备列表点「立即同步」，不用再输配对码。展开「同步诊断」可以复制阶段、原因和耗时，不包含配对码、设备名称或地址。
+4. iPhone 和 iPad 如果拒绝过权限，请在系统设置 → 隐私与安全性 → 本地网络里开启 CicaTavern。那台设备的地址变了时点「更改地址」，保存后点「立即同步」。
+5. 手机、平板之间（4.0.1 起）：两台都打开 CicaTavern，别锁屏，再点一次。那台只是没开着的话，列表里灰字写「那台没开着，下次一起开着时再同步」，不用处理。
+6. 如果已经配对，首次同步没有完成，在设备列表点「立即同步」，不用再输配对码。展开「同步诊断」可以复制阶段、原因和耗时，不包含配对码、设备名称或地址。
 
 <a id="err-sync-pair-code"></a>
 
 ## 配对码不对
 
-- 原文：没配对上：配对码不对，或者中途断了。为了安全，这个配对码已经作废，在那边重新点「添加设备」，用新的配对码
-- 英文：Not paired: the pairing code is wrong, or the connection dropped halfway. To be safe this code no longer works: press “Add a device” there again and use the new code
-- 原文：这个配对码已经作废了：在那边重新点「添加设备」，用新的配对码
-- 英文：This pairing code no longer works: press “Add a device” there again and use the new code
-- 原文：那边没有在等配对：先在那边点「添加设备」拿到配对码
-- 英文：The other device isn't waiting to pair: press “Add a device” there to get a pairing code
-- 出现在：多端同步 → 添加设备 → 配对
-- 原因：配对码输错了、超过 5 分钟过期了，或者配到一半断了网；也可能那边还没点「添加设备」。一个配对码只能用一次：输错一次就作废，这样同一个 WiFi 里的别人没法一个个试。
-- 解决：在要连的那台上重新点「添加设备…」拿一个新的配对码，5 分钟内输入。
+- 原文：没配对上：配对码不对，或者中途断了。为了安全，这个配对码已经作废，在那边取一个新的配对码
+- 英文：Not paired: the pairing code is wrong, or the connection dropped halfway. To be safe this code no longer works: get a new one on the other device
+- 原文：这个配对码已经作废了：在那边取一个新的配对码
+- 英文：This pairing code no longer works: get a new one on the other device
+- 原文：那边没有在等配对：先在那边点「添加设备」（手机上是「让别的设备连过来」）拿到配对码
+- 英文：The other device isn't waiting to pair: press “Add a device” there (“Let another device connect” on a phone) to get a pairing code
+- 出现在：多端同步 → 添加设备（手机上是「连到另一台」）→ 配对
+- 原因：配对码输错了、超过 5 分钟过期了，或者配到一半断了网；也可能那边还没点「添加设备」（手机上是「让别的设备连过来」）。一个配对码只能用一次：输错一次就作废，这样同一个 WiFi 里的别人没法一个个试。
+- 解决：在要连的那台上重新点「添加设备…」（手机上是「让别的设备连过来」）拿一个新的配对码，5 分钟内输入。
 
 <a id="err-sync-port-busy"></a>
 
@@ -2634,6 +2728,25 @@ CicaTavern 会弹出的报错：原文（中文和英文界面各一行）、什
 - 原因：备份的格式比这边的 CicaTavern 新，这边读不全。
 - 解决：先在「设置 → 更多 → 更新」把这边更新到和导出那边一样或更新的版本，再导入。
 
+<a id="err-backup-passphrase"></a>
+
+## 备份里的密钥打不开
+
+- 也叫：口令不对、忘了口令、备份密码错误、密钥解不开
+- 原文：要先填口令。想不起来就去掉「密钥」，其余的照常导入。
+- 英文：Enter the passphrase first. If you can't remember it, untick Keys; the rest still imports.
+- 原文：口令不对，或者文件坏了。想不起来就去掉「密钥」，其余的照常导入。
+- 英文：Wrong passphrase, or the file is damaged. If you can't remember it, untick Keys; the rest still imports.
+- 原文：文件里的密钥加了口令，要先填口令
+- 英文：The keys in this file are protected by a passphrase. Enter it first
+- 原文：这份密钥是更新版本加密的，先更新 CicaTavern
+- 英文：These keys were encrypted by a newer version. Update CicaTavern first
+- 原文：文件里加密的密钥坏了，读不出来
+- 英文：The encrypted keys in this file are damaged and can't be read
+- 出现在：导入加了口令的备份，勾了「密钥」的时候；导入加了口令的供应商文件的时候（4.0.1 起）
+- 原因：口令和导出时设的不一样（大小写、中间的空格都算），或者文件没拷完整、被改过。提到「更新版本」的，是导出那边的 CicaTavern 比这边新。
+- 解决：重新输口令；输错时什么都没变，不用重新选文件。想不起来就去掉「密钥」，其余照常导入，Key 到「供应商」里再填一次，或者在旧设备上重新导一份。供应商文件想不起口令时，把口令留空，就不带 Key 导入。文件坏了就重新导出、重新拷。提到「更新版本」的，先更新这边。
+
 <a id="err-backup-busy"></a>
 
 ## 上一个备份还在导入
@@ -2684,7 +2797,7 @@ CicaTavern 会弹出的报错：原文（中文和英文界面各一行）、什
 
 - 原文：这是读小说的对话，不能在这里写；想接着这个故事玩，可以照这部小说做一张卡
 - 英文：This chat is for reading a novel and can't be written in. To play on in this story, make a card from the novel.
-- 出现在：在「读小说」导入的对话里，回到普通模式往输入框写了话发送时
+- 出现在：插件或卡的脚本往「读小说」的对话里发消息时（这种对话没有输入框，自己写不了）
 - 原因：这段对话是用来按章节读原文的，每一章是书里的文字，不是模型写的回复，不能接着往下写。
 - 解决：只读的话从「目录」选章节；想在这个故事里玩，用「创作角色卡 → 从小说开始」照这部小说做一张卡，再开新对话。
 
@@ -3282,7 +3395,7 @@ CicaTavern 会弹出的报错：原文（中文和英文界面各一行）、什
 - 英文：Invalid or oversized plugin storage request. Use smaller batches.
 - 出现在：插件按对话分批存数据时（插件自己的提示、错误日志）；设置 → 更多 → 插件 → 某个插件的「数据与容量」
 - 原因：第一条：这个插件的分批数据文件读不出来（被杀毒软件长时间占着，或者内容坏了）。这时只有分批数据存不了，插件平时存的那份（localStorage）照常。第二条：另一个窗口或设备刚改过这个插件的数据，插件拿着的是旧的。第三条：存的数据加起来超过了这个插件的容量。第四、五条：插件已经关掉或卸载，或者存的时候对话已经切走了。第六条：插件一次存得太多，或者请求的格式不对。
-- 解决：第一条到插件的「数据与容量」里点「清空分批数据」：坏文件改名后留在原来的文件夹里，插件从空的重新开始。第二条插件重新读一次就好，一般插件会自己处理。第三条在「数据与容量」里删掉不要的数据，或者按插件的说明扩容。第四、五条重新打开对话或插件。第六条是插件的问题，可以告诉作者。分批数据只在这台设备上，不随多端同步；恢复备份时，对话已经不在的那些行不会恢复。
+- 解决：第一条到插件的「数据与容量」里点「清空分批数据」：坏文件改名后留在原来的文件夹里，插件从空的重新开始。第二条插件重新读一次就好，一般插件会自己处理。第三条在「数据与容量」里删掉不要的数据，或者按插件的说明扩容。第四、五条重新打开对话或插件。第六条是插件的问题，可以告诉作者。和另一台设备同步过的话（两台都是 4.0.1 或更新），第一条清空以后，下次多端同步会把那边的数据拿回来；第二条也可能是多端同步刚写进来新的，插件重新读一次就好。恢复备份时，对话已经不在的那些行不会恢复。
 
 <a id="err-file-ref-unpacked"></a>
 
@@ -3573,9 +3686,81 @@ CicaTavern 会弹出的报错：原文（中文和英文界面各一行）、什
 - 英文："{0}" is an extension, and this version of the app cannot install extensions
 - 原文：它没在这一版上测过，可能有些地方不对。
 - 英文：It has not been tested on this version, so something may be off.
-- 出现在：把 .cicaext 拖进窗口，或在 设置 → 更多 → 扩展 里安装、更新时
-- 原因：文件不是扩展、没传完整，或者要更新版本的应用；iPhone 版不能装扩展。「没能存下现在的样子」是装之前的快照没存成，多半是磁盘空间不够。
+- 原文：这个版本的应用不能装扩展
+- 英文：This version of the app cannot install extensions
+- 原文：{0}。仍然更新的话，以后就不能退回到更新它之前。要继续吗？
+- 英文：{0}. If you update anyway, you cannot go back to before the update later. Go on?
+- 原文：第三方源里的扩展没有人替你读过代码，不能从工坊安装。信得过作者的话，向他要 .cicaext 文件自己装
+- 英文：Nobody has read the code of extensions in third-party sources for you, so they cannot be installed from the Workshop. If you trust the author, ask them for the .cicaext file and install it yourself
+- 出现在：把 .cicaext 拖进窗口，在 设置 → 更多 → 扩展 里安装、更新，或者从工坊安装、更新扩展时
+- 原因：文件不是扩展、没传完整，或者要更新版本的应用；iPhone 版不能装扩展。第三方源没有人替你审核，那里的扩展不能从工坊装。「没能存下现在的样子」是装之前的快照没存成，多半是磁盘空间不够。
 - 解决：文件的问题找作者要一份完整的；要更新版本的先更新应用；快照没存成就腾出磁盘空间再装，也可以点「仍然安装」，但以后不能退回到装它之前。
+
+<a id="err-plugin-background-net"></a>
+
+## 插件的后台任务连不上网
+
+- 原文：{0} 指向这台电脑、局域网或保留的地址，或者查不到它实际指向哪里，后台任务不能连
+- 英文：{0} leads to this computer, your local network or a reserved address, or where it leads can't be told: background tasks can't connect to it
+- 原文：{0} 用了不支持的压缩方式：{1}
+- 英文：{0} used an unsupported compression: {1}
+- 出现在：插件的后台任务联网时（4.0.1 起）
+- 原因：后台任务只能连插件写明的网址，而且要是公网上的；指向你电脑或家里局域网的一律不连。第二条是对方服务器回答的格式应用读不了。
+- 解决：不影响聊天。把这句话告诉插件作者，让他换一个网址；网址没错却查不到时，检查这台设备的网络和代理。
+
+<a id="err-plugin-background"></a>
+
+## 错误日志里：插件的后台任务没做完
+
+- 原文：连续计算超过 {0} 秒，被打断了：把活分成几段，中间 await 一下
+- 英文：it computed for over {0} s in one go and was cut off: split the work up, with an await in between
+- 原文：超过 {0} 分钟没有做完，停下了
+- 英文：not done after {0} minutes, so it was stopped
+- 原文：剧情已经不在这个任务开始时的那条回复上了，没有改
+- 英文：The story is no longer on the reply this task began with. Nothing was changed.
+- 原文：后台任务的脚本不能引用别的模块（{0}）
+- 英文：A background task's script can't import other modules ({0})
+- 原文：后台任务的进度没有存上：{0}
+- 英文：How far the background tasks got wasn't saved: {0}
+- 出现在：设置 → 更多 → 错误日志，写着「插件「…」的后台任务「…」」；设置 → 更多 → 插件 → 展开插件 →「后台任务」（4.0.1 起）
+- 原因：插件在后台做的事没做成。前两条是它算得太久或卡住了；第三条是它做到一半，你换了版本或分支，为了不写错地方就没写；第四条是插件写法不对；最后一条多半是磁盘满了。
+- 解决：不影响聊天，回复照常。没做成的不会马上重试，到下一次再接着做；想马上再试，在插件的「后台任务」里点「现在跑一次」。总出现就把这句话告诉插件作者，不想让它在后台运行，就在插件的「权限…」里关掉「后台任务」。磁盘满了先腾出空间。
+
+<a id="err-extension-malicious"></a>
+
+## 扩展被标为恶意
+
+- 也叫：扩展打不开开关、扩展被停用、恶意扩展、不能安装这个扩展
+- 原文：「{0}」的这个文件被工坊标为恶意，不能安装。{1}
+- 英文：The Workshop named this file of "{0}" malicious. It cannot be installed. {1}
+- 原文：「{0}」被工坊标为恶意，不能再打开
+- 英文：The Workshop named "{0}" malicious. It cannot be switched on
+- 原文：工坊把它标为恶意，已在每台设备上停用，不能再打开。
+- 英文：The Workshop named it malicious. It is off on every device and cannot be switched on.
+- 原文：因为被标为恶意，已在每台设备上停用，不能再打开。
+- 英文：It was named malicious, so it is off on every device and cannot be switched on.
+- 原文：它在每台设备上都停用了，不能再打开。
+- 英文：It is off on every device and cannot be switched on again.
+- 出现在：打开应用、刷新工坊时弹出的提示；设置 → 更多 → 扩展；工坊 → 已安装；安装扩展文件时
+- 原因：工坊发现这个扩展是恶意的，把它写进了下架名单。从文件装的，和名单上是同一个文件也算。
+- 解决：刷新页面；到供应商的网站换掉 API 密钥，再填新的；需要的话点「退回…」回到装它之前。详见功能里的「被标为恶意的扩展」。
+
+<a id="err-extension-publish"></a>
+
+## 发布扩展时被拦下
+
+- 也叫：扩展投不了稿、access 没写、hosts 没写、release 太小、扩展编号被占用
+- 原文：hosts 里有写得不对的地址：{0}。要写成 example.com 这样
+- 英文：hosts has addresses that are not written right: {0}. Write them like example.com
+- 原文：这个文件的编号是「{0}」，发布过的是「{1}」：更新时编号不能变
+- 英文：This file's id is "{0}", and the one published is "{1}": an update must keep the id
+- 原文：扩展编号「{0}」已经是工坊里另一个作品的：在 manifest.json 里换一个 id
+- 英文：The extension id "{0}" already belongs to another item in the Workshop: use another id in manifest.json
+- 原文：从网上加载代码：{0}
+- 英文：Loads code from the web: {0}
+- 出现在：创意工坊 → 发布 → 扩展，检查、选文件和提交时
+- 原因：`manifest.json` 里的内容不合要求，或者代码要从网上加载别的代码。冒号后面写着在哪个文件第几行。
+- 解决：地址只写域名，不带 https 和后面的路径；更新时 `id` 不变、`release` 改大；编号被占了就换一个；从网上加载的脚本下载下来放进包里。改好重新打包，再选一次文件。
 
 <a id="err-extension-failed"></a>
 

@@ -76,6 +76,10 @@ export function ensureBook(card) {
  * The uids of the entries sent in full: the one asked about, those `picked`
  * (a worldbook's first look, book-edit.mjs) and those the request names first,
  * then by order, as far as `budget` characters go.
+ * @param {any[]} entries
+ * @param {string} words
+ * @param {string} [target]
+ * @param {{ picked?: string[], budget?: number }} [more]
  */
 export function shownEntries(entries, words, target = '', { picked = [], budget = ENTRY_BUDGET } = {}) {
   const first = target.startsWith('entry:') ? target.slice(6) : null

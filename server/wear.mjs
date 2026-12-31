@@ -1,3 +1,4 @@
+// @ts-check
 // 衣柜 and who wears what. A cast member's outfits are the usual one (roster.mjs `outfit`) and those in `wardrobe`
 // ({ id, name, tags, when, was? }): the English tags are what a picture is drawn with, word for word, the name what people
 // and the story's model read; `was`, the names it had before, is what the marks written then still say. Who wears what is never kept on its own: it follows from the story's path, the marks
@@ -8,6 +9,10 @@
 import { anchorKey } from '../web/shared/draw.js'
 import { outfitSaid, wearMarks, wearValue } from '../web/shared/vn.js'
 import { findEntry, nameFor } from './roster.mjs'
+
+/** @import { Outfit, RosterEntry } from '../types/card.d.ts' */
+/** @import { Chat, StoryNode } from '../types/chat.d.ts' */
+/** An outfit as it can be worn; `temp`: the chat's alone. @typedef {Outfit & { temp?: boolean }} WornOutfit */
 
 export const USUAL = 'usual'
 export const USUAL_NAME = '平时'
@@ -24,7 +29,7 @@ export const anyWardrobe = roster => (roster ?? []).some(hasWardrobe)
 /** The wardrobe's outfit that once went by this name, or undefined. */
 const formerly = (outfits, name) => outfits?.find(item => item.was?.some(old => same(old, name)))
 
-/** An entry's outfits: the usual one first, then the wardrobe, then the chat's own (but one kept in the wardrobe and renamed there since). */
+/** An entry's outfits: the usual one first, then the wardrobe, then the chat's own (but one kept in the wardrobe and renamed there since). @param {RosterEntry} entry @param {Pick<Chat, 'wardrobe'> | null} [chat] @returns {WornOutfit[]} */
 export function outfitsOf(entry, chat = null) {
   return [
     { id: USUAL, name: USUAL_NAME, tags: entry.outfit ?? '', when: '' },
@@ -41,8 +46,11 @@ function outfitBy(entry, chat, { id = '', name = '' }) {
 
 /**
  * What each cast member with a wardrobe wears: Map(entry id → outfit { id, name, tags, when }).
- * @param path - the chat's nodes from the start to the one looked at.
- * @param options.anchor - words of the last reply (a picture's anchor): what comes after them has not happened yet.
+ * @param {Chat} chat
+ * @param {StoryNode[]} path - the chat's nodes from the start to the one looked at.
+ * @param {RosterEntry[] | null | undefined} roster
+ * @param {object} [options]
+ * @param {string} [options.anchor] - words of the last reply (a picture's anchor): what comes after them has not happened yet.
  */
 export function wearOn(chat, path, roster, { anchor = '' } = {}) {
   const worn = new Map()
@@ -151,7 +159,11 @@ export function keepClothes(chat, roster, worn, clothes) {
 
 /**
  * For 换衣服: everyone with a wardrobe, what they can wear and what they wear now.
- * @param options.all - the whole cast (换装间): those with nothing but the usual outfit too.
+ * @param {Chat} chat
+ * @param {StoryNode[]} path
+ * @param {RosterEntry[] | null | undefined} roster
+ * @param {object} [options]
+ * @param {boolean} [options.all] - the whole cast (换装间): those with nothing but the usual outfit too.
  */
 export function wearView(chat, path, roster, { all = false } = {}) {
   const worn = wearOn(chat, path, roster)

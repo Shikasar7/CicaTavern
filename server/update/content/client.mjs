@@ -1,3 +1,4 @@
+// @ts-check
 // One service lifetime = one immutable display snapshot. Only coldStart chooses different resources.
 import { randomBytes } from 'node:crypto'
 import { claim, contentStorage } from './storage.mjs'
@@ -25,6 +26,7 @@ export async function openContent(config) {
   const bootId = randomBytes(16).toString('hex')
   let state, running = null, snapshot = { content: emptyContent() }
   let ready = false, closing = false, controller = null
+  /** @type {Promise<unknown>} */
   let queue = Promise.resolve()
   let closed
   const latest = () => state.latest ? disk.proof(state.latest) : null

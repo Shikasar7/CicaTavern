@@ -1,0 +1,26 @@
+{
+  "$schema": "https://raw.githubusercontent.com/CicaTavern-Workshop/creator-kit/main/spec/schema/plugin.schema.json",
+  "format": "cicatavern-plugin",
+  "version": 1,
+  "name": "剧情速记",
+  "about": "每 5 轮在后台把新的剧情记成一两句话，放在右栏的面板里。每次调用一次模型，有辅助模型就用辅助模型；记的东西只存在插件自己那里，不进对话。",
+  "release": { "id": "juqing-suji", "version": "1.0.0", "changes": "" },
+  "requires": { "app": "4.0.1" },
+  "scripts": [
+    {
+      "type": "script",
+      "id": "story-notes",
+      "name": "记一笔",
+      "enabled": true,
+      "content": "@file src/background.js",
+      "info": "后台任务：每 5 轮读新的几轮，写成一两句话存进插件存储。",
+      "data": {}
+    }
+  ],
+  "pages": {
+    "panel": {
+      "title": "剧情速记",
+      "html": "@file src/panel.html"
+    }
+  }
+}

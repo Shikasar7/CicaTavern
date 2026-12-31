@@ -1,3 +1,4 @@
+// @ts-check
 // 酒馆助手脚本 (设置 → 写作): the player's own Tavern Helper scripts, what Tavern Helper keeps in its 全局脚本库
 // (server/global-scripts.mjs). A script file exported from Tavern Helper is imported here, one script or a folder of
 // them; each comes in switched off, as Tavern Helper imports them, and once switched on runs in every chat, before
@@ -24,7 +25,7 @@ const base64Of = file => new Promise((resolve, reject) => {
  * @param deps - { api, el, toast, guard, onChanged(view) after a change (the open chat starts them anew),
  *   openPermissions(name) (one global script's 权限), forgetData(owner) (what its frames kept in this browser) }
  */
-export async function openGlobalScripts({ api, el, toast, guard, onChanged, openPermissions, forgetData = async () => {} }) {
+export async function openGlobalScripts({ api, el, toast, guard, onChanged, openPermissions, forgetData = /** @type {(owner: string) => Promise<void>} */ (async () => {}) }) {
   dialog = dialog ?? (document.body.appendChild(el('dialog', { class: 'dialog blockwords global-scripts', 'aria-label': t`酒馆助手脚本` })))
   let view = await api('/api/global-scripts')
   const list = el('ul', { class: 'pscript-list' })

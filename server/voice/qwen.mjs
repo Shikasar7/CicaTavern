@@ -1,3 +1,4 @@
+// @ts-check
 // Qwen-Audio-TTS on Alibaba Cloud Bailian (DashScope) through a provider set up
 // with the 通义千问 template: its key, and its address with /compatible-mode/v1
 // swapped for DashScope's own /api/v1 (the compatible mode has no /audio/speech).
@@ -18,6 +19,7 @@ export { QWEN_TTS_MODELS }
 const INSTRUCTION_MAX = 100
 
 // The system voices both qwen-audio-3.1 models have (the plus model has only these).
+/** @type {[string, () => string][]} */
 const SYSTEM = [
   ['longanhuan_v3.1', () => msg`龙安欢（女声）`],
   ['longanlingxin_v3.1', () => msg`龙安灵心（女声）`],
@@ -26,6 +28,7 @@ const SYSTEM = [
 ]
 export const QWEN_VOICES = SYSTEM.map(([id]) => id)
 // The other models' system voices, a few of each (Bailian's voice lists, 2026-12-16), the first that matches.
+/** @type {[RegExp, () => (string | string[])[]][]} */
 const MODEL_VOICES = [
   [/^qwen-audio-3\.0-tts-plus/, () => ['longanlingxin', 'longanlufeng']],
   [/^qwen-audio-3\.0-/, () => ['longanfengyue', 'longanyuanfei', 'longanlingxi', 'longanxiaoxin']],

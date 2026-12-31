@@ -1,3 +1,4 @@
+// @ts-check
 // What an update changes (共同更新, plans/19 第五节 4): a proposal's file against the version up now, for its author to
 // read before trying or adopting it. JSON (a 内容包, a card's data) line by line as pretty-printed; a plugin by its
 // scripts and pages, each a section of code; a 文件包 or mod: its files added, gone and changed, and the card's data.

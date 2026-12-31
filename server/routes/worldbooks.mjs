@@ -1,3 +1,4 @@
+// @ts-check
 // Card-owned books and standalone books share editing and export semantics.
 import { cardSummary } from '../cards.mjs'
 import { mountChange } from '../chats.mjs'

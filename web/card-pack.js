@@ -1,3 +1,4 @@
+// @ts-check
 // 导出角色卡 → 带上图片和设置 (the card's ⋯, and 创作角色卡 → 状态栏与门面): tick what goes with the card
 // (server/card-pack.mjs says what it has), and take the zip. web/app.js loads this file when the window is first
 // opened, so a server started before the file existed still serves the page.

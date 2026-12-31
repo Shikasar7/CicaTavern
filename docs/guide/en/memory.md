@@ -66,7 +66,7 @@ Each of these affects one turn, and the next is back to normal. If every turn ha
 ## See what each turn costs
 
 - **The last turn**: “Last turn” in the right pane. The higher “Cache hit” is, the more you save. Below 80% it turns a warning color. If you use a relay, keep an eye on “Model returned”: when the relay changes routes, the cache breaks, and this is where it shows.
-- **Over time**: “Usage” at the bottom of the left pane, then “Today”, “7 days” or “30 days”. In “Input per turn” each bar is one turn. A bar where “Uncached input” or “Cache write” suddenly jumps is an expensive turn. Click “Show per-turn table” for the exact numbers.
+- **Over time**: “Usage” at the bottom of the left pane, then “Today”, “7 days” or “30 days”. In “Input per call” each bar is one call to a model. A bar where “Uncached input” or “Cache write” suddenly jumps is an expensive turn. Click “Show per-call table” for the exact numbers.
 
 “Equivalent cost” is an estimate for Claude only, based on Anthropic's public prices. Other models show “—”. What you really paid is on your provider's bill. Everything in the usage window: [Details](../reference/memory.md#usage-dashboard)
 

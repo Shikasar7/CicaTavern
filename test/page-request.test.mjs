@@ -10,6 +10,7 @@ import path from 'node:path'
 import { createApp } from '../server/http.mjs'
 import { createPageAsks, fromTavern, throughPage } from '../server/page-request.mjs'
 import { browserPath, openPage } from './browser-page.mjs'
+import { STANDS_FOR } from '../web/shared/th-api.js'
 
 const base = { chatId: 'c', providerApi: 'openai-completions', modelId: 'm1', stream: true, thinkingOff: false, effort: null }
 const request = () => ({ system: '系统', messages: [{ role: 'user', content: '你好', cache: true }, { role: 'assistant', content: '嗯' }, { role: 'user', content: '走吧' }], maxTokens: 900 })
@@ -179,7 +180,7 @@ test('in the app: a preset’s script changes the request once the player allows
   assert.match(log, /这个监听坏了/)
   assert.match(log, /temperature/)
   const kept = await page.evaluate("Object.keys(localStorage).map(key => localStorage.getItem(key)).find(text => text.includes('1.13.5')) ?? ''")
-  assert.match(kept, /4\.8\.0/)
+  assert.ok(kept.includes(STANDS_FOR.helper))
   assert.match(kept, /改请求/)
   // Not allowed: the next one goes as the app made it, unasked.
   await call(`/api/presets/${preset.id}/script-permissions`, 'PUT', { kind: 'request', decision: 'deny' })

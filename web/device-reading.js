@@ -1,5 +1,7 @@
+// @ts-check
 // The place in the story and what was typed and not sent, on a phone: the page there can go at any moment, by itself or
 // with the app. Kept by the app on the device; never in the settings, a story's export or the sync. Nothing here sends.
+// In a browser (4.0.1, plans/91) what was typed is kept the same way, by the browser; the place is not.
 /** Of what was typed and not sent in a chat, that of the line of the story on screen: of the drafts written after a message of it, the one furthest on; else the newest. */
 export function draftFor(lines, path) {
   if (!Array.isArray(lines) || !lines.length) return null
@@ -44,7 +46,41 @@ export function phoneShelf(shelf) {
   return { postMessage: async ({ op, ...data }) => ops[op](data) }
 }
 
-export function deviceReading(bridge, { chat, box, input, writers, setWriters, fit, zoom, atBottom, reveal, settle, realign, warn }) {
+/** Of a chat's drafts, those the story has by now: sent, and answered with this page not there to hear of it. */
+const sentSince = (lines, path) => (lines ?? []).filter(line => {
+  const at = (path ?? []).findIndex(node => node.id === line?.node)
+  return at >= 0 && path.slice(at + 1).some(node => node.role === 'user' && String(node.text ?? '').trim() === String(line.text ?? '').trim())
+})
+
+const IN_BROWSER = 'cicatavern.device.'
+const BROWSER_DAYS = 7
+/** phoneShelf's files in a browser's own storage, each with when it was written: gone after as many days as a phone's. Null where a page may keep nothing. */
+export function browserShelf(storageOf, now = Date.now) {
+  try {
+    const storage = storageOf()
+    const kept = () => Object.keys(storage).filter(name => name.startsWith(IN_BROWSER))
+    for (const name of kept()) if (!(now() - parseInt(storage.getItem(name), 10) < BROWSER_DAYS * 86400000)) storage.removeItem(name)
+    return {
+      read: name => (storage.getItem(IN_BROWSER + name) || '').replace(/^\d+ /, ''),
+      write(name, text) {
+        try {
+          if (text) storage.setItem(IN_BROWSER + name, now() + ' ' + text)
+          else storage.removeItem(IN_BROWSER + name)
+          return true
+        } catch {
+          return false
+        }
+      },
+      drafts: () => kept().length,
+      forget: () => /** @type {undefined} */ (kept().forEach(name => storage.removeItem(name))) || true,
+    }
+  } catch {
+    return null
+  }
+}
+
+/** @param place - whether where the story was left is kept too (a phone's app); a browser keeps the drafts only. */
+export function deviceReading(bridge, { chat, box, input, writers, setWriters, fit, zoom, atBottom, reveal, settle, realign, warn, place: keepsPlace = true }) {
   if (!bridge) return null
   let warned = false
   async function request(op, data = {}) {
@@ -62,7 +98,7 @@ export function deviceReading(bridge, { chat, box, input, writers, setWriters, f
   function savePlace() {
     clearTimeout(scrolling)
     scrolling = null
-    if (paused) return
+    if (paused || !keepsPlace) return
     const current = chat()
     if (!current) return
     // A zero-height transcript no longer has a measurable scroll position.
@@ -104,10 +140,20 @@ export function deviceReading(bridge, { chat, box, input, writers, setWriters, f
   // Send only actual edits. Clearing the composer while a reply is in flight
   // must not look like the player deleting the draft.
   let typing, pending, reading
+  // Where what is in the box is kept: { chat, node, text }. The story goes on under it (a reply comes in while it is
+  // typed), and the next edit is of the same words, not of new ones on a later line.
+  let held = null
   function flush() {
     clearTimeout(typing)
     if (!pending) return
+    const { chat: id, node, text } = pending
+    // A swipe can change the tip without changing the text in the box. Clear only the displayed draft.
+    if (!text && held?.chat === id) pending.node = held.node
+    if (text && held?.chat === id && held.node !== node && chat()?.path?.some(one => one.id === held.node)) {
+      void request('writeDraft', { chat: id, node: held.node, text: '', writers: [] })
+    }
     void request('writeDraft', pending)
+    held = text ? { chat: id, node, text } : null
     pending = null
   }
   function edited() {
@@ -119,6 +165,7 @@ export function deviceReading(bridge, { chat, box, input, writers, setWriters, f
   }
   function switchTo(next) {
     flush()
+    held = null
     reading = null
     clearTimeout(scrolling)
     scrolling = null
@@ -135,10 +182,13 @@ export function deviceReading(bridge, { chat, box, input, writers, setWriters, f
     const draftRead = reading = request('readDraft', { chat: target })
     void draftRead.then(kept => {
       if (draftRead !== reading) return
-      const draft = draftFor(kept?.lines, chat()?.path)
+      const gone = sentSince(kept?.lines, chat()?.path)
+      for (const { node } of gone) void request('writeDraft', { chat: target, node, text: '', writers: [] })
+      const draft = draftFor(kept?.lines?.filter(line => !gone.includes(line)), chat()?.path)
       if (chat()?.id !== target || input.value || pending || !draft?.text || typeof draft.text !== 'string') return
       if (!Array.isArray(draft.writers) || !draft.writers.every(w => typeof w === 'string')) return
       input.value = draft.text
+      held = { chat: target, node: draft.node ?? '', text: draft.text }
       setWriters(draft.writers)
       fit()
     })
@@ -147,7 +197,20 @@ export function deviceReading(bridge, { chat, box, input, writers, setWriters, f
     if (!id || !text) return
     if (chat()?.id === id) reading = null
     flush()
+    if (held?.chat === id && held.text === text) held = null
     void request('writeDraft', { chat: id, text: '', writers: [], ifText: text })
+  }
+  /** A turn ended that this page did not hear the end of: what of the drafts is in the story now has been sent, out of the box too. */
+  async function arrived(view) {
+    flush()
+    for (const { node, text } of sentSince((await request('readDraft', { chat: view.id }))?.lines, view.path)) {
+      void request('writeDraft', { chat: view.id, node, text: '', writers: [] })
+      if (held?.chat === view.id && held.node === node) held = null
+      if (chat()?.id !== view.id || input.value !== text) continue
+      input.value = ''
+      setWriters([])
+      fit()
+    }
   }
   box.addEventListener('scroll', () => {
     if (paused) return
@@ -178,6 +241,6 @@ export function deviceReading(bridge, { chat, box, input, writers, setWriters, f
   window.addEventListener('pageshow', resume)
   window.addEventListener('cicatavern-reading-pause', suspend)
   window.addEventListener('cicatavern-reading-resume', resume)
-  return { initial, edited, flush, switchTo, sent, savePlace, restorePlace, seen: version => request('seen', { version }),
+  return { initial, keepsPlace, edited, flush, switchTo, sent, arrived, savePlace, restorePlace, seen: version => request('seen', { version }),
     record: () => request('record'), forgetDrafts: () => request('forgetDrafts') }
 }

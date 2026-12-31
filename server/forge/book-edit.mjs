@@ -1,3 +1,4 @@
+// @ts-check
 // 对话修改 for a worldbook as a whole (世界书 → 对话修改): an imported book or
 // a card's own one. The user says what to change, or for an empty book what it
 // should hold, and the model writes each changed entry out in full (blocks.mjs);
@@ -9,6 +10,9 @@ import { editBook, editBookInfo } from '../worldbook.mjs'
 import { LONG_TOKENS, WRITING_RULES } from './prompts.mjs'
 import { attr, bodyFor, historyLines, readBlocks, splitKeys } from './blocks.mjs'
 import { ENTRY_BUDGET, bookBlock, modeOf, shownEntries } from './edit.mjs'
+
+/** @import { WorldBook } from '../../types/worldbook.d.ts' */
+/** A turn of the talk so far, as index.mjs keeps it. @typedef {{ user: { text: string }, assistant?: any, outcome?: any }} Turn */
 
 // Entries the first look at a long book may ask to read.
 const PICK_MAX = 60
@@ -29,6 +33,8 @@ function contents(entries) {
 /**
  * The first look at a long book: its contents and the request; the answer names the entries to read. `card`: the
  * book is a card's own, looked at for 修改角色卡's 对话修改 (a request about the card's other parts reads none).
+ * @param {WorldBook} book
+ * @param {{ text?: string, target?: string, turns?: Turn[], card?: boolean }} [options]
  */
 export function pickRequest(book, { text, target = '', turns = [], card = false } = {}) {
   const history = historyLines(turns)
@@ -84,6 +90,8 @@ ${own ? '' : '<book name="书名">给玩家看的简介</book>\n'}
  * The request for one edit of a book. `own`: a card's own book (no name of its
  * own); `picked`: the uids a first look asked to read (pickRequest). Returns
  * { request, shown }, shown being the uids sent in full: only those can change.
+ * @param {WorldBook} book
+ * @param {{ text?: string, target?: string, turns?: Turn[], reply?: string, own?: boolean, picked?: string[] }} [options]
  */
 export function bookEditRequest(book, { text, target = '', turns = [], reply = '简体中文', own = false, picked = [] } = {}) {
   const shown = shownEntries(book.entries, `${text}\n${target}`, target, { picked })
@@ -109,6 +117,9 @@ const flag = value => (value === 'true' ? true : value === 'false' ? false : nul
  * `mode` is 'constant' or 'keyword' when it changes, `enabled` a boolean when it
  * changes. Entries not sent in full (`shown`), and with a `target` anything else,
  * are left out.
+ * @param {unknown} text
+ * @param {WorldBook} book
+ * @param {{ shown?: string[] | null, target?: string, own?: boolean }} [options]
  */
 export function readBookEdit(text, book, { shown = null, target = '', own = false } = {}) {
   const { reply, blocks } = readBlocks(text, ['entry', 'new_entry', 'remove_entry', 'book'])

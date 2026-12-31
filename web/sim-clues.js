@@ -1,3 +1,4 @@
+// @ts-check
 // 线索: the page of the board's ledger for what the story's 悬案 has come to (shared/sim/mystery.js): its question, the
 // clues had and the places of those not had, two of which the player may put side by side, and what came of that.
 import { mysteryOf, mysteryState } from '/shared/sim/mystery.js'

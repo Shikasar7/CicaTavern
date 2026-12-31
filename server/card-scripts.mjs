@@ -1,3 +1,4 @@
+// @ts-check
 // A card's Tavern Helper scripts that follow the story's variables (helper-scripts.mjs, kind 'hooks'), run on the
 // server as MVU runs them in SillyTavern: at a chat's start (VARIABLE_INITIALIZED), and around each reply's update
 // (VARIABLE_UPDATE_STARTED, COMMAND_PARSED with the commands they may change, VARIABLE_UPDATE_ENDED with the new
@@ -50,6 +51,118 @@ import { IFRAME_EVENTS, MVU_EVENTS, TAVERN_EVENTS, isHostEvent, mayRunOnPage, mi
 
 export { MVU_EVENTS, TAVERN_EVENTS }
 
+/** @import { Card, FileJson, HelperItem, ImportedPreset } from '../types/card.d.ts' */
+/** @import { Chat, StateTree } from '../types/chat.d.ts' */
+/** @import { WorldBook } from '../types/worldbook.d.ts' */
+/** @typedef {ReturnType<typeof import('./store.mjs').createStore>} Store */
+/** @typedef {import('quickjs-emscripten').QuickJSContext} VM */
+/** @typedef {import('quickjs-emscripten').QuickJSRuntime} Runtime */
+
+/** A Tavern Helper script as a file has it, or as kept: only what is looked at here, each field checked first. @typedef {FileJson} RawScript */
+/**
+ * A script that runs here (hookScriptsFrom), as kept in hook-scripts.json.
+ * @typedef {object} HookScript
+ * @property {string} name
+ * @property {string} content
+ * @property {string} [key] - the name what it stores is kept under, where another script here has its name.
+ * @property {Record<string, any>} [data] - its own variables as shipped.
+ * @property {string} [plugin] - the plugin it came with, by id.
+ * @property {string} [keptAs] - the name its plugin's storage began under.
+ * @property {string[]} [allowed] - what its plugin may do; absent for any script but a plugin's.
+ * @property {string[]} [off] - of what its plugin declared, what the player turned off.
+ * @property {string} [pluginName]
+ */
+/**
+ * A script for the page (web/card-scripts.js).
+ * @typedef {object} PageScript
+ * @property {string} name
+ * @property {string} [keptAs]
+ * @property {string} id
+ * @property {string} content
+ * @property {boolean} remote
+ * @property {string[]} buttons
+ * @property {string[]} events - the names it listens for.
+ * @property {Record<string, any>} data
+ * @property {boolean} [onServer] - it runs here too: on the page only for its slash commands.
+ * @property {string} [plugin]
+ */
+/** 脚本按钮 of the scripts run here: whose, and its name. @typedef {{ script: string, name: string, plugin?: string }} ServerButton */
+/** @typedef {{ page: PageScript[], server: ServerButton[] }} ScriptButtons */
+/**
+ * hook-scripts.json, beside a card. Any version may have written it.
+ * @typedef {object} SavedScripts
+ * @property {number} [v] - LIST_VERSION; absent before there was one.
+ * @property {string} [sign] - of the picture they were read from; '' for one imported.
+ * @property {boolean} [imported]
+ * @property {HookScript[]} [scripts]
+ * @property {any} [buttons] - as a page showed them when it was written.
+ * @property {RawScript[]} [helpers] - all the card's scripts, as they came; absent on the oldest.
+ */
+/** Whose scripts a sandbox runs; `prefix` goes before their names in a chat's storage. @typedef {{ key: string, kind: 'card' | 'preset' | 'global', id: string, name: string, prefix: string }} Owner */
+/**
+ * A script in its sandbox.
+ * @typedef {object} BoxScript
+ * @property {string} name
+ * @property {string} key
+ * @property {string} keptAs
+ * @property {Record<string, any>} data
+ * @property {VM} vm
+ * @property {boolean} broken - it failed: left out from then on.
+ * @property {Set<string>} listens
+ * @property {Set<string> | null} allowed - null: held to nothing (no plugin's).
+ * @property {Set<string>} off
+ * @property {string | null} plugin
+ * @property {string | null} pluginId
+ */
+/** What a script said while an event ran, for the page. @typedef {{ script: string, level: string, text: string, audio?: any, plugin?: string }} Note */
+/** A floor of the chat as an event has it: a node, or one being written. @typedef {any} Floor */
+/** The variables as MVU hands them over. @typedef {FileJson & { stat_data: StateTree }} MvuData */
+/**
+ * The event a sandbox is running.
+ * @typedef {object} ActiveEvent
+ * @property {Card} card
+ * @property {Chat} chat
+ * @property {{ base: WorldBook[], all: WorldBook[] } | null} books - null: no script here reads any.
+ * @property {any} [bookList] - their names, as bookNames gives them.
+ * @property {any} regexes - chats.mjs chatRegexes; null as for books.
+ * @property {any} prints - the workshop's plugins, by id.
+ * @property {Set<string>} writers
+ * @property {any} reads
+ * @property {Note[]} notes
+ * @property {boolean} settling
+ * @property {boolean} prefix - a book was changed where the chat's prefix holds it.
+ * @property {boolean} changed
+ * @property {AbortSignal} signal
+ * @property {number} [modelCalls]
+ */
+/**
+ * @typedef {object} Sandbox
+ * @property {Owner} owner
+ * @property {string} sign - what it was opened from.
+ * @property {Runtime} runtime
+ * @property {BoxScript[]} scripts
+ * @property {NodeJS.Timeout | null} timer
+ * @property {ActiveEvent | null} active
+ * @property {Promise<unknown>} queue
+ * @property {Set<Promise<unknown>>} pending
+ * @property {boolean} books - whether a script of it asks for books, or for regex.
+ * @property {boolean} regexes
+ */
+/**
+ * What an event is about, for the scripts that hear it.
+ * @typedef {object} EventContext
+ * @property {Card} card
+ * @property {Chat} chat
+ * @property {MvuData} current - MVU data of the latest floor.
+ * @property {Floor[]} path - the floors, the last the latest.
+ * @property {string} [text] - the latest floor's text.
+ * @property {0 | 'variables' | null} [currentAt] - where the event's arguments hold the latest floor's variables.
+ * @property {Note[]} [notes]
+ * @property {boolean} [settling]
+ * @property {AbortSignal} [signal]
+ * @property {() => void} [onPrefix]
+ */
+
 // An event a page script listens for by name: eventOn('x'), eventOn(getButtonEvent('x')), eventOnButton('x').
 const LISTENED = /\b(?:eventOn|eventOnce|eventMakeFirst|eventMakeLast|eventOnButton)\(\s*(?:getButtonEvent\(\s*)?(['"`])([^'"`$\n]{1,60})\1/g
 // A whole card's scripts at most (bundles carry Zod and lodash: a big card's three came to 1.3 MB).
@@ -73,10 +186,12 @@ const STORAGE_MAX = 200_000
 const MAX_SCRIPT_DATA = 200_000
 const MVU_KEYS = ['stat_data', 'display_data', 'delta_data', 'initialized_lorebooks', 'schema']
 
+/** @param {unknown} value @returns {value is Record<string, any>} */
 const isObject = value => value !== null && typeof value === 'object' && !Array.isArray(value)
+/** @param {StateTree | null | undefined} state @returns {MvuData} */
 const mvuData = state => ({ stat_data: structuredClone(state ?? {}), display_data: structuredClone(state ?? {}), delta_data: {}, initialized_lorebooks: {} })
 
-/** The story state in what a script left as the variables: MVU's stat_data, else its plain keys. */
+/** The story state in what a script left as the variables: MVU's stat_data, else its plain keys. @param {unknown} data @param {StateTree} before @returns {StateTree} */
 function stateOf(data, before) {
   if (!isObject(data)) return before
   if (isObject(data.stat_data)) return data.stat_data
@@ -84,17 +199,18 @@ function stateOf(data, before) {
   return Object.keys(plain).length ? plain : before
 }
 
+/** @type {(script: string, message: string) => void} */
 let report = () => {}
 
 // What a plugin may do (web/shared/abilities.js), as its refusals name it.
-const abilityName = code => wordsOf(code, abilityWords({ t: pageMsg })).short
+const abilityName = (/** @type {string} */ code) => wordsOf(code, abilityWords({ t: pageMsg })).short
 
-/** `fn(script, message)` when a card's script cannot load or fails (the error log, server/http.mjs). */
+/** `fn(script, message)` when a card's script cannot load or fails (the error log, server/http.mjs). @param {typeof report} fn */
 export function onCardScriptProblem(fn) {
   report = fn
 }
 
-/** A card's scripts that run here, from its file's extensions: [{ name, content }], the author's enabled ones. */
+/** A card's scripts that run here, from its file's extensions: [{ name, content }], the author's enabled ones. @param {unknown} extensions */
 export function hookScriptsOf(extensions) {
   return hookScriptsFrom(helperScriptsOf(extensions))
 }
@@ -105,27 +221,30 @@ const LIST_VERSION = 2
 
 /** Names as they come, the second of a name and on as 名字#2…: each script keeps its own variables and storage. */
 function uniqueNames() {
+  /** @type {Map<string, number>} */
   const named = new Map()
-  return name => {
+  return (/** @type {string} */ name) => {
     const n = (named.get(name) ?? 0) + 1
     named.set(name, n)
     return n === 1 ? name : `${name}#${n}`
   }
 }
 
-/** A card's variables as its author shipped them, in either shape cards keep tavern_helper: an object, or pairs. */
+/** A card's variables as its author shipped them, in either shape cards keep tavern_helper: an object, or pairs. @param {any} extensions */
 function shippedVariables(extensions) {
   const helper = extensions?.tavern_helper
   const value = Array.isArray(helper) ? helper.find(pair => Array.isArray(pair) && pair[0] === 'variables')?.[1] : helper?.variables
   return shippedData({ data: value })
 }
 
-/** A script's own variables as its author shipped them (getVariables({ type: 'script' }) starts from these). */
+/** A script's own variables as its author shipped them (getVariables({ type: 'script' }) starts from these). @param {{ data?: unknown }} script @returns {Record<string, any>} */
 const shippedData = script => (isObject(script.data) && JSON.stringify(script.data).length <= MAX_SCRIPT_DATA ? script.data : {})
 
 /**
  * The scripts of a list (a card's, a preset's) that run here: [{ name, content, key?, data? }], the enabled ones. `key`:
  * the name what it stores is kept under, where another script here has its name; `data`: its own variables as shipped.
+ * @param {RawScript[]} scripts
+ * @returns {HookScript[]}
  */
 function hookScriptsFrom(scripts) {
   const kinds = helperSummary(scripts)
@@ -156,14 +275,17 @@ function hookScriptsFrom(scripts) {
 // A script listed (helperSummary, kept from when it was read in) that may give the bar something: one run on the page, one
 // with buttons, or one whose code puts buttons up (read from its code since 2026-12-06: a list kept from before has not
 // those names, but has the use).
-const mayHaveButtons = item => mayRunOnPage(item) || Boolean(item.buttons?.length) || Boolean(item.uses?.includes('buttons'))
+const mayHaveButtons = (/** @type {HelperItem} */ item) => mayRunOnPage(item) || Boolean(item.buttons?.length) || Boolean(item.uses?.includes('buttons'))
 
+/** @param {unknown} extensions */
 function buttonsFrom(extensions) {
   return buttonsFromScripts(helperScriptsOf(extensions))
 }
 
+/** @param {RawScript[]} scripts */
 function buttonsFromScripts(scripts) {
   const kinds = helperSummary(scripts)
+  /** @type {ScriptButtons} */
   const value = { page: [], server: [] }
   // Two page scripts of one name: the second and on as 名字#2…, so each runs and keeps its own variables (the page keys
   // them by owner and name). The first keeps its name, and what it saved.
@@ -174,7 +296,7 @@ function buttonsFromScripts(scripts) {
     const info = kinds[i]
     if (!info?.on) return
     // A plugin's say whose they are: the page shows them only when its plugin declared buttons, as with the page's below.
-    if (info.kind === 'hooks') value.server.push(...info.buttons.map(name => ({ script: info.name, name, ...(script.plugin ? { plugin: String(script.plugin) } : {}) })))
+    if (info.kind === 'hooks') value.server.push(...info.buttons.map((/** @type {string} */ name) => ({ script: info.name, name, ...(script.plugin ? { plugin: String(script.plugin) } : {}) })))
     if (runsOnPage(info) && typeof script.content === 'string' && script.content.length <= MAX_PAGE_SOURCE) {
       // The names it listens for, as written in its code: a button hidden from the bar, an event a card's frame emits.
       const events = [...new Set([...script.content.matchAll(LISTENED)].map(match => match[2]).filter(name => info.kind !== 'hooks' && !isHostEvent(name)))]
@@ -194,22 +316,24 @@ function buttonsFromScripts(scripts) {
  * A JSON card imported before its scripts were kept (only the buttons it had then): its scripts as near as they can be
  * made again, once. The page's and the server's scripts are kept whole, so the names their code writes come back whole;
  * a name only in a script's settings was kept as it was shown then (cut at 30 characters, spaces squeezed), and stays so.
+ * @param {SavedScripts} saved
  */
 function helpersOfOldList(saved) {
-  const shown = name => String(name ?? '').replace(/[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, '').replace(/\s+/g, ' ').trim().slice(0, 30)
-  const set = (content, names) => {
+  const shown = (/** @type {unknown} */ name) => String(name ?? '').replace(/[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, '').replace(/\s+/g, ' ').trim().slice(0, 30)
+  const set = (/** @type {any} */ content, /** @type {string[] | undefined} */ names) => {
     const written = codeButtons(content)
     return { enabled: true, buttons: (names ?? []).filter(name => !written.some(full => shown(full) === name)).map(name => ({ name, visible: true })) }
   }
-  const page = (saved.buttons?.page ?? []).map(entry => ({ type: 'script', enabled: true, name: entry.name, id: entry.name, content: String(entry.content ?? ''), data: entry.data ?? {}, button: set(entry.content, entry.buttons), ...(entry.plugin ? { plugin: entry.plugin } : {}) }))
-  const server = (saved.scripts ?? []).map(entry => ({ type: 'script', enabled: true, name: entry.name, id: entry.name, content: String(entry.content ?? ''), button: set(entry.content, (saved.buttons?.server ?? []).filter(one => one.script === entry.name).map(one => one.name)) }))
+  const page = (saved.buttons?.page ?? []).map((/** @type {any} */ entry) => ({ type: 'script', enabled: true, name: entry.name, id: entry.name, content: String(entry.content ?? ''), data: entry.data ?? {}, button: set(entry.content, entry.buttons), ...(entry.plugin ? { plugin: entry.plugin } : {}) }))
+  const server = (saved.scripts ?? []).map(entry => ({ type: 'script', enabled: true, name: entry.name, id: entry.name, content: String(entry.content ?? ''), button: set(entry.content, (saved.buttons?.server ?? []).filter((/** @type {ServerButton} */ one) => one.script === entry.name).map((/** @type {ServerButton} */ one) => one.name)) }))
   return [...server, ...page]
 }
 
 // Events only some scripts hear (plans/56): what the app saved of a story, a plugin's with `system` only; which world book
 // entries a turn took, a script that may read the books (a plugin's that declared `book`; a card's, a preset's).
+/** @type {Record<string, string>} */
 const EVENT_NEEDS = { compacted: 'system', memoryChanged: 'system', world_info_activated: 'book' }
-/** Whether a script ({ broken, listens, pluginId, allowed }) hears an event of `type`. */
+/** Whether a script ({ broken, listens, pluginId, allowed }) hears an event of `type`. @param {Pick<BoxScript, 'broken' | 'listens' | 'pluginId' | 'allowed'>} script @param {string} type */
 export function scriptHears(script, type) {
   if (script.broken || !script.listens.has(type)) return false
   const need = EVENT_NEEDS[type]
@@ -221,6 +345,8 @@ export function scriptHears(script, type) {
 // ─── Inside the sandbox ─────────────────────────────────────────────────
 // Put in as source text before each script: it uses nothing from outside itself but `__host` (hostCall below).
 function sandboxSide() {
+  // The sandbox's own global, not this process's: whatever the lines below put on it.
+  /** @type {any} */
   const g = globalThis
   const clone = value => (value === undefined ? undefined : JSON.parse(JSON.stringify(value)))
   const isObj = value => value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -235,6 +361,7 @@ function sandboxSide() {
     if (answer && answer.error) throw answer.code ? Object.assign(new Error(answer.error), { code: answer.code }) : new Error(answer.error)
     return answer ? answer.value : undefined
   }
+  /** @type {string[]} */
   const errors = []
   // What a script let fail, for the error log; not what the player turned off (`not-allowed`).
   const failed = error => { if (!(error && error.code === 'not-allowed')) errors.push(String(error && error.message || error).slice(0, 300)) }
@@ -253,6 +380,7 @@ function sandboxSide() {
   // event is over; what it puts off further does not run.
   let now = 0
   let nextId = 0
+  /** @type {{ id: number, at: number, fn: any, args: any[] }[]} */
   const timers = []
   g.setTimeout = (fn, ms = 0, ...args) => {
     const id = ++nextId
@@ -299,14 +427,21 @@ function sandboxSide() {
   g.jQuery = g.$
 
   // ── What one event hands in (set by __fire) ──
+  /** @type {Record<string, any>} */
   let current = { stat_data: {}, display_data: {}, delta_data: {}, initialized_lorebooks: {} }
+  /** @type {any[]} */
   let messages = []
   let lastId = 0
+  /** @type {Record<string, any>} */
   let chatVars = {}
+  /** @type {Record<string, any>} */
   let globalVars = {}
+  /** @type {Record<string, any>} */
   let cardVars = {}
+  /** @type {Record<string, any>} */
   let storage = { local: {}, vars: {} }
   let names = { user: '', char: '' }
+  /** @type {{ own: string, mounted: string[], global: string[], chat: string[], bound: string }} */
   let books = { own: '', mounted: [], global: [], chat: [], bound: '' }
   let chatId = ''
 
@@ -330,6 +465,7 @@ function sandboxSide() {
   g.sessionStorage = makeStorage('local')
 
   // ── Events: one bus for every script of the card is the server's; here, this script's listeners ──
+  /** @type {Record<string, any[]>} */
   const listeners = {}
   g.__listeners = listeners
   const on = (type, fn, first = false) => {
@@ -371,7 +507,7 @@ function sandboxSide() {
     return into
   }
   const chatShape = () => merge(clone(chatVars), { stat_data: clone(current.stat_data || {}) })
-  const getVariables = (option = {}) => {
+  const getVariables = (/** @type {any} */ option = {}) => {
     const type = option && option.type ? option.type : 'chat'
     if (type === 'message') {
       const at = messageIndex(option.message_id)
@@ -390,7 +526,7 @@ function sandboxSide() {
     for (const key of Object.keys(current)) delete current[key]
     Object.assign(current, next)
   }
-  const replaceVariables = (variables, option = {}) => {
+  const replaceVariables = (/** @type {any} */ variables, /** @type {any} */ option = {}) => {
     const type = option && option.type ? option.type : 'chat'
     if (type === 'message') {
       if (messageIndex(option.message_id) === lastId) setCurrent(variables)
@@ -405,7 +541,7 @@ function sandboxSide() {
     if (type === 'global') globalVars = clone(isObj(variables) ? variables : {})
     else if (type === 'script') storage.vars = clone(isObj(variables) ? variables : {})
   }
-  const updateVariablesWith = (fn, option = {}) => {
+  const updateVariablesWith = (/** @type {any} */ fn, /** @type {any} */ option = {}) => {
     const variables = (option && option.type === 'message' && messageIndex(option.message_id) === lastId) ? clone(current) : getVariables(option)
     const result = fn(variables)
     const done = value => {
@@ -434,8 +570,8 @@ function sandboxSide() {
     updateVariablesWith(v => {
       const keys = pathKeys(path)
       const parent = keys.slice(0, -1).reduce((o, k) => (o && typeof o === 'object' ? o[k] : undefined), v)
-      if (parent && typeof parent === 'object' && keys.length && Object.prototype.hasOwnProperty.call(parent, keys.at(-1))) {
-        delete parent[keys.at(-1)]
+      if (parent && typeof parent === 'object' && keys.length && Object.prototype.hasOwnProperty.call(parent, /** @type {string} */ (keys.at(-1)))) {
+        delete parent[/** @type {string} */ (keys.at(-1))]
         found = true
       }
       return v
@@ -453,7 +589,7 @@ function sandboxSide() {
     data: m.message_id === lastId ? current : clone(m.data || {}), extra: extraOf(m),
     swipe_id: 0, swipes: [m.message], swipes_data: [m.message_id === lastId ? current : clone(m.data || {})], swipes_info: [{}],
   })
-  g.getChatMessages = (range = 'latest', option = {}) => {
+  g.getChatMessages = (/** @type {any} */ range = 'latest', /** @type {any} */ option = {}) => {
     let from = lastId
     let to = lastId
     if (typeof range === 'number') from = to = messageIndex(range)
@@ -485,6 +621,7 @@ function sandboxSide() {
   g.refreshOneMessage = async () => {}
   g.formatAsDisplayedMessage = text => String(text ?? '')
   // A script's own macros (registerMacroLike): over each turn's message (__applyMacros), and in substitudeMacros.
+  /** @type {any[]} */
   const macroLikes = []
   const applyMacroLikes = (text, context) => {
     let out = String(text ?? '')
@@ -536,6 +673,7 @@ function sandboxSide() {
     if (at >= 0) macroLikes.splice(at, 1)
   }
   g.__macroCount = () => macroLikes.length
+  /** @type {any} */
   let macroState = null
   g.__applyMacros = () => {
     const payload = JSON.parse(g.__payload)
@@ -643,15 +781,22 @@ function sandboxSide() {
 
   // ── Who is playing: read-only, as a card frame has them (compat.js) ──
   g.getCharacterNames = () => [names.char]
+  g.getCharacterIds = () => [`${names.char}.png`]
   g.getCurrentCharacterName = () => names.char
+  g.getCurrentCharacterId = () => `${names.char}.png`
   g.getCharAvatarPath = () => ''
+  g.getProxyPresetNames = () => []
   g.getCharacter = async () => ({ name: names.char, avatar: '' })
   g.getCharData = () => ({ name: names.char, avatar: '', data: { name: names.char } })
   g.getPersonaNames = () => [names.user]
   g.getPersonaIds = () => ['user']
   g.getCurrentPersonaName = () => names.user
   g.getCurrentPersonaId = () => 'user'
-  g.getPersona = async () => ({ name: names.user, title: '', description: '' })
+  // A promise with the persona on it as well, as in a frame (web/compat.js), for a script that reads it at once.
+  g.getPersona = () => {
+    const persona = { name: names.user, title: '', description: '' }
+    return Object.assign(Promise.resolve(persona), persona)
+  }
   g.getPersonaAvatarPath = () => ''
 
   // ── Audio: played on the page after the event (with the notes, app.js); what the page plays is not known here ──
@@ -692,8 +837,8 @@ function sandboxSide() {
   }
 
   // ── What a sandbox cannot do ──
-  const refuse = what => async () => {
-    throw new Error(`${what}在这里不运行`)
+  const refuse = (what, instead = '') => async () => {
+    throw new Error(`${what}在这里不运行${instead}`)
   }
   // The model, when the player has let this card's scripts call it (检查这张卡); the reply's text comes back.
   g.generate = config => hostLater('generate', { raw: false, config: config && typeof config === 'object' ? config : {} })
@@ -747,7 +892,7 @@ function sandboxSide() {
   g.triggerSlash = command => g.__runScript(String(command ?? ''), slashHost)
   g.triggerSlashWithResult = g.triggerSlash
   g.STscript = g.triggerSlash
-  g.fetch = refuse('联网')
+  g.fetch = refuse('联网', '：插件要联网，放到后台任务里（CicaTavern.background.register）')
 
   // ── Script buttons, globals, toasts ──
   g.getButtonEvent = name => String(name)
@@ -763,7 +908,7 @@ function sandboxSide() {
   g.getIframeName = () => `TH-script--${g.__scriptName || ''}`
   g.reloadIframe = () => {}
   // The versions stood in for (web/shared/th-api.js STANDS_FOR), and what there is none of here.
-  g.getTavernHelperVersion = () => '4.8.0'
+  g.getTavernHelperVersion = () => '4.8.19'
   g.getFrontendVersion = g.getTavernHelperVersion
   g.getTavernVersion = () => '1.13.5'
   g.isAdmin = () => false
@@ -814,7 +959,7 @@ function sandboxSide() {
       return { ...clone(oldData || {}), stat_data: state, display_data: clone(state), delta_data: {} }
     },
     isDuringExtraAnalysis: () => false,
-    getMvuVariable: (data, p, { default_value } = {}) => getPathValue(data && data.stat_data, p) ?? default_value,
+    getMvuVariable: (/** @type {any} */ data, /** @type {any} */ p, /** @type {any} */ { default_value } = {}) => getPathValue(data && data.stat_data, p) ?? default_value,
     setMvuVariable: async (data, p, value) => {
       const keys = pathKeys(String(p).replace(/^stat_data\./, ''))
       if (!keys.length || !data) return false
@@ -824,7 +969,7 @@ function sandboxSide() {
         if (!cursor[k] || typeof cursor[k] !== 'object') cursor[k] = {}
         cursor = cursor[k]
       })
-      cursor[keys.at(-1)] = value
+      cursor[/** @type {string} */ (keys.at(-1))] = value
       return true
     },
     reloadInitVar: async () => false,
@@ -834,6 +979,7 @@ function sandboxSide() {
   // Floor ids as indexes, as SillyTavern's chat array has them and the page's frames do (web/compat.js): past the
   // latest floors a script sees, the older ones stay empty, and chat[id] is still the floor `id`.
   const stChat = () => {
+    /** @type {any[]} */
     const chat = []
     for (const m of messages) chat[m.message_id] = stMessage(m)
     return chat
@@ -844,7 +990,7 @@ function sandboxSide() {
     },
     getContext: () => ({
       chat: stChat(), name1: names.user, name2: names.char, characterId: 0, chatId, groupId: null,
-      chatMetadata: { variables: chatShape() }, characters: [], substituteParams: g.substitudeMacros,
+      chatMetadata: { variables: chatShape() }, characters: [], extensionSettings: { EjsTemplate: { enabled: true } }, substituteParams: g.substitudeMacros,
     }),
     substituteParams: g.substitudeMacros,
   }
@@ -852,6 +998,7 @@ function sandboxSide() {
   // buttonsFromScripts): here registering one does nothing, so what the script does with the variables still runs.
   const nothing = () => {}
   const props = class { static fromProps(given) { return Object.assign(new this(), given) } }
+  /** @type {Record<string, any>} */
   const commandParts = {
     SlashCommandParser: { commands: {}, addCommand: nothing, addCommandObject: nothing, addCommandObjectUnsafe: nothing },
     SlashCommand: props, SlashCommandArgument: props, SlashCommandNamedArgument: props, SlashCommandEnumValue: props,
@@ -863,6 +1010,8 @@ function sandboxSide() {
   Object.assign(g.SillyTavern, commandParts)
   for (const name of Object.keys(commandParts)) g[name] = commandParts[name]
   g.CicaTavern.commands = { register: async () => nothing, list: async () => [] }
+  // So is writing the story archive (web/plugin-compaction.js).
+  g.CicaTavern.compaction = { provide: async () => nothing, run: async () => null }
   g.TavernHelper = new Proxy({}, { get: (_t, name) => g[name] })
 
   /**
@@ -913,6 +1062,7 @@ export const PRELUDE = `;(${browserBasics})(); globalThis.__olderLorebooks = (${
 // The page's slash command runner, as it is (it has no imports).
 const STSCRIPT = readFileSync(new URL('../web/stscript.js', import.meta.url), 'utf8')
 
+/** @type {Record<string, string>} */
 const VIRTUAL = {
   'virtual:stscript': STSCRIPT,
   'virtual:mvu': 'export const registerMvuSchema = () => {}; export default {}',
@@ -920,6 +1070,7 @@ const VIRTUAL = {
   'virtual:lodash': 'export default globalThis._',
 }
 
+/** @param {string} _base @param {string} name */
 function resolveModule(_base, name) {
   if (name === 'virtual:stscript') return name
   if (/mvu_zod|MagVarUpdate/i.test(name)) return 'virtual:mvu'
@@ -928,11 +1079,13 @@ function resolveModule(_base, name) {
   return `virtual:unknown:${name}`
 }
 
+/** @param {string} name */
 function loadModule(name) {
   if (VIRTUAL[name]) return VIRTUAL[name]
   throw new Error(`脚本引用了 ${name.slice('virtual:unknown:'.length)}，这里加载不了`)
 }
 
+/** @param {VM} vm @param {string} code @param {{ file?: string, type?: 'module' | 'global' }} [options] */
 function evaluate(vm, code, options) {
   const result = vm.evalCode(code, options?.file, options?.type ? { type: options.type } : undefined)
   if (result.error) {
@@ -943,6 +1096,7 @@ function evaluate(vm, code, options) {
   return result.value
 }
 
+/** @param {VM} vm @param {string} code @returns {any} */
 function evalJson(vm, code) {
   const handle = evaluate(vm, code)
   const value = vm.dump(handle)
@@ -950,6 +1104,7 @@ function evalJson(vm, code) {
   return typeof value === 'string' ? JSON.parse(value) : value
 }
 
+/** @param {VM} vm @param {Runtime} runtime */
 function runJobs(vm, runtime) {
   const jobs = runtime.executePendingJobs()
   if (jobs.error) {
@@ -959,7 +1114,7 @@ function runJobs(vm, runtime) {
   }
 }
 
-/** Runs the jobs and timers a script left until `done()`, or until there is nothing more to run. */
+/** Runs the jobs and timers a script left until `done()`, or until there is nothing more to run. @param {VM} vm @param {Runtime} runtime @param {() => boolean} done */
 function settle(vm, runtime, done) {
   for (let round = 0; round < 500; round++) {
     runJobs(vm, runtime)
@@ -978,6 +1133,10 @@ const WAIT_MS = 180_000
 /**
  * settle, and while the script waits for a call the server answers later (box.pending), that answer: each stretch of
  * the script's own work has FIRE_MS, the whole event WAIT_MS.
+ * @param {VM} vm
+ * @param {Runtime} runtime
+ * @param {Pick<Sandbox, 'pending'>} box
+ * @param {() => boolean} done
  */
 async function settleWaiting(vm, runtime, box, done) {
   const until = Date.now() + WAIT_MS
@@ -992,19 +1151,24 @@ async function settleWaiting(vm, runtime, box, done) {
 
 /** The cards' scripts for one store (one data folder): cardScriptsFor(store). */
 const instances = new WeakMap()
+/** @param {Store} store @returns {ReturnType<typeof createCardScripts>} */
 export function cardScriptsFor(store) {
   if (!instances.has(store)) instances.set(store, createCardScripts(store))
   return instances.get(store)
 }
 
+/** @param {Store} store */
 function createCardScripts(store) {
+  /** @type {Map<string, Sandbox>} */
   const sandboxes = new Map() // owner key (a card's id, preset:<id>) → { owner, sign, runtime, scripts: [{ name, vm, broken, listens }], timer, active }
 
   // ─── Which scripts a card has ───
-  const fileOf = cardId => path.join(store.dirs.cards, cardId, 'hook-scripts.json')
+  const fileOf = (/** @type {string} */ cardId) => path.join(store.dirs.cards, cardId, 'hook-scripts.json')
   // Each card's file read and written one change after another (an import, a migration, a picture read again), each write
   // whole to a file of its own and renamed over (store.mjs writeJson): the reviewer's 第 7 条 on 838d06d.
+  /** @type {Map<string, Promise<unknown>>} */
   const fileTurns = new Map()
+  /** @template T @param {string} cardId @param {() => Promise<T>} job @returns {Promise<T>} */
   const inFileTurn = (cardId, job) => {
     const run = (fileTurns.get(cardId) ?? Promise.resolve()).catch(() => {}).then(job)
     const settled = run.catch(() => {})
@@ -1012,11 +1176,14 @@ function createCardScripts(store) {
     settled.then(() => fileTurns.get(cardId) === settled && fileTurns.delete(cardId))
     return run
   }
+  /** @param {string} cardId @returns {Promise<SavedScripts | null>} */
   const readSaved = cardId => readFile(fileOf(cardId), 'utf8').then(JSON.parse).catch(() => null)
 
   /**
    * A card's scripts that run here, from its picture (kept beside the card until the picture changes), or as it was
    * imported (a JSON card has no picture to read them from). [] for nearly every card, read from nothing.
+   * @param {Card | null | undefined} card
+   * @returns {Promise<HookScript[]>}
    */
   async function scriptsOf(card) {
     if (!card || card.direct || !(card.helperScripts > 0)) return []
@@ -1036,7 +1203,7 @@ function createCardScripts(store) {
         await writeJson(fileOf(card.id), { ...saved, v: LIST_VERSION, scripts }).catch(() => {})
         return scripts
       }
-      const raw = rawOfPicture(await readFile(picture).catch(() => null))
+      const raw = rawOfPicture(await readFile(/** @type {string} */ (picture)).catch(() => null))
       const scripts = hookScriptsOf((raw?.data ?? raw)?.extensions)
       // An imported card's own list stays when the picture set since carries no scripts at all.
       const asImported = !scripts.length && saved?.imported && !helperScriptsOf((raw?.data ?? raw)?.extensions).length
@@ -1047,18 +1214,23 @@ function createCardScripts(store) {
   }
 
   // A card held by the workshop for now (useHeld): none of its scripts run, no buttons.
+  /** @typedef {(cardId: string) => Promise<unknown>} HeldBy */
+  /** @type {HeldBy} */
   let heldBy = async () => false
   // Not known (the workshop's lists not read): held, as the page holds them (the reviewer's L6 on 153d2cf).
-  const isHeld = cardId => heldBy(cardId).then(Boolean, () => true)
+  const isHeld = (/** @type {string} */ cardId) => heldBy(cardId).then(Boolean, () => true)
 
   // 脚本按钮, by card: { sign, value } (read from the picture again when it changes).
+  /** @type {Map<string, { sign: string, value: ScriptButtons }>} */
   const buttonLists = new Map()
   // The variables its author set for the card in Tavern Helper (角色变量), by card: { sign, value }.
+  /** @type {Map<string, { sign: string, value: Record<string, any> }>} */
   const variableLists = new Map()
 
   /**
    * A card's own variables as its author shipped them (its file's tavern_helper.variables): what getVariables({ type:
    * 'character' }) starts from. Read from its file once per change of its picture (a JSON card's, once per import).
+   * @param {Card | null | undefined} card
    */
   async function variablesOf(card) {
     if (!card || card.direct) return {}
@@ -1075,8 +1247,9 @@ function createCardScripts(store) {
 
   // Each card's scripts as kept, counted up by every import (remember): a list read before one is not kept after it
   // (the reviewer's 第 10 条 on 1328aa4: read at the same time, the old buttons were kept once it had cleared them).
+  /** @type {Map<string, number>} */
   const generations = new Map()
-  const keepButtons = (cardId, generation, entry) => {
+  const keepButtons = (/** @type {string} */ cardId, /** @type {number} */ generation, /** @type {{ sign: string, value: ScriptButtons }} */ entry) => {
     if ((generations.get(cardId) ?? 0) === generation) buttonLists.set(cardId, entry)
   }
 
@@ -1084,6 +1257,8 @@ function createCardScripts(store) {
    * A card's scripts with buttons of their own (脚本按钮 above the input box, web/card-scripts.js), its picture read once
    * per change: `page` the ones run on the page in a frame of their own when a button is pressed ({ name, content,
    * buttons }), `server` the buttons of the ones run here (a press is their event, card-scripts emit).
+   * @param {Card | null | undefined} card
+   * @returns {Promise<ScriptButtons>}
    */
   async function buttonsOf(card) {
     const none = { page: [], server: [] }
@@ -1122,6 +1297,7 @@ function createCardScripts(store) {
   // its page scripts (buttonsOf, kept until its picture changes) and what its display regex and openings put in.
   // Kept by the list buttonsOf keeps (the same one until the scripts change) and by what is shown, its content (发版前审查 10).
   const anchorLists = new WeakMap()
+  /** @param {Card} card */
   async function anchorsOf(card) {
     const list = (await buttonsOf(card)).page
     const page = list.filter(script => !script.plugin)
@@ -1140,6 +1316,8 @@ function createCardScripts(store) {
   /**
    * A card just imported from `raw` (its SillyTavern JSON): its scripts kept now, a JSON card's included. `helpers`: its
    * Tavern Helper scripts as they came, from which its buttons are read (buttonsOf).
+   * @param {string} cardId
+   * @param {any} raw
    */
   async function remember(cardId, raw) {
     const extensions = (raw?.data ?? raw)?.extensions
@@ -1154,10 +1332,11 @@ function createCardScripts(store) {
   }
 
   // ─── Sandboxes ───
+  /** @param {string} cardId - the owner's key. */
   function close(cardId) {
     const box = sandboxes.get(cardId)
     if (!box) return
-    clearTimeout(box.timer)
+    clearTimeout(/** @type {NodeJS.Timeout} */ (box.timer))
     for (const script of box.scripts) {
       try {
         script.vm.dispose()
@@ -1173,19 +1352,21 @@ function createCardScripts(store) {
     sandboxes.delete(cardId)
   }
 
+  /** @param {string} cardId - the owner's key. @param {Sandbox} box */
   function keepWarm(cardId, box) {
-    clearTimeout(box.timer)
+    clearTimeout(/** @type {NodeJS.Timeout} */ (box.timer))
     box.timer = setTimeout(() => close(cardId), IDLE_MS)
     box.timer.unref?.()
     sandboxes.delete(cardId)
     sandboxes.set(cardId, box)
-    while (sandboxes.size > WARM_MAX) close(sandboxes.keys().next().value)
+    while (sandboxes.size > WARM_MAX) close(/** @type {string} */ (sandboxes.keys().next().value))
   }
 
   // What each call a script makes here needs of a plugin's list (plugins.mjs) is sandboxNeed (shared/th-api.js, which
   // the workshop's scan reads too): a plugin's script may do only what its plugin declared; what else it tries fails,
   // and the error log says which plugin and what. What the player turned off fails too, and is said nowhere: they know.
-  const refused = (text, code) => Object.assign(new Error(text), { hostCode: code })
+  const refused = (/** @type {string} */ text, /** @type {string} */ code) => Object.assign(new Error(text), { hostCode: code })
+  /** @param {Sandbox} box @param {BoxScript} script @param {string} need */
   function mayDo(box, script, need) {
     if (!script.allowed || script.allowed.has(need)) return
     if (script.off.has(need)) throw refused(msg`玩家在权限里关掉了插件「${script.plugin}」的「${abilityName(need)}」，没有执行`, 'not-allowed')
@@ -1195,7 +1376,7 @@ function createCardScripts(store) {
     throw refused(text, 'undeclared')
   }
 
-  /** What a script asks of the server while an event runs (`box.active`: the chat it is about). */
+  /** What a script asks of the server while an event runs (`box.active`: the chat it is about). @param {Sandbox} box @param {BoxScript} script @param {string} op @param {any} data @returns {any} */
   function hostCall(box, script, op, data) {
     const active = box.active
     const need = sandboxNeed(op, data)
@@ -1225,7 +1406,7 @@ function createCardScripts(store) {
       if (!active) return null
       // Whose: the plugin a script came with, else the sandbox's owner (card, preset, global).
       const from = script.pluginId ? `plugin:${script.pluginId}` : `${box.owner.kind}:${box.owner.id}`
-      if (op === 'inject') injectPrompts(active.chat, data?.prompts, { once: data?.once === true, from, writing: active.settling })
+      if (op === 'inject') injectPrompts(active.chat, data?.prompts, /** @type {any} */ ({ once: data?.once === true, from, writing: active.settling }))
       else uninjectPrompts(active.chat, data?.ids)
       return null
     }
@@ -1262,17 +1443,21 @@ function createCardScripts(store) {
   }
 
   // The model for scripts the player has let call it (engine.mjs generateFor); none until the engine gives it.
+  /** @typedef {(chat: Chat, asked: { plugin: string | null, raw: boolean, config: any }, signal: AbortSignal) => Promise<unknown>} ModelCall */
+  /** @type {ModelCall | null} */
   let model = null
   // Model calls a card's scripts made in the last minute, by card, and at most per event.
   const MODEL_PER_MINUTE = 6
   const MODEL_PER_EVENT = 3
+  /** @type {Map<string, number[]>} */
   const modelCalls = new Map()
 
+  /** @param {Sandbox} box @param {BoxScript} script @param {string} op @param {any} data */
   async function hostLaterCall(box, script, op, data) {
     const active = box.active
     if (op !== 'generate') throw new Error(`不认识的操作 ${op}`)
     if (!active) throw new Error(msg`这时没有对话，调用不了模型`)
-    mayDo(box, script, sandboxNeed(op, data))
+    mayDo(box, script, /** @type {string} */ (sandboxNeed(op, data)))
     const { owner } = box
     // A plugin's scripts are asked and allowed as the plugin, all together.
     if (!(await mayCallModel(owner, script.name, script.pluginId))) {
@@ -1291,7 +1476,7 @@ function createCardScripts(store) {
     return model(active.chat, { plugin: script.pluginId, raw: data?.raw === true, config: data?.config ?? {} }, active.signal)
   }
 
-  /** What the player lets an owner's scripts call the model: a card's in 检查这张卡, a preset's or the global ones' in their 脚本权限. */
+  /** What the player lets an owner's scripts call the model: a card's in 检查这张卡, a preset's or the global ones' in their 脚本权限. @param {Owner} owner @param {string} [name] @param {string | null} [pluginId] */
   async function mayCallModel(owner, name = '', pluginId = null) {
     // A plugin's scripts by the plugin's answer, kept by its id (the reviewer's 6 on 51e5c05: by its name, a script of
     // that name shared it); a global script by its own: one allowed does not make the others allowed.
@@ -1302,24 +1487,27 @@ function createCardScripts(store) {
   }
 
   /** A script's name in the error log: a preset's says whose it is. */
-  const logName = (owner, name) => (owner.kind === 'global' ? `${name}（全局脚本）` : owner.kind === 'preset' ? `${name}（预设「${owner.name}」）` : name)
+  const logName = (/** @type {Owner} */ owner, /** @type {string} */ name) => (owner.kind === 'global' ? `${name}（全局脚本）` : owner.kind === 'preset' ? `${name}（预设「${owner.name}」）` : name)
 
   /** What a sandbox was opened from: another text or other shipped variables, and it is opened again. */
-  const signOf = s => `${s.name}:${s.key ?? ''}:${s.keptAs ?? ''}:${s.content.length}:${hash(s.content)}:${s.data ? hash(JSON.stringify(s.data)) : ''}`
+  const signOf = (/** @type {HookScript} */ s) => `${s.name}:${s.key ?? ''}:${s.keptAs ?? ''}:${s.content.length}:${hash(s.content)}:${s.data ? hash(JSON.stringify(s.data)) : ''}`
 
   /** A call's failure as the sandbox hears it: its words, and which it is when a plugin may not do it (`error.code`). */
-  const failed = error => ({ error: String(error?.message ?? error).slice(0, 300), ...(typeof error?.hostCode === 'string' ? { code: error.hostCode } : {}) })
+  const failed = (/** @type {any} */ error) => ({ error: String(error?.message ?? error).slice(0, 300), ...(typeof error?.hostCode === 'string' ? { code: error.hostCode } : {}) })
 
+  /** @param {Owner} owner @param {HookScript[]} scripts @param {string} sign */
   function open(owner, scripts, sign) {
     const runtime = sandboxEngine().newRuntime()
     runtime.setMemoryLimit(MEMORY_LIMIT)
     runtime.setMaxStackSize(1024 * 1024)
     runtime.setModuleLoader(loadModule, resolveModule)
     // `queue`: the card's events, one after another (two chats of the card share its sandbox). `pending`: calls the server answers later.
+    /** @type {Sandbox} */
     const box = { owner, sign, runtime, scripts: [], timer: null, active: null, queue: Promise.resolve(), pending: new Set(), books: scripts.some(s => /Worldbook|Lorebook/.test(s.content)), regexes: scripts.some(s => /TavernRegex/.test(s.content)) }
     for (const source of scripts) {
       const vm = runtime.newContext()
       // A plugin's script: what its plugin may do (a Set), and the plugin's name; null for any other.
+      /** @type {BoxScript} */
       const script = { name: source.name, key: source.key ?? source.name, keptAs: source.keptAs ?? source.name, data: source.data ?? {}, vm, broken: false, listens: new Set(), allowed: Array.isArray(source.allowed) ? new Set(source.allowed) : null, off: new Set(source.off ?? []), plugin: source.pluginName ?? null, pluginId: source.plugin ? String(source.plugin) : null }
       box.scripts.push(script)
       try {
@@ -1378,13 +1566,13 @@ function createCardScripts(store) {
         evalJson(vm, '__errors()')
       } catch (error) {
         script.broken = true
-        report(logName(owner, source.name), String(error?.message ?? error))
+        report(logName(owner, source.name), String(/** @type {Error} */ (error)?.message ?? error))
       }
     }
     return box
   }
 
-  /** The card's sandbox, opened when it has scripts that run here; null for a card without (nearly all). */
+  /** The card's sandbox, opened when it has scripts that run here; null for a card without (nearly all). @param {Card} card */
   async function sandboxOf(card) {
     // 脚本 off (the card's ⋯, or a malicious 下架 from the workshop), or held by the workshop for now (from 深渊区 while it
     // is not open, 18+ with 成人内容 off: useHeld): none of its scripts runs here.
@@ -1398,6 +1586,7 @@ function createCardScripts(store) {
       return null
     }
     const sign = scripts.map(signOf).join('|')
+    /** @type {Sandbox | null | undefined} */
     let box = sandboxes.get(card.id)
     if (box && box.sign !== sign) {
       close(card.id)
@@ -1410,14 +1599,18 @@ function createCardScripts(store) {
 
   // ─── A preset's scripts ───
   // What was read of a preset's scripts file, by preset: { sign, hooks, buttons } (read again when the file or a switch changes).
+  /** @type {Map<string, { sign: string, hooks: HookScript[], buttons: ScriptButtons }>} */
   const presetLists = new Map()
 
   /**
    * A preset's scripts as the player switched them: { preset, hooks, buttons }; null for one without any that
    * `wanted(item)` (its list's entries) picks, read from nothing.
+   * @param {string | null | undefined} presetId
+   * @param {(item: HelperItem) => boolean} wanted
    */
   async function presetScripts(presetId, wanted) {
     if (!presetId) return null
+    /** @type {ImportedPreset | null} */
     const preset = await store.getPreset(presetId).catch(() => null)
     if (!preset?.helperSaved || !Array.isArray(preset.helperList) || !preset.helperList.some(item => item.on && wanted(item))) return null
     const sign = `${await store.presetScriptsSign(presetId)}|${preset.helperList.map(item => (item.on ? 1 : 0)).join('')}`
@@ -1429,7 +1622,7 @@ function createCardScripts(store) {
     return { preset, ...value }
   }
 
-  /** The sandbox of the preset `chat` uses, when it has scripts that run here; null otherwise (nearly always). */
+  /** The sandbox of the preset `chat` uses, when it has scripts that run here; null otherwise (nearly always). @param {Chat | null | undefined} chat */
   async function presetSandbox(chat) {
     const id = typeof chat?.presetId === 'string' ? chat.presetId : ''
     const key = `preset:${id}`
@@ -1439,6 +1632,7 @@ function createCardScripts(store) {
       return null
     }
     const sign = found.hooks.map(signOf).join('|')
+    /** @type {Sandbox | null | undefined} */
     let box = sandboxes.get(key)
     if (box && box.sign !== sign) {
       close(key)
@@ -1453,9 +1647,10 @@ function createCardScripts(store) {
 
   // ─── The player's own scripts (全局脚本) ───
   // What was read of their text: { sign, hooks, buttons } (read again when it or a switch changes).
+  /** @type {{ sign: string, hooks: HookScript[], buttons: ScriptButtons } | null} */
   let globalRead = null
 
-  /** The global scripts as the player switched them: { hooks, buttons }; null when none on is one `wanted` picks. */
+  /** The global scripts as the player switched them: { hooks, buttons }; null when none on is one `wanted` picks. @param {(item: HelperItem) => boolean} wanted */
   async function globalScripts(wanted) {
     const meta = await store.getGlobalScripts()
     if (!meta.helperList.some(item => item.on && wanted(item))) return null
@@ -1466,7 +1661,7 @@ function createCardScripts(store) {
       const scripts = scriptsAsSwitched(meta, await store.getGlobalScriptTexts())
       const byId = new Map(plugins.map(plugin => [plugin.id, plugin]))
       // A plugin's scripts carry what it may do (and a plugin since gone, nothing).
-      const ofPlugin = script => (script.plugin ? { allowed: byId.get(script.plugin)?.uses ?? [], off: byId.get(script.plugin)?.off ?? [], pluginName: byId.get(script.plugin)?.name ?? script.plugin } : {})
+      const ofPlugin = (/** @type {{ plugin?: string }} */ script) => (script.plugin ? { allowed: byId.get(script.plugin)?.uses ?? [], off: byId.get(script.plugin)?.off ?? [], pluginName: byId.get(script.plugin)?.name ?? script.plugin } : {})
       const buttons = buttonsFromScripts(scripts)
       // A plugin that did not declare buttons, or has them turned off, shows none.
       buttons.server = buttons.server.filter(button => {
@@ -1487,6 +1682,7 @@ function createCardScripts(store) {
       return null
     }
     const sign = found.hooks.map(s => `${signOf(s)}:${s.allowed ? `${s.allowed.join(',')}-${(s.off ?? []).join(',')}` : '*'}`).join('|')
+    /** @type {Sandbox | null | undefined} */
     let box = sandboxes.get(key)
     if (box && box.sign !== sign) {
       close(key)
@@ -1500,14 +1696,13 @@ function createCardScripts(store) {
   }
 
   /**
-   * The sandboxes an event of `chat` goes to, in order: the global scripts', its preset's, then its card's (`only`:
-   * one kind of them).
-   */
-  /**
    * The scripts that run on the page for a chat now, as `${owner}\u0000${name}` (declaredKey): the owner as a frame
    * has it (web/card-scripts.js): the card's id, preset:<id>, global:<name>, plugin:<id>.
+   * @param {Card} card
+   * @param {Chat | null | undefined} chat
    */
   async function pageScriptKeys(card, chat) {
+    /** @type {Set<string>} */
     const keys = new Set()
     for (const item of (await buttonsOf(card)).page) keys.add(`${card.id}\u0000${item.name}`)
     if (chat?.presetId) for (const item of (await presetScripts(chat.presetId, mayHaveButtons))?.buttons?.page ?? []) keys.add(`preset:${chat.presetId}\u0000${item.name}`)
@@ -1515,18 +1710,29 @@ function createCardScripts(store) {
     return keys
   }
 
+  /**
+   * The sandboxes an event of `chat` goes to, in order: the global scripts', its preset's, then its card's (`only`:
+   * one kind of them).
+   * @param {Card} card @param {Chat | null | undefined} chat @param {string | null} [only]
+   * @returns {Promise<Sandbox[]>}
+   */
   async function boxesFor(card, chat, only = null) {
     const global = only && only !== 'global' ? null : await globalSandbox()
     const preset = only && only !== 'preset' ? null : await presetSandbox(chat)
     const own = only && only !== 'card' ? null : await sandboxOf(card)
-    return [global, preset, own].filter(Boolean)
+    return /** @type {Sandbox[]} */ ([global, preset, own].filter(Boolean))
   }
 
   /**
    * `type` to each sandbox's scripts in turn: what the preset's make of the variables and the arguments, the card's
    * see. → { args, current } of the last that listened, or null when none did.
+   * @param {Sandbox[]} boxes
+   * @param {string} type
+   * @param {any[]} args
+   * @param {EventContext} ctx
    */
   async function fireAll(boxes, type, args, ctx) {
+    /** @type {{ args: any[], current: MvuData } | null} */
     let result = null
     for (const box of boxes) {
       const fired = await fire(box, type, result ? result.args : args, result ? { ...ctx, current: result.current } : ctx)
@@ -1536,10 +1742,10 @@ function createCardScripts(store) {
   }
 
   const hears = scriptHears
-  const anyListens = (boxes, types) => boxes.some(box => box.scripts.some(script => types.some(type => hears(script, type))))
+  const anyListens = (/** @type {Sandbox[]} */ boxes, /** @type {string[]} */ types) => boxes.some(box => box.scripts.some(script => types.some(type => hears(script, type))))
 
   // ─── Firing an event ───
-  /** The latest floors as a script sees them; the last is the floor being written, with `current` as its variables. */
+  /** The latest floors as a script sees them; the last is the floor being written, with `current` as its variables. @param {Chat} chat @param {Floor[]} path @param {string | undefined} text */
   function floorsOf(chat, path, text) {
     const names = chat.names ?? { user: '', char: '' }
     const nodes = path.slice(-FLOORS)
@@ -1559,9 +1765,12 @@ function createCardScripts(store) {
 
   /**
    * `type` to every script of the card listening for it, one after another (what one changes, the next sees).
-   * @param ctx - { card, chat, current: MVU data of the latest floor, path: the floors (the last the latest), text?:
+   * @param {Sandbox} box
+   * @param {string} type
+   * @param {any[]} args
+   * @param {EventContext} ctx - { card, chat, current: MVU data of the latest floor, path: the floors (the last the latest), text?:
    *   the latest floor's text, currentAt: 0 or 'variables' when the event's arguments hold the latest floor's variables }
-   * @returns { args, current } or null when no script listens.
+   * @returns {Promise<{ args: any[], current: MvuData } | null>} { args, current } or null when no script listens.
    */
   function fire(box, type, args, ctx) {
     if (!box.scripts.some(script => hears(script, type))) return Promise.resolve(null)
@@ -1570,6 +1779,7 @@ function createCardScripts(store) {
     return run
   }
 
+  /** @param {Sandbox} box @param {string} type @param {any[]} args @param {EventContext} ctx @returns {Promise<{ args: any[], current: MvuData } | null>} */
   async function fireNow(box, type, args, ctx) {
     const listening = box.scripts.filter(script => hears(script, type))
     if (!listening.length) return null
@@ -1580,23 +1790,25 @@ function createCardScripts(store) {
     const regexes = box.regexes ? await chats.chatRegexes(store, chat) : null
     // The plugins from the workshop: only what they write is held (第九次复核 X3).
     const prints = await chats.workshopPluginPrints()
+    /** @type {Set<string>} */
     const globalsBy = new Set()
     // Every plugin from the workshop that wrote here, kept with its file (第十次复核 Y2): what it wrote stays held once
     // it is uninstalled, and can still be trusted by that file.
+    /** @type {Set<string>} */
     const writers = new Set()
     // 读剧情存档和记忆簿 (plans/56): what a plugin with `system` reads here, of the floors as this event has them.
     const reads = listening.some(script => script.allowed?.has('system')) ? { path: ctx.path ?? [], ref: chat.model || settings.model, settings, learned: await store.getModelContext().catch(() => ({})) } : null
     box.active = { card, chat, books, regexes, prints, writers, reads, notes: ctx.notes ?? [], settling: ctx.settling === true, prefix: false, changed: false, signal: ctx.signal ?? new AbortController().signal }
     // A preset's scripts keep theirs apart from the card's of the same name.
-    const storeKey = name => `${box.owner.prefix}${name}`
+    const storeKey = (/** @type {string} */ name) => `${box.owner.prefix}${name}`
     // A plugin's script keeps its under its plugin's id, never under its name alone: a script of the player's named so
     // after the plugin is gone does not find it (the reviewer's 2 on the release-p0 merge). Its keys start with a NUL
     // no script's name has (preset-scripts.mjs keptScripts), so no script of the player's (one named 「plugin/…」 say)
     // meets them. What it kept under its name before is taken the first time it runs here, and moved. A plugin renamed
     // since goes on under its first name (`keptAs`), in both places.
     const pluginSpace = `${box.owner.prefix}\u0000plugin/`
-    const keyOf = script => (script.pluginId ? `${pluginSpace}${script.pluginId}/${script.key}` : storeKey(script.key))
-    const storageOf = script => structuredClone(chat.scriptStorage?.[keyOf(script)] ?? (script.pluginId ? chat.scriptStorage?.[storeKey(script.keptAs)] : undefined) ?? { local: {}, vars: script.data })
+    const keyOf = (/** @type {BoxScript} */ script) => (script.pluginId ? `${pluginSpace}${script.pluginId}/${script.key}` : storeKey(script.key))
+    const storageOf = (/** @type {BoxScript} */ script) => structuredClone(chat.scriptStorage?.[keyOf(script)] ?? (script.pluginId ? chat.scriptStorage?.[storeKey(script.keptAs)] : undefined) ?? { local: {}, vars: script.data })
     // What plugins no longer here kept on this chat goes before any script reads (uninstalled: their storage with them),
     // and what one uninstalled lately kept under its name before, unless a script of the player's has that name now.
     if (box.owner.kind === 'global' && chat.scriptStorage && Object.keys(chat.scriptStorage).length) {
@@ -1620,7 +1832,7 @@ function createCardScripts(store) {
     const lastId = messages.at(-1)?.message_id ?? 0
     const names = chat.names ?? { user: '', char: '' }
     const cardVars = await variablesOf(card)
-    const bookList = books ? bookNames(books.all, card, settings.globalBookIds ?? [], chat) : { own: '', mounted: [], global: [], chat: [], bound: '' }
+    const bookList = books ? bookNames(books.all, card, settings.globalBookIds ?? [], /** @type {any} */ (chat)) : { own: '', mounted: [], global: [], chat: [], bound: '' }
     box.active.bookList = bookList
     try {
       for (const script of listening) {
@@ -1638,7 +1850,7 @@ function createCardScripts(store) {
           script.listens = new Set(out.listens)
           // A plugin that did not declare 改变量 changes none: what it changed is dropped, and the log says so. Nor does one
           // with it turned off: dropped, and said nowhere.
-          const same = (a, b) => JSON.stringify(a) === JSON.stringify(b)
+          const same = (/** @type {unknown} */ a, /** @type {unknown} */ b) => JSON.stringify(a) === JSON.stringify(b)
           const varsHeld = script.allowed && !script.allowed.has('vars') && !(same(out.args, args) && same(out.current, current) && same(out.chatVars, chatVars) && same(out.globalVars, globalVars))
           if (varsHeld) {
             if (!script.off.has('vars')) {
@@ -1673,7 +1885,7 @@ function createCardScripts(store) {
         } catch (error) {
           // Past its time or its memory: what it holds may be half-changed, so it does not run again this time.
           script.broken = true
-          report(logName(box.owner, script.name), String(error?.message ?? error))
+          report(logName(box.owner, script.name), String(/** @type {Error} */ (error)?.message ?? error))
         }
       }
     } finally {
@@ -1688,7 +1900,7 @@ function createCardScripts(store) {
     return { args, current }
   }
 
-  /** The chat's books as saved (writes are this chat's changes against them) and as it uses them. */
+  /** The chat's books as saved (writes are this chat's changes against them) and as it uses them. @param {Card} card @param {Chat} chat @param {any} settings */
   async function bookBases(card, chat, settings) {
     const { booksForCard } = await import('./chats.mjs')
     const base = [...await booksForCard(store, card, settings), ...chatBooks(chat)]
@@ -1696,6 +1908,7 @@ function createCardScripts(store) {
   }
 
   // ─── What the app asks ───
+  /** @param {Chat} chat */
   async function prefixRebuilt(chat) {
     const { rebuildPrompt } = await import('./chats.mjs')
     await rebuildPrompt(store, chat)
@@ -1703,10 +1916,12 @@ function createCardScripts(store) {
 
   // ─── What the player lets a card's scripts do (检查这张卡): { [cardId]: { model } } ───
   const permissionFile = path.join(store.dirs.root, 'script-permissions.json')
+  /** @returns {Promise<Record<string, any>>} */
   async function readPermissions() {
     const value = await readFile(permissionFile, 'utf8').then(JSON.parse).catch(() => ({}))
     return isObject(value) ? value : {}
   }
+  /** @param {string} cardId */
   async function permissions(cardId) {
     const all = await readPermissions()
     return { model: all[cardId]?.model === true }
@@ -1719,7 +1934,7 @@ function createCardScripts(store) {
     variablesOf,
     remember,
     permissions,
-    /** Lets (or stops) a card's scripts calling the model. → its permissions. */
+    /** Lets (or stops) a card's scripts calling the model. → its permissions. @param {string} cardId @param {{ model?: boolean }} allow */
     async permit(cardId, { model: allowed }) {
       const all = await readPermissions()
       if (allowed) all[cardId] = { ...(all[cardId] ?? {}), model: true }
@@ -1727,18 +1942,18 @@ function createCardScripts(store) {
       await writeFile(permissionFile, JSON.stringify(all))
       return permissions(cardId)
     },
-    /** The engine's model call for scripts (engine.mjs generateFor). */
+    /** The engine's model call for scripts (engine.mjs generateFor). @param {ModelCall} fn */
     useModel(fn) {
       model = fn
     },
-    /** Whether a card's scripts are held by the workshop now: cardId → promise of a boolean (http.mjs). */
+    /** Whether a card's scripts are held by the workshop now: cardId → promise of a boolean (http.mjs). @param {HeldBy} fn */
     useHeld(fn) {
       heldBy = fn
     },
     close,
     closeAll: () => [...sandboxes.keys()].forEach(close),
 
-    /** A preset's scripts with buttons of their own, as buttonsOf has a card's (read again when its file or a switch changes). */
+    /** A preset's scripts with buttons of their own, as buttonsOf has a card's (read again when its file or a switch changes). @param {string} presetId */
     async presetButtonsOf(presetId) {
       const found = await presetScripts(presetId, mayHaveButtons)
       return found?.buttons ?? { page: [], server: [] }
@@ -1756,18 +1971,18 @@ function createCardScripts(store) {
       globalRead = null
     },
 
-    /** A preset changed or gone: its sandbox closes, and what was read of it is read again. */
+    /** A preset changed or gone: its sandbox closes, and what was read of it is read again. @param {string} presetId */
     forgetPreset(presetId) {
       close(`preset:${presetId}`)
       presetLists.delete(presetId)
     },
 
-    /** Whether the scripts of the chat's card or preset listen for `type` (a card frame's own event worth sending to the server). */
+    /** Whether the scripts of the chat's card or preset listen for `type` (a card frame's own event worth sending to the server). @param {Card} card @param {string} type @param {Chat | null} [chat] */
     async listens(card, type, chat = null) {
       return anyListens(await boxesFor(card, chat), [type])
     },
 
-    /** The own event names (none of SillyTavern's or MVU's) the scripts of the card, and of `chat`'s preset, listen for. */
+    /** The own event names (none of SillyTavern's or MVU's) the scripts of the card, and of `chat`'s preset, listen for. @param {Card} card @param {Chat | null} [chat] */
     async ownEvents(card, chat = null) {
       const boxes = await boxesFor(card, chat)
       const names = boxes.flatMap(box => box.scripts.filter(script => !script.broken).flatMap(script => [...script.listens]))
@@ -1776,7 +1991,9 @@ function createCardScripts(store) {
 
     /**
      * A new chat's opening state through VARIABLE_INITIALIZED. → the state, the same one when nothing listens.
-     * @param chat - the chat being made (its scripts' storage, chat variables and book changes land on it).
+     * @param {Card} card
+     * @param {Chat} chat - the chat being made (its scripts' storage, chat variables and book changes land on it).
+     * @param {StateTree} state
      */
     async initialized(card, chat, state) {
       const boxes = await boxesFor(card, chat)
@@ -1791,15 +2008,18 @@ function createCardScripts(store) {
     /**
      * A reply's update blocks with the card's scripts around them, as MVU runs them; null for a card without scripts
      * that run here (the caller applies the updates as it always has).
-     * @param options - { before: the state the reply starts from, text: the reply, path: the floors before it (the
+     * @param {Card} card
+     * @param {Chat} chat
+     * @param {{ before: StateTree, text: string, path: Floor[], received?: boolean, reasoning?: string }} options - { before: the state the reply starts from, text: the reply, path: the floors before it (the
      *   player's message last; deleted ones left out, as the page numbers them),
      *   received: also MESSAGE_RECEIVED and GENERATION_ENDED (a new reply, not a refill), reasoning: the reply's own
      *   thinking as it is kept (显示思考过程), its extra.reasoning }
-     * @returns { state, changes, unread, notes }
+     * @returns {Promise<{ state: StateTree, changes: any[], unread: any, notes: Note[] } | null>} { state, changes, unread, notes }
      */
     async update(card, chat, { before, text, path, received = false, reasoning = '' }) {
       const boxes = await boxesFor(card, chat)
       if (!boxes.length) return null
+      /** @type {Note[]} */
       const notes = []
       let prefix = false
       const read = readUpdates(before, text)
@@ -1807,7 +2027,7 @@ function createCardScripts(store) {
       // settling: the turn's prompt has gone out already, so what they inject now is for the next (injections.mjs).
       const ctx = { card, chat, path: floors, text, notes, settling: received, onPrefix: () => (prefix = true) }
       let current = mvuData(read.state)
-      const step = async (type, args, currentAt) => {
+      const step = async (/** @type {string} */ type, /** @type {any[]} */ args, /** @type {EventContext['currentAt']} */ currentAt) => {
         const fired = await fireAll(boxes, type, args, { ...ctx, current, currentAt })
         if (fired) current = fired.current
         return fired
@@ -1818,7 +2038,7 @@ function createCardScripts(store) {
       let commands = read.commands
       if (parsed && Array.isArray(parsed.args?.[1])) {
         const unused = read.commands.map(command => ({ command, key: JSON.stringify([command.type, command.args]) }))
-        commands = parsed.args[1].filter(isObject).map(command => {
+        commands = parsed.args[1].filter(isObject).map((/** @type {any} */ command) => {
           const at = unused.findIndex(item => item.key === JSON.stringify([command.type, command.args]))
           return at >= 0 ? unused.splice(at, 1)[0].command : command
         })
@@ -1842,7 +2062,9 @@ function createCardScripts(store) {
     /**
      * `text` (a turn's message) with the macros the card's scripts registered (registerMacroLike) put in; the same text
      * for a card whose scripts have none.
-     * @param context - { role, messageId } as the macros' callbacks get it; `chat`, whose preset's scripts' go first.
+     * @param {Card} card
+     * @param {string} text
+     * @param {MacroCall} [context] - { role, messageId } as the macros' callbacks get it; `chat`, whose preset's scripts' go first.
      */
     async applyMacros(card, text, context = {}) {
       let out = text
@@ -1852,10 +2074,10 @@ function createCardScripts(store) {
       if (Array.isArray(declared) && declared.length && String(out).includes('{{')) {
         const live = await pageScriptKeys(card, context.chat)
         const vars = context.variables ?? {}
-        const read = path => replaceVariableMacros(`{{getvar::${path}}}`, vars.state ?? {}, { local: vars.local ?? null, global: vars.global ?? null })
+        const read = (/** @type {string} */ path) => replaceVariableMacros(`{{getvar::${path}}}`, vars.state ?? {}, { local: vars.local ?? null, global: vars.global ?? null })
         // Those of a plugin whose 给模型加指示 is off wait on the chat till it is on again.
         const held = new Set(pluginsNow(await store.getGlobalScripts()).filter(plugin => plugin.off?.includes('inject')).map(plugin => `plugin:${plugin.id}`))
-        out = applyDeclared(out, declared.filter(macro => live.has(declaredKey(macro)) && !held.has(macro.owner)), read)
+        out = applyDeclared(out, declared.filter(macro => live.has(declaredKey(macro)) && !held.has(macro.owner)), /** @type {any} */ (read))
       }
       return out
     },
@@ -1865,20 +2087,23 @@ function createCardScripts(store) {
     /**
      * A new turn about to be put together (SillyTavern's MESSAGE_SENT, GENERATION_STARTED and GENERATION_AFTER_COMMANDS,
      * in that order): scripts inject prompts for it, set variables it starts from, change the chat's books.
-     * @param path - the floors up to the player's message (the last).
-     * @returns { state, notes }: `state` the variables the turn starts from when a script changed them, else null.
+     * @param {Card} card
+     * @param {Chat} chat
+     * @param {Floor[]} path - the floors up to the player's message (the last).
+     * @returns {Promise<{ state: StateTree | null, notes: Note[] }>} { state, notes }: `state` the variables the turn starts from when a script changed them, else null.
      */
     async turnStarting(card, chat, path) {
       const boxes = await boxesFor(card, chat)
       const types = [TAVERN_EVENTS.MESSAGE_SENT, TAVERN_EVENTS.GENERATION_STARTED, TAVERN_EVENTS.GENERATION_AFTER_COMMANDS]
       if (!anyListens(boxes, types)) return { state: null, notes: [] }
+      /** @type {Note[]} */
       const notes = []
       let prefix = false
       const start = path.at(-1)?.state ?? {}
       let current = mvuData(start)
       const ctx = { card, chat, path, notes, onPrefix: () => (prefix = true) }
       const sent = path.length - 1
-      for (const [type, args] of [[types[0], [sent]], [types[1], ['normal', {}, false]], [types[2], ['normal', {}, false]]]) {
+      for (const [type, args] of /** @type {[string, any[]][]} */ ([[types[0], [sent]], [types[1], ['normal', {}, false]], [types[2], ['normal', {}, false]]])) {
         const fired = await fireAll(boxes, type, args, { ...ctx, current })
         if (fired) current = fired.current
       }
@@ -1891,12 +2116,18 @@ function createCardScripts(store) {
      * A card frame's own event (web/compat.js eventEmit with a name of the card's), or a script button's press, to the
      * scripts listening, with the latest floor's variables. → { handled, state, notes }: `state` the latest floor's
      * after it (unchanged: null).
-     * @param path - the chat's floors, the latest last.
-     * @param only - 'card', 'preset' or 'global': a button's press reaches only the scripts of the one it belongs to.
+     * @param {Card} card
+     * @param {Chat} chat
+     * @param {string} type
+     * @param {unknown} args
+     * @param {Floor[]} path - the chat's floors, the latest last.
+     * @param {string | null} [only] - 'card', 'preset' or 'global': a button's press reaches only the scripts of the one it belongs to.
+     * @returns {Promise<{ handled: boolean, state: StateTree | null, notes: Note[] }>}
      */
     async emit(card, chat, type, args, path, only = null) {
       const boxes = await boxesFor(card, chat, only)
       if (!anyListens(boxes, [type])) return { handled: false, state: null, notes: [] }
+      /** @type {Note[]} */
       const notes = []
       let prefix = false
       const latest = path.at(-1)
@@ -1909,7 +2140,11 @@ function createCardScripts(store) {
     },
   }
 
-  /** `text` with the macros one sandbox's scripts registered put in, in its queue. */
+  /**
+   * What applyMacros is told of the text; `variables`: the turn's, as it is put together.
+   * @typedef {{ role?: string, messageId?: number, chat?: Chat | null, variables?: { state?: StateTree | null, local?: any, global?: any } }} MacroCall
+   */
+  /** `text` with the macros one sandbox's scripts registered put in, in its queue. @param {Sandbox} box @param {string} text @param {MacroCall} context @returns {Promise<string>} */
   function macrosOf(box, text, context) {
     const run = box.queue.then(() => {
       let out = text
@@ -1925,7 +2160,7 @@ function createCardScripts(store) {
           out = evalJson(vm, '__applyMacros()')
         } catch (error) {
           script.broken = true
-          report(logName(box.owner, script.name), String(error?.message ?? error))
+          report(logName(box.owner, script.name), String(/** @type {Error} */ (error)?.message ?? error))
         }
       }
       return out
@@ -1935,7 +2170,7 @@ function createCardScripts(store) {
   }
 }
 
-/** Every character of `text` (FNV-1a, two ways): a script edited anywhere opens its sandbox anew. */
+/** Every character of `text` (FNV-1a, two ways): a script edited anywhere opens its sandbox anew. @param {string} text */
 function hash(text) {
   let a = 0x811c9dc5
   let b = 0x01000193

@@ -1,3 +1,4 @@
+// @ts-check
 // 工坊 M3 (plans/19 第六节 1): the author key. An Ed25519 pair made on this device the first time the player
 // publishes, kept in the data folder's workshop/author.json, its public half registered with the player's login on the
 // backend. It signs each 投稿单 and each 撤回声明, so a list that passed through a mirror cannot pass anything off as

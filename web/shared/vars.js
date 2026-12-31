@@ -1,3 +1,4 @@
+// @ts-check
 // Variable lookup and variable macros, shared by the server (prompts) and the
 // web UI (display). Variables are `{ stat_data: <chat state> }`, matching the
 // paths MVU cards use (`stat_data.角色.好感度`).

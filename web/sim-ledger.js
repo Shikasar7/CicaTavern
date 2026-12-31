@@ -1,3 +1,4 @@
+// @ts-check
 // 掌柜的账本 and the 名录 on the 模拟经营 board (web/shared/sim/ledger.js): the aims of these seven days, one of them to take on, and
 // the pages of what the house has come to know. web/sim-board.js puts both on the page of its standing.
 import { t } from '/i18n.js'

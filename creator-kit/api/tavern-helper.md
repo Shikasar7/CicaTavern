@@ -1,8 +1,8 @@
-<!-- 由 scripts/creator-kit.mjs build 按 CicaTavern 4.0.0 的代码生成（web/shared/th-api.js），不要手改：改应用代码再生成。 -->
+<!-- 由 scripts/creator-kit.mjs build 按 CicaTavern 4.0.1 的代码生成（web/shared/th-api.js），不要手改：改应用代码再生成。 -->
 
 # 酒馆助手兼容（Tavern Helper 4.x）
 
-适用：CicaTavern 3.0.0 起，「备注」写着「4.0.0 起」的除外：更早的版本里没有这些函数，脚本调用到那一步会失败。CicaTavern 有酒馆助手 4.8 的一部分函数。卡的脚本有两个地方运行：
+适用：CicaTavern 3.0.0 起，「备注」写着「4.0.0 起」「4.0.1 起」的除外：更早的版本里没有这些函数，脚本调用到那一步会失败。CicaTavern 有酒馆助手 4.8.19 的大部分函数，`getTavernHelperVersion()` 报的也是这个版本（4.0.0 报 4.8.0）。卡的脚本有两个地方运行：
 
 - **页面**：卡片界面、卡脚本、插件的框架里（大部分脚本）；
 - **服务器**：跟着变量走的脚本（MVU 的变量规则等），在应用的沙盒里运行，没有页面。
@@ -25,7 +25,9 @@
 | `getChatHistoryDetail` | character | 支持 | 不支持 | 4.0.0 起 |
 | `getCharacter` | character | 支持 | 支持 |  |
 | `getCharacterNames` | character | 支持 | 支持 |  |
+| `getCharacterIds` | character | 支持 | 支持 | 服务器 4.0.1 起 |
 | `getCurrentCharacterName` | character | 支持 | 支持 |  |
+| `getCurrentCharacterId` | character | 支持 | 支持 | 服务器 4.0.1 起 |
 | `createCharacter` | character | 支持 | 不支持 | 4.0.0 起 |
 | `createOrReplaceCharacter` | character | 支持 | 不支持 | 4.0.0 起 |
 | `replaceCharacter` | character | 支持 | 不支持 | 4.0.0 起 |
@@ -60,6 +62,8 @@
 | `updateExtension` | extension | 不支持 | 不支持 |  |
 | `generate` | generate | 支持 | 支持 |  |
 | `generateRaw` | generate | 支持 | 支持 |  |
+| `getModelList` | generate | 支持 | 不支持 | 4.0.1 起 |
+| `getProxyPresetNames` | generate | 支持 | 支持 | 4.0.1 起 |
 | `stopGenerationById` | generate | 支持 | 支持 |  |
 | `stopAllGeneration` | generate | 支持 | 支持 |  |
 | `initializeGlobal` | global | 支持 | 支持 |  |
@@ -175,7 +179,7 @@
 | 能力 | 说明 | 只限 | 在哪能用 | 第一次用时问玩家 | 投稿要写理由 | 从哪版起 |
 | --- | --- | --- | --- | --- | --- | --- |
 | `vars` | 读写这段故事的状态数值（变量） |  | 页面、服务器 |  |  | 3.0.0 |
-| `messages` | 读和修改最近的几条消息 |  | 页面 |  |  | 3.0.0 |
+| `messages` | 读和修改最近的几条消息 |  | 页面、服务器 |  |  | 3.0.0 |
 | `book` | 修改这段故事用的设定和正则（不影响别的对话） |  | 页面、服务器 |  |  | 3.0.0 |
 | `preset` | 卡改预设（4.0.0 起不问玩家，改完给一条能撤销的提示） | 只限卡 | 页面 |  |  | 3.0.0 |
 | `inject` | 给模型加额外的指示 |  | 页面、服务器 |  |  | 3.0.0 |
@@ -183,10 +187,13 @@
 | `buttons` | 添加快捷按钮 |  | 页面 |  |  | 3.0.0 |
 | `send` | 自己替玩家发送消息 |  | 页面 | 是 | 是 | 3.0.0 |
 | `model` | 自己调用模型，每次都计费 |  | 页面、服务器 | 是 | 是 | 3.0.0 |
-| `net` | 连接网络 |  | 页面 | 是 | 是 | 3.0.0 |
+| `net` | 连接网络 |  | 页面、服务器 | 是 | 是 | 3.0.0 |
 | `transport` | 改写发给模型的请求和收到的回复（玩家在每台酒馆，就是运行它的电脑或手机上，第一次用时同意） | 只限插件 | 服务器 | 是 | 是 | 3.2.0 |
 | `request` | 用 SillyTavern 的事件在发送前读到并改写请求（CHAT_COMPLETION_PROMPT_READY、GENERATE_AFTER_DATA、CHAT_COMPLETION_SETTINGS_READY；玩家第一次用时同意）。插件用 transport | 只限卡 | 页面 | 是 | 是 | 4.0.0 |
 | `system` | 读应用为这段故事记下的东西：上下文用量、剧情存档、记忆簿、视觉小说的状态，收它们变了的通知（只读） | 只限插件 | 页面、服务器 |  |  | 3.2.0 |
+| `recall` | 读这段对话和记忆簿，决定每轮想起哪些（CicaTavern.memory.provideRecall，在服务器的沙盒里跑）；不问玩家 | 只限插件 | 服务器 |  |  | 4.0.1 |
+| `background` | 页面关着时也自己运行：每几轮，或空闲时（CicaTavern.background.register，在服务器的沙盒里跑）；不问玩家 | 只限插件 | 服务器 |  |  | 4.0.1 |
+| `compact` | 代替应用写剧情存档：会读到要压缩的剧情（CicaTavern.compaction.provide、run）；不问玩家 | 只限插件 | 页面 |  |  | 4.0.1 |
 | `remote` | 从网上加载代码运行（官方的工坊不收） |  | 页面 |  |  | 3.0.0 |
 | `panel` | 在右栏放一块面板 | 只限插件 | 页面 |  |  | 3.0.0 |
 | `settings` | 在设置里放自己的一页 | 只限插件 | 页面 |  |  | 3.0.0 |
@@ -194,8 +201,8 @@
 | `simBoard` | 换掉模拟经营的盘面（pages.simBoard）；在上面操作另要 game | 只限插件 | 页面 |  |  | 4.0.0 |
 | `plugins` | 和别的插件互相发消息、要数据（CicaTavern.plugins，或文件里写了 provides） | 只限插件 | 页面 |  |  | 4.0.0 |
 | `game` | 操作这张卡的游戏和经营（CicaTavern.simAct、switchHero、openSlab、spar）；只读不用 | 只限插件 | 页面 |  |  | 4.0.0 |
-| `history` | 读这段对话的全部内容（CicaTavern.chat.messages）；最近几楼用 messages 就够 | 只限插件 | 页面 |  |  | 4.0.0 |
-| `memoryWrite` | 往记忆簿里加、改、删条目（CicaTavern.memory.add、update、remove）；玩家改过和固定的不能动 | 只限插件 | 页面 |  |  | 4.0.0 |
+| `history` | 读这段对话的全部内容（CicaTavern.chat.messages）；最近几楼用 messages 就够 | 只限插件 | 页面、服务器 |  |  | 4.0.0 |
+| `memoryWrite` | 往记忆簿里加、改、删条目（CicaTavern.memory.add、update、remove）；玩家改过和固定的不能动 | 只限插件 | 页面、服务器 |  |  | 4.0.0 |
 | `presets` | 新建、修改、切换和删除预设（CicaTavern.presets，和酒馆助手的 createPreset、replacePreset 这类） | 只限插件 | 页面 |  |  | 4.0.0 |
 | `personas` | 新建、修改、切换和删除玩家的人设（CicaTavern.personas，和 createPersona、replacePersona 这类；读别的人设也算） | 只限插件 | 页面 |  |  | 4.0.0 |
 | `characters` | 新建、修改和删除角色卡，不删对话（CicaTavern.characters，和 createCharacter、updateCharacterWith 这类；读别的卡也算） | 只限插件 | 页面 |  |  | 4.0.0 |
@@ -217,6 +224,9 @@
 | `createMessages` | `messages` |
 | `deleteMessages` | `messages` |
 | `opening` | `messages` |
+| `compactSet` | `compact` |
+| `compactAnswer` | `compact` |
+| `compactRun` | `compact` |
 | `worldbook` | `book` |
 | `regex` | `book` |
 | `inject` | `inject` |

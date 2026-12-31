@@ -1,4 +1,4 @@
-<!-- 由 scripts/creator-kit.mjs build 按 CicaTavern 4.0.0 的代码生成（server/workshop/fields.mjs），不要手改：改应用代码再生成。 -->
+<!-- 由 scripts/creator-kit.mjs build 按 CicaTavern 4.0.1 的代码生成（server/workshop/fields.mjs），不要手改：改应用代码再生成。 -->
 
 # 格式说明
 
@@ -17,6 +17,7 @@
 | 预设 | [preset.md](preset.md) | preset.json（SillyTavern 导出的预设，或 CicaTavern 导出的预设文件） |
 | 正则集 | [regex.md](regex.md) | regex.json（SillyTavern 导出的正则，一条或一组） |
 | 世界书 | [worldbook.md](worldbook.md) | worldbook.json（SillyTavern 导出的世界书） |
+| 扩展 | [extension.md](extension.md) | .cicaext（一个 zip，最大 20 MB，解开后最大 100 MB、5000 个文件），最外面是 manifest.json |
 | 文风 | [style.md](style.md) | style.json（或一段纯文字的 .txt） |
 | 投稿时填的信息 | [item.md](item.md) | 在 CicaTavern 的「发布」里填，不在作品文件里 |
 

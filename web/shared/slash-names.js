@@ -1,3 +1,4 @@
+// @ts-check
 // The slash commands the app itself has (web/stscript.js, web/app.js runFrameSlash): their names, which no card, plugin or
 // extension may take (web/slash-commands.js), and what the list over the input box says of those the player can type
 // (web/slash-list.js). The names that do nothing here (stscript.js COSMETIC: /theme, /bg…) are not among them: those may

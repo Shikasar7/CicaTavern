@@ -51,7 +51,7 @@ const RELOADS_WITHIN_MS = 10000
 // /api/chats/:id/th-preset): Tavern Helper answers those at once, not later.
 // A script that reads the card's data as SillyTavern keeps it (characters[…].data.extensions, getCharData().data…).
 const READS_EXTENSIONS = /\bextensions\b/
-const USES_PRESETS = /\b(?:getPreset|getLoadedPresetName|getPresetNames|replacePreset|updatePresetWith|setPreset|loadPreset|getTavernRegexes|formatAsDisplayedMessage|retrieveDisplayedMessage)\s*\(|\bchatCompletionSettings\b/
+const USES_PRESETS = /\b(?:getPreset|getLoadedPresetName|getPresetNames|replacePreset|updatePresetWith|setPreset|loadPreset|getTavernRegexes|formatAsDisplayedMessage|retrieveDisplayedMessage|getCompletionPresetByName|readPresetExtensionField|getPresetList|getPresetSettings)\s*\(|\bchatCompletionSettings\b/
 // Or one whose code is not all here: it loads more from the web (a <script src>, import(), $.getScript), which may well
 // call them, and gets a promise where Tavern Helper answers at once (one card's workshop: `getTavernRegexes().find`).
 const LOADS_CODE = /createElement\(\s*['"`]script['"`]\s*\)|\bimport\s*\(|\bgetScript\s*\(/
@@ -60,6 +60,8 @@ const mayUsePresets = (code, remote = false) => remote || USES_PRESETS.test(code
 // A script that looks for SillyTavern's chat messages (a status bar put under the latest reply): its frame gets one to
 // find (compat.js stubChat).
 const LOOKS_FOR_CHAT = /\.mes(?:_text)?\b|#chat\b/
+// One that looks for the bar over it or the input box under it, to lay its own between them (compat.js stubBars).
+const LOOKS_FOR_BARS = /\btop-bar\b|\btop-settings-holder\b|\bform_sheld\b|\bsend_form\b/
 
 /**
  * @param deps - { api, el, toast, getChat: () => the open chat, frameContext(chat): the latest floor's frame
@@ -487,6 +489,34 @@ export function initCardScripts({ api, el, toast, getChat, frameContext, ownerCo
   }
   // What had the focus before the window went full: it gets it back after.
   let focusBefore = null
+  /**
+   * Full for a layer that leaves SillyTavern's input box free (compat.js covers: 'stage'), the window lets the app's own
+   * through: a hole in it where the box is, which its frame is told of, so that the script lays its own around it. Not in
+   * the visual novel, which has the box put away.
+   */
+  const composer = document.querySelector('#composer')
+  let hole = ''
+  function placeStage() {
+    const entry = showing ? frames.get(showing) : null
+    const box = isFull() && entry?.full && entry.stage && !document.querySelector('.stage.vn-on') ? composer?.getBoundingClientRect() : null
+    const all = windowBox.getBoundingClientRect()
+    const shows = Boolean(box && box.height > 0 && box.top > all.height / 3)
+    windowBox.classList.toggle('stage', shows)
+    const at = shows ? ['left', 'top', 'right'].map(name => Math.round(box[name])) : []
+    const [left, top, right] = at
+    // As wide as the window, as on a phone, the box is cut off below: a plain rectangle. Any other shape costs a mask as big
+    // as the screen for every layer of the script's, and Chrome on an Android phone then left pieces of them out.
+    const wide = shows && left <= all.left && right >= all.right
+    windowBox.style.clipPath = wide ? `inset(0 0 ${all.bottom - top}px)` : shows ? `polygon(0 0, 100% 0, 100% 100%, ${right}px 100%, ${right}px ${top}px, ${left}px ${top}px, ${left}px 100%, 0 100%)` : ''
+    const frame = entry?.frame
+    const now = shows ? `${showing}/${at}/${all.height}` : ''
+    if (now === hole || !frame) return
+    hole = now
+    const inner = frame.getBoundingClientRect()
+    frame.contentWindow?.postMessage({ agentTavernInputBox: shows ? { left: left - inner.left, top: top - inner.top, width: right - left, height: inner.bottom - top } : null }, '*')
+  }
+  if (composer) new ResizeObserver(() => placeStage()).observe(composer)
+  window.addEventListener('resize', () => placeStage())
   /** Shown as the big window, docked (the small panel bottom right), or full over the whole app. */
   function open(mode) {
     const wasFull = isFull()
@@ -496,6 +526,7 @@ export function initCardScripts({ api, el, toast, getChat, frameContext, ownerCo
     windowBox.classList.toggle('docked', docked)
     windowBox.classList.toggle('full', mode === 'full')
     if (docked) placeSpot()
+    placeStage()
     head.title = docked ? t`按住标题拖到想放的地方，拖边角调大小；双击标题回到右下角、恢复原来的大小` : ''
     panel.setAttribute('aria-modal', docked ? 'false' : 'true')
     windowBox.setAttribute('aria-hidden', 'false')
@@ -515,7 +546,7 @@ export function initCardScripts({ api, el, toast, getChat, frameContext, ownerCo
     } catch {
       return
     }
-    toast(t`脚本的界面铺满了窗口，盖住了整个应用；顶部可以缩小或收起`, 6000)
+    toast(frames.get(showing)?.stage ? t`脚本的界面铺满了窗口，输入框留在下面；顶部可以缩小或收起` : t`脚本的界面铺满了窗口，盖住了整个应用；顶部可以缩小或收起`, 6000)
   }
   function leaveFull() {
     if (focusBefore?.isConnected) focusBefore.focus?.({ preventScroll: true })
@@ -552,6 +583,7 @@ export function initCardScripts({ api, el, toast, getChat, frameContext, ownerCo
     const wasFull = isFull()
     windowBox.classList.remove('open', 'docked', 'full')
     windowBox.setAttribute('aria-hidden', 'true')
+    placeStage()
     if (wasFull) leaveFull()
     const was = showing
     showing = null
@@ -822,7 +854,7 @@ export function initCardScripts({ api, el, toast, getChat, frameContext, ownerCo
     // Their own variables: what each one's author shipped (its data), as it last saved them here.
     const vars = { ...context.vars, scripts: Object.fromEntries(scripts.map(script => [script.key, storedScriptVariables(script.key, script.data)])) }
     const cardData = first.owner === 'card' && shown.cardExtensions ? { cardData: { extensions: shown.cardExtensions } } : {}
-    const frame = htmlFrame(scriptsPage(scripts), { ...context, ...own, ...presets, ...cardData, vars, scripts: listed, scriptCode: code, scriptFrame: labelOf(scripts), stubChat: LOOKS_FOR_CHAT.test(code) || Boolean(mirrorAnchors), mirrorAnchors })
+    const frame = htmlFrame(scriptsPage(scripts), { ...context, ...own, ...presets, ...cardData, vars, scripts: listed, scriptCode: code, scriptFrame: labelOf(scripts), stubChat: LOOKS_FOR_CHAT.test(code) || Boolean(mirrorAnchors), stubBars: LOOKS_FOR_BARS.test(code), mirrorAnchors })
     frame.classList.add('script-frame')
     frame.removeAttribute('loading')
     frame.dataset.script = group
@@ -830,7 +862,7 @@ export function initCardScripts({ api, el, toast, getChat, frameContext, ownerCo
     const ready = new Promise(resolve => {
       const timer = setTimeout(resolve, READY_MS)
       // Their own setup (`$(fn)`, after waitGlobalInitialized) runs right after it loads.
-      frame.addEventListener('load', () => {
+      frame.addEventListener('pageload', () => {
         clearTimeout(timer)
         setTimeout(resolve, 150)
       }, { once: true })
@@ -841,7 +873,7 @@ export function initCardScripts({ api, el, toast, getChat, frameContext, ownerCo
     // (scriptWindow.close) and it stays away till asked for or drawn anew; wanted, the size its plugin asked for before
     // anything was drawn ({ size, at }); asked, the size it shows at by its plugin's asking, till it shows otherwise.
     // mode, modeBy: how it shows, and whose doing that was (tellModes).
-    const entry = { frame, ready, sign: signOf(scripts), mirror: JSON.stringify(mirrorAnchors), scripts: scripts.map(script => script.key), visible: false, full: false, declined: false, everFull: false, pressedAt: 0, backAs: '', madeAt: Date.now(), dismissed: isAway(group), label: labelOf(scripts), toldMode: '', failed: false, plugin: first.plugin ?? null, held: false, wanted: null, asked: '', mode: 'away', modeBy: 'app' }
+    const entry = { frame, ready, sign: signOf(scripts), mirror: JSON.stringify(mirrorAnchors), scripts: scripts.map(script => script.key), visible: false, full: false, stage: false, declined: false, everFull: false, pressedAt: 0, backAs: '', madeAt: Date.now(), dismissed: isAway(group), label: labelOf(scripts), toldMode: '', failed: false, plugin: first.plugin ?? null, held: false, wanted: null, asked: '', mode: 'away', modeBy: 'app' }
     frames.set(group, entry)
     return entry
   }
@@ -1005,12 +1037,13 @@ export function initCardScripts({ api, el, toast, getChat, frameContext, ownerCo
    * window shows it full over the app for a layer over the whole window, big right after a press of its button, docked
    * otherwise; or is put away.
    */
-  function scriptView({ visible, full = false, again = false }, context = {}) {
+  function scriptView({ visible, full = false, stage = false, again = false }, context = {}) {
     const entry = [...frames.values()].find(item => item.frame.dataset.frame === context.frame)
     if (!entry) return
     // Said again as the window came back (compat.js): news only when it is not what the page has.
-    if (again && entry.visible === visible && entry.full === Boolean(visible && full)) return
+    if (again && entry.visible === visible && entry.full === Boolean(visible && full) && entry.stage === Boolean(full && stage)) return
     const wasFull = entry.full
+    entry.stage = Boolean(full && stage)
     entry.visible = visible
     entry.full = Boolean(visible && full)
     const name = entry.frame.dataset.script

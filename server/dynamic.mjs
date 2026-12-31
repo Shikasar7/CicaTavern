@@ -1,3 +1,4 @@
+// @ts-check
 // Dynamic worldbook entries (the variable list) change with the state, and
 // anything the model sees is cached and then replayed. Editing an earlier
 // message to delete the old copies loses the cache from that message on

@@ -1,3 +1,4 @@
+// @ts-check
 // 定制外观的风格 (状态栏 → 定制外观 → 风格): a way a look can go, picked by a chip (web/card-check.js SKIN_STYLES).
 // Each is built round one picture the look is known by (招牌画面), drawn as SVG in the CSS, with a worked example to
 // go from; then the stuff it is made of, each part of the bar, how it moves, what it is not. The page sends only the

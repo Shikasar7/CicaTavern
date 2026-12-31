@@ -2,10 +2,10 @@
 title: 状态栏有几种、各怎么做
 summary: 应用照变量画的状态栏、卡自己的卡片界面、插件右栏面板各怎么做，怎么选，外观和配色，检查怎么报
 since: 3.0.0
-checked: 4.0.0
+checked: 4.0.1
 help: [mvu-status-bar, mvu-status-panel, card-edit-status-bar, status-bar-tryout, status-bar-skin, status-bar-look-library, status-bar-skin-pictures, status-bar-layout, status-bar-phone, status-bar-effect, status-bar-art, forge-status-bar, forge-status-skin, card-ui-frames, card-check-bricks, plugins-make, status-map-edit]
 sources: [web/shared/status.js, web/shared/status-map.js, web/app.js, web/render.js, web/card-art.js, server/forge/status.mjs, server/forge/check.mjs, server/forge/check-apply.mjs, server/cards.mjs, server/looks.mjs]
-fingerprint: 7302ac6f376e
+fingerprint: 5fe86a6c7481
 ---
 
 # 状态栏有几种、各怎么做

@@ -26,6 +26,7 @@ function addStyle() {
 .crop-stage:focus-visible { outline: 2px solid var(--accent, #c05030); outline-offset: 3px; }
 .crop-stage img { display: block; width: 100%; height: 100%; pointer-events: none; }
 .crop-frame { position: absolute; box-sizing: border-box; border: 2px solid #fff; box-shadow: 0 0 0 9999px rgba(0, 0, 0, .55), 0 0 0 1px rgba(0, 0, 0, .6) inset; cursor: move; touch-action: none; }
+.crop-round { position: absolute; inset: 0; border: 2px solid rgba(255, 255, 255, .9); border-radius: 50%; box-shadow: 0 0 0 1px rgba(0, 0, 0, .45); pointer-events: none; }
 .crop-frame::before, .crop-frame::after { content: ''; position: absolute; pointer-events: none; border: 0 dashed rgba(255, 255, 255, .5); }
 .crop-frame::before { left: 33.333%; right: 33.333%; top: 0; bottom: 0; border-left-width: 1px; border-right-width: 1px; }
 .crop-frame::after { top: 33.333%; bottom: 33.333%; left: 0; right: 0; border-top-width: 1px; border-bottom-width: 1px; }
@@ -101,12 +102,14 @@ export function dragCorner(rect, corner, point, width, height, aspect) {
 
 /**
  * @param source - a File/Blob or an image address.
- * @param options.aspect - width ÷ height to keep (4 / 3, 1); none: any shape.
- * @param options.whole - offer 不裁，用原图 (where the picture may be used as it is).
- * @param options.start - 'center' (the automatic crop: the largest frame of `aspect` in the middle) or 'whole'.
- * @param options.title - the dialog's heading.
+ * @param {{ aspect?: number | null, whole?: boolean, start?: 'center' | 'whole' | { x: number, y: number, w: number, h: number }, round?: boolean, title?: string }} [options]
+ *   aspect: width ÷ height to keep (4 / 3, 1); none: any shape.
+ *   whole: offer 不裁，用原图 (where the picture may be used as it is).
+ *   start: 'center' (the automatic crop: the largest frame of `aspect` in the middle), 'whole', or a frame { x, y, w, h }.
+ *   round: the picture is shown in a circle: one is drawn in the frame.
+ *   title: the dialog's heading.
  */
-export async function cropImage(source, { aspect = null, whole = false, start = 'center', title = t`裁切图片` } = {}) {
+export async function cropImage(source, { aspect = null, whole = false, start = 'center', round = false, title = t`裁切图片` } = {}) {
   addStyle()
   const url = typeof source === 'string' ? source : URL.createObjectURL(source)
   let image
@@ -118,7 +121,7 @@ export async function cropImage(source, { aspect = null, whole = false, start = 
   const width = image.naturalWidth
   const height = image.naturalHeight
   if (!width || !height) throw new Error(t`这张图读不了，换一张试试`)
-  const first = start === 'whole' ? { x: 0, y: 0, w: width, h: height } : centeredRect(width, height, aspect)
+  const first = typeof start === 'object' ? start : start === 'whole' ? { x: 0, y: 0, w: width, h: height } : centeredRect(width, height, aspect)
   let rect = clampRect(first, width, height, aspect)
   const initial = { ...rect }
 
@@ -140,6 +143,7 @@ export async function cropImage(source, { aspect = null, whole = false, start = 
     shown.alt = ''
     const frame = document.createElement('div')
     frame.className = 'crop-frame'
+    if (round) frame.append(Object.assign(document.createElement('span'), { className: 'crop-round' }))
     for (const corner of ['nw', 'ne', 'sw', 'se']) {
       const handle = document.createElement('span')
       handle.className = 'crop-handle'

@@ -1,3 +1,4 @@
+// @ts-check
 // The workshop's preview pictures (the user, 2026-12-19: 「我希望工坊里的东西能上传更多的预览图在详情界面看到」): looked at
 // large, one after another, from an item's page and from 发布; and a picture over the upload limit made to fit it.
 import { t } from '/i18n.js'

@@ -1,3 +1,4 @@
+// @ts-check
 // What the user guide's text and the app agree on (web/manual.js, web/app.js, test/manual.test.mjs): a path into the
 // settings, written in the docs as 设置 → 连接 → 网络代理, and the row of the settings it names.
 

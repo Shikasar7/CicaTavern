@@ -1,3 +1,4 @@
+// @ts-check
 // 成批生产 (creator-kit/tutorial/04a-模拟经营.md): a card that writes `production` grows and makes by the batch. A
 // 培育 place is so many plots, a 加工 one a pot of so many; each keeps a 单子 (`slot.order`: what it makes), and whoever is
 // posted there sows and makes it again by themselves for as long as there is money and stuff for it. The keeper's own

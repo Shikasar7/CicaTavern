@@ -1,3 +1,4 @@
+// @ts-check
 // 铁匠炉 (creator-kit/tutorial/04a-模拟经营.md): a place of the `forge` kind makes 装备 (gear.js) out of 材料 (stuff.js) by a 图纸
 // (`blueprints`) the house has come by, and makes what it has better still (强化, +1 to +3). One piece at a time, so many
 // days over it. The place keeps its own work (`slot.work`), so nothing that is made by the batch ever minds it.

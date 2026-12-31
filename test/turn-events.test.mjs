@@ -17,7 +17,7 @@ function walk(node, visit) {
 // name such as cardScripts.emit is unrelated, but emit.call / emit.bind is not.
 const slots = new Map([
   ['emitTurn', 0], ['engine.runTurn', 2], ['compactBeforeTurn', 3],
-  ['quietWatch', 0], ['autoFill', 3], ['autoChoices', 3],
+  ['quietWatch', 0], ['autoFill', 3], ['autoChoices', 3], ['turnCompactor', 1],
 ])
 function checkSink(body, sink, file) {
   walk(body, n => {
@@ -87,8 +87,8 @@ test('the story stream has one typed exit and every variant reaches the page', (
   const event = boundary.statements.find(s=>s.name?.text==='emitTurn').parameters[1]
   const variants = checker.getTypeAtLocation(event).types
   const names = variants.map(v=>checker.getTypeOfSymbolAtLocation(v.getProperty('type'),event).value).sort()
-  assert.equal(names.length,22)
-  const recorded = readFileSync(new URL('./types/turn-shapes.txt',import.meta.url),'utf8').trim().split(/\r?\n/)
+  assert.equal(names.length,24)
+  const recorded = readFileSync(new URL('./fixtures/turn-shapes.txt',import.meta.url),'utf8').trim().split(/\r?\n/)
   assert.deepEqual([...new Set(recorded.map(line=>line.split(' ')[0]))].sort(),names)
   for (const line of recorded) {
     const [name, fields] = line.split(' ')
@@ -101,7 +101,7 @@ test('the story stream has one typed exit and every variant reaches the page', (
   for (const file of [engine,http,app]) {
     const checked = []
     walk(file, node=>{
-      if (ts.isFunctionDeclaration(node) && ['streamTurn','autoFill','autoChoices','runTurn','quietWatch','compactBeforeTurn'].includes(node.name?.text)) {
+      if (ts.isFunctionDeclaration(node) && ['streamTurn','autoFill','autoChoices','runTurn','quietWatch','compactBeforeTurn','turnCompactor'].includes(node.name?.text)) {
         const sink = file===engine?'emit':'send'
         checkSink(node.body, sink, file)
       }
@@ -124,7 +124,7 @@ test('the story stream has one typed exit and every variant reaches the page', (
       }
       if(file===app && ts.isCallExpression(node) && node.expression.getText(file)==='stream') {
         const fn=node.arguments[2]
-        assert.equal(checker.getTypeAtLocation(fn.parameters[0]).types?.length,22)
+        assert.equal(checker.getTypeAtLocation(fn.parameters[0]).types?.length,24)
         walk(fn.body,n=>{
           if(ts.isBinaryExpression(n) && n.left.getText(file)==='event.type') heard.add(n.right.text)
           checkField(n, checker, file, fn.parameters[0].name)

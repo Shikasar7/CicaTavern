@@ -1,3 +1,4 @@
+// @ts-check
 import { randomUUID } from 'node:crypto'
 import { httpError } from './store.mjs'
 import { msg } from './i18n.mjs'

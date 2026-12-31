@@ -1,3 +1,4 @@
+// @ts-check
 import { withoutGameMarks } from '../web/shared/game/marks.js'
 import { sheetOnPath } from '../web/shared/game/sheet.js'
 import { simOnPath, withoutSimMarks } from '../web/shared/sim/engine.js'

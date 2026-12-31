@@ -1,3 +1,4 @@
+// @ts-check
 // 让 agent 来改 (plans/42): the theme open in 做一套主题 (web/theme-maker.js), lent to an agent of the player's own (Claude Code,
 // Codex…) while they leave it on. The agent reads and changes that one draft and asks for pictures of it; the page shows each
 // change as it comes, and only the player's 保存 keeps anything.
@@ -13,6 +14,16 @@ import { THEME_FORMAT, THEME_LIMITS, THEME_PARTS, cleanTheme, themeVnIssues } fr
 import { imageKind } from './appearance.mjs'
 import { httpError } from './store.mjs'
 import { msg } from './i18n.mjs'
+
+/**
+ * The theme lent: `draft` as last taken in; `pictures` its pictures and `known` those the page has, name → data URL;
+ * `messages` what waits for the page, `shots` the pictures asked of it.
+ * @typedef {{
+ *   id: string, token: string, draft: any, pictures: Map<string, string>, known: Map<string, string>, rev: number, n: number,
+ *   messages: any[], shots: Map<string, { resolve: (image: Buffer) => void, reject: (error: Error) => void }>, count: number,
+ *   called: number, seen: number, holding: boolean, wake: (value?: any) => void, watch?: NodeJS.Timeout
+ * }} Link
+ */
 
 const TYPES = { jpg: 'image/jpeg', png: 'image/png', webp: 'image/webp' }
 const MB = 1024 * 1024
@@ -97,7 +108,7 @@ export function createThemeLink({ guide, now = Date.now, heldMs = HELD_MS, goneM
     // A part asked for and not whole would be gone without a word: refused instead.
     if (draft.ui && !theme?.ui) throw httpError(400, msg`「ui」要有 light 和 dark，各 12 个颜色，都写成 #rrggbb`)
     if (draft.vn && !theme?.vn) throw httpError(400, msg`「vn.base」要是 plain、ink、console、bold、glass 之一`)
-    for (const part of THEME_PARTS) if (draft.vn?.[part] && !theme.vn[part]) throw httpError(400, msg`「vn.${part}」要有 fill 和 ink，写成 #rrggbb`)
+    for (const part of THEME_PARTS) if (draft.vn?.[part] && !(/** @type {{ vn: Record<string, unknown> }} */ (theme)).vn[part]) throw httpError(400, msg`「vn.${part}」要有 fill 和 ink，写成 #rrggbb`)
     if (!theme) throw httpError(400, msg`主题至少要有「ui」和「vn」里的一样`)
     let total = 0
     for (const url of pictures.values()) total += url.length * 0.75
@@ -151,7 +162,7 @@ export function createThemeLink({ guide, now = Date.now, heldMs = HELD_MS, goneM
     /** @param json - the draft as it stands ({ name, ui?, vn?, pictures }). → { id, token, rev } */
     open(json) {
       drop()
-      link = { id: randomBytes(8).toString('hex'), token: randomBytes(24).toString('base64url'), draft: null, pictures: new Map(), known: new Map(), rev: 0, n: 0, messages: [], shots: new Map(), count: 0, called: 0, seen: now(), holding: false, wake: () => {} }
+      link = /** @type {Link} */ ({ id: randomBytes(8).toString('hex'), token: randomBytes(24).toString('base64url'), draft: null, pictures: new Map(), known: new Map(), rev: 0, n: 0, messages: [], shots: new Map(), count: 0, called: 0, seen: now(), holding: false, wake: () => {} })
       const made = link
       try {
         take(json ?? {}, picturesOf(json?.pictures))
@@ -190,7 +201,7 @@ export function createThemeLink({ guide, now = Date.now, heldMs = HELD_MS, goneM
       const held = mine(id)
       if (rev !== held.rev) return { rev: held.rev, late: true }
       const pictures = picturesOf(json?.pictures, held.pictures)
-      take(json, pictures)
+      take(json ?? {}, pictures)
       held.known = new Map(pictures)
       return { rev: held.rev }
     },
@@ -230,7 +241,7 @@ export function createThemeLink({ guide, now = Date.now, heldMs = HELD_MS, goneM
       if (method === 'GET' && path === '/draft') return { json: { rev: link.rev, theme: forAgent(), unreadable: unreadable(link.draft) } }
       if (method === 'PATCH' && path === '/draft') {
         const held = link
-        const { pictures: _pictures, format: _format, version: _version, rev, ...patch } = await json()
+        const { pictures: _pictures, format: _format, version: _version, rev, ...patch } = (await json()) ?? {}
         if (link !== held) throw httpError(410, msg`连接已经断开`)
         if (rev !== undefined && rev !== link.rev) throw httpError(409, msg`草稿已经变了（现在是第 ${link.rev} 版）：先重新读一次再改`)
         if (!Object.keys(patch).length) throw httpError(400, msg`没有要改的内容`)

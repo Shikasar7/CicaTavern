@@ -1,3 +1,4 @@
+// @ts-check
 // Read the same UTF-8 JSON, not a different document format. For large CJK
 // strings Node's native transcoder beats Buffer.toString, but transcoding
 // the entire file at once would allocate an extra UTF-16 copy of the file.

@@ -1,3 +1,4 @@
+// @ts-check
 // 长期记忆（Beta）: a 记忆簿 of entries (people, events, things and places, promises and
 // foreshadowing) written down when the story is compacted and, optionally, every few turns
 // (边玩边整理), so that details a compaction summarised away come back when they are talked
@@ -18,8 +19,15 @@ export { KIND_LABELS, RECALL_MAX, bigrams, recallKey, recallEntries, memoryText 
 // settings.memory is cleaned where the settings are (context.mjs cleanMemory, which the launcher's store loads).
 export { cleanMemory, MEMORY_DEFAULTS } from './context.mjs'
 
+/** @import { ChatNames, MemoryEntry, MemoryKind, MemoryNotes, MemorySnapshot, MemoryStory, StoryNode } from '../types/chat.d.ts' */
+/** A preset's asks for the task (assembleTask has no type for them yet, hence its `any`s). @typedef {NonNullable<ReturnType<typeof import('./task-asks.mjs').presetAsk>>} PresetAsk */
+/** A turn with its texts. @typedef {{ turn: number, id: string, user: string, reply: string }} TurnText */
+/** The first and last turn of something; neither when it is not known. @typedef {{ from?: number, to?: number }} TurnSpan */
+/** A lot of a book to be merged, and how many are to be left of it. @typedef {{ entries: MemoryEntry[], keep: number }} CondenseLot */
+
+/** @type {MemoryKind[]} */
 export const KINDS = ['person', 'event', 'thing', 'promise']
-/** The four kinds as the model writes and the page shows them. */
+/** The four kinds as the model writes and the page shows them. @type {[RegExp, MemoryKind][]} */
 const KIND_WORDS = [
   [/^(人物|角色|人)$/, 'person'],
   [/^(事件|经历|经过|事)$/, 'event'],
@@ -39,27 +47,36 @@ const KEYS_MAX = 12
 // 边玩边整理 off for a while) the oldest it has not read, and the next ones go on from there until it is caught up.
 export const TIDY_FIRST_MAX = 30
 
+/** @type {(value: unknown) => value is Record<string, any>} */
 const isObject = value => value !== null && typeof value === 'object' && !Array.isArray(value)
 
+/** @param {unknown} title */
 export const titleKey = title => String(title ?? '').replace(/\s+/g, '').toLowerCase()
+/** @param {unknown} text */
 const splitKeys = text =>
   String(text ?? '')
     .split(/[,，、;；/]/)
     .map(key => key.replace(/[「」『』"“”]/g, '').trim())
     .filter(key => key && key.length <= 30)
 
-/** An entry as the book keeps it, or null when it has no title or text. */
+/**
+ * An entry as the book keeps it, or null when it has no title or text.
+ * @param {unknown} raw
+ * @param {{ keepId?: boolean, archive?: boolean }} [options] - `archive`: from a story archive, its words not cut
+ * @returns {MemoryEntry | null}
+ */
 export function cleanEntry(raw, { keepId = true, archive = false } = {}) {
   if (!isObject(raw)) return null
-  const cut = (text, max) => archive ? text : text.slice(0, max).replace(/[\uD800-\uDBFF]$/, '')
+  const cut = (/** @type {string} */ text, /** @type {number} */ max) => archive ? text : text.slice(0, max).replace(/[\uD800-\uDBFF]$/, '')
   const title = cut(String(raw.title ?? '').trim(), TITLE_MAX)
   const text = cut(String(raw.text ?? '').trim(), TEXT_MAX)
   if (!title || !text) return null
   const keys = [...new Set((Array.isArray(raw.keys) ? raw.keys.map(String) : splitKeys(raw.keys)).map(key => cut(key.trim(), 100)).filter(key => key && titleKey(key) !== titleKey(title)))].slice(0, KEYS_MAX)
+  /** @type {MemoryEntry} */
   const entry = { id: keepId && typeof raw.id === 'string' && /^[\w-]{1,64}$/.test(raw.id) ? raw.id : newId(), kind: KINDS.includes(raw.kind) ? raw.kind : 'event', title, keys, text }
   const story = cleanStory(raw.story)
   if (story) entry.story = story
-  const turn = value => (Number.isInteger(value) && value >= 0 ? value : undefined)
+  const turn = (/** @type {any} */ value) => (Number.isInteger(value) && value >= 0 ? value : undefined)
   if (turn(raw.from) !== undefined) entry.from = raw.from
   if (turn(raw.to) !== undefined) entry.to = Math.max(raw.to, entry.from ?? 0)
   if (raw.pinned === true) entry.pinned = true
@@ -71,10 +88,19 @@ export function cleanEntry(raw, { keepId = true, archive = false } = {}) {
 // One entry's first line: [类别] 标题 | 关键词, tolerant of the brackets, list marks and bold a model adds.
 const HEADER = /^(?:[-*>•]\s*)?\**\s*(?:#\d+\s*)?[[【［]\s*([^\]】］]{1,8}?)\s*[\]】］]\s*\**\s*(.*)$/
 
+/** The notes a plugin gave with an archive, as parseEntries has them: [entry…] or { entries, removed }, of each entry only what a model writes. @param {any} given */
+export function cleanNotes(given) {
+  const list = (/** @type {unknown} */ value) => (Array.isArray(value) ? value : [])
+  const entries = list(Array.isArray(given) ? given : given?.entries).filter(isObject).slice(0, MAX_ENTRIES)
+  return { entries: entries.map(({ kind, title, text, keys }) => ({ kind, title, text, keys })), removed: list(given?.removed).map(String) }
+}
+
 /**
  * The entries a reply wrote in its <记忆条目> block (the last one), one per [类别] line with its
  * text on the lines below: { entries: [{ kind, title, keys, text }], removed: [title] }, or null
  * when the reply has no such block. Lines it cannot read are skipped.
+ * @param {unknown} reply
+ * @returns {Required<Pick<MemoryNotes, 'entries' | 'removed'>> | null}
  */
 export function parseEntries(reply) {
   let text = String(reply ?? '')
@@ -83,22 +109,26 @@ export function parseEntries(reply) {
   text = text.slice(open + '<记忆条目>'.length)
   const close = text.indexOf('</记忆条目>')
   if (close >= 0) text = text.slice(0, close)
+  /** @type {NonNullable<MemoryNotes['entries']>} */
   const entries = []
+  /** @type {string[]} */
   const removed = []
+  /** The entry being read. @type {{ kind: MemoryKind, title: string, keys: string[], lines: string[] } | null} */
   let current = null
   const finish = () => {
     if (current?.title && current.lines.length) {
       const { kind, title, keys } = current
+      /** @type {number[]} */
       const merges = []
       const lines = current.lines.filter(line => {
         const found = MERGE_LINE.exec(line)
-        if (found) merges.push(...found[1].match(/\d+/g).map(Number))
+        if (found) merges.push(.../** @type {string[]} */ (found[1].match(/\d+/g)).map(Number))
         return !found
       })
       const parsed = lines.length ? parseStoryLine(lines[0]) : null
       const story = parsed ?? (lines.length && hasUnparsedAudience(lines[0]) ? { knownBy: [] } : undefined)
       if (parsed) lines.shift()
-      if (lines.length) entries.push({ kind, title, keys, text: lines.join('\n'), ...(story ? { story } : {}), ...(merges.length ? { merges } : {}) })
+      if (lines.length) entries.push({ kind, title, keys, text: lines.join('\n'), ...(story ? { story: /** @type {MemoryStory} */ (story) } : {}), ...(merges.length ? { merges } : {}) })
     }
     current = null
   }
@@ -108,8 +138,8 @@ export function parseEntries(reply) {
     const header = HEADER.exec(line)
     // A bracket that is not one of the kinds ([第12轮], 【注】) is part of the text.
     const word = header?.[1].replace(/\s+/g, '')
-    const kind = header && KIND_WORDS.find(([pattern]) => pattern.test(word))?.[1]
-    if (kind || (header && REMOVE_WORD.test(word))) {
+    const kind = header && KIND_WORDS.find(([pattern]) => pattern.test(/** @type {string} */ (word)))?.[1]
+    if (kind || (header && REMOVE_WORD.test(/** @type {string} */ (word)))) {
       finish()
       const [title = '', keys = ''] = header[2].replace(/\*+$/, '').split(/\s*[|｜]\s*/)
       const cleanTitle = title.replace(/^\**|\**$/g, '').trim()
@@ -130,12 +160,19 @@ export function parseEntries(reply) {
  *
  * An entry with `merges` takes the place of the ones it numbers in `notes.refs` (the ids the request showed in full):
  * they go only once it is in, so a merge that cannot be written loses nothing.
+ * @param {MemoryEntry[]} entries
+ * @param {MemoryNotes | null | undefined} notes
+ * @param {object} [options]
+ * @param {(entry: MemoryEntry) => TurnSpan} [options.locate]
+ * @param {readonly { title: string }[]} [options.blocked] - titles the player does not want noted again
+ * @param {{ skipped?: number, shortened?: boolean }} [options.stats] - told of what was not written: no room for it, or too long
+ * @returns {MemoryEntry[]}
  */
 export function mergeEntries(entries, notes, { locate = () => ({}), blocked = [], stats = {} } = {}) {
   if (!notes) return entries
   const gone = new Set((notes.removed ?? []).map(titleKey))
-  const protectedEntry = entry => !storyVisible(entry.story) || entry.edited || entry.pinned || entry.source === 'plugin'
-  const unique = key => entries.filter(e => titleKey(e.title) === key).length === 1
+  const protectedEntry = (/** @type {MemoryEntry} */ entry) => !storyVisible(entry.story) || entry.edited || entry.pinned || entry.source === 'plugin'
+  const unique = (/** @type {string} */ key) => entries.filter(e => titleKey(e.title) === key).length === 1
   const book = entries.filter(entry => protectedEntry(entry) || !gone.has(titleKey(entry.title)) || !unique(titleKey(entry.title)))
   const refs = notes.refs ?? []
   const shown = new Set(refs)
@@ -163,7 +200,7 @@ export function mergeEntries(entries, notes, { locate = () => ({}), blocked = []
     else delete merged.story
     const spans = merging.length ? [...merging, ...(at >= 0 ? [book[at]] : [])].filter(e => e.from !== undefined) : []
     const found = !merging.length ? locate(merged)
-      : spans.length ? { from: Math.min(...spans.map(e => e.from)), to: Math.max(...spans.map(e => e.to ?? e.from)) } : {}
+      : spans.length ? { from: Math.min(...spans.map(e => /** @type {number} */ (e.from))), to: Math.max(...spans.map(e => /** @type {number} */ (e.to ?? e.from))) } : {}
     if (found.from !== undefined) Object.assign(merged, { from: found.from, to: found.to })
     // Include the revision metadata that the host will stamp, not just plain text.
     const stamped = stampMemory({ ...merged, source: 'compaction' }, [book[at]], fresh.id, new Date().toISOString())
@@ -185,6 +222,8 @@ export function mergeEntries(entries, notes, { locate = () => ({}), blocked = []
  * The turns on `path` as numbers and texts: [{ turn, id, text }], `id` the player's message.
  * Numbered as storyTurns counts them (an imported story's turns before its root first); hidden
  * rounds keep their number but are left out.
+ * @param {StoryNode[]} path
+ * @returns {TurnText[]}
  */
 export function turnTexts(path) {
   let turn = path[0]?.compaction?.imported ? Number(path[0].compaction.turns) || 0 : 0
@@ -202,12 +241,16 @@ export function turnTexts(path) {
   return turns
 }
 
-/** The keys an entry is found by: its title and its keys, two characters or more. */
+/** The keys an entry is found by: its title and its keys, two characters or more. @param {MemoryEntry} entry */
 const keysOf = entry => [entry.title, ...(entry.keys ?? [])].map(key => key.toLowerCase()).filter(key => key.length >= 2)
 
 /**
  * Where an entry comes from: the first and last of `turns` (turnTexts) that name it, within
  * `range` ({ from, to }) when given; none named, the range itself.
+ * @param {MemoryEntry} entry
+ * @param {TurnText[]} turns
+ * @param {{ from: number, to: number } | null} [range]
+ * @returns {TurnSpan}
  */
 export function locateEntry(entry, turns, range = null) {
   const keys = keysOf(entry)
@@ -216,7 +259,7 @@ export function locateEntry(entry, turns, range = null) {
     const text = `${item.user}\n${item.reply}`.toLowerCase()
     return keys.some(key => text.includes(key))
   })
-  if (hits.length) return { from: hits[0].turn, to: hits.at(-1).turn }
+  if (hits.length) return { from: hits[0].turn, to: /** @type {TurnText} */ (hits.at(-1)).turn }
   return range ? { from: range.from, to: range.to } : {}
 }
 
@@ -224,6 +267,9 @@ export function locateEntry(entry, turns, range = null) {
  * `locate` for mergeEntries: a new entry is placed where it is named among the turns this write
  * read (`range`), else on all of them; one already in the book keeps its first turn and now
  * reaches to the last.
+ * @param {TurnText[]} turns
+ * @param {{ from: number, to: number }} range
+ * @returns {(entry: MemoryEntry) => TurnSpan}
  */
 export function placeEntries(turns, range) {
   return entry => {
@@ -235,11 +281,12 @@ export function placeEntries(turns, range) {
 
 export { memoryOf } from './memory-snapshot.mjs'
 
-/** A snapshot as nodes keep it. */
+/** A snapshot as nodes keep it. @param {MemoryEntry[]} entries @param {{ turns: number, model?: string | null, by: MemorySnapshot['by'] }} how */
 export function snapshotOf(entries, { turns, model = null, by }) {
   return { entries, turns, at: new Date().toISOString(), model, by }
 }
 
+/** The keys (recallKey) of what was recalled since the latest compaction. @param {StoryNode[]} path @returns {Set<string>} */
 export function recalledSince(path) {
   const ids = new Set()
   const start = path.findLastIndex(node => node.compaction) + 1
@@ -259,7 +306,7 @@ const FORMAT = `格式：每条第一行是「[类别] 标题 | 关键词」，�
 - 不要记变量和数值（好感度、金钱、物品数量这些另有记录），不要记文风，不要评论。
 ${STORY_HINT}`
 
-/** The existing book for the model: titles, with the people's entries in full (they are rewritten as they change). */
+/** The existing book for the model: titles, with the people's entries in full (they are rewritten as they change). @param {MemoryEntry[] | { text: string }} entries */
 function existingNote(entries) {
   // Made for this tidy already (bookFor).
   if (!Array.isArray(entries)) return entries.text
@@ -277,7 +324,9 @@ function existingNote(entries) {
 }
 
 // Entries a tidy may merge away: what the model may read, and neither the player's own nor a plugin's.
+/** @param {MemoryEntry} entry */
 const mergeable = entry => storyVisible(entry.story) && !entry.edited && !entry.pinned && entry.source !== 'plugin'
+/** @param {MemoryEntry} entry @param {number} number */
 const numbered = (entry, number) => `#${number} [${KIND_LABELS[entry.kind]}] ${entry.title} | ${(entry.keys ?? []).join(', ')}\n${storyLabel(entry.story)}${entry.text}`
 
 // From this many entries on, a tidy also looks at this many of the old ones, a different lot each time.
@@ -289,12 +338,15 @@ const PEOPLE_FULL = 40
 /**
  * The book for one 边玩边整理 of `turns`: as existingNote gives it, and from REVIEW_FROM entries on, a few old ones in
  * full and by number, to be merged where they are over or say the same. → { text, refs } (refs: the ids by number).
+ * @param {MemoryEntry[]} entries
+ * @param {TurnText[]} turns
+ * @param {number} [seed] - another one, another lot of the old
  */
 export function bookFor(entries, turns, seed = 0) {
   const visible = entries.filter(entry => storyVisible(entry.story))
   if (visible.length < REVIEW_FROM) return { text: existingNote(entries), refs: [] }
   const story = turns.map(item => `${item.user}\n${item.reply}`).join('\n').toLowerCase()
-  const named = entry => keysOf(entry).some(key => story.includes(key))
+  const named = (/** @type {MemoryEntry} */ entry) => keysOf(entry).some(key => story.includes(key))
   const people = visible.filter(entry => entry.kind === 'person')
   const full = people.length > PEOPLE_FULL ? people.filter(named).slice(0, PEOPLE_FULL) : people
   const old = visible.filter(entry => entry.kind !== 'person' && mergeable(entry)).sort((a, b) => (a.from ?? 0) - (b.from ?? 0))
@@ -327,16 +379,20 @@ export const CONDENSE_EACH = 50
  * How a book of `entries` comes to `target`: the ones that can be merged in lots of CONDENSE_EACH (by kind, then in
  * story order), each with how many are to be left of it. → { lots: [{ entries, keep }], kept, least }: `kept` the ones
  * no merge may touch, `least` the smallest number that can be asked for.
+ * @param {MemoryEntry[]} entries
+ * @param {number} target
+ * @returns {{ lots: CondenseLot[], kept: number, least: number }}
  */
 export function condensePlan(entries, target) {
   const free = entries.filter(mergeable)
   const kept = entries.length - free.length
   const least = kept + Math.min(free.length, KINDS.filter(kind => free.some(entry => entry.kind === kind)).length)
+  /** @type {CondenseLot[]} */
   const lots = []
   for (const kind of KINDS) {
     const own = free.filter(entry => entry.kind === kind).sort((a, b) => (a.from ?? 0) - (b.from ?? 0))
     const count = Math.ceil(own.length / CONDENSE_EACH)
-    for (let i = 0; i < count; i++) lots.push({ entries: own.slice(Math.round((i * own.length) / count), Math.round(((i + 1) * own.length) / count)) })
+    for (let i = 0; i < count; i++) lots.push(/** @type {CondenseLot} */ ({ entries: own.slice(Math.round((i * own.length) / count), Math.round(((i + 1) * own.length) / count)) }))
   }
   const share = free.length ? Math.max(0, target - kept) / free.length : 1
   for (const lot of lots) lot.keep = Math.min(lot.entries.length, Math.max(1, Math.floor(lot.entries.length * share)))
@@ -349,7 +405,12 @@ export function condensePlan(entries, target) {
   return { lots: lots.filter(lot => lot.keep < lot.entries.length), kept, least }
 }
 
-/** The merges a reply wrote for a lot, up to how few it is to come to: a model that merges on and on is not followed. */
+/**
+ * The merges a reply wrote for a lot, up to how few it is to come to: a model that merges on and on is not followed.
+ * @template {{ merges?: number[] }} Note
+ * @param {Note[]} notes
+ * @param {CondenseLot} lot
+ */
 export function mergesWithin(notes, lot) {
   let left = lot.entries.length
   const gone = new Set()
@@ -362,7 +423,7 @@ export function mergesWithin(notes, lot) {
   })
 }
 
-/** 合并条目, one lot of it: { system, user }. The numbers are the lot's own, from 1. */
+/** 合并条目, one lot of it: { system, user }. The numbers are the lot's own, from 1. @param {ChatNames} names @param {MemoryEntry[]} entries @param {number} keep */
 export function condenseRequest(names, entries, keep) {
   return {
     system: replaceMacros('你在帮一部长篇互动小说精简「记忆簿」：把相关的旧条目合并起来，条目变少，事实尽量不丢。只整理，不续写，不评论，不添加条目里没有的事。', names),
@@ -392,16 +453,18 @@ ${PLACED}`,
 
 // Where the entries go, said in the format when a preset's asks take the place of the words that said it (plans/57).
 const PLACED = '把结果放在 <记忆条目> 和 </记忆条目> 之间，只输出这一段。'
-/** The format a request ends with (never replaced): where they go when the words before do not say it, the line format, the book now. */
+/** The format a request ends with (never replaced): where they go when the words before do not say it, the line format, the book now. @param {MemoryEntry[] | { text: string }} entries @param {PresetAsk | null} ask */
 const formatOf = (entries, ask) => `${ask?.replace ? `${PLACED}\n\n` : ''}${FORMAT}\n\n${existingNote(entries)}`
 
 /**
  * What the compaction's request adds after asking for the archive (recap.mjs summaryInstruction).
- * @param ask - the preset's 记忆要求 (task-asks.mjs presetAsk), or null: added after the words, or in their place.
+ * @param {ChatNames} names
+ * @param {MemoryEntry[] | { text: string }} entries
+ * @param {PresetAsk | null} [ask] - the preset's 记忆要求 (task-asks.mjs presetAsk), or null: added after the words, or in their place.
  */
 export function memoryRequest(names, entries, ask = null) {
   return replaceMacros(
-    `另外，在 </剧情存档> 之后，再写一段 <记忆条目>，放在 <记忆条目> 和 </记忆条目> 之间：${assembleTask({ what: '把这段剧情里以后可能用得上的具体事实记成一条条。压缩之后这些细节会从上下文里消失，以后提到时靠它们找回来。人物条目按最新情况重写。', ask, format: `${FORMAT}\n\n${existingNote(entries)}`, joiner: '\n\n' })}`,
+    `另外，在 </剧情存档> 之后，再写一段 <记忆条目>，放在 <记忆条目> 和 </记忆条目> 之间：${assembleTask({ what: '把这段剧情里以后可能用得上的具体事实记成一条条。压缩之后这些细节会从上下文里消失，以后提到时靠它们找回来。人物条目按最新情况重写。', ask: /** @type {any} */ (ask), format: `${FORMAT}\n\n${existingNote(entries)}`, joiner: '\n\n' })}`,
     names,
   )
 }
@@ -409,18 +472,28 @@ export function memoryRequest(names, entries, ask = null) {
 /**
  * The request for an archive's entries alone, when the archive came without them: the same
  * history, then this.
+ * @param {ChatNames} names
+ * @param {MemoryEntry[] | { text: string }} entries
+ * @param {PresetAsk | null} [ask]
  */
 export function memoryOnlyInstruction(names, entries, ask = null) {
   return replaceMacros(
     `【暂停扮演：整理记忆】
 这一条不是剧情，是系统请求，请不要续写故事。
-${assembleTask({ what: '请把上面这段剧情里以后可能用得上的具体事实记成一条条记忆，放在 <记忆条目> 和 </记忆条目> 之间，只输出这一段。', ask, format: formatOf(entries, ask), joiner: '\n\n' })}`,
+${assembleTask({ what: '请把上面这段剧情里以后可能用得上的具体事实记成一条条记忆，放在 <记忆条目> 和 </记忆条目> 之间，只输出这一段。', ask: /** @type {any} */ (ask), format: formatOf(entries, ask), joiner: '\n\n' })}`,
     names,
   )
 }
 
-/** 边玩边整理 by the chat's model: its history, then this, about the last `turns` turns. */
-/** @param lastInput - the last of them, when they stop before the latest turn (catching up). */
+/**
+ * 边玩边整理 by the chat's model: its history, then this, about the last `turns` turns.
+ * @param {ChatNames} names
+ * @param {MemoryEntry[] | { text: string }} entries
+ * @param {number} turns
+ * @param {string} firstInput - what the player said in the first of them.
+ * @param {string | null} [lastInput] - the last of them, when they stop before the latest turn (catching up).
+ * @param {PresetAsk | null} [ask]
+ */
 export function tidyInContext(names, entries, turns, firstInput, lastInput = null, ask = null) {
   const which = lastInput === null
     ? `最近 ${turns} 轮（从{{user}}说「${String(firstInput).slice(0, 40)}」那一轮开始）`
@@ -428,13 +501,19 @@ export function tidyInContext(names, entries, turns, firstInput, lastInput = nul
   return replaceMacros(
     `【暂停扮演：整理记忆】
 这一条不是剧情，是系统请求，请不要续写故事。
-${assembleTask({ what: `请只整理${which}里以后可能用得上的具体事实，记成一条条记忆，放在 <记忆条目> 和 </记忆条目> 之间，只输出这一段。人物条目按${lastInput === null ? '最新' : '这几轮里的'}情况重写。`, ask: ask ? { ...ask, text: ask.replace ? `只整理${which}。\n${ask.text}` : ask.text } : null, format: formatOf(entries, ask), joiner: '\n\n' })}`,
+${assembleTask({ what: `请只整理${which}里以后可能用得上的具体事实，记成一条条记忆，放在 <记忆条目> 和 </记忆条目> 之间，只输出这一段。人物条目按${lastInput === null ? '最新' : '这几轮里的'}情况重写。`, ask: /** @type {any} */ (ask ? { ...ask, text: ask.replace ? `只整理${which}。\n${ask.text}` : ask.text } : null), format: formatOf(entries, ask), joiner: '\n\n' })}`,
     names,
   )
 }
 
-/** 边玩边整理 by the helper model, which reads only these turns: { system, user }. */
-/** @param latest - they are the latest turns (else the oldest not yet read, catching up). */
+/**
+ * 边玩边整理 by the helper model, which reads only these turns: { system, user }.
+ * @param {ChatNames} names
+ * @param {MemoryEntry[] | { text: string }} entries
+ * @param {TurnText[]} turns
+ * @param {boolean} [latest] - they are the latest turns (else the oldest not yet read, catching up).
+ * @param {PresetAsk | null} [ask]
+ */
 export function tidyRequest(names, entries, turns, latest = true, ask = null) {
   const story = turns.map(item => `〔第 ${item.turn} 轮〕\n【{{user}}】${item.user.trim()}\n【{{char}}】${item.reply.trim()}`).join('\n\n')
   return {
@@ -448,13 +527,13 @@ export function tidyRequest(names, entries, turns, latest = true, ask = null) {
 ${story}
 </原文>
 
-${assembleTask({ what: '把这几轮里以后可能用得上的具体事实记成一条条记忆，放在 <记忆条目> 和 </记忆条目> 之间，只输出这一段。人物条目按最新情况重写。', ask, format: `${ask?.replace ? `${PLACED}\n\n` : ''}${FORMAT}`, joiner: '\n\n' })}`,
+${assembleTask({ what: '把这几轮里以后可能用得上的具体事实记成一条条记忆，放在 <记忆条目> 和 </记忆条目> 之间，只输出这一段。人物条目按最新情况重写。', ask: /** @type {any} */ (ask), format: `${ask?.replace ? `${PLACED}\n\n` : ''}${FORMAT}`, joiner: '\n\n' })}`,
       names,
     ),
   }
 }
 
-/** The book as a SillyTavern world file: each entry by its title and keys, the pinned ones always on. */
+/** The book as a SillyTavern world file: each entry by its title and keys, the pinned ones always on. @param {MemoryEntry[]} entries @param {string} name */
 export function memoryWorldFile(entries, name) {
   return {
     name,

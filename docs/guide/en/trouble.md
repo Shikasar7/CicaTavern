@@ -26,7 +26,7 @@ If you can't tell which it is, send one message with a model from another provid
 
 Look at the small label below the reply. What was written is kept, and you can click “Continue”.
 
-1. “⚠ Cut off at the output limit”: if this happens often, open “Advanced” for that provider and raise “Max output tokens” (the most it can write at once), for example to 32000. Thinking counts toward this number too. [Details](../reference/errors.md#err-truncated)
+1. “⚠ Cut off at the output limit”: if this happens often, open “Advanced” for that provider and raise “Max output tokens” (the most it can write at once), for example to 64000. Thinking counts toward this number too. [Details](../reference/errors.md#err-truncated)
 2. “⚠ Cut off upstream, not finished” or “⚠ Upstream stopped mid-sentence”: the provider, or the network in between, broke the connection. If it keeps happening, switch to another proxy node or another model. [Details](../reference/errors.md#err-reply-cut-upstream)
 3. “⚠ Cut by upstream's content check”: continuing often stops at the same place. Reword your latest input or switch models, then click “Regenerate”.
 

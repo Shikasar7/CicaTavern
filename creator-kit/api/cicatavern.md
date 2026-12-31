@@ -1,4 +1,4 @@
-<!-- 由 scripts/creator-kit.mjs build 按 CicaTavern 4.0.0 的代码生成（web/compat.js 的 @api 注释、独立悬浮页接口），不要手改：改应用代码再生成。 -->
+<!-- 由 scripts/creator-kit.mjs build 按 CicaTavern 4.0.1 的代码生成（web/compat.js 的 @api 注释、独立悬浮页接口），不要手改：改应用代码再生成。 -->
 
 # CicaTavern 对象
 
@@ -9,6 +9,8 @@
 「谁能用」：卡 = 卡自己的框架（卡片界面、卡脚本）；插件 = 插件的框架；别处调用会失败。「要声明的能力」：插件没声明就被拦下（卡不用声明）。「从哪版起」：比它旧的应用里没有这个接口，插件用到了就写 `requires.app`。「要玩家刚点过」：只在玩家刚在这个框架里点过之后有效。
 
 悬浮页另有自己的接口，下面的只有一部分，见[独立悬浮页接口](#overlay)。
+
+在编辑器里写代码时，用 [cicatavern.d.ts](cicatavern.d.ts) 可以有补全和提示，每个参数和返回值的字段也写在里面；用法见[教程](../tutorial/05-插件.md#types)。
 
 ## 普通框架接口
 
@@ -64,7 +66,7 @@
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | `model.list` | `CicaTavern.model.list() → Promise<[{ id, label, ready }]>` | 都可以 | `model` | 4.0.0 |  | 看 error.code：undeclared、unavailable、no-chat | 能用哪几个模型：id 是 'chat'（这段对话的模型）、'helper'（玩家选的辅助模型）、'own'（玩家给这个插件单独选的，只有插件有）；label 是模型的名字，ready 为 false 就是没选或用不了。看不到供应商、地址和密钥 |
 | `model.pick` | `CicaTavern.model.pick() → Promise<{ label } 或 null>` | 插件 | `model` | 4.0.0 | 玩家刚点过这个插件 | 看 error.code：need-gesture（没有刚点过）、undeclared、unavailable | 请玩家给这个插件单独选一个模型（应用弹出选择框），以后用 model: 'own' 调它；不选是 null。玩家也能在插件的「权限」里改 |
-| `model.generate` | `CicaTavern.model.generate({ prompt, system?, context?, model?, maxTokens?, onText?, id? }) → Promise<{ text, model, cut, usage }>` | 都可以 | `model` | 4.0.0 |  | 看 error.code：no-model（选的那个没有，不会改用别的）、not-allowed（玩家没允许）、busy、too-many、stopped、invalid、chat-changed、failed | 调一次模型，内容不进对话。context 是 'chat'（默认，带角色卡、世界书和剧情）或 'none'（只发 system 和 prompt）；model 是 model.list 里的 id，默认 'chat'；maxTokens 默认 8192，最多 32768。onText(目前为止的全文) 边写边调用。cut 为 true 是写到上限被截断；usage 是 { input, output }。回复正在写时也能调。每个插件（或卡）同时 2 次、每分钟 10 次，各算各的 |
+| `model.generate` | `CicaTavern.model.generate({ prompt, system?, context?, model?, maxTokens?, onText?, id? }) → Promise<{ text, model, cut, usage }>` | 都可以 | `model` | 4.0.0 |  | 看 error.code：no-model（选的那个没有，不会改用别的）、not-allowed（玩家没允许）、busy、too-many、stopped、invalid、chat-changed、failed | 调一次模型，内容不进对话。context 是 'chat'（默认，带角色卡、世界书和剧情）或 'none'（只发 system 和 prompt）；model 是 model.list 里的 id，默认 'chat'；maxTokens 不写是 32000（玩家在供应商里填的「最大输出 token」更大就按玩家的，更小也按玩家的），最多 65536。思考也算在里面。4.0.x 默认 8192，最多 32768。onText(目前为止的全文) 边写边调用。cut 为 true 是写到上限被截断；usage 是 { input, output }。回复正在写时也能调。每个插件（或卡）同时 2 次、每分钟 10 次，各算各的 |
 | `model.stop` | `CicaTavern.model.stop(id?) → Promise<number>` | 都可以 | `model` | 4.0.0 |  | 没有在写的返回 0 | 停下自己用 model.generate 发出的调用，写 id 只停那一个；返回停了几个 |
 
 <a id="chat"></a>
@@ -74,7 +76,7 @@
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | `chat.info` | `CicaTavern.chat.info() → Promise<{ id, title, cardId, card, user, messages, turns, preset, style, model }>` | 都可以 | `system` | 4.0.0 |  | 看 error.code：no-chat、undeclared、unavailable | 这段对话是什么：标题、卡名、玩家名、楼层数、轮数、预设名、模型名；style 是正在用的文风 { name, text } |
 | `chat.messages` | `CicaTavern.chat.messages({ from?, limit? }?) → Promise<{ total, from, next, messages }>` | 都可以 | `history` | 4.0.0 |  | 看 error.code：invalid、no-chat、undeclared、unavailable | 读当前分支的整段对话，一次最多 100 楼（合计约 30 万字）；from 是从第几楼读起，负数从末尾数；next 是下一页的 from，读完是 null。每楼 { messageId, nodeId, role, text, hidden, version, versions } |
-| `chat.addVersion` | `CicaTavern.chat.addVersion(text, { nodeId }?) → Promise<{ nodeId, versions }>` | 都可以 | `messages` | 4.0.0 |  | 看 error.code：changed（最新的回复换了）、busy（正在生成）、no-reply、folded、archived、subscription（Claude 订阅写的，改用 setChatMessages）、invalid | 给最新的回复加一个版本并翻到它：变量和游戏照原来那版，原来那版还在，玩家左右翻就能换回。写 nodeId（开始时最新回复的）就只在它还是最新一楼、还显示着时才加 |
+| `chat.addVersion` | `CicaTavern.chat.addVersion(text, { nodeId }?) → Promise<{ nodeId, versions }>` | 都可以 | `messages` | 4.0.0 |  | 看 error.code：changed（最新的回复换了）、busy（正在生成）、no-reply、folded、archived、subscription（这条回复不支持加版本，改用 setChatMessages）、invalid | 给最新的回复加一个版本并翻到它：变量和游戏照原来那版，原来那版还在，玩家左右翻就能换回。写 nodeId（开始时最新回复的）就只在它还是最新一楼、还显示着时才加。4.0.1 起，最新一楼只有思考、没有正文时，放进去的就是这一轮的正文，变量和游戏按它算 |
 | `chat.showVersion` | `CicaTavern.chat.showVersion(nodeId) → Promise<{ nodeId }>` | 都可以 | `messages` | 4.0.0 |  | 同 chat.addVersion | 最新的回复翻到它的另一个版本，nodeId 是那一版的 |
 
 <a id="memory"></a>
@@ -184,7 +186,7 @@
 | 名字 | 写法 | 谁能用 | 要声明的能力 | 从哪版起 | 要玩家刚点过 | 失败时 | 做什么 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | `context.usage` | `CicaTavern.context.usage() → Promise<{ used, window, threshold, auto, source }>` | 插件 | `system` | 3.2.0 |  | 没声明 system、插件关着、对话切走了：Promise 以 Error 拒绝 | 这段对话上下文用了多少：和顶栏「8.6万/100万」同一个数（上一轮实际算的，不算思考；刚压缩完是 0），window 是模型上限，threshold 是到多少自动压缩，auto 是开没开自动压缩，source 是上限从哪来（set 玩家设的、learned、table、guess） |
-| `context.archive` | `CicaTavern.context.archive() → Promise<{ summary, turns, at, model, kept } 或 null>` | 插件 | `system` | 3.2.0 |  | 同 context.usage | 当前分支上最新一份剧情存档：summary 正文，turns 压缩到第几轮，at 时间，model 写它的模型，kept 是不用模型、只留原文时留的轮数；没有存档是 null |
+| `context.archive` | `CicaTavern.context.archive() → Promise<{ summary, turns, at, model, kept, by } 或 null>` | 插件 | `system` | 3.2.0 |  | 同 context.usage | 当前分支上最新一份剧情存档：summary 正文，turns 压缩到第几轮，at 时间，model 写它的模型，kept 是不用模型、只留原文时留的轮数，by 是写它的插件的名字（4.0.1 起；应用写的是 null，插件写的 model 是 null）；没有存档是 null |
 | `context.onCompaction` | `CicaTavern.context.onCompaction(fn) → stop()` | 插件 | `system` | 3.2.0 |  | 不会失败；没声明 system 时收不到 | 剧情存档有变化时调用 fn({ chatId, nodeId, revision, eventId, kind })：kind 是 compactionStarted（开始压缩）、compaction（压缩完、存好了）、compactionFailed、compactionEdited（玩家改了存档）、compactionDropped（撤销了存档）、reload（切了分支、回退或同步了，状态要重读）。只说变了，不带内容：要内容调 context.archive()。只发保存成功之后的，页面关着、切走时的不补发：回来时自己重读一遍 |
 
 <a id="vn"></a>
@@ -194,6 +196,14 @@
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | `vn.state` | `CicaTavern.vn.state() → Promise<{ on, scene, sprites, line, lines }>` | 插件 | `system` | 3.2.0 |  | 同 context.usage | 视觉小说：on 是这段对话开没开视觉小说，scene 是当前地点 { place, drawn }，sprites 是台上的人 [{ name, expression }]，line 是正在读第几句（从 0 数），lines 是这一轮一共几句；没开时 scene、sprites 为空 |
 | `vn.onChange` | `CicaTavern.vn.onChange(fn) → stop()` | 插件 | `system` | 3.2.0 |  | 不会失败；没声明 system 时收不到 | 视觉小说换了地点、人或读到下一句时调用 fn（kind 是 vn 或 reload）；要内容调 vn.state() |
+
+<a id="compaction"></a>
+### CicaTavern.compaction
+
+| 名字 | 写法 | 谁能用 | 要声明的能力 | 从哪版起 | 要玩家刚点过 | 失败时 | 做什么 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `compaction.provide` | `CicaTavern.compaction.provide(fn) → Promise<remove()>` | 插件 | `compact` | 4.0.1 |  | 看 error.code：undeclared、not-allowed（玩家关了这一项）、invalid（没传函数） | 登记：压缩时由你来写剧情存档，写不成由应用写。fn(task) 返回存档的文字（模型的原话就行，标签由应用去掉），或 { summary, memory }；返回 null 这次不接，由应用写；抛错时玩家看到原因，存档不动。自动压缩也先问你，最多等 180 秒，没写成就由应用写。task：by 是谁发起的（'player'、'plugin'，自动压缩是 'auto'），names，direct（true 是直连对话），opening 开场，turns 上次压缩以后的每一轮 [{ turn, user, reply }]（不含隐藏、删除的和思考），archive 之前的存档 { summary, turns } 或 null（新的要把它也写进去），instruction 应用自己会发给模型的完整说明，memory 声明了 memoryWrite、这次会写记忆时是 { entries }（交回的 memory 写 { entries: [{ kind, title, text, keys }], removed: ['标题'] }），signal 玩家停下时触发。剧情存档至少 200 字，最多 6 万字。登记随框架，每次加载登记一次；同一个插件再登记，用新的 |
+| `compaction.run` | `CicaTavern.compaction.run() → Promise<{ turns, chars, by }>` | 插件 | `compact` | 4.0.1 |  | 看 error.code：busy、no-chat、too-few（没有够压缩的剧情）、undeclared、not-allowed、stopped（玩家停了）、changed（写的时候剧情变了）、chat-changed、too-short、too-long、failed | 现在就把打开的对话压缩一次：自己登记过 provide 就由自己写，没有就由应用写（花玩家的钱，还要声明 model，第一次用时问玩家）。turns 是压缩到第几轮，chars 是存档字数，by 是写它的插件的名字，应用写的是 null |
 
 <a id="voice"></a>
 ### CicaTavern.voice
@@ -332,13 +342,87 @@ const stop = CicaTavern.events?.on(['message.added', 'message.edited', 'message.
 
 只有已启用、声明 system、messages 和 model 并获得调用授权的插件，在内置长期记忆关闭时可使用。先调用 CicaTavern.memory.lineage()，用 memoryModelLabel 告诉玩家所选整理模型及调用可能消耗 Token，确认后调用 generateRaw({memoryModel:true, memoryModelRef, max_chat_history:0, ordered_prompts:[{role:"system",content:"整理说明"},{role:"user",content:"已选择的资料"}]})。模型由玩家在记忆簿底部「整理用」选择；memoryModelRef 只能原样传回，不可自行指定模型。未选择、已移除、所选模型变化或未获授权时不会自动切换或重试。旧版须检测字段，不能直接调用，否则旧版可能按普通调用计费。没有 memoryModel 选项的普通调用不受影响。
 
-普通卡片和插件调用 generate 或 generateRaw 默认最多输出 8192 Token，不能自行提高。记忆插件应先检查 lineage 结果的 memoryOptionsV1 === true；相同版本号的早期预览版也可能不支持，缺失时不要发起请求。只有上述具备授权的插件能在 generateRaw 中使用 memoryMaxTokens（1–65536 的整数，默认 8192）和 memoryThinking（off 尽量关闭、on 尽量开启、inherit 沿用，默认 off）。跟随对话模型时传这两个参数，不传 memoryModel 和 memoryModelRef；用整理模型时再同时传 memoryModel:true 和 memoryModelRef。限明确填写 system / user 文本，末条为 user，不附带额外历史。实际输出受供应商配置和已知模型上限影响，思考开关取决于协议支持。缺少权限、内置开启、空回复、思考耗尽或截断会报错，不自动换模型、不重试。
+普通卡片和插件调用 generate 或 generateRaw 默认最多输出 32000 Token（4.0.x 是 8192），思考也算在里面，不能自行提高；玩家在供应商里填的「最大输出 token」更大时按玩家的，更小时也按玩家的。记忆插件应先检查 lineage 结果的 memoryOptionsV1 === true；相同版本号的早期预览版也可能不支持，缺失时不要发起请求。只有上述具备授权的插件能在 generateRaw 中使用 memoryMaxTokens（1–65536 的整数；不写时和普通调用一样默认 32000，4.0.x 是 8192）和 memoryThinking（off 尽量关闭、on 尽量开启、inherit 沿用，默认 off）。跟随对话模型时传这两个参数，不传 memoryModel 和 memoryModelRef；用整理模型时再同时传 memoryModel:true 和 memoryModelRef。限明确填写 system / user 文本，末条为 user，不附带额外历史。实际输出受供应商配置和已知模型上限影响，思考开关取决于协议支持。缺少权限、内置开启、空回复、思考耗尽或截断会报错，不自动换模型、不重试。只有一种例外：模型不收这么大的上限时，会用小一点的上限重发（模型说了能写多少就用那个数，没说的先 32000 再 8192）；被拒的那次没有生成内容。4.0.x 不会重发，直接报错。
 
 ### 分支记忆和发送反馈（开发版 3.2.2 起，工坊能力 pluginMemoryV1）
 
 记忆插件需要在页面或常驻脚本里明确调用 CicaTavern.memory.lineage()，并声明 system。读最近问答还要 messages；用 memory.turns({from,to,anchor:path[to-1]})，从 first 起，最多 10 对。最近约 30 万字符以外、隐藏或已删除的消息、没有配对的单条均不可补录。nativeTurns 和 path 一一对应，不要把问答序号当内置轮次。变更前后复核标记。
 
 需要 transport 且经玩家授权，只有 API 对话才调用 beforeRequest。声明 system 后 ctx.memoryLineage 给出请求父分支的 path、floors、first、nativeTurns、native、carried（已有内置召回）、userIndex（本轮玩家输入下标，-1 表示无法确定）。原生开关打开、已有内置召回、分支对不上时不要添加。预期一次插入：返回 {messages, memoryCount:条数}，无匹配返回 {memoryCount:0}，停用返回 null。应用复核本轮插入是否保留，反馈条数由插件统计；不证明模型使用了内容。重新生成不引用被替代的回答。只有提交成功的当前末轮有反馈。
+
+### 决定每轮想起哪些记忆：CicaTavern.memory.provideRecall（4.0.1 起，能力 recall）
+
+只在插件的脚本里用，和请求钩子跑在同一个服务器沙盒里：没有页面、网络和酒馆助手的函数。页面上没有这个成员，不能在页面里用 has 判断，插件文件里写 "requires": { "app": "4.0.1" }。不问玩家，投稿不用写理由。
+
+```js
+CicaTavern.memory.provideRecall(ctx => {
+  const open = ctx.getEntries().filter(one => one.story?.state === 'open' && ctx.input.includes(one.title))
+  return [...open.map(one => one.id), ...ctx.picked]
+}, { priority: 100 })
+```
+
+| ctx | 内容 |
+| --- | --- |
+| `chatId`、`turn`、`compactedTurns` | 对话编号；这是故事的第几轮（和条目的 from、to 同一种数法）；已经压缩掉几轮 |
+| `enabled`、`budget`、`input` | 玩家开没开长期记忆；每轮最多想起多少字；玩家这一轮说的话 |
+| `picked` | 到现在为止的名单：条目编号，或 `{ title, text }`。第一个插件看到的是应用挑的 |
+| `getEntries()` | 整本记忆簿的副本，另有 `sent`（上次压缩以后带过）、`inContext`（说的是还没压缩掉的剧情）。仅留档的不给；长期记忆关着时是空数组 |
+| `getMessages(limit = 20)` | 模型还看得到原文的最近几条 `{ role, text }`，不含这一轮 |
+| `getLineage()` | `{ native, path, floors, first, nativeTurns }`，核对分支用 |
+| `getStorage(key)`、`getChatStorage(key)` | 插件的 localStorage、这段对话的分批存储，只读 |
+
+返回 null 不改；返回数组就是这一轮的名单，每一项是条目编号或 `{ title, text }`（插件自己的记忆），前面的优先，空数组是什么都不带；返回 `{ entries, viewers }` 可以说明这一轮谁在说话，填了知情人的条目只有 viewers 全在知情人里才带。应用从头往后装，不截断，装不下的跳过，合计不超过玩家设的字数。只在新的一轮跑一次；结果跟着玩家的消息存下，重新生成照用。每次最多 1500 毫秒，和请求钩子合计每轮 3000 毫秒；出错、超时、格式不对就用前面那份名单。带进去的字留在上下文里直到下次压缩，看 `sent` 避免反复带。
+
+### 后台任务：CicaTavern.background.register（4.0.1 起，能力 background）
+
+只在插件的脚本里用，单独写一段：它在服务器上插件自己的沙盒里跑，没有页面、import 和酒馆助手的函数。每几轮（回复存好以后）或玩家停下来几分钟后跑一次，页面关着也跑，应用要开着。页面上没有这个成员，不能在页面里用 has 判断，插件文件里写 "requires": { "app": "4.0.1" }。运行不问玩家，投稿不用写理由；里面调用模型、联网照各自的规矩。
+
+```js
+CicaTavern.background?.register({
+  id: 'digest', title: '整理摘要', everyTurns: 5, idleMinutes: 3,
+  async run(ctx) {
+    const { messages } = await CicaTavern.chat.messages({ from: -10 })
+    await CicaTavern.plugin.storage.write([['last', messages[messages.length - 1].nodeId]])
+    await CicaTavern.plugin.post({ type: 'done' })
+  },
+})
+```
+
+id 必填：英文字母开头，字母、数字、_、-，最多 40 个字符，同一个插件里不能重复。title 可选，40 字以内。everyTurns（1–1000）和 idleMinutes（1–120）是整数，至少写一个。一个插件最多 20 个任务。写错了这段脚本不加载，原因在错误日志里。
+
+| ctx | 内容 |
+| --- | --- |
+| `task`、`reason` | 任务的 id；`turns`、`idle` 或 `manual`（玩家点了「现在跑一次」） |
+| `chatId`、`nodeId`、`turn` | 哪段对话；开始时最新的那条回复；第几轮 |
+| `lastTurn` | 这条分支上，上次做完时是第几轮，没有是 0。只记在这台设备上 |
+| `getStorage(key)` | 插件 localStorage 的快照，只读，没有是 null |
+
+| 能用的 | 能力 |
+| --- | --- |
+| `plugin.storage.*`、`plugin.post`、`has`、`apiVersion` | 无 |
+| `chat.messages` | `history` |
+| `chat.info`、`context.usage`、`context.archive`、`memory.list`、`memory.recalled` | `system` |
+| `chat.addVersion` | `messages` |
+| `memory.add`、`memory.update`、`memory.remove` | `memoryWrite` |
+| `model.list`、`model.generate`（没有 onText） | `model`，而且玩家选了允许；没允许抛 `not-allowed` |
+| `fetch(url, { method, headers, body })` | `net`；只连代码里写了完整地址的公网主机 |
+| `setTimeout`、`clearTimeout`、`URL`、`TextEncoder`、`atob` | 无 |
+
+每次运行是新的沙盒，变量不留。异步调用都要 await：run 返回后没等的请求停下。连续计算最多 3 秒，一次运行最多 10 分钟，模型同时 2 次、每分钟 10 次。fetch 的 body 只收字符串（最多 2 MB），回答是文字（最多 4 MB），一次 30 秒；连不上才抛错，error.code 有 undeclared、not-allowed、private-address、timeout、too-large、network、stopped。写记忆簿和加版本会等正在写的回复写完；玩家已经换了分支就抛 changed，不写。出错不会马上重试，等下一次。plugin.post 只有正开着这段对话的页面收得到，一次最多 100 KB：内容要存进 plugin.storage。样板 templates/plugin-background。
+
+### 替应用写剧情存档：CicaTavern.compaction（4.0.1 起，能力 compact）
+
+在页面上跑（脚本、面板、整页），不问玩家，投稿不用写理由。脚本里同时有 transport.register、memory.provideRecall 或 background.register 的，整段只在服务器上跑，登记不上：分成两段。玩家点「压缩上下文」时由插件写，写不成可以换回应用。上下文快满时的自动压缩也先问插件（task.by 是 auto）：玩家的那句话在等，最多 180 秒，没写成就由应用写。玩家能在设置里指定由谁写。
+
+```js
+await CicaTavern.compaction?.provide(async task => {
+  const { text, cut } = await CicaTavern.model.generate({ prompt: task.instruction, maxTokens: 16000 })
+  if (cut) throw new Error('存档没写完')
+  return text
+})
+```
+
+task.turns 只有上次压缩以后的，更早的在 task.archive.summary 里，新的存档要把它也写进去。写到上限（cut）的不要交：缺的是最新的剧情。写的时候 memory.add 会报 busy，要写记忆就在返回里带 memory，或者把模型的原话整段返回（instruction 里已经要了记忆条目）；没声明 memoryWrite 的，交了也不读。写的时候剧情变了，这份不写入。
 
 <a id="overlay"></a>
 ## 独立悬浮页：浮窗、导航、应用界面与整理
@@ -396,13 +480,13 @@ const stop = CicaTavern.events?.on(['message.added', 'message.edited', 'message.
 
 只在插件的页面或脚本框架、插件开启且有当前对话时使用。先检查 `window.CicaTavern?.plugin?.storage`；旧版没有这个接口，不要自动把大数据改存 localStorage。宿主只允许读写本插件当前对话；切换后重新读取，忽略旧请求返回的结果。权限、用量和 revision 按插件共享。
 
-硬限制：每批 1–100 对，按 JSON.stringify(entries).length 最多 64000 个 UTF-16 单位；键长 1–128，同批不重复，值为字符串。read 按键升序，prefix 是前缀，after 不含本键。usage 返回 {local,batch,used,limit,remaining,expanded,readOnly,revision}。local 是原 localStorage 对象的 JSON 长度（空对象为 2），上限仍为 50 万；batch 是所有 [对话ID,键,值] 行组成的数组的 JSON 长度，空为 0。默认合计 50 万；玩家可在插件管理 → 数据与容量主动扩到 500 万。撤权后超额仍可读、导出和删除，不能写入。每批独立原子保存，不是跨批事务。
+硬限制：每批 1–100 对，按 JSON.stringify(entries).length 最多 64000 个 UTF-16 单位；键长 1–128，同批不重复，值为字符串。read 按键升序，prefix 是前缀，after 不含本键。usage 返回 {local,batch,used,limit,remaining,expanded,readOnly,revision}。local 是原 localStorage 对象的 JSON 长度（空对象为 2），上限仍为 50 万；batch 是所有 [对话ID,键,值] 行组成的数组的 JSON 长度，空为 0。默认合计 500 万，玩家可在插件管理 → 数据与容量主动扩到 1000 万（4.0.x 是 50 万和 500 万，以 usage 返回的 limit 为准）。撤权后超额仍可读、导出和删除，不能写入。每批独立原子保存，不是跨批事务。
 
 失败时 Promise 以 Error 拒绝：`error.message` 是给玩家看的文字，随界面语言变化，不要拿来判断；`error.code` 是固定的代码，按它分支：
 
 | code | 什么时候 | 怎么办 |
 | --- | --- | --- |
-| `conflict` | 传了 revision，但数据已被别处改过 | 重新读取，核对后再决定要不要写 |
+| `conflict` | 传了 revision，但数据已被别处改过（别的窗口，或多端同步刚写进来） | 重新读取，核对后再决定要不要写 |
 | `quota` | 写入后会超过合计上限，或已经超额（只读） | 删掉不要的数据，或请玩家在「数据与容量」扩容；整批没有写入 |
 | `unavailable` | 插件被关掉、停用或已卸载 | 停止读写，不要重试 |
 | `chat-gone` | 这个对话已经不存在（被删除） | 丢掉这个对话的待写数据 |
@@ -436,4 +520,4 @@ async function readMemories(db, consume) {
 
 迁移先导出备份，确认旧记录所属对话后分批复制、回读核对，再删旧键；不要在每个对话重复搬同一份旧数据。测试重复生成、两窗同时改、写满、撤权、切换对话和重启。删除对话回收对应行，卸载会删除全部数据。玩家可在「数据与容量」导出含 localStorage 的所有对话快照（非插件文件）；整机备份勾选角色卡保存这些文件，恢复后需重新扩容；恢复时只留下恢复后本机还有的对话的行。
 
-分批数据只在本机：有意不随多端同步走（localStorage 那部分照旧同步），别的设备上从空的开始。降级到没有这个接口的旧版时，这部分数据不会被读取，也不会被删除，升回来还在。
+4.0.1 起分批数据随多端同步走（两台都装了这个插件、都是 4.0.1 或更新；更早的版本里只在本机），不用声明。两台都改过时按键合：不同的键都留，同一个键用较新的，不通知插件，所以一条数据一个键，不要把整个名册塞进一个键；localStorage 改的键有重叠时整份用较新的一边。同步写入后 revision 会变，带旧的写得到 conflict，重读即可。键要两台算出来一样。降级到没有这个接口的旧版时，这部分数据不会被读取，也不会被删除，升回来还在。

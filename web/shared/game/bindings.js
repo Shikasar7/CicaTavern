@@ -1,3 +1,4 @@
+// @ts-check
 // 游戏规则 and a card's own variables. A field of the sheet can live in one of them (主角.体力): the story keeps
 // it as the card says, the rules read it, and write it only for what they settle themselves. Cards keep
 // these in many shapes, so everything here reads what is there and changes it in the same shape.

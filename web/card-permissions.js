@@ -1,3 +1,4 @@
+// @ts-check
 // 卡片界面权限 (角色卡菜单): what this card's own interface may do without a click
 // from the player, as answered when it first asked (web/shared/frame-permissions.js),
 // changed here. Each change is kept at once. A preset's 脚本权限 (预设) is the same panel
@@ -10,7 +11,7 @@ import { t } from '/i18n.js'
  *   Only for a card: cardNow(id) (the card as the list has it now: scriptsOff, scriptsLock, workshopHeld),
  *   switchScripts(card, on) (关掉脚本 / 打开脚本, the list read again when it is done), openWorkshop() (where a hold
  *   of the workshop's is lifted). A plugin's 权限 is a window of its own (plugin-permissions.js).
- * @returns { open(card) }
+ * @returns {{ open(card: { id: string, name: string, preset?: boolean, global?: boolean }): void }}
  */
 export function initCardPermissions({ el, permissions, onRelayChange, cardNow = null, switchScripts = null, openWorkshop = null }) {
   let dialog = null

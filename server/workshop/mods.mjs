@@ -1,3 +1,4 @@
+// @ts-check
 // 工坊的 mod (plans/19 第八节 3): what someone made for a card of the workshop, put over it and taken off again.
 //
 // A mod is a zip (.cicamod): mod.json, files.json (every file's size and SHA-256, as a 文件包 has), and the pictures it
@@ -63,6 +64,7 @@ const MAX_LIST = MOD_LIMITS.list
 
 const str = (value, max = 200) => (typeof value === 'string' ? value.slice(0, max) : '')
 const record = value => (value && typeof value === 'object' && !Array.isArray(value) ? value : {})
+/** @param {unknown} value @param {number} [max] @returns {any[]} */
 const objects = (value, max = MAX_LIST) => (Array.isArray(value) ? value.filter(one => one && typeof one === 'object' && !Array.isArray(one)).slice(0, max) : [])
 const clone = value => JSON.parse(JSON.stringify(value))
 
@@ -156,7 +158,8 @@ export function modAsCard(mod) {
  * A .cicamod's bytes, or the downloaded file on disk (read entry by entry, never whole: zip-source.mjs) → { mod,
  * file(name, max) → Buffer | null, close() }. Every file is checked against files.json first (as a 文件包 is), then
  * mod.json read. close() lets go of the file when what it brought has been put on the card.
- * @param max - the most it may weigh where it comes from (format.mjs maxFileOf).
+ * @param {any} input
+ * @param {{ max?: number }} [options] - `max`: the most it may weigh where it comes from (format.mjs maxFileOf).
  */
 export async function readModFile(input, { max } = {}) {
   const data = isDiskFile(input) ? input : Buffer.from(input)

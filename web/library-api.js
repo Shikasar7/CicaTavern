@@ -1,3 +1,4 @@
+// @ts-check
 // The player's presets, personas, cards and lorebooks as frames read and write them (plans/86 第 6 节): CicaTavern.presets,
 // .personas, .characters, .books and the Tavern Helper functions that do the same, by the names server/library-writes.mjs
 // has. What a write does is the server's. The page's part: a picture made a PNG, one write after another, the notice
@@ -52,7 +53,7 @@ export function initLibraryApi({ api, toast, getChat, nameOf, presetName, change
   }
 
   async function write(method, args, owner, chatId) {
-    const body = { owner, chatId, what: method, args: await Promise.all(args.map(sent)) }
+    const body = { owner, chatId, what: method, args: method === 'writeExtensionField' ? args : await Promise.all(args.map(sent)) }
     const answer = await api('/api/library-writes', { method: 'POST', body })
     if (answer.change || answer.chat) await follow(answer)
     say(answer, owner, method)

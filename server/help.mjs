@@ -1,3 +1,4 @@
+// @ts-check
 // 应用帮助 (直连对话): the assistant answers questions about CicaTavern itself from its help docs (docs/help, the
 // same sections the QQ group's answer bot reads) and, when they do not say, from the app's own source.
 //
@@ -67,6 +68,7 @@ const RESULT_CHARS = 12000
 export function parseHelp(text, file) {
   const sections = []
   let area = ''
+  /** @type {{ id: string, file: string, area: string, title: string, fields: Record<string, string[]>, body: string[] } | null} */
   let current = null
   let inFields = false
   const close = () => {
@@ -212,7 +214,7 @@ export function helpIndex(sections) {
       let score = 0
       for (const [term, times] of terms) {
         const f = counts.get(term)
-        if (f !== undefined) score += (times * idf.get(term) * f * (K1 + 1)) / (f + norm)
+        if (f !== undefined) score += (times * /** @type {number} */ (idf.get(term)) * f * (K1 + 1)) / (f + norm)
       }
       if (score > 0) scored.push({ section: sections[i], score })
     })
@@ -271,7 +273,7 @@ export async function appHelp(root = APP_ROOT, own = '') {
 /**
  * The sections a turn's message carries for `query`: the best few, whole, and more candidates named.
  * Sections already given earlier in the chat (`given`) are left out, as the model still has them.
- * @returns { ids, text } — text '' unless the message plainly asks about the app (see FOUND).
+ * → { ids, text }: text '' unless the message plainly asks about the app (see FOUND).
  */
 export function retrieve(help, query, given = new Set()) {
   if (!help || !String(query ?? '').trim()) return { ids: [], text: '' }
@@ -382,7 +384,7 @@ export function lookupLabel(request) {
 class LookupError extends Error {}
 
 /** Runs one lookup: what it found, or why it could not (said to the model). */
-export async function runLookup(request, { help, root = APP_ROOT } = {}) {
+export async function runLookup(request, /** @type {{ help?: ReturnType<typeof helpIndex> | null, root?: string }} */ { help, root = APP_ROOT } = {}) {
   try {
     const text = await lookup(request, help, root)
     return text.length > RESULT_CHARS ? `${text.slice(0, RESULT_CHARS)}\n……（太长，后面省略了）` : text

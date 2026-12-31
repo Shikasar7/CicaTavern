@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { createApp } from '../server/http.mjs'
+import { call, createSyncServer, hello, postJson } from '../server/sync/channel.mjs'
 
 export const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=', 'base64')
 const json = value => JSON.stringify(value, null, 1)
@@ -48,7 +49,7 @@ export async function instance(t, { prepare, edition = 'release', discoveryPort 
 
 /** A (listening) and B paired. → { a, b, peerOfB (A's id as B knows it), peerOfA } */
 export async function pairedPair(t, options = {}) {
-  const discoveryPort = 40000 + Math.floor(Math.random() * 20000)
+  const discoveryPort = 41000 + Math.floor(Math.random() * 8000)
   const a = await instance(t, { prepare: options.prepareA, discoveryPort, extra: options.extraA, workshop: options.workshop })
   const b = await instance(t, { prepare: options.prepareB, discoveryPort, extra: options.extraB, workshop: options.workshop })
   await a.ok('/api/sync/device', { method: 'PUT', body: { name: 'A', serve: true } })
@@ -58,6 +59,30 @@ export async function pairedPair(t, options = {}) {
   const paired = await b.ok('/api/sync/pair', { method: 'POST', body: { host: '127.0.0.1', port, code } })
   const aView = await a.ok('/api/sync')
   return { a, b, idOfA: paired.id, idOfB: aView.peers[0].id, port, code }
+}
+
+/** Simulate a 4.0.0 hub. It neither negotiates plugin data nor advertises private provider field handling. */
+export async function legacyHub(t, a) {
+  const at = { host: '127.0.0.1', port: a.app.sync.serverPort() }
+  const { deviceId } = await hello(at)
+  const keyOf = async id => (await a.read('sync/peers.json')).peers.find(peer => peer.id === id)?.key ?? null
+  const pair = Object.fromEntries(['start', 'seal', 'open', 'finish'].map(step => [step, body => postJson(at, `/sync/v1/pair/${step}`, body)]))
+  const seen = []
+  const server = createSyncServer({
+    hello: () => hello(at), pair, keyOf,
+    async call(me, op, { plugins: _plugins, ...args }, payload) {
+      const answer = await call({ address: at, me, peer: deviceId, key: await keyOf(me) }, op, args, payload)
+      if (op === 'manifest') delete answer.result.providerSecrets
+      seen.push({ op, keys: [args.key, ...Object.keys(args.entries ?? {}), ...Object.keys(answer.result?.items ?? {}), ...(answer.result?.gone ?? []), ...Object.keys(answer.result?.skip ?? {})].filter(Boolean), plugins: answer.result?.plugins })
+      return answer
+    },
+  })
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+  t.after(() => {
+    server.closeAllConnections?.()
+    server.close()
+  })
+  return { port: server.address().port, seen }
 }
 
 export const card = (id, name, extra = {}) => ({ id, name, description: `${name} desc`, personality: '', scenario: '', firstMes: 'hi', alternateGreetings: [], mesExample: '', systemPrompt: '', postHistoryInstructions: '', creatorNotes: '', creator: '', tags: [], spec: 'chara_card_v2', book: null, worldbookIds: [], hasAvatar: true, importedAt: '2026-12-01T00:00:00.000Z', ...extra })

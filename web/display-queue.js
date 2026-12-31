@@ -1,3 +1,4 @@
+// @ts-check
 // Every entry is independent, even two renderings of one floor (e.g. a
 // workshop regex and its unmodified counterpart). Never combine their texts
 // into the single-floor endpoint's shared template session.

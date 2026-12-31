@@ -1,3 +1,4 @@
+// @ts-check
 // What cards made in RisuAI carry that this app can run: their regex (extensions.risuai.customScripts, read as
 // SillyTavern scripts when a card is read: server/cards.mjs) and the conditions of its CBS macros ({{#if}},
 // {{#when}}, {{equal::…}} and the like), worked out after the usual macros wherever those are (server/prompt.mjs
@@ -6,7 +7,10 @@
 
 // ─── Regex ──────────────────────────────────────────────────────────────
 
+/** @import { RegexScript } from '../../types/card.d.ts' */
+
 // RisuAI's kinds of script, as SillyTavern's placements and destinations. 'edittrans' (on translated text) has none.
+/** @type {Record<string, { placement: number[], promptOnly?: boolean, markdownOnly?: boolean }>} */
 const KINDS = {
   editinput: { placement: [1] },
   editoutput: { placement: [2] },
@@ -17,14 +21,15 @@ const KINDS = {
 /**
  * A RisuAI card's regex as SillyTavern scripts (before normalizeScripts): `in` the pattern, `out` the replacement
  * ($& as {{match}}), its flags without RisuAI's own (<order 2>, <cbs>…). One whose replacement is a RisuAI command
- * (@@emo, @@inject…) or whose kind has no placement here is left out; so is one `known` already has (the same
+ * (`@@emo`, `@@inject`…) or whose kind has no placement here is left out; so is one `known` already has (the same
  * pattern and replacement: a card exported from here and read again).
- * @param list - extensions.risuai.customScripts.
- * @param known - the card's SillyTavern scripts.
+ * @param {unknown} list - extensions.risuai.customScripts.
+ * @param {RegexScript[]} [known] - the card's SillyTavern scripts.
  */
 export function risuScripts(list, known = []) {
   if (!Array.isArray(list)) return []
   const seen = new Set(known.map(script => `${script?.findRegex}\u0000${script?.replaceString ?? ''}`))
+  /** @type {Omit<RegexScript, 'minDepth' | 'maxDepth'>[]} */
   const out = []
   list.forEach((script, i) => {
     const kind = KINDS[String(script?.type ?? '')]
@@ -55,11 +60,14 @@ export function risuScripts(list, known = []) {
 
 // ─── Conditions ─────────────────────────────────────────────────────────
 
-/** RisuAI's truth: '1' or 'true'. */
+/** RisuAI's truth: '1' or 'true'. @param {string | undefined} value */
 const truthy = value => /^\s*(?:1|true)\s*$/i.test(String(value ?? ''))
+/** @param {string | undefined} value */
 const number = value => Number(String(value ?? '').trim())
+/** @param {boolean} yes */
 const flag = yes => (yes ? '1' : '0')
 
+/** @type {Record<string, (args: string[]) => string>} */
 const COMPARE = {
   equal: ([a, b]) => flag(String(a) === String(b)),
   not_equal: ([a, b]) => flag(String(a) !== String(b)),
@@ -82,7 +90,7 @@ const BLOCK = /\{\{\s*#(if_pure|if|unless|when)(?:::|\s+)?([^{}]*?)\s*\}\}((?:(?
 const ELSE = /\{\{\s*:?else\s*\}\}/i
 const STEPS = 500
 
-/** #when's condition: [holds, keep its text as written]. */
+/** #when's condition: [holds, keep its text as written]. @param {string} condition @returns {[boolean, boolean]} */
 function when(condition) {
   let parts = condition.split('::')
   let keep = false
@@ -110,6 +118,7 @@ function when(condition) {
  * `text` with RisuAI's comparisons replaced by 1 or 0 and its condition blocks by the part that holds. A block's text
  * is trimmed unless it is #if_pure or #when::keep. A condition still holding a macro (one not worked out here) is
  * left as written, as is a block never closed.
+ * @param {string | null | undefined} text
  */
 export function risuBlocks(text) {
   let out = String(text ?? '')

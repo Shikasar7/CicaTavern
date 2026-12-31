@@ -2,6 +2,7 @@
 // frame: who may, how many calls at once, and what the page shows after. What they do is the server's
 // (server/plugin-api.mjs). A refusal says which it is in `code`.
 import { t } from '/i18n.js'
+import { loadCatalog, watchModels } from '/model-catalog.js'
 import { pluginRunnable } from '/shared/plugin-state.js'
 import { LIBRARY_READS, LIBRARY_WRITES } from '/shared/th-api.js'
 
@@ -22,9 +23,10 @@ const WHAT = { 'chat.info': 'info', 'chat.messages': 'messages', 'model.list': '
  *   writers(context) (whose code asks, kept with what it writes), busy() (a reply being written), reload(chatId, nodeId) (the open chat read again,
  *   at another version of its latest reply),
  *   callFrame(controller, frame) (the call ends with its frame), changed() (the plugins' records, read again),
+ *   rewriting(owner) (it is writing the latest archive again: a model is given the story before that one, plugin-compaction.js),
  *   undone(answer) (a change was taken back: the page's lists and the open chat follow), library(method, args, context)
  *   (the player's presets, personas, cards, lorebooks: web/library-api.js) }
- * @returns { answer(args, context), pick(plugin) → { label } or null, stopAll(owner?) }
+ * @returns { answer(args, context), pick(plugin) → { label }, null or { kept: true }, stopAll(owner?, quiet?) }
  */
 export function initFrameApi(host) {
   const calls = new Map() // `${owner}\n${id}` → { owner, controller }
@@ -56,6 +58,7 @@ export function initFrameApi(host) {
     try {
       const { text, model, cut, usage } = await host.stream(chat.id, {
         ...(plugin ? { plugin: plugin.id } : {}),
+        ...(host.rewriting(owner) ? { again: true } : {}),
         ask: { prompt: args.prompt, system: args.system, context: args.context, model: args.model, maxTokens: args.maxTokens },
       }, controller.signal, delta => {
         full += delta
@@ -66,38 +69,62 @@ export function initFrameApi(host) {
       if (controller.signal.aborted) throw refuse('stopped', t`已停止`)
       throw error.code ? error : refuse('failed', error.message)
     } finally {
+      const { quiet } = calls.get(key)
       calls.delete(key)
-      if (!calls.size) host.toast(controller.signal.aborted ? t`已停止模型调用` : t`模型调用完成`, 2000)
+      if (!calls.size && !quiet) host.toast(controller.signal.aborted ? t`已停止模型调用` : t`模型调用完成`, 2000)
     }
   }
 
-  /** The player gives a plugin a model of its own, or takes it back. → { label }, or null with none. */
-  function pick(plugin) {
+  /**
+   * The player gives a plugin a model of its own, or takes it back. → { label }, null with none, { kept: true } with
+   * nothing changed. Opened with what it has now read already; only what the player changed is written.
+   */
+  async function pick(plugin) {
+    let saved
+    try {
+      saved = (await host.api(`/api/plugins/${plugin.id}/model`)).model ?? ''
+    } catch {
+      host.toast(t`没读到这个插件现在用的模型，稍后再试`)
+      return { kept: true }
+    }
     picking?.close()
     return new Promise(done => {
-      const models = host.models()
-      const groups = new Map()
-      for (const model of models) groups.set(model.group ?? '', [...(groups.get(model.group ?? '') ?? []), model])
-      const select = host.el('select', { 'aria-label': t`给插件用的模型` }, [
-        host.el('option', { value: '', text: t`不单独选` }),
-        ...[...groups].map(([group, list]) => host.el('optgroup', { label: group || t`模型` }, list.map(model => host.el('option', { value: model.id, text: model.label })))),
-      ])
+      const select = host.el('select', { 'aria-label': t`给插件用的模型` })
+      const hint = host.el('p', { class: 'hint' })
+      // The page's list may not be there yet (asked at start, slow with a subscription) or have failed: asked again, not waited for.
+      const listed = ref => host.models().some(model => model.id === ref)
+      let loading = !host.models().length || Boolean(saved && !listed(saved))
+      const fill = (ref = select.value) => {
+        const models = host.models()
+        const groups = new Map()
+        for (const model of models) groups.set(model.group ?? '', [...(groups.get(model.group ?? '') ?? []), model])
+        select.replaceChildren(
+          host.el('option', { value: '', text: t`不单独选` }),
+          ...[...groups].map(([group, list]) => host.el('optgroup', { label: group || t`模型` }, list.map(model => host.el('option', { value: model.id, text: model.label })))),
+          // One not in the list stays shown and chosen, as in the other choices of a model.
+          ...(ref && !listed(ref) ? [host.el('option', { value: ref, disabled: true, text: loading ? ref : t`${ref}（不可用）` })] : []),
+        )
+        select.value = ref
+        hint.textContent = models.length ? t`只在这个插件要用自己的模型时才用，对话用的模型不变。插件只知道模型的名字，看不到供应商和密钥。`
+          : loading ? t`正在读取…` : t`还没有供应商的模型：先在「设置 → 模型」里添加。`
+      }
       const dialog = host.el('dialog', { class: 'dialog plugin-model', 'aria-label': t`给插件用的模型` })
-      let answer
+      let answer = { kept: true }
       const save = async () => {
-        const ref = select.value || null
+        const ref = select.value
+        if (ref === saved) return dialog.close()
         try {
-          await host.api(`/api/plugins/${plugin.id}/model`, { method: 'PUT', body: { model: ref } })
+          await host.api(`/api/plugins/${plugin.id}/model`, { method: 'PUT', body: { model: ref || null } })
         } catch (error) {
           return host.toast(error.message)
         }
         await host.changed()
-        answer = ref ? { label: models.find(model => model.id === ref)?.label ?? '' } : null
+        answer = ref ? { label: host.models().find(model => model.id === ref)?.label ?? '' } : null
         dialog.close()
       }
       dialog.append(host.el('form', { method: 'dialog', class: 'cp-form' }, [
         host.el('h2', { text: t`插件「${plugin.name}」用哪个模型` }),
-        host.el('p', { class: 'hint', text: models.length ? t`只在这个插件要用自己的模型时才用，对话用的模型不变。插件只知道模型的名字，看不到供应商和密钥。` : t`还没有供应商的模型：先在「设置 → 模型」里添加。` }),
+        hint,
         select,
         host.el('div', { class: 'row end' }, [
           host.el('button', { type: 'button', class: 'btn', text: t`取消`, onclick: () => dialog.close() }),
@@ -105,11 +132,13 @@ export function initFrameApi(host) {
         ]),
       ]))
       // Closed without saving: what it had stays.
-      dialog.addEventListener('close', () => { if (picking === dialog) picking = null; dialog.remove(); done(answer === undefined ? { kept: true } : answer) })
+      dialog.addEventListener('close', () => { if (picking === dialog) picking = null; dialog.remove(); done(answer) })
+      fill(saved)
+      watchModels(select, () => fill())
       document.body.append(dialog)
       picking = dialog
-      host.api(`/api/plugins/${plugin.id}/model`).then(({ model }) => { if (model && models.some(one => one.id === model)) select.value = model }).catch(() => {})
       dialog.showModal()
+      if (loading) loadCatalog(host.api).finally(() => { loading = false; if (picking === dialog) fill() })
     })
   }
 
@@ -147,8 +176,8 @@ export function initFrameApi(host) {
     if (WHAT[method]) return (await ask(chat, plugin, WHAT[method], args)).value
     if (method === 'chat.addVersion' || method === 'chat.showVersion') {
       if (host.busy()) throw refuse('busy', t`正在生成，稍后再试`)
-      const { value } = await ask(chat, plugin, method.slice('chat.'.length), args, { by: host.writers(context) })
-      await host.reload(chat.id, value.nodeId)
+      const { value, settled } = await ask(chat, plugin, method.slice('chat.'.length), args, { by: host.writers(context) })
+      await host.reload(chat.id, value.nodeId, settled)
       return value
     }
     if (['memory.add', 'memory.update', 'memory.remove'].includes(method)) {
@@ -170,6 +199,13 @@ export function initFrameApi(host) {
     pick,
     /** The calls under way, for the page to end with the frame they came from. */
     controllers: () => [...calls.values()].map(call => call.controller),
-    stopAll: () => { for (const { controller } of calls.values()) controller.abort() },
+    /** Every call, or one owner's: who stops those says so itself (`quiet`), or leaves it to the notice of the calls. */
+    stopAll: (owner, quiet = Boolean(owner)) => {
+      for (const call of calls.values()) {
+        if (owner && call.owner !== owner) continue
+        call.quiet = quiet
+        call.controller.abort()
+      }
+    },
   }
 }

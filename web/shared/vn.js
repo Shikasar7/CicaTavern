@@ -1439,7 +1439,10 @@ export function timeOfDay(text) {
 
 /** 'storm' | 'rain' | 'snow' | 'fog' | 'cloudy' | 'clear' from a time box's weather, or null. */
 export function weatherOf(text) {
-  const s = String(text ?? '')
+  // A shower that has ended is not the weather now. Keep what follows it (雨后有雾, 雨停又下雨).
+  const raw = String(text ?? '')
+  const s = raw.replace(/^.*雨(?:后|(?:已|刚刚?)?停(?!不)了?|过天晴)/, '')
+  if (s !== raw && !s.trim()) return 'clear'
   if (/雷|暴雨/.test(s)) return 'storm'
   if (/雨/.test(s)) return 'rain'
   if (/雪/.test(s)) return 'snow'

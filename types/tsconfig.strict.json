@@ -1,0 +1,6 @@
+{
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": { "noImplicitAny": true, "skipLibCheck": false, "lib": ["ES2022", "DOM", "DOM.Iterable"] },
+  "include": ["../server/turn-events.mjs", "*.d.ts"],
+  "exclude": ["runtime-*.d.ts"]
+}

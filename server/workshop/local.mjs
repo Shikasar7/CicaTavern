@@ -6,6 +6,7 @@
 //   regex     → a 正则集 of its own, used by no card
 //   style     → 文风
 //   plugin    → 插件 (plugins.mjs): its scripts among the global scripts, switched off
+//   extension → 扩展 (extensions.mjs): on for the device that asked, a snapshot of the player's words made first
 // Removing one is the player's own 删除 from 已安装 or 撤销这次安装, never something a source asks for.
 import path from 'node:path'
 import { normalizeBook } from '../worldbook.mjs'
@@ -38,7 +39,7 @@ function parseJson(bytes) {
  * @param removeCard / removeBook / removePreset - what 删除 does in their own windows: into the bin (changes.mjs), or,
  *   with { bin: false }, gone at once (an install that did not finish).
  */
-export function createLocal({ store, regex, picks, palettes = null, themes = null, looks = null, genrePacks = null, plugins = null, importCard, importPack, packCardJson, restorePack = null, importBook, importPreset, removeCard, removeBook, removePreset }) {
+export function createLocal({ store, regex, picks, palettes = null, themes = null, looks = null, genrePacks = null, plugins = null, extensions = null, importCard, importPack, packCardJson, restorePack = null, importBook, importPreset, removeCard, removeBook, removePreset }) {
   const cardPrints = createCardPrints({ store, file: path.join(store.dirs.root, 'workshop', 'card-prints.json') })
   const ways = {
     card: {
@@ -172,6 +173,20 @@ export function createLocal({ store, regex, picks, palettes = null, themes = nul
       print: id => plugins.print(id),
       remove: id => plugins.remove(id),
     },
+    // 扩展 (extensions.mjs): `device`: the one it is switched on for (none for an update: its switches stay); `snapshot`
+    // false: without the snapshot that failed; `workshop`: { item, source, version }, kept on its record.
+    extension: {
+      async put(bytes, { device = null, snapshot = true, workshop }) {
+        const saved = await extensions.installFrom({ bytes: Buffer.from(bytes), device, snapshot, workshop })
+        return { localId: saved.id, label: saved.name }
+      },
+      async print(id) {
+        const record = (await extensions.records()).find(one => one.id === id)
+        if (!record) throw httpError(404, msg`没有这个扩展，可能已经删掉了`)
+        return record.print
+      },
+      remove: id => extensions.remove(id),
+    },
     style: {
       async put(bytes, { name, fileName, replace }) {
         const text = Buffer.from(bytes).toString('utf8')
@@ -250,6 +265,13 @@ export function createLocal({ store, regex, picks, palettes = null, themes = nul
     },
     /** A malicious 下架 of a plugin: off and held off (plugins.mjs lock). */
     lockPlugin: (id, reason) => plugins.lock(id, reason),
+    /** The extensions here ([] where there are none at all), each with what it was installed from. */
+    extensions: async () => (extensions ? extensions.records() : []),
+    /** What an extension's snapshot under way has got to: { what, done, total }, or null. */
+    snapshotting: () => extensions?.doing() ?? null,
+    /** Those named malicious now, from a file or from here: locked on every device (extensions.mjs lockMalicious). */
+    lockExtensions: async () => (extensions ? extensions.lockMalicious() : []),
+    holdExtensions: async whys => extensions?.hold(whys),
     // Held while 成人内容 or 深渊区 is closed (index.mjs syncHolds), or not.
     holdPlugin: (id, reason) => plugins.hold(id, reason),
     /** A malicious 下架: the card's scripts off and held off until the player turns them on knowingly. */

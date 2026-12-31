@@ -25,6 +25,7 @@ import { createHash, randomBytes } from 'node:crypto'
 import { mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import YAML from 'yaml'
+import { workModel } from '../story-session.mjs'
 import { cardSummary, keptScriptSwitch, normalizeCard, pictureMark, rulebookOf, simbookOf, writeCardPng } from '../cards.mjs'
 import { cleanPlots } from '../../web/shared/plot.js'
 import { madeAt } from '../draw-history.mjs'
@@ -431,7 +432,7 @@ export function createForge(store, { proxyNow = () => null, ledger = null, engin
 
   /** The provider model the draft talks to: its own pick, else the default model; `other`, one picked for a retry instead. */
   async function target(draft, other = '') {
-    const ref = other || draft.model || (await store.getSettings()).model
+    const ref = other || draft.model || (await workModel(store))
     if (!isProviderRef(ref)) throw httpError(400, msg`先选一个模型：在「模型供应商」里添加供应商，再在这里或设置里选一个模型`)
     const providers = await store.getProviders()
     return { ...resolveRef(ref, providers), ref, label: refLabel(ref, providers) ?? ref }
@@ -598,7 +599,7 @@ export function createForge(store, { proxyNow = () => null, ledger = null, engin
   async function skinView({ draft, session }) {
     const { spec, card, state } = barOf(draft)
     const job = jobs.get(session.id)
-    const ref = draft.model || (await store.getSettings()).model || ''
+    const ref = draft.model || await workModel(store)
     const ready = isProviderRef(ref)
     // The estimate is for the 起点 the page starts on: the theme the bar wears (its rules go with the request).
     const request = spec ? skinRequest(card, spec, state, { base: spec.skin ? spec.skin.base : spec.theme }) : null
@@ -969,8 +970,8 @@ export function createForge(store, { proxyNow = () => null, ledger = null, engin
       else {
         for (const key of ['aliases', 'looks', 'outfit']) if (!String(known[key] ?? '').trim()) known[key] = fresh[key]
         if (fresh.wardrobe && !known.wardrobe?.length) known.wardrobe = fresh.wardrobe
-        // A 形态 already in the cast learns it is drawn whole.
-        if (fresh.whole) known.whole = true
+        // A 形态 already in the cast learns it is drawn whole, unless the player chose its 取景.
+        if (fresh.whole) known.whole = known.whole ?? true
       }
     }
     return out

@@ -1,3 +1,4 @@
+// @ts-check
 // 伙计的招募与养成 (docs/2026-12-15_模拟经营重设计 第 3 节): whom a card lets the venue take on (`recruits`), drawing them
 // with the game's own 招贤帖 (nothing to do with real money), and how they grow. The odds are the rules' and no card
 // can change them; a draw is made from the chat, the day and how many were drawn before, so a reply made again gives
@@ -424,7 +425,7 @@ export function drawPeople(sim, book, count, { seedBase = 'sim' } = {}) {
   const got = []
   for (let n = 0; n < count; n++) {
     const floor = tuned(book, 'recruit.tenFloor')
-    const last = count === 10 && n === 9 && !got.some(person => person.star >= floor)
+    const last = count === 10 && n === 9 && !got.some(person => /** @type {{ star: number }} */ (person).star >= floor)
     got.push(drawOne(sim, book, { seedBase, atLeast: last ? floor : 1 }))
   }
   sim.tokens -= count

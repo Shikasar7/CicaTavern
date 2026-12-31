@@ -1,3 +1,4 @@
+// @ts-check
 // The built-in preset (基础预设), used when no imported preset is chosen. It
 // keeps the built-in narrator rules (prompt.mjs buildSystemPrompt) and adds
 // one short paragraph per option in the prefix's every-turn section, so a
@@ -12,11 +13,17 @@ import { hiddenBlock } from './forge/bricks.mjs'
 
 export { BASIC_ID, VN_ID }
 
+/** @import { BuiltinPreset, PresetCopy, PresetPrompt, RegexScript } from '../types/card.d.ts' */
+/** @import { Chat, StoryNode } from '../types/chat.d.ts' */
+/** @import { AddedPlace, BuiltinEdits, BuiltinOptions, BuiltinPart, Settings, StoryOptions } from '../types/settings.d.ts' */
+/** The settings a built-in preset is made of. @typedef {Partial<Pick<Settings, 'basic' | 'vn' | 'basicEdits' | 'vnEdits' | 'language'>> | null | undefined} BuiltinSettings */
+
 // Up to 2.1.0 earlier replies' choices were dropped from what the model reads
 // again. With every reply in the history ending without them, the model stopped
 // writing them after a few turns (deepseek by the second). Replies written since
 // keep them; the older ones still lose them, so a chat's history stays as it was
 // sent, byte for byte, and cached (keepsChoices).
+/** @type {RegexScript} */
 const CHOICES_HIDDEN = {
   id: 'basic-hide-choices',
   scriptName: '2.1.0 及以前的回复：行动选项不发给模型',
@@ -39,18 +46,25 @@ const SELF_CHECK_HIDDEN = hiddenBlock('self_check', 'basic-self-check', { fromMo
 /**
  * Whether a reply keeps its choices in what the model reads again. chat.choicesKept: '' in chats started
  * since (every reply), the time of the first reply written since in older chats, missing until then (none).
+ * @param {Pick<Chat, 'choicesKept'> | null | undefined} chat
+ * @param {Pick<StoryNode, 'createdAt'> | null | undefined} node
  */
 export function keepsChoices(chat, node) {
   const from = chat?.choicesKept
   return typeof from === 'string' && String(node?.createdAt ?? '') >= from
 }
 
-/** The regex scripts for one reply as the model reads it again: CHOICES_HIDDEN only for the old replies. */
+/**
+ * The regex scripts for one reply as the model reads it again: CHOICES_HIDDEN only for the old replies.
+ * @param {RegexScript[]} scripts
+ * @param {Pick<Chat, 'choicesKept'> | null | undefined} chat
+ * @param {Pick<StoryNode, 'createdAt'> | null | undefined} node
+ */
 export function replyScripts(scripts, chat, node) {
   return keepsChoices(chat, node) ? scripts.filter(script => script.id !== CHOICES_HIDDEN.id) : scripts
 }
 
-/** Whether a chat on a built-in preset asks each reply for <choices> (its frozen prompt says so). */
+/** Whether a chat on a built-in preset asks each reply for <choices> (its frozen prompt says so). @param {Partial<Pick<Chat, 'presetId' | 'systemPrompt'>> | null | undefined} chat */
 export function asksChoices(chat) {
   const builtin = chat?.presetId === '' || Boolean(builtinBase(chat?.presetId))
   return builtin && String(chat?.systemPrompt ?? '').includes('<choices>')
@@ -60,6 +74,9 @@ export function asksChoices(chat) {
  * The turn's reminder opens with this on a built-in preset: carry on from where the last reply stopped, the player's
  * own words as written (told only to carry on, DeepSeek left them out), and with 防抢话 in the chat's frozen prompt,
  * nothing more for the player. The rules sit at the end of the prefix, a long history away.
+ * @param {Partial<Pick<Chat, 'systemPrompt'>> | null | undefined} chat
+ * @param {string} user
+ * @param {Pick<StoryOptions, 'noQuiz'> | null} [options] - the preset's now; none: as by default
  */
 export function continueLead(chat, user, options = null) {
   const own = String(chat?.systemPrompt ?? '').includes('防抢话：')
@@ -67,22 +84,28 @@ export function continueLead(chat, user, options = null) {
   return `从上一轮停下的那一刻接着写；<玩家输入> 里「${user}」说的话照原话写进正文${own ? `，此外不替「${user}」说话、做决定` : ''}。${quiz}`
 }
 
-/** Whether a chat's frozen prompt asks each reply for 写前自查. */
+/** Whether a chat's frozen prompt asks each reply for 写前自查. @param {Partial<Pick<Chat, 'systemPrompt'>> | null | undefined} chat */
 export const asksSelfCheck = chat => String(chat?.systemPrompt ?? '').includes('<self_check>')
 
 // The player's entries sent with each turn go after this marker, as a preset's after-history entries do
 // (presets.mjs renderPresetTailParts), kept in the history (每轮都留: the history never changes, so it caches).
+/** @type {PresetPrompt} */
 const HISTORY_MARKER = { id: 'chatHistory', name: 'Chat History', role: 'system', content: '', marker: true, absolute: false, depth: 4, enabled: true }
+/** @type {(edits: BuiltinEdits) => PresetPrompt[]} */
 const turnPrompts = edits => {
   const turn = edits.added.filter(entry => entry.place === 'turn')
-  return turn.length ? [HISTORY_MARKER, ...turn.map(entry => ({ id: entry.id, name: entry.name, role: 'system', content: entry.content, marker: false, absolute: false, depth: 4, enabled: entry.enabled }))] : []
+  return turn.length ? [HISTORY_MARKER, ...turn.map(entry => ({ id: entry.id, name: entry.name, role: /** @type {const} */ ('system'), content: entry.content, marker: false, absolute: false, depth: 4, enabled: entry.enabled }))] : []
 }
 
-/** The built-in preset as a preset object: its options and the player's edits to it (`edits`), no prompts but the per-turn entries. */
+/** The built-in preset as a preset object: its options and the player's edits to it (`edits`), no prompts but the per-turn entries. @param {BuiltinSettings} settings */
 export function basicPreset(settings) {
   return builtin({ id: BASIC_ID, name: '基础预设', options: cleanBasic(settings?.basic), edits: cleanBuiltinEdits(settings?.basicEdits) })
 }
 
+/**
+ * @param {{ id: string, name: string, options: BuiltinOptions, edits: BuiltinEdits, base?: string }} preset
+ * @returns {BuiltinPreset}
+ */
 function builtin({ id, name, options, edits, base = id }) {
   return {
     id,
@@ -102,18 +125,19 @@ function builtin({ id, name, options, edits, base = id }) {
   }
 }
 
-/** The scripts a built-in preset comes with, which the player cannot change: for the replies of 2.1.0 and before, then for 写前自查. */
+/** The scripts a built-in preset comes with, which the player cannot change: for the replies of 2.1.0 and before, then for 写前自查. @param {Pick<StoryOptions, 'selfCheck'>} options @returns {RegexScript[]} */
 export const ownScripts = options => [CHOICES_HIDDEN, ...(options.selfCheck === 'on' ? SELF_CHECK_HIDDEN : [])]
 
 /**
  * The visual novel preset (视觉小说预设): the built-in preset with its own options,
  * telling the story as a visual novel or galgame tells it (vnRules, added to basicRules).
+ * @param {BuiltinSettings} settings
  */
 export function vnPreset(settings) {
   return builtin({ id: VN_ID, name: '视觉小说预设', options: cleanVn(settings?.vn), edits: cleanBuiltinEdits(settings?.vnEdits) })
 }
 
-/** A built-in preset by id: the visual novel one, else the basic one. */
+/** A built-in preset by id: the visual novel one, else the basic one. @param {BuiltinSettings} settings @param {unknown} id */
 export const builtinPreset = (settings, id) => (id === VN_ID ? vnPreset(settings) : basicPreset(settings))
 
 // ─── 预设快照 of a built-in preset ───────────────────────────────────────
@@ -122,11 +146,15 @@ export const builtinPreset = (settings, id) => (id === VN_ID ? vnPreset(settings
 // edits }), so one chat can tell its story with 电影感 and another with 淡然. The app's paragraphs are not copied:
 // a 快照 follows them as they change with the app, as the preset it copies does.
 
+/** @param {unknown} value */
 const baseOf = value => (value === VN_ID ? VN_ID : BASIC_ID)
 
 /**
  * A 快照 as it is kept: `source` a built-in preset or another 快照 ({ base, options, edits }), under `name`.
  * `prompts` and `regexScripts` are there, empty, for what reads any preset's file (its regex is in `edits`).
+ * @param {Partial<Pick<PresetCopy, 'base' | 'options' | 'edits'>> | null | undefined} source
+ * @param {string} name
+ * @returns {PresetCopy}
  */
 export function builtinCopyRecord(source, name) {
   const base = baseOf(source?.base)
@@ -143,10 +171,10 @@ export function builtinCopyRecord(source, name) {
   }
 }
 
-/** Whether a preset's file is a built-in preset's 快照. */
+/** Whether a preset's file is a built-in preset's 快照. @type {(record: any) => record is PresetCopy} */
 export const isCopyRecord = record => record?.builtin === true && (record.base === BASIC_ID || record.base === VN_ID)
 
-/** A kept 快照 as the preset a chat is told with (as basicPreset is for the settings' one). */
+/** A kept 快照 as the preset a chat is told with (as basicPreset is for the settings' one). @param {PresetCopy} record @returns {BuiltinPreset} */
 export function builtinCopy(record) {
   const base = baseOf(record.base)
   return {
@@ -159,7 +187,9 @@ export function builtinCopy(record) {
 /**
  * An edit from the preset window to a 快照, on its record: what editBuiltin takes, and `name`, `options` (all of
  * them, as the settings take a built-in preset's), `reset: 'all'` (options and edits as the app comes; the name stays).
- * @param language - the settings' 语言 (the narrator's rules name it).
+ * @param {PresetCopy} record - changed, and given back
+ * @param {Record<string, any> | null | undefined} patch
+ * @param {string} [language] - the settings' 语言 (the narrator's rules name it).
  */
 export function editBuiltinCopy(record, patch, language) {
   const base = baseOf(record.base)
@@ -179,17 +209,30 @@ export function editBuiltinCopy(record, patch, language) {
  * What the preset window shows: the options, the paragraphs they add (macros as written), and the preset as
  * entries in the order the prompt has them: `prompts` [{ id, slot, kind: 'own' | 'added' | 'marker', content,
  * original (own ones: the text as it comes), edited, enabled, place }].
+ * @param {BuiltinSettings} settings
+ * @param {unknown} [id]
  */
 export function basicDetail(settings, id = BASIC_ID) {
   return builtinDetail(builtinPreset(settings, id), settings?.language)
 }
 
-/** The same for a built-in preset as an object (the settings' one, or a 快照: builtinCopy). */
+/**
+ * One entry of the preset window. 'own': one of the preset's paragraphs, by its key; 'added': the player's, by its id;
+ * 'marker': a place the app fills in, shown to say where the rest stand.
+ * @typedef {{ id: string, slot: string, kind: 'own', content: string, original: string, edited: boolean, enabled: boolean, place: AddedPlace }
+ *   | { id: string, name: string, kind: 'added', content: string, enabled: boolean, place: AddedPlace }
+ *   | { id: string, slot: string, kind: 'marker', enabled: true }} DetailPrompt
+ */
+
+/** The same for a built-in preset as an object (the settings' one, or a 快照: builtinCopy). @param {BuiltinPreset} preset @param {string} [language] */
 export function builtinDetail(preset, language) {
   const settings = { language }
   const { options, edits } = preset
+  /** @type {(parts: BuiltinPart[], place: AddedPlace) => DetailPrompt[]} */
   const own = (parts, place) => editedParts(parts, edits).map((part, i) => ({ id: part.key, slot: part.slot, kind: 'own', content: part.text, original: parts[i].text, edited: part.key in edits.texts, enabled: part.enabled, place }))
+  /** @type {(place: AddedPlace) => DetailPrompt[]} */
   const added = place => edits.added.filter(entry => entry.place === place).map(entry => ({ id: entry.id, name: entry.name, kind: 'added', content: entry.content, enabled: entry.enabled, place }))
+  /** @type {(slot: string) => DetailPrompt} */
   const marker = slot => ({ id: `marker-${slot}`, slot, kind: 'marker', enabled: true })
   const prompts = [
     ...own(narratorParts(settings?.language, options), 'top'),
@@ -223,10 +266,14 @@ export function builtinDetail(preset, language) {
  * imported one: per entry `enabled`, `content`, and for the player's own `title`, `place`; `add` an entry; `remove`
  * the player's; `order` their ids; `reset` one entry's id (its text back as it comes, switched on). A text sent as
  * it comes is no edit. `known`: the own entries the window shows, id → the text each comes with (ownTexts).
+ * @param {BuiltinEdits} edits
+ * @param {Record<string, any>} patch
+ * @param {ReadonlyMap<string, string>} known
+ * @returns {BuiltinEdits}
  */
 export function editBuiltin(edits, patch, known) {
   const next = { ...edits, texts: { ...edits.texts }, off: [...edits.off], added: edits.added.map(entry => ({ ...entry })) }
-  const setOff = (key, off) => {
+  const setOff = (/** @type {string} */ key, /** @type {boolean} */ off) => {
     next.off = next.off.filter(k => k !== key)
     if (off) next.off.push(key)
   }
@@ -270,17 +317,17 @@ export function editBuiltin(edits, patch, known) {
     const ids = next.added.map(entry => entry.id)
     if (order.length !== ids.length || new Set(order).size !== ids.length || !order.every(id => ids.includes(id))) throw httpError(409, msg`条目列表已经变了，刷新后再排`)
     const byId = new Map(next.added.map(entry => [entry.id, entry]))
-    next.added = order.map(id => byId.get(id))
+    next.added = order.map(id => /** @type {BuiltinEdits['added'][number]} */ (byId.get(id)))
   }
   return next
 }
 
-/** A built-in preset's own entries as the window shows them: id → the text each comes with. */
+/** A built-in preset's own entries as the window shows them: id → the text each comes with. @param {BuiltinSettings} settings @param {unknown} id */
 export function ownTexts(settings, id) {
   return new Map(basicDetail(settings, id).prompts.filter(p => p.kind === 'own').map(p => [p.id, p.original]))
 }
 
-/** Whether the options ask for blocks around the story (the turn's reminder then names the output format). */
+/** Whether the options ask for blocks around the story (the turn's reminder then names the output format). @param {Pick<StoryOptions, 'choices' | 'timeBox' | 'selfCheck'>} options */
 export function hasBasicFormat(options) {
   return options.choices !== 'off' || options.timeBox !== 'off' || options.selfCheck === 'on'
 }
@@ -296,6 +343,7 @@ const PERSON = {
 // inner thoughts, no summing up), a blind read could not tell four of them apart. Kinds of wording are named, not
 // listed, since a phrase named in a prompt tends to turn up in the answer. The long versions the 文风 list can add
 // are in web/basic-options.js.
+/** @type {Partial<Record<StoryOptions['style'], string>>} */
 const STYLE = {
   cinematic: '电影感：把这一轮写成一串分镜，一个镜头一段，一轮至少四段。第一段用一句远景交代空间，之后切到人物走位，再推近到一只手或一件东西，景别一路变化。只写摄影机拍得到、话筒收得到的，不进任何人的脑子，正文里不写「镜头」这类字眼。声音是招牌：每轮至少写一个声音从哪里起，又在哪一刻断掉。光线的变化也算表演。场面之间直接切，不写过渡的话。台词短，沉默也算一句台词。最后一段停在一个还没有答案的画面上。',
   delicate: '细腻：放慢时间，贴着此刻最动心的那个角色写，玩家角色除外。人称照旧，但要写进这个角色心里：一个念头怎么生出来，怎么被压下去。每轮必须有两样东西：一种气味、温度或触感，和它勾起的一小段具体回忆，回忆里有时间、地点和一个人，写几句就回到此刻。感受直接写它本身是什么样，少打比方，只写感受，不发感慨。句子松紧相间，长句慢慢展开，短句落下来。对白少，话说一半。不重复同一种小动作。',
@@ -312,6 +360,7 @@ const STYLE = {
 // 文风 asks for itself win over it: a style's own comment (文艺's line to copy out, 淡然's judgement) is kept, and
 // those with an ending of their own end their way.
 const HUMAN_SPEECH = '去人机感——台词：每句话都要像这个人此刻会脱口而出的，合他的身份、年纪、时代和心情。真人说话一句只说一件事，会省掉主语、说一半咽回去、答非所问、打断别人、改口；不说书面语和总结陈词，不把自己的情绪直接报出来，也不把对方刚说的话复述一遍再回答。背景和秘密在几轮来回里慢慢漏出来，不让一个人一口气讲完。称呼和语气随关系和场合变。不用油腻的调情话、霸道总裁腔、说教、鸡汤，也不用心理咨询式的安慰话。一句台词换个角色来说也通，就重写。'
+/** @type {Partial<Record<StoryOptions['style'], string>>} */
 const STYLE_OWN = {
   light: '叙述者的吐槽',
   webnovel: '叙述者替读者挑明情绪和局面',
@@ -321,6 +370,7 @@ const STYLE_OWN = {
   calm: '那一句退开一步的判断',
 }
 const OWN_ENDING = new Set(['cinematic', 'webnovel', 'diary', 'realist', 'earthy', 'calm'])
+/** @param {StoryOptions['style']} style @param {boolean} blocks - some block is asked for */
 function humanRule(style, blocks) {
   const own = STYLE_OWN[style]
   // With none of the options' blocks, no block is named: models look for one, and say there is none.
@@ -352,7 +402,9 @@ const PACE = {
 const STEAL = '不替玩家角色「{{user}}」说话、做决定，也不写他没写出来的东西：新的台词、动作、决定和念头都不写，也不用转述的说法替他答应或拒绝。可以写的是玩家输入里他的言行、他看到听到的、他身上被动发生的事（被拉住、被雨淋湿）。写到要他回应的地方（被问话、有人朝他伸手、局面等他表态），就停在那个角色的动作或台词上，不替他接；NO_QUIZ不抢话不等于大家停下来等他：其他角色照自己的打算行动。玩家写到别的角色怎么反应时，当作他的期望：合这个角色的就照写，不合的按角色来。'
 // 结尾不抛选择题 (noQuiz) on: no one is made to ask him a question just to end the reply on.
 const NO_QUIZ = '这样的地方顺着剧情出现，不为了收尾专门让谁问他一句。'
+/** @param {StoryOptions['noQuiz']} noQuiz */
 const stealText = noQuiz => STEAL.replace('NO_QUIZ', noQuiz === 'off' ? '' : NO_QUIZ)
+/** @type {Record<StoryOptions['impersonation'], (noQuiz: StoryOptions['noQuiz']) => string>} */
 const IMPERSONATION = {
   off: () => '',
   standard: noQuiz => `防抢话：${stealText(noQuiz)}`,
@@ -432,13 +484,14 @@ const FLAVOR = {
   adventure: '按文字冒险游戏的展开：线索、悬念和抉择推动剧情，信息一点点给出；每轮收在一个让玩家想继续点下去的地方。',
 }
 
-/** The visual novel preset's paragraphs, none for the basic preset (no `dialogue` among its options). */
+/** The visual novel preset's paragraphs, none for the basic preset (no `dialogue` among its options). @param {BuiltinOptions} options */
 function vnRules(options) {
   if (!options.dialogue) return ''
   return [VN_INTRO, DIALOGUE[options.dialogue], NARRATION[options.narration], SCENERY[options.scenery], PAGING[options.paging], FLAVOR[options.flavor]].filter(Boolean).join('\n')
 }
 
 // 写前自查: only what the options keep watch on, and what no option does. A card's own points go in the same block.
+/** @param {StoryOptions} options */
 function selfCheckRule(options) {
   const points = [
     options.impersonation !== 'off' && '有没有替「{{user}}」说话、做决定或写内心？',
@@ -455,6 +508,7 @@ function selfCheckRule(options) {
   ].join('\n')
 }
 
+/** @param {StoryOptions} options */
 function formatRules(options) {
   const order = []
   if (options.selfCheck === 'on') order.push(selfCheckRule(options))
@@ -483,6 +537,8 @@ function formatRules(options) {
  * {{char}}): { key, slot, text }. `key` names the paragraph with the option it was written for (style:cinematic),
  * which is what an edit is kept by: a rewritten 电影感 stays with 电影感. The visual novel preset's paragraphs
  * (slot vn-*) are joined line by line, the rest by blank lines (basicRules).
+ * @param {BuiltinOptions} options
+ * @returns {BuiltinPart[]}
  */
 export function basicParts(options) {
   const style = STYLE[options.style]
@@ -526,9 +582,11 @@ const OPTION_BLOCKS = /<(choices|time_box|self_check)>/
  * Whether a chat's turns ask for no note of the model's own: a built-in preset with every block of its options off,
  * now and in the frozen prompt. Sent to look for blocks where there are none, models ended the story on a note saying
  * that none were asked for.
+ * @param {{ builtin?: boolean, options?: BuiltinOptions } | null | undefined} preset
+ * @param {unknown} systemPrompt
  */
 export const asksNoNotes = (preset, systemPrompt) =>
-  Boolean(preset?.builtin) && !hasBasicFormat(preset.options) && !OPTION_BLOCKS.test(String(systemPrompt ?? ''))
+  Boolean(preset?.builtin) && !hasBasicFormat(/** @type {BuiltinPreset} */ (preset).options) && !OPTION_BLOCKS.test(String(systemPrompt ?? ''))
 
 /**
  * What the lore blocks of a turn's message are, for every kind of frozen prompt (narratorParts, prompt.mjs). Cards keep
@@ -542,6 +600,9 @@ export const LORE_NOTE = '- <世界书>、<动态设定>、<角色备注> 是角
  * The narrator's opening line and rules (prompt.mjs buildSystemPrompt), as the built-in presets have them. With none
  * of the options' blocks (`options`), the rules name no section of blocks, but whatever the card, its lore, the
  * player's entries or the turn ask for is still to be written: not every block can be told from the card's text.
+ * @param {string} [language]
+ * @param {BuiltinOptions | null} [options] - none: a chat with an imported preset's
+ * @returns {BuiltinPart[]}
  */
 export function narratorParts(language = '', options = null) {
   const plain = options && !hasBasicFormat(options)
@@ -567,21 +628,26 @@ export function narratorParts(language = '', options = null) {
   ]
 }
 
-/** The parts as written: a rewritten text in place of the default, those switched off left out. */
+/** The parts as written: a rewritten text in place of the default, those switched off left out. @param {BuiltinPart[]} parts @param {BuiltinEdits | null | undefined} edits */
 export function editedParts(parts, edits) {
   const off = new Set(edits?.off ?? [])
   return parts.map(part => ({ ...part, text: edits?.texts?.[part.key] ?? part.text, enabled: !off.has(part.key) }))
 }
 
+/** @param {BuiltinEdits | null | undefined} edits @param {AddedPlace} place */
 const addedText = (edits, place) =>
   (edits?.added ?? []).filter(entry => entry.enabled && entry.place === place && entry.content.trim()).map(entry => entry.content.trim())
 
 /**
  * The options' paragraphs for the prefix's every-turn section, then the player's own entries placed there,
  * macros not yet expanded ({{user}}, {{char}}). `edits`: the preset's (cleanBuiltinEdits), or none.
+ * @param {BuiltinOptions} options
+ * @param {BuiltinEdits | null} [edits]
  */
 export function basicRules(options, edits = null) {
+  /** @type {string[][]} */
   const groups = []
+  /** @type {string[] | null} */
   let vnGroup = null
   for (const part of editedParts(basicParts(options), edits)) {
     if (!part.enabled || !part.text.trim()) continue
@@ -596,7 +662,12 @@ export function basicRules(options, edits = null) {
   return [...groups.map(lines => lines.join('\n')), ...addedText(edits, 'rules')].join('\n\n')
 }
 
-/** The narrator's opening line, rules and the player's entries after them (macros as written), as edited. */
+/**
+ * The narrator's opening line, rules and the player's entries after them (macros as written), as edited.
+ * @param {string} [language]
+ * @param {BuiltinEdits | null} [edits]
+ * @param {BuiltinOptions | null} [options]
+ */
 export function narratorText(language, edits = null, options = null) {
   const parts = editedParts(narratorParts(language, options), edits).filter(part => part.enabled && part.text.trim())
   return { intro: parts.find(part => part.slot === 'intro')?.text ?? '', rules: [...parts.filter(part => part.slot === 'rules').map(part => part.text), ...addedText(edits, 'top')].join('\n\n') }
@@ -606,6 +677,8 @@ export function narratorText(language, edits = null, options = null) {
  * 正文字数 as the turn asks for it, or '' with no range. `maxTokens`: the provider's output cap, when it has one: the
  * upper bound comes down to what fits in it (a Chinese character counted as two tokens, a thousand kept for the status
  * and update blocks), or the reply would be cut off partway.
+ * @param {Partial<Pick<StoryOptions, 'lengthMin' | 'lengthMax'>>} [options]
+ * @param {number} [maxTokens]
  */
 export function lengthRule({ lengthMin = 0, lengthMax = 0 } = {}, maxTokens = 0) {
   const fits = maxTokens > 0 ? Math.max(100, Math.floor((maxTokens - 1000) / 2)) : Infinity
@@ -619,11 +692,13 @@ export function lengthRule({ lengthMin = 0, lengthMax = 0 } = {}, maxTokens = 0)
 
 // 重写选项: a reply's four choices written again, its story left as it is (engine.rewriteChoices).
 const CHOICES_FORMAT = ['<choices>', 'A. ……', 'B. ……', 'C. ……', 'D. ……', '</choices>'].join('\n')
+/** @param {string} user */
 const choicesRule = user => `每项一句话，只写「${user}」的行动或台词，不写结果；四项方向各不相同，至少一项出人意料。`
 const ONLY_CHOICES = '只输出这一个 <choices>…</choices> 块，不要正文、解释或思考过程，也不要续写剧情。'
+/** @param {string[]} previous */
 const previousChoices = previous => (previous.length ? `原来的选项是：${previous.join('；')}。这次换一组不一样的。` : '')
 
-/** Asked inside the conversation (engine.askInContext): the model has the story and the rules already. */
+/** Asked inside the conversation (engine.askInContext): the model has the story and the rules already. @param {string} user @param {string[]} [previous] */
 export function choicesInstruction(user, previous = []) {
   return [
     '（暂停扮演。这一条不是剧情，不要回应剧情，也不要续写。）',
@@ -637,7 +712,12 @@ export function choicesInstruction(user, previous = []) {
 
 /**
  * For a model that has not seen the chat (a subscription session wrote the reply): the last turns, the same ask.
- * @param story - [{ role, text }], oldest first, the reply last.
+ * @param {object} asked
+ * @param {{ user: string, char: string }} asked.names
+ * @param {{ role: string, text: string }[]} asked.story - oldest first, the reply last.
+ * @param {string[]} [asked.previous]
+ * @param {string} [asked.language]
+ * @param {number} [asked.maxTokens]
  */
 export function choicesRequest({ names, story, previous = [], language = '简体中文', maxTokens = 4096 }) {
   const lines = story.map(item => `【${item.role === 'user' ? names.user : names.char}】\n${item.text.trim()}`).join('\n\n')
@@ -653,7 +733,7 @@ export function choicesRequest({ names, story, previous = [], language = '简体
   return { system, messages: [{ role: 'user', content: `<最近剧情>\n${recent}\n</最近剧情>\n\n只输出 <choices>…</choices> 这一个块。` }], maxTokens, boundedOutput: true }
 }
 
-/** The choices in a model's answer as a block written the usual way (A, B, C…), or '' with fewer than two. */
+/** The choices in a model's answer as a block written the usual way (A, B, C…), or '' with fewer than two. @param {unknown} text */
 export function extractChoices(text) {
   const answer = String(text ?? '')
   // An answer that left out the tags still counts by its lettered lines.
@@ -662,7 +742,7 @@ export function extractChoices(text) {
   return items.length >= 2 ? ['<choices>', ...items.map((item, i) => `${choiceLetter(i)}. ${item}`), '</choices>'].join('\n') : ''
 }
 
-/** A reply with its choices block swapped for `block`, where it was (at the end when it had none). */
+/** A reply with its choices block swapped for `block`, where it was (at the end when it had none). @param {unknown} text @param {string} block */
 export function withChoices(text, block) {
   const source = String(text ?? '')
   const old = /<choices>[\s\S]*?(?:<\/choices>|$)/i

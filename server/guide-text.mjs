@@ -1,9 +1,12 @@
+// @ts-check
 // 剧情向导: the words of it (plans/21). What the guide is told, the 剧情方案 it writes read back, and the
 // <剧情向导> block a plan the player took rides in on each turn's message. No storage here: chats.mjs and
 // engine.mjs read the block and the view from this, guide.mjs keeps the guide's own talk.
 import { msg } from './i18n.mjs'
 import { storyTurns } from './recap.mjs'
 import { httpError } from './store.mjs'
+
+/** @import { ChatGuide, GuidePlan, GuideStrength } from '../types/chat.d.ts' */
 
 export const GUIDE_TAG = '剧情向导'
 /** The block in a turn's message: taken out of the older messages (engine historyFor), as 紧挨回复 lore is. */
@@ -57,7 +60,7 @@ export function withStrength(text, strength) {
 /** The strength a guidance text says, from its 节奏 line; null when it says none of the three. */
 export function strengthOf(text) {
   const line = String(text ?? '').match(PACE)?.[0]
-  return Object.keys(STRENGTHS).find(key => STRENGTHS[key] === line) ?? null
+  return /** @type {GuideStrength[]} */ (Object.keys(STRENGTHS)).find(key => STRENGTHS[key] === line) ?? null
 }
 
 // The same three rules each turn: the player first, a little at a time, never said aloud. The chat's system prompt is
@@ -115,6 +118,7 @@ export function guideView(guide, path, { held = false } = {}) {
 // 剧情方案 the guide writes: one block per plan, its parts on lines of their own.
 const OPEN = /[<＜]\s*剧情方案\s*[>＞]/g
 const CLOSE = /[<＜]\s*\/\s*剧情方案\s*[>＞]/
+/** @type {[keyof GuidePlan, RegExp][]} */
 const FIELDS = [
   ['goal', /^(?:目标|方向)\s*[:：]\s*/],
   ['start', /^(?:怎么起头|起头|开头|切入|迹象)\s*[:：]\s*/],
@@ -123,7 +127,9 @@ const FIELDS = [
 const BULLET = /^\s*(?:[-*·•●○◦]|\d+[.)、．）]|[（(]\d+[)）])\s*/
 
 function readPlan(body) {
+  /** @type {GuidePlan} */
   const plan = { goal: '', start: [], notes: [] }
+  /** @type {keyof GuidePlan | null} */
   let field = null
   for (const raw of body.split(/\r?\n/)) {
     const line = raw.replace(/\*\*|__/g, '').trim()
@@ -231,6 +237,9 @@ export function guidanceNote(guide) {
  * chat.guide after the player's action on it: { active?, done } (a copy; `guide` is left as it was).
  *   adopt { plan, strength }: follow this plan from here (`anchor`, `sinceTurn`), the one before it counted as stopped;
  *   strength { strength }; edit { text } (empty: back to the words the plan gives); done / stop: end it.
+ * @param {ChatGuide | null | undefined} guide
+ * @param {{ action?: unknown, plan?: any, strength?: any, text?: unknown }} [asked] - as the page sent it.
+ * @returns {ChatGuide}
  */
 export function changeGuide(guide, { action, plan, strength, text } = {}, { anchor = 'root', sinceTurn = 0, at = new Date().toISOString() } = {}) {
   const next = { ...(guide ?? {}), done: [...(guide?.done ?? [])] }
